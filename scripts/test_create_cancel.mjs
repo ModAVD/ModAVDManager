@@ -1303,12 +1303,13 @@ test('Next settings accept exact resources but reject fractional, empty and out-
 
 const optionValues = select => select.childNodes.map(x => x.value);
 
-test('settings offer three frame rates with what each is for, and patch the chosen one', async () => {
+test('settings offer three frame rates without persistent help, and patch the chosen one', async () => {
   const h = await settingsHarness();
   assert.deepEqual(optionValues(h.control('s-fps')), ['60', '30', '15']);
   assert.equal(h.control('s-fps').value, '60');
   const text = h.settings.options.body.textContent;
-  for (const expected of ['60 Hz', '30 Hz', '15 Hz', '60 是默认', '30 给锁 30 帧的游戏，帧间隔最匀', '15 只适合纯挂机，整个系统都是 15 帧']) assert.ok(text.includes(expected), text);
+  for (const expected of ['60 Hz', '30 Hz', '15 Hz']) assert.ok(text.includes(expected), text);
+  assert.doesNotMatch(text, /锁 30 帧|纯挂机/);
   assert.doesNotMatch(text, /1–60/);
   h.select('s-fps', 30);
   await h.submit();
@@ -1349,7 +1350,7 @@ test('the new-instance dialog offers the performance presets and sends the selec
   assert.equal(cpu.value, '6');
   assert.deepEqual(optionValues(fps), ['60', '30', '15']);
   assert.equal(fps.value, '60');
-  assert.match(create.options.body.textContent, /15 只适合纯挂机/);
+  assert.doesNotMatch(create.options.body.textContent, /15 只适合纯挂机/);
   memory.value = '4096';
   cpu.value = '4';
   fps.value = '15';

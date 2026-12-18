@@ -2,6 +2,7 @@ package hostlaunch
 
 import (
 	"fmt"
+	"modavd/internal/avd"
 	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/guesttune"
@@ -102,14 +103,15 @@ func skipBootAnim(headless, bootCover bool) bool { return headless || bootCover 
 // ArgsOptions are the per-boot choices of ClassicArgs. The zero value is a windowed boot without sound or
 // screenshot folder.
 type ArgsOptions struct {
-	NextPlay      bool
-	NextRamdisk   string
-	NextServiceID string
-	NextBalloon   bool   // enable free page reporting on this Next boot
-	Headless      bool   // no window
-	Sound         bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
-	SavePath      string // -save-path; "" leaves it out
-	GPUMode       string // config.ini hw.gpu.mode; only the new engine reads it (NextGPU)
+	NextPlay          bool
+	NextRamdisk       string
+	NextServiceID     string
+	NextDeviceProfile string
+	NextBalloon       bool   // enable free page reporting on this Next boot
+	Headless          bool   // no window
+	Sound             bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
+	SavePath          string // -save-path; "" leaves it out
+	GPUMode           string // config.ini hw.gpu.mode; only the new engine reads it (NextGPU)
 }
 
 // tscNoWatchdogArgs keeps the guest on the TSC clocksource for the whole run (ModAVD/ModAVD#110). WHPX gives the
@@ -155,6 +157,9 @@ func NextArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ..
 	if o.NextPlay {
 		args = append(args, "-append", fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guesttune.DirtyExpireCs, guesttune.DirtyWritebackCs))
 		if o.NextRamdisk != "" {
+			if profile, ok := avd.LookupDeviceProfile(o.NextDeviceProfile); ok {
+				args[len(args)-1] += " " + avd.DeviceProfileBootArg + profile.ID
+			}
 			if emubridge.IsDigest(o.NextServiceID) {
 				args[len(args)-1] += " " + contract.NextServiceBootArg + o.NextServiceID
 			}

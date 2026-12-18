@@ -172,10 +172,7 @@ func (r *Root) nextComponents() []ComponentStatus {
 		b, _ := r.EmulatorBuildFor(NextEngineName)
 		emulator.Installed = b.AtLeast(MinEmulatorBuild)
 	}
-	launcher := ComponentStatus{ID: "launcher", Name: LauncherName, Version: LauncherVersion, Optional: true}
-	if fi, err := os.Stat(r.LauncherAPK()); err == nil && fi.Size() == LauncherAPKSize {
-		launcher.Installed = true
-	}
+	launcher := r.launcherStatus()
 	out := []ComponentStatus{
 		sdkItem("platform-tools"),
 		emulator,

@@ -291,7 +291,6 @@
   "老板键：读不了实例: %v": "Boss key: cannot read instances: %v",
   "自定义组件下载源至少要有一个地址": "A custom component download source needs at least one address",
   "至少给出 enabled、server、apps 中的一项": "Give at least one of enabled, server, apps",
-  "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization",
   "补全 Google Play 商店": "setting up Google Play Store",
   "补全组件": "fetching components",
   "补全组件必须明确同意许可协议": "Fetching components requires explicitly accepting the license agreement",
@@ -339,5 +338,6 @@
   "，可回收空间不足 %s，已跳过重写": ", less than %s reclaimable, rewrite skipped",
   "，释放 %s": ", freed %s",
   "实例 %d 回收并整理完成": "instance %d reclaimed and compacted",
-  "保存迁移提示设置失败": "Could not save the migration reminder preference"
+  "保存迁移提示设置失败": "Could not save the migration reminder preference",
+  "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization or device_profile"
 }

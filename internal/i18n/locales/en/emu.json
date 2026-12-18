@@ -1,4 +1,8 @@
 {
+  "Android 帧率显示仅适用于新引擎": "The Android FPS overlay is only available with the Next engine.",
+  "机型预设仅适用于新引擎": "Device profiles are only supported on Next.",
+  "机型预设需要 Google Play 镜像和 KernelSU": "Device profiles require a Google Play image and KernelSU.",
+  "实例 %d 的应用列表桌面文件缺失或校验失败，请检查整包：%v": "Instance %d: the app list launcher is missing or failed verification. Check the ModAVD package: %v",
   "\n=== %s 全文（%d 字节）===\n": null,
   "\n……（超过 %d MB，后面 %d 字节没写）\n": null,
   "# 原文 %d 字节，超过上限 %d 字节，截掉了最旧的 %d 字节\n": null,
@@ -918,7 +922,6 @@
   "实例在运行：已分配和可回收的大小要关机后才能算": "The instance is running: allocated and reclaimable sizes can only be calculated after shutdown",
   "实例已关机，运行 modavd bridge %d recover-installer 备份旧覆盖层并从原版系统恢复": "The instance is shut down. Run modavd bridge %d recover-installer to back up the old overlays and recover the stock installer.",
   "实例开着时确认要关机：命令行加 --yes，管理器里在确认框点「关机并整理」": "confirm shutting a running instance down: add --yes on the command line, or click \"Shut down and compact\" in the manager",
-  "实例引擎已变化，请重试": "The instance engine changed. Please try again.",
   "实例引擎已变更，请重试": "The instance engine changed. Try again.",
   "实例所在盘 %s 剩余 %.1f GB": "Drive %s of the instance has %.1f GB free",
   "实例有内存快照，不能扩容数据盘": "The instance has memory snapshots. Its data disk cannot be expanded",
@@ -1325,7 +1328,6 @@
   "清理导入临时目录失败：%v": "Could not clean up the import folder: %v",
   "清理新建取消标记失败": "Failed to clear the create-cancel marker",
   "清除 KernelSU 授权记录失败：%s": "Could not clear KernelSU grants: %s",
-  "游戏帧率显示仅适用于新引擎": "The game FPS overlay is only available with the Next engine.",
   "游戏开着，等它退出后再写": "The game is open; wait for it to exit, then write",
   "游戏开着，等它退出后再挂": "The game is open; wait for it to exit, then mount",
   "源实例 %d 是%s，只能从经典实例搬": "Source instance %d is %s; only a classic instance can be moved from",
@@ -1661,5 +1663,6 @@
   "智能优化内存需要 Windows 新引擎、Google Play 镜像和 KernelSU": "Smart memory optimization requires the new engine on Windows, a Google Play image, and KernelSU",
   "实例 %d 智能优化内存未能裁剪工作集: %v": "Instance %d smart memory optimization could not trim the working set: %v",
   "实例 %d 已回收安卓干净文件缓存并裁剪 QEMU 工作集": "Instance %d reclaimed clean Android file cache and trimmed the QEMU working set",
-  "实例 %d 安卓冷文件缓存不足，仅裁剪 QEMU 工作集": "Instance %d has too little cold Android file cache; only the QEMU working set was trimmed"
+  "实例 %d 安卓冷文件缓存不足，仅裁剪 QEMU 工作集": "Instance %d has too little cold Android file cache; only the QEMU working set was trimmed",
+  "实例 %d：Android 未应用所选机型 %s，请检查 KernelSU 或恢复默认后冷启动": "Instance %d: Android did not apply device profile %s. Check KernelSU or restore the default and cold-boot the instance."
 }

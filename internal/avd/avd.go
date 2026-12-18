@@ -1380,11 +1380,12 @@ func FreeIndex(plan root.PortPlan, existing map[int]bool, busy func(ports []int)
 }
 
 type UpdateOptions struct {
-	Title      *string
-	MemoryMB   *int
-	CPU        *int
-	FPS        *int
-	Resolution *int
+	DeviceProfile *string
+	Title         *string
+	MemoryMB      *int
+	CPU           *int
+	FPS           *int
+	Resolution    *int
 	// DPI sets the density (DPIKey; 0 = the resolution's own again); Orientation turns the display ("landscape" /
 	// "portrait": hw.initialOrientation on the wide canvas, see displayChanges). Both are written into config.ini with
 	// the resolution's size, and again before every boot (ApplyDisplay).
@@ -1449,11 +1450,19 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 			return nil, errs.New(errs.Unsupported, "这个系统镜像不支持改数据盘大小或磁盘模式")
 		}
 	}
+	if opt.DeviceProfile != nil {
+		if in.Engine != engine.Next {
+			return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
+		}
+		if _, ok := LookupDeviceProfile(*opt.DeviceProfile); *opt.DeviceProfile != DefaultDeviceProfile && !ok {
+			return nil, errs.New(errs.InvalidArgument, "请选择内置机型，或恢复系统默认机型")
+		}
+	}
 	if opt.Sound != nil && !opt.Sound.Valid() {
 		return nil, soundModeInvalid()
 	}
 	// Sound alone also works with an old out-of-range data disk.
-	if opt.Sound != nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
+	if opt.Sound != nil && opt.DeviceProfile == nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
 		opt.Resolution == nil && opt.DPI == nil && opt.Orientation == nil && opt.DataPartitionGB == nil && !opt.DataDiskAuto {
 		if _, err := r.ReadMetadata(); err != nil {
 			return nil, err
@@ -1552,6 +1561,9 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 
 	var changes [][2]string
+	if opt.DeviceProfile != nil {
+		changes = append(changes, [2]string{deviceProfileKey, *opt.DeviceProfile})
+	}
 	if opt.MemoryMB != nil {
 		ram := strconv.Itoa(memory)
 		if in.Engine == engine.Classic {
@@ -1620,6 +1632,9 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		}
 	}
 	applied := map[string]any{}
+	if opt.DeviceProfile != nil {
+		applied["device_profile"] = *opt.DeviceProfile
+	}
 	if opt.Title != nil {
 		applied["title"] = title
 	}

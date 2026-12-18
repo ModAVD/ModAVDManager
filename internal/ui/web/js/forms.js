@@ -37,7 +37,7 @@ function selectField(id, name, text, options, current) {
 function selectRow(id, text, help, fields) {
   return h('div', { class: 'select-row' },
     h('span', { class: 'f-label', id, text }),
-    h('div', { class: 'select-controls', role: 'group', 'aria-labelledby': id, 'aria-describedby': id + '-h' },
+    h('div', { class: 'select-controls', role: 'group', 'aria-labelledby': id, ...(help && { 'aria-describedby': typeof help === 'string' ? id + '-h' : help.id }) },
       h('div', { class: 'select-grid' }, fields.map(({ field }) => field)),
       typeof help === 'string' ? hint(help, id + '-h') : help));
 }
@@ -56,13 +56,11 @@ function nextPerformanceFields(prefix, caps, config = {}) {
     refreshRate(),
   ];
   const repairFPS = config.fps_invalid === true;
-  const helpID = prefix + '-performance-h';
-  const help = hint(t('下次开机生效。锁帧游戏建议选其帧率的整数倍。实际帧率取决于应用和设备。'), helpID);
   const warning = repairFPS && h('p', { class: 'f-err', id: prefix + '-fps-repair', role: 'status',
     text: t('保存的帧率无效。请选一个合法值并保存；也可以直接保存推荐值。') });
   if (warning) attr(controls.find(({ el }) => el.name === 'fps').el, 'aria-describedby', warning.id);
   return {
-    row: selectRow(prefix + '-performance', t('性能'), [warning, help], controls),
+    row: selectRow(prefix + '-performance', t('性能'), warning, controls),
     values: () => Object.fromEntries(controls.map(({ el }) => [el.name, Number(el.value)])),
     changes: () => Object.fromEntries(controls.filter(({ el, current }) =>
       Number(el.value) !== current || (repairFPS && el.name === 'fps')).map(({ el }) => [el.name, Number(el.value)])),
@@ -117,11 +115,8 @@ function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {},
     select('cpu', 'CPU', CPU, cpu, n => n === 1 ? t('1 核') : t('{n} 核', { n })),
     select('fps', t('帧率'), FPS, fps, n => n + ' Hz'),
   ];
-  const help = prefix === 's'
-    ? t('下次开机生效。60 是默认；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧')
-    : t('60 是默认；30 给锁 30 帧的游戏，帧间隔最匀；15 只适合纯挂机，整个系统都是 15 帧');
   return {
-    row: selectRow(prefix + '-performance', t('性能'), help, controls),
+    row: selectRow(prefix + '-performance', t('性能'), null, controls),
     values: () => Object.fromEntries(controls.map(({ el }) => [el.name, Number(el.value)])),
     changes: () => Object.fromEntries(controls.filter(({ el, current }) => Number(el.value) !== current)
       .map(({ el }) => [el.name, Number(el.value)])),
@@ -506,8 +501,15 @@ export function openSettings(i, field) {
   const windowFps = inst0.engine === 'next' && typeof cfg.show_window_fps === 'boolean'
     ? h('input', { type: 'checkbox', id: 's-window-fps', checked: initWindowFps, 'aria-describedby': 's-window-fps-h' })
     : null;
-  const windowFpsRow = windowFps && inputRow(t('显示游戏帧率'), h('span', { class: 'checkbox p-switch' }, windowFps),
-    hint(t('显示安卓前台游戏提交的新画面帧率，不是刷新率。没有可用数据时不显示。'), 's-window-fps-h'));
+  const windowFpsRow = windowFps && inputRow(t('显示 Android 帧率'), h('span', { class: 'checkbox p-switch' }, windowFps),
+    hint(t('统计 Android 主屏提交的帧，不是屏幕刷新率。首次统计前不显示；有过统计后，满一秒未提交新帧则显示 0FPS。'), 's-window-fps-h'));
+  const profile0 = cfg.device_profile || 'default';
+  let profileLoaded = false;
+  const profile = inst0.engine === 'next' && typeof cfg.device_profile === 'string' ? h('select', {
+    class: 'select', id: 's-device-profile', name: 'device_profile',
+    disabled: true,
+  }, h('option', { value: profile0, text: t('正在读取机型…') })) : null;
+  const profileRow = profile && inputRow(t('机型'), profile);
   const initSound = SOUND.some(([v]) => v === cfg.sound) ? cfg.sound : 'off';
   const sound = h('select', { class: 'select', id: 's-sound', name: 'sound', 'aria-describedby': 's-sound-h' },
     SOUND.map(([value, text]) => h('option', { value, text })));
@@ -551,6 +553,7 @@ export function openSettings(i, field) {
         keepaliveRow,
         windowFpsRow,
         smartMemoryRow,
+        profileRow,
         diagnosticsRow,
         boss.row),
       box,
@@ -567,6 +570,7 @@ export function openSettings(i, field) {
     if (keepalive.checked !== initKeepalive) out.app_keepalive = keepalive.checked;
     if (smartMemory && smartMemory.checked !== initSmartMemory) out.smart_memory_optimization = smartMemory.checked;
     if (windowFps && windowFps.checked !== initWindowFps) out.show_window_fps = windowFps.checked;
+    if (profileLoaded && !profile.disabled && profile.value && profile.value !== profile0) out.device_profile = profile.value;
     if (sound.value !== initSound) out.sound = sound.value;
     if (boss.changed()) out.boss_key = boss.value();
     Object.assign(out, performance.changes(), display.changes());
@@ -583,6 +587,30 @@ export function openSettings(i, field) {
   }
   ctl.form.addEventListener('input', dirty);
   ctl.form.addEventListener('change', dirty);
+  if (profile) void loadProfiles();
+  async function loadProfiles() {
+    try {
+      const data = await api.get('/api/instances/' + i + '/device-options');
+      if (ctl.closed) return;
+      if (!Array.isArray(data?.device_profiles)) throw new Error('device_profiles');
+      const items = [h('option', { value: 'default', text: t('镜像默认机型') })];
+      for (const p of data.device_profiles) {
+        if (data.profile_available !== true && p.id !== profile0) continue;
+        items.push(h('option', { value: p.id, text: !p.name ? p.model : p.name.endsWith(p.model) ? p.name : p.name + ' (' + p.model + ')' }));
+      }
+      if (!items.some((option) => option.value === profile0)) {
+        items.push(h('option', { value: profile0, text: profile0 }));
+      }
+      profile.replaceChildren(...items);
+      profile.value = profile0;
+      profileLoaded = true;
+      profile.disabled = data.profile_available !== true && profile0 === 'default';
+      dirty();
+    } catch {
+      if (ctl.closed) return;
+      profile.replaceChildren(h('option', { value: profile0, text: t('机型列表读取失败') }));
+    }
+  }
   // a broken saved section still stops the instance's launch: say so, though there are no fields for it
   if (inst0.regional && inst0.regional.error) showError(box, { message: t('语言/时区配置无效：{error}', { error: inst0.regional.error }), advice: t('修正 mas-avd.json 的 regional 设置后重试。') });
 

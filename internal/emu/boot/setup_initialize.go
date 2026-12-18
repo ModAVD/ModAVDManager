@@ -198,7 +198,9 @@ func RecordInitialization(r *root.Root, i int, ok bool, launcher, renderer strin
 		}
 		meta.Set("initErrors", jsonord.NewArray(errsList...))
 		if launcher == guesthome.Package {
-			meta.Set("launcherVersionCode", jsonord.NewInt(root.LauncherVersionCode))
+			if l, err := r.PackagedLauncher(); err == nil {
+				meta.Set("launcherVersionCode", jsonord.NewInt(l.VersionCode))
+			}
 		}
 		return nil
 	})

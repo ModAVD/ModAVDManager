@@ -1,4 +1,4 @@
-// Package windowfps defines the per-instance Fishtank paint-rate preference.
+// Package windowfps defines the per-instance Android primary-display FPS overlay preference.
 package windowfps
 
 import (

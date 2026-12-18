@@ -285,7 +285,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		if nextBridgeSupported(in) && in.NextBridge != "" {
 			info.EngineCaps.Bridge = true
 			info.Bridge = bridgeStatePending
-			info.BridgeRecovery = in.NextBridge != nextBridgeID() && info.Busy == ""
+			info.BridgeRecovery = in.NextBridge != m.nextBridgeID() && info.Busy == ""
 			if !info.BridgeRecovery {
 				info.Bridge = bridgeStateUnknown
 				if info.Booted && m.guestBridgeWithin(ctx, i, statusAdbTimeout) == bridgeProp {

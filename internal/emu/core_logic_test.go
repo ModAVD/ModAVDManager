@@ -564,7 +564,10 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 		want += lib.bindCommand()
 	}
 	want += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
-	if !ok || afterLinker != want || !strings.Contains(afterLinker, "\nload_balloon\n") ||
+	profileHook, hadOldPrefix := strings.CutPrefix(afterLinker, want)
+	if !ok || !hadOldPrefix || !strings.Contains(profileHook, "case \" $(cat /proc/cmdline) \" in") ||
+		!strings.HasSuffix(profileHook, "\nesac\n") || !strings.Contains(profileHook, "modavd.model=pixel-11-pro") ||
+		!strings.Contains(afterLinker, "\nload_balloon\n") ||
 		strings.Contains(script, "@ORDER@") || strings.Contains(script, nextPrintkWrite) ||
 		string(read("boot-completed.sh")) != nextBootCompleted || !strings.Contains(string(read("module.prop")), fmt.Sprintf("versionCode=%d\n", nextModuleVersion)) {
 		t.Fatal("incomplete or reordered module, or printk mixed into post-fs-data")

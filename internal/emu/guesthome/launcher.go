@@ -82,8 +82,8 @@ func isDefaultHome(g IO, pkg string) bool {
 	return res.Code == 0 && ok
 }
 
-func (m Service) installListAPK(i int, g IO) bool {
-	res := g.ADB(installTimeout, "install", "-r", m.Root.LauncherAPK())
+func (m Service) installListAPK(i int, g IO, path string) bool {
+	res := g.ADB(installTimeout, "install", "-r", path)
 	if res.Code != 0 || !strings.Contains(res.Out, "Success") {
 		m.Log.Warnf("实例 %d 安装轻量桌面失败: %s", i, res.Out)
 		return false
@@ -110,9 +110,17 @@ func (m Service) showListHome(i int, g IO) {
 // image.
 // installLauncherPackage is installLauncher for an image whose stock launcher is stock (stockPackage).
 func (m Service) Install(ctx context.Context, i int, k engine.Kind, rooted bool) string {
+	launcher, err := m.Root.PackagedLauncher()
+	if err == nil {
+		err = launcher.Verify()
+	}
+	if err != nil {
+		m.Log.Warnf("实例 %d 的应用列表桌面文件缺失或校验失败，请检查整包：%v", i, err)
+		return "pixel"
+	}
 	stock := stockPackage(k)
 	g := m.GuestAt(ctx, i)
-	if !contract.RegularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
+	if !m.installListAPK(i, g, launcher.Path) || !m.setListHome(i, g) {
 		return "pixel"
 	}
 
@@ -134,7 +142,7 @@ func (m Service) Install(ctx context.Context, i int, k engine.Kind, rooted bool)
 
 // Older managers did not record the version. Upgrade in place only while our launcher is still HOME.
 // A newer or unreadable version, or a signer mismatch, must never lead to an uninstall.
-func (m Service) updateListLauncher(i int, g IO) bool {
+func (m Service) updateListLauncher(i int, g IO, launcher root.PackagedLauncher) bool {
 	res := g.Shell("pm list packages --show-versioncode --user 0 "+Package, 0)
 	if res.Code != 0 {
 		return false
@@ -144,25 +152,25 @@ func (m Service) updateListLauncher(i int, g IO) bool {
 		if !ok {
 			continue
 		}
-		code, err := strconv.ParseUint(v, 10, 64)
-		if err != nil || code == 0 || code > root.LauncherVersionCode {
+		code, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || code <= 0 || code > launcher.VersionCode {
 			return false
 		}
-		return code == root.LauncherVersionCode || (isDefaultHome(g, Package) && m.installListAPK(i, g))
+		return code == launcher.VersionCode || (isDefaultHome(g, Package) && m.installListAPK(i, g, launcher.Path))
 	}
 	return false
 }
 
 // migrateListHome can lose adb or the final metadata write after Android has changed HOME. Save the
 // intent first so a later cold boot can finish our switch without claiming a user's manual selection.
-func (m Service) migrateListHome(i int, g IO, previous, pending string) bool {
+func (m Service) migrateListHome(i int, g IO, launcher root.PackagedLauncher, previous, pending string) bool {
 	res := g.Shell(ResolveHomeCommand, 0)
 	if res.Code != 0 {
 		return false
 	}
 	_, oldHome := appctl.ParseLauncherComponent(previous, res.Out)
 	if oldHome {
-		if !m.installListAPK(i, g) {
+		if !m.installListAPK(i, g, launcher.Path) {
 			return false
 		}
 		if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{
@@ -179,7 +187,7 @@ func (m Service) migrateListHome(i int, g IO, previous, pending string) bool {
 		if pending != previous || (home != HomeComponent && home != Package+"/"+Package+".MainActivity") {
 			return false
 		}
-		if !m.updateListLauncher(i, g) {
+		if !m.updateListLauncher(i, g, launcher) {
 			return false
 		}
 	}
@@ -209,7 +217,11 @@ func (m Service) migrateListHome(i int, g IO, previous, pending string) bool {
 // ensureListLauncher only migrates an initialized instance on a fresh launch. The previous start may have
 // been interrupted while the emulator kept running, so even setupOwed can have a user app in front.
 func (m Service) EnsureClassic(i int, launched bool, g IO) {
-	if !launched || !contract.RegularFile(m.Root.LauncherAPK()) {
+	if !launched {
+		return
+	}
+	launcher, err := m.Root.PackagedLauncher()
+	if err != nil || launcher.Verify() != nil {
 		return
 	}
 	meta := m.Root.InstanceMeta(i)
@@ -220,7 +232,7 @@ func (m Service) EnsureClassic(i int, launched bool, g IO) {
 	previous, _ := meta.Get("launcher").Str()
 	switch previous {
 	case Package:
-		if code, _ := meta.Get("launcherVersionCode").Int(); code >= root.LauncherVersionCode || !m.updateListLauncher(i, g) {
+		if code, _ := meta.Get("launcherVersionCode").Int(); code >= launcher.VersionCode || !m.updateListLauncher(i, g, launcher) {
 			return
 		}
 	case LegacyPackage, "pixel":
@@ -228,7 +240,7 @@ func (m Service) EnsureClassic(i int, launched bool, g IO) {
 			previous = ClassicStockPackage
 		}
 		pending, _ := meta.Get("launcherMigrationFrom").Str()
-		if !m.migrateListHome(i, g, previous, pending) {
+		if !m.migrateListHome(i, g, launcher, previous, pending) {
 			return
 		}
 	default:
@@ -236,7 +248,7 @@ func (m Service) EnsureClassic(i int, launched bool, g IO) {
 	}
 	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		meta.Set("launcher", jsonord.NewString(Package))
-		meta.Set("launcherVersionCode", jsonord.NewInt(root.LauncherVersionCode))
+		meta.Set("launcherVersionCode", jsonord.NewInt(launcher.VersionCode))
 		meta.Delete("launcherMigrationFrom")
 		return nil
 	}); err != nil {
@@ -259,6 +271,11 @@ func (m Service) EnsureNext(ctx context.Context, inst *avd.Instance, launched, r
 	if !launched {
 		return
 	}
+	launcher, err := m.Root.PackagedLauncher()
+	if err != nil || launcher.Verify() != nil {
+		// A bundle without a valid replacement cannot change the active HOME.
+		return
+	}
 	i := inst.Index
 	meta := m.Root.InstanceMeta(i)
 	if meta == nil {
@@ -268,9 +285,9 @@ func (m Service) EnsureNext(ctx context.Context, inst *avd.Instance, launched, r
 	previous, _ := meta.Get("launcher").Str()
 	switch previous {
 	case Package:
-		if code, _ := meta.Get("launcherVersionCode").Int(); contract.RegularFile(m.Root.LauncherAPK()) && code < root.LauncherVersionCode {
-			if m.updateListLauncher(i, g) {
-				m.recordNextLauncher(i)
+		if code, _ := meta.Get("launcherVersionCode").Int(); code < launcher.VersionCode {
+			if m.updateListLauncher(i, g, launcher) {
+				m.recordNextLauncher(i, launcher.VersionCode)
 			}
 		}
 	case "", "pixel", LegacyPackage:
@@ -283,7 +300,7 @@ func (m Service) EnsureNext(ctx context.Context, inst *avd.Instance, launched, r
 		if (previous == "" || previous == "pixel") && !isDefaultHome(g, stockPackage(inst.Engine)) {
 			return
 		}
-		if !contract.RegularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
+		if !m.installListAPK(i, g, launcher.Path) || !m.setListHome(i, g) {
 			return
 		}
 		if rooted {
@@ -291,7 +308,7 @@ func (m Service) EnsureNext(ctx context.Context, inst *avd.Instance, launched, r
 			m.logReport(pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out))
 		}
 		m.showListHome(i, g)
-		m.recordNextLauncher(i)
+		m.recordNextLauncher(i, launcher.VersionCode)
 		m.Log.Infof("实例 %d 桌面已换成应用列表", i)
 	default:
 		return
@@ -303,10 +320,10 @@ func (m Service) EnsureNext(ctx context.Context, inst *avd.Instance, launched, r
 
 // recordNextLauncher writes what the launcher step installed, so the next boot
 // checks it instead of installing it again.
-func (m Service) recordNextLauncher(i int) {
+func (m Service) recordNextLauncher(i int, versionCode int64) {
 	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		meta.Set("launcher", jsonord.NewString(Package))
-		meta.Set("launcherVersionCode", jsonord.NewInt(root.LauncherVersionCode))
+		meta.Set("launcherVersionCode", jsonord.NewInt(versionCode))
 		return nil
 	}); err != nil {
 		m.Log.Warnf("实例 %d 已切换应用列表桌面，但初始化记录没更新: %v", i, err)

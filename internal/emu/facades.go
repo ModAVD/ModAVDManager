@@ -2033,9 +2033,10 @@ func (m *Manager) ksuService() ksu.Service {
 		},
 		LinkerStateScript:   linkerStateScript,
 		NextBridgeSupported: nextBridgeSupported,
-		NextBridgeID:        nextBridgeID,
+		NextBridgeID:        m.nextBridgeID,
 		NextBridgePair: func() (*ksu.NextBridgePair, error) {
-			return ksu.ReadNextBridge(filepath.Join(m.Root.EngineEmulatorDir(), "bridge-next"), nextBridgeProfile())
+			pair, err := m.nextBridgePair()
+			return toKSUBridgePair(pair), err
 		},
 		ReadServices: func(i int, inst *avd.Instance) (ksu.ServicePayload, error) {
 			profile, err := m.readNextServices(i)
@@ -3175,8 +3176,6 @@ func (m *Manager) nextBootProxyPending(i int, q host.Process, guestBootID func()
 // Thin facade forwarding Next execution-bridge list rules to
 // internal/emu/nextbridge.
 
-func nextBridgeProfile() kernelsu.Profile { return ksu.NextBridgeProfile() }
-
 const (
 	nextBridgeBootPrefix  = nextbridge.BootPrefix
 	defaultNextBridgeGame = nextbridge.DefaultGame
@@ -3231,7 +3230,7 @@ func (m *Manager) setupNextBridgeLists(ctx context.Context, inst *avd.Instance, 
 		if opt.nextBridgeAction == "" {
 			switch m.nextBridgeFallback(ctx, inst.Index, bootID, false) {
 			case nextBridgeTrialMarked:
-				if err := m.setNextBridge(ctx, inst.Index, nextBridgeID(), nextBridgeRecovery); err != nil {
+				if err := m.setNextBridge(ctx, inst.Index, inst.NextBridge, nextBridgeRecovery); err != nil {
 					m.Log.Warnf("实例 %d 无法记录执行桥待恢复状态：%v", inst.Index, err)
 				}
 				m.Log.Warnf("实例 %d 本次未加载执行桥，请正常关机后停用执行桥或重新安装", inst.Index)
@@ -3242,7 +3241,7 @@ func (m *Manager) setupNextBridgeLists(ctx context.Context, inst *avd.Instance, 
 		}
 		return
 	}
-	ok := syncNextLists(s, bootID, func(script string) adb.Result {
+	ok := m.syncNextLists(s, bootID, func(script string) adb.Result {
 		return m.shell(ctx, inst.Index, script, 0)
 	})
 	if !ok && m.nextBridgeFallback(ctx, inst.Index, bootID, false) != nextBridgeTrialMarked {
@@ -3252,8 +3251,16 @@ func (m *Manager) setupNextBridgeLists(ctx context.Context, inst *avd.Instance, 
 	}
 }
 
-func nextBridgePinnedPair() nextbridge.PinnedPair {
-	files := nextBridgeProfile().Files
+func (m *Manager) nextBridgePinnedPair() (nextbridge.PinnedPair, bool) {
+	p, err := ksu.NextBridgeProfile(m.Root)
+	if err != nil {
+		return nextbridge.PinnedPair{}, false
+	}
+	return pinnedNextBridgeFiles(p), true
+}
+
+func pinnedNextBridgeFiles(p kernelsu.Profile) nextbridge.PinnedPair {
+	files := p.Files
 	return nextbridge.PinnedPair{
 		Shim: nextbridge.PinnedFile{Name: files[0].Name, SHA256: files[0].SHA256},
 		Gate: nextbridge.PinnedFile{Name: files[1].Name, SHA256: files[1].SHA256},
@@ -3262,8 +3269,12 @@ func nextBridgePinnedPair() nextbridge.PinnedPair {
 
 // Probe only the pinned reader pair and a complete boot request. Properties
 // use the existing r08 debug_prop label, never su, resetprop or persist.*.
-func nextListsProbe() string {
-	return nextbridge.ProbeScript(nextBridgePinnedPair())
+func (m *Manager) nextListsProbe() string {
+	pair, ok := m.nextBridgePinnedPair()
+	if !ok {
+		return ""
+	}
+	return nextbridge.ProbeScript(pair)
 }
 
 func validNextCSV(value string) bool {
@@ -3274,8 +3285,9 @@ func validNextMarker(s string) bool {
 	return nextbridge.ValidMarker(s)
 }
 
-func syncNextLists(settings *instsettings.Settings, bootID string, run func(string) adb.Result) bool {
-	return nextbridge.SyncLists(settings, bootID, run, nextBridgePinnedPair())
+func (m *Manager) syncNextLists(settings *instsettings.Settings, bootID string, run func(string) adb.Result) bool {
+	pair, ok := m.nextBridgePinnedPair()
+	return ok && nextbridge.SyncLists(settings, bootID, run, pair)
 }
 
 // ==================== guestsetup.go ====================

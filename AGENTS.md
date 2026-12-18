@@ -9,7 +9,7 @@
 ## 目录
 
 - 根目录的 `main.go` 是命令行和 MCP 服务 `modavd.exe` 的入口，`cmd/modavd-gui/` 是图形管理器 `ModAVD.exe` 的入口，`cmd/modavd-proxyd/` 是装进实例里的按应用代理（客体一侧，Linux）。`internal/` 是它们的实现。
-- `build.ps1` 负责构建（输出 `out\tools\modavd.exe`、`out\ModAVD.exe`），`release/` 保存管理器各版的发布说明和校验和，`changelog.d/` 保存发版条目（见 `changelog.d/README.md`），`scripts/` 放页面脚本的 Node 测试、仓库检查和测量脚本。
+- `build.ps1` 负责构建（输出 `out\tools\modavd.exe`、`out\ModAVD.exe`），`release/` 保留旧版的发布说明和校验和（新版本由 CI 生成），`changelog.d/` 保存发版条目（见 `changelog.d/README.md`），`scripts/` 放页面脚本的 Node 测试、仓库检查和测量脚本。
 - Wails v3 单独升级，不并入每月的 Go 模块依赖更新；升级后按 Windows 窗口核对清单重新验证。
 
 ## 测试
@@ -25,3 +25,9 @@
 - 界面和命令行显示的中文就是翻译的键：新加或改了中文字符串，按 `internal/i18n/README.md` 补英文译文（`TestCatalog` 会查）。
 - 中英成对的文档（`X.md`、`X.en.md`）两份一起改。
 - `scripts/privacy.py` 和 ModAVD 主仓库的逐字节相同（CI 会核对），要改先在 ModAVD 改；只有 `scripts/privacy-allowlist.json` 是本仓库自己的。
+
+## 管理器发版
+
+- 管理器版本与 ModAVD 整包相同。每次准备整包发版，由维护者更新 `internal/buildinfo/buildinfo.go`，运行 `go generate ./cmd/modavd-gui` 生成两份 Windows 资源，一起合进 `main`。
+- 管理器版本随整包的版本进位，不单独进位。合并后在组织仓库的 `main` 上手动触发 `release.yml`，输入与本次整包相同、且不带 v 的版本号。
+- CI 比对两次干净构建并发布 ZIP、校验表和说明；不提前建 tag、不新增 `release/` 校验表。整包发版再钉住这份管理器 Release；更新源仍是整包。

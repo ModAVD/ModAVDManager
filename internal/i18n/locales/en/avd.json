@@ -1,4 +1,5 @@
 {
+  "请选择内置机型，或恢复系统默认机型": "Select a built-in device profile or restore the image default.",
   "%s 读不出：%s": "Cannot read %s: %s",
   "DPI 只能选 %s，或 0（跟随分辨率）": "DPI must be one of %s, or 0 (follow the resolution)",
   "ModAVD 实例 %d 不存在": "ModAVD instance %d does not exist",
@@ -50,5 +51,6 @@
   "CPU 核数只能是 %d–%d 之间的整数": "CPU cores must be an integer from %d to %d",
   "内存只能是 %d–%d MB 之间的整数": "Memory must be an integer from %d to %d MB",
   "请选择支持的刷新率（Hz）：%v": "Choose a supported refresh rate (Hz): %v",
-  "帧率只能是 %d–%d 之间的整数": "Refresh rate must be an integer from %d to %d Hz"
+  "帧率只能是 %d–%d 之间的整数": "Refresh rate must be an integer from %d to %d Hz",
+  "机型预设仅适用于新引擎": "Device profiles are only supported on Next."
 }

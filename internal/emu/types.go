@@ -36,13 +36,14 @@ type Screencap struct {
 }
 
 type InstanceConfig struct {
-	ShowWindowFPS   bool `json:"show_window_fps"`
-	MemoryMB        int  `json:"memory_mb"` // what the next boot passes as -memory
-	CPU             int  `json:"cpu"`
-	FPS             int  `json:"fps"`
-	FPSInvalid      bool `json:"fps_invalid,omitempty"` // a saved Next value must be repaired before boot
-	Resolution      int  `json:"resolution"`
-	DataPartitionGB int  `json:"data_partition_gb"`
+	ShowWindowFPS   bool   `json:"show_window_fps"`
+	DeviceProfile   string `json:"device_profile,omitempty"`
+	MemoryMB        int    `json:"memory_mb"` // what the next boot passes as -memory
+	CPU             int    `json:"cpu"`
+	FPS             int    `json:"fps"`
+	FPSInvalid      bool   `json:"fps_invalid,omitempty"` // a saved Next value must be repaired before boot
+	Resolution      int    `json:"resolution"`
+	DataPartitionGB int    `json:"data_partition_gb"`
 	// DataDiskMode: "auto" (自动扩盘: the data partition is avd.AutoDataPartitionGB and the host pays only for what is
 	// written; also an instance whose mas-avd.json says nothing) or "manual" (DataPartitionGB as the user set it).
 	DataDiskMode string `json:"data_disk_mode"`
@@ -239,6 +240,7 @@ type CreateRequest struct {
 
 type UpdateRequest struct {
 	ShowWindowFPS *bool
+	DeviceProfile *string
 	Language      *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
 	TimeZone      *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
 	Diagnostics   *bool

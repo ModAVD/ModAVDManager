@@ -1,2 +1,2 @@
-新引擎实例可以在配置中开关游戏帧率显示，下次打开窗口生效。
-Next instances can enable the game FPS overlay from settings; applies the next time the window opens.
+新引擎实例可在配置中开关 Android 主屏帧率，下次打开模拟器窗口时生效。
+Next instance settings can toggle Android primary-display FPS. The change takes effect the next time the emulator window opens.

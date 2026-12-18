@@ -39,14 +39,20 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
 	serviceChange := req.AppKeepalive != nil || req.Diagnostics != nil
 	var growSpec engine.Spec
-	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.ShowWindowFPS != nil {
+	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
 		}
 		entryEngine = spec.Kind
 		if req.ShowWindowFPS != nil && spec.Kind != engine.Next {
-			return nil, errs.New(errs.Unsupported, "游戏帧率显示仅适用于新引擎")
+			return nil, errs.New(errs.Unsupported, "Android 帧率显示仅适用于新引擎")
+		}
+		if req.DeviceProfile != nil && (spec.Kind != engine.Next || spec.Kind != in.Engine) {
+			return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
+		}
+		if req.DeviceProfile != nil && *req.DeviceProfile != avd.DefaultDeviceProfile && !nextServicesAvailable(in) {
+			return nil, errs.New(errs.Unsupported, "机型预设需要 Google Play 镜像和 KernelSU")
 		}
 		if req.SmartMemoryOptimization != nil && *req.SmartMemoryOptimization && (spec.Kind != engine.Next || !smartMemorySupported(in)) {
 			return nil, errs.New(errs.Unsupported, "智能优化内存需要 Windows 新引擎、Google Play 镜像和 KernelSU")
@@ -93,11 +99,11 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 	}
 	if req.Title != nil || req.MemoryMB != nil || req.CPU != nil || req.FPS != nil || req.Resolution != nil || req.DPI != nil ||
-		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil {
+		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil || req.DeviceProfile != nil {
 		options := avd.UpdateOptions{
 			Title: req.Title, MemoryMB: req.MemoryMB, CPU: req.CPU, FPS: req.FPS, Resolution: req.Resolution,
 			DPI: req.DPI, Orientation: req.Orientation, DataPartitionGB: req.DataPartitionGB,
-			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound,
+			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound, DeviceProfile: req.DeviceProfile,
 		}
 		if growSpec.Kind == engine.Next {
 			applied, err = m.updateNextGrowth(ctx, i, growSpec, options)
@@ -151,7 +157,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 				return err
 			}
 			if spec.Kind != engine.Next {
-				return errs.New(errs.NotReady, "实例引擎已变化，请重试")
+				return errs.New(errs.NotReady, "实例引擎已变更，请重试")
 			}
 			meta.Set(windowfps.MetaKey, jsonord.NewBool(*req.ShowWindowFPS))
 			return nil
@@ -250,6 +256,9 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	i := in.Index
 	fps, fpsInvalid := in.FPSSetting()
 	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: fps, FPSInvalid: fpsInvalid, Resolution: in.Resolution()}
+	if in.Engine == engine.Next {
+		cfg.DeviceProfile = in.DeviceProfile()
+	}
 	if n, ok := in.CPU(); ok {
 		cfg.CPU = n
 	}
