@@ -11,6 +11,7 @@ import (
 
 const (
 	captivePortalHTTPSKey    = "captive_portal_https_url"
+	nextPlayDefaultHTTPSURL  = "https://connect.rom.miui.com/generate_204"
 	readCaptivePortalHTTPS   = "settings get global " + captivePortalHTTPSKey
 	writeCaptivePortalHTTPS  = "settings put global " + captivePortalHTTPSKey + " "
 	captivePortalHTTPSBudget = 5 * time.Second
@@ -21,10 +22,10 @@ func captivePortalHTTPSCommand(url string) string {
 	return writeCaptivePortalHTTPS + "'" + strings.ReplaceAll(url, "'", "'\"'\"'") + "'"
 }
 
-// setupCaptivePortalHTTPSURL is opt-in on both engines. It does not change HTTPS
+// setupCaptivePortalHTTPSURL does not change HTTPS
 // certificate validation, the HTTP probe, or the active network. A NetworkMonitor
 // that is already running keeps its old URL until the guest reconnects that network.
-func (m *Manager) setupCaptivePortalHTTPSURL(ctx context.Context, i int, url string) {
+func (m *Manager) setupCaptivePortalHTTPSURL(ctx context.Context, i int, url string, onlyIfUnset bool) {
 	if url == "" || ctx.Err() != nil {
 		return
 	}
@@ -38,7 +39,7 @@ func (m *Manager) setupCaptivePortalHTTPSURL(ctx context.Context, i int, url str
 	}
 	// adb errors can include the command line or the provider's output, so
 	// never include them (or the URL) in the manager's diagnostics.
-	outcome := syncCaptivePortalHTTPSURL(op, url, run)
+	outcome := syncCaptivePortalHTTPSURL(op, url, onlyIfUnset, run)
 	if ctx.Err() != nil {
 		return
 	}
@@ -56,6 +57,15 @@ func (m *Manager) setupCaptivePortalHTTPSURL(ctx context.Context, i int, url str
 	}
 }
 
+// nextCaptivePortalHTTPSURL returns a fixed override, or a seed-only default
+// for the Windows Android 37 Play Store image. Keep other guest images unchanged.
+func nextCaptivePortalHTTPSURL(windows, nextPlay bool, settings instsettings.Settings) (url string, onlyIfUnset bool) {
+	if windows && nextPlay && settings.CanSeedCaptivePortalHTTPSURL() {
+		return nextPlayDefaultHTTPSURL, true
+	}
+	return settings.CaptivePortalHTTPSURL, false
+}
+
 type probeOutcome uint8
 
 const (
@@ -69,7 +79,7 @@ const (
 
 // syncCaptivePortalHTTPSURL deliberately does not replace an unreadable value,
 // and accepts a successful settings put only after verifying its readback.
-func syncCaptivePortalHTTPSURL(ctx context.Context, url string, run func(string) adb.Result) probeOutcome {
+func syncCaptivePortalHTTPSURL(ctx context.Context, url string, onlyIfUnset bool, run func(string) adb.Result) probeOutcome {
 	if url == "" {
 		return probeUnchanged
 	}
@@ -83,7 +93,8 @@ func syncCaptivePortalHTTPSURL(ctx context.Context, url string, run func(string)
 	if !before.OK() || before.Stderr != "" {
 		return probeReadFailed
 	}
-	if strings.TrimSpace(string(before.Stdout)) == url {
+	current := strings.TrimSpace(string(before.Stdout))
+	if current == url || (onlyIfUnset && current != "null") {
 		return probeUnchanged
 	}
 	if ctx.Err() != nil {

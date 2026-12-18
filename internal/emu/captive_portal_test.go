@@ -2,12 +2,15 @@ package emu
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"modavd/internal/adb"
+	"modavd/internal/instsettings"
 )
 
 func TestCaptivePortalHTTPSURLShellQuoting(t *testing.T) {
@@ -48,7 +51,7 @@ func TestSyncCaptivePortalHTTPSURL(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var actual []string
-			got := syncCaptivePortalHTTPSURL(t.Context(), tc.url, func(cmd string) adb.Result {
+			got := syncCaptivePortalHTTPSURL(t.Context(), tc.url, false, func(cmd string) adb.Result {
 				actual = append(actual, cmd)
 				if len(actual) > len(tc.replies) {
 					t.Fatalf("unexpected extra adb command: %q", cmd)
@@ -65,7 +68,7 @@ func TestSyncCaptivePortalHTTPSURL(t *testing.T) {
 func TestSyncCaptivePortalHTTPSURLHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	got := syncCaptivePortalHTTPSURL(ctx, "https://probe.example.com/generate_204", func(cmd string) adb.Result {
+	got := syncCaptivePortalHTTPSURL(ctx, "https://probe.example.com/generate_204", false, func(cmd string) adb.Result {
 		if cmd != readCaptivePortalHTTPS {
 			t.Fatalf("called %q after cancellation", cmd)
 		}
@@ -74,5 +77,77 @@ func TestSyncCaptivePortalHTTPSURLHonorsCancellation(t *testing.T) {
 	})
 	if got != probeWriteFailed {
 		t.Errorf("expected canceled write, got outcome %v", got)
+	}
+}
+
+func TestNextCaptivePortalHTTPSURLDefaultScope(t *testing.T) {
+	const pinned = "https://probe.example.com/generate_204"
+	for _, tc := range []struct {
+		name, config      string
+		windows, nextPlay bool
+		url               string
+		seed              bool
+	}{
+		{"eligible on Windows", "", true, true, nextPlayDefaultHTTPSURL, true},
+		{"classic or non-Play image", "", true, false, "", false},
+		{"not Windows", "", false, true, "", false},
+		{"explicit opt out", "[guest]\ncaptive_portal_https_url = \"auto\"", true, true, "", false},
+		{"pinned", "[guest]\ncaptive_portal_https_url = \"" + pinned + "\"", true, true, pinned, false},
+		{"invalid value", "[guest]\ncaptive_portal_https_url = false", true, true, "", false},
+		{"invalid TOML", "[guest", true, true, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.config != "" {
+				if err := os.WriteFile(filepath.Join(dir, instsettings.FileName), []byte(tc.config), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settings, _ := instsettings.Load(dir, nil)
+			if got, seed := nextCaptivePortalHTTPSURL(tc.windows, tc.nextPlay, settings); got != tc.url || seed != tc.seed {
+				t.Fatalf("got %q/%v; want %q/%v", got, seed, tc.url, tc.seed)
+			}
+		})
+	}
+}
+
+func TestCaptivePortalHTTPSDefaultDoesNotReplaceGuestURL(t *testing.T) {
+	for _, tc := range []struct {
+		current string
+		calls   int
+		want    probeOutcome
+	}{
+		{"null", 3, probeSaved},
+		{nextPlayDefaultHTTPSURL, 1, probeUnchanged},
+		{"https://existing.example.com/204", 1, probeUnchanged},
+		{"", 1, probeUnchanged},
+	} {
+		count := 0
+		got := syncCaptivePortalHTTPSURL(t.Context(), nextPlayDefaultHTTPSURL, true, func(cmd string) adb.Result {
+			count++
+			switch count {
+			case 1:
+				if cmd != readCaptivePortalHTTPS {
+					t.Fatalf("unexpected probe: %s", cmd)
+				}
+				return adb.Result{Stdout: []byte(tc.current + "\n")}
+			case 2:
+				if cmd != captivePortalHTTPSCommand(nextPlayDefaultHTTPSURL) {
+					t.Fatalf("unexpected write: %s", cmd)
+				}
+				return adb.Result{}
+			case 3:
+				if cmd != readCaptivePortalHTTPS {
+					t.Fatalf("unexpected readback: %s", cmd)
+				}
+				return adb.Result{Stdout: []byte(nextPlayDefaultHTTPSURL)}
+			default:
+				t.Fatalf("unexpected probe call %d: %s", count, cmd)
+				return adb.Result{}
+			}
+		})
+		if count != tc.calls || got != tc.want {
+			t.Fatalf("current %q: got %d/%v; want %d/%v", tc.current, count, got, tc.calls, tc.want)
+		}
 	}
 }

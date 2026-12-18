@@ -61,6 +61,10 @@ func TestAfterBootCaptivePortalHTTPSURLBothEngines(t *testing.T) {
 						calls = append(calls, "get")
 						fmt.Fprintln(out, guestURL)
 						return 0
+					case captivePortalHTTPSCommand(nextPlayDefaultHTTPSURL):
+						calls = append(calls, "put")
+						guestURL = nextPlayDefaultHTTPSURL
+						return 0
 					case captivePortalHTTPSCommand(url):
 						calls = append(calls, "put")
 						if denied {
@@ -92,9 +96,22 @@ func TestAfterBootCaptivePortalHTTPSURLBothEngines(t *testing.T) {
 					t.Fatalf("boot = %+v, err = %v, probe calls = %v, want %v", got, err, calls, wantCalls)
 				}
 			}
-			run()
-			if guestURL != oldURL {
-				t.Fatal("auto replaced an existing guest setting")
+			if inst.NextPlay() {
+				run("get")
+				if guestURL != oldURL {
+					t.Fatal("default replaced an existing guest setting")
+				}
+				guestURL = "null"
+				run("get", "put", "get")
+				if guestURL != nextPlayDefaultHTTPSURL {
+					t.Fatal("missing default for a Windows Next Play guest")
+				}
+				run("get")
+			} else {
+				run()
+				if guestURL != oldURL {
+					t.Fatal("non-Play instance changed its existing probe")
+				}
 			}
 			settings.CaptivePortalHTTPSURL = url
 			run("get", "put", "get")

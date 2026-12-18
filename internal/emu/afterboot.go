@@ -122,7 +122,8 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			return r, err
 		}
 		if !r.nextRestart {
-			trace.run("captive-portal", func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) })
+			url, onlyIfUnset := nextCaptivePortalHTTPSURL(runtime.GOOS == "windows", inst.NextPlay(), settings)
+			trace.run("captive-portal", func() { m.setupCaptivePortalHTTPSURL(ctx, i, url, onlyIfUnset) })
 		}
 		if rooted && !r.nextRestart {
 			if inst.NextPlay() {
@@ -371,7 +372,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	}
 	// 8) network: Wi-Fi always on (games then skip "not on Wi-Fi" prompts); fastpath sends bulk traffic over
 	//    eth0 (the virtual Wi-Fi alone does about 6 MB/s). The Wi-Fi switch persists in /data: set every boot
-	httpsProbe := func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) }
+	httpsProbe := func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL, false) }
 	network := func() {
 		httpsProbe()
 		m.setupNetwork(ctx, i)
