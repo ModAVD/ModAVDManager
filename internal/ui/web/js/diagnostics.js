@@ -63,8 +63,8 @@ function licenseURL(source, urls) {
 let licenseCtl = null;
 
 // ---- Google Play 商店服务 (API.md "Google Play 商店"): the root's five files of the optional store, which an instance's
-// 「补全 Google Play 商店」 puts in. 补全组件 downloads them when its box is ticked (Google's Play image, only the five
-// files are kept); 「使用我自己的文件…」 imports that image's zip or the five files the user already has.
+// 「补全 Google Play 商店」 puts in. Hosts still offering downloads take only the five files from Google's Play image.
+// 「使用我自己的文件…」 imports that image's ZIP or the five files the user already has without a download.
 const STORE_FROM = { download: t('从 Google 官方下载'), import: t('用自己的文件导入') };
 const MAX_IMPORT = 8; // the server's limit: the five files and the zip, with room for one given twice
 let upload = null; // {n, bytes} while an import's files are being handed to the server
@@ -74,9 +74,11 @@ export const ksuStatus = () => (S.components && S.components.kernelsu) || null;
 const nextHost = () => hasNextEngine(S.list);
 const storeArchive = () => (storeStatus() || {}).archive || 'x86_64-34_r14.zip';
 const storeDownload = () => `${(((storeStatus() || {}).download_bytes || 1510752654) / 1e9).toFixed(1)} GB`;
-const storeInstallNote = () => (storeStatus() || {}).install_supported === false
-  ? t('当前平台尚未开放实例内安装与移除。')
-  : t('新建的经典实例不带商店，要用的实例在「更多操作」里补全。');
+function storeInstallNote() {
+  if ((storeStatus() || {}).install_supported === false) return t('当前平台尚未开放实例内安装与移除。');
+  if (nextHost()) return t('可在已有安卓 14 实例的「更多操作」里补全商店。');
+  return t('新建的经典实例不带商店，要用的实例在「更多操作」里补全。');
+}
 
 function storeReadyText(st) {
   const bits = [STORE_FROM[st.source], st.version && `r${st.version}`].filter(Boolean);
