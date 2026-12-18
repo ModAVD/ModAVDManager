@@ -137,3 +137,48 @@ func TestReplacementSelectionInterruptedWriteKeepsPriorMetadata(t *testing.T) {
 		t.Fatalf("pending write invalidated the last valid backup: %+v, %v", got, err)
 	}
 }
+
+func TestReplacementSelectionCanonicalDocumentRoundTrip(t *testing.T) {
+	doc := revisionWithClearedSelection(true)
+	doc.HintOpacity = 0.1
+	doc.Profiles[0].Name = "Replacement <>& 漢字\u2028line"
+	doc.ReplacementBackup.Profile.Name = "Original <>& Å\u2028line"
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := write(t.Context(), path, doc); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original = bytes.TrimSuffix(original, []byte{'\n'})
+	for _, needle := range []string{`\u003c\u003e\u0026`, "漢字", "Å", `\u2028`, `"hintOpacity":0.1`} {
+		if !bytes.Contains(original, []byte(needle)) {
+			t.Fatalf("test document does not exercise %q: %s", needle, original)
+		}
+	}
+	wire, err := DecodeDocument(bytes.NewReader(original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := json.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := os.ReadFile(replacementSelectionPath(path, doc.Revision))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ext replacementSelection
+	if err := json.Unmarshal(meta, &ext); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(original, canonical) || ext.DocumentSHA256 != documentSHA256(original) ||
+		ext.DocumentSHA256 != documentSHA256(canonical) {
+		t.Fatal("canonical document or extension digest changed after a round trip")
+	}
+	restored, err := read(path)
+	if err != nil || !reflect.DeepEqual(restored, doc) {
+		t.Fatalf("keymap startup lost replacement metadata after decoding: %+v, %v", restored, err)
+	}
+}
