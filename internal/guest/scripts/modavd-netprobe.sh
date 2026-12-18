@@ -47,7 +47,8 @@ if [ "$1" = daemon ]; then
 	nohup setsid sh "$0" check "$2" <&9 >/dev/null 2>&1 &
 	worker=$!
 	sleep 0.1
-	kill -0 "$worker" 2>/dev/null
+	# A check that finished during the handshake has its own exit status.
+	kill -0 "$worker" 2>/dev/null || wait "$worker"
 	exit $?
 fi
 [ "$1" = check ] || exit 2
