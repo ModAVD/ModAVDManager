@@ -1164,21 +1164,27 @@ func (r *Root) manifestInfo() (version string, build EmuBuild, hasBuild bool) {
 	return version, build, hasBuild
 }
 
-// InstalledVersion is the installed package's ModAVD version. For a declared Next-only package the release
-// version must agree with the installed Next engine's marker. For other roots it is the manifest's "version" when the manifest
+// InstalledVersion is the installed package's ModAVD version. With no Classic build and a declared Next-only layout,
+// the release version must agree with the installed Next marker. Otherwise it is the manifest's "version" when the manifest
 // belongs to the emulator in sdk\emulator: its "build" is EmulatorBuild in the same form (N for mas-N, or the same
 // "X.Y.Z"), or, for a legacy mas-N, a manifest without "build" (from before the two were separate) whose minor
 // number is N, or EmulatorBuild is unknown. Otherwise (no manifest, or sdk\emulator replaced by hand) it is 0.N.0
 // for a legacy mas-N up to LastCoupledBuild, as those were numbered, and the build itself for an "X.Y.Z" build;
 // else unknown.
 func (r *Root) InstalledVersion() (major, minor, patch int, ok bool) {
-	if m, nextOnly := r.nextOnlyManifest(); nextOnly {
-		if v, ok := r.installedNextVersion(m); ok {
-			return v.Major, v.Minor, v.Patch, true
+	build, haveBuild := r.EmulatorBuild()
+	// A manual overlay that left the old Classic metadata behind has not
+	// replaced the emulator container. Keep the old version and upgrade
+	// advice in that case, even if the new manifest declares Next-only.
+	if !haveBuild {
+		if m, nextOnly := r.nextOnlyManifest(); nextOnly {
+			if v, ok := r.installedNextVersion(m); ok {
+				return v.Major, v.Minor, v.Patch, true
+			}
+			return 0, 0, 0, false
 		}
-		return 0, 0, 0, false
 	}
-	return r.installedClassicVersion(r.EmulatorBuild())
+	return r.installedClassicVersion(build, haveBuild)
 }
 
 func (r *Root) installedClassicVersion(build EmuBuild, haveBuild bool) (major, minor, patch int, ok bool) {
@@ -1201,14 +1207,13 @@ func (r *Root) installedClassicVersion(build EmuBuild, haveBuild bool) (major, m
 // VersionText is the ModAVD version for people, "0.35.0" (InstalledVersion);
 // it is empty when the corresponding engine build or package version is unknown.
 func (r *Root) VersionText() string {
-	if m, nextOnly := r.nextOnlyManifest(); nextOnly {
-		if v, ok := r.installedNextVersion(m); ok {
-			return v.VersionText()
-		}
-		return ""
-	}
 	build, haveBuild := r.EmulatorBuild()
 	if !haveBuild {
+		if m, nextOnly := r.nextOnlyManifest(); nextOnly {
+			if v, ok := r.installedNextVersion(m); ok {
+				return v.VersionText()
+			}
+		}
 		return ""
 	}
 	if major, minor, patch, ok := r.installedClassicVersion(build, haveBuild); ok {
