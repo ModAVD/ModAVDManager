@@ -20,7 +20,7 @@ const (
 	// The official KernelSU LKM attached to the ModAVDKernelSU release below (its CI built it twice, byte-identical).
 	OfficialLKMSize        = 259360
 	OfficialLKMSHA256      = "c7d4b83f60cb7b0b873ab3b56624de45777620af9a1c66fe64fdbb18be7090f4"
-	OfficialLKMDownloadURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v0.52.0/a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"
+	OfficialLKMDownloadURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v1.0.0/a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"
 )
 
 // File describes one file in a KernelSU profile.
@@ -132,11 +132,13 @@ func NextProfile(release string) (Profile, error) {
 // not the Android 14 module's KernelVersionCode.
 const NextManagerVersionCode = 32767
 
-const nextURL = "https://github.com/tiann/KernelSU/releases/download/v3.3.2/"
+// nextURL preserves the upstream v3.3.2 filenames and digest pins in the organization mirror.
+// The Classic v3.3.1 upstream files have different pins and are not in this mirror.
+const nextURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/upstream-v3.3.2/"
 
 var WindowsX64API37Profile = Profile{Version: "3.3.2", KMI: "android16-6.12", Files: []File{
 	{Name: "ksuinit", Size: 664344, SHA256: "4a5256b5207893dbc88be26fca0f53a41e7c19f029a636b791a049b65e24c764", DownloadURL: nextURL + "ksuinit-x86_64"},
-	{Name: "kernelsu.ko", IsLKM: true, Size: 412752, SHA256: "5b2d2d3fe24ae8e197029721ed75fc74bea59db92e1e8e0555ae785b48cbb9e0", DownloadURL: "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v0.52.0/a17-api37-6.12_kernelsu-v3.3.2_kernelsu.ko"},
+	{Name: "kernelsu.ko", IsLKM: true, Size: 412752, SHA256: "5b2d2d3fe24ae8e197029721ed75fc74bea59db92e1e8e0555ae785b48cbb9e0", DownloadURL: "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v1.0.0/a17-api37-6.12_kernelsu-v3.3.2_kernelsu.ko"},
 	{Name: "ksud", Size: 6260232, SHA256: "efe250dcf0bd2db4b49dcc376bfed343f1a0116d047a8ec621ee782f5a5651c1", DownloadURL: nextURL + "ksud-x86_64-linux-android"},
 	{Name: "manager.apk", IsManager: true, Size: 14877611, SHA256: "6ec8cf9be90b88328e9298702b43be42c1d12f8843c34dddf8de6bee38115790", DownloadURL: nextURL + "KernelSU_v3.3.2_32767-release.apk"},
 }}
