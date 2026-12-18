@@ -369,6 +369,8 @@
   "帧率": "Frame rate",
   "序列号": "Serial number",
   "应用保活": "Keep background apps",
+  "显示 Android 帧率": "Show Android FPS",
+  "统计 Android 主屏提交的帧，不是屏幕刷新率。首次统计前不显示；有过统计后，满一秒未提交新帧则显示 0FPS。": "Counts frames submitted to the Android primary display, not the refresh rate. Hidden until the first sample; shows 0FPS after a full second with no new frame submissions.",
   "智能优化内存": "Smart memory optimization",
   "运行时智能管理内存，减低内存使用率，可能对游戏流畅性造成影响": "Manages memory while the emulator runs to reduce memory use. May affect game smoothness.",
   "应用名单": "App list",

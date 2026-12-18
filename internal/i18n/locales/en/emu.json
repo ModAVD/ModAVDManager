@@ -1,4 +1,5 @@
 {
+  "Android 帧率显示仅适用于新引擎": "The Android FPS overlay is only available with the Next engine.",
   "机型预设仅适用于新引擎": "Device profiles are only supported on Next.",
   "机型预设需要 Google Play 镜像和 KernelSU": "Device profiles require a Google Play image and KernelSU.",
   "实例 %d 的应用列表桌面文件缺失或校验失败，请检查整包：%v": "Instance %d: the app list launcher is missing or failed verification. Check the ModAVD package: %v",

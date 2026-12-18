@@ -497,6 +497,12 @@ export function openSettings(i, field) {
     : null;
   const smartMemoryRow = smartMemory && inputRow(t('智能优化内存'), h('span', { class: 'checkbox p-switch' }, smartMemory),
     hint(t('运行时智能管理内存，减低内存使用率，可能对游戏流畅性造成影响'), 's-smart-memory-h'));
+  const initWindowFps = cfg.show_window_fps === true;
+  const windowFps = inst0.engine === 'next' && typeof cfg.show_window_fps === 'boolean'
+    ? h('input', { type: 'checkbox', id: 's-window-fps', checked: initWindowFps, 'aria-describedby': 's-window-fps-h' })
+    : null;
+  const windowFpsRow = windowFps && inputRow(t('显示 Android 帧率'), h('span', { class: 'checkbox p-switch' }, windowFps),
+    hint(t('统计 Android 主屏提交的帧，不是屏幕刷新率。首次统计前不显示；有过统计后，满一秒未提交新帧则显示 0FPS。'), 's-window-fps-h'));
   const profile0 = cfg.device_profile || 'default';
   let profileLoaded = false;
   const profile = inst0.engine === 'next' && typeof cfg.device_profile === 'string' ? h('select', {
@@ -545,6 +551,7 @@ export function openSettings(i, field) {
         inputRow(t('声音'), sound,
           hint(t('一直开启：带窗口和无头开机都有声音；只在带窗口时开启：无头开机（AUTO-MAS、脚本）不带声卡，省 CPU；不开启：都没有声音。下次开机生效，有声卡时会多占一些 CPU。'), 's-sound-h')),
         keepaliveRow,
+        windowFpsRow,
         smartMemoryRow,
         profileRow,
         diagnosticsRow,
@@ -562,6 +569,7 @@ export function openSettings(i, field) {
     if (diagnostics.checked !== initDiagnostics) out.diagnostics = diagnostics.checked;
     if (keepalive.checked !== initKeepalive) out.app_keepalive = keepalive.checked;
     if (smartMemory && smartMemory.checked !== initSmartMemory) out.smart_memory_optimization = smartMemory.checked;
+    if (windowFps && windowFps.checked !== initWindowFps) out.show_window_fps = windowFps.checked;
     if (profileLoaded && !profile.disabled && profile.value && profile.value !== profile0) out.device_profile = profile.value;
     if (sound.value !== initSound) out.sound = sound.value;
     if (boss.changed()) out.boss_key = boss.value();
