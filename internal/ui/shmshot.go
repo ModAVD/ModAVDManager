@@ -42,11 +42,16 @@ func (f sharedFrame) id(angle displayRotation) string {
 	return fmt.Sprintf("%x-%x-%x", f.timestamp, f.number, angle)
 }
 
-func (f sharedFrame) png(rotation displayRotation) ([]byte, error) {
+func (f sharedFrame) png(rotation displayRotation, edge int) ([]byte, error) {
 	if f.width <= 0 || f.height <= 0 || f.stride/4 < f.width || len(f.pixels)/f.stride < f.height {
 		return nil, errors.New("shared frame has a bad size")
 	}
-	w, h := f.width, f.height
+	width, height := f.width, f.height
+	if longest := max(width, height); edge > 0 && longest > edge {
+		width = max(1, width*edge/longest)
+		height = max(1, height*edge/longest)
+	}
+	w, h := width, height
 	if rotation == rotation90 || rotation == rotation270 {
 		w, h = h, w
 	}
@@ -63,10 +68,17 @@ func (f sharedFrame) png(rotation displayRotation) ([]byte, error) {
 	default:
 		return nil, errors.New("unknown display rotation")
 	}
-	for y := 0; y < f.height; y++ {
-		src := f.pixels[y*f.stride : y*f.stride+f.width*4]
+	// Sample the centre of each output pixel directly from the padded BGRA
+	// buffer, without allocating a full-size intermediate image.
+	columns := make([]int, width)
+	for x := range columns {
+		columns[x] = (2*x + 1) * f.width / (2 * width) * 4
+	}
+	for y := 0; y < height; y++ {
+		sourceY := (2*y + 1) * f.height / (2 * height)
+		src := f.pixels[sourceY*f.stride : sourceY*f.stride+f.width*4]
 		pos := dstOrigin + y*dstRowStep
-		for x := 0; x < len(src); x += 4 {
+		for _, x := range columns {
 			pixel := img.Pix[pos : pos+4]
 			pixel[0], pixel[1], pixel[2], pixel[3] = src[x+2], src[x+1], src[x], 0xff
 			pos += dstPixelStep

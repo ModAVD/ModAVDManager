@@ -154,7 +154,10 @@ func (s *server) runShotRotation(i int, e *shotEntry, r *shotRotation) {
 
 func (e *shotEntry) invalidateShotRotation() {
 	e.rotationRevision++
-	e.data = nil
+	e.full.data = nil
+	for _, shot := range e.thumbnails {
+		shot.data = nil
+	}
 }
 
 // Read events beginning just before the snapshot so a switch during dumpsys is visible.

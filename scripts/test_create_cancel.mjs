@@ -1185,7 +1185,9 @@ async function shotHarness() {
   const shots = [], revoked = [];
   let n = 0;
   Object.assign(h.context, {
-    fetch: path => new Promise(resolve => shots.push({ path, answer: () => resolve({ status: 200, ok: true, headers: { get: () => 'shm' }, blob: async () => ({}) }) })),
+    fetch: path => new Promise(resolve => shots.push({ path, answer: (status = 200, frameID = 'shm') => resolve({
+      status, ok: status === 200, headers: { get: () => frameID }, blob: async () => ({}),
+    }) })),
     URL: { createObjectURL: () => `blob:${++n}`, revokeObjectURL: url => revoked.push(url) },
     Image: class { async decode() {} },
     AbortSignal: { timeout: () => undefined },
@@ -1199,6 +1201,36 @@ async function shotHarness() {
   map.set(3, c);
   return { h, c, live, shots, revoked, tick: () => h.tickCards() };
 }
+
+test('card thumbnails use physical pixels and retain the displayed image on an unchanged frame', async () => {
+  const { h, c, shots, revoked, tick } = await shotHarness();
+  h.context.devicePixelRatio = 1.5;
+  c.screen.clientWidth = 321;
+  c.screen.clientHeight = 180;
+  tick();
+  assert.equal(shots[0].path, '/api/instances/3/screenshot?format=thumbnail&edge=482&after=');
+  shots[0].answer(200, '123-t512');
+  await turn(); await turn();
+  assert.equal(c.url, 'blob:1');
+
+  c.next = 0;
+  tick();
+  assert.equal(shots[1].path, '/api/instances/3/screenshot?format=thumbnail&edge=482&after=123-t512');
+  shots[1].answer(204);
+  await turn(); await turn();
+  assert.equal(c.url, 'blob:1');
+  assert.deepEqual(revoked, []);
+
+  c.img.naturalWidth = 144;
+  c.img.naturalHeight = 256;
+  c.next = 0;
+  tick();
+  assert.equal(shots[2].path, '/api/instances/3/screenshot?format=thumbnail&edge=270&after=123-t512');
+  shots[2].answer(409);
+  await turn(); await turn();
+  assert.equal(c.frameID, null);
+  assert.deepEqual(revoked, ['blob:1']);
+});
 
 test('a card that enters 关机中 loses its thumbnail and is not polled again', async () => {
   const { h, c, live, shots, revoked, tick } = await shotHarness();

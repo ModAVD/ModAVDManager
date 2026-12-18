@@ -706,10 +706,21 @@ async function shoot(c) {
   let url = null;
   let ok = false;
   try {
-    const res = await fetch(`/api/instances/${c.i}/screenshot`, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    let path = `/api/instances/${c.i}/screenshot`;
+    if (S.info?.live_screenshots !== false) {
+      const portrait = c.img.naturalHeight > c.img.naturalWidth;
+      const cssEdge = (portrait ? c.screen.clientHeight : c.screen.clientWidth) || 384;
+      const edge = Math.min(1024, Math.ceil(cssEdge * (globalThis.devicePixelRatio || 1)));
+      path += `?format=thumbnail&edge=${edge}&after=${encodeURIComponent(c.frameID || '')}`;
+    }
+    const res = await fetch(path, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (res.status === 409) {
       c.hold = S.list;
       dropShot(c);
+      ok = true;
+      return;
+    }
+    if (res.status === 204) {
       ok = true;
       return;
     }
@@ -724,6 +735,7 @@ async function shoot(c) {
     const old = c.url;
     c.img.classList.toggle('portrait', im.naturalHeight > im.naturalWidth);
     c.img.src = c.url = url;
+    c.frameID = res.headers.get('X-Shot-Frame');
     url = null;
     if (old) URL.revokeObjectURL(old);
     c.screen.classList.add('has-shot');
@@ -748,6 +760,7 @@ function dropShot(c) {
   if (!c.url) return;
   URL.revokeObjectURL(c.url);
   c.url = null;
+  c.frameID = null;
   c.img.removeAttribute('src');
   c.img.classList.remove('portrait');
   c.screen.classList.remove('has-shot');

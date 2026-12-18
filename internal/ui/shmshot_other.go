@@ -15,7 +15,7 @@ import (
 const sharedMemoryScreenshots = false
 
 // Non-Windows packages have no shared-memory library. This is their screenshot path.
-func (s *server) capturePlatformFrame(i int, _ *shotEntry) ([]byte, string, error) {
+func (s *server) capturePlatformFrame(i int, _ *shotEntry, _ *shotImage) ([]byte, string, error) {
 	const timeout = 10 * time.Second
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()

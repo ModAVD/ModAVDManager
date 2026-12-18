@@ -193,6 +193,7 @@
   "当前平台没有托盘图标和老板键": "This platform has no tray icon or boss key",
   "恢复执行桥": "Restore execution bridge",
   "截图的显示尺寸读不出": "Cannot read the display size of the screenshot",
+  "缩略图边长必须在 1 到 %d 像素之间": "Thumbnail edge must be between 1 and %d pixels",
   "打不开管理器窗口: %v": "Cannot open the manager window: %v",
   "打开实例文件夹要给 index": "index is required to open an instance folder",
   "打开问题包所在文件夹要给 job（收集问题信息的任务 id）": "job (the id of the problem report collection task) is required to open the folder of the problem report",
