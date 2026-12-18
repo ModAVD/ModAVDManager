@@ -270,7 +270,11 @@ func (u *Updater) latest(ctx context.Context, st *Status) (*release, error) {
 	return r, err
 }
 
+const windowsUpdateLockWait = 2 * time.Second
+
 // lock is .update\modavd.lock: one modavd update step per root at a time.
+// The Windows receipt reader never waits; writers give that brief refresh a
+// bounded chance to finish. Keep the existing behavior on other platforms.
 func (u *Updater) lock() (*host.FileLock, error) {
 	if u.nativeUpdates() {
 		if err := u.validateNativeWorkspace(); err != nil {
@@ -280,7 +284,14 @@ func (u *Updater) lock() (*host.FileLock, error) {
 	if err := os.MkdirAll(u.l.dir(), 0o755); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "建不了 "+u.l.dir())
 	}
-	l, ok, err := host.TryLock(u.l.lock())
+	var l *host.FileLock
+	var ok bool
+	var err error
+	if root.CurrentPlatform().Windows() {
+		l, ok, err = host.Lock(u.l.lock(), windowsUpdateLockWait)
+	} else {
+		l, ok, err = host.TryLock(u.l.lock())
+	}
 	if err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "更新锁文件打不开: "+u.l.lock())
 	}

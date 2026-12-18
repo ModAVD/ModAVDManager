@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/host"
 )
 
 func TestPrepareHandoffOffline(t *testing.T) {
@@ -121,7 +123,55 @@ func TestPrepareHandoffKeepsCancellationAndOtherErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Unlock()
+	started := time.Now()
 	if _, err := u.PrepareHandoff(context.Background()); errs.CodeOf(err) != errs.Busy {
 		t.Fatalf("update lock: %v", err)
+	}
+	// The conflicting lock is never released by the fixture. The real writer
+	// must wait for its configured bound, not return immediately or hang.
+	if elapsed := time.Since(started); elapsed < windowsUpdateLockWait-100*time.Millisecond ||
+		elapsed > windowsUpdateLockWait+time.Second {
+		t.Fatalf("busy update spent %v waiting for a %v lock deadline", elapsed, windowsUpdateLockWait)
+	}
+}
+
+func TestInstallWaitsForBriefRetainedReceiptLock(t *testing.T) {
+	u := e33Updater(t)
+	if err := nextRetentionStage(t, u, 37, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	// This is the actual lock used by the non-blocking version writer.
+	reader, ok, err := host.TryLock(u.l.lock())
+	if err != nil || !ok {
+		t.Fatalf("fixture reader could not take the root lock: %v", err)
+	}
+	defer reader.Unlock()
+	type result struct {
+		status *Status
+		err    error
+	}
+	done := make(chan result, 1)
+	started := make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	go func() {
+		close(started)
+		st, err := u.InstallHandoff(ctx)
+		done <- result{st, err}
+	}()
+	<-started
+	select {
+	case out := <-done:
+		t.Fatalf("install did not wait for the briefly held reader lock: %+v / %v", out.status, out.err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	reader.Unlock()
+	select {
+	case out := <-done:
+		if out.err != nil || !out.status.Updated || out.status.CurrentVersion != "v0.37.0" {
+			t.Fatalf("install did not continue when the reader released its lock: %+v / %v", out.status, out.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("install did not finish")
 	}
 }

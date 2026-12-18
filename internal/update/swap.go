@@ -522,6 +522,9 @@ func (u *Updater) finishInstall(st *jsonord.Obj) error {
 	if err := l.writeState(newState(phaseIdle, "lastResult", objVal(res))); err != nil {
 		return err
 	}
+	// A genuine, committed replacement starts a fresh refresh generation
+	// even when this updater process continues serving the same root.
+	u.Root.ResetRetainedRefreshFailure()
 	l.tidyUp(l.previous(), l.pkg(), l.stage(), l.download())
 	l.purgeTrash()
 	return nil

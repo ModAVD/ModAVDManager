@@ -8,24 +8,59 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 )
 
+// This process remembers a failed optional write, never a successful check.
+// A different manifest on disk alone is not evidence that this process
+// committed an update and must not clear the suppression.
+type retainedRefreshState struct{ failed atomic.Bool }
+
+var retainedRefreshStates sync.Map // cleaned root path -> *retainedRefreshState
+
+func retainedRefreshKey(dir string) string { return strings.ToLower(filepath.Clean(dir)) }
+
+// ResetRetainedRefreshFailure is called only after a successful Windows swap
+// has committed. In-flight readers may finish against the old state object
+// without writing a failure into the new generation.
+func (r *Root) ResetRetainedRefreshFailure() {
+	retainedRefreshStates.Delete(retainedRefreshKey(r.Dir))
+}
+
 // Refresh is best effort. A valid read remains valid even when another caller,
 // a package transaction, or the file system prevents this optional write.
 func (r *Root) refreshRetainedIDs(sdk string, proof retainedProof) {
+	r.refreshRetainedIDsWithLock(sdk, proof, host.TryLock)
+}
+
+func (r *Root) refreshRetainedIDsWithLock(sdk string, proof retainedProof, tryLock func(string) (*host.FileLock, bool, error)) {
+	key := retainedRefreshKey(r.Dir)
+	currentState, _ := retainedRefreshStates.LoadOrStore(key, &retainedRefreshState{})
+	attempt := currentState.(*retainedRefreshState)
+	if attempt.failed.Load() {
+		return
+	}
 	lockPath := UpdateLockPath(r.Dir)
 	if !plainRetentionDir(filepath.Dir(lockPath)) || !plainRetentionFile(lockPath) || !receiptUpdateIdle(r.Dir) {
 		return
 	}
-	lock, ok, err := host.TryLock(lockPath)
-	if err != nil || !ok {
+	lock, ok, err := tryLock(lockPath)
+	if err != nil {
+		attempt.failed.Store(true)
 		return
 	}
+	if !ok {
+		return // Another updater holds the lock; no write was attempted.
+	}
 	defer lock.Unlock()
-	if !receiptUpdateIdle(r.Dir) || !plainRetentionDir(filepath.Dir(sdk)) || !plainRetentionDir(sdk) {
+	// A concurrent reader may have failed while this reader was checking data.
+	latest, _ := retainedRefreshStates.Load(key)
+	if latest != attempt || attempt.failed.Load() || !receiptUpdateIdle(r.Dir) || !plainRetentionDir(filepath.Dir(sdk)) || !plainRetentionDir(sdk) {
 		return
 	}
 
@@ -53,10 +88,13 @@ func (r *Root) refreshRetainedIDs(sdk string, proof retainedProof) {
 	for _, file := range proof.core {
 		files.Get(file.rel).Obj().Set("identity", jsonord.NewString(file.id))
 	}
-	_ = replaceRetainedReceipt(path, func(w io.Writer) error {
+	err = replaceRetainedReceipt(path, func(w io.Writer) error {
 		_, err := w.Write(proof.receipt.MarshalPython())
 		return err
 	})
+	if err != nil {
+		attempt.failed.Store(true)
+	}
 }
 
 func plainRetentionDir(path string) bool {
