@@ -174,7 +174,20 @@ func importSize(ctx context.Context, d importDevice, files []string) (int64, err
 	for _, f := range files {
 		args = append(args, importQuote(f))
 	}
-	out, err := d.shell(ctx, "find "+strings.Join(args, " ")+" -type f -exec stat -c %s {} +")
+	// Older Android find can exceed the guest's exec argument limit with -exec {} +.
+	// Read NUL-delimited names and bound each stat invocation to 16 KiB of path bytes.
+	out, err := d.shell(ctx, "export LC_ALL=C; set -o pipefail; find "+strings.Join(args, " ")+` -type f -print0 | {
+		set --; used=0
+		while IFS= read -r -d '' p; do
+			size=$((${#p} + 1))
+			if [ "$#" -gt 0 ] && [ $((used + size)) -gt 16384 ]; then
+				stat -c %s "$@" || exit 1
+				set --; used=0
+			fi
+			set -- "$@" "$p"; used=$((used + size))
+		done
+		if [ "$#" -gt 0 ]; then stat -c %s "$@"; fi
+	}`)
 	if err != nil {
 		return 0, err // Even a failed find may have written some sizes.
 	}

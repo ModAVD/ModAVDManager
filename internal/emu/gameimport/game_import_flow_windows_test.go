@@ -56,7 +56,7 @@ func flowGuests(t *testing.T, installed bool) (src, dst *scriptedGuest) {
 			return out, nil
 		}
 		switch {
-		case strings.Contains(script, "-exec stat -c %s {} +"):
+		case strings.Contains(script, "-type f -print0 |"):
 			if strings.Contains(script, "/sdcard/") {
 				return "200", nil
 			}
@@ -251,7 +251,7 @@ func TestImportGameAfterTheSourceGrewSinceTheEstimate(t *testing.T) {
 	grown := false
 	srcReply := src.reply
 	src.reply = func(script string) (string, error) {
-		if grown && strings.Contains(script, "-exec stat -c %s {} +") && strings.Contains(script, "/sdcard/") {
+		if grown && strings.Contains(script, "-type f -print0 |") && strings.Contains(script, "/sdcard/") {
 			return "800", nil
 		}
 		return srcReply(script)

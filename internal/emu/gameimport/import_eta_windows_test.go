@@ -95,7 +95,7 @@ func TestImportGamesOfAnExternalEmulatorAreOneImport(t *testing.T) {
 	if err != nil || len(results) != 2 {
 		t.Fatalf("results %+v, err %v", results, err)
 	}
-	if src.ran("-exec stat -c %s {} +") {
+	if src.ran("-type f -print0 |") {
 		t.Fatalf("the source was counted again: %q", src.scripts)
 	}
 	prev, firstOfSecond, firstTime := -1, -1, 0.0
@@ -129,7 +129,7 @@ func TestImportGamesOfAnExternalEmulatorAreOneImport(t *testing.T) {
 	src2, dst2 := flowGuests(t, false)
 	// (the streams above are bigger than this fake source's sizes, so the size check ends it; only the counting matters)
 	_, _ = importGame(context.Background(), src2.device(), dst2.device(), ImportGame{Package: "example.game", Data: []string{"files/assets"}}, nil)
-	if !src2.ran("-exec stat -c %s {} +") {
+	if !src2.ran("-type f -print0 |") {
 		t.Fatal("no count without the counts of the import")
 	}
 }
