@@ -131,9 +131,21 @@ func TestReportConfigEngineSummary(t *testing.T) {
 	}
 
 	nextAccel, nextAccelHost := run(t, "next-check", map[string]string{nextProps: "Pkg.BuildId=0.53.0\n", nextCheck: "MZ"})
-	if nextAccel.Acceleration != "WHPX(10.0.26200) 可用" || len(nextAccelHost.ran) != 1 ||
+	// This fixture always returns Windows WHPX output. The real parser rejects that
+	// output on Linux/macOS, even when called with a synthetic Windows SDK layout.
+	wantNextAccel := "硬件加速检查未通过"
+	if root.CurrentPlatform().Windows() {
+		wantNextAccel = "WHPX(10.0.26200) 可用"
+	}
+	if nextAccel.Acceleration != wantNextAccel || len(nextAccelHost.ran) != 1 ||
 		!samePath(nextAccelHost.ran[0], filepath.Join(base, "next-check", "sdk", "emulator", "engine-next", "emulator-check.exe")) {
-		t.Errorf("next check: acceleration %q, ran %q", nextAccel.Acceleration, nextAccelHost.ran)
+		t.Errorf("next check: acceleration %q, want %q; ran %q", nextAccel.Acceleration, wantNextAccel, nextAccelHost.ran)
+	}
+	nextFailed, _ := run(t, "next-check-failed", map[string]string{nextCheck: "MZ"}, func(h *accelHost) {
+		h.run = &RunResult{Stdout: []byte("accel:\n1\nWHPX is installed and usable.\naccel\n")}
+	})
+	if nextFailed.Acceleration != "硬件加速检查未通过" {
+		t.Errorf("next check accepted a nonzero probe frame: %q", nextFailed.Acceleration)
 	}
 
 	both, bothHost := run(t, "both", map[string]string{
