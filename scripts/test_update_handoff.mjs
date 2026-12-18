@@ -148,8 +148,11 @@ test('a newer release below its minimum is visible but cannot be installed', asy
   assert.equal(install.disabled, true);
   assert.equal(progress.hidden, false);
   assert.match(notice.text, /^有新版本 0\.55\.0，但须先升级到 0\.54\.0\n从 ModAVD 发布页下载 0\.54\.0 版整包 ZIP/);
-  assert.match(notice.text, /关掉所有实例，从托盘菜单退出管理器，等半分钟/);
-  assert.match(notice.text, /sdk\\emulator.*覆盖同名文件.*重开管理器后再更新到最新版/);
+  assert.match(notice.text, /先备份原根目录和实例数据.*确认整包适用于当前安装且包含所需引擎/);
+  assert.match(notice.text, /安卓 14 实例，请使用兼容的双引擎过渡包，切勿手动覆盖只带新引擎的 ZIP/);
+  assert.match(notice.text, /不确定兼容性时，不要覆盖或删除 sdk\\emulator/);
+  assert.match(notice.text, /确认后，关掉所有实例并退出管理器（包括托盘里的），等半分钟，按该版本发布说明解压到原根目录并覆盖同名文件/);
+  assert.match(notice.text, /重开管理器后再用更新器更新到最新版/);
   v.updater_upgrade_required = false;
   const [, readyActions, readyProgress] = pageState.panel(v).kids;
   assert.equal(readyActions.kids[1].hidden, false);

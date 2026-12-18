@@ -46,7 +46,7 @@ function minimumUpdaterNotice(v) {
   const min = ver(v.required_updater);
   return [
     t('有新版本 {latest}，但须先升级到 {min}', { latest: ver(v.latest_version), min }),
-    t('从 ModAVD 发布页下载 {min} 版整包 ZIP。关掉所有实例，从托盘菜单退出管理器，等半分钟，再删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。', { min }),
+    t('从 ModAVD 发布页下载 {min} 版整包 ZIP。先备份原根目录和实例数据，核对发布说明，确认整包适用于当前安装且包含所需引擎。如果还有安卓 14 实例，请使用兼容的双引擎过渡包，切勿手动覆盖只带新引擎的 ZIP。不确定兼容性时，不要覆盖或删除 sdk\\emulator。确认后，关掉所有实例并退出管理器（包括托盘里的），等半分钟，按该版本发布说明解压到原根目录并覆盖同名文件。重开管理器后再用更新器更新到最新版。', { min }),
   ].join('\n');
 }
 
