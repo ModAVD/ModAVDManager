@@ -136,6 +136,48 @@ func TestNextDebloatUsesOnlyRemainingListInterval(t *testing.T) {
 	}
 }
 
+func TestNextDebloatBatchTimeoutRetriesOnlyMissing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const first, second = "com.google.android.youtube", "com.google.android.gm"
+		const disable = "pm disable-user --user 0 "
+		const verify = "pm list packages -d --user 0"
+		var calls []string
+		var disabled string
+		svc := Service{Log: logx.Nop(), Shell: func(ctx context.Context, _ int, cmd string, timeout time.Duration) adb.Result {
+			calls = append(calls, cmd)
+			switch cmd {
+			case verify:
+				return adb.Result{Out: disabled}
+			case disable + first + " ; " + disable + second:
+				disabled = "package:" + first
+				if timeout == 0 {
+					timeout = 30 * time.Second // Manager.shell default
+				}
+				select {
+				case <-time.After(timeout):
+				case <-ctx.Done():
+				}
+				return adb.Result{Code: -1, Out: "timeout"}
+			case disable + second:
+				disabled += "\npackage:" + second
+			default:
+				t.Fatalf("unexpected command: %q", cmd)
+			}
+			return adb.Result{}
+		}}
+		policy := DefaultDebloatPolicy()
+		ctx, cancel := context.WithTimeout(t.Context(), policy.Timeout)
+		defer cancel()
+		if fail := svc.disableNextPreinstalled(ctx, 0, policy, map[string]bool{first: true, second: true}); fail != "" {
+			t.Fatal(fail)
+		}
+		want := []string{verify, disable + first + " ; " + disable + second, verify, disable + second, verify}
+		if !slices.Equal(calls, want) {
+			t.Fatalf("calls = %q, want %q", calls, want)
+		}
+	})
+}
+
 func TestClassicPreinstalledPackageSet(t *testing.T) {
 	masDebloat := []string{
 		"com.google.android.googlequicksearchbox", "com.google.android.youtube", "com.google.android.apps.youtube.music",

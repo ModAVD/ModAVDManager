@@ -155,7 +155,9 @@ func (m Service) disableNextPreinstalled(ctx context.Context, i int, policy Debl
 		// combined exit code says nothing about earlier packages. Verify the
 		// whole set below and keep individual output on all retries.
 		if round == 1 && policy.Rounds > 1 && len(pending) > 1 {
-			m.Shell(ctx, i, disableCommand(pending), policy.Timeout)
+			// Keep the normal per-command timeout so a stalled batch leaves
+			// time for verification and individual retries.
+			m.Shell(ctx, i, disableCommand(pending), 0)
 			if ctx.Err() != nil {
 				return nextDebloatInterrupted(ctx, pending)
 			}
