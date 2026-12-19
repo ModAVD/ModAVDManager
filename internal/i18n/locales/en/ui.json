@@ -247,7 +247,6 @@
   "没有这个接口: %s %s": "No such endpoint: %s %s",
   "没生效：%v": "Not in effect: %v",
   "没能切换管理器窗口: %v": "Could not switch the manager window: %v",
-  "没能显示藏起来的窗口: %s": "Could not show the hidden window: %s",
   "点击位置 (%g, %g) 不在 %d×%d 的画面里": "The click position (%g, %g) is outside the %dx%d screen",
   "点击要给 x 和 y": "A click needs x and y",
   "生成登录令牌失败": "Failed to generate the sign-in token",
