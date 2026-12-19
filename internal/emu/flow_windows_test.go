@@ -761,7 +761,11 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 	if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
 		t.Fatal(err)
 	}
+	prefetch := f.count("modavd-prefetch.sh")
 	run(t.Context())
+	if f.count("modavd-prefetch.sh") != prefetch {
+		t.Fatal("create started the app prefetch watcher")
+	}
 	if f.count(nextDiscardProbe) != 1 || f.count("sm idle-maint run") != 1 {
 		t.Fatalf("create attempted another trim: %q", f.cmds)
 	}
@@ -1321,23 +1325,29 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 			fmt.Fprintln(stdout, "package:"+pkg)
 		}
 	case strings.HasPrefix(cmd, "pm disable-user --user 0 "):
-		pkg := strings.TrimPrefix(cmd, "pm disable-user --user 0 ")
 		if f.attempts == nil {
 			f.attempts = map[string]int{}
 		}
-		f.attempts[pkg]++
-		ok, effect, out := true, true, ""
-		if f.disableAttempt != nil {
-			ok, effect, out = f.disableAttempt(pkg, f.attempts[pkg])
+		code := 0
+		for part := range strings.SplitSeq(cmd, " ; ") {
+			pkg := strings.TrimPrefix(part, "pm disable-user --user 0 ")
+			f.attempts[pkg]++
+			ok, effect, out := true, true, ""
+			if f.disableAttempt != nil {
+				ok, effect, out = f.disableAttempt(pkg, f.attempts[pkg])
+			}
+			if !ok {
+				fmt.Fprintln(stdout, out)
+				code = 1
+				continue
+			}
+			code = 0
+			if effect && !slices.Contains(f.disabled, pkg) {
+				f.disabled = append(f.disabled, pkg)
+			}
+			fmt.Fprintf(stdout, "Package: %s new state: disabled-user\n", pkg)
 		}
-		if !ok {
-			fmt.Fprintln(stdout, out)
-			return 1
-		}
-		if effect && !slices.Contains(f.disabled, pkg) {
-			f.disabled = append(f.disabled, pkg)
-		}
-		fmt.Fprintf(stdout, "Package: %s new state: disabled-user\n", pkg)
+		return code
 	case strings.Contains(cmd, "pm list packages"):
 		if strings.Contains(cmd, "--show-versioncode") {
 			fmt.Fprintf(stdout, "package:%s versionCode:%d\n", guesthome.Package, testutil.LauncherFixtureCode)
@@ -2166,6 +2176,12 @@ func TestAfterBootNextDebloatWaitsForFullList(t *testing.T) {
 		if n := f.count("pm disable-user --user 0 " + pkg); n != 1 {
 			t.Errorf("%s was disabled %d times, want 1: %q", pkg, n, f.cmds)
 		}
+	}
+	if n := f.count("pm disable-user"); n != 1 {
+		t.Errorf("first pass used %d adb shell calls, want 1", n)
+	}
+	if first, bt := f.index("pm list packages --user 0"), f.index("svc bluetooth disable"); first < 0 || first >= bt || bt >= f.index("pm disable-user") {
+		t.Errorf("Bluetooth setup did not overlap the package list wait: %q", f.cmds)
 	}
 	if v, _ := meta.Get(guesttune.PreinstalledVersionKey).Int(); v != guesttune.PreinstalledVersion {
 		t.Errorf("%s = %d, want %d", guesttune.PreinstalledVersionKey, v, guesttune.PreinstalledVersion)

@@ -133,14 +133,19 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 					return r, err
 				}
 			}
-			trace.Run("launch-prefetch", func() { m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage) })
+			// A create shuts down without launching any apps. Start the
+			// per-boot prefetch watcher on the first real start instead.
+			creating := m.creationAttempt().IsCreating(i)
+			if !creating {
+				trace.Run("launch-prefetch", func() { m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage) })
+			}
 			if !m.autoTrimSkipped(i, r.FirstBoot) {
 				trace.Run("auto-trim", func() { m.autoTrim(ctx, i, mode) })
 			}
 			// Not under autoTrimSkipped: a normal first boot still gets its download disk. A create's boot does
 			// not: it is shut down right after the setup, and the script's wait for the shared storage would come
 			// out of create's deadline (setupNew).
-			if !m.creationAttempt().IsCreating(i) {
+			if !creating {
 				disk := trace.Begin("download-disk")
 				err := m.setupDownloadDisk(ctx, i, settings)
 				if err != nil {
