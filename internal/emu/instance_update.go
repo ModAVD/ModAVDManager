@@ -150,6 +150,8 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 		applied["app_keepalive"] = *req.AppKeepalive
 	}
+	nextBoot := len(applied) > 0
+	// Read when the window program starts, not at boot: not a next-boot change.
 	if req.ShowWindowFPS != nil {
 		if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 			spec, err := strictEngineMeta(i, meta)
@@ -166,7 +168,6 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 		applied["show_window_fps"] = *req.ShowWindowFPS
 	}
-	nextBoot := len(applied) > 0
 	if req.SmartMemoryOptimization != nil {
 		err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 			if *req.SmartMemoryOptimization {

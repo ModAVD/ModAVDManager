@@ -502,7 +502,7 @@ export function openSettings(i, field) {
     ? h('input', { type: 'checkbox', id: 's-window-fps', checked: initWindowFps, 'aria-describedby': 's-window-fps-h' })
     : null;
   const windowFpsRow = windowFps && inputRow(t('显示 Android 帧率'), h('span', { class: 'checkbox p-switch' }, windowFps),
-    hint(t('统计 Android 主屏提交的帧，不是屏幕刷新率。首次统计前不显示；有过统计后，满一秒未提交新帧则显示 0FPS。'), 's-window-fps-h'));
+    hint(t('在模拟器窗口左上角显示安卓画面的实际帧率，下次打开窗口时生效。'), 's-window-fps-h'));
   const profile0 = cfg.device_profile || 'default';
   let profileLoaded = false;
   const profile = inst0.engine === 'next' && typeof cfg.device_profile === 'string' ? h('select', {
