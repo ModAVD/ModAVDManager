@@ -7,22 +7,25 @@ import (
 	"path/filepath"
 	"strings"
 
+	"modavd/internal/errs"
 	"modavd/internal/root"
 )
 
-// RegistrationMoved reports a managed registration whose old instance directory no longer
-// exists. An existing old directory or a custom registration is not evidence of a root move.
-func RegistrationMoved(r *root.Root, i int, reg *Ini) bool {
+// MovedRoot returns the former root only for a standard registration whose
+// instance is gone. A live instance in another folder can be a separate copy.
+func MovedRoot(r *root.Root, i int, reg *Ini) string {
 	old := filepath.Clean(reg.Value("path"))
 	current := Dir(r, i)
 	rel := filepath.Join(root.AvdDir, root.AvdName(i)+".avd")
 	if !filepath.IsAbs(old) || registrationPathEqual(old, current) ||
 		!registrationPathEqual(reg.Value("path.rel"), rel) ||
 		!registrationPathEqual(filepath.Join(filepath.Base(filepath.Dir(old)), filepath.Base(old)), rel) {
-		return false
+		return ""
 	}
-	_, err := os.Lstat(old)
-	return errors.Is(err, os.ErrNotExist)
+	if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	return filepath.Dir(filepath.Dir(old))
 }
 
 func registrationPathEqual(a, b string) bool {
@@ -38,7 +41,7 @@ func registrationPathEqual(a, b string) bool {
 func RepairMovedRegistration(r *root.Root, i int) (bool, error) {
 	p := IniPath(r, i)
 	reg, err := ReadIni(p)
-	if err != nil || !RegistrationMoved(r, i, reg) {
+	if err != nil || registrationPathEqual(reg.Value("path"), Dir(r, i)) {
 		return false, err
 	}
 
@@ -48,8 +51,21 @@ func RepairMovedRegistration(r *root.Root, i int) (bool, error) {
 	}
 	defer lock.Unlock()
 	reg, err = ReadIni(p)
-	if err != nil || !RegistrationMoved(r, i, reg) {
+	if err != nil || registrationPathEqual(reg.Value("path"), Dir(r, i)) {
 		return false, err
+	}
+	if MovedRoot(r, i, reg) == "" {
+		// A copied INI must never make the launcher open the original AVD.
+		old := reg.Value("path")
+		if filepath.IsAbs(old) {
+			a, e1 := os.Stat(old)
+			b, e2 := os.Stat(Dir(r, i))
+			if e1 == nil && e2 == nil && os.SameFile(a, b) {
+				return false, nil
+			}
+			return false, errs.Newf(errs.PrecheckFailed, "实例 %d 的登记路径指向其他目录，请核对 %s 中的 path", i, p)
+		}
+		return false, nil
 	}
 	for _, dir := range []string{r.AvdHome(), Dir(r, i)} {
 		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {

@@ -205,6 +205,7 @@ func TestNextSystemImageFacts(t *testing.T) {
 		t.Errorf("KeyHashes = %v", c.KeyHashes)
 	}
 	all := map[string]string{
+		"encryptionkey.img": "522bd0b6a2c92e37de465059bb9487bb9597a9aae032b469a8ebe0b38146d8c3",
 		"system.img":        "11efb3b1510ec16445a41366d539541ac830c14ba3e7f7d44926370e3c02ec62",
 		"vendor.img":        "c48efbd2497b0915563f651da0dbe71df8932eea4810f84a207d2678c0c173a8",
 		"kernel-ranchu":     "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",
@@ -214,7 +215,7 @@ func TestNextSystemImageFacts(t *testing.T) {
 	if !reflect.DeepEqual(c.UnpackedHashes, all) {
 		t.Errorf("UnpackedHashes = %v", c.UnpackedHashes)
 	}
-	for _, big := range []string{"system.img", "vendor.img"} {
+	for _, big := range []string{"system.img", "vendor.img", "encryptionkey.img"} {
 		if _, ok := c.KeyHashes[big]; ok {
 			t.Errorf("%s is hashed by Complete", big)
 		}

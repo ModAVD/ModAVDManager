@@ -65,10 +65,9 @@ func NextSystemImageTarget() string {
 // size the maintainers counted, and per-file pins.
 //
 // Complete runs on every fetch, including its "already installed" check, so
-// KeyHashes holds only the two small files. system.img, vendor.img and
-// source.properties are pinned in UnpackedHashes instead, which only install
-// checks right after a download is unpacked: status and pre-boot checks ask
-// Present (the key files exist) and must never hash the big files.
+// KeyHashes holds only the two small files. Install checks UnpackedHashes
+// after extraction. A moved Next instance also checks the encryptionkey.img
+// pin before reconnecting its overlay. Status never hashes the big files.
 //
 // Version is 7, what the r08 archive's source.properties says. With KeyHashes
 // pinned, Complete also requires exactly one Pkg.Revision line equal to it;
@@ -92,8 +91,9 @@ func NextSystemImageComponent() SDKComponent {
 		// All entries of the r08 archive unpack to this; counted by the maintainers, not estimated.
 		ExtractedBytes: 2841942515,
 		Properties:     "Pkg.Revision=7\n",
-		// Checked once after unpacking (components.install), never by Complete.
+		// Checked after unpacking (components.install), never by Complete.
 		UnpackedHashes: map[string]string{
+			"encryptionkey.img": "522bd0b6a2c92e37de465059bb9487bb9597a9aae032b469a8ebe0b38146d8c3",
 			"system.img":        "11efb3b1510ec16445a41366d539541ac830c14ba3e7f7d44926370e3c02ec62",
 			"vendor.img":        "c48efbd2497b0915563f651da0dbe71df8932eea4810f84a207d2678c0c173a8",
 			"kernel-ranchu":     "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",

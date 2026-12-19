@@ -110,7 +110,7 @@ func TestRepairMovedRegistrationLeavesOtherPathsAlone(t *testing.T) {
 			if err := WriteIni(p, ini); err != nil {
 				t.Fatal(err)
 			}
-			if changed, err := RepairMovedRegistration(r, i); err != nil || changed {
+			if changed, err := RepairMovedRegistration(r, i); err == nil || changed {
 				t.Fatalf("non-relocation %q: changed=%v, err=%v", name, changed, err)
 			}
 			got, err := ReadIni(p)

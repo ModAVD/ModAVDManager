@@ -66,6 +66,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		}
 	}()
 	var sr *StartResult
+	var verified bool
 	returnInfo := func(ctx context.Context) error {
 		var err error
 		info, err = m.Info(ctx, i)
@@ -98,13 +99,27 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		},
 		Verify: func(ctx context.Context, bridge bool) error {
 			err := createCheck(m, ctx, i, bridge, sr)
+			verified = err == nil
 			if err == nil && bridge && sr.Launched && root.CurrentPlatform().Windows() {
 				m.trimAfterBridge(ctx, i)
 			}
 			return err
 		},
 		Stop: func(ctx context.Context) error {
-			return createStop(m, context.WithValue(ctx, stopOriginKey{}, "create-final"), i)
+			if err := createStop(m, context.WithValue(ctx, stopOriginKey{}, "create-final"), i); err != nil {
+				return err
+			}
+			// The create lock still excludes other starts. If preparation fails,
+			// the original remains usable and a later move can repair it at boot.
+			if verified {
+				if in, err := m.instance(i); err == nil && in.NextPlay() {
+					spec, _ := engine.For(engine.Next)
+					if err := m.prepareNextKeyDisk(ctx, in, spec, true); err != nil {
+						m.Log.Warnf("实例 %d 没能预先改用相对磁盘路径：%v", i, err)
+					}
+				}
+			}
+			return nil
 		},
 		KeepRunningOnError: installerXNeedsRecovery,
 		CurrentBootLog: func() string {

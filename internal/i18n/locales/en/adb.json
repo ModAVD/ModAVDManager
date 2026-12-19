@@ -1,5 +1,4 @@
 {
-  "准备移动只使用这个整包内的 adb 程序": "Move preparation requires this package's own ADB executable",
   "%s 上 %s 在 %.0f 秒内没有上线": "On %s, %s did not come online within %.0f s",
   "%s 回的 %s 读不全: %w": "%s replied with a %s that could not be read in full: %w",
   "%s 已重新登记到私有 adb server（用时 %.0f ms）": "%s re-registered with the private adb server (took %.0f ms)",
@@ -63,8 +62,5 @@
   "重新登记后的收尾（重起客体日志落盘）%.0f 秒内没做完，不再等": "The cleanup after re-registering (restarting guest log flushing) did not finish within %.0f s; not waiting any longer",
   "长度 %q 不是十六进制": "length %q is not hexadecimal",
   "；adb 自己的日志（logs\\%s）最后几行：\n  %s": "; last lines of adb's own log (logs\\%s):\n  %s",
-  "；adb 自己的日志（logs\\%v）里没有记录": "; adb's own log (logs\\%v) has no entries",
-  "无法关闭本整包的 adb（端口 %d）：%s": "Cannot stop this package's ADB on port %d: %s",
-  "无法确认端口 %d 上的 adb 属于这个整包，请先结束该整包的 adb": "Cannot verify that ADB on port %d belongs to this package. Close this package's ADB before retrying",
-  "端口 %d 的 adb 已变化，请稍后重试": "The ADB process on port %d changed. Try again"
+  "；adb 自己的日志（logs\\%v）里没有记录": "; adb's own log (logs\\%v) has no entries"
 }

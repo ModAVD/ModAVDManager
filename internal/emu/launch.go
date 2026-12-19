@@ -71,6 +71,16 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	}); err != nil {
 		return nil, err
 	}
+	if k == engine.Next {
+		if err := m.prepareNextKeyDisk(ctx, inst, spec, false); err != nil {
+			return nil, err
+		}
+	}
+	if repaired, err := avd.RepairMovedRegistration(m.Root, i); err != nil {
+		return nil, errs.Wrap(errs.CodeOf(err), err, fmt.Sprintf("无法检查或更新实例 %d 的登记路径：%v", i, err))
+	} else if repaired {
+		m.Log.Infof("根目录已移动，实例 %d 的登记路径已更新为 %s", i, inst.Dir)
+	}
 	// Classic grows its own image at launch. Next only reads the size on first creation;
 	// an existing disk needs a checked offline rewrite before handing it to the launcher.
 	if k == engine.Next {
@@ -96,11 +106,6 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	}
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
-	}
-	if repaired, err := avd.RepairMovedRegistration(m.Root, i); err != nil {
-		return nil, errs.Wrap(errs.CodeOf(err), err, fmt.Sprintf("无法检查或更新实例 %d 的登记路径：%v", i, err))
-	} else if repaired {
-		m.Log.Infof("根目录已移动，实例 %d 的登记路径已更新为 %s", i, inst.Dir)
 	}
 	return m.launchPlanFor(ctx, inst, settings, memoryMB, window, kernelSURamdisk...)
 }

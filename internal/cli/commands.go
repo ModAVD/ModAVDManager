@@ -289,13 +289,6 @@ func init() {
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
 		{
-			name: "prepare-root-move", args: "<目标绝对路径>",
-			summary:  "离线准备移动 Windows 版 Next 整包",
-			details:  "仅支持同一 NTFS 卷上尚不存在的目标目录，以及全部关机、使用包内标准镜像、已初始化的新引擎实例。先从托盘退出管理器。此命令只做准备，不移动目录；成功退出后再移动整个文件夹。不要在准备和移动之间启动实例，也不要手工删除实例磁盘。",
-			posNames: []string{"目标绝对路径"}, minPos: 1, maxPos: 1,
-			run: runPrepareRootMove, human: humanOf(formatRootMove),
-		},
-		{
 			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none]",
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
@@ -1089,28 +1082,6 @@ func createProgressLine(p emu.Progress) string {
 	return fmt.Sprintf("新建中 %d%%：%s", p.Percent(), p.Message)
 }
 
-func runPrepareRootMove(c *cmdCtx) (any, error) {
-	m, err := c.mgr()
-	if err != nil {
-		return nil, err
-	}
-	service, ok := m.(interface {
-		PrepareRootMove(context.Context, string) (*emu.RootMovePreparation, error)
-	})
-	if !ok {
-		return nil, errs.New(errs.Unsupported, "当前管理器不支持准备移动整包")
-	}
-	return service.PrepareRootMove(c.ctx, c.inv.pos[0])
-}
-
-func formatRootMove(w io.Writer, r *emu.RootMovePreparation) {
-	fmt.Fprintln(w, "移动准备完成；命令退出后，再手动移动整个整包文件夹。")
-	fmt.Fprintf(w, "原目录：%s\n", r.Source)
-	fmt.Fprintf(w, "目标目录：%s\n", r.Target)
-	if len(r.Backups) > 0 {
-		fmt.Fprintln(w, "原磁盘回退副本留在实例目录。实例再次开机后，不要用这些旧副本覆盖盘。")
-	}
-}
 func runSet(c *cmdCtx) (any, error) {
 	i, err := parseIndex(c.inv.pos[0])
 	if err != nil {
