@@ -196,7 +196,7 @@ test('game import lists the sources for its own target and browses with it', asy
   assert.equal(next.labels.some(text => text.includes('本机 ModAVD')), true, next.labels.join('|'));
   next.source.value = '1';
   await next.source.onchange();
-  assert.deepEqual(next.browses, [{ player: 'modavd', source: 1, target: 4 }]);
+  assert.deepEqual(next.browses, [{ player: 'modavd', source: 1, target: 4, names: true }]);
   assert.deepEqual(next.errors, []);
 });
 test('game import hint says a local instance moves the whole directories', async () => {
@@ -238,7 +238,7 @@ test('game import hint says a local instance moves the whole directories', async
 // so; an answer for an older tick is dropped; a request that fails only leaves the line out. The page's own words.
 const tstub = { t: (text, vars) => vars ? text.replace(/\{(\w+)\}/g, (_, k) => vars[k]) : text };
 
-async function estimateDialog({ estimate, players = [{ kind: 'modavd', index: 1, name: 'Local' }] } = {}) {
+async function estimateDialog({ estimate, rows, players = [{ kind: 'modavd', index: 1, name: 'Local' }] } = {}) {
   const r = { dialogs: [], toasts: [], errors: [], imports: [] };
   const estimates = [];
   const apps = [
@@ -263,6 +263,7 @@ async function estimateDialog({ estimate, players = [{ kind: 'modavd', index: 1,
           estimates.push({ body: JSON.parse(JSON.stringify(body)), signal: opts?.signal });
           return estimate(estimates.length - 1);
         }
+        if (body.package == null && rows) return rows;
         if (body.player === 'modavd') return apps;
         return body.package == null ? ['a.game', 'b.game'] : resources.get(body.path);
       },
@@ -2106,3 +2107,21 @@ test('local vendor keymap stays scoped to the selected install and reviewed sour
   await apply.dispatch('click');
   assert.deepEqual(imports, [{ revision: 12 }]);
 });
+
+// Same visible title is not the selection key, and a missing label must not repeat the ID.
+for (const kind of ['mumu', 'ldplayer', 'modavd']) {
+  test(kind + ': import picker shows launcher names but submits package IDs', async () => {
+    const rows = [{ package: 'a.game', name: '同名' }, { package: 'b.game', name: '同名' },
+      { package: 'c.unnamed' }, { package: 'd.same', name: 'd.same' }, 'e.legacy',
+      { package: 'f.tag', name: '<b>游戏</b>' }];
+    const d = await estimateDialog({ players: [{ kind, index: 1, name: 'Source' }], rows, estimate: async () => ({ seconds: 1 }) });
+    const label = id => all(d.body).find(el => el.tagName === 'LABEL' && el.textContent.includes(id));
+    for (const id of ['a.game', 'b.game']) assert.ok(label(id).textContent.includes('同名（' + id + '）'));
+    for (const id of ['c.unnamed', 'd.same', 'e.legacy']) assert.equal(label(id).textContent.split(id).length, 2);
+    assert.ok(label('f.tag').textContent.includes('<b>游戏</b>（f.tag）'));
+    assert.equal(all(label('f.tag')).some(el => el.tagName === 'B'), false);
+    d.tick(1); await turns(); d.submit();
+    assert.equal(d.bodies().at(-1).games[0].package, 'b.game');
+    assert.equal(d.r.imports[0][2][0].package, 'b.game');
+  });
+}

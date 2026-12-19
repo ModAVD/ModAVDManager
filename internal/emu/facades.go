@@ -841,6 +841,10 @@ func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source, targ
 	return m.gameImporter().SourceApps(ctx, source, target)
 }
 
+func (m *Manager) BrowseSourceApps(ctx context.Context, source gamesource.Source, target int) ([]ImportApp, error) {
+	return m.gameImporter().BrowseSourceApps(ctx, source, target)
+}
+
 func (m *Manager) SourceFiles(ctx context.Context, source gamesource.Source, pkg, sub string, target int) ([]ResourceEntry, error) {
 	return m.gameImporter().SourceFiles(ctx, source, pkg, sub, target)
 }
