@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows || (darwin && arm64 && cgo)
 
 package mcp
 
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/mcp/stdio"
 )
 
 // ---- fake backend ------------------------------------------------------------------------------------------------
@@ -396,9 +398,9 @@ func (h *harness) request(id any, method string, params any) map[string]any {
 
 func modernMeta(extra map[string]any) map[string]any {
 	m := map[string]any{
-		metaProtocolVersion:    modernVersion,
-		metaClientCapabilities: map[string]any{},
-		metaClientInfo:         map[string]any{"name": "test", "version": "1"},
+		stdio.MetaProtocolVersion:    stdio.ModernVersion,
+		stdio.MetaClientCapabilities: map[string]any{},
+		stdio.MetaClientInfo:         map[string]any{"name": "test", "version": "1"},
 	}
 	for k, v := range extra {
 		m[k] = v
@@ -566,23 +568,23 @@ func TestLegacyVersionNegotiation(t *testing.T) {
 		}
 	}
 	h := newHarness(t, nil, nil)
-	wantError(t, h.request(1, "initialize", map[string]any{"capabilities": map[string]any{}}), float64(1), codeInvalidParams)
+	wantError(t, h.request(1, "initialize", map[string]any{"capabilities": map[string]any{}}), float64(1), stdio.CodeInvalidParams)
 }
 
 func TestModernSession(t *testing.T) {
 	h := newHarness(t, nil, nil)
 
 	d := result(t, h.request(0, "server/discover", modernParams(nil, nil)))
-	if d["resultType"] != "complete" || d["ttlMs"] != float64(listTTLMs) || d["cacheScope"] != "public" {
+	if d["resultType"] != "complete" || d["ttlMs"] != float64(stdio.ListTTLMs) || d["cacheScope"] != "public" {
 		t.Fatalf("discover %v", d)
 	}
-	if !reflect.DeepEqual(d["supportedVersions"], []any{modernVersion}) {
+	if !reflect.DeepEqual(d["supportedVersions"], []any{stdio.ModernVersion}) {
 		t.Fatalf("supportedVersions %v", d["supportedVersions"])
 	}
 	if _, ok := d["capabilities"].(map[string]any)["tools"]; !ok {
 		t.Fatalf("capabilities %v", d["capabilities"])
 	}
-	si := d["_meta"].(map[string]any)[metaServerInfo].(map[string]any)
+	si := d["_meta"].(map[string]any)[stdio.MetaServerInfo].(map[string]any)
 	if si["name"] != "modavd" || si["version"] != "9.9.9" {
 		t.Fatalf("serverInfo %v", si)
 	}
@@ -591,7 +593,7 @@ func TestModernSession(t *testing.T) {
 	}
 
 	r := result(t, h.request(1, "tools/list", modernParams(nil, nil)))
-	if r["resultType"] != "complete" || r["ttlMs"] != float64(listTTLMs) || r["cacheScope"] != "public" ||
+	if r["resultType"] != "complete" || r["ttlMs"] != float64(stdio.ListTTLMs) || r["cacheScope"] != "public" ||
 		r["_meta"] == nil || len(r["tools"].([]any)) != 16 {
 		t.Fatalf("tools/list %v", r)
 	}
@@ -603,7 +605,7 @@ func TestModernSession(t *testing.T) {
 		t.Fatalf("get_instance %v", sc)
 	}
 	res := result(t, m)
-	if res["resultType"] != "complete" || res["_meta"].(map[string]any)[metaServerInfo] == nil {
+	if res["resultType"] != "complete" || res["_meta"].(map[string]any)[stdio.MetaServerInfo] == nil {
 		t.Fatalf("modern tools/call result %v", res)
 	}
 	// the call's own logger goes to Options.Log, prefixed with the tool and request id
@@ -622,34 +624,34 @@ func TestModernErrors(t *testing.T) {
 	h := newHarness(t, nil, nil)
 
 	m := h.request(5, "tools/list", map[string]any{"_meta": map[string]any{
-		metaProtocolVersion: "2027-01-01", metaClientCapabilities: map[string]any{}}})
-	wantError(t, m, float64(5), codeUnsupportedProtocolVersion)
+		stdio.MetaProtocolVersion: "2027-01-01", stdio.MetaClientCapabilities: map[string]any{}}})
+	wantError(t, m, float64(5), stdio.CodeUnsupportedProtocolVersion)
 	data := m["error"].(map[string]any)["data"].(map[string]any)
-	if !reflect.DeepEqual(data["supported"], []any{modernVersion}) || data["requested"] != "2027-01-01" {
+	if !reflect.DeepEqual(data["supported"], []any{stdio.ModernVersion}) || data["requested"] != "2027-01-01" {
 		t.Fatalf("data %v", data)
 	}
 
-	wantError(t, h.request(6, "tools/list", map[string]any{"_meta": map[string]any{metaProtocolVersion: modernVersion}}),
-		float64(6), codeInvalidParams)
-	wantError(t, h.request(7, "tools/list", map[string]any{"_meta": map[string]any{metaProtocolVersion: modernVersion,
-		metaClientCapabilities: "x"}}), float64(7), codeInvalidParams)
-	wantError(t, h.request(8, "tools/list", map[string]any{"_meta": map[string]any{metaProtocolVersion: 20260728,
-		metaClientCapabilities: map[string]any{}}}), float64(8), codeInvalidParams)
-	wantError(t, h.request(9, "tools/list", map[string]any{"_meta": "x"}), float64(9), codeInvalidParams)
+	wantError(t, h.request(6, "tools/list", map[string]any{"_meta": map[string]any{stdio.MetaProtocolVersion: stdio.ModernVersion}}),
+		float64(6), stdio.CodeInvalidParams)
+	wantError(t, h.request(7, "tools/list", map[string]any{"_meta": map[string]any{stdio.MetaProtocolVersion: stdio.ModernVersion,
+		stdio.MetaClientCapabilities: "x"}}), float64(7), stdio.CodeInvalidParams)
+	wantError(t, h.request(8, "tools/list", map[string]any{"_meta": map[string]any{stdio.MetaProtocolVersion: 20260728,
+		stdio.MetaClientCapabilities: map[string]any{}}}), float64(8), stdio.CodeInvalidParams)
+	wantError(t, h.request(9, "tools/list", map[string]any{"_meta": "x"}), float64(9), stdio.CodeInvalidParams)
 	// removed in 2026-07-28
-	wantError(t, h.request(10, "ping", modernParams(nil, nil)), float64(10), codeMethodNotFound)
+	wantError(t, h.request(10, "ping", modernParams(nil, nil)), float64(10), stdio.CodeMethodNotFound)
 	wantError(t, h.request(11, "logging/setLevel", modernParams(map[string]any{"level": "info"}, nil)), float64(11),
-		codeMethodNotFound)
+		stdio.CodeMethodNotFound)
 	wantError(t, h.request(12, "initialize", modernParams(map[string]any{"protocolVersion": "2025-11-25"}, nil)),
-		float64(12), codeMethodNotFound)
-	wantError(t, h.request(13, "resources/list", modernParams(nil, nil)), float64(13), codeMethodNotFound)
+		float64(12), stdio.CodeMethodNotFound)
+	wantError(t, h.request(13, "resources/list", modernParams(nil, nil)), float64(13), stdio.CodeMethodNotFound)
 }
 
 func TestRequestsWithoutVersion(t *testing.T) {
 	h := newHarness(t, nil, nil)
-	wantError(t, h.request(1, "tools/list", nil), float64(1), codeInvalidParams)
-	wantError(t, h.request(2, "tools/call", map[string]any{"name": "list_instances"}), float64(2), codeInvalidParams)
-	wantError(t, h.request(3, "server/discover", nil), float64(3), codeInvalidParams)
+	wantError(t, h.request(1, "tools/list", nil), float64(1), stdio.CodeInvalidParams)
+	wantError(t, h.request(2, "tools/call", map[string]any{"name": "list_instances"}), float64(2), stdio.CodeInvalidParams)
+	wantError(t, h.request(3, "server/discover", nil), float64(3), stdio.CodeInvalidParams)
 	// ping works before initialize
 	if r := result(t, h.request(4, "ping", nil)); len(r) != 0 {
 		t.Fatalf("ping %v", r)
@@ -659,7 +661,7 @@ func TestRequestsWithoutVersion(t *testing.T) {
 	}
 	h.initialize("2025-06-18")
 	// discover still needs the modern _meta after a legacy handshake
-	wantError(t, h.request(5, "server/discover", nil), float64(5), codeInvalidParams)
+	wantError(t, h.request(5, "server/discover", nil), float64(5), stdio.CodeInvalidParams)
 	result(t, h.request(6, "tools/list", nil))
 }
 
@@ -668,43 +670,43 @@ func TestJSONRPCErrors(t *testing.T) {
 	h.initialize("2025-11-25")
 
 	h.send(`{"jsonrpc":"2.0","id":1,"method":"ping"`) // truncated
-	wantError(t, h.recv(), nil, codeParseError)
+	wantError(t, h.recv(), nil, stdio.CodeParseError)
 	h.send(`not json at all`)
-	wantError(t, h.recv(), nil, codeParseError)
+	wantError(t, h.recv(), nil, stdio.CodeParseError)
 	h.send(`[{"jsonrpc":"2.0","id":1,"method":"ping"}]`) // batches were removed
-	wantError(t, h.recv(), nil, codeInvalidRequest)
+	wantError(t, h.recv(), nil, stdio.CodeInvalidRequest)
 	h.send(`"just a string"`)
-	wantError(t, h.recv(), nil, codeInvalidRequest)
+	wantError(t, h.recv(), nil, stdio.CodeInvalidRequest)
 	h.send(`{"jsonrpc":"2.0","id":null,"method":"ping"}`)
-	wantError(t, h.recv(), nil, codeInvalidRequest)
+	wantError(t, h.recv(), nil, stdio.CodeInvalidRequest)
 	h.send(`{"jsonrpc":"2.0","id":true,"method":"ping"}`)
-	wantError(t, h.recv(), nil, codeInvalidRequest)
+	wantError(t, h.recv(), nil, stdio.CodeInvalidRequest)
 	h.send(`{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}`)
-	wantError(t, h.recv(), nil, codeInvalidRequest)
+	wantError(t, h.recv(), nil, stdio.CodeInvalidRequest)
 	h.send(`{"jsonrpc":"2.0","id":1.5,"method":"ping"}`)
-	wantError(t, h.recv(), nil, codeInvalidRequest)
+	wantError(t, h.recv(), nil, stdio.CodeInvalidRequest)
 	h.send(`{"id":2,"method":"ping"}`)
-	wantError(t, h.recv(), float64(2), codeInvalidRequest)
+	wantError(t, h.recv(), float64(2), stdio.CodeInvalidRequest)
 	h.send(`{"jsonrpc":"1.0","id":3,"method":"ping"}`)
-	wantError(t, h.recv(), float64(3), codeInvalidRequest)
+	wantError(t, h.recv(), float64(3), stdio.CodeInvalidRequest)
 	h.send(`{"jsonrpc":"2.0","id":4,"method":7}`)
-	wantError(t, h.recv(), float64(4), codeInvalidRequest)
+	wantError(t, h.recv(), float64(4), stdio.CodeInvalidRequest)
 	h.send(`{"jsonrpc":"2.0","id":5}`)
-	wantError(t, h.recv(), float64(5), codeInvalidRequest)
+	wantError(t, h.recv(), float64(5), stdio.CodeInvalidRequest)
 
-	wantError(t, h.request(6, "no/such/method", nil), float64(6), codeMethodNotFound)
-	wantError(t, h.request(7, "resources/list", nil), float64(7), codeMethodNotFound)
-	wantError(t, h.request(8, "logging/setLevel", map[string]any{"level": "info"}), float64(8), codeMethodNotFound)
-	wantError(t, h.request(9, "tools/list", []any{1, 2}), float64(9), codeInvalidParams)
-	wantError(t, h.request(10, "tools/list", map[string]any{"cursor": "abc"}), float64(10), codeInvalidParams)
-	wantError(t, h.request(11, "tools/call", map[string]any{"name": "boot_all"}), float64(11), codeInvalidParams)
+	wantError(t, h.request(6, "no/such/method", nil), float64(6), stdio.CodeMethodNotFound)
+	wantError(t, h.request(7, "resources/list", nil), float64(7), stdio.CodeMethodNotFound)
+	wantError(t, h.request(8, "logging/setLevel", map[string]any{"level": "info"}), float64(8), stdio.CodeMethodNotFound)
+	wantError(t, h.request(9, "tools/list", []any{1, 2}), float64(9), stdio.CodeInvalidParams)
+	wantError(t, h.request(10, "tools/list", map[string]any{"cursor": "abc"}), float64(10), stdio.CodeInvalidParams)
+	wantError(t, h.request(11, "tools/call", map[string]any{"name": "boot_all"}), float64(11), stdio.CodeInvalidParams)
 	if _, msg := errorCode(t, h.request(12, "tools/call", map[string]any{"name": "boot_all"})); msg != "Unknown tool: boot_all" {
 		t.Fatalf("message %q", msg)
 	}
-	wantError(t, h.request(13, "tools/call", map[string]any{}), float64(13), codeInvalidParams)
+	wantError(t, h.request(13, "tools/call", map[string]any{}), float64(13), stdio.CodeInvalidParams)
 	wantError(t, h.request(14, "tools/call", map[string]any{"name": "get_instance", "arguments": []any{1}}),
-		float64(14), codeInvalidParams)
-	wantError(t, h.request(15, "tools/call", map[string]any{"name": 5}), float64(15), codeInvalidParams)
+		float64(14), stdio.CodeInvalidParams)
+	wantError(t, h.request(15, "tools/call", map[string]any{"name": 5}), float64(15), stdio.CodeInvalidParams)
 
 	// Responses from the client, unknown notifications and blank lines get no answer: the next message is the
 	// ping's response.
@@ -763,6 +765,7 @@ func (h *harness) call(id any, name string, arguments map[string]any, meta map[s
 }
 
 func TestToolCalls(t *testing.T) {
+	apk := filepath.Join(t.TempDir(), "game.apk")
 	h := newHarness(t, nil, nil)
 	tools := map[string]map[string]any{}
 	for _, tool := range h.toolsList(true) {
@@ -791,7 +794,7 @@ func TestToolCalls(t *testing.T) {
 		{"stop_instance", map[string]any{"index": 1, "cancel_create": false}, "stop 1"},
 		{"set_window_visible", map[string]any{"index": 1, "visible": false}, "window 1 false"},
 		{"shell", map[string]any{"index": 1, "command": "getprop sys.boot_completed", "timeout_s": 10}, "shell 1"},
-		{"install_apk", map[string]any{"index": 1, "apk_path": `D:\apk\game.apk`}, "install 1 D:\\apk\\game.apk"},
+		{"install_apk", map[string]any{"index": 1, "apk_path": apk}, "install 1 " + apk},
 		{"disk_info", map[string]any{"index": 1}, "disk info 1"},
 		{"trim_disk", map[string]any{"index": 1}, "disk trim 1"},
 		{"compact_disk", map[string]any{"index": 1}, "disk compact 1"},
@@ -1066,7 +1069,7 @@ func TestServeNeedsManager(t *testing.T) {
 
 func TestPanicInTool(t *testing.T) {
 	h := newHarness(t, nil, nil)
-	wantError(t, h.call(1, "shell", map[string]any{"index": 1, "command": "panic"}, nil), float64(1), codeInternalError)
+	wantError(t, h.call(1, "shell", map[string]any{"index": 1, "command": "panic"}, nil), float64(1), stdio.CodeInternalError)
 	// the server survives
 	result(t, h.request(2, "tools/list", modernParams(nil, nil)))
 }
@@ -1356,7 +1359,7 @@ func TestDuplicateID(t *testing.T) {
 	h.sendJSON(map[string]any{"jsonrpc": "2.0", "id": "a", "method": "tools/call", "params": modernParams(
 		map[string]any{"name": "start_instance", "arguments": map[string]any{"index": 1}}, nil)})
 	waitCalls(t, f, 1)
-	wantError(t, h.call("a", "list_instances", nil, nil), "a", codeInvalidRequest)
+	wantError(t, h.call("a", "list_instances", nil, nil), "a", stdio.CodeInvalidRequest)
 	h.sendJSON(map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": map[string]any{"requestId": "a"}})
 	h.quiet(100 * time.Millisecond)
 }
@@ -1626,8 +1629,8 @@ func TestKeptTools(t *testing.T) {
 	for _, tool := range toolDefs() {
 		want := tool.Name == "create_instance" || tool.Name == "update_instance" || tool.Name == "delete_instance" ||
 			tool.Name == "install_apk" || tool.Name == "compact_disk" || tool.Name == "set_app_proxy"
-		if tool.keep != want {
-			t.Errorf("%s: keep %v", tool.Name, tool.keep)
+		if tool.Keep != want {
+			t.Errorf("%s: keep %v", tool.Name, tool.Keep)
 		}
 	}
 }
@@ -1659,7 +1662,7 @@ func TestSubscriptionsListen(t *testing.T) {
 		t.Fatalf("ack %v", ack)
 	}
 	p := ack["params"].(map[string]any)
-	if p["_meta"].(map[string]any)[metaSubscriptionID] != "sub-1" || len(p["notifications"].(map[string]any)) != 0 {
+	if p["_meta"].(map[string]any)[stdio.MetaSubscriptionID] != "sub-1" || len(p["notifications"].(map[string]any)) != 0 {
 		t.Fatalf("ack params %v", p)
 	}
 	// held open: no response
@@ -1670,7 +1673,7 @@ func TestSubscriptionsListen(t *testing.T) {
 	}
 	// legacy clients have no subscriptions/listen
 	h.initialize("2025-11-25")
-	wantError(t, h.request(3, "subscriptions/listen", nil), float64(3), codeInvalidParams)
+	wantError(t, h.request(3, "subscriptions/listen", nil), float64(3), stdio.CodeInvalidParams)
 }
 
 // ---- definitions -------------------------------------------------------------------------------------------------
@@ -1823,13 +1826,13 @@ func TestSchemaOf(t *testing.T) {
 
 func TestIDKey(t *testing.T) {
 	for raw, want := range map[string]string{`7`: "n:7", `"7"`: "s:7", `"\u0037"`: "s:7", `-3`: "n:-3", ` 12 `: "n:12"} {
-		if got, ok := idKey(json.RawMessage(raw)); !ok || got != want {
-			t.Errorf("idKey(%s) = %q %v, want %q", raw, got, ok, want)
+		if got, ok := stdio.IDKey(json.RawMessage(raw)); !ok || got != want {
+			t.Errorf("stdio.IDKey(%s) = %q %v, want %q", raw, got, ok, want)
 		}
 	}
 	for _, raw := range []string{`null`, `true`, `1.5`, `1e3`, `{}`, `[]`, ``} {
-		if _, ok := idKey(json.RawMessage(raw)); ok {
-			t.Errorf("idKey(%s) accepted", raw)
+		if _, ok := stdio.IDKey(json.RawMessage(raw)); ok {
+			t.Errorf("stdio.IDKey(%s) accepted", raw)
 		}
 	}
 }

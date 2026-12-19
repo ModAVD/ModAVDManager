@@ -4,6 +4,8 @@ package mcp
 import (
 	"encoding/json"
 	"slices"
+
+	"modavd/internal/mcp/stdio"
 )
 
 // Diagnostic state is exposed only by list_instances. Keep the other tools' existing result fields while the
@@ -26,13 +28,13 @@ func diagnosticToolResult(name string, data json.RawMessage) (json.RawMessage, e
 		}
 		delete(instance, "diagnostics")
 		delete(instance, "diagnostics_since")
-		encoded, err := encodeJSON(instance)
+		encoded, err := stdio.EncodeJSON(instance)
 		if err != nil {
 			return nil, err
 		}
 		object["instance"] = encoded
 	}
-	return encodeJSON(object)
+	return stdio.EncodeJSON(object)
 }
 
 func diagnosticToolSchema(name string, schema map[string]any) {
