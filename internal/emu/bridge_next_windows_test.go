@@ -4439,6 +4439,7 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 		youtube  = "com.google.android.youtube"
 		gmail    = "com.google.android.gm"
 		already  = "com.google.android.apps.bard"
+		batch    = "pm disable-user --user 0 " + youtube + " ; pm disable-user --user 0 " + gmail
 		budget   = 250 * time.Millisecond
 	)
 	for _, tc := range []struct {
@@ -4450,9 +4451,9 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 		wantChecks  int
 	}{
 		{"second list read", list, 2, false, 0, 0},
-		{"first disable", "pm disable-user --user 0 " + youtube, 1, false, 1, 1},
-		{"verification", disabled, 2, false, 2, 2},
-		{"catch-up", "pm disable-user --user 0 " + youtube, 1, true, 1, 1},
+		{"first disable", batch, 1, false, 1, 1},
+		{"verification", disabled, 2, false, 1, 2},
+		{"catch-up", batch, 1, true, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)

@@ -138,12 +138,16 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	prog.needReady()
 	prog.emit("first_boot", fmt.Sprintf("实例 %d：新引擎首次开机，关蓝牙", i), progressFirstBoot)
+	sample := trace.Begin("first-boot-package-list")
+	disable, cancel := m.guestTune().BeginNextDebloat(ctx, i, nextPreinstalledPolicy)
+	defer cancel()
+	sample.End("returned")
 	if err := emuboot.InitializeNext(m.Root, i, m.Log, trace, emuboot.NextInput{
 		Rooted: rooted, Launched: mode == setupLaunched, LinkerUnknown: linkerUnknown, LogPath: logPath,
 	}, emuboot.NextInitialization{
 		ClassicInitialization: emuboot.ClassicInitialization{
 			Basic:               func() adb.Result { return m.shell(ctx, i, "svc bluetooth disable", 0) },
-			DisablePreinstalled: func() string { return m.guestTune().DisableNextPreinstalled(ctx, i, nextPreinstalledPolicy) },
+			DisablePreinstalled: disable,
 			Launcher:            func() string { return m.guestHome().Install(ctx, i, inst.Engine, rooted) },
 			Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, i, mode) },
 		},
