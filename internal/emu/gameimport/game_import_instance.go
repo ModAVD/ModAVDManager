@@ -217,6 +217,10 @@ func (m *Service) checkLocalSource(source gamesource.Source) (*avd.Instance, err
 // target is the instance the import would go into: a target the import could not
 // go into is refused before the source is started.
 func (m *Service) SourceApps(ctx context.Context, source gamesource.Source, target int) ([]ImportApp, error) {
+	return m.sourceApps(ctx, source, target, appNames)
+}
+
+func (m *Service) sourceApps(ctx context.Context, source gamesource.Source, target int, names appNameLookup) ([]ImportApp, error) {
 	if source.Kind != "modavd" {
 		return nil, errs.New(errs.Unsupported, "只有本机 ModAVD 实例能列出可搬的应用")
 	}
@@ -224,7 +228,7 @@ func (m *Service) SourceApps(ctx context.Context, source gamesource.Source, targ
 	if err != nil {
 		return nil, err
 	}
-	apps, err := listImportApps(ctx, d)
+	apps, err := listImportAppsWith(ctx, d, names)
 	if err != nil {
 		return nil, err
 	}
@@ -363,11 +367,17 @@ func (m *Service) connectBooted(ctx context.Context, port int) (importDevice, er
 
 // listImportApps lists the third-party apps of d, sizes included.
 func listImportApps(ctx context.Context, d importDevice) ([]ImportApp, error) {
+	return listImportAppsWith(ctx, d, appNames)
+}
+
+type appNameLookup func(context.Context, importDevice, []string) (map[string]string, error)
+
+func listImportAppsWith(ctx context.Context, d importDevice, lookup appNameLookup) ([]ImportApp, error) {
 	pkgs, err := packageList(ctx, d, "-3")
 	if err != nil {
 		return nil, err
 	}
-	names, err := appNames(ctx, d, pkgs)
+	names, err := lookup(ctx, d, pkgs)
 	if err != nil {
 		return nil, err
 	}

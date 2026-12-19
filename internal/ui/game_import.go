@@ -64,6 +64,7 @@ func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
 		browseTarget
 		Package string `json:"package"`
 		Path    string `json:"path"`
+		Names   bool   `json:"names"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -75,7 +76,9 @@ func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
 	}
 	var rows any
 	var err error
-	if b.Package == "" && source.Kind == "modavd" {
+	if b.Package == "" && b.Names {
+		rows, err = s.mgr.BrowseSourceApps(r.Context(), source, b.index())
+	} else if b.Package == "" && source.Kind == "modavd" {
 		rows, err = s.mgr.SourceApps(r.Context(), source, b.index())
 	} else if b.Package == "" {
 		rows, err = s.mgr.SourcePackages(r.Context(), source)

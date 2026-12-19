@@ -93,6 +93,13 @@ func (b fakeBackend) SourcePlayers(_ context.Context, target int) ([]gamesource.
 	return []gamesource.Player{{Source: gamesource.Source{Kind: "mumu", Index: 0}, Name: "MuMu"}}, nil
 }
 
+func (b fakeBackend) BrowseSourceApps(ctx context.Context, source gamesource.Source, target int) ([]emu.ImportApp, error) {
+	if source.Kind == "modavd" {
+		return b.SourceApps(ctx, source, target)
+	}
+	return []emu.ImportApp{{Package: "example.game", Name: "示例游戏"}, {Package: "example.unnamed"}}, nil
+}
+
 func (fakeBackend) SourcePackages(context.Context, gamesource.Source) ([]string, error) {
 	return []string{"example.game"}, nil
 }

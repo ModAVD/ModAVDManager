@@ -150,17 +150,19 @@ export async function openGameImport(i) {
     browsing = selectedSource;
     try {
       // target: a local ModAVD source is only started for a target the import can go into.
-      const packages = await request('POST', '/api/game-sources/browse', { ...selectedSource, target: i }, { signal });
+      const packages = await request('POST', '/api/game-sources/browse', { ...selectedSource, target: i, names: true }, { signal });
       if (signal.aborted) return;
       list.replaceChildren();
       if (!packages.length) list.textContent = t('没有第三方应用');
       for (const item of packages) {
         const pkg = typeof item === 'string' ? item : item.package;
+        const name = typeof item === 'string' ? '' : (item.name || '').trim();
+        const title = name && name !== pkg ? name + '（' + pkg + '）' : pkg;
         const input = h('input', { type: 'checkbox' }), paths = new Set();
         let tree = null;
         if (selectedSource.player === 'modavd') {
           // A ModAVD instance moves the whole Android/data and Android/obb directories of the app.
-          let text = typeof item === 'string' ? pkg : (item.name || pkg) + '（' + pkg + '）';
+          let text = title;
           if (typeof item !== 'string') {
             text += t('，安装包 {apk}，资源 {res}', { apk: fmtBytes(item.apk_bytes), res: fmtBytes(item.resource_bytes) });
             if (item.skipped_files) text += importUnreadableHint(item.skipped_files);
@@ -172,7 +174,7 @@ export async function openGameImport(i) {
           tree = fileTree(selectedSource, pkg, '', paths, signal, new Map(), () => showEstimate(selectedSource));
           tree.hidden = true;
           input.onchange = () => { tree.hidden = !input.checked; ok.disabled = !games.some(g => g.input.checked); showEstimate(selectedSource); };
-          list.append(h('div', null, h('label', null, input, ' ', pkg), tree));
+          list.append(h('div', null, h('label', null, input, ' ', title), tree));
         }
         games.push({ pkg, input, paths, item: selectedSource.player === 'modavd' && typeof item !== 'string' ? item : null });
       }
