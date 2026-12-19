@@ -28,7 +28,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", NextBalloon: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextBalloon: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -225,7 +225,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", NextBalloon: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextBalloon: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -1717,5 +1717,20 @@ func TestNextBalloonSetting(t *testing.T) {
 		!strings.Contains(next, "# next_balloon = \"auto\"   # auto | on | off") ||
 		!strings.Contains(next, "气球设备") || !strings.Contains(next, "balloon device") {
 		t.Fatal("wrong balloon template")
+	}
+}
+
+func TestNextHostComposerSetting(t *testing.T) {
+	dir := t.TempDir()
+	for val, want := range map[string]string{"auto": "on", "on": "on", "off": "off", "bad": "on"} {
+		write(t, dir, "[emulator]\nnext_host_composer = \""+val+"\"\n")
+		s, w := Load(dir, noEnv)
+		if s.NextHostComposer != want || (len(w) != 0) != (val == "bad") {
+			t.Errorf("%s: %s %v", val, s.NextHostComposer, w)
+		}
+	}
+	if !strings.Contains(string(Template(engine.Next)), "next_host_composer") ||
+		strings.Contains(string(Template(engine.Classic)), "next_host_composer") {
+		t.Fatal("composer switch must appear in Next template only")
 	}
 }

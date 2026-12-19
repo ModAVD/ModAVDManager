@@ -462,7 +462,7 @@ var kernelLogLine = regexp.MustCompile(`^\S+：关机前的内核日志`)
 
 // goOnlyLine: a summary line modavd writes in a section the script has, with nothing in the script's output for it.
 func goOnlyLine(line string) bool {
-	return strings.HasPrefix(line, "  "+goOnlyLiveTag+"：") || strings.HasPrefix(line, "  这台实例没有 root，跳过 ") ||
+	return line == "  宿主帧：仅新引擎支持，跳过" || strings.HasPrefix(line, "  "+goOnlyLiveTag+"：") || strings.HasPrefix(line, "  这台实例没有 root，跳过 ") ||
 		kernelLogLine.MatchString(line) ||
 		strings.HasPrefix(line, "  dropbox：") || strings.HasPrefix(line, "  bugreport：")
 }

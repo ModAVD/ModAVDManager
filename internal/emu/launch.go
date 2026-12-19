@@ -169,6 +169,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
 	o.NextDeviceProfile = inst.DeviceProfile()
+	o.NextHostComposerOff = settings.NextHostComposer == "off"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
 	o.NextBalloon = m.nextBalloonEnabled(settings, ramdisk)
 	if o.NextBalloon {

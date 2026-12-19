@@ -103,15 +103,16 @@ func skipBootAnim(headless, bootCover bool) bool { return headless || bootCover 
 // ArgsOptions are the per-boot choices of ClassicArgs. The zero value is a windowed boot without sound or
 // screenshot folder.
 type ArgsOptions struct {
-	NextPlay          bool
-	NextRamdisk       string
-	NextServiceID     string
-	NextDeviceProfile string
-	NextBalloon       bool   // enable free page reporting on this Next boot
-	Headless          bool   // no window
-	Sound             bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
-	SavePath          string // -save-path; "" leaves it out
-	GPUMode           string // config.ini hw.gpu.mode; only the new engine reads it (NextGPU)
+	NextPlay            bool
+	NextRamdisk         string
+	NextServiceID       string
+	NextDeviceProfile   string
+	NextHostComposerOff bool   // opt out of gfxstream composition on this Next boot
+	NextBalloon         bool   // enable free page reporting on this Next boot
+	Headless            bool   // no window
+	Sound               bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
+	SavePath            string // -save-path; "" leaves it out
+	GPUMode             string // config.ini hw.gpu.mode; only the new engine reads it (NextGPU)
 }
 
 // tscNoWatchdogArgs keeps the guest on the TSC clocksource for the whole run (ModAVD/ModAVD#110). WHPX gives the
@@ -196,9 +197,18 @@ func NextArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ..
 		"-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures,
 	)
+	var qemu []string
 	if o.NextBalloon && o.NextPlay && o.NextRamdisk != "" && root.CurrentPlatform().Windows() {
-		// Unlike classic, the Next launcher consumes one -qemu value and splits it on spaces.
-		args = append(args, "-qemu", "-device "+balloonDevice+",ioeventfd=off")
+		qemu = append(qemu, "-device", balloonDevice+",ioeventfd=off")
+	}
+	if o.NextHostComposerOff {
+		// The launcher creates gpu0 with the composer enabled. -set replaces
+		// that device option before QEMU realizes it, without disabling Vulkan.
+		qemu = append(qemu, "-set", "device.gpu0.x-gfxstream-composer=off")
+	}
+	if len(qemu) > 0 {
+		// Unlike Classic, the Next launcher consumes one -qemu value and splits it on spaces.
+		args = append(args, "-qemu", strings.Join(qemu, " "))
 	}
 	return args, nil
 }

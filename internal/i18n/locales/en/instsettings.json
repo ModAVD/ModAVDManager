@@ -1,4 +1,5 @@
 {
+  "新引擎默认由宿主拼合画面。排查花屏时可设为 off，让客体完成合成；下次冷启动生效。": "The next engine uses host composition by default. To investigate display corruption, set off to compose in Android. Takes effect on the next cold boot.",
   "允许给应用 root。需要加载 KernelSU。打开后会安装官方管理应用，由你选择授权。拿到 root 的应用能读写整台实例的数据，部分游戏可能查到 KernelSU 应用。关闭会卸载管理应用、清除授权并重启。": "Allow root access for apps. Requires KernelSU. Choose apps in the official Manager installed when enabled. Apps with root can read and write all instance data. Some games may detect the Manager. Turning this off removes it, clears grants and restarts the instance.",
   "无法修改 modavd.toml，请检查 [guest] 和 next_app_root 的写法": "Cannot update modavd.toml. Check [guest] and next_app_root.",
   " 或 ": null,

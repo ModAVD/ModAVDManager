@@ -1,4 +1,13 @@
 {
+  "  客体截图和宿主帧：一致（平均通道差 %.1f，明显差异像素 %.1f%%）": "  Guest screenshot and host frame: consistent (mean channel difference %.1f, differing pixels %.1f%%)",
+  "  客体截图和宿主帧：尺寸不同，未比较": "  Guest screenshot and host frame: different dimensions, not compared",
+  "  客体截图和宿主帧：差异大（宿主拼合可能有问题；不同采集时刻也可能造成差异，平均通道差 %.1f，明显差异像素 %.1f%%）": "  Guest screenshot and host frame: large difference (possible host composition issue or different capture times; mean channel difference %.1f, differing pixels %.1f%%)",
+  "  客体截图和宿主帧：没有有效的客体截图，未比较": "  Guest screenshot and host frame: no valid guest screenshot, not compared",
+  "  宿主帧：gRPC 截图失败或返回的图像无效": "  Host frame: gRPC screenshot failed or returned an invalid image",
+  "  宿主帧：gRPC 截图超时": "  Host frame: gRPC screenshot timed out",
+  "  宿主帧：仅新引擎支持，跳过": "  Host frame: supported only by the Next engine, skipped",
+  "  宿主帧：截图写入失败": "  Host frame: could not write the screenshot",
+  "  宿主帧：没有本实例可用的 gRPC 截图端点": "  Host frame: no usable gRPC screenshot endpoint for this instance",
   "硬件加速检查未通过": "Hardware acceleration check failed",
   "硬件加速可用": "Hardware acceleration is available",
   "跳过：没有新引擎加速检查程序": "Skipped: the Next engine acceleration tool is missing",

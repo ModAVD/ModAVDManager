@@ -59,6 +59,7 @@ const EffectiveFileName = FileName + ".effective.txt"
 // The switches' keys, section.name as written in the file.
 const (
 	KeyWHPXKernelIRQChip = "emulator.whpx_kernel_irqchip"
+	KeyNextHostComposer  = "emulator.next_host_composer"
 	KeySyncIO            = "emulator.sync_io"
 	KeyQoSBoost          = "host.qos_boost"
 	KeyDataPrefetch      = "host.data_prefetch"
@@ -152,10 +153,11 @@ type Settings struct {
 	// NDKTablePatch mounts the ARM translation layer variant with the smaller second-level translation table
 	NDKTablePatch bool
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
-	LaunchPrefetch bool
-	NextKernelSU   string
-	NextBalloon    string
-	NextAppRoot    bool
+	LaunchPrefetch   bool
+	NextKernelSU     string
+	NextBalloon      string
+	NextHostComposer string
+	NextAppRoot      bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
 	// CaptivePortalHTTPSURL is an explicitly pinned URL; "" (auto) leaves the probe to the manager: the guest's own
@@ -336,6 +338,12 @@ var options = []option{
 			"per game process in tests. The new engine requires KernelSU and applies changes on the next cold boot " +
 			"after the module update. Set false if games crash, hang or misbehave.",
 		field: func(s *Settings) any { return &s.NDKTablePatch },
+	},
+	{
+		key: KeyNextHostComposer, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "新引擎默认由宿主拼合画面。排查花屏时可设为 off，让客体完成合成；下次冷启动生效。",
+		en:    "The next engine uses host composition by default. To investigate display corruption, set off to compose in Android. Takes effect on the next cold boot.",
+		field: func(s *Settings) any { return &s.NextHostComposer },
 	},
 	{
 		key: KeyNextKernelSU, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
@@ -1043,7 +1051,7 @@ func Template(k engine.Kind) []byte {
 
 // Only the new engine's template lists its KernelSU, balloon and app root switches.
 func inTemplate(o option, k engine.Kind) bool {
-	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextAppRoot) || k == engine.Next
+	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextAppRoot && o.key != KeyNextHostComposer) || k == engine.Next
 }
 
 // writeOption writes one switch as the template does: its comment in both languages, what auto is now and how to pin

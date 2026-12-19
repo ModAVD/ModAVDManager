@@ -2726,6 +2726,7 @@ func (c *collector) live() error {
 		if err := c.screenshot(t.name, filepath.Join(liveDir, "screen-"+t.name+".png"), serial); err != nil {
 			c.L("  截图出错：" + errText(err))
 		}
+		c.hostFrame(liveDir, t.name)
 		for _, lc := range liveCommands {
 			if err := c.liveCommand(liveDir, t.name, serial, lc.tag, lc.kind, lc.args, lc.needsRoot); err != nil {
 				c.L(fmt.Sprintf("  %s 出错：%s", lc.tag, errText(err)))

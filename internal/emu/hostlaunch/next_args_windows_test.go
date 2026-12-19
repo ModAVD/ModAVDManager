@@ -156,3 +156,14 @@ func TestNextGPU(t *testing.T) {
 		}
 	}
 }
+
+func TestNextHostComposerOffSharesQemuValue(t *testing.T) {
+	o := ArgsOptions{GPUMode: "host", NextHostComposerOff: true, NextPlay: true, NextRamdisk: "ramdisk", NextBalloon: true}
+	args, err := NextArgs("mas_3", 20030, 6144, o)
+	q := slices.Index(args, "-qemu")
+	if err != nil || q != len(args)-2 || q < 0 ||
+		args[q+1] != "-device "+balloonDevice+",ioeventfd=off -set device.gpu0.x-gfxstream-composer=off" ||
+		slices.Contains(args[:q], "-qemu") {
+		t.Fatalf("expected one combined Next QEMU value: %v %q", err, args)
+	}
+}
