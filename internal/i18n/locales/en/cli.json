@@ -680,5 +680,14 @@
   "，模块来源未知": ", module source unknown",
   "，用时 %.1f 秒": ", took %.1f s",
   "，自 %v": ", since %v",
-  "；上次连上是 %v": "; last connected %v"
+  "；上次连上是 %v": "; last connected %v",
+  "<目标绝对路径>": "<absolute-destination>",
+  "仅支持同一 NTFS 卷上尚不存在的目标目录，以及全部关机、使用包内标准镜像、已初始化的新引擎实例。先从托盘退出管理器。此命令只做准备，不移动目录；成功退出后再移动整个文件夹。不要在准备和移动之间启动实例，也不要手工删除实例磁盘。": "The destination must not exist and must be on the same NTFS volume. Every instance must be shut down and initialized with the standard Next image in the package. Exit the manager from its tray menu first. This command prepares the move but does not move the folder. Move the whole package only after it succeeds; do not start an instance or delete any instance disk before moving.",
+  "原目录：%s\n": "Original folder: %s\n",
+  "原磁盘回退副本留在实例目录。实例再次开机后，不要用这些旧副本覆盖盘。": "Original disk backups remain in the instance folders. Do not restore them after the instances start again.",
+  "当前管理器不支持准备移动整包": "This manager cannot prepare a package move",
+  "目标目录：%s\n": "Destination: %s\n",
+  "目标绝对路径": "absolute destination",
+  "离线准备移动 Windows 版 Next 整包": "Prepare an offline move of the Windows Next package",
+  "移动准备完成；命令退出后，再手动移动整个整包文件夹。": "Preparation complete. After the command exits, move the whole package folder yourself."
 }

@@ -33,6 +33,9 @@ const (
 	cloneConvertTimeout = 3 * time.Hour
 )
 
+// RootMoveBackupPrefix is an inactive rollback file, not part of a cloned AVD.
+const RootMoveBackupPrefix = ".modavd-root-move-original-"
+
 // cloneSkipDirs and cloneSkipFiles are left out of the copy (names inside the instance directory, any case).
 var (
 	cloneSkipDirs  = []string{"snapshots", "tmpAdbCmds"}
@@ -134,7 +137,7 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 		if strings.EqualFold(filepath.Ext(rel), ".qcow2") {
 			if shared, ok := spec.Shared(rel); ok {
 				if shared.CheckBacking {
-					if err := m.cloneSharedBacking(ctx, src, &f, imageDir); err != nil {
+					if err := m.CheckSharedBacking(ctx, path, imageDir); err != nil {
 						return err
 					}
 				}
@@ -198,20 +201,19 @@ func (m Copier) cloneBacking(ctx context.Context, src string, f *File) error {
 	return nil
 }
 
-// cloneSharedBacking checks a shared overlay before the copy keeps it whole: its backing must be the root's read-only
+// CheckSharedBacking checks a shared overlay before the copy keeps it whole: its backing must be the root's read-only
 // image at imageDir\<image>, and that image must exist. A flattened key disk does not boot, so anything else refuses
 // the copy instead of falling back to convert.
-func (m Copier) cloneSharedBacking(ctx context.Context, src string, f *File, imageDir string) error {
-	path := filepath.Join(src, f.rel)
+func (m Copier) CheckSharedBacking(ctx context.Context, path, imageDir string) error {
 	info, err := m.cloneQemuImgInfo(ctx, path)
 	if err != nil {
 		return err
 	}
-	want := filepath.Join(imageDir, strings.TrimSuffix(filepath.Base(f.rel), filepath.Ext(f.rel)))
+	want := filepath.Join(imageDir, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
 	b := info.BackingFilename
 	if b == "" {
-		return errs.Newf(errs.PrecheckFailed, "%s 没有后备镜像，复制出来的副本开不了机", path).
-			WithAdvice("先补全系统镜像组件，再开机一次让覆盖层接上后备镜像")
+		return errs.Newf(errs.PrecheckFailed, "%s 没有可用的后备镜像", path).
+			WithAdvice("请检查实例原来的系统镜像")
 	}
 	if !filepath.IsAbs(b) {
 		b = filepath.Join(filepath.Dir(path), b)
@@ -228,11 +230,11 @@ func (m Copier) cloneSharedBacking(ctx context.Context, src string, f *File, ima
 		}
 	}
 	if !same {
-		return errs.Newf(errs.PrecheckFailed, "%s 的后备镜像是 %s，不是这台实例镜像目录里的 %s，不能复制", path, b, want).
-			WithAdvice("这个覆盖层要保留指向系统镜像的后备，拍平后副本开不了机")
+		return errs.Newf(errs.PrecheckFailed, "%s 的后备镜像是 %s，不是这台实例镜像目录里的 %s", path, b, want).
+			WithAdvice("请保留原来的实例文件和系统镜像")
 	}
 	if fi, err := os.Stat(want); err != nil || !fi.Mode().IsRegular() {
-		return errs.Newf(errs.PrecheckFailed, "%s 的后备镜像 %s 不存在，不能复制", path, want).
+		return errs.Newf(errs.PrecheckFailed, "%s 的后备镜像 %s 不存在", path, want).
 			WithAdvice("先补全系统镜像组件")
 	}
 	return nil

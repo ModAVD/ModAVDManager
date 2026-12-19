@@ -392,6 +392,15 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				!opt.installerXStockRecovery && m.installerXPending(i) {
 				return emuboot.Attempt{}, installerXRecoveryError(i, "false", errInstallerXUnsafe)
 			}
+			if inst.Engine == engine.Next {
+				spec, err := strictEngine(inst)
+				if err == nil {
+					err = m.checkBootSharedOverlays(ctx, inst, spec)
+				}
+				if err != nil {
+					return emuboot.Attempt{}, err
+				}
+			}
 			// no qemu: a marker left here names a boot that is over
 			m.removeSetupMarker(i)
 			m.readiness().Remove(i)

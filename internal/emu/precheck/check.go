@@ -468,7 +468,8 @@ func precheckSummary(items []CheckItem) string {
 	return "ModAVD 开机前检查：" + strings.Join(parts, "；")
 }
 
-func pathIsASCII(s string) bool {
+// PathIsASCII is the root path rule shared by boot and offline move preparation.
+func PathIsASCII(s string) bool {
 	for k := 0; k < len(s); k++ {
 		if s[k] >= 0x80 {
 			return false
@@ -478,7 +479,7 @@ func pathIsASCII(s string) bool {
 }
 
 func pathItem(dir string) CheckItem {
-	if pathIsASCII(dir) {
+	if PathIsASCII(dir) {
 		return CheckItem{ID: "path", Title: "目录路径", OK: checkOK(true), Blocking: true, Reason: dir}
 	}
 	return CheckItem{

@@ -57,6 +57,10 @@ type boundStartupInfo struct {
 // The job is unnamed and non-inheritable; only this invocation owns its handle.
 // See https://devblogs.microsoft.com/oldnewthing/20230209-00/?p=107812/.
 func startBound(exe string, args []string, files [3]*os.File) (*os.Process, syscall.Handle, error) {
+	return startBoundInDir(exe, "", args, files)
+}
+
+func startBoundInDir(exe, dir string, args []string, files [3]*os.File) (*os.Process, syscall.Handle, error) {
 	job, _, err := procCreateJobObjectW.Call(0, 0)
 	if job == 0 {
 		return nil, 0, fmt.Errorf("CreateJobObject: %w", err)
@@ -132,8 +136,15 @@ func startBound(exe string, args []string, files [3]*os.File) (*os.Process, sysc
 	si.Cb = uint32(unsafe.Sizeof(si))
 	si.Flags = syscall.STARTF_USESTDHANDLES
 	si.StdInput, si.StdOutput, si.StdErr = handles[0], handles[1], handles[2]
+	var cwd *uint16
+	if dir != "" {
+		cwd, err = syscall.UTF16PtrFromString(dir)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
 	var pi syscall.ProcessInformation
-	err = syscall.CreateProcess(application, command, nil, nil, true, HideConsole|extendedStartupInfoPresent, nil, nil, &si.StartupInfo, &pi)
+	err = syscall.CreateProcess(application, command, nil, nil, true, HideConsole|extendedStartupInfoPresent, nil, cwd, &si.StartupInfo, &pi)
 	runtime.KeepAlive(attributes)
 	runtime.KeepAlive(handles)
 	runtime.KeepAlive(&h)
@@ -181,7 +192,12 @@ func waitBound(ctx context.Context, p *os.Process, job syscall.Handle) (state *o
 // with the calling process, even on TerminateProcess or a console-window close.
 // Cancellation terminates only this invocation's job and waits for the child to exit.
 // A nil state denotes a launch failure; a nonzero exit retains state and output.
-func RunBound(ctx context.Context, exe string, args ...string) (stdout, stderr []byte, state *os.ProcessState, err error) {
+func RunBound(ctx context.Context, exe string, args ...string) ([]byte, []byte, *os.ProcessState, error) {
+	return RunBoundInDir(ctx, exe, "", args...)
+}
+
+// RunBoundInDir sets the helper's directory without changing the manager's current directory.
+func RunBoundInDir(ctx context.Context, exe, dir string, args ...string) (stdout, stderr []byte, state *os.ProcessState, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, nil, err
 	}
@@ -202,7 +218,7 @@ func RunBound(ctx context.Context, exe string, args ...string) (stdout, stderr [
 	}
 	defer re.Close()
 	defer we.Close()
-	p, job, err := startBound(exe, args, [3]*os.File{in, wo, we})
+	p, job, err := startBoundInDir(exe, dir, args, [3]*os.File{in, wo, we})
 	if err != nil {
 		return nil, nil, nil, err
 	}

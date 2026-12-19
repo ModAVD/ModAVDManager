@@ -334,6 +334,28 @@ func DiskFree(path string) (uint64, error) {
 // via GetVolumePathNameW (path -> the volume's mount point) then GetVolumeInformationW. Compact uses it to run only
 // on journaled file systems, where a write-through replace is a single transaction and the swap is atomic.
 func VolumeFileSystem(path string) (string, error) {
+	name, err := VolumeMountPath(path)
+	if err != nil {
+		return "", err
+	}
+	mount, err := syscall.UTF16PtrFromString(name)
+	if err != nil {
+		return "", err
+	}
+	fsName := make([]uint16, 64)
+	if r, e := call(procGetVolumeInformationW, uintptr(unsafe.Pointer(mount)), 0, 0, 0, 0, 0,
+		uintptr(unsafe.Pointer(&fsName[0])), uintptr(len(fsName))); r == 0 {
+		return "", errs.Wrap(errs.Internal, e, fmt.Sprintf("读不到 %s 所在卷的文件系统: %v", path, e))
+	}
+	fs := syscall.UTF16ToString(fsName)
+	if fs == "" {
+		return "", errs.Newf(errs.Internal, "读不到 %s 所在卷的文件系统：系统没给出名字", path)
+	}
+	return fs, nil
+}
+
+// VolumeMountPath returns the actual volume mount point, including mounted subvolumes.
+func VolumeMountPath(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", errs.Wrap(errs.Internal, err, fmt.Sprintf("路径 %s 不可用: %v", path, err))
@@ -347,17 +369,7 @@ func VolumeFileSystem(path string) (string, error) {
 		uintptr(len(mount))); r == 0 {
 		return "", errs.Wrap(errs.Internal, e, fmt.Sprintf("找不到 %s 所在的卷: %v", path, e))
 	}
-	fsName := make([]uint16, 64)
-	if r, e := call(procGetVolumeInformationW, uintptr(unsafe.Pointer(&mount[0])), 0, 0, 0, 0, 0,
-		uintptr(unsafe.Pointer(&fsName[0])), uintptr(len(fsName))); r == 0 {
-		return "", errs.Wrap(errs.Internal, e, fmt.Sprintf("读不到 %s 所在卷的文件系统: %v", path, e))
-	}
-	name := syscall.UTF16ToString(fsName)
-	if name == "" {
-		// seen once on a CI runner (ModAVD/ModAVD#142): success without a name would read "数据盘所在卷是 ，"
-		return "", errs.Newf(errs.Internal, "读不到 %s 所在卷的文件系统：系统没给出名字", path)
-	}
-	return name, nil
+	return syscall.UTF16ToString(mount), nil
 }
 
 // GetCompressedFileSize is the bytes the file at path really occupies on the volume (GetCompressedFileSizeW): for a
