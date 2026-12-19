@@ -8,10 +8,13 @@ import (
 
 const (
 	SchemaVersion  = 1
+	MacroVersion   = 2
+	MacroFormat    = "modavd-macro"
 	ExchangeFormat = "modavd-keymap"
 	MaxBytes       = 8 << 20
 	MaxRevision    = (1 << 53) - 1
 	maxProfiles    = 128
+	maxMacros      = 128
 	maxBindings    = 256
 	maxName        = 128
 )
@@ -28,20 +31,24 @@ type Document struct {
 	ShowHints         bool               `json:"showHints"`
 	HintOpacity       float64            `json:"hintOpacity"`
 	Profiles          []Profile          `json:"profiles"`
+	Macros            []Macro            `json:"macros,omitzero"`
+	V1BackupRevision  *int64             `json:"v1BackupRevision,omitempty"`
 	ReplacementBackup *ReplacementBackup `json:"replacementBackup,omitempty"`
 }
 
 type ReplacementBackup struct {
-	Profile          Profile `json:"profile"`
-	ReplacedRevision int64   `json:"replacedRevision"`
-	Enabled          *bool   `json:"enabled,omitempty"`
-	ActiveProfileID  string  `json:"activeProfileId,omitempty"`
+	Profile          Profile  `json:"profile"`
+	AddedMacroIDs    []string `json:"addedMacroIds,omitempty"`
+	ReplacedRevision int64    `json:"replacedRevision"`
+	Enabled          *bool    `json:"enabled,omitempty"`
+	ActiveProfileID  string   `json:"activeProfileId,omitempty"`
 }
 
 type Exchange struct {
 	Format        string    `json:"format"`
 	SchemaVersion int       `json:"schemaVersion"`
-	Profiles      []Profile `json:"profiles"`
+	Profiles      []Profile `json:"profiles,omitzero"`
+	Macros        []Macro   `json:"macros,omitzero"`
 }
 
 type Profile struct {
@@ -93,6 +100,7 @@ type Action struct {
 	DurationMS int       `json:"durationMs,omitempty"`
 	Key        string    `json:"key,omitempty"`
 	Steps      []Step    `json:"steps,omitempty"`
+	MacroID    string    `json:"macroId,omitempty"`
 	Mode       string    `json:"mode,omitempty"`
 }
 
@@ -150,16 +158,25 @@ func DecodeExchange(r io.Reader) (Exchange, error) {
 	if err := decode(r, &e); err != nil {
 		return Exchange{}, err
 	}
+	if e.Format == MacroFormat {
+		if e.SchemaVersion != MacroVersion || e.Profiles != nil || len(e.Macros) == 0 {
+			return Exchange{}, invalid("macros", "独立宏文件只能包含非空的 v2 宏列表")
+		}
+		if err := validateLibrary(e.SchemaVersion, e.Macros, nil, false); err != nil {
+			return Exchange{}, err
+		}
+		return e, nil
+	}
 	if e.Format != ExchangeFormat {
 		return Exchange{}, invalid("format", "不是 ModAVD 原生方案文件")
-	}
-	if e.SchemaVersion != SchemaVersion {
-		return Exchange{}, invalid("schemaVersion", "不支持此按键映射格式版本")
 	}
 	if len(e.Profiles) == 0 {
 		return Exchange{}, invalid("profiles", "交换文件需要至少一套方案")
 	}
 	if err := validateProfiles(e.Profiles, false); err != nil {
+		return Exchange{}, err
+	}
+	if err := validateLibrary(e.SchemaVersion, e.Macros, e.Profiles, false); err != nil {
 		return Exchange{}, err
 	}
 	return e, nil

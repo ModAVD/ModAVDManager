@@ -27,6 +27,15 @@ func TestEmulatorKeymapProtocolOnMainWindow(t *testing.T) {
 	if !EmulatorWindowKeymapProtocol(f.PID) {
 		t.Fatal("main window's protocol was not found")
 	}
+	for _, hwnd := range []uintptr{f.Tool, f.Main} {
+		if ok, _, err := procSetPropW.Call(hwnd, uintptr(unsafe.Pointer(keymapWindowEpochProperty)), 3); ok == 0 {
+			t.Fatal(err)
+		}
+		if EmulatorWindowKeymapEpoch(f.PID, 3) != (hwnd == f.Main) || EmulatorWindowKeymapEpoch(f.PID, 2) ||
+			EmulatorWindowKeymapProtocol(f.PID) != (hwnd == f.Tool) {
+			t.Fatal("guest epoch must match on the same main window")
+		}
+	}
 }
 
 func TestKeymapProtocolUsesMarkedWindowRegardlessOfInstanceTitle(t *testing.T) {

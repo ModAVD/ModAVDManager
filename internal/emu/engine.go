@@ -159,6 +159,7 @@ func engineCaps(k engine.Kind) EngineCaps {
 			Grow:         spec.Disk.Grow,
 		},
 		Keymap:          spec.Features.Keymap,
+		KeymapManage:    hostOK && root.CurrentPlatform().Windows() && (spec.Features.Keymap || k == engine.Next),
 		MemoryChoices:   spec.MemoryChoices,
 		DefaultMemoryMB: spec.DefaultMemoryMB,
 	}

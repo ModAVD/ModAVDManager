@@ -282,6 +282,12 @@ func TestSDKSpecDataDisk(t *testing.T) {
 func TestEngineCaps(t *testing.T) {
 	classic := engineCaps(engine.Classic)
 	next := engineCaps(engine.Next)
+	for _, kind := range []engine.Kind{engine.Classic, engine.Next, engine.Unknown, "bogus"} {
+		want := root.CurrentPlatform().Windows() && (kind == engine.Classic || kind == engine.Next)
+		if got := engineCaps(kind).KeymapManage; got != want {
+			t.Errorf("engineCaps(%q).KeymapManage = %v, want %v", kind, got, want)
+		}
+	}
 	if root.CurrentPlatform().Linux() {
 		if classic.Known || classic.Boot || classic.Resume {
 			t.Fatalf("unexpected classic capabilities: %+v", classic)

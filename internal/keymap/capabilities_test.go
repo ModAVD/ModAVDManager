@@ -163,10 +163,10 @@ func TestLiveWindowProtocolRechecksIdentity(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := keymapSnapshot{
-				windowProtocol: func(pid uint32) bool { return tc.hwnd && pid == tc.process.PID },
+				windowProtocol: func(pid, epoch uint32) bool { return tc.hwnd && pid == tc.process.PID && epoch == 0 },
 				findProcess:    func(pid uint32) (host.Process, bool) { return tc.current, tc.found && pid == tc.process.PID },
 			}
-			if got := liveWindowSupportsProtocol(tc.kind, tc.process, s); got != tc.want {
+			if got := liveWindowSupportsProtocol(tc.kind, tc.process, s, 0); got != tc.want {
 				t.Fatalf("protocol verified = %t, want %t", got, tc.want)
 			}
 		})

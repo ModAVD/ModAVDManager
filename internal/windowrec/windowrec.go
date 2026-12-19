@@ -26,6 +26,8 @@ type Record struct {
 	PID     uint32 `json:"pid"`
 	Created uint64 `json:"created"`
 	Engine  string `json:"engine"`
+	// Identifies this managed keymap launch even if the guest stays up.
+	KeymapSession string `json:"keymap_session,omitempty"`
 	// The engine boot it belongs to, named as the setup marker names one:
 	// qemu's identity, or the launcher's before qemu is known.
 	QemuPID         uint32 `json:"qemu_pid,omitempty"`

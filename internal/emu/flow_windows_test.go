@@ -7761,6 +7761,7 @@ func TestNextWindowProgramKeymapGate(t *testing.T) {
 	t.Setenv("MODAVD_KEYMAP_DOCUMENT", "unrelated-inherited-document")
 	t.Setenv("MODAVD_KEYMAP_MANAGER_PROTOCOL", "9")
 	t.Setenv("MODAVD_KEYMAP_CAPABILITY_REPORT", "unrelated-inherited-report")
+	t.Setenv("MODAVD_KEYMAP_NEXT", "unrelated-inherited-context")
 	for _, tc := range []struct {
 		name, action    string
 		enabled, attach bool
@@ -7776,9 +7777,21 @@ func TestNextWindowProgramKeymapGate(t *testing.T) {
 			if err := os.WriteFile(path, []byte(doc), 0600); err != nil {
 				t.Fatal(err)
 			}
-			env, err := m.windowProgramEnv(i)
+			env, session, err := m.windowProcess().Environment(i)
 			if err != nil {
 				t.Fatal(err)
+			}
+			var next struct {
+				Protocol, Instance           int
+				Session, Document, Root, CLI string
+				MaxSchemaVersion             int
+				Features                     []string
+			}
+			raw, ok := lastEnv(env, "MODAVD_KEYMAP_NEXT")
+			if !ok || json.Unmarshal([]byte(raw), &next) != nil || next.Protocol != 1 || session == "" ||
+				next.MaxSchemaVersion != keymap.MacroVersion || !slices.Contains(next.Features, keymap.PressReleaseFeature) ||
+				next.Session != session || next.Document != path || next.Root != m.Root.Dir || next.Instance != i || !filepath.IsAbs(next.CLI) {
+				t.Fatalf("missing or mismatched managed window context: %+v", next)
 			}
 			for k, want := range map[string]string{
 				"MODAVD_KEYMAP_DOCUMENT":          path,
@@ -7866,8 +7879,11 @@ func (m *Manager) readWindowRecord(i int) (windowRecord, bool) { return m.window
 func (m *Manager) writeWindowRecord(i int, r windowRecord) error {
 	return m.windowProcess().Write(i, r)
 }
-func (m *Manager) windowLogPath(i int) string               { return m.windowProcess().LogPath(i) }
-func (m *Manager) windowProgramEnv(i int) ([]string, error) { return m.windowProcess().Environment(i) }
+func (m *Manager) windowLogPath(i int) string { return m.windowProcess().LogPath(i) }
+func (m *Manager) windowProgramEnv(i int) ([]string, error) {
+	env, _, err := m.windowProcess().Environment(i)
+	return env, err
+}
 
 // ==================== window_test.go ====================
 // An instance whose qemu does not run has no window to show or hide: zero windows, no error, no warning (scripts call

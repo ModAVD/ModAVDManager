@@ -53,7 +53,8 @@ func TestInvalidExchange(t *testing.T) {
 	data, _ := fixture(t)
 	source := string(data)
 	cases := []struct{ name, from, to, problem string }{
-		{"unknown version", `"schemaVersion": 1`, `"schemaVersion": 2`, "schemaVersion"},
+		{"unknown version", `"schemaVersion": 1`, `"schemaVersion": 3`, "schemaVersion"},
+		{"missing macro library", `"schemaVersion": 1`, `"schemaVersion": 2`, "macros"},
 		{"unknown extension", `"schemaVersion": 1`, `"schemaVersion": 1, "next": {}`, "unknown field"},
 		{"duplicate member", `"schemaVersion": 1`, `"schemaVersion": 1, "SchemaVersion": 2`, "duplicate key"},
 		{"exchange field case", `"schemaVersion"`, `"schemaversion"`, "schemaversion"},

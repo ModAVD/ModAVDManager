@@ -18,8 +18,9 @@ const (
 type VendorFamily string
 
 const (
-	FamilyMuMuJSON    VendorFamily = "mumu-keymaps-json"
-	FamilyLDPlayerKMP VendorFamily = "ldplayer-keyboard-mappings-json"
+	FamilyMuMuJSON      VendorFamily = "mumu-keymaps-json"
+	FamilyLDPlayerKMP   VendorFamily = "ldplayer-keyboard-mappings-json"
+	FamilyLDPlayerMacro VendorFamily = "ldplayer-macro-text"
 )
 
 type VendorReason string
@@ -33,6 +34,7 @@ const (
 	VendorIncompatibleRetrigger     VendorReason = "incompatible_retrigger"
 	VendorIncompatibleSharedTouch   VendorReason = "incompatible_shared_touch"
 	VendorIncompatibleKeyCancel     VendorReason = "incompatible_key_cancel"
+	VendorIncompatibleKeyOutput     VendorReason = "incompatible_key_output"
 	VendorRuntimeCapabilityRequired VendorReason = "runtime_capability_required"
 	VendorLayoutRequired            VendorReason = "keyboard_layout_required"
 	VendorInvalidGeometry           VendorReason = "invalid_geometry"
@@ -133,6 +135,7 @@ type VendorPreview struct {
 	SourceHash    string       `json:"sourceHash,omitempty"`
 	CandidateHash string       `json:"candidateHash,omitempty"`
 	DraftHash     string       `json:"draftHash,omitempty"`
+	MacroDraft    bool         `json:"macroDraft,omitempty"`
 	Viewport      *Viewport    `json:"viewport,omitempty"`
 	Rows          []VendorRow  `json:"rows"`
 	Candidate     *Exchange    `json:"candidate,omitempty"`
@@ -211,6 +214,7 @@ func vendorFamily(source VendorSource) VendorFamily {
 type vendorKeyIndex struct {
 	counts    map[string]int
 	ownerRows map[string]int
+	cyclic    map[int]bool
 }
 
 func indexVendorKeys(controls []vendorControl) vendorKeyIndex {
@@ -233,7 +237,9 @@ func indexVendorKeys(controls []vendorControl) vendorKeyIndex {
 			}
 		}
 	}
-	return vendorKeyIndex{counts: counts, ownerRows: ownerRows}
+	keys := vendorKeyIndex{counts: counts, ownerRows: ownerRows}
+	keys.cyclic = keys.macroCycles(controls)
+	return keys
 }
 
 func buildVendorPreview(source VendorSource, family VendorFamily, input vendorProfile, capabilities Capabilities) (VendorPreview, error) {
@@ -292,7 +298,7 @@ func (row VendorRow) omission() VendorOmission {
 	switch reason {
 	case VendorInvalidGeometry:
 		reason = VendorUnsupportedOptions
-	case VendorIncompatibleRetrigger, VendorIncompatibleSharedTouch, VendorIncompatibleKeyCancel, VendorRuntimeCapabilityRequired:
+	case VendorIncompatibleRetrigger, VendorIncompatibleSharedTouch, VendorIncompatibleKeyCancel, VendorIncompatibleKeyOutput, VendorRuntimeCapabilityRequired:
 		reason = VendorUnsupportedAction
 	}
 	return VendorOmission{Row: row.Row, Reason: reason}

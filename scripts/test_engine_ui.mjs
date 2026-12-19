@@ -635,7 +635,7 @@ test('preview off: even an engine value adds no mark', async () => {
 
 const NEXT_CAPS = { known: true, clone: true, boot: false, resume: false, bridge: false, play_store: true, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
-  disk: { info: true, compact: true, trim: true, download_disk: true, grow: false }, keymap: false };
+  disk: { info: true, compact: true, trim: true, download_disk: true, grow: false }, keymap: false, keymap_manage: true };
 const UNKNOWN_CAPS = { known: false, clone: false, boot: false, resume: false, bridge: false, play_store: false, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
   disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
@@ -660,9 +660,27 @@ test('the Play image menu offers offline compaction and clone without store tran
   // a running instance is offered too now: the reclaim shuts it down and starts it again
   assert.equal(on.named('整理磁盘').disabled, false);
   for (const label of ['补全 Google Play 商店…', '移除 Google Play 商店…', '启用 KernelSU（实验）…',
-    '恢复更新前的执行桥', '开启报告 GLES 3.2（实验）…', '按应用走代理…', '按键映射…']) {
+    '恢复更新前的执行桥', '开启报告 GLES 3.2（实验）…', '按应用走代理…']) {
     assert.equal(off.labels.includes(label), false, label);
     assert.equal(on.labels.includes(label), false, label);
+  }
+  for (const m of [off, on]) {
+    assert.equal(m.named('按键映射…')?.disabled, false);
+    assert.equal(m.labels.indexOf('按键映射…'), m.labels.indexOf('设置…') + 1);
+    m.S.list.keymap_supported = false;
+    assert.ok(!m.mod.menuItems({ i: 3, inst: m.inst }).some(x => x?.label === '按键映射…'));
+  }
+});
+
+test('keymap management falls back to the previous menu flag only for older engines', async () => {
+  for (const [caps, shown] of [
+    [{ known: true, keymap: true }, true],
+    [{ known: true, keymap: false }, false],
+    [{ known: true, keymap: true, keymap_manage: false }, false],
+    [{ ...UNKNOWN_CAPS, keymap_manage: true }, false],
+  ]) {
+    const m = await menu({ status: 'offline', running: false }, { caps });
+    assert.equal(m.labels.includes('按键映射…'), shown);
   }
 });
 

@@ -276,28 +276,29 @@ func (m *ProcService) Check(i int, q *host.Process) (host.Process, windowrec.Rec
 // ANDROID_TMP, the private adb server port among them), the selected layout's Qt locations
 // (RuntimeEnv), and the keymap context. A keymap that cannot be handed over is a
 // warning, not a reason not to open the window.
-func (m *ProcService) Environment(i int) ([]string, error) {
+func (m *ProcService) Environment(i int) ([]string, string, error) {
 	env, err := m.EngineEnv(i)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	env = RuntimeEnv(m.Root, env)
 	env = windowfps.Environment(env, windowfps.Enabled(m.Root.InstanceMeta(i)))
 	if !root.CurrentPlatform().Windows() {
-		return env, nil
+		return env, "", nil
 	}
 	lock, err := m.Root.LockInstanceConfig(i)
 	if err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的按键映射没交给窗口程序（%v），窗口照常打开", i, err)
-		return env, nil
+		return env, "", nil
 	}
 	defer lock.Unlock()
-	attach, err := keymap.CheckNextLaunch(m.Root, i)
+	legacy, err := keymap.CheckNextLaunch(m.Root, i)
 	if err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的按键映射没交给窗口程序（%v），窗口照常打开", i, err)
-		attach = false
+		return env, "", nil
 	}
-	return append(env, hostlaunch.KeymapEnv(m.Root, i, attach)...), nil
+	extra, session := hostlaunch.NextKeymapEnv(m.Root, i, legacy)
+	return append(env, extra...), session, nil
 }
 
 // RuntimeEnv points Qt and WebEngine at the chosen window
@@ -357,7 +358,7 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
 		return host.Process{}, false
 	}
-	env, err := m.Environment(i)
+	env, session, err := m.Environment(i)
 	if err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
 		return host.Process{}, false
@@ -391,7 +392,8 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 	}
 	boot := m.BootIdentity(i, q)
 	rec := windowrec.Record{PID: p.PID, Created: p.Created, Engine: string(engine.Next),
-		QemuPID: boot.QemuPID, QemuCreated: boot.QemuCreated,
+		KeymapSession: session,
+		QemuPID:       boot.QemuPID, QemuCreated: boot.QemuCreated,
 		EmulatorPID: boot.EmulatorPID, EmulatorCreated: boot.EmulatorCreated}
 	if err := m.Write(i, rec); err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的窗口程序已启动（pid %d），但 PID 没记下来（%v），之后可能认不出它", i, p.PID, err)

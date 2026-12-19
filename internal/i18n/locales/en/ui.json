@@ -1,4 +1,6 @@
 {
+  "来源实例的方案已变化，请重新选择": "The source profiles have changed. Select the profile again.",
+  "请重新确认导出范围": "Confirm the export selection again",
   "修改应用 root 设置": "Change root access for apps",
   "正在修改应用 root 设置": "Changing root access for apps",
   "请指定 enabled 为 true 或 false": "Set enabled to true or false.",
