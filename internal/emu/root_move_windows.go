@@ -19,6 +19,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/jsonord"
 	"modavd/internal/root"
 	"modavd/internal/win"
 )
@@ -40,8 +41,8 @@ func (m *Manager) PrepareRootMove(ctx context.Context, target string) (*RootMove
 	if err != nil {
 		return nil, err
 	}
-	if !strings.EqualFold(m.Root.RuntimeSDK(), filepath.Join(m.Root.Dir, "sdk")) {
-		return nil, errs.New(errs.PrecheckFailed, "准备移动整包要求使用包内的 SDK，不能使用外部 SDK")
+	if err := checkRootMoveSDK(m.Root); err != nil {
+		return nil, err
 	}
 	if err := m.Root.CheckPorts(); err != nil {
 		return nil, err
@@ -152,6 +153,26 @@ func (m *Manager) PrepareRootMove(ctx context.Context, target string) (*RootMove
 		out.Backups = append(out.Backups, rel)
 	}
 	return out, nil
+}
+
+// Check the stored path, not RuntimeSDK: an absolute path may point at this
+// package's SDK now and still point at the old directory after the rename.
+func checkRootMoveSDK(r *root.Root) error {
+	v, err := r.ReadMetadata()
+	if err != nil {
+		return err
+	}
+	sdk := v.Obj().Get("sdkRoot")
+	if sdk.Kind() == jsonord.Null {
+		return nil
+	}
+	if s, ok := sdk.Str(); ok {
+		s = root.PyStrip(s)
+		if s == "" || strings.EqualFold(filepath.Clean(s), root.SDKDir) {
+			return nil
+		}
+	}
+	return errs.New(errs.PrecheckFailed, "准备移动整包时，mas-avd.json 的 sdkRoot 必须留空或设为相对路径 sdk")
 }
 
 func (m *Manager) rootMoveProcesses(includeADB bool) error {

@@ -1667,7 +1667,7 @@
   "不要移动目录，请保留原件和回退副本": "Do not move the folder. Preserve the originals and rollback copies",
   "准备期间原磁盘文件发生变化，已停止移动准备": "An original disk file changed during preparation, so move preparation stopped",
   "准备移动整包目前仅支持 Windows": "Preparing a package move is currently supported only on Windows",
-  "准备移动整包要求使用包内的 SDK，不能使用外部 SDK": "Preparing a package move requires the package's own SDK, not an external SDK",
+  "准备移动整包时，mas-avd.json 的 sdkRoot 必须留空或设为相对路径 sdk": "To prepare a package move, leave sdkRoot in mas-avd.json unset or set it to the relative path sdk",
   "发现未识别的实例文件 %s，未准备移动": "Unrecognized instance file %s. The package was not prepared for a move",
   "只支持包内标准镜像、已初始化的新引擎实例；若已改名且原文件仍在，请先恢复原目录": "Only initialized Next instances using the standard bundled image are supported. If you already renamed the folder and its files are intact, restore its original location first",
   "如果刚移动或重命名整包，且原实例文件尚未改动，请关掉管理器，把原文件夹移回旧位置或改回原名。不要删除实例磁盘": "If you moved or renamed the package and its instance files are unchanged, exit the manager and restore the folder's original location or name. Do not delete the instance disks",

@@ -2,6 +2,7 @@ package emu
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -14,10 +15,13 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
+	"modavd/internal/root"
 )
 
 func TestPrepareRootMoveTargetKeepsSameVolumeAndBootablePath(t *testing.T) {
-	parent := t.TempDir()
+	// GitHub's Windows runner can put TEMP under the 8.3 alias RUNNER~1.
+	// This fixture exercises a valid NTFS move, not an alias to the root.
+	parent := rootMoveTestDir(t)
 	src := filepath.Join(parent, "old")
 	if err := os.Mkdir(src, 0755); err != nil {
 		t.Fatal(err)
@@ -30,6 +34,82 @@ func TestPrepareRootMoveTargetKeepsSameVolumeAndBootablePath(t *testing.T) {
 	name := filepath.Join(parent, "new")
 	if got, err := checkRootMoveTarget(src, name); err != nil || got != name {
 		t.Fatalf("same-volume destination: %q %v", got, err)
+	}
+}
+
+func rootMoveTestDir(t *testing.T) string {
+	t.Helper()
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parent
+}
+
+func TestPrepareRootMoveSDKConfiguration(t *testing.T) {
+	r, err := root.New(rootMoveTestDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkRootMoveSDK(r); err != nil {
+		t.Fatalf("default with no metadata: %v", err)
+	}
+	for _, tt := range []struct {
+		name     string
+		value    any
+		portable bool
+	}{
+		{"null", nil, true},
+		{"empty", " ", true},
+		{"relative", "sdk", true},
+		{"relative uppercase", ` .\SDK `, true},
+		{"absolute local", r.SDK(), false},
+		{"relative via old root", filepath.Join("..", filepath.Base(r.Dir), root.SDKDir), false},
+		{"external", `..\other-sdk`, false},
+		{"wrong type", true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			b, err := json.Marshal(map[string]any{"sdkRoot": tt.value})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, r.MetadataPath(), string(b))
+			err = checkRootMoveSDK(r)
+			if tt.portable && err != nil || !tt.portable && errs.CodeOf(err) != errs.PrecheckFailed {
+				t.Fatalf("portable=%t, got %v", tt.portable, err)
+			}
+		})
+	}
+}
+
+func TestPrepareRootMoveRejectsAbsoluteLocalSDKBeforeChanges(t *testing.T) {
+	parent := rootMoveTestDir(t)
+	src := filepath.Join(parent, "old")
+	disk := filepath.Join(src, "avd", "mas_0.avd", "userdata.img.qcow2")
+	writeTestFile(t, disk, "ordinary data fixture")
+	r, err := root.New(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(map[string]string{"sdkRoot": r.SDK()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, r.MetadataPath(), string(b))
+	before, err := os.Stat(disk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := New(r, nil).PrepareRootMove(t.Context(), filepath.Join(parent, "new"))
+	if got != nil || errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(err.Error(), "sdkRoot") {
+		t.Fatalf("absolute package SDK must fail before preparation: %v %v", got, err)
+	}
+	after, err := os.Stat(disk)
+	if err != nil || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatalf("original disk was changed: %v", err)
+	}
+	if current, err := os.ReadFile(r.MetadataPath()); err != nil || string(current) != string(b) {
+		t.Fatalf("configuration was changed: %v", err)
 	}
 }
 
