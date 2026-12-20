@@ -1777,6 +1777,7 @@ test('Next previews native profiles, selects only the imported copy, and recover
   const guest = { id: 'copy', name: 'Imported', viewport: { width: 720, height: 1280, rotation: 90 },
     bindings: [{ action: { type: 'guestKey', key: 'ESCAPE' } }] };
   let saved = { revision: 5, enabled: true, activeProfileId: 'old', profiles: [old] };
+  const instance = { engine: 'next', window: true, config: { width: 1280, height: 720, orientation: 'landscape' } };
   const caps = { source: 'live', protocol: 1, execute: ['guestKey.v1'], edit: [], guestKeys: ['ESCAPE'],
     runtime: { state: 'active', activeProfileId: 'old', appliedRevision: 5 } };
   let writes = 0, previewed;
@@ -1803,7 +1804,7 @@ test('Next previews native profiles, selects only the imported copy, and recover
       },
     } },
     'dom.js': dom, 'ui.js': dialogs(r), 'format.js': { quoted: () => 'Next' },
-    'store.js': { S: {}, instance: () => ({ engine: 'next', config: { width: 1280, height: 720, orientation: 'landscape' } }) },
+    'store.js': { S: {}, instance: () => instance },
     'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]) },
   }, { Blob, structuredClone });
   await mod.openKeymap(1);
@@ -1834,9 +1835,17 @@ test('Next previews native profiles, selects only the imported copy, and recover
   saved = { schemaVersion: 1, revision: 7, enabled: true, activeProfileId: 'copy', profiles: [guest] };
   delete caps.runtime;
   const reload = all(body).find(x => x.textContent === '重新加载');
+  instance.window = false;
+  for (const source of ['offline', 'unknown']) {
+    caps.source = source;
+    await reload.dispatch('click');
+    assert.doesNotMatch(body.textContent, /旧版窗口不会加载|更新窗口组件/);
+  }
+  instance.window = true;
   await reload.dispatch('click');
   assert.match(body.textContent, /旧版窗口不会加载含 Android 返回的方案.*更新窗口组件.*不启用/);
   assert.equal(writes, 1);
+  caps.source = 'live';
   caps.runtime = { state: 'active', activeProfileId: 'copy', appliedRevision: 7 };
   await reload.dispatch('click');
   assert.match(body.textContent, /「Imported」已生效/);
