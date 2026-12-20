@@ -1,4 +1,7 @@
 {
+  "当前窗口无法确认备份中的 Android 返回操作。保留原按键并停用映射？也可以取消，打开配套窗口后重试。": "The current window cannot verify Android Back in the backup. Restore the bindings with mapping disabled? You can also cancel and retry with the matching window open.",
+  "停用映射并恢复": "Restore with mapping off",
+  "已恢复原方案，按键映射已停用。": "Profiles restored. Key mapping is off.",
   "录入按键": "Capture key",
   "取消录入": "Cancel capture",
   "按下再松开一个键，可同时按 Ctrl、Shift 或 Alt。": "Press and release a key, optionally with Ctrl, Shift or Alt.",

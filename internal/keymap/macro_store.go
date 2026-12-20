@@ -136,6 +136,16 @@ func saveMigrationBackup(ctx context.Context, path string, doc Document) error {
 // RestoreV1 is a new write, not a rollback of the concurrency counter. A
 // pre-existing v1 replacement remains undoable at the restored revision.
 func RestoreV1(ctx context.Context, r *root.Root, index int, expected int64) (Document, error) {
+	return restoreV1(ctx, r, index, expected, false)
+}
+
+// RestoreV1Disabled keeps the bindings without selecting a profile for a
+// window that cannot verify the snapshot's guest keys.
+func RestoreV1Disabled(ctx context.Context, r *root.Root, index int, expected int64) (Document, error) {
+	return restoreV1(ctx, r, index, expected, true)
+}
+
+func restoreV1(ctx context.Context, r *root.Root, index int, expected int64, disabled bool) (Document, error) {
 	return update(ctx, r, index, expected, func(doc *Document) error {
 		missing := errs.New(errs.NotReady, "没有可用的升级前 v1 备份")
 		if doc.SchemaVersion != MacroVersion || doc.V1BackupRevision == nil {
@@ -152,6 +162,13 @@ func RestoreV1(ctx context.Context, r *root.Root, index int, expected int64) (Do
 		}
 		if v1.ReplacementBackup != nil {
 			v1.ReplacementBackup.ReplacedRevision = expected + 1
+		}
+		if disabled {
+			v1.Enabled, v1.ActiveProfileID = false, ""
+			// Undo must not revive a selection the user just cleared.
+			if b := v1.ReplacementBackup; b != nil {
+				b.Enabled, b.ActiveProfileID = new(false), ""
+			}
 		}
 		*doc = v1
 		return nil

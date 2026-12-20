@@ -248,7 +248,18 @@ func documentRequiresGuestKey(d Document) bool {
 // On downgrade keep unsupported profiles available for export. They must match
 // the stored profiles, even when the draft disables mapping in the same write.
 func (c Capabilities) checkGuestKeyWrite(before Document, after *Document, kind engine.Kind) error {
+	// Only RestoreV1 can cross this boundary. A validated snapshot may
+	// contain profiles since edited or removed in v2. Keeping them dormant
+	// is safe even offline. A later activation is a normal v1 write.
+	restore := kind == engine.Next && before.SchemaVersion == MacroVersion && after.SchemaVersion == SchemaVersion
+	if restore && !after.Enabled && after.ActiveProfileID == "" {
+		return nil
+	}
 	unsupported := func() error {
+		if restore {
+			return errs.WithDetail(errs.New(errs.NotReady, "当前窗口无法确认备份中的 Android 返回操作").
+				WithAdvice("请打开配套的新引擎窗口后重试，或停用映射并恢复（命令行加 --disable-mapping）"), errs.Reason, "restore_requires_disable")
+		}
 		if kind == engine.Next {
 			return errs.New(errs.NotReady, "当前窗口组件未确认支持执行和编辑 Android 返回，无法保存该方案")
 		}

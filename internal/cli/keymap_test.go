@@ -158,6 +158,8 @@ func TestKeymapCLI(t *testing.T) {
 	call(string(macro), 2, "import", "3", "--expect-revision", "6")
 	call(string(macro), 4, "import", "3", "--expect-revision", "6", "--upgrade-v2")
 	call("", 4, "restore-v1", "3", "--expect-revision", "6")
+	call("", 4, "restore-v1", "3", "--expect-revision", "6", "--disable-mapping")
+	call("", 2, "undo-replace", "3", "--expect-revision", "6", "--disable-mapping")
 	call("", 2, "restore-v1", "3", "--expect-revision", "6", "--upgrade-v2")
 	call("", 2, "export", "3", "--macro", "one", "--macros")
 	call("", 2, "export", "3", "--macros", "--profile", id)

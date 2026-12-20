@@ -117,12 +117,22 @@ export async function openKeymap(i) {
   }));
   const restore = btn('btn btn-danger-ghost', t('恢复 v1…'), () => run(async () => {
     if (!await confirmChange(t('恢复升级前的 v1 方案？当前 v2 方案和宏会先备份。'), t('恢复 v1'))) return;
-    saved = await api.post(path + '/restore-v1?revision=' + saved.revision, new Blob([]));
+    const url = path + '/restore-v1?revision=' + saved.revision;
+    let disabled = false;
+    try {
+      saved = await api.post(url, new Blob([]));
+    } catch (e) {
+      if (e.details?.reason !== 'restore_requires_disable') throw e;
+      if (!await confirmChange(t('当前窗口无法确认备份中的 Android 返回操作。保留原按键并停用映射？也可以取消，打开配套窗口后重试。'),
+        t('停用映射并恢复'))) return;
+      saved = await api.post(url + '&disabled=1', new Blob([]));
+      disabled = true;
+    }
     draft = structuredClone(saved);
     editingId = saved.activeProfileId;
     caps = await capabilities();
     conflict = false;
-    render(t('已恢复升级前的方案。'));
+    render(disabled ? t('已恢复原方案，按键映射已停用。') : t('已恢复升级前的方案。'));
   }));
   const importVendor = btn('btn btn-secondary', t('导入厂商方案…'), async () => {
     const { openVendorKeymapImport } = await import('./keymap-vendor.js');

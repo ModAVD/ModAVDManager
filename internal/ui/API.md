@@ -45,6 +45,7 @@ POST 到 `/api/keymap/native-preview` 使用与原生导入相同的校验，返
 - GET `keymap/export?macro=ID` 导出一个宏，`?macro=` 导出全部宏。`profile` 和 `macro` 互斥。指定方案只带它引用的宏，无依赖时导出 v1。跨实例复制可附上来源的 `revision=N`，期间来源版本变化返回 409。导入副本重建全部标识和内部引用。
 - POST `keymap/replace?profile=ID&revision=N` 用一套原生方案替换目标。替换当前选择会停用映射。下一次写入前可用空请求体 POST `keymap/undo-replace?revision=N`，恢复原方案和启用状态并移除替换时新增的宏。
 - 首次从 v1 升级到 v2 时，确认后在 PUT 或原生导入、替换的请求中加 `upgrade=2`。升级成功会带回 `v1BackupRevision`。用空请求体 POST `keymap/restore-v1?revision=N` 会先备份当前内容再恢复升级前文档。两次切换均产生新修订，备份失败则不切换。
+- 如果恢复时因客体 Esc 能力不足返回 `not_ready` 和 `details.reason=restore_requires_disable`，可在用户另行确认后用同一修订号追加 `&disabled=1` 重试。仅恢复接口接受该参数，保留绑定但清空启用选择。重新启用仍需窗口核验。
 - 新增、修改或启用宏要求新引擎窗口已配对，`source=live`，带 `runtime`，且 `execute`、`edit` 均含 `keymap.v2` 和 `macro.once.v2`。使用 `mode=pressRelease` 的宏还需要两处都含 `macro.pressRelease.v2`。离线时仍可停用映射和导出。参见[原生宏格式](../keymap/README.md#版本-2-的原生宏)。
 
 POST 到 `/api/keymap/vendor-preview?vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty` 可预览厂商方案。请求体是源文件，预览返回格式、逐项决定、参考画面和可用候选方案。识别的普通按键用 `key` 和 `secondKey` 返回，方向键用 `keys` 返回。支持的雷电方向盘会生成 `ldPlayerJoystick` 动作，需要支持雷电方向盘的模拟器。雷电方案在宽高同时省略时从文件读取。将文件和相同参数发到实例的 `keymap/import`，附 `revision=N` 写入独立副本。存在省略项时须显式传 `allowPartial=1`。

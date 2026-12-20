@@ -15,7 +15,7 @@ Use `modavd --root <root> keymap` followed by one of these actions. Pass UTF-8 J
 | `import <i> --expect-revision N` | Exchange file | Saved document with new profile and binding IDs |
 | `replace <i> --expect-revision N --profile ID` | Exchange file containing one profile | Saved document with a backup of the old profile |
 | `undo-replace <i> --expect-revision N` | | Saved document with the old profile restored |
-| `restore-v1 <i> --expect-revision N` | | Back up v2 and restore the pre-upgrade v1 document at a new revision |
+| `restore-v1 <i> --expect-revision N [--disable-mapping]` | | Back up v2 and restore the pre-upgrade v1 document at a new revision |
 | `export <i> [--profile ID]` | | All profiles and macros, or the selected profile with its dependencies |
 | `export <i> --macro ID` or `--macros` | | A standalone file with one or all macros |
 
@@ -90,6 +90,8 @@ Use **Export full draft** when offline or after a save conflict to keep all prof
 Confirm the upgrade before the first v2 write. For the CLI, add `--upgrade-v2` to `save`, native `import` or `replace`. Adding, editing or enabling macros requires a paired Next window that reports both `keymap.v2` and `macro.once.v2` in both `execute` and `edit`. Press and release macros also require `macro.pressRelease.v2` in both arrays. Older components cannot read v2. Using v1 alone leaves the format unchanged.
 
 The upgrade saves `modavd-keymap.json.v1-rN.json` beside the document, where N is its previous revision. **Restore v1…** or `restore-v1` saves the current `modavd-keymap.json.v2-rN.json` before restoring the entire pre-upgrade snapshot. A failed backup leaves the current document intact. These backups are instance snapshots. Use export to share profiles.
+
+If the backup enabled a guest Esc binding and the window cannot confirm Android Back support, cancel and retry with the matching window open or choose **Restore with mapping off** (`--disable-mapping` on the command line). This preserves profiles and bindings, clears the active selection and keeps mapping off even after undoing a replacement. Enabling the binding again still requires a compatible window.
 
 ## Vendor import
 

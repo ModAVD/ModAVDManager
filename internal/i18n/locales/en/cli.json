@@ -1,4 +1,5 @@
 {
+  "仅用于 restore-v1，恢复方案但不启用或选中任何方案": "For restore-v1 only. Restore all profiles with mapping disabled and no active profile.",
   "备份旧方案并允许首次写入 v2 宏库": "Back up v1 profiles and allow the first write of a v2 macro library",
   "单独导出全部宏": "Export all macros separately",
   "要单独导出的宏 ID": "ID of the macro to export separately",

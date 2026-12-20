@@ -1992,6 +1992,44 @@ test('Next confirms migration once before the first native macro import and rest
   assert.equal(restore.hidden, true);
 });
 
+test('offline restore retries with mapping off only after a separate confirmation', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const base = '/api/instances/1/keymap', restoreURL = base + '/restore-v1?revision=8';
+  const saved = { schemaVersion: 2, revision: 8, v1BackupRevision: 4, profiles: [], macros: [], enabled: false, activeProfileId: '' };
+  const calls = [];
+  const { mod } = await load('keymap.js', {
+    'api.js': { api: {
+      get: async path => path === base ? saved : { source: 'offline' },
+      post: async path => {
+        calls.push(path);
+        if (path === restoreURL) throw { details: { reason: 'restore_requires_disable' } };
+        return { schemaVersion: 1, revision: 9, profiles: [], enabled: false, activeProfileId: '' };
+      },
+    } },
+    'dom.js': dom, 'ui.js': dialogs(r), 'format.js': { quoted: () => 'Next' },
+    'store.js': { S: {}, instance: () => ({ engine: 'next', config: { width: 1280, height: 720 } }) },
+    'i18n.js': { t: s => s },
+  }, { Blob, structuredClone });
+  await mod.openKeymap(1);
+  const { body } = r.dialogs[0].options;
+  const restore = all(body).find(el => el.textContent === '恢复 v1…');
+  for (const accept of [false, true]) {
+    const pending = restore.dispatch('click');
+    await turns();
+    await r.dialogs.at(-1).options.actions.ok.dispatch('click');
+    await turns();
+    const confirm = r.dialogs.at(-1);
+    assert.equal(confirm.options.actions.ok.textContent, '停用映射并恢复');
+    if (accept) await confirm.options.actions.ok.dispatch('click');
+    else confirm.close();
+    await pending;
+    assert.equal(restore.hidden, accept);
+    if (!accept) assert.deepEqual(calls, [restoreURL]);
+  }
+  assert.deepEqual(calls, [restoreURL, restoreURL, restoreURL + '&disabled=1']);
+  assert.match(body.textContent, /已恢复原方案，按键映射已停用/);
+});
+
 test('vendor keymap previews an LD reference and confirms partial import', async () => {
   const requests = [];
   const r = { dialogs: [], errors: [], toasts: [] };

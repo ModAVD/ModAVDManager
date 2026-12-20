@@ -15,7 +15,7 @@
 | `import <i> --expect-revision N` | 交换文件 | 保存后的文档，导入的方案和绑定使用新标识 |
 | `replace <i> --expect-revision N --profile ID` | 仅包含一套方案的交换文件 | 保存后的文档，附旧方案备份 |
 | `undo-replace <i> --expect-revision N` | | 保存后的文档，恢复旧方案 |
-| `restore-v1 <i> --expect-revision N` | | 备份当前 v2，恢复升级前的 v1 并增加版本号 |
+| `restore-v1 <i> --expect-revision N [--disable-mapping]` | | 备份当前 v2，恢复升级前的 v1 并增加版本号 |
 | `export <i> [--profile ID]` | | 全部方案和宏，或指定方案及它用到的宏 |
 | `export <i> --macro ID` 或 `--macros` | | 单个或所有宏的独立交换文件 |
 
@@ -90,6 +90,8 @@ Windows 实例可在「更多 → 按键映射…」管理方案，关机时也�
 首次保存 v2 需要确认升级。CLI 在 `save`、原生 `import` 或 `replace` 后加 `--upgrade-v2`。新增、修改或启用宏需要配对的新引擎窗口在 `execute` 和 `edit` 中都报告 `keymap.v2` 和 `macro.once.v2`。两段宏还要求两处都包含 `macro.pressRelease.v2`。旧组件无法读取 v2。仅使用 v1 不会触发升级。
 
 升级前在同目录保存 `modavd-keymap.json.v1-rN.json`，其中 N 是原修订号。用「恢复 v1…」或 `restore-v1` 恢复升级前的完整快照时，会先保存当前 `modavd-keymap.json.v2-rN.json`。备份失败时保留当前文档。这些备份是实例快照，分享方案请使用导出功能。
+
+如果备份启用了客体 Esc，而当前窗口无法确认 Android 返回能力，可以取消并打开配套窗口后重试，也可以选择「停用映射并恢复」（命令行加 `--disable-mapping`）。后者保留原方案和绑定，清空启用选择。撤销替换也不会自动启用映射。再次启用仍需窗口确认能力。
 
 ## 导入厂商方案
 

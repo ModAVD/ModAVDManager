@@ -277,6 +277,12 @@ func TestNextKeymapMacroDraftAndOfflineWrite(t *testing.T) {
 	}
 	expectError(t, h.do("POST", base+"/restore-v1?revision=0", src), 400, errs.InvalidArgument)
 	expectError(t, h.do("POST", base+"/restore-v1?revision=0", nil), 422, errs.NotReady)
+	expectError(t, h.do("POST", base+"/restore-v1?revision=0&disabled=1", nil), 422, errs.NotReady)
+	for _, bad := range []string{"disabled=0", "disabled=1&disabled=1", "disabled=1&upgrade=2"} {
+		expectError(t, h.do("POST", base+"/restore-v1?revision=0&"+bad, nil), 400, errs.InvalidArgument)
+	}
+	expectError(t, h.do("POST", base+"/undo-replace?revision=0&disabled=1", nil), 400, errs.InvalidArgument)
+	expectError(t, h.do("PUT", base+"?revision=0&disabled=1", draft), 400, errs.InvalidArgument)
 	if _, err := os.Stat(keymap.Path(h.s.root, 1)); !os.IsNotExist(err) {
 		t.Fatalf("an offline draft or rejected request changed the instance: %v", err)
 	}

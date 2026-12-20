@@ -9,7 +9,7 @@ import (
 
 var keymapCommand = &command{
 	name:     "keymap",
-	args:     "version | validate [--exchange] | preview-ldplayer-macro | capabilities <i> | get <i> | save <i> --expect-revision N [--upgrade-v2] | import <i> --expect-revision N [--upgrade-v2] | replace <i> --expect-revision N --profile ID [--upgrade-v2] | undo-replace <i> --expect-revision N | restore-v1 <i> --expect-revision N | export <i> [--profile ID | --macro ID | --macros] | sources [--vendor ID [--source-install ID [--source-index N]]] | preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]",
+	args:     "version | validate [--exchange] | preview-ldplayer-macro | capabilities <i> | get <i> | save <i> --expect-revision N [--upgrade-v2] | import <i> --expect-revision N [--upgrade-v2] | replace <i> --expect-revision N --profile ID [--upgrade-v2] | undo-replace <i> --expect-revision N | restore-v1 <i> --expect-revision N [--disable-mapping] | export <i> [--profile ID | --macro ID | --macros] | sources [--vendor ID [--source-install ID [--source-index N]]] | preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]",
 	summary:  "管理实例的按键方案",
 	details:  "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案或独立宏。首次写入宏库加 --upgrade-v2 备份并升级，restore-v1 恢复升级前的方案。preview-ldplayer-macro 从标准输入检查单条雷电宏文本。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。sources 逐级列出本机厂商安装、实例和方案。preview-import 从标准输入预览，或使用 --source-install、--source-index 和 --source-file 选择本机方案。import 复用预览选项，本机方案还需要 --source-hash，部分转换须加 --allow-partial。",
 	posNames: []string{"操作", "实例编号"},
@@ -21,6 +21,7 @@ var keymapCommand = &command{
 		{"macro", kindString, "ID", "要单独导出的宏 ID"},
 		{"macros", kindBool, "", "单独导出全部宏"},
 		{"upgrade-v2", kindBool, "", "备份旧方案并允许首次写入 v2 宏库"},
+		{"disable-mapping", kindBool, "", "仅用于 restore-v1，恢复方案但不启用或选中任何方案"},
 		{"exchange", kindBool, "", "校验原生交换文件"},
 		{"vendor", kindString, "mumu|ldplayer", "厂商方案来源"},
 		{"source-install", kindString, "ID", "厂商安装 ID"},
@@ -65,6 +66,7 @@ func runKeymap(c *cmdCtx) (any, error) {
 		macros && (action != "export" || inv.isSet("profile")) ||
 		inv.isSet("macro") && (inv.strOpt("macro") == "" || inv.isSet("macros")) ||
 		inv.isSet("upgrade-v2") && (vendor || action != "save" && action != "import" && action != "replace") ||
+		inv.isSet("disable-mapping") && action != "restore-v1" ||
 		inv.isSet("candidate-hash") && (!vendor || action != "import" || inv.strOpt("candidate-hash") == "") || inv.isSet("expect-revision") != writes ||
 		inv.isSet("exchange") && action != "validate" || inv.isSet("profile") && action != "export" && action != "replace" ||
 		(inv.isSet("profile") || action == "replace") && profile == "" ||
@@ -173,6 +175,9 @@ func runKeymap(c *cmdCtx) (any, error) {
 	case "undo-replace":
 		return keymap.UndoReplacement(c.ctx, r, i, expected)
 	case "restore-v1":
+		if inv.isSet("disable-mapping") {
+			return keymap.RestoreV1Disabled(c.ctx, r, i, expected)
+		}
 		return keymap.RestoreV1(c.ctx, r, i, expected)
 	case "export":
 		doc, err := keymap.Load(r, i)

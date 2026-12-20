@@ -164,7 +164,12 @@ func (s *server) handleKeymapWrite(w http.ResponseWriter, r *http.Request) {
 	restore := r.Pattern == "POST /api/instances/{i}/keymap/restore-v1"
 	undo := r.Pattern == "POST /api/instances/{i}/keymap/undo-replace"
 	replace := r.Pattern == "POST /api/instances/{i}/keymap/replace"
+	disabled := restore && len(q["disabled"]) == 1 && q.Get("disabled") == "1"
+	if disabled {
+		q.Del("disabled")
+	}
 	if err != nil || len(q["revision"]) != 1 || ((restore || undo) && (len(q) != 1 || r.ContentLength != 0)) ||
+		q.Has("disabled") ||
 		(replace && (q.Has("vendor") || len(q["profile"]) != 1 || q.Get("profile") == "")) || (!replace && q.Has("profile")) ||
 		(q.Has("upgrade") && (q.Has("vendor") || len(q["upgrade"]) != 1 || q.Get("upgrade") != "2")) {
 		writeError(w, errs.New(errs.InvalidArgument, "请重新确认导入选项"))
@@ -186,6 +191,8 @@ func (s *server) handleKeymapWrite(w http.ResponseWriter, r *http.Request) {
 		revert := keymap.RestoreV1
 		if undo {
 			revert = keymap.UndoReplacement
+		} else if disabled {
+			revert = keymap.RestoreV1Disabled
 		}
 		doc, err := revert(detached(r), s.root, i, expected)
 		writeKeymap(w, doc, err)

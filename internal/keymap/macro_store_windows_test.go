@@ -113,6 +113,92 @@ func TestMacroMigrationAndRollback(t *testing.T) {
 	}
 }
 
+func TestRestoreV1WithGuestKey(t *testing.T) {
+	ctx := t.Context()
+	r := keymapRoot(t)
+	receipt, _, epoch := pairNext(t, r)
+	receipt["execute"] = []string{"keymap.v1", guestKeyV1, "keymap.v2", "macro.once.v2"}
+	receipt["edit"] = receipt["execute"]
+	publishNext(t, r, receipt, loading)
+	v1 := escapeDocument()
+	path := Path(r, 1)
+	if err := write(ctx, path, v1); err != nil {
+		t.Fatal(err)
+	}
+	v2, err := (WriteOptions{Upgrade: true}).Import(ctx, r, 1, v1.Revision, macroFile(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*epoch)++
+	if _, err := RestoreV1(ctx, r, 1, v2.Revision); errs.CodeOf(err) != errs.NotReady ||
+		errs.DetailsOf(err)[errs.Reason] != "restore_requires_disable" {
+		t.Fatalf("missing explicit recovery option: %v", err)
+	}
+	if _, err := RestoreV1Disabled(ctx, r, 1, v1.Revision); errs.CodeOf(err) != errs.Busy {
+		t.Fatalf("accepted an outdated revision: %v", err)
+	}
+	if got, err := Load(r, 1); err != nil || !reflect.DeepEqual(got, v2) {
+		t.Fatalf("failed restore changed v2: %+v, %v", got, err)
+	}
+	restored, err := RestoreV1Disabled(ctx, r, 1, v2.Revision)
+	if err != nil || restored.Revision != v2.Revision+1 || restored.Enabled || restored.ActiveProfileID != "" ||
+		!reflect.DeepEqual(restored.Profiles, v1.Profiles) {
+		t.Fatalf("offline restore of a previously active Escape profile: %+v, %v", restored, err)
+	}
+	for _, want := range []Document{v1, v2} {
+		if got, err := read(migrationPath(path, want.SchemaVersion, want.Revision)); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("backup v%d: %+v, %v", want.SchemaVersion, got, err)
+		}
+	}
+	restored.Enabled, restored.ActiveProfileID = true, v1.ActiveProfileID
+	if _, err := Save(ctx, r, 1, restored.Revision, restored); errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("re-enabled Escape without a live window: %v", err)
+	}
+	(*epoch)--
+	restored, err = Save(ctx, r, 1, restored.Revision, restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err = (WriteOptions{Upgrade: true}).Import(ctx, r, 1, restored.Revision, macroFile(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	online, err := RestoreV1(ctx, r, 1, v2.Revision)
+	restored.Revision = v2.Revision + 1
+	if err != nil || !reflect.DeepEqual(online, restored) {
+		t.Fatalf("online restore changed selection: %+v, %v", online, err)
+	}
+}
+
+func TestDisabledRestoreKeepsReplacementUndoInactive(t *testing.T) {
+	ctx := t.Context()
+	r := keymapRoot(t)
+	receipt, _, epoch := pairNext(t, r)
+	receipt["execute"] = []string{"keymap.v1", guestKeyV1, "keymap.v2", "macro.once.v2"}
+	receipt["edit"] = receipt["execute"]
+	publishNext(t, r, receipt, loading)
+	v1 := revisionWithClearedSelection(true)
+	if err := write(ctx, Path(r, 1), v1); err != nil {
+		t.Fatal(err)
+	}
+	draft := emptyDocument()
+	draft.Revision, draft.SchemaVersion, draft.Macros = v1.Revision, MacroVersion, []Macro{}
+	v2, err := (WriteOptions{Upgrade: true}).Save(ctx, r, 1, v1.Revision, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*epoch)++
+	doc, err := RestoreV1Disabled(ctx, r, 1, v2.Revision)
+	if err != nil || !reflect.DeepEqual(doc.Profiles, v1.Profiles) {
+		t.Fatalf("lost the replaced profile: %+v, %v", doc, err)
+	}
+	(*epoch)--
+	undo, err := UndoReplacement(ctx, r, 1, doc.Revision)
+	if err != nil || undo.Enabled || undo.ActiveProfileID != "" || len(undo.Profiles) != 1 || !reflect.DeepEqual(undo.Profiles[0], v1.ReplacementBackup.Profile) {
+		t.Fatalf("undo after disabled restore: %+v, %v", undo, err)
+	}
+}
+
 func TestReplaceWithMacrosOnlyUndoesNewDefinitions(t *testing.T) {
 	r := keymapRoot(t)
 	receipt, _, _ := pairNext(t, r)

@@ -1,4 +1,6 @@
 {
+  "当前窗口无法确认备份中的 Android 返回操作": "The current window cannot verify the Android Back action in the backup.",
+  "请打开配套的新引擎窗口后重试，或停用映射并恢复（命令行加 --disable-mapping）": "Open the matching Next window and retry, or restore with mapping disabled (use --disable-mapping on the command line).",
   "当前窗口未确认支持单次宏": "This window has not confirmed single-run macro support",
   "请确认只另存选中的宏并省略其他操作": "Confirm that only selected macros will be saved and all other controls omitted",
   "只能将可改写的连续点按另存为宏": "Only tap sequences marked for rewriting can be saved as macros",
