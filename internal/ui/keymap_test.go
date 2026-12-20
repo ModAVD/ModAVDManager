@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"os"
 	"reflect"
 	"slices"
@@ -31,6 +32,52 @@ func keymapHarness(t *testing.T, next bool) *harness {
 		}
 	}
 	return h
+}
+
+func TestKeymapBackupMacros(t *testing.T) {
+	h := keymapHarness(t, true)
+	const base = "/api/instances/1/keymap"
+	const backups = base + "/macro-backups"
+	var revisions []int64
+	expect(t, h.do("GET", backups, nil), 200, &revisions)
+	if revisions == nil || len(revisions) != 0 {
+		t.Fatalf("empty list: %v", revisions)
+	}
+	data, err := os.ReadFile("../keymap/testdata/two-fingers.modavd-macro.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var source keymap.Exchange
+	expect(t, h.do("POST", "/api/keymap/native-preview", data), 200, &source)
+	path := keymap.Path(h.s.root, 1)
+	v1 := keymap.Document{SchemaVersion: 1, Profiles: []keymap.Profile{}, Revision: 3}
+	v2 := keymap.Document{SchemaVersion: 2, Profiles: []keymap.Profile{}, Revision: 5, Macros: source.Macros, V1BackupRevision: &v1.Revision}
+	for name, value := range map[string]keymap.Document{path: v2, path + ".v1-r3.json": v1} {
+		b, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var restored, after keymap.Document
+	expect(t, h.do("POST", base+"/restore-v1?revision=5", nil), 200, &restored)
+	expect(t, h.do("GET", backups, nil), 200, &revisions)
+	if !slices.Equal(revisions, []int64{5}) {
+		t.Fatalf("wrong backup: %v", revisions)
+	}
+	var got keymap.Exchange
+	expect(t, h.do("GET", backups+"/5", nil), 200, &got)
+	if !reflect.DeepEqual(got, source) {
+		t.Fatalf("wrong library: %+v", got)
+	}
+	expectError(t, h.do("GET", backups+"/05", nil), 400, errs.InvalidArgument)
+	expectError(t, h.do("GET", backups+"/6", nil), 422, errs.NotReady)
+	expect(t, h.do("GET", base, nil), 200, &after)
+	if !reflect.DeepEqual(restored, after) || after.SchemaVersion != 1 {
+		t.Fatalf("reading backups modified the current document: %+v", after)
+	}
 }
 
 func TestKeymapProfileRoundTrip(t *testing.T) {

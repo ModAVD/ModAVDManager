@@ -1831,6 +1831,16 @@ test('Next previews native profiles, selects only the imported copy, and recover
     assert.equal(active.value, 'old');
   }
   assert.match(body.textContent, /已保存版本 6.*「Current」.*版本 5/);
+  saved = { schemaVersion: 1, revision: 7, enabled: true, activeProfileId: 'copy', profiles: [guest] };
+  delete caps.runtime;
+  const reload = all(body).find(x => x.textContent === '重新加载');
+  await reload.dispatch('click');
+  assert.match(body.textContent, /旧版窗口不会加载含 Android 返回的方案.*更新窗口组件.*不启用/);
+  assert.equal(writes, 1);
+  caps.runtime = { state: 'active', activeProfileId: 'copy', appliedRevision: 7 };
+  await reload.dispatch('click');
+  assert.match(body.textContent, /「Imported」已生效/);
+  assert.doesNotMatch(body.textContent, /旧版窗口不会加载/);
   caps.runtime = { state: 'guest_stopped' };
   saved = { revision: 7, enabled: false, activeProfileId: 'copy', profiles: [guest] };
   await all(body).find(x => x.textContent === '重新加载').dispatch('click');
@@ -1942,6 +1952,53 @@ test('extracting a tap sequence creates an independent, unbound macro without mo
     [['tap', 0, 40], ['wait', undefined, 120], ['tap', 0, 60]]);
   m.onPress[0].point[0] = 1;
   assert.equal(binding.action.steps[0].point[0], 0.25);
+});
+
+test('backup recovery previews the selected revision as an unbound draft until save', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const src = JSON.parse(await readFile(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));
+  const path = '/api/instances/1/keymap';
+  const saved = { schemaVersion: 1, revision: 14, profiles: [], enabled: false, activeProfileId: '' };
+  const calls = [];
+  let committed;
+  const { mod } = await load('keymap-macros.js', {
+    'api.js': { api: { get: async url => {
+      calls.push(url);
+      return url.endsWith('/macro-backups') ? [13, 6] : structuredClone(src);
+    } } },
+    'dom.js': dom, 'ui.js': dialogs(r),
+    'keymap-macro-steps.js': { newStep: noop, stepEditor: () => ({ actions: h('div'), draw: noop, stop: noop }) },
+    'keymap-bindings.js': { keys: () => [], keyLabel: noop, macroSummary: noop, captureKey: () => h('div'), reservedShortcut: noop },
+    'keymap-macro-commands.js': { editCommands: noop },
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]) },
+  }, { structuredClone, crypto: { randomUUID: () => 'fresh' } });
+  mod.openMacroLibrary({ path, saved, writable: true, releaseWritable: true,
+    save: async doc => { committed = doc; return true; } });
+  const { body, actions } = r.dialogs[0].options;
+  all(body).find(el => el.tagName === 'FIELDSET').querySelectorAll = () => [];
+  const recover = all(body).find(el => el.textContent === '从备份取回…');
+  for (const accept of [false, true]) {
+    const pending = recover.dispatch('click');
+    await turns();
+    const chooser = r.dialogs.at(-1);
+    const select = all(chooser.options.body).find(el => el.tagName === 'SELECT');
+    assert.match(select.textContent, /版本 13.*版本 6/);
+    select.value = '6';
+    if (accept) await chooser.options.actions.ok.dispatch('click');
+    else chooser.close();
+    await pending;
+    assert.equal(actions.ok.disabled, !accept);
+    assert.equal(committed, undefined);
+  }
+  assert.deepEqual(calls, [path + '/macro-backups', path + '/macro-backups', path + '/macro-backups/6']);
+  assert.match(body.textContent, /已提取 1 个宏到草稿/);
+  await actions.ok.dispatch('click');
+  assert.equal(saved.macros, undefined);
+  assert.equal(committed.schemaVersion, 2);
+  assert.equal(committed.revision, 14);
+  assert.equal(committed.macros[0].id, 'fresh');
+  assert.deepEqual(committed.macros[0].onPress, src.macros[0].onPress);
+  assert.equal(committed.profiles.length, 0);
 });
 
 test('Next confirms migration once before the first native macro import and restores only by explicit choice', async () => {

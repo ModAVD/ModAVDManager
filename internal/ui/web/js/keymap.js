@@ -100,7 +100,7 @@ export async function openKeymap(i) {
     const profile = selected();
     const viewport = profile?.viewport || { displayId: 0, ...reference(instance(i)?.config) };
     openMacroLibrary({
-      saved, viewport, copyName, download, confirmChange, writable: canSaveMacros(false),
+      saved, viewport, copyName, download, confirmChange, path, writable: canSaveMacros(false),
       releaseWritable: canSaveMacros(true),
       async save(doc, profileId) {
         const upgrade = saved.schemaVersion === 1;
@@ -246,6 +246,9 @@ export async function openKeymap(i) {
     const notes = checked ? [checked] : [];
     if (back && !draft.enabled) {
       notes.push(t('若旧窗口无法核验返回键，请清除选择并保存，再重新打开窗口。方案会保留。'));
+    } else if (back && saved.schemaVersion === 1 && saved.enabled && saved.activeProfileId === activeProfile.id &&
+        !(caps?.source === 'live' && caps.runtime)) {
+      notes.push(t('无法确认这套方案已生效。旧版窗口不会加载含 Android 返回的方案。请更新窗口组件，或选「不启用」并保存后重新开窗。'));
     } else if (back && !canSaveEscape()) {
       notes.push(t('打开窗口后请重新加载。若旧窗口仍无法核验返回键，可选「不启用」并保存后重新开窗。'));
     } else if (usesEscape(profile) && !canSaveEscape()) {
