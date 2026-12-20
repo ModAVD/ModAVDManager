@@ -26,6 +26,12 @@ const nextRendererFeatures = "VulkanAllocateUncachedHostVisibleAsCached:enabled;
 // the manager starts its window program separately (ENGINE-DESIGN §7.7, B6).
 // o.headless and o.savePath are classic choices and are not used here.
 //
+// This WIP deliberately disables the launcher's EncryptUserData feature. It
+// stops the qemu.encrypt boot property from being injected, but it does not
+// remove encryptionkey.img from the system image or rewrite an existing
+// encrypted userdata image. Those guest-image and migration changes must land
+// separately before this can be considered a complete plaintext-data mode.
+//
 // qemuExtra is the new engine's -qemu passthrough: the first version passes
 // nothing through (qemuPassthroughArgs returns none for it), so it is ignored.
 func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemuExtra ...string) ([]string, error) {
@@ -73,6 +79,7 @@ func nextLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qemu
 		// for it on demand as it does on the classic engine. Always on; measured
 		// cost is within noise (ModAVD/ModAVD#576 A8).
 		"-share-vid",
+		"-feature", "-EncryptUserData",
 		"-feature", "-QuickbootFileBacked",
 		"-feature", "VulkanBatchedDescriptorSetUpdate",
 		"-feature", "-WiFiPacketStream",
