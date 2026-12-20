@@ -1,2 +1,2 @@
-新建实例可在 Windows + Next + Android 17 Google Play 酉置 `dataEncryption=none`，使用经过校验的 `system.img` 副本移除 vendor fstab 中 `/data` 的 `fileencryption` 和 `keydirectory` 选项。缺省仍为加密；已有实例不迁移，Classic、macOS 和其他镜像不受影响，`encryptionkey.img` 保留。
-New instances may opt into `dataEncryption=none` on Windows + Next + Android 17 Google Play. ModAVD creates a verified local `system.img` copy with the `/data` `fileencryption` and `keydirectory` options removed from the vendor fstab, while retaining the stock image for encrypted instances. Existing instances are not migrated; Classic, macOS, and other images are unchanged, and `encryptionkey.img` is retained.
+Windows Next Play 新实例可选明文 userdata；旧实例不迁移。
+New Windows Next Play instances may opt out; no existing data is migrated.
