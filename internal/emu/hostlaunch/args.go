@@ -203,6 +203,11 @@ func NextArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ..
 		// for it on demand as it does on the classic engine. Always on; measured
 		// cost is within noise (ModAVD/ModAVD#576 A8).
 		"-share-vid",
+		// WIP: do not request the launcher's guest userdata encryption path.
+		// This only removes qemu.encrypt=1 from the launcher boot arguments; the
+		// encryptionkey.img drive and guest fstab/vold/KeyMint setup remain. It
+		// must not be treated as a migration of an existing encrypted userdata.
+		"-feature", "-EncryptUserData",
 		"-feature", "-QuickbootFileBacked",
 		"-feature", "VulkanBatchedDescriptorSetUpdate",
 		"-feature", "-WiFiPacketStream",

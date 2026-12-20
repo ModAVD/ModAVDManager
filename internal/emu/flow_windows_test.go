@@ -6398,7 +6398,8 @@ func TestNextBalloonLaunchArgs(t *testing.T) {
 			if c.want {
 				tail = append(tail, "-qemu", "-device virtio-balloon-pci,free-page-reporting=on,ioeventfd=off")
 			}
-			if len(got) < len(tail) || !slices.Equal(got[len(got)-len(tail):], tail) || !slices.Contains(got, "-QuickbootFileBacked") {
+			if len(got) < len(tail) || !slices.Equal(got[len(got)-len(tail):], tail) ||
+				!slices.Contains(got, "-QuickbootFileBacked") || !slices.Contains(got, "-EncryptUserData") {
 				t.Fatalf("unexpected launcher arguments: %q", got)
 			}
 			for _, a := range []string{"-qemu", "-device", "virtio-balloon-pci,free-page-reporting=on", "-device " + "virtio-balloon-pci,free-page-reporting=on" + ",ioeventfd=off", "-global", "unrelated"} {

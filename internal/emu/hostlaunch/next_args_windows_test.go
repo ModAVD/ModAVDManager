@@ -16,12 +16,14 @@ var (
 	nextGoldenDefault = []string{"-avd", "mas_3", "-no-snapshot", "-gpu", "host", "-ports", "20030,20031",
 		"-grpc", "20032", "-grpc-use-token",
 		"-memory", "6144", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window", "-show-kernel", "-share-vid",
+		"-feature", "-EncryptUserData",
 		"-feature", "-QuickbootFileBacked", "-feature", "VulkanBatchedDescriptorSetUpdate",
 		"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures}
 	nextGoldenLowRAMNoSound = []string{"-avd", "mas_0", "-no-snapshot", "-gpu", "host", "-ports", "20000,20001",
 		"-grpc", "20002", "-grpc-use-token",
 		"-no-audio", "-memory", "3072", "-lowram", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window", "-show-kernel", "-share-vid",
+		"-feature", "-EncryptUserData",
 		"-feature", "-QuickbootFileBacked", "-feature", "VulkanBatchedDescriptorSetUpdate",
 		"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures}
@@ -76,6 +78,11 @@ func TestNextLaunchArgsRules(t *testing.T) {
 	// screenshot shared memory later.
 	if got := args(6144, ArgsOptions{GPUMode: "host"}); !slices.Contains(got, "-share-vid") {
 		t.Errorf("no -share-vid: %q", got)
+	}
+	// The WIP encryption change is a launcher flag only. It does not remove
+	// encryptionkey.img or migrate an existing encrypted userdata disk.
+	if got := args(6144, ArgsOptions{GPUMode: "host"}); !slices.Contains(got, "-EncryptUserData") {
+		t.Errorf("no -EncryptUserData disable flag: %q", got)
 	}
 	// 4096 is not below the threshold; 3072 is.
 	if got := args(4096, ArgsOptions{GPUMode: "host"}); slices.Contains(got, "-lowram") {
