@@ -464,6 +464,43 @@ func writeMinimalAPK(t *testing.T, path, pkg string, versionCode uint32) []byte 
 }
 
 // ==================== instsettings_test.go ====================
+
+func TestCreateWarmPrefetch(t *testing.T) {
+	restart := StartOptions{creating: true, nextRestarted: true}
+	for _, tc := range []struct {
+		name, file, env string
+		opt             StartOptions
+		skip, enabled   bool
+	}{
+		{"ordinary", "", "", StartOptions{}, false, true},
+		{"ordinary restart", "", "", StartOptions{nextRestarted: true}, false, true},
+		{"first create or resume boot", "", "", StartOptions{creating: true}, false, true},
+		{"create restart", "", "", restart, true, true},
+		{"file on", "true", "", restart, false, true},
+		{"file off", "false", "", restart, false, false},
+		{"env on", "false", "1", restart, false, true},
+		{"env off", "true", "0", restart, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.file != "" {
+				if err := os.WriteFile(filepath.Join(dir, instsettings.FileName), []byte("[host]\ndata_prefetch = "+tc.file+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settings, warnings := instsettings.Load(dir, func(k string) string {
+				if k == "MODAVD_DATA_PREFETCH" {
+					return tc.env
+				}
+				return ""
+			})
+			if len(warnings) != 0 || settings.DataPrefetch != tc.enabled || tc.opt.skipWarmPrefetch(settings) != tc.skip {
+				t.Fatalf("enabled=%v skip=%v warnings=%v", settings.DataPrefetch, tc.opt.skipWarmPrefetch(settings), warnings)
+			}
+		})
+	}
+}
+
 // allLines keeps every log line, info included.
 type allLines struct{ lines []string }
 

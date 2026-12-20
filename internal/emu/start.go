@@ -14,6 +14,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 )
@@ -25,6 +26,13 @@ var startFindQemu = (*Manager).findQemu
 // Tests stand in for the host checks, launcher and detached watch on a cold start.
 var startPrepareLaunch = (*Manager).prepareLaunch
 var spawnBootProcess = host.StartOrphan
+
+// The immediate second boot of a Play create has just written and synced
+// this overlay. Don't reread its first 2 GiB by default. A normal start or
+// the first boot of a resumed create can still encounter a cold disk.
+func (opt StartOptions) skipWarmPrefetch(settings instsettings.Settings) bool {
+	return opt.creating && opt.nextRestarted && settings.Source(instsettings.KeyDataPrefetch) == instsettings.Auto
+}
 
 // Start boots instance i (or adopts it when already running), runs the per-boot setup and, once, the first-boot
 // setup, and returns when the instance is online. See StartOptions / StartResult.
@@ -454,7 +462,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			m.startDiagnosticArchive(i)
 			// the data disk's start into the host's file cache while qemu starts (dataprefetch.go): not waited for
 			endDataPrefetch()
-			endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
+			if !opt.skipWarmPrefetch(settings) {
+				endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
+			}
 			spawn := trace.Begin("launch")
 			p, err := m.startEmulator(ctx, i, plan, newStop, spawnBootProcess)
 			spawn.Finish(err)
