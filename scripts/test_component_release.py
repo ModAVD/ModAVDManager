@@ -322,6 +322,43 @@ class ReleaseTest(unittest.TestCase):
             with check([candidate]), self.assertRaisesRegex(ValueError, "exact head"):
                 r.verify_preview_builder(pin)
 
+    def test_preview_window_only_nonblank_screenshot(self):
+        try:
+            from PIL import Image, ImageDraw
+        except ModuleNotFoundError:
+            self.skipTest("Pillow is only required by the PR window capture")
+        import io
+        import linux_component_screenshot as screen
+        img = Image.new("RGB", (600, 400), "white")
+        self.assertIsNone(screen.content_stamp(img))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle((0, 0, 600, 10), fill="black")
+        draw.ellipse((290, 190, 310, 210), fill="grey")
+        self.assertIsNone(screen.content_stamp(img), "title border and spinner are not rendered content")
+        for y in range(50, 350, 50):
+            for x in range(30, 550, 80):
+                draw.rectangle((x, y, x + 24, y + 13), fill="#263d5a")
+        self.assertIsNotNone(screen.content_stamp(img))
+        png = io.BytesIO()
+        img.save(png, "PNG")
+        with tempfile.TemporaryDirectory() as d:
+            output = Path(d) / "manager-linux-gtk.png"
+            with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "push", "DISPLAY": ":99"}):
+                with self.assertRaisesRegex(RuntimeError, "PR preview"):
+                    screen.capture("123", output)
+            with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request", "DISPLAY": ":99"}), \
+                    patch.object(screen.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, png.getvalue())) as call, \
+                    patch.object(screen.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, "numbered Manager window"):
+                    screen.capture("root", output)
+                screen.capture("123", output)
+                self.assertEqual(call.call_count, 2)
+                self.assertEqual(call.call_args.args[0][:4], ["/usr/bin/import", "-silent", "-window", "123"])
+            with Image.open(output) as saved:
+                self.assertEqual(saved.size, img.size)
+                self.assertEqual(saved.tobytes(), img.tobytes())
+                self.assertFalse(saved.info)
+
     def test_workflow_permission_boundary(self):
         workflow = (HERE.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
         before, publish = workflow.split("\n  publish:\n")
@@ -334,9 +371,15 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("name: release-assembled", publish)
         self.assertIn("name: preview-macos-manager-reuse", before)
         self.assertNotIn("macos-reuse", publish)
-        proof = before.split("PR only - consume the actual signed ZIP", 1)[1].split("# An accepted build", 1)[0]
+        proof = before.split("PR only - consume the actual signed ZIP", 1)[1].split("      - id: mac_screenshot", 1)[0]
         self.assertEqual(proof.count("if: github.event_name == 'pull_request'"), 2)
         self.assertIn("macos_component_reuse.py", proof)
+        for platform, marker in (("macos", "mac_screenshot"), ("linux", "linux_screenshot")):
+            name = f"preview-{platform}-manager-screenshot"
+            screenshot = before.split(f"      - id: {marker}", 1)[1].split("# An accepted build", 1)[0]
+            self.assertIn("if: github.event_name == 'pull_request'", screenshot)
+            self.assertIn(f"name: {name}", screenshot)
+            self.assertNotIn(name, publish)
         self.assertNotIn("pull_request_target", workflow)
         self.assertNotIn("workflow_run:", workflow)
         self.assertNotIn("run-id:", workflow)

@@ -171,6 +171,25 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+      - id: linux_screenshot
+        name: PR only - inspect the unpacked GTK window in an isolated Xvfb session
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends imagemagick python3-pil fonts-noto-cjk
+          view="$(mktemp -d "$RUNNER_TEMP/manager-linux-view.XXXXXXXX")"
+          unzip -q "$RUNNER_TEMP/accepted/ModAVDManager-$M-linux-x64.zip" -d "$view/payload"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1024x24 -nolisten tcp' \
+            /usr/bin/python3 -B -I scripts/linux_component_smoke.py "$view/payload/modavd-gui" "$view/state" \
+            --screenshot "$RUNNER_TEMP/linux-screenshot/manager-linux-gtk.png"
+      - name: Keep only the isolated Linux Manager window PNG outside release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: preview-linux-manager-screenshot
+          path: ${{ runner.temp }}/linux-screenshot/manager-linux-gtk.png
+          if-no-files-found: error
+
       # An accepted build with a missing digest/upload is a broken release, NOT an optional omission.
       - id: result
         if: ${{ !cancelled() }}
@@ -264,6 +283,26 @@ jobs:
         with:
           name: preview-macos-manager-reuse
           path: ${{ runner.temp }}/macos-reuse/preview-reuse-proof.json
+          if-no-files-found: error
+
+      - id: mac_screenshot
+        name: PR only - inspect the signed component's Manager window
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          python3 -B -I manager/scripts/macos_component_screenshot.py \
+            --builder "$PWD/builder" --manager-source "$RUNNER_TEMP/preview-manager" --revision "$REV" --tag "$TAG" \
+            --archive "$RUNNER_TEMP/accepted/ModAVDManager-$M-macos-arm64.zip" \
+            --evidence-dir "$RUNNER_TEMP/macos-screenshot"
+      - name: Keep only the isolated macOS Manager PNG and diagnostic outside release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.mac_screenshot.outcome != 'skipped' }}
+        with:
+          name: preview-macos-manager-screenshot
+          path: |
+            ${{ runner.temp }}/macos-screenshot/macos-manager-window.png
+            ${{ runner.temp }}/macos-screenshot/macos-manager-page.png
+            ${{ runner.temp }}/macos-screenshot/preview-screenshot-proof.json
           if-no-files-found: error
 
       # An accepted build with a missing digest/upload is a broken release, NOT an optional omission.

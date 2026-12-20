@@ -1,4 +1,5 @@
 """Smoke the extracted GUI on an isolated Xvfb desktop; no KVM, emulator, or real user profile."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import time
 from urllib.parse import unquote, urlsplit
 
 
-def smoke(exe, work):
+def smoke(exe, work, screenshot=None):
     work.mkdir()
     home, root = work / "home", work / "root"
     home.mkdir(mode=0o700)
@@ -24,6 +25,15 @@ def smoke(exe, work):
                COMPONENT_OPENED=str(marker), PATH=str(work) + os.pathsep + os.environ["PATH"],
                GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1")
     env.pop("WAYLAND_DISPLAY", None)
+    if screenshot is not None:
+        # The photographed session has no personal browser/profile, credentials or network proxy.
+        for key in list(env):
+            if key.endswith("_TOKEN") or "SECRET" in key or "PROXY" in key.upper():
+                env.pop(key)
+        local_proxy = "http://127.0.0.1:1"
+        env.update(XDG_DATA_HOME=str(home / "data"), XDG_STATE_HOME=str(home / "state"),
+                   HTTP_PROXY=local_proxy, HTTPS_PROXY=local_proxy, ALL_PROXY=local_proxy,
+                   NO_PROXY="localhost,127.0.0.1,::1", WEBKIT_DISABLE_DMABUF_RENDERER="1")
     for browser in (False, True):
         proc = subprocess.Popen([str(exe), "--root", str(root), *(["--browser"] if browser else [])], cwd=work, env=env)
         try:
@@ -48,6 +58,14 @@ def smoke(exe, work):
                     if (Path(f"/proc/{pid}/exe").resolve() != exe or "libgtk-3.so" not in maps
                             or "libwebkit2gtk-4.1.so" not in maps or marker.exists()):
                         raise RuntimeError("visible window not backed by the packaged GTK/WebKitGTK manager")
+                    if screenshot is not None:
+                        parent = next(line.split()[1] for line in Path(f"/proc/{pid}/status").read_text().splitlines()
+                                      if line.startswith("PPid:"))
+                        if len(found.stdout.splitlines()) != 1 or int(parent) != proc.pid:
+                            raise RuntimeError("Window is not the unique GTK child of this Manager")
+                        sys.path.insert(0, str(Path(__file__).resolve().parent))
+                        from linux_component_screenshot import capture
+                        capture(window, screenshot)
                     print("desktop: mapped ModAVD window; GTK 3 and WebKitGTK 4.1 loaded")
                     break
                 time.sleep(0.25)
@@ -57,6 +75,18 @@ def smoke(exe, work):
             if proc.poll() is None:
                 proc.send_signal(signal.SIGTERM)
                 proc.wait(timeout=12)
+    if screenshot is not None:
+        # No package metadata/SDK in this synthetic root. Check the shipped CLI, without printing settings or paths.
+        check_args = [str(exe.with_name("modavd")), "--root", str(root), "update"]
+        state = json.loads(subprocess.check_output([*check_args, "status", "--json"], cwd=work, env=env, timeout=8))
+        data = state["data"]
+        checked = subprocess.run([*check_args, "check", "--json"], cwd=work, env=env, timeout=8, capture_output=True)
+        error = json.loads(checked.stdout)
+        if (state.get("ok") is not True or data.get("current_version") != "" or data.get("updatable") is not False
+                or data.get("checked") is not False or not data.get("not_updatable_reason") or not checked.returncode
+                or error.get("ok") is not False or error.get("error", {}).get("code") != "unsupported"):
+            raise RuntimeError("No-SDK package/update status does not match the shipped Linux Manager")
+        print("CLI: no package version; distribution update unsupported on the disposable Linux root", flush=True)
     # Execute as nobody inside a new empty filesystem with no loader, GTK, WebKitGTK, SDK or emulator.
     empty = work / "cli-only"
     empty.mkdir(mode=0o755)
@@ -70,4 +100,9 @@ def smoke(exe, work):
 
 
 if __name__ == "__main__":
-    smoke(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("gui", type=Path)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("--screenshot", type=Path, help="PR-only fresh window PNG, not a release asset")
+    args = parser.parse_args()
+    smoke(args.gui.resolve(), args.work.resolve(), args.screenshot)
