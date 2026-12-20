@@ -135,6 +135,16 @@ func fakeAdbClient(args []string) int {
 		return 1
 	}
 	switch args[0] {
+	case "shell":
+		if !slices.Equal(args, []string{"shell", "getprop", "sys.boot_completed"}) {
+			return 1
+		}
+		if fakeDeviceState(serial) != "device" {
+			fmt.Fprintf(os.Stderr, "error: device '%s' not found\n", serial)
+			return 1
+		}
+		fmt.Println("1")
+		return 0
 	case "start-server":
 		exe, err := os.Executable()
 		if err != nil {
@@ -339,6 +349,25 @@ func stubQemu(t *testing.T, p win.Process, ok bool) *[]int {
 	}
 	t.Cleanup(func() { qemuOnAdbPort = QemuOnAdbPort })
 	return &calls
+}
+
+// The fake server never answers host:transport. A bounded direct query must
+// fall back to adb.exe, including its normal check for a missing device.
+func TestBootStatusCommandFallback(t *testing.T) {
+	f := newFakeAdb(t)
+	serial := f.c.Root.Ports().Serial(0)
+	calls := stubQemu(t, win.Process{}, false)
+	f.reset(t, "device:"+serial)
+	if booted, answered := f.c.BootStatus(t.Context(), serial, 5*time.Second); !booted || !answered {
+		t.Fatal("lost the command result after a silent shell-v2 service")
+	}
+	f.reset(t)
+	if booted, answered := f.c.BootStatus(t.Context(), serial, 5*time.Second); booted || answered {
+		t.Fatal("missing guest appeared online")
+	}
+	if !slices.Equal(*calls, []int{f.c.Root.Ports().Console(0)}) || len(f.registered()) != 0 {
+		t.Fatalf("unexpected ownership checks %v or registrations %v", *calls, f.registered())
+	}
 }
 
 func TestPrepareForCloseFakeAdb(t *testing.T) {
