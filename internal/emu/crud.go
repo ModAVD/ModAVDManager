@@ -121,7 +121,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 		Engine:         spec.Kind,
 		StockInstaller: req.StockInstaller,
 		Title:          req.Title, MemoryMB: memory, CPU: cpu, DataPartitionGB: dataGB, DataDiskManual: manualDisk, FPS: fps, Resolution: resolution,
-		DPI: dpi, Orientation: orientation,
+		DPI: dpi, Orientation: orientation, DataEncryption: req.DataEncryption,
 		Creating: !req.filesOnly,
 		Regional: regionalSettings,
 	})

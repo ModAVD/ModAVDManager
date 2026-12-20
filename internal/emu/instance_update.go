@@ -278,6 +278,9 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	cfg.ShowWindowFPS = in.Engine == engine.Next && windowfps.Enabled(meta)
 	cfg.SmartMemoryOptimization = smartMemoryEnabled(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
+	if avd.DataEncryptionMeta(meta) == avd.DataEncryptionNone {
+		cfg.DataEncryption = avd.DataEncryptionNone
+	}
 	if in.NextPlay() {
 		cfg.AppKeepalive = nextKeepBackgroundApps(meta)
 	}

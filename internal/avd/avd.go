@@ -68,6 +68,10 @@ const (
 	DataDiskModeKey = "dataDiskMode"
 	DataDiskAuto    = "auto"
 	DataDiskManual  = "manual"
+	// DataEncryptionKey is instances.<i>.dataEncryption. Missing means the
+	// legacy/default encrypted userdata path; the only opt-out is "none".
+	DataEncryptionKey  = "dataEncryption"
+	DataEncryptionNone = "none"
 	// SoundKey is instances.<i>.sound in mas-avd.json: the instance's sound mode (SoundMode, ModAVD/ModAVD#373),
 	// "always", "window" or "off". Before #373 it was a boolean (ModAVD/ModAVD#226): true reads as "always", false
 	// as "off"; absent (every instance before #226) is "off", the default. The boot reads only this key (SoundModeMeta)
@@ -450,6 +454,17 @@ func (in *Instance) DataPartitionGB() (int, bool) {
 func DataDiskAutoMeta(meta *jsonord.Obj) bool {
 	s, _ := meta.Get(DataDiskModeKey).Str()
 	return s != DataDiskManual
+}
+
+// DataEncryptionMeta returns the persisted mode. Missing or malformed values
+// deliberately mean encrypted so older instances keep their old behavior.
+func DataEncryptionMeta(meta *jsonord.Obj) string {
+	if meta != nil {
+		if s, ok := meta.Get(DataEncryptionKey).Str(); ok && s == DataEncryptionNone {
+			return DataEncryptionNone
+		}
+	}
+	return "encrypted"
 }
 
 // AutoDataTarget is the configured target for auto, which never lowers a
@@ -1049,6 +1064,9 @@ type CreateOptions struct {
 	// DataDiskManual: DataPartitionGB is a size the user chose (dataDiskMode manual); otherwise the data disk grows by
 	// itself (dataDiskMode auto; the caller passes AutoDataPartitionGB).
 	DataDiskManual bool
+	// DataEncryption is empty for the default encrypted userdata, or "none"
+	// for a new Windows Next Play instance with plaintext /data.
+	DataEncryption string
 	// Creating also sets instances.<i>.creationState = "creating" (emu's create setup), in the same write as the other
 	// keys: the instance is never listed without it.
 	Creating bool
@@ -1132,6 +1150,9 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	cfg.Set("abi.type", spec.GuestABI)
 	cfg.Set("hw.cpu.arch", spec.GuestArch)
 	cfg.Set("target", spec.TargetAPI)
+	if err := ValidateDataEncryption(spec.Kind, cfg, opt.DataEncryption); err != nil {
+		return nil, err
+	}
 	// in the template's place (landscape there): the emulator turns its window when this and the size disagree
 	cfg.Set(display[4][0], display[4][1])
 	if len(spec.ConfigKeys) > 0 {
@@ -1214,6 +1235,9 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 			mode = DataDiskManual
 		}
 		meta.Set(DataDiskModeKey, jsonord.NewString(mode))
+		if opt.DataEncryption == DataEncryptionNone {
+			meta.Set(DataEncryptionKey, jsonord.NewString(DataEncryptionNone))
+		}
 		if opt.DPI != 0 {
 			meta.Set(DPIKey, jsonord.NewInt(int64(opt.DPI)))
 		}
@@ -1242,6 +1266,24 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 
 // ValidateTitle refuses a title Create and Update would refuse (line breaks).
 func ValidateTitle(title string) error { return validateTitle(title) }
+
+// ValidateDataEncryption accepts the opt-out only for the supported Windows
+// Next Android 17 Google Play image. An empty value preserves the historical
+// encrypted userdata behavior for every engine and existing caller.
+func ValidateDataEncryption(kind engine.Kind, cfg *Ini, value string) error {
+	if value == "" {
+		return nil
+	}
+	if value != DataEncryptionNone {
+		return errs.Newf(errs.InvalidArgument, "%s accepts only %q", DataEncryptionKey, DataEncryptionNone)
+	}
+	if !root.CurrentPlatform().Windows() || kind != engine.Next || cfg == nil ||
+		cfg.Value("target") != "android-37.0" || cfg.Value("tag.id") != "google_apis_playstore" ||
+		!strings.EqualFold(cfg.Value("PlayStore.enabled"), "yes") {
+		return errs.New(errs.Unsupported, "dataEncryption=none is supported only for new Windows Next Android 17 Google Play instances")
+	}
+	return nil
+}
 
 // registerCopySpec describes the engine a copy is registered as. A variable so a
 // test can exercise the capability check with an engine that cannot copy.

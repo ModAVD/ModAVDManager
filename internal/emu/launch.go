@@ -107,7 +107,20 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	return m.launchPlanFor(ctx, inst, settings, memoryMB, window, kernelSURamdisk...)
+	plan, err := m.launchPlanFor(ctx, inst, settings, memoryMB, window, kernelSURamdisk...)
+	if err != nil {
+		return nil, err
+	}
+	if k == engine.Next {
+		if systemImage, err := m.dataEncryptionSystemImage(ctx, inst); err != nil {
+			return nil, err
+		} else if systemImage != "" {
+			// The Next launcher consumes a raw full system image. This is inserted
+			// only for dataEncryption=none; encrypted instances use the stock image.
+			plan.args = insertLauncherArgs(plan.args, "-system", systemImage)
+		}
+	}
+	return plan, nil
 }
 
 // launchPlanFor is the rest of prepareLaunch, once the checks passed: the instance's ports in the root's plan (free?),
