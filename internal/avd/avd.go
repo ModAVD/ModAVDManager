@@ -1271,16 +1271,23 @@ func ValidateTitle(title string) error { return validateTitle(title) }
 // Next Android 17 Google Play image. An empty value preserves the historical
 // encrypted userdata behavior for every engine and existing caller.
 func ValidateDataEncryption(kind engine.Kind, cfg *Ini, value string) error {
+	return validateDataEncryption(kind, cfg, value, root.CurrentPlatform().Windows())
+}
+
+func validateDataEncryption(kind engine.Kind, cfg *Ini, value string, windows bool) error {
+	if value == "encrypted" {
+		value = ""
+	}
 	if value == "" {
 		return nil
 	}
 	if value != DataEncryptionNone {
 		return errs.Newf(errs.InvalidArgument, "%s accepts only %q", DataEncryptionKey, DataEncryptionNone)
 	}
-	if !root.CurrentPlatform().Windows() || kind != engine.Next || cfg == nil ||
+	if !windows || kind != engine.Next || cfg == nil ||
 		cfg.Value("target") != "android-37.0" || cfg.Value("tag.id") != "google_apis_playstore" ||
 		!strings.EqualFold(cfg.Value("PlayStore.enabled"), "yes") {
-		return errs.New(errs.Unsupported, "dataEncryption=none is supported only for new Windows Next Android 17 Google Play instances")
+		return errs.New(errs.Unsupported, "只有 Windows 新引擎 Android 17 Google Play 新建实例支持 dataEncryption=none")
 	}
 	return nil
 }
