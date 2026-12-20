@@ -350,6 +350,8 @@ func init() {
 			final: true,
 			run:   runClone, human: humanOf(formatClone),
 		},
+		instanceExportCommand(),
+		instanceImportCommand(),
 		{
 			name: "start", args: "<i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]", summary: "开机，等 Android 开完并做好开机后的设置",
 			details: "默认无头启动，--window 带窗口（新引擎的窗口由窗口程序提供）。运行中不能换成无头：实例已经在运行（或正被另一次 start 开着）时，" +

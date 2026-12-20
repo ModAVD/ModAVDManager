@@ -8,6 +8,7 @@ import { quoted, dur, diskCompactText, diskReclaimText, playStoreText, ksuText, 
 import { openActivity, runCheck } from './panels.js';
 
 const VERB = { 'import-game': t('导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), 'disk-compact': t('整理磁盘'), 'disk-reclaim': t('回收并整理磁盘'), clone: t('复制实例'),
+  'export-instance': t('导出实例'), 'import-instance': t('导入实例'),
   'app-root': t('修改应用 root 设置'), components: t('补全组件'), 'collect-info': t('收集问题信息'), 'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'),
   'playstore-import': t('导入 Google Play 商店的文件'), 'ksu-install': t('启用 KernelSU'), 'ksu-uninstall': t('移除 KernelSU'),
   'ksu-import': t('导入 KernelSU 组件文件'), 'ksu-module-install': t('导入 KernelSU 模块'), 'ksu-module-remove': t('移除 KernelSU 模块'),
@@ -71,6 +72,7 @@ function notify(job) {
   if (job.state === 'failed') toast({ tone: 'err', title: who ? t('{who}{what}没有成功', { who, what: VERB[job.kind] || '' }) : t('{what}没有成功', { what: VERB[job.kind] || '' }), text: e.message, advice: job.kind === 'playstore-import' ? importAdvice(e) : e.advice, action: activity });
   else if (job.state === 'canceled') {
     if (e.details?.bridge_recovery === 'true') return toast({ tone: 'warn', title: e.message, advice: e.advice, action: activity });
+    if (job.kind === 'import-instance' || job.kind === 'export-instance') return toast({ tone: 'info', title: t('已取消'), action: activity });
     if (!isBoot(job)) return;
     if (e.details?.reason === 'stopped') toast({ tone: 'info', title: t('已取消'), text: e.message });
     else toast({ tone: 'info', title: t('已停止等待'), text: t('{who}的模拟器会继续开机。', { who }) });
@@ -101,6 +103,8 @@ function notify(job) {
   else if (job.kind === 'disk-compact') toast({ title: r.skipped ? t('{who}已跳过磁盘重写', { who }) : t('{who}磁盘整理好了', { who }), text: diskCompactText(r), timeout: 6000 });
   else if (job.kind === 'disk-reclaim') toast({ tone: r.reclaim_skipped ? 'info' : r.trim_confirmed ? 'ok' : 'warn', title: t('{who}磁盘整理好了', { who }), text: diskReclaimText(r), timeout: 9000 });
   else if (job.kind === 'clone' && r.instance) toast({ title: t('{who}已复制成{copy}', { who, copy: quoted(r.instance, r.instance.index) }), text: t('游戏、登录状态和设置都带过去了；两台的设备标识一样，别同时登同一个账号。'), timeout: 9000 });
+  else if (job.kind === 'export-instance') toast({ title: t('{who}已导出', { who }), text: t('备份文件：{path}', { path: r.path }), action: activity, timeout: 9000 });
+  else if (job.kind === 'import-instance' && r.instance) toast({ title: t('已导入为{copy}', { copy: quoted(r.instance, r.instance.index) }), text: t('新实例保持关机，启动后可检查游戏和登录状态。'), action: activity });
   else if (job.kind === 'app-root') {
     toast({ title: t('{who}已保存应用 root 设置', { who }), tone: r.cleanup_pending ? 'warn' : 'ok',
       text: r.cleanup_pending ? t('待清除授权并重启，需带 KernelSU 开机') : r.enabled ? t('开机后请在 KernelSU 管理应用中选择要授权的应用。') : t('已关闭') });
@@ -134,11 +138,11 @@ function notify(job) {
 }
 
 // onErr: what to do when the server refuses at once (default: a toast with its message and advice)
-async function run(i, kind, body, onErr = toastError) {
+async function run(i, kind, body, onErr = toastError, endpoint = `/api/instances/${i}/${kind}`) {
   S.pending[i] = kind;
   update();
   try {
-    const job = await api.post(`/api/instances/${i}/${kind}`, body);
+    const job = await api.post(endpoint, body);
     const seen = S.jobs.get(job.id);
     if (seen && seen.state !== 'running') notify(seen); // the stream was faster than the response
     else {
@@ -206,6 +210,18 @@ export const ksuModuleRemove = (i, id) => run(i, 'ksu-modules/remove', { id });
 
 // 开启 / 关闭报告 GLES 3.2 (action on | off): a job that boots the instance cold once (gles32.js asks first)
 export const gles32 = (i, action, onErr) => run(i, 'gles32-' + action, {}, onErr);
+
+// Only a local path is sent to the manager; the archive itself never passes through HTTP.
+export async function archiveInstance(i, path, title, onErr) {
+  const exporting = i != null;
+  const kind = exporting ? 'export-instance' : 'import-instance';
+  const job = await run(i ?? -1, kind, exporting ? { path } : { path, title }, onErr,
+    exporting ? `/api/instances/${i}/export` : '/api/instances/import');
+  if (job && S.jobs.get(job.id)?.state === 'running') toast({ tone: 'info',
+    title: exporting ? t('正在导出实例…') : t('正在导入实例…'),
+    action: { label: t('查看详情'), run: () => openActivity(job.id) } });
+  return job;
+}
 
 export const cancelJob = safe(async (id) => onJob(await api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`)));
 export const openHomepage = safe(() => api.post('/api/open', { what: 'homepage' }));

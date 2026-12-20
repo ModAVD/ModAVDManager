@@ -3,7 +3,7 @@
 
 import { t, colon, comma } from './i18n.js';
 import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
-import { S, lastJob, jobsSorted, ksuOffered, previewEngines } from './store.js';
+import { S, lastJob, jobsSorted, ksuOffered, previewEngines, instanceArchiveOffered } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
 import { label, ownTitle, stripInst, pct, cfgText, softwareSetting } from './format.js';
 import * as A from './actions.js';
@@ -111,7 +111,7 @@ const canView = (c) => !!c.inst && !c.failure && c.inst.status === 'online';
 
 const PILL = { online: [t('运行中'), 'ok'], starting: [t('开机中'), 'warn'], stopping: [t('关机中'), 'warn'], offline: [t('已关机'), 'idle'], error: [t('开机失败'), 'err'],
   creating: [t('新建中'), 'warn'], createfail: [t('新建失败'), 'err'] };
-const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-compact': t('整理磁盘失败'), 'disk-reclaim': t('回收并整理磁盘失败'), clone: t('复制实例失败'),
+const FAIL = { 'import-game': t('导入游戏失败'), start: t('开机失败'), stop: t('关机失败'), install: t('安装失败'), create: t('新建失败'), 'disk-compact': t('整理磁盘失败'), 'disk-reclaim': t('回收并整理磁盘失败'), clone: t('复制实例失败'), 'export-instance': t('导出实例失败'),
   'playstore-install': t('补全 Google Play 商店失败'), 'playstore-uninstall': t('移除 Google Play 商店失败'),
   'app-root': t('修改应用 root 设置失败'),
   'ksu-install': t('启用 KernelSU 失败'), 'ksu-uninstall': t('移除 KernelSU 失败'),
@@ -393,7 +393,7 @@ function updateCard(c, inst) {
     c.hold = null;
   }
   const store = STORE_JOB[v.kind];
-  const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating' || v.kind === 'import-game' || v.kind === 'install' || v.kind === 'disk-compact' || v.kind === 'disk-reclaim' || v.kind === 'clone' || !!store;
+  const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating' || v.kind === 'import-game' || v.kind === 'install' || v.kind === 'disk-compact' || v.kind === 'disk-reclaim' || v.kind === 'clone' || v.kind === 'export-instance' || !!store;
   c.el.classList.toggle('is-busy', busy);
   c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
   c.screen.classList.toggle('busy', busy);
@@ -405,7 +405,7 @@ function updateCard(c, inst) {
     const p = v.job && v.job.progress;
     const growthProgress = v.kind !== 'disk-reclaim' && v.key === 'starting' && dg?.state === 'growing' && dg.message;
     const msg = growthProgress || (p && stripInst(p.message)) || (store ? store[1] : v.key === 'stopping' ? t('正在关机…') : v.kind === 'import-game' ? t('正在导入游戏…') : v.kind === 'install' ? t('正在安装 APK…')
-      : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'disk-reclaim' ? t('正在回收并整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : t('正在开机…'));
+      : v.kind === 'disk-compact' ? t('正在整理磁盘…') : v.kind === 'disk-reclaim' ? t('正在回收并整理磁盘…') : v.kind === 'clone' ? t('正在复制实例…') : v.kind === 'export-instance' ? t('正在导出实例…') : t('正在开机…'));
     // A nested boot must never replace the whole reclaim bar. Before the first step it is at zero.
     const reclaim = v.kind === 'disk-reclaim' ? (pct(p) ?? 0) : null;
     const line = reclaim == null ? msg : Math.floor(reclaim + 1e-9) + '% · ' + msg;
@@ -574,6 +574,8 @@ function menuItems(c) {
       run: () => openDiskReclaim(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
     inst.engine === 'next' && can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
+    instanceArchiveOffered() && inst.engine === 'next' && { label: t('导出实例…'), icon: 'file',
+      disabled: inst.status !== 'offline' || fresh || !!v.kind || !!inst.busy, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: async () => (await import('./instance-archive.js')).openInstanceArchive(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },

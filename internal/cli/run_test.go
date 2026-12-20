@@ -33,6 +33,7 @@ import (
 
 // fakeManager records calls; each method uses its hook when set, else returns a plain result.
 type fakeManager struct {
+	archiveCLIProbe
 	mu    sync.Mutex
 	calls []string
 	log   *logx.Logger

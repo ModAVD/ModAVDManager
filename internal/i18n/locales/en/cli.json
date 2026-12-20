@@ -1,4 +1,11 @@
 {
+  "仅支持 Windows 打包版的新引擎。先正常关机，指定尚不存在的文件；不会覆盖已有文件。备份包含游戏和客体数据，可能含登录状态，请勿公开分享。": "Windows bundled Next engine only. Shut down the instance normally and choose a new file. Existing files are never overwritten. The archive contains games and guest data and may include login sessions. Keep it private.",
+  "仅支持 Windows 打包版的新引擎，目标根目录需要相同的原版系统镜像。用空闲编号导入，保持关机，不会覆盖现有实例。只导入可信来源的备份。": "Windows bundled Next engine only. The target root needs the same original system image. The import takes a free index, stays shut down and never replaces an existing instance. Only import trusted archives.",
+  "备份路径": "archive path",
+  "已导入为%s\n": "Imported as %s\n",
+  "已导出%s：%s\n": "Exported %s: %s\n",
+  "把已关机的新引擎实例导出为 .modavd 文件": "Export a shut-down Next-engine instance to a .modavd file",
+  "用 .modavd 备份导入一台新引擎实例": "Import a .modavd archive as a new Next-engine instance",
   "\t普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过：%s": "\tNot readable with normal permissions; the import retries as the game's own user and skips only what is still unreadable: %s",
   "  源端无权读取，已跳过目录：%s\n": "  The source could not read these directories and skipped them: %s\n",
   "\t%d 个文件普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过（例如 %s）": "\t%d files are not readable with normal permissions; the import retries as the game's own user and skips only what is still unreadable (for example %s)",

@@ -595,6 +595,14 @@ func (fakeBackend) AdbRun(context.Context, adb.RunOptions, ...string) adb.Result
 
 func (b fakeBackend) RootInfo() emu.RootInfo { return fakeRoot }
 
+func (fakeBackend) ExportInstance(context.Context, int, string, func(emu.Progress)) (*emu.InstanceArchiveResult, error) {
+	return nil, errs.New(errs.Unsupported, "unused by this test backend")
+}
+
+func (fakeBackend) ImportInstance(context.Context, string, string, func(emu.Progress)) (*emu.InstanceArchiveResult, error) {
+	return nil, errs.New(errs.Unsupported, "unused by this test backend")
+}
+
 func (b fakeBackend) Serial(i int) string { return fakePorts.Serial(i) }
 
 // ---- harness -----------------------------------------------------------------------------------------------------

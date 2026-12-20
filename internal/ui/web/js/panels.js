@@ -610,6 +610,7 @@ function updateJob(r, j) {
       : j.kind === 'disk-reclaim' ? (pct(p) ?? 0) : pct(p);
     setText(r.msg, (p && stripInst(p.message)) || (j.kind === 'stop' ? t('正在关机…') : j.kind === 'install' ? t('正在安装…')
       : j.kind === 'disk-compact' ? t('正在整理磁盘…') : j.kind === 'disk-reclaim' ? t('正在回收并整理磁盘…') : j.kind === 'clone' ? t('正在复制实例…')
+      : j.kind === 'export-instance' ? t('正在导出实例…') : j.kind === 'import-instance' ? t('正在导入实例…')
       : j.kind === 'playstore-install' ? t('正在补全 Google Play 商店…') : j.kind === 'playstore-uninstall' ? t('正在移除 Google Play 商店…')
       : j.kind === 'gles32-on' ? t('正在开启报告 GLES 3.2…') : j.kind === 'gles32-off' ? t('正在关闭报告 GLES 3.2…')
       : j.kind === 'playstore-import' ? t('正在核对文件…') : t('进行中…')));
@@ -619,7 +620,7 @@ function updateJob(r, j) {
     r.bar.classList.toggle('indet', n == null);
     r.fill.style.width = n == null ? '' : n.toFixed(1) + '%';
   }
-  const cancelBackend = j.kind === 'import-game' || j.kind === 'components' || j.kind === 'collect-info' || j.kind === 'playstore-import';
+  const cancelBackend = j.kind === 'import-game' || j.kind === 'components' || j.kind === 'collect-info' || j.kind === 'playstore-import' || j.kind === 'export-instance' || j.kind === 'import-instance';
   r.acts.hidden = !(running && (j.kind === 'start' || j.kind === 'disk-compact' || j.kind === 'disk-reclaim' || j.kind === 'clone' || cancelBackend));
   setText(r.cancel, j.kind === 'disk-compact' || j.kind === 'disk-reclaim' ? t('取消整理') : j.kind === 'clone' ? t('取消复制') : cancelBackend ? t('取消') : t('取消等待'));
   r.cancelHint.hidden = j.kind === 'disk-compact' || j.kind === 'disk-reclaim' || j.kind === 'clone' || cancelBackend;
@@ -684,6 +685,8 @@ function resultText(j) {
   if (j.kind === 'disk-reclaim') return diskReclaimText(r);
   if (j.kind === 'import-game') return gameImportText(r);
   if (j.kind === 'clone') return r.instance ? t('已复制成{copy}', { copy: quoted(r.instance, r.instance.index) }) : '';
+  if (j.kind === 'export-instance') return t('备份文件：{path}', { path: r.path });
+  if (j.kind === 'import-instance') return r.instance ? t('已导入为{copy}', { copy: quoted(r.instance, r.instance.index) }) : '';
   if (j.kind === 'components') return t('组件补全完成。');
   if (j.kind === 'collect-info') return r.zip_path ? t('问题包：{path}', { path: r.zip_path }) : t('问题包已生成。');
   if (j.kind.startsWith('playstore-')) return playStoreText(j.kind, r);

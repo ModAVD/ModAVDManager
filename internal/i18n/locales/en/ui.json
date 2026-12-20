@@ -1,4 +1,8 @@
 {
+  "%s还没做完（任务 %s），等它做完再试": "%s is still running (job %s). Try again when it finishes.",
+  "导入实例": "Import instance",
+  "导出实例": "Export instance",
+  "请选择本机 .modavd 文件的完整路径": "Enter the full path to a local .modavd file.",
   "修改应用 root 设置": "Change root access for apps",
   "正在修改应用 root 设置": "Changing root access for apps",
   "请指定 enabled 为 true 或 false": "Set enabled to true or false.",

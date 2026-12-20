@@ -16,6 +16,8 @@
 //	proxy <i> test                                        emu.AppProxyTestResult
 //	delete <i> --yes                                      emu.DeleteResult (without --yes: usage error)
 //	clone <i> [--title T]                                 emu.CloneResult {source,instance,copied_bytes}
+//	export <i> <file.modavd>                               emu.InstanceArchiveResult {path,instance}
+//	import <file.modavd> [--title T]                       emu.InstanceArchiveResult {path,instance}
 //	start <i> [--window|--headless] [--timeout 300] [--launch PKG[/ACTIVITY]]   emu.StartResult (running the other way
 //	                                                      than asked: busy; with --launch the result has "app", and a
 //	                                                      failure to open the app is the exit code of its error:
@@ -170,6 +172,8 @@ type manager interface {
 	Update(ctx context.Context, i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
 	Delete(ctx context.Context, i int) (*emu.DeleteResult, error)
 	Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error)
+	ExportInstance(context.Context, int, string, func(emu.Progress)) (*emu.InstanceArchiveResult, error)
+	ImportInstance(context.Context, string, string, func(emu.Progress)) (*emu.InstanceArchiveResult, error)
 	Start(ctx context.Context, i int, opt emu.StartOptions) (*emu.StartResult, error)
 	Stop(ctx context.Context, i int, opt emu.StopOptions) (*emu.StopResult, error)
 	Check(ctx context.Context, opt emu.CheckOptions) (*emu.CheckResult, error)

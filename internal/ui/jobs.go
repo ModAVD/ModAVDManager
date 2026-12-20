@@ -30,6 +30,9 @@ const (
 	kindInput      = "input"
 	rootJobIndex   = -1
 
+	kindInstanceExport = "export-instance"
+	kindInstanceImport = "import-instance"
+
 	kindDiskCompact = "disk-compact"
 	kindDiskReclaim = "disk-reclaim"
 	kindAppRoot     = "app-root"
@@ -83,6 +86,10 @@ func kindLabel(kind string) string {
 		return "删除"
 	case kindClone:
 		return "复制实例"
+	case kindInstanceExport:
+		return "导出实例"
+	case kindInstanceImport:
+		return "导入实例"
 	case kindInput:
 		return "发送操作"
 	case kindDiskCompact:
@@ -253,6 +260,9 @@ func (t *jobTable) busyWith(kind string, i int) *job {
 }
 
 func busyError(o *job) error {
+	if o.view.Index == rootJobIndex {
+		return errs.Newf(errs.Busy, "%s还没做完（任务 %s），等它做完再试", kindLabel(o.view.Kind), o.view.ID)
+	}
 	return errs.Newf(errs.Busy, "实例 %d 正在%s（任务 %s），等它做完再试", o.view.Index, kindLabel(o.view.Kind), o.view.ID)
 }
 

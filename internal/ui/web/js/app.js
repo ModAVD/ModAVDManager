@@ -2,7 +2,7 @@
 
 import { t, translateStatic } from './i18n.js'; // first: it loads the locale (and installs ?mock= before that) before the others run
 import { h, icon, btn, setText, attr, hydrateIcons } from './dom.js';
-import { S, update, subscribe } from './store.js';
+import { S, update, subscribe, lastJob, instanceArchiveOffered } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI, toast } from './ui.js';
 import { initGrid, renderGrid, viewState, setView } from './cards.js';
@@ -106,6 +106,7 @@ $('feedbackChip').onclick = () => openFeedback();
 $('updChip').onclick = () => openManagerSettings();
 const openCreateInstance = () => openCreate({ fetch: openComponentFetch });
 $('createBtn').onclick = $('emptyCreate').onclick = openCreateInstance;
+$('importInstanceBtn').onclick = async () => (await import('./instance-archive.js')).openInstanceArchive();
 $('deleteManyBtn').onclick = () => openDeleteMany();
 $('arrangeBtn').onclick = async () => {
   const button = $('arrangeBtn');
@@ -156,6 +157,9 @@ function render() {
     attr($('createBtn'), 'aria-disabled', full || null);
     $('createBtn').title = full ? t('最多 9 台实例（编号 0–9，5 除外）') : '';
   }
+  const importInstance = $('importInstanceBtn');
+  importInstance.hidden = !list || !instanceArchiveOffered();
+  importInstance.disabled = !!S.pending[-1] || !!lastJob(-1, true);
   $('createBtn').hidden = none || !!failed;
   $('deleteManyBtn').hidden = none || !!failed || !list || list.instances.length < 2;
   $('arrangeBtn').hidden = !!failed || !root?.arrange_windows_supported || !list || list.instances.length < 2;
