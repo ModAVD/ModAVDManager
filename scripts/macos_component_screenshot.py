@@ -3,6 +3,7 @@
 import argparse
 import base64
 import ctypes
+import hashlib
 import http.cookiejar
 import json
 import os
@@ -60,16 +61,21 @@ def stop(pid, which, marker):
             pass
 
 
-def start(tool, unpacked, home, tmp, mode):
-    reply = helper(tool, "launch", unpacked / "ModAVD.app", unpacked, home, tmp, mode, timeout=12)
-    if type(reply.get("pid")) is int and reply["pid"] > 1:
-        return reply["pid"], "LaunchServices", None, None
-    # The same sealed bundle can run its actual entry in a runner without a LaunchServices session.
-    process = subprocess.Popen([unpacked / "ModAVD.app/Contents/MacOS/ModAVD", "--root", unpacked, mode],
-                               cwd=unpacked, env=clean_env(home, tmp), stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    reason = {key: reply[key] for key in ("error", "errorDomain", "errorCode") if key in reply}
-    return process.pid, "signed bundle executable", process, reason
+def start(app, root, home, tmp, mode):
+    # LaunchServices did not preserve the expected private process/state association on hosted macOS.
+    # A direct exec of the exact signed bundle entry guarantees HOME and retains our child handle.
+    return subprocess.Popen([app, "--root", root, mode], cwd=root, env=clean_env(home, tmp),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def close_app(process):
+    if process is not None and process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()  # only this disposable PR process, with no loaded emulator or user data
+            process.wait(timeout=3)
 
 
 def helper(executable, *args, timeout=5):
@@ -77,20 +83,50 @@ def helper(executable, *args, timeout=5):
     return json.loads(out.stdout)
 
 
-def wait_state(pid, app, home, root):
+def wait_state(process, app, home, root, proof):
+    # Same identifier as host.ManagerRootKey on Unix: restrict all reads to one private state file.
+    st = root.stat()
+    slot = hashlib.sha256(f"{st.st_dev}:{st.st_ino}".encode("ascii")).hexdigest()[:16]
+    path = state_file(home) / ("ui-" + slot + ".json")
     until = time.monotonic() + 12
+    proof.update(privateStateFound=False, privateStatePidMatches=False, privateStateRootMatches=False,
+                 privateStateLoopbackMatches=False, privateStateTokenShapeMatches=False, signedProcessObserved=False)
     while time.monotonic() < until:
-        for path in state_file(home).glob("ui-*.json"):
-            candidate = json.loads(path.read_bytes())
-            if candidate.get("pid") != pid or Path(candidate.get("root", "/")).resolve() != root:
+        if process.poll() is not None:
+            proof["managerExit"] = process.returncode
+            break
+        actual = executable_of(process.pid)
+        if actual is not None:
+            proof["signedProcessObserved"] = actual == app
+            if actual != app:
+                raise Blocked("Manager child is not the selected signed bundle executable")
+        if path.is_file() and not path.is_symlink():
+            proof["privateStateFound"] = True
+            try:
+                candidate = json.loads(path.read_bytes())
+            except (OSError, ValueError):
+                time.sleep(0.20)
                 continue
+            proof["privateStatePidMatches"] = candidate.get("pid") == process.pid
+            proof["privateStateRootMatches"] = Path(candidate.get("root", "/")).resolve() == root
             url, token = candidate.get("url", ""), candidate.get("token", "")
             match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/", url)
-            if (executable_of(pid) == app and match and 0 < int(match[1]) <= 65535
-                    and int(match[1]) == candidate.get("port") and re.fullmatch(r"[a-f0-9]{64}", token)):
+            proof["privateStateLoopbackMatches"] = bool(match and 0 < int(match[1]) <= 65535
+                                                       and int(match[1]) == candidate.get("port"))
+            proof["privateStateTokenShapeMatches"] = bool(re.fullmatch(r"[a-f0-9]{64}", token))
+            if all(proof[k] for k in ("privateStatePidMatches", "privateStateRootMatches", "privateStateLoopbackMatches",
+                                        "privateStateTokenShapeMatches", "signedProcessObserved")):
                 return url, token
         time.sleep(0.20)
-    raise Blocked("Signed bundle did not provide its own loopback state in the isolated HOME within 12 seconds")
+    # Only summarize recognized features of the fixture's app log; raw logs include paths and are never exported.
+    log = root / "logs/modavd-ui.log"
+    if log.is_file() and not log.is_symlink():
+        observed = log.read_text(encoding="utf-8", errors="replace")[-4000:]
+        proof["fixtureLog"] = {"serverLogged": "管理器已启动:" in observed,
+                               "stateWriteErrorLogged": "写不了管理器状态文件" in observed,
+                               "appWindowLogged": "应用窗口打开管理器" in observed,
+                               "windowOpenErrorLogged": "打不开管理器窗口" in observed}
+    raise Blocked("Could not bind the signed Manager child to its private loopback state")
 
 
 def http_json(opener, base, path, body=None, method=None, timeout=5):
@@ -280,19 +316,18 @@ def capture(args, output, work, evidence):
         directory.mkdir(mode=0o700)
     if not CHROME.is_file() or not os.access(CHROME, os.X_OK):
         raise Blocked("The hosted runner did not have Google Chrome at the product's expected path")
-    pid = None
     process = None
     info = {}
     evidence["windowAttempt"] = info
     try:
         try:
-            pid, how, process, why = start(tool, unpacked, home, tmp, "--chrome-window")
-            info.update(managerPid=pid, launch=how, launchServicesError=why)
-            url, token = wait_state(pid, app, home, unpacked)
+            process = start(app, unpacked, home, tmp, "--chrome-window")
+            info.update(managerPid=process.pid, launch="signed bundle executable")
+            url, token = wait_state(process, app, home, unpacked, info)
             verify_live_app(url, token, unpacked, receipt)
             info["liveManagerVerified"] = True
             seen = work / "owned-window.png"
-            pixels = window_png(tool, pid, state_file(home) / "ui-chrome", url, seen, info)
+            pixels = window_png(tool, process.pid, state_file(home) / "ui-chrome", url, seen, info)
             return publish_image(assembler, seen, output / "macos-manager-window.png", pixels, "window-id")
         except (Blocked, subprocess.SubprocessError) as exc:
             info["reason"] = str(exc) if isinstance(exc, Blocked) else "Native window helper failed (" + type(exc).__name__ + ")"
@@ -307,33 +342,19 @@ def capture(args, output, work, evidence):
         # Always open the same bundle without any desktop side effect for the CDP fallback. Closing a failed app
         # mode browser can also stop its server, so never race that server's exit with ChromeDriver.
         stop(info.get("chromePid"), CHROME, state_file(home) / "ui-chrome")
-        stop(pid, app, unpacked)
-        if process is not None:
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                raise Blocked("Original isolated Manager did not stop in time") from None
-        if pid:
-            end = time.monotonic() + 5
-            while executable_of(pid) == app and time.monotonic() < end:
-                time.sleep(0.2)
-            if executable_of(pid) == app:
-                raise Blocked("Original isolated bundle did not stop in time")
-        pid, how, process, why = start(tool, unpacked, home, tmp, "--no-window")
-        url, token = wait_state(pid, app, home, unpacked)
+        close_app(process)
+        process = start(app, unpacked, home, tmp, "--no-window")
+        fallback = {"managerPid": process.pid, "launch": "signed bundle executable"}
+        evidence["pageManagerLaunch"] = fallback
+        url, token = wait_state(process, app, home, unpacked, fallback)
         verify_live_app(url, token, unpacked, receipt)
-        evidence["pageManagerLaunch"] = {"managerPid": pid, "launch": how, "launchServicesError": why}
+        fallback["liveManagerVerified"] = True
         page = work / "chrome-viewport.png"
         pixels = webdriver_fallback(tool, driver, url, token, home, tmp, work, page)
         return publish_image(assembler, page, output / "macos-manager-page.png", pixels, "live-browser-page")
     finally:
         stop(info.get("chromePid"), CHROME, state_file(home) / "ui-chrome")
-        stop(pid, app, unpacked)
-        if process is not None:
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
+        close_app(process)
 
 
 def publish_image(assembler, source, dest, pixels, mode):

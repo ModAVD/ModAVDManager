@@ -1,4 +1,3 @@
-import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -7,42 +6,6 @@ func emit(_ object: [String: Any]) {
     let output = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     FileHandle.standardOutput.write(output)
     FileHandle.standardOutput.write(Data([10]))
-}
-
-func launch(_ args: [String]) {
-    let configuration = NSWorkspace.OpenConfiguration()
-    configuration.createsNewApplicationInstance = true
-    configuration.allowsRunningApplicationSubstitution = false
-    configuration.addsToRecentItems = false
-    configuration.activates = args[4] == "--chrome-window"
-    configuration.arguments = ["--root", args[1], args[4]]
-    configuration.environment = [
-        "HOME": args[2], "TMPDIR": args[3],
-        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "MODAVD_LANG": "zh-CN",
-    ]
-    var finished = false
-    var reply: [String: Any] = [:]
-    NSWorkspace.shared.openApplication(
-        at: URL(fileURLWithPath: args[0]), configuration: configuration
-    ) { app, error in
-        let result: [String: Any]
-        if let app = app {
-            result = ["pid": Int(app.processIdentifier)]
-        } else if let error = error as NSError? {
-            result = ["errorDomain": error.domain, "errorCode": error.code]
-        } else {
-            result = ["error": "LaunchServices did not identify a process"]
-        }
-        DispatchQueue.main.async {
-            reply = result
-            finished = true
-        }
-    }
-    let deadline = Date().addingTimeInterval(8)
-    while !finished && Date() < deadline {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-    }
-    emit(finished ? reply : ["error": "LaunchServices did not reply within eight seconds"])
 }
 
 func visibleWindows(_ pid: Int) {
@@ -99,8 +62,6 @@ func inspect(_ path: String) {
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
-case "launch" where arguments.count == 6:
-    launch(Array(arguments.dropFirst()))
 case "windows" where arguments.count == 2:
     visibleWindows(Int(arguments[1]) ?? -1)
 case "inspect" where arguments.count == 2:
