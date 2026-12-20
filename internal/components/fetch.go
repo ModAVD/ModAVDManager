@@ -538,7 +538,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 			return nil, err
 		}
 		if c.Target == root.NextSystemImageTarget() {
-			if err := invalidatePlaintextSystemImageCache(r); err != nil {
+			if err := invalidatePlaintextSystemImageCache(ctx, r); err != nil {
 				return nil, errs.Wrap(errs.Internal, err, "无法清理旧的明文 system.img 副本")
 			}
 		}
@@ -600,7 +600,23 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 // been installed. The source pin/mtime no longer matches, so retaining the
 // previous full-size copy would waste space and make the next plaintext boot
 // fail its free-space check before it can regenerate.
-func invalidatePlaintextSystemImageCache(r *root.Root) error {
+func invalidatePlaintextSystemImageCache(ctx context.Context, r *root.Root) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var lock *host.FileLock
+	if root.CurrentPlatform().Windows() {
+		var ok bool
+		var err error
+		lock, ok, err = host.Lock(filepath.Join(r.GuestPatchDir(), ".system-img-data-encryption.lock"), 10*time.Minute)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errs.New(errs.Busy, "等待明文 system.img 缓存锁超时")
+		}
+		defer lock.Unlock()
+	}
 	for _, name := range []string{"system-img-data-none.img", "system-img-data-none.json"} {
 		path := filepath.Join(r.GuestPatchDir(), name)
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {

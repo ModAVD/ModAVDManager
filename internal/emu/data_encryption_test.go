@@ -166,6 +166,9 @@ func dataEncryptionSystemImageFixture(t *testing.T, mode string, body []byte) (*
 	old := dataEncryptionExpectedHash
 	dataEncryptionExpectedHash = func() string { return want }
 	t.Cleanup(func() { dataEncryptionExpectedHash = old })
+	oldPlatform := dataEncryptionPlatformWindows
+	dataEncryptionPlatformWindows = func() bool { return true }
+	t.Cleanup(func() { dataEncryptionPlatformWindows = oldPlatform })
 	meta := jsonord.NewObject().Obj()
 	if mode != "" {
 		meta.Set(avd.DataEncryptionKey, jsonord.NewString(mode))
