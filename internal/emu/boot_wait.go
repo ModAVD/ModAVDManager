@@ -73,6 +73,11 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		Recover:    func(ctx context.Context) (bool, error) { return m.recoverUnauthorized(ctx, i, &unauthorized) },
 		Unusable:   func(booted time.Time) error { return m.adbUnusableAfterBoot(i, booted) },
 	}
+	if emulator != nil && adopted == nil && input.PackagedLauncher && root.CurrentPlatform().Windows() {
+		watch, cancel := context.WithCancel(ctx)
+		defer cancel()
+		device.Registration = m.ADB.RegistrationHint(watch, m.Root.Ports().Serial(i))
+	}
 	updates := emuboot.Reporting{
 		ClassicReported:   func(p host.Process) bool { return emulatorReportedBoot(m.Root, i, p) },
 		OnClassicReported: func() { m.Log.Infof("实例 %d 的模拟器已报告安卓开机完成，等私有 adb 连上", i) },
