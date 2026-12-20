@@ -1718,4 +1718,6 @@
   "无法同步临时 system.img": "Could not sync the temporary system.img",
   "无法关闭临时 system.img": "Could not close the temporary system.img",
   "实例 %d 正在准备不加密的 system.img 副本": "Instance %d is preparing the unencrypted system.img copy"
+,
+  "system.img 不是非空的普通文件": "system.img is not a non-empty regular file"
 }

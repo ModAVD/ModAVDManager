@@ -287,4 +287,6 @@
   "默认，还没有设置过": "Default (never set)"
 ,
   "等待明文 system.img 缓存锁超时": "Timed out waiting for the plaintext system.img cache lock"
+,
+  "无法清理旧的明文 system.img 副本": "Could not clean the old plaintext system.img copy"
 }
