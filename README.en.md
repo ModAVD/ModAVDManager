@@ -28,7 +28,7 @@ Usage instructions and guidance for contributing are on the ModAVD documentation
 
 ## How it relates to ModAVD
 
-- CI releases the manager and command line from this repository at the same version as the full ModAVD package. Publish that manager release first, then pin it in the package configuration.
+- The manager and CLI share an independent version. Multiple ModAVD packages can pin the same published manager; a manager release does not trigger a package update. The home page and instance list show the selected root's locally installed package version, or no version if it is unknown. They do not need a network lookup. `modavd version --json` identifies the running manager, not the package.
 - The ModAVD package still ships `ModAVD.exe` and `tools\modavd.exe`; the package manifest records their file hashes.
 - The standalone download works from any folder: pass `--root` or set `MODAVD_ROOT` to point it at the ModAVD root folder, and check the download against the hashes below. Do not unpack it into the ModAVD root folder over the files from the package.
 
@@ -482,7 +482,9 @@ The ModAVD release package does not include adb (platform-tools 37.0.1) or Googl
 
 ## Linux x64 (experimental)
 
-Build on Linux x64 with Go 1.26.5 or later. The CLI and desktop manager are independent programs. You can build and run either one on its own.
+Choose a [manager release](https://github.com/ModAVD/ModAVDManager/releases) with a `linux-x64.zip` attachment, verify it against the same release's `SHA256SUMS.txt` and unpack it. Start with `./modavd-gui --root <existing-root>`, or check the setup with `./modavd --root <existing-root> check`. The desktop executable also accepts `--browser`, but both modes need the GTK 3 and WebKitGTK 4.1 runtime libraries. Use the CLI if they are missing. The ZIP does not include the SDK, engine, image or Fishtank. A manual SDK has no package version: the home page does not substitute the SDK or Preview engine build, and Linux does not check for or install package updates.
+
+To build from source on Linux x64, use Go 1.26.5 or later. The CLI and desktop manager are independent programs. You can build and run either one on its own.
 
 ```sh
 ./build.sh cli      # out/linux-x64/modavd
@@ -541,7 +543,7 @@ pwsh -NoProfile -File build.ps1 -Out <dir> -Go <go.exe of go1.26.5>
 
 - Which go: `-Go`; if not given, the environment variable `MODAVD_GO`; otherwise the go on PATH. If the version differs from the `toolchain` in `go.mod`, it reports an error and never quietly builds with another version.
 - It uses `-trimpath -buildvcs=false` and does not use `-X` to write the version number: the same source gives byte-identical results on any machine and in any directory.
-- It does not pass `-s -w`, so the exes keep their symbol table; both carry version information (product name, description, version) from the committed `rsrc_windows_amd64.syso` files (one in the root for `modavd.exe`, one in `cmd/modavd-gui/` for `ModAVD.exe`). Unsigned, stripped Go programs are what the machine-learning rules of antivirus programs flag most. After changing the version in `internal/buildinfo`, the icon or the manifest, run `go generate ./cmd/modavd-gui` and commit both .syso files; a unit test fails until then.
+- It does not pass `-s -w`, so the exes keep their symbol table; both carry version information (product name, description, version) from the committed `rsrc_windows_amd64.syso` files (one in the root for `modavd.exe`, one in `cmd/modavd-gui/` for `ModAVD.exe`). Unsigned, stripped Go programs are what the machine-learning rules of antivirus programs flag most. After changing the development baseline version, icon or manifest, run `go generate ./cmd/modavd-gui` and commit both .syso files; a unit test fails until then.
 - Its only third-party dependency is go-toml (`github.com/pelletier/go-toml/v2`, MIT), pinned by version and hash in `go.mod` and `go.sum`. `build.ps1` runs `go mod download` first (no network when the module cache has it), then builds with `GOPROXY=off`.
 - `.gitattributes` makes all text files in the repository LF (binary files such as icons excepted): `go:embed` embeds the bytes in the working tree, and an exe built from CRLF files would differ.
 
@@ -573,14 +575,11 @@ The 4 KiB guest helper in `internal/guest/regional/Regional.java` includes its c
 
 ## Standalone download and hashes
 
-- Each GitHub Release attaches `ModAVDManager-<version>-win-x64.zip` and `SHA256SUMS.txt`. CI generates both for new releases; do not commit a new release checksum file.
-- The zip has no top-level folder. It contains `ModAVD.exe`, `tools\modavd.exe`, `LICENSE`, `NOTICE`, `LICENSES\Go-LICENSE.txt`, and `modavd-manager.json`, the marker for standalone download packages (the version number and the SHA-256 of each of the other files).
-- To verify: compare `Get-FileHash .\ModAVDManager-0.54.1-win-x64.zip -Algorithm SHA256` with `SHA256SUMS.txt`; after unpacking, use the hashes in `modavd-manager.json`.
-- To build the same bytes yourself: Go 1.26.5, `GOTOOLCHAIN=local`, `pwsh -NoProfile -File build.ps1 -Out out`, then `go run ./internal/tools/mkzip -dir out -version <version>` to make the zip.
-- When using it standalone, pass `--root` or set `MODAVD_ROOT`; otherwise it will say it cannot find the ModAVD root folder. Do not unpack the zip into the ModAVD root folder over the files from the package.
-- The standalone manager does not update itself; download the new version and replace it by hand. The one in the ModAVD package is updated with ModAVD (see "Updating ModAVD").
-
-- When preparing a full ModAVD package release, set the manager to that same version and regenerate the Windows resources. After merging to `main`, manually dispatch `release.yml` in the organization repository with the same version, without a leading v.
+- Check the [manager Release](https://github.com/ModAVD/ModAVDManager/releases) for available assets. Windows x64 is required; macOS ARM64 and experimental Linux x64 are built independently and only ship when verified. A manager ZIP is not a full emulator package.
+- On Windows choose `ModAVDManager-<M>-win-x64.zip`. Compare `Get-FileHash <ZIP-path> -Algorithm SHA256` with `SHA256SUMS.txt` from that release. After extraction, `modavd-manager.json` identifies manager version M and the file hashes; the executables are `ModAVD.exe` and `tools\modavd.exe`.
+- Extract the standalone download into its own folder. Select an existing root with `--root` or `MODAVD_ROOT`; do not overwrite the package files. The macOS component is ad-hoc signed for integrity, without Developer ID signing or notarization.
+- A manager release does not change an installed root. On supported hosts, updates install only full packages from the main project. Replacing just the manager cannot satisfy a minimum package prerequisite. Windows and Mac configuration and problem reports identify both the installed package and the running manager.
+- See [manager component releases](docs/component-release.en.md) to reproduce and verify the platform assets from a tag. The source baseline is a development default, not proof of a release. Release builds inject the tag version into disposable source snapshots and regenerate Windows resources there.
 
 ## Contributing
 

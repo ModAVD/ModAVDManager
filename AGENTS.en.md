@@ -28,6 +28,6 @@ The general rules for contributing, branches, commits, privacy and releases are 
 
 ## Manager releases
 
-- The manager and the full ModAVD package use the same version. Before releasing the package, update `internal/buildinfo/buildinfo.go`, run `go generate ./cmd/modavd-gui`, and merge both regenerated Windows resources with the version change.
-- Follow the package's version bump rather than bumping the manager separately. Once the change is on `main`, manually dispatch `release.yml` on the organization's `main` with the package version and no leading v.
-- CI compares two clean builds and publishes the ZIP, checksums and notes. Do not pre-create a tag or add a new checksum file under `release/`. The package pins the resulting manager Release; in-app updates still update the whole ModAVD package.
+- Keep manager version M separate from ModAVD package version B. The home page and update prerequisite use the selected root's B; the CLI, MCP, GUI and download User-Agent use the running program's M. Full packages may reuse a manager. Never change M, resources or signatures to follow B.
+- Release from a canonical `vX.Y.Z` manager tag on a commit already in the organization's `main` history. Release builds inject M into disposable snapshots and regenerate both Windows resources there. Do not bump the development baseline for every release, push test tags or create test Releases.
+- Windows x64 must pass its two clean builds; validate macOS ARM64 and Linux x64 separately and report missing platforms. Verify the uploaded files against `SHA256SUMS.txt`. See the [operator guide](docs/component-release.en.md) for the release and same-tag retry.
