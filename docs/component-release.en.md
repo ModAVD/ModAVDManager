@@ -50,3 +50,5 @@ python3 -B ../ModAVD/ports/macos/manager/build.py --component-tag "$tag" --sourc
 ```
 
 A code PR exercises the same build and packaging paths at its actual head using a synthetic local tag in a disposable clone. Downloads have Actions artifact names prefixed with `preview-`; their ZIP layout matches the release. For that preview only, the same full builder SHA may instead be the current head of an open PR targeting ModAVD/ModAVD's main. An old head, different target or moving ref does not qualify. After a squash merge, change the pin to the actual commit on main. PR previews cannot publish. Run `python -B -I -X utf8 scripts/test_component_release.py` for offline identity, retry, checksum and fake-publication cases. A preview or a green component build is not a bundle release.
+
+The macOS PR also uploads `preview-macos-manager-reuse`. Its JSON records the same real signed component installed in two bundle-version manager layouts using the pinned packager; it is not a full simulator bundle or an SDK download. The main repository tests full assembly separately with its isolated SDK fixtures. Neither the JSON nor any fixture is a Release asset.

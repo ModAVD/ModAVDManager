@@ -246,6 +246,26 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+      # This exercises the actual PR ZIP's Manager payload in two package-version layouts, not a full SDK bundle.
+      # Keep the native ZIP even if the integration proof fails. This job remains red on a failed PR proof.
+      - name: PR only - consume the actual signed ZIP at two distinct bundle versions
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/preview-manager"
+          python3 -B -I manager/scripts/macos_component_reuse.py \
+            --builder "$PWD/builder" --manager-source "$src" --revision "$REV" --tag "$TAG" \
+            --archive "$RUNNER_TEMP/accepted/ModAVDManager-$M-macos-arm64.zip" \
+            --evidence "$RUNNER_TEMP/macos-reuse/preview-reuse-proof.json"
+          cat "$RUNNER_TEMP/macos-reuse/preview-reuse-proof.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep Manager payload reuse proof outside all release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: preview-macos-manager-reuse
+          path: ${{ runner.temp }}/macos-reuse/preview-reuse-proof.json
+          if-no-files-found: error
+
       # An accepted build with a missing digest/upload is a broken release, NOT an optional omission.
       - id: result
         if: ${{ !cancelled() }}

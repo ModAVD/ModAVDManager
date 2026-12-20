@@ -332,6 +332,11 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("needs.assemble.result == 'success'", publish)
         self.assertIn("!cancelled()", publish)
         self.assertIn("name: release-assembled", publish)
+        self.assertIn("name: preview-macos-manager-reuse", before)
+        self.assertNotIn("macos-reuse", publish)
+        proof = before.split("PR only - consume the actual signed ZIP", 1)[1].split("# An accepted build", 1)[0]
+        self.assertEqual(proof.count("if: github.event_name == 'pull_request'"), 2)
+        self.assertIn("macos_component_reuse.py", proof)
         self.assertNotIn("pull_request_target", workflow)
         self.assertNotIn("workflow_run:", workflow)
         self.assertNotIn("run-id:", workflow)
