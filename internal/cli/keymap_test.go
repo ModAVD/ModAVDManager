@@ -167,4 +167,31 @@ func TestKeymapCLI(t *testing.T) {
 	if after := call("", 0, "get", "3"); after != saved {
 		t.Fatal("an unverified macro operation modified the v1 document")
 	}
+
+	// Use the enabled v1 snapshot above, with a different v2 selection.
+	path := keymap.Path(r, 3)
+	if err := os.WriteFile(path+".v1-r6.json", []byte(saved), 0600); err != nil {
+		t.Fatal(err)
+	}
+	v2, err := json.Marshal(keymap.Document{SchemaVersion: 2, Revision: 7, Profiles: []keymap.Profile{},
+		Macros: x.Macros, V1BackupRevision: &doc.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		flag string
+		want string
+	}{{"", id}, {"--disable-mapping=false", id}, {"--disable-mapping", ""}, {"--disable-mapping=true", ""}} {
+		if err := os.WriteFile(path, v2, 0600); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"restore-v1", "3", "--expect-revision", "7"}
+		if tc.flag != "" {
+			args = append(args, tc.flag)
+		}
+		restored, err := keymap.DecodeDocument(strings.NewReader(call("", 0, args...)))
+		if err != nil || restored.ActiveProfileID != tc.want || restored.Enabled != (tc.want != "") {
+			t.Fatalf("restore with %q: enabled %v, selected %q, error %v", tc.flag, restored.Enabled, restored.ActiveProfileID, err)
+		}
+	}
 }

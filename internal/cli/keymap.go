@@ -175,7 +175,7 @@ func runKeymap(c *cmdCtx) (any, error) {
 	case "undo-replace":
 		return keymap.UndoReplacement(c.ctx, r, i, expected)
 	case "restore-v1":
-		if inv.isSet("disable-mapping") {
+		if inv.boolOpt("disable-mapping") {
 			return keymap.RestoreV1Disabled(c.ctx, r, i, expected)
 		}
 		return keymap.RestoreV1(c.ctx, r, i, expected)
