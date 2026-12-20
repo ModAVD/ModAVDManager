@@ -41,6 +41,7 @@ var dataEncryptionExpectedHash = func() string {
 }
 
 var dataEncryptionDiskFree = func(path string) (uint64, error) { return host.DiskFree(path) }
+var dataEncryptionPlatformWindows = func() bool { return root.CurrentPlatform().Windows() }
 
 const (
 	dataEncryptionFileFlag = "fileencryption=aes-256-xts:aes-256-cts"
@@ -80,7 +81,7 @@ func dataEncryptionMode(meta *jsonord.Obj) (string, error) {
 }
 
 func dataEncryptionSource(r *root.Root, in *avd.Instance) (string, error) {
-	if in == nil || in.Engine != engine.Next || !in.NextPlay() || !root.CurrentPlatform().Windows() || in.Config == nil ||
+	if in == nil || in.Engine != engine.Next || !in.NextPlay() || !dataEncryptionPlatformWindows() || in.Config == nil ||
 		!strings.EqualFold(in.Config.Value("abi.type"), "x86_64") || !strings.EqualFold(in.Config.Value("hw.cpu.arch"), "x86_64") {
 		return "", errs.New(errs.Unsupported, "只有 Windows 新引擎 Android 17 Google Play 实例支持明文 /data")
 	}
@@ -189,6 +190,16 @@ func ensureDataEncryptionImageWithProgress(ctx context.Context, r *root.Root, so
 		return "", err
 	}
 	defer l.Unlock()
+	// The source can be replaced while another process held the generation
+	// lock. Re-stat after acquiring it so the sidecar and copy always describe
+	// the current pinned image.
+	sourceInfo, err = os.Stat(source)
+	if err != nil || !sourceInfo.Mode().IsRegular() || sourceInfo.Size() <= 0 {
+		if err == nil {
+			err = errors.New("system.img 不是非空的普通文件")
+		}
+		return "", errs.Wrap(errs.PrecheckFailed, err, "无法获取 system.img 文件信息")
+	}
 	dst := filepath.Join(r.GuestPatchDir(), dataEncryptionNoneImage)
 	metaPath := filepath.Join(r.GuestPatchDir(), dataEncryptionNoneMeta)
 	if err := cleanupDataEncryptionTempFiles(r.GuestPatchDir()); err != nil {
@@ -285,7 +296,7 @@ func validDataEncryptionImage(ctx context.Context, sourceInfo os.FileInfo, image
 		return false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, errs.Wrap(errs.Internal, err, "无法读取明文 system.img 元数据")
 	}
 	var meta dataEncryptionImageMeta
 	if json.Unmarshal(b, &meta) != nil || meta.SourceSHA256 != dataEncryptionExpectedHash() || meta.SourceSize != sourceInfo.Size() || meta.SourceMTimeNanos != sourceInfo.ModTime().UnixNano() {
@@ -296,7 +307,7 @@ func validDataEncryptionImage(ctx context.Context, sourceInfo os.FileInfo, image
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
-		return false, err
+		return false, errs.Wrap(errs.Internal, err, "无法获取明文 system.img 副本文件信息")
 	}
 	if imageInfo.Size() != meta.ImageSize || imageInfo.ModTime().UnixNano() != meta.ImageMTimeNanos || meta.ImageSHA256 == "" || meta.PatchedLineOffset < 0 || meta.PatchedLineLength <= 0 || meta.PatchedLineOffset+meta.PatchedLineLength > imageInfo.Size() {
 		return false, nil
@@ -491,10 +502,10 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return dataEncryptionPatchResult{}, err
+		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法同步临时 system.img")
 	}
 	if err := tmp.Close(); err != nil {
-		return dataEncryptionPatchResult{}, err
+		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法关闭临时 system.img")
 	}
 	if err := root.ReplaceWithRetry(tmpName, dst); err != nil {
 		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法原子替换补丁 system.img")

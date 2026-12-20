@@ -1712,4 +1712,10 @@
 ,
   "无法清理明文 system.img 临时文件": "Could not clean temporary plaintext system.img files",
   "无法清理失效的明文 system.img 副本": "Could not clean the invalid plaintext system.img copy"
+,
+  "无法读取明文 system.img 元数据": "Could not read plaintext system.img metadata",
+  "无法获取明文 system.img 副本文件信息": "Could not stat the plaintext system.img copy",
+  "无法同步临时 system.img": "Could not sync the temporary system.img",
+  "无法关闭临时 system.img": "Could not close the temporary system.img",
+  "实例 %d 正在准备不加密的 system.img 副本": "Instance %d is preparing the unencrypted system.img copy"
 }

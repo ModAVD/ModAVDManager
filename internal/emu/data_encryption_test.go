@@ -33,6 +33,9 @@ func fakeDataEncryptionSource(t *testing.T, body []byte) string {
 	old := dataEncryptionExpectedHash
 	dataEncryptionExpectedHash = func() string { return want }
 	t.Cleanup(func() { dataEncryptionExpectedHash = old })
+	oldPlatform := dataEncryptionPlatformWindows
+	dataEncryptionPlatformWindows = func() bool { return true }
+	t.Cleanup(func() { dataEncryptionPlatformWindows = oldPlatform })
 	oldFree := dataEncryptionDiskFree
 	dataEncryptionDiskFree = func(string) (uint64, error) { return 1 << 40, nil }
 	t.Cleanup(func() { dataEncryptionDiskFree = oldFree })
