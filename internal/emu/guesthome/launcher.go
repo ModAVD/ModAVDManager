@@ -3,6 +3,8 @@ package guesthome
 
 import (
 	"context"
+	_ "embed"
+	"encoding/base64"
 	"fmt"
 	"modavd/internal/adb"
 	"modavd/internal/avd"
@@ -131,7 +133,7 @@ func (m Service) Install(ctx context.Context, i int, k engine.Kind, rooted bool)
 	// is waited for until it is on disk (pixelLauncherRemoveScript); one that fails is retried at the next boot
 	// (ensurePixelLauncherRemoved), the light launcher is home all the same.
 	if rooted {
-		ok, saved, out := m.removeLauncherPackage(ctx, i, stock)
+		ok, saved, out := m.removeLauncherPackage(ctx, i, stock, k == engine.Next)
 		if r := pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out); r.warn {
 			m.logReport(r)
 		}
@@ -304,7 +306,7 @@ func (m Service) EnsureNext(ctx context.Context, inst *avd.Instance, launched, r
 			return
 		}
 		if rooted {
-			ok, saved, out := m.removeLauncherPackage(ctx, i, stockPackage(inst.Engine))
+			ok, saved, out := m.removeLauncherPackage(ctx, i, stockPackage(inst.Engine), false)
 			m.logReport(pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out))
 		}
 		m.showListHome(i, g)
@@ -330,6 +332,19 @@ func (m Service) recordNextLauncher(i int, versionCode int64) {
 	}
 }
 
+//go:embed flush/classes.dex
+var flushDex []byte
+
+// Run only during Next initialization, in the existing root shell. Use a private
+// directory under root-owned /data/local, not the shell-writable adb staging area.
+// A failed or unavailable helper must leave the normal write check in charge.
+func requestPackageWrite() string {
+	return `( umask 077; d=$(mktemp -d /data/local/modavd-home.XXXXXXXX) || exit 1; ` +
+		`trap "rm -f $d/flush.dex; rmdir $d" 0; ` +
+		`printf %s ` + base64.StdEncoding.EncodeToString(flushDex) + ` | base64 -d > "$d/flush.dex" && ` +
+		`chmod 400 "$d/flush.dex" && CLASSPATH="$d/flush.dex" timeout -k 1 3 app_process / org.modavd.home.FlushRestrictions ) >/dev/null 2>&1; `
+}
+
 // pixelLauncherRemoveScript removes the stock launcher for user 0 (run as root) and waits until the package manager
 // has written that to disk: it only schedules the write of package-restrictions.xml (10 s later), so a framework
 // restart or a power cut before then brings the launcher back at the next boot. 11-15: the first-boot setup removed
@@ -337,15 +352,20 @@ func (m Service) recordNextLauncher(i int, versionCode int64) {
 // launcher, which draws its taskbar over every home app once the display counts as a tablet (1080p, 280 dpi).
 // Prints SAVED once the file's modification time changed, UNSAVED after 20 s without; exits 1 when pm fails. The time
 // is taken after pm returns: a write that starts later has the removal in it, one that ran during pm may not have.
-func pixelLauncherRemoveScriptFor(pkg string) string {
+func pixelLauncherRemoveScriptFor(pkg string, flush bool) string {
+	request := ""
+	if flush {
+		request = requestPackageWrite()
+	}
 	return `f=/data/system/users/0/package-restrictions.xml; ` +
-		`pm uninstall --user 0 ` + pkg + ` || exit 1; b=$(stat -c %y $f 2>/dev/null); n=0; ` +
-		`while [ $n -lt 40 ]; do sleep 0.5; [ "$(stat -c %y $f 2>/dev/null)" != "$b" ] && { echo SAVED; exit 0; }; ` +
-		`n=$((n+1)); done; echo UNSAVED`
+		`pm uninstall --user 0 ` + pkg + ` || exit 1; b=$(stat -c %y $f 2>/dev/null); ` + request +
+		`n=0; while :; do a=$(stat -c %y $f 2>/dev/null); ` +
+		`[ -n "$b" ] && [ -n "$a" ] && [ "$a" != "$b" ] && { echo SAVED; exit 0; }; ` +
+		`[ $n -lt 40 ] || break; sleep 0.5; n=$((n+1)); done; echo UNSAVED`
 }
 
 // pixelLauncherRemoveScript is the classic image's removal script (early_test reads it).
-var pixelLauncherRemoveScript = pixelLauncherRemoveScriptFor(ClassicStockPackage)
+var pixelLauncherRemoveScript = pixelLauncherRemoveScriptFor(ClassicStockPackage, false)
 
 // pixelLauncherRemoveTimeout covers the script's 20 s wait and pm itself.
 const pixelLauncherRemoveTimeout = 45 * time.Second
@@ -366,8 +386,8 @@ func pixelLauncherListedFor(out, pkg string) bool {
 }
 
 // removeLauncherPackage is removePixelLauncher for an image whose stock launcher is pkg.
-func (m Service) removeLauncherPackage(ctx context.Context, i int, pkg string) (ok, saved bool, out string) {
-	res := m.Su(ctx, i, pixelLauncherRemoveScriptFor(pkg), pixelLauncherRemoveTimeout)
+func (m Service) removeLauncherPackage(ctx context.Context, i int, pkg string, flush bool) (ok, saved bool, out string) {
+	res := m.Su(ctx, i, pixelLauncherRemoveScriptFor(pkg, flush), pixelLauncherRemoveTimeout)
 	ok, saved = pixelLauncherRemoveResult(res)
 	return ok, saved, res.Out
 }
@@ -415,6 +435,6 @@ func (m Service) ensureStockLauncherRemoved(ctx context.Context, i int, pkg stri
 	if !pixelLauncherListedFor(res.Out, pkg) || !isDefaultHome(m.GuestAt(ctx, i), Package) {
 		return
 	}
-	ok, saved, out := m.removeLauncherPackage(ctx, i, pkg)
+	ok, saved, out := m.removeLauncherPackage(ctx, i, pkg, false)
 	m.logReport(pixelLauncherRemoveReport(i, "原生 Pixel 桌面又出现了（之前的卸载没写进磁盘），重新卸载", ok, saved, out))
 }
