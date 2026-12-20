@@ -255,7 +255,7 @@ func toolDefs() []*toolDef {
 					"maximum": avd.MaxDataPartitionGB, "description": fmt.Sprintf("A fixed size of the data partition (games) "+
 						"in GB. Omitted: automatic data disk (%d GB from the start; the disk image is sparse, so the host only "+
 						"pays for what is written).", avd.AutoDataPartitionGB)}},
-				{"data_encryption", false, map[string]any{"type": "string", "enum": []string{avd.DataEncryptionNone},
+				{"data_encryption", false, map[string]any{"type": "string", "enum": []string{avd.DataEncryptionEncrypted, avd.DataEncryptionNone},
 					"description": "New Windows Next Android 17 Google Play instances only: none stores /data as plaintext. Omitted keeps encryption; cannot be changed after creation."}},
 				createFPS,
 				resolutionProp("Display preset: 1080 = 1920×1080 / DPI 280 (default), 720 = 1280×720 / DPI 240."),

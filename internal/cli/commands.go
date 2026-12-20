@@ -801,7 +801,7 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 	req.DataPartitionGB = gb
 	if inv.isSet("data-encryption") {
 		v := strings.ToLower(strings.TrimSpace(inv.strOpt("data-encryption")))
-		if v == "encrypted" {
+		if v == avd.DataEncryptionEncrypted {
 			v = ""
 		}
 		if v != avd.DataEncryptionNone && v != "" {

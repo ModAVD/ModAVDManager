@@ -112,13 +112,26 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	if k == engine.Next {
-		if systemImage, err := m.dataEncryptionSystemImage(ctx, inst); err != nil {
+		plan, err = m.applyDataEncryptionSystemImage(ctx, inst, plan)
+		if err != nil {
 			return nil, err
-		} else if systemImage != "" {
-			// The Next launcher consumes a raw full system image. This is inserted
-			// only for dataEncryption=none; encrypted instances use the stock image.
-			plan.args = dataEncryptionLauncherArgs(plan.args, systemImage)
 		}
+	}
+	return plan, nil
+}
+
+// applyDataEncryptionSystemImage is the guarded launch boundary for the
+// plaintext mode. A preparation error must abort the launch; never fall back
+// to the stock image, which would silently re-enable encryption.
+func (m *Manager) applyDataEncryptionSystemImage(ctx context.Context, inst *avd.Instance, plan *launchPlan) (*launchPlan, error) {
+	systemImage, err := m.dataEncryptionSystemImage(ctx, inst)
+	if err != nil {
+		return nil, err
+	}
+	if systemImage != "" {
+		// The Next launcher consumes a raw full system image. This is inserted
+		// only for dataEncryption=none; encrypted instances use the stock image.
+		plan.args = dataEncryptionLauncherArgs(plan.args, systemImage)
 	}
 	return plan, nil
 }

@@ -54,6 +54,11 @@ type dataEncryptionImageMeta struct {
 	ImageSHA256      string `json:"image_sha256"`
 	ImageSize        int64  `json:"image_size"`
 	ImageMTimeNanos  int64  `json:"image_mtime_nanos"`
+	// PatchedLineOffset and PatchedLineLength let a normal boot validate only
+	// the one changed fstab line. Missing values make an old sidecar stale and
+	// cause a safe regeneration instead of a full-image scan.
+	PatchedLineOffset int64 `json:"patched_line_offset"`
+	PatchedLineLength int64 `json:"patched_line_length"`
 }
 
 func dataEncryptionMode(meta *jsonord.Obj) (string, error) {
@@ -66,7 +71,7 @@ func dataEncryptionMode(meta *jsonord.Obj) (string, error) {
 	}
 	s, ok := v.Str()
 	if !ok || (s != "" && s != avd.DataEncryptionNone) {
-		return "", errs.Newf(errs.PrecheckFailed, "%s has unsupported value; only %q is accepted", avd.DataEncryptionKey, avd.DataEncryptionNone)
+		return "", errs.Newf(errs.PrecheckFailed, "%s 的值不受支持；只接受 %q", avd.DataEncryptionKey, avd.DataEncryptionNone)
 	}
 	if s == avd.DataEncryptionNone {
 		return s, nil
@@ -75,8 +80,9 @@ func dataEncryptionMode(meta *jsonord.Obj) (string, error) {
 }
 
 func dataEncryptionSource(r *root.Root, in *avd.Instance) (string, error) {
-	if in == nil || in.Engine != engine.Next || !in.NextPlay() || !root.CurrentPlatform().Windows() {
-		return "", errs.New(errs.Unsupported, "plaintext /data is supported only for Windows Next Android 17 Google Play instances")
+	if in == nil || in.Engine != engine.Next || !in.NextPlay() || !root.CurrentPlatform().Windows() || in.Config == nil ||
+		!strings.EqualFold(in.Config.Value("abi.type"), "x86_64") || !strings.EqualFold(in.Config.Value("hw.cpu.arch"), "x86_64") {
+		return "", errs.New(errs.Unsupported, "只有 Windows 新引擎 Android 17 Google Play 实例支持明文 /data")
 	}
 	path := filepath.Join(r.RuntimeSDK(), filepath.Clean(in.Config.Value("image.sysdir.1")), "system.img")
 	return path, nil
@@ -95,14 +101,15 @@ func (m *Manager) dataEncryptionSystemImage(ctx context.Context, in *avd.Instanc
 		return "", err
 	}
 	if mode != avd.DataEncryptionNone {
-		_ = cleanupDataEncryptionImageIfUnused(m.Root)
 		return "", nil
 	}
 	source, err := dataEncryptionSource(m.Root, in)
 	if err != nil {
 		return "", err
 	}
-	return ensureDataEncryptionImage(ctx, m.Root, source)
+	return ensureDataEncryptionImageWithProgress(ctx, m.Root, source, func() {
+		m.Log.Infof("实例 %d 正在准备不加密的 system.img 副本", in.Index)
+	})
 }
 
 func hashDataEncryptionFile(ctx context.Context, path string) (string, error) {
@@ -133,10 +140,10 @@ func hashDataEncryptionFile(ctx context.Context, path string) (string, error) {
 func validateDataEncryptionOriginal(ctx context.Context, path string) error {
 	got, err := hashDataEncryptionFile(ctx, path)
 	if err != nil {
-		return errs.Wrap(errs.PrecheckFailed, err, "cannot read system.img")
+		return errs.Wrap(errs.PrecheckFailed, err, "无法读取 system.img")
 	}
 	if !strings.EqualFold(got, dataEncryptionExpectedHash()) {
-		return errs.Newf(errs.PrecheckFailed, "system.img hash mismatch: expected %s, got %s; refusing plaintext mode", dataEncryptionExpectedHash(), got)
+		return errs.Newf(errs.PrecheckFailed, "system.img 哈希不匹配：期望 %s，实际 %s；拒绝使用明文模式", dataEncryptionExpectedHash(), got)
 	}
 	return nil
 }
@@ -145,7 +152,7 @@ func waitDataEncryptionLock(ctx context.Context, path string) (*host.FileLock, e
 	for {
 		l, ok, err := host.TryLock(path)
 		if err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "cannot lock guest patch directory")
+			return nil, errs.Wrap(errs.Internal, err, "无法锁定访客补丁目录")
 		}
 		if ok {
 			return l, nil
@@ -156,22 +163,26 @@ func waitDataEncryptionLock(ctx context.Context, path string) (*host.FileLock, e
 			if !t.Stop() {
 				<-t.C
 			}
-			return nil, errs.Wrap(errs.Canceled, ctx.Err(), "waiting for plaintext system.img generation")
+			return nil, errs.Wrap(errs.Canceled, ctx.Err(), "等待生成明文 system.img 时已取消")
 		case <-t.C:
 		}
 	}
 }
 
 func ensureDataEncryptionImage(ctx context.Context, r *root.Root, source string) (string, error) {
+	return ensureDataEncryptionImageWithProgress(ctx, r, source, nil)
+}
+
+func ensureDataEncryptionImageWithProgress(ctx context.Context, r *root.Root, source string, progress func()) (string, error) {
 	if err := os.MkdirAll(r.GuestPatchDir(), 0o755); err != nil {
-		return "", errs.Wrap(errs.Internal, err, "cannot create guest patch directory")
+		return "", errs.Wrap(errs.Internal, err, "无法创建访客补丁目录")
 	}
 	sourceInfo, err := os.Stat(source)
 	if err != nil || !sourceInfo.Mode().IsRegular() || sourceInfo.Size() <= 0 {
 		if err == nil {
 			err = errors.New("system.img is not a regular non-empty file")
 		}
-		return "", errs.Wrap(errs.PrecheckFailed, err, "cannot stat system.img")
+		return "", errs.Wrap(errs.PrecheckFailed, err, "无法获取 system.img 文件信息")
 	}
 	l, err := waitDataEncryptionLock(ctx, filepath.Join(r.GuestPatchDir(), dataEncryptionLock))
 	if err != nil {
@@ -180,18 +191,30 @@ func ensureDataEncryptionImage(ctx context.Context, r *root.Root, source string)
 	defer l.Unlock()
 	dst := filepath.Join(r.GuestPatchDir(), dataEncryptionNoneImage)
 	metaPath := filepath.Join(r.GuestPatchDir(), dataEncryptionNoneMeta)
+	if err := cleanupDataEncryptionTempFiles(r.GuestPatchDir()); err != nil {
+		return "", errs.Wrap(errs.Internal, err, "无法清理明文 system.img 临时文件")
+	}
 	if ok, err := validDataEncryptionImage(ctx, sourceInfo, dst, metaPath); err != nil {
 		return "", err
 	} else if ok {
 		return dst, nil
 	}
+	// The old copy cannot be used (usually because the pinned image changed).
+	// Remove it while holding the generation lock so its space is available to
+	// the free-space check and a failed regeneration does not strand 2.7 GiB.
+	if err := removeDataEncryptionImage(dst, metaPath); err != nil {
+		return "", errs.Wrap(errs.Internal, err, "无法清理失效的明文 system.img 副本")
+	}
+	if progress != nil {
+		progress()
+	}
 	free, err := dataEncryptionDiskFree(r.GuestPatchDir())
 	if err != nil {
-		return "", errs.Wrap(errs.PrecheckFailed, err, "cannot check free space for patched system.img")
+		return "", errs.Wrap(errs.PrecheckFailed, err, "无法检查补丁 system.img 所需的剩余空间")
 	}
 	want := uint64(sourceInfo.Size()) + dataEncryptionHeadroom
 	if free < want {
-		return "", errs.Newf(errs.PrecheckFailed, "not enough free space for patched system.img: need %d bytes, have %d", want, free)
+		return "", errs.Newf(errs.PrecheckFailed, "补丁 system.img 剩余空间不足：需要 %d 字节，只有 %d 字节", want, free)
 	}
 	result, err := patchDataEncryptionImage(ctx, source, dst)
 	if err != nil {
@@ -199,13 +222,19 @@ func ensureDataEncryptionImage(ctx context.Context, r *root.Root, source string)
 	}
 	imageInfo, err := os.Stat(dst)
 	if err != nil {
-		return "", errs.Wrap(errs.Internal, err, "cannot stat patched system.img")
+		_ = removeDataEncryptionImage(dst, metaPath)
+		return "", errs.Wrap(errs.Internal, err, "无法获取补丁 system.img 文件信息")
 	}
-	meta := dataEncryptionImageMeta{SourceSHA256: result.SourceSHA256, SourceSize: sourceInfo.Size(), SourceMTimeNanos: sourceInfo.ModTime().UnixNano(), ImageSHA256: result.ImageSHA256, ImageSize: imageInfo.Size(), ImageMTimeNanos: imageInfo.ModTime().UnixNano()}
+	meta := dataEncryptionImageMeta{
+		SourceSHA256: result.SourceSHA256, SourceSize: sourceInfo.Size(), SourceMTimeNanos: sourceInfo.ModTime().UnixNano(),
+		ImageSHA256: result.ImageSHA256, ImageSize: imageInfo.Size(), ImageMTimeNanos: imageInfo.ModTime().UnixNano(),
+		PatchedLineOffset: result.PatchedLineOffset, PatchedLineLength: result.PatchedLineLength,
+	}
 	data, _ := json.Marshal(meta)
 	tmp, err := os.CreateTemp(r.GuestPatchDir(), ".system-img-data-none-meta-*")
 	if err != nil {
-		return "", errs.Wrap(errs.Internal, err, "cannot create patched image metadata")
+		_ = os.Remove(dst)
+		return "", errs.Wrap(errs.Internal, err, "无法创建补丁镜像元数据")
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
@@ -216,12 +245,38 @@ func ensureDataEncryptionImage(ctx context.Context, r *root.Root, source string)
 		err = closeErr
 	}
 	if err != nil {
-		return "", errs.Wrap(errs.Internal, err, "cannot write patched image metadata")
+		_ = os.Remove(dst)
+		return "", errs.Wrap(errs.Internal, err, "无法写入补丁镜像元数据")
 	}
 	if err := root.ReplaceWithRetry(tmpName, metaPath); err != nil {
-		return "", errs.Wrap(errs.Internal, err, "cannot atomically replace patched image metadata")
+		_ = os.Remove(dst)
+		return "", errs.Wrap(errs.Internal, err, "无法原子替换补丁镜像元数据")
 	}
 	return dst, nil
+}
+
+func cleanupDataEncryptionTempFiles(dir string) error {
+	for _, pattern := range []string{".system-img-data-none-*"} {
+		matches, err := filepath.Glob(filepath.Join(dir, pattern))
+		if err != nil {
+			return err
+		}
+		for _, path := range matches {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func removeDataEncryptionImage(imagePath, metaPath string) error {
+	for _, path := range []string{imagePath, metaPath} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func validDataEncryptionImage(ctx context.Context, sourceInfo os.FileInfo, imagePath, metaPath string) (bool, error) {
@@ -243,47 +298,33 @@ func validDataEncryptionImage(ctx context.Context, sourceInfo os.FileInfo, image
 		}
 		return false, err
 	}
-	if imageInfo.Size() != meta.ImageSize || imageInfo.ModTime().UnixNano() != meta.ImageMTimeNanos || meta.ImageSHA256 == "" {
+	if imageInfo.Size() != meta.ImageSize || imageInfo.ModTime().UnixNano() != meta.ImageMTimeNanos || meta.ImageSHA256 == "" || meta.PatchedLineOffset < 0 || meta.PatchedLineLength <= 0 || meta.PatchedLineOffset+meta.PatchedLineLength > imageInfo.Size() {
 		return false, nil
 	}
-	return validateDataEncryptionPatchedLine(ctx, imagePath), nil
+	return validateDataEncryptionPatchedLine(ctx, imagePath, meta.PatchedLineOffset, meta.PatchedLineLength), nil
 }
 
-func validateDataEncryptionPatchedLine(ctx context.Context, path string) bool {
+func validateDataEncryptionPatchedLine(ctx context.Context, path string, offset, length int64) bool {
+	if offset < 0 || length <= 0 || length > dataEncryptionMaxLine {
+		return false
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
-	rd := bufio.NewReaderSize(f, 1<<20)
-	matches := 0
-	lineStart := true
-	for {
-		chunk, readErr := rd.ReadSlice('\n')
-		if len(chunk) > 0 {
-			if lineStart && bytes.HasPrefix(chunk, []byte("/dev/block/vdc   /data")) {
-				body := chunk
-				if body[len(body)-1] == '\n' {
-					body = body[:len(body)-1]
-					if len(body) > 0 && body[len(body)-1] == '\r' {
-						body = body[:len(body)-1]
-					}
-				}
-				matches++
-				if bytes.Contains(body, []byte(dataEncryptionFileFlag)) || bytes.Contains(body, []byte(dataEncryptionKeyFlag)) {
-					return false
-				}
-			}
-			lineStart = chunk[len(chunk)-1] == '\n'
-		}
-		if errors.Is(readErr, io.EOF) {
-			break
-		}
-		if readErr != bufio.ErrBufferFull && readErr != nil || ctx.Err() != nil {
-			return false
-		}
+	if err := ctx.Err(); err != nil {
+		return false
 	}
-	return matches == 1
+	line := make([]byte, length)
+	if _, err := f.ReadAt(line, offset); err != nil {
+		return false
+	}
+	body := bytes.TrimSuffix(line, []byte{'\n'})
+	body = bytes.TrimSuffix(body, []byte{'\r'})
+	return bytes.HasPrefix(body, []byte("/dev/block/vdc   /data")) &&
+		!bytes.Contains(body, []byte(dataEncryptionFileFlag)) &&
+		!bytes.Contains(body, []byte(dataEncryptionKeyFlag))
 }
 
 func cleanupDataEncryptionImageIfUnused(r *root.Root) error {
@@ -318,37 +359,47 @@ func patchDataEncryptionLine(body []byte) ([]byte, bool, error) {
 		return body, false, nil
 	}
 	if !bytes.Contains(body, []byte(dataEncryptionFileFlag)) || !bytes.Contains(body, []byte(dataEncryptionKeyFlag)) {
-		return nil, false, errs.New(errs.PrecheckFailed, "system.img /data fstab line is missing an expected encryption flag")
+		return nil, false, errs.New(errs.PrecheckFailed, "system.img 的 /data fstab 行缺少预期的加密标记")
 	}
 	patched := bytes.Replace(body, []byte(","+dataEncryptionFileFlag), nil, 1)
 	patched = bytes.Replace(patched, []byte(","+dataEncryptionKeyFlag), nil, 1)
+	// Contains checks above are not enough: a malformed line may contain a flag
+	// without the comma separator we expect to remove. Never write a copy that
+	// still carries either encryption option.
+	if bytes.Contains(patched, []byte(dataEncryptionFileFlag)) || bytes.Contains(patched, []byte(dataEncryptionKeyFlag)) {
+		return nil, false, errs.New(errs.PrecheckFailed, "system.img 的 /data fstab 加密标记无法完整移除")
+	}
 	if len(patched) > len(body) {
-		return nil, false, errs.New(errs.PrecheckFailed, "system.img /data fstab replacement would change line length")
+		return nil, false, errs.New(errs.PrecheckFailed, "system.img 的 /data fstab 替换会改变行长度")
 	}
 	patched = append(patched, bytes.Repeat([]byte{' '}, len(body)-len(patched))...)
 	return patched, true, nil
 }
 
 type dataEncryptionPatchResult struct {
-	SourceSHA256 string
-	ImageSHA256  string
+	SourceSHA256      string
+	ImageSHA256       string
+	PatchedLineOffset int64
+	PatchedLineLength int64
 }
 
 func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncryptionPatchResult, error) {
 	in, err := os.Open(source)
 	if err != nil {
-		return dataEncryptionPatchResult{}, errs.Wrap(errs.PrecheckFailed, err, "cannot open system.img")
+		return dataEncryptionPatchResult{}, errs.Wrap(errs.PrecheckFailed, err, "无法打开 system.img")
 	}
 	defer in.Close()
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".system-img-data-none-*")
 	if err != nil {
-		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "cannot create temporary system.img")
+		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法创建临时 system.img")
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	rd := bufio.NewReaderSize(in, 1<<20)
 	sourceHash, imageHash := sha256.New(), sha256.New()
 	var matches int
+	var sourceOffset int64
+	var targetOffset, targetLength int64 = -1, 0
 	lineStart := true
 	process := func(original []byte) error {
 		_, _ = sourceHash.Write(original)
@@ -366,10 +417,14 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 		}
 		if matched {
 			matches++
+			if targetOffset < 0 {
+				targetOffset, targetLength = sourceOffset, int64(len(original))
+			}
 			output = append(patched, ending...)
 		}
 		_, _ = imageHash.Write(output)
 		_, err := tmp.Write(output)
+		sourceOffset += int64(len(original))
 		return err
 	}
 	for {
@@ -380,7 +435,7 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 				for readErr == bufio.ErrBufferFull {
 					if len(line) > dataEncryptionMaxLine {
 						_ = tmp.Close()
-						return dataEncryptionPatchResult{}, errs.New(errs.PrecheckFailed, "system.img contains an excessively long target line")
+						return dataEncryptionPatchResult{}, errs.New(errs.PrecheckFailed, "system.img 包含过长的目标行")
 					}
 					more, nextErr := rd.ReadSlice('\n')
 					line = append(line, more...)
@@ -391,7 +446,7 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 					if errs.CodeOf(err) == errs.PrecheckFailed {
 						return dataEncryptionPatchResult{}, err
 					}
-					return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "cannot write temporary system.img")
+					return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法写入临时 system.img")
 				}
 				lineStart = len(line) > 0 && line[len(line)-1] == '\n'
 			} else {
@@ -399,31 +454,40 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 				_, _ = imageHash.Write(chunk)
 				if _, err := tmp.Write(chunk); err != nil {
 					_ = tmp.Close()
-					return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "cannot write temporary system.img")
+					return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法写入临时 system.img")
 				}
+				sourceOffset += int64(len(chunk))
 				lineStart = chunk[len(chunk)-1] == '\n'
 			}
 		}
 		if errors.Is(readErr, io.EOF) {
+			if err := ctx.Err(); err != nil {
+				_ = tmp.Close()
+				return dataEncryptionPatchResult{}, err
+			}
 			break
 		}
 		if readErr != bufio.ErrBufferFull && readErr != nil {
 			_ = tmp.Close()
-			return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, readErr, "cannot read system.img")
+			return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, readErr, "无法读取 system.img")
 		}
 		if err := ctx.Err(); err != nil {
 			_ = tmp.Close()
 			return dataEncryptionPatchResult{}, err
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		_ = tmp.Close()
+		return dataEncryptionPatchResult{}, err
+	}
 	if matches != 1 {
 		_ = tmp.Close()
-		return dataEncryptionPatchResult{}, errs.Newf(errs.PrecheckFailed, "system.img /data fstab target matched %d lines; exactly one is required", matches)
+		return dataEncryptionPatchResult{}, errs.Newf(errs.PrecheckFailed, "system.img 的 /data fstab 目标匹配了 %d 行，必须恰好有 1 行", matches)
 	}
 	sourceSHA, imageSHA := hex.EncodeToString(sourceHash.Sum(nil)), hex.EncodeToString(imageHash.Sum(nil))
 	if !strings.EqualFold(sourceSHA, dataEncryptionExpectedHash()) {
 		_ = tmp.Close()
-		return dataEncryptionPatchResult{}, errs.Newf(errs.PrecheckFailed, "source system.img hash mismatch: expected %s, got %s; refusing plaintext mode", dataEncryptionExpectedHash(), sourceSHA)
+		return dataEncryptionPatchResult{}, errs.Newf(errs.PrecheckFailed, "源 system.img 哈希不匹配：期望 %s，实际 %s；拒绝使用明文模式", dataEncryptionExpectedHash(), sourceSHA)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
@@ -433,7 +497,7 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 		return dataEncryptionPatchResult{}, err
 	}
 	if err := root.ReplaceWithRetry(tmpName, dst); err != nil {
-		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "cannot atomically replace patched system.img")
+		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法原子替换补丁 system.img")
 	}
-	return dataEncryptionPatchResult{SourceSHA256: sourceSHA, ImageSHA256: imageSHA}, nil
+	return dataEncryptionPatchResult{SourceSHA256: sourceSHA, ImageSHA256: imageSHA, PatchedLineOffset: targetOffset, PatchedLineLength: targetLength}, nil
 }

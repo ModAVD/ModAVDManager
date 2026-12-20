@@ -70,8 +70,9 @@ const (
 	DataDiskManual  = "manual"
 	// DataEncryptionKey is instances.<i>.dataEncryption. Missing means the
 	// legacy/default encrypted userdata path; the only opt-out is "none".
-	DataEncryptionKey  = "dataEncryption"
-	DataEncryptionNone = "none"
+	DataEncryptionKey       = "dataEncryption"
+	DataEncryptionEncrypted = "encrypted"
+	DataEncryptionNone      = "none"
 	// SoundKey is instances.<i>.sound in mas-avd.json: the instance's sound mode (SoundMode, ModAVD/ModAVD#373),
 	// "always", "window" or "off". Before #373 it was a boolean (ModAVD/ModAVD#226): true reads as "always", false
 	// as "off"; absent (every instance before #226) is "off", the default. The boot reads only this key (SoundModeMeta)
@@ -464,7 +465,21 @@ func DataEncryptionMeta(meta *jsonord.Obj) string {
 			return DataEncryptionNone
 		}
 	}
-	return "encrypted"
+	return DataEncryptionEncrypted
+}
+
+// NormalizeDataEncryption accepts the shared HTTP/MCP/CLI spellings. An empty
+// result means the historical encrypted default; only none is persisted.
+func NormalizeDataEncryption(value string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(value))
+	switch v {
+	case "", DataEncryptionEncrypted:
+		return "", nil
+	case DataEncryptionNone:
+		return DataEncryptionNone, nil
+	default:
+		return "", errs.Newf(errs.InvalidArgument, "%s 只能是 %q 或 %q", DataEncryptionKey, DataEncryptionEncrypted, DataEncryptionNone)
+	}
 }
 
 // AutoDataTarget is the configured target for auto, which never lowers a
@@ -1093,6 +1108,9 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
+	if opt.DataEncryption, err = NormalizeDataEncryption(opt.DataEncryption); err != nil {
+		return nil, err
+	}
 	memory, cpu, dataGB, err := ValidateOptionsFor(spec.Kind, &opt.MemoryMB, &opt.CPU, &opt.DataPartitionGB)
 	if err != nil {
 		return nil, err
@@ -1275,18 +1293,17 @@ func ValidateDataEncryption(kind engine.Kind, cfg *Ini, value string) error {
 }
 
 func validateDataEncryption(kind engine.Kind, cfg *Ini, value string, windows bool) error {
-	if value == "encrypted" {
-		value = ""
+	normalized, err := NormalizeDataEncryption(value)
+	if err != nil {
+		return err
 	}
-	if value == "" {
+	if normalized == "" {
 		return nil
-	}
-	if value != DataEncryptionNone {
-		return errs.Newf(errs.InvalidArgument, "%s accepts only %q", DataEncryptionKey, DataEncryptionNone)
 	}
 	if !windows || kind != engine.Next || cfg == nil ||
 		cfg.Value("target") != "android-37.0" || cfg.Value("tag.id") != "google_apis_playstore" ||
-		!strings.EqualFold(cfg.Value("PlayStore.enabled"), "yes") {
+		!strings.EqualFold(cfg.Value("PlayStore.enabled"), "yes") ||
+		!strings.EqualFold(cfg.Value("abi.type"), "x86_64") || !strings.EqualFold(cfg.Value("hw.cpu.arch"), "x86_64") {
 		return errs.New(errs.Unsupported, "只有 Windows 新引擎 Android 17 Google Play 新建实例支持 dataEncryption=none")
 	}
 	return nil
