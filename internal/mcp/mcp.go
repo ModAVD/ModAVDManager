@@ -32,6 +32,7 @@ import (
 	"io"
 	"time"
 
+	"modavd/internal/buildinfo"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
@@ -102,6 +103,9 @@ func newServer(opt Options, newBackend func(*logx.Logger) (backend, error)) *ser
 	if opt.Log == nil {
 		opt.Log = logx.Nop()
 	}
+	if opt.Version == "" {
+		opt.Version = buildinfo.Version
+	}
 	return &server{newBackend: newBackend, log: opt.Log, exit: opt.Exit, version: opt.Version,
 		progressEvery: progressEvery, shutdownWait: shutdownWait, hookWait: hookWait}
 }
@@ -112,6 +116,11 @@ func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		t.Invoke = func(c stdio.Call, a stdio.Arguments) (stdio.ToolResult, func()) { return s.invoke(c, t, a) }
 		defs = append(defs, t.Tool)
 	}
-	return stdio.New(stdio.Options{Name: "modavd", Title: "ModAVD", Version: s.version, Log: s.log,
-		Exit: s.exit, Instructions: instructions, ShutdownWait: s.shutdownWait}, defs).Serve(ctx, in, out)
+	wire, err := stdio.New(stdio.Options{Name: "modavd", Title: "ModAVD", Version: s.version, Log: s.log,
+		Exit: s.exit, ExitMessage: "ModAVD 正在更新，MCP 服务退出；客户端重新连接后用的就是新版",
+		Instructions: instructions, ShutdownWait: s.shutdownWait}, defs)
+	if err != nil {
+		return err
+	}
+	return wire.Serve(ctx, in, out)
 }

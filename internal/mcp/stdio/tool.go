@@ -2,6 +2,7 @@ package stdio
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -20,8 +21,6 @@ type Tool struct {
 	Annotations  *Annotations   `json:"annotations,omitempty"`
 	Meta         map[string]any `json:"_meta,omitempty"`
 
-	props    []string // accepted argument names, in schema order
-	required []string
 	// Keep allows file-writing tools to finish within the shutdown deadline.
 	Keep bool `json:"-"`
 	// Invoke returns the result and optional work to finish after sending it.
@@ -53,30 +52,35 @@ func NewTool(name, title, desc string, ann *Annotations) *Tool {
 
 func (t *Tool) AddInput(name string, required bool, schema map[string]any) {
 	t.InputSchema["properties"].(map[string]any)[name] = schema
-	t.props = append(t.props, name)
 	if required {
-		t.required = append(t.required, name)
-		t.InputSchema["required"] = t.required
+		keys, _ := t.InputSchema["required"].([]string)
+		t.InputSchema["required"] = append(keys, name)
 	}
 }
 
-// CheckArgs: unknown names (additionalProperties false) and missing required ones are usage errors.
+// CheckArgs checks the object schema produced by NewTool and AddInput.
+// The caller maps usage errors to its own tool result before invoking the backend.
 func (t *Tool) CheckArgs(a Arguments) error {
+	props, _ := t.InputSchema["properties"].(map[string]any)
 	var unknown []string
 	for k := range a {
-		if !slices.Contains(t.props, k) {
+		if _, ok := props[k]; !ok {
 			unknown = append(unknown, k)
 		}
 	}
 	if len(unknown) > 0 {
 		slices.Sort(unknown)
-		if len(t.props) == 0 {
+		if len(props) == 0 {
 			return errs.Newf(errs.Usage, "%s 不接受参数，收到了: %s", t.Name, strings.Join(unknown, ", "))
 		}
 		return errs.Newf(errs.Usage, "不认识的参数: %s（%s 只接受 %s）", strings.Join(unknown, ", "), t.Name,
-			strings.Join(t.props, ", "))
+			strings.Join(slices.Sorted(maps.Keys(props)), ", "))
 	}
-	for _, k := range t.required {
+	required, ok := t.InputSchema["required"].([]string)
+	if !ok && t.InputSchema["required"] != nil {
+		return errs.New(errs.Internal, "invalid MCP required property list")
+	}
+	for _, k := range required {
 		if v, ok := a[k]; !ok || IsNull(v) {
 			return errs.Newf(errs.Usage, "缺少参数 %s", k)
 		}

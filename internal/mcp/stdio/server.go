@@ -1,6 +1,5 @@
 // Package stdio handles the MCP wire protocol and request lifetime.
-// Tool execution is supplied by the caller. The launcher must not link
-// the emulator Manager or embed Android programs to serve MCP requests.
+// The caller provides the tools, implementation identity and shutdown signal.
 package stdio
 
 import (
@@ -8,8 +7,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -17,7 +18,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"modavd/internal/buildinfo"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 )
@@ -38,12 +38,13 @@ type Options struct {
 	Log                                *logx.Logger
 	Exit                               <-chan struct{}
 	ShutdownWait                       time.Duration
-	ValidateMessage                    func([]byte) bool
+	ExitMessage                        string
 }
 
 type Server struct {
-	instructions    string
-	validateMessage func([]byte) bool
+	instructions string
+	exitMessage  string
+	started      atomic.Bool
 
 	log    *logx.Logger
 	exit   <-chan struct{} // Options.Exit
@@ -62,8 +63,8 @@ type Server struct {
 	// keep is the parent of the calls of tools that write files (Tool.Keep): canceled only when shutdownWait is
 	// over, so those finish instead of being cut by the process exit.
 	keep context.Context
-	// inflight counts the tools/call goroutines until each has returned and waited for its manager's background
-	// work. Added to in the read loop, which is also where the shutdown waits, so no Add races that Wait.
+	// inflight counts the tools/call goroutines including their post-response callbacks.
+	// Added to in the read loop, which is also where the shutdown waits, so no Add races that Wait.
 	inflight sync.WaitGroup
 
 	mu     sync.Mutex
@@ -95,29 +96,35 @@ type request struct {
 	modern bool                       // 2026-07-28 request
 }
 
-func New(opt Options, defs []*Tool) *Server {
+func New(opt Options, defs []*Tool) (*Server, error) {
 	if opt.ShutdownWait == 0 {
 		opt.ShutdownWait = ShutdownWait
 	}
 	if opt.Log == nil {
 		opt.Log = logx.Nop()
 	}
-	version := opt.Version
-	if version == "" {
-		version = buildinfo.Version
-	}
 	s := &Server{
-		log: opt.Log, exit: opt.Exit, info: implementation{Name: opt.Name, Title: opt.Title, Version: version},
-		tools: defs, instructions: opt.Instructions, validateMessage: opt.ValidateMessage,
+		log: opt.Log, exit: opt.Exit, info: implementation{Name: opt.Name, Title: opt.Title, Version: opt.Version},
+		tools: defs, instructions: opt.Instructions, exitMessage: opt.ExitMessage,
 		byName: map[string]*Tool{}, shutdownWait: opt.ShutdownWait, calls: map[string]*call{},
 	}
 	for _, t := range defs {
+		if t == nil || t.Name == "" || t.Invoke == nil {
+			return nil, errors.New("MCP tool requires a name and an invocation handler")
+		}
+		if _, exists := s.byName[t.Name]; exists {
+			return nil, fmt.Errorf("duplicate MCP tool %q", t.Name)
+		}
 		s.byName[t.Name] = t
 	}
-	return s
+	return s, nil
 }
 
+// Serve handles one connection. Create a fresh server for a new negotiation.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
+	if !s.started.CompareAndSwap(false, true) {
+		return errors.New("MCP server already started")
+	}
 	s.w = out
 	// Not derived from ctx: shutdown first closes the output, then cancels, so a call that ends because of the
 	// cancellation cannot slip its result out in between.
@@ -132,24 +139,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
-		br := bufio.NewReaderSize(in, (64<<10)+2)
+		br := bufio.NewReader(in)
 		for {
-			var line []byte
-			var err error
-			if s.validateMessage == nil {
-				line, err = br.ReadBytes('\n')
-			} else {
-				// Bound memory even if a workspace client never sends a newline.
-				line, err = br.ReadSlice('\n')
-				if err == bufio.ErrBufferFull {
-					for err == bufio.ErrBufferFull {
-						_, err = br.ReadSlice('\n')
-					}
-					line = []byte{0} // One parse error. Resume at the next line.
-				} else {
-					line = bytes.Clone(line)
-				}
-			}
+			line, err := br.ReadBytes('\n')
 			if len(line) > 0 {
 				select {
 				case lines <- line:
@@ -164,7 +156,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		}
 	}()
 
-	s.log.Infof("MCP 服务已启动（modavd %s），等待客户端请求", s.info.Version)
+	s.log.Infof("MCP 服务已启动（%s %s），等待客户端请求", s.info.Name, s.info.Version)
 	for {
 		select {
 		case line := <-lines:
@@ -179,7 +171,9 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			}
 			return errs.Wrap(errs.Internal, err, "读取标准输入失败")
 		case <-s.exit:
-			s.log.Infof("ModAVD 正在更新，MCP 服务退出；客户端重新连接后用的就是新版")
+			if s.exitMessage != "" {
+				s.log.Infof("%s", s.exitMessage)
+			}
 			s.shutdown(cancelAll, cancelKeep)
 			return nil
 		case <-ctx.Done():
@@ -192,7 +186,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 
 // shutdown: no more output; every in-flight call is canceled except the file-writing ones, which get up to
 // shutdownWait to finish, as the process exits right after Serve (see the package comment). Within the same bound it
-// waits for the canceled calls to return and for their managers' background work. The instances keep running.
+// waits for the canceled calls to return and for their post-response work.
 func (s *Server) shutdown(cancelAll, cancelKeep context.CancelFunc) {
 	s.closed.Store(true)
 	s.mu.Lock()
@@ -243,8 +237,8 @@ func (s *Server) handleLine(line []byte) {
 	if len(line) == 0 {
 		return
 	}
-	if !json.Valid(line) || s.validateMessage != nil && !s.validateMessage(line) {
-		s.log.Warnf("收到的消息不是合法 JSON，已回复解析错误: %s", clip(line))
+	if !json.Valid(line) {
+		s.log.Warnf("收到的消息不是合法 JSON，已回复解析错误")
 		s.sendError(nil, CodeParseError, "Parse error", nil)
 		return
 	}
@@ -590,13 +584,16 @@ func (s *Server) runTool(c *call, t *Tool, a Arguments, modern bool) {
 	inv := Call{Context: c.ctx, ID: c.id}
 	if c.token != nil {
 		inv.Progress = func(value, total float64, message string) bool {
-			params := progressParams{ProgressToken: c.token, Progress: value, Total: total, Message: message}
+			params := progressParams{ProgressToken: c.token, Progress: value, Total: max(0, total), Message: message}
 			return s.sendFor(c, notification{JSONRPC: "2.0", Method: "notifications/progress", Params: params})
 		}
 	}
 	res, after := t.Invoke(inv, a)
 	if modern {
-		res.ResultType, res.Meta = resultComplete, s.resultMeta()
+		meta := make(map[string]any, len(res.Meta)+1)
+		maps.Copy(meta, res.Meta)
+		meta[MetaServerInfo] = s.info
+		res.ResultType, res.Meta = resultComplete, meta
 	}
 	s.finish(c, response{JSONRPC: "2.0", ID: c.id, Result: res})
 	if after != nil {
@@ -633,17 +630,4 @@ func (s *Server) write(msg any) bool {
 		return false
 	}
 	return true
-}
-
-// clip shortens a received line for a log message.
-func clip(b []byte) string {
-	const n = 200
-	if len(b) <= n {
-		return string(b)
-	}
-	cut := n
-	for cut > 0 && (b[cut]&0xC0) == 0x80 {
-		cut--
-	}
-	return string(b[:cut]) + "…"
 }

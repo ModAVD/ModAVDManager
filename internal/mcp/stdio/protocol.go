@@ -107,7 +107,7 @@ type TextContent struct {
 }
 
 // ToolResult: StructuredContent is always a JSON object (all that 2025-06-18 / 2025-11-25 allow) and the text
-// block carries the same JSON for clients that only read text. Workspace clients also return structured errors.
+// block carries the same JSON for clients that only read text.
 type ToolResult struct {
 	ResultType        string          `json:"resultType,omitempty"`
 	Content           []TextContent   `json:"content"`
