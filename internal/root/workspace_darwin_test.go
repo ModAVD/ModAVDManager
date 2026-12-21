@@ -79,7 +79,7 @@ func TestWorkspaceBindingRejectsAmbiguousPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"relative", "/", r.Dir + "/..", r.Dir + "/trailing ", r.Dir + "/line\nbreak", r.Dir + "/\xff"} {
+	for _, bad := range []string{"relative", "/", r.Dir + "/..", r.Dir + "/trailing /child", r.Dir + "/ leading/child", r.Dir + "/trailing ", r.Dir + "/line\nbreak", r.Dir + "/\xff"} {
 		if ValidWorkspacePath(bad) {
 			t.Errorf("accepted path %q", bad)
 		}
@@ -94,6 +94,9 @@ func TestWorkspaceBindingRejectsAmbiguousPaths(t *testing.T) {
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(core, link); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := OpenWorkspaceDir(link); err == nil {
+		t.Fatal("accepted a linked workspace root")
 	}
 	if _, err := r.WithProgram("work", id, link); err == nil {
 		t.Fatal("accepted linked core")

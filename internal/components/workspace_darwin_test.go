@@ -3,6 +3,7 @@
 package components
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -53,6 +54,11 @@ func TestWorkspaceFetchChecksLocalReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireConsent()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Fetch(ctx, bound, options); errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("cancellation became a license error: %v", err)
+	}
 	if err := writeSDKReceipt(t.Context(), c, tools, sdkLicenseReceipt{ID: c.LicenseID, SHA256: c.LicenseSHA256, AcceptedAt: time.Unix(123, 0)}); err != nil {
 		t.Fatal(err)
 	}
@@ -90,12 +96,36 @@ func TestWorkspaceFetchChecksLocalReceipt(t *testing.T) {
 				t.Fatalf("repeated Play Store fetch: %+v %v", got, err)
 			}
 		}
+		extra := filepath.Join(dir, "extra.apk")
+		write(extra, "extra")
+		if _, err := Fetch(t.Context(), bound, opts); errs.CodeOf(err) != errs.Usage {
+			t.Fatalf("accepted an unlisted APK: %v", err)
+		}
+		if err := os.Remove(extra); err != nil {
+			t.Fatal(err)
+		}
 		for path, original := range map[string]string{apk: "apk", props: store.Properties} {
 			write(path, "bad")
 			if _, err := Fetch(t.Context(), bound, opts); errs.CodeOf(err) != errs.Usage {
 				t.Fatalf("accepted altered %s: %v", filepath.Base(path), err)
 			}
 			write(path, original)
+			target := filepath.Join(t.TempDir(), "outside")
+			if err := os.Rename(path, target); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Fetch(t.Context(), bound, opts); errs.CodeOf(err) != errs.Usage {
+				t.Fatalf("accepted linked %s: %v", filepath.Base(path), err)
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(target, path); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 	if err := os.WriteFile(file, []byte("two"), 0700); err != nil {
@@ -104,5 +134,37 @@ func TestWorkspaceFetchChecksLocalReceipt(t *testing.T) {
 	requireConsent()
 	if _, err := Fetch(t.Context(), r, options); errs.CodeOf(err) != errs.PrecheckFailed {
 		t.Fatalf("portable path policy changed: %v", err)
+	}
+}
+
+func TestWorkspaceIdleChecksBothSDKVariables(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	link := filepath.Join(t.TempDir(), "sdk")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	sdk, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform := root.CurrentPlatform()
+	for _, tc := range []struct {
+		name, sdkRoot, home string
+		live, busy          bool
+	}{
+		{"netsimd", "", link, true, true},
+		{platform.QEMUHeadless, other, dir, true, true},
+		{platform.Emulator, link, other, true, true},
+		{platform.QEMU, other, "", true, false},
+		{platform.QEMU, dir, dir, false, false},
+		{"irrelevant", dir, dir, true, false},
+	} {
+		env := func() (map[string]string, error) {
+			return map[string]string{"ANDROID_SDK_ROOT": tc.sdkRoot, "ANDROID_HOME": tc.home}, nil
+		}
+		err := checkWorkspaceOwner(tc.name, sdk, env, func() bool { return tc.live })
+		if (err != nil) != tc.busy || err != nil && errs.CodeOf(err) != errs.Busy {
+			t.Errorf("%+v: got %v", tc, err)
+		}
 	}
 }

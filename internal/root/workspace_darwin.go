@@ -17,9 +17,16 @@ var workspaceArtifact = regexp.MustCompile("^[a-f0-9]{64}$")
 // ValidWorkspacePath permits UTF-8 names on native macOS. Paths are
 // serialized into JSON, AVD INI values and the helper's pipe protocol.
 func ValidWorkspacePath(dir string) bool {
-	return filepath.IsAbs(dir) && dir != "/" && filepath.Clean(dir) == dir &&
-		utf8.ValidString(dir) && strings.IndexFunc(dir, unicode.IsControl) < 0 &&
-		strings.TrimSpace(filepath.Base(dir)) == filepath.Base(dir)
+	if !filepath.IsAbs(dir) || dir == "/" || filepath.Clean(dir) != dir ||
+		!utf8.ValidString(dir) || strings.IndexFunc(dir, unicode.IsControl) >= 0 {
+		return false
+	}
+	for _, part := range strings.Split(dir, "/") {
+		if strings.TrimSpace(part) != part {
+			return false
+		}
+	}
+	return true
 }
 
 // OpenWorkspaceDir receives a filesystem path, never a quoted CLI string.
@@ -27,6 +34,13 @@ func ValidWorkspacePath(dir string) bool {
 func OpenWorkspaceDir(dir string) (*Root, error) {
 	if !ValidWorkspacePath(dir) {
 		return nil, errors.New("invalid_workspace_path")
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("invalid_workspace_directory")
 	}
 	return openDir(dir, "")
 }

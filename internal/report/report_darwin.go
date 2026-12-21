@@ -198,7 +198,9 @@ func buildDarwinConfig(ctx context.Context, r *root.Root, h Host, instances []in
 	settings := readDarwinSettings(r)
 	if settings.runtime != nil {
 		runtimeRoot := settings.runtime
-		if props, err := readDarwinText(runtimeRoot.RuntimeSDK(), "emulator/source.properties", false); err == nil {
+		// Keep the core directory inside the no-follow portion of the read.
+		core := runtimeRoot.CoreDir()
+		if props, err := readDarwinText(filepath.Dir(core), filepath.Join(filepath.Base(core), "source.properties"), false); err == nil {
 			_, values := root.ReadKeyValues(props, false)
 			res.EmulatorBuild = values["Pkg.BuildId"]
 			if res.EmulatorBuild == "" {

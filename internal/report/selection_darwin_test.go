@@ -56,6 +56,38 @@ func TestDarwinReportPackageAndRunningManager(t *testing.T) {
 	}
 }
 
+func TestDarwinReportUsesBoundCore(t *testing.T) {
+	r, err := root.OpenWorkspaceDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(r.SDK(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	parent := t.TempDir()
+	core := filepath.Join(parent, "payload")
+	writeConfigFile(t, core, "source.properties", "Pkg.Revision=37.2.13\nPkg.BuildId=0.55.0\n")
+	bound, err := r.WithProgram("test", strings.Repeat("a", 64), core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := configHost(t)
+	build := func() string { return buildDarwinConfig(t.Context(), bound, h, nil, CollectOptions{}).EmulatorBuild }
+	if got := build(); got != "0.55.0" {
+		t.Fatalf("wrong core: %q", got)
+	}
+	moved := filepath.Join(parent, "moved")
+	if err := os.Rename(core, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, core); err != nil {
+		t.Fatal(err)
+	}
+	if build() == "0.55.0" {
+		t.Fatal("followed a replaced core directory")
+	}
+}
+
 func TestDarwinCollectInstanceSelection(t *testing.T) {
 	r, err := root.New(t.TempDir())
 	if err != nil {
