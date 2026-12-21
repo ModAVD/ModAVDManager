@@ -6,9 +6,9 @@ import (
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/game"
 	"modavd/internal/engine"
 	"modavd/internal/host"
-	"modavd/internal/posix/game"
 )
 
 // The result types below are the machine-readable contract (CLI --json "data", MCP structuredContent). Field names
@@ -345,7 +345,7 @@ type StartOptions struct {
 	// Game requests a windowed session for Launch. WaitGame keeps the
 	// caller attached to the target after revealing the window.
 	Game, WaitGame bool
-	gameGate       string
+	gameGate       func() string
 	// prefetchPackage carries the validated package through the bridge's internal cold boots. They must not
 	// inherit Launch itself: only the outer Start opens the app, after the last boot has been checked.
 	prefetchPackage string

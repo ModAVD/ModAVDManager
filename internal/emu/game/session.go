@@ -3,6 +3,7 @@ package game
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"modavd/internal/adb"
@@ -10,11 +11,13 @@ import (
 	"modavd/internal/emu/contract"
 )
 
-// Result reports Android-side evidence only. A drawn application
+// Result separates presentation interruptions from later watch events. A drawn
 // window does not mean that the game has finished loading.
 type Result struct {
-	Window string `json:"window"`
-	End    string `json:"end,omitempty"`
+	Window           string `json:"window"`
+	End              string `json:"end,omitempty"`
+	Interrupted      bool   `json:"interrupted,omitempty"`
+	ActivationFailed bool   `json:"activation_failed,omitempty"`
 }
 
 // Session binds one app launch and its observations to one guest boot. It has no way to stop a
@@ -26,36 +29,57 @@ type Session struct {
 }
 
 type gameTracker struct {
-	state       presence
-	since, last time.Time
+	state   presence
+	last    time.Time
+	elapsed time.Duration
 }
 
-func (t *gameTracker) observe(now time.Time, state presence) string {
-	// A long gap (for example, host sleep) is not evidence of absence.
-	// A normal sample can take three seconds plus a two-second pause.
-	if state != t.state || t.since.IsZero() || (state == absent && now.Sub(t.last) > 6*time.Second) {
-		t.state, t.since = state, now
+func (t *gameTracker) observe(start, now time.Time, state presence) string {
+	// Measure the unsampled gap separately from the probe itself. A slow
+	// shell may outlive its deadline. Credit at most one normal polling
+	// cycle for it, and use wall time to notice suspend on a stopped clock.
+	gap := start.Round(0).Sub(t.last.Round(0))
+	slept := now.Round(0).Sub(start.Round(0)) - now.Sub(start)
+	if state != t.state || t.last.IsZero() || gap < 0 || gap > 6*time.Second || slept > 6*time.Second {
+		t.elapsed = 0
+	} else {
+		t.elapsed += min(now.Sub(t.last), 5*time.Second)
 	}
-	t.last = now
+	t.state, t.last = state, now
 	switch {
-	case state == absent && now.Sub(t.since) >= 12*time.Second:
+	case state == absent && t.elapsed >= 12*time.Second:
 		return "exited"
-	case state == unknown && now.Sub(t.since) >= 30*time.Second:
+	case state == unknown && t.elapsed >= 30*time.Second:
 		return "disconnected"
 	}
 	return ""
 }
 
-// LaunchShell is used for appctl's preflight, am start and foreground check.
-// The guard and the command must run in the same guest shell. A separate
-// boot check could complete just before a reboot or ADB reconnect.
+const bootChanged = "modavd-game-boot-changed"
+
+// LaunchShell guards appctl's preflight, am start and foreground check.
+// A separate boot check could complete just before a reboot or reconnect.
+// Only a valid, different boot ID is evidence of a reboot.
 func (g Session) LaunchShell(ctx context.Context, cmd string, timeout time.Duration) adb.Result {
 	if ctx.Err() != nil || !contract.IsBootID(g.BootID) || !g.Alive() {
 		return adb.Result{Code: 75, Out: "Error: game session ended"}
 	}
-	check := `[ "$(cat /proc/sys/kernel/random/boot_id)" = ` + g.BootID + ` ] || { echo 'Error: guest boot changed'; exit 75; }
+	check := `boot=$(cat /proc/sys/kernel/random/boot_id) || exit 1
+[ "$boot" = ` + g.BootID + ` ] || { echo "` + bootChanged + ` $boot"; exit 75; }
 `
 	return g.Shell(ctx, check+cmd, timeout)
+}
+
+// LaunchEnd distinguishes an interrupted boot from an unrelated app exit code.
+func (g Session) LaunchEnd(r adb.Result) string {
+	if !g.Alive() {
+		return "stopped"
+	}
+	id, ok := strings.CutPrefix(strings.TrimSpace(r.Out), bootChanged+" ")
+	if r.Code == 75 && ok && contract.IsBootID(id) && id != g.BootID {
+		return "rebooted"
+	}
+	return ""
 }
 
 // AwaitWindow waits briefly for a drawn window after appctl confirms the
@@ -86,6 +110,7 @@ func (g Session) AwaitWindow(ctx context.Context, target appctl.AppTarget) Resul
 	if ctx.Err() != nil {
 		r.End = "canceled"
 	}
+	r.Interrupted = r.End != ""
 	return r
 }
 
@@ -96,11 +121,15 @@ func (g Session) WaitExit(ctx context.Context, target appctl.AppTarget) string {
 	}
 	var tracker gameTracker
 	for ctx.Err() == nil {
+		start := time.Now()
 		s := g.probe(ctx, target.Package, false)
+		if ctx.Err() != nil {
+			return "canceled"
+		}
 		if s.end != "" {
 			return s.end
 		}
-		if end := tracker.observe(time.Now(), s.presence); end != "" {
+		if end := tracker.observe(start, time.Now(), s.presence); end != "" {
 			return end
 		}
 		gamePause(ctx, 2*time.Second)

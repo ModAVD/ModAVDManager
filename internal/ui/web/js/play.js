@@ -45,7 +45,9 @@ export function openGame(inst) {
     }
   }
 
-  const manual = () => { note.textContent = t('暂无应用列表，可以直接输入包名。'); };
+  const manual = error => {
+    note.textContent = [error?.message, t('暂无应用列表，可以直接输入包名。')].filter(Boolean).join(' ');
+  };
   api.get(`/api/instances/${inst.index}/packages`, { signal: request.signal }).then(result => {
     if (ctl.closed) return;
     for (const item of result.packages || []) {
@@ -62,5 +64,5 @@ export function openGame(inst) {
     note.textContent = result.cached ? t('上次记录的应用，开机后会重新检查') : t('从已安装的应用中选择');
     list.hidden = false;
     update();
-  }).catch(() => { if (!ctl.closed) manual(); });
+  }).catch(error => { if (!ctl.closed && !request.signal.aborted) manual(error); });
 }

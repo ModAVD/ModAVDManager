@@ -20,8 +20,8 @@ import (
 
 func TestGamePresentationFollowsOneBoot(t *testing.T) {
 	const boot = "837ac436-d402-4b0f-b1af-7e17bcf1365a"
-	oldBoot, oldGuest := startBootedStep, appGuestOf
-	t.Cleanup(func() { startBootedStep, appGuestOf = oldBoot, oldGuest })
+	oldBoot, oldGuest, oldActivate := startBootedStep, appGuestOf, requestGameActivation
+	t.Cleanup(func() { startBootedStep, appGuestOf, requestGameActivation = oldBoot, oldGuest, oldActivate })
 	r, err := root.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -32,17 +32,25 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 		t.Fatal("missing test identity")
 	}
 	opt := StartOptions{Game: true, Window: true, Launch: &AppTarget{Package: "com.example.game"}}
-	for _, mode := range []string{"boot error", "missing app", "stale process", "unknown boot", "reboot", "watch", "success"} {
+	for _, mode := range []string{"boot error", "missing app", "stale process", "unknown boot", "reboot", "reboot during launch", "reuse without evidence", "watch", "success"} {
 		t.Run(mode, func(t *testing.T) {
 			gate := ""
-			watched := false
+			watched, activated := false, false
+			reuse := mode == "reuse without evidence"
+			requestGameActivation = func(p host.Process) bool {
+				if !reuse || p.PID != q.PID || p.Created != q.Created || activated {
+					t.Fatal("unexpected activation", p)
+				}
+				activated = true
+				return false
+			}
 			opt := opt
 			opt.WaitGame = mode == "watch"
 			checkHeld := func() {
 				t.Helper()
-				if runtime.GOOS == "linux" {
+				if runtime.GOOS == "linux" || reuse {
 					if gate != "" {
-						t.Fatal("gave a Classic lock to Next")
+						t.Fatal("unexpected Classic lock")
 					}
 					return
 				}
@@ -51,7 +59,12 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 				}
 			}
 			startBootedStep = func(_ *Manager, ctx context.Context, i int, o StartOptions) (*StartResult, error) {
-				gate = o.gameGate
+				if !reuse {
+					gate = o.gameGate()
+					if gate != o.gameGate() {
+						t.Fatal("created two gates")
+					}
+				}
 				checkHeld()
 				if _, err := m.Start(ctx, i, opt); errs.CodeOf(err) != errs.Busy {
 					t.Fatal("concurrent launch", err)
@@ -67,7 +80,7 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 				if mode == "unknown boot" {
 					id = ""
 				}
-				return &StartResult{Launched: true, qemu: identity, gameBootID: id}, nil
+				return &StartResult{Launched: !reuse, qemu: identity, gameBootID: id}, nil
 			}
 			appGuestOf = func(*Manager, int) appGuest {
 				return appGuest{Shell: func(_ context.Context, command string, _ time.Duration) adb.Result {
@@ -97,11 +110,17 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 						}
 						return adb.Result{Out: "package:/data/app/com.example.game/base.apk\n"}
 					case strings.Contains(command, "modavd-game-end"):
+						if reuse {
+							return adb.Result{Code: 1}
+						}
 						if mode == "reboot" {
 							return adb.Result{Out: "boot: cb6cb53e-ba6a-4e53-95ce-fae5e92d047b\nmodavd-game-end\n"}
 						}
-						return adb.Result{Out: "boot: " + boot + "\npid: 42\ntop: topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t7}\nWindow #2 Window{de u0 com.example.game/.Main}:\nmOwnerUid=30 package=com.example.game appop=NONE\nmAttrs={(0,0) ty=BASE_APPLICATION fmt=OPAQUE\nmDrawState=HAS_DRAWN\nisOnScreen=true\nisVisible=true\nmodavd-game-end\n"}
+						return adb.Result{Out: "boot: " + boot + "\npid: 42\ntop: topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t7}\nmodavd-activity-complete\nWindow #2 Window{de u0 com.example.game/.Main}:\nmOwnerUid=30 package=com.example.game appop=NONE\nmAttrs={(0,0) ty=BASE_APPLICATION fmt=OPAQUE\nmDrawState=HAS_DRAWN\nisOnScreen=true\nisVisible=true\nmodavd-window-complete\nmodavd-game-end\n"}
 					case strings.Contains(command, "pidof com.example.game"):
+						if mode == "reboot during launch" {
+							return adb.Result{Code: 75, Out: "modavd-game-boot-changed cb6cb53e-ba6a-4e53-95ce-fae5e92d047b\n"}
+						}
 						return adb.Result{Out: "pid: 42\ntop: topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t7}\n"}
 					default:
 						t.Fatalf("unexpected guest action %s", command)
@@ -119,8 +138,16 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 				if errs.CodeOf(err) != errs.LaunchFailed {
 					t.Fatal(err)
 				}
+			case "reboot during launch":
+				if err != nil || res.App.OK || res.App.Code != errs.LaunchFailed || res.Game == nil || !res.Game.Interrupted || res.Game.End != "rebooted" {
+					t.Fatal(mode, res, err)
+				}
+			case "reuse without evidence":
+				if err != nil || !res.App.OK || res.Game == nil || res.Game.Window != "unavailable" || !res.Game.ActivationFailed || !activated {
+					t.Fatal(mode, res, err)
+				}
 			case "watch", "reboot":
-				if err != nil || res.Game == nil || res.Game.End != "rebooted" || watched != opt.WaitGame || (res.Game.Window == "drawn") != opt.WaitGame {
+				if err != nil || res.Game == nil || res.Game.End != "rebooted" || res.Game.Interrupted == opt.WaitGame || watched != opt.WaitGame || (res.Game.Window == "drawn") != opt.WaitGame {
 					t.Fatal(mode, res, err)
 				}
 			case "missing app":

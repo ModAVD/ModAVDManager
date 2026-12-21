@@ -11,7 +11,14 @@ import (
 
 // Only metadata needed for readiness leaves the guest. Never log the raw
 // window dump, and never infer success from the window title or a splash.
-const windowProbe = `dumpsys window windows | grep -E '^[[:space:]]*(Window #[0-9]+ Window|mOwnerUid=|mAttrs=|mDrawState=|isOnScreen=|isVisible=)'`
+// Use a final status line inside the pipeline. The shell's last command
+// would otherwise hide a failing dumpsys behind a successful grep.
+const foregroundProbe = `printf 'top: '
+{ dumpsys activity activities && echo modavd-activity-complete; } |
+  grep -E 'topResumedActivity|mResumedActivity|^modavd-activity-complete$'`
+
+const windowProbe = `{ dumpsys window windows && echo modavd-window-complete; } |
+  grep -E '^(modavd-window-complete$|[[:space:]]*(Window #[0-9]+ Window|mOwnerUid=|mAttrs=|ty=|mDrawState=|isOnScreen=|isVisible=))'`
 
 func drawnWindow(out, pkg string) bool {
 	var window, owner, app, drawn, onScreen, visible bool
@@ -22,8 +29,8 @@ func drawnWindow(out, pkg string) bool {
 			window, owner, app, drawn, onScreen, visible = true, false, false, false, false, false
 		case strings.HasPrefix(line, "mOwnerUid="):
 			owner = strings.Contains(" "+line+" ", " package="+pkg+" ")
-		case strings.HasPrefix(line, "mAttrs="):
-			attrs := strings.TrimSuffix(line, "}") + " "
+		case strings.HasPrefix(line, "mAttrs="), strings.HasPrefix(line, "ty="):
+			attrs := " " + strings.TrimSuffix(line, "}") + " "
 			app = strings.Contains(attrs, " ty=BASE_APPLICATION ") || strings.Contains(attrs, " ty=APPLICATION ")
 		case strings.HasPrefix(line, "mDrawState="):
 			drawn = strings.Fields(line)[0] == "mDrawState=HAS_DRAWN"
@@ -62,7 +69,7 @@ func (g Session) probe(ctx context.Context, pkg string, window bool) observation
 	cmd := `echo "boot: $(cat /proc/sys/kernel/random/boot_id)"
 p=$(pidof ` + pkg + `); rc=$?
 if [ "$rc" -le 1 ]; then echo "pid: $p"; fi
-` + appctl.ForegroundTopScript + "\n"
+` + foregroundProbe + "\n"
 	if window {
 		cmd += windowProbe + "\n"
 	}
@@ -83,8 +90,14 @@ if [ "$rc" -le 1 ]; then echo "pid: $p"; fi
 	if id != g.BootID {
 		return observation{end: "rebooted"}
 	}
+	if !strings.Contains(r.Out, "\nmodavd-activity-complete\n") {
+		return observation{}
+	}
 	top, process, ok := appctl.AppPresence(r.Out)
 	if !ok {
+		return observation{}
+	}
+	if window && !strings.HasSuffix(strings.TrimSpace(r.Out), "\nmodavd-window-complete\nmodavd-game-end") {
 		return observation{}
 	}
 	if top == pkg {

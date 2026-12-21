@@ -1,4 +1,6 @@
 {
+  "Android 已重启，游戏启动已中断": "Android restarted while the game was opening.",
+  "模拟器已退出，游戏启动已中断": "The emulator stopped while the game was opening.",
   "实例 %d 正在启动另一个游戏": "Instance %d is already starting another game",
   "无法确认实例 %d 仍是这次启动的模拟器": "Could not verify the emulator process for this start of instance %d",
   "游戏会话只支持 Apple Silicon macOS 和 Linux x86_64": "Game sessions require Apple silicon on macOS or x86_64 Linux",

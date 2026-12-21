@@ -3,6 +3,7 @@
 package posix
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sync"
@@ -27,7 +28,7 @@ func HoldGameWindow() (*Presentation, error) {
 		return nil, err
 	}
 	p := &Presentation{file: f}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := LockFile(context.Background(), f, syscall.LOCK_EX, false); err != nil {
 		p.Release()
 		return nil, err
 	}

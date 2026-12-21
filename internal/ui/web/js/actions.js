@@ -78,9 +78,17 @@ function notify(job) {
   else if (job.kind === 'bridge-restore' && r.next_bridge_restored) toast({ title: t('{who}已恢复原厂转译入口并开机', { who }) });
   else if (job.kind === 'bridge-restore') toast({ title: t('{who}已恢复执行桥并开机', { who }), text: t('已跳过这次更新。执行桥有新版本时会继续自动更新。') });
   else if (isBoot(job)) {
+    if (r.game?.end) {
+      const reason = { rebooted: t('Android 已重启，游戏启动已中断'), stopped: t('模拟器已退出，游戏启动已中断'),
+        disconnected: t('与游戏实例失去连接'), canceled: t('已取消') }[r.game.end];
+      return toast({ tone: 'warn', title: t('{who}的游戏会话已中断', { who }), text: reason || r.app?.message, action: activity });
+    }
     if (r.app && !r.app.ok) return toast({ tone: 'warn', title: t('{who}已开机，应用未能启动', { who }), text: r.app.message, advice: r.app.advice, action: activity });
-    if (r.game?.end) return toast({ tone: 'warn', title: t('{who}的游戏会话已中断', { who }), action: activity });
-    if (r.game?.window && r.game.window !== 'drawn') return toast({ tone: 'info', title: t('应用已到前台'), text: t('尚未确认游戏窗口已绘制，请查看模拟器画面'), action: activity });
+    if (r.game?.activation_failed || (r.game?.window && r.game.window !== 'drawn')) {
+      const text = r.game.activation_failed ? t('无法激活已有窗口，请在桌面切回模拟器')
+        : r.game.window === 'timeout' ? t('游戏窗口绘制超时，请查看模拟器画面') : t('尚未确认游戏窗口已绘制，请查看模拟器画面');
+      return toast({ tone: 'info', title: t('应用已到前台'), text, action: activity });
+    }
     const w = Math.max((r.warnings || []).length, (job.warnings || []).length);
     if (!w && r.game?.window === 'drawn') return toast({ title: t('{who}已启动游戏', { who }), text: r.app?.package });
     toast({ tone: w ? 'warn' : 'ok', title: t('{who}已开机', { who }), action: w ? activity : null,

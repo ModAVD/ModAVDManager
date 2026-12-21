@@ -530,6 +530,7 @@ test('play picks a package, retains it on refusal and accepts manual input while
   assert.equal(ctl.closed, false);
   const manual = await gamePicker(async () => { throw Error('offline'); }, async (...a) => { calls.push(a); return {}; });
   await turns();
+  assert.match(manual.options.body.textContent, /offline/);
   await manual.options.onSubmit();
   assert.equal(calls.length, 1);
   const input = all(manual.options.body).find(el => el.tagName === 'INPUT');

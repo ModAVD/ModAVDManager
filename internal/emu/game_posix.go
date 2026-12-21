@@ -5,12 +5,16 @@ package emu
 import (
 	"context"
 	"sync"
+	"time"
 
+	"modavd/internal/adb"
+	"modavd/internal/emu/game"
 	"modavd/internal/errs"
-	"modavd/internal/posix/game"
 )
 
 const GameSessionsSupported = true
+
+var requestGameActivation = activateGameWindow
 
 // Keep the ordinary start and install locks scoped to their own operations.
 // Two play requests must not race to foreground different apps on one guest.
@@ -23,11 +27,16 @@ func (m *Manager) startGame(ctx context.Context, i int, opt StartOptions) (*Star
 	if !ok {
 		return nil, errs.Newf(errs.Busy, "实例 %d 正在启动另一个游戏", i)
 	}
-	path, show := holdGameWindow()
+	// Only materialize the gate if startBooted launches a Classic window.
+	show := func() {}
+	opt.gameGate = sync.OnceValue(func() string {
+		path, release := holdGameWindow()
+		show = release
+		return path
+	})
 	release := sync.OnceFunc(func() { show(); lock.Unlock() })
 	defer release()
 
-	opt.gameGate = path
 	res, err := startBootedStep(m, ctx, i, opt)
 	if err != nil || res == nil {
 		return res, err
@@ -38,17 +47,48 @@ func (m *Manager) startGame(ctx context.Context, i int, opt StartOptions) (*Star
 	}
 	guest := appGuestOf(m, i)
 	g := game.Session{BootID: res.gameBootID, Alive: q.Alive, Shell: guest.Shell}
-	guest.Shell = g.LaunchShell
+	// OpenApp polls the foreground under a child context. Stop that poll
+	// immediately on a lost boot, preserving the reason across cancellation.
+	launchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	end := ""
+	guest.Shell = func(c context.Context, cmd string, timeout time.Duration) adb.Result {
+		r := g.LaunchShell(c, cmd, timeout)
+		if end == "" {
+			end = g.LaunchEnd(r)
+			if end != "" {
+				cancel()
+			}
+		}
+		return r
+	}
 	launcher := m.appLauncher()
 	launcher.GuestOf = func(int) appGuest { return guest }
-	res.App = launcher.OpenApp(ctx, i, *opt.Launch)
+	res.App = launcher.OpenApp(launchCtx, i, *opt.Launch)
+	cancel()
+	if ctx.Err() != nil {
+		end = "canceled"
+	}
+	if end != "" {
+		res.Game = &game.Result{Window: "unavailable", End: end, Interrupted: true}
+		res.App.OK, res.App.Advice, res.App.State = false, "", ""
+		switch end {
+		case "rebooted":
+			res.App.Code, res.App.Message = errs.LaunchFailed, "Android 已重启，游戏启动已中断"
+		case "stopped":
+			res.App.Code, res.App.Message = errs.LaunchFailed, "模拟器已退出，游戏启动已中断"
+		case "canceled":
+			res.App.Code, res.App.Message = errs.Canceled, "已取消"
+		}
+		return res, nil
+	}
 	if !res.App.OK {
 		return res, nil
 	}
 
 	session := g.AwaitWindow(ctx, *opt.Launch)
-	if !res.Launched && session.End == "" && session.Window != "unavailable" && ctx.Err() == nil {
-		activateGameWindow(q)
+	if !res.Launched && session.End == "" && ctx.Err() == nil {
+		session.ActivationFailed = !requestGameActivation(q)
 	}
 	release()
 	if opt.WaitGame && session.End == "" {

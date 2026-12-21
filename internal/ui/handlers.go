@@ -395,26 +395,34 @@ func HeadlessHost() bool {
 	return root.CurrentPlatform().Linux() && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
 }
 
-// startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
-// an empty name is a bad name like any other, not "none").
-func (s *server) startInstanceJob(i int, launch *string, game bool) (jobView, error) {
+func startOptions(launch *string, game, supported, headless bool) (emu.StartOptions, error) {
 	var target *emu.AppTarget
 	if launch != nil {
 		t, err := emu.ParseAppTarget(*launch)
 		if err != nil {
-			return jobView{}, err
+			return emu.StartOptions{}, err
 		}
 		target = &t
 	}
-	headless := HeadlessHost()
 	if game && target == nil {
-		return jobView{}, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
+		return emu.StartOptions{}, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
 	}
-	if game && (!emu.GameSessionsSupported || headless) {
-		return jobView{}, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
+	if game && (!supported || headless) {
+		return emu.StartOptions{}, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
+	}
+	return emu.StartOptions{Window: !headless, Headless: headless, Launch: target, Game: game}, nil
+}
+
+// startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
+// an empty name is a bad name like any other, not "none").
+func (s *server) startInstanceJob(i int, launch *string, game bool) (jobView, error) {
+	opt, err := startOptions(launch, game, emu.GameSessionsSupported, HeadlessHost())
+	if err != nil {
+		return jobView{}, err
 	}
 	return s.startJob(kindStart, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		res, err := b.Start(ctx, i, emu.StartOptions{Window: !headless, Headless: headless, Progress: s.progressFn(j), Launch: target, Game: game})
+		opt.Progress = s.progressFn(j)
+		res, err := b.Start(ctx, i, opt)
 		if err == nil {
 			// The boot's after-boot work has completed. Refresh the package snapshot without extending the start job.
 			s.savePackagesAsync(b, i, packagesWait)

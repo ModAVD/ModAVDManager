@@ -30,7 +30,7 @@ The menu entry is available only on supported graphical hosts. The existing boot
 | Location | Responsibility | Boundary |
 | --- | --- | --- |
 | [internal/posix](../internal/posix) | File identity, bounded reads, file locks, free space, and a one-use presentation lock | No ADB, engine, or UI imports |
-| [internal/posix/game](../internal/posix/game) | Session state, Android window evidence, and exit detection | Accepts a process check and shell from the caller. Never takes ownership of a process |
+| [internal/emu/game](../internal/emu/game) | Session state, Android window evidence, and exit detection | Accepts a process check and shell from the caller. Never takes ownership of a process |
 | [internal/macos](../internal/macos) | AppKit, libproc, HVF, Metal, Keychain, and macOS filesystem behavior | Game selection and exit detection stay outside this package |
 | [internal/linux](../internal/linux) | Linux process identity, listening ports, and the boot clock | [emu/window](../internal/emu/window) manages Fishtank |
 | [internal/host](../internal/host) | Selects an implementation at build time behind existing host interfaces | Delegates file operations to POSIX or Windows implementations |
@@ -42,6 +42,7 @@ The [companion core patch](https://github.com/ModAVD/ModAVD/pull/774) receives a
 ## Results and extension points
 
 - Check `data.app.ok` first. App failures use the errors and exit codes from `start --launch`. On success, `data.game.window` is `drawn`, `timeout`, or `unavailable`. Only `drawn` confirms that Android reported the target window as drawn. The game may still be loading assets.
-- An absent `data.game.end` means no end event was observed. Possible values are `exited`, `stopped`, `rebooted`, `disconnected`, and `canceled`. Disconnection exits with code 6 and cancellation with code 8.
+- An absent `data.game.end` means no end event was observed. Possible values are `exited`, `stopped`, `rebooted`, `disconnected`, and `canceled`. When `data.game.interrupted` is true, the session ended during launch or the initial window check. `stopped` and `rebooted` then exit with code 7. During subsequent `--wait` observation both events end the watch with code 0. Disconnection exits with code 6 and cancellation with code 8. A sampling gap after sleep resets both the absence and the disconnection timers.
+- A reused instance receives one activation request even when Android window evidence is unavailable. `data.game.activation_failed` indicates that the host declined. A minimized window may need to be restored from the Dock. The manager never requests Accessibility permission for this.
 - A future Fishtank presentation delay belongs in the separate window process so QEMU stays headless. If other callers need the package list, guest queries and snapshot storage can move out of the HTTP handler while retaining the metadata key. Process identity, clocks, and desktop activation remain platform-specific.
 - On hardware, exercise a cold start, a running instance, a missing app, system sign-in, guest reboot, manager termination, and a normal boot. Unit tests cannot verify desktop focus policy, graphics acceleration, or actual game loading.

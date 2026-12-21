@@ -1,4 +1,9 @@
 {
+  "游戏窗口绘制超时，请查看模拟器画面": "Timed out waiting for the game to draw its window. Check the emulator window.",
+  "无法激活已有窗口，请在桌面切回模拟器": "Could not activate the existing window. Switch to the emulator on your desktop.",
+  "Android 已重启，游戏启动已中断": "Android restarted while the game was opening.",
+  "模拟器已退出，游戏启动已中断": "The emulator stopped while the game was opening.",
+  "与游戏实例失去连接": "Lost connection to the game instance.",
   "{who}已启动游戏": "Game started on {who}",
   "{who}已开机，应用未能启动": "{who} started, but the app could not open",
   "{who}的游戏会话已中断": "The game session on {who} was interrupted",

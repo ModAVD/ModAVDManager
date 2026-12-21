@@ -29,6 +29,8 @@ func TestGameWindowRequiresOneDrawnVisibleAppWindow(t *testing.T) {
 		want          bool
 	}{
 		{"visible", sampleWindow, true},
+		{"wrapped attributes", strings.Replace(sampleWindow, " ty=", "\n        ty=", 1), true},
+		{"wrapped splash", strings.Replace(sampleWindow, " ty=BASE_APPLICATION", "\n        ty=APPLICATION_STARTING", 1), false},
 		{"type last", strings.ReplaceAll(sampleWindow, " ty=BASE_APPLICATION fmt=OPAQUE", " ty=BASE_APPLICATION}"), true},
 		{"unrelated first", strings.ReplaceAll(sampleWindow, "com.example.game", "com.other") + sampleWindow, true},
 		{"title alone", strings.ReplaceAll(sampleWindow, "package=com.example.game", "package=com.example.game.extra"), false},
@@ -59,18 +61,41 @@ func TestGameExitRequiresContinuousEvidence(t *testing.T) {
 		{22, absent, ""}, {65, absent, ""}, // no samples while host was suspended
 		{70, absent, ""}, {75, absent, ""}, {77, absent, "exited"},
 	} {
-		if got := track.observe(now.Add(time.Duration(step.second)*time.Second), step.sample); got != step.want {
+		at := now.Add(time.Duration(step.second) * time.Second)
+		if got := track.observe(at, at, step.sample); got != step.want {
 			t.Fatalf("at %ds: %q, want %q", step.second, got, step.want)
 		}
 	}
 	track = gameTracker{}
-	if track.observe(now, unknown) != "" || track.observe(now.Add(30*time.Second), unknown) != "disconnected" {
-		t.Fatal("an unresponsive guest must not be reported as a game exit")
+	for _, sec := range []int{0, 5, 10, 15, 20, 25, 90, 95, 100, 105, 110, 115, 120} {
+		at := now.Add(time.Duration(sec) * time.Second)
+		got := track.observe(at, at, unknown)
+		if (sec == 120 && got != "disconnected") || (sec != 120 && got != "") {
+			t.Fatalf("unknown at %ds after suspend: %q", sec, got)
+		}
+	}
+	// Slow probes and scheduling overhead can stretch a normal polling
+	// cycle. Only the gap before the probe should reset the counter.
+	for _, state := range []presence{absent, unknown} {
+		track = gameTracker{}
+		want := map[presence]string{absent: "exited", unknown: "disconnected"}[state]
+		for i := 0; i < 10; i++ {
+			start := now.Add(time.Duration(i) * 9 * time.Second)
+			if end := track.observe(start, start.Add(7*time.Second), state); end != "" {
+				if end != want || i < 3 {
+					t.Fatalf("slow sample %d: %q", i, end)
+				}
+				break
+			}
+			if i == 9 {
+				t.Fatalf("slow probes never reached %s", want)
+			}
+		}
 	}
 }
 
 func gameReply(pkg string, pid string, windows string) adb.Result {
-	return adb.Result{Out: "boot: " + testBoot + "\npid: " + pid + "\ntop: topResumedActivity=ActivityRecord{abcd u0 " + pkg + "/.Main t23}\n" + windows + "\nmodavd-game-end\n"}
+	return adb.Result{Out: "boot: " + testBoot + "\npid: " + pid + "\ntop: topResumedActivity=ActivityRecord{abcd u0 " + pkg + "/.Main t23}\nmodavd-activity-complete\n" + windows + "\nmodavd-window-complete\nmodavd-game-end\n"}
 }
 
 func TestGameWaitsForItsOwnWindowBeforeWatching(t *testing.T) {
@@ -242,5 +267,30 @@ func TestWaitExitUsesRealProbeIntervals(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestProbeRequiresSuccessfulDumpsAndUnderstandsNullTop(t *testing.T) {
+	r := gameReply("com.example.game", "10", sampleWindow)
+	full := r.Out
+	g := Session{BootID: testBoot, Alive: func() bool { return true }, Shell: func(context.Context, string, time.Duration) adb.Result { return r }}
+	for _, marker := range []string{"modavd-window-complete", "modavd-activity-complete"} {
+		r.Out = strings.Replace(full, marker, "", 1)
+		if s := g.probe(t.Context(), "com.example.game", true); s.presence != unknown || s.drawn {
+			t.Fatalf("accepted partial %s: %+v", marker, s)
+		}
+	}
+	r.Out = "boot: " + testBoot + "\npid: \ntop: topResumedActivity=null\nmodavd-activity-complete\nmodavd-game-end\n"
+	if s := g.probe(t.Context(), "com.example.game", false); s.presence != absent {
+		t.Fatalf("null top: %+v", s)
+	}
+}
+
+func TestLaunchEndRequiresGuardEvidence(t *testing.T) {
+	g := Session{BootID: testBoot, Alive: func() bool { return true }}
+	for _, out := range []string{"am failed", bootChanged + " ", bootChanged + " invalid", bootChanged + " " + testBoot} {
+		if end := g.LaunchEnd(adb.Result{Code: 75, Out: out}); end != "" {
+			t.Fatal(out, end)
+		}
 	}
 }

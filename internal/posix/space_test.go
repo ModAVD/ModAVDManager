@@ -15,6 +15,14 @@ func TestFreeSpaceForExistingAndPlannedPaths(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
+	opened, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if _, err := AvailableBytesAt(opened); err != nil {
+		t.Fatal(err)
+	}
 	planned := filepath.Join(dir, "new", "disk.img")
 	for _, path := range []string{dir, file, planned} {
 		if _, err := DiskFreeForPath(path); err != nil {

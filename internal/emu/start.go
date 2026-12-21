@@ -462,8 +462,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			// the data disk's start into the host's file cache while qemu starts (dataprefetch.go): not waited for
 			endDataPrefetch()
 			endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
-			if launchWindow && opt.gameGate != "" && plan.engine.Runtime().Window == engine.WindowEmulator {
-				plan.env = append(plan.env, posix.GameGateEnv+"="+opt.gameGate)
+			if launchWindow && opt.gameGate != nil && plan.engine.Runtime().Window == engine.WindowEmulator {
+				if path := opt.gameGate(); path != "" {
+					plan.env = append(plan.env, posix.GameGateEnv+"="+path)
+				}
 			}
 			spawn := trace.Begin("launch")
 			p, err := m.startEmulator(ctx, i, plan, newStop, spawnBootProcess)

@@ -16,4 +16,4 @@ func holdGameWindow() (string, func()) {
 	return gate.Path(), gate.Release
 }
 
-func activateGameWindow(q host.Process) { macos.ActivateGameWindow(q) }
+func activateGameWindow(q host.Process) bool { return macos.ActivateGameWindow(q) }

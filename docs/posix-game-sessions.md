@@ -13,7 +13,7 @@ modavd play 3 com.example.game/.Main --wait --json
 
 | 宿主与引擎 | 窗口行为 |
 | --- | --- |
-| Apple Silicon macOS，Classic | 已有窗口由 AppKit 尝试激活。新开窗口时，支持窗口锁的核心可以推迟首次显示。旧核心照常显示。 |
+| Apple Silicon macOS，Classic | 已有窗口由 AppKit 尝试激活，系统拒绝时提示手动切回。已最小化的窗口可能仍需从程序坞恢复。新开窗口时，支持窗口锁的核心可以推迟首次显示。旧核心照常显示。 |
 | Linux x86_64，Next | 沿用独立的 Fishtank 窗口和已有的启动、连接流程。需要图形会话和窗口组件。 |
 
 只在可用的图形环境里提供菜单入口。已有实例的窗口模式冲突由原开机流程处理。启动失败不会自动关机或清理实例数据。
@@ -23,14 +23,14 @@ modavd play 3 com.example.game/.Main --wait --json
 1. [命令行](../internal/cli/commands.go) 和 [游戏选择器](../internal/ui/web/js/play.js) 共用 `Manager.Start`。入口先校验包名和 Activity，按实例串行启动游戏。普通 `start`、`start --launch`、`launch` 保留原有接口。
 2. [开机流程](../internal/emu/start.go) 负责创建或接管进程、执行桥、系统设置和私有 ADB。游戏会话记录最终的 QEMU 进程号、创建时间和 Android `boot_id`。无法确认身份时停止发出启动命令。
 3. [会话适配器](../internal/emu/game_posix.go) 调用 [appctl](../internal/emu/appctl/launch.go) 打开应用。每条启动命令在同一个客体 shell 内核对开机身份。应用到前台后最多再观察 5 秒，要求同一个应用窗口属于目标包、可见、在屏幕上且已绘制。系统启动画面不计入。
-4. 释放窗口和启动锁。只有命令行的 `--wait` 会继续观察，每次探测间隔约 2 秒。目标包离开前台且主进程连续消失 12 秒才判定退出。登录页切换、无法解析的输出和长采样空档会中断这段计时。持续 30 秒无法取得有效样本会结束观察并报告失联。
+4. 释放窗口和启动锁。只有命令行的 `--wait` 会继续观察，每次探测间隔约 2 秒。目标包离开前台且主进程连续消失 12 秒才判定退出。登录页切换、无法解析的输出和长采样空档会中断这段计时。持续 30 秒无法取得有效样本会结束观察并报告失联。休眠造成的长采样空档也会重置失联计时。
 
 ## 目录和依赖
 
 | 位置 | 在这里处理 | 留给其他层 |
 | --- | --- | --- |
 | [internal/posix](../internal/posix) | 文件身份、有限读取、文件锁、可用磁盘空间、一次性窗口锁 | 不引入 ADB、引擎或 UI |
-| [internal/posix/game](../internal/posix/game) | 会话状态、Android 窗口证据和退出判定 | 由调用方注入进程存活检查和 shell，不接管进程 |
+| [internal/emu/game](../internal/emu/game) | 会话状态、Android 窗口证据和退出判定 | 由调用方注入进程存活检查和 shell，不接管进程 |
 | [internal/macos](../internal/macos) | AppKit、libproc、HVF、Metal、钥匙串与 macOS 文件系统行为 | 不自行选择游戏或判断游戏退出 |
 | [internal/linux](../internal/linux) | Linux 进程身份、监听端口和启动时钟 | Fishtank 生命周期在 [emu/window](../internal/emu/window) |
 | [internal/host](../internal/host) | 保留现有宿主接口，按构建目标选择实现 | 文件能力委托给 POSIX 或 Windows 实现 |
@@ -42,6 +42,7 @@ modavd play 3 com.example.game/.Main --wait --json
 ## 结果与后续边界
 
 - 先看 `data.app.ok`。应用启动失败时沿用 `start --launch` 的错误和退出码。成功时，`data.game.window` 为 `drawn`、`timeout` 或 `unavailable`。只有 `drawn` 表示看到了目标窗口已绘制的证据。游戏资源可能还在加载。
-- `data.game.end` 为空时未观察到结束事件。其余值为 `exited`、`stopped`、`rebooted`、`disconnected` 或 `canceled`。失联退出码为 6，取消为 8。
+- `data.game.end` 为空时未观察到结束事件。其余值为 `exited`、`stopped`、`rebooted`、`disconnected` 或 `canceled`。`data.game.interrupted` 为 `true` 表示启动或等待窗口时被中断，此时 `stopped` 和 `rebooted` 返回 7。在随后 `--wait` 观察期间，这两个事件正常结束观察，返回 0。失联返回 6，取消返回 8。
+- `data.game.activation_failed` 为 `true` 时，宿主拒绝了窗口激活请求。即使无法取得绘制证据，复用已有实例也会请求一次激活。管理器不会为此申请辅助功能权限。
 - 后续若给 Fishtank 增加延迟显示，应在独立窗口进程里接入，保持 QEMU 无头启动。若其他模块也要读客体名单，可以将查询与快照读写从 HTTP 处理器分离，继续使用当前元数据键。进程身份、时钟和桌面激活仍由各平台实现。
 - 上机回归应分别检查冷启动、运行中切回、未安装、系统登录页、客体重启、管理器异常退出和普通开机。单元测试无法覆盖真实桌面的焦点策略、图形加速或游戏加载。

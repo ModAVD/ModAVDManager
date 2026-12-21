@@ -676,10 +676,21 @@ func formatStart(w io.Writer, r *emu.StartResult) {
 	writeWarnings(w, r.Warnings)
 	writeAppLaunch(w, r.App)
 	if r.Game != nil {
-		if r.Game.Window == "drawn" {
-			fmt.Fprintln(w, "游戏窗口已绘制")
-		} else {
-			fmt.Fprintln(w, "尚未确认游戏窗口已绘制，请查看模拟器画面")
+		if r.Game.Interrupted && r.App != nil && !r.App.OK {
+			return // writeAppLaunch already gave the specific reason.
+		}
+		if !r.Game.Interrupted {
+			switch r.Game.Window {
+			case "drawn":
+				fmt.Fprintln(w, "游戏窗口已绘制")
+			case "timeout":
+				fmt.Fprintln(w, "游戏窗口绘制超时，请查看模拟器画面")
+			default:
+				fmt.Fprintln(w, "尚未确认游戏窗口已绘制，请查看模拟器画面")
+			}
+		}
+		if r.Game.ActivationFailed {
+			fmt.Fprintln(w, "无法激活已有窗口，请在桌面切回模拟器")
 		}
 		switch r.Game.End {
 		case "exited":

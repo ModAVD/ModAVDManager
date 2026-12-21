@@ -3,6 +3,7 @@
 package posix
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -12,8 +13,6 @@ import (
 
 	"modavd/internal/errs"
 )
-
-const lockPollInterval = 100 * time.Millisecond
 
 // FileLock holds an exclusive flock until Unlock or process exit.
 type FileLock struct{ f *os.File }
@@ -26,7 +25,7 @@ func openLockFile(path string, flags int) (*os.File, error) {
 		return nil, err
 	}
 	st, err := f.Stat()
-	if err == nil && st.Mode().IsRegular() {
+	if err == nil && SingleFile(st) {
 		return f, nil
 	}
 	f.Close()
@@ -49,23 +48,20 @@ func Lock(path string, timeout time.Duration) (*FileLock, bool, error) {
 	if err != nil {
 		return nil, false, errs.Wrap(errs.Internal, err, fmt.Sprintf("打不开锁文件 %s: %v", path, err))
 	}
-	deadline := time.Now().Add(timeout)
-	for {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return &FileLock{f: f}, true, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
-			f.Close()
-			return nil, false, errs.Wrap(errs.Internal, err, fmt.Sprintf("锁文件 %s 加锁失败: %v", path, err))
-		}
-		left := time.Until(deadline)
-		if left <= 0 {
-			f.Close()
-			return nil, false, nil
-		}
-		time.Sleep(min(lockPollInterval, left))
+	ctx := context.Background()
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
 	}
+	if err = LockFile(ctx, f, syscall.LOCK_EX, timeout > 0); err == nil {
+		return &FileLock{f: f}, true, nil
+	}
+	f.Close()
+	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, false, nil
+	}
+	return nil, false, errs.Wrap(errs.Internal, err, fmt.Sprintf("锁文件 %s 加锁失败: %v", path, err))
 }
 
 // Unlock releases and closes; nil-safe. Keep the file so later contenders lock
@@ -91,7 +87,7 @@ func ExclusiveLockHeld(path string) (bool, error) {
 	}
 	defer f.Close()
 	fd := int(f.Fd())
-	err = syscall.Flock(fd, syscall.LOCK_SH|syscall.LOCK_NB)
+	err = LockFile(context.Background(), f, syscall.LOCK_SH, false)
 	if err == nil {
 		return false, syscall.Flock(fd, syscall.LOCK_UN)
 	}

@@ -11,6 +11,15 @@ import (
 	"syscall"
 )
 
+// AvailableBytesAt checks the mount referenced by the open descriptor.
+func AvailableBytesAt(dir *os.File) (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Fstatfs(int(dir.Fd()), &st); err != nil {
+		return 0, err
+	}
+	return availableBytes(dir.Name(), uint64(st.Bavail), uint64(st.Bsize))
+}
+
 // AvailableBytes requires an existing path. Use the blocks available to
 // this user, which can be fewer than all the unused blocks on the volume.
 func AvailableBytes(path string) (uint64, error) {

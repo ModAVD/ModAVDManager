@@ -377,7 +377,7 @@ func init() {
 			name: "play", args: "<i> <包名[/Activity]>", summary: "带窗口启动游戏，按需等游戏退出（macOS 和 Linux）",
 			details: "使用已有窗口或带窗口开机。确认应用到前台后，最多再等 5 秒检查游戏窗口是否已绘制。兼容的 macOS 核心启动新窗口时最多延迟显示 30 秒，旧核心和 Linux 沿用原有显示方式。" +
 				"加 --wait 会持续观察这次开机，游戏连续 12 秒不在前台且主进程消失后返回。切换到登录页不等于退出。结束观察不会关闭游戏或模拟器。" +
-				"--json 的 data.game.window 为 drawn、timeout 或 unavailable，end 为 exited、stopped、rebooted、disconnected 或 canceled。失联退出码为 6，取消为 8。应用启动失败时沿用 start --launch 的 app 和退出码。",
+				"--json 的 data.game.window 为 drawn、timeout 或 unavailable，end 为 exited、stopped、rebooted、disconnected 或 canceled。启动期间模拟器退出或重启时 interrupted 为 true，退出码为 7。失联退出码为 6，取消为 8。应用启动失败时沿用 start --launch 的 app 和退出码。",
 			flags:    []flagSpec{optTimeout, {"wait", kindBool, "", "等到游戏退出、实例关机或重启，按 Ctrl+C 可停止观察"}},
 			posNames: []string{"实例编号", "包名[/Activity]"}, minPos: 2, maxPos: 2,
 			final: true, run: runStart, human: humanOf(formatStart), exit: exitStart,
@@ -980,6 +980,10 @@ func exitStart(data any, _ bool) int {
 	case *emu.StartResult:
 		if r.Game != nil {
 			switch r.Game.End {
+			case "stopped", "rebooted":
+				if r.Game.Interrupted {
+					return errs.ExitCode(errs.New(errs.LaunchFailed, "游戏会话已中断"))
+				}
 			case "disconnected":
 				return errs.ExitCode(errs.New(errs.Timeout, "与游戏实例失去连接"))
 			case "canceled":
