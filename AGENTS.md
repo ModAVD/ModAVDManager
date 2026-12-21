@@ -14,6 +14,8 @@
 
 ## 测试
 
+仓库共用的技能放在 `.AGENT/skills/<名称>/SKILL.md`。准备提交管理器改动时，按需打开[管理器提交前检查](.AGENT/skills/check-manager-change/SKILL.md)，根据改动选择测试并整理验证结果。
+
 - 改 Go 代码至少运行 `go vet ./...` 和 `go test ./...`，`gofmt -l .` 不能有输出。再分别设 `GOOS=darwin GOARCH=arm64`、`GOOS=linux GOARCH=amd64` 跑 `go vet ./...`；设了 `GOOS` 只跑 `go vet`，不跑 `go test`。
 - CI（`.github/workflows/ci.yml`）在 Windows 上还会跑 `scripts/` 里的一部分 Node 测试、`build.ps1`、隐私扫描和 Python 脚本测试，在 macOS、Ubuntu 上跑 `go vet`、`go test`。改了 `internal/ui/web/` 的页面脚本，就在本地跑对应的 `node --test scripts/test_*.mjs`。
 - Windows GUI、更新、签名和问题包路径的改动要在 PR 里写清实际运行过的检查。

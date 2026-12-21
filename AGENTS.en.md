@@ -14,6 +14,8 @@ The general rules for contributing, branches, commits, privacy and releases are 
 
 ## Tests
 
+Shared skills live in `.AGENT/skills/<name>/SKILL.md`. When preparing a manager change, use the [pre-submission checks](.AGENT/skills/check-manager-change/SKILL.en.md) to select tests for the affected code and report the results.
+
 - For Go changes run at least `go vet ./...` and `go test ./...`, and `gofmt -l .` must print nothing. Then run `go vet ./...` with `GOOS=darwin GOARCH=arm64` and with `GOOS=linux GOARCH=amd64`; with `GOOS` set, run only `go vet`, not `go test`.
 - On Windows, CI (`.github/workflows/ci.yml`) also runs some of the Node tests in `scripts/`, `build.ps1`, the privacy scan and the Python script tests; on macOS and Ubuntu it runs `go vet` and `go test`. If you change page scripts in `internal/ui/web/`, run the matching `node --test scripts/test_*.mjs` locally.
 - For changes to the Windows GUI, updates, signing and problem reports, say in the PR which checks you actually ran.
