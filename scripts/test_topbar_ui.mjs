@@ -1044,8 +1044,25 @@ test('game notices and recent jobs keep the end reason and both window warnings'
   const started = notices.pop();
   assert.match(started.title, /已启动游戏/);
   assert.equal(started.tone, 'warn');
+  assert.match(started.text, /com\.example\.game/);
   assert.match(started.text, /1 个设置步骤没成功/);
   assert.ok(started.action);
+  for (const [game, status] of [
+    [{ window: 'timeout' }, /绘制超时/],
+    [{ window: 'unavailable' }, /尚未确认/],
+    [{ window: 'drawn', activation_failed: true }, /无法激活/],
+  ]) {
+    a.mod.notifyJob(job('j2', 'start', 3, 'done', {
+      warnings: ['setup', 'network'],
+      result: { game, app: { ok: true, package: 'com.example.game' }, warnings: ['setup'] },
+    }));
+    const warning = notices.pop();
+    assert.equal(warning.tone, 'warn');
+    assert.deepEqual(warning.text.match(/\d+ 个设置步骤没成功/g), ['2 个设置步骤没成功']);
+    assert.match(warning.text, status);
+    if (game.window === 'drawn') assert.match(warning.text, /com\.example\.game/);
+    assert.ok(warning.action);
+  }
   for (const [game, expected] of [
     [{ window: 'timeout', activation_failed: true }, [/绘制超时/, /无法激活/]],
     [{ window: 'unavailable', activation_failed: true }, [/尚未确认/, /无法激活/]],

@@ -78,19 +78,22 @@ function notify(job) {
   else if (job.kind === 'bridge-restore' && r.next_bridge_restored) toast({ title: t('{who}已恢复原厂转译入口并开机', { who }) });
   else if (job.kind === 'bridge-restore') toast({ title: t('{who}已恢复执行桥并开机', { who }), text: t('已跳过这次更新。执行桥有新版本时会继续自动更新。') });
   else if (isBoot(job)) {
+    const w = Math.max((r.warnings || []).length, (job.warnings || []).length);
+    const warning = w && t('有 {w} 个设置步骤没成功', { w });
+    const drawn = r.game?.window === 'drawn';
+    const pkg = drawn && r.app?.package;
+    const gameDetails = () => [pkg, gameStatusText(r), warning].filter(Boolean).join(' · ');
     if (r.game?.end) {
-      return toast({ tone: 'warn', title: t('{who}的游戏会话已中断', { who }), text: gameStatusText(r), action: activity });
+      return toast({ tone: 'warn', title: t('{who}的游戏会话已中断', { who }), text: gameDetails(), action: activity });
     }
     if (r.app && !r.app.ok) return toast({ tone: 'warn', title: t('{who}已开机，应用未能启动', { who }), text: r.app.message, advice: r.app.advice, action: activity });
     if (r.game?.activation_failed || (r.game?.window && r.game.window !== 'drawn')) {
-      return toast({ tone: 'info', title: t('应用已到前台'), text: gameStatusText(r), action: activity });
+      return toast({ tone: w ? 'warn' : 'info', title: t('应用已到前台'), text: gameDetails(), action: activity });
     }
-    const w = Math.max((r.warnings || []).length, (job.warnings || []).length);
-    const drawn = r.game?.window === 'drawn';
     const title = drawn ? t('{who}已启动游戏', { who }) : t('{who}已开机', { who });
-    if (!w && drawn) return toast({ title, text: r.app?.package });
+    if (!w && drawn) return toast({ title, text: pkg });
     toast({ tone: w ? 'warn' : 'ok', title, action: w ? activity : null,
-      text: [r.first_boot && t('首次初始化已完成'), r.total_seconds && t('用时 {time}', { time: dur(r.total_seconds) }), w && t('有 {w} 个设置步骤没成功', { w })].filter(Boolean).join(comma()) });
+      text: [pkg, r.first_boot && t('首次初始化已完成'), r.total_seconds && t('用时 {time}', { time: dur(r.total_seconds) }), warning].filter(Boolean).join(comma()) });
   } else if (job.kind === 'components') toast({ title: t('组件补全完成'), text: t('已重新检查这台电脑。') });
   else if (job.kind === 'collect-info') toast({ title: t('问题信息已收集'), text: r.zip_path ? t('问题包：{zip_path}', { zip_path: r.zip_path }) : '', timeout: 9000 });
   else if (job.kind === 'create') toast({ title: t('{who}新建好了', { who }), text: t('初始化已做完，已关机；第一次开机和平常一样快。') });

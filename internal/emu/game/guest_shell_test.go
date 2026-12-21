@@ -66,7 +66,7 @@ dumpsys() {
 	case "$1" in
 	activity)
 		echo '  mResumedActivity: ActivityRecord{cd u0 com.other/.Other t4}'
-		echo '  topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t7}' ;;
+		echo '  topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t7} mResumedActivity: null' ;;
 	window) printf '%s\n' "$WINDOW" ;;
 	*) exit 1 ;;
 	esac
@@ -82,6 +82,9 @@ dumpsys() {
 		b, err := shell.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %s", err, b)
+		}
+		if strings.Count(string(b), "\ntop: ") != 2 {
+			t.Fatalf("expected one top record per activity line: %q", b)
 		}
 		return adb.Result{Out: string(b)}
 	}

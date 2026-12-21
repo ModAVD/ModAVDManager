@@ -14,7 +14,7 @@ import (
 // Use a final status line inside the pipeline. The shell's last command
 // would otherwise hide a failing dumpsys behind a successful filter.
 const foregroundProbe = `{ dumpsys activity activities && echo modavd-activity-complete; } |
-  sed -n -e '/^modavd-activity-complete$/p' -e '/topResumedActivity=/s/^/top: /p' -e '/mResumedActivity:/s/^/top: /p'`
+  sed -n -E -e '/^modavd-activity-complete$/p' -e '/topResumedActivity=|mResumedActivity:/s/^/top: /p'`
 
 const windowProbe = `{ dumpsys window windows && echo modavd-window-complete; } |
   grep -E '^(modavd-window-complete$|[[:space:]]*(Window #[0-9]+ Window|mOwnerUid=|mAttrs=|ty=|mDrawState=|isOnScreen=|isVisible=))'`
