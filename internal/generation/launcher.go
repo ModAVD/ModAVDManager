@@ -166,7 +166,11 @@ func (s *Store) reject(ctx context.Context, p *Pending, reason string) error {
 		if !sameAttempt(st.Pending, p) {
 			return false, ErrStale
 		}
-		if !st.bad(p.Candidate.ID) {
+		// A retry of a known-good install may time out or be interrupted.
+		// Reject that attempt without invalidating the live commit unless
+		// verification or the trial supplied concrete fault evidence.
+		sameActive := st.Active != nil && st.Active.ID == p.Candidate.ID
+		if (!sameActive || Evidence(reason).valid()) && !st.bad(p.Candidate.ID) {
 			st.Bad = append(st.Bad, Fault{GenerationID: p.Candidate.ID, Source: "trial", Reason: reason})
 		}
 		st.Pending = nil
@@ -184,11 +188,10 @@ func (s *Store) commit(ctx context.Context, p *Pending) (Selection, error) {
 	if p.AttemptID == nil || !sameAttempt(before.Pending, p) {
 		return Selection{}, ErrStale
 	}
-	var previous *Ref
+	var verified []*Ref
 	for _, old := range []*Ref{before.Active, before.PreviousStable} {
 		if old != nil && old.ID != p.Candidate.ID && !before.bad(old.ID) && s.verify(ctx, *old) == nil {
-			previous = old
-			break
+			verified = append(verified, old)
 		}
 	}
 	id := newID()
@@ -196,10 +199,13 @@ func (s *Store) commit(ctx context.Context, p *Pending) (Selection, error) {
 		if !sameAttempt(st.Pending, p) {
 			return false, ErrStale
 		}
-		if previous != nil && st.bad(previous.ID) {
-			previous = nil
+		st.PreviousStable = nil
+		for _, old := range verified {
+			if !st.bad(old.ID) {
+				st.PreviousStable = old
+				break
+			}
 		}
-		st.PreviousStable = previous
 		st.Active = &st.Pending.Candidate
 		st.LastKnownGood = st.Active
 		st.CommitID = &id
@@ -265,7 +271,10 @@ func (s *Store) runPending(ctx context.Context, st *State) (Selection, error) {
 		return s.commit(ctx, p)
 	}
 	reason := "trial_failed"
+	var evidence Evidence
 	switch {
+	case errors.As(err, &evidence) && evidence.valid():
+		return fail(string(evidence))
 	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EROFS), errors.Is(err, syscall.EDQUOT), errors.Is(err, syscall.ENOMEM):
 		return Selection{}, err
 	case errors.Is(err, context.DeadlineExceeded):

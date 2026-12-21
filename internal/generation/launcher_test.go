@@ -441,6 +441,60 @@ func TestRepeatedCommitAndHardFailure(t *testing.T) {
 	}
 }
 
+func TestSameGenerationTimeoutKeepsHealthyCommit(t *testing.T) {
+	s := fixture(t)
+	ctx := t.Context()
+	a := install(t, s, pair("a"))
+	s.trial = func(context.Context, Ref, string) error { return context.DeadlineExceeded }
+	got, err := s.Activate(ctx, a.Generation, true)
+	if !errors.Is(err, ErrRejected) || got.CommitID != a.CommitID || got.Warning != "candidate_rejected" {
+		t.Fatalf("failed retry must keep the old selection: %+v %v", got, err)
+	}
+	st := readState(t, s)
+	if st.Pending != nil || st.bad(a.Generation.ID) {
+		t.Fatal(st)
+	}
+	reopened := fixtureAt(t, s.base)
+	defaultPair, err := reopened.ResolveDefault(ctx)
+	must(t, err)
+	if defaultPair.CommitID != a.CommitID {
+		t.Fatal(defaultPair)
+	}
+	// An explicit fault remains actionable even on the same generation.
+	reopened.trial = func(context.Context, Ref, string) error { return Crash }
+	if _, err = reopened.Activate(ctx, a.Generation, true); !errors.Is(err, ErrBlocked) || !readState(t, reopened).bad(a.Generation.ID) {
+		t.Fatal("confirmed crash must block the active generation", err)
+	}
+}
+
+func TestConcurrentActiveFaultKeepsVerifiedFallback(t *testing.T) {
+	s := fixture(t)
+	ctx := t.Context()
+	a := install(t, s, pair("a"))
+	b := install(t, s, pair("b"))
+	c := pair("c")
+	// Report B's fault after it passed validation but before C commits.
+	reported := false
+	s.verify = func(ctx context.Context, r Ref) error {
+		if r.ID == b.Generation.ID && !reported {
+			reported = true
+			must(t, s.RecordActiveFault(ctx, r.ID, b.CommitID, Crash))
+		}
+		return nil
+	}
+	active, err := s.Activate(ctx, c, false)
+	must(t, err)
+	if !reported || active.Generation.ID != c.ID {
+		t.Fatal(active)
+	}
+	must(t, s.RecordActiveFault(ctx, c.ID, active.CommitID, Loader))
+	recovered, err := s.Recover(ctx)
+	must(t, err)
+	if recovered.Generation.ID != a.Generation.ID {
+		t.Fatal(recovered)
+	}
+}
+
 func TestPayloadChangedDuringTrial(t *testing.T) {
 	s := fixture(t)
 	ctx := t.Context()
