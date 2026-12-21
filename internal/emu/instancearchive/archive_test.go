@@ -382,10 +382,21 @@ func testPortableRoundTrip(t *testing.T, mode string, version int) {
 	c.Tool = func(ctx context.Context, limit time.Duration, a ...string) ([]byte, []byte, int, error) {
 		o, se, rc, e := tool(ctx, limit, a...)
 		if e == nil && rc == 0 && a[0] == "compare" {
-			if err := os.Remove(a[5]); err != nil {
+			scratch := a[5]
+			if opts, ok := strings.CutPrefix(scratch, "json:"); ok {
+				var spec struct{ File struct{ Filename string } }
+				if err := json.Unmarshal([]byte(opts), &spec); err != nil {
+					t.Fatal(err)
+				}
+				scratch = spec.File.Filename
+			}
+			if filepath.Base(scratch) != "merge.raw" || filepath.Dir(filepath.Dir(scratch)) != filepath.Dir(dst) {
+				t.Fatalf("unexpected scratch path %q", scratch)
+			}
+			if err := os.Remove(scratch); err != nil {
 				t.Fatal(err)
 			}
-			testWrite(t, filepath.Join(a[5], "still-in-use"), []byte("ordinary test fixture"))
+			testWrite(t, filepath.Join(scratch, "still-in-use"), []byte("ordinary test fixture"))
 		}
 		return o, se, rc, e
 	}

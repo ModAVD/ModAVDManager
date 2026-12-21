@@ -3,6 +3,7 @@
 package instancearchive
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,23 @@ import (
 
 	"modavd/internal/win"
 )
+
+// Reading holes in a large NTFS scratch image through the Windows file
+// cache can temporarily consume space proportional to its virtual size.
+// Only bypass the cache on the raw input. Applying -T none to both sides
+// of compare breaks qcow2 header reads with the bundled qemu-img 2.12.
+func rawInput(path string) string {
+	// Marshal the local path as a value, including commas and backslashes.
+	b, _ := json.Marshal(map[string]any{
+		"driver": "raw",
+		"file": map[string]any{
+			"driver":   "file",
+			"filename": path,
+			"cache":    map[string]bool{"direct": true},
+		},
+	})
+	return "json:" + string(b)
+}
 
 func makeSparse(f *os.File) error {
 	var n uint32

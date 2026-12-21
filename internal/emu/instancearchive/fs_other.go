@@ -7,6 +7,8 @@ import (
 	"syscall"
 )
 
+func rawInput(path string) string { return path }
+
 func makeSparse(*os.File) error        { return nil }
 func publishNew(src, dst string) error { return os.Link(src, dst) }
 

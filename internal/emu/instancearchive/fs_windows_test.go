@@ -4,7 +4,9 @@ package instancearchive
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -31,5 +33,21 @@ func TestWindowsRawAllocationSkipsCoarseMapHoles(t *testing.T) {
 	plan, e := c.plan(t.Context(), p, "raw", size)
 	if e != nil || len(plan.runs) != 2 || plan.runs[0].off != 0 || plan.runs[1].off != 90<<20 || plan.bytes > 1<<20 {
 		t.Fatalf("coarse map was not intersected with real sparse ranges: %+v, %v", plan, e)
+	}
+}
+
+func TestWindowsRawInputKeepsLocalPath(t *testing.T) {
+	path := `D:\avd,cache.direct=off\temp dir\merge.raw`
+	payload, ok := strings.CutPrefix(rawInput(path), "json:")
+	var spec struct {
+		Driver string
+		File   struct {
+			Driver, Filename string
+			Cache            struct{ Direct bool }
+		}
+	}
+	if !ok || json.Unmarshal([]byte(payload), &spec) != nil || spec.Driver != "raw" ||
+		spec.File.Driver != "file" || spec.File.Filename != path || !spec.File.Cache.Direct {
+		t.Fatalf("unexpected qemu-img raw input: %s", payload)
 	}
 }
