@@ -28,6 +28,14 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
+	if req.StorageDir != "" {
+		if req.Resume {
+			return nil, errs.New(errs.InvalidArgument, "重试初始化时不能更改实例存放目录")
+		}
+		if err := m.CreateSpaceError(req.StorageDir); err != nil {
+			return nil, err
+		}
+	}
 	if req.Resume {
 		if req.StockInstaller {
 			return nil, errs.New(errs.InvalidArgument, "恢复新建时不能更改应用安装器选项")
@@ -129,6 +137,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 		dataEncryption = *req.DataEncryption
 	}
 	in, err := avd.Create(m.Root, i, avd.CreateOptions{
+		StorageDir:     req.StorageDir,
 		Engine:         spec.Kind,
 		StockInstaller: req.StockInstaller,
 		Title:          req.Title, MemoryMB: memory, CPU: cpu, DataPartitionGB: dataGB, DataDiskManual: manualDisk, FPS: fps, Resolution: resolution,

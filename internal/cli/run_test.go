@@ -141,7 +141,7 @@ func (f *fakeManager) FreeIndexes(n int) ([]int, error) {
 	return out, nil
 }
 
-func (f *fakeManager) CreateSpaceError() error {
+func (f *fakeManager) CreateSpaceError(storageDir string) error {
 	f.record("space")
 	if f.space != nil {
 		return f.space()

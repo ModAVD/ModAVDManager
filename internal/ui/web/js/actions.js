@@ -185,8 +185,8 @@ export async function diskReclaim(i, yes = false) {
 }
 
 // 复制实例 (clone): copies the shut-down instance whole into a new one (minutes for a large data disk); the new one shows up when done
-export async function clone(i) {
-  if (await run(i, 'clone', {})) toast({ tone: 'info', title: t('正在复制实例'), text: t('{who}正在复制成一台新实例，期间不能开机', { who: quoted(instance(i), i) }), timeout: 5000 });
+export async function clone(i, storageDir) {
+  if (await run(i, 'clone', storageDir ? { storage_dir: storageDir } : {})) toast({ tone: 'info', title: t('正在复制实例'), text: t('{who}正在复制成一台新实例，期间不能开机', { who: quoted(instance(i), i) }), timeout: 5000 });
 }
 
 // 补全 / 移除 Google Play 商店 (action install | uninstall): a job that boots the instance cold once (playstore.js asks first)

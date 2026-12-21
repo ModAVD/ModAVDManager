@@ -112,7 +112,7 @@ func (c *collector) hostFrameEndpoint(i int, permit livePermit) (string, string,
 	if err != nil || len(b) > maxRegistrationBytes {
 		return "", "", false
 	}
-	avdDir := filepath.Join(c.root, root.AvdDir, root.AvdName(i)+".avd")
+	avdDir := (&root.Root{Dir: c.root}).InstanceDir(i)
 	port, token, ok := hostFrameRegistration(b, avdDir, permit.consolePort)
 	if !ok {
 		return "", "", false

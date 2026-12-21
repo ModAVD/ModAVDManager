@@ -232,6 +232,9 @@ func init() {
 		// The new engine runs on this host: its option is part of the help (the
 		// preview mechanism only hides engines still marked PreviewOnly).
 		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--engine next]", 1)
+		if root.CurrentPlatform().Windows() {
+			createArgs = strings.Replace(createArgs, "[--title T]", "[--title T] [--storage-dir DIR]", 1)
+		}
 		createEngineDetails = "新建只支持 Android 17 新引擎；不指定 --engine 时就是它。已有的 Android 14 实例照常能用，但不能再新建。"
 		createDefaults = "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。"
 		createSetup = "做完开机设置、宿主输入法和首次初始化，"
@@ -260,6 +263,13 @@ func init() {
 	createFlags := []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, optDataEncryption, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone}
 	if !nextOnly {
 		createFlags = append(createFlags, createNoBridge, optKeepStock)
+	}
+	cloneArgs, cloneFlags := "<i> [--title T]", []flagSpec{optTitle}
+	if root.CurrentPlatform().Windows() {
+		flag := flagSpec{"storage-dir", kindString, "DIR", "实例存放目录，填写整包外已有本地文件夹的绝对路径，每台实例使用单独的子目录"}
+		createFlags = append(createFlags, flag)
+		cloneArgs += " [--storage-dir DIR]"
+		cloneFlags = append(cloneFlags, flag)
 	}
 	createFlags = append(createFlags, createEngineFlag, optCreateTimeout, optResume)
 	componentFlags := append(slices.Clone(fetchFlags), optLegacyYes, flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"})
@@ -341,12 +351,12 @@ func init() {
 			run:   runDelete, human: humanDelete, exit: exitBatch,
 		},
 		{
-			name: "clone", args: "<i> [--title T]", summary: "把一台已关机的实例复制成一台新实例（连同游戏、登录状态和设置）",
+			name: "clone", args: cloneArgs, summary: "把一台已关机的实例复制成一台新实例（连同游戏、登录状态和设置）",
 			details: "新实例用最大编号之后的第一个空编号（后面没有了才用前面的空位；所以有自己的端口和 adb 序列号），其余设置照源实例：内存、核数、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
 				"--title 给新实例起名，不给就叫它的实例名。数据盘整份复制，两台互不影响，所以要和源实例差不多大的可用空间；不够就报错（precheck_failed），什么都不复制。" +
 				"源实例在运行或正在开关机时拒绝（busy）。复制失败或按 Ctrl+C 取消时，复制到一半的新实例会删掉。" +
 				"两台的安卓设备标识（Android ID、GSF ID）一样，同时开着登同一个游戏账号可能被顶掉。",
-			flags:    []flagSpec{optTitle},
+			flags:    cloneFlags,
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			final: true,
 			run:   runClone, human: humanOf(formatClone),
@@ -772,7 +782,7 @@ type ComponentsSourceResult struct {
 // ---- request building (pure, tested directly) --------------------------------------------------------------------
 
 func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
-	req := emu.CreateRequest{Title: inv.strOpt("title"), Engine: engine.DefaultForHost(), LogToInstance: true}
+	req := emu.CreateRequest{StorageDir: inv.strOpt("storage-dir"), Title: inv.strOpt("title"), Engine: engine.DefaultForHost(), LogToInstance: true}
 	var err error
 	req.Language, req.TimeZone, err = regionalOptions(inv)
 	if err != nil {
@@ -832,7 +842,7 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 		req.Timeout = time.Duration(n) * time.Second
 	}
 	if inv.isSet("resume") {
-		for _, o := range []string{"index", "title", "memory", "cpu", "data-gb", "data-encryption", "fps", "resolution", "dpi", "orientation", "language", "timezone", "no-bridge", "engine"} {
+		for _, o := range []string{"index", "title", "storage-dir", "memory", "cpu", "data-gb", "data-encryption", "fps", "resolution", "dpi", "orientation", "language", "timezone", "no-bridge", "engine"} {
 			if inv.isSet(o) {
 				return req, errs.Newf(errs.Usage, "--resume 只重做初始化，不能再给 --%s", o)
 			}
@@ -1171,7 +1181,7 @@ func runClone(c *cmdCtx) (any, error) {
 		return nil, err
 	}
 	last := -5 // so 0 % gets its line
-	req := emu.CloneRequest{Title: c.inv.strOpt("title"), Progress: func(p emu.Progress) {
+	req := emu.CloneRequest{StorageDir: c.inv.strOpt("storage-dir"), Title: c.inv.strOpt("title"), Progress: func(p emu.Progress) {
 		// one line per 5 %: a copy of 100 GB takes minutes
 		if pct := p.Percent(); pct/5 != last/5 {
 			last = pct
@@ -1241,7 +1251,7 @@ func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBat
 			fail(i, errs.Wrap(errs.Canceled, err, "已取消"))
 			continue
 		}
-		if err := m.CreateSpaceError(); err != nil {
+		if err := m.CreateSpaceError(req.StorageDir); err != nil {
 			for _, rest := range indexes[k:] {
 				fail(rest, err)
 			}

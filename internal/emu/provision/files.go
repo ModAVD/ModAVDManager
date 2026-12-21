@@ -12,7 +12,7 @@ import (
 // complete instance.
 func FilesOnDisk(r *root.Root, i int) []string {
 	var left []string
-	for _, p := range []string{avd.IniPath(r, i), avd.Dir(r, i)} {
+	for _, p := range []string{avd.IniPath(r, i), avd.Dir(r, i), r.StorageRecord(i)} {
 		if fileOrDirExists(p) {
 			left = append(left, p)
 		}
@@ -32,6 +32,9 @@ func Leftovers(r *root.Root, i int) []string {
 			d += "（里面没有 config.ini）"
 		}
 		left = append(left, d)
+	}
+	if p := r.StorageRecord(i); fileOrDirExists(p) {
+		left = append(left, p)
 	}
 	if r.HasInstanceMeta(i) {
 		left = append(left, root.MetadataFile+" 里的 instances."+strconv.Itoa(i))

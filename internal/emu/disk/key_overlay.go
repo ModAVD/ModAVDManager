@@ -50,6 +50,16 @@ func (k KeyOverlay) Info(ctx context.Context, path string) (*QemuImgInfoResult, 
 // A stale base cannot be opened for a normal rebase, so require the pinned
 // raw bytes before -u and hold that file open through replacement.
 func (k KeyOverlay) Prepare(ctx context.Context, before *QemuImgInfoResult, keepBackup bool) (string, error) {
+	return k.prepare(ctx, before, keepBackup, false)
+}
+
+// CheckExternal verifies the immutable raw image without rewriting a
+// working backing reference. Different Windows volumes have no relative path.
+func (k KeyOverlay) CheckExternal(ctx context.Context, before *QemuImgInfoResult) error {
+	_, err := k.prepare(ctx, before, false, true)
+	return err
+}
+func (k KeyOverlay) prepare(ctx context.Context, before *QemuImgInfoResult, keepBackup, checkOnly bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -72,6 +82,9 @@ func (k KeyOverlay) Prepare(ctx context.Context, before *QemuImgInfoResult, keep
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != k.SHA256 {
 		return "", errs.New(errs.PrecheckFailed, "密钥盘的后备镜像与原版系统镜像不符")
+	}
+	if checkOnly {
+		return "", nil
 	}
 	rel, err := filepath.Rel(filepath.Dir(k.Path), k.Base)
 	if err != nil {

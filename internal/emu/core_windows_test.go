@@ -151,11 +151,11 @@ func TestFreeIndexes(t *testing.T) {
 // TestCreateSpaceError: the batch create's disk check is check's 磁盘 item, on the drive of the instances.
 func TestCreateSpaceError(t *testing.T) {
 	m := diskTestManager(t, minFreeDiskGBToBoot<<30)
-	if err := m.CreateSpaceError(); err != nil {
+	if err := m.CreateSpaceError(""); err != nil {
 		t.Fatalf("enough space: %v", err)
 	}
 	m = diskTestManager(t, 3<<30)
-	err := m.CreateSpaceError()
+	err := m.CreateSpaceError("")
 	e := errs.As(err)
 	if errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(e.Message, "剩余 3.0 GB") || e.Advice == "" {
 		t.Fatalf("low space: %v", err)

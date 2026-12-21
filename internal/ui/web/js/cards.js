@@ -10,7 +10,7 @@ import * as A from './actions.js';
 import { api } from './api.js';
 import * as ui from './ui.js';
 import { bootGate, bootGateHint, openBootGate } from './bootgate.js';
-import { openSettings, openDelete } from './forms.js';
+import * as forms from './forms.js';
 import { openProxy, markOf } from './proxy.js';
 import { openViewer, openLogs } from './viewer.js';
 import * as panels from './panels.js';
@@ -487,6 +487,7 @@ function updateCard(c, inst) {
 // behind it (created from the command line), the instance's own row on top of the list. Nothing else is shown on the
 // card about it.
 function failureOf(inst, v) {
+  if (inst.storage_unavailable) return { text: t('实例存放目录不可用'), advice: t('请检查磁盘和原目录，恢复后再试。') };
   if (v.key === 'createfail') {
     // the newest 新建 / 重试初始化 task of this instance, failed or canceled: 问题反馈 lists the instance as that task
     const job = jobsSorted().find((j) => j.index === inst.index && (j.kind === 'create' || j.kind === 'resume'));
@@ -573,15 +574,15 @@ function menuItems(c) {
       title: t('先回收已删除文件占的空间再整理；实例开着时先关机，做完按原来的方式开回来'),
       run: () => openDiskReclaim(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
-    inst.engine === 'next' && can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => A.clone(i) },
+    inst.engine === 'next' && can(inst, 'clone') && { label: t('复制实例'), icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? t('关机后可用') : '', run: () => engineCapsOf(inst)?.storage_dir ? forms.openClone(i) : A.clone(i) },
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },
-    can(inst, 'change') && { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
+    can(inst, 'change') && { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => forms.openSettings(i) },
     S.list?.keymap_supported && can(inst, 'keymap') && { label: t('按键映射…'), icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
     can(inst, 'appProxy') && { label: t('按应用走代理…'), icon: 'cat', disabled: fresh,
       title: engineCapsOf(inst)?.proxy_next_boot ? t('需要 KernelSU，改动在下次冷启动生效') : '', run: () => openProxy(i) },
-    { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
+    { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => forms.openDelete(i) },
   ];
 }
 

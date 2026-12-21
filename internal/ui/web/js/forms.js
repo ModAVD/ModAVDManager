@@ -269,6 +269,27 @@ export async function submit(ctl, b, text, box, work, onFail) {
   }
 }
 
+function storageField(id) {
+  const el = h('input', { class: 'input', id, type: 'text', autocomplete: 'off', placeholder: t('留空使用默认目录') });
+  const row = inputRow(t('实例存放目录'), el, hint(t('填写整包外已有本地文件夹的完整路径，每台实例会单独建立子目录。')));
+  return { el, row };
+}
+
+export function openClone(i) {
+  const storage = storageField('clone-storage');
+  const ok = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('copy'), h('span', { text: t('复制实例') }));
+  const ctl = openDialog({
+    title: t('复制实例'), cls: 'dlg-create', form: true, focus: '#clone-storage',
+    body: h('div', { class: 'dlg-body' }, h('div', { class: 'fields' }, storage.row)),
+    actions: { ok },
+    onSubmit() {
+      const dir = storage.el.value.trim();
+      ctl.close();
+      return A.clone(i, dir);
+    },
+  });
+}
+
 // ---- create
 // opts.fetch(engine): opens the components dialog for one engine ({engine: 'next'}), wired by app.js to
 // diagnostics.js openComponentFetch (forms.js cannot import it: the two are on opposite sides of a cycle).
@@ -296,6 +317,7 @@ export function openCreate(opts = {}) {
   count.addEventListener('input', () => { attr(count, 'aria-invalid', null); countHint.textContent = countHintText; });
   // There is one creation engine. The component check handles missing Next files.
   const next = S.list.engines?.find((e) => e.kind === 'next');
+  const storage = next?.storage_dir && storageField('c-storage');
   const disk = diskField('c', 'auto', 64, 16);
   const presets = performanceFields('c');
   let performance = presets, custom = null;
@@ -303,7 +325,7 @@ export function openCreate(opts = {}) {
   const display = displayFields('c');
   // Everything the user can edit. A component check locks it all (the engine choice too): its answer must land on
   // the form it was asked about, not on one that changed while it was on its way.
-  const lockables = [title, count, ...display.lockables, ...disk.lockables].filter(Boolean);
+  const lockables = [title, storage?.el, count, ...display.lockables, ...disk.lockables].filter(Boolean);
   const lockForm = (on) => { for (const el of [...lockables, ...performance.lockables]) el.disabled = on; };
   // The new engine's components before a create: its own report (GET /api/components?engine=next), the API 37
   // image from the download, the engine itself only from the package. Hidden until something is missing.
@@ -405,6 +427,7 @@ export function openCreate(opts = {}) {
     title: t('新建实例'), sub: t('每台实例是一台独立的安卓模拟器，可以各登录一个游戏账号。'), cls: 'dlg-create', form: true, focus: '#c-title',
     body: h('div', { class: 'dlg-body' }, h('div', { class: 'fields' },
       inputRow(t('名称'), title, titleHint),
+      storage?.row,
       free.length > 1 && inputRow(t('数量'), count, countHint),
       performanceSlot,
       display.row,
@@ -430,6 +453,7 @@ export function openCreate(opts = {}) {
           // Windows has one creation engine; a host that cannot run it keeps classic.
           engine: next ? 'next' : 'classic',
           title: title.value.trim() || undefined,
+          storageDir: storage?.el.value.trim(),
           count: n,
           disk: d,
           performance: performance.values(),
@@ -445,6 +469,7 @@ export function openCreate(opts = {}) {
             ...snap.performance,
             ...(snap.engine ? { engine: snap.engine } : {}),
             title: snap.title,
+            ...(snap.storageDir ? { storage_dir: snap.storageDir } : {}),
             // no size: 自动扩盘
             resolution, dpi,
             orientation: orientation === 'portrait' ? 'portrait' : undefined, data_partition_gb: snap.disk.auto ? undefined : snap.disk.gb,

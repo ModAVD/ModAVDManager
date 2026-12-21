@@ -16,6 +16,9 @@ import (
 func MovedRoot(r *root.Root, i int, reg *Ini) string {
 	old := filepath.Clean(reg.Value("path"))
 	current := Dir(r, i)
+	if current != r.DefaultInstanceDir(i) {
+		return ""
+	}
 	rel := filepath.Join(root.AvdDir, root.AvdName(i)+".avd")
 	if !filepath.IsAbs(old) || ManagedPathEqual(old, current) ||
 		!ManagedPathEqual(reg.Value("path.rel"), rel) ||
@@ -42,7 +45,14 @@ func ManagedPathEqual(a, b string) bool {
 // Leave the config, disk data and other registration values alone.
 func RepairMovedRegistration(r *root.Root, i int) (bool, error) {
 	p := IniPath(r, i)
+	dir, err := r.ResolveInstanceDir(i)
+	if err != nil {
+		return false, err
+	}
 	reg, err := ReadIni(p)
+	if dir != r.DefaultInstanceDir(i) && err == nil && (!ManagedPathEqual(reg.Value("path"), dir) || reg.Value("path.rel") != "") {
+		return false, errs.Newf(errs.PrecheckFailed, "实例 %d 的登记路径与存放目录不符", i)
+	}
 	if err != nil || ManagedPathEqual(reg.Value("path"), Dir(r, i)) {
 		return false, err
 	}

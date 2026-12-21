@@ -40,7 +40,7 @@ function storageRows(data) {
     h('summary', null, label(instance(i.index) || i), h('span', { text: fmtBytes(i.total_bytes) })),
     row(t('数据盘'), i.data_bytes), row(t('系统和 vendor 覆盖层'), i.overlay_bytes), row(t('其他'), i.other_bytes)));
   return [
-    row(t('根目录总占用'), data.total_bytes), row(t('磁盘剩余空间'), data.free_bytes),
+    row(data.external_instances ? t('总占用（含外部实例）') : t('根目录总占用'), data.total_bytes), row(data.external_instances ? t('根目录所在盘剩余空间') : t('磁盘剩余空间'), data.free_bytes),
     row(t('全部实例'), data.instances_bytes), ...instances,
     row(t('程序和组件'), data.components_bytes), row(t('下载、更新和缓存'), data.cache_bytes),
     row(t('日志和问题包'), data.logs_bytes), row(t('其他'), data.other_bytes),

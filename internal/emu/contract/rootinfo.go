@@ -8,6 +8,7 @@ import "modavd/internal/root"
 // (InstanceInfo.EngineCaps, RootInfo.Engines). It comes from engine.Spec, the
 // back end's description of the engine, never from a table of engine names.
 type EngineCaps struct {
+	StorageDir bool `json:"storage_dir,omitempty"`
 	// Known: this version knows the engine and its value is an engine name.
 	// False for a value it does not know (engine.Unknown included): the page
 	// then offers nothing that would change the instance.

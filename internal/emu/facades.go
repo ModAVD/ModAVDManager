@@ -1272,6 +1272,9 @@ func (m *Manager) launchDiskItem(in *avd.Instance, spec engine.Spec) CheckItem {
 			m.Log.Warnf("实例 %d 开机前无法清理扩容临时副本，未动原盘: %v", in.Index, err)
 		}
 	}
+	if in.Dir != m.Root.DefaultInstanceDir(in.Index) {
+		return m.prechecker().DiskItemAt(in.Dir)
+	}
 	return m.diskItemNow()
 }
 
@@ -1315,7 +1318,9 @@ func (m *Manager) allocator() provision.Allocator {
 }
 func (m *Manager) FreeIndex() (int, error)          { return m.allocator().FreeIndex() }
 func (m *Manager) FreeIndexes(n int) ([]int, error) { return m.allocator().FreeIndexes(n) }
-func (m *Manager) CreateSpaceError() error          { return m.allocator().CreateSpaceError() }
+func (m *Manager) CreateSpaceError(storageDir string) error {
+	return m.allocator().CreateSpaceError(storageDir)
+}
 
 // ==================== reclaim_facade.go ====================
 // Thin facade forwarding DiskReclaim APIs to internal/emu/reclaim.

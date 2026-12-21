@@ -24,11 +24,12 @@ import (
 )
 
 type importDevice struct {
-	m        *Service
-	serial   string
-	bootID   string
-	identity suIdentity
-	exec     func(ctx context.Context, args ...string) (string, error) // replaces adb in tests
+	storageDir string
+	m          *Service
+	serial     string
+	bootID     string
+	identity   suIdentity
+	exec       func(ctx context.Context, args ...string) (string, error) // replaces adb in tests
 	// fresh: this import made the connection to serial. One that was already on the script adb server belongs to
 	// whoever made it and is not ours to drop.
 	fresh bool

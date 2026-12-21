@@ -66,10 +66,11 @@ type InstanceConfig struct {
 }
 
 type InstanceInfo struct {
-	Regional *RegionalConfig `json:"regional,omitempty"`
-	Index    int             `json:"index"`
-	Name     string          `json:"name"`  // mas_<i>
-	Title    string          `json:"title"` // display name (avd.ini.displayname)
+	StorageUnavailable bool            `json:"storage_unavailable,omitempty"`
+	Regional           *RegionalConfig `json:"regional,omitempty"`
+	Index              int             `json:"index"`
+	Name               string          `json:"name"`  // mas_<i>
+	Title              string          `json:"title"` // display name (avd.ini.displayname)
 	// Engine: "next" for a new-engine instance; omitted for the classic engine, so
 	// classic JSON output stays byte for byte the same. An unknown value is shown
 	// as it is in mas-avd.json; a value that is there but not a string is
@@ -206,6 +207,7 @@ type ListResult struct {
 }
 
 type CreateRequest struct {
+	StorageDir string
 	// Engine: "" / classic is the classic engine, next the new one (fixed for the
 	// instance's life; see engine.PreviewEnv for engines still behind the preview
 	// mechanism).

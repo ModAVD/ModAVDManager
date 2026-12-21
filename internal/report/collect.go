@@ -882,6 +882,9 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 		c.L(fmt.Sprintf("%s：引擎 %s", name, engineLabel(kind)))
 	}
 	dir := filepath.Join(avdDir, name+".avd")
+	if i, ok := diagnosticIndex(name); ok && name == root.AvdName(i) {
+		dir = (&root.Root{Dir: c.root}).InstanceDir(i)
+	}
 	if !exists(dir) {
 		c.L(name + "：残缺——有 " + ini.Name() + "，但缺少 " + name + ".avd 目录")
 		return nil
@@ -1074,7 +1077,7 @@ func (c *collector) ownsEmulator(reg runtimeRegistration) emulatorOwnership {
 	if !ok || !root.ValidIndex(idx) {
 		return ownershipExcluded
 	}
-	want := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+	want := (&root.Root{Dir: c.root}).InstanceDir(idx)
 	if strings.EqualFold(filepath.Clean(reg.avdDir), filepath.Clean(want)) {
 		return ownershipConfirmed
 	}
@@ -1463,7 +1466,7 @@ func (c *collector) runningAndAdb() error {
 		if len(regs) > 0 {
 			// Evidence A: a registration of this process decides. One naming another instance directory excludes
 			// the process (a registration that points here is A; one that points elsewhere wins over B).
-			want := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+			want := (&root.Root{Dir: c.root}).InstanceDir(idx)
 			var own *runtimeRegistration
 			other := false
 			for i := range regs {
@@ -1515,7 +1518,7 @@ func (c *collector) runningAndAdb() error {
 			c.L(fmt.Sprintf("  %s（pid %d）：命令行端口 %d 不是本目录 %s 的 %d，不采", q.Name, q.PID, port, avd, c.plan.Console(idx)))
 			continue
 		}
-		instanceDir := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+		instanceDir := (&root.Root{Dir: c.root}).InstanceDir(idx)
 		if !adb.RunLockHeldBy(instanceDir, q.PID, q.Started) {
 			c.L(fmt.Sprintf("  %s（pid %d）：没拿着本实例的运行锁（或锁确认不了），归属没确认，只列名字和 PID，不列命令行", q.Name, q.PID))
 			continue
@@ -2849,7 +2852,7 @@ func (c *collector) permitOutlived(name string) string {
 			return fmt.Sprintf("PID %d 的端点已不是 %d", permit.pid, permit.consolePort)
 		}
 		if permit.byCommand {
-			instanceDir := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+			instanceDir := (&root.Root{Dir: c.root}).InstanceDir(idx)
 			if !adb.RunLockHeldBy(instanceDir, q.PID, q.Started) {
 				return "本实例的运行锁已经不在这个 qemu 手里"
 			}
@@ -2872,7 +2875,7 @@ func (c *collector) instanceEngine(i int) engine.Kind {
 // registrationNames: q's runtime registrations are there and every one names instance idx of this root, as when
 // the permit was issued (a registration naming another directory excludes it, like the first scan).
 func (c *collector) registrationNames(q Process, idx int) bool {
-	want := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+	want := (&root.Root{Dir: c.root}).InstanceDir(idx)
 	regs := c.registrations(q)
 	if len(regs) == 0 {
 		return false

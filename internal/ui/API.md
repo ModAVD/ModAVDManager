@@ -93,7 +93,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/instances` | | `ListResult` |
 | GET | `/api/instances/{i}` | | `InstanceInfo` |
 | POST | `/api/classic-migration-hint` | `{}` | 管理器界面只在支持新建安卓 17 实例的宿主上接受经典实例开机后才尝试占用一次迁移提示；非 Windows 返回 404。首次返回 `{"show":true}`，之后返回 `{"show":false}`；设置跨实例、根目录和管理器重启保留，不影响开机。 |
-| POST | `/api/instances` | `{title?, index?, count?, engine?, memory_mb?, cpu?, data_partition_gb?, fps?, resolution?, dpi?, orientation?: string, language?: string, time_zone?: string}` | 202 `Job`（`kind` 是 `create`：不给 `data_partition_gb` 是自动扩盘（256 GB），给了是指定大小；后台开机做完初始化再关机，要几分钟；没给 `index` 时服务端先选好编号，`Job.index` 就是新实例的；结果是 `InstanceInfo`）。`engine` 在 Windows 上只接受 `next`（新引擎，省略时也是它；`classic` 回 400，提示不再支持新建安卓 14 实例，已有的实例照常能用）；其他宿主照旧默认 `classic`。实例建好后不能换引擎。新引擎实例自带 Google Play 商店，经典实例建好后可用 `playstore-install` 安装。创建请求没有 `play_store` 字段，给了回 400。`count` 是一次建几台（1–9，不给是 1，不能和 `index` 一起给）：大于 1 时服务端先取好这么多个空闲编号（不够就 409 `busy`，一台不建），每台当场开一个 `create` 任务，回 202 `{jobs: [Job…]}`；任务按编号一台做完再做下一台（排着的 `progress.step` 是 `queued`，可以单独取消），每台开建前查实例所在盘的剩余空间，不够那一台失败（`precheck_failed`）；`title` 后面加序号（`T 1`、`T 2`…）；一台失败或取消不影响别的。新引擎的 `fps` 只接受 `fps_choices` 中的档位；经典引擎（只在不能运行新引擎的宿主上新建）只有 15 / 30 / 60 三档，给了别的值不报错，落到往下最近的一档（1–14 取 15，高于 60 取 60），日志里记一行 |
+| POST | `/api/instances` | `{title?, index?, count?, storage_dir?, engine?, memory_mb?, cpu?, data_partition_gb?, fps?, resolution?, dpi?, orientation?: string, language?: string, time_zone?: string}` | 202 `Job`（`kind` 是 `create`：不给 `data_partition_gb` 是自动扩盘（256 GB），给了是指定大小；后台开机做完初始化再关机，要几分钟；没给 `index` 时服务端先选好编号，`Job.index` 就是新实例的；结果是 `InstanceInfo`）。`engine` 在 Windows 上只接受 `next`（新引擎，省略时也是它；`classic` 回 400，提示不再支持新建安卓 14 实例，已有的实例照常能用）；其他宿主照旧默认 `classic`。实例建好后不能换引擎。新引擎实例自带 Google Play 商店，经典实例建好后可用 `playstore-install` 安装。创建请求没有 `play_store` 字段，给了回 400。`count` 是一次建几台（1–9，不给是 1，不能和 `index` 一起给）：大于 1 时服务端先取好这么多个空闲编号（不够就 409 `busy`，一台不建），每台当场开一个 `create` 任务，回 202 `{jobs: [Job…]}`；任务按编号一台做完再做下一台（排着的 `progress.step` 是 `queued`，可以单独取消），每台开建前查实例所在盘的剩余空间，不够那一台失败（`precheck_failed`）；`title` 后面加序号（`T 1`、`T 2`…）；一台失败或取消不影响别的。新引擎的 `fps` 只接受 `fps_choices` 中的档位；经典引擎（只在不能运行新引擎的宿主上新建）只有 15 / 30 / 60 三档，给了别的值不报错，落到往下最近的一档（1–14 取 15，高于 60 取 60），日志里记一行 |
 | GET | `/api/instances/{i}/device-options` | | 仅 Next。返回 `device_profiles`（id、name、manufacturer、brand、model）与 `profile_available`。PATCH 实例的 `device_profile`（预设 ID 或 `default`）选择或恢复默认机型。需要 Google Play 镜像与 KernelSU，冷启动后生效。不改图形能力、应用、指纹或设备标识。已保存配置见 `config.device_profile`。 |
 | PATCH | `/api/instances/{i}` | `{title?, memory_mb?, cpu?, fps?, show_window_fps?, resolution?, dpi?, orientation?: string, data_partition_gb?, data_disk_auto?: bool, diagnostics?: bool, sound?: string, app_keepalive?: bool, boss_key?: string, language?: string, time_zone?: string}` | `UpdateResult`；诊断和老板键立即生效，普通配置（包括 `sound` 和 `app_keepalive`）下次开机生效。`sound` 是 `always`（一直开启）、`window`（只在带窗口时开启，无头开机不带声卡）或 `off`（不开启，默认）；老调用方的 `true` / `false` 照旧认，分别等于 `always` / `off`。结果的 `config.sound` 和 `applied.sound` 是这三个字符串之一。`data_partition_gb` 把数据盘改成指定大小（只能改大），`data_disk_auto: true` 改成自动扩盘，两个不能同时给。给了 `boss_key` 时多一个 `boss_key_taken`（bool）：新键当场试注册过，被别的程序占着是 `true`（见下「老板键和托盘」）。`fps` 与新建时使用同一规则；仅经典引擎取档时会在 `warnings` 里说明。 `show_window_fps` 是 PATCH 与 `config` 中的布尔字段，仅限 Next，默认关闭，需要兼容引擎，下次打开窗口时生效。统计 Android 主屏提交的帧，不是屏幕刷新率。首次统计前不显示；有过统计后，满一秒未提交新帧则显示 0FPS。 |
 | GET | `/api/instances/{i}/diagnostics/preview` | | `{"index","files","bytes"}`：关闭诊断时预计清理的份数、字节，不改配置、不删文件 |
@@ -109,7 +109,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/instances/{i}/disk` | | `DiskDetailsResult`：数据盘的大小与稀疏属性（覆盖层和后备盘的逻辑大小、宿主占用、稀疏）。只读 qcow2 文件头和宿主文件属性，不拿实例启动锁，也不运行 `qemu-img check`，所以看详情不会挡住开机；打开实例页的详情时才读，列表轮询不调用。要已分配、可回收这类完整检查结果，用 `modavd disk <i> info` |
 | POST | `/api/instances/{i}/disk-compact` | `{}` | 202 `Job`（`kind` 是 `disk-compact`）：整理已关机实例的数据盘文件；预估收益不足时跳过重写；实例没关机时任务失败，code 是 `busy`；结果是 `DiskCompactResult` |
 | POST | `/api/instances/{i}/disk-reclaim` | `{yes?: bool}` | 202 `Job`（`kind` 是 `disk-reclaim`）：一次做完手动整理。实例关着就后台无头开机、回收并等客体回收做完、正常关机、整理，保持关机；实例开着时要 `yes: true` 才关机，做完按原来的方式（带窗口或无头）开回来，不带就任务失败，code 是 `busy`。整理失败或不被支持时也会先开回来，任务仍以失败结束。引擎不支持回收时任务以 `unsupported` 失败，不开机。等回收最多 5 分钟，到点照常整理，结果里标没确认完成。开机没有 root 时（新引擎 Play 实例关了 KernelSU）不回收：关着的直接整理，开着的不回收、关机整理后再开回来，结果的 `reclaim_skipped` 和 `reclaim_message` 写明原因。结果是 `DiskReclaimResult` |
-| POST | `/api/instances/{i}/clone` | `{title?: string}` | 202 `Job`（`kind` 是 `clone`，任务挂在源实例上）：把已关机的实例整份复制成一台新实例（同 `modavd clone <i>`）；源实例没关机时任务失败，code 是 `busy`；可用空间不够是 `precheck_failed`；取消任务会删掉复制到一半的实例；结果是 `CloneResult`（`source`、`instance`、`copied_bytes`） |
+| POST | `/api/instances/{i}/clone` | `{title?: string, storage_dir?: string}` | 202 `Job`（`kind` 是 `clone`，任务挂在源实例上）：把已关机的实例整份复制成一台新实例（同 `modavd clone <i>`）；源实例没关机时任务失败，code 是 `busy`；可用空间不够是 `precheck_failed`；取消任务会删掉复制到一半的实例；结果是 `CloneResult`（`source`、`instance`、`copied_bytes`） |
 | POST | `/api/instances/{i}/resume` | `{}` | 202 `Job`（`kind` 是 `create`）：重做新建失败的那台的初始化 |
 | GET | `/api/instances/{i}/app-root` | | 按需返回 `AppRootStatus`；不启动实例，不修改设置。无法确认管理应用是否安装时 `manager_installed` 为 `null`。 |
 | POST | `/api/instances/{i}/app-root` | `{"enabled":true}` 或 `{"enabled":false}` | 202 `Job` （`app-root`），仅限新引擎 Google Play 实例，结果为 `AppRootStatus`。|
@@ -156,6 +156,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/update/handoff/receive` | `{id}` | 200 `{received}`，供重开启动把本次交接结果转交给已运行的管理器 |
 | POST | `/api/update/apply` | `{confirmed?}` | 202 `Job`（`kind` 是 `update`，根任务，`index` 为 `-1`）：更新这个根目录，见下「更新」；结果是 `{handoff, version, stopped, message}` |
 
+Windows 新引擎在 `engines` 中用 `storage_dir: true` 表示新建和复制支持自选目录。请求的 `storage_dir` 是整包外已有本地父目录的绝对路径，每台实例会建立独立子目录。省略或传空串沿用默认位置。列表中的 `path` 是实例实际目录。`storage_unavailable: true` 表示存放目录不可用或无法核对归属，编号仍保留，恢复原目录后再操作。
+
 本机 `modavd` 浏览或导入结果可能带 `skipped_dirs`：源端 ADB 无权读取的资源目录，路径相对于 `/sdcard/Android`。浏览时这是普通权限读不了的目录，不计入 `resource_bytes`；导入时会改用游戏自己的身份再读一次，仍读不了的才不复制。导入结果里的 `skipped_dirs` 才是实际跳过的目录；其余内容搬完时显示部分导入，并列出这些目录，不算导入失败。
 
 `{i}` 是实例编号（0–9，5 除外）。
@@ -171,7 +173,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 在「设置 → 通用 → 存储」点「查看用量」或「重新统计」时才扫描当前根目录。按文件实际分配的字节数统计，跳过稀疏文件的空洞。硬链接只算首次遇到的路径。根目录外的 SDK 和问题包不在统计范围内。
 
-- `total_bytes` 是 `instances_bytes`、`components_bytes`（含程序和 SDK）、`cache_bytes`（含下载和更新目录、安装暂存目录 `sdk/.staging`）、`logs_bytes`（含根目录里的问题包）和 `other_bytes` 之和。
+- 当 `external_instances` 为 true 时，合计也包括已核验的外部实例目录。`total_bytes` 是 `instances_bytes`、`components_bytes`（含程序和 SDK）、`cache_bytes`（含下载和更新目录、安装暂存目录 `sdk/.staging`）、`logs_bytes`（含根目录里的问题包）和 `other_bytes` 之和。
 - `instances` 按 `index` 排序。每台的 `total_bytes` 包括数据盘 `data_bytes`、系统和 vendor 覆盖层 `overlay_bytes`，以及缓存、快照等 `other_bytes`。
 - `free_bytes` 是根目录所在卷可用的字节数，未知时为 `null`。合计不含无法读取的项目（`unreadable`）及跳过的符号链接和重解析点（`skipped_links`）。两个计数都按条目计算，整棵子目录跳过时只计一次。
 

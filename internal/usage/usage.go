@@ -21,16 +21,17 @@ import (
 )
 
 type Result struct {
-	TotalBytes      uint64      `json:"total_bytes"`
-	FreeBytes       *uint64     `json:"free_bytes"`
-	InstancesBytes  uint64      `json:"instances_bytes"`
-	Instances       []*Instance `json:"instances"`
-	ComponentsBytes uint64      `json:"components_bytes"`
-	CacheBytes      uint64      `json:"cache_bytes"`
-	LogsBytes       uint64      `json:"logs_bytes"`
-	OtherBytes      uint64      `json:"other_bytes"`
-	Unreadable      int         `json:"unreadable"`
-	SkippedLinks    int         `json:"skipped_links"`
+	ExternalInstances bool        `json:"external_instances,omitempty"`
+	TotalBytes        uint64      `json:"total_bytes"`
+	FreeBytes         *uint64     `json:"free_bytes"`
+	InstancesBytes    uint64      `json:"instances_bytes"`
+	Instances         []*Instance `json:"instances"`
+	ComponentsBytes   uint64      `json:"components_bytes"`
+	CacheBytes        uint64      `json:"cache_bytes"`
+	LogsBytes         uint64      `json:"logs_bytes"`
+	OtherBytes        uint64      `json:"other_bytes"`
+	Unreadable        int         `json:"unreadable"`
+	SkippedLinks      int         `json:"skipped_links"`
 }
 
 type Instance struct {
@@ -100,57 +101,91 @@ func scan(ctx context.Context, dir string, size func(*os.File, string, fs.FileIn
 		}
 		return set[name]
 	}
-	err = fs.WalkDir(base.FS(), ".", func(path string, d fs.DirEntry, walkErr error) error {
-		if ctx.Err() != nil {
-			return errs.New(errs.Canceled, "已取消")
-		}
-		if walkErr != nil {
-			if path == "." {
-				return errs.Wrap(errs.Internal, walkErr, rootError)
+	walk := func(base *os.Root, anchor *os.File, prefix string) error {
+		return fs.WalkDir(base.FS(), ".", func(path string, d fs.DirEntry, walkErr error) error {
+			if ctx.Err() != nil {
+				return errs.New(errs.Canceled, "已取消")
 			}
-			result.Unreadable++
-			return nil
-		}
-		// Windows already enumerated the file attributes. Root.Lstat
-		// would request read access and miss exclusively opened disks.
-		var info fs.FileInfo
-		var err error
-		if runtime.GOOS == "windows" && !d.IsDir() {
-			info, err = d.Info()
-		} else {
-			info, err = base.Lstat(filepath.FromSlash(path))
-		}
-		if err != nil || isLink(info) {
-			if err != nil {
+			if walkErr != nil {
+				if path == "." {
+					return errs.Wrap(errs.Internal, walkErr, rootError)
+				}
 				result.Unreadable++
-			} else {
-				result.SkippedLinks++
-			}
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		n, id, err := size(anchor, filepath.FromSlash(path), info)
-		if err != nil {
-			result.Unreadable++
-			return nil
-		}
-		if id != (fileID{}) {
-			if seen[id] {
 				return nil
 			}
-			seen[id] = true
-		}
-		result.TotalBytes += n
-		result.add(byIndex, strings.ToLower(path), n, isDataDisk)
-		return nil
-	})
-	if err != nil {
+			// Windows already enumerated the file attributes. Root.Lstat
+			// would request read access and miss exclusively opened disks.
+			var info fs.FileInfo
+			var err error
+			if runtime.GOOS == "windows" && !d.IsDir() {
+				info, err = d.Info()
+			} else {
+				info, err = base.Lstat(filepath.FromSlash(path))
+			}
+			if err != nil || isLink(info) {
+				if err != nil {
+					result.Unreadable++
+				} else {
+					result.SkippedLinks++
+				}
+				if d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if !info.Mode().IsRegular() {
+				return nil
+			}
+			n, id, err := size(anchor, filepath.FromSlash(path), info)
+			if err != nil {
+				result.Unreadable++
+				return nil
+			}
+			if id != (fileID{}) {
+				if seen[id] {
+					return nil
+				}
+				seen[id] = true
+			}
+			result.TotalBytes += n
+			result.add(byIndex, prefix+strings.ToLower(path), n, isDataDisk)
+			return nil
+		})
+	}
+	if err := walk(base, anchor, ""); err != nil {
 		return nil, err
+	}
+	r := &root.Root{Dir: dir}
+	for i := 0; i <= root.MaxIndex; i++ {
+		if !root.ValidIndex(i) {
+			continue
+		}
+		external, err := r.ResolveInstanceDir(i)
+		if err != nil {
+			result.Unreadable++
+			continue
+		}
+		if external == r.DefaultInstanceDir(i) {
+			continue
+		}
+		result.ExternalInstances = true
+		tree, err := os.OpenRoot(external)
+		if err != nil {
+			result.Unreadable++
+			continue
+		}
+		file, err := tree.Open(".")
+		if err == nil {
+			err = walk(tree, file, root.AvdDir+"/"+root.AvdName(i)+".avd/")
+			file.Close()
+		}
+		tree.Close()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			result.Unreadable++
+		}
 	}
 	slices.SortFunc(result.Instances, func(a, b *Instance) int { return a.Index - b.Index })
 	return result, nil

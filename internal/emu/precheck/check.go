@@ -763,7 +763,10 @@ func DiskItem(drive string, free uint64, err error) CheckItem {
 
 // DiskItemNow checks the current free space of the volume holding <root>\avd.
 func (c *Checker) DiskItemNow() CheckItem {
-	target := DiskExistingAncestor(c.Root.AvdHome())
+	return c.DiskItemAt(c.Root.AvdHome())
+}
+func (c *Checker) DiskItemAt(dir string) CheckItem {
+	target := DiskExistingAncestor(dir)
 	drive := DiskDrive(target)
 	free, err := c.diskFree(target)
 	return DiskItem(drive, free, err)

@@ -31,7 +31,7 @@ func TestCreateBatch(t *testing.T) {
 	var resp struct {
 		Jobs []jobView `json:"jobs"`
 	}
-	expect(t, h.do("POST", "/api/instances", map[string]any{"count": 3, "title": "挂机", "memory_mb": 4096}), http.StatusAccepted, &resp)
+	expect(t, h.do("POST", "/api/instances", map[string]any{"count": 3, "title": "挂机", "memory_mb": 4096, "storage_dir": "target"}), http.StatusAccepted, &resp)
 	if len(resp.Jobs) != 3 || resp.Jobs[0].Index != 6 || resp.Jobs[1].Index != 7 || resp.Jobs[2].Index != 8 {
 		t.Fatalf("jobs = %+v", resp.Jobs)
 	}
@@ -45,6 +45,9 @@ func TestCreateBatch(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	h.f.mu.Lock()
 	n := len(h.f.created)
+	if n > 0 && h.f.created[0].StorageDir != "target" {
+		t.Error("batch lost its storage directory")
+	}
 	h.f.mu.Unlock()
 	if n != 1 {
 		t.Fatalf("%d creates while the first is not done", n)

@@ -57,8 +57,16 @@ func (m Allocator) FreeIndexes(n int) ([]int, error) {
 // CreateSpaceError is nil when the disk holding the instances has the space a boot needs (check's 磁盘 item), else
 // errs.PrecheckFailed with that item's reason and advice. A batch create asks before each instance, so a run of new
 // instances stops before the disk fills up; a free space that cannot be read does not stop it.
-func (m Allocator) CreateSpaceError() error {
-	target := precheck.DiskExistingAncestor(m.Root.AvdHome())
+func (m Allocator) CreateSpaceError(storageDir string) error {
+	dir := m.Root.AvdHome()
+	if storageDir != "" {
+		var err error
+		dir, err = m.Root.StorageParent(storageDir)
+		if err != nil {
+			return err
+		}
+	}
+	target := precheck.DiskExistingAncestor(dir)
 	free, err := m.DiskFree(target)
 	it := precheck.DiskItem(precheck.DiskDrive(target), free, err)
 	if it.OK == nil || *it.OK {

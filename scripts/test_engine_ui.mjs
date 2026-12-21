@@ -175,7 +175,7 @@ const ENGINE_NO_ENGINE = { engine: 'next', components: [
 ] };
 
 async function createForm({ preview = false, engines, errors = [], report = ENGINE_OK, get, check, instances = [] } = {}) {
-  const posts = [];
+  const posts = [], clones = [];
   const gets = [];
   const fetches = [];
   const dialogs = [];
@@ -204,7 +204,7 @@ async function createForm({ preview = false, engines, errors = [], report = ENGI
       },
       toast: noop, toastError: noop, copyText: noop,
     },
-    'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
+    'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop, clone: (...args) => clones.push(args) },
   });
   m.S.list = { instances, preview_engines: preview, ...(engines ? { engines } : {}) };
   if (check) m.S.check = check;
@@ -212,7 +212,7 @@ async function createForm({ preview = false, engines, errors = [], report = ENGI
   const dlg = dialogs[0];
   const control = (id) => all(dlg.form).find((x) => x.id === id);
   const choose = (value) => { const el = control('c-engine'); el.value = value; return el.dispatch('change'); };
-  return { ...m, posts, gets, fetches, dialogs, dlg, control, choose, submit: () => dlg.options.onSubmit() };
+  return { ...m, posts, clones, gets, fetches, dialogs, dlg, control, choose, submit: () => dlg.options.onSubmit() };
 }
 
 const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: false, play_store: true, kernelsu: false,
@@ -254,6 +254,33 @@ test('without an engine beyond classic the form is the classic one, with no comp
   assert.deepEqual(c.gets, []);
   assert.equal(c.posts.length, 1);
   assert.equal(c.posts[0].body.engine, 'classic');
+});
+
+test('instance storage is optional, capability gated and sent with a batch', async () => {
+  assert.equal((await createForm({ engines: [NEXT] })).control('c-storage'), undefined);
+  const engines = [{ ...NEXT, storage_dir: true }];
+  const defaults = await createForm({ engines });
+  defaults.control('c-storage').value = ' ';
+  await defaults.submit();
+  await turns();
+  assert.equal('storage_dir' in defaults.posts[0].body, false);
+  const c = await createForm({ engines });
+  c.control('c-storage').value = ' D:\\Games Folder ';
+  c.control('c-count').value = '2';
+  await c.submit();
+  await turns();
+  assert.equal(c.posts[0].body.storage_dir, 'D:\\Games Folder');
+  assert.equal(c.posts[0].body.count, 2);
+});
+
+test('clone sends the trimmed storage parent for the selected instance', async () => {
+  const c = await createForm({ engines: [{ ...NEXT, storage_dir: true }] });
+  c.mod.openClone(2);
+  const dlg = c.dialogs.at(-1);
+  all(dlg.form).find((x) => x.id === 'clone-storage').value = ' D:\\Games Folder ';
+  await dlg.options.onSubmit();
+  assert.deepEqual(c.clones, [[2, 'D:\\Games Folder']]);
+  assert.equal(dlg.closed, true);
 });
 
 test('the offered Next engine sets the memory steps and the fixed disk', async () => {

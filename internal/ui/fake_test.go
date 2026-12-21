@@ -249,7 +249,7 @@ func (b fakeBackend) FreeIndexes(n int) ([]int, error) {
 }
 
 // CreateSpaceError answers spaceErr(): nil unless a test sets it.
-func (b fakeBackend) CreateSpaceError() error {
+func (b fakeBackend) CreateSpaceError(storageDir string) error {
 	b.f.mu.Lock()
 	fn := b.f.spaceErr
 	b.f.mu.Unlock()

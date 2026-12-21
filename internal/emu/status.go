@@ -139,6 +139,14 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		Screencap:  Screencap{Shm: emudiag.ScreenshotShmName(ports.Console(i))},
 		Path:       in.Dir,
 	}
+	if in.StorageUnavailable {
+		info.Engine = string(in.Engine)
+		info.StorageUnavailable = true
+		info.Status = StatusOffline
+		info.EngineCaps = &EngineCaps{}
+		info.Title = fmt.Sprintf("实例 %d 的存放目录不可用", i)
+		return info
+	}
 	runtimeMode := in.Engine.Runtime()
 	// Classic omits these fields for wire compatibility.
 	if in.Engine != engine.Classic {

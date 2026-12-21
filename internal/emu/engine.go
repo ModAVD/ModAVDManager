@@ -148,6 +148,7 @@ func engineCaps(k engine.Kind) EngineCaps {
 		return EngineCaps{}
 	}
 	caps := EngineCaps{
+		StorageDir:      k == engine.Next && root.CurrentPlatform().Windows(),
 		Known:           true,
 		Clone:           spec.Features.Clone,
 		Boot:            hostOK && engineCanBoot(spec),

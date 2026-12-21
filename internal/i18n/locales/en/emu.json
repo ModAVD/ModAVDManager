@@ -1,4 +1,7 @@
 {
+  "只有 Windows 新引擎支持选择实例存放目录": "Only the Next engine on Windows supports choosing an instance folder",
+  "实例 %d 的存放目录不可用": "Storage unavailable for instance %d",
+  "实例 %d 的密钥盘没有引用当前系统镜像": "The key disk for instance %d does not reference the current system image",
   "此实例使用旧版 Linux 模拟器数据盘，请保留原文件并新建 Next 实例": "This instance uses an older Linux emulator disk. Keep the original files and create a new Next instance.",
   "缺少可用的 Linux 新引擎（sdk/emulator/engine-next）": "The Linux Next engine is missing or unusable (sdk/emulator/engine-next)",
   "窗口程序（PID %d）不属于这次开机": "The window program (PID %d) belongs to a different boot.",
@@ -1637,6 +1640,7 @@
   "重新执行 modavd bridge %d keep-stock-installer 保存应用安装器选项": "Run modavd bridge %d keep-stock-installer again to save the package installer option",
   "重试关闭诊断模式，完成剩余清理": "Turn diagnostics mode off again to finish the remaining cleanup",
   "重试关闭诊断模式，继续完成清理": "Turn diagnostics mode off again to continue the cleanup",
+  "重试初始化时不能更改实例存放目录": "You cannot change the storage folder when retrying setup",
   "重试相同的诊断开关命令": "Retry the same diagnostics switch command",
   "重试相同的诊断开关命令；实例关着时，下次开机也会恢复这些设置": "Retry the same diagnostics switch command; if the instance is off, these settings are also restored at the next start",
   "错误码 %v %v": null,
