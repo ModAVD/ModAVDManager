@@ -1,4 +1,4 @@
-//go:build (darwin && arm64 && cgo) || (linux && amd64)
+//go:build darwin || linux
 
 package generation
 
@@ -9,7 +9,6 @@ import (
 	"os"
 	"slices"
 	"syscall"
-	"time"
 )
 
 // Evidence describes a confirmed program failure before workspace access.
@@ -51,7 +50,7 @@ func (s *Store) ResolveDefault(ctx context.Context) (Selection, error) {
 	return s.resolve(ctx, st)
 }
 
-func (s *Store) resolve(ctx context.Context, st *State) (Selection, error) {
+func (s *Store) resolve(ctx context.Context, st *state) (Selection, error) {
 	if st.Active == nil || st.bad(st.Active.ID) {
 		return Selection{}, ErrBlocked
 	}
@@ -67,14 +66,14 @@ func (s *Store) RecordActiveFault(ctx context.Context, id, commit string, e Evid
 	if !e.valid() || !digest.MatchString(id) || !uuid.MatchString(commit) {
 		return ErrInvalid
 	}
-	err := s.change(ctx, func(st *State) (bool, error) {
+	err := s.change(ctx, func(st *state) (bool, error) {
 		if st.Active == nil || st.Active.ID != id || *st.CommitID != commit {
 			return false, ErrStale
 		}
 		if st.bad(id) {
 			return false, nil
 		}
-		st.Bad = append(st.Bad, Fault{GenerationID: id, Source: "active", Reason: string(e)})
+		st.Bad = append(st.Bad, fault{GenerationID: id, Source: "active", Reason: string(e)})
 		return true, nil
 	})
 	if err != nil && !errors.Is(err, ErrStale) {
@@ -116,7 +115,7 @@ func (s *Store) register(ctx context.Context, r Ref, retry bool) error {
 	if !r.valid() {
 		return ErrInvalid
 	}
-	return s.change(ctx, func(st *State) (bool, error) {
+	return s.change(ctx, func(st *state) (bool, error) {
 		if p := st.Pending; p != nil {
 			if p.Candidate.ID != r.ID {
 				return false, ErrBusy
@@ -129,23 +128,23 @@ func (s *Store) register(ctx context.Context, r Ref, retry bool) error {
 		if st.Active != nil && st.Active.ID == r.ID && !retry {
 			return false, nil
 		}
-		st.Pending = &Pending{OperationID: newID(), Kind: "upgrade", Candidate: r}
+		st.Pending = &pendingTrial{OperationID: newID(), Kind: "upgrade", Candidate: r}
 		st.Recovery = nil
 		return true, nil
 	})
 }
 
-func sameAttempt(a, b *Pending) bool {
+func sameAttempt(a, b *pendingTrial) bool {
 	return a != nil && b != nil && a.OperationID == b.OperationID && a.Candidate.ID == b.Candidate.ID && a.Kind == b.Kind &&
 		a.Attempts == b.Attempts && (a.AttemptID == nil && b.AttemptID == nil || a.AttemptID != nil && b.AttemptID != nil && *a.AttemptID == *b.AttemptID)
 }
-func exhausted(st *State) bool {
+func exhausted(st *state) bool {
 	return st.Pending.Attempts >= maxAttempts || (st.Pending.Kind == "rollback" && st.Recovery.Attempts >= maxRecovery)
 }
 
-func (s *Store) reserve(ctx context.Context, expected *Pending) (*Pending, error) {
-	var reserved *Pending
-	err := s.change(ctx, func(st *State) (bool, error) {
+func (s *Store) reserve(ctx context.Context, expected *pendingTrial) (*pendingTrial, error) {
+	var reserved *pendingTrial
+	err := s.change(ctx, func(st *state) (bool, error) {
 		p := st.Pending
 		if !sameAttempt(p, expected) || exhausted(st) {
 			return false, ErrStale
@@ -161,8 +160,8 @@ func (s *Store) reserve(ctx context.Context, expected *Pending) (*Pending, error
 	return reserved, err
 }
 
-func (s *Store) reject(ctx context.Context, p *Pending, reason string) error {
-	return s.change(ctx, func(st *State) (bool, error) {
+func (s *Store) reject(ctx context.Context, p *pendingTrial, reason string) error {
+	return s.change(ctx, func(st *state) (bool, error) {
 		if !sameAttempt(st.Pending, p) {
 			return false, ErrStale
 		}
@@ -171,7 +170,7 @@ func (s *Store) reject(ctx context.Context, p *Pending, reason string) error {
 		// verification or the trial supplied concrete fault evidence.
 		sameActive := st.Active != nil && st.Active.ID == p.Candidate.ID
 		if (!sameActive || Evidence(reason).valid()) && !st.bad(p.Candidate.ID) {
-			st.Bad = append(st.Bad, Fault{GenerationID: p.Candidate.ID, Source: "trial", Reason: reason})
+			st.Bad = append(st.Bad, fault{GenerationID: p.Candidate.ID, Source: "trial", Reason: reason})
 		}
 		st.Pending = nil
 		return true, nil
@@ -180,7 +179,7 @@ func (s *Store) reject(ctx context.Context, p *Pending, reason string) error {
 
 // Retain only a distinct, still verifiable stable pair. A concurrent fault
 // report is checked again under state.lock before updating the references.
-func (s *Store) commit(ctx context.Context, p *Pending) (Selection, error) {
+func (s *Store) commit(ctx context.Context, p *pendingTrial) (Selection, error) {
 	before, err := s.state()
 	if err != nil {
 		return Selection{}, err
@@ -190,12 +189,20 @@ func (s *Store) commit(ctx context.Context, p *Pending) (Selection, error) {
 	}
 	var verified []*Ref
 	for _, old := range []*Ref{before.Active, before.PreviousStable} {
-		if old != nil && old.ID != p.Candidate.ID && !before.bad(old.ID) && s.verify(ctx, *old) == nil {
-			verified = append(verified, old)
+		if old == nil || old.ID == p.Candidate.ID || before.bad(old.ID) {
+			continue
 		}
+		if err := s.verify(ctx, *old); err != nil {
+			var evidence Evidence
+			if errors.As(err, &evidence) && evidence.valid() {
+				continue
+			}
+			return Selection{}, err
+		}
+		verified = append(verified, old)
 	}
 	id := newID()
-	err = s.change(ctx, func(st *State) (bool, error) {
+	err = s.change(ctx, func(st *state) (bool, error) {
 		if !sameAttempt(st.Pending, p) {
 			return false, ErrStale
 		}
@@ -211,7 +218,7 @@ func (s *Store) commit(ctx context.Context, p *Pending) (Selection, error) {
 		st.CommitID = &id
 		st.Pending = nil
 		st.Recovery = nil
-		st.Bad = slices.DeleteFunc(st.Bad, func(f Fault) bool { return f.GenerationID == st.Active.ID })
+		st.Bad = slices.DeleteFunc(st.Bad, func(f fault) bool { return f.GenerationID == st.Active.ID })
 		return true, nil
 	})
 	if err != nil {
@@ -224,9 +231,26 @@ func (s *Store) commit(ctx context.Context, p *Pending) (Selection, error) {
 	return result, nil
 }
 
+// A completed attempt with a local failure has supplied no evidence
+// against the candidate. Restore its budget only if the reservation still
+// belongs to this operation. A dead owner cannot execute this step.
+func (s *Store) undoReservation(ctx context.Context, p, previous *pendingTrial, cause error) error {
+	err := s.change(context.WithoutCancel(ctx), func(st *state) (bool, error) {
+		if !sameAttempt(st.Pending, p) {
+			return false, ErrStale
+		}
+		st.Pending = previous
+		if p.Kind == "rollback" {
+			st.Recovery.Attempts--
+		}
+		return true, nil
+	})
+	return errors.Join(cause, err)
+}
+
 // One reservation is spent even if the owner dies before exec. A new owner
 // can only enter here after reacquiring trial.lock.
-func (s *Store) runPending(ctx context.Context, st *State) (Selection, error) {
+func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 	p := st.Pending
 	fail := func(reason string) (Selection, error) {
 		if err := s.reject(ctx, p, reason); err != nil {
@@ -244,45 +268,52 @@ func (s *Store) runPending(ctx context.Context, st *State) (Selection, error) {
 		}
 		return Selection{}, err
 	}
+	previous := p
 	var err error
 	p, err = s.reserve(ctx, p)
 	if err != nil {
 		return Selection{}, err
 	}
-	trialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	err = s.trial(trialCtx, p.Candidate, *p.AttemptID)
-	if trialCtx.Err() != nil {
-		err = trialCtx.Err()
+	local := func(cause error) (Selection, error) {
+		return Selection{}, s.undoReservation(ctx, p, previous, cause)
 	}
+	trialCtx, cancel := context.WithTimeout(ctx, s.trialTimeout)
+	err = s.trial(trialCtx, p.Candidate, *p.AttemptID)
+	expired := trialCtx.Err()
 	cancel()
+	var evidence Evidence
+	if errors.As(err, &evidence) && evidence.valid() {
+		return fail(string(evidence))
+	}
 	if ctx.Err() != nil {
-		return Selection{}, ctx.Err()
+		return local(ctx.Err())
+	}
+	if err == nil {
+		err = expired
 	}
 	if err == nil {
 		// A successful probe does not permit switching to a payload that
 		// changed while the child was running.
 		if check := s.verify(ctx, p.Candidate); check != nil {
-			var evidence Evidence
 			if errors.As(check, &evidence) && evidence.valid() {
 				return fail(string(evidence))
 			}
-			return Selection{}, check
+			return local(check)
 		}
-		return s.commit(ctx, p)
+		result, err := s.commit(ctx, p)
+		if err != nil && !errors.Is(err, ErrUnconfirmed) && !errors.Is(err, ErrStale) {
+			return local(err)
+		}
+		return result, err
 	}
-	reason := "trial_failed"
-	var evidence Evidence
+	var reason string
 	switch {
-	case errors.As(err, &evidence) && evidence.valid():
-		return fail(string(evidence))
-	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EROFS), errors.Is(err, syscall.EDQUOT), errors.Is(err, syscall.ENOMEM):
-		return Selection{}, err
 	case errors.Is(err, context.DeadlineExceeded):
 		reason = "trial_timeout"
 	case errors.Is(err, syscall.EAGAIN), errors.Is(err, syscall.EINTR):
 		reason = "temporary_io"
 	default:
-		return fail(reason)
+		return local(err)
 	}
 	if p.Attempts >= maxAttempts || (p.Kind == "rollback" && st.Recovery.Attempts+1 >= maxRecovery) {
 		return fail(reason)
@@ -304,7 +335,7 @@ func (s *Store) Recover(ctx context.Context) (Selection, error) {
 	if err == nil && st.Pending == nil && st.Active != nil && !st.bad(st.Active.ID) {
 		result, check := s.resolve(ctx, st)
 		var e Evidence
-		if check == nil || !errors.As(check, &e) {
+		if check == nil || !errors.As(check, &e) || !e.valid() {
 			return result, check
 		}
 	}
@@ -337,7 +368,7 @@ func (s *Store) advance(ctx context.Context) (Selection, error) {
 		if err != nil {
 			return Selection{}, err
 		}
-		if _, err = s.checkpoint(); err != nil {
+		if _, err = s.usableCheckpoint(); err != nil {
 			return Selection{}, err
 		}
 		if st.Pending != nil {
@@ -353,6 +384,12 @@ func (s *Store) advance(ctx context.Context) (Selection, error) {
 			if check == nil {
 				if rejected != nil {
 					result.Warning = "candidate_rejected"
+				} else if cp, err := s.usableCheckpoint(); err != nil || cp == nil || cp.CommitID != result.CommitID || cp.LastKnownGood != result.Generation {
+					// Explicit activation can repair a lagging checkpoint. The
+					// read-only ResolveDefault and healthy Recover paths never do.
+					if err != nil || s.refresh(ctx, result.CommitID) != nil {
+						result.Warning = "checkpoint_not_refreshed"
+					}
 				}
 				return result, nil
 			}

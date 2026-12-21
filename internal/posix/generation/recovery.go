@@ -1,4 +1,4 @@
-//go:build (darwin && arm64 && cgo) || (linux && amd64)
+//go:build darwin || linux
 
 package generation
 
@@ -11,11 +11,11 @@ import (
 )
 
 // The checkpoint is an independent candidate, never a second active pointer.
-func (s *Store) rollback(ctx context.Context, st *State) error {
+func (s *Store) rollback(ctx context.Context, st *state) error {
 	if st.Recovery != nil && st.Recovery.Attempts >= maxRecovery {
 		return ErrBlocked
 	}
-	cp, err := s.checkpoint()
+	cp, err := s.usableCheckpoint()
 	if err != nil {
 		return err
 	}
@@ -37,17 +37,17 @@ func (s *Store) rollback(ctx context.Context, st *State) error {
 		if check != nil && (!errors.As(check, &evidence) || !evidence.valid()) {
 			return check
 		}
-		err = s.change(ctx, func(current *State) (bool, error) {
+		err = s.change(ctx, func(current *state) (bool, error) {
 			if current.RecordID != st.RecordID || current.Pending != nil {
 				return false, ErrStale
 			}
 			if current.Recovery == nil {
-				current.Recovery = &Recovery{RoundID: newID()}
+				current.Recovery = &recoveryRound{RoundID: newID()}
 			}
 			if check != nil {
-				current.Bad = append(current.Bad, Fault{GenerationID: ref.ID, Source: "trial", Reason: string(evidence)})
+				current.Bad = append(current.Bad, fault{GenerationID: ref.ID, Source: "trial", Reason: string(evidence)})
 			} else {
-				current.Pending = &Pending{OperationID: newID(), Kind: "rollback", Candidate: *ref}
+				current.Pending = &pendingTrial{OperationID: newID(), Kind: "rollback", Candidate: *ref}
 			}
 			return true, nil
 		})
@@ -66,10 +66,11 @@ func (s *Store) rebuild(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err = schema(raw); err != nil {
+		if err = schema(raw, ""); err != nil {
 			return err
 		}
-		if json.Unmarshal(raw, &State{}) == nil {
+		var decoded state
+		if json.Unmarshal(raw, &decoded) == nil && decoded.valid() {
 			return ErrStale
 		}
 	}
@@ -111,8 +112,8 @@ func (s *Store) rebuild(ctx context.Context) error {
 			return err
 		}
 	}
-	st := State{Schema: 1, RecordID: newID(), Bad: []Fault{}, Recovery: &Recovery{RoundID: newID()},
-		Pending: &Pending{OperationID: newID(), Kind: "rollback", Candidate: cp.LastKnownGood}}
+	st := state{Schema: 1, RecordID: newID(), Bad: []fault{}, Recovery: &recoveryRound{RoundID: newID()},
+		Pending: &pendingTrial{OperationID: newID(), Kind: "rollback", Candidate: cp.LastKnownGood}}
 	data, err := json.Marshal(st)
 	if err != nil {
 		return err

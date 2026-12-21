@@ -1,4 +1,4 @@
-//go:build (darwin && arm64 && cgo) || (linux && amd64)
+//go:build darwin || linux
 
 package generation
 
@@ -29,7 +29,7 @@ func fixture(t *testing.T) *Store {
 }
 func fixtureAt(t *testing.T, base string) *Store {
 	t.Helper()
-	s := &Store{base: base, volume: fixtureVolume, verify: func(context.Context, Ref) error { return nil }, trial: func(context.Context, Ref, string) error { return nil }, syncDir: syncDirectory}
+	s := &Store{base: base, volume: fixtureVolume, verify: func(context.Context, Ref) error { return nil }, trial: func(context.Context, Ref, string) error { return nil }, syncDir: syncDirectory, trialTimeout: 15 * time.Second}
 	must(t, s.initialize())
 	return s
 }
@@ -40,7 +40,7 @@ func pair(v string) Ref {
 	}
 	return r
 }
-func readState(t *testing.T, s *Store) *State {
+func readState(t *testing.T, s *Store) *state {
 	t.Helper()
 	st, err := s.state()
 	must(t, err)
@@ -96,11 +96,11 @@ func TestRFCGenerationAndSchema(t *testing.T) {
 	ext = strings.Replace(ext, `"bad":[]`, `"bad":[],"extension":{"ok":true}`, 1)
 	ext = strings.Replace(ext, `"candidate":`, `"x":true,"candidate":`, 1)
 	must(t, os.WriteFile(file, []byte(ext), 0600))
-	_, err = s.reserve(t.Context(), readState(t, s).Pending)
-	must(t, err)
-	updated := string(contents(t, file))
-	if strings.Count(updated, `"new_ref":990000000000000001`) != 3 || !strings.Contains(updated, `"extension":{"ok":true}`) || !strings.Contains(updated, `"x":true`) {
-		t.Fatal(updated)
+	if _, err = s.state(); err == nil {
+		t.Fatal("accepted undeclared fields")
+	}
+	if string(contents(t, file)) != ext {
+		t.Fatal("rewrote unknown extensions")
 	}
 }
 
@@ -293,7 +293,7 @@ func TestDurabilityAndCheckpointLag(t *testing.T) {
 	ctx := t.Context()
 	a := install(t, s, pair("a"))
 	var calls int
-	s.syncDir = func(path string) error {
+	s.syncDir = func(path *os.File) error {
 		calls++
 		if calls == 2 {
 			return syscall.EIO
@@ -304,8 +304,8 @@ func TestDurabilityAndCheckpointLag(t *testing.T) {
 	if calls != 3 {
 		t.Fatal("no confirmation")
 	}
-	s.syncDir = func(path string) error {
-		s.syncDir = func(string) error { return syscall.EIO }
+	s.syncDir = func(path *os.File) error {
+		s.syncDir = func(*os.File) error { return syscall.EIO }
 		return syncDirectory(path)
 	}
 	s.trial = func(context.Context, Ref, string) error { t.Fatal("unconfirmed trial"); return nil }
@@ -321,7 +321,7 @@ func TestDurabilityAndCheckpointLag(t *testing.T) {
 	s.syncDir = syncDirectory
 	s.trial = func(context.Context, Ref, string) error {
 		synced := 0
-		s.syncDir = func(path string) error {
+		s.syncDir = func(path *os.File) error {
 			synced++
 			if synced == 3 {
 				return syscall.EIO
@@ -348,8 +348,8 @@ func TestPersistedRecoveryBudget(t *testing.T) {
 	install(t, s, pair("a"))
 	b := install(t, s, pair("b"))
 	must(t, s.RecordActiveFault(ctx, b.Generation.ID, b.CommitID, Loader))
-	must(t, s.change(ctx, func(st *State) (bool, error) {
-		st.Recovery = &Recovery{RoundID: newID(), Attempts: 3}
+	must(t, s.change(ctx, func(st *state) (bool, error) {
+		st.Recovery = &recoveryRound{RoundID: newID(), Attempts: 3}
 		return true, nil
 	}))
 	count := 0
@@ -410,8 +410,8 @@ func TestBeforeRenameFailureKeepsOriginal(t *testing.T) {
 	ctx := t.Context()
 	install(t, s, pair("healthy"))
 	before := contents(t, s.control(activeFile))
-	err := s.change(ctx, func(st *State) (bool, error) {
-		st.extra["oversize"] = json.RawMessage(`"` + strings.Repeat("x", maxRecord) + `"`)
+	err := s.change(ctx, func(st *state) (bool, error) {
+		st.Bad = append(st.Bad, fault{Reason: strings.Repeat("x", maxRecord)})
 		return true, nil
 	})
 	if !errors.Is(err, ErrInvalid) || !bytes.Equal(before, contents(t, s.control(activeFile))) {

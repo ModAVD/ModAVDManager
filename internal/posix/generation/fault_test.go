@@ -1,0 +1,252 @@
+//go:build darwin || linux
+
+package generation
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestDamagedCheckpointDoesNotBlockHealthyFallback(t *testing.T) {
+	for _, damaged := range []string{"{", "{}", "not JSON", `{"schema_version":1,"last_known_good":null}`} {
+		s := fixture(t)
+		a := install(t, s, pair("a"))
+		b := install(t, s, pair("b"))
+		must(t, os.WriteFile(s.control(checkpointFile), []byte(damaged), 0600))
+		must(t, s.RecordActiveFault(t.Context(), b.Generation.ID, b.CommitID, Crash))
+		got, err := s.Recover(t.Context())
+		must(t, err)
+		if got.Generation.ID != a.Generation.ID || got.CommitID == a.CommitID {
+			t.Fatal(got)
+		}
+		cp, err := s.checkpoint()
+		if err != nil || cp == nil || cp.CommitID != got.CommitID {
+			t.Fatal(cp, err)
+		}
+	}
+}
+
+func TestPruneOnlyPrivateControlRecords(t *testing.T) {
+	s := fixture(t)
+	pending := s.control(".pending-" + newID())
+	alias := s.control(".pending-" + newID())
+	other := s.control(".pending-note")
+	must(t, os.WriteFile(pending, nil, 0600))
+	must(t, os.WriteFile(other, nil, 0600))
+	must(t, os.Symlink(other, alias))
+	for range 5 {
+		must(t, os.WriteFile(s.control("damaged-"+newID()+".json"), nil, 0600))
+	}
+	install(t, s, pair("a"))
+	if _, err := os.Lstat(pending); !os.IsNotExist(err) {
+		t.Fatal("stale temp", err)
+	}
+	for _, f := range []string{alias, other, s.control(stateLock), s.control(trialLock)} {
+		_, err := os.Lstat(f)
+		must(t, err)
+	}
+	backup, err := filepath.Glob(s.control("damaged-*.json"))
+	must(t, err)
+	if len(backup) != 3 {
+		t.Fatal(backup)
+	}
+}
+
+func TestFutureCheckpointRemainsUntouched(t *testing.T) {
+	s := fixture(t)
+	a := install(t, s, pair("a"))
+	path := s.control(checkpointFile)
+	future := `{"schema_version":2,"futureFeature":null}`
+	must(t, os.WriteFile(path, []byte(future), 0600))
+	if _, err := s.Activate(t.Context(), pair("b"), false); !errors.Is(err, ErrUpgrade) {
+		t.Fatal(err)
+	}
+	if string(contents(t, path)) != future || *readState(t, s).CommitID != a.CommitID {
+		t.Fatal("changed newer store")
+	}
+}
+
+func TestTrialEvidenceWinsAtDeadline(t *testing.T) {
+	s := fixture(t)
+	s.trialTimeout = time.Millisecond
+	a := install(t, s, pair("a"))
+	s.trial = func(ctx context.Context, _ Ref, _ string) error { <-ctx.Done(); return errors.Join(ctx.Err(), Crash) }
+	_, err := s.Activate(t.Context(), a.Generation, true)
+	if err == nil {
+		t.Fatal("retry accepted")
+	}
+	st := readState(t, s)
+	if len(st.Bad) != 1 || st.Bad[0].Reason != string(Crash) {
+		t.Fatal(st.Bad, err)
+	}
+}
+
+func TestActivationRetriesOnlyLaggingCheckpoint(t *testing.T) {
+	s := fixture(t)
+	a := install(t, s, pair("a"))
+	must(t, os.Remove(s.control(checkpointFile)))
+	_, err := s.Recover(t.Context())
+	must(t, err)
+	if _, err := os.Stat(s.control(checkpointFile)); !os.IsNotExist(err) {
+		t.Fatal("healthy recovery wrote a checkpoint", err)
+	}
+	got, err := s.Activate(t.Context(), a.Generation, false)
+	must(t, err)
+	cp, err := s.checkpoint()
+	if err != nil || cp == nil || cp.CommitID != a.CommitID || got.CommitID != a.CommitID || got.Warning != "" {
+		t.Fatal(cp, err, got)
+	}
+}
+
+func TestNoInstallOverIndeterminateStore(t *testing.T) {
+	s := fixture(t)
+	install(t, s, pair("a"))
+	must(t, os.WriteFile(s.control(checkpointFile), []byte("{"), 0600))
+	must(t, os.Remove(s.control(activeFile)))
+	if _, err := s.Activate(t.Context(), pair("b"), false); err == nil {
+		t.Fatal("discarded the only recovery record")
+	}
+	if _, err := os.Lstat(s.control(activeFile)); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+func TestLocalTrialErrorIsNotEvidence(t *testing.T) {
+	for _, cause := range []error{context.Canceled, syscall.EIO, os.ErrPermission, errors.New("local failure")} {
+		s := fixture(t)
+		a := install(t, s, pair("a"))
+		b := pair("b")
+		s.trial = func(context.Context, Ref, string) error { return cause }
+		for i := 0; i < maxAttempts+1; i++ {
+			if _, err := s.Activate(t.Context(), b, false); !errors.Is(err, cause) {
+				t.Fatal(cause, err)
+			}
+			st := readState(t, s)
+			if st.bad(b.ID) || *st.CommitID != a.CommitID {
+				t.Fatal(cause, st)
+			}
+		}
+		s.trial = func(context.Context, Ref, string) error { return nil }
+		got, err := s.Activate(t.Context(), b, false)
+		if err != nil || got.Generation.ID != b.ID {
+			t.Fatal(got, err)
+		}
+	}
+}
+
+func TestTransientVerificationKeepsStablePair(t *testing.T) {
+	s := fixture(t)
+	a := install(t, s, pair("a"))
+	b := install(t, s, pair("b"))
+	c := pair("c")
+	s.verify = func(_ context.Context, r Ref) error {
+		if r.ID == a.Generation.ID {
+			return syscall.EIO
+		}
+		return nil
+	}
+	for i := 0; i < maxAttempts+1; i++ {
+		if _, err := s.Activate(t.Context(), c, false); !errors.Is(err, syscall.EIO) {
+			t.Fatal(err)
+		}
+		st := readState(t, s)
+		if *st.CommitID != b.CommitID || st.PreviousStable == nil || st.PreviousStable.ID != a.Generation.ID || st.bad(c.ID) {
+			t.Fatal(st)
+		}
+	}
+}
+
+func TestConcurrentTrialAndFault(t *testing.T) {
+	s := fixture(t)
+	a := install(t, s, pair("a"))
+	b := install(t, s, pair("b"))
+	started, release := make(chan struct{}), make(chan struct{})
+	s.trial = func(ctx context.Context, _ Ref, _ string) error {
+		close(started)
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := s.Activate(ctx, pair("c"), false); done <- err }()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatal(err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	must(t, s.RecordActiveFault(ctx, b.Generation.ID, b.CommitID, Crash))
+	close(release)
+	must(t, <-done)
+	st := readState(t, s)
+	if !st.bad(b.Generation.ID) || st.PreviousStable == nil || st.PreviousStable.ID != a.Generation.ID {
+		t.Fatal(st)
+	}
+}
+
+// A second process cannot enter a live trial. Closing the owning descriptor
+// must make the very same installation usable by a new process.
+func TestTrialAcrossProcesses(t *testing.T) {
+	const env = "MODAVD_TEST_TRIAL_STORE"
+	if base := os.Getenv(env); base != "" {
+		s, err := OpenStore(base, func(context.Context, Ref) error { return nil }, func(context.Context, Ref, string) error { return nil }, fixtureVolume)
+		must(t, err)
+		s.lockWait = 75 * time.Millisecond
+		_, err = s.Activate(t.Context(), pair("child"), false)
+		if os.Getenv("MODAVD_TEST_TRIAL_HELD") == "yes" {
+			if !errors.Is(err, ErrBusy) {
+				t.Fatalf("child trial: %v", err)
+			}
+		} else {
+			must(t, err)
+		}
+		return
+	}
+	s := fixture(t)
+	run := func(held string) {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTrialAcrossProcesses$")
+		cmd.Env = append(os.Environ(), env+"="+s.base, "MODAVD_TEST_TRIAL_HELD="+held)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %s: %v", held, b, err)
+		}
+	}
+	lock, err := s.lock(t.Context(), trialLock)
+	must(t, err)
+	run("yes")
+	must(t, lock.Close())
+	run("no")
+	if got := readState(t, s); got.Active == nil || got.Active.ID != pair("child").ID {
+		t.Fatal(got)
+	}
+}
+
+func TestRejectedVolumeLeavesNoInstallation(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "planned", "install")
+	s, err := OpenStore(base, func(context.Context, Ref) error { return nil }, func(context.Context, Ref, string) error { return nil }, func(path string) error {
+		if path != filepath.Dir(filepath.Dir(base)) {
+			t.Fatalf("expected existing parent, got %s", path)
+		}
+		return syscall.EXDEV
+	})
+	must(t, err)
+	if _, err := s.Activate(t.Context(), pair("x"), false); !errors.Is(err, syscall.EXDEV) {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Dir(base)); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}

@@ -1,4 +1,4 @@
-//go:build (darwin && arm64 && cgo) || (linux && amd64)
+//go:build darwin || linux
 
 package generation
 
@@ -11,8 +11,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
+	"modavd/internal/posix"
 )
 
 const (
@@ -25,23 +30,33 @@ const (
 // Store addresses one trusted installation, never the currently selected
 // portable root. The slow operations run outside the state lock.
 type Store struct {
-	base     string
-	volume   func(string) error
-	verify   func(context.Context, Ref) error
-	trial    func(context.Context, Ref, string) error
-	syncDir  func(string) error
-	lockWait time.Duration
+	base         string
+	volume       func(string) error
+	verify       func(context.Context, Ref) error
+	trial        func(context.Context, Ref, string) error
+	syncDir      func(*os.File) error
+	lockWait     time.Duration
+	trialTimeout time.Duration
 }
 
 func (s *Store) control(name string) string { return filepath.Join(s.base, "control", name) }
 
-func syncDirectory(path string) error {
+func syncDirectory(dir *os.File) error { return dir.Sync() }
+
+func openDirectory(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer f.Close()
-	return f.Sync()
+	info, err := f.Stat()
+	if err != nil || info.Mode().Perm()&0022 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("unsafe installation directory %s", path)
+	}
+	return f, nil
 }
 
 func privateDir(path string) error {
@@ -63,12 +78,27 @@ func OpenStore(base string, verify func(context.Context, Ref) error, trial func(
 	if !filepath.IsAbs(base) || verify == nil || trial == nil || volume == nil {
 		return nil, ErrInvalid
 	}
-	return &Store{base: filepath.Clean(base), volume: volume, verify: verify, trial: trial, syncDir: syncDirectory, lockWait: 2 * time.Second}, nil
+	return &Store{base: filepath.Clean(base), volume: volume, verify: verify, trial: trial, syncDir: syncDirectory, lockWait: 2 * time.Second, trialTimeout: 15 * time.Second}, nil
 }
 
 // Only Activate may create the layout. Read-only lookup and recovery must
 // never create a missing lock on an existing store.
 func (s *Store) initialize() error {
+	ancestor := s.base
+	for {
+		_, err := os.Lstat(ancestor)
+		if err == nil {
+			break
+		}
+		parent := filepath.Dir(ancestor)
+		if !errors.Is(err, os.ErrNotExist) || parent == ancestor {
+			return err
+		}
+		ancestor = parent
+	}
+	if err := s.volume(ancestor); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(s.base, 0700); err != nil {
 		return err
 	}
@@ -79,8 +109,10 @@ func (s *Store) initialize() error {
 	if err := syscall.Stat(s.base, &rootStat); err != nil {
 		return err
 	}
-	if err := s.volume(s.base); err != nil {
-		return err
+	if ancestor != s.base {
+		if err := s.volume(s.base); err != nil {
+			return err
+		}
 	}
 	control := s.control("")
 	if err := os.Mkdir(control, 0700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -114,7 +146,11 @@ func (s *Store) initialize() error {
 		}
 	}
 	for _, dir := range []string{s.control(""), s.base} {
-		if err := syncDirectory(dir); err != nil {
+		f, err := openDirectory(dir)
+		if err != nil {
+			return err
+		}
+		if err = errors.Join(f.Sync(), f.Close()); err != nil {
 			return err
 		}
 	}
@@ -122,14 +158,19 @@ func (s *Store) initialize() error {
 }
 
 func openPrivate(path string, flags int) (*os.File, error) {
-	f, err := os.OpenFile(path, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	dir, err := openDirectory(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
+	defer dir.Close()
+	fd, err := unix.Openat(int(dir.Fd()), filepath.Base(path), flags|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, &os.PathError{Op: "openat", Path: path, Err: err}
+	}
+	f := os.NewFile(uintptr(fd), path)
 	info, err := f.Stat()
 	if err == nil {
-		st := info.Sys().(*syscall.Stat_t)
-		if !info.Mode().IsRegular() || st.Nlink != 1 || st.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0022 != 0 {
+		if !posix.OwnedFile(info) || info.Mode().Perm()&0022 != 0 {
 			err = fmt.Errorf("unsafe control file %s", path)
 		}
 	}
@@ -147,40 +188,33 @@ func (s *Store) lock(ctx context.Context, name string) (*os.File, error) {
 	if err := privateDir(s.control("")); err != nil {
 		return nil, err
 	}
+	if err := s.volume(s.base); err != nil {
+		return nil, err
+	}
 	path := s.control(name)
 	f, err := openPrivate(path, os.O_RDWR)
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(s.lockWait)
-	for {
-		if err = ctx.Err(); err != nil {
-			break
-		}
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			info, e := f.Stat()
-			current, ce := os.Lstat(path)
-			if e == nil && ce == nil && os.SameFile(info, current) {
-				return f, nil
-			}
-			err = ErrStale
-			break
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			break
-		}
-		left := time.Until(deadline)
-		if left <= 0 {
-			err = ErrBusy
-			break
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(min(25*time.Millisecond, left)):
-		}
+	waitCtx := ctx
+	if s.lockWait > 0 {
+		var cancel context.CancelFunc
+		waitCtx, cancel = context.WithTimeout(ctx, s.lockWait)
+		defer cancel()
+	}
+	err = posix.LockFile(waitCtx, f, syscall.LOCK_EX, s.lockWait > 0)
+	if err == nil {
+		return f, nil
 	}
 	f.Close()
+	switch {
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case errors.Is(err, syscall.EWOULDBLOCK), errors.Is(err, context.DeadlineExceeded):
+		return nil, ErrBusy
+	case errors.Is(err, syscall.ESTALE):
+		return nil, ErrStale
+	}
 	return nil, err
 }
 
@@ -197,7 +231,7 @@ func readBounded(path string, limit int64) ([]byte, error) {
 	return b, err
 }
 
-func (s *Store) read(name string, dst any) error {
+func (s *Store) read(name string, dst interface{ valid() bool }) error {
 	if err := privateDir(s.base); err != nil {
 		return err
 	}
@@ -208,22 +242,27 @@ func (s *Store) read(name string, dst any) error {
 	if err != nil {
 		return err
 	}
-	if err = schema(b); err != nil {
+	if err = schema(b, name); err != nil {
 		return err
 	}
-	return json.Unmarshal(b, dst)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err = dec.Decode(dst); err != nil || !dst.valid() {
+		return ErrInvalid
+	}
+	return nil
 }
 
-func (s *Store) state() (*State, error) {
-	var v State
+func (s *Store) state() (*state, error) {
+	var v state
 	if err := s.read(activeFile, &v); err != nil {
 		return nil, err
 	}
 	return &v, nil
 }
 
-func (s *Store) checkpoint() (*Checkpoint, error) {
-	var c Checkpoint
+func (s *Store) checkpoint() (*checkpoint, error) {
+	var c checkpoint
 	if err := s.read(checkpointFile, &c); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -233,36 +272,34 @@ func (s *Store) checkpoint() (*Checkpoint, error) {
 	return &c, nil
 }
 
-func writeTemp(dir string, data []byte) (string, error) {
-	f, err := os.CreateTemp(dir, ".pending-*")
-	if err != nil {
-		return "", err
-	}
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-	return f.Name(), nil
-}
-
+// Keep the parent open across create, replacement and directory sync.
+// A failed write cannot change an existing record.
 func (s *Store) replace(path string, data []byte) error {
 	if len(data) > maxRecord {
 		return ErrInvalid
 	}
-	dir := filepath.Dir(path)
-	tmp, err := writeTemp(dir, data)
+	dir, err := openDirectory(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+	defer dir.Close()
+	d := int(dir.Fd())
+	tmp := ".pending-" + newID()
+	fd, err := unix.Openat(d, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), tmp)
+	_, err = f.Write(data)
+	if err == nil {
+		err = syncFile(f)
+	}
+	err = errors.Join(err, f.Close())
+	if err == nil {
+		err = unix.Renameat(d, tmp, d, filepath.Base(path))
+	}
+	if err != nil {
+		_ = unix.Unlinkat(d, tmp, 0)
 		return err
 	}
 	if err = s.syncDir(dir); err != nil {
@@ -274,7 +311,12 @@ func (s *Store) replace(path string, data []byte) error {
 // An earlier writer may have died between rename and directory sync. Confirm
 // the visible namespace before spending another attempt or collecting assets.
 func (s *Store) confirm() error {
-	if err := s.syncDir(s.control("")); err != nil {
+	dir, err := openDirectory(s.control(""))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := s.syncDir(dir); err != nil {
 		return fmt.Errorf("%w: %w", ErrUnconfirmed, err)
 	}
 	return nil
@@ -282,7 +324,7 @@ func (s *Store) confirm() error {
 
 // change rereads state under the short lock. No callback can retain the lock
 // through a verification or a subprocess. A nil change leaves bytes untouched.
-func (s *Store) change(ctx context.Context, edit func(*State) (bool, error)) error {
+func (s *Store) change(ctx context.Context, edit func(*state) (bool, error)) error {
 	lock, err := s.lock(ctx, stateLock)
 	if err != nil {
 		return err
@@ -292,19 +334,21 @@ func (s *Store) change(ctx context.Context, edit func(*State) (bool, error)) err
 			lock.Close()
 		}
 	}()
-	cp, err := s.checkpoint()
-	if err != nil {
-		return err
-	}
 	st, err := s.state()
 	if errors.Is(err, os.ErrNotExist) {
+		cp, e := s.checkpoint()
+		if e != nil {
+			return e
+		}
 		// A healthy checkpoint means that this is not the first activation.
 		// Require explicit recovery before accepting a replacement.
 		if cp != nil {
 			return ErrBlocked
 		}
-		st = &State{Schema: 1, Bad: []Fault{}}
+		st = &state{Schema: 1, Bad: []fault{}}
 	} else if err != nil {
+		return err
+	} else if _, err = s.usableCheckpoint(); err != nil {
 		return err
 	}
 	changed, err := edit(st)
@@ -333,10 +377,20 @@ func (s *Store) change(ctx context.Context, edit func(*State) (bool, error)) err
 	if readErr != nil || !bytes.Equal(data, seen) {
 		return errors.Join(err, readErr)
 	}
-	if e := s.syncDir(s.control("")); e != nil {
+	if e := s.confirm(); e != nil {
 		return errors.Join(err, e)
 	}
 	return nil
+}
+
+// Only a valid active record permits ignoring a damaged candidate.
+// Filesystem errors and future formats always propagate.
+func (s *Store) usableCheckpoint() (*checkpoint, error) {
+	cp, err := s.checkpoint()
+	if errors.Is(err, ErrInvalid) {
+		return nil, nil
+	}
+	return cp, err
 }
 
 func (s *Store) refresh(ctx context.Context, commit string) error {
@@ -352,17 +406,67 @@ func (s *Store) refresh(ctx context.Context, commit string) error {
 	if st.Active == nil || *st.CommitID != commit || st.bad(st.Active.ID) {
 		return ErrStale
 	}
-	cp, err := s.checkpoint()
+	cp, err := s.usableCheckpoint()
 	if err != nil {
 		return err
 	}
 	if cp == nil {
-		cp = &Checkpoint{Schema: 1}
+		cp = &checkpoint{Schema: 1}
 	}
 	cp.CommitID, cp.LastKnownGood = commit, *st.LastKnownGood
 	data, err := json.Marshal(cp)
 	if err != nil {
 		return err
 	}
-	return s.replace(s.control(checkpointFile), data)
+	if err = s.replace(s.control(checkpointFile), data); err != nil {
+		return err
+	}
+	s.pruneRecords()
+	return nil
+}
+
+// A confirmed checkpoint and state.lock exclude live temp writers. Keep
+// the three latest damaged records for diagnosis. Cleanup is best effort
+// and never affects the already committed selection or persistent locks.
+func (s *Store) pruneRecords() {
+	dir, err := openDirectory(s.control(""))
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return
+	}
+	var damaged []os.FileInfo
+	for _, e := range entries {
+		name := e.Name()
+		id, pending := strings.CutPrefix(name, ".pending-")
+		if !pending {
+			rest, ok := strings.CutPrefix(name, "damaged-")
+			if !ok {
+				continue
+			}
+			id, ok = strings.CutSuffix(rest, ".json")
+			if !ok {
+				continue
+			}
+		}
+		if !uuid.MatchString(id) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !posix.OwnedFile(info) || info.Mode().Perm() != 0600 {
+			continue
+		}
+		if pending {
+			_ = unix.Unlinkat(int(dir.Fd()), name, 0)
+		} else {
+			damaged = append(damaged, info)
+		}
+	}
+	sort.Slice(damaged, func(i, j int) bool { return damaged[i].ModTime().After(damaged[j].ModTime()) })
+	for i := 3; i < len(damaged); i++ {
+		_ = unix.Unlinkat(int(dir.Fd()), damaged[i].Name(), 0)
+	}
 }
