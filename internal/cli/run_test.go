@@ -16,10 +16,14 @@ import (
 	"time"
 
 	"modavd/internal/appproxy"
+	"modavd/internal/avd"
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/gamesource"
+	"modavd/internal/i18n"
 	"modavd/internal/logx"
 	"modavd/internal/mcp"
 	"modavd/internal/root"
@@ -44,6 +48,14 @@ type fakeManager struct {
 	create  func(req emu.CreateRequest) (*emu.InstanceInfo, error)
 	update  func(i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
 	del     func(i int) (*emu.DeleteResult, error)
+	// reclaim overrides DiskReclaim's answer when set.
+	reclaim *emu.DiskReclaimResult
+	// importGames overrides the import (a canceled one returns its partial results with the error).
+	importGames func(target int, source gamesource.Source, games []emu.ImportGame) ([]emu.GameImportResult, error)
+	// importProgress is what the import reports before it returns; appEstimate the estimate_seconds of a listed app.
+	importProgress []emu.Progress
+	appEstimate    int
+	appPartial     bool // the listed app has unreadable files and directories
 
 	freeIndexes func(n int) ([]int, error)
 	space       func() error
@@ -77,6 +89,10 @@ func sampleInstance(i int) emu.InstanceInfo {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+func (f *fakeManager) EndSourceBrowse(_ context.Context, source gamesource.Source) {
+	f.record("end-source-browse " + itoa(source.Index))
+}
 
 func (f *fakeManager) List(ctx context.Context) (*emu.ListResult, error) {
 	f.record("list")
@@ -232,6 +248,27 @@ func (f *fakeManager) DiskCompact(ctx context.Context, i int) (*emu.DiskCompactR
 	const gb = int64(1) << 30
 	return &emu.DiskCompactResult{Index: i, Overlay: "x", BeforeOnDiskBytes: 3 * gb,
 		AfterOnDiskBytes: 2 * gb, FreedBytes: gb}, nil
+}
+
+func (f *fakeManager) DiskReclaim(ctx context.Context, i int, opt emu.DiskReclaimOptions) (*emu.DiskReclaimResult, error) {
+	f.record("disk-reclaim " + itoa(i) + " yes=" + strconv.FormatBool(opt.Yes))
+	if opt.Progress != nil {
+		for _, done := range []int{200, 220} {
+			opt.Progress(emu.Progress{Step: "reclaim_trim", Message: "实例 3 第 2/5 步：正在回收磁盘空间", Done: done, Total: 1000})
+		}
+		for _, pct := range []int{0, 45, 46, 100} {
+			opt.Progress(emu.Progress{Step: "reclaim_compact", Message: "实例 3 第 5/5 步：正在整理磁盘", Done: 500 + 4*pct, Total: 1000, StepPercent: pct})
+		}
+	}
+
+	if f.reclaim != nil {
+		return f.reclaim, nil
+	}
+	const gb = int64(1) << 30
+	return &emu.DiskReclaimResult{Index: i, WasRunning: opt.Yes, Restarted: opt.Yes, Stopped: !opt.Yes, TrimConfirmed: true,
+		DiscardMaxBytes: 2147483648,
+		Compact:         &emu.DiskCompactResult{Index: i, Overlay: "x", BeforeOnDiskBytes: 3 * gb, AfterOnDiskBytes: 2 * gb, FreedBytes: gb},
+		Warnings:        []string{}}, nil
 }
 
 func (f *fakeManager) InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error) {
@@ -1025,6 +1062,52 @@ func TestCommandsReachManager(t *testing.T) {
 	}
 }
 
+func TestCreateEngineCLICompatibility(t *testing.T) {
+	t.Setenv(engine.PreviewEnv, "")
+	cases := []struct {
+		name  string
+		flags []string
+		kind  engine.Kind
+		code  int
+		says  string
+	}{
+		{name: "implicit", kind: engine.DefaultForHost()},
+		{name: "explicit Android 14", flags: []string{"--engine", "classic"}, kind: engine.Classic},
+		{name: "explicit Android 17", flags: []string{"--engine", "next"}, kind: engine.Next},
+	}
+	if _, hostOK := engine.For(engine.Next); hostOK {
+		cases[1].kind, cases[1].code, cases[1].says = "", 2, avd.ClassicCreationRetired
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness()
+			var got engine.Kind
+			h.fake.create = func(req emu.CreateRequest) (*emu.InstanceInfo, error) {
+				spec, err := avd.EngineSpec(req.Engine)
+				if err != nil {
+					return nil, err
+				}
+				got = spec.Kind
+				in := sampleInstance(1)
+				return &in, nil
+			}
+			r := h.run(t, nil, append([]string{"create", "--json"}, tc.flags...)...)
+			if r.code != tc.code {
+				t.Fatalf("create %v: exit %d, want %d; stderr %s", tc.flags, r.code, tc.code, r.stderr)
+			}
+			if tc.code != 0 {
+				if !strings.Contains(r.stdout+r.stderr, tc.says) || len(h.fake.calls) != 0 {
+					t.Fatalf("create %v: %q %q, calls %v", tc.flags, r.stdout, r.stderr, h.fake.calls)
+				}
+				return
+			}
+			if got != tc.kind {
+				t.Fatalf("create %v: engine=%q, want %q", tc.flags, got, tc.kind)
+			}
+		})
+	}
+}
+
 // TestCreateFlags: create passes --timeout and a progress printer; --resume takes the index and nothing else.
 func TestCreateFlags(t *testing.T) {
 	h := newHarness()
@@ -1047,7 +1130,7 @@ func TestCreateFlags(t *testing.T) {
 		t.Fatalf("create: exit %d, %+v, stderr %s", r.code, got, r.stderr)
 	}
 	r = h.run(t, nil, "create", "--resume", "6", "--json")
-	if r.code != 0 || len(got) != 2 || !got[1].Resume || *got[1].Index != 6 {
+	if r.code != 0 || len(got) != 2 || !got[1].Resume || got[1].Engine != "" || *got[1].Index != 6 {
 		t.Fatalf("resume: exit %d, %+v", r.code, got)
 	}
 	for _, bad := range [][]string{{"create", "--resume", "6", "--memory", "4G"}, {"create", "--resume", "6", "--index", "6"},
@@ -1167,6 +1250,50 @@ func TestDiskCompact(t *testing.T) {
 	}
 }
 
+func TestDiskReclaim(t *testing.T) {
+	h := newHarness()
+	r := h.run(t, nil, "disk", "3", "reclaim")
+	want := "实例 3 整理磁盘完成：覆盖层占用 3.0 GB → 2.0 GB，省下 1.0 GB\n回收已确认完成\n实例原来关着，做完已经关掉\n"
+	if r.code != 0 || r.stdout != want {
+		t.Errorf("text: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+	if got := h.fake.callList(); len(got) != 1 || got[0] != "disk-reclaim 3 yes=false" {
+		t.Errorf("calls = %q", got)
+	}
+	r = h.run(t, nil, "--json", "disk", "mas_3", "RECLAIM", "--yes")
+	if m := envelope(t, r.stdout); m["ok"] != true {
+		t.Errorf("json: %s", r.stdout)
+	}
+	if !strings.Contains(r.stdout, `"trim_confirmed":true`) || !strings.Contains(r.stdout, `"restarted":true`) {
+		t.Errorf("json data: %s", r.stdout)
+	}
+	if got := h.fake.callList(); len(got) != 2 || got[1] != "disk-reclaim 3 yes=true" {
+		t.Errorf("calls = %q", got)
+	}
+	// --yes is only for reclaim
+	h = newHarness()
+	r = h.run(t, nil, "disk", "3", "compact", "--yes")
+	if r.code != 2 || len(h.fake.callList()) != 0 {
+		t.Errorf("compact --yes: code %d calls %q stderr %q", r.code, h.fake.callList(), r.stderr)
+	}
+}
+
+// A boot without root is not reclaimed: the text says only the compact ran.
+func TestDiskReclaimNoRootText(t *testing.T) {
+	const gb = int64(1) << 30
+	h := newHarness()
+	h.fake.reclaim = &emu.DiskReclaimResult{Index: 3, Stopped: true,
+		ReclaimSkipped: true, ReclaimMessage: "这台实例关了 KernelSU，开机也没有 root",
+		Compact: &emu.DiskCompactResult{Index: 3, Overlay: "x", BeforeOnDiskBytes: 3 * gb, AfterOnDiskBytes: 2 * gb, FreedBytes: gb}}
+	r := h.run(t, nil, "disk", "3", "reclaim")
+	want := "实例 3 整理磁盘完成：覆盖层占用 3.0 GB → 2.0 GB，省下 1.0 GB\n" +
+		"没回收，只整理了磁盘：这台实例关了 KernelSU，开机也没有 root\n" +
+		"实例原来关着，做完已经关掉\n"
+	if r.code != 0 || r.stdout != want {
+		t.Errorf("text: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
 func TestDiskInfo(t *testing.T) {
 	h := newHarness()
 	r := h.run(t, nil, "disk", "3", "info")
@@ -1236,5 +1363,20 @@ func TestMCP(t *testing.T) {
 	r = h.run(t, nil, "mcp", "--json")
 	if r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, "坏了") {
 		t.Errorf("serve error: exit %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+func TestReclaimBarCLI(t *testing.T) {
+	if en := i18n.Translate(i18n.English, "整理进度 45%：实例 3 第 5/5 步：正在整理磁盘"); i18n.HasHan(en) || !strings.Contains(en, "5/5") || !strings.Contains(en, "45%") {
+		t.Fatalf("untranslated progress: %s", en)
+	}
+	h := newHarness()
+	r := h.run(t, nil, "disk", "3", "reclaim")
+	if r.code != 0 || strings.Count(r.stderr, "第 2/5 步") != 1 || !strings.Contains(r.stderr, "整理进度 45%：实例 3 第 5/5 步：正在整理磁盘") || strings.Contains(r.stderr, "46%") || !strings.Contains(r.stderr, "100%") || strings.Contains(r.stdout, "第 5/5 步") {
+		t.Fatalf("reclaim exit %d: stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+	r = h.run(t, nil, "--json", "disk", "3", "reclaim")
+	if r.code != 0 || envelope(t, r.stdout)["ok"] != true || strings.Contains(r.stdout, "第 5/5 步") {
+		t.Fatalf("json: %s", r.stdout)
 	}
 }

@@ -135,8 +135,8 @@ async function menuFor(inst, jobs = []) {
   const m = await load('cards.js', {
     'api.js': { api: {} },
     'dom.js': dom,
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'playStoreText', 'gles32Text', 'ksuText'].map(k => [k, noop])),
-    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop },
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'playStoreText', 'gles32Text', 'ksuText', 'softwareSetting'].map(k => [k, noop])),
+    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop, openDialog: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -230,7 +230,7 @@ async function playstore({ components, loaded, gsfid } = {}) {
       toast: t => r.toasts.push(t), toastError: e => r.errors.push(e),
       copyText: async t => { r.copied.push(t); return true; },
     },
-    'diagnostics.js': { loadDiagnostics: async () => { r.loads++; if (loaded) S.components = loaded; } },
+    'diagnostics.js': { openComponentFetch: () => {}, loadDiagnostics: async () => { r.loads++; if (loaded) S.components = loaded; } },
     'panels.js': { openComponents: target => r.targets.push(target) },
     'actions.js': { playStore: (i, action, onErr) => r.posts.push({ i, action, onErr }) },
   });
@@ -443,6 +443,7 @@ test('an import the server would refuse anyway is stopped before the upload', as
   assert.equal(d.posts.length, 0);
 });
 
+// a host without the new engine (macOS, Linux) keeps the store download: its row, note and button are the classic ones
 test('the option is off unless asked for, and moot once the files are there', async () => {
   const d = await diagnostics();
   assert.equal(d.D.storeBox('fetch', false).wanted(), false);
@@ -455,13 +456,32 @@ test('the option is off unless asked for, and moot once the files are there', as
   assert.match(on.state.textContent, /已就绪（从 Google 官方下载，r14）/);
 });
 
+test('where the new engine runs the store row only imports: the note says no download, the 下载… button is gone', async () => {
+  const d = await diagnostics();
+  d.S.list = { engines: [{ kind: 'next' }], instances: [] };
+  d.S.components = { play_store: { ready: false, download_bytes: 1510752654 } };
+  const b = d.D.storeBox('check');
+  assert.match(b.note.textContent, /安卓 14 的商店组件已不再提供下载/);
+  assert.match(b.note.textContent, /可在已有安卓 14 实例的「更多操作」里补全商店/);
+  assert.doesNotMatch(b.note.textContent, /新建的经典实例/);
+  assert.equal(b.get.hidden, true);
+  assert.equal(b.sum.textContent, 'Google Play 商店服务（安卓 14 实例用）没有');
+
+  d.S.components = { play_store: { ready: true, source: 'import', version: '14' } };
+  d.D.fillStoreBox(b);
+  assert.equal(b.note.hidden, true);
+  assert.equal(b.state.hidden, false);
+  assert.match(b.state.textContent, /可在已有安卓 14 实例的「更多操作」里补全商店/);
+});
+
 test('组件 block: the download and import note is for the box with nothing yet, ready says it once', async () => {
   const d = await diagnostics();
   d.S.components = { play_store: { ready: false, download_bytes: 1510752654 } };
   const b = d.D.storeBox('check');
   assert.equal(b.note.hidden, false);
+  assert.equal(b.get.hidden, false);
   assert.match(b.note.textContent, /从 Google 官方下载 Google Play 版系统镜像/);
-  assert.match(b.note.textContent, /新建的实例不带商店/);
+  assert.match(b.note.textContent, /新建的经典实例不带商店/);
   assert.equal(b.state.hidden, true);
 
   d.S.components = { play_store: { ready: true, source: 'download', version: '14' } };
@@ -470,7 +490,7 @@ test('组件 block: the download and import note is for the box with nothing yet
   assert.equal(b.state.hidden, false);
   assert.match(b.state.textContent, /已就绪（从 Google 官方下载，r14）/);
   const shown = [b.state, b.note].filter(x => !x.hidden).map(x => x.textContent).join('\n');
-  assert.equal(shown.split('新建的实例不带商店').length - 1, 1, 'the install note once');
+  assert.equal(shown.split('新建的经典实例不带商店').length - 1, 1, 'the install note once');
   assert.doesNotMatch(shown, /从 Google 官方下载 Google Play 版系统镜像|导入 x86_64/);
 
   // back to nothing (the files removed): the note comes back
@@ -519,6 +539,7 @@ test('补全组件 with the option ticked and no files of the user\'s own fetche
   const fetch = await agreeIn(d);
   assert.equal(fetch.body.accept_license, true);
   assert.equal(fetch.body.play_store, true);
+  assert.equal('engine' in fetch.body, false, 'the classic table, as before');
 });
 
 test('补全组件 leaves the store out when it is not ticked or its files are there already', async () => {
@@ -529,6 +550,21 @@ test('补全组件 leaves the store out when it is not ticked or its files are t
   await turns();
   assert.equal('play_store' in d.posts.find(x => x.path === '/api/components/fetch').body, false);
   const ready = await diagnostics({ store: true });
+  assert.equal('play_store' in (await agreeIn(ready)).body, false);
+});
+
+test('where the new engine runs 补全组件 fetches the new engine only and never sends play_store, ticked or not', async () => {
+  const d = await diagnostics();
+  d.S.list = { engines: [{ kind: 'next' }], instances: [] };
+  d.D.openComponentFetch();
+  await turns();
+  await d.dialogs[0].options.actions.ok.dispatch('click');
+  await turns();
+  const body = d.posts.find(x => x.path === '/api/components/fetch').body;
+  assert.equal(body.engine, 'next');
+  assert.equal('play_store' in body, false);
+  const ready = await diagnostics({ store: true });
+  ready.S.list = { engines: [{ kind: 'next' }], instances: [] };
   assert.equal('play_store' in (await agreeIn(ready)).body, false);
 });
 
@@ -550,7 +586,11 @@ test('新建 has no Google Play Store choice and never sends play_store', async 
   const dialogs = [];
   const m = await load('forms.js', {
     'dom.js': dom,
-    'api.js': { api: { post: async (path, body) => { posts.push({ path, body }); return { id: 'j1', kind: 'create', index: 0, state: 'running' }; } } },
+    'api.js': { api: {
+      get: async () => ({ engine: 'next', components: [
+        { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] }),
+      post: async (path, body) => { posts.push({ path, body }); return { id: 'j1', kind: 'create', index: 0, state: 'running' }; },
+    } },
     'ui.js': {
       openDialog: o => {
         const form = h('form', null, o.body, o.actions?.ok);
@@ -612,15 +652,21 @@ const INSTANCES = [
 async function exportPanel(instances = INSTANCES, S = {}) {
   const d = await diagnostics({ get: path => path === '/api/diag/recent-instances' ? { instances: [] } : undefined });
   d.S.list = { instances };
+  d.S.info = { bug_report_supported: true };
   Object.assign(d.S, S);
   const panel = d.D.createExportPanel();
   await turns();
+  const pick = all(panel.body).find(x => x.tagName === 'DETAILS');
   const parts = {
     panel,
-    pick: all(panel.body).find(x => x.tagName === 'DETAILS'),
+    pick,
     head: all(panel.body).find(x => x.tagName === 'SUMMARY'),
-    boxes: all(panel.body).filter(x => x.type === 'checkbox'),
-    rows: all(panel.body).filter(x => x.tagName === 'LABEL'),
+    boxes: all(pick).filter(x => x.type === 'checkbox'),
+    rows: all(pick).filter(x => x.tagName === 'LABEL'),
+    bugGroup: all(panel.body).find(x => x.className === 'export-bugreport'),
+    bug: all(panel.body).find(x => x.id === 'export-bugreport'),
+    bugNote: all(panel.body).find(x => x.id === 'export-bugreport-h'),
+    posts: d.posts,
   };
   parts.line = () => parts.head.textContent;
   parts.tick = async (indexes) => {
@@ -684,6 +730,48 @@ test('opening and closing the list does not change what is ticked, and aria-expa
   assert.equal(p.head.getAttribute('aria-expanded'), 'false');
   assert.deepEqual(p.boxes.map(x => x.checked), [false, false, true, true, false]);
   assert.equal(p.line(), '明日方舟、emu-3');
+});
+
+test('the full system report box starts off, and is grayed out with a reason when no ticked instance runs', async () => {
+  const p = await exportPanel();
+  assert.equal(p.bugGroup.hidden, false);
+  assert.equal(p.bug.checked, false);
+  assert.equal(p.bug.disabled, false);
+  assert.equal(p.bugNote.hidden, true);
+  await p.tick([2, 3, 4]); // only instances that are not running
+  assert.equal(p.bug.disabled, true);
+  assert.equal(p.bugNote.hidden, false);
+  assert.match(p.bugNote.textContent, /没有在运行的实例/);
+  await p.tick([0]);
+  assert.equal(p.bug.disabled, false);
+  assert.equal(p.bugNote.hidden, true);
+});
+
+test('unsupported or unknown hosts keep the full report hidden and still export ordinary logs', async () => {
+  for (const info of [{ bug_report_supported: false }, {}, null]) {
+    const p = await exportPanel(INSTANCES, { info });
+    assert.equal(p.bugGroup.hidden, true);
+    assert.equal(p.bug.disabled, true);
+    assert.equal(p.bugNote.hidden, true);
+    p.bug.checked = true; // a stale tick must not bypass the host capability
+    await byText(p.panel.body, '导出日志').dispatch('click');
+    await turns();
+    assert.equal(p.bug.checked, false);
+    assert.deepEqual(plain(p.posts[0].body), { instances: [0, 1] });
+    p.panel.dispose();
+  }
+});
+
+test('the full system report goes with the export only when it is ticked', async () => {
+  const p = await exportPanel();
+  const btn = byText(p.panel.body, '导出日志');
+  await btn.dispatch('click');
+  await turns();
+  assert.deepEqual(plain(p.posts[0].body), { instances: [0, 1] });
+  p.bug.checked = true;
+  await btn.dispatch('click');
+  await turns();
+  assert.deepEqual(plain(p.posts[1].body), { instances: [0, 1], bug_report: true });
 });
 
 test('the export picker changes its selection summary without displaying a pre-compression estimate', async () => {

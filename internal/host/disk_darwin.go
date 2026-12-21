@@ -10,6 +10,7 @@ import (
 )
 
 func AllocatedFileBytes(path string) (uint64, error) { return macos.AllocatedFileBytes(path) }
+func IsSparseFile(string) (bool, error)              { return false, errUnsupported }
 func VolumeFileSystem(path string) (string, error)   { return macos.VolumeFileSystem(path) }
 func ReplaceFileDurable(src, dst string) error       { return macos.ReplaceFileDurable(src, dst) }
 func CheckCompactFile(path string, expected os.FileInfo) error {

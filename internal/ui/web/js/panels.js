@@ -3,12 +3,13 @@
 import { t, comma, stop, gap, quote, cap, enumComma } from './i18n.js';
 import { h, icon, btn, keyed, showError, setText, attr } from './dom.js';
 import { api } from './api.js';
-import { S, update, subscribe, instance, jobsSorted, ksuOffered } from './store.js';
+import { S, update, subscribe, instance, jobsSorted, ksuOffered, previewEngines } from './store.js';
 import { openDialog } from './ui.js';
 import { fold } from './fold.js';
+import { requiredComponents, hasNextEngine } from './images.js';
 import { openSettings } from './forms.js';
 import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
-import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, playStoreText, ksuText, gles32Text } from './format.js';
+import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, diskReclaimText, gameImportText, playStoreText, ksuText, gles32Text } from './format.js';
 import * as A from './actions.js';
 
 // what to do about a failure: a plain line under its reason (no box, no icon: the same as in 组件)
@@ -60,8 +61,9 @@ function itemView(it) {
 // what needs doing first: blocking failures, then hints, then not checked, then passed (server order within each)
 const RANK = (it) => (it.ok === false ? (it.blocking ? 0 : 1) : it.ok == null ? 2 : 3);
 
-// the required components the 组件 item is about: the emulator has its own item (internal/emu/check.go)
-const missingRequired = (c) => (c?.components || []).filter((x) => !x.optional && !x.installed && x.id !== 'emulator');
+// the required components the 组件 item is about: the emulator has its own item (internal/emu/check.go). The system image is
+// whichever of Android 14 and Android 17 is there (images.js).
+const missingRequired = (c) => requiredComponents(c).filter((x) => !x.installed && x.id !== 'emulator');
 
 // A check item: its name and the pill on one line, below it what was found and what to do, all of it for an item that
 // did not pass (the words to follow), at most three lines for a passed one. The 组件 item only says how many are
@@ -103,6 +105,7 @@ function fetchRow() {
 }
 
 function fillFetchRow(b) {
+  setText(b.note, hasNextEngine(S.list) ? t('先显示许可协议，同意后下载 Android 17 Google Play 镜像（约 2.2 GB）') : t('先显示许可协议，同意后下载（约 1.5 GB）'));
   const run = activeJob('components');
   const last = run ? null : latestJob('components');
   const failed = last && last.state === 'failed' ? last : null;
@@ -188,10 +191,12 @@ function checkPanel() {
     checks.hidden = !items.length;
     setText(passText, good.length === items.length ? t('{n} 项都已通过', { n: good.length }) : t('其余 {n} 项已通过', { n: good.length }));
 
-    const cs = (c.components || []).filter((x) => !x.optional);
+    const cs = requiredComponents(c);
     compsBox.hidden = !cs.length;
     const fetching = !!activeJob('components');
-    const sig = JSON.stringify([cs, fetching]);
+    const checkItems = c.items || [];
+    const forNewOnly = checkItems.some((x) => x.id === 'new-instance' && x.ok === false && !x.blocking) && checkItems.some((x) => x.id === 'components' && x.ok === true);
+    const sig = JSON.stringify([cs, fetching, forNewOnly]);
     if (sig !== sigs[1]) {
       // unfolded when a component is missing (again); folded by hand, it stays so while nothing changes
       if (cs.some((x) => !x.installed) && JSON.stringify(cs) !== sigs[2]) comps.el.open = true;
@@ -199,15 +204,19 @@ function checkPanel() {
       sigs[2] = JSON.stringify(cs);
       setText(compsCount, t('{n} / {total} 已安装', { n: cs.filter((x) => x.installed).length, total: cs.length }));
       compRows.replaceChildren(...cs.map((x) => {
-        const [tone, word] = x.installed ? ['ok', t('已安装')] : fetching && x.id !== 'emulator' ? ['warn', t('正在补全')] : ['err', t('缺少')];
+        const downloadable = x.id === 'system-image' || x.id === 'platform-tools';
+        // only classic instances: what is missing is for new instances (the check's non-blocking new-instance item), no error
+        const [tone, word] = x.installed ? ['ok', t('已安装')] : fetching && downloadable ? ['warn', t('正在补全')] : forNewOnly ? ['idle', t('新建需要')] : ['err', t('缺少')];
         return h('div', { class: 'row comp-row' },
           h('span', { text: x.name }),
-          h('span', { class: 'v', text: [x.version, x.build].filter(Boolean).join(' · ') }),
+          h('span', { class: 'v', text: x.id === 'classic-system-image' && !x.installed ? t('安卓 14 镜像缺失，已不再提供下载') : x.note || [x.version, x.build].filter(Boolean).join(' · ') }),
           h('span', { class: 'pill tone-' + tone, text: cap(word) }));
       }));
     }
     // 补全组件 only where the 组件 item did not pass (the emulator comes with the package, not from a fetch)
-    const needsFetch = (c.items || []).some((x) => x.id === 'components' && x.ok === false);
+    // Windows names its rows directly; a host without the new engine has no engine_checks and keeps its classic fetch.
+    const canFetch = c.system_image?.choice === false || (c.engine_checks || []).some((e) => e.kind === 'next') || !(c.engine_checks || []).length;
+    const needsFetch = !S.list?.manual_sdk_advice && canFetch && cs.some((x) => !x.installed && ['platform-tools', 'system-image'].includes(x.id));
     fetch.el.hidden = !needsFetch;
     if (needsFetch) fillFetchRow(fetch);
   };
@@ -227,6 +236,14 @@ function checkPanel() {
   return { body: h('div', null, sum, box, checks, compsBox, h('div', { class: 'check-foot' }, when, again)), dispose: un, focus };
 }
 
+// The store's and KernelSU's rows are the classic engine's. Where the new engine runs (Windows) a successful empty or
+// Next-only inventory proves they are not needed; a host without it (macOS, Linux) has only classic instances, so
+// its rows always show, an empty folder included.
+export function showClassicOptions(list) {
+  if (!hasNextEngine(list)) return true;
+  return !Array.isArray(list?.instances) || list.instances.some((i) => i?.engine !== 'next');
+}
+
 // The optional components of the root, one list: the Google Play Store's files and KernelSU's (when this root offers
 // it), each a row that unfolds to what it is and its buttons, then any other optional component the server lists.
 // box(target) is the row of 'playStore' or 'ksu' while it is shown.
@@ -239,9 +256,10 @@ function optionalPanel() {
   let components;
   let shownError;
   const render = () => {
-    store.el.hidden = !S.components?.play_store;
+    const classic = S.loadError || showClassicOptions(S.list);
+    store.el.hidden = !classic || !S.components?.play_store;
     if (!store.el.hidden) fillStoreBox(store);
-    ksu.el.hidden = !ksuOffered();
+    ksu.el.hidden = !classic || !ksuOffered();
     if (!ksu.el.hidden) fillKSUBox(ksu);
     if (shownError !== S.componentsError) {
       shownError = S.componentsError;
@@ -250,7 +268,7 @@ function optionalPanel() {
     }
     if (components !== S.components) {
       components = S.components;
-      const rows = (components?.components || []).filter((component) => component.optional && (component.id !== 'play-store' || !components.play_store));
+      const rows = (components?.components || []).filter((component) => component.optional && component.id !== 'play-store' && component.id !== 'kernelsu');
       list.replaceChildren(...rows.map((component) => h('div', { class: 'row comp-row' },
         h('span', { text: component.name || component.id }),
         h('span', { class: 'v', text: [component.version, component.build].filter(Boolean).join(' · ') }),
@@ -276,7 +294,7 @@ function blocker() {
   const c = S.check;
   if (!c || c.ready !== false) return null;
   const first = (c.items || []).find((x) => x.blocking && x.ok === false);
-  return first ? first.id : (c.components || []).some((x) => !x.installed && !x.optional) ? 'components' : null;
+  return first ? first.id : requiredComponents(c).some((x) => !x.installed) ? 'components' : null;
 }
 
 // ---- 组件: 电脑检查 (what blocks a boot, the required components and 补全组件) above, 可选组件 below
@@ -333,7 +351,7 @@ export function renderComponentsChip(chip) {
   const blocked = !!c && c.ready === false;
   let why = [];
   if (blocked) {
-    const missing = (c.components || []).filter((x) => !x.installed && !x.optional).map((x) => x.name);
+    const missing = requiredComponents(c).filter((x) => !x.installed).map((x) => x.name);
     const failed = (c.items || []).filter((x) => x.blocking && x.ok === false && !(x.id === 'components' && missing.length));
     why = [missing.length && t('缺少的组件：') + gap() + missing.join(enumComma()), ...failed.map((x) => x.title + t('未通过'))].filter(Boolean);
   }
@@ -588,20 +606,23 @@ function updateJob(r, j) {
   if (running) {
     const p = j.progress;
     // 补全 / 移除 Google Play 商店 report no percentage while they run (done 0 of 1000)
-    const n = j.kind === 'playstore-install' || j.kind === 'playstore-uninstall' || j.kind === 'bridge-restore' || j.kind.startsWith('gles32-') ? null : pct(p);
+    const n = j.kind === 'playstore-install' || j.kind === 'playstore-uninstall' || j.kind === 'bridge-restore' || j.kind.startsWith('gles32-') ? null
+      : j.kind === 'disk-reclaim' ? (pct(p) ?? 0) : pct(p);
     setText(r.msg, (p && stripInst(p.message)) || (j.kind === 'stop' ? t('正在关机…') : j.kind === 'install' ? t('正在安装…')
-      : j.kind === 'disk-compact' ? t('正在整理磁盘…') : j.kind === 'clone' ? t('正在复制实例…')
+      : j.kind === 'disk-compact' ? t('正在整理磁盘…') : j.kind === 'disk-reclaim' ? t('正在回收并整理磁盘…') : j.kind === 'clone' ? t('正在复制实例…')
       : j.kind === 'playstore-install' ? t('正在补全 Google Play 商店…') : j.kind === 'playstore-uninstall' ? t('正在移除 Google Play 商店…')
       : j.kind === 'gles32-on' ? t('正在开启报告 GLES 3.2…') : j.kind === 'gles32-off' ? t('正在关闭报告 GLES 3.2…')
       : j.kind === 'playstore-import' ? t('正在核对文件…') : t('进行中…')));
-    setText(r.pctEl, n == null ? '' : Math.round(n) + '%');
+    // Never advertise completion while the last stage is still running.
+    const whole = j.kind === 'disk-reclaim' ? Math.floor(n + 1e-9) : Math.round(n);
+    setText(r.pctEl, n == null ? '' : whole + '%');
     r.bar.classList.toggle('indet', n == null);
     r.fill.style.width = n == null ? '' : n.toFixed(1) + '%';
   }
   const cancelBackend = j.kind === 'import-game' || j.kind === 'components' || j.kind === 'collect-info' || j.kind === 'playstore-import';
-  r.acts.hidden = !(running && (j.kind === 'start' || j.kind === 'disk-compact' || j.kind === 'clone' || cancelBackend));
-  setText(r.cancel, j.kind === 'disk-compact' ? t('取消整理') : j.kind === 'clone' ? t('取消复制') : cancelBackend ? t('取消') : t('取消等待'));
-  r.cancelHint.hidden = j.kind === 'disk-compact' || j.kind === 'clone' || cancelBackend;
+  r.acts.hidden = !(running && (j.kind === 'start' || j.kind === 'disk-compact' || j.kind === 'disk-reclaim' || j.kind === 'clone' || cancelBackend));
+  setText(r.cancel, j.kind === 'disk-compact' || j.kind === 'disk-reclaim' ? t('取消整理') : j.kind === 'clone' ? t('取消复制') : cancelBackend ? t('取消') : t('取消等待'));
+  r.cancelHint.hidden = j.kind === 'disk-compact' || j.kind === 'disk-reclaim' || j.kind === 'clone' || cancelBackend;
 
   // 已取消: say why (stopped waiting, or a 关机 cut the boot short)
   const why = j.state === 'canceled' && j.error ? j.error.message || '' : '';
@@ -612,11 +633,19 @@ function updateJob(r, j) {
   r.err.hidden = !e;
   // 内存不够 is the one failure a setting fixes: 调小内存 opens the instance's settings at 内存
   const mem = !!e && e.code === 'insufficient_memory' && !!inst;
-  const esig = e ? [e.message, e.advice, mem].join('\n') : '';
+  // A new-type instance whose create / start said not_ready: the way out is the engine's own components, never
+  // the classic 组件 page. The back end's missing_components says which part: the API 37 image can be downloaded,
+  // the engine itself only comes with the package (its advice says to reinstall or update it).
+  const engineMissing = e && e.code === 'not_ready' && inst?.engine === 'next' && previewEngines()
+    ? String(e.details?.missing_components || '').split(',') : [];
+  // the engine itself wins: it only comes with the package, so no download is offered when it is missing too
+  const canFetchEngine = !S.list?.manual_sdk_advice && engineMissing.includes('system-image') && !engineMissing.includes('emulator');
+  const esig = e ? [e.message, e.advice, mem, canFetchEngine].join('\n') : '';
   if (r.esig !== esig) {
     r.esig = esig;
     r.err.replaceChildren(e ? h('strong', { text: e.message || t('没有成功') }) : '', e && e.advice ? advice(e.advice) : '',
-      mem ? h('div', { class: 'job-links' }, btn('link-btn', t('调小内存'), () => openSettings(j.index, 'memory'))) : '');
+      mem ? h('div', { class: 'job-links' }, btn('link-btn', t('调小内存'), () => openSettings(j.index, 'memory'))) : '',
+      canFetchEngine ? h('div', { class: 'job-links' }, btn('link-btn', t('下载 API 37 镜像…'), () => openComponentFetch({ engine: 'next' }))) : '');
   }
   const warns = [...new Set([...(j.warnings || []), ...((j.result && j.result.warnings) || [])])];
   r.warn.hidden = !warns.length;
@@ -624,7 +653,8 @@ function updateJob(r, j) {
     r.wsig = warns.join();
     r.warn.replaceChildren(...warns.map((w) => h('li', null, icon('alert'), h('span', { text: w }))));
   }
-  const res = j.state === 'done' ? resultText(j) : '';
+  // A canceled or failed import still says what reached the target.
+  const res = j.state === 'done' || (j.kind === 'import-game' && j.result) ? resultText(j) : '';
   setText(r.res, res);
   r.res.hidden = !res;
 
@@ -651,6 +681,8 @@ function resultText(j) {
     return r.output ? t('已装好 {name}（{output}）', { name, output: r.output.trim() }) : t('已装好 {name}', { name });
   }
   if (j.kind === 'disk-compact') return diskCompactText(r);
+  if (j.kind === 'disk-reclaim') return diskReclaimText(r);
+  if (j.kind === 'import-game') return gameImportText(r);
   if (j.kind === 'clone') return r.instance ? t('已复制成{copy}', { copy: quoted(r.instance, r.instance.index) }) : '';
   if (j.kind === 'components') return t('组件补全完成。');
   if (j.kind === 'collect-info') return r.zip_path ? t('问题包：{path}', { path: r.zip_path }) : t('问题包已生成。');

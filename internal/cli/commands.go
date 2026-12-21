@@ -18,7 +18,9 @@ import (
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/i18n"
 	"modavd/internal/logx"
 	"modavd/internal/mcp"
 	"modavd/internal/regional"
@@ -47,9 +49,12 @@ type command struct {
 	// errs.Canceled: a query whose adb calls were killed half way returns what it saw by then.
 	final      bool
 	dataOutput bool // stdout carries untranslated application data even without --json
-	run        func(c *cmdCtx) (any, error)
-	human      func(w io.Writer, data any)
-	exit       func(data any, json bool) int // exit code of a successful run; nil = 0
+	// partial: an error can still carry a partial result (a canceled import) worth showing and keeping in the
+	// JSON envelope's data.
+	partial bool
+	run     func(c *cmdCtx) (any, error)
+	human   func(w io.Writer, data any)
+	exit    func(data any, json bool) int // exit code of a successful run; nil = 0
 }
 
 func (c *command) usage() string {
@@ -85,42 +90,49 @@ func dataGBOpt(inv *invocation) (gb *int, auto bool, err error) {
 }
 
 var (
-	optIndex         = flagSpec{"index", kindString, "N", "实例编号（不给就取最小的空闲编号，端口也要空着）"}
-	optTitle         = flagSpec{"title", kindString, "T", "显示名称"}
-	optMemory        = flagSpec{"memory", kindString, "M", "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"}
-	optCPU           = flagSpec{"cpu", kindInt, "N", "核数：2 / 4 / 6"}
-	optDataGB        = flagSpec{"data-gb", kindString, "auto|N", "数据盘：auto 自动扩盘（默认），或指定大小 16–512 GB"}
-	optResolution    = flagSpec{"resolution", kindInt, "", "分辨率：1080 / 720，DPI 随档位切换；新建默认 1080"}
-	optDPI           = flagSpec{"dpi", kindString, "auto|N", "DPI：auto 跟随分辨率（720p 240、1080p 280，默认），或 160 / 240 / 280 / 320 / 400 / 480"}
-	optOrientation   = flagSpec{"orientation", kindString, "landscape|portrait", "方向：landscape 横屏（默认），portrait 竖屏（MAA 等自动化任务要横屏）"}
-	optFPS           = flagSpec{"fps", kindInt, "F", "帧率：15、30 或 60，默认 60；别的值落到往下最近的一档（1–14 取 15，高于 60 取 60）"}
-	optLanguage      = flagSpec{"language", kindString, "host|preserve|语言", "Windows：host 按宿主界面语言设置一次，preserve 保持安卓语言，或指定 zh-CN、en-US 等语言"}
-	optTimeZone      = flagSpec{"timezone", kindString, "host|preserve|IANA", "Windows：只设一次，在新建后第一次开机（set 改了就在下次开机），之后保留安卓里的修改（旧版模拟器每次开机仍会重设）。host 按宿主时区；preserve 管理器不传时区，由模拟器自己判断（Windows 上模拟器认不出宿主时区，安卓会用 GMT）；或指定 Asia/Shanghai、Etc/UTC 等 IANA 时区"}
-	optDiagnostics   = flagSpec{"diagnostics", kindString, "on|off", "诊断模式：即时增加日志保留；off 立即删回平常规则"}
-	optAppKeepalive  = flagSpec{"app-keepalive", kindString, "on|off", "应用保活：默认 off，第三方应用连续在后台满 60 秒后结束；on 保留后台应用。下次开机生效。"}
-	optSound         = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡），off 不开启（默认）；下次开机生效，有声卡时会多占一些 CPU"}
-	optBossKey       = flagSpec{"boss-key", kindString, "组合", "老板键，比如 Ctrl+Alt+Shift+1（Ctrl、Alt、Shift 至少带一个，不收 Win）；none 是不要（只有 Windows）"}
-	optYes           = flagSpec{"yes", kindBool, "", "确认删除（连同游戏数据）"}
-	optWindow        = flagSpec{"window", kindBool, "", "带窗口开机（默认无头）；实例已经无头运行时报错，不接管"}
-	optHeadless      = flagSpec{"headless", kindBool, "", "无头开机（不带 --window 时本来就是无头）；实例已经带窗口运行时报错，不接管"}
-	optTimeout       = flagSpec{"timeout", kindInt, "秒", "最多等 Android 开机多少秒（默认 300；到点只是不再等，模拟器不会被结束）"}
-	optCreateTimeout = flagSpec{"timeout", kindInt, "秒", "新建后的初始化最多做多少秒（默认 1200；到点先正常关机，记为新建失败）"}
-	optResume        = flagSpec{"resume", kindInt, "N", "重做编号 N 的新建初始化（上次失败或被打断的，它开的模拟器还开着就先正常关机；其他选项不用）"}
-	optCount         = flagSpec{"count", kindInt, "N", "一次新建 N 台（1–9），按编号从小到大一台做完再建下一台；不能和 --index、--resume 一起用"}
-	optForce         = flagSpec{"force", kindBool, "", "跳过 Android 正常关机：先 sync，再直接结束"}
-	optCancelCreate  = flagSpec{"cancel-create", kindBool, "", "允许打断新建中的初始化，之后用 create --resume N 重做"}
-	optAll           = flagSpec{"all", kindBool, "", "同时关掉所有在运行的实例"}
-	optShellTO       = flagSpec{"timeout", kindInt, "秒", "命令最多执行多少秒（不给用默认值）"}
-	optCheckMB       = flagSpec{"memory", kindString, "M", "不再起作用，留着兼容以前的调用（开机前不查内存）"}
-	optNoBridge      = flagSpec{"no-bridge", kindBool, "", "不装 arm64 执行桥，以后开机也不装（默认 modavd / 管理器开机时自动装上）"}
-	optKeepStock     = flagSpec{"stock-installer", kindBool, "", "保留原版应用安装器，仍可安装 arm64 执行桥"}
-	optAutoMAS       = flagSpec{"automas-version", kindString, "V", "调用方 AUTO-MAS 的版本（新版要求更高的 AUTO-MAS 时不装）"}
-	optAfterPID      = flagSpec{"after-pid", kindInt, "PID", "管理器用：先等这个进程退出（最多 60 秒）再装，只和 install 一起用"}
-	optReopen        = flagSpec{"reopen", kindString, "程序", "管理器用：装完（成不成都）保存本次交接结果，再启动这个程序（完整路径），只和 install 一起用"}
-	optReopenArg     = flagSpec{"reopen-arg", kindStrings, "参数", "管理器用：启动 --reopen 的程序时带的参数，按顺序，可以给多次"}
-	optHandoffID     = flagSpec{"handoff-id", kindString, "ID", "管理器用：本次交接的关联 ID，只和 --reopen 一起用；不给就生成"}
-	optUpdateSource  = flagSpec{"source", kindString, "github|mirrorchyan", "这次用的更新源，盖过「设置」里的，不保存；recover 不用"}
-	optCDKDPAPI      = flagSpec{"cdk-dpapi", kindString, "BASE64",
+	optIndex           = flagSpec{"index", kindString, "N", "实例编号（不给就取最大编号之后的第一个空编号，后面没有了才用前面的空位；端口也要空着）"}
+	optImportTarget    = flagSpec{"target", kindString, "N", "要导入到的新引擎实例；本机 ModAVD 源必须给，目标不是新引擎实例就不会启动源"}
+	optTitle           = flagSpec{"title", kindString, "T", "显示名称"}
+	optMemory          = flagSpec{"memory", kindString, "M", "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"}
+	optCreateEngine    = flagSpec{"engine", kindString, "next", "新建只支持 Android 17 新引擎（Windows）"}
+	optCreateEngineOld = flagSpec{"engine", kindString, "classic|next", "引擎：classic 经典（默认），next 新引擎（预览，只支持 Windows）"}
+	optEngine          = flagSpec{"engine", kindString, "classic|next", "引擎：status 可看 classic 经典或 next Android 17 新引擎；fetch 只补全 next（只支持 Windows）"}
+	optCPU             = flagSpec{"cpu", kindInt, "N", "核数：2 / 4 / 6"}
+	optDataGB          = flagSpec{"data-gb", kindString, "auto|N", "数据盘：auto 自动扩盘（默认），或指定大小 16–512 GB"}
+	optDataEncryption  = flagSpec{"data-encryption", kindString, "encrypted|none", "新建实例：none 只关闭 Windows 新引擎 Android 17 Google Play 的 /data 加密"}
+	optResolution      = flagSpec{"resolution", kindInt, "", "分辨率：1080 / 720，DPI 随档位切换；新建默认 1080"}
+	optDPI             = flagSpec{"dpi", kindString, "auto|N", "DPI：auto 跟随分辨率（720p 240、1080p 280，默认），或 160 / 240 / 280 / 320 / 400 / 480"}
+	optOrientation     = flagSpec{"orientation", kindString, "landscape|portrait", "方向：landscape 横屏（默认），portrait 竖屏（MAA 等自动化任务要横屏）"}
+	optFPS             = flagSpec{"fps", kindInt, "F", "帧率：15、30 或 60，默认 60；别的值落到往下最近的一档（1–14 取 15，高于 60 取 60）"}
+	optLanguage        = flagSpec{"language", kindString, "host|preserve|语言", "Windows：host 按宿主界面语言设置一次，preserve 保持安卓语言，或指定 zh-CN、en-US 等语言"}
+	optTimeZone        = flagSpec{"timezone", kindString, "host|preserve|IANA", "Windows：只设一次，在新建后第一次开机（set 改了就在下次开机），之后保留安卓里的修改（旧版模拟器每次开机仍会重设）。host 按宿主时区；preserve 管理器不传时区，由模拟器自己判断（Windows 上模拟器认不出宿主时区，安卓会用 GMT）；或指定 Asia/Shanghai、Etc/UTC 等 IANA 时区"}
+	optDiagnostics     = flagSpec{"diagnostics", kindString, "on|off", "诊断模式：即时增加日志保留；off 立即删回平常规则"}
+	optAppKeepalive    = flagSpec{"app-keepalive", kindString, "on|off", "应用保活：默认 off，第三方应用连续在后台满 60 秒后结束；on 保留后台应用。下次开机生效。"}
+	optSound           = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡），off 不开启（默认）；下次开机生效，有声卡时会多占一些 CPU"}
+	optBossKey         = flagSpec{"boss-key", kindString, "组合", "老板键，比如 Ctrl+Alt+Shift+1（Ctrl、Alt、Shift 至少带一个，不收 Win）；none 是不要（只有 Windows）"}
+	optYes             = flagSpec{"yes", kindBool, "", "确认删除（连同游戏数据）"}
+	optDiskYes         = flagSpec{"yes", kindBool, "", "实例开着时确认关机：回收并整理会先关机，做完按原来的方式开回来"}
+	optLegacyYes       = flagSpec{"yes", kindBool, "", "确认删除 0.51 预览版留下的 Android 17 调试版镜像和商店组件"}
+	optWindow          = flagSpec{"window", kindBool, "", "带窗口开机（默认无头）；新引擎的窗口由窗口程序提供，运行中的无头新引擎实例会直接接上窗口；经典引擎的实例已经无头运行时报错，不接管"}
+	optHeadless        = flagSpec{"headless", kindBool, "", "无头开机（不带 --window 时本来就是无头）；实例已经带窗口运行时报错，不接管（关窗口就是安全关机，要无头请先 stop）"}
+	optTimeout         = flagSpec{"timeout", kindInt, "秒", "最多等 Android 开机多少秒（默认 300；到点只是不再等，模拟器不会被结束）"}
+	optCreateTimeout   = flagSpec{"timeout", kindInt, "秒", "新建后的初始化最多做多少秒（默认 1200；到点先正常关机，记为新建失败）"}
+	optResume          = flagSpec{"resume", kindInt, "N", "重做编号 N 的新建初始化（上次失败或被打断的，它开的模拟器还开着就先正常关机；其他选项不用）"}
+	optCount           = flagSpec{"count", kindInt, "N", "一次新建 N 台（1–9），按空闲编号的顺序一台做完再建下一台；不能和 --index、--resume 一起用"}
+	optForce           = flagSpec{"force", kindBool, "", "跳过 Android 正常关机：先 sync，再直接结束"}
+	optCancelCreate    = flagSpec{"cancel-create", kindBool, "", "允许打断新建中的初始化，之后用 create --resume N 重做"}
+	optAll             = flagSpec{"all", kindBool, "", "同时关掉所有在运行的实例"}
+	optShellTO         = flagSpec{"timeout", kindInt, "秒", "命令最多执行多少秒（不给用默认值）"}
+	optCheckMB         = flagSpec{"memory", kindString, "M", "不再起作用，留着兼容以前的调用（开机前不查内存）"}
+	optNoBridge        = flagSpec{"no-bridge", kindBool, "", "不装 arm64 执行桥，以后开机也不装（默认 modavd / 管理器开机时自动装上）"}
+	optKeepStock       = flagSpec{"stock-installer", kindBool, "", "保留原版应用安装器，仍可安装 arm64 执行桥"}
+	optAutoMAS         = flagSpec{"automas-version", kindString, "V", "调用方 AUTO-MAS 的版本（新版要求更高的 AUTO-MAS 时不装）"}
+	optAfterPID        = flagSpec{"after-pid", kindInt, "PID", "管理器用：先等这个进程退出（最多 60 秒）再装，只和 install 一起用"}
+	optReopen          = flagSpec{"reopen", kindString, "程序", "管理器用：装完（成不成都）保存本次交接结果，再启动这个程序（完整路径），只和 install 一起用"}
+	optReopenArg       = flagSpec{"reopen-arg", kindStrings, "参数", "管理器用：启动 --reopen 的程序时带的参数，按顺序，可以给多次"}
+	optHandoffID       = flagSpec{"handoff-id", kindString, "ID", "管理器用：本次交接的关联 ID，只和 --reopen 一起用；不给就生成"}
+	optUpdateSource    = flagSpec{"source", kindString, "github|mirrorchyan", "这次用的更新源，盖过「设置」里的，不保存；recover 不用"}
+	optCDKDPAPI        = flagSpec{"cdk-dpapi", kindString, "BASE64",
 		"这次用的 Mirror 酱 CDK，不保存：调用方用 Windows DPAPI（CryptProtectData，不带 entropy）加密 UTF-8 的 CDK 后的 base64；" +
 			"空串（或只有空白）表示这次不用 CDK；只在 Windows 上可用，recover 不用"}
 	optBootNoBridge = flagSpec{"no-bridge", kindBool, "",
@@ -148,27 +160,45 @@ var (
 	optStageDir      = flagSpec{"stage-dir", kindString, "目录", "暂存目录的父目录（默认 %TEMP%）"}
 	optKeepStage     = flagSpec{"keep-stage", kindBool, "", "保留暂存目录"}
 	optNoExplorer    = flagSpec{"no-explorer", kindBool, "", "不打开资源管理器"}
+	optBugReport     = flagSpec{"bugreport", kindBool, "",
+		"再附一份完整的系统报告：对每台运行中的实例跑 bugreport。很慢（每台最多 5 分钟）、文件大（几十 MB）、不需要 root"}
 )
 
 // fetchFlags are the options only components fetch takes.
 var fetchFlags = []flagSpec{optAcceptLicense, optKeepDownloads, optFetchStore, optFetchKSU, optMirror, optMirrorURL, optConnectTO,
-	optStallTO, optManifestTO, optTestFreeSpace}
+	optStallTO, optManifestTO, optTestFreeSpace, optEngine}
 
 var commands []*command
 
 // The table is built in init: help's run function refers to it.
 func init() {
+	componentDetailsNext := "status（默认）查看组件，和 check 里的组件一样。fetch 只补全 adb 和 Android 17 Google Play 系统镜像（约 2.2 GB）；安卓 14 镜像和商店组件已不再提供下载：" +
+		"先从镜像取《Android 软件开发套件许可协议》全文并显示，输入 y 同意才继续，否则什么也不下；" +
+		"再依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载缺少的 adb 和所选镜像（中断了再运行会接着下），" +
+		"校验后装进 sdk\\。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
+		"已有经典实例仍可使用已经准备好的商店组件，并可导入已持有的文件。新引擎的 KernelSU 随整包提供。" +
+		"import-playstore 用自己的文件补全经典商店，不下载、不问许可协议：给 Google 官方的 Google Play 版镜像压缩包（x86_64-34_r14.zip，名字不限，" +
+		"按 Google 仓库清单核对大小和 SHA-1），或者那五个文件本身（名字不限，逐个核对大小和 SHA-256；给文件夹就取里面同名的几个）；" +
+		"认不出或对不上的一律拒收，什么也不改；只读你的文件，不动它们。" +
+		"status 列出这五个文件在不在、从哪来（download / import），不把它算进必需组件。" +
+		"status 带 --engine next 时列出新引擎自己的启动器、qemu、emulator-check.exe、自编标记、API 37 Google Play 镜像和 KernelSU。" +
+		"不带参数时默认查看组件；source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）。" +
+		"--json 时必须给 --accept-license（仅 fetch）。只有 Windows 有组件清单，darwin、linux 返回 unsupported。" +
+		"退出码：没同意许可协议是 2（license_declined），路径有中文、空间不够、不是 ModAVD 的文件夹是 4，" +
+		"正在补全是 5，下不成是 9（components_unavailable），下载或解压后没通过校验、导入的文件被拒收也是 9（components_rejected，" +
+		"--json 的 error.details.reason 是 unknown_file、mismatch 或 incomplete）。"
 	componentDetails := "status（默认）查看组件，和 check 里的组件一样。fetch 补全缺少的组件：" +
 		"先从镜像取《Android 软件开发套件许可协议》全文并显示，输入 y 同意才继续，否则什么也不下；" +
 		"再依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载缺少的 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），" +
 		"校验后装进 sdk\\。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
-		"--play-store 再补全可选的 Google Play 商店（playstore <i> install 要用；已经有了就跳过）：下 Google Play 版系统镜像，" +
+		"--play-store 再补全可选的 Google Play 商店（playstore <i> install 要用；已经有了就跳过）：KernelSU 随整包提供。经典引擎下载 Android 14 Google Play 版系统镜像，" +
 		"从里面的 system.img 只取出商店、Play 服务、GSF、合作伙伴设置和商店的证书这五个文件，核对 SHA-256 后放进 sdk\\playstore，" +
 		"解出的镜像和下载的压缩包随即删掉，只留这五个文件。" +
-		"import-playstore 用自己的文件补全它，不下载、不问许可协议：给 Google 官方的 Google Play 版镜像压缩包（x86_64-34_r14.zip，名字不限，" +
+		"import-playstore 用自己的文件补全经典商店，不下载、不问许可协议：给 Google 官方的 Google Play 版镜像压缩包（x86_64-34_r14.zip，名字不限，" +
 		"按 Google 仓库清单核对大小和 SHA-1），或者那五个文件本身（名字不限，逐个核对大小和 SHA-256；给文件夹就取里面同名的几个）；" +
 		"认不出或对不上的一律拒收，什么也不改；只读你的文件，不动它们。" +
 		"status 列出这五个文件在不在、从哪来（download / import），不把它算进必需组件。" +
+		"status 带 --engine next（预览功能）时列出新引擎自己的启动器、qemu、emulator-check.exe、自编标记、API 37 Google Play 镜像和 KernelSU。" +
 		"不带参数时默认查看组件；source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）。" +
 		"--json 时必须给 --accept-license（仅 fetch）。只有 Windows 有组件清单，darwin、linux 返回 unsupported。" +
 		"退出码：没同意许可协议是 2（license_declined），路径有中文、空间不够、不是 ModAVD 的文件夹是 4，" +
@@ -186,6 +216,57 @@ func init() {
 			"source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）；--mirror 或 --mirror-url 可覆盖本次选择。" +
 			"--json 时必须给 --accept-license（仅 fetch），表示已同意待下载组件的全部许可协议。" +
 			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
+	}
+	createEngineDetails := ""
+	createDefaults := "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。经典引擎的内存和核数只能取列出的档位，不会自动凑整。"
+	createSetup := "做完开机设置、宿主输入法、首次初始化和 arm64 执行桥（只对内置名单里的游戏生效，"
+	createShutdown := "其余应用照旧；--no-bridge 不装，以后也不装），再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；"
+	createStore := "新建的实例不带 Google Play 商店，要的话建好后用 playstore <i> install 补全。"
+	playStoreFiles := "components fetch --play-store（下载）或 components import-playstore（用自己的文件）；没有就报 not_ready"
+	createEngineFlag := optCreateEngineOld
+	optMemory.help = "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"
+	createMemory, createCPU, createFPS, createNoBridge := optMemory, optCPU, optFPS, optNoBridge
+	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--data-encryption none] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
+	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
+	if _, ok := engine.For(engine.Next); ok {
+		// The new engine runs on this host: its option is part of the help (the
+		// preview mechanism only hides engines still marked PreviewOnly).
+		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--engine next]", 1)
+		createEngineDetails = "新建只支持 Android 17 新引擎；不指定 --engine 时就是它。已有的 Android 14 实例照常能用，但不能再新建。"
+		createDefaults = "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。"
+		createSetup = "做完开机设置、宿主输入法和首次初始化，"
+		createShutdown = "再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；"
+		createStore = "新建的 Android 17 实例自带 Google Play 商店。"
+		createMemory.help = "内存：1024–6144 MB，也可写 6G"
+		createCPU.help = "核数：1–6 之间的整数"
+		createFPS.help = "帧率：15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，不会自动取整"
+		// Keep parsing the previously accepted option for AUTO-MAS and other scripts.
+		createNoBridge.help = "兼容旧脚本；新建 Android 17 实例时没有作用"
+		playStoreFiles = "components import-playstore（用自己的文件）；不再提供下载，没有就报 not_ready"
+		createEngineFlag = optCreateEngine
+		componentDetails = componentDetailsNext
+		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 1024–6144 MB，也可写 6G"
+		optCPU.help = "核数：经典引擎 2 / 4 / 6，新引擎 1–6 之间的整数"
+		optFPS.help = "帧率：经典引擎按 15 / 30 / 60 取档，新引擎可选 15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，实际帧率取决于应用和设备"
+		componentsArgs = strings.Replace(componentsArgs, "[status]", "[status [--engine classic|next]]", 1)
+		componentsArgs = strings.Replace(componentsArgs, "fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store]", "fetch [--engine next] [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads]", 1)
+	}
+	nextOnly := engine.NextOnlyHost()
+	if nextOnly {
+		createEngineDetails = avd.LinuxNextOnly + "。"
+		createEngineFlag.help = avd.LinuxNextOnly
+		optMemory.help, optCPU.help, optFPS.help = createMemory.help, createCPU.help, createFPS.help
+	}
+	createFlags := []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, optDataEncryption, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone}
+	if !nextOnly {
+		createFlags = append(createFlags, createNoBridge, optKeepStock)
+	}
+	createFlags = append(createFlags, createEngineFlag, optCreateTimeout, optResume)
+	componentFlags := append(slices.Clone(fetchFlags), optLegacyYes, flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"})
+	if advice := root.CurrentPlatform().ManualSDKAdvice(); advice != "" {
+		componentsArgs = "[status [--engine next]]"
+		componentDetails = advice
+		componentFlags = []flagSpec{createEngineFlag}
 	}
 	commands = []*command{
 		{
@@ -211,24 +292,22 @@ func init() {
 			run: runStatus, human: humanOf(formatStatus),
 		},
 		{
-			name: "create", args: "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--fps 15|30|60] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N",
+			name: "create", args: createArgs,
 			summary: "新建一台实例，后台开机做完初始化后关机",
-			details: "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。内存和核数只能取列出的档位，不会自动凑整。" +
-				dataDiskHelp +
-				"建好文件后在后台无头开机一次，做完开机设置、宿主输入法、首次初始化和 arm64 执行桥（只对内置名单里的游戏生效，" +
-				"其余应用照旧；--no-bridge 不装，以后也不装），再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；" +
-				"之后第一次开机和平常一样快。新建的实例不带 Google Play 商店，要的话建好后用 playstore <i> install 补全。" +
+			details: createEngineDetails + createDefaults + dataDiskHelp +
+				"建好文件后在后台无头开机一次，" + createSetup + createShutdown +
+				"之后第一次开机和平常一样快。" + createStore +
 				"这期间实例的状态是 creating（status、list 里 creation_progress 是百分比），不能开机、修改或删除；失败（或被打断）是 create_failed，" +
 				"用 create --resume N 重做初始化，或者 delete N --yes 删掉。" +
 				"--count N 一次建 N 台：先取 N 个空闲编号（不够就一台不建），再按编号一台一台建，其余选项每台一样，" +
 				"给了 --title 时名称后面加序号（「T 1」「T 2」…）；每台开建前查实例所在盘的剩余空间，低于开机所需就停下，剩下的不建。" +
 				"一台失败不影响后面的；结果分 results 和 failed，有失败时退出码是第一个失败的退出码。",
-			flags: []flagSpec{optIndex, optCount, optTitle, optMemory, optCPU, optDataGB, optFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone, optNoBridge, optKeepStock, optCreateTimeout, optResume},
+			flags: createFlags,
 			final: true,
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
 		{
-			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps 15|30|60] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none]",
+			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none]",
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +
@@ -247,10 +326,10 @@ func init() {
 			run: runRegional, human: humanOf(formatRegional),
 		},
 		proxyCommand(),
-		{name: "game-sources", summary: "列出本机 MuMu 和雷电实例", run: runGameImport, human: humanGameImport},
-		{name: "game-apps", args: "<mumu|ldplayer> <source>", summary: "启动所选源实例并列出第三方应用", minPos: 2, maxPos: 2, run: runGameImport, human: humanGameImport},
-		{name: "game-files", args: "<mumu|ldplayer> <source> <package> [path]", summary: "查看游戏公开数据目录中的文件", minPos: 3, maxPos: 4, run: runGameImport, human: humanGameImport},
-		{name: "import-game", args: "<mumu|ldplayer> <source> <target> <package> [--data PATH] [--overwrite]", summary: "从源模拟器导入 APK、OBB 和选定的资源", minPos: 4, maxPos: 4, flags: []flagSpec{{"data", kindStrings, "PATH", "Android/data/包名 下要复制的资源路径，可重复指定"}, {"overwrite", kindBool, "", "更新已安装的游戏并覆盖导入范围内的同名资源"}}, final: true, run: runGameImport, human: humanGameImport},
+		{name: "game-sources", summary: "列出本机 MuMu、雷电实例；用 --target 指定新引擎实例时，还列出本机的经典 ModAVD 实例", flags: []flagSpec{optImportTarget}, run: runGameImport, human: humanGameImport},
+		{name: "game-apps", args: "<mumu|ldplayer|modavd> <source>", summary: "启动所选源实例并列出第三方应用", minPos: 2, maxPos: 2, flags: []flagSpec{optImportTarget}, run: runGameImport, human: humanGameImport},
+		{name: "game-files", args: "<mumu|ldplayer|modavd> <source> <package> [path]", summary: "查看游戏公开数据目录中的文件", minPos: 3, maxPos: 4, flags: []flagSpec{optImportTarget}, run: runGameImport, human: humanGameImport},
+		{name: "import-game", args: "<mumu|ldplayer|modavd> <source> <target> <package> [--data PATH] [--overwrite]", summary: "从源模拟器或本机经典实例导入 APK、OBB 和资源", minPos: 4, maxPos: 4, flags: []flagSpec{{"data", kindStrings, "PATH", "Android/data/包名 下要复制的资源路径，可重复指定（ModAVD 源会搬整个目录，不适用）"}, {"overwrite", kindBool, "", "更新已安装的游戏并覆盖导入范围内的同名资源"}}, final: true, partial: true, run: runGameImport, human: humanGameImport},
 		{
 			name: "delete", args: "<i> [<j> …] --yes", summary: "删除已关机的实例（连同游戏数据）",
 			details: "删掉 avd\\mas_<i>.avd（含数据盘）、mas_<i>.ini 和 mas-avd.json 里的记录。实例在运行或正在开关机时拒绝。" +
@@ -263,7 +342,7 @@ func init() {
 		},
 		{
 			name: "clone", args: "<i> [--title T]", summary: "把一台已关机的实例复制成一台新实例（连同游戏、登录状态和设置）",
-			details: "新实例用最小的空闲编号（所以有自己的端口和 adb 序列号），其余设置照源实例：内存、核数、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
+			details: "新实例用最大编号之后的第一个空编号（后面没有了才用前面的空位；所以有自己的端口和 adb 序列号），其余设置照源实例：内存、核数、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
 				"--title 给新实例起名，不给就叫它的实例名。数据盘整份复制，两台互不影响，所以要和源实例差不多大的可用空间；不够就报错（precheck_failed），什么都不复制。" +
 				"源实例在运行或正在开关机时拒绝（busy）。复制失败或按 Ctrl+C 取消时，复制到一半的新实例会删掉。" +
 				"两台的安卓设备标识（Android ID、GSF ID）一样，同时开着登同一个游戏账号可能被顶掉。",
@@ -274,14 +353,14 @@ func init() {
 		},
 		{
 			name: "start", args: "<i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]", summary: "开机，等 Android 开完并做好开机后的设置",
-			details: "默认无头启动，--window 带窗口。运行中不能换：实例已经在运行（或正被另一次 start 开着）时，" +
-				"带了 --window 或 --headless 而它不是这种方式，就报错（busy），不接管也不重启，要换先 stop 再 start；" +
+			details: "默认无头启动，--window 带窗口（新引擎的窗口由窗口程序提供）。运行中不能换成无头：实例已经在运行（或正被另一次 start 开着）时，" +
+				"带了 --headless 而它带窗口运行，就报错（busy），不接管也不重启，要换先 stop 再 start；带 --window 而它是无头运行的，经典引擎报错，新引擎直接接上窗口程序；" +
 				"两个都不带就照它现在的方式接管。第一次开机还会做首次初始化。" +
 				"按 Ctrl+C 或 --timeout 到点都只是不再等：模拟器不会被结束，会接着开机。" +
 				"之后再运行一次 start 会接管它，把这次开机还没做完的设置补完（包括首次初始化和客体库补丁）。" +
 				"实例已经在运行、设置也都做完时，只重做每次开机都做的设置。" +
 				"返回前确认 /sdcard 能写进文件（一般这时早已就绪，不多花时间；最多再等 60 秒，到点只警告）。" +
-				"实例还没有 arm64 执行桥时，设置做完后自动装上（中间关机再开机一两次）；--no-bridge 这次不装，" +
+				"经典实例还没有 arm64 执行桥时，设置做完后自动装上（中间关机再开机一两次）；--no-bridge 这次不装，" +
 				"用 bridge uninstall 卸过或新建时带 --no-bridge 的实例不装，接管已经在运行的实例时也不装。" +
 				"--launch 包名[/Activity] 在上面都做完以后打开这个应用（桌面快捷方式、脚本里「开机并直接进游戏」用）：" +
 				"只给包名就打开它的桌面启动入口，给了 Activity（.Main 或完整类名）就直接打开那个；打开后等它到前台，最多 30 秒；只给了包名而它本来就是前台时不再发 am start，直接算成功。" +
@@ -333,33 +412,35 @@ func init() {
 			run: runReportConfig, human: humanReportConfig,
 		},
 		{
-			name: "collect-info", args: "[--instance N]… [--out-dir 目录] [--stage-dir 目录] [--keep-stage] [--no-explorer]",
+			name: "collect-info", args: "[--instance N]… [--out-dir 目录] [--stage-dir 目录] [--keep-stage] [--no-explorer] [--bugreport]",
 			summary: "收集问题信息，打成 zip",
 			details: "打成「ModAVD-问题信息-<时间>.zip」，默认放桌面，再打开资源管理器选中它（--no-explorer 不打开）。" +
 				"--stage-dir 是暂存目录的父目录（默认 %TEMP%），--keep-stage 保留暂存目录。每一节单独收，出错写进 summary.txt 接着收下一节。" +
+				"运行中的实例还会带上系统记录的应用崩溃和无响应（dropbox，普通 shell 权限，不需要 root）。" +
+				"--bugreport 再让每台运行中的实例生成一份完整系统报告（很慢，每台最多 5 分钟；文件几十 MB；不需要 root）。" +
 				"只读：不收磁盘镜像，不收 AUTO-MAS 的配置和账号数据，不起 adb server、不碰 5037。目前只支持 Windows。",
-			flags: []flagSpec{optOutDir, optStageDir, optKeepStage, optNoExplorer, optInstance}, final: true,
+			flags: []flagSpec{optOutDir, optStageDir, optKeepStage, optNoExplorer, optInstance, optBugReport}, final: true,
 			run: runCollectInfo, human: humanCollectInfo,
 		},
 		{
-			name: "components", args: "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256]",
+			name: "components", args: componentsArgs,
 			summary:  "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）",
 			details:  componentDetails,
-			flags:    append(slices.Clone(fetchFlags), flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"}),
-			posNames: []string{"status、source、fetch、import-playstore 或 import-ksu", "下载源或要导入的文件"}, maxPos: -1,
+			flags:    componentFlags,
+			posNames: []string{"status、source、fetch、prune-legacy、import-playstore 或 import-ksu", "下载源或要导入的文件"}, maxPos: -1,
 			final: true,
 			run:   runComponents, human: formatComponents,
 		},
 		{
 			name: "window", args: "<i> show|hide", summary: "显示或隐藏实例的窗口",
-			details:  "只对带窗口开机的实例有效；无头开机的实例没有窗口。藏起来以后照旧渲染、照旧能截图，任务栏上没有它的按钮；也可以用老板键（set --boss-key）藏起、叫回。",
+			details:  "只对带窗口的实例有效；无头开机的实例没有窗口。新引擎的窗口属于窗口程序：运行中还没有窗口时，show 会先把它起起来（已经有就不重复起）。藏起来以后照旧渲染、照旧能截图，任务栏上没有它的按钮；也可以用老板键（set --boss-key）藏起、叫回。",
 			posNames: []string{"实例编号", "show 或 hide"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runWindow, human: humanOf(formatWindow),
 		},
 		{
 			name: "bridge", args: "<i> install|uninstall|verify|restore|keep-current|recover-installer|keep-stock-installer", summary: "装、卸、检查 arm64 执行桥，恢复应用安装器",
-			details: "用 modavd 或管理器开机时会自动装上，一般不用手动跑。调用包里的 tools\\modavd-bridge.ps1：" +
+			details: "新引擎的 Google Play 实例默认不用桥。整包带有新引擎双库且启用 KernelSU 时，关机后用 install 启用、uninstall 停用，核对后再关机。verify 只读核对运行中的实例，restore 恢复原厂转译入口并开机。以下仅适用于经典引擎：用 modavd 或管理器开机时会自动装上，一般不用手动跑。调用包里的 tools\\modavd-bridge.ps1：" +
 				"install 需要时关机再开机，装上；已经装了的只在载荷有变时更新。uninstall 卸掉桥、开机标记和装桥时加的 asg，" +
 				"并记下以后开机不再自动装（退回更早的版本之前要先卸）；再 install 就恢复。" +
 				"实例原来关着的，做完再关掉；开着的，中间冷启动后照原来的方式开回来（带窗口或无头）。" +
@@ -370,15 +451,15 @@ func init() {
 		},
 		{
 			name: "playstore", args: "<i> install|uninstall|status|gsfid", summary: "装、卸、查看 Google Play 商店，取 GSF ID",
-			details: "商店的五个文件取自 Google 官方的 Google Play 版系统镜像（和实例的镜像同一期），要先在根目录补全：" +
-				"components fetch --play-store（下载）或 components import-playstore（用自己的文件）；没有就报 not_ready（details.reason 为 playstore_files_missing）。" +
-				"装在执行桥带来的可写系统镜像覆盖层里，所以实例要有执行桥。install 放入商店和 Google 签名的 Play 服务、GSF、合作伙伴设置，" +
+			details: "新建的新引擎实例自带商店，status 在关机时也返回 built-in，不支持 install 和 uninstall。经典引擎从 Android 14 Google Play 镜像取文件，先运行 " +
+				playStoreFiles + "（details.reason 为 playstore_files_missing）。" +
+				"经典引擎需要执行桥和五个文件。经典实例上，install 放入商店和 Google 签名的 Play 服务、GSF、合作伙伴设置，" +
 				"藏起镜像自带的同名占位应用，再冷启动一次生效；uninstall 去掉 Google Play 装的更新、删掉这些文件，冷启动后恢复占位应用。" +
 				"实例原来关着的，做完再关掉（没做成也关掉）；开着的，冷启动后照原来的方式开回来（带窗口或无头）。" +
 				"install 中途失败时撤回这次放进去的文件；撤不干净的记为只装了一部分（list 的 play_store_partial），用 uninstall 移除或再 install 补全。" +
-				"status：只读，实例要开着。gsfid：取这台实例的 GSF ID（十进制和十六进制，--json 是 decimal、hex），" +
+				"移植的商店要在开机时查询 status。gsfid：取这台实例的 GSF ID（十进制和十六进制，--json 是 decimal、hex），" +
 				"设备未经 Play 保护机制认证时到 " + emu.PlayStoreUncertifiedURL + " 登记；实例要开着，还没有 ID 时报 not_ready（details.reason 为 no_gsf_id），开着网等一两分钟再试。" +
-				"没有执行桥的报 not_ready（details.reason 为 no_bridge）。装了商店的实例不能卸执行桥，要先卸商店。新建的实例都不带商店。",
+				"经典实例没有执行桥的报 not_ready（details.reason 为 no_bridge）。装了商店的实例不能卸执行桥，要先卸商店。",
 			posNames: []string{"实例编号", "install、uninstall、status 或 gsfid"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runPlayStore, human: humanPlayStore, exit: exitPlayStore,
@@ -390,8 +471,7 @@ func init() {
 				"install 会为该实例单独生成带 ksuinit 和 kernelsu.ko 的 ramdisk（不改全局系统镜像），冷启动装入 ksud、KernelSU Manager 和 meta-overlayfs，再冷启动一次使其生效。" +
 				"uninstall 移除实例的 KernelSU ramdisk 恢复原版启动（加 --purge --yes 清理受管理的 KernelSU 数据和管理器应用）。" +
 				"module install 支持一次导入多个 .zip 模块（如 ReZygisk 与 Vector/LSPosed），自动按依赖顺序刷入并冷启动一次生效；加 --no-reboot 可暂不重启。" +
-				"已知问题：启用以后实例每次关机会多等几秒，下次开机会多做一遍磁盘检查，原因还在查（ModAVD/ModAVD#309）；" +
-				"启用以后系统调用会变慢，这台实例的性能会比不启用时低一些（ModAVD/ModAVD#311）。",
+				"已知问题：启用以后系统调用会变慢，这台实例的性能会比不启用时低一些（ModAVD/ModAVD#311）。",
 			flags: []flagSpec{
 				{name: "yes", kind: kindBool, help: "确认清理 KernelSU 客体数据"},
 				{name: "purge", kind: kindBool, help: "uninstall 时同时清理受管理的 KernelSU 数据和 KernelSU Manager"},
@@ -400,6 +480,12 @@ func init() {
 			posNames: []string{"实例编号", "install、uninstall、status、modules 或 module"}, minPos: 2, maxPos: -1,
 			final: true,
 			run:   runKernelSU, human: humanKernelSU, exit: exitKernelSU,
+		},
+		{
+			name: "app-root", args: "<i> on|off|auto|status", summary: "允许给应用 root（新引擎）",
+			details:  "默认关闭，auto 目前等于 off。on 安装随包的 KernelSU 管理应用，由你选择授权。拿到 root 的应用能读写整台实例的数据，部分游戏可能查到 KernelSU 应用。off 卸载管理应用、清除授权并重启。关机时修改，下次开机生效。",
+			posNames: []string{"实例编号", "on、off、auto 或 status"}, minPos: 2, maxPos: 2, final: true,
+			run: runAppRoot, human: humanOf(formatAppRoot),
 		},
 		{
 			name: "gles32", args: "<i> on|off|status", summary: "实验功能：让实例报告 GLES 3.2（只改报的版本）",
@@ -417,7 +503,7 @@ func init() {
 			run:   runGLES32, human: humanOf(formatGLES32), exit: exitGLES32,
 		},
 		{
-			name: "disk", args: "<i> trim|info|compact", summary: "磁盘回收：触发回收或整理把客体已删文件占的空间还给宿主；看数据盘大小",
+			name: "disk", args: "<i> trim|info|compact|reclaim [--yes]", summary: "经典和新引擎均可查看数据盘占用、开机后触发回收、关机后整理，或一次回收并整理",
 			details: "trim：在客体的数据盘（/data）上触发一次回收（FITRIM，经 vold 空闲维护），" +
 				"让模拟器释放已删除文件在数据盘镜像里占着的空间。实例要开着并已开机完成；" +
 				"命令成功只表示已触发，不等待客体回收完成，也不确认回收成功。" +
@@ -425,8 +511,14 @@ func init() {
 				"info：报数据盘的逻辑大小、在宿主上实际占的空间，以及（实例关机时）已分配的大小和估计能回收多少；" +
 				"实例开着时已分配和可回收的数要关机后才有，只读，不改任何东西。" +
 				"compact：关机状态下把数据盘覆盖层重写一遍、丢掉已释放的簇、把文件缩小；" +
-				"转换后先校验（check + compare）再原子替换，原盘在替换成功前不动；实例有快照时拒绝。",
-			posNames: []string{"实例编号", "trim、info 或 compact"}, minPos: 2, maxPos: 2,
+				"转换后先校验（check + compare）再原子替换，原盘在替换成功前不动；实例有快照时拒绝。" +
+				"reclaim：删了游戏以后一次做完整套，不用自己开机回收再关机整理：" +
+				"实例关着就先后台无头开机（做完正常的开机后设置），回收并等客体回收做完，正常关机，再整理，保持关机；" +
+				"实例开着时要加 --yes 才关机，做完（整理没做成也是）按原来的方式（带窗口或无头）开回来。" +
+				"引擎不支持回收时直接报不支持，不开机；等回收最多 5 分钟，到点照常整理，结果里标回收没确认完成。" +
+				"开机没有 root 时（新引擎 Play 实例关了 KernelSU）做不了回收：关着的只整理，开着的不回收、关机整理后再开回来，结果里写明没回收。",
+			flags:    []flagSpec{optDiskYes},
+			posNames: []string{"实例编号", "trim、info、compact 或 reclaim"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runDisk, human: formatDiskHuman,
 		},
@@ -544,7 +636,7 @@ func humanOf[T any](f func(io.Writer, *T)) func(io.Writer, any) {
 
 // ---- results defined by the CLI ----------------------------------------------------------------------------------
 
-// StatusResult is the `status` subset of emu.InstanceInfo (same JSON names, every field always present like there).
+// StatusResult is the `status` subset of emu.InstanceInfo (same JSON names and engine-specific fields).
 type StatusResult struct {
 	Index         int        `json:"index"`
 	Name          string     `json:"name"`
@@ -569,7 +661,9 @@ type StatusResult struct {
 	AdbAddress string    `json:"adb_address"`
 	Ports      emu.Ports `json:"ports"`
 	// DataSpace: emu.InstanceInfo.DataSpace (the data disk on the host, /data's free space after the last boot)
-	DataSpace emu.DataSpace `json:"data_space"`
+	DataSpace   emu.DataSpace      `json:"data_space"`
+	DataGrowth  *emu.DataGrowth    `json:"data_growth,omitempty"`
+	NextAppRoot *emu.AppRootStatus `json:"next_app_root,omitempty"`
 }
 
 // ErrorInfo is an error in JSON: the envelope's "error" and each stop --all failure.
@@ -635,6 +729,35 @@ type ComponentsStatusResult struct {
 	PlayStore components.PlayStoreStatus `json:"play_store"`
 	// KernelSU is the optional KernelSU component's five files (not one of Components: never counted as missing).
 	KernelSU components.KernelSUStatus `json:"kernelsu"`
+	// Next is the new engine's own state, only for --engine next. Absent
+	// otherwise, so a plain status (the classic list) is unchanged.
+	Next *NextEngineStatus `json:"next,omitempty"`
+	// SystemImage: both system images and which of them is installed, only where Android 17 may stand in for
+	// Android 14 and Android 14 is not installed (the same field as check's). Absent otherwise.
+	SystemImage *emu.SystemImageInfo `json:"system_image,omitempty"`
+}
+
+// NextEngineStatus is components status of the new engine itself: the files its
+// directory is made of (launcher, qemu, acceleration probe) and its self-built
+// marker with the reason a state is not OK.
+type NextEngineStatus struct {
+	Dir    string             `json:"dir"`
+	Files  []NextEngineFile   `json:"files"`
+	Marker EngineMarkerStatus `json:"marker"`
+}
+
+// NextEngineFile is one of the new engine's programs, relative to its directory.
+type NextEngineFile struct {
+	Name    string `json:"name"`
+	Present bool   `json:"present"`
+}
+
+// EngineMarkerStatus is the new engine's self-built marker as components
+// status shows it.
+type EngineMarkerStatus struct {
+	State   string `json:"state"`
+	OK      bool   `json:"ok"`
+	Problem string `json:"problem"`
 }
 
 // ComponentsSourceResult is `components source`: the saved per-user choice.
@@ -649,7 +772,7 @@ type ComponentsSourceResult struct {
 // ---- request building (pure, tested directly) --------------------------------------------------------------------
 
 func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
-	req := emu.CreateRequest{Title: inv.strOpt("title")}
+	req := emu.CreateRequest{Title: inv.strOpt("title"), Engine: engine.DefaultForHost(), LogToInstance: true}
 	var err error
 	req.Language, req.TimeZone, err = regionalOptions(inv)
 	if err != nil {
@@ -676,12 +799,29 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 		return req, err
 	}
 	req.DataPartitionGB = gb
+	if inv.isSet("data-encryption") {
+		v := strings.ToLower(strings.TrimSpace(inv.strOpt("data-encryption")))
+		if v == avd.DataEncryptionEncrypted {
+			v = ""
+		}
+		if v != avd.DataEncryptionNone && v != "" {
+			return req, errs.Newf(errs.InvalidArgument, "--data-encryption 只能写 encrypted 或 %q", avd.DataEncryptionNone)
+		}
+		req.DataEncryption = &v
+	}
 	req.FPS = intPtrOpt(inv, "fps")
 	req.Resolution = intPtrOpt(inv, "resolution")
 	if req.DPI, err = dpiOpt(inv); err != nil {
 		return req, err
 	}
 	req.Orientation = strPtrOpt(inv, "orientation")
+	if inv.isSet("engine") && inv.strOpt("engine") != "" { // --engine "" is as good as omitted
+		k, ok := engine.Parse(inv.strOpt("engine"))
+		if !ok {
+			return req, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", inv.strOpt("engine"))
+		}
+		req.Engine = k
+	}
 	req.NoBridge = inv.boolOpt("no-bridge")
 	req.StockInstaller = inv.boolOpt("stock-installer")
 	if inv.isSet("timeout") {
@@ -692,7 +832,7 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 		req.Timeout = time.Duration(n) * time.Second
 	}
 	if inv.isSet("resume") {
-		for _, o := range []string{"index", "title", "memory", "cpu", "data-gb", "fps", "resolution", "dpi", "orientation", "language", "timezone", "no-bridge"} {
+		for _, o := range []string{"index", "title", "memory", "cpu", "data-gb", "data-encryption", "fps", "resolution", "dpi", "orientation", "language", "timezone", "no-bridge", "engine"} {
 			if inv.isSet(o) {
 				return req, errs.Newf(errs.Usage, "--resume 只重做初始化，不能再给 --%s", o)
 			}
@@ -703,6 +843,11 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 		}
 		req.Index = &i
 		req.Resume = true
+		req.Engine = "" // not an engine choice: the instance already has one
+		return req, nil
+	}
+	if _, err := avd.NewInstanceSpec(req.Engine); err != nil {
+		return req, err
 	}
 	return req, nil
 }
@@ -864,7 +1009,8 @@ func statusOf(in *emu.InstanceInfo) *StatusResult {
 	return &StatusResult{Index: in.Index, Name: in.Name, Status: in.Status, Running: in.Running, Booted: in.Booted, Window: in.Window,
 		Busy: in.Busy, PID: in.PID, Creation: in.Creation, CreationError: in.CreationError, CreationLog: in.CreationLog,
 		CreationProgress: in.CreationProgress, SetupStep: in.SetupStep, SetupProgress: in.SetupProgress,
-		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace}
+		SetupUnfinished: in.SetupUnfinished, Serial: in.Serial, AdbAddress: in.AdbAddress, Ports: in.Ports, DataSpace: in.DataSpace,
+		DataGrowth: in.DataGrowth, NextAppRoot: in.NextAppRoot}
 }
 
 // ---- run functions -----------------------------------------------------------------------------------------------
@@ -934,12 +1080,26 @@ func runCreate(c *cmdCtx) (any, error) {
 	if count > 1 {
 		return createBatch(c, m, req, count)
 	}
-	req.Progress = func(p emu.Progress) { c.log.Infof("%s", createProgressLine(p)) }
+	req.Progress = createProgressLogger(c.log, "")
 	in, err := m.Create(c.ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	return in, nil
+}
+
+// createProgressLogger reports transitions at Info and keeps repeat boot
+// polls available with --verbose. It does not change the progress events.
+func createProgressLogger(log *logx.Logger, prefix string) func(emu.Progress) {
+	var last string
+	return func(p emu.Progress) {
+		if p.Step == "boot" && last == p.Step && !p.BootComplete {
+			log.Debugf("%s%s", prefix, createProgressLine(p))
+		} else {
+			log.Infof("%s%s", prefix, createProgressLine(p))
+		}
+		last = p.Step
+	}
 }
 
 // createProgressLine is one progress line of create: "新建中 35%：…" until the setup is done.
@@ -1051,14 +1211,15 @@ func createCount(inv *invocation) (int, error) {
 		return 0, errs.Newf(errs.InvalidArgument, "--count 要给 1–9 的整数，收到 %d", n)
 	}
 	if n > 1 && (inv.isSet("index") || inv.isSet("resume")) {
-		return 0, errs.New(errs.Usage, "--count 不能和 --index、--resume 一起用：一次建几台时编号按空闲的从小到大取").
+		return 0, errs.New(errs.Usage, "--count 不能和 --index、--resume 一起用：一次建几台时按空闲编号的顺序取").
 			WithAdvice(findCommand("create").usageAdvice())
 	}
 	return n, nil
 }
 
-// createBatch creates n instances one after another, on the n smallest free indexes taken up front (none when fewer
-// are free). One at a time: each create boots its instance for the setup, so only one of them takes memory at once.
+// createBatch creates n instances one after another, on the n free indexes FreeIndexes takes up front (after the
+// highest, then the gaps; none when fewer are free). One at a time: each create boots its instance for the setup,
+// so only one of them takes memory at once.
 // Before each the disk holding the instances must have the space a boot needs; when it has not, that one and the rest
 // are not made. A failed create does not stop the next.
 func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBatchResult, error) {
@@ -1091,7 +1252,7 @@ func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBat
 		if req.Title != "" {
 			r.Title = fmt.Sprintf("%s %d", req.Title, k+1)
 		}
-		r.Progress = func(p emu.Progress) { c.log.Infof("[%d/%d] %s", k+1, n, createProgressLine(p)) }
+		r.Progress = createProgressLogger(c.log, fmt.Sprintf("[%d/%d] ", k+1, n))
 		in, err := m.Create(c.ctx, r)
 		if err == nil && in == nil {
 			err = errs.Newf(errs.Internal, "实例 %d 新建没有返回结果", i)
@@ -1377,7 +1538,8 @@ func runCollectInfo(c *cmdCtx) (any, error) {
 	return report.Collect(c.ctx, r, report.CollectOptions{
 		Instances: indices, OutDir: c.inv.strOpt("out-dir"), StageDir: c.inv.strOpt("stage-dir"),
 		KeepStage: c.inv.boolOpt("keep-stage"), NoExplorer: c.inv.boolOpt("no-explorer"),
-		Progress: func(msg string) { c.log.Infof("%s", msg) },
+		BugReport: c.inv.boolOpt("bugreport"),
+		Progress:  func(msg string) { c.log.Infof("%s", msg) },
 	})
 }
 
@@ -1413,8 +1575,11 @@ func runComponents(c *cmdCtx) (any, error) {
 	if len(c.inv.pos) > 0 {
 		action = strings.ToLower(c.inv.pos[0])
 	}
-	if action != "fetch" && action != "status" && action != "source" && action != "import-playstore" && action != "import-ksu" {
-		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch、import-playstore 或 import-ksu，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
+	if action != "fetch" && action != "status" && action != "source" && action != "prune-legacy" && action != "import-playstore" && action != "import-ksu" {
+		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch、prune-legacy、import-playstore 或 import-ksu，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
+	}
+	if action != "prune-legacy" && c.inv.isSet("yes") {
+		return nil, errs.New(errs.Usage, "--yes 只用于 components prune-legacy").WithAdvice(findCommand("components").usageAdvice())
 	}
 	if action != "import-ksu" && c.inv.isSet("lkm-sha256") {
 		return nil, errs.New(errs.Usage, "--lkm-sha256 只用于 components import-ksu")
@@ -1456,9 +1621,29 @@ func runComponents(c *cmdCtx) (any, error) {
 	if len(c.inv.pos) > 1 {
 		return nil, errs.Newf(errs.Usage, "components %s 只接受一个参数", action).WithAdvice(findCommand("components").usageAdvice())
 	}
+	if action == "prune-legacy" {
+		for _, f := range fetchFlags {
+			if c.inv.isSet(f.name) {
+				return nil, errs.Newf(errs.Usage, "%s 只用于 components fetch", "--"+f.name).
+					WithAdvice(findCommand("components").usageAdvice())
+			}
+		}
+		r, err := c.deps.resolveRoot(c.inv.root)
+		if err != nil {
+			return nil, err
+		}
+		if !c.inv.boolOpt("yes") {
+			// Without --yes: only what could be cleaned.
+			return components.Legacy(r)
+		}
+		return components.PruneLegacy(r)
+	}
 	if action == "status" {
 		var given []string
 		for _, f := range fetchFlags {
+			if f.name == optEngine.name {
+				continue // status takes --engine too
+			}
 			if c.inv.isSet(f.name) {
 				given = append(given, "--"+f.name)
 			}
@@ -1467,12 +1652,42 @@ func runComponents(c *cmdCtx) (any, error) {
 			return nil, errs.Newf(errs.Usage, "%s 只用于 components fetch", strings.Join(given, "、")).
 				WithAdvice(findCommand("components").usageAdvice())
 		}
+		kind, err := engineOption(c.inv)
+		if err != nil {
+			return nil, err
+		}
 		r, err := c.deps.resolveRoot(c.inv.root)
 		if err != nil {
 			return nil, err
 		}
-		return &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
-			PlayStore: components.PlayStoreState(r), KernelSU: components.KernelSUState(r)}, nil
+		if !c.inv.isSet("engine") && r.NextOnlyPackage() {
+			kind = engine.Next
+		}
+		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
+			KernelSU: components.KernelSUState(r)}
+		if root.CurrentPlatform().ManualSDKAdvice() != "" {
+			res.PlayStore = components.BuiltInPlayStore(r)
+			return res, nil
+		}
+		if kind != engine.Next {
+			// Where Android 17 may stand in for Android 14 and Android 14 is not installed: both images and which
+			// of them is there. A root that has Android 14 prints what it always did.
+			res.SystemImage = emu.SystemImageInfoFor(emu.ImageChoiceOf(r))
+			res.PlayStore = components.PlayStoreState(r)
+		} else {
+			res.PlayStore = components.BuiltInPlayStore(r)
+			next := &NextEngineStatus{Dir: r.EngineEmulatorDir()}
+			for _, f := range r.NextEngineFiles() {
+				next.Files = append(next.Files, NextEngineFile{Name: f.Name, Present: f.Present})
+			}
+			_, state := root.ReadEngineMarker(r.EngineEmulatorDir())
+			next.Marker = EngineMarkerStatus{
+				State: string(state), OK: state == root.EngineMarkerOK, Problem: state.CheckProblem(),
+			}
+			res.Next = next
+			res.Components = emu.ComponentStatuses(r.EngineComponents(root.NextEngineName))
+		}
+		return res, nil
 	}
 	if c.inv.boolOpt("kernelsu") {
 		for _, option := range fetchFlags {
@@ -1533,6 +1748,21 @@ func componentsSourceResult(s components.SourceSettings) *ComponentsSourceResult
 	return &ComponentsSourceResult{Source: source, Mirror: s.Mirror, MirrorURLs: urls, Configured: s.Set}
 }
 
+// engineOption reads --engine for components status and fetch.
+func engineOption(inv *invocation) (engine.Kind, error) {
+	if !inv.isSet("engine") {
+		return engine.Kind(root.CurrentPlatform().SDKEngine()), nil
+	}
+	kind, ok := engine.Parse(inv.strOpt("engine"))
+	if !ok {
+		return "", errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", inv.strOpt("engine"))
+	}
+	if _, err := avd.EngineSpec(kind); err != nil {
+		return "", err
+	}
+	return kind, nil
+}
+
 // fetchOptions checks every option of components fetch (before the root is looked up) and wires the output: the
 // script's messages and progress lines go to the log, progress at most every 2 s like update; the license text and
 // the question are written whatever the log level (raw on stderr, or one log line each with --json).
@@ -1547,6 +1777,24 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 		KeepDownloads: inv.boolOpt("keep-downloads"), Mirror: inv.strOpt("mirror"), MirrorURLs: inv.strsOpt("mirror-url"),
 		PlayStore: inv.boolOpt("play-store"),
 		Log:       c.log,
+	}
+	kind := engine.DefaultForHost()
+	if inv.isSet("engine") && inv.strOpt("engine") != "" {
+		var err error
+		kind, err = engineOption(inv)
+		if err != nil {
+			return o, err
+		}
+	}
+	if _, err := avd.NewInstanceSpec(kind); err != nil {
+		return o, err
+	}
+	if o.PlayStore && root.CurrentPlatform().Windows() {
+		return o, errs.New(errs.Usage, root.ClassicImageDownloadRetired)
+	}
+	o.EngineNext = kind == engine.Next
+	if o.EngineNext {
+		o.PlayStore = false
 	}
 	// --mirror / --mirror-url win. Otherwise the saved per-user source; with none saved, someone at a console is
 	// asked once (and the answer saved), while --accept-license (automation), --json and a stdin that is not a
@@ -1712,6 +1960,24 @@ func runPlayStore(c *cmdCtx) (any, error) {
 	return m.PlayStore(c.ctx, i, action)
 }
 
+func runAppRoot(c *cmdCtx) (any, error) {
+	i, err := parseIndex(c.inv.pos[0])
+	if err != nil {
+		return nil, err
+	}
+	action := strings.ToLower(c.inv.pos[1])
+	switch action {
+	case "on", "off", "auto", "status":
+	default:
+		return nil, errs.New(errs.Usage, "只能是 on、off、auto 或 status").WithAdvice(findCommand("app-root").usageAdvice())
+	}
+	m, err := c.mgr()
+	if err != nil {
+		return nil, err
+	}
+	return m.AppRoot(c.ctx, i, action)
+}
+
 func runGLES32(c *cmdCtx) (any, error) {
 	i, err := parseIndex(c.inv.pos[0])
 	if err != nil {
@@ -1766,17 +2032,22 @@ func exitPlayStore(data any, json bool) int {
 	return 0
 }
 
-// runDisk dispatches `disk <i> <action>` (trim, info, compact); add a case per new action.
+// runDisk dispatches `disk <i> <action>` (trim, info, compact, reclaim); add a case per new action.
 func runDisk(c *cmdCtx) (any, error) {
 	i, err := parseIndex(c.inv.pos[0])
 	if err != nil {
 		return nil, err
 	}
 	action := strings.ToLower(c.inv.pos[1])
+	yes := c.inv.boolOpt("yes")
 	switch action {
-	case "trim", "info", "compact":
+	case "trim", "info", "compact", "reclaim":
 	default:
-		return nil, errs.Newf(errs.Usage, "第二个参数只能是 trim、info 或 compact，收到「%s」", c.inv.pos[1]).
+		return nil, errs.Newf(errs.Usage, "第二个参数只能是 trim、info、compact 或 reclaim，收到「%s」", c.inv.pos[1]).
+			WithAdvice(findCommand("disk").usageAdvice())
+	}
+	if yes && action != "reclaim" {
+		return nil, errs.New(errs.Usage, "--yes 只用于 disk <i> reclaim（实例开着时确认关机）").
 			WithAdvice(findCommand("disk").usageAdvice())
 	}
 	m, err := c.mgr()
@@ -1790,6 +2061,20 @@ func runDisk(c *cmdCtx) (any, error) {
 		return m.DiskInfo(c.ctx, i)
 	case "compact":
 		return m.DiskCompact(c.ctx, i)
+	case "reclaim":
+		lastStep, lastPct := "", -5
+		return m.DiskReclaim(c.ctx, i, emu.DiskReclaimOptions{Yes: yes, Progress: func(p emu.Progress) {
+			// One line per step; for a long rewrite report local progress every 5%.
+			if p.Step == "reclaim_compact" {
+				if p.StepPercent/5 != lastPct/5 {
+					c.log.Infof("整理进度 %d%%：%s", p.StepPercent, p.Message)
+					lastPct = p.StepPercent
+				}
+			} else if p.Step != lastStep && p.Step != "done" {
+				c.log.Infof("%s", p.Message)
+			}
+			lastStep = p.Step
+		}})
 	}
 	return nil, errs.Newf(errs.Internal, "disk 动作 %s 没有实现", action)
 }
@@ -1954,18 +2239,40 @@ func runUpdate(c *cmdCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Stage changes are logged by the updater itself (with their progress fields); downloads here, about every 2 s,
-	// the first of each download and the last.
+	// Stage changes are logged by the updater. Report counted download and
+	// Classic retention progress at the start, every ~2 s, and at completion.
 	var last time.Time
 	lastStage := ""
 	opt.Progress = func(p update.Progress) {
+		// In the installing stage, the counted events are the Classic copy;
+		// ordinary swap messages have no byte total and already get logged.
+		if p.Stage != "downloading" && (p.Stage != "installing" || p.Total <= 0) {
+			lastStage = ""
+			return
+		}
 		first := p.Stage != lastStage
 		lastStage = p.Stage
-		if p.Stage != "downloading" || (!first && time.Since(last) < 2*time.Second && p.Done != p.Total) {
+		if !first && time.Since(last) < 2*time.Second && p.Done != p.Total {
 			return
 		}
 		last = time.Now()
-		c.log.LogFields(logx.Info, fmt.Sprintf("%s：%.1f%%（%.1f / %.1f MB）", p.Message, p.Percent,
+		message := p.Message
+		if p.Stage == "installing" && p.Done == p.Total {
+			const copied = "已复制已安装的经典引擎"
+			message = copied
+			if !c.inv.json {
+				message = i18n.T(copied)
+			}
+			// Only the copy finished. The swap can still fail; keep the
+			// structured byte counter and its stage exactly as before.
+			c.log.LogFields(logx.Info, fmt.Sprintf("%s（%.1f / %.1f MB）", message,
+				float64(p.Done)/(1<<20), float64(p.Total)/(1<<20)), p.Fields())
+			return
+		}
+		if p.Stage == "installing" && !c.inv.json {
+			message = i18n.T(message)
+		}
+		c.log.LogFields(logx.Info, fmt.Sprintf("%s：%.1f%%（%.1f / %.1f MB）", message, p.Percent,
 			float64(p.Done)/(1<<20), float64(p.Total)/(1<<20)), p.Fields())
 	}
 	u := update.New(r, c.log, opt)
@@ -2096,6 +2403,9 @@ func formatUpdateStatus(w io.Writer, r *update.Status) {
 	if r.Message != "" {
 		fmt.Fprintln(w, r.Message)
 	}
+	if r.Advice != "" {
+		fmt.Fprintln(w, r.Advice)
+	}
 }
 func runMCP(c *cmdCtx) (any, error) {
 	r, rerr := c.deps.resolveRoot(c.inv.root)
@@ -2149,6 +2459,11 @@ const globalUsage = "modavd [--root <目录>] [--json] [--quiet] [--verbose] <�
 func entryOf(c *command) HelpEntry {
 	e := HelpEntry{Name: c.name, Usage: c.usage(), Summary: c.summary, Details: c.details, Options: []HelpOption{}}
 	for _, f := range c.flags {
+		if f.name == optEngine.name {
+			if _, ok := engine.For(engine.Next); !ok {
+				continue // the new engine cannot run here: its option stays out of help
+			}
+		}
 		flag := "--" + f.name
 		if f.arg != "" {
 			flag += " " + f.arg

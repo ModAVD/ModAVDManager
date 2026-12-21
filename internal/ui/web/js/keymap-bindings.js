@@ -1,0 +1,180 @@
+import { h, btn, showError } from './dom.js';
+import { t } from './i18n.js';
+import { openDialog } from './ui.js';
+
+export const keys = () => [
+  ...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(k => ['Key' + k, k]),
+  ...[...'0123456789'].map(k => ['Digit' + k, k]),
+  ['Space', t('空格')], ['Enter', 'Enter'], ['Tab', 'Tab'], ['Escape', 'Esc'], ['Backspace', 'Backspace'],
+  ['ArrowUp', '↑'], ['ArrowDown', '↓'], ['ArrowLeft', '←'], ['ArrowRight', '→'],
+  ['MouseRight', t('鼠标右键')], ['MouseBack', t('鼠标后退键')], ['MouseForward', t('鼠标前进键')],
+];
+
+export function keyLabel(tr) {
+  if (tr.type === 'modifier') return tr.key === 'Control' ? 'Ctrl' : tr.key;
+  const names = new Map(keys());
+  if (tr.type === 'directional') return [tr.up, tr.down, tr.left, tr.right].map(k => names.get(k) || k).join(' / ');
+  return [...(tr.modifiers || []).map(m => m === 'Control' ? 'Ctrl' : m), names.get(tr.code) || tr.code].join(' + ');
+}
+
+export function reservedShortcut(code, modifiers) {
+  const alt = modifiers.includes('Alt');
+  return (code === 'Escape' && (alt || modifiers.includes('Control'))) ||
+    (alt && (code === 'Tab' || code === 'Space'));
+}
+
+// Capture only while this button has focus. Use the physical code and the
+// modifiers at key-down, then wait for that same key's release to commit.
+export function captureKey(select, mods, error) {
+  let listening = false, pending;
+  const label = h('span', { class: 'dlg-sub', role: 'status', hidden: true });
+  const record = btn('btn btn-secondary', t('录入按键'), () => {
+    if (listening) { cancel(); return; }
+    record.focus();
+    listening = true;
+    error.hidden = true;
+    record.textContent = t('取消录入');
+    record.setAttribute('aria-pressed', 'true');
+    label.hidden = false;
+    label.textContent = t('按下再松开一个键，可同时按 Ctrl、Shift 或 Alt。');
+  });
+  function cancel() {
+    listening = false;
+    pending = null;
+    label.hidden = true;
+    record.textContent = t('录入按键');
+    record.setAttribute('aria-pressed', 'false');
+  }
+  record.onblur = cancel;
+  record.onkeydown = e => {
+    if (!listening) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat || pending || ['Shift', 'Control', 'Alt'].includes(e.key)) return;
+    const code = e.code;
+    if (e.isComposing || e.key === 'Process' || e.metaKey || e.getModifierState('AltGraph') ||
+        !keys().some(([k]) => k === code && !k.startsWith('Mouse'))) {
+      showError(error, { message: t('请选择列表中的键盘按键。') });
+      return;
+    }
+    const modifiers = mods.map(m => m.value).filter(key => e.getModifierState(key));
+    if (reservedShortcut(code, modifiers)) {
+      showError(error, { message: t('该组合键由 Windows 保留') });
+      return;
+    }
+    error.hidden = true;
+    pending = { code, modifiers };
+    label.textContent = t('松开 {key} 完成录入。', { key: keyLabel(pending) });
+  };
+  record.onkeyup = e => {
+    if (!listening) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!pending || e.code !== pending.code) return;
+    select.value = pending.code;
+    for (const m of mods) m.checked = pending.modifiers.includes(m.value);
+    cancel();
+  };
+  return { record, label };
+}
+
+export function macroSummary(m) {
+  const ms = steps => steps.reduce((n, s) => n + (s.durationMs || 0), 0);
+  if (m.onRelease) return t('按下 {down} 步（{pressMs} 毫秒）· 松开 {up} 步（{releaseMs} 毫秒）· {width} × {height}', {
+    ...m.viewport, down: m.onPress.length, up: m.onRelease.length, pressMs: ms(m.onPress), releaseMs: ms(m.onRelease),
+  });
+  return t('{count} 步 · {width} × {height} · {ms} 毫秒', { ...m.viewport, count: m.onPress.length, ms: ms(m.onPress) });
+}
+
+function actionLabel(a, macro) {
+  switch (a.type) {
+    case 'tap': return t('点按') + ' · ' + a.durationMs + ' ms';
+    case 'hold': return t('按住');
+    case 'swipe': return t('滑动') + ' · ' + a.durationMs + ' ms';
+    case 'joystick': return t('摇杆');
+    case 'ldPlayerJoystick': return t('方向盘');
+    case 'systemKey': return a.key === 'HOME' ? t('Android 主页') : t('Android 返回');
+    case 'guestKey': return a.mode === 'pulse' ? t('短按 Android 返回') : t('按住 Android 返回');
+    case 'sequence': return t('连续点按') + ' · ' + a.steps.reduce((n, s) => n + s.durationMs, 0) + ' ms';
+    case 'macroRef': return (macro.onRelease ? t('两段宏') : t('宏')) + ' · ' + macro.name;
+    default: return a.type;
+  }
+}
+
+export function bindingPoints(action, macro) {
+  if (action.center || action.point) return [action.center || action.point];
+  if (action.from) return [action.from, action.to];
+  const steps = macro ? [...macro.onPress, ...(macro.onRelease || [])] : action.steps || [];
+  return steps.flatMap(s => s.point ? [s.point] : s.from ? [s.from, s.to] : []);
+}
+
+// Draw the working coordinates in the file, never a vendor button label
+// position. System actions stay in the list without synthetic coordinates.
+export function inspectBindings(profile, macros = []) {
+  const v = profile.viewport;
+  const library = new Map(macros.map(m => [m.id, m]));
+  const entries = profile.bindings.map(({ trigger, action }) => {
+    const macro = library.get(action.macroId);
+    return { trigger: keyLabel(trigger), label: actionLabel(action, macro), radius: action.radius,
+      points: bindingPoints(action, macro), swipe: action.type === 'swipe' };
+  });
+  const scale = Math.min(1200 / v.width, 680 / v.height);
+  const canvas = h('canvas', { width: Math.max(1, Math.round(v.width * scale)),
+    height: Math.max(1, Math.round(v.height * scale)), 'aria-label': t('参考画面') });
+  const detail = h('div', { class: 'keymap-point-detail', role: 'status' });
+  const buttons = entries.map((entry, i) => btn('btn btn-ghost', [
+    h('strong', { text: entry.trigger }), h('span', { text: entry.label }),
+  ], () => select(i)));
+  const list = h('div', { class: 'keymap-point-list' }, buttons);
+  const title = h('p', { class: 'dlg-sub', text: t('源画面 {width} × {height}，旋转 {rotation}°', v) });
+  openDialog({ title: profile.name, cls: 'dlg-keymap-points', body: h('div', { class: 'dlg-body keymap-points' },
+    list, h('div', { class: 'keymap-point-view' }, title, h('div', { class: 'keymap-map' }, canvas), detail)) });
+  function select(index) {
+    buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
+    const { trigger, label, points, radius, swipe } = entries[index];
+    const coords = pt => Math.round(pt[0] * (v.width - 1)) + ', ' + Math.round(pt[1] * (v.height - 1));
+    detail.replaceChildren(h('strong', { text: trigger + ' · ' + label }),
+      points.length > 0 && h('p', { text: points.map(coords).join(' → ') }));
+    const g = canvas.getContext('2d'), w = canvas.width, height = canvas.height;
+    const color = key => getComputedStyle(canvas).getPropertyValue(key).trim();
+    g.clearRect(0, 0, w, height);
+    const path = ([x, y]) => [x * (w - 1), y * (height - 1)];
+    g.beginPath();
+    g.strokeStyle = color('--line');
+    g.lineWidth = 2;
+    for (let i = 1; i < 6; ++i) {
+      g.moveTo(w * i / 6, 0); g.lineTo(w * i / 6, height);
+      g.moveTo(0, height * i / 6); g.lineTo(w, height * i / 6);
+    }
+    g.stroke();
+    if (!points.length) return;
+    g.fillStyle = color('--text-3');
+    entries.forEach((e, i) => {
+      if (index === i || !e.points.length) return;
+      g.beginPath();
+      g.arc(...path(e.points[0]), 9, 0, Math.PI * 2);
+      g.fill();
+    });
+    if (radius || swipe) {
+      g.beginPath();
+      g.strokeStyle = color('--accent-text');
+      g.lineWidth = 4;
+      if (radius) g.arc(...path(points[0]), radius * Math.min(w, height), 0, 2 * Math.PI);
+      else { g.moveTo(...path(points[0])); g.lineTo(...path(points[1])); }
+      g.stroke();
+    }
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = 'bold 23px sans-serif';
+    points.forEach((pt, i) => {
+      const xy = path(pt);
+      g.beginPath();
+      g.fillStyle = color('--accent-text');
+      g.arc(...xy, 21, 0, 2 * Math.PI);
+      g.fill();
+      g.fillStyle = color('--surface');
+      g.fillText(i + 1, ...xy);
+    });
+  }
+  select(0);
+}

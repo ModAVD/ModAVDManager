@@ -1,20 +1,24 @@
 package emu
 
-// adb for callers: one guest shell command (MCP tool) and the `modavd adb <i> ...` passthrough. Both go to the
-// private server only (AUTO-MAS AvdHostAdb), never 5037.
-
 import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/errs"
+	"modavd/internal/guest"
 	"modavd/internal/host"
 )
+
+// adb for callers: one guest shell command (MCP tool) and the `modavd adb <i> ...` passthrough. Both go to the
+// private server only (AUTO-MAS AvdHostAdb), never 5037.
 
 const passthroughServerWait = 20 * time.Second
 
@@ -89,4 +93,110 @@ func (m *Manager) AdbPassthrough(ctx context.Context, i int, args []string, stdi
 // hasConsole: this process is attached to a console (a child then shares it and opens no window of its own).
 func hasConsole() bool {
 	return host.GetConsoleWindow() != 0
+}
+
+// Waits for the servers to listen, as in AUTO-MAS ensure_adb_server / ensure_script_adb_server.
+const (
+	privateServerWait = 20 * time.Second
+	scriptServerWait  = 10 * time.Second
+)
+
+// EnsureServers starts the private adb server and the scripts' adb server (detached) when not running.
+//
+// Both are started by us, detached: a server that a script's adb client spawns inherits that client's output pipe,
+// and whoever reads the pipe then waits until the server exits. A port held by something that is not adb is
+// errs.PortConflict (change adbServerPort / scriptAdbServerPort in mas-avd.json).
+func (m *Manager) EnsureServers(ctx context.Context) (*ServersResult, error) {
+	res := &ServersResult{AdbServerPort: m.Root.AdbServerPort(), ScriptAdbServerPort: m.Root.ScriptAdbServerPort()}
+	up, err := m.ADB.EnsureServer(ctx, privateServerWait)
+	if err != nil {
+		return nil, err
+	}
+	res.AdbServerUp = up
+	if err := ctxErr(ctx); err != nil {
+		return nil, err
+	}
+	up, err = m.ADB.EnsureScriptServer(ctx, scriptServerWait)
+	if err != nil {
+		return nil, err
+	}
+	res.ScriptAdbServerUp = up
+	if !res.AdbServerUp {
+		m.Log.Warnf("私有 adb server（端口 %d）%.0f 秒内没起来", res.AdbServerPort, privateServerWait.Seconds())
+	}
+	if !res.ScriptAdbServerUp {
+		m.Log.Warnf("脚本专用 adb server（端口 %d）%.0f 秒内没起来", res.ScriptAdbServerPort, scriptServerWait.Seconds())
+	}
+	return res, nil
+}
+
+// bootCompleted: `getprop sys.boot_completed` says 1. reregister=false while the instance is booting (it has not
+// registered with the private server yet, which is normal then).
+func (m *Manager) bootCompleted(ctx context.Context, i int, timeout time.Duration, reregister bool) bool {
+	booted, _ := m.bootProbe(ctx, i, timeout, reregister)
+	return booted
+}
+
+// bootProbe is bootCompleted plus answered: the getprop ran in the guest at all (adb exit 0), so the device was
+// reachable even when it printed nothing.
+func (m *Manager) bootProbe(ctx context.Context, i int, timeout time.Duration, reregister bool) (booted, answered bool) {
+	res := m.ADB.Run(ctx, adb.RunOptions{Serial: m.Root.Ports().Serial(i), Timeout: timeout, Reregister: reregister},
+		"shell", "getprop", "sys.boot_completed")
+	return res.Code == 0 && strings.TrimSpace(res.Out) == "1", res.Code == 0
+}
+
+// ---- guest commands ----------------------------------------------------------------------------------------------
+
+func (m *Manager) shell(ctx context.Context, i int, command string, timeout time.Duration) adb.Result {
+	if timeout == 0 {
+		timeout = 30 * time.Second
+	}
+	return m.ADB.Shell(ctx, m.Root.Ports().Serial(i), command, timeout)
+}
+
+// su runs a guest script as root on userdebug images and on Play images with KernelSU.
+// Avoid adb root, which restarts adbd and drops the scripts' own adb connections.
+func (m *Manager) su(ctx context.Context, i int, script string, timeout time.Duration) adb.Result {
+	if strings.Contains(script, "'") {
+		return adb.Result{Code: -1, Out: "客体脚本里不能有单引号"}
+	}
+	return m.shell(ctx, i, "su 0 sh -c '"+script+"'", timeout)
+}
+
+// push copies a host file into the guest; a failure is logged as a warning.
+func (m *Manager) push(ctx context.Context, i int, local, remote string) bool {
+	res := m.ADB.Run(ctx, adb.RunOptions{Serial: m.Root.Ports().Serial(i), Timeout: 60 * time.Second, Reregister: true},
+		"push", local, remote)
+	if res.Code != 0 {
+		m.Log.Warnf("实例 %d 推送 %s 失败: %s", i, filepath.Base(local), tail(res.Out, 300))
+	}
+	return res.Code == 0
+}
+
+// pushGuestScript writes an embedded guest script to a host temp file and pushes it to /data/local/tmp.
+func (m *Manager) pushGuestScript(ctx context.Context, i int, name string) (string, bool) {
+	local, err := guest.LocalFile(filepath.Join(os.TempDir(), "modavd-guest"), name)
+	if err != nil {
+		m.Log.Warnf("实例 %d 写客体脚本 %s 失败: %v", i, name, err)
+		return "", false
+	}
+	remote := guest.Remote(name)
+	return remote, m.push(ctx, i, local, remote)
+}
+
+// guestIO is how the IME step reaches the guest: `adb shell <command>` and other adb commands of one instance. The
+// real one goes through Manager; tests use a fake guest.
+type guestIO struct {
+	shell func(command string, timeout time.Duration) adb.Result
+	adb   func(timeout time.Duration, args ...string) adb.Result
+}
+
+func (m *Manager) guestIO(ctx context.Context, i int) guestIO {
+	return guestIO{
+		shell: func(command string, timeout time.Duration) adb.Result { return m.shell(ctx, i, command, timeout) },
+		adb: func(timeout time.Duration, args ...string) adb.Result {
+			return m.ADB.Run(ctx, adb.RunOptions{Serial: m.Root.Ports().Serial(i), Timeout: timeout, Reregister: true},
+				args...)
+		},
+	}
 }

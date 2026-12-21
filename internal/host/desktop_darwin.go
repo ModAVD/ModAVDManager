@@ -6,9 +6,8 @@ import "modavd/internal/macos"
 
 type ManagerWindow = macos.ManagerWindow
 
-func ManagerDataDir() string                 { return macos.ManagerDataDir() }
-func managerRootIdentity(path string) string { return macos.ManagerRootIdentity(path) }
-func ManagerBundleRoot(exe string) string    { return macos.ManagerBundleRoot(exe) }
+func ManagerDataDir() string              { return macos.ManagerDataDir() }
+func ManagerBundleRoot(exe string) string { return macos.ManagerBundleRoot(exe) }
 func LaunchManagerWindow(url string, chrome bool) (*ManagerWindow, error) {
 	return macos.LaunchManagerWindow(url, chrome)
 }

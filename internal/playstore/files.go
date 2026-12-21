@@ -1,5 +1,5 @@
 // Package playstore prepares pinned Google Play files and supports Windows instance installation (ModAVD/ModAVD#125).
-// Host-specific component tables live in profile.go; macOS currently only prepares API35 ARM64 files. Windows instances run
+// Host-specific component tables live in profile.go; macOS currently only prepares API35 ARM64 files. Classic Windows instances run
 // Google's "Google APIs" image, which has Google Play services but no store; the store comes from Google's "Google
 // Play" image of the same release (system-images;android-34;google_apis_playstore;x86_64 r14), downloaded on the
 // user's computer like the other Google components and never shipped by ModAVD.
@@ -71,9 +71,12 @@ func ExtractedBytes() int64 {
 }
 
 // Manifest is the file list the guest script reads: "<name> <guest path> <sha256>" per line, LF.
-func Manifest() string {
+func Manifest() string { return ManifestFor(Files) }
+
+// ManifestFor describes exactly the files pushed for this engine.
+func ManifestFor(files []File) string {
 	s := ""
-	for _, f := range Files {
+	for _, f := range files {
 		s += f.Name + " " + path.Clean(f.Guest()) + " " + f.SHA256 + "\n"
 	}
 	return s

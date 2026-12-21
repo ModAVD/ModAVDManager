@@ -86,6 +86,29 @@ func TestSettingsWordsInALine(t *testing.T) {
 	}
 }
 
+func TestMovedInstanceMessages(t *testing.T) {
+	const dir = "new folder\\avd\\mas_1.avd"
+	const backup = dir + "\\.modavd-root-move-original-42.bak"
+	for _, tc := range []struct{ level, in, want string }{
+		{"信息", "实例 1 已核对并修正密钥盘的后备路径，原盘副本保存在 " + backup,
+			"Verified and repaired the key disk backing path for instance 1. The original disk was backed up to " + backup},
+		{"警告", "实例 1 没能预先改用相对磁盘路径：密钥盘副本的后备路径验证失败",
+			"Could not set a relative disk path for instance 1: Could not verify the backing path of the key disk copy."},
+		{"信息", "根目录已移动，实例 1 的登记路径已更新为 " + dir,
+			"The root folder moved. Updated the registered path of instance 1 to " + dir},
+	} {
+		if got := Translate(English, tc.in); got != tc.want {
+			t.Errorf("job message = %q, want %q", got, tc.want)
+		}
+		var buf bytes.Buffer
+		line := "09:04:05 [" + tc.level + "] " + tc.in + "\n"
+		want := "09:04:05 [" + Translate(English, tc.level) + "] " + tc.want + "\n"
+		if _, err := Writer(&buf, English).Write([]byte(line)); err != nil || buf.String() != want {
+			t.Errorf("CLI message = %q, %v", buf.String(), err)
+		}
+	}
+}
+
 func TestParseFormat(t *testing.T) {
 	segs := parseFormat("a %d b %[3]s c %%d %v %.1f%%")
 	var verbs []string

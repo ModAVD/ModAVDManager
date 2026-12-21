@@ -111,7 +111,7 @@ test('game import reflects parent selection in loaded and newly opened resource 
     'ui.js': dialogs(r),
     'i18n.js': { t: text => text },
     'store.js': { instance: i => ({ index: i }) },
-    'format.js': { quoted: (_inst, i) => String(i) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n), importPartialHint: d => d.join(','), importUnreadableHint: n => String(n) },
     'actions.js': { importGames: (...args) => imports.push(JSON.parse(JSON.stringify(args))) },
     'api.js': {
       api: { get: async () => [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }] },
@@ -155,6 +155,303 @@ test('game import reflects parent selection in loaded and newly opened resource 
   assert.deepEqual(r.errors, []);
 });
 
+// The dialog asks for the sources of its own instance (?target=) and sends that instance with every browse, so the
+// back end can leave out a local source for a classic target (and refuse to start one): stubbed here the way the back
+// end answers, a classic target 3 sees no local ModAVD source and a new-engine target 4 does.
+test('game import lists the sources for its own target and browses with it', async () => {
+  const run = async target => {
+    const r = { dialogs: [], toasts: [], errors: [] };
+    const urls = [];
+    const browses = [];
+    const { mod } = await load('game-import.js', {
+      'dom.js': dom,
+      'ui.js': dialogs(r),
+      'i18n.js': { t: text => text },
+      'store.js': { instance: i => ({ index: i }) },
+      'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n), importPartialHint: d => d.join(','), importUnreadableHint: n => String(n) },
+      'actions.js': { importGames: noop },
+      'api.js': {
+        api: {
+          get: async url => {
+            urls.push(url);
+            const local = url.endsWith('?target=4') ? [{ kind: 'modavd', index: 1, name: 'Local' }] : [];
+            return [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }, ...local];
+          },
+        },
+        request: async (_method, _url, body) => { browses.push(JSON.parse(JSON.stringify(body))); return ['example.game']; },
+      },
+    }, { AbortController });
+    await mod.openGameImport(target);
+    const { body } = r.dialogs[0].options;
+    const source = all(body).find(el => el.tagName === 'SELECT');
+    const labels = all(source).filter(el => el.tagName === 'OPTION').map(el => el.textContent);
+    return { urls, browses, labels, source, errors: r.errors };
+  };
+  const classic = await run(3);
+  assert.deepEqual(classic.urls, ['/api/game-sources?target=3']);
+  assert.equal(classic.labels.some(text => text.includes('本机 ModAVD')), false, classic.labels.join('|'));
+  assert.equal(classic.labels.length, 2);
+  const next = await run(4);
+  assert.deepEqual(next.urls, ['/api/game-sources?target=4']);
+  assert.equal(next.labels.some(text => text.includes('本机 ModAVD')), true, next.labels.join('|'));
+  next.source.value = '1';
+  await next.source.onchange();
+  assert.deepEqual(next.browses, [{ player: 'modavd', source: 1, target: 4, names: true }]);
+  assert.deepEqual(next.errors, []);
+});
+test('game import hint says a local instance moves the whole directories', async () => {
+  const r = { dialogs: [], toasts: [], errors: [] };
+  const { mod } = await load('game-import.js', {
+    'dom.js': dom,
+    'ui.js': dialogs(r),
+    'i18n.js': { t: text => text },
+    'store.js': { instance: i => ({ index: i }) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n), importPartialHint: d => d.join(','), importUnreadableHint: n => String(n) },
+    'actions.js': { importGames: noop },
+    'api.js': {
+      api: { get: async () => [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' },
+        { kind: 'modavd', index: 0, name: 'Local' }] },
+      request: async () => ['example.game'],
+    },
+  }, { AbortController });
+  await mod.openGameImport(3);
+  const { body } = r.dialogs[0].options;
+  const source = all(body).find(el => el.tagName === 'SELECT');
+  const hint = () => all(body).find(el => el.tagName === 'P').textContent;
+  source.value = '0';
+  await source.onchange();
+  assert.match(hint(), /Android\/data 里勾选的文件夹会原样复制/);
+  source.value = '1';
+  await source.onchange();
+  assert.match(hint(), /整份 Android\/data\/<包名> 和 Android\/obb\/<包名>/);
+  assert.match(hint(), /覆盖导入/);
+  assert.doesNotMatch(hint(), /勾选的文件夹会原样复制/);
+  source.value = '0';
+  await source.onchange();
+  assert.match(hint(), /Android\/data 里勾选的文件夹会原样复制/);
+  assert.deepEqual(r.errors, []);
+});
+
+// The confirm step of an import: one line with the time of the ticked apps and resource folders, asked of the back end at
+// every change. A local ModAVD source's listing has the sizes, so they go back with the request; for MuMu and LDPlayer
+// the back end counts them on the source, so the request names the apps and the folders. While it counts the line says
+// so; an answer for an older tick is dropped; a request that fails only leaves the line out. The page's own words.
+const tstub = { t: (text, vars) => vars ? text.replace(/\{(\w+)\}/g, (_, k) => vars[k]) : text };
+
+async function estimateDialog({ estimate, rows, players = [{ kind: 'modavd', index: 1, name: 'Local' }] } = {}) {
+  const r = { dialogs: [], toasts: [], errors: [], imports: [] };
+  const estimates = [];
+  const apps = [
+    { package: 'a.game', name: 'A', apk_bytes: 1000, resource_bytes: 9000 },
+    { package: 'b.game', name: 'B', apk_bytes: 100, resource_bytes: 0 },
+  ];
+  const resources = new Map([
+    ['', [{ name: 'files', directory: true }, { name: 'obb', directory: true }]],
+    ['files', [{ name: 'Unity', directory: true }, { name: 'save.dat', directory: false }]],
+  ]);
+  const { mod } = await load('game-import.js', {
+    'dom.js': dom,
+    'ui.js': dialogs(r),
+    'i18n.js': tstub,
+    'store.js': { instance: i => ({ index: i }) },
+    'format.js': { quoted: (_inst, i) => String(i), fmtBytes: n => String(n), importPartialHint: d => d.join(','), importUnreadableHint: n => String(n) },
+    'actions.js': { importGames: (...args) => r.imports.push(JSON.parse(JSON.stringify(args))) },
+    'api.js': {
+      api: { get: async () => players },
+      request: async (method, url, body, opts) => {
+        if (url === '/api/game-sources/estimate') {
+          estimates.push({ body: JSON.parse(JSON.stringify(body)), signal: opts?.signal });
+          return estimate(estimates.length - 1);
+        }
+        if (body.package == null && rows) return rows;
+        if (body.player === 'modavd') return apps;
+        return body.package == null ? ['a.game', 'b.game'] : resources.get(body.path);
+      },
+    },
+  }, { AbortController });
+  await mod.openGameImport(4);
+  const { body } = r.dialogs[0].options;
+  const source = all(body).find(el => el.tagName === 'SELECT');
+  source.value = '0';
+  await source.onchange();
+  return {
+    r, estimates, source, body,
+    bodies: () => estimates.map(e => e.body),
+    eta: all(body).find(el => el.className.includes('game-import-eta')),
+    tick(index, checked = true) {
+      const input = all(body).filter(el => el.tagName === 'INPUT' && !el.getAttribute('aria-label'))[index + 1]; // [0] is the overwrite box; the folders' boxes have a label
+      input.checked = checked;
+      input.onchange();
+    },
+    check: path => all(body).find(el => el.getAttribute('aria-label') === path),
+    detail: name => all(body).find(el => el.tagName === 'DETAILS' && el.firstChild.textContent === name),
+    async expand(tree) { tree.open = true; await tree.ontoggle(); },
+    submit: () => r.dialogs[0].options.onSubmit(),
+  };
+}
+const mumuPlayers = [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }];
+
+test('game import confirm step shows the time of the ticked apps of a local source', async () => {
+  const d = await estimateDialog({ estimate: async () => ({ seconds: 300 }) });
+  assert.ok(d.eta, 'the line is in the dialog');
+  assert.equal(d.eta.hidden, true, 'nothing ticked: no line');
+  d.tick(0);
+  assert.equal(d.eta.hidden, false);
+  assert.equal(d.eta.textContent, '正在估算…', 'while the answer is on its way');
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 5 分钟');
+  assert.deepEqual(d.bodies(), [{ player: 'modavd', source: 1, target: 4,
+    games: [{ package: 'a.game', apk_bytes: 1000, resource_bytes: 9000 }] }]);
+  d.tick(1);
+  await turns();
+  assert.deepEqual(d.bodies()[1].games.map(g => g.package), ['a.game', 'b.game']);
+  d.tick(0, false);
+  d.tick(1, false);
+  await turns();
+  assert.equal(d.eta.hidden, true, 'nothing ticked again');
+  assert.equal(d.estimates.length, 3, 'unticking the last one asks nothing');
+  assert.deepEqual(d.r.errors, []);
+});
+
+test('game import estimate line: the words for a minute, minutes and hours', async () => {
+  for (const [seconds, text] of [[20, '预计用时：不到 1 分钟'], [89, '预计用时：约 1 分钟'], [307, '预计用时：约 5 分钟'], [4500, '预计用时：约 1 小时 15 分钟'], [7200, '预计用时：约 2 小时']]) {
+    const d = await estimateDialog({ estimate: async () => ({ seconds }) });
+    d.tick(0);
+    await turns();
+    assert.equal(d.eta.textContent, text);
+  }
+});
+
+test('game import estimate line keeps the answer of the last tick and gives up the ones before', async () => {
+  const waiting = [];
+  const d = await estimateDialog({ estimate: () => new Promise(resolve => waiting.push(resolve)) });
+  d.tick(0);
+  d.tick(1);
+  await turns();
+  assert.equal(d.estimates[0].signal.aborted, true, 'the first request is given up when the ticks change');
+  assert.equal(d.estimates[1].signal.aborted, false);
+  waiting[1]({ seconds: 600 }); // the answer for both apps comes first
+  await turns();
+  waiting[0]({ seconds: 120 }); // the one for the first app alone, late
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 10 分钟');
+  // a source change drops what was in flight
+  const late = [];
+  const again = await estimateDialog({ estimate: () => new Promise(resolve => late.push(resolve)) });
+  again.tick(0);
+  again.source.value = '';
+  await again.source.onchange();
+  assert.equal(again.estimates[0].signal.aborted, true);
+  late[0]({ seconds: 300 });
+  await turns();
+  assert.equal(again.eta.hidden, true);
+});
+
+// Closing the dialog gives the count up too: the page does not keep a request the back end would answer to nobody.
+test('game import gives up the estimate request when the dialog closes', async () => {
+  const waiting = [];
+  const d = await estimateDialog({ estimate: () => new Promise(resolve => waiting.push(resolve)) });
+  d.tick(0);
+  await turns();
+  assert.equal(d.estimates[0].signal.aborted, false, 'the count is on its way');
+  d.r.dialogs[0].close();
+  assert.equal(d.estimates[0].signal.aborted, true, 'closing the dialog gives up the count');
+  waiting[0]({ seconds: 300 });
+  await turns();
+  assert.equal(d.eta.textContent, '正在估算…', 'a late answer changes nothing');
+});
+
+test('game import estimate line is left out when the request fails, and never holds the import back', async () => {
+  const failing = await estimateDialog({ estimate: async () => { throw new Error('boom'); } });
+  failing.tick(0);
+  assert.equal(failing.eta.textContent, '正在估算…');
+  await turns();
+  assert.equal(failing.eta.hidden, true);
+  assert.deepEqual(failing.r.errors, [], 'a failed hint is not an error toast');
+  assert.deepEqual(failing.r.toasts, []);
+  failing.submit();
+  assert.equal(failing.r.imports.length, 1, 'the import goes ahead');
+  // after an answer, a failing tick hides the old line instead of keeping a stale time
+  let n = 0;
+  const flaky = await estimateDialog({ estimate: async () => { if (n++) throw new Error('boom'); return { seconds: 300 }; } });
+  flaky.tick(0);
+  await turns();
+  assert.equal(flaky.eta.hidden, false);
+  flaky.tick(1);
+  await turns();
+  assert.equal(flaky.eta.hidden, true);
+  // an estimate that never comes (a source that counts for minutes) leaves the line saying so and the import free
+  const slow = await estimateDialog({ estimate: () => new Promise(() => {}) });
+  slow.tick(0);
+  await turns();
+  assert.equal(slow.eta.textContent, '正在估算…');
+  slow.submit();
+  assert.equal(slow.r.imports.length, 1);
+  assert.equal(slow.estimates[0].signal.aborted, true, 'the import gives up the count the page waits for');
+});
+
+test('game import estimate of a MuMu or LDPlayer app: the app and its folders go to the back end', async () => {
+  const d = await estimateDialog({ estimate: async () => ({ seconds: 700 }), players: mumuPlayers });
+  assert.equal(d.eta.hidden, true);
+  d.tick(0);
+  assert.equal(d.eta.textContent, '正在估算…');
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 12 分钟');
+  // an app with no folder picked still has its APK and OBB to move
+  assert.deepEqual(d.bodies(), [{ player: 'mumu', source: 2, installation: 'fixture', target: 4, games: [{ package: 'a.game', data: [] }] }]);
+  // ticking a folder in its tree asks again, with the folder; a parent covers what is below it
+  await d.expand(all(d.body).find(el => el.tagName === 'DETAILS'));
+  d.check('files').checked = true;
+  d.check('files').onchange();
+  await turns();
+  assert.deepEqual(d.bodies().at(-1).games, [{ package: 'a.game', data: ['files'] }]);
+  await d.expand(d.detail('files'));
+  d.check('files/Unity').checked = true; // under a ticked parent: it is not sent on its own
+  d.check('files/Unity').onchange();
+  await turns();
+  assert.deepEqual(d.bodies().at(-1).games, [{ package: 'a.game', data: ['files'] }]);
+  d.check('files').checked = false;
+  d.check('files').onchange();
+  await turns();
+  assert.deepEqual(d.bodies().at(-1).games, [{ package: 'a.game', data: ['files/Unity'] }]);
+  // a second app joins; only ticked apps are asked about
+  d.tick(1);
+  await turns();
+  assert.deepEqual(d.bodies().at(-1).games, [{ package: 'a.game', data: ['files/Unity'] }, { package: 'b.game', data: [] }]);
+  // what the estimate asks is what the import sends
+  d.submit();
+  assert.deepEqual(d.r.imports[0][2], [{ package: 'a.game', overwrite: false, data: ['files/Unity'] }, { package: 'b.game', overwrite: false, data: [] }]);
+  assert.equal(d.estimates.at(-1).signal.aborted, true, 'the count of the page is given up when the import starts');
+  assert.deepEqual(d.r.errors, []);
+});
+
+test('game import estimate line goes away with the ticks of a MuMu app, and a failing count leaves it out', async () => {
+  let fail = false;
+  const d = await estimateDialog({ estimate: async () => { if (fail) throw new Error('boom'); return { seconds: 90 }; }, players: mumuPlayers });
+  d.tick(0);
+  await turns();
+  assert.equal(d.eta.textContent, '预计用时：约 2 分钟');
+  fail = true;
+  await d.expand(all(d.body).find(el => el.tagName === 'DETAILS'));
+  d.check('obb').checked = true;
+  d.check('obb').onchange();
+  await turns();
+  assert.equal(d.eta.hidden, true);
+  d.tick(0, false);
+  await turns();
+  assert.equal(d.eta.hidden, true);
+  assert.deepEqual(d.r.errors, []);
+});
+// The words of the line: the same numbers as emu.ImportDurationText (internal/emu/import_eta_test.go has this table).
+test('import estimate words: under a minute, minutes, hours', async () => {
+  const { mod } = await load('import-eta.js', { 'i18n.js': tstub });
+  for (const [sec, text] of [[NaN, '不到 1 分钟'], [-4, '不到 1 分钟'], [0, '不到 1 分钟'], [1, '不到 1 分钟'], [59.9, '不到 1 分钟'], [60, '约 1 分钟'], [89, '约 1 分钟'],
+    [90, '约 2 分钟'], [300, '约 5 分钟'], [307, '约 5 分钟'], [3569, '约 59 分钟'], [3570, '约 1 小时'], [3600, '约 1 小时'], [4800, '约 1 小时 20 分钟'],
+    [4829, '约 1 小时 20 分钟'], [7500, '约 2 小时 5 分钟'], [Infinity, '约 100 小时'], [1e12, '约 100 小时']]) {
+    assert.equal(mod.etaText(sec), text, String(sec));
+  }
+  assert.equal(mod.estimateText(300), '预计用时：约 5 分钟');
+});
 async function load(entry, stubs, context = {}) {
   const ctx = vm.createContext({ requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, setInterval: noop, URLSearchParams, console,
     matchMedia: () => ({ matches: true }), ...context });
@@ -201,7 +498,7 @@ async function panels({ running = null, localStorage } = {}) {
     'api.js': { api: { get: async () => ({}), post: async () => ({}) } },
     'ui.js': dialogs(r),
     'diagnostics.js': {
-      openComponentFetch: () => r.fetches++, activeJob: kind => (running && running.kind === kind ? running : null), latestJob: () => null, progressText: () => '42%',
+      openComponentFetch: (o) => { r.fetches++; (r.fetchArgs ||= []).push(o); }, activeJob: kind => (running && running.kind === kind ? running : null), latestJob: () => null, progressText: () => '42%',
       createExportPanel: () => ({ body: h('div', { class: 'export-stub', text: 'EXPORT' }), dispose: noop }),
       loadDiagnostics: async () => {},
       storeBox: () => ({ el: h('section', { class: 'store-box', text: 'Google Play 商店服务' }) }), fillStoreBox: noop,
@@ -212,6 +509,9 @@ async function panels({ running = null, localStorage } = {}) {
   return Object.assign(r, { P: m.mod, S: m.S });
 }
 
+const NEXT_IMAGE_NAME = '系统镜像 Android 37.0 Google Play x86_64';
+const CLASSIC_IMAGE_NAME = '系统镜像 Android 14 Google APIs x86_64';
+
 const READY = {
   ready: true,
   items: [{ id: 'accel', title: '硬件加速', ok: true, blocking: true, reason: 'ok' }, { id: 'components', title: '组件', ok: true, blocking: true, reason: 'ok' }],
@@ -220,10 +520,15 @@ const READY = {
 const MISSING = {
   ready: false,
   items: [{ id: 'accel', title: '硬件加速', ok: true, blocking: true, reason: 'ok' },
-    { id: 'components', title: '组件', ok: false, blocking: true, reason: '这个目录里缺少：平台工具（adb）、系统镜像', advice: '补全' },
+    { id: 'components', title: '组件', ok: false, blocking: true, reason: '这个目录里缺少：平台工具（adb）、系统镜像 Android 37.0 Google Play x86_64', advice: '补全' },
     { id: 'gpu', title: '显卡', ok: false, blocking: true, reason: 'no gpu' }],
-  components: [{ id: 'adb', name: '平台工具（adb）', installed: false }, { id: 'image', name: '系统镜像', installed: false },
-    { id: 'emu', name: '模拟器', installed: true }],
+  components: [{ id: 'platform-tools', name: '平台工具（adb）', installed: false },
+    { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
+    { id: 'system-image', name: NEXT_IMAGE_NAME, installed: false },
+    { id: 'classic-system-image', name: CLASSIC_IMAGE_NAME, version: '14', installed: true }],
+  system_image: { choice: false, satisfied_by: ['classic'], images: [
+    { kind: 'next', name: NEXT_IMAGE_NAME, installed: false }, { kind: 'classic', name: CLASSIC_IMAGE_NAME, installed: true }] },
+  engine_checks: [{ kind: 'classic', ready: true }, { kind: 'next', ready: false, missing: ['system-image'] }],
 };
 const OPTIONAL = { components: [], play_store: { ready: false }, kernelsu: { install_supported: true, ready: false, download_available: true } };
 
@@ -242,12 +547,44 @@ test('组件 has 电脑检查 above (the items, the required components, 补全�
   assert.match(check.textContent, /必需组件/);
   assert.match(check.textContent, /补全组件/);
   assert.match(check.textContent, /平台工具（adb）/);
-  assert.doesNotMatch(check.textContent, /Google Play|KernelSU/);
+  assert.doesNotMatch(check.textContent, /Google Play 商店服务|KernelSU 组件/);
   assert.match(optional.textContent, /Google Play 商店服务/);
   assert.match(optional.textContent, /KernelSU/);
   // 补全组件 in the 组件 row opens the license dialog
   await all(check).find(x => x.tagName === 'BUTTON' && x.textContent === '补全组件').dispatch('click');
   assert.equal(p.fetches, 1);
+});
+
+// The Store files and KernelSU are for Android 14 instances: their rows show only while one exists.
+test('the store and KernelSU rows show only while a classic instance exists', async () => {
+  const onlyNext = await panels();
+  onlyNext.S.check = READY;
+  onlyNext.S.components = OPTIONAL;
+  onlyNext.S.list = { engines: [{ kind: 'next' }], instances: [{ engine: 'next' }] };
+  onlyNext.P.openComponents();
+  assert.equal(onlyNext.P.showClassicOptions(onlyNext.S.list), false);
+  const boxes = (p) => all(parts(p).optional).filter(x => x.className === 'store-box');
+  assert.equal(boxes(onlyNext).length, 2);
+  assert.ok(boxes(onlyNext).every(x => x.hidden), 'the store and KernelSU rows are hidden');
+
+  const withClassic = await panels();
+  withClassic.S.check = READY;
+  withClassic.S.components = OPTIONAL;
+  withClassic.S.list = { engines: [{ kind: 'next' }], instances: [{ engine: 'next' }, { engine: 'classic' }] };
+  withClassic.P.openComponents();
+  assert.equal(withClassic.P.showClassicOptions(withClassic.S.list), true);
+  assert.ok(boxes(withClassic).every(x => !x.hidden), 'both rows are shown');
+  // not read yet: keep the rows rather than lose a classic instance's options
+  assert.equal(withClassic.P.showClassicOptions(null), true);
+  // a host without the new engine (macOS, Linux) has classic instances only, and macOS cannot create any: an empty
+  // folder still shows the store and KernelSU rows, the store download included
+  const noNext = await panels();
+  noNext.S.check = READY;
+  noNext.S.components = OPTIONAL;
+  noNext.S.list = { instances: [] };
+  noNext.P.openComponents();
+  assert.equal(noNext.P.showClassicOptions(noNext.S.list), true);
+  assert.ok(boxes(noNext).every(x => !x.hidden), 'both rows are shown on an empty folder of a host without the new engine');
 });
 
 test('组件 opened while the root can boot lands on the top, with no item focused', async () => {
@@ -271,6 +608,150 @@ test('组件 opened while components are missing lands on the 组件 row; a clic
   assert.doesNotMatch(focused[0].textContent, /补全组件|平台工具/);
 });
 
+// ---- the system image is a choice, Android 14 or Android 17 (ModAVD/ModAVD#576; images.js)
+
+// A CheckResult as the page reads it: the required rows are the new engine's
+// image (and, with classicRow, a classic instance's Android 14 image under its
+// own id), and engine_checks has each engine's own gate. engine: true = the new
+// engine is usable; 'marker' = its files are there but the marker does not
+// match; false = no engine beyond classic.
+// classicOnly: the root has classic instances only, so the new engine's image is no blocker (a hint for new instances)
+const IMG = ({ classic = false, next = false, adb = true, engine = true, classicRow = false, classicOnly = false } = {}) => {
+  const gate = (kind, image) => {
+    const missing = [...(adb ? [] : ['platform-tools']), ...(image ? [] : ['system-image'])];
+    // 'marker': every file is there but the engine's marker does not match: no id is missing, its emulator item fails
+    return { kind, ready: !missing.length && !(kind === 'next' && engine === 'marker'), ...(missing.length ? { missing } : {}) };
+  };
+  const met = classicOnly ? adb && classic : adb && next && engine !== 'marker' && engine !== 'missing';
+  const components = [
+    { id: 'platform-tools', name: '平台工具（adb）', version: '37.0.1', installed: adb },
+    { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
+    { id: 'system-image', name: NEXT_IMAGE_NAME, version: next ? '7' : '', installed: next },
+  ];
+  if (classicRow) components.push({ id: 'classic-system-image', name: CLASSIC_IMAGE_NAME, version: classic ? '14' : '', installed: classic });
+  return {
+    ready: met,
+    items: [{ id: 'accel', title: '硬件加速', ok: true, blocking: true, reason: 'ok' },
+      { id: 'components', title: '组件', ok: classicOnly ? adb && classic : adb && next, blocking: true, reason: met ? 'ok' : '这个目录里缺少：系统镜像', advice: met ? '' : '补全' },
+      ...(classicOnly && !next ? [{ id: 'new-instance', title: '新建实例', ok: false, blocking: false, reason: '新建实例还缺：' + NEXT_IMAGE_NAME, advice: '补全' }] : [])],
+    components,
+    ...(engine ? { engine_checks: [gate('classic', classic), gate('next', next)] } : {}),
+    ...(engine !== false ? { system_image: { choice: false, satisfied_by: [], images: [
+      { kind: 'next', name: NEXT_IMAGE_NAME, installed: next },
+      ...(classicRow ? [{ kind: 'classic', name: CLASSIC_IMAGE_NAME, installed: classic }] : []),
+    ] } } : {}),
+  };
+};
+
+const requiredRows = p => all(parts(p).groups[1]).filter(x => /comp-row/.test(x.className));
+const rowCells = row => row.childNodes.map(x => x.textContent);
+const optionalRows = p => all(parts(p).optional).filter(x => /\bcomp-row\b|\bopt-row\b/.test(x.className));
+
+test('only Android 17 installed: no banner, no 暂时不能开机, the required image row is Android 17, Android 14 is optional', async () => {
+  const p = await panels();
+  const chip = h('button');
+  p.S.check = IMG({ next: true });
+  p.S.components = OPTIONAL;
+  p.P.renderComponentsChip(chip);
+  assert.ok(!chip.classList.contains('is-alarm'));
+  assert.equal(chip.getAttribute('aria-label'), '组件');
+  p.P.openComponents();
+  const { check, optional, groups } = parts(p);
+  const sum = all(check).find(x => /check-sum/.test(x.className));
+  assert.match(sum.className, /tone-ok/);
+  assert.equal(sum.textContent, '这台电脑可以开机');
+  assert.doesNotMatch(check.textContent, /暂时不能开机|缺少|未通过/);
+  assert.equal(groups[1].childNodes[0].childNodes[0].textContent, '必需组件3 / 3 已安装');
+  assert.deepEqual(requiredRows(p).map(rowCells), [
+    ['平台工具（adb）', '37.0.1', '已安装'],
+    ['Android 模拟器（emulator）', '', '已安装'],
+    [NEXT_IMAGE_NAME, '7', '已安装'],
+  ]);
+  assert.ok(!/comp-fetch/.test(all(groups[1]).filter(x => !x.hidden).map(x => x.className).join(' ')), 'no 补全组件');
+  // No classic instance: the Android 14 image is not listed anywhere.
+  assert.equal(optionalRows(p).some(x => /Android 14/.test(x.textContent)), false);
+});
+
+test('neither image installed: the required row is the new engine\'s, 缺少, 补全组件 offers its download', async () => {
+  const p = await panels();
+  p.S.list = { engines: [{ kind: 'next' }], instances: [] };
+  const chip = h('button');
+  p.S.check = IMG();
+  p.S.components = OPTIONAL;
+  p.P.renderComponentsChip(chip);
+  assert.ok(chip.classList.contains('is-alarm'));
+  assert.match(chip.getAttribute('aria-label'), /缺少的组件：系统镜像 Android 37\.0 Google Play x86_64/);
+  p.P.openComponents();
+  const { check, groups } = parts(p);
+  assert.match(all(check).find(x => /check-sum/.test(x.className)).textContent, /暂时不能开机/);
+  assert.equal(groups[1].childNodes[0].childNodes[0].textContent, '必需组件2 / 3 已安装');
+  assert.deepEqual(requiredRows(p).map(rowCells)[2], [NEXT_IMAGE_NAME, '', '缺少']);
+  const fetch = all(groups[1]).find(x => /comp-fetch/.test(x.className));
+  assert.equal(fetch.hidden, false);
+  assert.match(fetch.textContent, /Android 17 Google Play 镜像（约 2\.2 GB）/);
+});
+
+test('the Android 14 image is a required row only with a classic instance', async () => {
+  for (const next of [false, true]) {
+    const p = await panels();
+    p.S.check = IMG({ classic: true, next });
+    p.S.components = OPTIONAL;
+    p.P.openComponents();
+    // the image on disk alone adds nothing: the rows are the new engine's
+    assert.deepEqual(requiredRows(p).map(rowCells)[2], [NEXT_IMAGE_NAME, next ? '7' : '', next ? '已安装' : '缺少']);
+    assert.equal(requiredRows(p).some(x => /Android 14/.test(x.textContent)), false);
+  }
+  const p = await panels();
+  p.S.check = IMG({ classic: false, next: true, classicRow: true });
+  p.S.components = OPTIONAL;
+  p.P.openComponents();
+  assert.deepEqual(requiredRows(p).map(rowCells).at(-1), [CLASSIC_IMAGE_NAME, '安卓 14 镜像缺失，已不再提供下载', '缺少']);
+});
+
+test('only classic instances and only the Android 14 image: no alarm, no 暂时不能开机, a hint that new instances need Android 17', async () => {
+  const p = await panels();
+  const chip = h('button');
+  p.S.check = IMG({ classic: true, classicRow: true, classicOnly: true });
+  p.S.components = OPTIONAL;
+  p.P.renderComponentsChip(chip);
+  assert.ok(!chip.classList.contains('is-alarm'));
+  assert.equal(chip.getAttribute('aria-label'), '组件');
+  p.P.openComponents();
+  const { check } = parts(p);
+  const sum = all(check).find(x => /check-sum/.test(x.className)).textContent;
+  assert.doesNotMatch(sum, /暂时不能开机/);
+  assert.match(sum, /可以开机，有提示/);
+  assert.match(check.textContent, /新建实例还缺/);
+  // the Android 17 row is for new instances only: a quiet hint, not a red 缺少
+  const row = requiredRows(p).find(x => rowCells(x)[0] === NEXT_IMAGE_NAME);
+  assert.equal(rowCells(row)[2], '新建需要');
+  assert.match(row.childNodes[2].className, /tone-idle/);
+  assert.ok(!requiredRows(p).some(x => /tone-err/.test(x.childNodes[2].className)), 'no red row');
+});
+test('one healthy engine in a mixed root keeps Components quiet and shows the other warning', async () => {
+  const p = await panels();
+  const chip = h('button');
+  p.S.check = IMG({ next: true, classic: true, classicRow: true });
+  p.S.check.engine_checks[0].ready = false;
+  p.S.check.items.push({ id: 'acceleration-classic', title: '经典引擎硬件虚拟化', ok: false, blocking: false, reason: '经典探测失败' });
+  p.S.components = OPTIONAL;
+  p.P.renderComponentsChip(chip);
+  assert.equal(chip.classList.contains('is-alarm'), false);
+  p.P.openComponents();
+  const { check } = parts(p);
+  assert.match(all(check).find(x => /check-sum/.test(x.className)).textContent, /可以开机，有提示/);
+  assert.match(check.textContent, /经典引擎硬件虚拟化.*经典探测失败/);
+});
+
+test('a broken Next marker: the required rows stay the new engine\'s', async () => {
+  const p = await panels();
+  p.S.check = IMG({ next: true, engine: 'marker', classicRow: true });
+  p.S.components = OPTIONAL;
+  p.P.openComponents();
+  const { check } = parts(p);
+  assert.match(all(check).find(x => /check-sum/.test(x.className)).textContent, /暂时不能开机/);
+  assert.deepEqual(requiredRows(p).map(rowCells).map(x => x[0]), ['平台工具（adb）', 'Android 模拟器（emulator）', NEXT_IMAGE_NAME, CLASSIC_IMAGE_NAME]);
+});
 // ---- 组件 in one style (ModAVD/ModAVD#381): a state is a pill at a row's right end, a group is a bordered list, a fold
 // is fold.js's row with the chevron at its right end
 
@@ -311,8 +792,18 @@ test('every check row says its state with a pill at its right end and has no ico
   assert.deepEqual(failed.childNodes.map(x => x.childNodes[0].textContent), ['组件', '显卡', '显卡 Vulkan']);
 });
 
+test('a host without the new engine: 补全组件 offers the classic download (about 1.5 GB)', async () => {
+  const p = await panels();
+  p.S.check = MISSING;
+  p.S.components = OPTIONAL;
+  p.P.openComponents();
+  assert.match(parts(p).check.textContent, /先显示许可协议，同意后下载（约 1\.5 GB）/);
+  assert.doesNotMatch(parts(p).check.textContent, /Android 17/);
+});
+
 test('三个框: the check items, 必需组件 with 补全组件 as its last row, 可选组件', async () => {
   const p = await panels();
+  p.S.list = { engines: [{ kind: 'next' }], instances: [] };
   p.S.check = MISSING;
   p.S.components = OPTIONAL;
   p.P.openComponents();
@@ -323,13 +814,13 @@ test('三个框: the check items, 必需组件 with 补全组件 as its last row
   const fold = comps.childNodes[0];
   assert.equal(fold.tagName, 'DETAILS');
   assert.equal(fold.open, true, 'unfolded while one is missing');
-  assert.equal(fold.childNodes[0].textContent, '必需组件1 / 3 已安装');
+  assert.equal(fold.childNodes[0].textContent, '必需组件2 / 4 已安装');
   const compRows = all(fold).filter(x => /comp-row/.test(x.className));
-  assert.deepEqual(compRows.map(x => x.childNodes.at(-1).textContent), ['缺少', '缺少', '已安装']);
+  assert.deepEqual(compRows.map(x => x.childNodes.at(-1).textContent), ['缺少', '已安装', '缺少', '已安装']);
   const last = fold.childNodes.at(-1);
   assert.match(last.className, /\brow comp-fetch\b/);
   assert.equal(last.hidden, false);
-  assert.match(last.textContent, /先显示许可协议，同意后下载（约 1\.5 GB）/);
+  assert.match(last.textContent, /先显示许可协议，同意后下载 Android 17 Google Play 镜像（约 2\.2 GB）/);
   assert.equal(all(check).filter(x => x.tagName === 'BUTTON' && x.textContent === '补全组件').length, 1, '补全组件 once');
   assert.ok(all(last).some(x => x.tagName === 'BUTTON' && x.textContent === '补全组件'));
   // the command line is not said here, and the lamp box is gone
@@ -398,7 +889,7 @@ test('while components are fetched, the 组件 row and the missing ones say 正�
   assert.match(comp.childNodes[1].className, /tone-warn/);
   assert.doesNotMatch(comp.childNodes[1].className, /is-still/);
   const compRows = all(groups[1]).filter(x => /comp-row/.test(x.className));
-  assert.deepEqual(compRows.map(x => x.childNodes.at(-1).textContent), ['正在补全', '正在补全', '已安装']);
+  assert.deepEqual(compRows.map(x => x.childNodes.at(-1).textContent), ['正在补全', '已安装', '正在补全', '已安装']);
   const fetch = all(groups[1]).find(x => /comp-fetch/.test(x.className));
   const running = all(fetch).find(x => /diag-running/.test(x.className));
   assert.equal(running.hidden, false);
@@ -430,7 +921,7 @@ test('the 组件 chip glows red while the root cannot boot and says why; plain a
   p.S.check = MISSING;
   p.P.renderComponentsChip(chip);
   assert.ok(chip.classList.contains('is-alarm'));
-  assert.equal(chip.getAttribute('aria-label'), '组件 · 这个目录现在还不能开机。缺少的组件：平台工具（adb）、系统镜像。显卡未通过');
+  assert.equal(chip.getAttribute('aria-label'), '组件 · 这个目录现在还不能开机。缺少的组件：平台工具（adb）、系统镜像 Android 37.0 Google Play x86_64。显卡未通过');
   assert.equal(chip.title, chip.getAttribute('aria-label'));
   // a blocking item other than the components alone
   p.S.check = { ready: false, items: [{ id: 'accel', title: '硬件加速', ok: false, blocking: true }], components: [] };
@@ -760,13 +1251,13 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
   const m = await load('cards.js', {
     'api.js': { api: {} },
     'dom.js': dom,
-    'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '' },
+    'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '', quoted: (_inst, i) => String(i), softwareSetting: noop },
     'actions.js': { start: i => starts.push(i), stop: noop, resumeCreate: noop },
-    'ui.js': { openMenu: noop },
+    'ui.js': { openMenu: noop, toast: noop, openDialog: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
-    'panels.js': { openActivity: noop, runCheck: noop, openComponents: (...a) => calls.push(a) },
+    'panels.js': { openActivity: noop, runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
@@ -775,6 +1266,8 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
     addEventListener: noop,
     document: { getElementById: () => new Element('input'), addEventListener: noop },
   });
+  // where a blocked boot leads is wired by app.js in the page; here it is what the test collects
+  m.ns('bootgate.js').setBootGateOpeners({ openComponents: (...a) => calls.push(a), toast: noop });
   m.mod.initGrid(new Element('div'));
   m.S.check = { ready: false, items: [], components: [] };
   const card = m.mod.makeCard(3);
@@ -854,8 +1347,10 @@ test('the icons: a puzzle piece for 组件, a speech bubble with an exclamation 
 
 test('the viewer says where to go while the root cannot boot', async () => {
   const js = await text('js/viewer.js');
-  assert.match(js, /这个目录现在还不能开机，先在顶栏「组件」里处理/);
-  assert.doesNotMatch(js, /主页上方/);
+  assert.match(js, /bootGateHint/);
+  const gate = await text('js/bootgate.js');
+  assert.match(gate, /这个目录现在还不能开机，先在顶栏「组件」里处理/);
+  assert.doesNotMatch(gate, /主页上方/);
   await turns(1);
 });
 
@@ -889,6 +1384,7 @@ test('the live viewer retries an unchanged frame once at 30 fps and keeps the ne
       return el;
     } },
     'store.js': { S: { info: {}, pending: {} }, subscribe: () => noop, instance: () => visible, rootBlocked: () => false },
+    'bootgate.js': { bootGate: () => null, bootGateHint: () => '', openBootGate: noop },
     'ui.js': { openDialog: options => {
       dialog = options;
       return { subEl: { id: 'viewer-sub' }, onClose: callbacks };
@@ -1156,7 +1652,7 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
       return el;
     } },
     'i18n.js': { t: (text, vars) => text.replace('{name}', vars?.name ?? '{name}') },
-    'store.js': { instance: () => ({ config }) },
+    'store.js': { S: {}, instance: () => ({ config }) },
     'format.js': { quoted: () => 'Instance 1' },
     'ui.js': ui,
   }, { structuredClone, setTimeout: noop, crypto: { randomUUID: () => 'fresh-' + ++ids },
@@ -1264,7 +1760,7 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   select(bench);
   assert.equal(button('保存').disabled, true);
   await button('导出所选方案').dispatch('click');
-  assert.deepEqual(downloads, ['/api/instances/1/keymap/export?profile=' + bench]);
+  assert.deepEqual(downloads, ['/api/instances/1/keymap/export?profile=' + bench + '&revision=9']);
   active.value = bench;
   active.onchange();
   await button('保存').dispatch('click');
@@ -1272,6 +1768,266 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   assert.equal(saved.enabled, true);
   await main.close();
   assert.equal(main.closed, true);
+});
+
+test('Next previews native profiles, selects only the imported copy, and recovers a disabled guest-key selection', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const base = '/api/instances/1/keymap';
+  const old = { id: 'old', name: 'Current', bindings: [] };
+  const guest = { id: 'copy', name: 'Imported', viewport: { width: 720, height: 1280, rotation: 90 },
+    bindings: [{ action: { type: 'guestKey', key: 'ESCAPE' } }] };
+  let saved = { revision: 5, enabled: true, activeProfileId: 'old', profiles: [old] };
+  const caps = { source: 'live', protocol: 1, execute: ['guestKey.v1'], edit: [], guestKeys: ['ESCAPE'],
+    runtime: { state: 'active', activeProfileId: 'old', appliedRevision: 5 } };
+  let writes = 0, previewed;
+  const { mod } = await load('keymap.js', {
+    'api.js': { api: {
+      get: async path => path === base ? structuredClone(saved) : structuredClone(caps),
+      post: async (path, data) => {
+        if (path === '/api/keymap/native-preview') {
+          previewed = data;
+          return { profiles: [guest] };
+        }
+        assert.equal(path, base + '/import?revision=5');
+        assert.equal(data, previewed);
+        writes++;
+        return { ...saved, revision: 6, profiles: [old, guest] };
+      },
+      put: async (path, draft) => {
+        assert.equal(path, base + '?revision=7');
+        assert.equal(draft.activeProfileId, '');
+        assert.equal(draft.enabled, false);
+        assert.equal(draft.profiles[0].name, 'Imported');
+        writes++;
+        return { ...draft, revision: 8 };
+      },
+    } },
+    'dom.js': dom, 'ui.js': dialogs(r), 'format.js': { quoted: () => 'Next' },
+    'store.js': { S: {}, instance: () => ({ engine: 'next', config: { width: 1280, height: 720, orientation: 'landscape' } }) },
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]) },
+  }, { Blob, structuredClone });
+  await mod.openKeymap(1);
+  const { body, actions } = r.dialogs[0].options;
+  const file = all(body).find(x => x.type === 'file');
+  const [editing, active] = all(body).filter(x => x.tagName === 'SELECT');
+  assert.match(body.textContent, /「Current」已生效（版本 5）/);
+  file.files = [new Blob(['fixture'])];
+  for (const accept of [false, true]) {
+    const pending = file.onchange();
+    await turns();
+    const dialog = r.dialogs.at(-1);
+    assert.match(dialog.options.body.textContent, /客体 Esc.*Android 返回/);
+    assert.match(dialog.options.body.textContent, /检查并适配/);
+    assert.equal(dialog.options.actions.ok.disabled, !accept);
+    if (accept) await dialog.options.actions.ok.dispatch('click');
+    else {
+      assert.match(dialog.options.body.textContent, /请打开支持 Android 返回/);
+      dialog.close();
+      caps.edit.push('guestKey.v1');
+    }
+    await pending;
+    assert.equal(writes, accept ? 1 : 0);
+    assert.equal(editing.value, accept ? 'copy' : 'old');
+    assert.equal(active.value, 'old');
+  }
+  assert.match(body.textContent, /已保存版本 6.*「Current」.*版本 5/);
+  caps.runtime = { state: 'guest_stopped' };
+  saved = { revision: 7, enabled: false, activeProfileId: 'copy', profiles: [guest] };
+  await all(body).find(x => x.textContent === '重新加载').dispatch('click');
+  assert.match(body.textContent, /模拟器已暂停或断开连接/);
+  assert.doesNotMatch(body.textContent, /已生效/);
+  const clear = all(body).find(x => x.textContent === '清除停用方案的选择');
+  assert.equal(clear.hidden, false);
+  await clear.dispatch('click');
+  assert.equal(clear.hidden, true);
+  await actions.ok.dispatch('click');
+  assert.equal(writes, 2);
+});
+
+test('key capture takes the physical code and modifiers at press and commits only on its own release', async () => {
+  const { mod } = await load('keymap-bindings.js', {
+    'dom.js': dom, 'ui.js': { openDialog: noop }, 'i18n.js': { t: s => s },
+  });
+  const select = { value: 'KeyA' };
+  const mods = ['Control', 'Shift', 'Alt'].map(value => ({ value }));
+  const error = {};
+  const { record } = mod.captureKey(select, mods, error);
+  const event = (code, keys = []) => ({ code, getModifierState: m => keys.includes(m), preventDefault: noop, stopPropagation: noop });
+  await record.dispatch('click');
+  record.onkeydown({ ...event('KeyG', ['Control', 'Shift']), key: 'g' });
+  record.onkeydown({ ...event('KeyH'), repeat: true });
+  record.onkeyup(event('ShiftLeft'));
+  assert.equal(select.value, 'KeyA');
+  record.onkeyup(event('KeyG'));
+  assert.equal(select.value, 'KeyG');
+  assert.deepEqual(mods.map(m => m.checked), [true, true, false]);
+  await record.dispatch('click');
+  for (const rejected of [event('Escape', ['Control']), event('Tab', ['Alt']), event('KeyZ', ['AltGraph']),
+    { ...event('KeyX'), isComposing: true }, { ...event('KeyE'), metaKey: true }, event('Numpad1')]) {
+    record.onkeydown(rejected);
+    record.onkeyup(rejected);
+    assert.equal(select.value, 'KeyG');
+  }
+  record.onkeydown(event('Escape'));
+  record.onblur();
+  record.onkeyup(event('Escape'));
+  assert.equal(select.value, 'KeyG');
+  await record.dispatch('click');
+  record.onkeydown(event('Escape'));
+  record.onkeyup(event('Escape'));
+  assert.equal(select.value, 'Escape');
+  assert.ok(mods.every(m => !m.checked));
+});
+
+test('the native macro preview uses independent fingers and exact release boundaries', async () => {
+  const { mod } = await load('keymap-macro-steps.js', { 'dom.js': dom, 'i18n.js': { t: s => s } });
+  const fixture = JSON.parse(await readFile(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));
+  const steps = fixture.macros[0].onPress;
+  const at = ms => [...mod.contactsAt(steps, ms).keys()];
+  assert.deepEqual(at(0), [0]);
+  assert.deepEqual(at(39), [0]);
+  assert.deepEqual(at(40), [0, 1]);
+  assert.deepEqual(at(119), [0, 1]);
+  assert.deepEqual(at(120), [0]);
+  assert.deepEqual(at(160), []);
+  const swipe = mod.newStep('swipe');
+  const spans = input => JSON.parse(JSON.stringify(mod.contactSpans(input)));
+  assert.deepEqual(spans(steps), [[0, [[0, 160]]], [1, [[40, 120]]]]);
+  assert.deepEqual(spans([...steps.slice(0, 4), { op: 'releaseMacroTouches' }, swipe]),
+    [[0, [[0, 120], [120, 220]]], [1, [[40, 120]]]]);
+  assert.deepEqual(spans([mod.newStep('wait')]), []);
+  assert.deepEqual(JSON.parse(JSON.stringify(mod.contactSpans(steps.slice(0, 3), true))),
+    [[0, [[0, null]]], [1, [[40, null]]]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(mod.contactSpans([steps[0]], true))), [[0, [[0, null]]]]);
+  assert.equal(mod.contactsAt([swipe], 50).get(0)[0], 0.5);
+  assert.equal(mod.contactsAt([swipe], 100).size, 0);
+  assert.equal(mod.contactsAt([mod.newStep('tap')], 39).size, 1);
+  assert.equal(mod.contactsAt([mod.newStep('tap')], 40).size, 0);
+  assert.equal(mod.contactsAt([...steps.slice(0, 4), { op: 'releaseMacroTouches' }], 120).size, 0);
+});
+
+test('the instruction view round trips native data and identifies bad lines without skipping them', async () => {
+  const { mod } = await load('keymap-macro-commands.js', {
+    'dom.js': dom, 'api.js': { api: {} }, 'ui.js': { openDialog: noop }, 'i18n.js': { t: s => s },
+  });
+  const fixture = JSON.parse(await readFile(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));
+  const steps = [...fixture.macros[0].onPress,
+    { op: 'tap', slot: 7, point: [0, 1e-8], durationMs: 40 },
+    { op: 'hold', slot: 2, point: [0.5, 1], durationMs: 10000 },
+    { op: 'swipe', slot: 3, from: [0.1, 0.2], to: [0.8, 0.7], durationMs: 1 },
+    { op: 'touchDown', slot: 0, point: [0, 0] }, { op: 'wait', durationMs: 25 },
+    { op: 'touchMove', slot: 0, point: [0.5, 1] }, { op: 'releaseMacroTouches' }];
+  const text = mod.commandsFor(steps);
+  assert.deepEqual(JSON.parse(JSON.stringify(mod.parseCommands(text).steps)), steps);
+  assert.deepEqual([...mod.parseCommands('\n  tap 0 .3 .25 20\n\n wait 10').lines], [2, 4]);
+  for (const bad of ['wait 0', 'wait 1.1', 'tap 0 1.1 1 40', 'touchDown 8 0 0', 'tap -1 .5 .5 5',
+    'touchUp 0 1', 'swipe 0 0 0 1 1', 'wait Infinity', 'hold 0 0 0 10001', 'loop', 'constructor 1']) {
+    assert.throws(() => mod.parseCommands('wait 10\n\n' + bad), e => e.line === 3);
+  }
+  assert.throws(() => mod.parseCommands('wait 1\n'.repeat(257)), e => e.line === 257);
+});
+
+test('extracting a tap sequence creates an independent, unbound macro without moving its source point', async () => {
+  const { mod } = await load('keymap-macros.js', {
+    'dom.js': dom, 'api.js': { api: {} }, 'ui.js': { openDialog: noop }, 'i18n.js': { t: s => s },
+  });
+  const profile = { name: '原'.repeat(128), viewport: { displayId: 0, width: 1280, height: 720, rotation: 0 } };
+  const binding = { trigger: { type: 'button', code: 'KeyR', modifiers: ['Shift'] },
+    action: { type: 'sequence', steps: [{ type: 'tap', point: [0.25, 0.5], durationMs: 40 },
+      { type: 'wait', durationMs: 120 }, { type: 'tap', point: [0.75, 0.5], durationMs: 60 }] } };
+  const m = mod.sequenceMacro(profile, binding);
+  assert.ok([...m.name].length <= 128 && m.name.endsWith(' · Shift + R'));
+  assert.equal(m.trigger, undefined);
+  assert.deepEqual([...m.onPress].map(s => [s.op, s.slot, s.durationMs]),
+    [['tap', 0, 40], ['wait', undefined, 120], ['tap', 0, 60]]);
+  m.onPress[0].point[0] = 1;
+  assert.equal(binding.action.steps[0].point[0], 0.25);
+});
+
+test('Next confirms migration once before the first native macro import and restores only by explicit choice', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const src = JSON.parse(await readFile(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));
+  const saved = { schemaVersion: 1, revision: 2, enabled: false, activeProfileId: '', profiles: [] };
+  const calls = [];
+  const base = '/api/instances/1/keymap';
+  const features = ['keymap.v1', 'keymap.v2', 'macro.once.v2'];
+  const { mod } = await load('keymap.js', {
+    'api.js': { api: {
+      get: async path => path === base ? saved : { protocol: 1, source: 'live', runtime: { state: 'disabled' },
+        execute: features, edit: features, guestKeys: [] },
+      post: async path => {
+        if (path === '/api/keymap/native-preview') return src;
+        calls.push(path);
+        return path.includes('restore-v1') ? { ...saved, revision: 4 }
+          : { ...saved, revision: 3, v1BackupRevision: 2, schemaVersion: 2, macros: src.macros };
+      },
+    } },
+    'dom.js': dom, 'ui.js': dialogs(r), 'format.js': { quoted: () => 'Next' },
+    'store.js': { S: {}, instance: () => ({ engine: 'next', config: { width: 1280, height: 720 } }) },
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]) },
+  }, { Blob, structuredClone });
+  await mod.openKeymap(1);
+  const { body } = r.dialogs[0].options;
+  const input = all(body).find(el => el.type === 'file');
+  input.files = [new Blob([JSON.stringify(src)])];
+  for (const ok of [false, true]) {
+    const action = input.onchange();
+    await turns();
+    const dialog = r.dialogs.at(-1);
+    assert.match(dialog.options.body.textContent, /双指交错.*7 步.*160 毫秒.*旧版无法读取/);
+    if (ok) await dialog.options.actions.ok.dispatch('click');
+    else dialog.close();
+    await action;
+    assert.equal(calls.length, ok ? 1 : 0);
+  }
+  assert.equal(calls[0], base + '/import?revision=2&upgrade=2');
+  assert.match(body.textContent, /宏已导入宏库，尚未绑定按键/);
+  const restore = all(body).find(el => el.textContent === '恢复 v1…');
+  assert.equal(restore.hidden, false);
+  const pending = restore.dispatch('click');
+  await turns();
+  await r.dialogs.at(-1).options.actions.ok.dispatch('click');
+  await pending;
+  assert.equal(calls[1], base + '/restore-v1?revision=3');
+  assert.equal(restore.hidden, true);
+});
+
+test('offline restore retries with mapping off only after a separate confirmation', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const base = '/api/instances/1/keymap', restoreURL = base + '/restore-v1?revision=8';
+  const saved = { schemaVersion: 2, revision: 8, v1BackupRevision: 4, profiles: [], macros: [], enabled: false, activeProfileId: '' };
+  const calls = [];
+  const { mod } = await load('keymap.js', {
+    'api.js': { api: {
+      get: async path => path === base ? saved : { source: 'offline' },
+      post: async path => {
+        calls.push(path);
+        if (path === restoreURL) throw { details: { reason: 'restore_requires_disable' } };
+        return { schemaVersion: 1, revision: 9, profiles: [], enabled: false, activeProfileId: '' };
+      },
+    } },
+    'dom.js': dom, 'ui.js': dialogs(r), 'format.js': { quoted: () => 'Next' },
+    'store.js': { S: {}, instance: () => ({ engine: 'next', config: { width: 1280, height: 720 } }) },
+    'i18n.js': { t: s => s },
+  }, { Blob, structuredClone });
+  await mod.openKeymap(1);
+  const { body } = r.dialogs[0].options;
+  const restore = all(body).find(el => el.textContent === '恢复 v1…');
+  for (const accept of [false, true]) {
+    const pending = restore.dispatch('click');
+    await turns();
+    await r.dialogs.at(-1).options.actions.ok.dispatch('click');
+    await turns();
+    const confirm = r.dialogs.at(-1);
+    assert.equal(confirm.options.actions.ok.textContent, '停用映射并恢复');
+    if (accept) await confirm.options.actions.ok.dispatch('click');
+    else confirm.close();
+    await pending;
+    assert.equal(restore.hidden, accept);
+    if (!accept) assert.deepEqual(calls, [restoreURL]);
+  }
+  assert.deepEqual(calls, [restoreURL, restoreURL, restoreURL + '&disabled=1']);
+  assert.match(body.textContent, /已恢复原方案，按键映射已停用/);
 });
 
 test('vendor keymap previews an LD reference and confirms partial import', async () => {
@@ -1294,7 +2050,10 @@ test('vendor keymap previews an LD reference and confirms partial import', async
         }
         return { source: 'ldplayer', family: 'ldplayer-keyboard-mappings-json', partial: true,
           viewport: { width: 1280, height: 720, rotation: 0 },
-          candidate: permitted ? { profiles: [{}] } : undefined,
+          candidate: permitted ? { profiles: [{ bindings: [
+            { action: { type: 'hold', point: [0.5, 0.0282] } },
+            { action: { type: 'ldPlayerJoystick', center: [0.2, 0.7] } },
+          ] }] } : undefined,
           candidateHash: permitted ? 'candidate-hash' : undefined,
           rows: [
             { row: 1, kind: 'ClassKeyboardCurve', key: 'Digit1', supported: permitted, reason: 'keyboard_layout_required' },
@@ -1305,10 +2064,10 @@ test('vendor keymap previews an LD reference and confirms partial import', async
               references: [{ key: 'BracketLeft', row: 3 }, { key: 'Digit0' }],
               macroBasis: { width: 1024, height: 768, rotation: 0 },
               macroTimeline: [
-                { line: 2, phase: 'down', offsetMs: 0, op: 'press-N', slot: 3 },
-                { line: 4, phase: 'up', offsetMs: 0, op: 'key-up', key: 'BracketLeft' },
+                { line: 2, phase: 'down', offsetMs: 0, op: 'press-N', slot: 3, from: [0, 80] },
+                { line: 4, phase: 'up', offsetMs: 0, op: 'key-up', key: 'BracketLeft', targetRow: 3 },
                 { line: 5, phase: 'up', offsetMs: 0, op: 'wait', waitMs: 24 },
-                { line: 6, phase: 'up', offsetMs: 24, op: 'touch' },
+                { line: 6, phase: 'up', offsetMs: 24, op: 'touch', from: [12, 13], to: [15, 16], touchTimeMs: 50 },
               ],
               diagnostics: [{ line: 2, code: 'unverified_aspect_ratio' }, { line: 5, code: 'missing_target' },
                 { line: 9, code: 'future_diagnostic' }] },
@@ -1323,6 +2082,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
               diagnostics: [{ line: 2, code: 'unmapped_tap_retrigger' }] },
             { row: 11, kind: 'ClassKeyboardMacros', key: 'KeyJ', supported: false, reason: 'unverified_behavior',
               macroBasis: { width: 1280, height: 720, rotation: 0 }, sourcePoint: [300, 240],
+              macroTimeline: [{ line: 4, phase: 'down', offsetMs: 0, op: 'touch', from: [300, 240], touchTimeMs: 40 }],
               diagnostics: [{ line: 4, code: 'unmapped_touch_time' }] },
             { row: 12, kind: 'ClassKeyboardMacros', key: 'KeyP', supported: false, reason: 'runtime_capability_required' },
             { row: 13, kind: 'ClassKeyboardCurve', key: 'Digit0', supported: false, reason: 'incompatible_key_cancel' },
@@ -1358,6 +2118,8 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.deepEqual(rotation.childNodes.map(el => el.textContent), ['选择方向', '0°', '90°', '180°', '270°']);
   rotation.value = '90';
   const [width, height] = inputs('number');
+  const display = controls.find(el => el.tagName === 'DIV' && all(el).includes(width) && all(el).includes(rotation) && !all(el).includes(vendor));
+  assert.equal(display.hidden, false);
   width.value = '1280';
   height.value = '720';
   for (const input of [width, height]) input.validity = { valid: true };
@@ -1377,8 +2139,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   await vendor.dispatch('change');
   assert.equal(rotation.value, '0');
   assert.equal(apply.hidden, false);
-  assert.ok(controls.filter(el => el.tagName === 'LABEL' &&
-    all(el).some(input => input.type === 'number')).every(el => el.hidden));
+  assert.equal(display.hidden, true);
   assert.ok(file.hidden);
   let picked = false;
   file.click = () => { picked = true; };
@@ -1389,19 +2150,21 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.ok(controls.some(el => el.textContent === 'profile.kmp'));
   await preview.dispatch('click');
   assert.equal(apply.disabled, true);
+  assert.equal(apply.hidden, true);
   assert.ok(controls.some(el => el.textContent.includes('源画面 1280 × 720')));
   const cells = () => all(dialog.options.body).filter(el => el.tagName === 'TD').map(el => el.textContent);
-  for (const label of ['普通按键', '1', '方向盘', 'W、S、A、D', '空格', '固定点', '宏顺序点击', '未知操作', '鼠标后退键']) {
+  for (const label of ['普通按键', '1', '方向盘', 'W、S、A、D', '空格', '固定点', '宏连续点按', '未知操作', '鼠标后退键']) {
     assert.ok(cells().includes(label), label);
   }
   assert.ok(cells().includes('宏松键步骤、多指触控引用 [（第 3 项）、0'));
   const details = () => all(dialog.options.body).filter(el => el.tagName === 'DIV').map(el => el.textContent);
   assert.ok(details().includes('宏基准 1024 × 768'));
   const timeline = all(dialog.options.body).find(el => el.tagName === 'DETAILS');
-  assert.ok(timeline.textContent.includes('按下阶段第 2 行 · 0 毫秒 · press-3'));
-  assert.ok(timeline.textContent.includes('松开阶段第 4 行 · 0 毫秒 · key-up ['));
+  assert.ok(timeline.textContent.includes('按下阶段第 2 行 · 0 毫秒 · press-3 (0, 80)'));
+  assert.ok(timeline.textContent.includes('松开阶段第 4 行 · 0 毫秒 · key-up [（第 3 项）'));
   assert.ok(details().includes('第 5 行 · 0 毫秒 · 等待 24 毫秒'));
-  assert.ok(details().includes('第 6 行 · 24 毫秒 · touch'));
+  assert.ok(details().includes('第 6 行 · 24 毫秒 · touch (12, 13) → (15, 16)，时间参数 50 毫秒'));
+  assert.ok(details().includes('第 4 行 · 0 毫秒 · touch (300, 240)，时间参数 40 毫秒'));
   assert.deepEqual(details().filter(s => s.startsWith('源画面落点')), ['源画面落点（0, 719）', '源画面落点（300, 240）']);
   assert.ok(details().includes('宏第 2 行 · 尚未验证能同时保留短触点和密集重按的原生点按设置'));
   assert.ok(details().includes('宏第 4 行 · touch 的第三个参数不能直接用作原生点按的触点持续时长'));
@@ -1425,6 +2188,12 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   await qwerty.dispatch('change');
   await preview.dispatch('click');
   assert.ok(cells().includes('可转换'));
+  assert.ok(cells().includes('按住（50%, 2.82%）'));
+  assert.ok(cells().includes('方向盘中心（20%, 70%）'));
+  assert.ok(cells().includes('待处理'));
+  assert.ok(cells().includes('仅预览'));
+  assert.ok(controls.some(el => el.textContent.includes('可转换 3 项，待处理 1 项，可改写 0 项，仅预览 14 项')));
+  assert.ok(controls.some(el => el.textContent.includes('省略 15 项')));
   assert.equal(apply.disabled, true);
   await apply.dispatch('click');
   assert.equal(requests.length, 2);
@@ -1453,6 +2222,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.ok(cells().includes('Guest Escape support has not been confirmed for this instance'));
   assert.ok(cells().includes('LDPlayer keeps Escape pressed after focus loss'));
   assert.ok(details().includes('Macro size 1024 × 768'));
+  assert.ok(details().some(s => s.includes('touch (12, 13) → (15, 16), time argument 50 ms')));
   assert.deepEqual(details().filter(s => s.startsWith('Source display point')), ['Source display point (0, 719)', 'Source display point (300, 240)']);
   assert.ok(details().includes('Macro line 2 · No native tap setting has been verified to preserve both the short contact and closely spaced presses'));
   assert.ok(details().includes("Macro line 4 · The third touch argument cannot be used directly as the native tap's contact duration"));
@@ -1460,6 +2230,253 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.ok(details().includes('Macro line 5 · Referenced key not found'));
   assert.ok(cells().includes('Macro line 3 · In LDPlayer, the alias and target key share one touch. Releasing either key lifts that touch.'));
   assert.ok(cells().includes('In LDPlayer, the alias and target key share one touch. Releasing either key lifts that touch.'));
+
+  mod.openVendorKeymapImport('/api/instances/7/keymap', 11, () => {}, undefined, true);
+  const next = r.dialogs.at(-1);
+  all(next.options.body).find(el => el.type === 'file').files =
+    [Object.assign(new Blob(['fixture']), { name: 'profile.kmp' })];
+  const nextCells = () => all(next.options.body).filter(el => el.tagName === 'TD').map(el => el.textContent);
+  await next.options.actions.left.dispatch('click');
+  assert.ok(nextCells().includes('Android Back support has not been confirmed for this instance'));
+  assert.ok(!nextCells().includes('Guest Escape support has not been confirmed for this instance'));
+  language = 'zh';
+  await next.options.actions.left.dispatch('click');
+  assert.ok(nextCells().includes('当前实例未确认支持 Android 返回'));
+});
+
+test('selected LD rewrites download a separate file and cannot enter instance import', async () => {
+  const r = { dialogs: [] }, downloads = [], requests = [];
+  const preview = {
+    source: 'ldplayer', candidate: { profiles: [{}] }, candidateHash: 'compatible', draftHash: 'complete',
+    partial: true, rows: [
+      { row: 1, kind: 'ClassKeyboardPoint', key: 'KeyD', supported: true },
+      { row: 2, kind: 'ClassKeyboardMacros', key: 'KeyG', reason: 'incompatible_retrigger',
+        rewrite: { type: 'sequence', steps: [{ type: 'tap', durationMs: 2 }, { type: 'wait', durationMs: 28 }, { type: 'tap', durationMs: 2 }] } },
+      { row: 3, kind: 'ClassKeyboardCurve', key: 'Digit5', reason: 'incompatible_key_cancel',
+        rewrite: { type: 'guestKey', key: 'ESCAPE', mode: 'hold' } },
+    ],
+  };
+  const { mod } = await load('keymap-vendor.js', {
+    'api.js': { api: { post: async (route, body, options) => {
+      requests.push({ route, body, options });
+      if (route.includes('/vendor-preview?')) return preview;
+      assert.ok(route.startsWith('/keymap/vendor-draft?'));
+      return 'download';
+    } } },
+    'dom.js': dom,
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]), enumComma: () => '、' },
+    'ui.js': dialogs(r),
+  }, { Blob });
+  mod.openVendorKeymapImport('/keymap', 27, () => assert.fail('unexpected import'), (...args) => downloads.push(args));
+  const { body, actions } = r.dialogs[0].options;
+  const inputs = type => all(body).filter(el => el.type === type);
+  const [vendor, mode] = all(body).filter(el => el.tagName === 'SELECT');
+  vendor.value = 'ldplayer';
+  mode.value = 'file';
+  await vendor.dispatch('change');
+  const [file] = inputs('file');
+  file.files = [new Blob(['source'])];
+  const [layout, consent] = inputs('checkbox');
+  layout.checked = true;
+  await actions.left.dispatch('click');
+  const choices = () => inputs('checkbox').filter(el => el !== layout && el !== consent);
+  const [tap, hold] = choices();
+  assert.ok(!tap.checked && !hold.checked);
+  assert.ok(body.textContent.includes('等待 28 毫秒'));
+  const choose = async (control, value) => { control.checked = value; await control.dispatch('change'); };
+  await choose(consent, true);
+  await choose(tap, true);
+  assert.equal(actions.ok.textContent, '另存改写方案');
+  assert.equal(consent.checked, false);
+  await actions.ok.dispatch('click');
+  assert.equal(requests.length, 1);
+  await choose(consent, true);
+  await actions.ok.dispatch('click');
+  const params = new URLSearchParams(requests[1].route.split('?')[1]);
+  assert.equal(params.get('draftHash'), 'complete');
+  assert.deepEqual(params.getAll('rewrite'), ['2']);
+  assert.equal(params.get('allowPartial'), '1');
+  assert.ok(!params.has('revision') && !params.has('candidateHash'));
+  assert.equal(requests[1].body, requests[0].body);
+  assert.equal(requests[1].options.raw, true);
+  assert.deepEqual(downloads, [['download', 'ldplayer-modified.modavd-keymap.json']]);
+  assert.equal(r.dialogs[0].closed, false);
+  await choose(hold, true);
+  assert.equal(actions.ok.disabled, false);
+  await actions.ok.dispatch('click');
+  assert.deepEqual(new URLSearchParams(requests[2].route.split('?')[1]).getAll('rewrite'), ['2', '3']);
+  await file.dispatch('change');
+  assert.equal(actions.ok.disabled, true);
+  assert.equal(actions.ok.textContent, '导入方案');
+  await actions.left.dispatch('click');
+  assert.ok(choices().every(el => !el.checked));
+  assert.equal(layout.checked, false);
+  const { key, kind, row, reason } = preview.rows[1];
+  Object.assign(preview, { candidate: null, draftHash: '', rows: [{ key, kind, row, reason }] });
+  await actions.left.dispatch('click');
+  assert.ok(body.textContent.includes('确认布局并重新预览'));
+  assert.equal(actions.ok.disabled, true);
+});
+
+test('the conversion report keeps row diagnostics without embedding input, paths, coordinates or hashes', async () => {
+  const { mod } = await load('keymap-vendor.js', {
+    'dom.js': dom, 'ui.js': { openDialog: noop }, 'api.js': { api: {} },
+    'i18n.js': { t: s => s, enumComma: () => ',' },
+  });
+  const report = mod.conversionReport({
+    source: 'ldplayer', sourceHash: 'private', candidateHash: 'private', sourceInstall: 'private', family: 'fixture',
+    rows: [{ row: 1, supported: true, key: 'KeyD', sourcePoint: [60, 70] },
+      { row: 2, reason: 'incompatible_retrigger', rewrite: { point: [0.2, 0.3] },
+        diagnostics: [{ line: 9, code: 'missing_target', text: 'private' }],
+        references: [{ row: 1, key: 'KeyD' }], macroTimeline: [{ op: 'private' }] }],
+  }, ['direct', 'rewrite']);
+  assert.equal(report.counts.direct, 1);
+  assert.equal(report.counts.rewrite, 1);
+  assert.equal(report.rows[1].diagnostics[0].line, 9);
+  assert.deepEqual([...report.rows[1].references], [1]);
+  assert.doesNotMatch(JSON.stringify(report), /private|KeyD|point|sourcePoint|macroTimeline|Hash/);
+});
+
+test('Next counts direct rows as omissions for a macros-only download and never writes the instance', async () => {
+  const r = { dialogs: [] }, routes = [], downloads = [];
+  const { mod } = await load('keymap-vendor.js', {
+    'api.js': { api: { post: async route => {
+      routes.push(route);
+      if (route.includes('/vendor-preview?')) return {
+        draftHash: 'review', macroDraft: true, partial: true, candidate: { profiles: [{}] },
+        rows: [
+          { row: 1, kind: 'ClassKeyboardPoint', key: 'KeyD', supported: true },
+          { row: 2, kind: 'ClassKeyboardMacros', key: 'KeyR', reason: 'incompatible_retrigger',
+            rewrite: { type: 'sequence', steps: [{ type: 'tap', durationMs: 2 }, { type: 'wait', durationMs: 10 }, { type: 'tap', durationMs: 2 }] } },
+          { row: 3, kind: 'ClassKeyboardCurve', key: 'Digit0', reason: 'incompatible_key_cancel',
+            rewrite: { type: 'guestKey', key: 'ESCAPE', mode: 'hold' } },
+        ] };
+      assert.ok(route.startsWith('/keymap/vendor-draft?'));
+      return 'macros';
+    } } },
+    'dom.js': dom, 'ui.js': dialogs(r),
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]), enumComma: () => '、' },
+  }, { Blob });
+  mod.openVendorKeymapImport('/keymap', 9, () => assert.fail('unexpected write'), (...args) => downloads.push(args), true);
+  const { body, actions } = r.dialogs[0].options;
+  const fields = type => all(body).filter(el => el.type === type);
+  const [vendor, mode] = all(body).filter(el => el.tagName === 'SELECT');
+  vendor.value = 'ldplayer';
+  mode.value = 'file';
+  await vendor.dispatch('change');
+  fields('file')[0].files = [new Blob(['source'])];
+  const [layout, consent, only] = fields('checkbox');
+  layout.checked = true;
+  await actions.left.dispatch('click');
+  const [, tap, hold] = fields('checkbox');
+  const choose = async control => { control.checked = true; await control.dispatch('change'); };
+  await choose(tap);
+  assert.match(body.textContent, /确认省略其余 1 项操作/);
+  await choose(consent);
+  await choose(only);
+  assert.match(body.textContent, /确认省略其余 2 项操作/);
+  assert.equal(consent.checked, false);
+  assert.equal(actions.ok.disabled, true);
+  await choose(consent);
+  await actions.ok.dispatch('click');
+  const params = new URLSearchParams(routes[1].split('?')[1]);
+  assert.equal(params.get('macros'), '1');
+  assert.deepEqual(params.getAll('rewrite'), ['2']);
+  assert.equal(params.get('allowPartial'), '1');
+  assert.equal(params.has('revision'), false);
+  assert.deepEqual(downloads, [['macros', 'ldplayer-modified.modavd-macro.json']]);
+  await choose(hold);
+  assert.equal(only.checked, false);
+  assert.equal(actions.ok.textContent, '另存改写方案');
+});
+
+test('Next offers Android Back only as an explicit file rewrite and discards stale consent', async () => {
+  const r = { dialogs: [] }, routes = [];
+  const { mod } = await load('keymap-vendor.js', {
+    'api.js': { api: { post: async route => {
+      routes.push(route);
+      if (route.includes('/vendor-preview?')) return { draftHash: 'live', rows: [
+        { row: 1, kind: 'ClassKeyboardMacros', key: 'KeyF', reason: 'incompatible_key_output',
+          rewrite: { type: 'guestKey', key: 'ESCAPE', mode: 'pulse' } },
+        { row: 2, kind: 'ClassKeyboardPoint', reason: 'unsupported_options' },
+      ] };
+      throw Object.assign(new Error('stale preview'), { status: 409 });
+    } } },
+    'dom.js': dom, 'ui.js': dialogs(r),
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]), enumComma: () => '、' },
+  }, { Blob });
+  mod.openVendorKeymapImport('/keymap', 4, () => assert.fail('unexpected import'), noop, true);
+  const { body, actions } = r.dialogs[0].options;
+  const [vendor, mode] = all(body).filter(x => x.tagName === 'SELECT');
+  vendor.value = 'ldplayer';
+  mode.value = 'file';
+  await vendor.dispatch('change');
+  all(body).find(x => x.type === 'file').files = [new Blob(['source'])];
+  await actions.left.dispatch('click');
+  assert.match(body.textContent, /短按 Esc 改为短按 Android 返回/);
+  assert.equal(actions.ok.hidden, true);
+  const filter = all(body).filter(x => x.tagName === 'SELECT').at(-1);
+  const search = all(body).find(x => x.type === 'search');
+  const visible = () => all(body).filter(x => x.tagName === 'TR' && x.dataset.kind && !x.hidden);
+  filter.value = 'macro';
+  await filter.dispatch('change');
+  assert.equal(visible().length, 1);
+  search.value = 'z';
+  await search.dispatch('input');
+  assert.equal(visible().length, 0);
+  search.value = 'f';
+  await search.dispatch('input');
+  assert.equal(visible()[0].dataset.kind, 'rewrite');
+  const [, pulse, consent] = all(body).filter(x => x.type === 'checkbox');
+  assert.equal(pulse.checked, false);
+  pulse.checked = true;
+  await pulse.dispatch('change');
+  assert.equal(actions.ok.hidden, false);
+  assert.equal(actions.ok.disabled, true);
+  consent.checked = true;
+  await consent.dispatch('change');
+  await actions.ok.dispatch('click');
+  assert.match(routes[1], /^\/keymap\/vendor-draft\?.*rewrite=1/);
+  assert.equal(consent.checked, false);
+  assert.equal(actions.ok.disabled, true);
+  assert.match(body.textContent, /stale preview/);
+});
+
+test('Next pasted macro previews are read-only and invalidated on input or vendor change', async () => {
+  const r = { dialogs: [] }, requests = [];
+  const { mod } = await load('keymap-vendor.js', {
+    'api.js': { api: { post: async (route, body) => {
+      requests.push([route, await body.text()]);
+      return { rows: [{ row: 1, kind: 'ClassKeyboardMacros', diagnostics: [{ line: 2, code: 'missing_target' }] }] };
+    } } },
+    'dom.js': dom, 'ui.js': dialogs(r),
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]), enumComma: () => '、' },
+  }, { Blob });
+  mod.openVendorKeymapImport('/keymap', 4, () => assert.fail('unexpected import'), noop, true);
+  const { body, actions } = r.dialogs[0].options;
+  const [vendor, mode] = all(body).filter(x => x.tagName === 'SELECT');
+  const macro = all(body).find(x => x.tagName === 'TEXTAREA');
+  const report = all(body).find(x => x.className === 'vendor-keymap-report');
+  vendor.value = 'ldplayer';
+  mode.value = 'macro';
+  await mode.dispatch('change');
+  assert.equal(macro.hidden, false);
+  macro.value = 'ondown\nkey f';
+  await actions.left.dispatch('click');
+  assert.equal(actions.ok.hidden, true);
+  assert.match(body.textContent, /宏第 2 行 · 未找到引用的按键/);
+  let range;
+  macro.setSelectionRange = (...args) => { range = args; };
+  await all(body).find(x => x.tagName === 'BUTTON' && x.textContent.startsWith('宏第 2 行')).dispatch('click');
+  assert.equal(macro.value.slice(...range), 'key f');
+  await actions.ok.dispatch('click');
+  assert.deepEqual(requests, [['/api/keymap/ldplayer-macro-preview', macro.value]]);
+  await macro.dispatch('input');
+  assert.equal(report.hidden, true);
+  vendor.value = 'mumu';
+  await vendor.dispatch('change');
+  assert.equal(mode.value, 'file');
+  assert.equal(macro.hidden, true);
 });
 
 test('local vendor keymap stays scoped to the selected install and reviewed source', async () => {
@@ -1522,3 +2539,21 @@ test('local vendor keymap stays scoped to the selected install and reviewed sour
   await apply.dispatch('click');
   assert.deepEqual(imports, [{ revision: 12 }]);
 });
+
+// Same visible title is not the selection key, and a missing label must not repeat the ID.
+for (const kind of ['mumu', 'ldplayer', 'modavd']) {
+  test(kind + ': import picker shows launcher names but submits package IDs', async () => {
+    const rows = [{ package: 'a.game', name: '同名' }, { package: 'b.game', name: '同名' },
+      { package: 'c.unnamed' }, { package: 'd.same', name: 'd.same' }, 'e.legacy',
+      { package: 'f.tag', name: '<b>游戏</b>' }];
+    const d = await estimateDialog({ players: [{ kind, index: 1, name: 'Source' }], rows, estimate: async () => ({ seconds: 1 }) });
+    const label = id => all(d.body).find(el => el.tagName === 'LABEL' && el.textContent.includes(id));
+    for (const id of ['a.game', 'b.game']) assert.ok(label(id).textContent.includes('同名（' + id + '）'));
+    for (const id of ['c.unnamed', 'd.same', 'e.legacy']) assert.equal(label(id).textContent.split(id).length, 2);
+    assert.ok(label('f.tag').textContent.includes('<b>游戏</b>（f.tag）'));
+    assert.equal(all(label('f.tag')).some(el => el.tagName === 'B'), false);
+    d.tick(1); await turns(); d.submit();
+    assert.equal(d.bodies().at(-1).games[0].package, 'b.game');
+    assert.equal(d.r.imports[0][2][0].package, 'b.game');
+  });
+}

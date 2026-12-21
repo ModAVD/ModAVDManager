@@ -128,20 +128,19 @@ func TestKernelSUCommands(t *testing.T) {
 		}
 	}
 
-	// A successful install says the known shutdown and performance issues (ModAVD/ModAVD#309, #311), each on its own
-	// line; --json keeps its shape and warnings.
+	// A successful install says the known performance issue (ModAVD/ModAVD#311); the shutdown issue fixed
+	// in ModAVD/ModAVD#309 is no longer said. --json keeps its shape and warnings.
 	res := h.run(t, nil, "ksu", "2", "install")
 	if !strings.Contains(res.stdout, "实例 2 已启用 KernelSU") || !strings.Contains(res.stdout, "已知问题") ||
-		!strings.Contains(res.stdout, "issues/309") || strings.Contains(res.stdout, "警告") {
+		strings.Contains(res.stdout, "issues/309") || strings.Contains(res.stdout, "关机会多等几秒") || strings.Contains(res.stdout, "警告") {
 		t.Fatalf("install output: %q", res.stdout)
 	}
-	if !strings.Contains(res.stdout, "\n已知问题：启用 KernelSU 后系统调用会变慢，这台实例的性能会比不启用时低一些，见 https://github.com/ModAVD/ModAVD/issues/311\n") ||
-		strings.Index(res.stdout, "issues/311") < strings.Index(res.stdout, "issues/309") {
+	if !strings.Contains(res.stdout, "\n已知问题：启用 KernelSU 后系统调用会变慢，这台实例的性能会比不启用时低一些，见 https://github.com/ModAVD/ModAVD/issues/311\n") {
 		t.Fatalf("install output lacks the performance issue line: %q", res.stdout)
 	}
-	if r := h.run(t, nil, "help", "ksu"); !strings.Contains(r.stdout, "ModAVD/ModAVD#309") ||
+	if r := h.run(t, nil, "help", "ksu"); strings.Contains(r.stdout, "ModAVD/ModAVD#309") || strings.Contains(r.stdout, "关机会多等几秒") ||
 		!strings.Contains(r.stdout, "系统调用会变慢") || !strings.Contains(r.stdout, "ModAVD/ModAVD#311") {
-		t.Fatalf("ksu help lacks the known issues: %q", r.stdout)
+		t.Fatalf("ksu help known issues wrong: %q", r.stdout)
 	}
 	if res := h.run(t, nil, "ksu", "2", "status"); strings.Contains(res.stdout, "已知问题") {
 		t.Fatalf("status should not repeat the known issue: %q", res.stdout)

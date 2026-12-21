@@ -1,5 +1,5 @@
 // 补全 / 移除 Google Play 商店 on one instance (API.md "Google Play 商店"): asked first, since the job boots the
-// instance cold once; then its card shows the progress and a toast the outcome. 补全 needs the root's five files:
+// instance cold; then its card shows the progress and a toast the outcome. 补全 needs the engine's files:
 // without them it goes to the Google Play Store block under 组件 (下载 or 使用我自己的文件) instead. 复制 GSF ID reads the
 // running instance's GSF ID for registering it with Google.
 
@@ -44,12 +44,12 @@ export async function openPlayStore(i, action) {
   const ok = h('button', { class: install ? 'btn btn-primary' : 'btn btn-danger', type: 'submit' }, icon(install ? 'plus' : 'x'),
     h('span', { text: install ? t('补全') : t('移除') }));
   asking.add(i);
+  const question = install ? t('把这个目录里的 Google Play 商店（商店、Play 服务、GSF 和合作伙伴设置）装进{who}，藏起系统原来的占位应用。')
+    : t('从{who}里移除 Google Play 商店：卸掉 Google Play 装的商店和 Play 服务更新，删掉商店的文件，换回系统原来的占位应用。');
   const ctl = openDialog({
     title: install ? t('补全 Google Play 商店？') : t('移除 Google Play 商店？'), cls: 'dlg-store', form: true, desc,
     body: h('div', { class: 'dlg-body' },
-      h('p', { id: desc, class: 'store-q' }, install
-        ? tNode(t('把这个目录里的 Google Play 商店（商店、Play 服务、GSF 和合作伙伴设置）装进{who}，藏起系统原来的占位应用。'), { who: h('strong', { text: who }) })
-        : tNode(t('从{who}里移除 Google Play 商店：卸掉 Google Play 装的商店和 Play 服务更新，删掉商店的文件，换回系统原来的占位应用。'), { who: h('strong', { text: who }) })),
+      h('p', { id: desc, class: 'store-q' }, tNode(question, { who: h('strong', { text: who }) })),
       h('div', { class: 'note-box tone-info' }, icon('info'), h('span', { text: t('要冷启动一次，几分钟，期间这台实例不能用。{how}', { how }) }))),
     actions: { ok },
     onSubmit() {
@@ -73,7 +73,7 @@ function installRefused(e) {
 
 function needFiles() {
   openComponents('playStore');
-  toast({ tone: 'info', title: t('先补全 Google Play 商店服务'), text: t('这个目录还没有商店的五个文件：在下面下载，或者用自己的文件导入，再给实例补全。'), timeout: 8000 });
+  toast({ tone: 'info', title: t('先补全 Google Play 商店服务'), text: t('这个目录还没有商店的五个文件；不再提供下载，请先导入已持有的文件。'), timeout: 8000 });
 }
 
 // 复制 GSF ID (API.md GET playstore-gsfid): the running instance's GSF ID, the decimal one copied at once and both

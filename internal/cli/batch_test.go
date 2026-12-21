@@ -24,6 +24,9 @@ func TestCreateCount(t *testing.T) {
 		got = append(got, req)
 		if req.Progress != nil {
 			req.Progress(emu.Progress{Step: "create", Message: "后台无头开机", Done: 20, Total: 1000})
+			req.Progress(emu.Progress{Step: "boot", Message: "等待安卓开机", Done: 200, Total: 1000})
+			req.Progress(emu.Progress{Step: "boot", Message: "重复等待心跳", Done: 240, Total: 1000})
+			req.Progress(emu.Progress{Step: "boot", Message: "安卓已开机（12.3 秒）", Done: 240, Total: 1000, BootComplete: true})
 		}
 		if *req.Index == 3 {
 			return nil, errs.New(errs.LaunchFailed, "模拟器退出了").WithAdvice("看日志")
@@ -56,6 +59,14 @@ func TestCreateCount(t *testing.T) {
 		if req.Index == nil || *req.Index != want || req.Title != "挂机 "+itoa(k+1) || req.MemoryMB == nil || *req.MemoryMB != 4096 {
 			t.Errorf("create %d: %+v", k, req)
 		}
+	}
+	for _, prefix := range []string{"[1/3]", "[2/3]", "[3/3]"} {
+		if strings.Count(r.stderr, prefix+" 新建中 24%：安卓已开机（12.3 秒）") != 1 {
+			t.Errorf("want one Android completion for %s: %s", prefix, r.stderr)
+		}
+	}
+	if strings.Contains(r.stderr, "重复等待心跳") {
+		t.Errorf("repeat heartbeat reached Info: %s", r.stderr)
 	}
 	if !strings.Contains(r.stderr, "[2/3] 新建中 2%：后台无头开机") {
 		t.Errorf("progress: %s", r.stderr)

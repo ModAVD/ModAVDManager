@@ -5,6 +5,7 @@ package update
 import (
 	"context"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -71,5 +72,25 @@ func TestSaveSettingsUnsupported(t *testing.T) {
 	}
 	if _, err := SaveSettings(SourceGitHub, nil); errs.CodeOf(err) != errs.Unsupported {
 		t.Fatalf("SaveSettings: %v", err)
+	}
+}
+
+// TestNotUpdatableWithWindowsNextLauncherOnly: the new engine is Windows-only, so a root whose only launcher is
+// engine-next\emulator.exe is not updatable on this host; its programs would be replaced by this host's build.
+func TestNotUpdatableWithWindowsNextLauncherOnly(t *testing.T) {
+	if root.CurrentPlatform().Windows() {
+		t.Skip("the new engine runs on Windows")
+	}
+	dir := testutil.TempDir(t)
+	u := &Updater{Root: &root.Root{Dir: dir}, l: layout{root: dir}}
+	launcher := filepath.Join(u.l.emulator(), root.NextEngineDir, root.NextEngineLauncher)
+	if err := os.MkdirAll(filepath.Dir(launcher), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(launcher, []byte("fake launcher"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if why := u.notUpdatable(); why == "" {
+		t.Fatal("a Windows-only next launcher counted as sdk\\emulator")
 	}
 }

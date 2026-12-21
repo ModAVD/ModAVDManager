@@ -44,5 +44,6 @@
   "请求 id %s 还在处理中又收到同一个 id，已拒绝": "Received the same request id %s again while it is still being handled; rejected",
   "读取标准输入失败": "Failed to read stdin",
   "调用工具 %s（请求 %s）": "Calling tool %s (request %s)",
-  "还有请求 %.0f 秒内没做完，取消它们后退出": "Some requests did not finish within %.0f s; canceling them and exiting"
+  "还有请求 %.0f 秒内没做完，取消它们后退出": "Some requests did not finish within %.0f s; canceling them and exiting",
+  "未知引擎 %q（只能是 classic 或 next）": "Unknown engine %q (must be classic or next)"
 }

@@ -1,0 +1,19 @@
+{
+  "format": "modavd-macro",
+  "schemaVersion": 2,
+  "macros": [{
+    "id": "press-release",
+    "name": "按住后松键点按",
+    "viewport": {"displayId": 0, "width": 1280, "height": 720, "rotation": 0},
+    "mode": "pressRelease",
+    "reentry": "ignore",
+    "onPress": [
+      {"op": "touchDown", "slot": 0, "point": [0.30, 0.60]},
+      {"op": "wait", "durationMs": 80},
+      {"op": "touchDown", "slot": 1, "point": [0.70, 0.60]}
+    ],
+    "onRelease": [
+      {"op": "tap", "slot": 0, "point": [0.50, 0.35], "durationMs": 40}
+    ]
+  }]
+}

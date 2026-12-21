@@ -96,3 +96,77 @@ test('activity shows compact cancellation while running and the result when done
   assert.equal(r.pill.text, '完成');
   assert.match(r.meta.text, /用时/);
 });
+
+test('an unfinished import says what is in the target and how a retry goes', () => {
+  const text = fmt.gameImportText([{
+    package: 'example.game', name: 'Example', apk_bytes: 100, resource_bytes: 200,
+    apk_hash: 'match', incomplete: true, error: '已取消',
+    skipped_dirs: ['data/example.game/files/denied'],
+    resources_done: ['/sdcard/Android/data/example.game/files'],
+    resources_left: ['/sdcard/Android/obb/example.game/main.obb'], retry: 'safe',
+  }]);
+  assert.match(text, /安装包哈希一致/);
+  assert.ok(text.includes('源端无权读取，已跳过目录：data/example.game/files/denied'), text);
+  assert.match(text, /已取消/);
+  assert.match(text, /已写入资源：\/sdcard\/Android\/data\/example\.game\/files/);
+  assert.match(text, /未完成的资源：\/sdcard\/Android\/obb\/example\.game\/main\.obb/);
+  assert.match(text, /可以直接重试/);
+  const blocked = fmt.gameImportText([{ package: 'other.app', apk_hash: 'mismatch', incomplete: true, retry: 'overwrite' }]);
+  assert.match(blocked, /覆盖导入/);
+  assert.doesNotMatch(blocked, /可以直接重试/);
+});
+
+test('a partial local import keeps exact skipped directories in the activity without asking for a retry', () => {
+  const denied = ['data/example.game/files/locked[1]', 'obb/example.game/hidden'];
+  const text = fmt.gameImportText([{
+    package: 'example.game', resource_bytes: 18, skipped_dirs: denied,
+  }]);
+  assert.ok(text.includes('源端无权读取，已跳过目录：' + denied.join('、')), text);
+  assert.doesNotMatch(text, /重试/);
+});
+
+test('the app list says denied directories are retried as the game, not that they will be skipped', () => {
+  const text = fmt.importPartialHint(['data/example.game/files', 'obb/example.game']);
+  assert.ok(text.includes('改用游戏自己的身份再读'), text);
+  assert.ok(text.includes('data/example.game/files、obb/example.game'), text);
+  assert.doesNotMatch(text, /将跳过/);
+  // Only the result of the import names what was really skipped.
+  assert.doesNotMatch(fmt.gameImportText([{ package: 'example.game', resource_bytes: 1 }]), /源端无权读取/);
+});
+
+test('the app list never promises to skip, and only the result names what was skipped', () => {
+  const hints = [fmt.importUnreadableHint(3), fmt.importPartialHint(['data/x'])];
+  assert.ok(hints[0].includes('3 个文件普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过'), hints[0]);
+  for (const text of hints) {
+    assert.doesNotMatch(text, /将跳过|会跳过|will be skipped/);
+    assert.match(text, /仍读不了的才跳过/);
+  }
+  assert.match(fmt.gameImportText([{ package: 'example.game', skipped_files: 1 }]), /跳过 1 个读不了的文件/);
+});
+
+test('a canceled or unfinished comparison never suggests overwrite', () => {
+  for (const r of [
+    { package: 'canceled.app', error: '已取消', incomplete: true, retry: 'safe' },
+    { package: 'unfinished.app', error: 'sha256sum: I/O error', retry: 'safe' },
+  ]) {
+    const text = fmt.gameImportText([r]);
+    assert.doesNotMatch(text, /不同/);
+    assert.doesNotMatch(text, /覆盖/);
+    assert.match(text, /可以直接重试/);
+  }
+});
+
+test('disk-reclaim activity renders numbered progress without rounding up to completion', async () => {
+  const element = () => ({ style: {}, classList: { toggle(k, on) { this[k] = on; } }, replaceChildren() {} });
+  const r = Object.fromEntries(['title', 'meta', 'pill', 'prog', 'acts', 'cancel', 'cancelHint', 'why', 'err', 'warn', 'res', 'det', 'sum', 'msg', 'pctEl', 'bar', 'fill'].map((k) => [k, element()]));
+  const scope = { ...i18n, ...fmt, S: { logs: [] }, instance: () => null, setText: (el, text) => { el.text = text; }, attr() {}, h: element, icon: element };
+  vm.runInNewContext(moduleBody(await read('panels.js')) + '\nglobalThis.render = updateJob;', scope);
+  const j = { id: 'r1', index: 3, created_at: '2026-11-05T00:00:00Z', kind: 'disk-reclaim', state: 'running' };
+  for (const [done, text, width] of [[0, '0%', '0.0%'], [475, '47%', '47.5%'], [999, '99%', '99.9%'], [1000, '100%', '100.0%']]) {
+    scope.render(r, { ...j, progress: { message: '实例 3 第 5/5 步：正在整理磁盘', done, total: 1000 } });
+    assert.equal(r.msg.text, '第 5/5 步：正在整理磁盘');
+    assert.equal(r.pctEl.text, text);
+    assert.equal(r.bar.classList.indet, false);
+    assert.equal(r.fill.style.width, width);
+  }
+});

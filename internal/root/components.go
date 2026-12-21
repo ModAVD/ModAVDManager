@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -31,6 +32,8 @@ import (
 //     place): fetch-components.ps1 Test-ComponentFiles, every KeyFiles entry is a non-empty file; for a component
 //     with KeyHashes (adb) also every pinned SHA-256 and exactly one Pkg.Revision line in source.properties, equal to
 //     Version. A system image (no pins) of another revision is complete; fetch only notes the difference.
+//   - UnpackedHashes (UnpackedHashMismatch): only once, right after a download is unpacked, never by Complete or
+//     Present. For files too large to hash on the paths that run all the time (the API 37 image's system.img).
 //
 // StatusFiles is part of KeyFiles, so what fetch leaves complete is present for check. The reverse does not hold: an
 // adb.exe without its DLLs, or another adb build, is present but not complete, and fetch sets that directory aside
@@ -56,6 +59,7 @@ type SDKComponent struct {
 	ArchiveRoot        string            // the zip's top directory, which becomes Target
 	KeyFiles           []string          // Complete: each must be a non-empty file
 	KeyHashes          map[string]string // Complete: file -> pinned SHA-256 (lower hex)
+	UnpackedHashes     map[string]string // only after unpacking: file -> pinned SHA-256 (lower hex), never by Complete
 	ExtractedBytes     int64             // unpacked size, for the free-space check
 	Properties         string            // source.properties written when the zip has none
 	Executables        []string          // Complete: these files must retain an execute bit
@@ -70,32 +74,32 @@ func systemImageFiles() []string {
 	return []string{"system.img", "vendor.img", "kernel-ranchu", "ramdisk.img"}
 }
 
-// WindowsComponents is the Windows table, platform-tools then system-image (a fresh copy each time).
+// platformToolsComponent is Google's adb for Windows, the same entry in the
+// classic and the new engine's table.
+func platformToolsComponent() SDKComponent {
+	return SDKComponent{
+		ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Version: "37.0.1",
+		Target: "platform-tools", StatusFiles: []string{"adb.exe"},
+		URL: "platform-tools_r37.0.1-win.zip", Size: 8044989, SHA1: "e03e78b1d80b396f1c3358e31251cb31740e1110",
+		ArchiveRoot: "platform-tools", KeyFiles: []string{"adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll"},
+		// Pinned files from the SHA-1-verified Google 37.0.1 archive.
+		KeyHashes: map[string]string{
+			"adb.exe":          "b4a6b455702684652cccf7b46258b29e653538904359a58fd4931cf3ef286b3f",
+			"AdbWinApi.dll":    "c1d653030b4bde65d3e07e4d0b0979e17be56df1436cdd15528630f27808050d",
+			"AdbWinUsbApi.dll": "0710e894d9b40f71a670c13c694079d564c92c1279da382cfe4850983aaebe1b",
+		},
+		ExtractedBytes: 20 << 20,
+		Properties:     "Pkg.UserSrc=false\nPkg.Revision=37.0.1\n",
+	}
+}
+
+// WindowsComponents describes installed Classic components. Android 14 is no longer a Windows download target.
 func WindowsComponents() []SDKComponent {
 	return []SDKComponent{
+		platformToolsComponent(),
 		{
-			ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Version: "37.0.1",
-			Target: "platform-tools", StatusFiles: []string{"adb.exe"},
-			URL: "platform-tools_r37.0.1-win.zip", Size: 8044989, SHA1: "e03e78b1d80b396f1c3358e31251cb31740e1110",
-			ArchiveRoot: "platform-tools", KeyFiles: []string{"adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll"},
-			// Pinned files from the SHA-1-verified Google 37.0.1 archive.
-			KeyHashes: map[string]string{
-				"adb.exe":          "b4a6b455702684652cccf7b46258b29e653538904359a58fd4931cf3ef286b3f",
-				"AdbWinApi.dll":    "c1d653030b4bde65d3e07e4d0b0979e17be56df1436cdd15528630f27808050d",
-				"AdbWinUsbApi.dll": "0710e894d9b40f71a670c13c694079d564c92c1279da382cfe4850983aaebe1b",
-			},
-			ExtractedBytes: 20 << 20,
-			Properties:     "Pkg.UserSrc=false\nPkg.Revision=37.0.1\n",
-		},
-		{
-			ID: "system-image", Name: SystemImageName, FetchName: "系统镜像（Android 14 Google APIs x86_64）", Version: "14",
-			Target: SystemImageDir, StatusFiles: systemImageFiles(),
-			URL: "sys-img/google_apis/x86_64-34_r14.zip", Size: 1563721130, SHA1: "e0f6c9a0691aa27bd597d0deb1bcfdc943ac8ca7",
-			ArchiveRoot: "x86_64", KeyFiles: systemImageFiles(), ExtractedBytes: 4500 << 20,
-			Properties: "Pkg.Desc=System Image x86_64 with Google APIs.\nPkg.Revision=14\nPkg.Dependencies=emulator#34.2.16\n" +
-				"AndroidVersion.ApiLevel=34\nAndroidVersion.ExtensionLevel=7\nAndroidVersion.IsBaseSdk=true\n" +
-				"SystemImage.Abi=x86_64\nSystemImage.TagId=google_apis\nSystemImage.TagDisplay=Google APIs\n" +
-				"SystemImage.GpuSupport=true\nAddon.VendorId=google\nAddon.VendorDisplay=Google Inc.\n",
+			ID: "system-image", Name: SystemImageName, Version: "14", Target: SystemImageDir,
+			StatusFiles: systemImageFiles(), KeyFiles: systemImageFiles(),
 		},
 	}
 }
@@ -114,10 +118,9 @@ const KernelSUName = "KernelSU"
 
 // PlayStoreComponent is the optional Google Play Store (package playstore): the store and the Google-signed Play
 // services, GSF and Partner Setup taken out of Google's Play image of the same release, kept in <sdk>\playstore. It is
-// not in SDKComponents, so check, components status and AUTO-MAS never count it as missing; only `components fetch
-// --play-store` fetches it, and only instances created or set up with the store use it. Complete pins every file's
-// SHA-256. The zip unpacks into a host-specific system.img that fetch reads the files out of and deletes (ExtractedBytes
-// counts both); on hosts without a catalogue the URL is "".
+// not in SDKComponents, so check, components status and AUTO-MAS never count it as missing. macOS can fetch it;
+// Windows keeps the archive facts to verify an explicitly supplied local import, not to fetch it. Complete pins every
+// file's SHA-256. ExtractedBytes counts the staging image and extracted files; on hosts without a catalogue URL is empty.
 func PlayStoreComponent() SDKComponent {
 	p := playstore.CurrentProfile()
 	files := make([]string, len(p.Files))
@@ -148,8 +151,8 @@ func PlayStoreComponent() SDKComponent {
 	return c
 }
 
-// SDKComponents is this host's table: a complete catalogue for Windows and Apple Silicon macOS, or only the
-// component status paths on hosts that do not support downloading yet.
+// SDKComponents is this host's Classic component status table. Only Apple Silicon macOS still has a Classic
+// download catalogue; the shared Windows adb specification is also used by NextComponents.
 func SDKComponents() []SDKComponent {
 	if runtime.GOOS == "windows" {
 		return WindowsComponents()
@@ -158,11 +161,16 @@ func SDKComponents() []SDKComponent {
 		return DarwinComponents()
 	}
 	p := CurrentPlatform()
+	imageFiles := systemImageFiles()
+	if p.Linux() {
+		// Preview creates a key overlay backed by the SDK image.
+		imageFiles = append(imageFiles, "encryptionkey.img")
+	}
 	return []SDKComponent{
 		{ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Target: "platform-tools",
 			StatusFiles: []string{p.ADB}},
 		{ID: "system-image", Name: p.SystemImageName, FetchName: p.SystemImageName, Target: p.SystemImageDir,
-			StatusFiles: systemImageFiles()},
+			StatusFiles: imageFiles},
 	}
 }
 
@@ -240,6 +248,29 @@ func (c SDKComponent) Complete(dir string) bool {
 		}
 	}
 	return c.MetadataMatches(dir)
+}
+
+// UnpackedHashMismatch checks UnpackedHashes in dir, skipping skip (a file fetch
+// has just written itself), and returns the first file that is missing or has
+// another SHA-256, "" when every pin matches. Names are checked in sorted order
+// so the message is the same every run. Only install calls this, right after
+// unpacking a download; Complete and Present never hash these files.
+func (c SDKComponent) UnpackedHashMismatch(dir, skip string) string {
+	names := make([]string, 0, len(c.UnpackedHashes))
+	for name := range c.UnpackedHashes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if name == skip {
+			continue
+		}
+		got, err := fileSHA256(filepath.Join(dir, name))
+		if err != nil || !strings.EqualFold(got, c.UnpackedHashes[name]) {
+			return name
+		}
+	}
+	return ""
 }
 
 // MetadataMatches checks the pinned revision and guest identity without hashing

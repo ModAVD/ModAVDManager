@@ -1,0 +1,2 @@
+问题包为新引擎 Play 实例记录同次开机的代理和应用清理回执、代理进程与脱敏诊断状态
+Next Play problem reports now include current-boot service receipts, proxy PID, and redacted status.

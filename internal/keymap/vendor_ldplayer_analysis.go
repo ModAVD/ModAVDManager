@@ -67,10 +67,15 @@ func (p ldProgram) timeline() []VendorMacroStep {
 			case "size", "ondown", "onup":
 				continue
 			}
-			step := VendorMacroStep{Line: ins.line, Phase: phase, OffsetMS: offset, Op: ins.op, Key: ins.key, Slot: ins.slot}
+			step := VendorMacroStep{
+				Line: ins.line, Phase: phase, OffsetMS: offset, Op: ins.op,
+				Key: ins.key, Slot: ins.slot, From: ins.from, To: ins.to,
+			}
 			if ins.op == "wait" {
 				step.WaitMS = *ins.durationMS
 				offset += step.WaitMS
+			} else if ins.op == "touch" && ins.durationMS != nil {
+				step.TouchTimeMS = *ins.durationMS
 			}
 			steps = append(steps, step)
 		}

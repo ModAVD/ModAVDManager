@@ -1137,7 +1137,10 @@ func (cv *Canvas) font(px int, bold bool) uintptr {
 	if f, ok := cv.fonts[key]; ok {
 		return f
 	}
-	face, _ := syscall.UTF16PtrFromString("Segoe UI")
+	// Segoe UI has no CJK glyphs: GDI's font linking then fills them from SimSun, whose embedded bitmaps
+	// draw small Chinese text pixelated. Microsoft YaHei UI ships with every Windows 10/11 and its Latin
+	// glyphs are Segoe UI's.
+	face, _ := syscall.UTF16PtrFromString("Microsoft YaHei UI")
 	weight := uintptr(fwNormal)
 	if bold {
 		weight = fwBold

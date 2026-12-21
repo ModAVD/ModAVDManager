@@ -36,6 +36,13 @@ func TestKeymapCLI(t *testing.T) {
 		}
 		return out.String()
 	}
+	var pasted keymap.VendorPreview
+	text := call("key-down g\nonup\nkey-up g", 0, "preview-ldplayer-macro")
+	if err := json.Unmarshal([]byte(text), &pasted); err != nil || len(pasted.Rows) != 1 ||
+		len(pasted.Rows[0].Diagnostics) == 0 || pasted.Candidate != nil || pasted.DraftHash != "" {
+		t.Fatalf("expected a read-only macro preview: %s", text)
+	}
+	call("key f", 2, "preview-ldplayer-macro", "3")
 	var caps keymap.Capabilities
 	result := call("", 0, "capabilities", "3")
 	if err := json.Unmarshal([]byte(result), &caps); err != nil || caps.Source == "" || caps.Protocol != 1 ||
@@ -133,4 +140,58 @@ func TestKeymapCLI(t *testing.T) {
 		t.Fatalf("draft can persist a forged backup: %s (%v)", saved, err)
 	}
 	call("", 3, "undo-replace", "3", "--expect-revision", "6")
+
+	var version struct{ SchemaVersion, MaxSchemaVersion, MaxBytes int }
+	if err := json.Unmarshal([]byte(call("", 0, "version")), &version); err != nil ||
+		version.SchemaVersion != 1 || version.MaxSchemaVersion != 2 || version.MaxBytes != keymap.MaxBytes {
+		t.Fatalf("schema negotiation: %+v %v", version, err)
+	}
+	macro, err := os.ReadFile("../keymap/testdata/two-fingers.modavd-macro.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := call(string(macro), 0, "validate", "--exchange")
+	x, err := keymap.DecodeExchange(strings.NewReader(checked))
+	if err != nil || x.Format != keymap.MacroFormat || len(x.Macros) != 1 || len(x.Macros[0].OnPress) != 7 {
+		t.Fatalf("invalid independent macro: %s (%v)", checked, err)
+	}
+	call(string(macro), 2, "import", "3", "--expect-revision", "6")
+	call(string(macro), 4, "import", "3", "--expect-revision", "6", "--upgrade-v2")
+	call("", 4, "restore-v1", "3", "--expect-revision", "6")
+	call("", 4, "restore-v1", "3", "--expect-revision", "6", "--disable-mapping")
+	call("", 2, "undo-replace", "3", "--expect-revision", "6", "--disable-mapping")
+	call("", 2, "restore-v1", "3", "--expect-revision", "6", "--upgrade-v2")
+	call("", 2, "export", "3", "--macro", "one", "--macros")
+	call("", 2, "export", "3", "--macros", "--profile", id)
+	call("", 3, "export", "3", "--macros")
+	if after := call("", 0, "get", "3"); after != saved {
+		t.Fatal("an unverified macro operation modified the v1 document")
+	}
+
+	// Use the enabled v1 snapshot above, with a different v2 selection.
+	path := keymap.Path(r, 3)
+	if err := os.WriteFile(path+".v1-r6.json", []byte(saved), 0600); err != nil {
+		t.Fatal(err)
+	}
+	v2, err := json.Marshal(keymap.Document{SchemaVersion: 2, Revision: 7, Profiles: []keymap.Profile{},
+		Macros: x.Macros, V1BackupRevision: &doc.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		flag string
+		want string
+	}{{"", id}, {"--disable-mapping=false", id}, {"--disable-mapping", ""}, {"--disable-mapping=true", ""}} {
+		if err := os.WriteFile(path, v2, 0600); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"restore-v1", "3", "--expect-revision", "7"}
+		if tc.flag != "" {
+			args = append(args, tc.flag)
+		}
+		restored, err := keymap.DecodeDocument(strings.NewReader(call("", 0, args...)))
+		if err != nil || restored.ActiveProfileID != tc.want || restored.Enabled != (tc.want != "") {
+			t.Fatalf("restore with %q: enabled %v, selected %q, error %v", tc.flag, restored.Enabled, restored.ActiveProfileID, err)
+		}
+	}
 }
