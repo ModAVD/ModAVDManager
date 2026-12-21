@@ -1,121 +1,402 @@
 name: release
+run-name: ${{ github.event_name == 'pull_request' && format('Preview PR {0}', github.event.pull_request.number) || format('Release {0}', inputs.tag || github.ref_name) }}
 
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
-      version:
-        description: Manager version (X.Y.Z, without v)
+      tag:
+        description: Existing unpublished manager tag to retry from main (vX.Y.Z)
         required: true
         type: string
+      build_macos:
+        description: Build macOS arm64
+        default: true
+        type: boolean
+      build_linux:
+        description: Build Linux x64
+        default: true
+        type: boolean
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'build.*'
+      - 'go.*'
+      - '**/*.go'
+      - 'scripts/**'
+      - 'cmd/**'
+      - 'internal/**'
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
-  group: manager-release
-  cancel-in-progress: false
+  group: manager-component-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GOTOOLCHAIN: local
-  RELEASE_VERSION: ${{ inputs.version }}
 
 jobs:
   validate:
-    if: github.repository == 'ModAVD/ModAVDManager'
-    runs-on: windows-2025
-    timeout-minutes: 5
+    if: github.event_name == 'pull_request' || github.repository == 'ModAVD/ModAVDManager'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
+      actions: read # only to identify previous runs on a manual retry
+    outputs:
+      tag: ${{ steps.id.outputs.tag }}
+      version: ${{ steps.id.outputs.version }}
+      commit: ${{ steps.id.outputs.commit }}
+      previous: ${{ steps.id.outputs.previous }}
+      previous_commit: ${{ steps.id.outputs.previous_commit }}
+      channel: ${{ steps.id.outputs.channel }}
+      go: ${{ steps.id.outputs.go }}
+      builder: ${{ steps.id.outputs.builder }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Validate version, source and tags
-        shell: pwsh
-        run: ./scripts/component-release.ps1 -Mode Validate -Version $env:RELEASE_VERSION -SourceSHA $env:GITHUB_SHA -SourceRef $env:GITHUB_REF
-
-  build:
-    needs: validate
-    if: github.repository == 'ModAVD/ModAVDManager'
-    runs-on: windows-2025
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: go version
-        id: go
-        shell: pwsh
+      - name: Gate source ref before checking out executable release code
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          REQUESTED: ${{ inputs.tag || github.ref_name }}
         run: |
-          $v = (Select-String -LiteralPath go.mod -Pattern '^toolchain\s+go(\S+)' | Select-Object -First 1).Matches.Groups[1].Value
-          if (-not $v) { throw 'go.mod has no toolchain line' }
-          "version=$v" >> $env:GITHUB_OUTPUT
+          set -eu
+          [[ "$REQUESTED" =~ ^v(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]]
+          else
+            [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == "refs/tags/$REQUESTED" ]]
+            jq -e '.created == true and .deleted == false and .forced == false and .before == "0000000000000000000000000000000000000000"' "$GITHUB_EVENT_PATH"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || (github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag)) || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require organization main ancestry before running tagged code
+        if: github.event_name != 'pull_request'
+        env:
+          REQUESTED: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -eu
+          test "$(git rev-parse "refs/tags/$REQUESTED^{commit}")" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+      - id: id
+        name: Resolve tag, release baseline, commit, go.mod toolchain and builder
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -I -X utf8 scripts/component_release.py identify
+
+  verified:
+    name: Verified ${{ needs.validate.outputs.tag }} ${{ needs.validate.outputs.commit }}
+    if: github.event_name != 'pull_request'
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Record tag commit for external read-only release monitors
+        run: echo "The existing tag and its exact built commit were validated."
+
+  windows:
+    needs: validate
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    env:
+      M: ${{ needs.validate.outputs.version }}
+      REV: ${{ needs.validate.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ steps.go.outputs.version }}
+          go-version: ${{ needs.validate.outputs.go }}
           cache: false
-      - name: Rebuild in two clean directories and compare
+      - name: Stamp, generate resources, build twice, run both EXEs from both ZIPs
         shell: pwsh
-        run: |
-          $zip = "ModAVDManager-$env:RELEASE_VERSION-win-x64.zip"
-          $hashes = @{}
-          foreach ($n in 1, 2) {
-            $src = Join-Path $env:RUNNER_TEMP "manager-build-$n"
-            git worktree add --detach $src $env:GITHUB_SHA
-            if ($LASTEXITCODE -ne 0) { throw 'could not create a clean checkout' }
-            # A shared Go build cache could reuse the first compile and hide nondeterminism.
-            $env:GOCACHE = Join-Path $env:RUNNER_TEMP "manager-go-cache-$n"
-            Push-Location $src
-            try {
-              pwsh -NoProfile -File build.ps1 -Out out
-              if ($LASTEXITCODE -ne 0) { throw "build $n failed" }
-              go run ./internal/tools/mkzip -dir out -version $env:RELEASE_VERSION -out "out/$zip"
-              if ($LASTEXITCODE -ne 0) { throw "mkzip $n failed" }
-              foreach ($name in 'ModAVD.exe', 'tools/modavd.exe', $zip) {
-                $sum = (Get-FileHash -LiteralPath "out/$name" -Algorithm SHA256).Hash
-                if ($n -eq 1) { $hashes[$name] = $sum }
-                elseif ($hashes[$name] -cne $sum) { throw "$name differs between the two builds" }
-              }
-            } finally { Pop-Location }
-          }
-          New-Item -ItemType Directory artifacts | Out-Null
-          Copy-Item -LiteralPath (Join-Path $src "out/$zip") -Destination artifacts
+        run: ./scripts/component-release.ps1 -Version $env:M -SourceSHA $env:REV -OutputZip "$env:RUNNER_TEMP/accepted/ModAVDManager-$env:M-win-x64.zip"
+      - id: digest
+        run: python -B -I scripts/component_release.py job-digest "$env:RUNNER_TEMP/accepted/ModAVDManager-$env:M-win-x64.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-assets
-          path: artifacts
+          name: ${{ needs.validate.outputs.channel }}-win-x64
+          path: ${{ runner.temp }}/accepted/*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  linux:
+    needs: validate
+    if: github.event_name != 'workflow_dispatch' || inputs.build_linux
+    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      acceptance: ${{ steps.result.outputs.result }}
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    env:
+      M: ${{ needs.validate.outputs.version }}
+      REV: ${{ needs.validate.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.validate.outputs.go }}
+          cache: false
+      - name: Native GTK 3 / WebKitGTK 4.1 and virtual display
+        run: |
+          set -eu
+          test "$(uname -m)" = x86_64
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth xdotool dbus-daemon unzip
+      - id: native
+        name: Build, test and unpack both entry points; run GTK, browser handoff and CLI without GTK
+        run: |
+          set -eu
+          python3 -B -I scripts/build_component.py linux-x64 --version "$M" --revision "$REV" --output "$RUNNER_TEMP/accepted/ModAVDManager-$M-linux-x64.zip"
+      - id: digest
+        run: python3 -B -I scripts/component_release.py job-digest "$RUNNER_TEMP/accepted/ModAVDManager-$M-linux-x64.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.validate.outputs.channel }}-linux-x64
+          path: ${{ runner.temp }}/accepted/*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+      - id: linux_screenshot
+        name: PR only - inspect the unpacked GTK window in an isolated Xvfb session
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends imagemagick python3-pil fonts-noto-cjk
+          view="$(mktemp -d "$RUNNER_TEMP/manager-linux-view.XXXXXXXX")"
+          unzip -q "$RUNNER_TEMP/accepted/ModAVDManager-$M-linux-x64.zip" -d "$view/payload"
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1024x24 -nolisten tcp' \
+            /usr/bin/python3 -B -I scripts/linux_component_smoke.py "$view/payload/modavd-gui" "$view/state" \
+            --screenshot "$RUNNER_TEMP/linux-screenshot/manager-linux-gtk.png"
+      - name: Keep only the isolated Linux Manager window PNG outside release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: preview-linux-manager-screenshot
+          path: ${{ runner.temp }}/linux-screenshot/manager-linux-gtk.png
           if-no-files-found: error
 
+      # An accepted build with a missing digest/upload is a broken release, NOT an optional omission.
+      - id: result
+        if: ${{ !cancelled() }}
+        env:
+          NATIVE: ${{ steps.native.outcome }}
+        run: |
+          if [[ "$NATIVE" == success ]]; then result=success; else result=failure; fi
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: validate
+    if: github.event_name != 'workflow_dispatch' || inputs.build_macos
+    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs:
+      acceptance: ${{ steps.result.outputs.result }}
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    env:
+      M: ${{ needs.validate.outputs.version }}
+      TAG: ${{ needs.validate.outputs.tag }}
+      REV: ${{ needs.validate.outputs.commit }}
+      BUILDER: ${{ needs.validate.outputs.builder }}
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - name: A full builder pin is mandatory; never fall back to main
+        run: |
+          set -eu
+          test "$(uname -m)" = arm64
+          [[ "$BUILDER" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Pin the merged ModAVD macOS component builder first"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          path: manager
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: PR only - require the pinned tool to be on official main or the exact head of its open PR
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -I manager/scripts/component_release.py verify-preview-builder "$BUILDER"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ModAVD/ModAVD
+          ref: ${{ needs.validate.outputs.builder }}
+          path: builder
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.validate.outputs.go }}
+          cache: false
+      - id: native
+        name: Build, sign and verify the component ZIP on Apple Silicon
+        run: |
+          set -euo pipefail
+          test "$(git -C builder rev-parse HEAD)" = "$BUILDER"
+          src="$PWD/manager"
+          if [[ "$GITHUB_EVENT_NAME" = pull_request ]]; then
+            (cd manager && python3 -B -I scripts/component_release.py preview-clone "$RUNNER_TEMP/preview-manager" "$REV")
+            src="$RUNNER_TEMP/preview-manager"
+          fi
+          mkdir "$RUNNER_TEMP/accepted"
+          python3 -B builder/ports/macos/manager/build.py --component-tag "$TAG" --source "$src" --revision "$REV" --output "$RUNNER_TEMP/accepted/ModAVDManager-$M-macos-arm64.zip"
+      - id: digest
+        run: python3 -B -I manager/scripts/component_release.py job-digest "$RUNNER_TEMP/accepted/ModAVDManager-$M-macos-arm64.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.validate.outputs.channel }}-macos-arm64
+          path: ${{ runner.temp }}/accepted/*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+      # This exercises the actual PR ZIP's Manager payload in two package-version layouts, not a full SDK bundle.
+      # Keep the native ZIP even if the integration proof fails. This job remains red on a failed PR proof.
+      - name: PR only - consume the actual signed ZIP at two distinct bundle versions
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/preview-manager"
+          python3 -B -I manager/scripts/macos_component_reuse.py \
+            --builder "$PWD/builder" --manager-source "$src" --revision "$REV" --tag "$TAG" \
+            --archive "$RUNNER_TEMP/accepted/ModAVDManager-$M-macos-arm64.zip" \
+            --evidence "$RUNNER_TEMP/macos-reuse/preview-reuse-proof.json"
+          cat "$RUNNER_TEMP/macos-reuse/preview-reuse-proof.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep Manager payload reuse proof outside all release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: preview-macos-manager-reuse
+          path: ${{ runner.temp }}/macos-reuse/preview-reuse-proof.json
+          if-no-files-found: error
+
+      - id: mac_screenshot
+        name: PR only - inspect the signed component's Manager window
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          python3 -B -I manager/scripts/macos_component_screenshot.py \
+            --builder "$PWD/builder" --manager-source "$RUNNER_TEMP/preview-manager" --revision "$REV" --tag "$TAG" \
+            --archive "$RUNNER_TEMP/accepted/ModAVDManager-$M-macos-arm64.zip" \
+            --evidence-dir "$RUNNER_TEMP/macos-screenshot"
+      - name: Keep only the isolated macOS Manager PNG and diagnostic outside release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && steps.mac_screenshot.outcome != 'skipped' }}
+        with:
+          name: preview-macos-manager-screenshot
+          path: |
+            ${{ runner.temp }}/macos-screenshot/macos-manager-window.png
+            ${{ runner.temp }}/macos-screenshot/macos-manager-page.png
+            ${{ runner.temp }}/macos-screenshot/preview-screenshot-proof.json
+          if-no-files-found: error
+
+      # An accepted build with a missing digest/upload is a broken release, NOT an optional omission.
+      - id: result
+        if: ${{ !cancelled() }}
+        env:
+          NATIVE: ${{ steps.native.outcome }}
+        run: |
+          if [[ "$NATIVE" == success ]]; then result=success; else result=failure; fi
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+
+  assemble:
+    needs: [validate, windows, macos, linux]
+    if: always() && !cancelled() && needs.validate.result == 'success' && needs.windows.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      M: ${{ needs.validate.outputs.version }}
+      REV: ${{ needs.validate.outputs.commit }}
+      PREVIOUS: ${{ needs.validate.outputs.previous_commit }}
+      WIN_RESULT: ${{ needs.windows.result }}
+      MAC_RESULT: ${{ (needs.macos.result == 'skipped' || needs.macos.result == 'cancelled') && needs.macos.result || needs.macos.outputs.acceptance || needs.macos.result }}
+      LINUX_RESULT: ${{ (needs.linux.result == 'skipped' || needs.linux.result == 'cancelled') && needs.linux.result || needs.linux.outputs.acceptance || needs.linux.result }}
+      WIN_SHA: ${{ needs.windows.outputs.sha256 }}
+      MAC_SHA: ${{ needs.macos.outputs.sha256 }}
+      LINUX_SHA: ${{ needs.linux.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.validate.outputs.channel }}-win-x64
+          path: incoming/win-x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.MAC_RESULT == 'success'
+        with:
+          name: ${{ needs.validate.outputs.channel }}-macos-arm64
+          path: incoming/macos-arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.LINUX_RESULT == 'success'
+        with:
+          name: ${{ needs.validate.outputs.channel }}-linux-x64
+          path: incoming/linux-x64
+      - name: Assemble exactly the independently accepted ZIPs and bilingual notes
+        run: |
+          set -eu
+          python3 -B -I scripts/component_release.py assemble --incoming incoming --assets bundle/assets --notes bundle/notes.md --version "$M" --commit "$REV" --previous "$PREVIOUS"
+          cat bundle/assets/SHA256SUMS.txt
+          cat bundle/notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.validate.outputs.channel }}-assembled
+          path: bundle/
+          if-no-files-found: error
+          compression-level: 0
+
   publish:
-    needs: build
-    if: github.repository == 'ModAVD/ModAVDManager'
-    runs-on: windows-2025
+    needs: [validate, windows, macos, linux, assemble]
+    if: >-
+      always() && !cancelled() && github.repository == 'ModAVD/ModAVDManager' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) &&
+      needs.validate.outputs.channel == 'release' && needs.windows.result == 'success' &&
+      needs.assemble.result == 'success'
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      M: ${{ needs.validate.outputs.version }}
+      REV: ${{ needs.validate.outputs.commit }}
+      PREVIOUS: ${{ needs.validate.outputs.previous_commit }}
+      WIN_RESULT: ${{ needs.windows.result }}
+      MAC_RESULT: ${{ (needs.macos.result == 'skipped' || needs.macos.result == 'cancelled') && needs.macos.result || needs.macos.outputs.acceptance || needs.macos.result }}
+      LINUX_RESULT: ${{ (needs.linux.result == 'skipped' || needs.linux.result == 'cancelled') && needs.linux.result || needs.linux.outputs.acceptance || needs.linux.result }}
+      WIN_SHA: ${{ needs.windows.outputs.sha256 }}
+      MAC_SHA: ${{ needs.macos.outputs.sha256 }}
+      LINUX_SHA: ${{ needs.linux.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+          ref: ${{ needs.validate.outputs.commit }}
           fetch-depth: 0
+          persist-credentials: false
+      # Exact name, this run only. Never accept a run-id, external release, PR or wildcard artifact input.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-assets
-          path: artifacts
-      - name: Create notes and checksums
-        shell: pwsh
-        run: |
-          ./scripts/component-release.ps1 -Mode Notes -Version $env:RELEASE_VERSION -SourceSHA $env:GITHUB_SHA -SourceRef $env:GITHUB_REF -Notes "$env:RUNNER_TEMP/manager-release.md" -Assets artifacts
-      - name: Publish the Manager release
-        shell: pwsh
+          name: release-assembled
+          path: bundle
+      - name: Recheck the existing tag and every byte, publish once, verify live release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $zip = "ModAVDManager-$env:RELEASE_VERSION-win-x64.zip"
-          gh release create "v$env:RELEASE_VERSION" --repo github.com/ModAVD/ModAVDManager --target $env:GITHUB_SHA --title "ModAVDManager $env:RELEASE_VERSION" --notes-file "$env:RUNNER_TEMP/manager-release.md" "artifacts/$zip" artifacts/SHA256SUMS.txt
-          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          set -eu
+          python3 -B -I scripts/component_release.py publish --assets bundle/assets --notes bundle/notes.md --version "$M" --commit "$REV" --previous "$PREVIOUS"

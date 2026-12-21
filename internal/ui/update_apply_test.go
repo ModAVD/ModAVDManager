@@ -299,6 +299,29 @@ func TestUpdateApplyFailureBeforeStagingReplacesEarlierHandoff(t *testing.T) {
 	}
 }
 
+// Reopening Settings must recompute a cached prerequisite from the current root.
+func TestCachedUpdateUnknownPackageWithNewManager(t *testing.T) {
+	old := buildinfo.Version
+	buildinfo.Version = "1.0.0"
+	t.Cleanup(func() { buildinfo.Version = old })
+	h := applyHarness(t, &applyFakes{})
+	launcher := filepath.Join(h.s.root.SDK(), "emulator", "emulator.exe")
+	if err := os.MkdirAll(filepath.Dir(launcher), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(launcher, []byte("fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	h.s.upd.mu.Lock()
+	h.s.upd.checked = &update.Status{Checked: true, Updatable: true, CurrentVersion: "v0.56.1", LatestVersion: "v0.56.1", RequiredUpdater: "v0.54.0"}
+	h.s.upd.mu.Unlock()
+	var v updateView
+	expect(t, h.do("GET", "/api/update", nil), http.StatusOK, &v)
+	if !v.Updatable || !v.UpdateAvailable || !v.UpdaterUpgradeRequired || !strings.Contains(v.Advice, "releases/tag/v0.54.0") {
+		t.Fatalf("cached check after root identity was lost: %+v", v)
+	}
+}
+
 func TestUpdateApplyRefusedUpFront(t *testing.T) {
 	a := &applyFakes{prepared: preparedStatus(), version: "0.0.1"}
 	h := applyHarness(t, a)

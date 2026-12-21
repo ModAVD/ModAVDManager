@@ -1,87 +1,393 @@
-"""Offline release checks. Tags and assets exist only in the temporary fixture."""
+"""Offline release contract. Every synthetic Git ref, artifact and release belongs to the temporary fixture."""
+from contextlib import contextmanager
 import hashlib
+import json
+import os
 from pathlib import Path
-import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+import zipfile
 
-SCRIPT = Path(__file__).with_name("component-release.ps1").resolve()
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import component_release as r
+from prepare_component_version import prepare
 
 
-@unittest.skipUnless(shutil.which("pwsh") and shutil.which("git"), "PowerShell 7 and Git required")
-class ComponentReleaseTests(unittest.TestCase):
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def official(tag, **extra):
+    return dict(tag_name=tag, **({"draft": False, "prerelease": False} | extra))
+
+
+@contextmanager
+def cwd(path):
+    old = Path.cwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(old)
+
+
+class ReleaseTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.git("init", "--quiet")
-        (self.root / "internal/buildinfo").mkdir(parents=True)
-        (self.root / "internal/buildinfo/buildinfo.go").write_text('var Version = "1.0.0"\n', encoding="utf-8")
-        (self.root / "changelog.d").mkdir()
-        self.fragment("old.feat.md", "旧", "Old")
-        self.git("add", ".")
-        self.commit("Old release")
-        self.git("tag", "v0.54.1")
-        self.git("tag", "upstream-v99.0.0")
-        self.git("tag", "v9.0.0-beta")
-        (self.root / "artifacts").mkdir()
-        (self.root / "artifacts/ModAVDManager-1.0.0-win-x64.zip").write_bytes(b"synthetic ZIP fixture")
+        self.tmp = Path(tmp.name)
+        self.repo = self.tmp / "manager"
+        self.repo.mkdir()
+        self.git("init", "--quiet", "-b", "main")
+        self.git("config", "core.autocrlf", "false")
+        self.git("config", "user.name", "Release Fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.git("config", "commit.gpgsign", "false")
+        self.git("config", "tag.gpgsign", "false")
+        self.file("go.mod", "module modavd\n\ntoolchain go1.26.5\n")
+        self.file("scripts/macos-builder.sha", "b" * 40 + "\n")
+        self.file("changelog.d/old.fix.md", "旧条目\nAlready released\n")
+        self.commit("published")
+        self.first = self.git("rev-parse", "HEAD")
+        self.git("tag", "v0.9.9")
+        self.file("changelog.d/failed.feat.md", "失败版本保留\nChange from an unpublished tag\n")
+        self.commit("unpublished")
+        self.git("tag", "v0.10.0")
+        self.file("changelog.d/final.fix.md", "本次修复\nNew fix\n")
+        self.file("changelog.d/old.fix.md", "旧条目编辑\nEdited old fragment\n")
+        self.commit("candidate")
+        self.head = self.git("rev-parse", "HEAD")
+        self.git("tag", "-a", "v1.0.0", "-m", "annotated fixture")
+        self.git("tag", "v8.4.0-rc.1")
+        self.git("update-ref", "refs/remotes/origin/main", self.head)
+        self.releases = [official("v0.9.9"), official("v0.10.0", prerelease=True)]
+        self.push = dict(repository=dict(full_name=r.REPO), ref="refs/tags/v1.0.0", created=True, forced=False,
+                         deleted=False, before="0" * 40, after=self.git("rev-parse", "refs/tags/v1.0.0"))
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, encoding="utf-8").strip()
+        return r.git(self.repo, *args)
 
     def commit(self, msg):
-        self.git("-c", "user.name=Release Fixture", "-c", "user.email=fixture@example.invalid",
-                 "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", msg)
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", msg)
 
-    def fragment(self, name, zh, en):
-        (self.root / "changelog.d" / name).write_text(f"{zh}\n{en}\n", encoding="utf-8")
+    def file(self, name, data):
+        p = self.repo / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data.encode() if isinstance(data, str) else data)
+        return p
 
-    def run_script(self, version="1.0.0", ref="refs/heads/main", mode="Validate", sha=None):
-        return subprocess.run(
-            ["pwsh", "-NoProfile", "-File", str(SCRIPT), "-Version", version, "-Mode", mode,
-             "-SourceSHA", sha or self.git("rev-parse", "HEAD"), "-SourceRef", ref,
-             "-Notes", "notes.md", "-Assets", "artifacts"],
-            cwd=self.root, capture_output=True, encoding="utf-8", errors="replace", timeout=20,
-        )
+    def test_numeric_tag_ancestry_and_published_baseline(self):
+        record = r.validate(self.repo, "v1.0.0", self.head, self.releases)
+        self.assertEqual((record["previous"], record["previous_commit"]), ("v0.9.9", self.first))
+        self.assertEqual(r.tag_event(self.repo, "push", self.push, self.push["ref"], self.head), ("v1.0.0", self.head))
+        text = r.notes(self.repo, record["previous_commit"], self.head)
+        for want in ("失败版本保留", "Change from an unpublished tag", "本次修复", "New fix", "## Fixed", "## 修复"):
+            self.assertIn(want, text)
+        self.assertNotIn("Edited old fragment", text)
+        self.assertEqual(r.notes(self.repo, self.head, self.head), "无用户可见改动 / No user-visible changes")
+        for tag in ("v1.0", "1.0.0", "v01.0.0", "v65536.0.0", "v0.65536.0", "v0.0.65536", "v1.0.0\n"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                r.parts(tag)
+        self.assertEqual(r.parts("v65535.65535.65535"), (65535,) * 3)
+        for bad in (official("v1.0.0"), official("v1.0.0", draft=True)):
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                r.validate(self.repo, "v1.0.0", self.head, [bad])
+        with self.assertRaisesRegex(ValueError, "checkout must match"):
+            r.validate(self.repo, "v1.0.0", self.first, [])
+        self.git("tag", "v0.99.0")
+        with self.assertRaisesRegex(ValueError, "historical layout"):
+            r.validate(self.repo, "v0.99.0", self.head, [])
+        self.git("tag", "v1.10.0")
+        with self.assertRaisesRegex(ValueError, "greater than occupied"):
+            r.validate(self.repo, "v1.0.0", self.head, [])
+        self.git("update-ref", "refs/remotes/origin/main", self.first)
+        with self.assertRaises(subprocess.CalledProcessError):
+            r.validate(self.repo, "v1.0.0", self.head, [])
 
-    def assert_result(self, result, error=""):
-        if error:
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(error, result.stderr)
+    def test_push_origin_and_retry(self):
+        for changed in ({"forced": True}, {"deleted": True}, {"created": False}, {"before": self.first},
+                        {"repository": {"full_name": "example/fork"}}, {"after": self.first}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                r.tag_event(self.repo, "push", self.push | changed, self.push["ref"], self.head)
+        retry = dict(repository=dict(full_name=r.REPO), inputs={"tag": "v1.0.0"})
+        self.assertEqual(r.tag_event(self.repo, "workflow_dispatch", retry, "refs/heads/main", self.first),
+                         ("v1.0.0", self.head))  # dispatch SHA never replaces the tag commit
+        with self.assertRaises(ValueError):
+            r.tag_event(self.repo, "workflow_dispatch", retry, "refs/heads/feature", self.first)
+        with self.assertRaises(ValueError):
+            r.tag_event(self.repo, "workflow_dispatch", retry | {"inputs": {"tag": "other/main"}}, "refs/heads/main", self.first)
+        prior = dict(id=14, event="push", display_title="Release v1.0.0", repository={"full_name": r.REPO},
+                     head_sha=self.head, status="completed", conclusion="cancelled")
+        r.validate_retry_runs([prior], "v1.0.0", self.head, "19", True)
+        manual = prior | {"event": "workflow_dispatch", "head_sha": self.first, "head_branch": "main"}
+        good_job = dict(name=f"Verified v1.0.0 {self.head}", conclusion="success")
+        with patch.object(r, "api", return_value=[{"jobs": [good_job]}]):
+            r.validate_retry_runs([manual], "v1.0.0", self.head, "19", True)
+        with patch.object(r, "api", return_value=[{"jobs": [good_job | {"name": f"Verified v1.0.0 {self.first}"}]}]), \
+                self.assertRaisesRegex(ValueError, "no matching verified"):
+            r.validate_retry_runs([manual], "v1.0.0", self.head, "19", True)
+        with patch.object(r, "api", return_value=[{"jobs": []}]):
+            r.validate_retry_runs([prior, manual], "v1.0.0", self.head, "19", True)
+            with self.assertRaisesRegex(ValueError, "requires a verified"):
+                r.validate_retry_runs([manual], "v1.0.0", self.head, "19", True)
+        for records in ([], [prior | {"head_sha": self.first}], [prior | {"status": "in_progress"}], [prior | {"conclusion": "success"}],
+                        [prior | {"repository": {"full_name": "example/fork"}}]):
+            with self.subTest(records=records), self.assertRaises(ValueError):
+                r.validate_retry_runs(records, "v1.0.0", self.head, "19", True)
+
+    def test_preview_uses_real_head_and_never_touches_remote_or_source_refs(self):
+        self.git("checkout", "--detach", "--quiet", self.head)
+        self.git("branch", "-f", "main", self.first)
+        original = self.git("show-ref")
+        event = {"pull_request": {"head": {"sha": self.head}, "base": {"sha": self.first}}}
+        with patch.object(r, "api", side_effect=AssertionError("network not allowed")), \
+                patch.object(r, "remote_tag", side_effect=AssertionError("network not allowed")):
+            result = r.identify(self.repo, "pull_request", event, "refs/pull/42/merge", "d" * 40)
+        self.assertEqual(result["channel"], "preview")
+        self.assertEqual((result["commit"], result["previous_commit"]), (self.head, self.first))
+        self.assertEqual(self.git("show-ref"), original)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_version_injection_preserves_bytes_and_fails_closed(self):
+        original = b'// \xe4\xb8\xad\r\nvar Version = "0.55.0"\r\nconst Protocol = 2\r\n'
+        p = self.file("internal/buildinfo/buildinfo.go", original)
+        prepare(self.repo, "1.0.0")
+        self.assertEqual(p.read_bytes(), original.replace(b"0.55.0", b"1.0.0"))
+        for bad in (original + original, original.replace(b"var Version", b"var DefaultVersion"), original + b"var Version string\r\n"):
+            p.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                prepare(self.repo, "1.0.0")
+            self.assertEqual(p.read_bytes(), bad)
+        with self.assertRaises(ValueError):
+            prepare(self.repo, "99999.0.0")
+        other = self.tmp / "original.go"
+        other.write_bytes(original)
+        p.unlink()
+        os.link(other, p)
+        with self.assertRaisesRegex(ValueError, "unlinked regular file"):
+            prepare(self.repo, "1.0.0")
+        self.assertEqual(other.read_bytes(), original)
+
+    def make_zip(self, base, plat, bad="", wrong=False):
+        base.mkdir(parents=True, exist_ok=True)
+        name = r.filename("1.0.0", plat)
+        p = base / name
+        files = {"LICENSE": b"license", "NOTICE": b"notice"}
+        m = "0.99.0" if wrong else "1.0.0"
+        if plat == "macos-arm64":
+            files |= {"ModAVD.app/Contents/Info.plist": b"plist", "tools/modavd": b"cli", "tools/modavd-manager": b"gui",
+                      "ModAVD.app/Contents/MacOS/ModAVD": b"app", "ModAVD.app/Contents/_CodeSignature/CodeResources": b"signature"}
+            meta = dict(schema=4, tag="v" + m, managerVersion=m, platform=plat, revision=self.head,
+                        builderRepo=r.TOOLS, builderCommit="b" * 40)
+            files[".modavd-manager-build.json"] = json.dumps(meta).encode()
+            files["SHA256SUMS.json"] = json.dumps({n: sha(v) for n, v in files.items()}).encode()
         else:
-            self.assertEqual(result.returncode, 0, result.stderr)
+            if plat == "win-x64":
+                files |= {"ModAVD.exe": b"gui", "tools/modavd.exe": b"cli"}
+            else:
+                files |= {"modavd-gui": b"gui", "modavd": b"cli", "README.txt": b"readme"}
+            files["LICENSES/Go-LICENSE.txt"] = b"go license"
+            meta = dict(version=m, files={n: sha(v) for n, v in files.items()})
+            if plat == "linux-x64":
+                meta |= dict(revision=self.head, platform=plat)
+            files["modavd-manager.json"] = json.dumps(meta).encode()
+        if bad:
+            files[bad] = b"unexpected"
+        with zipfile.ZipFile(p, "w") as z:
+            for n, v in files.items():
+                z.writestr(n, v)
+        return p
 
-    def test_validate_dispatch_identity_and_numeric_tags(self):
-        self.assert_result(self.run_script())
-        self.assert_result(self.run_script(version="v1.0.0"), "three numeric parts")
-        self.assert_result(self.run_script(ref="refs/heads/test"), "dispatch this workflow on main")
-        self.assert_result(self.run_script(sha="0" * 40), "checkout does not match")
-        self.assert_result(self.run_script(version="1.0.1"), "buildinfo.Version must match")
-        self.git("tag", "v1.2.0")
-        self.assert_result(self.run_script(), "must be greater than v1.2.0")
-        self.git("tag", "v1.0.0")
-        self.assert_result(self.run_script(), "tag already exists")
+    def test_four_quorums_sorted_lf_and_mutations(self):
+        for i, platforms in enumerate(((r.PLATFORMS[0],), r.PLATFORMS[:2], r.PLATFORMS[::2], r.PLATFORMS)):
+            with self.subTest(platforms=platforms):
+                dest = self.tmp / str(i)
+                states = {p: ("success" if p in platforms else "failure") for p in r.PLATFORMS}
+                hashes = {p: r.filehash(self.make_zip(dest, p)) for p in platforms}
+                r.assemble(dest, "1.0.0", self.head, states, hashes, builder="b" * 40)
+                table = (dest / "SHA256SUMS.txt").read_bytes()
+                self.assertEqual(table, "".join(f"{hashes[p]}  {r.filename('1.0.0', p)}\n" for p in sorted(platforms)).encode())
+                r.assemble(dest, "1.0.0", self.head, states, hashes, existing=True, builder="b" * 40)
+                with self.assertRaisesRegex(ValueError, "Windows must succeed"):
+                    r.assemble(dest, "1.0.0", self.head, states | {"win-x64": "failure"}, hashes, existing=True, builder="b" * 40)
+                with self.assertRaisesRegex(ValueError, "cancelled"):
+                    r.assemble(dest, "1.0.0", self.head, states | {"macos-arm64": "cancelled"}, hashes, existing=True, builder="b" * 40)
+                with self.assertRaisesRegex(ValueError, "accepted"):
+                    r.assemble(dest, "1.0.0", self.head, states, hashes | {"win-x64": "e" * 64}, existing=True, builder="b" * 40)
+                (dest / "SHA256SUMS.txt").write_bytes(table.replace(b"\n", b"\r\n"))
+                with self.assertRaisesRegex(ValueError, "checksum table"):
+                    r.assemble(dest, "1.0.0", self.head, states, hashes, existing=True, builder="b" * 40)
+        dest = self.tmp / "missing"
+        win = self.make_zip(dest, "win-x64")
+        with self.assertRaisesRegex(ValueError, "missing release artifact"):
+            r.assemble(dest, "1.0.0", self.head, dict.fromkeys(r.PLATFORMS, "success"), {"win-x64": r.filehash(win)})
+        mac = self.make_zip(dest, "macos-arm64")
+        with self.assertRaisesRegex(ValueError, "identity"):
+            r.check_zip(mac, "macos-arm64", "1.0.0", self.head, "c" * 40)
+        for plat in r.PLATFORMS:
+            wrong = self.make_zip(dest, plat, wrong=True)
+            with self.assertRaises(ValueError):
+                r.check_zip(wrong, plat, "1.0.0", self.head, "b" * 40)
+            damaged = self.make_zip(dest, plat, bad="LICENSE")
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                r.check_zip(damaged, plat, "1.0.0", self.head, "b" * 40)
+            extra = self.make_zip(dest, plat, bad="other-program")
+            with self.assertRaises(ValueError):
+                r.check_zip(extra, plat, "1.0.0", self.head, "b" * 40)
 
-    def test_notes_only_new_files_and_checksum_is_lf(self):
-        self.fragment("old.feat.md", "被编辑的旧说明", "Edited old note")
-        self.fragment("added.feat.md", "新功能", "New feature")
-        self.fragment("fixed.fix.md", "修复了问题", "Fixed an issue")
-        self.git("add", "changelog.d")
-        self.commit("New release")
-        self.assert_result(self.run_script(mode="Notes"))
-        self.assertEqual((self.root / "notes.md").read_bytes(),
-                         "## 新增\n\n- 新功能\n\n## 修复\n\n- 修复了问题\n\n## Added\n\n- New feature\n\n## Fixed\n\n- Fixed an issue\n".encode())
-        expected = hashlib.sha256(b"synthetic ZIP fixture").hexdigest()
-        self.assertEqual((self.root / "artifacts/SHA256SUMS.txt").read_bytes(),
-                         f"{expected}  ModAVDManager-1.0.0-win-x64.zip\n".encode())
+    def test_assemble_and_publish_cli_with_fake_github_only(self):
+        incoming, assets, notes = self.tmp / "incoming", self.tmp / "bundle/assets", self.tmp / "bundle/notes.md"
+        win = self.make_zip(incoming / "win-x64", "win-x64")
+        linux = self.make_zip(incoming / "linux-x64", "linux-x64")
+        eventfile = self.tmp / "event.json"
+        eventfile.write_bytes(json.dumps(self.push).encode())
+        env = dict(WIN_RESULT="success", MAC_RESULT="skipped", LINUX_RESULT="success", WIN_SHA=r.filehash(win),
+                   LINUX_SHA=r.filehash(linux), MAC_SHA="", GITHUB_EVENT_NAME="push", GITHUB_REF=self.push["ref"],
+                   GITHUB_SHA=self.head, GITHUB_EVENT_PATH=str(eventfile))
+        flags = ["--assets", str(assets), "--notes", str(notes), "--version", "1.0.0",
+                 "--commit", self.head, "--previous", self.first]
+        with patch.dict(os.environ, env), cwd(self.repo), patch.object(sys, "argv", ["release", "assemble", "--incoming", str(incoming), *flags]):
+            r.main()
+        self.assertIn("omitted on manual retry", notes.read_text(encoding="utf-8"))
+        self.assertIn("Change from an unpublished tag", notes.read_text(encoding="utf-8"))
+        real_run = subprocess.run
+        calls = []
 
-    def test_empty_notes_and_unexpected_artifact(self):
-        self.assert_result(self.run_script(mode="Notes"))
-        self.assertEqual((self.root / "notes.md").read_text(encoding="utf-8"),
-                         "无用户可见改动 / No user-visible changes\n")
-        self.assert_result(self.run_script(mode="Notes"), "unexpected manager release artifact contents")
+        def fake_process(cmd, *args, **kw):
+            if cmd[0] == "gh":
+                self.assertEqual(cmd[:4], ["gh", "release", "create", "v1.0.0"])
+                self.assertIn("--verify-tag", cmd)
+                self.assertNotIn("--target", cmd)
+                self.assertEqual({Path(s).name for s in cmd[-3:]}, {p.name for p in assets.iterdir()})
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0)
+            self.assertEqual(cmd[0], "git")  # no unexpected process or network calls
+            return real_run(cmd, *args, **kw)
+
+        def fake_api(path, *args):
+            if "/releases?" in path:
+                return [self.releases]
+            if "/git/ref/tags/" in path:
+                return {"object": {"sha": "a" * 40, "type": "tag"}}
+            if "/git/tags/" in path:
+                return {"object": {"sha": self.head, "type": "commit"}}
+            self.assertTrue(path.endswith("/releases/tags/v1.0.0"), path)
+            return official("v1.0.0", assets=[dict(name=p.name, state="uploaded", size=p.stat().st_size,
+                            digest="sha256:" + r.filehash(p)) for p in assets.iterdir()])
+
+        with patch.dict(os.environ, env), cwd(self.repo), patch.object(r.subprocess, "run", side_effect=fake_process), \
+                patch.object(r, "api", side_effect=fake_api), patch.object(sys, "argv", ["release", "publish", *flags]):
+            r.main()
+            notes.write_bytes(b"modified notes")
+            with self.assertRaisesRegex(ValueError, "release notes changed"):
+                r.main()
+            with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}), self.assertRaises(ValueError):
+                r.main()
+        self.assertEqual(len(calls), 1)
+        damaged = fake_api("fake/releases/tags/v1.0.0")
+        damaged["assets"][0]["digest"] = "sha256:" + "0" * 64
+        with self.assertRaisesRegex(ValueError, "published asset mismatch"):
+            r.confirm_published(damaged, assets, "v1.0.0")
+
+    def test_merged_builder_gate_and_no_floating_fallback(self):
+        values = {"merge_base_commit": {"sha": "b" * 40}}
+        with patch.object(r, "all_releases", return_value=self.releases), patch.object(r, "remote_tag", return_value=self.head), \
+                patch.object(r, "api", return_value=values):
+            result = r.identify(self.repo, "push", self.push, self.push["ref"], self.head)
+            self.assertEqual(result["builder"], "b" * 40)
+            values["merge_base_commit"]["sha"] = self.first
+            with self.assertRaisesRegex(ValueError, "not in organization main"):
+                r.identify(self.repo, "push", self.push, self.push["ref"], self.head)
+            self.file("scripts/macos-builder.sha", b"")
+            with self.assertRaisesRegex(ValueError, "release blocked"):
+                r.identify(self.repo, "push", self.push, self.push["ref"], self.head)
+
+    def test_preview_builder_accepts_only_main_or_current_official_pr_head(self):
+        pin = "b" * 40
+        pr = dict(state="open", head={"sha": pin}, base={"ref": "main", "repo": {"full_name": r.TOOLS}})
+        def check(prs):
+            return patch.object(r, "api", side_effect=[{"merge_base_commit": {"sha": "a" * 40}}, [prs]])
+        with check([pr]):
+            r.verify_preview_builder(pin)
+        with patch.object(r, "api", return_value={"merge_base_commit": {"sha": pin}}):
+            r.verify_preview_builder(pin)
+        for candidate in (pr | {"state": "closed"}, pr | {"head": {"sha": "c" * 40}},
+                          pr | {"base": {"ref": "release/0.55", "repo": {"full_name": r.TOOLS}}},
+                          pr | {"base": {"ref": "main", "repo": {"full_name": "other/ModAVD"}}}):
+            with check([candidate]), self.assertRaisesRegex(ValueError, "exact head"):
+                r.verify_preview_builder(pin)
+
+    def test_preview_window_only_nonblank_screenshot(self):
+        try:
+            from PIL import Image, ImageDraw
+        except ModuleNotFoundError:
+            self.skipTest("Pillow is only required by the PR window capture")
+        import io
+        import linux_component_screenshot as screen
+        img = Image.new("RGB", (600, 400), "white")
+        self.assertIsNone(screen.content_stamp(img))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle((0, 0, 600, 10), fill="black")
+        draw.ellipse((290, 190, 310, 210), fill="grey")
+        self.assertIsNone(screen.content_stamp(img), "title border and spinner are not rendered content")
+        for y in range(50, 350, 50):
+            for x in range(30, 550, 80):
+                draw.rectangle((x, y, x + 24, y + 13), fill="#263d5a")
+        self.assertIsNotNone(screen.content_stamp(img))
+        png = io.BytesIO()
+        img.save(png, "PNG")
+        with tempfile.TemporaryDirectory() as d:
+            output = Path(d) / "manager-linux-gtk.png"
+            with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "push", "DISPLAY": ":99"}):
+                with self.assertRaisesRegex(RuntimeError, "PR preview"):
+                    screen.capture("123", output)
+            with patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request", "DISPLAY": ":99"}), \
+                    patch.object(screen.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, png.getvalue())) as call, \
+                    patch.object(screen.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, "numbered Manager window"):
+                    screen.capture("root", output)
+                screen.capture("123", output)
+                self.assertEqual(call.call_count, 2)
+                self.assertEqual(call.call_args.args[0][:4], ["/usr/bin/import", "-silent", "-window", "123"])
+            with Image.open(output) as saved:
+                self.assertEqual(saved.size, img.size)
+                self.assertEqual(saved.tobytes(), img.tobytes())
+                self.assertFalse(saved.info)
+
+    def test_workflow_permission_boundary(self):
+        workflow = (HERE.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        before, publish = workflow.split("\n  publish:\n")
+        self.assertNotIn("contents: write", before)
+        self.assertEqual(publish.count("contents: write"), 1)
+        self.assertIn("needs.validate.outputs.channel == 'release'", publish)
+        self.assertIn("needs.windows.result == 'success'", publish)
+        self.assertIn("needs.assemble.result == 'success'", publish)
+        self.assertIn("!cancelled()", publish)
+        self.assertIn("name: release-assembled", publish)
+        self.assertIn("name: preview-macos-manager-reuse", before)
+        self.assertNotIn("macos-reuse", publish)
+        proof = before.split("PR only - consume the actual signed ZIP", 1)[1].split("      - id: mac_screenshot", 1)[0]
+        self.assertEqual(proof.count("if: github.event_name == 'pull_request'"), 2)
+        self.assertIn("macos_component_reuse.py", proof)
+        for platform, marker in (("macos", "mac_screenshot"), ("linux", "linux_screenshot")):
+            name = f"preview-{platform}-manager-screenshot"
+            screenshot = before.split(f"      - id: {marker}", 1)[1].split("# An accepted build", 1)[0]
+            self.assertIn("if: github.event_name == 'pull_request'", screenshot)
+            self.assertIn(f"name: {name}", screenshot)
+            self.assertNotIn(name, publish)
+        self.assertNotIn("pull_request_target", workflow)
+        self.assertNotIn("workflow_run:", workflow)
+        self.assertNotIn("run-id:", workflow)
+        self.assertNotIn("ref: main", workflow)
+        self.assertEqual(workflow.count("uses: actions/checkout"), workflow.count("persist-credentials: false"))
+        for line in workflow.splitlines():
+            if "uses: " in line:
+                self.assertRegex(line, r"@[a-f0-9]{40}\b")
 
 
 if __name__ == "__main__":

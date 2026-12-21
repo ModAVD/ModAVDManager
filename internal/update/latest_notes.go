@@ -59,14 +59,12 @@ func (u *Updater) savedMinUpdater(v Version) string {
 // recheckMinUpdater runs the min_updater check again for the staged version before it is swapped in, with the
 // release note this run fetched (st) or else the one the last check saw. Neither known: the staging check stands.
 func (u *Updater) recheckMinUpdater(st *Status, staged Version) error {
-	min := ""
+	return u.minUpdaterCheck(&release{version: staged, minUpdater: u.matchingMinimum(st, staged)})
+}
+
+func (u *Updater) matchingMinimum(st *Status, staged Version) string {
 	if latest, ok := ParseVersion(st.LatestVersion); st.Checked && ok && latest == staged {
-		min = st.RequiredUpdater
-	} else {
-		min = u.savedMinUpdater(staged)
+		return st.RequiredUpdater
 	}
-	if min == "" {
-		return nil
-	}
-	return u.minUpdaterCheck(&release{version: staged, minUpdater: min})
+	return u.savedMinUpdater(staged)
 }

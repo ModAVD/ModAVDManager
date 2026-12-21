@@ -3,15 +3,102 @@
 package update
 
 import (
+	"archive/zip"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"modavd/internal/buildinfo"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
+
+// Only the main distribution asset and its native transaction manifest are eligible.
+func TestMacManagerZIPIsNotADistribution(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	r := &root.Root{Dir: t.TempDir()}
+	u := New(r, nil, Options{})
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"tag_name":"v1.0.0","assets":[{"name":"ModAVDManager-1.0.0-macos-arm64.zip","size":10,"browser_download_url":"unused"}]}`)
+	}))
+	t.Cleanup(source.Close)
+	u.githubAPI = source.URL
+	if _, err := u.githubLatest(t.Context()); err == nil || !strings.Contains(err.Error(), "ModAVD-1.0.0-macos-arm64.zip") {
+		t.Fatalf("wrong asset selection: %v", err)
+	}
+	archive := filepath.Join(t.TempDir(), "ModAVDManager-1.0.0-macos-arm64.zip")
+	f, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(f)
+	for _, name := range []string{"ModAVD.app/Contents/Info.plist", "tools/modavd", "tools/modavd-manager", ".modavd-manager-build.json", "SHA256SUMS.json"} {
+		entry, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(entry, "fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := extractNativePackage(archive, filepath.Join(t.TempDir(), "payload"), "", func() error { return nil }); errs.CodeOf(err) != errs.UpdateRejected || !strings.Contains(err.Error(), "缺少 macOS 更新清单") {
+		t.Fatalf("manager-only ZIP not rejected for its missing distribution manifest: %v", err)
+	}
+}
+
+// A cached full-package prerequisite is enforced on an existing native stage,
+// before any payload verification, installation or consultation of a user account.
+func TestMacNativeStagedPrerequisite(t *testing.T) {
+	original := buildinfo.Version
+	t.Cleanup(func() { buildinfo.Version = original })
+	buildinfo.Version = "1.0.0"
+	t.Setenv("HOME", t.TempDir())
+	r := &root.Root{Dir: t.TempDir()}
+	u := New(r, nil, Options{})
+	if err := os.MkdirAll(filepath.Dir(r.EmulatorExe()), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.EmulatorExe(), []byte("fixture launcher"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(u.nativePayload(), 0755); err != nil {
+		t.Fatal(err)
+	}
+	ns := &nativeState{Format: nativeFormat, Phase: phaseStaged, ManifestSHA256: strings.Repeat("a", 64)}
+	ns.Target.Version, ns.Target.Source = "v0.56.0", "local"
+	if err := u.writeNativeState(ns); err != nil {
+		t.Fatal(err)
+	}
+	v, _ := ParseVersion(ns.Target.Version)
+	u.saveLatestNotes(&release{version: v, minUpdater: "v0.54.0"})
+	if err := u.rememberNativeMinimum(v, "v0.54.0"); err != nil {
+		t.Fatal(err)
+	}
+	for _, differentRelease := range []bool{false, true} {
+		if differentRelease {
+			newer, _ := ParseVersion("v0.57.0")
+			u.saveLatestNotes(&release{version: newer})
+		}
+		for _, install := range []bool{false, true} {
+			st, err := u.nativeUpdate(t.Context(), install)
+			if errs.CodeOf(err) != errs.NotReady || !strings.Contains(errs.As(err).Advice, "releases/tag/v0.54.0") || !strings.Contains(errs.As(err).Advice, "macOS ARM64") ||
+				st.Updated || st.PreparedVersion != ns.Target.Version || !isDir(u.nativePayload()) {
+				t.Fatalf("install=%v: %+v %v", install, st, err)
+			}
+		}
+	}
+}
 
 // Both slices can pass strict signature validation yet disagree on permissions.
 // Build each in its own file so codesign cannot silently sign both at once.

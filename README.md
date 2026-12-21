@@ -28,7 +28,7 @@
 
 ## 和 ModAVD 的关系
 
-- 管理器和命令行在本仓库由 CI 发版，版本号与 ModAVD 整包相同。整包发版时先发出同版本的管理器 Release，再按发布配置钉住它。
+- 管理器和命令行使用独立版本。整包固定已发布的管理器，可以连续几版复用它，不会因管理器单独发版而提示整包更新。主页和实例列表显示所选根目录的本地整包版本，认不出就留空，不需要联网。`modavd version --json` 报告运行中的管理器版本，不是整包号。
 - ModAVD 整包仍带 `ModAVD.exe` 和 `tools\modavd.exe`；现有自更新仍更新整包，而不是单独更新管理器。
 - 单独下载包可在任意目录使用；给 `--root` 或设置 `MODAVD_ROOT` 指向 ModAVD 根目录，并按下面的哈希核对下载内容。不要把它解压到 ModAVD 根目录覆盖整包里的文件。
 
@@ -485,7 +485,9 @@ ModAVD 的发布包里没有 adb（平台工具 37.0.1）和 Google 系统镜像
 
 ## Linux x64（实验性）
 
-在 Linux x64 上用 Go 1.26.5 或更新版本构建。命令行和桌面管理器是两个独立程序，可以单独构建和运行。
+在[管理器 Releases](https://github.com/ModAVD/ModAVDManager/releases) 选择提供 `linux-x64.zip` 的版本，按同一 Release 的 `SHA256SUMS.txt` 核对后解压。用 `./modavd-gui --root <已有根目录>` 启动，或用 `./modavd --root <已有根目录> check` 检查环境。GTK 桌面版也接受 `--browser` 参数，但两种方式都需要 GTK 3 和 WebKitGTK 4.1 运行库；没有这些库可直接用 CLI。ZIP 不带 SDK、引擎、镜像或 Fishtank。手工准备的 SDK 没有整包版本，主页不会把 SDK 或 Preview 引擎号当作整包号，Linux 不检查或安装整包更新。
+
+从源码构建：在 Linux x64 上用 Go 1.26.5 或更新版本。命令行和桌面管理器是两个独立程序，可以单独构建和运行。
 
 ```sh
 ./build.sh cli      # out/linux-x64/modavd
@@ -544,7 +546,7 @@ pwsh -NoProfile -File build.ps1 -Out <目录> -Go <go1.26.5 的 go.exe>
 
 - 用哪个 go：`-Go`，没给就用环境变量 `MODAVD_GO`，再没有就用 PATH 上的 go。版本和 `go.mod` 的 `toolchain` 不一致就报错，不会悄悄换别的版本编。
 - `-trimpath -buildvcs=false`，不用 `-X` 写版本号：同一份源码在哪台机器、哪个目录编，结果都逐字节相同。
-- 不加 `-s -w`，exe 留着符号表；两个 exe 都带版本信息（产品名、说明、版本号），来自提交在仓库里的 `rsrc_windows_amd64.syso`（根目录一份给 `modavd.exe`，`cmd/modavd-gui/` 一份给 `ModAVD.exe`）。没签名、去了符号的 Go 程序最容易被杀毒软件的机器学习规则误报。改了 `internal/buildinfo` 的版本号、图标或清单，要跑 `go generate ./cmd/modavd-gui` 重新生成两份 syso 一起提交，没重新生成单测会失败。
+- 不加 `-s -w`，exe 留着符号表；两个 exe 都带版本信息（产品名、说明、版本号），来自提交在仓库里的 `rsrc_windows_amd64.syso`（根目录一份给 `modavd.exe`，`cmd/modavd-gui/` 一份给 `ModAVD.exe`）。没签名、去了符号的 Go 程序最容易被杀毒软件的机器学习规则误报。开发基线、图标或清单有变化时，要跑 `go generate ./cmd/modavd-gui` 重新生成两份 syso 一起提交，没重新生成单测会失败。
 - 第三方依赖只有 go-toml（`github.com/pelletier/go-toml/v2`，MIT），版本和哈希钉在 `go.mod`、`go.sum`。`build.ps1` 先 `go mod download`（模块缓存里已经有就不联网），再用 `GOPROXY=off` 编。
 - `.gitattributes` 让仓库里的文本文件一律 LF（图标等二进制文件除外）：`go:embed` 嵌的是工作区里的字节，换成 CRLF 编出来的 exe 就不一样了。
 
@@ -576,14 +578,11 @@ go test ./...
 
 ## 单独下载与哈希
 
-- 每个版本的 GitHub Release 附 `ModAVDManager-<版本>-win-x64.zip` 和 `SHA256SUMS.txt`。新的 CI 发版会生成这两份附件，不再提交发版校验表。
-- zip 没有顶层目录，里面是 `ModAVD.exe`、`tools\modavd.exe`、`LICENSE`、`NOTICE`、`LICENSES\Go-LICENSE.txt`，以及单独下载包的标记 `modavd-manager.json`（版本号和其余各文件的 SHA-256）。
-- 核对：`Get-FileHash .\ModAVDManager-0.54.1-win-x64.zip -Algorithm SHA256` 与 `SHA256SUMS.txt` 比；解包后可用 `modavd-manager.json` 核对各文件。
-- 自己编出同样的字节：Go 1.26.5、`GOTOOLCHAIN=local`，`pwsh -NoProfile -File build.ps1 -Out out`，再 `go run ./internal/tools/mkzip -dir out -version <版本>` 打 zip。
-- 单独使用时给 `--root` 或设 `MODAVD_ROOT`，否则会提示找不到 ModAVD 根目录。不要把 zip 解压到 ModAVD 根目录里覆盖包里的那份。
-- 单独下载的管理器不会自己更新，新版本要手动下载替换；ModAVD 包里的那份随 ModAVD 更新（见「更新 ModAVD」）。
-
-- 准备整包发版时，管理器先改为本次整包的版本号，并重新生成 Windows 资源。合进 `main` 后，在组织仓库手动触发 `release.yml`，输入不带 v 的同一版本号。
+- 在[管理器 Releases](https://github.com/ModAVD/ModAVDManager/releases) 查实际附件。Windows x64 为必发平台；macOS ARM64 和实验性的 Linux x64 各自单独构建，只有验收通过的平台才提供 ZIP。管理器 ZIP 不包含模拟器整包。
+- 例如 Windows 选 `ModAVDManager-<M>-win-x64.zip`。用 `Get-FileHash <ZIP路径> -Algorithm SHA256` 对照同一 Release 的 `SHA256SUMS.txt`。解压后的 `modavd-manager.json` 标明管理器版本 M 和各文件摘要；Windows 程序为 `ModAVD.exe` 和 `tools\modavd.exe`。
+- 单独下载时请解压到自己的文件夹，用 `--root` 或 `MODAVD_ROOT` 选择已有根目录，不覆盖整包中的文件。macOS 组件仅做 ad-hoc 完整性签名，不带 Developer ID 签名或公证。
+- 管理器单独发布不会改动已安装根目录。支持更新的平台只安装主仓整包；要求先升级到某一整包版本时，不能通过只换管理器跳过。Windows 和 Mac 的配置及问题反馈会分别标出整包版本和运行中的管理器版本。
+- 从指定 tag 构建和核对三端附件，见[管理器组件发版](docs/component-release.md)。源码里的开发默认版本不是已发版的证明；正式构建只在临时源码副本里写入 tag 版本，Windows 也在副本中重新生成版本资源。
 
 ## 参与
 
