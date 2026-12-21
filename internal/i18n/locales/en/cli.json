@@ -8,7 +8,7 @@
   "尚未确认游戏窗口已绘制，请查看模拟器画面": "Could not confirm that the game has drawn a frame. Check the emulator window.",
   "已停止观察游戏": "Stopped watching the game",
   "带窗口启动游戏，按需等游戏退出（macOS 和 Linux）": "Start a game in a window and optionally wait for it to exit (macOS and Linux)",
-  "模拟器已退出": "the emulator has exited",
+  "模拟器已退出，已停止观察": "The emulator has exited. Stopped watching the game.",
   "游戏已退出": "The game has exited",
   "游戏窗口已绘制": "The game window has drawn a frame",
   "等到游戏退出、实例关机或重启，按 Ctrl+C 可停止观察": "Watch until the game exits or the instance shuts down or restarts. Press Ctrl+C to stop watching",

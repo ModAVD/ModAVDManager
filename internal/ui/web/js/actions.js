@@ -86,8 +86,10 @@ function notify(job) {
       return toast({ tone: 'info', title: t('应用已到前台'), text: gameStatusText(r), action: activity });
     }
     const w = Math.max((r.warnings || []).length, (job.warnings || []).length);
-    if (!w && r.game?.window === 'drawn') return toast({ title: t('{who}已启动游戏', { who }), text: r.app?.package });
-    toast({ tone: w ? 'warn' : 'ok', title: t('{who}已开机', { who }), action: w ? activity : null,
+    const drawn = r.game?.window === 'drawn';
+    const title = drawn ? t('{who}已启动游戏', { who }) : t('{who}已开机', { who });
+    if (!w && drawn) return toast({ title, text: r.app?.package });
+    toast({ tone: w ? 'warn' : 'ok', title, action: w ? activity : null,
       text: [r.first_boot && t('首次初始化已完成'), r.total_seconds && t('用时 {time}', { time: dur(r.total_seconds) }), w && t('有 {w} 个设置步骤没成功', { w })].filter(Boolean).join(comma()) });
   } else if (job.kind === 'components') toast({ title: t('组件补全完成'), text: t('已重新检查这台电脑。') });
   else if (job.kind === 'collect-info') toast({ title: t('问题信息已收集'), text: r.zip_path ? t('问题包：{zip_path}', { zip_path: r.zip_path }) : '', timeout: 9000 });

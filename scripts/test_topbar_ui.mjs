@@ -1016,6 +1016,19 @@ async function feedbackPage(o = {}) {
   return p;
 }
 
+test('English game window and activation warnings have one sentence boundary', async () => {
+  const messages = JSON.parse(await readFile(new URL('../internal/i18n/locales/en/web.json', import.meta.url), 'utf8'));
+  const { mod } = await load('format.js', {}, {
+    document: { documentElement: {} },
+    fetch: async () => ({ ok: true, json: async () => ({ language: 'en', messages }) }),
+  });
+  for (const window of ['timeout', 'unavailable', 'drawn']) {
+    const text = mod.gameStatusText({ game: { window, activation_failed: true } });
+    assert.match(text, /\. Could not activate the existing window\./);
+    assert.doesNotMatch(text, /\.\./);
+  }
+});
+
 test('game notices and recent jobs keep the end reason and both window warnings', async () => {
   const notices = [];
   const a = await load('actions.js', {
@@ -1023,6 +1036,16 @@ test('game notices and recent jobs keep the end reason and both window warnings'
     'api.js': { api: {} },
     'panels.js': { openActivity: noop, runCheck: noop },
   });
+  const p = await feedbackPage();
+  a.S.list = p.S.list;
+  a.mod.notifyJob(job('drawn', 'start', 3, 'done', {
+    result: { game: { window: 'drawn' }, app: { ok: true, package: 'com.example.game' }, warnings: ['setup'] },
+  }));
+  const started = notices.pop();
+  assert.match(started.title, /已启动游戏/);
+  assert.equal(started.tone, 'warn');
+  assert.match(started.text, /1 个设置步骤没成功/);
+  assert.ok(started.action);
   for (const [game, expected] of [
     [{ window: 'timeout', activation_failed: true }, [/绘制超时/, /无法激活/]],
     [{ window: 'unavailable', activation_failed: true }, [/尚未确认/, /无法激活/]],

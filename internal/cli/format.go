@@ -696,7 +696,7 @@ func formatStart(w io.Writer, r *emu.StartResult) {
 		case "exited":
 			fmt.Fprintln(w, "游戏已退出")
 		case "stopped":
-			fmt.Fprintln(w, "模拟器已退出")
+			fmt.Fprintln(w, "模拟器已退出，已停止观察")
 		case "rebooted":
 			fmt.Fprintln(w, "Android 已重启，已停止观察")
 		case "disconnected":
