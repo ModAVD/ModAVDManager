@@ -1,4 +1,4 @@
-//go:build darwin && arm64 && cgo
+//go:build (darwin && arm64 && cgo) || (linux && amd64)
 
 package baseline
 
@@ -26,33 +26,23 @@ const (
 
 type Method string
 
-const (
-	Clone Method = "apfs_clone"
-	Copy  Method = "copy"
-)
+const Copy Method = "copy"
 
 // Work from open descriptors. Device and filesystem checks on the workspace
 // root alone miss a volume mounted under the instance's AVD directory.
 type diskOps struct {
-	volumes func(*os.File, *os.File) (bool, error)
-	clone   func(int, int, string, int) error
-	free    func(*os.File) (uint64, error)
-	copy    func(context.Context, *os.File, *os.File, int64) error
+	volumes     func(*os.File, *os.File) (bool, error)
+	clone       func(int, int, string) error
+	cloneMethod Method
+	free        func(*os.File) (uint64, error)
+	copy        func(context.Context, *os.File, *os.File, int64) error
 }
 
-func nativeDiskOps() diskOps {
-	return diskOps{sameAPFS, unix.Fclonefileat, diskFree, copyRaw}
-}
-
-func sameAPFS(src, dir *os.File) (bool, error) {
-	var a, b unix.Statfs_t
-	if err := unix.Fstatfs(int(src.Fd()), &a); err != nil {
-		return false, err
+func (d diskOps) canClone(src, dir *os.File) (bool, error) {
+	if d.volumes == nil || d.clone == nil {
+		return false, nil
 	}
-	if err := unix.Fstatfs(int(dir.Fd()), &b); err != nil {
-		return false, err
-	}
-	return a.Fsid == b.Fsid && unix.ByteSliceToString(a.Fstypename[:]) == "apfs" && unix.ByteSliceToString(b.Fstypename[:]) == "apfs", nil
+	return d.volumes(src, dir)
 }
 
 func diskFree(dir *os.File) (uint64, error) {
@@ -173,7 +163,7 @@ func (d diskOps) derive(ctx context.Context, src *os.File, seal receipt, target 
 		return "", err
 	}
 	defer dir.Close()
-	canClone, err := d.volumes(src, dir)
+	canClone, err := d.canClone(src, dir)
 	if err != nil {
 		return "", err
 	}
@@ -181,10 +171,10 @@ func (d diskOps) derive(ctx context.Context, src *os.File, seal receipt, target 
 	tmp := ".derive-" + rand.Text()
 	method := Copy
 	if canClone {
-		err = d.clone(int(src.Fd()), dfd, tmp, 0)
+		err = d.clone(int(src.Fd()), dfd, tmp)
 		switch {
 		case err == nil:
-			method = Clone
+			method = d.cloneMethod
 		case errors.Is(err, syscall.EXDEV), errors.Is(err, syscall.ENOTSUP):
 			// Both indicate that the destination cannot clone this file.
 		default:
@@ -204,7 +194,7 @@ func (d diskOps) derive(ctx context.Context, src *os.File, seal receipt, target 
 	}
 	fd, err := unix.Openat(dfd, tmp, flags, 0600)
 	if err != nil {
-		if method == Clone {
+		if method != Copy {
 			_ = unix.Unlinkat(dfd, tmp, 0)
 		}
 		return "", err
@@ -246,7 +236,7 @@ func (d diskOps) derive(ctx context.Context, src *os.File, seal receipt, target 
 	if err = ctx.Err(); err != nil {
 		return "", err
 	}
-	if err = unix.RenameatxNp(dfd, tmp, dfd, diskName, unix.RENAME_EXCL); err != nil {
+	if err = renameNoReplaceAt(dfd, tmp, diskName); err != nil {
 		return "", err
 	}
 	if err = dir.Sync(); err != nil {

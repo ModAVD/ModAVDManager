@@ -1,4 +1,4 @@
-//go:build darwin && arm64 && cgo
+//go:build (darwin && arm64 && cgo) || (linux && amd64)
 
 package baseline
 
@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"syscall"
-
-	"modavd/internal/macos"
 )
 
 type candidate struct {
@@ -139,7 +137,7 @@ func moveForEviction(dir, trash string) error {
 	if err := tree.Chmod(0700); err != nil {
 		return err
 	}
-	if err := macos.RenameNoReplace(dir, trash); err != nil {
+	if err := renameNoReplace(dir, trash); err != nil {
 		return errors.Join(err, tree.Chmod(0500), tree.Sync())
 	}
 	return nil

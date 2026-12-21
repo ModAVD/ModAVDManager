@@ -1,4 +1,4 @@
-//go:build darwin && arm64 && cgo
+//go:build (darwin && arm64 && cgo) || (linux && amd64)
 
 package baseline
 
@@ -74,7 +74,7 @@ func setup(t *testing.T) (*Cache, Key, *guest) {
 	return c, Key{35, "arm64-v8a", strings.Repeat("a", 64), strings.Repeat("b", 64), 1, 256}, fixture()
 }
 
-func TestAPFSIndependentDisksAndEviction(t *testing.T) {
+func TestIndependentDisksAndEviction(t *testing.T) {
 	c, k, g := setup(t)
 	ctx := t.Context()
 	l, err := c.Acquire(ctx, k, g)
@@ -91,13 +91,16 @@ func TestAPFSIndependentDisksAndEviction(t *testing.T) {
 	must(t, err)
 	a, b := t.TempDir(), t.TempDir()
 	files := []os.FileInfo{base}
-	eligible, err := sameAPFS(l.disk, l.disk)
-	must(t, err)
 	for _, dir := range []string{a, b} {
+		out, err := os.Open(dir)
+		must(t, err)
+		eligible, err := l.ops.canClone(l.disk, out)
+		must(t, err)
+		must(t, out.Close())
 		method, err := l.Derive(ctx, dir, 0)
 		must(t, err)
-		if eligible && method != Clone {
-			t.Fatalf("local APFS clone fell back: %s", method)
+		if eligible && method != l.ops.cloneMethod || !eligible && method != Copy {
+			t.Fatalf("unexpected disk method %s (eligible %t)", method, eligible)
 		}
 		info, err := os.Stat(filepath.Join(dir, diskName))
 		must(t, err)
@@ -207,7 +210,7 @@ func TestOnlyCapabilityErrorsMayCopy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			l.ops.volumes = func(*os.File, *os.File) (bool, error) { return !tc.other, nil }
-			l.ops.clone = func(int, int, string, int) error {
+			l.ops.clone = func(int, int, string) error {
 				if tc.other {
 					t.Fatal("tried cross-volume clone")
 				}

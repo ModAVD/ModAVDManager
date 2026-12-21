@@ -1,4 +1,4 @@
-//go:build darwin && arm64 && cgo
+//go:build (darwin && arm64 && cgo) || (linux && amd64)
 
 // Package baseline owns the read-only, disposable disk cache of one native
 // workspace. It does not accept portable AVDs, snapshots or user disk paths.
@@ -19,8 +19,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"modavd/internal/macos"
 )
 
 var (
@@ -318,7 +316,7 @@ func (c *Cache) build(ctx context.Context, k Key, g Guest) error {
 		return err
 	}
 	final := filepath.Join(c.dir, k.ID())
-	if err = macos.RenameNoReplace(tmp, final); err != nil {
+	if err = renameNoReplace(tmp, final); err != nil {
 		return err
 	}
 	staging := tmp
@@ -332,7 +330,7 @@ func (c *Cache) build(ctx context.Context, k Key, g Guest) error {
 		if restore := tree.Chmod(0700); restore != nil {
 			return errors.Join(err, restore)
 		}
-		if undo := macos.RenameNoReplace(final, staging); undo != nil {
+		if undo := renameNoReplace(final, staging); undo != nil {
 			return errors.Join(err, undo, tree.Chmod(0500))
 		}
 		tmp = staging
