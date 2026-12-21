@@ -21,6 +21,8 @@ import (
 )
 
 const (
+	groupOrOtherWrite = 0o022
+
 	activeFile     = "active.json"
 	checkpointFile = "checkpoint.json"
 	stateLock      = "state.lock"
@@ -68,7 +70,7 @@ func privateDir(path string) error {
 }
 
 func checkDirectory(path string, info os.FileInfo) error {
-	if !info.IsDir() || info.Mode().Perm()&0022 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+	if !info.IsDir() || info.Mode().Perm()&groupOrOtherWrite != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return fmt.Errorf("unsafe installation directory %s", path)
 	}
 	return nil
@@ -174,7 +176,7 @@ func openPrivate(path string, flags int) (*os.File, error) {
 	f := os.NewFile(uintptr(fd), path)
 	info, err := f.Stat()
 	if err == nil {
-		if !posix.OwnedFile(info) || info.Mode().Perm()&0022 != 0 {
+		if !posix.OwnedFile(info) || info.Mode().Perm()&groupOrOtherWrite != 0 {
 			err = fmt.Errorf("unsafe control file %s", path)
 		}
 	}

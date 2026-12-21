@@ -103,21 +103,25 @@ func (s *Store) Activate(ctx context.Context, r Ref, retry bool) (Selection, err
 		return Selection{}, err
 	}
 	defer lock.Close()
-	if err := s.register(ctx, r, retry); err != nil {
+	created, err := s.register(ctx, r, retry)
+	if err != nil {
 		return Selection{}, err
 	}
-	result, err := s.advance(ctx)
+	result, err := s.advance(ctx, created)
 	if err == nil && (result.Generation.ID != r.ID || result.Warning == "candidate_rejected") {
 		return result, ErrRejected
 	}
 	return result, err
 }
 
-func (s *Store) register(ctx context.Context, r Ref, retry bool) error {
+// A resumed trial belongs to an earlier operation. Only the caller that
+// created a registration may withdraw it before the first reservation.
+func (s *Store) register(ctx context.Context, r Ref, retry bool) (*pendingTrial, error) {
 	if !r.valid() {
-		return ErrInvalid
+		return nil, ErrInvalid
 	}
-	return s.change(ctx, func(st *state) (bool, error) {
+	var created *pendingTrial
+	err := s.change(ctx, func(st *state) (bool, error) {
 		if p := st.Pending; p != nil {
 			if p.Candidate.ID != r.ID {
 				return false, ErrBusy
@@ -130,10 +134,15 @@ func (s *Store) register(ctx context.Context, r Ref, retry bool) error {
 		if st.Active != nil && st.Active.ID == r.ID && !retry {
 			return false, nil
 		}
-		st.Pending = &pendingTrial{OperationID: newID(), Kind: "upgrade", Candidate: r}
+		created = &pendingTrial{OperationID: newID(), Kind: "upgrade", Candidate: r}
+		st.Pending = created
 		st.Recovery = nil
 		return true, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
 }
 
 func sameAttempt(a, b *pendingTrial) bool {
@@ -233,6 +242,13 @@ func (s *Store) commit(ctx context.Context, p *pendingTrial) (Selection, error) 
 	return result, nil
 }
 
+// A failed state write may have taken effect, or the lock or record may
+// be unavailable. Retrying the same change cannot safely release a trial.
+func canAbandon(err error) bool {
+	return !errors.Is(err, ErrUnconfirmed) && !errors.Is(err, ErrStale) && !errors.Is(err, ErrBusy) &&
+		!errors.Is(err, ErrUpgrade) && !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrBlocked)
+}
+
 // Stop an operation after a local failure, even if the caller was canceled.
 // Release only this owner's reservation. Interrupted owners still leave a
 // durable attempt for recovery, and earlier rollback attempts stay charged.
@@ -278,10 +294,7 @@ func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 	}
 	reserved, err := s.reserve(ctx, p)
 	if err != nil {
-		// A busy lock or an unreadable state cannot be fixed by taking
-		// the same lock again to abandon an unspent reservation.
-		if errors.Is(err, ErrUnconfirmed) || errors.Is(err, ErrStale) || errors.Is(err, ErrBusy) ||
-			errors.Is(err, ErrUpgrade) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrBlocked) {
+		if !canAbandon(err) {
 			return Selection{}, err
 		}
 		return Selection{}, s.abandon(ctx, p, false, err)
@@ -289,6 +302,10 @@ func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 	p = reserved
 	local := func(cause error) (Selection, error) {
 		return Selection{}, s.abandon(ctx, p, true, cause)
+	}
+	// Cancellation may have arrived while the reservation was syncing.
+	if err := ctx.Err(); err != nil {
+		return local(err)
 	}
 	trialCtx, cancel := context.WithTimeout(ctx, s.trialTimeout)
 	err = s.trial(trialCtx, p.Candidate, *p.AttemptID)
@@ -314,7 +331,7 @@ func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 			return local(check)
 		}
 		result, err := s.commit(ctx, p)
-		if err != nil && !errors.Is(err, ErrUnconfirmed) && !errors.Is(err, ErrStale) {
+		if err != nil && canAbandon(err) {
 			return local(err)
 		}
 		return result, err
@@ -363,36 +380,53 @@ func (s *Store) Recover(ctx context.Context) (Selection, error) {
 	if errors.Is(err, ErrUpgrade) {
 		return Selection{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return Selection{}, err
+	}
 	lock, err := s.lock(ctx, trialLock)
 	if err != nil {
 		return Selection{}, err
 	}
 	defer lock.Close()
-	return s.advance(ctx)
+	return s.advance(ctx, nil)
 }
 
-// advance requires trial.lock. A failed upgrade may leave a healthy default;
-// only a confirmed active fault allows moving on to a rollback.
-func (s *Store) advance(ctx context.Context) (Selection, error) {
-	var rejected error
+// Validate pending trials before handing them to runPending. Rebuilt
+// records must pass the same checks as ordinary reads.
+func (s *Store) nextState(ctx context.Context) (*state, error) {
 	for {
 		if err := ctx.Err(); err != nil {
-			return Selection{}, err
+			return nil, err
 		}
 		st, err := s.state()
 		if errors.Is(err, ErrInvalid) || errors.Is(err, os.ErrNotExist) {
 			if err = s.rebuild(ctx); err != nil {
-				return Selection{}, err
+				return nil, err
 			}
 			continue
 		}
+		if err == nil && st.Pending != nil {
+			_, err = s.usableCheckpoint()
+		}
+		return st, err
+	}
+}
+
+// advance requires trial.lock. A failed upgrade may leave a healthy default;
+// only a confirmed active fault allows moving on to a rollback.
+func (s *Store) advance(ctx context.Context, created *pendingTrial) (Selection, error) {
+	var rejected error
+	for {
+		st, err := s.nextState(ctx)
 		if err != nil {
+			if created != nil && canAbandon(err) {
+				err = s.abandon(ctx, created, false, err)
+			}
 			return Selection{}, err
 		}
+		// From here runPending owns cleanup, including any later retry.
+		created = nil
 		if st.Pending != nil {
-			if _, err = s.usableCheckpoint(); err != nil {
-				return Selection{}, err
-			}
 			result, err := s.runPending(ctx, st)
 			if !errors.Is(err, ErrRejected) {
 				return result, err

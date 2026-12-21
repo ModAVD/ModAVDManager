@@ -130,6 +130,83 @@ func TestLocalFailureReleasesPending(t *testing.T) {
 	}
 }
 
+func TestCancelAfterRegistrationReleasesNewCandidate(t *testing.T) {
+	for attempts, stage := range []string{"registered", "reserved"} {
+		t.Run(stage, func(t *testing.T) {
+			s := fixture(t)
+			a := install(t, s, pair("a"))
+			b, c := pair("b"), pair("c")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			s.syncDir = func(dir *os.File) error {
+				if err := syncDirectory(dir); err != nil {
+					return err
+				}
+				// Cancel as soon as the selected write is durable.
+				if p := readState(t, s).Pending; p != nil && p.Candidate == b && p.Attempts == attempts {
+					s.syncDir = syncDirectory
+					cancel()
+				}
+				return nil
+			}
+			s.trial = func(_ context.Context, r Ref, _ string) error {
+				if r == b {
+					t.Fatal("started a canceled candidate")
+				}
+				return nil
+			}
+			if _, err := s.Activate(ctx, b, false); !errors.Is(err, context.Canceled) {
+				t.Fatal("expected cancellation before launch", err)
+			}
+			st := readState(t, s)
+			if st.Pending != nil || st.bad(b.ID) || *st.CommitID != a.CommitID {
+				t.Fatal("canceled registration changed the default or left a pending trial", st)
+			}
+			if got, err := s.Recover(t.Context()); err != nil || got != a {
+				t.Fatal("recovered a canceled candidate", got, err)
+			}
+			if got, err := s.Activate(t.Context(), c, false); err != nil || got.Generation != c {
+				t.Fatal("new candidate blocked", got, err)
+			}
+		})
+	}
+}
+
+func TestCancelResumedRegistrationPreservesPriorAttempt(t *testing.T) {
+	s := fixture(t)
+	b := pair("b")
+	mustRegister(t, s, b, false)
+	first, err := s.reserve(t.Context(), readState(t, s).Pending)
+	must(t, err)
+	created, err := s.register(t.Context(), b, false)
+	must(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.advance(ctx, created); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if !sameAttempt(first, readState(t, s).Pending) {
+		t.Fatal("cancellation withdrew another owner's reservation")
+	}
+}
+
+func TestCommitBusyKeepsReservation(t *testing.T) {
+	s := fixture(t)
+	b := pair("b")
+	s.trial = func(context.Context, Ref, string) error {
+		lock, err := s.lock(t.Context(), stateLock)
+		must(t, err)
+		t.Cleanup(func() { lock.Close() })
+		return nil
+	}
+	if _, err := s.Activate(t.Context(), b, false); err != ErrBusy {
+		t.Fatalf("expected a single busy result, got %v", err)
+	}
+	if p := readState(t, s).Pending; p == nil || p.Candidate != b || p.Attempts != 1 {
+		t.Fatal("lost reservation", p)
+	}
+}
+
 func TestVerifiedRecoveryFaultSurvivesCancellation(t *testing.T) {
 	for _, phase := range []string{"active", "advance", "rollback"} {
 		t.Run(phase, func(t *testing.T) {
@@ -164,7 +241,7 @@ func TestVerifiedRecoveryFaultSurvivesCancellation(t *testing.T) {
 
 func TestReserveBusyLeavesUnchangedAttempt(t *testing.T) {
 	s := fixture(t)
-	must(t, s.register(t.Context(), pair("a"), false))
+	mustRegister(t, s, pair("a"), false)
 	before := readState(t, s)
 	lock, err := s.lock(t.Context(), stateLock)
 	must(t, err)

@@ -46,9 +46,14 @@ func readState(t *testing.T, s *Store) *state {
 	must(t, err)
 	return st
 }
+func mustRegister(t *testing.T, s *Store, r Ref, retry bool) {
+	t.Helper()
+	_, err := s.register(t.Context(), r, retry)
+	must(t, err)
+}
 func install(t *testing.T, s *Store, r Ref) Selection {
 	t.Helper()
-	must(t, s.register(t.Context(), r, false))
+	mustRegister(t, s, r, false)
 	result, err := s.Recover(t.Context())
 	must(t, err)
 	if result.Generation.ID != r.ID || result.Warning != "" {
@@ -71,7 +76,7 @@ func TestRFCGenerationAndSchema(t *testing.T) {
 	}
 	s := fixture(t)
 	install(t, s, a)
-	must(t, s.register(t.Context(), pair("v2"), false))
+	mustRegister(t, s, pair("v2"), false)
 	file := s.control(activeFile)
 	orig := string(contents(t, file))
 	for _, tc := range []struct{ from, to string }{
@@ -116,7 +121,7 @@ func TestReadOnlyResolveAndHealthyBootstrap(t *testing.T) {
 	}
 	for _, pending := range []bool{false, true} {
 		if pending {
-			must(t, s.register(t.Context(), pair("b"), false))
+			mustRegister(t, s, pair("b"), false)
 		}
 		before := map[string]os.FileInfo{}
 		for _, f := range []string{activeFile, checkpointFile, stateLock, trialLock} {
@@ -152,11 +157,11 @@ func TestInterruptedAndLateTrial(t *testing.T) {
 	ctx := t.Context()
 	a := install(t, s, pair("a"))
 	b := pair("b")
-	must(t, s.register(ctx, b, false))
+	mustRegister(t, s, b, false)
 	first, err := s.reserve(ctx, readState(t, s).Pending)
 	must(t, err)
-	must(t, s.register(ctx, b, false))
-	if err = s.register(ctx, pair("c"), false); !errors.Is(err, ErrBusy) {
+	mustRegister(t, s, b, false)
+	if _, err = s.register(ctx, pair("c"), false); !errors.Is(err, ErrBusy) {
 		t.Fatal(err)
 	}
 	s.trial = func(_ context.Context, r Ref, id string) error {
@@ -193,17 +198,17 @@ func TestRejectThenRetryAndRollback(t *testing.T) {
 	b := pair("b")
 	calls := 0
 	s.trial = func(context.Context, Ref, string) error { calls++; return context.DeadlineExceeded }
-	must(t, s.register(ctx, b, false))
+	mustRegister(t, s, b, false)
 	old, err := s.Recover(ctx)
 	must(t, err)
 	st := readState(t, s)
 	if calls != 2 || old.CommitID != a.CommitID || !st.bad(b.ID) || st.Pending != nil || st.Recovery != nil || st.LastKnownGood.ID != a.Generation.ID {
 		t.Fatal(st)
 	}
-	if err = s.register(ctx, b, false); !errors.Is(err, ErrRejected) {
+	if _, err = s.register(ctx, b, false); !errors.Is(err, ErrRejected) {
 		t.Fatal(err)
 	}
-	must(t, s.register(ctx, b, true))
+	mustRegister(t, s, b, true)
 	s.trial = func(context.Context, Ref, string) error { return nil }
 	next, err := s.Recover(ctx)
 	must(t, err)
@@ -259,7 +264,7 @@ func TestSchemaGuardAndRecoveryFromCheckpoint(t *testing.T) {
 		if (name == checkpointFile) != (err == nil) {
 			t.Fatal(name, err)
 		}
-		if err = s.register(ctx, pair("new"), false); !errors.Is(err, ErrUpgrade) {
+		if _, err = s.register(ctx, pair("new"), false); !errors.Is(err, ErrUpgrade) {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(contents(t, file), future) {
@@ -300,7 +305,7 @@ func TestDurabilityAndCheckpointLag(t *testing.T) {
 		}
 		return syncDirectory(path)
 	}
-	must(t, s.register(ctx, pair("b"), false))
+	mustRegister(t, s, pair("b"), false)
 	if calls != 3 {
 		t.Fatal("no confirmation")
 	}
@@ -423,7 +428,7 @@ func TestRepeatedCommitAndHardFailure(t *testing.T) {
 	s := fixture(t)
 	ctx := t.Context()
 	a := install(t, s, pair("a"))
-	must(t, s.register(ctx, a.Generation, true))
+	mustRegister(t, s, a.Generation, true)
 	active, err := s.Recover(ctx)
 	must(t, err)
 	if active.CommitID == a.CommitID {
@@ -433,7 +438,7 @@ func TestRepeatedCommitAndHardFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := pair("b")
-	must(t, s.register(ctx, b, false))
+	mustRegister(t, s, b, false)
 	calls := 0
 	s.trial = func(context.Context, Ref, string) error { calls++; return Protocol }
 	got, err := s.Recover(ctx)
@@ -502,7 +507,7 @@ func TestPayloadChangedDuringTrial(t *testing.T) {
 	ctx := t.Context()
 	old := install(t, s, pair("old"))
 	next := pair("new")
-	must(t, s.register(ctx, next, false))
+	mustRegister(t, s, next, false)
 	changed := false
 	s.verify = func(_ context.Context, r Ref) error {
 		if changed && r.ID == next.ID {

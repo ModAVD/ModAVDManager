@@ -47,9 +47,9 @@ func newID() string {
 
 func hash(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
-// Read the version while checking for duplicates and invalid UTF-8. Only
-// identified v1 data can be reconstructed. Unknown fields must never be
-// silently discarded by our writer.
+// An empty record name checks only whether damaged bytes unambiguously
+// identify v1. Named records must also preserve required fields, spelling
+// and counters. decodeRecord rejects unknown fields and invalid values.
 func schema(data []byte, record string) error {
 	if len(data) > maxRecord || !utf8.Valid(data) {
 		return ErrInvalid
