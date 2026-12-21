@@ -374,8 +374,10 @@ func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
 	return f.run(ctx)
 }
 
-func (f *fetcher) installed(ctx context.Context, c root.SDKComponent, dir string) bool {
-	if f.r.WorkspaceID() == "" {
+func (f *fetcher) installed(ctx context.Context, c root.SDKComponent, dir, storeID string) bool {
+	// finishPlayStore extracts pinned files, not an SDK archive. Check
+	// their hashes and metadata just as we do before publishing them.
+	if f.r.WorkspaceID() == "" || (storeID != "" && c.ID == storeID) {
 		return c.Complete(dir)
 	}
 	// A workspace must retain the receipt from fetch, even across core changes.
@@ -493,7 +495,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	var todo []root.SDKComponent
 	for _, c := range specs {
 		cr := ComponentResult{ID: c.ID, Name: c.FetchName}
-		if dir := c.Dir(f.sdk); f.installed(ctx, c, dir) {
+		if dir := c.Dir(f.sdk); f.installed(ctx, c, dir, storeID) {
 			rev := root.Revision(dir)
 			shown := rev
 			if shown == "" {
