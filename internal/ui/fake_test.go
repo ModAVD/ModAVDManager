@@ -49,7 +49,8 @@ type fake struct {
 	starts     []emu.StartOptions
 	stops      []emu.StopOptions
 	// imports: the sources of the import requests that reached the back end
-	imports []gamesource.Source
+	imports     []gamesource.Source
+	importCount int
 	// importProgress: what ImportGames reports before it returns; importGate, when set, holds it there until it is closed
 	importProgress []emu.Progress
 	importGate     chan struct{}

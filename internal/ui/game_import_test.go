@@ -4,6 +4,7 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -121,6 +122,7 @@ func (b fakeBackend) SourceFiles(_ context.Context, source gamesource.Source, _,
 func (b fakeBackend) ImportGames(ctx context.Context, _ int, source gamesource.Source, games []emu.ImportGame, progress func(emu.Progress)) ([]emu.GameImportResult, error) {
 	b.f.mu.Lock()
 	b.f.imports = append(b.f.imports, source)
+	b.f.importCount = len(games)
 	reports, gate := slices.Clone(b.f.importProgress), b.f.importGate
 	b.f.mu.Unlock()
 	for _, p := range reports {
@@ -172,10 +174,11 @@ func (b fakeBackend) EstimateImportGames(ctx context.Context, target int, source
 	return emu.EstimateImportTime(emu.ImportEstimateInput{Bytes: bytes, Installs: len(apps), BootTarget: true, StopTarget: true}), nil
 }
 
-func (b fakeBackend) EndSourceBrowse(_ context.Context, s gamesource.Source) {
+func (b fakeBackend) EndSourceBrowse(_ context.Context, s gamesource.Source) error {
 	b.f.mu.Lock()
 	b.f.browseEnds = append(b.f.browseEnds, s)
 	b.f.mu.Unlock()
+	return nil
 }
 
 // POST /api/game-sources/estimate: the time of the apps the dialog ticked, from the sizes its listing gave. The same
@@ -336,4 +339,54 @@ func TestGameImportJobProgressCarriesTheTime(t *testing.T) {
 			h.waitJob(j.ID, stateIs(stateDone))
 		})
 	}
+}
+
+func TestLargeGameImportRequestsPassHTTPWithoutLosingSelectedItems(t *testing.T) {
+	h := newHarness(t, nil)
+	estimates := make([]emu.ImportEstimateGame, 700)
+	games := make([]emu.ImportGame, len(estimates))
+	for k := range games {
+		pkg := fmt.Sprintf("fixture.game.validpackage%04d", k)
+		estimates[k].ImportApp = emu.ImportApp{Package: pkg, APKBytes: 100, ResourceBytes: 200}
+		games[k] = emu.ImportGame{Package: pkg, Overwrite: true}
+	}
+	bodies := []map[string]any{
+		{"player": "modavd", "source": 2, "target": 4, "games": estimates},
+		{"player": "modavd", "source": 2, "games": games},
+	}
+	for n, b := range bodies {
+		raw, err := json.Marshal(b)
+		if err != nil || len(raw) > maxJSONBody || len(raw) <= 32767 {
+			t.Fatalf("request %d must be between the process and HTTP size limits: %d bytes, %v", n, len(raw), err)
+		}
+	}
+	var estimate emu.ImportEstimate
+	expect(t, h.do("POST", "/api/game-sources/estimate", bodies[0]), 200, &estimate)
+	if estimate.Bytes != int64(len(estimates)*300) {
+		t.Fatalf("estimate lost items: %+v", estimate)
+	}
+	var job jobView
+	expect(t, h.do("POST", "/api/instances/4/import-game", bodies[1]), 202, &job)
+	h.waitJob(job.ID, stateIs(stateDone))
+	h.f.mu.Lock()
+	got := h.f.importCount
+	h.f.mu.Unlock()
+	if got != len(games) {
+		t.Fatalf("import received %d items, want %d", got, len(games))
+	}
+}
+
+func TestImportAdmissionIgnoresUnknownBrowseIDAtClosedTicketLimit(t *testing.T) {
+	h := newHarness(t, nil)
+	src := gamesource.Source{Kind: "modavd", Index: 2}
+	for i := 0; i < sourceBrowseClosedLimit; i++ {
+		if err := h.s.endSourceBrowse(src, fmt.Sprintf("closed_%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(h.s.closeSourceBrowses)
+	var j jobView
+	req := map[string]any{"player": "modavd", "source": 2, "browse_id": "noMatchingBrowse", "games": []emu.ImportGame{{Package: "example.game"}}}
+	expect(t, h.do("POST", "/api/instances/4/import-game", req), 202, &j)
+	h.waitJob(j.ID, stateIs(stateDone))
 }

@@ -809,8 +809,17 @@ func (m *Manager) gameImporter() *gameimport.Service {
 			}
 			return gameimport.StartOutcome{Launched: res.Launched, Qemu: res.qemu, Launcher: res.launcher}, err
 		},
+		LauncherOwnsQemu: func(i int, launcher, q host.Process) bool {
+			marker, ok := m.readSetupMarker(i)
+			return ok && launcher.PID != 0 && launcher.Created != 0 && q.PID != 0 && q.Created != 0 &&
+				marker.EmulatorPID == launcher.PID && marker.EmulatorCreated == launcher.Created &&
+				marker.QemuPID == q.PID && marker.QemuCreated == q.Created
+		},
 		StopExpect: func(ctx context.Context, i int, expect host.Process) error {
-			_, err := m.Stop(ctx, i, StopOptions{expect: &expect})
+			res, err := m.Stop(ctx, i, StopOptions{expect: &expect, exactExpect: true})
+			if err == nil && res != nil && res.unverifiedQemuPID != 0 {
+				return errs.Newf(errs.NotReady, "无法确认临时启动的实例 %d 的进程身份", i)
+			}
 			return err
 		},
 		ReadInstanceEngine: func(i int, action string) (engine.Kind, error) {
@@ -849,8 +858,16 @@ func (m *Manager) SourceFiles(ctx context.Context, source gamesource.Source, pkg
 	return m.gameImporter().SourceFiles(ctx, source, pkg, sub, target)
 }
 
-func (m *Manager) EndSourceBrowse(ctx context.Context, source gamesource.Source) {
-	m.gameImporter().EndSourceBrowse(ctx, source)
+func (m *Manager) LockGameBrowseSource(index int) (func(), error) {
+	return m.gameImporter().LockSourceBrowse(index)
+}
+
+func WithManagedSourceBrowse(ctx context.Context) context.Context {
+	return gameimport.WithManagedSourceBrowse(ctx)
+}
+
+func (m *Manager) EndSourceBrowse(ctx context.Context, source gamesource.Source) error {
+	return m.gameImporter().EndSourceBrowse(ctx, source)
 }
 
 func (m *Manager) ImportGames(ctx context.Context, target int, source gamesource.Source, games []ImportGame, progress func(Progress)) ([]GameImportResult, error) {

@@ -20,7 +20,6 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/host"
-	"modavd/internal/logx"
 	"modavd/internal/root"
 )
 
@@ -35,22 +34,25 @@ func (b startedBoot) known() bool {
 	return b.qemu.PID != 0 || b.launcher.PID != 0
 }
 
-// names: q is the process of this boot. A recorded qemu is the same judgement Stop uses for one boot
-// (differentBootProcess). Only the launcher recorded: q is its child and not older than it, as setupMarker.matches
-// judges a marker written at the launch.
+// names requires the full PID + creation time of a recorded qemu. Before
+// that identity is known, only a child of the recorded launcher qualifies.
 func (b startedBoot) names(q host.Process) bool {
 	if q.PID == 0 || q.Created == 0 {
 		return false
 	}
-	if b.qemu.PID != 0 {
-		return !differentBootProcess(b.qemu, q)
+	if b.qemu.PID != 0 && b.qemu.Created != 0 {
+		return b.qemu.PID == q.PID && b.qemu.Created == q.Created
 	}
 	return b.launcher.PID != 0 && b.launcher.Created != 0 && q.PPID == b.launcher.PID && q.Created >= b.launcher.Created
 }
 
 type tempBoot struct {
-	boot  startedBoot
-	timer *time.Timer
+	verifiedChild host.Process
+	durable       bool
+	managed       bool
+	target        bool
+	boot          startedBoot
+	timer         *time.Timer
 }
 
 // tempBootRegistry is shared by every Manager of one root in this process (the page builds a
@@ -80,6 +82,7 @@ var tempBootAfter = time.AfterFunc
 
 // tempBootNow returns the current time; tests replace it to advance expiration deterministically.
 var tempBootNow = time.Now
+var writeTempBoot = contract.WriteFileReplace
 
 const tempBootLockWait = 5 * time.Second
 
@@ -90,10 +93,13 @@ type tempBootProc struct {
 }
 
 type tempBootRecord struct {
-	Index       int          `json:"index"`
-	Qemu        tempBootProc `json:"qemu"`
-	Launcher    tempBootProc `json:"launcher"`
-	ExpiresUnix int64        `json:"expires_unix"`
+	Index         int          `json:"index"`
+	Qemu          tempBootProc `json:"qemu"`
+	Launcher      tempBootProc `json:"launcher"`
+	ExpiresUnix   int64        `json:"expires_unix"`
+	Owner         tempBootProc `json:"owner,omitempty"`
+	ImportTarget  bool         `json:"import_target,omitempty"`
+	VerifiedChild tempBootProc `json:"verified_child,omitempty"`
 }
 
 func (r tempBootRecord) expired(now time.Time) bool {
@@ -171,30 +177,12 @@ func readTempBootFile(path string, i int) (rec tempBootRecord, valid bool, exist
 	return rec, true, true
 }
 
-func removeIfExists(path string, log *logx.Logger) {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Debugf("game import: remove temp boot %s: %v", path, err)
-	}
-}
-
 func (m *Service) clearInMemoryEntryLocked(r *tempBootRegistry, i int) {
 	if e := r.entries[i]; e != nil {
 		delete(r.entries, i)
 		if e.timer != nil {
 			e.timer.Stop()
 		}
-	}
-}
-
-func tempBootMatches(b startedBoot, q host.Process, running bool) bool {
-	switch {
-	case running:
-		return b.names(q)
-	case b.qemu.PID != 0:
-		// Its qemu was there and is gone: that boot is over.
-		return false
-	default:
-		return bootLauncherAlive(b.launcher)
 	}
 }
 
@@ -212,12 +200,8 @@ var stopForImport = func(m *Service, ctx context.Context, i int, expect host.Pro
 	return m.StopExpect(ctx, i, expect)
 }
 
-// bootLauncherAlive and bootKillTree are how a launcher that never registered its qemu is judged and ended; tests
-// replace them.
-var (
-	bootLauncherAlive = func(p host.Process) bool { return p.Alive() }
-	bootKillTree      = host.KillTree
-)
+// bootLauncherAlive verifies the PID and creation time together.
+var bootLauncherAlive = func(p host.Process) bool { return p.Alive() }
 
 func (m *Service) bootRegistry() *tempBootRegistry {
 	key := ""
@@ -237,159 +221,116 @@ func (m *Service) bootRegistry() *tempBootRegistry {
 // rememberTemporary records b as the boot that browsing i may later have to shut down, replacing (and
 // re-timing) an earlier record of the same instance.
 func (m *Service) rememberTemporary(b startedBoot) {
+	m.recordTemporary(b, false)
+}
+
+// The HTTP lease owns timing for a managed boot. The owner identity prevents a
+// separate current CLI from consuming the live manager's record by index.
+func (m *Service) recordTemporary(b startedBoot, managed bool) {
+	m.recordTemporaryFor(b, managed, false)
+}
+
+func (m *Service) recordTemporaryFor(b startedBoot, managed, target bool) {
 	if !b.known() {
 		return
 	}
+	durable := false
 	if m.Root != nil {
 		if err := os.MkdirAll(m.Root.AvdHome(), 0o755); err != nil {
 			m.log().Debugf("game import: mkdir avd home: %v", err)
 		} else if unlock, lockOK := m.lockTempBoot(b.index); lockOK {
 			defer unlock()
 			rec := b.toRecord(tempBootNow().Add(tempBootTimeout))
+			rec.ImportTarget = target
+			if managed {
+				if p, ok := host.FindProcess(uint32(os.Getpid())); ok {
+					rec.Owner = tempBootProc{PID: p.PID, Created: p.Created}
+				}
+			}
 			if data, err := json.Marshal(rec); err != nil {
 				m.log().Debugf("game import: marshal temp boot %d: %v", b.index, err)
 			} else {
 				tag := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
-				if err := contract.WriteFileReplace(m.tempBootPath(b.index), data, tag); err != nil {
+				if err := writeTempBoot(m.tempBootPath(b.index), data, tag); err != nil {
 					m.log().Debugf("game import: write temp boot %d: %v", b.index, err)
+				} else {
+					durable = true
 				}
 			}
 		}
 	}
+	m.rememberTemporaryInMemory(b, host.Process{}, managed, target, durable)
+}
+
+func (m *Service) rememberTemporaryInMemory(b startedBoot, verifiedChild host.Process, managed, target, durable bool) {
 	r := m.bootRegistry()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	m.clearInMemoryEntryLocked(r, b.index)
-	e := &tempBoot{boot: b}
+	e := &tempBoot{boot: b, durable: durable, managed: managed, target: target, verifiedChild: verifiedChild}
 	r.entries[b.index] = e
-	e.timer = tempBootAfter(tempBootTimeout, func() { m.expireTemporary(b.index, e) })
+	if !managed {
+		e.timer = tempBootAfter(tempBootTimeout, func() { m.expireTemporary(b.index, e) })
+	}
+}
+
+// adoptAbandonedManagerTemporary runs under the current manager's source
+// lease, only after it accepted this source/target. It cannot take a CLI
+// --keep-browse receipt, an uncertain child, or the user's replacement boot.
+func (m *Service) adoptAbandonedManagerTemporary(i int, q host.Process) {
+	if m.Root == nil || q.PID == 0 || q.Created == 0 {
+		return
+	}
+	unlock, ok := m.lockTempBoot(i)
+	if !ok {
+		return
+	}
+	defer unlock()
+	path := m.tempBootPath(i)
+	rec, valid, _ := readTempBootFile(path, i)
+	if !valid || rec.ImportTarget || rec.Owner.PID == 0 || rec.Owner.Created == 0 || rec.ownedByLiveManager() {
+		return
+	}
+	b := rec.toBoot()
+	proven := b.qemu
+	var verified host.Process
+	if p := rec.VerifiedChild; p.PID != 0 && p.Created != 0 {
+		verified = host.Process{PID: p.PID, Created: p.Created, PPID: p.PPID}
+		proven = verified
+	}
+	if proven.PID != q.PID || proven.Created != q.Created {
+		return
+	}
+	p, known := host.FindProcess(uint32(os.Getpid()))
+	if !known || p.Created == 0 {
+		return
+	}
+	rec.Owner = tempBootProc{PID: p.PID, Created: p.Created}
+	rec.ExpiresUnix = tempBootNow().Add(tempBootTimeout).Unix()
+	data, err := json.Marshal(rec)
+	if err == nil {
+		tag := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+		err = writeTempBoot(path, data, tag)
+	}
+	if err != nil {
+		m.log().Debugf("game import: keep recovered browsing boot %d in memory: %v", i, err)
+	}
+	m.rememberTemporaryInMemory(b, verified, true, false, err == nil)
 }
 
 // expireTemporary is the idle timeout: nothing browsed or imported this boot for tempBootTimeout.
 func (m *Service) expireTemporary(i int, e *tempBoot) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	if b, ok := m.takeTemporary(i, e); ok {
-		m.stopStarted(ctx, b)
-	}
-}
-
-// takeTemporary removes the record of i (only when only is nil or the record itself) and returns its boot.
-func (m *Service) takeTemporary(i int, only *tempBoot) (startedBoot, bool) {
-	r := m.bootRegistry()
-	if only != nil {
-		r.mu.Lock()
-		match := r.entries[i] == only
-		r.mu.Unlock()
-		if !match {
-			return startedBoot{}, false
-		}
-	}
-	if m.Root != nil {
-		unlock, lockOK := m.lockTempBoot(i)
-		defer unlock()
-		if !lockOK {
-			return startedBoot{}, false
-		}
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		e := r.entries[i]
-		if e == nil || only != nil && e != only {
-			return startedBoot{}, false
-		}
-		boot := e.boot
-		m.clearInMemoryEntryLocked(r, i)
-		path := m.tempBootPath(i)
-		rec, valid, exists := readTempBootFile(path, i)
-		if !valid {
-			if exists {
-				removeIfExists(path, m.log())
-			}
-			return startedBoot{}, false
-		}
-		if !sameStartedBoot(rec.toBoot(), boot) {
-			if rec.expired(tempBootNow()) {
-				removeIfExists(path, m.log())
-			}
-			return startedBoot{}, false
-		}
-		removeIfExists(path, m.log())
-		return boot, true
-	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	e := r.entries[i]
-	if e == nil || only != nil && e != only {
-		return startedBoot{}, false
-	}
-	m.clearInMemoryEntryLocked(r, i)
-	return e.boot, true
-}
-
-// claimTemporary takes the browsing-started boot of i while it is still that boot: its qemu when the instance runs
-// that very process, else the launcher it left before qemu registered, while that launcher is alive. A record that
-// no longer matches is dropped: the user restarted the instance themselves.
-func (m *Service) claimTemporary(i int) (startedBoot, bool) {
-	return m.claimTemporaryMatch(i, nil)
-}
-
-// claimTemporaryMatch optionally requires the original boot identity. A failed
-// browse must not consume a replacement record or one already taken by import.
-func (m *Service) claimTemporaryMatch(i int, expected *startedBoot) (startedBoot, bool) {
-	if m.Root == nil {
-		q, running, err := m.qemuOf(i)
-		if err != nil {
-			return startedBoot{}, false
-		}
-		r := m.bootRegistry()
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		e := r.entries[i]
-		if e == nil || expected != nil && !sameStartedBoot(e.boot, *expected) {
-			return startedBoot{}, false
-		}
-		m.clearInMemoryEntryLocked(r, i)
-		if !tempBootMatches(e.boot, q, running) {
-			return startedBoot{}, false
-		}
-		return e.boot, true
-	}
-
-	unlock, lockOK := m.lockTempBoot(i)
-	defer unlock()
-	if !lockOK {
-		return startedBoot{}, false
-	}
-
-	q, running, err := m.qemuOf(i)
+	unlock, err := m.LockSourceBrowse(i)
 	if err != nil {
-		return startedBoot{}, false
+		m.retryTemporary(i, &e.boot, e, err)
+		return
 	}
-
-	r := m.bootRegistry()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	path := m.tempBootPath(i)
-	rec, valid, exists := readTempBootFile(path, i)
-	if expected != nil && (!valid || !sameStartedBoot(rec.toBoot(), *expected)) {
-		return startedBoot{}, false
+	defer unlock()
+	if err := m.finishTemporary(ctx, i, &e.boot, e, cleanupOwned); err != nil {
+		m.retryTemporary(i, &e.boot, e, err)
 	}
-	m.clearInMemoryEntryLocked(r, i)
-	if !valid {
-		if exists {
-			removeIfExists(path, m.log())
-		}
-		return startedBoot{}, false
-	}
-	b := rec.toBoot()
-	if !tempBootMatches(b, q, running) {
-		removeIfExists(path, m.log())
-		return startedBoot{}, false
-	}
-	removeIfExists(path, m.log())
-	return b, true
 }
 
 // hasTemporary reports whether browsing started i and nothing has taken or ended that boot yet: the import that
@@ -416,96 +357,308 @@ func (m *Service) startTemporary(ctx context.Context, i int, opt BootOptions) (s
 	return startedBoot{index: i, qemu: res.Qemu, launcher: res.Launcher}, true, err
 }
 
-// stopStarted shuts b down, but only while the instance still runs that boot.
-func (m *Service) stopStarted(ctx context.Context, b startedBoot) {
-	if b.qemu.PID == 0 {
-		m.stopLauncherStarted(ctx, b)
-		return
+// stopStarted shuts b down only while the instance still runs that exact boot.
+func (m *Service) stopStarted(ctx context.Context, b startedBoot, retainChild func(host.Process) error) error {
+	if b.qemu.PID == 0 || b.qemu.Created == 0 {
+		if b.launcher.PID == 0 || b.launcher.Created == 0 {
+			return errs.Newf(errs.NotReady, "无法确认临时启动的实例 %d 的进程身份", b.index)
+		}
+		return m.waitLauncherQemu(ctx, b, func(ctx context.Context, q host.Process) error {
+			if err := retainChild(q); err != nil {
+				return err
+			}
+			return stopForImport(m, ctx, b.index, q)
+		})
 	}
 	q, running, err := m.qemuOf(b.index)
-	if err != nil || !running || !b.names(q) {
-		return
+	if err != nil || !running {
+		return err
 	}
-	m.stopStartedQemu(ctx, b.index, q)
+	if q.PID == 0 || q.PID == b.qemu.PID && q.Created == 0 {
+		return errs.Newf(errs.NotReady, "无法确认临时启动的实例 %d 的进程身份", b.index)
+	}
+	if !b.names(q) {
+		return nil
+	}
+	if err := retainChild(q); err != nil {
+		return err
+	}
+	return stopForImport(m, ctx, b.index, q)
 }
 
-func (m *Service) stopStartedQemu(ctx context.Context, i int, q host.Process) {
-	if err := stopForImport(m, ctx, i, q); err != nil {
-		m.log().Warnf("临时启动的实例 %d 关闭失败：%v", i, err)
-	}
-}
-
-// stopLauncherStarted: the start of this round returned before qemu registered. The launcher is still ours:
-// wait for the qemu it starts (the registration has to name it) and stop that; if none appears by the timeout,
-// end the launcher tree instead.
-func (m *Service) stopLauncherStarted(ctx context.Context, b startedBoot) {
-	if err := m.waitLauncherQemu(ctx, b, func(ctx context.Context, q host.Process) {
-		m.stopStartedQemu(ctx, b.index, q)
-	}); err != nil {
-		m.log().Warnf("临时启动的实例 %d 的启动器（pid %d）结束失败：%v", b.index, b.launcher.PID, err)
-	}
-}
-
-// waitLauncherQemu waits (bounded) for the qemu the launcher of b starts, and hands it to stop only when the
-// registration names it as that launcher's child (startedBoot.names): never a stop of whatever runs as the
-// instance now. A launcher that registers none is ended by its own tree after the wait; the returned error is
-// that kill's. Whether stop ended the qemu is the stop's own to report.
-func (m *Service) waitLauncherQemu(ctx context.Context, b startedBoot, stop func(context.Context, host.Process)) error {
+// waitLauncherQemu hands the stop function only the qemu named by this
+// launcher, never a replacement. Scan or stop failures leave ownership intact.
+func (m *Service) waitLauncherQemu(ctx context.Context, b startedBoot, stop func(context.Context, host.Process) error) error {
 	deadline := time.Now().Add(startingQemuWait)
-	stopRegistered := func() bool {
-		q, running, err := m.qemuOf(b.index)
-		if err != nil || !running || !b.names(q) {
-			return false
-		}
-		stop(ctx, q)
-		return true
-	}
 	for {
-		if stopRegistered() {
-			return nil
+		q, running, err := m.qemuOf(b.index)
+		if err != nil {
+			return err
 		}
-		if !bootLauncherAlive(b.launcher) {
-			// The launcher may have started qemu and exited between the scan and the liveness check.
-			stopRegistered()
-			return nil
+		alive := bootLauncherAlive(b.launcher)
+		// Exact setup receipts can also prove the child on platforms that
+		// could not read its parent PID. Without one, verify the live
+		// launcher's identity as well as the child's recorded parent.
+		if running && (b.names(q) && alive ||
+			m.LauncherOwnsQemu != nil && m.LauncherOwnsQemu(b.index, b.launcher, q)) {
+			return stop(ctx, q)
 		}
-		if time.Now().After(deadline) {
-			return bootKillTree(b.launcher)
+		if running && b.names(q) {
+			return errs.Newf(errs.NotReady, "无法确认临时启动的实例 %d 的子进程身份", b.index)
+		}
+		if running && (q.PID == 0 || q.PPID == 0 || q.PPID == b.launcher.PID && q.Created == 0) {
+			return errs.Newf(errs.NotReady, "无法确认临时启动的实例 %d 的子进程身份", b.index)
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !time.Now().Before(deadline) {
+			if !alive {
+				return nil // after the registration grace, no matching process remains.
+			}
+			// Do not infer a process tree when no exact child has registered.
+			// Keep the receipt and retry/report rather than risking PID reuse.
+			return errs.Newf(errs.Timeout, "临时启动的实例 %d 尚未注册可确认的子进程", b.index)
 		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return ctx.Err()
 		case <-time.After(startingQemuPoll):
 		}
 	}
 }
 
-// releaseTemporary shuts down the browsing-started boot of i, if it is still that boot.
-func (m *Service) releaseTemporary(ctx context.Context, i int) {
-	if b, ok := m.claimTemporary(i); ok {
-		m.stopStarted(ctx, b)
-	}
+func (r tempBootRecord) ownedByLiveManager() bool {
+	return r.Owner.PID != 0 && r.Owner.Created != 0 &&
+		(host.Process{PID: r.Owner.PID, Created: r.Owner.Created}).Alive()
 }
 
-// cleanFailedBrowse also runs when the request was canceled. For CLI callers
-// the process (and its timer) exits after returning the error, so finish now.
-func (m *Service) cleanFailedBrowse(boot startedBoot, failure error) {
-	if failure == nil || !boot.known() {
+// LockSourceBrowse prevents a standalone CLI and a manager from borrowing
+// the same local source while the other may be about to close it. The UI
+// holds this for its entire (shared) lease; CLI operations hold it briefly.
+func (m *Service) LockSourceBrowse(i int) (func(), error) {
+	if m.Root == nil {
+		return func() {}, nil
+	}
+	path := filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".browse.lock")
+	lock, ok, err := host.TryLock(path)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errs.Newf(errs.Busy, "游戏源实例 %d 正在使用", i)
+	}
+	return lock.Unlock, nil
+}
+
+func (m *Service) lockDirectSourceBrowse(ctx context.Context, source gamesource.Source) (func(), error) {
+	if source.Kind != "modavd" || sourceBrowseManaged(ctx) {
+		return func() {}, nil
+	}
+	return m.LockSourceBrowse(source.Index)
+}
+
+type cleanupScope int
+
+const (
+	cleanupOwned cleanupScope = iota
+	cleanupManagerBrowse
+	cleanupImportTarget
+)
+
+// finishTemporary holds the marker lock until the stop is confirmed, so a
+// failed/slow stop is retryable and cannot consume a replacement marker.
+func (m *Service) finishTemporary(ctx context.Context, i int, expected *startedBoot, only *tempBoot, scope cleanupScope) error {
+	r := m.bootRegistry()
+	var path string
+	var rec tempBootRecord
+	var valid bool
+	if m.Root != nil {
+		path = m.tempBootPath(i)
+		if _, err := os.Stat(m.Root.AvdHome()); !errors.Is(err, os.ErrNotExist) {
+			unlock, ok := m.lockTempBoot(i)
+			if !ok {
+				return errs.Newf(errs.Busy, "临时启动的实例 %d 正忙", i)
+			}
+			defer unlock()
+			rec, valid, _ = readTempBootFile(path, i)
+		}
+	}
+
+	r.mu.Lock()
+	e := r.entries[i]
+	if only != nil && e != only {
+		r.mu.Unlock()
+		return nil
+	}
+	var b startedBoot
+	switch {
+	case e != nil && !e.durable:
+		// A failed atomic write leaves the previous boot's marker in place.
+		// Clean up our exact fresh boot without consuming that other receipt.
+		b = e.boot
+	case valid:
+		b = rec.toBoot()
+	case e != nil:
+		b = e.boot
+	default:
+		r.mu.Unlock()
+		return nil
+	}
+	onDisk := valid && sameStartedBoot(rec.toBoot(), b)
+	inMemory := e != nil && sameStartedBoot(e.boot, b)
+	liveOwner := onDisk && rec.ownedByLiveManager()
+	isThisManager := liveOwner && rec.Owner.PID == uint32(os.Getpid())
+	if expected != nil && !sameStartedBoot(b, *expected) ||
+		liveOwner && (scope != cleanupManagerBrowse || !isThisManager) ||
+		scope == cleanupManagerBrowse && !(isThisManager || inMemory && e.managed) ||
+		scope == cleanupImportTarget && !(onDisk && rec.ImportTarget || inMemory && e.target) {
+		r.mu.Unlock()
+		return nil
+	}
+	effective := b
+	if onDisk && rec.VerifiedChild.PID != 0 && rec.VerifiedChild.Created != 0 {
+		p := rec.VerifiedChild
+		effective.qemu = host.Process{PID: p.PID, Created: p.Created, PPID: p.PPID}
+	}
+	if inMemory && e.verifiedChild.PID != 0 && e.verifiedChild.Created != 0 {
+		effective.qemu = e.verifiedChild
+	}
+	r.mu.Unlock()
+
+	retainChild := func(q host.Process) error {
+		if b.qemu.PID != 0 && b.qemu.Created != 0 || onDisk && rec.VerifiedChild.PID == q.PID && rec.VerifiedChild.Created == q.Created {
+			return nil
+		}
+		// Once both identities were proven, a failed stop must not depend on
+		// the launcher remaining alive until the next retry. Keep the owner
+		// identity unchanged; capture the verified child alongside it.
+		r.mu.Lock()
+		if inMemory && r.entries[i] == e {
+			e.verifiedChild = q
+		} else if r.entries[i] == nil && onDisk {
+			e = &tempBoot{boot: b, durable: true, managed: isThisManager, target: rec.ImportTarget, verifiedChild: q}
+			r.entries[i] = e
+			inMemory = true
+		}
+		r.mu.Unlock()
+		if onDisk {
+			rec.VerifiedChild = tempBootProc{PID: q.PID, Created: q.Created, PPID: q.PPID}
+			data, err := json.Marshal(rec)
+			if err == nil {
+				tag := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+				err = writeTempBoot(path, data, tag)
+			}
+			if err != nil {
+				// Retry persistence before stopping a durably marked launch.
+				// Without that proof, a failed stop and manager exit could
+				// leave the next process unable to identify the child.
+				return errs.Wrap(errs.Internal, err, "无法保存已确认的临时启动子进程")
+			}
+		}
+		return nil
+	}
+	if err := m.stopStarted(ctx, effective, retainChild); err != nil {
+		return err
+	}
+	if onDisk {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	// No marked boot remains, or it was successfully stopped. Remove only
+	// this entry, not a different boot recorded while there was no file lock.
+	r.mu.Lock()
+	if inMemory && r.entries[i] == e {
+		m.clearInMemoryEntryLocked(r, i)
+	}
+	r.mu.Unlock()
+
+	return nil
+}
+
+func (m *Service) retryTemporary(i int, expected *startedBoot, only *tempBoot, failure error) {
+	m.log().Warnf("临时启动的实例 %d 关闭失败：%v", i, failure)
+	r := m.bootRegistry()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.entries[i]
+	if e == nil || only != nil && e != only || expected != nil && !sameStartedBoot(e.boot, *expected) {
 		return
 	}
-	if b, ok := m.claimTemporaryMatch(boot.index, &boot); ok {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		m.stopStarted(ctx, b)
+	if e.timer != nil {
+		e.timer.Stop()
 	}
+	e.timer = tempBootAfter(15*time.Second, func() { m.expireTemporary(i, e) })
+}
+
+func (m *Service) releaseTemporary(ctx context.Context, i int) error {
+	scope := cleanupOwned
+	if sourceBrowseManaged(ctx) {
+		scope = cleanupManagerBrowse
+	}
+	return m.releaseTemporaryInScope(ctx, i, scope)
+}
+
+func (m *Service) releaseTemporaryInScope(ctx context.Context, i int, scope cleanupScope) error {
+	err := m.finishTemporary(ctx, i, nil, nil, scope)
+	if err != nil && scope != cleanupManagerBrowse {
+		m.retryTemporary(i, nil, nil, err)
+	}
+	return err
+}
+
+// finishDirectBrowse ends only this call's boot on failure or when a
+// standalone CLI did not request a persistent browse. It runs while that
+// operation still holds its source lock, with a separate cleanup context.
+func (m *Service) finishDirectBrowse(ctx context.Context, boot startedBoot, failure error) error {
+	if !boot.known() || sourceBrowseManaged(ctx) || failure == nil && !EphemeralSourceBrowse(ctx) {
+		return failure
+	}
+	cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := m.finishTemporary(cleanup, boot.index, &boot, nil, cleanupOwned); err != nil {
+		m.retryTemporary(boot.index, &boot, nil, err)
+		return errors.Join(failure, err)
+	}
+	return failure
+}
+
+type ephemeralSourceBrowseKey struct{}
+
+func WithEphemeralSourceBrowse(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ephemeralSourceBrowseKey{}, true)
+}
+
+func EphemeralSourceBrowse(ctx context.Context) bool {
+	v, _ := ctx.Value(ephemeralSourceBrowseKey{}).(bool)
+	return v
+}
+
+type sourceBrowseContextKey struct{}
+
+// WithManagedSourceBrowse says the HTTP manager holds the source lease across
+// requests and calls EndSourceBrowse only after its last borrower leaves.
+func WithManagedSourceBrowse(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sourceBrowseContextKey{}, true)
+}
+
+func sourceBrowseManaged(ctx context.Context) bool {
+	managed, _ := ctx.Value(sourceBrowseContextKey{}).(bool)
+	return managed
 }
 
 // EndSourceBrowse is the page's "browsing is over" (the dialog closed or another source was picked): an
 // instance this process started just for browsing is shut down again. A source the user runs themselves
 // has no record and is left alone.
-func (m *Service) EndSourceBrowse(ctx context.Context, source gamesource.Source) {
+func (m *Service) EndSourceBrowse(ctx context.Context, source gamesource.Source) error {
 	if source.Kind != "modavd" {
-		return
+		return nil
 	}
-	m.releaseTemporary(ctx, source.Index)
+	unlock, err := m.lockDirectSourceBrowse(ctx, source)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return m.releaseTemporary(ctx, source.Index)
 }

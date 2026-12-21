@@ -4,6 +4,7 @@
 // the main page while the root cannot boot: the 组件 chip turns red and glows instead, and a refused 开机 opens 组件.
 // Runs the page's own modules, stubbing only their browser / HTTP neighbours (the small DOM of test_kernelsu_ui.mjs).
 import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import vm from 'node:vm';
@@ -196,7 +197,8 @@ test('game import lists the sources for its own target and browses with it', asy
   assert.equal(next.labels.some(text => text.includes('本机 ModAVD')), true, next.labels.join('|'));
   next.source.value = '1';
   await next.source.onchange();
-  assert.deepEqual(next.browses, [{ player: 'modavd', source: 1, target: 4, names: true }]);
+  assert.ok(next.browses[0].browse_id);
+  assert.deepEqual(next.browses.map(({ browse_id, ...body }) => body), [{ player: 'modavd', source: 1, target: 4, names: true }]);
   assert.deepEqual(next.errors, []);
 });
 test('game import hint says a local instance moves the whole directories', async () => {
@@ -240,7 +242,7 @@ const tstub = { t: (text, vars) => vars ? text.replace(/\{(\w+)\}/g, (_, k) => v
 
 async function estimateDialog({ estimate, rows, browse, players = [{ kind: 'modavd', index: 1, name: 'Local' }] } = {}) {
   const r = { dialogs: [], toasts: [], errors: [], imports: [] };
-  const estimates = [], ends = [];
+  const estimates = [], ends = [], starts = [];
   const apps = [
     { package: 'a.game', name: 'A', apk_bytes: 1000, resource_bytes: 9000 },
     { package: 'b.game', name: 'B', apk_bytes: 100, resource_bytes: 0 },
@@ -264,6 +266,7 @@ async function estimateDialog({ estimate, rows, browse, players = [{ kind: 'moda
           return estimate(estimates.length - 1);
         }
         if (url === '/api/game-sources/browse/end') { ends.push(body); return {}; }
+        if (body.package == null) starts.push(body);
         if (body.package == null && browse) return browse();
         if (body.package == null && rows) return rows;
         if (body.player === 'modavd') return apps;
@@ -277,7 +280,7 @@ async function estimateDialog({ estimate, rows, browse, players = [{ kind: 'moda
   source.value = '0';
   await source.onchange();
   return {
-    r, estimates, ends, source, body,
+    r, estimates, ends, starts, source, body,
     bodies: () => estimates.map(e => e.body),
     eta: all(body).find(el => el.className.includes('game-import-eta')),
     tick(index, checked = true) {
@@ -294,8 +297,8 @@ async function estimateDialog({ estimate, rows, browse, players = [{ kind: 'moda
 const mumuPlayers = [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }];
 
 
-test('game import ends only a successful local browse', async () => {
-  for (const [kind, fails, wanted] of [['modavd', true, 0], ['modavd', false, 1], ['mumu', false, 0]]) {
+test('game import closes the exact local browse even if its response was lost', async () => {
+  for (const [kind, fails, wanted] of [['modavd', true, 1], ['modavd', false, 1], ['mumu', false, 0]]) {
     const d = await estimateDialog({
       players: [{ kind, index: 1, name: 'Source' }],
       browse: async () => {
@@ -305,7 +308,11 @@ test('game import ends only a successful local browse', async () => {
     });
     d.r.dialogs[0].close();
     assert.equal(d.ends.length, wanted, kind + ' fails=' + fails);
-    if (wanted) assert.equal(d.ends[0].source, 1);
+    if (wanted) {
+      assert.equal(d.ends[0].source, 1);
+      assert.ok(d.starts[0].browse_id);
+      assert.equal(d.ends[0].browse_id, d.starts[0].browse_id);
+    }
   }
 });
 
@@ -472,7 +479,7 @@ test('import estimate words: under a minute, minutes, hours', async () => {
 });
 async function load(entry, stubs, context = {}) {
   const ctx = vm.createContext({ requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, setInterval: noop, URLSearchParams, console,
-    matchMedia: () => ({ matches: true }), ...context });
+    matchMedia: () => ({ matches: true }), crypto: webcrypto, ...context });
   const cache = new Map();
   const sources = new Map();
   async function get(name) {

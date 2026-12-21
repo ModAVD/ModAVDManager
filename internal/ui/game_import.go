@@ -32,9 +32,10 @@ func (s *server) handleGameList(w http.ResponseWriter, r *http.Request) {
 
 // Keep the source index optional on the wire: zero is a real instance.
 type sourceInput struct {
-	Player  string `json:"player"`
-	Index   *int   `json:"source"`
-	Install string `json:"installation,omitempty"`
+	Player   string `json:"player"`
+	Index    *int   `json:"source"`
+	Install  string `json:"installation,omitempty"`
+	BrowseID string `json:"browse_id,omitempty"`
 }
 
 // browseTarget is the instance a browse is for: a local ModAVD source is only started for a target the import can
@@ -55,7 +56,7 @@ func (in sourceInput) selection() (gamesource.Source, bool) {
 		return gamesource.Source{}, false
 	}
 	source := gamesource.Source{Kind: in.Player, Index: *in.Index, Install: in.Install}
-	return source, source.Valid()
+	return source, source.Valid() && sourceBrowseID.MatchString(in.BrowseID)
 }
 
 func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
@@ -74,17 +75,34 @@ func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
 		writeError(w, errs.New(errs.InvalidArgument, "请选择源模拟器和实例"))
 		return
 	}
-	var rows any
-	var err error
-	if b.Package == "" && b.Names {
-		rows, err = s.mgr.BrowseSourceApps(r.Context(), source, b.index())
-	} else if b.Package == "" && source.Kind == "modavd" {
-		rows, err = s.mgr.SourceApps(r.Context(), source, b.index())
-	} else if b.Package == "" {
-		rows, err = s.mgr.SourcePackages(r.Context(), source)
-	} else {
-		rows, err = s.mgr.SourceFiles(r.Context(), source, b.Package, b.Path, b.index())
+	finish, err := s.openSourceBrowse(source, b.BrowseID)
+	if err != nil {
+		writeError(w, err)
+		return
 	}
+	ctx := r.Context()
+	if source.Kind == "modavd" {
+		ctx = emu.WithManagedSourceBrowse(ctx)
+	}
+	finished := false
+	defer func() {
+		if !finished {
+			_ = finish(false)
+		}
+	}()
+	var rows any
+	if b.Package == "" && b.Names {
+		rows, err = s.mgr.BrowseSourceApps(ctx, source, b.index())
+	} else if b.Package == "" && source.Kind == "modavd" {
+		rows, err = s.mgr.SourceApps(ctx, source, b.index())
+	} else if b.Package == "" {
+		rows, err = s.mgr.SourcePackages(ctx, source)
+	} else {
+		rows, err = s.mgr.SourceFiles(ctx, source, b.Package, b.Path, b.index())
+	}
+	cleanup := finish(err == nil && ctx.Err() == nil)
+	finished = true
+	err = combineBrowseErrors(err, cleanup)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -124,8 +142,14 @@ func (s *server) handleGameBrowseEnd(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
-	if source, valid := b.selection(); valid {
-		s.mgr.EndSourceBrowse(r.Context(), source)
+	source, valid := b.selection()
+	if !valid {
+		writeError(w, errs.New(errs.InvalidArgument, "游戏源或浏览会话编号无效"))
+		return
+	}
+	if err := s.endSourceBrowse(source, b.BrowseID); err != nil {
+		writeError(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, struct{}{})
 }
@@ -153,7 +177,23 @@ func (s *server) handleGameImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	s.respondJob(w)(s.startJob(kindGameImport, i, func(ctx context.Context, j *job, m backend) (any, error) {
+	release, err := s.holdImportSource(source)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	view, err := s.startJob(kindGameImport, i, func(ctx context.Context, j *job, m backend) (result any, jobErr error) {
+		defer func() { jobErr = combineBrowseErrors(jobErr, release()) }()
+		if source.Kind == "modavd" {
+			ctx = emu.WithManagedSourceBrowse(ctx)
+			// The admitted job, not delivery of its HTTP 202, consumes the
+			// submitting dialog's ticket. Other dialogs are untouched.
+			s.consumeImportBrowse(source, b.BrowseID)
+		}
 		return m.ImportGames(ctx, i, source, b.Games, s.progressFn(j))
-	}))
+	})
+	if err != nil {
+		err = combineBrowseErrors(err, release())
+	}
+	s.respondJob(w)(view, err)
 }

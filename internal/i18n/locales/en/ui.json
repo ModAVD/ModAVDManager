@@ -350,8 +350,14 @@
   "%s 的版本（%s）和管理器（%s）不一样，管理器改在自己进程里执行操作": "The version of %s (%s) differs from the manager (%s); the manager will run operations in its own process",
   "解析命令行输出失败": "Failed to parse command-line output",
   "命令行执行失败": "Command-line execution failed",
-  "编码游戏列表失败": "Failed to encode game list",
   "resume 缺少实例编号": "resume requires an instance index",
   "数据盘只能二选一：自动扩盘，或者指定大小": "Choose one for the data disk: automatic size, or a fixed size",
-  "没有要改的：on、off、--server、--apps、--add、--remove 至少给一项": "Nothing to change: give at least one of on, off, --server, --apps, --add, --remove"
+  "没有要改的：on、off、--server、--apps、--add、--remove 至少给一项": "Nothing to change: give at least one of on, off, --server, --apps, --add, --remove",
+  "浏览会话已关闭": "game browse was closed",
+  "游戏浏览会话过多，请稍后重试": "too many game browse sessions",
+  "游戏源仍在关闭，请稍后重试": "game source is still closing; retry shortly",
+  "游戏源实例 %d 关闭失败：%v": "game source %d cleanup failed: %v",
+  "无法关闭临时启动的游戏源": "temporary game source cleanup failed",
+  "管理器退出时仍有游戏源未关闭": "manager exiting with unfinished game source cleanup",
+  "游戏源或浏览会话编号无效": "invalid game source or browse ID"
 }

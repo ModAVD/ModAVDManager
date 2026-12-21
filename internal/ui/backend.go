@@ -19,7 +19,7 @@ type backend interface {
 	SourceApps(context.Context, gamesource.Source, int) ([]emu.ImportApp, error)
 	SourceFiles(context.Context, gamesource.Source, string, string, int) ([]emu.ResourceEntry, error)
 	// EndSourceBrowse says the page stopped browsing a source: an instance started just for it is shut down.
-	EndSourceBrowse(context.Context, gamesource.Source)
+	EndSourceBrowse(context.Context, gamesource.Source) error
 	ImportGames(context.Context, int, gamesource.Source, []emu.ImportGame, func(emu.Progress)) ([]emu.GameImportResult, error)
 	// EstimateImportGames is the time of importing apps from a source, before the user confirms: from the sizes the
 	// listing gave (a local source) or counted on the source (MuMu, LDPlayer).

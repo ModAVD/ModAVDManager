@@ -68,6 +68,7 @@ type Service struct {
 	QemuOf                func(i int) (host.Process, bool, error)
 	LockGuestForInstall   func(ctx context.Context, i int) (*host.FileLock, error)
 	Start                 func(ctx context.Context, i int, opt BootOptions) (StartOutcome, error)
+	LauncherOwnsQemu      func(int, host.Process, host.Process) bool
 	StopExpect            func(ctx context.Context, i int, expect host.Process) error
 	ReadInstanceEngine    func(i int, action string) (engine.Kind, error)
 	RequireBootableEngine func(in *avd.Instance) error
@@ -249,8 +250,4 @@ func validPackageName(s string) bool {
 		}
 	}
 	return true
-}
-
-func differentBootProcess(old, now host.Process) bool {
-	return old.PID != 0 && (old.PID != now.PID || old.Created != 0 && now.Created != 0 && old.Created != now.Created)
 }

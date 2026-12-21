@@ -351,17 +351,6 @@ func readRecordedCalls(t *testing.T, recFile string) [][]string {
 	return out
 }
 
-func clearTestBrowseTimers() {
-	browseTimersMu.Lock()
-	for k, e := range browseTimers {
-		if e != nil && e.timer != nil {
-			e.timer.Stop()
-		}
-		delete(browseTimers, k)
-	}
-	browseTimersMu.Unlock()
-}
-
 func TestCLIBackendDelegatesLifecycle(t *testing.T) {
 	rootDir := t.TempDir()
 	cliPath := makeFakeCLI(t, rootDir)
@@ -415,7 +404,6 @@ func TestCLIBackendDelegatesLifecycle(t *testing.T) {
 }
 
 func TestCLIBackendDelegatesAllSubcommands(t *testing.T) {
-	t.Cleanup(clearTestBrowseTimers)
 	rootDir := t.TempDir()
 	cliPath := makeFakeCLI(t, rootDir)
 	recFile := filepath.Join(t.TempDir(), "calls.jsonl")
@@ -606,29 +594,9 @@ func TestCLIBackendDelegatesAllSubcommands(t *testing.T) {
 	}
 
 	// Game import & browsing.
-	src := gamesource.Source{Kind: "modavd", Index: 2}
 	if pl, err := b.SourcePlayers(ctx, -1); err != nil || len(pl) != 1 {
 		t.Fatalf("SourcePlayers = %+v, %v", pl, err)
 	}
-	if pkgs, err := b.SourcePackages(ctx, gamesource.Source{Kind: "mumu", Index: 0, Install: "main"}); err != nil || !slices.Equal(pkgs, []string{"com.game"}) {
-		t.Fatalf("SourcePackages = %v, %v", pkgs, err)
-	}
-	if apps, err := b.SourceApps(ctx, src, 4); err != nil || len(apps) != 1 {
-		t.Fatalf("SourceApps = %+v, %v", apps, err)
-	}
-	if apps, err := b.BrowseSourceApps(ctx, src, 4); err != nil || len(apps) != 1 {
-		t.Fatalf("BrowseSourceApps = %+v, %v", apps, err)
-	}
-	if files, err := b.SourceFiles(ctx, src, "com.game", "sub", 4); err != nil || len(files) != 1 {
-		t.Fatalf("SourceFiles = %+v, %v", files, err)
-	}
-	if est, err := b.EstimateImportGames(ctx, 4, src, []emu.ImportEstimateGame{{ImportApp: emu.ImportApp{Package: "com.game", APKBytes: 100}}}); err != nil || est.Seconds != 42 {
-		t.Fatalf("EstimateImportGames = %+v, %v", est, err)
-	}
-	if imp, err := b.ImportGames(ctx, 4, src, []emu.ImportGame{{Package: "com.game", Overwrite: true}}, nil); err != nil || len(imp) != 1 {
-		t.Fatalf("ImportGames = %+v, %v", imp, err)
-	}
-	b.EndSourceBrowse(ctx, src)
 
 	calls := readRecordedCalls(t, recFile)
 	findCall := func(cmd string) []string {
@@ -659,9 +627,6 @@ func TestCLIBackendDelegatesAllSubcommands(t *testing.T) {
 	if c := findCall("proxy-probe"); slices.Contains(c, "--root="+rootDir) || !slices.Contains(c, "--udp") {
 		t.Fatalf("unexpected proxy-probe args: %v", c)
 	}
-	if c := findCall("import-game"); c == nil || !slices.Contains(c, "modavd") || !slices.Contains(c, "4") {
-		t.Fatalf("unexpected import-game args: %v", c)
-	}
 }
 
 func TestCLIBackendErrorDetailsAndPartialData(t *testing.T) {
@@ -688,7 +653,8 @@ func TestCLIBackendErrorDetailsAndPartialData(t *testing.T) {
 		t.Fatalf("unexpected error details: %+v", details)
 	}
 
-	partialImp, err := b.ImportGames(ctx, 4, gamesource.Source{Kind: "mumu", Index: 0}, []emu.ImportGame{{Package: "com.done"}}, nil)
+	var partialImp []emu.GameImportResult
+	err = b.runCLIJSON(ctx, []string{"import-game"}, nil, &partialImp)
 	if errs.CodeOf(err) != errs.Internal || len(partialImp) != 2 || partialImp[0].Package != "com.done" || partialImp[1].Error != "disk full" {
 		t.Fatalf("ImportGames partial = %+v, err = %v", partialImp, err)
 	}
@@ -840,87 +806,6 @@ func TestCLIBackendGracefulCancellationAndKillFallback(t *testing.T) {
 			t.Fatalf("kill fallback took too long: %v", elapsed)
 		}
 	})
-}
-
-func TestCLIBackendBrowseTimers(t *testing.T) {
-	t.Cleanup(clearTestBrowseTimers)
-	rootDir := t.TempDir()
-	cliPath := makeFakeCLI(t, rootDir)
-	recFile := filepath.Join(t.TempDir(), "calls.jsonl")
-	t.Setenv("MODAVD_TEST_CLI_MODE", "dispatch")
-	t.Setenv("MODAVD_TEST_CLI_RECORD", recFile)
-
-	oldDur := browseTimerDuration
-	browseTimerDuration = 120 * time.Millisecond
-	t.Cleanup(func() { browseTimerDuration = oldDur })
-
-	b1 := cliBackend{managerBackend: managerBackend{emu.New(&root.Root{Dir: rootDir}, nil)}, cliPath: cliPath}
-	b2 := cliBackend{managerBackend: managerBackend{emu.New(&root.Root{Dir: rootDir}, nil)}, cliPath: cliPath}
-
-	src2 := gamesource.Source{Kind: "modavd", Index: 2}
-	src4 := gamesource.Source{Kind: "modavd", Index: 4}
-	ctx := context.Background()
-
-	// Refresh via b1, cancel via b2 (proves shared package-level registry across value instances).
-	if _, err := b1.SourceApps(ctx, src2, 4); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b2.SourceFiles(ctx, src2, "com.game", "", 4); err != nil {
-		t.Fatal(err)
-	}
-	browseTimersMu.Lock()
-	has2 := browseTimers[b1.browseKey(src2)] != nil
-	browseTimersMu.Unlock()
-	if !has2 {
-		t.Fatal("expected browse timer for src2")
-	}
-
-	b2.EndSourceBrowse(ctx, src2)
-	browseTimersMu.Lock()
-	still2 := browseTimers[b1.browseKey(src2)] != nil
-	browseTimersMu.Unlock()
-	if still2 {
-		t.Fatal("EndSourceBrowse did not cancel timer")
-	}
-
-	// ImportGames cancels timers for BOTH source and modavd:<target>.
-	if _, err := b1.BrowseSourceApps(ctx, src2, 4); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b1.BrowseSourceApps(ctx, src4, -1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b2.ImportGames(ctx, 4, src2, []emu.ImportGame{{Package: "com.game"}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	browseTimersMu.Lock()
-	nTimers := len(browseTimers)
-	browseTimersMu.Unlock()
-	if nTimers != 0 {
-		t.Fatalf("expected ImportGames to cancel both source and target timers, got %d remaining", nTimers)
-	}
-
-	// Timer expiry triggers game-browse-end.
-	if _, err := b1.SourceApps(ctx, src2, 4); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		calls := readRecordedCalls(t, recFile)
-		endCount := 0
-		for _, c := range calls {
-			if cmd, _ := parseRecordedCmd(c); cmd == "game-browse-end" {
-				endCount++
-			}
-		}
-		if endCount >= 2 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for browse timer expiry game-browse-end (count=%d)", endCount)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 }
 
 type blockingPollBackend struct {

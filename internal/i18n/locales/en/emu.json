@@ -277,7 +277,6 @@
   "不能装卸 Google Play 商店": "cannot install or remove Google Play Store",
   "不能装卸执行桥": "cannot install or remove the execution bridge",
   "临时启动的实例 %d 关闭失败：%v": "Could not shut down instance %d, started for this: %v",
-  "临时启动的实例 %d 的启动器（pid %d）结束失败：%v": "Ending the launcher (pid %[2]d) of temporary instance %[1]d failed: %[3]v",
   "什么都没改": "nothing changed",
   "代理地址取自%v：%v": "The proxy address was taken from %v: %v",
   "代理地址要写成 socks5://IP:端口 或 http://IP:端口，收到「%s」": "The proxy address must be socks5://IP:port or http://IP:port, got \"%s\"",
@@ -1725,5 +1724,11 @@
   "无法关闭临时 system.img": "Could not close the temporary system.img",
   "实例 %d 正在准备不加密的 system.img 副本": "Instance %d is preparing the unencrypted system.img copy"
 ,
-  "system.img 不是非空的普通文件": "system.img is not a non-empty regular file"
+  "system.img 不是非空的普通文件": "system.img is not a non-empty regular file",
+  "临时启动的实例 %d 正忙": "temporary boot %d is busy",
+  "无法确认临时启动的实例 %d 的进程身份": "cannot verify the temporary boot identity for source %d",
+  "无法确认临时启动的实例 %d 的子进程身份": "cannot verify the temporary launcher's child for source %d",
+  "临时启动的实例 %d 尚未注册可确认的子进程": "temporary launcher for source %d has not registered an identifiable child",
+  "游戏源实例 %d 正在使用": "game source %d is in use",
+  "无法保存已确认的临时启动子进程": "Could not persist the verified child of the temporary launcher"
 }

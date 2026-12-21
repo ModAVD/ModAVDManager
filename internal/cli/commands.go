@@ -576,7 +576,8 @@ func init() {
 			run:     runServers, human: humanOf(formatServers),
 		},
 		{
-			name: "version", summary: "modavd 的版本和协议版本",
+			name: "version", args: "[--ui-backend]", summary: "modavd 的版本和协议版本",
+			flags:   []flagSpec{{name: "ui-backend", kind: kindBool, help: "在 JSON 中附带管理器后端的接口版本"}},
 			details: "不需要根目录。protocol 是 --json 输出、退出码和 MCP 工具的版本，字段改了含义或去掉时才加一。",
 			final:   true,
 			run:     runVersion, human: humanOf(formatVersion),
@@ -751,9 +752,10 @@ type WindowArrangeResult struct {
 }
 
 type VersionResult struct {
-	Version  string `json:"version"`
-	Protocol int    `json:"protocol"`
-	Go       string `json:"go"`
+	Version      string `json:"version"`
+	Protocol     int    `json:"protocol"`
+	Go           string `json:"go"`
+	UIBackendABI int    `json:"ui_backend_abi,omitempty"`
 }
 
 type HelpEntry struct {
@@ -2568,7 +2570,11 @@ func runServers(c *cmdCtx) (any, error) {
 }
 
 func runVersion(c *cmdCtx) (any, error) {
-	return &VersionResult{Version: buildinfo.Version, Protocol: buildinfo.Protocol, Go: runtime.Version()}, nil
+	r := &VersionResult{Version: buildinfo.Version, Protocol: buildinfo.Protocol, Go: runtime.Version()}
+	if c.inv.boolOpt("ui-backend") {
+		r.UIBackendABI = buildinfo.UIBackendABI
+	}
+	return r, nil
 }
 
 func runUpdate(c *cmdCtx) (any, error) {

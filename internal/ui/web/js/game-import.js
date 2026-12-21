@@ -87,7 +87,6 @@ export async function openGameImport(i) {
   const ok = h('button', { class: 'btn btn-primary', type: 'submit', disabled: true, text: t('导入') });
   let controller, games = [];
   let browsing = null; // the source whose browse may have started its instance
-  let submitted = false;
   // The time of what is ticked, asked of the back end at every change. A local ModAVD source's listing has the sizes,
   // so they go back with the request; for MuMu and LDPlayer the back end counts the ticked apps and resource folders
   // on the source. While it counts the line says so; an answer that is not for the last change is dropped, and a
@@ -112,12 +111,15 @@ export async function openGameImport(i) {
       eta.textContent = estimateText(r.seconds);
     } catch { if (seq === estimateSeq) eta.hidden = true; }
   };
-  // endBrowse tells the back end this source is no longer being browsed, so an instance it started for
-  // the list can be shut down again (game_import_boot.go). Best effort: the idle timeout is the fallback.
+  // This token is sent even if the response was lost. The backend releases
+  // only this dialog, and an admitted import independently holds the source.
+  const closeBrowse = (source) => {
+    if (source) void request('POST', '/api/game-sources/browse/end', source).catch(toastError);
+  };
   const endBrowse = () => {
     const source = browsing;
     browsing = null;
-    if (source) request('POST', '/api/game-sources/browse/end', source).catch(() => {});
+    closeBrowse(source);
   };
   const ctl = openDialog({
     title: t('导入游戏到{who}', { who: quoted(instance(i), i) }), form: true,
@@ -127,13 +129,15 @@ export async function openGameImport(i) {
     onSubmit() {
       const selected = games.filter(g => g.input.checked).map(g => ({ package: g.pkg, overwrite: overwrite.checked, data: dataOf(g) }));
       if (!selected.length) return;
-      const selectedSource = origin();
-      submitted = true;
+      const ticket = browsing;
+      const selectedSource = ticket || origin();
+      browsing = null;
       estimateSeq++; estimateCtl?.abort();
-      ctl.close(); importGames(i, selectedSource, selected);
+      ctl.close();
+      void Promise.resolve(importGames(i, selectedSource, selected)).finally(() => closeBrowse(ticket)).catch(toastError);
     },
   });
-  ctl.onClose.push(() => { controller?.abort(); estimateSeq++; estimateCtl?.abort(); if (!submitted) endBrowse(); });
+  ctl.onClose.push(() => { controller?.abort(); estimateSeq++; estimateCtl?.abort(); endBrowse(); });
   if (!players.length) list.textContent = t('没有找到可导入的源实例');
   source.onchange = async () => {
     controller?.abort();
@@ -147,13 +151,13 @@ export async function openGameImport(i) {
     if (!source.value) return;
     list.textContent = t('正在读取源实例的应用…');
     const selectedSource = origin();
+    if (selectedSource.player === 'modavd') {
+      browsing = { ...selectedSource, browse_id: crypto.randomUUID() };
+    }
     try {
       // target: a local ModAVD source is only started for a target the import can go into.
-      const packages = await request('POST', '/api/game-sources/browse', { ...selectedSource, target: i, names: true }, { signal });
+      const packages = await request('POST', '/api/game-sources/browse', { ...(browsing || selectedSource), target: i, names: true }, { signal });
       if (signal.aborted) return;
-      // Failed requests clean up only the boot they started on the back end.
-      // A successful local browse is the one this dialog is responsible for ending.
-      if (selectedSource.player === 'modavd') browsing = selectedSource;
       list.replaceChildren();
       if (!packages.length) list.textContent = t('没有第三方应用');
       for (const item of packages) {
@@ -180,6 +184,6 @@ export async function openGameImport(i) {
         }
         games.push({ pkg, input, paths, item: selectedSource.player === 'modavd' && typeof item !== 'string' ? item : null });
       }
-    } catch (e) { if (!signal.aborted) { list.replaceChildren(); showError(error, e); } }
+    } catch (e) { if (!signal.aborted) { endBrowse(); list.replaceChildren(); showError(error, e); } }
   };
 }

@@ -143,6 +143,7 @@
   "modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]": "modavd [--root <dir>] [--json] [--quiet] [--verbose] <command> [arguments]",
   "modavd help <命令> 显示一个命令的说明和选项。": "modavd help <command> shows a command's description and options.",
   "modavd 的版本和协议版本": "modavd version and protocol version",
+  "在 JSON 中附带管理器后端的接口版本": "Include the manager backend ABI version in JSON",
   "modavd：ModAVD 实例管理（新建、删除、修改、列出、开机、关机）和 MCP 服务": "modavd: ModAVD instance management (create, delete, change, list, start, shut down) and MCP server",
   "module install / remove 后暂不冷启动实例": "Skip cold reboot after module install / remove",
   "on、off 或 test": "on, off or test",

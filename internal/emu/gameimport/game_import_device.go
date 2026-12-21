@@ -352,8 +352,13 @@ func checkGamesStopped(ctx context.Context, src, dst importDevice, games []Impor
 	return nil
 }
 func (m *Service) SourcePackages(ctx context.Context, source gamesource.Source) (_ []string, failure error) {
+	unlock, err := m.lockDirectSourceBrowse(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	d, boot, err := m.connectBrowseSource(ctx, source, noImportTarget)
-	defer func() { m.cleanFailedBrowse(boot, failure) }()
+	defer func() { failure = m.finishDirectBrowse(ctx, boot, failure) }()
 	if err != nil {
 		return nil, err
 	}
@@ -411,11 +416,16 @@ func listResourceDir(ctx context.Context, d importDevice, base, rel string) ([]R
 }
 
 func (m *Service) SourceFiles(ctx context.Context, source gamesource.Source, pkg, rel string, target int) (_ []ResourceEntry, failure error) {
+	unlock, err := m.lockDirectSourceBrowse(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if !validPackageName(pkg) {
 		return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
 	}
 	d, boot, err := m.connectBrowseSource(ctx, source, target)
-	defer func() { m.cleanFailedBrowse(boot, failure) }()
+	defer func() { failure = m.finishDirectBrowse(ctx, boot, failure) }()
 	if err != nil {
 		return nil, err
 	}

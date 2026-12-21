@@ -16,3 +16,9 @@ var Version = "0.55.0"
 //	   MCP start_instance's window has no default (omitted adopts either way); new fields window and
 //	   creation_progress.
 const Protocol = 2
+
+// UIBackendABI is the private contract for commands called by the bundled GUI.
+// Increment it when the GUI requires commands, flags or response shapes an
+// older CLI with the same release version may not support. The public Protocol
+// and its release-version output are independent of this contract.
+const UIBackendABI = 1

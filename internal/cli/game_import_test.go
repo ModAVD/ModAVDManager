@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"modavd/internal/emu"
+	"modavd/internal/emu/gameimport"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/i18n"
@@ -40,8 +41,11 @@ func (f *fakeManager) EstimateImportGames(_ context.Context, target int, source 
 	return emu.ImportEstimate{Seconds: 120, Bytes: 4096, Speed: 1024, SpeedFrom: "last"}, nil
 }
 
-func (f *fakeManager) SourceApps(_ context.Context, source gamesource.Source, target int) ([]emu.ImportApp, error) {
+func (f *fakeManager) SourceApps(ctx context.Context, source gamesource.Source, target int) ([]emu.ImportApp, error) {
 	f.record("source-apps " + itoa(source.Index) + " " + itoa(target))
+	if gameimport.EphemeralSourceBrowse(ctx) {
+		f.record("ephemeral source-apps " + itoa(source.Index))
+	}
 	app := emu.ImportApp{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200, EstimateSeconds: f.appEstimate}
 	if f.appPartial {
 		app.SkippedFiles, app.SkippedExample, app.SkippedDirs = 2, "/sdcard/Android/data/example.game/files/a", []string{"data/example.game/files/denied"}
@@ -61,7 +65,7 @@ func TestGameAppsEndsTheBrowsingBoot(t *testing.T) {
 	if r := h.run(t, nil, "game-apps", "modavd", "3"); r.code != 0 {
 		t.Fatal(r.stderr)
 	}
-	if !slices.Contains(h.fake.callList(), "end-source-browse 3") {
+	if !slices.Contains(h.fake.callList(), "ephemeral source-apps 3") {
 		t.Fatalf("calls=%v", h.fake.callList())
 	}
 	h = newHarness()

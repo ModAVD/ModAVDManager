@@ -221,11 +221,16 @@ func (m *Service) SourceApps(ctx context.Context, source gamesource.Source, targ
 }
 
 func (m *Service) sourceApps(ctx context.Context, source gamesource.Source, target int, names appNameLookup) (_ []ImportApp, failure error) {
+	unlock, err := m.lockDirectSourceBrowse(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if source.Kind != "modavd" {
 		return nil, errs.New(errs.Unsupported, "只有本机 ModAVD 实例能列出可搬的应用")
 	}
 	d, boot, err := m.localGameSource(ctx, source, target, true)
-	defer func() { m.cleanFailedBrowse(boot, failure) }()
+	defer func() { failure = m.finishDirectBrowse(ctx, boot, failure) }()
 	if err != nil {
 		return nil, err
 	}
@@ -301,12 +306,15 @@ func (m *Service) EstimateImportGames(ctx context.Context, target int, source ga
 // ensureInstanceRunning starts instance i headless when it is off and records
 // only the boot it launched. A canceled start can still leave a boot to clean up.
 func (m *Service) ensureInstanceRunning(ctx context.Context, i int) (startedBoot, error) {
-	if _, ok, err := m.qemuOf(i); err != nil || ok {
+	if q, ok, err := m.qemuOf(i); err != nil || ok {
+		if err == nil && ok && sourceBrowseManaged(ctx) {
+			m.adoptAbandonedManagerTemporary(i, q)
+		}
 		return startedBoot{}, err
 	}
 	b, ok, err := m.startTemporary(ctx, i, BootOptions{Headless: true, NoBridge: true})
 	if ok {
-		m.rememberTemporary(b)
+		m.recordTemporary(b, sourceBrowseManaged(ctx))
 	}
 	return b, err
 }

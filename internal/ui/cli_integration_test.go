@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -314,6 +315,43 @@ func TestCLIBackendRealCLIIntegration(t *testing.T) {
 			}
 		} else if errs.CodeOf(err) != errs.Unsupported {
 			t.Fatalf("ArrangeWindows err = %v, want %s", err, errs.Unsupported)
+		}
+	})
+
+	t.Run("large import requests stay in process even with packaged CLI selected", func(t *testing.T) {
+		r, b, _ := newRealCLIBackend(t, prebuilt)
+		seedOfflineInstance(t, r, 0, "next")
+		seedOfflineInstance(t, r, 2, "")
+		source := gamesource.Source{Kind: "modavd", Index: 2}
+		estimates := make([]emu.ImportEstimateGame, 900)
+		games := make([]emu.ImportGame, len(estimates))
+		for k := range estimates {
+			pkg := fmt.Sprintf("fixture.game.validpackage%04d", k)
+			estimates[k].ImportApp = emu.ImportApp{Package: pkg, APKBytes: 100, ResourceBytes: 200}
+			games[k] = emu.ImportGame{Package: pkg}
+		}
+		// Estimate and import would each exceed the Windows command line
+		// limit. A wrong CLI path makes accidental subprocess use fail
+		// deterministically, without executing an emulator.
+		for _, v := range []any{estimates, games} {
+			raw, err := json.Marshal(v)
+			if err != nil || len(raw) <= 32767 {
+				t.Fatalf("payload too small: %d bytes, %v", len(raw), err)
+			}
+		}
+		b.cliPath = filepath.Join(r.Dir, "not-the-cli")
+		estimate, err := b.EstimateImportGames(ctx, 0, source, estimates)
+		wantEstimate, wantErr := b.managerBackend.EstimateImportGames(ctx, 0, source, estimates)
+		// Portable hosts can reject the legacy image before it starts. They
+		// must return the in-process error, not a child-launch failure.
+		if estimate != wantEstimate || (err == nil) != (wantErr == nil) || errs.CodeOf(err) != errs.CodeOf(wantErr) {
+			t.Fatalf("large estimate = %+v, %v; want %+v, %v", estimate, err, wantEstimate, wantErr)
+		}
+		if runtime.GOOS == "windows" && (err != nil || estimate.Bytes != int64(len(estimates)*300)) {
+			t.Fatalf("large estimate lost bytes: %+v, %v", estimate, err)
+		}
+		if _, err := b.ImportGames(ctx, 987, source, games, nil); errs.CodeOf(err) != errs.NotFound && errs.CodeOf(err) != errs.InvalidArgument {
+			t.Fatalf("large import did not reach in-process target validation: %v", err)
 		}
 	})
 

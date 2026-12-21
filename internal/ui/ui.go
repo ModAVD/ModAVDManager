@@ -160,12 +160,13 @@ type server struct {
 
 	port int // set once before serving
 
-	hub   *hub
-	jobs  jobTable
-	shots shotCache
-	check checkCache
-	upd   *updatePanel // update.go
-	marks *proxyMarks  // proxy.go
+	hub     *hub
+	jobs    jobTable
+	browses sourceBrowses
+	shots   shotCache
+	check   checkCache
+	upd     *updatePanel // update.go
+	marks   *proxyMarks  // proxy.go
 
 	// 设置 → 更新 (update_apply.go): how we come back, the steps, and the exit the hand-off asks for
 	reopen        *Reopen
@@ -462,6 +463,7 @@ func Run(ctx context.Context, opt Options) error {
 		srv.Close()
 	}
 	<-served
+	s.closeSourceBrowses()
 	s.loopWG.Wait()
 	return startErr
 }
