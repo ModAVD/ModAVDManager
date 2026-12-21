@@ -109,15 +109,17 @@ func TestMain(m *testing.M) {
 			fmt.Println("package:/data/app/com.example.game/base.apk")
 		case strings.Contains(args, "modavd-game-end"):
 			id, err := os.ReadFile(filepath.Join(dir, "guest-boot-id"))
-			if err != nil || !strings.Contains(args, "pidof com.example.game") || !strings.Contains(args, "dumpsys window windows") {
+			if err != nil || !strings.Contains(args, "pidof com.example.game") || !strings.Contains(args, "dumpsys window windows") ||
+				!strings.Contains(args, "modavd-activity-complete") || !strings.Contains(args, "modavd-window-complete") {
 				os.Exit(2)
 			}
 			fmt.Printf("boot: %s\npid: 789\n", id)
 			fmt.Println("top: topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t3}")
+			fmt.Println("modavd-activity-complete")
 			fmt.Println("Window #1 Window{fe u0 com.example.game/.Main}:")
 			fmt.Println("mOwnerUid=10002 package=com.example.game appop=NONE")
 			fmt.Println("mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION fmt=OPAQUE")
-			fmt.Println("mDrawState=HAS_DRAWN\nisOnScreen=true\nisVisible=true\nmodavd-game-end")
+			fmt.Println("mDrawState=HAS_DRAWN\nisOnScreen=true\nisVisible=true\nmodavd-window-complete\nmodavd-game-end")
 		case strings.HasSuffix(args, "am start -n com.example.game/.Main"):
 			id, err := os.ReadFile(filepath.Join(dir, "guest-boot-id"))
 			if err != nil || !strings.Contains(args, string(id)) || !strings.Contains(args, "/proc/sys/kernel/random/boot_id") || !strings.Contains(args, "exit 75") {

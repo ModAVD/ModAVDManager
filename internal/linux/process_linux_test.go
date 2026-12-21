@@ -25,6 +25,7 @@ func TestMain(m *testing.M) {
 		case SpawnHelperArg:
 			os.Exit(SpawnHelperMain(os.Args[2:], os.Stdout))
 		case "__hold":
+			fmt.Fprint(os.Stdout, "R")
 			time.Sleep(15 * time.Second)
 			os.Exit(0)
 		case "__tree":
@@ -90,9 +91,24 @@ func TestLinuxProcessIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := []string{"__hold", "a b", "", "-avd", "mas_0", ""}
+	// Start returns after exec. Wait for the helper itself to run before
+	// sampling its live command line, preserving both empty arguments.
+	ready, signal, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ready.Close()
 	start := time.Now()
-	p, err := StartDetached(exe, args, StartOptions{Env: []string{"ANDROID_AVD_HOME=one", "ANDROID_AVD_HOME=two", "UNRELATED=ignored"}})
+	p, err := StartDetached(exe, args, StartOptions{Output: signal, Env: []string{"ANDROID_AVD_HOME=one", "ANDROID_AVD_HOME=two", "UNRELATED=ignored"}})
+	signal.Close()
 	linuxFixture(t, p, err)
+	if err := ready.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var marker [1]byte
+	if _, err := ready.Read(marker[:]); err != nil || marker[0] != 'R' {
+		t.Fatal("helper not ready", err)
+	}
 	if p.PPID != uint32(os.Getpid()) || p.Created == 0 || p.StartedAt().Before(start.Add(-2*time.Second)) || p.StartedAt().After(time.Now()) {
 		t.Fatalf("bad identity %+v", p)
 	}
