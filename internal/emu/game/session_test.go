@@ -48,6 +48,32 @@ func TestGameWindowRequiresOneDrawnVisibleAppWindow(t *testing.T) {
 	}
 }
 
+func TestConfirmedEndWinsOverCancellation(t *testing.T) {
+	for _, want := range []string{"stopped", "rebooted"} {
+		for _, wait := range []bool{false, true} {
+			ctx, cancel := context.WithCancel(t.Context())
+			alive := true
+			g := Session{BootID: testBoot, Alive: func() bool { return alive }}
+			g.Shell = func(context.Context, string, time.Duration) adb.Result {
+				alive = want != "stopped"
+				cancel()
+				return adb.Result{Out: "boot: ce8c4edd-1732-48fb-8084-530125ba44d8\nmodavd-game-end\n"}
+			}
+			target := appctl.AppTarget{Package: "com.example.game"}
+			var end string
+			if wait {
+				end = g.WaitExit(ctx, target)
+			} else {
+				end = g.AwaitWindow(ctx, target).End
+			}
+			cancel()
+			if end != want {
+				t.Fatalf("watch=%t, got %s, want %s", wait, end, want)
+			}
+		}
+	}
+}
+
 func TestGameExitRequiresContinuousEvidence(t *testing.T) {
 	now := time.Unix(123, 0)
 	track := gameTracker{}

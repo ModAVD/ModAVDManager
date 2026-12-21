@@ -40,7 +40,7 @@ func SamePath(a, b string) bool {
 }
 
 // ReadIdentityFile never creates, locks or modifies the emulator's files. Read
-// through one handle and reject symlinks, special files, replacement and writes
+// through one handle and reject foreign owners, links, special files, replacement and writes
 // during the read, rather than accepting mixed evidence from different files.
 func ReadIdentityFile(path string, limit int64) ([]byte, os.FileInfo, error) {
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -53,7 +53,7 @@ func ReadIdentityFile(path string, limit int64) ([]byte, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if !before.Mode().IsRegular() || before.Size() > limit {
+	if !OwnedFile(before) || before.Size() > limit {
 		return nil, nil, errors.New("无效的模拟器归属文件")
 	}
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
@@ -68,7 +68,8 @@ func ReadIdentityFile(path string, limit int64) ([]byte, os.FileInfo, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if int64(len(b)) != before.Size() || !os.SameFile(before, after) || !os.SameFile(before, current) ||
+	if int64(len(b)) != before.Size() || !OwnedFile(after) || !OwnedFile(current) ||
+		!os.SameFile(before, after) || !os.SameFile(before, current) ||
 		before.Size() != after.Size() || before.Size() != current.Size() ||
 		!before.ModTime().Equal(after.ModTime()) || !before.ModTime().Equal(current.ModTime()) {
 		return nil, nil, errors.New("模拟器归属文件在读取时变化")

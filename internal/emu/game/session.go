@@ -107,7 +107,7 @@ func (g Session) AwaitWindow(ctx context.Context, target appctl.AppTarget) Resul
 		gamePause(deadline, 350*time.Millisecond)
 	}
 	cancel()
-	if ctx.Err() != nil {
+	if r.End == "" && ctx.Err() != nil {
 		r.End = "canceled"
 	}
 	r.Interrupted = r.End != ""
@@ -123,11 +123,11 @@ func (g Session) WaitExit(ctx context.Context, target appctl.AppTarget) string {
 	for ctx.Err() == nil {
 		start := time.Now()
 		s := g.probe(ctx, target.Package, false)
-		if ctx.Err() != nil {
-			return "canceled"
-		}
 		if s.end != "" {
 			return s.end
+		}
+		if ctx.Err() != nil {
+			return "canceled"
 		}
 		if end := tracker.observe(start, time.Now(), s.presence); end != "" {
 			return end

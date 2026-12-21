@@ -79,7 +79,7 @@ if [ "$rc" -le 1 ]; then echo "pid: $p"; fi
 	if !g.Alive() {
 		return observation{end: "stopped"}
 	}
-	if ctx.Err() != nil || !r.OK() || !strings.HasSuffix(strings.TrimSpace(r.Out), "\nmodavd-game-end") {
+	if !r.OK() || !strings.HasSuffix(strings.TrimSpace(r.Out), "\nmodavd-game-end") {
 		return observation{}
 	}
 	boot, _, _ := strings.Cut(r.Out, "\n")
@@ -90,7 +90,9 @@ if [ "$rc" -le 1 ]; then echo "pid: $p"; fi
 	if id != g.BootID {
 		return observation{end: "rebooted"}
 	}
-	if !strings.Contains(r.Out, "\nmodavd-activity-complete\n") {
+	// A complete reply proves a reboot even if the caller just canceled.
+	// Do not count foreground or exit observations after cancellation.
+	if ctx.Err() != nil || !strings.Contains(r.Out, "\nmodavd-activity-complete\n") {
 		return observation{}
 	}
 	top, process, ok := appctl.AppPresence(r.Out)

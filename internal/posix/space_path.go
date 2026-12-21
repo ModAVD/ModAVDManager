@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build darwin || linux
 
 package posix
 
@@ -17,11 +17,7 @@ func AvailableBytes(path string) (uint64, error) {
 	if err := syscall.Statfs(path, &st); err != nil {
 		return 0, err
 	}
-	bytes, err := availableBytes(uint64(st.Bavail), uint64(st.Bsize))
-	if err != nil {
-		return 0, fmt.Errorf("%s 所在磁盘返回了无效的空间信息", path)
-	}
-	return bytes, nil
+	return availableBytes(uint64(st.Bavail), int64(st.Bsize))
 }
 
 // DiskFreeForPath returns the filesystem bytes available to the caller on the volume
@@ -40,7 +36,7 @@ func DiskFreeForPath(path string) (uint64, error) {
 			break
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return 0, fmt.Errorf("读取磁盘路径 %s: %w", dir, err)
+			return 0, err
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {

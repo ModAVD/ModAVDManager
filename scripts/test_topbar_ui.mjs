@@ -1016,6 +1016,36 @@ async function feedbackPage(o = {}) {
   return p;
 }
 
+test('game notices and recent jobs keep the end reason and both window warnings', async () => {
+  const notices = [];
+  const a = await load('actions.js', {
+    'ui.js': { toast: item => notices.push(item), toastError: noop, copyText: noop },
+    'api.js': { api: {} },
+    'panels.js': { openActivity: noop, runCheck: noop },
+  });
+  for (const [game, expected] of [
+    [{ window: 'timeout', activation_failed: true }, [/绘制超时/, /无法激活/]],
+    [{ window: 'unavailable', activation_failed: true }, [/尚未确认/, /无法激活/]],
+    [{ window: 'drawn', activation_failed: true }, [/无法激活/]],
+    [{ end: 'stopped', window: 'unavailable' }, [/模拟器已退出/]],
+    [{ end: 'rebooted', window: 'unavailable' }, [/Android 已重启/]],
+    [{ end: 'disconnected' }, [/失去连接/]],
+    [{ end: 'canceled' }, [/已取消/]],
+  ]) {
+    const p = await feedbackPage();
+    a.S.list = p.S.list;
+    const j = job('j1', 'start', 3, 'done', { result: { game, app: { ok: !game.end } } });
+    a.mod.notifyJob(j);
+    p.S.jobs.set(j.id, j);
+    p.P.openActivity(j.id);
+    const notice = notices.pop().text, history = p.dialogs[0].options.body.textContent;
+    for (const pattern of expected) {
+      assert.match(notice, pattern);
+      assert.match(history, pattern);
+    }
+  }
+});
+
 test('a failed task lights 问题反馈 up like 组件 and names it; nothing failed: plain', async () => {
   const p = await feedbackPage({ localStorage: storage() });
   p.render();

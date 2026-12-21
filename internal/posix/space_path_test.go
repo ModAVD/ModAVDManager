@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -24,7 +26,8 @@ func TestFreeSpaceForExistingAndPlannedPaths(t *testing.T) {
 	if _, err := AvailableBytes(planned); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("strict check accepted a missing path: %v", err)
 	}
-	if _, err := DiskFreeForPath(filepath.Join(file, "child")); err == nil {
-		t.Fatal("ignored a non-directory component")
+	child := filepath.Join(file, "child")
+	if _, err := DiskFreeForPath(child); !errors.Is(err, syscall.ENOTDIR) || strings.Count(err.Error(), child) != 1 {
+		t.Fatal("expected a single path and the underlying errno", err)
 	}
 }

@@ -66,7 +66,7 @@ func (m *Manager) startGame(ctx context.Context, i int, opt StartOptions) (*Star
 	launcher.GuestOf = func(int) appGuest { return guest }
 	res.App = launcher.OpenApp(launchCtx, i, *opt.Launch)
 	cancel()
-	if ctx.Err() != nil {
+	if end == "" && ctx.Err() != nil {
 		end = "canceled"
 	}
 	if end != "" {

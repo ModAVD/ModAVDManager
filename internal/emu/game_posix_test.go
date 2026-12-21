@@ -32,8 +32,10 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 		t.Fatal("missing test identity")
 	}
 	opt := StartOptions{Game: true, Window: true, Launch: &AppTarget{Package: "com.example.game"}}
-	for _, mode := range []string{"boot error", "missing app", "stale process", "unknown boot", "reboot", "reboot during launch", "reuse without evidence", "watch", "success"} {
+	for _, mode := range []string{"boot error", "missing app", "stale process", "unknown boot", "reboot", "reboot during launch", "reboot and cancel", "reuse without evidence", "watch", "success"} {
 		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			gate := ""
 			watched, activated := false, false
 			reuse := mode == "reuse without evidence"
@@ -118,7 +120,10 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 						}
 						return adb.Result{Out: "boot: " + boot + "\npid: 42\ntop: topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t7}\nmodavd-activity-complete\nWindow #2 Window{de u0 com.example.game/.Main}:\nmOwnerUid=30 package=com.example.game appop=NONE\nmAttrs={(0,0) ty=BASE_APPLICATION fmt=OPAQUE\nmDrawState=HAS_DRAWN\nisOnScreen=true\nisVisible=true\nmodavd-window-complete\nmodavd-game-end\n"}
 					case strings.Contains(command, "pidof com.example.game"):
-						if mode == "reboot during launch" {
+						if mode == "reboot and cancel" {
+							cancel()
+						}
+						if mode == "reboot during launch" || mode == "reboot and cancel" {
 							return adb.Result{Code: 75, Out: "modavd-game-boot-changed cb6cb53e-ba6a-4e53-95ce-fae5e92d047b\n"}
 						}
 						return adb.Result{Out: "pid: 42\ntop: topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t7}\n"}
@@ -128,7 +133,7 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 					}
 				}}
 			}
-			res, err := m.Start(t.Context(), 2, opt)
+			res, err := m.Start(ctx, 2, opt)
 			switch mode {
 			case "boot error":
 				if !errors.Is(err, context.Canceled) {
@@ -138,7 +143,7 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 				if errs.CodeOf(err) != errs.LaunchFailed {
 					t.Fatal(err)
 				}
-			case "reboot during launch":
+			case "reboot during launch", "reboot and cancel":
 				if err != nil || res.App.OK || res.App.Code != errs.LaunchFailed || res.Game == nil || !res.Game.Interrupted || res.Game.End != "rebooted" {
 					t.Fatal(mode, res, err)
 				}

@@ -41,6 +41,13 @@ func TestHostFileIdentityAndLockEvidence(t *testing.T) {
 	if _, _, err := ReadIdentityFile(source, 4); err == nil {
 		t.Fatal("accepted oversized file")
 	}
+	hardlink := filepath.Join(dir, "hardlink")
+	if err := os.Link(source, hardlink); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadIdentityFile(hardlink, 5); err == nil {
+		t.Fatal("accepted hard-linked process evidence")
+	}
 	// Replacing the name must break its old identity even on a case-insensitive volume.
 	old := RootIdentity(source)
 	if err := os.Rename(source, filepath.Join(dir, "previous")); err != nil {
