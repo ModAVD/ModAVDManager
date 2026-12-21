@@ -21,12 +21,16 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/appproxy"
-	"modavd/internal/buildinfo"
+	"modavd/internal/avd"
 	"modavd/internal/components"
 	"modavd/internal/diagnostics"
+	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
@@ -50,6 +54,11 @@ const (
 	collectZipStart = "ModAVD-问题信息-"
 )
 
+// IsReportZip reports whether a file name matches the problem report naming convention.
+func IsReportZip(name string) bool {
+	return hasPrefixFold(name, collectZipStart) && strings.EqualFold(filepath.Ext(name), ".zip")
+}
+
 // CollectOptions for Collect; the first three are the script's -OutDir, -StageDir and -KeepStage.
 type CollectOptions struct {
 	OutDir     string // where the zip goes; "" = the desktop
@@ -57,6 +66,9 @@ type CollectOptions struct {
 	KeepStage  bool   // keep the stage directory
 	NoExplorer bool   // do not open Explorer on the zip (tests, automation)
 	Instances  []int  // nil collects every instance; an empty list collects only shared information
+	// BugReport adds a full report for each selected running instance (Windows only; slow, tens of MB,
+	// no root needed). Off by default.
+	BugReport bool
 	// Progress gets the lines the script prints while it works ("正在收集：…").
 	Progress func(msg string)
 	Host     Host // nil: this computer
@@ -88,11 +100,25 @@ type CollectResult struct {
 	PrivacyNote string   `json:"privacy_note"`
 }
 
+// CheckBugReport is shared by the manager's preflight and Collect. The native
+// macOS collector supports ordinary reports but does not run adb bugreport.
+func CheckBugReport(p root.Platform) error {
+	if !p.Windows() {
+		return errs.New(errs.Unsupported, "附带完整系统报告目前只支持 Windows")
+	}
+	return nil
+}
+
 // Collect is collect-info.ps1: collects into a stage directory, writes summary.txt, zips the stage into OutDir and
 // opens Explorer on the zip. Read-only apart from the stage directory (its own, removed afterwards) and the zip.
 func Collect(ctx context.Context, r *root.Root, opt CollectOptions) (*CollectResult, error) {
 	if !reportsAvailable {
 		return nil, errs.New(errs.Unsupported, "收集问题信息目前只支持 Windows 和 Apple Silicon macOS")
+	}
+	if opt.BugReport {
+		if err := CheckBugReport(root.CurrentPlatform()); err != nil {
+			return nil, err
+		}
 	}
 	for _, i := range opt.Instances {
 		if !root.ValidIndex(i) {
@@ -120,6 +146,41 @@ type liveTarget struct {
 	inferred    bool // from the adb device list, the qemu command line being unreadable
 }
 
+// livePermit is the only source of live collection permission: a qemu process, never an auxiliary one, with the
+// device endpoints it serves. It comes from one of two evidences:
+//   - A (registration): the runtime registration names this root's instance directory, was written after that
+//     process started (PID and creation time match) and gives port.serial / port.adb. The new engine's instances
+//     take only this one.
+//   - B (classic engine, run lock held): the qemu holds this root's instance run lock (adb.RunLockHeldBy, the
+//     check QemuBelongsTo uses), the command line is readable, names this root's instance and gives the console
+//     port this root assigns it, and no registration of the process exists. Where its executable is does not
+//     decide ownership. The adb port is the console port + 1, as the classic launcher passes -ports
+//     <console>,<adb>.
+//
+// pid and started are the qemu's identity when the permit was issued: live rechecks it before reading anything,
+// so a permit does not outlive its process or move to another qemu that took over the endpoint.
+type livePermit struct {
+	name        string
+	pid         uint32
+	started     time.Time
+	consolePort int  // port.serial (A) or the command line's -ports (B): the console port the emulator-<port> serial uses
+	adbPort     int  // port.adb (A), or the classic console+1 (B): the guest adb port
+	inferred    bool // the qemu command line was unreadable: the adb device list must confirm the endpoint
+	byCommand   bool // evidence B: run lock held and the command line, with no registration
+}
+
+// rank orders permits for one instance: evidence A over evidence B over the device-list fallback.
+func (p livePermit) rank() int {
+	switch {
+	case p.inferred:
+		return 0
+	case p.byCommand:
+		return 1
+	default:
+		return 2
+	}
+}
+
 type collector struct {
 	ctx   context.Context
 	root  string
@@ -132,19 +193,26 @@ type collector struct {
 	problems []string
 	timings  []string
 
-	instances         []string // every <name>.ini in avd\
-	sdkDir            string   // as mas-avd.json / the root gives it (shown)
+	instances         []string            // every <name>.ini in avd\
+	engines           map[int]engine.Kind // instances.<i>.engine; a missing index is classic
+	nextPlay          map[int]bool        // verified against the instance config
+	sdkDir            string              // as mas-avd.json / the root gives it (shown)
 	sdkSource         string
 	adbPort           int
 	plan              root.PortPlan // mas-avd.json's portBase (ModAVD/ModAVD#75); the script's PORT_BASE otherwise
 	running           []liveTarget
 	liveSerials       []liveSerial // the instances live() reached, for the frame rate sample (extra.go)
+	liveMu            sync.Mutex
+	liveStopped       map[string]bool // instances whose live reads stopped: the identity recheck failed
 	cmdlineUnreadable bool
+	owners            map[int]emulatorOwnership // per instance; also processes whose command line is unreadable
+	permits           map[int]livePermit        // live collection allowed: verified qemu identity and its endpoints
 	masFound          bool
 	diagnostics       map[int]diagnostics.State
 	diagnosticBytes   map[int]int64
 	selectedMetadata  *jsonord.Value // filtered snapshot, used only for scoped reports
-	stagedLogcats     []stagedLogcat // the logcats emulatorLogs copied into the package, for arknightsLaunches
+	stagedLogcats     []stagedLogcat // the logcats in the package (emulatorLogs' copies and the fresh live snapshots), for arknightsLaunches
+	sharedLogBytes    int64          // bytes staged in the ordinary log pool, including live snapshots
 	stageError        error          // a partial file could not be removed; do not pack it
 }
 
@@ -263,8 +331,11 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	}
 	c.L(note)
 	c.L("生成时间：" + start.Format("2006-01-02 15:04:05 -07:00"))
-	// the script names the PowerShell that ran it here
-	c.L("modavd：" + buildinfo.Version + "（" + runtime.Version() + "）")
+	// Keep the runtime and engine details separate from the package and manager identities.
+	for _, line := range reportVersions((&root.Root{Dir: c.root}).ReportVersionText()).lines() {
+		c.L(line)
+	}
+	c.L("Go：" + runtime.Version())
 
 	metadata, diagErr := opt.metadata(&root.Root{Dir: c.root})
 	if diagErr == nil {
@@ -438,11 +509,30 @@ func (c *collector) rootAndVersions() error {
 	}
 
 	c.section("模拟器版本")
-	emu, err := readProps(filepath.Join(c.sdk(), "emulator", "source.properties"))
-	if err != nil {
-		return err
+	emulatorDir := filepath.Join(c.sdk(), "emulator")
+	nextDir := filepath.Join(emulatorDir, root.NextEngineDir)
+	if !nextOnlyReportEngine(emulatorDir) {
+		emu, err := readProps(filepath.Join(emulatorDir, "source.properties"))
+		if err != nil {
+			return err
+		}
+		c.L(fmt.Sprintf("emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(emu, "Pkg.Revision"), prop(emu, "Pkg.BuildId")))
 	}
-	c.L(fmt.Sprintf("emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(emu, "Pkg.Revision"), prop(emu, "Pkg.BuildId")))
+	// The new engine's own version, when it is installed. A classic-only root prints nothing extra.
+	if exists(nextDir) {
+		if !nextOnlyReportEngine(emulatorDir) {
+			np, err := readProps(filepath.Join(nextDir, root.EngineProps))
+			if err != nil {
+				return err
+			}
+			c.L(fmt.Sprintf("新引擎 emulator：Pkg.Revision=%s  Pkg.BuildId=%s", prop(np, "Pkg.Revision"), prop(np, "Pkg.BuildId")))
+		}
+		if mk, state := root.ReadEngineMarker(nextDir); state == root.EngineMarkerOK {
+			c.L(fmt.Sprintf("新引擎标记：version=%s base_commit=%s", mk.Version, mk.BaseCommit))
+		} else {
+			c.L("新引擎标记：" + state.Problem())
+		}
+	}
 	pt, err := readProps(filepath.Join(c.sdk(), "platform-tools", "source.properties"))
 	if err != nil {
 		return err
@@ -587,7 +677,42 @@ func (c *collector) features() error {
 	return nil
 }
 
+func nextOnlyReportEngine(emulatorDir string) bool {
+	return exists(filepath.Join(emulatorDir, root.NextEngineDir)) &&
+		!exists(filepath.Join(emulatorDir, "source.properties")) &&
+		!exists(filepath.Join(emulatorDir, "emulator.exe")) &&
+		!exists(filepath.Join(emulatorDir, "emulator-check.exe"))
+}
+
+func nextAccelerationOK(r RunResult, checkCode bool) bool {
+	return emu.AccelerationProbeOK(r.ExitCode, decodeText(r.Stdout)+"\n"+decodeText(r.Stderr), checkCode)
+}
+
 func (c *collector) accelCheck() error {
+	if c.sdkDir != "" && nextOnlyReportEngine(filepath.Join(c.sdk(), "emulator")) {
+		c.section("新引擎加速检查（emulator-check.exe accel）")
+		spec, _ := engine.For(engine.Next)
+		exe := filepath.Join(c.sdk(), "emulator", spec.Dir, spec.AccelCheck.Exe)
+		if spec.AccelCheck.Exe == "" || !exists(exe) {
+			c.L("跳过：没有新引擎加速检查程序")
+			return nil
+		}
+		r, err := c.h.Run(c.ctx, exe, spec.AccelCheck.Args, accelTimeout)
+		if err != nil {
+			return err
+		}
+		if r.TimedOut {
+			c.L("超时（30 秒），已放弃")
+			return nil
+		}
+		c.L("退出码：" + strconv.Itoa(r.ExitCode))
+		if nextAccelerationOK(r, spec.AccelCheck.Code) {
+			c.L("硬件加速可用")
+		} else {
+			c.L("硬件加速检查未通过")
+		}
+		return nil
+	}
 	c.section("emulator -accel-check")
 	if c.sdkDir == "" {
 		c.L(`跳过：没有 sdk\emulator`)
@@ -596,9 +721,24 @@ func (c *collector) accelCheck() error {
 	exe := filepath.Join(c.sdkDir, "emulator", "emulator.exe")
 	if !exists(filepath.Join(c.sdk(), "emulator", "emulator.exe")) {
 		c.L("跳过：没有 " + exe)
-		return nil
+	} else if err := c.accelCheckExe(filepath.Join(c.sdk(), "emulator", "emulator.exe")); err != nil {
+		return err
 	}
-	r, err := c.h.Run(c.ctx, filepath.Join(c.sdk(), "emulator", "emulator.exe"), []string{"-accel-check"}, accelTimeout)
+	// The new engine has its own launcher: check it too when it is installed. A root with only the classic engine
+	// reads exactly as before.
+	next := filepath.Join(c.sdk(), "emulator", "engine-next", "emulator.exe")
+	if exists(next) {
+		c.L("新引擎：")
+		if err := c.accelCheckExe(next); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// accelCheckExe runs one launcher's -accel-check and writes its exit code and output lines.
+func (c *collector) accelCheckExe(exe string) error {
+	r, err := c.h.Run(c.ctx, exe, []string{"-accel-check"}, accelTimeout)
 	if err != nil {
 		return err
 	}
@@ -634,8 +774,18 @@ func (c *collector) antivirus() error {
 
 // ---- 3. 实例 ----------------------------------------------------------------------------------------------------
 
-// avdFiles are the instance files collected; never the disk images, snapshots or data next to them.
+// avdFiles are the classic engine's instance files collected; never the disk images, snapshots or data next to them.
+// The new engine has its own table (avdFilesFor): its runtime files are not the classic ones.
 var avdFiles = []string{"config.ini", "hardware-qemu.ini", "emulator-user.ini"}
+
+// avdFilesFor is the instance files of an engine that decide whether its instance is broken. The new engine's set is
+// only what is known now: config.ini. B4/B5 add its runtime files.
+func avdFilesFor(k engine.Kind) []string {
+	if k == engine.Next {
+		return []string{"config.ini"}
+	}
+	return avdFiles
+}
 
 func (c *collector) instanceFiles() error {
 	c.section("实例")
@@ -670,8 +820,18 @@ func (c *collector) instanceFiles() error {
 	for _, ini := range inis {
 		c.instances = append(c.instances, strings.TrimSuffix(ini.Name(), filepath.Ext(ini.Name())))
 	}
+	// One metadata snapshot: an unreadable mas-avd.json reads as no metadata (every instance classic), as avd.List
+	// does. A missing engine key is classic.
+	instancesMeta := (&root.Root{Dir: c.root}).MetadataLoose().Obj().Get("instances").Obj()
+	c.engines = map[int]engine.Kind{}
+	c.nextPlay = map[int]bool{}
 	for k, ini := range inis {
 		name := c.instances[k]
+		kind := engine.Classic
+		if i, ok := instanceIndexOf(name); ok {
+			kind = instanceEngineOf(instancesMeta, i)
+			c.engines[i] = kind
+		}
 		if c.diagnostics != nil {
 			if i, ok := diagnosticIndex(name); ok {
 				state := c.diagnostics[i]
@@ -687,7 +847,7 @@ func (c *collector) instanceFiles() error {
 			}
 		}
 		// one at a time: a broken instance is written down and the next one collected
-		if err := c.instanceFilesOf(avdDir, ini, name); err != nil {
+		if err := c.instanceFilesOf(avdDir, ini, name, kind); err != nil {
 			c.L(fmt.Sprintf("%s：收集这台实例时出错：%s", name, errText(err)))
 			c.problems = append(c.problems, "实例 "+name+"："+errText(err))
 		}
@@ -714,9 +874,12 @@ func (c *collector) instanceFiles() error {
 	return nil
 }
 
-func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string) error {
+func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string, kind engine.Kind) error {
 	if _, err := copyShared(filepath.Join(avdDir, ini.Name()), filepath.Join(c.stage, root.AvdDir, ini.Name()), 0); err != nil {
 		return err
+	}
+	if kind != engine.Classic {
+		c.L(fmt.Sprintf("%s：引擎 %s", name, engineLabel(kind)))
 	}
 	dir := filepath.Join(avdDir, name+".avd")
 	if !exists(dir) {
@@ -727,18 +890,24 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string)
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return err
 	}
+	files := avdFilesFor(kind)
 	var present []string
-	for _, fn := range avdFiles {
+	for _, fn := range files {
 		if isFile(filepath.Join(dir, fn)) {
 			present = append(present, fn)
 		}
 	}
 	if len(present) == 0 {
-		c.L(fmt.Sprintf("%[1]s：残缺——%[1]s.avd 里 config.ini、hardware-qemu.ini、emulator-user.ini 一个都没有（多半是删实例删到一半）", name))
+		c.L(fmt.Sprintf("%[1]s：残缺——%[1]s.avd 里 %[2]s 一个都没有（多半是删实例删到一半）", name, strings.Join(files, "、")))
 	} else {
 		cfg, err := readProps(filepath.Join(dir, "config.ini"))
 		if err != nil {
 			return err
+		}
+		if i, ok := instanceIndexOf(name); ok && kind == engine.Next && c.nextPlay != nil {
+			image := avd.NewIni()
+			image.Set("image.sysdir.1", prop(cfg, "image.sysdir.1"))
+			c.nextPlay[i] = (&avd.Instance{Engine: kind, Config: image}).NextPlay()
 		}
 		c.L(fmt.Sprintf("%s：hw.ramSize=%s  hw.cpu.ncore=%s  hw.lcd=%sx%s density=%s  image.sysdir.1=%s", name,
 			prop(cfg, "hw.ramSize"), prop(cfg, "hw.cpu.ncore"), prop(cfg, "hw.lcd.width"), prop(cfg, "hw.lcd.height"),
@@ -748,10 +917,19 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string)
 		}
 	}
 	if isFile(filepath.Join(dir, "modavd-ramdisk.img")) {
-		if isFile(filepath.Join(dir, "modavd-ramdisk.img.json")) {
+		switch {
+		case kind == engine.Next:
+			c.L("  KernelSU：新引擎不适用")
+		case isFile(filepath.Join(dir, "modavd-ramdisk.img.json")):
 			c.L("  KernelSU：有实例 ramdisk 和构建记录")
-		} else {
+		default:
 			c.L("  KernelSU：找到没有构建记录的实例 ramdisk")
+		}
+	}
+	if kind == engine.Next {
+		c.L("  只对经典引擎有意义的检查（截图共享内存残留、经典运行时文件）不适用")
+		for _, line := range c.adbKeyLines(dir) {
+			c.L(line)
 		}
 	}
 	if line := clocksourceLine(avdDir, name); line != "" {
@@ -836,18 +1014,241 @@ func orDash(s string) string {
 }
 
 var (
-	avdArg   = regexp.MustCompile(`(?i)(?:^|\s)-avd\s+"?([^\s"]+)`)
-	portsArg = regexp.MustCompile(`(?i)(?:^|\s)-ports?\s+"?([0-9]+)`)
+	avdArg          = regexp.MustCompile(`(?i)(?:^|\s)-avd\s+"?([^\s"]+)`)
+	portsArg        = regexp.MustCompile(`(?i)(?:^|\s)-ports?\s+"?([0-9]+)`)
+	avdAtArg        = regexp.MustCompile(`(?i)(?:^|\s)@([^\s"]+)`)
+	fishtankPortArg = regexp.MustCompile(`(?i)(?:^|\s)-fishtank\s+"?([0-9]+)`)
 )
 
+// emulatorProcessName: a process of either engine's emulator: qemu, the launcher or the window program.
+func emulatorProcessName(name string) bool {
+	return hasPrefixFold(name, "qemu-system") || strings.EqualFold(name, "emulator.exe") ||
+		strings.EqualFold(name, "fishtank.exe")
+}
+
+// emulatorTarget is the instance and console port a process command line names: -avd/-ports for qemu and the
+// launcher, @<avd>/-fishtank for the window program. 0 when it names none.
+func emulatorTarget(cmd string) (avd string, port int) {
+	if m := avdArg.FindStringSubmatch(cmd); m != nil {
+		avd = m[1]
+	} else if m := avdAtArg.FindStringSubmatch(cmd); m != nil {
+		avd = m[1]
+	}
+	if m := portsArg.FindStringSubmatch(cmd); m != nil {
+		port, _ = strconv.Atoi(m[1])
+	} else if m := fishtankPortArg.FindStringSubmatch(cmd); m != nil {
+		port, _ = strconv.Atoi(m[1])
+	}
+	return avd, port
+}
+
 // otherRootsInstance excludes a same-named qemu on another root's console port, including from the default plan.
-// A missing -port/-ports remains inconclusive and is kept, as in the original script.
+// A missing -port/-ports is not evidence either way: the registration (A) or the port check of evidence B decides.
 func otherRootsInstance(plan root.PortPlan, avd string, port int) bool {
 	if port == 0 {
 		return false
 	}
 	i, err := strconv.Atoi(strings.TrimPrefix(strings.ToLower(avd), root.AvdNamePrefix))
 	return err == nil && port != plan.Console(i)
+}
+
+// emulatorOwnership is what the evidence says about an emulator process and this root.
+type emulatorOwnership int
+
+const (
+	// ownershipUnknown: no evidence specific to this root. The -avd name, the shared SDK directory and a console
+	// port that matches the plan are all shared or copied between roots, so at most the name and PID may be written.
+	ownershipUnknown emulatorOwnership = iota
+	// ownershipExcluded: the runtime registration names another instance directory.
+	ownershipExcluded
+	// ownershipConfirmed: the runtime registration names this root's instance directory.
+	ownershipConfirmed
+)
+
+// ownsEmulator decides what the runtime registration reg says about this root: it names this root's instance
+// directory or another one. The -avd name, the shared SDK path and a matching port prove nothing on their own:
+// only the registration binds a process to an instance directory. The executable inside this root is the other
+// evidence (B), and it is judged in runningAndAdb together with the command line, never here.
+func (c *collector) ownsEmulator(reg runtimeRegistration) emulatorOwnership {
+	idx, ok := avdDirIndex(reg.avdDir)
+	if !ok || !root.ValidIndex(idx) {
+		return ownershipExcluded
+	}
+	want := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+	if strings.EqualFold(filepath.Clean(reg.avdDir), filepath.Clean(want)) {
+		return ownershipConfirmed
+	}
+	return ownershipExcluded
+}
+
+// runtimeRegistration is the part of pid_<pid>.ini that decides ownership and live collection.
+type runtimeRegistration struct {
+	avdDir  string
+	console int // port.serial
+	adb     int // port.adb
+}
+
+// runtimeFileRegistration: the registration pid_<pid>.ini in dir for p. ok=false when the file is missing,
+// unreadable, not p's own (older than p: an earlier process's leftover), or names no instance directory.
+func (c *collector) runtimeFileRegistration(dir string, p Process) (runtimeRegistration, bool) {
+	if dir == "" || p.PID == 0 || p.Started.IsZero() {
+		return runtimeRegistration{}, false
+	}
+	path := filepath.Join(dir, fmt.Sprintf("pid_%d.ini", p.PID))
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() || st.ModTime().Before(p.Started) {
+		return runtimeRegistration{}, false
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return runtimeRegistration{}, false
+	}
+	var reg runtimeRegistration
+	for _, line := range strings.Split(string(b), "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "avd.dir":
+			if reg.avdDir != "" && !strings.EqualFold(reg.avdDir, v) {
+				return runtimeRegistration{}, false // two values in one file: no ownership evidence
+			}
+			reg.avdDir = v
+		case "port.serial":
+			reg.console, _ = strconv.Atoi(v)
+		case "port.adb":
+			reg.adb, _ = strconv.Atoi(v)
+		}
+	}
+	if reg.avdDir == "" {
+		return runtimeRegistration{}, false
+	}
+	return reg, true
+}
+
+// registrationDirs are the running directories of both engines' registrations: the classic engine's shared
+// discovery directory and the new engine's own LOCALAPPDATA under this root.
+func (c *collector) registrationDirs() []string {
+	var dirs []string
+	if la := c.getenv("LOCALAPPDATA"); la != "" {
+		dirs = append(dirs, filepath.Join(la, "Temp", "avd", "running"))
+	}
+	if spec, ok := engine.For(engine.Next); ok {
+		dirs = append(dirs, filepath.Join(c.root, spec.LocalAppDataRel, "Temp", "avd", "running"))
+	}
+	return dirs
+}
+
+// registrations: every registration of p in both engines' running directories. The engine is unknown when the
+// command line is unreadable, so both are always looked at. A file older than the process is a leftover of an
+// earlier process with the same PID and is not p's (runtimeFileRegistration drops it).
+func (c *collector) registrations(p Process) []runtimeRegistration {
+	var regs []runtimeRegistration
+	for _, dir := range c.registrationDirs() {
+		if reg, ok := c.runtimeFileRegistration(dir, p); ok {
+			regs = append(regs, reg)
+		}
+	}
+	return regs
+}
+
+// registered: the first runtime registration of p, if any.
+func (c *collector) registered(p Process) (runtimeRegistration, bool) {
+	regs := c.registrations(p)
+	if len(regs) == 0 {
+		return runtimeRegistration{}, false
+	}
+	return regs[0], true
+}
+
+// avdDirIndex: the instance index an AVD directory path stands for (mas_3.avd → 3).
+func avdDirIndex(dir string) (int, bool) {
+	base := filepath.Base(filepath.Clean(dir))
+	if !strings.EqualFold(filepath.Ext(base), ".avd") {
+		return 0, false
+	}
+	return instanceIndexOf(strings.TrimSuffix(base, filepath.Ext(base)))
+}
+
+// registrationInstance is the instance index a qemu's runtime registrations name: ok=false when there is none, one
+// names no instance directory, or they name different instances. It is how the new engine's qemu is found at all:
+// its command line carries no -avd, only its runtime file says which instance it runs (ENGINE-DESIGN §7.5).
+func registrationInstance(regs []runtimeRegistration) (int, bool) {
+	idx := -1
+	for _, reg := range regs {
+		i, ok := avdDirIndex(reg.avdDir)
+		if !ok || !root.ValidIndex(i) || (idx >= 0 && i != idx) {
+			return 0, false
+		}
+		idx = i
+	}
+	return idx, idx >= 0
+}
+
+// noteRegistered records what p's runtime registration says about its instance's ownership and returns it.
+func (c *collector) noteRegistered(p Process) (runtimeRegistration, int, bool) {
+	reg, ok := c.registered(p)
+	if !ok {
+		return runtimeRegistration{}, 0, false
+	}
+	idx, ok := avdDirIndex(reg.avdDir)
+	if !ok || !root.ValidIndex(idx) || !containsFold(c.instances, root.AvdName(idx)) {
+		return runtimeRegistration{}, 0, false
+	}
+	c.noteOwnership(idx, c.ownsEmulator(reg))
+	return reg, idx, true
+}
+
+// notePermit records a verified qemu's endpoints. The strongest evidence wins: the registration (A) over the
+// executable and command line (B) over the device-list fallback.
+func (c *collector) notePermit(idx int, p livePermit) {
+	if c.permits == nil {
+		c.permits = map[int]livePermit{}
+	}
+	if have, ok := c.permits[idx]; ok && have.rank() >= p.rank() {
+		return
+	}
+	c.permits[idx] = p
+}
+
+// noteOwnership keeps the strongest evidence for instance idx. An exclusion is never dropped, a confirmation
+// only fills an unknown one: a fallback must not turn an excluded instance back into a collected one.
+func (c *collector) noteOwnership(idx int, own emulatorOwnership) {
+	if c.owners == nil {
+		c.owners = map[int]emulatorOwnership{}
+	}
+	have, ok := c.owners[idx]
+	switch {
+	case !ok, own == ownershipExcluded:
+		c.owners[idx] = own
+	case own == ownershipConfirmed && have == ownershipUnknown:
+		c.owners[idx] = own
+	}
+}
+
+// pathInside: path is dir or below it. Both are cleaned first (separators, ".", ".." and repeated separators), and
+// on Windows filepath.Rel compares each element without regard to case, so E:\Root\..\ROOT\sdk counts as inside
+// E:\root. A relative path is not evidence.
+func pathInside(path, dir string) bool {
+	if path == "" || dir == "" || !filepath.IsAbs(path) || !filepath.IsAbs(dir) {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
+	if err != nil {
+		return false
+	}
+	rel = filepath.Clean(rel)
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// getenv is the collector's environment, os.Getenv outside the tests.
+func (c *collector) getenv(key string) string {
+	if c.opt.getenv != nil {
+		return c.opt.getenv(key)
+	}
+	return os.Getenv(key)
 }
 
 // topMemoryCount: how many programs topMemory lists.
@@ -927,6 +1328,10 @@ func (c *collector) staleScreenshotShm() {
 		if !ok || err != nil || idx < 0 || slices.ContainsFunc(c.running, func(t liveTarget) bool { return strings.EqualFold(t.name, name) }) {
 			continue
 		}
+		// Only the classic engine's screenshot region: the new engine's checks are its own (B8: not applicable).
+		if k, known := c.engines[idx]; known && k != engine.Classic {
+			continue
+		}
 		shm := fmt.Sprintf("SHM_videmulator%d", c.plan.Console(idx))
 		exists, holders, err := s.ScreenshotShm(shm)
 		if !exists {
@@ -955,7 +1360,9 @@ func (c *collector) staleScreenshotShm() {
 
 func (c *collector) runningAndAdb() error {
 	c.section("正在运行的 qemu-system 进程")
-	qs, err := c.h.Processes(func(name string) bool { return hasPrefixFold(name, "qemu-system") })
+	// The emulator's processes: qemu (both engines), the launcher (both engines, emulator.exe) and the new
+	// engine's window program (fishtank.exe, ENGINE-DESIGN §7.7).
+	qs, err := c.h.Processes(emulatorProcessName)
 	if err != nil {
 		return err
 	}
@@ -963,19 +1370,43 @@ func (c *collector) runningAndAdb() error {
 		c.L("没有")
 	}
 	var running []liveTarget
+	// One instance is collected once: a launcher, qemu and the window program of mas_3 all name the same
+	// instance (and often the same console port), and two samples of one serial clear each other's frame rate
+	// counters. Only qemu reaches this, and one target per instance or console port is kept.
+	addRunning := func(t liveTarget) {
+		for i := range running {
+			samePort := t.consolePort != 0 && running[i].consolePort == t.consolePort
+			if strings.EqualFold(running[i].name, t.name) || samePort {
+				return
+			}
+		}
+		running = append(running, t)
+	}
 	for _, q := range qs {
 		cmd := q.CommandLine
-		avd := ""
-		if m := avdArg.FindStringSubmatch(cmd); m != nil {
-			avd = m[1]
+		avd, port := emulatorTarget(cmd)
+		namedByCommand := avd != ""
+		qemu := hasPrefixFold(q.Name, "qemu-system")
+		var regs []runtimeRegistration
+		if qemu {
+			regs = c.registrations(q)
+			if avd == "" {
+				// The new engine's qemu names no instance on its command line (unlike the classic one it
+				// takes no -avd): its runtime file is the only evidence there is (ENGINE-DESIGN §7.5), so
+				// the instance is read from that. Classic instances keep the command-line-first reading.
+				if idx, ok := registrationInstance(regs); ok && c.instanceEngine(idx) != engine.Classic {
+					avd = root.AvdName(idx)
+				}
+			}
 		}
-		port := 0
-		if m := portsArg.FindStringSubmatch(cmd); m != nil {
-			port, _ = strconv.Atoi(m[1])
-		}
-		if c.opt.Instances != nil && (!c.opt.includesName(avd) || otherRootsInstance(c.plan, avd, port)) {
-			if cmd == "" && len(c.instances) > 0 {
-				c.cmdlineUnreadable = true
+		if c.opt.Instances != nil && !c.opt.includesName(avd) {
+			if cmd == "" {
+				if qemu && len(c.instances) > 0 {
+					c.cmdlineUnreadable = true
+				}
+				if qemu {
+					c.noteRegistered(q)
+				}
 			}
 			continue
 		}
@@ -989,18 +1420,132 @@ func (c *collector) runningAndAdb() error {
 				formatSize(float64(q.CommitBytes)), formatSize(float64(q.WorkingSetBytes))))
 		}
 		if cmd == "" {
-			c.L("  qemu 命令行读不到（多半是模拟器以管理员身份运行），现场按 adb 设备列表推算")
-			c.cmdlineUnreadable = true
+			if qemu {
+				// Only a verified registration makes a permit. The new engine has nothing else to
+				// confirm its endpoint with, so its registration is enough; a classic qemu's endpoint
+				// still has to be confirmed by the device list.
+				reg, idx, ok := c.noteRegistered(q)
+				nextClaim := ok && c.instanceEngine(idx) == engine.Next &&
+					c.owners[idx] == ownershipConfirmed && reg.console > 0
+				if nextClaim {
+					c.L("  qemu 命令行读不到（多半是模拟器以管理员身份运行），归属按运行登记")
+				} else {
+					c.L("  qemu 命令行读不到（多半是模拟器以管理员身份运行），现场按 adb 设备列表推算")
+					c.cmdlineUnreadable = true
+				}
+				if ok && c.owners[idx] == ownershipConfirmed && reg.console > 0 {
+					c.notePermit(idx, livePermit{name: root.AvdName(idx), pid: q.PID, started: q.Started,
+						consolePort: reg.console, adbPort: reg.adb, inferred: !nextClaim})
+				}
+			} else {
+				c.L(fmt.Sprintf("  %s（pid %d）：命令行读不到，跳过", q.Name, q.PID))
+			}
 			continue
 		}
-		c.L("  " + cmd)
-		if avd != "" && containsFold(c.instances, avd) {
-			if otherRootsInstance(c.plan, avd, port) {
-				c.L(fmt.Sprintf("  端口 %d 不是本目录 %s 的（端口段 %d），是别的根目录的同名实例，跳过", port, avd, c.plan.Base))
+		// Root membership before the command line: another root's or an unrelated Android emulator may carry
+		// proxy credentials in its arguments, and the package is shared. Name and pid at most, never the
+		// arguments.
+		if avd == "" || !containsFold(c.instances, avd) {
+			c.L(fmt.Sprintf("  %s：不是本目录的实例，跳过", q.Name))
+			continue
+		}
+		if namedByCommand && otherRootsInstance(c.plan, avd, port) {
+			c.L(fmt.Sprintf("  端口 %d 不是本目录 %s 的（端口段 %d），是别的根目录的同名实例，跳过", port, avd, c.plan.Base))
+			continue
+		}
+		if !qemu {
+			// A launcher or window program is auxiliary: its name and PID go into the summary, but wherever its
+			// executable is, it never makes a live permit.
+			c.L(fmt.Sprintf("  %s（pid %d）：辅助进程，只记名字和 PID，不采集", q.Name, q.PID))
+			continue
+		}
+		idx, _ := instanceIndexOf(avd)
+		if len(regs) > 0 {
+			// Evidence A: a registration of this process decides. One naming another instance directory excludes
+			// the process (a registration that points here is A; one that points elsewhere wins over B).
+			want := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+			var own *runtimeRegistration
+			other := false
+			for i := range regs {
+				reg := regs[i]
+				regIdx, ok := avdDirIndex(reg.avdDir)
+				if !ok || !root.ValidIndex(regIdx) {
+					other = true
+					continue
+				}
+				c.noteOwnership(regIdx, c.ownsEmulator(reg))
+				if regIdx != idx || !strings.EqualFold(filepath.Clean(reg.avdDir), filepath.Clean(want)) {
+					other = true
+					continue
+				}
+				if own == nil || (own.console <= 0 && reg.console > 0) {
+					own = &regs[i]
+				}
+			}
+			if other || own == nil {
+				c.L(fmt.Sprintf("  %s（pid %d）：登记指向别的实例目录，跳过", q.Name, q.PID))
 				continue
 			}
-			running = append(running, liveTarget{name: avd, pid: q.PID, consolePort: port})
+			if own.console <= 0 {
+				c.L(fmt.Sprintf("  %s（pid %d）：登记里没有控制台端口，端点不明，不采", q.Name, q.PID))
+				continue
+			}
+			c.L("  " + maskCommandLine(cmd))
+			c.notePermit(idx, livePermit{name: avd, pid: q.PID, started: q.Started, consolePort: own.console, adbPort: own.adb})
+			continue
 		}
+		// Evidence B: classic engine, the qemu holds this root's instance run lock (the same check the manager's
+		// QemuBelongsTo uses: <instance dir>\hardware-qemu.ini.lock naming this PID, written after it started),
+		// readable command line naming this instance, no registration, and the command line's console port is the
+		// one this root assigns the instance. Where the executable is does not decide ownership: a shared SDK
+		// installation that holds the lock is collected too.
+		kind := engine.Classic
+		if k, known := c.engines[idx]; known {
+			kind = k
+		}
+		if kind != engine.Classic {
+			c.L(fmt.Sprintf("  %s（pid %d）：非经典引擎只认运行登记，没有登记不采", q.Name, q.PID))
+			continue
+		}
+		if port == 0 {
+			c.L(fmt.Sprintf("  %s（pid %d）：命令行里没有 -port / -ports，端点不明，不采", q.Name, q.PID))
+			continue
+		}
+		if port != c.plan.Console(idx) {
+			c.L(fmt.Sprintf("  %s（pid %d）：命令行端口 %d 不是本目录 %s 的 %d，不采", q.Name, q.PID, port, avd, c.plan.Console(idx)))
+			continue
+		}
+		instanceDir := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+		if !adb.RunLockHeldBy(instanceDir, q.PID, q.Started) {
+			c.L(fmt.Sprintf("  %s（pid %d）：没拿着本实例的运行锁（或锁确认不了），归属没确认，只列名字和 PID，不列命令行", q.Name, q.PID))
+			continue
+		}
+		c.L("  " + maskCommandLine(cmd))
+		c.L("    按实例运行锁和命令行确认，没有运行登记")
+		if q.ExePath != "" && pathInside(longPath(q.ExePath), c.root) {
+			c.L("    可执行文件也在本目录里（辅助信息，不决定归属）")
+		}
+		c.notePermit(idx, livePermit{name: avd, pid: q.PID, started: q.Started, consolePort: port, adbPort: port + 1, byCommand: true})
+	}
+	// Exclusions apply to every queue, the direct one included: a permit survives only while no registration
+	// excludes the instance. Evidence B has no registration, so its permit is expected to stay unconfirmed.
+	for idx := range c.permits {
+		if c.owners[idx] == ownershipExcluded {
+			delete(c.permits, idx)
+		}
+	}
+	idxs := make([]int, 0, len(c.permits))
+	for idx := range c.permits {
+		idxs = append(idxs, idx)
+	}
+	sort.Ints(idxs)
+	for _, idx := range idxs {
+		p := c.permits[idx]
+		if p.inferred || !c.opt.includesName(p.name) {
+			// The device-list fallback adds an unreadable qemu's target once it confirms the endpoint.
+			continue
+		}
+		addRunning(liveTarget{name: p.name, pid: p.pid, consolePort: p.consolePort})
 	}
 	c.running = running
 	c.staleScreenshotShm()
@@ -1016,12 +1561,20 @@ func (c *collector) runningAndAdb() error {
 	if len(ls) == 0 {
 		c.L("没有")
 	}
+	if len(ls) > 0 {
+		if self := c.ownerSelfLine(uint32(os.Getpid())); self != "" {
+			c.L(self)
+		}
+	}
 	for _, a := range ls {
 		p := a.path
 		if p == "" {
 			p = "（路径读不到）"
 		}
 		c.L(fmt.Sprintf("端口 %d（%s）  pid %d  %s", a.port, a.addr, a.pid, p))
+		if who, ok := c.ownerText(a.pid); ok {
+			c.L("  " + who)
+		}
 	}
 	return nil
 }
@@ -1252,6 +1805,8 @@ func (c *collector) emulatorLogs() error {
 		}
 		if id >= 0 {
 			c.diagnosticBytes[id] = used
+		} else {
+			c.sharedLogBytes = used
 		}
 	}
 	c.L(fmt.Sprintf("共复制 %d 份，%s", count, formatSize(float64(copied))))
@@ -1300,6 +1855,8 @@ func (c *collector) emulatorLogs() error {
 	}
 
 	c.hostSamples(logDir, all)
+	c.shutdownTimingLogs(logDir, all)
+	c.bootTimingLogs(logDir, all)
 	c.clocksourceLogs(logDir, all)
 	c.kernelLogs(logDir, all, names)
 
@@ -1879,17 +2436,147 @@ var (
 	focusLine  = regexp.MustCompile(`(?i)mCurrentFocus|mFocusedApp`)
 )
 
+// liveLogcatArgs is the fresh snapshot taken before the Arknights classification: the buffers the host capture
+// reads (logcatArgs in internal/emu), so the package gets what a running capture would have written.
+var liveLogcatArgs = []string{"-d", "-v", "threadtime", "-b", "main,system,crash,events"}
+
+// captureLiveLogcats stages a fresh logcat of each selected running Next instance before arknightsLaunches reads them.
+// The resource watch writes its records into the guest's main buffer; a boot that started no host capture (the
+// next engine's log step is still pending on-device verification, ENGINE-DESIGN §3.3c) or whose capture file is
+// not copied yet would leave the package without the watch record of a failure that just happened. Only an
+// instance whose live permit still holds is read, through liveAdb (the identity gate of the live section), and
+// the snapshot is named like a logs\logcat file: the summary and the raw text then come from the same ZIP.
+func (c *collector) captureLiveLogcats() {
+	if len(c.running) == 0 || c.adbPort == 5037 {
+		return
+	}
+	// only a server that already listens, as live(): never one of our own
+	ls, err := c.adbListeners()
+	if err != nil {
+		c.L("  现场 logcat 没补采：读不到 adb server 列表：" + errText(err))
+		return
+	}
+	listening := false
+	for _, l := range ls {
+		if l.port == c.adbPort {
+			listening = true
+			break
+		}
+	}
+	if !listening {
+		return // live() says why, once
+	}
+	stamp := c.now().Format("20060102-150405")
+	for _, t := range c.running {
+		i, known := instanceIndexOf(t.name)
+		if !known || c.instanceEngine(i) != engine.Next || t.consolePort == 0 {
+			continue
+		}
+		if _, remaining := c.liveLogRoom(t.name); remaining <= 0 {
+			c.L(fmt.Sprintf("  %s：现场 logcat 没补采：日志预算已满", t.name))
+			continue
+		}
+		if why := c.permitOutlived(t.name); why != "" {
+			c.L(fmt.Sprintf("  %s：现场 logcat 没补采（%s）", t.name, why))
+			continue
+		}
+		serial := "emulator-" + strconv.Itoa(t.consolePort)
+		var out bytes.Buffer
+		res, gateErr := c.liveAdb(t.name, serial, nativeTimeout, &out, "logcat", liveLogcatArgs...)
+		if gateErr != nil {
+			continue // the gate stopped the read and said why
+		}
+		name := "logcat-" + t.name + "-" + stamp + "-live.txt"
+		written := int64(-1)
+		if out.Len() > 0 {
+			p, n, err := c.stageLiveLogcat(t.name, name, out.Bytes())
+			if err != nil {
+				c.L("  现场 logcat 没存下：" + errText(err))
+				continue
+			}
+			if p == "" {
+				c.L(fmt.Sprintf("  %s：现场 logcat 没补采：日志预算已满", t.name))
+				continue
+			}
+			written = n
+			c.stagedLogcats = append(c.stagedLogcats, stagedLogcat{instance: t.name, stamp: stamp, path: p, truncated: res.TimedOut || n < int64(out.Len())})
+		}
+		switch {
+		case res.TimedOut && out.Len() > 0:
+			c.L(fmt.Sprintf("  %s：现场 logcat 补采超时（%d 秒），已读到的部分存下了", t.name, int(nativeTimeout.Seconds())))
+		case res.TimedOut:
+			c.L(fmt.Sprintf("  %s：现场 logcat 补采超时（%d 秒），没有输出", t.name, int(nativeTimeout.Seconds())))
+		case res.ExitCode != 0:
+			msg := netTrim(res.Stderr)
+			if msg == "" {
+				msg = "退出码 " + strconv.Itoa(res.ExitCode)
+			}
+			c.L(fmt.Sprintf("  %s：现场 logcat 补采失败：%s", t.name, msg))
+		case out.Len() == 0:
+			c.L(fmt.Sprintf("  %s：现场 logcat 没有输出", t.name))
+		case written < int64(out.Len()):
+			c.L(fmt.Sprintf("  %s：现场 logcat 已补采（logs\\%s，%d 字节，日志预算只留得下这么多）", t.name, name, written))
+		default:
+			c.L(fmt.Sprintf("  %s：现场 logcat 已补采（logs\\%s，%d 字节）", t.name, name, out.Len()))
+		}
+	}
+}
+
+// liveLogRoom counts copied logs and all earlier live snapshots. As in emulatorLogs, a diagnostic
+// instance has its own pool; all other instances share one.
+func (c *collector) liveLogRoom(name string) (pool int, remaining int64) {
+	if i, ok := diagnosticIndex(name); ok && c.diagnostics[i].Enabled {
+		return i, diagnosticLogCapBytes - c.diagnosticBytes[i]
+	}
+	return -1, logCapBytes - c.sharedLogBytes
+}
+
+// stageLiveLogcat clips only the incoming snapshot, never files already named in the summary.
+// Keep the prefix as for copied logcats: the classifier treats truncation as a missing end.
+func (c *collector) stageLiveLogcat(name, file string, data []byte) (path string, written int64, err error) {
+	pool, remaining := c.liveLogRoom(name)
+	size := min(int64(len(data)), remaining)
+	if size <= 0 {
+		return "", 0, nil
+	}
+	p := filepath.Join(c.stage, root.LogsDir, file)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return "", 0, err
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return "", 0, err
+	}
+	_, err = f.Write(data[:size])
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return "", 0, errors.Join(err, c.discardStageFile(p))
+	}
+	if pool < 0 {
+		c.sharedLogBytes += size
+	} else {
+		if c.diagnosticBytes == nil {
+			c.diagnosticBytes = map[int]int64{}
+		}
+		c.diagnosticBytes[pool] += size
+	}
+	return p, size, nil
+}
+
 // liveCommands are the commands run on each running instance, with the tag of their file. dmesg is not in
 // collect-info.ps1 (the parity tests leave it out, goOnlyLiveTag): the guest kernel's view of the disks is wanted for
 // every instance when a game finds its local files broken (ModAVD/ModAVD#89), not only with diagnostics on.
 var liveCommands = []struct {
 	tag, kind string
 	args      []string
+	needsRoot bool
 }{
-	{"getprop", "shell", []string{"getprop"}},
-	{"window-focus", "shell", []string{"dumpsys", "window"}},
-	{"logcat-crash", "logcat", []string{"-d", "-b", "crash"}},
-	{"dmesg", "shell", []string{"su 0 dmesg || dmesg"}},
+	{"getprop", "shell", []string{"getprop"}, false},
+	{"window-focus", "shell", []string{"dumpsys", "window"}, false},
+	{"logcat-crash", "logcat", []string{"-d", "-b", "crash"}, false},
+	{"dmesg", "shell", []string{"su 0 dmesg || dmesg"}, true},
 }
 
 func (c *collector) live() error {
@@ -1942,21 +2629,30 @@ func (c *collector) live() error {
 				found++
 				cport, _ := strconv.Atoi(m[1])
 				state := m[2]
-				known := false
-				for _, t := range targets {
-					if t.consolePort == cport {
-						known = true
-					}
-				}
-				if known {
-					continue
-				}
 				off := cport - c.plan.Base
 				if off < 0 || off%root.PortStep != 0 {
 					c.L(fmt.Sprintf("  emulator-%d：端口不符合 PORT_BASE=%d、PORT_STEP=%d，推算不出实例，跳过", cport, c.plan.Base, root.PortStep))
 					continue
 				}
-				name := root.AvdNamePrefix + strconv.Itoa(off/root.PortStep)
+				idx := off / root.PortStep
+				name := root.AvdNamePrefix + strconv.Itoa(idx)
+				known := false
+				zeroPort := -1
+				for i, t := range targets {
+					if cport != 0 && t.consolePort == cport {
+						known = true
+					}
+					if strings.EqualFold(t.name, name) {
+						if t.consolePort != 0 {
+							known = true
+						} else {
+							zeroPort = i
+						}
+					}
+				}
+				if known {
+					continue
+				}
 				if !c.opt.includesName(name) {
 					continue
 				}
@@ -1973,6 +2669,32 @@ func (c *collector) live() error {
 				if !containsFold(c.instances, name) {
 					c.L("    本 ModAVD 目录的 avd 下没有这个实例，跳过")
 					continue
+				}
+				// The device list only names a port: it is taken only when a verified qemu
+				// registration permits that endpoint, never from the process name or the port alone.
+				permit, ok := c.permits[idx]
+				if !ok {
+					switch c.owners[idx] {
+					case ownershipExcluded:
+						c.L("    登记指向别的实例目录，不采集")
+					case ownershipConfirmed:
+						c.L("    登记的端点不明，不采集")
+					default:
+						c.L("    归属没确认，不采集现场（只留名字和端口）")
+					}
+					continue
+				}
+				if permit.consolePort != cport {
+					c.L(fmt.Sprintf("    登记的端点 %d 和 emulator-%d 对不上，不采集", permit.consolePort, cport))
+					continue
+				}
+				if zeroPort >= 0 {
+					// The process named the instance but no console port; the device list supplies it.
+					targets[zeroPort].consolePort = cport
+					continue
+				}
+				if !permit.inferred {
+					continue // a readable qemu is already in the direct queue
 				}
 				targets = append(targets, liveTarget{name: name, consolePort: cport, inferred: true})
 			}
@@ -1998,30 +2720,183 @@ func (c *collector) live() error {
 		} else {
 			c.L(fmt.Sprintf("%s（pid %d，%s）：", t.name, t.pid, serial))
 		}
+		if why := c.permitOutlived(t.name); why != "" {
+			c.L("  采集前复核：" + why + "，不采集")
+			continue
+		}
 		c.liveSerials = append(c.liveSerials, liveSerial{name: t.name, serial: serial})
-		if err := c.screenshot(filepath.Join(liveDir, "screen-"+t.name+".png"), serial); err != nil {
+		if err := c.screenshot(t.name, filepath.Join(liveDir, "screen-"+t.name+".png"), serial); err != nil {
 			c.L("  截图出错：" + errText(err))
 		}
+		c.hostFrame(liveDir, t.name)
 		for _, lc := range liveCommands {
-			if err := c.liveCommand(liveDir, t.name, serial, lc.tag, lc.kind, lc.args); err != nil {
+			if err := c.liveCommand(liveDir, t.name, serial, lc.tag, lc.kind, lc.args, lc.needsRoot); err != nil {
 				c.L(fmt.Sprintf("  %s 出错：%s", lc.tag, errText(err)))
 			}
 		}
 		if i, ok := diagnosticIndex(t.name); ok && c.diagnostics[i].Enabled {
 			for _, lc := range diagnosticLiveCommands {
-				if err := c.liveCommand(liveDir, t.name, serial, lc.tag, lc.kind, lc.args); err != nil {
+				if err := c.liveCommand(liveDir, t.name, serial, lc.tag, lc.kind, lc.args, false); err != nil {
 					c.L(fmt.Sprintf("  %s 出错：%s", lc.tag, errText(err)))
 				}
 			}
 		}
 		// not in the script: the per-app proxy's guest state and log, for the instances that have one set
-		if proxied[strings.ToLower(t.name)] {
-			if err := c.liveCommand(liveDir, t.name, serial, "app-proxy", "shell", appProxyCommand); err != nil {
+		configuredProxy := proxied[strings.ToLower(t.name)]
+		if i, known := instanceIndexOf(t.name); known && c.instanceEngine(i) == engine.Next {
+			if err := c.nextServiceDiagnostics(liveDir, t.name, serial, c.nextPlay[i], configuredProxy); err != nil {
+				c.L(fmt.Sprintf("  新引擎服务：写入失败：%s", errText(err)))
+			}
+		} else if known && c.instanceEngine(i) == engine.Classic && configuredProxy {
+			if err := c.liveCommand(liveDir, t.name, serial, "app-proxy", "shell", appProxyCommand, false); err != nil {
 				c.L("  app-proxy 出错：" + errText(err))
 			}
+		} else if configuredProxy {
+			c.L("  app-proxy：无法识别实例引擎，未读取代理文件。")
+		}
+		// The system's own crash and ANR records, readable as the ordinary shell user (no root), and optionally
+		// the full bug report. Their raw text is private diagnostics: it goes under crash/, never the publishable
+		// live folder.
+		c.dropbox(t.name, serial, liveDir, filepath.Join(c.stage, "crash", "android"))
+		if c.opt.BugReport {
+			c.bugReport(t.name, serial, filepath.Join(c.stage, "crash", "android"))
 		}
 	}
 	return nil
+}
+
+// errLiveStopped: the instance's qemu identity no longer holds; every later live read of it is skipped.
+var errLiveStopped = errors.New("现场读取已停止")
+
+// liveGate is passed before every live read of one instance, whichever entry makes it (screenshot, a live
+// command, the delayed frame rate sample). It rechecks that the endpoint still belongs to the qemu the permit
+// was issued to. Once the check fails, every later read of that instance is stopped (no retry, no new permit);
+// what was collected stays and the summary says so once.
+func (c *collector) liveGate(name string) error {
+	key := strings.ToLower(name)
+	c.liveMu.Lock()
+	defer c.liveMu.Unlock()
+	if c.liveStopped[key] {
+		return errLiveStopped
+	}
+	why := c.permitOutlived(name)
+	if why == "" {
+		return nil
+	}
+	if c.liveStopped == nil {
+		c.liveStopped = map[string]bool{}
+	}
+	c.liveStopped[key] = true
+	c.L(fmt.Sprintf("%s：采集中途实例身份变了，后面的现场没有采（%s）", name, why))
+	return errLiveStopped
+}
+
+// liveAdb is the only way live collection reads a device: it passes the identity gate first, so no entry can
+// read without it. errLiveStopped means the gate stopped the read; adb errors are inside the result, as before.
+func (c *collector) liveAdb(name, serial string, timeout time.Duration, w io.Writer, kind string, args ...string) (adbResult, error) {
+	return c.liveAdbCtx(c.ctx, name, serial, timeout, w, kind, args...)
+}
+
+// liveAdbCtx is liveAdb with a context of its own (a step's overall deadline), still behind the identity gate.
+func (c *collector) liveAdbCtx(ctx context.Context, name, serial string, timeout time.Duration, w io.Writer, kind string, args ...string) (adbResult, error) {
+	if err := c.liveGate(name); err != nil {
+		return adbResult{}, err
+	}
+	if ctx == nil {
+		ctx = c.ctx
+	}
+	return adbLive(ctx, c.adbPort, serial, timeout, w, kind, args...), nil
+}
+
+// now is the collector's clock: the test's fake one when set, the real one otherwise.
+func (c *collector) now() time.Time {
+	if c.opt.now != nil {
+		return c.opt.now()
+	}
+	return time.Now()
+}
+
+// permitOutlived explains why the permit behind instance name no longer names the qemu it was issued to: that
+// process (PID and creation time) is gone or its PID now names another process, or the qemu no longer serves the
+// permit's console port, or the evidence that bound it to this instance is gone (the new engine's registration no
+// longer names this root's instance directory; a classic qemu without a registration no longer holds the run
+// lock). "" when the identity still holds. The adb serial is chosen again at every request, so without this
+// check an instance restarted between two reads would get the old session's permit.
+func (c *collector) permitOutlived(name string) string {
+	idx, ok := instanceIndexOf(name)
+	if !ok {
+		return "实例名不认识"
+	}
+	permit, ok := c.permits[idx]
+	if !ok {
+		return "许可已撤销"
+	}
+	if permit.pid == 0 || permit.started.IsZero() {
+		return "qemu 身份不明（PID 或创建时间读不到）"
+	}
+	procs, err := c.h.Processes(emulatorProcessName)
+	if err != nil {
+		return "进程表读不到：" + errText(err)
+	}
+	for _, q := range procs {
+		if q.PID != permit.pid {
+			continue
+		}
+		if !q.Started.Equal(permit.started) {
+			return fmt.Sprintf("PID %d 现在不是同一个进程（创建时间变了）", permit.pid)
+		}
+		if port, ok := c.processConsolePort(q); !ok || port != permit.consolePort {
+			return fmt.Sprintf("PID %d 的端点已不是 %d", permit.pid, permit.consolePort)
+		}
+		if permit.byCommand {
+			instanceDir := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+			if !adb.RunLockHeldBy(instanceDir, q.PID, q.Started) {
+				return "本实例的运行锁已经不在这个 qemu 手里"
+			}
+		} else if c.instanceEngine(idx) == engine.Next && !c.registrationNames(q, idx) {
+			return "运行登记不再指向本实例目录"
+		}
+		return ""
+	}
+	return fmt.Sprintf("PID %d 的 qemu 已经不在了", permit.pid)
+}
+
+// instanceEngine is index i's engine: a missing key is classic, as avd.List reads it.
+func (c *collector) instanceEngine(i int) engine.Kind {
+	if k, known := c.engines[i]; known {
+		return k
+	}
+	return engine.Classic
+}
+
+// registrationNames: q's runtime registrations are there and every one names instance idx of this root, as when
+// the permit was issued (a registration naming another directory excludes it, like the first scan).
+func (c *collector) registrationNames(q Process, idx int) bool {
+	want := filepath.Join(c.root, root.AvdDir, root.AvdName(idx)+".avd")
+	regs := c.registrations(q)
+	if len(regs) == 0 {
+		return false
+	}
+	for _, reg := range regs {
+		if !strings.EqualFold(filepath.Clean(reg.avdDir), filepath.Clean(want)) {
+			return false
+		}
+	}
+	return true
+}
+
+// processConsolePort is the console port process q serves now: the readable command line's, else its runtime
+// registration's.
+func (c *collector) processConsolePort(q Process) (int, bool) {
+	if q.CommandLine != "" {
+		if _, port := emulatorTarget(q.CommandLine); port != 0 {
+			return port, true
+		}
+	}
+	if reg, ok := c.registered(q); ok && reg.console > 0 {
+		return reg.console, true
+	}
+	return 0, false
 }
 
 // diagnosticIndex accepts only canonical instance names, so another instance cannot borrow its budget.
@@ -2031,6 +2906,39 @@ func diagnosticIndex(name string) (int, bool) {
 	}
 	i, err := strconv.Atoi(name[len(root.AvdNamePrefix):])
 	return i, err == nil && root.ValidIndex(i) && strings.EqualFold(name, root.AvdName(i))
+}
+
+// instanceIndexOf is the index an instance name stands for, also of a non-canonical spelling (mas_03,
+// MAS_3.INI), as avd.List counts them. Unlike diagnosticIndex it does not require the canonical name.
+func instanceIndexOf(name string) (int, bool) {
+	if !strings.HasPrefix(strings.ToLower(name), root.AvdNamePrefix) {
+		return 0, false
+	}
+	i, err := strconv.Atoi(name[len(root.AvdNamePrefix):])
+	return i, err == nil
+}
+
+// instanceEngineOf is index i's engine as avd.List reads it: a missing key is classic; a value that is there but not
+// a string is engine.Unknown, never classic (B2, and the instance is never hidden for it).
+func instanceEngineOf(instancesMeta *jsonord.Obj, i int) engine.Kind {
+	k, _ := engine.Of(instancesMeta.Get(strconv.Itoa(i)).Obj())
+	return k
+}
+
+// engineLabel names an engine for the summary: its display name and raw value, or that it is unknown.
+func engineLabel(k engine.Kind) string {
+	if spec, _ := engine.For(k); spec.Name != "" {
+		return fmt.Sprintf("%s（%s）", spec.Name, k)
+	}
+	return fmt.Sprintf("未知引擎（%q）", string(k))
+}
+
+// engineShort is the display name alone, for a line that already has parentheses.
+func engineShort(k engine.Kind) string {
+	if spec, _ := engine.For(k); spec.Name != "" {
+		return spec.Name
+	}
+	return fmt.Sprintf("未知引擎 %q", string(k))
 }
 
 // copyBounded copies at most the size planned for this file, even if a live source grows.
@@ -2178,14 +3086,20 @@ func (c *collector) adbDevicesCommand() adbResult {
 	return adbResult{Stdout: []byte("List of devices attached\n" + list + "\n")}
 }
 
-func (c *collector) screenshot(png, serial string) error {
+func (c *collector) screenshot(name, png, serial string) error {
 	f, err := os.Create(png)
 	if err != nil {
 		return err
 	}
-	res := adbLive(c.ctx, c.adbPort, serial, nativeTimeout, f, "exec-out", "screencap", "-p")
-	if err := f.Close(); err != nil {
-		return err
+	res, gateErr := c.liveAdb(name, serial, nativeTimeout, f, "exec-out", "screencap", "-p")
+	closeErr := f.Close()
+	if gateErr != nil {
+		// the identity gate stopped the read and said so in the summary; nothing was collected
+		_ = os.Remove(png)
+		return nil
+	}
+	if closeErr != nil {
+		return closeErr
 	}
 	fi, err := os.Stat(png)
 	if err != nil {
@@ -2216,11 +3130,34 @@ func (c *collector) screenshot(png, serial string) error {
 // the host protocol gets the guest's bytes as they are.
 func adbTextMode(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
 
-func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []string) error {
-	res := adbLive(c.ctx, c.adbPort, serial, nativeTimeout, nil, kind, args...)
+func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []string, needsRoot bool) error {
+	res, err := c.liveAdb(name, serial, nativeTimeout, nil, kind, args...)
+	if err != nil {
+		return nil // the identity gate stopped the read and said so in the summary
+	}
 	if res.TimedOut {
 		c.L(fmt.Sprintf("  %s：超时（20 秒），已放弃", tag))
 		return nil
+	}
+	if needsRoot && res.ExitCode != 0 {
+		// The command wants root and failed: when the guest has no usable su, that is
+		// not a failure of the report, just one line and nothing collected. A probe
+		// that could not tell (timeout, adb trouble) proves nothing: the command's own
+		// failure is kept and the rest goes on.
+		hasRoot, known, gateErr := c.guestHasRoot(name, serial)
+		if gateErr != nil {
+			return nil // the identity gate stopped the read and said so
+		}
+		if known && !hasRoot {
+			if tag == "dmesg" {
+				// the engine's own log on the host keeps the guest kernel output (e2fsck at boot, init's
+				// unmounts), so the skipped dmesg is not the only kernel view in the package.
+				c.L("  这台实例没有 root，跳过 dmesg；内核输出在模拟器日志里")
+			} else {
+				c.L(fmt.Sprintf("  这台实例没有 root，跳过 %s", tag))
+			}
+			return nil
+		}
 	}
 	res.Stderr = adbTextMode(res.Stderr)
 	text := adbTextMode(decodeText(res.Stdout))
@@ -2246,6 +3183,21 @@ func (c *collector) liveCommand(liveDir, name, serial, tag, kind string, args []
 	}
 	c.L(fmt.Sprintf("  %s：退出码 %d，%d 字符", tag, res.ExitCode, utf16Len(text)))
 	return nil
+}
+
+// guestHasRoot asks the guest whether su gives root: `su 0 id -u` printing 0. known is false when the probe
+// could not answer (it timed out, or adb itself failed): that is not the same as a refusal. It is only run when a
+// command that wants root already failed, so a working root adds no request.
+func (c *collector) guestHasRoot(name, serial string) (hasRoot, known bool, err error) {
+	var out bytes.Buffer
+	res, err := c.liveAdb(name, serial, nativeTimeout, &out, "shell", "su 0 id -u")
+	if err != nil {
+		return false, false, err
+	}
+	if res.TimedOut || strings.HasPrefix(netTrim(res.Stderr), "adb:") {
+		return false, false, nil // the probe did not get through; not a denial
+	}
+	return res.ExitCode == 0 && strings.TrimSpace(out.String()) == "0", true, nil
 }
 
 // ---- 6. 打包 ----------------------------------------------------------------------------------------------------

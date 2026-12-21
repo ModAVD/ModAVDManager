@@ -5,6 +5,9 @@ package update
 import (
 	"context"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -41,6 +44,33 @@ func TestWriteOperationsUnsupportedWithoutWrites(t *testing.T) {
 	}
 }
 
+func TestLinuxSDKNeverChecksForDistributionUpdates(t *testing.T) {
+	if !root.CurrentPlatform().Linux() {
+		t.Skip("Linux x64 only")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	r := &root.Root{Dir: t.TempDir()}
+	dir := filepath.Join(r.SDK(), "emulator")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"emulator": "fixture", "source.properties": "Pkg.Revision=37.3.10\nPkg.BuildId=0.55.0\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { t.Error("contacted update source") }))
+	t.Cleanup(source.Close)
+	u := New(r, nil, Options{})
+	u.githubAPI, u.mirrorAPI = source.URL, source.URL
+	for _, call := range []func(context.Context) (*Status, error){u.Check, u.Prepare, u.Install} {
+		st, err := call(t.Context())
+		if errs.CodeOf(err) != errs.Unsupported || st.CurrentVersion != "" || st.Updatable || st.Checked {
+			t.Fatalf("unexpected update status: %+v %v", st, err)
+		}
+	}
+}
+
 func updateTree(t *testing.T, dir string) []string {
 	t.Helper()
 	var paths []string
@@ -71,5 +101,25 @@ func TestSaveSettingsUnsupported(t *testing.T) {
 	}
 	if _, err := SaveSettings(SourceGitHub, nil); errs.CodeOf(err) != errs.Unsupported {
 		t.Fatalf("SaveSettings: %v", err)
+	}
+}
+
+// TestNotUpdatableWithWindowsNextLauncherOnly: the new engine is Windows-only, so a root whose only launcher is
+// engine-next\emulator.exe is not updatable on this host; its programs would be replaced by this host's build.
+func TestNotUpdatableWithWindowsNextLauncherOnly(t *testing.T) {
+	if root.CurrentPlatform().Windows() {
+		t.Skip("the new engine runs on Windows")
+	}
+	dir := testutil.TempDir(t)
+	u := &Updater{Root: &root.Root{Dir: dir}, l: layout{root: dir}}
+	launcher := filepath.Join(u.l.emulator(), root.NextEngineDir, root.NextEngineLauncher)
+	if err := os.MkdirAll(filepath.Dir(launcher), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(launcher, []byte("fake launcher"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if why := u.notUpdatable(); why == "" {
+		t.Fatal("a Windows-only next launcher counted as sdk\\emulator")
 	}
 }

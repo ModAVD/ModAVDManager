@@ -88,7 +88,7 @@ const dialogs = r => ({
   },
   toast: t => r.toasts.push(t), toastError: e => r.errors.push(e), copyText: noop, openMenu: noop,
 });
-const FORMAT = ['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'playStoreText', 'gles32Text', 'ksuText', 'clock', 'parseTime', 'stopMethod', 'fmtBytes'];
+const FORMAT = ['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameImportText', 'playStoreText', 'gles32Text', 'ksuText', 'clock', 'parseTime', 'stopMethod', 'fmtBytes', 'softwareSetting', 'gpuModeText', 'rendererNote'];
 
 // load(entry, stubs): the page module entry with every module named in stubs replaced (the others are the real ones).
 async function load(entry, stubs, context = {}) {
@@ -139,7 +139,7 @@ async function menuFor(ksu, inst = {}, context = {}) {
     'api.js': { api: {} },
     'dom.js': dom,
     'format.js': Object.fromEntries(FORMAT.map(k => [k, noop])),
-    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop },
+    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop, openDialog: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -247,6 +247,14 @@ async function ksuBlock(ksu) {
   m.S.components = components(ksu);
   return { ...r, b: m.mod.ksuBox(), D: m.mod, S: m.S };
 }
+
+test('the KernelSU row name follows the host even when the instance list is read after the box is built', async () => {
+  const { b, D, S } = await ksuBlock({ ...KSU.download, files: [] });
+  assert.equal(b.sum.textContent, 'KernelSU 组件（实验）没有');
+  S.list = { engines: [{ kind: 'next' }], instances: [] };
+  D.fillKSUBox(b);
+  assert.equal(b.sum.textContent, 'KernelSU 组件（实验，安卓 14 实例用）没有');
+});
 
 test('KernelSU component status shows the acquisition source and the LKM verification independently', async () => {
   const official = await ksuBlock({ ...KSU.ready, source: 'download', lkm_verification: 'official' });

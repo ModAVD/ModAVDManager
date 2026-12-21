@@ -55,20 +55,21 @@ func TestCreateHasNoPlayStore(t *testing.T) {
 	}
 }
 
-// TestComponentsFetchPlayStoreFlag: components fetch passes --play-store; status does not take it.
+// TestComponentsFetchPlayStoreFlag: --play-store is refused (the Android 14 image and the store files
+// taken from it are no longer downloaded); status does not take it either.
 func TestComponentsFetchPlayStoreFlag(t *testing.T) {
 	r := componentsRoot(t)
 	h := newHarness()
 	h.useRoot(r)
-	var got []components.Options
+	calls := 0
 	h.fetch = func(ctx context.Context, rr *root.Root, o components.Options) (*components.Result, error) {
-		got = append(got, o)
+		calls++
 		return &components.Result{Root: rr.Dir, Components: []components.ComponentResult{}, Downloads: []string{}}, nil
 	}
 	h.run(t, nil, "--json", "components", "fetch", "--accept-license")
-	h.run(t, nil, "--json", "components", "fetch", "--accept-license", "--play-store")
-	if len(got) != 2 || got[0].PlayStore || !got[1].PlayStore {
-		t.Fatalf("options %+v", got)
+	res := h.run(t, nil, "--json", "components", "fetch", "--accept-license", "--play-store")
+	if res.code != 2 || calls != 1 || !strings.Contains(res.stdout+res.stderr, root.ClassicImageDownloadRetired) {
+		t.Fatalf("--play-store: exit %d, %d fetches, %q %q", res.code, calls, res.stdout, res.stderr)
 	}
 	if res := h.run(t, nil, "components", "status", "--play-store"); res.code != 2 {
 		t.Fatalf("status --play-store: exit %d", res.code)

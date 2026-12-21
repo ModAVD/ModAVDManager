@@ -122,7 +122,7 @@ func TestMuMuInstallationIDsMatchAcrossImportAndKeymaps(t *testing.T) {
 		if i, err := keymapLookup("mumu", installs[k].ID); err != nil || i.exe != found[k].exe {
 			t.Fatalf("keymap lookup %q: %+v, %v", installs[k].ID, i, err)
 		}
-		p, err := found[k].ready(t.Context(), row.Source)
+		p, err := found[k].ready(t.Context(), row.Source, true)
 		if err != nil || p.Port != 16384+32*k || p.Install != row.Install {
 			t.Fatalf("ready %d: %+v, %v", k, p, err)
 		}

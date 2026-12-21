@@ -4,8 +4,10 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/contract"
+	"modavd/internal/engine"
 	"modavd/internal/host"
-	"modavd/internal/root"
 )
 
 // The result types below are the machine-readable contract (CLI --json "data", MCP structuredContent). Field names
@@ -14,11 +16,11 @@ import (
 type Status string
 
 const (
-	StatusOffline      Status = "offline"       // no qemu process for this instance
-	StatusStarting     Status = "starting"      // qemu runs, Android has not finished booting (sys.boot_completed != 1), or its after-boot setup is not done
-	StatusOnline       Status = "online"        // booted and set up (or 60 s after a start began setting it up)
-	StatusCreating     Status = "creating"      // create is running its first headless boot
-	StatusCreateFailed Status = "create_failed" // create stopped with an error; resume or delete is allowed
+	StatusOffline      Status = Status(emuboot.Offline)      // no qemu process for this instance
+	StatusStarting     Status = Status(emuboot.Starting)     // qemu runs, Android has not finished booting (sys.boot_completed != 1), or its after-boot setup is not done
+	StatusOnline       Status = Status(emuboot.Online)       // booted and set up (or 60 s after a start began setting it up)
+	StatusCreating     Status = Status(emuboot.Creating)     // create is running its first headless boot
+	StatusCreateFailed Status = Status(emuboot.CreateFailed) // create stopped with an error; resume or delete is allowed
 )
 
 type Ports struct {
@@ -34,11 +36,16 @@ type Screencap struct {
 }
 
 type InstanceConfig struct {
-	MemoryMB        int `json:"memory_mb"` // what the next boot passes as -memory
-	CPU             int `json:"cpu"`
-	FPS             int `json:"fps"`
-	Resolution      int `json:"resolution"`
-	DataPartitionGB int `json:"data_partition_gb"`
+	ShowWindowFPS   bool   `json:"show_window_fps"`
+	DeviceProfile   string `json:"device_profile,omitempty"`
+	MemoryMB        int    `json:"memory_mb"` // what the next boot passes as -memory
+	CPU             int    `json:"cpu"`
+	FPS             int    `json:"fps"`
+	FPSInvalid      bool   `json:"fps_invalid,omitempty"` // a saved Next value must be repaired before boot
+	Resolution      int    `json:"resolution"`
+	DataPartitionGB int    `json:"data_partition_gb"`
+	// DataEncryption is "none" for a newly created plaintext Next userdata instance, otherwise "encrypted" (including legacy missing metadata).
+	DataEncryption string `json:"data_encryption,omitempty"`
 	// DataDiskMode: "auto" (自动扩盘: the data partition is avd.AutoDataPartitionGB and the host pays only for what is
 	// written; also an instance whose mas-avd.json says nothing) or "manual" (DataPartitionGB as the user set it).
 	DataDiskMode string `json:"data_disk_mode"`
@@ -54,7 +61,8 @@ type InstanceConfig struct {
 	// "always", "window" (only a boot with the emulator window) or "off" (the default).
 	Sound avd.SoundMode `json:"sound"`
 	// AppKeepalive leaves third-party apps running in the background from the next boot.
-	AppKeepalive bool `json:"app_keepalive"`
+	AppKeepalive            bool `json:"app_keepalive"`
+	SmartMemoryOptimization bool `json:"smart_memory_optimization,omitempty"`
 }
 
 type InstanceInfo struct {
@@ -62,12 +70,26 @@ type InstanceInfo struct {
 	Index    int             `json:"index"`
 	Name     string          `json:"name"`  // mas_<i>
 	Title    string          `json:"title"` // display name (avd.ini.displayname)
-	Status   Status          `json:"status"`
-	Running  bool            `json:"running"` // qemu process exists (MuMuManager is_process_started)
-	Booted   bool            `json:"booted"`  // Android finished booting (MuMuManager is_android_started)
-	// Window: it runs with the emulator window (started with --window); false when headless or not running. The way it
+	// Engine: "next" for a new-engine instance; omitted for the classic engine, so
+	// classic JSON output stays byte for byte the same. An unknown value is shown
+	// as it is in mas-avd.json; a value that is there but not a string is
+	// engine.Unknown ("unknown"), never omitted (that would read as classic).
+	Engine string `json:"engine,omitempty"`
+	// EngineCaps: what that engine can do, so the page hides what cannot work
+	// instead of offering it and failing. Omitted for classic on established
+	// platforms; the stock Linux emulator has a more limited set of features.
+	EngineCaps      *EngineCaps `json:"engine_caps,omitempty"`
+	LegacyNextImage bool        `json:"legacy_next_image,omitempty"`
+	Status          Status      `json:"status"`
+	Running         bool        `json:"running"` // qemu process exists (MuMuManager is_process_started)
+	Booted          bool        `json:"booted"`  // Android finished booting (MuMuManager is_android_started)
+	// Window: it runs with a window (started with --window or attached later); false when headless or not running.
+	// For the new engine the window belongs to the manager's window program (WindowPID), not to qemu. The way it
 	// runs cannot change until it is shut down (StartOptions.Window).
 	Window bool `json:"window"`
+	// WindowPID: the PID of the new engine's window program while it has a window; 0 otherwise (always 0 for the
+	// classic engine, whose window is qemu's own). Omitted when 0.
+	WindowPID int `json:"window_pid,omitempty"`
 	// Busy: "starting" / "stopping" / "bridging" while some modavd process holds that lock of the instance (AUTO-MAS's
 	// updater must not swap sdk\emulator then); "" otherwise. "bridging" covers the whole bridge install, including the
 	// stops and cold boots in it; callers that do not know a value treat it as busy. "stopping" also when no lock is
@@ -85,17 +107,18 @@ type InstanceInfo struct {
 	Bridge         string `json:"bridge"`
 	BridgeRecovery bool   `json:"bridge_recovery,omitempty"`
 	BridgeRetry    bool   `json:"bridge_retry,omitempty"`
-	// PlayStore: the Google Play Store was put in (mas-avd.json instances.<i>.playStore, set by `playstore <i>
-	// install`, cleared by uninstall; playstore.go). Read from that record only; `playstore <i> status` asks the guest.
+	// PlayStore: built in on a Play image or installed separately (mas-avd.json instances.<i>.playStore, set by `playstore <i>
+	// install`, cleared by uninstall; playstore.go). Native status also works offline.
 	PlayStore bool `json:"play_store"`
 	// PlayStorePartial: an install failed and could not take back all it put in (the record is "partial"); uninstall
 	// removes what is there, another install completes it.
-	PlayStorePartial bool `json:"play_store_partial"`
+	PlayStorePartial bool           `json:"play_store_partial"`
+	NextAppRoot      *AppRootStatus `json:"next_app_root,omitempty"`
 	// KernelSU: KernelSU was enabled on this instance (mas-avd.json instances.<i>.kernelsu, set by `ksu <i> install`,
 	// cleared by uninstall; kernelsu.go). Read from that record only; `ksu <i> status` asks the guest.
 	KernelSU        bool `json:"kernelsu"`
 	KernelSUPartial bool `json:"kernelsu_partial,omitempty"`
-	// GLES32: the guest is told to report OpenGL ES 3.2 (instances.<i>.gles32, set by `gles32 <i> on`; gles32.go).
+	// GLES32: the guest is told to report OpenGL ES 3.2 (instances.<i>.gles32, set by `gles32 <i> on`; guesttune.go).
 	// Read from that record only; `gles32 <i> status` asks the guest.
 	GLES32 bool `json:"gles32"`
 	// Creation is "creating" while create sets the instance up (its headless first boot), "failed" when that stopped
@@ -103,14 +126,15 @@ type InstanceInfo struct {
 	Creation      string `json:"creation"`
 	CreationError string `json:"creation_error"`
 	CreationLog   string `json:"creation_log"`
-	// CreationProgress is how much of create's setup is done while Creation is "creating", 0–100, counted by the steps
-	// done (createinit.go); 0 otherwise.
-	CreationProgress int `json:"creation_progress"`
+	// CreationProgress is how much of create's setup is done while Creation is "creating", 0–100, based on completed stages
+	// and elapsed time (createinit.go, create_eta.go); 0 otherwise.
+	CreationProgress int       `json:"creation_progress"`
+	CreateETA        CreateETA `json:"create_eta,omitzero"`
 	// SetupStep and SetupProgress: while status is "starting" only because the after-boot setup of the booted guest
-	// is not done (status is online once it is, or once 60 s have passed since a start began it; see bootready.go).
+	// is not done (status is online once it is, or once 60 s have passed since a start began it; see emuboot.go).
 	// SetupStep is the step it is at: "boot" (just started), "vulkan_fix", "tune", "ime", "first_boot" or "sdcard";
 	// SetupProgress is 0–100, counted by the steps done, not by time. "" and 0 otherwise.
-	// Also while a start's execution bridge task goes on after its first boot is set up (bridgeboot.go): status stays
+	// Also while a start's execution bridge task goes on after its first boot is set up (emubridge.go): status stays
 	// "starting" until the task ends, SetupStep is "boot" (finishing), "bridge" (installing or updating the bridge),
 	// "bridge-restart" (shut down and booting again for it, with or without qemu) or a step of the boot after that,
 	// and SetupProgress is the task's one bar (0–99, never going back) instead of the setup's steps.
@@ -138,8 +162,17 @@ type InstanceInfo struct {
 	Initialized bool           `json:"initialized"` // first-boot setup done (mas-avd.json instances.<i>.initialized)
 	Launcher    string         `json:"launcher"`
 	Renderer    string         `json:"renderer"`
-	// SoftwareRenderer: the first boot found SwiftShader (no usable GPU driver).
-	SoftwareRenderer bool   `json:"software_renderer"`
+	// SoftwareRenderer: the renderer detection found a software implementation (SwiftShader, lavapipe / llvmpipe).
+	// Whether the setting asked for it or a driver problem caused it is GpuMode's to say (ModAVD/ModAVD#612).
+	SoftwareRenderer bool `json:"software_renderer"`
+	// GpuMode is config.ini's hw.gpu.mode as this query read it: the render setting the instance starts with
+	// ("host" hardware rendering, "software" software rendering); "" for classic or when the key is absent.
+	GpuMode string `json:"gpu_mode"`
+	// RendererStale: Renderer is the last detection, made with another render setting than GpuMode has now (the user
+	// changed it, or the re-detection after a boot gave no renderer). It may not describe this boot, so it is never
+	// reported as the driver having sent the guest back to software; the next launched boot reads it again
+	// (ModAVD/ModAVD#612). Omitted when false.
+	RendererStale    bool   `json:"renderer_stale,omitempty"`
 	Diagnostics      bool   `json:"diagnostics"`
 	DiagnosticsSince string `json:"diagnostics_since,omitempty"`
 	// BossKey is the instance's boss key as the manager uses it ("Ctrl+Alt+Shift+1"; instances.<i>.bossKey, or the
@@ -151,36 +184,21 @@ type InstanceInfo struct {
 	// DataSpace is the data disk's host side and /data's free space after the last boot (autogrow.go; the guest is not
 	// asked).
 	DataSpace DataSpace `json:"data_space"`
+	// DataGrowth describes pending Next disk or guest growth. Omitted on
+	// classic and after confirmed growth.
+	DataGrowth *DataGrowth `json:"data_growth,omitempty"`
 }
 
-// RootInfo describes the root a command worked on.
-type RootInfo struct {
-	KeymapSupported         bool   `json:"keymap_supported,omitempty"`
-	RegionalSupported       bool   `json:"regional_supported,omitempty"`
-	GameImportSupported     bool   `json:"game_import_supported,omitempty"`
-	HomepageSupported       bool   `json:"homepage_supported,omitempty"`
-	ArrangeWindowsSupported bool   `json:"arrange_windows_supported,omitempty"`
-	Root                    string `json:"root"`
-	SDK                     string `json:"sdk"`       // the SDK actually used (sdkRoot or <root>\sdk)
-	LocalSDK                bool   `json:"local_sdk"` // mas-avd.json sets sdkRoot
-	AdbExe                  string `json:"adb_exe"`
-	AdbServerPort           int    `json:"adb_server_port"`        // the private server modavd and the emulator use
-	ScriptAdbServerPort     int    `json:"script_adb_server_port"` // the server scripts should use for these instances
-	PortBase                int    `json:"port_base"`              // console port of instance i = PortBase + 10*i (portBase)
-	Version                 string `json:"version"`                // "0.35.0"; "" when the emulator's build is unknown
-	// BuildID is the emulator's build ID (Pkg.BuildId): "mas-41" (legacy, up to 0.41) or the version it was built
-	// for, "0.42.0"; omitted when unknown.
-	BuildID string `json:"build_id,omitempty"`
-	// Build is N of a legacy mas-N build, kept for older readers; 0 when unknown or when the build is a version
-	// (read BuildID instead).
-	Build int `json:"build"`
-}
-
-// SetBuild fills BuildID and Build from the emulator's build (zero = unknown).
-func (i *RootInfo) SetBuild(b root.EmuBuild) {
-	i.BuildID = b.String()
-	i.Build, _ = b.LegacyNumber()
-}
+// Shared pure DTOs live in internal/emu/contract and are aliased here so
+// subpackages can reuse them without importing internal/emu.
+type (
+	EngineCaps     = contract.EngineCaps
+	EngineDiskCaps = contract.EngineDiskCaps
+	EngineOption   = contract.EngineOption
+	RootInfo       = contract.RootInfo
+	CreateETA      = contract.CreateETA
+	Progress       = contract.Progress
+)
 
 type ListResult struct {
 	RootInfo
@@ -188,18 +206,26 @@ type ListResult struct {
 }
 
 type CreateRequest struct {
+	// Engine: "" / classic is the classic engine, next the new one (fixed for the
+	// instance's life; see engine.PreviewEnv for engines still behind the preview
+	// mechanism).
+	Engine   engine.Kind
 	Language *string // Windows: host (default), preserve, or a BCP 47 tag. Applied once.
 	TimeZone *string // Windows: host (default), preserve, or an IANA name. Set once, at the first boot (regionalLaunch).
-	Index    *int    // nil = the smallest free index whose ports are free
+	Index    *int    // nil = the first free index after the highest whose ports are free; a gap before it only when none is left
 	Title    string
 	MemoryMB *int
 	CPU      *int
-	// DataPartitionGB is a data partition size the user chose (manual); nil: 自动扩盘 (avd.AutoDataPartitionGB).
+	// DataPartitionGB is a data partition size the user chose (manual); nil: the engine's default
+	// (自动扩盘 on the classic engine, the fixed avd.AutoDataPartitionGB on the new one).
 	DataPartitionGB *int
-	FPS             *int
-	Resolution      *int
-	DPI             *int    // nil / 0 = the resolution's density; else one of avd.DPIChoices
-	Orientation     *string // nil = landscape; "landscape" / "portrait"
+	// DataEncryption is the new-instance-only userdata mode. nil or empty keeps
+	// the historical encrypted default; "none" is Windows Next Play plaintext /data.
+	DataEncryption *string
+	FPS            *int
+	Resolution     *int
+	DPI            *int    // nil / 0 = the resolution's density; else one of avd.DPIChoices
+	Orientation    *string // nil = landscape; "landscape" / "portrait"
 	// NoBridge: no execution bridge (bridge.go), recorded for good. By default a new instance gets the bridge's boot
 	// marker and create's setup installs it.
 	NoBridge bool
@@ -209,6 +235,8 @@ type CreateRequest struct {
 	Timeout time.Duration
 	// Progress, when set, is told about each step of the setup (same events as StartOptions.Progress, one 0–1000 bar).
 	Progress func(Progress)
+	// LogToInstance keeps the CLI trace in the emulator log for later problem reports.
+	LogToInstance bool `json:"-"`
 	// Resume runs the setup again on instance *Index, whose setup failed; the other options are not used.
 	Resume bool
 	// filesOnly: only the files, no setup (the first start sets the instance up, as before 0.2.0). Tests.
@@ -216,9 +244,11 @@ type CreateRequest struct {
 }
 
 type UpdateRequest struct {
-	Language    *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
-	TimeZone    *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
-	Diagnostics *bool
+	ShowWindowFPS *bool
+	DeviceProfile *string
+	Language      *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
+	TimeZone      *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
+	Diagnostics   *bool
 	// BossKey: the instance's boss key ("Ctrl+Alt+Shift+1"; "" or "none" = no boss key). Takes effect at once in a
 	// running manager. Windows only.
 	BossKey    *string
@@ -237,8 +267,9 @@ type UpdateRequest struct {
 	// with DataPartitionGB.
 	DataDiskAuto bool
 	// Sound sets the sound mode from the next boot (avd.SoundKey; ModAVD/ModAVD#373).
-	Sound        *avd.SoundMode
-	AppKeepalive *bool
+	Sound                   *avd.SoundMode
+	AppKeepalive            *bool
+	SmartMemoryOptimization *bool
 }
 
 type UpdateResult struct {
@@ -250,16 +281,6 @@ type UpdateResult struct {
 	AppliesNextBoot bool `json:"applies_next_boot"`
 }
 
-type DiagnosticsCleanup struct {
-	Files int   `json:"files"`
-	Bytes int64 `json:"bytes"`
-}
-
-type DiagnosticsPreview struct {
-	Index int `json:"index"`
-	DiagnosticsCleanup
-}
-
 type DeleteResult struct {
 	Index int    `json:"index"`
 	Name  string `json:"name"`
@@ -269,7 +290,8 @@ type DeleteResult struct {
 type StartOptions struct {
 	// Window: boot with the emulator window (default headless, like AUTO-MAS silent mode). Headless: the caller wants
 	// it headless. An instance already running the other way is not adopted: errs.Busy, shut it down first (switching
-	// would take a restart). With neither, a running instance is adopted as it runs and a launch is headless.
+	// would take a restart); the new engine's window is a separate program, so --window attaches it to a running
+	// headless instance instead. With neither, a running instance is adopted as it runs and a launch is headless.
 	// Window is how the instance comes back at the end: the boots that only prepare it (the execution bridge's install
 	// and its cold boots, bridge.go) are headless, and the last one, a cold boot after a normal shutdown, has the
 	// window.
@@ -295,10 +317,20 @@ type StartOptions struct {
 	installerXStockRecovery bool
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
+	nextRestarted   bool   // one cold restart for Play setup or app root revocation
+	bootTraceReason string // diagnostic reason only for this immediate launch
+	stopTraceOrigin string // label only the immediate cold restart, not subsequent boots
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
 	creating bool
+	// noAutoTrim: the caller trims itself after this boot (disk reclaim, reclaim.go), so the boot's
+	// automatic trim is left out (autotrim.go).
+	noAutoTrim bool
 	// bridgeMarker: Start wants the execution bridge on this instance, so a launch places its boot marker first.
 	bridgeMarker bool
+	// Next never sets bridgeMarker. Only an explicit bridge command may
+	// try a new pair; it owns the instance bridge lock across cold boots.
+	nextBridgeAction string
+	nextBridgeWanted bool
 	// bridgePrep: the caller (Bridge) knows this launch installs the execution bridge, so it is headless even with
 	// Window (the install's last cold boot gets the window). Start also decides it by itself (bridgePrepLaunch).
 	bridgePrep bool
@@ -309,27 +341,16 @@ type StartOptions struct {
 	// Launch: open this app once the instance is booted and set up, and report it in StartResult.App (the instance
 	// stays up when the app cannot be opened). nil: open nothing.
 	Launch *AppTarget
-}
-
-type Progress struct {
-	Step    string // launch / boot / tune / first_boot / ime / vulkan_fix / done
-	Message string // Chinese, for people
-	Done    int
-	Total   int
-}
-
-// Percent is Done as a whole percentage of Total (0 without a Total).
-func (p Progress) Percent() int {
-	if p.Total <= 0 {
-		return 0
-	}
-	return max(0, min(100, p.Done*100/p.Total))
+	// prefetchPackage carries the validated package through the bridge's internal cold boots. They must not
+	// inherit Launch itself: only the outer Start opens the app, after the last boot has been checked.
+	prefetchPackage string
 }
 
 type StartResult struct {
 	// LanguagePending: this boot's one-time language request failed; a later start can retry it.
-	LanguagePending bool         `json:"language_pending,omitempty"`
-	Instance        InstanceInfo `json:"instance"`
+	LanguagePending    bool         `json:"language_pending,omitempty"`
+	NextBridgeRestored bool         `json:"next_bridge_restored,omitempty"`
+	Instance           InstanceInfo `json:"instance"`
 	// Launched: this call started qemu. false = it was already running; the per-boot setup ran again where safe.
 	Launched     bool    `json:"launched"`
 	BootSeconds  float64 `json:"boot_seconds"`  // from launch to sys.boot_completed (0 when already running)
@@ -340,6 +361,10 @@ type StartResult struct {
 	// ZygoteRestarted: guest library fixes (Vulkan driver, ARM translation layer) were mounted, which restarts zygote
 	// (all apps start over).
 	ZygoteRestarted bool `json:"zygote_restarted"`
+	// GuestFixes: the guest library fixes this boot actually mounted, by their short names ("Vulkan 驱动",
+	// "ARM 转译层", "图形库"); none mounted (a restart of its own, the direct chaining switch, restarts zygote
+	// without any). The warnings say why a fix is missing.
+	GuestFixes []string `json:"guest_fixes"`
 	// SetupPending: this boot's one-time setup (mounting the guest library fixes) is still owed: an app was in the
 	// foreground or a guest job ran, and mounting restarts zygote. A later start of the same boot (before the marker expires) finishes
 	// it; otherwise the next boot does.
@@ -353,9 +378,13 @@ type StartResult struct {
 	// launchWindow: the qemu this call launched has the emulator window (false for a headless launch, and when it
 	// launched nothing). A start asked for a window launches headless while the execution bridge is still to be
 	// installed (bridgePrepLaunch); its last boot gets the window.
-	launchWindow   bool
-	bridgeSnapshot *bridgeSnapshot
-	qemu           host.Process // the boot this result belongs to, including across a bridge restart
+	launchWindow      bool
+	bridgeSnapshot    *bridgeSnapshot
+	nextRestart       bool
+	bootTraceReason   string
+	nextBridgeChecked bool
+	qemu              host.Process // the boot this result belongs to, including across a bridge restart
+	launcher          host.Process // the emulator.exe this call started, named until qemu registers
 }
 
 type StopOptions struct {
@@ -368,6 +397,14 @@ type StopOptions struct {
 	BeforeShutdown func()
 	// creating: the setup's own shutdown or bridge restart, while it holds the create lock.
 	creating bool
+	// traceOrigin only labels shutdown timing; it never selects a lifecycle path.
+	traceOrigin string
+	// expect: stop only this qemu (PID and creation time). When the instance was restarted since, nothing is
+	// shut down and the result's Method is "kept".
+	expect *host.Process
+	// exactExpect also rejects an incomplete observed process identity.
+	// Used for owned headless Next bridge trials and their nested restart.
+	exactExpect bool
 }
 
 type StopResult struct {
@@ -375,11 +412,12 @@ type StopResult struct {
 	Name  string `json:"name"`
 	// Method: already_offline / graceful (Android shut down, qemu exited by itself) / sync_kill (graceful failed:
 	// sync, console kill) / console_kill (private adb unusable: console kill without sync) / launching_kill (qemu had
-	// only just been launched by a concurrent start, Android not booted, nothing to sync) / force (Force) — with
-	// "+terminate" appended when qemu had to be terminated in the end.
+	// only just been launched by a concurrent start, Android not booted, nothing to sync) / force (Force) / kept (the
+	// caller only expected another boot, which is gone: the running one was left alone) — with "+terminate"
+	// appended when qemu had to be terminated in the end.
 	Method string `json:"method"`
-	// Synced: a sync ran before qemu was ended (always true for graceful; for sync_kill, the one before the shutdown
-	// command or the one before the kill).
+	// Synced: Android shut down gracefully or a sync succeeded before qemu was ended
+	// (for sync_kill, the one before the shutdown command or the one before the kill).
 	Synced bool `json:"synced"`
 	// InterruptedCreate: this external stop requested cancellation of an active creation, including between boots.
 	InterruptedCreate bool     `json:"interrupted_create"`
@@ -398,57 +436,13 @@ type StopResult struct {
 	// before booting it again: a qemu that was terminated can take seconds to release its memory, and by then the
 	// root-identity checks no longer recognise it (its runtime file and run lock are gone first).
 	Process host.Process `json:"-"`
-}
-
-// CheckItem is one host check (AUTO-MAS precheck.PrecheckItem). ID: path / components / emulator / acceleration /
-// vulkan / disk; ports (modavd's own) only for a root whose mas-avd.json sets portBase.
-type CheckItem struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	OK       *bool  `json:"ok"` // null = could not be checked now
-	Blocking bool   `json:"blocking"`
-	Reason   string `json:"reason"`
-	Advice   string `json:"advice"`
-}
-
-type CheckOptions struct {
-	// MemoryMB is not used: host memory is not checked (check --memory and MCP memory_mb are still accepted).
-	MemoryMB int
-	// Refresh: run the acceleration check and the Vulkan probe again instead of using their cached results
-	// (AUTO-MAS run_prechecks(refresh=True), the "重新检查" button). Only long-running processes (MCP, the manager)
-	// have a cache at all.
-	Refresh bool
-}
-
-type CheckResult struct {
-	RootInfo
-	// Ready: no blocking item failed (ok == false and blocking).
-	Ready      bool              `json:"ready"`
-	Items      []CheckItem       `json:"items"`
-	Components []ComponentStatus `json:"components"`
-}
-
-// ComponentStatus mirrors root.ComponentStatus for the JSON contract.
-type ComponentStatus struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Version   string `json:"version"`
-	Build     string `json:"build"`
-	Installed bool   `json:"installed"`
-	Optional  bool   `json:"optional"`
-	LocalSDK  bool   `json:"local_sdk"`
+	// A kept QEMU had the expected PID, but at least one creation time was unavailable.
+	unverifiedQemuPID uint32
 }
 
 type ShellResult struct {
 	ExitCode int    `json:"exit_code"`
 	Output   string `json:"output"` // stdout and stderr merged
-}
-
-type InstallResult struct {
-	Index   int    `json:"index"`
-	APK     string `json:"apk"`
-	Package string `json:"package"` // from the APK manifest when readable
-	Output  string `json:"output"`  // adb install output ("Success")
 }
 
 type ServersResult struct {

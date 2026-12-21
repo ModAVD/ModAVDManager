@@ -22,7 +22,7 @@ def main() -> None:
     parser.add_argument("--case", choices=["scaled-deadline", "overflow", "lost-cancel", "lost-growth", "lost-skip", "measure-after-flush"])
     args = parser.parse_args()
     src = Path(__file__).resolve().parent.parent
-    target = src / "internal/emu/compact_policy.go"
+    target = src / "internal/emu/disk/compact_policy.go"
     original = target.read_text(encoding="utf-8")
     args.out.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "GOTOOLCHAIN": "local", "GOPROXY": "off"}
@@ -36,9 +36,9 @@ def main() -> None:
         ("lost-cancel", replace_once(original, "return context.WithCancel(ctx)",
             "return context.WithCancel(context.Background())"), "^TestCompactBudgetContext$", False),
         ("lost-growth", replace_once(original, "OnDiskDeltaBytes: after - before",
-            "OnDiskDeltaBytes: reclaimable(before, after)"), "^TestCompactResultGrowth$", False),
+            "OnDiskDeltaBytes: Reclaimable(before, after)"), "^TestCompactResultGrowth$", False),
     ]
-    disk = src / "internal/emu/disk.go"
+    disk = src / "internal/emu/disk/disk.go"
     disk_source = disk.read_text(encoding="utf-8")
     cases.append(("lost-skip", replace_once(disk_source,
         "if estimate != nil && *estimate < threshold {", "if false {"),
@@ -66,7 +66,7 @@ def main() -> None:
             overlay.write_text(json.dumps({"Replace": {str(source): str(replacement)}}), encoding="utf-8")
             run_env = {**env, "MODAVD_TEST_COMPACT_SHORT_BUDGET": "1"} if name == "scaled-deadline" else env
             run = subprocess.run([args.go, "test", f"-overlay={overlay}", "-count=1", "-v",
-                                  f"-run={pattern}", "./internal/emu"],
+                                  f"-run={pattern}", "./internal/emu/..."],
                                  cwd=src, env=run_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  encoding="utf-8", errors="replace", timeout=90)
             (args.out / f"{name}.log").write_text(run.stdout, encoding="utf-8")

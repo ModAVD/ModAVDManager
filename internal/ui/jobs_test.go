@@ -216,6 +216,20 @@ func TestCancelCreateJob(t *testing.T) {
 	}
 }
 
+func TestCanceledJobKeepsPartialResult(t *testing.T) {
+	h := newHarness(t, nil)
+	j, err := h.s.startJob(kindGameImport, 3, func(context.Context, *job, backend) (any, error) {
+		return []emu.GameImportResult{{Package: "example.game", Incomplete: true, ResourcesDone: []string{"one"}}}, errs.New(errs.Canceled, "已取消")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := h.waitJob(j.ID, stateIs(stateCanceled))
+	if got.Result == nil {
+		t.Fatalf("the partial result was dropped: %+v", got)
+	}
+}
+
 // TestStartWithWindowAndFailedJob: the manager boots with the window only (no headless option, no restart, no
 // showing or hiding windows); emu's error becomes the job's.
 func TestStartWithWindowAndFailedJob(t *testing.T) {
@@ -319,5 +333,16 @@ func TestLifetime(t *testing.T) {
 	// an Edge that exits at once handed its window over: not a close
 	if within(returned(&Window{Edge: true, Started: time.Now(), Done: closed}), 500*time.Millisecond) {
 		t.Fatal("took an Edge hand-off for a closed window")
+	}
+}
+
+func TestCreateProgressClock(t *testing.T) {
+	s := &server{hub: newHub()}
+	j := &job{view: jobView{State: stateRunning, Kind: "create"}}
+	eta := emu.CreateETA{EndMS: 50000, TotalMS: 42000}
+	s.progressFn(j)(emu.Progress{Step: "launch", Done: 250, Total: 1000, CreateETA: eta, Remaining: 31.5})
+	p := j.snapshot().Progress
+	if p == nil || p.CreateETA != eta || p.Remaining != 31.5 || p.Done != 250 {
+		t.Fatalf("job progress: %+v", p)
 	}
 }

@@ -58,7 +58,7 @@ CASES = [
      [('envKeys[:4]', 'envKeys')]),
     ("timeout arithmetic", "internal/cli/commands.go", "cli", "TestComponentsArgumentsBeforeRoot",
      [('int64(n) > int64(t.max/time.Second)', 'time.Duration(n)*time.Second > t.max')]),
-    ("component mapping", "internal/emu/check.go", "emu", "TestComponentStatusesEveryField",
+    ("component mapping", "internal/emu/precheck/types.go", "emu/precheck", "TestComponentStatusesEveryField",
      [('Build: c.Build,', 'Build: "",')]),
     ("keep stage on cancel", "internal/report/collect.go", "report", "TestCollectCanceledKeepsStage",
      [('if opt.KeepStage {\n\t\t\te.WithAdvice', 'if false {\n\t\t\te.WithAdvice')]),

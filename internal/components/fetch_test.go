@@ -39,6 +39,33 @@ func TestFetchUnsupportedPlatform(t *testing.T) {
 	}
 }
 
+// Existing Classic installations never authorize fetching the Android 14 image
+// or the old Store archive through the Windows component API.
+func TestFetchRejectsRetiredWindowsComponentsBeforeIO(t *testing.T) {
+	old := fetchGOOS
+	fetchGOOS = "windows"
+	t.Cleanup(func() { fetchGOOS = old })
+	dir := testutil.TempDir(t)
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []Options{
+		{AcceptLicense: true},
+		{AcceptLicense: true, PlayStore: true},
+		{AcceptLicense: true, PlayStore: true, EngineNext: true},
+	} {
+		o.MirrorURLs = []string{"http://127.0.0.1:1/"}
+		if res, err := Fetch(context.Background(), r, o); res != nil || errs.CodeOf(err) != errs.Usage ||
+			!strings.Contains(err.Error(), root.ClassicImageDownloadRetired) {
+			t.Errorf("options next=%t store=%t: %v", o.EngineNext, o.PlayStore, err)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("retired fetch wrote to the root: %v (%v)", entries, err)
+	}
+}
+
 func TestLicenseUnsupportedPlatform(t *testing.T) {
 	old := fetchGOOS
 	t.Cleanup(func() { fetchGOOS = old })

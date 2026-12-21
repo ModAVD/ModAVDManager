@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	// shotReuse: a capture this young is served again; several views of one instance (list thumbnail, detail) then
-	// cost one screencap.
-	shotReuse = 300 * time.Millisecond
+	// A non-live request can reuse a recent capture of the same size.
+	shotReuse        = 300 * time.Millisecond
+	thumbnailStep    = 128
+	thumbnailMaxEdge = 1024
 	// statusMaxAge: how old a polled instance list may be to decide "not booted" without asking adb.
 	statusMaxAge = 10 * time.Second
 	inputTimeout = 10 * time.Second
@@ -31,14 +32,20 @@ type shotCache struct {
 }
 
 type shotEntry struct {
-	data             []byte
-	id               string
-	at               time.Time
-	flight           *shotCall
+	full             shotImage
+	thumbnails       map[int]*shotImage
 	failureLogged    time.Time
 	rotation         *shotRotation
 	rotationRetry    time.Time
 	rotationRevision uint64
+}
+
+type shotImage struct {
+	edge   int
+	data   []byte
+	id     string
+	at     time.Time
+	flight *shotCall
 }
 
 type shotCall struct {
@@ -46,6 +53,28 @@ type shotCall struct {
 	data []byte
 	id   string
 	err  error
+}
+
+// Keep the current thumbnail size and any captures already in flight. Sizes
+// are bucketed, so a resize can neither reuse the wrong PNG nor grow the cache.
+func (e *shotEntry) image(edge int) *shotImage {
+	if edge == 0 {
+		return &e.full
+	}
+	for size, shot := range e.thumbnails {
+		if size != edge && shot.flight == nil {
+			delete(e.thumbnails, size)
+		}
+	}
+	shot := e.thumbnails[edge]
+	if shot == nil {
+		if e.thumbnails == nil {
+			e.thumbnails = make(map[int]*shotImage)
+		}
+		shot = &shotImage{edge: edge}
+		e.thumbnails[edge] = shot
+	}
+	return shot
 }
 
 func (c *shotCache) entry(i int) *shotEntry {
@@ -79,13 +108,25 @@ func (s *server) handleScreenshot(w http.ResponseWriter, r *http.Request) {
 		s.handleRawScreenshot(w, r, i, query.Get("after"))
 		return
 	}
-	data, id, err := s.screenshot(r.Context(), i, query.Has("after"))
+	edge := 0
+	if sharedMemoryScreenshots && query.Get("format") == "thumbnail" {
+		pixels, err := strconv.Atoi(query.Get("edge"))
+		if err != nil || pixels < 1 || pixels > thumbnailMaxEdge {
+			writeError(w, errs.Newf(errs.InvalidArgument, "缩略图边长必须在 1 到 %d 像素之间", thumbnailMaxEdge))
+			return
+		}
+		edge = (pixels + thumbnailStep - 1) / thumbnailStep * thumbnailStep
+	}
+	data, id, err := s.screenshot(r.Context(), i, query.Has("after"), edge)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
+	if id != "" && edge != 0 {
+		id += "-t" + strconv.Itoa(edge)
+	}
 	if id != "" && id == query.Get("after") {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -138,20 +179,20 @@ func (s *server) handleRawScreenshot(w http.ResponseWriter, r *http.Request, i i
 	w.Write(frame.pixels)
 }
 
-// Thumbnails and input validation can reuse a recent PNG and share its capture in flight.
-func (s *server) screenshot(ctx context.Context, i int, live bool) ([]byte, string, error) {
+func (s *server) screenshot(ctx context.Context, i int, live bool, edge int) ([]byte, string, error) {
 	s.shots.mu.Lock()
 	e := s.shots.entry(i)
-	if !live && e.data != nil && time.Since(e.at) < shotReuse {
-		data, id := e.data, e.id
+	shot := e.image(edge)
+	if !live && shot.data != nil && time.Since(shot.at) < shotReuse {
+		data, id := shot.data, shot.id
 		s.shots.mu.Unlock()
 		return data, id, nil
 	}
-	call := e.flight
+	call := shot.flight
 	if call == nil {
 		call = &shotCall{done: make(chan struct{})}
-		e.flight = call
-		go s.capture(i, e, call)
+		shot.flight = call
+		go s.capture(i, e, shot, call)
 	}
 	s.shots.mu.Unlock()
 	select {
@@ -162,17 +203,17 @@ func (s *server) screenshot(ctx context.Context, i int, live bool) ([]byte, stri
 	}
 }
 
-func (s *server) capture(i int, e *shotEntry, call *shotCall) {
+func (s *server) capture(i int, e *shotEntry, shot *shotImage, call *shotCall) {
 	s.shots.mu.Lock()
 	revision := e.rotationRevision
 	s.shots.mu.Unlock()
-	data, id, err := s.captureOnce(i, e)
+	data, id, err := s.captureOnce(i, e, shot)
 	s.shots.mu.Lock()
-	e.flight = nil
+	shot.flight = nil
 	if err != nil {
-		e.data = nil
+		shot.data = nil
 	} else if revision == e.rotationRevision {
-		e.data, e.id, e.at = data, id, time.Now()
+		shot.data, shot.id, shot.at = data, id, time.Now()
 		e.failureLogged = time.Time{}
 	}
 	s.shots.mu.Unlock()
@@ -185,11 +226,11 @@ func notBooted(i int) error {
 	return errs.Newf(errs.Busy, "实例 %d 没有开机", i).WithAdvice("开机后再看画面")
 }
 
-func (s *server) captureOnce(i int, e *shotEntry) ([]byte, string, error) {
+func (s *server) captureOnce(i int, e *shotEntry, shot *shotImage) ([]byte, string, error) {
 	if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok && !in.Running {
 		return nil, "", notBooted(i)
 	}
-	data, id, err := s.capturePlatformFrame(i, e)
+	data, id, err := s.capturePlatformFrame(i, e, shot)
 	if err != nil {
 		return nil, "", s.screenshotError(s.ctx, i, e, err)
 	}
@@ -225,10 +266,10 @@ func (s *server) screenshotError(ctx context.Context, i int, e *shotEntry, err e
 	return errs.New(errs.Internal, "取不到画面").WithAdvice("到顶栏「组件」检查共享内存截图组件和设置")
 }
 
-func (s *server) captureSharedFrame(i int, e *shotEntry) ([]byte, string, error) {
+func (s *server) captureSharedFrame(i int, e *shotEntry, shot *shotImage) ([]byte, string, error) {
 	var cached []byte
 	frame, angle, id, err := s.readSharedFrame(i, e, mxFmtBGRA, func(id string) bool {
-		cached = s.cachedSharedFrame(e, id)
+		cached = s.cachedSharedFrame(shot, id)
 		return cached != nil
 	})
 	if err != nil {
@@ -237,7 +278,7 @@ func (s *server) captureSharedFrame(i int, e *shotEntry) ([]byte, string, error)
 	if cached != nil {
 		return cached, id, nil
 	}
-	data, err := frame.png(angle)
+	data, err := frame.png(angle, shot.edge)
 	return data, id, err
 }
 
@@ -277,11 +318,11 @@ func (s *server) readSharedFrame(i int, e *shotEntry, format uint32, reusable fu
 	}
 }
 
-func (s *server) cachedSharedFrame(e *shotEntry, id string) []byte {
+func (s *server) cachedSharedFrame(shot *shotImage, id string) []byte {
 	s.shots.mu.Lock()
 	defer s.shots.mu.Unlock()
-	if id != "" && e.id == id {
-		return e.data
+	if id != "" && shot.id == id {
+		return shot.data
 	}
 	return nil
 }
@@ -367,7 +408,7 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 	if body.Type == "tap" {
 		// Config describes the next boot. A running guest may still use the previous
 		// preset, so validate against the current screenshot dimensions.
-		data, _, err := s.screenshot(r.Context(), i, false)
+		data, _, err := s.screenshot(r.Context(), i, false, 0)
 		if err != nil {
 			writeError(w, err)
 			return

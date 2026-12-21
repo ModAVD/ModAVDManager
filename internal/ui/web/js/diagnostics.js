@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { openDialog, toast, toastError, copyText } from './ui.js';
 import { fmtBytes, label } from './format.js';
 import { fold } from './fold.js';
+import { hasNextEngine } from './images.js';
 import * as A from './actions.js';
 
 // before a package exists; afterwards the panel shows the note that came with it (what is inside, what may be shared)
@@ -62,19 +63,22 @@ function licenseURL(source, urls) {
 let licenseCtl = null;
 
 // ---- Google Play 商店服务 (API.md "Google Play 商店"): the root's five files of the optional store, which an instance's
-// 「补全 Google Play 商店」 puts in. 补全组件 downloads them when its box is ticked (Google's Play image, only the five
-// files are kept); 「使用我自己的文件…」 imports that image's zip or the five files the user already has.
+// 「补全 Google Play 商店」 puts in. Hosts still offering downloads take only the five files from Google's Play image.
+// 「使用我自己的文件…」 imports that image's ZIP or the five files the user already has without a download.
 const STORE_FROM = { download: t('从 Google 官方下载'), import: t('用自己的文件导入') };
 const MAX_IMPORT = 8; // the server's limit: the five files and the zip, with room for one given twice
 let upload = null; // {n, bytes} while an import's files are being handed to the server
 
 export const storeStatus = () => (S.components && S.components.play_store) || null;
 export const ksuStatus = () => (S.components && S.components.kernelsu) || null;
+const nextHost = () => hasNextEngine(S.list);
 const storeArchive = () => (storeStatus() || {}).archive || 'x86_64-34_r14.zip';
 const storeDownload = () => `${(((storeStatus() || {}).download_bytes || 1510752654) / 1e9).toFixed(1)} GB`;
-const storeInstallNote = () => (storeStatus() || {}).install_supported === false
-  ? t('当前平台尚未开放实例内安装与移除。')
-  : t('新建的实例不带商店，要用的实例在「更多操作」里补全。');
+function storeInstallNote() {
+  if ((storeStatus() || {}).install_supported === false) return t('当前平台尚未开放实例内安装与移除。');
+  if (nextHost()) return t('可在已有安卓 14 实例的「更多操作」里补全商店。');
+  return t('新建的经典实例不带商店，要用的实例在「更多操作」里补全。');
+}
 
 function storeReadyText(st) {
   const bits = [STORE_FROM[st.source], st.version && `r${st.version}`].filter(Boolean);
@@ -177,13 +181,15 @@ export function ksuBox() {
   b.note = h('p', { class: 'store-note' });
   b.risk = ksuRiskNote();
   b.links = h('ul', { class: 'ksu-files' });
-  ({ el: b.el, sum: b.sum } = fold('opt-row', [h('span', { class: 'row-title', text: t('KernelSU 组件（实验）') }), b.pill],
+  ({ el: b.el, sum: b.sum } = fold('opt-row', [b.title = h('span', { class: 'row-title' }), b.pill],
     h('div', { class: 'fold-body' }, b.state, b.missing, b.note, b.risk, b.running, b.err, b.choose, b.links), b.input));
   fillKSUBox(b);
   return b;
 }
 
 export function fillKSUBox(b) {
+  // the list may be read after the box is built, so the name is set on every fill
+  setText(b.title, nextHost() ? t('KernelSU 组件（实验，安卓 14 实例用）') : t('KernelSU 组件（实验）'));
   const st = ksuStatus();
   const ready = !!(st && st.ready);
   const imp = activeJob('ksu-import');
@@ -229,6 +235,89 @@ export function fillKSUBox(b) {
   }
 }
 
+// ---- 0.51 preview leftovers: the Android 17 debug image and play-store-next ----
+// The server lists them only when no instance still boots on the debug image
+// (API.md "旧组件清理"). They are deleted only after the confirmation below.
+const LEGACY_NAMES = { 'system-image': t('Android 17 调试版系统镜像'), 'play-store': t('商店组件（play-store-next）') };
+const legacyName = (it) => LEGACY_NAMES[it.id] || it.name || it.id;
+
+function legacyBox() {
+  const b = { items: [], bytes: 0, blocked: false, busy: false };
+  b.list = h('ul', { class: 'legacy-list' });
+  b.sum = h('p', { class: 'f-hint' });
+  b.btn = btn('btn btn-danger-ghost btn-sm', [icon('trash'), t('清理…')], () => confirmLegacy(b));
+  b.err = h('div', { class: 'form-error', role: 'alert', hidden: true });
+  b.el = h('div', { class: 'store-opt legacy-opt', hidden: true },
+    h('div', { class: 'f-label', text: t('可以清理的旧组件') }),
+    b.list, b.sum, h('div', { class: 'diag-actions' }, b.btn), b.err);
+  b.render = () => {
+    b.el.hidden = b.blocked || !b.items.length;
+    b.list.replaceChildren(...b.items.map((it) =>
+      h('li', { text: legacyName(it) + colon() + fmtBytes(it.bytes) })));
+    setText(b.sum, t('共可腾出 {size}。', { size: fmtBytes(b.bytes) }));
+    b.btn.disabled = b.busy;
+  };
+  b.refresh = async () => {
+    // Never let a failed refresh offer the old confirmation again.
+    b.items = [];
+    b.bytes = 0;
+    b.render();
+    const st = await api.get('/api/components/legacy');
+    b.items = (st && st.items) || [];
+    b.bytes = (st && st.bytes) || 0;
+    b.blocked = !!(st && st.blocked);
+    b.render();
+  };
+  // An initial failure only leaves the block out: the dialog itself still works.
+  b.refresh().catch(() => {});
+  return b;
+}
+
+function legacyPruneError(e) {
+  const details = e.details || {};
+  if (!details.failed_component) return e;
+  const removed = (details.removed_components || '').split(',').filter(Boolean).map(id => legacyName({ id }));
+  const done = removed.length ? t('已删除{names}', { names: removed.join(enumComma()) }) + stop() + gap() : '';
+  const name = legacyName({ id: details.failed_component });
+  return { message: done + t('未能删除{name}：{reason}', { name, reason: e.message }), advice: e.advice };
+}
+
+function confirmLegacy(b) {
+  if (b.busy || !b.items.length) return;
+  // Capture exactly what the user sees, not a later refresh of the list.
+  const ids = b.items.map(it => it.id);
+  const names = b.items.map(legacyName).join(enumComma());
+  const ok = btn('btn btn-danger', t('删除'), async () => {
+    b.busy = true;
+    b.err.hidden = true;
+    b.render();
+    ok.disabled = true;
+    try {
+      const res = await api.post('/api/components/prune-legacy', { ids });
+      const size = fmtBytes((res && res.removed_bytes) || 0);
+      const deleted = ((res && res.removed) || []).map(legacyName).join(enumComma());
+      const title = deleted ? t('已删除{names}', { names: deleted }) : t('没有删除旧组件');
+      toast({ tone: 'ok', title, text: t('腾出 {size}。', { size }) });
+    } catch (e) {
+      const error = legacyPruneError(e);
+      showError(b.err, error);
+      toastError(error);
+    } finally {
+      // Even an error can mean some directories are gone. A retry must
+      // start with a new preview and a new confirmation.
+      d.close();
+      b.busy = false;
+      await b.refresh().catch(toastError);
+    }
+  });
+  const d = openDialog({
+    title: t('删除这些旧组件？'), alert: true, cls: 'dlg-update',
+    body: h('div', { class: 'dlg-body' },
+      h('p', { text: t('将删除 {names}，共 {size}。删除后不能恢复。', { names, size: fmtBytes(b.bytes) }) })),
+    actions: { ok },
+  });
+}
+
 // storeBox: the store's part of 补全组件 (mode 'fetch': a box to tick, checked to start with when asked) and of
 // 组件's 可选组件 (mode 'check': its own row with 下载…). Both offer 「使用我自己的文件…」 and show an import that runs or
 // failed. fillStoreBox updates it from S; b.wanted() says whether the fetch should take the store along.
@@ -259,11 +348,12 @@ export function storeBox(mode, checked) {
     b.el = h('div', { class: 'store-opt' }, b.choose, b.state, b.running, b.err, b.input);
   } else {
     // 组件's 可选组件: a row of that list, its name and its pill; unfolded, what it is and its two buttons
+    b.title = h('span', { class: 'row-title' });
     b.pill = h('span', { class: 'pill tone-idle', text: t('没有') });
     b.get = btn('btn btn-secondary btn-sm', [icon('download'), t('下载…')], () => { if (b.get.getAttribute('aria-disabled') !== 'true') openComponentFetch({ playStore: true }); });
     b.choose = h('div', { class: 'diag-actions' }, b.get, b.own);
     b.note = h('p', { class: 'store-note' });
-    ({ el: b.el, sum: b.sum } = fold('opt-row', [h('span', { class: 'row-title', text: t('Google Play 商店服务') }), b.pill],
+    ({ el: b.el, sum: b.sum } = fold('opt-row', [b.title, b.pill],
       h('div', { class: 'fold-body' }, b.note, b.state, b.running, b.err, b.choose), b.input));
   }
   b.wanted = () => mode === 'fetch' && !!b.box.checked && !b.box.disabled && !(storeStatus() || {}).ready;
@@ -280,9 +370,15 @@ export function fillStoreBox(b) {
   const last = imp ? null : latestJob('playstore-import');
   const failed = b.local || (last && last.state === 'failed' ? last.error || {} : null);
   b.choose.hidden = ready;
+  // Windows (the new engine) no longer downloads the Android 14 image or the store files taken from it
+  const retired = nextHost();
   if (b.label) setText(b.label, t('同时补全 Google Play 商店服务（约 {size}，可选）', { size: storeDownload() }));
-  setText(b.note, t('从 Google 官方下载 Google Play 版系统镜像（约 {size}），同样受许可协议约束，只保留商店的五个文件；也可导入 {file} 或五个文件。{note}', { size: storeDownload(), file: storeArchive(), note: storeInstallNote() }));
+  setText(b.note, retired
+    ? t('安卓 14 的商店组件已不再提供下载；可以导入已持有的 {file} 或五个文件。{note}', { file: storeArchive(), note: storeInstallNote() })
+    : t('从 Google 官方下载 Google Play 版系统镜像（约 {size}），同样受许可协议约束，只保留商店的五个文件；也可导入 {file} 或五个文件。{note}', { size: storeDownload(), file: storeArchive(), note: storeInstallNote() }));
   if (b.mode === 'check') {
+    setText(b.title, retired ? t('{name}（安卓 14 实例用）', { name: t('Google Play 商店服务') }) : t('Google Play 商店服务'));
+    b.get.hidden = retired;
     const own = !!(imp || b.mine);
     setText(b.pill, cap(own ? t('进行中') : ready ? t('已就绪') : st ? t('没有') : t('未知')));
     b.pill.className = 'pill tone-' + (own ? 'warn' : ready ? 'ok' : 'idle');
@@ -313,10 +409,19 @@ export function fillStoreBox(b) {
 
 // 补全组件: pick the source, read the license that source serves, agree, the job starts. The dialog opens at once
 // with the saved source, so a source that cannot be reached shows its error here and another one can be picked.
-// opts.playStore ticks 「同时补全 Google Play 商店服务」 to start with (电脑检查's 下载…). Called as a click handler
-// too (opts is the event then).
+// Windows downloads the Next image only (Android 14 is retired); a host without the new engine keeps its classic table,
+// store download included (opts.playStore ticks 「同时补全 Google Play 商店服务」 to start with, 电脑检查's 下载…).
+// opts.engine names the table ('next': the API 37 image). Called as a click handler too (opts is the event then).
 export function openComponentFetch(opts) {
+  if (S.list?.manual_sdk_advice) {
+    toast({ tone: 'info', title: t('必需组件'), text: S.list.manual_sdk_advice });
+    return;
+  }
   if (licenseCtl) return;
+  const asked = opts && typeof opts === 'object' ? opts : {};
+  const hasNext = nextHost();
+  const kind = asked.engine ? String(asked.engine) : hasNext ? 'next' : 'classic';
+  if (kind === 'classic' && hasNext) return; // Windows: Android 14 downloads are retired
   const running = activeJob('components') || activeJob('playstore-import');
   if (running) {
     toast({ tone: 'info', title: running.kind === 'components' ? t('组件正在补全') : t('正在导入 Google Play 商店的文件'), text: progressText(running) });
@@ -329,6 +434,7 @@ export function openComponentFetch(opts) {
   const customCtl = h('div', { class: 'f-ctl', hidden: true }, custom,
     h('p', { class: 'f-hint', text: t('一个或几个 HTTP(S) 目录地址，用逗号分开，按顺序试。不管从哪里下载，文件都按管理器里写好的校验值核对。') }));
   const fields = h('div', { class: 'fields' },
+    kind === 'next' && h('p', { class: 'f-hint', text: t('这次下载 API 37 Google Play 系统镜像（约 2.2 GB），自带商店。KernelSU 随 ModAVD 整包提供。') }),
     h('label', { class: 'f-label', for: 'lic-src', text: t('下载源') }),
     h('div', { class: 'f-ctl' }, select,
       h('p', { class: 'f-hint', id: 'lic-src-note', text: t('同意并下载时会记住所选下载源，modavd components fetch 也用它。') })),
@@ -390,9 +496,10 @@ export function openComponentFetch(opts) {
     agree.disabled = select.disabled = custom.disabled = true;
     const body = { source: p.source, mirror_urls: p.urls };
     const fetchBody = { accept_license: true, ...body, license_sha256: shown.sha };
+    if (kind === 'next' || asked.engine) fetchBody.engine = kind;
     try {
       await api.put('/api/components/source', body);
-      if (store.wanted()) fetchBody.play_store = true;
+      if (kind !== 'next' && store?.wanted()) fetchBody.play_store = true;
       await startJob(api.post('/api/components/fetch', fetchBody));
       d.close();
     } catch (e) {
@@ -404,15 +511,16 @@ export function openComponentFetch(opts) {
   custom.addEventListener('change', load);
   custom.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); load(); } });
 
-  // the optional Google Play Store, under the license it is fetched under too
-  const store = storeBox('fetch', opts && opts.playStore === true);
+  // only the classic table has the store: the new engine's image comes with it
+  const store = kind === 'next' ? null : storeBox('fetch', asked.playStore === true);
+  const legacy = legacyBox();
   const d = openDialog({
     title: t('Android 软件开发套件许可协议'), sub: t('组件由 Google 提供。先选下载源，读完从它取到的许可协议再决定。'), cls: 'dlg-update', light: true,
-    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store.el),
+    body: h('div', { class: 'dlg-body diag-license-body' }, fields, status, note, text, store?.el, legacy.el),
     actions: { left: btn('btn btn-ghost', t('不同意'), () => d.close()), cancel: false, ok: agree },
   });
   licenseCtl = d;
-  const un = subscribe(() => fillStoreBox(store));
+  const un = subscribe(() => { if (store) fillStoreBox(store); });
   d.onClose.push(() => {
     licenseCtl = null;
     seq++;
@@ -451,6 +559,13 @@ export function createExportPanel() {
   attr(pickHead, 'aria-expanded', 'false');
   pickFold.addEventListener('toggle', () => attr(pickHead, 'aria-expanded', pickFold.open ? 'true' : 'false'));
   const pick = h('div', { class: 'group export-pick', hidden: true }, pickFold);
+  // Use the manager's capability, not the browser's OS. A missing or pending /api/info keeps this hidden.
+  // On supported hosts, gray it out with a reason until a running instance is selected.
+  const bugBox = h('input', { type: 'checkbox', id: 'export-bugreport', 'aria-describedby': 'export-bugreport-h' });
+  const bugNote = h('p', { class: 'f-hint', id: 'export-bugreport-h', hidden: true });
+  const bugReport = h('div', { class: 'export-bugreport', hidden: true },
+    h('label', { class: 'checkbox' }, bugBox, h('span', { text: t('附带完整系统报告（较大，含更多隐私，只放进 crash 文件夹）') })),
+    bugNote);
   let recent = null;
   let posting = false;
   const collectBtn = btn('btn btn-secondary', [icon('file'), t('导出日志')], async () => {
@@ -458,8 +573,10 @@ export function createExportPanel() {
     posting = true;
     render();
     const instances = [...rows].filter(([, row]) => row.check.checked).map(([id]) => id);
+    const body = { instances };
+    if (S.info?.bug_report_supported === true && bugBox.checked) body.bug_report = true;
     try {
-      await startJob(api.post('/api/diag/collect', { instances }));
+      await startJob(api.post('/api/diag/collect', body));
     } catch (e) { toastError(e); }
     finally { posting = false; render(); }
   });
@@ -480,7 +597,7 @@ export function createExportPanel() {
   const privacy = h('p', { class: 'f-hint diag-privacy', text: PRIVACY_BEFORE });
 
   const scope = h('p', { class: 'f-hint', hidden: true });
-  const body = h('div', null, buttons, scope, pick, collectRunning, collectResult, privacy);
+  const body = h('div', null, buttons, scope, pick, bugReport, collectRunning, collectResult, privacy);
   const render = () => {
     const failed = !S.list && S.loadError;
     setText(scope, failed ? t('实例列表读取失败，只导出电脑和组件信息。') : '');
@@ -500,6 +617,12 @@ export function createExportPanel() {
     pick.hidden = !insts.length;
     setText(pickText, instanceSummary(ticked.map(label), insts.length));
     const cj = activeJob('collect-info');
+    bugReport.hidden = S.info?.bug_report_supported !== true;
+    const canBug = !bugReport.hidden && ticked.some(inst => inst.running);
+    bugBox.disabled = posting || !!cj || !canBug;
+    if (!canBug) bugBox.checked = false;
+    bugNote.hidden = bugReport.hidden || canBug;
+    if (!bugNote.hidden) setText(bugNote, t('没有在运行的实例，不能附带完整系统报告。'));
     collectBtn.disabled = posting || !!cj || (!S.list && !S.loadError) || !recent;
     collectRunning.hidden = !cj;
     if (cj) {
@@ -529,7 +652,7 @@ function collectRows(j) {
   const r = j.result;
   if (j.state !== 'done' || !r) return [];
   const rows = [h('p', { class: 'diag-path', text: r.zip_size ? t('问题包：{path}（{size}）', { path: r.zip_path || t('已生成'), size: r.zip_size }) : t('问题包：{path}', { path: r.zip_path || t('已生成') }) })];
-  if (r.zip_bytes > GITHUB_ATTACH) rows.push(h('p', { class: 'f-hint tone-warn export-too-big', text: t('超过 GitHub Issue 附件上限 25 MB：可以少选几台实例再导出，或者删掉包里的 mas、crash 文件夹再上传。') }));
+  if (r.zip_bytes > GITHUB_ATTACH) rows.push(h('p', { class: 'f-hint tone-warn export-too-big', text: t('超过 GitHub Issue 附件上限 25 MB：可以少选几台实例再导出，或者删掉包里的 mas、crash 文件夹和 logs 下的 mas_*-crashdumps 文件夹再上传。') }));
   rows.push(h('div', { class: 'diag-actions' }, btn('btn btn-ghost', [icon('folder'), t('在资源管理器里显示')],
     () => api.post('/api/open', { what: 'collect-info', job: j.id }).catch(toastError))));
   if (r.sections?.length) rows.push(h('ul', { class: 'diag-sections' }, ...r.sections.map((x) => h('li', { class: x.error ? 'tone-err' : 'tone-ok', text: x.name + colon() + (x.error || t('完成')) }))));

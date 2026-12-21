@@ -9,15 +9,19 @@ import (
 
 var keymapCommand = &command{
 	name:     "keymap",
-	args:     "version | validate [--exchange] | capabilities <i> | get <i> | save <i> --expect-revision N | import <i> --expect-revision N | replace <i> --expect-revision N --profile ID | undo-replace <i> --expect-revision N | export <i> [--profile ID] | sources [--vendor ID [--source-install ID [--source-index N]]] | preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]",
+	args:     "version | validate [--exchange] | preview-ldplayer-macro | capabilities <i> | get <i> | save <i> --expect-revision N [--upgrade-v2] | import <i> --expect-revision N [--upgrade-v2] | replace <i> --expect-revision N --profile ID [--upgrade-v2] | undo-replace <i> --expect-revision N | restore-v1 <i> --expect-revision N [--disable-mapping] | export <i> [--profile ID | --macro ID | --macros] | sources [--vendor ID [--source-install ID [--source-index N]]] | preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]",
 	summary:  "管理实例的按键方案",
-	details:  "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。sources 逐级列出本机厂商安装、实例和方案。preview-import 从标准输入预览，或使用 --source-install、--source-index 和 --source-file 选择本机方案。import 复用预览选项，本机方案还需要 --source-hash，部分转换须加 --allow-partial。",
+	details:  "get 读取实例文件。save 从标准输入读入完整草稿，import 从标准输入读入原生交换文件并添加独立副本。replace 替换指定方案并保留一次撤销，undo-replace 恢复方案。export 导出方案或独立宏。首次写入宏库加 --upgrade-v2 备份并升级，restore-v1 恢复升级前的方案。preview-ldplayer-macro 从标准输入检查单条雷电宏文本。validate 校验标准输入，--exchange 校验原生交换文件。命令输出 UTF-8 JSON。sources 逐级列出本机厂商安装、实例和方案。preview-import 从标准输入预览，或使用 --source-install、--source-index 和 --source-file 选择本机方案。import 复用预览选项，本机方案还需要 --source-hash，部分转换须加 --allow-partial。",
 	posNames: []string{"操作", "实例编号"},
 	minPos:   1,
 	maxPos:   2,
 	flags: []flagSpec{
 		{"expect-revision", kindString, "N", "读取时的版本号"},
 		{"profile", kindString, "ID", "要导出或替换的方案 ID"},
+		{"macro", kindString, "ID", "要单独导出的宏 ID"},
+		{"macros", kindBool, "", "单独导出全部宏"},
+		{"upgrade-v2", kindBool, "", "备份旧方案并允许首次写入 v2 宏库"},
+		{"disable-mapping", kindBool, "", "仅用于 restore-v1，恢复方案但不启用或选中任何方案"},
 		{"exchange", kindBool, "", "校验原生交换文件"},
 		{"vendor", kindString, "mumu|ldplayer", "厂商方案来源"},
 		{"source-install", kindString, "ID", "厂商安装 ID"},
@@ -40,13 +44,16 @@ func runKeymap(c *cmdCtx) (any, error) {
 	inv := c.inv
 	action := inv.pos[0]
 	switch action {
-	case "version", "validate", "get", "save", "import", "replace", "undo-replace", "export", "preview-import", "capabilities", "sources":
+	case "version", "validate", "get", "save", "import", "replace", "undo-replace", "restore-v1", "export", "preview-import", "capabilities", "sources", "window-load", "preview-ldplayer-macro":
 	default:
 		return nil, errs.New(errs.Usage, "不认识的按键方案操作").WithAdvice(inv.cmd.usageAdvice())
 	}
-	needsInstance := action != "version" && action != "validate" && action != "preview-import" && action != "sources"
-	needsInput := action == "validate" || action == "save" || action == "import" || action == "replace" || action == "preview-import"
-	writes := action == "save" || action == "import" || action == "replace" || action == "undo-replace"
+	needsInstance := action != "version" && action != "validate" && action != "preview-import" && action != "sources" && action != "preview-ldplayer-macro"
+	needsInput := action == "validate" || action == "save" || action == "import" || action == "replace" ||
+		action == "preview-import" || action == "window-load" || action == "preview-ldplayer-macro"
+	writes := action == "save" || action == "import" || action == "replace" || action == "undo-replace" || action == "restore-v1"
+	options := keymap.WriteOptions{Upgrade: inv.boolOpt("upgrade-v2")}
+	macros := inv.isSet("macro") || inv.boolOpt("macros")
 	profile := inv.strOpt("profile")
 	vendor := inv.isSet("vendor")
 	selection := keymap.VendorSelection{
@@ -56,6 +63,10 @@ func runKeymap(c *cmdCtx) (any, error) {
 	selected := inv.isSet("source-install") || inv.isSet("source-index") || inv.isSet("source-file") || inv.isSet("source-hash")
 	reference := inv.isSet("width") || inv.isSet("height") || inv.isSet("rotation") || inv.isSet("keyboard-layout")
 	if (action != "preview-import" && (len(inv.pos) == 2) != needsInstance) ||
+		macros && (action != "export" || inv.isSet("profile")) ||
+		inv.isSet("macro") && (inv.strOpt("macro") == "" || inv.isSet("macros")) ||
+		inv.isSet("upgrade-v2") && (vendor || action != "save" && action != "import" && action != "replace") ||
+		inv.isSet("disable-mapping") && action != "restore-v1" ||
 		inv.isSet("candidate-hash") && (!vendor || action != "import" || inv.strOpt("candidate-hash") == "") || inv.isSet("expect-revision") != writes ||
 		inv.isSet("exchange") && action != "validate" || inv.isSet("profile") && action != "export" && action != "replace" ||
 		(inv.isSet("profile") || action == "replace") && profile == "" ||
@@ -69,16 +80,23 @@ func runKeymap(c *cmdCtx) (any, error) {
 		return nil, errs.New(errs.Usage, "按键方案操作的参数不匹配").WithAdvice(inv.cmd.usageAdvice())
 	}
 	if needsInput && !selected && c.deps.stdinTerminal(c.stdin) {
+		if action == "preview-ldplayer-macro" {
+			return nil, errs.New(errs.Usage, "请从标准输入传入 UTF-8 雷电宏文本")
+		}
 		return nil, errs.New(errs.Usage, "请从标准输入传入 UTF-8 JSON 文件")
 	}
 	if action == "version" {
 		return struct {
-			SchemaVersion int `json:"schemaVersion"`
-			MaxBytes      int `json:"maxBytes"`
-		}{keymap.SchemaVersion, keymap.MaxBytes}, nil
+			SchemaVersion    int `json:"schemaVersion"`
+			MaxSchemaVersion int `json:"maxSchemaVersion"`
+			MaxBytes         int `json:"maxBytes"`
+		}{keymap.SchemaVersion, keymap.MacroVersion, keymap.MaxBytes}, nil
 	}
 	if action == "sources" {
 		return keymap.ListVendorSources(inv.strOpt("vendor"), selection.Install, selection.Index)
+	}
+	if action == "preview-ldplayer-macro" {
+		return keymap.PreviewLDPlayerMacro(c.stdin)
 	}
 	var opts keymap.VendorOptions
 	if vendor {
@@ -116,6 +134,8 @@ func runKeymap(c *cmdCtx) (any, error) {
 	switch action {
 	case "capabilities":
 		return keymap.CapabilitiesFor(r, i)
+	case "window-load":
+		return keymap.WindowSnapshot(c.ctx, r, i, c.stdin)
 	case "preview-import":
 		return selection.PreviewForInstance(c.stdin, opts, r, i, false, "")
 	case "get":
@@ -125,7 +145,7 @@ func runKeymap(c *cmdCtx) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return keymap.Save(c.ctx, r, i, expected, doc)
+		return options.Save(c.ctx, r, i, expected, doc)
 	case "import", "replace":
 		var exchange keymap.Exchange
 		if vendor {
@@ -149,15 +169,23 @@ func runKeymap(c *cmdCtx) (any, error) {
 			return nil, err
 		}
 		if action == "replace" {
-			return keymap.Replace(c.ctx, r, i, expected, profile, exchange)
+			return options.Replace(c.ctx, r, i, expected, profile, exchange)
 		}
-		return keymap.Import(c.ctx, r, i, expected, exchange)
+		return options.Import(c.ctx, r, i, expected, exchange)
 	case "undo-replace":
 		return keymap.UndoReplacement(c.ctx, r, i, expected)
+	case "restore-v1":
+		if inv.boolOpt("disable-mapping") {
+			return keymap.RestoreV1Disabled(c.ctx, r, i, expected)
+		}
+		return keymap.RestoreV1(c.ctx, r, i, expected)
 	case "export":
 		doc, err := keymap.Load(r, i)
 		if err != nil {
 			return nil, err
+		}
+		if macros {
+			return keymap.ExportMacro(doc, inv.strOpt("macro"))
 		}
 		return keymap.Export(doc, profile)
 	default:

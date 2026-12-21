@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 )
 
@@ -140,7 +141,7 @@ func TestGuestKeyWriteNeedsBothCapabilitiesAndTarget(t *testing.T) {
 			}
 			draft := escapeDocument()
 			draft.Enabled = false
-			err := caps.checkGuestKeyWrite(emptyDocument(), &draft)
+			err := caps.checkGuestKeyWrite(emptyDocument(), &draft, engine.Classic)
 			if tt.mutate == nil {
 				if err != nil || draft.ActiveProfileID != "escape" {
 					t.Fatalf("supported write: %+v %v", draft, err)

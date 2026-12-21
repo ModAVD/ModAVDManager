@@ -20,7 +20,7 @@ func TestRealDiagBackendRejectsDeclinedLicense(t *testing.T) {
 		return &components.Result{}, nil
 	}
 	b := newRealDiagBackend(&root.Root{Dir: `C:\root`}, logx.Nop())
-	if _, err := b.Fetch(context.Background(), false, false, components.SourceSettings{}, fakeHash, nil); err == nil || calls != 0 {
+	if _, err := b.Fetch(context.Background(), false, false, false, components.SourceSettings{}, fakeHash, nil); err == nil || calls != 0 {
 		t.Fatalf("declined license: err=%v calls=%d", err, calls)
 	}
 }
@@ -46,7 +46,7 @@ func TestRealDiagBackendPassesSourceAndLicenseHash(t *testing.T) {
 		{Mirror: "google", Set: true},
 		{MirrorURLs: []string{"https://a.example/x/", "https://b.example/y/"}, Set: true},
 	} {
-		if _, err := b.Fetch(context.Background(), true, false, s, fakeHash, nil); err != nil {
+		if _, err := b.Fetch(context.Background(), true, false, false, s, fakeHash, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,6 +61,26 @@ func TestRealDiagBackendPassesSourceAndLicenseHash(t *testing.T) {
 	}
 	if want := "debug 许可协议全文|info 下载源：测试"; !strings.HasPrefix(strings.Join(lines, "|"), want) {
 		t.Fatalf("log lines %q, want them to start with %q", lines, want)
+	}
+}
+
+// Engine next reaches components.Fetch only when the request asked for it.
+func TestRealDiagBackendPassesEngine(t *testing.T) {
+	old := diagFetch
+	t.Cleanup(func() { diagFetch = old })
+	var got []components.Options
+	diagFetch = func(_ context.Context, r *root.Root, o components.Options) (*components.Result, error) {
+		got = append(got, o)
+		return &components.Result{Root: r.Dir}, nil
+	}
+	b := newRealDiagBackend(&root.Root{Dir: `C:\root`}, logx.Nop())
+	for _, next := range []bool{false, true} {
+		if _, err := b.Fetch(context.Background(), true, false, next, components.SourceSettings{}, fakeHash, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 2 || got[0].EngineNext || !got[1].EngineNext {
+		t.Fatalf("EngineNext: %+v", got)
 	}
 }
 

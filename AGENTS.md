@@ -9,13 +9,13 @@
 ## 目录
 
 - 根目录的 `main.go` 是命令行和 MCP 服务 `modavd.exe` 的入口，`cmd/modavd-gui/` 是图形管理器 `ModAVD.exe` 的入口，`cmd/modavd-proxyd/` 是装进实例里的按应用代理（客体一侧，Linux）。`internal/` 是它们的实现。
-- `build.ps1` 负责构建（输出 `out\tools\modavd.exe`、`out\ModAVD.exe`），`release/` 保存管理器各版的发布说明和校验和，`changelog.d/` 保存发版条目（见 `changelog.d/README.md`），`scripts/` 放页面脚本的 Node 测试、仓库检查和测量脚本。
+- `build.ps1` 负责构建（输出 `out\tools\modavd.exe`、`out\ModAVD.exe`），`release/` 保留旧版的发布说明和校验和（新版本由 CI 生成），`changelog.d/` 保存发版条目（见 `changelog.d/README.md`），`scripts/` 放页面脚本的 Node 测试、仓库检查和测量脚本。
 - Wails v3 单独升级，不并入每月的 Go 模块依赖更新；升级后按 Windows 窗口核对清单重新验证。
 
 ## 测试
 
 - 改 Go 代码至少运行 `go vet ./...` 和 `go test ./...`，`gofmt -l .` 不能有输出。再分别设 `GOOS=darwin GOARCH=arm64`、`GOOS=linux GOARCH=amd64` 跑 `go vet ./...`；设了 `GOOS` 只跑 `go vet`，不跑 `go test`。
-- CI（`.github/workflows/ci.yml`）在 Windows 上还会跑 `scripts/` 里的一部分 Node 测试、`build.ps1`、隐私扫描、提交作者检查和 Python 脚本测试，在 macOS、Ubuntu 上跑 `go vet`、`go test`。改了 `internal/ui/web/` 的页面脚本，就在本地跑对应的 `node --test scripts/test_*.mjs`。
+- CI（`.github/workflows/ci.yml`）在 Windows 上还会跑 `scripts/` 里的一部分 Node 测试、`build.ps1`、隐私扫描和 Python 脚本测试，在 macOS、Ubuntu 上跑 `go vet`、`go test`。改了 `internal/ui/web/` 的页面脚本，就在本地跑对应的 `node --test scripts/test_*.mjs`。
 - Windows GUI、更新、签名和问题包路径的改动要在 PR 里写清实际运行过的检查。
 
 ## 做事
@@ -24,4 +24,10 @@
 - 管理器的用户可见改动在同一个 PR 中补 `changelog.d/<名字>.<feat|fix|change|remove>.md`，两行：先中文、再英文。
 - 界面和命令行显示的中文就是翻译的键：新加或改了中文字符串，按 `internal/i18n/README.md` 补英文译文（`TestCatalog` 会查）。
 - 中英成对的文档（`X.md`、`X.en.md`）两份一起改。
-- `scripts/privacy.py`、`scripts/repo_checks.py`、`scripts/test_repo_checks.py` 和 ModAVD 主仓库的逐字节相同（CI 会核对），要改先在 ModAVD 改；只有 `scripts/privacy-allowlist.json` 是本仓库自己的。
+- `scripts/privacy.py` 和 ModAVD 主仓库的逐字节相同（CI 会核对），要改先在 ModAVD 改；只有 `scripts/privacy-allowlist.json` 是本仓库自己的。
+
+## 管理器发版
+
+- 管理器版本 M 和 ModAVD 整包版本 B 分开。主页与更新门槛用本机根目录的 B；CLI、MCP、GUI 和下载请求标识用当前程序的 M。整包可以连续复用同一管理器，不能为 B 改 M、资源或签名。
+- 从已合入组织 `main` 的提交打规范的 `vX.Y.Z` 管理器 tag；正式构建在临时源码副本里写入 M，Windows 同步再生成两份版本资源。开发基线无需逐版修改。不得为测试推 tag 或创建 Release。
+- Windows x64 双构建比对是必需验收；macOS ARM64 与 Linux x64 各自验收，缺项照实标明。核对发布附件及 `SHA256SUMS.txt`；生产发版和同 tag 重试见[操作说明](docs/component-release.md)。

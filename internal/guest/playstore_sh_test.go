@@ -131,12 +131,16 @@ func TestPlayStoreScriptEmbedded(t *testing.T) {
 
 // run is the script's action: its RESULT word and its whole output.
 func (g *psGuest) run(action string) (string, string) {
+	return g.runScript(PlayStore, action)
+}
+
+func (g *psGuest) runScript(name, action string) (string, string) {
 	g.t.Helper()
-	b, err := Script(PlayStore)
+	b, err := Script(name)
 	if err != nil {
 		g.t.Fatal(err)
 	}
-	script := filepath.Join(filepath.FromSlash(g.dir), "playstore.sh")
+	script := filepath.Join(filepath.FromSlash(g.dir), name)
 	if err := os.WriteFile(script, b, 0o644); err != nil {
 		g.t.Fatal(err)
 	}

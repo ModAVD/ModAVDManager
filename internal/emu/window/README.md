@@ -1,0 +1,22 @@
+# 模拟器窗口管理
+
+负责新引擎独立窗口进程的生命周期管理、经典/新引擎窗口模式判定、Windows 关窗事件探测，以及普通窗口排列与老板键切换。
+
+## 入口与文件
+
+- [proc.go](proc.go)：`ProcService` 负责窗口进程的启动/复用（`Start`）、记录与进程核验（`Check`）、关闭检测（`Closing`）与引擎退出后的清理（`Settle`）。
+- [mode.go](mode.go)：`ClassicWindowed` 与 `AdoptionConflict` 判定经典引擎是否有窗口以及接管模式是否冲突。
+- [closing_windows.go](closing_windows.go) / [closing_other.go](closing_other.go)：`RetainBootCloseEvent` 与 `BootWindowClosing` 探测 Windows 经典引擎 QEMU 的关窗命名事件。
+- [bosskey.go](bosskey.go) / [arrange_windows.go](arrange_windows.go) / [arrange_other.go](arrange_other.go)：`ControlService` 管理老板键目标与显示切换，以及多窗口排列。
+
+## 边界
+
+- 启动覆盖窗口独立在 [overlay](../overlay/)；窗口归属的引擎启动轮次和 `SetWindowVisible` / 标题栏旋转回调由根包 [window.go](../window.go) 和 [window_orientation.go](../window_orientation.go) 绑定。
+
+## 验证
+
+```bash
+go test ./internal/emu/window
+```
+
+跨平台可直接运行；老板键与跨引擎窗口生命周期的 Windows 集成测试留在根包 `internal/emu`。

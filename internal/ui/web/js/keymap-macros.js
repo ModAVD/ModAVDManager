@@ -1,0 +1,319 @@
+import { api } from './api.js';
+import { h, btn, showError } from './dom.js';
+import { t } from './i18n.js';
+import { openDialog } from './ui.js';
+import { newStep, stepEditor } from './keymap-macro-steps.js';
+import { editCommands } from './keymap-macro-commands.js';
+import { keys, keyLabel, macroSummary, captureKey, reservedShortcut } from './keymap-bindings.js';
+
+const compatible = (a, b) => a.width === b.width && a.height === b.height && a.rotation === b.rotation;
+const references = (doc, macro) => doc.profiles.flatMap(profile =>
+  profile.bindings.filter(b => b.action.macroId === macro.id).map(binding => ({ profile, binding })));
+
+export function sequenceMacro(profile, binding) {
+  const label = keyLabel(binding.trigger);
+  const name = [...profile.name].slice(0, 125 - label.length).join('') + ' · ' + label;
+  return { name, viewport: profile.viewport, mode: 'once', reentry: 'ignore',
+    onPress: binding.action.steps.map(s => s.type === 'wait' ? { op: 'wait', durationMs: s.durationMs }
+      : { op: 'tap', slot: 0, point: [...s.point], durationMs: s.durationMs }) };
+}
+
+// Only build the rows for the current profile. A file may hold up to 128
+// profiles of 256 bindings each, while the library holds at most 128 macros.
+function chooseMacros({ macros = [], profiles = [] }, capacity) {
+  const groups = [];
+  if (macros.length) groups.push({ name: t('原生宏'), items: macros });
+  for (const p of profiles) {
+    const items = p.bindings.filter(b => b.action.type === 'sequence');
+    if (items.length) groups.push({ name: p.name, profile: p, items });
+  }
+  if (!groups.length) throw new Error(t('文件中没有可提取的宏。'));
+  if (macros.length === 1 && groups.length === 1) return macros;
+  return new Promise(resolve => {
+    const selected = new Map();
+    const source = h('select', { class: 'input', 'aria-label': t('提取来源') },
+      groups.map((g, i) => h('option', { value: i, text: g.profile ? t('连续点按') + ' · ' + g.name : g.name })));
+    const list = h('div', { class: 'macro-selection' });
+    let result = [];
+    const ok = btn('btn btn-primary', '', () => {
+      result = [...selected.values()];
+      dialog.close();
+    });
+    function update() {
+      ok.disabled = !selected.size;
+      ok.textContent = t('提取所选宏（{count}）', { count: selected.size });
+      for (const box of list.querySelectorAll('input')) box.disabled = !box.checked && selected.size >= capacity;
+    }
+    function show() {
+      const { profile, items } = groups[source.selectedIndex];
+      list.replaceChildren(...items.map(item => {
+        const m = profile ? sequenceMacro(profile, item) : item;
+        const box = h('input', { type: 'checkbox', checked: selected.has(item) });
+        box.onchange = () => {
+          if (box.checked) selected.set(item, m);
+          else selected.delete(item);
+          update();
+        };
+        return h('label', null, box, ' ', m.name, h('span', { class: 'dlg-sub',
+          text: macroSummary(m) }));
+      }));
+      update();
+    }
+    source.onchange = show;
+    const dialog = openDialog({ title: t('提取为独立宏'), body: h('div', { class: 'dlg-body keymap-profiles' },
+      source, list, h('p', { class: 'dlg-sub', text: t('只复制动作，原按键绑定保持不变。还可添加 {count} 个宏。', { count: capacity }) })),
+      actions: { ok } });
+    dialog.onClose.push(() => resolve(result));
+    show();
+  });
+}
+
+export function openMacroLibrary({ saved, viewport, copyName, download, confirmChange, writable, releaseWritable, save }) {
+  const doc = { ...structuredClone(saved), schemaVersion: 2 };
+  doc.macros ||= [];
+  delete doc.replacementBackup;
+  const base = JSON.stringify(doc);
+  const needsRelease = () => !releaseWritable && doc.macros.some(m => m.onRelease);
+  let macro = doc.macros[0], editor, profileId, committed = false;
+  const dirty = () => JSON.stringify(doc) !== base;
+  const picker = h('select', { class: 'input', 'aria-label': t('选择宏') });
+  picker.onchange = () => {
+    if (!valid()) { picker.value = macro.id; return; }
+    macro = doc.macros.find(m => m.id === picker.value);
+    render();
+  };
+  const name = h('input', { type: 'text', class: 'input', required: true, 'aria-label': t('宏名称') });
+  name.oninput = () => {
+    macro.name = name.value;
+    picker.selectedOptions[0].textContent = name.value;
+    update();
+  };
+  const external = h('input', { type: 'file', accept: '.modavd-macro.json,.modavd-keymap.json,.json', hidden: true });
+  external.onchange = () => {
+    const file = external.files[0];
+    external.value = '';
+    if (file) return run(async () => {
+      if (file.size > 8 * 1024 * 1024) throw new Error(t('方案文件超过 8 MiB'));
+      await extract(await api.post('/api/keymap/native-preview', new Blob([await file.arrayBuffer()])));
+    });
+  };
+  async function extract(source) {
+    const macros = await chooseMacros(source, 128 - doc.macros.length);
+    if (!macros.length) return;
+    if (macros.length + doc.macros.length > 128) throw new Error(t('导入后最多可保留 128 个宏。'));
+    for (const m of macros) insert(m);
+    macro = doc.macros[doc.macros.length - macros.length];
+    render();
+    notice.textContent = t('已提取 {count} 个宏到草稿，未导入按键绑定。', { count: macros.length });
+  }
+  const convert = btn('btn btn-secondary', t('提取连续点按…'), () => run(() => extract({ profiles: doc.profiles })));
+  convert.hidden = !saved.profiles.some(p => p.bindings.some(b => b.action.type === 'sequence'));
+  const importFile = btn('btn btn-secondary', t('导入宏…'), () => external.click());
+  const create = btn('btn btn-secondary', t('新建宏'), () => {
+    if (macro && !valid()) return;
+    insert({ name: t('新建宏'), viewport, mode: 'once', reentry: 'ignore', onPress: [newStep()] });
+    render();
+    name.select();
+  });
+  const copy = btn('btn btn-secondary', t('复制宏'), () => {
+    if (!valid()) return;
+    insert(structuredClone(macro));
+    render();
+    name.select();
+  });
+  const remove = btn('btn btn-danger-ghost', t('删除宏…'), async () => {
+    if (!await confirmChange(t('从草稿删除宏“{name}”？', macro), t('删除宏'))) return;
+    doc.macros.splice(doc.macros.indexOf(macro), 1);
+    macro = doc.macros[0];
+    render();
+  });
+  const exportFile = btn('btn btn-secondary', t('导出所选宏'), () => run(async () => {
+    const data = { format: 'modavd-macro', schemaVersion: 2, macros: [macro] };
+    const response = await api.post('/api/keymap/native-preview', data, { raw: true });
+    await download(response, 'macro.modavd-macro.json');
+  }));
+  const exportDraft = btn('btn btn-secondary', t('导出全部草稿'), () => run(async () => {
+    const response = await api.post('/api/keymap/draft-export', doc, { raw: true });
+    await download(response, doc.profiles.length ? 'draft.modavd-keymap.json' : 'draft.modavd-macro.json');
+    notice.textContent = t('已导出全部方案和宏。重新加载后可导入为副本。');
+  }));
+  const saveButton = btn('btn btn-primary', t('保存到实例'), () => run(async () => {
+    if (!writable || needsRelease() || !dirty()) return;
+    const affected = doc.macros.filter(m => {
+      const old = saved.macros?.find(p => p.id === m.id);
+      return old && JSON.stringify(old) !== JSON.stringify(m);
+    });
+    const shared = saved.profiles.filter(p => p.bindings.some(b => affected.some(m => m.id === b.action.macroId)));
+    if (shared.length && !await confirmChange(t('修改会影响以下方案中的宏绑定，继续保存吗？{names}', {
+      names: shared.map(p => p.name).join(' / '),
+    }), t('保存'))) return;
+    committed = await save(doc, profileId);
+  }));
+  const body = h('div', { class: 'macro-content' });
+  const notice = h('p', { class: 'dlg-sub', role: 'status' });
+  const offline = h('p', { class: 'dlg-sub' });
+  const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
+  const fields = h('fieldset', { class: 'keymap-profiles' },
+    h('div', { class: 'keymap-actions macro-toolbar' }, picker, create, importFile, external, convert, copy, remove), body, notice);
+  const ctl = openDialog({ title: t('宏库'), cls: 'dlg-keymap-macros',
+    beforeClose: () => !ctl.busy && (committed || !dirty() || confirmChange(t('放弃未保存的宏和绑定修改？'), t('放弃修改'))),
+    body: h('div', { class: 'dlg-body' }, fields, error, offline),
+    actions: { left: h('div', { class: 'keymap-actions left' }, exportFile, exportDraft), ok: saveButton } });
+  ctl.onClose.push(() => editor?.stop());
+  render();
+
+  function valid() {
+    return [...fields.querySelectorAll('input')].every(input => input.reportValidity());
+  }
+
+  function insert(m) {
+    macro = { ...m, id: crypto.randomUUID() };
+    if (doc.macros.some(p => p.name.toLowerCase() === m.name.toLowerCase())) macro.name = copyName(m.name, doc.macros);
+    doc.macros.push(macro);
+  }
+
+  async function run(fn) {
+    if (ctl.busy || !valid()) return;
+    editor?.stop();
+    error.hidden = true;
+    ctl.busy = fields.disabled = true;
+    update();
+    try { await fn(); }
+    catch (e) { showError(error, e); }
+    finally {
+      ctl.busy = fields.disabled = false;
+      if (committed) ctl.close();
+      else update(false);
+    }
+  }
+  function update(clear = true) {
+    if (clear) error.hidden = true;
+    const missing = needsRelease();
+    offline.hidden = writable && !missing;
+    offline.textContent = missing ? t('可离线预演和导出。保存到实例需要打开支持两段宏的新引擎窗口。')
+      : t('可离线预演和导出。保存到实例需要打开支持单次宏的新引擎窗口。');
+    saveButton.disabled = ctl.busy || !writable || missing || !dirty();
+    exportFile.disabled = ctl.busy || !macro;
+    exportDraft.disabled = ctl.busy || (!doc.profiles.length && !doc.macros.length);
+  }
+  function render(phase = 'onPress') {
+    editor?.stop();
+    notice.textContent = '';
+    picker.replaceChildren(...doc.macros.map(m => h('option', { value: m.id, text: m.name })));
+    picker.disabled = copy.disabled = remove.disabled = !macro;
+    create.disabled = importFile.disabled = convert.disabled = doc.macros.length >= 128;
+    if (!macro) {
+      editor = null;
+      body.replaceChildren(h('p', { class: 'dlg-sub', text: t('宏库为空。可新建宏或从文件提取宏。') }));
+      update();
+      return;
+    }
+    copy.disabled = create.disabled;
+    picker.value = macro.id;
+    name.value = macro.name;
+    const v = macro.viewport;
+    const heading = h('div', { class: 'macro-heading' }, h('label', null, t('宏名称'), name),
+      h('span', { class: 'dlg-sub', text: v.width + ' × ' + v.height + ' · ' + v.rotation + '°' }));
+    const phases = h('select', { class: 'input', 'aria-label': t('宏阶段') },
+      h('option', { value: 'onPress', text: t('按下阶段') }), h('option', { value: 'onRelease', text: t('松开阶段') }));
+    phases.value = phase;
+    phases.onchange = () => {
+      if (valid()) render(phases.value);
+      else phases.value = phase;
+    };
+    const changePhase = btn('btn btn-secondary', macro.onRelease ? t('移除松开阶段…') : t('添加松开阶段'), async () => {
+      if (!valid()) return;
+      if (macro.onRelease) {
+        if (!await confirmChange(t('移除松开阶段并改为单次宏？'), t('移除松开阶段'))) return;
+        macro.mode = 'once';
+        delete macro.onRelease;
+        render();
+      } else {
+        macro.mode = 'pressRelease';
+        macro.onRelease = [newStep()];
+        render('onRelease');
+      }
+    });
+    editor = stepEditor(macro, phase, () => {
+      changePhase.disabled = !macro.onRelease && macro.onPress.length >= 256;
+      update();
+    }, apply => {
+      if (valid()) editCommands(macro, phase, apply, confirmChange);
+    });
+    const stage = macro.onRelease && h('div', { class: 'macro-phases' }, phases,
+      h('p', { class: 'dlg-sub', text: t('正常松键时先抬起本次触点，再执行松开阶段。失焦时只抬起。') }));
+    editor.actions.append(changePhase);
+    body.replaceChildren(h('div', { class: 'macro-grid' },
+      h('div', { class: 'macro-main' }, heading, stage, editor.controls),
+      h('div', { class: 'macro-side' }, editor.viewBox, bindingEditor())));
+    editor.draw(0);
+    update();
+  }
+  function bindingEditor() {
+    const links = h('div', { class: 'macro-links' });
+    const choices = doc.profiles.filter(p => compatible(p.viewport, macro.viewport));
+    const dest = h('select', { class: 'input', 'aria-label': t('绑定到方案') },
+      h('option', { value: '', text: t('新建同名方案') }), choices.map(p => h('option', { value: p.id, text: p.name })));
+    const code = h('select', { class: 'input', 'aria-label': t('触发键') },
+      keys().map(([value, text]) => h('option', { value, text })));
+    const mods = ['Control', 'Shift', 'Alt'].map(value => h('input', { type: 'checkbox', value }));
+    const capture = captureKey(code, mods, error);
+    function drawLinks() {
+      const refs = references(doc, macro);
+      remove.disabled = !!refs.length;
+      links.replaceChildren(...refs.map(({ profile, binding }) => h('div', null,
+        h('span', { text: profile.name + ' · ' + keyLabel(binding.trigger) }),
+        btn('btn btn-ghost', t('解绑'), () => {
+          profile.bindings.splice(profile.bindings.indexOf(binding), 1);
+          if (!profile.bindings.length && !saved.profiles.some(p => p.id === profile.id)) {
+            doc.profiles.splice(doc.profiles.indexOf(profile), 1);
+            if (profileId === profile.id) profileId = null;
+            render();
+            return;
+          }
+          drawLinks();
+          update();
+        }))));
+    }
+    const bind = btn('btn btn-secondary', t('绑定'), () => {
+      if (!valid()) return;
+      const trigger = { type: 'button', code: code.value, device: code.value.startsWith('Mouse') ? 'mouse' : 'keyboard',
+        modifiers: mods.filter(m => m.checked).map(m => m.value) };
+      if (reservedShortcut(trigger.code, trigger.modifiers)) {
+        showError(error, { message: t('该组合键由 Windows 保留') });
+        return;
+      }
+      let profile = doc.profiles.find(p => p.id === dest.value);
+      if (!profile) {
+        if (doc.profiles.length >= 128) { showError(error, { message: t('方案已达上限，请选择已有方案。') }); return; }
+        const profileName = doc.profiles.some(p => p.name.toLowerCase() === macro.name.toLowerCase()) ? copyName(macro.name, doc.profiles) : macro.name;
+        profile = { id: crypto.randomUUID(), name: profileName, viewport: macro.viewport, bindings: [] };
+        doc.profiles.push(profile);
+        dest.append(h('option', { value: profile.id, text: profile.name }));
+        dest.value = profile.id;
+      }
+      if (profile.bindings.length >= 256) {
+        showError(error, { message: t('该方案已有 256 个绑定，请选择其他方案。') });
+        return;
+      }
+      if (profile.bindings.some(({ trigger: tr }) => {
+        if (tr.type === 'directional') return !trigger.modifiers.length && [tr.up, tr.down, tr.left, tr.right].includes(trigger.code);
+        if (tr.type === 'modifier') return tr.mode === 'immediateHold' && trigger.modifiers.includes(tr.key);
+        return tr.code === trigger.code && [...(tr.modifiers || [])].sort().join() === [...trigger.modifiers].sort().join();
+      })) {
+        showError(error, { message: t('此按键已被占用，请更换按键或先解绑。') });
+        return;
+      }
+      profile.bindings.push({ id: crypto.randomUUID(), trigger, action: { type: 'macroRef', macroId: macro.id } });
+      profileId = profile.id;
+      drawLinks();
+      update();
+    });
+    drawLinks();
+    return h('div', { class: 'macro-bindings' }, h('strong', { text: t('按键绑定') }), links, dest,
+      h('div', { class: 'macro-trigger' }, code, capture.record), capture.label,
+      h('div', { class: 'macro-trigger' },
+        h('div', { class: 'keymap-actions' }, mods.map(m => h('label', null, m, ' ', m.value === 'Control' ? 'Ctrl' : m.value))),
+        bind));
+  }
+}

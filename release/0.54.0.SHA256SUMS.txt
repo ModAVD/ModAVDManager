@@ -1,0 +1,3 @@
+ff583c1b7aea6681d0de159aaa58ff72b2f5ef94d1f2f300b9246048f137175c  ModAVD.exe
+bbb015d6affd3c601a5bf89214d8844fb30a0e2cb5ee1072cd2c4adcd4ae678d  ModAVDManager-0.54.0-win-x64.zip
+0ecdf500c4187b18b28d5e7494f03f92d5af5defaa8a1dd0e78238b0b91d2309  tools/modavd.exe

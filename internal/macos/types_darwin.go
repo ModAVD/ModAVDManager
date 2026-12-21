@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-// Package macos implements the macOS host APIs using libproc, sysctl and flock.
+// Package macos implements the macOS host APIs using libproc and sysctl.
 package macos
 
 import "os"
@@ -25,9 +25,8 @@ type StartOptions struct {
 	Env        []string
 	Output     *os.File
 	OutputPath string
+	// NoErrorDialogs exists for callers that share code with Windows (win.StartOptions); it does nothing here.
+	NoErrorDialogs bool
 }
-
-// FileLock holds an exclusive flock until Unlock or process exit.
-type FileLock struct{ f *os.File }
 
 const SpawnHelperArg = "__spawn"

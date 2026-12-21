@@ -38,6 +38,9 @@ type StartOptions struct {
 	// OutputPath: stdout and stderr appended to this file (created with its directory). StartOrphan needs this form;
 	// StartDetached accepts it too (Output wins when both are set).
 	OutputPath string
+	// NoErrorDialogs: start with Windows' hard-error message boxes (a missing DLL, a GP fault) off. The mode is set
+	// around this one CreateProcess and restored right after; the child inherits it (see win.WithoutErrorDialogs).
+	NoErrorDialogs bool
 }
 
 // OrphanHelper is the path of an executable that implements SpawnHelperMain as `<OrphanHelper> __spawn` (the CLI
@@ -68,6 +71,7 @@ var (
 
 	procGetLogicalProcessorInformationEx = modkernel32.NewProc("GetLogicalProcessorInformationEx")
 	procSetPriorityClass                 = modkernel32.NewProc("SetPriorityClass")
+	procGetPriorityClassAPI              = modkernel32.NewProc("GetPriorityClass")
 	procSetProcessAffinityMask           = modkernel32.NewProc("SetProcessAffinityMask")
 	procGetProcessAffinityMask           = modkernel32.NewProc("GetProcessAffinityMask")
 	procSetProcessInformation            = modkernel32.NewProc("SetProcessInformation")

@@ -20,6 +20,7 @@ func TestShutdownHelperOwnershipAndArguments(t *testing.T) {
 	cli := u.l.at("tools/modavd.exe")
 	watchdog := []string{emulator, "-kill", "123", "-sleep", "20"}
 	watch := []string{cli, "__bootwatch", u.l.root, "0", "123", "456"}
+	overlayWatch := append(append([]string{}, watch...), "--overlay-only")
 	logcat := []string{cli, "__logcat", u.l.root, "0", "123", "456"}
 	logcatToken := append(append([]string{}, logcat...), "eyJ0b2tlbiI6MX0")
 	overlay := []string{cli, "__bootoverlay", u.l.root, "0", "123", "456", "0a1b2c3d4e5f6071"}
@@ -36,6 +37,10 @@ func TestShutdownHelperOwnershipAndArguments(t *testing.T) {
 		{"watchdog", emulator, watchdog, true},
 		{"launcher omits exe suffix in argv0", emulator, change(watchdog, 0, strings.TrimSuffix(emulator, ".exe")), true},
 		{"bootwatch", cli, watch, true},
+		{"overlay-only bootwatch", cli, overlayWatch, true},
+		{"overlay-only bootwatch, other root", cli, change(overlayWatch, 2, other), false},
+		{"overlay-only bootwatch, no creation time", cli, change(overlayWatch, 5, "0"), false},
+		{"overlay-only bootwatch, extra arg", cli, append(overlayWatch, "extra"), false},
 		{"gui bootwatch", u.l.at("ModAVD.exe"), change(watch, 0, u.l.at("ModAVD.exe")), true},
 		{"case insensitive root", cli, change(watch, 2, strings.ToUpper(u.l.root)), true},
 		{"different SDK same name", filepath.Join(other, "sdk", "emulator", "emulator.exe"), watchdog, false},

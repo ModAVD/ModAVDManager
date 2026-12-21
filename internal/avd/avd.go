@@ -17,13 +17,14 @@ import (
 	"strconv"
 	"strings"
 
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/regional"
 	"modavd/internal/root"
 )
 
-// Instance options (user decisions: memory and cores only in these steps, no silent rounding).
+// Classic resource options are fixed steps; Next advertises suggestions and inclusive limits.
 var (
 	MemoryChoicesMB   = []int{3072, 4096, 5120, 6144, 8192}
 	CPUChoices        = []int{2, 4, 6}
@@ -67,11 +68,20 @@ const (
 	DataDiskModeKey = "dataDiskMode"
 	DataDiskAuto    = "auto"
 	DataDiskManual  = "manual"
+	// DataEncryptionKey is instances.<i>.dataEncryption. Missing means the
+	// legacy/default encrypted userdata path; the only opt-out is "none".
+	DataEncryptionKey       = "dataEncryption"
+	DataEncryptionEncrypted = "encrypted"
+	DataEncryptionNone      = "none"
 	// SoundKey is instances.<i>.sound in mas-avd.json: the instance's sound mode (SoundMode, ModAVD/ModAVD#373),
 	// "always", "window" or "off". Before #373 it was a boolean (ModAVD/ModAVD#226): true reads as "always", false
 	// as "off"; absent (every instance before #226) is "off", the default. The boot reads only this key (SoundModeMeta)
 	// and writes config.ini's hw.audioInput / hw.audioOutput to match what that boot gets (ApplySound).
 	SoundKey = "sound"
+	// BridgeKey is the instance's execution bridge preference; only false opts out.
+	BridgeKey = "bridge"
+	// The classic preference (including true) is not consent to a Next bridge.
+	NextBridgeKey = "nextBridge"
 	// New instances default to 1080p. Existing instances are identified by their dimensions.
 	DefaultResolution = 1080
 	TargetAPI         = "android-34"
@@ -79,6 +89,23 @@ const (
 	// Create uses the host platform's system-image directory and path separator.
 	SystemImageSysdir = `system-images\android-34\google_apis\x86_64\`
 )
+
+// MemoryChoicesFor lists memory presets (suggestions on Next); the classic list
+// when the engine is unknown or this host has no description of it.
+func MemoryChoicesFor(k engine.Kind) []int {
+	if s, _ := engine.For(k); len(s.MemoryChoices) > 0 {
+		return s.MemoryChoices
+	}
+	return MemoryChoicesMB
+}
+
+// DefaultMemoryFor is an engine's default memory, DefaultMemoryMB when unknown.
+func DefaultMemoryFor(k engine.Kind) int {
+	if s, _ := engine.For(k); s.DefaultMemoryMB > 0 {
+		return s.DefaultMemoryMB
+	}
+	return DefaultMemoryMB
+}
 
 // ConfigTemplate is config.ini of a new instance before the per-instance keys (AUTO-MAS _CONFIG_TEMPLATE, same
 // order). Taken from the tuned mas_p0: landscape, host GPU, no device frame, sound keys hw.audioInput / hw.audioOutput
@@ -124,6 +151,45 @@ var ConfigTemplate = [][2]string{
 	{"target", "android-34"},
 	{"vm.heapSize", "192M"},
 }
+
+// nextConfigOverrides are the config.ini keys the new engine's template takes
+// from a working next instance (ENGINE-DESIGN §2.1) where the classic template
+// has another value or no key. New keys land at the end of the template block.
+var nextConfigOverrides = [][2]string{
+	{"hw.gltransport", "asg"},
+	{"PlayStore.enabled", "yes"},
+	{"tag.id", "google_apis_playstore"},
+	{"tag.display", "Google Play"},
+	{"vm.heapSize", "192"},
+}
+
+// nextImageTag reads the actual SDK image directory. In particular, the
+// editable tag.id and an Android 14 google_apis image cannot retire a guest.
+func (in *Instance) nextImageTag() string {
+	if in == nil || in.Engine != engine.Next || in.Config == nil {
+		return ""
+	}
+	return nextImageTag(in.Config)
+}
+
+// The image path is also authoritative when checking whether old files can be
+// removed: absent metadata must not turn a reference into a classic instance.
+func imageDirectory(path string) string {
+	return filepath.ToSlash(filepath.Clean(strings.ReplaceAll(path, "\\", "/")))
+}
+
+func nextImageTag(cfg *Ini) string {
+	dir := imageDirectory(cfg.Value("image.sysdir.1"))
+	parts := strings.Split(strings.ToLower(dir), "/")
+	n := len(parts)
+	if n < 3 || parts[n-3] != "android-37.0" || parts[n-1] != "x86_64" {
+		return ""
+	}
+	return parts[n-2]
+}
+
+func (in *Instance) NextPlay() bool   { return in.nextImageTag() == "google_apis_playstore" }
+func (in *Instance) LegacyNext() bool { return in.nextImageTag() == "google_apis" }
 
 // nowISO stamps createdAt; a variable so tests can compare with Python byte for byte.
 var nowISO = root.NowISO
@@ -273,6 +339,15 @@ type Instance struct {
 	Title  string // avd.ini.displayname, or Name
 	Dir    string // <root>\avd\mas_<i>.avd
 	Config *Ini
+	// Engine is instances.<i>.engine, read from mas-avd.json: Classic when the
+	// key is absent (every instance before it). A key that is there but not a
+	// string is Unknown, never Classic; an unknown value is kept as it is.
+	// engine.For says whether this host can run it.
+	Engine engine.Kind
+	// BridgeDisabled is the opt-out from the same snapshot as Engine. An unreadable
+	// file keeps the instance listed but must not opt it into a bridge on start.
+	BridgeDisabled bool   `json:"-"`
+	NextBridge     string `json:"-"`
 }
 
 // intOrNone is AUTO-MAS _int_or_none: int(str(raw).strip()); ok=false where Python gets None.
@@ -321,9 +396,35 @@ func parseRAMSize(raw string) (int, bool) {
 func (in *Instance) MemoryMB() (int, bool) { return parseRAMSize(in.Config.Value("hw.ramSize")) } // 4096 / 4096M / 4096MB / 4G
 func (in *Instance) CPU() (int, bool)      { return intOrNone(in.Config.Value("hw.cpu.ncore")) }  // hw.cpu.ncore
 
-// FPS is hw.lcd.vsync taken to its step (SnapFPS; the next boot writes that, ApplyFPS), DefaultFPS when absent / bad /
-// below 1 (and when 0: AUTO-MAS writes `or DEFAULT_FPS`); the emulator boots at 60 Hz without the key.
-func (in *Instance) FPS() int { return fpsFor(in.Config) }
+// FPS is the requested rate on Next, or the Classic rate snapped to its existing steps.
+func (in *Instance) FPS() int {
+	fps, _ := in.FPSSetting()
+	return fps
+}
+
+// FPSSetting also reports if a saved Next value needs repair before boot.
+// The numeric default is retained for existing callers and as a suggested repair.
+func (in *Instance) FPSSetting() (fps int, invalid bool) {
+	if in.Engine == engine.Next {
+		fps, err := nextFPSSetting(in.Config.Value("hw.lcd.vsync"))
+		return fps, err != nil
+	}
+	return fpsFor(in.Config), false
+}
+
+func nextFPSSetting(raw string) (int, error) {
+	if raw == "" {
+		return DefaultFPS, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err == nil && n == 0 {
+		return DefaultFPS, nil
+	}
+	if err != nil || n < MinFPS || n > engine.NextLegacyMaxFPS {
+		return DefaultFPS, errs.Newf(errs.InvalidArgument, "帧率只能是 %d–%d 之间的整数", MinFPS, engine.NextLegacyMaxFPS)
+	}
+	return n, nil
+}
 
 func fpsFor(cfg *Ini) int {
 	if v, ok := intOrNone(cfg.Value("hw.lcd.vsync")); ok && v >= MinFPS {
@@ -354,6 +455,46 @@ func (in *Instance) DataPartitionGB() (int, bool) {
 func DataDiskAutoMeta(meta *jsonord.Obj) bool {
 	s, _ := meta.Get(DataDiskModeKey).Str()
 	return s != DataDiskManual
+}
+
+// DataEncryptionMeta returns the persisted mode. Missing or malformed values
+// deliberately mean encrypted so older instances keep their old behavior.
+func DataEncryptionMeta(meta *jsonord.Obj) string {
+	if meta != nil {
+		if s, ok := meta.Get(DataEncryptionKey).Str(); ok && s == DataEncryptionNone {
+			return DataEncryptionNone
+		}
+	}
+	return DataEncryptionEncrypted
+}
+
+// NormalizeDataEncryption accepts the shared HTTP/MCP/CLI spellings. An empty
+// result means the historical encrypted default; only none is persisted.
+func NormalizeDataEncryption(value string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(value))
+	switch v {
+	case "", DataEncryptionEncrypted:
+		return "", nil
+	case DataEncryptionNone:
+		return DataEncryptionNone, nil
+	default:
+		return "", errs.Newf(errs.InvalidArgument, "%s 只能是 %q 或 %q", DataEncryptionKey, DataEncryptionEncrypted, DataEncryptionNone)
+	}
+}
+
+// AutoDataTarget is the configured target for auto, which never lowers a
+// valid larger requested size.
+func AutoDataTarget(current int, ok bool) int {
+	if ok && current > AutoDataPartitionGB && current <= MaxDataPartitionGB {
+		return current
+	}
+	return AutoDataPartitionGB
+}
+
+// BridgeDisabledMeta preserves the default for older instances with no bridge key.
+func BridgeDisabledMeta(meta *jsonord.Obj) bool {
+	on, ok := meta.Get(BridgeKey).BoolVal()
+	return ok && !on
 }
 
 // DPIMeta is the density set for the instance with metadata meta (DPIKey), 0 when none is: the resolution's own.
@@ -457,6 +598,10 @@ func List(r *root.Root) ([]*Instance, error) {
 	if err != nil {
 		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不了实例目录 %s：%v", home, err))
 	}
+	// One metadata snapshot for the whole list: an unreadable mas-avd.json reads
+	// as no metadata (every instance classic), and it never hides an instance.
+	metadata, metaErr := r.ReadMetadata()
+	instancesMeta := metadata.Obj().Get("instances").Obj()
 	found := map[int]*Instance{}
 	for _, e := range entries {
 		i, ok := indexOfIniName(e.Name())
@@ -476,7 +621,14 @@ func List(r *root.Root) ([]*Instance, error) {
 		if title == "" {
 			title = name
 		}
-		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: Dir(r, i), Config: cfg}
+		meta := instancesMeta.Get(strconv.Itoa(i)).Obj()
+		eng, _ := engine.Of(meta)
+		var nextBridge string
+		if eng == engine.Next && metaErr == nil {
+			nextBridge, _ = meta.Get(NextBridgeKey).Str()
+		}
+		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: Dir(r, i), Config: cfg, Engine: eng,
+			BridgeDisabled: metaErr != nil || BridgeDisabledMeta(meta), NextBridge: nextBridge}
 	}
 	out := make([]*Instance, 0, len(found))
 	for _, in := range found {
@@ -484,6 +636,95 @@ func List(r *root.Root) ([]*Instance, error) {
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Index < out[b].Index })
 	return out, nil
+}
+
+// LegacyImageUsers is the strict counterpart of List for component cleanup.
+// Include orphaned .avd directories as well as .ini registrations. Missing,
+// incomplete or unreadable instance state is not proof that an image is unused.
+func LegacyImageUsers(r *root.Root) ([]int, error) {
+	if fi, err := os.Lstat(r.MetadataPath()); !errors.Is(err, fs.ErrNotExist) && (err != nil || !fi.Mode().IsRegular()) {
+		return nil, errs.New(errs.MetadataUnreadable, "无法确认实例引用的系统镜像，请检查 mas-avd.json")
+	}
+	meta, err := r.ReadMetadata()
+	if err != nil {
+		return nil, err
+	}
+	instances := meta.Obj().Get("instances")
+	if instances != nil && instances.Kind() != jsonord.Object {
+		return nil, errs.New(errs.MetadataUnreadable, "无法确认实例引用的系统镜像，请检查 mas-avd.json")
+	}
+	home := r.AvdHome()
+	var entries []os.DirEntry
+	if fi, statErr := os.Lstat(home); !errors.Is(statErr, fs.ErrNotExist) {
+		if statErr != nil || !fi.IsDir() || fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return nil, errs.Newf(errs.NotReady, "无法确认实例目录，请检查 %s", home)
+		}
+		entries, err = os.ReadDir(home)
+		if err != nil {
+			return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不了实例目录 %s：%v", home, err))
+		}
+	}
+	indices := map[int]bool{}
+	for _, key := range instances.Obj().Keys() {
+		entry := instances.Obj().Get(key)
+		kind, known := engine.Of(entry.Obj())
+		if entry.Kind() != jsonord.Object || !known {
+			return nil, errs.New(errs.MetadataUnreadable, "无法确认实例引用的系统镜像，请检查 mas-avd.json")
+		}
+		if kind == engine.Next {
+			i, err := strconv.Atoi(key)
+			if err != nil || i < 0 || key != strconv.Itoa(i) {
+				return nil, errs.New(errs.MetadataUnreadable, "无法确认实例引用的系统镜像，请检查 mas-avd.json")
+			}
+			indices[i] = true
+		}
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		ext := filepath.Ext(name)
+		isDirName := strings.EqualFold(ext, ".avd")
+		if isDirName {
+			name = strings.TrimSuffix(name, ext) + ".ini"
+		}
+		if i, ok := indexOfIniName(name); ok {
+			// A second name like mas_01.avd must not be silently folded
+			// into mas_1.avd: those could hold two different configs.
+			if isDirName && !strings.EqualFold(entry.Name(), root.AvdName(i)+".avd") {
+				return nil, errs.Newf(errs.NotReady, "无法确认实例目录，请检查 %s", home)
+			}
+			indices[i] = true
+		}
+	}
+	users := []int{}
+	for i := range indices {
+		entry := instances.Obj().Get(strconv.Itoa(i))
+		kind, _ := engine.Of(entry.Obj())
+		if dir, err := os.Lstat(Dir(r, i)); err != nil || !dir.IsDir() || dir.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return nil, errs.Newf(errs.NotReady, "无法确认实例目录，请检查 %s", Dir(r, i))
+		}
+		if file, err := os.Lstat(ConfigPath(r, i)); err != nil || !file.Mode().IsRegular() {
+			return nil, errs.Newf(errs.NotReady, "无法确认实例 %d 使用的系统镜像，请检查 config.ini", i)
+		}
+		cfg, err := ReadIni(ConfigPath(r, i))
+		if err != nil {
+			return nil, err
+		}
+		tag := nextImageTag(cfg)
+		switch {
+		case tag == "google_apis":
+			users = append(users, i)
+		case tag == "google_apis_playstore":
+			// The current image does not depend on either legacy component.
+		default:
+			dir := imageDirectory(cfg.Value("image.sysdir.1"))
+			if kind == engine.Next || (!strings.EqualFold(dir, imageDirectory(root.SystemImageDir)) &&
+				!strings.EqualFold(dir, root.MacOSSystemImageDir)) {
+				return nil, errs.Newf(errs.NotReady, "无法确认实例 %d 使用的系统镜像，请检查 config.ini", i)
+			}
+		}
+	}
+	sort.Ints(users)
+	return users, nil
 }
 
 // Get is one instance; errs.NotFound when it does not exist. It is List's entry for i, so it finds exactly what
@@ -548,19 +789,33 @@ func ParseMemoryMB(s string) (int, error) {
 	return n, nil
 }
 
-// MemoryFor is the -memory of every boot: instances.<i>.memoryMb when it is an integer in MemoryChoicesMB, else
-// DefaultMemoryMB (old "auto by game" instances).
+// MemoryFor reports the memory passed at boot. Old "auto by game" instances
+// without an explicit value use their engine's default.
 func MemoryFor(r *root.Root, i int) int {
 	return memoryForMeta(r.InstanceMeta(i))
 }
 
-// memoryForMeta is AUTO-MAS memory_for: isinstance(explicit, int) takes integer literals only (not 4096.0, not
-// "4096"; true is an int in Python but no choice).
-func memoryForMeta(meta *jsonord.Obj) int {
-	if n, ok := meta.Get("memoryMb").Int(); ok && slices.Contains(MemoryChoicesMB, int(n)) {
+// NextMemoryMB keeps an explicit memory setting visible even when an edited
+// or copied instance is out of range. Missing means default; malformed means
+// zero, which launch validation rejects instead of silently allocating 6 GB.
+func NextMemoryMB(meta *jsonord.Obj) int {
+	if v := meta.Get("memoryMb"); v != nil {
+		n, _ := v.Int()
 		return int(n)
 	}
-	return DefaultMemoryMB
+	return DefaultMemoryFor(engine.Next)
+}
+
+// Classic preserves AUTO-MAS memory_for: only integer literals from its presets.
+func memoryForMeta(meta *jsonord.Obj) int {
+	kind, _ := engine.Of(meta)
+	if kind == engine.Next {
+		return NextMemoryMB(meta)
+	}
+	if n, ok := meta.Get("memoryMb").Int(); ok && slices.Contains(MemoryChoicesFor(kind), int(n)) {
+		return int(n)
+	}
+	return DefaultMemoryFor(kind)
 }
 
 func joinInts(values []int, format string, div int) string {
@@ -572,8 +827,15 @@ func joinInts(values []int, format string, div int) string {
 }
 
 // ValidateOptions applies defaults to nil and checks the steps; errs.InvalidArgument with the AUTO-MAS wording.
+// It is the classic engine's; other engines use ValidateOptionsFor.
 func ValidateOptions(memoryMB, cpu, dataGB *int) (int, int, int, error) {
-	memory, cores, data := DefaultMemoryMB, DefaultCPU, DefaultDataPartitionGB
+	return ValidateOptionsFor(engine.Classic, memoryMB, cpu, dataGB)
+}
+
+// ValidateOptionsFor uses the resource limits and defaults of
+// engine k (the classic ones for an engine this host does not describe).
+func ValidateOptionsFor(k engine.Kind, memoryMB, cpu, dataGB *int) (int, int, int, error) {
+	memory, cores, data := DefaultMemoryFor(k), DefaultCPU, DefaultDataPartitionGB
 	if memoryMB != nil {
 		memory = *memoryMB
 	}
@@ -583,11 +845,20 @@ func ValidateOptions(memoryMB, cpu, dataGB *int) (int, int, int, error) {
 	if dataGB != nil {
 		data = *dataGB
 	}
-	if !slices.Contains(MemoryChoicesMB, memory) {
-		return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的内存只能选 "+joinInts(MemoryChoicesMB, "%d GB", 1024))
-	}
-	if !slices.Contains(CPUChoices, cores) {
-		return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的 CPU 核数只能选 "+joinInts(CPUChoices, "%d", 1))
+	if k == engine.Next {
+		if memory < engine.NextMinMemoryMB || memory > engine.NextMaxMemoryMB {
+			return 0, 0, 0, errs.Newf(errs.InvalidArgument, "内存只能是 %d–%d MB 之间的整数", engine.NextMinMemoryMB, engine.NextMaxMemoryMB)
+		}
+		if cores < engine.NextMinCPU || cores > engine.NextMaxCPU {
+			return 0, 0, 0, errs.Newf(errs.InvalidArgument, "CPU 核数只能是 %d–%d 之间的整数", engine.NextMinCPU, engine.NextMaxCPU)
+		}
+	} else {
+		if choices := MemoryChoicesFor(k); !slices.Contains(choices, memory) {
+			return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的内存只能选 "+joinInts(choices, "%d GB", 1024))
+		}
+		if !slices.Contains(CPUChoices, cores) {
+			return 0, 0, 0, errs.New(errs.InvalidArgument, "ModAVD 的 CPU 核数只能选 "+joinInts(CPUChoices, "%d", 1))
+		}
 	}
 	if data < MinDataPartitionGB || data > MaxDataPartitionGB {
 		return 0, 0, 0, errs.Newf(errs.InvalidArgument, "数据盘上限只能在 %d–%d GB 之间", MinDataPartitionGB,
@@ -626,6 +897,34 @@ func ValidateFPS(fps *int) (value int, adjusted bool, err error) {
 	}
 	snapped := SnapFPS(value)
 	return snapped, snapped != value, nil
+}
+
+// ValidateFPSFor preserves the Classic adjustment contract. Next never snaps.
+func ValidateFPSFor(k engine.Kind, fps *int) (int, bool, error) {
+	if k != engine.Next {
+		return ValidateFPS(fps)
+	}
+	if fps == nil {
+		return DefaultFPS, false, nil
+	}
+	if !slices.Contains(engine.NextFPSChoices, *fps) {
+		return 0, false, errs.Newf(errs.InvalidArgument, "请选择支持的刷新率（Hz）：%v", engine.NextFPSChoices)
+	}
+	return *fps, false, nil
+}
+
+// CheckNextResources validates explicit CPU and memory settings before launch,
+// without rewriting them. A saved refresh rate that is not usable (FPSSetting
+// reports it as invalid) does not stop the boot: it runs at DefaultFPS and the
+// settings page asks for a repair. The authoritative memory is the -memory arg.
+func (in *Instance) CheckNextResources(memoryMB int) error {
+	var cpu *int
+	if raw := in.Config.Value("hw.cpu.ncore"); raw != "" {
+		n, _ := strconv.Atoi(raw)
+		cpu = &n
+	}
+	_, _, _, err := ValidateOptionsFor(engine.Next, &memoryMB, cpu, nil)
+	return err
 }
 
 // ValidateResolution defaults new instances to 1080p; DPI is part of the preset.
@@ -681,7 +980,92 @@ func validateTitle(title string) error {
 // StockInstallerKey records that a new instance should keep Android's stock installer.
 const StockInstallerKey = "stockInstaller"
 
+// ClassicCreationRetired is the refusal of every entry point that would make
+// another Android 14 instance (create, clone) or download its image.
+const ClassicCreationRetired = "不再支持新建安卓 14 实例，已有的安卓 14 实例照常能用"
+
+// NewInstanceSpec applies the host default only to new instances.
+func NewInstanceSpec(k engine.Kind) (engine.Spec, error) {
+	if k == "" {
+		k = engine.DefaultForHost()
+	}
+	if k == engine.Classic && root.CurrentPlatform().Windows() {
+		return engine.Spec{}, errs.New(errs.Usage, ClassicCreationRetired)
+	}
+	return EngineSpec(k)
+}
+
+const LinuxNextOnly = "Linux 仅支持 Android 17（API 37）Google Play x86_64 实例"
+
+// VisibleOnHost applies the same image policy to the list, lookup and boot.
+// A Next-only host must not claim a foreign package or a legacy image.
+func (in *Instance) VisibleOnHost() bool {
+	if !engine.NextOnlyHost() {
+		return true
+	}
+	p := root.CurrentPlatform()
+	return in != nil && in.Engine == engine.Next && in.Config != nil &&
+		in.Config.Value("target") == p.TargetAPI &&
+		filepath.Clean(in.Config.Value("image.sysdir.1")) == p.SystemImageDir &&
+		in.Config.Value("trampoline.force_version") == ""
+}
+
+// CreateSpec resolves low-level SDK creation. CLI, GUI and MCP apply
+// NewInstanceSpec first, including the Windows policy for new instances.
+func CreateSpec(k engine.Kind) (engine.Spec, error) {
+	if k == "" {
+		k = engine.Kind(root.CurrentPlatform().SDKEngine())
+	}
+	return EngineSpec(k)
+}
+
+// EngineSpec checks an engine choice for an existing instance: a known engine,
+// allowed by the preview mechanism (ENGINE-DESIGN §7.8; no engine is behind it
+// in this version) and runnable on this host. It returns the engine's
+// description so callers write the same values.
+func EngineSpec(k engine.Kind) (engine.Spec, error) {
+	kind, ok := engine.Parse(string(k))
+	if !ok {
+		return engine.Spec{}, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", k)
+	}
+	spec, hostOK := engine.For(kind)
+	if !engine.Offered(spec) {
+		return spec, errs.New(errs.Unsupported, "这个引擎还是预览功能，还没有打开").
+			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
+	}
+	if !hostOK && engine.NextOnlyHost() {
+		return spec, errs.New(errs.Unsupported, LinuxNextOnly)
+	}
+	if !hostOK {
+		return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
+	}
+	return spec, nil
+}
+
+// requireNextParts refuses a create whose new engine or system image is not
+// ready (ENGINE-DESIGN §7.16): the image is fetched with components fetch
+// --engine next, the engine itself only comes with the ModAVD package. Each
+// missing part gets its own advice.
+func requireNextParts(r *root.Root, spec engine.Spec) error {
+	var missing []string
+	if fi, err := os.Stat(filepath.Join(r.RuntimeSDK(), spec.ImageSysdir)); err != nil || !fi.IsDir() {
+		missing = append(missing, root.NextSystemImageName)
+	}
+	if !r.EmulatorPresentFor(root.NextEngineName) {
+		missing = append(missing, root.EmulatorName)
+	} else if ok, _ := r.EmulatorSelfBuiltFor(root.NextEngineName); !ok {
+		missing = append(missing, root.EmulatorName)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return r.MissingErrorFor(root.NextEngineName, missing)
+}
+
 type CreateOptions struct {
+	// Engine is the instance's engine: "" (or Classic) is the classic engine,
+	// Next the new one. It is fixed for the instance's life.
+	Engine          engine.Kind
 	StockInstaller  bool
 	Regional        *regional.Settings // already resolved by emu; stored before the instance becomes visible
 	Title           string             // "" = the AVD name
@@ -695,13 +1079,17 @@ type CreateOptions struct {
 	// DataDiskManual: DataPartitionGB is a size the user chose (dataDiskMode manual); otherwise the data disk grows by
 	// itself (dataDiskMode auto; the caller passes AutoDataPartitionGB).
 	DataDiskManual bool
+	// DataEncryption is empty for the default encrypted userdata, or "none"
+	// for a new Windows Next Play instance with plaintext /data.
+	DataEncryption string
 	// Creating also sets instances.<i>.creationState = "creating" (emu's create setup), in the same write as the other
 	// keys: the instance is never listed without it.
 	Creating bool
 }
 
 // Create writes mas_<i>.ini and mas_<i>.avd\config.ini exactly like AUTO-MAS create_instance_files (template +
-// avd.id, avd.name, avd.ini.displayname, disk.dataPartition.size=<n>G, hw.cpu.ncore, hw.ramSize=<n>M, hw.lcd.width,
+// avd.id, avd.name, avd.ini.displayname, disk.dataPartition.size=<n>G, hw.cpu.ncore, hw.ramSize=<n>M (the new engine: a plain
+// <n>), hw.lcd.width,
 // hw.lcd.height, hw.lcd.density, hw.lcd.vsync, image.sysdir.1 appended in that order; the .ini holds
 // avd.ini.encoding, path=<absolute dir>, path.rel=avd\mas_<i>.avd, target) and sets instances.<i> = memoryMb,
 // initialized=false, createdAt (local ISO seconds). Options must already be validated. errs.InvalidArgument for a
@@ -716,11 +1104,18 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if !root.ValidIndex(i) {
 		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
-	memory, cpu, dataGB, err := ValidateOptions(&opt.MemoryMB, &opt.CPU, &opt.DataPartitionGB)
+	spec, err := CreateSpec(opt.Engine)
 	if err != nil {
 		return nil, err
 	}
-	fps, _, err := ValidateFPS(&opt.FPS)
+	if opt.DataEncryption, err = NormalizeDataEncryption(opt.DataEncryption); err != nil {
+		return nil, err
+	}
+	memory, cpu, dataGB, err := ValidateOptionsFor(spec.Kind, &opt.MemoryMB, &opt.CPU, &opt.DataPartitionGB)
+	if err != nil {
+		return nil, err
+	}
+	fps, _, err := ValidateFPSFor(spec.Kind, &opt.FPS)
 	if err != nil {
 		return nil, err
 	}
@@ -751,6 +1146,11 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if _, err := r.ReadMetadata(); err != nil {
 		return nil, err
 	}
+	if spec.Setup == engine.SetupModules {
+		if err := requireNextParts(r, spec); err != nil {
+			return nil, err
+		}
+	}
 
 	title := opt.Title
 	if title == "" {
@@ -760,24 +1160,45 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	for _, kv := range ConfigTemplate {
 		cfg.Set(kv[0], kv[1])
 	}
-	p := root.CurrentPlatform()
-	cfg.Set("abi.type", p.GuestABI)
-	cfg.Set("hw.cpu.arch", p.GuestArch)
-	cfg.Set("target", p.TargetAPI)
+	if spec.Launch == engine.LaunchPackage {
+		for _, kv := range nextConfigOverrides {
+			cfg.Set(kv[0], kv[1])
+		}
+	}
+	cfg.Set("abi.type", spec.GuestABI)
+	cfg.Set("hw.cpu.arch", spec.GuestArch)
+	cfg.Set("target", spec.TargetAPI)
+	if err := ValidateDataEncryption(spec.Kind, cfg, opt.DataEncryption); err != nil {
+		return nil, err
+	}
 	// in the template's place (landscape there): the emulator turns its window when this and the size disagree
 	cfg.Set(display[4][0], display[4][1])
+	if len(spec.ConfigKeys) > 0 {
+		keys := make([]string, 0, len(spec.ConfigKeys))
+		for k := range spec.ConfigKeys {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			cfg.Set(k, spec.ConfigKeys[k])
+		}
+	}
+	ramSize := strconv.Itoa(memory)
+	if spec.Launch == engine.LaunchSDK {
+		ramSize += "M" // the new engine reads a plain number (ENGINE-DESIGN §2.1)
+	}
 	for _, kv := range [][2]string{
 		{"avd.id", name},
 		{"avd.name", name},
 		{"avd.ini.displayname", title},
 		{"disk.dataPartition.size", strconv.Itoa(dataGB) + "G"},
 		{"hw.cpu.ncore", strconv.Itoa(cpu)},
-		{"hw.ramSize", strconv.Itoa(memory) + "M"},
+		{"hw.ramSize", ramSize},
 		{"hw.lcd.width", display[0][1]},
 		{"hw.lcd.height", display[1][1]},
 		{"hw.lcd.density", display[2][1]},
 		{"hw.lcd.vsync", strconv.Itoa(fps)},
-		{"image.sysdir.1", p.SystemImageDir + string(filepath.Separator)},
+		{"image.sysdir.1", spec.ImageSysdir},
 	} {
 		cfg.Set(kv[0], kv[1])
 	}
@@ -785,7 +1206,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	ini.Set("avd.ini.encoding", "UTF-8")
 	ini.Set("path", dir)
 	ini.Set("path.rel", filepath.Join(root.AvdDir, name+".avd"))
-	ini.Set("target", p.TargetAPI)
+	ini.Set("target", spec.TargetAPI)
 
 	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", r.AvdHome(), err))
@@ -828,15 +1249,21 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 			opt.Regional.Set(meta)
 		}
 		mode := DataDiskAuto
-		if opt.DataDiskManual {
+		if opt.DataDiskManual || spec.Kind == engine.Next && (!spec.Disk.Grow || nextImageTag(cfg) != "google_apis_playstore") {
 			mode = DataDiskManual
 		}
 		meta.Set(DataDiskModeKey, jsonord.NewString(mode))
+		if opt.DataEncryption == DataEncryptionNone {
+			meta.Set(DataEncryptionKey, jsonord.NewString(DataEncryptionNone))
+		}
 		if opt.DPI != 0 {
 			meta.Set(DPIKey, jsonord.NewInt(int64(opt.DPI)))
 		}
 		if opt.Creating {
 			meta.Set("creationState", jsonord.NewString("creating"))
+		}
+		if spec.Kind != engine.Classic {
+			meta.Set(root.InstanceEngineKey, jsonord.NewString(string(spec.Kind)))
 		}
 		return nil
 	})
@@ -852,11 +1279,39 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if in, err := Get(r, i); err == nil {
 		return in, nil
 	}
-	return &Instance{Index: i, Name: name, Title: title, Dir: dir, Config: cfg}, nil
+	return &Instance{Index: i, Name: name, Title: title, Dir: dir, Config: cfg, Engine: spec.Kind}, nil
 }
 
 // ValidateTitle refuses a title Create and Update would refuse (line breaks).
 func ValidateTitle(title string) error { return validateTitle(title) }
+
+// ValidateDataEncryption accepts the opt-out only for the supported Windows
+// Next Android 17 Google Play image. An empty value preserves the historical
+// encrypted userdata behavior for every engine and existing caller.
+func ValidateDataEncryption(kind engine.Kind, cfg *Ini, value string) error {
+	return validateDataEncryption(kind, cfg, value, root.CurrentPlatform().Windows())
+}
+
+func validateDataEncryption(kind engine.Kind, cfg *Ini, value string, windows bool) error {
+	normalized, err := NormalizeDataEncryption(value)
+	if err != nil {
+		return err
+	}
+	if normalized == "" {
+		return nil
+	}
+	if !windows || kind != engine.Next || cfg == nil ||
+		cfg.Value("target") != "android-37.0" || cfg.Value("tag.id") != "google_apis_playstore" ||
+		!strings.EqualFold(cfg.Value("PlayStore.enabled"), "yes") ||
+		!strings.EqualFold(cfg.Value("abi.type"), "x86_64") || !strings.EqualFold(cfg.Value("hw.cpu.arch"), "x86_64") {
+		return errs.New(errs.Unsupported, "只有 Windows 新引擎 Android 17 Google Play 新建实例支持 dataEncryption=none")
+	}
+	return nil
+}
+
+// registerCopySpec describes the engine a copy is registered as. A variable so a
+// test can exercise the capability check with an engine that cannot copy.
+var registerCopySpec = EngineSpec
 
 // RegisterCopy makes instance i out of a directory the caller already copied to Dir(r, i) (emu's Clone,
 // ModAVD/ModAVD#239): config.ini becomes src's keys with avd.id / avd.name of i and avd.ini.displayname title ("" =
@@ -882,9 +1337,29 @@ func RegisterCopy(r *root.Root, i int, src *Ini, title string, meta *jsonord.Obj
 	cfg.Set("avd.id", name)
 	cfg.Set("avd.name", name)
 	cfg.Set("avd.ini.displayname", title)
+	kind, known := engine.Of(meta)
+	if !known {
+		return nil, errs.New(errs.Unsupported, "实例的引擎这一版不认识，不能复制").
+			WithAdvice("升级 ModAVD，或者删掉 mas-avd.json 里不认识的 engine 值")
+	}
+	// Only within one engine type (ENGINE-DESIGN §7.13): a copy must not turn a
+	// classic instance into a next one or the other way round.
+	if got := configEngine(cfg); got != kind {
+		return nil, errs.Newf(errs.Unsupported, "只能在同类型之间复制：实例记录的是 %s，配置却是 %s",
+			engineName(kind), engineName(got))
+	}
+	spec, err := registerCopySpec(kind)
+	if err != nil {
+		return nil, err
+	}
+	// The same capability check Clone's entry makes, again here: even if the
+	// entry let a copy through, an engine that cannot copy is not registered.
+	if err := engine.RequireFeature(spec, spec.Features.Clone, "复制实例"); err != nil {
+		return nil, err
+	}
 	target := cfg.Value("target")
 	if target == "" {
-		target = root.CurrentPlatform().TargetAPI
+		target = spec.TargetAPI
 	}
 	ini := NewIni()
 	ini.Set("avd.ini.encoding", "UTF-8")
@@ -934,46 +1409,104 @@ func pathExists(path string) bool {
 	return err == nil
 }
 
-// FreeIndex is the smallest valid index that has no instance and whose three ports in plan busy() reports free.
+// configEngine is the engine a config.ini belongs to, read from the image it
+// names: the new engine's target/image is the only non-classic one this
+// version knows. An old classic config (any android-34/35 image) stays classic.
+func configEngine(cfg *Ini) engine.Kind {
+	if strings.HasPrefix(cfg.Value("target"), "android-37") ||
+		strings.Contains(cfg.Value("image.sysdir.1"), "android-37.0") {
+		return engine.Next
+	}
+	return engine.Classic
+}
+
+// ConfigEngine is the engine the image named by a config.ini belongs to: Next for the new engine's image or target,
+// Classic for anything else. It looks at the config only, not at mas-avd.json, so it can tell that the two disagree.
+func ConfigEngine(cfg *Ini) engine.Kind { return configEngine(cfg) }
+
+// engineName names a kind in a message, including one this version does not know.
+func engineName(k engine.Kind) string {
+	if s, _ := engine.For(k); s.Kind != "" {
+		return s.Name
+	}
+	if k == "" || k == engine.Unknown {
+		return "引擎不明"
+	}
+	return fmt.Sprintf("引擎 %q", k)
+}
+
+// FreeIndex is the first valid index above the highest one in existing that has no instance and whose three ports in
+// plan busy() reports free; when there is none, the smallest such gap below it. With no instance it starts at 0, so a
+// new instance goes after the last one instead of filling a gap left by a deleted one. Only valid indexes raise the
+// highest: a leftover at the reserved 5 does not push a new instance to 6.
 // errs.Busy "ModAVD 实例已满（端口段 20000–20100 最多 9 台）" (the root's plan) when there is none. A nil busy skips
 // the port check.
 func FreeIndex(plan root.PortPlan, existing map[int]bool, busy func(ports []int) []int) (int, error) {
-	for i := 0; i <= root.MaxIndex; i++ {
+	highest := -1
+	for i, used := range existing {
+		if used && root.ValidIndex(i) && i > highest {
+			highest = i
+		}
+	}
+	free := func(i int) bool {
 		if !root.ValidIndex(i) || existing[i] {
-			continue
+			return false
 		}
 		c := plan.Console(i)
-		if busy != nil && len(busy([]int{c, c + 1, c + 2})) > 0 {
-			continue
+		return busy == nil || len(busy([]int{c, c + 1, c + 2})) == 0
+	}
+	for i := highest + 1; i <= root.MaxIndex; i++ {
+		if free(i) {
+			return i, nil
 		}
-		return i, nil
+	}
+	for i := 0; i < highest && i <= root.MaxIndex; i++ {
+		if free(i) {
+			return i, nil
+		}
 	}
 	return 0, errs.Newf(errs.Busy, "ModAVD 实例已满（端口段 %d–%d 最多 9 台）", plan.Base, plan.Base+100)
 }
 
 type UpdateOptions struct {
-	Title      *string
-	MemoryMB   *int
-	CPU        *int
-	FPS        *int
-	Resolution *int
+	DeviceProfile *string
+	Title         *string
+	MemoryMB      *int
+	CPU           *int
+	FPS           *int
+	Resolution    *int
 	// DPI sets the density (DPIKey; 0 = the resolution's own again); Orientation turns the display ("landscape" /
 	// "portrait": hw.initialOrientation on the wide canvas, see displayChanges). Both are written into config.ini with
 	// the resolution's size, and again before every boot (ApplyDisplay).
 	DPI         *int
 	Orientation *string
 	// DataPartitionGB raises disk.dataPartition.size (modavd only; AUTO-MAS cannot change it): within
-	// MinDataPartitionGB..MaxDataPartitionGB and never below the current value. The emulator (sdk-mas36 on) grows the
-	// disk image at the next boot without touching the data, and the boot's after-boot step grows the file system.
+	// MinDataPartitionGB..MaxDataPartitionGB and never below the current value. The classic emulator or the manager
+	// (Next) grows the disk image at the next launch, and the after-boot step grows the file system.
 	// It makes the data disk manual (dataDiskMode manual).
 	DataPartitionGB *int
 	// DataDiskAuto makes the data disk automatic (dataDiskMode auto) and raises it to AutoDataPartitionGB unless it is
 	// larger already. Not together with DataPartitionGB.
 	DataDiskAuto bool
+	// growIfAuto is the automatic boot-time update, not a user selecting auto.
+	growIfAuto bool
+	// DataDiskExistingGB is the ceil of a verified Next qcow2 capacity. The
+	// manager supplies it only with the instance stopped and start lock held.
+	// It permits reducing a failed *requested* target, never the existing disk.
+	DataDiskExistingGB int
 	// Sound sets the instance's sound mode from its next boot (ModAVD/ModAVD#373): instances.<i>.sound (SoundKey) and
 	// config.ini's hw.audioInput / hw.audioOutput as a windowed boot has them (SoundConfig; each boot writes its own,
 	// ApplySound).
 	Sound *SoundMode
+}
+
+// GrowAutomaticDataDisk raises a currently automatic disk for the next boot.
+// A zero size means nothing was applied. A user explicitly selecting auto
+// uses Update with DataDiskAuto instead.
+func GrowAutomaticDataDisk(r *root.Root, i int) (int, error) {
+	applied, err := Update(r, i, UpdateOptions{DataDiskAuto: true, growIfAuto: true})
+	to, _ := applied["data_partition_gb"].(int)
+	return to, err
 }
 
 // Update validates requested settings and returns the applied values for the next boot.
@@ -994,11 +1527,31 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if in.Engine != engine.Classic && in.Engine != engine.Next {
+		return nil, errs.Newf(errs.Unsupported, "实例 %d 的引擎 %q 这一版不认识，不能修改设置", i, in.Engine)
+	}
+	if in.Engine == engine.Next && (opt.DataPartitionGB != nil || opt.DataDiskAuto) {
+		spec, err := EngineSpec(in.Engine)
+		if err != nil {
+			return nil, err
+		}
+		if !spec.Disk.Grow || !in.NextPlay() {
+			return nil, errs.New(errs.Unsupported, "这个系统镜像不支持改数据盘大小或磁盘模式")
+		}
+	}
+	if opt.DeviceProfile != nil {
+		if in.Engine != engine.Next {
+			return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
+		}
+		if _, ok := LookupDeviceProfile(*opt.DeviceProfile); *opt.DeviceProfile != DefaultDeviceProfile && !ok {
+			return nil, errs.New(errs.InvalidArgument, "请选择内置机型，或恢复系统默认机型")
+		}
+	}
 	if opt.Sound != nil && !opt.Sound.Valid() {
 		return nil, soundModeInvalid()
 	}
 	// Sound alone also works with an old out-of-range data disk.
-	if opt.Sound != nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
+	if opt.Sound != nil && opt.DeviceProfile == nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
 		opt.Resolution == nil && opt.DPI == nil && opt.Orientation == nil && opt.DataPartitionGB == nil && !opt.DataDiskAuto {
 		if _, err := r.ReadMetadata(); err != nil {
 			return nil, err
@@ -1018,7 +1571,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 	var fps int
 	if opt.FPS != nil {
-		if fps, _, err = ValidateFPS(opt.FPS); err != nil {
+		if fps, _, err = ValidateFPSFor(in.Engine, opt.FPS); err != nil {
 			return nil, err
 		}
 	}
@@ -1044,6 +1597,28 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 	var dataArg *int
 	currentData, currentOK := in.DataPartitionGB()
+	if opt.growIfAuto {
+		// The loose preview at launch can look automatic when metadata is
+		// briefly unreadable. Only a fresh strict read under the config lock
+		// can authorize this write. A valid legacy record has no mode key.
+		meta, err := r.ReadInstanceMeta(i)
+		if err != nil {
+			return nil, err
+		}
+		if meta == nil {
+			return nil, nil
+		}
+		mode := meta.Get(DataDiskModeKey)
+		if mode != nil {
+			s, ok := mode.Str()
+			if !ok || s != DataDiskAuto {
+				return nil, nil
+			}
+		}
+		if !currentOK || currentData >= AutoDataPartitionGB {
+			return nil, nil
+		}
+	}
 	if currentOK {
 		dataArg = &currentData
 	}
@@ -1051,28 +1626,39 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		dataArg = opt.DataPartitionGB
 	}
 	if opt.DataDiskAuto {
-		auto := AutoDataPartitionGB
-		if currentOK && currentData > auto && currentData <= MaxDataPartitionGB {
-			auto = currentData // larger already: kept
+		auto := AutoDataTarget(currentData, currentOK)
+		if in.Engine == engine.Next {
+			auto = max(auto, opt.DataDiskExistingGB)
 		}
 		dataArg = &auto
 	}
-	memory, cpu, data, err := ValidateOptions(opt.MemoryMB, opt.CPU, dataArg)
+	memory, cpu, data, err := ValidateOptionsFor(in.Engine, opt.MemoryMB, opt.CPU, dataArg)
 	if err != nil {
 		return nil, err
 	}
 	// The image can only grow: the emulator never shrinks it, and a file system cannot be shrunk online.
-	if opt.DataPartitionGB != nil && currentOK && data < currentData {
+	floor, floorOK := currentData, currentOK
+	if in.Engine == engine.Next && opt.DataDiskExistingGB > 0 {
+		floor, floorOK = opt.DataDiskExistingGB, true
+	}
+	if opt.DataPartitionGB != nil && floorOK && data < floor {
 		return nil, errs.Newf(errs.InvalidArgument, "数据盘上限只能改大：实例 %d 现在是 %d GB，不能改成 %d GB", i,
-			currentData, data)
+			floor, data)
 	}
 	if _, err := r.ReadMetadata(); err != nil {
 		return nil, err
 	}
 
 	var changes [][2]string
+	if opt.DeviceProfile != nil {
+		changes = append(changes, [2]string{deviceProfileKey, *opt.DeviceProfile})
+	}
 	if opt.MemoryMB != nil {
-		changes = append(changes, [2]string{"hw.ramSize", strconv.Itoa(memory) + "M"})
+		ram := strconv.Itoa(memory)
+		if in.Engine == engine.Classic {
+			ram += "M"
+		}
+		changes = append(changes, [2]string{"hw.ramSize", ram})
 	}
 	if opt.CPU != nil {
 		changes = append(changes, [2]string{"hw.cpu.ncore", strconv.Itoa(cpu)})
@@ -1135,6 +1721,9 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		}
 	}
 	applied := map[string]any{}
+	if opt.DeviceProfile != nil {
+		applied["device_profile"] = *opt.DeviceProfile
+	}
 	if opt.Title != nil {
 		applied["title"] = title
 	}
@@ -1252,7 +1841,8 @@ func Delete(r *root.Root, i int) error {
 	}
 	err = deleteInstanceFiles(r, i)
 	l.Unlock()
-	if err == nil {
+	// On Linux unlinking a lock under a waiting writer creates two independent flocks.
+	if err == nil && !root.CurrentPlatform().Linux() {
 		// Best effort, and only once nobody holds it: a lock file another writer still has open cannot be deleted
 		// (that writer then finds no instance).
 		os.Remove(r.ConfigLockPath(i))
@@ -1363,6 +1953,36 @@ func ApplyDisplay(r *root.Root, i int) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// ApplyNextFPS is the Next counterpart of ApplyFPS for a boot. The emulator reads hw.lcd.vsync from config.ini as it
+// is, so a saved value FPSSetting reports as invalid (-1, text, outside 1-1000) is written as DefaultFPS before the
+// start and the emulator gets the 60 Hz the settings page shows. Only that key changes; an absent, 0 or valid
+// value (a historical 173 included) is left as it is. from is the text found, wrote whether it wrote. Only while
+// stopped. Under the instance's root.LockInstanceConfig, like Update.
+func ApplyNextFPS(r *root.Root, i int) (from string, wrote bool, err error) {
+	l, noDir, err := lockInstance(r, i)
+	if err != nil {
+		return "", false, err
+	}
+	if noDir {
+		return "", false, configUnreadable(i, notFound(i))
+	}
+	defer l.Unlock()
+	path := ConfigPath(r, i)
+	cfg, err := ReadIni(path)
+	if err != nil || cfg.Len() == 0 {
+		return "", false, configUnreadable(i, err)
+	}
+	from = cfg.Value("hw.lcd.vsync")
+	if _, err := nextFPSSetting(from); err == nil {
+		return from, false, nil
+	}
+	cfg.Set("hw.lcd.vsync", strconv.Itoa(DefaultFPS))
+	if err := WriteIni(path, cfg); err != nil {
+		return from, false, err
+	}
+	return from, true, nil
 }
 
 // ApplyFPS takes a frame rate that is not one of FPSChoices (an instance from before ModAVD/ModAVD#286 set to 36, or

@@ -13,6 +13,7 @@ package update
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,7 +22,9 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/download"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -130,39 +133,51 @@ func (u *Updater) settings() Settings {
 // Status is the result of every update command (`modavd update --json`, the manager's settings). All fields are
 // always present.
 type Status struct {
-	Root               string   `json:"root"`
-	Updatable          bool     `json:"updatable"`
-	NotUpdatableReason string   `json:"not_updatable_reason"`
-	CurrentVersion     string   `json:"current_version"` // vX.Y.Z, "" when unknown
-	CurrentBuild       string   `json:"current_build"`   // Pkg.BuildId: mas-N (legacy, up to 0.41) or X.Y.Z; "" when unknown
-	Source             string   `json:"source"`          // in effect: --source, else the setting (github / mirrorchyan)
-	CDKSet             bool     `json:"cdk_set"`         // a MirrorChyan CDK is in effect (--cdk-dpapi or saved; never the CDK)
-	GitHubTokenSet     bool     `json:"github_token_set"`
-	Checked            bool     `json:"checked"` // a source was asked and answered
-	CheckError         string   `json:"check_error"`
-	LatestVersion      string   `json:"latest_version"` // vX.Y.Z of the latest release, "" when not asked
-	LatestSource       string   `json:"latest_source"`
-	UpdateAvailable    bool     `json:"update_available"`
-	RequiredAutoMAS    string   `json:"required_automas"` // the latest release's min_automas, "" when none
-	ReleaseURL         string   `json:"release_url"`
-	Phase              string   `json:"phase"`            // idle / preparing / staged / swapping (.update\state.json)
-	PreparedVersion    string   `json:"prepared_version"` // vX.Y.Z downloaded and verified, waiting for install
-	LastResult         any      `json:"last_result"`      // state.json's lastResult, null when none
-	Recovered          string   `json:"recovered"`        // what recovery did before this command, "" when nothing
-	Updated            bool     `json:"updated"`          // install swapped a new version in
-	Message            string   `json:"message"`
-	Notices            []string `json:"notices"` // e.g. MirrorChyan failed and GitHub was used
+	Root                   string   `json:"root"`
+	Updatable              bool     `json:"updatable"`
+	NotUpdatableReason     string   `json:"not_updatable_reason"`
+	CurrentVersion         string   `json:"current_version"` // vX.Y.Z, "" when unknown
+	CurrentBuild           string   `json:"current_build"`   // Pkg.BuildId: mas-N (legacy, up to 0.41) or X.Y.Z; "" when unknown
+	Source                 string   `json:"source"`          // in effect: --source, else the setting (github / mirrorchyan)
+	CDKSet                 bool     `json:"cdk_set"`         // a MirrorChyan CDK is in effect (--cdk-dpapi or saved; never the CDK)
+	GitHubTokenSet         bool     `json:"github_token_set"`
+	Checked                bool     `json:"checked"` // a source was asked and answered
+	CheckError             string   `json:"check_error"`
+	LatestVersion          string   `json:"latest_version"` // vX.Y.Z of the latest release, "" when not asked
+	LatestSource           string   `json:"latest_source"`
+	UpdateAvailable        bool     `json:"update_available"`
+	RequiredAutoMAS        string   `json:"required_automas"` // the latest release's min_automas, "" when none
+	UpdaterUpgradeRequired bool     `json:"updater_upgrade_required,omitempty"`
+	RequiredUpdater        string   `json:"required_updater"` // the latest release's min_updater, "" when none
+	NextOnly               bool     `json:"next_only"`        // the latest release carries only the Next engine
+	ReleaseURL             string   `json:"release_url"`
+	Phase                  string   `json:"phase"`            // idle / preparing / staged / swapping (.update\state.json)
+	PreparedVersion        string   `json:"prepared_version"` // vX.Y.Z downloaded and verified, waiting for install
+	LastResult             any      `json:"last_result"`      // state.json's lastResult, null when none
+	Recovered              string   `json:"recovered"`        // what recovery did before this command, "" when nothing
+	Updated                bool     `json:"updated"`          // install swapped a new version in
+	Message                string   `json:"message"`
+	Advice                 string   `json:"advice,omitempty"` // minimum-updater instructions, when applicable
+	Notices                []string `json:"notices"`          // e.g. MirrorChyan failed and GitHub was used
 }
 
 // notUpdatable is why this root cannot be updated ("" when it can).
 func (u *Updater) notUpdatable() string {
-	if _, err := u.Root.ReadMetadata(); err != nil {
-		return errs.As(err).Message + "，先修好或删掉它再更新"
+	if err := unsupportedUpdatePlatform(); err != nil {
+		return errs.As(err).Message
+	}
+	if err := u.checkMetadata(); err != nil {
+		return errs.As(err).Message
 	}
 	if u.Root.LocalSDKRoot() != "" {
 		return "这个根目录在 mas-avd.json 里设了 sdkRoot（开发用的本地 SDK），不更新"
 	}
-	if !isFile(filepath.Join(u.l.emulator(), root.CurrentPlatform().Emulator)) {
+	// Either engine's launcher: the classic one, or the new engine's under engine-next (ENGINE-DESIGN §7.2). The
+	// engine package says where each is; the new engine is Windows-only, so a host that cannot run it must not
+	// accept its launcher as the root's emulator.
+	next, nextOK := engine.For(engine.Next)
+	classic := filepath.Join(u.l.emulator(), root.CurrentPlatform().Emulator)
+	if !isFile(classic) && !(nextOK && isFile(filepath.Join(u.l.emulator(), next.Dir, next.Launcher))) {
 		return `这个根目录里没有 sdk\emulator，请先放好 ModAVD`
 	}
 	return ""
@@ -180,7 +195,11 @@ func (u *Updater) status() *Status {
 	if v, ok := LocalVersion(u.Root); ok {
 		st.CurrentVersion = v.String()
 	}
-	if b, ok := u.Root.EmulatorBuild(); ok {
+	kind := root.ClassicEngineName
+	if u.Root.NextOnlyPackage() {
+		kind = root.NextEngineName
+	}
+	if b, ok := u.Root.EmulatorBuildFor(kind); ok {
 		st.CurrentBuild = b.String()
 	}
 	state := u.l.readState()
@@ -201,21 +220,36 @@ func (u *Updater) Status() *Status { return u.status() }
 // that fails or is the choice).
 func (u *Updater) Check(ctx context.Context) (*Status, error) {
 	st := u.status()
+	if err := unsupportedUpdatePlatform(); err != nil {
+		st.CheckError = errs.As(err).Message
+		return st, err
+	}
 	r, err := u.latest(ctx, st)
 	if err != nil {
 		st.CheckError = errs.As(err).Message
 		return st, err
 	}
 	u.fillLatest(st, r)
+	if st.Updatable && st.UpdateAvailable && !st.UpdaterUpgradeRequired && r.nextOnly {
+		if _, err := u.checkKnownClassicSource(ctx, retainedCore); err != nil {
+			st.CheckError = errs.As(err).Message
+			return st, err
+		}
+	}
 	return st, nil
 }
 
 func (u *Updater) fillLatest(st *Status, r *release) {
 	st.Checked, st.LatestVersion, st.LatestSource, st.RequiredAutoMAS, st.ReleaseURL =
 		true, r.version.String(), r.source, r.minAutoMAS, r.pageURL
+	st.RequiredUpdater, st.NextOnly = r.minUpdater, r.nextOnly
+	u.saveLatestNotes(r)
 	local, ok := LocalVersion(u.Root)
 	st.UpdateAvailable = !ok || local.Less(r.version)
+	want := u.RefreshUpdaterRequirement(st)
 	switch {
+	case st.UpdaterUpgradeRequired:
+		st.Message = fmt.Sprintf("有新版本 %s，但须先升级到 %s", r.version.Display(), want.Display())
 	case st.UpdateAvailable:
 		st.Message = "有新版本 " + r.version.Display()
 	case ok:
@@ -247,8 +281,15 @@ func (u *Updater) latest(ctx context.Context, st *Status) (*release, error) {
 	return r, err
 }
 
+const windowsUpdateLockWait = 2 * time.Second
+
 // lock is .update\modavd.lock: one modavd update step per root at a time.
-func (u *Updater) lock() (*host.FileLock, error) {
+// The Windows receipt reader never waits; writers give that brief refresh a
+// bounded chance to finish. Keep the existing behavior on other platforms.
+func (u *Updater) lock(ctx context.Context) (*host.FileLock, error) {
+	if cause := ctx.Err(); cause != nil {
+		return nil, errs.Wrap(errs.Canceled, cause, "已取消")
+	}
 	if u.nativeUpdates() {
 		if err := u.validateNativeWorkspace(); err != nil {
 			return nil, err
@@ -257,7 +298,13 @@ func (u *Updater) lock() (*host.FileLock, error) {
 	if err := os.MkdirAll(u.l.dir(), 0o755); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "建不了 "+u.l.dir())
 	}
-	l, ok, err := host.TryLock(u.l.lock())
+	l, ok, err := takeUpdateLock(ctx, u.l.lock())
+	if cause := ctx.Err(); cause != nil {
+		if l != nil {
+			l.Unlock()
+		}
+		return nil, errs.Wrap(errs.Canceled, cause, "已取消")
+	}
 	if err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "更新锁文件打不开: "+u.l.lock())
 	}
@@ -268,8 +315,8 @@ func (u *Updater) lock() (*host.FileLock, error) {
 }
 
 // begin takes the lock and recovers; every step that writes starts here.
-func (u *Updater) begin(st *Status) (*host.FileLock, error) {
-	lock, err := u.lock()
+func (u *Updater) begin(ctx context.Context, st *Status) (*host.FileLock, error) {
+	lock, err := u.lock(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +341,7 @@ func (u *Updater) Recover(ctx context.Context) (*Status, error) {
 		return u.Status(), err
 	}
 	st := u.status()
-	lock, err := u.begin(st)
+	lock, err := u.begin(ctx, st)
 	if err != nil {
 		return st, err
 	}
@@ -321,7 +368,7 @@ func (u *Updater) Prepare(ctx context.Context) (*Status, error) {
 	if !st.Updatable {
 		return st, errs.New(errs.NotReady, st.NotUpdatableReason)
 	}
-	lock, err := u.begin(st)
+	lock, err := u.begin(ctx, st)
 	if err != nil {
 		return st, err
 	}
@@ -357,6 +404,22 @@ func (u *Updater) prepare(ctx context.Context, st *Status) error {
 	if err := u.checkSpace(); err != nil {
 		return err
 	}
+	// The package source may fall back to GitHub. Verify the whole old
+	// receipt at most once in this Prepare, before fetching a known Next-only
+	// payload. The subsequent install must still verify under swap locks.
+	fullClassicChecked := false
+	checkClassic := func(r *release) error {
+		if r.nextOnly && !fullClassicChecked {
+			if _, err := u.checkKnownClassicSource(ctx, retainedFull); err != nil {
+				return err
+			}
+			fullClassicChecked = true
+		}
+		return nil
+	}
+	if err := checkClassic(r); err != nil {
+		return err
+	}
 	err = u.stage(ctx, r, st)
 	if err != nil && r.source == SourceMirrorChyan && errs.CodeOf(err) == errs.UpdateRejected {
 		note := "Mirror 酱的包核对不过，改从 GitHub 下载"
@@ -368,6 +431,9 @@ func (u *Updater) prepare(ctx context.Context, st *Status) error {
 		gh, gerr := u.githubNewer(ctx)
 		if gerr != nil {
 			return gerr
+		}
+		if err := checkClassic(gh); err != nil {
+			return err
 		}
 		err = u.stage(ctx, gh, st)
 	}
@@ -390,7 +456,7 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 		switch {
 		case err == nil && r.url != "" && newer(r):
 			u.fillLatest(st, r)
-			if err := u.autoMASCheck(r); err != nil {
+			if err := u.releaseChecks(ctx, r); err != nil {
 				return nil, err
 			}
 			return r, nil
@@ -425,7 +491,7 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 	if !newer(r) {
 		return nil, nil
 	}
-	if err := u.autoMASCheck(r); err != nil {
+	if err := u.releaseChecks(ctx, r); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -440,7 +506,26 @@ func (u *Updater) githubNewer(ctx context.Context) (*release, error) {
 	if local, ok := LocalVersion(u.Root); ok && !local.Less(r.version) {
 		return nil, sourceError("GitHub 上的最新版本是 %s，不比装着的 %s 新", r.version.Display(), local.Display())
 	}
-	return r, u.autoMASCheck(r)
+	return r, u.releaseChecks(ctx, r)
+}
+
+// releaseChecks are the "this release cannot be installed" checks that need only the release's metadata (its
+// machine line), run before anything is downloaded. The package's own contents are checked again when staging.
+func (u *Updater) releaseChecks(ctx context.Context, r *release) error {
+	if err := u.autoMASCheck(r); err != nil {
+		return err
+	}
+	if err := u.minUpdaterCheck(r); err != nil {
+		return err
+	}
+	if r.nextOnly {
+		extra, err := u.checkKnownClassicSource(ctx, retainedCore)
+		if err != nil {
+			return err
+		}
+		return u.checkSpaceExtra(extra)
+	}
+	return nil
 }
 
 func (u *Updater) autoMASCheck(r *release) error {
@@ -449,6 +534,77 @@ func (u *Updater) autoMASCheck(r *release) error {
 	}
 	if versionLess(u.Opt.AutoMASVersion, r.minAutoMAS) {
 		return errs.Newf(errs.NotReady, "%s 需要 AUTO-MAS %s 或更新的版本，请先更新 AUTO-MAS", r.version.Display(), r.minAutoMAS)
+	}
+	return nil
+}
+
+// The requirement refers to the installed ModAVD package, not the running manager.
+// A missing package identity cannot satisfy a valid prerequisite.
+func (u *Updater) minUpdaterCheck(r *release) error {
+	if r.minUpdater == "" {
+		return nil
+	}
+	if want, blocked := u.minimumUpdater(r.minUpdater); blocked {
+		return errs.Newf(errs.NotReady, "这一版要求先升级到 %s 版或更新版本", want.Display()).
+			WithAdvice(u.minimumUpdaterAdvice(want))
+	}
+	return nil
+}
+
+// RefreshUpdaterRequirement recomputes the prerequisite for the current root,
+// including when the release metadata is carried forward from an earlier check.
+func (u *Updater) RefreshUpdaterRequirement(st *Status) Version {
+	st.Advice = ""
+	st.UpdaterUpgradeRequired = false
+	if !st.Updatable || !st.UpdateAvailable || st.RequiredUpdater == "" {
+		return Version{}
+	}
+	local, known := ParseVersion(st.CurrentVersion)
+	want, blocked := minUpdaterBlocked(local, known, st.RequiredUpdater)
+	st.UpdaterUpgradeRequired = blocked
+	if blocked {
+		st.Advice = u.minimumUpdaterAdvice(want)
+	}
+	return want
+}
+
+func (u *Updater) minimumUpdaterAdvice(want Version) string {
+	if u.nativeUpdates() {
+		return fmt.Sprintf("请先退出所有实例和管理器，从 ModAVD 发布页下载 %s 版 macOS ARM64 整包（https://github.com/ModAVD/ModAVD/releases/tag/%s），按该版本的说明手动升级后重试。独立管理器 ZIP 不能用作整包更新。", want.Display(), want.String())
+	}
+	if u.needsRetainedClassic() {
+		if root.CurrentPlatform().Windows() && u.Root.NextOnlyPackage() {
+			if classic, exists := u.Root.EmulatorBuild(); exists && !root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), classic) {
+				return classicOverlayAdvice
+			}
+		}
+		return fmt.Sprintf("请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟。这个根目录里还有安卓 14 实例：要覆盖的这一版整包必须带经典引擎（发布说明会写明），只带新引擎的整包会让这些实例开不了机。然后删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。", want.Display(), want.String())
+	}
+	// The 1.0 minimum is the dual-engine 0.54.x bridge; revisit these instructions if the minimum becomes Next-only.
+	return fmt.Sprintf("请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟，再删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。", want.Display(), want.String())
+}
+
+func (u *Updater) minimumUpdater(min string) (Version, bool) {
+	local, ok := LocalVersion(u.Root)
+	return minUpdaterBlocked(local, ok, min)
+}
+
+// minUpdaterBlocked is whether local must first reach min: the parsed minimum and true. A malformed or absent
+// minimum blocks nothing.
+func minUpdaterBlocked(local Version, known bool, min string) (Version, bool) {
+	if min == "" {
+		return Version{}, false
+	}
+	want, ok := ParseVersion(min)
+	if !ok || (known && !local.Less(want)) {
+		return Version{}, false
+	}
+	return want, true
+}
+
+func (u *Updater) checkMetadata() error {
+	if _, err := u.Root.ReadMetadata(); err != nil {
+		return errs.Newf(errs.NotReady, "%s，请先修好 mas-avd.json 再更新", errs.As(err).Message)
 	}
 	return nil
 }
@@ -473,16 +629,29 @@ func versionLess(a, b string) bool {
 	return false
 }
 
-func (u *Updater) checkSpace() error {
+func (u *Updater) checkSpace() error { return u.checkSpaceExtra(0) }
+
+func (u *Updater) checkSpaceExtra(extra int64) error {
 	if u.nativeUpdates() {
 		return u.nativeCheckSpace()
 	}
 	free, err := host.DiskFree(u.Root.Dir)
-	if err != nil || free >= minFreeBytes {
+	if err != nil || free >= uint64(minFreeBytes+extra) {
 		return nil
+	}
+	if extra > 0 {
+		return errs.Newf(errs.PrecheckFailed, "%s 剩余空间 %.1f GB，整包更新和保留经典引擎约需 %.1f GB，请先清理", filepath.VolumeName(u.Root.Dir), float64(free)/(1<<30), float64(minFreeBytes+extra)/(1<<30))
 	}
 	return errs.Newf(errs.PrecheckFailed, "%s 剩余空间 %.1f GB，更新要临时占用约 1.7 GB，请先清理",
 		filepath.VolumeName(u.Root.Dir), float64(free)/(1<<30))
+}
+
+func (u *Updater) checkCopyDiskSpace(extra int64) error {
+	free, err := host.DiskFree(u.Root.Dir)
+	if err == nil && free < uint64(extra+(8<<20)) {
+		return errs.Newf(errs.PrecheckFailed, "%s 剩余空间不足，保留经典引擎还需约 %.0f MB，请先清理", filepath.VolumeName(u.Root.Dir), float64(extra)/(1<<20))
+	}
+	return nil
 }
 
 // stage is AUTO-MAS _stage_release: preparing → download → unpack → verify → stage → staged; any failure goes back
@@ -552,6 +721,9 @@ func (u *Updater) stage(ctx context.Context, r *release, st *Status) (err error)
 			mode = "incremental"
 		}
 	}
+	if _, _, _, err := u.packageRetention(r.nextOnly, r.minUpdater); err != nil {
+		return err
+	}
 	if err := u.l.buildStage(r.version); err != nil {
 		return err
 	}
@@ -585,7 +757,7 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 	if !st.Updatable {
 		return st, errs.New(errs.NotReady, st.NotUpdatableReason)
 	}
-	lock, err := u.begin(st)
+	lock, err := u.begin(ctx, st)
 	if err != nil {
 		return st, err
 	}
@@ -604,10 +776,6 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 	if perr != nil && !haveStaged {
 		return u.finish(st), perr
 	}
-	if perr != nil {
-		// the check failed but an earlier preparation is there: install that one
-		u.Log.Warnf("查新版本没成（%s），装已经准备好的 %s", errs.As(perr).Message, staged.Display())
-	}
 	if !haveStaged {
 		out := u.finish(st)
 		if out.Message == "" {
@@ -620,6 +788,14 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 		out := u.finish(st)
 		out.Message = "已经是最新版本（" + local.Display() + "）"
 		return out, nil
+	}
+	// A refusal from the fresh check (a release note edited after staging) must not be swallowed by the staged copy.
+	if err := u.recheckMinUpdater(st, staged); err != nil {
+		return u.finish(st), err
+	}
+	if perr != nil {
+		// the check failed but an earlier preparation is there: install that one
+		u.Log.Warnf("查新版本没成（%s），装已经准备好的 %s", errs.As(perr).Message, staged.Display())
 	}
 	if err := ctx.Err(); err != nil {
 		return u.finish(st), errs.Wrap(errs.Canceled, err, "已取消")
@@ -648,11 +824,26 @@ func (u *Updater) finish(st *Status) *Status {
 	out := u.status()
 	out.Checked, out.CheckError, out.LatestVersion, out.LatestSource = st.Checked, st.CheckError, st.LatestVersion, st.LatestSource
 	out.RequiredAutoMAS, out.ReleaseURL, out.Recovered, out.Notices = st.RequiredAutoMAS, st.ReleaseURL, st.Recovered, st.Notices
-	if local, ok := LocalVersion(u.Root); ok && st.LatestVersion != "" {
-		if v, ok := ParseVersion(st.LatestVersion); ok {
-			out.UpdateAvailable = local.Less(v)
-		}
+	out.RequiredUpdater, out.NextOnly = st.RequiredUpdater, st.NextOnly
+	if latest, ok := ParseVersion(out.LatestVersion); ok {
+		local, known := ParseVersion(out.CurrentVersion)
+		out.UpdateAvailable = !known || local.Less(latest)
 	}
+	u.RefreshUpdaterRequirement(out)
 	out.Message = st.Message
 	return out
+}
+
+// configNamesNext is whether the instance's own config.ini points at the new engine's image, by the product's own
+// rule (avd.ConfigEngine), ignoring case and path separators.
+func configNamesNext(cfg *avd.Ini) bool {
+	lower := avd.NewIni()
+	for _, key := range []string{"target", "image.sysdir.1"} {
+		lower.Set(key, strings.ToLower(strings.ReplaceAll(cfg.Value(key), "\\", "/")))
+	}
+	target, image := lower.Value("target"), lower.Value("image.sysdir.1")
+	if target != "" && !strings.HasPrefix(target, "android-37") || image != "" && !strings.Contains(image, "android-37.0") {
+		return false
+	}
+	return avd.ConfigEngine(lower) == engine.Next
 }

@@ -9,13 +9,13 @@ The general rules for contributing, branches, commits, privacy and releases are 
 ## Layout
 
 - `main.go` at the top is the entry point of the CLI and MCP server `modavd.exe`, `cmd/modavd-gui/` that of the GUI manager `ModAVD.exe`, and `cmd/modavd-proxyd/` is the per-app proxy installed into instances (the guest half, Linux). `internal/` holds their implementation.
-- `build.ps1` builds (output `out\tools\modavd.exe`, `out\ModAVD.exe`), `release/` keeps the manager's release notes and checksums for each version, `changelog.d/` keeps the release note lines (see `changelog.d/README.md`), and `scripts/` holds the Node tests of the page scripts, the repository checks and the measurement scripts.
+- `build.ps1` builds (output `out\tools\modavd.exe`, `out\ModAVD.exe`), `release/` keeps historical release notes and checksums (CI generates them for new releases), `changelog.d/` keeps the release note lines (see `changelog.d/README.md`), and `scripts/` holds the Node tests of the page scripts, the repository checks and the measurement scripts.
 - Upgrade Wails v3 separately from the monthly Go module dependency update, then rerun the Windows window checklist.
 
 ## Tests
 
 - For Go changes run at least `go vet ./...` and `go test ./...`, and `gofmt -l .` must print nothing. Then run `go vet ./...` with `GOOS=darwin GOARCH=arm64` and with `GOOS=linux GOARCH=amd64`; with `GOOS` set, run only `go vet`, not `go test`.
-- On Windows, CI (`.github/workflows/ci.yml`) also runs some of the Node tests in `scripts/`, `build.ps1`, the privacy scan, the commit author check and the Python script tests; on macOS and Ubuntu it runs `go vet` and `go test`. If you change page scripts in `internal/ui/web/`, run the matching `node --test scripts/test_*.mjs` locally.
+- On Windows, CI (`.github/workflows/ci.yml`) also runs some of the Node tests in `scripts/`, `build.ps1`, the privacy scan and the Python script tests; on macOS and Ubuntu it runs `go vet` and `go test`. If you change page scripts in `internal/ui/web/`, run the matching `node --test scripts/test_*.mjs` locally.
 - For changes to the Windows GUI, updates, signing and problem reports, say in the PR which checks you actually ran.
 
 ## Working
@@ -24,4 +24,10 @@ The general rules for contributing, branches, commits, privacy and releases are 
 - A manager change that users can see adds `changelog.d/<name>.<feat|fix|change|remove>.md` in the same PR, with two lines: Chinese, then English.
 - The Chinese text the manager and the CLI show is the translation key: when you add or change a Chinese string, add its English translation as described in `internal/i18n/README.md` (`TestCatalog` checks this).
 - Change both files of a Chinese / English document pair (`X.md`, `X.en.md`) together.
-- `scripts/privacy.py`, `scripts/repo_checks.py` and `scripts/test_repo_checks.py` are byte for byte the same as in the ModAVD main repository (CI checks this): change them in ModAVD first. Only `scripts/privacy-allowlist.json` belongs to this repository.
+- `scripts/privacy.py` is byte for byte the same as in the ModAVD main repository (CI checks this): change them in ModAVD first. Only `scripts/privacy-allowlist.json` belongs to this repository.
+
+## Manager releases
+
+- Keep manager version M separate from ModAVD package version B. The home page and update prerequisite use the selected root's B; the CLI, MCP, GUI and download User-Agent use the running program's M. Full packages may reuse a manager. Never change M, resources or signatures to follow B.
+- Release from a canonical `vX.Y.Z` manager tag on a commit already in the organization's `main` history. Release builds inject M into disposable snapshots and regenerate both Windows resources there. Do not bump the development baseline for every release, push test tags or create test Releases.
+- Windows x64 must pass its two clean builds; validate macOS ARM64 and Linux x64 separately and report missing platforms. Verify the uploaded files against `SHA256SUMS.txt`. See the [operator guide](docs/component-release.en.md) for the release and same-tag retry.
