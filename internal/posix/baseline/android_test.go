@@ -250,6 +250,22 @@ func TestToolDrainsVerboseDiagnostics(t *testing.T) {
 		"-test.run=^TestToolDrainsVerboseDiagnostics$", "--", child))
 }
 
+func TestToolKeepsFinalDiagnostic(t *testing.T) {
+	const child = "baseline-error-child"
+	if os.Args[len(os.Args)-1] == child {
+		_, err := io.WriteString(os.Stderr, strings.Repeat("diagnostic\n", 1<<15)+"No space left on device\n")
+		must(t, err)
+		os.Exit(1)
+	}
+	exe, err := os.Executable()
+	must(t, err)
+	err = runTool(t.Context(), t.TempDir(), exe, 15*time.Second,
+		"-test.run=^TestToolKeepsFinalDiagnostic$", "--", child)
+	if !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("lost final diagnostic: %v", err)
+	}
+}
+
 func TestToolTimeoutKeepsContextError(t *testing.T) {
 	const child = "baseline-tool-timeout-child"
 	if os.Args[len(os.Args)-1] == child {

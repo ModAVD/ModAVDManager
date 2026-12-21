@@ -42,13 +42,52 @@ func TestCollectCleansOnlyKnownIdleTreesAndLocks(t *testing.T) {
 	must(t, lock.Close())
 	_, err = c.Collect(t.Context(), 1, 0)
 	must(t, err)
-	for _, path := range []string{stage, lock.Name()} {
+	if _, err := os.Lstat(stage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("known stage not collected", err)
+	}
+	if _, err := os.Lstat(lock.Name()); err != nil {
+		t.Fatal("skipped sibling lost its lock", err)
+	}
+	if _, err := os.Lstat(filepath.Join(unknown, diskName)); err != nil {
+		t.Fatal("removed an unknown tree", err)
+	}
+	must(t, os.Remove(filepath.Join(unknown, diskName)))
+	_, err = c.Collect(t.Context(), 1, 0)
+	must(t, err)
+	for _, path := range []string{unknown, lock.Name()} {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(path, err)
 		}
 	}
-	if _, err := os.Lstat(filepath.Join(unknown, diskName)); err != nil {
-		t.Fatal("removed an unknown tree", err)
+}
+
+func TestCollectKeepsOrphanLockAcrossEviction(t *testing.T) {
+	c, k, g := setup(t)
+	lease, err := c.Acquire(t.Context(), k, g)
+	must(t, err)
+	must(t, lease.Close())
+	lock := filepath.Join(c.dir, k.ID()+".lock")
+	original, err := os.Lstat(lock)
+	must(t, err)
+	tree := filepath.Join(c.dir, ".evict-"+k.ID()+"-1234")
+	donor := filepath.Join(tree, ".sysprep-1234")
+	must(t, os.Mkdir(tree, 0700))
+	must(t, os.Mkdir(donor, 0700))
+	removed, err := c.Collect(t.Context(), 1, 0)
+	must(t, err)
+	if len(removed) != 1 || removed[0] != k.ID() {
+		t.Fatalf("expected idle baseline eviction, got %v", removed)
+	}
+	if now, err := os.Lstat(lock); err != nil || !os.SameFile(now, original) {
+		t.Fatal("eviction lost an interrupted donor's lock", err)
+	}
+	must(t, os.Remove(donor))
+	_, err = c.Collect(t.Context(), 1, 0)
+	must(t, err)
+	for _, path := range []string{tree, lock} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("orphan or idle lock not reclaimed", path, err)
+		}
 	}
 }
 

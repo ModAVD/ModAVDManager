@@ -16,7 +16,8 @@ func SingleFile(info os.FileInfo) bool {
 	return ok && info.Mode().IsRegular() && st.Nlink == 1
 }
 
-// OwnedFile adds the ownership and mode constraints for private stores.
+// OwnedFile checks the effective owner and rejects special mode bits.
+// Callers enforce the read, write and execute permissions for their use.
 func OwnedFile(info os.FileInfo) bool {
 	return SingleFile(info) && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid()) &&
 		info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == 0

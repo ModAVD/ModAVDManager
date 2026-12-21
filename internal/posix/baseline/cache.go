@@ -235,7 +235,8 @@ func stamp(f *os.File, r receipt) (verifiedDisk, error) {
 	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
 		return verifiedDisk{}, err
 	}
-	if st.Size != r.Bytes || st.Nlink != 1 || st.Mode&07777 != 0400 {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != uint32(os.Geteuid()) ||
+		st.Size != r.Bytes || st.Nlink != 1 || st.Mode&07777 != 0400 {
 		return verifiedDisk{}, ErrChanged
 	}
 	return verifiedDisk{r, uint64(st.Dev), uint64(st.Ino), st.Ctim}, nil
@@ -332,7 +333,7 @@ func (c *Cache) build(ctx context.Context, k Key, g Guest, fresh *verifiedDisk) 
 		// Never recursively clean up a live name. Withdraw only into our
 		// own, previously vacated staging slot without replacing anything.
 		if restore := tree.Chmod(0700); restore != nil {
-			return errors.Join(err, restore)
+			return errors.Join(err, restore, tree.Sync(), syncDir(c.dir))
 		}
 		if undo := renameNoReplace(final, staging); undo != nil {
 			return errors.Join(err, undo, tree.Chmod(0500), tree.Sync(), syncDir(c.dir))

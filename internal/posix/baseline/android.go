@@ -195,8 +195,22 @@ type toolLog []byte
 
 func (b *toolLog) Write(p []byte) (int, error) {
 	const limit = 16 << 10
-	*b = append(*b, p[:min(len(p), limit-len(*b))]...)
-	return len(p), nil
+	n := len(p)
+	fill := min(n, limit-len(*b))
+	*b = append(*b, p[:fill]...)
+	if p = p[fill:]; len(p) != 0 {
+		// Keep the first diagnostic and the final error. Separate them
+		// so truncation cannot splice unrelated words into an errno.
+		tail := (*b)[limit/2:]
+		if len(p) >= len(tail) {
+			copy(tail, p[len(p)-len(tail):])
+		} else {
+			copy(tail, tail[len(p):])
+			copy(tail[len(tail)-len(p):], p)
+		}
+		tail[0] = '\n'
+	}
+	return n, nil
 }
 
 func runTool(ctx context.Context, dir, path string, limit time.Duration, args ...string) error {

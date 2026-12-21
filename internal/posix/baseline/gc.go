@@ -37,16 +37,40 @@ func (c *Cache) Collect(ctx context.Context, initVersion, keep int) ([]string, e
 	}
 	var list []candidate
 	var problems error
+	// One lock can protect several interrupted builds and an installed
+	// baseline. Resolve every staging name before considering any lock.
+	keepLock := make(map[string]bool)
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Join(problems, err)
+		}
+		name := entry.Name()
+		match := orphanName.FindStringSubmatch(name)
+		if match == nil {
+			continue
+		}
+		key := match[1]
+		if !entry.IsDir() {
+			keepLock[key] = true
+			continue
+		}
+		if err := c.cleanOrphan(ctx, key, name); err != nil {
+			keepLock[key] = true
+			problems = errors.Join(problems, err)
+			continue
+		}
+		// A busy lease or unrecognized contents also leave the name in place.
+		if _, err := os.Lstat(filepath.Join(c.dir, name)); !errors.Is(err, os.ErrNotExist) {
+			keepLock[key] = true
+			problems = errors.Join(problems, err)
+		}
+	}
 	for _, entry := range entries {
 		if err = ctx.Err(); err != nil {
 			return nil, errors.Join(problems, err)
 		}
 		id := entry.Name()
-		if match := orphanName.FindStringSubmatch(id); entry.IsDir() && match != nil {
-			problems = errors.Join(problems, c.cleanOrphan(ctx, match[1], id))
-			continue
-		}
-		if key, ok := strings.CutSuffix(id, ".lock"); ok && sha.MatchString(key) && entry.Type().IsRegular() {
+		if key, ok := strings.CutSuffix(id, ".lock"); ok && !keepLock[key] && sha.MatchString(key) && entry.Type().IsRegular() {
 			if _, err := os.Lstat(filepath.Join(c.dir, key)); errors.Is(err, os.ErrNotExist) {
 				problems = errors.Join(problems, c.cleanOrphan(ctx, key, ""))
 			}
@@ -88,7 +112,7 @@ func (c *Cache) Collect(ctx context.Context, initVersion, keep int) ([]string, e
 		if err = ctx.Err(); err != nil {
 			return removed, errors.Join(problems, err)
 		}
-		ok, e := c.evict(ctx, item)
+		ok, e := c.evict(ctx, item, keepLock[item.id])
 		if e != nil {
 			problems = errors.Join(problems, e)
 		}
@@ -99,7 +123,7 @@ func (c *Cache) Collect(ctx context.Context, initVersion, keep int) ([]string, e
 	return removed, errors.Join(problems, ctx.Err())
 }
 
-func (c *Cache) evict(ctx context.Context, item candidate) (bool, error) {
+func (c *Cache) evict(ctx context.Context, item candidate, keepLock bool) (bool, error) {
 	lock, err := c.lock(ctx, item.id, syscall.LOCK_EX, false)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return false, nil
@@ -139,8 +163,10 @@ func (c *Cache) evict(ctx context.Context, item candidate) (bool, error) {
 			return false, err
 		}
 	}
-	if err = removeIdleLock(lock); err != nil {
-		return true, err
+	if !keepLock {
+		if err = removeIdleLock(lock); err != nil {
+			return true, err
+		}
 	}
 	return true, syncDir(c.dir)
 }
