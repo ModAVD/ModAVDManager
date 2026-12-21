@@ -747,21 +747,28 @@ func TestTemporaryBootRetriesChildReceiptWriteBeforeStopping(t *testing.T) {
 
 func TestManagedBrowseRecoversOnlyExactReceiptFromDeadManager(t *testing.T) {
 	for _, tc := range []struct {
-		name                                         string
-		explicitOwner, replaced, launcherOnly, proof bool
-		wantStop                                     bool
+		name                                                                                         string
+		owner, replaced, launcherOnly, priorProof, liveLauncher, setupProof, missingParent, wantStop bool
 	}{
-		{"same owned boot", true, false, false, false, true},
-		{"same exact verified child", true, false, true, true, true},
-		{"ownerless CLI receipt", false, false, false, false, false},
-		{"user replaced boot", true, true, false, false, false},
-		{"uncertain child", true, false, true, false, false},
+		{name: "same owned boot", owner: true, wantStop: true},
+		{name: "same exact verified child", owner: true, launcherOnly: true, priorProof: true, wantStop: true},
+		{name: "exact live original launcher", owner: true, launcherOnly: true, liveLauncher: true, wantStop: true},
+		{name: "exact setup receipt without reported parent", owner: true, launcherOnly: true, setupProof: true, missingParent: true, wantStop: true},
+		{name: "ownerless CLI receipt", launcherOnly: true, liveLauncher: true, setupProof: true},
+		{name: "user replaced boot", owner: true, replaced: true, liveLauncher: true},
+		{name: "replacement uses same numeric launcher PID", owner: true, launcherOnly: true, replaced: true},
+		{name: "unmatched setup receipt", owner: true, launcherOnly: true, setupProof: true, replaced: true},
+		{name: "uncertain child", owner: true, launcherOnly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stops := bootTestHooks(t)
 			m := newBootTestManager(t)
 			q := host.Process{PID: 31, Created: 301, PPID: 30}
+			if tc.missingParent {
+				q.PPID = 0
+			}
 			b := startedBoot{index: 3, launcher: host.Process{PID: 30, Created: 300}}
+			original := q
 			if !tc.launcherOnly {
 				b.qemu = q
 			}
@@ -770,10 +777,10 @@ func TestManagedBrowseRecoversOnlyExactReceiptFromDeadManager(t *testing.T) {
 			if !valid {
 				t.Fatal("missing previous receipt")
 			}
-			if tc.explicitOwner {
+			if tc.owner {
 				rec.Owner = tempBootProc{PID: 0xfffffff0, Created: 1}
 			}
-			if tc.proof {
+			if tc.priorProof {
 				rec.VerifiedChild = tempBootProc{PID: q.PID, Created: q.Created, PPID: q.PPID}
 			}
 			raw, err := json.Marshal(rec)
@@ -787,21 +794,154 @@ func TestManagedBrowseRecoversOnlyExactReceiptFromDeadManager(t *testing.T) {
 			if tc.replaced {
 				q.Created++
 			}
+			bootLauncherAlive = func(p host.Process) bool { return tc.liveLauncher && p == b.launcher }
+			m.LauncherOwnsQemu = func(index int, parent, child host.Process) bool {
+				return tc.setupProof && index == b.index && parent == b.launcher && child == original
+			}
 			qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{3: q} }
 			ctx := WithManagedSourceBrowse(context.Background())
-			// A rejected request that never accepted this source must not adopt.
-			if err := m.EndSourceBrowse(ctx, gamesource.Source{Kind: "modavd", Index: 3}); err != nil || len(*stops) != 0 {
+			src := gamesource.Source{Kind: "modavd", Index: 3}
+			unlock, err := m.LockSourceBrowse(3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlock()
+			// A request that never accepted this source must not adopt.
+			if err := m.EndSourceBrowse(ctx, src); err != nil || len(*stops) != 0 {
 				t.Fatalf("unrelated browse stops=%v err=%v", *stops, err)
 			}
 			if _, err := m.ensureInstanceRunning(ctx, 3); err != nil {
 				t.Fatal(err)
 			}
-			if err := m.EndSourceBrowse(ctx, gamesource.Source{Kind: "modavd", Index: 3}); err != nil {
+			adopted, valid, _ := readTempBootFile(m.tempBootPath(3), 3)
+			if !valid || (adopted.Owner.PID == uint32(os.Getpid())) != tc.wantStop {
+				t.Fatalf("wrong owner receipt after browse: %+v", adopted)
+			}
+			if tc.wantStop && tc.launcherOnly && (adopted.VerifiedChild.PID != q.PID || adopted.VerifiedChild.Created != q.Created) {
+				t.Fatalf("new owner did not persist exact child: %+v", adopted)
+			}
+			if !tc.wantStop && adopted != rec {
+				t.Fatalf("uncertain/foreign receipt changed: got %+v, want %+v", adopted, rec)
+			}
+			// Simulate the proof source disappearing before close: the new
+			// owner must use its own persisted exact receipt.
+			bootLauncherAlive = func(host.Process) bool { return false }
+			m.LauncherOwnsQemu = nil
+			clearInMemoryTempBoots(m.Root.Dir)
+			if err := m.EndSourceBrowse(ctx, src); err != nil {
 				t.Fatal(err)
 			}
 			if (len(*stops) == 1) != tc.wantStop {
 				t.Fatalf("stops=%v want stop=%v", *stops, tc.wantStop)
 			}
 		})
+	}
+}
+
+func TestStandaloneImportOnlyTakesKeptSourceAfterTargetAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name                                           string
+		target                                         int
+		busy, badEngine, restarted, admitted, wantStop bool
+	}{
+		{name: "classic target", target: 5},
+		{name: "missing target", target: 6},
+		{name: "same instance", target: 3},
+		{name: "engine validation denied", target: 4, badEngine: true},
+		{name: "target locked", target: 4, busy: true},
+		{name: "accepted target takes kept browse", target: 4, admitted: true, wantStop: true},
+		{name: "accepted target cannot stop replacement", target: 4, admitted: true, restarted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stops := bootTestHooks(t)
+			m := newBootTestManager(t)
+			prior := startedBoot{index: 3, qemu: host.Process{PID: 31, Created: 301}}
+			m.rememberTemporary(prior)
+			clearInMemoryTempBoots(m.Root.Dir) // separate CLI that kept browsing exited.
+			m.Instance = func(i int) (*avd.Instance, error) {
+				switch i {
+				case 3, 5:
+					return &avd.Instance{Index: i, Engine: engine.Classic}, nil
+				case 4:
+					return &avd.Instance{Index: i, Engine: engine.Next}, nil
+				}
+				return nil, errs.New(errs.NotFound, "missing fixture")
+			}
+			m.RequireBootableEngine = func(*avd.Instance) error {
+				if tc.badEngine {
+					return errs.New(errs.Unsupported, "broken fixture engine")
+				}
+				return nil
+			}
+			q := prior.qemu
+			if tc.restarted {
+				q.Created++
+			}
+			m.QemuOf = func(i int) (host.Process, bool, error) {
+				if i == prior.index {
+					return q, true, nil
+				}
+				return host.Process{}, false, nil
+			}
+			if tc.busy {
+				unlock, err := m.LockSourceBrowse(tc.target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unlock()
+			}
+			precheck := errors.New("simulated failure after target admission")
+			setTestVar(t, &hostSystemMemory, func() (host.SystemMemory, error) { return host.SystemMemory{}, precheck })
+			src := gamesource.Source{Kind: "modavd", Index: prior.index}
+			_, err := m.importFromInstance(context.Background(), tc.target, src, []ImportGame{{Package: "example.game"}}, nil)
+			if err == nil || errors.Is(err, precheck) != tc.admitted {
+				t.Fatalf("admission=%v, got %v", tc.admitted, err)
+			}
+			rec, valid, _ := readTempBootFile(m.tempBootPath(prior.index), prior.index)
+			if tc.wantStop {
+				if !slices.Equal(*stops, []int{prior.index}) || valid {
+					t.Fatalf("admitted import stopped %v, record still exists=%v", *stops, valid)
+				}
+			} else if len(*stops) != 0 || !valid || rec.toBoot() != prior {
+				t.Fatalf("rejected import or replacement changed prior browse: stops=%v receipt=%+v", *stops, rec)
+			}
+		})
+	}
+}
+
+func TestAdmittedStandaloneImportStillCleansItsOwnPartialLaunch(t *testing.T) {
+	stops := bootTestHooks(t)
+	m := newBootTestManager(t)
+	m.Instance = func(i int) (*avd.Instance, error) {
+		k := engine.Classic
+		if i == 4 {
+			k = engine.Next
+		}
+		return &avd.Instance{Index: i, Engine: k}, nil
+	}
+	m.RequireBootableEngine = func(*avd.Instance) error { return nil }
+	child := host.Process{PID: 31, Created: 301}
+	running := false
+	m.QemuOf = func(i int) (host.Process, bool, error) {
+		if i == 3 && running {
+			return child, true, nil
+		}
+		return host.Process{}, false, nil
+	}
+	setTestVar(t, &hostSystemMemory, func() (host.SystemMemory, error) {
+		return host.SystemMemory{AvailPhys: 64 << 30, CommitLimit: 64 << 30}, nil
+	})
+	startForImport = func(_ *Service, _ context.Context, i int, _ BootOptions) (StartOutcome, error) {
+		if i != 3 {
+			t.Fatalf("started unexpected instance %d", i)
+		}
+		running = true
+		return StartOutcome{Launched: true, Qemu: child}, context.Canceled
+	}
+	src := gamesource.Source{Kind: "modavd", Index: 3}
+	_, err := m.importFromInstance(context.Background(), 4, src, []ImportGame{{Package: "example.game"}}, nil)
+	_, valid, _ := readTempBootFile(m.tempBootPath(3), 3)
+	if !errors.Is(err, context.Canceled) || !slices.Equal(*stops, []int{3}) || valid {
+		t.Fatalf("partial launch not cleaned: err=%v stops=%v valid receipt=%v", err, *stops, valid)
 	}
 }

@@ -278,19 +278,34 @@ func (m *Service) rememberTemporaryInMemory(b startedBoot, verifiedChild host.Pr
 // lease, only after it accepted this source/target. It cannot take a CLI
 // --keep-browse receipt, an uncertain child, or the user's replacement boot.
 func (m *Service) adoptAbandonedManagerTemporary(i int, q host.Process) {
+	m.adoptTemporaryBrowse(i, q, true)
+}
+
+// adoptTemporaryBrowse pins a prior browse receipt without consuming it.
+// The caller holds the source lease. A manager recovers a departed manager's
+// receipt; an admitted standalone import takes only an ownerless CLI browse.
+func (m *Service) adoptTemporaryBrowse(i int, q host.Process, managed bool) startedBoot {
 	if m.Root == nil || q.PID == 0 || q.Created == 0 {
-		return
+		return startedBoot{}
 	}
 	unlock, ok := m.lockTempBoot(i)
 	if !ok {
-		return
+		return startedBoot{}
 	}
 	defer unlock()
 	path := m.tempBootPath(i)
 	rec, valid, _ := readTempBootFile(path, i)
-	if !valid || rec.ImportTarget || rec.Owner.PID == 0 || rec.Owner.Created == 0 || rec.ownedByLiveManager() {
-		return
+	if !valid || rec.ImportTarget || rec.ownedByLiveManager() {
+		return startedBoot{}
 	}
+	if managed {
+		if rec.Owner.PID == 0 || rec.Owner.Created == 0 {
+			return startedBoot{}
+		}
+	} else if rec.Owner.PID != 0 || rec.Owner.Created != 0 {
+		return startedBoot{}
+	}
+
 	b := rec.toBoot()
 	proven := b.qemu
 	var verified host.Process
@@ -298,24 +313,42 @@ func (m *Service) adoptAbandonedManagerTemporary(i int, q host.Process) {
 		verified = host.Process{PID: p.PID, Created: p.Created, PPID: p.PPID}
 		proven = verified
 	}
-	if proven.PID != q.PID || proven.Created != q.Created {
-		return
+	writeReceipt := managed
+	if proven.PID != 0 && proven.Created != 0 {
+		if proven.PID != q.PID || proven.Created != q.Created {
+			return startedBoot{}
+		}
+	} else {
+		if !m.launcherProvesChild(b, q, bootLauncherAlive(b.launcher)) {
+			return startedBoot{}
+		}
+		// Persist newly proven identity alongside the owner atomically.
+		verified = q
+		rec.VerifiedChild = tempBootProc{PID: q.PID, Created: q.Created, PPID: q.PPID}
+		writeReceipt = true
 	}
-	p, known := host.FindProcess(uint32(os.Getpid()))
-	if !known || p.Created == 0 {
-		return
+	if managed {
+		p, known := host.FindProcess(uint32(os.Getpid()))
+		if !known || p.Created == 0 {
+			return startedBoot{}
+		}
+		rec.Owner = tempBootProc{PID: p.PID, Created: p.Created}
+		rec.ExpiresUnix = tempBootNow().Add(tempBootTimeout).Unix()
 	}
-	rec.Owner = tempBootProc{PID: p.PID, Created: p.Created}
-	rec.ExpiresUnix = tempBootNow().Add(tempBootTimeout).Unix()
-	data, err := json.Marshal(rec)
-	if err == nil {
-		tag := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
-		err = writeTempBoot(path, data, tag)
+	var err error
+	if writeReceipt {
+		var data []byte
+		data, err = json.Marshal(rec)
+		if err == nil {
+			tag := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+			err = writeTempBoot(path, data, tag)
+		}
+		if err != nil {
+			m.log().Debugf("game import: keep recovered browsing boot %d in memory: %v", i, err)
+		}
 	}
-	if err != nil {
-		m.log().Debugf("game import: keep recovered browsing boot %d in memory: %v", i, err)
-	}
-	m.rememberTemporaryInMemory(b, verified, true, false, err == nil)
+	m.rememberTemporaryInMemory(b, verified, managed, false, err == nil)
+	return b
 }
 
 // expireTemporary is the idle timeout: nothing browsed or imported this boot for tempBootTimeout.
@@ -386,6 +419,17 @@ func (m *Service) stopStarted(ctx context.Context, b startedBoot, retainChild fu
 	return stopForImport(m, ctx, b.index, q)
 }
 
+// launcherProvesChild requires an exact child and either the exact live
+// launcher with matching parent PID, or a setup receipt naming both exact
+// processes. An old or reused parent PID alone proves nothing.
+func (m *Service) launcherProvesChild(b startedBoot, q host.Process, alive bool) bool {
+	if b.launcher.PID == 0 || b.launcher.Created == 0 || q.PID == 0 || q.Created == 0 {
+		return false
+	}
+	return b.names(q) && alive ||
+		m.LauncherOwnsQemu != nil && m.LauncherOwnsQemu(b.index, b.launcher, q)
+}
+
 // waitLauncherQemu hands the stop function only the qemu named by this
 // launcher, never a replacement. Scan or stop failures leave ownership intact.
 func (m *Service) waitLauncherQemu(ctx context.Context, b startedBoot, stop func(context.Context, host.Process) error) error {
@@ -396,11 +440,7 @@ func (m *Service) waitLauncherQemu(ctx context.Context, b startedBoot, stop func
 			return err
 		}
 		alive := bootLauncherAlive(b.launcher)
-		// Exact setup receipts can also prove the child on platforms that
-		// could not read its parent PID. Without one, verify the live
-		// launcher's identity as well as the child's recorded parent.
-		if running && (b.names(q) && alive ||
-			m.LauncherOwnsQemu != nil && m.LauncherOwnsQemu(b.index, b.launcher, q)) {
+		if running && m.launcherProvesChild(b, q, alive) {
 			return stop(ctx, q)
 		}
 		if running && b.names(q) {

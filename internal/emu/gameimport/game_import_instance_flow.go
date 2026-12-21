@@ -33,17 +33,6 @@ func (m *Service) importFromInstance(ctx context.Context, target int, source gam
 	if srcIn == nil {
 		return nil, errs.New(errs.InvalidArgument, "请选择本机 ModAVD 实例作为源")
 	}
-	// A source instance browsing started is ours even when this import fails before taking it over.
-	managed := sourceBrowseManaged(ctx)
-	if !managed {
-		defer func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-			defer cancel()
-			if err := m.releaseTemporary(cleanup, source.Index); err != nil {
-				retErr = errors.Join(retErr, err)
-			}
-		}()
-	}
 	dstIn, err := m.instance(target)
 	if err != nil {
 		return nil, err
@@ -77,12 +66,38 @@ func (m *Service) importFromInstance(ctx context.Context, target int, source gam
 	if err != nil {
 		return nil, err
 	}
-	if managed && srcRunning {
-		m.adoptAbandonedManagerTemporary(source.Index, sourceQemu)
-	}
 	dstRunning, err := m.instanceRunning(target)
 	if err != nil {
 		return nil, err
+	}
+	if err := contract.CtxErr(ctx); err != nil {
+		return nil, err
+	}
+	// The destination was admitted and both source and target locks are
+	// held. Only now may a standalone import take over a prior CLI browse.
+	// Track its exact receipt (or the exact boot we launch below), never
+	// release by index on a rejected import.
+	managed := sourceBrowseManaged(ctx)
+	var ownedSource startedBoot
+	if srcRunning {
+		if managed {
+			m.adoptAbandonedManagerTemporary(source.Index, sourceQemu)
+		} else {
+			ownedSource = m.adoptTemporaryBrowse(source.Index, sourceQemu, false)
+		}
+	}
+	if !managed {
+		defer func() {
+			if !ownedSource.known() {
+				return
+			}
+			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer cancel()
+			if err := m.finishTemporary(cleanup, ownedSource.index, &ownedSource, nil, cleanupOwned); err != nil {
+				m.retryTemporary(ownedSource.index, &ownedSource, nil, err)
+				retErr = errors.Join(retErr, err)
+			}
+		}()
 	}
 	if progress != nil {
 		progress(Progress{Step: "precheck", Message: "预检：内存和磁盘"})
@@ -98,6 +113,9 @@ func (m *Service) importFromInstance(ctx context.Context, target int, source gam
 		if ok {
 			// Record immediately even if Start returned an error after launching.
 			m.recordTemporary(b, managed)
+			if !managed {
+				ownedSource = b
+			}
 		}
 		if err != nil {
 			return nil, err
