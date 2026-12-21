@@ -1689,4 +1689,41 @@
   "实例 %d 已回收安卓干净文件缓存并裁剪 QEMU 工作集": "Instance %d reclaimed clean Android file cache and trimmed the QEMU working set",
   "实例 %d 安卓冷文件缓存不足，仅裁剪 QEMU 工作集": "Instance %d has too little cold Android file cache; only the QEMU working set was trimmed",
   "实例 %d：Android 未应用所选机型 %s，请检查 KernelSU 或恢复默认后冷启动": "Instance %d: Android did not apply device profile %s. Check KernelSU or restore the default and cold-boot the instance."
+,
+  "%s 的值不受支持；只接受 %q": "%s has an unsupported value; only %q is accepted",
+  "只有 Windows 新引擎 Android 17 Google Play 实例支持明文 /data": "Plaintext /data is supported only for Windows Next Android 17 Google Play instances",
+  "无法读取 system.img": "Could not read system.img",
+  "system.img 哈希不匹配：期望 %s，实际 %s；拒绝使用明文模式": "system.img hash mismatch: expected %s, got %s; refusing plaintext mode",
+  "无法锁定访客补丁目录": "Could not lock the guest patch directory",
+  "等待生成明文 system.img 时已取消": "Waiting for plaintext system.img generation was canceled",
+  "无法创建访客补丁目录": "Could not create the guest patch directory",
+  "无法获取 system.img 文件信息": "Could not stat system.img",
+  "无法检查补丁 system.img 所需的剩余空间": "Could not check free space for the patched system.img",
+  "补丁 system.img 剩余空间不足：需要 %d 字节，只有 %d 字节": "Not enough free space for the patched system.img: need %d bytes, have %d",
+  "无法获取补丁 system.img 文件信息": "Could not stat the patched system.img",
+  "无法创建补丁镜像元数据": "Could not create patched image metadata",
+  "无法写入补丁镜像元数据": "Could not write patched image metadata",
+  "无法原子替换补丁镜像元数据": "Could not atomically replace patched image metadata",
+  "system.img 的 /data fstab 行缺少预期的加密标记": "system.img /data fstab line is missing an expected encryption flag",
+  "system.img 的 /data fstab 替换会改变行长度": "system.img /data fstab replacement would change line length",
+  "无法打开 system.img": "Could not open system.img",
+  "无法创建临时 system.img": "Could not create a temporary system.img",
+  "system.img 包含过长的目标行": "system.img contains an excessively long target line",
+  "无法写入临时 system.img": "Could not write the temporary system.img",
+  "system.img 的 /data fstab 目标匹配了 %d 行，必须恰好有 1 行": "system.img /data fstab target matched %d lines; exactly one is required",
+  "源 system.img 哈希不匹配：期望 %s，实际 %s；拒绝使用明文模式": "Source system.img hash mismatch: expected %s, got %s; refusing plaintext mode",
+  "无法原子替换补丁 system.img": "Could not atomically replace the patched system.img"
+,
+  "system.img 的 /data fstab 加密标记无法完整移除": "system.img /data fstab encryption flags could not be removed completely"
+,
+  "无法清理明文 system.img 临时文件": "Could not clean temporary plaintext system.img files",
+  "无法清理失效的明文 system.img 副本": "Could not clean the invalid plaintext system.img copy"
+,
+  "无法读取明文 system.img 元数据": "Could not read plaintext system.img metadata",
+  "无法获取明文 system.img 副本文件信息": "Could not stat the plaintext system.img copy",
+  "无法同步临时 system.img": "Could not sync the temporary system.img",
+  "无法关闭临时 system.img": "Could not close the temporary system.img",
+  "实例 %d 正在准备不加密的 system.img 副本": "Instance %d is preparing the unencrypted system.img copy"
+,
+  "system.img 不是非空的普通文件": "system.img is not a non-empty regular file"
 }

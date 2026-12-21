@@ -124,11 +124,15 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	if err != nil {
 		return nil, err
 	}
+	dataEncryption := ""
+	if req.DataEncryption != nil {
+		dataEncryption = *req.DataEncryption
+	}
 	in, err := avd.Create(m.Root, i, avd.CreateOptions{
 		Engine:         spec.Kind,
 		StockInstaller: req.StockInstaller,
 		Title:          req.Title, MemoryMB: memory, CPU: cpu, DataPartitionGB: dataGB, DataDiskManual: manualDisk, FPS: fps, Resolution: resolution,
-		DPI: dpi, Orientation: orientation,
+		DPI: dpi, Orientation: orientation, DataEncryption: dataEncryption,
 		Creating: !req.filesOnly,
 		Regional: regionalSettings,
 	})

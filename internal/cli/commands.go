@@ -99,6 +99,7 @@ var (
 	optEngine          = flagSpec{"engine", kindString, "classic|next", "引擎：status 可看 classic 经典或 next Android 17 新引擎；fetch 只补全 next（只支持 Windows）"}
 	optCPU             = flagSpec{"cpu", kindInt, "N", "核数：2 / 4 / 6"}
 	optDataGB          = flagSpec{"data-gb", kindString, "auto|N", "数据盘：auto 自动扩盘（默认），或指定大小 16–512 GB"}
+	optDataEncryption  = flagSpec{"data-encryption", kindString, "encrypted|none", "新建实例：none 只关闭 Windows 新引擎 Android 17 Google Play 的 /data 加密"}
 	optResolution      = flagSpec{"resolution", kindInt, "", "分辨率：1080 / 720，DPI 随档位切换；新建默认 1080"}
 	optDPI             = flagSpec{"dpi", kindString, "auto|N", "DPI：auto 跟随分辨率（720p 240、1080p 280，默认），或 160 / 240 / 280 / 320 / 400 / 480"}
 	optOrientation     = flagSpec{"orientation", kindString, "landscape|portrait", "方向：landscape 横屏（默认），portrait 竖屏（MAA 等自动化任务要横屏）"}
@@ -225,7 +226,7 @@ func init() {
 	createEngineFlag := optCreateEngineOld
 	optMemory.help = "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"
 	createMemory, createCPU, createFPS, createNoBridge := optMemory, optCPU, optFPS, optNoBridge
-	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
+	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--data-encryption none] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
 	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
 	if _, ok := engine.For(engine.Next); ok {
 		// The new engine runs on this host: its option is part of the help (the
@@ -256,7 +257,7 @@ func init() {
 		createEngineFlag.help = avd.LinuxNextOnly
 		optMemory.help, optCPU.help, optFPS.help = createMemory.help, createCPU.help, createFPS.help
 	}
-	createFlags := []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone}
+	createFlags := []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, optDataEncryption, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone}
 	if !nextOnly {
 		createFlags = append(createFlags, createNoBridge, optKeepStock)
 	}
@@ -798,6 +799,16 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 		return req, err
 	}
 	req.DataPartitionGB = gb
+	if inv.isSet("data-encryption") {
+		v := strings.ToLower(strings.TrimSpace(inv.strOpt("data-encryption")))
+		if v == avd.DataEncryptionEncrypted {
+			v = ""
+		}
+		if v != avd.DataEncryptionNone && v != "" {
+			return req, errs.Newf(errs.InvalidArgument, "--data-encryption 只能写 encrypted 或 %q", avd.DataEncryptionNone)
+		}
+		req.DataEncryption = &v
+	}
 	req.FPS = intPtrOpt(inv, "fps")
 	req.Resolution = intPtrOpt(inv, "resolution")
 	if req.DPI, err = dpiOpt(inv); err != nil {
@@ -821,7 +832,7 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 		req.Timeout = time.Duration(n) * time.Second
 	}
 	if inv.isSet("resume") {
-		for _, o := range []string{"index", "title", "memory", "cpu", "data-gb", "fps", "resolution", "dpi", "orientation", "language", "timezone", "no-bridge", "engine"} {
+		for _, o := range []string{"index", "title", "memory", "cpu", "data-gb", "data-encryption", "fps", "resolution", "dpi", "orientation", "language", "timezone", "no-bridge", "engine"} {
 			if inv.isSet(o) {
 				return req, errs.Newf(errs.Usage, "--resume 只重做初始化，不能再给 --%s", o)
 			}
