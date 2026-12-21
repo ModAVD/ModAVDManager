@@ -1206,6 +1206,38 @@ test('设置 opens with one check above update source and general settings', asy
   assert.match(d.options.body.textContent, /根目录/);
 });
 
+test('使用统计 shows the saved choice, saves a change and goes back when saving fails', async () => {
+  const r = { dialogs: [], errors: [] };
+  let saved = true, fail = false;
+  const m = await load('settings-page.js', {
+    'dom.js': { ...dom, showError: (box, e) => r.errors.push(e.message) }, 'ui.js': dialogs(r),
+    'api.js': { api: {
+      get: async () => ({ enabled: saved }),
+      put: async (path, body) => {
+        if (fail) throw new Error('refused');
+        saved = body.enabled;
+        return { enabled: saved };
+      },
+    } },
+    'update.js': { createUpdatePanel: () => ({ body: h('div'), source: h('div'), check: noop, dispose: noop }) },
+  });
+  m.mod.openManagerSettings();
+  const box = all(r.dialogs[0].options.body).find(el => el.id === 'boot-count');
+  await new Promise(setImmediate);
+  assert.equal(box.checked, true);
+  assert.equal(box.disabled, false);
+  box.checked = false;
+  await box.dispatch('change');
+  assert.equal(saved, false);
+  assert.equal(box.checked, false);
+  fail = true;
+  box.checked = true;
+  await box.dispatch('change');
+  assert.equal(box.checked, false);
+  assert.equal(box.disabled, false);
+  assert.deepEqual(r.errors, ['refused']);
+});
+
 test('storage scans on demand, shows partial totals and cancels on close', async () => {
   const r = { dialogs: [] };
   const requests = [];

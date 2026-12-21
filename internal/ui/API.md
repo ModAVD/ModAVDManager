@@ -90,6 +90,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\language.json`（命令行也按它选），管理器马上换语言，页面随后重新加载 |
 | GET | `/api/theme` | | `{"preference","saved"}`：界面主题（`system` 跟随系统 / `light` / `dark`），`saved` 是 `false` 时还没存过（按 `system`），页面会把自己浏览器里旧的选择搬过来一次 |
 | PUT | `/api/theme` | `{preference: "system"\|"light"\|"dark"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\theme.json`。之后开的实例（管理器、命令行、AUTO-MAS 通过命令行开的都算）启动模拟器时带上 `MODAVD_THEME=<它>`，模拟器标题栏和开机遮罩画的标题栏按它配色；已经开着的实例下次开机才换 |
+| GET | `/api/boot-count` | | `{"enabled"}`：开机后的使用统计开着没有，没选过是 `true`（上报的字段见 `internal/bootcount`） |
+| PUT | `/api/boot-count` | `{enabled: bool}` | 同上；记进这个系统用户的设置目录（Windows 是 `%LOCALAPPDATA%\ModAVD\boot-count.json`），命令行开机也照它 |
 | GET | `/api/instances` | | `ListResult` |
 | GET | `/api/instances/{i}` | | `InstanceInfo` |
 | POST | `/api/classic-migration-hint` | `{}` | 管理器界面只在支持新建安卓 17 实例的宿主上接受经典实例开机后才尝试占用一次迁移提示；非 Windows 返回 404。首次返回 `{"show":true}`，之后返回 `{"show":false}`；设置跨实例、根目录和管理器重启保留，不影响开机。 |

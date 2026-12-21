@@ -1,4 +1,7 @@
 {
+  "使用统计": "Usage count",
+  "开机后上报 ModAVD 和安卓版本、数据盘是否加密、系统和架构、显卡厂商、开机结果，同样的情况每月最多一次。": "After a start, reports the ModAVD and Android versions, whether the data disk is encrypted, the system and architecture, the GPU maker and the result, at most once a month for the same case. ",
+  "隐私说明": "Privacy",
   "当前窗口无法确认备份中的 Android 返回操作。保留原按键并停用映射？也可以取消，打开配套窗口后重试。": "The current window cannot verify Android Back in the backup. Restore the bindings with mapping disabled? You can also cancel and retry with the matching window open.",
   "停用映射并恢复": "Restore with mapping off",
   "已恢复原方案，按键映射已停用。": "Profiles restored. Key mapping is off.",

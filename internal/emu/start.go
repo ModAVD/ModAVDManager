@@ -71,6 +71,7 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 		opt.prefetchPackage = target.Package
 	}
 	res, err := startBootedStep(m, ctx, i, opt)
+	m.countBoot(i, res, err)
 	if err != nil || opt.Launch == nil || res == nil {
 		return res, err
 	}

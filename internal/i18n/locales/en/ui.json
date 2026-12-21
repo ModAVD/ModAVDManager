@@ -1,4 +1,7 @@
 {
+  "缺少 enabled": "enabled is missing",
+  "保存使用统计设置失败: %v": "Could not save the usage count setting: %v",
+  "使用统计: %t": null,
   "来源实例的方案已变化，请重新选择": "The source profiles have changed. Select the profile again.",
   "请重新确认导出范围": "Confirm the export selection again",
   "修改应用 root 设置": "Change root access for apps",

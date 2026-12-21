@@ -140,6 +140,7 @@ import (
 	"time"
 
 	"modavd/internal/appproxy"
+	"modavd/internal/bootcount"
 	"modavd/internal/components"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
@@ -307,6 +308,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// Back to the default handler: a second Ctrl+C ends modavd at once (lock files die with the process).
 		stop()
 	}()
+	bootcount.Activate()
+	defer bootcount.Wait()
 	return run(ctx, args, stdin, stdout, stderr, defaultDeps())
 }
 
