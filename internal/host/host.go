@@ -1,4 +1,4 @@
-// Package host selects the operating system implementation used by ModAVD.
-// Windows calls internal/win, macOS with cgo calls internal/macos, and other
-// builds expose the unsupported API. The platform packages do not call each other.
+// Package host exposes a common API over the win, macos and linux backends.
+// Build constraints select the implementation. Linux and macOS share Unix
+// file locking and manager root identity checks here.
 package host

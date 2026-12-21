@@ -24,8 +24,8 @@ const (
 	mxOK                    = 0
 )
 
-func (s *server) capturePlatformFrame(i int, e *shotEntry) ([]byte, string, error) {
-	return s.captureSharedFrame(i, e)
+func (s *server) capturePlatformFrame(i int, e *shotEntry, shot *shotImage) ([]byte, string, error) {
+	return s.captureSharedFrame(i, e, shot)
 }
 
 type mxOpenParams struct {

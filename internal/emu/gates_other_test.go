@@ -34,7 +34,7 @@ func gateTree(t *testing.T, dir string) []string {
 }
 
 func TestUnsupportedOperationsLeaveRootUntouched(t *testing.T) {
-	if adb.OwnershipSupported && root.CurrentPlatform().MirrorOS == "macos" {
+	if adb.OwnershipSupported && root.CurrentPlatform().Supported() {
 		t.Skip("native instance lifecycle is implemented on this host")
 	}
 	dir := testutil.TempDir(t)
@@ -142,6 +142,9 @@ func TestBridgeWantedUsesConfig(t *testing.T) {
 			cfg := avd.NewIni()
 			if tc.value != "" {
 				cfg.Set("abi.type", tc.value)
+			}
+			if root.CurrentPlatform().Linux() {
+				tc.want = false // no Windows bridge on the stock Linux emulator
 			}
 			if got := m.bridgeWanted(1, cfg); got != tc.want {
 				t.Fatalf("bridgeWanted = %v, want %v", got, tc.want)

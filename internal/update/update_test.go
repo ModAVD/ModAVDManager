@@ -109,6 +109,7 @@ type fakeSources struct {
 	gh       int
 	zip      []byte
 	digest   string
+	note     string                               // GitHub release body; "" = the default with min_automas 5.8.0
 	mirror   func(q map[string]string) (int, any) // business code, data
 	dl       http.HandlerFunc                     // serves the package instead of http.ServeContent when set
 	requests atomic.Int32
@@ -122,8 +123,12 @@ func newSources(t *testing.T, n int, zipBytes []byte) *fakeSources {
 	mux.HandleFunc("/gh", func(w http.ResponseWriter, r *http.Request) {
 		f.requests.Add(1)
 		name := fmt.Sprintf("ModAVD-0.%d.0-win-x64.zip", f.gh)
+		note := f.note
+		if note == "" {
+			note = `<!-- modavd: {"version":"v0.` + fmt.Sprint(f.gh) + `.0","min_automas":"5.8.0"} -->` + "\n正文"
+		}
 		json.NewEncoder(w).Encode(map[string]any{"tag_name": fmt.Sprintf("v0.%d.0", f.gh),
-			"body":     `<!-- modavd: {"version":"v0.` + fmt.Sprint(f.gh) + `.0","min_automas":"5.8.0"} -->` + "\n正文",
+			"body":     note,
 			"html_url": "https://github.com/ModAVD/ModAVD/releases/tag/v0." + fmt.Sprint(f.gh) + ".0",
 			"assets": []any{map[string]any{"name": name, "browser_download_url": f.srv.URL + "/dl/" + name,
 				"size": len(f.zip), "digest": f.digest}}})

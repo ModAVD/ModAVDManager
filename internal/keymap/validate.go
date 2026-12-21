@@ -17,7 +17,7 @@ var (
 )
 
 func (d Document) validate() error {
-	if d.SchemaVersion != SchemaVersion {
+	if d.SchemaVersion != SchemaVersion && d.SchemaVersion != MacroVersion {
 		return invalid("schemaVersion", "不支持此按键映射格式版本")
 	}
 	if d.Revision < 0 || d.Revision > MaxRevision {
@@ -29,12 +29,32 @@ func (d Document) validate() error {
 	if err := validateProfiles(d.Profiles, true); err != nil {
 		return err
 	}
+	if n := d.V1BackupRevision; n != nil && (d.SchemaVersion != MacroVersion || *n < 0 || *n >= d.Revision) {
+		return invalid("v1BackupRevision", "升级前的方案版本无效")
+	}
+	if err := validateLibrary(d.SchemaVersion, d.Macros, d.Profiles, true); err != nil {
+		return err
+	}
 	if backup := d.ReplacementBackup; backup != nil {
 		if backup.ReplacedRevision <= 0 || backup.ReplacedRevision != d.Revision ||
 			findProfile(d.Profiles, backup.Profile.ID) < 0 {
 			return invalid("replacementBackup", "没有与备份对应的方案版本")
 		}
-		if err := validateProfiles([]Profile{backup.Profile}, false); err != nil {
+		if backup.ActiveProfileID != "" && (backup.ActiveProfileID != backup.Profile.ID ||
+			d.ActiveProfileID != "" || backup.Enabled == nil) {
+			return invalid("replacementBackup", "备份的原选中方案不匹配")
+		}
+		keep := len(d.Macros) - len(backup.AddedMacroIDs)
+		if keep < 0 || d.SchemaVersion == SchemaVersion && backup.AddedMacroIDs != nil {
+			return invalid("replacementBackup", "备份方案无效")
+		}
+		for i, id := range backup.AddedMacroIDs {
+			if d.Macros[keep+i].ID != id {
+				return invalid("replacementBackup", "备份方案无效")
+			}
+		}
+		if err := validateProfiles([]Profile{backup.Profile}, false); err != nil ||
+			validateReferences([]Profile{backup.Profile}, d.Macros[:keep]) != nil {
 			return invalid("replacementBackup", "备份方案无效")
 		}
 	}
@@ -148,16 +168,24 @@ const (
 )
 
 func (a Action) validate(field string, v Viewport) error {
+	if a.Type != "macroRef" && a.MacroID != "" {
+		return invalid(field+".macroId", "只有宏绑定可以指定宏")
+	}
 	if a.Type != "sequence" && a.Steps != nil {
-		return invalid(field+".steps", "只有序列动作支持步骤")
+		return invalid(field+".steps", "只有连续点按支持步骤")
 	}
 	if a.Type != "guestKey" && a.Mode != "" {
 		return invalid(field+".mode", "只有客体键动作能指定按松方式")
 	}
 	switch a.Type {
+	case "macroRef":
+		if !idPattern.MatchString(a.MacroID) || a.Point != nil || a.From != nil || a.To != nil || a.Center != nil ||
+			a.Radius != 0 || a.DurationMS != 0 || a.Key != "" {
+			return invalid(field, "宏绑定只能指定有效的宏标识")
+		}
 	case "guestKey":
 		if a.Key != guestKeyEscape || (a.Mode != "hold" && a.Mode != "pulse") || a.Point != nil || a.Center != nil || a.From != nil || a.To != nil || a.Radius != 0 || a.DurationMS != 0 {
-			return invalid(field, "客体键只支持按住或短按 Escape")
+			return invalid(field, "客体键只支持 ESCAPE 标识及按住或短按模式")
 		}
 	case "tap", "hold":
 		if !point(a.Point) {
@@ -187,7 +215,7 @@ func (a Action) validate(field string, v Viewport) error {
 		}
 	case "sequence":
 		if a.Point != nil || a.From != nil || a.To != nil || a.Center != nil || a.Radius != 0 || a.DurationMS != 0 || a.Key != "" {
-			return invalid(field, "序列动作只能设置步骤")
+			return invalid(field, "连续点按只能设置步骤")
 		}
 		return validateSequence(a.Steps, field+".steps")
 	default:
@@ -201,7 +229,7 @@ func (a Action) validate(field string, v Viewport) error {
 
 func validateSequence(steps []Step, field string) error {
 	if len(steps) < 1 || len(steps) > maxSequenceSteps {
-		return invalid(field, "序列必须有 1 到 64 步")
+		return invalid(field, "连续点按必须有 1 到 64 步")
 	}
 	total := 0
 	hasTap := false
@@ -218,7 +246,7 @@ func validateSequence(steps []Step, field string) error {
 				return invalid(stepField+".point", "等待步骤不能设置位置")
 			}
 		default:
-			return invalid(stepField+".type", "序列步骤只支持轻按和等待")
+			return invalid(stepField+".type", "连续点按只支持点按和等待两种步骤")
 		}
 		if !duration(step.DurationMS) {
 			return invalid(stepField+".durationMs", "时长必须是 1 到 10000 毫秒")
@@ -226,10 +254,10 @@ func validateSequence(steps []Step, field string) error {
 		total += step.DurationMS
 	}
 	if !hasTap {
-		return invalid(field, "序列至少需要一个轻按步骤")
+		return invalid(field, "连续点按至少需要一个点按步骤")
 	}
 	if total > maxSequenceDurationMS {
-		return invalid(field, "序列总时长不能超过 60000 毫秒")
+		return invalid(field, "连续点按总时长不能超过 60000 毫秒")
 	}
 	return nil
 }
@@ -267,11 +295,14 @@ func reserved(code string, mods int) bool {
 }
 
 func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
+	if action == "macroRef" && t.Type != "button" {
+		return nil, invalid(field, "宏需要按键或鼠标按钮触发")
+	}
 	if action == "guestKey" && (t.Type != "button" || t.Device != "keyboard" || len(t.Modifiers) != 0 || !(t.Code == "Space" || strings.HasPrefix(t.Code, "Key") || strings.HasPrefix(t.Code, "Digit"))) {
 		return nil, invalid(field, "客体键需要普通字母、数字或空格单键")
 	}
 	if action == "sequence" && t.Type != "button" {
-		return nil, invalid(field, "序列动作需要按键或鼠标按钮触发")
+		return nil, invalid(field, "连续点按需要按键或鼠标按钮触发")
 	}
 	if (t.Type == "directional") != (action == "joystick" || action == ldPlayerJoystickAction) {
 		return nil, invalid(field, "方向键和摇杆必须成对设置")
@@ -349,6 +380,8 @@ func (a *Action) UnmarshalJSON(data []byte) error {
 	}
 	fields := []string{}
 	switch a.Type {
+	case "macroRef":
+		fields = []string{"macroId"}
 	case "tap":
 		fields = []string{"point", "durationMs"}
 	case "hold":

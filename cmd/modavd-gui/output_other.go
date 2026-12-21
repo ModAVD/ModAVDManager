@@ -2,5 +2,20 @@
 
 package main
 
-// writeText is Windows only (ModAVD/ModAVD#258): elsewhere the manager shows its boxes as before.
-func writeText(string, bool) bool { return false }
+import (
+	"fmt"
+	"os"
+)
+
+// Linux has no native message boxes. Keep terminal diagnostics visible.
+func writeText(msg string, isErr bool) bool {
+	if !browserFile {
+		return false
+	}
+	dst := os.Stdout
+	if isErr {
+		dst = os.Stderr
+	}
+	fmt.Fprintln(dst, msg)
+	return true
+}

@@ -80,6 +80,23 @@ put() {
     printf '\001' > "$t" && chown "$1:1078" "$t" && chmod 660 "$t" && mv -f "$t" "$2/$3" || { rm -f "$t"; return 1; }
 }
 
+# Check for new installs every TICK without helpers or .lock writes when
+# idle. An uninstall still needs a pass to clear the old note.
+needs_pass() {
+    for pkg in $LIST; do
+        if [ ! -d "$R/data/data/$pkg" ]; then
+            [ ! -e "$BASE/.$pkg.note" ] || return 0
+            continue
+        fi
+        # A nonempty user choice is final until the game clears it. Preserve
+        # setup's first report and let it update a pending or failed note.
+        [ -s "$MEDIA/$pkg/files/customvulkancaps.bin" ] || return 0
+        IFS= read -r previous 2>/dev/null < "$BASE/.$pkg.note" || return 0
+        case "$previous" in "set to Vulkan" | "display mode chosen already") ;; *) return 0 ;; esac
+    done
+    [ -d "$BASE/.lock" ] # keep stale lock recovery
+}
+
 setup() {
     pkg=$1
     uid=$(uid_of "$pkg")
@@ -110,6 +127,7 @@ setup() {
 }
 
 pass() {
+    needs_pass || return 0
     mkdir -p "$BASE" || return 1
     # one pass at a time (daemon and watch can meet); a lock older than a minute is a leftover
     if ! mkdir "$BASE/.lock" 2>/dev/null; then

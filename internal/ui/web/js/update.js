@@ -38,8 +38,17 @@ async function claimHandoff(x) {
   }
 }
 
-const installable = (v) => !!(v?.can_install && v.updatable && (v.update_available || v.prepared_update)
+const installable = (v) => !!(v?.can_install && v.updatable && !v.updater_upgrade_required && (v.update_available || v.prepared_update)
   && !pending && !v.checking && !activeJob('update'));
+
+function minimumUpdaterNotice(v) {
+  if (!v?.updater_upgrade_required) return false;
+  const min = ver(v.required_updater);
+  return [
+    t('有新版本 {latest}，但须先升级到 {min}', { latest: ver(v.latest_version), min }),
+    v.advice,
+  ].filter(Boolean).join('\n');
+}
 
 function confirmInstall(apply) {
   const running = (S.list?.instances || []).filter(x => x.running);
@@ -181,8 +190,10 @@ export function createUpdatePanel() {
     const idle = !checking && !installing;
     const unavailable = idle && v && !v.can_install && t('这个管理器不能自己更新');
     const reason = idle && v?.not_updatable_reason;
-    const prepared = idle && !failure && v?.prepared_update && v.message;
-    const message = [...new Set([failure ? '' : activity, unavailable, reason, prepared, warning].filter(Boolean))].join('\n');
+    const prerequisite = idle && minimumUpdaterNotice(v);
+    installBtn.hidden = !!v?.updater_upgrade_required;
+    const prepared = idle && !failure && !prerequisite && v?.prepared_update && v.message;
+    const message = [...new Set([failure ? '' : activity, unavailable, reason, prerequisite, prepared, warning].filter(Boolean))].join('\n');
     const step = job?.progress;
     attr(bar, 'value', step?.total > 0 ? 100 * step.done / step.total : null);
     bar.hidden = !checking && !installing;

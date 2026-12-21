@@ -16,9 +16,9 @@ import (
 func TestWorkspaceFetchChecksLocalReceipt(t *testing.T) {
 	c := root.SDKComponent{ID: "tools", Target: "platform-tools", Version: "1", KeyFiles: []string{"adb"},
 		LicenseID: "test", LicenseSHA256: LicenseSHA256("terms")}
-	old := componentCatalogue
-	componentCatalogue = func() []root.SDKComponent { return []root.SDKComponent{c} }
-	t.Cleanup(func() { componentCatalogue = old })
+	old := darwinComponentCatalogue
+	darwinComponentCatalogue = func() []root.SDKComponent { return []root.SDKComponent{c} }
+	t.Cleanup(func() { darwinComponentCatalogue = old })
 
 	dir := filepath.Join(t.TempDir(), "工作区 35")
 	sdk := filepath.Join(dir, root.SDKDir)

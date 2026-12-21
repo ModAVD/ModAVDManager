@@ -12,7 +12,9 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/i18n"
+	"modavd/internal/root"
 )
 
 // Human-readable summaries (stdout without --json). Wording follows AUTO-MAS where it has a message for the same
@@ -176,6 +178,9 @@ func writeRootLines(w io.Writer, ri emu.RootInfo) {
 		version = "版本未知"
 	}
 	fmt.Fprintf(w, "根目录：%s（ModAVD %s）\n", ri.Root, version)
+	if ri.NextVersion != "" {
+		fmt.Fprintf(w, "新引擎：ModAVD %s\n", ri.NextVersion)
+	}
 	if ri.LocalSDK {
 		fmt.Fprintf(w, "SDK：%s（mas-avd.json 的 sdkRoot）\n", ri.SDK)
 	}
@@ -220,10 +225,7 @@ func listNotes(in emu.InstanceInfo) []string {
 	if in.SoftwareRenderer {
 		notes = append(notes, "软件渲染")
 	}
-	// the record only (InstanceInfo.PlayStore), as the manager's card shows it; a partial install is not marked
-	if in.PlayStore {
-		notes = append(notes, "已装 Google Play 商店")
-	}
+
 	if in.KernelSU {
 		notes = append(notes, "已配置 KernelSU")
 	}
@@ -268,6 +270,9 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 		}
 	}
 	kv("诊断模式", diagnostics)
+	if in.NextAppRoot != nil {
+		formatAppRoot(w, in.NextAppRoot)
+	}
 	if runtime.GOOS == "windows" {
 		kv("老板键", bossKeyText(in.BossKey))
 	}
@@ -291,6 +296,9 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	if in.DataSpace.Message != "" {
 		kv("数据盘提示", dataSpaceNote(in.DataSpace))
 	}
+	if in.DataGrowth != nil {
+		kv("数据盘扩容", dataGrowthNote(in.DataGrowth))
+	}
 	if cfg.Width > 0 && cfg.Height > 0 {
 		kv("显示", fmt.Sprintf("%dx%d，%d dpi", cfg.Width, cfg.Height, cfg.DPI))
 	}
@@ -305,10 +313,24 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	if in.Launcher != "" {
 		kv("桌面", in.Launcher)
 	}
+	// The render setting and the renderer said apart (ModAVD/ModAVD#612): what the user chose, what the guest runs,
+	// and — when hardware was chosen but a software implementation came up — that the driver sent it back.
+	next := in.Engine == string(engine.Next)
+	if mode := gpuModeText(in.GpuMode); next && mode != "" {
+		kv("渲染方式", mode)
+	}
 	if in.Renderer != "" || in.SoftwareRenderer {
 		r := in.Renderer
-		if in.SoftwareRenderer {
-			r = strings.TrimSpace(r + " 软件渲染（没有可用的显卡驱动）")
+		switch {
+		case next && in.RendererStale:
+			// The record belongs to another render setting: it is the last result, and saying the driver is
+			// broken would blame it for a setting this detection never ran with (ModAVD/ModAVD#612).
+			if r == "" {
+				r = "未知"
+			}
+			r += "（上次检测的结果，下次开机会重新检测）"
+		case in.SoftwareRenderer && !(next && softwareSetting(in.GpuMode)):
+			r = strings.TrimSpace(r + " 显卡驱动有问题，退回了软件渲染")
 		}
 		kv("渲染器", r)
 	}
@@ -325,12 +347,69 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	kv("路径", in.Path)
 }
 
+func formatAppRoot(w io.Writer, a *emu.AppRootStatus) {
+	if a.Unreadable {
+		fmt.Fprintln(w, "应用 root 状态文件读不出，授权保持原样")
+		return
+	}
+	if a.SettingsInvalid {
+		fmt.Fprintln(w, "应用 root 配置读不出或无效，不能自动更改授权；请检查 modavd.toml 的 [guest] 下的 next_app_root")
+		if a.CleanupPending {
+			fmt.Fprintln(w, "授权仍待撤销，修复配置后需带 KernelSU 开机")
+		}
+		return
+	}
+	installed := "未知"
+	if a.ManagerInstalled != nil {
+		if *a.ManagerInstalled {
+			installed = "已安装"
+		} else {
+			installed = "未安装"
+		}
+	}
+	fmt.Fprintf(w, "允许给应用 root：%s（%s）\nKernelSU 管理应用：%s\n", onOff(a.Enabled), a.Setting, installed)
+	if a.Blocked {
+		fmt.Fprintln(w, "给应用 root 需要 KernelSU，请将 next_kernelsu 改为 on 或 auto 并重新开机")
+	}
+	if a.CleanupPending {
+		fmt.Fprintln(w, "待清除授权并重启，需带 KernelSU 开机")
+	}
+}
+
 // onOff is a switch for people: "开" / "关".
 func onOff(on bool) string {
 	if on {
 		return "开"
 	}
 	return "关"
+}
+
+// yesNo is a yes/no fact for people: "是" / "否".
+func yesNo(v bool) string {
+	if v {
+		return "是"
+	}
+	return "否"
+}
+
+// gpuModeText is config.ini's hw.gpu.mode for people: "硬件（host）" / "软件（software）". "" (config.ini has no such
+// key) stays "" — nothing to say; any other value is shown as it is.
+func gpuModeText(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "host":
+		return "硬件（host）"
+	case "software":
+		return "软件（software）"
+	case "":
+		return ""
+	default:
+		return strings.TrimSpace(mode)
+	}
+}
+
+// softwareSetting: the render setting is software (config.ini hw.gpu.mode; the same judgement as emu's).
+func softwareSetting(mode string) bool {
+	return strings.EqualFold(strings.TrimSpace(mode), "software")
 }
 
 // soundText is a sound mode for people (ModAVD/ModAVD#373), with the words of the settings.
@@ -354,9 +433,22 @@ func bossKeyText(key string) string {
 
 func formatStatus(w io.Writer, s *StatusResult) {
 	fmt.Fprintf(w, "实例 %d：%s\n", s.Index, statusDetail(s.Status, s.CreationProgress, s.PID, "", s.Busy))
+	if s.NextAppRoot != nil {
+		formatAppRoot(w, s.NextAppRoot)
+	}
 	if s.DataSpace.Message != "" {
 		fmt.Fprintf(w, "数据盘：%s\n", dataSpaceNote(s.DataSpace))
 	}
+	if s.DataGrowth != nil {
+		fmt.Fprintf(w, "数据盘：%s\n", dataGrowthNote(s.DataGrowth))
+	}
+}
+
+func dataGrowthNote(d *emu.DataGrowth) string {
+	if d.Advice == "" {
+		return d.Message
+	}
+	return d.Message + "；" + d.Advice
 }
 
 // dataDiskText is the data disk's mode and size: "自动扩盘（256 GB）" / "64 GB（指定大小）".
@@ -566,8 +658,10 @@ func formatStart(w io.Writer, r *emu.StartResult) {
 	if r.FirstBoot {
 		fmt.Fprintln(w, "已完成首次初始化")
 	}
-	if r.ZygoteRestarted {
-		fmt.Fprintln(w, "挂上了客体库补丁（Vulkan 驱动、ARM 转译层、图形库），zygote 已重启（应用都重新开始）")
+	// only what this boot actually mounted: a restart of its own (the direct chaining switch) or fixes that all
+	// failed to mount restart zygote or not without any, and the warnings below then say why
+	if r.ZygoteRestarted && len(r.GuestFixes) > 0 {
+		fmt.Fprintf(w, "挂上了客体库补丁（%s），zygote 已重启（应用都重新开始）\n", strings.Join(r.GuestFixes, "、"))
 	}
 	if r.SetupPending {
 		fmt.Fprintf(w, "这次开机的一次性设置（首次初始化、客体库补丁）还没做完，再运行一次 modavd start %d 补完\n",
@@ -708,6 +802,23 @@ func formatCheck(w io.Writer, r *emu.CheckResult) {
 			fmt.Fprintln(w, "  "+componentLine(c))
 		}
 	}
+	formatSystemImage(w, r.SystemImage)
+}
+
+// formatSystemImage lists the two system images and which of them are installed.
+func formatSystemImage(w io.Writer, info *emu.SystemImageInfo) {
+	if info == nil || !info.Choice {
+		return
+	}
+	fmt.Fprintln(w, "系统镜像：")
+	for _, img := range info.Images {
+		installed := img.Installed
+		line := "  " + checkMark(&installed) + " " + img.Name
+		if !img.Installed {
+			line += " 未安装"
+		}
+		fmt.Fprintln(w, line)
+	}
 }
 
 // componentLine is one component of check and components status: "✓ 平台工具（adb） 37.0.1".
@@ -752,12 +863,53 @@ func formatComponents(w io.Writer, data any) {
 		for _, c := range r.Components {
 			fmt.Fprintln(w, componentLine(c))
 		}
-		fmt.Fprintln(w, playStoreStateLine(r.PlayStore))
-		fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
+		formatSystemImage(w, r.SystemImage)
+		if r.Next != nil {
+			fmt.Fprintf(w, "新引擎（%s）：\n", r.Next.Dir)
+			for _, f := range r.Next.Files {
+				ok := f.Present
+				fmt.Fprintf(w, "  %s %s\n", checkMark(&ok), f.Name)
+			}
+			ok := r.Next.Marker.OK
+			line := "  自编标记：" + checkMark(&ok) + " " + r.Next.Marker.State
+			if r.Next.Marker.Problem != "" {
+				line += "（" + r.Next.Marker.Problem + "）"
+			}
+			fmt.Fprintln(w, line)
+		}
+		if r.Next == nil && root.CurrentPlatform().ManualSDKAdvice() == "" {
+			fmt.Fprintln(w, playStoreStateLine(r.PlayStore))
+			fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
+		}
 	case *components.PlayStoreImportResult:
 		formatImportPlayStore(w, r)
 	case *components.KernelSUImportResult:
 		formatImportKernelSU(w, r)
+	case *components.LegacyStatus:
+		if r.Blocked {
+			fmt.Fprintf(w, "还有 %d 台实例在用 0.51 预览版的 Android 17 镜像（实例 %s），不能清理旧组件\n",
+				len(r.Instances), joinInts(r.Instances, "、"))
+			fmt.Fprintln(w, "请先备份未同步的实例数据，再按 0.52.0 迁移说明确认删除旧实例并重新创建。清理旧组件不会删除实例数据盘。")
+			return
+		}
+		if len(r.Items) == 0 {
+			fmt.Fprintln(w, "没有可以清理的旧组件。")
+			return
+		}
+		fmt.Fprintf(w, "可以清理的旧组件（共 %s）：\n", r.SizeText())
+		for _, it := range r.Items {
+			fmt.Fprintf(w, "  %s：%s（%s）\n", it.Name, it.SizeText(), it.Path)
+		}
+		fmt.Fprintln(w, "确认删除请加 --yes。")
+	case *components.LegacyPruneResult:
+		if len(r.Removed) == 0 {
+			fmt.Fprintln(w, "没有可以清理的旧组件。")
+			return
+		}
+		for _, it := range r.Removed {
+			fmt.Fprintf(w, "已删除 %s（%s）\n", it.Name, it.SizeText())
+		}
+		fmt.Fprintf(w, "腾出 %s。\n", r.SizeText())
 	case *components.Result:
 		fetched := false
 		for _, c := range r.Components {
@@ -778,6 +930,15 @@ func formatComponents(w io.Writer, data any) {
 		}
 		if len(r.Downloads) > 0 {
 			fmt.Fprintf(w, "下载的 %s 留在 downloads 里\n", strings.Join(r.Downloads, "、"))
+		}
+		if r.Engine == root.NextEngineName {
+			// The new engine's image is not the classic one: only a new-type
+			// instance is ready (the engine's own files were checked by fetch).
+			if !fetched {
+				fmt.Fprint(w, "组件都已齐全，不需要下载。")
+			}
+			fmt.Fprintln(w, "完成，可以新建新类型实例了。")
+			return
 		}
 		if !fetched {
 			fmt.Fprint(w, "组件都已齐全，不需要下载。")
@@ -836,7 +997,7 @@ func formatBridge(w io.Writer, r *emu.BridgeResult) {
 }
 
 func formatPlayStore(w io.Writer, r *emu.PlayStoreResult) {
-	state := map[string]string{"installed": "已装", "absent": "没装", "partial": "只装了一部分"}[r.State]
+	state := map[string]string{"installed": "已装", "absent": "没装", "partial": "只装了一部分", "built-in": "系统自带"}[r.State]
 	if state == "" {
 		state = "不知道（实例关着）"
 	}
@@ -897,6 +1058,39 @@ func formatDiskHuman(w io.Writer, data any) {
 		if r != nil {
 			formatDiskCompact(w, r)
 		}
+	case *emu.DiskReclaimResult:
+		if r != nil {
+			formatDiskReclaim(w, r)
+		}
+	}
+}
+
+// formatDiskReclaim: the compact outcome first, then how the trim wait and the
+// power state went.
+func formatDiskReclaim(w io.Writer, r *emu.DiskReclaimResult) {
+	if r.Compact != nil {
+		formatDiskCompact(w, r.Compact)
+	} else {
+		fmt.Fprintf(w, "实例 %d 还没整理磁盘\n", r.Index)
+	}
+	switch {
+	case r.ReclaimSkipped:
+		fmt.Fprintln(w, "没回收，只整理了磁盘："+r.ReclaimMessage)
+	case r.TrimConfirmed:
+		fmt.Fprintln(w, "回收已确认完成")
+	case r.TrimTimedOut:
+		fmt.Fprintln(w, "回收没确认完成（等到上限），照常整理了磁盘")
+	case r.TrimMessage != "":
+		fmt.Fprintln(w, "回收没确认完成："+r.TrimMessage)
+	}
+	switch {
+	case r.Restarted:
+		fmt.Fprintln(w, "实例已按原来的方式开回来")
+	case r.Stopped:
+		fmt.Fprintln(w, "实例原来关着，做完已经关掉")
+	}
+	for _, n := range r.Warnings {
+		fmt.Fprintln(w, "注意："+n)
 	}
 }
 
@@ -932,6 +1126,20 @@ func formatDiskInfo(w io.Writer, r *emu.DiskInfoResult) {
 	}
 	if r.OnDiskBytes != nil {
 		kv("覆盖层在宿主上占用", fmtBytesGB(*r.OnDiskBytes))
+	}
+	if r.Sparse != nil {
+		kv("覆盖层是稀疏文件", yesNo(*r.Sparse))
+	}
+	if b := r.Backing; b != nil {
+		if b.LogicalBytes > 0 {
+			kv("后备数据盘逻辑大小", fmtBytesGB(b.LogicalBytes))
+		}
+		if b.OnDiskBytes != nil {
+			kv("后备数据盘在宿主上占用", fmtBytesGB(*b.OnDiskBytes))
+		}
+		if b.Sparse != nil {
+			kv("后备数据盘是稀疏文件", yesNo(*b.Sparse))
+		}
 	}
 	if r.AllocatedBytes != nil {
 		kv("已分配（客体实际数据）", fmtBytesGB(*r.AllocatedBytes))

@@ -20,6 +20,7 @@
 [CmdletBinding()]
 param(
     [string[]]$Packages = @('./...'),
+    [string]$Timeout = '15m',
     [string]$JsonDir = $(if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }),
     [string]$SummaryPath = $env:GITHUB_STEP_SUMMARY,
     [string]$AllowlistPath = (Join-Path $PSScriptRoot 'ci-retry-allowlist.txt'),
@@ -145,7 +146,10 @@ New-Item -ItemType Directory -Force -Path $JsonDir | Out-Null
 $firstJson = Join-Path $JsonDir 'gotest.json'
 $rerunJson = Join-Path $JsonDir 'gotest-rerun.json'
 
-$first = Invoke-GoTestJson -GoArgs $Packages -JsonFile $firstJson
+$firstArgs = @()
+if ($Timeout) { $firstArgs += @('-timeout', $Timeout) }
+$firstArgs += $Packages
+$first = Invoke-GoTestJson -GoArgs $firstArgs -JsonFile $firstJson
 Write-Host "go test exit code $($first.ExitCode); $($first.Failed.Count) failed tests, $($first.PkgFail.Count) packages failed as a whole"
 
 # ---- timing summary

@@ -1,0 +1,10 @@
+{
+  "StartOrphan 只能用 OutputPath 指定输出文件": "StartOrphan can only write output to the file given by OutputPath",
+  "TCP 端口 %d 已被占用，但无法确认唯一的所属进程": "TCP port %d is in use, but its single owning process cannot be determined",
+  "TCP 端口 %d 由多个进程监听，无法确认唯一的所属进程": "TCP port %d is listened on by several processes; a single owner cannot be determined",
+  "中转进程没有正常回报": "The relay process did not report back properly",
+  "中转进程的 JSON 参数无效或没有要启动的程序": "The relay process JSON argument is invalid or names no program to start",
+  "启动 %s 失败: %v": "Failed to start %s: %v",
+  "无法核验 Linux 进程身份，请检查 /proc 是否可读": "Cannot verify process identity on Linux. Check that /proc is readable.",
+  "读不到系统的 TCP 监听表: %v": "Cannot read the system TCP listener table: %v"
+}

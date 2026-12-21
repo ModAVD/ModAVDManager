@@ -26,7 +26,7 @@ func (f *fetcher) platformPaths() error {
 		filepath.Join(f.r.Dir, "downloads", licenseFile),
 		filepath.Join(f.r.Dir, "downloads", "android-sdk-arm-dbt-license.txt"),
 	}
-	specs := componentCatalogue()
+	specs := darwinComponentCatalogue()
 	if f.o.PlayStore {
 		specs = append(append([]root.SDKComponent(nil), specs...), playStoreCatalogue())
 	}

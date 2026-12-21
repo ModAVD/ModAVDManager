@@ -1,0 +1,79 @@
+package report
+
+// OwnerKind is whose account a process runs under, compared with the account of the program writing the report.
+type OwnerKind int
+
+const (
+	OwnerUnknown OwnerKind = iota // the token could not be read
+	OwnerSelf                     // the same account as the report's own process
+	OwnerSystem                   // SYSTEM, the local service or the network service
+	OwnerOther                    // another account
+)
+
+// ProcessOwner is who runs a process and whether it is elevated, read from the process token. The name of another
+// account is personal data and is never read into the report: only which of the kinds above it is.
+type ProcessOwner struct {
+	Opened         bool // false: the process could not be opened at all (another account's, the system's or an elevated one)
+	Who            OwnerKind
+	Elevated       bool
+	ElevationKnown bool
+}
+
+// ProcessOwners is the optional part of a Host that tells who runs a process (Windows). A host without it adds no
+// owner lines to the report.
+type ProcessOwners interface {
+	ProcessOwner(pid uint32) ProcessOwner
+}
+
+// text is the owner as the report says it. A server that cannot be opened is the case this exists for: the private adb
+// server of ModAVD/ModAVD#662 had been started by another account's (or an elevated) process, loaded another adbkey
+// and made every new-engine instance unauthorized.
+func (o ProcessOwner) text() string {
+	if !o.Opened {
+		return "打不开进程（多半是别的账户、系统账户或管理员身份运行的）"
+	}
+	var who string
+	switch o.Who {
+	case OwnerSelf:
+		who = "和本程序同一个账户"
+	case OwnerSystem:
+		who = "SYSTEM 或系统服务账户"
+	case OwnerOther:
+		who = "另一个账户"
+	default:
+		who = "账户读不到"
+	}
+	switch {
+	case !o.ElevationKnown:
+		return who + "，提权状态读不到"
+	case o.Elevated:
+		return who + "，已提权（管理员身份）"
+	}
+	return who + "，未提权"
+}
+
+// ownerText is "运行身份：…" for pid; ok=false when the host cannot tell (no line then).
+func (c *collector) ownerText(pid uint32) (string, bool) {
+	r, ok := c.h.(ProcessOwners)
+	if !ok || pid == 0 {
+		return "", false
+	}
+	return "运行身份：" + r.ProcessOwner(pid).text(), true
+}
+
+// ownerSelfLine says how the program writing this report runs, once, so the lines of the adb servers can be read against
+// it ("another account" or "elevated" only matters next to this). Empty when the host cannot tell.
+func (c *collector) ownerSelfLine(pid uint32) string {
+	r, ok := c.h.(ProcessOwners)
+	if !ok {
+		return ""
+	}
+	o := r.ProcessOwner(pid)
+	if !o.Opened || !o.ElevationKnown {
+		return ""
+	}
+	if o.Elevated {
+		return "本程序（生成这份问题包的程序）：已提权（管理员身份）"
+	}
+	return "本程序（生成这份问题包的程序）：未提权"
+}

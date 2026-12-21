@@ -2,47 +2,34 @@ package emu
 
 import (
 	"context"
-	"fmt"
-	"slices"
-	"strings"
+	"time"
 
+	"modavd/internal/avd"
+	emuwindow "modavd/internal/emu/window"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/windowrec"
 )
+
+// windowTargetOf is (*Manager).windowTargetOf; a test replaces it.
+var windowTargetOf = (*Manager).windowTargetOf
+
+// emulatorWindowsShown is host.EmulatorWindowsShown; a test replaces it.
+var emulatorWindowsShown = host.EmulatorWindowsShown
 
 // qemuWindowed: qemu p runs with the emulator window. known=false when that cannot be told (its command line is
 // unreadable).
 func qemuWindowed(p host.Process) (windowed, known bool) {
 	cmdline, err := p.CommandLine()
-	return windowedFrom(p.Name, cmdline, err)
+	return emuwindow.ClassicWindowed(p.Name, cmdline, err)
 }
 
-// windowedFrom tells a windowed qemu from a headless one by its executable and command line: for -no-window the
-// emulator starts the -headless build of qemu (main-emulator.cpp; on Linux and macOS both builds have the same name)
-// and passes -no-window on to it.
-func windowedFrom(name string, cmdline []string, cmdlineErr error) (windowed, known bool) {
-	if strings.Contains(strings.ToLower(name), "-headless") {
-		return false, true
-	}
-	if cmdlineErr != nil {
-		return false, false
-	}
-	return !slices.Contains(cmdline, "-no-window"), true
-}
-
-// windowConflict is the error of a start that would adopt instance i running the other way than opt asks for
-// (windowed: how it runs now). Switching would take a restart, which nobody asked for: the caller shuts it down first.
-func windowConflict(i int, opt StartOptions, windowed bool) error {
-	const asIs = "（不指定 --window / --headless 就照原样接管）"
-	switch {
-	case opt.Window && !windowed:
-		return errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正以无头方式运行，运行中不能换成带窗口", i).
-			WithAdvice(fmt.Sprintf("先关机再换：modavd stop %d，再 modavd start %d --window%s", i, i, asIs)), map[string]string{errs.Reason: "window_mismatch"})
-	case opt.Headless && windowed:
-		return errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正带窗口运行，运行中不能换成无头", i).
-			WithAdvice(fmt.Sprintf("先关机再换：modavd stop %d，再 modavd start %d --headless%s", i, i, asIs)), map[string]string{errs.Reason: "window_mismatch"})
-	}
-	return nil
+// qemuWindowedOf is qemuWindowed for instance i. The new engine's qemu never has a window of its
+// own (the launcher always passes -no-window): its window is the manager's window program.
+func (m *Manager) qemuWindowedOf(i int, p host.Process) (windowed, known bool) {
+	_, windowed, known = m.windowTargetOf(i, p)
+	return windowed, known
 }
 
 // setEmulatorWindowsVisible is host.SetEmulatorWindowsVisible; a test replaces it.
@@ -50,16 +37,20 @@ var setEmulatorWindowsVisible = host.SetEmulatorWindowsVisible
 
 // SetWindowVisible shows / hides the window of an instance booted with one (AUTO-MAS setVisible): the main window
 // and the side toolbar get SW_SHOW / SW_HIDE. Hiding does not stop rendering or the screenshot channel (10-04: the
-// shared-memory frame counter kept going at ~51 fps while hidden). A headless instance has no window and cannot get
-// one after boot: that is Windows 0, not an error. Unsupported hosts return errs.Unsupported before any query.
+// shared-memory frame counter kept going at ~51 fps while hidden). A headless classic instance has no window and
+// cannot get one after boot: that is Windows 0, not an error. The new engine's window is the manager's window
+// program: showing a running headless instance starts it first (an existing one is reused). Unsupported hosts
+// return errs.Unsupported before any query.
 // On Windows, ordinary window failures are only logged, never returned: scripts call this
-// every round in silent mode and an error would fail the whole run. The windows are those of the instance's qemu
-// process, not looked up by title: the title is going to change (ModAVD/ModAVD#58).
+// every round in silent mode and an error would fail the whole run. The windows are those of the instance's window
+// target (qemu for the classic engine, the window program for the new one), not looked up by title: the title is
+// going to change (ModAVD/ModAVD#58).
 func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*WindowResult, error) {
 	if err := requireWindows(); err != nil {
 		return nil, err
 	}
-	if _, err := m.instance(i); err != nil {
+	in, err := m.instance(i)
+	if err != nil {
 		return nil, err
 	}
 	m.RecoverOverlay(i)
@@ -71,11 +62,44 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 	if !ok {
 		return res, nil
 	}
+	managed := in.Engine.Runtime().Window == engine.WindowManager
+	pid, windowed, _ := m.windowTargetOf(i, p)
+	// A managed window is a separate program: a running headless instance can get
+	// one afterwards (the SDK launcher cannot switch without a restart).
+	attached := false
+	if managed && visible && !windowed {
+		if wp, started := m.attachWindow(ctx, in, p); started {
+			pid, windowed, attached = wp.PID, true, true
+		} else if problem := emuwindow.Problem(m.Root); problem != nil {
+			// Starting the window program is the only way to show a window here: say why it cannot run
+			// instead of reporting no windows as if the instance simply had none.
+			if err := ctxErr(ctx); err != nil {
+				return nil, err
+			}
+			return nil, problem
+		}
+	}
+	if attached {
+		// A fresh window program takes a few seconds to show its window: give it that
+		// before counting (and showing) the windows.
+		for deadline := time.Now().Add(windowProgramShowWait); ; {
+			if _, n, err := m.windowsShownOf(i, pid); err == nil && n > 0 {
+				break
+			}
+			if !time.Now().Before(deadline) {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	if pid == 0 || !windowed && managed {
+		return res, nil
+	}
 	verb := "隐藏"
 	if visible {
 		verb = "显示"
 	}
-	n, err := setEmulatorWindowsVisible(p.PID, visible)
+	n, err := m.setWindowsVisibleOf(i, pid, visible)
 	if err != nil {
 		if errs.CodeOf(err) == errs.Unsupported {
 			return nil, err
@@ -87,8 +111,146 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 	switch {
 	case n > 0:
 		m.Log.Infof("ModAVD 实例 %d 已%s窗口", i, verb)
+	case visible && managed && attached:
+		m.Log.Infof("ModAVD 实例 %d 的窗口程序已启动，窗口还没出现；稍后再 show 一次", i)
+	case visible && managed:
+		m.Log.Infof("ModAVD 实例 %d 的窗口程序没在运行，没有窗口可显示", i)
 	case visible:
 		m.Log.Infof("ModAVD 实例 %d 是无头开机的，没有窗口可显示；要窗口请关机后带窗口重新启动", i)
 	}
 	return res, nil
 }
+
+const (
+	windowProgramName     = windowrec.ProgramName
+	windowProgramExitWait = emuwindow.ExitWait
+	windowProgramShowWait = emuwindow.ShowWait
+)
+
+type windowRecord = windowrec.Record
+
+func (m *Manager) windowProcess() *emuwindow.ProcService {
+	return emuwindow.NewProc(emuwindow.Dependencies{
+		Root: m.Root, Log: m.Log, EngineEnv: func(i int) ([]string, error) { return m.emulatorEnv(engine.Next, i, m.Root.ShaderCacheDir()) },
+		LockWindow: func(ctx context.Context, i int, wait time.Duration) (*host.FileLock, error) {
+			return m.lock(ctx, i, "window", wait, "正在打开窗口")
+		},
+		BootIdentity: m.windowBootIdentity, WriteAtomic: writeFileReplace,
+	}, emuwindow.ProcessOps{
+		Find: windowProgramFind, Image: windowProgramImagePath, Command: windowProgramCommandLine, Wait: windowProgramWaited,
+		Kill: windowProgramKill, Exited: windowProgramExited, ExitCode: windowProgramExitCode, Alive: windowProgramAlive,
+		Spawn: windowProgramSpawn, Shown: windowProgramWindowsShown,
+	}, windowProgramStartWait, windowProgramWindowGrace)
+}
+
+func (m *Manager) windowRecordPath(i int) string { return windowrec.Path(m.Root, i) }
+func (m *Manager) removeWindowRecord(i int)      { m.windowProcess().Remove(i) }
+func (m *Manager) windowProgramOf(i int, q *host.Process) (host.Process, bool) {
+	return m.windowProcess().Find(i, q)
+}
+func (m *Manager) windowProgramCheck(i int, q *host.Process) (host.Process, windowRecord, error) {
+	return m.windowProcess().Check(i, q)
+}
+func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q host.Process) (host.Process, bool) {
+	return m.windowProcess().Start(ctx, in, q)
+}
+func (m *Manager) settleWindowProgram(i int, q host.Process, d time.Duration, verified func()) {
+	m.windowProcess().Settle(i, q, d, verified)
+}
+func (m *Manager) windowProgramWindowClosing(i int, q host.Process) bool {
+	return m.windowProcess().Closing(i, q)
+}
+
+// windowBootIdentity is what a window program of engine process q is recorded as belonging
+// to: the setup marker's identity when it names q (the launcher the window was started next
+// to, or qemu itself), else q's own (when a running instance is adopted or its window
+// attached, q is the qemu startFindQemu handed over).
+func (m *Manager) windowBootIdentity(i int, q host.Process) windowrec.Record {
+	if mk, ok := m.readSetupMarker(i); ok {
+		sameLauncher := mk.EmulatorPID != 0 && mk.EmulatorPID == q.PID && mk.EmulatorCreated == q.Created
+		if sameLauncher || mk.Matches(q) {
+			return windowrec.Record{QemuPID: mk.QemuPID, QemuCreated: mk.QemuCreated,
+				EmulatorPID: mk.EmulatorPID, EmulatorCreated: mk.EmulatorCreated}
+		}
+	}
+	return windowrec.Record{QemuPID: q.PID, QemuCreated: q.Created}
+}
+
+// The process side of the window program, replaceable by tests (which use a fake process table
+// instead of starting anything).
+var (
+	windowProgramFind        = host.FindProcess
+	windowProgramImagePath   = func(p host.Process) (string, error) { return p.ImagePath() }
+	windowProgramCommandLine = func(p host.Process) ([]string, error) { return p.CommandLine() }
+	windowProgramWaited      = func(p host.Process, d time.Duration) bool { return p.Wait(d) }
+	windowProgramKill        = host.KillTree
+	windowProgramExited      = func(p host.Process, d time.Duration) bool { return p.Wait(d) }
+	windowProgramExitCode    = func(p host.Process) (uint32, bool) { return p.ExitCode() }
+	windowProgramAlive       = func(p host.Process) bool { return p.Alive() }
+)
+
+// windowProgramSpawn starts the window program (a variable for the tests).
+var windowProgramSpawn = func(exe string, args []string, opt host.StartOptions) (host.Process, error) {
+	return host.StartOrphan(exe, args, opt)
+}
+
+var (
+	windowProgramStartWait   = emuwindow.DefaultStartWait
+	windowProgramWindowGrace = emuwindow.DefaultWindowGrace
+)
+
+func (m *Manager) managedWindow(i int) bool {
+	k, ok := instanceEngine(m.Root, i)
+	return ok && k.Runtime().Window == engine.WindowManager
+}
+
+// A managed window has a separate close event from the QEMU process.
+func (m *Manager) bootWindowClosingFor(i int, q host.Process) bool {
+	if m.managedWindow(i) {
+		return m.windowProgramWindowClosing(i, q)
+	}
+	return emuwindow.BootWindowClosing(q)
+}
+
+// attachWindow starts the window program of running instance i when it has none (a no-op when it
+// already has one or the engine is not the new one). It returns the window program process when one
+// runs afterwards.
+func (m *Manager) attachWindow(ctx context.Context, in *avd.Instance, q host.Process) (host.Process, bool) {
+	if in.Engine.Runtime().Window != engine.WindowManager {
+		return host.Process{}, false
+	}
+	return m.startWindowProgram(ctx, in, q)
+}
+
+// windowTargetOf is the process whose windows belong to instance i running qemu p: qemu itself for
+// the classic engine, the window program for the new one. windowed: it has a window now. known=false
+// when that cannot be told.
+func (m *Manager) windowTargetOf(i int, p host.Process) (pid uint32, windowed, known bool) {
+	if m.managedWindow(i) {
+		wp, ok := m.windowProgramOf(i, &p)
+		return wp.PID, ok, true
+	}
+	w, known := qemuWindowed(p)
+	return p.PID, w, known
+}
+
+// windowsShownOf / setWindowsVisibleOf: the window API of instance i's target process.
+func (m *Manager) windowsShownOf(i int, pid uint32) (bool, int, error) {
+	if m.managedWindow(i) {
+		return windowProgramWindowsShown(pid)
+	}
+	return emulatorWindowsShown(pid)
+}
+
+func (m *Manager) setWindowsVisibleOf(i int, pid uint32, visible bool) (int, error) {
+	if m.managedWindow(i) {
+		return setWindowProgramWindowsVisible(pid, visible)
+	}
+	return setEmulatorWindowsVisible(pid, visible)
+}
+
+// The window APIs above, replaceable by tests.
+var (
+	windowProgramWindowsShown      = host.WindowProgramWindowsShown
+	setWindowProgramWindowsVisible = host.SetWindowProgramWindowsVisible
+)

@@ -3,6 +3,7 @@
 package update
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 )
@@ -14,3 +15,6 @@ func removeLink(p string) bool           { return os.Remove(p) == nil }
 func fileInUse(string) bool { return false }
 
 func resolvePath(path string) (string, error) { return filepath.EvalSymlinks(path) }
+
+// Retaining Classic during the Windows whole-package swap is Windows-only.
+func renameRetainedFile(string, string) error { return errors.ErrUnsupported }

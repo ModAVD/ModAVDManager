@@ -445,3 +445,18 @@ func TestProxyPackagesCachedOfflineNoShell(t *testing.T) {
 		t.Fatalf("packages %+v, shells %d", got.Packages, n)
 	}
 }
+
+func TestE25R2PendingMarkEvenWhenSavedOff(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		res := &emu.AppProxyResult{Index: 6, Enabled: enabled, Applied: "next_boot"}
+		in := emu.InstanceInfo{Index: 6, Status: emu.StatusOnline, AppProxy: &emu.AppProxySummary{Enabled: enabled},
+			EngineCaps: &emu.EngineCaps{ProxyNextBoot: true}}
+		if !watched(in) {
+			t.Fatal("stopped observing a saved Next proxy")
+		}
+		m := markOf(res, true, func() error { t.Fatal("should not probe"); return nil })
+		if m == nil || m.Tone != "info" || !strings.Contains(m.Text, "下次冷启动") || markOf(res, false, nil) != nil {
+			t.Fatalf("mark %+v", m)
+		}
+	}
+}

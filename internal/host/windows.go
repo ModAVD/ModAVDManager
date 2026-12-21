@@ -133,15 +133,20 @@ func BusyPorts(ports []int) ([]int, error)       { return win.BusyPorts(ports) }
 // OddListenerState is the state other than LISTEN the listener table has shown for port, if any.
 func OddListenerState(port int) (uint32, bool) { return win.OddListenerState(port) }
 
-func SetAboveNormalPriority(p Process) error             { return win.SetAboveNormalPriority(p) }
-func SetAffinity(p Process, mask uint64) error           { return win.SetAffinity(p, mask) }
-func GetAffinity(p Process) (uint64, error)              { return win.GetAffinity(p) }
+func SetAboveNormalPriority(p Process) error     { return win.SetAboveNormalPriority(p) }
+func GetPriorityClass(p Process) (uint32, error) { return win.GetPriorityClass(p) }
+func SetAffinity(p Process, mask uint64) error   { return win.SetAffinity(p, mask) }
+func GetAffinity(p Process) (uint64, error)      { return win.GetAffinity(p) }
+func ExecutionThrottling(p Process) (controlled, throttled bool, err error) {
+	return win.ExecutionThrottling(p)
+}
 func L3Groups() []L3Group                                { return win.L3Groups() }
 func SharedMemoryExists(name string) bool                { return win.SharedMemoryExists(name) }
 func SharedMemoryHolders(name string) ([]Process, error) { return win.SharedMemoryHolders(name) }
 func DiskFree(path string) (uint64, error)               { return win.DiskFree(path) }
 func GetCompressedFileSize(path string) (uint64, error)  { return win.GetCompressedFileSize(path) }
 func AllocatedFileBytes(path string) (uint64, error)     { return win.GetCompressedFileSize(path) }
+func IsSparseFile(path string) (bool, error)             { return win.IsSparseFile(path) }
 func ReplaceFileDurable(src, dst string) error           { return win.MoveFileReplaceThrough(src, dst) }
 func VolumeFileSystem(path string) (string, error)       { return win.VolumeFileSystem(path) }
 func MoveFileReplaceThrough(src, dst string) error       { return win.MoveFileReplaceThrough(src, dst) }
@@ -151,10 +156,20 @@ func SetEmulatorWindowsVisible(pid uint32, visible bool) (int, error) {
 	return win.SetEmulatorWindowsVisible(pid, visible)
 }
 func EmulatorWindowsShown(pid uint32) (bool, int, error) { return win.EmulatorWindowsShown(pid) }
-func GetConsoleWindow() uintptr                          { return win.GetConsoleWindow() }
-func MessageBox(message string) error                    { return win.MessageBox(message) }
-func OpenStableRead(path string) (*os.File, error)       { return win.OpenStableRead(path) }
-func FileChangeStamp(f *os.File) string                  { return win.FileChangeStamp(f) }
+
+// SetWindowProgramWindowsVisible shows or hides the main windows of the manager's window program process pid.
+func SetWindowProgramWindowsVisible(pid uint32, visible bool) (int, error) {
+	return win.SetWindowProgramWindowsVisible(pid, visible)
+}
+
+// WindowProgramWindowsShown tells whether a main window of the manager's window program process pid is shown.
+func WindowProgramWindowsShown(pid uint32) (bool, int, error) {
+	return win.WindowProgramWindowsShown(pid)
+}
+func GetConsoleWindow() uintptr                    { return win.GetConsoleWindow() }
+func MessageBox(message string) error              { return win.MessageBox(message) }
+func OpenStableRead(path string) (*os.File, error) { return win.OpenStableRead(path) }
+func FileChangeStamp(f *os.File) string            { return win.FileChangeStamp(f) }
 
 func TerminateRefused(p Process) bool { return win.TerminateRefused(p) }
 

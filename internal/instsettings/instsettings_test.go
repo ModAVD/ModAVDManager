@@ -1,11 +1,17 @@
 package instsettings
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"modavd/internal/engine"
 )
 
 func noEnv(string) string { return "" }
@@ -22,7 +28,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextBalloon: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -54,7 +60,7 @@ func TestDefaults(t *testing.T) {
 }
 
 func TestTemplateIsAllAuto(t *testing.T) {
-	tpl := string(Template())
+	tpl := string(Template(engine.Classic))
 	vals, warns := parse([]byte(tpl))
 	if len(vals) != 0 || len(warns) != 0 {
 		t.Fatalf("template sets %v, warnings %q", vals, warns)
@@ -73,7 +79,13 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		lines = append(lines, line)
 	}
 	vals, warns = parse([]byte(strings.Join(lines, "\n")))
-	if len(warns) != 0 || len(vals) != len(options) {
+	wantCount := 0
+	for _, o := range options {
+		if inTemplate(o, engine.Classic) {
+			wantCount++
+		}
+	}
+	if len(warns) != 0 || len(vals) != wantCount {
 		t.Fatalf("uncommented template: %v %q", vals, warns)
 	}
 	s, _ := resolve(vals, noEnv)
@@ -81,6 +93,9 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		t.Errorf("uncommented template pins %q", nd)
 	}
 	for _, o := range options {
+		if !inTemplate(o, engine.Classic) {
+			continue
+		}
 		if !vals[o.key].auto || vals[o.key].value != o.auto {
 			t.Errorf("%s = %+v, want auto %q", o.key, vals[o.key], o.auto)
 		}
@@ -95,7 +110,7 @@ func TestTemplateIsAllAuto(t *testing.T) {
 		"\n# auto 现在是：交给虚拟化层，Windows 10、11 都交。想固定就写 \"on\" 或 \"off\"。\n" +
 			"# auto is now: hand it to the hypervisor, on Windows 10 and 11 alike. To pin it, write \"on\" or \"off\".\n" +
 			"# whpx_kernel_irqchip = \"auto\"   # auto | on | off\n",
-		"\n# auto 现在是：明日方舟官服、B 服。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 表示一个都不要。\n",
+		"\n# auto 现在是：明日方舟官服、B 服。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 或 false 表示一个都不要，写 true 表示跟随推荐。\n",
 	} {
 		if !strings.Contains(tpl, want) {
 			t.Errorf("template lacks %q:\n%s", want, tpl)
@@ -216,7 +231,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextBalloon: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -286,7 +301,11 @@ func TestBrokenFileIsAuto(t *testing.T) {
 			dir := t.TempDir()
 			write(t, dir, text)
 			s, warns := Load(dir, noEnv)
+			if !s.Unreadable() {
+				t.Errorf("Unreadable = false, want true")
+			}
 			s.origins = nil
+			s.unreadable = false
 			if !reflect.DeepEqual(s, Defaults()) {
 				t.Errorf("got %+v, want auto", s)
 			}
@@ -421,8 +440,13 @@ func TestSummary(t *testing.T) {
 		"guest.ndk_direct_chain = auto（明日方舟官服、B 服）",
 		"guest.gfx_watchdog_patch = auto（开）",
 		"guest.ndk_table_patch = auto（开）",
+		"emulator.next_host_composer = auto（开）",
+		"guest.next_kernelsu = auto（开）",
+		"guest.next_balloon = auto（开）",
+		"guest.next_app_root = auto（关）",
 		"guest.launch_prefetch = auto（开）",
 		"guest.bake_lib_patches = auto（开）",
+		"guest.captive_portal_https_url = auto（安卓已有地址就不改；Windows 新引擎 Google Play 实例没有地址、默认检测又不通时，改用小米的检测地址）",
 		"",
 		"警告：",
 		`- modavd.toml 第 4 行 emulator.sync_io 的值不认识（只能是 true / false / "auto"），按 auto（开）`,
@@ -443,7 +467,7 @@ func TestSummary(t *testing.T) {
 	}
 	// no warnings
 	dir = t.TempDir()
-	write(t, dir, string(Template()))
+	write(t, dir, string(Template(engine.Classic)))
 	got = strings.Join(Summary(dir, noEnv), "\n")
 	if !strings.HasSuffix(got, "\n\n警告：无") || strings.Contains(got, "= 固定为") {
 		t.Errorf("Summary of the template:\n%s", got)
@@ -468,7 +492,11 @@ func TestBadEntriesAreSkipped(t *testing.T) {
 		"x = 1",
 	}, "\n")
 	vals, warns := parse([]byte(text))
-	if !reflect.DeepEqual(vals, map[string]fileValue{KeyDownloadDisk: {value: "false", line: 6}}) {
+	if !reflect.DeepEqual(vals, map[string]fileValue{
+		KeyWHPXKernelIRQChip: {line: 2, invalid: true},
+		KeySyncIO:            {line: 3, invalid: true},
+		KeyDownloadDisk:      {value: "false", line: 6},
+	}) {
 		t.Errorf("values %v", vals)
 	}
 	want := []string{
@@ -488,6 +516,39 @@ func TestBadEntriesAreSkipped(t *testing.T) {
 	s, _ := Load(dir, noEnv)
 	if s.DownloadDisk || !s.SyncIO || !s.QoSBoost || !s.ResourceWatch || !s.LaunchPrefetch || s.WHPXKernelIRQChip != IRQChipAuto {
 		t.Errorf("got %+v", s)
+	}
+}
+
+// A switch written with a value it does not take stays at auto (the file is still readable), but is remembered as
+// invalid: a caller about to act on the fallback (revoke app root grants, restart) must be able to tell it from a
+// choice. Not written and written false are no fallback.
+func TestInvalidValueIsRemembered(t *testing.T) {
+	for _, tc := range []struct {
+		text    string
+		invalid bool
+		value   bool
+		warns   int
+	}{
+		{"", false, false, 0},
+		{"[guest]\nnext_app_root = false\n", false, false, 0},
+		{"[guest]\nnext_app_root = true\n", false, true, 0},
+		{"[guest]\nnext_app_root = \"auto\"\n", false, false, 0},
+		{"[guest]\nnext_app_root = \"yes\"\n", true, false, 1},
+		{"[guest]\nnext_app_root = 1\n", true, false, 1},
+	} {
+		dir := t.TempDir()
+		write(t, dir, tc.text)
+		s, warns := Load(dir, noEnv)
+		if s.Invalid(KeyNextAppRoot) != tc.invalid || s.NextAppRoot != tc.value || len(warns) != tc.warns {
+			t.Errorf("%q: Invalid=%t NextAppRoot=%t warnings=%q", tc.text, s.Invalid(KeyNextAppRoot), s.NextAppRoot, warns)
+		}
+	}
+	// An understood variable wins over the file: then nothing in effect is a fallback.
+	dir := t.TempDir()
+	write(t, dir, "[guest]\nresource_watch = \"maybe\"\n")
+	s, _ := Load(dir, envOf2(map[string]string{"MODAVD_RES_WATCH": "off"}))
+	if s.Invalid(KeyResourceWatch) || s.ResourceWatch {
+		t.Errorf("env over an invalid file value: %+v", s)
 	}
 }
 
@@ -632,26 +693,45 @@ func TestUnreadableFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, warns := Load(dir, noEnv)
-	s.origins = nil
+	if !s.Unreadable() {
+		t.Fatal("a file that could not be read is not reported as unreadable")
+	}
+	s.origins, s.unreadable = nil, false
 	if !reflect.DeepEqual(s, Defaults()) || len(warns) != 1 || !strings.Contains(warns[0], "读不了，这次全按 auto") {
 		t.Fatalf("got %+v %q", s, warns)
+	}
+	// A missing file is readable: nothing was written, so "auto" is the person's own state.
+	if s, _ := Load(t.TempDir(), noEnv); s.Unreadable() {
+		t.Error("a missing file is reported as unreadable")
+	}
+	// A document that parses as a whole stays readable even when one line is left out: the other switches are used.
+	partial := t.TempDir()
+	write(t, partial, "[guest]\nno_such_switch = true\n")
+	if s, warns := Load(partial, noEnv); s.Unreadable() || len(warns) != 1 {
+		t.Errorf("a file with one unknown switch: unreadable = %v, %q", s.Unreadable(), warns)
+	}
+	// Readable but not parsing as a whole gives no switch at all: like an unreadable file, the defaults are not a choice.
+	broken := t.TempDir()
+	write(t, broken, "[guest\n")
+	if s, warns := Load(broken, noEnv); !s.Unreadable() || len(warns) == 0 {
+		t.Errorf("a file with a syntax error: unreadable = %v, %q", s.Unreadable(), warns)
 	}
 }
 
 func TestEnsureTemplate(t *testing.T) {
 	dir := t.TempDir()
-	created, err := EnsureTemplate(dir)
+	created, err := EnsureTemplate(dir, engine.Classic)
 	if err != nil || !created {
 		t.Fatalf("EnsureTemplate = %v, %v", created, err)
 	}
 	b, err := os.ReadFile(Path(dir))
-	if err != nil || string(b) != string(Template()) {
+	if err != nil || string(b) != string(Template(engine.Classic)) {
 		t.Fatalf("written %q, %v", b, err)
 	}
 	// an existing file is never replaced, whatever it holds (an empty one included)
 	for _, text := range []string{"[guest]\ndownload_disk = false\n", "", "not toml at all ["} {
 		write(t, dir, text)
-		created, err := EnsureTemplate(dir)
+		created, err := EnsureTemplate(dir, engine.Classic)
 		if err != nil || created {
 			t.Fatalf("EnsureTemplate over %q = %v, %v", text, created, err)
 		}
@@ -660,9 +740,497 @@ func TestEnsureTemplate(t *testing.T) {
 		}
 	}
 	// a folder that is not there: an error, no panic
-	if _, err := EnsureTemplate(filepath.Join(dir, "missing")); err == nil {
+	if _, err := EnsureTemplate(filepath.Join(dir, "missing"), engine.Classic); err == nil {
 		t.Fatal("no error for a missing folder")
 	}
+}
+
+// An older file keeps every byte the person wrote, and the switches this version's template has that it does not
+// mention are added at the end as the template writes them, commented out (ModAVD/ModAVD#572). A second call adds
+// nothing, and what the file parses to is the same before and after.
+func TestCompleteAddsMissingSwitches(t *testing.T) {
+	dir := t.TempDir()
+	// an older template: every switch but data_prefetch and bake_lib_patches, with the person's own pins and comment
+	var b strings.Builder
+	b.WriteString("# 我自己的注释\n")
+	for _, sec := range sections {
+		fmt.Fprintf(&b, "\n[%s]\n", sec)
+		for _, o := range options {
+			if o.section() != sec || !inTemplate(o, engine.Classic) || o.key == KeyDataPrefetch || o.key == KeyBakeLibPatches {
+				continue
+			}
+			switch o.key {
+			case KeyWHPXKernelIRQChip:
+				b.WriteString("whpx_kernel_irqchip = \"off\"\n")
+			case KeyQoSBoost:
+				b.WriteString("qos_boost = false\n")
+			case KeyBridgeGames:
+				b.WriteString("# 游戏名单\nbridge_games = [\"com.a.b\"]\n")
+			case KeyResourceWatch:
+				b.WriteString("resource_watch = false\n")
+			default:
+				fmt.Fprintf(&b, "# %s = \"auto\"\n", o.name())
+			}
+		}
+	}
+	old := b.String()
+	write(t, dir, old)
+	before, warns := Load(dir, noEnv)
+	if len(warns) != 0 {
+		t.Fatalf("warnings of the old file: %q", warns)
+	}
+	added, err := Complete(dir, engine.Classic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{KeyDataPrefetch, KeyBakeLibPatches}; !reflect.DeepEqual(added, want) {
+		t.Fatalf("added = %q, want %q", added, want)
+	}
+	after := readFile(t, dir)
+	if !keepsLines(after, old) {
+		t.Fatalf("the old lines changed:\n%s", after)
+	}
+	for _, want := range []string{
+		"\n# auto 现在是：开。想固定就写 true 或 false。\n# auto is now: on. To pin it, write true or false.\n# data_prefetch = \"auto\"\n",
+		"\n# bake_lib_patches = \"auto\"\n",
+	} {
+		if !strings.Contains(after, want) {
+			t.Errorf("after lacks %q:\n%s", want, after)
+		}
+	}
+	// the added comments move the lines of what follows: every switch's value stays the same
+	got, warns := Load(dir, noEnv)
+	got.origins, before.origins = nil, nil
+	if len(warns) != 0 || !reflect.DeepEqual(got, before) {
+		t.Fatalf("parse changed: %+v %q, before %+v", got, warns, before)
+	}
+	// once is enough: a switch mentioned, commented out included, is never added again
+	added, err = Complete(dir, engine.Classic)
+	if err != nil || len(added) != 0 {
+		t.Fatalf("second Complete = %q, %v", added, err)
+	}
+	if again := readFile(t, dir); again != after {
+		t.Fatalf("second Complete changed the file:\n%s", again)
+	}
+	if n := strings.Count(after, "# data_prefetch = \"auto\""); n != 1 {
+		t.Errorf("data_prefetch written %d times", n)
+	}
+}
+
+// A switch missing from a table that is not the last one is added at the end of that table, before the next header:
+// uncommented, it belongs to its own table (ModAVD/ModAVD#572).
+func TestCompleteInsertsAtTheEndOfItsSection(t *testing.T) {
+	dir := t.TempDir()
+	// an old file with [host] first and [guest] after it, missing one [host] switch
+	var b strings.Builder
+	for _, sec := range sections {
+		fmt.Fprintf(&b, "[%s]\n", sec)
+		for _, o := range options {
+			if o.section() != sec || !inTemplate(o, engine.Classic) || (sec == "host" && o.key == KeyDataPrefetch) {
+				continue
+			}
+			fmt.Fprintf(&b, "# %s = \"auto\"\n", o.name())
+		}
+		b.WriteString("\n")
+	}
+	old := b.String()
+	write(t, dir, old)
+	added, err := Complete(dir, engine.Classic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{KeyDataPrefetch}; !reflect.DeepEqual(added, want) {
+		t.Fatalf("added = %q, want %q", added, want)
+	}
+	after := readFile(t, dir)
+	if !keepsLines(after, old) {
+		t.Fatalf("the old lines changed:\n%s", after)
+	}
+	line, guest := strings.Index(after, "# data_prefetch = \"auto\""), strings.Index(after, "[guest]")
+	if line < 0 || guest < 0 || line > guest {
+		t.Fatalf("data_prefetch not at the end of [host]:\n%s", after)
+	}
+	// uncommented it belongs to [host]: false is read for it, with no warning about the table
+	write(t, dir, strings.Replace(after, "# data_prefetch = \"auto\"", "data_prefetch = false", 1))
+	got, warns := Load(dir, noEnv)
+	if len(warns) != 0 || got.DataPrefetch {
+		t.Fatalf("uncommented: %+v, %q", got, warns)
+	}
+}
+
+// A table the file has not got at all comes with its header, once: the switches are appended under it.
+func TestCompleteAddsMissingSection(t *testing.T) {
+	dir := t.TempDir()
+	var b strings.Builder
+	b.WriteString("[guest]\n")
+	for _, o := range options {
+		if o.section() == "guest" && inTemplate(o, engine.Classic) {
+			fmt.Fprintf(&b, "# %s = \"auto\"\n", o.name())
+		}
+	}
+	write(t, dir, b.String())
+	added, err := Complete(dir, engine.Classic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(added, KeyDataPrefetch) || slices.Contains(added, KeyDownloadDisk) {
+		t.Fatalf("added = %q", added)
+	}
+	after := readFile(t, dir)
+	if strings.Count(after, "[guest]") != 1 || strings.Count(after, "[host]") != 1 || strings.Count(after, "[emulator]") != 1 {
+		t.Errorf("section headers:\n%s", after)
+	}
+	if !strings.Contains(after, "\n[host]\n\n# 不让 Windows") || !strings.Contains(after, "\n# data_prefetch = \"auto\"\n") {
+		t.Errorf("the [host] block is not together:\n%s", after)
+	}
+}
+
+// A table header in another spelling (a quoted one) is still that table: the additions go under it, not a second
+// [guest] at the end of the file.
+func TestCompleteUnderstandsAQuotedHeader(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[\"guest\"]\ndownload_disk = false\n")
+	added, err := Complete(dir, engine.Classic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(added, KeyResourceWatch) {
+		t.Fatalf("added = %q", added)
+	}
+	after := readFile(t, dir)
+	if strings.Count(after, "guest") < 1 || strings.Count(after, "[guest]") != 0 {
+		t.Fatalf("a second [guest] table was written:\n%s", after)
+	}
+	if got, warns := Load(dir, noEnv); len(warns) != 0 || got.DownloadDisk {
+		t.Fatalf("got %+v, %q", got, warns)
+	}
+}
+
+func TestLayoutNoticeOncePerRevision(t *testing.T) {
+	dir := t.TempDir()
+	for _, text := range []string{
+		"guest = { download_disk = false }\n",
+		"\ufeff\"guest\".download_disk = false\r\n",
+		"# a private note\nguest.download_disk = false\n",
+	} {
+		write(t, dir, text)
+		added, err := Complete(dir, engine.Classic)
+		if len(added) != 0 || err == nil || !strings.Contains(err.Error(), "这种写法不自动补说明") || strings.Contains(err.Error(), "private") {
+			t.Fatalf("first notice: %q, %v", added, err)
+		}
+		write(t, dir, text) // identical content, even after another save
+		if added, err := Complete(dir, engine.Classic); len(added) != 0 || err != nil {
+			t.Fatalf("repeated notice: %q, %v", added, err)
+		}
+		if got := readFile(t, dir); got != text {
+			t.Fatalf("changed file: %q", got)
+		}
+		if s, warnings := Load(dir, noEnv); s.DownloadDisk || len(warnings) != 0 {
+			t.Fatalf("settings changed: %+v, %q", s, warnings)
+		}
+	}
+	// A quoted key with a dot is not a dotted key. An inline table
+	// belonging to someone else does not prevent normal completion.
+	write(t, dir, "\"guest.download_disk\" = true\nextra = { x = 1 }\n[guest]\ndownload_disk = false\n")
+	if added, err := Complete(dir, engine.Classic); err != nil || len(added) == 0 {
+		t.Fatalf("ordinary sections: %q, %v", added, err)
+	}
+}
+
+func TestCompletionKeepsCRLF(t *testing.T) {
+	dir := t.TempDir()
+	text := "\ufeff[emulator]\r\nsync_io = false\r\n\r\n[guest]\r\ndownload_disk = false"
+	write(t, dir, text)
+	if added, err := Complete(dir, engine.Classic); err != nil || len(added) == 0 {
+		t.Fatalf("completion: %q, %v", added, err)
+	}
+	got := readFile(t, dir)
+	if strings.ContainsAny(strings.ReplaceAll(got, "\r\n", ""), "\r\n") || !strings.HasPrefix(got, "\ufeff[emulator]\r\nsync_io = false\r\n") ||
+		!strings.Contains(got, "\r\n[host]\r\n") || !strings.Contains(got, "[guest]\r\ndownload_disk = false\r\n") {
+		t.Fatalf("line endings: %q", got)
+	}
+	if added, err := Complete(dir, engine.Classic); err != nil || len(added) != 0 || readFile(t, dir) != got {
+		t.Fatalf("second completion: %q, %v", added, err)
+	}
+}
+
+func TestCompletionCleansOnlyOwnTemps(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[guest]\n")
+	tmp, err := os.CreateTemp(dir, FileName+".modavd-*.tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tmp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	keep := []string{"other.tmp", "modavd.toml.tmp", "modavd.toml.modavd-backup.tmp",
+		"modavd.toml.modavd-123.tmp.bak", "modavd.toml.modavd-0001.tmp", "modavd.toml.modavd-4294967296.tmp"}
+	for _, name := range keep {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "modavd.toml.modavd-22.tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keep = append(keep, "modavd.toml.modavd-22.tmp")
+	if err := os.Link(filepath.Join(dir, keep[0]), filepath.Join(dir, "modavd.toml.modavd-23.tmp")); err == nil {
+		keep = append(keep, "modavd.toml.modavd-23.tmp")
+	}
+	if _, err := Complete(dir, engine.Classic); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(tmp.Name()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("old temp still present: %v", err)
+	}
+	for _, name := range keep {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("removed %s: %v", name, err)
+		}
+	}
+}
+
+func TestListLogsDistinguishFalseFromEmpty(t *testing.T) {
+	dir := t.TempDir()
+	for _, spelling := range []string{"false", "[]"} {
+		write(t, dir, "[guest]\nndk_direct_chain = "+spelling+"\n")
+		s, warnings := Load(dir, noEnv)
+		want := "固定为 " + spelling + "（modavd.toml 第 2 行）"
+		line := KeyNDKDirectChain + " = " + want
+		if len(warnings) != 0 || s.NDKDirectChain != nil ||
+			s.Origin(KeyNDKDirectChain) != "modavd.toml 第 2 行 ndk_direct_chain = "+spelling ||
+			s.Describe(KeyNDKDirectChain) != want || !slices.Contains(s.Fixed(), line) || !slices.Contains(Summary(dir, noEnv), line) {
+			t.Fatalf("%s: %+v, %q, %q", spelling, s, s.Fixed(), warnings)
+		}
+	}
+}
+
+// A file where appending the missing sections would define a table twice (guest.download_disk at the top level
+// already makes guest) is left alone, with an explanation on the first attempt.
+func TestCompleteRefusesAChange(t *testing.T) {
+	dir := t.TempDir()
+	text := "guest.download_disk = false\n"
+	write(t, dir, text)
+	if _, err := Complete(dir, engine.Classic); err == nil {
+		t.Fatal("want an error")
+	}
+	if got := readFile(t, dir); got != text {
+		t.Fatalf("file changed:\n%s", got)
+	}
+	// not TOML at all: nothing is added (Load already warns about it)
+	text = "[guest\ndownload_disk = false\n"
+	write(t, dir, text)
+	if added, err := Complete(dir, engine.Classic); err != nil || len(added) != 0 {
+		t.Fatalf("broken file: %q, %v", added, err)
+	}
+	if got := readFile(t, dir); got != text {
+		t.Fatalf("broken file changed:\n%s", got)
+	}
+}
+
+// A [ inside a multi-line string is not a table header: the additions for that table go after the string, and the
+// string reads the same as before.
+func TestCompleteIgnoresBracketsInStrings(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[guest]\ndownload_disk = false\nnote = \"\"\"\n[host]\n\"\"\"\n")
+	added, err := Complete(dir, engine.Classic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(added, KeyDownloadDisk) || !slices.Contains(added, KeyResourceWatch) {
+		t.Fatalf("added = %q", added)
+	}
+	after := readFile(t, dir)
+	if !strings.Contains(after, "note = \"\"\"\n[host]\n\"\"\"\n") {
+		t.Fatalf("something was written into the string:\n%s", after)
+	}
+	if i, j := strings.Index(after, "# resource_watch = \"auto\""), strings.Index(after, "[host]\n\"\"\""); i < 0 || j < 0 || i < j {
+		t.Fatalf("the [guest] additions are not after the string:\n%s", after)
+	}
+}
+
+// A last line without a newline is closed before the first added comment, and a second call adds nothing: the file's
+// line is kept whole (ModAVD/ModAVD#572).
+func TestCompleteWithoutTrailingNewline(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[guest]\n\n# download_disk = false")
+	if _, err := Complete(dir, engine.Classic); err != nil {
+		t.Fatal(err)
+	}
+	after := readFile(t, dir)
+	if !strings.HasPrefix(after, "[guest]\n\n# download_disk = false\n") {
+		t.Fatalf("the last line was not closed first:\n%s", after)
+	}
+	added, err := Complete(dir, engine.Classic)
+	if err != nil || len(added) != 0 {
+		t.Fatalf("second Complete = %q, %v", added, err)
+	}
+	if again := readFile(t, dir); again != after {
+		t.Fatalf("second Complete changed the file:\n%s", again)
+	}
+}
+
+// A UTF-8 BOM (Notepad may write one) does not move the additions into the first table.
+func TestCompleteWithBOM(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "\xef\xbb\xbf[guest]\r\n# download_disk = false\r\n[host]\r\n# data_prefetch = \"auto\"\r\n")
+	if _, err := Complete(dir, engine.Classic); err != nil {
+		t.Fatal(err)
+	}
+	after := readFile(t, dir)
+	if !strings.HasPrefix(after, "\xef\xbb\xbf[guest]\r\n") {
+		t.Fatalf("the BOM or the first line moved:\n%q", after)
+	}
+	if i, j := strings.Index(after, "# resource_watch = \"auto\""), strings.Index(after, "[host]"); i < 0 || j < 0 || i > j {
+		t.Fatalf("the [guest] additions are not before [host]:\n%q", after)
+	}
+}
+
+// A modavd.toml shared with other instances through a symbolic link is read as it is but never completed: the atomic
+// replace would turn the link into a copy of its own, and later edits of the shared file would not reach this
+// instance (ModAVD/ModAVD#572).
+func TestCompleteLeavesASymlinkAlone(t *testing.T) {
+	dir := t.TempDir()
+	shared := filepath.Join(t.TempDir(), "shared.toml")
+	text := "[guest]\n"
+	if err := os.WriteFile(shared, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(shared, Path(dir)); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	added, err := Complete(dir, engine.Classic)
+	if err != nil || len(added) != 0 {
+		t.Fatalf("Complete = %q, %v", added, err)
+	}
+	if b, err := os.ReadFile(shared); err != nil || string(b) != text {
+		t.Fatalf("the shared file changed: %q, %v", b, err)
+	}
+	if st, err := os.Lstat(Path(dir)); err != nil || st.Mode()&fs.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v, %v", st, err)
+	}
+	// reading is unchanged: the link is followed as before
+	if got, warns := Load(dir, noEnv); len(warns) != 0 || !got.DownloadDisk {
+		t.Fatalf("Load = %+v, %q", got, warns)
+	}
+}
+
+// A hard link is another name of the same file: completing it would leave the other name on the old content.
+func TestCompleteLeavesAHardLinkAlone(t *testing.T) {
+	dir := t.TempDir()
+	text := "[guest]\n"
+	write(t, dir, text)
+	other := Path(dir) + ".other"
+	if err := os.Link(Path(dir), other); err != nil {
+		t.Skipf("no hard links here: %v", err)
+	}
+	added, err := Complete(dir, engine.Classic)
+	if err != nil || len(added) != 0 {
+		t.Fatalf("Complete = %q, %v", added, err)
+	}
+	for _, p := range []string{Path(dir), other} {
+		if b, err := os.ReadFile(p); err != nil || string(b) != text {
+			t.Fatalf("%s changed: %q, %v", p, b, err)
+		}
+	}
+}
+
+// A hard link made between reading the file and writing the additions: the other name would keep the old content,
+// so the save is skipped like one made meanwhile.
+func TestReplaceFileKeepsAHardLink(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[guest]\n")
+	old, info, err := currentFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := Path(dir) + ".other"
+	if err := os.Link(Path(dir), other); err != nil {
+		t.Skipf("no hard links here: %v", err)
+	}
+	if err := replaceFile(Path(dir), append(slices.Clone(old), "# new\n"...), old, info); !errors.Is(err, errFileChanged) {
+		t.Fatalf("replaceFile = %v, want errFileChanged", err)
+	}
+	for _, p := range []string{Path(dir), other} {
+		if b, _ := os.ReadFile(p); string(b) != "[guest]\n" {
+			t.Fatalf("%s changed: %q", p, b)
+		}
+	}
+}
+
+// A save between reading the file and writing the additions is kept: the additions are skipped (the next start does
+// them) instead of going back over the newer file with the old content.
+func TestReplaceFileKeepsAFileSavedMeanwhile(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "[guest]\n")
+	old, info, err := currentFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the same file, saved with other content
+	write(t, dir, "[guest]\ndownload_disk = false\n")
+	if err := replaceFile(Path(dir), append(slices.Clone(old), "# new\n"...), old, info); !errors.Is(err, errFileChanged) {
+		t.Fatalf("replaceFile = %v, want errFileChanged", err)
+	}
+	if got := readFile(t, dir); got != "[guest]\ndownload_disk = false\n" {
+		t.Fatalf("the save was overwritten:\n%s", got)
+	}
+	// another file with the same content: the identity changed too
+	old, info, err = currentFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := Path(dir) + ".other"
+	if err := os.WriteFile(tmp, old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, Path(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceFile(Path(dir), append(slices.Clone(old), "# new\n"...), old, info); !errors.Is(err, errFileChanged) {
+		t.Fatalf("replaceFile over another file = %v, want errFileChanged", err)
+	}
+	// nothing changed meanwhile: it is replaced
+	old, info, err = currentFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceFile(Path(dir), append(slices.Clone(old), "# new\n"...), old, info); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, dir); !strings.HasSuffix(got, "# new\n") {
+		t.Fatalf("not replaced:\n%s", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(left) != 0 {
+		t.Fatalf("temporary file left behind: %q", left)
+	}
+}
+
+// keepsLines: every non-empty line of old is in got, in the same order (got may have new lines in between).
+func keepsLines(got, old string) bool {
+	var want []string
+	for _, line := range strings.Split(old, "\n") {
+		if line != "" {
+			want = append(want, line)
+		}
+	}
+	i := 0
+	for _, line := range strings.Split(got, "\n") {
+		if i < len(want) && line == want[i] {
+			i++
+		}
+	}
+	return i == len(want)
+}
+
+func readFile(t *testing.T, dir string) string {
+	t.Helper()
+	b, err := os.ReadFile(Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 // An older file keeps working: what it pinned stays pinned, the template of an earlier version (every switch commented
@@ -753,8 +1321,8 @@ func TestPackageListInFile(t *testing.T) {
 		len(s.Fixed()) != 0 || s.Source(KeyNDKFastSigsegv) != Auto {
 		t.Fatalf("no file: %q %q %q", s.NDKFastSigsegv, warns, s.Fixed())
 	}
-	if !strings.Contains(string(Template()), "\n# ndk_fast_sigsegv = \"auto\"\n") {
-		t.Errorf("template:\n%s", Template())
+	if !strings.Contains(string(Template(engine.Classic)), "\n# ndk_fast_sigsegv = \"auto\"\n") {
+		t.Errorf("template:\n%s", Template(engine.Classic))
 	}
 	dir := t.TempDir()
 	write(t, dir, "[guest]\nndk_fast_sigsegv = [\"com.hypergryph.arknights\", \"com.example.Game_2\", \"com.hypergryph.arknights\"]\n")
@@ -796,7 +1364,6 @@ func TestPackageListInFile(t *testing.T) {
 	const secret = "SecretMarker"
 	for name, text := range map[string]string{
 		"a string":        "[guest]\nndk_fast_sigsegv = \"com.a." + secret + "\"\n",
-		"a boolean":       "[guest]\nndk_fast_sigsegv = true\n",
 		"a number in it":  "[guest]\nndk_fast_sigsegv = [\"com.a.b\", 1]\n",
 		"one part":        "[guest]\nndk_fast_sigsegv = [\"com.a.b\", \"" + secret + "\"]\n",
 		"a space":         "[guest]\nndk_fast_sigsegv = [\"com.a.b \"]\n",
@@ -811,7 +1378,7 @@ func TestPackageListInFile(t *testing.T) {
 	} {
 		write(t, dir, text)
 		s, warns := Load(dir, noEnv)
-		want := `modavd.toml 第 2 行 guest.ndk_fast_sigsegv 的值不认识（只能是 "auto"，或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
+		want := `modavd.toml 第 2 行 guest.ndk_fast_sigsegv 的值不认识（只能是 "auto" 或 true（跟随推荐），false（关掉，等于 []），或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
 			`按 auto（明日方舟官服、B 服）`
 		if !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) || !reflect.DeepEqual(warns, []string{want}) {
 			t.Errorf("%s: got %q %q", name, s.NDKFastSigsegv, warns)
@@ -821,6 +1388,19 @@ func TestPackageListInFile(t *testing.T) {
 				t.Errorf("%s: summary quotes the file: %q", name, l)
 			}
 		}
+	}
+	// a boolean is read as for a boolean switch (ModAVD/ModAVD#572): false is off, the same as [], and true is the
+	// recommendation, the same as "auto": neither is a warning
+	write(t, dir, "[guest]\nndk_fast_sigsegv = false\n")
+	s, warns = Load(dir, noEnv)
+	if len(warns) != 0 || s.NDKFastSigsegv != nil || s.Source(KeyNDKFastSigsegv) != File ||
+		s.Describe(KeyNDKFastSigsegv) != "固定为 false（modavd.toml 第 2 行）" {
+		t.Errorf("false: %q %v %q %q", s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns, s.Describe(KeyNDKFastSigsegv))
+	}
+	write(t, dir, "[guest]\nndk_fast_sigsegv = true\n")
+	s, warns = Load(dir, noEnv)
+	if len(warns) != 0 || !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) || s.Source(KeyNDKFastSigsegv) != Auto {
+		t.Errorf("true: %q %v %q", s.NDKFastSigsegv, s.Source(KeyNDKFastSigsegv), warns)
 	}
 }
 
@@ -893,8 +1473,8 @@ func TestDirectChainList(t *testing.T) {
 	if len(warns) != 0 || !reflect.DeepEqual(s.NDKDirectChain, defaultDirectChain) || s.Source(KeyNDKDirectChain) != Auto {
 		t.Fatalf("no file: %q %q", s.NDKDirectChain, warns)
 	}
-	if !strings.Contains(string(Template()), "\n# ndk_direct_chain = \"auto\"\n") {
-		t.Errorf("template:\n%s", Template())
+	if !strings.Contains(string(Template(engine.Classic)), "\n# ndk_direct_chain = \"auto\"\n") {
+		t.Errorf("template:\n%s", Template(engine.Classic))
 	}
 	dir := t.TempDir()
 	write(t, dir, "[guest]\nndk_direct_chain = [\"com.hypergryph.arknights\"]\nndk_fast_sigsegv = []\n")
@@ -946,7 +1526,7 @@ func TestBridgeGamesList(t *testing.T) {
 		len(s.Fixed()) != 0 || s.Describe(KeyBridgeGames) != autoText {
 		t.Fatalf("no file: %q %q %q", s.BridgeGames, warns, s.Describe(KeyBridgeGames))
 	}
-	tpl := string(Template())
+	tpl := string(Template(engine.Classic))
 	for _, want := range []string{
 		"\n# auto 现在是：阴阳师（7 个渠道包）、如鸢国服。想固定就写包名列表",
 		"\n# auto is now: Onmyoji (7 channel packages), Ruyuan China server. To pin it",
@@ -1005,11 +1585,23 @@ func TestBridgeGamesList(t *testing.T) {
 		s.Source(KeyBridgeGames) != Auto {
 		t.Errorf("auto: %q %v %q", s.BridgeGames, s.Source(KeyBridgeGames), warns)
 	}
+	// a boolean reads as for a boolean switch (ModAVD/ModAVD#572): true is auto, not pinned; false is [] pinned
 	write(t, dir, "[guest]\nbridge_games = true\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || !reflect.DeepEqual(s.BridgeGames, defaultBridgeGames) ||
+		s.Source(KeyBridgeGames) != Auto {
+		t.Errorf("true: %q %v %q", s.BridgeGames, s.Source(KeyBridgeGames), warns)
+	}
+	write(t, dir, "[guest]\nbridge_games = false\n")
+	if s, warns := Load(dir, noEnv); len(warns) != 0 || s.BridgeGames != nil || s.Source(KeyBridgeGames) != File ||
+		s.Describe(KeyBridgeGames) != "固定为 false（modavd.toml 第 2 行）" {
+		t.Errorf("false: %q %v %q", s.BridgeGames, s.Source(KeyBridgeGames), warns)
+	}
+	// a value not understood is auto with a warning
+	write(t, dir, "[guest]\nbridge_games = 3\n")
 	if s, warns := Load(dir, noEnv); !reflect.DeepEqual(s.BridgeGames, defaultBridgeGames) || !reflect.DeepEqual(warns, []string{
-		`modavd.toml 第 2 行 guest.bridge_games 的值不认识（只能是 "auto"，或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
+		`modavd.toml 第 2 行 guest.bridge_games 的值不认识（只能是 "auto" 或 true（跟随推荐），false（关掉，等于 []），或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]），` +
 			"按 auto（阴阳师（7 个渠道包）、如鸢国服）"}) {
-		t.Errorf("true: %q %q", s.BridgeGames, warns)
+		t.Errorf("3: %q %q", s.BridgeGames, warns)
 	}
 	if got := s.Describe("guest.no_such_switch"); got != "" {
 		t.Errorf("Describe of an unknown key = %q", got)
@@ -1050,10 +1642,27 @@ func TestDataPrefetchSwitch(t *testing.T) {
 	if s, warns := Load(dir, noEnv); !s.DataPrefetch || len(warns) != 1 || !strings.Contains(warns[0], "[host]") {
 		t.Errorf("wrong table: %v %q", s.DataPrefetch, warns)
 	}
-	tmpl := string(Template())
+	tmpl := string(Template(engine.Classic))
 	if i, j := strings.Index(tmpl, "[host]"), strings.Index(tmpl, "# data_prefetch = \"auto\""); i < 0 || j < i ||
 		!strings.Contains(tmpl, "auto 现在是：开") || strings.Index(tmpl, "[guest]") < j {
 		t.Errorf("template: data_prefetch not under [host]")
+	}
+}
+
+// TestTemplatePerEngine: a new-engine instance's template says the data disk
+// prefetch reads its own overlay and never names the classic data disk file; the
+// classic template keeps its own text.
+func TestTemplatePerEngine(t *testing.T) {
+	classic := string(Template(engine.Classic))
+	if !strings.Contains(classic, "userdata-qemu.img.qcow2") {
+		t.Errorf("classic template does not name the classic data disk")
+	}
+	next := string(Template(engine.Next))
+	if strings.Contains(next, "userdata-qemu.img.qcow2") {
+		t.Errorf("new-engine template names the classic data disk")
+	}
+	if !strings.Contains(next, "userdata.img.qcow2") {
+		t.Errorf("new-engine template does not name its own overlay")
 	}
 }
 
@@ -1074,5 +1683,68 @@ func TestBakeLibPatches(t *testing.T) {
 	}
 	if s, _ := Load(t.TempDir(), envOf2(map[string]string{"MODAVD_BAKE_LIB_PATCHES": "0"})); s.BakeLibPatches {
 		t.Errorf("variable 0: %+v", s)
+	}
+}
+
+func TestNextKernelSUSetting(t *testing.T) {
+	dir := t.TempDir()
+	for val, want := range map[string]string{"auto": "on", "on": "on", "off": "off", "bad": "on"} {
+		write(t, dir, "[guest]\nnext_kernelsu = \""+val+"\"\n")
+		s, warnings := Load(dir, noEnv)
+		if s.NextKernelSU != want || (len(warnings) > 0) != (val == "bad") {
+			t.Errorf("%s: %s %v", val, s.NextKernelSU, warnings)
+		}
+	}
+	next := string(Template(engine.Next))
+	if strings.Contains(string(Template(engine.Classic)), "next_kernelsu") || !strings.Contains(next, `# next_kernelsu = "auto"   # auto | on | off`) || !strings.Contains(next, "加载 KernelSU") || !strings.Contains(next, "Load KernelSU") {
+		t.Fatal("wrong template")
+	}
+}
+
+func TestNextBalloonSetting(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		value, want string
+		source      Source
+	}{
+		{"auto", "on", Auto},
+		{"on", "on", File},
+		{"off", "off", File},
+		{"bad", "on", Auto},
+	} {
+		write(t, dir, "[guest]\nnext_balloon = \""+tc.value+"\"\n")
+		s, warnings := Load(dir, noEnv)
+		if s.NextBalloon != tc.want || s.Source(KeyNextBalloon) != tc.source || s.NextKernelSU != "on" ||
+			(len(warnings) != 0) != (tc.value == "bad") {
+			t.Errorf("%s: %+v %v", tc.value, s, warnings)
+		}
+	}
+	next := string(Template(engine.Next))
+	if strings.Contains(string(Template(engine.Classic)), "next_balloon") ||
+		!strings.Contains(next, "# next_balloon = \"auto\"   # auto | on | off") ||
+		!strings.Contains(next, "气球设备") || !strings.Contains(next, "balloon device") {
+		t.Fatal("wrong balloon template")
+	}
+}
+
+func TestNextHostComposerSetting(t *testing.T) {
+	dir := t.TempDir()
+	for val, want := range map[string]string{"auto": "on", "on": "on", "off": "off", "bad": "on"} {
+		write(t, dir, "[emulator]\nnext_host_composer = \""+val+"\"\n")
+		s, w := Load(dir, noEnv)
+		if s.NextHostComposer != want || (len(w) != 0) != (val == "bad") {
+			t.Errorf("%s: %s %v", val, s.NextHostComposer, w)
+		}
+	}
+	next := string(Template(engine.Next))
+	const autoLine = "# next_host_composer = \"auto\"   # auto | on | off\n"
+	if !strings.Contains(next, autoLine) ||
+		strings.Contains(string(Template(engine.Classic)), "next_host_composer") {
+		t.Fatal("composer switch must appear as commented auto in Next template only")
+	}
+	write(t, dir, strings.Replace(next, autoLine, strings.TrimPrefix(autoLine, "# "), 1))
+	s, warnings := Load(dir, noEnv)
+	if len(warnings) != 0 || s.NextHostComposer != "on" || s.Source(KeyNextHostComposer) != Auto {
+		t.Fatalf("uncommented composer switch: %q, source %v, warnings %v", s.NextHostComposer, s.Source(KeyNextHostComposer), warnings)
 	}
 }

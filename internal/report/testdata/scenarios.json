@@ -181,6 +181,8 @@
       {"path": "root/logs/startup-odd-hang-threads.txt", "text": "no stamp in the name\n", "mtime": "2026-01-14 10:00:00"},
       {"path": "root/logs/fetch-components.log", "text": "fetch log\n"},
       {"path": "local/Temp/adb.log", "text": "--- adb starting (pid 4242) ---\n"},
+      {"path": "local/Temp/avd/running/pid_4100.ini", "text": "[Global]\r\navd.dir = {{ROOT}}\\avd\\mas_1.avd\r\nport.serial=20010\r\nport.adb=20011\r\n", "mtime": "2026-01-15 11:58:30"},
+      {"path": "local/Temp/avd/running/pid_4300.ini", "text": "[Global]\r\navd.dir = {{ROOT}}\\avd\\mas_3.avd\r\nport.serial=20030\r\nport.adb=20031\r\n", "mtime": "2026-01-15 11:51:00"},
       {"path": "local/Temp/AndroidEmulator/emu-crash-37.2.10-mas.db/reports/r1.dmp", "size": 1000, "mtime": "2026-01-14 09:00:00"},
       {"path": "local/Temp/AndroidEmulator/emu-crash-37.2.10-mas.db/reports/r2.dmp", "size": 5000, "mtime": "2026-01-13 09:00:00"},
       {"path": "local/Temp/AndroidEmulator/emu-crash-37.2.11-mas.db/pending/r3.dmp", "size": 800, "mtime": "2026-01-12 09:00:00"},
