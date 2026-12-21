@@ -263,6 +263,7 @@ func TestBuildCreateRequestDefaultEngine(t *testing.T) {
 		t.Errorf("classic: %v", err)
 	}
 }
+
 // not given stays nil (the back end picks plaintext where supported); an explicit encrypted must survive as a value.
 func TestBuildCreateRequestDataEncryption(t *testing.T) {
 	withFakeMemory(t)
