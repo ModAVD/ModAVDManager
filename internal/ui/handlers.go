@@ -69,7 +69,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		MemoryMB        *int    `json:"memory_mb"`
 		CPU             *int    `json:"cpu"`
 		DataPartitionGB *int    `json:"data_partition_gb"`
-		DataEncryption  string  `json:"data_encryption"`
+		DataEncryption  *string `json:"data_encryption"`
 		FPS             *int    `json:"fps"`
 		Resolution      *int    `json:"resolution"`
 		DPI             *int    `json:"dpi"`

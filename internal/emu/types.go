@@ -219,9 +219,9 @@ type CreateRequest struct {
 	// DataPartitionGB is a data partition size the user chose (manual); nil: the engine's default
 	// (自动扩盘 on the classic engine, the fixed avd.AutoDataPartitionGB on the new one).
 	DataPartitionGB *int
-	// DataEncryption is the new-instance-only userdata mode. Empty keeps the
-	// historical encrypted default; "none" is Windows Next Play plaintext /data.
-	DataEncryption string
+	// DataEncryption is the new-instance-only userdata mode. nil or empty keeps
+	// the historical encrypted default; "none" is Windows Next Play plaintext /data.
+	DataEncryption *string
 	FPS            *int
 	Resolution     *int
 	DPI            *int    // nil / 0 = the resolution's density; else one of avd.DPIChoices

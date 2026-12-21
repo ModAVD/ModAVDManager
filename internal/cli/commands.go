@@ -807,7 +807,7 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 		if v != avd.DataEncryptionNone && v != "" {
 			return req, errs.Newf(errs.InvalidArgument, "--data-encryption 只能写 encrypted 或 %q", avd.DataEncryptionNone)
 		}
-		req.DataEncryption = v
+		req.DataEncryption = &v
 	}
 	req.FPS = intPtrOpt(inv, "fps")
 	req.Resolution = intPtrOpt(inv, "resolution")

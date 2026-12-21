@@ -1,2 +1,2 @@
-Windows Next Play 新实例可选明文 userdata；旧实例不迁移。
-New Windows Next Play instances may opt out; no existing data is migrated.
+Windows 上新建的新引擎 Google Play 实例支持关闭数据加密，现有实例不受影响
+New Windows Next engine Google Play instances can disable data encryption; existing instances are unchanged

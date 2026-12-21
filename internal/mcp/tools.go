@@ -297,10 +297,8 @@ func toolDefs() []*toolDef {
 				if req.DataPartitionGB, err = a.optInt("data_partition_gb"); err != nil {
 					return nil, err
 				}
-				if v, err := a.optString("data_encryption"); err != nil {
+				if req.DataEncryption, err = a.optString("data_encryption"); err != nil {
 					return nil, err
-				} else if v != nil {
-					req.DataEncryption = *v
 				}
 				if req.FPS, err = a.optInt("fps"); err != nil {
 					return nil, err
