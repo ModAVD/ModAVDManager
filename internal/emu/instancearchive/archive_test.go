@@ -70,6 +70,29 @@ func testZIP(t *testing.T, dir string, m Manifest, names []string) string {
 	}
 	return p
 }
+func TestArchiveDataEncryptionVersion(t *testing.T) {
+	key := []byte("synthetic backing")
+	c := testCodec(t, key)
+	for _, tc := range []struct {
+		version int
+		mode    string
+		valid   bool
+	}{
+		{1, "", true}, {1, "encrypted", true}, {2, "none", true},
+		{1, "none", false}, {2, "", false}, {2, "encrypted", false},
+		{2, "other", false}, {1, "other", false}, {0, "other", false}, {3, "none", false},
+	} {
+		m := Manifest{Version: tc.version, Image: c.ImageID, Settings: Settings{DataEncryption: tc.mode}, Sizes: [3]int64{12, 16, int64(len(key))}}
+		r, err := c.Open(testZIP(t, t.TempDir(), m, nil))
+		if err == nil {
+			r.Close()
+		}
+		if (err == nil) != tc.valid {
+			t.Errorf("version %d mode %q: %v", tc.version, tc.mode, err)
+		}
+	}
+}
+
 func TestArchiveMemberContract(t *testing.T) {
 	key := []byte("synthetic backing")
 	c := testCodec(t, key)
@@ -139,6 +162,11 @@ func TestPublishDoesNotReplace(t *testing.T) {
 	}
 }
 func TestPortableRoundTripWithQemu(t *testing.T) {
+	t.Run("encrypted", func(t *testing.T) { testPortableRoundTrip(t, "encrypted", 1) })
+	t.Run("none", func(t *testing.T) { testPortableRoundTrip(t, "none", 2) })
+}
+
+func testPortableRoundTrip(t *testing.T, mode string, version int) {
 	img := os.Getenv("MODAVD_TEST_QEMU_IMG")
 	if img == "" {
 		var e error
@@ -236,7 +264,7 @@ func TestPortableRoundTripWithQemu(t *testing.T) {
 	testWrite(t, filepath.Join(src, "host-only.txt"), []byte("unrelated private fixture"))
 	c := Codec{Tool: tool, KeyBase: srcKey, KeyPin: testPin(key), ImageID: "synthetic-image"}
 	bak := filepath.Join(dir, "one.modavd")
-	s := Settings{Title: "Archive Example", MemoryMB: 4096, CPU: 4, FPS: 173, Resolution: 720}
+	s := Settings{DataEncryption: mode, Title: "Archive Example", MemoryMB: 4096, CPU: 4, FPS: 173, Resolution: 720}
 	// The space gate includes materializing a compressed layer, not just the ZIP payload.
 	c.DiskFree = func(p string) (uint64, error) {
 		if p != dir {
@@ -292,8 +320,8 @@ func TestPortableRoundTripWithQemu(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer r.Close()
-	if r.Manifest.Settings != s {
-		t.Fatal(r.Manifest.Settings)
+	if r.Manifest.Version != version || r.Manifest.Settings != s {
+		t.Fatal(r.Manifest)
 	}
 	c.DiskFree = func(p string) (uint64, error) {
 		if p != filepath.Dir(dst) {
@@ -327,7 +355,14 @@ func TestPortableRoundTripWithQemu(t *testing.T) {
 			Backing string `json:"backing-filename"`
 			Format  string `json:"format"`
 		}
-		if e = json.Unmarshal(run(img, "info", "--output=json", "--backing-chain", p), &chain); e != nil || len(chain) != 2 || chain[1].Format != "raw" || filepath.IsAbs(chain[0].Backing) || strings.Contains(chain[0].Backing, "installation one") {
+		wantBacking := "userdata.img"
+		if n == 1 {
+			wantBacking, e = filepath.Rel(dst, c.KeyBase)
+			if e != nil {
+				t.Fatal(e)
+			}
+		}
+		if e = json.Unmarshal(run(img, "info", "--output=json", "--backing-chain", p), &chain); e != nil || len(chain) != 2 || chain[1].Format != "raw" || filepath.Clean(chain[0].Backing) != wantBacking {
 			t.Fatalf("chain: %+v %v", chain, e)
 		}
 	}
@@ -444,5 +479,74 @@ func TestInstallPublishesOnceAndRollsBack(t *testing.T) {
 				t.Fatal(left)
 			}
 		})
+	}
+}
+
+func TestRestoreAgainstNonzeroBacking(t *testing.T) {
+	img := os.Getenv("MODAVD_TEST_QEMU_IMG")
+	if img == "" {
+		var err error
+		img, err = exec.LookPath("qemu-img")
+		if err != nil {
+			t.Skip("qemu-img not installed")
+		}
+	}
+	key := bytes.Repeat([]byte{0x42}, 1<<20)
+	c := testCodec(t, key)
+	rebuilding := false
+	c.Tool = func(ctx context.Context, _ time.Duration, args ...string) ([]byte, []byte, int, error) {
+		if !rebuilding {
+			t.Fatal("rebuilding was not announced before running qemu-img")
+		}
+		b, err := exec.CommandContext(ctx, img, args...).CombinedOutput()
+		if err != nil {
+			t.Logf("%s: %s", args[0], b)
+		}
+		return b, nil, 0, err
+	}
+	m := Manifest{Version: 2, Settings: Settings{DataEncryption: "none"}, Image: c.ImageID, Sizes: [3]int64{1 << 20, 1 << 20, 1 << 20}}
+	// Zero the first 64 KiB in both layers. An inherited nonzero byte on
+	// either disk would make Restore's qemu-img compare fail.
+	p := testZIP(t, t.TempDir(), m, []string{
+		"base/0000000000000000", "base/0000000000020000",
+		"data/0000000000000000/0000000000010000", "key/0000000000000000/0000000000010000", "key/0000000000020000",
+	})
+	r, err := c.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	dst := t.TempDir()
+	if err = c.Restore(t.Context(), r, dst, func(_, _ int64) {
+		if rebuilding {
+			t.Fatal("transfer progress after rebuild started")
+		}
+	}, func() {
+		if rebuilding {
+			t.Fatal("duplicate rebuild notification")
+		}
+		rebuilding = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"userdata.img.qcow2", "encryptionkey.img.qcow2"} {
+		output := filepath.Join(t.TempDir(), "readback.raw")
+		if _, err = c.cmd(t.Context(), "convert", "-f", "qcow2", "-O", "raw", filepath.Join(dst, name), output); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := make([]byte, 1<<20)
+		if name == "userdata.img.qcow2" {
+			copy(want[128<<10:], "foo")
+		} else {
+			copy(want[64<<10:], key[64<<10:])
+			copy(want[128<<10:], "foo")
+		}
+		if !bytes.Equal(b, want) {
+			t.Fatalf("restored bytes differ for %s", name)
+		}
 	}
 }

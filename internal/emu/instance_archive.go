@@ -166,7 +166,12 @@ func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progre
 		mem, _ := in.MemoryMB()
 		cpu, _ := in.CPU()
 		size, _ := in.DataPartitionGB()
-		settings := instancearchive.Settings{Title: in.Title, MemoryMB: mem, CPU: cpu, FPS: in.FPS(), Resolution: in.Resolution(), DPI: avd.DPIMeta(meta), Orientation: in.Orientation(), DataGB: size, Manual: !avd.DataDiskAutoMeta(meta), Initialized: contract.JSONTruthy(meta.Get("initialized"))}
+		settings := instancearchive.Settings{
+			Title: in.Title, MemoryMB: mem, CPU: cpu, FPS: in.FPS(),
+			Resolution: in.Resolution(), DPI: avd.DPIMeta(meta), Orientation: in.Orientation(),
+			DataGB: size, Manual: !avd.DataDiskAutoMeta(meta), DataEncryption: avd.DataEncryptionMeta(meta),
+			Initialized: contract.JSONTruthy(meta.Get("initialized")),
+		}
 		_, e = avd.ConfigForArchivedInstance(i, spec, archiveOptions(settings))
 		return in, settings, e
 	}()
@@ -182,8 +187,13 @@ func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progre
 	}
 	return &InstanceArchiveResult{Path: p, Instance: m.instanceInfo(ctx, in, nil, nil)}, nil
 }
+
 func archiveOptions(s instancearchive.Settings) avd.CreateOptions {
-	return avd.CreateOptions{Engine: engine.Next, Title: s.Title, MemoryMB: s.MemoryMB, CPU: s.CPU, FPS: s.FPS, Resolution: s.Resolution, DPI: s.DPI, Orientation: s.Orientation, DataPartitionGB: s.DataGB, DataDiskManual: s.Manual}
+	return avd.CreateOptions{
+		Engine: engine.Next, Title: s.Title, MemoryMB: s.MemoryMB, CPU: s.CPU, FPS: s.FPS,
+		Resolution: s.Resolution, DPI: s.DPI, Orientation: s.Orientation,
+		DataPartitionGB: s.DataGB, DataDiskManual: s.Manual, DataEncryption: s.DataEncryption,
+	}
 }
 
 func (m *Manager) ImportInstance(ctx context.Context, file, title string, progress func(Progress)) (*InstanceArchiveResult, error) {
@@ -224,13 +234,7 @@ func (m *Manager) ImportInstance(ctx context.Context, file, title string, progre
 	if e = os.MkdirAll(m.Root.AvdHome(), 0755); e != nil {
 		return nil, e
 	}
-	occupied := map[int]bool{}
-	for i := 0; i <= root.MaxIndex; i++ {
-		if m.Root.HasInstanceMeta(i) {
-			occupied[i] = true
-		}
-	}
-	dst, e := m.allocator().NextIndex(occupied)
+	dst, e := m.nextArchiveIndex()
 	if e != nil {
 		return nil, e
 	}
@@ -249,25 +253,13 @@ func (m *Manager) ImportInstance(ctx context.Context, file, title string, progre
 		return nil, archiveError(e)
 	}
 	dir := avd.Dir(m.Root, dst)
-	meta := jsonord.NewObject().Obj()
-	meta.Set(root.InstanceEngineKey, jsonord.NewString(string(engine.Next)))
-	meta.Set("initialized", jsonord.NewBool(a.Manifest.Settings.Initialized))
-	meta.Set("createdAt", jsonord.NewString(root.NowISO()))
-	meta.Set("memoryMb", jsonord.NewInt(int64(opt.MemoryMB)))
-	if opt.DPI != 0 {
-		meta.Set(avd.DPIKey, jsonord.NewInt(int64(opt.DPI)))
-	}
-	if opt.DataDiskManual {
-		meta.Set(avd.DataDiskModeKey, jsonord.NewString(avd.DataDiskManual))
-	} else {
-		meta.Set(avd.DataDiskModeKey, jsonord.NewString(avd.DataDiskAuto))
-	}
+	meta := archiveMetadata(opt, a.Manifest.Settings.Initialized)
 	if e = ctx.Err(); e != nil {
 		return nil, archiveError(e)
 	}
 	var in *avd.Instance
 	e = instancearchive.Install(ctx, dir, func(stage string) error {
-		return codec.Restore(ctx, a, stage, archiveProgress(progress, 85), func() {
+		return codec.Restore(ctx, a, stage, archiveProgress(progress, 84), func() {
 			if progress != nil {
 				progress(Progress{Step: "archive", Message: "正在重建本机磁盘后备链", Done: 85, Total: 100})
 			}
@@ -281,4 +273,35 @@ func (m *Manager) ImportInstance(ctx context.Context, file, title string, progre
 		return nil, archiveError(e)
 	}
 	return &InstanceArchiveResult{Path: path, Instance: m.instanceInfo(ctx, in, nil, nil)}, nil
+}
+
+// The allocator also excludes leftover .ini files and .avd directories on disk.
+func (m *Manager) nextArchiveIndex() (int, error) {
+	occupied := map[int]bool{}
+	for i := 0; i <= root.MaxIndex; i++ {
+		if m.Root.HasInstanceMeta(i) {
+			occupied[i] = true
+		}
+	}
+	return m.allocator().NextIndex(occupied)
+}
+
+func archiveMetadata(opt avd.CreateOptions, initialized bool) *jsonord.Obj {
+	meta := jsonord.NewObject().Obj()
+	meta.Set(root.InstanceEngineKey, jsonord.NewString(string(engine.Next)))
+	meta.Set("initialized", jsonord.NewBool(initialized))
+	meta.Set("createdAt", jsonord.NewString(root.NowISO()))
+	meta.Set("memoryMb", jsonord.NewInt(int64(opt.MemoryMB)))
+	if opt.DPI != 0 {
+		meta.Set(avd.DPIKey, jsonord.NewInt(int64(opt.DPI)))
+	}
+	if opt.DataDiskManual {
+		meta.Set(avd.DataDiskModeKey, jsonord.NewString(avd.DataDiskManual))
+	} else {
+		meta.Set(avd.DataDiskModeKey, jsonord.NewString(avd.DataDiskAuto))
+	}
+	if opt.DataEncryption == avd.DataEncryptionNone {
+		meta.Set(avd.DataEncryptionKey, jsonord.NewString(avd.DataEncryptionNone))
+	}
+	return meta
 }

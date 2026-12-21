@@ -19,11 +19,16 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/emu/disk"
 	"modavd/internal/host"
 )
 
-const Version = 1
+// A v1 reader ignores unknown settings. Use a version it rejects for a non-default disk.
+const (
+	Version          = 1
+	plaintextVersion = 2
+)
 const MaxDisk = 512 << 30
 const maxMan = 16 << 10
 const maxMembers = 1 << 20
@@ -35,17 +40,30 @@ var errImportSpace = errors.New("磁盘空间不足，无法同时容纳还原�
 var streams = [...]string{"base", "data", "key"}
 
 type Settings struct {
-	Title       string `json:"title"`
-	MemoryMB    int    `json:"memory_mb"`
-	CPU         int    `json:"cpu"`
-	FPS         int    `json:"fps"`
-	Resolution  int    `json:"resolution"`
-	DPI         int    `json:"dpi"`
-	Orientation string `json:"orientation"`
-	DataGB      int    `json:"data_gb"`
-	Initialized bool   `json:"initialized"`
-	Manual      bool   `json:"manual_size"`
+	DataEncryption string `json:"data_encryption,omitempty"`
+	Title          string `json:"title"`
+	MemoryMB       int    `json:"memory_mb"`
+	CPU            int    `json:"cpu"`
+	FPS            int    `json:"fps"`
+	Resolution     int    `json:"resolution"`
+	DPI            int    `json:"dpi"`
+	Orientation    string `json:"orientation"`
+	DataGB         int    `json:"data_gb"`
+	Initialized    bool   `json:"initialized"`
+	Manual         bool   `json:"manual_size"`
 }
+
+// Only v1 permits a missing mode, for archives written before the setting existed.
+func (s Settings) archiveVersion() int {
+	switch s.DataEncryption {
+	case "", avd.DataEncryptionEncrypted:
+		return Version
+	case avd.DataEncryptionNone:
+		return plaintextVersion
+	}
+	return 0
+}
+
 type Manifest struct {
 	Version  int      `json:"version"`
 	Image    string   `json:"image"`
@@ -279,7 +297,9 @@ func (c Codec) Open(path string) (*Reader, error) {
 		return nil, e
 	}
 	g := r.Manifest.Sizes
-	if r.Manifest.Version != Version || r.Manifest.Image != c.ImageID || g[0] <= 0 || g[0] > g[1] || g[1] > MaxDisk {
+	version := r.Manifest.Settings.archiveVersion()
+	if version == 0 || r.Manifest.Version != version || r.Manifest.Image != c.ImageID ||
+		g[0] <= 0 || g[0] > g[1] || g[1] > MaxDisk {
 		return nil, errors.New("不支持这份归档的版本、系统镜像或磁盘容量")
 	}
 	k, e := c.keySize()
@@ -494,18 +514,21 @@ func (c Codec) Restore(ctx context.Context, r *Reader, dir string, progress Prog
 		if e != nil {
 			return e
 		}
-		if j == 1 && beforeRebuild != nil {
+		// Rebuilding the data disk takes most of the time. Announce it
+		// before the first conversion and keep later key reads from moving
+		// the progress display back to the transfer phase.
+		if j == 0 && beforeRebuild != nil {
 			beforeRebuild()
+			progress = nil
 		}
 		rel, e := filepath.Rel(dir, external)
 		if e != nil {
 			return e
 		}
-		if _, e = c.cmd(ctx, "convert", "-f", "raw", "-O", "qcow2", raw, overlays[j]); e != nil {
-			return e
-		}
-		// Safe rebase preserves explicit zero sectors over nonzero backing data.
-		if _, e = c.cmd(ctx, "rebase", "-f", "qcow2", "-F", "raw", "-b", rel, overlays[j]); e != nil {
+		// The packaged qemu-img 2.12 cannot safely rebase an image without
+		// a previous backing file. Set the final backing at conversion and
+		// compare the entire visible disk, including explicit zero overrides.
+		if _, e = c.cmd(ctx, "convert", "-f", "raw", "-O", "qcow2", "-o", "backing_fmt=raw", "-B", filepath.ToSlash(rel), raw, overlays[j]); e != nil {
 			return e
 		}
 		if _, e = c.info(ctx, overlays[j], external); e != nil {

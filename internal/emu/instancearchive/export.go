@@ -247,6 +247,10 @@ func (c Codec) writeDisk(ctx context.Context, z *archiveZip, tag string, p diskP
 }
 
 func (c Codec) Write(ctx context.Context, dir, path string, settings Settings, progress Progress) error {
+	version := settings.archiveVersion()
+	if version == 0 {
+		return errors.New("不支持这份归档的版本、系统镜像或磁盘容量")
+	}
 	keyLen, e := c.keySize()
 	if e != nil {
 		return e
@@ -315,7 +319,7 @@ func (c Codec) Write(ctx context.Context, dir, path string, settings Settings, p
 	if e != nil {
 		return e
 	}
-	m := Manifest{Version, c.ImageID, settings, sizes}
+	m := Manifest{version, c.ImageID, settings, sizes}
 	manifest, e := json.Marshal(m)
 	if e != nil {
 		return e
