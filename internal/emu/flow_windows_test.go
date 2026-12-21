@@ -6452,7 +6452,7 @@ func TestNextEmulatorEnv(t *testing.T) {
 
 	next := mustEmulatorEnv(t, m, engine.Next, 3, cache)
 	for key, want := range map[string]string{"LOCALAPPDATA": local, "ANDROID_TMP": tmp, "TEMP": userTemp, "TMP": userTemp,
-		"ANDROID_EMU_ENABLE_CRASH_REPORTING": "0"} {
+		"ANDROID_EMU_ENABLE_CRASH_REPORTING": "1", "ANDROID_EMU_CRASH_REPORTING_DATABASE": "", "AEMU_UPLOAD_CONSENT": "never"} {
 		if got, ok := lastEnv(next, key); !ok || got != want {
 			t.Errorf("next %s = %q (%v), want %q", key, got, ok, want)
 		}
