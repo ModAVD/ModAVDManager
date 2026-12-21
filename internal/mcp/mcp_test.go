@@ -1,4 +1,4 @@
-//go:build windows || (darwin && arm64 && cgo)
+//go:build windows || (darwin && arm64 && cgo) || (linux && amd64)
 
 package mcp
 
@@ -11,6 +11,7 @@ import (
 	"math"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -765,6 +766,10 @@ func (h *harness) call(id any, name string, arguments map[string]any, meta map[s
 }
 
 func TestToolCalls(t *testing.T) {
+	memory, cpu, fps := 3585, 3, 240
+	if runtime.GOOS == "darwin" {
+		memory, cpu, fps = 5120, 6, 60
+	}
 	apk := filepath.Join(t.TempDir(), "game.apk")
 	h := newHarness(t, nil, nil)
 	tools := map[string]map[string]any{}
@@ -783,7 +788,7 @@ func TestToolCalls(t *testing.T) {
 		{"create_instance", map[string]any{"title": "星铁", "index": 3, "memory_mb": 4096, "cpu": 4,
 			"data_partition_gb": 128, "fps": 30, "resolution": 720, "dpi": 320, "orientation": "portrait"}, "create"},
 		{"create_instance", map[string]any{}, "create"},
-		{"update_instance", map[string]any{"index": 1, "memory_mb": 3585.0, "cpu": 3, "fps": 240, "resolution": 1080, "dpi": 0, "orientation": "landscape"}, "update 1"},
+		{"update_instance", map[string]any{"index": 1, "memory_mb": float64(memory), "cpu": cpu, "fps": fps, "resolution": 1080, "dpi": 0, "orientation": "landscape"}, "update 1"},
 		{"delete_instance", map[string]any{"index": 2, "confirm": true}, "delete 2"},
 		{"start_instance", map[string]any{"index": 1, "window": true, "timeout_s": 120}, "start 1"},
 		{"start_instance", map[string]any{"index": 1}, "start 1"},
@@ -841,7 +846,7 @@ func TestToolCalls(t *testing.T) {
 		empty.DataPartitionGB != nil || empty.FPS != nil || empty.Resolution != nil {
 		t.Fatalf("defaults must stay nil: %+v", empty)
 	}
-	if u := f.updates[0]; u.Resolution == nil || *u.Resolution != 1080 || *u.MemoryMB != 3585 || u.Title != nil || u.CPU == nil || *u.CPU != 3 || u.FPS == nil || *u.FPS != 240 ||
+	if u := f.updates[0]; u.Resolution == nil || *u.Resolution != 1080 || *u.MemoryMB != memory || u.Title != nil || u.CPU == nil || *u.CPU != cpu || u.FPS == nil || *u.FPS != fps ||
 		u.DPI == nil || *u.DPI != 0 || u.Orientation == nil || *u.Orientation != "landscape" {
 		t.Fatalf("update request %+v", u)
 	}
@@ -1169,7 +1174,7 @@ func TestCreateProgressMessages(t *testing.T) {
 	}
 }
 
-func TestWindowsCreateSchemaDoesNotAdvertiseClassicSettings(t *testing.T) {
+func TestCreateAndUpdateSchemaForHost(t *testing.T) {
 	var create, update *toolDef
 	for _, tool := range toolDefs() {
 		switch tool.Name {
@@ -1184,12 +1189,25 @@ func TestWindowsCreateSchemaDoesNotAdvertiseClassicSettings(t *testing.T) {
 	}
 	c := create.InputSchema["properties"].(map[string]any)
 	u := update.InputSchema["properties"].(map[string]any)
+	if runtime.GOOS == "darwin" {
+		for _, schema := range []map[string]any{c, u} {
+			for name, want := range map[string][]int{"memory_mb": avd.MemoryChoicesMB, "cpu": avd.CPUChoices} {
+				if got := schema[name].(map[string]any)["enum"]; !reflect.DeepEqual(got, want) {
+					t.Errorf("Classic %s choices %v, want %v", name, got, want)
+				}
+			}
+			if settings := schema["fps"].(map[string]any); settings["enum"] != nil || settings["minimum"] != avd.MinFPS {
+				t.Errorf("expected Classic refresh rounding, got %v", settings)
+			}
+		}
+		return
+	}
 	for _, name := range []string{"memory_mb", "cpu", "fps"} {
 		if s := c[name].(map[string]any)["description"].(string); strings.Contains(s, "Classic:") {
 			t.Errorf("create %s still advertises Classic settings: %s", name, s)
 		}
-		if s := u[name].(map[string]any)["description"].(string); !strings.Contains(s, "Classic:") {
-			t.Errorf("update %s no longer describes existing Classic settings: %s", name, s)
+		if s := u[name].(map[string]any)["description"].(string); strings.Contains(s, "Classic:") != (runtime.GOOS == "windows") {
+			t.Errorf("update %s does not match the host's engines: %s", name, s)
 		}
 	}
 	if got := c["memory_mb"].(map[string]any)["maximum"]; got != engine.NextMaxMemoryMB {
@@ -1200,8 +1218,6 @@ func TestWindowsCreateSchemaDoesNotAdvertiseClassicSettings(t *testing.T) {
 	}
 }
 
-// TestCreateInstanceEngine: a new instance can only be the new engine here: classic is a usage error that never reaches
-// the manager, while an omitted or empty engine is the default.
 func TestCreateInstanceEngine(t *testing.T) {
 	var got []emu.CreateRequest
 	f := &fake{create: func(ctx context.Context, req emu.CreateRequest) (*emu.InstanceInfo, error) {
@@ -1211,11 +1227,18 @@ func TestCreateInstanceEngine(t *testing.T) {
 	}}
 	h := newHarness(t, f, nil)
 	h.initialize("2025-11-25")
-	text, isErr, _ := toolText(t, h.call(1, "create_instance", map[string]any{"index": 3, "engine": "classic"}, nil))
-	if !isErr || !strings.Contains(text, avd.ClassicCreationRetired) || len(got) != 0 {
-		t.Fatalf("classic: isError %v, %q, %d creates", isErr, text, len(got))
+	want, rejected, reason := engine.Next, "classic", avd.ClassicCreationRetired
+	switch runtime.GOOS {
+	case "darwin":
+		want, rejected, reason = engine.Classic, "next", ""
+	case "linux":
+		reason = avd.LinuxNextOnly
 	}
-	for k, args := range []map[string]any{{"index": 3}, {"index": 3, "engine": ""}, {"index": 3, "engine": "next"}} {
+	text, isErr, _ := toolText(t, h.call(1, "create_instance", map[string]any{"index": 3, "engine": rejected}, nil))
+	if !isErr || text == "" || (reason != "" && !strings.Contains(text, reason)) || len(got) != 0 {
+		t.Fatalf("%s: isError %v, %q, %d creates", rejected, isErr, text, len(got))
+	}
+	for k, args := range []map[string]any{{"index": 3}, {"index": 3, "engine": ""}, {"index": 3, "engine": string(want)}} {
 		if _, isErr, _ := toolText(t, h.call(10+k, "create_instance", args, nil)); isErr {
 			t.Fatalf("%v: refused", args)
 		}
@@ -1224,11 +1247,12 @@ func TestCreateInstanceEngine(t *testing.T) {
 		t.Fatalf("%d creates, want 3", len(got))
 	}
 	for _, req := range got {
-		if req.Engine != engine.Next {
-			t.Errorf("engine %q, want next", req.Engine)
+		if req.Engine != want {
+			t.Errorf("engine %q, want %q", req.Engine, want)
 		}
 	}
 }
+
 func TestNextProgress(t *testing.T) {
 	last, sent := 0.0, false
 	var got []float64
