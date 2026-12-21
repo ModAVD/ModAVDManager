@@ -1,26 +1,23 @@
-# ART cache and data disk derivation on macOS and Linux
+# Experimental ART cache on macOS and Linux
 
 [简体中文](README.md) | **English**
 
-Apple Silicon Macs with cgo enabled and Linux x86_64 share the cache, leases, eviction, and sparse disk copy. The package puts system compilation artifacts from a disposable Android environment into a fresh ext4 data disk, caches a read-only baseline and derives an independent writable file for each instance. Manager does not yet call this package when creating instances. Existing instances, first boot and cloning keep their current behavior.
-
-The built-in Android file filter remains limited to API 35, ARM64, and initialization version 1. The Linux host tests use this same synthetic input. A Next x86_64 image needs its own validated guest profile.
+This draft uses synthetic Settings artifacts to exercise the cache, eviction and disk derivation. The output is an independent raw ext4 image. Manager uses qcow2 overlays. Instance creation, first boot and cloning do not call this package, and existing instances never read the cache.
 
 ## Calling the package
 
-1. The caller supplies a trusted private working directory, a verified signed core, a separate 32-byte secret for each workspace and a `Donor` callback. Keep the secret outside the cache. Only use compatible unencrypted images. Leave the image's encryption settings intact.
-2. [Android](android.go) requires both `libexec/modavd/mke2fs` and `libexec/modavd/e2fsck` in the core. It returns `nil` for missing tools, an invalid secret or a missing callback. The caller verifies tool provenance and signatures and decides whether to use regular initialization.
-3. [Open](cache.go) creates `.bases/` in the working directory. `Acquire` looks up a baseline by API, ABI, core manifest digest, system archive digest, initialization version and disk capacity. It builds on first use. Even on a cache hit it recomputes the disk digest and calls `Guest.Audit`.
-4. Call [Lease.Derive](cache.go) on the private directory for a new instance, specifying how many bytes to reserve. Call `Lease.Close` when done. [Collect](gc.go) removes obsolete initialization versions first and then retains the requested number of recently used entries. It skips busy, unknown and changed entries.
+1. Supply a private workspace, a verified signed core, a distinct 32-byte workspace secret and a `Donor` callback. Keep the secret outside the cache. Use compatible unencrypted images and preserve the image's original encryption settings.
+2. [Android](android.go) returns `(Guest, error)`. Invalid configuration, missing tools, permission errors and linked paths have separate errors. Parent aliases such as `/var` on macOS are allowed. The core and its `libexec/modavd/mke2fs` and `libexec/modavd/e2fsck` tools must stay at their verified paths. The caller confirms tool provenance and signatures and decides whether to use ordinary initialization when tools are unavailable.
+3. [Open](cache.go) creates `.bases/`. `Acquire` uses API, ABI, core manifest, system image digest, initialization version and capacity as the key. All callers reacquire shared locks after a build. Only the returning builder may reuse its audit when file identity, change time, size and receipt still match. Subsequent cache hits recompute the digest and call `Guest.Audit`.
+4. Pass the private directory of a new instance and the byte reserve to [Lease.Derive](cache.go). Call `Lease.Close` afterwards. [Collect](gc.go) removes obsolete versions first, then keeps the requested number of recently used entries. It continues after individual failures and returns the combined error.
 
-## Isolation and disk handling
+## Data boundaries
 
-- `Donor` must perform the first boot, ART compilation and export in a disposable environment and confirm its shutdown before reporting success. The package does not start an emulator or read existing user instances. The caller must trust the source image.
-- The Android adapter supports API 35, arm64-v8a and initialization version 1. It accepts paired dex and vdex files for the Settings app under system paths in a tar stream. It checks the ELF architecture and VDEX marker and limits exports to 256 MiB total and 96 MiB per file. It rebuilds filenames and attributes, formats a fresh sparse disk as ext4, clears the filesystem UUID and runs a read-only check.
-- HMAC-SHA256 binds the baseline key to the disk digest after shutdown. The audit also checks the ext4 superblock. Isolation relies on a trusted callback, trusted tools and a protected secret. A JSON receipt alone cannot establish isolation.
-- Each baseline contains only a read-only disk and receipt. Builds and eviction take exclusive locks. Cache hits take shared locks. The first builder holds its exclusive lock until the lease closes.
-- On the same APFS volume, derivation prefers `fclonefileat`. Ordinary copying is allowed only across volumes, on non-APFS filesystems or when cloning returns `EXDEV` or `ENOTSUP`. Before copying, the package checks that the destination has space for the full logical size and the reserve. It checks the digest again before publication and refuses to overwrite an existing `userdata-qemu.img`.
-- [macOS](../../macos/baseline_darwin.go) checks the volumes of both open descriptors and handles APFS cloning and exclusive rename. [Linux](../../linux/move_linux.go) uses sparse copy and `renameat2(RENAME_NOREPLACE)`. If the filesystem lacks atomic no-replace support, publication fails and leaves the destination intact.
+- `Donor` owns startup, compilation, export and verified shutdown of a disposable environment. The package has no emulator launcher and does not inspect live accounts, GSF or Android IDs. The caller guarantees provenance and shutdown.
+- The generic cache accepts different ABIs. The Android adapter accepts only system Settings apps for API 35, arm64-v8a and initialization version 1. It checks paired dex and vdex files, ELF architecture, VDEX markers, paths and lengths. Limits are 96 MiB per file and 256 MiB per export. Common PAX metadata such as timestamps is allowed. Output attributes are rebuilt and unknown extensions and guest xattrs are rejected. The adapter does not generate or verify the SELinux labels Android needs. Boot and reuse on Android 35 remain unverified.
+- A read-only check follows formatting of the new sparse ext4 image. Tool timeouts, cancellation and local I/O failures retain their error types. HMAC-SHA256 binds the key to the disk digest. `Audit` verifies that binding and the superblock. The receipt cannot establish shutdown or completed guest initialization.
+- On one local APFS volume, prefer [macOS cloning](../../macos/baseline_darwin.go). Use sparse copy across volumes, when cloning is unavailable or on `EXDEV`, `ENOTSUP` or `EOPNOTSUPP`. Estimate space from allocated bytes, skip zero pages in 4 KiB units and check the reserve again after copying. Reject existing paths before work, verify the destination digest, and publish with an atomic no-replace rename on [macOS](../../macos/move_darwin.go) or [Linux](../../linux/move_linux.go).
+- After an interruption between publication and read-only sealing, the next request must revalidate the disk and receipt under an exclusive lock. Collection only reclaims recognizable idle staging trees and empty locks by key. Unknown directories, links and potentially live donor directories remain untouched.
 
 ## Tests
 
@@ -28,4 +25,6 @@ The built-in Android file filter remains limited to API 35, ARM64, and initializ
 go test -race -count=1 ./internal/posix/baseline
 ```
 
-The default tests use synthetic disks and compiler output to exercise sparse copy, concurrency, eviction, isolation, and no-replace checks. APFS hosts also exercise real cloning. Set `MODAVD_TEST_E2FSPROGS` to a trusted temporary build containing `misc/mke2fs`, `e2fsck/e2fsck` and `debugfs/debugfs` to also run `TestAndroidExt4` for formatting and file readback. These tests do not boot Android or measure first boot time.
+The default suite uses synthetic disks and also checks real cloning on APFS. The [dedicated Linux check](../../../.github/workflows/baseline-ext4.yml) builds pinned e2fsprogs, sets `MODAVD_TEST_E2FSPROGS` and runs `TestAndroidExt4`. To run it locally, point this variable at a trusted build containing `misc/mke2fs`, `e2fsck/e2fsck` and `debugfs/debugfs`. The test checks the directory tree and uses `debugfs` to compare both files byte for byte. It skips when the variable is unset.
+
+Integration still needs a qcow2 design, verified SELinux labels and guest profiles, and real Android 35 measurements of boot, identity isolation and load time.

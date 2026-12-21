@@ -1,4 +1,4 @@
-//go:build (darwin && arm64 && cgo) || (linux && amd64)
+//go:build darwin || linux
 
 package baseline
 
@@ -14,7 +14,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const sampleART = "system@priv-app@Settings@Settings.apk@classes."
@@ -22,6 +24,11 @@ const sampleART = "system@priv-app@Settings@Settings.apk@classes."
 // Synthetic compiler output. The integration test verifies real ext4
 // structures and isolation, not that Android can execute these bytes.
 func sampleArchive(t *testing.T, names ...string) []byte {
+	t.Helper()
+	return sampleArchiveWithPAX(t, nil, names...)
+}
+
+func sampleArchiveWithPAX(t *testing.T, pax map[string]string, names ...string) []byte {
 	t.Helper()
 	var b bytes.Buffer
 	w := tar.NewWriter(&b)
@@ -33,7 +40,13 @@ func sampleArchive(t *testing.T, names ...string) []byte {
 			data[16] = 3
 			data[18] = 183
 		}
+		copy(data[len(data)-32:], "end of "+filepath.Ext(n))
 		h := &tar.Header{Name: n, Size: int64(len(data)), Mode: 0777, Uid: 23001, Gid: 23002}
+		if pax != nil {
+			h.Format = tar.FormatPAX
+			h.PAXRecords = pax
+			h.ModTime = time.Unix(100, 1234)
+		}
 		must(t, w.WriteHeader(h))
 		_, err := w.Write(data)
 		must(t, err)
@@ -85,15 +98,20 @@ func TestAndroidProofAndHeader(t *testing.T) {
 	binary.LittleEndian.PutUint16(sb[58:], 1)
 	image := Image{ReaderAt: bytes.NewReader(header), Size: 1 << 30, Digest: strings.Repeat("a", 64)}
 	image.Proof = g.authenticate(k, image.Digest)
-	if report, err := g.Audit(t.Context(), k, image); err != nil || !report.verified() {
-		t.Fatalf("baseline fixture rejected: %+v, %v", report, err)
+	if err := g.Audit(t.Context(), k, image); err != nil {
+		t.Fatalf("baseline fixture rejected: %v", err)
 	}
 	reject := func(test string, guest androidGuest, key Key, candidate Image) {
 		t.Helper()
-		if _, err := guest.Audit(t.Context(), key, candidate); !errors.Is(err, ErrIsolation) {
+		if err := guest.Audit(t.Context(), key, candidate); !errors.Is(err, ErrIsolation) {
 			t.Fatalf("%s: got %v, want ErrIsolation", test, err)
 		}
 	}
+	otherABI := k
+	otherABI.ABI = "x86_64"
+	signed := image
+	signed.Proof = g.authenticate(otherABI, signed.Digest)
+	reject("other ABI", g, otherABI, signed)
 	reject("other workspace", androidGuest{key: [32]byte{2}}, k, image)
 	changed := k
 	changed.System = strings.Repeat("c", 64)
@@ -129,10 +147,12 @@ func TestAndroidExt4(t *testing.T) {
 		_, err := w.Write(sampleArchive(t, sampleART+"dex", sampleART+"vdex"))
 		return err
 	}
-	g := Android(core, [32]byte{1}, run)
-	if g == nil {
-		t.Fatal("missing formatter")
+	android := func(id byte) Guest {
+		g, err := Android(core, [32]byte{id}, run)
+		must(t, err)
+		return g
 	}
+	g := android(1)
 	ctx := t.Context()
 	l, err := c.Acquire(ctx, k, g)
 	must(t, err)
@@ -151,13 +171,25 @@ func TestAndroidExt4(t *testing.T) {
 	if files := inspect("ls -p /dalvik-cache/arm64"); !strings.Contains(files, sampleART+"dex") || !strings.Contains(files, sampleART+"vdex") {
 		t.Fatal(files)
 	}
-	l, err = c.Acquire(ctx, k, Android(core, [32]byte{1}, run))
+	expected := tar.NewReader(bytes.NewReader(sampleArchive(t, sampleART+"dex", sampleART+"vdex")))
+	for range 2 {
+		entry, err := expected.Next()
+		must(t, err)
+		want, err := io.ReadAll(expected)
+		must(t, err)
+		got := inspect("cat /dalvik-cache/arm64/" + entry.Name)
+		if !bytes.Equal([]byte(got), want) {
+			t.Fatalf("%s: read %d bytes, expected %d matching bytes", entry.Name, len(got), len(want))
+		}
+		t.Logf("%s: matched %d bytes", entry.Name, len(want))
+	}
+	l, err = c.Acquire(ctx, k, android(1))
 	must(t, err)
 	l.Close()
 	if runs != 1 {
 		t.Fatal("rebooted donor", runs)
 	}
-	if _, err = c.Acquire(ctx, k, Android(core, [32]byte{2}, run)); !errors.Is(err, ErrIsolation) {
+	if _, err = c.Acquire(ctx, k, android(2)); !errors.Is(err, ErrIsolation) {
 		t.Fatal("accepted foreign cache", err)
 	}
 	// The workspace owner can change both disk and JSON. They still cannot
@@ -183,5 +215,83 @@ func TestAndroidExt4(t *testing.T) {
 	must(t, os.Chmod(meta, 0400))
 	if _, err = c.Acquire(ctx, k, g); !errors.Is(err, ErrIsolation) {
 		t.Fatal("accepted changed disk", err)
+	}
+}
+
+func TestToolTimeoutKeepsContextError(t *testing.T) {
+	const child = "baseline-tool-timeout-child"
+	if os.Args[len(os.Args)-1] == child {
+		time.Sleep(10 * time.Second)
+		return
+	}
+	exe, err := os.Executable()
+	must(t, err)
+	err = runTool(t.Context(), t.TempDir(), exe, 100*time.Millisecond, "-test.run=^TestToolTimeoutKeepsContextError$", "--", child)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrTemplate) {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := runTool(ctx, t.TempDir(), exe, time.Minute, "-test.run=^$"); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestAndroidBindingReportsSpecificErrors(t *testing.T) {
+	dir := t.TempDir()
+	core := filepath.Join(dir, "core")
+	secret := [32]byte{1}
+	run := func(context.Context, Key, string, io.Writer) error { return nil }
+	must(t, os.MkdirAll(filepath.Dir(filepath.Join(core, Formatter)), 0700))
+	if _, err := Android(core, [32]byte{}, run); !errors.Is(err, syscall.EINVAL) {
+		t.Fatal(err)
+	}
+	if _, err := Android(core, secret, nil); !errors.Is(err, syscall.EINVAL) {
+		t.Fatal(err)
+	}
+	if _, err := Android(core, secret, run); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	for _, name := range []string{Formatter, Checker} {
+		must(t, os.WriteFile(filepath.Join(core, name), nil, 0700))
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	must(t, os.Symlink(dir, alias))
+	if _, err := Android(filepath.Join(alias, "core"), secret, run); err != nil {
+		t.Fatal("parent alias", err)
+	}
+	leaf := filepath.Join(dir, "linked-core")
+	must(t, os.Symlink(core, leaf))
+	if _, err := Android(leaf, secret, run); !errors.Is(err, ErrIsolation) {
+		t.Fatal("linked core", err)
+	}
+	must(t, os.Remove(filepath.Join(core, Checker)))
+	must(t, os.Symlink(filepath.Join(core, Formatter), filepath.Join(core, Checker)))
+	if _, err := Android(core, secret, run); !errors.Is(err, ErrIsolation) {
+		t.Fatal("linked tool", err)
+	}
+}
+
+func TestProjectionAllowsOnlyBenignPAX(t *testing.T) {
+	for _, tc := range []struct {
+		key, value string
+		ok         bool
+	}{
+		{"comment", "timestamped build", true},
+		{"SCHILY.xattr.security.selinux", "untrusted", false},
+		{"SCHILY.xattr.user.secret", "private", false},
+		{"vendor.unknown", "x", false},
+	} {
+		input := sampleArchiveWithPAX(t, map[string]string{tc.key: tc.value}, sampleART+"dex", sampleART+"vdex")
+		var out bytes.Buffer
+		err := projectART(t.Context(), bytes.NewReader(input), &out)
+		if tc.ok {
+			must(t, err)
+			if bytes.Contains(out.Bytes(), []byte(tc.value)) {
+				t.Fatal("copied guest metadata")
+			}
+		} else if !errors.Is(err, ErrIsolation) {
+			t.Fatal(tc.key, err)
+		}
 	}
 }

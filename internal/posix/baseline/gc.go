@@ -1,4 +1,4 @@
-//go:build (darwin && arm64 && cgo) || (linux && amd64)
+//go:build darwin || linux
 
 package baseline
 
@@ -8,8 +8,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
+	"modavd/internal/posix"
 )
 
 type candidate struct {
@@ -31,11 +36,22 @@ func (c *Cache) Collect(ctx context.Context, initVersion, keep int) ([]string, e
 		return nil, err
 	}
 	var list []candidate
+	var problems error
 	for _, entry := range entries {
 		if err = ctx.Err(); err != nil {
 			return nil, err
 		}
 		id := entry.Name()
+		if match := orphanName.FindStringSubmatch(id); entry.IsDir() && match != nil {
+			problems = errors.Join(problems, c.cleanOrphan(ctx, match[1], id))
+			continue
+		}
+		if key, ok := strings.CutSuffix(id, ".lock"); ok && sha.MatchString(key) && entry.Type().IsRegular() {
+			if _, err := os.Lstat(filepath.Join(c.dir, key)); errors.Is(err, os.ErrNotExist) {
+				problems = errors.Join(problems, c.cleanOrphan(ctx, key, ""))
+			}
+			continue
+		}
 		if !entry.IsDir() || !sha.MatchString(id) {
 			continue
 		}
@@ -45,7 +61,7 @@ func (c *Cache) Collect(ctx context.Context, initVersion, keep int) ([]string, e
 			continue
 		}
 		lock, err := os.Lstat(dir + ".lock")
-		if err != nil || !singleFile(lock) {
+		if err != nil || !posix.OwnedFile(lock) {
 			continue
 		}
 		r, err := readReceipt(dir)
@@ -70,17 +86,17 @@ func (c *Cache) Collect(ctx context.Context, initVersion, keep int) ([]string, e
 			break
 		}
 		if err = ctx.Err(); err != nil {
-			return removed, err
+			return removed, errors.Join(problems, err)
 		}
 		ok, e := c.evict(ctx, item)
 		if e != nil {
-			return removed, e
+			problems = errors.Join(problems, e)
 		}
 		if ok {
 			removed = append(removed, item.id)
 		}
 	}
-	return removed, nil
+	return removed, problems
 }
 
 func (c *Cache) evict(ctx context.Context, item candidate) (bool, error) {
@@ -111,10 +127,10 @@ func (c *Cache) evict(ctx context.Context, item candidate) (bool, error) {
 		return false, nil
 	}
 	disk, err := os.Lstat(filepath.Join(dir, diskName))
-	if err != nil || !singleFile(disk) || disk.Mode().Perm() != 0400 {
+	if err != nil || !posix.OwnedFile(disk) || disk.Mode().Perm() != 0400 {
 		return false, nil
 	}
-	trash := filepath.Join(c.dir, ".evict-"+rand.Text())
+	trash := filepath.Join(c.dir, ".evict-"+item.id+"-"+rand.Text())
 	if err = moveForEviction(dir, trash); err != nil {
 		return false, err
 	}
@@ -122,6 +138,9 @@ func (c *Cache) evict(ctx context.Context, item candidate) (bool, error) {
 		if err = os.Remove(filepath.Join(trash, name)); err != nil {
 			return false, err
 		}
+	}
+	if err = removeIdleLock(lock); err != nil {
+		return true, err
 	}
 	return true, syncDir(c.dir)
 }
@@ -141,4 +160,96 @@ func moveForEviction(dir, trash string) error {
 		return errors.Join(err, tree.Chmod(0500), tree.Sync())
 	}
 	return nil
+}
+
+var orphanName = regexp.MustCompile(`^\.(?:building|evict)-([0-9a-f]{64})-(?:[0-9]{1,10}|[A-Z2-7]{26})$`)
+
+// Only a writer holding this inode may withdraw an empty, idle lock.
+// Waiters validate the directory entry after acquiring their descriptor.
+func removeIdleLock(f *os.File) error {
+	info, err := checkFile(f, 0600)
+	if err != nil {
+		return err
+	}
+	current, err := os.Lstat(f.Name())
+	if err != nil {
+		return err
+	}
+	if info.Size() != 0 || !os.SameFile(info, current) {
+		return ErrChanged
+	}
+	return os.Remove(f.Name())
+}
+
+// Only reclaim staging trees bearing a key, never untagged old directories,
+// unknown files, links or a disposable donor that might still be running.
+func (c *Cache) cleanOrphan(ctx context.Context, id, name string) error {
+	// An unrecognized tree without a matching lock is outside this sweep.
+	if _, err := os.Lstat(filepath.Join(c.dir, id+".lock")); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	lock, err := c.lock(ctx, id, syscall.LOCK_EX, false)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if name != "" {
+		path := filepath.Join(c.dir, name)
+		dir, err := openDir(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		info, err := dir.Stat()
+		if err != nil {
+			return err
+		}
+		if info.Mode().Perm() != 0700 {
+			return nil
+		}
+		files, err := dir.ReadDir(-1)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			if f.Name() != diskName && f.Name() != receiptName {
+				return nil
+			}
+			st, err := f.Info()
+			if err != nil {
+				return err
+			}
+			if !posix.OwnedFile(st) || (st.Mode().Perm() != 0400 && st.Mode().Perm() != 0600) {
+				return nil
+			}
+		}
+		for _, f := range files {
+			if err := unix.Unlinkat(int(dir.Fd()), f.Name(), 0); err != nil {
+				return err
+			}
+		}
+		now, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(info, now) {
+			return ErrChanged
+		}
+		// Leave the lock until the separate sweep of the .lock entry.
+		// Several interrupted operations may share the same key.
+		return os.Remove(path)
+	}
+	_, err = os.Lstat(filepath.Join(c.dir, id))
+	if errors.Is(err, os.ErrNotExist) {
+		return removeIdleLock(lock)
+	}
+	return err
 }

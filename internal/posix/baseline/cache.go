@@ -1,4 +1,4 @@
-//go:build (darwin && arm64 && cgo) || (linux && amd64)
+//go:build darwin || linux
 
 // Package baseline owns the read-only, disposable disk cache of one native
 // workspace. It does not accept portable AVDs, snapshots or user disk paths.
@@ -19,12 +19,16 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
+	"modavd/internal/posix"
 )
 
 var (
 	ErrTemplate  = errors.New("template initialization failed")
 	ErrIsolation = errors.New("template isolation unproven")
 	ErrChanged   = errors.New("baseline content changed")
+	abi          = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 	sha          = regexp.MustCompile("^[a-f0-9]{64}$")
 )
 
@@ -40,26 +44,13 @@ type Key struct {
 }
 
 func (k Key) valid() bool {
-	return k.API > 0 && k.ABI == "arm64-v8a" && sha.MatchString(k.Core) && sha.MatchString(k.System) && k.Init > 0 && k.DataGB > 0 && k.DataGB <= 512
+	return k.API > 0 && abi.MatchString(k.ABI) && sha.MatchString(k.Core) && sha.MatchString(k.System) && k.Init > 0 && k.DataGB > 0 && k.DataGB <= 512
 }
 
 func (k Key) ID() string {
 	b, _ := json.Marshal(k)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
-}
-
-// Every positive finding must come from the workspace builder. The absence
-// of a probe is not evidence of absence. GSF is optional on non-Google images.
-type Isolation struct {
-	Booted, ARTComplete, Stopped, NoAccounts, NoSnapshots, NoGuestADBKeys bool
-	NoDeviceIDs, NoAndroidIDs, NoReusableKeys, NoGSFID                    bool
-	WithoutGSF                                                            bool
-}
-
-func (i Isolation) verified() bool {
-	return i.Booted && i.ARTComplete && i.Stopped && i.NoAccounts && i.NoSnapshots && i.NoGuestADBKeys &&
-		i.NoDeviceIDs && i.NoAndroidIDs && i.NoReusableKeys && (i.NoGSFID != i.WithoutGSF)
 }
 
 // Guest builds in its own disposable environment and exports a single raw
@@ -69,7 +60,7 @@ func (i Isolation) verified() bool {
 // evidence. Capacity, permissions, cancellation and I/O are hard failures.
 type Guest interface {
 	Build(context.Context, Key, string) (string, error)
-	Audit(context.Context, Key, Image) (Isolation, error)
+	Audit(context.Context, Key, Image) error
 }
 
 // Image combines an immutable view and freshly measured digest with the
@@ -125,49 +116,43 @@ func checkFile(f *os.File, mode os.FileMode) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !singleFile(info) || info.Mode().Perm() != mode {
+	if !posix.OwnedFile(info) || info.Mode().Perm() != mode {
 		return nil, ErrIsolation
 	}
 	return info, nil
 }
 
 // Lock files live outside removable trees. Derivations take shared leases,
-// builds and eviction take exclusive leases on the same persistent inode.
+// builds and eviction take exclusive leases on the same inode.
 func (c *Cache) lock(ctx context.Context, id string, how int, wait bool) (*os.File, error) {
 	p := filepath.Join(c.dir, id+".lock")
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
-	if err != nil {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+		if err != nil {
+			return nil, err
+		}
+		err = posix.LockFile(ctx, f, how, wait)
+		if err == nil {
+			_, err = checkFile(f, 0600)
+		}
+		if err == nil {
+			return f, nil
+		}
+		// GC can unlink an idle name while an opener waits on its old
+		// descriptor. Never use the stale lock or unlink a replacement.
+		info, statErr := f.Stat()
+		f.Close()
+		if statErr == nil && info.Sys().(*syscall.Stat_t).Nlink == 0 && (errors.Is(err, syscall.ESTALE) || errors.Is(err, os.ErrNotExist)) {
+			continue
+		}
+		if errors.Is(err, syscall.ESTALE) {
+			return nil, ErrChanged
+		}
 		return nil, err
 	}
-	for {
-		if err = ctx.Err(); err != nil {
-			break
-		}
-		err = syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB)
-		if err == nil {
-			var info, current os.FileInfo
-			info, err = checkFile(f, 0600)
-			if err == nil {
-				current, err = os.Lstat(p)
-				if err == nil && os.SameFile(info, current) {
-					return f, nil
-				}
-				if err == nil {
-					err = ErrChanged
-				}
-			}
-			break
-		}
-		if !wait || !errors.Is(err, syscall.EWOULDBLOCK) {
-			break
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(25 * time.Millisecond):
-		}
-	}
-	f.Close()
-	return nil, err
 }
 
 func syncDir(dir string) error {
@@ -224,12 +209,8 @@ func inspect(ctx context.Context, f *os.File, k Key, g Guest, proof string) (rec
 		return receipt{}, err
 	}
 	image := Image{io.NewSectionReader(f, 0, info.Size()), info.Size(), sum, proof}
-	isolated, err := g.Audit(ctx, k, image)
-	if err != nil {
+	if err := g.Audit(ctx, k, image); err != nil {
 		return receipt{}, err
-	}
-	if !isolated.verified() {
-		return receipt{}, ErrIsolation
 	}
 	after, err := checkFile(f, 0400)
 	if err != nil {
@@ -241,8 +222,27 @@ func inspect(ctx context.Context, f *os.File, k Key, g Guest, proof string) (rec
 	return receipt{1, k, info.Size(), sum, proof}, nil
 }
 
-func (c *Cache) build(ctx context.Context, k Key, g Guest) error {
-	tmp, err := os.MkdirTemp(c.dir, ".building-")
+// A returning builder can reuse its audit only while the descriptor's
+// identity, size, change time and receipt still match after relocking.
+type verifiedDisk struct {
+	seal     receipt
+	dev, ino uint64
+	changed  unix.Timespec
+}
+
+func stamp(f *os.File, r receipt) (verifiedDisk, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+		return verifiedDisk{}, err
+	}
+	if st.Size != r.Bytes || st.Nlink != 1 || st.Mode&07777 != 0400 {
+		return verifiedDisk{}, ErrChanged
+	}
+	return verifiedDisk{r, uint64(st.Dev), uint64(st.Ino), st.Ctim}, nil
+}
+
+func (c *Cache) build(ctx context.Context, k Key, g Guest, fresh *verifiedDisk) error {
+	tmp, err := os.MkdirTemp(c.dir, ".building-"+k.ID()+"-")
 	if err != nil {
 		return err
 	}
@@ -271,17 +271,21 @@ func (c *Cache) build(ctx context.Context, k Key, g Guest) error {
 	if err != nil {
 		return err
 	}
-	if !singleFile(info) {
+	if !posix.OwnedFile(info) {
 		return ErrIsolation
 	}
 	if err = f.Chmod(0400); err != nil {
+		return err
+	}
+	before, err := stamp(f, receipt{Bytes: info.Size()})
+	if err != nil {
 		return err
 	}
 	seal, err := inspect(ctx, f, k, g, proof)
 	if err != nil {
 		return err
 	}
-	if err = f.Sync(); err != nil {
+	if err = syncFile(f); err != nil {
 		return err
 	}
 	b, err := json.Marshal(seal)
@@ -293,7 +297,7 @@ func (c *Cache) build(ctx context.Context, k Key, g Guest) error {
 		return err
 	}
 	if _, err = rec.Write(b); err == nil {
-		err = rec.Sync()
+		err = syncFile(rec)
 	}
 	if err = errors.Join(err, rec.Close()); err != nil {
 		return err
@@ -336,10 +340,17 @@ func (c *Cache) build(ctx context.Context, k Key, g Guest) error {
 		tmp = staging
 		return errors.Join(err, syncDir(c.dir))
 	}
-	return syncDir(c.dir)
+	if err = syncDir(c.dir); err != nil {
+		return err
+	}
+	before.seal = seal
+	*fresh = before
+	return nil
 }
 
-func readReceipt(dir string) (receipt, error) {
+func readReceipt(dir string) (receipt, error) { return readReceiptMode(dir, 0500) }
+
+func readReceiptMode(dir string, mode os.FileMode) (receipt, error) {
 	var r receipt
 	if err := validLayout(dir, 2); err != nil {
 		return r, err
@@ -348,7 +359,7 @@ func readReceipt(dir string) (receipt, error) {
 	if err != nil {
 		return r, err
 	}
-	if st.Mode().Perm() != 0500 {
+	if st.Mode().Perm() != mode {
 		return r, ErrIsolation
 	}
 	f, err := os.OpenFile(filepath.Join(dir, receiptName), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -409,6 +420,98 @@ func (l *Lease) Derive(ctx context.Context, target string, reserve uint64) (Meth
 	return l.ops.derive(ctx, l.disk, l.seal, target, reserve)
 }
 
+// If a process died between rename and chmod, finish only after a full
+// audit under the same exclusive lock. A failed audit leaves the tree alone.
+func (c *Cache) prepare(ctx context.Context, k Key, g Guest, fresh *verifiedDisk) error {
+	dir := filepath.Join(c.dir, k.ID())
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return c.build(ctx, k, g, fresh)
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm() != 0700 {
+		return nil
+	}
+	tree, err := openDir(dir)
+	if err != nil {
+		return err
+	}
+	defer tree.Close()
+	r, err := readReceiptMode(dir, 0700)
+	if err != nil {
+		return err
+	}
+	if r.Key != k {
+		return ErrChanged
+	}
+	disk, err := os.OpenFile(filepath.Join(dir, diskName), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer disk.Close()
+	before, err := stamp(disk, r)
+	if err != nil {
+		return err
+	}
+	actual, err := inspect(ctx, disk, k, g, r.Proof)
+	if err != nil {
+		return err
+	}
+	if r != actual {
+		return ErrChanged
+	}
+	if err = tree.Chmod(0500); err != nil {
+		return err
+	}
+	if err = tree.Sync(); err != nil {
+		return err
+	}
+	*fresh = before
+	return syncDir(c.dir)
+}
+
+// Never hold an exclusive lease while deriving. On a miss a single
+// builder publishes under LOCK_EX. Everyone, including that builder,
+// reacquires LOCK_SH and rechecks the path in case GC won the gap.
+func (c *Cache) shared(ctx context.Context, k Key, g Guest, fresh *verifiedDisk) (*os.File, error) {
+	id := k.ID()
+	dir := filepath.Join(c.dir, id)
+	for {
+		lock, err := c.lock(ctx, id, syscall.LOCK_SH, true)
+		if err != nil {
+			return nil, err
+		}
+		info, err := os.Lstat(dir)
+		if err == nil && (!info.IsDir() || info.Mode().Perm() != 0700) {
+			return lock, nil
+		}
+		if e := lock.Close(); e != nil {
+			return nil, e
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		lock, err = c.lock(ctx, id, syscall.LOCK_EX, false)
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(25 * time.Millisecond):
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		err = errors.Join(c.prepare(ctx, k, g, fresh), lock.Close())
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
 func (c *Cache) Acquire(ctx context.Context, k Key, g Guest) (*Lease, error) {
 	if !k.valid() {
 		return nil, syscall.EINVAL
@@ -418,7 +521,8 @@ func (c *Cache) Acquire(ctx context.Context, k Key, g Guest) (*Lease, error) {
 	}
 	id := k.ID()
 	dir := filepath.Join(c.dir, id)
-	lock, err := c.lock(ctx, id, syscall.LOCK_SH, true)
+	var fresh verifiedDisk
+	lock, err := c.shared(ctx, k, g, &fresh)
 	if err != nil {
 		return nil, err
 	}
@@ -427,24 +531,6 @@ func (c *Cache) Acquire(ctx context.Context, k Key, g Guest) (*Lease, error) {
 			_ = lock.Close()
 		}
 	}()
-	if _, err = os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		_ = lock.Close()
-		lock, err = c.lock(ctx, id, syscall.LOCK_EX, true)
-		if err != nil {
-			return nil, err
-		}
-		if _, err = os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-			if err = c.build(ctx, k, g); err != nil {
-				return nil, err
-			}
-		} else if err != nil {
-			return nil, err
-		}
-		// Keep this exclusive lease through the first derivation. Converting
-		// flock modes can briefly drop the lock and allow an eviction.
-	} else if err != nil {
-		return nil, err
-	}
 	seal, err := readReceipt(dir)
 	if err != nil {
 		return nil, err
@@ -461,15 +547,24 @@ func (c *Cache) Acquire(ctx context.Context, k Key, g Guest) (*Lease, error) {
 			_ = disk.Close()
 		}
 	}()
-	actual, err := inspect(ctx, disk, k, g, seal.Proof)
+	current, err := stamp(disk, seal)
 	if err != nil {
 		return nil, err
 	}
-	if seal != actual {
-		return nil, ErrChanged
+	if current != fresh {
+		actual, err := inspect(ctx, disk, k, g, seal.Proof)
+		if err != nil {
+			return nil, err
+		}
+		if seal != actual {
+			return nil, ErrChanged
+		}
 	}
-	now := time.Now()
-	if err = os.Chtimes(lock.Name(), now, now); err != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	now := unix.NsecToTimeval(time.Now().UnixNano())
+	if err = unix.Futimes(int(lock.Fd()), []unix.Timeval{now, now}); err != nil {
 		return nil, fmt.Errorf("record baseline use: %w", err)
 	}
 	l := &Lease{lock: lock, disk: disk, seal: seal, ops: c.ops}

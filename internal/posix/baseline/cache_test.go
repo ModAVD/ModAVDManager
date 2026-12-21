@@ -1,4 +1,4 @@
-//go:build (darwin && arm64 && cgo) || (linux && amd64)
+//go:build darwin || linux
 
 package baseline
 
@@ -18,15 +18,82 @@ import (
 // The fixture exercises disk handling only. Its ext4 magic and affirmative
 // audit are deliberately synthetic. It is not a bootable or sanitized AVD.
 type guest struct {
-	builds  atomic.Int32
-	prepare func(string) error
-	proof   Isolation
+	builds   atomic.Int32
+	prepare  func(string) error
+	auditErr error
 }
 
-func fixture() *guest {
-	return &guest{proof: Isolation{Booted: true, ARTComplete: true, Stopped: true, NoAccounts: true, NoSnapshots: true, NoGuestADBKeys: true,
-		NoDeviceIDs: true, NoAndroidIDs: true, NoReusableKeys: true, WithoutGSF: true}}
+func TestCollectCleansOnlyKnownIdleTreesAndLocks(t *testing.T) {
+	c, k, _ := setup(t)
+	id := k.ID()
+	lock, err := c.lock(t.Context(), id, syscall.LOCK_EX, false)
+	must(t, err)
+	stage := filepath.Join(c.dir, ".building-"+id+"-1234")
+	must(t, os.Mkdir(stage, 0700))
+	must(t, os.WriteFile(filepath.Join(stage, diskName), nil, 0600))
+	unknown := filepath.Join(c.dir, ".building-"+id+"-5678")
+	must(t, os.Mkdir(unknown, 0700))
+	must(t, os.Symlink(filepath.Join(stage, diskName), filepath.Join(unknown, diskName)))
+	_, err = c.Collect(t.Context(), 1, 0)
+	must(t, err)
+	if _, err := os.Stat(stage); err != nil {
+		t.Fatal("collected live stage", err)
+	}
+	must(t, lock.Close())
+	_, err = c.Collect(t.Context(), 1, 0)
+	must(t, err)
+	for _, path := range []string{stage, lock.Name()} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(path, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(unknown, diskName)); err != nil {
+		t.Fatal("removed an unknown tree", err)
+	}
 }
+
+func TestCollectContinuesAfterOrphanFailure(t *testing.T) {
+	c, k, g := setup(t)
+	id := strings.Repeat("0", 64)
+	orphan := filepath.Join(c.dir, ".evict-"+id+"-1234")
+	must(t, os.Mkdir(orphan, 0700))
+	must(t, os.Symlink("missing", filepath.Join(c.dir, id+".lock")))
+	l, err := c.Acquire(t.Context(), k, g)
+	must(t, err)
+	must(t, l.Close())
+	removed, err := c.Collect(t.Context(), 1, 0)
+	if err == nil || len(removed) != 1 || removed[0] != k.ID() {
+		t.Fatal(err, removed)
+	}
+	if _, err := os.Stat(orphan); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReserveCheckedAfterCopy(t *testing.T) {
+	c, k, g := setup(t)
+	l, err := c.Acquire(t.Context(), k, g)
+	must(t, err)
+	defer l.Close()
+	dir := t.TempDir()
+	l.ops.volumes = nil
+	first := true
+	l.ops.free = func(*os.File) (uint64, error) {
+		if first {
+			first = false
+			return dataSize + 1, nil
+		}
+		return 0, nil
+	}
+	if _, err = l.Derive(t.Context(), dir, 1); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatal(err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatal(files, err)
+	}
+}
+
+func fixture() *guest { return &guest{} }
 
 const dataSize = 64 << 20
 
@@ -49,8 +116,8 @@ func (g *guest) Build(_ context.Context, _ Key, path string) (string, error) {
 	_, err = f.WriteAt([]byte("last"), dataSize-4)
 	return "", err
 }
-func (g *guest) Audit(context.Context, Key, Image) (Isolation, error) {
-	return g.proof, nil
+func (g *guest) Audit(context.Context, Key, Image) error {
+	return g.auditErr
 }
 
 func must(t *testing.T, err error) {
@@ -200,7 +267,8 @@ func TestOnlyCapabilityErrorsMayCopy(t *testing.T) {
 		{"cross-volume", true, nil, dataSize + 1, nil, nil},
 		{"exdev", false, syscall.EXDEV, dataSize + 1, nil, nil},
 		{"unsupported", false, syscall.ENOTSUP, dataSize + 1, nil, nil},
-		{"before-copy", true, nil, dataSize, nil, syscall.ENOSPC},
+		{"operation-unsupported", false, syscall.EOPNOTSUPP, dataSize + 1, nil, nil},
+		{"before-copy", true, nil, 1, nil, syscall.ENOSPC},
 		{"mid-copy", true, nil, dataSize + 1, syscall.ENOSPC, syscall.ENOSPC},
 		{"permission", false, syscall.EACCES, dataSize + 1, nil, syscall.EACCES},
 		{"clone-space", false, syscall.ENOSPC, dataSize + 1, nil, syscall.ENOSPC},
@@ -217,13 +285,13 @@ func TestOnlyCapabilityErrorsMayCopy(t *testing.T) {
 				return tc.cloneErr
 			}
 			l.ops.free = func(*os.File) (uint64, error) {
-				if !tc.other && tc.cloneErr != syscall.EXDEV && tc.cloneErr != syscall.ENOTSUP {
+				if !tc.other && tc.cloneErr != syscall.EXDEV && tc.cloneErr != syscall.ENOTSUP && tc.cloneErr != syscall.EOPNOTSUPP {
 					t.Fatal("unexpected fallback")
 				}
 				return tc.free, nil
 			}
 			l.ops.copy = func(ctx context.Context, src, dst *os.File, n int64) error {
-				if tc.free <= dataSize {
+				if tc.free <= 1 {
 					t.Fatal("started copy without headroom")
 				}
 				if tc.copyErr != nil {
@@ -255,15 +323,7 @@ func TestIsolationAndDiskIntegrity(t *testing.T) {
 		name    string
 		corrupt func(*guest)
 	}{
-		{"accounts", func(g *guest) { g.proof.NoAccounts = false }},
-		{"snapshots", func(g *guest) { g.proof.NoSnapshots = false }},
-		{"adb", func(g *guest) { g.proof.NoGuestADBKeys = false }},
-		{"keys", func(g *guest) { g.proof.NoReusableKeys = false }},
-		{"identity", func(g *guest) { g.proof.NoDeviceIDs = false }},
-		{"android", func(g *guest) { g.proof.NoAndroidIDs = false }},
-		{"gsf", func(g *guest) { g.proof.WithoutGSF = false }},
-		{"art", func(g *guest) { g.proof.ARTComplete = false }},
-		{"running", func(g *guest) { g.proof.Stopped = false }},
+		{"rejected audit", func(g *guest) { g.auditErr = ErrIsolation }},
 		{"symlink", func(g *guest) { g.prepare = func(path string) error { return os.Symlink("other", path) } }},
 		{"qcow2", func(g *guest) {
 			g.prepare = func(path string) error {
@@ -291,11 +351,11 @@ func TestIsolationAndDiskIntegrity(t *testing.T) {
 	l, err := c.Acquire(t.Context(), k, g)
 	must(t, err)
 	must(t, l.Close())
-	g.proof.NoGuestADBKeys = false
+	g.auditErr = ErrIsolation
 	if _, err = c.Acquire(t.Context(), k, g); !errors.Is(err, ErrIsolation) {
 		t.Fatal("accepted stale proof", err)
 	}
-	g.proof.NoGuestADBKeys = true
+	g.auditErr = nil
 	disk := filepath.Join(c.dir, k.ID(), diskName)
 	must(t, os.Chmod(disk, 0600))
 	f, err := os.OpenFile(disk, os.O_RDWR, 0)
@@ -383,5 +443,86 @@ func TestVersionAndLRU(t *testing.T) {
 		if _, err = os.Stat(filepath.Join(c.dir, key.ID())); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestConcurrentMissReturnsSharedLeases(t *testing.T) {
+	c, k, g := setup(t)
+	k.ABI = "x86_64" // Generic raw disk providers choose their own ABI.
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	type result struct {
+		l   *Lease
+		err error
+	}
+	out := make(chan result, 4)
+	for range 4 {
+		go func() { l, err := c.Acquire(ctx, k, g); out <- result{l, err} }()
+	}
+	for range 4 {
+		got := <-out
+		must(t, got.err)
+		defer got.l.Close()
+	}
+	if g.builds.Load() != 1 {
+		t.Fatal("duplicate builds", g.builds.Load())
+	}
+}
+
+func TestRecoverAfterPublishBeforeSeal(t *testing.T) {
+	c, k, g := setup(t)
+	l, err := c.Acquire(t.Context(), k, g)
+	must(t, err)
+	must(t, l.Close())
+	dir := filepath.Join(c.dir, k.ID())
+	must(t, os.Chmod(dir, 0700))
+	g.auditErr = ErrIsolation
+	if _, err = c.Acquire(t.Context(), k, g); !errors.Is(err, ErrIsolation) {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0700 {
+		t.Fatal("sealed unaudited disk")
+	}
+	g.auditErr = nil
+	l, err = c.Acquire(t.Context(), k, g)
+	must(t, err)
+	must(t, l.Close())
+	info, err := os.Stat(dir)
+	if err != nil || info.Mode().Perm() != 0500 || g.builds.Load() != 1 {
+		t.Fatal(info, err)
+	}
+}
+
+func TestDeriveChecksNameBeforeCloneOrCopy(t *testing.T) {
+	c, k, g := setup(t)
+	l, err := c.Acquire(t.Context(), k, g)
+	must(t, err)
+	defer l.Close()
+	dir := t.TempDir()
+	must(t, os.Symlink("missing", filepath.Join(dir, diskName)))
+	l.ops.volumes = func(*os.File, *os.File) (bool, error) {
+		t.Fatal("checked volumes before rejecting existing destination")
+		return false, nil
+	}
+	if _, err = l.Derive(t.Context(), dir, 0); !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
+}
+
+func TestSparseCopyNeedsOnlyWrittenPagesAndReserve(t *testing.T) {
+	c, k, g := setup(t)
+	l, err := c.Acquire(t.Context(), k, g)
+	must(t, err)
+	defer l.Close()
+	dir := t.TempDir()
+	l.ops.volumes = nil
+	l.ops.free = func(*os.File) (uint64, error) { return 2 << 20, nil }
+	if _, err = l.Derive(t.Context(), dir, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(filepath.Join(dir, diskName))
+	must(t, err)
+	if bytes := st.Sys().(*syscall.Stat_t).Blocks * 512; bytes >= 2<<20 {
+		t.Fatal("expanded sparse image", bytes)
 	}
 }

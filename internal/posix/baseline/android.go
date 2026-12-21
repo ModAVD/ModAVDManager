@@ -1,4 +1,4 @@
-//go:build (darwin && arm64 && cgo) || (linux && amd64)
+//go:build darwin || linux
 
 package baseline
 
@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"modavd/internal/posix"
 )
 
 // A Donor owns a disposable first boot. It must report success only after
@@ -40,23 +42,51 @@ type androidGuest struct {
 	donor         Donor
 }
 
-// Android is scoped to one authenticated workspace binding. Older cores
-// without both tools use the standard first boot without touching the cache.
-func Android(core string, secret [32]byte, run Donor) Guest {
+// Android binds an authenticated workspace to a previously verified Core.
+// Canonicalize only the parent (e.g. /var on macOS). The Core directory
+// and the two tools beneath it may not themselves be aliases.
+func Android(core string, secret [32]byte, run Donor) (Guest, error) {
 	if !filepath.IsAbs(core) || secret == [32]byte{} || run == nil {
-		return nil
+		return nil, syscall.EINVAL
+	}
+	core = filepath.Clean(core)
+	parent, err := filepath.EvalSymlinks(filepath.Dir(core))
+	if err != nil {
+		return nil, err
+	}
+	core = filepath.Join(parent, filepath.Base(core))
+	st, err := os.Lstat(core)
+	if err != nil {
+		return nil, err
+	}
+	if !st.IsDir() {
+		return nil, ErrIsolation
 	}
 	g := &androidGuest{format: filepath.Join(core, Formatter), check: filepath.Join(core, Checker), key: secret, donor: run}
 	for _, path := range []string{g.format, g.check} {
-		st, err := os.Lstat(path)
-		if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 {
-			return nil
+		info, err := os.Lstat(path)
+		if err != nil {
+			return nil, err
 		}
-		if real, err := filepath.EvalSymlinks(path); err != nil || real != path {
-			return nil
+		if !info.Mode().IsRegular() {
+			return nil, ErrIsolation
+		}
+		if info.Mode().Perm()&0111 == 0 {
+			return nil, &os.PathError{Op: "execute", Path: path, Err: os.ErrPermission}
+		}
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil, err
+		}
+		if real != path {
+			return nil, ErrIsolation
 		}
 	}
-	return g
+	return g, nil
+}
+
+func androidKey(k Key) bool {
+	return k.valid() && k.API == 35 && k.ABI == "arm64-v8a" && k.Init == 1
 }
 
 func (g *androidGuest) authenticate(k Key, sum string) string {
@@ -83,7 +113,7 @@ func (l *limitedExport) Write(p []byte) (int, error) {
 // snapshots, keys or free blocks. Project only newly compiled system APK
 // artifacts into an empty filesystem with host-chosen paths and metadata.
 func (g *androidGuest) Build(ctx context.Context, k Key, path string) (string, error) {
-	if !k.valid() || k.API != 35 || k.Init != 1 {
+	if !androidKey(k) {
 		return "", ErrTemplate
 	}
 	stage, err := os.MkdirTemp(filepath.Dir(path), ".sysprep-")
@@ -133,15 +163,12 @@ func (g *androidGuest) Build(ctx context.Context, k Key, path string) (string, e
 	if err = disk.Truncate(size); err != nil {
 		return "", err
 	}
-	if err = g.tool(ctx, stage, g.format, "-q", "-F", "-t", "ext4", "-b", "4096", "-I", "256", "-i", "16384", "-m", "0", "-U", "clear",
+	if err = runTool(ctx, stage, g.format, 3*time.Minute, "-q", "-F", "-t", "ext4", "-b", "4096", "-I", "256", "-i", "16384", "-m", "0", "-U", "clear",
 		"-O", "extents,filetype,sparse_super,extra_isize,ext_attr,dir_index,encrypt,large_file,uninit_bg,has_journal",
 		"-E", "lazy_itable_init=1,lazy_journal_init=1,root_owner=0:0", "-d", clean.Name(), path); err != nil {
 		return "", err
 	}
-	if err = disk.Sync(); err != nil {
-		return "", err
-	}
-	if err = g.tool(ctx, stage, g.check, "-f", "-n", path); err != nil {
+	if err = runTool(ctx, stage, g.check, 3*time.Minute, "-f", "-n", path); err != nil {
 		return "", err
 	}
 	st, err := disk.Stat()
@@ -152,7 +179,7 @@ func (g *androidGuest) Build(ctx context.Context, k Key, path string) (string, e
 	if err != nil {
 		return "", err
 	}
-	if !os.SameFile(st, current) || !singleFile(st) || st.Size() != size {
+	if !os.SameFile(st, current) || !posix.OwnedFile(st) || st.Size() != size {
 		return "", ErrIsolation
 	}
 	sum, err := fingerprint(ctx, disk, size)
@@ -162,17 +189,17 @@ func (g *androidGuest) Build(ctx context.Context, k Key, path string) (string, e
 	return g.authenticate(k, sum), ctx.Err()
 }
 
-func (g *androidGuest) tool(ctx context.Context, dir, path string, args ...string) error {
-	run, cancel := context.WithTimeout(ctx, 3*time.Minute)
+func runTool(ctx context.Context, dir, path string, limit time.Duration, args ...string) error {
+	run, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(run, path, args...)
+	cmd := posix.BoundCommand(run, path, args...)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + dir, "TMPDIR=" + dir, "MKE2FS_CONFIG=/dev/null", "E2FSCK_CONFIG=/dev/null"}
 	var diagnostics bytes.Buffer
 	cmd.Stderr = &limitedExport{&diagnostics, 16384}
 	err := cmd.Run()
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if run.Err() != nil {
+		return run.Err()
 	}
 	if err == nil {
 		return nil
@@ -192,33 +219,46 @@ func (g *androidGuest) tool(ctx context.Context, dir, path string, args ...strin
 // The cache computes digest from the open, stopped disk, including all
 // allocated nonzero blocks. A mutable workspace receipt alone is insufficient.
 // Check ext4 independently before accepting the workspace-specific proof.
-func (g *androidGuest) Audit(ctx context.Context, k Key, image Image) (Isolation, error) {
-	var zero Isolation
+func (g *androidGuest) Audit(ctx context.Context, k Key, image Image) error {
 	if err := ctx.Err(); err != nil {
-		return zero, err
+		return err
 	}
 	size := image.Size
-	if !k.valid() || k.API != 35 || k.Init != 1 || size != int64(k.DataGB)<<30 ||
+	if !androidKey(k) || size != int64(k.DataGB)<<30 ||
 		!sha.MatchString(image.Digest) || !hmac.Equal([]byte(g.authenticate(k, image.Digest)), []byte(image.Proof)) {
-		return zero, ErrIsolation
+		return ErrIsolation
 	}
 	var sb [1024]byte
 	if _, err := image.ReadAt(sb[:], 1024); err != nil {
-		return zero, err
+		return err
 	}
 	le := binary.LittleEndian
 	if le.Uint16(sb[56:]) != 0xef53 || le.Uint16(sb[58:]) != 1 || le.Uint32(sb[24:]) != 2 ||
 		int64(le.Uint32(sb[4:]))*4096 != size || le.Uint32(sb[336:]) != 0 ||
 		le.Uint32(sb[96:])&4 != 0 || !bytes.Equal(sb[104:120], make([]byte, 16)) {
-		return zero, ErrIsolation
+		return ErrIsolation
 	}
-	return Isolation{Booted: true, ARTComplete: true, Stopped: true, NoAccounts: true, NoSnapshots: true,
-		NoGuestADBKeys: true, NoDeviceIDs: true, NoAndroidIDs: true, NoReusableKeys: true, NoGSFID: true}, nil
+	// This verifies the sealed bytes and header. Boot and shutdown are the
+	// trusted donor's responsibility. No Android identities are inferred.
+	return nil
 }
 
 // API 35, arm64, system image only. No app data, profiles, home paths,
 // symbolic links, alternate ABIs or files supplied by the user are eligible.
 var systemArtifact = regexp.MustCompile("^(system|system_ext|product)@(priv-app|app)@([A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+)[.]apk@classes[.](dex|vdex)$")
+
+// Ignore harmless timestamps and descriptive metadata. Paths and sizes
+// are validated on the decoded header, and xattrs are never imported.
+func safePAX(h *tar.Header) bool {
+	for key := range h.PAXRecords {
+		switch key {
+		case "atime", "ctime", "mtime", "comment", "path", "size", "uid", "gid", "uname", "gname":
+		default:
+			return false
+		}
+	}
+	return len(h.Xattrs) == 0
+}
 
 func projectART(ctx context.Context, src io.Reader, dst io.Writer) error {
 	archive := tar.NewReader(src)
@@ -244,7 +284,7 @@ func projectART(ctx context.Context, src io.Reader, dst io.Writer) error {
 		name := h.Name
 		match := systemArtifact.FindStringSubmatch(name)
 		if len(match) == 0 || len(name) > 180 || !strings.HasPrefix(match[3], "Settings") || match[3] != match[4] || strings.HasPrefix(match[3], ".") ||
-			h.Typeflag != tar.TypeReg || h.Linkname != "" || len(h.PAXRecords) > 0 || seen[name] || len(seen) >= 32 ||
+			h.Typeflag != tar.TypeReg || h.Linkname != "" || !safePAX(h) || seen[name] || len(seen) >= 32 ||
 			h.Size < 64 || h.Size > maxArtifact || h.Size > maxExport-total {
 			return ErrIsolation
 		}

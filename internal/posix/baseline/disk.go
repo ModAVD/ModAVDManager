@@ -1,4 +1,4 @@
-//go:build (darwin && arm64 && cgo) || (linux && amd64)
+//go:build darwin || linux
 
 package baseline
 
@@ -17,6 +17,7 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/unix"
+	"modavd/internal/posix"
 )
 
 const (
@@ -45,23 +46,6 @@ func (d diskOps) canClone(src, dir *os.File) (bool, error) {
 	return d.volumes(src, dir)
 }
 
-func diskFree(dir *os.File) (uint64, error) {
-	var st unix.Statfs_t
-	if err := unix.Fstatfs(int(dir.Fd()), &st); err != nil {
-		return 0, err
-	}
-	if st.Bsize == 0 || st.Bavail > ^uint64(0)/uint64(st.Bsize) {
-		return 0, syscall.EOVERFLOW
-	}
-	return st.Bavail * uint64(st.Bsize), nil
-}
-
-func singleFile(info os.FileInfo) bool {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && info.Mode().IsRegular() && stat.Nlink == 1 && stat.Uid == uint32(os.Geteuid()) &&
-		info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == 0
-}
-
 // A data disk may be hundreds of GiB with only a few GiB allocated. Process
 // aligned logical blocks, skipping holes and all-zero blocks. The digest is
 // independent of the physical extent map and of sparse-copy support.
@@ -78,7 +62,7 @@ func blocks(ctx context.Context, f *os.File, size int64, visit func(int64, []byt
 			switch {
 			case errors.Is(err, syscall.ENXIO):
 				return nil
-			case errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.EINVAL):
+			case errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.EOPNOTSUPP), errors.Is(err, syscall.EINVAL):
 				sparse = false
 			case err != nil:
 				return err
@@ -120,12 +104,36 @@ func copyRaw(ctx context.Context, src, dst *os.File, size int64) error {
 	if err := dst.Truncate(size); err != nil {
 		return err
 	}
+	// Hash in the original logical blocks, but write only runs of
+	// nonzero ext4 pages. A single byte must not allocate a whole MiB.
+	const page = 4096
+	var zero [page]byte
 	return blocks(ctx, src, size, func(pos int64, data []byte) error {
-		n, err := dst.WriteAt(data, pos)
-		if err == nil && n != len(data) {
-			return io.ErrShortWrite
+		start := -1
+		for i := 0; i < len(data); i += page {
+			end := min(i+page, len(data))
+			if !bytes.Equal(data[i:end], zero[:end-i]) {
+				if start < 0 {
+					start = i
+				}
+				if end < len(data) {
+					continue
+				}
+			} else {
+				end = i
+			}
+			if start >= 0 {
+				n, err := dst.WriteAt(data[start:end], pos+int64(start))
+				if err != nil {
+					return err
+				}
+				if n != end-start {
+					return io.ErrShortWrite
+				}
+				start = -1
+			}
 		}
-		return err
+		return nil
 	})
 }
 
@@ -155,7 +163,7 @@ func (d diskOps) derive(ctx context.Context, src *os.File, seal receipt, target 
 	if err != nil {
 		return "", err
 	}
-	if !singleFile(si) || si.Mode().Perm() != 0400 || si.Size() != seal.Bytes {
+	if !posix.OwnedFile(si) || si.Mode().Perm() != 0400 || si.Size() != seal.Bytes {
 		return "", ErrChanged
 	}
 	dir, err := openDir(target)
@@ -163,11 +171,17 @@ func (d diskOps) derive(ctx context.Context, src *os.File, seal receipt, target 
 		return "", err
 	}
 	defer dir.Close()
+	dfd := int(dir.Fd())
+	var existing unix.Stat_t
+	if err = unix.Fstatat(dfd, diskName, &existing, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+		return "", os.ErrExist
+	} else if !errors.Is(err, syscall.ENOENT) {
+		return "", err
+	}
 	canClone, err := d.canClone(src, dir)
 	if err != nil {
 		return "", err
 	}
-	dfd := int(dir.Fd())
 	tmp := ".derive-" + rand.Text()
 	method := Copy
 	if canClone {
@@ -175,8 +189,8 @@ func (d diskOps) derive(ctx context.Context, src *os.File, seal receipt, target 
 		switch {
 		case err == nil:
 			method = d.cloneMethod
-		case errors.Is(err, syscall.EXDEV), errors.Is(err, syscall.ENOTSUP):
-			// Both indicate that the destination cannot clone this file.
+		case errors.Is(err, syscall.EXDEV), errors.Is(err, syscall.ENOTSUP), errors.Is(err, syscall.EOPNOTSUPP):
+			// Clone is unsupported for this file or volume.
 		default:
 			return "", fmt.Errorf("clone disk: %w", err)
 		}
@@ -187,7 +201,14 @@ func (d diskOps) derive(ctx context.Context, src *os.File, seal receipt, target 
 		if err != nil {
 			return "", err
 		}
-		if free < reserve || free-reserve < uint64(seal.Bytes) {
+		// Sparse allocation, not the logical partition size, estimates
+		// the initial copy. Recheck the actual reserve before publishing.
+		blocks := si.Sys().(*syscall.Stat_t).Blocks
+		if blocks < 0 || uint64(blocks) > ^uint64(0)/512 {
+			return "", syscall.EOVERFLOW
+		}
+		need := min(uint64(seal.Bytes), uint64(blocks)*512)
+		if free < reserve || free-reserve < need {
 			return "", syscall.ENOSPC
 		}
 		flags = unix.O_RDWR | unix.O_CREAT | unix.O_EXCL | unix.O_CLOEXEC | unix.O_NOFOLLOW
@@ -206,7 +227,7 @@ func (d diskOps) derive(ctx context.Context, src *os.File, seal receipt, target 
 	if err != nil {
 		return "", err
 	}
-	if !singleFile(info) || os.SameFile(info, si) {
+	if !posix.OwnedFile(info) || os.SameFile(info, si) {
 		return "", ErrChanged
 	}
 	if method == Copy {
@@ -217,7 +238,7 @@ func (d diskOps) derive(ctx context.Context, src *os.File, seal receipt, target 
 	if err = dst.Chmod(0600); err != nil {
 		return "", err
 	}
-	if err = dst.Sync(); err != nil {
+	if err = syncFile(dst); err != nil {
 		return "", err
 	}
 	if info, err = dst.Stat(); err != nil {
@@ -235,6 +256,15 @@ func (d diskOps) derive(ctx context.Context, src *os.File, seal receipt, target 
 	}
 	if err = ctx.Err(); err != nil {
 		return "", err
+	}
+	if method == Copy && reserve > 0 {
+		free, err := d.free(dir)
+		if err != nil {
+			return "", err
+		}
+		if free < reserve {
+			return "", syscall.ENOSPC
+		}
 	}
 	if err = renameNoReplaceAt(dfd, tmp, diskName); err != nil {
 		return "", err
