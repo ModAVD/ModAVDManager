@@ -482,6 +482,63 @@ async function load(entry, stubs, context = {}) {
   return { mod: mod.namespace, ns, S: ns('store.js')?.S };
 }
 
+// ---- game picker
+
+async function gamePicker(get, play) {
+  const r = { dialogs: [] };
+  const m = await load('play.js', {
+    'api.js': { api: { get } }, 'dom.js': dom, 'ui.js': dialogs(r),
+    'actions.js': { play }, 'format.js': { label: () => 'Device 3' },
+  }, { AbortController });
+  m.mod.openGame({ index: 3, status: 'online' });
+  return r.dialogs[0];
+}
+
+test('play offers user packages, keeps a typed activity and sends one start', async () => {
+  let reply, signal;
+  const calls = [];
+  const ctl = await gamePicker((path, opt) => {
+    assert.equal(path, '/api/instances/3/packages');
+    signal = opt.signal;
+    return new Promise(resolve => { reply = resolve; });
+  }, async (...args) => { calls.push(args); return { id: 'ok' }; });
+  const { body, onSubmit } = ctl.options;
+  const input = all(body).find(el => el.tagName === 'INPUT');
+  input.value = 'com.manual.game/.Main';
+  await input.dispatch('input');
+  reply({ packages: [{ package: 'com.example.game', name: 'Example' }, { package: 'com.system', system: true }] });
+  await turns();
+  assert.equal(input.value, 'com.manual.game/.Main');
+  assert.doesNotMatch(body.textContent, /com.system/);
+  assert.match(body.textContent, /Example/);
+  await Promise.all([onSubmit(), onSubmit()]);
+  assert.deepEqual(calls, [[3, 'com.manual.game/.Main']]);
+  assert.equal(ctl.closed, true);
+  assert.equal(signal.aborted, true);
+});
+
+test('play picks a package, retains it on refusal and accepts manual input while offline', async () => {
+  const calls = [];
+  const ctl = await gamePicker(async () => ({ cached: true, packages: [{ package: 'com.example.game' }] }),
+    async (...a) => { calls.push(a); });
+  await turns();
+  const { body, onSubmit } = ctl.options;
+  assert.match(body.textContent, /上次记录的应用/);
+  await all(body).find(el => el.tagName === 'BUTTON').dispatch('click');
+  await onSubmit();
+  assert.deepEqual(calls, [[3, 'com.example.game']]);
+  assert.equal(ctl.closed, false);
+  const manual = await gamePicker(async () => { throw Error('offline'); }, async (...a) => { calls.push(a); return {}; });
+  await turns();
+  await manual.options.onSubmit();
+  assert.equal(calls.length, 1);
+  const input = all(manual.options.body).find(el => el.tagName === 'INPUT');
+  input.value = ' com.manual.game ';
+  await input.dispatch('input');
+  await manual.options.onSubmit();
+  assert.deepEqual(calls[1], [3, 'com.manual.game']);
+});
+
 // ---- panels.js: the two dialogs and the chip
 
 // a browser profile's localStorage (shared by the loads that pass the same one: a reload of the page)

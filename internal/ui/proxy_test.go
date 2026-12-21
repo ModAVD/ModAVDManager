@@ -242,16 +242,17 @@ func TestProxyPackages(t *testing.T) {
 	h.f.mu.Unlock()
 	var got struct {
 		Packages []appPackage `json:"packages"`
+		Cached   bool         `json:"cached"`
 	}
 	expect(t, h.do("GET", "/api/instances/3/packages", nil), 200, &got)
-	if len(got.Packages) != 3 || got.Packages[0].Name != "明日方舟（官服）" || !got.Packages[2].System ||
+	if got.Cached || len(got.Packages) != 3 || got.Packages[0].Name != "明日方舟（官服）" || !got.Packages[2].System ||
 		h.f.shells[len(h.f.shells)-1] != packagesCmd {
 		t.Fatalf("packages %+v, shell %q", got.Packages, h.f.shells)
 	}
 	// A successful online read is persisted without delaying the dialog response.
 	deadline := time.Now().Add(time.Second)
 	for {
-		if saved, ok := h.s.savedProxyPackages(3); ok {
+		if saved, ok := h.s.savedPackages(3); ok {
 			if !slices.Equal(saved, got.Packages) {
 				t.Fatalf("saved packages %+v, want %+v", saved, got.Packages)
 			}
@@ -278,9 +279,10 @@ func TestProxyPackages(t *testing.T) {
 	h.s.hub.dropCached()
 	got = struct {
 		Packages []appPackage `json:"packages"`
+		Cached   bool         `json:"cached"`
 	}{}
 	expect(t, h.do("GET", "/api/instances/3/packages", nil), 200, &got)
-	if !slices.Equal(got.Packages, []appPackage{{"com.hypergryph.arknights", "明日方舟（官服）", 10123, false}, {"com.example.tool", "", 10150, false}, {gmsPackage, gmsName, 10120, true}}) {
+	if !got.Cached || !slices.Equal(got.Packages, []appPackage{{"com.hypergryph.arknights", "明日方舟（官服）", 10123, false}, {"com.example.tool", "", 10150, false}, {gmsPackage, gmsName, 10120, true}}) {
 		t.Fatalf("saved response %+v", got.Packages)
 	}
 }
@@ -352,7 +354,7 @@ func waitSavedPackages(t *testing.T, h *harness, i int) {
 	t.Helper()
 	deadline := time.Now().Add(time.Second)
 	for {
-		if _, ok := h.s.savedProxyPackages(i); ok {
+		if _, ok := h.s.savedPackages(i); ok {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -368,7 +370,7 @@ func TestPersistProxyPackagesInstanceGone(t *testing.T) {
 	if h.s.root.HasInstanceMeta(3) {
 		t.Fatal("fresh root already has instances.3")
 	}
-	err := h.s.persistProxyPackages(context.Background(), 3, []appPackage{{Package: "a.b", UID: 10100}})
+	err := h.s.persistPackages(context.Background(), 3, []appPackage{{Package: "a.b", UID: 10100}})
 	if !errors.Is(err, errInstanceGone) {
 		t.Fatalf("err %v, want errInstanceGone", err)
 	}
@@ -376,10 +378,10 @@ func TestPersistProxyPackagesInstanceGone(t *testing.T) {
 		t.Fatal("persist recreated instances.3")
 	}
 	seedInstanceMeta(t, h, 3)
-	if err := h.s.persistProxyPackages(context.Background(), 3, nil); err != nil {
+	if err := h.s.persistPackages(context.Background(), 3, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := h.s.savedProxyPackages(3); !ok {
+	if _, ok := h.s.savedPackages(3); !ok {
 		t.Fatal("snapshot not saved for an existing instance")
 	}
 }
@@ -399,7 +401,7 @@ func TestStopSavesProxyPackages(t *testing.T) {
 	h.f.mu.Lock()
 	n := len(h.f.shells)
 	h.f.mu.Unlock()
-	if _, ok := h.s.savedProxyPackages(3); ok || n != 0 {
+	if _, ok := h.s.savedPackages(3); ok || n != 0 {
 		t.Fatalf("forced stop read the guest (%d shells) or saved", n)
 	}
 
@@ -407,7 +409,7 @@ func TestStopSavesProxyPackages(t *testing.T) {
 	var graceful jobView
 	expect(t, h.do("POST", "/api/instances/3/stop", `{}`), http.StatusAccepted, &graceful)
 	h.waitJob(graceful.ID, stateIs(stateDone))
-	saved, ok := h.s.savedProxyPackages(3)
+	saved, ok := h.s.savedPackages(3)
 	if !ok || len(saved) != 2 || saved[0].Package != "com.example.tool" {
 		t.Fatalf("saved after graceful stop: %+v, %v", saved, ok)
 	}
@@ -430,18 +432,19 @@ func TestStartSavesProxyPackages(t *testing.T) {
 func TestProxyPackagesCachedOfflineNoShell(t *testing.T) {
 	h := newHarness(t, nil)
 	seedInstanceMeta(t, h, 4)
-	if err := h.s.persistProxyPackages(context.Background(), 4, []appPackage{{Package: "a.b", UID: 10100}}); err != nil {
+	if err := h.s.persistPackages(context.Background(), 4, []appPackage{{Package: "a.b", UID: 10100}}); err != nil {
 		t.Fatal(err)
 	}
 	expect(t, h.do("GET", "/api/instances", nil), 200, nil) // fills the hub's cache: instance 4 is offline
 	var got struct {
 		Packages []appPackage `json:"packages"`
+		Cached   bool         `json:"cached"`
 	}
 	expect(t, h.do("GET", "/api/instances/4/packages", nil), 200, &got)
 	h.f.mu.Lock()
 	n := len(h.f.shells)
 	h.f.mu.Unlock()
-	if len(got.Packages) != 1 || got.Packages[0].Package != "a.b" || n != 0 {
+	if !got.Cached || len(got.Packages) != 1 || got.Packages[0].Package != "a.b" || n != 0 {
 		t.Fatalf("packages %+v, shells %d", got.Packages, n)
 	}
 }

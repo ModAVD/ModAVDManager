@@ -33,7 +33,8 @@ func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 		Root               emu.RootInfo `json:"root"`
 		LiveScreenshots    bool         `json:"live_screenshots"`
 		BugReportSupported bool         `json:"bug_report_supported"`
-	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil})
+		GameSessions       bool         `json:"game_sessions,omitempty"`
+	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported && !HeadlessHost()})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -380,11 +381,12 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Launch *string `json:"launch"`
+		Game   bool    `json:"game"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	s.respondJob(w)(s.startInstanceJob(i, body.Launch))
+	s.respondJob(w)(s.startInstanceJob(i, body.Launch, body.Game))
 }
 
 // HeadlessHost reports whether the Linux manager has no display for either
@@ -395,7 +397,7 @@ func HeadlessHost() bool {
 
 // startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
 // an empty name is a bad name like any other, not "none").
-func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
+func (s *server) startInstanceJob(i int, launch *string, game bool) (jobView, error) {
 	var target *emu.AppTarget
 	if launch != nil {
 		t, err := emu.ParseAppTarget(*launch)
@@ -404,12 +406,18 @@ func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
 		}
 		target = &t
 	}
+	headless := HeadlessHost()
+	if game && target == nil {
+		return jobView{}, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
+	}
+	if game && (!emu.GameSessionsSupported || headless) {
+		return jobView{}, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
+	}
 	return s.startJob(kindStart, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		headless := HeadlessHost()
-		res, err := b.Start(ctx, i, emu.StartOptions{Window: !headless, Headless: headless, Progress: s.progressFn(j), Launch: target})
+		res, err := b.Start(ctx, i, emu.StartOptions{Window: !headless, Headless: headless, Progress: s.progressFn(j), Launch: target, Game: game})
 		if err == nil {
 			// The boot's after-boot work has completed. Refresh the package snapshot without extending the start job.
-			s.saveProxyPackagesAsync(b, i, packagesWait)
+			s.savePackagesAsync(b, i, packagesWait)
 		}
 		return res, err
 	})
@@ -451,7 +459,7 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 			s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在关机", i), Total: progressTotal})
 			if !body.Force {
 				// Android is still reachable here. A short snapshot attempt must never hold up normal shutdown.
-				s.saveProxyPackages(ctx, b, i, packagesSaveWait)
+				s.savePackages(ctx, b, i, packagesSaveWait)
 			}
 		}
 		if runtime.GOOS == "windows" {

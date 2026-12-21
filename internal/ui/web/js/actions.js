@@ -78,7 +78,11 @@ function notify(job) {
   else if (job.kind === 'bridge-restore' && r.next_bridge_restored) toast({ title: t('{who}已恢复原厂转译入口并开机', { who }) });
   else if (job.kind === 'bridge-restore') toast({ title: t('{who}已恢复执行桥并开机', { who }), text: t('已跳过这次更新。执行桥有新版本时会继续自动更新。') });
   else if (isBoot(job)) {
+    if (r.app && !r.app.ok) return toast({ tone: 'warn', title: t('{who}已开机，应用未能启动', { who }), text: r.app.message, advice: r.app.advice, action: activity });
+    if (r.game?.end) return toast({ tone: 'warn', title: t('{who}的游戏会话已中断', { who }), action: activity });
+    if (r.game?.window && r.game.window !== 'drawn') return toast({ tone: 'info', title: t('应用已到前台'), text: t('尚未确认游戏窗口已绘制，请查看模拟器画面'), action: activity });
     const w = Math.max((r.warnings || []).length, (job.warnings || []).length);
+    if (!w && r.game?.window === 'drawn') return toast({ title: t('{who}已启动游戏', { who }), text: r.app?.package });
     toast({ tone: w ? 'warn' : 'ok', title: t('{who}已开机', { who }), action: w ? activity : null,
       text: [r.first_boot && t('首次初始化已完成'), r.total_seconds && t('用时 {time}', { time: dur(r.total_seconds) }), w && t('有 {w} 个设置步骤没成功', { w })].filter(Boolean).join(comma()) });
   } else if (job.kind === 'components') toast({ title: t('组件补全完成'), text: t('已重新检查这台电脑。') });
@@ -158,9 +162,11 @@ let onStartQueued;
 export function setOnStartQueued(fn) { onStartQueued = fn; }
 
 // the manager boots with the window only (the server makes it so); there is no restart and no headless boot here
-export async function start(i) {
+export const start = i => queueStart(i, {});
+export const play = (i, launch) => queueStart(i, { launch, game: true });
+async function queueStart(i, body) {
   const inst = instance(i);
-  const job = await run(i, 'start', {});
+  const job = await run(i, 'start', body);
   if (job) onStartQueued?.(inst); // the boot job is already running; never wait for the hint
   return job;
 }

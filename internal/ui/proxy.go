@@ -3,12 +3,9 @@ package ui
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,8 +13,6 @@ import (
 	"modavd/internal/appproxy"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
-	"modavd/internal/jsonord"
-	"modavd/internal/report"
 )
 
 // The per-app proxy (ModAVD/ModAVD#81) in the manager: the endpoints of its dialog, and the 代理 mark on the cards of
@@ -26,13 +21,8 @@ import (
 // instance's state or setting changes.
 
 const (
-	proxyEvery       = 30 * time.Second
-	proxyCheckWait   = 20 * time.Second
-	packagesWait     = 15 * time.Second
-	packagesSaveWait = 3 * time.Second
-	// gmsPackage is the one system app the dialog offers: Google sign-in in a game goes through it.
-	gmsPackage = "com.google.android.gms"
-	gmsName    = "Google Play 服务"
+	proxyEvery     = 30 * time.Second
+	proxyCheckWait = 20 * time.Second
 )
 
 // proxyMark is how the per-app proxy of a running instance is doing, for its card and the dialog.
@@ -384,212 +374,4 @@ func (s *server) handleProxyProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
-}
-
-// appPackage is one app the dialog offers for the list.
-type appPackage struct {
-	Package string `json:"package"`
-	Name    string `json:"name"` // a game's Chinese name (report.GameName), 「Google Play 服务」; "" for the others
-	UID     int    `json:"uid"`
-	System  bool   `json:"system"` // Google Play 服务, the one system app offered
-}
-
-// packagesCmd lists the third-party apps, then (after the marker) Google Play 服务 when it is there; `pm list
-// packages` matches names by substring, so the second part is filtered to the exact name.
-const packagesCmd = "pm list packages -3 -U; echo " + systemMarker + "; pm list packages -s -U " + gmsPackage
-
-const systemMarker = "--modavd-system--"
-
-func notRunning(i int) error {
-	// 409 per API.md, as for the screenshot
-	return errs.Newf(errs.Busy, "实例 %d 没有开机", i).WithAdvice("开机后才能列出装了哪些应用；没开机时可以手填包名")
-}
-
-func proxyPackagesValue(pkgs []appPackage) *jsonord.Value {
-	items := make([]*jsonord.Value, 0, len(pkgs))
-	for _, p := range pkgs {
-		o := jsonord.NewObject()
-		o.Obj().Set("package", jsonord.NewString(p.Package))
-		o.Obj().Set("name", jsonord.NewString(p.Name))
-		o.Obj().Set("uid", jsonord.NewInt(int64(p.UID)))
-		o.Obj().Set("system", jsonord.NewBool(p.System))
-		items = append(items, o)
-	}
-	return jsonord.NewArray(items...)
-}
-
-// savedProxyPackages reads the last complete guest package list. A present empty array is a valid observation of a
-// guest with no matching packages, so the bool distinguishes it from an instance that has never been observed.
-func (s *server) savedProxyPackages(i int) ([]appPackage, bool) {
-	items := s.root.InstanceMeta(i).Get(appproxy.PackagesMetaKey).Items()
-	if items == nil {
-		return nil, false
-	}
-	pkgs := make([]appPackage, 0, len(items))
-	for _, item := range items {
-		o := item.Obj()
-		if o == nil {
-			return nil, false
-		}
-		name, nameOK := o.Get("package").Str()
-		uid, uidOK := o.Get("uid").Int()
-		system, systemOK := o.Get("system").BoolVal()
-		if !nameOK || !uidOK || !systemOK || !appproxy.ValidPackage(name) || uid < 0 || uid > int64(^uint32(0)) {
-			return nil, false
-		}
-		display, _ := o.Get("name").Str()
-		pkgs = append(pkgs, appPackage{Package: name, Name: display, UID: int(uid), System: system})
-	}
-	return pkgs, true
-}
-
-// errInstanceGone: instances.<i> is not in mas-avd.json (deleted meanwhile); EditInstanceMetaContext hands fn an empty
-// object then, and writing the snapshot into it would bring the deleted instance's entry back.
-var errInstanceGone = errors.New("instance metadata is gone")
-
-func (s *server) persistProxyPackages(ctx context.Context, i int, pkgs []appPackage) error {
-	return s.root.EditInstanceMetaContext(ctx, i, func(meta *jsonord.Obj) error {
-		if meta.Len() == 0 {
-			return errInstanceGone
-		}
-		meta.Set(appproxy.PackagesMetaKey, proxyPackagesValue(pkgs))
-		return nil
-	})
-}
-
-// saveProxyPackages is deliberately best effort. It is called beside lifecycle work, and a guest or metadata
-// failure must never turn a successful boot, shutdown or dialog request into an error.
-func (s *server) saveProxyPackages(ctx context.Context, b backend, i int, timeout time.Duration) {
-	res, err := b.Shell(ctx, i, packagesCmd, timeout)
-	if err != nil {
-		s.log.Debugf("实例 %d 记应用名单时读不到客体: %v", i, err)
-		return
-	}
-	pkgs, ok := parsePackages(res.Output)
-	if !ok {
-		s.log.Debugf("实例 %d 记应用名单时客体输出不完整", i)
-		return
-	}
-	writeCtx, cancel := context.WithTimeout(ctx, packagesSaveWait)
-	defer cancel()
-	if err := s.persistProxyPackages(writeCtx, i, pkgs); err != nil && !errors.Is(err, errInstanceGone) {
-		s.log.Debugf("实例 %d 记应用名单失败: %v", i, err)
-	}
-}
-
-func (s *server) saveProxyPackagesAsync(b backend, i int, timeout time.Duration) {
-	go func() {
-		ctx, cancel := context.WithTimeout(s.ctx, timeout)
-		defer cancel()
-		s.saveProxyPackages(ctx, b, i, timeout)
-	}()
-}
-
-func (s *server) persistProxyPackagesAsync(i int, pkgs []appPackage) {
-	go func() {
-		ctx, cancel := context.WithTimeout(s.ctx, packagesSaveWait)
-		defer cancel()
-		if err := s.persistProxyPackages(ctx, i, pkgs); err != nil && !errors.Is(err, errInstanceGone) {
-			s.log.Debugf("实例 %d 记应用名单失败: %v", i, err)
-		}
-	}()
-}
-
-// handleProxyPackages is GET /api/instances/{i}/packages: the apps the dialog lists, from the running guest.
-func (s *server) handleProxyPackages(w http.ResponseWriter, r *http.Request) {
-	i, ok := pathIndex(w, r)
-	if !ok {
-		return
-	}
-	// A recent list that says it is not booted saves an adb call (pm needs Android up anyway).
-	if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok && !in.Booted {
-		if pkgs, found := s.savedProxyPackages(i); found {
-			writeJSON(w, http.StatusOK, struct {
-				Packages []appPackage `json:"packages"`
-			}{pkgs})
-			return
-		}
-		writeError(w, notRunning(i))
-		return
-	}
-	res, err := s.mgr.Shell(r.Context(), i, packagesCmd, packagesWait)
-	if err != nil {
-		if errs.CodeOf(err) == errs.Unsupported { // emu: not running
-			if pkgs, found := s.savedProxyPackages(i); found {
-				writeJSON(w, http.StatusOK, struct {
-					Packages []appPackage `json:"packages"`
-				}{pkgs})
-				return
-			}
-			err = notRunning(i)
-		}
-		writeError(w, err)
-		return
-	}
-	pkgs, ok := parsePackages(res.Output)
-	if !ok {
-		writeError(w, errs.Newf(errs.Internal, "列不出实例 %d 装的应用：%s", i, orText(clip(strings.TrimSpace(res.Output), 300), "没有输出")))
-		return
-	}
-	s.persistProxyPackagesAsync(i, pkgs)
-	writeJSON(w, http.StatusOK, struct {
-		Packages []appPackage `json:"packages"`
-	}{pkgs})
-}
-
-// parsePackages reads packagesCmd's output ("package:<name> uid:<uid>" lines). false when the shell did not get to the
-// marker, or pm said something other than packages for the third-party part (it fails while Android is not up); a
-// guest with no third-party app at all says nothing there. Games gameNames knows come first, then by name; the system
-// app last.
-func parsePackages(out string) ([]appPackage, bool) {
-	pkgs := []appPackage{}
-	system, marker, other := false, false, false
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == systemMarker {
-			system, marker = true, true
-			continue
-		}
-		rest, found := strings.CutPrefix(line, "package:")
-		if !found {
-			other = other || (line != "" && !system)
-			continue
-		}
-		name, uid, _ := strings.Cut(rest, " uid:")
-		name = strings.TrimSpace(name)
-		if !appproxy.ValidPackage(name) || (system && name != gmsPackage) {
-			continue
-		}
-		// "uid:10123", or "uid:10123,1010123" with more users
-		uid = strings.TrimSpace(uid)
-		if k := strings.IndexFunc(uid, func(r rune) bool { return r < '0' || r > '9' }); k >= 0 {
-			uid = uid[:k]
-		}
-		p := appPackage{Package: name, System: system}
-		p.UID, _ = strconv.Atoi(uid)
-		p.Name, _ = report.GameName(name)
-		if system {
-			p.Name = gmsName
-		}
-		pkgs = append(pkgs, p)
-	}
-	if !marker || (other && !slices.ContainsFunc(pkgs, func(p appPackage) bool { return !p.System })) {
-		return nil, false
-	}
-	slices.SortStableFunc(pkgs, func(a, b appPackage) int {
-		rank := func(p appPackage) int {
-			switch {
-			case p.System:
-				return 2
-			case p.Name != "":
-				return 0
-			}
-			return 1
-		}
-		if d := rank(a) - rank(b); d != 0 {
-			return d
-		}
-		return strings.Compare(a.Package, b.Package)
-	})
-	return pkgs, true
 }
