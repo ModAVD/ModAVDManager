@@ -460,7 +460,7 @@ async function load(entry, stubs, context = {}) {
   async function get(name) {
     if (cache.has(name)) return cache.get(name);
     const values = stubs[name];
-    const extra = name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems, shoot };' : '';
+    const extra = name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems, shoot, tick, cards };' : '';
     let text = '';
     if (!values) {
       if (!sources.has(name)) sources.set(name, readFile(new URL(name, base), 'utf8'));
@@ -1264,7 +1264,7 @@ async function cardPage(calls, starts, context = {}) {
     ...context,
     IntersectionObserver: class { observe() {} unobserve() {} },
     addEventListener: noop,
-    document: { getElementById: () => new Element('input'), addEventListener: noop },
+    document: { getElementById: () => new Element('input'), addEventListener: noop, visibilityState: 'visible', hasFocus: () => true, querySelector: () => null },
   });
 }
 
@@ -1309,10 +1309,31 @@ test('the regular page still asks before restoring the bridge from the screen or
   assert.deepEqual(starts, []);
 });
 
+const desktopHost = {
+  start: noop, stop: noop, resumeCreate: noop, copy: noop, menu: () => [], activity: noop,
+  openViewer: noop, frame: () => ({ status: 204 }),
+};
+
+test('desktop requires a complete adapter and owns boot checks', async () => {
+  const starts = [];
+  const m = await cardPage([], []);
+  assert.throws(() => m.mod.initGrid(new Element('div'), { ...desktopHost, menu: null }), /menu/);
+  m.mod.initGrid(new Element('div'), { ...desktopHost, start: i => starts.push(i) });
+  m.S.check = { ready: false, items: [], components: [] };
+  const card = m.mod.makeCard(3);
+  const inst = { index: 3, initialized: true, status: 'offline' };
+  m.mod.updateCard(card, inst);
+  await card.screen.dispatch('click');
+  await card.primary.dispatch('click');
+  assert.deepEqual(starts, [3, 3]);
+  assert.deepEqual(Array.from(m.mod.summaryParts({ instances: [inst] })[0]), ['idle', 1, '已关机']);
+});
+
 test('desktop cards send actions to the adapter', async () => {
   const starts = [], actions = [];
   const m = await cardPage([], starts);
   m.mod.initGrid(new Element('div'), {
+    ...desktopHost,
     start: i => actions.push(['start', i]),
     stop: i => actions.push(['stop', i]),
     openViewer: i => actions.push(['view', i]),
@@ -1340,6 +1361,7 @@ test('a pending desktop frame cannot occupy the new session, even when the id is
   const pending = [];
   const m = await cardPage([], []);
   m.mod.initGrid(new Element('div'), {
+    ...desktopHost,
     frame: (row, signal) => new Promise(resolve => pending.push({ signal, resolve })),
   });
   const card = m.mod.makeCard(3);
@@ -1365,19 +1387,58 @@ test('a pending desktop frame cannot occupy the new session, even when the id is
 });
 
 test('unresponsive native frame requests time out and back off', async () => {
-  const timeout = new AbortController();
+  let timeout;
   const m = await cardPage([], [], {
-    AbortSignal: { any: signals => AbortSignal.any(signals), timeout: () => timeout.signal },
+    setTimeout: (fn, ms) => { assert.equal(ms, 8000); timeout = fn; return 1; },
   });
-  m.mod.initGrid(new Element('div'), { frame: () => new Promise(() => {}) });
+  m.mod.initGrid(new Element('div'), { ...desktopHost, frame: () => new Promise(() => {}) });
   const card = m.mod.makeCard(3);
   m.mod.updateCard(card, { index: 3, initialized: true, running: true, status: 'online', session: 42 });
   const pending = m.mod.shoot(card);
-  timeout.abort();
+  timeout();
   await pending;
   assert.equal(card.inflight, false);
   assert.equal(card.fail, 1);
   assert.ok(card.next > Date.now());
+});
+
+test('a desktop 409 survives polling and a completed capture releases its timer and listener', async () => {
+  let captures = 0, timers = 0, listeners = 0;
+  class Capture extends AbortController {
+    constructor() {
+      super();
+      const s = this.signal;
+      const add = s.addEventListener.bind(s), remove = s.removeEventListener.bind(s);
+      s.addEventListener = (...args) => { listeners++; add(...args); };
+      s.removeEventListener = (...args) => { listeners--; remove(...args); };
+    }
+  }
+  const m = await cardPage([], [], {
+    AbortController: Capture, AbortSignal: {},
+    setTimeout: () => ++timers, clearTimeout: () => timers--,
+  });
+  m.mod.initGrid(new Element('div'), { ...desktopHost, frameInterval: 0, frame: () => {
+    captures++;
+    return { status: 409 };
+  } });
+  const card = m.mod.makeCard(3);
+  card.visible = true;
+  m.mod.cards.set(3, card);
+  const refresh = session => {
+    const row = { index: 3, initialized: true, running: true, status: 'online', session };
+    m.S.list = { instances: [row] };
+    m.mod.updateCard(card, row);
+    m.mod.tick();
+  };
+  refresh(7);
+  await turns();
+  assert.equal(card.next, card.last);
+  refresh(7);
+  await turns();
+  assert.equal(captures, 1);
+  refresh(8);
+  await turns();
+  assert.deepEqual([captures, timers, listeners], [2, 0, 0]);
 });
 
 test('late desktop frames cannot display, hold or delay the next session', async () => {
@@ -1387,7 +1448,7 @@ test('late desktop frames cannot display, hold or delay the next session', async
     URL: { createObjectURL: b => b, revokeObjectURL: url => revoked.push(url) },
     Image: class { async decode() { decode(); } },
   });
-  m.mod.initGrid(new Element('div'), { frame: row => frame(row), frameInterval: 5000 });
+  m.mod.initGrid(new Element('div'), { ...desktopHost, frame: row => frame(row), frameInterval: 5000 });
   const card = m.mod.makeCard(3);
   card.el.isConnected = true;
   let session = 0;
@@ -1413,6 +1474,10 @@ test('late desktop frames cannot display, hold or delay the next session', async
     await pending;
     ready();
   }
+  frame = row => ({ ok: true, blob: async () => { restart(); return row.session; } });
+  await m.mod.shoot(card);
+  ready();
+  assert.deepEqual(revoked, []);
   // A session can change after a blob URL is allocated but before decode finishes.
   frame = image;
   const stale = session;
@@ -1422,12 +1487,15 @@ test('late desktop frames cannot display, hold or delay the next session', async
   assert.deepEqual(revoked, [stale]);
   decode = noop;
   const current = session;
+  frame = row => ({ ...image(row), headers: { get: () => 'live' } });
   await m.mod.shoot(card);
+  assert.equal(card.frameID, 'live');
   assert.equal(card.url, current);
   assert.equal(card.next - card.last, 5000);
   restart();
   ready();
   assert.deepEqual(revoked, [stale, current]);
+  assert.equal(card.frameID, null);
 });
 
 // ---- the page itself: index.html, app.js, app.css, dom.js
@@ -1456,7 +1524,7 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
       if (route === '/api/jobs') return Promise.resolve({jobs: []});
       throw Error('unexpected network request ' + route);
     } }, connectEvents: callbacks => { events = callbacks; return {}; } },
-    'cards.js': mocks('initGrid renderGrid viewState setView'),
+    'cards.js': { ...mocks('initGrid renderGrid setView'), summaryParts: () => [] },
     'bootgate.js': mocks('setBootGateOpeners'), 'classic-hint.js': mocks('maybeShowClassicHint'),
     'forms.js': mocks('openCreate openSettings openDelete openDeleteMany'), 'diagnostics.js': mocks('openComponentFetch'),
     'proxy.js': mocks('openProxy'), 'panels.js': mocks('runCheck openFeedback openComponents openActivity renderComponentsChip renderFeedbackChip'),

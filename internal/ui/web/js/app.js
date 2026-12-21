@@ -4,8 +4,8 @@ import { t, translateStatic } from './i18n.js'; // first: it loads the locale (a
 import { h, icon, btn, setText, attr, hydrateIcons } from './dom.js';
 import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
-import { initUI, toast, radioRow, summaryParts } from './ui.js';
-import { initGrid, renderGrid, viewState, setView } from './cards.js';
+import { initUI, toast, radioRow } from './ui.js';
+import { initGrid, renderGrid, summaryParts, setView } from './cards.js';
 import { setBootGateOpeners } from './bootgate.js';
 import { maybeShowClassicHint } from './classic-hint.js';
 import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
@@ -126,7 +126,7 @@ function render() {
   const failed = !list && S.loadError;
   if (list) {
     setText($('instCount'), t('{n} 台', { n: list.instances.length }));
-    const parts = summaryParts(list, viewState);
+    const parts = summaryParts(list);
     if (changed('sum', parts.join('|'))) $('summary').replaceChildren(...parts.map(([tone, k, label]) => h('span', { class: 'sum-item tone-' + tone, text: `${k} ${label}` })));
     const full = list.instances.length >= 9;
     attr($('createBtn'), 'aria-disabled', full || null);

@@ -1199,7 +1199,7 @@ async function shotHarness() {
   c.el.isConnected = true;
   const map = h.cardsMap();
   map.set(3, c);
-  return { h, c, live, shots, revoked, tick: () => h.tickCards() };
+  return { h, c, live, shots, revoked, allocated: () => n, tick: () => h.tickCards() };
 }
 
 test('card thumbnails use physical pixels and retain the displayed image on an unchanged frame', async () => {
@@ -1255,7 +1255,7 @@ test('a card that enters 关机中 loses its thumbnail and is not polled again',
 });
 
 test('a frame still in flight when the card enters 关机中 is discarded', async () => {
-  const { h, c, live, shots, revoked, tick } = await shotHarness();
+  const { h, c, live, shots, revoked, allocated, tick } = await shotHarness();
   tick();
   assert.equal(shots.length, 1);
   h.patchCard(c, { ...live, busy: 'stopping' });
@@ -1263,7 +1263,8 @@ test('a frame still in flight when the card enters 关机中 is discarded', asyn
   await turn(); await turn();
   assert.equal(c.url, null);
   assert.ok(!c.screen.className.split(' ').includes('has-shot'));
-  assert.deepEqual(revoked, ['blob:1'], 'the late frame is released');
+  assert.equal(allocated(), 0, 'a late frame never allocates a blob URL');
+  assert.deepEqual(revoked, []);
   assert.equal(c.inflight, false);
 });
 

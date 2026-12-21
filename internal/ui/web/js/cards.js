@@ -50,6 +50,12 @@ export function androidBadgeText(inst, digits = ANDROID_BADGE_DIGITS) {
 // while the regular page keeps using its HTTP handlers.
 let desktop;
 export function initGrid(el, adapter = null) {
+  // Mixing a partial native bridge with HTTP actions can target a different instance.
+  if (adapter !== null) {
+    for (const action of ['start', 'stop', 'resumeCreate', 'copy', 'openViewer', 'activity', 'menu', 'frame']) {
+      if (typeof adapter[action] !== 'function') throw new TypeError('Missing desktop action: ' + action);
+    }
+  }
   desktop = adapter;
   grid = el;
   io = new IntersectionObserver((es) => {
@@ -59,7 +65,7 @@ export function initGrid(el, adapter = null) {
   setInterval(tick, 250);
   addEventListener('focus', tick);
   document.addEventListener('visibilitychange', tick);
-  $apk().addEventListener('change', () => {
+  if (!desktop) $apk().addEventListener('change', () => {
     const f = $apk().files[0];
     $apk().value = '';
     if (f) A.install(Number($apk().dataset.index), f);
@@ -107,6 +113,12 @@ export function viewState(inst) {
   }
   if (failed && key === 'offline' && (failed.kind === 'start' || failed.kind === 'bridge-restore')) key = 'error';
   return { key, job, kind, failed };
+}
+
+export function summaryParts(list) {
+  const c = { online: 0, starting: 0, stopping: 0, offline: 0, creating: 0, createfail: 0 };
+  for (const inst of list.instances) c[viewState(inst).key.replace('error', 'offline')]++;
+  return [['ok', c.online, t('运行中')], ['warn', c.starting, t('开机中')], ['warn', c.creating, t('新建中')], ['warn', c.stopping, t('关机中')], ['err', c.createfail, t('新建失败')], ['idle', c.offline, t('已关机')]].filter((p) => p[1]);
 }
 
 // The viewer's one condition (ModAVD/ModAVD#663): the screen opens it exactly then. 显示 follows it and adds one more
@@ -159,7 +171,7 @@ function makeCard(i) {
   const c = { i, url: null, next: 0, last: 0, fail: 0, visible: false };
   const actions = desktop || A;
   const start = () => desktop ? desktop.start(i) : startOrRestore(c.inst);
-  const viewer = desktop?.openViewer || openViewer;
+  const viewer = desktop ? index => desktop.openViewer(index) : openViewer;
   const view = () => { if (c.inst.status === 'online') viewer(i); };
   const menu = () => ui.openMenu(c.more, desktop ? desktop.menu(c.inst) : menuItems(c));
   c.img = h('img', { class: 'shot', alt: '', draggable: 'false' });
@@ -171,7 +183,11 @@ function makeCard(i) {
   // decoration only: the screen itself is the button (a nested button would open the viewer twice)
   c.peek = h('span', { class: 'peek', 'aria-hidden': 'true' }, icon('screen'));
   // 开机失败 and 新建失败: to the task in 问题反馈, landed on the way a click on the glowing 问题反馈 lands on a failure
-  const showFailure = () => { if (c.failure) (desktop?.activity || panels.openActivity)(c.failure.job, c.failure.inst); };
+  const showFailure = () => {
+    if (!c.failure) return;
+    if (desktop) desktop.activity(c.failure.job, c.failure.inst);
+    else panels.openActivity(c.failure.job, c.failure.inst);
+  };
   const activateScreen = () => {
     if (!c.inst) return;
     // 开机失败 and 新建失败: the screen is the way to 问题反馈 at that task (开机 and 重试初始化 are in 更多)
@@ -432,7 +448,7 @@ function updateCard(c, inst) {
   c.view.title = live ? t('实时画面，可以点按') : t('开机后才能看画面');
 
   // The boot gate of this instance's engine (bootgate.js): the check's own result is the classic engine's.
-  const gate = bootGate(inst);
+  const gate = desktop ? null : bootGate(inst);
   const blocked = !!gate;
   // Root blocked only keeps its 组件 way in when the engine could boot at all: opening 组件 does not help an
   // engine this version cannot boot.
@@ -706,7 +722,7 @@ function tick() {
   if (!live && !focused) return;
   for (const c of cards.values()) {
     if (!shotAllowed(c) || c.inflight || !c.visible) continue;
-    if (c.hold && c.hold === S.list) continue;
+    if (c.hold && (c.hold === true || c.hold === S.list)) continue;
     let due = c.next;
     if (!focused && !c.fail) due = Math.max(c.next, c.last + SHOT_EVERY_UNFOCUSED);
     if (now >= due) shoot(c);
@@ -723,11 +739,19 @@ function cancelDesktopFrame(c) {
 // The host can release the capture immediately on abort. Bound the wait
 // even for adapters which cannot cancel a native call already in progress.
 async function desktopFrame(row, request) {
-  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(8000)]);
+  const { signal } = request;
+  const timeout = setTimeout(() => request.abort(), 8000);
+  let onAbort;
   const canceled = new Promise((_, reject) => {
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
   });
-  return Promise.race([desktop.frame(row, signal), canceled]);
+  try {
+    return await Promise.race([desktop.frame(row, signal), canceled]);
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', onAbort);
+  }
 }
 
 async function shoot(c) {
@@ -748,7 +772,9 @@ async function shoot(c) {
       : await fetch(path, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (c.inflight !== request) return;
     if (res.status === 409) {
-      c.hold = S.list;
+      // Polling hosts replace S.list even for unchanged rows. A desktop session
+      // must change on restart. An offline event also clears the hold in updateCard.
+      c.hold = desktop && c.session != null ? true : S.list;
       dropShot(c);
       ok = true;
       return;
@@ -758,7 +784,9 @@ async function shoot(c) {
       return;
     }
     if (!res.ok) return;
-    url = URL.createObjectURL(await res.blob());
+    const blob = await res.blob();
+    if (!shotAllowed(c) || !c.el.isConnected || c.inflight !== request) return;
+    url = URL.createObjectURL(blob);
     // decode off screen first: the swap never shows a blank frame, and a broken image counts as a failure
     const im = new Image();
     im.src = url;
@@ -782,7 +810,7 @@ async function shoot(c) {
       if (ok) {
         c.fail = 0;
         c.last = Date.now();
-        c.next = c.last + (desktop?.frameInterval || (S.info?.live_screenshots === false ? 5000 : SHOT_EVERY));
+        c.next = c.last + (desktop?.frameInterval ?? (S.info?.live_screenshots === false ? 5000 : SHOT_EVERY));
       } else {
         dropShot(c);
         c.fail++;
@@ -793,10 +821,10 @@ async function shoot(c) {
 }
 
 function dropShot(c) {
+  c.frameID = null;
   if (!c.url) return;
   URL.revokeObjectURL(c.url);
   c.url = null;
-  c.frameID = null;
   c.img.removeAttribute('src');
   c.img.classList.remove('portrait');
   c.screen.classList.remove('has-shot');

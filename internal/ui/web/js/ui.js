@@ -261,10 +261,3 @@ export function radioRow(el, apply) {
   });
   return set;
 }
-
-export function summaryParts(list, viewState) {
-  const c = { online: 0, starting: 0, stopping: 0, offline: 0, creating: 0, createfail: 0 };
-  for (const inst of list.instances) c[viewState(inst).key.replace('error', 'offline')]++;
-  const parts = [['ok', c.online, t('运行中')], ['warn', c.starting, t('开机中')], ['warn', c.creating, t('新建中')], ['warn', c.stopping, t('关机中')], ['err', c.createfail, t('新建失败')], ['idle', c.offline, t('已关机')]].filter((p) => p[1]);
-  return parts;
-}
