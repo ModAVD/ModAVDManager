@@ -69,6 +69,9 @@ type EngineDiskCaps struct {
 // the page's create form offers it and its options.
 type EngineOption struct {
 	Kind string `json:"kind"`
+	// DataEncryptionOption: a new instance of this engine can have plaintext /data (the default), so the create
+	// form shows the 数据盘加密 switch. True only on Windows Next Android 17 Google Play.
+	DataEncryptionOption bool `json:"data_encryption_option,omitempty"`
 	EngineCaps
 }
 

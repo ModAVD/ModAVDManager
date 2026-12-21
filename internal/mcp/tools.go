@@ -225,7 +225,7 @@ func toolDefs() []*toolDef {
 						"in GB. Omitted: automatic data disk (%d GB from the start; the disk image is sparse, so the host only "+
 						"pays for what is written).", avd.AutoDataPartitionGB)}},
 				{"data_encryption", false, map[string]any{"type": "string", "enum": []string{avd.DataEncryptionEncrypted, avd.DataEncryptionNone},
-					"description": "New Windows Next Android 17 Google Play instances only: none stores /data as plaintext. Omitted keeps encryption; cannot be changed after creation."}},
+					"description": "/data encryption of the new instance. Omitted: unencrypted (plaintext) on Windows Next Android 17 Google Play instances, encrypted on any other. encrypted turns encryption on; none on an unsupported instance is an error. Cannot be changed after creation."}},
 				createFPS,
 				resolutionProp("Display preset: 1080 = 1920×1080 / DPI 280 (default), 720 = 1280×720 / DPI 240."),
 				dpiProp("Display density; 0 (default) = the resolution's own (720p 240, 1080p 280)."),

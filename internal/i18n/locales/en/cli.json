@@ -686,6 +686,6 @@
   "，用时 %.1f 秒": ", took %.1f s",
   "，自 %v": ", since %v",
   "；上次连上是 %v": "; last connected %v",
-  "新建实例：none 只关闭 Windows 新引擎 Android 17 Google Play 的 /data 加密": "New instances: none disables /data encryption for Windows Next Android 17 Google Play.",
+  "新建实例：Windows 新引擎 Android 17 Google Play 默认不加密 /data；写 encrypted 改回加密，none 在其他实例上会报错": "New instances: /data is unencrypted by default on Windows Next Android 17 Google Play; encrypted turns encryption back on, none is an error on other instances.",
   "--data-encryption 只能写 encrypted 或 %q": "--data-encryption accepts encrypted or %q"
 }

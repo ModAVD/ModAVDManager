@@ -1365,6 +1365,42 @@ test('the new-instance dialog offers the performance presets and sends the selec
   assert.equal(post.body.dpi, 280);
 });
 
+// The 数据盘加密 switch of the create form: only where the back end says the engine can leave /data plaintext, off by
+// default (nothing is sent, the back end default is plaintext), on sends data_encryption 'encrypted'.
+test('the new-instance dialog: data disk encryption switch is hidden when unsupported, off by default, and sends encrypted when on', async () => {
+  const report = () => ({ engine: 'next', components: [
+    { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] });
+  const open = async (option) => {
+    const h = await settingsHarness({ running: false, get: report });
+    h.state.list.engines = [{ kind: 'next', data_encryption_option: option }];
+    h.forms.openCreate();
+    return { h, create: h.dialogs.at(-1) };
+  };
+  const post = (h) => h.requests.find((x) => x.method === 'POST' && x.path === '/api/instances');
+
+  let { h, create } = await open(undefined);
+  assert.equal(create.form.querySelector('#c-encrypt'), null, 'hidden when the back end does not offer it');
+  assert.doesNotMatch(create.options.body.textContent, /数据盘加密/);
+  create.options.onSubmit();
+  await turn(); await turn(); await turn();
+  assert.equal(post(h).body.data_encryption, undefined);
+
+  ({ h, create } = await open(true));
+  const box = create.form.querySelector('#c-encrypt');
+  assert.equal(box.checked, false, 'off by default');
+  const text = create.options.body.textContent;
+  assert.ok(text.includes('数据盘加密') && text.includes('关闭时 /data 以明文保存，可在电脑上直接读取和修复；建好后不能更改'), text);
+  create.options.onSubmit();
+  await turn(); await turn(); await turn();
+  assert.equal(post(h).body.data_encryption, undefined, 'off sends nothing: the back end default');
+
+  ({ h, create } = await open(true));
+  create.form.querySelector('#c-encrypt').checked = true;
+  create.options.onSubmit();
+  await turn(); await turn(); await turn();
+  assert.equal(post(h).body.data_encryption, 'encrypted');
+});
+
 test('legacy DPI shows the effective value and is omitted when another setting changes', async () => {
   for (const dpi_setting of [undefined, 0]) {
     const h = await settingsHarness({ config: { resolution: 720, dpi_setting } });

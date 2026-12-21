@@ -99,7 +99,7 @@ var (
 	optEngine          = flagSpec{"engine", kindString, "classic|next", "引擎：status 可看 classic 经典或 next Android 17 新引擎；fetch 只补全 next（只支持 Windows）"}
 	optCPU             = flagSpec{"cpu", kindInt, "N", "核数：2 / 4 / 6"}
 	optDataGB          = flagSpec{"data-gb", kindString, "auto|N", "数据盘：auto 自动扩盘（默认），或指定大小 16–512 GB"}
-	optDataEncryption  = flagSpec{"data-encryption", kindString, "encrypted|none", "新建实例：none 只关闭 Windows 新引擎 Android 17 Google Play 的 /data 加密"}
+	optDataEncryption  = flagSpec{"data-encryption", kindString, "encrypted|none", "新建实例：Windows 新引擎 Android 17 Google Play 默认不加密 /data；写 encrypted 改回加密，none 在其他实例上会报错"}
 	optResolution      = flagSpec{"resolution", kindInt, "", "分辨率：1080 / 720，DPI 随档位切换；新建默认 1080"}
 	optDPI             = flagSpec{"dpi", kindString, "auto|N", "DPI：auto 跟随分辨率（720p 240、1080p 280，默认），或 160 / 240 / 280 / 320 / 400 / 480"}
 	optOrientation     = flagSpec{"orientation", kindString, "landscape|portrait", "方向：landscape 横屏（默认），portrait 竖屏（MAA 等自动化任务要横屏）"}
@@ -801,10 +801,8 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 	req.DataPartitionGB = gb
 	if inv.isSet("data-encryption") {
 		v := strings.ToLower(strings.TrimSpace(inv.strOpt("data-encryption")))
-		if v == avd.DataEncryptionEncrypted {
-			v = ""
-		}
-		if v != avd.DataEncryptionNone && v != "" {
+		// "encrypted" stays as written: an explicit choice, unlike an empty value (= not given)
+		if v != avd.DataEncryptionNone && v != avd.DataEncryptionEncrypted && v != "" {
 			return req, errs.Newf(errs.InvalidArgument, "--data-encryption 只能写 encrypted 或 %q", avd.DataEncryptionNone)
 		}
 		req.DataEncryption = &v

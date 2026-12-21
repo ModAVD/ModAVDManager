@@ -139,7 +139,7 @@ func (m *Manager) engineOptions() []EngineOption {
 	var out []EngineOption
 	for _, k := range []engine.Kind{engine.Next} {
 		if spec, ok := engine.For(k); ok && engine.Offered(spec) {
-			out = append(out, EngineOption{Kind: string(k), EngineCaps: engineCaps(k)})
+			out = append(out, EngineOption{Kind: string(k), EngineCaps: engineCaps(k), DataEncryptionOption: avd.DataEncryptionConfigurable(k)})
 		}
 	}
 	return out
