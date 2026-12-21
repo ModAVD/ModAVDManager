@@ -10,7 +10,11 @@ int main(void) {
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(50, 50, 100, 80)
                                                       styleMask:NSWindowStyleMaskTitled
                                                         backing:NSBackingStoreBuffered defer:NO];
-        dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter]
+            addObserverForName:NSApplicationDidFinishLaunchingNotification
+                        object:NSApp
+                         queue:nil
+                    usingBlock:^(NSNotification *note) {
             [window makeKeyAndOrderFront:nil];
             [NSApp hide:nil];
             __block BOOL ready = NO;
@@ -30,7 +34,7 @@ int main(void) {
                         NSApp.hidden, window.visible);
                 exit(1);
             });
-        });
+        }];
         [NSApp run];
     }
     return 1;
