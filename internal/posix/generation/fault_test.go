@@ -8,10 +8,146 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
+
+func TestRebuildUsesTheSameStrictV1Decoder(t *testing.T) {
+	for _, tc := range []struct{ name, from, to string }{
+		{"extra", `"bad":[]`, `"bad":[],"extra":true`},
+		{"missing nullable", `"previous_stable":null,`, ""},
+		{"case", `"active_commit_id"`, `"ACTIVE_COMMIT_ID"`},
+		{"nested", `"manager_id":`, `"unknown":"v","manager_id":`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fixture(t)
+			a := install(t, s, pair("a"))
+			path := s.control(activeFile)
+			raw := strings.Replace(string(contents(t, path)), tc.from, tc.to, 1)
+			must(t, os.WriteFile(path, []byte(raw), 0600))
+			if _, err := s.state(); !errors.Is(err, ErrInvalid) {
+				t.Fatal("fixture not rejected", err)
+			}
+			got, err := s.Recover(t.Context())
+			if err != nil || got.Generation != a.Generation || got.CommitID == a.CommitID {
+				t.Fatal("recovery", got, err)
+			}
+			backups, err := filepath.Glob(s.control("damaged-*.json"))
+			must(t, err)
+			if len(backups) != 1 || string(contents(t, backups[0])) != raw {
+				t.Fatal("did not preserve damaged v1 bytes")
+			}
+		})
+	}
+}
+
+func TestRebuildRejectsAmbiguousOrNewerVersion(t *testing.T) {
+	for _, raw := range []string{`{"schema_version":1,"schema_version":1}`, `{"schema_version":2}`, "{}", "{"} {
+		s := fixture(t)
+		install(t, s, pair("a"))
+		path := s.control(activeFile)
+		must(t, os.WriteFile(path, []byte(raw), 0600))
+		if _, err := s.Recover(t.Context()); err == nil || string(contents(t, path)) != raw {
+			t.Fatal(raw, err)
+		}
+	}
+}
+
+func TestCheckpointUpgradeDuringActivationIsReported(t *testing.T) {
+	s := fixture(t)
+	a := install(t, s, pair("a"))
+	path := s.control(checkpointFile)
+	const newer = `{"schema_version":2}`
+	s.verify = func(context.Context, Ref) error {
+		return os.WriteFile(path, []byte(newer), 0600)
+	}
+	if _, err := s.Activate(t.Context(), a.Generation, false); !errors.Is(err, ErrUpgrade) {
+		t.Fatalf("concurrent checkpoint was ignored: %v", err)
+	}
+	if string(contents(t, path)) != newer {
+		t.Fatal("future checkpoint lost")
+	}
+}
+
+func TestLocalRollbackErrorReleasesOnlyCurrentAttempt(t *testing.T) {
+	s := fixture(t)
+	a := install(t, s, pair("a"))
+	b := install(t, s, pair("b"))
+	must(t, s.RecordActiveFault(t.Context(), b.Generation.ID, b.CommitID, Crash))
+	s.trial = func(context.Context, Ref, string) error { return os.ErrPermission }
+	if _, err := s.Recover(t.Context()); !errors.Is(err, os.ErrPermission) {
+		t.Fatal(err)
+	}
+	st := readState(t, s)
+	if st.Pending != nil || st.bad(a.Generation.ID) || !st.bad(b.Generation.ID) ||
+		st.Recovery == nil || st.Recovery.Attempts != 0 {
+		t.Fatal(st)
+	}
+	s.trial = func(context.Context, Ref, string) error { return nil }
+	c := pair("c")
+	if got, err := s.Activate(t.Context(), c, false); err != nil || got.Generation != c {
+		t.Fatal(got, err)
+	}
+}
+
+func TestLocalFailureReleasesPending(t *testing.T) {
+	for _, stage := range []string{"verify", "trial", "commit"} {
+		t.Run(stage, func(t *testing.T) {
+			s := fixture(t)
+			a := install(t, s, pair("a"))
+			b, c := pair("b"), pair("c")
+			failed := false
+			s.verify = func(_ context.Context, r Ref) error {
+				if stage == "verify" && r == b || stage == "commit" && r == a.Generation && !failed {
+					failed = true
+					return syscall.EIO
+				}
+				return nil
+			}
+			s.trial = func(_ context.Context, r Ref, _ string) error {
+				if stage == "trial" && r == b {
+					return syscall.EIO
+				}
+				return nil
+			}
+			if _, err := s.Activate(t.Context(), b, false); !errors.Is(err, syscall.EIO) {
+				t.Fatal(err)
+			}
+			st := readState(t, s)
+			if st.Pending != nil || st.bad(b.ID) || *st.CommitID != a.CommitID {
+				t.Fatal("local failure left a stuck trial", st)
+			}
+			got, err := s.Recover(t.Context())
+			if err != nil || got.CommitID != a.CommitID {
+				t.Fatal("restarted failed trial", got, err)
+			}
+			if got, err = s.Activate(t.Context(), c, false); err != nil || got.Generation != c {
+				t.Fatal("new candidate blocked", got, err)
+			}
+		})
+	}
+}
+
+func TestCancelledParentDoesNotEraseConfirmedFault(t *testing.T) {
+	s := fixture(t)
+	a := install(t, s, pair("a"))
+	b := pair("b")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.trial = func(context.Context, Ref, string) error {
+		cancel()
+		return errors.Join(context.Canceled, Crash)
+	}
+	if _, err := s.Activate(ctx, b, false); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	st := readState(t, s)
+	if st.Pending != nil || !st.bad(b.ID) || *st.CommitID != a.CommitID {
+		t.Fatal(st)
+	}
+}
 
 func TestDamagedCheckpointDoesNotBlockHealthyFallback(t *testing.T) {
 	for _, damaged := range []string{"{", "{}", "not JSON", `{"schema_version":1,"last_known_good":null}`} {
@@ -118,7 +254,7 @@ func TestNoInstallOverIndeterminateStore(t *testing.T) {
 }
 
 func TestLocalTrialErrorIsNotEvidence(t *testing.T) {
-	for _, cause := range []error{context.Canceled, syscall.EIO, os.ErrPermission, errors.New("local failure")} {
+	for _, cause := range []error{context.Canceled, syscall.EIO, syscall.EINTR, syscall.EAGAIN, os.ErrPermission, errors.New("local failure")} {
 		s := fixture(t)
 		a := install(t, s, pair("a"))
 		b := pair("b")

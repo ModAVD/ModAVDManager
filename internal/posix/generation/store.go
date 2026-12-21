@@ -150,7 +150,7 @@ func (s *Store) initialize() error {
 		if err != nil {
 			return err
 		}
-		if err = errors.Join(f.Sync(), f.Close()); err != nil {
+		if err = errors.Join(s.syncDir(f), f.Close()); err != nil {
 			return err
 		}
 	}
@@ -242,12 +242,17 @@ func (s *Store) read(name string, dst interface{ valid() bool }) error {
 	if err != nil {
 		return err
 	}
-	if err = schema(b, name); err != nil {
+	return decodeRecord(b, name, dst)
+}
+
+// Recovery must not accept a record that an ordinary read would reject.
+func decodeRecord(b []byte, name string, dst interface{ valid() bool }) error {
+	if err := schema(b, name); err != nil {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
-	if err = dec.Decode(dst); err != nil || !dst.valid() {
+	if err := dec.Decode(dst); err != nil || !dst.valid() {
 		return ErrInvalid
 	}
 	return nil
@@ -292,7 +297,7 @@ func (s *Store) replace(path string, data []byte) error {
 	f := os.NewFile(uintptr(fd), tmp)
 	_, err = f.Write(data)
 	if err == nil {
-		err = syncFile(f)
+		err = posix.SyncFile(f)
 	}
 	err = errors.Join(err, f.Close())
 	if err == nil {

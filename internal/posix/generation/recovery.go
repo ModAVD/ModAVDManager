@@ -70,7 +70,7 @@ func (s *Store) rebuild(ctx context.Context) error {
 			return err
 		}
 		var decoded state
-		if json.Unmarshal(raw, &decoded) == nil && decoded.valid() {
+		if decodeRecord(raw, activeFile, &decoded) == nil {
 			return ErrStale
 		}
 	}

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"syscall"
 )
 
 // Evidence describes a confirmed program failure before workspace access.
@@ -85,7 +84,9 @@ func (s *Store) RecordActiveFault(ctx context.Context, id, commit string, e Evid
 // Activate selects a published Manager/Core pair. Its files must remain
 // available throughout verification and the trial. Only an explicit retry
 // may try a previously rejected pair again. On rejection the returned
-// selection can still describe a healthy fallback.
+// selection can still describe a healthy fallback. A local error ends the
+// pending operation without rejecting the pair. Call Activate again to
+// retry it or to select a different pair.
 func (s *Store) Activate(ctx context.Context, r Ref, retry bool) (Selection, error) {
 	if !r.valid() {
 		return Selection{}, ErrInvalid
@@ -231,16 +232,16 @@ func (s *Store) commit(ctx context.Context, p *pendingTrial) (Selection, error) 
 	return result, nil
 }
 
-// A completed attempt with a local failure has supplied no evidence
-// against the candidate. Restore its budget only if the reservation still
-// belongs to this operation. A dead owner cannot execute this step.
-func (s *Store) undoReservation(ctx context.Context, p, previous *pendingTrial, cause error) error {
+// Stop an operation after a local failure, even if the caller was canceled.
+// Release only this owner's reservation. Interrupted owners still leave a
+// durable attempt for recovery, and earlier rollback attempts stay charged.
+func (s *Store) abandon(ctx context.Context, p *pendingTrial, reserved bool, cause error) error {
 	err := s.change(context.WithoutCancel(ctx), func(st *state) (bool, error) {
 		if !sameAttempt(st.Pending, p) {
 			return false, ErrStale
 		}
-		st.Pending = previous
-		if p.Kind == "rollback" {
+		st.Pending = nil
+		if reserved && p.Kind == "rollback" {
 			st.Recovery.Attempts--
 		}
 		return true, nil
@@ -253,7 +254,13 @@ func (s *Store) undoReservation(ctx context.Context, p, previous *pendingTrial, 
 func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 	p := st.Pending
 	fail := func(reason string) (Selection, error) {
-		if err := s.reject(ctx, p, reason); err != nil {
+		// A confirmed crash or invalid payload remains evidence even if
+		// the caller canceled while the result was in flight.
+		writeCtx := ctx
+		if Evidence(reason).valid() {
+			writeCtx = context.WithoutCancel(ctx)
+		}
+		if err := s.reject(writeCtx, p, reason); err != nil {
 			return Selection{}, err
 		}
 		return Selection{}, fmt.Errorf("%w: %s", ErrRejected, reason)
@@ -266,16 +273,18 @@ func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 		if errors.As(err, &e) && e.valid() {
 			return fail(string(e))
 		}
-		return Selection{}, err
+		return Selection{}, s.abandon(ctx, p, false, err)
 	}
-	previous := p
-	var err error
-	p, err = s.reserve(ctx, p)
+	reserved, err := s.reserve(ctx, p)
 	if err != nil {
-		return Selection{}, err
+		if errors.Is(err, ErrUnconfirmed) || errors.Is(err, ErrStale) {
+			return Selection{}, err
+		}
+		return Selection{}, s.abandon(ctx, p, false, err)
 	}
+	p = reserved
 	local := func(cause error) (Selection, error) {
-		return Selection{}, s.undoReservation(ctx, p, previous, cause)
+		return Selection{}, s.abandon(ctx, p, true, cause)
 	}
 	trialCtx, cancel := context.WithTimeout(ctx, s.trialTimeout)
 	err = s.trial(trialCtx, p.Candidate, *p.AttemptID)
@@ -306,17 +315,11 @@ func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 		}
 		return result, err
 	}
-	var reason string
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		reason = "trial_timeout"
-	case errors.Is(err, syscall.EAGAIN), errors.Is(err, syscall.EINTR):
-		reason = "temporary_io"
-	default:
+	if !errors.Is(err, context.DeadlineExceeded) {
 		return local(err)
 	}
 	if p.Attempts >= maxAttempts || (p.Kind == "rollback" && st.Recovery.Attempts+1 >= maxRecovery) {
-		return fail(reason)
+		return fail("trial_timeout")
 	}
 	next, err := s.state()
 	if err != nil {
@@ -368,10 +371,10 @@ func (s *Store) advance(ctx context.Context) (Selection, error) {
 		if err != nil {
 			return Selection{}, err
 		}
-		if _, err = s.usableCheckpoint(); err != nil {
-			return Selection{}, err
-		}
 		if st.Pending != nil {
+			if _, err = s.usableCheckpoint(); err != nil {
+				return Selection{}, err
+			}
 			result, err := s.runPending(ctx, st)
 			if !errors.Is(err, ErrRejected) {
 				return result, err
@@ -382,12 +385,16 @@ func (s *Store) advance(ctx context.Context) (Selection, error) {
 		if st.Active != nil && !st.bad(st.Active.ID) {
 			result, check := s.resolve(ctx, st)
 			if check == nil {
+				cp, err := s.usableCheckpoint()
+				if err != nil {
+					return Selection{}, err
+				}
 				if rejected != nil {
 					result.Warning = "candidate_rejected"
-				} else if cp, err := s.usableCheckpoint(); err != nil || cp == nil || cp.CommitID != result.CommitID || cp.LastKnownGood != result.Generation {
+				} else if cp == nil || cp.CommitID != result.CommitID || cp.LastKnownGood != result.Generation {
 					// Explicit activation can repair a lagging checkpoint. The
 					// read-only ResolveDefault and healthy Recover paths never do.
-					if err != nil || s.refresh(ctx, result.CommitID) != nil {
+					if err := s.refresh(ctx, result.CommitID); err != nil {
 						result.Warning = "checkpoint_not_refreshed"
 					}
 				}

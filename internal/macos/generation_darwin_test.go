@@ -1,4 +1,4 @@
-package generation
+package macos
 
 import (
 	"context"
@@ -7,21 +7,21 @@ import (
 	"strings"
 	"testing"
 
-	"modavd/internal/macos"
+	"modavd/internal/posix/generation"
 )
 
 func TestGenerationStoreChecksInstallationVolume(t *testing.T) {
 	base := t.TempDir()
-	volume, err := macos.VolumeFileSystem(base)
+	volume, err := VolumeFileSystem(base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pair, err := NewRef(strings.Repeat("a", 64), strings.Repeat("b", 64))
+	pair, err := generation.NewRef(strings.Repeat("a", 64), strings.Repeat("b", 64))
 	if err != nil {
 		t.Fatal(err)
 	}
 	trials := 0
-	s, err := OpenMacOSStore(base, func(context.Context, Ref) error { return nil }, func(context.Context, Ref, string) error { trials++; return nil })
+	s, err := OpenGenerationStore(base, func(context.Context, generation.Ref) error { return nil }, func(context.Context, generation.Ref, string) error { trials++; return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestGenerationStoreChecksInstallationVolume(t *testing.T) {
 		t.Fatal("opening changed the installation", err)
 	}
 	sel, err := s.Activate(t.Context(), pair, false)
-	if volume != "apfs" || macos.RequireLocalAPFS(base) != nil {
+	if volume != "apfs" || requireLocalAPFS(base) != nil {
 		if err == nil || trials != 0 {
 			t.Fatal("accepted a non-APFS installation", err)
 		}
