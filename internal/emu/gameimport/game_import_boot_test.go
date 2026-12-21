@@ -408,15 +408,15 @@ func TestTemporaryBootHasTemporaryReadOnlyAndExpiredCleanup(t *testing.T) {
 		t.Fatalf("hasTemporary modified root on expired probe:\nbefore %v\nafter  %v", beforeExpired, afterExpired)
 	}
 
-	// Mutation (releaseTemporary / claimTemporary) cleans up the expired record without stopping.
+	// Even after expiry, if the process identity still matches, releaseTemporary/EndSourceBrowse claims and stops it.
 	clearInMemoryTempBoots(m.Root.Dir)
 	qemuScan = func([]int) map[int]host.Process {
 		return map[int]host.Process{3: {PID: 10, Created: 100}}
 	}
 	m2 := &Service{Root: m.Root, Log: logx.Nop()}
 	m2.releaseTemporary(context.Background(), 3)
-	if len(*stops) != 0 {
-		t.Fatalf("stopped expired boot: %v", *stops)
+	if len(*stops) != 1 || (*stops)[0] != 3 {
+		t.Fatalf("expected expired matching boot to be stopped once, got stops=%v", *stops)
 	}
 	path := filepath.Join(m.Root.AvdHome(), "."+root.AvdName(3)+".tempboot.json")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

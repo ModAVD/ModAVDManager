@@ -521,14 +521,7 @@ func (b cliBackend) EstimateImportGames(ctx context.Context, target int, source 
 // ---- instance queries, creation, settings, lifecycle ----------------------------------------------------------
 
 func (b cliBackend) List(ctx context.Context) (*emu.ListResult, error) {
-	var res emu.ListResult
-	if err := b.runCLIJSON(ctx, []string{"list"}, nil, &res); err != nil {
-		return nil, err
-	}
-	if res.Instances == nil {
-		res.Instances = []emu.InstanceInfo{}
-	}
-	return &res, nil
+	return b.managerBackend.List(ctx)
 }
 
 func (b cliBackend) Info(ctx context.Context, i int) (*emu.InstanceInfo, error) {
@@ -772,13 +765,10 @@ func (b cliBackend) RestoreBridge(ctx context.Context, i int) (*emu.StartResult,
 }
 
 func (b cliBackend) Stop(ctx context.Context, i int, opt emu.StopOptions) (*emu.StopResult, error) {
+	// BeforeShutdown must only run after the stop lock and bridge restart lock are held.
+	// Keep this path in-process so a concurrent boot/bridge restart cannot be canceled early.
 	if opt.BeforeShutdown != nil {
-		if runtime.GOOS == "windows" {
-			if err := b.CheckBridgeRestart(i); err != nil {
-				return nil, err
-			}
-		}
-		opt.BeforeShutdown()
+		return b.managerBackend.Stop(ctx, i, opt)
 	}
 	args := []string{"stop", strconv.Itoa(i)}
 	if opt.Force {
@@ -978,11 +968,7 @@ func (b cliBackend) GLES32Check(i int, action string) error {
 // ---- per-app proxy ---------------------------------------------------------------------------------------------
 
 func (b cliBackend) AppProxy(ctx context.Context, i int) (*emu.AppProxyResult, error) {
-	var res emu.AppProxyResult
-	if err := b.runCLIJSON(ctx, []string{"proxy", strconv.Itoa(i)}, nil, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
+	return b.managerBackend.AppProxy(ctx, i)
 }
 
 func (b cliBackend) SetAppProxy(ctx context.Context, i int, c appproxy.Change) (*emu.AppProxyResult, error) {
@@ -1044,16 +1030,7 @@ func (b cliBackend) ProbeAppProxy(ctx context.Context, server string, withUDP bo
 // ---- boss keys & windows ---------------------------------------------------------------------------------------
 
 func (b cliBackend) BossKeyTargets(ctx context.Context) ([]emu.BossKeyTarget, error) {
-	var res struct {
-		Targets []emu.BossKeyTarget `json:"targets"`
-	}
-	if err := b.runCLIJSON(ctx, []string{"bosskey", "targets"}, nil, &res); err != nil {
-		return nil, err
-	}
-	if res.Targets == nil {
-		res.Targets = []emu.BossKeyTarget{}
-	}
-	return res.Targets, nil
+	return b.managerBackend.BossKeyTargets(ctx)
 }
 
 func (b cliBackend) ToggleBossKey(ctx context.Context, key string) (*emu.BossKeyToggle, error) {

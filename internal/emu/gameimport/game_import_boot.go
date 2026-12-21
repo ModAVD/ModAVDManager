@@ -374,10 +374,6 @@ func (m *Service) claimTemporary(i int) (startedBoot, bool) {
 		}
 		return startedBoot{}, false
 	}
-	if rec.expired(tempBootNow()) {
-		removeIfExists(path, m.log())
-		return startedBoot{}, false
-	}
 	b := rec.toBoot()
 	if !tempBootMatches(b, q, running) {
 		removeIfExists(path, m.log())

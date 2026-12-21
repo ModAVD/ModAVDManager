@@ -437,8 +437,9 @@ func TestCLIBackendDelegatesAllSubcommands(t *testing.T) {
 		t.Fatalf("RootInfo().Root = %q, want %q", ri.Root, rootDir)
 	}
 
-	if list, err := b.List(ctx); err != nil || len(list.Instances) != 1 || list.Instances[0].Index != 2 {
-		t.Fatalf("List = %+v, %v", list, err)
+	// Kept in-process on managerBackend so 3s background pollers do not spawn CLI processes.
+	if list, err := b.List(ctx); err != nil || list.Instances == nil || len(list.Instances) != 0 {
+		t.Fatalf("List (in-process) = %+v, %v", list, err)
 	}
 	if info, err := b.Info(ctx, 2); err != nil || info.Index != 2 {
 		t.Fatalf("Info = %+v, %v", info, err)
@@ -558,8 +559,9 @@ func TestCLIBackendDelegatesAllSubcommands(t *testing.T) {
 		t.Fatalf("GLES32Check = %v", err)
 	}
 
-	if ap, err := b.AppProxy(ctx, 2); err != nil || !ap.Enabled {
-		t.Fatalf("AppProxy = %+v, %v", ap, err)
+	// AppProxy stays in-process on managerBackend so background polling never spawns CLI.
+	if _, err := b.AppProxy(ctx, 2); errs.CodeOf(err) != errs.NotFound {
+		t.Fatalf("AppProxy (in-process) = %v, want not_found", err)
 	}
 	if _, err := b.SetAppProxy(ctx, 2, appproxy.Change{}); errs.CodeOf(err) != errs.Usage {
 		t.Fatalf("expected errs.Usage on empty SetAppProxy, got %v", err)
@@ -585,8 +587,13 @@ func TestCLIBackendDelegatesAllSubcommands(t *testing.T) {
 		t.Fatalf("ProbeAppProxy = %+v, %v", pr, err)
 	}
 
-	if bkts, err := b.BossKeyTargets(ctx); err != nil || len(bkts) != 1 || bkts[0].PID != 99 {
-		t.Fatalf("BossKeyTargets = %+v, %v", bkts, err)
+	// BossKeyTargets stays in-process on managerBackend so 3s bossLoop never spawns CLI.
+	if bkts, err := b.BossKeyTargets(ctx); runtime.GOOS == "windows" {
+		if err != nil || bkts == nil || len(bkts) != 0 {
+			t.Fatalf("BossKeyTargets (in-process) = %+v, %v", bkts, err)
+		}
+	} else if errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("BossKeyTargets (in-process) on %s = %v, want unsupported", runtime.GOOS, err)
 	}
 	if tog, err := b.ToggleBossKey(ctx, "--help"); err != nil || tog.Key != "--help" || !tog.Visible {
 		t.Fatalf("ToggleBossKey = %+v, %v", tog, err)
@@ -766,23 +773,19 @@ func TestCLIBackendStopBeforeShutdown(t *testing.T) {
 		cliPath:        cliPath,
 	}
 
+	// With BeforeShutdown set, Stop stays in-process so the callback cannot run before locks are held.
 	called := false
-	res, err := b.Stop(context.Background(), 2, emu.StopOptions{
+	_, err := b.Stop(context.Background(), 2, emu.StopOptions{
 		BeforeShutdown: func() { called = true },
 	})
-	if err != nil || res.Method != "graceful" || !called {
-		t.Fatalf("Stop = %+v, %v, called=%v", res, err, called)
+	if errs.CodeOf(err) != errs.NotFound || called {
+		t.Fatalf("Stop with BeforeShutdown on missing instance = %v (code=%s), called=%v; want not_found and called=false", err, errs.CodeOf(err), called)
 	}
 
-	if runtime.GOOS == "windows" {
-		t.Setenv("MODAVD_TEST_BRIDGE_BUSY", "1")
-		calledBusy := false
-		_, err := b.Stop(context.Background(), 2, emu.StopOptions{
-			BeforeShutdown: func() { calledBusy = true },
-		})
-		if errs.CodeOf(err) != errs.Busy || errs.DetailsOf(err)[errs.Reason] != "starting" || calledBusy {
-			t.Fatalf("Stop under bridge restart = %v, calledBusy=%v", err, calledBusy)
-		}
+	// Without BeforeShutdown, Stop still delegates to the CLI.
+	res, err := b.Stop(context.Background(), 2, emu.StopOptions{})
+	if err != nil || res.Method != "graceful" {
+		t.Fatalf("Stop via CLI = %+v, %v", res, err)
 	}
 }
 
@@ -798,7 +801,7 @@ func TestCLIBackendGracefulCancellationAndKillFallback(t *testing.T) {
 		t.Setenv("MODAVD_TEST_CLI_MODE", "dispatch")
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		_, err := b.List(ctx)
+		_, err := b.Info(ctx, 2)
 		if errs.CodeOf(err) != errs.Canceled {
 			t.Fatalf("expected errs.Canceled for pre-canceled ctx, got %v", err)
 		}
@@ -808,7 +811,7 @@ func TestCLIBackendGracefulCancellationAndKillFallback(t *testing.T) {
 		t.Setenv("MODAVD_TEST_CLI_MODE", "cancel-eof")
 		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 		defer cancel()
-		_, err := b.List(ctx)
+		_, err := b.Info(ctx, 2)
 		if errs.CodeOf(err) != errs.Canceled || !strings.Contains(err.Error(), "child canceled on eof") {
 			t.Fatalf("expected child canceled envelope, got %v", err)
 		}
@@ -829,7 +832,7 @@ func TestCLIBackendGracefulCancellationAndKillFallback(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
 		defer cancel()
 		start := time.Now()
-		_, err := b.List(ctx)
+		_, err := b.Info(ctx, 2)
 		if errs.CodeOf(err) != errs.Canceled {
 			t.Fatalf("expected errs.Canceled, got %v", err)
 		}
