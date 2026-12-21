@@ -39,3 +39,22 @@ func TestEnvironmentOwnsInheritedFieldsAndRuntimePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestGameWindowGateBelongsToOneLaunch(t *testing.T) {
+	r, err := root.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const gate = "MODAVD_GAME_WINDOW_GATE="
+	base := []string{gate + "old", strings.ToLower(gate) + "other"}
+	for _, kind := range []engine.Kind{engine.Classic, engine.Next} {
+		env, err := Environment(r, base, kind, 2, r.ShaderCacheDir())
+		if err != nil || slices.Contains(env, base[0]) || slices.Contains(env, base[1]) {
+			t.Fatalf("inherited a gate in %s launch: %v", kind, err)
+		}
+	}
+	env, err := Environment(r, base, engine.Classic, 2, r.ShaderCacheDir(), gate+"current")
+	if err != nil || !slices.Contains(env, gate+"current") || slices.Contains(env, base[0]) {
+		t.Fatal("lost the current gate", err)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
+	"modavd/internal/posix"
 	"modavd/internal/root"
 )
 
@@ -61,6 +62,12 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 		}
 		opt.Launch = &target
 		opt.prefetchPackage = target.Package
+	}
+	if opt.WaitGame && !opt.Game || opt.Game && (!opt.Window || opt.Headless || opt.Launch == nil) {
+		return nil, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
+	}
+	if opt.Game {
+		return m.startGame(ctx, i, opt)
 	}
 	res, err := startBootedStep(m, ctx, i, opt)
 	if err != nil || opt.Launch == nil || res == nil {
@@ -455,6 +462,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			// the data disk's start into the host's file cache while qemu starts (dataprefetch.go): not waited for
 			endDataPrefetch()
 			endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
+			if launchWindow && opt.gameGate != "" && plan.engine.Runtime().Window == engine.WindowEmulator {
+				plan.env = append(plan.env, posix.GameGateEnv+"="+opt.gameGate)
+			}
 			spawn := trace.Begin("launch")
 			p, err := m.startEmulator(ctx, i, plan, newStop, spawnBootProcess)
 			spawn.Finish(err)
@@ -841,6 +851,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		startCtx = ctx
 	}
 	res.Instance = m.instanceInfoAfterStart(startCtx, inst, &qemu)
+	if isUUID(bootID) {
+		res.gameBootID = bootID
+	}
 	res.TotalSeconds = time.Since(t0).Seconds()
 	res.qemu = qemu
 	if opt.bridgeRecovery {

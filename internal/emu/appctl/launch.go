@@ -432,6 +432,15 @@ func validPackageName(s string) bool {
 	return true
 }
 
+// AppPresence reads the pid and top lines used by the guest launch probe.
+// Missing output must not be interpreted as an exit.
+func AppPresence(out string) (foreground string, process, ok bool) {
+	top, _, seen, _ := parseForegroundProbe(out)
+	pkg, _, valid := resumedPackage(top)
+	running, pidOK := parseAppPid(out)
+	return pkg, running, seen && valid && pidOK
+}
+
 func parseForegroundProbe(out string) (top, home string, topOK, homeOK bool) {
 	for _, line := range contract.OutputLines(out) {
 		line = strings.TrimSpace(line)

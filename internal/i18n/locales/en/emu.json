@@ -1,4 +1,8 @@
 {
+  "实例 %d 正在启动另一个游戏": "Instance %d is already starting another game",
+  "无法确认实例 %d 仍是这次启动的模拟器": "Could not verify the emulator process for this start of instance %d",
+  "游戏会话只支持 Apple Silicon macOS 和 Linux x86_64": "Game sessions require Apple silicon on macOS or x86_64 Linux",
+  "游戏会话需要带窗口启动并指定应用": "A game session requires a window and an app to start",
   "此实例使用旧版 Linux 模拟器数据盘，请保留原文件并新建 Next 实例": "This instance uses an older Linux emulator disk. Keep the original files and create a new Next instance.",
   "缺少可用的 Linux 新引擎（sdk/emulator/engine-next）": "The Linux Next engine is missing or unusable (sdk/emulator/engine-next)",
   "窗口程序（PID %d）不属于这次开机": "The window program (PID %d) belongs to a different boot.",

@@ -675,6 +675,25 @@ func formatStart(w io.Writer, r *emu.StartResult) {
 	}
 	writeWarnings(w, r.Warnings)
 	writeAppLaunch(w, r.App)
+	if r.Game != nil {
+		if r.Game.Window == "drawn" {
+			fmt.Fprintln(w, "游戏窗口已绘制")
+		} else {
+			fmt.Fprintln(w, "尚未确认游戏窗口已绘制，请查看模拟器画面")
+		}
+		switch r.Game.End {
+		case "exited":
+			fmt.Fprintln(w, "游戏已退出")
+		case "stopped":
+			fmt.Fprintln(w, "模拟器已退出")
+		case "rebooted":
+			fmt.Fprintln(w, "Android 已重启，已停止观察")
+		case "disconnected":
+			fmt.Fprintln(w, "与游戏实例失去连接")
+		case "canceled":
+			fmt.Fprintln(w, "已停止观察游戏")
+		}
+	}
 }
 
 // writeAppLaunch says how opening the app went (start --launch, launch); nothing for nil.

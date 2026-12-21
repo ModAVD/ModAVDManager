@@ -374,6 +374,15 @@ func init() {
 			run:   runStart, human: humanOf(formatStart), exit: exitStart,
 		},
 		{
+			name: "play", args: "<i> <包名[/Activity]>", summary: "带窗口启动游戏，按需等游戏退出（macOS 和 Linux）",
+			details: "使用已有窗口或带窗口开机。确认应用到前台后，最多再等 5 秒检查游戏窗口是否已绘制。兼容的 macOS 核心启动新窗口时最多延迟显示 30 秒，旧核心和 Linux 沿用原有显示方式。" +
+				"加 --wait 会持续观察这次开机，游戏连续 12 秒不在前台且主进程消失后返回。切换到登录页不等于退出。结束观察不会关闭游戏或模拟器。" +
+				"--json 的 data.game.window 为 drawn、timeout 或 unavailable，end 为 exited、stopped、rebooted、disconnected 或 canceled。失联退出码为 6，取消为 8。应用启动失败时沿用 start --launch 的 app 和退出码。",
+			flags:    []flagSpec{optTimeout, {"wait", kindBool, "", "等到游戏退出、实例关机或重启，按 Ctrl+C 可停止观察"}},
+			posNames: []string{"实例编号", "包名[/Activity]"}, minPos: 2, maxPos: 2,
+			final: true, run: runStart, human: humanOf(formatStart), exit: exitStart,
+		},
+		{
 			name: "launch", args: "<i> <包名[/Activity]>", summary: "在已开机的实例上打开一个应用，绝不开机",
 			details:  "和 start --launch 打开应用的那一步一样（查装没装、找桌面启动入口、等它到前台，最多 30 秒），但只在已经运行的实例上做，绝不开机、不做开机后的设置：实例没有在运行报 unsupported（退出码 4），正在开机、做开机后的设置或正在关机报 busy（退出码 5）。只给包名就打开它的桌面启动入口，给了 包名/Activity（.Main 或完整类名）就直接打开那个；只给包名而它本来就是前台时不再发 am start。包名和 Activity 先检查，格式不对（只许字母、数字、下划线和点）报 invalid_argument，不碰实例。没装这个应用是 app_not_installed，退出码 3；打不开（没有启动入口、am start 报错）是 app_launch_failed，退出码 7；30 秒没到前台是 timeout，退出码 6；这些时信封里的 ok 仍是 true。--json 的 data 是 {instance, app}，app 是 {package, component, ok, state, seconds, code, message, advice}，state 同 start --launch：launched（进程原本不在，冷启动）、resumed（进程在后台，切回前台）、already-running（只给了包名而它本来就是前台，没有发 am start）；读不出进程在不在按 launched 算。",
 			posNames: []string{"实例编号", "包名[/Activity]"}, minPos: 2, maxPos: 2,
@@ -949,8 +958,13 @@ func buildStartOptions(inv *invocation) (emu.StartOptions, error) {
 		}
 		opt.Timeout = time.Duration(s) * time.Second
 	}
-	if inv.isSet("launch") {
-		t, err := emu.ParseAppTarget(inv.strOpt("launch"))
+	launch := inv.strOpt("launch")
+	if inv.cmd != nil && inv.cmd.name == "play" {
+		opt.Window, opt.Game, opt.WaitGame = true, true, inv.boolOpt("wait")
+		launch = inv.pos[1]
+	}
+	if opt.Game || inv.isSet("launch") {
+		t, err := emu.ParseAppTarget(launch)
 		if err != nil {
 			return opt, err
 		}
@@ -964,6 +978,14 @@ func buildStartOptions(inv *invocation) (emu.StartOptions, error) {
 func exitStart(data any, _ bool) int {
 	switch r := data.(type) {
 	case *emu.StartResult:
+		if r.Game != nil {
+			switch r.Game.End {
+			case "disconnected":
+				return errs.ExitCode(errs.New(errs.Timeout, "与游戏实例失去连接"))
+			case "canceled":
+				return errs.ExitCode(errs.New(errs.Canceled, "已取消"))
+			}
+		}
 		return errs.ExitCode(r.App.Err())
 	case *emu.LaunchResult:
 		return errs.ExitCode(r.App.Err())

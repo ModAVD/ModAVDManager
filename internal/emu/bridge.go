@@ -351,7 +351,7 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 		creating: opt.creating, nextRestarted: opt.nextRestarted, bootTraceReason: reason,
 		nextBridgeAction: opt.nextBridgeAction, bridgeLocked: opt.bridgeLocked || opt.nextBridgeAction != "",
 		bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
-		prefetchPackage: opt.prefetchPackage})
+		prefetchPackage: opt.prefetchPackage, gameGate: opt.gameGate})
 	if err != nil {
 		// Only the new headless Next transaction owns cleanup of a second
 		// boot that actually launched, never the first or an adopted boot.

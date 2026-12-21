@@ -38,7 +38,8 @@ func TestMain(m *testing.M) {
 		fmt.Println("accel:\n0\nKVM (version 12) is installed and usable.\naccel")
 	case "emulator":
 		r, _ := root.New(dir)
-		if os.Args[0] != filepath.Join(r.EngineEmulatorDir(), "emulator") ||
+		if os.Getenv("MODAVD_GAME_WINDOW_GATE") != "" ||
+			os.Args[0] != filepath.Join(r.EngineEmulatorDir(), "emulator") ||
 			!slices.Contains(os.Args, "-no-window") || !slices.Contains(os.Args, "-no-qt") {
 			os.Exit(2)
 		}
@@ -104,6 +105,34 @@ func TestMain(m *testing.M) {
 			listenUntil(dir, port, "done")
 		case strings.HasSuffix(args, "get-state"):
 			fmt.Println("device")
+		case strings.HasSuffix(args, "pm path com.example.game"):
+			fmt.Println("package:/data/app/com.example.game/base.apk")
+		case strings.Contains(args, "modavd-game-end"):
+			id, err := os.ReadFile(filepath.Join(dir, "guest-boot-id"))
+			if err != nil || !strings.Contains(args, "pidof com.example.game") || !strings.Contains(args, "dumpsys window windows") {
+				os.Exit(2)
+			}
+			fmt.Printf("boot: %s\npid: 789\n", id)
+			fmt.Println("top: topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t3}")
+			fmt.Println("Window #1 Window{fe u0 com.example.game/.Main}:")
+			fmt.Println("mOwnerUid=10002 package=com.example.game appop=NONE")
+			fmt.Println("mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION fmt=OPAQUE")
+			fmt.Println("mDrawState=HAS_DRAWN\nisOnScreen=true\nisVisible=true\nmodavd-game-end")
+		case strings.HasSuffix(args, "am start -n com.example.game/.Main"):
+			id, err := os.ReadFile(filepath.Join(dir, "guest-boot-id"))
+			if err != nil || !strings.Contains(args, string(id)) || !strings.Contains(args, "/proc/sys/kernel/random/boot_id") || !strings.Contains(args, "exit 75") {
+				os.Exit(2)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "game-started"), nil, 0600); err != nil {
+				panic(err)
+			}
+			fmt.Println("Starting: Intent { cmp=com.example.game/.Main }")
+		case strings.Contains(args, "topResumedActivity"):
+			if _, err := os.Stat(filepath.Join(dir, "game-started")); err == nil {
+				fmt.Println("top: topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t3}")
+			} else {
+				fmt.Println("pid:\ntop: topResumedActivity=null")
+			}
 		case strings.Contains(args, "getprop sys.boot_completed"):
 			fmt.Println("1")
 			if strings.Contains(args, "boot_id") {
@@ -218,6 +247,7 @@ func TestLinuxNextLifecycle(t *testing.T) {
 		defer cancel()
 		cmd := exec.CommandContext(ctx, exe, append([]string{"--root", dir, "--json"}, args...)...)
 		cmd.Env = []string{"MODAVD_LINUX_TEST_ROOT=" + dir, "HOME=" + dir, "XDG_RUNTIME_DIR=" + dir, "ADB_SERVER_SOCKET=invalid", "GORACE=atexit_sleep_ms=0"}
+		cmd.Env = append(cmd.Env, "MODAVD_GAME_WINDOW_GATE=stale")
 		out, err := cmd.Output()
 		var res struct {
 			OK   bool            `json:"ok"`
@@ -425,6 +455,17 @@ func TestLinuxNextLifecycle(t *testing.T) {
 			t.Fatalf("window attach: %+v, previous window PID %.0f", status, windowPID)
 		}
 		windowPID = pid
+	}
+	// Launch a game through the actual CLI. This is still the original
+	// Next process and the already attached, independent window.
+	played := run(true, "play", "0", "com.example.game/.Main")
+	session, _ := played["game"].(map[string]any)
+	app, _ := played["app"].(map[string]any)
+	if played["launched"] != false || app["ok"] != true || session["window"] != "drawn" || session["end"] != nil {
+		t.Fatalf("game launch: %+v", played)
+	}
+	if status := run(true, "info", "0"); status["pid"] != float64(q.PID) || status["window_pid"] != windowPID {
+		t.Fatalf("game replaced the existing engine or window: %+v", status)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "refresh")); !os.IsNotExist(err) {
 		t.Fatalf("adoption synchronized the pending refresh target, stat: %v", err)
