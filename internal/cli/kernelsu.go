@@ -212,8 +212,31 @@ func runKernelSU(c *cmdCtx) (any, error) {
 			return nil, errs.Newf(errs.Usage, "ksu <i> module 只支持 install 或 remove，收到「%s」", c.inv.pos[2]).
 				WithAdvice(findCommand("ksu").usageAdvice())
 		}
+	case "check":
+		if len(c.inv.pos) != 3 {
+			return nil, errs.New(errs.Usage, "ksu <i> check 后面需要动作（install、uninstall、status、modules、module-install 或 module-remove）").
+				WithAdvice(findCommand("ksu").usageAdvice())
+		}
+		if purge || noReboot {
+			return nil, errs.New(errs.Usage, "ksu check 不接受 --purge 或 --no-reboot").WithAdvice(findCommand("ksu").usageAdvice())
+		}
+		sub := strings.ToLower(c.inv.pos[2])
+		switch sub {
+		case "install", "uninstall", "status", "modules", "module-install", "module-remove":
+		default:
+			return nil, errs.Newf(errs.Usage, "不支持的 KernelSU 检查动作「%s」", c.inv.pos[2]).WithAdvice(findCommand("ksu").usageAdvice())
+		}
+		m, err := c.mgr()
+		if err != nil {
+			return nil, err
+		}
+		if err := m.KernelSUCheck(i, sub); err != nil {
+			return nil, err
+		}
+		return struct{}{}, nil
+
 	default:
-		return nil, errs.Newf(errs.Usage, "第二个参数只能是 install、uninstall、status、modules 或 module，收到「%s」", c.inv.pos[1]).
+		return nil, errs.Newf(errs.Usage, "第二个参数只能是 install、uninstall、status、modules、module 或 check，收到「%s」", c.inv.pos[1]).
 			WithAdvice(findCommand("ksu").usageAdvice())
 	}
 }
@@ -251,6 +274,8 @@ func humanKernelSU(w io.Writer, data any) {
 			fmt.Fprintln(w, "实例原来是关着的，做完后已关机")
 		}
 		writeWarnings(w, r.Warnings)
+	case struct{}:
+		fmt.Fprintln(w, "检查通过")
 	}
 }
 

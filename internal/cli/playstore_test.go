@@ -20,6 +20,11 @@ import (
 // playStoreErr, when set, is what the fake manager's PlayStore and PlayStoreGSFID return.
 var playStoreErr error
 
+func (f *fakeManager) PlayStoreCheck(i int, action string) error {
+	f.record("playstore-check " + itoa(i) + " " + action)
+	return playStoreErr
+}
+
 func (f *fakeManager) PlayStore(ctx context.Context, i int, action string) (*emu.PlayStoreResult, error) {
 	f.record("playstore " + itoa(i) + " " + action)
 	if playStoreErr != nil {

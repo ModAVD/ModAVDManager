@@ -135,6 +135,12 @@ func (s *server) updateJob(ctx context.Context, j *job, b backend, confirmed *[]
 	if err := s.enterUpdateExclusive(ctx, j, shown); err != nil {
 		return nil, err
 	}
+	s.pausePolling()
+	defer func() {
+		if !s.handingOff.Load() {
+			s.resumePolling()
+		}
+	}()
 	if err := s.beforeStopping(ctx, b, shown); err != nil {
 		return nil, err
 	}

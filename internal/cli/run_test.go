@@ -49,7 +49,8 @@ type fakeManager struct {
 	update  func(i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
 	del     func(i int) (*emu.DeleteResult, error)
 	// reclaim overrides DiskReclaim's answer when set.
-	reclaim *emu.DiskReclaimResult
+	reclaim    *emu.DiskReclaimResult
+	reclaimErr error
 	// importGames overrides the import (a canceled one returns its partial results with the error).
 	importGames func(target int, source gamesource.Source, games []emu.ImportGame) ([]emu.GameImportResult, error)
 	// importProgress is what the import reports before it returns; appEstimate the estimate_seconds of a listed app.
@@ -57,10 +58,23 @@ type fakeManager struct {
 	appEstimate    int
 	appPartial     bool // the listed app has unreadable files and directories
 
-	freeIndexes func(n int) ([]int, error)
-	space       func() error
-	running     func(ctx context.Context) ([]int, error)
-	wait        func(timeout time.Duration)
+	freeIndex     func() (int, error)
+	freeIndexes   func(n int) ([]int, error)
+	space         func() error
+	running       func(ctx context.Context) ([]int, error)
+	wait          func(timeout time.Duration)
+	restoreBridge func(ctx context.Context, i int) (*emu.StartResult, error)
+	checkRestart  func(i int) error
+	deviceOpts    func(i int) (*emu.DeviceOptions, error)
+	diagPreview   func(i int) (*emu.DiagnosticsPreview, error)
+	diskDetails   func(i int) (*emu.DiskDetailsResult, error)
+	diskTrim      func(i int) (*emu.DiskTrimResult, error)
+	diskInfo      func(i int) (*emu.DiskInfoResult, error)
+	diskCompact   func(i int) (*emu.DiskCompactResult, error)
+	bossTargets   func(ctx context.Context) ([]emu.BossKeyTarget, error)
+	bossToggle    func(ctx context.Context, key string) (*emu.BossKeyToggle, error)
+	showHidden    func(ctx context.Context) ([]int, error)
+	arrangeWin    func(ctx context.Context) (int, error)
 
 	waits []time.Duration // Wait calls (not in calls: most tests count those)
 }
@@ -128,6 +142,14 @@ func (f *fakeManager) Create(ctx context.Context, req emu.CreateRequest) (*emu.I
 	return &in, nil
 }
 
+func (f *fakeManager) FreeIndex() (int, error) {
+	f.record("free-index")
+	if f.freeIndex != nil {
+		return f.freeIndex()
+	}
+	return 1, nil
+}
+
 // FreeIndexes is 1, 2, 3 … (n of them) unless the hook says otherwise.
 func (f *fakeManager) FreeIndexes(n int) ([]int, error) {
 	f.record("free-indexes " + itoa(n))
@@ -147,6 +169,25 @@ func (f *fakeManager) CreateSpaceError() error {
 		return f.space()
 	}
 	return nil
+}
+
+func (f *fakeManager) DeviceOptions(ctx context.Context, i int) (*emu.DeviceOptions, error) {
+	f.record("device-options " + itoa(i))
+	if f.deviceOpts != nil {
+		return f.deviceOpts(i)
+	}
+	return &emu.DeviceOptions{
+		DeviceProfiles:   []avd.DeviceProfile{{ID: "default", Name: "默认"}},
+		ProfileAvailable: true,
+	}, nil
+}
+
+func (f *fakeManager) PreviewDiagnostics(ctx context.Context, i int) (*emu.DiagnosticsPreview, error) {
+	f.record("diagnostics-preview " + itoa(i))
+	if f.diagPreview != nil {
+		return f.diagPreview(i)
+	}
+	return &emu.DiagnosticsPreview{Index: i, DiagnosticsCleanup: emu.DiagnosticsCleanup{Files: 2, Bytes: 1024}}, nil
 }
 
 func (f *fakeManager) Update(ctx context.Context, i int, req emu.UpdateRequest) (*emu.UpdateResult, error) {
@@ -190,7 +231,11 @@ func (f *fakeManager) Stop(ctx context.Context, i int, opt emu.StopOptions) (*em
 }
 
 func (f *fakeManager) Check(ctx context.Context, opt emu.CheckOptions) (*emu.CheckResult, error) {
-	f.record("check " + itoa(opt.MemoryMB))
+	rec := "check " + itoa(opt.MemoryMB)
+	if opt.Refresh {
+		rec += " refresh=true"
+	}
+	f.record(rec)
 	no := false
 	return &emu.CheckResult{Ready: false, Items: []emu.CheckItem{{ID: "disk", Title: "磁盘", OK: &no, Blocking: true}}}, nil
 }
@@ -220,18 +265,81 @@ func (f *fakeManager) AdbPassthrough(ctx context.Context, i int, args []string, 
 	return 0, nil
 }
 
+func (f *fakeManager) RestoreBridge(ctx context.Context, i int) (*emu.StartResult, error) {
+	f.record("restore-bridge " + itoa(i))
+	if f.restoreBridge != nil {
+		return f.restoreBridge(ctx, i)
+	}
+	return &emu.StartResult{Instance: sampleInstance(i), Launched: true, NextBridgeRestored: true, Warnings: []string{}}, nil
+}
+
+func (f *fakeManager) CheckBridgeRestart(i int) error {
+	f.record("check-bridge-restart " + itoa(i))
+	if f.checkRestart != nil {
+		return f.checkRestart(i)
+	}
+	return nil
+}
+
 func (f *fakeManager) Bridge(ctx context.Context, i int, action string) (*emu.BridgeResult, error) {
 	f.record("bridge " + itoa(i) + " " + action)
 	return &emu.BridgeResult{Index: i, Action: action, Installed: action == "install", Warnings: []string{}}, nil
 }
 
+func (f *fakeManager) BossKeyTargets(ctx context.Context) ([]emu.BossKeyTarget, error) {
+	f.record("bosskey-targets")
+	if f.bossTargets != nil {
+		return f.bossTargets(ctx)
+	}
+	return []emu.BossKeyTarget{{Index: 0, BossKey: "Ctrl+Alt+Shift+0", Windowed: true, PID: 1234}}, nil
+}
+
+func (f *fakeManager) ToggleBossKey(ctx context.Context, key string) (*emu.BossKeyToggle, error) {
+	f.record("bosskey-toggle " + key)
+	if f.bossToggle != nil {
+		return f.bossToggle(ctx, key)
+	}
+	return &emu.BossKeyToggle{Key: key, Visible: false, Instances: []int{0}}, nil
+}
+
+func (f *fakeManager) ShowHiddenWindows(ctx context.Context) ([]int, error) {
+	f.record("window-show-hidden")
+	if f.showHidden != nil {
+		return f.showHidden(ctx)
+	}
+	return []int{1, 2}, nil
+}
+
+func (f *fakeManager) ArrangeWindows(ctx context.Context) (int, error) {
+	f.record("window-arrange")
+	if f.arrangeWin != nil {
+		return f.arrangeWin(ctx)
+	}
+	return 2, nil
+}
+
+func (f *fakeManager) DiskDetails(ctx context.Context, i int) (*emu.DiskDetailsResult, error) {
+	f.record("disk-details " + itoa(i))
+	if f.diskDetails != nil {
+		return f.diskDetails(i)
+	}
+	const gb = int64(1) << 30
+	return &emu.DiskDetailsResult{Index: i, Overlay: "x", LogicalBytes: 8 * gb, OnDiskBytes: new(int64(3 * gb)), Warnings: []string{}}, nil
+}
+
 func (f *fakeManager) DiskTrim(ctx context.Context, i int) (*emu.DiskTrimResult, error) {
 	f.record("disk-trim " + itoa(i))
+	if f.diskTrim != nil {
+		return f.diskTrim(i)
+	}
 	return &emu.DiskTrimResult{Index: i, DiscardMaxBytes: 2147483648}, nil
 }
 
 func (f *fakeManager) DiskInfo(ctx context.Context, i int) (*emu.DiskInfoResult, error) {
 	f.record("disk-info " + itoa(i))
+	if f.diskInfo != nil {
+		return f.diskInfo(i)
+	}
 	const gb = int64(1) << 30
 	if i == 4 { // running: no allocated / reclaimable
 		return &emu.DiskInfoResult{Index: i, Overlay: "x", Running: true, NeedsShutdown: true,
@@ -245,6 +353,9 @@ func (f *fakeManager) DiskInfo(ctx context.Context, i int) (*emu.DiskInfoResult,
 
 func (f *fakeManager) DiskCompact(ctx context.Context, i int) (*emu.DiskCompactResult, error) {
 	f.record("disk-compact " + itoa(i))
+	if f.diskCompact != nil {
+		return f.diskCompact(i)
+	}
 	const gb = int64(1) << 30
 	return &emu.DiskCompactResult{Index: i, Overlay: "x", BeforeOnDiskBytes: 3 * gb,
 		AfterOnDiskBytes: 2 * gb, FreedBytes: gb}, nil
@@ -261,8 +372,8 @@ func (f *fakeManager) DiskReclaim(ctx context.Context, i int, opt emu.DiskReclai
 		}
 	}
 
-	if f.reclaim != nil {
-		return f.reclaim, nil
+	if f.reclaim != nil || f.reclaimErr != nil {
+		return f.reclaim, f.reclaimErr
 	}
 	const gb = int64(1) << 30
 	return &emu.DiskReclaimResult{Index: i, WasRunning: opt.Yes, Restarted: opt.Yes, Stopped: !opt.Yes, TrimConfirmed: true,
@@ -688,7 +799,7 @@ func TestRestartRemoved(t *testing.T) {
 	if got := h.fake.callList(); len(got) != 0 {
 		t.Errorf("calls = %q", got)
 	}
-	if strings.Contains(h.run(t, nil, "help").stdout, "restart") {
+	if strings.Contains(h.run(t, nil, "help").stdout, "  restart ") || findCommand("restart") != nil {
 		t.Error("help still lists restart")
 	}
 }

@@ -108,6 +108,16 @@ var (
 	optTimeZone        = flagSpec{"timezone", kindString, "host|preserve|IANA", "Windows：只设一次，在新建后第一次开机（set 改了就在下次开机），之后保留安卓里的修改（旧版模拟器每次开机仍会重设）。host 按宿主时区；preserve 管理器不传时区，由模拟器自己判断（Windows 上模拟器认不出宿主时区，安卓会用 GMT）；或指定 Asia/Shanghai、Etc/UTC 等 IANA 时区"}
 	optDiagnostics     = flagSpec{"diagnostics", kindString, "on|off", "诊断模式：即时增加日志保留；off 立即删回平常规则"}
 	optAppKeepalive    = flagSpec{"app-keepalive", kindString, "on|off", "应用保活：默认 off，第三方应用连续在后台满 60 秒后结束；on 保留后台应用。下次开机生效。"}
+	optShowWindowFPS   = flagSpec{"show-window-fps", kindString, "on|off", "新引擎：显示帧率（on 或 off）"}
+	optDeviceProfile   = flagSpec{"device-profile", kindString, "ID", "新引擎：机型预设 ID"}
+	optSmartMemory     = flagSpec{"smart-memory-optimization", kindString, "on|off", "新引擎：智能优化内存（on 或 off）"}
+	optCheckRefresh    = flagSpec{"refresh", kindBool, "", "重新检查硬件加速和 Vulkan，不用缓存结果"}
+	optKeepBrowse      = flagSpec{"keep-browse", kindBool, "", "浏览后保留临时启动的源实例"}
+	optGameNames       = flagSpec{"names", kindBool, "", "列出源实例里已安装应用的名称"}
+	optGamesJSON       = flagSpec{"games-json", kindString, "JSON", "用 JSON 数组指定要处理的游戏列表"}
+	optStartResult     = flagSpec{"start-result", kindBool, "", "restore 完成后返回完整的开机结果"}
+	optStopTargets     = flagSpec{"targets", kindBool, "", "只列出可关机的运行中或新建中实例编号"}
+	optFreeIndexCount  = flagSpec{"count", kindInt, "N", "一次取 N 个空闲实例编号"}
 	optSound           = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡），off 不开启（默认）；下次开机生效，有声卡时会多占一些 CPU"}
 	optBossKey         = flagSpec{"boss-key", kindString, "组合", "老板键，比如 Ctrl+Alt+Shift+1（Ctrl、Alt、Shift 至少带一个，不收 Win）；none 是不要（只有 Windows）"}
 	optYes             = flagSpec{"yes", kindBool, "", "确认删除（连同游戏数据）"}
@@ -307,14 +317,14 @@ func init() {
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
 		{
-			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none]",
+			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none] [--show-window-fps on|off] [--device-profile ID] [--smart-memory-optimization on|off]",
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +
 				"--sound 设这台的声音，下次开机起生效：always（老的 on 也是它）一直开启，带窗口和无头都有声音；window 只在带窗口时开启，无头开机（AUTO-MAS、脚本）不带声卡；默认 off 不开启。有声卡时会多占一些 CPU。" +
 				"--boss-key 是这台的老板键：管理器开着时（窗口关了、留在托盘也算），按一下藏起这台带窗口运行的模拟器窗口，再按一下叫回来；" +
 				"几台设成同一个键就一起藏、一起显示。没设过时编号 0–9 默认 Ctrl+Alt+Shift+编号，超过 9 没有；none 是不要。立即生效，只有 Windows。",
-			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optBossKey},
+			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optBossKey, optShowWindowFPS, optDeviceProfile, optSmartMemory},
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			final: true,
 			run:   runSet, human: humanOf(formatUpdate),
@@ -326,10 +336,18 @@ func init() {
 			run: runRegional, human: humanOf(formatRegional),
 		},
 		proxyCommand(),
+		proxySuggestCommand(),
+		proxyProbeCommand(),
 		{name: "game-sources", summary: "列出本机 MuMu、雷电实例；用 --target 指定新引擎实例时，还列出本机的经典 ModAVD 实例", flags: []flagSpec{optImportTarget}, run: runGameImport, human: humanGameImport},
-		{name: "game-apps", args: "<mumu|ldplayer|modavd> <source>", summary: "启动所选源实例并列出第三方应用", minPos: 2, maxPos: 2, flags: []flagSpec{optImportTarget}, run: runGameImport, human: humanGameImport},
-		{name: "game-files", args: "<mumu|ldplayer|modavd> <source> <package> [path]", summary: "查看游戏公开数据目录中的文件", minPos: 3, maxPos: 4, flags: []flagSpec{optImportTarget}, run: runGameImport, human: humanGameImport},
-		{name: "import-game", args: "<mumu|ldplayer|modavd> <source> <target> <package> [--data PATH] [--overwrite]", summary: "从源模拟器或本机经典实例导入 APK、OBB 和资源", minPos: 4, maxPos: 4, flags: []flagSpec{{"data", kindStrings, "PATH", "Android/data/包名 下要复制的资源路径，可重复指定（ModAVD 源会搬整个目录，不适用）"}, {"overwrite", kindBool, "", "更新已安装的游戏并覆盖导入范围内的同名资源"}}, final: true, partial: true, run: runGameImport, human: humanGameImport},
+		{name: "game-apps", args: "<mumu|ldplayer|modavd> <source>", summary: "启动所选源实例并列出第三方应用", minPos: 2, maxPos: 2, flags: []flagSpec{optImportTarget, optKeepBrowse, optGameNames}, run: runGameImport, human: humanGameImport},
+		{name: "game-files", args: "<mumu|ldplayer|modavd> <source> <package> [path]", summary: "查看游戏公开数据目录中的文件", minPos: 3, maxPos: 4, flags: []flagSpec{optImportTarget, optKeepBrowse}, run: runGameImport, human: humanGameImport},
+		{name: "game-browse-end", args: "<mumu|ldplayer|modavd> <source>", summary: "结束浏览源实例时临时启动的实例", minPos: 2, maxPos: 2, posNames: []string{"源模拟器类型", "源实例编号"}, final: true, run: runGameImport, human: humanGameImport},
+		{name: "game-estimate", args: "<mumu|ldplayer|modavd> <source> [--target N] --games-json JSON", summary: "估算从源实例导入所选游戏的用时和大小", minPos: 2, maxPos: 2, posNames: []string{"源模拟器类型", "源实例编号"}, flags: []flagSpec{optImportTarget, optGamesJSON}, run: runGameImport, human: humanGameImport},
+		{name: "import-game", args: "<mumu|ldplayer|modavd> <source> <target> [<package> [--data PATH] [--overwrite] | --games-json JSON]", summary: "从源模拟器或本机经典实例导入 APK、OBB 和资源", minPos: 3, maxPos: 4, posNames: []string{"源模拟器类型", "源实例编号", "目标实例编号", "应用包名"}, flags: []flagSpec{{"data", kindStrings, "PATH", "Android/data/包名 下要复制的资源路径，可重复指定（ModAVD 源会搬整个目录，不适用）"}, {"overwrite", kindBool, "", "更新已安装的游戏并覆盖导入范围内的同名资源"}, optGamesJSON}, final: true, partial: true, run: runGameImport, human: humanGameImport},
+		{name: "free-index", args: "[--count N]", summary: "查看下一个可用的空闲实例编号", flags: []flagSpec{optFreeIndexCount}, run: runFreeIndex, human: humanFreeIndex},
+		{name: "create-space-check", summary: "检查新建实例所在磁盘的可用空间是否够开机", run: runCreateSpaceCheck, human: humanCreateSpaceCheck},
+		{name: "device-options", args: "<i>", summary: "查看实例可用的设备机型预设", posNames: []string{"实例编号"}, minPos: 1, maxPos: 1, run: runDeviceOptions, human: humanOf(formatDeviceOptions)},
+		{name: "diagnostics-preview", args: "<i>", summary: "预览关闭诊断模式时将清理的日志数量和大小", posNames: []string{"实例编号"}, minPos: 1, maxPos: 1, run: runDiagnosticsPreview, human: humanOf(formatDiagnosticsPreview)},
 		{
 			name: "delete", args: "<i> [<j> …] --yes", summary: "删除已关机的实例（连同游戏数据）",
 			details: "删掉 avd\\mas_<i>.avd（含数据盘）、mas_<i>.ini 和 mas-avd.json 里的记录。实例在运行或正在开关机时拒绝。" +
@@ -381,21 +399,21 @@ func init() {
 			run:   runLaunch, human: humanOf(formatLaunch), exit: exitStart,
 		},
 		{
-			name: "stop", args: "<i> [--force] [--cancel-create] | stop --all [--force]", summary: "关机",
+			name: "stop", args: "<i> [--force] [--cancel-create] | stop --all [--force] | stop --targets", summary: "关机",
 			details: "先让 Android 正常关机，不成再 sync 后结束 qemu；--force 跳过正常关机，先 sync 再结束。" +
 				"新建中的实例默认报 busy，--force 也不例外；确实要打断请加 --cancel-create，之后用 create --resume N 重做。" +
 				"--all 同时关掉所有运行中或新建中的实例（包括两次开机之间），被打断的结果标记 interrupted_create: true；" +
 				"结果分 results 和 failed，有失败时退出码是第一个失败的退出码。",
-			flags:    []flagSpec{optForce, optAll, optCancelCreate},
+			flags:    []flagSpec{optForce, optAll, optCancelCreate, optStopTargets},
 			posNames: []string{"实例编号"}, minPos: 0, maxPos: 1,
 			final: true,
 			run:   runStop, human: humanStop, exit: exitStop,
 		},
 		{
-			name: "check", args: "[--memory M]", summary: "开机前的电脑检查",
+			name: "check", args: "[--memory M] [--refresh]", summary: "开机前的电脑检查",
 			details: "路径、组件、模拟器版本、硬件加速、Vulkan、磁盘。没通过也返回 0：看 ready（--json）或结论那一行。" +
 				"不查内存：页面文件会补上物理内存的不足，真分不到内存时 start 报 insufficient_memory（退出码 10）。",
-			flags: []flagSpec{optCheckMB},
+			flags: []flagSpec{optCheckMB, optCheckRefresh},
 			run:   runCheck, human: humanOf(formatCheck),
 		},
 		{
@@ -432,25 +450,32 @@ func init() {
 			run:   runComponents, human: formatComponents,
 		},
 		{
-			name: "window", args: "<i> show|hide", summary: "显示或隐藏实例的窗口",
+			name: "window", args: "<i> show|hide | show-hidden | arrange", summary: "显示或隐藏实例的窗口",
 			details:  "只对带窗口的实例有效；无头开机的实例没有窗口。新引擎的窗口属于窗口程序：运行中还没有窗口时，show 会先把它起起来（已经有就不重复起）。藏起来以后照旧渲染、照旧能截图，任务栏上没有它的按钮；也可以用老板键（set --boss-key）藏起、叫回。",
-			posNames: []string{"实例编号", "show 或 hide"}, minPos: 2, maxPos: 2,
+			posNames: []string{"实例编号、show-hidden 或 arrange", "show 或 hide"}, minPos: 1, maxPos: 2,
 			final: true,
-			run:   runWindow, human: humanOf(formatWindow),
+			run:   runWindow, human: humanWindow,
 		},
 		{
-			name: "bridge", args: "<i> install|uninstall|verify|restore|keep-current|recover-installer|keep-stock-installer", summary: "装、卸、检查 arm64 执行桥，恢复应用安装器",
+			name: "bosskey", args: "targets | toggle <组合键>", summary: "查看老板键目标或按组合键切换实例窗口显示（Windows）",
+			posNames: []string{"targets 或 toggle", "老板键组合"}, minPos: 1, maxPos: 2,
+			final: true,
+			run:   runBossKey, human: humanBossKey,
+		},
+		{
+			name: "bridge", args: "<i> install|uninstall|verify|restore [--start-result]|keep-current|recover-installer|keep-stock-installer|check-restart", summary: "装、卸、检查 arm64 执行桥，恢复应用安装器",
 			details: "新引擎的 Google Play 实例默认不用桥。整包带有新引擎双库且启用 KernelSU 时，关机后用 install 启用、uninstall 停用，核对后再关机。verify 只读核对运行中的实例，restore 恢复原厂转译入口并开机。以下仅适用于经典引擎：用 modavd 或管理器开机时会自动装上，一般不用手动跑。调用包里的 tools\\modavd-bridge.ps1：" +
 				"install 需要时关机再开机，装上；已经装了的只在载荷有变时更新。uninstall 卸掉桥、开机标记和装桥时加的 asg，" +
 				"并记下以后开机不再自动装（退回更早的版本之前要先卸）；再 install 就恢复。" +
 				"实例原来关着的，做完再关掉；开着的，中间冷启动后照原来的方式开回来（带窗口或无头）。" +
 				"verify：只读核对，实例要开着。restore：关机后恢复更新前的执行桥。keep-current：备份失效时保留当前覆盖层。两者都会带窗口开机，核对成功后清除恢复记录和临时备份。recover-installer：原地恢复运行中的实例，或在待恢复实例关机后备份旧覆盖层，再从原版系统恢复。",
-			posNames: []string{"实例编号", "install、uninstall、verify、restore、keep-current、recover-installer 或 keep-stock-installer"}, minPos: 2, maxPos: 2,
+			flags:    []flagSpec{optStartResult},
+			posNames: []string{"实例编号", "install、uninstall、verify、restore、keep-current、recover-installer、keep-stock-installer 或 check-restart"}, minPos: 2, maxPos: 2,
 			final: true,
-			run:   runBridge, human: humanOf(formatBridge), exit: exitBridge,
+			run:   runBridge, human: humanBridge, exit: exitBridge,
 		},
 		{
-			name: "playstore", args: "<i> install|uninstall|status|gsfid", summary: "装、卸、查看 Google Play 商店，取 GSF ID",
+			name: "playstore", args: "<i> install|uninstall|status|gsfid|check <action>", summary: "装、卸、查看 Google Play 商店，取 GSF ID",
 			details: "新建的新引擎实例自带商店，status 在关机时也返回 built-in，不支持 install 和 uninstall。经典引擎从 Android 14 Google Play 镜像取文件，先运行 " +
 				playStoreFiles + "（details.reason 为 playstore_files_missing）。" +
 				"经典引擎需要执行桥和五个文件。经典实例上，install 放入商店和 Google 签名的 Play 服务、GSF、合作伙伴设置，" +
@@ -460,12 +485,12 @@ func init() {
 				"移植的商店要在开机时查询 status。gsfid：取这台实例的 GSF ID（十进制和十六进制，--json 是 decimal、hex），" +
 				"设备未经 Play 保护机制认证时到 " + emu.PlayStoreUncertifiedURL + " 登记；实例要开着，还没有 ID 时报 not_ready（details.reason 为 no_gsf_id），开着网等一两分钟再试。" +
 				"经典实例没有执行桥的报 not_ready（details.reason 为 no_bridge）。装了商店的实例不能卸执行桥，要先卸商店。",
-			posNames: []string{"实例编号", "install、uninstall、status 或 gsfid"}, minPos: 2, maxPos: 2,
+			posNames: []string{"实例编号", "install、uninstall、status、gsfid 或 check", "要检查的动作"}, minPos: 2, maxPos: 3,
 			final: true,
 			run:   runPlayStore, human: humanPlayStore, exit: exitPlayStore,
 		},
 		{
-			name: "ksu", args: "<i> install|uninstall [--purge --yes]|status|modules|module install <zip>… [--no-reboot]|module remove <id> [--no-reboot]",
+			name: "ksu", args: "<i> install|uninstall [--purge --yes]|status|modules|module install <zip>… [--no-reboot]|module remove <id> [--no-reboot]|check <action>",
 			summary: "装、卸、查看 KernelSU，一键导入或移除模块（如 ReZygisk、LSPosed）",
 			details: "KernelSU 的五个文件（kernelsu.ko、ksuinit、ksud、KernelSU.apk、meta-overlayfs.zip）要先用 components import-ksu 导入到根目录的 sdk\\kernelsu。" +
 				"install 会为该实例单独生成带 ksuinit 和 kernelsu.ko 的 ramdisk（不改全局系统镜像），冷启动装入 ksud、KernelSU Manager 和 meta-overlayfs，再冷启动一次使其生效。" +
@@ -477,7 +502,7 @@ func init() {
 				{name: "purge", kind: kindBool, help: "uninstall 时同时清理受管理的 KernelSU 数据和 KernelSU Manager"},
 				{name: "no-reboot", kind: kindBool, help: "module install / remove 后暂不冷启动实例"},
 			},
-			posNames: []string{"实例编号", "install、uninstall、status、modules 或 module"}, minPos: 2, maxPos: -1,
+			posNames: []string{"实例编号", "install、uninstall、status、modules、module 或 check"}, minPos: 2, maxPos: -1,
 			final: true,
 			run:   runKernelSU, human: humanKernelSU, exit: exitKernelSU,
 		},
@@ -488,7 +513,7 @@ func init() {
 			run: runAppRoot, human: humanOf(formatAppRoot),
 		},
 		{
-			name: "gles32", args: "<i> on|off|status", summary: "实验功能：让实例报告 GLES 3.2（只改报的版本）",
+			name: "gles32", args: "<i> on|off|status|check <action>", summary: "实验功能：让实例报告 GLES 3.2（只改报的版本）",
 			details: "实验功能。有的游戏在清单里要求 GLES 3.2，Play 商店按实例报的版本把 ModAVD（报 3.1）判成不兼容。" +
 				"on 把 ro.opengles.version 报成 196610（3.2），让商店放行；实际渲染仍是 3.1，走 Vulkan 的游戏能用，" +
 				"真要 GLES 3.2 渲染的应用会装得上、打不开。默认关，按实例开。" +
@@ -498,12 +523,12 @@ func init() {
 				"status：只读，实例要开着，on、off、pending-on、pending-off 四种（后两种是还没冷启动）。" +
 				"开着的实例不能卸执行桥，要先 off。装了 Google Play 商店的实例，商店会记着旧的设备信息：" +
 				"到 设置 → 应用 → Google Play 商店 → 存储，清除数据（账号不会退出）。list / info 里的 gles32 是开关的记录。",
-			posNames: []string{"实例编号", "on、off 或 status"}, minPos: 2, maxPos: 2,
+			posNames: []string{"实例编号", "on、off、status 或 check", "要检查的动作"}, minPos: 2, maxPos: 3,
 			final: true,
-			run:   runGLES32, human: humanOf(formatGLES32), exit: exitGLES32,
+			run:   runGLES32, human: humanGLES32, exit: exitGLES32,
 		},
 		{
-			name: "disk", args: "<i> trim|info|compact|reclaim [--yes]", summary: "经典和新引擎均可查看数据盘占用、开机后触发回收、关机后整理，或一次回收并整理",
+			name: "disk", args: "<i> trim|info|details|compact|reclaim [--yes]", summary: "经典和新引擎均可查看数据盘占用、开机后触发回收、关机后整理，或一次回收并整理",
 			details: "trim：在客体的数据盘（/data）上触发一次回收（FITRIM，经 vold 空闲维护），" +
 				"让模拟器释放已删除文件在数据盘镜像里占着的空间。实例要开着并已开机完成；" +
 				"命令成功只表示已触发，不等待客体回收完成，也不确认回收成功。" +
@@ -518,9 +543,9 @@ func init() {
 				"引擎不支持回收时直接报不支持，不开机；等回收最多 5 分钟，到点照常整理，结果里标回收没确认完成。" +
 				"开机没有 root 时（新引擎 Play 实例关了 KernelSU）做不了回收：关着的只整理，开着的不回收、关机整理后再开回来，结果里写明没回收。",
 			flags:    []flagSpec{optDiskYes},
-			posNames: []string{"实例编号", "trim、info、compact 或 reclaim"}, minPos: 2, maxPos: 2,
-			final: true,
-			run:   runDisk, human: formatDiskHuman,
+			posNames: []string{"实例编号", "trim、info、details、compact 或 reclaim"}, minPos: 2, maxPos: 2,
+			final: true, partial: true,
+			run: runDisk, human: formatDiskHuman,
 		},
 		{
 			name: "install", args: "<i> <apk>", summary: "在已开机的实例上安装 APK（adb install -r）",
@@ -693,6 +718,36 @@ type StopFailure struct {
 type StopAllResult struct {
 	Results []emu.StopResult `json:"results"`
 	Failed  []StopFailure    `json:"failed"`
+}
+
+// StopTargetsResult is `stop --targets`: never null.
+type StopTargetsResult struct {
+	Targets []int `json:"targets"`
+}
+
+// FreeIndexResult is `free-index` without --count.
+type FreeIndexResult struct {
+	Index int `json:"index"`
+}
+
+// FreeIndexesResult is `free-index --count N`.
+type FreeIndexesResult struct {
+	Indexes []int `json:"indexes"`
+}
+
+// BossKeyTargetsResult is `bosskey targets`: never null.
+type BossKeyTargetsResult struct {
+	Targets []emu.BossKeyTarget `json:"targets"`
+}
+
+// WindowShowHiddenResult is `window show-hidden`: never null.
+type WindowShowHiddenResult struct {
+	Instances []int `json:"instances"`
+}
+
+// WindowArrangeResult is `window arrange`.
+type WindowArrangeResult struct {
+	Count int `json:"count"`
 }
 
 type VersionResult struct {
@@ -907,9 +962,30 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		k := inv.strOpt("boss-key")
 		req.BossKey = &k
 	}
+	if inv.isSet("show-window-fps") {
+		value := strings.ToLower(strings.TrimSpace(inv.strOpt("show-window-fps")))
+		if value != "on" && value != "off" {
+			return req, errs.New(errs.InvalidArgument, "--show-window-fps 只能是 on 或 off")
+		}
+		on := value == "on"
+		req.ShowWindowFPS = &on
+	}
+	if inv.isSet("device-profile") {
+		p := strings.TrimSpace(inv.strOpt("device-profile"))
+		req.DeviceProfile = &p
+	}
+	if inv.isSet("smart-memory-optimization") {
+		value := strings.ToLower(strings.TrimSpace(inv.strOpt("smart-memory-optimization")))
+		if value != "on" && value != "off" {
+			return req, errs.New(errs.InvalidArgument, "--smart-memory-optimization 只能是 on 或 off")
+		}
+		on := value == "on"
+		req.SmartMemoryOptimization = &on
+	}
 	if req.Title == nil && req.MemoryMB == nil && req.CPU == nil && req.FPS == nil && req.Resolution == nil && req.DPI == nil && req.Orientation == nil && req.DataPartitionGB == nil &&
-		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.Language == nil && req.TimeZone == nil {
-		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--boss-key 中的一个").
+		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil &&
+		req.ShowWindowFPS == nil && req.DeviceProfile == nil && req.SmartMemoryOptimization == nil && req.Language == nil && req.TimeZone == nil {
+		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--boss-key、--show-window-fps、--device-profile、--smart-memory-optimization 中的一个").
 			WithAdvice(findCommand("set").usageAdvice())
 	}
 	return req, nil
@@ -1078,7 +1154,7 @@ func runCreate(c *cmdCtx) (any, error) {
 	if count > 1 {
 		return createBatch(c, m, req, count)
 	}
-	req.Progress = createProgressLogger(c.log, "")
+	req.Progress = createProgressLoggerMode(c.log, "", c.inv.json, true)
 	in, err := m.Create(c.ctx, req)
 	if err != nil {
 		return nil, err
@@ -1086,17 +1162,44 @@ func runCreate(c *cmdCtx) (any, error) {
 	return in, nil
 }
 
+func progressFields(p emu.Progress) logx.Fields {
+	f := map[string]any{
+		"step":    p.Step,
+		"message": p.Message,
+		"done":    p.Done,
+		"total":   p.Total,
+	}
+	if p.CreateETA.EndMS > 0 || p.CreateETA.TotalMS > 0 {
+		f["create_eta"] = p.CreateETA
+	}
+	return logx.Fields{"progress": f}
+}
+
 // createProgressLogger reports transitions at Info and keeps repeat boot
 // polls available with --verbose. It does not change the progress events.
 func createProgressLogger(log *logx.Logger, prefix string) func(emu.Progress) {
+	return createProgressLoggerMode(log, prefix, false, false)
+}
+
+func createProgressLoggerMode(log *logx.Logger, prefix string, emitBootRepeat, structured bool) func(emu.Progress) {
 	var last string
 	return func(p emu.Progress) {
-		if p.Step == "boot" && last == p.Step && !p.BootComplete {
-			log.Debugf("%s%s", prefix, createProgressLine(p))
-		} else {
-			log.Infof("%s%s", prefix, createProgressLine(p))
-		}
+		msg := prefix + createProgressLine(p)
+		isRepeatBoot := p.Step == "boot" && last == p.Step && !p.BootComplete
 		last = p.Step
+		if isRepeatBoot && !emitBootRepeat {
+			if structured {
+				log.LogFields(logx.Debug, msg, progressFields(p))
+			} else {
+				log.Debugf("%s", msg)
+			}
+			return
+		}
+		if structured {
+			log.LogFields(logx.Info, msg, progressFields(p))
+			return
+		}
+		log.Infof("%s", msg)
 	}
 }
 
@@ -1173,7 +1276,11 @@ func runClone(c *cmdCtx) (any, error) {
 		// one line per 5 %: a copy of 100 GB takes minutes
 		if pct := p.Percent(); pct/5 != last/5 {
 			last = pct
-			c.log.Infof("复制中 %d%%：%s", pct, p.Message)
+			cp := p
+			if cp.Step == "" {
+				cp.Step = "copy"
+			}
+			c.log.LogFields(logx.Info, fmt.Sprintf("复制中 %d%%：%s", pct, p.Message), progressFields(cp))
 		}
 	}}
 	return m.Clone(c.ctx, i, req)
@@ -1250,7 +1357,7 @@ func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBat
 		if req.Title != "" {
 			r.Title = fmt.Sprintf("%s %d", req.Title, k+1)
 		}
-		r.Progress = createProgressLogger(c.log, fmt.Sprintf("[%d/%d] ", k+1, n))
+		r.Progress = createProgressLoggerMode(c.log, fmt.Sprintf("[%d/%d] ", k+1, n), false, c.inv.json)
 		in, err := m.Create(c.ctx, r)
 		if err == nil && in == nil {
 			err = errs.Newf(errs.Internal, "实例 %d 新建没有返回结果", i)
@@ -1329,6 +1436,9 @@ func runStart(c *cmdCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.inv.json {
+		opt.Progress = startProgressLogger(c.log)
+	}
 	m, err := c.mgr()
 	if err != nil {
 		return nil, err
@@ -1341,6 +1451,38 @@ func runStart(c *cmdCtx) (any, error) {
 		r.Warnings = []string{}
 	}
 	return r, nil
+}
+
+func startProgressLogger(log *logx.Logger) func(emu.Progress) {
+	var (
+		mu       sync.Mutex
+		lastStep string
+		lastMsg  string
+		lastDone int
+		lastPct  = -1
+		lastAt   time.Time
+	)
+	return func(p emu.Progress) {
+		mu.Lock()
+		defer mu.Unlock()
+		if p.Step == lastStep && p.Done == lastDone && p.Message == lastMsg {
+			return
+		}
+		pct := p.Percent()
+		now := time.Now()
+		important := p.Step != lastStep || p.Message != lastMsg || p.BootComplete || p.Step == "done" || (p.Total > 0 && p.Done >= p.Total)
+		if !important {
+			if p.Total > 0 {
+				if pct == lastPct {
+					return
+				}
+			} else if !lastAt.IsZero() && now.Sub(lastAt) < 2*time.Second {
+				return
+			}
+		}
+		lastStep, lastMsg, lastDone, lastPct, lastAt = p.Step, p.Message, p.Done, pct, now
+		log.LogFields(logx.Info, p.Message, progressFields(p))
+	}
 }
 
 func runLaunch(c *cmdCtx) (any, error) {
@@ -1361,6 +1503,24 @@ func runLaunch(c *cmdCtx) (any, error) {
 
 func runStop(c *cmdCtx) (any, error) {
 	opt := emu.StopOptions{Force: c.inv.boolOpt("force"), CancelCreate: c.inv.boolOpt("cancel-create")}
+	if c.inv.boolOpt("targets") {
+		if len(c.inv.pos) > 0 || c.inv.boolOpt("all") || opt.Force || opt.CancelCreate {
+			return nil, errs.New(errs.Usage, "stop --targets 不能和实例编号、--all、--force 或 --cancel-create 一起用").
+				WithAdvice(findCommand("stop").usageAdvice())
+		}
+		m, err := c.mgr()
+		if err != nil {
+			return nil, err
+		}
+		targets, err := m.StopTargets(c.ctx)
+		if err != nil {
+			return nil, err
+		}
+		if targets == nil {
+			targets = []int{}
+		}
+		return &StopTargetsResult{Targets: targets}, nil
+	}
 	if c.inv.boolOpt("all") {
 		if len(c.inv.pos) > 0 {
 			return nil, errs.New(errs.Usage, "stop --all 不能再给实例编号").WithAdvice(findCommand("stop").usageAdvice())
@@ -1462,11 +1622,17 @@ func humanStop(w io.Writer, data any) {
 		formatStop(w, r)
 	case *StopAllResult:
 		formatStopAll(w, r)
+	case *StopTargetsResult:
+		if r == nil || len(r.Targets) == 0 {
+			fmt.Fprintln(w, "没有正在运行的实例")
+			return
+		}
+		fmt.Fprintf(w, "可关机实例：%s\n", joinInts(r.Targets, "、"))
 	}
 }
 
 func runCheck(c *cmdCtx) (any, error) {
-	var opt emu.CheckOptions
+	opt := emu.CheckOptions{Refresh: c.inv.boolOpt("refresh")}
 	if c.inv.isSet("memory") {
 		mb, err := memoryOpt(c.inv.strOpt("memory"))
 		if err != nil {
@@ -1892,7 +2058,126 @@ func askComponentSource(c *cmdCtx, input io.Reader) (components.SourceSettings, 
 	return components.SaveSourceSettings(mirror, nil)
 }
 
+func runFreeIndex(c *cmdCtx) (any, error) {
+	if c.inv.isSet("count") {
+		n := c.inv.intOpt("count")
+		if n < 1 {
+			return nil, errs.Newf(errs.InvalidArgument, "--count 要给大于 0 的整数，收到 %d", n)
+		}
+		m, err := c.mgr()
+		if err != nil {
+			return nil, err
+		}
+		indexes, err := m.FreeIndexes(n)
+		if err != nil {
+			return nil, err
+		}
+		if indexes == nil {
+			indexes = []int{}
+		}
+		return &FreeIndexesResult{Indexes: indexes}, nil
+	}
+	m, err := c.mgr()
+	if err != nil {
+		return nil, err
+	}
+	idx, err := m.FreeIndex()
+	if err != nil {
+		return nil, err
+	}
+	return &FreeIndexResult{Index: idx}, nil
+}
+
+func runCreateSpaceCheck(c *cmdCtx) (any, error) {
+	m, err := c.mgr()
+	if err != nil {
+		return nil, err
+	}
+	if err := m.CreateSpaceError(); err != nil {
+		return nil, err
+	}
+	return struct{}{}, nil
+}
+
+func runDeviceOptions(c *cmdCtx) (any, error) {
+	i, m, err := c.indexAndManager()
+	if err != nil {
+		return nil, err
+	}
+	return m.DeviceOptions(c.ctx, i)
+}
+
+func runDiagnosticsPreview(c *cmdCtx) (any, error) {
+	i, m, err := c.indexAndManager()
+	if err != nil {
+		return nil, err
+	}
+	return m.PreviewDiagnostics(c.ctx, i)
+}
+
+func runBossKey(c *cmdCtx) (any, error) {
+	action := strings.ToLower(c.inv.pos[0])
+	switch action {
+	case "targets":
+		if len(c.inv.pos) != 1 {
+			return nil, errs.New(errs.Usage, "bosskey targets 不接受多余参数").WithAdvice(findCommand("bosskey").usageAdvice())
+		}
+		m, err := c.mgr()
+		if err != nil {
+			return nil, err
+		}
+		targets, err := m.BossKeyTargets(c.ctx)
+		if err != nil {
+			return nil, err
+		}
+		if targets == nil {
+			targets = []emu.BossKeyTarget{}
+		}
+		return &BossKeyTargetsResult{Targets: targets}, nil
+	case "toggle":
+		if len(c.inv.pos) != 2 {
+			return nil, errs.New(errs.Usage, "bosskey toggle 需要给出老板键组合").WithAdvice(findCommand("bosskey").usageAdvice())
+		}
+		m, err := c.mgr()
+		if err != nil {
+			return nil, err
+		}
+		return m.ToggleBossKey(c.ctx, c.inv.pos[1])
+	default:
+		return nil, errs.Newf(errs.Usage, "第一个参数只能是 targets 或 toggle，收到「%s」", c.inv.pos[0]).
+			WithAdvice(findCommand("bosskey").usageAdvice())
+	}
+}
+
 func runWindow(c *cmdCtx) (any, error) {
+	first := strings.ToLower(c.inv.pos[0])
+	if first == "show-hidden" || first == "arrange" {
+		if len(c.inv.pos) != 1 {
+			return nil, errs.Newf(errs.Usage, "window %s 不接受多余参数", first).WithAdvice(findCommand("window").usageAdvice())
+		}
+		m, err := c.mgr()
+		if err != nil {
+			return nil, err
+		}
+		if first == "show-hidden" {
+			insts, err := m.ShowHiddenWindows(c.ctx)
+			if err != nil {
+				return nil, err
+			}
+			if insts == nil {
+				insts = []int{}
+			}
+			return &WindowShowHiddenResult{Instances: insts}, nil
+		}
+		count, err := m.ArrangeWindows(c.ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &WindowArrangeResult{Count: count}, nil
+	}
+	if len(c.inv.pos) != 2 {
+		return nil, errs.New(errs.Usage, "缺少 show 或 hide").WithAdvice(findCommand("window").usageAdvice())
+	}
 	i, err := parseIndex(c.inv.pos[0])
 	if err != nil {
 		return nil, err
@@ -1923,15 +2208,28 @@ func runBridge(c *cmdCtx) (any, error) {
 		return nil, err
 	}
 	action := strings.ToLower(c.inv.pos[1])
+	startResult := c.inv.boolOpt("start-result")
+	if startResult && action != "restore" {
+		return nil, errs.New(errs.Usage, "--start-result 只用于 bridge <i> restore").WithAdvice(findCommand("bridge").usageAdvice())
+	}
 	switch action {
-	case "install", "uninstall", "verify", "restore", "keep-current", "recover-installer", "keep-stock-installer":
+	case "install", "uninstall", "verify", "restore", "keep-current", "recover-installer", "keep-stock-installer", "check-restart":
 	default:
-		return nil, errs.Newf(errs.Usage, "第二个参数只能是 install、uninstall、verify、restore、keep-current、recover-installer 或 keep-stock-installer，收到「%s」", c.inv.pos[1]).
+		return nil, errs.Newf(errs.Usage, "第二个参数只能是 install、uninstall、verify、restore、keep-current、recover-installer、keep-stock-installer 或 check-restart，收到「%s」", c.inv.pos[1]).
 			WithAdvice(findCommand("bridge").usageAdvice())
 	}
 	m, err := c.mgr()
 	if err != nil {
 		return nil, err
+	}
+	if action == "check-restart" {
+		if err := m.CheckBridgeRestart(i); err != nil {
+			return nil, err
+		}
+		return struct{}{}, nil
+	}
+	if startResult {
+		return m.RestoreBridge(c.ctx, i)
 	}
 	return m.Bridge(c.ctx, i, action)
 }
@@ -1942,10 +2240,34 @@ func runPlayStore(c *cmdCtx) (any, error) {
 		return nil, err
 	}
 	action := strings.ToLower(c.inv.pos[1])
+	if action == "check" {
+		if len(c.inv.pos) != 3 {
+			return nil, errs.New(errs.Usage, "playstore <i> check 后面需要动作（install、uninstall、status 或 gsfid）").
+				WithAdvice(findCommand("playstore").usageAdvice())
+		}
+		sub := strings.ToLower(c.inv.pos[2])
+		switch sub {
+		case "install", "uninstall", "status", "gsfid":
+		default:
+			return nil, errs.Newf(errs.Usage, "playstore check 的动作只能是 install、uninstall、status 或 gsfid，收到「%s」", c.inv.pos[2]).
+				WithAdvice(findCommand("playstore").usageAdvice())
+		}
+		m, err := c.mgr()
+		if err != nil {
+			return nil, err
+		}
+		if err := m.PlayStoreCheck(i, sub); err != nil {
+			return nil, err
+		}
+		return struct{}{}, nil
+	}
+	if len(c.inv.pos) != 2 {
+		return nil, errs.Newf(errs.Usage, "playstore %s 不接受多余参数", action).WithAdvice(findCommand("playstore").usageAdvice())
+	}
 	switch action {
 	case "install", "uninstall", "status", "gsfid":
 	default:
-		return nil, errs.Newf(errs.Usage, "第二个参数只能是 install、uninstall、status 或 gsfid，收到「%s」", c.inv.pos[1]).
+		return nil, errs.Newf(errs.Usage, "第二个参数只能是 install、uninstall、status、gsfid 或 check，收到「%s」", c.inv.pos[1]).
 			WithAdvice(findCommand("playstore").usageAdvice())
 	}
 	m, err := c.mgr()
@@ -1982,10 +2304,34 @@ func runGLES32(c *cmdCtx) (any, error) {
 		return nil, err
 	}
 	action := strings.ToLower(c.inv.pos[1])
+	if action == "check" {
+		if len(c.inv.pos) != 3 {
+			return nil, errs.New(errs.Usage, "gles32 <i> check 后面需要动作（on、off 或 status）").
+				WithAdvice(findCommand("gles32").usageAdvice())
+		}
+		sub := strings.ToLower(c.inv.pos[2])
+		switch sub {
+		case "on", "off", "status":
+		default:
+			return nil, errs.Newf(errs.Usage, "gles32 check 的动作只能是 on、off 或 status，收到「%s」", c.inv.pos[2]).
+				WithAdvice(findCommand("gles32").usageAdvice())
+		}
+		m, err := c.mgr()
+		if err != nil {
+			return nil, err
+		}
+		if err := m.GLES32Check(i, sub); err != nil {
+			return nil, err
+		}
+		return struct{}{}, nil
+	}
+	if len(c.inv.pos) != 2 {
+		return nil, errs.Newf(errs.Usage, "gles32 %s 不接受多余参数", action).WithAdvice(findCommand("gles32").usageAdvice())
+	}
 	switch action {
 	case "on", "off", "status":
 	default:
-		return nil, errs.Newf(errs.Usage, "第二个参数只能是 on、off 或 status，收到「%s」", c.inv.pos[1]).
+		return nil, errs.Newf(errs.Usage, "第二个参数只能是 on、off、status 或 check，收到「%s」", c.inv.pos[1]).
 			WithAdvice(findCommand("gles32").usageAdvice())
 	}
 	m, err := c.mgr()
@@ -2014,6 +2360,8 @@ func humanPlayStore(w io.Writer, data any) {
 		formatPlayStore(w, r)
 	case *emu.PlayStoreGSFIDResult:
 		formatPlayStoreGSFID(w, r)
+	case struct{}:
+		fmt.Fprintln(w, "检查通过")
 	}
 }
 
@@ -2030,7 +2378,7 @@ func exitPlayStore(data any, json bool) int {
 	return 0
 }
 
-// runDisk dispatches `disk <i> <action>` (trim, info, compact, reclaim); add a case per new action.
+// runDisk dispatches `disk <i> <action>` (trim, info, details, compact, reclaim); add a case per new action.
 func runDisk(c *cmdCtx) (any, error) {
 	i, err := parseIndex(c.inv.pos[0])
 	if err != nil {
@@ -2039,9 +2387,9 @@ func runDisk(c *cmdCtx) (any, error) {
 	action := strings.ToLower(c.inv.pos[1])
 	yes := c.inv.boolOpt("yes")
 	switch action {
-	case "trim", "info", "compact", "reclaim":
+	case "trim", "info", "details", "compact", "reclaim":
 	default:
-		return nil, errs.Newf(errs.Usage, "第二个参数只能是 trim、info、compact 或 reclaim，收到「%s」", c.inv.pos[1]).
+		return nil, errs.Newf(errs.Usage, "第二个参数只能是 trim、info、details、compact 或 reclaim，收到「%s」", c.inv.pos[1]).
 			WithAdvice(findCommand("disk").usageAdvice())
 	}
 	if yes && action != "reclaim" {
@@ -2054,14 +2402,47 @@ func runDisk(c *cmdCtx) (any, error) {
 	}
 	switch action {
 	case "trim":
-		return m.DiskTrim(c.ctx, i)
+		r, err := m.DiskTrim(c.ctx, i)
+		if err != nil {
+			return nil, err
+		}
+		return r, nil
 	case "info":
-		return m.DiskInfo(c.ctx, i)
+		r, err := m.DiskInfo(c.ctx, i)
+		if err != nil {
+			return nil, err
+		}
+		return r, nil
+	case "details":
+		r, err := m.DiskDetails(c.ctx, i)
+		if err != nil {
+			return nil, err
+		}
+		return r, nil
 	case "compact":
-		return m.DiskCompact(c.ctx, i)
+		r, err := m.DiskCompact(c.ctx, i)
+		if err != nil {
+			return nil, err
+		}
+		return r, nil
 	case "reclaim":
-		lastStep, lastPct := "", -5
-		return m.DiskReclaim(c.ctx, i, emu.DiskReclaimOptions{Yes: yes, Progress: func(p emu.Progress) {
+		lastStep, lastPct, lastDone, lastTotalPct := "", -5, -1, -1
+		r, err := m.DiskReclaim(c.ctx, i, emu.DiskReclaimOptions{Yes: yes, Progress: func(p emu.Progress) {
+			if c.inv.json {
+				totalPct := p.Percent()
+				if p.Step == "reclaim_compact" {
+					if p.StepPercent/5 != lastPct/5 {
+						c.log.LogFields(logx.Info, fmt.Sprintf("整理进度 %d%%：%s", p.StepPercent, p.Message), progressFields(p))
+						lastPct = p.StepPercent
+					} else if p.Done != lastDone && totalPct != lastTotalPct {
+						c.log.LogFields(logx.Info, p.Message, progressFields(p))
+					}
+				} else if p.Step != lastStep || (p.Done != lastDone && totalPct != lastTotalPct) {
+					c.log.LogFields(logx.Info, p.Message, progressFields(p))
+				}
+				lastStep, lastDone, lastTotalPct = p.Step, p.Done, totalPct
+				return
+			}
 			// One line per step; for a long rewrite report local progress every 5%.
 			if p.Step == "reclaim_compact" {
 				if p.StepPercent/5 != lastPct/5 {
@@ -2073,6 +2454,10 @@ func runDisk(c *cmdCtx) (any, error) {
 			}
 			lastStep = p.Step
 		}})
+		if r == nil {
+			return nil, err
+		}
+		return r, err
 	}
 	return nil, errs.Newf(errs.Internal, "disk 动作 %s 没有实现", action)
 }

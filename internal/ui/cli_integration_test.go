@@ -1,0 +1,637 @@
+package ui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"modavd/internal/appproxy"
+	"modavd/internal/avd"
+	"modavd/internal/emu"
+	"modavd/internal/errs"
+	"modavd/internal/gamesource"
+	"modavd/internal/jsonord"
+	"modavd/internal/logx"
+	"modavd/internal/root"
+)
+
+func buildRealModavdBinary(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	name := "modavd"
+	if runtime.GOOS == "windows" {
+		name = "modavd.exe"
+	}
+	outPath := filepath.Join(dir, name)
+	cmd := exec.Command("go", "build", "-o", outPath, "../..")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build ../.. failed: %v\n%s", err, out)
+	}
+	return outPath
+}
+
+func copyExecutable(t *testing.T, src, dst string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", filepath.Dir(dst), err)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		t.Fatalf("open %s: %v", src, err)
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		t.Fatalf("create %s: %v", dst, err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		t.Fatalf("copy %s -> %s: %v", src, dst, err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatalf("close %s: %v", dst, err)
+	}
+}
+
+func newRealCLIBackend(t *testing.T, prebuiltBin string) (*root.Root, cliBackend, *[]string) {
+	t.Helper()
+	rootDir := t.TempDir()
+	cliPath := filepath.Join(rootDir, "modavd")
+	if runtime.GOOS == "windows" {
+		cliPath = filepath.Join(rootDir, "tools", "modavd.exe")
+	}
+	copyExecutable(t, prebuiltBin, cliPath)
+
+	// Use an isolated portBase and private adb server ports so tests never touch
+	// any real instance (including running instance 0 on default ports).
+	metaBytes, err := json.MarshalIndent(map[string]any{
+		root.MetadataPortBase: 21000,
+		"adbServerPort":       21150,
+		"scriptAdbServerPort": 21149,
+	}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootDir, root.MetadataFile), metaBytes, 0o644); err != nil {
+		t.Fatalf("write metadata: %v", err)
+	}
+
+	r, err := root.New(rootDir)
+	if err != nil {
+		t.Fatalf("root.New: %v", err)
+	}
+
+	var mu sync.Mutex
+	var logs []string
+	lg := logx.New(func(level logx.Level, msg string) {
+		mu.Lock()
+		logs = append(logs, level.String()+":"+msg)
+		mu.Unlock()
+	})
+
+	b := newDefaultBackend(r, lg)
+	cb, ok := b.(cliBackend)
+	if !ok {
+		t.Fatalf("newDefaultBackend returned %T, want cliBackend", b)
+	}
+	if cb.cliPath != cliPath {
+		t.Fatalf("cliPath = %q, want %q", cb.cliPath, cliPath)
+	}
+	return r, cb, &logs
+}
+
+func seedOfflineInstance(t *testing.T, r *root.Root, index int, engineKind string) {
+	t.Helper()
+	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := root.AvdName(index)
+	dir := avd.Dir(r, index)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := avd.NewIni()
+	for _, kv := range [][2]string{
+		{"PlayStore.enabled", "no"},
+		{"abi.type", "x86_64"},
+		{"avd.id", name},
+		{"avd.ini.displayname", name},
+		{"avd.ini.encoding", "UTF-8"},
+		{"avd.name", name},
+		{"disk.dataPartition.size", "32G"},
+		{"hw.cpu.arch", "x86_64"},
+		{"hw.cpu.ncore", "2"},
+		{"hw.lcd.density", "280"},
+		{"hw.lcd.height", "1080"},
+		{"hw.lcd.vsync", "60"},
+		{"hw.lcd.width", "1920"},
+		{"hw.ramSize", "4096M"},
+	} {
+		cfg.Set(kv[0], kv[1])
+	}
+	if err := avd.WriteIni(avd.ConfigPath(r, index), cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	ini := avd.NewIni()
+	ini.Set("avd.ini.encoding", "UTF-8")
+	ini.Set("path", dir)
+	ini.Set("path.rel", filepath.Join(root.AvdDir, name+".avd"))
+	ini.Set("target", avd.TargetAPI)
+	if err := avd.WriteIni(avd.IniPath(r, index), ini); err != nil {
+		t.Fatal(err)
+	}
+
+	err := r.EditInstanceMeta(index, func(meta *jsonord.Obj) error {
+		meta.Set("memoryMb", jsonord.NewInt(4096))
+		meta.Set("initialized", jsonord.NewBool(true))
+		if engineKind != "" {
+			meta.Set(root.InstanceEngineKey, jsonord.NewString(engineKind))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func startLocalConnectProxy(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			var buf [256]byte
+			_, _ = c.Read(buf[:])
+			_, _ = c.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+			_ = c.Close()
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func ptrBool(v bool) *bool    { return &v }
+func ptrInt(v int) *int       { return &v }
+func ptrStr(v string) *string { return &v }
+
+func TestCLIBackendRealCLIIntegration(t *testing.T) {
+	prebuilt := buildRealModavdBinary(t)
+	ctx := context.Background()
+	lifecycleSupported := root.CurrentPlatform().Supported()
+
+	t.Run("empty root queries", func(t *testing.T) {
+		_, b, _ := newRealCLIBackend(t, prebuilt)
+
+		idx, err := b.FreeIndex()
+		if err != nil || idx != 0 {
+			t.Fatalf("FreeIndex = (%d, %v), want (0, nil)", idx, err)
+		}
+
+		indexes, err := b.FreeIndexes(3)
+		if err != nil || !slices.Equal(indexes, []int{0, 1, 2}) {
+			t.Fatalf("FreeIndexes(3) = (%v, %v), want ([0 1 2], nil)", indexes, err)
+		}
+
+		if _, err := b.FreeIndexes(0); errs.CodeOf(err) != errs.InvalidArgument {
+			t.Fatalf("FreeIndexes(0) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.InvalidArgument)
+		}
+
+		if err := b.CreateSpaceError(); err != nil && errs.CodeOf(err) != errs.PrecheckFailed {
+			t.Fatalf("CreateSpaceError unexpected err = %v (code=%s)", err, errs.CodeOf(err))
+		}
+
+		chk, err := b.Check(ctx, emu.CheckOptions{Refresh: true})
+		if err != nil {
+			t.Fatalf("Check failed: %v", err)
+		}
+		if chk.Ready || len(chk.Items) == 0 {
+			t.Fatalf("Check = %+v, want Ready=false and non-empty Items", chk)
+		}
+
+		listRes, err := b.List(ctx)
+		if lifecycleSupported {
+			if err != nil || listRes == nil || listRes.Instances == nil || len(listRes.Instances) != 0 {
+				t.Fatalf("List = (%+v, %v), want empty non-nil Instances", listRes, err)
+			}
+		} else if errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("List on unsupported host err = %v, want %s", err, errs.Unsupported)
+		}
+
+		targets, err := b.StopTargets(ctx)
+		if lifecycleSupported {
+			if err != nil || targets == nil || len(targets) != 0 {
+				t.Fatalf("StopTargets = (%v, %v), want empty non-nil slice", targets, err)
+			}
+		} else if errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("StopTargets on unsupported host err = %v, want %s", err, errs.Unsupported)
+		}
+
+		if _, err := b.SourcePlayers(ctx, -1); err != nil {
+			t.Fatalf("SourcePlayers(-1) failed: %v", err)
+		}
+
+		if err := b.CheckBridgeRestart(0); err != nil {
+			t.Fatalf("CheckBridgeRestart(0) failed: %v", err)
+		}
+
+		b.EndSourceBrowse(ctx, gamesource.Source{Kind: "modavd", Index: 0})
+
+		bkTargets, err := b.BossKeyTargets(ctx)
+		if runtime.GOOS == "windows" {
+			if err != nil || bkTargets == nil || len(bkTargets) != 0 {
+				t.Fatalf("BossKeyTargets = (%+v, %v), want empty slice", bkTargets, err)
+			}
+		} else if errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("BossKeyTargets err = %v, want %s", err, errs.Unsupported)
+		}
+
+		shown, err := b.ShowHiddenWindows(ctx)
+		if runtime.GOOS == "windows" {
+			if err != nil || shown == nil || len(shown) != 0 {
+				t.Fatalf("ShowHiddenWindows = (%v, %v), want empty slice", shown, err)
+			}
+		} else if errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("ShowHiddenWindows err = %v, want %s", err, errs.Unsupported)
+		}
+
+		arranged, err := b.ArrangeWindows(ctx)
+		if runtime.GOOS == "windows" {
+			if err != nil || arranged != 0 {
+				t.Fatalf("ArrangeWindows = (%d, %v), want (0, nil)", arranged, err)
+			}
+		} else if errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("ArrangeWindows err = %v, want %s", err, errs.Unsupported)
+		}
+	})
+
+	t.Run("proxy suggest and probe", func(t *testing.T) {
+		_, b, _ := newRealCLIBackend(t, prebuilt)
+
+		t.Setenv("ALL_PROXY", "socks5://127.0.0.1:17890")
+		t.Setenv("HTTPS_PROXY", "")
+		t.Setenv("HTTP_PROXY", "")
+		sg, err := b.SuggestAppProxy(ctx)
+		if err != nil {
+			t.Fatalf("SuggestAppProxy failed: %v", err)
+		}
+		if sg.Server != "socks5://10.0.2.2:17890" || len(sg.Notes) == 0 {
+			t.Fatalf("SuggestAppProxy = %+v", sg)
+		}
+
+		addr := startLocalConnectProxy(t)
+		_, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantGuestURL := "http://10.0.2.2:" + port
+		probe, err := b.ProbeAppProxy(ctx, "http://"+addr, false)
+		if err != nil {
+			t.Fatalf("ProbeAppProxy failed: %v", err)
+		}
+		if probe.HostAddr != addr || probe.Kind != "http" || probe.Server != wantGuestURL {
+			t.Fatalf("ProbeAppProxy = %+v, want addr=%s kind=http server=%s", probe, addr, wantGuestURL)
+		}
+
+		if _, err := b.ProbeAppProxy(ctx, "auto", false); errs.CodeOf(err) != errs.Usage {
+			t.Fatalf("ProbeAppProxy(auto) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.Usage)
+		}
+	})
+
+	t.Run("missing and invalid instance errors", func(t *testing.T) {
+		_, b, _ := newRealCLIBackend(t, prebuilt)
+
+		wantLifecycleOrNotFound := errs.NotFound
+		if !lifecycleSupported {
+			wantLifecycleOrNotFound = errs.Unsupported
+		}
+
+		if _, err := b.Info(ctx, 0); errs.CodeOf(err) != wantLifecycleOrNotFound {
+			t.Fatalf("Info(0) err = %v (code=%s), want %s", err, errs.CodeOf(err), wantLifecycleOrNotFound)
+		}
+
+		if _, err := b.DeviceOptions(ctx, 0); errs.CodeOf(err) != errs.NotFound {
+			t.Fatalf("DeviceOptions(0) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.NotFound)
+		}
+
+		if _, err := b.DiskDetails(ctx, 0); errs.CodeOf(err) != errs.NotFound {
+			t.Fatalf("DiskDetails(0) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.NotFound)
+		}
+
+		if _, err := b.Start(ctx, 0, emu.StartOptions{Timeout: 500 * time.Millisecond}); errs.CodeOf(err) != wantLifecycleOrNotFound {
+			t.Fatalf("Start(0) err = %v (code=%s), want %s", err, errs.CodeOf(err), wantLifecycleOrNotFound)
+		} else {
+			var e *errs.Error
+			if !errors.As(err, &e) || e.Code != wantLifecycleOrNotFound || e.Message == "" {
+				t.Fatalf("Start(0) did not preserve *errs.Error: %#v", err)
+			}
+		}
+
+		if _, err := b.AppProxy(ctx, 0); errs.CodeOf(err) != errs.NotFound {
+			t.Fatalf("AppProxy(0) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.NotFound)
+		}
+		if _, err := b.AppProxy(ctx, 5); errs.CodeOf(err) != errs.InvalidArgument {
+			t.Fatalf("AppProxy(5) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.InvalidArgument)
+		}
+
+		if _, err := b.SetAppProxy(ctx, 5, appproxy.Change{Enabled: ptrBool(true)}); errs.CodeOf(err) != errs.Unsupported && lifecycleSupported {
+			if errs.CodeOf(err) != errs.InvalidArgument {
+				t.Fatalf("SetAppProxy(5) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.InvalidArgument)
+			}
+		} else if !lifecycleSupported && errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("SetAppProxy(5) on unsupported host err = %v, want %s", err, errs.Unsupported)
+		}
+
+		if _, err := b.SetAppProxy(ctx, 0, appproxy.Change{Enabled: ptrBool(true)}); errs.CodeOf(err) != wantLifecycleOrNotFound {
+			t.Fatalf("SetAppProxy(0) err = %v (code=%s), want %s", err, errs.CodeOf(err), wantLifecycleOrNotFound)
+		}
+
+		wantWinOrUsage := errs.Usage
+		if runtime.GOOS != "windows" {
+			wantWinOrUsage = errs.Unsupported
+		}
+		if err := b.PlayStoreCheck(0, "bogus"); errs.CodeOf(err) != wantWinOrUsage {
+			t.Fatalf("PlayStoreCheck(0, bogus) err = %v (code=%s), want %s", err, errs.CodeOf(err), wantWinOrUsage)
+		}
+		if err := b.KernelSUCheck(0, "bogus"); errs.CodeOf(err) != wantWinOrUsage {
+			t.Fatalf("KernelSUCheck(0, bogus) err = %v (code=%s), want %s", err, errs.CodeOf(err), wantWinOrUsage)
+		}
+		if err := b.GLES32Check(0, "bogus"); errs.CodeOf(err) != wantWinOrUsage {
+			t.Fatalf("GLES32Check(0, bogus) err = %v (code=%s), want %s", err, errs.CodeOf(err), wantWinOrUsage)
+		}
+	})
+
+	t.Run("seeded instance schema flags update and details preservation", func(t *testing.T) {
+		r, b, _ := newRealCLIBackend(t, prebuilt)
+		seedOfflineInstance(t, r, 0, "next")
+		seedOfflineInstance(t, r, 2, "")
+
+		// Conflict validation in Update before/during CLI delegation.
+		if _, err := b.Update(ctx, 0, emu.UpdateRequest{DataDiskAuto: true, DataPartitionGB: ptrInt(32)}); errs.CodeOf(err) != errs.InvalidArgument {
+			t.Fatalf("Update conflict err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.InvalidArgument)
+		}
+
+		idx, err := b.FreeIndex()
+		if err != nil || idx != 3 {
+			t.Fatalf("FreeIndex with 0,2 = (%d, %v), want (3, nil)", idx, err)
+		}
+
+		// DeviceOptions works cross-platform for Next instance 0.
+		devOpts, err := b.DeviceOptions(ctx, 0)
+		if err != nil {
+			t.Fatalf("DeviceOptions(0) failed: %v", err)
+		}
+		if len(devOpts.DeviceProfiles) == 0 {
+			t.Fatalf("DeviceOptions(0) returned empty profiles: %+v", devOpts)
+		}
+		if _, err := b.DeviceOptions(ctx, 2); errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("DeviceOptions(2 classic) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.Unsupported)
+		}
+
+		if runtime.GOOS == "windows" {
+			// PlayStoreCheck on Next instance 0 preserves code + details["reason"] across CLI.
+			err := b.PlayStoreCheck(0, "install")
+			if errs.CodeOf(err) != errs.Unsupported {
+				t.Fatalf("PlayStoreCheck(0, install) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.Unsupported)
+			}
+			if reason := errs.DetailsOf(err)[errs.Reason]; reason != "unsupported_guest" {
+				t.Fatalf("PlayStoreCheck details = %+v, want reason=unsupported_guest", errs.DetailsOf(err))
+			}
+
+			prev, err := b.PreviewDiagnostics(ctx, 0)
+			if err != nil || prev.Index != 0 {
+				t.Fatalf("PreviewDiagnostics(0) = (%+v, %v), want Index=0", prev, err)
+			}
+		} else {
+			if _, err := b.PreviewDiagnostics(ctx, 0); errs.CodeOf(err) != errs.Unsupported {
+				t.Fatalf("PreviewDiagnostics(0) on non-Windows err = %v, want %s", err, errs.Unsupported)
+			}
+		}
+
+		if !lifecycleSupported {
+			return
+		}
+
+		info, err := b.Info(ctx, 0)
+		if err != nil {
+			t.Fatalf("Info(0) failed: %v", err)
+		}
+		if info.Index != 0 || info.Name != "mas_0" || info.Status != emu.StatusOffline || info.Ports.Console != 21000 {
+			t.Fatalf("Info(0) = %+v", info)
+		}
+
+		listRes, err := b.List(ctx)
+		if err != nil || len(listRes.Instances) != 2 {
+			t.Fatalf("List = (%+v, %v), want 2 instances", listRes, err)
+		}
+
+		// Start on an instance without SDK preserves structured *errs.Error (code, advice, details).
+		_, startErr := b.Start(ctx, 0, emu.StartOptions{Headless: true, Timeout: 500 * time.Millisecond})
+		if errs.CodeOf(startErr) != errs.NotReady {
+			t.Fatalf("Start(0) without SDK err = %v (code=%s), want %s", startErr, errs.CodeOf(startErr), errs.NotReady)
+		}
+		var e *errs.Error
+		if !errors.As(startErr, &e) || e.Advice == "" {
+			t.Fatalf("Start(0) did not preserve *errs.Error advice: %#v", startErr)
+		}
+		if runtime.GOOS == "windows" {
+			missing := errs.DetailsOf(startErr)[errs.MissingComponents]
+			if !strings.Contains(missing, "emulator") || !strings.Contains(missing, "system-image") {
+				t.Fatalf("Start(0) missing_components = %q, details = %+v", missing, errs.DetailsOf(startErr))
+			}
+		}
+
+		// Flag-like title (--fps) verifies --flag=value encoding avoids isOwnFlag rejection.
+		upRes, err := b.Update(ctx, 0, emu.UpdateRequest{Title: ptrStr("--fps")})
+		if err != nil {
+			t.Fatalf("Update(0, title=--fps) failed: %v", err)
+		}
+		if upRes.Instance.Title != "--fps" {
+			t.Fatalf("Update Title = %q, want --fps", upRes.Instance.Title)
+		}
+		infoAfter, err := b.Info(ctx, 0)
+		if err != nil || infoAfter.Title != "--fps" {
+			t.Fatalf("Info(0) after Update = (%+v, %v), want Title=--fps", infoAfter, err)
+		}
+
+		// Update new flags (--show-window-fps, --device-profile, --smart-memory-optimization).
+		upFlags, err := b.Update(ctx, 0, emu.UpdateRequest{
+			ShowWindowFPS:           ptrBool(true),
+			DeviceProfile:           ptrStr(avd.DefaultDeviceProfile),
+			SmartMemoryOptimization: ptrBool(false),
+		})
+		if err != nil {
+			t.Fatalf("Update(0, new flags) failed: %v", err)
+		}
+		if upFlags.Applied["show_window_fps"] != true || upFlags.Applied["smart_memory_optimization"] != false {
+			t.Fatalf("Update(0, new flags) Applied = %+v", upFlags.Applied)
+		}
+		if _, err := b.Update(ctx, 0, emu.UpdateRequest{SmartMemoryOptimization: ptrBool(true)}); errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("Update(0, smart_memory=true without Play/KSU) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.Unsupported)
+		}
+
+		// SourcePlayers(0) includes Classic instance 2 when target is Next instance 0, and EstimateImportGames estimates offline.
+		players, err := b.SourcePlayers(ctx, 0)
+		if err != nil {
+			t.Fatalf("SourcePlayers(0) failed: %v", err)
+		}
+		hasClassic2 := slices.ContainsFunc(players, func(p gamesource.Player) bool {
+			return p.Source.Kind == "modavd" && p.Source.Index == 2
+		})
+		if !hasClassic2 {
+			t.Fatalf("SourcePlayers(0) = %+v, expected modavd:2", players)
+		}
+		est, err := b.EstimateImportGames(ctx, 0, gamesource.Source{Kind: "modavd", Index: 2}, []emu.ImportEstimateGame{
+			{ImportApp: emu.ImportApp{Package: "com.example.game", APKBytes: 10 << 20, ResourceBytes: 20 << 20}},
+		})
+		if err != nil || est.Seconds <= 0 {
+			t.Fatalf("EstimateImportGames = (%+v, %v), want Seconds > 0", est, err)
+		}
+
+		// SetAppProxy / AppProxy round-trip on Classic instance 2.
+		proxyAddr := startLocalConnectProxy(t)
+		_, proxyPort, err := net.SplitHostPort(proxyAddr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		serverURL := "http://" + proxyAddr
+		wantGuestProxyURL := "http://10.0.2.2:" + proxyPort
+		setRes, err := b.SetAppProxy(ctx, 2, appproxy.Change{
+			Enabled: ptrBool(true),
+			Server:  ptrStr(serverURL),
+			Apps:    &[]string{"com.example.game"},
+		})
+		if err != nil {
+			t.Fatalf("SetAppProxy(2) failed: %v", err)
+		}
+		if !setRes.Enabled || setRes.Server != wantGuestProxyURL || !slices.Equal(setRes.Apps, []string{"com.example.game"}) || setRes.Applied != "next_boot" {
+			t.Fatalf("SetAppProxy(2) = %+v, want server=%s", setRes, wantGuestProxyURL)
+		}
+
+		gotProxy, err := b.AppProxy(ctx, 2)
+		if err != nil {
+			t.Fatalf("AppProxy(2) failed: %v", err)
+		}
+		if !gotProxy.Enabled || gotProxy.Server != wantGuestProxyURL || !slices.Equal(gotProxy.Apps, []string{"com.example.game"}) {
+			t.Fatalf("AppProxy(2) = %+v, want server=%s", gotProxy, wantGuestProxyURL)
+		}
+
+		added, err := b.SetAppProxy(ctx, 2, appproxy.Change{
+			Add:    []string{"com.example.extra"},
+			Remove: []string{"com.example.game"},
+		})
+		if err != nil {
+			t.Fatalf("SetAppProxy(2) add/remove failed: %v", err)
+		}
+		if !slices.Equal(added.Apps, []string{"com.example.extra"}) {
+			t.Fatalf("SetAppProxy(2) add/remove Apps = %v, want [com.example.extra]", added.Apps)
+		}
+
+		cleared, err := b.SetAppProxy(ctx, 2, appproxy.Change{
+			Enabled: ptrBool(false),
+			Server:  ptrStr(""),
+			Apps:    &[]string{},
+		})
+		if err != nil {
+			t.Fatalf("SetAppProxy(2) clear failed: %v", err)
+		}
+		if cleared.Enabled || cleared.Server != "" || len(cleared.Apps) != 0 || cleared.Applied != "off" {
+			t.Fatalf("SetAppProxy(2) clear = %+v", cleared)
+		}
+
+		if _, err := b.SetAppProxy(ctx, 2, appproxy.Change{}); errs.CodeOf(err) != errs.Usage {
+			t.Fatalf("SetAppProxy(2, empty) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.Usage)
+		}
+	})
+
+	t.Run("canceled context returns canceled", func(t *testing.T) {
+		_, b, _ := newRealCLIBackend(t, prebuilt)
+		cctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := b.List(cctx); errs.CodeOf(err) != errs.Canceled {
+			t.Fatalf("List(canceled) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.Canceled)
+		}
+	})
+
+	t.Run("real subprocess cancels cleanly on stdin EOF", func(t *testing.T) {
+		_, b, _ := newRealCLIBackend(t, prebuilt)
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		accepted := make(chan struct{}, 1)
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				select {
+				case accepted <- struct{}{}:
+				default:
+				}
+				time.Sleep(10 * time.Second)
+				_ = c.Close()
+			}
+		}()
+
+		cctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			select {
+			case <-accepted:
+				cancel()
+			case <-time.After(5 * time.Second):
+			}
+		}()
+		_, err = b.ProbeAppProxy(cctx, "http://"+ln.Addr().String(), false)
+		if errs.CodeOf(err) != errs.Canceled {
+			t.Fatalf("ProbeAppProxy(EOF-canceled) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.Canceled)
+		}
+	})
+
+	t.Run("action flag injection regression", func(t *testing.T) {
+		_, b, _ := newRealCLIBackend(t, prebuilt)
+		checkErr := func(name string, err error) {
+			t.Helper()
+			if err == nil {
+				t.Errorf("%s(\"--help\") succeeded with nil error; missing `--` allowed CLI help flag injection", name)
+				return
+			}
+			if code := errs.CodeOf(err); code != errs.Usage && code != errs.Unsupported {
+				t.Errorf("%s(\"--help\") code = %s (%v), want %s or %s", name, code, err, errs.Usage, errs.Unsupported)
+			}
+		}
+		checkErr("PlayStoreCheck", b.PlayStoreCheck(0, "--help"))
+		checkErr("KernelSUCheck", b.KernelSUCheck(0, "--help"))
+		checkErr("GLES32Check", b.GLES32Check(0, "--help"))
+		_, psErr := b.PlayStore(ctx, 0, "--help")
+		checkErr("PlayStore", psErr)
+		_, arErr := b.AppRoot(ctx, 0, "--help")
+		checkErr("AppRoot", arErr)
+		_, ksuErr := b.KernelSU(ctx, 0, "--help", false)
+		checkErr("KernelSU", ksuErr)
+		_, glErr := b.GLES32(ctx, 0, "--help")
+		checkErr("GLES32", glErr)
+	})
+}

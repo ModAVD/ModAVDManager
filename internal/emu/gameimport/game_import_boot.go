@@ -8,11 +8,20 @@ package gameimport
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
+	"modavd/internal/emu/contract"
+	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/host"
+	"modavd/internal/logx"
+	"modavd/internal/root"
 )
 
 // startedBoot is one boot this process launched: how to recognize it later.
@@ -69,6 +78,126 @@ var tempBootTimeout = 10 * time.Minute
 // tempBootAfter schedules that release; a test replaces it to run the callback by hand.
 var tempBootAfter = time.AfterFunc
 
+// tempBootNow returns the current time; tests replace it to advance expiration deterministically.
+var tempBootNow = time.Now
+
+const tempBootLockWait = 5 * time.Second
+
+type tempBootProc struct {
+	PID     uint32 `json:"pid"`
+	Created uint64 `json:"created"`
+	PPID    uint32 `json:"ppid"`
+}
+
+type tempBootRecord struct {
+	Index       int          `json:"index"`
+	Qemu        tempBootProc `json:"qemu"`
+	Launcher    tempBootProc `json:"launcher"`
+	ExpiresUnix int64        `json:"expires_unix"`
+}
+
+func (r tempBootRecord) expired(now time.Time) bool {
+	return r.ExpiresUnix <= now.Unix()
+}
+
+func (r tempBootRecord) toBoot() startedBoot {
+	return startedBoot{
+		index:    r.Index,
+		qemu:     host.Process{PID: r.Qemu.PID, Created: r.Qemu.Created, PPID: r.Qemu.PPID},
+		launcher: host.Process{PID: r.Launcher.PID, Created: r.Launcher.Created, PPID: r.Launcher.PPID},
+	}
+}
+
+func (b startedBoot) toRecord(expires time.Time) tempBootRecord {
+	return tempBootRecord{
+		Index:       b.index,
+		Qemu:        tempBootProc{PID: b.qemu.PID, Created: b.qemu.Created, PPID: b.qemu.PPID},
+		Launcher:    tempBootProc{PID: b.launcher.PID, Created: b.launcher.Created, PPID: b.launcher.PPID},
+		ExpiresUnix: expires.Unix(),
+	}
+}
+
+func sameStartedBoot(a, b startedBoot) bool {
+	return a.index == b.index &&
+		a.qemu.PID == b.qemu.PID && a.qemu.Created == b.qemu.Created && a.qemu.PPID == b.qemu.PPID &&
+		a.launcher.PID == b.launcher.PID && a.launcher.Created == b.launcher.Created && a.launcher.PPID == b.launcher.PPID
+}
+
+func (m *Service) tempBootPath(i int) string {
+	if m == nil || m.Root == nil {
+		return ""
+	}
+	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".tempboot.json")
+}
+
+func (m *Service) tempBootLockPath(i int) string {
+	if m == nil || m.Root == nil {
+		return ""
+	}
+	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".tempboot.lock")
+}
+
+func (m *Service) lockTempBoot(i int) (func(), bool) {
+	p := m.tempBootLockPath(i)
+	if p == "" {
+		return func() {}, false
+	}
+	l, ok, err := host.Lock(p, tempBootLockWait)
+	if err != nil {
+		if errs.CodeOf(err) == errs.Unsupported {
+			return func() {}, true
+		}
+		m.log().Debugf("game import: lock temp boot %s: %v", p, err)
+		return func() {}, false
+	}
+	if !ok {
+		m.log().Debugf("game import: lock temp boot %s timed out", p)
+		return func() {}, false
+	}
+	return l.Unlock, true
+}
+
+func readTempBootFile(path string, i int) (rec tempBootRecord, valid bool, exists bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return tempBootRecord{}, false, !errors.Is(err, os.ErrNotExist)
+	}
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return tempBootRecord{}, false, true
+	}
+	if rec.Index != i || !rec.toBoot().known() {
+		return tempBootRecord{}, false, true
+	}
+	return rec, true, true
+}
+
+func removeIfExists(path string, log *logx.Logger) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Debugf("game import: remove temp boot %s: %v", path, err)
+	}
+}
+
+func (m *Service) clearInMemoryEntryLocked(r *tempBootRegistry, i int) {
+	if e := r.entries[i]; e != nil {
+		delete(r.entries, i)
+		if e.timer != nil {
+			e.timer.Stop()
+		}
+	}
+}
+
+func tempBootMatches(b startedBoot, q host.Process, running bool) bool {
+	switch {
+	case running:
+		return b.names(q)
+	case b.qemu.PID != 0:
+		// Its qemu was there and is gone: that boot is over.
+		return false
+	default:
+		return bootLauncherAlive(b.launcher)
+	}
+}
+
 // startForImport and stopForImport are Start and Stop for the temporary boots; tests replace them.
 var startForImport = func(m *Service, ctx context.Context, i int, opt BootOptions) (StartOutcome, error) {
 	if m.Start == nil {
@@ -111,12 +240,26 @@ func (m *Service) rememberTemporary(b startedBoot) {
 	if !b.known() {
 		return
 	}
+	if m.Root != nil {
+		if err := os.MkdirAll(m.Root.AvdHome(), 0o755); err != nil {
+			m.log().Debugf("game import: mkdir avd home: %v", err)
+		} else if unlock, lockOK := m.lockTempBoot(b.index); lockOK {
+			defer unlock()
+			rec := b.toRecord(tempBootNow().Add(tempBootTimeout))
+			if data, err := json.Marshal(rec); err != nil {
+				m.log().Debugf("game import: marshal temp boot %d: %v", b.index, err)
+			} else {
+				tag := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+				if err := contract.WriteFileReplace(m.tempBootPath(b.index), data, tag); err != nil {
+					m.log().Debugf("game import: write temp boot %d: %v", b.index, err)
+				}
+			}
+		}
+	}
 	r := m.bootRegistry()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if old := r.entries[b.index]; old != nil && old.timer != nil {
-		old.timer.Stop()
-	}
+	m.clearInMemoryEntryLocked(r, b.index)
 	e := &tempBoot{boot: b}
 	r.entries[b.index] = e
 	e.timer = tempBootAfter(tempBootTimeout, func() { m.expireTemporary(b.index, e) })
@@ -134,16 +277,53 @@ func (m *Service) expireTemporary(i int, e *tempBoot) {
 // takeTemporary removes the record of i (only when only is nil or the record itself) and returns its boot.
 func (m *Service) takeTemporary(i int, only *tempBoot) (startedBoot, bool) {
 	r := m.bootRegistry()
+	if only != nil {
+		r.mu.Lock()
+		match := r.entries[i] == only
+		r.mu.Unlock()
+		if !match {
+			return startedBoot{}, false
+		}
+	}
+	if m.Root != nil {
+		unlock, lockOK := m.lockTempBoot(i)
+		defer unlock()
+		if !lockOK {
+			return startedBoot{}, false
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		e := r.entries[i]
+		if e == nil || only != nil && e != only {
+			return startedBoot{}, false
+		}
+		boot := e.boot
+		m.clearInMemoryEntryLocked(r, i)
+		path := m.tempBootPath(i)
+		rec, valid, exists := readTempBootFile(path, i)
+		if !valid {
+			if exists {
+				removeIfExists(path, m.log())
+			}
+			return startedBoot{}, false
+		}
+		if !sameStartedBoot(rec.toBoot(), boot) {
+			if rec.expired(tempBootNow()) {
+				removeIfExists(path, m.log())
+			}
+			return startedBoot{}, false
+		}
+		removeIfExists(path, m.log())
+		return boot, true
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	e := r.entries[i]
 	if e == nil || only != nil && e != only {
 		return startedBoot{}, false
 	}
-	delete(r.entries, i)
-	if e.timer != nil {
-		e.timer.Stop()
-	}
+	m.clearInMemoryEntryLocked(r, i)
 	return e.boot, true
 }
 
@@ -151,45 +331,69 @@ func (m *Service) takeTemporary(i int, only *tempBoot) (startedBoot, bool) {
 // that very process, else the launcher it left before qemu registered, while that launcher is alive. A record that
 // no longer matches is dropped: the user restarted the instance themselves.
 func (m *Service) claimTemporary(i int) (startedBoot, bool) {
+	if m.Root == nil {
+		q, running, err := m.qemuOf(i)
+		if err != nil {
+			return startedBoot{}, false
+		}
+		r := m.bootRegistry()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		e := r.entries[i]
+		if e == nil {
+			return startedBoot{}, false
+		}
+		m.clearInMemoryEntryLocked(r, i)
+		if !tempBootMatches(e.boot, q, running) {
+			return startedBoot{}, false
+		}
+		return e.boot, true
+	}
+
+	unlock, lockOK := m.lockTempBoot(i)
+	defer unlock()
+	if !lockOK {
+		return startedBoot{}, false
+	}
+
 	q, running, err := m.qemuOf(i)
 	if err != nil {
 		return startedBoot{}, false
 	}
+
 	r := m.bootRegistry()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	e := r.entries[i]
-	if e == nil {
-		return startedBoot{}, false
-	}
-	drop := func() (startedBoot, bool) {
-		delete(r.entries, i)
-		if e.timer != nil {
-			e.timer.Stop()
+	m.clearInMemoryEntryLocked(r, i)
+
+	path := m.tempBootPath(i)
+	rec, valid, exists := readTempBootFile(path, i)
+	if !valid {
+		if exists {
+			removeIfExists(path, m.log())
 		}
 		return startedBoot{}, false
 	}
-	switch {
-	case running:
-		if !e.boot.names(q) {
-			return drop()
-		}
-	case e.boot.qemu.PID != 0:
-		// Its qemu was there and is gone: that boot is over.
-		return drop()
-	case !bootLauncherAlive(e.boot.launcher):
-		return drop()
+	if rec.expired(tempBootNow()) {
+		removeIfExists(path, m.log())
+		return startedBoot{}, false
 	}
-	delete(r.entries, i)
-	if e.timer != nil {
-		e.timer.Stop()
+	b := rec.toBoot()
+	if !tempBootMatches(b, q, running) {
+		removeIfExists(path, m.log())
+		return startedBoot{}, false
 	}
-	return e.boot, true
+	removeIfExists(path, m.log())
+	return b, true
 }
 
 // hasTemporary reports whether browsing started i and nothing has taken or ended that boot yet: the import that
 // follows would shut it down. It only looks; the record stays.
 func (m *Service) hasTemporary(i int) bool {
+	if m.Root != nil {
+		rec, valid, _ := readTempBootFile(m.tempBootPath(i), i)
+		return valid && !rec.expired(tempBootNow())
+	}
 	r := m.bootRegistry()
 	r.mu.Lock()
 	defer r.mu.Unlock()

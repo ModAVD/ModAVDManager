@@ -569,6 +569,14 @@ func appliedParts(applied map[string]any) []string {
 		case "boss_key":
 			key, _ := v.(string)
 			parts = append(parts, "老板键 "+bossKeyText(key))
+		case "show_window_fps":
+			on, _ := v.(bool)
+			parts = append(parts, "显示帧率 "+onOff(on))
+		case "device_profile":
+			parts = append(parts, fmt.Sprintf("机型预设 %v", v))
+		case "smart_memory_optimization":
+			on, _ := v.(bool)
+			parts = append(parts, "智能优化内存 "+onOff(on))
 		default:
 			parts = append(parts, fmt.Sprintf("%s %v", k, v))
 		}
@@ -947,6 +955,27 @@ func formatComponents(w io.Writer, data any) {
 	}
 }
 
+func humanWindow(w io.Writer, data any) {
+	switch r := data.(type) {
+	case *emu.WindowResult:
+		if r != nil {
+			formatWindow(w, r)
+		}
+	case *WindowShowHiddenResult:
+		if r != nil {
+			if len(r.Instances) == 0 {
+				fmt.Fprintln(w, "没有隐藏的窗口")
+			} else {
+				fmt.Fprintf(w, "已显示隐藏窗口：%s\n", joinInts(r.Instances, "、"))
+			}
+		}
+	case *WindowArrangeResult:
+		if r != nil {
+			fmt.Fprintf(w, "已排列 %d 个窗口\n", r.Count)
+		}
+	}
+}
+
 func formatWindow(w io.Writer, r *emu.WindowResult) {
 	switch {
 	case r.Windows == 0:
@@ -966,6 +995,21 @@ func formatInstall(w io.Writer, r *emu.InstallResult) {
 	fmt.Fprintln(w, s)
 	if out := strings.TrimSpace(r.Output); out != "" {
 		fmt.Fprintln(w, out)
+	}
+}
+
+func humanBridge(w io.Writer, data any) {
+	switch r := data.(type) {
+	case *emu.BridgeResult:
+		if r != nil {
+			formatBridge(w, r)
+		}
+	case *emu.StartResult:
+		if r != nil {
+			formatStart(w, r)
+		}
+	case struct{}:
+		fmt.Fprintln(w, "检查通过")
 	}
 }
 
@@ -1025,6 +1069,17 @@ func formatPlayStoreGSFID(w io.Writer, r *emu.PlayStoreGSFIDResult) {
 		"等一会儿让登记生效，把实例关机再开机，再去登录\n", emu.PlayStoreUncertifiedURL)
 }
 
+func humanGLES32(w io.Writer, data any) {
+	switch r := data.(type) {
+	case *emu.GLES32Result:
+		if r != nil {
+			formatGLES32(w, r)
+		}
+	case struct{}:
+		fmt.Fprintln(w, "检查通过")
+	}
+}
+
 func formatGLES32(w io.Writer, r *emu.GLES32Result) {
 	state := map[string]string{"on": "开", "off": "关", "pending-on": "已写入，要关机再开机才生效", "pending-off": "已去掉，要关机再开机才生效"}[r.State]
 	fmt.Fprintf(w, "实例 %d 报告 GLES 3.2 %s：%s（ro.opengles.version=%s）\n", r.Index, r.Action, state, r.Prop)
@@ -1053,6 +1108,10 @@ func formatDiskHuman(w io.Writer, data any) {
 	case *emu.DiskInfoResult:
 		if r != nil {
 			formatDiskInfo(w, r)
+		}
+	case *emu.DiskDetailsResult:
+		if r != nil {
+			formatDiskDetails(w, r)
 		}
 	case *emu.DiskCompactResult:
 		if r != nil {
@@ -1149,6 +1208,84 @@ func formatDiskInfo(w io.Writer, r *emu.DiskInfoResult) {
 	}
 	for _, s := range r.Warnings {
 		fmt.Fprintln(w, "注意："+s)
+	}
+}
+
+func formatDiskDetails(w io.Writer, r *emu.DiskDetailsResult) {
+	kv := func(k, v string) { fmt.Fprintf(w, "%s：%s\n", k, v) }
+	kv("实例", strconv.Itoa(r.Index))
+	if r.LogicalBytes > 0 {
+		kv("数据盘逻辑大小", fmtBytesGB(r.LogicalBytes))
+	}
+	if r.OnDiskBytes != nil {
+		kv("覆盖层在宿主上占用", fmtBytesGB(*r.OnDiskBytes))
+	}
+	if r.Sparse != nil {
+		kv("覆盖层是稀疏文件", yesNo(*r.Sparse))
+	}
+	if b := r.Backing; b != nil {
+		if b.LogicalBytes > 0 {
+			kv("后备数据盘逻辑大小", fmtBytesGB(b.LogicalBytes))
+		}
+		if b.OnDiskBytes != nil {
+			kv("后备数据盘在宿主上占用", fmtBytesGB(*b.OnDiskBytes))
+		}
+		if b.Sparse != nil {
+			kv("后备数据盘是稀疏文件", yesNo(*b.Sparse))
+		}
+	}
+	for _, s := range r.Warnings {
+		fmt.Fprintln(w, "注意："+s)
+	}
+}
+
+func humanFreeIndex(w io.Writer, data any) {
+	switch r := data.(type) {
+	case *FreeIndexResult:
+		if r != nil {
+			fmt.Fprintf(w, "空闲编号：%d\n", r.Index)
+		}
+	case *FreeIndexesResult:
+		if r != nil {
+			fmt.Fprintf(w, "空闲编号：%s\n", joinInts(r.Indexes, "、"))
+		}
+	}
+}
+
+func humanCreateSpaceCheck(w io.Writer, data any) {
+	fmt.Fprintln(w, "磁盘空间充足")
+}
+
+func formatDeviceOptions(w io.Writer, r *emu.DeviceOptions) {
+	fmt.Fprintf(w, "机型预设可用：%s\n", yesNo(r.ProfileAvailable))
+	for _, p := range r.DeviceProfiles {
+		fmt.Fprintf(w, "  %s\t%s（%s / %s / %s）\n", p.ID, p.Name, p.Manufacturer, p.Brand, p.Model)
+	}
+}
+
+func formatDiagnosticsPreview(w io.Writer, r *emu.DiagnosticsPreview) {
+	fmt.Fprintf(w, "实例 %d 可清理日志 %d 份，共 %d 字节\n", r.Index, r.Files, r.Bytes)
+}
+
+func humanBossKey(w io.Writer, data any) {
+	switch r := data.(type) {
+	case *BossKeyTargetsResult:
+		if r == nil || len(r.Targets) == 0 {
+			fmt.Fprintln(w, "还没有实例，用 modavd create 新建一台")
+			return
+		}
+		for _, t := range r.Targets {
+			fmt.Fprintf(w, "实例 %d：老板键 %s，窗口 %s，PID %d\n", t.Index, bossKeyText(t.BossKey), yesNo(t.Windowed), t.PID)
+		}
+	case *emu.BossKeyToggle:
+		if r == nil {
+			return
+		}
+		if r.Visible {
+			fmt.Fprintf(w, "老板键 %s 已显示实例窗口（%s）\n", bossKeyText(r.Key), joinInts(r.Instances, "、"))
+			return
+		}
+		fmt.Fprintf(w, "老板键 %s 已隐藏实例窗口（%s）\n", bossKeyText(r.Key), joinInts(r.Instances, "、"))
 	}
 }
 

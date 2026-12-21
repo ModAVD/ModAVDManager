@@ -18,6 +18,7 @@ var (
 	optProxyAdd    = flagSpec{"add", kindStrings, "包名", "加进名单，可写多次或用逗号隔开"}
 	optProxyRemove = flagSpec{"remove", kindStrings, "包名", "从名单里去掉，可写多次或用逗号隔开"}
 	optProxyApps   = flagSpec{"apps", kindStrings, "包名", "整个换掉名单，可写多次或用逗号隔开（--apps \"\" 清空）"}
+	optProxyUDP    = flagSpec{"udp", kindBool, "", "同时探测 UDP 是否可用"}
 )
 
 func proxyCommand() *command {
@@ -229,6 +230,63 @@ func localStamp(s string) string {
 		return ""
 	}
 	return t.Local().Format("01-02 15:04:05")
+}
+
+func proxySuggestCommand() *command {
+	return &command{
+		name:    "proxy-suggest",
+		summary: "探测这台电脑当前的代理设置（不需要根目录）",
+		run:     runProxySuggest,
+		human:   humanOf(formatAppProxySuggestion),
+	}
+}
+
+func proxyProbeCommand() *command {
+	return &command{
+		name:     "proxy-probe",
+		args:     "[--udp] [--] <服务器地址>",
+		summary:  "探测指定的代理地址是否可用（不需要根目录）",
+		flags:    []flagSpec{optProxyUDP},
+		posNames: []string{"代理地址"},
+		minPos:   1,
+		maxPos:   1,
+		run:      runProxyProbe,
+		human:    humanOf(formatAppProxyProbe),
+	}
+}
+
+func runProxySuggest(c *cmdCtx) (any, error) {
+	return emu.SuggestAppProxy(c.ctx)
+}
+
+func runProxyProbe(c *cmdCtx) (any, error) {
+	return emu.ProbeAppProxy(c.ctx, c.inv.pos[0], c.inv.boolOpt("udp"))
+}
+
+func formatAppProxySuggestion(w io.Writer, r *emu.AppProxySuggestion) {
+	fmt.Fprintf(w, "建议代理：%s\n", orDash(r.Server))
+	for _, n := range r.Notes {
+		fmt.Fprintln(w, "提示："+n)
+	}
+}
+
+func formatAppProxyProbe(w io.Writer, r *emu.AppProxyProbe) {
+	kind := map[string]string{"socks5": "SOCKS5", "http": "HTTP 代理"}[r.Kind]
+	fmt.Fprintf(w, "代理 %s（在这台电脑上是 %s）：%s\n", r.Server, r.HostAddr, orDash(kind))
+	switch r.UDP {
+	case "ok":
+		fmt.Fprintln(w, "UDP：可用")
+	case "unsupported":
+		fmt.Fprintln(w, "UDP：不通，名单里的应用只能用 TCP；换成代理软件的 SOCKS5 或混合端口就都能用")
+	case "failed":
+		fmt.Fprintln(w, "UDP：失败（"+r.UDPError+"）")
+	}
+	if r.UDP != "failed" && r.UDPError != "" {
+		fmt.Fprintln(w, "提示："+r.UDPError)
+	}
+	for _, n := range r.Notes {
+		fmt.Fprintln(w, "提示："+n)
+	}
 }
 
 func orDash(s string) string {

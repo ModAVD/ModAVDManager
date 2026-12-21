@@ -66,11 +66,11 @@ func (s *ControlService) SetBossKey(i int, key string) error {
 
 // BossKeyTarget is one instance as the boss keys see it.
 type BossKeyTarget struct {
-	Index   int
-	BossKey string // "" = none
+	Index   int    `json:"index"`
+	BossKey string `json:"boss_key"` // "" = none
 	// Windowed: it runs with the emulator window (a headless one has no window: its key does nothing for it).
-	Windowed bool
-	PID      uint32 // its qemu while running
+	Windowed bool   `json:"windowed"`
+	PID      uint32 `json:"pid"` // its qemu while running
 }
 
 // BossKeyTargets lists the instances with their boss keys and whether they run with a window: no adb, only the
@@ -107,11 +107,11 @@ func (s *ControlService) BossKeyTargets(ctx context.Context) ([]BossKeyTarget, e
 
 // BossKeyToggle is what one press of a boss key did.
 type BossKeyToggle struct {
-	Key string
+	Key string `json:"key"`
 	// Visible: the windows were shown (false: hidden).
-	Visible bool
+	Visible bool `json:"visible"`
 	// Instances are those it showed or hid: the windowed running instances with this key, ascending.
-	Instances []int
+	Instances []int `json:"instances"`
 }
 
 // ToggleBossKey is a press of boss key key: among the windowed running instances using it, all windows are hidden

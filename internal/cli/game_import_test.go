@@ -26,6 +26,20 @@ func (*fakeManager) SourcePackages(context.Context, gamesource.Source) ([]string
 	return []string{"example.game"}, nil
 }
 
+func (f *fakeManager) BrowseSourceApps(_ context.Context, source gamesource.Source, target int) ([]emu.ImportApp, error) {
+	f.record("browse-source-apps " + source.Kind + " " + itoa(source.Index) + " " + itoa(target))
+	app := emu.ImportApp{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200, EstimateSeconds: f.appEstimate}
+	if f.appPartial {
+		app.SkippedFiles, app.SkippedExample, app.SkippedDirs = 2, "/sdcard/Android/data/example.game/files/a", []string{"data/example.game/files/denied"}
+	}
+	return []emu.ImportApp{app}, nil
+}
+
+func (f *fakeManager) EstimateImportGames(_ context.Context, target int, source gamesource.Source, games []emu.ImportEstimateGame) (emu.ImportEstimate, error) {
+	f.record("estimate-import " + source.Kind + " " + itoa(source.Index) + " " + itoa(target) + " " + itoa(len(games)))
+	return emu.ImportEstimate{Seconds: 120, Bytes: 4096, Speed: 1024, SpeedFrom: "last"}, nil
+}
+
 func (f *fakeManager) SourceApps(_ context.Context, source gamesource.Source, target int) ([]emu.ImportApp, error) {
 	f.record("source-apps " + itoa(source.Index) + " " + itoa(target))
 	app := emu.ImportApp{Package: "example.game", Name: "Example", APKBytes: 100, ResourceBytes: 200, EstimateSeconds: f.appEstimate}
@@ -207,10 +221,10 @@ func TestImportGamesJSONProgressFields(t *testing.T) {
 		}
 	}
 	want := []map[string]any{
-		{"stage": "estimate", "estimate_seconds": 300.0},
-		{"stage": "copy", "done_bytes": float64(100 << 20), "total_bytes": float64(2000 << 20), "speed": float64(80 << 20), "remaining_seconds": 1500.0},
-		{"stage": "copy", "done_bytes": float64(1990 << 20), "total_bytes": float64(2000 << 20), "speed": float64(80 << 20), "remaining_seconds": 20.0},
-		{"stage": "install"},
+		{"stage": "estimate", "step": "estimate", "message": "预计用时：约 5 分钟", "done": float64(0), "total": float64(0), "estimate_seconds": 300.0},
+		{"stage": "copy", "step": "copy", "message": "正在导入 example.game（100 / 2000 MiB）", "done": float64(50), "total": float64(1000), "done_bytes": float64(100 << 20), "total_bytes": float64(2000 << 20), "speed": float64(80 << 20), "remaining_seconds": 1500.0},
+		{"stage": "copy", "step": "copy", "message": "正在导入 example.game（1990 / 2000 MiB）", "done": float64(995), "total": float64(1000), "done_bytes": float64(1990 << 20), "total_bytes": float64(2000 << 20), "speed": float64(80 << 20), "remaining_seconds": 20.0},
+		{"stage": "install", "step": "install", "message": "正在安装 example.game…", "done": float64(995), "total": float64(1000)},
 	}
 	if !reflect.DeepEqual(progress, want) {
 		t.Fatalf("progress objects\n got %v\nwant %v", progress, want)

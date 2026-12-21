@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -202,11 +203,14 @@ func (s *server) pollLoop() {
 }
 
 func (s *server) refreshInstances() {
-	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
-	defer cancel()
+	ctx, end, ok := s.beginPoll(30 * time.Second)
+	if !ok {
+		return
+	}
+	defer end()
 	res, err := s.poll.List(ctx)
 	if err != nil {
-		if s.ctx.Err() != nil {
+		if s.ctx.Err() != nil || errors.Is(ctx.Err(), context.Canceled) {
 			return
 		}
 		msg := errs.As(err).Message

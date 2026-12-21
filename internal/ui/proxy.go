@@ -259,6 +259,9 @@ func (s *server) proxyLoop() {
 }
 
 func (s *server) checkProxies() {
+	if s.pollPause.Load() {
+		return
+	}
 	list := s.hub.latest()
 	if list == nil {
 		return
@@ -275,19 +278,26 @@ func (s *server) checkProxies() {
 		if !s.marks.due(i, key, now, s.proxyEvery) {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(s.ctx, proxyCheckWait)
+		ctx, end, ok := s.beginPoll(proxyCheckWait)
+		if !ok {
+			return
+		}
 		res, err := s.poll.AppProxy(ctx, i)
 		var m *proxyMark
 		switch {
-		case s.ctx.Err() != nil:
-			cancel()
+		case s.ctx.Err() != nil || errors.Is(ctx.Err(), context.Canceled):
+			end()
 			return
 		case err != nil:
 			m = &proxyMark{Index: i, Tone: "warn", Text: "问不到客体里的状态：" + errs.As(err).Message}
 		default:
 			m = markOf(res, true, probeFor(ctx, s.poll, res))
+			if s.ctx.Err() != nil || errors.Is(ctx.Err(), context.Canceled) {
+				end()
+				return
+			}
 		}
-		cancel()
+		end()
 		s.marks.put(i, key, m, now)
 	}
 	s.marks.mu.Lock()

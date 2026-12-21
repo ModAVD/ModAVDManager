@@ -15,6 +15,11 @@ import (
 // gles32Err, when set, is what the fake manager's GLES32 returns.
 var gles32Err error
 
+func (f *fakeManager) GLES32Check(i int, action string) error {
+	f.record("gles32-check " + itoa(i) + " " + action)
+	return gles32Err
+}
+
 func (f *fakeManager) GLES32(ctx context.Context, i int, action string) (*emu.GLES32Result, error) {
 	f.record("gles32 " + itoa(i) + " " + action)
 	if gles32Err != nil {

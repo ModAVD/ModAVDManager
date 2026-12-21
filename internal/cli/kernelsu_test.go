@@ -15,6 +15,11 @@ import (
 	"modavd/internal/root"
 )
 
+func (f *fakeManager) KernelSUCheck(i int, action string) error {
+	f.record("ksu-check " + itoa(i) + " " + action)
+	return nil
+}
+
 func (f *fakeManager) KernelSU(ctx context.Context, i int, action string, purge bool) (*emu.KernelSUResult, error) {
 	rec := "ksu " + itoa(i) + " " + action
 	if purge {

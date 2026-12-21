@@ -195,6 +195,14 @@ type server struct {
 	windowDone     <-chan struct{} // closed when that child exits
 	windowMu       sync.Mutex
 	windowClosing  bool // protected by toggleMu: the manager is exiting, no window opens any more
+
+	loopWG      sync.WaitGroup
+	pollMu      sync.Mutex
+	pollActive  sync.WaitGroup
+	pollCancels map[uint64]context.CancelFunc
+	pollSeq     uint64
+	pollPause   atomic.Bool
+	pollPaused  int
 }
 
 func newServer(opt Options) (*server, error) {
@@ -208,7 +216,7 @@ func newServer(opt Options) (*server, error) {
 	newBackend := opt.newBackend
 	if newBackend == nil {
 		r := opt.Root
-		newBackend = func(l *logx.Logger) backend { return managerBackend{emu.New(r, l)} }
+		newBackend = func(l *logx.Logger) backend { return newDefaultBackend(r, l) }
 	}
 	newDiagBackend := opt.newDiagBackend
 	if newDiagBackend == nil {
@@ -384,6 +392,7 @@ func Run(ctx context.Context, opt Options) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       90 * time.Second,
 		ErrorLog:          log.New(logWriter{s.log}, "", 0),
+		BaseContext:       func(net.Listener) context.Context { return s.ctx },
 	}
 	served := make(chan struct{})
 	go func() {
@@ -392,8 +401,15 @@ func Run(ctx context.Context, opt Options) error {
 			s.log.Errorf("管理器的 HTTP 服务出错: %v", err)
 		}
 	}()
-	go s.pollLoop()
-	go s.proxyLoop()
+	s.loopWG.Add(2)
+	go func() {
+		defer s.loopWG.Done()
+		s.pollLoop()
+	}()
+	go func() {
+		defer s.loopWG.Done()
+		s.proxyLoop()
+	}()
 	cleanUploads(s.log)
 
 	base := s.base
@@ -446,7 +462,60 @@ func Run(ctx context.Context, opt Options) error {
 		srv.Close()
 	}
 	<-served
+	s.loopWG.Wait()
 	return startErr
+}
+
+func (s *server) beginPoll(timeout time.Duration) (context.Context, func(), bool) {
+	if s.pollPause.Load() {
+		return nil, nil, false
+	}
+	s.pollMu.Lock()
+	if s.pollPause.Load() || s.ctx.Err() != nil {
+		s.pollMu.Unlock()
+		return nil, nil, false
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, timeout)
+	s.pollSeq++
+	id := s.pollSeq
+	if s.pollCancels == nil {
+		s.pollCancels = make(map[uint64]context.CancelFunc)
+	}
+	s.pollCancels[id] = cancel
+	s.pollActive.Add(1)
+	s.pollMu.Unlock()
+	var once sync.Once
+	return ctx, func() {
+		once.Do(func() {
+			cancel()
+			s.pollMu.Lock()
+			delete(s.pollCancels, id)
+			s.pollMu.Unlock()
+			s.pollActive.Done()
+		})
+	}, true
+}
+
+func (s *server) pausePolling() {
+	s.pollMu.Lock()
+	s.pollPaused++
+	s.pollPause.Store(true)
+	for _, cancel := range s.pollCancels {
+		cancel()
+	}
+	s.pollMu.Unlock()
+	s.pollActive.Wait()
+}
+
+func (s *server) resumePolling() {
+	s.pollMu.Lock()
+	if s.pollPaused > 0 {
+		s.pollPaused--
+	}
+	if s.pollPaused == 0 {
+		s.pollPause.Store(false)
+	}
+	s.pollMu.Unlock()
 }
 
 func (s *server) openManagerWindow(pageURL string) (*Window, error) {

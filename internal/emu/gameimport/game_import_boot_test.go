@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -275,5 +276,196 @@ func TestLauncherWithoutQemuIsEndedAfterTheWait(t *testing.T) {
 	m.stopStarted(context.Background(), startedBoot{index: 3, launcher: launcher})
 	if len(*stops) != 0 || len(killed) != 1 || killed[0] != launcher {
 		t.Fatalf("stops=%v killed=%v", *stops, killed)
+	}
+}
+
+func clearInMemoryTempBoots(dir string) {
+	tempBootsMu.Lock()
+	delete(tempBoots, dir)
+	tempBootsMu.Unlock()
+}
+
+func TestTemporaryBootPersistsAcrossProcesses(t *testing.T) {
+	stops := bootTestHooks(t)
+	now := time.Unix(1700000000, 0)
+	setTestVar(t, &tempBootNow, func() time.Time { return now })
+
+	m1 := newBootTestManager(t)
+	ours := startedBoot{
+		index:    3,
+		qemu:     host.Process{PID: 10, Created: 100, PPID: 5},
+		launcher: host.Process{PID: 5, Created: 90, PPID: 1},
+	}
+	m1.rememberTemporary(ours)
+
+	path := filepath.Join(m1.Root.AvdHome(), "."+root.AvdName(3)+".tempboot.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read persisted tempboot: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal tempboot: %v", err)
+	}
+	if int(decoded["index"].(float64)) != 3 {
+		t.Fatalf("index = %v, want 3", decoded["index"])
+	}
+	if int64(decoded["expires_unix"].(float64)) != now.Add(tempBootTimeout).Unix() {
+		t.Fatalf("expires_unix = %v, want %d", decoded["expires_unix"], now.Add(tempBootTimeout).Unix())
+	}
+	qMap := decoded["qemu"].(map[string]any)
+	lMap := decoded["launcher"].(map[string]any)
+	if uint32(qMap["pid"].(float64)) != 10 || uint64(qMap["created"].(float64)) != 100 || uint32(qMap["ppid"].(float64)) != 5 {
+		t.Fatalf("qemu = %v", qMap)
+	}
+	if uint32(lMap["pid"].(float64)) != 5 || uint64(lMap["created"].(float64)) != 90 || uint32(lMap["ppid"].(float64)) != 1 {
+		t.Fatalf("launcher = %v", lMap)
+	}
+
+	// Simulate another process with empty in-memory registry.
+	clearInMemoryTempBoots(m1.Root.Dir)
+	m2 := &Service{Root: m1.Root, Log: logx.Nop()}
+	if !m2.hasTemporary(3) {
+		t.Fatal("m2.hasTemporary(3) = false, want true")
+	}
+	if m2.hasTemporary(4) {
+		t.Fatal("m2.hasTemporary(4) = true, want false")
+	}
+
+	qemuScan = func([]int) map[int]host.Process {
+		return map[int]host.Process{3: {PID: 10, Created: 100}}
+	}
+	b, ok := m2.claimTemporary(3)
+	if !ok || b.qemu.PID != 10 || b.qemu.Created != 100 || b.launcher.PID != 5 {
+		t.Fatalf("claimTemporary = (%+v, %v)", b, ok)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("tempboot file still exists after claim: err=%v", err)
+	}
+	if m2.hasTemporary(3) {
+		t.Fatal("m2.hasTemporary(3) = true after claim")
+	}
+
+	// Also verify releaseTemporary works from a fresh process.
+	m1.rememberTemporary(ours)
+	clearInMemoryTempBoots(m1.Root.Dir)
+	m3 := &Service{Root: m1.Root, Log: logx.Nop()}
+	m3.releaseTemporary(context.Background(), 3)
+	if len(*stops) != 1 || (*stops)[0] != 3 {
+		t.Fatalf("stops = %v, want [3]", *stops)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("tempboot file still exists after release: err=%v", err)
+	}
+}
+
+func TestTemporaryBootCrossProcessMismatchDropsRecord(t *testing.T) {
+	stops := bootTestHooks(t)
+	m1 := newBootTestManager(t)
+	m1.rememberTemporary(startedBoot{index: 3, qemu: host.Process{PID: 10, Created: 100}})
+	clearInMemoryTempBoots(m1.Root.Dir)
+
+	qemuScan = func([]int) map[int]host.Process {
+		return map[int]host.Process{3: {PID: 11, Created: 101}}
+	}
+	m2 := &Service{Root: m1.Root, Log: logx.Nop()}
+	m2.releaseTemporary(context.Background(), 3)
+	if len(*stops) != 0 {
+		t.Fatalf("stopped mismatched boot: %v", *stops)
+	}
+	path := filepath.Join(m1.Root.AvdHome(), "."+root.AvdName(3)+".tempboot.json")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("mismatched tempboot file still exists: err=%v", err)
+	}
+}
+
+func TestTemporaryBootHasTemporaryReadOnlyAndExpiredCleanup(t *testing.T) {
+	stops := bootTestHooks(t)
+	now := time.Unix(1700000000, 0)
+	setTestVar(t, &tempBootNow, func() time.Time { return now })
+
+	// Fresh root with no avd/ directory: hasTemporary must not create directories or lock files.
+	m := newBootTestManager(t)
+	beforeEmpty := snapshotTree(t, m.Root.Dir)
+	if m.hasTemporary(3) {
+		t.Fatal("hasTemporary(3) = true on empty root")
+	}
+	if afterEmpty := snapshotTree(t, m.Root.Dir); !slices.Equal(beforeEmpty, afterEmpty) {
+		t.Fatalf("hasTemporary modified empty root:\nbefore %v\nafter  %v", beforeEmpty, afterEmpty)
+	}
+
+	// Remember a boot, then advance clock past expiry.
+	m.rememberTemporary(startedBoot{index: 3, qemu: host.Process{PID: 10, Created: 100}})
+	now = now.Add(tempBootTimeout + time.Second)
+	beforeExpired := snapshotTree(t, m.Root.Dir)
+	if m.hasTemporary(3) {
+		t.Fatal("hasTemporary(3) = true for expired record")
+	}
+	if m.hasTemporary(2) {
+		t.Fatal("hasTemporary(2) = true for absent record")
+	}
+	if afterExpired := snapshotTree(t, m.Root.Dir); !slices.Equal(beforeExpired, afterExpired) {
+		t.Fatalf("hasTemporary modified root on expired probe:\nbefore %v\nafter  %v", beforeExpired, afterExpired)
+	}
+
+	// Mutation (releaseTemporary / claimTemporary) cleans up the expired record without stopping.
+	clearInMemoryTempBoots(m.Root.Dir)
+	qemuScan = func([]int) map[int]host.Process {
+		return map[int]host.Process{3: {PID: 10, Created: 100}}
+	}
+	m2 := &Service{Root: m.Root, Log: logx.Nop()}
+	m2.releaseTemporary(context.Background(), 3)
+	if len(*stops) != 0 {
+		t.Fatalf("stopped expired boot: %v", *stops)
+	}
+	path := filepath.Join(m.Root.AvdHome(), "."+root.AvdName(3)+".tempboot.json")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expired tempboot file still exists after mutation: err=%v", err)
+	}
+}
+
+func TestTemporaryBootTimerRespectsCrossProcessClaimAndReplacement(t *testing.T) {
+	stops := bootTestHooks(t)
+	var expire func()
+	tempBootAfter = func(_ time.Duration, f func()) *time.Timer {
+		expire = f
+		return time.NewTimer(time.Hour)
+	}
+
+	b1 := host.Process{PID: 10, Created: 100}
+	bootRuns(b1)
+	m1 := newBootTestManager(t)
+	if _, err := m1.ensureInstanceRunning(context.Background(), 3); err != nil {
+		t.Fatal(err)
+	}
+
+	// Another process claims and deletes the file before m1's idle timer fires.
+	m2 := &Service{Root: m1.Root, Log: logx.Nop()}
+	clearInMemoryTempBoots(m1.Root.Dir)
+	if _, ok := m2.claimTemporary(3); !ok {
+		t.Fatal("m2 failed to claim boot")
+	}
+	expire()
+	if len(*stops) != 0 {
+		t.Fatalf("m1 timer stopped already-claimed boot: %v", *stops)
+	}
+
+	// Now m1 remembers b1, then another process replaces it with b2; m1's old timer must not touch b2.
+	if _, err := m1.ensureInstanceRunning(context.Background(), 3); err != nil {
+		t.Fatal(err)
+	}
+	oldExpire := expire
+	clearInMemoryTempBoots(m1.Root.Dir)
+	b2 := startedBoot{index: 3, qemu: host.Process{PID: 20, Created: 200}}
+	m2.rememberTemporary(b2)
+	qemuScan = func([]int) map[int]host.Process {
+		return map[int]host.Process{3: b2.qemu}
+	}
+	oldExpire()
+	if len(*stops) != 0 {
+		t.Fatalf("m1 stale timer stopped replacement boot b2: %v", *stops)
+	}
+	if !m2.hasTemporary(3) {
+		t.Fatal("m1 stale timer removed replacement boot b2")
 	}
 }

@@ -155,23 +155,30 @@ import (
 // manager is the part of *emu.Manager the commands use; tests substitute a fake.
 type manager interface {
 	SourcePlayers(context.Context, int) ([]gamesource.Player, error)
+	BrowseSourceApps(context.Context, gamesource.Source, int) ([]emu.ImportApp, error)
 	SourcePackages(context.Context, gamesource.Source) ([]string, error)
 	SourceApps(context.Context, gamesource.Source, int) ([]emu.ImportApp, error)
 	SourceFiles(context.Context, gamesource.Source, string, string, int) ([]emu.ResourceEntry, error)
 	EndSourceBrowse(context.Context, gamesource.Source)
 	ImportGames(context.Context, int, gamesource.Source, []emu.ImportGame, func(emu.Progress)) ([]emu.GameImportResult, error)
+	EstimateImportGames(context.Context, int, gamesource.Source, []emu.ImportEstimateGame) (emu.ImportEstimate, error)
 	List(ctx context.Context) (*emu.ListResult, error)
 	Info(ctx context.Context, i int) (*emu.InstanceInfo, error)
 	Regional(ctx context.Context, i int) (*emu.RegionalResult, error)
 	Create(ctx context.Context, req emu.CreateRequest) (*emu.InstanceInfo, error)
-	// FreeIndexes and CreateSpaceError are what create --count takes up front and checks before each instance.
+	// FreeIndex, FreeIndexes and CreateSpaceError are what create / create --count take up front and check before each instance.
+	FreeIndex() (int, error)
 	FreeIndexes(n int) ([]int, error)
 	CreateSpaceError() error
+	DeviceOptions(ctx context.Context, i int) (*emu.DeviceOptions, error)
 	Update(ctx context.Context, i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
+	PreviewDiagnostics(ctx context.Context, i int) (*emu.DiagnosticsPreview, error)
 	Delete(ctx context.Context, i int) (*emu.DeleteResult, error)
 	Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error)
 	Start(ctx context.Context, i int, opt emu.StartOptions) (*emu.StartResult, error)
+	RestoreBridge(ctx context.Context, i int) (*emu.StartResult, error)
 	Stop(ctx context.Context, i int, opt emu.StopOptions) (*emu.StopResult, error)
+	CheckBridgeRestart(i int) error
 	Check(ctx context.Context, opt emu.CheckOptions) (*emu.CheckResult, error)
 	SetWindowVisible(ctx context.Context, i int, visible bool) (*emu.WindowResult, error)
 	Shell(ctx context.Context, i int, command string, timeout time.Duration) (*emu.ShellResult, error)
@@ -179,22 +186,30 @@ type manager interface {
 	InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error)
 	Bridge(ctx context.Context, i int, action string) (*emu.BridgeResult, error)
 	PlayStore(ctx context.Context, i int, action string) (*emu.PlayStoreResult, error)
+	PlayStoreCheck(i int, action string) error
 	AppRoot(ctx context.Context, i int, action string) (*emu.AppRootStatus, error)
 	PlayStoreGSFID(ctx context.Context, i int) (*emu.PlayStoreGSFIDResult, error)
 	KernelSU(ctx context.Context, i int, action string, purge bool) (*emu.KernelSUResult, error)
+	KernelSUCheck(i int, action string) error
 	KernelSUModules(ctx context.Context, i int) ([]emu.KernelSUModule, error)
 	KernelSUInstallModules(ctx context.Context, i int, zipPaths []string, restart bool) (*emu.KernelSUModuleInstallResult, error)
 	KernelSURemoveModule(ctx context.Context, i int, id string, restart bool) (*emu.KernelSUModuleRemoveResult, error)
 	GLES32(ctx context.Context, i int, action string) (*emu.GLES32Result, error)
+	GLES32Check(i int, action string) error
 	LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error)
 	DiskTrim(ctx context.Context, i int) (*emu.DiskTrimResult, error)
 	DiskInfo(ctx context.Context, i int) (*emu.DiskInfoResult, error)
+	DiskDetails(ctx context.Context, i int) (*emu.DiskDetailsResult, error)
 	DiskCompact(ctx context.Context, i int) (*emu.DiskCompactResult, error)
 	DiskReclaim(ctx context.Context, i int, opt emu.DiskReclaimOptions) (*emu.DiskReclaimResult, error)
 	EnsureServers(ctx context.Context) (*emu.ServersResult, error)
 	AppProxy(ctx context.Context, i int) (*emu.AppProxyResult, error)
 	SetAppProxy(ctx context.Context, i int, c appproxy.Change) (*emu.AppProxyResult, error)
 	TestAppProxy(ctx context.Context, i int) (*emu.AppProxyTestResult, error)
+	BossKeyTargets(ctx context.Context) ([]emu.BossKeyTarget, error)
+	ToggleBossKey(ctx context.Context, key string) (*emu.BossKeyToggle, error)
+	ShowHiddenWindows(ctx context.Context) ([]int, error)
+	ArrangeWindows(ctx context.Context) (int, error)
 	// StopTargets is the running or actively creating indexes, without adb.
 	StopTargets(ctx context.Context) ([]int, error)
 	// Wait waits up to timeout for the manager's background work.
@@ -387,6 +402,35 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	if err := inv.checkArgs(); err != nil {
 		return out.fail(err)
+	}
+	if os.Getenv("MODAVD_CANCEL_ON_EOF") == "1" && stdin != nil && inv.json && !inv.cmd.raw {
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		done := make(chan struct{})
+		defer func() {
+			close(done)
+			cancel(nil)
+		}()
+		go func() {
+			var buf [64]byte
+			for {
+				_, err := stdin.Read(buf[:])
+				if err != nil {
+					select {
+					case <-done:
+						return
+					default:
+						cancel(err)
+						return
+					}
+				}
+				select {
+				case <-done:
+					return
+				default:
+				}
+			}
+		}()
 	}
 	c := &cmdCtx{ctx: ctx, inv: inv, log: log, stdin: stdin, stdout: stdout, stderr: stderr, deps: d}
 	// Deferred: runs after the output below is written, so the caller has its result at once.

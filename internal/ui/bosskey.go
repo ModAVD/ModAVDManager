@@ -173,7 +173,11 @@ func (s *server) startTray(newTray newTrayFunc) {
 	s.boss = newBossKeys(host, s.log)
 	s.trayExit = make(chan struct{})
 	s.log.Infof("管理器图标已放进托盘；关掉窗口后管理器留在托盘，老板键照常能用")
-	go s.bossLoop()
+	s.loopWG.Add(1)
+	go func() {
+		defer s.loopWG.Done()
+		s.bossLoop()
+	}()
 }
 
 // bossLoop keeps the registered keys in step with the instances: every pollEvery, and at once after a setting
@@ -200,11 +204,14 @@ func (s *server) kickBossKeys() {
 }
 
 func (s *server) syncBossKeys() {
-	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
-	defer cancel()
+	ctx, end, ok := s.beginPoll(30 * time.Second)
+	if !ok {
+		return
+	}
+	defer end()
 	targets, err := s.poll.BossKeyTargets(ctx)
 	if err != nil {
-		if s.ctx.Err() == nil {
+		if ctx.Err() == nil {
 			s.log.Debugf("老板键：读不了实例: %v", err)
 		}
 		return

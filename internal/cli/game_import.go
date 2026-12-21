@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -34,18 +35,6 @@ func runGameImport(c *cmdCtx) (any, error) {
 		}
 		return gamesource.List(c.ctx)
 	}
-	m, err := c.mgr()
-	if err != nil {
-		return nil, err
-	}
-	// Only a local ModAVD source looks at --target (the import must be able to go into it); the vendor
-	// emulators ignore it.
-	browseTarget := -1
-	if c.inv.cmd.name == "game-apps" || c.inv.cmd.name == "game-files" {
-		if browseTarget, err = importTargetOpt(c.inv); err != nil {
-			return nil, err
-		}
-	}
 	args := c.inv.pos
 	index, id, qualified := strings.Cut(args[1], "@")
 	n, err := strconv.Atoi(index)
@@ -53,10 +42,58 @@ func runGameImport(c *cmdCtx) (any, error) {
 	if err != nil || !source.Valid() || (qualified && id == "") {
 		return nil, errs.New(errs.Usage, "请输入源模拟器类型（mumu、ldplayer 或 modavd）和编号")
 	}
+	// Only a local ModAVD source looks at --target (the import must be able to go into it); the vendor
+	// emulators ignore it.
+	browseTarget := -1
+	if c.inv.cmd.name == "game-apps" || c.inv.cmd.name == "game-files" || c.inv.cmd.name == "game-estimate" {
+		if browseTarget, err = importTargetOpt(c.inv); err != nil {
+			return nil, err
+		}
+	}
+	var estGames []emu.ImportEstimateGame
+	var importTarget int
+	var importGames []emu.ImportGame
+	switch c.inv.cmd.name {
+	case "game-estimate":
+		if !c.inv.isSet("games-json") {
+			return nil, errs.New(errs.Usage, "game-estimate 需要 --games-json").WithAdvice(findCommand("game-estimate").usageAdvice())
+		}
+		if err := json.Unmarshal([]byte(c.inv.strOpt("games-json")), &estGames); err != nil {
+			return nil, errs.Wrap(errs.InvalidArgument, err, "--games-json 格式不对")
+		}
+	case "import-game":
+		importTarget, err = parseIndex(args[2])
+		if err != nil {
+			return nil, err
+		}
+		if c.inv.isSet("games-json") {
+			if len(args) == 4 || c.inv.isSet("data") || c.inv.isSet("overwrite") {
+				return nil, errs.New(errs.Usage, "--games-json 不能和包名、--data 或 --overwrite 一起用").
+					WithAdvice(findCommand("import-game").usageAdvice())
+			}
+			if err := json.Unmarshal([]byte(c.inv.strOpt("games-json")), &importGames); err != nil {
+				return nil, errs.Wrap(errs.InvalidArgument, err, "--games-json 格式不对")
+			}
+			if len(importGames) == 0 {
+				return nil, errs.New(errs.InvalidArgument, "--games-json 不能为空")
+			}
+		} else {
+			if len(args) != 4 {
+				return nil, errs.New(errs.Usage, "缺少应用包名（或用 --games-json 指定）").
+					WithAdvice(findCommand("import-game").usageAdvice())
+			}
+			importGames = []emu.ImportGame{{Package: args[3], Data: c.inv.strsOpt("data"), Overwrite: c.inv.boolOpt("overwrite")}}
+		}
+	}
+	m, err := c.mgr()
+	if err != nil {
+		return nil, err
+	}
 	// Listing apps or files can start the source instance for browsing. The page ends that boot when its
 	// dialog closes, but this process exits right after the command, taking the idle timer with it: end it
-	// here, by this round's ownership (an instance that was already running has none and is left alone).
-	if source.Kind == "modavd" && (c.inv.cmd.name == "game-apps" || c.inv.cmd.name == "game-files") {
+	// here, by this round's ownership (an instance that was already running has none and is left alone),
+	// unless --keep-browse is given.
+	if source.Kind == "modavd" && (c.inv.cmd.name == "game-apps" || c.inv.cmd.name == "game-files") && !c.inv.boolOpt("keep-browse") {
 		defer func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
@@ -65,6 +102,9 @@ func runGameImport(c *cmdCtx) (any, error) {
 	}
 	switch c.inv.cmd.name {
 	case "game-apps":
+		if c.inv.boolOpt("names") {
+			return m.BrowseSourceApps(c.ctx, source, browseTarget)
+		}
 		if source.Kind == "modavd" {
 			return m.SourceApps(c.ctx, source, browseTarget)
 		}
@@ -75,20 +115,31 @@ func runGameImport(c *cmdCtx) (any, error) {
 			rel = args[3]
 		}
 		return m.SourceFiles(c.ctx, source, args[2], rel, browseTarget)
-	}
-	target, err := parseIndex(args[2])
-	if err != nil {
-		return nil, err
+	case "game-browse-end":
+		m.EndSourceBrowse(c.ctx, source)
+		return struct{}{}, nil
+	case "game-estimate":
+		return m.EstimateImportGames(c.ctx, browseTarget, source, estGames)
 	}
 	// A local instance source refuses --data in ImportGames (CheckLocalImportData): it moves whole directories.
-	return m.ImportGames(c.ctx, target, source, []emu.ImportGame{{Package: args[3], Data: c.inv.strsOpt("data"), Overwrite: c.inv.boolOpt("overwrite")}}, func(p emu.Progress) { c.log.LogFields(logx.Info, p.Line(), importProgressFields(p)) })
+	r, err := m.ImportGames(c.ctx, importTarget, source, importGames, func(p emu.Progress) { c.log.LogFields(logx.Info, p.Line(), importProgressFields(p)) })
+	if err != nil && len(r) == 0 {
+		return nil, err
+	}
+	return r, err
 }
 
-// importProgressFields is the same event for `--json`: one more key on the log line, "progress": {"stage",
-// and as far as they are known "done_bytes", "total_bytes" (the current app), "speed" (bytes per second),
-// "remaining_seconds" (the whole import) and "estimate_seconds" (the estimate step before it starts)}.
+// importProgressFields is the same event for `--json`: one more key on the log line, "progress": {"stage", "step",
+// "message", "done", "total", and as far as they are known "done_bytes", "total_bytes" (the current app), "speed"
+// (bytes per second), "remaining_seconds" (the whole import) and "estimate_seconds" (the estimate step before it starts)}.
 func importProgressFields(p emu.Progress) logx.Fields {
-	f := map[string]any{"stage": p.Step}
+	f := map[string]any{
+		"stage":   p.Step,
+		"step":    p.Step,
+		"message": p.Message,
+		"done":    p.Done,
+		"total":   p.Total,
+	}
 	if p.TotalBytes > 0 {
 		f["done_bytes"], f["total_bytes"] = p.DoneBytes, p.TotalBytes
 	}
@@ -188,5 +239,9 @@ func humanGameImport(w io.Writer, data any) {
 				fmt.Fprintln(w, g.Notice)
 			}
 		}
+	case emu.ImportEstimate:
+		fmt.Fprintf(w, "%s（%d B）\n", emu.ImportEstimateText(float64(r.Seconds)), r.Bytes)
+	case struct{}:
+		fmt.Fprintln(w, "已结束浏览")
 	}
 }
