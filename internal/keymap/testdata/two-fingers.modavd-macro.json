@@ -1,0 +1,20 @@
+{
+  "format": "modavd-macro",
+  "schemaVersion": 2,
+  "macros": [{
+    "id": "two-fingers",
+    "name": "双指交错",
+    "viewport": {"displayId": 0, "width": 1280, "height": 720, "rotation": 0},
+    "mode": "once",
+    "reentry": "ignore",
+    "onPress": [
+      {"op": "touchDown", "slot": 0, "point": [0.30, 0.60]},
+      {"op": "wait", "durationMs": 40},
+      {"op": "touchDown", "slot": 1, "point": [0.70, 0.60]},
+      {"op": "wait", "durationMs": 80},
+      {"op": "touchUp", "slot": 1},
+      {"op": "wait", "durationMs": 40},
+      {"op": "touchUp", "slot": 0}
+    ]
+  }]
+}

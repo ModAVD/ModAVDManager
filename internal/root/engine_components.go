@@ -37,13 +37,15 @@ const (
 // the marker its build script writes there. The executables are laid out as the
 // real package has them: the launcher at the top, qemu under bin\.
 const (
-	NextEngineDir      = "engine-next"
-	EngineMarkerFile   = "modavd-engine.json"
-	EngineProps        = "source.properties"
-	NextEngineLauncher = "emulator.exe"
-	NextEngineCheck    = "emulator-check.exe"
-	NextEngineQemuDir  = "bin"
-	NextEngineQemu     = "qemu-system-x86_64.exe"
+	LinuxPreviewVersion = "37.1.11"
+	LinuxPreviewPackage = "emulators;17204250"
+	NextEngineDir       = "engine-next"
+	EngineMarkerFile    = "modavd-engine.json"
+	EngineProps         = "source.properties"
+	NextEngineLauncher  = "emulator.exe"
+	NextEngineCheck     = "emulator-check.exe"
+	NextEngineQemuDir   = "bin"
+	NextEngineQemu      = "qemu-system-x86_64.exe"
 	// NextEngineQemuRel is qemu relative to the engine directory, "/"-separated
 	// as marker keys are.
 	NextEngineQemuRel = NextEngineQemuDir + "/" + NextEngineQemu
@@ -361,6 +363,16 @@ func (r *Root) NextEngineFiles() []NextEngineFile {
 	return out
 }
 
+// LinuxPreviewReady checks the dedicated preview package. The SDK's
+// emulator is a dependency and must never be used as the Next launcher.
+func (r *Root) LinuxPreviewReady() bool {
+	if !CurrentPlatform().Linux() || !r.EmulatorPresentFor(NextEngineName) {
+		return false
+	}
+	props := readProperties(filepath.Join(r.EngineEmulatorDir(), EngineProps))
+	return props["Pkg.Path"] == LinuxPreviewPackage && props["Pkg.Revision"] == LinuxPreviewVersion
+}
+
 // EmulatorPresentFor is EmulatorPresent for one engine. For the classic engine
 // it is exactly EmulatorPresent().
 func (r *Root) EmulatorPresentFor(kind string) bool {
@@ -369,6 +381,14 @@ func (r *Root) EmulatorPresentFor(kind string) bool {
 	}
 	if kind != NextEngineName {
 		return false
+	}
+	if p := CurrentPlatform(); p.Linux() {
+		for _, rel := range []string{p.Emulator, "emulator-check", filepath.Join(NextEngineQemuDir, p.QEMU)} {
+			if !executableFile(filepath.Join(r.EngineEmulatorDir(), rel)) {
+				return false
+			}
+		}
+		return true
 	}
 	return allFiles(r.EngineEmulatorDir(), nextKeyFiles())
 }

@@ -38,7 +38,7 @@ func (c ImageChoice) SatisfiedBy() []string {
 // engine's emulator component installed.
 func (r *Root) NextEngineAvailable() bool {
 	if CurrentPlatform().SDKEngine() == NextEngineName {
-		return r.EmulatorPresent()
+		return r.EmulatorPresent() && OfficialEmulatorVersionSupported(r.EmulatorVersion()) && r.LinuxPreviewReady()
 	}
 	if !CurrentPlatform().Windows() || !r.EmulatorPresentFor(NextEngineName) {
 		return false

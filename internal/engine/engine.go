@@ -297,7 +297,7 @@ func definitionFor(p root.Platform, k Kind) definition {
 		}
 	case Next:
 		if p.SDKEngine() == root.NextEngineName {
-			return definition{Runtime{LaunchSDK, WindowEmulator, SetupStock}, sdkNext, true}
+			return definition{Runtime{LaunchPackage, WindowManager, SetupStock}, linuxNext, true}
 		}
 		return definition{Runtime{LaunchPackage, WindowManager, SetupModules}, next, p.Windows()}
 	}
@@ -352,12 +352,13 @@ func classic(p root.Platform) Spec {
 	return s
 }
 
-func sdkNext(p root.Platform) Spec {
-	s := sdkSpec(p)
-	s.Kind, s.Name = Next, "新引擎"
-	s.MemoryChoices = []int{NextMinMemoryMB, 1536, 2048, 3072, 4096, NextMaxMemoryMB}
-	// Only the stock system image is supported. No Windows trampoline,
-	// root modules, manager window program or offline disk tools.
+// The Linux preview shares the dedicated Next launcher and disk format.
+// It uses the stock Play image, with no Windows modules or offline tools.
+func linuxNext(p root.Platform) Spec {
+	s := next(p)
+	s.Launcher, s.Qemu, s.AccelCheck.Exe = p.Emulator, p.QEMU, "emulator-check"
+	s.LocalAppDataRel, s.AndroidTmpRel = "", ""
+	s.Disk, s.Features = DiskOps{}, Features{}
 	s.ConfigKeys = map[string]string{"PlayStore.enabled": "yes", "tag.id": "google_apis_playstore", "tag.display": "Google Play"}
 	return s
 }

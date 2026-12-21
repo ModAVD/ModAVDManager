@@ -235,6 +235,22 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		return r, err
 	}
 
+	// Install only on a cold boot we launched with an explicit preset. Never
+	// restart an adopted VM because its settings changed while it was running.
+	if mode == setupLaunched && launchWithProfile(inst, settings) {
+		if !running || m.bootStopped(i, p) {
+			return r, errBootStopped
+		}
+		restart, err := m.prepareStockProfile(ctx, inst)
+		if err != nil {
+			return r, err
+		}
+		if restart {
+			r.nextRestart = true
+			r.bootTraceReason = profileRestartReason
+			return r, nil
+		}
+	}
 	steps := []func(){
 		// 0) the notification tone off, once per instance and not in the first boot of a new one (notifysound.go,
 		//    ModAVD/ModAVD#280): first of all, before the guest posts a notification the sound would play for (the
@@ -435,11 +451,20 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 
 	tail := []func(){tune, shot, diskLog, dataSpace, writeback, balloon, cpuinfo, persistent, installSources, ime,
 		network, idlepoll, logs, firstBoot, keepalive, orient, trim, dlDisk, resWatch, vkMode, bake, clock}
-	// Only the ordinary first boot and orientation policy are available on
-	// the stock Linux emulator. Keep the same cancellation and progress path.
+	// The stock Linux emulator only needs unprivileged setup steps.
 	stock := setupMode == engine.SetupStock
 	if stock {
-		steps, tail = nil, []func(){firstBoot, orient}
+		refresh := func() {
+			// Finish a cancelled cold boot, but leave ordinary adoption and
+			// guest-only reboots alone. Resumes read QEMU's hardware snapshot.
+			if mode != setupLaunched && mode != setupOwed && !r.FirstBoot {
+				return
+			}
+			if !m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched) && ctx.Err() == nil {
+				m.Log.Warnf("实例 %d 未能同步 Android 刷新率，下次开机重试", i)
+			}
+		}
+		steps, tail = nil, []func(){firstBoot, orient, refresh}
 		if settings.CaptivePortalHTTPSURL != "" {
 			steps = []func(){httpsProbe}
 		}

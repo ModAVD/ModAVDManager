@@ -909,6 +909,11 @@ func isFile(path string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
+func executableFile(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0
+}
+
 func allFiles(dir string, names []string) bool {
 	for _, n := range names {
 		if !isFile(filepath.Join(dir, n)) {
@@ -961,8 +966,17 @@ func (r *Root) Components() []ComponentStatus {
 	} else if r.EmulatorPresent() && OfficialEmulatorVersionSupported(emulator.Version) {
 		emulator.Installed = true
 	}
+	var extra []ComponentStatus
+	if CurrentPlatform().Linux() {
+		// Preview is the only launchable engine. Keep the SDK dependency
+		// and optional standalone window visible in components status.
+		emulator.ID, emulator.Name = "emulator-sdk", "Android Emulator SDK 37.3.10"
+		extra = []ComponentStatus{emulator, r.nextWindowStatus(r.WindowProgramLayout())}
+		emulator = ComponentStatus{ID: "emulator", Name: "Android Emulator Preview " + LinuxPreviewVersion,
+			LocalSDK: local, Version: r.EmulatorVersionFor(NextEngineName), Installed: r.LinuxPreviewReady()}
+	}
 	launcher := r.launcherStatus()
-	return []ComponentStatus{
+	rows := []ComponentStatus{
 		sdkItem("platform-tools"),
 		emulator,
 		sdkItem("system-image"),
@@ -970,6 +984,7 @@ func (r *Root) Components() []ComponentStatus {
 		{ID: "ime", Name: ImeName, Installed: isFile(r.ImeAPK()), Optional: true},
 		{ID: "installer", Name: InstallerName, Installed: isFile(r.InstallerAPK()), Optional: true},
 	}
+	return append(rows, extra...)
 }
 
 // Missing names the required components that are not installed (Chinese names), empty when ready.
@@ -985,7 +1000,7 @@ func (r *Root) Missing() []string {
 
 // LinuxSDKAdvice points to the local SDK instead of the Windows package or a
 // component download not available on this host.
-const LinuxSDKAdvice = "请在 sdk 目录或 sdkRoot 指向的目录准备官方 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17（API 37）Google Play x86_64 系统镜像"
+const LinuxSDKAdvice = "请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17 Google Play x86_64 镜像，并将 Preview 37.1.11（emulators;17204250）安装到 emulator/engine-next"
 
 // FetchAdvice is the component-download advice for this host: Windows downloads adb and the Android 17 image only.
 func FetchAdvice() string {
@@ -1019,7 +1034,11 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 }
 
 func (r *Root) EmulatorPresent() bool {
-	return allFiles(filepath.Join(r.RuntimeSDK(), "emulator"), keyFiles["emulator"])
+	dir := filepath.Join(r.RuntimeSDK(), "emulator")
+	if CurrentPlatform().Linux() && !executableFile(filepath.Join(dir, "qemu-img")) {
+		return false
+	}
+	return allFiles(dir, keyFiles["emulator"])
 }
 
 // OfficialEmulatorVersionSupported pins the SDK emulator per host. Linux
@@ -1036,7 +1055,7 @@ func OfficialEmulatorVersionSupported(version string) bool {
 
 // EmulatorSelfBuilt: present and qemu-system-x86_64-headless.exe contains SelfBuiltMark.
 func (r *Root) EmulatorSelfBuilt() bool {
-	return r.EmulatorPresent() && HasSelfBuiltMark(r.QemuHeadlessExe())
+	return !CurrentPlatform().Linux() && r.EmulatorPresent() && HasSelfBuiltMark(r.QemuHeadlessExe())
 }
 
 // selfBuiltChunk is the read size of the mark scan (a variable so tests can exercise chunk borders).

@@ -46,7 +46,11 @@ func (s Service) NextRamdisk() (string, error) {
 			return path, nil
 		}
 	}
-	return "", errs.Wrap(errs.NotReady, err, "准备新引擎 KernelSU 启动镜像失败："+err.Error()).WithAdvice(NextPackageAdvice)
+	advice := NextPackageAdvice
+	if root.CurrentPlatform().Linux() {
+		advice = "请检查 sdk/emulator/engine-next/kernelsu 下的机型组件，或恢复系统默认机型后冷启动"
+	}
+	return "", errs.Wrap(errs.NotReady, err, "准备新引擎 KernelSU 启动镜像失败："+err.Error()).WithAdvice(advice)
 }
 
 const (
@@ -232,6 +236,10 @@ func NextModuleZip(rec LinkerAliasRecord, alias []byte, libs []Library, services
 		files = append(files, ModuleFile{NextShimPath, bridge.Shim}, ModuleFile{NextGatePath, bridge.Gate})
 	}
 	files = append(files, ModuleFile{"post-fs-data.sh", []byte(script)})
+	return zipNextFiles(files)
+}
+
+func zipNextFiles(files []ModuleFile) ([]byte, error) {
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
 	for _, f := range files {
@@ -293,8 +301,12 @@ func (s ModuleFiles) HasServices(p ServicePayload) bool {
 }
 
 func ReadNextModule(g GuestIO) (ModuleState, error) {
+	return readModule(g, NextProbe)
+}
+
+func readModule(g GuestIO, probe string) (ModuleState, error) {
 	var s ModuleState
-	res := g.shell(NextProbe, 0)
+	res := g.shell(probe, 0)
 	if res.Code == 127 || (res.Code == 0 && strings.TrimSpace(res.Out) == "missing") {
 		return s, nil
 	}

@@ -201,7 +201,7 @@ func TestSDKOps(t *testing.T) {
 		if opsFor(k) != nil || opsFor("") != nil {
 			t.Fatal("unexpected default launcher")
 		}
-		k = engine.Next
+		return
 	}
 	ops := opsFor(k)
 	if _, ok := ops.(sdkOps); !ok || ops.Spec().Kind != k {
@@ -224,7 +224,7 @@ func TestOpsForNext(t *testing.T) {
 	if ops == nil {
 		t.Fatal("opsFor(Next) = nil")
 	}
-	if _, ok := ops.(nextOps); ok == root.CurrentPlatform().Linux() {
+	if _, ok := ops.(nextOps); !ok {
 		t.Errorf("opsFor(Next) = %T, want nextOps", ops)
 	}
 	if s := ops.Spec(); s.Kind != engine.Next {
@@ -248,7 +248,7 @@ func TestLauncherExe(t *testing.T) {
 		t.Fatal(err)
 	}
 	if root.CurrentPlatform().Linux() {
-		if got := launcherExe(r, engine.Next); got != r.EmulatorExe() {
+		if got := launcherExe(r, engine.Next); got != filepath.Join(r.EngineEmulatorDir(), "emulator") {
 			t.Fatal(got)
 		}
 		return
@@ -262,16 +262,18 @@ func TestLauncherExe(t *testing.T) {
 	}
 }
 
-func TestSDKSpecDataDisk(t *testing.T) {
+func TestSpecDataDisk(t *testing.T) {
 	k := engine.Classic
+	want := []string{userdataBacking, userdataOverlay}
 	if root.CurrentPlatform().Linux() {
 		k = engine.Next
+		want = []string{"userdata.img", "userdata.img.qcow2"}
 	}
 	s, ok := engine.For(k)
 	if !ok {
 		t.Fatal(k)
 	}
-	if want := []string{userdataBacking, userdataOverlay}; !reflect.DeepEqual(s.DataDisk, want) {
+	if !reflect.DeepEqual(s.DataDisk, want) {
 		t.Errorf("DataDisk = %v, want %v", s.DataDisk, want)
 	}
 }
@@ -282,6 +284,12 @@ func TestSDKSpecDataDisk(t *testing.T) {
 func TestEngineCaps(t *testing.T) {
 	classic := engineCaps(engine.Classic)
 	next := engineCaps(engine.Next)
+	for _, kind := range []engine.Kind{engine.Classic, engine.Next, engine.Unknown, "bogus"} {
+		want := root.CurrentPlatform().Windows() && (kind == engine.Classic || kind == engine.Next)
+		if got := engineCaps(kind).KeymapManage; got != want {
+			t.Errorf("engineCaps(%q).KeymapManage = %v, want %v", kind, got, want)
+		}
+	}
 	if root.CurrentPlatform().Linux() {
 		if classic.Known || classic.Boot || classic.Resume {
 			t.Fatalf("unexpected classic capabilities: %+v", classic)

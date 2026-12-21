@@ -1652,7 +1652,7 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
       return el;
     } },
     'i18n.js': { t: (text, vars) => text.replace('{name}', vars?.name ?? '{name}') },
-    'store.js': { instance: () => ({ config }) },
+    'store.js': { S: {}, instance: () => ({ config }) },
     'format.js': { quoted: () => 'Instance 1' },
     'ui.js': ui,
   }, { structuredClone, setTimeout: noop, crypto: { randomUUID: () => 'fresh-' + ++ids },
@@ -1760,7 +1760,7 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   select(bench);
   assert.equal(button('保存').disabled, true);
   await button('导出所选方案').dispatch('click');
-  assert.deepEqual(downloads, ['/api/instances/1/keymap/export?profile=' + bench]);
+  assert.deepEqual(downloads, ['/api/instances/1/keymap/export?profile=' + bench + '&revision=9']);
   active.value = bench;
   active.onchange();
   await button('保存').dispatch('click');
@@ -1768,6 +1768,266 @@ test('offline keymap creates, duplicates, renames, and deletes profiles only on 
   assert.equal(saved.enabled, true);
   await main.close();
   assert.equal(main.closed, true);
+});
+
+test('Next previews native profiles, selects only the imported copy, and recovers a disabled guest-key selection', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const base = '/api/instances/1/keymap';
+  const old = { id: 'old', name: 'Current', bindings: [] };
+  const guest = { id: 'copy', name: 'Imported', viewport: { width: 720, height: 1280, rotation: 90 },
+    bindings: [{ action: { type: 'guestKey', key: 'ESCAPE' } }] };
+  let saved = { revision: 5, enabled: true, activeProfileId: 'old', profiles: [old] };
+  const caps = { source: 'live', protocol: 1, execute: ['guestKey.v1'], edit: [], guestKeys: ['ESCAPE'],
+    runtime: { state: 'active', activeProfileId: 'old', appliedRevision: 5 } };
+  let writes = 0, previewed;
+  const { mod } = await load('keymap.js', {
+    'api.js': { api: {
+      get: async path => path === base ? structuredClone(saved) : structuredClone(caps),
+      post: async (path, data) => {
+        if (path === '/api/keymap/native-preview') {
+          previewed = data;
+          return { profiles: [guest] };
+        }
+        assert.equal(path, base + '/import?revision=5');
+        assert.equal(data, previewed);
+        writes++;
+        return { ...saved, revision: 6, profiles: [old, guest] };
+      },
+      put: async (path, draft) => {
+        assert.equal(path, base + '?revision=7');
+        assert.equal(draft.activeProfileId, '');
+        assert.equal(draft.enabled, false);
+        assert.equal(draft.profiles[0].name, 'Imported');
+        writes++;
+        return { ...draft, revision: 8 };
+      },
+    } },
+    'dom.js': dom, 'ui.js': dialogs(r), 'format.js': { quoted: () => 'Next' },
+    'store.js': { S: {}, instance: () => ({ engine: 'next', config: { width: 1280, height: 720, orientation: 'landscape' } }) },
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]) },
+  }, { Blob, structuredClone });
+  await mod.openKeymap(1);
+  const { body, actions } = r.dialogs[0].options;
+  const file = all(body).find(x => x.type === 'file');
+  const [editing, active] = all(body).filter(x => x.tagName === 'SELECT');
+  assert.match(body.textContent, /「Current」已生效（版本 5）/);
+  file.files = [new Blob(['fixture'])];
+  for (const accept of [false, true]) {
+    const pending = file.onchange();
+    await turns();
+    const dialog = r.dialogs.at(-1);
+    assert.match(dialog.options.body.textContent, /客体 Esc.*Android 返回/);
+    assert.match(dialog.options.body.textContent, /检查并适配/);
+    assert.equal(dialog.options.actions.ok.disabled, !accept);
+    if (accept) await dialog.options.actions.ok.dispatch('click');
+    else {
+      assert.match(dialog.options.body.textContent, /请打开支持 Android 返回/);
+      dialog.close();
+      caps.edit.push('guestKey.v1');
+    }
+    await pending;
+    assert.equal(writes, accept ? 1 : 0);
+    assert.equal(editing.value, accept ? 'copy' : 'old');
+    assert.equal(active.value, 'old');
+  }
+  assert.match(body.textContent, /已保存版本 6.*「Current」.*版本 5/);
+  caps.runtime = { state: 'guest_stopped' };
+  saved = { revision: 7, enabled: false, activeProfileId: 'copy', profiles: [guest] };
+  await all(body).find(x => x.textContent === '重新加载').dispatch('click');
+  assert.match(body.textContent, /模拟器已暂停或断开连接/);
+  assert.doesNotMatch(body.textContent, /已生效/);
+  const clear = all(body).find(x => x.textContent === '清除停用方案的选择');
+  assert.equal(clear.hidden, false);
+  await clear.dispatch('click');
+  assert.equal(clear.hidden, true);
+  await actions.ok.dispatch('click');
+  assert.equal(writes, 2);
+});
+
+test('key capture takes the physical code and modifiers at press and commits only on its own release', async () => {
+  const { mod } = await load('keymap-bindings.js', {
+    'dom.js': dom, 'ui.js': { openDialog: noop }, 'i18n.js': { t: s => s },
+  });
+  const select = { value: 'KeyA' };
+  const mods = ['Control', 'Shift', 'Alt'].map(value => ({ value }));
+  const error = {};
+  const { record } = mod.captureKey(select, mods, error);
+  const event = (code, keys = []) => ({ code, getModifierState: m => keys.includes(m), preventDefault: noop, stopPropagation: noop });
+  await record.dispatch('click');
+  record.onkeydown({ ...event('KeyG', ['Control', 'Shift']), key: 'g' });
+  record.onkeydown({ ...event('KeyH'), repeat: true });
+  record.onkeyup(event('ShiftLeft'));
+  assert.equal(select.value, 'KeyA');
+  record.onkeyup(event('KeyG'));
+  assert.equal(select.value, 'KeyG');
+  assert.deepEqual(mods.map(m => m.checked), [true, true, false]);
+  await record.dispatch('click');
+  for (const rejected of [event('Escape', ['Control']), event('Tab', ['Alt']), event('KeyZ', ['AltGraph']),
+    { ...event('KeyX'), isComposing: true }, { ...event('KeyE'), metaKey: true }, event('Numpad1')]) {
+    record.onkeydown(rejected);
+    record.onkeyup(rejected);
+    assert.equal(select.value, 'KeyG');
+  }
+  record.onkeydown(event('Escape'));
+  record.onblur();
+  record.onkeyup(event('Escape'));
+  assert.equal(select.value, 'KeyG');
+  await record.dispatch('click');
+  record.onkeydown(event('Escape'));
+  record.onkeyup(event('Escape'));
+  assert.equal(select.value, 'Escape');
+  assert.ok(mods.every(m => !m.checked));
+});
+
+test('the native macro preview uses independent fingers and exact release boundaries', async () => {
+  const { mod } = await load('keymap-macro-steps.js', { 'dom.js': dom, 'i18n.js': { t: s => s } });
+  const fixture = JSON.parse(await readFile(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));
+  const steps = fixture.macros[0].onPress;
+  const at = ms => [...mod.contactsAt(steps, ms).keys()];
+  assert.deepEqual(at(0), [0]);
+  assert.deepEqual(at(39), [0]);
+  assert.deepEqual(at(40), [0, 1]);
+  assert.deepEqual(at(119), [0, 1]);
+  assert.deepEqual(at(120), [0]);
+  assert.deepEqual(at(160), []);
+  const swipe = mod.newStep('swipe');
+  const spans = input => JSON.parse(JSON.stringify(mod.contactSpans(input)));
+  assert.deepEqual(spans(steps), [[0, [[0, 160]]], [1, [[40, 120]]]]);
+  assert.deepEqual(spans([...steps.slice(0, 4), { op: 'releaseMacroTouches' }, swipe]),
+    [[0, [[0, 120], [120, 220]]], [1, [[40, 120]]]]);
+  assert.deepEqual(spans([mod.newStep('wait')]), []);
+  assert.deepEqual(JSON.parse(JSON.stringify(mod.contactSpans(steps.slice(0, 3), true))),
+    [[0, [[0, null]]], [1, [[40, null]]]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(mod.contactSpans([steps[0]], true))), [[0, [[0, null]]]]);
+  assert.equal(mod.contactsAt([swipe], 50).get(0)[0], 0.5);
+  assert.equal(mod.contactsAt([swipe], 100).size, 0);
+  assert.equal(mod.contactsAt([mod.newStep('tap')], 39).size, 1);
+  assert.equal(mod.contactsAt([mod.newStep('tap')], 40).size, 0);
+  assert.equal(mod.contactsAt([...steps.slice(0, 4), { op: 'releaseMacroTouches' }], 120).size, 0);
+});
+
+test('the instruction view round trips native data and identifies bad lines without skipping them', async () => {
+  const { mod } = await load('keymap-macro-commands.js', {
+    'dom.js': dom, 'api.js': { api: {} }, 'ui.js': { openDialog: noop }, 'i18n.js': { t: s => s },
+  });
+  const fixture = JSON.parse(await readFile(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));
+  const steps = [...fixture.macros[0].onPress,
+    { op: 'tap', slot: 7, point: [0, 1e-8], durationMs: 40 },
+    { op: 'hold', slot: 2, point: [0.5, 1], durationMs: 10000 },
+    { op: 'swipe', slot: 3, from: [0.1, 0.2], to: [0.8, 0.7], durationMs: 1 },
+    { op: 'touchDown', slot: 0, point: [0, 0] }, { op: 'wait', durationMs: 25 },
+    { op: 'touchMove', slot: 0, point: [0.5, 1] }, { op: 'releaseMacroTouches' }];
+  const text = mod.commandsFor(steps);
+  assert.deepEqual(JSON.parse(JSON.stringify(mod.parseCommands(text).steps)), steps);
+  assert.deepEqual([...mod.parseCommands('\n  tap 0 .3 .25 20\n\n wait 10').lines], [2, 4]);
+  for (const bad of ['wait 0', 'wait 1.1', 'tap 0 1.1 1 40', 'touchDown 8 0 0', 'tap -1 .5 .5 5',
+    'touchUp 0 1', 'swipe 0 0 0 1 1', 'wait Infinity', 'hold 0 0 0 10001', 'loop', 'constructor 1']) {
+    assert.throws(() => mod.parseCommands('wait 10\n\n' + bad), e => e.line === 3);
+  }
+  assert.throws(() => mod.parseCommands('wait 1\n'.repeat(257)), e => e.line === 257);
+});
+
+test('extracting a tap sequence creates an independent, unbound macro without moving its source point', async () => {
+  const { mod } = await load('keymap-macros.js', {
+    'dom.js': dom, 'api.js': { api: {} }, 'ui.js': { openDialog: noop }, 'i18n.js': { t: s => s },
+  });
+  const profile = { name: '原'.repeat(128), viewport: { displayId: 0, width: 1280, height: 720, rotation: 0 } };
+  const binding = { trigger: { type: 'button', code: 'KeyR', modifiers: ['Shift'] },
+    action: { type: 'sequence', steps: [{ type: 'tap', point: [0.25, 0.5], durationMs: 40 },
+      { type: 'wait', durationMs: 120 }, { type: 'tap', point: [0.75, 0.5], durationMs: 60 }] } };
+  const m = mod.sequenceMacro(profile, binding);
+  assert.ok([...m.name].length <= 128 && m.name.endsWith(' · Shift + R'));
+  assert.equal(m.trigger, undefined);
+  assert.deepEqual([...m.onPress].map(s => [s.op, s.slot, s.durationMs]),
+    [['tap', 0, 40], ['wait', undefined, 120], ['tap', 0, 60]]);
+  m.onPress[0].point[0] = 1;
+  assert.equal(binding.action.steps[0].point[0], 0.25);
+});
+
+test('Next confirms migration once before the first native macro import and restores only by explicit choice', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const src = JSON.parse(await readFile(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));
+  const saved = { schemaVersion: 1, revision: 2, enabled: false, activeProfileId: '', profiles: [] };
+  const calls = [];
+  const base = '/api/instances/1/keymap';
+  const features = ['keymap.v1', 'keymap.v2', 'macro.once.v2'];
+  const { mod } = await load('keymap.js', {
+    'api.js': { api: {
+      get: async path => path === base ? saved : { protocol: 1, source: 'live', runtime: { state: 'disabled' },
+        execute: features, edit: features, guestKeys: [] },
+      post: async path => {
+        if (path === '/api/keymap/native-preview') return src;
+        calls.push(path);
+        return path.includes('restore-v1') ? { ...saved, revision: 4 }
+          : { ...saved, revision: 3, v1BackupRevision: 2, schemaVersion: 2, macros: src.macros };
+      },
+    } },
+    'dom.js': dom, 'ui.js': dialogs(r), 'format.js': { quoted: () => 'Next' },
+    'store.js': { S: {}, instance: () => ({ engine: 'next', config: { width: 1280, height: 720 } }) },
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]) },
+  }, { Blob, structuredClone });
+  await mod.openKeymap(1);
+  const { body } = r.dialogs[0].options;
+  const input = all(body).find(el => el.type === 'file');
+  input.files = [new Blob([JSON.stringify(src)])];
+  for (const ok of [false, true]) {
+    const action = input.onchange();
+    await turns();
+    const dialog = r.dialogs.at(-1);
+    assert.match(dialog.options.body.textContent, /双指交错.*7 步.*160 毫秒.*旧版无法读取/);
+    if (ok) await dialog.options.actions.ok.dispatch('click');
+    else dialog.close();
+    await action;
+    assert.equal(calls.length, ok ? 1 : 0);
+  }
+  assert.equal(calls[0], base + '/import?revision=2&upgrade=2');
+  assert.match(body.textContent, /宏已导入宏库，尚未绑定按键/);
+  const restore = all(body).find(el => el.textContent === '恢复 v1…');
+  assert.equal(restore.hidden, false);
+  const pending = restore.dispatch('click');
+  await turns();
+  await r.dialogs.at(-1).options.actions.ok.dispatch('click');
+  await pending;
+  assert.equal(calls[1], base + '/restore-v1?revision=3');
+  assert.equal(restore.hidden, true);
+});
+
+test('offline restore retries with mapping off only after a separate confirmation', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const base = '/api/instances/1/keymap', restoreURL = base + '/restore-v1?revision=8';
+  const saved = { schemaVersion: 2, revision: 8, v1BackupRevision: 4, profiles: [], macros: [], enabled: false, activeProfileId: '' };
+  const calls = [];
+  const { mod } = await load('keymap.js', {
+    'api.js': { api: {
+      get: async path => path === base ? saved : { source: 'offline' },
+      post: async path => {
+        calls.push(path);
+        if (path === restoreURL) throw { details: { reason: 'restore_requires_disable' } };
+        return { schemaVersion: 1, revision: 9, profiles: [], enabled: false, activeProfileId: '' };
+      },
+    } },
+    'dom.js': dom, 'ui.js': dialogs(r), 'format.js': { quoted: () => 'Next' },
+    'store.js': { S: {}, instance: () => ({ engine: 'next', config: { width: 1280, height: 720 } }) },
+    'i18n.js': { t: s => s },
+  }, { Blob, structuredClone });
+  await mod.openKeymap(1);
+  const { body } = r.dialogs[0].options;
+  const restore = all(body).find(el => el.textContent === '恢复 v1…');
+  for (const accept of [false, true]) {
+    const pending = restore.dispatch('click');
+    await turns();
+    await r.dialogs.at(-1).options.actions.ok.dispatch('click');
+    await turns();
+    const confirm = r.dialogs.at(-1);
+    assert.equal(confirm.options.actions.ok.textContent, '停用映射并恢复');
+    if (accept) await confirm.options.actions.ok.dispatch('click');
+    else confirm.close();
+    await pending;
+    assert.equal(restore.hidden, accept);
+    if (!accept) assert.deepEqual(calls, [restoreURL]);
+  }
+  assert.deepEqual(calls, [restoreURL, restoreURL, restoreURL + '&disabled=1']);
+  assert.match(body.textContent, /已恢复原方案，按键映射已停用/);
 });
 
 test('vendor keymap previews an LD reference and confirms partial import', async () => {
@@ -1790,7 +2050,10 @@ test('vendor keymap previews an LD reference and confirms partial import', async
         }
         return { source: 'ldplayer', family: 'ldplayer-keyboard-mappings-json', partial: true,
           viewport: { width: 1280, height: 720, rotation: 0 },
-          candidate: permitted ? { profiles: [{}] } : undefined,
+          candidate: permitted ? { profiles: [{ bindings: [
+            { action: { type: 'hold', point: [0.5, 0.0282] } },
+            { action: { type: 'ldPlayerJoystick', center: [0.2, 0.7] } },
+          ] }] } : undefined,
           candidateHash: permitted ? 'candidate-hash' : undefined,
           rows: [
             { row: 1, kind: 'ClassKeyboardCurve', key: 'Digit1', supported: permitted, reason: 'keyboard_layout_required' },
@@ -1855,6 +2118,8 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.deepEqual(rotation.childNodes.map(el => el.textContent), ['选择方向', '0°', '90°', '180°', '270°']);
   rotation.value = '90';
   const [width, height] = inputs('number');
+  const display = controls.find(el => el.tagName === 'DIV' && all(el).includes(width) && all(el).includes(rotation) && !all(el).includes(vendor));
+  assert.equal(display.hidden, false);
   width.value = '1280';
   height.value = '720';
   for (const input of [width, height]) input.validity = { valid: true };
@@ -1874,8 +2139,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   await vendor.dispatch('change');
   assert.equal(rotation.value, '0');
   assert.equal(apply.hidden, false);
-  assert.ok(controls.filter(el => el.tagName === 'LABEL' &&
-    all(el).some(input => input.type === 'number')).every(el => el.hidden));
+  assert.equal(display.hidden, true);
   assert.ok(file.hidden);
   let picked = false;
   file.click = () => { picked = true; };
@@ -1886,6 +2150,7 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   assert.ok(controls.some(el => el.textContent === 'profile.kmp'));
   await preview.dispatch('click');
   assert.equal(apply.disabled, true);
+  assert.equal(apply.hidden, true);
   assert.ok(controls.some(el => el.textContent.includes('源画面 1280 × 720')));
   const cells = () => all(dialog.options.body).filter(el => el.tagName === 'TD').map(el => el.textContent);
   for (const label of ['普通按键', '1', '方向盘', 'W、S、A、D', '空格', '固定点', '宏连续点按', '未知操作', '鼠标后退键']) {
@@ -1923,6 +2188,12 @@ test('vendor keymap previews an LD reference and confirms partial import', async
   await qwerty.dispatch('change');
   await preview.dispatch('click');
   assert.ok(cells().includes('可转换'));
+  assert.ok(cells().includes('按住（50%, 2.82%）'));
+  assert.ok(cells().includes('方向盘中心（20%, 70%）'));
+  assert.ok(cells().includes('待处理'));
+  assert.ok(cells().includes('仅预览'));
+  assert.ok(controls.some(el => el.textContent.includes('可转换 3 项，待处理 1 项，可改写 0 项，仅预览 14 项')));
+  assert.ok(controls.some(el => el.textContent.includes('省略 15 项')));
   assert.equal(apply.disabled, true);
   await apply.dispatch('click');
   assert.equal(requests.length, 2);
@@ -2045,6 +2316,167 @@ test('selected LD rewrites download a separate file and cannot enter instance im
   await actions.left.dispatch('click');
   assert.ok(body.textContent.includes('确认布局并重新预览'));
   assert.equal(actions.ok.disabled, true);
+});
+
+test('the conversion report keeps row diagnostics without embedding input, paths, coordinates or hashes', async () => {
+  const { mod } = await load('keymap-vendor.js', {
+    'dom.js': dom, 'ui.js': { openDialog: noop }, 'api.js': { api: {} },
+    'i18n.js': { t: s => s, enumComma: () => ',' },
+  });
+  const report = mod.conversionReport({
+    source: 'ldplayer', sourceHash: 'private', candidateHash: 'private', sourceInstall: 'private', family: 'fixture',
+    rows: [{ row: 1, supported: true, key: 'KeyD', sourcePoint: [60, 70] },
+      { row: 2, reason: 'incompatible_retrigger', rewrite: { point: [0.2, 0.3] },
+        diagnostics: [{ line: 9, code: 'missing_target', text: 'private' }],
+        references: [{ row: 1, key: 'KeyD' }], macroTimeline: [{ op: 'private' }] }],
+  }, ['direct', 'rewrite']);
+  assert.equal(report.counts.direct, 1);
+  assert.equal(report.counts.rewrite, 1);
+  assert.equal(report.rows[1].diagnostics[0].line, 9);
+  assert.deepEqual([...report.rows[1].references], [1]);
+  assert.doesNotMatch(JSON.stringify(report), /private|KeyD|point|sourcePoint|macroTimeline|Hash/);
+});
+
+test('Next counts direct rows as omissions for a macros-only download and never writes the instance', async () => {
+  const r = { dialogs: [] }, routes = [], downloads = [];
+  const { mod } = await load('keymap-vendor.js', {
+    'api.js': { api: { post: async route => {
+      routes.push(route);
+      if (route.includes('/vendor-preview?')) return {
+        draftHash: 'review', macroDraft: true, partial: true, candidate: { profiles: [{}] },
+        rows: [
+          { row: 1, kind: 'ClassKeyboardPoint', key: 'KeyD', supported: true },
+          { row: 2, kind: 'ClassKeyboardMacros', key: 'KeyR', reason: 'incompatible_retrigger',
+            rewrite: { type: 'sequence', steps: [{ type: 'tap', durationMs: 2 }, { type: 'wait', durationMs: 10 }, { type: 'tap', durationMs: 2 }] } },
+          { row: 3, kind: 'ClassKeyboardCurve', key: 'Digit0', reason: 'incompatible_key_cancel',
+            rewrite: { type: 'guestKey', key: 'ESCAPE', mode: 'hold' } },
+        ] };
+      assert.ok(route.startsWith('/keymap/vendor-draft?'));
+      return 'macros';
+    } } },
+    'dom.js': dom, 'ui.js': dialogs(r),
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]), enumComma: () => '、' },
+  }, { Blob });
+  mod.openVendorKeymapImport('/keymap', 9, () => assert.fail('unexpected write'), (...args) => downloads.push(args), true);
+  const { body, actions } = r.dialogs[0].options;
+  const fields = type => all(body).filter(el => el.type === type);
+  const [vendor, mode] = all(body).filter(el => el.tagName === 'SELECT');
+  vendor.value = 'ldplayer';
+  mode.value = 'file';
+  await vendor.dispatch('change');
+  fields('file')[0].files = [new Blob(['source'])];
+  const [layout, consent, only] = fields('checkbox');
+  layout.checked = true;
+  await actions.left.dispatch('click');
+  const [, tap, hold] = fields('checkbox');
+  const choose = async control => { control.checked = true; await control.dispatch('change'); };
+  await choose(tap);
+  assert.match(body.textContent, /确认省略其余 1 项操作/);
+  await choose(consent);
+  await choose(only);
+  assert.match(body.textContent, /确认省略其余 2 项操作/);
+  assert.equal(consent.checked, false);
+  assert.equal(actions.ok.disabled, true);
+  await choose(consent);
+  await actions.ok.dispatch('click');
+  const params = new URLSearchParams(routes[1].split('?')[1]);
+  assert.equal(params.get('macros'), '1');
+  assert.deepEqual(params.getAll('rewrite'), ['2']);
+  assert.equal(params.get('allowPartial'), '1');
+  assert.equal(params.has('revision'), false);
+  assert.deepEqual(downloads, [['macros', 'ldplayer-modified.modavd-macro.json']]);
+  await choose(hold);
+  assert.equal(only.checked, false);
+  assert.equal(actions.ok.textContent, '另存改写方案');
+});
+
+test('Next offers Android Back only as an explicit file rewrite and discards stale consent', async () => {
+  const r = { dialogs: [] }, routes = [];
+  const { mod } = await load('keymap-vendor.js', {
+    'api.js': { api: { post: async route => {
+      routes.push(route);
+      if (route.includes('/vendor-preview?')) return { draftHash: 'live', rows: [
+        { row: 1, kind: 'ClassKeyboardMacros', key: 'KeyF', reason: 'incompatible_key_output',
+          rewrite: { type: 'guestKey', key: 'ESCAPE', mode: 'pulse' } },
+        { row: 2, kind: 'ClassKeyboardPoint', reason: 'unsupported_options' },
+      ] };
+      throw Object.assign(new Error('stale preview'), { status: 409 });
+    } } },
+    'dom.js': dom, 'ui.js': dialogs(r),
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]), enumComma: () => '、' },
+  }, { Blob });
+  mod.openVendorKeymapImport('/keymap', 4, () => assert.fail('unexpected import'), noop, true);
+  const { body, actions } = r.dialogs[0].options;
+  const [vendor, mode] = all(body).filter(x => x.tagName === 'SELECT');
+  vendor.value = 'ldplayer';
+  mode.value = 'file';
+  await vendor.dispatch('change');
+  all(body).find(x => x.type === 'file').files = [new Blob(['source'])];
+  await actions.left.dispatch('click');
+  assert.match(body.textContent, /短按 Esc 改为短按 Android 返回/);
+  assert.equal(actions.ok.hidden, true);
+  const filter = all(body).filter(x => x.tagName === 'SELECT').at(-1);
+  const search = all(body).find(x => x.type === 'search');
+  const visible = () => all(body).filter(x => x.tagName === 'TR' && x.dataset.kind && !x.hidden);
+  filter.value = 'macro';
+  await filter.dispatch('change');
+  assert.equal(visible().length, 1);
+  search.value = 'z';
+  await search.dispatch('input');
+  assert.equal(visible().length, 0);
+  search.value = 'f';
+  await search.dispatch('input');
+  assert.equal(visible()[0].dataset.kind, 'rewrite');
+  const [, pulse, consent] = all(body).filter(x => x.type === 'checkbox');
+  assert.equal(pulse.checked, false);
+  pulse.checked = true;
+  await pulse.dispatch('change');
+  assert.equal(actions.ok.hidden, false);
+  assert.equal(actions.ok.disabled, true);
+  consent.checked = true;
+  await consent.dispatch('change');
+  await actions.ok.dispatch('click');
+  assert.match(routes[1], /^\/keymap\/vendor-draft\?.*rewrite=1/);
+  assert.equal(consent.checked, false);
+  assert.equal(actions.ok.disabled, true);
+  assert.match(body.textContent, /stale preview/);
+});
+
+test('Next pasted macro previews are read-only and invalidated on input or vendor change', async () => {
+  const r = { dialogs: [] }, requests = [];
+  const { mod } = await load('keymap-vendor.js', {
+    'api.js': { api: { post: async (route, body) => {
+      requests.push([route, await body.text()]);
+      return { rows: [{ row: 1, kind: 'ClassKeyboardMacros', diagnostics: [{ line: 2, code: 'missing_target' }] }] };
+    } } },
+    'dom.js': dom, 'ui.js': dialogs(r),
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]), enumComma: () => '、' },
+  }, { Blob });
+  mod.openVendorKeymapImport('/keymap', 4, () => assert.fail('unexpected import'), noop, true);
+  const { body, actions } = r.dialogs[0].options;
+  const [vendor, mode] = all(body).filter(x => x.tagName === 'SELECT');
+  const macro = all(body).find(x => x.tagName === 'TEXTAREA');
+  const report = all(body).find(x => x.className === 'vendor-keymap-report');
+  vendor.value = 'ldplayer';
+  mode.value = 'macro';
+  await mode.dispatch('change');
+  assert.equal(macro.hidden, false);
+  macro.value = 'ondown\nkey f';
+  await actions.left.dispatch('click');
+  assert.equal(actions.ok.hidden, true);
+  assert.match(body.textContent, /宏第 2 行 · 未找到引用的按键/);
+  let range;
+  macro.setSelectionRange = (...args) => { range = args; };
+  await all(body).find(x => x.tagName === 'BUTTON' && x.textContent.startsWith('宏第 2 行')).dispatch('click');
+  assert.equal(macro.value.slice(...range), 'key f');
+  await actions.ok.dispatch('click');
+  assert.deepEqual(requests, [['/api/keymap/ldplayer-macro-preview', macro.value]]);
+  await macro.dispatch('input');
+  assert.equal(report.hidden, true);
+  vendor.value = 'mumu';
+  await vendor.dispatch('change');
+  assert.equal(mode.value, 'file');
+  assert.equal(macro.hidden, true);
 });
 
 test('local vendor keymap stays scoped to the selected install and reviewed source', async () => {

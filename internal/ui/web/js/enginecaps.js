@@ -13,7 +13,7 @@ const ENGINE_ALLOWS = {
   diagnostics: (x) => x.diagnostics,
   compact: (x) => x.disk && x.disk.compact,
   diskInfo: (x) => x.disk && x.disk.info,
-  keymap: (x) => x.keymap,
+  keymap: (x) => x.known !== false && (x.keymap_manage ?? x.keymap),
   clone: (x) => x.clone,
   change: (x) => x.known, // settings, proxy: anything that changes the instance
 };

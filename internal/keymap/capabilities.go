@@ -31,11 +31,24 @@ type Capabilities struct {
 	// Reason: why Source cannot offer anything, for a target that cannot report
 	// its capabilities yet (the new engine's window program). Omitted when there
 	// is nothing to explain, so the classic output does not change.
-	Reason    string   `json:"reason,omitempty"`
-	Protocol  int      `json:"protocol"`
-	Execute   []string `json:"execute"`
-	Edit      []string `json:"edit"`
-	GuestKeys []string `json:"guestKeys"`
+	Reason    string         `json:"reason,omitempty"`
+	Protocol  int            `json:"protocol"`
+	Execute   []string       `json:"execute"`
+	Edit      []string       `json:"edit"`
+	GuestKeys []string       `json:"guestKeys"`
+	Runtime   *WindowRuntime `json:"runtime,omitempty"`
+
+	// Determined by the manager, never by the capability report. This is
+	// part of a reviewed import, not the public protocol 1 key table.
+	target windowTarget
+}
+
+type windowTarget struct {
+	Engine  engine.Kind
+	PID     uint32
+	Created uint64
+	Session string
+	Epoch   uint32
 }
 
 func (c Capabilities) supportsGuestKey(features []string, key string) bool {
@@ -77,7 +90,7 @@ type keymapSnapshot struct {
 	image          func(host.Process) (string, error)
 	nextQemu       func(host.Process) (ours, other bool)
 	classicQemu    func(host.Process) (ours, other bool)
-	windowProtocol func(uint32) bool
+	windowProtocol func(pid, epoch uint32) bool
 	findProcess    func(uint32) (host.Process, bool)
 }
 
@@ -105,17 +118,25 @@ func capabilitiesForSnapshot(r *root.Root, index int, s keymapSnapshot) (host.Pr
 		// capability report, which would describe a different engine.
 		return host.Process{}, capabilityRecord{}.result("unknown")
 	}
-	if s.listErr {
-		return host.Process{}, capabilitiesForProcess(r, index, kind, host.Process{}, "unknown", s)
+	var process host.Process
+	source := "unknown"
+	if !s.listErr {
+		process, source = findKeymapTarget(r, index, kind, s)
 	}
-	process, source := findKeymapTarget(r, index, kind, s)
-	return process, capabilitiesForProcess(r, index, kind, process, source, s)
+	c := capabilitiesForProcess(r, index, kind, process, source, s)
+	c.target.Engine = kind
+	if c.Source == "live" {
+		c.target.PID, c.target.Created = process.PID, process.Created
+	}
+	return process, c
 }
 
 func capabilitiesForProcess(r *root.Root, index int, kind engine.Kind, p host.Process, source string, s keymapSnapshot) Capabilities {
 	if source == "live" {
 		c := liveCapabilities(Path(r, index), index, p)
-		if (len(c.Execute) > 0 || len(c.Edit) > 0) && liveWindowSupportsProtocol(kind, p, s) {
+		if (len(c.Execute) > 0 || len(c.Edit) > 0) &&
+			(c.Runtime == nil || c.currentSession(r, index, kind, p, s)) &&
+			liveWindowSupportsProtocol(kind, p, s, c.target.Epoch) {
 			return c
 		}
 	}
@@ -142,13 +163,13 @@ func capabilitiesForProcess(r *root.Root, index int, kind engine.Kind, p host.Pr
 
 // The finder has verified this instance's process. Require its own live main
 // HWND property and recheck process identity after reading that property.
-func liveWindowSupportsProtocol(kind engine.Kind, p host.Process, s keymapSnapshot) bool {
+func liveWindowSupportsProtocol(kind engine.Kind, p host.Process, s keymapSnapshot, epoch uint32) bool {
 	exe := root.CurrentPlatform().QEMU
 	if kind == engine.Next {
 		exe = windowrec.ProgramName
 	}
 	if p.PID == 0 || p.Created == 0 || !strings.EqualFold(p.Name, exe) ||
-		s.windowProtocol == nil || s.findProcess == nil || !s.windowProtocol(p.PID) {
+		s.windowProtocol == nil || s.findProcess == nil || !s.windowProtocol(p.PID, epoch) {
 		return false
 	}
 	current, ok := s.findProcess(p.PID)
@@ -160,10 +181,15 @@ func liveWindowSupportsProtocol(kind engine.Kind, p host.Process, s keymapSnapsh
 func liveCapabilities(document string, index int, p host.Process) Capabilities {
 	var report struct {
 		capabilityRecord
-		PID          uint32 `json:"pid"`
-		CreationTime string `json:"creationTime"`
-		Instance     *int   `json:"instance"`
-		Document     string `json:"document"`
+		PID           uint32 `json:"pid"`
+		CreationTime  string `json:"creationTime"`
+		Instance      *int   `json:"instance"`
+		Document      string `json:"document"`
+		WindowSession *struct {
+			Version int    `json:"version"`
+			Session string `json:"session"`
+			WindowRuntime
+		} `json:"windowSession"`
 	}
 	f, err := root.OpenShared(document + ".capabilities.json")
 	unavailable := capabilityRecord{}.result("live")
@@ -183,7 +209,15 @@ func liveCapabilities(document string, index int, p host.Process) Capabilities {
 		report.Instance == nil || *report.Instance != index || !sameDocumentPath(report.Document, document) {
 		return unavailable
 	}
-	return report.capabilityRecord.result("live")
+	c := report.capabilityRecord.result("live")
+	if next := report.WindowSession; next != nil {
+		if next.Version != 1 || !idPattern.MatchString(next.Session) || !next.valid() {
+			return unavailable
+		}
+		c.Runtime = &next.WindowRuntime
+		c.target.Session, c.target.Epoch = next.Session, next.GuestEpoch
+	}
+	return c
 }
 
 // Both the launch root and the Manager root can name this instance through
@@ -272,6 +306,9 @@ func CheckLaunch(r *root.Root, index int, emulatorExe string) (attach bool, err 
 		// Qt already handles invalid or unreadable keymaps by leaving mapping off.
 		return true, nil
 	}
+	if doc.SchemaVersion != SchemaVersion {
+		return false, nil
+	}
 	i := findProfile(doc.Profiles, doc.ActiveProfileID)
 	if i < 0 || !requiresGuestKey(doc.Profiles[i]) {
 		return true, nil
@@ -285,10 +322,9 @@ func CheckLaunch(r *root.Root, index int, emulatorExe string) (attach bool, err 
 	return false, errs.New(errs.Unsupported, "当前模拟器组件无法执行所选按键方案的 Escape 动作").WithAdvice("请更新模拟器组件，或在管理器中停用按键映射或切换方案后再启动")
 }
 
-// CheckNextLaunch hands over an empty or basic profile so Fishtank can publish
-// its real receipt. A selected Android Back profile needs a build with provable Next
-// keyboard support. Neither the classic PE section nor a report from another
-// process can prove that before this Fishtank starts.
+// CheckNextLaunch validates the document before launching and reports
+// whether the legacy path is also safe. A selected guest key is reserved
+// for the paired callback, even if the profile is currently disabled.
 func CheckNextLaunch(r *root.Root, index int) (bool, error) {
 	doc, err := read(Path(r, index))
 	if err != nil {
@@ -298,11 +334,5 @@ func CheckNextLaunch(r *root.Root, index int) (bool, error) {
 		return false, err
 	}
 	i := findProfile(doc.Profiles, doc.ActiveProfileID)
-	if i < 0 || !requiresGuestKey(doc.Profiles[i]) {
-		return true, nil
-	}
-	if !doc.Enabled {
-		return false, nil
-	}
-	return false, errs.New(errs.NotReady, "新引擎窗口尚未确认支持 Android 返回动作，请先停用映射或选择不含返回动作的方案再启动窗口")
+	return doc.SchemaVersion == SchemaVersion && (i < 0 || !requiresGuestKey(doc.Profiles[i])), nil
 }

@@ -161,11 +161,16 @@ func SDKComponents() []SDKComponent {
 		return DarwinComponents()
 	}
 	p := CurrentPlatform()
+	imageFiles := systemImageFiles()
+	if p.Linux() {
+		// Preview creates a key overlay backed by the SDK image.
+		imageFiles = append(imageFiles, "encryptionkey.img")
+	}
 	return []SDKComponent{
 		{ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Target: "platform-tools",
 			StatusFiles: []string{p.ADB}},
 		{ID: "system-image", Name: p.SystemImageName, FetchName: p.SystemImageName, Target: p.SystemImageDir,
-			StatusFiles: systemImageFiles()},
+			StatusFiles: imageFiles},
 	}
 }
 

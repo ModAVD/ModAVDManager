@@ -91,14 +91,8 @@ func TestDataDiskPerEngine(t *testing.T) {
 	for _, in := range got.Instances {
 		byIndex[in.Index] = *in
 	}
-	if root.CurrentPlatform().Linux() {
-		if x := byIndex[4]; x.DataBytes != 1 || x.OtherBytes != 3 || x.TotalBytes != 4 {
-			t.Errorf("Linux SDK instance: %+v", x)
-		}
-		return
-	}
 	// The .ini and the other engine's file are other bytes; the two own files are the data disk.
-	if x := byIndex[2]; x.DataBytes != 2 || x.OtherBytes != 2 || x.TotalBytes != 4 {
+	if x := byIndex[2]; !root.CurrentPlatform().Linux() && (x.DataBytes != 2 || x.OtherBytes != 2 || x.TotalBytes != 4) {
 		t.Errorf("classic instance: %+v", x)
 	}
 	if x := byIndex[4]; x.DataBytes != 2 || x.OtherBytes != 2 || x.TotalBytes != 4 {

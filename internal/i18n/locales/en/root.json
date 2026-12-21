@@ -58,7 +58,7 @@
   "系统镜像 Android 37.0 Google Play x86_64": "Android 37.0 Google Play x86_64 system image",
   "系统镜像（Android 15 Google APIs arm64-v8a）": "System image (Android 15 Google APIs arm64-v8a)",
   "系统镜像（Android 37.0 Google Play x86_64）": "System image (Android 37.0 Google Play x86_64)",
-  "请在 sdk 目录或 sdkRoot 指向的目录准备官方 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17（API 37）Google Play x86_64 系统镜像": "Install the official Linux x64 Emulator 37.3.10, platform-tools and the Android 17 (API 37) Google Play x86_64 system image in sdk or sdkRoot",
+  "请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17 Google Play x86_64 镜像，并将 Preview 37.1.11（emulators;17204250）安装到 emulator/engine-next": "Prepare Linux x64 Emulator 37.3.10, platform-tools and the Android 17 Google Play x86_64 image in sdk or sdkRoot. Install Preview 37.1.11 (emulators;17204250) under emulator/engine-next",
   "运行 SDK 路径必须是绝对路径": "The run SDK path must be absolute",
   "运行快照的 %s 不合规": "%s in the run snapshot is not allowed",
   "运行快照的两个 adb server 端口不能相同": "The two adb server ports in the run snapshot must differ",

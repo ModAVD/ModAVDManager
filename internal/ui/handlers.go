@@ -69,6 +69,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		MemoryMB        *int    `json:"memory_mb"`
 		CPU             *int    `json:"cpu"`
 		DataPartitionGB *int    `json:"data_partition_gb"`
+		DataEncryption  *string `json:"data_encryption"`
 		FPS             *int    `json:"fps"`
 		Resolution      *int    `json:"resolution"`
 		DPI             *int    `json:"dpi"`
@@ -80,7 +81,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	req := emu.CreateRequest{Engine: engine.DefaultForHost(), Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
 		Language: body.Language, TimeZone: body.TimeZone,
-		DataPartitionGB: body.DataPartitionGB, FPS: body.FPS, Resolution: body.Resolution,
+		DataPartitionGB: body.DataPartitionGB, DataEncryption: body.DataEncryption, FPS: body.FPS, Resolution: body.Resolution,
 		DPI: body.DPI, Orientation: body.Orientation}
 	if body.Engine != nil && *body.Engine != "" { // "" is as good as omitted
 		k, ok := engine.Parse(*body.Engine)

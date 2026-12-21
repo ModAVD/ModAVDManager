@@ -73,13 +73,6 @@ func TestPresentationKeepsEngineFPSAndSoundRulesTogether(t *testing.T) {
 			if !slices.Equal(wantEnv, env) {
 				t.Errorf("env = %v; want %v", env, wantEnv)
 			}
-			if tc.engine == engine.Next && root.CurrentPlatform().Linux() {
-				if tc.window {
-					tc.logContains = "带窗口"
-				} else {
-					tc.logContains = "声音只在带窗口时开启"
-				}
-			}
 			if last := messages[len(messages)-1]; !strings.Contains(last, tc.logContains) || !strings.HasSuffix(last, "emulator --test") {
 				t.Errorf("launch log: %q", last)
 			}

@@ -17,7 +17,7 @@ func TestDefaultForHost(t *testing.T) {
 		want Kind
 	}{
 		{"Windows offers Next", stock, true, Next},
-		{"macOS or Linux cannot run Next", stock, false, Classic},
+		{"macOS cannot run Next", stock, false, Classic},
 		{"an engine behind the preview switch is not offered", gated, true, Classic},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -38,7 +38,7 @@ func TestDefaultForHost(t *testing.T) {
 func TestHostRuntimeMatrix(t *testing.T) {
 	sdk := Runtime{LaunchSDK, WindowEmulator, SetupClassic}
 	packaged := Runtime{LaunchPackage, WindowManager, SetupModules}
-	stock := Runtime{LaunchSDK, WindowEmulator, SetupStock}
+	stock := Runtime{LaunchPackage, WindowManager, SetupStock}
 	for _, tc := range []struct {
 		os      string
 		kind    Kind
@@ -64,7 +64,7 @@ func TestHostRuntimeMatrix(t *testing.T) {
 			if !ok {
 				return
 			}
-			if (spec.RunLockDir != "") != (spec.Launch == LaunchSDK) || (spec.LocalAppDataRel != "") != (spec.Launch == LaunchPackage) {
+			if (spec.RunLockDir != "") != (spec.Launch == LaunchSDK) || (spec.LocalAppDataRel != "") != (spec.Setup == SetupModules) {
 				t.Errorf("process ownership does not match launcher: %+v", spec)
 			}
 			if spec.Features.Keymap != (spec.Setup == SetupClassic) || spec.Features.ModuleBridge != (spec.Setup == SetupModules) {

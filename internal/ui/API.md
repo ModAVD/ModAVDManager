@@ -36,15 +36,29 @@ HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","
 
 ### 按键映射
 
-Windows 上的 `keymap_supported` 表示管理器可读写实例的本地方案。在 `/api/instances/{i}/keymap` 上，GET 读取文档，PUT 携带 `?revision=N` 和修改后的完整文档保存。POST 到 `keymap/import?revision=N` 导入原生交换文件中的方案副本；GET `keymap/export?profile=ID` 导出指定方案，省略 `profile` 导出全部。版本冲突返回 409。POST 到 `/api/keymap/draft-export` 可将有效的草稿导出为原生交换文件，方便重新加载后导入方案副本。导出草稿无需匹配当前版本。响应中的方案名称及绑定保留原文。运行时的生效状态在模拟器窗口查看。
+Windows 上的 `keymap_supported` 表示管理器可读写实例的本地方案。「按键映射…」还要求已知引擎的 `engine_caps.keymap_manage` 为真，旧版能力表缺此字段时沿用 `keymap`，经典实例可省略能力表。入口可用不代表窗口已执行方案。
+
+POST 到 `/api/keymap/native-preview` 使用与原生导入相同的校验，返回完整的 v1 或 v2 交换对象，不读写实例。原生方案用 `format=modavd-keymap`，独立宏用 `format=modavd-macro` 和 `schemaVersion=2`。确认后发送同一份文件。
+
+在 `/api/instances/{i}/keymap` 上，GET 读取文档，PUT 携带 `?revision=N` 和修改后的完整文档保存。POST 到 `keymap/import?revision=N` 导入原生交换文件中的方案副本；GET `keymap/export?profile=ID` 导出指定方案，省略 `profile` 导出全部。版本冲突返回 409。POST 到 `/api/keymap/draft-export` 可将有效的草稿导出为原生交换文件，方便重新加载后导入方案副本。导出草稿无需匹配当前版本。响应中的方案名称及绑定保留原文。运行时的生效状态在模拟器窗口查看。
+
+- GET `keymap/export?macro=ID` 导出一个宏，`?macro=` 导出全部宏。`profile` 和 `macro` 互斥。指定方案只带它引用的宏，无依赖时导出 v1。跨实例复制可附上来源的 `revision=N`，期间来源版本变化返回 409。导入副本重建全部标识和内部引用。
+- POST `keymap/replace?profile=ID&revision=N` 用一套原生方案替换目标。替换当前选择会停用映射。下一次写入前可用空请求体 POST `keymap/undo-replace?revision=N`，恢复原方案和启用状态并移除替换时新增的宏。
+- 首次从 v1 升级到 v2 时，确认后在 PUT 或原生导入、替换的请求中加 `upgrade=2`。升级成功会带回 `v1BackupRevision`。用空请求体 POST `keymap/restore-v1?revision=N` 会先备份当前内容再恢复升级前文档。两次切换均产生新修订，备份失败则不切换。
+- 如果恢复时因客体 Esc 能力不足返回 `not_ready` 和 `details.reason=restore_requires_disable`，可在用户另行确认后用同一修订号追加 `&disabled=1` 重试。仅恢复接口接受该参数，保留绑定但清空启用选择。重新启用仍需窗口核验。
+- 新增、修改或启用宏要求新引擎窗口已配对，`source=live`，带 `runtime`，且 `execute`、`edit` 均含 `keymap.v2` 和 `macro.once.v2`。使用 `mode=pressRelease` 的宏还需要两处都含 `macro.pressRelease.v2`。离线时仍可停用映射和导出。参见[原生宏格式](../keymap/README.md#版本-2-的原生宏)。
 
 POST 到 `/api/keymap/vendor-preview?vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty` 可预览厂商方案。请求体是源文件，预览返回格式、逐项决定、参考画面和可用候选方案。识别的普通按键用 `key` 和 `secondKey` 返回，方向键用 `keys` 返回。支持的雷电方向盘会生成 `ldPlayerJoystick` 动作，需要支持雷电方向盘的模拟器。雷电方案在宽高同时省略时从文件读取。将文件和相同参数发到实例的 `keymap/import`，附 `revision=N` 写入独立副本。存在省略项时须显式传 `allowPartial=1`。
 
 通用端点 `/api/keymap/vendor-preview` 使用基础动作集。管理器向导将相同请求发到 `POST /api/instances/{i}/keymap/vendor-preview`，以目标实例为准生成候选方案。
 
-`GET /api/instances/{i}/keymap/capabilities` 返回 `protocol`（1）、`source`（`live`、`offline` 或 `unknown`）、能力标识数组 `execute` 和 `edit`，以及两者共用的 `guestKeys`（当前为 `["ESCAPE"]` 或 `[]`）。`reason` 是可选字符串，只在来源给不出能力时出现。目前用于「未核验新引擎窗口的按键映射能力」：新引擎的 `source` 为 `unknown` 或 `offline` 时都可能携带。经典实例的输出不变，不出现该字段。客体键（经典 Esc，新引擎 Android 返回）的导入要求协议为 1，两个能力数组均含 `guestKey.v1`，且 `guestKeys` 含 `ESCAPE`，均区分大小写。条件不足的短按引用行报告 `runtime_capability_required`，在雷电失焦后仍按住 Escape 的行报告 `incompatible_key_cancel`。这两种预览原因在 `vendorOrigin` 中记为 `unsupported_action`。
+`GET /api/instances/{i}/keymap/capabilities` 返回 `protocol`（1）、`source`（`live`、`offline` 或 `unknown`）、能力标识数组 `execute` 和 `edit`，以及两者共用的 `guestKeys`（当前为 `["ESCAPE"]` 或 `[]`）。`reason` 是可选字符串，只在来源给不出能力时出现。目前用于「未核验新引擎窗口的按键映射能力」：新引擎的 `source` 为 `unknown` 或 `offline` 时都可能携带。经典实例的输出不变，不出现该字段。客体键（经典 Esc，新引擎 Android 返回）的导入要求协议为 1，两个能力数组均含 `guestKey.v1`，且 `guestKeys` 含 `ESCAPE`，均区分大小写。条件不足的短按引用行报告 `runtime_capability_required`，在雷电失焦后仍按住 Escape 的行报告 `incompatible_key_cancel`。新引擎已确认客体键能力时，雷电短按 Esc 的输出将变为 Android 返回，报告 `incompatible_key_output`，不能直接导入。以上三种预览原因在 `vendorOrigin` 中记为 `unsupported_action`。
 
-有候选方案的实例预览会返回 `candidateHash`。向导将它与 `revision` 一起传给实例的 `keymap/import`。服务端重新计算候选方案，若摘要不同则返回 409，客户端须重新预览。省略 `candidateHash` 的厂商导入沿用通用预览的基础动作集。
+新版新引擎窗口另报可选的 `runtime`，仅当同一主窗口的协议和 `guestEpoch`、本次启动标识及引擎进程都匹配时返回。`state` 为 `active` 时才有 `appliedRevision` 和 `activeProfileId`，须与所读文件的版本、启用开关和方案 ID 一起核对。其余值为 `loading`、`disabled`、`paused`、`guest_stopped`、`editing`、`text`、`incompatible`、`unsupported` 或 `unavailable`。没有 `runtime` 时不推断已生效。
+
+POST 到 `/api/keymap/ldplayer-macro-preview` 接收不超过 64 KiB 的 UTF-8 宏文本，返回 `family=ldplayer-macro-text` 的单行预览，没有导入或改写候选。完整雷电方案中的 `cyclic_reference` 指向宏循环或最终进入循环的引用，`self_reference` 仍单独报告。
+
+有候选方案的实例预览会返回 `candidateHash`。向导将它与 `revision` 一起传给实例的 `keymap/import`。服务端重新计算候选方案，新引擎还校验完整源文件、实例、选项、能力、窗口进程和创建时间，以及配对窗口的启动标识和客体代次。若摘要不同则返回 409，客户端须重新预览。省略 `candidateHash` 的厂商导入沿用通用预览的基础动作集。
 
 GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInstall` 时列出该安装的实例，再带 `sourceIndex` 时列出可选方案。雷电方案按源实例记录的应用筛选。MuMu 返回安装共享的方案。对于本机方案，预览和导入都传 `sourceInstall`、`sourceIndex` 和 `sourceFile`，无需文件请求体。导入还须附上预览返回的 `sourceHash`。源文件在预览后有变更时返回 409。
 
@@ -58,7 +72,9 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 若实例支持改写，雷电预览会返回 `draftHash`，相应行提供可选的原生动作 `rewrite`。这些行仍为 `supported=false`，保留原有原因，不计入 `candidate`。逐项确认行为差异后，向 `POST /api/instances/{i}/keymap/vendor-draft` 重发预览参数和文件（本机来源只传相同的来源参数），附上 `draftHash`，每个所选行传一个 `rewrite=N`（从 1 开始）。至少选一行，不能重复。仍有省略项时须传 `allowPartial=1`。
 
-服务端重读来源，核对原始内容、目标实例、预览选项、窗口能力和改写结果。摘要不符时返回 409，须重新预览。成功时返回含兼容项和所选改写的原生交换文件，不写实例，无需 `revision` 或 `candidateHash`。实例的 `keymap/import` 拒绝 `draftHash` 和 `rewrite`。
+服务端重读来源，核对原始内容、目标实例、预览选项、窗口能力和改写结果。摘要不符时返回 409，须重新预览。成功时返回含兼容项和所选改写的原生交换文件，不写实例，无需 `revision` 或 `candidateHash`。实例的 `keymap/import` 拒绝 `draftHash`、`rewrite` 和 `macros`。
+
+当预览返回 `macroDraft=true`，且所有选中行均能改写为 `sequence` 时，可在 `vendor-draft` 中附上 `macros=1`。返回独立的 v2 宏文件，不带绑定。此时省略项包括所有未勾选的行，含原本可直接导入的行，须按此范围重新确认 `allowPartial`。
 
 通过校验的 `size W H` 加单条 `touch X Y` 可返回 `sourcePoint: [x, y]`。两个整像素坐标用 `X/W` 和 `Y/H` 估算该操作在参考画面上的落点。缺少 `size` 或包含其他操作时省略该字段。带时间参数的 `touch X Y T` 还要求 `size` 与参考画面宽高一致。带落点的宏仅可预览，导入时省略。Android 动态更改显示尺寸后，实际客体坐标可能不同。
 
@@ -255,7 +271,7 @@ Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，�
 
 管理器的新建对话框不再提供引擎选择：Windows 上新建只剩 Android 17（新引擎），其他宿主不能运行新引擎，保留经典表单。不需要预览开关；缺组件仍走现有检查和补全流程。命令行和 HTTP 新建接口省略引擎时，在支持新引擎的宿主上默认 Android 17，其他宿主保留经典默认；Windows 上显式给 `classic` 回 400。此默认不影响已有实例。`RootInfo.engines` 是新建表单可以选的引擎（现在只有 `next`），`RootInfo.preview_engines` 在有额外引擎可选时为 `true`（预览机制还在，留给以后的引擎）。没有额外引擎时这两个字段都不出现，页面和经典实例的 JSON 与以前一样；在不支持新引擎的宿主上，显式请求 `next` 回 422 `unsupported`。
 
-- `RootInfo.engines`：新建表单可以选的引擎（现在只有 `next`），每项是 `{kind, known, boot, resume, bridge, play_store, kernelsu, guest_lib_patches, app_proxy, app_keepalive, diagnostics, gles32, disk:{info,compact,trim,download_disk,grow}, keymap, memory_choices, default_memory_mb, min_memory_mb, max_memory_mb, cpu_choices, default_cpu, min_cpu, max_cpu, default_fps, min_fps, max_fps, fps_choices}`。新引擎的 CPU 核数和内存（MB）接受最小值与最大值之间的整数，含两端。新写入的目标刷新率只能选 `fps_choices`。以前保存的 1–1000 Hz 在读取和启动时保留；修改其他字段不应提交 `fps`。`cpu_choices`、`memory_choices` 只是推荐值。目标刷新率不保证实际帧率。没有范围字段的旧版本仍按原档位处理。
+- `RootInfo.engines`：新建表单可以选的引擎（现在只有 `next`），每项是 `{kind, known, boot, resume, bridge, play_store, kernelsu, guest_lib_patches, app_proxy, app_keepalive, diagnostics, gles32, disk:{info,compact,trim,download_disk,grow}, keymap, keymap_manage, memory_choices, default_memory_mb, min_memory_mb, max_memory_mb, cpu_choices, default_cpu, min_cpu, max_cpu, default_fps, min_fps, max_fps, fps_choices}`。新引擎的 CPU 核数和内存（MB）接受最小值与最大值之间的整数，含两端。新写入的目标刷新率只能选 `fps_choices`。以前保存的 1–1000 Hz 在读取和启动时保留；修改其他字段不应提交 `fps`。`cpu_choices`、`memory_choices` 只是推荐值。目标刷新率不保证实际帧率。没有范围字段的旧版本仍按原档位处理。
 - `InstanceInfo.engine`：`next` 是新引擎；没有这个字段是经典引擎。不认识的字符串照原样给出，键在但不对（不是字符串）时是 `unknown`（引擎不明：不能开机、新建、改设置或碰磁盘，只能列出、看信息和删除）。
 - `InstanceInfo.engine_caps`：这台实例的引擎能做什么，字段同 `RootInfo.engines` 的一项（不含 `kind`）。页面据此不显示引擎做不到的菜单项（执行桥、商店、KernelSU、磁盘工具、按键映射等），而不是显示了再报错：卡片和列表的主按钮、画面点击、「更多」菜单用同一份能力判断。`boot` 是这一版后端能不能开机，`resume` 是能不能恢复初始化（重试初始化），两者都是后端的实际判断（新引擎的开机还在接）；`known` 为 `false` 时都不能，只有查看、打开目录和删除照旧。
 - `GET /api/components?engine=next`：新引擎那一套组件（它的启动器、API 37 系统镜像、平台工具），每项同经典的 `components`（`id`、`name`、`installed` 等），并带 `engine: "next"`。新建表单在提交新引擎的新建前用它：`emulator` 没装、不是自编版或太旧时只提示重新安装或更新整包，不给下载；只缺 Google 的组件时给「下载 API 37 镜像」。不支持新引擎的宿主回 422 `unsupported`。

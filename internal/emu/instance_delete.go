@@ -113,6 +113,7 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		return nil, errs.Newf(errs.Internal, "ModAVD 实例 %d 没有删干净，还剩：%s", i, strings.Join(left, "、")).
 			WithAdvice(fmt.Sprintf("关掉占用这些文件的程序后再运行一次 modavd delete %d --yes，会接着删", i))
 	}
+	_ = cleanupDataEncryptionImageIfUnused(m.Root)
 	// Clear the task state while its lock still excludes another start.
 	m.clearBridgeBoot(i)
 	// The lock files can only go once nobody holds them (an open file cannot be deleted).

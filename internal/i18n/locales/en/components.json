@@ -285,4 +285,8 @@
   "镜像已经准备好，但%v，还不能新建新类型实例": "The image is ready, but %v, so new-type instances cannot be created yet",
   "需要登录的镜像请改用不带账号的地址": "For a mirror that requires login, use an address without credentials instead",
   "默认，还没有设置过": "Default (never set)"
+,
+  "等待明文 system.img 缓存锁超时": "Timed out waiting for the plaintext system.img cache lock"
+,
+  "无法清理旧的明文 system.img 副本": "Could not clean the old plaintext system.img copy"
 }

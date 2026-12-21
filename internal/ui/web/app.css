@@ -896,10 +896,87 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 .keymap-view { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .keymap-view label, .keymap-profiles > label:has(input[type="text"], select) { display: grid; gap: 4px; }
 .dlg-vendor-keymap { --w: 800px; }
-.vendor-keymap-report { max-height: 300px; overflow: auto; scroll-padding-top: 36px; }
+.dlg-next-keymap { --w: 740px; }
+.keymap-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.keymap-preview-head strong { overflow-wrap: anywhere; }
+.dlg-keymap-points { --w: 840px; }
+.keymap-points { display: grid; grid-template-columns: minmax(185px, 1fr) minmax(0, 2fr); gap: 18px; }
+.keymap-point-list { max-height: min(56vh, 440px); overflow: auto; }
+.keymap-point-list .btn {
+  display: grid; width: 100%; height: auto; padding: 9px 12px; gap: 4px;
+  justify-items: start; justify-content: stretch; text-align: left; white-space: normal; overflow-wrap: anywhere;
+}
+.keymap-point-list span { font-size: 12px; color: var(--text-2); }
+.keymap-point-list [aria-pressed="true"] { background: var(--surface-2); color: var(--accent-text); border-color: currentColor; }
+.keymap-point-view { display: grid; align-content: start; gap: 12px; }
+.keymap-map { border: 1px solid var(--line); background: var(--surface-2); border-radius: 10px; overflow: hidden; }
+.keymap-map canvas { display: block; margin: auto; max-width: 100%; max-height: 42vh; }
+.keymap-point-detail { overflow-wrap: anywhere; }
+.keymap-point-detail p { font: 13px/1.6 var(--mono); max-height: 8em; overflow: auto; margin-top: 6px; }
+@media (max-width: 600px) {
+  .keymap-points { grid-template-columns: minmax(0, 1fr); }
+  .keymap-point-list { max-height: 26vh; }
+}
+.dlg-vendor-keymap .keymap-profiles { gap: 10px; }
+.dlg-vendor-keymap .dlg-sub:empty { display: none; }
+.keymap-filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.keymap-filters .input { width: 10em; }
+.keymap-filters .dlg-sub { margin: 0; }
+.keymap-profiles .keymap-macro { height: auto; min-height: 6em; font-family: Consolas, monospace; resize: vertical; }
+.vendor-keymap-report { max-height: clamp(160px, 100vh - 515px, 300px); overflow: auto; scroll-padding-top: 36px; }
+.vendor-keymap-report th:nth-child(2) { min-width: 7em; }
 .vendor-keymap-report table { width: 100%; border-collapse: collapse; }
 .vendor-keymap-report :is(th, td) { text-align: left; vertical-align: top; padding: 6px; border-bottom: 1px solid var(--line); }
 .vendor-keymap-report thead th { position: sticky; top: 0; background: var(--surface); white-space: nowrap; }
+.vendor-keymap-report tbody tr:focus { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.keymap-reference { background: none; border: 0; padding: 0; color: var(--accent-text); cursor: pointer; text-decoration: underline; }
+.dlg-keymap-macros { --w: 1080px; }
+.macro-toolbar .input { flex: 1; min-width: 140px; width: auto; }
+.macro-selection { max-height: 45vh; overflow: auto; }
+.macro-selection label { display: block; padding: 10px 6px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.macro-selection label:hover { background: var(--surface-2); }
+.macro-selection .dlg-sub { display: block; margin-left: 24px; }
+.macro-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(278px, 1fr); gap: 20px; }
+.macro-content, .macro-main, .macro-side, .macro-bindings { min-width: 0; }
+.macro-main, .macro-side, .macro-bindings, .macro-steps { display: grid; gap: 10px; align-content: start; }
+.dlg-keymap-macros .dlg-foot { flex-wrap: wrap; }
+.keymap-profiles pre { font: 13px/1.6 var(--mono); overflow: auto; }
+.macro-heading, .macro-player, .macro-trigger, .macro-links > div { display: flex; align-items: center; gap: 8px; }
+.macro-heading label { display: grid; align-items: center; grid-template-columns: auto 1fr; gap: 8px; min-width: 0; flex: 1; }
+.macro-heading .dlg-sub { margin: 0; }
+.macro-trigger .keymap-actions { flex: 1; }
+.macro-trigger [aria-pressed="true"] { border-color: var(--accent-text); color: var(--accent-text); }
+.macro-phases { display: flex; align-items: center; gap: 12px; }
+.macro-phases .input { width: auto; }
+.macro-phases .dlg-sub { margin: 0; }
+.macro-stage { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); overflow: hidden; }
+.macro-stage canvas { display: block; margin: 0 auto; max-width: 100%; max-height: 194px; cursor: crosshair; }
+.macro-stage .macro-timeline { width: 100%; cursor: ew-resize; touch-action: none; border-top: 1px solid var(--line); }
+.macro-player { padding: 8px; border-top: 1px solid var(--line); }
+.macro-player input { flex: 1; min-width: 36px; accent-color: var(--accent); }
+.macro-time { font: 12px var(--mono); }
+.macro-table { max-height: min(42vh, 390px); overflow: auto; scroll-padding-top: 34px; }
+.macro-table table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.macro-table :is(td,th) { padding: 5px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+.macro-table th { font-size: 12px; font-weight: 500; color: var(--text-2); }
+.macro-table thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-2); white-space: nowrap; }
+.macro-table tbody tr:focus-within { background: var(--surface-2); }
+.macro-table .input { padding: 0 5px; height: 31px; min-width: 46px; }
+.macro-table select.input { min-width: 8.5em; }
+.macro-table td:nth-child(3) { width: 62px; }
+.macro-table td:nth-child(5) { width: 88px; }
+.macro-actions, .macro-point { display: flex; gap: 4px; }
+.macro-point + .macro-point { margin-top: 4px; }
+.macro-actions button { width: 26px; height: 28px; font-size: 16px; }
+.macro-actions button:disabled { opacity: .35; }
+.macro-links { max-height: 115px; overflow: auto; }
+.macro-links:empty { display: none; }
+.macro-links > div { justify-content: space-between; border-bottom: 1px solid var(--line); }
+.macro-links span { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 960px) {
+  .macro-grid { grid-template-columns: minmax(0, 1fr); }
+  .macro-side { grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); }
+}
 .foot-note { margin-right: auto; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .drawer {

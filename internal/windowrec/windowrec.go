@@ -26,6 +26,8 @@ type Record struct {
 	PID     uint32 `json:"pid"`
 	Created uint64 `json:"created"`
 	Engine  string `json:"engine"`
+	// Identifies this managed keymap launch even if the guest stays up.
+	KeymapSession string `json:"keymap_session,omitempty"`
 	// The engine boot it belongs to, named as the setup marker names one:
 	// qemu's identity, or the launcher's before qemu is known.
 	QemuPID         uint32 `json:"qemu_pid,omitempty"`
@@ -77,7 +79,8 @@ func SamePathKnown(a, b string) (same, known bool) {
 	if a == "" || b == "" {
 		return false, false
 	}
-	if strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if a == b || (!root.CurrentPlatform().Linux() && strings.EqualFold(a, b)) {
 		return true, true
 	}
 	stA, errA := os.Stat(a)

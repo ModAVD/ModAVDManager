@@ -14,7 +14,8 @@ import (
 	"modavd/internal/keymap"
 )
 
-func TestKeymapProfileRoundTrip(t *testing.T) {
+func keymapHarness(t *testing.T, next bool) *harness {
+	t.Helper()
 	h := newHarness(t, nil)
 	if err := os.MkdirAll(avd.Dir(h.s.root, 1), 0o755); err != nil {
 		t.Fatal(err)
@@ -24,10 +25,35 @@ func TestKeymapProfileRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if next {
+		if err := os.WriteFile(h.s.root.MetadataPath(), []byte(`{"instances":{"1":{"engine":"next"}}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return h
+}
+
+func TestKeymapProfileRoundTrip(t *testing.T) {
+	h := keymapHarness(t, false)
 	const route = "/api/instances/1/keymap"
 	data, err := os.ReadFile("../keymap/testdata/example.modavd-keymap.json")
 	if err != nil {
 		t.Fatal(err)
+	}
+	var preview keymap.Exchange
+	expect(t, h.do("POST", "/api/keymap/native-preview", data), 200, &preview)
+	if len(preview.Profiles) != 1 || len(preview.Profiles[0].Bindings) != 7 {
+		t.Fatalf("missing native preview: %+v", preview)
+	}
+	expectError(t, h.do("POST", "/api/keymap/native-preview", []byte(`{"format":"modavd-keymap","schemaVersion":2}`)), 400, errs.InvalidArgument)
+	var macro keymap.VendorPreview
+	expect(t, h.do("POST", "/api/keymap/ldplayer-macro-preview", "key-down f\nonup\nkey-up f"), 200, &macro)
+	if len(macro.Rows) != 1 || len(macro.Rows[0].MacroTimeline) != 2 || macro.Candidate != nil || macro.DraftHash != "" {
+		t.Fatalf("unexpected pasted macro: %+v", macro)
+	}
+	expectError(t, h.do("POST", "/api/keymap/ldplayer-macro-preview", ""), 400, errs.InvalidArgument)
+	if _, err := os.Stat(keymap.Path(h.s.root, 1)); !os.IsNotExist(err) {
+		t.Fatalf("preview wrote an instance: %v", err)
 	}
 	var doc keymap.Document
 	expect(t, h.do("POST", route+"/import?revision=0", data), 200, &doc)
@@ -100,15 +126,7 @@ func TestKeymapCapabilityInInfoAndInstances(t *testing.T) {
 }
 
 func TestVendorKeymapPreviewAndImport(t *testing.T) {
-	h := newHarness(t, nil)
-	if err := os.MkdirAll(avd.Dir(h.s.root, 1), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{avd.ConfigPath(h.s.root, 1), avd.IniPath(h.s.root, 1)} {
-		if err := os.WriteFile(path, []byte("avd.ini.encoding=UTF-8\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	h := keymapHarness(t, false)
 	data, err := os.ReadFile("../keymap/testdata/ldplayer-ordinary-click.kmp")
 	if err != nil {
 		t.Fatal(err)
@@ -168,5 +186,104 @@ func TestVendorKeymapPreviewAndImport(t *testing.T) {
 	expect(t, h.do("GET", route, nil), 200, &saved)
 	if !reflect.DeepEqual(saved, doc) {
 		t.Fatalf("revision conflict changed the imported profile: %+v", saved)
+	}
+}
+
+func TestNextKeymapOfflineImport(t *testing.T) {
+	h := keymapHarness(t, true)
+	const base = "/api/instances/1/keymap"
+	read := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile("../keymap/testdata/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	var original keymap.Document
+	expect(t, h.do("POST", base+"/import?revision=0", read("example.modavd-keymap.json")), 200, &original)
+	original.ActiveProfileID, original.Enabled = original.Profiles[0].ID, true
+	expect(t, h.do("PUT", base+"?revision=1", original), 200, nil)
+	data := read("ldplayer-point-and-macros.kmp")
+	const query = "vendor=ldplayer&rotation=0&keyboardLayout=us-qwerty"
+	var preview keymap.VendorPreview
+	expect(t, h.do("POST", base+"/vendor-preview?"+query, data), 200, &preview)
+	if preview.Candidate == nil || len(preview.Candidate.Profiles[0].Bindings) != 3 || !preview.Partial || preview.DraftHash != "" {
+		t.Fatalf("unexpected offline Next preview: %+v", preview)
+	}
+	path := base + "/import?revision=2&" + query + "&candidateHash=" + preview.CandidateHash
+	expectError(t, h.do("POST", path, data), 400, errs.InvalidArgument)
+	expectError(t, h.do("POST", path+"&allowPartial=1", append(slices.Clone(data), '\n')), 409, errs.Busy)
+	var imported keymap.Document
+	expect(t, h.do("POST", path+"&allowPartial=1", data), 200, &imported)
+	if imported.Revision != 3 || !imported.Enabled || imported.ActiveProfileID != original.ActiveProfileID ||
+		len(imported.Profiles) != 2 || !reflect.DeepEqual(imported.Profiles[0], original.Profiles[0]) ||
+		imported.Profiles[1].VendorOrigin == nil || len(imported.Profiles[1].VendorOrigin.Omitted) != 6 {
+		t.Fatalf("original selection or omissions changed: %+v", imported)
+	}
+	source := base + "/export?profile=" + imported.Profiles[1].ID
+	expectError(t, h.do("GET", source+"&revision=2", nil), 409, errs.Busy)
+	var copy keymap.Exchange
+	expect(t, h.do("GET", source+"&revision=3", nil), 200, &copy)
+	target := base + "/replace?revision=3&profile=" + original.ActiveProfileID
+	expectError(t, h.do("POST", target+"&"+query, data), 400, errs.InvalidArgument)
+	var replaced keymap.Document
+	expect(t, h.do("POST", target, copy), 200, &replaced)
+	if replaced.Enabled || replaced.Revision != 4 || replaced.ReplacementBackup == nil {
+		t.Fatalf("replaced: %+v", replaced)
+	}
+	var undo keymap.Document
+	expect(t, h.do("POST", base+"/undo-replace?revision=4", nil), 200, &undo)
+	if undo.Revision != 5 || !undo.Enabled || !reflect.DeepEqual(undo.Profiles, imported.Profiles) {
+		t.Fatalf("undo: %+v", undo)
+	}
+}
+
+func TestNextKeymapMacroDraftAndOfflineWrite(t *testing.T) {
+	h := keymapHarness(t, true)
+	const base = "/api/instances/1/keymap"
+	src, err := os.ReadFile("../keymap/testdata/two-fingers.modavd-macro.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var x keymap.Exchange
+	expect(t, h.do("POST", "/api/keymap/native-preview", src), 200, &x)
+	if x.Format != keymap.MacroFormat || x.SchemaVersion != 2 || len(x.Macros) != 1 || x.Profiles != nil {
+		t.Fatalf("macro preview: %+v", x)
+	}
+	draft := keymap.Document{SchemaVersion: 2, Revision: 7, Profiles: []keymap.Profile{}, Macros: x.Macros}
+	var all keymap.Exchange
+	expect(t, h.do("POST", "/api/keymap/draft-export", draft), 200, &all)
+	if !reflect.DeepEqual(all, x) {
+		t.Fatal("a macros-only draft lost definitions")
+	}
+	m := x.Macros[0]
+	draft.Profiles = []keymap.Profile{{ID: "p", Name: "Profile", Viewport: m.Viewport, Bindings: []keymap.Binding{{
+		ID: "binding", Trigger: keymap.Trigger{Type: "button", Device: "keyboard", Code: "KeyG"},
+		Action: keymap.Action{Type: "macroRef", MacroID: m.ID},
+	}}}}
+	draft.ActiveProfileID, draft.Enabled = "p", true
+	expect(t, h.do("POST", "/api/keymap/draft-export", draft), 200, &all)
+	if all.Format != keymap.ExchangeFormat || !reflect.DeepEqual(all.Profiles, draft.Profiles) || !reflect.DeepEqual(all.Macros, x.Macros) {
+		t.Fatalf("incomplete draft: %+v", all)
+	}
+	expectError(t, h.do("POST", base+"/import?revision=0", all), 400, errs.InvalidArgument)
+	expectError(t, h.do("POST", base+"/import?revision=0&upgrade=2", all), 422, errs.NotReady)
+	for _, bad := range []string{"upgrade=1", "upgrade=2&upgrade=2", "upgrade=2&vendor=ldplayer", "revision=0", "macros=1"} {
+		expectError(t, h.do("POST", base+"/import?revision=0&"+bad, src), 400, errs.InvalidArgument)
+	}
+	for _, bad := range []string{"profile=p&macro=m", "profile=p&profile=p", "macro=&macro=m", "revision=0&revision=0"} {
+		expectError(t, h.do("GET", base+"/export?"+bad, nil), 400, errs.InvalidArgument)
+	}
+	expectError(t, h.do("POST", base+"/restore-v1?revision=0", src), 400, errs.InvalidArgument)
+	expectError(t, h.do("POST", base+"/restore-v1?revision=0", nil), 422, errs.NotReady)
+	expectError(t, h.do("POST", base+"/restore-v1?revision=0&disabled=1", nil), 422, errs.NotReady)
+	for _, bad := range []string{"disabled=0", "disabled=1&disabled=1", "disabled=1&upgrade=2"} {
+		expectError(t, h.do("POST", base+"/restore-v1?revision=0&"+bad, nil), 400, errs.InvalidArgument)
+	}
+	expectError(t, h.do("POST", base+"/undo-replace?revision=0&disabled=1", nil), 400, errs.InvalidArgument)
+	expectError(t, h.do("PUT", base+"?revision=0&disabled=1", draft), 400, errs.InvalidArgument)
+	if _, err := os.Stat(keymap.Path(h.s.root, 1)); !os.IsNotExist(err) {
+		t.Fatalf("an offline draft or rejected request changed the instance: %v", err)
 	}
 }

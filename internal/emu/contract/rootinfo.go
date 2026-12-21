@@ -37,10 +37,10 @@ type EngineCaps struct {
 	GLES32 bool `json:"gles32"`
 	// Disk says which data disk tools the engine supports.
 	Disk EngineDiskCaps `json:"disk"`
-	// Keymap exposes the manager's keymap menu for Classic. Next edits in
-	// Fishtank; CLI/API capability checks use its verified live receipt
-	// independently of this menu flag.
-	Keymap bool `json:"keymap"`
+	// Keymap is the menu flag used by older managers. KeymapManage covers
+	// local profiles, independent of what a running window can execute.
+	Keymap       bool `json:"keymap"`
+	KeymapManage bool `json:"keymap_manage"`
 	// Resource ranges are inclusive; choices are optional suggestions.
 	MinCPU          int   `json:"min_cpu,omitempty"`
 	MaxCPU          int   `json:"max_cpu,omitempty"`

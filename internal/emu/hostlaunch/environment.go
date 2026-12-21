@@ -44,8 +44,8 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 	// AUTO-MAS through the CLI); it is read when the emulator starts (ModAVD/ModAVD#386).
 	env = append(env, "MODAVD_CLI="+exe,
 		root.EnvRoot+"="+r.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i), theme.Env())
-	if k.Runtime().Launch != engine.LaunchPackage {
-		// The classic engine's environment is unchanged.
+	if k.Runtime().Launch != engine.LaunchPackage || root.CurrentPlatform().Linux() {
+		// Only the Windows package needs private LOCALAPPDATA and ANDROID_TMP.
 		return append(env, extra...), nil
 	}
 	// The new engine wipes the shared discovery directory of other instances when

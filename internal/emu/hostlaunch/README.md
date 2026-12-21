@@ -4,7 +4,7 @@
 
 ## 入口与文件
 
-- [args.go](args.go)：`SDKArgs` / `NextArgs` 分别构造 SDK 和 Windows 新引擎的启动参数（受黄金测试严格约束）。
+- [args.go](args.go)：`SDKArgs` 构造经典引擎参数，`NextArgs` 构造 Windows 新引擎与 Linux Preview 参数。Linux 始终传入 `-no-window` 和 `-no-qt`，由管理器单独启动 Fishtank。
 - [environment.go](environment.go) / [gpuenv_darwin.go](gpuenv_darwin.go) / [gpuenv_other.go](gpuenv_other.go) / [keymap.go](keymap.go)：组合私有 ADB、引擎数据目录、宿主 GPU 环境及窗口键位回调环境变量（`KeymapEnv`）。
 - [presentation.go](presentation.go)：根据启动方式写入显示、帧率和声卡配置，并生成一致的启动参数与日志。
 - [spawn.go](spawn.go)：在配置锁内检查窗口键位、准备启动目录，并在真正拉起进程前做最后一次停止核对。

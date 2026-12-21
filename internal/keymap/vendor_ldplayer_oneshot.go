@@ -3,6 +3,8 @@ package keymap
 import (
 	"slices"
 	"sort"
+
+	"modavd/internal/engine"
 )
 
 func ldPlayerOneShotConfig(config vendorObject) bool {
@@ -204,13 +206,24 @@ func (c *ldMacroControl) preview(row *VendorRow, view Viewport, keys vendorKeyIn
 				switch {
 				case target.key == key && target.escapeTarget && key == m.pulseKey:
 					if referenceEligible && row.Reason != VendorTriggerConflict {
-						if capabilities.canSaveGuestKey(guestKeyEscape) {
-							row.Reason = ""
-							action = &Action{Type: "guestKey", Key: guestKeyEscape, Mode: "pulse"}
-						} else {
+						pulse := &Action{Type: "guestKey", Key: guestKeyEscape, Mode: "pulse"}
+						switch {
+						case !capabilities.canSaveGuestKey(guestKeyEscape):
 							row.Reason = VendorRuntimeCapabilityRequired
+						case capabilities.target.Engine == engine.Next:
+							// The source app receives Android Esc. The same scan code
+							// reaches the Next guest as Android Back.
+							row.Reason = VendorIncompatibleKeyOutput
+							if offerDrafts {
+								row.Rewrite = pulse
+							}
+						default:
+							row.Reason = ""
+							action = pulse
 						}
 					}
+				case target.key == key && keys.cyclic[ref.Row]:
+					code = "cyclic_reference"
 				case target.key == key && target.macro != nil && target.macro.requirement.Code != "":
 					code = target.macro.requirement.Code
 				case target.key != key || target.kind != "ClassKeyboardPoint" || target.action == nil || target.action.Type != "hold":

@@ -48,23 +48,10 @@ const balloonDevice = "virtio-balloon-pci,free-page-reporting=on"
 //
 // The window is not an instance option: it is decided at boot by whoever starts it.
 func SDKArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ...string) []string {
-	return sdkArgs(avdName, console, memoryMB, "host", o, qemuExtra...)
-}
-
-// NextSDKArgs applies the same GPU policy as bundled Next, with SDK launcher flags.
-func NextSDKArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ...string) ([]string, error) {
-	gpu, err := NextGPU(o.GPUMode)
-	if err != nil {
-		return nil, err
-	}
-	return sdkArgs(avdName, console, memoryMB, gpu, o, qemuExtra...), nil
-}
-
-func sdkArgs(avdName string, console, memoryMB int, gpu string, o ArgsOptions, qemuExtra ...string) []string {
 	args := []string{
 		"-avd", avdName,
 		"-no-snapshot",
-		"-gpu", gpu,
+		"-gpu", "host",
 		"-ports", fmt.Sprintf("%d,%d", console, console+1),
 		"-grpc", strconv.Itoa(console + 2),
 		"-grpc-use-token",
@@ -210,6 +197,9 @@ func NextArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ..
 		"-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures,
 	)
+	if root.CurrentPlatform().Linux() {
+		args = append(args, "-no-qt")
+	}
 	var qemu []string
 	if o.NextBalloon && o.NextPlay && o.NextRamdisk != "" && root.CurrentPlatform().Windows() {
 		qemu = append(qemu, "-device", balloonDevice+",ioeventfd=off")

@@ -1,8 +1,8 @@
 package window
 
-// The manager's window program for the new engine (ENGINE-DESIGN §7.7, B6). The new engine always
-// boots headless (-no-window); when a window is wanted, the manager starts fishtank.exe from the
-// installed window layout:
+// The manager's window program for the new engine (ENGINE-DESIGN §7.7, B6).
+// QEMU always boots headless (-no-window). For a window, Linux starts the
+// separate Fishtank component under ui/fishtank. Windows starts:
 //
 //	fishtank.exe @mas_<i> -fishtank <console port> -adb-server-port <root adb server port> -verbose
 //
@@ -44,6 +44,9 @@ import (
 const windowProgramName = windowrec.ProgramName
 
 func IsProgramName(name string) bool {
+	if root.CurrentPlatform().Linux() {
+		return filepath.Base(name) == root.LinuxWindowProgramName
+	}
 	return strings.EqualFold(filepath.Base(name), windowProgramName)
 }
 
@@ -174,7 +177,10 @@ func Exe(r *root.Root) string { return windowrec.Exe(r) }
 func Problem(r *root.Root) error {
 	layout := r.WindowProgramLayout()
 	missing := layout.MissingFiles()
-	if len(missing) > 0 && missing[0] == windowProgramName {
+	if len(missing) > 0 && missing[0] == filepath.Base(layout.Exe()) {
+		if layout.Linux {
+			return errs.Newf(errs.NotReady, "Linux 独立窗口未安装或无法执行（%s），请安装 Fishtank 组件或使用 --headless 无头启动", layout.Exe())
+		}
 		return errs.Newf(errs.NotReady, "这个安装里没有窗口程序（%s 不存在）", layout.Exe())
 	}
 	if len(missing) > 0 {
@@ -185,6 +191,9 @@ func Problem(r *root.Root) error {
 
 // Args is the window program's argument list.
 func Args(avdName string, console, adbServerPort int) []string {
+	if root.CurrentPlatform().Linux() {
+		return []string{"@" + avdName, "-fishtank", strconv.Itoa(console), "-no-metrics", "-no-snapshot", "-no-audio"}
+	}
 	return []string{"@" + avdName, "-fishtank", strconv.Itoa(console),
 		"-adb-server-port", strconv.Itoa(adbServerPort), "-verbose"}
 }
@@ -262,6 +271,10 @@ func (m *ProcService) Check(i int, q *host.Process) (host.Process, windowrec.Rec
 		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的命令行不是实例 %d 的（@%s -fishtank %d）", i, root.AvdName(i), console)
 	}
 	if q != nil && q.PID != 0 {
+		// Check the exact QEMU boot even on an immediate restart.
+		if root.CurrentPlatform().Linux() && !NamesBoot(rec, *q) {
+			return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）不属于这次开机", p.PID)
+		}
 		started, engineStarted := p.StartedAt(), q.StartedAt()
 		// qemu may be created a moment after the launcher the window program was started
 		// next to: only a clearly older process is a reused PID.
@@ -276,28 +289,51 @@ func (m *ProcService) Check(i int, q *host.Process) (host.Process, windowrec.Rec
 // ANDROID_TMP, the private adb server port among them), the selected layout's Qt locations
 // (RuntimeEnv), and the keymap context. A keymap that cannot be handed over is a
 // warning, not a reason not to open the window.
-func (m *ProcService) Environment(i int) ([]string, error) {
+func (m *ProcService) Environment(i int) ([]string, string, error) {
 	env, err := m.EngineEnv(i)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	if layout := m.Root.WindowProgramLayout(); layout.Linux {
+		return linuxPlayerEnv(m.Root, layout.Dir, i, env), "", nil
 	}
 	env = RuntimeEnv(m.Root, env)
 	env = windowfps.Environment(env, windowfps.Enabled(m.Root.InstanceMeta(i)))
 	if !root.CurrentPlatform().Windows() {
-		return env, nil
+		return env, "", nil
 	}
 	lock, err := m.Root.LockInstanceConfig(i)
 	if err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的按键映射没交给窗口程序（%v），窗口照常打开", i, err)
-		return env, nil
+		return env, "", nil
 	}
 	defer lock.Unlock()
-	attach, err := keymap.CheckNextLaunch(m.Root, i)
+	legacy, err := keymap.CheckNextLaunch(m.Root, i)
 	if err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的按键映射没交给窗口程序（%v），窗口照常打开", i, err)
-		attach = false
+		return env, "", nil
 	}
-	return append(env, hostlaunch.KeymapEnv(m.Root, i, attach)...), nil
+	extra, session := hostlaunch.NextKeymapEnv(m.Root, i, legacy)
+	return append(env, extra...), session, nil
+}
+
+// The player shares the engine's SDK, AVD home and private adb server, but
+// loads its own Qt libraries. Keep the SDK launcher and manager environments clean.
+func linuxPlayerEnv(r *root.Root, dir string, i int, env []string) []string {
+	lib := filepath.Join(dir, "lib64")
+	qt := filepath.Join(lib, "qt")
+	env = append(slices.Clone(env),
+		"MODAVD_FISHTANK_ROOT="+r.Dir,
+		"MODAVD_INSTANCE_INDEX="+strconv.Itoa(i),
+		"ANDROID_FISHTANK_DISCOVERY_TIMEOUT_SECS=60",
+		"LD_LIBRARY_PATH="+lib+":"+filepath.Join(qt, "lib"),
+		"QT_PLUGIN_PATH="+filepath.Join(qt, "plugins"),
+		"QT_QPA_PLATFORM_PLUGIN_PATH="+filepath.Join(qt, "plugins", "platforms"),
+		"QT_QPA_PLATFORM=xcb")
+	if _, err := os.Stat(filepath.Join(dir, "fonts.conf")); err == nil {
+		env = append(env, "FONTCONFIG_FILE="+filepath.Join(dir, "fonts.conf"))
+	}
+	return env
 }
 
 // RuntimeEnv points Qt and WebEngine at the chosen window
@@ -357,7 +393,7 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
 		return host.Process{}, false
 	}
-	env, err := m.Environment(i)
+	env, session, err := m.Environment(i)
 	if err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
 		return host.Process{}, false
@@ -367,7 +403,9 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 	// What the file holds before this launch: the start's own output starts at
 	// this offset, so an old log is never quoted for a failure that wrote none.
 	logOffset := diag.LogSize(logPath)
-	args := Args(in.Name, m.Console(i, &q), m.Root.AdbServerPort())
+	console := m.Console(i, &q)
+	args := Args(in.Name, console, m.Root.AdbServerPort())
+	env = bindWindowEngine(env, q, console)
 	// NoErrorDialogs: a DLL the check above cannot see (an indirect one) must not pop up Windows' own box.
 	p, err := m.process.Spawn(exe, args, host.StartOptions{Dir: Dir(m.Root), Env: env,
 		OutputPath: logPath, NoErrorDialogs: true})
@@ -391,7 +429,8 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 	}
 	boot := m.BootIdentity(i, q)
 	rec := windowrec.Record{PID: p.PID, Created: p.Created, Engine: string(engine.Next),
-		QemuPID: boot.QemuPID, QemuCreated: boot.QemuCreated,
+		KeymapSession: session,
+		QemuPID:       boot.QemuPID, QemuCreated: boot.QemuCreated,
 		EmulatorPID: boot.EmulatorPID, EmulatorCreated: boot.EmulatorCreated}
 	if err := m.Write(i, rec); err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的窗口程序已启动（pid %d），但 PID 没记下来（%v），之后可能认不出它", i, p.PID, err)
