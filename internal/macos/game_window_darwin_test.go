@@ -29,13 +29,15 @@ func TestActivateGameWindowFromWorker(t *testing.T) {
 	}
 	probe := filepath.Join(t.TempDir(), "window-probe")
 	build := exec.CommandContext(t.Context(), "/usr/bin/cc", "-fobjc-arc", "-framework", "AppKit",
-		"testdata/game_window.m", "game_window_darwin.m", "-o", probe)
+		"testdata/game_window.m", "-o", probe)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("building window probe: %v\n%s", err, out)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, probe).CombinedOutput(); err != nil {
+	out, err := exec.CommandContext(ctx, "go", "run", "testdata/game_worker.go", probe).CombinedOutput()
+	if err != nil {
 		t.Fatalf("AppKit activation probe: %v (%v)\n%s", err, ctx.Err(), out)
 	}
+	t.Logf("%s", out)
 }
