@@ -5,45 +5,38 @@ package posix
 import (
 	"errors"
 	"os"
-	"path/filepath"
+	"syscall"
 	"testing"
 )
 
-func TestFreeSpaceForExistingAndPlannedPaths(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "config.ini")
-	if err := os.WriteFile(file, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	opened, err := os.Open(dir)
+func TestAvailableBytesAt(t *testing.T) {
+	dir, err := os.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer opened.Close()
-	if _, err := AvailableBytesAt(opened); err != nil {
+	_, err = AvailableBytesAt(dir)
+	if closeErr := dir.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
-	planned := filepath.Join(dir, "new", "disk.img")
-	for _, path := range []string{dir, file, planned} {
-		if _, err := DiskFreeForPath(path); err != nil {
-			t.Fatalf("space at %q: %v", path, err)
-		}
+	if _, err := AvailableBytesAt(dir); !errors.Is(err, syscall.EBADF) {
+		t.Fatalf("closed directory: %v", err)
 	}
-	if _, err := AvailableBytes(planned); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("strict check accepted a missing path: %v", err)
-	}
-	if _, err := DiskFreeForPath(filepath.Join(file, "child")); err == nil {
-		t.Fatal("ignored a non-directory component")
-	}
-	if bytes, err := availableBytes(dir, 0, 4096); err != nil || bytes != 0 {
+}
+
+func TestAvailableBytesConversion(t *testing.T) {
+	if bytes, err := availableBytes(0, 4096); err != nil || bytes != 0 {
 		t.Fatal("full filesystem", bytes, err)
 	}
-	if bytes, err := availableBytes(dir, 7, 512); err != nil || bytes != 3584 {
+	if bytes, err := availableBytes(7, 512); err != nil || bytes != 3584 {
 		t.Fatal("byte count", bytes, err)
 	}
-	for _, size := range []uint64{0, 4096} {
-		if _, err := availableBytes(dir, ^uint64(0), size); err == nil {
-			t.Fatal("accepted zero block size or overflow", size)
-		}
+	if _, err := availableBytes(0, 0); !errors.Is(err, syscall.EINVAL) {
+		t.Fatal("zero block size", err)
+	}
+	if _, err := availableBytes(^uint64(0), 4096); !errors.Is(err, syscall.EOVERFLOW) {
+		t.Fatal("overflow", err)
 	}
 }

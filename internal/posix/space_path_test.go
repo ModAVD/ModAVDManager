@@ -1,0 +1,30 @@
+//go:build darwin || linux
+
+package posix
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestFreeSpaceForExistingAndPlannedPaths(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "config.ini")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	planned := filepath.Join(dir, "new", "disk.img")
+	for _, path := range []string{dir, file, planned} {
+		if _, err := DiskFreeForPath(path); err != nil {
+			t.Fatalf("space at %q: %v", path, err)
+		}
+	}
+	if _, err := AvailableBytes(planned); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("strict check accepted a missing path: %v", err)
+	}
+	if _, err := DiskFreeForPath(filepath.Join(file, "child")); err == nil {
+		t.Fatal("ignored a non-directory component")
+	}
+}
