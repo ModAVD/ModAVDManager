@@ -312,6 +312,50 @@ func TestProbeRequiresSuccessfulDumpsAndUnderstandsNullTop(t *testing.T) {
 	}
 }
 
+func TestMultipleResumedActivitiesDoNotInventAnExit(t *testing.T) {
+	g := Session{BootID: testBoot, Alive: func() bool { return true }}
+	r := gameReply("com.example.game", "", sampleWindow)
+	g.Shell = func(context.Context, string, time.Duration) adb.Result { return r }
+	// A stale resumed entry from another display must not override the top.
+	r.Out = strings.Replace(r.Out, "modavd-activity-complete", "top: mResumedActivity: ActivityRecord{ab u0 com.other/.Other t2}\nmodavd-activity-complete", 1)
+	if s := g.probe(t.Context(), "com.example.game", true); !s.drawn {
+		t.Errorf("lost top activity: %+v", s)
+	}
+	r.Out = strings.Replace(r.Out, "mResumedActivity: ", "topResumedActivity=", 1)
+	if s := g.probe(t.Context(), "com.example.game", true); s.presence != unknown || s.drawn {
+		t.Errorf("conflicting top records: %+v", s)
+	}
+}
+
+func TestGuestDiagnosticsBeforeBootEvidence(t *testing.T) {
+	const next = "639cee7b-b0dc-485e-9996-c8c159b4853f"
+	g := Session{BootID: testBoot, Alive: func() bool { return true }}
+	r := gameReply("com.example.game", "10", sampleWindow)
+	g.Shell = func(context.Context, string, time.Duration) adb.Result { return r }
+	warnings := "adb: warning: local diagnostic\r\nWarning: guest diagnostic\n"
+	r.Out = warnings + r.Out
+	if s := g.probe(t.Context(), "com.example.game", true); !s.drawn || s.presence != running {
+		t.Errorf("lost complete observation after warning: %+v", s)
+	}
+	r.Out = strings.Replace(r.Out, testBoot, next, 1)
+	if s := g.probe(t.Context(), "com.example.game", true); s.end != "rebooted" {
+		t.Errorf("lost reboot after warning: %+v", s)
+	}
+	r.Out = "boot: invalid\n" + r.Out
+	if s := g.probe(t.Context(), "com.example.game", true); s.end != "" || s.presence != unknown {
+		t.Errorf("ignored conflicting boot evidence: %+v", s)
+	}
+	guard := bootChanged + " " + next
+	if end := g.LaunchEnd(adb.Result{Code: 75, Out: warnings + guard + "\r\n"}); end != "rebooted" {
+		t.Errorf("lost launch guard after warning: %q", end)
+	}
+	for _, out := range []string{"Warning: " + guard, guard + "\nextra", bootChanged + " " + testBoot + "\n" + guard} {
+		if end := g.LaunchEnd(adb.Result{Code: 75, Out: out}); end != "" {
+			t.Errorf("accepted unrelated diagnostic or duplicate evidence: %q", out)
+		}
+	}
+}
+
 func TestLaunchEndRequiresGuardEvidence(t *testing.T) {
 	g := Session{BootID: testBoot, Alive: func() bool { return true }}
 	for _, out := range []string{"am failed", bootChanged + " ", bootChanged + " invalid", bootChanged + " " + testBoot} {

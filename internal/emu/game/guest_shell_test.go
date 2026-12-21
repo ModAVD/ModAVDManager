@@ -64,7 +64,9 @@ func TestProbeShellPreservesDumpsysFailure(t *testing.T) {
 pidof() { echo 41; }
 dumpsys() {
 	case "$1" in
-	activity) echo 'topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t7}' ;;
+	activity)
+		echo '  mResumedActivity: ActivityRecord{cd u0 com.other/.Other t4}'
+		echo '  topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t7}' ;;
 	window) printf '%s\n' "$WINDOW" ;;
 	*) exit 1 ;;
 	esac

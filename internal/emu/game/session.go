@@ -70,12 +70,26 @@ func (g Session) LaunchShell(ctx context.Context, cmd string, timeout time.Durat
 	return g.Shell(ctx, check+cmd, timeout)
 }
 
+// ADB combines stderr and stdout. Ignore only complete diagnostic lines
+// before the reply. Never search arbitrary text for a boot marker.
+func guestReply(out string) string {
+	out = strings.TrimSpace(out)
+	for {
+		line, rest, more := strings.Cut(out, "\n")
+		lower := strings.ToLower(line)
+		if !more || (!strings.HasPrefix(lower, "warning:") && !strings.HasPrefix(lower, "adb: warning:")) {
+			return out
+		}
+		out = strings.TrimSpace(rest)
+	}
+}
+
 // LaunchEnd distinguishes an interrupted boot from an unrelated app exit code.
 func (g Session) LaunchEnd(r adb.Result) string {
 	if !g.Alive() {
 		return "stopped"
 	}
-	id, ok := strings.CutPrefix(strings.TrimSpace(r.Out), bootChanged+" ")
+	id, ok := strings.CutPrefix(guestReply(r.Out), bootChanged+" ")
 	if r.Code == 75 && ok && contract.IsBootID(id) && id != g.BootID {
 		return "rebooted"
 	}

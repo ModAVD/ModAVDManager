@@ -12,10 +12,9 @@ import (
 // Only metadata needed for readiness leaves the guest. Never log the raw
 // window dump, and never infer success from the window title or a splash.
 // Use a final status line inside the pipeline. The shell's last command
-// would otherwise hide a failing dumpsys behind a successful grep.
-const foregroundProbe = `printf 'top: '
-{ dumpsys activity activities && echo modavd-activity-complete; } |
-  grep -E 'topResumedActivity|mResumedActivity|^modavd-activity-complete$'`
+// would otherwise hide a failing dumpsys behind a successful filter.
+const foregroundProbe = `{ dumpsys activity activities && echo modavd-activity-complete; } |
+  sed -n -e '/^modavd-activity-complete$/p' -e '/topResumedActivity=/s/^/top: /p' -e '/mResumedActivity:/s/^/top: /p'`
 
 const windowProbe = `{ dumpsys window windows && echo modavd-window-complete; } |
   grep -E '^(modavd-window-complete$|[[:space:]]*(Window #[0-9]+ Window|mOwnerUid=|mAttrs=|ty=|mDrawState=|isOnScreen=|isVisible=))'`
@@ -79,7 +78,8 @@ if [ "$rc" -le 1 ]; then echo "pid: $p"; fi
 	if !g.Alive() {
 		return observation{end: "stopped"}
 	}
-	if !r.OK() || !strings.HasSuffix(strings.TrimSpace(r.Out), "\nmodavd-game-end") {
+	r.Out = guestReply(r.Out)
+	if !r.OK() || !strings.HasSuffix(r.Out, "\nmodavd-game-end") {
 		return observation{}
 	}
 	boot, _, _ := strings.Cut(r.Out, "\n")
@@ -99,7 +99,7 @@ if [ "$rc" -le 1 ]; then echo "pid: $p"; fi
 	if !ok {
 		return observation{}
 	}
-	if window && !strings.HasSuffix(strings.TrimSpace(r.Out), "\nmodavd-window-complete\nmodavd-game-end") {
+	if window && !strings.HasSuffix(r.Out, "\nmodavd-window-complete\nmodavd-game-end") {
 		return observation{}
 	}
 	if top == pkg {
