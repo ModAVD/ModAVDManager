@@ -63,8 +63,19 @@ func TestMinUpdaterGuard(t *testing.T) {
 	}
 }
 
+// Installing a newer manager by hand must never satisfy the package prerequisite.
 func TestMinUpdaterWithoutRootVersion(t *testing.T) {
-	u := e33Updater(t)
+	withSettings(t, SourceGitHub, "")
+	saved := buildinfo.Version
+	t.Cleanup(func() { buildinfo.Version = saved })
+	buildinfo.Version = "1.0.0"
+
+	f := newSources(t, 56, zipOf(t, 56, pkgFiles(56, nil), false))
+	f.note = `<!-- modavd: {"min_updater":"v0.54.0"} -->`
+	u := f.updater(writeRoot(t, 54, nil))
+	if st, err := u.Prepare(t.Context()); err != nil || st.PreparedVersion != "v0.56.0" {
+		t.Fatalf("stage at the exact prerequisite: %+v %v", st, err)
+	}
 	for _, name := range []string{manifestName, "sdk/emulator/source.properties"} {
 		if err := os.Remove(u.l.at(name)); err != nil {
 			t.Fatal(err)
@@ -73,16 +84,33 @@ func TestMinUpdaterWithoutRootVersion(t *testing.T) {
 	if v, ok := LocalVersion(u.Root); ok {
 		t.Fatalf("unexpected root version %v", v)
 	}
-	saved := buildinfo.Version
-	t.Cleanup(func() { buildinfo.Version = saved })
-	for _, tc := range []struct {
-		version string
-		block   bool
-	}{{"0.52.0", true}, {"0.53.0", false}, {"dev", true}} {
-		buildinfo.Version = tc.version
-		err := u.minUpdaterCheck(&release{minUpdater: "0.53.0"})
-		if (tc.block && errs.CodeOf(err) != errs.NotReady) || (!tc.block && err != nil) {
-			t.Errorf("build %q: %v", tc.version, err)
+	st, err := u.Check(t.Context())
+	if err != nil || !st.UpdateAvailable || !st.UpdaterUpgradeRequired || !strings.Contains(st.Message, "0.54.0") ||
+		!strings.Contains(st.Advice, "releases/tag/v0.54.0") {
+		t.Fatalf("unknown installed version: %+v %v", st, err)
+	}
+	for _, action := range []struct {
+		name string
+		run  func(context.Context) (*Status, error)
+	}{{"prepare", u.Prepare}, {"install", u.Install}, {"handoff", u.InstallHandoff}} {
+		before := f.requests.Load()
+		result, err := action.run(t.Context())
+		if errs.CodeOf(err) != errs.NotReady || errs.As(err).Advice != st.Advice || result.Updated ||
+			result.PreparedVersion != "v0.56.0" || f.requests.Load() > before+1 {
+			t.Fatalf("%s did not preserve the stage and refuse before download/swap: %+v %v", action.name, result, err)
+		}
+	}
+	// The check happens under swap locks too. Even without cached notes the
+	// staged target retains the minimum it passed before the installation changed.
+	if err := os.Remove(u.l.latestNotesPath()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.swapIn(t.Context()); errs.CodeOf(err) != errs.NotReady || read(t, u.Root, "sdk/emulator/emulator.exe") != "emulator mas-54" {
+		t.Fatalf("actual swap: %v", err)
+	}
+	for _, min := range []string{"", "dev"} {
+		if err := u.minUpdaterCheck(&release{minUpdater: min}); err != nil {
+			t.Fatalf("ignored minimum %q: %v", min, err)
 		}
 	}
 }

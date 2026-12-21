@@ -415,6 +415,9 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	previousIDs := copiedRetentionIDs(t, source.l, l)
+	if copied.ReportVersionText() != "0.37.0" || read(t, copied, emulatorPrefix+retainedClassicFile) != string(previousReceipt) {
+		t.Fatal("reading the package version for feedback changed a copied receipt")
+	}
 
 	// The production update lock and phase both independently bar writes.
 	lock, ok, err := host.TryLock(root.UpdateLockPath(dest))

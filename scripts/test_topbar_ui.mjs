@@ -1292,6 +1292,53 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
 
 // ---- the page itself: index.html, app.js, app.css, dom.js
 
+test('home shows only B, first from the list then from /api/info; an unknown B hides the label', async () => {
+  const elements = new Map(), S = { list: null, info: null, conn: 'open' };
+  const get = id => {
+    if (!elements.has(id)) {
+      const el = new Element('span');
+      el.children = el.childNodes;
+      elements.set(id, el);
+    }
+    return elements.get(id);
+  };
+  const mocks = keys => Object.fromEntries(keys.split(' ').map(k => [k, noop]));
+  let render = noop, events, answerInfo;
+  const info = new Promise(resolve => { answerInfo = resolve; });
+  const routes = [];
+  await load('app.js', {
+    'i18n.js': { t: x => x, translateStatic: noop },
+    'dom.js': { ...dom, hydrateIcons: noop },
+    'store.js': { S, subscribe: fn => { render = fn; }, update: () => render() },
+    'api.js': { api: { get: route => {
+      routes.push(route);
+      if (route === '/api/info') return info;
+      if (route === '/api/jobs') return Promise.resolve({jobs: []});
+      throw Error('unexpected network request ' + route);
+    } }, connectEvents: callbacks => { events = callbacks; return {}; } },
+    'ui.js': mocks('initUI toast'), 'cards.js': mocks('initGrid renderGrid viewState setView'),
+    'bootgate.js': mocks('setBootGateOpeners'), 'classic-hint.js': mocks('maybeShowClassicHint'),
+    'forms.js': mocks('openCreate openSettings openDelete openDeleteMany'), 'diagnostics.js': mocks('openComponentFetch'),
+    'proxy.js': mocks('openProxy'), 'panels.js': mocks('runCheck openFeedback openComponents openActivity renderComponentsChip renderFeedbackChip'),
+    'viewer.js': mocks('openViewer openLogs'), 'update.js': mocks('loadUpdate onUpdate renderUpdateChip'),
+    'settings-page.js': mocks('openManagerSettings'), 'theme.js': {normalTheme: v => v, syncTheme: noop},
+    'actions.js': mocks('setOnStartQueued loadInstances reloadComponents onJob'),
+  }, { location: {search: '?theme=system'}, window: {}, addEventListener: noop, setTimeout: noop,
+    document: {getElementById: get, documentElement: get('html'), body: get('body')} });
+  const label = get('ver'), shown = () => [label.hidden, label.textContent];
+  const root = {version: '0.56.1', build_id: '0.55.0', next_version: '0.55.0'};
+  events.instances({...root, instances: []});
+  assert.deepEqual(shown(), [false, '0.56.1']);
+  answerInfo({version: '1.0.0', root});
+  await turns();
+  assert.deepEqual(shown(), [false, '0.56.1']);
+  S.info = {version: '1.0.0', root: {...root, version: ''}};
+  render();
+  assert.deepEqual(shown(), [true, '']);
+  assert.deepEqual(routes, ['/api/info', '/api/jobs']);
+});
+
+
 const text = name => readFile(new URL(name, web), 'utf8');
 // ic_fluent_puzzle_piece_20_regular.svg of microsoft/fluentui-system-icons (MIT), the path data unchanged
 const FLUENT_PUZZLE_20_REGULAR = 'M11 3C10.3096 3 9.75 3.55964 9.75 4.25V5H6.5C6.22386 5 6 5.22386 6 5.5V8.75H5.25C4.55964 8.75 4 9.30964 4 10C4 10.6904 4.55964 11.25 5.25 11.25H6V14.5C6 14.7761 6.22386 15 6.5 15H9.75V15.75C9.75 16.4404 10.3096 17 11 17C11.6904 17 12.25 16.4404 12.25 15.75V15H15.5C15.7761 15 16 14.7761 16 14.5V12.25H15.25C14.0074 12.25 13 11.2426 13 10C13 8.75736 14.0074 7.75 15.25 7.75H16V5.5C16 5.22386 15.7761 5 15.5 5H12.25V4.25C12.25 3.55964 11.6904 3 11 3ZM8.76373 4C8.88809 2.87501 9.84186 2 11 2C12.1581 2 13.1119 2.87501 13.2363 4H15.5C16.3284 4 17 4.67157 17 5.5V8.75H15.25C14.5596 8.75 14 9.30964 14 10C14 10.6904 14.5596 11.25 15.25 11.25H17V14.5C17 15.3284 16.3284 16 15.5 16H13.2363C13.1119 17.125 12.1581 18 11 18C9.84186 18 8.88809 17.125 8.76373 16H6.5C5.67157 16 5 15.3284 5 14.5V12.2363C3.87501 12.1119 3 11.1581 3 10C3 8.84186 3.87501 7.88809 5 7.76373V5.5C5 4.67157 5.67157 4 6.5 4H8.76373Z';

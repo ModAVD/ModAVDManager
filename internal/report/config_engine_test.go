@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/buildinfo"
 	"modavd/internal/root"
 )
 
@@ -60,6 +61,24 @@ func writeConfigFile(t *testing.T, dir, rel, text string) {
 	}
 	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReportInstalledPackageAndRunningManager(t *testing.T) {
+	old := buildinfo.Version
+	t.Cleanup(func() { buildinfo.Version = old })
+	buildinfo.Version = "1.0.0"
+	dir := t.TempDir()
+	writeConfigFile(t, dir, "sdk/emulator/source.properties", "Pkg.BuildId=0.55.0\n")
+	writeConfigFile(t, dir, root.ManifestFile, `{"version":"v0.56.1","build":"0.55.0","components":{"manager":{"version":"0.99.0"}}}`)
+	config := buildConfig(t.Context(), dir, configHost(t))
+	if config.PackageVersion != "0.56.1" || config.ManagerVersion != "1.0.0" || config.EmulatorBuild != "0.55.0" ||
+		strings.Count(config.Text, "ModAVD 整包：0.56.1") != 1 || strings.Count(config.Text, "管理器：1.0.0") != 1 {
+		t.Fatalf("wrong copied identity: %+v", config)
+	}
+	noPackage := buildConfig(t.Context(), t.TempDir(), configHost(t))
+	if noPackage.PackageVersion != "" || !slices.Contains(noPackage.Lines, "ModAVD 整包：未知") {
+		t.Fatalf("unknown identity: %+v", noPackage)
 	}
 }
 

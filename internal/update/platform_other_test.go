@@ -5,6 +5,8 @@ package update
 import (
 	"context"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -39,6 +41,33 @@ func TestWriteOperationsUnsupportedWithoutWrites(t *testing.T) {
 	}
 	if after := updateTree(t, dir); !reflect.DeepEqual(after, before) {
 		t.Fatalf("root changed: before %v, after %v", before, after)
+	}
+}
+
+func TestLinuxSDKNeverChecksForDistributionUpdates(t *testing.T) {
+	if !root.CurrentPlatform().Linux() {
+		t.Skip("Linux x64 only")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	r := &root.Root{Dir: t.TempDir()}
+	dir := filepath.Join(r.SDK(), "emulator")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"emulator": "fixture", "source.properties": "Pkg.Revision=37.3.10\nPkg.BuildId=0.55.0\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { t.Error("contacted update source") }))
+	t.Cleanup(source.Close)
+	u := New(r, nil, Options{})
+	u.githubAPI, u.mirrorAPI = source.URL, source.URL
+	for _, call := range []func(context.Context) (*Status, error){u.Check, u.Prepare, u.Install} {
+		st, err := call(t.Context())
+		if errs.CodeOf(err) != errs.Unsupported || st.CurrentVersion != "" || st.Updatable || st.Checked {
+			t.Fatalf("unexpected update status: %+v %v", st, err)
+		}
 	}
 }
 
