@@ -28,6 +28,6 @@
 
 ## 管理器发版
 
-- 管理器版本与 ModAVD 整包相同。每次准备整包发版，由维护者更新 `internal/buildinfo/buildinfo.go`，运行 `go generate ./cmd/modavd-gui` 生成两份 Windows 资源，一起合进 `main`。
-- 管理器版本随整包的版本进位，不单独进位。合并后在组织仓库的 `main` 上手动触发 `release.yml`，输入与本次整包相同、且不带 v 的版本号。
-- CI 比对两次干净构建并发布 ZIP、校验表和说明；不提前建 tag、不新增 `release/` 校验表。整包发版再钉住这份管理器 Release；更新源仍是整包。
+- 管理器版本 M 和 ModAVD 整包版本 B 分开。主页与更新门槛用本机根目录的 B；CLI、MCP、GUI 和下载请求标识用当前程序的 M。整包可以连续复用同一管理器，不能为 B 改 M、资源或签名。
+- 从已合入组织 `main` 的提交打规范的 `vX.Y.Z` 管理器 tag；正式构建在临时源码副本里写入 M，Windows 同步再生成两份版本资源。开发基线无需逐版修改。不得为测试推 tag 或创建 Release。
+- Windows x64 双构建比对是必需验收；macOS ARM64 与 Linux x64 各自验收，缺项照实标明。核对发布附件及 `SHA256SUMS.txt`；生产发版和同 tag 重试见[操作说明](docs/component-release.md)。
