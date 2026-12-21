@@ -1,4 +1,6 @@
 {
+  "读不出 %s 的版本，管理器改在自己进程里执行操作: %v": "Could not read the version of %s; the manager will run operations in its own process: %v",
+  "%s 的版本（%s）和管理器（%s）不一样，管理器改在自己进程里执行操作": "The version of %s (%s) differs from the manager (%s); the manager will run operations in its own process",
   "来源实例的方案已变化，请重新选择": "The source profiles have changed. Select the profile again.",
   "请重新确认导出范围": "Confirm the export selection again",
   "修改应用 root 设置": "Change root access for apps",

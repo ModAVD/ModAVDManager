@@ -187,24 +187,8 @@ func (m *Service) gameSourceStarting(ctx context.Context, source gamesource.Sour
 	// starts it when it is off, like a vendor emulator. target is the instance the
 	// import would go into (noImportTarget: none); only a local source looks at it.
 	if source.Kind == "modavd" {
-		srcIn, err := m.checkLocalSource(source)
-		if err != nil {
-			return importDevice{}, err
-		}
-		// Refused before the source starts: the import would end in importDirection anyway.
-		if err := m.checkImportTarget(srcIn, target); err != nil {
-			return importDevice{}, err
-		}
-		if start {
-			if _, err := m.ensureInstanceRunning(ctx, source.Index); err != nil {
-				return importDevice{}, err
-			}
-		} else if _, running, err := m.qemuOf(source.Index); err != nil {
-			return importDevice{}, err
-		} else if !running {
-			return importDevice{}, errs.New(errs.NotReady, "源模拟器没有在运行，没法估算")
-		}
-		return m.connectInstance(ctx, source.Index)
+		d, _, err := m.localGameSource(ctx, source, target, start)
+		return d, err
 	}
 	// created: one of the connects of the retry loop below made the connection (the later ones find it).
 	var connected importDevice
@@ -266,6 +250,41 @@ func (m *Service) gameSourceStarting(ctx context.Context, source gamesource.Sour
 		}
 	}
 }
+
+// localGameSource returns the boot launched by this request, even when startup
+// or adb connection fails. A source that was already running has no owned boot.
+func (m *Service) localGameSource(ctx context.Context, source gamesource.Source, target int, start bool) (importDevice, startedBoot, error) {
+	srcIn, err := m.checkLocalSource(source)
+	if err != nil {
+		return importDevice{}, startedBoot{}, err
+	}
+	if err := m.checkImportTarget(srcIn, target); err != nil {
+		return importDevice{}, startedBoot{}, err
+	}
+	var boot startedBoot
+	if start {
+		boot, err = m.ensureInstanceRunning(ctx, source.Index)
+		if err != nil {
+			return importDevice{}, boot, err
+		}
+	} else if _, running, err := m.qemuOf(source.Index); err != nil {
+		return importDevice{}, boot, err
+	} else if !running {
+		return importDevice{}, boot, errs.New(errs.NotReady, "源模拟器没有在运行，没法估算")
+	}
+	d, err := connectSourceInstance(m, ctx, source.Index)
+	return d, boot, err
+}
+
+func (m *Service) connectBrowseSource(ctx context.Context, source gamesource.Source, target int) (importDevice, startedBoot, error) {
+	if source.Kind == "modavd" {
+		return m.localGameSource(ctx, source, target, true)
+	}
+	d, err := m.gameSource(ctx, source, target)
+	return d, startedBoot{}, err
+}
+
+var connectSourceInstance = (*Service).connectInstance // replaced by browse tests
 
 func packageList(ctx context.Context, d importDevice, flags string) ([]string, error) {
 	out, err := d.shell(ctx, "pm list packages "+flags+" --user 0")
@@ -332,8 +351,9 @@ func checkGamesStopped(ctx context.Context, src, dst importDevice, games []Impor
 	}
 	return nil
 }
-func (m *Service) SourcePackages(ctx context.Context, source gamesource.Source) ([]string, error) {
-	d, err := m.gameSource(ctx, source, noImportTarget)
+func (m *Service) SourcePackages(ctx context.Context, source gamesource.Source) (_ []string, failure error) {
+	d, boot, err := m.connectBrowseSource(ctx, source, noImportTarget)
+	defer func() { m.cleanFailedBrowse(boot, failure) }()
 	if err != nil {
 		return nil, err
 	}
@@ -390,11 +410,12 @@ func listResourceDir(ctx context.Context, d importDevice, base, rel string) ([]R
 	return entries, nil
 }
 
-func (m *Service) SourceFiles(ctx context.Context, source gamesource.Source, pkg, rel string, target int) ([]ResourceEntry, error) {
+func (m *Service) SourceFiles(ctx context.Context, source gamesource.Source, pkg, rel string, target int) (_ []ResourceEntry, failure error) {
 	if !validPackageName(pkg) {
 		return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
 	}
-	d, err := m.gameSource(ctx, source, target)
+	d, boot, err := m.connectBrowseSource(ctx, source, target)
+	defer func() { m.cleanFailedBrowse(boot, failure) }()
 	if err != nil {
 		return nil, err
 	}

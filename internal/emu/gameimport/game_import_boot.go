@@ -331,6 +331,12 @@ func (m *Service) takeTemporary(i int, only *tempBoot) (startedBoot, bool) {
 // that very process, else the launcher it left before qemu registered, while that launcher is alive. A record that
 // no longer matches is dropped: the user restarted the instance themselves.
 func (m *Service) claimTemporary(i int) (startedBoot, bool) {
+	return m.claimTemporaryMatch(i, nil)
+}
+
+// claimTemporaryMatch optionally requires the original boot identity. A failed
+// browse must not consume a replacement record or one already taken by import.
+func (m *Service) claimTemporaryMatch(i int, expected *startedBoot) (startedBoot, bool) {
 	if m.Root == nil {
 		q, running, err := m.qemuOf(i)
 		if err != nil {
@@ -340,7 +346,7 @@ func (m *Service) claimTemporary(i int) (startedBoot, bool) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		e := r.entries[i]
-		if e == nil {
+		if e == nil || expected != nil && !sameStartedBoot(e.boot, *expected) {
 			return startedBoot{}, false
 		}
 		m.clearInMemoryEntryLocked(r, i)
@@ -364,10 +370,13 @@ func (m *Service) claimTemporary(i int) (startedBoot, bool) {
 	r := m.bootRegistry()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	m.clearInMemoryEntryLocked(r, i)
 
 	path := m.tempBootPath(i)
 	rec, valid, exists := readTempBootFile(path, i)
+	if expected != nil && (!valid || !sameStartedBoot(rec.toBoot(), *expected)) {
+		return startedBoot{}, false
+	}
+	m.clearInMemoryEntryLocked(r, i)
 	if !valid {
 		if exists {
 			removeIfExists(path, m.log())
@@ -474,6 +483,19 @@ func (m *Service) waitLauncherQemu(ctx context.Context, b startedBoot, stop func
 // releaseTemporary shuts down the browsing-started boot of i, if it is still that boot.
 func (m *Service) releaseTemporary(ctx context.Context, i int) {
 	if b, ok := m.claimTemporary(i); ok {
+		m.stopStarted(ctx, b)
+	}
+}
+
+// cleanFailedBrowse also runs when the request was canceled. For CLI callers
+// the process (and its timer) exits after returning the error, so finish now.
+func (m *Service) cleanFailedBrowse(boot startedBoot, failure error) {
+	if failure == nil || !boot.known() {
+		return
+	}
+	if b, ok := m.claimTemporaryMatch(boot.index, &boot); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
 		m.stopStarted(ctx, b)
 	}
 }

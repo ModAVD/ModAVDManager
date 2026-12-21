@@ -4,12 +4,16 @@ package gameimport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"modavd/internal/avd"
+	"modavd/internal/engine"
+	"modavd/internal/gamesource"
 	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -72,7 +76,7 @@ func TestTemporaryBootStopsOnlyItsOwnRound(t *testing.T) {
 	ctx := context.Background()
 
 	// Browsing starts it; closing the dialog shuts exactly that boot down.
-	if started, err := m.ensureInstanceRunning(ctx, 3); err != nil || !started {
+	if started, err := m.ensureInstanceRunning(ctx, 3); err != nil || !started.known() {
 		t.Fatalf("started=%v err=%v", started, err)
 	}
 	m.releaseTemporary(ctx, 3)
@@ -467,5 +471,99 @@ func TestTemporaryBootTimerRespectsCrossProcessClaimAndReplacement(t *testing.T)
 	}
 	if !m2.hasTemporary(3) {
 		t.Fatal("m1 stale timer removed replacement boot b2")
+	}
+}
+
+func TestFailedSourceBrowseOnlyStopsItsOwnBoot(t *testing.T) {
+	source := gamesource.Source{Kind: "modavd", Index: 3}
+	ours := host.Process{PID: 10, Created: 100}
+	other := host.Process{PID: 20, Created: 200}
+	errBrowse := errors.New("browse failed")
+	for _, tc := range []struct {
+		name      string
+		mode      string
+		wantStops []int
+		keepOther bool
+	}{
+		{name: "connect failure with a fresh boot", mode: "connect", wantStops: []int{3}},
+		{name: "app listing fails after connect", mode: "apps", wantStops: []int{3}},
+		{name: "file listing fails after connect", mode: "files", wantStops: []int{3}},
+		{name: "canceled after launch", mode: "cancel", wantStops: []int{3}},
+		{name: "initially running user boot", mode: "user"},
+		{name: "another browse already owns the running boot", mode: "preexisting", keepOther: true},
+		{name: "restarted by the user before cleanup", mode: "restart"},
+		{name: "new browser replaced ownership before cleanup", mode: "replace", keepOther: true},
+		{name: "the import already took the boot", mode: "claim"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stops := bootTestHooks(t)
+			bootRuns(ours)
+			m := newBootTestManager(t)
+			m.Instance = func(i int) (*avd.Instance, error) {
+				kind := engine.Classic
+				if i == 4 {
+					kind = engine.Next
+				}
+				return &avd.Instance{Index: i, Engine: kind}, nil
+			}
+			m.ReadInstanceEngine = func(int, string) (engine.Kind, error) { return engine.Next, nil }
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.mode == "user" || tc.mode == "preexisting" {
+				qemuScan = func([]int) map[int]host.Process {
+					return map[int]host.Process{3: other}
+				}
+				startForImport = func(*Service, context.Context, int, BootOptions) (StartOutcome, error) {
+					t.Fatal("started an already-running instance")
+					return StartOutcome{}, nil
+				}
+				if tc.mode == "preexisting" {
+					m.rememberTemporary(startedBoot{index: 3, qemu: other})
+				}
+			}
+			if tc.mode == "cancel" {
+				start := startForImport
+				startForImport = func(s *Service, ctx context.Context, i int, opt BootOptions) (StartOutcome, error) {
+					b, _ := start(s, ctx, i, opt)
+					cancel()
+					return b, errBrowse
+				}
+			}
+			setTestVar(t, &connectSourceInstance, func(*Service, context.Context, int) (importDevice, error) {
+				switch tc.mode {
+				case "cancel":
+					t.Fatal("connected after canceled start")
+				case "restart", "replace":
+					qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{3: other} }
+					if tc.mode == "replace" {
+						m.rememberTemporary(startedBoot{index: 3, qemu: other})
+					}
+				case "claim":
+					if got, ok := m.claimTemporary(3); !ok || got.qemu != ours {
+						t.Fatalf("import did not take original boot: %v %v", got, ok)
+					}
+				case "apps", "files":
+					return importDevice{exec: func(context.Context, ...string) (string, error) { return "", errBrowse }}, nil
+				}
+				return importDevice{}, errBrowse
+			})
+			var err error
+			if tc.mode == "files" {
+				_, err = m.SourceFiles(ctx, source, "com.example.game", "", 4)
+			} else {
+				_, err = m.BrowseSourceApps(ctx, source, 4)
+			}
+			if !errors.Is(err, errBrowse) || !slices.Equal(*stops, tc.wantStops) {
+				t.Fatalf("err=%v stops=%v, want original error and stops=%v", err, *stops, tc.wantStops)
+			}
+			if m.hasTemporary(3) != tc.keepOther {
+				t.Fatalf("unexpected temporary record state (want present=%v)", tc.keepOther)
+			}
+			if tc.keepOther {
+				if got, ok := m.claimTemporary(3); !ok || got.qemu != other {
+					t.Fatalf("did not retain the other browser's boot: %v %v", got, ok)
+				}
+			}
+		})
 	}
 }

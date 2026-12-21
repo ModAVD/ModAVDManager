@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"modavd/internal/appproxy"
+	"modavd/internal/buildinfo"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
@@ -67,10 +68,47 @@ type browseTimerEntry struct {
 
 func newDefaultBackend(r *root.Root, l *logx.Logger) backend {
 	base := managerBackend{emu.New(r, l)}
-	if cliPath := findRootCLI(r.Dir); cliPath != "" {
-		return cliBackend{managerBackend: base, cliPath: cliPath, log: l}
+	cliPath := findRootCLI(r.Dir)
+	if cliPath == "" {
+		return base
 	}
-	return base
+	if !rootCLIMatchesManager(cliPath, l) {
+		return base
+	}
+	return cliBackend{managerBackend: base, cliPath: cliPath, log: l}
+}
+
+// cliVersionChecks caches the version probe per CLI file (path, size, mtime), so a backend built for every job
+// does not start modavd.exe each time.
+var cliVersionChecks sync.Map // string -> bool
+
+// rootCLIMatchesManager is false when the packaged CLI is a different version from this manager: its newer
+// subcommands (free-index, device-options, ...) would all fail, so the manager keeps running them in-process.
+func rootCLIMatchesManager(cliPath string, l *logx.Logger) bool {
+	st, err := os.Stat(cliPath)
+	if err != nil {
+		return false
+	}
+	key := cliPath + "|" + strconv.FormatInt(st.Size(), 10) + "|" + strconv.FormatInt(st.ModTime().UnixNano(), 10)
+	if v, ok := cliVersionChecks.Load(key); ok {
+		return v.(bool)
+	}
+	ok := false
+	v, err := realCLIVersion(cliPath)
+	switch {
+	case err != nil:
+		if l != nil {
+			l.Warnf("读不出 %s 的版本，管理器改在自己进程里执行操作: %v", cliPath, err)
+		}
+	case v != buildinfo.Version:
+		if l != nil {
+			l.Warnf("%s 的版本（%s）和管理器（%s）不一样，管理器改在自己进程里执行操作", cliPath, v, buildinfo.Version)
+		}
+	default:
+		ok = true
+	}
+	cliVersionChecks.Store(key, ok)
+	return ok
 }
 
 func findRootCLI(rootDir string) string {

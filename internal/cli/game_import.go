@@ -17,7 +17,7 @@ import (
 	"modavd/internal/logx"
 )
 
-func runGameImport(c *cmdCtx) (any, error) {
+func runGameImport(c *cmdCtx) (_ any, failure error) {
 	if c.inv.cmd.name == "game-sources" {
 		// The external emulators need no root; this root's own instances are
 		// added when one is available. An explicitly given root that does not
@@ -95,9 +95,13 @@ func runGameImport(c *cmdCtx) (any, error) {
 	// unless --keep-browse is given.
 	if source.Kind == "modavd" && (c.inv.cmd.name == "game-apps" || c.inv.cmd.name == "game-files") && !c.inv.boolOpt("keep-browse") {
 		defer func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			m.EndSourceBrowse(cleanup, source)
+			// The operation itself cleans up its own failed start. Ending by
+			// index on error could stop a different browser's temporary boot.
+			if failure == nil {
+				cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				m.EndSourceBrowse(cleanup, source)
+			}
 		}()
 	}
 	switch c.inv.cmd.name {

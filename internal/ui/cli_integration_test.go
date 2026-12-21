@@ -18,6 +18,7 @@ import (
 
 	"modavd/internal/appproxy"
 	"modavd/internal/avd"
+	"modavd/internal/buildinfo"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
@@ -147,6 +148,10 @@ func seedOfflineInstance(t *testing.T, r *root.Root, index int, engineKind strin
 	} {
 		cfg.Set(kv[0], kv[1])
 	}
+	if p := root.CurrentPlatform(); p.Linux() && engineKind == "next" {
+		// The Linux manager only exposes its own Next Google Play image.
+		cfg.Set("image.sysdir.1", p.SystemImageDir)
+	}
 	if err := avd.WriteIni(avd.ConfigPath(r, index), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +208,25 @@ func TestCLIBackendRealCLIIntegration(t *testing.T) {
 	prebuilt := buildRealModavdBinary(t)
 	ctx := context.Background()
 	lifecycleSupported := root.CurrentPlatform().Supported()
+
+	t.Run("mismatched packaged CLI falls back in process", func(t *testing.T) {
+		r, err := root.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliPath := filepath.Join(r.Dir, "modavd")
+		if runtime.GOOS == "windows" {
+			cliPath = filepath.Join(r.Dir, "tools", "modavd.exe")
+		}
+		copyExecutable(t, prebuilt, cliPath)
+		old := buildinfo.Version
+		buildinfo.Version = "0.0.0-test-manager-different"
+		t.Cleanup(func() { buildinfo.Version = old })
+		backend := newDefaultBackend(r, nil)
+		if _, ok := backend.(managerBackend); !ok {
+			t.Fatalf("newDefaultBackend returned %T for a mismatched CLI, want managerBackend", backend)
+		}
+	})
 
 	t.Run("empty root queries", func(t *testing.T) {
 		_, b, _ := newRealCLIBackend(t, prebuilt)
@@ -400,19 +424,10 @@ func TestCLIBackendRealCLIIntegration(t *testing.T) {
 			t.Fatalf("FreeIndex with 0,2 = (%d, %v), want (3, nil)", idx, err)
 		}
 
-		// DeviceOptions works cross-platform for Next instance 0 on Next-capable hosts.
+		// Querying profiles does not require being able to boot this guest.
 		devOpts, err := b.DeviceOptions(ctx, 0)
-		if runtime.GOOS == "darwin" {
-			if errs.CodeOf(err) != errs.Unsupported {
-				t.Fatalf("DeviceOptions(0) on darwin err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.Unsupported)
-			}
-		} else {
-			if err != nil {
-				t.Fatalf("DeviceOptions(0) failed: %v", err)
-			}
-			if len(devOpts.DeviceProfiles) == 0 {
-				t.Fatalf("DeviceOptions(0) returned empty profiles: %+v", devOpts)
-			}
+		if err != nil || devOpts == nil || len(devOpts.DeviceProfiles) == 0 {
+			t.Fatalf("DeviceOptions(0) = (%+v, %v), want non-empty profiles", devOpts, err)
 		}
 		if _, err := b.DeviceOptions(ctx, 2); errs.CodeOf(err) != errs.Unsupported {
 			t.Fatalf("DeviceOptions(2 classic) err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.Unsupported)
@@ -451,8 +466,19 @@ func TestCLIBackendRealCLIIntegration(t *testing.T) {
 		}
 
 		listRes, err := b.List(ctx)
-		if err != nil || len(listRes.Instances) != 2 {
-			t.Fatalf("List = (%+v, %v), want 2 instances", listRes, err)
+		if err != nil || listRes == nil {
+			t.Fatalf("List failed: %v", err)
+		}
+		wantIndexes := []int{0, 2}
+		if root.CurrentPlatform().Linux() {
+			wantIndexes = []int{0} // Classic is not visible on Linux.
+		}
+		var indexes []int
+		for _, in := range listRes.Instances {
+			indexes = append(indexes, in.Index)
+		}
+		if !slices.Equal(indexes, wantIndexes) {
+			t.Fatalf("List indexes = %v, want %v", indexes, wantIndexes)
 		}
 
 		// Start on an instance without SDK preserves structured *errs.Error (code, advice, details).
@@ -527,11 +553,21 @@ func TestCLIBackendRealCLIIntegration(t *testing.T) {
 			}
 		}
 
-		// SetAppProxy / AppProxy round-trip on an instance supported on this host.
-		proxyIdx := 2
-		if runtime.GOOS == "linux" {
-			proxyIdx = 0
+		// Linux only exposes its Next stock image, which does not support
+		// changing per-app proxy rules. The read-only query still works.
+		if root.CurrentPlatform().Linux() {
+			if _, err := b.SetAppProxy(ctx, 0, appproxy.Change{Enabled: ptrBool(true)}); errs.CodeOf(err) != errs.Unsupported {
+				t.Fatalf("SetAppProxy(0) on Linux err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.Unsupported)
+			}
+			proxy, err := b.AppProxy(ctx, 0)
+			if err != nil || proxy == nil || proxy.Enabled {
+				t.Fatalf("AppProxy(0) on Linux = (%+v, %v), want proxy off", proxy, err)
+			}
+			return
 		}
+
+		// SetAppProxy / AppProxy round-trip on the classic fixture.
+		proxyIdx := 2
 		proxyAddr := startLocalConnectProxy(t)
 		_, proxyPort, err := net.SplitHostPort(proxyAddr)
 		if err != nil {

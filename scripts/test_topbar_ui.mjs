@@ -238,9 +238,9 @@ test('game import hint says a local instance moves the whole directories', async
 // so; an answer for an older tick is dropped; a request that fails only leaves the line out. The page's own words.
 const tstub = { t: (text, vars) => vars ? text.replace(/\{(\w+)\}/g, (_, k) => vars[k]) : text };
 
-async function estimateDialog({ estimate, rows, players = [{ kind: 'modavd', index: 1, name: 'Local' }] } = {}) {
+async function estimateDialog({ estimate, rows, browse, players = [{ kind: 'modavd', index: 1, name: 'Local' }] } = {}) {
   const r = { dialogs: [], toasts: [], errors: [], imports: [] };
-  const estimates = [];
+  const estimates = [], ends = [];
   const apps = [
     { package: 'a.game', name: 'A', apk_bytes: 1000, resource_bytes: 9000 },
     { package: 'b.game', name: 'B', apk_bytes: 100, resource_bytes: 0 },
@@ -263,6 +263,8 @@ async function estimateDialog({ estimate, rows, players = [{ kind: 'modavd', ind
           estimates.push({ body: JSON.parse(JSON.stringify(body)), signal: opts?.signal });
           return estimate(estimates.length - 1);
         }
+        if (url === '/api/game-sources/browse/end') { ends.push(body); return {}; }
+        if (body.package == null && browse) return browse();
         if (body.package == null && rows) return rows;
         if (body.player === 'modavd') return apps;
         return body.package == null ? ['a.game', 'b.game'] : resources.get(body.path);
@@ -275,7 +277,7 @@ async function estimateDialog({ estimate, rows, players = [{ kind: 'modavd', ind
   source.value = '0';
   await source.onchange();
   return {
-    r, estimates, source, body,
+    r, estimates, ends, source, body,
     bodies: () => estimates.map(e => e.body),
     eta: all(body).find(el => el.className.includes('game-import-eta')),
     tick(index, checked = true) {
@@ -290,6 +292,22 @@ async function estimateDialog({ estimate, rows, players = [{ kind: 'modavd', ind
   };
 }
 const mumuPlayers = [{ kind: 'mumu', index: 2, installation: 'fixture', name: 'Source' }];
+
+
+test('game import ends only a successful local browse', async () => {
+  for (const [kind, fails, wanted] of [['modavd', true, 0], ['modavd', false, 1], ['mumu', false, 0]]) {
+    const d = await estimateDialog({
+      players: [{ kind, index: 1, name: 'Source' }],
+      browse: async () => {
+        if (fails) throw new Error('listing failed');
+        return []; // A successful empty local browse still needs cleanup.
+      },
+    });
+    d.r.dialogs[0].close();
+    assert.equal(d.ends.length, wanted, kind + ' fails=' + fails);
+    if (wanted) assert.equal(d.ends[0].source, 1);
+  }
+});
 
 test('game import confirm step shows the time of the ticked apps of a local source', async () => {
   const d = await estimateDialog({ estimate: async () => ({ seconds: 300 }) });

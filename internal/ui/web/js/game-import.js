@@ -147,11 +147,13 @@ export async function openGameImport(i) {
     if (!source.value) return;
     list.textContent = t('正在读取源实例的应用…');
     const selectedSource = origin();
-    browsing = selectedSource;
     try {
       // target: a local ModAVD source is only started for a target the import can go into.
       const packages = await request('POST', '/api/game-sources/browse', { ...selectedSource, target: i, names: true }, { signal });
       if (signal.aborted) return;
+      // Failed requests clean up only the boot they started on the back end.
+      // A successful local browse is the one this dialog is responsible for ending.
+      if (selectedSource.player === 'modavd') browsing = selectedSource;
       list.replaceChildren();
       if (!packages.length) list.textContent = t('没有第三方应用');
       for (const item of packages) {

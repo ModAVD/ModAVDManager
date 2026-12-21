@@ -220,11 +220,12 @@ func (m *Service) SourceApps(ctx context.Context, source gamesource.Source, targ
 	return m.sourceApps(ctx, source, target, appNames)
 }
 
-func (m *Service) sourceApps(ctx context.Context, source gamesource.Source, target int, names appNameLookup) ([]ImportApp, error) {
+func (m *Service) sourceApps(ctx context.Context, source gamesource.Source, target int, names appNameLookup) (_ []ImportApp, failure error) {
 	if source.Kind != "modavd" {
 		return nil, errs.New(errs.Unsupported, "只有本机 ModAVD 实例能列出可搬的应用")
 	}
-	d, err := m.gameSource(ctx, source, target)
+	d, boot, err := m.localGameSource(ctx, source, target, true)
+	defer func() { m.cleanFailedBrowse(boot, failure) }()
 	if err != nil {
 		return nil, err
 	}
@@ -297,24 +298,17 @@ func (m *Service) EstimateImportGames(ctx context.Context, target int, source ga
 	return m.importEstimate(source, target, apps), nil
 }
 
-// ensureInstanceRunning starts instance i headless when it is off. false: it was already running.
-// A boot started here is recorded (game_import_boot.go), so a browse end or an import can shut that boot down.
-func (m *Service) ensureInstanceRunning(ctx context.Context, i int) (bool, error) {
-	if _, ok, err := m.qemuOf(i); err != nil {
-		return false, err
-	} else if ok {
-		return false, nil
+// ensureInstanceRunning starts instance i headless when it is off and records
+// only the boot it launched. A canceled start can still leave a boot to clean up.
+func (m *Service) ensureInstanceRunning(ctx context.Context, i int) (startedBoot, error) {
+	if _, ok, err := m.qemuOf(i); err != nil || ok {
+		return startedBoot{}, err
 	}
 	b, ok, err := m.startTemporary(ctx, i, BootOptions{Headless: true, NoBridge: true})
 	if ok {
-		// Even a canceled start may have left the launcher (or qemu) running: the record lets the browse end
-		// or the idle timer shut exactly that boot down.
 		m.rememberTemporary(b)
 	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
+	return b, err
 }
 
 // connectInstance connects to instance i's own adb port and waits for Android.
