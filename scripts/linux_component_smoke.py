@@ -11,6 +11,54 @@ import time
 from urllib.parse import unquote, urlsplit
 
 
+
+def group_has_running_members(pgid):
+    # Adopted grandchildren may remain as zombies until init reaps them; they
+    # can no longer touch the smoke profile. stat's comm can contain spaces or ')'.
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            state, _, group, session, *_ = (entry / "stat").read_text(errors="replace").rsplit(")", 1)[1].split()
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        if group == session == str(pgid) and state not in ("Z", "X"):
+            return True
+    return False
+
+
+def wait_for_group(pgid, timeout):
+    deadline = time.monotonic() + timeout
+    while group_has_running_members(pgid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def stop_manager(proc):
+    # Let the Manager close its window and WebKit connections normally first.
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=12)
+    finally:
+        # The direct Manager may already have exited while the GTK window,
+        # WebKit helpers, or xdg-open are still using the isolated profile.
+        # Popen created this session, so neither Xvfb nor DBus belongs to it.
+        if group_has_running_members(proc.pid):
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(proc.pid, sig)
+                except ProcessLookupError:
+                    break
+                if wait_for_group(proc.pid, 2):
+                    break
+            else:
+                raise RuntimeError("manager smoke process group did not stop")
+        proc.wait(timeout=2)
+
+
 def smoke(exe, work, screenshot=None):
     work.mkdir()
     home, root = work / "home", work / "root"
@@ -35,7 +83,8 @@ def smoke(exe, work, screenshot=None):
                    HTTP_PROXY=local_proxy, HTTPS_PROXY=local_proxy, ALL_PROXY=local_proxy,
                    NO_PROXY="localhost,127.0.0.1,::1", WEBKIT_DISABLE_DMABUF_RENDERER="1")
     for browser in (False, True):
-        proc = subprocess.Popen([str(exe), "--root", str(root), *(["--browser"] if browser else [])], cwd=work, env=env)
+        proc = subprocess.Popen([str(exe), "--root", str(root), *(["--browser"] if browser else [])],
+                                cwd=work, env=env, start_new_session=True)
         try:
             until = time.monotonic() + 35
             while time.monotonic() < until:
@@ -72,9 +121,13 @@ def smoke(exe, work, screenshot=None):
             else:
                 raise RuntimeError("did not observe the selected manager mode")
         finally:
-            if proc.poll() is None:
-                proc.send_signal(signal.SIGTERM)
-                proc.wait(timeout=12)
+            smoke_error = sys.exception()
+            try:
+                stop_manager(proc)
+            except Exception as cleanup_error:
+                if smoke_error is None:
+                    raise
+                smoke_error.add_note(f"manager teardown also failed: {cleanup_error}")
     if screenshot is not None:
         # No package metadata/SDK in this synthetic root. Check the shipped CLI, without printing settings or paths.
         check_args = [str(exe.with_name("modavd")), "--root", str(root), "update"]

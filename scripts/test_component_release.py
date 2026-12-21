@@ -3,17 +3,20 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 import zipfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import component_release as r
+import linux_component_smoke as smoke
 from prepare_component_version import prepare
 
 
@@ -388,6 +391,46 @@ class ReleaseTest(unittest.TestCase):
         for line in workflow.splitlines():
             if "uses: " in line:
                 self.assertRegex(line, r"@[a-f0-9]{40}\b")
+
+
+
+class LinuxSmokeTeardownTest(unittest.TestCase):
+    def test_terminates_then_kills_only_owned_group_after_leader_exit(self):
+        proc = Mock(pid=31415)
+        proc.poll.return_value = 0
+        with (patch.object(smoke, "group_has_running_members", return_value=True),
+              patch.object(smoke, "wait_for_group", side_effect=[False, True]),
+              patch.object(signal, "SIGKILL", 9, create=True),
+              patch.object(smoke.os, "killpg", create=True) as kill_group):
+            smoke.stop_manager(proc)
+        proc.terminate.assert_not_called()
+        proc.wait.assert_called_once_with(timeout=2)
+        self.assertEqual(kill_group.call_args_list, [
+            call(31415, signal.SIGTERM), call(31415, 9)
+        ])
+
+    @unittest.skipUnless(sys.platform == "linux", "needs Linux process groups and /proc")
+    def test_stops_grandchild_when_manager_has_exited(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = Path(tmp) / "ready"
+            child = (
+                "import signal,sys,time; "
+                "from pathlib import Path; "
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                "Path(sys.argv[1]).touch(); time.sleep(30)"
+            )
+            parent = "import subprocess,sys; subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]])"
+            proc = subprocess.Popen([sys.executable, "-c", parent, child, str(ready)], start_new_session=True)
+            try:
+                self.assertEqual(proc.wait(timeout=5), 0)
+                until = time.monotonic() + 5
+                while not ready.exists() and time.monotonic() < until:
+                    time.sleep(0.05)
+                self.assertTrue(ready.exists())
+                self.assertTrue(smoke.group_has_running_members(proc.pid))
+            finally:
+                smoke.stop_manager(proc)
+            self.assertFalse(smoke.group_has_running_members(proc.pid))
 
 
 if __name__ == "__main__":
