@@ -1293,7 +1293,7 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
 // ---- the page itself: index.html, app.js, app.css, dom.js
 
 test('home shows only B, first from the list then from /api/info; an unknown B hides the label', async () => {
-  const elements = new Map(), S = { list: null, info: null, conn: 'open' };
+  const elements = new Map(), S = { list: null, info: null, conn: 'open', pending: {} };
   const get = id => {
     if (!elements.has(id)) {
       const el = new Element('span');
@@ -1309,7 +1309,7 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
   await load('app.js', {
     'i18n.js': { t: x => x, translateStatic: noop },
     'dom.js': { ...dom, hydrateIcons: noop },
-    'store.js': { S, subscribe: fn => { render = fn; }, update: () => render() },
+    'store.js': { S, subscribe: fn => { render = fn; }, update: () => render(), lastJob: noop, instanceArchiveOffered: () => false },
     'api.js': { api: { get: route => {
       routes.push(route);
       if (route === '/api/info') return info;
