@@ -164,21 +164,29 @@ func planOf(v *jsonord.Value) rootPlan {
 var communityComponents = []string{"community_nuxtui", "community_flutter"}
 
 // communityFiles is every file the old manifest's community manager components registered, lower-cased for the
-// case-insensitive path comparison planRootFiles already uses. A missing or malformed components entry adds nothing:
-// a manifest that does not register them plans exactly as before.
-func communityFiles(m *jsonord.Obj) map[string]bool {
+// case-insensitive path comparison planRootFiles already uses. An entry counts only when it matches the manifest's
+// own files entry (size and SHA-256), as the packaging check requires. A missing or malformed component adds
+// nothing: such a manifest plans exactly as before.
+func communityFiles(m *jsonord.Obj, files map[string]fileSpec) map[string]bool {
 	kept := map[string]bool{}
 	components := m.Get("components")
 	if components.Kind() != jsonord.Object {
 		return kept
 	}
+	listed := map[string]fileSpec{}
+	for rel, spec := range files {
+		listed[strings.ToLower(rel)] = spec
+	}
 	for _, name := range communityComponents {
-		files := components.Obj().Get(name).Obj().Get("files")
-		if files.Kind() != jsonord.Object {
+		registered, err := manifestFiles(components.Obj().Get(name).Obj())
+		if err != nil {
 			continue
 		}
-		for _, rel := range files.Obj().Keys() {
-			kept[strings.ToLower(rel)] = true
+		for rel, spec := range registered {
+			key := strings.ToLower(rel)
+			if own, ok := listed[key]; ok && own == spec {
+				kept[key] = true
+			}
 		}
 	}
 	return kept
@@ -203,7 +211,7 @@ func (l layout) planRootFiles() (rootPlan, error) {
 	}
 	if m, ok := readManifest(filepath.Join(l.root, manifestName)); ok {
 		if files, err := manifestFiles(m); err == nil {
-			community := communityFiles(m)
+			community := communityFiles(m, files)
 			old := []string{manifestName}
 			for rel := range files {
 				if !strings.HasPrefix(strings.ToLower(rel), "sdk/emulator/") {

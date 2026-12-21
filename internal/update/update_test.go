@@ -454,6 +454,9 @@ func TestPlanRootFilesCommunityComponentsUnchanged(t *testing.T) {
 		"components not an object": "broken",
 		"component not an object":  map[string]any{"community_nuxtui": "broken"},
 		"files not an object":      map[string]any{"community_nuxtui": map[string]any{"files": "broken"}},
+		"malformed entry":          map[string]any{"community_nuxtui": map[string]any{"files": map[string]any{"ModAVD-NuxtUI(beta).exe": nil}}},
+		"entry differs from files": map[string]any{"community_nuxtui": map[string]any{
+			"files": map[string]any{"ModAVD-NuxtUI(beta).exe": map[string]any{"size": 1, "sha256": strings.Repeat("0", 64)}}}},
 		"other component": map[string]any{"community_other": map[string]any{
 			"files": map[string]any{"ModAVD-NuxtUI(beta).exe": map[string]any{"size": 1, "sha256": strings.Repeat("0", 64)}}}},
 	}
