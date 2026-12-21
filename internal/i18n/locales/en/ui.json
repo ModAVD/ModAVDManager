@@ -1,6 +1,4 @@
 {
-  "读不出 %s 的版本，管理器改在自己进程里执行操作: %v": "Could not read the version of %s; the manager will run operations in its own process: %v",
-  "%s 的版本（%s）和管理器（%s）不一样，管理器改在自己进程里执行操作": "The version of %s (%s) differs from the manager (%s); the manager will run operations in its own process",
   "来源实例的方案已变化，请重新选择": "The source profiles have changed. Select the profile again.",
   "请重新确认导出范围": "Confirm the export selection again",
   "修改应用 root 设置": "Change root access for apps",
@@ -348,6 +346,8 @@
   "创建命令行输出管道失败": "Failed to create command-line output pipe",
   "创建命令行错误管道失败": "Failed to create command-line error pipe",
   "启动命令行工具失败: %v": "Failed to launch command-line tool: %v",
+  "读不出 %s 的版本，管理器改在自己进程里执行操作: %v": "Could not read the version of %s; the manager will run operations in its own process: %v",
+  "%s 的版本（%s）和管理器（%s）不一样，管理器改在自己进程里执行操作": "The version of %s (%s) differs from the manager (%s); the manager will run operations in its own process",
   "解析命令行输出失败": "Failed to parse command-line output",
   "命令行执行失败": "Command-line execution failed",
   "编码游戏列表失败": "Failed to encode game list",

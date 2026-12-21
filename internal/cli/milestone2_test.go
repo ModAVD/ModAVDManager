@@ -583,12 +583,20 @@ func TestMilestone2NewCommands(t *testing.T) {
 		}
 	}
 
-	// proxy-suggest & proxy-probe need no root
-	h = newHarness()
-	h.rootErr = errs.New(errs.NotFound, "没有根目录")
-	if r := h.run(t, nil, "proxy-suggest", "--json", "--root", `Z:\nowhere`); r.code != 0 || h.newCalls != 0 {
-		t.Fatalf("proxy-suggest: code=%d newCalls=%d stdout=%s stderr=%s", r.code, h.newCalls, r.stdout, r.stderr)
-	}
+	// proxy-suggest & proxy-probe need no root.
+	t.Run("proxy-suggest without root", func(t *testing.T) {
+		// A configured SOCKS5 address is suggested without a network probe.
+		t.Setenv("ALL_PROXY", "socks5://127.0.0.1:17890")
+		h := newHarness()
+		h.rootErr = errs.New(errs.NotFound, "没有根目录")
+		r := h.run(t, nil, "proxy-suggest", "--json", "--root", `Z:\nowhere`)
+		if r.code != 0 || h.newCalls != 0 {
+			t.Fatalf("proxy-suggest: code=%d newCalls=%d stdout=%s stderr=%s", r.code, h.newCalls, r.stdout, r.stderr)
+		}
+		if data := envelope(t, r.stdout)["data"].(map[string]any); data["server"] != "socks5://10.0.2.2:17890" {
+			t.Fatalf("proxy-suggest data = %v", data)
+		}
+	})
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
