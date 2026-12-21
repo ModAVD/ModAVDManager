@@ -39,7 +39,7 @@ func (c *Cache) Collect(ctx context.Context, initVersion, keep int) ([]string, e
 	var problems error
 	for _, entry := range entries {
 		if err = ctx.Err(); err != nil {
-			return nil, err
+			return nil, errors.Join(problems, err)
 		}
 		id := entry.Name()
 		if match := orphanName.FindStringSubmatch(id); entry.IsDir() && match != nil {
@@ -96,7 +96,7 @@ func (c *Cache) Collect(ctx context.Context, initVersion, keep int) ([]string, e
 			removed = append(removed, item.id)
 		}
 	}
-	return removed, problems
+	return removed, errors.Join(problems, ctx.Err())
 }
 
 func (c *Cache) evict(ctx context.Context, item candidate) (bool, error) {

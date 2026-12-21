@@ -285,7 +285,7 @@ func (c *Cache) build(ctx context.Context, k Key, g Guest, fresh *verifiedDisk) 
 	if err != nil {
 		return err
 	}
-	if err = syncFile(f); err != nil {
+	if err = posix.SyncFile(f); err != nil {
 		return err
 	}
 	b, err := json.Marshal(seal)
@@ -297,7 +297,7 @@ func (c *Cache) build(ctx context.Context, k Key, g Guest, fresh *verifiedDisk) 
 		return err
 	}
 	if _, err = rec.Write(b); err == nil {
-		err = syncFile(rec)
+		err = posix.SyncFile(rec)
 	}
 	if err = errors.Join(err, rec.Close()); err != nil {
 		return err
@@ -335,7 +335,7 @@ func (c *Cache) build(ctx context.Context, k Key, g Guest, fresh *verifiedDisk) 
 			return errors.Join(err, restore)
 		}
 		if undo := renameNoReplace(final, staging); undo != nil {
-			return errors.Join(err, undo, tree.Chmod(0500))
+			return errors.Join(err, undo, tree.Chmod(0500), tree.Sync(), syncDir(c.dir))
 		}
 		tmp = staging
 		return errors.Join(err, syncDir(c.dir))

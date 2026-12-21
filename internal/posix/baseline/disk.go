@@ -238,7 +238,7 @@ func (d diskOps) derive(ctx context.Context, src *os.File, seal receipt, target 
 	if err = dst.Chmod(0600); err != nil {
 		return "", err
 	}
-	if err = syncFile(dst); err != nil {
+	if err = posix.SyncFile(dst); err != nil {
 		return "", err
 	}
 	if info, err = dst.Stat(); err != nil {

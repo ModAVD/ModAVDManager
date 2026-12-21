@@ -25,6 +25,6 @@ This draft uses synthetic Settings artifacts to exercise the cache, eviction and
 go test -race -count=1 ./internal/posix/baseline
 ```
 
-The default suite uses synthetic disks and also checks real cloning on APFS. The [dedicated Linux check](../../../.github/workflows/baseline-ext4.yml) builds pinned e2fsprogs, sets `MODAVD_TEST_E2FSPROGS` and runs `TestAndroidExt4`. To run it locally, point this variable at a trusted build containing `misc/mke2fs`, `e2fsck/e2fsck` and `debugfs/debugfs`. The test checks the directory tree and uses `debugfs` to compare both files byte for byte. It skips when the variable is unset.
+The default suite uses synthetic disks and also checks real cloning on APFS. The [dedicated Linux check](../../../.github/workflows/baseline-ext4.yml) builds pinned e2fsprogs, sets `MODAVD_TEST_E2FSPROGS` and runs `TestAndroidExt4`. To run it locally, point this variable at a trusted build containing `misc/mke2fs`, `e2fsck/e2fsck` and `debugfs/debugfs`. The test checks the directory tree and uses `debugfs stat` to verify mode `0644` and UID and GID `1000` for both files. It reads the files back and compares them byte for byte. It skips when the variable is unset.
 
 Integration still needs a qcow2 design, verified SELinux labels and guest profiles, and real Android 35 measurements of boot, identity isolation and load time.

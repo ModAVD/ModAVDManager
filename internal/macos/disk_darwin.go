@@ -119,7 +119,7 @@ func ReplaceFileDurable(src, dst string) error {
 	if err != nil || !plainSingleFile(oldInfo) {
 		return fmt.Errorf("原数据盘不是独立普通文件: %s", dst)
 	}
-	if err := SyncFile(f); err != nil {
+	if err := posix.SyncFile(f); err != nil {
 		return fmt.Errorf("刷新整理副本失败: %w", err)
 	}
 	a, b := C.CString(filepath.Base(src)), C.CString(filepath.Base(dst))

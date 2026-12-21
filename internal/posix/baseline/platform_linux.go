@@ -3,10 +3,7 @@ package baseline
 import (
 	"modavd/internal/linux"
 	"modavd/internal/posix"
-	"os"
 )
-
-func syncFile(f *os.File) error { return f.Sync() }
 
 // Use a fresh sparse disk and require atomic no-replace publication.
 // No assumption about reflink support on the destination filesystem.

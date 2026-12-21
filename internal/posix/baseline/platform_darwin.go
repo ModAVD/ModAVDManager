@@ -3,10 +3,7 @@ package baseline
 import (
 	"modavd/internal/macos"
 	"modavd/internal/posix"
-	"os"
 )
-
-func syncFile(f *os.File) error { return macos.SyncFile(f) }
 
 const Clone Method = "apfs_clone"
 

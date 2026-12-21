@@ -189,14 +189,24 @@ func (g *androidGuest) Build(ctx context.Context, k Key, path string) (string, e
 	return g.authenticate(k, sum), ctx.Err()
 }
 
+// Truncate diagnostics, never the pipe. A verbose formatter must be able
+// to finish even when we already have enough text to report its exit.
+type toolLog []byte
+
+func (b *toolLog) Write(p []byte) (int, error) {
+	const limit = 16 << 10
+	*b = append(*b, p[:min(len(p), limit-len(*b))]...)
+	return len(p), nil
+}
+
 func runTool(ctx context.Context, dir, path string, limit time.Duration, args ...string) error {
 	run, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := posix.BoundCommand(run, path, args...)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + dir, "TMPDIR=" + dir, "MKE2FS_CONFIG=/dev/null", "E2FSCK_CONFIG=/dev/null"}
-	var diagnostics bytes.Buffer
-	cmd.Stderr = &limitedExport{&diagnostics, 16384}
+	var diagnostics toolLog
+	cmd.Stderr = &diagnostics
 	err := cmd.Run()
 	if run.Err() != nil {
 		return run.Err()
@@ -205,11 +215,12 @@ func runTool(ctx context.Context, dir, path string, limit time.Duration, args ..
 		return nil
 	}
 	var status *exec.ExitError
-	if !errors.As(err, &status) && !errors.Is(err, ErrIsolation) {
+	if !errors.As(err, &status) {
 		return err
 	}
+	message := strings.ToLower(string(diagnostics))
 	for _, code := range []syscall.Errno{syscall.ENOSPC, syscall.EIO, syscall.EACCES, syscall.EPERM, syscall.EROFS, syscall.EDQUOT} {
-		if strings.Contains(strings.ToLower(diagnostics.String()), code.Error()) {
+		if strings.Contains(message, code.Error()) {
 			return code
 		}
 	}

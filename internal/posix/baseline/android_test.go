@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -161,7 +162,9 @@ func TestAndroidExt4(t *testing.T) {
 	must(t, err)
 	l.Close()
 	inspect := func(command string) string {
-		out, err := exec.CommandContext(ctx, filepath.Join(dir, "debugfs/debugfs"), "-R", command, filepath.Join(dst, diskName)).Output()
+		cmd := exec.CommandContext(ctx, filepath.Join(dir, "debugfs/debugfs"), "-R", command, filepath.Join(dst, diskName))
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		out, err := cmd.Output()
 		must(t, err)
 		return string(out)
 	}
@@ -171,17 +174,23 @@ func TestAndroidExt4(t *testing.T) {
 	if files := inspect("ls -p /dalvik-cache/arm64"); !strings.Contains(files, sampleART+"dex") || !strings.Contains(files, sampleART+"vdex") {
 		t.Fatal(files)
 	}
+	mode := regexp.MustCompile(`\bType:\s+regular\s+Mode:\s+0644\b`)
+	owner := regexp.MustCompile(`\bUser:\s+1000\s+Group:\s+1000\b`)
 	expected := tar.NewReader(bytes.NewReader(sampleArchive(t, sampleART+"dex", sampleART+"vdex")))
 	for range 2 {
 		entry, err := expected.Next()
 		must(t, err)
 		want, err := io.ReadAll(expected)
 		must(t, err)
-		got := inspect("cat /dalvik-cache/arm64/" + entry.Name)
+		path := "/dalvik-cache/arm64/" + entry.Name
+		if stat := inspect("stat " + path); !mode.MatchString(stat) || !owner.MatchString(stat) {
+			t.Fatalf("%s: unexpected mode or owner: %s", entry.Name, stat)
+		}
+		got := inspect("cat " + path)
 		if !bytes.Equal([]byte(got), want) {
 			t.Fatalf("%s: read %d bytes, expected %d matching bytes", entry.Name, len(got), len(want))
 		}
-		t.Logf("%s: matched %d bytes", entry.Name, len(want))
+		t.Logf("%s: matched %d bytes, mode 0644, uid:gid 1000:1000", entry.Name, len(want))
 	}
 	l, err = c.Acquire(ctx, k, android(1))
 	must(t, err)
@@ -216,6 +225,29 @@ func TestAndroidExt4(t *testing.T) {
 	if _, err = c.Acquire(ctx, k, g); !errors.Is(err, ErrIsolation) {
 		t.Fatal("accepted changed disk", err)
 	}
+}
+
+func TestToolDrainsVerboseDiagnostics(t *testing.T) {
+	var log toolLog
+	for range 8 {
+		n, err := log.Write(bytes.Repeat([]byte("x"), 4097))
+		if n != 4097 || err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	if len(log) != 16<<10 {
+		t.Fatal("diagnostic size", len(log))
+	}
+	const child = "baseline-noisy-child"
+	if os.Args[len(os.Args)-1] == child {
+		_, err := io.WriteString(os.Stderr, strings.Repeat("diagnostic\n", 1<<15))
+		must(t, err)
+		return
+	}
+	exe, err := os.Executable()
+	must(t, err)
+	must(t, runTool(t.Context(), t.TempDir(), exe, 15*time.Second,
+		"-test.run=^TestToolDrainsVerboseDiagnostics$", "--", child))
 }
 
 func TestToolTimeoutKeepsContextError(t *testing.T) {

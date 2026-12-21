@@ -25,6 +25,6 @@
 go test -race -count=1 ./internal/posix/baseline
 ```
 
-默认用例使用合成磁盘，APFS 上另测真实克隆。[Linux 专项检查](../../../.github/workflows/baseline-ext4.yml) 编译固定版本的 e2fsprogs，设置 `MODAVD_TEST_E2FSPROGS` 并运行 `TestAndroidExt4`。也可手动将该变量指向含有 `misc/mke2fs`、`e2fsck/e2fsck` 和 `debugfs/debugfs` 的可信构建目录。用例会核对目录，并用 `debugfs` 读回两份文件逐字节比较。未设置变量时该用例跳过。
+默认用例使用合成磁盘，APFS 上另测真实克隆。[Linux 专项检查](../../../.github/workflows/baseline-ext4.yml) 编译固定版本的 e2fsprogs，设置 `MODAVD_TEST_E2FSPROGS` 并运行 `TestAndroidExt4`。也可手动将该变量指向含有 `misc/mke2fs`、`e2fsck/e2fsck` 和 `debugfs/debugfs` 的可信构建目录。用例会核对目录，用 `debugfs stat` 检查两份文件的权限为 `0644`、用户和组均为 `1000`，再读回文件逐字节比较。未设置变量时该用例跳过。
 
 合入实例流程前，仍需核对 qcow2 磁盘契约、SELinux 标记和不同客体环境，在真实 Android 35 上验证启动、身份隔离和加载耗时。
