@@ -41,7 +41,7 @@ type Store struct {
 
 func (s *Store) control(name string) string { return filepath.Join(s.base, "control", name) }
 
-func syncDirectory(dir *os.File) error { return dir.Sync() }
+func syncDirectory(dir *os.File) error { return posix.SyncFile(dir) }
 
 func openDirectory(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
@@ -49,12 +49,12 @@ func openDirectory(path string) (*os.File, error) {
 		return nil, err
 	}
 	info, err := f.Stat()
-	if err != nil || info.Mode().Perm()&0022 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+	if err == nil {
+		err = checkDirectory(path, info)
+	}
+	if err != nil {
 		f.Close()
-		if err != nil {
-			return nil, err
-		}
-		return nil, fmt.Errorf("unsafe installation directory %s", path)
+		return nil, err
 	}
 	return f, nil
 }
@@ -64,6 +64,10 @@ func privateDir(path string) error {
 	if err != nil {
 		return err
 	}
+	return checkDirectory(path, info)
+}
+
+func checkDirectory(path string, info os.FileInfo) error {
 	if !info.IsDir() || info.Mode().Perm()&0022 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return fmt.Errorf("unsafe installation directory %s", path)
 	}

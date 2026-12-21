@@ -34,10 +34,14 @@ func (s *Store) rollback(ctx context.Context, st *state) error {
 		seen[ref.ID] = true
 		check := s.verify(ctx, *ref)
 		var evidence Evidence
-		if check != nil && (!errors.As(check, &evidence) || !evidence.valid()) {
-			return check
+		writeCtx := ctx
+		if check != nil {
+			if !errors.As(check, &evidence) || !evidence.valid() {
+				return check
+			}
+			writeCtx = context.WithoutCancel(ctx)
 		}
-		err = s.change(ctx, func(current *state) (bool, error) {
+		err = s.change(writeCtx, func(current *state) (bool, error) {
 			if current.RecordID != st.RecordID || current.Pending != nil {
 				return false, ErrStale
 			}

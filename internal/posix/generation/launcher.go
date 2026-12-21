@@ -86,7 +86,8 @@ func (s *Store) RecordActiveFault(ctx context.Context, id, commit string, e Evid
 // may try a previously rejected pair again. On rejection the returned
 // selection can still describe a healthy fallback. A local error ends the
 // pending operation without rejecting the pair. Call Activate again to
-// retry it or to select a different pair.
+// retry it or to select a different pair. A new upgrade after a local
+// error starts with a fresh attempt budget, even after an earlier timeout.
 func (s *Store) Activate(ctx context.Context, r Ref, retry bool) (Selection, error) {
 	if !r.valid() {
 		return Selection{}, ErrInvalid
@@ -277,7 +278,10 @@ func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 	}
 	reserved, err := s.reserve(ctx, p)
 	if err != nil {
-		if errors.Is(err, ErrUnconfirmed) || errors.Is(err, ErrStale) {
+		// A busy lock or an unreadable state cannot be fixed by taking
+		// the same lock again to abandon an unspent reservation.
+		if errors.Is(err, ErrUnconfirmed) || errors.Is(err, ErrStale) || errors.Is(err, ErrBusy) ||
+			errors.Is(err, ErrUpgrade) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrBlocked) {
 			return Selection{}, err
 		}
 		return Selection{}, s.abandon(ctx, p, false, err)
@@ -331,14 +335,28 @@ func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 	return s.runPending(ctx, next)
 }
 
+// checkActive is for explicit recovery only. Persist a verified fault
+// against the exact commit even when cancellation races verification.
+// A concurrent commit or a recorded fault requires a fresh state read.
+func (s *Store) checkActive(ctx context.Context, st *state) (result Selection, reread bool, err error) {
+	result, check := s.resolve(ctx, st)
+	var e Evidence
+	if !errors.As(check, &e) || !e.valid() {
+		return result, false, check
+	}
+	err = s.RecordActiveFault(context.WithoutCancel(ctx), st.Active.ID, *st.CommitID, e)
+	if err != nil && !errors.Is(err, ErrStale) {
+		return Selection{}, false, err
+	}
+	return Selection{}, true, nil
+}
+
 // Recover is allowed only for an interactive bootstrap or explicit recovery.
 // The common healthy cold path works even on a read-only installation.
 func (s *Store) Recover(ctx context.Context) (Selection, error) {
 	st, err := s.state()
 	if err == nil && st.Pending == nil && st.Active != nil && !st.bad(st.Active.ID) {
-		result, check := s.resolve(ctx, st)
-		var e Evidence
-		if check == nil || !errors.As(check, &e) || !e.valid() {
+		if result, reread, check := s.checkActive(ctx, st); !reread {
 			return result, check
 		}
 	}
@@ -383,31 +401,27 @@ func (s *Store) advance(ctx context.Context) (Selection, error) {
 			continue
 		}
 		if st.Active != nil && !st.bad(st.Active.ID) {
-			result, check := s.resolve(ctx, st)
-			if check == nil {
-				cp, err := s.usableCheckpoint()
-				if err != nil {
-					return Selection{}, err
-				}
-				if rejected != nil {
-					result.Warning = "candidate_rejected"
-				} else if cp == nil || cp.CommitID != result.CommitID || cp.LastKnownGood != result.Generation {
-					// Explicit activation can repair a lagging checkpoint. The
-					// read-only ResolveDefault and healthy Recover paths never do.
-					if err := s.refresh(ctx, result.CommitID); err != nil {
-						result.Warning = "checkpoint_not_refreshed"
-					}
-				}
-				return result, nil
-			}
-			var e Evidence
-			if !errors.As(check, &e) || !e.valid() {
-				return Selection{}, check
-			}
-			if err = s.RecordActiveFault(ctx, st.Active.ID, *st.CommitID, e); err != nil && !errors.Is(err, ErrStale) {
+			result, reread, err := s.checkActive(ctx, st)
+			if err != nil {
 				return Selection{}, err
 			}
-			continue
+			if reread {
+				continue
+			}
+			cp, err := s.usableCheckpoint()
+			if err != nil {
+				return Selection{}, err
+			}
+			if rejected != nil {
+				result.Warning = "candidate_rejected"
+			} else if cp == nil || cp.CommitID != result.CommitID || cp.LastKnownGood != result.Generation {
+				// Explicit activation can repair a lagging checkpoint. The
+				// read-only ResolveDefault and healthy Recover paths never do.
+				if err := s.refresh(ctx, result.CommitID); err != nil {
+					result.Warning = "checkpoint_not_refreshed"
+				}
+			}
+			return result, nil
 		}
 		if err = s.rollback(ctx, st); err != nil {
 			return Selection{}, errors.Join(err, rejected)

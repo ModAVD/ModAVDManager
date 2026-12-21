@@ -130,6 +130,64 @@ func TestLocalFailureReleasesPending(t *testing.T) {
 	}
 }
 
+func TestVerifiedRecoveryFaultSurvivesCancellation(t *testing.T) {
+	for _, phase := range []string{"active", "advance", "rollback"} {
+		t.Run(phase, func(t *testing.T) {
+			s := fixture(t)
+			a := install(t, s, pair("a"))
+			if phase == "rollback" {
+				b := install(t, s, pair("b"))
+				must(t, s.RecordActiveFault(t.Context(), b.Generation.ID, b.CommitID, Crash))
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			s.verify = func(_ context.Context, r Ref) error {
+				if r != a.Generation {
+					t.Fatal("unexpected pair", r)
+				}
+				cancel()
+				return Payload
+			}
+			var err error
+			if phase == "advance" {
+				_, err = s.Activate(ctx, a.Generation, false)
+			} else {
+				_, err = s.Recover(ctx)
+			}
+			st := readState(t, s)
+			if !errors.Is(err, context.Canceled) || !st.bad(a.Generation.ID) || st.Pending != nil {
+				t.Fatalf("confirmed fault lost or new trial started: %v %+v", err, st)
+			}
+		})
+	}
+}
+
+func TestReserveBusyLeavesUnchangedAttempt(t *testing.T) {
+	s := fixture(t)
+	must(t, s.register(t.Context(), pair("a"), false))
+	before := readState(t, s)
+	lock, err := s.lock(t.Context(), stateLock)
+	must(t, err)
+	defer lock.Close()
+	if _, err := s.runPending(t.Context(), before); err != ErrBusy {
+		t.Fatalf("expected a single busy result, got %v", err)
+	}
+	if !sameAttempt(before.Pending, readState(t, s).Pending) {
+		t.Fatal("changed a pending trial without a reservation")
+	}
+}
+
+func TestPrivateControlRejectsWritablePeers(t *testing.T) {
+	s := fixture(t)
+	for _, mode := range []os.FileMode{0620, 0602} {
+		must(t, os.Chmod(s.control(stateLock), mode))
+		if f, err := openPrivate(s.control(stateLock), os.O_RDWR); err == nil {
+			f.Close()
+			t.Fatalf("accepted writable mode %o", mode)
+		}
+	}
+}
+
 func TestCancelledParentDoesNotEraseConfirmedFault(t *testing.T) {
 	s := fixture(t)
 	a := install(t, s, pair("a"))
