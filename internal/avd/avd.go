@@ -1082,6 +1082,10 @@ type CreateOptions struct {
 	// DataEncryption is empty for the default encrypted userdata, or "none"
 	// for a new Windows Next Play instance with plaintext /data.
 	DataEncryption string
+	// DataEncryptionAuto: the caller did not choose. A supported combination (see ValidateDataEncryption) then
+	// gets "none"; any other keeps encrypted without an error. Ignored when DataEncryption is "none"; an explicit
+	// "encrypted" is DataEncryption "" with Auto false.
+	DataEncryptionAuto bool
 	// Creating also sets instances.<i>.creationState = "creating" (emu's create setup), in the same write as the other
 	// keys: the instance is never listed without it.
 	Creating bool
@@ -1156,19 +1160,8 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if title == "" {
 		title = name
 	}
-	cfg := NewIni()
-	for _, kv := range ConfigTemplate {
-		cfg.Set(kv[0], kv[1])
-	}
-	if spec.Launch == engine.LaunchPackage {
-		for _, kv := range nextConfigOverrides {
-			cfg.Set(kv[0], kv[1])
-		}
-	}
-	cfg.Set("abi.type", spec.GuestABI)
-	cfg.Set("hw.cpu.arch", spec.GuestArch)
-	cfg.Set("target", spec.TargetAPI)
-	if err := ValidateDataEncryption(spec.Kind, cfg, opt.DataEncryption); err != nil {
+	cfg := baseCreateConfig(spec)
+	if opt.DataEncryption, err = resolveDataEncryption(spec.Kind, cfg, opt.DataEncryption, opt.DataEncryptionAuto, root.CurrentPlatform().Windows()); err != nil {
 		return nil, err
 	}
 	// in the template's place (landscape there): the emulator turns its window when this and the size disagree
@@ -1307,6 +1300,53 @@ func validateDataEncryption(kind engine.Kind, cfg *Ini, value string, windows bo
 		return errs.New(errs.Unsupported, "只有 Windows 新引擎 Android 17 Google Play 新建实例支持 dataEncryption=none")
 	}
 	return nil
+}
+
+// baseCreateConfig is the config.ini a new instance of the engine starts from, before the per-instance values.
+func baseCreateConfig(spec engine.Spec) *Ini {
+	cfg := NewIni()
+	for _, kv := range ConfigTemplate {
+		cfg.Set(kv[0], kv[1])
+	}
+	if spec.Launch == engine.LaunchPackage {
+		for _, kv := range nextConfigOverrides {
+			cfg.Set(kv[0], kv[1])
+		}
+	}
+	cfg.Set("abi.type", spec.GuestABI)
+	cfg.Set("hw.cpu.arch", spec.GuestArch)
+	cfg.Set("target", spec.TargetAPI)
+	return cfg
+}
+
+// DataEncryptionConfigurable: a new instance of the engine can have plaintext /data on this host, i.e. the create
+// form may offer the encryption switch (and an omitted choice means plaintext).
+func DataEncryptionConfigurable(kind engine.Kind) bool {
+	spec, err := CreateSpec(kind)
+	if err != nil {
+		return false
+	}
+	return ValidateDataEncryption(spec.Kind, baseCreateConfig(spec), DataEncryptionNone) == nil
+}
+
+// resolveDataEncryption returns the mode Create persists: "none" or "" (encrypted). An explicit "none" must be
+// supported (error otherwise); with auto and no explicit "none" the new default applies: "none" where supported,
+// encrypted elsewhere.
+func resolveDataEncryption(kind engine.Kind, cfg *Ini, value string, auto, windows bool) (string, error) {
+	normalized, err := NormalizeDataEncryption(value)
+	if err != nil {
+		return "", err
+	}
+	if normalized == "" && auto {
+		if validateDataEncryption(kind, cfg, DataEncryptionNone, windows) == nil {
+			return DataEncryptionNone, nil
+		}
+		return "", nil
+	}
+	if err := validateDataEncryption(kind, cfg, normalized, windows); err != nil {
+		return "", err
+	}
+	return normalized, nil
 }
 
 // registerCopySpec describes the engine a copy is registered as. A variable so a

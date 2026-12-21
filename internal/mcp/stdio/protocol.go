@@ -1,4 +1,4 @@
-package mcp
+package stdio
 
 import (
 	"bytes"
@@ -9,38 +9,38 @@ import (
 // Protocol revisions. 2026-07-28 is stateless: every request names its revision in params._meta. The older ones
 // ("legacy") negotiate it once with initialize. One process serves both (the spec's dual-era server), because Claude
 // Code probes 2026-07-28 first while Claude Desktop and older clients only know initialize.
-const modernVersion = "2026-07-28"
+const ModernVersion = "2026-07-28"
 
 var (
-	modernVersions = []string{modernVersion}
+	modernVersions = []string{ModernVersion}
 	// Newest first; the first is offered when initialize asks for anything else. Revisions before 2025-06-18 lack
 	// title, outputSchema and structuredContent, which the tools rely on.
 	legacyVersions = []string{"2025-11-25", "2025-06-18"}
 )
 
 const (
-	metaProtocolVersion    = "io.modelcontextprotocol/protocolVersion"
-	metaClientCapabilities = "io.modelcontextprotocol/clientCapabilities"
-	metaClientInfo         = "io.modelcontextprotocol/clientInfo"
-	metaServerInfo         = "io.modelcontextprotocol/serverInfo"
-	metaSubscriptionID     = "io.modelcontextprotocol/subscriptionId"
+	MetaProtocolVersion    = "io.modelcontextprotocol/protocolVersion"
+	MetaClientCapabilities = "io.modelcontextprotocol/clientCapabilities"
+	MetaClientInfo         = "io.modelcontextprotocol/clientInfo"
+	MetaServerInfo         = "io.modelcontextprotocol/serverInfo"
+	MetaSubscriptionID     = "io.modelcontextprotocol/subscriptionId"
 	metaProgressToken      = "progressToken"
 
 	resultComplete = "complete"
 	// The tool list and server description are fixed for the life of the binary, so clients may cache them for an
 	// hour and share the cache (2026-07-28 caching).
-	listTTLMs  = 3600000
+	ListTTLMs  = 3600000
 	cacheScope = "public"
 )
 
 // JSON-RPC error codes. -32020..-32099 are reserved by MCP; only the ones it defines may be used.
 const (
-	codeParseError                 = -32700
-	codeInvalidRequest             = -32600
-	codeMethodNotFound             = -32601
-	codeInvalidParams              = -32602
-	codeInternalError              = -32603
-	codeUnsupportedProtocolVersion = -32022
+	CodeParseError                 = -32700
+	CodeInvalidRequest             = -32600
+	CodeMethodNotFound             = -32601
+	CodeInvalidParams              = -32602
+	CodeInternalError              = -32603
+	CodeUnsupportedProtocolVersion = -32022
 )
 
 type rpcError struct {
@@ -95,22 +95,22 @@ type discoverResult struct {
 // listToolsResult: the 2026-07-28 fields are empty (omitted) for legacy requests.
 type listToolsResult struct {
 	ResultType string         `json:"resultType,omitempty"`
-	Tools      []*toolDef     `json:"tools"`
+	Tools      []*Tool        `json:"tools"`
 	TTLMs      int            `json:"ttlMs,omitempty"`
 	CacheScope string         `json:"cacheScope,omitempty"`
 	Meta       map[string]any `json:"_meta,omitempty"`
 }
 
-type textContent struct {
+type TextContent struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
 }
 
-// callToolResult: StructuredContent is always a JSON object (all that 2025-06-18 / 2025-11-25 allow) and the text
-// block carries the same JSON for clients that only read text. Error results have text only.
-type callToolResult struct {
+// ToolResult: StructuredContent is always a JSON object (all that 2025-06-18 / 2025-11-25 allow) and the text
+// block carries the same JSON for clients that only read text.
+type ToolResult struct {
 	ResultType        string          `json:"resultType,omitempty"`
-	Content           []textContent   `json:"content"`
+	Content           []TextContent   `json:"content"`
 	StructuredContent json.RawMessage `json:"structuredContent,omitempty"`
 	IsError           bool            `json:"isError"`
 	Meta              map[string]any  `json:"_meta,omitempty"`
@@ -123,9 +123,9 @@ type progressParams struct {
 	Message       string          `json:"message,omitempty"`
 }
 
-// idKey is the in-flight table key of a request id. MCP allows strings and integers only (no null, no fractions);
+// IDKey is the in-flight table key of a request id. MCP allows strings and integers only (no null, no fractions);
 // the tag keeps 7 and "7" apart, and decoding the string makes "7" and "7" the same id.
-func idKey(raw json.RawMessage) (string, bool) {
+func IDKey(raw json.RawMessage) (string, bool) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
 		return "", false
@@ -159,19 +159,19 @@ func progressTokenOf(raw json.RawMessage) json.RawMessage {
 	return nil
 }
 
-func isNull(raw json.RawMessage) bool {
+func IsNull(raw json.RawMessage) bool {
 	raw = bytes.TrimSpace(raw)
 	return len(raw) == 0 || string(raw) == "null"
 }
 
-func isObject(raw json.RawMessage) bool {
+func IsObject(raw json.RawMessage) bool {
 	raw = bytes.TrimSpace(raw)
 	return len(raw) > 0 && raw[0] == '{'
 }
 
-// encodeJSON is compact JSON without HTML escaping (shell output stays readable), no trailing newline. Marshal
+// EncodeJSON is compact JSON without HTML escaping (shell output stays readable), no trailing newline. Marshal
 // escapes control characters inside strings, so the result never contains a raw newline.
-func encodeJSON(v any) ([]byte, error) {
+func EncodeJSON(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)

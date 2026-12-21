@@ -263,6 +263,25 @@ func TestBuildCreateRequestDefaultEngine(t *testing.T) {
 		t.Errorf("classic: %v", err)
 	}
 }
+
+// not given stays nil (the back end picks plaintext where supported); an explicit encrypted must survive as a value.
+func TestBuildCreateRequestDataEncryption(t *testing.T) {
+	withFakeMemory(t)
+	req, err := buildCreateRequest(mustParse(t, "create"))
+	if err != nil || req.DataEncryption != nil {
+		t.Fatalf("not given: %v %v", req.DataEncryption, err)
+	}
+	for _, v := range []string{"encrypted", "none"} {
+		req, err = buildCreateRequest(mustParse(t, "create", "--data-encryption", v))
+		if err != nil || req.DataEncryption == nil || *req.DataEncryption != v {
+			t.Fatalf("%s: %v %v", v, req.DataEncryption, err)
+		}
+	}
+	if _, err = buildCreateRequest(mustParse(t, "create", "--data-encryption", "x")); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("bogus: %v", err)
+	}
+}
+
 func TestBuildCreateRequest(t *testing.T) {
 	withFakeMemory(t)
 	req, err := buildCreateRequest(mustParse(t, "create"))

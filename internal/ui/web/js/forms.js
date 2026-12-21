@@ -398,6 +398,13 @@ export function openCreate(opts = {}) {
     }
     disk.setFixed(!next.disk?.grow);
   }
+  // 数据盘加密: off by default (the back end's default is a plaintext /data); only where the engine can do it
+  // (engines[].data_encryption_option). On sends data_encryption 'encrypted'; off sends nothing.
+  const encrypt = next?.data_encryption_option
+    ? h('input', { type: 'checkbox', id: 'c-encrypt', 'aria-describedby': 'c-encrypt-h' }) : null;
+  const encryptRow = encrypt && inputRow(t('数据盘加密'), h('span', { class: 'checkbox p-switch' }, encrypt),
+    hint(t('关闭时 /data 以明文保存，可在电脑上直接读取和修复；建好后不能更改'), 'c-encrypt-h'));
+  if (encrypt) lockables.push(encrypt);
   // language and time zone: none here, the server sets both once from Windows (ModAVD/ModAVD#372)
   const box = errorBox();
   const ok = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), h('span', { text: t('新建') }));
@@ -408,7 +415,8 @@ export function openCreate(opts = {}) {
       free.length > 1 && inputRow(t('数量'), count, countHint),
       performanceSlot,
       display.row,
-      disk.rows), engineNote, box),
+      disk.rows,
+      encryptRow || null), engineNote, box),
     actions: { ok },
     onSubmit() {
       if (engineChecking) return;
@@ -434,6 +442,7 @@ export function openCreate(opts = {}) {
           disk: d,
           performance: performance.values(),
           display: display.values(),
+          encrypt: !!encrypt?.checked,
         };
       }
       const create = () => {
@@ -449,6 +458,7 @@ export function openCreate(opts = {}) {
             resolution, dpi,
             orientation: orientation === 'portrait' ? 'portrait' : undefined, data_partition_gb: snap.disk.auto ? undefined : snap.disk.gb,
             count: snap.count > 1 ? snap.count : undefined,
+            data_encryption: snap.encrypt ? 'encrypted' : undefined,
           });
           // several: a job each, run one after another by the server (the later ones wait in 问题反馈's 最近任务)
           for (const job of res.jobs || [res]) {
@@ -839,6 +849,7 @@ function infoRows(inst, diskAction, diskRows = []) {
     [t('端口'), t('控制台 {console} · adb {adb} · gRPC {grpc}', { console: p.console, adb: p.adb, grpc: p.grpc })],
     [t('数据盘'), cfg.data_disk_mode === 'manual' ? t('{gb} GB（指定大小）', { gb: cfg.data_partition_gb }) : t('自动扩盘（{gb} GB）', { gb: cfg.data_partition_gb }),
       inst.data_space && inst.data_space.host_bytes >= 0 ? t('电脑上实际占 {size}', { size: fmtBytes(inst.data_space.host_bytes) }) : '', diskAction],
+    ...(inst.engine === 'next' ? [[t('数据盘加密'), cfg.data_encryption === 'none' ? t('未加密（明文保存，建好后不能更改）') : t('已加密（建好后不能更改）')]] : []),
     ...(inst.data_growth ? [[t('数据盘扩容'), inst.data_growth.message, inst.data_growth.advice || '']] : []),
     ...diskRows,
     [t('显示'), cfg.width ? `${cfg.width}×${cfg.height} · ${cfg.dpi} dpi` : '—'],
