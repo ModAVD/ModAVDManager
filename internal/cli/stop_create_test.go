@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -59,6 +61,55 @@ func TestStopCancelCreate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A launcher that is alive without a registered qemu is a stop target, and stop --all reports the uncertain shutdown
+// in failed with the timeout exit code instead of saying everything is off. This test process stands in for the
+// launcher (the marker holds its PID and creation time).
+func TestStopAllUnregisteredLauncherUncertain(t *testing.T) {
+	dir := testutil.TempDir(t)
+	if err := os.WriteFile(filepath.Join(dir, root.MetadataFile), []byte(`{"portBase":29300,"adbServerPort":29398,"scriptAdbServerPort":29399}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := 3
+	avdDir := filepath.Join(r.AvdHome(), root.AvdName(i)+".avd")
+	if err := os.MkdirAll(avdDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.AvdHome(), root.AvdName(i)+".ini"), []byte("path="+avdDir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(avdDir, "config.ini"), []byte("hw.cpu.ncore=4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	me, ok := host.FindProcess(uint32(os.Getpid()))
+	if !ok {
+		t.Skip("cannot find this process")
+	}
+	marker := fmt.Sprintf(`{"emulator_pid":%d,"emulator_created":%d}`, me.PID, me.Created)
+	if err := os.WriteFile(filepath.Join(r.AvdHome(), ".mas_3.setup"), []byte(marker), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errb bytes.Buffer
+	code := run(context.Background(), []string{"stop", "--all", "--json"}, strings.NewReader(""), &out, &errb, deps{
+		newManager: func(string, *logx.Logger) (manager, error) { return emu.New(r, nil), nil },
+	})
+	var env struct {
+		OK   bool          `json:"ok"`
+		Data StopAllResult `json:"data"`
+	}
+	if e := json.Unmarshal(out.Bytes(), &env); e != nil {
+		t.Fatalf("stop output: %s: %v", out.String(), e)
+	}
+	if code != 6 || !env.OK || len(env.Data.Results) != 0 || len(env.Data.Failed) != 1 ||
+		env.Data.Failed[0].Index != i || env.Data.Failed[0].Error.Code != errs.Timeout {
+		t.Errorf("stop --all with a live launcher: exit %d, stdout %s, stderr %s", code, out.String(), errb.String())
 	}
 }
 

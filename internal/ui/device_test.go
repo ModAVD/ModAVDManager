@@ -51,7 +51,7 @@ func TestScreenshot(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.put(3, emu.StatusOnline)
 	frame := sharedFrame{pixels: []byte{12, 34, 56, 0}, width: 1, height: 1, stride: 4}
-	want, err := frame.png(rotation0)
+	want, err := frame.png(rotation0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,7 @@
 {
+  "%s [%s] 实例 %d 已核对并修正密钥盘的后备路径，原盘副本保存在 %s": "%s [%s] Verified and repaired the key disk backing path for instance %d. The original disk was backed up to %s",
+  "%s [%s] 实例 %d 没能预先改用相对磁盘路径：%v": "%s [%s] Could not set a relative disk path for instance %d: %v",
+  "%s [%s] 根目录已移动，实例 %d 的登记路径已更新为 %s": "%s [%s] The root folder moved. Updated the registered path of instance %d to %s",
   "%s = 固定为 %s（%s 第 %d 行）": "%s = pinned to %s (%s line %d)",
   "%s = 固定为 %s（环境变量 %s）": "%s = pinned to %s (environment variable %s)",
   "%s = 由模拟器按环境变量 %s 决定": "%s = decided by the emulator from the environment variable %s",

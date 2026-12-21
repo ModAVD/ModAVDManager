@@ -261,21 +261,37 @@ func TestTrayManagerEdgeProbe(t *testing.T) {
 	double()
 	wait("maximized window restored", func() bool { return check(true) && zoomed() })
 	t.Log("hide/show retained maximized placement")
+	instanceRestores := func() int {
+		// Wait for the dispatched tray action to finish before sampling the fake backend.
+		s.toggleMu.Lock()
+		defer s.toggleMu.Unlock()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.showHidden
+	}
+	if n := instanceRestores(); n != 0 {
+		t.Fatalf("double click requested %d instance restores", n)
+	}
+	double()
+	wait("manager windows hidden before single click", func() bool { return check(false) })
+	// Traverse the real single-click timer, then verify the existing manager windows come back without the instances.
+	post.Call(tray.HWND(), 0x8001, 1, 0x0202)
+	wait("manager windows restored by single click", func() bool { return check(true) })
+	if !slices.Equal(handles(getWindows(profile)), owned) {
+		t.Fatal("single click replaced manager HWNDs")
+	}
+	if n := instanceRestores(); n != 0 {
+		t.Fatalf("single click requested %d instance restores", n)
+	}
+	checkOther(true)
+	checkForeground()
 	if launches.Load() != 0 {
 		t.Fatal("restore opened an extra manager")
 	}
 	if pages.Load() != loads {
-		t.Fatalf("toggle reloaded page: %d -> %d", loads, pages.Load())
+		t.Fatalf("tray restore reloaded page: %d -> %d", loads, pages.Load())
 	}
-	f.mu.Lock()
-	single := f.showHidden
-	f.mu.Unlock()
-	if single != 0 {
-		t.Fatal("double click leaked instance restore")
-	}
-	// A single click really traverses the native timer to the server backend.
-	post.Call(tray.HWND(), 0x8001, 1, 0x0202)
-	wait("single-click instance restore", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.showHidden == 1 })
+	t.Log("single click restored the same manager windows without restoring instances")
 	for i, reopen := range []func(){events.open, double} {
 		for _, w := range getWindows(profile) {
 			post.Call(w.HWND(), 0x0010, 0, 0)

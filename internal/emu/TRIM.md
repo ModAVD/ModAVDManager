@@ -10,7 +10,7 @@
 
 | 入口或信号 | 含义 |
 | --- | --- |
-| `modavd disk <i> trim` 成功及 `DiskTrimResult` | 管理器确认实例已开机、`vdc` 宣告支持 discard，随后 adb/su 中的 `sm idle-maint run` 成功返回。未等待或确认客体 FITRIM 成功。CLI 保留“已触发磁盘回收” |
+| `modavd disk <i> trim` 成功及 `DiskTrimResult` | 管理器确认实例已开机、数据盘（经典引擎为 `vdc`，新引擎按 `/data` 的挂载设备查找）宣告支持 discard，随后 adb/su 中的 `sm idle-maint run` 成功返回。未等待或确认客体 FITRIM 成功。CLI 保留“已触发磁盘回收” |
 | `diskTrimTimeout` 的 2 分钟、`autoTrimTimeout` 的 30 秒 | 请求往返的超时，不限制后台维护的执行时间 |
 | 开机后自动 trim 日志里的秒数 | `runIdleMaint` 调用前后的宿主时间差，即 adb/su 请求往返，不是客体回收耗时。`diskTrimAt` 仍是上次自动尝试的时间 |
 | MCP `trim_disk` 成功 | 同一个 `DiskTrim` 返回，没有额外客体完成检查。`discard_max_bytes` 是能力声明，不是本轮回收字节数 |

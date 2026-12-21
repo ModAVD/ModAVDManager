@@ -70,6 +70,29 @@ func instanceDir(r *root.Root, i int) string {
 	return filepath.Join(r.AvdHome(), root.AvdName(i)+".avd")
 }
 
+// NextRuntimeOf is p's runtime file when it is instance i of root r of the new engine:
+// the file in r's own per-root discovery directory names r's instance directory and is
+// not older than p. Nothing else counts (no run lock, no executable, no command line;
+// ENGINE-DESIGN §7.5), so a same-numbered instance of another root is never taken for
+// this one. The ports come from the file (the manager reads them for status).
+func NextRuntimeOf(r *root.Root, p host.Process, i int) (RuntimeFile, bool) {
+	if r == nil || !root.ValidIndex(i) {
+		return RuntimeFile{}, false
+	}
+	rt, ok := ReadRuntimeFile(NextDiscoveryDir(r), p)
+	if !ok || rt.AvdDir == "" || !samePath(rt.AvdDir, instanceDir(r, i)) {
+		return RuntimeFile{}, false
+	}
+	return rt, true
+}
+
+// QemuBelongsToNext reports whether qemu p belongs to instance i of root r for the new
+// engine: only its runtime file (NextRuntimeOf).
+func QemuBelongsToNext(r *root.Root, p host.Process, i int) bool {
+	_, ok := NextRuntimeOf(r, p, i)
+	return ok
+}
+
 // The emulator's run lock of an AVD (AOSP android-qemu2-glue/main.cpp:1993: filelock_create_timeout(
 // <avd>\hardware-qemu.ini, 2000), taken early in qemu's main, long before the runtime file, and released only at exit).
 // On Windows (android/emu/files/src/android/utils/filelock.cpp filelock_lock) it is the directory
@@ -112,6 +135,18 @@ func runLockHeldBy(avdDir string, p host.Process) bool {
 	}
 	holder, written, err := readRunLock(filepath.Join(avdDir, runLockDir, runLockFile))
 	return err == nil && holder == p.PID && !written.Before(started)
+}
+
+// RunLockHeldBy reports whether process pid, started at started, holds the emulator's run lock of AVD directory
+// avdDir. It is runLockHeldBy, the check QemuBelongsTo uses for ownership, for callers that have already matched
+// the process to the instance by name and command line (the problem report's evidence B). A host where the lock
+// cannot be read reports false: an unconfirmed lock never permits anything.
+func RunLockHeldBy(avdDir string, pid uint32, started time.Time) bool {
+	if pid == 0 || started.IsZero() {
+		return false
+	}
+	ft := syscall.NsecToFiletime(started.UnixNano())
+	return runLockHeldBy(avdDir, host.Process{PID: pid, Created: uint64(ft.HighDateTime)<<32 | uint64(ft.LowDateTime)})
 }
 
 // readRunLock reads the run lock file at path through one handle (openRunLock): its LastWriteTime, then the PID in it

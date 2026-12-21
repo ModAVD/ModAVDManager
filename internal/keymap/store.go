@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
@@ -41,28 +42,56 @@ func read(path string) (Document, error) {
 		return Document{}, errs.Wrap(errs.Internal, err, "读不了实例的按键映射文件")
 	}
 	defer f.Close()
-	return DecodeDocument(f)
+	doc, err := DecodeDocument(f)
+	if err == nil {
+		restoreReplacementSelection(path, &doc)
+	}
+	return doc, err
 }
 
 func Save(ctx context.Context, r *root.Root, index int, expected int64, next Document) (Document, error) {
+	return WriteOptions{}.Save(ctx, r, index, expected, next)
+}
+
+func (o WriteOptions) Save(ctx context.Context, r *root.Root, index int, expected int64, next Document) (Document, error) {
 	if next.Revision != expected {
 		return Document{}, invalid("revision", "草稿版本必须与预期版本一致")
 	}
 	next.ReplacementBackup = nil
 	return update(ctx, r, index, expected, func(doc *Document) error {
+		if next.SchemaVersion != doc.SchemaVersion && !(o.Upgrade && next.SchemaVersion == MacroVersion && doc.SchemaVersion == SchemaVersion) {
+			return invalid("schemaVersion", "请先确认升级到 v2，回退请使用恢复操作")
+		}
+		next.V1BackupRevision = doc.V1BackupRevision
+		// On explicit disable, let the next window start without an Escape
+		// selection and publish its own receipt. Keep the profile. Replace
+		// disables automatically and needs the selection for undo.
+		i := findProfile(next.Profiles, next.ActiveProfileID)
+		if !next.Enabled && i >= 0 && requiresGuestKey(next.Profiles[i]) {
+			if kind, ok := engine.Of(r.InstanceMeta(index)); ok && kind == engine.Next {
+				next.ActiveProfileID = ""
+			}
+		}
 		*doc = next
 		return nil
 	})
 }
 
 func Import(ctx context.Context, r *root.Root, index int, expected int64, exchange Exchange) (Document, error) {
+	return WriteOptions{}.Import(ctx, r, index, expected, exchange)
+}
+
+func (o WriteOptions) Import(ctx context.Context, r *root.Root, index int, expected int64, exchange Exchange) (Document, error) {
 	return update(ctx, r, index, expected, func(doc *Document) error {
 		if len(doc.Profiles)+len(exchange.Profiles) > maxProfiles {
 			return invalid("profiles", "导入后最多可保留 128 套方案")
 		}
 		doc.ReplacementBackup = nil
-		for _, imported := range exchange.Profiles {
-			profile := withFreshBindings(imported)
+		profiles, err := o.importDefinitions(doc, exchange)
+		if err != nil {
+			return err
+		}
+		for _, profile := range profiles {
 			profile.ID = rand.Text()
 			profile.Name = availableName(doc.Profiles, profile.Name)
 			doc.Profiles = append(doc.Profiles, profile)
@@ -72,6 +101,10 @@ func Import(ctx context.Context, r *root.Root, index int, expected int64, exchan
 }
 
 func Replace(ctx context.Context, r *root.Root, index int, expected int64, profileID string, exchange Exchange) (Document, error) {
+	return WriteOptions{}.Replace(ctx, r, index, expected, profileID, exchange)
+}
+
+func (o WriteOptions) Replace(ctx context.Context, r *root.Root, index int, expected int64, profileID string, exchange Exchange) (Document, error) {
 	if len(exchange.Profiles) != 1 {
 		return Document{}, invalid("profiles", "替换时需要一套方案")
 	}
@@ -80,16 +113,30 @@ func Replace(ctx context.Context, r *root.Root, index int, expected int64, profi
 		if i < 0 {
 			return errs.New(errs.NotFound, "要替换的方案不存在")
 		}
-		next := withFreshBindings(exchange.Profiles[0])
+		originalMacros := len(doc.Macros)
+		profiles, err := o.importDefinitions(doc, exchange)
+		if err != nil {
+			return err
+		}
+		next := profiles[0]
 		next.ID = profileID
 		others := slices.Delete(slices.Clone(doc.Profiles), i, i+1)
 		next.Name = availableName(others, next.Name)
 		doc.ReplacementBackup = &ReplacementBackup{
 			Profile: doc.Profiles[i], ReplacedRevision: doc.Revision + 1, Enabled: new(doc.Enabled),
 		}
+		for _, m := range doc.Macros[originalMacros:] {
+			doc.ReplacementBackup.AddedMacroIDs = append(doc.ReplacementBackup.AddedMacroIDs, m.ID)
+		}
 		doc.Profiles[i] = next
 		if doc.ActiveProfileID == profileID {
 			doc.Enabled = false
+			if kind, ok := engine.Of(r.InstanceMeta(index)); ok && kind == engine.Next && requiresGuestKey(next) {
+				// Reopening can now obtain a fresh live receipt before undo
+				// restores the prior selection and enabled state.
+				doc.ReplacementBackup.ActiveProfileID = doc.ActiveProfileID
+				doc.ActiveProfileID = ""
+			}
 		}
 		return nil
 	})
@@ -101,11 +148,17 @@ func UndoReplacement(ctx context.Context, r *root.Root, index int, expected int6
 			return errs.New(errs.NotFound, "没有可以撤销的方案替换")
 		}
 		backup := doc.ReplacementBackup
+		// No other successful write can keep this undo record. The added
+		// macros are the same suffix checked by Document.validate.
+		doc.Macros = doc.Macros[:len(doc.Macros)-len(backup.AddedMacroIDs)]
 		profile := backup.Profile
 		i := findProfile(doc.Profiles, profile.ID)
 		doc.Profiles[i] = profile
 		if backup.Enabled != nil {
 			doc.Enabled = *backup.Enabled
+		}
+		if backup.ActiveProfileID != "" {
+			doc.ActiveProfileID = backup.ActiveProfileID
 		}
 		doc.ReplacementBackup = nil
 		return nil
@@ -134,15 +187,34 @@ func Export(doc Document, profileID string) (Exchange, error) {
 		profiles = profiles[i : i+1]
 	}
 	if len(profiles) == 0 {
+		if len(doc.Macros) > 0 {
+			return ExportMacro(doc, "")
+		}
 		return Exchange{}, errs.New(errs.NotFound, "没有可以导出的按键方案")
 	}
-	return Exchange{Format: ExchangeFormat, SchemaVersion: SchemaVersion, Profiles: profiles}, nil
+	x := Exchange{Format: ExchangeFormat, SchemaVersion: SchemaVersion, Profiles: profiles}
+	if profileID == "" {
+		x.Macros = doc.Macros
+	} else {
+		for _, m := range doc.Macros {
+			if slices.ContainsFunc(profiles[0].Bindings, func(b Binding) bool { return b.Action.MacroID == m.ID }) {
+				x.Macros = append(x.Macros, m)
+			}
+		}
+	}
+	if x.Macros != nil {
+		x.SchemaVersion = MacroVersion
+	}
+	return x, nil
 }
 
 func availableName(profiles []Profile, name string) string {
-	contains := func(candidate string) bool {
+	return uniqueName(name, func(candidate string) bool {
 		return slices.ContainsFunc(profiles, func(p Profile) bool { return strings.EqualFold(p.Name, candidate) })
-	}
+	})
+}
+
+func uniqueName(name string, contains func(string) bool) string {
 	if !contains(name) {
 		return name
 	}
@@ -175,8 +247,22 @@ func documentRequiresGuestKey(d Document) bool {
 
 // On downgrade keep unsupported profiles available for export. They must match
 // the stored profiles, even when the draft disables mapping in the same write.
-func (c Capabilities) checkGuestKeyWrite(before Document, after *Document) error {
+func (c Capabilities) checkGuestKeyWrite(before Document, after *Document, kind engine.Kind) error {
+	// Only RestoreV1 can cross this boundary. A validated snapshot may
+	// contain profiles since edited or removed in v2. Keeping them dormant
+	// is safe even offline. A later activation is a normal v1 write.
+	restore := kind == engine.Next && before.SchemaVersion == MacroVersion && after.SchemaVersion == SchemaVersion
+	if restore && !after.Enabled && after.ActiveProfileID == "" {
+		return nil
+	}
 	unsupported := func() error {
+		if restore {
+			return errs.WithDetail(errs.New(errs.NotReady, "当前窗口无法确认备份中的 Android 返回操作").
+				WithAdvice("请打开配套的新引擎窗口后重试，或停用映射并恢复（命令行加 --disable-mapping）"), errs.Reason, "restore_requires_disable")
+		}
+		if kind == engine.Next {
+			return errs.New(errs.NotReady, "当前窗口组件未确认支持执行和编辑 Android 返回，无法保存该方案")
+		}
 		return errs.New(errs.NotReady, "当前窗口组件未确认支持执行和编辑客体 Escape，无法保存该方案")
 	}
 	for _, p := range after.Profiles {
@@ -233,16 +319,33 @@ func update(ctx context.Context, r *root.Root, index int, expected int64, change
 		return Document{}, err
 	}
 	doc.Revision = expected + 1
+	if doc.SchemaVersion == MacroVersion && prior.SchemaVersion == SchemaVersion {
+		doc.V1BackupRevision = new(prior.Revision)
+	}
 	if err := doc.validate(); err != nil {
 		return Document{}, err
 	}
-	if documentRequiresGuestKey(doc) {
+	if documentRequiresGuestKey(doc) || doc.SchemaVersion == MacroVersion {
 		caps, err := CapabilitiesFor(r, index)
 		if err != nil {
 			return Document{}, err
 		}
-		if err := caps.checkGuestKeyWrite(prior, &doc); err != nil {
+		kind, _ := engine.Of(r.InstanceMeta(index))
+		if doc.SchemaVersion == MacroVersion && !preservesMacros(prior, doc) {
+			if !doc.supportsPhases(caps.Execute) || !doc.supportsPhases(caps.Edit) {
+				return Document{}, errs.New(errs.NotReady, "请打开支持按下与松开两段宏的新引擎窗口，再重新加载方案")
+			}
+			if !caps.canWriteMacros() {
+				return Document{}, errs.New(errs.NotReady, "请打开支持单次宏的新引擎窗口，再重新加载方案")
+			}
+		}
+		if err := caps.checkGuestKeyWrite(prior, &doc, kind); err != nil {
 			return Document{}, err
+		}
+	}
+	if prior.SchemaVersion != doc.SchemaVersion {
+		if err := saveMigrationBackup(ctx, Path(r, index), prior); err != nil {
+			return Document{}, errs.Wrap(errs.Internal, err, "无法备份原有方案，未切换格式")
 		}
 	}
 	if err := write(ctx, Path(r, index), doc); err != nil {
@@ -255,15 +358,30 @@ func write(ctx context.Context, path string, doc Document) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	blob, err := json.Marshal(doc)
+	compatible, originalEnabled := compatibleReplacement(doc)
+	blob, err := json.Marshal(compatible)
 	if err != nil {
 		return err
 	}
-	blob = append(blob, '\n')
-	if len(blob) > MaxBytes {
+	if len(blob)+1 > MaxBytes {
 		return fmt.Errorf("serialized keymap exceeds the size limit")
 	}
+	if originalEnabled != nil {
+		extension := replacementSelection{DocumentSHA256: documentSHA256(blob), Enabled: originalEnabled}
+		meta, err := json.Marshal(extension)
+		if err != nil {
+			return err
+		}
+		// Publish the optional extension first, in the other revision's slot.
+		// Until the document is committed its digest cannot match the extension.
+		if err := writeKeymapFile(ctx, replacementSelectionPath(path, doc.Revision), append(meta, '\n')); err != nil {
+			return err
+		}
+	}
+	return writeKeymapFile(ctx, path, append(blob, '\n'))
+}
 
+func writeKeymapFile(ctx context.Context, path string, blob []byte) error {
 	// The file is in the target directory so the rename commits on one volume.
 	temp, err := os.CreateTemp(filepath.Dir(path), FileName+".modavd-*.tmp")
 	if err != nil {

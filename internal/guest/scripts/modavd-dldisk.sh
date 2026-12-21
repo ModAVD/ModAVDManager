@@ -6,9 +6,11 @@
 #           "watch" in the background unless it is already running
 #   watch   loop: one pass every TICK seconds
 #   once    one pass
+#   release pause the watcher and unmount the disks for shutdown, keeping their images
 #   off     stop the watcher; copy what the disks hold back into the plain
 #           folders, unmount and delete them (the disk of a running game stays
-#           until the next boot)
+#           until the next boot; so does one that cannot be read, or whose
+#           copy would overwrite a newer download in the plain folder)
 #   status  print current state
 #
 # Why: Arknights writes its resource packages 7 KB at a time and calls fsync
@@ -60,6 +62,7 @@ BASE=$R/data/local/tmp/$TAG
 MEDIA=$R/data/media/0/Android/data
 VIEW=$R/mnt/user/0/emulated/0/Android/data
 MI=$R/proc/self/mountinfo
+HOLD=$BASE/.release-$(cat "$R/proc/sys/kernel/random/boot_id" 2>/dev/null)
 # Endfield uses the same downloader: same folder, same 8 KB writes (11-15: 15700 write calls for 124 MB in 10 s,
 # 5.5 times that written to the data disk). Its packages are up to 1.6 GB each, two at a time.
 LIST="com.hypergryph.arknights:files/HGGameUpdate/HGDownload:ak com.hypergryph.arknights.bilibili:files/HGGameUpdate/HGDownload:akb com.hypergryph.endfield:files/HGGameUpdate/HGDownload:ef"
@@ -93,7 +96,11 @@ mounted() { grep -q " ${1#$R} " "$MI" 2>/dev/null; }
 read_only() { grep " ${1#$R} " "$MI" 2>/dev/null | grep -q " ro[, ]"; }
 uid_of() { stat -c %u "$R/data/data/$1" 2>/dev/null; }
 running() { [ -n "$(pgrep -u "$1" 2>/dev/null | head -1)" ]; }
-loop_of() { losetup -a 2>/dev/null | grep -F "${1#$R}" | head -1 | cut -d: -f1; }
+# Match the entire backing path: dl.img.bak is not our loop.
+loop_of() {
+    losetup -a 2>/dev/null | awk -v img="${1#$R}" '
+        $NF == "(" img ")" || $NF == img { sub(/:$/, "", $1); print $1; exit }'
+}
 label_of() { ls -Zd "$1" 2>/dev/null | cut -d' ' -f1; }
 # a message of a failed command on one line
 flat() { printf '%s' "$1" | tr '\n\r' '  '; }
@@ -161,7 +168,24 @@ migrate() {
     return 0
 }
 
+# Keep checking at the same interval for new installs. With no games or
+# leftovers, shell tests alone avoid spawning helpers and writing .lock.
+# Uninstall can leave either disk name, or just a failed attempt.
+needs_setup() {
+    [ -d "$R/data/data/$1" ] || [ -d "$BASE/$2" ] || [ -d "$BASE/$1" ] ||
+        [ -e "$BASE/.$1.note" ] || [ -e "$BASE/.$1.fails" ]
+}
+
+needs_pass() {
+    for entry in $LIST; do
+        needs_setup "${entry%%:*}" "${entry##*:}" && return 0
+    done
+    [ -d "$BASE/.lock" ] # keep stale lock recovery
+}
+
 setup() {
+    # One installed game should not launch stat and rm for every absent one.
+    needs_setup "$1" "$3" || return 0
     pkg=$1; rel=$2; sn=$3
     migrate "$pkg" "$sn" || return 0
     d=$BASE/$sn; img=$d/dl.img; in=$d/inner
@@ -231,7 +255,65 @@ setup() {
     fi
 }
 
+# Shutdown (ModAVD/ModAVD#537). Leaving the overlay up pins the inner mount
+# and hence /data, even if init unmounts inner. Unlike off, never open, copy,
+# migrate or delete an image. Use LIST and the kernel's mount table, not a
+# saved view path. Another mount at the same path must stay untouched.
+release_disk() {
+    d=$BASE/$3; in=$d/inner; view=$VIEW/$1/$2
+    [ -f "$d/dl.img" ] || return 0
+    loop=$(loop_of "$d/dl.img")
+    # Either layer may already be gone. Reject stacked or unrelated mounts.
+    layers=$(awk -v v="${view#$R}" -v m="${in#$R}" -v upper="$in/upper" -v dev="$loop" '
+        $5 == v {
+            if (vseen++ || $(NF-2) != "overlay" || !index("," $NF ",", ",upperdir=" upper ",")) exit 1
+            print "view"
+        }
+        $5 == m {
+            if (mseen++ || $(NF-2) != "ext4" || $(NF-1) != dev) exit 1
+            print "inner"
+        }' "$MI") || return 1
+    case "$layers" in *view*)
+        # A downloader can be between writes. Detaching under it would
+        # send the next write to the plain folder and split its progress.
+        # Only the manager (after HOME) may stop this mount's owner.
+        uid=$(uid_of "$1")
+        if [ -n "$uid" ] && running "$uid"; then
+            [ "$4" = release ] && [ -n "$loop" ] &&
+                [ -z "$(getprop sys.shutdown.requested 2>/dev/null)" ] &&
+                timeout 1 am force-stop --user 0 "$1" && ! running "$uid" || return 1
+        fi
+        umount "$view" || return 1
+    esac
+    case "$layers" in *inner*) umount "$in" || return 1 ;; esac
+    # Toybox umount normally frees the loop. Recheck before detaching a leftover.
+    if [ -n "$loop" ] && [ "$(loop_of "$d/dl.img")" = "$loop" ]; then
+        losetup -d "$loop" || return 1
+    fi
+}
+
+release() {
+    [ -d "$BASE" ] || return 0
+    mkdir -p "$HOLD" || return 1
+    # Let an in-flight setup finish instead of killing a watcher mid-format.
+    i=0
+    until mkdir "$BASE/.lock" 2>/dev/null; do
+        if [ "$i" -ge 4 ]; then say "disk setup still busy"; return 1; fi
+        sleep 0.1; i=$((i + 1))
+    done
+    trap 'rmdir "$BASE/.lock" 2>/dev/null' EXIT
+    failed=0
+    for e in $LIST; do
+        pkg=${e%%:*}; rest=${e#*:}
+        for sn in "${rest#*:}" "$pkg"; do
+            release_disk "$pkg" "${rest%%:*}" "$sn" "$1" || { say "$pkg: disk still busy"; failed=1; }
+        done
+    done
+    return "$failed"
+}
+
 pass() {
+    needs_pass || return 0
     mkdir -p "$BASE" || return 1
     # one pass at a time (daemon and watch can meet); a lock older than a minute is a leftover
     if ! mkdir "$BASE/.lock" 2>/dev/null; then
@@ -239,6 +321,7 @@ pass() {
         return 0
     fi
     for e in $LIST; do
+        [ -d "$HOLD" ] && break
         rest=${e#*:}
         setup "${e%%:*}" "${rest%%:*}" "${rest#*:}"
     done
@@ -249,9 +332,9 @@ watchers() { pgrep -f "$TAG.sh watch"; }
 
 case "$1" in
 daemon)
-    if [ -z "$(watchers)" ]; then
+    if [ -z "$(watchers)" ] && [ ! -d "$HOLD" ]; then
         # first call of this boot: nothing of the last boot is running any more
-        rmdir "$BASE/.lock" 2>/dev/null
+        rmdir "$BASE/.lock" "$BASE"/.release-* 2>/dev/null
         rm -f "$BASE"/.*.note "$BASE"/.*.fails 2>/dev/null
     fi
     i=0
@@ -265,10 +348,33 @@ watch)
     for p in $(watchers); do
         [ "$p" -lt $$ ] && exit 0
     done
+    tick=0; paused=0
     while true; do
-        sleep $TICK
-        pass
+        # Shutdown can end adbd in less than one TICK. Cover shutdown from
+        # Android itself and retry a manager release that met a busy disk.
+        if [ -n "$(getprop sys.shutdown.requested 2>/dev/null)" ]; then
+            # Android may still be stopping the app. Each attempt drops
+            # its own lock on exit so the next one can try again.
+            for attempt in 1 2 3 4; do
+                (release "$1") && exit 0
+                [ "$attempt" = 4 ] && exit 1
+                sleep 0.25
+            done
+        fi
+        if [ -d "$HOLD" ]; then
+            paused=$((paused + 1))
+            # The manager's shutdown may have been cancelled.
+            [ "$paused" -lt 10 ] || rmdir "$HOLD" 2>/dev/null
+        elif [ "$tick" -ge "$TICK" ]; then
+            pass
+            tick=0; paused=0
+        fi
+        sleep 1
+        tick=$((tick + 1))
     done
+    ;;
+release)
+    release "$1"
     ;;
 once)
     pass
@@ -276,9 +382,10 @@ once)
 off)
     for p in $(watchers); do [ "$p" != "$$" ] && kill "$p"; done
     rmdir "$BASE/.lock" 2>/dev/null
+    failed=0
     for e in $LIST; do
         pkg=${e%%:*}; rest=${e#*:}; rel=${rest%%:*}; sn=${rest#*:}
-        migrate "$pkg" "$sn" || { say "$pkg: disk in use, kept"; continue; }
+        migrate "$pkg" "$sn" || { say "$pkg: disk in use, kept"; failed=1; continue; }
         d=$BASE/$sn; lower=$MEDIA/$pkg/$rel
         [ -d "$d" ] || { rm -f "$BASE/.$pkg.note" "$BASE/.$pkg.fails"; continue; }
         uid=$(uid_of "$pkg")
@@ -287,14 +394,48 @@ off)
             continue
         fi
         # hand the downloads in flight back to the plain folder
-        if [ -n "$uid" ] && [ -d "$lower" ] && [ -f "$d/dl.img" ] && open_image "$sn" &&
-            [ -n "$(find "$d/inner/upper" -mindepth 1 2>/dev/null | head -1)" ]; then
-            v=$(cat "$d/view" 2>/dev/null)
-            if [ -n "$v" ] && mounted "$v"; then umount "$v" || { say "$pkg: disk in use, kept"; continue; }; fi
-            cp -a "$d/inner/upper/." "$lower/" || { say "$pkg: could not copy the downloads back, disk kept"; continue; }
+        if [ -n "$uid" ] && [ -d "$lower" ] && [ -f "$d/dl.img" ]; then
+            # A disk that cannot be read is not an empty one: keep it and say why.
+            if ! open_image "$sn"; then
+                say "$pkg: cannot read its disk (${OPEN_ERR:-no message}), disk kept"
+                failed=1
+                continue
+            fi
+            # Only a listing that ran to its end says whether there is anything: an I/O error must not read as
+            # an empty disk and delete the image with what it holds.
+            list=$d/.list
+            if ! find "$d/inner/upper" -mindepth 1 -print > "$list" 2>/dev/null; then
+                rm -f "$list"
+                say "$pkg: cannot list its disk, disk kept"
+                failed=1
+                continue
+            fi
+            has=
+            [ -s "$list" ] && has=1
+            rm -f "$list"
+            if [ -n "$has" ]; then
+                v=$(cat "$d/view" 2>/dev/null)
+                if [ -n "$v" ] && mounted "$v"; then
+                    umount "$v" || { say "$pkg: disk in use, kept"; failed=1; continue; }
+                elif busy "$lower"; then
+                    # The game downloaded into the plain folder while no disk was mounted (no root):
+                    # that progress is newer than the disk's, so neither is overwritten.
+                    say "$pkg: a download is under way in the plain folder, keeping it and the disk"
+                    failed=1
+                    continue
+                fi
+                cp -a "$d/inner/upper/." "$lower/" || { say "$pkg: could not copy the downloads back, disk kept"; failed=1; continue; }
+            fi
         fi
-        drop "$sn" && rm -f "$BASE/.$pkg.note" "$BASE/.$pkg.fails" && say "$pkg: disk removed"
+        if drop "$sn"; then
+            rm -f "$BASE/.$pkg.note" "$BASE/.$pkg.fails"
+            say "$pkg: disk removed"
+        else
+            say "$pkg: could not remove its disk, kept"
+            failed=1
+        fi
     done
+    [ "$failed" = 0 ] || exit 1
     ;;
 status)
     echo "watchers: $(watchers | tr '\n' ' ')"
@@ -305,7 +446,7 @@ status)
     done
     ;;
 *)
-    echo "usage: $0 daemon|watch|once|off|status"
+    echo "usage: $0 daemon|watch|once|release|off|status"
     exit 2
     ;;
 esac

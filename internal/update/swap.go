@@ -298,6 +298,9 @@ func selfExe() string {
 
 // ---- swap
 
+// Keep the two directory moves injectable for deterministic Windows sharing/rollback tests.
+var swapSDKRename = rename
+
 // swapIn is AUTO-MAS swap_in: the two renames of sdk\emulator with the root files, each step recorded first.
 // Returns the installed version.
 func (u *Updater) swapIn(ctx context.Context) (string, error) {
@@ -306,14 +309,47 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 	if err := l.checkStaged(st); err != nil {
 		return "", err
 	}
-	if _, err := u.Root.ReadMetadata(); err != nil {
-		return "", errs.Newf(errs.NotReady, "%s。先修好或删掉它再更新，什么都没动", errs.As(err).Message)
-	}
 	unlock, err := u.lockForSwap("装")
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
+	// A creation may have finished while waiting for the swap locks. Check
+	// under those locks, before moving any installed or staged files.
+	if err := l.checkStaged(st); err != nil {
+		return "", err
+	}
+	target := st.Get("target").Obj()
+	declared, _ := target.Get("nextOnly").BoolVal()
+	min, _ := target.Get("minUpdater").Str()
+	next, explicit, files, err := u.packageRetention(declared, min)
+	if err != nil {
+		return "", err
+	}
+	if explicit {
+		for rel, spec := range files {
+			if classicDiskRuntime(strings.ToLower(rel)) {
+				dst, err := retainedPath(l.stageEmulator(), rel[len(emulatorPrefix):], false)
+				if err != nil {
+					return "", err
+				}
+				if err := verifyRetainedFile(dst, spec); err != nil {
+					return "", err
+				}
+			}
+		}
+	}
+	if !next {
+		// If the manifest disappeared while waiting for the locks, a failed
+		// lookup is not evidence that the staged SDK can boot classic guests.
+		launcher := root.CurrentPlatform().Emulator
+		if !isFile(filepath.Join(l.stageEmulator(), launcher)) {
+			return "", packageError("包里的 sdk/emulator/%s 不存在或不是普通文件", launcher)
+		}
+	}
+	if err := u.checkMetadata(); err != nil {
+		return "", err
+	}
 	from := ""
 	if v, ok := LocalVersion(u.Root); ok {
 		from = v.String()
@@ -330,7 +366,9 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 	// mumu-shim\shell\sdk\external_renderer_ipc.dll) cannot be replaced: found out after the renames, it would leave
 	// the root half swapped until that program exits. Checked while nothing has been changed yet.
 	if rel := l.rootFileInUse(plan); rel != "" {
-		l.backToStaged(st)
+		if err := l.backToStaged(st); err != nil {
+			return "", err
+		}
 		return "", swapBlocked("%s 正被别的程序占用（多半是 MAA 之类载入了它），什么都没动。请先关掉它再装", filepath.FromSlash(rel))
 	}
 	if err := l.backupRootFiles(plan); err != nil {
@@ -341,19 +379,45 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer unlockBackup()
+	// Retained files are independently journaled; never rewrite the original
+	// publisher stage's fingerprint. On rollback only this attempt is removed.
+	releaseClassic := func() {}
+	defer func() { releaseClassic() }()
+	resetClassic := func() {
+		releaseClassic()
+		releaseClassic = func() {}
+	}
+	if next && u.needsRetainedClassic() {
+		fp, _ := st.Get("staged").Obj().Get("fingerprint").Str()
+		release, err := u.retainClassic(ctx, files, explicit, fp)
+		if err != nil {
+			if cleanup := l.discardRetainedAttempt(st); cleanup != nil {
+				return "", fmt.Errorf("保留经典引擎失败（%w）；无法清理暂存：%v", err, cleanup)
+			}
+			return "", err
+		}
+		releaseClassic = release
+	}
 	st.Set("phase", jsonord.NewString(phaseSwapping))
 	st.Set("plan", plan.value())
 	st.Set("swap", stepVal(stepBegin))
 	st.Set("from", jsonord.NewString(from))
 	if err := l.writeState(st); err != nil {
+		resetClassic()
+		if cleanup := l.discardRetainedAttempt(st); cleanup != nil {
+			return "", errors.Join(err, cleanup)
+		}
 		return "", err
 	}
 	// From here on recover() (ours or AUTO-MAS's) owns the outcome.
 	if err := os.MkdirAll(l.previous(), 0o755); err != nil {
 		return "", u.recoverAfter(err)
 	}
-	if err := root.RetryRename(ctx, func() error { return rename(l.emulator(), l.previousEmulator()) }); err != nil {
-		l.backToStaged(st)
+	if err := root.RetryRename(ctx, func() error { return swapSDKRename(l.emulator(), l.previousEmulator()) }); err != nil {
+		resetClassic()
+		if cleanup := l.backToStaged(st); cleanup != nil {
+			return "", errors.Join(err, cleanup)
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return "", errs.Wrap(errs.Canceled, err, "已取消")
 		}
@@ -363,11 +427,19 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 	if err := l.writeState(st); err != nil {
 		return "", u.recoverAfter(err)
 	}
-	if err := rename(l.stageEmulator(), l.emulator()); err != nil {
-		if rerr := rename(l.previousEmulator(), l.emulator()); rerr != nil {
-			return "", u.recoverAfter(fmt.Errorf("%v；换回旧版也失败: %v", err, rerr))
+	if err := root.RetryRename(ctx, func() error { return swapSDKRename(l.stageEmulator(), l.emulator()) }); err != nil {
+		st.Set("swap", stepVal(stepRollback))
+		journalErr := l.writeState(st)
+		if rerr := root.RetryRename(context.WithoutCancel(ctx), func() error { return swapSDKRename(l.previousEmulator(), l.emulator()) }); rerr != nil {
+			return "", fmt.Errorf("%v；换回旧版也失败: %w", errors.Join(err, journalErr), rerr)
 		}
-		l.backToStaged(st)
+		resetClassic()
+		if cleanup := l.backToStaged(st); cleanup != nil {
+			return "", errors.Join(err, journalErr, cleanup)
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return "", errs.Wrap(errs.Canceled, err, "已取消")
+		}
 		return "", swapBlocked("换上新版失败，已恢复原样: %v", err)
 	}
 	st.Set("swap", stepVal(stepNewMoved))
@@ -403,14 +475,35 @@ func (u *Updater) recoverAfter(err error) error {
 	return errs.Wrap(errs.Internal, err, fmt.Sprintf("换上中途出错（%v）；%s", err, msg))
 }
 
-// backToStaged: nothing was swapped after all; the stage stays installable.
-func (l layout) backToStaged(st *jsonord.Obj) {
+const brokenRetainedStage = "上次保留经典引擎的暂存记录已损坏，已丢掉暂存（下载的包还在）"
+
+var errRetainedStageDiscarded = packageError(brokenRetainedStage)
+
+// backToStaged: the installed SDK is already back in place; keep the original
+// publisher stage unless the journal cannot safely identify what was added.
+// A broken journal discards the entire unpacked package and stage; only the
+// download cache survives. It never removes the already installed SDK.
+func (l layout) backToStaged(st *jsonord.Obj) error {
+	cleanup := l.discardRetainedAttempt(st)
+	broken := errors.Is(cleanup, errBadRetainedJournal)
+	if cleanup != nil && !broken {
+		return cleanup
+	}
 	st.Set("phase", jsonord.NewString(phaseStaged))
 	st.Set("swap", jsonord.NewNull())
 	st.Set("plan", jsonord.NewNull())
-	l.writeState(st)
+	if err := l.writeState(st); err != nil {
+		return err
+	}
 	l.toTrash(l.previous())
+	if broken {
+		if err := l.abortStaging(brokenRetainedStage); err != nil {
+			return err
+		}
+		return errRetainedStageDiscarded
+	}
 	l.purgeTrash()
+	return nil
 }
 
 // finishInstall records the update in mas-avd.json first, then goes idle, then cleans up.
@@ -429,6 +522,9 @@ func (u *Updater) finishInstall(st *jsonord.Obj) error {
 	if err := l.writeState(newState(phaseIdle, "lastResult", objVal(res))); err != nil {
 		return err
 	}
+	// A genuine, committed replacement starts a fresh refresh generation
+	// even when this updater process continues serving the same root.
+	u.Root.ResetRetainedRefreshFailure()
 	l.tidyUp(l.previous(), l.pkg(), l.stage(), l.download())
 	l.purgeTrash()
 	return nil
@@ -517,6 +613,17 @@ func (u *Updater) recoverState() (string, error) {
 		notes = append(notes, "上次准备新版没做完，已丢掉暂存（下载的包还在）")
 		phase = phaseIdle
 	}
+	if phase == phaseStaged {
+		err := l.discardRetainedAttempt(st)
+		if errors.Is(err, errBadRetainedJournal) {
+			if err := l.abortStaging(brokenRetainedStage); err != nil {
+				return "", err
+			}
+			notes = append(notes, brokenRetainedStage)
+		} else if err != nil {
+			return "", err
+		}
+	}
 	if phase == phaseSwapping {
 		P, S, O := isDir(l.emulator()), isDir(l.stageEmulator()), isDir(l.previousEmulator())
 		step, _ := st.Get("swap").Obj().Get("step").Str()
@@ -524,6 +631,18 @@ func (u *Updater) recoverState() (string, error) {
 		version, _ := st.Get("target").Obj().Get("version").Str()
 		plan := planOf(st.Get("plan"))
 		switch {
+		case step == stepRollback && (P || O):
+			if !P {
+				if err := root.RetryRename(context.Background(), func() error { return swapSDKRename(l.previousEmulator(), l.emulator()) }); err != nil {
+					return "", err
+				}
+			}
+			if err := l.backToStaged(st); errors.Is(err, errRetainedStageDiscarded) {
+				return brokenRetainedStage, nil
+			} else if err != nil {
+				return "", err
+			}
+			return "上次更新还没开始换，已回到「待安装」", nil
 		case !P && V && S:
 			if err := rename(l.stageEmulator(), l.emulator()); err != nil {
 				return "", err
@@ -563,7 +682,11 @@ func (u *Updater) recoverState() (string, error) {
 			}
 			return fmt.Sprintf("补完了上次没装完的更新（%s）", displayVersion(version)), nil
 		default:
-			l.backToStaged(st)
+			if err := l.backToStaged(st); errors.Is(err, errRetainedStageDiscarded) {
+				return brokenRetainedStage, nil
+			} else if err != nil {
+				return "", err
+			}
 			return "上次更新还没开始换，已回到「待安装」", nil
 		}
 	}
@@ -613,7 +736,8 @@ type processUse struct {
 // emulatorNames are the image names that count as the emulator's when a process's path cannot be read (another
 // user's, a protected one). Not crashpad_handler (AUTO-MAS lists it): every Chromium-based service has one, often
 // running as SYSTEM, and the emulator's own runs only beside its emulator.exe / qemu, which are caught anyway.
-var emulatorNames = []string{"qemu-system", "emulator", "netsimd"}
+// fishtank.exe is the new engine's window program (ENGINE-DESIGN §7.7): while it is open the update waits for it.
+var emulatorNames = []string{"qemu-system", "emulator", "netsimd", "fishtank"}
 
 // processesUsing lists the processes whose image is under <root>\sdk\emulator (emulator, qemu, netsimd ...): running
 // exes do not stop a directory rename, so they are checked first. With programs, also the other processes running the
@@ -669,6 +793,8 @@ func (u *Updater) scanProcesses(programs bool, list func() ([]host.Process, erro
 			prefixes = append(prefixes, strings.ToLower(p)+`\`)
 		}
 	}
+	// Both engines and both window layouts stay under sdk\emulator. The
+	// prefixes above cover them; the name list covers unreadable paths.
 	progs := map[string]bool{}
 	for _, rel := range []string{"ModAVD.exe", "tools/modavd.exe"} {
 		progs[strings.ToLower(realOrSame(u.l.at(rel)))] = true
@@ -758,7 +884,7 @@ func onlyMCP(uses []processUse) bool {
 }
 
 // lockForSwap first lets shutdown helpers exit, then excludes managed and raw
-// starts before the final full scan. Hold all start slots and SDK image objects
+// starts and instance creation. Hold start/create locks and SDK image objects
 // through the renames, metadata commit and any immediate recovery.
 func (u *Updater) lockForSwap(verb string) (unlock func(), err error) {
 	if err := u.ensureNotInUse(verb); err != nil {
@@ -783,15 +909,18 @@ func (u *Updater) lockForSwap(verb string) (unlock func(), err error) {
 		if !root.ValidIndex(i) {
 			continue
 		}
-		path := filepath.Join(u.Root.AvdHome(), "."+root.AvdName(i)+".start.lock")
-		lock, free, err := host.TryLock(path)
-		if err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "更新时打不开实例启动锁: "+path)
+		// Create writes the instance files under .create.lock before its first start.
+		for _, kind := range []string{"start", "create"} {
+			path := filepath.Join(u.Root.AvdHome(), "."+root.AvdName(i)+"."+kind+".lock")
+			lock, free, err := host.TryLock(path)
+			if err != nil {
+				return nil, errs.Wrap(errs.Internal, err, "更新时打不开实例锁: "+path)
+			}
+			if !free {
+				return nil, swapBlocked("实例 %d 正在新建、开机或做开机后设置，什么都没动，请稍后再%s", i, verb)
+			}
+			locks = append(locks, lock)
 		}
-		if !free {
-			return nil, swapBlocked("实例 %d 正在开机或做开机后设置，什么都没动，请稍后再%s", i, verb)
-		}
-		locks = append(locks, lock)
 	}
 	releaseImages, err = u.lockSDKImages()
 	if err != nil {
@@ -824,6 +953,9 @@ func (u *Updater) lockForSwap(verb string) (unlock func(), err error) {
 // gives the emulator's windows back before it does). Every running instance has a guardian and a capture, so counting
 // them as programs in use would refuse every update asked for while an instance runs. A name alone, unreadable argv, a
 // different root, or additional arguments never grants a wait.
+//
+// fishtank.exe (the new engine's window program) is never a helper: it stays open until the user closes it, so the
+// update waits for it instead of ending it (ENGINE-DESIGN §7.7).
 func (u *Updater) shutdownHelper(image string, args []string) bool {
 	same := func(a, b string) bool { return strings.EqualFold(realOrSame(a), realOrSame(b)) }
 	positive := func(s string, bits int) bool {
@@ -838,7 +970,7 @@ func (u *Updater) shutdownHelper(image string, args []string) bool {
 		return false
 	}
 	switch {
-	case len(args) == 6 && args[1] == "__bootwatch":
+	case (len(args) == 6 || len(args) == 7 && args[6] == "--overlay-only") && args[1] == "__bootwatch":
 	// the boot screen's seventh argument is the round token of the start that started it (letters and digits)
 	case len(args) == 7 && args[1] == "__bootoverlay" && roundToken(args[6]):
 	// the capture is only ever started from tools\modavd.exe; its seventh argument is the runtime token

@@ -53,7 +53,13 @@ type proxyView struct {
 // answers, only when the guest's last connection through it failed: one that failed may be a target that never
 // answered, not the proxy.
 func markOf(res *emu.AppProxyResult, online bool, probe func() error) *proxyMark {
-	if !res.Enabled || len(res.Apps) == 0 || !online || res.Applied == "booting" {
+	if !online || res.Applied == "booting" {
+		return nil
+	}
+	if res.Applied == "next_boot" {
+		return &proxyMark{Index: res.Index, Tone: "info", Text: "代理改动将在下次冷启动生效"}
+	}
+	if !res.Enabled || len(res.Apps) == 0 {
 		return nil
 	}
 	m := &proxyMark{Index: res.Index, Tone: "err"}
@@ -126,7 +132,8 @@ func orText(s, alt string) string {
 // watched: the instance's guest is asked for its mark (see markOf's online).
 func watched(in emu.InstanceInfo) bool {
 	ap := in.AppProxy
-	return ap != nil && ap.Enabled && ap.Apps > 0 && in.Status == emu.StatusOnline && in.Busy == ""
+	return ap != nil && in.Status == emu.StatusOnline && in.Busy == "" &&
+		((ap.Enabled && ap.Apps > 0) || (in.EngineCaps != nil && in.EngineCaps.ProxyNextBoot))
 }
 
 // watchKey changes when the guest is to be asked again before proxyEvery is up.
@@ -347,7 +354,8 @@ func (s *server) handleProxyPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	online := res.Applied == "now" || res.Applied == "failed"
+	online := res.Applied == "now" || res.Applied == "failed" ||
+		(res.Applied == "next_boot" && s.online(i, res))
 	m := markOf(res, online, probeFor(ctx, s.mgr, res))
 	s.setMark(i, m)
 	s.hub.requestRefresh() // the cards' app_proxy summary

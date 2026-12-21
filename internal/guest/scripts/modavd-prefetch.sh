@@ -1,10 +1,10 @@
 #!/system/bin/sh
-# modavd-prefetch.sh - launch prefetch (ModAVD/ModAVD#509): after a boot, the file ranges the game played last read at
+# modavd-prefetch.sh - launch prefetch (ModAVD/ModAVD#509): after a boot, the file ranges the selected game read at
 # its last start are read into the page cache in the background, so that its first start of the boot reads less from
 # the disk. Read-only for everything but its own folder DIR. Run as root (adb shell su 0 sh ...).
 #
-#   daemon                 once per boot: replay the manifest of the game played last (in the background); then start
-#                          the watcher unless it runs already. Returns at once
+#   daemon [pkg]           replay once per boot, in the background. With a target, use only its manifest, otherwise
+#                          choose the game played last. Start the watcher unless it runs already. Returns at once
 #   watch                  loop: every TICK s, the apps in the foreground (top-app); an app installed in /data/app
 #                          whose main process has been running RECORD_AFTER s and that has no manifest gets one,
 #                          once per boot. Each foreground app's last-seen time is kept (which game was played last)
@@ -31,9 +31,8 @@
 # that is, in a boot without a replay for that game, 2 minutes after its main process started (past the home page of
 # the games measured). A replay that finds more than half of the files changed removes the manifest; the next run of
 # the game records a new one. A manifest of less than MIN_MB is kept (so the app is not recorded again) but never
-# replayed. Only the game played last is replayed: several manifests would take several times the memory. On a guest
-# with less than 3.5 GB the replay reads at most 200 MB; whether its manifest is out of date is then judged by a dry
-# run over all of it, not by the part read. "Played last" is the app that came to the foreground last.
+# replayed. "Played last" is the app that came to the foreground last. On a guest with less than 3.5 GiB, the replay
+# is budgeted just before it starts. A dry run over the whole manifest checks for updates after a capped replay.
 #
 # Every line the tool prints also goes to logcat (tag modavd-prefetch), which the problem report carries.
 
@@ -44,9 +43,10 @@ DIR=${MODAVD_PREFETCH_DIR:-$R/data/local/modavd-prefetch}
 TICK=${MODAVD_PREFETCH_TICK:-10}
 RECORD_AFTER=${MODAVD_PREFETCH_RECORD_AFTER:-120}
 MIN_MB=${MODAVD_PREFETCH_MIN_MB:-32}
-# MemTotal (kB) under which the replay is cut to SMALL_MB
+# Below 3.5 GiB, keep headroom for the app about to start, even on a boot with no recent stalls.
 SMALL_KB=3670016
 SMALL_MB=200
+RESERVE_MB=512
 
 say() {
     echo "$TAG: $*"
@@ -67,7 +67,7 @@ run_logged() {
 
 need_pkg() {
     case "$1" in
-    */* | .* | *..*) ;;
+    *[!a-zA-Z0-9._]* | .* | *. | *..*) ;;
     *.*) return 0 ;;
     esac
     echo "$TAG: package name needed" >&2
@@ -141,7 +141,38 @@ last_played() {
     echo "$_best"
 }
 
-# boot_replay <pkg>: this boot's replay; a manifest whose files mostly changed is removed. --method read: pread
+# Print the boot replay limit in MiB. No limit here means the original manifest (normally up to 400 MiB).
+# Missing counters leave their own check out. MemAvailable includes reclaimable cache, unlike MemFree.
+# On small guests skip if all runnable work stalled on memory for at least 1% (10 s average), or zram
+# swap is at least 90% full. Use awk for the arithmetic as the guest shell has 32-bit integers.
+replay_budget() {
+    cat "$R/proc/meminfo" "$R/proc/pressure/memory" "$R/proc/swaps" 2>/dev/null |
+    awk -v small="$SMALL_KB" -v cap="$SMALL_MB" -v reserve="$RESERVE_MB" '
+        $1 == "MemTotal:" && $2 ~ /^[0-9]+$/ { total = $2 }
+        $1 == "MemAvailable:" && $2 ~ /^[0-9]+$/ { avail = int($2 / 1024); known = 1 }
+        $1 == "full" && $2 ~ /^avg10=[0-9]+([.][0-9]+)?$/ { full = substr($2, 7) + 0 }
+        $1 ~ /\/zram[0-9]+$/ && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ { size += $3; used += $4 }
+        END {
+            if (!total || total >= small) exit
+            if (known && avail - reserve < cap) cap = avail - reserve
+            if (full >= 1 || (size > 0 && used * 10 >= size * 9)) cap = 0
+            print cap
+        }'
+}
+
+# Decide before starting the background worker: the manager reads status as soon as daemon returns.
+# A zero limit would mean unlimited to the tool. A skipped boot must keep the manifest intact.
+plan_replay() {
+    budget=$(replay_budget)
+    if [ -n "$budget" ] && { [ "$budget" -le 0 ] || [ "$budget" -lt "$MIN_MB" ]; }; then
+        echo "pressure $1" > "$DIR/.b.state"
+        say "$1: skipping boot replay under memory pressure"
+        return 1
+    fi
+    return 0
+}
+
+# boot_replay <pkg> <budget>: this boot's replay; a manifest whose files mostly changed is removed. --method read: pread
 # every range into a buffer. readahead() / posix_fadvise() are hints only: measured on an instance (12-11) the former
 # default auto left 49 % of the ranges in the cache, read 100 % (the tool's default since, given here all the same)
 # summary_of <log>: the tool's last summary line,
@@ -150,18 +181,17 @@ summary_of() { grep '^replay: .* files, .*skipped: ' "$1" 2>/dev/null | tail -n 
 
 boot_replay() {
     pkg=$1
+    budget=$2
     set -- --method read
-    capped=
-    mt=$(awk '/^MemTotal:/ { print $2; exit }' "$R/proc/meminfo" 2>/dev/null)
-    case "$mt" in '' | *[!0-9]*) ;; *) [ "$mt" -lt $SMALL_KB ] && set -- "$@" --max-mb $SMALL_MB && capped=1 ;; esac
+    [ -z "$budget" ] || set -- "$@" --max-mb "$budget"
     echo "replaying $pkg" > "$DIR/.b.state"
     run_logged "$DIR/$pkg.replay.log" replay "$DIR/$pkg.pf" "$@"
     rc=$?
     sum=$(summary_of "$DIR/$pkg.replay.log")
-    # whether the manifest is out of date is judged on all of it: a replay cut to SMALL_MB looked at the first files
+    # whether the manifest is out of date is judged on all of it: a capped replay looked at the first files
     # only, so then a dry run (it only checks the files, reads nothing) looks at every one
     full=$sum
-    if [ -n "$capped" ]; then
+    if [ -n "$budget" ]; then
         run_logged "$DIR/$pkg.check.log" replay "$DIR/$pkg.pf" --dry-run
         full=$(summary_of "$DIR/$pkg.check.log")
     fi
@@ -216,15 +246,19 @@ cmd=$1
 [ $# -gt 0 ] && shift
 case "$cmd" in
 daemon)
+    [ "$#" -eq 0 ] || need_pkg "$1"
     newboot || exit 1
     # mkdir is atomic: two starts adopting the same boot replay once
     if mkdir "$DIR/.b.replay" 2>/dev/null; then
-        p=$(last_played)
-        if [ -n "$p" ]; then
-            echo "replaying $p" > "$DIR/.b.state"
-            nohup setsid sh "$0" boot-replay "$p" > /dev/null 2>&1 &
-        else
+        p=$1
+        [ -n "$p" ] || p=$(last_played)
+        if [ -z "$p" ]; then
             echo "none (no manifest of at least $MIN_MB MB yet)" > "$DIR/.b.state"
+        elif [ -n "$1" ] && { [ ! -f "$DIR/$p.pf" ] || [ "$(manifest_mb "$DIR/$p.pf")" -lt "$MIN_MB" ]; }; then
+            echo "no-target $p" > "$DIR/.b.state"
+        elif plan_replay "$p"; then
+            echo "replaying $p" > "$DIR/.b.state"
+            nohup setsid sh "$0" boot-replay "$p" "$budget" > /dev/null 2>&1 &
         fi
     fi
     if [ -z "$(watchers)" ]; then
@@ -235,7 +269,13 @@ daemon)
     ;;
 boot-replay)
     need_pkg "$1"
-    boot_replay "$1"
+    if [ "$#" -eq 1 ]; then
+        plan_replay "$1" || exit 0
+    else
+        budget=$2
+        case "$budget" in *[!0-9]* | 0) exit 2 ;; esac
+    fi
+    boot_replay "$1" "$budget"
     ;;
 tick)
     # one look of the watcher (tests, by hand)
@@ -317,7 +357,7 @@ clear-all)
     rm -rf "$DIR"
     ;;
 *)
-    echo "usage: $0 daemon|watch|tick|off|status|record <pkg>|replay <pkg>|replay-bg <pkg>|replay-all|show <pkg>|drop-caches|clear <pkg>|clear-all"
+    echo "usage: $0 daemon [pkg]|watch|tick|off|status|record <pkg>|replay <pkg>|replay-bg <pkg>|replay-all|show <pkg>|drop-caches|clear <pkg>|clear-all"
     exit 2
     ;;
 esac

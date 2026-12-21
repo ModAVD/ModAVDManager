@@ -367,3 +367,45 @@ func TestUpdateHandoffShownAfterRestart(t *testing.T) {
 		t.Error("the file was left for the next start")
 	}
 }
+
+func TestUpdateViewRefreshUsesOnlyCurrentCheckAdvice(t *testing.T) {
+	h := newHarness(t, nil)
+	r := h.s.root
+	layout := filepath.Dir(r.EmulatorExe())
+	for name, contents := range map[string]string{r.EmulatorExe(): "fixture", filepath.Join(layout, "source.properties"): "Pkg.BuildId=mas-36\n"} {
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fresh := &update.Status{
+		Updatable: true, CurrentVersion: "v0.36.0", LatestVersion: "v0.38.0", RequiredUpdater: "v0.37.0",
+		UpdateAvailable: true, UpdaterUpgradeRequired: true, Advice: "One check's advice", Message: "One check's message",
+	}
+	h.s.upd.mu.Lock()
+	h.s.upd.checked = fresh
+	h.s.upd.mu.Unlock()
+	if v := h.s.updateViewAfterCheck(fresh); v.Advice != fresh.Advice || v.Message != fresh.Message {
+		t.Fatalf("did not reuse the same response's result: %+v", v.Status)
+	}
+	// An independent request must rescan. The newly ambiguous registration
+	// now needs the same protective advice as a confirmed Android 14 root.
+	if err := os.MkdirAll(filepath.Join(r.AvdHome(), "mas_6.ini"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var v updateView
+	expect(t, h.do(http.MethodGet, "/api/update", ""), http.StatusOK, &v)
+	if !v.UpdaterUpgradeRequired || !strings.Contains(v.Advice, "整包必须带经典引擎") || v.Message != "" {
+		t.Fatalf("later refresh reused cached advice or message: %+v", v.Status)
+	}
+	if err := os.WriteFile(filepath.Join(layout, "source.properties"), []byte("Pkg.BuildId=mas-37\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	v = updateView{} // omitted fields must be read into a fresh response
+	expect(t, h.do(http.MethodGet, "/api/update", ""), http.StatusOK, &v)
+	if v.UpdaterUpgradeRequired || v.Advice != "" || v.Message != "" || !v.UpdateAvailable {
+		t.Fatalf("still shows blocked status after reaching minimum: %+v", v.Status)
+	}
+}

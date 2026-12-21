@@ -60,7 +60,7 @@ function mk(i, title, o = {}) {
     // o.disk: a size the user set (manual); without it 自动扩盘 (256 GB)
     config: { memory_mb: o.mem || 6144, cpu: o.cpu || 6, fps: o.fps || 60, data_partition_gb: o.disk || 256, data_disk_mode: o.disk ? 'manual' : 'auto', resolution: o.resolution || 720, width: o.resolution === 1080 ? 1920 : 1280, height: o.resolution === 1080 ? 1080 : 720, dpi: o.dpi || (o.resolution === 1080 ? 280 : 240), dpi_setting: o.dpi || 0, orientation: o.orientation || 'landscape', app_keepalive: !!o.app_keepalive, sound: o.sound || 'off' },
     initialized, launcher: initialized ? 'µLauncher' : '',
-    renderer: initialized ? (o.sw ? SWIFT : GPU) : '', software_renderer: !!o.sw,
+    renderer: initialized ? (o.sw ? SWIFT : GPU) : '', software_renderer: !!o.sw, gpu_mode: o.gpu || 'host', renderer_stale: !!o.stale,
     path: `${ROOT}\\avd\\mas_${i}.avd`,
     app_proxy: null,
     // the execution bridge (off | pending | installed | unknown) and the Google Play Store's record
@@ -566,7 +566,7 @@ function runDiag(j, kind = j.kind, store = false) {
   // play_store: Google's Play image too, of which only the five files stay
   if (store) stages.push(['downloading', 'Google Play 商店（取自 Android 14 Google Play x86_64 镜像 r14）', 420, 1441, 25], ['downloading', 'Google Play 商店（取自 Android 14 Google Play x86_64 镜像 r14）', 1180, 1441, 27],
     ['extracting', 'Google Play 商店（取自 Android 14 Google Play x86_64 镜像 r14）', 2958, 2958, 0]);
-  if (kind === 'components') ['ModAVD：补全 Google 组件（adb、Android 14 系统镜像）', '已在管理器里同意许可协议。'].forEach((m) => log('info', m, j.id));
+  if (kind === 'components') ['ModAVD：补全 Google 组件（adb、Android 37.0 Google Play 系统镜像）', '已在管理器里同意许可协议。'].forEach((m) => log('info', m, j.id));
   let n = 0;
   const timer = setInterval(() => {
     if (j.state !== 'running') { clearInterval(timer); return; }
@@ -993,6 +993,11 @@ async function handle(url, init) {
     }
     return json({ preference: db.theme || 'system', saved: !!db.theme });
   }
+  if (p === '/api/classic-migration-hint' && method === 'POST') {
+    const show = !db.classicMigrationHintSeen;
+    db.classicMigrationHintSeen = true;
+    return json({ show });
+  }
   if (p === '/api/usage' && method === 'GET') {
     const instances = list().instances.map(({ index, data_space }) => {
       const data_bytes = Math.max(0, data_space.host_bytes);
@@ -1004,7 +1009,7 @@ async function handle(url, init) {
       total_bytes: instances_bytes + components_bytes + cache_bytes + logs_bytes, free_bytes: 400 * 2 ** 30,
       unreadable: 0, skipped_links: 0 });
   }
-  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo() });
+  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: true });
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {
     await sleep(400);
@@ -1278,6 +1283,23 @@ async function handle(url, init) {
       const before = d.onDisk;
       d.onDisk = Math.min(before, d.alloc + 0.1 * GB);
       finishJob(j, { index: i, overlay: `${inst.path}\\userdata-qemu.img.qcow2`, before_on_disk_bytes: Math.round(before), after_on_disk_bytes: Math.round(d.onDisk), freed_bytes: Math.round(before - d.onDisk) });
+    }, 5000);
+    return json(j, 202);
+  }
+  if (act === 'disk-reclaim') {
+    if (busyJob) return errResp('busy', `实例 ${i} 正在${busyJob.kind === 'stop' ? '关机' : '做别的事'}（任务 ${busyJob.id}），等它做完再试`);
+    const wasRunning = !!inst.running;
+    if (wasRunning && !body.yes) return errResp('busy', `实例 ${i} 正开着，要关机整理请先确认`, `确认后会关机，做完按原来的方式开回来`);
+    const GB = 2 ** 30;
+    const d = (inst._.disk ||= { logical: 64 * GB, onDisk: 12 * GB, alloc: 9.6 * GB });
+    const j = newJob(act, i);
+    step(j, 'reclaim_trim', `实例 ${i} 正在回收磁盘空间`, 0);
+    setTimeout(() => {
+      const before = d.onDisk;
+      d.onDisk = Math.min(before, d.alloc + 0.1 * GB);
+      finishJob(j, { index: i, was_running: wasRunning, restarted: wasRunning, stopped: !wasRunning, trim_confirmed: true,
+        discard_max_bytes: 4 * GB,
+        compact: { index: i, overlay: `${inst.path}\\userdata-qemu.img.qcow2`, before_on_disk_bytes: Math.round(before), after_on_disk_bytes: Math.round(d.onDisk), freed_bytes: Math.round(before - d.onDisk), on_disk_delta_bytes: Math.round(d.onDisk - before), skipped: false, reclaim_threshold_bytes: 16 * GB / 1024 } });
     }, 5000);
     return json(j, 202);
   }

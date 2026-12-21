@@ -42,6 +42,7 @@ const (
 	phaseSwapping  = "swapping"
 
 	stepBegin    = "begin"
+	stepRollback = "rolling_back"
 	stepOldMoved = "old_moved"
 	stepNewMoved = "new_moved"
 )
@@ -62,7 +63,7 @@ func (l layout) previous() string         { return filepath.Join(l.dir(), "previ
 func (l layout) previousEmulator() string { return filepath.Join(l.previous(), "emulator") }
 func (l layout) previousRoot() string     { return filepath.Join(l.previous(), "root") }
 func (l layout) trash() string            { return filepath.Join(l.dir(), "trash") }
-func (l layout) lock() string             { return filepath.Join(l.dir(), "modavd.lock") }
+func (l layout) lock() string             { return root.UpdateLockPath(l.root) }
 func (l layout) emulator() string         { return filepath.Join(l.root, "sdk", "emulator") }
 func (l layout) at(rel string) string     { return filepath.Join(l.root, filepath.FromSlash(rel)) }
 func (l layout) pkgAt(rel string) string  { return filepath.Join(l.pkg(), filepath.FromSlash(rel)) }

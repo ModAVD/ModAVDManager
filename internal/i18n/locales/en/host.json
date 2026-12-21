@@ -4,5 +4,9 @@
   "有大小核（效率等级越高越快）：%v": "hybrid cores (a higher efficiency class is faster): %v",
   "没有大小核（%d 核 %d 个逻辑处理器，效率等级都是 %d）": "no hybrid cores (%d cores, %d logical processors, all of efficiency class %d)",
   "等级 %d：%d 核 %d 个逻辑处理器": "class %d: %d cores, %d logical processors",
-  "读不到": "unreadable"
+  "读不到": "unreadable",
+  "建不了锁文件目录 %s: %v": "Cannot create lock file folder %s: %v",
+  "打不开锁文件 %s: %v": "Cannot open lock file %s: %v",
+  "锁文件 %s 加锁失败: %v": "Failed to lock lock file %s: %v",
+  "锁文件不是普通文件": "The lock file is not a regular file"
 }

@@ -4,6 +4,7 @@
 package report
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -42,14 +43,20 @@ function Get-WinEvent {
 }
 
 `
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// This checks attribution, not PowerShell startup speed. Use the reader's existing time budget.
+	ctx, cancel := context.WithTimeout(t.Context(), cimTimeout)
 	defer cancel()
 	ps := filepath.Join(windowsDir(), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-Command", "-")
 	cmd.Stdin = strings.NewReader(fixtures + storageScript + "\n")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("read storage events: %v, %s", err, out)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	started := time.Now()
+	out, err := cmd.Output()
+	if err != nil || len(bytes.TrimSpace(stderr.Bytes())) != 0 {
+		// CommandContext killing PowerShell on Windows and a script failure can both return exit status 1.
+		t.Fatalf("read storage events after %v (limit %v, context: %v): %v; stderr: %.2048s; stdout: %.2048s",
+			time.Since(started).Round(time.Millisecond), cimTimeout, ctx.Err(), err, stderr.Bytes(), out)
 	}
 	var result struct{ StorageEvents []storageSnapshot }
 	if err := json.Unmarshal(out, &result); err != nil || len(result.StorageEvents) != 1 {

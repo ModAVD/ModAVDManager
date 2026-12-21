@@ -17,6 +17,7 @@ import (
 	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/emu"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -27,11 +28,12 @@ func detached(r *http.Request) context.Context { return context.WithoutCancel(r.
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
-		Version         string       `json:"version"`
-		Protocol        int          `json:"protocol"`
-		Root            emu.RootInfo `json:"root"`
-		LiveScreenshots bool         `json:"live_screenshots"`
-	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots})
+		Version            string       `json:"version"`
+		Protocol           int          `json:"protocol"`
+		Root               emu.RootInfo `json:"root"`
+		LiveScreenshots    bool         `json:"live_screenshots"`
+		BugReportSupported bool         `json:"bug_report_supported"`
+	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -63,9 +65,11 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		TimeZone        *string `json:"time_zone"`
 		Title           *string `json:"title"`
 		Index           *int    `json:"index"`
+		Engine          *string `json:"engine"`
 		MemoryMB        *int    `json:"memory_mb"`
 		CPU             *int    `json:"cpu"`
 		DataPartitionGB *int    `json:"data_partition_gb"`
+		DataEncryption  *string `json:"data_encryption"`
 		FPS             *int    `json:"fps"`
 		Resolution      *int    `json:"resolution"`
 		DPI             *int    `json:"dpi"`
@@ -75,10 +79,24 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	req := emu.CreateRequest{Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
+	req := emu.CreateRequest{Engine: engine.DefaultForHost(), Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
 		Language: body.Language, TimeZone: body.TimeZone,
-		DataPartitionGB: body.DataPartitionGB, FPS: body.FPS, Resolution: body.Resolution,
+		DataPartitionGB: body.DataPartitionGB, DataEncryption: body.DataEncryption, FPS: body.FPS, Resolution: body.Resolution,
 		DPI: body.DPI, Orientation: body.Orientation}
+	if body.Engine != nil && *body.Engine != "" { // "" is as good as omitted
+		k, ok := engine.Parse(*body.Engine)
+		if !ok {
+			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", *body.Engine))
+			return
+		}
+		req.Engine = k
+	}
+	// The engine choice (the preview mechanism, when one is behind it, and the
+	// host) is enforced here as on the other entry points, before a job starts.
+	if _, err := avd.NewInstanceSpec(req.Engine); err != nil {
+		writeError(w, err)
+		return
+	}
 	if body.Title != nil {
 		req.Title = *body.Title
 	}
@@ -88,7 +106,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Count != nil && *body.Count > 1 {
 		if req.Index != nil {
-			writeError(w, errs.New(errs.Usage, "一次新建几台时不能指定 index：编号按空闲的从小到大取"))
+			writeError(w, errs.New(errs.Usage, "一次新建几台时不能指定 index：按空闲编号的顺序取"))
 			return
 		}
 		s.startCreateBatch(w, req, *body.Count)
@@ -137,11 +155,12 @@ func (s *server) create(ctx context.Context, j *job, b backend, req emu.CreateRe
 	return res, err
 }
 
-// startCreateBatch creates count instances (ModAVD/ModAVD#240): the smallest free indexes are taken now (none when
-// fewer are free) and each gets its create job at once, so the activity list shows the queue and each can be
-// cancelled. A job waits for the one before it to end: one at a time, as each create boots its instance for the
-// setup. Before creating it checks the disk holding the instances; a failed or cancelled one does not stop the next.
-// The title, if any, is numbered ("T 1", "T 2" …). 202 with {"jobs": [...]}.
+// startCreateBatch creates count instances (ModAVD/ModAVD#240): the free indexes are taken now, each as FreeIndex
+// picks it (after the highest, then the gaps; none when fewer are free), and each gets its create job at once, so
+// the activity list shows the queue and each can be cancelled. A job waits for the one before it to end: one at a
+// time, as each create boots its instance for the setup. Before creating it checks the disk holding the instances;
+// a failed or cancelled one does not stop the next. The title, if any, is numbered ("T 1", "T 2" …). 202 with
+// {"jobs": [...]}.
 func (s *server) startCreateBatch(w http.ResponseWriter, req emu.CreateRequest, count int) {
 	indexes, err := s.mgr.FreeIndexes(count)
 	if err != nil {
@@ -195,27 +214,43 @@ func (s *server) startCreateBatch(w http.ResponseWriter, req emu.CreateRequest, 
 	}{views})
 }
 
+func (s *server) handleDeviceOptions(w http.ResponseWriter, r *http.Request) {
+	i, ok := pathIndex(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.mgr.DeviceOptions(r.Context(), i)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {
 		return
 	}
 	var body struct {
-		Language        *string         `json:"language"`
-		TimeZone        *string         `json:"time_zone"`
-		Title           *string         `json:"title"`
-		Diagnostics     *bool           `json:"diagnostics"`
-		MemoryMB        *int            `json:"memory_mb"`
-		CPU             *int            `json:"cpu"`
-		FPS             *int            `json:"fps"`
-		Resolution      *int            `json:"resolution"`
-		DPI             *int            `json:"dpi"`
-		Orientation     *string         `json:"orientation"`
-		DataPartitionGB *int            `json:"data_partition_gb"`
-		DataDiskAuto    bool            `json:"data_disk_auto"`
-		BossKey         *string         `json:"boss_key"`
-		AppKeepalive    *bool           `json:"app_keepalive"`
-		Sound           json.RawMessage `json:"sound"` // a mode (always / window / off) or the boolean of older callers
+		Language                *string         `json:"language"`
+		TimeZone                *string         `json:"time_zone"`
+		Title                   *string         `json:"title"`
+		Diagnostics             *bool           `json:"diagnostics"`
+		MemoryMB                *int            `json:"memory_mb"`
+		CPU                     *int            `json:"cpu"`
+		FPS                     *int            `json:"fps"`
+		Resolution              *int            `json:"resolution"`
+		DPI                     *int            `json:"dpi"`
+		Orientation             *string         `json:"orientation"`
+		DataPartitionGB         *int            `json:"data_partition_gb"`
+		DataDiskAuto            bool            `json:"data_disk_auto"`
+		BossKey                 *string         `json:"boss_key"`
+		AppKeepalive            *bool           `json:"app_keepalive"`
+		ShowWindowFPS           *bool           `json:"show_window_fps"`
+		DeviceProfile           *string         `json:"device_profile"`
+		SmartMemoryOptimization *bool           `json:"smart_memory_optimization"`
+		Sound                   json.RawMessage `json:"sound"` // a mode (always / window / off) or the boolean of older callers
 	}
 	if !decode(w, r, &body) {
 		return
@@ -226,8 +261,8 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Title == nil && body.MemoryMB == nil && body.CPU == nil && body.FPS == nil && body.Resolution == nil && body.DPI == nil && body.Orientation == nil &&
-		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
-		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key 中的一项"))
+		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.SmartMemoryOptimization == nil && body.DeviceProfile == nil && body.ShowWindowFPS == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
+		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps 中的一项"))
 		return
 	}
 	release, err := s.beginInstanceAction(kindSettings, i)
@@ -240,7 +275,7 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		Language: body.Language, TimeZone: body.TimeZone,
 		FPS: body.FPS, Resolution: body.Resolution, DPI: body.DPI, Orientation: body.Orientation,
 		DataPartitionGB: body.DataPartitionGB, DataDiskAuto: body.DataDiskAuto,
-		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive})
+		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive, SmartMemoryOptimization: body.SmartMemoryOptimization, DeviceProfile: body.DeviceProfile, ShowWindowFPS: body.ShowWindowFPS})
 	if err != nil {
 		writeError(w, err)
 		return
@@ -352,6 +387,12 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	s.respondJob(w)(s.startInstanceJob(i, body.Launch))
 }
 
+// HeadlessHost reports whether the Linux manager has no display for either
+// the browser or the emulator. --no-window only suppresses the manager window.
+func HeadlessHost() bool {
+	return root.CurrentPlatform().Linux() && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
+}
+
 // startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
 // an empty name is a bad name like any other, not "none").
 func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
@@ -364,7 +405,8 @@ func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
 		target = &t
 	}
 	return s.startJob(kindStart, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		res, err := b.Start(ctx, i, emu.StartOptions{Window: true, Progress: s.progressFn(j), Launch: target})
+		headless := HeadlessHost()
+		res, err := b.Start(ctx, i, emu.StartOptions{Window: !headless, Headless: headless, Progress: s.progressFn(j), Launch: target})
 		if err == nil {
 			// The boot's after-boot work has completed. Refresh the package snapshot without extending the start job.
 			s.saveProxyPackagesAsync(b, i, packagesWait)
@@ -413,6 +455,7 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if runtime.GOOS == "windows" {
+			s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在准备关机", i), Total: progressTotal})
 			// A cancellation before Stop takes the restart lock would release
 			// the very lock that should reject this request.
 			opt.BeforeShutdown = prepare
@@ -550,6 +593,53 @@ func (s *server) handleComponents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	// Prefer Next when the host or the installed package only offers Next.
+	name := r.URL.Query().Get("engine")
+	if name == "" && s.root != nil && (engine.NextOnlyHost() || s.root.NextOnlyPackage()) {
+		name = string(engine.Next)
+	}
+	if name != "" {
+		k, ok := engine.Parse(name)
+		if !ok {
+			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", name))
+			return
+		}
+		if _, err := avd.EngineSpec(k); err != nil {
+			writeError(w, err)
+			return
+		}
+		if k == engine.Next {
+			res.Engine = string(k)
+			res.Components = toDiagComponents(emu.ComponentStatuses(s.root.EngineComponents(string(k))))
+			res.PlayStore = components.BuiltInPlayStore(s.root)
+		}
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handleLegacyComponents is what the 0.51 preview left in sdk\ and could be cleaned now.
+func (s *server) handleLegacyComponents(w http.ResponseWriter, r *http.Request) {
+	res, err := components.Legacy(s.root)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handlePruneLegacyComponents only removes items in the confirmed preview.
+func (s *server) handlePruneLegacyComponents(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	res, err := components.PruneLegacyItems(s.root, body.IDs)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -647,8 +737,26 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 		MirrorURLs    []string `json:"mirror_urls"`
 		LicenseSHA256 string   `json:"license_sha256"`
 		PlayStore     bool     `json:"play_store"` // also the optional Google Play Store
+		Engine        *string  `json:"engine"`     // omitted: Android 17
 	}
 	if !decode(w, r, &body) {
+		return
+	}
+	kind := engine.DefaultForHost()
+	if body.Engine != nil && *body.Engine != "" {
+		var ok bool
+		kind, ok = engine.Parse(*body.Engine)
+		if !ok {
+			writeError(w, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", *body.Engine))
+			return
+		}
+	}
+	if _, err := avd.NewInstanceSpec(kind); err != nil {
+		writeError(w, err)
+		return
+	}
+	if body.PlayStore && root.CurrentPlatform().Windows() {
+		writeError(w, errs.New(errs.Usage, root.ClassicImageDownloadRetired))
 		return
 	}
 	if body.AcceptLicense == nil || !*body.AcceptLicense {
@@ -671,8 +779,10 @@ func (s *server) handleComponentsFetch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	engineNext := kind == engine.Next
+	playStore := body.PlayStore && !engineNext
 	v, err := s.startRootJob(kindComponents, func(ctx context.Context, j *job, _ backend) (any, error) {
-		return s.jobDiag(j).Fetch(ctx, true, body.PlayStore, source, body.LicenseSHA256, func(p DiagProgress) { s.setDiagProgress(j, p) })
+		return s.jobDiag(j).Fetch(ctx, true, playStore, engineNext, source, body.LicenseSHA256, func(p DiagProgress) { s.setDiagProgress(j, p) })
 	})
 	s.respondJob(w)(v, err)
 }
@@ -699,6 +809,12 @@ func (s *server) handleDiagCollect(w http.ResponseWriter, r *http.Request) {
 	for _, index := range body.Instances {
 		if !root.ValidIndex(index) {
 			writeError(w, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", index))
+			return
+		}
+	}
+	if body.BugReport {
+		if err := diagCheckBugReport(); err != nil {
+			writeError(w, err)
 			return
 		}
 	}

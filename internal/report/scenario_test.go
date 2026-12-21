@@ -41,6 +41,8 @@ func (s *flexStr) UnmarshalJSON(b []byte) error {
 type scenarioShell struct {
 	Out, Err string
 	Exit     *int
+	// Hang never answers: the fake holds the connection until the client gives up (a timeout test).
+	Hang bool
 }
 
 type scenarioSerial struct {

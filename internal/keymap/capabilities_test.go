@@ -9,7 +9,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"modavd/internal/engine"
 	"modavd/internal/host"
+	"modavd/internal/root"
+	"modavd/internal/windowrec"
 )
 
 func capabilityImage(t *testing.T, name, manifest string) []byte {
@@ -39,6 +42,7 @@ func capabilityImage(t *testing.T, name, manifest string) []byte {
 }
 
 const manifestV1 = `{"protocol":1,"guestKeys":["ESCAPE"],"execute":["guestKey.v1"],"edit":[]}`
+const extendedManifestV1 = `{"editKeys":[],"next":{"options":[1,null]},"protocol":1,"guestKeys":["ESCAPE"],"execute":["guestKey.v1"],"edit":[]}`
 
 func TestPECapabilityManifest(t *testing.T) {
 	for _, tt := range []struct {
@@ -46,6 +50,10 @@ func TestPECapabilityManifest(t *testing.T) {
 		ok                  bool
 	}{
 		{"execute independently of edit", ".mdkey", manifestV1 + "\x00", true},
+		{"additional fields", ".mdkey", extendedManifestV1 + "\x00", true},
+		{"nested claims", ".mdkey", `{"protocol":1,"execute":[],"edit":[],"next":` + manifestV1 + "}\x00", false},
+		{"extra JSON", ".mdkey", manifestV1 + "{}\x00", false},
+		{"null key", ".mdkey", `{"protocol":1,"guestKeys":[null,"ESCAPE"],"execute":["guestKey.v1"],"edit":[]}` + "\x00", false},
 		{"unrelated string", ".rdata", manifestV1 + "\x00", false},
 		{"no terminator", ".mdkey", manifestV1, false},
 		{"past terminator", ".mdkey", manifestV1 + "\x00extra\x00", false},
@@ -79,6 +87,8 @@ func TestCapabilityReportIdentity(t *testing.T) {
 		ok          bool
 	}{
 		{"current", "", "", true}, {"PID reuse", "creationTime", "134000000000000000", false},
+		{"new window field", "next", map[string]any{"pid": 123, "editKeys": []string{}}, true},
+		{"ambiguous PID", "PID", 42, false},
 		{"another PID", "pid", 43, false}, {"other instance", "instance", 1, false},
 		{"missing instance zero", "instance", nil, false}, {"other document", "document", doc + ".old", false},
 		{"protocol", "protocol", 2, false}, {"relative path", "document", filepath.Base(doc), false},
@@ -105,6 +115,59 @@ func TestCapabilityReportIdentity(t *testing.T) {
 			c := liveCapabilities(doc, 0, process)
 			if c.Source != "live" || c.Protocol != 1 || c.GuestKeys == nil || c.CanExecuteGuestKey(guestKeyEscape) != tt.ok || c.CanEditGuestKey(guestKeyEscape) != tt.ok {
 				t.Fatalf("capabilities = %+v", c)
+			}
+		})
+	}
+}
+
+func TestNextEngineCapabilitiesReason(t *testing.T) {
+	r := keymapRoot(t)
+	for _, tt := range []struct {
+		name, source, want string
+	}{
+		{"headless qemu", "unknown", "unknown"},
+		{"window without a report", "live", "unknown"},
+		{"offline", "offline", "offline"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := capabilitiesForProcess(r, 1, engine.Next, host.Process{PID: 10, Name: "fishtank.exe", Created: 10}, tt.source, keymapSnapshot{})
+			if c.Source != tt.want || c.Reason != nextWindowKeymapUnverified ||
+				len(c.Execute) != 0 || len(c.Edit) != 0 || len(c.GuestKeys) != 0 {
+				t.Fatalf("capabilities = %+v", c)
+			}
+		})
+	}
+	if c := capabilitiesForProcess(r, 1, engine.Classic, host.Process{}, "offline", keymapSnapshot{}); c.Reason != "" {
+		t.Fatalf("classic capabilities gained a reason: %+v", c)
+	}
+}
+
+func TestLiveWindowProtocolRechecksIdentity(t *testing.T) {
+	window := host.Process{PID: 10, Name: windowrec.ProgramName, Created: 12}
+	classic := host.Process{PID: 11, Name: root.CurrentPlatform().QEMU, Created: 13}
+	reused := window
+	reused.Created++
+	for _, tc := range []struct {
+		name              string
+		kind              engine.Kind
+		process, current  host.Process
+		hwnd, found, want bool
+	}{
+		{"next", engine.Next, window, window, true, true, true},
+		{"classic", engine.Classic, classic, classic, true, true, true},
+		{"not a Next window", engine.Next, classic, classic, true, true, false},
+		{"not a classic window", engine.Classic, window, window, true, true, false},
+		{"missing HWND property", engine.Next, window, window, false, true, false},
+		{"gone after HWND read", engine.Next, window, window, true, false, false},
+		{"reused after HWND read", engine.Next, window, reused, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := keymapSnapshot{
+				windowProtocol: func(pid, epoch uint32) bool { return tc.hwnd && pid == tc.process.PID && epoch == 0 },
+				findProcess:    func(pid uint32) (host.Process, bool) { return tc.current, tc.found && pid == tc.process.PID },
+			}
+			if got := liveWindowSupportsProtocol(tc.kind, tc.process, s, 0); got != tc.want {
+				t.Fatalf("protocol verified = %t, want %t", got, tc.want)
 			}
 		})
 	}

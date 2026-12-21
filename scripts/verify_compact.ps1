@@ -36,7 +36,7 @@ try {
     }
     & (Join-Path $emulatorDir 'qemu-img.exe') --version
     if ($LASTEXITCODE) { throw 'qemu-img could not start; check its local runtime DLLs' }
-    & $Go test -count=1 -v '-run=^TestCompact|^TestDiskCompactIntegration$' ./internal/emu ./internal/cli ./internal/mcp ./internal/ui 2>&1 | Tee-Object -FilePath (Join-Path $testDir 'compact-tests.log')
+    & $Go test -count=1 -v '-run=^TestCompact|^TestDiskCompactIntegration$' ./internal/emu/... ./internal/cli ./internal/mcp ./internal/ui 2>&1 | Tee-Object -FilePath (Join-Path $testDir 'compact-tests.log')
     if ($LASTEXITCODE) { throw 'compact regression tests failed' }
     & node --test scripts/test_compact_format.mjs 2>&1 | Tee-Object -FilePath (Join-Path $testDir 'compact-format.log')
     if ($LASTEXITCODE) { throw 'compact browser formatting tests failed' }

@@ -311,6 +311,11 @@ func TestQemuImgExe(t *testing.T) {
 func TestPaths(t *testing.T) {
 	r := newRoot(t)
 	d := r.Dir
+	launcherPath := testutil.WriteLauncherFixture(t, d, []byte("valid fixture"))
+	launcher, err := r.PackagedLauncher()
+	if err != nil || launcher.Path != launcherPath {
+		t.Fatalf("launcher: %+v %v", launcher, err)
+	}
 	for _, c := range [][2]string{
 		{r.SDK(), d + `\sdk`},
 		{r.RuntimeSDK(), d + `\sdk`},
@@ -323,7 +328,7 @@ func TestPaths(t *testing.T) {
 		{r.GuestPatchDir(), d + `\guest-patches`},
 		{r.ComponentsDir(), d + `\components`},
 		{r.MetadataPath(), d + `\mas-avd.json`},
-		{r.LauncherAPK(), d + `\components\de.jrpie.android.launcher_57.apk`},
+
 		{r.ImeAPK(), d + `\components\modavd-ime.apk`},
 		{r.InstallerAPK(), d + `\components\installerx-revived.apk`},
 		{r.ManifestPath(), d + `\modavd-manifest.json`},
@@ -811,7 +816,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 	}
 
 	fakeSDK(t, r.SDK(), "mas-35", true)
-	writeFile(t, r.LauncherAPK(), make([]byte, LauncherAPKSize))
+	launcherPath := testutil.WriteLauncherFixture(t, r.Dir, []byte("valid fixture"))
 	writeFile(t, r.ImeAPK(), []byte("PK"))
 	writeFile(t, r.InstallerAPK(), []byte("PK"))
 	if m := r.Missing(); len(m) != 0 {
@@ -822,7 +827,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 		{ID: "platform-tools", Name: PlatformToolsName, Version: "37.0.1", Installed: true},
 		{ID: "emulator", Name: EmulatorName, Version: "37.2.10", Build: "0.35.0", Installed: true},
 		{ID: "system-image", Name: SystemImageName, Version: "14", Installed: true},
-		{ID: "launcher", Name: LauncherName, Version: "0.2.12", Installed: true, Optional: true},
+		{ID: "launcher", Name: LauncherName, Version: testutil.LauncherFixtureVersion, Installed: true, Optional: true},
 		{ID: "ime", Name: ImeName, Installed: true, Optional: true},
 		{ID: "installer", Name: InstallerName, Installed: true, Optional: true},
 	}
@@ -838,7 +843,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 	}
 	data := string(readFile(t, r.MetadataPath()))
 	prefix := "{\r\n  \"components\": {\r\n    \"platform-tools\": \"37.0.1\",\r\n    \"emulator\": \"37.2.10\",\r\n" +
-		"    \"system-image\": \"14\",\r\n    \"launcher\": \"0.2.12\"\r\n  },\r\n  \"addedAt\": \""
+		"    \"system-image\": \"14\",\r\n    \"launcher\": \"" + testutil.LauncherFixtureVersion + "\"\r\n  },\r\n  \"addedAt\": \""
 	if !strings.HasPrefix(data, prefix) || !strings.HasSuffix(data, "\"\r\n}") || len(data) != len(prefix)+19+4 {
 		t.Fatalf("EnsureMetadata wrote %q", data)
 	}
@@ -850,7 +855,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 	}
 
 	// Launcher with the wrong size, emulator too old, not ours, unknown build.
-	writeFile(t, r.LauncherAPK(), []byte("short"))
+	writeFile(t, launcherPath, []byte("short"))
 	if r.Components()[3].Installed {
 		t.Error("short launcher counted")
 	}
@@ -901,14 +906,14 @@ func TestMissingError(t *testing.T) {
 	if e.Code != errs.NotReady {
 		t.Fatal(e.Code)
 	}
-	want := "这个目录里缺少：Android 模拟器（emulator）、平台工具（adb）。" + PackageAdvice + "；" + FetchComponentsAdvice
+	want := "这个目录里缺少：Android 模拟器（emulator）、平台工具（adb）。" + PackageAdvice + "；" + FetchAdvice()
 	if e.Error() != want {
 		t.Fatalf("got %s\nwant %s", e.Error(), want)
 	}
 	if got := r.MissingError([]string{EmulatorName}).Error(); got != "这个目录里缺少：Android 模拟器（emulator）。"+PackageAdvice {
 		t.Fatalf("emulator only: %s", got)
 	}
-	if got := r.MissingError([]string{SystemImageName}).Error(); got != "这个目录里缺少：系统镜像 Android 14 Google APIs x86_64。"+FetchComponentsAdvice {
+	if got := r.MissingError([]string{SystemImageName}).Error(); got != "这个目录里缺少：系统镜像 Android 14 Google APIs x86_64。"+FetchAdvice() {
 		t.Fatalf("image only: %s", got)
 	}
 	if !strings.Contains(FetchComponentsAdvice, "完成后再检查一次") || strings.Contains(FetchComponentsAdvice, "补全组件.bat") {

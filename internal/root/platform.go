@@ -2,11 +2,15 @@ package root
 
 import (
 	"runtime"
-	"strings"
 )
 
 func platformKeyFiles() map[string][]string {
 	p := CurrentPlatform()
+	if p.Linux() {
+		// The stable SDK supplies disk utilities. Only the dedicated
+		// preview package supplies the QEMU that Linux starts.
+		return map[string][]string{"emulator": {p.Emulator, "qemu-img"}}
+	}
 	qemu := p.QEMU
 	if p.QemuDir != "" {
 		qemu = "qemu/" + p.QemuDir + "/" + p.QEMU
@@ -42,9 +46,30 @@ type Platform struct {
 // windows/arm64), and must not inherit the Windows implementation.
 func (p Platform) Supported() bool { return p.Emulator != "" }
 
-// Windows reports whether the host is the Windows/amd64 row used by the
-// Windows-only implementation.
-func (p Platform) Windows() bool { return p.QemuDir == "windows-x86_64" && p.MirrorOS == "win" }
+// Windows reports whether the host is Windows. It looks only at the host
+// properties: the engine fields move out of Platform, so this must not depend
+// on them (a macOS row would otherwise be taken for Windows).
+func (p Platform) Windows() bool { return p.MirrorOS == "win" }
+
+// Linux reports whether the supported Linux x64 row is selected.
+func (p Platform) Linux() bool { return p.MirrorOS == "linux" }
+
+// SDKEngine identifies the engine offered by the host SDK layout.
+// A separate packaged engine, when available, has its own subdirectory.
+func (p Platform) SDKEngine() string {
+	if p.Linux() {
+		return NextEngineName
+	}
+	return ClassicEngineName
+}
+
+// ManualSDKAdvice is empty on hosts that can install their own components.
+func (p Platform) ManualSDKAdvice() string {
+	if p.Linux() {
+		return LinuxSDKAdvice
+	}
+	return ""
+}
 
 // CLI is the root-local console executable used by background workers.
 func (p Platform) CLI() string {
@@ -68,10 +93,10 @@ func CurrentPlatform() Platform {
 		}
 	case runtime.GOOS == "linux" && runtime.GOARCH == "amd64":
 		return Platform{
-			Emulator: "emulator", ADB: "adb", QEMU: "qemu-system-x86_64", QEMUHeadless: "qemu-system-x86_64",
+			Emulator: "emulator", ADB: "adb", QEMU: "qemu-system-x86_64", QEMUHeadless: "qemu-system-x86_64-headless", QemuDir: "linux-x86_64",
 			PackageSuffix: "linux-x64", MirrorOS: "linux", MirrorArch: "x64",
-			GuestABI: "x86_64", GuestArch: "x86_64", TargetAPI: "android-34",
-			SystemImageDir: strings.ReplaceAll(SystemImageDir, `\`, "/"), SystemImageName: SystemImageName,
+			GuestABI: "x86_64", GuestArch: "x86_64", TargetAPI: "android-37.0",
+			SystemImageDir: NextSystemImageTarget(), SystemImageName: NextSystemImageName,
 		}
 	case runtime.GOOS == "windows" && runtime.GOARCH == "amd64":
 		return Platform{

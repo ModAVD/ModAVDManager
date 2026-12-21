@@ -3,24 +3,23 @@ package emu
 import (
 	"context"
 	"fmt"
-	"math"
-	"math/bits"
-	"os"
-	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
+
+	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/contract"
+	emudiag "modavd/internal/emu/diag"
+	"modavd/internal/emu/guestfix"
+	"modavd/internal/emu/guesttune"
+	"modavd/internal/emu/hostsched"
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
-	"modavd/internal/errs"
+	"modavd/internal/engine"
 	"modavd/internal/guest"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
-	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
 
@@ -55,14 +54,23 @@ const allowInstallSourcesScript = `set -o pipefail; ` +
 	`exit $fail`
 
 type afterBootResult struct {
+	nextRestart     bool
+	bootTraceReason string
+	nextServices    nextServiceExpect
 	FirstBoot       bool
 	HostIME         bool
 	ZygoteRestarted bool
+	// GuestFixes: the guest library fixes this boot's setup mounted (their short names); the boot's early pass may
+	// have mounted some before this (Start unions the two).
+	GuestFixes      []string
 	LogcatFile      string
 	LanguagePending bool
 	// SetupPending: a guest library fix this boot still needs was left out (an app was in the foreground or an install
 	// was running, see ensureGuestFixes); the setup marker has to stay so that a later start mounts it.
 	SetupPending bool
+	// LinkerAliasUnknown: the linker64 symbol-name alias mount was sent, but the guest could not be checked after
+	// it (guestfix.go): the guest may have it, so this start must not report ready.
+	LinkerAliasUnknown bool
 	// SDCardChecked: the lanes waited for /sdcard alongside (waitSDCardUntil); SDCardReady is what came of it
 	SDCardChecked, SDCardReady bool
 }
@@ -81,6 +89,9 @@ const (
 	// Start). Everything runs as after a launch, except that the guest may be in use meanwhile: the guest library
 	// fixes are mounted only while no app is in the foreground and no install holds the guest lock (owedMountGate).
 	setupOwed
+	// setupNextRebooted is setupOwed with a confirmed guest reboot on the next engine.
+	// A setup marker alone is not enough to disable apps on an adopted instance.
+	setupNextRebooted
 )
 
 // afterBoot is AUTO-MAS _after_boot: the per-boot tuning (gone after a reboot, also one of the guest alone: the boot
@@ -93,10 +104,121 @@ const (
 // Not done any more (as in AUTO-MAS): `gsm meter on|off` (each call makes the image's MeterService install a 2 GB
 // test plan, i.e. it creates the limit), and /data nobarrier (replaced by disk write-through at launch).
 func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, mode bootSetup, orientation string,
-	until time.Time, logPath string,
+	until time.Time, logPath, prefetchPackage string,
 	prog *progressor) (afterBootResult, error) {
 	var r afterBootResult
 	i := inst.Index
+	setupMode := inst.Engine.Runtime().Setup
+	if setupMode == engine.SetupModules {
+		// The new engine's setup is its own, much smaller one (afterboot_next.go).
+		trace := bootTiming(ctx)
+		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
+		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, guestfix.PatchOptions(settings), settings)
+		if err != nil {
+			return r, err
+		}
+		if err := ctxErr(ctx); err != nil {
+			return r, err
+		}
+		if !r.nextRestart {
+			if captivePortalFallback(runtime.GOOS == "windows", inst.NextPlay(), settings) {
+				trace.Run("captive-portal", func() { m.startCaptivePortalFallback(ctx, i) })
+			} else {
+				trace.Run("captive-portal", func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) })
+			}
+		}
+		if rooted && !r.nextRestart {
+			if inst.NextPlay() {
+				trace.Run("data-space-check", func() { m.checkDataSpace(ctx, i) })
+				if err := ctxErr(ctx); err != nil {
+					return r, err
+				}
+			}
+			// A create shuts down without launching any apps. Start the
+			// per-boot prefetch watcher on the first real start instead.
+			creating := m.creationAttempt().IsCreating(i)
+			if !creating {
+				trace.Run("launch-prefetch", func() { m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage) })
+			}
+			if !m.autoTrimSkipped(i, r.FirstBoot) {
+				trace.Run("auto-trim", func() { m.autoTrim(ctx, i, mode) })
+			}
+			// Not under autoTrimSkipped: a normal first boot still gets its download disk. A create's boot does
+			// not: it is shut down right after the setup, and the script's wait for the shared storage would come
+			// out of create's deadline (setupNew).
+			if !creating {
+				disk := trace.Begin("download-disk")
+				err := m.setupDownloadDisk(ctx, i, settings)
+				if err != nil {
+					disk.End("error")
+					return r, err
+				}
+				disk.End("returned")
+				// The resource watch after the download disk, as 12a after 12 on classic.
+				trace.Run("resource-watch", func() { m.setupResWatch(ctx, i, settings) })
+				if err := ctxErr(ctx); err != nil {
+					return r, err
+				}
+			}
+		}
+		if rooted && inst.NextPlay() && !r.nextRestart {
+			// Diagnostic policy is live and host-owned. Its failure must not
+			// affect boot; there is no module payload or receipt for logd.
+			if m.diagnosticPolicy(i).Enabled {
+				diagnostic := trace.Begin("diagnostic-guest")
+				_, err := m.applyDiagnosticGuest(ctx, i)
+				diagnostic.Finish(err)
+				if err != nil {
+					m.Log.Warnf("实例 %d 诊断模式未能调整客体缓冲区: %v", i, err)
+				}
+				trace.Run("diagnostic-logcat", func() { r.LogcatFile = m.ensureLogcat(ctx, i) })
+			}
+			// The receipt comes last: an optional worker must not skip the
+			// normal setup, and untuned boots must not appear proxy-enabled.
+			expect := r.nextServices
+			var bootID []string
+			if tracked, ok := ctx.Value(nextServiceBootKey{}).(*nextServiceBootRecord); ok {
+				expect = tracked.Expect
+				bootID = []string{tracked.BootID}
+				if tracked.Verified && expect.Proxy {
+					if err := ctxErr(ctx); err != nil {
+						return r, err
+					}
+					// Once rechecking begins, a failed receipt must not
+					// leave the old confirmation visible to status.
+					tracked.Verified = false
+					if err := m.writeNextServiceBoot(i, *tracked); err != nil {
+						return r, err
+					}
+				}
+			}
+			var receipt bootSpan
+			if expect.Proxy || expect.Cleanup {
+				// Both receipts are read by one guest command: do not invent
+				// separate timings for the two services.
+				receipt = trace.Begin("service-receipts")
+			}
+			cleanupUnconfirmed := false
+			err := expect.verify(m.linkerIO(ctx, inst).guestIO, func() {
+				cleanupUnconfirmed = true
+				m.Log.Warnf("实例 %d 的新引擎后台应用清理未就绪，本次继续开机", i)
+			}, bootID...)
+			if cerr := ctxErr(ctx); cerr != nil {
+				receipt.End("canceled")
+				return r, cerr
+			}
+			if err != nil {
+				receipt.End("error")
+				return r, err
+			}
+			if cleanupUnconfirmed {
+				receipt.End("cleanup-unconfirmed")
+			} else {
+				receipt.End("confirmed")
+			}
+		}
+		return r, nil
+	}
 	ports := m.Root.Ports()
 	port := ports.Console(i)
 	cores, ok := inst.CPU()
@@ -113,12 +235,28 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		return r, err
 	}
 
+	// Install only on a cold boot we launched with an explicit preset. Never
+	// restart an adopted VM because its settings changed while it was running.
+	if mode == setupLaunched && launchWithProfile(inst, settings) {
+		if !running || m.bootStopped(i, p) {
+			return r, errBootStopped
+		}
+		restart, err := m.prepareStockProfile(ctx, inst)
+		if err != nil {
+			return r, err
+		}
+		if restart {
+			r.nextRestart = true
+			r.bootTraceReason = profileRestartReason
+			return r, nil
+		}
+	}
 	steps := []func(){
 		// 0) the notification tone off, once per instance and not in the first boot of a new one (notifysound.go,
 		//    ModAVD/ModAVD#280): first of all, before the guest posts a notification the sound would play for (the
 		//    Safety Center's, about 18 s after the boot)
 		func() { m.setupNotificationSound(ctx, i) },
-		// 0a-) direct chaining for the games in modavd.toml's ndk_direct_chain (directchain.go, ModAVD/ModAVD#489): zygote
+		// 0a-) direct chaining for the games in modavd.toml's ndk_direct_chain (guestfix.go, ModAVD/ModAVD#489): zygote
 		//      reads the chainer's master switch when it starts, so before the zygote restart of 0a (a launched boot of
 		//      an instance set up before has set it already, before earlyGuestFixes' restart). Every mode: an adopted
 		//      instance gets an edited list too; reported after 0a, which may restart zygote
@@ -131,12 +269,18 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			//     writes with a delay (the stock launcher removed by the first-boot setup) is not lost with the restart.
 			//     The progress step keeps its name vulkan_fix (API, GUI, create)
 			prog.emit("vulkan_fix", fmt.Sprintf("实例 %d 客体库补丁（Vulkan 驱动、ARM 转译层、图形库）", i), progressVulkanFix)
-			restarted, pending := m.ensureGuestFixes(ctx, inst, settings, mode, until)
+			restarted, pending, mounted := m.ensureGuestFixes(ctx, inst, settings, mode, until)
 			r.SetupPending = pending
 			r.ZygoteRestarted = restarted
+			r.GuestFixes = mounted
+			// 0a+) an API 37 image's linker64 symbol-name alias (guestfix.go, ModAVD/ModAVD#580): no zygote
+			//      restart of its own, so after 0a's; it does nothing on any other image.
+			if m.EnsureLinkerAlias(ctx, inst) == linkerAliasUnknown {
+				r.LinkerAliasUnknown = true
+			}
 		},
-		// 0a') the execution bridge's games from modavd.toml's bridge_games (bridgegames.go, ModAVD/ModAVD#506), and
-		//      accurate-sigsegv off for the games in its ndk_fast_sigsegv (nosigsegv.go, ModAVD/ModAVD#488): the bridge
+		// 0a') the execution bridge's games from modavd.toml's bridge_games (emubridge.go, ModAVD/ModAVD#506), and
+		//      accurate-sigsegv off for the games in its ndk_fast_sigsegv (guestfix.go, ModAVD/ModAVD#488): the bridge
 		//      reads both when a game's process starts, so right after the framework restart of 0a, before anything
 		//      below can start a game. Every mode: an adopted instance gets an edited list too
 		func() { m.setupBridgeGames(ctx, inst, settings) },
@@ -161,7 +305,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		// 0c) launch prefetch (prefetch.go, ModAVD/ModAVD#509): as early as it can, so that the replay is done before a
 		//     script starts the game; after 0a and 0b, whose framework restarts would drop what it read through the
 		//     FUSE view. Every mode: the script replays once per boot and starts no second watcher
-		func() { m.setupLaunchPrefetch(ctx, inst, settings) },
+		func() { m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage) },
 		func() { prog.emit("tune", fmt.Sprintf("实例 %d 开机后调优", i), progressTune) },
 	}
 
@@ -170,20 +314,8 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	// 5 s of every boot (12-11, ModAVD/ModAVD#521). On an initialized instance they run in parallel lanes, a lane
 	// keeping the order its steps need; the first boot of a new instance keeps the serial order of tail (its setup
 	// installs, removes and restarts things the other steps would race with).
-	tune := func() {
-		// 1) host scheduling: priority, X3D pinning; what the host has left sizes the busy loops of 8b
-		if !running {
-			spare = planHost(nil, hostCPUs(host.L3Groups()), m.otherQemus(p, cores), cores).Spare
-			return
-		}
-		note, plan := m.tuneHostScheduling(p, cores, settings)
-		spare = plan.Spare
-		m.Log.Infof("实例 %d 宿主调度: %s", i, note)
-		if root.CurrentPlatform().Windows() {
-			// hybrid cores or not (ModAVD/ModAVD#290): whether the line above matters on this host
-			m.Log.Infof("实例 %d 宿主处理器核: %s", i, host.CoreClassesText(host.CoreClasses()))
-		}
-	}
+	hostTuning := hostsched.BootSession{Root: m.Root, Index: i, LogPath: logPath, Log: m.Log}
+	tune := func() { spare = hostTuning.Tune(p, running, cores, settings) }
 	shot := func() {
 		if !root.CurrentPlatform().Windows() {
 			return
@@ -203,19 +335,19 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			return
 		}
 		shm := "缺失"
-		if host.SharedMemoryExists(shmName(ports, i)) {
+		if host.SharedMemoryExists(emudiag.ScreenshotShmName(ports.Console(i))) {
 			shm = "在"
 		}
 		m.Log.Infof("实例 %d 磁盘缓存: %s；截图共享内存 %s: %s", i, orText(joinNonEmptyLines(wc.Out, " / "), "读不到"),
-			shmName(ports, i), shm)
+			emudiag.ScreenshotShmName(ports.Console(i)), shm)
 	}
 	// 3b) data partition raised by `set --data-gb` or the automatic growth: the emulator grew the disk, grow the
 	//     file system (online); then record /data's free space for the next start's automatic growth (autogrow.go)
 	dataSpace := func() { m.checkDataSpace(ctx, i) }
 	// 4) shorter guest dirty writeback (less lost on a hard kill; not persistent, so every boot)
-	writeback := func() { m.setupGuestWriteback(ctx, i) }
+	writeback := func() { m.guestTune().SetupWriteback(ctx, i) }
 	// 5) free page reporting: binding the driver resets the order to pageblock_order, set it afterwards
-	balloon := func() { m.setupBalloon(ctx, i) }
+	balloon := func() { m.guestTune().SetupBalloon(ctx, i) }
 	cpuinfo := func() {
 		// 6) cpuinfo of the ARM translation layer: one entry per vCPU, or Unity picks the lowest quality
 		if !bridgeGuestSupported(inst.Config) {
@@ -228,17 +360,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	}
 	// 7, 7b) crash dialogs hidden, NetworkWatchlistService off (persistent; one shell)
 	persistent := func() { m.setupPersistentSettings(ctx, i) }
-	installSources := func() {
-		// 7c) installing APKs from any source (persistent; every boot covers newly installed apps): an emulator
-		//     is no phone. Toggles the user changed stay; every install still asks in the system installer
-		res := m.shell(ctx, i, allowInstallSourcesScript, 0)
-		if res.Code != 0 {
-			m.Log.Warnf("实例 %d 放开「安装未知应用」没做完（这些来源装 APK 仍会被拦）: %s",
-				i, orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
-		} else if strings.TrimSpace(res.Out) != "" {
-			m.Log.Debugf("实例 %d 本次允许安装未知应用: %s", i, strings.Join(strings.Fields(res.Out), " "))
-		}
-	}
+	// 7c) installing APKs from any source (persistent; every boot covers newly installed apps; see
+	//     allowInstallSources)
+	installSources := func() { m.allowInstallSources(ctx, i) }
 	// 7d) host input method: install, enable, make it the default by the rules (every boot)
 	// (logPath is this boot's emulator log unless the instance was simply adopted)
 	ime := func() {
@@ -248,9 +372,13 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	}
 	// 8) network: Wi-Fi always on (games then skip "not on Wi-Fi" prompts); fastpath sends bulk traffic over
 	//    eth0 (the virtual Wi-Fi alone does about 6 MB/s). The Wi-Fi switch persists in /data: set every boot
-	network := func() { m.setupNetwork(ctx, i) }
+	httpsProbe := func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) }
+	network := func() {
+		httpsProbe()
+		m.guestTune().SetupNetwork(ctx, i)
+	}
 	// 8b) no vCPU halts while the data disk is busy with small requests (see the script's header); after 1 (spare)
-	idlepoll := func() { m.setupIdlepoll(ctx, i, idlepollCap(cores, spare)) }
+	idlepoll := func() { m.guestTune().SetupIdlepoll(ctx, i, guesttune.IdlepollCap(cores, spare)) }
 	logs := func() {
 		// 9) guest logs follow the latest per-instance policy, including after a guest-only reboot.
 		if _, err := m.applyDiagnosticGuest(ctx, i); err != nil {
@@ -259,17 +387,28 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		r.LogcatFile = m.ensureLogcat(ctx, i)
 	}
 	firstBoot := func() {
+		trackGPU := setupMode == engine.SetupStock && mode == setupLaunched
 		if !m.initialized(i) {
 			prog.needReady()
 			prog.emit("first_boot", fmt.Sprintf("实例 %d 首次开机初始化", i), progressFirstBoot)
-			m.firstBootInit(ctx, i)
+			gpuMode := ""
+			if trackGPU {
+				gpuMode = inst.Config.Value("hw.gpu.mode")
+			}
+			m.firstBootInit(ctx, i, gpuMode)
 			r.FirstBoot = true
 			prog.readyStep(readyStepTune)
 			return
 		}
+		if trackGPU {
+			m.guestTune().RecheckRenderer(ctx, inst)
+		}
+		// 9a) a resumed setup may already have a game in front. Only migrate HOME on a fresh launch.
+		home := m.guestHome()
+		home.EnsureClassic(i, mode == setupLaunched, home.GuestAt(ctx, i))
 		// 9b) the stock launcher stays removed (pixellauncher.go): an older start lost its removal to a restart
 		if mode != setupAdopted {
-			m.ensurePixelLauncherRemoved(ctx, i)
+			m.guestHome().EnsureClassicStockRemoved(ctx, i)
 		}
 	}
 	keepalive := func() {
@@ -289,8 +428,13 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	// 10b) hand the clusters the guest freed back to the host, at most once a day (best effort, see autotrim.go)
 	trim := func() { m.autoTrim(ctx, i, mode) }
 	// 12) download disks (dldisk.go). After the guest library fixes (0a): the framework restart there remounts the
-	//     shared storage, and a disk mounted on it before would be gone with it
-	dlDisk := func() { m.setupDownloadDisk(ctx, i, settings) }
+	//     shared storage, and a disk mounted on it before would be gone with it. Not in a create's boot, which is
+	//     shut down right after the setup (see the next-engine branch above)
+	dlDisk := func() {
+		if !m.creationAttempt().IsCreating(i) {
+			_ = m.setupDownloadDisk(ctx, i, settings)
+		}
+	}
 	// 12a) Arknights' resource files watched, and what they hold when the game cannot load them (reswatch.go,
 	//      ModAVD/ModAVD#89). Also after 0a: a scene compares /data/media with the FUSE view, which the framework
 	//      restart there mounts anew. Every mode, an adopted instance too: the script starts no second watcher. After 12
@@ -307,27 +451,37 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 
 	tail := []func(){tune, shot, diskLog, dataSpace, writeback, balloon, cpuinfo, persistent, installSources, ime,
 		network, idlepoll, logs, firstBoot, keepalive, orient, trim, dlDisk, resWatch, vkMode, bake, clock}
-	total := len(steps) + len(tail)
-	for k, step := range steps {
-		if m.bootStopped(i, p) {
-			return r, errBootStopped
+	// The stock Linux emulator only needs unprivileged setup steps.
+	stock := setupMode == engine.SetupStock
+	if stock {
+		refresh := func() {
+			// Finish a cancelled cold boot, but leave ordinary adoption and
+			// guest-only reboots alone. Resumes read QEMU's hardware snapshot.
+			if mode != setupLaunched && mode != setupOwed && !r.FirstBoot {
+				return
+			}
+			if !m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched) && ctx.Err() == nil {
+				m.Log.Warnf("实例 %d 未能同步 Android 刷新率，下次开机重试", i)
+			}
 		}
-		if err := ctxErr(ctx); err != nil {
-			return r, err
+		steps, tail = nil, []func(){firstBoot, orient, refresh}
+		if settings.CaptivePortalHTTPSURL != "" {
+			steps = []func(){httpsProbe}
 		}
-		prog.readyPercent(k, total)
-		step()
 	}
-	if !afterBootParallel || !m.initialized(i) {
-		for k, step := range tail {
-			if m.bootStopped(i, p) {
-				return r, errBootStopped
-			}
-			if err := ctxErr(ctx); err != nil {
-				return r, err
-			}
-			prog.readyPercent(len(steps)+k, total)
-			step()
+	total := len(steps) + len(tail)
+	checkSerial := func() error {
+		if m.bootStopped(i, p) {
+			return errBootStopped
+		}
+		return ctxErr(ctx)
+	}
+	if err := emuboot.RunSteps(steps, 0, total, checkSerial, prog.readyPercent); err != nil {
+		return r, err
+	}
+	if stock || !afterBootParallel || !m.initialized(i) {
+		if err := emuboot.RunSteps(tail, len(steps), total, checkSerial, prog.readyPercent); err != nil {
+			return r, err
 		}
 		prog.readyPercent(total, total)
 		return r, ctxErr(ctx)
@@ -346,62 +500,25 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		{dataSpace, dlDisk, resWatch, vkMode},
 		{bake},
 	}
-	var (
-		wg      sync.WaitGroup
-		done    atomic.Int32
-		stopped atomic.Bool
-		latch   sync.Once
-		stopErr error // why the lanes stopped, as first seen: a stop request taken back later still stopped them
-	)
-	done.Store(int32(len(steps)))
-	halt := func() bool {
-		if stopped.Load() {
-			return true
-		}
-		var why error
-		if err := ctxErr(ctx); err != nil {
-			why = err
-		} else if m.bootStopped(i, p) {
-			why = errBootStopped
-		}
-		if why == nil {
-			return false
-		}
-		latch.Do(func() { stopErr = why; stopped.Store(true) })
-		return true
-	}
-	for _, lane := range lanes {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for _, step := range lane {
-				if halt() {
-					return
-				}
-				step()
-				prog.readyPercent(int(done.Add(1)), total)
-			}
-		}()
-	}
-	// /sdcard (see waitSDCard), alongside: the framework restarts that take it away (0a, 0b) are behind. Once the
-	// lanes are done and it is still not there, the setup's record says that is what it waits for.
-	sdcard := make(chan struct{})
-	go func() {
-		defer close(sdcard)
-		r.SDCardReady = m.waitSDCardUntil(ctx, i, halt)
-	}()
+	// The storage wait overlaps only the after-framework lanes; the caller
+	// rechecks it against the same QEMU after they finish.
 	r.SDCardChecked = true
-	wg.Wait()
-	select {
-	case <-sdcard:
-	default:
-		if !halt() {
-			prog.readySDCard()
-		}
-		<-sdcard
-	}
-	if stopped.Load() {
-		return r, stopErr
+	r.SDCardReady, err = emuboot.RunLanes(lanes, len(steps), total, emuboot.LaneEffects{
+		Check: func() error {
+			if err := ctxErr(ctx); err != nil {
+				return err
+			}
+			if m.bootStopped(i, p) {
+				return errBootStopped
+			}
+			return nil
+		},
+		Progress:      prog.readyPercent,
+		WaitStorage:   func(halt func() bool) bool { return m.waitSDCardUntil(ctx, i, halt) },
+		ReportStorage: prog.readySDCard,
+	})
+	if err != nil {
+		return r, err
 	}
 	// The answer the sdcard lane got may be seconds old: Android can restart under the same QEMU while the lanes run
 	// (bootwatch.go). Ask once more now; only a no sends start back to its own timed wait.
@@ -427,6 +544,25 @@ var afterBootFindQemu = (*Manager).findQemu
 // variable for the tests).
 var afterBootParallel = true
 
+// allowInstallSources is step 7c, on every boot of both engines: it lets every app that asks for
+// REQUEST_INSTALL_PACKAGES install APKs while its app op is still in the default mode (allowInstallSourcesScript;
+// toggles the user changed stay, and every install still asks in the system installer). An emulator is no phone.
+// A failure is only a warning, as before: a slow or dropped adb shell right after boot must not fail the boot.
+func (m *Manager) allowInstallSources(ctx context.Context, i int) {
+	span := bootTiming(ctx).Begin("appops-install-sources")
+	res := m.shell(ctx, i, allowInstallSourcesScript, 0)
+	if res.Code != 0 {
+		span.End("error")
+		m.Log.Warnf("实例 %d 放开「安装未知应用」没做完（这些来源装 APK 仍会被拦）: %s",
+			i, orText(tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
+	} else {
+		span.End("ok")
+		if strings.TrimSpace(res.Out) != "" {
+			m.Log.Debugf("实例 %d 本次允许安装未知应用: %s", i, strings.Join(strings.Fields(res.Out), " "))
+		}
+	}
+}
+
 // setupPersistentSettings is steps 7 and 7b in one guest shell: nobody taps crash / ANR dialogs on an unattended
 // instance and they cover the game; NetworkWatchlistService hashes every APK in full once a day has passed since the
 // last boot (about 4 GB into the page cache, the whole guest RAM then stays resident on the host), read when
@@ -442,21 +578,17 @@ func (m *Manager) setupPersistentSettings(ctx context.Context, i int) {
 const persistentSettingsCommand = "settings put global hide_error_dialogs 1; settings put global network_watchlist_enabled 0"
 
 // statusMarker separates what a guest script printed when started from its `status` output, the two run in one shell.
-const statusMarker = "--modavd-status--"
+const statusMarker = contract.GuestStatusMarker
 
 // cutStatus splits the output of "<start>; echo statusMarker; <status>": before is the start's output, status the
 // status's ("" when the marker is missing: the shell failed before it).
 func cutStatus(out string) (before, status string) {
-	before, status, found := strings.Cut(out, statusMarker)
-	if !found {
-		return out, ""
-	}
-	return before, strings.TrimLeft(status, "\r\n")
+	return contract.CutGuestStatus(out)
 }
 
 // withStatus is "<start>; echo statusMarker; su 0 sh <remote> status".
 func withStatus(start, remote string) string {
-	return start + "; echo " + statusMarker + "; su 0 sh " + remote + " status"
+	return contract.WithGuestStatus(start, remote)
 }
 
 // waitSDCardUntil is waitSDCard that also gives up once halt says the boot is being stopped.
@@ -466,560 +598,9 @@ func (m *Manager) waitSDCardUntil(ctx context.Context, i int, halt func() bool) 
 	}) && !halt()
 }
 
-// affinityLockWait is how long tuneHostScheduling waits for the lock around read-choose-pin.
-const affinityLockWait = 10 * time.Second
-
-// affinityLockPath is that lock, %LOCALAPPDATA%\ModAVD\affinity.lock: instances booting at the same time (one modavd
-// process each, or several roots) must not all read the same load and pick the same group. The same for every process
-// of the user, elevated or not; other users' processes are not excluded.
-func affinityLockPath() string {
-	base := os.Getenv("LOCALAPPDATA")
-	if base == "" {
-		base = filepath.Join(os.Getenv("USERPROFILE"), "AppData", "Local")
-	}
-	return filepath.Join(base, "ModAVD", "affinity.lock")
-}
-
-// tuneHostScheduling raises the instance's qemu p to above normal priority and, on X3D parts, pins it to one of the L3
-// groups (09-28 on a 7950X3D, Honkai: qemu CPU -20%, the game's main thread CPU per frame -25%; the high-clock CCD was
-// no better than default). Only pinned when the L3 sizes differ; otherwise Windows decides. Which group: see planHost
-// (ModAVD#34: pinning every instance to the big group left the other CCD idle). Only p is changed; every other qemu
-// on the host, production's included, is only read. Returns the note for the log and the plan (its Spare sizes the
-// busy loops of setupIdlepoll). settings says whether qemu's power throttling is turned off (qos_boost).
-func (m *Manager) tuneHostScheduling(p host.Process, cores int, settings instsettings.Settings) (string, hostPlan) {
-	if !root.CurrentPlatform().Windows() {
-		plan := planHost(nil, hostCPUs(nil), m.otherQemus(p, cores), cores)
-		return "使用系统默认调度", plan
-	}
-	var notes []string
-	if err := host.SetAboveNormalPriority(p); err != nil {
-		notes = append(notes, fmt.Sprintf("设优先级失败（%v）", err))
-	} else {
-		notes = append(notes, "优先级高于正常")
-	}
-	notes = append(notes, qosBoostNote(settings.QoSBoost, settings.Origin(instsettings.KeyQoSBoost),
-		func() error { return host.DisableExecutionThrottling(p) }))
-	groups := host.L3Groups()
-	if hasBigL3(groups) {
-		lock, ok, err := host.Lock(affinityLockPath(), affinityLockWait)
-		if err != nil || !ok {
-			notes = append(notes, "拿不到绑核锁，不绑核")
-			plan := planHost(nil, hostCPUs(groups), m.otherQemus(p, cores), cores)
-			return strings.Join(notes, "，"), plan
-		}
-		defer lock.Unlock()
-	}
-	plan := planHost(groups, hostCPUs(groups), m.otherQemus(p, cores), cores)
-	if !hasBigL3(groups) {
-		return strings.Join(notes, "，"), plan
-	}
-	if plan.Unread > 0 {
-		notes = append(notes, fmt.Sprintf("%d 个 qemu 读不到绑核，按绑在大 L3 算", plan.Unread))
-	}
-	if plan.Group < 0 {
-		notes = append(notes, fmt.Sprintf("各组 L3 空余核数 %v 都不够 %d 个 vCPU，不绑核", plan.Free, cores))
-	} else if err := host.SetAffinity(p, plan.Mask); err != nil {
-		notes = append(notes, fmt.Sprintf("绑核失败（%v）", err))
-	} else {
-		notes = append(notes, fmt.Sprintf("绑定 L3 %d MB 的核心 %s（各组空余核数 %v，本实例 %d 个 vCPU）",
-			groups[plan.Group].Size>>20, cpuRanges(plan.Mask), plan.Free, cores))
-	}
-	return strings.Join(notes, "，"), plan
-}
-
-// The execution speed throttling of qemu is turned off by default (ModAVD/ModAVD#290): a headless or background
-// instance is otherwise an EcoQoS candidate, which on hybrid processors means the efficiency cores and lower clocks for
-// the translated game's main thread. MODAVD_QOS_BOOST=0 or qos_boost = false in the instance's modavd.toml
-// (instsettings) leave it to Windows (A/B runs, and the way back).
-
-// qosBoostNote runs disable (host.DisableExecutionThrottling) when on, and says what came of it for the scheduling
-// line; off, why names what turned it off (instsettings.Settings.Origin). A Windows without the switch is no failure.
-func qosBoostNote(on bool, why string, disable func() error) string {
-	if !on {
-		return "按 " + why + " 不关进程节流"
-	}
-	switch err := disable(); {
-	case err == nil:
-		return "已关进程节流"
-	case errs.CodeOf(err) == errs.Unsupported:
-		return "系统不支持关进程节流，跳过"
-	default:
-		return fmt.Sprintf("关进程节流失败（%v）", err)
-	}
-}
-
-// hostCPUs is the logical processor count: those under an L3 group, at least runtime.NumCPU.
-func hostCPUs(groups []host.L3Group) int {
-	var all uint64
-	for _, g := range groups {
-		all |= g.Mask
-	}
-	return max(bits.OnesCount64(all), runtime.NumCPU())
-}
-
-// otherQemu is another qemu on the host as planHost counts it.
-type otherQemu struct {
-	Mask  uint64 // affinity mask; 0 when it could not be read
-	Cores int    // vCPUs
-}
-
-// otherQemus reads (never changes) every qemu process on the host except self: this root's, another root's,
-// production's. vCPUs: hw.cpu.ncore of this root's instance it runs, else "-cores N" on its command line, else cores
-// (the vCPU count is in the AVD config, not on a modavd or AUTO-MAS command line).
-func (m *Manager) otherQemus(self host.Process, cores int) []otherQemu {
-	procs, err := host.ListProcesses()
-	if err != nil {
-		return nil
-	}
-	var insts []*avd.Instance
-	var plan root.PortPlan
-	if m.Root != nil {
-		insts, _ = avd.List(m.Root)
-		plan = m.Root.Ports()
-	}
-	var out []otherQemu
-	for _, q := range procs {
-		if q.PID == self.PID || !isQemuName(q.Name) {
-			continue
-		}
-		o := otherQemu{Cores: cores}
-		if mask, err := host.GetAffinity(q); err == nil {
-			o.Mask = mask
-		}
-		if cmdline, err := q.CommandLine(); err == nil {
-			o.Cores = m.qemuCores(q, cmdline, insts, plan, cores)
-		}
-		out = append(out, o)
-	}
-	return out
-}
-
-// qemuCores is the vCPU count of qemu q (see otherQemus); insts are this root's instances, plan its port plan.
-func (m *Manager) qemuCores(q host.Process, cmdline []string, insts []*avd.Instance, plan root.PortPlan, def int) int {
-	for _, in := range insts {
-		if cmdlineMatches(cmdline, root.AvdName(in.Index), plan.Console(in.Index)) &&
-			adb.QemuBelongsTo(m.Root, q, in.Index) {
-			if n, ok := in.CPU(); ok && n > 0 {
-				return n
-			}
-			break
-		}
-	}
-	for k := 0; k+1 < len(cmdline); k++ {
-		if cmdline[k] == "-cores" {
-			if n, err := strconv.Atoi(cmdline[k+1]); err == nil && n > 0 {
-				return n
-			}
-		}
-	}
-	return def
-}
-
-// hasBigL3 is true when the L3 groups differ in size (AMD X3D).
-func hasBigL3(groups []host.L3Group) bool {
-	if len(groups) < 2 {
-		return false
-	}
-	lo, hi := groups[0].Size, groups[0].Size
-	for _, g := range groups {
-		lo, hi = min(lo, g.Size), max(hi, g.Size)
-	}
-	return hi > lo
-}
-
-// hostPlan is where an instance goes and what is left of the host.
-type hostPlan struct {
-	Group int    // index in the L3 group list; -1: not pinned
-	Mask  uint64 // processors of Group
-	Free  []int  // free logical processors per group before this instance (nil without differing L3 groups)
-	// Spare is the logical processors left after every qemu's vCPUs, this instance's included: in Group when pinned,
-	// on the whole host otherwise. May be negative.
-	Spare  int
-	Unread int // other qemu whose affinity could not be read
-}
-
-// planHost is the pure decision. Without differing L3 groups nothing is pinned. Otherwise each other qemu loads the
-// groups with its vCPUs in proportion to the processors its mask has in each (a mask inside one group loads that
-// group only, one covering all of them spreads by group size); one whose mask could not be read counts as pinned to
-// the big L3, as AUTO-MAS and older modavd pin. The instance goes to the group with the largest free share (free
-// processors over the group's processors), the bigger L3 on a tie, then the lower mask: alone it gets the big L3 as
-// before, also where the groups differ in processor count (Ryzen AI 300: 8 Zen5 threads with 16 MB, 16 Zen5c threads
-// with 8 MB), and on equal groups (7950X3D) the share orders like the free count. A group with fewer free processors
-// than cores is no option, and when none is left the instance is not pinned and Windows spreads it.
-func planHost(groups []host.L3Group, hostCPUs int, others []otherQemu, cores int) hostPlan {
-	plan := hostPlan{Group: -1, Spare: hostCPUs - cores}
-	for _, o := range others {
-		plan.Spare -= o.Cores
-		if o.Mask == 0 {
-			plan.Unread++
-		}
-	}
-	if !hasBigL3(groups) {
-		return plan
-	}
-	big := 0
-	var all uint64
-	for k, g := range groups {
-		all |= g.Mask
-		if g.Size > groups[big].Size || g.Size == groups[big].Size && g.Mask < groups[big].Mask {
-			big = k
-		}
-	}
-	load := make([]float64, len(groups))
-	for _, o := range others {
-		m := o.Mask & all
-		if o.Mask == 0 {
-			m = groups[big].Mask
-		} else if m == 0 { // outside every group (another processor group): Windows' business, spread
-			m = all
-		}
-		n := float64(bits.OnesCount64(m))
-		for k, g := range groups {
-			load[k] += float64(o.Cores) * float64(bits.OnesCount64(m&g.Mask)) / n
-		}
-	}
-	plan.Free = make([]int, len(groups))
-	total := make([]int, len(groups))
-	for k, g := range groups {
-		total[k] = bits.OnesCount64(g.Mask)
-		plan.Free[k] = total[k] - int(math.Round(load[k]))
-	}
-	for k, g := range groups {
-		if plan.Free[k] < cores {
-			continue
-		}
-		c := plan.Group
-		if c < 0 {
-			plan.Group, plan.Mask = k, g.Mask
-			continue
-		}
-		// free share: Free[k]/total[k] against Free[c]/total[c], without division
-		share, other := plan.Free[k]*total[c], plan.Free[c]*total[k]
-		if share > other || share == other &&
-			(g.Size > groups[c].Size || g.Size == groups[c].Size && g.Mask < groups[c].Mask) {
-			plan.Group, plan.Mask = k, g.Mask
-		}
-	}
-	if plan.Group >= 0 {
-		plan.Spare = plan.Free[plan.Group] - cores
-	}
-	return plan
-}
-
-// cpuRanges renders a mask as "0–15" / "0–7,16–23".
-func cpuRanges(mask uint64) string {
-	var parts []string
-	for c := 0; c < 64; c++ {
-		if mask>>c&1 == 0 {
-			continue
-		}
-		e := c
-		for e+1 < 64 && mask>>(e+1)&1 == 1 {
-			e++
-		}
-		if e == c {
-			parts = append(parts, strconv.Itoa(c))
-		} else {
-			parts = append(parts, fmt.Sprintf("%d–%d", c, e))
-		}
-		c = e
-	}
-	return strings.Join(parts, ",")
-}
-
-// setupGuestWriteback sets the guest dirty_expire / dirty_writeback to 200 / 100 cs and reads them back (10-04 hard
-// kill tests, deleting then renaming the temp file came back 0 bytes up to 34 s after the write at
-// the default 3000 / 500; 200 / 100 shrinks that to about 5 s for ~14% more host writes).
-func (m *Manager) setupGuestWriteback(ctx context.Context, i int) {
-	res := m.su(ctx, i, fmt.Sprintf("echo %d > /proc/sys/vm/dirty_expire_centisecs; "+
-		"echo %d > /proc/sys/vm/dirty_writeback_centisecs; "+
-		"cat /proc/sys/vm/dirty_expire_centisecs /proc/sys/vm/dirty_writeback_centisecs",
-		guestDirtyExpireCs, guestDirtyWritebackCs), 0)
-	expire, writeback, ok := parseWriteback(res.Out)
-	if ok && expire == guestDirtyExpireCs && writeback == guestDirtyWritebackCs {
-		m.Log.Infof("实例 %d 客体回写: dirty_expire %d cs、dirty_writeback %d cs", i, expire, writeback)
-	} else {
-		m.Log.Warnf("实例 %d 客体回写没设上（要 %d/%d）: %s", i, guestDirtyExpireCs, guestDirtyWritebackCs, tail(res.Out, 200))
-	}
-}
-
-// parseWriteback reads the first two fields as integers (AUTO-MAS _int per field); ok=false when either is not one.
-func parseWriteback(out string) (expire, writeback int, ok bool) {
-	f := strings.Fields(out)
-	if len(f) < 2 {
-		return 0, 0, false
-	}
-	e, err1 := strconv.Atoi(f[0])
-	w, err2 := strconv.Atoi(f[1])
-	return e, w, err1 == nil && err2 == nil
-}
-
-func (m *Manager) setupBalloon(ctx context.Context, i int) {
-	if root.CurrentPlatform().MirrorOS == "macos" {
-		m.Log.Infof("实例 %d 当前 macOS 模拟器未启用空闲页上报气球", i)
-		return
-	}
-	const param = "/sys/module/page_reporting/parameters/page_reporting_order"
-	res := m.su(ctx, i, fmt.Sprintf("ls /sys/bus/virtio/drivers/virtio_balloon | grep -c virtio; echo %d > %s; cat %s",
-		balloonReportingOrder, param, param), 0)
-	bound, current, ok := balloonState(res.Out, balloonReportingOrder)
-	if !ok {
-		m.Log.Warnf("实例 %d 空闲页上报没就位：气球设备绑定 %s，page_reporting_order %s（要 %d）；模拟器要 sdk-mas19 起的自编 qemu",
-			i, bound, current, balloonReportingOrder)
-	} else {
-		m.Log.Infof("实例 %d 空闲页上报: 气球设备绑定 %s，page_reporting_order %s", i, bound, current)
-	}
-}
-
-// balloonState: the bound virtio_balloon device count and the order read back ("?" when missing); ok when a device
-// is bound and the order is the wanted one.
-func balloonState(out string, order int) (bound, current string, ok bool) {
-	parts := strings.Fields(out)
-	bound, current = "?", "?"
-	if len(parts) > 0 {
-		bound = parts[0]
-	}
-	if len(parts) > 1 {
-		current = parts[1]
-	}
-	ok = bound != "" && bound != "0" && bound != "?" && current == strconv.Itoa(order)
-	return bound, current, ok
-}
-
-func (m *Manager) setupNetwork(ctx context.Context, i int) {
-	remote, ok := m.pushGuestScript(ctx, i, guest.WifiFastpath)
-	if !ok {
-		m.shell(ctx, i, wifiEnableCommand, 0)
-		return
-	}
-	// Wi-Fi on, fastpath on, its watcher, its status: one guest shell
-	_, status := cutStatus(m.shell(ctx, i, withStatus(wifiEnableCommand+"; su 0 sh "+remote+" on; su 0 sh "+remote+" daemon",
-		remote), 0).Out)
-	if warn, msg := fastpathReport(i, status); warn {
-		m.Log.Warnf("%s", msg)
-	} else {
-		m.Log.Infof("%s", msg)
-	}
-}
-
-const wifiEnableCommand = "su 0 svc wifi enable"
-
-// fastpathReport judges `mas-wifi-fastpath.sh status`: the IPv4 rule is in place, or at least the watcher runs
-// (right after boot eth0 often has no routing table yet; the watcher adds the rule within 10 s once it has).
-func fastpathReport(i int, status string) (warn bool, msg string) {
-	lines := parseStatusLines(status)
-	if strings.Contains(lines["rule4"], "lookup eth0") {
-		return false, fmt.Sprintf("实例 %d 网络: WiFi 开，fastpath 生效（%s）", i, lines["rule4"])
-	}
-	if lines["watchers"] != "" {
-		return false, fmt.Sprintf("实例 %d 网络: WiFi 开，fastpath 守护已起（pid %s），规则在 eth0 就绪后由守护补上", i, lines["watchers"])
-	}
-	return true, fmt.Sprintf("实例 %d fastpath 没起来: %s", i, tail(status, 300))
-}
-
-// idlepollCap is how many busy loops an instance with cores vCPUs may start: one per vCPU, but no more than the logical
-// processors left after every qemu's vCPUs, this instance's included (spare, see hostPlan: in its L3 group when
-// pinned, on the whole host otherwise), so the host keeps room for qemu's own threads and everything else on it.
-// ModAVD#34 A/B on a 7950X3D, 8 KB write + fsync: one 6-vCPU instance does 15 MB/s with 6 loops, 14 with 4, 12.5 with
-// 3, 11 with 1 or 2 and with none; four of them with one loop per vCPU whenever the vCPUs fit made each no faster
-// while production ran beside them, with the host at 91-94% CPU instead of 67-88%. #34 itself was one loop per vCPU
-// on three instances pinned to the same 16 processors, 18 saturated host threads. Fixed at boot: an instance starting
-// later sees more load and gets fewer, so the loops of all running instances stay within what was spare.
-func idlepollCap(cores, spare int) int {
-	return max(0, min(cores, spare))
-}
-
-// guestPollsItself: the guest booted with the _CST table of syncIOQemuArgs and registered acpi_idle (driver is the
-// content of /sys/devices/system/cpu/cpuidle/current_driver, "none" without the table). Its menu governor then
-// busy-waits on the CPU whose task waits for I/O, for as long as that pays.
-func guestPollsItself(driver string) bool {
-	return strings.TrimSpace(driver) == "acpi_idle"
-}
-
-// setupIdlepoll starts the watcher with at most limit busy loops per burst, unless the guest busy-waits by itself:
-// the loops then add nothing and keep every vCPU busy for the whole burst. 11-10, Arknights resource download on a
-// 6-vCPU instance with the table: 10.4-11.8 MiB/s and 6.0 host cores for qemu with the loops, 11.3-12.1 MiB/s and
-// 3.8 cores without.
-func (m *Manager) setupIdlepoll(ctx context.Context, i int, limit int) {
-	if guestPollsItself(m.shell(ctx, i, "cat /sys/devices/system/cpu/cpuidle/current_driver", 0).Out) {
-		m.Log.Infof("实例 %d 密集读写加速: 客体等读写时自己忙等（acpi_idle），不起忙等守护", i)
-		return
-	}
-	remote, ok := m.pushGuestScript(ctx, i, guest.IdlePoll)
-	if !ok {
-		return
-	}
-	started, status := cutStatus(m.shell(ctx, i, withStatus(fmt.Sprintf("su 0 sh %s daemon %d", remote, limit), remote), 0).Out)
-	if warn, msg := idlepollReport(i, started, status); warn {
-		m.Log.Warnf("%s", msg)
-	} else {
-		m.Log.Infof("%s", msg)
-	}
-}
-
-// idlepollReport judges `mas-idlepoll.sh daemon` + `status`: running when a watcher pid is listed.
-func idlepollReport(i int, started, status string) (warn bool, msg string) {
-	lines := parseStatusLines(status)
-	if lines["watchers"] != "" {
-		return false, fmt.Sprintf("实例 %d 密集读写加速: 守护已起（pid %s，数据盘 %s，忙等上限 %s）", i, lines["watchers"],
-			orText(lines["disk"], "?"), orText(lines["max"], "每个 vCPU 一个"))
-	}
-	return true, fmt.Sprintf("实例 %d 密集读写加速没起来: %s", i, tail(strings.TrimSpace(started)+" / "+status, 300))
-}
-
-// parseStatusLines maps "key: value" lines (key as is, value trimmed; a line without ':' maps to ""), later lines
-// winning, like AUTO-MAS's dict over str.partition(":").
-func parseStatusLines(out string) map[string]string {
-	lines := map[string]string{}
-	for _, line := range outputLines(out) {
-		key, value, _ := strings.Cut(line, ":")
-		lines[key] = strings.TrimSpace(value)
-	}
-	return lines
-}
-
-// A portrait instance lets apps request landscape; a landscape instance keeps
-// its fixed display for automation. Reapply the policy because Android saves
-// fixed-to-user-rotation across boots, including on older portrait instances.
-//
-// A failure is only a warning, as before: a slow or dropped adb shell right after boot must not fail the start.
-// Each attempt holds the config lock for at most bootRotationTimeout, so a title-bar callback waiting for it
-// (root's 10-second lock wait) still gets through.
-func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orientation string) {
-	i := inst.Index
-	if res := m.shell(ctx, i, "wm set-letterbox-style --isEducationEnabled false", 0); res.Code != 0 {
-		m.Log.Warnf("实例 %d 方向没设好: %s", i, "关信箱引导: "+tail(res.Out, 200))
-	}
-	if orientation == "" {
-		return // Only the letterbox setting is lost on a guest-only reboot.
-	}
-	var (
-		rot   int
-		fixed string
-		err   error
-	)
-	for attempt := 1; attempt <= bootRotationAttempts; attempt++ {
-		if ctx.Err() != nil {
-			return
-		}
-		rot, fixed, err = m.applyBootRotation(ctx, inst, orientation)
-		if err == nil {
-			break
-		}
-	}
-	if err != nil {
-		m.Log.Warnf("%s", err.Error())
-		return
-	}
-	rotation := m.shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
-	text := "横屏"
-	if fixed == "disabled" {
-		text = "竖屏"
-	}
-	m.Log.Infof("实例 %d 方向: %s，user_rotation=%d，fixed-to-user-rotation=%s，当前 %s", i, text, rot, fixed, parseRotation(rotation.Out))
-}
-
-const (
-	bootRotationAttempts = 2
-	bootRotationTimeout  = 5 * time.Second
-)
-
-// applyBootRotation is one attempt of setupOrientation under the config lock. A title-bar turn recorded in the
-// setup marker of this qemu wins over the launch setting.
-func (m *Manager) applyBootRotation(ctx context.Context, inst *avd.Instance, orientation string) (int, string, error) {
-	i := inst.Index
-	lock, err := m.Root.LockInstanceConfig(i)
-	if err != nil {
-		return 0, "", err
-	}
-	defer lock.Unlock()
-	rot := bootUserRotation(inst, orientation)
-	if marker, ok := m.readSetupMarker(i); ok && marker.ClickedRotation != nil {
-		q, running, _ := startFindQemu(m, i)
-		if n := *marker.ClickedRotation; running && marker.matches(q) && n >= 0 && n <= 3 {
-			orientation, rot = marker.Orientation, n
-		}
-	}
-	fixed, err := m.applyUserRotation(ctx, i, orientation, rot, bootRotationTimeout)
-	return rot, fixed, err
-}
-
-func (m *Manager) applyUserRotation(ctx context.Context, i int, orientation string, rot int, timeout time.Duration) (string, error) {
-	fixed := "enabled"
-	if orientation == avd.OrientationPortrait {
-		fixed = "disabled"
-	}
-	cmd := fmt.Sprintf("wm user-rotation lock %d && wm fixed-to-user-rotation %s", rot, fixed)
-	if res := m.shell(ctx, i, cmd, timeout); res.Code != 0 {
-		return "", errs.Newf(errs.NotReady, "实例 %d 方向没设好: %s", i, "设置方向: "+tail(res.Out, 200))
-	}
-	return fixed, nil
-}
-
-// hardware-qemu.ini describes the running canvas. Its initial orientation is the
-// boot animation's orientation, so the target comes from the launch setting.
-func bootUserRotation(inst *avd.Instance, orientation string) int {
-	width, height, _ := inst.Display(0)
-	if hw, err := avd.ReadIni(filepath.Join(inst.Dir, "hardware-qemu.ini")); err == nil {
-		w, _ := strconv.Atoi(hw.Value("hw.lcd.width"))
-		h, _ := strconv.Atoi(hw.Value("hw.lcd.height"))
-		if w > 0 && h > 0 {
-			width, height = w, h
-		}
-	}
-	return userRotationFor(orientation, width, height)
-}
-
-// Match the emulator window: its skin turns in the opposite direction to Android.
-func userRotationFor(orientation string, width, height int) int {
-	if orientation == avd.OrientationPortrait && width > height {
-		return 3
-	}
-	if orientation == avd.OrientationLandscape && height > width {
-		return 1
-	}
-	return 0
-}
-
-// parseRotation takes the mDisplayRotation= line only: when grep -m1 exits early dumpsys adds a "Broken pipe" line.
-func parseRotation(out string) string {
-	for _, line := range outputLines(out) {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "mDisplayRotation=") {
-			_, v, _ := strings.Cut(line, "=")
-			return v
-		}
-	}
-	return "读不到"
-}
-
 // initialized: mas-avd.json instances.<i>.initialized is truthy (Python `if not meta.get("initialized")`).
 func (m *Manager) initialized(i int) bool {
-	meta := m.Root.InstanceMeta(i)
-	if meta == nil {
-		return false
-	}
-	return jsonTruthy(meta.Get("initialized"))
-}
-
-// jsonTruthy is Python's truth value of a JSON value.
-func jsonTruthy(v *jsonord.Value) bool {
-	switch v.Kind() {
-	case jsonord.Bool:
-		b, _ := v.BoolVal()
-		return b
-	case jsonord.Number:
-		f, ok := v.Float()
-		return !ok || f != 0
-	case jsonord.String:
-		s, _ := v.Str()
-		return s != ""
-	case jsonord.Array:
-		return len(v.Items()) > 0
-	case jsonord.Object:
-		return v.Obj() != nil && v.Obj().Len() > 0
-	}
-	return false
+	return emuboot.Initialized(m.Root, i)
 }
 
 // joinNonEmptyLines joins the trimmed non-empty lines of out.
@@ -1035,58 +616,9 @@ func joinNonEmptyLines(out, sep string) string {
 
 // lastNonEmptyLine is the last trimmed non-empty line, "" when none.
 func lastNonEmptyLine(out string) string {
-	lines := outputLines(out)
-	for k := len(lines) - 1; k >= 0; k-- {
-		if line := strings.TrimSpace(lines[k]); line != "" {
-			return line
-		}
-	}
-	return ""
+	return contract.LastNonEmptyLine(out)
 }
 
 func orText(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
-}
-
-// pyList renders a list of strings the way AUTO-MAS's messages show one (Python repr): ['a', 'b'], so multi-line
-// adb output stays on one line.
-func pyList(items []string) string {
-	quoted := make([]string, len(items))
-	for k, s := range items {
-		quoted[k] = pyRepr(s)
-	}
-	return "[" + strings.Join(quoted, ", ") + "]"
-}
-
-// pyRepr is Python's repr of a str: single quotes unless the text has a single and no double quote; backslash, the
-// quote, \n \r \t and other control characters escaped; printable non-ASCII kept.
-func pyRepr(s string) string {
-	quote := byte('\'')
-	if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
-		quote = '"'
-	}
-	var b strings.Builder
-	b.WriteByte(quote)
-	for _, r := range s {
-		switch {
-		case r == '\\' || r == rune(quote):
-			b.WriteByte('\\')
-			b.WriteRune(r)
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&b, `\x%02x`, r)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	b.WriteByte(quote)
-	return b.String()
+	return contract.OrText(s, def)
 }

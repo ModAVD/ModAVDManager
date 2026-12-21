@@ -52,6 +52,7 @@
   "读不到 %s 所在卷的文件系统: %v": "Cannot read the file system of the volume of %s: %v",
   "读不到 %s 所在卷的文件系统：系统没给出名字": "Cannot read the file system of the volume of %s: the system gave no name",
   "读不到 %s 所在磁盘的剩余空间: %v": "Cannot read the free space of the disk of %s: %v",
+  "读不到 %s 的文件属性: %v": "Cannot read the file attributes of %s: %v",
   "读不到%s的命令行: %v": "Cannot read the command line of %s: %v",
   "读不到%s的程序路径: %v": "Cannot read the program path of %s: %v",
   "读不到文件占用的磁盘空间: %v": "Cannot read the disk space used by the file: %v",
@@ -77,5 +78,8 @@
   "退出": "Exit",
   "遮罩已经在这个进程里开着": null,
   "锁文件 %s 加锁失败: %v": "Failed to lock lock file %s: %v",
-  "锁文件 %s 查询失败: %v": "Failed to query lock file %s: %v"
+  "锁文件 %s 查询失败: %v": "Failed to query lock file %s: %v",
+  "读取优先级": "read priority",
+  "这个 Windows 版本没有 GetPriorityClass": "This Windows version has no GetPriorityClass",
+  "读取%s的优先级失败: %v": "Failed to read the priority of %s: %v"
 }

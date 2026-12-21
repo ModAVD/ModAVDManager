@@ -25,11 +25,19 @@ func HideConsoleCmd(*exec.Cmd) {}
 // SetAboveNormalPriority calls SetPriorityClass with ABOVE_NORMAL_PRIORITY_CLASS.
 func SetAboveNormalPriority(Process) error { return errUnsupported }
 
+// GetPriorityClass reads the Windows priority class.
+func GetPriorityClass(Process) (uint32, error) { return 0, errUnsupported }
+
 // SetAffinity calls SetProcessAffinityMask on Windows.
 func SetAffinity(Process, uint64) error { return errUnsupported }
 
 // GetAffinity calls GetProcessAffinityMask on Windows.
 func GetAffinity(Process) (uint64, error) { return 0, errUnsupported }
+
+// ExecutionThrottling reads the Windows power throttling state.
+func ExecutionThrottling(Process) (controlled, throttled bool, err error) {
+	return false, false, errUnsupported
+}
 
 // GetProcessMemory calls GetProcessMemoryInfo on Windows.
 func GetProcessMemory(Process) (ProcessMemory, error) { return ProcessMemory{}, errUnsupported }
@@ -70,6 +78,12 @@ func SetEmulatorWindowsVisible(uint32, bool) (int, error) { return 0, errUnsuppo
 
 // EmulatorWindowsShown tells whether the emulator window is shown on Windows.
 func EmulatorWindowsShown(uint32) (bool, int, error) { return false, 0, errUnsupported }
+
+// SetWindowProgramWindowsVisible finds the window program's windows and calls ShowWindow on Windows.
+func SetWindowProgramWindowsVisible(uint32, bool) (int, error) { return 0, errUnsupported }
+
+// WindowProgramWindowsShown tells whether the window program's window is shown on Windows.
+func WindowProgramWindowsShown(uint32) (bool, int, error) { return false, 0, errUnsupported }
 
 // GetConsoleWindow calls the Windows GetConsoleWindow API.
 func GetConsoleWindow() uintptr { return 0 }

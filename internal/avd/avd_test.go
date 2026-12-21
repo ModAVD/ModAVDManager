@@ -662,6 +662,56 @@ func TestPaths(t *testing.T) {
 	}
 }
 
+func TestLegacyImageUsersReadsTheActualConfig(t *testing.T) {
+	r := newRoot(t)
+	// No metadata and no .ini registration for the orphan: neither may hide
+	// an old image from the cleanup check. Classic and Play are unaffected.
+	for i, path := range map[int]string{
+		0: SystemImageSysdir,
+		3: "system-images/android-37.0/google_apis_playstore/x86_64",
+		7: `system-images\android-37.0\GOOGLE_APIS\x86_64\`,
+		1: "system-images/android-37.0/google_apis/x86_64",
+	} {
+		writeFile(t, ConfigPath(r, i), []byte("image.sysdir.1="+path+"\n"))
+	}
+	writeFile(t, filepath.Join(r.AvdHome(), "mas_1.ini"), []byte("target=android-37.0\n"))
+	users, err := LegacyImageUsers(r)
+	if err != nil || !reflect.DeepEqual(users, []int{1, 7}) {
+		t.Fatalf("legacy users = %v, %v", users, err)
+	}
+	// The regular UI still uses its tolerant, registration-based listing.
+	if list, err := List(r); err != nil || len(list) != 1 || list[0].LegacyNext() {
+		t.Fatalf("cleanup changed the display listing: %v, %v", list, err)
+	}
+}
+
+func TestLegacyImageUsersRejectsAmbiguousInstanceFolders(t *testing.T) {
+	r := newRoot(t)
+	writeFile(t, ConfigPath(r, 1), []byte("image.sysdir.1=system-images/android-37.0/google_apis_playstore/x86_64\n"))
+	writeFile(t, filepath.Join(r.AvdHome(), "mas_01.avd", "config.ini"), []byte("image.sysdir.1=system-images/android-37.0/google_apis/x86_64\n"))
+	if _, err := LegacyImageUsers(r); errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("an ambiguous instance folder was ignored: %v", err)
+	}
+}
+
+func TestLegacyImageUsersRequiresReadableReferences(t *testing.T) {
+	for _, bad := range []string{`{`, `{"instances":42}`, `{"instances":{"0":true}}`,
+		`{"instances":{"0":{"engine":"unknown"}}}`, `{"instances":{"0":{"engine":"next"}}}`} {
+		r := newRoot(t)
+		writeFile(t, r.MetadataPath(), []byte(bad))
+		if _, err := LegacyImageUsers(r); err == nil {
+			t.Errorf("accepted ambiguous reference %s", bad)
+		}
+	}
+	for _, data := range []string{"", "malformed\n", "image.sysdir.1=unknown\n"} {
+		r := newRoot(t)
+		writeFile(t, ConfigPath(r, 0), []byte(data))
+		if _, err := LegacyImageUsers(r); err == nil {
+			t.Errorf("accepted ambiguous config %q", data)
+		}
+	}
+}
+
 func TestListAndGet(t *testing.T) {
 	r := newRoot(t)
 	if list, err := List(r); err != nil || list == nil || len(list) != 0 {
@@ -841,16 +891,65 @@ func TestFreeIndex(t *testing.T) {
 		return nil
 	}
 	def := root.PortPlan{Base: root.DefaultPortBase}
-	i, err := FreeIndex(def, map[int]bool{0: true, 2: true}, busy)
+
+	// After the highest instance: 2 is free with 0, 1 and 3 there, but the new one takes 4.
+	asked = nil
+	i, err := FreeIndex(def, map[int]bool{0: true, 1: true, 3: true}, busy)
 	if err != nil || i != 4 {
-		t.Fatalf("FreeIndex = %d %v", i, err)
+		t.Fatalf("after 3: FreeIndex = %d %v", i, err)
 	}
-	if fmt.Sprint(asked) != "[[20010 20011 20012] [20030 20031 20032] [20040 20041 20042]]" {
-		t.Fatalf("asked %v", asked)
+	if fmt.Sprint(asked) != "[[20040 20041 20042]]" {
+		t.Fatalf("after 3: asked %v", asked)
 	}
+
+	// The next index's ports are busy: skip it and take the one after.
+	asked = nil
+	i, err = FreeIndex(def, map[int]bool{0: true, 2: true}, busy)
+	if err != nil || i != 4 {
+		t.Fatalf("3 busy: FreeIndex = %d %v", i, err)
+	}
+	if fmt.Sprint(asked) != "[[20030 20031 20032] [20040 20041 20042]]" {
+		t.Fatalf("3 busy: asked %v", asked)
+	}
+
+	// Every index after the highest is busy: fall back to the smallest gap.
+	i, err = FreeIndex(def, map[int]bool{0: true, 2: true}, func(ports []int) []int {
+		if ports[0] >= def.Console(3) {
+			return ports
+		}
+		return nil
+	})
+	if err != nil || i != 1 {
+		t.Fatalf("all busy after 2: FreeIndex = %d %v", i, err)
+	}
+
+	// 9 is the highest: the smallest gap before it wins.
+	i, err = FreeIndex(def, map[int]bool{3: true, 9: true}, busy)
+	if err != nil || i != 0 {
+		t.Fatalf("gap before 9: FreeIndex = %d %v", i, err)
+	}
+
+	// A gap before the highest also passes the port check: 1 is busy, so 2.
+	i, err = FreeIndex(def, map[int]bool{0: true, 9: true}, busy)
+	if err != nil || i != 2 {
+		t.Fatalf("gap before 9, 1 busy: FreeIndex = %d %v", i, err)
+	}
+
+	// 5 is reserved: after 4 comes 6.
+	if i, err := FreeIndex(def, map[int]bool{0: true, 1: true, 2: true, 3: true, 4: true}, nil); err != nil || i != 6 {
+		t.Fatalf("skip 5: %d %v", i, err)
+	}
+
+	// No instances: 0.
 	if i, err := FreeIndex(def, nil, nil); err != nil || i != 0 {
 		t.Fatalf("empty: %d %v", i, err)
 	}
+
+	// Only a leftover at the reserved 5: it is no instance, so the new one starts at 0, not 6.
+	if i, err := FreeIndex(def, map[int]bool{5: true}, nil); err != nil || i != 0 {
+		t.Fatalf("only 5: %d %v", i, err)
+	}
+
 	all := map[int]bool{}
 	for k := 0; k <= 9; k++ {
 		all[k] = k != 7
@@ -874,7 +973,7 @@ func TestFreeIndex(t *testing.T) {
 		t.Fatalf("plan 21000: message %v", err)
 	}
 	all[7] = true
-	all[5] = false // 5 is never free
+	all[5] = false // 5 is never valid
 	_, err = FreeIndex(def, all, nil)
 	wantCode(t, err, errs.Busy)
 }

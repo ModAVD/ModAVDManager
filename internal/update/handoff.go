@@ -69,7 +69,7 @@ func (u *Updater) PrepareHandoff(ctx context.Context) (*Status, error) {
 	if ctx.Err() != nil {
 		return st, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
 	}
-	lock, lerr := u.begin(st)
+	lock, lerr := u.begin(ctx, st)
 	if lerr != nil {
 		return st, lerr
 	}

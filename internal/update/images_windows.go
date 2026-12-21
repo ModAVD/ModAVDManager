@@ -139,7 +139,7 @@ func lockUpdateImages(paths []imageTarget) (release func(), err error) {
 			}
 			id, err := imageFileID(syscall.Handle(f.Fd()))
 			if err != nil {
-				return errs.Newf(errs.NotReady, "文件系统不支持安全更新所需的程序身份查询: %s（%v）", path, err)
+				return errs.Newf(errs.NotReady, "文件系统不支持安全更新所需的程序身份查询: %s（%v）", path, err).WithAdvice(updateFileSystemAdvice)
 			}
 			if seen[id] {
 				return nil
@@ -170,7 +170,7 @@ func lockUpdateImages(paths []imageTarget) (release func(), err error) {
 			}
 			if syscall.Handle(h) == syscall.InvalidHandle {
 				if errors.Is(openErr, syscall.Errno(1)) || errors.Is(openErr, syscall.Errno(50)) || errors.Is(openErr, syscall.Errno(87)) {
-					return errs.Newf(errs.NotReady, "文件系统不支持按身份锁定模拟器程序，无法安全更新: %s（%v）", path, openErr)
+					return errs.Newf(errs.NotReady, "文件系统不支持按身份锁定模拟器程序，无法安全更新: %s（%v）", path, openErr).WithAdvice(updateFileSystemAdvice)
 				}
 				return fmt.Errorf("无法锁定程序 %s: %w", path, openErr)
 			}
@@ -194,4 +194,14 @@ func lockUpdateImages(paths []imageTarget) (release func(), err error) {
 		}
 	}
 	return closeAll, nil
+}
+
+// Newly copied Classic binaries were not in the stage when lockForSwap scanned
+// it. Gate only those new identities before publishing the merged directory.
+func lockRetainedImages(paths []string) (func(), error) {
+	targets := make([]imageTarget, 0, len(paths))
+	for _, path := range paths {
+		targets = append(targets, imageTarget{path: path})
+	}
+	return lockUpdateImages(targets)
 }
