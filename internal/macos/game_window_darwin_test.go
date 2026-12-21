@@ -3,8 +3,12 @@
 package macos
 
 import (
+	"context"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestActivateGameWindowRejectsStaleIdentity(t *testing.T) {
@@ -15,5 +19,23 @@ func TestActivateGameWindowRejectsStaleIdentity(t *testing.T) {
 	p.Created++
 	if ActivateGameWindow(Process{}) || ActivateGameWindow(p) {
 		t.Fatal("activated without a matching process")
+	}
+}
+
+func TestActivateGameWindowFromWorker(t *testing.T) {
+	// Explicit opt-in because the test window can briefly take focus.
+	if os.Getenv("MODAVD_TEST_GAME_WINDOW") != "1" {
+		t.Skip("set MODAVD_TEST_GAME_WINDOW=1 to exercise a native AppKit window")
+	}
+	probe := filepath.Join(t.TempDir(), "window-probe")
+	build := exec.CommandContext(t.Context(), "/usr/bin/cc", "-fobjc-arc", "-framework", "AppKit",
+		"testdata/game_window.m", "game_window_darwin.m", "-o", probe)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building window probe: %v\n%s", err, out)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, probe).CombinedOutput(); err != nil {
+		t.Fatalf("AppKit activation probe: %v (%v)\n%s", err, ctx.Err(), out)
 	}
 }

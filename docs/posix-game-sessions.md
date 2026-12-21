@@ -37,7 +37,7 @@ modavd play 3 com.example.game/.Main --wait --json
 | [internal/emu](../internal/emu) | 连接实例、引擎、应用和会话。只在新开有窗口的 Classic 进程上带入本次锁 | 不依赖 AppKit 的具体类型 |
 | [internal/ui/packages.go](../internal/ui/packages.go) | 游戏和按应用代理共用的客体名单和最近快照，保留原存储键 | 界面可以选包，最终校验在启动端 |
 
-[配套核心补丁](https://github.com/ModAVD/ModAVD/pull/774) 通过 `MODAVD_GAME_WINDOW_GATE` 接收一次性空文件的路径。管理器持有独占锁，核心通过已打开的文件描述符检查归属和模式。Qt 每 100 毫秒尝试读取锁状态，最长等待 30 秒。这个上限从核心开始等待时算起，所以长时间冷启动仍可能先看到 Android 桌面。无法创建锁、管理器退出或应用启动失败时恢复原显示流程。
+[配套核心补丁](https://github.com/ModAVD/ModAVD/pull/774) 通过 `MODAVD_GAME_WINDOW_GATE` 接收一次性空文件的路径。管理器持有独占锁，核心通过已打开的文件描述符检查归属和模式。核心在创建工作线程前清理环境变量。Qt 每 100 毫秒检查一次锁，从首次请求显示开始最多等 30 秒。若 Android 桌面已请求显示而游戏在 30 秒后才启动，仍可能先看到桌面。无法创建锁、管理器退出或应用启动失败时恢复原显示流程。
 
 ## 结果与后续边界
 
@@ -45,4 +45,5 @@ modavd play 3 com.example.game/.Main --wait --json
 - `data.game.end` 为空时未观察到结束事件。其余值为 `exited`、`stopped`、`rebooted`、`disconnected` 或 `canceled`。`data.game.interrupted` 为 `true` 表示启动或等待窗口时被中断，此时 `stopped` 和 `rebooted` 返回 7。在随后 `--wait` 观察期间，这两个事件正常结束观察，返回 0。失联返回 6，取消返回 8。
 - `data.game.activation_failed` 为 `true` 时，宿主拒绝了窗口激活请求。即使无法取得绘制证据，复用已有实例也会请求一次激活。管理器不会为此申请辅助功能权限。
 - 后续若给 Fishtank 增加延迟显示，应在独立窗口进程里接入，保持 QEMU 无头启动。若其他模块也要读客体名单，可以将查询与快照读写从 HTTP 处理器分离，继续使用当前元数据键。进程身份、时钟和桌面激活仍由各平台实现。
+- 在 Apple Silicon 的图形会话里运行 `MODAVD_TEST_GAME_WINDOW=1 go test -count=1 -run TestActivateGameWindowFromWorker ./internal/macos`，可验证原生后台线程对测试程序自身窗口的激活。窗口可能短暂获得焦点。
 - 上机回归应分别检查冷启动、运行中切回、未安装、系统登录页、客体重启、管理器异常退出和普通开机。单元测试无法覆盖真实桌面的焦点策略、图形加速或游戏加载。
