@@ -248,7 +248,11 @@ func (c *Cache) build(ctx context.Context, k Key, g Guest) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Chmod(tmp, 0700); _ = os.RemoveAll(tmp) }()
+	defer func() {
+		if tmp != "" {
+			_ = os.RemoveAll(tmp)
+		}
+	}()
 	path := filepath.Join(tmp, diskName)
 	proof, err := g.Build(ctx, k, path)
 	if err != nil {
@@ -299,17 +303,40 @@ func (c *Cache) build(ctx context.Context, k Key, g Guest) error {
 	if err = validLayout(tmp, 2); err != nil {
 		return err
 	}
-	if err = os.Chmod(tmp, 0500); err != nil {
+	// macOS can require write permission on a directory being renamed.
+	// Keep the exclusive lease until the final directory is sealed. Both
+	// files are already read-only. Use the same descriptor across rename.
+	tree, err := openDir(tmp)
+	if err != nil {
 		return err
 	}
-	if err = syncDir(tmp); err != nil {
+	defer tree.Close()
+	if err = tree.Sync(); err != nil {
 		return err
 	}
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if err = macos.RenameNoReplace(tmp, filepath.Join(c.dir, k.ID())); err != nil {
+	final := filepath.Join(c.dir, k.ID())
+	if err = macos.RenameNoReplace(tmp, final); err != nil {
 		return err
+	}
+	staging := tmp
+	tmp = ""
+	if err = tree.Chmod(0500); err == nil {
+		err = tree.Sync()
+	}
+	if err != nil {
+		// Never recursively clean up a live name. Withdraw only into our
+		// own, previously vacated staging slot without replacing anything.
+		if restore := tree.Chmod(0700); restore != nil {
+			return errors.Join(err, restore)
+		}
+		if undo := macos.RenameNoReplace(final, staging); undo != nil {
+			return errors.Join(err, undo, tree.Chmod(0500))
+		}
+		tmp = staging
+		return errors.Join(err, syncDir(c.dir))
 	}
 	return syncDir(c.dir)
 }

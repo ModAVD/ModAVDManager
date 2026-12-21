@@ -80,6 +80,13 @@ func TestAPFSIndependentDisksAndEviction(t *testing.T) {
 	l, err := c.Acquire(ctx, k, g)
 	must(t, err)
 	defer l.Close()
+	for path, mode := range map[string]os.FileMode{"": 0500, diskName: 0400, receiptName: 0400} {
+		st, err := os.Lstat(filepath.Join(c.dir, k.ID(), path))
+		must(t, err)
+		if st.Mode().Perm() != mode {
+			t.Fatalf("unsealed %q: %v", path, st.Mode())
+		}
+	}
 	base, err := l.disk.Stat()
 	must(t, err)
 	a, b := t.TempDir(), t.TempDir()
@@ -146,6 +153,32 @@ func TestAPFSIndependentDisksAndEviction(t *testing.T) {
 	must(t, err)
 	defer f.Close()
 	check(f)
+}
+
+func TestEvictionConflictRestoresSealedDirectory(t *testing.T) {
+	c, k, g := setup(t)
+	ctx := t.Context()
+	l, err := c.Acquire(ctx, k, g)
+	must(t, err)
+	must(t, l.Close())
+	// A failed exclusive rename must not make the live entry writable.
+	dir := filepath.Join(c.dir, k.ID())
+	occupied := filepath.Join(c.dir, ".occupied")
+	must(t, os.Mkdir(occupied, 0700))
+	if err := moveForEviction(dir, occupied); !errors.Is(err, os.ErrExist) {
+		t.Fatal("expected rename conflict", err)
+	}
+	st, err := os.Lstat(dir)
+	must(t, err)
+	if st.Mode().Perm() != 0500 {
+		t.Fatal(st.Mode())
+	}
+	l, err = c.Acquire(ctx, k, g)
+	must(t, err)
+	must(t, l.Close())
+	if g.builds.Load() != 1 {
+		t.Fatal("discarded the original entry")
+	}
 }
 
 func TestOnlyCapabilityErrorsMayCopy(t *testing.T) {

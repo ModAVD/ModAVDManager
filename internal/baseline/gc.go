@@ -117,10 +117,7 @@ func (c *Cache) evict(ctx context.Context, item candidate) (bool, error) {
 		return false, nil
 	}
 	trash := filepath.Join(c.dir, ".evict-"+rand.Text())
-	if err = macos.RenameNoReplace(dir, trash); err != nil {
-		return false, err
-	}
-	if err = os.Chmod(trash, 0700); err != nil {
+	if err = moveForEviction(dir, trash); err != nil {
 		return false, err
 	}
 	for _, name := range []string{diskName, receiptName, ""} {
@@ -129,4 +126,21 @@ func (c *Cache) evict(ctx context.Context, item candidate) (bool, error) {
 		}
 	}
 	return true, syncDir(c.dir)
+}
+
+// The caller holds the exclusive lease. macOS can reject a rename of
+// a 0500 directory. Restore the original inode if it stays in the cache.
+func moveForEviction(dir, trash string) error {
+	tree, err := openDir(dir)
+	if err != nil {
+		return err
+	}
+	defer tree.Close()
+	if err := tree.Chmod(0700); err != nil {
+		return err
+	}
+	if err := macos.RenameNoReplace(dir, trash); err != nil {
+		return errors.Join(err, tree.Chmod(0500), tree.Sync())
+	}
+	return nil
 }
