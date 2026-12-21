@@ -45,6 +45,12 @@ var errorRunning = func(m *Manager, i int) string {
 		if !emuboot.IsQemu(p.Name) {
 			continue
 		}
+		if root.CurrentPlatform().Linux() {
+			if adb.QemuBelongsToNext(m.Root, p, i) {
+				return "true"
+			}
+			continue
+		}
 		args, err := p.CommandLine()
 		if err != nil {
 			running = unknownState

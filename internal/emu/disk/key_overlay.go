@@ -8,9 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 )
@@ -78,7 +78,7 @@ func (k KeyOverlay) Prepare(ctx context.Context, before *QemuImgInfoResult, keep
 		return "", err
 	}
 	if !filepath.IsAbs(before.BackingFilename) {
-		if !strings.EqualFold(filepath.Clean(before.BackingFilename), rel) {
+		if !avd.ManagedPathEqual(before.BackingFilename, rel) {
 			return "", errs.New(errs.PrecheckFailed, "密钥盘的后备镜像与原版系统镜像不符")
 		}
 		return "", nil

@@ -79,7 +79,8 @@ func SamePathKnown(a, b string) (same, known bool) {
 	if a == "" || b == "" {
 		return false, false
 	}
-	if strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if a == b || (!root.CurrentPlatform().Linux() && strings.EqualFold(a, b)) {
 		return true, true
 	}
 	stA, errA := os.Stat(a)

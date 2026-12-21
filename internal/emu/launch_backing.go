@@ -82,11 +82,18 @@ func (m *Manager) prepareKeyOverlay(ctx context.Context, in *avd.Instance, spec 
 	if !absolute {
 		old = filepath.Join(in.Dir, old)
 	}
-	same := strings.EqualFold(old, key.Base)
+	same := avd.ManagedPathEqual(old, key.Base)
 	if !same {
-		if prev, e := os.Stat(old); e == nil {
-			same = os.SameFile(prev, base)
+		prev, err := os.Stat(old)
+		// Linux can verify aliases but cannot safely rebase a missing
+		// backing file. Stop before the AVD registration is rewritten.
+		if err != nil && root.CurrentPlatform().Linux() {
+			if errors.Is(err, os.ErrNotExist) {
+				return errs.Newf(errs.PrecheckFailed, "缺少后备镜像 %s", old)
+			}
+			return err
 		}
+		same = err == nil && os.SameFile(prev, base)
 	}
 	regPath := avd.IniPath(m.Root, in.Index)
 	if same && (!afterCreate || !absolute) {
@@ -105,8 +112,8 @@ func (m *Manager) prepareKeyOverlay(ctx context.Context, in *avd.Instance, spec 
 	// Never rebind a custom disk, an existing second copy, or an external SDK.
 	bad := errs.Newf(errs.PrecheckFailed, "无法确认 %s 和 %s 来自同一整包", key.Path, key.Base)
 	if (!absolute && !same) || !in.NextPlay() || !emuboot.Initialized(m.Root, in.Index) ||
-		!strings.EqualFold(filepath.Clean(in.Config.Value("image.sysdir.1")), filepath.Clean(spec.ImageSysdir)) ||
-		in.Config.Value("sdcard.path") != "" || !strings.EqualFold(m.Root.RuntimeSDK(), m.Root.SDK()) {
+		!avd.ManagedPathEqual(in.Config.Value("image.sysdir.1"), spec.ImageSysdir) ||
+		in.Config.Value("sdcard.path") != "" || !avd.ManagedPathEqual(m.Root.RuntimeSDK(), m.Root.SDK()) {
 		return bad
 	}
 	lock, err := m.Root.LockInstanceConfig(in.Index)
@@ -120,7 +127,7 @@ func (m *Manager) prepareKeyOverlay(ctx context.Context, in *avd.Instance, spec 
 	}
 	if sdk := meta.Obj().Get("sdkRoot"); sdk.Kind() != jsonord.Null {
 		s, ok := sdk.Str()
-		if !ok || root.PyStrip(s) != "" && !strings.EqualFold(filepath.Clean(root.PyStrip(s)), root.SDKDir) {
+		if !ok || root.PyStrip(s) != "" && !avd.ManagedPathEqual(root.PyStrip(s), root.SDKDir) {
 			return bad
 		}
 	}
@@ -135,8 +142,8 @@ func (m *Manager) prepareKeyOverlay(ctx context.Context, in *avd.Instance, spec 
 	if err != nil {
 		return err
 	}
-	current := strings.EqualFold(filepath.Clean(reg.Value("path")), in.Dir) &&
-		strings.EqualFold(filepath.Clean(reg.Value("path.rel")), filepath.Join(root.AvdDir, in.Name+".avd"))
+	current := avd.ManagedPathEqual(reg.Value("path"), in.Dir) &&
+		avd.ManagedPathEqual(reg.Value("path.rel"), filepath.Join(root.AvdDir, in.Name+".avd"))
 	if afterCreate {
 		if !same || !current {
 			return bad
@@ -146,7 +153,7 @@ func (m *Manager) prepareKeyOverlay(ctx context.Context, in *avd.Instance, spec 
 		if current {
 			former = lastBootRoot(m.Root, in)
 		}
-		if former == "" || !strings.EqualFold(old, filepath.Join(former, root.SDKDir, spec.ImageSysdir, filepath.Base(key.Base))) {
+		if former == "" || !avd.ManagedPathEqual(old, filepath.Join(former, root.SDKDir, spec.ImageSysdir, filepath.Base(key.Base))) {
 			return bad
 		}
 		if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
@@ -185,8 +192,8 @@ func lastBootRoot(r *root.Root, in *avd.Instance) string {
 	}
 	home := filepath.Clean(hw.Value("android.avd.home"))
 	former := filepath.Dir(home)
-	if !filepath.IsAbs(home) || !strings.EqualFold(filepath.Base(home), root.AvdDir) ||
-		!strings.EqualFold(filepath.Clean(hw.Value("android.sdk.root")), filepath.Join(former, root.SDKDir)) {
+	if !filepath.IsAbs(home) || !avd.ManagedPathEqual(filepath.Base(home), root.AvdDir) ||
+		!avd.ManagedPathEqual(hw.Value("android.sdk.root"), filepath.Join(former, root.SDKDir)) {
 		return ""
 	}
 	if _, err := os.Lstat(filepath.Join(home, in.Name+".avd")); !errors.Is(err, os.ErrNotExist) {

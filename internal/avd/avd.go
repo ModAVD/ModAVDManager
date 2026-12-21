@@ -1146,7 +1146,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if _, err := r.ReadMetadata(); err != nil {
 		return nil, err
 	}
-	if spec.Launch == engine.LaunchPackage {
+	if spec.Setup == engine.SetupModules {
 		if err := requireNextParts(r, spec); err != nil {
 			return nil, err
 		}

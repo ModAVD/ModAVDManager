@@ -76,7 +76,15 @@ func TestSamePath(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !SamePath(one, strings.ToUpper(one)) {
+	if root.CurrentPlatform().Linux() {
+		other := filepath.Join(dir, "ONE.exe")
+		if err := os.WriteFile(other, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if SamePath(one, other) {
+			t.Error("accepted a different Linux executable that differs only by case")
+		}
+	} else if !SamePath(one, strings.ToUpper(one)) {
 		t.Error("the same path in another case is not the same")
 	}
 	if same, known := SamePathKnown(one, two); same || !known {

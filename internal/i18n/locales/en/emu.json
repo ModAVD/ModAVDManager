@@ -1,4 +1,9 @@
 {
+  "此实例使用旧版 Linux 模拟器数据盘，请保留原文件并新建 Next 实例": "This instance uses an older Linux emulator disk. Keep the original files and create a new Next instance.",
+  "缺少可用的 Linux 新引擎（sdk/emulator/engine-next）": "The Linux Next engine is missing or unusable (sdk/emulator/engine-next)",
+  "窗口程序（PID %d）不属于这次开机": "The window program (PID %d) belongs to a different boot.",
+  "Linux 独立窗口未安装或无法执行（%s），请安装 Fishtank 组件或使用 --headless 无头启动": "The Linux window program is missing or not executable (%s). Install Fishtank or start with --headless.",
+  "实例 %d 未能同步 Android 刷新率，下次开机重试": "Instance %d could not sync the Android refresh rate. Will retry on the next boot.",
   "Android 帧率显示仅适用于新引擎": "The Android FPS overlay is only available with the Next engine.",
   "机型预设仅适用于新引擎": "Device profiles are only supported on Next.",
   "机型预设需要 Google Play 镜像和 KernelSU": "Device profiles require a Google Play image and KernelSU.",
@@ -1527,6 +1532,7 @@
   "请选择第三方应用": "Choose a third-party app",
   "请选择要安装的 APK 文件": "Choose the APK file to install",
   "请选择要导入到的目标实例": "Select the instance to import into",
+  "请检查 sdk/emulator/engine-next/kernelsu 下的机型组件，或恢复系统默认机型后冷启动": "Check the device profile files under sdk/emulator/engine-next/kernelsu or select the system default and cold boot.",
   "请重新完整解压 ModAVD 发布包，恢复 sdk\\emulator\\engine-next\\kernelsu 里的文件": "Extract the complete ModAVD release package again to restore the files in sdk\\emulator\\engine-next\\kernelsu",
   "读 %s 失败：%v": "Reading %s failed: %v",
   "读不了 %s 已分配的区段：%v": "Cannot read the allocated ranges of %s: %v",

@@ -68,6 +68,10 @@ func ReadRuntimeFile(dir string, p host.Process) (RuntimeFile, bool) {
 	if err != nil {
 		return RuntimeFile{}, false
 	}
+	return parseRuntimeFile(b)
+}
+
+func parseRuntimeFile(b []byte) (RuntimeFile, bool) {
 	var rt RuntimeFile
 	for _, line := range strings.Split(string(b), "\n") {
 		key, value, ok := strings.Cut(line, "=")
@@ -77,7 +81,7 @@ func ReadRuntimeFile(dir string, p host.Process) (RuntimeFile, bool) {
 		value = strings.TrimSpace(value)
 		switch strings.ToLower(strings.TrimSpace(key)) {
 		case "avd.dir":
-			if rt.AvdDir != "" && !strings.EqualFold(rt.AvdDir, value) {
+			if rt.AvdDir != "" && rt.AvdDir != value && (root.CurrentPlatform().Linux() || !strings.EqualFold(rt.AvdDir, value)) {
 				return RuntimeFile{}, false // two files in one: no ownership evidence
 			}
 			rt.AvdDir = value

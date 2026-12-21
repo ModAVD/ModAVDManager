@@ -3,6 +3,7 @@ package emu
 import (
 	"fmt"
 	"modavd/internal/emu/hostlaunch"
+	"os"
 	"path/filepath"
 	"strconv"
 
@@ -109,6 +110,15 @@ func requireBootableEngine(in *avd.Instance) error {
 	}
 	if !in.VisibleOnHost() {
 		return errs.New(errs.Unsupported, avd.LinuxNextOnly)
+	}
+	// Preview uses userdata.img. Opening an SDK AVD as Next would
+	// silently create a second data disk next to the user's original.
+	if spec.Setup == engine.SetupStock && in.Dir != "" {
+		for _, name := range []string{userdataBacking, userdataOverlay} {
+			if _, err := os.Lstat(filepath.Join(in.Dir, name)); !os.IsNotExist(err) {
+				return errs.New(errs.Unsupported, "此实例使用旧版 Linux 模拟器数据盘，请保留原文件并新建 Next 实例")
+			}
+		}
 	}
 	if in.LegacyNext() {
 		return errs.Newf(errs.Unsupported, "实例 %d 是用 0.51 预览版新引擎创建的，当前版本不再支持这个 Android 17 Google APIs 镜像", in.Index).
@@ -219,7 +229,7 @@ func launcherExe(r *root.Root, k engine.Kind) string {
 }
 
 // Resolve the engine once through the registry. Process ownership and launch
-// must agree on the runtime, including the SDK used by Linux Next.
+// must agree on the runtime, including the Linux Preview launcher.
 func opsFor(k engine.Kind) engineOps {
 	switch k.Runtime().Launch {
 	case engine.LaunchSDK:
@@ -252,10 +262,10 @@ func claimProcess(r *root.Root, i int, p host.Process) bool {
 	return ops != nil && ops.ClaimProcess(r, p, i)
 }
 
-// SDK launchers use the shared discovery directory. Packaged launchers
-// keep registrations under their own root.
+// Windows Next uses per-root registrations. Linux Preview and the other
+// SDK launchers use the host discovery directory.
 func discoveryDirFor(r *root.Root, k engine.Kind) string {
-	if k.Runtime().Launch == engine.LaunchPackage {
+	if k.Runtime().Launch == engine.LaunchPackage && !root.CurrentPlatform().Linux() {
 		return adb.NextDiscoveryDir(r)
 	}
 	return adb.EmulatorDiscoveryDir()
@@ -269,10 +279,7 @@ func (o sdkOps) Spec() engine.Spec {
 	return s
 }
 
-func (ops sdkOps) LaunchArgs(avdName string, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {
-	if ops.kind == engine.Next {
-		return hostlaunch.NextSDKArgs(avdName, console, memoryMB, o, qemuExtra...)
-	}
+func (sdkOps) LaunchArgs(avdName string, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {
 	return hostlaunch.SDKArgs(avdName, console, memoryMB, o, qemuExtra...), nil
 }
 

@@ -17,9 +17,9 @@ func MovedRoot(r *root.Root, i int, reg *Ini) string {
 	old := filepath.Clean(reg.Value("path"))
 	current := Dir(r, i)
 	rel := filepath.Join(root.AvdDir, root.AvdName(i)+".avd")
-	if !filepath.IsAbs(old) || registrationPathEqual(old, current) ||
-		!registrationPathEqual(reg.Value("path.rel"), rel) ||
-		!registrationPathEqual(filepath.Join(filepath.Base(filepath.Dir(old)), filepath.Base(old)), rel) {
+	if !filepath.IsAbs(old) || ManagedPathEqual(old, current) ||
+		!ManagedPathEqual(reg.Value("path.rel"), rel) ||
+		!ManagedPathEqual(filepath.Join(filepath.Base(filepath.Dir(old)), filepath.Base(old)), rel) {
 		return ""
 	}
 	if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
@@ -28,7 +28,9 @@ func MovedRoot(r *root.Root, i int, reg *Ini) string {
 	return filepath.Dir(filepath.Dir(old))
 }
 
-func registrationPathEqual(a, b string) bool {
+// ManagedPathEqual compares registration and disk paths using the host's
+// naming rules. A different spelling may still resolve to the same file.
+func ManagedPathEqual(a, b string) bool {
 	a, b = filepath.Clean(a), filepath.Clean(b)
 	if root.CurrentPlatform().Windows() {
 		return strings.EqualFold(a, b)
@@ -41,7 +43,7 @@ func registrationPathEqual(a, b string) bool {
 func RepairMovedRegistration(r *root.Root, i int) (bool, error) {
 	p := IniPath(r, i)
 	reg, err := ReadIni(p)
-	if err != nil || registrationPathEqual(reg.Value("path"), Dir(r, i)) {
+	if err != nil || ManagedPathEqual(reg.Value("path"), Dir(r, i)) {
 		return false, err
 	}
 
@@ -51,7 +53,7 @@ func RepairMovedRegistration(r *root.Root, i int) (bool, error) {
 	}
 	defer lock.Unlock()
 	reg, err = ReadIni(p)
-	if err != nil || registrationPathEqual(reg.Value("path"), Dir(r, i)) {
+	if err != nil || ManagedPathEqual(reg.Value("path"), Dir(r, i)) {
 		return false, err
 	}
 	if MovedRoot(r, i, reg) == "" {

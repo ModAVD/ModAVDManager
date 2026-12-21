@@ -178,7 +178,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
-	if modules && settings.NextKernelSU != "off" {
+	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
 			return nil, err

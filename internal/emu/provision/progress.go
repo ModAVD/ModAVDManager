@@ -43,7 +43,7 @@ const (
 // initialized), the bridge rounds of a new instance when the bridge is installed, the shutdown. An instance whose
 // first remount is done (a resume) needs one round fewer: the shutdown passes over the rest.
 func Plan(boot float64, firstBoot, bridge, stock bool) []Stage {
-	// afterBoot on stock Linux only runs firstBoot and orientation. Orientation
+	// On stock Linux, display setup (orientation and refresh rate)
 	// has no separate event and is timed with the preceding stage.
 	if stock {
 		plan := []Stage{{"create", StagePrepare}, {"launch", boot}}

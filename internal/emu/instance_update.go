@@ -51,7 +51,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		if req.DeviceProfile != nil && (spec.Kind != engine.Next || spec.Kind != in.Engine) {
 			return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
 		}
-		if req.DeviceProfile != nil && *req.DeviceProfile != avd.DefaultDeviceProfile && !nextServicesAvailable(in) {
+		if req.DeviceProfile != nil && *req.DeviceProfile != avd.DefaultDeviceProfile && !m.deviceProfilesAvailable(in) {
 			return nil, errs.New(errs.Unsupported, "机型预设需要 Google Play 镜像和 KernelSU")
 		}
 		if req.SmartMemoryOptimization != nil && *req.SmartMemoryOptimization && (spec.Kind != engine.Next || !smartMemorySupported(in)) {

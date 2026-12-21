@@ -49,7 +49,15 @@ func TestSDKMatchesPlatform(t *testing.T) {
 	p := root.CurrentPlatform()
 	k := engine.Classic
 	if p.Linux() {
-		k = engine.Next
+		s, ok := engine.For(engine.Next)
+		if !ok || s.Launch != engine.LaunchPackage || s.Window != engine.WindowManager || s.Setup != engine.SetupStock ||
+			s.Dir != root.NextEngineDir || s.Launcher != p.Emulator || s.Qemu != p.QEMU || s.QemuDir != "bin" ||
+			s.QemuHeadless != "" || s.AccelCheck.Exe != "emulator-check" || !s.AccelCheck.Code ||
+			!slices.Equal(s.AccelCheck.Args, []string{"accel"}) || s.ImageSysdir != p.SystemImageDir+"/" ||
+			s.Disk != (engine.DiskOps{}) || s.Features != (engine.Features{}) {
+			t.Fatalf("Linux Preview spec: %+v", s)
+		}
+		return
 	}
 	s, ok := engine.For(k)
 	if !ok {
@@ -83,18 +91,12 @@ func TestSDKMatchesPlatform(t *testing.T) {
 	if s.Window != engine.WindowEmulator || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("classic window/screenshot = %q/%q", s.Window, s.Screenshot)
 	}
-	if p.Linux() {
-		if s.Disk != (engine.DiskOps{}) || s.Features != (engine.Features{}) {
-			t.Errorf("stock Linux emulator advertised unsupported features: %+v", s)
-		}
-	} else {
-		if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow || !d.Prefetch {
-			t.Errorf("classic disk ops = %+v", d)
-		}
-		if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.Clone || !f.GuestLibPatches || !f.AppProxy ||
-			!f.AppKeepalive || !f.Diagnostics || !f.GLES32 || f.PreviewOnly {
-			t.Errorf("classic features = %+v", f)
-		}
+	if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow || !d.Prefetch {
+		t.Errorf("classic disk ops = %+v", d)
+	}
+	if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.Clone || !f.GuestLibPatches || !f.AppProxy ||
+		!f.AppKeepalive || !f.Diagnostics || !f.GLES32 || f.PreviewOnly {
+		t.Errorf("classic features = %+v", f)
 	}
 	if len(s.SharedOverlays) != 2 || s.SharedOverlays[0].Name != "system.img.qcow2" ||
 		s.SharedOverlays[1].Name != "vendor.img.qcow2" || s.SharedOverlays[0].CheckBacking || s.SharedOverlays[1].CheckBacking {
@@ -139,7 +141,7 @@ func TestForKinds(t *testing.T) {
 
 	s, ok := engine.For(engine.Next)
 	if root.CurrentPlatform().Linux() {
-		if !ok || engine.DefaultForHost() != engine.Next || s.Window != engine.WindowEmulator || s.Kind != engine.Next {
+		if !ok || engine.DefaultForHost() != engine.Next || s.Window != engine.WindowManager || s.Kind != engine.Next {
 			t.Errorf("Linux Next = %+v", s)
 		}
 		return

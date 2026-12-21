@@ -159,16 +159,47 @@ func RunLockHeldBy(avdDir string, pid uint32, started time.Time) bool {
 	return runLockHeldBy(avdDir, host.Process{PID: pid, Created: uint64(started.UnixMicro())})
 }
 
-// The new engine is Windows-only in this version (engine.For): there is nothing to
-// claim here, and the conservative answer is "not ours".
-func QemuBelongsToNext(*root.Root, host.Process, int) bool { return false }
+func QemuBelongsToNext(r *root.Root, p host.Process, i int) bool {
+	_, ok := NextRuntimeOf(r, p, i)
+	return ok
+}
 
-func NextRuntimeOf(*root.Root, host.Process, int) (RuntimeFile, bool) { return RuntimeFile{}, false }
+// Preview starts QEMU as a child with a reduced environment. The launcher
+// owns hardware-qemu.ini.lock, so only the child's own, current registration
+// can tie its executable and ports to the requested instance.
+func NextRuntimeOf(r *root.Root, p host.Process, i int) (RuntimeFile, bool) {
+	platform := root.CurrentPlatform()
+	if !platform.Linux() || r == nil || !root.ValidIndex(i) || !processUnchanged(p) {
+		return RuntimeFile{}, false
+	}
+	exe, err := p.ImagePath()
+	if err != nil || !samePath(exe, filepath.Join(r.EngineEmulatorDir(), root.NextEngineQemuDir, platform.QEMU)) {
+		return RuntimeFile{}, false
+	}
+	env, ok := processEnvironment(p)
+	if !ok {
+		return RuntimeFile{}, false
+	}
+	dir := emulatorDiscoveryDir(func(key string) string { return env[key] })
+	b, st, err := readIdentityFile(runtimeFilePath(dir, p), 1<<20)
+	if err != nil || st.ModTime().Before(p.StartedAt()) {
+		return RuntimeFile{}, false
+	}
+	rt, ok := parseRuntimeFile(b)
+	if !ok || !samePath(rt.AvdDir, instanceDir(r, i)) || rt.AvdID != root.AvdName(i) ||
+		rt.Console <= 0 || rt.Adb != rt.Console+1 || !processUnchanged(p) {
+		return RuntimeFile{}, false
+	}
+	return rt, true
+}
 
 // QemuBelongsTo verifies both the native executable and root-specific AVD
 // evidence, then checks the process creation identity again. A current runtime
 // record naming another root overrides any startup lock or argument match.
 func QemuBelongsTo(r *root.Root, p host.Process, i int) bool {
+	if root.CurrentPlatform().Linux() {
+		return QemuBelongsToNext(r, p, i)
+	}
 	if r == nil || !root.ValidIndex(i) || !processUnchanged(p) {
 		return false
 	}
@@ -184,9 +215,6 @@ func QemuBelongsTo(r *root.Root, p host.Process, i int) bool {
 	}
 	env, ok := processEnvironment(p)
 	if !ok {
-		return false
-	}
-	if platform.Linux() && (!samePath(env["ANDROID_SDK_ROOT"], r.RuntimeSDK()) || env["ANDROID_AVD_HOME"] == "") {
 		return false
 	}
 	if home := env["ANDROID_AVD_HOME"]; home != "" && !samePath(home, r.AvdHome()) {

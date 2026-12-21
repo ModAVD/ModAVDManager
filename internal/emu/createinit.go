@@ -111,7 +111,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 			}
 			// The create lock still excludes other starts. If preparation fails,
 			// the original remains usable and a later move can repair it at boot.
-			if verified {
+			if verified && engine.Next.Runtime().Setup == engine.SetupModules {
 				if in, err := m.instance(i); err == nil && in.NextPlay() {
 					spec, _ := engine.For(engine.Next)
 					if err := m.prepareNextKeyDisk(ctx, in, spec, true); err != nil {

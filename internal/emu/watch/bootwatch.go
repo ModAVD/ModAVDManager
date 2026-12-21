@@ -129,7 +129,7 @@ func (s *Service) StartBootWatch(i int, q host.Process, kind engine.Kind) {
 	if s.lockHeld(i, "watch") {
 		return
 	}
-	overlayOnly := kind.Runtime().Launch == engine.LaunchPackage
+	overlayOnly := kind.Runtime().Setup == engine.SetupModules
 	argv, err := Argv(s.Root.Dir, i, q)
 	if err == nil {
 		if overlayOnly {

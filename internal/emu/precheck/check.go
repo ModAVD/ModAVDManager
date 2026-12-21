@@ -614,6 +614,9 @@ type EmulatorFacts struct {
 // EmulatorFactsFor is EmulatorFacts for one engine: the classic engine reads
 // sdk\emulator exactly as before, the new engine its own directory and marker.
 func (c *Checker) EmulatorFactsFor(k engine.Kind) EmulatorFacts {
+	if k.Runtime().Setup == engine.SetupStock {
+		return EmulatorFacts{Next: true, Present: c.Root.LinuxPreviewReady(), Version: c.Root.EmulatorVersionFor(root.NextEngineName)}
+	}
 	if k.Runtime().Launch == engine.LaunchPackage {
 		f := EmulatorFacts{
 			Next:    true,
@@ -646,6 +649,15 @@ func PlatformEmulatorItem(f EmulatorFacts) CheckItem {
 }
 
 func platformEmulatorItem(f EmulatorFacts) CheckItem {
+	if root.CurrentPlatform().Linux() && f.Next {
+		item := CheckItem{ID: "emulator", Title: "模拟器版本", Blocking: true, OK: checkOK(f.Present),
+			Reason: "Android Emulator Preview " + f.Version}
+		if !f.Present {
+			item.Reason = "缺少可用的 Linux 新引擎（sdk/emulator/engine-next）"
+			item.Advice = root.LinuxSDKAdvice
+		}
+		return item
+	}
 	if root.CurrentPlatform().Linux() && f.Present && !f.SelfBuilt && !f.Next {
 		item := CheckItem{ID: "emulator", Title: "模拟器版本", Blocking: true, OK: checkOK(root.OfficialEmulatorVersionSupported(f.Version)),
 			Reason: fmt.Sprintf("官方 Linux x64 Emulator %s（实验性支持）", f.Version)}
@@ -841,10 +853,14 @@ func (c *Checker) accelerationCheckItem(ctx context.Context, useCache bool, k en
 			// A probe that is its own program (the new engine's
 			// emulator-check.exe) missing is an incomplete package, not a
 			// hardware virtualization problem.
+			advice := root.NextPackageAdvice
+			if root.CurrentPlatform().Linux() {
+				advice = root.LinuxSDKAdvice
+			}
 			return CheckItem{
 				ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true,
 				Reason: fmt.Sprintf("%s目录里没有 %s，包不完整", spec.Name, spec.AccelCheck.Exe),
-				Advice: root.NextPackageAdvice,
+				Advice: advice,
 			}
 		}
 		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: nil, Blocking: true, Reason: "模拟器组件还没装好，装好后再检查"}

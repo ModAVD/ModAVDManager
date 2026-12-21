@@ -6,6 +6,11 @@ import (
 
 func platformKeyFiles() map[string][]string {
 	p := CurrentPlatform()
+	if p.Linux() {
+		// The stable SDK supplies disk utilities. Only the dedicated
+		// preview package supplies the QEMU that Linux starts.
+		return map[string][]string{"emulator": {p.Emulator, "qemu-img"}}
+	}
 	qemu := p.QEMU
 	if p.QemuDir != "" {
 		qemu = "qemu/" + p.QemuDir + "/" + p.QEMU
@@ -49,7 +54,7 @@ func (p Platform) Windows() bool { return p.MirrorOS == "win" }
 // Linux reports whether the supported Linux x64 row is selected.
 func (p Platform) Linux() bool { return p.MirrorOS == "linux" }
 
-// SDKEngine identifies the engine installed directly under sdk/emulator.
+// SDKEngine identifies the engine offered by the host SDK layout.
 // A separate packaged engine, when available, has its own subdirectory.
 func (p Platform) SDKEngine() string {
 	if p.Linux() {
