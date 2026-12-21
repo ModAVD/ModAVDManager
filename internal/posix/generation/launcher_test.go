@@ -1,4 +1,4 @@
-//go:build darwin && arm64 && cgo
+//go:build (darwin && arm64 && cgo) || (linux && amd64)
 
 package generation
 
@@ -21,13 +21,15 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+func fixtureVolume(string) error { return nil }
+
 func fixture(t *testing.T) *Store {
 	t.Helper()
 	return fixtureAt(t, t.TempDir())
 }
 func fixtureAt(t *testing.T, base string) *Store {
 	t.Helper()
-	s := &Store{base: base, verify: func(context.Context, Ref) error { return nil }, trial: func(context.Context, Ref, string) error { return nil }, syncDir: syncDirectory}
+	s := &Store{base: base, volume: fixtureVolume, verify: func(context.Context, Ref) error { return nil }, trial: func(context.Context, Ref, string) error { return nil }, syncDir: syncDirectory}
 	must(t, s.initialize())
 	return s
 }
@@ -543,7 +545,7 @@ func TestActivateAcrossReopens(t *testing.T) {
 		}
 		return nil
 	}
-	s, err := OpenStore(base, verify, trial)
+	s, err := OpenStore(base, verify, trial, fixtureVolume)
 	must(t, err)
 	if _, err = os.Stat(base); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("opening the store changed the filesystem", err)
@@ -560,7 +562,7 @@ func TestActivateAcrossReopens(t *testing.T) {
 	if !errors.Is(err, ErrRejected) || fallback.CommitID != active.CommitID {
 		t.Fatal(fallback, err)
 	}
-	s, err = OpenStore(base, verify, trial)
+	s, err = OpenStore(base, verify, trial, fixtureVolume)
 	must(t, err)
 	if _, err = s.Activate(ctx, b, false); !errors.Is(err, ErrRejected) || attempts != 2 {
 		t.Fatal("rejected pair retried without permission", err)
@@ -585,13 +587,40 @@ func TestOpenStoreRequiresChecks(t *testing.T) {
 	base := t.TempDir()
 	verify := func(context.Context, Ref) error { return nil }
 	trial := func(context.Context, Ref, string) error { return nil }
-	if _, err := OpenStore(base, nil, trial); !errors.Is(err, ErrInvalid) {
+	if _, err := OpenStore(base, nil, trial, fixtureVolume); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
-	if _, err := OpenStore(base, verify, nil); !errors.Is(err, ErrInvalid) {
+	if _, err := OpenStore(base, verify, nil, fixtureVolume); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
-	if _, err := OpenStore("relative", verify, trial); !errors.Is(err, ErrInvalid) {
+	if _, err := OpenStore("relative", verify, trial, fixtureVolume); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
+	}
+}
+
+func TestStoragePolicyPrecedesControlFiles(t *testing.T) {
+	base := t.TempDir()
+	verify := func(context.Context, Ref) error { t.Fatal("verified before volume check"); return nil }
+	trial := func(context.Context, Ref, string) error { t.Fatal("launched before volume check"); return nil }
+	if _, err := OpenStore(base, verify, trial, nil); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
+	checked := 0
+	store, err := OpenStore(base, verify, trial, func(path string) error {
+		if path != base {
+			t.Fatalf("checked unexpected directory %q", path)
+		}
+		checked++
+		return syscall.EXDEV
+	})
+	must(t, err)
+	if checked != 0 {
+		t.Fatal("opening a store performed I/O")
+	}
+	if _, err = store.Activate(t.Context(), pair("first"), false); !errors.Is(err, syscall.EXDEV) || checked != 1 {
+		t.Fatal(err, checked)
+	}
+	if _, err = os.Lstat(filepath.Join(base, "control")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("rejected volume gained a control directory", err)
 	}
 }

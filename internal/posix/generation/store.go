@@ -1,4 +1,4 @@
-//go:build darwin && arm64 && cgo
+//go:build (darwin && arm64 && cgo) || (linux && amd64)
 
 package generation
 
@@ -13,8 +13,6 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
-
-	"modavd/internal/macos"
 )
 
 const (
@@ -28,6 +26,7 @@ const (
 // portable root. The slow operations run outside the state lock.
 type Store struct {
 	base     string
+	volume   func(string) error
 	verify   func(context.Context, Ref) error
 	trial    func(context.Context, Ref, string) error
 	syncDir  func(string) error
@@ -57,14 +56,14 @@ func privateDir(path string) error {
 }
 
 // OpenStore binds state to a private directory. It does not create files.
-// The caller must supply both the component verifier and the trial runner.
-// Neither is selected by a record on disk. The verifier may run concurrently
+// The caller supplies a volume check, component verifier and trial runner.
+// None is selected by a record on disk. The verifier may run concurrently
 // with a trial or a read-only lookup.
-func OpenStore(base string, verify func(context.Context, Ref) error, trial func(context.Context, Ref, string) error) (*Store, error) {
-	if !filepath.IsAbs(base) || verify == nil || trial == nil {
+func OpenStore(base string, verify func(context.Context, Ref) error, trial func(context.Context, Ref, string) error, volume func(string) error) (*Store, error) {
+	if !filepath.IsAbs(base) || verify == nil || trial == nil || volume == nil {
 		return nil, ErrInvalid
 	}
-	return &Store{base: filepath.Clean(base), verify: verify, trial: trial, syncDir: syncDirectory, lockWait: 2 * time.Second}, nil
+	return &Store{base: filepath.Clean(base), volume: volume, verify: verify, trial: trial, syncDir: syncDirectory, lockWait: 2 * time.Second}, nil
 }
 
 // Only Activate may create the layout. Read-only lookup and recovery must
@@ -80,12 +79,8 @@ func (s *Store) initialize() error {
 	if err := syscall.Stat(s.base, &rootStat); err != nil {
 		return err
 	}
-	volume, err := macos.VolumeFileSystem(s.base)
-	if err != nil {
+	if err := s.volume(s.base); err != nil {
 		return err
-	}
-	if volume != "apfs" {
-		return errors.New("local APFS installation required")
 	}
 	control := s.control("")
 	if err := os.Mkdir(control, 0700); err != nil && !errors.Is(err, os.ErrExist) {

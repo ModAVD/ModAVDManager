@@ -1,6 +1,6 @@
-//go:build darwin && arm64 && cgo
+//go:build (darwin && arm64 && cgo) || (linux && amd64)
 
-// Package generation owns the per-user macOS program selection protocol.
+// Package generation owns selection, trial and recovery of per-user Manager and Core pairs.
 package generation
 
 import (
