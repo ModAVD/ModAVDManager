@@ -2,12 +2,12 @@ import { t, comma, stop, gap, quote, paren } from './i18n.js';
 
 // Formatting for people (text through t(); the Chinese text is the key).
 
-export const KIND = { 'import-game': t('从模拟器导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), components: t('补全组件'), 'collect-info': t('收集问题信息'), 'disk-compact': t('整理磁盘'), clone: t('复制实例'),
-  'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'), 'playstore-import': t('导入 Google Play 商店的文件'),
+export const KIND = { 'import-game': t('从模拟器导入游戏'), start: t('开机'), stop: t('关机'), install: t('安装 APK'), create: t('新建'), components: t('补全组件'), 'collect-info': t('收集问题信息'), 'disk-compact': t('整理磁盘'), 'disk-reclaim': t('回收并整理磁盘'), clone: t('复制实例'),
+  'app-root': t('修改应用 root 设置'), 'playstore-install': t('补全 Google Play 商店'), 'playstore-uninstall': t('移除 Google Play 商店'), 'playstore-import': t('导入 Google Play 商店的文件'),
   'ksu-install': t('启用 KernelSU'), 'ksu-uninstall': t('移除 KernelSU'), 'ksu-import': t('导入 KernelSU 组件文件'), 'ksu-module-install': t('导入 KernelSU 模块'), 'ksu-module-remove': t('移除 KernelSU 模块'),
   'bridge-restore': t('恢复执行桥'), 'gles32-on': t('开启报告 GLES 3.2'), 'gles32-off': t('关闭报告 GLES 3.2') };
-export const KIND_ICON = { 'import-game': 'download', start: 'power', stop: 'stop', install: 'download', create: 'plus', components: 'download', 'collect-info': 'file', 'disk-compact': 'disk', clone: 'copy',
-  'playstore-install': 'plus', 'playstore-uninstall': 'x', 'playstore-import': 'download',
+export const KIND_ICON = { 'import-game': 'download', start: 'power', stop: 'stop', install: 'download', create: 'plus', components: 'download', 'collect-info': 'file', 'disk-compact': 'disk', 'disk-reclaim': 'disk', clone: 'copy',
+  'app-root': 'gear', 'playstore-install': 'plus', 'playstore-uninstall': 'x', 'playstore-import': 'download',
   'ksu-install': 'plus', 'ksu-uninstall': 'x', 'ksu-import': 'download', 'ksu-module-install': 'download', 'ksu-module-remove': 'x',
   'bridge-restore': 'refresh', 'gles32-on': 'plus', 'gles32-off': 'x' };
 export const STATE = { running: t('进行中'), done: t('完成'), failed: t('失败'), canceled: t('已取消') };
@@ -74,6 +74,41 @@ export function fmtBytes(n) {
   return n + ' B';
 }
 
+// importPartialHint is what the app list says about directories the shell cannot read: the import tries them
+// again as the game's own user, so only what is still unreadable then is skipped.
+export function importPartialHint(dirs) {
+  return t('普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过：{list}', { list: dirs.join('、') });
+}
+
+export function importUnreadableHint(n) {
+  return t('，{n} 个文件普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过', { n });
+}
+
+// gameImportText is one line per app imported from another instance: what moved,
+// what was skipped and how the APK hashes compared. A canceled or failed app
+// also says which resource directories are in the target and how a retry goes.
+export function gameImportText(r) {
+  if (!Array.isArray(r)) return '';
+  const lines = r.map((g) => {
+    const name = g.name && g.name !== g.package ? `${g.name}（${g.package}）` : g.package;
+    const parts = [t('安装包 {apk}', { apk: fmtBytes(g.apk_bytes) }), t('资源 {res}', { res: fmtBytes(g.resource_bytes) })];
+    if (g.apk_hash === 'match') parts.push(t('安装包哈希一致'));
+    else if (g.apk_hash === 'mismatch') parts.push(t('安装包哈希不一致'));
+    else if (g.apk_hash === 'reused') parts.push(t('安装包已存在且相同'));
+    if (g.skipped_files) parts.push(t('跳过 {n} 个读不了的文件', { n: g.skipped_files }));
+    if (g.skipped_dirs?.length) parts.push(t('源端无权读取，已跳过目录：{list}', { list: g.skipped_dirs.join('、') }));
+    if (g.incomplete) parts.push(t('没有搬完'));
+    if (g.error) parts.push(g.error);
+    if (g.resources_done?.length) parts.push(t('已写入资源：{list}', { list: g.resources_done.join('、') }));
+    if (g.resources_left?.length) parts.push(t('未完成的资源：{list}', { list: g.resources_left.join('、') }));
+    if (g.retry === 'safe') parts.push(t('可以直接重试：已装的安装包和源相同会留用'));
+    else if (g.retry === 'overwrite') parts.push(t('重试请勾选「覆盖导入」：目标里已有不同的安装包，不会卸载它'));
+    const line = name + '：' + parts.join('，');
+    return g.notice ? line + '\n' + g.notice : line;
+  });
+  return lines.join('\n');
+}
+
 export function diskCompactText(r) {
   if (r.skipped) return t('预计可回收空间不足 {threshold}，已跳过重写。磁盘文件占用 {size}。', { threshold: fmtBytes(r.reclaim_threshold_bytes), size: fmtBytes(r.before_on_disk_bytes) });
   const delta = r.on_disk_delta_bytes ?? (r.after_on_disk_bytes - r.before_on_disk_bytes);
@@ -82,6 +117,20 @@ export function diskCompactText(r) {
   const after = fmtBytes(r.after_on_disk_bytes);
   return delta > 0 ? t('磁盘文件从 {before} 变为 {after}，增加 {size}。', { before, after, size })
     : t('磁盘文件从 {before} 变为 {after}，释放 {size}。', { before, after, size });
+}
+
+export function diskReclaimText(r) {
+  if (!r) return '';
+  const parts = [];
+  if (r.compact) parts.push(diskCompactText(r.compact));
+  if (r.reclaim_skipped) {
+    parts.push(r.reclaim_message ? t('没回收，只整理：{why}', { why: r.reclaim_message }) : t('没回收，只整理。'));
+  } else if (r.trim_confirmed) parts.push(t('回收已确认完成。'));
+  else if (r.trim_timed_out) parts.push(t('回收没确认完成（等到上限），照常整理了磁盘。'));
+  else if (r.trim_message) parts.push(t('回收没确认完成：{why}', { why: r.trim_message }));
+  if (r.restarted) parts.push(t('实例已按原来的方式开回来。'));
+  else if (r.stopped) parts.push(t('实例原来关着，做完已经关掉。'));
+  return parts.join('\n');
 }
 
 // The Google Play Store jobs (API.md "Google Play 商店"): PlayStoreResult of an instance's install / uninstall (stopped:
@@ -182,7 +231,7 @@ export function stopMethod(m) {
 export function cfgText(cfg, space, full = false) {
   cfg = cfg || {};
   const cpu = cfg.cpu || '—';
-  const fps = cfg.fps || '—';
+  const fps = cfg.fps_invalid === true ? '—' : cfg.fps || '—';
   const fields = [full ? t('{cpu} 核 CPU · 内存 {mem} · 帧率 {fps} Hz', { cpu, mem: fmtMem(cfg.memory_mb), fps })
     : `${cpu}C · ${fmtMem(cfg.memory_mb, 'G')} · ${fps} Hz`];
   if (cfg.data_disk_mode === 'manual') {
@@ -194,4 +243,37 @@ export function cfgText(cfg, space, full = false) {
     fields.push(full ? t('占用磁盘 {size}', { size }) : t('占 {size}', { size }));
   }
   return fields.join(' · ');
+}
+
+// The renderer rows of 实例设置 (ModAVD/ModAVD#612), said as three things apart: the render setting the user chose
+// (inst.gpu_mode, config.ini hw.gpu.mode), the renderer the guest reports (inst.renderer), and — when hardware was
+// chosen but a software implementation came up — that the graphics driver sent it back to software rendering.
+function gpuMode(inst) {
+  // Classic writes host to config.ini but ignores this setting, including edits to software.
+  return inst.engine === 'next' ? inst.gpu_mode : '';
+}
+
+export function gpuModeText(inst) {
+  const mode = gpuMode(inst);
+  switch (String(mode ?? '').trim().toLowerCase()) {
+    case 'host': return t('硬件（host）');
+    case 'software': return t('软件（software）');
+    case '': return '';
+    default: return String(mode).trim();
+  }
+}
+
+// softwareSetting: the render setting is software (config.ini hw.gpu.mode).
+export function softwareSetting(inst) {
+  return String(gpuMode(inst) ?? '').trim().toLowerCase() === 'software';
+}
+
+// rendererNote is the note after the renderer string. A record made with another render setting is only the last
+// result (the setting changed since, or the re-detection gave nothing): say that instead of blaming the driver. With
+// the record matching the setting, the note is the driver problem behind a software renderer the setting did not
+// ask for; '' when the setting chose software itself, or when nothing about the renderer was found.
+export function rendererNote(inst) {
+  if (inst.engine === 'next' && inst.renderer_stale) return t('上次检测的结果，下次开机会重新检测');
+  if (!inst.software_renderer || softwareSetting(inst)) return '';
+  return t('显卡驱动有问题，退回了软件渲染');
 }

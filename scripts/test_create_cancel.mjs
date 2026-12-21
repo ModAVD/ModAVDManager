@@ -18,8 +18,8 @@ async function harness() {
       return { id: 'j2', kind: 'stop', state: 'running', index: 3 };
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'playStoreText', 'ksuText', 'gles32Text'].map(k => [k, noop])),
-    'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop },
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'fmtBytes', 'diskCompactText', 'diskReclaimText', 'gameImportText', 'playStoreText', 'ksuText', 'gles32Text', 'softwareSetting'].map(k => [k, noop])),
+    'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop, openDialog: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -27,6 +27,7 @@ async function harness() {
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
+    'disk-reclaim.js': { openDiskReclaim: noop },
   };
   async function load(name) {
     if (cache.has(name)) return cache.get(name);
@@ -48,6 +49,17 @@ async function harness() {
   const state = cache.get('store.js').namespace.S;
   return { cards: cards.namespace, actions: cache.get('actions.js').namespace, state, requests, notices };
 }
+
+test('a late stop response cannot erase progress already received from the event stream', async () => {
+  const { actions, state } = await harness();
+  const job = { id: 'stop1', kind: 'stop', index: 3, state: 'running' };
+  const progress = { step: 'stop', done: 0, message: '实例 3 正在准备关机' };
+  actions.onJob({ ...job, progress });
+  actions.onJob({ ...job, progress: null });
+  assert.equal(state.jobs.get(job.id).progress, progress);
+  actions.onJob({ ...job, state: 'done' });
+  assert.equal(state.jobs.get(job.id).state, 'done');
+});
 
 test('a shutdown that canceled startup reports the shutdown cause', async () => {
   const h = await harness();
@@ -123,6 +135,23 @@ test('import-from-emulator menu entry only where the manager can import', async 
   assert.equal(item().disabled, false);
 });
 
+// Copying is for the new engine only: a copy of a classic instance would be another Android 14
+// instance, which is retired. The engine's capabilities still hide an unsupported clone
+// (ENGINE-DESIGN §7.13), and an unknown engine gets nothing that changes the instance.
+test('copy instance only for the new engine', async () => {
+  const h = await harness();
+  const item = inst => h.cards.menuItems({ i: 3, inst: { index: 3, status: 'offline', ...inst } })
+    .find(x => x && x.label === '复制实例');
+  assert.equal(item({}), undefined, 'classic: a copy would be another Android 14 instance');
+  assert.equal(item({ engine: 'classic' }), undefined);
+  assert.ok(item({ engine: 'next' }), 'next with no caps');
+  assert.equal(item({ engine: 'next', engine_caps: { known: true, clone: false } }), undefined);
+  assert.ok(item({ engine: 'next', engine_caps: { known: true, clone: true } }));
+  assert.equal(item({ engine: 'other', engine_caps: { known: false, clone: false } }), undefined);
+  h.state.list = { instances: [], preview_engines: true };
+  assert.ok(item({ engine: 'next' }), 'the preview switch does not change it');
+});
+
 // Small browser boundary for the actual settings submit and card update paths. No emulator or network is used.
 class Element {
   constructor(tag) {
@@ -169,7 +198,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, resumeCreate = () => {} } = {}) {
+async function settingsHarness({ nextCaps, diagnostics = true, running = true, get, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, resumeCreate = () => {} } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [], activity = [];
   const noop = () => {};
   const h = (tag, props, ...kids) => {
@@ -237,6 +266,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
+    'disk-reclaim.js': { openDiskReclaim: noop },
   };
   async function load(name) {
     if (cache.has(name)) return cache.get(name);
@@ -258,6 +288,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
   state = cache.get('store.js').namespace.S;
   const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: running ? 'online' : 'offline', running, initialized: true, diagnostics, boss_key: 'Ctrl+Alt+Shift+3',
     config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, ...config }, ports: {}, screencap: {} };
+  if (nextCaps) Object.assign(inst, { engine: 'next', engine_caps: nextCaps });
   state.list = { instances: [inst] };
   cache.get('forms.js').namespace.openSettings(3);
   const settings = dialogs[0];
@@ -593,19 +624,18 @@ test('cards show diagnostics mode on the list line under the name, on the name\'
 
 // ModAVD/ModAVD#377: the card is the title and one config line, so running without a window is a small mark after
 // the others in the title line (a monitor with a slash through it), not a line of its own.
-test('cards mark a headless instance in the title line, after the G and KernelSU marks', async () => {
+test('cards mark a headless instance in the title line, after the KernelSU mark', async () => {
   const h = await settingsHarness();
   const running = { ...h.inst, status: 'online', running: true, diagnostics: false };
   const c = h.makeCard({ ...running, window: false, play_store: true });
   const tline = descendants(c.el).find((x) => x.className === 'card-tline');
-  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.kmark, c.hmark, c.adbTag]);
   assert.equal(c.hmark.className, 'hmark');
   assert.equal(c.hmark.getAttribute('role'), 'img');
   const tip = '无头：命令行开的，没有窗口，可以在这里关机';
   assert.equal(c.hmark.getAttribute('title'), tip);
   assert.equal(c.hmark.getAttribute('aria-label'), tip);
   assert.equal(c.hmark.hidden, false);
-  assert.equal(c.smark.hidden, false);
   assert.equal(c.sub.hidden, true);
   assert.doesNotMatch(c.sub.textContent + c.sub.title, /无头/);
   // with a window, stopped, creating, and a record that does not say: no mark
@@ -637,28 +667,13 @@ test('cards show the ADB letter mark and the short config line', async () => {
   assert.equal(c.adbList.hidden, true);
 });
 
-// ModAVD/ModAVD#298, #315: an instance with the Google Play Store has a "G" mark after its title, named for screen
-// readers and on hover; without the store (or after a partial install) the mark is hidden. It follows the instance's
-// updates.
-test('cards mark an instance that has the Google Play Store', async () => {
+// Both engines bring the Google Play Store (or can install it), so the card no longer marks it.
+test('cards have no Google Play Store mark', async () => {
   const h = await settingsHarness();
   const c = h.makeCard({ ...h.inst, play_store: true });
   const tline = descendants(c.el).find((x) => x.className === 'card-tline');
-  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark, c.hmark, c.adbTag]);
-  assert.equal(c.smark.className, 'smark');
-  assert.equal(c.smark.getAttribute('role'), 'img');
-  assert.equal(c.smark.getAttribute('aria-label'), '已装 Google Play 商店');
-  assert.equal(c.smark.getAttribute('title'), '已装 Google Play 商店');
-  assert.equal(c.smark.textContent, 'G');
-  assert.equal(c.smark.hidden, false);
-  // the same card, patched: the store removed, then only partly added
-  h.patchCard(c, { ...h.inst, play_store: false });
-  assert.equal(c.smark.hidden, true);
-  h.patchCard(c, { ...h.inst, play_store: false, play_store_partial: true });
-  assert.equal(c.smark.hidden, true);
-  assert.equal(h.makeCard({ ...h.inst }).smark.hidden, true);
-  h.patchCard(c, { ...h.inst, play_store: true });
-  assert.equal(c.smark.hidden, false);
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.kmark, c.hmark, c.adbTag]);
+  assert.equal(c.smark, undefined);
 });
 
 // ModAVD/ModAVD#305, #315: the marks after the name are single-glyph blocks (the rule is written in cards.js): at most
@@ -772,6 +787,10 @@ test('software rendering and a nearly full disk are lines on the name hover text
   const name = inst => h.makeCard(inst).title.title;
   assert.equal(name({ ...h.inst }), '');
   assert.equal(name({ ...h.inst, software_renderer: true }), '软件渲染：显卡驱动不可用，游戏会卡');
+  assert.equal(name({ ...h.inst, gpu_mode: 'software', software_renderer: true }), '软件渲染：显卡驱动不可用，游戏会卡');
+  assert.equal(name({ ...h.inst, engine: 'next', gpu_mode: 'software', software_renderer: true }), '软件渲染：游戏会卡');
+  // a record made with another render setting says nothing about the driver (ModAVD/ModAVD#612)
+  assert.equal(name({ ...h.inst, engine: 'next', software_renderer: true, renderer_stale: true }), '');
   assert.equal(name({ ...h.inst, data_space: lowDisk }), '数据盘只剩 1.8 GB（共 47.0 GB），改成自动扩盘：modavd set 3 --data-gb auto');
   // a data_space without a message (the disk is fine) adds nothing; one without advice is the message alone
   assert.equal(name({ ...h.inst, data_space: { state: '', message: '', advice: '' } }), '');
@@ -790,7 +809,7 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
   assert.equal(c.el.dataset.status, 'error');
   assert.equal(c.phText.textContent, '开机失败', 'the screen says it');
-  assert.equal(c.screen.title, '开机失败：电脑内存不足，模拟器分不到实例的内存\n请关闭部分程序、调小实例内存');
+  assert.equal(c.screen.getAttribute('title'), '开机失败：电脑内存不足，模拟器分不到实例的内存\n请关闭部分程序、调小实例内存');
   assert.equal(c.screen.getAttribute('aria-label'), '开机失败 · 查看详情');
   assert.equal(c.screen.getAttribute('role'), 'button');
   assert.equal(c.screen.getAttribute('tabindex'), '0');
@@ -808,7 +827,7 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   // with the diagnostics line: it is on the name's hover text, not the screen's
   h.patchCard(c, { ...h.inst, status: 'offline', running: false, diagnostics: true });
   assert.equal(c.title.title, '诊断模式');
-  assert.equal(c.screen.title, '开机失败：电脑内存不足，模拟器分不到实例的内存\n请关闭部分程序、调小实例内存');
+  assert.equal(c.screen.getAttribute('title'), '开机失败：电脑内存不足，模拟器分不到实例的内存\n请关闭部分程序、调小实例内存');
   // nothing on the card closes it: it stays through updates, until a newer job (the next boot) starts
   h.patchCard(c, { ...h.inst, status: 'offline', running: false });
   assert.equal(c.phText.textContent, '开机失败');
@@ -816,7 +835,7 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   h.state.jobs.set('j10', { id: 'j10', index: 3, kind: 'start', state: 'running', created_at: '2026-12-02T10:05:00Z' });
   h.patchCard(c, { ...h.inst, status: 'starting', running: true, busy: 'starting' });
   assert.equal(c.pillText.textContent, '开机中');
-  assert.equal(c.screen.title, null);
+  assert.equal(c.screen.getAttribute('title'), null);
   assert.equal(c.screen.getAttribute('aria-label'), null);
   h.activity.length = 0;
   c.screen.dispatch('click');
@@ -836,7 +855,7 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   const cf = h.makeCard(created);
   assert.equal(cf.pillText.textContent, '新建失败');
   assert.equal(cf.phText.textContent, '新建失败');
-  assert.equal(cf.screen.title, '新建失败：后台开机做初始化时模拟器退出了\n点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 logs\\mas_3.log');
+  assert.equal(cf.screen.getAttribute('title'), '新建失败：后台开机做初始化时模拟器退出了\n点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 logs\\mas_3.log');
   assert.equal(cf.screen.getAttribute('aria-label'), '新建失败 · 查看详情');
   cf.screen.dispatch('click');
   assert.deepEqual(h.activity, [[null, 3]]);
@@ -853,10 +872,11 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   cf.screen.dispatch('click');
   assert.deepEqual(h.activity, [['j13', null]]);
   h.patchCard(cf, { ...created, creation_error: '', creation_log: '' });
-  assert.equal(cf.screen.title, '新建失败：初始化没做完\n点「重试初始化」再做一次，或在「更多」里删除这台实例');
-  // no 调小内存 link (it is on the task in 问题反馈), no dismiss button, no 详情 link: the visible text buttons are the retry and 画面 controls (not the A mark)
+  assert.equal(cf.screen.getAttribute('title'), '新建失败：初始化没做完\n点「重试初始化」再做一次，或在「更多」里删除这台实例');
+  // no 调小内存 link (it is on the task in 问题反馈), no dismiss button, no 详情 link: the visible text buttons are the
+  // retry and 画面 controls, and the card's own bottom row (ModAVD/ModAVD#663: 开机 and 显示), not the A mark
   const buttons = descendants(cf.el).filter(x => x.tagName === 'BUTTON' && x !== cf.adbTag).map(x => x.textContent.trim()).filter(Boolean);
-  assert.deepEqual(buttons, ['重试初始化', '画面']);
+  assert.deepEqual(buttons, ['重试初始化', '画面', '开机', '显示']);
   assert.doesNotMatch(cf.el.textContent, /调小内存|不再显示|详情/);
   h.state.jobs.clear();
 });
@@ -895,7 +915,7 @@ test('the stylesheet hides the status label in the card view only and keeps the 
   assert.doesNotMatch(css, /pill-quiet/);
   assert.match(rule('.grid:not(.is-list) .card-head'), /min-height: 23px/);
   assert.match(rule('.grid:not(.is-list) .card-tline .card-title'), /flex: 1/);
-  assert.doesNotMatch(rule('.pmark, .smark, .kmark, .hmark'), /var\(--(tb|sunken)\)/, 'no background colour behind a mark');
+  assert.doesNotMatch(rule('.pmark, .kmark, .hmark'), /var\(--(tb|sunken)\)/, 'no background colour behind a mark');
   assert.doesNotMatch(rule('.pmark.tone-warn, .pmark.tone-err'), /background/, 'the state colour is the icon only');
   assert.doesNotMatch(rule('.adb-tag'), /var\(--tb\)/);
   assert.match(rule('.hmark .ic'), /width: 12\.83px; height: 12\.83px/, 'the monitor drawing is 12.5px of ink at 16px: 10px at 12.83px, the cap height of the 14px letters');
@@ -904,11 +924,15 @@ test('the stylesheet hides the status label in the card view only and keeps the 
   assert.doesNotMatch(css, /\.notes\b|\.note \{|\.note-main|\.note-text|\.note-adv|\.note-links|\.is-list \.note\b/);
   assert.match(rule('.is-list .card'), /grid-template-areas: "pill title cfg adb power view more";/);
   assert.match(rule('.grid:not(.is-list) .card-actions'), /display: none/);
+  // the card view's own bottom row: two equal buttons, and only in the card view (ModAVD/ModAVD#663)
+  assert.match(rule('.card-power-row'), /display: none/);
+  assert.match(rule('.grid:not(.is-list) .card-power-row'), /display: flex/);
+  assert.match(rule('.card-power-row .btn'), /flex: 1 1 0/);
   assert.match(rule('.grid:not(.is-list) .card-body'), /gap: 4px/);
   assert.match(rule('.adb-tag'), /display: inline-grid/);
   assert.match(rule('.card-title'), /font-size: 15px/);
-  assert.match(rule('.smark, .kmark'), /font-size: 14px/);
-  assert.match(rule('.pmark, .smark, .kmark, .hmark'), /box-shadow: inset 0 0 0 1px var\(--line-2\)/, 'a thin frame, no background colour');
+  assert.match(rule('.kmark'), /font-size: 14px/);
+  assert.match(rule('.pmark, .kmark, .hmark'), /box-shadow: inset 0 0 0 1px var\(--line-2\)/, 'a thin frame, no background colour');
   assert.match(rule('.pill-link'), /cursor: pointer/);
 });
 
@@ -958,13 +982,13 @@ test('card screen: one button, decoration inside, and every hidden power action 
   h.activity.length = 0;
   // a stopped one starts, with the first start's line as the screen's hover text
   const s = h.makeCard({ ...h.inst, status: 'offline', running: false, initialized: false });
-  assert.equal(s.screen.title, '首次开机会做初始化，约 1⁠–⁠2 分钟');
+  assert.equal(s.screen.getAttribute('title'), '首次开机会做初始化，约 1⁠–⁠2 分钟');
   s.screen.dispatch('click');
   assert.deepEqual(started, [3]);
   h.patchCard(s, { ...h.inst, status: 'offline', running: false, initialized: true });
-  assert.equal(s.screen.title, null);
+  assert.equal(s.screen.getAttribute('title'), null);
   h.patchCard(s, { ...h.inst, status: 'online', running: true, initialized: false });
-  assert.equal(s.screen.title, null);
+  assert.equal(s.screen.getAttribute('title'), null);
   // the menu: 关机 for a running instance, 重试初始化 for a failed create and 开机 for a failed boot in the card view, none in the list view
   const labels = inst => h.cards.menuItems({ i: 3, inst }).filter(Boolean).map(x => x.label);
   const on = { index: 3, status: 'online', running: true }, bad = { index: 3, status: 'create_failed', running: false };
@@ -985,6 +1009,175 @@ test('card screen: one button, decoration inside, and every hidden power action 
   assert.ok(labels(on).includes('关机'));
 });
 
+// ModAVD/ModAVD#663: the card view's bottom row. Two equal buttons (the CSS, checked above): the left one follows the
+// state (开机, 关机, the state in between), the right one is 显示, the same as the monitor on hover.
+test('the card bottom row: 开机 / 关机 follows the state, 显示 opens the viewer only while running', async () => {
+  const opened = [], started = [], stopped = [], resumed = [];
+  const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), stop: i => stopped.push(i), resumeCreate: i => resumed.push(i), running: false });
+  const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
+  // both buttons are there, in the card's own row, in both views (the CSS shows the row in the card view only)
+  assert.deepEqual(c.crow.childNodes, [c.cpower, c.cshow]);
+  const walks = inst => { h.patchCard(c, inst); return [c.cpower.textContent, c.cpower.getAttribute('aria-disabled'), c.cshow.getAttribute('aria-disabled')]; };
+  // 已关机: 开机, clickable; 显示 is disabled, not hidden
+  assert.deepEqual(walks({ ...h.inst, status: 'offline', running: false }), ['开机', null, 'true']);
+  c.cpower.dispatch('click');
+  assert.deepEqual(started, [3]);
+  c.cshow.dispatch('click');
+  assert.deepEqual(opened, [], 'a disabled 显示 opens nothing');
+  // 开机中: both disabled; the button names the state
+  assert.deepEqual(walks({ ...h.inst, status: 'starting', running: true, busy: 'starting' }), ['开机中…', 'true', 'true']);
+  c.cpower.dispatch('click');
+  assert.deepEqual(started, [3], 'a disabled button sends nothing');
+  // 运行中 (with a window): 关机; 显示 opens the viewer
+  assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, window: true }), ['关机', null, null]);
+  c.cpower.dispatch('click');
+  assert.deepEqual(stopped, [3]);
+  c.cshow.dispatch('click');
+  assert.deepEqual(opened, [3]);
+  // 运行中 (headless): the same; the monitor on hover has no headless special case either
+  assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, window: false }), ['关机', null, null]);
+  c.cshow.dispatch('click');
+  assert.deepEqual(opened, [3, 3]);
+  // 关机中: both disabled (the instance is still online, but it is going down: 显示 waits)
+  assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, busy: 'stopping' }), ['关机中…', 'true', 'true']);
+  // 新建中: both disabled
+  assert.deepEqual(walks({ ...h.inst, status: 'creating', running: true }), ['新建中…', 'true', 'true']);
+  // bridging (the execution bridge's stop and cold start) reads 开机中…; 显示 waits like in 开机中
+  assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, busy: 'bridging' }), ['开机中…', 'true', 'true']);
+  // 新建失败: reads 开机; it retries the setup, as the power button did; 显示 stays disabled
+  assert.deepEqual(walks({ ...h.inst, status: 'create_failed', running: false, initialized: false }), ['开机', null, 'true']);
+  c.cpower.dispatch('click');
+  assert.deepEqual(resumed, [3]);
+  // 引擎不明: reads 开机, disabled (the screen's power icon is not clickable either)
+  assert.deepEqual(walks({ ...h.inst, status: 'offline', running: false, engine_caps: { known: false } }), ['开机', 'true', 'true']);
+  // the screen and 更多 keep what they did: the screen opens the viewer while running, 更多 still has 关机
+  const on = { ...h.inst, status: 'online', running: true };
+  h.patchCard(c, on);
+  c.screen.dispatch('click');
+  assert.deepEqual(opened, [3, 3, 3]);
+  assert.ok(h.cards.menuItems({ i: 3, inst: on }).filter(Boolean).some(x => x.label === '关机'));
+});
+
+// The status label is not the busy state's name: a store job on a running (or shut down) instance says what it is
+// (mode[1]), not 运行中 / 已关机.
+test('the card power button names a store job by its own name', async () => {
+  const h = await settingsHarness();
+  const c = h.makeCard({ ...h.inst, status: 'online', running: true });
+  const run = (kind) => {
+    h.state.jobs.set('j20', { id: 'j20', index: 3, kind, state: 'running', created_at: '2026-12-02T10:05:00Z' });
+    h.patchCard(c, { ...h.inst, status: 'online', running: true });
+  };
+  run('playstore-install');
+  assert.equal(c.cpower.textContent, '补全商店中', 'not 运行中');
+  assert.equal(c.cpower.getAttribute('aria-disabled'), 'true');
+  assert.equal(c.cpower.getAttribute('title'), '正在补全 Google Play 商店…');
+  run('playstore-uninstall');
+  assert.equal(c.cpower.textContent, '移除商店中');
+  // between the store's shutdown and boot: offline, still the store's name, not 已关机
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false });
+  assert.equal(c.cpower.textContent, '移除商店中');
+  assert.equal(c.cpower.getAttribute('title'), '正在移除 Google Play 商店…');
+  h.state.jobs.delete('j20');
+});
+
+// 显示 is one way into the viewer like the screen, with one more condition: not in between. The screen keeps its old
+// behavior (while online it opens the viewer), so in between the two differ on purpose.
+test('显示 opens the viewer exactly when the screen does, except in between', async () => {
+  const opened = [];
+  const h = await settingsHarness({ openViewer: i => opened.push(i) });
+  const c = h.makeCard({ ...h.inst, status: 'online', running: true });
+  // [显示 enabled, the screen opened the viewer]
+  const walk = (inst) => {
+    h.patchCard(c, inst);
+    const before = opened.length;
+    c.screen.dispatch('click');
+    const screenOpened = opened.length > before;
+    const enabled = c.cshow.getAttribute('aria-disabled') == null;
+    const n = opened.length;
+    c.cshow.dispatch('click');
+    assert.equal(opened.length > n, enabled, '显示 does what it says');
+    return [enabled, screenOpened];
+  };
+  assert.deepEqual(walk({ ...h.inst, status: 'online', running: true }), [true, true], 'running');
+  h.state.jobs.set('j21', { id: 'j21', index: 3, kind: 'install', state: 'running', created_at: '2026-12-02T10:05:00Z' });
+  assert.deepEqual(walk({ ...h.inst, status: 'online', running: true }), [true, true], 'installing: still viewable');
+  h.state.jobs.clear();
+  // in between: online, so the screen still opens the viewer; 显示 waits
+  assert.deepEqual(walk({ ...h.inst, status: 'online', running: true, busy: 'stopping' }), [false, true], 'stopping');
+  assert.deepEqual(walk({ ...h.inst, status: 'online', running: true, busy: 'bridging' }), [false, true], 'bridging');
+  assert.deepEqual(walk({ ...h.inst, status: 'starting', running: true, busy: 'starting' }), [false, false], 'starting');
+  assert.deepEqual(walk({ ...h.inst, status: 'creating', running: true }), [false, false], 'creating');
+  assert.deepEqual(walk({ ...h.inst, status: 'offline', running: false }), [false, false], 'offline');
+  assert.deepEqual(walk({ ...h.inst, status: 'create_failed', running: false, initialized: false }), [false, false], 'create failed');
+});
+
+// Clicking 关机: until the instance's status changes it is still online, but the stop is underway, so 显示 must not
+// open the viewer; once it runs steadily again it does.
+test('显示 waits while a shutdown is underway and opens again once running', async () => {
+  const opened = [], stopped = [];
+  const h = await settingsHarness({ openViewer: i => opened.push(i), stop: i => stopped.push(i) });
+  const online = { ...h.inst, status: 'online', running: true };
+  const c = h.makeCard(online);
+  assert.equal(c.cshow.getAttribute('aria-disabled'), null);
+  c.cpower.dispatch('click');
+  assert.deepEqual(stopped, [3]);
+  // the POST is in flight (S.pending, as run() sets it): the status has not changed yet
+  h.state.pending[3] = 'stop';
+  h.patchCard(c, online);
+  assert.equal(c.cpower.textContent, '关机中…');
+  assert.equal(c.cshow.getAttribute('aria-disabled'), 'true');
+  assert.equal(c.cshow.getAttribute('title'), '正在关机…');
+  c.cshow.dispatch('click');
+  assert.deepEqual(opened, [], 'a disabled 显示 opens nothing while the stop runs');
+  // the screen keeps its old way in (online)
+  c.screen.dispatch('click');
+  assert.deepEqual(opened, [3], 'the screen still opens the viewer');
+  // the stop job is running, still online
+  delete h.state.pending[3];
+  h.state.jobs.set('j22', { id: 'j22', index: 3, kind: 'stop', state: 'running', created_at: '2026-12-02T10:06:00Z' });
+  h.patchCard(c, online);
+  assert.equal(c.cshow.getAttribute('aria-disabled'), 'true');
+  c.cshow.dispatch('click');
+  assert.deepEqual(opened, [3]);
+  // the stop is over and the instance runs steadily again
+  h.state.jobs.delete('j22');
+  h.patchCard(c, online);
+  assert.equal(c.cshow.getAttribute('aria-disabled'), null);
+  c.cshow.dispatch('click');
+  assert.deepEqual(opened, [3, 3]);
+});
+
+// A disabled button says why it is disabled, like the power button the card view hides.
+test('a disabled card button says why on hover', async () => {
+  const h = await settingsHarness();
+  const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
+  assert.equal(c.cpower.getAttribute('title'), null);
+  assert.equal(c.cshow.getAttribute('title'), '开机后才能看画面');
+  h.patchCard(c, { ...h.inst, status: 'starting', running: true, busy: 'starting' });
+  assert.equal(c.cpower.getAttribute('title'), '正在开机…');
+  assert.equal(c.cshow.getAttribute('title'), '正在开机…');
+  // still online while going down / while the bridge restarts: 显示 says what it is waiting for
+  h.patchCard(c, { ...h.inst, status: 'online', running: true, busy: 'stopping' });
+  assert.equal(c.cshow.getAttribute('title'), '正在关机…');
+  h.patchCard(c, { ...h.inst, status: 'online', running: true, busy: 'bridging' });
+  assert.equal(c.cshow.getAttribute('title'), '正在开机…');
+  h.patchCard(c, { ...h.inst, status: 'creating', running: true });
+  assert.equal(c.cpower.getAttribute('title'), '正在新建…');
+  assert.equal(c.cshow.getAttribute('title'), '正在新建…');
+  // the engine's own reason, as the hidden power button had it
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false, engine_caps: { known: false } });
+  assert.equal(c.cpower.getAttribute('title'), '引擎不明');
+  assert.equal(c.cpower.getAttribute('aria-disabled'), 'true');
+  // blocked by the root check: the gate's hint, as the hidden power button had it
+  h.state.check = { ready: false };
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false });
+  assert.equal(c.cpower.getAttribute('title'), '这个目录现在还不能开机，先在顶栏「组件」里处理');
+  h.state.check = null;
+  // a first start says what it will do
+  h.patchCard(c, { ...h.inst, status: 'offline', running: false, initialized: false });
+  assert.equal(c.cpower.getAttribute('title'), '首次开机会做初始化，约 1⁠–⁠2 分钟');
+});
+
 // A card in 关机中 is still status 'online' and the backend still answers /screenshot: no frame may come back.
 // Drives the page's own tick() with a fake fetch; the grid's keyed() is stubbed, so the card is put in the map here.
 async function shotHarness() {
@@ -992,7 +1185,9 @@ async function shotHarness() {
   const shots = [], revoked = [];
   let n = 0;
   Object.assign(h.context, {
-    fetch: path => new Promise(resolve => shots.push({ path, answer: () => resolve({ status: 200, ok: true, headers: { get: () => 'shm' }, blob: async () => ({}) }) })),
+    fetch: path => new Promise(resolve => shots.push({ path, answer: (status = 200, frameID = 'shm') => resolve({
+      status, ok: status === 200, headers: { get: () => frameID }, blob: async () => ({}),
+    }) })),
     URL: { createObjectURL: () => `blob:${++n}`, revokeObjectURL: url => revoked.push(url) },
     Image: class { async decode() {} },
     AbortSignal: { timeout: () => undefined },
@@ -1006,6 +1201,36 @@ async function shotHarness() {
   map.set(3, c);
   return { h, c, live, shots, revoked, tick: () => h.tickCards() };
 }
+
+test('card thumbnails use physical pixels and retain the displayed image on an unchanged frame', async () => {
+  const { h, c, shots, revoked, tick } = await shotHarness();
+  h.context.devicePixelRatio = 1.5;
+  c.screen.clientWidth = 321;
+  c.screen.clientHeight = 180;
+  tick();
+  assert.equal(shots[0].path, '/api/instances/3/screenshot?format=thumbnail&edge=482&after=');
+  shots[0].answer(200, '123-t512');
+  await turn(); await turn();
+  assert.equal(c.url, 'blob:1');
+
+  c.next = 0;
+  tick();
+  assert.equal(shots[1].path, '/api/instances/3/screenshot?format=thumbnail&edge=482&after=123-t512');
+  shots[1].answer(204);
+  await turn(); await turn();
+  assert.equal(c.url, 'blob:1');
+  assert.deepEqual(revoked, []);
+
+  c.img.naturalWidth = 144;
+  c.img.naturalHeight = 256;
+  c.next = 0;
+  tick();
+  assert.equal(shots[2].path, '/api/instances/3/screenshot?format=thumbnail&edge=270&after=123-t512');
+  shots[2].answer(409);
+  await turn(); await turn();
+  assert.equal(c.frameID, null);
+  assert.deepEqual(revoked, ['blob:1']);
+});
 
 test('a card that enters 关机中 loses its thumbnail and is not polled again', async () => {
   const { h, c, live, shots, revoked, tick } = await shotHarness();
@@ -1045,7 +1270,7 @@ test('a frame still in flight when the card enters 关机中 is discarded', asyn
 test('every mark after the name is one letter or one icon, never a word', async () => {
   const h = await settingsHarness({ markOf: () => ({ tone: 'ok', text: 'x' }) });
   const c = h.makeCard({ ...h.inst, status: 'online', running: true, window: false, play_store: true, kernelsu: true });
-  const text = { pmark: '', smark: 'G', kmark: 'K', hmark: '' };
+  const text = { pmark: '', kmark: 'K', hmark: '' };
   for (const [name, letter] of Object.entries(text)) {
     const mark = c[name];
     assert.equal(mark.hidden, false, name);
@@ -1058,14 +1283,33 @@ test('every mark after the name is one letter or one icon, never a word', async 
   assert.equal(c.kmark.getAttribute('title'), '已配置 KernelSU');
 });
 
+test('Next settings accept exact resources but reject fractional, empty and out-of-range inputs', async () => {
+  const nextCaps = { known: true, min_cpu: 1, max_cpu: 6, min_memory_mb: 1024, max_memory_mb: 6144, min_fps: 15, max_fps: 500, fps_choices: [15, 30, 60, 200, 500] };
+  const h = await settingsHarness({ nextCaps, config: { memory_mb: 1537, cpu: 3, fps: 200 } });
+  assert.equal(h.control('s-memory_mb').value, '1537');
+  assert.equal(h.control('s-cpu').value, '3');
+  assert.equal(h.control('s-fps').value, '200');
+  for (const [name, bad, valid] of [['s-cpu', [0, 0.6, 7], 5], ['s-memory_mb', [512, 6145, 4096.5], 2901], ['s-fps', ['', 0, 237, 1001, 59.5], 500]]) {
+    for (const value of bad) {
+      h.select(name, value);
+      await h.submit();
+      assert.deepEqual(h.requests, []);
+    }
+    h.select(name, valid);
+  }
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 2901, cpu: 5, fps: 500 } }]);
+});
+
 const optionValues = select => select.childNodes.map(x => x.value);
 
-test('settings offer three frame rates with what each is for, and patch the chosen one', async () => {
+test('settings offer three frame rates without persistent help, and patch the chosen one', async () => {
   const h = await settingsHarness();
   assert.deepEqual(optionValues(h.control('s-fps')), ['60', '30', '15']);
   assert.equal(h.control('s-fps').value, '60');
   const text = h.settings.options.body.textContent;
-  for (const expected of ['60 Hz', '30 Hz', '15 Hz', '60 是默认', '30 给锁 30 帧的游戏，帧间隔最匀', '15 只适合纯挂机，整个系统都是 15 帧']) assert.ok(text.includes(expected), text);
+  for (const expected of ['60 Hz', '30 Hz', '15 Hz']) assert.ok(text.includes(expected), text);
+  assert.doesNotMatch(text, /锁 30 帧|纯挂机/);
   assert.doesNotMatch(text, /1–60/);
   h.select('s-fps', 30);
   await h.submit();
@@ -1092,7 +1336,9 @@ test('settings keep current performance values when they are outside the presets
 });
 
 test('the new-instance dialog offers the performance presets and sends the selected values', async () => {
-  const h = await settingsHarness({ running: false });
+  // the form checks the new engine's components before it creates
+  const h = await settingsHarness({ running: false, get: () => ({ engine: 'next', components: [
+    { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] }) });
   h.forms.openCreate();
   const create = h.dialogs.at(-1);
   const memory = create.form.querySelector('#c-memory_mb');
@@ -1104,12 +1350,12 @@ test('the new-instance dialog offers the performance presets and sends the selec
   assert.equal(cpu.value, '6');
   assert.deepEqual(optionValues(fps), ['60', '30', '15']);
   assert.equal(fps.value, '60');
-  assert.match(create.options.body.textContent, /15 只适合纯挂机/);
+  assert.doesNotMatch(create.options.body.textContent, /15 只适合纯挂机/);
   memory.value = '4096';
   cpu.value = '4';
   fps.value = '15';
   create.options.onSubmit();
-  await turn();
+  await turn(); await turn(); await turn();
   const post = h.requests.find((x) => x.method === 'POST' && x.path === '/api/instances');
   assert.equal(post.body.memory_mb, 4096);
   assert.equal(post.body.cpu, 4);
@@ -1154,4 +1400,63 @@ test('changing only DPI leaves the resolution untouched', async () => {
   h.select('s-dpi', 400);
   await h.submit();
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { dpi: 400 } }]);
+});
+
+// A running game import on its card: the card shows the message of the job as the back end made it (the time left
+// is part of it, emu.Progress.Line), and a stage that moves no bytes shows its own name alone.
+test('a running import card shows the progress message of the job as it is', async () => {
+  const h = await settingsHarness();
+  const inst = { ...h.inst, status: 'online', running: true };
+  const job = message => ({ id: 'j20', index: 3, kind: 'import-game', state: 'running', created_at: '2026-12-14T10:00:00Z', progress: { step: 'copy', message, done: 500, total: 1000 } });
+  for (const message of ['正在导入 example.game（5 / 10 MiB），剩余约 3 分钟', '正在导入 example.game（5 / 10 MiB），剩余不到 1 分钟',
+    '正在导入 example.game（1 / 10 MiB）', '正在安装 example.game…', '预计用时：约 5 分钟']) {
+    h.state.jobs.set('j20', job(message));
+    const c = h.makeCard(inst);
+    assert.equal(c.progMsg.textContent, message);
+    assert.equal(c.lmsg.textContent, message);
+  }
+});
+
+test('disk-reclaim card uses the whole bar even during a nested boot', async () => {
+  const h = await settingsHarness();
+  const inst = { ...h.inst, status: 'starting', boot_progress: 920 };
+  const j = { id: 'r1', index: 3, kind: 'disk-reclaim', state: 'running', created_at: '2026-12-14T10:00:00Z' };
+  const message = '实例 3 第 2/5 步：正在回收磁盘空间';
+  for (const [done, width, text] of [[0, '0.0%', '0%'], [475, '47.5%', '47%'], [999, '99.9%', '99%']]) {
+    h.state.jobs.set(j.id, { ...j, progress: { step: 'reclaim_trim', message, done, total: 1000 } });
+    const c = h.makeCard(inst);
+    assert.equal(c.progFill.style.width, width);
+    assert.equal(c.lfill.style.width, width);
+    assert.equal(c.progMsg.textContent, text + ' · 第 2/5 步：正在回收磁盘空间');
+    assert.equal(c.lmsg.textContent, c.progMsg.textContent);
+  }
+});
+
+test('create cards show only their own countdown and weighted bar, then hold at 95%', async () => {
+  const h = await settingsHarness();
+  let now = 10000;
+  h.context.Date = class extends Date { static now() { return now; } };
+  const progress = { step: 'launch', message: '模拟器已拉起（pid 34348）', done: 700, total: 1000,
+    create_eta: { end_ms: 20500, total_ms: 20000 } };
+  h.state.jobs.set('j3', { id: 'j3', index: 3, kind: 'create', state: 'running', progress });
+  const a = h.makeCard({ ...h.inst, status: 'creating', engine: 'next' });
+  const b = h.makeCard({ ...h.inst, index: 4, status: 'creating', creation_progress: 20,
+    create_eta: { end_ms: 15000, total_ms: 10000 } });
+  h.cardsMap().set(3, a);
+  h.cardsMap().set(4, b);
+  assert.equal(a.progMsg.textContent, '新建中，约剩 11 秒');
+  assert.equal(a.progFill.style.width, '70.0%');
+  assert.equal(b.progMsg.textContent, '新建中，约剩 5 秒');
+  assert.equal(b.progFill.style.width, '50.0%');
+  progress.message = '等安卓开机，已 11 秒';
+  now = 15000;
+  h.tickCards();
+  assert.equal(a.progMsg.textContent, '新建中，约剩 6 秒');
+  assert.equal(b.progMsg.textContent, '新建中');
+  now = 30000;
+  h.tickCards();
+  assert.equal(a.progMsg.textContent, '新建中');
+  assert.equal(a.lmsg.textContent, '新建中');
+  assert.equal(a.progFill.style.width, '95.0%');
+  assert.equal(a.lfill.style.width, '95.0%');
 });

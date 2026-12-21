@@ -146,6 +146,10 @@ func (f *fakeAdb) device(c net.Conn, s scenarioSerial, svc string) {
 		_, cmd, _ := strings.Cut(svc, ":")
 		okay(c, nil)
 		r := s.Shell[cmd]
+		if r.Hang {
+			io.Copy(io.Discard, c)
+			return
+		}
 		packet := func(id byte, data []byte) {
 			var h [5]byte
 			h[0] = id

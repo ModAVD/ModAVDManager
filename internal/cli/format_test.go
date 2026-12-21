@@ -12,6 +12,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/i18n"
+	"modavd/internal/logx"
 )
 
 func TestDisplayWidth(t *testing.T) {
@@ -115,10 +116,9 @@ func TestFormatListKernelSU(t *testing.T) {
 	}
 }
 
-// TestFormatListPlayStore (ModAVD/ModAVD#298): an instance with the Google Play Store says so in 备注, after the
-// other notes; a partial install and an instance without the store say nothing. The English table translates it.
-// --json is unchanged: the same play_store field, no note.
-func TestFormatListPlayStore(t *testing.T) {
+// TestFormatListNoPlayStoreNote: the Google Play Store is no longer marked in 备注 (both engines bring it or can
+// install it); the other notes stay, and --json still has the play_store fields.
+func TestFormatListNoPlayStoreNote(t *testing.T) {
 	alone := sampleInstance(0)
 	alone.Status, alone.Initialized, alone.PlayStore = emu.StatusOffline, true, true
 	with := sampleInstance(1)
@@ -132,22 +132,22 @@ func TestFormatListPlayStore(t *testing.T) {
 	formatList(&buf, r)
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	rows := lines[len(lines)-4:]
-	if !strings.HasSuffix(rows[0], "  已装 Google Play 商店") {
-		t.Errorf("store alone: %q", rows[0])
+	if !strings.HasSuffix(rows[0], "60") {
+		t.Errorf("store alone, no note wanted: %q", rows[0])
 	}
-	if !strings.HasSuffix(rows[1], "  正在开机，未初始化，软件渲染，已装 Google Play 商店") {
-		t.Errorf("store with other notes: %q", rows[1])
+	if !strings.HasSuffix(rows[1], "  正在开机，未初始化，软件渲染") {
+		t.Errorf("other notes stay: %q", rows[1])
 	}
 	for _, row := range rows[2:] {
 		if strings.Contains(row, "商店") || !strings.HasSuffix(row, "60") {
-			t.Errorf("no store, nothing in 备注: %q", row)
+			t.Errorf("nothing in 备注: %q", row)
 		}
 	}
 
 	buf.Reset()
 	formatList(i18n.Writer(&buf, i18n.English), r)
-	if out := buf.String(); !strings.Contains(out, "  Google Play Store installed\n") ||
-		!strings.Contains(out, "Software rendering, Google Play Store installed\n") || i18n.HasHan(out) {
+	if out := buf.String(); strings.Contains(out, "Google Play Store installed") ||
+		!strings.Contains(out, "Starting, Not initialized, Software rendering\n") || i18n.HasHan(out) {
 		t.Errorf("English:\n%s", out)
 	}
 
@@ -190,7 +190,8 @@ func TestFormatInfo(t *testing.T) {
 	in.Title = "星铁"
 	in.Status, in.PID, in.StartedAt, in.Busy = emu.StatusOnline, 1234, "2026-10-28T15:04:05+01:00", "stopping"
 	in.Screencap = emu.Screencap{Shm: "SHM_videmulator20030", ShmReady: true}
-	in.Renderer, in.SoftwareRenderer = "SwiftShader", true
+	in.Engine = "next"
+	in.Renderer, in.SoftwareRenderer, in.GpuMode = "SwiftShader", true, "host"
 	var buf bytes.Buffer
 	formatInfo(&buf, &in)
 	out := buf.String()
@@ -200,7 +201,7 @@ func TestFormatInfo(t *testing.T) {
 		"adb 地址：127.0.0.1:20031\n", "序列号：emulator-20030（私有 adb server 上）\n",
 		"端口：控制台 20030，adb 20031，gRPC 20032\n", "截图共享内存：SHM_videmulator20030（已就绪）\n",
 		"内存：6 GB\n", "核数：6\n", "帧率：60\n", "数据盘：64 GB（指定大小），宿主占用 0.0 GB\n", "显示：1280x720，240 dpi\n",
-		"首次初始化：还没做", "渲染器：SwiftShader 软件渲染", `路径：D:\r\avd\mas_3.avd`,
+		"首次初始化：还没做", "渲染方式：硬件（host）\n", "渲染器：SwiftShader 显卡驱动有问题，退回了软件渲染\n", `路径：D:\r\avd\mas_3.avd`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("info lacks %q:\n%s", want, out)
@@ -208,6 +209,56 @@ func TestFormatInfo(t *testing.T) {
 	}
 	if strings.Contains(out, "桌面") {
 		t.Error("empty launcher printed")
+	}
+}
+
+func TestClassicRendererIgnoresGPUSetting(t *testing.T) {
+	for _, mode := range []string{"host", "software"} {
+		in := sampleInstance(3)
+		in.Engine = ""
+		in.Renderer, in.SoftwareRenderer, in.GpuMode = "SwiftShader", true, mode
+		var buf bytes.Buffer
+		formatInfo(&buf, &in)
+		out := buf.String()
+		if strings.Contains(out, "渲染方式") || !strings.Contains(out, "渲染器：SwiftShader 显卡驱动有问题，退回了软件渲染\n") {
+			t.Errorf("classic with %q:\n%s", mode, out)
+		}
+	}
+}
+
+// TestFormatInfoRenderer (ModAVD/ModAVD#612): the render setting (config.ini hw.gpu.mode) and the renderer the
+// last detection found are said apart; a software renderer the setting did not ask for says the driver sent it
+// back, and one the setting chose itself does not.
+func TestFormatInfoRenderer(t *testing.T) {
+	const lavapipe = "GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2"
+	const nvidia = "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0"
+	for _, tc := range []struct {
+		name                                     string
+		mode, renderer                           string
+		software, stale                          bool
+		wantMode, wantRenderer, lackFallbackNote string
+	}{
+		{"hardware chosen, software came up", "host", lavapipe, true, false, "渲染方式：硬件（host）\n", "渲染器：" + lavapipe + " 显卡驱动有问题，退回了软件渲染\n", ""},
+		{"software chosen", "software", lavapipe, true, false, "渲染方式：软件（software）\n", "渲染器：" + lavapipe + "\n", "显卡驱动有问题"},
+		{"hardware works", "host", nvidia, false, false, "渲染方式：硬件（host）\n", "渲染器：" + nvidia + "\n", "退回"},
+		{"setting changed since the detection", "software", lavapipe, true, true, "渲染方式：软件（software）\n", "渲染器：" + lavapipe + "（上次检测的结果，下次开机会重新检测）\n", "显卡驱动有问题"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := sampleInstance(3)
+			in.Engine = "next"
+			in.GpuMode, in.Renderer, in.SoftwareRenderer, in.RendererStale = tc.mode, tc.renderer, tc.software, tc.stale
+			var buf bytes.Buffer
+			formatInfo(&buf, &in)
+			out := buf.String()
+			for _, want := range []string{tc.wantMode, tc.wantRenderer} {
+				if !strings.Contains(out, want) {
+					t.Errorf("info lacks %q:\n%s", want, out)
+				}
+			}
+			if tc.lackFallbackNote != "" && strings.Contains(out, tc.lackFallbackNote) {
+				t.Errorf("info has %q:\n%s", tc.lackFallbackNote, out)
+			}
+		})
 	}
 }
 
@@ -252,7 +303,8 @@ func TestStopMethodText(t *testing.T) {
 
 func TestFormatStart(t *testing.T) {
 	r := &emu.StartResult{Instance: sampleInstance(3), Launched: true, BootSeconds: 31.24, TotalSeconds: 58.0,
-		FirstBoot: true, ZygoteRestarted: true, LogFile: `D:\r\logs\mas_3-1.log`, Warnings: []string{"idlepoll 没装上"}}
+		FirstBoot: true, ZygoteRestarted: true, GuestFixes: []string{"Vulkan 驱动", "ARM 转译层", "图形库"},
+		LogFile: `D:\r\logs\mas_3-1.log`, Warnings: []string{"idlepoll 没装上"}}
 	r.Instance.Title = "星铁"
 	var buf bytes.Buffer
 	formatStart(&buf, r)
@@ -264,6 +316,34 @@ func TestFormatStart(t *testing.T) {
 		"警告：idlepoll 没装上\n"
 	if buf.String() != want {
 		t.Errorf("start:\n%s\nwant:\n%s", buf.String(), want)
+	}
+	// only part mounted: the line names what was mounted (ModAVD/ModAVD#567)
+	buf.Reset()
+	formatStart(&buf, &emu.StartResult{Instance: sampleInstance(3), ZygoteRestarted: true,
+		GuestFixes: []string{"Vulkan 驱动"}})
+	if !strings.Contains(buf.String(), "\n挂上了客体库补丁（Vulkan 驱动），zygote 已重启（应用都重新开始）\n") {
+		t.Errorf("partial fixes: %q", buf.String())
+	}
+	// the line reads in English too: the list is translated part by part
+	var en bytes.Buffer
+	formatStart(i18n.Writer(&en, i18n.English), &emu.StartResult{Instance: sampleInstance(3), ZygoteRestarted: true,
+		GuestFixes: []string{"Vulkan 驱动", "ARM 转译层", "图形库"}})
+	if !strings.Contains(en.String(), "Guest library patches attached (Vulkan driver, ARM translation layer, "+
+		"graphics library), zygote restarted (apps start over)") {
+		t.Errorf("english: %q", en.String())
+	}
+	// none mounted: no line about patches at all, whatever the warnings say (ModAVD/ModAVD#567)
+	buf.Reset()
+	formatStart(&buf, &emu.StartResult{Instance: sampleInstance(3), ZygoteRestarted: true,
+		Warnings: []string{"实例 3 ARM 转译层补丁没挂: NEED_UPLOAD"}})
+	if strings.Contains(buf.String(), "客体库补丁") || strings.Contains(buf.String(), "zygote") {
+		t.Errorf("no fix mounted: %q", buf.String())
+	}
+	// mounted without the restart (never expected from libfix.sh): the line claims a restart, so it stays away
+	buf.Reset()
+	formatStart(&buf, &emu.StartResult{Instance: sampleInstance(3), GuestFixes: []string{"ARM 转译层"}})
+	if strings.Contains(buf.String(), "客体库补丁") {
+		t.Errorf("without the restart: %q", buf.String())
 	}
 	buf.Reset()
 	formatStart(&buf, &emu.StartResult{Instance: sampleInstance(2), TotalSeconds: 3})
@@ -446,5 +526,31 @@ func TestErrorOutput(t *testing.T) {
 	}
 	if !strings.HasPrefix(buf.String(), `{"ok":false,"error":{"code":"internal"`) {
 		t.Errorf("fallback: %q", buf.String())
+	}
+}
+
+func TestCreateProgressLoggerKeepsBootTransitionAtInfo(t *testing.T) {
+	for _, level := range []logx.Level{logx.Info, logx.Debug} {
+		var out strings.Builder
+		report := createProgressLogger(logx.New(logx.TextSink(&out, level)), "[1/2] ")
+		for _, p := range []emu.Progress{
+			{Step: "boot", Message: "first wait", Done: 1, Total: 10},
+			{Step: "boot", Message: "repeat wait", Done: 2, Total: 10},
+			{Step: "boot", Message: "安卓已开机（12.3 秒）", Done: 2, Total: 10, BootComplete: true},
+			{Step: "launch", Message: "next launch", Done: 3, Total: 10},
+			{Step: "boot", Message: "second boot", Done: 4, Total: 10},
+			{Step: "done", Message: "completed", Done: 10, Total: 10},
+		} {
+			report(p)
+		}
+		logs := out.String()
+		for _, message := range []string{"first wait", "安卓已开机（12.3 秒）", "next launch", "second boot", "completed"} {
+			if !strings.Contains(logs, message) {
+				t.Errorf("missing %q in %q", message, logs)
+			}
+		}
+		if strings.Contains(logs, "repeat wait") != (level == logx.Debug) {
+			t.Errorf("level %v: %q", level, logs)
+		}
 	}
 }

@@ -57,7 +57,7 @@ type PlayStoreFile struct {
 // are put in (fetch, import) and used (playstore install).
 type PlayStoreStatus struct {
 	Dir              string          `json:"dir"`     // <sdk>\playstore
-	Ready            bool            `json:"ready"`   // all five are there and source.properties has the revision
+	Ready            bool            `json:"ready"`   // all files are there and source.properties has the revision
 	Source           string          `json:"source"`  // download, import, or "" (none, or put there some other way)
 	Version          string          `json:"version"` // Pkg.Revision, "" when none
 	Files            []PlayStoreFile `json:"files"`
@@ -68,13 +68,25 @@ type PlayStoreStatus struct {
 
 // PlayStoreState reads r's Google Play Store files (in the SDK the instances run on).
 func PlayStoreState(r *root.Root) PlayStoreStatus {
-	c := playStoreCatalogue()
+	p := playstore.CurrentProfile()
+	p.Files = playStoreFiles
+	return playStoreState(r, playStoreCatalogue(), p)
+}
+
+// BuiltInPlayStore reports the image itself. No separate store files
+// or install action are required on API 37.
+func BuiltInPlayStore(r *root.Root) PlayStoreStatus {
+	c := root.NextSystemImageComponent()
 	dir := c.Dir(r.RuntimeSDK())
-	profile := playstore.CurrentProfile()
+	return PlayStoreStatus{Dir: dir, Ready: c.Present(dir), Version: root.Revision(dir), Files: []PlayStoreFile{}, Archive: filepath.Base(c.URL), DownloadBytes: c.Size}
+}
+
+func playStoreState(r *root.Root, c root.SDKComponent, profile playstore.Profile) PlayStoreStatus {
+	dir := c.Dir(r.RuntimeSDK())
 	st := PlayStoreStatus{Dir: dir, Files: []PlayStoreFile{}, Archive: filepath.Base(profile.ImageURL),
 		DownloadBytes: profile.ImageSize, InstallSupported: root.CurrentPlatform().Windows()}
 	all := true
-	for _, f := range playStoreFiles {
+	for _, f := range profile.Files {
 		fi, err := os.Stat(filepath.Join(dir, f.Name))
 		present := err == nil && fi.Mode().IsRegular() && fi.Size() == f.Size
 		all = all && present
@@ -196,7 +208,7 @@ func ImportPlayStore(ctx context.Context, r *root.Root, files []ImportFile, o Op
 	o.PlayStore = true
 	f := &fetcher{r: r, o: o, sdk: r.SDK()}
 	emulator := filepath.Join("sdk", "emulator", root.CurrentPlatform().Emulator)
-	if _, err := os.Stat(filepath.Join(f.sdk, "emulator", root.CurrentPlatform().Emulator)); err != nil {
+	if !root.EmulatorLauncherPresent(f.sdk) {
 		return nil, errs.Newf(errs.NotReady, "这里没有 %s，不像是 ModAVD 的文件夹：%s", emulator, r.Dir)
 	}
 	if r.LocalSDKRoot() != "" {

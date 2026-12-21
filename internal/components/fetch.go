@@ -1,5 +1,5 @@
 // Package components is `modavd components fetch`: it downloads and installs the Google components a ModAVD release
-// leaves out on purpose (adb and the platform's system image, root.SDKComponents), the way the package's
+// leaves out on purpose (adb and the platform's system image), the way the package's
 // fetch-components.ps1 did, rule for rule. The Android SDK license from the mirror's repository2-3.xml is shown and
 // has to be accepted first. Mirrors are tried in order (googledownloads.cn, Tencent, dl.google.com). Zips download
 // into downloads\*.part, resume after an interruption, and are checked for size and SHA-1 before the rename; they
@@ -50,9 +50,11 @@ var defaultMirrors = []Mirror{
 // Variables for tests: the host, the catalogue (the table check and components status read) and the free space of a
 // drive (DriveInfo.AvailableFreeSpace).
 var (
-	fetchGOOS          = runtime.GOOS
-	componentCatalogue = root.SDKComponents
-	diskFree           = host.DiskFree
+	fetchGOOS                = runtime.GOOS
+	darwinComponentCatalogue = root.DarwinComponents
+	// nextComponentCatalogue is the only Windows download table.
+	nextComponentCatalogue = root.NextComponents
+	diskFree               = host.DiskFree
 	// playStoreCatalogue is the optional Google Play Store (Options.PlayStore); playStoreExtract takes its files out of
 	// the Play image's system.img.
 	playStoreCatalogue = root.PlayStoreComponent
@@ -79,7 +81,7 @@ func License(ctx context.Context, source SourceSettings) (text, from string, err
 	}
 	f := &fetcher{o: o, mirrors: mirrors}
 	if f.darwin() {
-		licenses, err := f.componentLicenses(ctx, componentCatalogue())
+		licenses, err := f.componentLicenses(ctx, darwinComponentCatalogue())
 		if err != nil {
 			return "", "", err
 		}
@@ -124,6 +126,10 @@ type Options struct {
 	// PlayStore also fetches the optional Google Play Store (root.PlayStoreComponent, ModAVD#125): Google's Play image,
 	// out of whose system.img only the store's files are kept.
 	PlayStore bool
+	// EngineNext fetches the new engine's components (root.NextComponents: the
+	// API 37 system image) instead of the classic table. It is only set by an
+	// explicit --engine next; without it nothing new is fetched (§7.16).
+	EngineNext bool
 	// Mirror keeps only that built-in mirror (googledownloads_cn / tencent / google, any case). MirrorURLs replace the
 	// built-in list, tried in order (each entry may hold several, comma-separated), and win over Mirror.
 	Mirror     string
@@ -160,11 +166,13 @@ type ComponentResult struct {
 	SetAside   string `json:"set_aside"`  // where the old incomplete directory went (sdk\...incomplete-<time>), "" when none
 }
 
-// Result of `components fetch`. Every field is always present.
+// Result of `components fetch`. Every field is always present (Engine only
+// for --engine next).
 type Result struct {
 	Root          string            `json:"root"`
-	License       string            `json:"license"`        // the license text, "" when nothing had to be downloaded
-	LicenseSource string            `json:"license_source"` // the mirror it came from
+	Engine        string            `json:"engine,omitempty"` // "next" for --engine next; absent is the classic table
+	License       string            `json:"license"`          // the license text, "" when nothing had to be downloaded
+	LicenseSource string            `json:"license_source"`   // the mirror it came from
 	Components    []ComponentResult `json:"components"`
 	Downloads     []string          `json:"downloads"` // zips this run left in downloads\ (only with KeepDownloads)
 }
@@ -180,6 +188,10 @@ type fetcher struct {
 	input       *bufio.Reader                // shared by the separate component-license questions
 	asides      []string                     // old directories moved during this run, also included in errors
 	sdkLicenses map[string]sdkLicenseReceipt // explicit consent in this Darwin fetch run
+	// --engine next: the new engine itself (present and our build), checked
+	// once. engineProblem says what is wrong when it is not ready.
+	engineReady   bool
+	engineProblem string
 }
 
 // CheckTimeouts fills in the defaults and checks the script's ranges (1-600 s, 1-600 s, 1-1800 s).
@@ -339,6 +351,12 @@ func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
 	if fetchGOOS != "windows" && !(fetchGOOS == "darwin" && nativeDarwinComponents) {
 		return nil, errs.New(errs.Unsupported, "这个系统还没有组件清单").WithAdvice("目前支持 Windows 和 Apple Silicon macOS")
 	}
+	if fetchGOOS == "windows" && (!o.EngineNext || o.PlayStore) {
+		return nil, errs.New(errs.Usage, root.ClassicImageDownloadRetired)
+	}
+	if o.EngineNext && fetchGOOS != "windows" {
+		return nil, errs.New(errs.Unsupported, "新引擎第一版只支持 Windows")
+	}
 	if r == nil {
 		return nil, errs.New(errs.NotFound, "找不到 ModAVD 根目录")
 	}
@@ -358,8 +376,7 @@ func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
 
 func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	r := f.r
-	_, statErr := os.Stat(filepath.Join(f.sdk, "emulator", root.CurrentPlatform().Emulator))
-	isRoot := statErr == nil
+	isRoot := root.EmulatorLauncherPresent(f.sdk)
 	if isRoot && f.darwin() && r.LocalSDKRoot() == "" {
 		if err := f.platformPaths(); err != nil {
 			return nil, err
@@ -387,13 +404,16 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		lock.Unlock()
 		f.note(fmt.Sprintf("退出码 %d", errs.ExitCode(err)))
 	}()
-	androidVersion := "14"
+	androidVersion := "37.0 Google Play"
 	if f.darwin() {
 		androidVersion = "15"
 	}
 	what := "adb、Android " + androidVersion + " 系统镜像"
 	if f.o.PlayStore {
 		what += "、Google Play 商店"
+	}
+	if f.o.EngineNext {
+		what = "新引擎的 " + what
 	}
 	f.say("ModAVD：补全 Google 组件（" + what + "）")
 	f.say("文件夹：" + r.Dir)
@@ -437,11 +457,26 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	}
 	f.clearStaging()
 
-	specs := componentCatalogue()
-	if f.o.PlayStore {
-		specs = append(specs, playStoreCatalogue())
+	if f.o.EngineNext {
+		f.engineReady, f.engineProblem = nextEngineReady(r)
+	}
+
+	var specs []root.SDKComponent
+	if f.darwin() {
+		specs = darwinComponentCatalogue()
+	} else {
+		specs = nextComponentCatalogue()
+	}
+	var storeID string
+	if f.darwin() && f.o.PlayStore {
+		store := playStoreCatalogue()
+		storeID = store.ID
+		specs = append(specs, store)
 	}
 	res = &Result{Root: r.Dir, Components: []ComponentResult{}, Downloads: []string{}}
+	if f.o.EngineNext {
+		res.Engine = root.NextEngineName
+	}
 	var todo []root.SDKComponent
 	for _, c := range specs {
 		cr := ComponentResult{ID: c.ID, Name: c.FetchName}
@@ -462,10 +497,13 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		res.Components = append(res.Components, cr)
 	}
 	if len(todo) == 0 {
-		if f.darwin() {
+		switch {
+		case f.darwin():
 			f.say("组件都已齐全，不需要下载。创建或启动前仍需通过 HVF、镜像与模拟器版本检查。")
-		} else {
-			f.say("组件都已齐全，不需要下载。完成，可以新建实例了；用 AUTO-MAS 的，也可以在 AUTO-MAS 里添加这个文件夹了。")
+		case !f.engineReady:
+			return nil, f.nextEngineNotReady()
+		default:
+			f.say("组件都已齐全，不需要下载。完成，可以新建新类型实例了。")
 		}
 		return res, nil
 	}
@@ -478,6 +516,11 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	}
 	if err := f.checkSpace(todo); err != nil {
 		return nil, err
+	}
+	if f.o.EngineNext && !f.engineReady {
+		// Said before the license and the 2 GB: the image can be fetched
+		// first, but it alone cannot create a new-type instance.
+		f.warn("注意：" + f.engineProblem + "：这次只补镜像，补完也还不能新建新类型实例。请重新安装或更新 ModAVD 整包。")
 	}
 	f.say(sourceLine(f.o, f.mirrors))
 
@@ -494,6 +537,11 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		if err != nil {
 			return nil, err
 		}
+		if c.Target == root.NextSystemImageTarget() {
+			if err := invalidatePlaintextSystemImageCache(ctx, r); err != nil {
+				return nil, errs.Wrap(errs.Internal, err, "无法清理旧的明文 system.img 副本")
+			}
+		}
 		if f.darwin() {
 			if err := f.checkSpace([]root.SDKComponent{c}); err != nil {
 				return nil, err
@@ -501,7 +549,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		}
 		f.say("  解压安装…")
 		install := f.install
-		if c.ID == playStoreCatalogue().ID {
+		if c.ID == storeID {
 			install = f.installPlayStore
 		}
 		aside, err := install(ctx, c, zipFile)
@@ -537,12 +585,78 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 			return nil, rejected("检查发现 %s 仍不完整", c.FetchName)
 		}
 	}
-	if f.darwin() {
+	switch {
+	case f.darwin():
 		f.say("组件补全完成。创建或启动前仍需通过 HVF、镜像与模拟器版本检查。")
-	} else {
-		f.say("完成，可以新建实例了；用 AUTO-MAS 的，也可以在 AUTO-MAS 里添加这个文件夹了。")
+	case !f.engineReady:
+		return nil, f.nextEngineNotReady()
+	default:
+		f.say("完成，可以新建新类型实例了。")
 	}
 	return res, nil
+}
+
+// invalidatePlaintextSystemImageCache runs after a new Next system image has
+// been installed. The source pin/mtime no longer matches, so retaining the
+// previous full-size copy would waste space and make the next plaintext boot
+// fail its free-space check before it can regenerate.
+func invalidatePlaintextSystemImageCache(ctx context.Context, r *root.Root) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var lock *host.FileLock
+	if root.CurrentPlatform().Windows() {
+		var ok bool
+		var err error
+		lock, ok, err = host.Lock(filepath.Join(r.GuestPatchDir(), ".system-img-data-encryption.lock"), 10*time.Minute)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errs.New(errs.Busy, "等待明文 system.img 缓存锁超时")
+		}
+		defer lock.Unlock()
+	}
+	for _, name := range []string{"system-img-data-none.img", "system-img-data-none.json"} {
+		path := filepath.Join(r.GuestPatchDir(), name)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	for _, pattern := range []string{".system-img-data-none-*"} {
+		matches, err := filepath.Glob(filepath.Join(r.GuestPatchDir(), pattern))
+		if err != nil {
+			return err
+		}
+		for _, path := range matches {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// nextEngineReady is the new engine's own part of --engine next: its key files
+// are there and its marker says they are our build (ReadEngineMarker). The
+// Google image can be fetched without it; a new-type instance cannot be
+// created then.
+func nextEngineReady(r *root.Root) (ready bool, problem string) {
+	if !r.EmulatorPresentFor(root.NextEngineName) {
+		return false, "这个安装里没有新引擎"
+	}
+	if ok, why := r.EmulatorSelfBuiltFor(root.NextEngineName); !ok {
+		return false, "这个安装里的新引擎不是自编版（" + why + "）"
+	}
+	return true, ""
+}
+
+// nextEngineNotReady ends a --engine next fetch whose Google components are
+// complete but whose engine cannot create a new-type instance: NotReady (exit
+// code 4), like the other "this folder is incomplete" errors.
+func (f *fetcher) nextEngineNotReady() error {
+	return errs.New(errs.NotReady, "镜像已经准备好，但"+f.engineProblem+"，还不能新建新类型实例").
+		WithAdvice(root.NextPackageAdvice)
 }
 
 // setAsideRel is sdk\<relative> for the result, "" for "".
@@ -719,7 +833,7 @@ func (f *fetcher) acceptLicenses(ctx context.Context, todo []root.SDKComponent, 
 	if strings.TrimSpace(f.o.LicenseSHA256) != "" {
 		// The manager reads the whole catalogue before it knows which files
 		// remain complete. Verify the same bundle even when only one is missing.
-		specs = componentCatalogue()
+		specs = darwinComponentCatalogue()
 	}
 	licenses, err := f.componentLicenses(ctx, specs)
 	if err != nil {

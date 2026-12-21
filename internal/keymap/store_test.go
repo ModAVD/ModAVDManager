@@ -53,7 +53,9 @@ func TestInvalidExchange(t *testing.T) {
 	data, _ := fixture(t)
 	source := string(data)
 	cases := []struct{ name, from, to, problem string }{
-		{"unknown version", `"schemaVersion": 1`, `"schemaVersion": 2`, "schemaVersion"},
+		{"unknown version", `"schemaVersion": 1`, `"schemaVersion": 3`, "schemaVersion"},
+		{"missing macro library", `"schemaVersion": 1`, `"schemaVersion": 2`, "macros"},
+		{"unknown extension", `"schemaVersion": 1`, `"schemaVersion": 1, "next": {}`, "unknown field"},
 		{"duplicate member", `"schemaVersion": 1`, `"schemaVersion": 1, "SchemaVersion": 2`, "duplicate key"},
 		{"exchange field case", `"schemaVersion"`, `"schemaversion"`, "schemaversion"},
 		{"nested field case", `"displayId"`, `"displayID"`, "displayID"},
@@ -83,11 +85,16 @@ func TestInvalidExchange(t *testing.T) {
 	}
 }
 
-func TestDocumentFieldCase(t *testing.T) {
-	document := `{"schemaVersion":1,"revision":0,"activeProfileId":"","Enabled":false,"profiles":[]}`
-	for _, decode := range []func(io.Reader) (Document, error){DecodeDocument, DecodeDraft} {
-		if _, err := decode(strings.NewReader(document)); errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), "Enabled") {
-			t.Fatalf("accepted misspelled enabled or returned the wrong error: %v", err)
+func TestDocumentRejectsUnknownFields(t *testing.T) {
+	for _, tt := range []struct{ member, field string }{
+		{`"Enabled":false`, "Enabled"},
+		{`"enabled":false,"next":{}`, "next"},
+	} {
+		document := `{"schemaVersion":1,"revision":0,"activeProfileId":"","profiles":[],` + tt.member + `}`
+		for _, decode := range []func(io.Reader) (Document, error){DecodeDocument, DecodeDraft} {
+			if _, err := decode(strings.NewReader(document)); errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), tt.field) {
+				t.Fatalf("expected rejection of %q, got %v", tt.field, err)
+			}
 		}
 	}
 }

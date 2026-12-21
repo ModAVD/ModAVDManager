@@ -12,23 +12,43 @@ import (
 	"strings"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
+	"modavd/internal/windowrec"
 )
 
 const (
-	capabilityLimit = 16 << 10
-	guestKeyV1      = "guestKey.v1"
-	guestKeyEscape  = "ESCAPE"
+	capabilityLimit            = 16 << 10
+	guestKeyV1                 = "guestKey.v1"
+	guestKeyEscape             = "ESCAPE"
+	nextWindowKeymapUnverified = "未核验新引擎窗口的按键映射能力"
 )
 
 type Capabilities struct {
-	Source    string   `json:"source"`
-	Protocol  int      `json:"protocol"`
-	Execute   []string `json:"execute"`
-	Edit      []string `json:"edit"`
-	GuestKeys []string `json:"guestKeys"`
+	Source string `json:"source"`
+	// Reason: why Source cannot offer anything, for a target that cannot report
+	// its capabilities yet (the new engine's window program). Omitted when there
+	// is nothing to explain, so the classic output does not change.
+	Reason    string         `json:"reason,omitempty"`
+	Protocol  int            `json:"protocol"`
+	Execute   []string       `json:"execute"`
+	Edit      []string       `json:"edit"`
+	GuestKeys []string       `json:"guestKeys"`
+	Runtime   *WindowRuntime `json:"runtime,omitempty"`
+
+	// Determined by the manager, never by the capability report. This is
+	// part of a reviewed import, not the public protocol 1 key table.
+	target windowTarget
+}
+
+type windowTarget struct {
+	Engine  engine.Kind
+	PID     uint32
+	Created uint64
+	Session string
+	Epoch   uint32
 }
 
 func (c Capabilities) supportsGuestKey(features []string, key string) bool {
@@ -60,6 +80,22 @@ func (c capabilityRecord) result(source string) Capabilities {
 	return result
 }
 
+// keymapSnapshot is one look at the process table plus the identity queries a
+// keymap target finder needs. Tests replace it to run the same path as
+// CapabilitiesFor with a fixed table.
+type keymapSnapshot struct {
+	processes      []host.Process
+	listErr        bool
+	command        func(host.Process) ([]string, error)
+	image          func(host.Process) (string, error)
+	nextQemu       func(host.Process) (ours, other bool)
+	classicQemu    func(host.Process) (ours, other bool)
+	windowProtocol func(pid, epoch uint32) bool
+	findProcess    func(uint32) (host.Process, bool)
+}
+
+var snapshotForKeymap = systemKeymapSnapshot
+
 func CapabilitiesFor(r *root.Root, index int) (Capabilities, error) {
 	if _, err := avd.Get(r, index); err != nil {
 		return Capabilities{}, err
@@ -67,25 +103,77 @@ func CapabilitiesFor(r *root.Root, index int) (Capabilities, error) {
 	if !root.CurrentPlatform().Windows() {
 		return capabilityRecord{}.result("unknown"), nil
 	}
-	process, source := keymapProcess(r, index)
-	return capabilitiesForProcess(r, index, process, source), nil
+	_, c := capabilitiesForSnapshot(r, index, snapshotForKeymap(r, index))
+	return c, nil
 }
 
-func capabilitiesForProcess(r *root.Root, index int, p host.Process, source string) Capabilities {
-	switch source {
-	case "offline":
+// capabilitiesForSnapshot runs the whole decision for one instance: read its
+// engine once, let that engine choose the finder, get the target process and
+// build its capabilities. It also returns the process so tests can check which
+// one the finder picked.
+func capabilitiesForSnapshot(r *root.Root, index int, s keymapSnapshot) (host.Process, Capabilities) {
+	kind, ok := engine.Of(r.InstanceMeta(index))
+	if !ok {
+		// Unknown engine: report nothing rather than read the classic qemu
+		// capability report, which would describe a different engine.
+		return host.Process{}, capabilityRecord{}.result("unknown")
+	}
+	var process host.Process
+	source := "unknown"
+	if !s.listErr {
+		process, source = findKeymapTarget(r, index, kind, s)
+	}
+	c := capabilitiesForProcess(r, index, kind, process, source, s)
+	c.target.Engine = kind
+	if c.Source == "live" {
+		c.target.PID, c.target.Created = process.PID, process.Created
+	}
+	return process, c
+}
+
+func capabilitiesForProcess(r *root.Root, index int, kind engine.Kind, p host.Process, source string, s keymapSnapshot) Capabilities {
+	if source == "live" {
+		c := liveCapabilities(Path(r, index), index, p)
+		if (len(c.Execute) > 0 || len(c.Edit) > 0) &&
+			(c.Runtime == nil || c.currentSession(r, index, kind, p, s)) &&
+			liveWindowSupportsProtocol(kind, p, s, c.target.Epoch) {
+			return c
+		}
+	}
+	if kind == engine.Next {
+		// Old Fishtank binaries carry the classic .mdkey even though the
+		// gRPC window cannot execute mappings. No static or stale live report
+		// can establish Next support for another launch.
+		if source != "offline" {
+			source = "unknown"
+		}
+		c := capabilityRecord{}.result(source)
+		c.Reason = nextWindowKeymapUnverified
+		return c
+	}
+	if source == "offline" {
 		target, err := r.PreviewLaunchRuntime()
 		if err != nil {
 			return capabilityRecord{}.result("unknown")
 		}
 		return diskCapabilities(target.EmulatorExe())
-	case "live":
-		c := liveCapabilities(Path(r, index), index, p)
-		if (len(c.Execute) > 0 || len(c.Edit) > 0) && liveWindowSupportsProtocol(p) {
-			return c
-		}
 	}
 	return capabilityRecord{}.result(source)
+}
+
+// The finder has verified this instance's process. Require its own live main
+// HWND property and recheck process identity after reading that property.
+func liveWindowSupportsProtocol(kind engine.Kind, p host.Process, s keymapSnapshot, epoch uint32) bool {
+	exe := root.CurrentPlatform().QEMU
+	if kind == engine.Next {
+		exe = windowrec.ProgramName
+	}
+	if p.PID == 0 || p.Created == 0 || !strings.EqualFold(p.Name, exe) ||
+		s.windowProtocol == nil || s.findProcess == nil || !s.windowProtocol(p.PID, epoch) {
+		return false
+	}
+	current, ok := s.findProcess(p.PID)
+	return ok && current.PID == p.PID && current.Created == p.Created && strings.EqualFold(current.Name, exe)
 }
 
 // The editor writes beside its own document. Its report must describe this
@@ -93,10 +181,15 @@ func capabilitiesForProcess(r *root.Root, index int, p host.Process, source stri
 func liveCapabilities(document string, index int, p host.Process) Capabilities {
 	var report struct {
 		capabilityRecord
-		PID          uint32 `json:"pid"`
-		CreationTime string `json:"creationTime"`
-		Instance     *int   `json:"instance"`
-		Document     string `json:"document"`
+		PID           uint32 `json:"pid"`
+		CreationTime  string `json:"creationTime"`
+		Instance      *int   `json:"instance"`
+		Document      string `json:"document"`
+		WindowSession *struct {
+			Version int    `json:"version"`
+			Session string `json:"session"`
+			WindowRuntime
+		} `json:"windowSession"`
 	}
 	f, err := root.OpenShared(document + ".capabilities.json")
 	unavailable := capabilityRecord{}.result("live")
@@ -109,14 +202,22 @@ func liveCapabilities(document string, index int, p host.Process) Capabilities {
 		return unavailable
 	}
 	data, err := io.ReadAll(io.LimitReader(f, capabilityLimit+1))
-	if err != nil || len(data) > capabilityLimit || decode(bytes.NewReader(data), &report) != nil {
+	if err != nil || len(data) > capabilityLimit || decodeJSON(data, &report, true) != nil {
 		return unavailable
 	}
 	if p.PID == 0 || report.PID != p.PID || p.Created == 0 || report.CreationTime != strconv.FormatUint(p.Created, 10) ||
 		report.Instance == nil || *report.Instance != index || !sameDocumentPath(report.Document, document) {
 		return unavailable
 	}
-	return report.capabilityRecord.result("live")
+	c := report.capabilityRecord.result("live")
+	if next := report.WindowSession; next != nil {
+		if next.Version != 1 || !idPattern.MatchString(next.Session) || !next.valid() {
+			return unavailable
+		}
+		c.Runtime = &next.WindowRuntime
+		c.target.Session, c.target.Epoch = next.Session, next.GuestEpoch
+	}
+	return c
 }
 
 // Both the launch root and the Manager root can name this instance through
@@ -189,7 +290,7 @@ func readPECapabilities(r io.ReaderAt) capabilityRecord {
 		if _, err := r.ReadAt(data, int64(section.PointerToRawData)); err != nil || data[len(data)-1] != 0 {
 			return capabilityRecord{}
 		}
-		if decode(bytes.NewReader(bytes.TrimRight(data, "\x00")), &record) != nil {
+		if decodeJSON(bytes.TrimRight(data, "\x00"), &record, true) != nil {
 			return capabilityRecord{}
 		}
 	}
@@ -205,6 +306,9 @@ func CheckLaunch(r *root.Root, index int, emulatorExe string) (attach bool, err 
 		// Qt already handles invalid or unreadable keymaps by leaving mapping off.
 		return true, nil
 	}
+	if doc.SchemaVersion != SchemaVersion {
+		return false, nil
+	}
 	i := findProfile(doc.Profiles, doc.ActiveProfileID)
 	if i < 0 || !requiresGuestKey(doc.Profiles[i]) {
 		return true, nil
@@ -216,4 +320,19 @@ func CheckLaunch(r *root.Root, index int, emulatorExe string) (attach bool, err 
 		return false, nil
 	}
 	return false, errs.New(errs.Unsupported, "当前模拟器组件无法执行所选按键方案的 Escape 动作").WithAdvice("请更新模拟器组件，或在管理器中停用按键映射或切换方案后再启动")
+}
+
+// CheckNextLaunch validates the document before launching and reports
+// whether the legacy path is also safe. A selected guest key is reserved
+// for the paired callback, even if the profile is currently disabled.
+func CheckNextLaunch(r *root.Root, index int) (bool, error) {
+	doc, err := read(Path(r, index))
+	if err != nil {
+		// Do not hand unchecked data to Qt. The two parsers do not
+		// necessarily reject the same errors (e.g. duplicate JSON keys).
+		// The caller still opens the window and logs the reason.
+		return false, err
+	}
+	i := findProfile(doc.Profiles, doc.ActiveProfileID)
+	return doc.SchemaVersion == SchemaVersion && (i < 0 || !requiresGuestKey(doc.Profiles[i])), nil
 }

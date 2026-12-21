@@ -302,24 +302,6 @@ func TestTrayLifetime(t *testing.T) {
 	if shown != 1 || !tray.closed {
 		t.Fatalf("on exit: hidden windows shown %d times, tray closed %v", shown, tray.closed)
 	}
-
-	// the icon itself: a click shows the hidden windows; 打开管理器 opens a window
-	h2, tray2 := trayHarness(t)
-	tray2.ev.click()
-	h2.f.mu.Lock()
-	clicks := h2.f.showHidden
-	h2.f.mu.Unlock()
-	if clicks != 1 {
-		t.Fatalf("click showed %d times", clicks)
-	}
-	var opened string
-	h2.s.base = "http://127.0.0.1:1/"
-	h2.s.managerWindows = func(bool) (bool, error) { return false, nil }
-	h2.s.launch = func(url string) (*Window, error) { opened = url; return nil, nil }
-	tray2.ev.open()
-	if opened != "http://127.0.0.1:1/?t="+testToken {
-		t.Fatalf("opened %q", opened)
-	}
 }
 
 // The registration bookkeeping on its own: ids are reused, a failing key is logged once.

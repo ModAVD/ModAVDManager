@@ -80,6 +80,10 @@ func AvdName(i int) string { return AvdNamePrefix + strconv.Itoa(i) }
 // that sets it is not one to add to AUTO-MAS.
 const MetadataPortBase = "portBase"
 
+// InstanceEngineKey is instances.<i>.engine in mas-avd.json: the instance's engine. Absent (or "classic") is
+// the classic engine; only another engine writes it. Read it with engine.Of, not by hand.
+const InstanceEngineKey = "engine"
+
 const (
 	// DefaultPortBase is the plan of every root without portBase: AUTO-MAS's PORT_BASE.
 	DefaultPortBase = PortBase
@@ -226,7 +230,6 @@ const (
 	ManifestFile        = "modavd-manifest.json"
 	SystemImageDir      = `system-images\android-34\google_apis\x86_64`
 	MacOSSystemImageDir = "system-images/android-35/google_apis/arm64-v8a"
-	LauncherAPKName     = "de.jrpie.android.launcher_57.apk"
 	ImeAPKName          = "modavd-ime.apk"
 	InstallerAPKName    = "installerx-revived.apk"
 )
@@ -367,7 +370,6 @@ func (r *Root) ShaderCacheDir() string { return filepath.Join(r.Dir, ShaderCache
 func (r *Root) GuestPatchDir() string  { return filepath.Join(r.Dir, GuestPatchDir) }
 func (r *Root) ComponentsDir() string  { return filepath.Join(r.Dir, ComponentsDir) }
 func (r *Root) MetadataPath() string   { return filepath.Join(r.Dir, MetadataFile) }
-func (r *Root) LauncherAPK() string    { return filepath.Join(r.ComponentsDir(), LauncherAPKName) }
 func (r *Root) ImeAPK() string         { return filepath.Join(r.ComponentsDir(), ImeAPKName) }
 func (r *Root) InstallerAPK() string   { return filepath.Join(r.ComponentsDir(), InstallerAPKName) }
 func (r *Root) ManifestPath() string   { return filepath.Join(r.Dir, ManifestFile) }
@@ -629,10 +631,12 @@ func (r *Root) ReadInstanceMeta(i int) (*jsonord.Obj, error) {
 }
 
 // instanceKeyOrder is the order AUTO-MAS's keyword arguments add these keys in (create: memoryMb, initialized,
-// createdAt; first boot: initialized, initializedAt, launcher, renderer, softwareRenderer, initErrors). A map has no
-// order, so UpdateInstanceMeta appends new keys in this order, then any others sorted, which gives the same file.
+// createdAt; first boot: initialized, initializedAt, launcher, renderer, softwareRenderer, initErrors), plus the
+// manager's own gpuMode (the render setting a renderer detection was made with, ModAVD/ModAVD#612) right after
+// softwareRenderer. A map has no order, so UpdateInstanceMeta appends new keys in this order, then any others
+// sorted, which gives the same file.
 var instanceKeyOrder = []string{"memoryMb", "balloon", "initialized", "createdAt", "initializedAt", "launcher",
-	"renderer", "softwareRenderer", "initErrors"}
+	"renderer", "softwareRenderer", "gpuMode", "initErrors", "engine"}
 
 // UpdateInstanceMeta merges changes into instances.<i> (creating it), keeping its other keys. Existing keys change
 // in place; new ones are appended in AUTO-MAS's order (instanceKeyOrder), unknown ones after them sorted. A nil
@@ -780,7 +784,9 @@ func (r *Root) ScriptAdbServerPort() int {
 func (r *Root) ShareDefaultAdbServer() bool {
 	v := r.runtimeMetadata().Get("shareDefaultAdbServer")
 	if v.Kind() != jsonord.Bool {
-		return true
+		// The experimental Linux host uses the root's private servers unless
+		// the user explicitly opted into discovery by external tools.
+		return !CurrentPlatform().Linux()
 	}
 	b, _ := v.BoolVal()
 	return b
@@ -862,9 +868,7 @@ const (
 	EmulatorName         = "Android 模拟器（emulator）"
 	SystemImageName      = "系统镜像 Android 14 Google APIs x86_64"
 	MacOSSystemImageName = "系统镜像 Android 15 Google APIs arm64-v8a"
-	LauncherName         = "轻量桌面 µLauncher"
-	LauncherVersion      = "0.2.12"
-	LauncherAPKSize      = 4099556
+	LauncherName         = "应用列表桌面"
 	ImeName              = "宿主输入法 org.modavd.ime"
 	InstallerName        = "应用安装器 InstallerX-Revived"
 )
@@ -872,21 +876,26 @@ const (
 // Packages ModAVD itself puts in an instance, in one place so the guest code in emu and report-config (which must not
 // list them as games) cannot drift apart.
 const (
-	LauncherPackage  = "de.jrpie.android.launcher"     // the light launcher µLauncher
-	HostImePackage   = "org.modavd.ime"                // the host input method
-	InstallerPackage = "com.rosan.installer.x.revived" // bundled package installer (InstallerX-Revived)
+	LauncherPackage       = "com.modavd.applist"            // the list-only HOME launcher
+	LegacyLauncherPackage = "de.jrpie.android.launcher"     // µLauncher used by older instances
+	HostImePackage        = "org.modavd.ime"                // the host input method
+	InstallerPackage      = "com.rosan.installer.x.revived" // bundled package installer (InstallerX-Revived)
 	// FossifyLauncherPackage: the earlier light launcher; instances created before µLauncher still have it.
 	FossifyLauncherPackage = "org.fossify.home"
 )
 
 // OwnPackages are the packages above: not games.
-var OwnPackages = []string{LauncherPackage, HostImePackage, InstallerPackage, FossifyLauncherPackage}
+var OwnPackages = []string{LauncherPackage, LegacyLauncherPackage, HostImePackage, InstallerPackage, FossifyLauncherPackage}
 
 // Advice for missing components (AUTO-MAS FETCH_COMPONENTS_ADVICE / PACKAGE_ADVICE; "回来点「检查」" is AUTO-MAS's
 // button, here it is the check command).
 const (
 	FetchComponentsAdvice = "在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
 		"从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次"
+	// WindowsFetchComponentsAdvice is the same advice on Windows, where components fetch only brings adb and the
+	// Android 17 image (the Android 14 image is no longer downloaded).
+	WindowsFetchComponentsAdvice = "在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
+		"从官方渠道下载 adb 和 Android 17 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次"
 	PackageAdvice = "模拟器要用 ModAVD 的发布包：从 https://github.com/ModAVD/ModAVD/releases 下载 " +
 		"ModAVD-<版本>-win-x64.zip，整个解压到这个目录"
 )
@@ -898,6 +907,11 @@ var keyFiles = platformKeyFiles()
 func isFile(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && fi.Mode().IsRegular()
+}
+
+func executableFile(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0
 }
 
 func allFiles(dir string, names []string) bool {
@@ -923,7 +937,7 @@ func readProperties(path string) map[string]string {
 // Components lists platform-tools, emulator, system-image (required) and launcher, ime (optional), in that order.
 // platform-tools and system-image are SDKComponents, installed when Present (on Windows adb.exe; system.img,
 // vendor.img, kernel-ranchu, ramdisk.img); the emulator needs emulator.exe + qemu\windows-x86_64\qemu-system-x86_64.exe.
-// Launcher counts when the APK has its exact size 4099556; ime when components\modavd-ime.apk exists.
+// Launcher counts when the APK matches its packaged size and SHA-256; ime when components\modavd-ime.apk exists.
 func (r *Root) Components() []ComponentStatus {
 	sdk := r.RuntimeSDK()
 	local := r.LocalSDKRoot() != ""
@@ -946,17 +960,23 @@ func (r *Root) Components() []ComponentStatus {
 		emulator.Version = r.EmulatorVersion()
 	}
 	if r.EmulatorSelfBuilt() {
-		emulator.Build = r.VersionText()
+		emulator.Build = r.VersionTextFor(ClassicEngineName)
 		b, _ := r.EmulatorBuild()
 		emulator.Installed = b.AtLeast(MinEmulatorBuild)
 	} else if r.EmulatorPresent() && OfficialEmulatorVersionSupported(emulator.Version) {
 		emulator.Installed = true
 	}
-	launcher := ComponentStatus{ID: "launcher", Name: LauncherName, Version: LauncherVersion, Optional: true}
-	if fi, err := os.Stat(r.LauncherAPK()); err == nil && fi.Size() == LauncherAPKSize {
-		launcher.Installed = true
+	var extra []ComponentStatus
+	if CurrentPlatform().Linux() {
+		// Preview is the only launchable engine. Keep the SDK dependency
+		// and optional standalone window visible in components status.
+		emulator.ID, emulator.Name = "emulator-sdk", "Android Emulator SDK 37.3.10"
+		extra = []ComponentStatus{emulator, r.nextWindowStatus(r.WindowProgramLayout())}
+		emulator = ComponentStatus{ID: "emulator", Name: "Android Emulator Preview " + LinuxPreviewVersion,
+			LocalSDK: local, Version: r.EmulatorVersionFor(NextEngineName), Installed: r.LinuxPreviewReady()}
 	}
-	return []ComponentStatus{
+	launcher := r.launcherStatus()
+	rows := []ComponentStatus{
 		sdkItem("platform-tools"),
 		emulator,
 		sdkItem("system-image"),
@@ -964,6 +984,7 @@ func (r *Root) Components() []ComponentStatus {
 		{ID: "ime", Name: ImeName, Installed: isFile(r.ImeAPK()), Optional: true},
 		{ID: "installer", Name: InstallerName, Installed: isFile(r.InstallerAPK()), Optional: true},
 	}
+	return append(rows, extra...)
 }
 
 // Missing names the required components that are not installed (Chinese names), empty when ready.
@@ -977,6 +998,18 @@ func (r *Root) Missing() []string {
 	return missing
 }
 
+// LinuxSDKAdvice points to the local SDK instead of the Windows package or a
+// component download not available on this host.
+const LinuxSDKAdvice = "请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17 Google Play x86_64 镜像，并将 Preview 37.1.11（emulators;17204250）安装到 emulator/engine-next"
+
+// FetchAdvice is the component-download advice for this host: Windows downloads adb and the Android 17 image only.
+func FetchAdvice() string {
+	if CurrentPlatform().Windows() {
+		return WindowsFetchComponentsAdvice
+	}
+	return FetchComponentsAdvice
+}
+
 // MissingError is the NotReady error for Missing() with the advice AUTO-MAS gives (package / 补全组件.bat):
 // "这个目录里缺少：A、B。<advice>" (AUTO-MAS missing_components_message). An empty list is taken from Missing().
 func (r *Root) MissingError(missing []string) *errs.Error {
@@ -984,38 +1017,51 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 		missing = r.Missing()
 	}
 	if len(missing) == 0 {
-		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(FetchComponentsAdvice)
+		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(FetchAdvice())
+	}
+	if advice := CurrentPlatform().ManualSDKAdvice(); advice != "" {
+		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(advice)
 	}
 	var advice []string
 	if slices.Contains(missing, EmulatorName) {
 		advice = append(advice, PackageAdvice)
 	}
 	if slices.ContainsFunc(missing, func(name string) bool { return name != EmulatorName }) {
-		advice = append(advice, FetchComponentsAdvice)
+		advice = append(advice, FetchAdvice())
 	}
 	return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).
 		WithAdvice(strings.Join(advice, "；"))
 }
 
 func (r *Root) EmulatorPresent() bool {
-	return allFiles(filepath.Join(r.RuntimeSDK(), "emulator"), keyFiles["emulator"])
+	dir := filepath.Join(r.RuntimeSDK(), "emulator")
+	if CurrentPlatform().Linux() && !executableFile(filepath.Join(dir, "qemu-img")) {
+		return false
+	}
+	return allFiles(dir, keyFiles["emulator"])
 }
 
-// OfficialEmulatorVersionSupported is the verified macOS SDK fallback until a
-// native ModAVD package is distributed. Windows keeps requiring the ModAVD build.
+// OfficialEmulatorVersionSupported pins the SDK emulator per host. Linux
+// support is experimental. Windows still requires the ModAVD build.
 func OfficialEmulatorVersionSupported(version string) bool {
-	return CurrentPlatform().MirrorOS == "macos" && (version == "37.2.13" || version == "37.2.13.0")
+	switch CurrentPlatform().MirrorOS {
+	case "macos":
+		return version == "37.2.13" || version == "37.2.13.0"
+	case "linux":
+		return version == "37.3.10" || version == "37.3.10.0"
+	}
+	return false
 }
 
 // EmulatorSelfBuilt: present and qemu-system-x86_64-headless.exe contains SelfBuiltMark.
 func (r *Root) EmulatorSelfBuilt() bool {
-	return r.EmulatorPresent() && HasSelfBuiltMark(r.QemuHeadlessExe())
+	return !CurrentPlatform().Linux() && r.EmulatorPresent() && HasSelfBuiltMark(r.QemuHeadlessExe())
 }
 
 // selfBuiltChunk is the read size of the mark scan (a variable so tests can exercise chunk borders).
 var selfBuiltChunk = 4 << 20
 
-// selfBuiltCache: (path, mtime, size) -> found. A replaced emulator has another mtime, so it is scanned again.
+// selfBuiltCache keeps mark scans separate by marker, executable version and (when known) digest.
 var selfBuiltCache sync.Map
 
 // HasSelfBuiltMark scans exe for SelfBuiltMark in chunks, keeping len(mark)-1 bytes across chunk borders. A missing
@@ -1023,11 +1069,15 @@ var selfBuiltCache sync.Map
 // result is cached), so it opens the file with delete sharing (OpenShared): meanwhile the updater may delete the old
 // emulator directory.
 func HasSelfBuiltMark(exe string) bool {
+	return hasBinaryMark(exe, SelfBuiltMark, "")
+}
+
+func hasBinaryMark(exe, marker, digest string) bool {
 	fi, err := os.Stat(exe)
 	if err != nil || !fi.Mode().IsRegular() {
 		return false
 	}
-	key := fmt.Sprintf("%s|%d|%d", strings.ToLower(filepath.Clean(exe)), fi.ModTime().UnixNano(), fi.Size())
+	key := fmt.Sprintf("%s|%d|%d|%s|%s", strings.ToLower(filepath.Clean(exe)), fi.ModTime().UnixNano(), fi.Size(), marker, digest)
 	if v, ok := selfBuiltCache.Load(key); ok {
 		return v.(bool)
 	}
@@ -1036,7 +1086,7 @@ func HasSelfBuiltMark(exe string) bool {
 		return false
 	}
 	defer f.Close()
-	mark := []byte(SelfBuiltMark)
+	mark := []byte(marker)
 	keep := len(mark) - 1
 	buf := make([]byte, keep+selfBuiltChunk)
 	carry := 0
@@ -1106,16 +1156,10 @@ const LastCoupledBuild = 40
 // an integer N for mas-N or a version string; hasBuild=false when missing or anything else); both empty when the file
 // is missing / unreadable / not an object. Read like readProperties (the updater replaces it).
 func (r *Root) manifestInfo() (version string, build EmuBuild, hasBuild bool) {
-	data, err := ReadFileShared(r.ManifestPath())
+	o, err := r.readPackageManifest()
 	if err != nil {
 		return "", EmuBuild{}, false
 	}
-	data = bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF"))
-	v, err := jsonord.Parse(data)
-	if err != nil {
-		return "", EmuBuild{}, false
-	}
-	o := v.Obj()
 	version, _ = o.Get("version").Str()
 	if n, ok := o.Get("build").Int(); ok {
 		// any integer, as before: one that is not positive matches no emulator
@@ -1125,7 +1169,9 @@ func (r *Root) manifestInfo() (version string, build EmuBuild, hasBuild bool) {
 	return version, build, hasBuild
 }
 
-// InstalledVersion is the installed package's ModAVD version. It is the manifest's "version" when the manifest
+// InstalledVersion is the installed package's ModAVD version. For a Next-only layout, with no
+// Classic build or one verified as transactionally retained, the release version must agree with
+// the installed Next marker. Otherwise it is the manifest's "version" when the manifest
 // belongs to the emulator in sdk\emulator: its "build" is EmulatorBuild in the same form (N for mas-N, or the same
 // "X.Y.Z"), or, for a legacy mas-N, a manifest without "build" (from before the two were separate) whose minor
 // number is N, or EmulatorBuild is unknown. Otherwise (no manifest, or sdk\emulator replaced by hand) it is 0.N.0
@@ -1133,6 +1179,13 @@ func (r *Root) manifestInfo() (version string, build EmuBuild, hasBuild bool) {
 // else unknown.
 func (r *Root) InstalledVersion() (major, minor, patch int, ok bool) {
 	build, haveBuild := r.EmulatorBuild()
+	if v, handled, valid := r.versionFromNextPackage(build, haveBuild); handled {
+		return v.Major, v.Minor, v.Patch, valid
+	}
+	return r.installedClassicVersion(build, haveBuild)
+}
+
+func (r *Root) installedClassicVersion(build EmuBuild, haveBuild bool) (major, minor, patch int, ok bool) {
 	text, declared, hasDeclared := r.manifestInfo()
 	if major, minor, patch, ok := ParseVersion(text); ok {
 		n, legacy := build.LegacyNumber()
@@ -1149,13 +1202,20 @@ func (r *Root) InstalledVersion() (major, minor, patch int, ok bool) {
 	return 0, 0, 0, false
 }
 
-// VersionText is the ModAVD version for people, "0.35.0" (InstalledVersion); "" when EmulatorBuild or the version
-// is unknown.
+// VersionText is the displayed ModAVD package version, e.g. "0.35.0";
+// it is empty when the corresponding engine build or package version is unknown.
 func (r *Root) VersionText() string {
-	if _, ok := r.EmulatorBuild(); !ok {
+	build, haveBuild := r.EmulatorBuild()
+	if v, handled, valid := r.versionFromNextPackage(build, haveBuild); handled {
+		if valid {
+			return v.VersionText()
+		}
 		return ""
 	}
-	if major, minor, patch, ok := r.InstalledVersion(); ok {
+	if !haveBuild {
+		return ""
+	}
+	if major, minor, patch, ok := r.installedClassicVersion(build, haveBuild); ok {
 		return fmt.Sprintf("%d.%d.%d", major, minor, patch)
 	}
 	return ""

@@ -18,7 +18,7 @@ import (
 // root path. The lock is held for the manager's whole life and dies with its process, so a crash never blocks the
 // next start; the state file tells a second launch where the running manager listens.
 
-// instanceKey is "ui-<16 hex>" for the root (Windows path or macOS directory identity).
+// instanceKey is "ui-<16 hex>" for the root (Windows path or Unix directory identity).
 func instanceKey(r *root.Root) string {
 	return "ui-" + host.ManagerRootKey(r.Dir)
 }
@@ -39,11 +39,16 @@ type state struct {
 type instance struct {
 	r    *root.Root
 	lock *host.FileLock
+	path string // keep the same identity even if the root is moved before release
 }
 
 // lockInstance takes the root's manager lock; nil (and no error) when another manager holds it.
 func lockInstance(r *root.Root) (*instance, error) {
-	l, ok, err := host.TryLock(lockPath(r))
+	if err := prepareBrowserDir(); err != nil {
+		return nil, err
+	}
+	lockName := lockPath(r)
+	l, ok, err := host.TryLock(lockName)
 	if err != nil {
 		return nil, err
 	}
@@ -51,8 +56,9 @@ func lockInstance(r *root.Root) (*instance, error) {
 		return nil, nil
 	}
 	// a state file left by a manager that was killed must not send a second launch to a dead port meanwhile
-	os.Remove(statePath(r))
-	return &instance{r: r, lock: l}, nil
+	in := &instance{r: r, lock: l, path: strings.TrimSuffix(lockName, ".lock") + ".json"}
+	in.clearState()
+	return in, nil
 }
 
 // writeState writes the state file atomically (a second launch may read it at any moment).
@@ -64,12 +70,41 @@ func (in *instance) writeState(baseURL, token string) error {
 	if err != nil {
 		return err
 	}
-	path := statePath(in.r)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if browserFile {
+		if err := writeBrowserFile(loginPath(in.path), baseURL, token, port); err != nil {
+			return err
+		}
+	}
+	// Publish the address last: a second launch can open the login page immediately.
+	if err := writePrivate(in.path, data); err != nil {
+		in.clearState()
 		return err
 	}
-	return os.Rename(tmp, path)
+	return nil
+}
+
+func loginPath(path string) string { return strings.TrimSuffix(path, ".json") + ".html" }
+
+func writePrivate(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".ui-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if closeErr := tmp.Close(); err != nil {
+		return err
+	} else if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func (in *instance) clearState() {
+	os.Remove(in.path)
+	if browserFile {
+		os.Remove(loginPath(in.path))
+	}
 }
 
 // release removes the state file, then lets go of the lock (in that order: a new manager may write its own state
@@ -78,7 +113,7 @@ func (in *instance) release() {
 	if in.lock == nil {
 		return
 	}
-	os.Remove(statePath(in.r))
+	in.clearState()
 	in.lock.Unlock()
 	in.lock = nil
 }

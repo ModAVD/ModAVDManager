@@ -60,8 +60,9 @@ type PowerStatus struct {
 
 // WindowState is the state of an emulator process's main window (EmulatorWindowState).
 type WindowState struct {
-	Windows    int  // main window and side toolbar found; 0 for a headless instance
-	Visible    bool // the main window is shown (not hidden by the boss key or the like)
-	Minimized  bool // the main window is minimized
-	Foreground bool // a window of the process is the foreground window
+	Windows         int  // main window and side toolbar found; 0 for a headless instance
+	Visible         bool // the main window is shown (not hidden by the boss key or the like)
+	Minimized       bool // the main window is minimized
+	Foreground      bool // a window of the process is the foreground window
+	ForegroundKnown bool // the foreground window's process was identified
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"modavd/internal/emu/guestfix"
 	"os"
 	"path"
 	"path/filepath"
@@ -13,11 +14,11 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/emu/contract"
 	"modavd/internal/guest"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
-	"modavd/internal/root"
 )
 
 const (
@@ -25,10 +26,13 @@ const (
 	frameworkBackTimeout  = 120 * time.Second
 )
 
-// guestLibFixes uses the instance's configured ABI, never the host OS. The instance was read successfully by the
-// start path, so use that snapshot instead of opening config.ini a second time; a missing abi.type is the legacy
-// x86_64 default used by the manager's bridge support checks. settings (the instance's modavd.toml) leaves out the
-// patches switched off there.
+// guestLibFixes uses the instance's configured image and ABI, never the host OS. The instance was read successfully
+// by the start path, so use that snapshot instead of opening config.ini a second time; a missing abi.type is the
+// legacy x86_64 default used by the manager's bridge support checks. settings (the instance's modavd.toml) leaves out
+// the patches switched off there.
+//
+// The API 37 image has no libfix.sh patch: its guest patch is the linker64 symbol-name alias (guestfix.go), so
+// this returns no profiles and no error for it.
 func (m *Manager) guestLibFixes(inst *avd.Instance, settings instsettings.Settings) ([]guestpatch.Profile, error) {
 	if inst == nil || inst.Config == nil {
 		return nil, fmt.Errorf("读取实例客体架构: 实例配置为空")
@@ -37,20 +41,19 @@ func (m *Manager) guestLibFixes(inst *avd.Instance, settings instsettings.Settin
 	if abi == "" {
 		abi = "x86_64"
 	}
-	profiles := guestpatch.ForABI(abi, guestPatchOptions(settings))
+	image := guestfix.ImageOf(inst)
+	profiles := guestpatch.ForImage(image, abi, guestfix.PatchOptions(settings))
 	if len(profiles) == 0 {
+		if image == guestpatch.ImageAPI37 {
+			return nil, nil
+		}
 		if abi == "arm64-v8a" {
 			return nil, fmt.Errorf("ARM64 客体直接跑 ARM 代码，没有 ARM 转译层；API35 的 Vulkan 补丁也尚未验收，保留镜像原库，" +
 				"不套用 API34 补丁，也不挂载或重启 zygote")
 		}
-		return nil, fmt.Errorf("客体架构 %q 没有适用的客体库补丁", abi)
+		return nil, fmt.Errorf("客体镜像 %q（架构 %q）没有适用的客体库补丁", image, abi)
 	}
 	return profiles, nil
-}
-
-// guestPatchOptions are the switches of settings that select guest library patches.
-func guestPatchOptions(settings instsettings.Settings) guestpatch.Options {
-	return guestpatch.Options{GfxWatchdog: settings.GfxWatchdogPatch, NDKTable: settings.NDKTablePatch}
 }
 
 // logGuestPatchSwitches says, once per start, which optional guest library patches settings turned away from their
@@ -92,7 +95,7 @@ func (m *Manager) logGuestPatchSwitches(i int, settings instsettings.Settings) {
 //   - A boot whose setup an earlier start left unfinished (setupOwed) may have been put to use since: AUTO-MAS
 //     launched a game on it, an MCP client went on with it (install_apk among others), a user plays in the window.
 //     Each libfix.sh run that may mount first passes owedMountGate (no install holds the guest lock, and
-//     guestFixMountAllowed finds the guest unused: home screen, SystemUI or nothing in front); otherwise nothing is
+//     guestfix.MountAllowed finds the guest unused: home screen, SystemUI or nothing in front); otherwise nothing is
 //     mounted and, when a fix is still missing, pending=true: the setup marker stays and the result says
 //     SetupPending, so a start after the app is closed or the install is done (before until, the marker's deadline)
 //     mounts it, or the next boot does.
@@ -100,33 +103,37 @@ func (m *Manager) logGuestPatchSwitches(i int, settings instsettings.Settings) {
 // The mounts write nothing to the image: they end with the guest's shutdown (libfix.sh revert takes them away within a
 // boot). An instance with a writable system image (the execution bridge's) also gets the fixes written into its own
 // overlay after the boot (guestbake.go), so that its next boots find them there and skip the mount and the restart.
-// Failures are only logged. Returns whether zygote was restarted, and whether a fix is still owed.
+// Failures are only logged. Returns whether zygote was restarted, whether a fix is still owed, and the short names
+// of the fixes mounted in this run.
 func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, mode bootSetup,
-	until time.Time) (restarted, pending bool) {
+	until time.Time) (restarted, pending bool, mounted []string) {
 	i := inst.Index
 	profiles, err := m.guestLibFixes(inst, settings)
 	if err != nil {
 		m.Log.Warnf("实例 %d 客体库补丁未执行: %v", i, err)
-		return false, false
+		return false, false, nil
+	}
+	if len(profiles) == 0 {
+		return false, false, nil // this image has no libfix.sh patch (API 37: guestfix.go)
 	}
 	m.logGuestPatchSwitches(i, settings)
 	if mode == setupAdopted {
-		res := m.shell(ctx, i, guestFixCheckScript(profiles), 0)
-		for _, r := range guestFixCheckReports(i, res.Out, profiles) {
+		res := m.shell(ctx, i, guestfix.CheckScript(profiles), 0)
+		for _, r := range guestfix.CheckReports(i, res.Out, profiles) {
 			m.logReport(r)
 		}
-		return false, false
+		return false, false, nil
 	}
 	remote, ok := m.pushGuestScript(ctx, i, guest.LibFix)
 	if !ok {
 		m.Log.Warnf("实例 %d 客体库补丁没挂: 推送客体脚本失败", i)
-		return false, false
+		return false, false, nil
 	}
 	g := m.guestIO(ctx, i)
 	return m.mountGuestFixes(ctx, i, guestFixIO{
 		guestIO: g,
 		remote:  remote,
-		image:   bakeImageID(inst.Dir),
+		image:   guestfix.BakeImageID(inst.Dir),
 		library: func(p guestpatch.Profile) string { return m.patchedGuestLibrary(ctx, i, p) },
 		waitBack: func(uiBefore string) bool {
 			return m.waitFrameworkBack(ctx, g, uiBefore, frameworkBackTimeout)
@@ -142,39 +149,44 @@ func (m *Manager) ensureGuestFixes(ctx context.Context, inst *avd.Instance, sett
 //
 // done=false: the guest is not that far yet (adb error, zygote not running): the boot wait asks again at its next
 // poll. Everything else is done, also a failure or a boot that completed meanwhile: afterBoot's guest fix step then
-// mounts what is still missing, after the boot as before. restarted: zygote was restarted here.
+// mounts what is still missing, after the boot as before. restarted: zygote was restarted here. mounted: the short
+// names of the fixes mounted here.
 //
-// settings' ndk_direct_chain goes into the guest's properties right before the mount (directchain.go): zygote reads
+// settings' ndk_direct_chain goes into the guest's properties right before the mount (guestfix.go): zygote reads
 // the chainer's master switch when it starts, so it has to be set before this restart. With the fixes baked into the
 // overlay (guestbake.go) there is no restart; the baked init script sets the switch before the first zygote, but in the
 // boot where the list starts naming a game (the script is not baked yet) this function turned it on itself, and then
 // restarts zygote once on its own (chainRestart); a boot that has completed by then goes without it until the next.
-func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, prog *progressor) (done, restarted bool) {
+func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, prog *progressor) (done,
+	restarted bool, mounted []string) {
 	i := inst.Index
 	profiles, err := m.guestLibFixes(inst, settings)
 	if err != nil {
-		return true, false // afterBoot's step says why
+		return true, false, nil // afterBoot's step says why
 	}
-	state, ok := earlyBootState(m.shell(ctx, i, earlyBootProbe, statusAdbTimeout))
+	if len(profiles) == 0 {
+		return true, false, nil // this image has no libfix.sh patch (API 37: guestfix.go)
+	}
+	state, ok := guestfix.EarlyBootState(m.shell(ctx, i, guestfix.EarlyBootProbe, statusAdbTimeout))
 	switch {
 	case !ok:
-		return false, false
-	case state.booted:
-		return true, false
-	case !state.zygote:
-		return false, false
+		return false, false, nil
+	case state.Booted:
+		return true, false, nil
+	case !state.Zygote:
+		return false, false, nil
 	}
 	remote, ok := m.pushGuestScript(ctx, i, guest.LibFix)
 	if !ok {
-		return true, false
+		return true, false, nil
 	}
 	chainBefore := m.setDirectChain(ctx, inst, settings)
 	prog.emit("vulkan_fix", fmt.Sprintf("实例 %d 开机过程中挂客体库补丁（Vulkan 驱动、ARM 转译层、图形库）", i), 0)
 	g := m.guestIO(ctx, i)
-	restarted, _ = m.mountGuestFixes(ctx, i, guestFixIO{
+	restarted, _, mounted = m.mountGuestFixes(ctx, i, guestFixIO{
 		guestIO: g,
 		remote:  remote,
-		image:   bakeImageID(inst.Dir),
+		image:   guestfix.BakeImageID(inst.Dir),
 		library: func(p guestpatch.Profile) string { return m.patchedGuestLibrary(ctx, i, p) },
 		waitBack: func(uiBefore string) bool {
 			// The boot may have completed right before the restart: sys.boot_completed then stays 1 while the
@@ -192,7 +204,7 @@ func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, setti
 			restarted = true
 		}
 	}
-	return true, restarted
+	return true, restarted, mounted
 }
 
 // chainRestart: setDirectChain (before is what it found) turned direct chaining's master switch on in a running zygote,
@@ -200,30 +212,6 @@ func (m *Manager) earlyGuestFixes(ctx context.Context, inst *avd.Instance, setti
 func chainRestart(before directChainState, chain []string) bool {
 	target, _, _ := directChainTargets(chain)
 	return target != "" && !before.on && before.zygote != ""
-}
-
-// earlyBootProbe prints the zygote service state and sys.boot_completed (no root needed).
-const earlyBootProbe = `echo "zygote=$(getprop init.svc.zygote) booted=$(getprop sys.boot_completed)"`
-
-// bootState is earlyBootProbe's answer: zygote runs, the boot has completed.
-type bootState struct{ zygote, booted bool }
-
-// earlyBootState reads earlyBootProbe's output; ok=false when adb failed or the line is missing.
-func earlyBootState(res adb.Result) (bootState, bool) {
-	if res.Code != 0 {
-		return bootState{}, false
-	}
-	for _, line := range outputLines(res.Out) {
-		f := strings.Fields(line)
-		if len(f) == 0 || !strings.HasPrefix(f[0], "zygote=") {
-			continue
-		}
-		var s bootState
-		s.zygote = f[0] == "zygote=running"
-		s.booted = len(f) > 1 && f[1] == "booted=1"
-		return s, true
-	}
-	return bootState{}, false
 }
 
 // guestFixIO is what mountGuestFixes works through: the instance's adb in Manager, a fake guest in tests.
@@ -236,95 +224,52 @@ type guestFixIO struct {
 	early    bool                              // during the boot (earlyGuestFixes): the messages say so
 }
 
-// report is one log line: a warning or an info.
-type report struct {
-	warn bool
-	msg  string
-}
-
-func (m *Manager) logReport(r report) {
-	if r.warn {
-		m.Log.Warnf("%s", r.msg)
+func (m *Manager) logReport(r guestfix.Report) {
+	if r.Warn {
+		m.Log.Warnf("%s", r.Msg)
 	} else {
-		m.Log.Infof("%s", r.msg)
+		m.Log.Infof("%s", r.Msg)
 	}
-}
-
-// mountBlocker is why an owed fix is not mounted now, for the messages: what is in the way ("有应用在前台"), what to
-// do before the next start ("关掉应用后") and details ("" none).
-type mountBlocker struct {
-	what, then, detail string
-}
-
-// foregroundBlocker: guestFixMountAllowed refused (front as it returned it, "" when unreadable).
-func foregroundBlocker(front string) mountBlocker {
-	b := mountBlocker{what: "有应用在前台", then: "关掉应用后", detail: "前台: " + front}
-	if front == "" {
-		b.detail = "读不出前台是什么，按有应用在用处理"
-	}
-	return b
-}
-
-// installBlocker: the guest lock is held (err == nil) or cannot be taken for another reason, which counts the same
-// (a needless deferral costs one more start, a wrong guess breaks an install).
-func installBlocker(err error) mountBlocker {
-	b := mountBlocker{what: "有安装正在进行", then: "等安装完"}
-	if err != nil {
-		b.detail = fmt.Sprintf("安装锁读不了（%v），按有安装正在进行处理", err)
-	}
-	return b
 }
 
 // owedMountGate is passed right before each libfix.sh run that may mount an owed fix (and so restart zygote, which
 // ends every app and breaks an install that is running):
 //   - the guest lock (guestLockPath), which InstallAPK holds while it installs: taken with TryLock, never waited
 //     for (an install of a 3 GB game takes minutes, a start should not);
-//   - then the foreground rule (guestFixMountAllowed), read again at every call: the patched library may have taken
+//   - then the foreground rule (guestfix.MountAllowed), read again at every call: the patched library may have taken
 //     tens of seconds to make and upload since the last one, and a game may have been launched meanwhile.
 //
 // ok: both allow it, and release frees the lock right after that run returns: the restart has been triggered by
 // then, and an install started after it only meets a framework that is coming back (what InstallAPK's own boot check
 // and adb's errors report). Otherwise b says what is in the way and nothing is held.
-func (m *Manager) owedMountGate(i int, g guestIO) (release func(), b mountBlocker, ok bool) {
+func (m *Manager) owedMountGate(i int, g guestIO) (release func(), b guestfix.MountBlocker, ok bool) {
 	l, free, err := host.TryLock(m.guestLockPath(i))
 	if err != nil || !free {
-		return nil, installBlocker(err), false
+		return nil, guestfix.InstallBlocker(err), false
 	}
-	probe := g.shell(foregroundProbeScript, 0)
-	allowed, front := guestFixMountAllowed(probe.Out)
+	probe := g.shell(guestfix.ForegroundProbeScript, 0)
+	allowed, front := guestfix.MountAllowed(probe.Out)
 	if !allowed {
 		l.Unlock()
 		m.Log.Debugf("实例 %d 前台检查: %s", i, orText(tail(joinNonEmptyLines(probe.Out, " | "), 300), "无输出"))
-		return nil, foregroundBlocker(front), false
+		return nil, guestfix.ForegroundBlocker(front), false
 	}
 	m.Log.Infof("实例 %d 这次开机的客体库补丁还没做，前台是 %s、没有应用在用，也没有安装在进行，接着挂（会重启 zygote）",
 		i, front)
-	return l.Unlock, mountBlocker{}, true
-}
-
-// libFixMountCommand runs `libfix.sh mount` as root for profiles, with the base images' id when there is one (it checks
-// the fixes baked into the overlay against it, guestbake.go).
-func libFixMountCommand(remote, image string, profiles []guestpatch.Profile) string {
-	var b strings.Builder
-	b.WriteString("su 0 sh " + remote + " mount" + libFixImageArg(image))
-	for _, p := range profiles {
-		for _, a := range []string{p.GuestPath, p.CachePath, p.UploadPath, p.OrigSHA256, p.FixSHA256} {
-			b.WriteString(" " + a)
-		}
-	}
-	return b.String()
+	return l.Unlock, guestfix.MountBlocker{}, true
 }
 
 // mountGuestFixes is the mounting part of ensureGuestFixes (a launched boot, or an owed one, owed=true: every run
 // that may mount passes owedMountGate first; until is the marker's deadline for the messages). Returns whether zygote
-// was restarted and whether an owed fix is still owed (deferred while the guest is in use).
+// was restarted, whether an owed fix is still owed (deferred while the guest is in use), and the short names of the
+// fixes mounted in this run.
 func (m *Manager) mountGuestFixes(ctx context.Context, i int, fx guestFixIO, profiles []guestpatch.Profile, owed bool,
-	until time.Time) (restarted, pending bool) {
+	until time.Time) (restarted, pending bool, mounted []string) {
 	// gatedFix is one libfix.sh run over ps, for an owed fix only once owedMountGate allows it, with the guest lock
 	// held over the run. ok=false: deferred (logged here) and nothing ran.
 	gatedFix := func(ps []guestpatch.Profile, first bool) (out string, ok, pending bool) {
 		var release func()
-		var b mountBlocker
+		var b guestfix.MountBlocker
 		allowed := false
 		if owed {
 			release, b, allowed = m.owedMountGate(i, fx.guestIO)
@@ -335,21 +280,21 @@ func (m *Manager) mountGuestFixes(ctx context.Context, i int, fx guestFixIO, pro
 			if err == nil && free {
 				release, allowed = l.Unlock, true
 			} else {
-				b = installBlocker(err)
+				b = guestfix.InstallBlocker(err)
 			}
 		}
 		if allowed {
 			defer release()
-			return fx.shell(libFixMountCommand(fx.remote, fx.image, ps), guestFixScriptTimeout).Out, true, false
+			return fx.shell(guestfix.MountCommand(fx.remote, fx.image, ps), guestFixScriptTimeout).Out, true, false
 		}
 		if !first {
 			// the first run said NEED_UPLOAD and mounted nothing: ps all want mounting. The uploads stay in the guest,
 			// so the start that mounts them does not upload again (libfix.sh takes them into its cache).
-			m.Log.Warnf("%s", guestFixDeferredMessage(i, ps, b, b.detail, until, time.Now()))
+			m.Log.Warnf("%s", guestfix.DeferredMessage(i, ps, b, b.Detail, until, time.Now()))
 			return "", false, true
 		}
-		res := fx.shell(guestFixCheckScript(ps), 0)
-		pending, reports := guestFixDeferredReport(i, res.Out, b, until, time.Now(), ps)
+		res := fx.shell(guestfix.CheckScript(ps), 0)
+		pending, reports := guestfix.DeferredReport(i, res.Out, b, until, time.Now(), ps)
 		for _, r := range reports {
 			m.logReport(r)
 		}
@@ -359,15 +304,15 @@ func (m *Manager) mountGuestFixes(ctx context.Context, i int, fx guestFixIO, pro
 	uiBefore := strings.TrimSpace(fx.shell("pidof com.android.systemui", 0).Out)
 	out, ok, pending := gatedFix(profiles, true)
 	if !ok {
-		return false, pending
+		return false, pending, nil
 	}
 	m.Log.Infof("实例 %d 客体库补丁 第 1 步（客体检查）: %s", i, orText(joinNonEmptyLines(out, "；"), "无输出"))
-	status := libFixStatus(out, profiles)
+	status := guestfix.Status(out, profiles)
 	uploadFailed := map[string]bool{}
 	var next []guestpatch.Profile // a second run: the libraries ready and the ones uploaded now
 	needUpload := false
 	for _, p := range profiles {
-		switch kind, _ := libFixKind(status[p.GuestPath]); kind {
+		switch kind, _ := guestfix.Kind(status[p.GuestPath]); kind {
 		case "READY":
 			next = append(next, p)
 		case "NEED_UPLOAD":
@@ -379,16 +324,16 @@ func (m *Manager) mountGuestFixes(ctx context.Context, i int, fx guestFixIO, pro
 			}
 		}
 	}
-	m.unbakeStale(i, fx, out, uploadFailed)
+	m.unbakeStale(i, fx, profiles, out, uploadFailed)
 	if needUpload {
 		if len(next) == 0 {
-			return false, false
+			return false, false, nil
 		}
 		if out, ok, pending = gatedFix(next, false); !ok {
-			return false, pending
+			return false, pending, nil
 		}
 		m.Log.Infof("实例 %d 客体库补丁 第 3 步（挂载）: %s", i, orText(joinNonEmptyLines(out, "；"), "无输出"))
-		second := libFixStatus(out, next)
+		second := guestfix.Status(out, next)
 		for _, p := range next {
 			if s, ok := second[p.GuestPath]; ok {
 				status[p.GuestPath] = s
@@ -398,38 +343,40 @@ func (m *Manager) mountGuestFixes(ctx context.Context, i int, fx guestFixIO, pro
 		}
 	}
 
-	var mounted []string
+	var names []string // for the log: the patches' full names
+	var short []string // for the caller: what the boot summary names them by
 	for _, p := range profiles {
 		if uploadFailed[p.GuestPath] {
 			continue // warned already
 		}
-		r, ok := guestFixResult(i, p, status[p.GuestPath], out)
+		r, ok := guestfix.Result(i, p, status[p.GuestPath], out)
 		m.logReport(r)
 		if ok {
-			mounted = append(mounted, p.Name)
+			names = append(names, p.Name)
+			short = append(short, p.Short)
 		}
 	}
 	if lastNonEmptyLine(out) != "RESTARTED" {
-		return false, false
+		return false, false, short
 	}
 
 	started := time.Now()
 	back := fx.waitBack(uiBefore)
 	if ctx.Err() != nil {
-		return true, false // canceled while waiting: zygote did restart, but nothing is known about the framework
+		return true, false, short // canceled while waiting: zygote did restart, but nothing is known about the framework
 	}
 	if fx.early && back {
 		m.Log.Infof("实例 %d 客体库补丁已在开机过程中挂上（%s），zygote 已重启，接着等安卓开机完成", i,
-			strings.Join(mounted, "、"))
-		return true, false
+			strings.Join(names, "、"))
+		return true, false, short
 	}
 	how := "超时未回来"
 	if back {
 		how = "已回来"
 	}
-	m.Log.Infof("实例 %d 客体库补丁已挂上（%s），zygote 重启后系统界面%s（%.0f 秒）", i, strings.Join(mounted, "、"), how,
+	m.Log.Infof("实例 %d 客体库补丁已挂上（%s），zygote 重启后系统界面%s（%.0f 秒）", i, strings.Join(names, "、"), how,
 		time.Since(started).Seconds())
-	return true, false
+	return true, false, short
 }
 
 // uploadGuestFix pushes the host's patched copy of p to p.UploadPath (patchedGuestLibrary makes it when needed).
@@ -446,264 +393,6 @@ func (m *Manager) uploadGuestFix(i int, fx guestFixIO, p guestpatch.Profile) boo
 	}
 	m.Log.Infof("实例 %d %s 第 2 步: 已推送 %s（sha256 %s）到 %s", i, p.Name, library, p.FixSHA256, p.UploadPath)
 	return true
-}
-
-// guestFixResult judges p's final status line of libfix.sh (out is the whole output, for a missing line). ok: p was
-// mounted in this run.
-func guestFixResult(i int, p guestpatch.Profile, status, out string) (r report, ok bool) {
-	kind, rest := libFixKind(status)
-	switch kind {
-	case "MOUNTED":
-		return report{false, fmt.Sprintf("实例 %d %s已挂上（sha256 %s）", i, p.Name, rest)}, true
-	case "ALREADY":
-		if rest == p.FixSHA256 {
-			return report{false, fmt.Sprintf("实例 %d %s本次开机已挂上（sha256 %s）", i, p.Name, rest)}, false
-		}
-		return report{true, fmt.Sprintf("实例 %d %s上已经挂着别的文件（sha256 %s），不是这次的补丁，没有动它", i, p.Lib, rest)}, false
-	case "IMAGE_PATCHED":
-		return report{false, fmt.Sprintf("实例 %d 镜像自带的%s已是补丁版，不用挂", i, p.Lib)}, false
-	case "ABSENT":
-		return report{false, fmt.Sprintf("实例 %d 镜像里没有%s（%s），不用挂", i, p.Lib, p.GuestPath)}, false
-	case "":
-		return report{true, fmt.Sprintf("实例 %d %s没挂: 客体脚本没有报这个库的结果: %s", i, p.Name,
-			orText(tail(out, 200), "无输出"))}, false
-	}
-	// SKIPPED image: not the expected image; SKIPPED patched: the guest cache was bad, removed, re-uploaded next time;
-	// FAILED: the mount did not take; READY / NEED_UPLOAD after the second run: another upload went wrong meanwhile
-	return report{true, fmt.Sprintf("实例 %d %s没挂: %s", i, p.Name, status)}, false
-}
-
-// libFixStatus maps each profile's target to its status in libfix.sh's output ("<target> <STATUS> [details]"; the
-// last line for a target wins). A target without a line is missing from the map.
-func libFixStatus(out string, profiles []guestpatch.Profile) map[string]string {
-	status := map[string]string{}
-	for _, line := range outputLines(out) {
-		line = strings.TrimSpace(line)
-		for _, p := range profiles {
-			if rest, ok := strings.CutPrefix(line, p.GuestPath+" "); ok {
-				status[p.GuestPath] = strings.TrimSpace(rest)
-			}
-		}
-	}
-	return status
-}
-
-// libFixKind splits a status: its first word when that is one of libfix.sh's, and what follows the first space (the
-// sha256 for MOUNTED / ALREADY). "" for anything else.
-func libFixKind(status string) (kind, rest string) {
-	word, rest, _ := strings.Cut(status, " ")
-	switch word {
-	case "NEED_UPLOAD", "READY", "ALREADY", "ABSENT", "IMAGE_PATCHED", "MOUNTED", "SKIPPED", "FAILED":
-		return word, rest
-	}
-	return "", ""
-}
-
-// guestFixCheckScript is the check of the libraries (no root, nothing changed), one line per target: "<target>
-// mounted" when something is mounted over it this boot (the test libfix.sh starts with), "<target> image <sha256>"
-// of the image's own, or "<target> absent".
-func guestFixCheckScript(profiles []guestpatch.Profile) string {
-	targets := make([]string, len(profiles))
-	for k, p := range profiles {
-		targets[k] = p.GuestPath
-	}
-	return `for t in ` + strings.Join(targets, " ") + `; do if grep -qF " $t " /proc/self/mountinfo; then echo "$t mounted"; ` +
-		`elif [ -e $t ]; then echo "$t image $(sha256sum $t | cut -d' ' -f1)"; else echo "$t absent"; fi; done`
-}
-
-// guestFixCheckReport judges p's line of guestFixCheckScript (line: what follows the target; out: the whole output,
-// for the message when it is unreadable). A warning only when the fix applies to this image and is missing: the
-// instance runs a whole boot without it then, and the warning says how to get it. Otherwise this boot's state is only
-// logged: an image whose library already is the patched one or has none, or an unexpected image (the start that
-// booted it reported that already).
-func guestFixCheckReport(i int, line, out string, p guestpatch.Profile) report {
-	switch sha, isImage := strings.CutPrefix(line, "image "); {
-	case line == "mounted":
-		return report{false, fmt.Sprintf("实例 %d %s: 本次开机已挂上", i, p.Name)}
-	case line == "absent":
-		return report{false, fmt.Sprintf("实例 %d 镜像里没有%s（%s），不用挂", i, p.Lib, p.GuestPath)}
-	case isImage && sha == p.FixSHA256:
-		return report{false, fmt.Sprintf("实例 %d 镜像自带的%s已是补丁版，不用挂", i, p.Lib)}
-	case isImage && sha == p.OrigSHA256:
-		return report{true, fmt.Sprintf("实例 %d %s这次开机没挂上：实例已在运行，挂它要重启 zygote（会结束正在运行的应用），"+
-			"这次不挂；要挂就先关掉这个实例再启动", i, p.Name)}
-	case isImage && len(sha) == 64:
-		return report{false, fmt.Sprintf("实例 %d %s不是预期的镜像版本（sha256 %s），不挂%s", i, p.Lib, sha, p.Name)}
-	}
-	return report{true, fmt.Sprintf("实例 %d 读不出%s这次开机挂没挂: %s", i, p.Name, orText(tail(out, 200), "无输出"))}
-}
-
-// guestFixCheckReports is guestFixCheckReport for every profile.
-func guestFixCheckReports(i int, out string, profiles []guestpatch.Profile) []report {
-	lines := libFixStatus(out, profiles)
-	reports := make([]report, len(profiles))
-	for k, p := range profiles {
-		reports[k] = guestFixCheckReport(i, lines[p.GuestPath], out, p)
-	}
-	return reports
-}
-
-// foregroundProbeScript prints, without root and without changing anything, the activity in front ("top: " and the
-// first topResumedActivity / mResumedActivity line of dumpsys) and the default HOME activity ("home: " and the last
-// line of resolve-activity --brief). Tagged lines: a dumpsys cut short by grep -m1 may add a "Broken pipe" line, and
-// adb errors come without the tags.
-const foregroundProbeScript = foregroundTopScript + `; ` +
-	`echo "home: $(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n1)"`
-
-// systemUIPackage in front (lock screen, notification shade) is no app in use.
-const systemUIPackage = "com.android.systemui"
-
-// guestFixMountAllowed decides from foregroundProbeScript's output whether an owed fix may be mounted now, i.e.
-// whether restarting zygote ends nothing anybody uses: the resumed activity belongs to the default HOME app, to
-// SystemUI, or there is none (topResumedActivity=null). A user app in front, or output that cannot be read, defers
-// it: a needless deferral costs one more start, a wrong guess ends a running game.
-//
-// A HOME that resolves to the "android" package is the resolver (no default home set); the chooser activities of that
-// package can also sit over a game, so it does not count as home. front names what is in front for the messages
-// ("无" for nothing, "" when unreadable).
-func guestFixMountAllowed(out string) (allowed bool, front string) {
-	top, home, topOK, homeOK := parseForegroundProbe(out)
-	if !topOK {
-		return false, ""
-	}
-	pkg, none, ok := resumedPackage(top)
-	switch {
-	case !ok:
-		return false, ""
-	case none:
-		return true, "无"
-	case pkg == systemUIPackage:
-		return true, pkg
-	}
-	if homeOK {
-		if h, ok := componentPackage(home); ok && h == pkg && h != "android" {
-			return true, pkg
-		}
-	}
-	return false, pkg
-}
-
-// parseForegroundProbe returns the values of foregroundProbeScript's tagged lines; ok=false for a tag that is missing.
-func parseForegroundProbe(out string) (top, home string, topOK, homeOK bool) {
-	for _, line := range outputLines(out) {
-		line = strings.TrimSpace(line)
-		if v, ok := strings.CutPrefix(line, "top:"); ok {
-			top, topOK = strings.TrimSpace(v), true
-		} else if v, ok := strings.CutPrefix(line, "home:"); ok {
-			home, homeOK = strings.TrimSpace(v), true
-		}
-	}
-	return top, home, topOK, homeOK
-}
-
-// resumedPackage reads a dumpsys line "topResumedActivity=ActivityRecord{1d5b2a5 u0 <pkg>/<activity> t5}" or
-// "mResumedActivity: ActivityRecord{...}". none: the record is null (nothing resumed). ok=false when the line is
-// neither (empty: dumpsys failed or printed something else).
-func resumedPackage(line string) (pkg string, none, ok bool) {
-	for _, mark := range []string{"topResumedActivity=", "mResumedActivity:"} {
-		k := strings.Index(line, mark)
-		if k < 0 {
-			continue
-		}
-		v := strings.TrimSpace(line[k+len(mark):])
-		if v == "null" {
-			return "", true, true
-		}
-		if p, ok := componentPackage(v); ok {
-			return p, false, true
-		}
-		return "", false, false
-	}
-	return "", false, false
-}
-
-// componentPackage is the package of the first "<pkg>/<class>" field of s (braces around it stripped); ok=false when
-// there is none or the part before the slash is no package name ("No activity found", an error text).
-func componentPackage(s string) (string, bool) {
-	for _, f := range strings.Fields(s) {
-		f = strings.Trim(f, "{}")
-		pkg, _, found := strings.Cut(f, "/")
-		if !found {
-			continue
-		}
-		return pkg, validPackageName(pkg)
-	}
-	return "", false
-}
-
-// validPackageName: letters, digits, '_' and '.', starting with a letter (Android package names).
-func validPackageName(s string) bool {
-	if s == "" {
-		return false
-	}
-	for k, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
-		case k > 0 && (r >= '0' && r <= '9' || r == '_' || r == '.'):
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// guestFixDeferredReport judges guestFixCheckScript's output for owed fixes that were not mounted because the guest
-// is in use (b from owedMountGate). pending: one of them applies to this image and is missing, or that cannot be
-// read; one warning (guestFixDeferredMessage) then names those, and the setup marker stays. The others (mounted
-// already, patched image, no such library, unexpected image) are reported as guestFixCheckReport says.
-func guestFixDeferredReport(i int, out string, b mountBlocker, until, now time.Time, profiles []guestpatch.Profile) (pending bool,
-	reports []report) {
-	lines := libFixStatus(out, profiles)
-	var owed []guestpatch.Profile
-	unknown := false
-	for _, p := range profiles {
-		r := guestFixCheckReport(i, lines[p.GuestPath], out, p)
-		if !r.warn {
-			reports = append(reports, r)
-			continue
-		}
-		owed = append(owed, p)
-		if lines[p.GuestPath] != "image "+p.OrigSHA256 {
-			unknown = true
-		}
-	}
-	if len(owed) == 0 {
-		return false, reports
-	}
-	detail := b.detail
-	if unknown {
-		u := "这次开机挂没挂也读不出: " + orText(tail(out, 200), "无输出")
-		if detail == "" {
-			detail = u
-		} else {
-			detail += "；" + u
-		}
-	}
-	return true, append(reports, report{true, guestFixDeferredMessage(i, owed, b, detail, until, now)})
-}
-
-// guestFixDeferredMessage is the warning of owed fixes left out (b: why), with detail in brackets when not "". It
-// names the marker's deadline (until) as local time and that only the next boot mounts them after that: a start after
-// the deadline adopts the boot as an ordinary running instance and only checks the fixes.
-func guestFixDeferredMessage(i int, profiles []guestpatch.Profile, b mountBlocker, detail string, until, now time.Time) string {
-	var retry string
-	switch {
-	case until.IsZero():
-		retry = b.then + "再 start 一次，或下次开机自动挂"
-	case !now.Before(until):
-		retry = "这次开机接着做设置的期限（" + clockText(until, now) + "）已过，等下次开机自动挂"
-	default:
-		retry = b.then + "在 " + clockText(until, now) + " 前再 start 一次，过了这个时间就等下次开机自动挂"
-	}
-	names := make([]string, len(profiles))
-	for k, p := range profiles {
-		names[k] = p.Name
-	}
-	msg := fmt.Sprintf("实例 %d 的%s还没挂：现在%s，挂上要重启 zygote；%s", i, strings.Join(names, "、"), b.what, retry)
-	if detail != "" {
-		msg += "（" + detail + "）"
-	}
-	return msg
 }
 
 // patchedGuestLibrary is the host cache <root>\guest-patches\<p.CacheName>, made when missing or bad: pull the
@@ -766,15 +455,7 @@ func (m *Manager) patchedGuestLibrary(ctx context.Context, i int, p guestpatch.P
 // writeFileReplace writes path through <path>.<tag>.tmp and a rename over it, retried for up to 3 s while another
 // process has the target open (an adb push reading it). The temp file is removed on failure.
 func writeFileReplace(path string, data []byte, tag string) error {
-	tmp := path + "." + tag + ".tmp"
-	err := os.WriteFile(tmp, data, 0o644)
-	if err == nil {
-		err = root.ReplaceWithRetry(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
-	}
-	return err
+	return contract.WriteFileReplace(path, data, tag)
 }
 
 // waitFrameworkBack waits after the zygote restart until SystemUI runs as a new process, then 8 s more (launcher).

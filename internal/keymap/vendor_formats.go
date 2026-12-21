@@ -215,7 +215,13 @@ func parseLDPlayer(body vendorObject, opts VendorOptions) (vendorProfile, error)
 		}
 		controls = append(controls, control)
 	}
-	return vendorProfile{viewport: sourceViewport, application: application, controls: controls}, nil
+	// Omitting hireslatency changes the duration of a tap. Only offer the
+	// measured short-tap settings on windows that can edit and run them.
+	latency, explicit := config.integer("hireslatency")
+	caps := opts.Capabilities
+	drafts := opts.OfferDrafts && oneShotStandard && explicit && latency == 0 && caps.Protocol == 1 &&
+		slices.Contains(caps.Execute, "keymap.v1") && slices.Contains(caps.Edit, "keymap.v1")
+	return vendorProfile{viewport: sourceViewport, application: application, controls: controls, offerDrafts: drafts}, nil
 }
 
 func ldPlayerWheelDefaults(config vendorObject) bool {
@@ -333,12 +339,19 @@ func ldPlayerViewport(info vendorObject, requested Viewport) (Viewport, error) {
 }
 
 func ldPlayerStandard(config vendorObject) bool {
+	scroll, ok := config.integer("mouseScrollType")
+	return ok && scroll == 0 && !config.has("hireslatency") &&
+		(!config.has("advertising") || string(config["advertising"]) == "false") &&
+		ldPlayerCommonConfig(config)
+}
+
+func ldPlayerCommonConfig(config vendorObject) bool {
 	extra, extraOK := config.text("extraData")
 	cursor, cursorOK := config.text("cursor")
 	if !extraOK || extra != "" || !cursorOK || (cursor != "" && cursor != "lolCursor") {
 		return false
 	}
-	for _, field := range []string{"discType", "cancelKey", "cancelMode", "mouseScrollType"} {
+	for _, field := range []string{"discType", "cancelKey", "cancelMode"} {
 		if n, ok := config.integer(field); !ok || n != 0 {
 			return false
 		}
@@ -346,14 +359,8 @@ func ldPlayerStandard(config vendorObject) bool {
 	for field := range config {
 		switch field {
 		case "mouseCenter", "mouseScrollType", "discType", "advertising", "advertiseDuration", "advertiseText",
-			"cancelPoint", "cancelKey", "cancelMode", "cursor", "extraData":
+			"cancelPoint", "cancelKey", "cancelMode", "cursor", "extraData", "hireslatency":
 		default:
-			return false
-		}
-	}
-	if raw, found := config["advertising"]; found {
-		var ads bool
-		if json.Unmarshal(raw, &ads) != nil || ads {
 			return false
 		}
 	}

@@ -1,7 +1,7 @@
 // Package instsettings is the instance's own settings file, <root>\avd\mas_<i>.avd\modavd.toml (ModAVD/ModAVD#491):
 // advanced switches a person edits by hand, with a comment on each. It lives in the instance's folder, so copying an
 // instance copies it and deleting one deletes it. mas-avd.json keeps what the manager itself maintains and what the
-// manager's pages and `modavd set` change; nothing moves from there to here.
+// manager's pages and `modavd set` change; the app root switch is also editable in the UI and CLI.
 //
 // Every switch is "auto" unless the person pins it: a switch not written, or written "auto", follows what this version
 // of ModAVD recommends (option.auto, one place per switch in the table below), and a later version may recommend
@@ -17,25 +17,34 @@
 // and a hand-edited file may hold anything. It names the line, our own switch or table name where it is a known one,
 // the kind of error and the fix.
 //
+// An existing file is completed at each start before it is read (Complete, ModAVD/ModAVD#572): the switches of the
+// template it does not mention yet are added as comments at the end of the table they belong to (a table the file has
+// not got is added at its end), so an old file shows the new switches too; nothing the person wrote is changed.
+//
 // A switch is one entry of options: the template, the parser, what auto stands for and the summary of what is pinned
 // all come from there, so the next one is an entry plus a field. A switch is a boolean, a string out of a fixed set,
-// or a list of package names (bridge_games, ModAVD/ModAVD#506; ndk_fast_sigsegv, ModAVD/ModAVD#488; ndk_direct_chain,
+// a private HTTPS probe URL, or a list of package names (bridge_games, ModAVD/ModAVD#506; ndk_fast_sigsegv, ModAVD/ModAVD#488; ndk_direct_chain,
 // ModAVD/ModAVD#489).
 package instsettings
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
+
+	"modavd/internal/engine"
 )
 
 // FileName is the file in the instance's folder.
@@ -50,6 +59,7 @@ const EffectiveFileName = FileName + ".effective.txt"
 // The switches' keys, section.name as written in the file.
 const (
 	KeyWHPXKernelIRQChip = "emulator.whpx_kernel_irqchip"
+	KeyNextHostComposer  = "emulator.next_host_composer"
 	KeySyncIO            = "emulator.sync_io"
 	KeyQoSBoost          = "host.qos_boost"
 	KeyDataPrefetch      = "host.data_prefetch"
@@ -60,8 +70,13 @@ const (
 	KeyNDKDirectChain    = "guest.ndk_direct_chain"
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
+	KeyNextKernelSU      = "guest.next_kernelsu"
+	KeyNextBalloon       = "guest.next_balloon"
+	KeyNextAppRoot       = "guest.next_app_root"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
+
+	KeyCaptivePortalHTTPSURL = "guest.captive_portal_https_url"
 )
 
 // AutoValue is what a switch is written as (in quotes in the file, as is in its variable) to follow this version's
@@ -138,12 +153,31 @@ type Settings struct {
 	// NDKTablePatch mounts the ARM translation layer variant with the smaller second-level translation table
 	NDKTablePatch bool
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
-	LaunchPrefetch bool
+	LaunchPrefetch   bool
+	NextKernelSU     string
+	NextBalloon      string
+	NextHostComposer string
+	NextAppRoot      bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
+	// CaptivePortalHTTPSURL is an explicitly pinned URL; "" (auto) leaves the probe to the manager: the guest's own
+	// setting stays, and a Windows new-engine Play guest without one switches only when the stock probe fails.
+	CaptivePortalHTTPSURL string
 
-	origins map[string]origin // by key; a key that is not there is auto
+	origins    map[string]origin // by key; a key that is not there is auto
+	invalid    map[string]int    // by key: line of a value that was written but not understood
+	unreadable bool              // the file exists but could not be read or parsed as a whole: every value is the default
 }
+
+// Unreadable reports that the settings file exists but could not be read, or did not parse as a whole: every value
+// is this version's recommendation then, not what the person wrote. A caller about to act on an "off" (revoke
+// something, restart an instance) must not take that fallback for a choice.
+func (s Settings) Unreadable() bool { return s.unreadable }
+
+// Invalid reports an unrecognized value (or a likely typo in next_app_root): the value in effect is
+// this version's recommendation, not the person's choice (the file as a whole was readable). A caller about to act
+// on an "off" (revoke something, restart an instance) must not take that fallback for a choice either.
+func (s Settings) Invalid(key string) bool { _, ok := s.invalid[key]; return ok }
 
 // Source is where a switch's value came from.
 type Source int
@@ -163,11 +197,13 @@ type origin struct {
 	line   int    // File: its line
 }
 
-// option is one switch: a boolean, a string out of values, or a list of package names.
+// option is one switch: a boolean, a string out of values, an HTTPS probe URL, or a list of package names.
 type option struct {
 	key    string
 	env    string   // the environment variable that wins over the file
-	values []string // the allowed values of a string switch (AutoValue among them); nil: a boolean or a list
+	values []string // the allowed values of a string switch (AutoValue among them)
+	// privateHTTPSURL is file-only: its pinned value is not emitted by Origin, Fixed, or Summary.
+	privateHTTPSURL bool
 	// list: a list of package names, written in the file as an array of strings and kept here as one string, the names
 	// joined by commas ("" for none); the variable holds them separated by commas, 0 for none
 	list bool
@@ -178,6 +214,8 @@ type option struct {
 	// autoZh / autoEn say in words what auto is now, for the template and the summary; empty for a boolean (开 / 关)
 	autoZh, autoEn string
 	zh, en         string // the comment above it in the template: what it does, when to pin it
+	// nextZh / nextEn replace zh / en in a new-engine instance's template (empty: the same).
+	nextZh, nextEn string
 	// passThrough: the variable belongs to the emulator, which inherits it as is; when it is set the switch counts as
 	// auto here and its value is the emulator's business. Otherwise a boolean's variable takes 1 / 0 (also on / off,
 	// true / false, yes / no; any case, spaces around), a list's package names, auto is as if unset, and any other
@@ -225,7 +263,9 @@ var options = []option{
 			"front to back in the background to put it into the Windows file cache, so that a boot with a cold cache waits less " +
 			"for the disk (the gain with a cold cache has not been measured). Read-only, the file is not changed; skipped when less than 4 GB of memory is available (Windows only). " +
 			"Set false if the disk is too busy or memory too short during a boot.",
-		field: func(s *Settings) any { return &s.DataPrefetch },
+		nextZh: "新引擎开机时在后台顺序读取 userdata.img.qcow2 的前 2 GB，放进 Windows 文件缓存。可用内存不到 4 GB 时跳过。改成 false 可关闭。",
+		nextEn: "At startup, the new engine reads the first 2 GB of userdata.img.qcow2 sequentially into the Windows file cache in the background. Skipped when less than 4 GB of memory is available. Set false to disable.",
+		field:  func(s *Settings) any { return &s.DataPrefetch },
 	},
 	{
 		key: KeyDownloadDisk, env: "MODAVD_DL_DISK", auto: "true",
@@ -292,20 +332,44 @@ var options = []option{
 	},
 	{
 		key: KeyNDKTablePatch, env: "MODAVD_NDK_TABLE_PATCH", auto: "true",
-		zh: "ARM 转译层的二级翻译表改成按 4 字节对齐的地址索引，表缩到四分之一，每个跑 ARM 代码的游戏进程少占约 90–230 MB 内存" +
-			"（只对 x86_64 实例）。游戏崩溃、卡住、算错，或者怀疑和它有关时改成 false。",
-		en: "The ARM translation layer's second-level translation table is indexed by 4-byte aligned addresses and " +
-			"shrinks to a quarter, about 90–230 MB less memory per game process running ARM code (x86_64 instances " +
-			"only). Set false if games crash, hang or misbehave, or if it may be the cause of a problem.",
+		zh: "把 x86_64 实例的 ARM 二级翻译表缩到四分之一。经典引擎每个游戏进程实测少占约 90–230 MB；" +
+			"新引擎需要 KernelSU，更新模块后下次冷启动生效。游戏崩溃、卡住或算错时可改成 false。",
+		en: "Shrinks the ARM second-level translation tables to a quarter on x86_64. Classic saved about 90–230 MB " +
+			"per game process in tests. The new engine requires KernelSU and applies changes on the next cold boot " +
+			"after the module update. Set false if games crash, hang or misbehave.",
 		field: func(s *Settings) any { return &s.NDKTablePatch },
 	},
 	{
+		key: KeyNextHostComposer, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "新引擎默认由宿主拼合画面。排查花屏时可设为 off，让客体完成合成；下次冷启动生效。",
+		en:    "The next engine uses host composition by default. To investigate display corruption, set off to compose in Android. Takes effect on the next cold boot.",
+		field: func(s *Settings) any { return &s.NextHostComposer },
+	},
+	{
+		key: KeyNextKernelSU, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。",
+		en:    "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
+		field: func(s *Settings) any { return &s.NextKernelSU },
+	},
+	{
+		key: KeyNextBalloon, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。需要 KernelSU 和支持空闲页上报的 QEMU。改成 off 可单独关闭气球设备，下次冷启动生效。",
+		en:    "An idle Google Play instance on the new Windows engine returns unused memory to your PC. Requires KernelSU and a QEMU build with free page reporting. Set this to off to disable only the balloon device at the next cold boot.",
+		field: func(s *Settings) any { return &s.NextBalloon },
+	},
+	{
+		key: KeyNextAppRoot, auto: "false",
+		zh:    "允许给应用 root。需要加载 KernelSU。打开后会安装官方管理应用，由你选择授权。拿到 root 的应用能读写整台实例的数据，部分游戏可能查到 KernelSU 应用。关闭会卸载管理应用、清除授权并重启。",
+		en:    "Allow root access for apps. Requires KernelSU. Choose apps in the official Manager installed when enabled. Apps with root can read and write all instance data. Some games may detect the Manager. Turning this off removes it, clears grants and restarts the instance.",
+		field: func(s *Settings) any { return &s.NextAppRoot },
+	},
+	{
 		key: KeyLaunchPrefetch, env: "MODAVD_LAUNCH_PREFETCH", auto: "true",
-		zh: "开机后在后台把最近玩的游戏上次启动读过的文件先读进内存，开机后第一次开游戏快一些；只读，不改游戏文件（只在 Windows 上）。" +
+		zh: "开机后预读指定应用的文件，没指定时选最近玩的游戏。小内存实例会按内存压力减少或跳过预读。只读，不改游戏文件（只在 Windows 上）。" +
 			"怀疑开机后卡、内存不够时可以改成 false。",
-		en: "After a boot, reads in the background the files the game played last read at its last start, so that its " +
-			"first start after the boot is faster. Read-only, the game's files are not changed (Windows only). Set " +
-			"false if the instance seems slow or short of memory right after a boot.",
+		en: "After boot, prefetch files for the requested app or, if none was specified, the last game played. " +
+			"Small guests reduce or skip prefetch under memory pressure. Game files stay unchanged (Windows only). " +
+			"Set false if the instance seems slow or short of memory right after boot.",
 		field: func(s *Settings) any { return &s.LaunchPrefetch },
 	},
 	{
@@ -317,6 +381,19 @@ var options = []option{
 			"about 3 s sooner (x86_64 instances only). Set false if it may cause a problem: the next start deletes the " +
 			"written files, and the starts after it mount the patches as before.",
 		field: func(s *Settings) any { return &s.BakeLibPatches },
+	},
+	{
+		key:    KeyCaptivePortalHTTPSURL,
+		autoZh: "安卓已有地址就不改；Windows 新引擎 Google Play 实例没有地址、默认检测又不通时，改用小米的检测地址",
+		autoEn: "keep Android's own probe URL; a Windows new-engine Google Play instance without one switches to Xiaomi's probe " +
+			"when the stock probe fails",
+		zh: "安卓的 HTTPS 联网检测地址。默认检测不通、联网被判受限时，Windows 新引擎 Google Play 实例会自动改用小米的地址并重连一次网络。" +
+			"想用别的地址，填一个你信任、能从实例访问并直接返回 HTTP 204 的 HTTPS 地址；不关闭证书校验。",
+		en: "Android's HTTPS connectivity probe URL. When the stock probe fails and Android reports limited connectivity, a Windows " +
+			"new-engine Google Play instance switches to Xiaomi's probe and reconnects once. To use another one, set a trusted " +
+			"HTTPS address the guest can reach and that returns HTTP 204 directly. Certificate checks stay on.",
+		field:           func(s *Settings) any { return &s.CaptivePortalHTTPSURL },
+		privateHTTPSURL: true,
 	},
 }
 
@@ -471,19 +548,25 @@ func Defaults() Settings {
 
 // Load reads dir's modavd.toml and the environment through getenv (os.Getenv outside tests): a switch's variable when
 // set, not auto and understood wins, then the file, then auto. warnings say what was not used and why, one line each:
-// a missing file is no warning, one that cannot be read counts as absent with a warning, and a variable whose value is
-// not understood is not used, with a warning.
+// a missing file is no warning, one that cannot be read or does not parse as a whole counts as absent with a warning
+// (and Unreadable), and a variable whose value is not understood is not used, with a warning.
 func Load(dir string, getenv func(string) string) (Settings, []string) {
 	var file map[string]fileValue
 	var warnings []string
+	unreadable := false
 	data, err := os.ReadFile(Path(dir))
 	switch {
 	case err == nil:
 		file, warnings = parse(data)
+		// A document that does not parse as a whole gives no switch at all: like an unreadable file, the
+		// defaults are then not what the person chose.
+		unreadable = file == nil
 	case !errors.Is(err, fs.ErrNotExist):
 		warnings = append(warnings, fmt.Sprintf("%s 读不了，这次全按 auto: %v", FileName, err))
+		unreadable = true
 	}
 	s, envWarnings := resolve(file, getenv)
+	s.unreadable = unreadable
 	return s, append(warnings, envWarnings...)
 }
 
@@ -507,9 +590,22 @@ func resolve(file map[string]fileValue, getenv func(string) string) (Settings, [
 				warnings = append(warnings, fmt.Sprintf("环境变量 %s 的值不认识，这次没用它：写 1 打开、0 关闭、auto 跟随推荐", o.env))
 			}
 		}
-		if fv, ok := file[o.key]; ok && !fv.auto {
-			o.set(&s, fv.value)
-			s.origins[o.key] = origin{source: File, text: fv.value, line: fv.line}
+		if fv, ok := file[o.key]; ok {
+			if fv.invalid {
+				if s.invalid == nil {
+					s.invalid = map[string]int{}
+				}
+				s.invalid[o.key] = fv.line
+				continue
+			}
+			if !fv.auto {
+				o.set(&s, fv.value)
+				text := quoted(o, fv.value)
+				if fv.listFalse {
+					text = "false" // the same empty list as [], but keep the spelling in logs
+				}
+				s.origins[o.key] = origin{source: File, text: text, line: fv.line}
+			}
 		}
 	}
 	return s, warnings
@@ -520,6 +616,8 @@ func (o option) envValue(v string) (string, bool) {
 	switch {
 	case o.passThrough:
 		return o.auto, true
+	case o.privateHTTPSURL:
+		return "", false // file-only
 	case o.list:
 		return envList(v)
 	case o.values == nil:
@@ -559,7 +657,7 @@ func (s Settings) Origin(key string) string {
 		return o.text
 	case File:
 		opt, _ := optionOf(key)
-		return fmt.Sprintf("%s 第 %d 行 %s = %s", FileName, o.line, opt.name(), quoted(opt, o.text))
+		return fmt.Sprintf("%s 第 %d 行 %s = %s", FileName, o.line, opt.name(), o.text)
 	}
 	return "auto（这一版的推荐）"
 }
@@ -606,7 +704,7 @@ func (s Settings) value(o option) (string, bool) {
 	case org.source == Env:
 		return fmt.Sprintf("固定为 %s（环境变量 %s）", quoted(o, o.current(s)), o.env), true
 	case org.source == File:
-		return fmt.Sprintf("固定为 %s（%s 第 %d 行）", quoted(o, o.current(s)), FileName, org.line), true
+		return fmt.Sprintf("固定为 %s（%s 第 %d 行）", org.text, FileName, org.line), true
 	}
 	return fmt.Sprintf("auto（%s）", o.autoText()), false
 }
@@ -614,7 +712,7 @@ func (s Settings) value(o option) (string, bool) {
 // Summary is what the problem report carries in place of the file itself (ModAVD/ModAVD#491): a hand-edited file can
 // hold anything (notes, names, paths), so it is never copied. One line per known switch: auto and what it is now, or
 // pinned to which value where (the file's line, or the environment variable's name, not its value), then this read's
-// warnings. Only our own words and the person's choice of a known switch's value appear in it.
+// warnings. Only our own words and the person's choice of a known switch's value appear in it; a private URL is hidden.
 func Summary(dir string, getenv func(string) string) []string {
 	s, warnings := Load(dir, getenv)
 	out := []string{
@@ -653,9 +751,11 @@ func (s Settings) EmulatorEnv(windows bool) []string {
 	return []string{IRQChipEnv + "=2"}
 }
 
-// quoted is v as the file writes it: a string switch's value in quotes, a list as a TOML array of quoted names.
+// quoted formats a switch for display. A private URL is never shown, even though its source can be reported.
 func quoted(o option, v string) string {
 	switch {
+	case o.privateHTTPSURL:
+		return "已隐藏的地址"
 	case o.list:
 		if v == "" {
 			return "[]"
@@ -674,11 +774,14 @@ func quoted(o option, v string) string {
 // ---- parsing -----------------------------------------------------------------------------------------------------
 
 // fileValue is one switch as the file sets it: its value (valid for the switch) and line; auto: written "auto" (value
-// is then the switch's auto, and the switch is not pinned).
+// is then the switch's auto, and the switch is not pinned); invalid: written with a value the switch does not take
+// (value is not set, and the switch counts as auto but is remembered as not a choice).
 type fileValue struct {
-	value string
-	line  int
-	auto  bool
+	value     string
+	line      int
+	auto      bool
+	listFalse bool // a list explicitly turned off with false, not []
+	invalid   bool
 }
 
 var utf8BOM = []byte{0xef, 0xbb, 0xbf}
@@ -720,6 +823,9 @@ func parse(data []byte) (map[string]fileValue, []string) {
 		case unstable.KeyValue:
 			if !skip {
 				keyValue(&p, table, e, vals, warn)
+			} else {
+				parts, line := keyOf(&p, e.Key())
+				rememberAppRootTypo(vals, parts, line)
 			}
 		}
 	}
@@ -744,6 +850,63 @@ func keyOf(p *unstable.Parser, it unstable.Iterator) ([]string, int) {
 	return parts, line
 }
 
+// rememberAppRootTypo never grants access or guesses a value. If an unknown
+// key looks like a misplaced or misspelled next_app_root, automatic cleanup
+// must not treat it as an intentional omission. An exact key (even "auto")
+// takes precedence in either order. Unrelated unknown switches stay ignored.
+func rememberAppRootTypo(vals map[string]fileValue, parts []string, line int) {
+	if _, set := vals[KeyNextAppRoot]; set || len(parts) == 0 {
+		return
+	}
+	if appRootKeyLooksMisspelled(parts) {
+		vals[KeyNextAppRoot] = fileValue{line: line, invalid: true}
+	}
+}
+
+func appRootKeyLooksMisspelled(parts []string) bool {
+	name := strings.ToLower(strings.Join(parts, ""))
+	name = strings.NewReplacer("_", "", "-", "", ".", "", " ", "").Replace(name)
+	name = strings.TrimPrefix(name, "guest")
+	// Keep the prior fail-closed cases: a key previously treated as
+	// ambiguous must not turn into consent to revoke on upgrade.
+	priorTypo := strings.HasSuffix(name, "approot") || strings.HasPrefix(name, "nextappr") ||
+		strings.HasPrefix(name, "nextapp") && strings.HasSuffix(name, "oot") ||
+		strings.HasPrefix(name, "next") && strings.HasSuffix(name, "root")
+	return priorTypo || nearAppRootKey(name)
+}
+
+// nearAppRootKey recognizes up to two edits to the normalized key, counting
+// an adjacent swap as one edit. Keep the matrix bounded by the fixed key, even
+// for arbitrary unknown TOML keys.
+func nearAppRootKey(name string) bool {
+	const want = "nextapproot"
+	const maxEdits = 2
+	if len(name) < len(want)-maxEdits || len(name) > len(want)+maxEdits {
+		return false
+	}
+	var distance [len(want) + maxEdits + 1][len(want) + 1]int
+	for i := 0; i <= len(name); i++ {
+		distance[i][0] = i
+	}
+	for j := range distance[0] {
+		distance[0][j] = j
+	}
+	for i := 1; i <= len(name); i++ {
+		for j := 1; j <= len(want); j++ {
+			sub := 0
+			if name[i-1] != want[j-1] {
+				sub = 1
+			}
+			d := min(distance[i-1][j]+1, distance[i][j-1]+1, distance[i-1][j-1]+sub)
+			if i > 1 && j > 1 && name[i-1] == want[j-2] && name[i-2] == want[j-1] {
+				d = min(d, distance[i-2][j-2]+1)
+			}
+			distance[i][j] = d
+		}
+	}
+	return distance[len(name)][len(want)] <= maxEdits
+}
+
 // keyValue takes one key = value under table into vals. An inline table is walked into.
 func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[string]fileValue, warn func(string, ...any)) {
 	parts, line := keyOf(p, e.Key())
@@ -760,15 +923,21 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 	}
 	o, ok := optionAt(path)
 	if !ok {
-		warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
+		rememberAppRootTypo(vals, parts, line)
+		if appRootKeyLooksMisspelled(parts) && parts[len(parts)-1] != "next_app_root" {
+			warn("%s 第 %d 行有一个不认识的开关，不用它（是不是要写 %s？）", FileName, line, KeyNextAppRoot)
+		} else {
+			warn("%s 第 %d 行有一个不认识的开关，不用它%s", FileName, line, suggestion(path))
+		}
 		return
 	}
 	value, auto, ok := valueOf(o, v)
 	if !ok {
 		warn("%s 第 %d 行 %s 的值不认识（只能是 %s），按 auto（%s）", FileName, line, o.key, allowed(o), o.autoText())
+		vals[o.key] = fileValue{line: line, invalid: true}
 		return
 	}
-	vals[o.key] = fileValue{value: value, line: line, auto: auto}
+	vals[o.key] = fileValue{value: value, line: line, auto: auto, listFalse: o.list && v.Kind == unstable.Bool && !auto}
 }
 
 // valueOf is v as a value of o: the string "auto" (any case) for any switch; a TOML boolean for a boolean switch, one
@@ -779,6 +948,14 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 		return o.auto, true, true
 	}
 	if o.list {
+		// false is off, as [] is, and true follows the recommendation, as "auto" does (ModAVD/ModAVD#572): a
+		// boolean reads the same as for a boolean switch, so neither has to be written as a quoted "auto" or []
+		if v.Kind == unstable.Bool {
+			if string(v.Data) == "false" {
+				return "", false, true
+			}
+			return o.auto, true, true
+		}
 		if v.Kind != unstable.Array {
 			return "", false, false
 		}
@@ -797,6 +974,13 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 		value, ok := packageList(names)
 		return value, false, ok
 	}
+	if o.privateHTTPSURL {
+		if v.Kind != unstable.String {
+			return "", false, false
+		}
+		s := string(v.Data)
+		return s, false, ValidCaptivePortalHTTPSURL(s)
+	}
 	if o.values == nil {
 		if v.Kind == unstable.Bool {
 			return string(v.Data), false, true
@@ -811,8 +995,11 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 }
 
 func allowed(o option) string {
+	if o.privateHTTPSURL {
+		return `"auto" 或英文双引号括起来的 HTTPS 地址（无账号、查询参数或片段）`
+	}
 	if o.list {
-		return `"auto"，或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]`
+		return `"auto" 或 true（跟随推荐），false（关掉，等于 []），或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]`
 	}
 	if o.values == nil {
 		return `true / false / "auto"`
@@ -838,8 +1025,9 @@ func suggestion(path []string) string {
 // ---- template ----------------------------------------------------------------------------------------------------
 
 // Template is the file a new instance gets, and an instance without one at its next start: every switch commented
-// out as "auto", with what auto is now and how to pin it.
-func Template() []byte {
+// out as "auto", with what auto is now and how to pin it. Its engine decides the wording where an engine's steps
+// differ (the data disk prefetch).
+func Template(k engine.Kind) []byte {
 	var b strings.Builder
 	b.WriteString("# ModAVD 实例设置。改完下次开机生效；删掉这个文件等于全部 auto（下次开机会再写一份这样的模板）。\n")
 	b.WriteString("# ModAVD instance settings. Changes take effect at the next start; deleting this file means all auto " +
@@ -853,28 +1041,52 @@ func Template() []byte {
 	for _, sec := range sections {
 		fmt.Fprintf(&b, "\n[%s]\n", sec)
 		for _, o := range options {
-			if o.section() != sec {
-				continue
+			if o.section() == sec && inTemplate(o, k) {
+				writeOption(&b, o, k)
 			}
-			zh, en := o.pinHint()
-			fmt.Fprintf(&b, "\n# %s\n# %s\n# %s\n# %s\n", o.zh, o.en, zh, en)
-			line := "# " + o.name() + " = " + strconv.Quote(AutoValue)
-			if o.values != nil {
-				line += "   # " + strings.Join(o.values, " | ")
-			}
-			b.WriteString(line + "\n")
 		}
 	}
 	return []byte(b.String())
 }
 
+// Only the new engine's template lists its KernelSU, balloon and app root switches.
+func inTemplate(o option, k engine.Kind) bool {
+	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextAppRoot && o.key != KeyNextHostComposer) || k == engine.Next
+}
+
+// writeOption writes one switch as the template does: its comment in both languages, what auto is now and how to pin
+// it, then the switch commented out at "auto".
+func writeOption(b *strings.Builder, o option, k engine.Kind) {
+	zh, en := o.zh, o.en
+	if k == engine.Next {
+		if o.nextZh != "" {
+			zh = o.nextZh
+		}
+		if o.nextEn != "" {
+			en = o.nextEn
+		}
+	}
+	zhPin, enPin := o.pinHint()
+	fmt.Fprintf(b, "\n# %s\n# %s\n# %s\n# %s\n", zh, en, zhPin, enPin)
+	line := "# " + o.name() + " = " + strconv.Quote(AutoValue)
+	if o.values != nil {
+		line += "   # " + strings.Join(o.values, " | ")
+	}
+	b.WriteString(line + "\n")
+}
+
 // pinHint is the template's line under a switch's comment: what auto is now and how to pin it, in both languages.
 func (o option) pinHint() (zh, en string) {
 	switch {
+	case o.privateHTTPSURL:
+		return "不写或写 \"auto\"：安卓已有地址就不改，Windows 新引擎 Google Play 实例只在默认检测不通时改用小米的地址。固定地址时用英文双引号，不带账号、查询参数或片段；固定了就不再自动切换。",
+			"Left out or \"auto\": Android's own URL stays, and a Windows new-engine Google Play instance switches to Xiaomi's probe " +
+				"only when the stock probe fails. Quote a fixed URL and leave out credentials, query parameters and fragments; a " +
+				"fixed URL turns the automatic switch off."
 	case o.list:
-		return fmt.Sprintf("auto 现在是：%s。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 表示一个都不要。", o.autoText()),
+		return fmt.Sprintf("auto 现在是：%s。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 或 false 表示一个都不要，写 true 表示跟随推荐。", o.autoText()),
 			fmt.Sprintf("auto is now: %s. To pin it, write a list of package names, such as [\"com.hypergryph.arknights\"], "+
-				"which replaces the recommended list as a whole; [] means none.", o.autoTextEn())
+				"which replaces the recommended list as a whole; [] or false means none, true follows the recommendation.", o.autoTextEn())
 	case o.values != nil:
 		var fixed []string
 		for _, v := range o.values {
@@ -889,9 +1101,9 @@ func (o option) pinHint() (zh, en string) {
 		fmt.Sprintf("auto is now: %s. To pin it, write true or false.", o.autoTextEn())
 }
 
-// EnsureTemplate writes Template into dir when it has no modavd.toml; one that is there, whatever it holds, is never
-// replaced. created says whether this call wrote it.
-func EnsureTemplate(dir string) (created bool, err error) {
+// EnsureTemplate writes Template for engine k into dir when it has no modavd.toml; one that is there, whatever it
+// holds, is never replaced. created says whether this call wrote it.
+func EnsureTemplate(dir string, k engine.Kind) (created bool, err error) {
 	path := Path(dir)
 	if _, err := os.Lstat(path); err == nil || !errors.Is(err, fs.ErrNotExist) {
 		return false, err
@@ -904,7 +1116,7 @@ func EnsureTemplate(dir string) (created bool, err error) {
 		}
 		return false, err
 	}
-	_, err = f.Write(Template())
+	_, err = f.Write(Template(k))
 	if err == nil {
 		err = f.Sync()
 	}
@@ -917,4 +1129,360 @@ func EnsureTemplate(dir string) (created bool, err error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// Complete adds the switches of Template(k) that an existing modavd.toml does not mention yet (ModAVD/ModAVD#572): the
+// comment and the commented-out line exactly as the template has them, at the end of the table they belong to (before
+// the next [table] header, or at the end of the file for the last one), and a [table] header at the end of the file when
+// the file has no such table. Nothing the person wrote is changed. A switch counts as mentioned by its name, commented
+// out included, so it is added at most once. What the file decodes to is checked before and after: when adding would
+// change the document, nothing is written and it is an error. added lists the switches written (section.name).
+// A section defined by an inline table or a dotted key cannot take another header. Leave these files alone and
+// report that layout only once per revision. The caller holds the instance start lock across completion.
+// No file: nothing to do. A file that is not valid TOML is left alone (Load says why). A file saved while the additions
+// are made is kept as saved, with no error: the next start completes it. A file shared with another path (a symbolic
+// link or a hard link) is read as it is and left alone too: replacing it would leave the other path on the old content.
+func Complete(dir string, k engine.Kind) (added []string, err error) {
+	path := Path(dir)
+	data, info, err := currentFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if sharedFile(path, info) {
+		return nil, nil
+	}
+	removeCompletionTemps(dir)
+	before, _ := parse(data)
+	if before == nil {
+		return nil, nil
+	}
+	if nonSectionLayout(data) {
+		if alreadyReportedLayout(path, data) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%s 用了内联表或根级点号键，这种写法不自动补说明；如需自动补说明，请改用 [guest] 这样的分段写法", FileName)
+	}
+	switches := mentioned(data)
+	type insertion struct {
+		at   int
+		text string
+	}
+	var inserts []insertion
+	var tail strings.Builder
+	for _, sec := range sections {
+		var missing []option
+		for _, o := range options {
+			if o.section() == sec && inTemplate(o, k) && !switches[o.name()] {
+				missing = append(missing, o)
+			}
+		}
+		if len(missing) == 0 {
+			continue
+		}
+		var block strings.Builder
+		for _, o := range missing {
+			writeOption(&block, o, k)
+			added = append(added, o.key)
+		}
+		end, ok := sectionEnd(data, sec)
+		if !ok {
+			fmt.Fprintf(&tail, "\n[%s]\n", sec)
+			tail.WriteString(block.String())
+			continue
+		}
+		text := block.String()
+		switch {
+		case end > 0 && data[end-1] != '\n':
+			text = "\n" + text // the file's last line has no newline yet: close it first, then the template's empty line
+		case blankLineBefore(data, end):
+			text = strings.TrimPrefix(text, "\n") // the template's empty line before a switch is already there
+		}
+		inserts = append(inserts, insertion{end, text})
+	}
+	if len(added) == 0 {
+		return nil, nil
+	}
+	// Only the new blocks follow the first line ending. Never normalize
+	// existing bytes, even in a mixed file or a multiline TOML string.
+	newline := "\n"
+	if i := bytes.IndexByte(data, '\n'); i > 0 && data[i-1] == '\r' {
+		newline = "\r\n"
+	}
+	slices.SortFunc(inserts, func(a, b insertion) int { return a.at - b.at })
+	var out bytes.Buffer
+	last := 0
+	for _, in := range inserts {
+		out.Write(data[last:in.at])
+		out.WriteString(strings.ReplaceAll(in.text, "\n", newline))
+		last = in.at
+	}
+	out.Write(data[last:])
+	out.WriteString(strings.ReplaceAll(tail.String(), "\n", newline))
+	if !sameDocument(data, out.Bytes()) {
+		return nil, fmt.Errorf("%s 里加上新开关的说明会改变读出来的设置，这次没加", FileName)
+	}
+	if err := replaceFile(path, out.Bytes(), data, info); err != nil {
+		if errors.Is(err, errFileChanged) {
+			return nil, nil // the person saved it meanwhile: their file is kept, the next start completes it
+		}
+		return nil, err
+	}
+	return added, nil
+}
+
+// nonSectionLayout recognizes e.g. guest = { ... } and guest.x = ...
+// at the root, not "guest.x" (one key), comments or keys in another table.
+func nonSectionLayout(data []byte) bool {
+	var p unstable.Parser
+	p.Reset(bytes.TrimPrefix(data, utf8BOM))
+	for p.NextExpression() {
+		e := p.Expression()
+		switch e.Kind {
+		case unstable.Table, unstable.ArrayTable:
+			return false // the rest of the keys belong to a table
+		case unstable.KeyValue:
+			parts, _ := keyOf(&p, e.Key())
+			if len(parts) != 0 && slices.Contains(sections, parts[0]) && (len(parts) > 1 || e.Value().Kind == unstable.InlineTable) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// A CLI start can be a new process each time. Keep a single digest next
+// to the file, never its contents. This is best effort: an unwritable or
+// unrelated marker must not prevent a start or overwrite someone's file.
+func alreadyReportedLayout(path string, data []byte) bool {
+	const prefix = "modavd-comments-v1:"
+	marker := path + ".modavd-comments.sha256"
+	stamp := []byte(fmt.Sprintf("%s%x\n", prefix, sha256.Sum256(data)))
+	st, err := os.Lstat(marker)
+	if errors.Is(err, fs.ErrNotExist) {
+		f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			_, _ = f.Write(stamp)
+			_ = f.Close()
+		}
+		return false
+	}
+	if err != nil || !st.Mode().IsRegular() || st.Size() != int64(len(stamp)) || sharedFile(marker, st) {
+		return false
+	}
+	old, info, err := currentFile(marker)
+	if err != nil || !os.SameFile(st, info) || !bytes.HasPrefix(old, []byte(prefix)) {
+		return false
+	}
+	if bytes.Equal(old, stamp) {
+		return true
+	}
+	_ = replaceFile(marker, stamp, old, info)
+	return false
+}
+
+// sectionEnd is where table sec ends in data: the offset of the next [table] header, or the end of the file. ok is
+// false when data has no [sec] header. The table headers come from the TOML parser, so a [ inside a string (a
+// multi-line one included) is not taken for one.
+func sectionEnd(data []byte, sec string) (end int, ok bool) {
+	bom := 0
+	if bytes.HasPrefix(data, utf8BOM) {
+		bom = len(utf8BOM)
+		data = data[bom:]
+	}
+	var p unstable.Parser
+	p.Reset(data)
+	found := false
+	for p.NextExpression() {
+		e := p.Expression()
+		if e.Kind != unstable.Table && e.Kind != unstable.ArrayTable {
+			continue
+		}
+		parts, at := headerStart(&p, e, data)
+		if found {
+			return at + bom, true
+		}
+		if e.Kind == unstable.Table && len(parts) == 1 && parts[0] == sec {
+			found = true
+		}
+	}
+	if found {
+		return len(data) + bom, true
+	}
+	return 0, false
+}
+
+// headerStart is a table header's key parts and the offset of the line it starts on (the parser has no range for the
+// header itself, the first key part's is inside it).
+func headerStart(p *unstable.Parser, e *unstable.Node, data []byte) (parts []string, at int) {
+	it := e.Key()
+	first := true
+	for it.Next() {
+		n := it.Node()
+		if first {
+			first = false
+			at = int(p.Shape(n.Raw).Start.Offset)
+			if i := bytes.LastIndexByte(data[:at], '\n'); i >= 0 {
+				at = i + 1
+			}
+		}
+		parts = append(parts, string(n.Data))
+	}
+	return parts, at
+}
+
+// blankLineBefore reports whether the line that ends just before pos is empty (spaces only).
+func blankLineBefore(data []byte, pos int) bool {
+	i := bytes.LastIndexByte(data[:pos], '\n')
+	if i < 0 {
+		return true
+	}
+	j := bytes.LastIndexByte(data[:i], '\n')
+	return len(bytes.TrimSpace(data[j+1:i])) == 0
+}
+
+// mentioned lists the switches a file mentions, commented out or not: by the last part of the key (data_prefetch,
+// guest.data_prefetch) on a line with =.
+func mentioned(data []byte) (switches map[string]bool) {
+	switches = map[string]bool{}
+	for _, line := range strings.Split(string(bytes.TrimPrefix(data, utf8BOM)), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			continue
+		}
+		key, _, ok := strings.Cut(strings.TrimSpace(strings.TrimLeft(line, "#")), "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		if i := strings.LastIndexByte(key, '.'); i >= 0 {
+			key = key[i+1:]
+		}
+		key = strings.Trim(key, "\"'")
+		for _, o := range options {
+			if o.name() == key {
+				switches[key] = true
+			}
+		}
+	}
+	return switches
+}
+
+// sameDocument: both read as TOML, and the whole decoded document is the same. An empty table added on purpose (a
+// [table] header with only comments under it, for a table the file had not got) is not a change, so every table left
+// empty is dropped before the comparison.
+func sameDocument(before, after []byte) bool {
+	var b, a map[string]any
+	if toml.Unmarshal(bytes.TrimPrefix(before, utf8BOM), &b) != nil ||
+		toml.Unmarshal(bytes.TrimPrefix(after, utf8BOM), &a) != nil {
+		return false
+	}
+	dropEmptyTables(b)
+	dropEmptyTables(a)
+	if len(b) == 0 {
+		b = nil
+	}
+	if len(a) == 0 {
+		a = nil
+	}
+	return reflect.DeepEqual(b, a)
+}
+
+// dropEmptyTables removes from m every table that is empty (recursively), so an added [table] header alone counts as
+// no change.
+func dropEmptyTables(m map[string]any) {
+	for key, v := range m {
+		sub, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		dropEmptyTables(sub)
+		if len(sub) == 0 {
+			delete(m, key)
+		}
+	}
+}
+
+// currentFile reads path as it is now: its bytes and what identifies it (for os.SameFile).
+func currentFile(path string) (data []byte, info fs.FileInfo, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	if info, err = f.Stat(); err != nil {
+		return nil, nil, err
+	}
+	data, err = io.ReadAll(f)
+	return data, info, err
+}
+
+// errFileChanged: the file was saved (or deleted) while the additions were made: nothing is written over it.
+var errFileChanged = errors.New("modavd.toml changed meanwhile")
+
+const completionTempPrefix = FileName + ".modavd-"
+
+// The start lock rules out another completion in this directory. Only
+// CreateTemp's decimal uint32 names can be leftovers of our replaceFile.
+// Do not recurse, follow links, or remove a similarly named user backup.
+func removeCompletionTemps(dir string) {
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		s, ok := strings.CutPrefix(entry.Name(), completionTempPrefix)
+		if !ok {
+			continue
+		}
+		s, ok = strings.CutSuffix(s, ".tmp")
+		n, err := strconv.ParseUint(s, 10, 32)
+		if !ok || err != nil || strconv.FormatUint(n, 10) != s {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && !sharedFile(path, info) {
+			_ = os.Remove(path)
+		}
+	}
+}
+
+// replaceFile writes data over path through a temporary file in the same folder and a rename, as the manager does
+// elsewhere: a crash leaves either the old file or the new one, never half of it. It replaces only the file it was
+// made from: when path is now another file, or holds other content than old, the save is kept and errFileChanged is
+// returned.
+func replaceFile(path string, data, old []byte, info fs.FileInfo) error {
+	f, err := os.CreateTemp(filepath.Dir(path), completionTempPrefix+"*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp, info.Mode().Perm())
+	}
+	if err == nil {
+		// right before the rename: what is there now must be what was read, or the old content would go back over it
+		var now []byte
+		var nowInfo fs.FileInfo
+		now, nowInfo, err = currentFile(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			err = errFileChanged // deleted meanwhile: not written back
+		case err == nil && (!os.SameFile(info, nowInfo) || !bytes.Equal(now, old) || sharedFile(path, nowInfo)):
+			err = errFileChanged
+		}
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }

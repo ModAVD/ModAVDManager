@@ -19,9 +19,54 @@ type arrangeWindow struct {
 	toolbar int
 }
 
-// ArrangeEmulatorWindows tiles visible main windows in instance order, within
-// the work area of the monitor each is already on.
-func ArrangeEmulatorWindows(pids []uint32) (int, error) {
+// ArrangeTarget is one process whose main window takes part in ArrangeWindows.
+type ArrangeTarget struct {
+	PID uint32
+	// Program: it is the manager's window program (WindowProgramWindows); false: a classic
+	// engine's qemu (emulatorWindows, with its side toolbar).
+	Program bool
+}
+
+// arrangeTarget is one target with the finder and toolbar test of its engine.
+type arrangeTarget struct {
+	pid     uint32
+	find    func(uint32) ([]uintptr, error)
+	toolbar func(uintptr) bool
+}
+
+func arrangeTargetsOf(targets []ArrangeTarget) []arrangeTarget {
+	out := make([]arrangeTarget, 0, len(targets))
+	for _, target := range targets {
+		if target.Program {
+			out = append(out, arrangeTarget{target.PID, WindowProgramWindows, func(uintptr) bool { return false }})
+		} else {
+			out = append(out, arrangeTarget{target.PID, emulatorWindows, IsEmulatorToolbar})
+		}
+	}
+	return out
+}
+
+// ArrangeWindows tiles the visible main windows of targets in the given order, each within the
+// work area of the monitor it is already on. Both engines' windows are found their own way but
+// grouped together: a classic and a new engine's window on one screen are tiled as a pair, not
+// skipped as two single windows.
+func ArrangeWindows(targets []ArrangeTarget) (int, error) {
+	return arrangeWindows(arrangeTargetsOf(targets))
+}
+
+// The window side of arranging, replaceable by tests.
+var (
+	arrangeGeometry        = GeometryOf
+	arrangeWindowPID       = WindowProcessID
+	arrangeShowNoActivate  = func(hwnd uintptr) { procShowWindowAsync.Call(hwnd, swShowNoActivate) }
+	arrangeMove            = MoveBootWindow
+	arrangeMonitorWorkArea = func(hwnd uintptr) (Rect, bool) {
+		monitor, _, _ := monitorFromWindow.Call(hwnd, 2) // MONITOR_DEFAULTTONEAREST
+		return monitorWorkArea(monitor)
+	}
+)
+
+func arrangeWindows(targets []arrangeTarget) (int, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if setThreadDPI.Find() == nil {
@@ -30,20 +75,46 @@ func ArrangeEmulatorWindows(pids []uint32) (int, error) {
 		}
 	}
 
-	groups := make(map[Rect][]arrangeWindow)
-	for _, pid := range pids {
-		handles, err := emulatorWindows(pid)
-		if err != nil {
-			return 0, err
+	groups, err := arrangeGroups(targets, arrangeGeometry, arrangeMonitorWorkArea)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for area, group := range groups {
+		for i, frame := range tileWindows(area, group) {
+			window := group[i]
+			g := arrangeGeometry(window.handle)
+			if arrangeWindowPID(window.handle) != window.pid || !g.Visible || g.Minimized || g.Cloaked {
+				continue
+			}
+			if g.Maximized {
+				arrangeShowNoActivate(window.handle)
+			}
+			if arrangeMove(window.handle, frame, true) {
+				count++
+			}
 		}
-		window := arrangeWindow{pid: pid}
-		var monitor uintptr
+	}
+	return count, nil
+}
+
+// arrangeGroups finds the main window (and toolbar) of every target and groups them by monitor
+// work area, in target order. How a window is found differs per engine; the grouping does not.
+func arrangeGroups(targets []arrangeTarget, geometry func(uintptr) Geometry,
+	area func(uintptr) (Rect, bool)) (map[Rect][]arrangeWindow, error) {
+	groups := make(map[Rect][]arrangeWindow)
+	for _, target := range targets {
+		handles, err := target.find(target.pid)
+		if err != nil {
+			return nil, err
+		}
+		window := arrangeWindow{pid: target.pid}
 		for _, handle := range handles {
-			g := GeometryOf(handle)
+			g := geometry(handle)
 			if !g.Visible || g.Minimized || g.Cloaked || g.Frame.Width() <= 0 || g.Frame.Height() <= 0 {
 				continue
 			}
-			if IsEmulatorToolbar(handle) {
+			if target.toolbar(handle) {
 				window.toolbar = g.Frame.Width()
 				continue
 			}
@@ -51,32 +122,14 @@ func ArrangeEmulatorWindows(pids []uint32) (int, error) {
 				continue
 			}
 			window.handle, window.frame = handle, g.Frame
-			monitor, _, _ = monitorFromWindow.Call(handle, 2) // MONITOR_DEFAULTTONEAREST
 		}
 		if window.handle != 0 {
-			if area, ok := monitorWorkArea(monitor); ok {
-				groups[area] = append(groups[area], window)
+			if work, ok := area(window.handle); ok {
+				groups[work] = append(groups[work], window)
 			}
 		}
 	}
-
-	count := 0
-	for area, group := range groups {
-		for i, frame := range tileWindows(area, group) {
-			window := group[i]
-			g := GeometryOf(window.handle)
-			if WindowProcessID(window.handle) != window.pid || !g.Visible || g.Minimized || g.Cloaked {
-				continue
-			}
-			if g.Maximized {
-				procShowWindowAsync.Call(window.handle, swShowNoActivate)
-			}
-			if MoveBootWindow(window.handle, frame, true) {
-				count++
-			}
-		}
-	}
-	return count, nil
+	return groups, nil
 }
 
 func monitorWorkArea(monitor uintptr) (Rect, bool) {

@@ -78,16 +78,17 @@ UNBAKED=$R/dev/.modavd-libfix-unbaked
 SIDE=$R/mnt/modavd-libfix
 
 # overlay <target>: sets mp (the mount point of the overlay <target> is in), up (its upper directory) and rec (our
-# record next to it); 1 when <target> is in no overlay with an upper directory.
+# record next to it); 1 when <target> is in no overlay with an upper directory. Its other variables (m, rest, ou) are
+# global too, so none may be a name the callers use: mount's loop keeps its upload path in u (Mgr#360 wrote u here).
 overlay() {
   mp= up=
   while read -r _ _ _ _ m _ rest; do
     case "$rest" in "- overlay "* | *" - overlay "*) ;; *) continue ;; esac
     case "$1" in "$m"/*) ;; *) continue ;; esac
     [ ${#m} -gt ${#mp} ] || continue
-    u=${rest##*upperdir=}
-    [ "$u" = "$rest" ] && continue
-    mp=$m up=${u%%,*}
+    ou=${rest##*upperdir=}
+    [ "$ou" = "$rest" ] && continue
+    mp=$m up=${ou%%,*}
   done < "$MI"
   [ -n "$up" ] || return 1
   rec=$R${up%/upper}/modavd-libfix.baked

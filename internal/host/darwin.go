@@ -16,7 +16,6 @@ import (
 type Process = macos.Process
 type Listener = macos.Listener
 type StartOptions = macos.StartOptions
-type FileLock = macos.FileLock
 
 const SpawnHelperArg = macos.SpawnHelperArg
 
@@ -44,11 +43,6 @@ func StartOrphan(exe string, args []string, opt StartOptions) (Process, error) {
 
 func SpawnHelperMain(args []string, stdout *os.File) int {
 	return macos.SpawnHelperMain(args, stdout)
-}
-
-func TryLock(path string) (*FileLock, bool, error) { return macos.TryLock(path) }
-func Lock(path string, timeout time.Duration) (*FileLock, bool, error) {
-	return macos.Lock(path, timeout)
 }
 
 func Listeners() ([]Listener, error)             { return macos.Listeners() }

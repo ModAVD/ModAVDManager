@@ -147,7 +147,7 @@ func TestReadyUsesPlayerStateFallback(t *testing.T) {
 	}}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	p, err := i.ready(ctx, Source{Kind: "mumu", Index: 0})
+	p, err := i.ready(ctx, Source{Kind: "mumu", Index: 0}, true)
 	if err != nil || p.Port != 16384 || !p.Ready || calls != 1 {
 		t.Fatalf("player=%+v err=%v calls=%d", p, err, calls)
 	}
@@ -186,7 +186,7 @@ func TestMuMuInstallations(t *testing.T) {
 		rows[0].Install == "" || rows[0].Install == rows[1].Install || rows[1].Edition != "Arknights" {
 		t.Fatalf("rows=%+v, err=%v", rows, err)
 	}
-	p, err := found[1].ready(t.Context(), rows[1].Source)
+	p, err := found[1].ready(t.Context(), rows[1].Source, true)
 	if err != nil || p.Port != 16416 || p.Install != rows[1].Install || p.Edition != "Arknights" {
 		t.Fatalf("player=%+v, err=%v", p, err)
 	}
@@ -210,7 +210,7 @@ func TestListKeepsOtherSourcesWhenOneFails(t *testing.T) {
 	if r := rows[0]; r.Kind != "mumu" || r.Index != -1 || r.Error == 0 || !strings.Contains(r.Message, "exit status 1") || r.Valid() {
 		t.Fatal(r)
 	}
-	if r := rows[1]; r.Source != (Source{Kind: "ldplayer", Index: 0}) || r.Name != "Offline" || r.Error != 0 {
+	if r := rows[1]; r.Source != (Source{Kind: "ldplayer", Index: 0, Install: ld.id()}) || r.Name != "Offline" || r.Error != 0 {
 		t.Fatal(r)
 	}
 }

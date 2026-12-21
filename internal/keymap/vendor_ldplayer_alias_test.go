@@ -117,7 +117,8 @@ func TestLDPlayerMacroReportsAllBrokenTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []VendorDiagnostic{{1, "missing_target"}, {2, "self_reference"}, {3, "unsupported_target"}}
+	// F also references G, whose press and release both point back to F.
+	want := []VendorDiagnostic{{1, "missing_target"}, {2, "self_reference"}, {3, "cyclic_reference"}}
 	if !reflect.DeepEqual(preview.Rows[0].Diagnostics, want) {
 		t.Fatalf("got %+v, want %+v", preview.Rows[0].Diagnostics, want)
 	}
