@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"modavd/internal/adb"
-	"modavd/internal/buildinfo"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/macos"
@@ -130,9 +129,31 @@ func readDarwinSettings(r *root.Root) darwinSettings {
 	return darwinSettings{object: cfg, runtime: frozen}
 }
 
+// Only normalized identities from the report's bounded, no-follow reader reach
+// the summary. Do not copy raw metadata, a plist version, or an SDK build as B.
+func darwinPackageVersion(dir, buildID string) string {
+	build, ok := root.ParseEmuBuild(buildID)
+	if !ok {
+		return ""
+	}
+	data, err := readDarwinText(dir, root.ManifestFile, false)
+	if err != nil {
+		return ""
+	}
+	v, err := jsonord.Parse(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+	if err != nil {
+		return ""
+	}
+	ma, mi, pa, ok := root.MatchingManifestVersion(v.Obj(), build)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%d.%d.%d", ma, mi, pa)
+}
+
 func buildDarwinConfig(ctx context.Context, r *root.Root, h Host, instances []int, opt CollectOptions) *ConfigResult {
 	sanitize := darwinSanitizer(r.Dir)
-	res := &ConfigResult{CPUs: []string{}, GPUs: []string{}, Instances: []ConfigInstance{}, EmulatorBuild: "读不到"}
+	res := &ConfigResult{VersionInfo: reportVersions(""), CPUs: []string{}, GPUs: []string{}, Instances: []ConfigInstance{}, EmulatorBuild: "读不到"}
 	lines := []string{configTitle}
 	if info, err := h.OS(ctx); err == nil {
 		res.System = fmt.Sprintf("%s %s（%s，%s）", info.Caption, info.Version, info.BuildNumber, info.OSArchitecture)
@@ -183,6 +204,7 @@ func buildDarwinConfig(ctx context.Context, r *root.Root, h Host, instances []in
 			if res.EmulatorBuild == "" {
 				res.EmulatorBuild = "读不到"
 			}
+			res.PackageVersion = darwinPackageVersion(r.Dir, res.EmulatorBuild)
 			res.Emulator = "Pkg.Revision=" + values["Pkg.Revision"] + "，Build=" + res.EmulatorBuild
 		} else {
 			res.Emulator = "组件版本读不到"
@@ -199,6 +221,7 @@ func buildDarwinConfig(ctx context.Context, r *root.Root, h Host, instances []in
 	} else {
 		res.Emulator = "读不到（" + settings.problem + "）"
 	}
+	lines = append(lines, res.VersionInfo.lines()...)
 	lines = append(lines, "模拟器："+res.Emulator, "硬件加速："+res.Acceleration)
 	for _, index := range instances {
 		if !opt.includes(index) {
@@ -418,7 +441,7 @@ func collectDarwin(ctx context.Context, r *root.Root, h Host, opt CollectOptions
 	progress("正在收集：macOS / CPU / 内存 / HVF / Metal")
 	available := darwinInstances(r)
 	config := buildDarwinConfig(ctx, r, h, available, opt)
-	lines := []string{"modavd：" + buildinfo.Version, config.Text}
+	lines := []string{config.Text}
 	lines = append(lines, opt.selectionSummary(available)...)
 	if drive, err := h.Drive(r.Dir); err == nil {
 		lines = append(lines, fmt.Sprintf("实例所在卷：%s，剩余 %s / 共 %s", drive.Format, formatSize(float64(drive.Free)), formatSize(float64(drive.Total))))

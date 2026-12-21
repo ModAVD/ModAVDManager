@@ -159,6 +159,11 @@ func classicDiskRuntime(path string) bool {
 }
 
 func (u *Updater) packageRetention(declaredNext bool, releaseMin string) (bool, bool, map[string]fileSpec, error) {
+	if releaseMin != "" {
+		if err := u.minUpdaterCheck(&release{minUpdater: releaseMin}); err != nil {
+			return false, false, nil, err
+		}
+	}
 	m, ok, err := loadManifest(u.l.pkgAt(manifestName))
 	if err != nil {
 		return false, false, nil, err
@@ -172,11 +177,6 @@ func (u *Updater) packageRetention(declaredNext bool, releaseMin string) (bool, 
 	files, err := manifestFiles(m)
 	if err != nil {
 		return false, false, nil, err
-	}
-	if releaseMin != "" {
-		if err := u.minUpdaterCheck(&release{minUpdater: releaseMin}); err != nil {
-			return false, false, nil, err
-		}
 	}
 	next := packageNextOnly(m, files)
 	if val := m.Get("next_only"); val != nil && val.Kind() != jsonord.Null {

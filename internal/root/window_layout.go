@@ -202,7 +202,7 @@ func (r *Root) nextOnlyManifest() (installedWindowManifest, bool) {
 
 // versionFromNextPackage selects the Next package version without treating
 // an ordinary manual overlay of Next onto Classic as a finished update.
-func (r *Root) versionFromNextPackage(classic EmuBuild, haveClassic bool) (v EmuBuild, handled, valid bool) {
+func (r *Root) versionFromNextPackage(classic EmuBuild, haveClassic, refreshIDs bool) (v EmuBuild, handled, valid bool) {
 	var sdk string
 	var proof retainedProof
 	if haveClassic {
@@ -221,7 +221,7 @@ func (r *Root) versionFromNextPackage(classic EmuBuild, haveClassic bool) (v Emu
 		return EmuBuild{}, false, false
 	}
 	v, valid = r.installedNextVersion(m)
-	if valid && proof.refreshIDs {
+	if valid && refreshIDs && proof.refreshIDs {
 		r.refreshRetainedIDs(sdk, proof)
 	}
 	return v, true, valid

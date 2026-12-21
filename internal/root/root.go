@@ -1152,21 +1152,27 @@ func ParseVersion(text string) (major, build, patch int, ok bool) {
 // Later versions are numbered on their own; the package says its emulator build in modavd-manifest.json's "build".
 const LastCoupledBuild = 40
 
-// manifestInfo is modavd-manifest.json's "version" ("" when missing or not a string) and "build" (ManifestEmuBuild:
-// an integer N for mas-N or a version string; hasBuild=false when missing or anything else); both empty when the file
-// is missing / unreadable / not an object. Read like readProperties (the updater replaces it).
-func (r *Root) manifestInfo() (version string, build EmuBuild, hasBuild bool) {
-	o, err := r.readPackageManifest()
-	if err != nil {
-		return "", EmuBuild{}, false
+// MatchingManifestVersion checks the package version against its declared engine build. The
+// empty build means the installed engine is unknown (used by the updater on incomplete roots).
+// It never infers a package version from an engine, and does no I/O: diagnostics can pass
+// metadata read through their own bounded, no-follow reader.
+func MatchingManifestVersion(o *jsonord.Obj, installed EmuBuild) (major, minor, patch int, ok bool) {
+	text, _ := o.Get("version").Str()
+	major, minor, patch, ok = ParseVersion(text)
+	if !ok {
+		return 0, 0, 0, false
 	}
-	version, _ = o.Get("version").Str()
+	declared, hasDeclared := ManifestEmuBuild(o.Get("build"))
 	if n, ok := o.Get("build").Int(); ok {
-		// any integer, as before: one that is not positive matches no emulator
-		return version, LegacyEmuBuild(int(n)), true
+		// Historically any integer counts as an explicit build; an invalid number
+		// must not fall through to the check for old manifests without a build.
+		declared, hasDeclared = LegacyEmuBuild(int(n)), true
 	}
-	build, hasBuild = ManifestEmuBuild(o.Get("build"))
-	return version, build, hasBuild
+	n, legacy := installed.LegacyNumber()
+	if installed.IsZero() || (hasDeclared && declared == installed) || (!hasDeclared && legacy && minor == n) {
+		return major, minor, patch, true
+	}
+	return 0, 0, 0, false
 }
 
 // InstalledVersion is the installed package's ModAVD version. For a Next-only layout, with no
@@ -1176,22 +1182,30 @@ func (r *Root) manifestInfo() (version string, build EmuBuild, hasBuild bool) {
 // "X.Y.Z"), or, for a legacy mas-N, a manifest without "build" (from before the two were separate) whose minor
 // number is N, or EmulatorBuild is unknown. Otherwise (no manifest, or sdk\emulator replaced by hand) it is 0.N.0
 // for a legacy mas-N up to LastCoupledBuild, as those were numbered, and the build itself for an "X.Y.Z" build;
-// else unknown.
+// else unknown. Linux never substitutes a manually installed SDK or engine for a package.
 func (r *Root) InstalledVersion() (major, minor, patch int, ok bool) {
 	build, haveBuild := r.EmulatorBuild()
-	if v, handled, valid := r.versionFromNextPackage(build, haveBuild); handled {
+	if v, handled, valid := r.versionFromNextPackage(build, haveBuild, true); handled {
 		return v.Major, v.Minor, v.Patch, valid
 	}
 	return r.installedClassicVersion(build, haveBuild)
 }
 
 func (r *Root) installedClassicVersion(build EmuBuild, haveBuild bool) (major, minor, patch int, ok bool) {
-	text, declared, hasDeclared := r.manifestInfo()
-	if major, minor, patch, ok := ParseVersion(text); ok {
-		n, legacy := build.LegacyNumber()
-		if !haveBuild || (hasDeclared && declared == build) || (!hasDeclared && legacy && minor == n) {
-			return major, minor, patch, true
+	o, _ := r.readPackageManifest()
+	platform := CurrentPlatform()
+	if label := o.Get("platform"); platform.Linux() && label != nil {
+		if name, ok := label.Str(); !ok || name != platform.PackageSuffix {
+			return 0, 0, 0, false // a copied package for another host does not identify a Linux distribution
 		}
+	}
+	if major, minor, patch, ok := MatchingManifestVersion(o, build); ok {
+		return major, minor, patch, true
+	}
+	if platform.Linux() {
+		// The SDK and Preview emulator are installed separately. Neither build
+		// number establishes the identity of a Linux distribution.
+		return 0, 0, 0, false
 	}
 	if n, legacy := build.LegacyNumber(); legacy && n <= LastCoupledBuild {
 		return 0, n, 0, true
@@ -1204,9 +1218,15 @@ func (r *Root) installedClassicVersion(build EmuBuild, haveBuild bool) (major, m
 
 // VersionText is the displayed ModAVD package version, e.g. "0.35.0";
 // it is empty when the corresponding engine build or package version is unknown.
-func (r *Root) VersionText() string {
+func (r *Root) VersionText() string { return r.versionText(true) }
+
+// ReportVersionText reads the same version without refreshing a retained-engine receipt.
+// Collecting a problem report must not write into the installation.
+func (r *Root) ReportVersionText() string { return r.versionText(false) }
+
+func (r *Root) versionText(refreshIDs bool) string {
 	build, haveBuild := r.EmulatorBuild()
-	if v, handled, valid := r.versionFromNextPackage(build, haveBuild); handled {
+	if v, handled, valid := r.versionFromNextPackage(build, haveBuild, refreshIDs); handled {
 		if valid {
 			return v.VersionText()
 		}

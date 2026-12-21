@@ -211,6 +211,8 @@
   "HypervisorPresent=%s（为 True 时 VirtualizationFirmwareEnabled 显示 False 是正常的）": null,
   "KernelSU SDK 模块：source=%s verification=%s sha256=%s": null,
   "ModAVD macOS 问题信息\n%v\n%v\n": null,
+  "ModAVD 整包：%s": "ModAVD package: %s",
+  "管理器：%s": "Manager: %s",
   "ModAVD 目录": null,
   "ModAVD 目录与版本": "ModAVD folder and versions",
   "ModAVD 目录：%v": "ModAVD folder: %v",

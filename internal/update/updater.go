@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"modavd/internal/avd"
-	"modavd/internal/buildinfo"
 	"modavd/internal/download"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -164,6 +163,9 @@ type Status struct {
 
 // notUpdatable is why this root cannot be updated ("" when it can).
 func (u *Updater) notUpdatable() string {
+	if err := unsupportedUpdatePlatform(); err != nil {
+		return errs.As(err).Message
+	}
 	if err := u.checkMetadata(); err != nil {
 		return errs.As(err).Message
 	}
@@ -218,6 +220,10 @@ func (u *Updater) Status() *Status { return u.status() }
 // that fails or is the choice).
 func (u *Updater) Check(ctx context.Context) (*Status, error) {
 	st := u.status()
+	if err := unsupportedUpdatePlatform(); err != nil {
+		st.CheckError = errs.As(err).Message
+		return st, err
+	}
 	r, err := u.latest(ctx, st)
 	if err != nil {
 		st.CheckError = errs.As(err).Message
@@ -532,8 +538,8 @@ func (u *Updater) autoMASCheck(r *release) error {
 	return nil
 }
 
-// Prefer the installed package version. If the root is damaged, use the running
-// updater's version. If neither is known we cannot prove the minimum is met.
+// The requirement refers to the installed ModAVD package, not the running manager.
+// A missing package identity cannot satisfy a valid prerequisite.
 func (u *Updater) minUpdaterCheck(r *release) error {
 	if r.minUpdater == "" {
 		return nil
@@ -554,9 +560,6 @@ func (u *Updater) RefreshUpdaterRequirement(st *Status) Version {
 		return Version{}
 	}
 	local, known := ParseVersion(st.CurrentVersion)
-	if !known {
-		local, known = ParseVersion(buildinfo.Version)
-	}
 	want, blocked := minUpdaterBlocked(local, known, st.RequiredUpdater)
 	st.UpdaterUpgradeRequired = blocked
 	if blocked {
@@ -566,6 +569,9 @@ func (u *Updater) RefreshUpdaterRequirement(st *Status) Version {
 }
 
 func (u *Updater) minimumUpdaterAdvice(want Version) string {
+	if u.nativeUpdates() {
+		return fmt.Sprintf("请先退出所有实例和管理器，从 ModAVD 发布页下载 %s 版 macOS ARM64 整包（https://github.com/ModAVD/ModAVD/releases/tag/%s），按该版本的说明手动升级后重试。独立管理器 ZIP 不能用作整包更新。", want.Display(), want.String())
+	}
 	if u.needsRetainedClassic() {
 		if root.CurrentPlatform().Windows() && u.Root.NextOnlyPackage() {
 			if classic, exists := u.Root.EmulatorBuild(); exists && !root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), classic) {
@@ -580,9 +586,6 @@ func (u *Updater) minimumUpdaterAdvice(want Version) string {
 
 func (u *Updater) minimumUpdater(min string) (Version, bool) {
 	local, ok := LocalVersion(u.Root)
-	if !ok {
-		local, ok = ParseVersion(buildinfo.Version)
-	}
 	return minUpdaterBlocked(local, ok, min)
 }
 
@@ -822,10 +825,9 @@ func (u *Updater) finish(st *Status) *Status {
 	out.Checked, out.CheckError, out.LatestVersion, out.LatestSource = st.Checked, st.CheckError, st.LatestVersion, st.LatestSource
 	out.RequiredAutoMAS, out.ReleaseURL, out.Recovered, out.Notices = st.RequiredAutoMAS, st.ReleaseURL, st.Recovered, st.Notices
 	out.RequiredUpdater, out.NextOnly = st.RequiredUpdater, st.NextOnly
-	if local, known := ParseVersion(out.CurrentVersion); known {
-		if latest, ok := ParseVersion(out.LatestVersion); ok {
-			out.UpdateAvailable = local.Less(latest)
-		}
+	if latest, ok := ParseVersion(out.LatestVersion); ok {
+		local, known := ParseVersion(out.CurrentVersion)
+		out.UpdateAvailable = !known || local.Less(latest)
 	}
 	u.RefreshUpdaterRequirement(out)
 	out.Message = st.Message
