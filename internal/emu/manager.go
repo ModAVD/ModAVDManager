@@ -126,7 +126,7 @@ func (m *Manager) instance(i int) (*avd.Instance, error) {
 	}
 	in, err := avd.Get(m.Root, i)
 	if err == nil && !in.VisibleOnHost() {
-		return nil, errs.New(errs.Unsupported, avd.LinuxNextOnly)
+		return nil, errs.New(errs.Unsupported, avd.NextOnlyAdvice())
 	}
 	return in, err
 }

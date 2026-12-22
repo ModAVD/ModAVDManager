@@ -224,7 +224,6 @@
   "gsfid 用 PlayStoreGSFID": "gsfid uses PlayStoreGSFID",
   "linker64 别名校验失败": "linker64 alias verification failed",
   "linker64 符号名补丁挂没挂上不确定（再运行一次 start 核对）": "the linker64 symbol-name patch may or may not be mounted (run start again to check)",
-  "macOS 当前支持官方 ARM64 Emulator 37.2.13 与 API35 arm64-v8a 镜像": "macOS currently supports the official ARM64 Emulator 37.2.13 with an API35 arm64-v8a image",
   "macOS 没有报告支持 Metal 的显卡": "macOS did not report any Metal-capable graphics card",
   "mas-avd.json 里 %s 不是对象": "%s in mas-avd.json is not an object",
   "mas-avd.json 里的 %s 用不了：%v": "%s in mas-avd.json is unusable: %v",
@@ -1688,8 +1687,7 @@
   "实例 %d 智能优化内存未能裁剪工作集: %v": "Instance %d smart memory optimization could not trim the working set: %v",
   "实例 %d 已回收安卓干净文件缓存并裁剪 QEMU 工作集": "Instance %d reclaimed clean Android file cache and trimmed the QEMU working set",
   "实例 %d 安卓冷文件缓存不足，仅裁剪 QEMU 工作集": "Instance %d has too little cold Android file cache; only the QEMU working set was trimmed",
-  "实例 %d：Android 未应用所选机型 %s，请检查 KernelSU 或恢复默认后冷启动": "Instance %d: Android did not apply device profile %s. Check KernelSU or restore the default and cold-boot the instance."
-,
+  "实例 %d：Android 未应用所选机型 %s，请检查 KernelSU 或恢复默认后冷启动": "Instance %d: Android did not apply device profile %s. Check KernelSU or restore the default and cold-boot the instance.",
   "%s 的值不受支持；只接受 %q": "%s has an unsupported value; only %q is accepted",
   "只有 Windows 新引擎 Android 17 Google Play 实例支持明文 /data": "Plaintext /data is supported only for Windows Next Android 17 Google Play instances",
   "无法读取 system.img": "Could not read system.img",
@@ -1712,18 +1710,17 @@
   "无法写入临时 system.img": "Could not write the temporary system.img",
   "system.img 的 /data fstab 目标匹配了 %d 行，必须恰好有 1 行": "system.img /data fstab target matched %d lines; exactly one is required",
   "源 system.img 哈希不匹配：期望 %s，实际 %s；拒绝使用明文模式": "Source system.img hash mismatch: expected %s, got %s; refusing plaintext mode",
-  "无法原子替换补丁 system.img": "Could not atomically replace the patched system.img"
-,
-  "system.img 的 /data fstab 加密标记无法完整移除": "system.img /data fstab encryption flags could not be removed completely"
-,
+  "无法原子替换补丁 system.img": "Could not atomically replace the patched system.img",
+  "system.img 的 /data fstab 加密标记无法完整移除": "system.img /data fstab encryption flags could not be removed completely",
   "无法清理明文 system.img 临时文件": "Could not clean temporary plaintext system.img files",
-  "无法清理失效的明文 system.img 副本": "Could not clean the invalid plaintext system.img copy"
-,
+  "无法清理失效的明文 system.img 副本": "Could not clean the invalid plaintext system.img copy",
   "无法读取明文 system.img 元数据": "Could not read plaintext system.img metadata",
   "无法获取明文 system.img 副本文件信息": "Could not stat the plaintext system.img copy",
   "无法同步临时 system.img": "Could not sync the temporary system.img",
   "无法关闭临时 system.img": "Could not close the temporary system.img",
-  "实例 %d 正在准备不加密的 system.img 副本": "Instance %d is preparing the unencrypted system.img copy"
-,
-  "system.img 不是非空的普通文件": "system.img is not a non-empty regular file"
+  "实例 %d 正在准备不加密的 system.img 副本": "Instance %d is preparing the unencrypted system.img copy",
+  "system.img 不是非空的普通文件": "system.img is not a non-empty regular file",
+  "Android 17 Google Play ARM64 镜像的文件、摘要或版本信息与已验证的 r08 不符": "The Android 17 Google Play ARM64 image files, hashes or metadata differ from the verified r08 archive",
+  "缺少通过校验的 macOS ARM64 Next 引擎": "Missing or unverified Next engine for macOS ARM64",
+  "请在两个同级目录分别准备 macOS ARM64 SDK 工具 37.3.10 和 Next 37.1.11（engine-next），再补齐 Android 17 Google Play arm64-v8a 镜像": "Place macOS ARM64 SDK tools 37.3.10 and Next 37.1.11 (engine-next) in sibling directories, then install the Android 17 Google Play arm64-v8a image"
 }

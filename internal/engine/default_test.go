@@ -24,11 +24,14 @@ func TestHostRuntimeMatrix(t *testing.T) {
 		{"win", Next, packaged, true},
 		{"win", Classic, sdk, true},
 		{"win", "", sdk, true},
-		{"macos", Classic, sdk, true},
-		{"macos", Next, packaged, false},
+		{"macos", Classic, Runtime{}, false},
+		{"macos", Next, Runtime{LaunchPackage, WindowNone, SetupStock}, true},
 	} {
 		t.Run(tc.os+"/"+string(tc.kind), func(t *testing.T) {
 			p := root.Platform{MirrorOS: tc.os, Emulator: "emulator"}
+			if tc.os == "macos" {
+				p = root.DarwinPlatform()
+			}
 			spec, ok := specFor(p, tc.kind)
 			if ok != tc.enabled || spec.Runtime != tc.want {
 				t.Fatalf("runtime %+v, enabled %t", spec.Runtime, ok)
@@ -36,7 +39,7 @@ func TestHostRuntimeMatrix(t *testing.T) {
 			if !ok {
 				return
 			}
-			if (spec.RunLockDir != "") != (spec.Launch == LaunchSDK) || (spec.LocalAppDataRel != "") != (spec.Setup == SetupModules) {
+			if (spec.RunLockDir != "") != (spec.Launch == LaunchSDK || spec.Window == WindowNone) || (spec.LocalAppDataRel != "") != (spec.Setup == SetupModules) {
 				t.Errorf("process ownership does not match launcher: %+v", spec)
 			}
 			if spec.Features.Keymap != (spec.Setup == SetupClassic) || spec.Features.ModuleBridge != (spec.Setup == SetupModules) {

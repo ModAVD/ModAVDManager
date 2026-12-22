@@ -116,7 +116,7 @@ func TestStartBridgeUsesInstanceSnapshot(t *testing.T) {
 		{"unknown engine", `{"instances":{"3":{"engine":"future"}}}`, "{}", false},
 		{"unreadable at discovery", "{", "{}", false},
 		{"classic opt-out", classicOff, "{}", false},
-		{"classic default", "{}", classicOff, !root.CurrentPlatform().Linux()},
+		{"classic default", "{}", classicOff, root.CurrentPlatform().SDKEngine() == root.ClassicEngineName},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			write(r.MetadataPath(), tc.before)

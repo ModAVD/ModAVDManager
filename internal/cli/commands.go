@@ -204,19 +204,6 @@ func init() {
 		"退出码：没同意许可协议是 2（license_declined），路径有中文、空间不够、不是 ModAVD 的文件夹是 4，" +
 		"正在补全是 5，下不成是 9（components_unavailable），下载或解压后没通过校验、导入的文件被拒收也是 9（components_rejected，" +
 		"--json 的 error.details.reason 是 unknown_file、mismatch 或 incomplete）。"
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-		componentDetails = "status（默认）查看组件，和 check 里的组件一样。fetch 补全缺少的 adb 和 Android 15 Google APIs ARM64 系统镜像：" +
-			"先从镜像取待下载组件的 Google 许可协议全文，逐份输入 y 同意才继续，否则不下载归档。" +
-			"默认依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载约 1.8 GB，中断后再次运行会接着下；" +
-			"校验归档、版本和平台后装进 sdk/，保留执行权限。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
-			"SDK 使用中会拒绝补全，请先自行关闭使用它的进程。组件补全后，当前 macOS 版本仍未开放实例创建与启动。" +
-			"--play-store 可选下载 Android 15 Google Play arm64-v8a r9 镜像（约 1.8 GB），校验后只保留商店等五个文件。" +
-			"import-playstore 可导入官方 arm64-v8a-35_r09.zip 或五个文件，按固定大小和摘要检查，不下载。" +
-			"这两项仅准备文件，当前 macOS 版本尚未开放实例内安装与移除。" +
-			"source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）；--mirror 或 --mirror-url 可覆盖本次选择。" +
-			"--json 时必须给 --accept-license（仅 fetch），表示已同意待下载组件的全部许可协议。" +
-			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
-	}
 	createEngineDetails := ""
 	createDefaults := "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。经典引擎的内存和核数只能取列出的档位，不会自动凑整。"
 	createSetup := "做完开机设置、宿主输入法、首次初始化和 arm64 执行桥（只对内置名单里的游戏生效，"
@@ -253,8 +240,8 @@ func init() {
 	}
 	nextOnly := engine.NextOnlyHost()
 	if nextOnly {
-		createEngineDetails = avd.LinuxNextOnly + "。"
-		createEngineFlag.help = avd.LinuxNextOnly
+		createEngineDetails = avd.NextOnlyAdvice() + "。"
+		createEngineFlag.help = avd.NextOnlyAdvice()
 		optMemory.help, optCPU.help, optFPS.help = createMemory.help, createCPU.help, createFPS.help
 	}
 	createFlags := []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, optDataEncryption, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone}
@@ -267,6 +254,10 @@ func init() {
 		componentsArgs = "[status [--engine next]]"
 		componentDetails = advice
 		componentFlags = []flagSpec{createEngineFlag}
+	}
+	if engine.Next.Runtime().Window == engine.WindowNone {
+		componentsArgs, componentDetails, componentFlags = macComponentsHelp(componentFlags)
+		createArgs = strings.Replace(createArgs, " [--data-encryption none]", "", 1)
 	}
 	commands = []*command{
 		{
@@ -1663,7 +1654,7 @@ func runComponents(c *cmdCtx) (any, error) {
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
-		if root.CurrentPlatform().ManualSDKAdvice() != "" {
+		if root.CurrentPlatform().ManualSDKAdvice() != "" || engine.Next.Runtime().Window == engine.WindowNone {
 			res.PlayStore = components.BuiltInPlayStore(r)
 			return res, nil
 		}
@@ -1786,6 +1777,9 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 	}
 	if _, err := avd.NewInstanceSpec(kind); err != nil {
 		return o, err
+	}
+	if o.PlayStore && engine.Next.Runtime().Window == engine.WindowNone {
+		return o, errs.New(errs.Usage, "Android 17 镜像已包含 Google Play 商店")
 	}
 	if o.PlayStore && root.CurrentPlatform().Windows() {
 		return o, errs.New(errs.Usage, root.ClassicImageDownloadRetired)

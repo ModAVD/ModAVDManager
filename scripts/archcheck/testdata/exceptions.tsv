@@ -4,8 +4,6 @@
 internal/cli/commands.go	engineOption	root.CurrentPlatform	1	1	1
 internal/cli/commands.go	fetchOptions	root.CurrentPlatform	1	1	1
 internal/cli/commands.go	init	root.CurrentPlatform	1	1	1
-internal/cli/commands.go	init	runtime.GOARCH	1	1	1
-internal/cli/commands.go	init	runtime.GOOS	1	1	1
 internal/cli/commands.go	runComponents	root.CurrentPlatform	1	1	1
 internal/cli/format.go	formatComponents	root.CurrentPlatform	1	1	1
 internal/cli/format.go	formatInfo	runtime.GOOS	1	1	1
@@ -16,7 +14,6 @@ internal/cli/playstore.go	playStoreFetchHelp	runtime.GOOS	1	1	1
 internal/cli/playstore.go	playStoreStateLine	root.CurrentPlatform	1	1	1
 
 [N2] Existing SDK paths, component inventories and package checks depend on host names.
-internal/root/components.go	DarwinComponents	root.CurrentPlatform	1	1	1
 internal/root/components.go	PlayStoreComponent	runtime.GOARCH	1	1	1
 internal/root/components.go	PlayStoreComponent	runtime.GOOS	2	2	2
 internal/root/components.go	SDKComponents	root.CurrentPlatform	1	1	1
@@ -163,7 +160,6 @@ internal/instsettings/boot.go	BootSettings	os.Getenv(dynamic)	1	1	1
 [N3] Existing launcher command lines, environment and spawning.
 internal/emu/hostlaunch/args.go	NextArgs	root.CurrentPlatform	2	2	2
 internal/emu/hostlaunch/args.go	SDKArgs	root.CurrentPlatform	4	4	4
-internal/emu/hostlaunch/environment.go	Environment	root.CurrentPlatform	1	1	1
 internal/emu/hostlaunch/gpuenv_other.go	GPUEnv	runtime.GOOS	0	1	1
 internal/emu/hostlaunch/gpuenv_other.go	vulkanOverlayEnv	os.LookupEnv(dynamic)	0	1	1
 internal/emu/hostlaunch/keymap.go	KeymapEnv	root.CurrentPlatform	1	1	1

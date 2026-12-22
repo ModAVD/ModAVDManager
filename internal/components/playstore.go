@@ -77,6 +77,9 @@ func PlayStoreState(r *root.Root) PlayStoreStatus {
 // or install action are required on API 37.
 func BuiltInPlayStore(r *root.Root) PlayStoreStatus {
 	c := root.NextSystemImageComponent()
+	if nativeDarwinComponents {
+		c = root.DarwinNextImage()
+	}
 	dir := c.Dir(r.RuntimeSDK())
 	return PlayStoreStatus{Dir: dir, Ready: c.Present(dir), Version: root.Revision(dir), Files: []PlayStoreFile{}, Archive: filepath.Base(c.URL), DownloadBytes: c.Size}
 }

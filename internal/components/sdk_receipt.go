@@ -60,6 +60,7 @@ type sdkReceipt struct {
 }
 
 type sdkCatalogueComponent struct {
+	CatalogueRevision  string            `json:"catalogueRevision,omitempty"`
 	ID                 string            `json:"id"`
 	Revision           string            `json:"revision"`
 	Destination        string            `json:"destination"`
@@ -89,7 +90,7 @@ func MacOSSDKCatalogue() sdkCatalogue {
 	result := sdkCatalogue{Schema: sdkContractSchema, Platform: sdkPlatform, ReceiptFile: sdkReceiptName}
 	for _, c := range root.DarwinComponents() {
 		result.Components = append(result.Components, sdkCatalogueComponent{
-			ID: c.ID, Revision: c.Version, Destination: filepath.ToSlash(c.Target),
+			ID: c.ID, Revision: c.Version, CatalogueRevision: c.CatalogueRevision, Destination: filepath.ToSlash(c.Target),
 			ArchivePath: c.URL, ArchiveRoot: c.ArchiveRoot, Archive: sdkArchiveFor(c),
 			License:       sdkLicense{ID: c.LicenseID, SHA256: c.LicenseSHA256, Manifest: c.LicenseManifest},
 			RequiredFiles: c.KeyFiles, ExecutableFiles: c.Executables,

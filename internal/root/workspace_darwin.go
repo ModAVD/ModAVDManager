@@ -63,8 +63,10 @@ func (r *Root) WithProgram(workspaceID, coreID, payload string) (*Root, error) {
 	if sdk, err := os.Lstat(r.SDK()); err != nil || !sdk.IsDir() {
 		return nil, errors.New("invalid_workspace_sdk")
 	}
-	if _, err = os.Lstat(filepath.Join(r.SDK(), "emulator")); !errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("workspace_contains_portable_core")
+	for _, name := range []string{"emulator", NextEngineDir} {
+		if _, err = os.Lstat(filepath.Join(r.SDK(), name)); !errors.Is(err, os.ErrNotExist) {
+			return nil, errors.New("workspace_contains_portable_core")
+		}
 	}
 	snapshot, err := r.SnapshotRuntime()
 	if err != nil {

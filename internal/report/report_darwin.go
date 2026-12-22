@@ -199,10 +199,15 @@ func buildDarwinConfig(ctx context.Context, r *root.Root, h Host, instances []in
 	if settings.runtime != nil {
 		runtimeRoot := settings.runtime
 		// Keep the core directory inside the no-follow portion of the read.
-		core := runtimeRoot.CoreDir()
-		if props, err := readDarwinText(filepath.Dir(core), filepath.Join(filepath.Base(core), "source.properties"), false); err == nil {
+		core := runtimeRoot.EngineEmulatorDir()
+		container := filepath.Dir(core)
+		propsPath := filepath.Join(filepath.Base(container), filepath.Base(core), "source.properties")
+		if props, err := readDarwinText(filepath.Dir(container), propsPath, false); err == nil {
 			_, values := root.ReadKeyValues(props, false)
 			res.EmulatorBuild = values["Pkg.BuildId"]
+			if values["Pkg.Path"] == root.StockPreviewPackage {
+				res.EmulatorBuild = strings.TrimPrefix(root.StockPreviewPackage, "emulators;")
+			}
 			if res.EmulatorBuild == "" {
 				res.EmulatorBuild = "读不到"
 			}
@@ -211,7 +216,7 @@ func buildDarwinConfig(ctx context.Context, r *root.Root, h Host, instances []in
 		} else {
 			res.Emulator = "组件版本读不到"
 		}
-		if check, err := h.Run(ctx, runtimeRoot.EmulatorExe(), []string{"-accel-check"}, 20*time.Second); err == nil {
+		if check, err := h.Run(ctx, filepath.Join(core, "emulator-check"), []string{"accel"}, 20*time.Second); err == nil {
 			if check.TimedOut {
 				res.Acceleration += "；模拟器检查超时"
 			} else {

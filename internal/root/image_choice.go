@@ -37,8 +37,11 @@ func (c ImageChoice) SatisfiedBy() []string {
 // the package, they are our own build (the marker) and new enough. It is the same condition that makes the new
 // engine's emulator component installed.
 func (r *Root) NextEngineAvailable() bool {
-	if CurrentPlatform().SDKEngine() == NextEngineName {
-		return r.EmulatorPresent() && OfficialEmulatorVersionSupported(r.EmulatorVersion()) && r.LinuxPreviewReady()
+	if p := CurrentPlatform(); p.SDKEngine() == NextEngineName {
+		if !p.Linux() && !darwinSDKTools(r.CoreDir()) {
+			return false
+		}
+		return r.EmulatorPresent() && OfficialEmulatorVersionSupported(r.EmulatorVersion()) && r.StockPreviewReady()
 	}
 	if !CurrentPlatform().Windows() || !r.EmulatorPresentFor(NextEngineName) {
 		return false
@@ -56,7 +59,10 @@ func (r *Root) ImageChoice(available bool) ImageChoice {
 	sdk := r.RuntimeSDK()
 	c := ImageChoice{Available: available}
 	for _, comp := range SDKComponents() {
-		if CurrentPlatform().SDKEngine() == ClassicEngineName && comp.ID == "system-image" {
+		if p := CurrentPlatform(); p.MirrorOS == "macos" && comp.ID == "system-image" {
+			c.Next = available && comp.Present(comp.Dir(sdk))
+			return c
+		} else if p.SDKEngine() == ClassicEngineName && comp.ID == "system-image" {
 			c.Classic = comp.Present(comp.Dir(sdk))
 		}
 	}

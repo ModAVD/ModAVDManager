@@ -26,7 +26,7 @@ import (
 func strictEngine(in *avd.Instance) (engine.Spec, error) {
 	spec, hostOK := engine.For(in.Engine)
 	if !hostOK && engine.NextOnlyHost() && (in.Engine == "" || in.Engine == engine.Classic) {
-		return spec, errs.New(errs.Unsupported, avd.LinuxNextOnly)
+		return spec, errs.New(errs.Unsupported, avd.NextOnlyAdvice())
 	}
 	if spec.Kind == "" {
 		return engine.Spec{}, unknownEngine(in)
@@ -225,7 +225,10 @@ type engineOps interface {
 // exactly Root.EmulatorExe().
 func launcherExe(r *root.Root, k engine.Kind) string {
 	spec, _ := engine.For(k)
-	return filepath.Join(r.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher)
+	if spec.Launch == engine.LaunchPackage {
+		return filepath.Join(r.EngineEmulatorDir(), spec.Launcher)
+	}
+	return filepath.Join(r.CoreDir(), spec.Launcher)
 }
 
 // Resolve the engine once through the registry. Process ownership and launch

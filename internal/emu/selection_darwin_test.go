@@ -25,7 +25,8 @@ func TestStoredNextWithoutPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{avd.IniPath(m.Root, i), avd.ConfigPath(m.Root, i)} {
-		if err := os.WriteFile(path, nil, 0600); err != nil {
+		cfg := []byte("target=android-37.0\nimage.sysdir.1=" + root.MacOSSystemImageDir + "/\nabi.type=arm64-v8a\nhw.cpu.arch=arm64\n")
+		if err := os.WriteFile(path, cfg, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -40,7 +41,7 @@ func TestStoredNextWithoutPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Engines) != 0 || len(list.Instances) != 1 || list.Instances[0].Engine != string(engine.Next) {
+	if len(list.Engines) != 1 || list.Engines[0].Kind != string(engine.Next) || len(list.Instances) != 1 || list.Instances[0].Engine != string(engine.Next) {
 		t.Fatalf("creation options %v, instances %+v", list.Engines, list.Instances)
 	}
 	if d, err := m.readDiagnosticPolicy(i); err != nil || !d.Enabled {

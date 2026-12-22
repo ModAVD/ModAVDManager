@@ -615,7 +615,7 @@ type EmulatorFacts struct {
 // sdk\emulator exactly as before, the new engine its own directory and marker.
 func (c *Checker) EmulatorFactsFor(k engine.Kind) EmulatorFacts {
 	if k.Runtime().Setup == engine.SetupStock {
-		return EmulatorFacts{Next: true, Present: c.Root.LinuxPreviewReady(), Version: c.Root.EmulatorVersionFor(root.NextEngineName)}
+		return EmulatorFacts{Next: true, Present: c.Root.StockPreviewReady(), Version: c.Root.EmulatorVersionFor(root.NextEngineName)}
 	}
 	if k.Runtime().Launch == engine.LaunchPackage {
 		f := EmulatorFacts{
@@ -667,13 +667,19 @@ func platformEmulatorItem(f EmulatorFacts) CheckItem {
 		}
 		return item
 	}
-	if root.CurrentPlatform().MirrorOS == "macos" && f.Present && !f.SelfBuilt {
+	if root.CurrentPlatform().MirrorOS == "macos" {
+		if f.Next {
+			return macPreviewItem(f)
+		}
+		if !f.Present || f.SelfBuilt {
+			return emulatorItem(f)
+		}
 		ok := root.OfficialEmulatorVersionSupported(f.Version)
 		item := CheckItem{ID: "emulator", Title: "模拟器版本", OK: checkOK(ok), Blocking: true,
 			Reason: fmt.Sprintf("官方 ARM64 Emulator %s", f.Version)}
 		if !ok {
 			item.Reason = "当前官方 Emulator 版本尚未验证：" + f.Version
-			item.Advice = "macOS 当前支持官方 ARM64 Emulator 37.2.13 与 API35 arm64-v8a 镜像"
+			item.Advice = macProgramAdvice
 		}
 		return item
 	}
@@ -856,6 +862,8 @@ func (c *Checker) accelerationCheckItem(ctx context.Context, useCache bool, k en
 			advice := root.NextPackageAdvice
 			if root.CurrentPlatform().Linux() {
 				advice = root.LinuxSDKAdvice
+			} else if spec.Window == engine.WindowNone {
+				advice = macProgramAdvice
 			}
 			return CheckItem{
 				ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true,
@@ -876,7 +884,10 @@ func (c *Checker) accelerationCheckItem(ctx context.Context, useCache bool, k en
 
 // AccelCheckExe is spec's probe program: <sdk>\emulator\<Dir>\<Exe>.
 func (c *Checker) AccelCheckExe(spec engine.Spec) string {
-	return filepath.Join(c.Root.RuntimeSDK(), "emulator", spec.Dir, spec.AccelCheck.Exe)
+	if spec.Launch == engine.LaunchPackage {
+		return filepath.Join(c.Root.EngineEmulatorDir(), spec.AccelCheck.Exe)
+	}
+	return filepath.Join(c.Root.CoreDir(), spec.AccelCheck.Exe)
 }
 
 // AccelItem builds the host acceleration check item from a parsed probe result.
