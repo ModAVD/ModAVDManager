@@ -18,7 +18,6 @@ import (
 	"modavd/internal/components"
 	"modavd/internal/errs"
 	"modavd/internal/playstore"
-	"modavd/internal/root"
 )
 
 // maxImportFiles: the five files and the zip, with room for one given twice.
@@ -98,8 +97,8 @@ func (s *server) handlePlayStoreGSFID(w http.ResponseWriter, r *http.Request) {
 // is refused while it arrives. The job (a root job, kind playstore-import) checks and imports them; its result is
 // components.PlayStoreImportResult, a refusal components_rejected with errs.Reason.
 func (s *server) handleImportPlayStore(w http.ResponseWriter, r *http.Request) {
-	if root.CurrentPlatform().AppleSilicon() {
-		writeError(w, errs.New(errs.Unsupported, "Android 17 镜像已包含 Google Play 商店"))
+	if err := components.CheckSeparatePlayStore(); err != nil {
+		writeError(w, err)
 		return
 	}
 	// refuse before the upload: 1.5 GB only to hear "busy" is the worst outcome
