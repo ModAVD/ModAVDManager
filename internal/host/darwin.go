@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"modavd/internal/macos"
+	"modavd/internal/posix"
 )
 
 // Keep the existing host API for callers; macOS owns the implementation and
@@ -52,7 +53,7 @@ func BusyPorts(ports []int) ([]int, error)       { return macos.BusyPorts(ports)
 // OddListenerState: the Windows listener table only.
 func OddListenerState(int) (uint32, bool) { return 0, false }
 
-func DiskFree(path string) (uint64, error)               { return macos.DiskFree(path) }
+func DiskFree(path string) (uint64, error)               { return posix.DiskFreeForPath(path) }
 func MetalDevices(ctx context.Context) ([]string, error) { return macos.MetalDevices(ctx) }
 func RenameNoReplace(src, dst string) error              { return macos.RenameNoReplace(src, dst) }
 
