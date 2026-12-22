@@ -86,7 +86,6 @@
   "modavd %s，参数：AcceptLicense=%t Mirror=%s MirrorUrl=%s KeepDownloads=%t ConnectTimeoutSec=%s StallTimeoutSec=%s ManifestTimeoutSec=%s TestFreeSpaceMB=%s PlayStore=%t": "modavd %s, arguments: AcceptLicense=%t Mirror=%s MirrorUrl=%s KeepDownloads=%t ConnectTimeoutSec=%s StallTimeoutSec=%s ManifestTimeoutSec=%s TestFreeSpaceMB=%s PlayStore=%t",
   "sdk\\%v 里五个文件都已齐全、校验无误，没有改动": "All five files in sdk\\%v are present and verified; nothing changed",
   "source.properties 版本不匹配（是 %q，应为 %q）": "source.properties version mismatch (got %q, want %q)",
-  "、Google Play 商店": ", Google Play Store",
   "一次只能导入一个 kernelsu.ko": "Only one kernelsu.ko can be imported at a time",
   "下载 %v": "Download %v",
   "下载 KernelSU 文件失败：%v": "Failed to download KernelSU file: %v",
