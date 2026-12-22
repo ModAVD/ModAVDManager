@@ -377,7 +377,7 @@ func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
 	return f.run(ctx)
 }
 
-func (f *fetcher) installed(ctx context.Context, c root.SDKComponent, dir, storeID string) (bool, error) {
+func (f *fetcher) installed(ctx context.Context, c root.SDKComponent, dir string) (bool, error) {
 	if ctx.Err() != nil {
 		return false, canceled(ctx)
 	}
@@ -385,8 +385,6 @@ func (f *fetcher) installed(ctx context.Context, c root.SDKComponent, dir, store
 	switch {
 	case f.r.WorkspaceID() == "":
 		ok = c.Complete(dir)
-	case storeID != "" && c.ID == storeID:
-		ok = workspaceStoreComplete(ctx, c, dir)
 	default:
 		// A workspace must retain the receipt across core changes. A failed
 		// inventory check normally schedules repair unless the caller canceled.
@@ -434,9 +432,6 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	}()
 	androidVersion := "37.0 Google Play"
 	what := "adb、Android " + androidVersion + " 系统镜像"
-	if f.o.PlayStore {
-		what += "、Google Play 商店"
-	}
 	if f.o.EngineNext {
 		what = "新引擎的 " + what
 	}
@@ -492,12 +487,6 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	} else {
 		specs = nextComponentCatalogue()
 	}
-	var storeID string
-	if f.darwin() && f.o.PlayStore {
-		store := playStoreCatalogue()
-		storeID = store.ID
-		specs = append(specs, store)
-	}
 	res = &Result{Root: r.Dir, Components: []ComponentResult{}, Downloads: []string{}}
 	if f.o.EngineNext {
 		res.Engine = root.NextEngineName
@@ -506,7 +495,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	for _, c := range specs {
 		cr := ComponentResult{ID: c.ID, Name: c.FetchName}
 		dir := c.Dir(f.sdk)
-		installed, checkErr := f.installed(ctx, c, dir, storeID)
+		installed, checkErr := f.installed(ctx, c, dir)
 		if checkErr != nil {
 			return nil, checkErr
 		}
@@ -578,11 +567,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 			}
 		}
 		f.say("  解压安装…")
-		install := f.install
-		if c.ID == storeID {
-			install = f.installPlayStore
-		}
-		aside, err := install(ctx, c, zipFile)
+		aside, err := f.install(ctx, c, zipFile)
 		if aside != "" {
 			f.asides = append(f.asides, setAsideRel(f.sdk, aside))
 		}

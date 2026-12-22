@@ -4,6 +4,14 @@ import "slices"
 
 func macComponentsHelp(flags []flagSpec) (string, []flagSpec) {
 	args := "[status [--engine next]] | source [auto|googledownloads_cn|tencent|google] | fetch [--engine next] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads]"
+	for i := range flags {
+		switch flags[i].name {
+		case "engine":
+			flags[i].arg, flags[i].help = "next", "只支持 Android 17 新引擎（默认）"
+		case "keep-downloads":
+			flags[i].help = "安装后保留 downloads 中的压缩包（约 2.2 GB）"
+		}
+	}
 	flags = slices.DeleteFunc(flags, func(f flagSpec) bool {
 		switch f.name {
 		case "kernelsu", "play-store", "lkm-sha256", "yes":

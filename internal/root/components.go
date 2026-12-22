@@ -206,7 +206,12 @@ func (c SDKComponent) Dir(sdk string) string { return filepath.Join(sdk, c.Targe
 // Present is the rule of check and components status (AUTO-MAS install_status): every StatusFiles entry is a file in
 // dir, of any size.
 func (c SDKComponent) Present(dir string) bool {
-	if c.StrictRevision && (c.CatalogueRevision != "" || c.ID == "platform-tools") {
+	// Polling checks metadata and file presence. Startup and installation
+	// still require Complete, including the large image digests.
+	if c.CatalogueRevision != "" {
+		return allFiles(dir, c.StatusFiles) && c.MetadataMatches(dir)
+	}
+	if c.StrictRevision && c.ID == "platform-tools" {
 		return c.Complete(dir)
 	}
 	return allFiles(dir, c.StatusFiles)

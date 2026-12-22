@@ -114,3 +114,19 @@ func TestMacOSComponentAdvice(t *testing.T) {
 		}
 	}
 }
+
+func TestDarwinImageStatusIsNotLaunchVerification(t *testing.T) {
+	c := DarwinNextImage()
+	dir := t.TempDir()
+	for _, name := range c.StatusFiles {
+		putFile(t, filepath.Join(dir, name), "placeholder")
+	}
+	putFile(t, filepath.Join(dir, EngineProps), play37Properties)
+	if !c.Present(dir) || c.Complete(dir) {
+		t.Fatal("polling should recognize metadata but launch must reject changed content")
+	}
+	putFile(t, filepath.Join(dir, "package.xml"), "invalid")
+	if c.Present(dir) {
+		t.Fatal("unexpected SDK metadata")
+	}
+}

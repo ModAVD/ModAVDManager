@@ -266,6 +266,7 @@ func init() {
 	if macDetails != "" {
 		componentDetails = macDetails
 		componentsArgs, componentFlags = macComponentsHelp(componentFlags)
+		createSetup = "做完开机设置和首次初始化，"
 		createArgs = strings.Replace(createArgs, " [--data-encryption none]", "", 1)
 	}
 	commands = []*command{
