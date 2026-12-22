@@ -155,65 +155,6 @@ func (s *server) create(ctx context.Context, j *job, b backend, req emu.CreateRe
 	return res, err
 }
 
-// startCreateBatch creates count instances (ModAVD/ModAVD#240): the free indexes are taken now, each as FreeIndex
-// picks it (after the highest, then the gaps; none when fewer are free), and each gets its create job at once, so
-// the activity list shows the queue and each can be cancelled. A job waits for the one before it to end: one at a
-// time, as each create boots its instance for the setup. Before creating it checks the disk holding the instances;
-// a failed or cancelled one does not stop the next. The title, if any, is numbered ("T 1", "T 2" …). 202 with
-// {"jobs": [...]}.
-func (s *server) startCreateBatch(w http.ResponseWriter, req emu.CreateRequest, count int) {
-	indexes, err := s.mgr.FreeIndexes(count)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	for _, i := range indexes {
-		if err := s.checkFree(kindCreate, i); err != nil {
-			writeError(w, err)
-			return
-		}
-	}
-	views := make([]jobView, 0, len(indexes))
-	var prev chan struct{}
-	for k, i := range indexes {
-		r := req
-		r.Index = &i
-		if req.Title != "" {
-			r.Title = fmt.Sprintf("%s %d", req.Title, k+1)
-		}
-		wait, done := prev, make(chan struct{})
-		v, err := s.startJob(kindCreate, i, func(ctx context.Context, j *job, b backend) (any, error) {
-			defer close(done)
-			if wait != nil {
-				s.setProgress(j, jobProgress{Step: "queued", Message: fmt.Sprintf("排队：等实例 %d 新建完", indexes[k-1]), Total: progressTotal})
-				select {
-				case <-wait:
-				case <-ctx.Done():
-					return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
-				}
-			}
-			if err := b.CreateSpaceError(); err != nil {
-				return nil, err
-			}
-			return s.create(ctx, j, b, r)
-		})
-		if err != nil {
-			// a job started on one of the indexes since the check above: the jobs already started still run
-			s.log.Warnf("批量新建只开始了 %d 台，实例 %d 没开始: %s", len(views), i, errs.As(err).Error())
-			if len(views) == 0 {
-				writeError(w, err)
-				return
-			}
-			break
-		}
-		views = append(views, v)
-		prev = done
-	}
-	writeJSON(w, http.StatusAccepted, struct {
-		Jobs []jobView `json:"jobs"`
-	}{views})
-}
-
 func (s *server) handleDeviceOptions(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {

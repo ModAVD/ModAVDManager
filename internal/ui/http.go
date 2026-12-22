@@ -111,6 +111,8 @@ func (s *server) routes() {
 	m.HandleFunc("GET /api/jobs", s.handleJobs)
 	m.HandleFunc("GET /api/jobs/{id}", s.handleJob)
 	m.HandleFunc("POST /api/jobs/{id}/cancel", s.handleCancel)
+	m.HandleFunc("GET /api/create-batches/{id}", s.handleCreateBatchView)
+	m.HandleFunc("POST /api/create-batches/{id}/cancel", s.handleCancelCreateBatch)
 	m.HandleFunc("GET /api/events", s.handleEvents)
 	m.HandleFunc("GET /api/update", s.handleUpdateGet)
 	m.HandleFunc("POST /api/update/check", s.handleUpdateCheck)

@@ -37,13 +37,69 @@ const isBoot = (j) => j.kind === 'start';
 // wraps an API action: errors become a toast with the message and advice
 const safe = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toastError(e); } };
 
+// The batch and each member can reach this window through a POST, GET or a job event. Keep the full membership
+// separately from the bounded recent-job list, so earlier completed members do not disappear from the counts.
+function createBatch(id) {
+  let b = S.createBatches.get(id);
+  if (!b) S.createBatches.set(id, (b = { id, jobs: new Map(), loaded: false, readAttempted: false, reading: false,
+    cancelRequested: false, cancelPending: false }));
+  return b;
+}
+
+export function onCreateBatch(v) {
+  if (!v?.batch_id || !Array.isArray(v.jobs)) return;
+  const b = createBatch(v.batch_id);
+  b.loaded = true;
+  b.cancelRequested ||= v.cancel_requested === true;
+  for (const j of v.jobs) onJob(j);
+  update();
+}
+
+// Recover whole-batch membership on reload and after a lost event stream. GET responses never undo a cancel.
+export async function loadCreateBatch(id) {
+  const b = S.createBatches.get(id);
+  if (!b || b.reading || b.readAttempted) return;
+  b.readAttempted = true;
+  b.reading = true;
+  try { onCreateBatch(await api.get(`/api/create-batches/${encodeURIComponent(id)}`)); } catch { /* retry on reconnect */ }
+  finally { b.reading = false; }
+}
+
+export function refreshCreateBatchReads() {
+  for (const b of S.createBatches.values()) {
+    if (!b.loaded) b.readAttempted = false;
+    // Repair missing terminal events or a cancel accepted while this window was disconnected.
+    if (b.loaded && [...b.jobs.values()].some(j => j.state === 'running')) {
+      b.readAttempted = false;
+      void loadCreateBatch(b.id);
+    }
+  }
+  update();
+}
+
+export async function cancelCreateBatch(id) {
+  const b = S.createBatches.get(id);
+  if (!b || b.cancelRequested || b.cancelPending || ![...b.jobs.values()].some(j => j.state === 'running')) return;
+  b.cancelPending = true;
+  update();
+  try { onCreateBatch(await api.post(`/api/create-batches/${encodeURIComponent(id)}/cancel`)); }
+  catch (e) { if (!b.cancelRequested) toastError(e); }
+  finally { b.cancelPending = false; update(); }
+}
+
 // Job snapshots come from POST responses and from the event stream in either order: an older one never wins.
 export function onJob(job) {
   if (!job || !job.id) return;
-  const prev = S.jobs.get(job.id);
+  const b = job.kind === 'create' && job.batch_id ? createBatch(job.batch_id) : null;
+  const prev = S.jobs.get(job.id) || b?.jobs.get(job.id);
+  if (b && job.batch_cancel_requested && !b.cancelRequested) { b.cancelRequested = true; update(); }
   const sameProgressScale = job.kind !== 'update' || prev?.progress?.step === job.progress?.step;
+  // A batch member moves once from the queue to active, regardless of the progress percentages on either side.
+  const admitted = b && prev?.batch_stage === 'queued' && job.batch_stage === 'active';
   if (prev && job.state === 'running' && (prev.state !== 'running' ||
-      (prev.progress && (!job.progress || (sameProgressScale && job.progress.done < prev.progress.done))))) return;
+      (b && prev.batch_stage === 'active' && job.batch_stage === 'queued') ||
+      (!admitted && prev.progress && (!job.progress || (sameProgressScale && job.progress.done < prev.progress.done))))) return;
+  if (b) b.jobs.set(job.id, job);
   S.jobs.set(job.id, job);
   // components were just installed: 组件 and its chip in the top bar read the root again (the server dropped its cached check)
   if (job.kind === 'components' && job.state === 'done' && prev && prev.state === 'running') runCheck(true);
@@ -52,6 +108,10 @@ export function onJob(job) {
   if (S.jobs.size > 80) {
     const old = [...S.jobs.values()].filter((j) => j.state !== 'running').sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
     for (const j of old.slice(0, S.jobs.size - 80)) S.jobs.delete(j.id);
+    for (const [id, batch] of S.createBatches) {
+      if (batch === b || batch.cancelPending || batch.reading) continue;
+      if (![...batch.jobs.values()].some(j => j.state === 'running' || S.jobs.has(j.id))) S.createBatches.delete(id);
+    }
   }
   update();
 }

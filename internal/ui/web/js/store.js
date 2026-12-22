@@ -5,6 +5,7 @@ export const S = {
   list: null, // ListResult; null until the first load
   loadError: null, // ApiError when the first load failed
   jobs: new Map(), // id -> Job
+  createBatches: new Map(), // id -> the create jobs and aggregate cancel request for that batch
   watch: new Set(), // job ids started from this window (toast when they finish)
   logs: [], // {time, level, msg, job_id}
   check: null, // CheckResult

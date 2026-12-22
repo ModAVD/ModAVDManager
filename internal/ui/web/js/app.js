@@ -6,6 +6,7 @@ import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI, toast, radioRow } from './ui.js';
 import { initGrid, renderGrid, summaryParts, setView } from './cards.js';
+import { renderCreateBatches } from './create-batches.js';
 import { setBootGateOpeners } from './bootgate.js';
 import { maybeShowClassicHint } from './classic-hint.js';
 import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
@@ -138,6 +139,7 @@ function render() {
   $('viewSeg').hidden = none || !!failed;
   $('summary').hidden = none;
   $('grid').hidden = !!failed || none;
+  renderCreateBatches($('createBatches'));
   renderGrid();
   if (failed && failBox.err !== S.loadError) {
     failBox.err = S.loadError;
@@ -177,7 +179,10 @@ update();
 setTimeout(update, 4100);
 
 // ---- data
-const loadJobs = () => api.get('/api/jobs').then((r) => { for (const j of r.jobs || []) A.onJob(j); }).catch(() => {});
+const loadJobs = () => api.get('/api/jobs').then((r) => {
+  for (const j of r.jobs || []) A.onJob(j);
+  A.refreshCreateBatchReads();
+}).catch(() => {});
 api.get('/api/info').then((info) => { S.info = info; update(); }).catch(() => {});
 A.loadInstances();
 loadJobs();

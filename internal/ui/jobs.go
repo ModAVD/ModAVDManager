@@ -150,16 +150,19 @@ type jobProgress struct {
 
 // jobView is the Job of API.md.
 type jobView struct {
-	ID         string       `json:"id"`
-	Kind       string       `json:"kind"`
-	Index      int          `json:"index"`
-	State      string       `json:"state"`
-	CreatedAt  string       `json:"created_at"`
-	FinishedAt string       `json:"finished_at"`
-	Progress   *jobProgress `json:"progress"`
-	Result     any          `json:"result"`
-	Error      *errorBody   `json:"error"`
-	Warnings   []string     `json:"warnings"`
+	BatchID              string       `json:"batch_id,omitempty"`
+	BatchStage           string       `json:"batch_stage,omitempty"`
+	BatchCancelRequested bool         `json:"batch_cancel_requested,omitempty"`
+	ID                   string       `json:"id"`
+	Kind                 string       `json:"kind"`
+	Index                int          `json:"index"`
+	State                string       `json:"state"`
+	CreatedAt            string       `json:"created_at"`
+	FinishedAt           string       `json:"finished_at"`
+	Progress             *jobProgress `json:"progress"`
+	Result               any          `json:"result"`
+	Error                *errorBody   `json:"error"`
+	Warnings             []string     `json:"warnings"`
 }
 
 // job: view is guarded by jobTable.mu; cancel and done never change.
@@ -171,6 +174,7 @@ type job struct {
 	progressStage string
 	progressName  string
 	updatePhase   updateAdmission // guarded by jobTable.mu
+	createBatch   *createBatch    // set before publishing the job
 }
 
 type updateAdmission uint8
@@ -197,6 +201,9 @@ type jobTable struct {
 // snapshot copies the view (caller holds mu).
 func (j *job) snapshot() jobView {
 	v := j.view
+	if j.createBatch != nil {
+		v.BatchCancelRequested = j.createBatch.cancelRequested
+	}
 	v.Warnings = slices.Clone(j.view.Warnings)
 	if v.Progress != nil {
 		p := *v.Progress
@@ -360,10 +367,12 @@ func (s *server) instanceBusy(i int) error {
 	return s.checkFree("", i)
 }
 
-// prune keeps the newest maxJobs; running jobs are never dropped.
+// prune keeps the newest maxJobs; keep every member of an unfinished create batch for reconnects.
 func (t *jobTable) prune() {
 	for len(t.list) > maxJobs {
-		k := slices.IndexFunc(t.list, func(j *job) bool { return j.view.State != stateRunning })
+		k := slices.IndexFunc(t.list, func(j *job) bool {
+			return j.view.State != stateRunning && (j.createBatch == nil || j.createBatch.remaining == 0)
+		})
 		if k < 0 {
 			return
 		}
@@ -381,6 +390,20 @@ func (s *server) startJob(kind string, i int, fn jobFunc) (jobView, error) {
 		s.jobs.mu.Unlock()
 		return jobView{}, err
 	}
+	j, ctx := s.registerJobLocked(kind, i)
+	s.jobs.prune()
+	view := j.snapshot()
+	s.jobs.mu.Unlock()
+
+	b := s.newBackend(logx.New(s.jobLogSink(j)))
+	s.logJobStart(view)
+	s.publishJob(view, true)
+	go s.runJob(ctx, j, b, fn)
+	return view, nil
+}
+
+// registerJobLocked adds an admitted job; callers must hold jobs.mu and publish it before running it.
+func (s *server) registerJobLocked(kind string, i int) (*job, context.Context) {
 	s.jobs.seq++
 	ctx, cancel := context.WithCancelCause(s.jobCtx)
 	j := &job{
@@ -396,15 +419,11 @@ func (s *server) startJob(kind string, i int, fn jobFunc) (jobView, error) {
 		done:   make(chan struct{}),
 	}
 	s.jobs.list = append(s.jobs.list, j)
-	s.jobs.prune()
-	view := j.snapshot()
-	s.jobs.mu.Unlock()
+	return j, ctx
+}
 
-	b := s.newBackend(logx.New(s.jobLogSink(j)))
-	s.log.Infof("[%s] 开始%s%s", view.ID, kindLabel(kind), strings.TrimSpace(jobTarget(i)))
-	s.publishJob(view, true)
-	go s.runJob(ctx, j, b, fn)
-	return view, nil
+func (s *server) logJobStart(v jobView) {
+	s.log.Infof("[%s] 开始%s%s", v.ID, kindLabel(v.Kind), strings.TrimSpace(jobTarget(v.Index)))
 }
 
 // jobTarget is what a job works on, for the log lines: "实例 3 " (with the space the lines had), nothing for a root
@@ -470,6 +489,14 @@ func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 	}
 	v.Error = newErrorBody(err)
 	view := j.snapshot()
+	if batch := j.createBatch; batch != nil {
+		batch.remaining--
+		if batch.remaining == 0 {
+			s.jobs.prune()
+		}
+		// Keep this member's stream ordered with a racing batch cancellation.
+		s.publishJob(view, true)
+	}
 	s.jobs.mu.Unlock()
 	if sdkJob(view.Kind) {
 		s.check.mu.Lock()
@@ -486,7 +513,9 @@ func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 	default:
 		s.log.Warnf("[%s] %s%s失败: %s", view.ID, kindLabel(view.Kind), jobTarget(view.Index), errs.As(err).Error())
 	}
-	s.publishJob(view, true)
+	if j.createBatch == nil {
+		s.publishJob(view, true)
+	}
 }
 
 // publishJob sends the job event; refresh also asks for a fresh instance list (a job step changes instance state).
@@ -504,9 +533,7 @@ func (s *server) setProgress(j *job, p jobProgress) {
 		return
 	}
 	j.view.Progress = &p
-	view := j.snapshot()
-	s.jobs.mu.Unlock()
-	s.publishJob(view, true)
+	s.publishJobUpdateAndUnlock(j, true)
 }
 
 func (s *server) setDiagProgress(j *job, p DiagProgress) {
@@ -537,9 +564,20 @@ func (s *server) progressFn(j *job) func(emu.Progress) {
 func (s *server) addWarning(j *job, msg string) {
 	s.jobs.mu.Lock()
 	j.view.Warnings = append(j.view.Warnings, msg)
-	view := j.snapshot()
+	s.publishJobUpdateAndUnlock(j, false)
+}
+
+// publishJobUpdateAndUnlock releases jobs.mu after snapshotting. Batch updates are sent while locked so
+// an older progress message cannot replace the cancel or completion event.
+func (s *server) publishJobUpdateAndUnlock(j *job, refresh bool) {
+	v := j.snapshot()
+	if j.createBatch != nil {
+		s.publishJob(v, refresh)
+	}
 	s.jobs.mu.Unlock()
-	s.publishJob(view, false)
+	if j.createBatch == nil {
+		s.publishJob(v, refresh)
+	}
 }
 
 // jobLogSink: the job's messages go to the file log (tagged with the job id) and the event streams; warnings and
@@ -596,7 +634,13 @@ func (s *server) cancelJob(id string) (jobView, error) {
 		return jobView{}, errs.New(errs.Busy, "已经交给命令行换上新版，换好后会自动重新打开管理器")
 	}
 	if running {
-		j.cancel(nil)
+		if j.view.BatchStage == batchQueued {
+			s.skipQueuedCreateLocked(j)
+			s.publishJob(j.snapshot(), true)
+			s.jobs.prune()
+		} else {
+			j.cancel(nil)
+		}
 	}
 	s.jobs.mu.Unlock()
 	if running {
