@@ -31,6 +31,7 @@ class Element {
   }
   addEventListener(event, fn) { this.listeners.set(event, fn); }
   click() { return this.listeners.get('click')?.(); }
+  querySelectorAll() { return []; }
 }
 const noop = () => {};
 const stubsFor = (get, post, errors, details) => ({
@@ -39,13 +40,42 @@ const stubsFor = (get, post, errors, details) => ({
   'panels.js': { openActivity: id => details.push(id), runCheck: noop },
 });
 async function harness({ get = () => Promise.reject(new Error('no fixture GET')),
-  post = () => Promise.reject(new Error('no fixture POST')) } = {}) {
+  post = () => Promise.reject(new Error('no fixture POST')), withApp = false } = {}) {
   const errors = [];
   const details = [];
   const stubs = stubsFor(get, post, errors, details);
-  const context = vm.createContext({ requestAnimationFrame() {}, document: {
-    createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
-  } });
+  const ids = new Map();
+  let events;
+  if (withApp) {
+    const otherModules = {
+      'cards.js': ['initGrid', 'renderGrid', 'summaryParts', 'setView'],
+      'bootgate.js': ['setBootGateOpeners'],
+      'classic-hint.js': ['maybeShowClassicHint'],
+      'forms.js': ['openCreate', 'openSettings', 'openDelete', 'openDeleteMany'],
+      'diagnostics.js': ['openComponentFetch'],
+      'proxy.js': ['openProxy'],
+      'viewer.js': ['openViewer', 'openLogs'],
+      'update.js': ['loadUpdate', 'onUpdate', 'renderUpdateChip'],
+      'settings-page.js': ['openManagerSettings'],
+    };
+    for (const [name, exports] of Object.entries(otherModules)) stubs[name] = Object.fromEntries(exports.map(key => [key, noop]));
+    Object.assign(stubs['api.js'], { connectEvents: handlers => { events = handlers; return { reconnect: noop }; } });
+    Object.assign(stubs['ui.js'], { initUI: noop, radioRow: (_el, pick) => pick });
+    Object.assign(stubs['panels.js'], { openFeedback: noop, openComponents: noop, renderComponentsChip: noop, renderFeedbackChip: noop });
+    stubs['theme.js'] = { normalTheme: () => 'system', syncTheme: noop };
+  }
+  const context = vm.createContext({
+    URLSearchParams, location: { search: '?theme=system' }, window: {},
+    requestAnimationFrame: noop, addEventListener: noop, setTimeout: noop, clearTimeout: noop,
+    document: {
+      body: new Element('body'), documentElement: { dataset: {} },
+      createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
+      getElementById(id) {
+        if (!ids.has(id)) ids.set(id, new Element('div'));
+        return ids.get(id);
+      },
+    },
+  });
   const cache = new Map();
   async function load(spec) {
     const name = spec.replace(/^\.\//, '');
@@ -63,8 +93,9 @@ async function harness({ get = () => Promise.reject(new Error('no fixture GET'))
   }
   const view = await load('create-batches.js');
   await view.evaluate();
+  if (withApp) await (await load('app.js')).evaluate();
   const parent = new Element('div');
-  return { parent, errors, details, view: view.namespace, actions: cache.get('actions.js').namespace,
+  return { parent, errors, details, events, view: view.namespace, actions: cache.get('actions.js').namespace,
     state: cache.get('store.js').namespace.S, render: () => view.namespace.renderCreateBatches(parent),
     row: batch => parent.nodes.find(el => el.getAttribute('data-batch-id') === batch) };
 }
@@ -209,4 +240,61 @@ test('a transient batch read failure never reports a partial snapshot as finishe
   assert.match(status(h.row('reconnect')), /正在依次新建 3 台实例.*已完成 1 台 · 正在新建 1 台 · 排队 1 台/);
   assert.deepEqual(reads, ['/api/create-batches/reconnect', '/api/create-batches/reconnect']);
   assert.deepEqual(posts, []);
+});
+
+test('first SSE open catches batches created after the initial snapshot without overwriting newer events', async () => {
+  const snapshot = pending();
+  let lists = 0;
+  const older = member('j1', 'missing', 'running', 'queued');
+  const other = member('j2', 'dispatched', 'running', 'active', { progress: { done: 3, step: 'boot' } });
+  const fresh = { ...other, warnings: ['new stream warning'] };
+  const h = await harness({ withApp: true, get: (p) => {
+    if (p === '/api/jobs') return ++lists === 1 ? Promise.resolve({ jobs: [] }) : snapshot.promise;
+    if (p === '/api/create-batches/missing') return Promise.resolve(envelope('missing', [older]));
+    if (p === '/api/create-batches/dispatched') return Promise.resolve(envelope('dispatched', [fresh]));
+    return Promise.resolve({});
+  }});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(lists, 1);
+  assert.equal(h.state.createBatches.size, 0);
+  // Another tab created both batches between the initial read and the stream subscription.
+  h.events.open();
+  assert.equal(lists, 2);
+  h.events.job(fresh);
+  snapshot.resolve({ jobs: [older, other] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.state.jobs.get(other.id).warnings, fresh.warnings);
+  h.render();
+  assert.ok(h.row('missing'), 'recover the entire batch that received no live event');
+});
+
+test('a late initial jobs reply cannot overwrite the first-stream snapshot', async () => {
+  const initial = pending();
+  let lists = 0;
+  const old = member('j1', 'overlap', 'running', 'active');
+  const fresh = { ...old, warnings: ['first-stream snapshot'] };
+  const h = await harness({ withApp: true, get: p => {
+    if (p === '/api/jobs') return ++lists === 1 ? initial.promise : Promise.resolve({ jobs: [fresh] });
+    return Promise.resolve({});
+  }});
+  h.events.open();
+  await new Promise(resolve => setImmediate(resolve));
+  initial.resolve({ jobs: [old] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.state.jobs.get(old.id).warnings, fresh.warnings);
+});
+
+test('a detail response does not overwrite events received while waiting for it', async () => {
+  const detail = pending();
+  const h = await harness({ get: () => detail.promise });
+  const old = member('j1', 'details', 'running', 'active', { progress: { done: 4, step: 'boot' } });
+  const fresh = { ...old, warnings: ['live warning'] };
+  const missing = member('j2', 'details', 'running', 'queued');
+  h.actions.onJob(old);
+  h.render(); // begin request
+  h.actions.onJob(fresh);
+  detail.resolve(envelope('details', [old, missing]));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.state.jobs.get(old.id).warnings, fresh.warnings);
+  assert.equal(h.state.createBatches.get('details').jobs.size, 2);
 });

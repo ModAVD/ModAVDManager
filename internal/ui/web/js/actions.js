@@ -46,12 +46,12 @@ function createBatch(id) {
   return b;
 }
 
-export function onCreateBatch(v) {
+export function onCreateBatch(v, before) {
   if (!v?.batch_id || !Array.isArray(v.jobs)) return;
   const b = createBatch(v.batch_id);
   b.loaded = true;
   b.cancelRequested ||= v.cancel_requested === true;
-  for (const j of v.jobs) onJob(j);
+  for (const j of v.jobs) if (!before || before.get(j.id) === b.jobs.get(j.id)) onJob(j);
   update();
 }
 
@@ -61,7 +61,8 @@ export async function loadCreateBatch(id) {
   if (!b || b.reading || b.readAttempted) return;
   b.readAttempted = true;
   b.reading = true;
-  try { onCreateBatch(await api.get(`/api/create-batches/${encodeURIComponent(id)}`)); } catch { /* retry on reconnect */ }
+  const before = new Map(b.jobs);
+  try { onCreateBatch(await api.get(`/api/create-batches/${encodeURIComponent(id)}`), before); } catch { /* retry on reconnect */ }
   finally { b.reading = false; }
 }
 
