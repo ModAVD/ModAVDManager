@@ -915,7 +915,7 @@ func formatComponents(w io.Writer, data any) {
 			}
 			fmt.Fprintln(w, line)
 		}
-		if r.Next == nil && root.CurrentPlatform().ManualSDKAdvice() == "" {
+		if r.Next == nil && !engine.NextOnlyHost() {
 			fmt.Fprintln(w, playStoreStateLine(r.PlayStore))
 			fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
 		}

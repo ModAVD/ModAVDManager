@@ -990,9 +990,6 @@ const ClassicCreationRetired = "不再支持新建安卓 14 实例，已有的�
 // NewInstanceSpec applies the host default only to new instances.
 func NewInstanceSpec(k engine.Kind) (engine.Spec, error) {
 	spec, reason := engine.HostPolicy().Select(k)
-	if reason == engine.CreationRetired {
-		return engine.Spec{}, errs.New(errs.Usage, ClassicCreationRetired)
-	}
 	return checkedEngineSpec(k, spec, reason)
 }
 
@@ -1033,6 +1030,8 @@ func checkedEngineSpec(k engine.Kind, spec engine.Spec, reason engine.Refusal) (
 	switch reason {
 	case engine.Allowed:
 		return spec, nil
+	case engine.CreationRetired:
+		return engine.Spec{}, errs.New(errs.Usage, ClassicCreationRetired)
 	case engine.UnknownEngine:
 		return engine.Spec{}, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", k)
 	case engine.PreviewDisabled:

@@ -117,13 +117,13 @@ const KernelSUDir = "kernelsu"
 // KernelSUName is the KernelSU component's name.
 const KernelSUName = "KernelSU"
 
-// PlayStoreComponent is the optional Google Play Store (package playstore): the store and the Google-signed Play
-// services, GSF and Partner Setup taken out of Google's Play image of the same release, kept in <sdk>\playstore. It is
-// not in SDKComponents, so check, components status and AUTO-MAS never count it as missing. macOS can fetch it;
-// Windows keeps the archive facts to verify an explicitly supplied local import, not to fetch it. Complete pins every
-// file's SHA-256. ExtractedBytes counts the staging image and extracted files; on hosts without a catalogue URL is empty.
+// PlayStoreComponent describes the built-in image on Apple Silicon. Only
+// Classic Windows can import a separate, pinned set of store files.
 func PlayStoreComponent() SDKComponent {
-	p := playstore.CurrentProfile()
+	if CurrentPlatform().AppleSilicon() {
+		return DarwinNextImage()
+	}
+	p := playstore.WindowsProfile()
 	files := make([]string, len(p.Files))
 	hashes := map[string]string{}
 	for k, f := range p.Files {
@@ -133,21 +133,12 @@ func PlayStoreComponent() SDKComponent {
 	c := SDKComponent{ID: "play-store", Name: PlayStoreName,
 		FetchName: "Google Play 商店（取自 Android 14 Google Play x86_64 镜像 r14）", Version: p.Revision,
 		Target: PlayStoreDir, StatusFiles: files, KeyFiles: files, KeyHashes: hashes}
-	darwin := runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"
-	if runtime.GOOS == "windows" || darwin {
+	if runtime.GOOS == "windows" {
 		c.URL, c.Size, c.SHA1, c.ArchiveRoot = p.ImageURL, p.ImageSize, p.ImageSHA1, p.ArchiveRoot
 		c.SHA256, c.ZipName = p.ImageSHA256, p.ZipName
 		c.ExtractedBytes = p.ImageMemberSize + p.ExtractedBytes()
 		c.Properties = "Pkg.Desc=Google Play Store, Google Play services, GSF and Partner Setup from " +
 			"system-images;android-" + p.API + ";google_apis_playstore;" + p.ABI + ".\nPkg.Revision=" + p.Revision + "\n"
-	}
-	if darwin {
-		c.FetchName = "Google Play 商店（取自 Android 15 Google Play arm64-v8a 镜像 r9）"
-		c.LicenseID, c.LicenseManifest = "android-sdk-arm-dbt-license", "sys-img/google_apis_playstore/sys-img2-3.xml"
-		c.LicenseSHA256 = "0682da42e0ca119ce29503c265587f8ae17277094f9262b54c1d2bb99557c6f5"
-		c.RequiredProperties = map[string]string{"SystemImage.Abi": p.ABI, "AndroidVersion.ApiLevel": p.API,
-			"SystemImage.TagId": "google_apis_playstore"}
-		c.Properties += "SystemImage.Abi=" + p.ABI + "\nAndroidVersion.ApiLevel=" + p.API + "\nSystemImage.TagId=google_apis_playstore\n"
 	}
 	return c
 }
@@ -178,33 +169,35 @@ func SDKComponents() []SDKComponent {
 // package. SHA-1 and license identities come from Google's repository XML;
 // SHA-256 pins also bind the bytes of the independently verified archives.
 func DarwinComponents() []SDKComponent {
+	return []SDKComponent{DarwinPlatformTools(), DarwinNextImage()}
+}
+
+// DarwinPlatformTools pins the adb used for both isolated transports.
+func DarwinPlatformTools() SDKComponent {
 	const adb = "adb"
-	return []SDKComponent{
-		{
-			ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Version: "37.0.1",
-			Target: "platform-tools", StatusFiles: []string{adb},
-			URL: "platform-tools_r37.0.1-darwin.zip", Size: 16110554,
-			SHA1:        "6ae73f4de6452dc57e62ec02b68eed92a4c21661",
-			SHA256:      "ee39ad5967e95c2a07f04dbcbde96b1a0c916ba376096db5d2f498b7727a5d1d",
-			ArchiveRoot: "platform-tools", KeyFiles: []string{adb, "lib64/libc++.dylib"},
-			KeyHashes: map[string]string{
-				adb:                  "1811e253b21b12cbfda7201ebaf86c10e7ddcb5c606a7a81f7c82b4c429c2d3b",
-				"lib64/libc++.dylib": "861dfb2d769b81267c118cb061aab1b2637686363a2ecf162411774fa6a37faf",
-			},
-			Executables: []string{adb}, ExtractedBytes: 60000000, StrictRevision: true,
-			Properties: "Pkg.UserSrc=false\nPkg.Revision=37.0.1\n",
-			LicenseID:  "android-sdk-license", LicenseManifest: "repository2-3.xml",
-			LicenseSHA256: "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16",
+	return SDKComponent{
+		ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Version: "37.0.1",
+		Target: "platform-tools", StatusFiles: []string{adb},
+		URL: "platform-tools_r37.0.1-darwin.zip", Size: 16110554,
+		SHA1:        "6ae73f4de6452dc57e62ec02b68eed92a4c21661",
+		SHA256:      "ee39ad5967e95c2a07f04dbcbde96b1a0c916ba376096db5d2f498b7727a5d1d",
+		ArchiveRoot: "platform-tools", KeyFiles: []string{adb, "lib64/libc++.dylib"},
+		KeyHashes: map[string]string{
+			adb:                  "1811e253b21b12cbfda7201ebaf86c10e7ddcb5c606a7a81f7c82b4c429c2d3b",
+			"lib64/libc++.dylib": "861dfb2d769b81267c118cb061aab1b2637686363a2ecf162411774fa6a37faf",
 		},
-		DarwinNextImage(),
+		Executables: []string{adb}, ExtractedBytes: 60000000, StrictRevision: true,
+		Properties: "Pkg.UserSrc=false\nPkg.Revision=37.0.1\n",
+		LicenseID:  "android-sdk-license", LicenseManifest: "repository2-3.xml",
+		LicenseSHA256: "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16",
 	}
 }
 
 // Dir is the component's directory in the SDK sdk.
 func (c SDKComponent) Dir(sdk string) string { return filepath.Join(sdk, c.Target) }
 
-// Present is the rule of check and components status (AUTO-MAS install_status): every StatusFiles entry is a file in
-// dir, of any size.
+// Present checks status files for polling. Pinned Darwin images also require
+// matching metadata, and platform tools must pass their executable checks.
 func (c SDKComponent) Present(dir string) bool {
 	// Polling checks metadata and file presence. Startup and installation
 	// still require Complete, including the large image digests.

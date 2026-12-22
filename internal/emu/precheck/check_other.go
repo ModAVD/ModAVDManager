@@ -8,7 +8,7 @@ import (
 	"modavd/internal/root"
 )
 
-func (c *Checker) platformCheckItems() []CheckItem { return nil }
+func (c *Checker) platformCheckItems(_ bool) []CheckItem { return nil }
 
 func (c *Checker) graphicsItem(ctx context.Context, useCache bool) CheckItem {
 	// Only Windows implements the child probe. A missing Linux probe

@@ -1738,5 +1738,6 @@
   "无法确认实例 %d 仍是这次启动的模拟器": "Could not verify the emulator process for this start of instance %d",
   "游戏会话需要带窗口启动并指定应用": "A game session requires a window and an app to start",
   "当前环境不支持带窗口启动游戏": "This environment cannot start a game in a window",
-  "未能确认模拟器窗口，未启动游戏": "Could not verify the emulator window. The game was not started."
+  "未能确认模拟器窗口，未启动游戏": "Could not verify the emulator window. The game was not started.",
+  "Android 17 Google Play ARM64 镜像的文件或版本信息与已验证的 r08 不符": "The Android 17 Google Play ARM64 image files or metadata differ from the verified r08 archive"
 }

@@ -239,7 +239,7 @@ Send `{"enabled":false,"server":""}` with `PUT` to clear the address and turn of
 
 ### Google Play store `PlayStoreStatus`, `PlayStoreImportResult`, `PlayStoreResult`
 
-On Apple Silicon macOS, component download / import uses API35 Google Play ARM64 r9, archive `arm64-v8a-35_r09.zip`; installing and removing inside an instance still returns `unsupported`. Classic on Windows uses API34 x86_64 r14. `PlayStoreStatus` adds `archive` (the name of the official archive that can be imported), `download_bytes` (the archive size) and `install_supported` (whether the current host already supports installing and removing in instances); the UI shows sizes, import hints and the capability boundary according to these fields. On macOS, `ready` also checks the ABI, API and image type in `source.properties`, which still does not replace the digest verification at import / download time.
+On Apple Silicon macOS, the Android 17 Google Play ARM64 image includes the store. In `PlayStoreStatus`, `archive` and `download_bytes` describe the image, `ready` checks its files and revision, and `install_supported` is false. Separate imports return `unsupported` before reading an upload. Classic on Windows still accepts the API 34 x86_64 r14 store files.
 
 On Classic, the store is optional. Import the five files yourself (the download is retired on Windows; files downloaded before keep working). The manager keeps them in `sdk\playstore\` for installation into individual Classic instances on request.
 
