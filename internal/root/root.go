@@ -229,7 +229,7 @@ const (
 	GuestPatchDir       = "guest-patches"
 	ManifestFile        = "modavd-manifest.json"
 	SystemImageDir      = `system-images\android-34\google_apis\x86_64`
-	MacOSSystemImageDir = "system-images/android-35/google_apis/arm64-v8a"
+	MacOSSystemImageDir = "system-images/android-37.0/google_apis_playstore/arm64-v8a"
 	ImeAPKName          = "modavd-ime.apk"
 	InstallerAPKName    = "installerx-revived.apk"
 )
@@ -349,7 +349,7 @@ func (r *Root) CoreID() string      { return r.coreID }
 // the source of adb and system images even when the core is stored separately.
 func (r *Root) CoreDir() string {
 	if r.coreDir != "" {
-		return r.coreDir
+		return filepath.Join(r.coreDir, "emulator")
 	}
 	return filepath.Join(r.RuntimeSDK(), "emulator")
 }
@@ -886,7 +886,7 @@ const (
 	PlatformToolsName    = "平台工具（adb）"
 	EmulatorName         = "Android 模拟器（emulator）"
 	SystemImageName      = "系统镜像 Android 14 Google APIs x86_64"
-	MacOSSystemImageName = "系统镜像 Android 15 Google APIs arm64-v8a"
+	MacOSSystemImageName = "系统镜像 Android 17 Google Play arm64-v8a"
 	LauncherName         = "应用列表桌面"
 	ImeName              = "宿主输入法 org.modavd.ime"
 	InstallerName        = "应用安装器 InstallerX-Revived"
@@ -986,13 +986,18 @@ func (r *Root) Components() []ComponentStatus {
 		emulator.Installed = true
 	}
 	var extra []ComponentStatus
-	if CurrentPlatform().Linux() {
+	if p := CurrentPlatform(); p.SDKEngine() == NextEngineName {
 		// Preview is the only launchable engine. Keep the SDK dependency
 		// and optional standalone window visible in components status.
 		emulator.ID, emulator.Name = "emulator-sdk", "Android Emulator SDK 37.3.10"
-		extra = []ComponentStatus{emulator, r.nextWindowStatus(r.WindowProgramLayout())}
-		emulator = ComponentStatus{ID: "emulator", Name: "Android Emulator Preview " + LinuxPreviewVersion,
-			LocalSDK: local, Version: r.EmulatorVersionFor(NextEngineName), Installed: r.LinuxPreviewReady()}
+		extra = []ComponentStatus{emulator}
+		if p.Linux() {
+			extra = append(extra, r.nextWindowStatus(r.WindowProgramLayout()))
+		} else {
+			extra[0].Installed = extra[0].Installed && darwinSDKTools(r.CoreDir())
+		}
+		emulator = ComponentStatus{ID: "emulator", Name: "Android Emulator Preview " + StockPreviewVersion,
+			LocalSDK: local, Version: r.EmulatorVersionFor(NextEngineName), Installed: r.StockPreviewReady()}
 	}
 	launcher := r.launcherStatus()
 	rows := []ComponentStatus{
@@ -1054,7 +1059,7 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 
 func (r *Root) EmulatorPresent() bool {
 	dir := r.CoreDir()
-	if CurrentPlatform().Linux() && !executableFile(filepath.Join(dir, "qemu-img")) {
+	if CurrentPlatform().SDKEngine() == NextEngineName && !executableFile(filepath.Join(dir, "qemu-img")) {
 		return false
 	}
 	return allFiles(dir, keyFiles["emulator"])
@@ -1064,9 +1069,7 @@ func (r *Root) EmulatorPresent() bool {
 // support is experimental. Windows still requires the ModAVD build.
 func OfficialEmulatorVersionSupported(version string) bool {
 	switch CurrentPlatform().MirrorOS {
-	case "macos":
-		return version == "37.2.13" || version == "37.2.13.0"
-	case "linux":
+	case "macos", "linux":
 		return version == "37.3.10" || version == "37.3.10.0"
 	}
 	return false
@@ -1074,7 +1077,7 @@ func OfficialEmulatorVersionSupported(version string) bool {
 
 // EmulatorSelfBuilt: present and qemu-system-x86_64-headless.exe contains SelfBuiltMark.
 func (r *Root) EmulatorSelfBuilt() bool {
-	return !CurrentPlatform().Linux() && r.EmulatorPresent() && HasSelfBuiltMark(r.QemuHeadlessExe())
+	return CurrentPlatform().SDKEngine() == ClassicEngineName && r.EmulatorPresent() && HasSelfBuiltMark(r.QemuHeadlessExe())
 }
 
 // selfBuiltChunk is the read size of the mark scan (a variable so tests can exercise chunk borders).

@@ -16,3 +16,16 @@ func rootCandidates(exe string) []string {
 	}
 	return candidates
 }
+
+// Google seals the entire emulator directory. Adding engine-next inside it
+// invalidates the resource signature. A native program lease covers both.
+func (r *Root) nextParentDir() string {
+	if r.coreDir != "" {
+		return r.coreDir
+	}
+	return r.RuntimeSDK()
+}
+
+func (r *Root) StockPreviewReady() bool {
+	return r.EmulatorPresentFor(NextEngineName) && darwinProgramFiles(r.EngineEmulatorDir())
+}

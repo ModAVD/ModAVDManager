@@ -47,6 +47,10 @@ func (c *Checker) platformCheckItems() []CheckItem {
 		it.Reason = fmt.Sprintf("系统镜像 API 为 %s，当前平台需要 %s", level, p.TargetAPI)
 		return []CheckItem{it}
 	}
+	if !root.DarwinNextImage().Complete(filepath.Dir(props)) {
+		it.Reason = "Android 17 Google Play ARM64 镜像的文件、摘要或版本信息与已验证的 r08 不符"
+		return []CheckItem{it}
+	}
 	it.OK, it.Reason, it.Advice = checkOK(true), "Apple Silicon / arm64-v8a / "+p.TargetAPI, ""
 	return []CheckItem{it}
 }

@@ -54,9 +54,7 @@
   "用 --root 指定根目录（里面有 sdk 文件夹和 mas-avd.json），或设置环境变量 %v": "Use --root to give the root folder (it has an sdk folder and mas-avd.json), or set the environment variable %v",
   "窗口程序": "Window program",
   "系统镜像 Android 14 Google APIs x86_64": "System image Android 14 Google APIs x86_64",
-  "系统镜像 Android 15 Google APIs arm64-v8a": "System image Android 15 Google APIs arm64-v8a",
   "系统镜像 Android 37.0 Google Play x86_64": "Android 37.0 Google Play x86_64 system image",
-  "系统镜像（Android 15 Google APIs arm64-v8a）": "System image (Android 15 Google APIs arm64-v8a)",
   "系统镜像（Android 37.0 Google Play x86_64）": "System image (Android 37.0 Google Play x86_64)",
   "请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17 Google Play x86_64 镜像，并将 Preview 37.1.11（emulators;17204250）安装到 emulator/engine-next": "Prepare Linux x64 Emulator 37.3.10, platform-tools and the Android 17 Google Play x86_64 image in sdk or sdkRoot. Install Preview 37.1.11 (emulators;17204250) under emulator/engine-next",
   "运行 SDK 路径必须是绝对路径": "The run SDK path must be absolute",
@@ -67,5 +65,6 @@
   "这份文件没有被改动；请修好它（JSON 格式）后再试": "This file was not changed; fix it (JSON format) and try again",
   "；ModAVD.app 放在根目录，或 modavd 放在根目录或 tools 文件夹里时会自动找到": "; it is found automatically when ModAVD.app is in the root folder, or modavd is in the root folder or its tools folder",
   "；modavd.exe 放在根目录或根目录的 tools 文件夹里时会自动找到": "; it is found automatically when modavd.exe is in the root folder or its tools folder",
-  "；另外缺少：%v": "; also missing: %v"
+  "；另外缺少：%v": "; also missing: %v",
+  "系统镜像 Android 17 Google Play arm64-v8a": "Android 17 Google Play arm64-v8a system image"
 }

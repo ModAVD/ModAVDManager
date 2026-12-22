@@ -34,7 +34,10 @@ func TestWorkspaceFetchChecksLocalReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	core := t.TempDir()
-	if err := os.WriteFile(filepath.Join(core, root.CurrentPlatform().Emulator), []byte("core"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(core, "emulator"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(core, "emulator", root.CurrentPlatform().Emulator), []byte("core"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	bound, err := r.WithProgram("work", strings.Repeat("a", 64), core)
@@ -90,15 +93,15 @@ func TestWorkspaceFetchChecksLocalReceipt(t *testing.T) {
 		write(apk, "apk")
 		write(props, store.Properties)
 		opts := Options{JSON: true, PlayStore: true}
-		for range 2 {
-			got, err := Fetch(t.Context(), bound, opts)
-			if err != nil || len(got.Components) != 2 || !got.Components[1].Skipped {
-				t.Fatalf("repeated Play Store fetch: %+v %v", got, err)
-			}
+		if _, err := Fetch(t.Context(), bound, opts); errs.CodeOf(err) != errs.Usage {
+			t.Fatal("P37 already contains the store")
+		}
+		if !workspaceStoreComplete(t.Context(), store, dir) {
+			t.Fatal("unexpected inventory mismatch")
 		}
 		extra := filepath.Join(dir, "extra.apk")
 		write(extra, "extra")
-		if _, err := Fetch(t.Context(), bound, opts); errs.CodeOf(err) != errs.Usage {
+		if workspaceStoreComplete(t.Context(), store, dir) {
 			t.Fatalf("accepted an unlisted APK: %v", err)
 		}
 		if err := os.Remove(extra); err != nil {
@@ -106,7 +109,7 @@ func TestWorkspaceFetchChecksLocalReceipt(t *testing.T) {
 		}
 		for path, original := range map[string]string{apk: "apk", props: store.Properties} {
 			write(path, "bad")
-			if _, err := Fetch(t.Context(), bound, opts); errs.CodeOf(err) != errs.Usage {
+			if workspaceStoreComplete(t.Context(), store, dir) {
 				t.Fatalf("accepted altered %s: %v", filepath.Base(path), err)
 			}
 			write(path, original)
@@ -117,7 +120,7 @@ func TestWorkspaceFetchChecksLocalReceipt(t *testing.T) {
 			if err := os.Symlink(target, path); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Fetch(t.Context(), bound, opts); errs.CodeOf(err) != errs.Usage {
+			if workspaceStoreComplete(t.Context(), store, dir) {
 				t.Fatalf("accepted linked %s: %v", filepath.Base(path), err)
 			}
 			if err := os.Remove(path); err != nil {

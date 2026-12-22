@@ -17,12 +17,16 @@ func TestSelectionWithMissingComponents(t *testing.T) {
 	}{
 		{"win", "", engine.Next},
 		{"linux", "", engine.Next},
-		{"macos", "", engine.Classic},
+		{"macos", "", engine.Next},
 		{"win", engine.Next, engine.Next},
-		{"macos", engine.Classic, engine.Classic},
+		{"macos", engine.Next, engine.Next},
 	} {
 		t.Run(tc.host+"/"+string(tc.request), func(t *testing.T) {
-			p := engine.PolicyFor(root.Platform{MirrorOS: tc.host, Emulator: "emulator"}, true)
+			host := root.Platform{MirrorOS: tc.host, Emulator: "emulator"}
+			if tc.host == "macos" {
+				host = root.DarwinPlatform()
+			}
+			p := engine.PolicyFor(host, true)
 			for _, missing := range []string{"", "platform-tools", "emulator", "system-image"} {
 				spec, reason := p.Select(tc.request)
 				if reason != engine.Allowed || spec.Kind != tc.want {

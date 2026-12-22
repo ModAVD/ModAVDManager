@@ -37,8 +37,8 @@ const (
 // the marker its build script writes there. The executables are laid out as the
 // real package has them: the launcher at the top, qemu under bin\.
 const (
-	LinuxPreviewVersion = "37.1.11"
-	LinuxPreviewPackage = "emulators;17204250"
+	StockPreviewVersion = "37.1.11"
+	StockPreviewPackage = "emulators;17204250"
 	NextEngineDir       = "engine-next"
 	EngineMarkerFile    = "modavd-engine.json"
 	EngineProps         = "source.properties"
@@ -318,9 +318,9 @@ func containsFunc(list []string, f func(string) bool) bool {
 
 // ---- the new engine's files and versions --------------------------------------------------------------
 
-// EngineEmulatorDir is <sdk>\emulator\<NextEngineDir>.
+// EngineEmulatorDir keeps the two sealed Mac program trees as siblings.
 func (r *Root) EngineEmulatorDir() string {
-	return filepath.Join(r.RuntimeSDK(), "emulator", NextEngineDir)
+	return filepath.Join(r.nextParentDir(), NextEngineDir)
 }
 
 // EmulatorLauncherPresent reports whether sdk has either engine's launcher:
@@ -370,7 +370,7 @@ func (r *Root) LinuxPreviewReady() bool {
 		return false
 	}
 	props := readProperties(filepath.Join(r.EngineEmulatorDir(), EngineProps))
-	return props["Pkg.Path"] == LinuxPreviewPackage && props["Pkg.Revision"] == LinuxPreviewVersion
+	return props["Pkg.Path"] == StockPreviewPackage && props["Pkg.Revision"] == StockPreviewVersion
 }
 
 // EmulatorPresentFor is EmulatorPresent for one engine. For the classic engine
@@ -382,7 +382,7 @@ func (r *Root) EmulatorPresentFor(kind string) bool {
 	if kind != NextEngineName {
 		return false
 	}
-	if p := CurrentPlatform(); p.Linux() {
+	if p := CurrentPlatform(); p.SDKEngine() == NextEngineName {
 		for _, rel := range []string{p.Emulator, "emulator-check", filepath.Join(NextEngineQemuDir, p.QEMU)} {
 			if !executableFile(filepath.Join(r.EngineEmulatorDir(), rel)) {
 				return false

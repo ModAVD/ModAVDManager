@@ -55,7 +55,7 @@
   "请选择支持的刷新率（Hz）：%v": "Choose a supported refresh rate (Hz): %v",
   "帧率只能是 %d–%d 之间的整数": "Refresh rate must be an integer from %d to %d Hz",
   "机型预设仅适用于新引擎": "Device profiles are only supported on Next.",
-  "只有 Windows 新引擎 Android 17 Google Play 新建实例支持 dataEncryption=none": "dataEncryption=none is supported only for new Windows Next Android 17 Google Play instances"
-,
-  "%s 只能是 %q 或 %q": "%s must be %q or %q"
+  "只有 Windows 新引擎 Android 17 Google Play 新建实例支持 dataEncryption=none": "dataEncryption=none is supported only for new Windows Next Android 17 Google Play instances",
+  "%s 只能是 %q 或 %q": "%s must be %q or %q",
+  "macOS 仅支持 Android 17（API 37）Google Play arm64-v8a 无头实例": "macOS only supports headless Android 17 (API 37) Google Play arm64-v8a instances"
 }

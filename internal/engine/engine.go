@@ -251,7 +251,6 @@ type definition struct {
 }
 
 // definitionFor is the single dispatch table shared by For and Runtime.
-// Keep the packaged Next description available to offline tools on macOS.
 func definitionFor(p root.Platform, k Kind) definition {
 	switch k {
 	case "", Classic:
@@ -259,7 +258,10 @@ func definitionFor(p root.Platform, k Kind) definition {
 			return definition{Runtime{LaunchSDK, WindowEmulator, SetupClassic}, classic, true}
 		}
 	case Next:
-		if p.SDKEngine() == root.NextEngineName {
+		if p.MirrorOS == "macos" && p.MirrorArch == "arm64" && p.Supported() {
+			return definition{Runtime{LaunchPackage, WindowNone, SetupStock}, darwinNext, true}
+		}
+		if p.Linux() {
 			return definition{Runtime{LaunchPackage, WindowManager, SetupStock}, linuxNext, true}
 		}
 		return definition{Runtime{LaunchPackage, WindowManager, SetupModules}, next, p.Windows()}
