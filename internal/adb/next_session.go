@@ -35,7 +35,7 @@ func nextServer(r *root.Root, port int) (host.Process, bool) {
 
 func (s *NextSession) valid() bool {
 	r := s.client.Root
-	tools := root.DarwinComponents()[0]
+	tools := root.DarwinPlatformTools()
 	if !tools.Complete(tools.Dir(r.RuntimeSDK())) {
 		return false
 	}

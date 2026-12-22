@@ -169,25 +169,27 @@ func SDKComponents() []SDKComponent {
 // package. SHA-1 and license identities come from Google's repository XML;
 // SHA-256 pins also bind the bytes of the independently verified archives.
 func DarwinComponents() []SDKComponent {
+	return []SDKComponent{DarwinPlatformTools(), DarwinNextImage()}
+}
+
+// DarwinPlatformTools pins the adb used for both isolated transports.
+func DarwinPlatformTools() SDKComponent {
 	const adb = "adb"
-	return []SDKComponent{
-		{
-			ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Version: "37.0.1",
-			Target: "platform-tools", StatusFiles: []string{adb},
-			URL: "platform-tools_r37.0.1-darwin.zip", Size: 16110554,
-			SHA1:        "6ae73f4de6452dc57e62ec02b68eed92a4c21661",
-			SHA256:      "ee39ad5967e95c2a07f04dbcbde96b1a0c916ba376096db5d2f498b7727a5d1d",
-			ArchiveRoot: "platform-tools", KeyFiles: []string{adb, "lib64/libc++.dylib"},
-			KeyHashes: map[string]string{
-				adb:                  "1811e253b21b12cbfda7201ebaf86c10e7ddcb5c606a7a81f7c82b4c429c2d3b",
-				"lib64/libc++.dylib": "861dfb2d769b81267c118cb061aab1b2637686363a2ecf162411774fa6a37faf",
-			},
-			Executables: []string{adb}, ExtractedBytes: 60000000, StrictRevision: true,
-			Properties: "Pkg.UserSrc=false\nPkg.Revision=37.0.1\n",
-			LicenseID:  "android-sdk-license", LicenseManifest: "repository2-3.xml",
-			LicenseSHA256: "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16",
+	return SDKComponent{
+		ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Version: "37.0.1",
+		Target: "platform-tools", StatusFiles: []string{adb},
+		URL: "platform-tools_r37.0.1-darwin.zip", Size: 16110554,
+		SHA1:        "6ae73f4de6452dc57e62ec02b68eed92a4c21661",
+		SHA256:      "ee39ad5967e95c2a07f04dbcbde96b1a0c916ba376096db5d2f498b7727a5d1d",
+		ArchiveRoot: "platform-tools", KeyFiles: []string{adb, "lib64/libc++.dylib"},
+		KeyHashes: map[string]string{
+			adb:                  "1811e253b21b12cbfda7201ebaf86c10e7ddcb5c606a7a81f7c82b4c429c2d3b",
+			"lib64/libc++.dylib": "861dfb2d769b81267c118cb061aab1b2637686363a2ecf162411774fa6a37faf",
 		},
-		DarwinNextImage(),
+		Executables: []string{adb}, ExtractedBytes: 60000000, StrictRevision: true,
+		Properties: "Pkg.UserSrc=false\nPkg.Revision=37.0.1\n",
+		LicenseID:  "android-sdk-license", LicenseManifest: "repository2-3.xml",
+		LicenseSHA256: "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16",
 	}
 }
 
