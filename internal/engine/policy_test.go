@@ -38,6 +38,7 @@ func TestSelectionPolicy(t *testing.T) {
 					reason  Refusal
 				}{
 					{"", tc.wantDefault, Allowed},
+					{" \t ", tc.wantDefault, Allowed},
 					{Classic, Classic, tc.classic},
 					{Next, Next, tc.next},
 					{" NEXT ", Next, tc.next},

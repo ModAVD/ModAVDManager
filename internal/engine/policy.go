@@ -1,6 +1,10 @@
 package engine
 
-import "modavd/internal/root"
+import (
+	"strings"
+
+	"modavd/internal/root"
+)
 
 // Policy is a snapshot for a selection request. Support comes from the same
 // registry as Runtime. A retired creation path can still run old instances.
@@ -50,7 +54,7 @@ const (
 // Select applies the creation policy. A component fetch can select an engine
 // before its files are present. Creation checks readiness after selection.
 func (p Policy) Select(request Kind) (Spec, Refusal) {
-	if request == "" {
+	if strings.TrimSpace(string(request)) == "" {
 		request = p.Default()
 	}
 	kind, known := Parse(string(request))
