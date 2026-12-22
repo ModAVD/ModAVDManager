@@ -30,6 +30,8 @@ func TestBeforeTargetExec(t *testing.T) {
 		{`{"error":"failed","not_started":true}`, 2, false},
 		{`{"error":"ambiguous"}`, 1, false},
 		{`{"error":"ambiguous","not_started":true,"pid":1}`, 1, false},
+		{`{"error":"","not_started":true,"pid":1}`, 0, false},
+		{`{"error":"","not_started":true,"pid":1,"created":1}`, 0, false},
 		{"broken", 1, false},
 	} {
 		helper := filepath.Join(dir, "helper")

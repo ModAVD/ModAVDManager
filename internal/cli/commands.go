@@ -1669,7 +1669,7 @@ func runComponents(c *cmdCtx) (any, error) {
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
-		if root.CurrentPlatform().ManualSDKAdvice() != "" || engine.Next.Runtime().Window == engine.WindowNone {
+		if root.CurrentPlatform().ManualSDKAdvice() != "" || engine.Next.Runtime().Process == engine.DarwinNextProcess {
 			res.PlayStore = components.BuiltInPlayStore(r)
 			return res, nil
 		}
@@ -1793,7 +1793,7 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 	if _, err := avd.NewInstanceSpec(kind); err != nil {
 		return o, err
 	}
-	if o.PlayStore && engine.Next.Runtime().Window == engine.WindowNone {
+	if o.PlayStore && engine.Next.Runtime().Process == engine.DarwinNextProcess {
 		return o, errs.New(errs.Usage, "Android 17 镜像已包含 Google Play 商店")
 	}
 	if o.PlayStore && root.CurrentPlatform().Windows() {

@@ -1,2 +1,2 @@
-Apple Silicon 测试包暂限组件准备，Android 17 内置 Play 商店，不再单独下载或导入商店
-Apple Silicon builds only set up components for now. Android 17 includes Google Play. No separate download or import.
+Apple Silicon 测试包改用 Android 17，内置 Google Play 商店，无需单独下载或导入
+Apple Silicon test builds use Android 17 with Google Play built in. No separate Play Store download or import.
