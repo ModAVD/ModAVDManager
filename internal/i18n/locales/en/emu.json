@@ -4,6 +4,7 @@
   "窗口程序（PID %d）不属于这次开机": "The window program (PID %d) belongs to a different boot.",
   "Linux 独立窗口未安装或无法执行（%s），请安装 Fishtank 组件或使用 --headless 无头启动": "The Linux window program is missing or not executable (%s). Install Fishtank or start with --headless.",
   "实例 %d 未能同步 Android 刷新率，下次开机重试": "Instance %d could not sync the Android refresh rate. Will retry on the next boot.",
+  "宿主补帧需要支持的 Windows 新引擎窗口组件": "Host frame generation requires a compatible Next window component on Windows.",
   "Android 帧率显示仅适用于新引擎": "The Android FPS overlay is only available with the Next engine.",
   "机型预设仅适用于新引擎": "Device profiles are only supported on Next.",
   "机型预设需要 Google Play 镜像和 KernelSU": "Device profiles require a Google Play image and KernelSU.",

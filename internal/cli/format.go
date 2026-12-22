@@ -292,6 +292,10 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	kv("帧率", intOrDash(cfg.FPS))
 	kv("声音", soundText(cfg.Sound))
 	kv("应用保活", onOff(cfg.AppKeepalive))
+	if in.Engine == string(engine.Next) {
+		kv("宿主补帧", onOff(cfg.HostFrameGeneration))
+		kv("宿主补帧可用", onOff(cfg.HostFrameGenerationAvailable))
+	}
 	kv("数据盘", dataDiskText(cfg)+"，"+dataSpaceSummary(in.DataSpace))
 	if in.DataSpace.Message != "" {
 		kv("数据盘提示", dataSpaceNote(in.DataSpace))
@@ -555,6 +559,9 @@ func appliedParts(applied map[string]any) []string {
 			} else {
 				parts = append(parts, "诊断模式 关")
 			}
+		case "host_frame_generation":
+			on, _ := v.(bool)
+			parts = append(parts, "宿主补帧 "+onOff(on))
 		case "app_keepalive":
 			on, _ := v.(bool)
 			parts = append(parts, "应用保活 "+onOff(on))
@@ -597,6 +604,9 @@ func formatUpdate(w io.Writer, r *emu.UpdateResult) {
 	fmt.Fprintf(w, "已修改%s：%s\n", instLabel(r.Instance.Index, r.Instance.Name, r.Instance.Title), strings.Join(parts, "，"))
 	if r.AppliesNextBoot {
 		fmt.Fprintln(w, "实例正在运行，改动下次开机生效")
+	}
+	if _, ok := r.Applied["host_frame_generation"]; ok {
+		fmt.Fprintln(w, "宿主补帧下次打开窗口生效")
 	}
 	if c := r.DiagnosticsCleanup; c != nil && !r.Instance.Diagnostics {
 		fmt.Fprintf(w, "清理日志 %d 份，释放 %d 字节\n", c.Files, c.Bytes)

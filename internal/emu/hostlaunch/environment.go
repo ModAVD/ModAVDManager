@@ -11,6 +11,7 @@ import (
 	"modavd/internal/emu/regional"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/hostframegen"
 	"modavd/internal/root"
 	"modavd/internal/theme"
 )
@@ -32,6 +33,8 @@ import (
 // The new engine also gets its per-root LOCALAPPDATA and ANDROID_TMP (see the branch below); the classic engine gets
 // neither, so its environment is exactly what it was.
 func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache string, extra ...string) ([]string, error) {
+	base = hostframegen.Strip(base)
+	extra = hostframegen.Strip(extra)
 	env := slices.DeleteFunc(slices.Clone(base), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
 		return strings.EqualFold(key, regional.KeepGuestTimeZoneEnv) || strings.HasPrefix(strings.ToUpper(key), "MODAVD_KEYMAP_")

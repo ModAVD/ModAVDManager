@@ -12,9 +12,11 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/hostframegen"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/root"
 	"modavd/internal/windowfps"
 )
 
@@ -39,12 +41,16 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
 	serviceChange := req.AppKeepalive != nil || req.Diagnostics != nil
 	var growSpec engine.Spec
-	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil {
+	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.HostFrameGeneration != nil {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
 		}
 		entryEngine = spec.Kind
+		if req.HostFrameGeneration != nil && *req.HostFrameGeneration &&
+			(spec.Kind != engine.Next || spec.Kind != in.Engine || !m.hostFrameGenerationAvailable()) {
+			return nil, errs.New(errs.Unsupported, "宿主补帧需要支持的 Windows 新引擎窗口组件")
+		}
 		if req.ShowWindowFPS != nil && spec.Kind != engine.Next {
 			return nil, errs.New(errs.Unsupported, "Android 帧率显示仅适用于新引擎")
 		}
@@ -168,6 +174,25 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 		applied["show_window_fps"] = *req.ShowWindowFPS
 	}
+	// Host presentation is applied on the next window process, never at Android boot.
+	if req.HostFrameGeneration != nil {
+		if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+			if *req.HostFrameGeneration {
+				spec, err := strictEngineMeta(i, meta)
+				if err != nil {
+					return err
+				}
+				if spec.Kind != engine.Next || spec.Kind != entryEngine || !m.hostFrameGenerationAvailable() {
+					return errs.New(errs.Unsupported, "宿主补帧需要支持的 Windows 新引擎窗口组件")
+				}
+			}
+			meta.Set(hostframegen.MetaKey, jsonord.NewBool(*req.HostFrameGeneration))
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		applied["host_frame_generation"] = *req.HostFrameGeneration
+	}
 	if req.SmartMemoryOptimization != nil {
 		err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 			if *req.SmartMemoryOptimization {
@@ -276,6 +301,8 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	}
 	cfg.Sound = avd.SoundModeMeta(meta)
 	cfg.ShowWindowFPS = in.Engine == engine.Next && windowfps.Enabled(meta)
+	cfg.HostFrameGeneration = in.Engine == engine.Next && hostframegen.Enabled(meta)
+	cfg.HostFrameGenerationAvailable = in.Engine == engine.Next && m.hostFrameGenerationAvailable()
 	cfg.SmartMemoryOptimization = smartMemoryEnabled(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
 	if avd.DataEncryptionMeta(meta) == avd.DataEncryptionNone {
@@ -285,4 +312,9 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 		cfg.AppKeepalive = nextKeepBackgroundApps(meta)
 	}
 	return cfg, meta
+}
+
+func (m *Manager) hostFrameGenerationAvailable() bool {
+	layout := m.Root.WindowProgramLayout()
+	return root.CurrentPlatform().Windows() && !layout.Linux && hostframegen.Available(layout.Exe())
 }
