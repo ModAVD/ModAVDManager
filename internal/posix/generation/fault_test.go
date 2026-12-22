@@ -246,7 +246,7 @@ func TestReserveBusyLeavesUnchangedAttempt(t *testing.T) {
 	lock, err := s.lock(t.Context(), stateLock)
 	must(t, err)
 	defer lock.Close()
-	if _, err := s.runPending(t.Context(), before); err != ErrBusy {
+	if _, err := s.runPending(t.Context(), before, false); err != ErrBusy {
 		t.Fatalf("expected a single busy result, got %v", err)
 	}
 	if !sameAttempt(before.Pending, readState(t, s).Pending) {
