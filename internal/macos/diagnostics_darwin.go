@@ -111,10 +111,15 @@ func (b *diagnosticBuffer) Write(p []byte) (int, error) {
 // RunDiagnostic never invokes a shell. Output and process lifetime are bounded;
 // a child retaining the output pipes cannot hold a report open indefinitely.
 func RunDiagnostic(ctx context.Context, exe string, args []string, timeout time.Duration) (DiagnosticResult, error) {
+	return RunDiagnosticEnv(ctx, exe, args, timeout, nil)
+}
+
+func RunDiagnosticEnv(ctx context.Context, exe string, args []string, timeout time.Duration, env []string) (DiagnosticResult, error) {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, exe, args...)
 	cmd.Dir = filepath.Dir(exe)
+	cmd.Env = env
 	cmd.WaitDelay = time.Second
 	var stdout, stderr diagnosticBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

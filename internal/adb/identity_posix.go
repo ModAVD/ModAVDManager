@@ -3,14 +3,16 @@
 package adb
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"modavd/internal/host"
-	"modavd/internal/posix"
 	"modavd/internal/root"
 )
 
@@ -45,7 +47,19 @@ func isDir(path string) bool {
 	return err == nil && st.IsDir()
 }
 
-func samePath(a, b string) bool { return posix.SamePath(a, b) }
+// samePath uses file identity, honoring both symlinks and the volume's actual
+// case rules. A missing or unreadable path cannot establish ownership.
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	as, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bs, err := os.Stat(b)
+	return err == nil && os.SameFile(as, bs)
+}
 
 func instanceDir(r *root.Root, i int) string {
 	return filepath.Join(r.AvdHome(), root.AvdName(i)+".avd")
@@ -55,8 +69,45 @@ func processUnchanged(p host.Process) bool {
 	if p.PID == 0 || p.Created == 0 {
 		return false
 	}
-	current, ok := host.FindProcess(p.PID)
+	current, ok := identityProcess(p.PID)
 	return ok && current.Created == p.Created
+}
+
+// readIdentityFile never creates, locks or modifies the emulator's files. Read
+// through one handle and reject symlinks, special files, replacement and writes
+// during the read, rather than accepting mixed evidence from different files.
+func readIdentityFile(path string, limit int64) ([]byte, os.FileInfo, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	before, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !before.Mode().IsRegular() || before.Size() > limit {
+		return nil, nil, errors.New("无效的模拟器归属文件")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	after, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	current, err := os.Lstat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(b)) != before.Size() || !os.SameFile(before, after) || !os.SameFile(before, current) ||
+		before.Size() != after.Size() || before.Size() != current.Size() ||
+		!before.ModTime().Equal(after.ModTime()) || !before.ModTime().Equal(current.ModTime()) {
+		return nil, nil, errors.New("模拟器归属文件在读取时变化")
+	}
+	return b, before, nil
 }
 
 // runningAvdDir permits the startup lock fallback only when the runtime file is
@@ -64,7 +115,7 @@ func processUnchanged(p host.Process) bool {
 // conflicting or unreadable metadata is never a reason to adopt the process.
 func runningAvdDir(dir string, p host.Process) (avdDir string, fallback bool) {
 	path := filepath.Join(dir, "pid_"+strconv.FormatUint(uint64(p.PID), 10)+".ini")
-	b, st, err := posix.ReadIdentityFile(path, 1<<20)
+	b, st, err := readIdentityFile(path, 1<<20)
 	if err != nil {
 		return "", os.IsNotExist(err)
 	}
@@ -90,7 +141,7 @@ func runningAvdDir(dir string, p host.Process) (avdDir string, fallback bool) {
 // retains no FD or flock. A fresh lock naming this live process identifies its
 // instance even when two roots use the same SDK and instance/port arguments.
 func runLockHeldBy(avdDir string, p host.Process) bool {
-	b, st, err := posix.ReadIdentityFile(filepath.Join(avdDir, "hardware-qemu.ini.lock"), 32)
+	b, st, err := readIdentityFile(filepath.Join(avdDir, "hardware-qemu.ini.lock"), 32)
 	if err != nil || p.StartedAt().IsZero() || st.ModTime().Before(p.StartedAt()) {
 		return false
 	}
@@ -118,6 +169,9 @@ func QemuBelongsToNext(r *root.Root, p host.Process, i int) bool {
 // can tie its executable and ports to the requested instance.
 func NextRuntimeOf(r *root.Root, p host.Process, i int) (RuntimeFile, bool) {
 	platform := root.CurrentPlatform()
+	if platform.MirrorOS == "macos" {
+		return macNextRuntime(r, p, i, platform)
+	}
 	if !platform.Linux() || r == nil || !root.ValidIndex(i) || !processUnchanged(p) {
 		return RuntimeFile{}, false
 	}
@@ -130,7 +184,7 @@ func NextRuntimeOf(r *root.Root, p host.Process, i int) (RuntimeFile, bool) {
 		return RuntimeFile{}, false
 	}
 	dir := emulatorDiscoveryDir(func(key string) string { return env[key] })
-	b, st, err := posix.ReadIdentityFile(runtimeFilePath(dir, p), 1<<20)
+	b, st, err := readIdentityFile(runtimeFilePath(dir, p), 1<<20)
 	if err != nil || st.ModTime().Before(p.StartedAt()) {
 		return RuntimeFile{}, false
 	}
@@ -146,7 +200,7 @@ func NextRuntimeOf(r *root.Root, p host.Process, i int) (RuntimeFile, bool) {
 // evidence, then checks the process creation identity again. A current runtime
 // record naming another root overrides any startup lock or argument match.
 func QemuBelongsTo(r *root.Root, p host.Process, i int) bool {
-	if root.CurrentPlatform().Linux() {
+	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		return QemuBelongsToNext(r, p, i)
 	}
 	if r == nil || !root.ValidIndex(i) || !processUnchanged(p) {
@@ -157,7 +211,7 @@ func QemuBelongsTo(r *root.Root, p host.Process, i int) bool {
 		return false
 	}
 	platform := root.CurrentPlatform()
-	qemuDir := filepath.Join(r.RuntimeSDK(), "emulator", "qemu", platform.QemuDir)
+	qemuDir := filepath.Join(r.CoreDir(), "qemu", platform.QemuDir)
 	if !platform.Supported() || (!samePath(exe, filepath.Join(qemuDir, platform.QEMU)) &&
 		!samePath(exe, filepath.Join(qemuDir, platform.QEMUHeadless))) {
 		return false

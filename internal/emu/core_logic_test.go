@@ -179,8 +179,8 @@ func TestStrictEngine(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			spec, err := strictEngine(&avd.Instance{Index: 3, Engine: c.kind})
-			if root.CurrentPlatform().Linux() && c.want == "" {
-				c.want = avd.LinuxNextOnly
+			if root.CurrentPlatform().SDKEngine() == root.NextEngineName && c.want == "" {
+				c.want = avd.NextOnlyAdvice()
 			}
 			if c.want == "" {
 				if err != nil || spec.Kind != engine.Classic {
@@ -197,7 +197,7 @@ func TestStrictEngine(t *testing.T) {
 
 func TestSDKOps(t *testing.T) {
 	k := engine.Classic
-	if root.CurrentPlatform().Linux() {
+	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		if opsFor(k) != nil || opsFor("") != nil {
 			t.Fatal("unexpected default launcher")
 		}
@@ -247,7 +247,7 @@ func TestLauncherExe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if root.CurrentPlatform().Linux() {
+	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		if got := launcherExe(r, engine.Next); got != filepath.Join(r.EngineEmulatorDir(), "emulator") {
 			t.Fatal(got)
 		}
@@ -265,7 +265,7 @@ func TestLauncherExe(t *testing.T) {
 func TestSpecDataDisk(t *testing.T) {
 	k := engine.Classic
 	want := []string{userdataBacking, userdataOverlay}
-	if root.CurrentPlatform().Linux() {
+	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		k = engine.Next
 		want = []string{"userdata.img", "userdata.img.qcow2"}
 	}
@@ -290,14 +290,14 @@ func TestEngineCaps(t *testing.T) {
 			t.Errorf("engineCaps(%q).KeymapManage = %v, want %v", kind, got, want)
 		}
 	}
-	if root.CurrentPlatform().Linux() {
+	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		if classic.Known || classic.Boot || classic.Resume {
 			t.Fatalf("unexpected classic capabilities: %+v", classic)
 		}
 		if !next.Known || !next.Boot || !next.Resume || next.Clone || next.Bridge || next.PlayStore ||
 			next.KernelSU || next.GuestLibPatches || next.AppProxy || next.AppKeepalive ||
 			next.Diagnostics || next.GLES32 || next.Keymap || next.Disk != (EngineDiskCaps{}) {
-			t.Errorf("stock Linux capabilities = %+v", next)
+			t.Errorf("stock Next capabilities = %+v", next)
 		}
 	} else {
 		if !classic.Known || !classic.Clone || !classic.Boot || !classic.Resume || !classic.Bridge || !classic.PlayStore ||
@@ -349,7 +349,8 @@ func TestEngineCaps(t *testing.T) {
 	for _, k := range []engine.Kind{engine.Classic, engine.Next, engine.Unknown, "bogus"} {
 		cfg := avd.NewIni()
 		cfg.Set("target", "android-37.0")
-		cfg.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
+		spec, _ := engine.For(engine.Next)
+		cfg.Set("image.sysdir.1", spec.ImageSysdir)
 		bootable := requireBootableEngine(&avd.Instance{Index: 3, Engine: k, Config: cfg}) == nil
 		if got := engineCaps(k).Boot; got != bootable {
 			t.Errorf("engineCaps(%q).Boot = %v, but requireBootableEngine accepts = %v", k, got, bootable)

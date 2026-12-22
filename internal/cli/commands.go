@@ -204,15 +204,10 @@ func init() {
 		"退出码：没同意许可协议是 2（license_declined），路径有中文、空间不够、不是 ModAVD 的文件夹是 4，" +
 		"正在补全是 5，下不成是 9（components_unavailable），下载或解压后没通过校验、导入的文件被拒收也是 9（components_rejected，" +
 		"--json 的 error.details.reason 是 unknown_file、mismatch 或 incomplete）。"
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-		componentDetails = "status（默认）查看组件，和 check 里的组件一样。fetch 补全缺少的 adb 和 Android 15 Google APIs ARM64 系统镜像：" +
-			"先从镜像取待下载组件的 Google 许可协议全文，逐份输入 y 同意才继续，否则不下载归档。" +
-			"默认依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载约 1.8 GB，中断后再次运行会接着下；" +
-			"校验归档、版本和平台后装进 sdk/，保留执行权限。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
-			"SDK 使用中会拒绝补全，请先自行关闭使用它的进程。组件补全后，当前 macOS 版本仍未开放实例创建与启动。" +
-			"--play-store 可选下载 Android 15 Google Play arm64-v8a r9 镜像（约 1.8 GB），校验后只保留商店等五个文件。" +
-			"import-playstore 可导入官方 arm64-v8a-35_r09.zip 或五个文件，按固定大小和摘要检查，不下载。" +
-			"这两项仅准备文件，当前 macOS 版本尚未开放实例内安装与移除。" +
+	var macDetails string
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		optHeadless.help = "无头启动（默认）"
+		macDetails = "status（默认）检查 Next、SDK 工具、adb 和 Android 17 Google Play arm64-v8a 镜像。fetch 按 Google 许可协议补齐 adb 和镜像（约 2.2 GB），不下载引擎。" +
 			"source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）；--mirror 或 --mirror-url 可覆盖本次选择。" +
 			"--json 时必须给 --accept-license（仅 fetch），表示已同意待下载组件的全部许可协议。" +
 			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
@@ -253,8 +248,8 @@ func init() {
 	}
 	nextOnly := engine.NextOnlyHost()
 	if nextOnly {
-		createEngineDetails = avd.LinuxNextOnly + "。"
-		createEngineFlag.help = avd.LinuxNextOnly
+		createEngineDetails = avd.NextOnlyAdvice() + "。"
+		createEngineFlag.help = avd.NextOnlyAdvice()
 		optMemory.help, optCPU.help, optFPS.help = createMemory.help, createCPU.help, createFPS.help
 	}
 	createFlags := []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, optDataEncryption, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone}
@@ -267,6 +262,12 @@ func init() {
 		componentsArgs = "[status [--engine next]]"
 		componentDetails = advice
 		componentFlags = []flagSpec{createEngineFlag}
+	}
+	if macDetails != "" {
+		componentDetails = macDetails
+		componentsArgs, componentFlags = macComponentsHelp(componentFlags)
+		createSetup = "做完开机设置和首次初始化，"
+		createArgs = strings.Replace(createArgs, " [--data-encryption none]", "", 1)
 	}
 	commands = []*command{
 		{
@@ -374,8 +375,8 @@ func init() {
 			run:   runStart, human: humanOf(formatStart), exit: exitStart,
 		},
 		{
-			name: "play", args: "<i> <包名[/Activity]>", summary: "带窗口启动游戏，按需等游戏退出（macOS 和 Linux）",
-			details: "使用已有窗口或带窗口开机。确认应用到前台后，最多再等 5 秒检查游戏窗口是否已绘制。兼容的 macOS 核心启动新窗口时最多延迟显示 30 秒，旧核心和 Linux 沿用原有显示方式。" +
+			name: "play", args: "<i> <包名[/Activity]>", summary: "带窗口启动游戏，按需等游戏退出（Linux x86_64）",
+			details: "使用已有窗口或带窗口开机。确认应用到前台后，最多再等 5 秒检查游戏窗口是否已绘制。需要 X11 或 XWayland 和 Fishtank，挂窗失败时不启动游戏。" +
 				"加 --wait 会持续观察这次开机，游戏连续 12 秒不在前台且主进程消失后返回。切换到登录页不等于退出。结束观察不会关闭游戏或模拟器。" +
 				"--json 的 data.game.window 为 drawn、timeout 或 unavailable，end 为 exited、stopped、rebooted、disconnected 或 canceled。启动期间模拟器退出或重启时 interrupted 为 true，退出码为 7。失联退出码为 6，取消为 8。应用启动失败时沿用 start --launch 的 app 和退出码。",
 			flags:    []flagSpec{optTimeout, {"wait", kindBool, "", "等到游戏退出、实例关机或重启，按 Ctrl+C 可停止观察"}},
@@ -1689,7 +1690,7 @@ func runComponents(c *cmdCtx) (any, error) {
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
-		if root.CurrentPlatform().ManualSDKAdvice() != "" {
+		if root.CurrentPlatform().ManualSDKAdvice() != "" || engine.Next.Runtime().Window == engine.WindowNone {
 			res.PlayStore = components.BuiltInPlayStore(r)
 			return res, nil
 		}
@@ -1812,6 +1813,9 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 	}
 	if _, err := avd.NewInstanceSpec(kind); err != nil {
 		return o, err
+	}
+	if o.PlayStore && engine.Next.Runtime().Window == engine.WindowNone {
+		return o, errs.New(errs.Usage, "Android 17 镜像已包含 Google Play 商店")
 	}
 	if o.PlayStore && root.CurrentPlatform().Windows() {
 		return o, errs.New(errs.Usage, root.ClassicImageDownloadRetired)
@@ -2493,6 +2497,9 @@ func entryOf(c *command) HelpEntry {
 			flag += " " + f.arg
 		}
 		e.Options = append(e.Options, HelpOption{Flag: flag, Help: f.help})
+	}
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		macHeadlessHelp(&e)
 	}
 	return e
 }

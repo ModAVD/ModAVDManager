@@ -121,7 +121,7 @@ func TestGameExitRequiresContinuousEvidence(t *testing.T) {
 }
 
 func gameReply(pkg string, pid string, windows string) adb.Result {
-	return adb.Result{Out: "boot: " + testBoot + "\npid: " + pid + "\ntop: topResumedActivity=ActivityRecord{abcd u0 " + pkg + "/.Main t23}\nmodavd-activity-complete\n" + windows + "\nmodavd-window-complete\nmodavd-game-end\n"}
+	return adb.Result{Out: "boot: " + testBoot + "\r\npid: " + pid + "\ntop: topResumedActivity=ActivityRecord{abcd u0 " + pkg + "/.Main t23}\nmodavd-activity-complete\n" + windows + "\nmodavd-window-complete\nmodavd-game-end\n"}
 }
 
 func TestGameWaitsForItsOwnWindowBeforeWatching(t *testing.T) {

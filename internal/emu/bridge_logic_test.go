@@ -116,7 +116,7 @@ func TestStartBridgeUsesInstanceSnapshot(t *testing.T) {
 		{"unknown engine", `{"instances":{"3":{"engine":"future"}}}`, "{}", false},
 		{"unreadable at discovery", "{", "{}", false},
 		{"classic opt-out", classicOff, "{}", false},
-		{"classic default", "{}", classicOff, !root.CurrentPlatform().Linux()},
+		{"classic default", "{}", classicOff, root.CurrentPlatform().SDKEngine() == root.ClassicEngineName},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			write(r.MetadataPath(), tc.before)
@@ -165,6 +165,13 @@ func TestNextBridgeLaunchArgs(t *testing.T) {
 	play := &avd.Instance{Engine: engine.Next, Name: "mas_3", Config: avd.NewIni()}
 	play.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
 	base, err := hostlaunch.NextArgs(play.Name, 20030, 6144, hostlaunch.ArgsOptions{GPUMode: "host", NextPlay: true, NextRamdisk: "rd.img"})
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		if errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("unexpected Mac ramdisk result: %v, %v", base, err)
+		}
+		// Continue exercising insertion with a module-capable launcher fixture.
+		base, err = []string{"-avd", play.Name, "-ramdisk", "rd.img"}, nil
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

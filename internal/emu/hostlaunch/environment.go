@@ -11,7 +11,6 @@ import (
 	"modavd/internal/emu/regional"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
-	"modavd/internal/posix"
 	"modavd/internal/root"
 	"modavd/internal/theme"
 )
@@ -35,8 +34,7 @@ import (
 func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache string, extra ...string) ([]string, error) {
 	env := slices.DeleteFunc(slices.Clone(base), func(kv string) bool {
 		key, _, _ := strings.Cut(kv, "=")
-		return strings.EqualFold(key, regional.KeepGuestTimeZoneEnv) ||
-			strings.EqualFold(key, posix.GameGateEnv) || strings.HasPrefix(strings.ToUpper(key), "MODAVD_KEYMAP_")
+		return strings.EqualFold(key, regional.KeepGuestTimeZoneEnv) || strings.HasPrefix(strings.ToUpper(key), "MODAVD_KEYMAP_")
 	})
 	env = append(env, GPUEnv(shaderCache)...)
 	// Both the GUI and CLI handle the callback, even when --root points at
@@ -46,7 +44,13 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 	// AUTO-MAS through the CLI); it is read when the emulator starts (ModAVD/ModAVD#386).
 	env = append(env, "MODAVD_CLI="+exe,
 		root.EnvRoot+"="+r.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i), theme.Env())
-	if k.Runtime().Launch != engine.LaunchPackage || root.CurrentPlatform().Linux() {
+	if k.Runtime().Process == engine.DarwinNextProcess {
+		if err := r.PrepareNextHome(); err != nil {
+			return nil, err
+		}
+		return r.NextEnvironment(append(env, extra...), r.AdbServerPort()), nil
+	}
+	if k.Runtime().Process != engine.WindowsNextProcess {
 		// Only the Windows package needs private LOCALAPPDATA and ANDROID_TMP.
 		return append(env, extra...), nil
 	}

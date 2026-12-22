@@ -267,10 +267,6 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./...
-      - name: Exercise the AppKit worker on an isolated test window
-        env:
-          MODAVD_TEST_GAME_WINDOW: '1'
-        run: go test -count=1 -v -run '^TestActivateGameWindowFromWorker$' ./internal/macos
 
   # A required check, so the name stays. It is only a Node test: no Windows runner needed.
   create-cancel:

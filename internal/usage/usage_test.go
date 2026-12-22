@@ -92,7 +92,7 @@ func TestDataDiskPerEngine(t *testing.T) {
 		byIndex[in.Index] = *in
 	}
 	// The .ini and the other engine's file are other bytes; the two own files are the data disk.
-	if x := byIndex[2]; !root.CurrentPlatform().Linux() && (x.DataBytes != 2 || x.OtherBytes != 2 || x.TotalBytes != 4) {
+	if x := byIndex[2]; root.CurrentPlatform().SDKEngine() == root.ClassicEngineName && (x.DataBytes != 2 || x.OtherBytes != 2 || x.TotalBytes != 4) {
 		t.Errorf("classic instance: %+v", x)
 	}
 	if x := byIndex[4]; x.DataBytes != 2 || x.OtherBytes != 2 || x.TotalBytes != 4 {

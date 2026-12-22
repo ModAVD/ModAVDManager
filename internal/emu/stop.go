@@ -3,11 +3,11 @@ package emu
 import (
 	"context"
 	"fmt"
-	"modavd/internal/engine"
 	"os"
 	"time"
 
 	"modavd/internal/emu/shutdown"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
@@ -96,6 +96,16 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 	in, err := m.instance(i)
 	if err != nil {
 		return nil, err
+	}
+	if in.Engine.Runtime().Process == engine.DarwinNextProcess {
+		if opt.Force {
+			return nil, errs.New(errs.Unsupported, "macOS Next 只允许核验身份并同步数据后正常关机")
+		}
+		snapshot, err := m.Root.SnapshotRuntime()
+		if err != nil {
+			return nil, err
+		}
+		m = m.withRuntime(snapshot)
 	}
 	m.RecoverOverlay(i) // a boot screen that is gone must not leave the windows disabled (overlay.go)
 	c := &logx.Collector{}

@@ -30,6 +30,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"modavd/internal/posix"
 )
 
 func dailyOpenAt(dir *os.File, name string, flags int) (*os.File, error) {
@@ -67,25 +69,7 @@ func AllocatedFileBytes(path string) (uint64, error) {
 	return uint64(stat.Blocks) * 512, nil
 }
 
-func VolumeFileSystem(path string) (string, error) {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(path, &stat); err != nil {
-		return "", err
-	}
-	name := make([]byte, 0, len(stat.Fstypename))
-	for _, b := range stat.Fstypename {
-		if b == 0 {
-			break
-		}
-		name = append(name, byte(b))
-	}
-	return string(name), nil
-}
-
-func plainSingleFile(info os.FileInfo) bool {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	return info.Mode().IsRegular() && ok && stat.Nlink == 1
-}
+func plainSingleFile(info os.FileInfo) bool { return posix.SingleFile(info) }
 
 // CheckCompactFile refuses symlinks and hardlinks before any rewrite occurs.
 func CheckCompactFile(path string, expected os.FileInfo) error {
@@ -138,8 +122,8 @@ func ReplaceFileDurable(src, dst string) error {
 	if err != nil || !plainSingleFile(oldInfo) {
 		return fmt.Errorf("原数据盘不是独立普通文件: %s", dst)
 	}
-	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_FULLFSYNC, 0); errno != 0 {
-		return fmt.Errorf("刷新整理副本失败: %w", errno)
+	if err := posix.SyncFile(f); err != nil {
+		return fmt.Errorf("刷新整理副本失败: %w", err)
 	}
 	a, b := C.CString(filepath.Base(src)), C.CString(filepath.Base(dst))
 	defer C.free(unsafe.Pointer(a))

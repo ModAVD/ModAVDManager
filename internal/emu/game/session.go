@@ -14,10 +14,9 @@ import (
 // Result separates presentation interruptions from later watch events. A drawn
 // window does not mean that the game has finished loading.
 type Result struct {
-	Window           string `json:"window"`
-	End              string `json:"end,omitempty"`
-	Interrupted      bool   `json:"interrupted,omitempty"`
-	ActivationFailed bool   `json:"activation_failed,omitempty"`
+	Window      string `json:"window"`
+	End         string `json:"end,omitempty"`
+	Interrupted bool   `json:"interrupted,omitempty"`
 }
 
 // Session binds one app launch and its observations to one guest boot. It has no way to stop a
@@ -73,7 +72,7 @@ func (g Session) LaunchShell(ctx context.Context, cmd string, timeout time.Durat
 // ADB combines stderr and stdout. Ignore only complete diagnostic lines
 // before the reply. Never search arbitrary text for a boot marker.
 func guestReply(out string) string {
-	out = strings.TrimSpace(out)
+	out = strings.TrimSpace(strings.ReplaceAll(out, "\r\n", "\n"))
 	for {
 		line, rest, more := strings.Cut(out, "\n")
 		lower := strings.ToLower(line)

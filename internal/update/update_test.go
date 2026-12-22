@@ -303,6 +303,180 @@ func TestInstallBlockedKeepsStage(t *testing.T) {
 	}
 }
 
+// setComponents writes (or, with nil, removes) the "components" key of an installed root's manifest.
+func setComponents(t *testing.T, r *root.Root, components any) {
+	t.Helper()
+	p := filepath.Join(r.Dir, manifestName)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if components == nil {
+		delete(m, "components")
+	} else {
+		m["components"] = components
+	}
+	if b, err = json.Marshal(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// addCommunityComponents registers community manager files in an installed root's manifest, the way the full
+// package that shipped them did.
+func addCommunityComponents(t *testing.T, r *root.Root, comps map[string]map[string]string) {
+	t.Helper()
+	components := map[string]any{}
+	for name, files := range comps {
+		entries := map[string]any{}
+		for rel, body := range files {
+			sum := sha256.Sum256([]byte(body))
+			entries[rel] = map[string]any{"size": len(body), "sha256": hex.EncodeToString(sum[:])}
+		}
+		components[name] = map[string]any{"repo": "ModAVD/" + name, "version": "1.0.0", "files": entries}
+	}
+	setComponents(t, r, components)
+}
+
+// stagePkg writes the new package's files where planRootFiles reads them.
+func stagePkg(t *testing.T, u *Updater, files map[string]string) {
+	t.Helper()
+	for rel, body := range files {
+		p := u.l.pkgAt(rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestPlanRootFilesKeepsCommunityManagers: the new package no longer ships the community managers. The files their
+// components registered are not planned for deletion, stay untouched through apply, come back untouched through a
+// rollback, and an ordinary old file is still deleted (ModAVD/ModAVD#781).
+func TestPlanRootFilesKeepsCommunityManagers(t *testing.T) {
+	community := map[string]string{
+		"ModAVD-NuxtUI(beta).exe":        "nuxtui manager",
+		"ModAVD-FlutterUI(beta).exe":     "flutter manager",
+		"ui/flutter/flutter_windows.dll": "flutter engine",
+	}
+	extra := map[string]string{"tools/old.ps1": "dropped in 37"}
+	for rel, body := range community {
+		extra[rel] = body
+	}
+	r := writeRoot(t, 36, extra)
+	addCommunityComponents(t, r, map[string]map[string]string{
+		"community_nuxtui": {"ModAVD-NuxtUI(beta).exe": community["ModAVD-NuxtUI(beta).exe"]},
+		"community_flutter": {"ModAVD-FlutterUI(beta).exe": community["ModAVD-FlutterUI(beta).exe"],
+			// a different case than the top-level files entry: paths compare case-insensitively
+			"UI/Flutter/Flutter_Windows.dll": community["ui/flutter/flutter_windows.dll"]},
+	})
+	u := New(r, nil, Options{})
+	stagePkg(t, u, pkgFiles(37, nil))
+	plan, err := u.l.planRootFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rel := range community {
+		if inFold(plan.delete, rel) {
+			t.Errorf("%s planned for deletion", rel)
+		}
+	}
+	if !inFold(plan.delete, "tools/old.ps1") {
+		t.Errorf("an ordinary old file is not deleted: %v", plan.delete)
+	}
+	if err := u.l.backupRootFiles(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.l.applyRootFiles(plan); err != nil {
+		t.Fatal(err)
+	}
+	for rel, body := range community {
+		if got := read(t, r, rel); got != body {
+			t.Errorf("%s after apply = %q", rel, got)
+		}
+	}
+	if lexists(filepath.Join(r.Dir, "tools", "old.ps1")) {
+		t.Error("tools/old.ps1 was not deleted")
+	}
+	if err := u.l.restoreRootFiles(plan); err != nil {
+		t.Fatal(err)
+	}
+	for rel, body := range community {
+		if got := read(t, r, rel); got != body {
+			t.Errorf("%s after rollback = %q", rel, got)
+		}
+	}
+	if got := read(t, r, "tools/old.ps1"); got != extra["tools/old.ps1"] {
+		t.Errorf("tools/old.ps1 after rollback = %q", got)
+	}
+}
+
+// TestPlanRootFilesReplacesCommunityManager: a path the new package does have is replaced like any other, even when
+// the old manifest also registered it under a community component.
+func TestPlanRootFilesReplacesCommunityManager(t *testing.T) {
+	r := writeRoot(t, 36, map[string]string{"ModAVD-NuxtUI(beta).exe": "old nuxtui"})
+	addCommunityComponents(t, r, map[string]map[string]string{
+		"community_nuxtui": {"ModAVD-NuxtUI(beta).exe": "old nuxtui"},
+	})
+	u := New(r, nil, Options{})
+	stagePkg(t, u, pkgFiles(37, map[string]string{"ModAVD-NuxtUI(beta).exe": "new nuxtui"}))
+	plan, err := u.l.planRootFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inFold(plan.delete, "ModAVD-NuxtUI(beta).exe") || !inFold(plan.replace, "ModAVD-NuxtUI(beta).exe") {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if err := u.l.backupRootFiles(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.l.applyRootFiles(plan); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, r, "ModAVD-NuxtUI(beta).exe"); got != "new nuxtui" {
+		t.Errorf("after apply = %q", got)
+	}
+}
+
+// TestPlanRootFilesCommunityComponentsUnchanged: a manifest without components, or with a malformed one, plans the
+// same deletions as before; only the registered files of the two named components are ever kept.
+func TestPlanRootFilesCommunityComponentsUnchanged(t *testing.T) {
+	cases := map[string]any{
+		"no components":            nil,
+		"components not an object": "broken",
+		"component not an object":  map[string]any{"community_nuxtui": "broken"},
+		"files not an object":      map[string]any{"community_nuxtui": map[string]any{"files": "broken"}},
+		"malformed entry":          map[string]any{"community_nuxtui": map[string]any{"files": map[string]any{"ModAVD-NuxtUI(beta).exe": nil}}},
+		"entry differs from files": map[string]any{"community_nuxtui": map[string]any{
+			"files": map[string]any{"ModAVD-NuxtUI(beta).exe": map[string]any{"size": 1, "sha256": strings.Repeat("0", 64)}}}},
+		"other component": map[string]any{"community_other": map[string]any{
+			"files": map[string]any{"ModAVD-NuxtUI(beta).exe": map[string]any{"size": 1, "sha256": strings.Repeat("0", 64)}}}},
+	}
+	for name, components := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := writeRoot(t, 36, map[string]string{"ModAVD-NuxtUI(beta).exe": "nuxtui"})
+			setComponents(t, r, components)
+			u := New(r, nil, Options{})
+			stagePkg(t, u, pkgFiles(37, nil))
+			plan, err := u.l.planRootFiles()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !inFold(plan.delete, "ModAVD-NuxtUI(beta).exe") {
+				t.Errorf("not planned for deletion: %v", plan.delete)
+			}
+		})
+	}
+}
+
 // TestRecoverEveryStep: a swap cut off after each of its steps is finished or undone so the root is one whole
 // version again, the way AUTO-MAS's recover() decides.
 func TestRecoverEveryStep(t *testing.T) {

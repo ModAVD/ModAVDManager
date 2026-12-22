@@ -246,8 +246,11 @@ const EnvRoot = "MODAVD_ROOT"
 
 // Root is one ModAVD root. Dir is absolute and cleaned.
 type Root struct {
-	Dir     string
-	runtime *jsonord.Obj // immutable SDK/port keys only; metadata and instance state remain live
+	// Native workspace routing is process-local. Portable metadata cannot
+	// redirect or persist the program selected by the verified launcher.
+	workspaceID, coreID, coreDir string
+	Dir                          string
+	runtime                      *jsonord.Obj // immutable SDK/port keys only; metadata and instance state remain live
 }
 
 // Resolve picks the root: the --root flag when given, else env MODAVD_ROOT, else the directory this executable
@@ -339,24 +342,36 @@ func (r *Root) RuntimeSDK() string {
 	return r.SDK()
 }
 
+func (r *Root) WorkspaceID() string { return r.workspaceID }
+func (r *Root) CoreID() string      { return r.coreID }
+
+// CoreDir locates the emulator binaries and their resources. The SDK remains
+// the source of adb and system images even when the core is stored separately.
+func (r *Root) CoreDir() string {
+	if r.coreDir != "" {
+		return filepath.Join(r.coreDir, "emulator")
+	}
+	return filepath.Join(r.RuntimeSDK(), "emulator")
+}
+
 func (r *Root) EmulatorExe() string {
-	return filepath.Join(r.RuntimeSDK(), "emulator", CurrentPlatform().Emulator)
+	return filepath.Join(r.CoreDir(), CurrentPlatform().Emulator)
 }
 func (r *Root) AdbExe() string {
 	return filepath.Join(r.RuntimeSDK(), "platform-tools", CurrentPlatform().ADB)
 }
 func (r *Root) QemuHeadlessExe() string {
 	p := CurrentPlatform()
-	return filepath.Join(r.RuntimeSDK(), "emulator", "qemu", p.QemuDir, p.QEMUHeadless)
+	return filepath.Join(r.CoreDir(), "qemu", p.QemuDir, p.QEMUHeadless)
 }
 
-// QemuImgExe is the SDK's qemu-img (disk info / compact), errs.NotReady when it is not installed.
+// QemuImgExe is the core's qemu-img (disk info / compact), errs.NotReady when it is not installed.
 func (r *Root) QemuImgExe() (string, error) {
 	name := "qemu-img"
 	if CurrentPlatform().Windows() {
 		name += ".exe"
 	}
-	exe := filepath.Join(r.RuntimeSDK(), "emulator", name)
+	exe := filepath.Join(r.CoreDir(), name)
 	if fi, err := os.Stat(exe); err != nil || fi.IsDir() {
 		return exe, errs.Newf(errs.NotReady, "找不到 qemu-img: %s", exe).
 			WithAdvice("ModAVD 的模拟器组件不完整，请更新组件后再试")
@@ -782,11 +797,16 @@ func (r *Root) ScriptAdbServerPort() int {
 // tools that look there (`adb devices`) find them (ModAVD/ModAVD#196). On unless mas-avd.json has
 // "shareDefaultAdbServer": false.
 func (r *Root) ShareDefaultAdbServer() bool {
+	// Native workspace isolation also applies to frozen runtime snapshots.
+	p := CurrentPlatform()
+	if r.WorkspaceID() != "" || p.MirrorOS == "macos" {
+		return false
+	}
 	v := r.runtimeMetadata().Get("shareDefaultAdbServer")
 	if v.Kind() != jsonord.Bool {
 		// The experimental Linux host uses the root's private servers unless
 		// the user explicitly opted into discovery by external tools.
-		return !CurrentPlatform().Linux()
+		return !p.Linux()
 	}
 	b, _ := v.BoolVal()
 	return b
@@ -967,13 +987,18 @@ func (r *Root) Components() []ComponentStatus {
 		emulator.Installed = true
 	}
 	var extra []ComponentStatus
-	if CurrentPlatform().Linux() {
+	if p := CurrentPlatform(); p.SDKEngine() == NextEngineName {
 		// Preview is the only launchable engine. Keep the SDK dependency
 		// and optional standalone window visible in components status.
 		emulator.ID, emulator.Name = "emulator-sdk", "Android Emulator SDK 37.3.10"
-		extra = []ComponentStatus{emulator, r.nextWindowStatus(r.WindowProgramLayout())}
-		emulator = ComponentStatus{ID: "emulator", Name: "Android Emulator Preview " + LinuxPreviewVersion,
-			LocalSDK: local, Version: r.EmulatorVersionFor(NextEngineName), Installed: r.LinuxPreviewReady()}
+		extra = []ComponentStatus{emulator}
+		if p.Linux() {
+			extra = append(extra, r.nextWindowStatus(r.WindowProgramLayout()))
+		} else {
+			extra[0].Installed = extra[0].Installed && darwinSDKTools(r.CoreDir())
+		}
+		emulator = ComponentStatus{ID: "emulator", Name: "Android Emulator Preview " + StockPreviewVersion,
+			LocalSDK: local, Version: r.EmulatorVersionFor(NextEngineName), Installed: r.StockPreviewReady()}
 	}
 	launcher := r.launcherStatus()
 	rows := []ComponentStatus{
@@ -1004,8 +1029,10 @@ const LinuxSDKAdvice = "请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator 3
 
 // FetchAdvice is the component-download advice for this host: Windows downloads adb and the Android 17 image only.
 func FetchAdvice() string {
-	if CurrentPlatform().Windows() {
+	if p := CurrentPlatform(); p.Windows() {
 		return WindowsFetchComponentsAdvice
+	} else if p.MirrorOS == "macos" {
+		return macOSFetchAdvice
 	}
 	return FetchComponentsAdvice
 }
@@ -1022,6 +1049,9 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 	if advice := CurrentPlatform().ManualSDKAdvice(); advice != "" {
 		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(advice)
 	}
+	if advice := platformComponentAdvice(missing); advice != "" {
+		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(advice)
+	}
 	var advice []string
 	if slices.Contains(missing, EmulatorName) {
 		advice = append(advice, PackageAdvice)
@@ -1034,8 +1064,8 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 }
 
 func (r *Root) EmulatorPresent() bool {
-	dir := filepath.Join(r.RuntimeSDK(), "emulator")
-	if CurrentPlatform().Linux() && !executableFile(filepath.Join(dir, "qemu-img")) {
+	dir := r.CoreDir()
+	if CurrentPlatform().SDKEngine() == NextEngineName && !executableFile(filepath.Join(dir, "qemu-img")) {
 		return false
 	}
 	return allFiles(dir, keyFiles["emulator"])
@@ -1045,9 +1075,7 @@ func (r *Root) EmulatorPresent() bool {
 // support is experimental. Windows still requires the ModAVD build.
 func OfficialEmulatorVersionSupported(version string) bool {
 	switch CurrentPlatform().MirrorOS {
-	case "macos":
-		return version == "37.2.13" || version == "37.2.13.0"
-	case "linux":
+	case "macos", "linux":
 		return version == "37.3.10" || version == "37.3.10.0"
 	}
 	return false
@@ -1055,7 +1083,7 @@ func OfficialEmulatorVersionSupported(version string) bool {
 
 // EmulatorSelfBuilt: present and qemu-system-x86_64-headless.exe contains SelfBuiltMark.
 func (r *Root) EmulatorSelfBuilt() bool {
-	return !CurrentPlatform().Linux() && r.EmulatorPresent() && HasSelfBuiltMark(r.QemuHeadlessExe())
+	return CurrentPlatform().SDKEngine() == ClassicEngineName && r.EmulatorPresent() && HasSelfBuiltMark(r.QemuHeadlessExe())
 }
 
 // selfBuiltChunk is the read size of the mark scan (a variable so tests can exercise chunk borders).
@@ -1118,7 +1146,7 @@ var (
 )
 
 func (r *Root) emulatorProps() map[string]string {
-	return readProperties(filepath.Join(r.RuntimeSDK(), "emulator", "source.properties"))
+	return readProperties(filepath.Join(r.CoreDir(), "source.properties"))
 }
 
 // EmulatorBuild is sdk\emulator\source.properties Pkg.BuildId: legacy mas-N or the version "X.Y.Z" (EmuBuild);
@@ -1127,7 +1155,7 @@ func (r *Root) EmulatorBuild() (EmuBuild, bool) {
 	return ParseEmuBuild(r.emulatorProps()["Pkg.BuildId"])
 }
 
-// EmulatorVersion is sdk\emulator\source.properties Pkg.Revision ("37.2.10"), "" when unreadable.
+// EmulatorVersion is the core's source.properties Pkg.Revision ("37.2.10"), "" when unreadable.
 func (r *Root) EmulatorVersion() string { return r.emulatorProps()["Pkg.Revision"] }
 
 // ParseVersion reads a ModAVD version: "v0.32.1" / "0.33.0" -> (0, 32, 1); the legacy tag "v37.2.10-mas32" ->

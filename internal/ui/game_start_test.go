@@ -59,7 +59,8 @@ func (b *gameStartBackend) Start(_ context.Context, i int, opt emu.StartOptions)
 func TestGameStartHTTP(t *testing.T) {
 	const play = `{"launch":"com.example.app/.Main","game":true}`
 	desktop := http.StatusAccepted
-	if !emu.GameSessionsSupported {
+	t.Setenv("DISPLAY", ":1")
+	if !emu.GameSessionsSupported() {
 		desktop = http.StatusUnprocessableEntity
 	}
 	for _, tc := range []struct {
@@ -103,5 +104,24 @@ func TestGameStartHTTP(t *testing.T) {
 				t.Fatal(b.index, b.opt)
 			}
 		})
+	}
+}
+
+type gameCLI struct {
+	backend
+	args []string
+}
+
+func (c *gameCLI) runCLIJSON(_ context.Context, args []string, _ func(emu.Progress), _ any) error {
+	c.args = args
+	return nil
+}
+
+func TestGameCLIBackendUsesPlay(t *testing.T) {
+	c := new(gameCLI)
+	opt := emu.StartOptions{Game: true, WaitGame: true, Window: true, Timeout: 1500000000, Launch: &emu.AppTarget{Package: "com.example.game", Activity: ".Main"}}
+	_, err := startWithSession(t.Context(), c, 2, opt)
+	if err != nil || strings.Join(c.args, " ") != "play 2 com.example.game/.Main --wait --timeout=2" {
+		t.Fatal(c.args, err)
 	}
 }

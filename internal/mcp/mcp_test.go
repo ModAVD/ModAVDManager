@@ -1189,18 +1189,14 @@ func TestCreateAndUpdateSchemaForHost(t *testing.T) {
 	}
 	c := create.InputSchema["properties"].(map[string]any)
 	u := update.InputSchema["properties"].(map[string]any)
-	if runtime.GOOS == "darwin" {
+	if engine.NextOnlyHost() {
 		for _, schema := range []map[string]any{c, u} {
-			for name, want := range map[string][]int{"memory_mb": avd.MemoryChoicesMB, "cpu": avd.CPUChoices} {
-				if got := schema[name].(map[string]any)["enum"]; !reflect.DeepEqual(got, want) {
-					t.Errorf("Classic %s choices %v, want %v", name, got, want)
-				}
-			}
-			if settings := schema["fps"].(map[string]any); settings["enum"] != nil || settings["minimum"] != avd.MinFPS {
-				t.Errorf("expected Classic refresh rounding, got %v", settings)
+			if schema["memory_mb"].(map[string]any)["maximum"] != engine.NextMaxMemoryMB ||
+				schema["cpu"].(map[string]any)["maximum"] != engine.NextMaxCPU ||
+				!reflect.DeepEqual(schema["fps"].(map[string]any)["enum"], engine.NextFPSChoices) {
+				t.Error("expected Next-only memory, CPU and refresh limits")
 			}
 		}
-		return
 	}
 	for _, name := range []string{"memory_mb", "cpu", "fps"} {
 		if s := c[name].(map[string]any)["description"].(string); strings.Contains(s, "Classic:") {
@@ -1230,7 +1226,7 @@ func TestCreateInstanceEngine(t *testing.T) {
 	want, rejected, reason := engine.Next, "classic", avd.ClassicCreationRetired
 	switch runtime.GOOS {
 	case "darwin":
-		want, rejected, reason = engine.Classic, "next", ""
+		reason = avd.NextOnlyAdvice()
 	case "linux":
 		reason = avd.LinuxNextOnly
 	}

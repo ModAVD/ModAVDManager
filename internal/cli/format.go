@@ -689,8 +689,16 @@ func formatStart(w io.Writer, r *emu.StartResult) {
 				fmt.Fprintln(w, "尚未确认游戏窗口已绘制，请查看模拟器画面")
 			}
 		}
-		if r.Game.ActivationFailed {
-			fmt.Fprintln(w, "无法激活已有窗口，请在桌面切回模拟器")
+		if r.Game.Interrupted {
+			switch r.Game.End {
+			case "canceled":
+				fmt.Fprintln(w, "已取消等待游戏窗口")
+			case "stopped":
+				fmt.Fprintln(w, "模拟器已退出，游戏启动已中断")
+			case "rebooted":
+				fmt.Fprintln(w, "Android 已重启，游戏启动已中断")
+			}
+			return
 		}
 		switch r.Game.End {
 		case "exited":

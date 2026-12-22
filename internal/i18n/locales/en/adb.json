@@ -33,8 +33,10 @@
   "控制台 %d 鉴权失败: %s": "Console %d: authentication failed: %s",
   "控制台命令 %s 失败: %s": "Console command %s failed: %s",
   "新起的私有 adb server": "a newly started private adb server",
+  "无效的模拟器归属文件": "Invalid emulator ownership file",
   "无法确认它是这个根目录的 adb": "cannot confirm it is the adb of this root folder",
   "无法运行 adb: %v": "Cannot run adb: %v",
+  "模拟器归属文件在读取时变化": "The emulator ownership file changed while being read",
   "私有": "private",
   "私有 adb server": "the private adb server",
   "私有 adb server（端口 %d）%.0f 秒内没来得及登记 %s": "The private adb server (port %d) had no time to register %s within %.0f s",
@@ -60,5 +62,10 @@
   "重新登记后的收尾（重起客体日志落盘）%.0f 秒内没做完，不再等": "The cleanup after re-registering (restarting guest log flushing) did not finish within %.0f s; not waiting any longer",
   "长度 %q 不是十六进制": "length %q is not hexadecimal",
   "；adb 自己的日志（logs\\%s）最后几行：\n  %s": "; last lines of adb's own log (logs\\%s):\n  %s",
-  "；adb 自己的日志（logs\\%v）里没有记录": "; adb's own log (logs\\%v) has no entries"
+  "；adb 自己的日志（logs\\%v）里没有记录": "; adb's own log (logs\\%v) has no entries",
+  "当前根目录正在准备私有 adb 密钥": "The private adb key for this root is being prepared",
+  "当前根目录的私有 adb 密钥不完整或权限不安全": "The private adb key pair for this root is incomplete or has unsafe permissions",
+  "当前根目录的私有 adb 密钥生成失败": "Failed to generate a private adb key for this root",
+  "无法核实当前工作区的新引擎、私有 adb 服务和客体身份": "Could not verify the Next engine, private adb servers and Android guest in this workspace",
+  "请先补齐通过校验的 macOS ARM64 平台工具": "Install the verified macOS ARM64 platform tools first"
 }

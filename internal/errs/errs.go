@@ -198,3 +198,15 @@ func ExitCode(err error) int {
 		return 1
 	}
 }
+
+// NotStarted marks only failures known to precede target exec. Lost replies
+// and post-exec observation failures must never carry this marker.
+type NotStarted struct{ Err error }
+
+func (e *NotStarted) Error() string { return e.Err.Error() }
+func (e *NotStarted) Unwrap() error { return e.Err }
+func BeforeStart(err error) error   { return &NotStarted{err} }
+func DidNotStart(err error) bool {
+	var e *NotStarted
+	return errors.As(err, &e)
+}

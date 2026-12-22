@@ -346,7 +346,7 @@ type StartOptions struct {
 	// Game requests a windowed session for Launch. WaitGame keeps the
 	// caller attached to the target after revealing the window.
 	Game, WaitGame bool
-	gameGate       func() string
+
 	// prefetchPackage carries the validated package through the bridge's internal cold boots. They must not
 	// inherit Launch itself: only the outer Start opens the app, after the last boot has been checked.
 	prefetchPackage string
@@ -379,9 +379,10 @@ type StartResult struct {
 	HostIME      bool     `json:"host_ime"`
 	// App is the outcome of StartOptions.Launch; absent without it. A failure to open the app is not a failure of the
 	// start: the instance is up, and the exit code of `modavd start` (not the envelope) says so.
-	App        *AppLaunch   `json:"app,omitempty"`
-	Game       *game.Result `json:"game,omitempty"`
-	gameBootID string
+	App                               *AppLaunch   `json:"app,omitempty"`
+	Game                              *game.Result `json:"game,omitempty"`
+	gameBootID                        string
+	gameWindowReady, gameWindowFailed bool
 
 	// launchWindow: the qemu this call launched has the emulator window (false for a headless launch, and when it
 	// launched nothing). A start asked for a window launches headless while the execution bridge is still to be

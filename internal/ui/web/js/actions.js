@@ -81,7 +81,7 @@ function notify(job) {
     const w = Math.max((r.warnings || []).length, (job.warnings || []).length);
     const warning = w && t('有 {w} 个设置步骤没成功', { w });
     const drawn = r.game?.window === 'drawn';
-    const pkg = drawn && r.app?.package;
+    const pkg = r.game && r.app?.package;
     const gameDetails = () => [pkg, gameStatusText(r), warning].filter(Boolean).join(' · ');
     if (r.game?.end) {
       return toast({ tone: 'warn', title: t('{who}的游戏会话已中断', { who }), text: gameDetails(), action: activity });

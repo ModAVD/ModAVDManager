@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 		LiveScreenshots    bool         `json:"live_screenshots"`
 		BugReportSupported bool         `json:"bug_report_supported"`
 		GameSessions       bool         `json:"game_sessions,omitempty"`
-	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported && !HeadlessHost()})
+	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported() && !HeadlessHost()})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -416,16 +417,16 @@ func startOptions(launch *string, game, supported, headless bool) (emu.StartOpti
 // startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
 // an empty name is a bad name like any other, not "none").
 func (s *server) startInstanceJob(i int, launch *string, game bool) (jobView, error) {
-	opt, err := startOptions(launch, game, emu.GameSessionsSupported, HeadlessHost())
+	opt, err := startOptions(launch, game, emu.GameSessionsSupported(), HeadlessHost())
 	if err != nil {
 		return jobView{}, err
 	}
 	return s.startJob(kindStart, i, func(ctx context.Context, j *job, b backend) (any, error) {
 		opt.Progress = s.progressFn(j)
-		res, err := b.Start(ctx, i, opt)
+		res, err := startWithSession(ctx, b, i, opt)
 		if err == nil {
 			// The boot's after-boot work has completed. Refresh the package snapshot without extending the start job.
-			s.savePackagesAsync(b, i, packagesWait)
+			s.saveProxyPackagesAsync(b, i, packagesWait)
 		}
 		return res, err
 	})
@@ -467,7 +468,7 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 			s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在关机", i), Total: progressTotal})
 			if !body.Force {
 				// Android is still reachable here. A short snapshot attempt must never hold up normal shutdown.
-				s.savePackages(ctx, b, i, packagesSaveWait)
+				s.saveProxyPackages(ctx, b, i, packagesSaveWait)
 			}
 		}
 		if runtime.GOOS == "windows" {
@@ -913,4 +914,29 @@ func (s *server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+// A CLI-backed job must use play. Passing Game to an older Start adapter
+// would silently turn it into a plain start --launch.
+func startWithSession(ctx context.Context, b backend, i int, opt emu.StartOptions) (*emu.StartResult, error) {
+	if cli, ok := b.(interface {
+		runCLIJSON(context.Context, []string, func(emu.Progress), any) error
+	}); ok && opt.Game {
+		if opt.Launch == nil || !opt.Window || opt.Headless {
+			return nil, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
+		}
+		args := []string{"play", strconv.Itoa(i), opt.Launch.String()}
+		if opt.WaitGame {
+			args = append(args, "--wait")
+		}
+		if opt.Timeout > 0 {
+			args = append(args, "--timeout="+strconv.Itoa(int((opt.Timeout-1)/time.Second)+1))
+		}
+		var result emu.StartResult
+		if err := cli.runCLIJSON(ctx, args, opt.Progress, &result); err != nil {
+			return nil, err
+		}
+		return &result, nil
+	}
+	return b.Start(ctx, i, opt)
 }

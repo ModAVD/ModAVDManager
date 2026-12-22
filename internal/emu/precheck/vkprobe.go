@@ -133,6 +133,7 @@ type vkProbeDevice struct {
 	Name       string
 	Type       *int
 	APIVersion string
+	VendorID   uint32
 }
 
 // parseProbeOutput reads the last non-empty stdout line of the child.
@@ -151,6 +152,7 @@ func parseProbeOutput(stdout []byte, exitCode int, stderr []byte) vkProbe {
 			Name       string `json:"name"`
 			Type       *int   `json:"type"`
 			APIVersion string `json:"apiVersion"`
+			VendorID   uint32 `json:"vendorId"`
 		} `json:"devices"`
 	}
 	if last == "" || json.Unmarshal([]byte(last), &raw) != nil {
@@ -162,7 +164,7 @@ func parseProbeOutput(stdout []byte, exitCode int, stderr []byte) vkProbe {
 	}
 	p := vkProbe{Loaded: raw.Loaded, Error: raw.Error, Result: raw.Result}
 	for _, d := range raw.Devices {
-		p.Devices = append(p.Devices, vkProbeDevice{Name: d.Name, Type: d.Type, APIVersion: d.APIVersion})
+		p.Devices = append(p.Devices, vkProbeDevice{Name: d.Name, Type: d.Type, APIVersion: d.APIVersion, VendorID: d.VendorID})
 	}
 	return p
 }
@@ -171,6 +173,28 @@ var vulkanCache struct {
 	sync.Mutex
 	until time.Time
 	res   vkProbe
+}
+
+// CachedGPUVendorID is the PCI vendor ID of the GPU the last probe of this process found, a discrete one before any
+// other; 0 when there was no probe or it found only software. It never starts a probe.
+func CachedGPUVendorID() uint32 {
+	vulkanCache.Lock()
+	defer vulkanCache.Unlock()
+	return gpuVendorID(vulkanCache.res.Devices)
+}
+
+func gpuVendorID(devices []vkProbeDevice) uint32 {
+	const discrete = 2 // VkPhysicalDeviceType
+	var id uint32
+	for _, d := range devices {
+		switch {
+		case d.Type != nil && *d.Type == discrete:
+			return d.VendorID
+		case id == 0 && (d.Type == nil || *d.Type != vkDeviceTypeCPU):
+			id = d.VendorID
+		}
+	}
+	return id
 }
 
 // probeVulkan runs `<this exe> __vkprobe` (30 s, no console window). Cached like AUTO-MAS _remember_vulkan: a usable

@@ -8,8 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
-
-	"modavd/internal/posix"
 )
 
 type fileID struct {
@@ -29,5 +27,9 @@ func allocation(_ *os.File, _ string, info fs.FileInfo) (uint64, fileID, error) 
 }
 
 func available(dir string) (uint64, error) {
-	return posix.AvailableBytes(dir)
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return uint64(st.Bavail) * uint64(st.Bsize), nil
 }
