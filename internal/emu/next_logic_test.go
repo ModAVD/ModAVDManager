@@ -53,7 +53,7 @@ func TestNextCreateADBScope(t *testing.T) {
 			if tc.play {
 				in.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64")
 			}
-			if got := nextCreateNeedsADB(tc.opt, tc.mode, in, tc.ksu); got != (tc.want && !root.CurrentPlatform().Linux()) {
+			if got := nextCreateNeedsADB(tc.opt, tc.mode, in, tc.ksu); got != (tc.want && root.CurrentPlatform().SDKEngine() == root.ClassicEngineName) {
 				t.Fatalf("should probe = %t, want %t", got, tc.want)
 			}
 		})
@@ -210,7 +210,7 @@ func TestE25PendingProfile(t *testing.T) {
 
 func TestE25ABIAndLaunch(t *testing.T) {
 	inst := &avd.Instance{Engine: engine.Next, Config: avd.NewIni(), Name: "mas_3"}
-	if proxyABI(inst) != "x86_64" {
+	if spec, _ := engine.For(engine.Next); proxyABI(inst) != spec.GuestABI {
 		t.Fatal("missing ABI fallback")
 	}
 	inst.Config.Set("abi.type", "arm64-v8a")
@@ -219,6 +219,12 @@ func TestE25ABIAndLaunch(t *testing.T) {
 	}
 	if err := requireNextServices(inst, true); errs.CodeOf(err) != errs.Unsupported || requireNextServices(inst, false) != nil {
 		t.Fatal("unsupported image")
+	}
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		if _, err := hostlaunch.NextArgs(inst.Name, 20030, 4096, hostlaunch.ArgsOptions{GPUMode: "host", NextPlay: true, NextRamdisk: "rd"}); errs.CodeOf(err) != errs.Unsupported {
+			t.Fatal("Mac accepted a custom ramdisk")
+		}
+		return
 	}
 	inst.Config.Set("abi.type", "x86_64")
 	inst.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")

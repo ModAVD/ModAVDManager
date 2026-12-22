@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"modavd/internal/engine"
 )
 
 // DefaultServerPort is adb's own default server port, the one other tools use when they run `adb devices`
@@ -32,6 +34,20 @@ func ShareWithDefaultServer(ctx context.Context, console int) (bool, error) {
 // watch started that server again, the instance is on it as emulator-<console> (ModAVD/ModAVD#292). It never starts
 // the server either.
 func (c *Client) ShareWithScriptServer(ctx context.Context, console int) (bool, error) {
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		p, ok := QemuOnAdbPort(c.Root, console)
+		server, verified := nextServer(c.Root, c.Root.ScriptAdbServerPort())
+		if !verified || !ok {
+			return false, nextIdentityError()
+		}
+		added, err := shareWith(ctx, c.Root.ScriptAdbServerPort(), console)
+		after, owned := nextServer(c.Root, c.Root.ScriptAdbServerPort())
+		q, ok := QemuOnAdbPort(c.Root, console)
+		if !owned || server.PID != after.PID || server.Created != after.Created || !ok || p.PID != q.PID || p.Created != q.Created {
+			return false, nextIdentityError()
+		}
+		return added, err
+	}
 	return shareWith(ctx, c.Root.ScriptAdbServerPort(), console)
 }
 

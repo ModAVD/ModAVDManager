@@ -121,25 +121,35 @@ func WithDetails(err error, details map[string]string) *Error {
 	return &e
 }
 
-// DetailsOf merges the Details of every *Error in err's chain (errors.Unwrap), an outer one's value winning; nil when
-// there are none. So a wrapper (create wrapping the start that failed) still names what the inner error found out.
+// DetailsOf follows the same pre-order traversal as errors.As, including
+// errors.Join. An outer detail wins, then the first branch that sets it.
 func DetailsOf(err error) map[string]string {
 	var out map[string]string
-	for ; err != nil; err = errors.Unwrap(err) {
-		e, ok := err.(*Error)
-		if !ok {
-			continue
-		}
-		for k, v := range e.Details {
-			if _, set := out[k]; set {
+	var visit func(error)
+	visit = func(err error) {
+		for ; err != nil; err = errors.Unwrap(err) {
+			if joined, ok := err.(interface{ Unwrap() []error }); ok {
+				for _, child := range joined.Unwrap() {
+					visit(child)
+				}
+				return
+			}
+			e, ok := err.(*Error)
+			if !ok || e == nil {
 				continue
 			}
-			if out == nil {
-				out = make(map[string]string)
+			for k, v := range e.Details {
+				if _, set := out[k]; set {
+					continue
+				}
+				if out == nil {
+					out = make(map[string]string)
+				}
+				out[k] = v
 			}
-			out[k] = v
 		}
 	}
+	visit(err)
 	return out
 }
 
@@ -197,4 +207,22 @@ func ExitCode(err error) int {
 	default:
 		return 1
 	}
+}
+
+// NotStarted marks only failures known to precede target exec. Lost replies
+// and post-exec observation failures must never carry this marker.
+type NotStarted struct{ Err error }
+
+func (e *NotStarted) Error() string { return e.Err.Error() }
+func (e *NotStarted) Unwrap() error { return e.Err }
+func BeforeStart(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &NotStarted{err}
+}
+
+func DidNotStart(err error) bool {
+	var e *NotStarted
+	return errors.As(err, &e)
 }

@@ -169,6 +169,9 @@ func (in *Instance) nextImageTag() string {
 	if in == nil || in.Engine != engine.Next || in.Config == nil {
 		return ""
 	}
+	if in.Engine.Runtime().Process == engine.DarwinNextProcess && imageDirectory(in.Config.Value("image.sysdir.1")) == root.MacOSNextImageDir {
+		return "google_apis_playstore"
+	}
 	return nextImageTag(in.Config)
 }
 
@@ -1036,7 +1039,7 @@ func checkedEngineSpec(k engine.Kind, spec engine.Spec, reason engine.Refusal) (
 			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
 	}
 	if engine.NextOnlyHost() {
-		return spec, errs.New(errs.Unsupported, LinuxNextOnly)
+		return spec, errs.New(errs.Unsupported, NextOnlyAdvice())
 	}
 	return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
 }

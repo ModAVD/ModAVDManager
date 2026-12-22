@@ -6,7 +6,7 @@ import (
 
 func platformKeyFiles() map[string][]string {
 	p := CurrentPlatform()
-	if p.Linux() {
+	if p.SDKEngine() == NextEngineName {
 		// The stable SDK supplies disk utilities. Only the dedicated
 		// preview package supplies the QEMU that Linux starts.
 		return map[string][]string{"emulator": {p.Emulator, "qemu-img"}}
@@ -54,11 +54,17 @@ func (p Platform) Windows() bool { return p.MirrorOS == "win" }
 // Linux reports whether the supported Linux x64 row is selected.
 func (p Platform) Linux() bool { return p.MirrorOS == "linux" }
 
+// AppleSilicon identifies the supported ARM64 macOS SDK, independent of cgo.
+func (p Platform) AppleSilicon() bool { return p.MirrorOS == "macos" && p.MirrorArch == "arm64" }
+
 // SDKEngine identifies the engine offered by the host SDK layout.
 // A separate packaged engine, when available, has its own subdirectory.
 func (p Platform) SDKEngine() string {
-	if p.Linux() {
+	if p.Linux() || p.AppleSilicon() {
 		return NextEngineName
+	}
+	if p.MirrorOS == "macos" {
+		return ""
 	}
 	return ClassicEngineName
 }
@@ -85,12 +91,7 @@ func (p Platform) CLI() string {
 func CurrentPlatform() Platform {
 	switch {
 	case runtime.GOOS == "darwin" && runtime.GOARCH == "arm64":
-		return Platform{
-			Emulator: "emulator", ADB: "adb", QEMU: "qemu-system-aarch64", QEMUHeadless: "qemu-system-aarch64-headless", QemuDir: "darwin-aarch64",
-			PackageSuffix: "macos-arm64", MirrorOS: "macos", MirrorArch: "arm64",
-			GuestABI: "arm64-v8a", GuestArch: "arm64", TargetAPI: "android-35",
-			SystemImageDir: MacOSSystemImageDir, SystemImageName: MacOSSystemImageName,
-		}
+		return DarwinPlatform()
 	case runtime.GOOS == "linux" && runtime.GOARCH == "amd64":
 		return Platform{
 			Emulator: "emulator", ADB: "adb", QEMU: "qemu-system-x86_64", QEMUHeadless: "qemu-system-x86_64-headless", QemuDir: "linux-x86_64",

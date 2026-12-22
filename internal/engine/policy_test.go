@@ -16,7 +16,7 @@ func TestSelectionPolicy(t *testing.T) {
 	}{
 		{"win", Next, CreationRetired, Allowed, true, true},
 		{"linux", Next, UnsupportedHost, Allowed, false, true},
-		{"macos", Classic, Allowed, UnsupportedHost, true, false},
+		{"macos", Next, UnsupportedHost, Allowed, false, true},
 	} {
 		for _, preview := range []bool{false, true} {
 			name := tc.host
@@ -25,6 +25,9 @@ func TestSelectionPolicy(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				host := root.Platform{MirrorOS: tc.host, Emulator: "emulator"}
+				if tc.host == "macos" {
+					host = root.DarwinPlatform()
+				}
 				p := PolicyFor(host, preview)
 				if got := p.Default(); got != tc.wantDefault {
 					t.Errorf("default = %q, want %q", got, tc.wantDefault)
@@ -60,7 +63,7 @@ func TestSelectionPolicy(t *testing.T) {
 	}
 }
 
-func TestDarwinPreviewSelection(t *testing.T) {
+func TestPreviewSelectionRequiresExplicitRequest(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
 		supported, preview bool
@@ -71,11 +74,11 @@ func TestDarwinPreviewSelection(t *testing.T) {
 		{"unsupported even when enabled", false, true, UnsupportedHost},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// A future dual-engine Mac, injected without changing the shipping
-			// registry, the environment or the installed SDK.
-			p := PolicyFor(root.Platform{MirrorOS: "macos", Emulator: "emulator"}, tc.preview)
+			// Synthetic preview policy. No shipping host requires this switch.
+			p := Policy{preview: tc.preview}
+			p.classic = option{spec: Spec{Kind: Classic}, supported: true}
 			p.next = option{spec: Spec{Kind: Next, Features: Features{PreviewOnly: true},
-				Runtime: Runtime{LaunchPackage, WindowManager, SetupStock}}, supported: tc.supported}
+				Runtime: Runtime{LaunchPackage, WindowManager, SetupStock, LinuxNextProcess}}, supported: tc.supported}
 			if spec, why := p.Select(""); why != Allowed || spec.Kind != Classic || p.Default() != Classic {
 				t.Fatalf("omitted = %q, %v, want classic", spec.Kind, why)
 			}

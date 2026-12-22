@@ -39,6 +39,9 @@ func FallbackKillTimeout(elapsed time.Duration) time.Duration {
 // stopOps are the side effects of a stop, separated so the path selection can be tested without an emulator.
 type Ops struct {
 	Trace *diag.ShutdownTrace
+	// VerifiedStop owns the entire shutdown, including an in-progress
+	// launch. Never follow it with an unverified console or process kill.
+	VerifiedStop func(force bool, deadline time.Time) (string, bool, error)
 	// prepare makes the private adb server usable for this instance (adb.Client.PrepareForClose): what the server had
 	// of it (StopResult.AdbState), and "" when it is usable, else why not.
 	Prepare func() (state, problem string)

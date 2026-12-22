@@ -482,6 +482,64 @@ async function load(entry, stubs, context = {}) {
   return { mod: mod.namespace, ns, S: ns('store.js')?.S };
 }
 
+// ---- game picker
+
+async function gamePicker(get, play) {
+  const r = { dialogs: [] };
+  const m = await load('play.js', {
+    'api.js': { api: { get } }, 'dom.js': dom, 'ui.js': dialogs(r),
+    'actions.js': { play }, 'format.js': { label: () => 'Device 3' },
+  }, { AbortController });
+  m.mod.openGame({ index: 3, status: 'online' });
+  return r.dialogs[0];
+}
+
+test('play offers user packages, keeps a typed activity and sends one start', async () => {
+  let reply, signal;
+  const calls = [];
+  const ctl = await gamePicker((path, opt) => {
+    assert.equal(path, '/api/instances/3/packages');
+    signal = opt.signal;
+    return new Promise(resolve => { reply = resolve; });
+  }, async (...args) => { calls.push(args); return { id: 'ok' }; });
+  const { body, onSubmit } = ctl.options;
+  const input = all(body).find(el => el.tagName === 'INPUT');
+  input.value = 'com.manual.game/.Main';
+  await input.dispatch('input');
+  reply({ packages: [{ package: 'com.example.game', name: 'Example' }, { package: 'com.system', system: true }] });
+  await turns();
+  assert.equal(input.value, 'com.manual.game/.Main');
+  assert.doesNotMatch(body.textContent, /com.system/);
+  assert.match(body.textContent, /Example/);
+  await Promise.all([onSubmit(), onSubmit()]);
+  assert.deepEqual(calls, [[3, 'com.manual.game/.Main']]);
+  assert.equal(ctl.closed, true);
+  assert.equal(signal.aborted, true);
+});
+
+test('play picks a package, retains it on refusal and accepts manual input while offline', async () => {
+  const calls = [];
+  const ctl = await gamePicker(async () => ({ cached: true, packages: [{ package: 'com.example.game' }] }),
+    async (...a) => { calls.push(a); });
+  await turns();
+  const { body, onSubmit } = ctl.options;
+  assert.match(body.textContent, /上次记录的应用/);
+  await all(body).find(el => el.tagName === 'BUTTON').dispatch('click');
+  await onSubmit();
+  assert.deepEqual(calls, [[3, 'com.example.game']]);
+  assert.equal(ctl.closed, false);
+  const manual = await gamePicker(async () => { throw Error('offline'); }, async (...a) => { calls.push(a); return {}; });
+  await turns();
+  assert.match(manual.options.body.textContent, /offline/);
+  await manual.options.onSubmit();
+  assert.equal(calls.length, 1);
+  const input = all(manual.options.body).find(el => el.tagName === 'INPUT');
+  input.value = ' com.manual.game ';
+  await input.dispatch('input');
+  await manual.options.onSubmit();
+  assert.deepEqual(calls[1], [3, 'com.manual.game']);
+});
+
 // ---- panels.js: the two dialogs and the chip
 
 // a browser profile's localStorage (shared by the loads that pass the same one: a reload of the page)
@@ -957,6 +1015,82 @@ async function feedbackPage(o = {}) {
   p.lit = () => p.chip.classList.contains('is-alarm');
   return p;
 }
+
+test('English game notices reflect the window result', async () => {
+  const messages = JSON.parse(await readFile(new URL('../internal/i18n/locales/en/web.json', import.meta.url), 'utf8'));
+  const { mod } = await load('format.js', {}, {
+    document: { documentElement: {} },
+    fetch: async () => ({ ok: true, json: async () => ({ language: 'en', messages }) }),
+  });
+  for (const [window, expected] of [
+    ['timeout', /Timed out waiting/], ['unavailable', /Could not confirm/], ['drawn', /has drawn a frame/],
+  ]) {
+    assert.match(mod.gameStatusText({ game: { window } }), expected);
+  }
+});
+
+test('game notices and recent jobs keep the end reason and window warnings', async () => {
+  const notices = [];
+  const a = await load('actions.js', {
+    'ui.js': { toast: item => notices.push(item), toastError: noop, copyText: noop },
+    'api.js': { api: {} },
+    'panels.js': { openActivity: noop, runCheck: noop },
+  });
+  const p = await feedbackPage();
+  a.S.list = p.S.list;
+  a.mod.notifyJob(job('drawn', 'start', 3, 'done', {
+    result: { game: { window: 'drawn' }, app: { ok: true, package: 'com.example.game' }, warnings: ['setup'] },
+  }));
+  const started = notices.pop();
+  assert.match(started.title, /已启动游戏/);
+  assert.equal(started.tone, 'warn');
+  assert.match(started.text, /com\.example\.game/);
+  assert.match(started.text, /1 个设置步骤没成功/);
+  assert.ok(started.action);
+  a.mod.notifyJob(job('cold', 'start', 3, 'done', {
+    result: { game: { window: 'drawn' }, app: { ok: true, package: 'com.example.game' }, first_boot: true, total_seconds: 27 },
+  }));
+  const clean = notices.pop();
+  assert.equal(clean.tone, 'ok');
+  assert.match(clean.text, /com\.example\.game/);
+  assert.match(clean.text, /首次初始化已完成/);
+  assert.match(clean.text, /用时 27 秒/);
+  for (const [game, status] of [
+    [{ window: 'timeout' }, /绘制超时/],
+    [{ window: 'unavailable' }, /尚未确认/],
+  ]) {
+    a.mod.notifyJob(job('j2', 'start', 3, 'done', {
+      warnings: ['setup', 'network'],
+      result: { game, app: { ok: true, package: 'com.example.game' }, warnings: ['setup'] },
+    }));
+    const warning = notices.pop();
+    assert.equal(warning.tone, 'warn');
+    assert.deepEqual(warning.text.match(/\d+ 个设置步骤没成功/g), ['2 个设置步骤没成功']);
+    assert.match(warning.text, status);
+    assert.match(warning.text, /com\.example\.game/);
+    assert.ok(warning.action);
+  }
+  for (const [game, expected] of [
+    [{ window: 'timeout' }, [/绘制超时/]],
+    [{ window: 'unavailable' }, [/尚未确认/]],
+    [{ end: 'stopped', window: 'unavailable' }, [/模拟器已退出/]],
+    [{ end: 'rebooted', window: 'unavailable' }, [/Android 已重启/]],
+    [{ end: 'disconnected' }, [/失去连接/]],
+    [{ end: 'canceled' }, [/已取消/]],
+  ]) {
+    const p = await feedbackPage();
+    a.S.list = p.S.list;
+    const j = job('j1', 'start', 3, 'done', { result: { game, app: { ok: !game.end } } });
+    a.mod.notifyJob(j);
+    p.S.jobs.set(j.id, j);
+    p.P.openActivity(j.id);
+    const notice = notices.pop().text, history = p.dialogs[0].options.body.textContent;
+    for (const pattern of expected) {
+      assert.match(notice, pattern);
+      assert.match(history, pattern);
+    }
+  }
+});
 
 test('a failed task lights 问题反馈 up like 组件 and names it; nothing failed: plain', async () => {
   const p = await feedbackPage({ localStorage: storage() });

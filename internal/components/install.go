@@ -139,7 +139,7 @@ func (f *fetcher) playStoreStaging(c root.SDKComponent) (staging, out string, er
 // staging\system.img, read without mounting anything (playStoreExtract checks each file's size and SHA-256) and
 // deleted again, whether that worked or not.
 func (f *fetcher) playStoreFromZip(ctx context.Context, c root.SDKComponent, zipPath, staging, out string) error {
-	profile := playstore.CurrentProfile()
+	profile := playstore.WindowsProfile()
 	files := playStoreFiles
 	member := profile.ImageMember
 	f.where = "从 " + filepath.Base(zipPath) + " 解出 " + member

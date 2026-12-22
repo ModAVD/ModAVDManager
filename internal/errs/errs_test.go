@@ -58,3 +58,16 @@ func TestWithDetailsCopiesAndPreservesCause(t *testing.T) {
 		t.Fatalf("base %+v, got %+v, details %v", base, got, DetailsOf(got))
 	}
 }
+
+func TestJoinedStartDetails(t *testing.T) {
+	if err := BeforeStart(nil); err != nil || DidNotStart(err) {
+		t.Fatal("success got a failure marker")
+	}
+	one := WithDetails(New(LaunchFailed, "one"), map[string]string{"first": "one", "both": "left", "outer": "inner"})
+	two := WithDetails(New(Busy, "two"), map[string]string{"second": "two", "both": "right"})
+	err := WithDetail(Wrap(LaunchFailed, errors.Join(BeforeStart(one), fmt.Errorf("rollback: %w", two)), "start"), "outer", "outer")
+	got := DetailsOf(err)
+	if !DidNotStart(err) || len(got) != 4 || got["first"] != "one" || got["second"] != "two" || got["both"] != "left" || got["outer"] != "outer" {
+		t.Fatalf("lost error information: %v", got)
+	}
+}

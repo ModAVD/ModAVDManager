@@ -22,6 +22,9 @@ func TestStartCountsBootsOnly(t *testing.T) {
 	}{
 		"booted":          {&StartResult{Launched: true}, nil, 1},
 		"already running": {&StartResult{}, nil, 0},
+		"canceled wait":   {nil, context.Canceled, 0},
+		"attach failed":   {nil, gameWindowError(), 0},
+		"launcher failed": {nil, errs.New(errs.LaunchFailed, "x"), 1},
 		"boot failed":     {nil, errs.New(errs.Timeout, "x"), 1},
 		"refused":         {nil, errs.New(errs.Busy, "x"), 0},
 		"canceled":        {&StartResult{Launched: true}, errs.New(errs.Canceled, "x"), 0},

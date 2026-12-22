@@ -38,9 +38,11 @@ def smoke(exe, work, screenshot=None):
     # Record only the OS handoff to a private local file, not its contents or a login token.
     xdg.write_text('#!/bin/sh\nprintf "%s\\n" "$1" > "$COMPONENT_OPENED"\n')
     xdg.chmod(0o755)
+    # Mesa may still write shader files as WebKit helpers exit. The disposable
+    # Xvfb home is removed immediately after the smoke test.
     env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(home / "cache"), XDG_CONFIG_HOME=str(home / "config"),
                COMPONENT_OPENED=str(marker), PATH=str(work) + os.pathsep + os.environ["PATH"],
-               GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1")
+               GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
     env.pop("WAYLAND_DISPLAY", None)
     if screenshot is not None:
         # The photographed session has no personal browser/profile, credentials or network proxy.
