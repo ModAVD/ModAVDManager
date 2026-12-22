@@ -11,6 +11,8 @@ CGO_ENABLED=1 go test -count=1 -v -tags=archcheck ./scripts/archcheck
 
 用 `-args -targets=darwin` 单独运行 Mac 检查，或用 `-args -targets=linux,windows` 只采集两个 amd64 交叉目标。测试程序始终在本机执行。后两张图不包含 cgo，也不能证明已在 Windows 或 Linux 上实跑。没有 `archcheck` 构建标签时，普通测试不会采集生产图。标签只控制检查入口，生产图的附加构建标签取自 `GOFLAGS`。
 
+默认还会用 `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0` 导出包含测试包的依赖，检查测试是否引用了被构建标签排除的实现。用 `-args -targets=darwin-nocgo` 可单独执行。此项只编译，不运行交叉生成的程序。
+
 ## 通过条件
 
 - Darwin 检查核对 `uname -m`、Go 宿主与目标、cgo、工具链和 SDK。交叉设置 GOOS 不算原生验证。检查 `macos`、`posix/generation`、`posix`、`adb` 的原始文件归属，包括必须进入 `CgoFiles` 的 `proc_darwin.go` 和进入 `GoFiles` 的 `readonly_darwin.go`。

@@ -11,6 +11,8 @@ CGO_ENABLED=1 go test -count=1 -v -tags=archcheck ./scripts/archcheck
 
 Append `-args -targets=darwin` to inspect just the Mac build or `-args -targets=linux,windows` for the two amd64 cross targets. The test binary always runs on the host. The cross builds disable cgo and provide no Windows or Linux runtime coverage. Normal tests omit graph collection unless built with `archcheck`. That tag selects the test entry point. Extra build tags for the production graph come from `GOFLAGS`.
 
+The default run also builds exports for all packages including tests with `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0`. This catches tests that reference code excluded by build constraints. Append `-args -targets=darwin-nocgo` to run only this check. It never executes the cross-compiled code.
+
 ## Acceptance criteria
 
 - Darwin checks report `uname -m`, the Go host and target, cgo, toolchain and SDK. Setting GOOS for cross-compilation cannot qualify. Check the original source sets for `macos`, `posix/generation`, `posix` and `adb`, including `proc_darwin.go` in `CgoFiles` and `readonly_darwin.go` in `GoFiles`.

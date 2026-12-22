@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-var targets = flag.String("targets", "darwin,linux,windows", "production graphs to collect on this host")
+var targets = flag.String("targets", "darwin,darwin-nocgo,linux,windows", "production graphs and compile checks to run on this host")
 
 func TestProductionGraphs(t *testing.T) {
 	root, err := filepath.Abs("../..")
@@ -28,6 +28,9 @@ func TestProductionGraphs(t *testing.T) {
 			case "darwin":
 				// Never set GOOS/GOARCH or turn on cgo here to disguise the caller.
 				arch = "arm64"
+			case "darwin-nocgo":
+				arch = "arm64"
+				env = []string{"GOOS=darwin", "GOARCH=" + arch, "CGO_ENABLED=0"}
 			case "windows", "linux":
 				env = []string{"GOOS=" + target, "GOARCH=" + arch, "CGO_ENABLED=0"}
 			default:
@@ -55,6 +58,15 @@ func TestProductionGraphs(t *testing.T) {
 				t.Logf("uname -m=%s, macOS SDK=%s", machine, strings.TrimSpace(string(run("xcrun", "--sdk", "macosx", "--show-sdk-version"))))
 			}
 			t.Logf("GOHOSTOS GOHOSTARCH GOOS GOARCH CGO_ENABLED=%v\n%s", goenv, run("go", "env", "-json", "GOVERSION", "GOFLAGS", "CC"))
+			if target == "darwin-nocgo" {
+				// Include test packages here. A production-only graph misses
+				// tests that reference implementations excluded without cgo.
+				if len(goenv) != 5 || strings.Join(goenv[2:], "/") != "darwin/arm64/0" {
+					t.Fatalf("unexpected cross-build environment: %v", goenv)
+				}
+				run("go", "list", "-deps", "-test", "-export", "./...")
+				return
+			}
 			if err := checkModules(run("go", "mod", "edit", "-json")); err != nil {
 				t.Fatal(err)
 			}
