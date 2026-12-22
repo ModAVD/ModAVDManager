@@ -1,3 +1,5 @@
+//go:build darwin && arm64
+
 package cli
 
 import (
@@ -12,7 +14,8 @@ func TestMacHeadlessHelp(t *testing.T) {
 	}{
 		{"start", "--headless", []string{"--window", "--no-bridge"}},
 		{"stop", "--all", []string{"--force"}},
-		{"create", "--engine next", []string{"--data-encryption", "--no-bridge"}},
+		{"components", "--engine next", []string{"classic|next", "只支持 Windows", "1.5 GB"}},
+		{"create", "--engine next", []string{"宿主输入法", "--data-encryption", "--no-bridge"}},
 	} {
 		e := entryOf(findCommand(tc.cmd))
 		if !strings.Contains(e.Usage, tc.must) {
@@ -23,7 +26,7 @@ func TestMacHeadlessHelp(t *testing.T) {
 				t.Errorf("%s advertises %s", tc.cmd, bad)
 			}
 			for _, o := range e.Options {
-				if strings.HasPrefix(o.Flag, bad) {
+				if strings.Contains(o.Flag+o.Help, bad) {
 					t.Errorf("%s advertises %s", tc.cmd, o.Flag)
 				}
 			}

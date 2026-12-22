@@ -37,7 +37,7 @@ func macNextConfig(in *avd.Instance) bool {
 }
 
 func nextLeaseBusy(i int) error {
-	return errs.Newf(errs.Busy, "实例 %d 的新引擎仍在交接或身份不明，已保留启动租约", i)
+	return errs.Newf(errs.Busy, "实例 %d 的新引擎仍在交接或身份不明，已保留启动租约", i).WithAdvice("请检查此根目录的 pid_*.ini 注册记录、端口和实例锁。其他实例的注册记录不完整也会阻止操作。确认全部进程已退出后才可隔离残留记录，请勿直接删除租约。")
 }
 
 func nextProcess(p host.Process) root.NextProcess {
@@ -149,9 +149,7 @@ func (m *Manager) macNextSpawn(ctx context.Context, i int, spawn nextSpawn) next
 		opt.Env = append(opt.Env, root.LaunchIDEnv+"="+l.LaunchID)
 		p, err := spawn(exe, args, opt)
 		if err != nil {
-			// The host may have failed to observe a child after exec. Do not
-			// turn missing identity into permission to reuse the reservation.
-			return none, err
+			return none, rollbackUnstarted(r, l, err)
 		}
 		l.Launcher, l.Phase = nextProcess(p), "launching"
 		if err := r.WriteNextLease(l); err != nil {
@@ -159,6 +157,22 @@ func (m *Manager) macNextSpawn(ctx context.Context, i int, spawn nextSpawn) next
 		}
 		return p, nil
 	}
+}
+
+// Called under nextLeaseLock. Never remove a replacement reservation or
+// infer a failed exec from a timeout, missing PID or malformed helper reply.
+func rollbackUnstarted(r *root.Root, l root.NextLease, cause error) error {
+	if !errs.DidNotStart(cause) || l.Phase != "intent" {
+		return cause
+	}
+	current, err := r.ReadNextLease(l.Instance)
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	if current != l {
+		return errors.Join(cause, nextLeaseBusy(l.Instance))
+	}
+	return errors.Join(cause, r.ReleaseNextLease(l.Instance))
 }
 
 // An intent surviving a crash is recoverable only through a launcher

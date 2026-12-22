@@ -157,6 +157,10 @@ func (g *hookGroup) wait(timeout time.Duration) bool {
 // ServerLogPath (also for a server an adb client starts by itself, such as the emulator's own adb commands at the end
 // of boot) and root.NoLocalScanEnv. Keys are replaced using the host's environment-key rules.
 func (c *Client) Env() []string {
+	return c.serverEnv(c.Root.AdbServerPort())
+}
+
+func (c *Client) serverEnv(port int) []string {
 	sdk := c.Root.RuntimeSDK()
 	set := map[string]string{
 		"ANDROID_SDK_ROOT":        sdk,
@@ -177,7 +181,7 @@ func (c *Client) Env() []string {
 	}
 	env := mergeEnv(serverBaseEnv(os.Environ()), set)
 	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
-		return c.Root.NextEnvironment(env, c.Root.AdbServerPort())
+		return c.Root.NextEnvironment(env, port)
 	}
 	return env
 }

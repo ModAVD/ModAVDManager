@@ -136,8 +136,8 @@ func (s *NextSession) GuestID(ctx context.Context) (string, error) {
 	return first, nil
 }
 
-// Ready checks Android and its package manager on the same boot as both
-// transports. A responding adb daemon alone is not evidence of readiness.
+// GuestID checks both transports. Ready additionally verifies Android and
+// the package manager on the script transport against that boot ID.
 func (s *NextSession) Ready(ctx context.Context, bootID string) bool {
 	out, err := s.command(ctx, s.client.Root.ScriptAdbServerPort(), "shell",
 		"getprop sys.boot_completed && pm path android && cat /proc/sys/kernel/random/boot_id")

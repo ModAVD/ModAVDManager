@@ -3,6 +3,8 @@
 package emu
 
 import (
+	"errors"
+	"modavd/internal/errs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -46,6 +48,25 @@ func TestNextLaunchReservationIsNotAnOfflineInstance(t *testing.T) {
 	l, err := r.NewNextLease(i)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := r.WriteNextLease(l); err != nil {
+		t.Fatal(err)
+	}
+	unknown := errors.New("lost helper")
+	if rollbackUnstarted(r, l, unknown) != unknown || !m.nextLeasePresent(i) {
+		t.Fatal("ambiguous result released reservation")
+	}
+	cause := errs.Wrap(errs.LaunchFailed, errs.BeforeStart(os.ErrNotExist), "exec")
+	replacement, err := r.NewNextLease(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollbackUnstarted(r, replacement, cause)
+	if !m.nextLeasePresent(i) {
+		t.Fatal("other launch cleared intent")
+	}
+	if err := rollbackUnstarted(r, l, cause); !errors.Is(err, os.ErrNotExist) || m.nextLeasePresent(i) {
+		t.Fatalf("rollback: %v", err)
 	}
 	for _, phase := range []string{"intent", "launching"} {
 		l.Phase = phase

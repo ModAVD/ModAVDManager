@@ -151,6 +151,19 @@ func darwinPackageVersion(dir, buildID string) string {
 	return fmt.Sprintf("%d.%d.%d", ma, mi, pa)
 }
 
+func darwinAccel(ctx context.Context, h Host, r *root.Root, core string) (RunResult, error) {
+	exe := filepath.Join(core, "emulator-check")
+	args := []string{"accel"}
+	if _, native := h.(*macHost); !native {
+		return h.Run(ctx, exe, args, 20*time.Second)
+	}
+	if err := r.PrepareNextHome(); err != nil {
+		return RunResult{}, err
+	}
+	result, err := macos.RunDiagnosticEnv(ctx, exe, args, 20*time.Second, r.NextEnvironment(os.Environ(), r.AdbServerPort()))
+	return RunResult{TimedOut: result.TimedOut, ExitCode: result.ExitCode, Stdout: result.Stdout, Stderr: result.Stderr}, err
+}
+
 func buildDarwinConfig(ctx context.Context, r *root.Root, h Host, instances []int, opt CollectOptions) *ConfigResult {
 	sanitize := darwinSanitizer(r.Dir)
 	res := &ConfigResult{VersionInfo: reportVersions(""), CPUs: []string{}, GPUs: []string{}, Instances: []ConfigInstance{}, EmulatorBuild: "读不到"}
@@ -216,7 +229,7 @@ func buildDarwinConfig(ctx context.Context, r *root.Root, h Host, instances []in
 		} else {
 			res.Emulator = "组件版本读不到"
 		}
-		if check, err := h.Run(ctx, filepath.Join(core, "emulator-check"), []string{"accel"}, 20*time.Second); err == nil {
+		if check, err := darwinAccel(ctx, h, r, core); err == nil {
 			if check.TimedOut {
 				res.Acceleration += "；模拟器检查超时"
 			} else {

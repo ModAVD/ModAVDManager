@@ -492,7 +492,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			spawn := trace.Begin("launch")
 			p, err := m.startEmulator(ctx, i, plan, newStop, spawnBootProcess)
 			spawn.Finish(err)
-			if err != nil {
+			if err != nil && (rt.Process != engine.DarwinNextProcess || p.PID == 0 || p.Created == 0) {
 				bootLock.Unlock()
 				return emuboot.Attempt{}, err
 			}
@@ -512,6 +512,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: bootRound.id,
 				NextServices: (*emuboot.ServiceExpectation)(nextIntent)}
 			bootRound.published = m.writeSetupMarker(i, *marker) == nil
+			if err != nil {
+				// The launcher exists even when its lease transition failed.
+				// Leave the launch ID and marker for verified adoption.
+				bootLock.Unlock()
+				return emuboot.Attempt{}, err
+			}
 			bootRound.cover(launchWindow, host.Process{})
 			if launchWindow && rt.Window == engine.WindowManager && !root.CurrentPlatform().Linux() {
 				// The engine is headless; the window is the manager's own program. Not waited
@@ -521,7 +527,6 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			prog.emit("launch", fmt.Sprintf("实例 %d 的模拟器已拉起（pid %d），等安卓开机", i, p.PID), progressLaunch)
 		}
 
-		var bindErr error
 		// Preserve the outer boot lock and the optional live USB probe during this wait.
 		outcome, err := emuboot.WaitPinned(ctx, emuboot.WaitEffects{
 			Observe: func(q host.Process, changed bool) {
@@ -529,7 +534,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 					res.qemu = q
 				}
 				if changed && rt.Process == engine.DarwinNextProcess {
-					bindErr = bindNext(m.Root, i, q, "")
+					_ = bindNext(m.Root, i, q, "")
 				}
 				if changed && opt.bridgeRecovery {
 					opt.bridgeBoot.keepCloseEvent(q)
@@ -561,9 +566,6 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			},
 			AfterBoot: func(waitCtx context.Context, q host.Process) error {
 				if rt.Process == engine.DarwinNextProcess {
-					if bindErr != nil {
-						return bindErr
-					}
 					return bindNext(m.Root, i, q, "")
 				}
 				if !nextCreateNeedsADB(opt, mode, inst, settings.NextKernelSU) {
@@ -586,7 +588,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	})
 	if err != nil {
 		if !attempt.Waited {
-			return nil, err
+			return launchedResult(res), err
 		}
 		switch err {
 		case errBootStopped:
@@ -645,7 +647,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	bootIdentity := trace.Begin("guest-boot-identity")
 	_, bootID, _ := m.guestBoot(ctx, i, true)
-	if moduleSetup && inst.NextPlay() && !isUUID(bootID) && ctx.Err() == nil {
+	if (rt.Process == engine.DarwinNextProcess || moduleSetup && inst.NextPlay()) && !isUUID(bootID) && ctx.Err() == nil {
 		// A transport switch can briefly lose the first read. Retry
 		// once, never substitute a saved ID for the live kernel.
 		_, bootID, _ = m.guestBoot(ctx, i, true)
