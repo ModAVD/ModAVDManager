@@ -74,12 +74,7 @@ internal/emu/precheck/check.go	FirstBlockingFailure	runtime.GOOS	1	1	1
 internal/emu/precheck/check.go	ParseAccelCheck	root.CurrentPlatform	2	2	2
 internal/emu/precheck/check.go	ParseAccelCheck	runtime.GOOS	1	1	1
 internal/emu/precheck/check.go	accelCacheKey	runtime.GOOS	2	2	2
-internal/emu/precheck/check.go	accelItemForEngine	root.CurrentPlatform	1	1	1
-internal/emu/precheck/check.go	accelItemForEngine	runtime.GOOS	1	1	1
 internal/emu/precheck/check.go	accelOKText	runtime.GOOS	1	1	1
-internal/emu/precheck/check.go	platformEmulatorItem	root.CurrentPlatform	3	3	3
-internal/emu/precheck/check.go	platformPackageAdvice	root.CurrentPlatform	1	1	1
-internal/emu/precheck/check.go	platformPackageAdvice	runtime.GOOS	1	1	1
 internal/emu/precheck/check_darwin.go	Checker.platformCheckItems	root.CurrentPlatform	1	0	0
 internal/emu/precheck/check_other.go	Checker.graphicsItem	root.CurrentPlatform	0	1	1
 
@@ -158,7 +153,6 @@ internal/ui/shotrotation.go	watchDisplayRotation	adb.OpenBinaryShell	1	1	1
 internal/instsettings/boot.go	BootSettings	os.Getenv(dynamic)	1	1	1
 
 [N3] Existing launcher command lines, environment and spawning.
-internal/emu/hostlaunch/args.go	NextArgs	root.CurrentPlatform	2	2	2
 internal/emu/hostlaunch/args.go	SDKArgs	root.CurrentPlatform	4	4	4
 internal/emu/hostlaunch/gpuenv_other.go	GPUEnv	runtime.GOOS	0	1	1
 internal/emu/hostlaunch/gpuenv_other.go	vulkanOverlayEnv	os.LookupEnv(dynamic)	0	1	1
@@ -172,10 +166,8 @@ internal/emu/hostlaunch/syncio_windows_args.go	SyncIOArgs	root.CurrentPlatform	1
 internal/emu/boot/runtimeproc.go	IsQemu	root.CurrentPlatform	1	1	1
 internal/emu/boot/runtimeproc.go	Scan	root.CurrentPlatform	1	1	1
 internal/emu/boot_wait.go	adbKeyEnvNote	os.Getenv(dynamic)	1	1	1
-internal/emu/engine.go	discoveryDirFor	root.CurrentPlatform	1	1	1
 internal/emu/engine.go	requireLifecycle	root.CurrentPlatform	1	1	1
 internal/emu/engine.go	requireWindows	root.CurrentPlatform	1	1	1
-internal/emu/error_details.go	var.errorRunning	root.CurrentPlatform	1	1	1
 internal/emu/hostsched/apply.go	Apply	root.CurrentPlatform	1	1	1
 internal/emu/hostsched/boot.go	BootSession.Tune	root.CurrentPlatform	2	2	2
 internal/emu/prefetch/prefetch.go	Service.SetupLaunchPrefetch	root.CurrentPlatform	1	1	1
@@ -224,12 +216,15 @@ internal/avd/avd.go	Update	root.Root.EditInstanceMeta	1	1	1
 internal/avd/avd.go	Update	root.Root.UpdateInstanceMeta	2	2	2
 internal/avd/avd.go	deleteInstanceFiles	root.Root.RemoveInstanceMeta	1	1	1
 
+[adapter] Only the native ADB adapter prepares its private home before key generation. The CLI reaches adb through gamesource for DecodeOutput only.
+internal/adb/next_darwin.go	preparePlatformHome	root.Root.PrepareNextHome	1	0	0
+
 [N3] Private server, process identity and discovery paths are selected by the current ADB adapter.
 internal/adb/adb.go	Client.ensure	host.StartOrphan	1	1	1
 internal/adb/adb.go	Client.execAdb	os.Process.Kill	1	1	1
 internal/adb/adb.go	Client.execAdb	os/exec.Cmd.Run	1	1	1
 internal/adb/adb.go	Client.execAdb	os/exec.CommandContext	1	1	1
-internal/adb/adb.go	QemuOnAdbPort	host.FindProcess	1	1	1
+internal/adb/adb.go	identityProcess	host.FindProcess	1	1	1
 internal/adb/adb.go	clientFailed	linux.Process.Alive	0	1	0
 internal/adb/adb.go	clientFailed	macos.Process.Alive	1	0	0
 internal/adb/adb.go	clientFailed	win.Process.Alive	0	0	1
@@ -240,9 +235,7 @@ internal/adb/identity.go	emulatorUserDir	os.Getenv(dynamic)	0	0	1
 internal/adb/identity_posix.go	EmulatorDiscoveryDir	os.Getenv(dynamic)	1	1	0
 internal/adb/identity_posix.go	NextRuntimeOf	root.CurrentPlatform	1	1	0
 internal/adb/identity_posix.go	QemuBelongsTo	root.CurrentPlatform	2	2	0
-internal/adb/identity_posix.go	processUnchanged	host.FindProcess	1	1	0
 internal/adb/runtime.go	parseRuntimeFile	root.CurrentPlatform	1	1	1
-internal/adb/server_identity_posix.go	serverBelongsTo	host.FindProcess	1	1	0
 internal/adb/serverlog.go	Client.rememberServer	host.FindProcess	1	1	1
 internal/adb/serverlog.go	Client.reportGoneServer	host.FindProcess	1	1	1
 

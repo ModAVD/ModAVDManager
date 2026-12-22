@@ -25,7 +25,7 @@ func TestStoredNextWithoutPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{avd.IniPath(m.Root, i), avd.ConfigPath(m.Root, i)} {
-		cfg := []byte("target=android-37.0\nimage.sysdir.1=" + root.MacOSSystemImageDir + "/\nabi.type=arm64-v8a\nhw.cpu.arch=arm64\n")
+		cfg := []byte("target=android-37.0\nimage.sysdir.1=" + root.MacOSNextImageDir + "/\nabi.type=arm64-v8a\nhw.cpu.arch=arm64\ntag.id=google_apis_playstore\n")
 		if err := os.WriteFile(path, cfg, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -48,8 +48,8 @@ func TestStoredNextWithoutPreview(t *testing.T) {
 		t.Fatalf("diagnostic policy %+v, %v", d, err)
 	}
 
-	// Inject a process only for Stop. The test exercises admission and ordering,
-	// without claiming that Darwin can launch or discover a Next guest yet.
+	// Inject only the stop effects. Live process ownership is independently
+	// exercised by the two-workspace headless test.
 	q := host.Process{PID: 42, Created: 100}
 	setTestVar(t, &qemuScan, func([]int) map[int]host.Process { return map[int]host.Process{i: q} })
 	synced := false

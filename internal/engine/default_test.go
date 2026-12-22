@@ -8,9 +8,9 @@ import (
 )
 
 func TestHostRuntimeMatrix(t *testing.T) {
-	sdk := Runtime{LaunchSDK, WindowEmulator, SetupClassic}
-	packaged := Runtime{LaunchPackage, WindowManager, SetupModules}
-	stock := Runtime{LaunchPackage, WindowManager, SetupStock}
+	sdk := Runtime{LaunchSDK, WindowEmulator, SetupClassic, SDKProcess}
+	packaged := Runtime{LaunchPackage, WindowManager, SetupModules, WindowsNextProcess}
+	stock := Runtime{LaunchPackage, WindowManager, SetupStock, LinuxNextProcess}
 	for _, tc := range []struct {
 		os      string
 		kind    Kind
@@ -25,7 +25,7 @@ func TestHostRuntimeMatrix(t *testing.T) {
 		{"win", Classic, sdk, true},
 		{"win", "", sdk, true},
 		{"macos", Classic, Runtime{}, false},
-		{"macos", Next, Runtime{LaunchPackage, WindowNone, SetupStock}, true},
+		{"macos", Next, Runtime{LaunchPackage, WindowNone, SetupStock, DarwinNextProcess}, true},
 	} {
 		t.Run(tc.os+"/"+string(tc.kind), func(t *testing.T) {
 			p := root.Platform{MirrorOS: tc.os, Emulator: "emulator"}

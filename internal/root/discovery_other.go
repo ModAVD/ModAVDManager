@@ -11,4 +11,6 @@ func rootCandidates(exe string) []string {
 
 func (r *Root) nextParentDir() string { return r.CoreDir() }
 
+func platformComponentAdvice([]string) string { return "" }
+
 func (r *Root) StockPreviewReady() bool { return r.LinuxPreviewReady() }

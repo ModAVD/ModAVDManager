@@ -642,14 +642,14 @@ func (c *Checker) emulatorFacts() EmulatorFacts {
 	return f
 }
 
-// PlatformEmulatorItem keeps the Windows package contract unchanged. Other
-// supported hosts each pin one official SDK emulator for the classic engine.
+// PlatformEmulatorItem selects the engine check for the host process model.
 func PlatformEmulatorItem(f EmulatorFacts) CheckItem {
 	return platformEmulatorItem(f)
 }
 
 func platformEmulatorItem(f EmulatorFacts) CheckItem {
-	if root.CurrentPlatform().Linux() && f.Next {
+	process := engine.Next.Runtime().Process
+	if process == engine.LinuxNextProcess && f.Next {
 		item := CheckItem{ID: "emulator", Title: "模拟器版本", Blocking: true, OK: checkOK(f.Present),
 			Reason: "Android Emulator Preview " + f.Version}
 		if !f.Present {
@@ -658,7 +658,7 @@ func platformEmulatorItem(f EmulatorFacts) CheckItem {
 		}
 		return item
 	}
-	if root.CurrentPlatform().Linux() && f.Present && !f.SelfBuilt && !f.Next {
+	if process == engine.LinuxNextProcess && f.Present && !f.SelfBuilt && !f.Next {
 		item := CheckItem{ID: "emulator", Title: "模拟器版本", Blocking: true, OK: checkOK(root.OfficialEmulatorVersionSupported(f.Version)),
 			Reason: fmt.Sprintf("官方 Linux x64 Emulator %s（实验性支持）", f.Version)}
 		if !*item.OK {
@@ -667,7 +667,7 @@ func platformEmulatorItem(f EmulatorFacts) CheckItem {
 		}
 		return item
 	}
-	if root.CurrentPlatform().MirrorOS == "macos" {
+	if process == engine.DarwinNextProcess {
 		if f.Next {
 			return macPreviewItem(f)
 		}
@@ -679,7 +679,7 @@ func platformEmulatorItem(f EmulatorFacts) CheckItem {
 			Reason: fmt.Sprintf("官方 ARM64 Emulator %s", f.Version)}
 		if !ok {
 			item.Reason = "当前官方 Emulator 版本尚未验证：" + f.Version
-			item.Advice = macProgramAdvice
+			item.Advice = root.MacOSSDKToolsAdvice
 		}
 		return item
 	}
@@ -863,7 +863,7 @@ func (c *Checker) accelerationCheckItem(ctx context.Context, useCache bool, k en
 			if root.CurrentPlatform().Linux() {
 				advice = root.LinuxSDKAdvice
 			} else if spec.Window == engine.WindowNone {
-				advice = macProgramAdvice
+				advice = root.MacOSNextProgramAdvice
 			}
 			return CheckItem{
 				ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true,
@@ -908,12 +908,12 @@ func accelItemForEngine(res AccelResult, summary string, engineScoped bool) Chec
 		summary = "无输出"
 	}
 	backend, advice := "Windows 虚拟机监控程序平台", accelAdvice
-	if root.CurrentPlatform().Linux() {
+	switch engine.Next.Runtime().Process {
+	case engine.LinuxNextProcess:
 		backend, advice = "KVM", "请确认已启用 KVM 且当前用户可以读写 /dev/kvm，再运行 emulator -accel-check"
-	}
-	if runtime.GOOS == "darwin" {
+	case engine.DarwinNextProcess:
 		backend = "Hypervisor.framework"
-		advice = "请在 Apple Silicon Mac 本机运行 macos-arm64 版 ModAVD，确认模拟器带 com.apple.security.hypervisor 签名权限；用 emulator -accel-check 检查 HVF"
+		advice = "请在 Apple Silicon Mac 本机运行 macos-arm64 版 ModAVD，确认模拟器带 com.apple.security.hypervisor 签名权限；用 engine-next/emulator-check accel 检查 HVF"
 	}
 	reason := fmt.Sprintf("硬件虚拟化（%s）不可用，ModAVD 无法启动（检查结果：%s）", backend, summary)
 	if engineScoped {
@@ -946,9 +946,20 @@ func (c *Checker) checkAcceleration(ctx context.Context, useCache bool, k engine
 	defer cancel()
 	spec, _ := engine.For(k)
 	exe := c.AccelCheckExe(spec)
+	if spec.Process == engine.DarwinNextProcess {
+		if !c.Root.StockPreviewReady() {
+			return AccelResult{Detail: root.MacOSNextProgramAdvice}
+		}
+		if err := c.Root.PrepareNextHome(); err != nil {
+			return AccelResult{Detail: err.Error()}
+		}
+	}
 	cmd := accelCommandContext(cctx, exe, spec.AccelCheck.Args...)
 	if c.Env != nil {
 		cmd.Env = c.Env()
+	}
+	if spec.Process == engine.DarwinNextProcess {
+		cmd.Env = c.Root.NextEnvironment(cmd.Env, c.Root.AdbServerPort())
 	}
 	// Like the boot itself (launch.go): our working directory may be anywhere, the emulator's own is always there.
 	cmd.Dir = filepath.Dir(exe)
@@ -1134,11 +1145,11 @@ func accelOKText(summary string) string {
 }
 
 func platformPackageAdvice() string {
-	if root.CurrentPlatform().Linux() {
+	switch engine.Next.Runtime().Process {
+	case engine.LinuxNextProcess:
 		return root.LinuxSDKAdvice
-	}
-	if runtime.GOOS == "darwin" {
-		return "请把 ModAVD 的 macos-arm64 内测包解压到这个目录（解压后应有 sdk/emulator）"
+	case engine.DarwinNextProcess:
+		return root.MacOSSDKToolsAdvice
 	}
 	return testPackageAdvice
 }

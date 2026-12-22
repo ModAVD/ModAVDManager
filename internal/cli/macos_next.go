@@ -2,9 +2,8 @@ package cli
 
 import "slices"
 
-func macComponentsHelp(flags []flagSpec) (string, string, []flagSpec) {
+func macComponentsHelp(flags []flagSpec) (string, []flagSpec) {
 	args := "[status [--engine next]] | source [auto|googledownloads_cn|tencent|google] | fetch [--engine next] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads]"
-	details := "status（默认）检查 Next、SDK 工具、adb 和 Android 17 Google Play arm64-v8a 镜像。fetch 按 Google 许可协议补齐 adb 和镜像（约 2.2 GB），不下载引擎。使用 --json 补全时须明确同意许可并传入 --accept-license。"
 	flags = slices.DeleteFunc(flags, func(f flagSpec) bool {
 		switch f.name {
 		case "kernelsu", "play-store", "lkm-sha256", "yes":
@@ -12,5 +11,22 @@ func macComponentsHelp(flags []flagSpec) (string, string, []flagSpec) {
 		}
 		return false
 	})
-	return args, details, flags
+	return args, flags
+}
+
+// Keep parsing unsupported switches so every caller gets a specific
+// explanation, but advertise only capabilities of the headless engine.
+func macHeadlessHelp(entry *HelpEntry) {
+	switch entry.Name {
+	case "start":
+		entry.Usage = "modavd start <i> [--headless] [--timeout 300] [--launch 包名[/Activity]]"
+		entry.Details = "macOS 仅支持无头启动。按 Ctrl+C 或 --timeout 到点只停止等待，模拟器会接着开机。再运行一次 start 会核验并接管同一实例。"
+		entry.Options = slices.DeleteFunc(entry.Options, func(o HelpOption) bool { return o.Flag == "--window" || o.Flag == "--no-bridge" })
+	case "stop":
+		entry.Usage = "modavd stop <i> [--cancel-create] | stop --all"
+		entry.Details = "关机前核对实例和私有 adb，成功同步客体数据后发送 emu kill。启动器或运行锁未释放会保留占用并报错。"
+		entry.Options = slices.DeleteFunc(entry.Options, func(o HelpOption) bool { return o.Flag == "--force" })
+	case "create":
+		entry.Options = slices.DeleteFunc(entry.Options, func(o HelpOption) bool { return o.Flag == "--data-encryption encrypted|none" })
+	}
 }

@@ -4,7 +4,36 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 )
+
+// Keep the selected image independent of the historical SDK constants
+// referenced by offline component cleanup.
+const (
+	MacOSNextImageName = "系统镜像 Android 17 Google Play arm64-v8a"
+	MacOSNextImageDir  = "system-images/android-37.0/google_apis_playstore/arm64-v8a"
+)
+
+const (
+	MacOSNextProgramAdvice = "请从已校验的本机归档恢复 engine-next 目录中的 macOS ARM64 Next 37.1.11"
+	MacOSSDKToolsAdvice    = "请从已校验的本机归档恢复 emulator 目录中的 macOS ARM64 SDK 工具 37.3.10"
+	macOSFetchAdvice       = "请运行 tools/modavd components fetch --engine next，核对 Google 许可后补齐缺少的 adb 或 Android 17 Google Play arm64-v8a 镜像"
+)
+
+func macOSMissingAdvice(missing []string) string {
+	var actions []string
+	if slices.Contains(missing, "Android Emulator Preview "+StockPreviewVersion) {
+		actions = append(actions, MacOSNextProgramAdvice)
+	}
+	if slices.Contains(missing, "Android Emulator SDK 37.3.10") || slices.Contains(missing, EmulatorName) {
+		actions = append(actions, MacOSSDKToolsAdvice)
+	}
+	if slices.Contains(missing, PlatformToolsName) || slices.Contains(missing, MacOSNextImageName) {
+		actions = append(actions, macOSFetchAdvice)
+	}
+	return strings.Join(actions, "；")
+}
 
 // DarwinNextImage describes the one verified Google Play ARM64 archive.
 // The catalog and SDK Manager XML say 8. Both properties files say 7.
@@ -12,8 +41,8 @@ import (
 func DarwinNextImage() SDKComponent {
 	files := append(systemImageFiles(), "encryptionkey.img", "source.properties", "build.prop")
 	return SDKComponent{
-		ID: "system-image", Name: MacOSSystemImageName, FetchName: MacOSSystemImageName,
-		Target: MacOSSystemImageDir, StatusFiles: files, KeyFiles: files,
+		ID: "system-image", Name: MacOSNextImageName, FetchName: MacOSNextImageName,
+		Target: MacOSNextImageDir, StatusFiles: files, KeyFiles: files,
 		Version: "7", CatalogueRevision: "8", StrictRevision: true,
 		URL:  "sys-img/google_apis_playstore/arm64-v8a-37.0_r08.zip",
 		Size: 2166618231, ExtractedBytes: 2782982037, ArchiveRoot: "arm64-v8a",
@@ -72,6 +101,6 @@ func DarwinPlatform() Platform {
 		Emulator: "emulator", ADB: "adb", QEMU: "qemu-system-aarch64", QEMUHeadless: "qemu-system-aarch64-headless", QemuDir: "darwin-aarch64",
 		PackageSuffix: "macos-arm64", MirrorOS: "macos", MirrorArch: "arm64",
 		GuestABI: "arm64-v8a", GuestArch: "arm64", TargetAPI: "android-37.0",
-		SystemImageDir: MacOSSystemImageDir, SystemImageName: MacOSSystemImageName,
+		SystemImageDir: MacOSNextImageDir, SystemImageName: MacOSNextImageName,
 	}
 }

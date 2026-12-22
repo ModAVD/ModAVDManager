@@ -77,7 +77,7 @@ func TestPreviewSelectionRequiresExplicitRequest(t *testing.T) {
 			p := Policy{preview: tc.preview}
 			p.classic = option{spec: Spec{Kind: Classic}, supported: true}
 			p.next = option{spec: Spec{Kind: Next, Features: Features{PreviewOnly: true},
-				Runtime: Runtime{LaunchPackage, WindowManager, SetupStock}}, supported: tc.supported}
+				Runtime: Runtime{LaunchPackage, WindowManager, SetupStock, LinuxNextProcess}}, supported: tc.supported}
 			if spec, why := p.Select(""); why != Allowed || spec.Kind != Classic || p.Default() != Classic {
 				t.Fatalf("omitted = %q, %v, want classic", spec.Kind, why)
 			}

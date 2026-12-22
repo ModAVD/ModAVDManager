@@ -26,6 +26,8 @@ func (r *Root) nextParentDir() string {
 	return r.RuntimeSDK()
 }
 
+func platformComponentAdvice(missing []string) string { return macOSMissingAdvice(missing) }
+
 func (r *Root) StockPreviewReady() bool {
 	return r.EmulatorPresentFor(NextEngineName) && darwinProgramFiles(r.EngineEmulatorDir())
 }

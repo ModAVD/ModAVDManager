@@ -268,7 +268,8 @@ func claimProcess(r *root.Root, i int, p host.Process) bool {
 // Windows Next uses per-root registrations. Linux Preview and the other
 // SDK launchers use the host discovery directory.
 func discoveryDirFor(r *root.Root, k engine.Kind) string {
-	if k.Runtime().Launch == engine.LaunchPackage && !root.CurrentPlatform().Linux() {
+	switch k.Runtime().Process {
+	case engine.WindowsNextProcess, engine.DarwinNextProcess:
 		return adb.NextDiscoveryDir(r)
 	}
 	return adb.EmulatorDiscoveryDir()

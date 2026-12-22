@@ -231,7 +231,7 @@ func (c SDKComponent) Complete(dir string) bool {
 		return true
 	}
 	for name, want := range c.KeyHashes {
-		if c.CatalogueRevision != "" {
+		if c.CatalogueRevision != "" || c.StrictRevision && c.ID == "platform-tools" {
 			if !matchesProgramFile(filepath.Join(dir, name), want) {
 				return false
 			}

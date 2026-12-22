@@ -198,7 +198,8 @@ func TestTypedReferences(t *testing.T) {
 	for path, src := range map[string]string{
 		"runtime":           `package runtime; const GOOS="darwin"; const GOARCH="arm64"`,
 		"os":                `package os; func Getenv(string)string{return ""};func LookupEnv(string)(string,bool){return "",false}`,
-		internal + "root":   `package root; func CurrentPlatform() string{return ""}`,
+		internal + "root":   `package root; func CurrentPlatform() string{return ""}; type Root struct{}; func(Root)ReleaseNextLease(int){}`,
+		internal + "adb":    `package adb; type NextSession struct{}; func(NextSession)EmuKill(){}`,
 		internal + "host":   `package host; type Process struct{ PID int }; func(Process)Kill(){}`,
 		internal + "engine": `package engine; const PreviewEnv="MODAVD_PREVIEW_ENGINES";func PreviewEnabled()bool{return false}`,
 	} {
@@ -220,6 +221,8 @@ func TestTypedReferences(t *testing.T) {
 		{"preview constant", `import . "os"; var _,on=LookupEnv("MODAVD_"+"PREVIEW_ENGINES")`, "os.LookupEnv(MODAVD_PREVIEW_ENGINES)"},
 		{"preview reader", `import "os"; var read=os.Getenv`, "os.Getenv(dynamic)"},
 		{"preview wrapper", `import e "modavd/internal/engine"; var f=e.PreviewEnabled`, "engine.PreviewEnabled"},
+		{"release reservation", `import r "modavd/internal/root"; var release=r.Root{}.ReleaseNextLease`, "root.Root.ReleaseNextLease"},
+		{"console shutdown", `import a "modavd/internal/adb"; var stop=a.NextSession{}.EmuKill`, "adb.NextSession.EmuKill"},
 		{"method value", `import h "modavd/internal/host"; var kill=h.Process{}.Kill`, "host.Process.Kill"},
 		{"read-only", `import h "modavd/internal/host";func pid(p h.Process) int{return p.PID}`, ""},
 		{"shadow", `type T struct{GOOS int};func(T)Kill(){};func f(){runtime:=T{};_=runtime.GOOS;runtime.Kill()}`, ""},

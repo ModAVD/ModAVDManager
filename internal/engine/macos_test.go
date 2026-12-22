@@ -15,7 +15,7 @@ func TestAppleSiliconPolicy(t *testing.T) {
 			s, why := policy.Select(request)
 			if why != Allowed || s.Kind != Next || s.TargetAPI != "android-37.0" ||
 				s.GuestABI != "arm64-v8a" || s.GuestArch != "arm64" ||
-				filepath.ToSlash(filepath.Clean(s.ImageSysdir)) != root.MacOSSystemImageDir ||
+				filepath.ToSlash(filepath.Clean(s.ImageSysdir)) != root.MacOSNextImageDir ||
 				s.Launcher != "emulator" || s.QemuDir != "bin" || s.Qemu != "qemu-system-aarch64" ||
 				s.Window != WindowNone || s.Screenshot != "" || s.Setup != SetupStock ||
 				s.ConfigKeys["trampoline.force_version"] != "" || s.Features != (Features{}) {

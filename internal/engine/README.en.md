@@ -21,3 +21,11 @@ Sections A3, B1 and B2 of the [N0a results](https://github.com/ModAVD/ModAVD/blo
 - For P37, **8/8/7/7** means catalog revision, XML revision after SDK Manager installation, archived properties revision and installed properties revision, in order. The original r08 ZIP contains no `package.xml`. Accept only the verified P37 combination. Preserve Google's properties and strict matching for all other images.
 
 The [production dependency and AST checks](../../scripts/archcheck/README.en.md) cover native Darwin arm64 cgo files. Verify cold boot separately on physical hardware.
+
+## Running locally on macOS
+
+In a portable test root, `sdk/emulator` supplies SDK tools and its sibling `sdk/engine-next` supplies the launcher, acceleration check and QEMU. Nesting breaks Google's resource signature. A native workspace uses `WithProgram` to bind the same sibling directories outside the workspace. Only platform tools and system images live in its SDK. Restore missing programs from the pinned archives. The command `components fetch --engine next` installs only adb and P37.
+
+`create` initializes the guest headlessly, syncs and stops it. `start` defaults to headless and rejects `--window`. Every boot pins directory identities, program and ports before moving through `intent`, `launching`, `bound` and `ready`. Both private ADB servers must identify the same guest. Android and the package manager must be ready. Repeat `start` after a timeout to adopt that boot. Native workspaces skip the detached watcher because it receives only a root path. After a guest-only reboot, run `start` again.
+
+`stop` verifies ownership, runs `sync` on the script server, rechecks the boot ID and records `draining` before sending `emu kill`. It releases the lease only after the launcher, QEMU, registration, lock and all three instance ports are gone. Private services can still serve other guests in the workspace. Ambiguous ownership keeps the reservation. Forced shutdown is unavailable. Leave lock and lease files in place.

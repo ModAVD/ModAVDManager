@@ -42,7 +42,7 @@ func TestWorkspaceRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.WorkspaceID() != "" || r.CoreDir() != filepath.Join(r.SDK(), "emulator") || !r.ShareDefaultAdbServer() {
+	if r.WorkspaceID() != "" || r.CoreDir() != filepath.Join(r.SDK(), "emulator") || r.ShareDefaultAdbServer() {
 		t.Fatal("bound the original root")
 	}
 	write(r.MetadataPath(), `{"sdkRoot":"other","adbServerPort":22250}`)

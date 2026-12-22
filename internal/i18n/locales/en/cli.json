@@ -74,6 +74,12 @@
   "<i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]": "<i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch PACKAGE[/ACTIVITY]]",
   "<i> [on|off|test] [--server URL|auto | --clear] [--add 包名] [--remove 包名] [--apps 包名]": "<i> [on|off|test] [--server URL|auto | --clear] [--add PACKAGE] [--remove PACKAGE] [--apps PACKAGE]",
   "APK 路径": "APK path",
+  "Android 17 镜像已包含 Google Play 商店": "The Android 17 image already includes the Google Play Store",
+  "status（默认）检查 Next、SDK 工具、adb 和 Android 17 Google Play arm64-v8a 镜像。fetch 按 Google 许可协议补齐 adb 和镜像（约 2.2 GB），不下载引擎。source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）；--mirror 或 --mirror-url 可覆盖本次选择。--json 时必须给 --accept-license（仅 fetch），表示已同意待下载组件的全部许可协议。退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。": "status (default) checks Next, the SDK tools, adb and the Android 17 Google Play arm64-v8a image. fetch downloads missing adb and image files (about 2.2 GB) under Google's licenses. Obtain the engine separately. Use source to view or change the saved mirror (auto, googledownloads_cn, tencent, google), or override it with --mirror or --mirror-url. For fetch with --json, pass --accept-license only if you agree to all applicable licenses. Exit codes are 2 for license_declined, 4 for missing prerequisites, 5 for a busy SDK or active download, and 9 for a download or verification failure.",
+  "macOS 仅支持无头启动。按 Ctrl+C 或 --timeout 到点只停止等待，模拟器会接着开机。再运行一次 start 会核验并接管同一实例。": "macOS supports headless startup only. Ctrl+C or a --timeout ends the wait while the emulator continues booting. Run start again to verify and adopt the same instance.",
+  "modavd start <i> [--headless] [--timeout 300] [--launch 包名[/Activity]]": "modavd start <i> [--headless] [--timeout 300] [--launch package[/Activity]]",
+  "关机前核对实例和私有 adb，成功同步客体数据后发送 emu kill。启动器或运行锁未释放会保留占用并报错。": "Shutdown verifies the instance and private adb servers, then sends emu kill after a successful guest sync. A lingering launcher or run lock keeps the reservation and returns an error.",
+  "无头启动（默认）": "Start headless (default)",
   "ARM64 商店文件已准备；当前 macOS 版本尚未开放实例内安装与移除": "ARM64 Store files are ready; this macOS version does not yet support installing or removing them in an instance",
   "Android/data/包名 下要复制的资源路径，可重复指定（ModAVD 源会搬整个目录，不适用）": "Resource path under Android/data/<package> to copy, repeatable (a ModAVD source moves the whole directory, so it does not apply)",
   "DNS：%s（经代理用 TCP 查）\n": "DNS: %s (resolved over TCP through the proxy)\n",
@@ -686,7 +692,5 @@
   "，自 %v": ", since %v",
   "；上次连上是 %v": "; last connected %v",
   "新建实例：Windows 新引擎 Android 17 Google Play 默认不加密 /data；写 encrypted 改回加密，none 在其他实例上会报错": "New instances: /data is unencrypted by default on Windows Next Android 17 Google Play; encrypted turns encryption back on, none is an error on other instances.",
-  "--data-encryption 只能写 encrypted 或 %q": "--data-encryption accepts encrypted or %q",
-  "Android 17 镜像已包含 Google Play 商店": "The Android 17 image already includes the Google Play Store",
-  "status（默认）检查 Next、SDK 工具、adb 和 Android 17 Google Play arm64-v8a 镜像。fetch 按 Google 许可协议补齐 adb 和镜像（约 2.2 GB），不下载引擎。使用 --json 补全时须明确同意许可并传入 --accept-license。": "status (default) checks Next, the SDK tools, adb and the Android 17 Google Play arm64-v8a image. fetch downloads missing adb and image files (about 2.2 GB) under Google's licenses. Obtain the engine separately. To fetch with --json, review the licenses and pass --accept-license if you agree."
+  "--data-encryption 只能写 encrypted 或 %q": "--data-encryption accepts encrypted or %q"
 }

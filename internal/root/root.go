@@ -229,7 +229,7 @@ const (
 	GuestPatchDir       = "guest-patches"
 	ManifestFile        = "modavd-manifest.json"
 	SystemImageDir      = `system-images\android-34\google_apis\x86_64`
-	MacOSSystemImageDir = "system-images/android-37.0/google_apis_playstore/arm64-v8a"
+	MacOSSystemImageDir = "system-images/android-35/google_apis/arm64-v8a"
 	ImeAPKName          = "modavd-ime.apk"
 	InstallerAPKName    = "installerx-revived.apk"
 )
@@ -798,14 +798,15 @@ func (r *Root) ScriptAdbServerPort() int {
 // "shareDefaultAdbServer": false.
 func (r *Root) ShareDefaultAdbServer() bool {
 	// Native workspace isolation also applies to frozen runtime snapshots.
-	if r.WorkspaceID() != "" {
+	p := CurrentPlatform()
+	if r.WorkspaceID() != "" || p.MirrorOS == "macos" {
 		return false
 	}
 	v := r.runtimeMetadata().Get("shareDefaultAdbServer")
 	if v.Kind() != jsonord.Bool {
 		// The experimental Linux host uses the root's private servers unless
 		// the user explicitly opted into discovery by external tools.
-		return !CurrentPlatform().Linux()
+		return !p.Linux()
 	}
 	b, _ := v.BoolVal()
 	return b
@@ -886,7 +887,7 @@ const (
 	PlatformToolsName    = "平台工具（adb）"
 	EmulatorName         = "Android 模拟器（emulator）"
 	SystemImageName      = "系统镜像 Android 14 Google APIs x86_64"
-	MacOSSystemImageName = "系统镜像 Android 17 Google Play arm64-v8a"
+	MacOSSystemImageName = "系统镜像 Android 15 Google APIs arm64-v8a"
 	LauncherName         = "应用列表桌面"
 	ImeName              = "宿主输入法 org.modavd.ime"
 	InstallerName        = "应用安装器 InstallerX-Revived"
@@ -1028,8 +1029,10 @@ const LinuxSDKAdvice = "请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator 3
 
 // FetchAdvice is the component-download advice for this host: Windows downloads adb and the Android 17 image only.
 func FetchAdvice() string {
-	if CurrentPlatform().Windows() {
+	if p := CurrentPlatform(); p.Windows() {
 		return WindowsFetchComponentsAdvice
+	} else if p.MirrorOS == "macos" {
+		return macOSFetchAdvice
 	}
 	return FetchComponentsAdvice
 }
@@ -1044,6 +1047,9 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 		return errs.New(errs.NotReady, "这个目录里的组件不全").WithAdvice(FetchAdvice())
 	}
 	if advice := CurrentPlatform().ManualSDKAdvice(); advice != "" {
+		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(advice)
+	}
+	if advice := platformComponentAdvice(missing); advice != "" {
 		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(advice)
 	}
 	var advice []string

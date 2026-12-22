@@ -169,7 +169,7 @@ func (in *Instance) nextImageTag() string {
 	if in == nil || in.Engine != engine.Next || in.Config == nil {
 		return ""
 	}
-	if in.Engine.Runtime().Window == engine.WindowNone && imageDirectory(in.Config.Value("image.sysdir.1")) == root.MacOSSystemImageDir {
+	if in.Engine.Runtime().Process == engine.DarwinNextProcess && imageDirectory(in.Config.Value("image.sysdir.1")) == root.MacOSNextImageDir {
 		return "google_apis_playstore"
 	}
 	return nextImageTag(in.Config)

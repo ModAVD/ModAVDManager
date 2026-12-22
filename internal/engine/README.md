@@ -21,3 +21,11 @@
 - P37 的 **8/8/7/7** 依次是目录版本、SDK Manager 安装后 XML 版本、归档内属性版本、安装后属性版本。原始 r08 ZIP 不含 `package.xml`。只接受已核验的 P37 组合，不能改写 Google 属性或对其他镜像放宽版本匹配。
 
 [生产依赖与 AST 检查](../../scripts/archcheck/README.md)包含原生 Darwin arm64 cgo 文件检查。它与实机冷启分别验收。
+
+## macOS 本地运行
+
+便携测试根的 `sdk/emulator` 提供 SDK 工具，`sdk/engine-next` 提供启动器、加速检查和 QEMU。两者同级，嵌套会破坏 Google 资源签名。原生工作区由 `WithProgram` 绑定工作区外的同级程序目录，工作区的 `sdk` 只放平台工具和系统镜像。缺少引擎或 SDK 工具时按固定版本重新装配，`components fetch --engine next` 只能补齐 adb 和 P37。
+
+`create` 在无头初始化后同步关机。`start` 默认无头，拒绝 `--window`。每轮启动先固定目录、程序和端口，再依次记录 `intent`、`launching`、`bound`、`ready`。私有 ADB 服务需指向同一客体，Android 和包管理器均就绪后才发布成功。超时后可再次执行 `start` 接管。原生工作区不会派生只知道根路径的开机守护，客体自行重启后须重新执行 `start`。
+
+`stop` 复核身份并通过脚本端口执行 `sync`，重新核对开机标识，记录 `draining` 后才发送 `emu kill`。启动器、QEMU、运行记录、锁和本轮三个端口全部释放后才删除租约。私有服务可留给同工作区的其他实例。证据不足会保留占用，不支持 `--force`。不要手动删除运行锁或租约。

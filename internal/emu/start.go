@@ -105,6 +105,19 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	// Require the Linux window before either starting QEMU or attaching
 	// to a running instance. Headless boots (including create) need no Qt.
 	rt := inst.Engine.Runtime()
+	if rt.Process == engine.DarwinNextProcess {
+		snapshot, err := m.Root.SnapshotRuntime()
+		if err != nil {
+			return nil, err
+		}
+		m = m.withRuntime(snapshot)
+	}
+	if rt.Process == engine.DarwinNextProcess && !macNextConfig(inst) {
+		return nil, errs.New(errs.Unsupported, "macOS Next 需要 Android 17 Google Play arm64-v8a 实例配置")
+	}
+	if opt.Window && rt.Window == engine.WindowNone {
+		return nil, errs.New(errs.Unsupported, "macOS Next 当前只支持无头启动，请移除窗口选项")
+	}
 	if opt.Window && rt.Window == engine.WindowManager && root.CurrentPlatform().Linux() {
 		if err := emuwindow.Problem(m.Root); err != nil {
 			return nil, err
@@ -337,6 +350,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		if marker == nil {
 			return err
 		}
+		if rt.Process == engine.DarwinNextProcess {
+			return emuboot.WithAdvice(err, "启动可能仍在进行，请稍后用 status 核对，再运行 start 接管同一实例")
+		}
 		return emuboot.WithAdvice(err, emuboot.Advice(marker.Until(), time.Now()))
 	}
 	onQemu := func(q host.Process) {
@@ -409,6 +425,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if newStop() {
 				return emuboot.Attempt{}, errBootStopped
 			}
+			if rt.Process == engine.DarwinNextProcess {
+				if err := nextVacant(m.Root, i); err != nil {
+					return emuboot.Attempt{}, err
+				}
+			}
 			if opt.installerXStockRecovery && !m.installerXStockRecoveryReady(i) ||
 				!opt.installerXStockRecovery && m.installerXPending(i) {
 				return emuboot.Attempt{}, installerXRecoveryError(i, "false", errInstallerXUnsafe)
@@ -431,7 +452,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if opt.launchHeadless {
 				m.Log.Infof("ModAVD 实例 %d 开机后要装 arm64 执行桥（要冷启动一到两次）：准备阶段无头开机，装好后再带窗口开机", i)
 			}
-			emudiag.WarnStaleScreenshotShm(m.Log, i, m.Root.Ports().Console(i))
+			if rt.Process != engine.DarwinNextProcess {
+				emudiag.WarnStaleScreenshotShm(m.Log, i, m.Root.Ports().Console(i))
+			}
 			prepare := trace.Begin("launch-prepare")
 			plan, err := startPrepareLaunch(m, ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
 			prepare.Finish(err)
@@ -498,11 +521,15 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			prog.emit("launch", fmt.Sprintf("实例 %d 的模拟器已拉起（pid %d），等安卓开机", i, p.PID), progressLaunch)
 		}
 
+		var bindErr error
 		// Preserve the outer boot lock and the optional live USB probe during this wait.
 		outcome, err := emuboot.WaitPinned(ctx, emuboot.WaitEffects{
 			Observe: func(q host.Process, changed bool) {
 				if q.PID != 0 && q.Created != 0 {
 					res.qemu = q
+				}
+				if changed && rt.Process == engine.DarwinNextProcess {
+					bindErr = bindNext(m.Root, i, q, "")
 				}
 				if changed && opt.bridgeRecovery {
 					opt.bridgeBoot.keepCloseEvent(q)
@@ -533,6 +560,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				return q, err
 			},
 			AfterBoot: func(waitCtx context.Context, q host.Process) error {
+				if rt.Process == engine.DarwinNextProcess {
+					if bindErr != nil {
+						return bindErr
+					}
+					return bindNext(m.Root, i, q, "")
+				}
 				if !nextCreateNeedsADB(opt, mode, inst, settings.NextKernelSU) {
 					return nil
 				}
@@ -815,6 +848,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			return nil
 		},
 		VerifyServices: func() error {
+			if rt.Process == engine.DarwinNextProcess {
+				return m.readyMacNext(ctx, i, qemu, bootID)
+			}
 			if trackedServices != nil && trackedServices.Expect.Proxy {
 				trackedServices.Verified = true
 				if err := m.writeNextServiceBoot(i, *trackedServices); err != nil {

@@ -198,7 +198,8 @@ func forbiddenAction(src, pkg, name string) bool {
 			strings.HasPrefix(name, "Kill") || strings.HasPrefix(name, "Spawn") ||
 			strings.Contains(name, "Window") || slices.Contains([]string{"Wait", "Alive", "FindProcess", "ListProcesses", "RunBound", "SetVisible", "OpenGenerationStore", "MoveFileReplaceThrough"}, name)
 	case internal + "adb":
-		return slices.Contains([]string{"Run", "Shell", "OpenBinaryShell", "EnsureServer", "RestartServer", "Register"}, name)
+		return slices.Contains([]string{"Run", "Shell", "OpenBinaryShell", "EnsureServer", "RestartServer", "Register",
+			"NextSession", "Sync", "EmuKill", "GuestID", "Ready", "EnsureScriptServer", "ShareWithScriptServer"}, name)
 	case internal + "windowrec", internal + "posix/generation", internal + "uiwindow":
 		return true
 	case "os/exec":
@@ -208,7 +209,8 @@ func forbiddenAction(src, pkg, name string) bool {
 	case internal + "avd":
 		return slices.Contains([]string{"Create", "Delete", "Update", "WriteIni", "RegisterCopy"}, name)
 	case internal + "root":
-		return strings.HasPrefix(name, "Edit") || strings.HasPrefix(name, "Update") && name != "UpdateLockPath" || strings.HasPrefix(name, "Remove") || strings.HasPrefix(name, "Write")
+		return slices.Contains([]string{"ReleaseNextLease", "PrepareNextHome", "WithProgram"}, name) ||
+			strings.HasPrefix(name, "Edit") || strings.HasPrefix(name, "Update") && name != "UpdateLockPath" || strings.HasPrefix(name, "Remove") || strings.HasPrefix(name, "Write")
 	case "os":
 		return name == "StartProcess" || name == "Kill" || name == "Signal"
 	}

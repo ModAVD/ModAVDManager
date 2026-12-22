@@ -223,9 +223,10 @@ func RequireFeature(spec Spec, have bool, feature string) error {
 // Runtime is the part of a Spec used by hot paths such as process polling.
 // It has no maps or slices, so callers can read it without constructing a Spec.
 type Runtime struct {
-	Launch LaunchMode
-	Window WindowMode
-	Setup  SetupMode
+	Launch  LaunchMode
+	Window  WindowMode
+	Setup   SetupMode
+	Process ProcessModel
 }
 
 type LaunchMode uint8
@@ -255,16 +256,16 @@ func definitionFor(p root.Platform, k Kind) definition {
 	switch k {
 	case "", Classic:
 		if p.SDKEngine() == root.ClassicEngineName {
-			return definition{Runtime{LaunchSDK, WindowEmulator, SetupClassic}, classic, true}
+			return definition{Runtime{LaunchSDK, WindowEmulator, SetupClassic, SDKProcess}, classic, true}
 		}
 	case Next:
 		if p.MirrorOS == "macos" && p.MirrorArch == "arm64" && p.Supported() {
-			return definition{Runtime{LaunchPackage, WindowNone, SetupStock}, darwinNext, true}
+			return definition{Runtime{LaunchPackage, WindowNone, SetupStock, DarwinNextProcess}, darwinNext, true}
 		}
 		if p.Linux() {
-			return definition{Runtime{LaunchPackage, WindowManager, SetupStock}, linuxNext, true}
+			return definition{Runtime{LaunchPackage, WindowManager, SetupStock, LinuxNextProcess}, linuxNext, true}
 		}
-		return definition{Runtime{LaunchPackage, WindowManager, SetupModules}, next, p.Windows()}
+		return definition{Runtime{LaunchPackage, WindowManager, SetupModules, WindowsNextProcess}, next, p.Windows()}
 	}
 	return definition{}
 }

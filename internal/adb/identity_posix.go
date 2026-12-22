@@ -69,7 +69,7 @@ func processUnchanged(p host.Process) bool {
 	if p.PID == 0 || p.Created == 0 {
 		return false
 	}
-	current, ok := host.FindProcess(p.PID)
+	current, ok := identityProcess(p.PID)
 	return ok && current.Created == p.Created
 }
 
@@ -169,6 +169,9 @@ func QemuBelongsToNext(r *root.Root, p host.Process, i int) bool {
 // can tie its executable and ports to the requested instance.
 func NextRuntimeOf(r *root.Root, p host.Process, i int) (RuntimeFile, bool) {
 	platform := root.CurrentPlatform()
+	if platform.MirrorOS == "macos" {
+		return macNextRuntime(r, p, i, platform)
+	}
 	if !platform.Linux() || r == nil || !root.ValidIndex(i) || !processUnchanged(p) {
 		return RuntimeFile{}, false
 	}
@@ -197,7 +200,7 @@ func NextRuntimeOf(r *root.Root, p host.Process, i int) (RuntimeFile, bool) {
 // evidence, then checks the process creation identity again. A current runtime
 // record naming another root overrides any startup lock or argument match.
 func QemuBelongsTo(r *root.Root, p host.Process, i int) bool {
-	if root.CurrentPlatform().Linux() {
+	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		return QemuBelongsToNext(r, p, i)
 	}
 	if r == nil || !root.ValidIndex(i) || !processUnchanged(p) {
