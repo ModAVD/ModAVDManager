@@ -60,6 +60,7 @@ type sdkReceipt struct {
 }
 
 type sdkCatalogueComponent struct {
+	CatalogueRevision  string            `json:"catalogueRevision,omitempty"`
 	ID                 string            `json:"id"`
 	Revision           string            `json:"revision"`
 	Destination        string            `json:"destination"`
@@ -89,7 +90,7 @@ func MacOSSDKCatalogue() sdkCatalogue {
 	result := sdkCatalogue{Schema: sdkContractSchema, Platform: sdkPlatform, ReceiptFile: sdkReceiptName}
 	for _, c := range root.DarwinComponents() {
 		result.Components = append(result.Components, sdkCatalogueComponent{
-			ID: c.ID, Revision: c.Version, Destination: filepath.ToSlash(c.Target),
+			ID: c.ID, Revision: c.Version, CatalogueRevision: c.CatalogueRevision, Destination: filepath.ToSlash(c.Target),
 			ArchivePath: c.URL, ArchiveRoot: c.ArchiveRoot, Archive: sdkArchiveFor(c),
 			License:       sdkLicense{ID: c.LicenseID, SHA256: c.LicenseSHA256, Manifest: c.LicenseManifest},
 			RequiredFiles: c.KeyFiles, ExecutableFiles: c.Executables,
@@ -267,33 +268,6 @@ func VerifyMacOSSDK(ctx context.Context, sdk, licenses string) (map[string]sdkCo
 		result[c.ID] = sdkComponentSummary{Revision: c.Version, ArchiveSHA1: c.SHA1, ArchiveSHA256: c.SHA256}
 	}
 	return result, nil
-}
-
-// finishPlayStore publishes a flat set of pinned files plus metadata. There
-// is no archive receipt for these files. Check the exact directory instead.
-func workspaceStoreComplete(ctx context.Context, c root.SDKComponent, dir string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != len(c.KeyHashes)+1 || len(c.KeyHashes) != len(c.KeyFiles) {
-		return false
-	}
-	for _, entry := range entries {
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || ctx.Err() != nil {
-			return false
-		}
-		if entry.Name() == "source.properties" {
-			continue
-		}
-		want, ok := c.KeyHashes[entry.Name()]
-		if !ok {
-			return false
-		}
-		sum, err := hashSDKFile(ctx, filepath.Join(dir, entry.Name()), info)
-		if err != nil || !strings.EqualFold(sum, want) {
-			return false
-		}
-	}
-	return c.MetadataMatches(dir)
 }
 
 // Workspaces use receipts from the local SDK fetch. Only copied package

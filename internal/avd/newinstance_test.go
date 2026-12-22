@@ -23,7 +23,7 @@ func TestNewInstanceSpec(t *testing.T) {
 		if spec, err := EngineSpec(engine.Classic); err != nil || spec.Kind != engine.Classic || filepath.Clean(spec.ImageSysdir) != filepath.Clean(root.SystemImageDir) {
 			t.Fatalf("existing Windows Classic instance: %+v %v", spec, err)
 		}
-	} else if root.CurrentPlatform().Linux() {
+	} else if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		if _, err := NewInstanceSpec(engine.Classic); errs.CodeOf(err) != errs.Unsupported {
 			t.Fatal(err)
 		}

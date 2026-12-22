@@ -1,0 +1,5 @@
+{
+  "找不到 %s 所在的磁盘: %w": "Cannot find the disk of %s: %w",
+  "读取 %s 所在磁盘的剩余空间: %w": "Failed to read the free space of the disk of %s: %w",
+  "读取磁盘路径 %s: %w": "Failed to read disk path %s: %w"
+}

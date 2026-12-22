@@ -12,6 +12,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/diagnostics"
 	"modavd/internal/emu/provision"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -91,6 +92,12 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		if _, err := os.Lstat(filepath.Join(in.Dir, "hardware-qemu.ini.lock")); !os.IsNotExist(err) {
 			unlock()
 			return nil, errs.WithDetails(errs.Newf(errs.Busy, "无法确认实例 %d 的模拟器运行锁已释放，暂不能删除", i), map[string]string{errs.Reason: "run_lock"})
+		}
+	}
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		if err := nextVacantUnderStop(m.Root, i); err != nil {
+			unlock()
+			return nil, err
 		}
 	}
 	// qemu is off; a window program it left behind is ended here, by its recorded PID only.

@@ -291,6 +291,9 @@ func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o h
 // startEmulator binds the private ADB environment and existing runner to this launch.
 func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, newStop func() bool,
 	spawn func(string, []string, host.StartOptions) (host.Process, error)) (host.Process, error) {
+	if plan.engine.Runtime().Process == engine.DarwinNextProcess {
+		spawn = m.macNextSpawn(ctx, i, m.admitMacNext, spawn)
+	}
 	return hostlaunch.Spawn(ctx, m.Root, i, hostlaunch.SpawnPlan{
 		Engine: plan.engine, Args: plan.args, Env: plan.env, LogPath: plan.logPath,
 	}, hostlaunch.SpawnEffects{

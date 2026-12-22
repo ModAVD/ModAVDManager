@@ -24,30 +24,29 @@ import (
 // The values are fetch-components.ps1's $Components, the same as AUTO-MAS constants.py REQUIRED_COMPONENTS: change
 // them together with both and test a real download again.
 //
-// Two rules decide whether a component is there, on purpose:
+// Present is the inexpensive rule for check and components status. It checks
+// StatusFiles, plus pinned metadata for the Mac image. Mac platform tools
+// are small enough to verify in full on each check.
 //
-//   - Present (check, components status, Missing, EnsureMetadata): AUTO-MAS components.py install_status, every
-//     StatusFiles entry is a file. AUTO-MAS manages the same roots, so the two have to agree on what is missing.
-//   - Complete (components fetch: what it skips, and what it requires before and after moving a component into
-//     place): fetch-components.ps1 Test-ComponentFiles, every KeyFiles entry is a non-empty file; for a component
-//     with KeyHashes (adb) also every pinned SHA-256 and exactly one Pkg.Revision line in source.properties, equal to
-//     Version. A system image (no pins) of another revision is complete; fetch only notes the difference.
-//   - UnpackedHashes (UnpackedHashMismatch): only once, right after a download is unpacked, never by Complete or
-//     Present. For files too large to hash on the paths that run all the time (the API 37 image's system.img).
+// Complete is required for installation and before starting Mac Next. It
+// checks non-empty KeyFiles, executable bits, pinned KeyHashes and required
+// metadata. This includes the full P37 system image digest on Apple Silicon.
+// Unpinned images can still be complete at a different revision. Separate
+// UnpackedHashes apply only just after extraction.
 //
-// StatusFiles is part of KeyFiles, so what fetch leaves complete is present for check. The reverse does not hold: an
-// adb.exe without its DLLs, or another adb build, is present but not complete, and fetch sets that directory aside
-// (<dir>.incomplete-<time>, never deleted) and installs the tested one. Check cannot take the stricter rule without
-// reporting roots as broken that AUTO-MAS reports as ready.
+// A present component need not be complete. For example, adb.exe with
+// missing DLLs is present per AUTO-MAS, but fetch sets that directory aside
+// (<dir>.incomplete-<time>, never deleted) and installs the tested one.
 
 // SDKComponent is one Google component under <sdk>.
 type SDKComponent struct {
-	ID          string   // platform-tools / system-image (the ComponentStatus ids)
-	Name        string   // in check and components status (AUTO-MAS constants.py)
-	FetchName   string   // in components fetch (fetch-components.ps1)
-	Version     string   // the revision this release is tested with
-	Target      string   // directory under <sdk>
-	StatusFiles []string // Present: AUTO-MAS _KEY_FILES
+	ID                string   // platform-tools / system-image (the ComponentStatus ids)
+	Name              string   // in check and components status (AUTO-MAS constants.py)
+	FetchName         string   // in components fetch (fetch-components.ps1)
+	Version           string   // Pkg.Revision in source.properties
+	CatalogueRevision string   // only needed when the archive has a different revision
+	Target            string   // directory under <sdk>
+	StatusFiles       []string // Present: AUTO-MAS _KEY_FILES
 
 	// What components fetch needs; URL is "" on hosts that have no catalogue yet, where Complete means
 	// nothing.
@@ -116,13 +115,13 @@ const KernelSUDir = "kernelsu"
 // KernelSUName is the KernelSU component's name.
 const KernelSUName = "KernelSU"
 
-// PlayStoreComponent is the optional Google Play Store (package playstore): the store and the Google-signed Play
-// services, GSF and Partner Setup taken out of Google's Play image of the same release, kept in <sdk>\playstore. It is
-// not in SDKComponents, so check, components status and AUTO-MAS never count it as missing. macOS can fetch it;
-// Windows keeps the archive facts to verify an explicitly supplied local import, not to fetch it. Complete pins every
-// file's SHA-256. ExtractedBytes counts the staging image and extracted files; on hosts without a catalogue URL is empty.
+// PlayStoreComponent describes the built-in image on Apple Silicon. Only
+// Classic Windows can import a separate, pinned set of store files.
 func PlayStoreComponent() SDKComponent {
-	p := playstore.CurrentProfile()
+	if CurrentPlatform().AppleSilicon() {
+		return DarwinNextImage()
+	}
+	p := playstore.WindowsProfile()
 	files := make([]string, len(p.Files))
 	hashes := map[string]string{}
 	for k, f := range p.Files {
@@ -132,27 +131,17 @@ func PlayStoreComponent() SDKComponent {
 	c := SDKComponent{ID: "play-store", Name: PlayStoreName,
 		FetchName: "Google Play 商店（取自 Android 14 Google Play x86_64 镜像 r14）", Version: p.Revision,
 		Target: PlayStoreDir, StatusFiles: files, KeyFiles: files, KeyHashes: hashes}
-	darwin := runtime.GOOS == "darwin" && runtime.GOARCH == "arm64"
-	if runtime.GOOS == "windows" || darwin {
+	if runtime.GOOS == "windows" {
 		c.URL, c.Size, c.SHA1, c.ArchiveRoot = p.ImageURL, p.ImageSize, p.ImageSHA1, p.ArchiveRoot
 		c.SHA256, c.ZipName = p.ImageSHA256, p.ZipName
 		c.ExtractedBytes = p.ImageMemberSize + p.ExtractedBytes()
 		c.Properties = "Pkg.Desc=Google Play Store, Google Play services, GSF and Partner Setup from " +
 			"system-images;android-" + p.API + ";google_apis_playstore;" + p.ABI + ".\nPkg.Revision=" + p.Revision + "\n"
 	}
-	if darwin {
-		c.FetchName = "Google Play 商店（取自 Android 15 Google Play arm64-v8a 镜像 r9）"
-		c.LicenseID, c.LicenseManifest = "android-sdk-arm-dbt-license", "sys-img/google_apis_playstore/sys-img2-3.xml"
-		c.LicenseSHA256 = "0682da42e0ca119ce29503c265587f8ae17277094f9262b54c1d2bb99557c6f5"
-		c.RequiredProperties = map[string]string{"SystemImage.Abi": p.ABI, "AndroidVersion.ApiLevel": p.API,
-			"SystemImage.TagId": "google_apis_playstore"}
-		c.Properties += "SystemImage.Abi=" + p.ABI + "\nAndroidVersion.ApiLevel=" + p.API + "\nSystemImage.TagId=google_apis_playstore\n"
-	}
 	return c
 }
 
-// SDKComponents is this host's Classic component status table. Only Apple Silicon macOS still has a Classic
-// download catalogue; the shared Windows adb specification is also used by NextComponents.
+// SDKComponents describes the host SDK. Windows has a separate Next table.
 func SDKComponents() []SDKComponent {
 	if runtime.GOOS == "windows" {
 		return WindowsComponents()
@@ -178,50 +167,46 @@ func SDKComponents() []SDKComponent {
 // package. SHA-1 and license identities come from Google's repository XML;
 // SHA-256 pins also bind the bytes of the independently verified archives.
 func DarwinComponents() []SDKComponent {
-	p := CurrentPlatform()
-	return []SDKComponent{
-		{
-			ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Version: "37.0.1",
-			Target: "platform-tools", StatusFiles: []string{p.ADB},
-			URL: "platform-tools_r37.0.1-darwin.zip", Size: 16110554,
-			SHA1:        "6ae73f4de6452dc57e62ec02b68eed92a4c21661",
-			SHA256:      "ee39ad5967e95c2a07f04dbcbde96b1a0c916ba376096db5d2f498b7727a5d1d",
-			ArchiveRoot: "platform-tools", KeyFiles: []string{p.ADB, "lib64/libc++.dylib"},
-			KeyHashes: map[string]string{
-				p.ADB:                "1811e253b21b12cbfda7201ebaf86c10e7ddcb5c606a7a81f7c82b4c429c2d3b",
-				"lib64/libc++.dylib": "861dfb2d769b81267c118cb061aab1b2637686363a2ecf162411774fa6a37faf",
-			},
-			Executables: []string{p.ADB}, ExtractedBytes: 60000000, StrictRevision: true,
-			Properties: "Pkg.UserSrc=false\nPkg.Revision=37.0.1\n",
-			LicenseID:  "android-sdk-license", LicenseManifest: "repository2-3.xml",
-			LicenseSHA256: "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16",
+	return []SDKComponent{DarwinPlatformTools(), DarwinNextImage()}
+}
+
+// DarwinPlatformTools pins the adb used for both isolated transports.
+func DarwinPlatformTools() SDKComponent {
+	const adb = "adb"
+	return SDKComponent{
+		ID: "platform-tools", Name: PlatformToolsName, FetchName: PlatformToolsName, Version: "37.0.1",
+		Target: "platform-tools", StatusFiles: []string{adb},
+		URL: "platform-tools_r37.0.1-darwin.zip", Size: 16110554,
+		SHA1:        "6ae73f4de6452dc57e62ec02b68eed92a4c21661",
+		SHA256:      "ee39ad5967e95c2a07f04dbcbde96b1a0c916ba376096db5d2f498b7727a5d1d",
+		ArchiveRoot: "platform-tools", KeyFiles: []string{adb, "lib64/libc++.dylib"},
+		KeyHashes: map[string]string{
+			adb:                  "1811e253b21b12cbfda7201ebaf86c10e7ddcb5c606a7a81f7c82b4c429c2d3b",
+			"lib64/libc++.dylib": "861dfb2d769b81267c118cb061aab1b2637686363a2ecf162411774fa6a37faf",
 		},
-		{
-			ID: "system-image", Name: p.SystemImageName,
-			FetchName: "系统镜像（Android 15 Google APIs arm64-v8a）", Version: "9",
-			Target: p.SystemImageDir, StatusFiles: systemImageFiles(),
-			URL: "sys-img/google_apis/arm64-v8a-35_r09.zip", Size: 1778933980,
-			SHA1:        "16f5bceca236b2737008977c4aaf826e46a8de7d",
-			SHA256:      "d2e7c6076e5df54d3677605a324daf9edf813b2808c216bdb1687f6b2b6aed99",
-			ArchiveRoot: "arm64-v8a", KeyFiles: systemImageFiles(), ExtractedBytes: 6000000000,
-			StrictRevision:     true,
-			RequiredProperties: map[string]string{"SystemImage.Abi": p.GuestABI, "AndroidVersion.ApiLevel": "35", "SystemImage.TagId": "google_apis"},
-			Properties: "Pkg.Desc=System Image arm64-v8a with Google APIs.\nPkg.Revision=9\nPkg.Dependencies=emulator#33.1.24\n" +
-				"AndroidVersion.ApiLevel=35\nAndroidVersion.ExtensionLevel=13\nAndroidVersion.IsBaseSdk=true\n" +
-				"SystemImage.Abi=arm64-v8a\nSystemImage.TagId=google_apis\nSystemImage.TagDisplay=Google APIs\n" +
-				"SystemImage.GpuSupport=true\nAddon.VendorId=google\nAddon.VendorDisplay=Google Inc.\n",
-			LicenseID: "android-sdk-arm-dbt-license", LicenseManifest: "sys-img/google_apis/sys-img2-3.xml",
-			LicenseSHA256: "0682da42e0ca119ce29503c265587f8ae17277094f9262b54c1d2bb99557c6f5",
-		},
+		Executables: []string{adb}, ExtractedBytes: 60000000, StrictRevision: true,
+		Properties: "Pkg.UserSrc=false\nPkg.Revision=37.0.1\n",
+		LicenseID:  "android-sdk-license", LicenseManifest: "repository2-3.xml",
+		LicenseSHA256: "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16",
 	}
 }
 
 // Dir is the component's directory in the SDK sdk.
 func (c SDKComponent) Dir(sdk string) string { return filepath.Join(sdk, c.Target) }
 
-// Present is the rule of check and components status (AUTO-MAS install_status): every StatusFiles entry is a file in
-// dir, of any size.
-func (c SDKComponent) Present(dir string) bool { return allFiles(dir, c.StatusFiles) }
+// Present checks status files for polling. Pinned Darwin images also require
+// matching metadata, and platform tools must pass their executable checks.
+func (c SDKComponent) Present(dir string) bool {
+	// Polling checks metadata and file presence. Startup and installation
+	// still require Complete, including the large image digests.
+	if c.CatalogueRevision != "" {
+		return allFiles(dir, c.StatusFiles) && c.MetadataMatches(dir)
+	}
+	if c.StrictRevision && c.ID == "platform-tools" {
+		return c.Complete(dir)
+	}
+	return allFiles(dir, c.StatusFiles)
+}
 
 // Complete is the rule of components fetch (fetch-components.ps1 Test-ComponentFiles), see the comment above
 // SDKComponent. Anything unreadable counts as not complete.
@@ -242,6 +227,12 @@ func (c SDKComponent) Complete(dir string) bool {
 		return true
 	}
 	for name, want := range c.KeyHashes {
+		if c.CatalogueRevision != "" || c.StrictRevision && c.ID == "platform-tools" {
+			if !matchesProgramFile(filepath.Join(dir, name), want) {
+				return false
+			}
+			continue
+		}
 		got, err := fileSHA256(filepath.Join(dir, name))
 		if err != nil || !strings.EqualFold(got, want) {
 			return false
@@ -276,6 +267,9 @@ func (c SDKComponent) UnpackedHashMismatch(dir, skip string) string {
 // MetadataMatches checks the pinned revision and guest identity without hashing
 // large files. Status polling uses it; publication still requires Complete.
 func (c SDKComponent) MetadataMatches(dir string) bool {
+	if c.CatalogueRevision != "" && !c.matchesDarwinImage(dir) {
+		return false
+	}
 	data, err := ReadFileShared(filepath.Join(dir, "source.properties"))
 	if err != nil {
 		return false

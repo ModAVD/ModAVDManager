@@ -23,6 +23,7 @@
   "实例 %s 已存在": "Instance %s already exists",
   "实例 %s 的配置读不出": "Cannot read the configuration of instance %s",
   "实例标题不能包含换行": "The instance title cannot contain line breaks",
+  "macOS 仅支持 Android 17（API 37）Google Play arm64-v8a 无头实例": "macOS only supports headless Android 17 (API 37) Google Play arm64-v8a instances",
   "实例的引擎这一版不认识，不能复制": "This version does not know the instance's engine, so it cannot be copied",
   "实例目录 %s 不存在": "The instance folder %s does not exist",
   "实例目录 %s 是链接，不能跟着它删除": "Instance folder %s is a link; it will not be deleted through the link",
@@ -55,7 +56,6 @@
   "请选择支持的刷新率（Hz）：%v": "Choose a supported refresh rate (Hz): %v",
   "帧率只能是 %d–%d 之间的整数": "Refresh rate must be an integer from %d to %d Hz",
   "机型预设仅适用于新引擎": "Device profiles are only supported on Next.",
-  "只有 Windows 新引擎 Android 17 Google Play 新建实例支持 dataEncryption=none": "dataEncryption=none is supported only for new Windows Next Android 17 Google Play instances"
-,
+  "只有 Windows 新引擎 Android 17 Google Play 新建实例支持 dataEncryption=none": "dataEncryption=none is supported only for new Windows Next Android 17 Google Play instances",
   "%s 只能是 %q 或 %q": "%s must be %q or %q"
 }

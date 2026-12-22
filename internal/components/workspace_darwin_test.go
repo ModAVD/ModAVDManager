@@ -4,8 +4,6 @@ package components
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +32,10 @@ func TestWorkspaceFetchChecksLocalReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	core := t.TempDir()
-	if err := os.WriteFile(filepath.Join(core, root.CurrentPlatform().Emulator), []byte("core"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(core, "emulator"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(core, "emulator", root.CurrentPlatform().Emulator), []byte("core"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	bound, err := r.WithProgram("work", strings.Repeat("a", 64), core)
@@ -66,68 +67,9 @@ func TestWorkspaceFetchChecksLocalReceipt(t *testing.T) {
 	if err != nil || len(got.Components) != 1 || !got.Components[0].Skipped {
 		t.Fatalf("existing receipt: %+v %v", got, err)
 	}
-	t.Run("PlayStore", func(t *testing.T) {
-		// finishPlayStore publishes pinned APKs and source.properties,
-		// without the SDK archive receipt used for the regular components.
-		store := root.PlayStoreComponent()
-		store.KeyFiles = []string{"test.apk"}
-		store.KeyHashes = map[string]string{"test.apk": fmt.Sprintf("%x", sha256.Sum256([]byte("apk")))}
-		original := playStoreCatalogue
-		playStoreCatalogue = func() root.SDKComponent { return store }
-		t.Cleanup(func() { playStoreCatalogue = original })
-		dir := store.Dir(sdk)
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		apk := filepath.Join(dir, "test.apk")
-		props := filepath.Join(dir, "source.properties")
-		write := func(path, value string) {
-			t.Helper()
-			if err := os.WriteFile(path, []byte(value), 0600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		write(apk, "apk")
-		write(props, store.Properties)
-		opts := Options{JSON: true, PlayStore: true}
-		for range 2 {
-			got, err := Fetch(t.Context(), bound, opts)
-			if err != nil || len(got.Components) != 2 || !got.Components[1].Skipped {
-				t.Fatalf("repeated Play Store fetch: %+v %v", got, err)
-			}
-		}
-		extra := filepath.Join(dir, "extra.apk")
-		write(extra, "extra")
-		if _, err := Fetch(t.Context(), bound, opts); errs.CodeOf(err) != errs.Usage {
-			t.Fatalf("accepted an unlisted APK: %v", err)
-		}
-		if err := os.Remove(extra); err != nil {
-			t.Fatal(err)
-		}
-		for path, original := range map[string]string{apk: "apk", props: store.Properties} {
-			write(path, "bad")
-			if _, err := Fetch(t.Context(), bound, opts); errs.CodeOf(err) != errs.Usage {
-				t.Fatalf("accepted altered %s: %v", filepath.Base(path), err)
-			}
-			write(path, original)
-			target := filepath.Join(t.TempDir(), "outside")
-			if err := os.Rename(path, target); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(target, path); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := Fetch(t.Context(), bound, opts); errs.CodeOf(err) != errs.Usage {
-				t.Fatalf("accepted linked %s: %v", filepath.Base(path), err)
-			}
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Rename(target, path); err != nil {
-				t.Fatal(err)
-			}
-		}
-	})
+	if _, err := Fetch(t.Context(), bound, Options{JSON: true, PlayStore: true}); errs.CodeOf(err) != errs.Usage {
+		t.Fatalf("P37 already contains the store: %v", err)
+	}
 	if err := os.WriteFile(file, []byte("two"), 0700); err != nil {
 		t.Fatal(err)
 	}

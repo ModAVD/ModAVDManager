@@ -231,7 +231,10 @@ jobs:
         env:
           GOOS: darwin
           GOARCH: arm64
+          CGO_ENABLED: '0'
         run: go vet ./...
+      - name: Linux and Windows dependency checks and Darwin builds without cgo
+        run: go test -count=1 -v -tags=archcheck ./scripts/archcheck -args -targets=linux,windows,darwin-nocgo
       - name: go test
         # Linux must run the InstallerX guest script tests, not skip them for a missing tool.
         env:
@@ -265,6 +268,10 @@ jobs:
           cache: false
       - name: go vet
         run: go vet ./...
+      - name: Native Darwin dependency checks
+        env:
+          CGO_ENABLED: '1'
+        run: go test -count=1 -v -tags=archcheck ./scripts/archcheck -args -targets=darwin
       - name: go test
         run: go test ./...
 

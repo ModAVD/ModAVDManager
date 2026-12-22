@@ -14,7 +14,7 @@ import (
 
 // platformCheckItems validates image metadata as well as the platform row.
 // A directory named arm64-v8a must not silently make an x86 image compatible.
-func (c *Checker) platformCheckItems() []CheckItem {
+func (c *Checker) platformCheckItems(beforeLaunch bool) []CheckItem {
 	it := CheckItem{ID: "guest-architecture", Title: "客体架构", OK: checkOK(false), Blocking: true,
 		Advice: "请使用 macos-arm64 版 ModAVD 和对应的 Apple Silicon 系统镜像"}
 	p := root.CurrentPlatform()
@@ -45,6 +45,17 @@ func (c *Checker) platformCheckItems() []CheckItem {
 			level = "未声明"
 		}
 		it.Reason = fmt.Sprintf("系统镜像 API 为 %s，当前平台需要 %s", level, p.TargetAPI)
+		return []CheckItem{it}
+	}
+	// A routine check reads only the metadata and file list. Never use that
+	// result to authorize launching a guest with a modified image.
+	image, dir := root.DarwinNextImage(), filepath.Dir(props)
+	if beforeLaunch && !image.Complete(dir) {
+		it.Reason = "Android 17 Google Play ARM64 镜像的文件、摘要或版本信息与已验证的 r08 不符"
+		return []CheckItem{it}
+	}
+	if !beforeLaunch && !image.Present(dir) {
+		it.Reason = "Android 17 Google Play ARM64 镜像的文件或版本信息与已验证的 r08 不符"
 		return []CheckItem{it}
 	}
 	it.OK, it.Reason, it.Advice = checkOK(true), "Apple Silicon / arm64-v8a / "+p.TargetAPI, ""

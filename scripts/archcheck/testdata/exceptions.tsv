@@ -1,0 +1,508 @@
+# File	Declaration	Symbol	Darwin	Linux	Windows
+
+[N2] CLI defaults, help and component output still use host-specific facts.
+internal/cli/commands.go	engineOption	root.CurrentPlatform	1	1	1
+internal/cli/commands.go	fetchOptions	root.CurrentPlatform	1	1	1
+internal/cli/commands.go	init	root.CurrentPlatform	1	1	1
+internal/cli/commands.go	runComponents	root.CurrentPlatform	1	1	1
+internal/cli/format.go	formatInfo	runtime.GOOS	1	1	1
+internal/cli/playstore.go	playStoreFetchHelp	root.CurrentPlatform	1	1	1
+internal/cli/playstore.go	playStoreStateLine	root.CurrentPlatform	1	1	1
+
+[N2] Existing SDK paths, component inventories and package checks depend on host names.
+internal/root/components.go	PlayStoreComponent	root.CurrentPlatform	1	1	1
+internal/root/components.go	PlayStoreComponent	runtime.GOOS	1	1	1
+internal/root/components.go	SDKComponents	root.CurrentPlatform	1	1	1
+internal/root/components.go	SDKComponents	runtime.GOARCH	1	1	1
+internal/root/components.go	SDKComponents	runtime.GOOS	2	2	2
+internal/root/engine_components.go	EmulatorLauncherPresent	root.CurrentPlatform	2	2	2
+internal/root/engine_components.go	Root.EmulatorPresentFor	root.CurrentPlatform	1	1	1
+internal/root/engine_components.go	Root.EngineComponents	root.CurrentPlatform	1	1	1
+internal/root/engine_components.go	Root.LinuxPreviewReady	root.CurrentPlatform	1	1	1
+internal/root/engine_components.go	Root.MissingErrorFor	root.CurrentPlatform	2	2	2
+internal/root/engine_components.go	Root.NextBalloonSupported	root.CurrentPlatform	1	1	1
+internal/root/engine_components.go	Root.nextComponents	root.CurrentPlatform	1	1	1
+internal/root/image_choice.go	Root.ImageChoice	root.CurrentPlatform	1	1	1
+internal/root/image_choice.go	Root.NextEngineAvailable	root.CurrentPlatform	2	2	2
+internal/root/platform.go	platformKeyFiles	root.CurrentPlatform	1	1	1
+internal/root/retained_classic.go	verifyRetainedClassic	root.CurrentPlatform	1	1	1
+internal/root/root.go	FetchAdvice	root.CurrentPlatform	1	1	1
+internal/root/root.go	OfficialEmulatorVersionSupported	root.CurrentPlatform	1	1	1
+internal/root/root.go	Root.AdbExe	root.CurrentPlatform	1	1	1
+internal/root/root.go	Root.Components	root.CurrentPlatform	1	1	1
+internal/root/root.go	Root.EmulatorExe	root.CurrentPlatform	1	1	1
+internal/root/root.go	Root.EmulatorPresent	root.CurrentPlatform	1	1	1
+internal/root/root.go	Root.EmulatorSelfBuilt	root.CurrentPlatform	1	1	1
+internal/root/root.go	Root.MissingError	root.CurrentPlatform	1	1	1
+internal/root/root.go	Root.QemuHeadlessExe	root.CurrentPlatform	1	1	1
+internal/root/root.go	Root.QemuImgExe	root.CurrentPlatform	1	1	1
+internal/root/root.go	Root.ShareDefaultAdbServer	root.CurrentPlatform	1	1	1
+internal/root/root.go	Root.installedClassicVersion	root.CurrentPlatform	1	1	1
+internal/root/root.go	resolve	root.CurrentPlatform	1	1	1
+
+[N2] Existing host-specific disk, overlay and file handling.
+internal/emu/data_encryption.go	var.dataEncryptionPlatformWindows	root.CurrentPlatform	1	1	1
+internal/emu/disk/autotrim.go	Service.TryAutoTrim	root.CurrentPlatform	1	1	1
+internal/emu/disk/disk.go	RequireCompactFS	root.CurrentPlatform	1	1	1
+internal/emu/disk/disk.go	Service.rewriteDataDisk	root.CurrentPlatform	1	1	1
+internal/emu/disk/dldisk.go	Service.SetupDownloadDisk	root.CurrentPlatform	1	1	1
+internal/emu/instance_delete.go	Manager.Delete	root.CurrentPlatform	1	1	1
+internal/emu/instance_delete.go	Manager.removeInstanceFile	root.CurrentPlatform	1	1	1
+internal/emu/launch_backing.go	Manager.prepareKeyOverlay	root.CurrentPlatform	1	1	1
+
+[N2] Existing upload handlers own temporary import files and cleanup.
+internal/ui/install.go	cleanUploads	os.RemoveAll	1	1	1
+internal/ui/install.go	receiveAPK	os.RemoveAll	2	2	2
+internal/ui/install.go	saveTo	os.OpenFile	1	1	1
+internal/ui/install.go	server.handleInstall	os.RemoveAll	2	2	2
+internal/ui/kernelsu.go	receiveBoundedImport	os.RemoveAll	1	1	1
+internal/ui/kernelsu.go	server.handleImportKernelSU	os.RemoveAll	2	2	2
+internal/ui/kernelsu.go	server.handleKernelSUModuleInstall	os.RemoveAll	2	2	2
+internal/ui/playstore.go	receiveImport	os.RemoveAll	1	1	1
+internal/ui/playstore.go	saveImportPart	os.OpenFile	1	1	1
+internal/ui/playstore.go	server.handleImportPlayStore	os.RemoveAll	2	2	2
+
+[N2] Legacy acceleration probes, component advice and per-host preflight checks.
+internal/emu/precheck/check.go	Checker.MissingAdviceFor	root.CurrentPlatform	1	1	1
+internal/emu/precheck/check.go	Checker.accelerationCheckItem	root.CurrentPlatform	1	1	1
+internal/emu/precheck/check.go	FirstBlockingFailure	root.CurrentPlatform	1	1	1
+internal/emu/precheck/check.go	FirstBlockingFailure	runtime.GOOS	1	1	1
+internal/emu/precheck/check.go	ParseAccelCheck	root.CurrentPlatform	2	2	2
+internal/emu/precheck/check.go	ParseAccelCheck	runtime.GOOS	1	1	1
+internal/emu/precheck/check.go	accelCacheKey	runtime.GOOS	2	2	2
+internal/emu/precheck/check.go	accelOKText	runtime.GOOS	1	1	1
+internal/emu/precheck/check_darwin.go	Checker.platformCheckItems	root.CurrentPlatform	1	0	0
+internal/emu/precheck/check_other.go	Checker.graphicsItem	root.CurrentPlatform	0	1	1
+
+[N2] Manager feature visibility, desktop paths and legacy component hints.
+internal/ui/classic_hint.go	claimClassicMigrationHint	os.OpenFile	1	1	1
+internal/ui/classic_hint.go	server.handleClassicMigrationHint	host.UserSettingsDir	1	1	1
+internal/ui/classic_hint.go	server.handleClassicMigrationHint	root.CurrentPlatform	1	1	1
+internal/ui/diag_backend.go	var.diagCheckBugReport	root.CurrentPlatform	1	1	1
+internal/ui/handlers.go	HeadlessHost	root.CurrentPlatform	1	1	1
+internal/ui/handlers.go	server.handleComponentsFetch	root.CurrentPlatform	1	1	1
+internal/ui/handlers.go	server.handleOpen	root.CurrentPlatform	1	1	1
+
+[N2] Root and capability reports expose existing platform-specific features.
+internal/emu/engine.go	engineCaps	root.CurrentPlatform	1	1	1
+internal/emu/manager.go	Manager.RootInfo	root.CurrentPlatform	6	6	6
+
+[N2] SDK creation, legacy visibility, registration and encryption still depend on platform defaults.
+internal/avd/avd.go	Create	root.CurrentPlatform	1	1	1
+internal/avd/avd.go	CreateSpec	root.CurrentPlatform	1	1	1
+internal/avd/avd.go	Delete	root.CurrentPlatform	1	1	1
+internal/avd/avd.go	Instance.VisibleOnHost	root.CurrentPlatform	1	1	1
+internal/avd/avd.go	ValidateDataEncryption	root.CurrentPlatform	1	1	1
+internal/avd/registration.go	ManagedPathEqual	root.CurrentPlatform	1	1	1
+
+[N2] SDK installation, host ownership, image profiles and component repair.
+internal/components/fetch.go	fetcher.run	root.CurrentPlatform	1	1	1
+internal/components/fetch.go	invalidatePlaintextSystemImageCache	root.CurrentPlatform	1	1	1
+internal/components/fetch.go	var.fetchGOOS	runtime.GOOS	1	1	1
+internal/components/install.go	within	runtime.GOOS	1	1	1
+internal/components/kernelsu.go	KernelSUStateForSDK	root.CurrentPlatform	2	2	2
+internal/components/kernelsu.go	installKernelSUComponents	root.CurrentPlatform	1	1	1
+internal/components/platform_darwin.go	checkWorkspaceOwner	root.CurrentPlatform	1	0	0
+internal/components/platform_darwin.go	fetcher.platformIdle	host.ListProcesses	1	0	0
+internal/components/platform_darwin.go	fetcher.platformIdle	macos.Process.Alive	4	0	0
+internal/components/platform_darwin.go	fetcher.platformIdle	root.CurrentPlatform	1	0	0
+internal/components/playstore.go	var.playStorePlatform	root.CurrentPlatform	1	1	1
+internal/components/settings.go	SaveSourceSettings	runtime.GOOS	1	1	1
+
+[N2] Transitional engine adapter reads host facts and the process switch for existing callers.
+internal/engine/host.go	HostPolicy	engine.PreviewEnabled	1	1	1
+internal/engine/host.go	Offered	engine.PreviewEnabled	1	1	1
+internal/engine/host.go	PreviewEnabled	os.Getenv(MODAVD_PREVIEW_ENGINES)	1	1	1
+internal/engine/host.go	var.hostPlatform	root.CurrentPlatform	1	1	1
+
+[N3] CLI child-process entry and launcher dependencies.
+internal/cli/cli.go	Main	host.SetOrphanHelper	1	1	1
+internal/cli/cli.go	Main	host.SpawnHelperMain	1	1	1
+internal/cli/cli.go	defaultDeps	host.FindProcess	1	1	1
+internal/cli/cli.go	defaultDeps	host.StartDetached	1	1	1
+internal/cli/cli.go	defaultDeps	linux.Process.Wait	0	1	0
+internal/cli/cli.go	defaultDeps	macos.Process.Wait	1	0	0
+internal/cli/cli.go	defaultDeps	win.Process.Wait	0	0	1
+
+[N3] Diagnostic helpers identify the private ADB server and the owning CLI.
+internal/emu/diag/capture_policy.go	CapturePathMatches	root.CurrentPlatform	1	1	1
+internal/emu/diag/capture_policy.go	Service.OwnsCaptureHelper	root.CurrentPlatform	1	1	1
+internal/emu/diag/crash_archive.go	RunDiagnosticArchive	root.CurrentPlatform	1	1	1
+internal/emu/diag/crash_archive.go	Service.StartDiagnosticArchive	root.CurrentPlatform	2	2	2
+internal/emu/diag/logs.go	PrivateServerProcess	root.CurrentPlatform	1	1	1
+internal/emu/diag/logs.go	Service.EnsureLogcatRuntime	root.CurrentPlatform	1	1	1
+internal/emu/diag/logs.go	Service.FindLogcatProcesses	root.CurrentPlatform	1	1	1
+internal/emu/diag/screenshot_shm.go	WarnStaleScreenshotShm	root.CurrentPlatform	1	1	1
+
+[N3] Existing backend ADB, proxy metadata and stop coordination.
+internal/ui/backend.go	managerBackend.AdbRun	adb.Client.Run	1	1	1
+internal/ui/handlers.go	server.handleStop	runtime.GOOS	2	2	2
+internal/ui/jobs.go	server.stopStarts	runtime.GOOS	1	1	1
+internal/ui/proxy.go	server.persistProxyPackages	root.Root.EditInstanceMetaContext	1	1	1
+internal/ui/shotrotation.go	watchDisplayRotation	adb.BinaryShell.Close	1	1	1
+internal/ui/shotrotation.go	watchDisplayRotation	adb.OpenBinaryShell	1	1	1
+
+[N3] Existing boot settings pass an environment reader to the settings loader.
+internal/instsettings/boot.go	BootSettings	os.Getenv(dynamic)	1	1	1
+
+[N3] Existing launcher command lines, environment and spawning.
+internal/emu/hostlaunch/args.go	SDKArgs	root.CurrentPlatform	4	4	4
+internal/emu/hostlaunch/gpuenv_other.go	GPUEnv	runtime.GOOS	0	1	1
+internal/emu/hostlaunch/gpuenv_other.go	vulkanOverlayEnv	os.LookupEnv(dynamic)	0	1	1
+internal/emu/hostlaunch/keymap.go	KeymapEnv	root.CurrentPlatform	1	1	1
+internal/emu/hostlaunch/keymap.go	NextKeymapEnv	root.CurrentPlatform	1	1	1
+internal/emu/hostlaunch/presentation.go	Presentation.LogAndEnvironment	root.CurrentPlatform	2	2	2
+internal/emu/hostlaunch/spawn.go	Spawn	root.CurrentPlatform	1	1	1
+internal/emu/hostlaunch/syncio_windows_args.go	SyncIOArgs	root.CurrentPlatform	1	1	1
+
+[N3] Existing lifecycle, registration, process tuning and shutdown handling.
+internal/emu/boot/runtimeproc.go	IsQemu	root.CurrentPlatform	1	1	1
+internal/emu/boot/runtimeproc.go	Scan	root.CurrentPlatform	1	1	1
+internal/emu/boot_wait.go	adbKeyEnvNote	os.Getenv(dynamic)	1	1	1
+internal/emu/engine.go	requireLifecycle	root.CurrentPlatform	1	1	1
+internal/emu/engine.go	requireWindows	root.CurrentPlatform	1	1	1
+internal/emu/hostsched/apply.go	Apply	root.CurrentPlatform	1	1	1
+internal/emu/hostsched/boot.go	BootSession.Tune	root.CurrentPlatform	2	2	2
+internal/emu/prefetch/prefetch.go	Service.SetupLaunchPrefetch	root.CurrentPlatform	1	1	1
+internal/emu/smart_memory.go	bootWatch.watchSmartMemory	root.CurrentPlatform	1	1	1
+internal/emu/smart_memory.go	smartMemorySupported	root.CurrentPlatform	1	1	1
+internal/emu/start.go	Manager.start	root.CurrentPlatform	2	2	2
+internal/emu/start.go	Manager.startBooted	root.CurrentPlatform	1	1	1
+internal/emu/stop_backend.go	Manager.stopOpsFor	root.CurrentPlatform	1	1	1
+internal/emu/watch/bootwatch.go	RunBootWatch	runtime.GOOS	1	1	1
+internal/emu/watch/reswatch.go	Service.SetupResWatch	root.CurrentPlatform	1	1	1
+
+[N3] Existing log rotation and atomic writes still live with the shared boot formats.
+internal/emu/contract/boot.go	RotateLog	os.Rename	1	1	1
+internal/emu/contract/helpers.go	WriteFileReplace	os.Remove	1	1	1
+internal/emu/contract/helpers.go	WriteFileReplace	os.WriteFile	1	1	1
+
+[N3] Guest setup and instance settings depend on current host integrations.
+internal/emu/afterboot.go	Manager.afterBoot	root.CurrentPlatform	2	2	2
+internal/emu/afterboot.go	Manager.afterBoot	runtime.GOOS	1	1	1
+internal/emu/bridge_next_control.go	Manager.nextBridgeCommand	os.Getenv(dynamic)	1	1	1
+internal/emu/createinit.go	Manager.checkCreated	root.CurrentPlatform	2	2	2
+internal/emu/createinit.go	Manager.setupNew	os.Getenv(dynamic)	1	1	1
+internal/emu/createinit.go	Manager.setupNew	root.CurrentPlatform	1	1	1
+internal/emu/guestime/setup.go	Service.HostChannel	root.CurrentPlatform	2	2	2
+internal/emu/guesttune/gles32.go	GLES32Service.check	root.CurrentPlatform	1	1	1
+internal/emu/guesttune/runtime.go	Service.SetupBalloon	root.CurrentPlatform	1	1	1
+internal/emu/guesttune/vkmode.go	Service.SetupVulkanMode	root.CurrentPlatform	1	1	1
+internal/emu/instance_update.go	Manager.Update	os.Getenv(dynamic)	1	1	1
+internal/emu/ksu/kernelsu_next.go	Service.NextRamdisk	root.CurrentPlatform	1	1	1
+internal/emu/nextbridge/services.go	ServicesAvailable	os.Getenv(dynamic)	1	1	1
+internal/emu/regional/regional.go	ConfigOf	root.CurrentPlatform	1	1	1
+internal/emu/regional/regional.go	Service.Apply	root.CurrentPlatform	1	1	1
+internal/emu/regional/regional.go	Service.ApplyZoneOnce	root.CurrentPlatform	1	1	1
+internal/emu/regional/regional.go	Service.Launch	root.CurrentPlatform	1	1	1
+internal/emu/regional/regional.go	Service.NewSettings	root.CurrentPlatform	1	1	1
+internal/emu/regional/regional.go	Service.Read	root.CurrentPlatform	1	1	1
+internal/emu/stock_profile.go	Manager.deviceProfilesAvailable	os.Getenv(dynamic)	1	1	1
+
+[N3] Instance file transactions update and remove metadata under the existing root lock.
+internal/avd/avd.go	Create	root.Root.EditInstanceMeta	1	1	1
+internal/avd/avd.go	Create	root.Root.RemoveInstanceMeta	1	1	1
+internal/avd/avd.go	Delete	root.Root.RemoveInstanceMeta	1	1	1
+internal/avd/avd.go	RegisterCopy	root.Root.EditInstanceMeta	1	1	1
+internal/avd/avd.go	RegisterCopy	root.Root.RemoveInstanceMeta	1	1	1
+internal/avd/avd.go	Update	root.Root.EditInstanceMeta	1	1	1
+internal/avd/avd.go	Update	root.Root.UpdateInstanceMeta	2	2	2
+internal/avd/avd.go	deleteInstanceFiles	root.Root.RemoveInstanceMeta	1	1	1
+
+[adapter] Among the checked bypasses, only the native ADB adapter prepares the private home before key generation. Accelerator diagnostics use a disposable home.
+internal/adb/next_darwin.go	preparePlatformHome	root.Root.PrepareNextHome	1	0	0
+
+[N3] Private server, process identity and discovery paths are selected by the current ADB adapter.
+internal/adb/adb.go	Client.ensure	host.StartOrphan	1	1	1
+internal/adb/adb.go	Client.execAdb	os.Process.Kill	1	1	1
+internal/adb/adb.go	Client.execAdb	os/exec.Cmd.Run	1	1	1
+internal/adb/adb.go	Client.execAdb	os/exec.CommandContext	1	1	1
+internal/adb/adb.go	identityProcess	host.FindProcess	1	1	1
+internal/adb/adb.go	clientFailed	linux.Process.Alive	0	1	0
+internal/adb/adb.go	clientFailed	macos.Process.Alive	1	0	0
+internal/adb/adb.go	clientFailed	win.Process.Alive	0	0	1
+internal/adb/adb.go	isAdbName	root.CurrentPlatform	1	1	1
+internal/adb/adb.go	isQemuProcessName	root.CurrentPlatform	1	1	1
+internal/adb/discovery_linux.go	WindowDiscoveryRoot	os.Getenv(dynamic)	0	1	0
+internal/adb/identity.go	emulatorUserDir	os.Getenv(dynamic)	0	0	1
+internal/adb/identity_posix.go	EmulatorDiscoveryDir	os.Getenv(dynamic)	1	1	0
+internal/adb/identity_posix.go	NextRuntimeOf	root.CurrentPlatform	1	1	0
+internal/adb/identity_posix.go	QemuBelongsTo	root.CurrentPlatform	2	2	0
+internal/adb/runtime.go	parseRuntimeFile	root.CurrentPlatform	1	1	1
+internal/adb/serverlog.go	Client.rememberServer	host.FindProcess	1	1	1
+internal/adb/serverlog.go	Client.reportGoneServer	host.FindProcess	1	1	1
+
+[N3] Problem collection reads process and runtime facts and stores diagnostic settings.
+internal/diagnostics/policy.go	Set	root.Root.EditInstanceMeta	1	1	1
+internal/report/collect.go	Collect	root.CurrentPlatform	1	1	1
+internal/report/collect.go	collect	os.Getenv(dynamic)	1	1	1
+internal/report/collect.go	collector.getenv	os.Getenv(dynamic)	1	1	1
+internal/report/collect.go	collector.instanceFilesOf	os.Getenv(dynamic)	1	1	1
+internal/report/host_darwin.go	macHost.OS	runtime.GOARCH	1	0	0
+internal/report/host_darwin.go	macHost.Processes	host.ListProcesses	1	0	0
+internal/report/host_windows.go	openExplorer	os/exec.Cmd.Start	0	0	1
+internal/report/host_windows.go	openExplorer	os/exec.Command	0	0	1
+internal/report/host_windows.go	runCIM	os/exec.Cmd.Run	0	0	1
+internal/report/host_windows.go	runCIM	os/exec.CommandContext	0	0	1
+internal/report/host_windows.go	winHost.Processes	host.ListProcesses	0	0	1
+internal/report/host_windows.go	winHost.Run	os/exec.Cmd.Start	0	0	1
+internal/report/host_windows.go	winHost.Run	os/exec.CommandContext	0	0	1
+
+[N4] Existing keymap capability checks read window records and process identities.
+internal/keymap/capabilities.go	CapabilitiesFor	root.CurrentPlatform	1	1	1
+internal/keymap/capabilities.go	diskCapabilities	root.CurrentPlatform	1	1	1
+internal/keymap/capabilities.go	import	modavd/internal/windowrec	1	1	1
+internal/keymap/capabilities.go	liveWindowSupportsProtocol	root.CurrentPlatform	1	1	1
+internal/keymap/capabilities_windows.go	findNextKeymapProcess	windowrec.Check	0	0	1
+internal/keymap/capabilities_windows.go	findNextKeymapProcess	windowrec.Read	0	0	1
+internal/keymap/capabilities_windows.go	findNextKeymapProcess	windowrec.SamePath	0	0	1
+internal/keymap/capabilities_windows.go	import	modavd/internal/windowrec	0	0	1
+internal/keymap/capabilities_windows.go	systemKeymapSnapshot	host.FindProcess	0	0	1
+internal/keymap/capabilities_windows.go	systemKeymapSnapshot	host.ListProcesses	0	0	1
+internal/keymap/capabilities_windows.go	systemKeymapSnapshot	win.EmulatorWindowKeymapEpoch	0	0	1
+internal/keymap/window_session.go	Capabilities.currentSession	windowrec.NamesBoot	1	1	1
+internal/keymap/window_session.go	Capabilities.currentSession	windowrec.Read	1	1	1
+internal/keymap/window_session.go	WindowSnapshot	root.CurrentPlatform	1	1	1
+internal/keymap/window_session.go	WindowSnapshot	windowrec.Read	1	1	1
+internal/keymap/window_session.go	import	modavd/internal/windowrec	1	1	1
+internal/windowrec/windowrec.go	SamePathKnown	root.CurrentPlatform	1	1	1
+
+[N4] Existing window lookup, arguments, hotkeys and program environment.
+internal/emu/window/bosskey.go	ControlService.BossKeyOf	root.CurrentPlatform	1	1	1
+internal/emu/window/bosskey.go	requireWindows	root.CurrentPlatform	1	1	1
+internal/emu/window/proc.go	Args	root.CurrentPlatform	1	1	1
+internal/emu/window/proc.go	IsProgramName	root.CurrentPlatform	1	1	1
+internal/emu/window/proc.go	ProcService.Check	root.CurrentPlatform	1	1	1
+internal/emu/window/proc.go	ProcService.Environment	root.CurrentPlatform	1	1	1
+
+[N4] Existing window package and manifest discovery.
+internal/root/window_layout.go	Root.WindowProgramLayout	root.CurrentPlatform	2	2	2
+internal/root/window_layout.go	Root.nextOnlyManifest	root.CurrentPlatform	1	1	1
+internal/root/window_layout.go	Root.versionFromNextPackage	root.CurrentPlatform	1	1	1
+
+[N4] GUI entry handles platform-specific help and reopening the manager.
+cmd/modavd-gui/main.go	parseArgs	runtime.GOARCH	1	1	1
+cmd/modavd-gui/main.go	parseArgs	runtime.GOOS	1	1	1
+cmd/modavd-gui/main.go	reopen	runtime.GOOS	2	2	2
+cmd/modavd-gui/main.go	run	runtime.GOOS	1	1	1
+cmd/modavd-gui/main.go	var.usage	runtime.GOARCH	1	1	1
+cmd/modavd-gui/main.go	var.usage	runtime.GOOS	1	1	1
+
+[N4] Manager browser, tray and profile operations predate the guest window boundary.
+internal/ui/tray_windows.go	realNewTray	win.StartTray	0	0	1
+internal/ui/tray_windows.go	winTray.RegisterHotKey	win.Tray.RegisterHotKey	0	0	1
+internal/ui/tray_windows.go	winTray.TryHotKey	win.Tray.TryHotKey	0	0	1
+internal/ui/ui.go	Run	runtime.GOOS	2	2	2
+internal/ui/ui.go	appBrowserName	runtime.GOOS	1	1	1
+internal/ui/ui.go	server.waitForExit	runtime.GOOS	1	1	1
+internal/ui/window.go	FindEdge	os.Getenv(dynamic)	0	0	1
+internal/ui/window.go	edgeProfileDir	host.ManagerRootKey	0	0	1
+internal/ui/window.go	expandEnv	os.LookupEnv(dynamic)	0	0	1
+internal/ui/window.go	launchWailsWindow	host.ManagerRootKey	0	0	2
+internal/ui/window.go	launchWailsWindow	os/exec.Cmd.Start	0	0	1
+internal/ui/window.go	launchWailsWindow	os/exec.Cmd.Wait	0	0	1
+internal/ui/window.go	launchWailsWindow	os/exec.Command	0	0	1
+internal/ui/window.go	launchWindow	os/exec.Cmd.Start	0	0	1
+internal/ui/window.go	launchWindow	os/exec.Cmd.Wait	0	0	1
+internal/ui/window.go	launchWindow	os/exec.Command	0	0	1
+internal/ui/window.go	markEdgeProfile	os.WriteFile	0	0	1
+internal/ui/window.go	removeEdgeProfile	os.Rename	0	0	1
+internal/ui/window.go	removeOldEdgeProfiles	host.ManagerRootKey	0	0	1
+internal/ui/window.go	removeOrphanEdgeProfiles	host.ManagerRootKey	0	0	1
+internal/ui/window.go	removePlainDir	os.RemoveAll	0	0	1
+internal/ui/window.go	wailsWindowVisible	win.EdgeWindow.Visible	0	0	1
+internal/ui/window.go	wailsWindowVisible	win.ProcessWindows	0	0	1
+internal/ui/window_darwin.go	AppDataDir	host.ManagerDataDir	1	0	0
+internal/ui/window_darwin.go	launchChromeWindow	host.LaunchManagerWindow	1	0	0
+internal/ui/window_darwin.go	shellOpen	host.OpenDesktop	1	0	0
+internal/ui/window_visibility_windows.go	changeChromiumWindows	win.EdgeWindow.Foreground	0	0	1
+internal/ui/window_visibility_windows.go	changeChromiumWindows	win.EdgeWindow.Minimized	0	0	1
+internal/ui/window_visibility_windows.go	changeChromiumWindows	win.EdgeWindow.SetVisible	0	0	1
+internal/ui/window_visibility_windows.go	changeChromiumWindows	win.EdgeWindow.Visible	0	0	2
+internal/ui/window_visibility_windows.go	changeEdgeWindows	win.EdgeProfileWindows	0	0	1
+internal/ui/window_visibility_windows.go	changeWailsWindows	win.ProcessWindows	0	0	1
+internal/ui/window_visibility_windows.go	closeManagerWindows	win.EdgeProfileWindows	0	0	1
+internal/ui/window_visibility_windows.go	closeManagerWindows	win.EdgeWindow.Close	0	0	1
+internal/ui/window_visibility_windows.go	closeWailsWindows	win.EdgeWindow.Close	0	0	1
+internal/ui/window_visibility_windows.go	closeWailsWindows	win.ProcessWindows	0	0	1
+
+[N5] CLI presents errors from the existing application launch result.
+internal/cli/commands.go	exitStart	emu/appctl.AppLaunch.Err	2	2	2
+
+[N5] Import locates installed games and checks emulator process ownership.
+internal/gamesource/keymaps.go	KeymapInstalls	runtime.GOOS	1	1	1
+internal/gamesource/keymaps.go	openKeymapRoot	runtime.GOOS	1	1	1
+internal/gamesource/ldplayer.go	var.ldSystemPortHost	host.FindProcess	1	1	1
+internal/gamesource/ldplayer.go	var.ldSystemPortHost	linux.Process.Alive	0	1	0
+internal/gamesource/ldplayer.go	var.ldSystemPortHost	macos.Process.Alive	1	0	0
+internal/gamesource/ldplayer.go	var.ldSystemPortHost	win.Process.Alive	0	0	1
+internal/gamesource/manager.go	List	runtime.GOOS	1	1	1
+internal/gamesource/manager.go	installation.command	os/exec.Cmd.Output	1	1	1
+internal/gamesource/manager.go	installation.command	os/exec.CommandContext	1	1	1
+internal/gamesource/manager.go	locate	runtime.GOOS	1	1	1
+
+[N5] Legacy usage and boot reports describe the current host.
+internal/bootcount/system_other.go	hostSystem	runtime.GOARCH	2	2	0
+internal/bootcount/system_other.go	hostSystem	runtime.GOOS	2	2	0
+internal/bootcount/system_windows.go	hostSystem	runtime.GOARCH	0	0	1
+internal/usage/usage.go	scan	runtime.GOOS	1	1	1
+
+[R1] Existing CLI update and installer handoff.
+internal/cli/cli.go	defaultDeps	update.Updater.Install	1	1	1
+internal/cli/cli.go	defaultDeps	update.Updater.InstallHandoff	1	1	1
+internal/cli/commands.go	installHandoff	update.BeginHandoff	1	1	1
+internal/cli/commands.go	installHandoff	update.SaveHandoff	1	1	1
+internal/cli/commands.go	installHandoff	update.TakeHandoff	1	1	1
+internal/cli/commands.go	runUpdate	update.Updater.Prepare	1	1	1
+internal/cli/commands.go	runUpdate	update.Updater.Recover	1	1	1
+
+[R1] Existing graphical updater hands off to a separate CLI process.
+internal/ui/ui.go	newServer	update.TakeHandoff	1	1	1
+internal/ui/ui.go	newServer	update.Updater.PrepareHandoff	1	1	1
+internal/ui/update.go	server.canInstall	root.CurrentPlatform	1	1	1
+internal/ui/update.go	server.handleUpdateHandoffReceive	update.TakeHandoff	1	1	1
+internal/ui/update.go	server.updateViewAfterCheck	update.Updater.RefreshUpdaterRequirement	1	1	1
+internal/ui/update_apply.go	realCLIVersion	host.HideConsoleCmd	1	1	1
+internal/ui/update_apply.go	realCLIVersion	os/exec.Cmd.Output	1	1	1
+internal/ui/update_apply.go	realCLIVersion	os/exec.CommandContext	1	1	1
+internal/ui/update_apply.go	realSpawn	host.StartOrphan	1	1	1
+internal/ui/update_apply.go	realSpawn	linux.Process.Alive	0	1	0
+internal/ui/update_apply.go	realSpawn	macos.Process.Alive	1	0	0
+internal/ui/update_apply.go	realSpawn	win.Process.Alive	0	0	1
+internal/ui/update_apply.go	server.handleUpdateApply	update.RecordManagerFailure	1	1	1
+internal/ui/update_apply.go	server.updateJob	update.CancelHandoff	1	1	1
+
+[R1] Existing update discovery, process guards, signature checks and recovery transactions.
+internal/update/handoff_guard.go	BeginHandoff	host.FindProcess	1	1	1
+internal/update/handoff_guard.go	BeginHandoff	root.CurrentPlatform	1	1	1
+internal/update/handoff_guard.go	HandoffReady	root.CurrentPlatform	1	1	1
+internal/update/handoff_guard.go	ManagerStart	root.CurrentPlatform	1	1	1
+internal/update/handoff_guard.go	liveHandoffOwner	linux.Process.Alive	0	1	0
+internal/update/handoff_guard.go	liveHandoffOwner	macos.Process.Alive	1	0	0
+internal/update/handoff_guard.go	liveHandoffOwner	win.Process.Alive	0	0	1
+internal/update/mcpstop.go	WatchMCPExit	host.FindProcess	1	1	1
+internal/update/native_guard_darwin.go	Updater.nativeProcessesUsing	host.ListProcesses	1	0	0
+internal/update/native_guard_darwin.go	Updater.nativeProcessesUsing	macos.Process.Alive	2	0	0
+internal/update/native_metadata_darwin.go	Updater.recordNativeMetadata	root.Root.EditMetadata	1	0	0
+internal/update/native_metadata_darwin.go	Updater.restoreNativeMetadata	root.Root.EditMetadata	1	0	0
+internal/update/native_package_darwin.go	nativeCommandOutput	os/exec.Cmd.Run	1	0	0
+internal/update/native_package_darwin.go	nativeCommandOutput	os/exec.CommandContext	1	0	0
+internal/update/native_package_darwin.go	validateNativeManifest	root.CurrentPlatform	1	0	0
+internal/update/native_package_darwin.go	verifyDarwinPackageAtContext	root.CurrentPlatform	1	0	0
+internal/update/native_transaction_darwin.go	Updater.nativeUpdates	root.CurrentPlatform	1	0	0
+internal/update/pkg.go	checkEmulator	root.CurrentPlatform	1	1	1
+internal/update/pkg_window.go	layout.checkPackageEmulator	root.CurrentPlatform	1	1	1
+internal/update/retained_classic.go	Updater.checkKnownClassicSource	root.CurrentPlatform	1	1	1
+internal/update/settings.go	CallerCDK	root.CurrentPlatform	1	1	1
+internal/update/settings.go	SaveCredentials	runtime.GOOS	1	1	1
+internal/update/settings.go	settingsSupported	root.CurrentPlatform	1	1	1
+internal/update/source.go	Updater.mirrorLatest	root.CurrentPlatform	1	1	1
+internal/update/state.go	var.platform	root.CurrentPlatform	1	1	1
+internal/update/swap.go	Updater.processesUsing	host.ListProcesses	1	1	1
+internal/update/swap.go	Updater.recordHistory	root.Root.EditMetadata	1	1	1
+internal/update/swap.go	Updater.scanProcesses	linux.Process.Alive	0	2	0
+internal/update/swap.go	Updater.scanProcesses	macos.Process.Alive	2	0	0
+internal/update/swap.go	Updater.scanProcesses	win.Process.Alive	0	0	2
+internal/update/swap.go	Updater.swapIn	root.CurrentPlatform	1	1	1
+internal/update/updater.go	Updater.InstallHandoff	root.CurrentPlatform	1	1	1
+internal/update/updater.go	Updater.minimumUpdaterAdvice	root.CurrentPlatform	1	1	1
+internal/update/updater.go	Updater.notUpdatable	root.CurrentPlatform	1	1	1
+internal/update/updater.go	unsupportedUpdatePlatform	root.CurrentPlatform	2	2	2
+
+[R1] macOS adapter opens the existing generation store for the updater.
+internal/macos/generation_darwin.go	OpenGenerationStore	posix/generation.OpenStore	1	0	0
+internal/macos/generation_darwin.go	import	modavd/internal/posix/generation	1	0	0
+
+[adapter] Guest-side Linux proxy starts its daemon and applies routing rules.
+internal/appproxy/daemon_linux.go	cmdStart	os/exec.Cmd.Start	0	1	0
+internal/appproxy/daemon_linux.go	cmdStart	os/exec.Command	0	1	0
+internal/appproxy/rules_linux.go	run	os/exec.Cmd.CombinedOutput	0	1	0
+internal/appproxy/rules_linux.go	run	os/exec.CommandContext	0	1	0
+
+[adapter] Host locale, application settings directory and system language detection.
+internal/i18n/pref.go	userSettingsDir	runtime.GOOS	1	1	1
+internal/i18n/system_other.go	systemLocale	os.Getenv(dynamic)	1	1	0
+internal/i18n/system_other.go	systemLocale	os/exec.Cmd.Output	1	1	0
+internal/i18n/system_other.go	systemLocale	os/exec.CommandContext	1	1	0
+internal/i18n/system_other.go	systemLocale	runtime.GOOS	1	1	0
+internal/theme/theme.go	userSettingsDir	runtime.GOOS	1	1	1
+
+[adapter] Host proxy lookup checks a fixed list of proxy environment keys.
+internal/hostproxy/guest.go	GuestSuggestion	os.Getenv(dynamic)	2	2	2
+internal/hostproxy/hostproxy.go	envSet	os.Getenv(dynamic)	1	1	1
+
+[adapter] Platform process, desktop and filesystem implementations behind the host API.
+internal/host/bound_other.go	RunBound	os/exec.Cmd.Run	0	1	0
+internal/host/bound_other.go	RunBound	os/exec.CommandContext	0	1	0
+internal/host/darwin.go	FindProcess	macos.FindProcess	1	0	0
+internal/host/darwin.go	KillTree	macos.KillTree	1	0	0
+internal/host/darwin.go	ListProcesses	macos.ListProcesses	1	0	0
+internal/host/darwin.go	SpawnHelperMain	macos.SpawnHelperMain	1	0	0
+internal/host/darwin.go	StartDetached	macos.StartDetached	1	0	0
+internal/host/darwin.go	StartOrphan	macos.StartOrphan	1	0	0
+internal/host/desktop_darwin.go	LaunchManagerWindow	macos.LaunchManagerWindow	1	0	0
+internal/host/disk_darwin.go	RunBound	macos.RunBound	1	0	0
+internal/host/linux.go	FindProcess	linux.FindProcess	0	1	0
+internal/host/linux.go	KillTree	linux.KillTree	0	1	0
+internal/host/linux.go	ListProcesses	linux.ListProcesses	0	1	0
+internal/host/linux.go	SpawnHelperMain	linux.SpawnHelperMain	0	1	0
+internal/host/linux.go	StartDetached	linux.StartDetached	0	1	0
+internal/host/linux.go	StartOrphan	linux.StartOrphan	0	1	0
+internal/host/settings.go	UserSettingsDir	runtime.GOOS	1	1	1
+internal/host/windows.go	EmulatorWindowState	win.EmulatorWindowState	0	0	1
+internal/host/windows.go	EmulatorWindowsShown	win.EmulatorWindowsShown	0	0	1
+internal/host/windows.go	FindProcess	win.FindProcess	0	0	1
+internal/host/windows.go	GetConsoleWindow	win.GetConsoleWindow	0	0	1
+internal/host/windows.go	KillTree	win.KillTree	0	0	1
+internal/host/windows.go	ListProcesses	win.ListProcesses	0	0	1
+internal/host/windows.go	MoveFileReplaceThrough	win.MoveFileReplaceThrough	0	0	1
+internal/host/windows.go	ReplaceFileDurable	win.MoveFileReplaceThrough	0	0	1
+internal/host/windows.go	RunBound	win.RunBound	0	0	1
+internal/host/windows.go	SetEmulatorWindowsVisible	win.SetEmulatorWindowsVisible	0	0	1
+internal/host/windows.go	SetWindowProgramWindowsVisible	win.SetWindowProgramWindowsVisible	0	0	1
+internal/host/windows.go	SpawnHelperMain	win.SpawnHelperMain	0	0	1
+internal/host/windows.go	StartDetached	win.StartDetached	0	0	1
+internal/host/windows.go	StartOrphan	win.StartOrphan	0	0	1
+internal/host/windows.go	WindowProgramWindowsShown	win.WindowProgramWindowsShown	0	0	1
+internal/host/working_set_windows.go	WindowProgramWindowState	win.WindowProgramWindowState	0	0	1
+internal/linux/process_linux.go	StartDetached	os.Process.Kill	0	1	0
+internal/linux/process_linux.go	StartDetached	os/exec.Cmd.Start	0	1	0
+internal/linux/process_linux.go	StartDetached	os/exec.Command	0	1	0
+internal/linux/process_linux.go	StartOrphan	os/exec.Cmd.Output	0	1	0
+internal/linux/process_linux.go	StartOrphan	os/exec.CommandContext	0	1	0
+internal/win/bound_windows.go	waitBound	os.Process.Kill	0	0	1
+
+[adapter] Platform table maps actual OS and architecture to SDK and package identifiers.
+internal/root/platform.go	CurrentPlatform	runtime.GOARCH	3	3	3
+internal/root/platform.go	CurrentPlatform	runtime.GOOS	3	3	3
+
+[adapter] Test isolation and macOS SDK tool entry verify their execution platform.
+internal/testutil/guestsh.go	SkipGuestShellOnWindows	runtime.GOOS	1	1	1
+internal/testutil/userdirs.go	RunWithTempUserDirs	runtime.GOOS	1	1	1
+internal/tools/macossdk/main.go	run	runtime.GOARCH	1	1	1
+internal/tools/macossdk/main.go	run	runtime.GOOS	1	1	1
+
+[adapter] macOS desktop, diagnostics, launch and hardware probes call system programs.
+internal/macos/desktop_darwin.go	LaunchManagerWindow	os/exec.Cmd.Start	1	0	0
+internal/macos/desktop_darwin.go	LaunchManagerWindow	os/exec.Command	1	0	0
+internal/macos/desktop_darwin.go	OpenDesktop	os/exec.Cmd.Run	1	0	0
+internal/macos/desktop_darwin.go	OpenDesktop	os/exec.Command	1	0	0
+internal/macos/desktop_darwin.go	ShowManagerMessage	os/exec.Cmd.Run	1	0	0
+internal/macos/desktop_darwin.go	ShowManagerMessage	os/exec.Command	1	0	0
+internal/macos/diagnostics_darwin.go	CopyClipboard	os/exec.Cmd.Run	1	0	0
+internal/macos/diagnostics_darwin.go	CopyClipboard	os/exec.CommandContext	1	0	0
+internal/macos/diagnostics_darwin.go	RunDiagnosticEnv	os/exec.Cmd.Run	1	0	0
+internal/macos/diagnostics_darwin.go	RunDiagnosticEnv	os/exec.CommandContext	1	0	0
+internal/macos/disk_darwin.go	RunBound	os/exec.Cmd.Run	1	0	0
+internal/macos/disk_darwin.go	RunBound	os/exec.CommandContext	1	0	0
+internal/macos/graphics_darwin.go	MetalDevices	os/exec.Cmd.Output	1	0	0
+internal/macos/graphics_darwin.go	MetalDevices	os/exec.CommandContext	1	0	0
+internal/macos/proxy_darwin.go	SystemProxy	os/exec.Cmd.Output	1	0	0
+internal/macos/proxy_darwin.go	SystemProxy	os/exec.CommandContext	1	0	0
+internal/macos/start_darwin.go	SpawnHelperMain	os.Process.Kill	1	0	0
+internal/macos/start_darwin.go	StartDetached	os.Process.Kill	1	0	0
+internal/macos/start_darwin.go	StartDetached	os/exec.Cmd.Start	1	0	0
+internal/macos/start_darwin.go	StartDetached	os/exec.Command	1	0	0
+internal/macos/start_darwin.go	StartOrphan	os.Process.Kill	1	0	0
+internal/macos/start_darwin.go	StartOrphan	os/exec.Cmd.Start	1	0	0
+internal/macos/start_darwin.go	StartOrphan	os/exec.Command	1	0	0

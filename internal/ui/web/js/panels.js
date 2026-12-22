@@ -9,7 +9,7 @@ import { fold } from './fold.js';
 import { requiredComponents, hasNextEngine } from './images.js';
 import { openSettings } from './forms.js';
 import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
-import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, diskReclaimText, gameImportText, playStoreText, ksuText, gles32Text } from './format.js';
+import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, diskReclaimText, gameImportText, gameStatusText, playStoreText, ksuText, gles32Text } from './format.js';
 import * as A from './actions.js';
 
 // what to do about a failure: a plain line under its reason (no box, no icon: the same as in 组件)
@@ -689,6 +689,9 @@ function resultText(j) {
   if (j.kind.startsWith('playstore-')) return playStoreText(j.kind, r);
   if (j.kind.startsWith('ksu-')) return ksuText(j.kind, r);
   if (j.kind.startsWith('gles32-')) return gles32Text(j.kind, r);
+  if (r.game?.end) return gameStatusText(r);
+  if (r.app && !r.app.ok) return [r.app.message, r.app.advice].filter(Boolean).join(' ');
+  if (r.game) return gameStatusText(r);
   if (!r.launched) return t('模拟器本来就在运行，只重做了开机后的设置。');
   return [t('安卓开机 {boot}，共 {total}', { boot: dur(r.boot_seconds || 0), total: dur(r.total_seconds || 0) }), r.first_boot && t('完成了首次初始化'),
     r.zygote_restarted && t('挂了客体库补丁（安卓框架重启过一次）')].filter(Boolean).join(comma()) + stop();

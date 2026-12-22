@@ -1,5 +1,5 @@
 // Package playstore prepares pinned Google Play files and supports Windows instance installation (ModAVD/ModAVD#125).
-// Host-specific component tables live in profile.go; macOS currently only prepares API35 ARM64 files. Classic Windows instances run
+// The optional component is specific to Classic Windows instances. They run
 // Google's "Google APIs" image, which has Google Play services but no store; the store comes from Google's "Google
 // Play" image of the same release (system-images;android-34;google_apis_playstore;x86_64 r14), downloaded on the
 // user's computer like the other Google components and never shipped by ModAVD.
