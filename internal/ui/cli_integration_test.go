@@ -149,9 +149,16 @@ func seedOfflineInstance(t *testing.T, r *root.Root, index int, engineKind strin
 	} {
 		cfg.Set(kv[0], kv[1])
 	}
-	if p := root.CurrentPlatform(); p.Linux() && engineKind == "next" {
-		// The Linux manager only exposes its own Next Google Play image.
+	if p := root.CurrentPlatform(); (p.Linux() || p.AppleSilicon()) && engineKind == "next" {
+		// Next-only hosts expose their own Google Play image and guest ABI.
 		cfg.Set("image.sysdir.1", p.SystemImageDir)
+		cfg.Set("abi.type", p.GuestABI)
+		cfg.Set("hw.cpu.arch", p.GuestArch)
+		if p.AppleSilicon() {
+			cfg.Set("PlayStore.enabled", "yes")
+			cfg.Set("tag.id", "google_apis_playstore")
+			cfg.Set("tag.display", "Google Play")
+		}
 	}
 	if err := avd.WriteIni(avd.ConfigPath(r, index), cfg); err != nil {
 		t.Fatal(err)
@@ -508,8 +515,8 @@ func TestCLIBackendRealCLIIntegration(t *testing.T) {
 			t.Fatalf("List failed: %v", err)
 		}
 		wantIndexes := []int{0, 2}
-		if root.CurrentPlatform().Linux() {
-			wantIndexes = []int{0} // Classic is not visible on Linux.
+		if p := root.CurrentPlatform(); p.Linux() || p.AppleSilicon() {
+			wantIndexes = []int{0} // Classic is not visible on Next-only hosts.
 		}
 		var indexes []int
 		for _, in := range listRes.Instances {
@@ -519,14 +526,18 @@ func TestCLIBackendRealCLIIntegration(t *testing.T) {
 			t.Fatalf("List indexes = %v, want %v", indexes, wantIndexes)
 		}
 
-		// Start on an instance without SDK preserves structured *errs.Error (code, advice, details).
-		_, startErr := b.Start(ctx, 0, emu.StartOptions{Headless: true, Timeout: 500 * time.Millisecond})
+		// A rejected start preserves structured *errs.Error (code, advice, details).
+		startOpts := emu.StartOptions{Headless: true, Timeout: 500 * time.Millisecond}
 		wantStartCode := errs.NotReady
-		if runtime.GOOS == "darwin" {
+		if root.CurrentPlatform().AppleSilicon() {
+			// The valid Mac instance is headless-only: a window request is refused
+			// independently of installed SDK components.
+			startOpts.Headless, startOpts.Window = false, true
 			wantStartCode = errs.Unsupported
 		}
+		_, startErr := b.Start(ctx, 0, startOpts)
 		if errs.CodeOf(startErr) != wantStartCode {
-			t.Fatalf("Start(0) without SDK err = %v (code=%s), want %s", startErr, errs.CodeOf(startErr), wantStartCode)
+			t.Fatalf("Start(0) with %+v err = %v (code=%s), want %s", startOpts, startErr, errs.CodeOf(startErr), wantStartCode)
 		}
 		var e *errs.Error
 		if !errors.As(startErr, &e) || (runtime.GOOS != "darwin" && e.Advice == "") {
@@ -591,15 +602,15 @@ func TestCLIBackendRealCLIIntegration(t *testing.T) {
 			}
 		}
 
-		// Linux only exposes its Next stock image, which does not support
+		// Next-only hosts expose their stock image, which does not support
 		// changing per-app proxy rules. The read-only query still works.
-		if root.CurrentPlatform().Linux() {
+		if p := root.CurrentPlatform(); p.Linux() || p.AppleSilicon() {
 			if _, err := b.SetAppProxy(ctx, 0, appproxy.Change{Enabled: ptrBool(true)}); errs.CodeOf(err) != errs.Unsupported {
-				t.Fatalf("SetAppProxy(0) on Linux err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.Unsupported)
+				t.Fatalf("SetAppProxy(0) on Next-only host err = %v (code=%s), want %s", err, errs.CodeOf(err), errs.Unsupported)
 			}
 			proxy, err := b.AppProxy(ctx, 0)
 			if err != nil || proxy == nil || proxy.Enabled {
-				t.Fatalf("AppProxy(0) on Linux = (%+v, %v), want proxy off", proxy, err)
+				t.Fatalf("AppProxy(0) on Next-only host = (%+v, %v), want proxy off", proxy, err)
 			}
 			return
 		}

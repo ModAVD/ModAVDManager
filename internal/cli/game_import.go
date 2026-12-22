@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"modavd/internal/emu"
-	"modavd/internal/emu/gameimport"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/logx"
@@ -92,7 +91,7 @@ func runGameImport(c *cmdCtx) (any, error) {
 	// Finish only the boot launched by this command, while its source
 	// operation still holds the lock. --keep-browse opts out on success.
 	if source.Kind == "modavd" && (c.inv.cmd.name == "game-apps" || c.inv.cmd.name == "game-files") && !c.inv.boolOpt("keep-browse") {
-		ctx = gameimport.WithEphemeralSourceBrowse(ctx)
+		ctx = emu.WithEphemeralSourceBrowse(ctx)
 	}
 	switch c.inv.cmd.name {
 	case "game-apps":

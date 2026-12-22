@@ -862,6 +862,11 @@ func (m *Manager) LockGameBrowseSource(index int) (func(), error) {
 	return m.gameImporter().LockSourceBrowse(index)
 }
 
+// WithEphemeralSourceBrowse finishes only the boot owned by a single CLI browse operation.
+func WithEphemeralSourceBrowse(ctx context.Context) context.Context {
+	return gameimport.WithEphemeralSourceBrowse(ctx)
+}
+
 func WithManagedSourceBrowse(ctx context.Context) context.Context {
 	return gameimport.WithManagedSourceBrowse(ctx)
 }

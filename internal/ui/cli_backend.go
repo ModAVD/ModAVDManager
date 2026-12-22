@@ -1,30 +1,22 @@
 package ui
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"math"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"modavd/internal/appproxy"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
-	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/root"
+	"modavd/internal/uicli"
 )
 
 // cliBackend delegates all feasible backend methods to the root's packaged CLI
@@ -59,24 +51,7 @@ func newDefaultBackend(r *root.Root, l *logx.Logger) backend {
 }
 
 func findRootCLI(rootDir string) string {
-	var candidates []string
-	if runtime.GOOS == "windows" {
-		candidates = []string{
-			filepath.Join(rootDir, "tools", "modavd.exe"),
-			filepath.Join(rootDir, "modavd.exe"),
-		}
-	} else {
-		candidates = []string{
-			filepath.Join(rootDir, "modavd"),
-			filepath.Join(rootDir, "tools", "modavd"),
-		}
-	}
-	for _, p := range candidates {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			return p
-		}
-	}
-	return ""
+	return uicli.FindRootCLI(rootDir)
 }
 
 type cliEnvelope struct {
@@ -140,87 +115,15 @@ func (b cliBackend) runCLIJSON(ctx context.Context, args []string, progress func
 	fullArgs = append(fullArgs, "--json")
 	fullArgs = append(fullArgs, args...)
 
-	cmd := exec.CommandContext(ctx, b.cliPath, fullArgs...)
-	cmd.WaitDelay = cliWaitDelay
-	cmd.Env = append(os.Environ(), "MODAVD_CANCEL_ON_EOF=1")
-	host.HideConsoleCmd(cmd)
-
-	stdinPipe, err := cmd.StdinPipe()
+	stdout, stderrLines, waitErr, err := uicli.Run(ctx, b.cliPath, fullArgs, cliWaitDelay, cliCancelKillGrace, func(line string) {
+		b.handleStderrLine(line, progress)
+	})
 	if err != nil {
-		return errs.Wrap(errs.Internal, err, "创建命令行输入管道失败")
+		return err
 	}
-	var closeStdinOnce sync.Once
-	closeStdin := func() {
-		closeStdinOnce.Do(func() {
-			_ = stdinPipe.Close()
-		})
-	}
-	defer closeStdin()
-
-	var (
-		killMu    sync.Mutex
-		killTimer *time.Timer
-		waitDone  atomic.Bool
-	)
-	cmd.Cancel = func() error {
-		closeStdin()
-		killMu.Lock()
-		if !waitDone.Load() && killTimer == nil {
-			killTimer = time.AfterFunc(cliCancelKillGrace, func() {
-				if p := cmd.Process; p != nil {
-					_ = p.Kill()
-				}
-			})
-		}
-		killMu.Unlock()
-		return nil
-	}
-
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return errs.Wrap(errs.Internal, err, "创建命令行输出管道失败")
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return errs.Wrap(errs.Internal, err, "创建命令行错误管道失败")
-	}
-	if err := cmd.Start(); err != nil {
-		if ctx.Err() != nil {
-			return errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
-		}
-		return errs.Wrap(errs.LaunchFailed, err, "启动命令行工具失败: "+b.cliPath)
-	}
-
-	var stdout bytes.Buffer
-	var stderrLines []string
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(&stdout, stdoutPipe)
-	}()
-	go func() {
-		defer wg.Done()
-		sc := bufio.NewScanner(stderrPipe)
-		sc.Buffer(make([]byte, 0, 16*1024), 256*1024)
-		for sc.Scan() {
-			line := sc.Text()
-			stderrLines = append(stderrLines, line)
-			b.handleStderrLine(line, progress)
-		}
-	}()
-
-	wg.Wait()
-	waitErr := cmd.Wait()
-	killMu.Lock()
-	waitDone.Store(true)
-	if killTimer != nil {
-		killTimer.Stop()
-	}
-	killMu.Unlock()
 
 	var env cliEnvelope
-	raw := bytes.TrimSpace(stdout.Bytes())
+	raw := bytes.TrimSpace(stdout)
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &env); err == nil {
 			if out != nil && len(env.Data) > 0 && string(env.Data) != "null" {

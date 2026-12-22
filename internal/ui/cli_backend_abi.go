@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"modavd/internal/buildinfo"
-	"modavd/internal/host"
 	"modavd/internal/logx"
+	"modavd/internal/uicli"
 )
 
 const (
@@ -58,10 +58,7 @@ func (env uiBackendVersionEnvelope) version() (string, error) {
 func realUIBackendVersion(exe string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cliVersionTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, "--json", "version", "--ui-backend")
-	cmd.WaitDelay = uiBackendProbeWaitDelay
-	host.HideConsoleCmd(cmd)
-	out, runErr := cmd.Output()
+	out, runErr := uicli.VersionOutput(ctx, exe, uiBackendProbeWaitDelay)
 	env, decodeErr := decodeUIBackendVersion(out)
 	if runErr != nil {
 		var exitErr *exec.ExitError

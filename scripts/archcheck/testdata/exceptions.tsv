@@ -506,3 +506,11 @@ internal/macos/start_darwin.go	StartDetached	os/exec.Command	1	0	0
 internal/macos/start_darwin.go	StartOrphan	os.Process.Kill	1	0	0
 internal/macos/start_darwin.go	StartOrphan	os/exec.Cmd.Start	1	0	0
 internal/macos/start_darwin.go	StartOrphan	os/exec.Command	1	0	0
+
+[adapter] UI-to-packaged-CLI process transport: only the bundled console CLI executes engine operations through emu. Locate the executable, start and wait for its operation, terminate after EOF cancellation grace, or probe its private ABI.
+internal/uicli/process.go	FindRootCLI	runtime.GOOS	1	1	1
+internal/uicli/process.go	Run	os/exec.CommandContext	1	1	1
+internal/uicli/process.go	Run	os.Process.Kill	1	1	1
+internal/uicli/process.go	Run	os/exec.Cmd.Start	1	1	1
+internal/uicli/process.go	VersionOutput	os/exec.CommandContext	1	1	1
+internal/uicli/process.go	VersionOutput	os/exec.Cmd.Output	1	1	1
