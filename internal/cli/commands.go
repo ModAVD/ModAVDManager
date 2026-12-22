@@ -1579,7 +1579,8 @@ func runComponents(c *cmdCtx) (any, error) {
 		action = strings.ToLower(c.inv.pos[0])
 	}
 	if action != "fetch" && action != "status" && action != "source" && action != "prune-legacy" && action != "import-playstore" && action != "import-ksu" {
-		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch、prune-legacy、import-playstore 或 import-ksu，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
+		cmd := findCommand("components")
+		return nil, errs.Newf(errs.Usage, "只能是 %s，收到「%s」", cmd.posNames[0], c.inv.pos[0]).WithAdvice(cmd.usageAdvice())
 	}
 	if action != "prune-legacy" && c.inv.isSet("yes") {
 		return nil, errs.New(errs.Usage, "--yes 只用于 components prune-legacy").WithAdvice(findCommand("components").usageAdvice())
