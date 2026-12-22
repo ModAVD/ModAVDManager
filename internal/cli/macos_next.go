@@ -14,7 +14,7 @@ func macComponentsHelp(flags []flagSpec) (string, []flagSpec) {
 	}
 	flags = slices.DeleteFunc(flags, func(f flagSpec) bool {
 		switch f.name {
-		case "kernelsu", "play-store", "lkm-sha256", "yes":
+		case "kernelsu", "lkm-sha256", "yes":
 			return true
 		}
 		return false
@@ -34,6 +34,8 @@ func macHeadlessHelp(entry *HelpEntry) {
 		entry.Usage = "modavd stop <i> [--cancel-create] | stop --all"
 		entry.Details = "关机前核对实例和私有 adb，成功同步客体数据后发送 emu kill。启动器或运行锁未释放会保留占用并报错。"
 		entry.Options = slices.DeleteFunc(entry.Options, func(o HelpOption) bool { return o.Flag == "--force" })
+	case "components":
+		entry.Options = slices.DeleteFunc(entry.Options, func(o HelpOption) bool { return o.Flag == "--play-store" })
 	case "create":
 		entry.Options = slices.DeleteFunc(entry.Options, func(o HelpOption) bool { return o.Flag == "--data-encryption encrypted|none" })
 	}

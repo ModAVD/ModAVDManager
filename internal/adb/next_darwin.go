@@ -32,7 +32,7 @@ func preparePlatformHome(r *root.Root) error {
 	if err := r.PrepareNextHome(); err != nil {
 		return err
 	}
-	tools := root.DarwinComponents()[0]
+	tools := root.DarwinPlatformTools()
 	if !tools.Complete(tools.Dir(r.RuntimeSDK())) {
 		return errs.New(errs.NotReady, "请先补齐通过校验的 macOS ARM64 平台工具")
 	}

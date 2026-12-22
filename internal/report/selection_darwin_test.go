@@ -221,3 +221,36 @@ func TestDarwinScopedLogCounts(t *testing.T) {
 		t.Fatalf("packed %d logs", copied)
 	}
 }
+
+func TestDarwinAccelUsesSnapshotAndDisposableHome(t *testing.T) {
+	r := &root.Root{Dir: t.TempDir()}
+	sdk, core := t.TempDir(), t.TempDir()
+	frozen, err := r.WithRuntime(root.RuntimeConfig{SDKRoot: sdk, PortBase: 20100, AdbServerPort: 20149, ScriptAdbServerPort: 20148})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ADB_SERVER_SOCKET", "unexpected")
+	const probe = `#!/bin/sh
+set -eu
+test "$1" = accel
+test -z "${ADB_SERVER_SOCKET:-}"
+test "$ANDROID_SDK_ROOT" = "$ANDROID_HOME"
+test "$HOME" = "$ANDROID_AVD_HOME"
+touch "$HOME/probe"
+printf '%s\n%s\n%s' "$ANDROID_HOME" "$ANDROID_ADB_SERVER_PORT" "$HOME"
+`
+	if err := os.WriteFile(filepath.Join(core, "emulator-check"), []byte(probe), 0700); err != nil {
+		t.Fatal(err)
+	}
+	res, err := darwinAccel(t.Context(), &macHost{}, frozen, core)
+	parts := strings.Split(string(res.Stdout), "\n")
+	if err != nil || res.ExitCode != 0 || len(parts) != 3 || parts[0] != sdk || parts[1] != "20149" {
+		t.Fatalf("probe: %+v %v", res, err)
+	}
+	if _, err := os.Stat(parts[2]); !os.IsNotExist(err) {
+		t.Fatalf("left diagnostic home: %v", err)
+	}
+	if entries, err := os.ReadDir(r.Dir); err != nil || len(entries) > 0 {
+		t.Fatalf("changed workspace: %v %v", entries, err)
+	}
+}

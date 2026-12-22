@@ -80,12 +80,20 @@ func (m *Manager) stopMacNext(ctx context.Context, i int, q host.Process, force 
 	if err != nil {
 		return "", synced, err
 	}
+	// The durable draining lease prevents admission. Drop the file lock
+	// during the slow exit wait, then verify identity and release together.
+	lock.Unlock()
 	for !nextReleased(r, pinned) {
 		if !sleepOrDone(ctx, 150*time.Millisecond) {
 			return "", true, errs.Newf(errs.Timeout, "实例 %d 的 QEMU、启动器、运行记录、锁或端口尚未全部释放，已保留启动租约", i)
 		}
 	}
-	if now, err := r.ReadNextLease(i); err != nil || now != pinned {
+	final, err := nextLeaseLock(r, i)
+	if err != nil {
+		return "", true, err
+	}
+	defer final.Unlock()
+	if now, err := r.ReadNextLease(i); err != nil || now != pinned || !nextReleased(r, pinned) {
 		return "", true, nextLeaseBusy(i)
 	}
 	if err := r.ReleaseNextLease(i); err != nil {

@@ -327,7 +327,7 @@ func StartOrphan(exe string, args []string, opt StartOptions, helperPath string)
 	}
 	var reply darwinSpawnReply
 	if line.err != nil || len(line.line) > 1<<16 || json.Unmarshal([]byte(line.line), &reply) != nil ||
-		(reply.Error == "" && (reply.PID == 0 || reply.Created == 0)) {
+		(reply.Error == "" && (reply.NotStarted || reply.PID == 0 || reply.Created == 0)) {
 		return failed(errors.New("中转进程没有正常回报"))
 	}
 	if reply.PID != 0 && reply.Created != 0 {
@@ -342,7 +342,7 @@ func StartOrphan(exe string, args []string, opt StartOptions, helperPath string)
 			failure := errs.New(errs.LaunchFailed, reply.Error)
 			// SpawnHelperMain exits 1 for a structured launch failure.
 			var exit *exec.ExitError
-			if reply.NotStarted && reply.PID == 0 && reply.Created == 0 && (err == nil || errors.As(err, &exit) && exit.ExitCode() == 1) {
+			if reply.NotStarted && reply.PID == 0 && reply.Created == 0 && errors.As(err, &exit) && exit.ExitCode() == 1 {
 				return Process{}, errs.BeforeStart(failure)
 			}
 			return Process{}, failure
@@ -392,12 +392,12 @@ func SpawnHelperMain(args []string, stdout *os.File) int {
 		return json.NewEncoder(stdout).Encode(rep) == nil
 	}
 	if len(args) != 1 {
-		reply(darwinSpawnReply{Error: fmt.Sprintf("中转进程要一个 JSON 参数，收到 %d 个", len(args))})
+		reply(darwinSpawnReply{NotStarted: true, Error: fmt.Sprintf("中转进程要一个 JSON 参数，收到 %d 个", len(args))})
 		return 1
 	}
 	var req darwinSpawnRequest
 	if err := json.Unmarshal([]byte(args[0]), &req); err != nil || req.Exe == "" {
-		reply(darwinSpawnReply{Error: "中转进程的 JSON 参数无效或没有要启动的程序"})
+		reply(darwinSpawnReply{NotStarted: true, Error: "中转进程的 JSON 参数无效或没有要启动的程序"})
 		return 1
 	}
 	p, err := StartDetached(req.Exe, req.Args, StartOptions{Dir: req.Dir, OutputPath: req.OutputPath})

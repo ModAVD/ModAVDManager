@@ -263,9 +263,13 @@ func init() {
 		componentDetails = advice
 		componentFlags = []flagSpec{createEngineFlag}
 	}
+	componentSummary := "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）"
+	componentActions := "status、source、fetch、prune-legacy、import-playstore 或 import-ksu"
 	if macDetails != "" {
 		componentDetails = macDetails
 		componentsArgs, componentFlags = macComponentsHelp(componentFlags)
+		componentSummary = "查看或补全 adb 和 Android 17 Google Play 系统镜像"
+		componentActions = "status、source 或 fetch"
 		createSetup = "做完开机设置和首次初始化，"
 		createArgs = strings.Replace(createArgs, " [--data-encryption none]", "", 1)
 	}
@@ -425,10 +429,10 @@ func init() {
 		},
 		{
 			name: "components", args: componentsArgs,
-			summary:  "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）",
+			summary:  componentSummary,
 			details:  componentDetails,
 			flags:    componentFlags,
-			posNames: []string{"status、source、fetch、prune-legacy、import-playstore 或 import-ksu", "下载源或要导入的文件"}, maxPos: -1,
+			posNames: []string{componentActions, "下载源或要导入的文件"}, maxPos: -1,
 			final: true,
 			run:   runComponents, human: formatComponents,
 		},

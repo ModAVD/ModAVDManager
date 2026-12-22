@@ -10,7 +10,7 @@ import (
 
 // The process boundary for existing callers. Keep host discovery out of the
 // registry and policy. Polling paths need only a definition, not a full Spec.
-func currentPlatform() root.Platform { return root.CurrentPlatform() }
+var hostPlatform = root.CurrentPlatform()
 
 // PreviewEnv enables explicit entry points for preview-only engines.
 const PreviewEnv = "MODAVD_PREVIEW_ENGINES"
@@ -24,7 +24,7 @@ func PreviewEnabled() bool {
 }
 
 // HostPolicy snapshots the switch once for this operation.
-func HostPolicy() Policy { return PolicyFor(currentPlatform(), PreviewEnabled()) }
+func HostPolicy() Policy { return PolicyFor(hostPlatform, PreviewEnabled()) }
 
 // Offered is the preview gate for existing boot and feature entry points.
 // It does not decide host support, creation eligibility or the default.
@@ -33,9 +33,9 @@ func Offered(spec Spec) bool {
 }
 
 // DefaultForHost deliberately has no dependency on the preview switch.
-func DefaultForHost() Kind { return PolicyFor(currentPlatform(), false).Default() }
+func DefaultForHost() Kind { return PolicyFor(hostPlatform, false).Default() }
 
-func (k Kind) Runtime() Runtime { return definitionFor(currentPlatform(), k).Runtime }
+func (k Kind) Runtime() Runtime { return definitionFor(hostPlatform, k).Runtime }
 
 // InstanceLauncher returns no launcher for an unknown engine or one this
 // host cannot run. Neither case may fall through to SDK process matching.
@@ -44,7 +44,7 @@ func InstanceLauncher(meta *jsonord.Obj) LaunchMode {
 	if !known {
 		return NoLauncher
 	}
-	d := definitionFor(currentPlatform(), k)
+	d := definitionFor(hostPlatform, k)
 	if !d.supported {
 		return NoLauncher
 	}
@@ -53,11 +53,11 @@ func InstanceLauncher(meta *jsonord.Obj) LaunchMode {
 
 // NextOnlyHost distinguishes host support from the content of an installed package.
 func NextOnlyHost() bool {
-	p := currentPlatform()
+	p := hostPlatform
 	return definitionFor(p, Next).supported && !definitionFor(p, Classic).supported
 }
 
 // For returns the description and whether this host can launch the engine.
 func For(k Kind) (Spec, bool) {
-	return specFor(currentPlatform(), k)
+	return specFor(hostPlatform, k)
 }

@@ -109,9 +109,29 @@ func nextVacant(r *root.Root, i int) error {
 
 type nextSpawn func(string, []string, host.StartOptions) (host.Process, error)
 
+type nextAdmission func(context.Context, root.NextLease, string) error
+
+func (m *Manager) admitMacNext(ctx context.Context, l root.NextLease, exe string) error {
+	r, i := m.Root, l.Instance
+	if !r.StockPreviewReady() || exe != filepath.Join(l.Program, "emulator") ||
+		!adb.NextRegistrationClear(r, i) || !nextPortsAndLockFree(l.AVD, l.Console) {
+		return nextLeaseBusy(i)
+	}
+	for _, ensure := range []func(context.Context, time.Duration) (bool, error){m.ADB.EnsureServer, m.ADB.EnsureScriptServer} {
+		up, err := ensure(ctx, adbServerStartTimeout)
+		if err != nil {
+			return err
+		}
+		if !up {
+			return errs.New(errs.NotReady, "工作区私有 adb 服务尚未就绪")
+		}
+	}
+	return nil
+}
+
 // The isolated package has no automatic program garbage collection. The
 // reservation pins the complete program tree and frozen SDK/port selection.
-func (m *Manager) macNextSpawn(ctx context.Context, i int, spawn nextSpawn) nextSpawn {
+func (m *Manager) macNextSpawn(ctx context.Context, i int, admit nextAdmission, spawn nextSpawn) nextSpawn {
 	return func(exe string, args []string, opt host.StartOptions) (host.Process, error) {
 		r := m.Root
 		var none host.Process
@@ -127,18 +147,8 @@ func (m *Manager) macNextSpawn(ctx context.Context, i int, spawn nextSpawn) next
 		if err != nil {
 			return none, err
 		}
-		if !r.StockPreviewReady() || exe != filepath.Join(l.Program, "emulator") ||
-			!adb.NextRegistrationClear(r, i) || !nextPortsAndLockFree(l.AVD, l.Console) {
-			return none, nextLeaseBusy(i)
-		}
-		for _, ensure := range []func(context.Context, time.Duration) (bool, error){m.ADB.EnsureServer, m.ADB.EnsureScriptServer} {
-			up, err := ensure(ctx, adbServerStartTimeout)
-			if err != nil {
-				return none, err
-			}
-			if !up {
-				return none, errs.New(errs.NotReady, "工作区私有 adb 服务尚未就绪")
-			}
+		if err := admit(ctx, l, exe); err != nil {
+			return none, err
 		}
 		if err := ctx.Err(); err != nil {
 			return none, err
@@ -215,6 +225,9 @@ func bindNext(r *root.Root, i int, q host.Process, bootID string) error {
 }
 
 func (m *Manager) readyMacNext(ctx context.Context, i int, q host.Process, bootID string) error {
+	if !contract.IsBootID(bootID) {
+		return nextLeaseBusy(i)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	session, err := m.ADB.NextSession(ctx, i, q)
@@ -223,7 +236,7 @@ func (m *Manager) readyMacNext(ctx context.Context, i int, q host.Process, bootI
 	}
 	for {
 		id, err := session.GuestID(ctx)
-		if err == nil && contract.IsBootID(id) && id == bootID && session.Ready(ctx, id) {
+		if err == nil && id == bootID && session.Ready(ctx, id) {
 			return bindNext(m.Root, i, q, id)
 		}
 		if !sleepOrDone(ctx, 250*time.Millisecond) {
