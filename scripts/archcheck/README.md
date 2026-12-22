@@ -16,13 +16,13 @@ CGO_ENABLED=1 go test -count=1 -v -tags=archcheck ./scripts/archcheck
 ## 通过条件
 
 - Darwin 检查核对 `uname -m`、Go 宿主与目标、cgo、工具链和 SDK。交叉设置 GOOS 不算原生验证。检查 `macos`、`posix/generation`、`posix`、`adb` 的原始文件归属，包括必须进入 `CgoFiles` 的 `proc_darwin.go` 和进入 `GoFiles` 的 `readonly_darwin.go`。
-- 逐个解析 `go list -deps -json ./...` 的对象。导入缺边、包不完整或与同目标编译导出清单不一致均失败。生产图只走 `Imports`，测试导入单独统计。检查生产入口依赖闭包和 `go.mod` 中的 gRPC、protobuf。
+- 逐个解析 `go list -deps -export -json ./...` 的对象。只从这次构建取导出文件。导入缺边、包不完整或生产源码缺少导出文件均失败，内建的 unsafe 除外。生产图只走 `Imports`，测试导入单独统计。检查生产入口依赖闭包和 `go.mod` 中的 gRPC、protobuf。
 - 从 CLI、UI、MCP 到引擎操作须经过 `emu`。检查直接和间接反向依赖。针对同时导出数据和操作的包，用目标平台导出信息解析具体符号和方法。只解析主模块的原始 `GoFiles` 和 `CgoFiles`。宿主判断和预览环境读取包含别名、点导入、包级初始化与函数值。动态环境键或传递读取函数需要逐处核对。
 - [例外表](testdata/exceptions.tsv)的每节注明迁出阶段和原因。`adapter` 标记保留的系统入口。每行按文件、声明、符号匹配，后三列分别是 Darwin、Linux、Windows 的确切次数。新增、转移和减少都要核对，删掉已迁出的记录。不要用整包豁免或自动重建清单消除失败。
 
 检查不修改仓库、不启动模拟器。还需单独执行原生 vet、测试和受影响包的竞态检测。托管 Mac 作业的覆盖状态单独记录。
 
-CI 在 macos-15 上以原生 cgo 检查三张生产图，Ubuntu 另跑 Darwin 无 cgo 的交叉 vet（包含测试文件）。
+Ubuntu 在 PR 和合并队列中检查 Linux、Windows 两张生产图，并对 Darwin 无 cgo 构建执行交叉 vet 和含测试包的编译检查。macos-15 只检查原生 Darwin cgo 图，合并队列跳过此作业。纯文档变更沿用工作流的跳过条件。
 
 ```sh
 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...

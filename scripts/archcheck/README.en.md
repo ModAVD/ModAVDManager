@@ -16,13 +16,13 @@ The default run also builds exports for all packages including tests with `GOOS=
 ## Acceptance criteria
 
 - Darwin checks report `uname -m`, the Go host and target, cgo, toolchain and SDK. Setting GOOS for cross-compilation cannot qualify. Check the original source sets for `macos`, `posix/generation`, `posix` and `adb`, including `proc_darwin.go` in `CgoFiles` and `readonly_darwin.go` in `GoFiles`.
-- Decode each object from `go list -deps -json ./...`. Missing imports, incomplete packages and discrepancies with the target compiler's export list fail the check. Follow only `Imports` and count test imports separately. Check executable dependency closures and `go.mod` for gRPC and protobuf.
+- Decode each object from `go list -deps -export -json ./...`. Read compiler exports from the same build. Missing imports, incomplete packages and production sources without exports fail the check, except for the built-in unsafe package. Follow only `Imports` and count test imports separately. Check executable dependency closures and `go.mod` for gRPC and protobuf.
 - CLI, UI and MCP must go through `emu` for engine operations. Check direct and transitive reverse dependencies. Use target export data to resolve symbols and methods from packages that expose both data and operations. Parse only original `GoFiles` and `CgoFiles` of the main module. Checks for host probes and preview reads cover aliases, dot imports, initializers and function values. Dynamic environment keys and forwarded readers require individual review.
 - Sections in the [exception table](testdata/exceptions.tsv) state the migration stage and reason. The `adapter` sections identify retained system entry points. Each row matches a file, declaration and symbol with exact counts for Darwin, Linux and Windows in that order. Review additions, moves and reductions. Remove migrated entries. Avoid package-wide exemptions and automatic regeneration.
 
 The check leaves the checkout intact and never starts an emulator. Run native vet, tests and race detection on affected packages separately. Report hosted Mac coverage independently.
 
-CI checks all three graphs on macos-15 with native cgo. Ubuntu separately vets Darwin without cgo, including test files.
+For pull requests and the merge queue, Ubuntu checks the Linux and Windows graphs, vets Darwin without cgo and compiles that target including tests. The macos-15 job checks only native Darwin with cgo and skips the merge queue. The workflow still skips documentation-only changes.
 
 ```sh
 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...

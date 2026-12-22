@@ -5,17 +5,13 @@ internal/cli/commands.go	engineOption	root.CurrentPlatform	1	1	1
 internal/cli/commands.go	fetchOptions	root.CurrentPlatform	1	1	1
 internal/cli/commands.go	init	root.CurrentPlatform	1	1	1
 internal/cli/commands.go	runComponents	root.CurrentPlatform	1	1	1
-internal/cli/format.go	formatComponents	root.CurrentPlatform	1	1	1
 internal/cli/format.go	formatInfo	runtime.GOOS	1	1	1
-internal/cli/playstore.go	formatImportPlayStore	runtime.GOOS	1	1	1
 internal/cli/playstore.go	playStoreFetchHelp	root.CurrentPlatform	1	1	1
-internal/cli/playstore.go	playStoreFetchHelp	runtime.GOARCH	1	1	1
-internal/cli/playstore.go	playStoreFetchHelp	runtime.GOOS	1	1	1
 internal/cli/playstore.go	playStoreStateLine	root.CurrentPlatform	1	1	1
 
 [N2] Existing SDK paths, component inventories and package checks depend on host names.
-internal/root/components.go	PlayStoreComponent	runtime.GOARCH	1	1	1
-internal/root/components.go	PlayStoreComponent	runtime.GOOS	2	2	2
+internal/root/components.go	PlayStoreComponent	root.CurrentPlatform	1	1	1
+internal/root/components.go	PlayStoreComponent	runtime.GOOS	1	1	1
 internal/root/components.go	SDKComponents	root.CurrentPlatform	1	1	1
 internal/root/components.go	SDKComponents	runtime.GOARCH	1	1	1
 internal/root/components.go	SDKComponents	runtime.GOOS	2	2	2
@@ -110,17 +106,14 @@ internal/components/platform_darwin.go	checkWorkspaceOwner	root.CurrentPlatform	
 internal/components/platform_darwin.go	fetcher.platformIdle	host.ListProcesses	1	0	0
 internal/components/platform_darwin.go	fetcher.platformIdle	macos.Process.Alive	4	0	0
 internal/components/platform_darwin.go	fetcher.platformIdle	root.CurrentPlatform	1	0	0
-internal/components/playstore.go	ImportPlayStore	root.CurrentPlatform	1	1	1
-internal/components/playstore.go	playStoreState	root.CurrentPlatform	1	1	1
+internal/components/playstore.go	var.playStorePlatform	root.CurrentPlatform	1	1	1
 internal/components/settings.go	SaveSourceSettings	runtime.GOOS	1	1	1
-internal/playstore/profile.go	CurrentProfile	runtime.GOARCH	1	1	1
-internal/playstore/profile.go	CurrentProfile	runtime.GOOS	1	1	1
 
 [N2] Transitional engine adapter reads host facts and the process switch for existing callers.
 internal/engine/host.go	HostPolicy	engine.PreviewEnabled	1	1	1
 internal/engine/host.go	Offered	engine.PreviewEnabled	1	1	1
 internal/engine/host.go	PreviewEnabled	os.Getenv(MODAVD_PREVIEW_ENGINES)	1	1	1
-internal/engine/host.go	currentPlatform	root.CurrentPlatform	1	1	1
+internal/engine/host.go	var.hostPlatform	root.CurrentPlatform	1	1	1
 
 [N3] CLI child-process entry and launcher dependencies.
 internal/cli/cli.go	Main	host.SetOrphanHelper	1	1	1
@@ -216,8 +209,7 @@ internal/avd/avd.go	Update	root.Root.EditInstanceMeta	1	1	1
 internal/avd/avd.go	Update	root.Root.UpdateInstanceMeta	2	2	2
 internal/avd/avd.go	deleteInstanceFiles	root.Root.RemoveInstanceMeta	1	1	1
 
-[adapter] Only the native ADB adapter prepares its private home before key generation. The CLI reaches adb through gamesource for DecodeOutput only.
-internal/report/report_darwin.go	darwinAccel	root.Root.PrepareNextHome	1	0	0
+[adapter] Only the native ADB adapter prepares its private home before key generation. Accelerator diagnostics use a disposable home.
 internal/adb/next_darwin.go	preparePlatformHome	root.Root.PrepareNextHome	1	0	0
 
 [N3] Private server, process identity and discovery paths are selected by the current ADB adapter.

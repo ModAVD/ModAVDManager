@@ -70,7 +70,7 @@ func TestProductionGraphs(t *testing.T) {
 			if err := checkModules(run("go", "mod", "edit", "-json")); err != nil {
 				t.Fatal(err)
 			}
-			g, err := decodeGraph(bytes.NewReader(run("go", "list", "-deps", "-json", "./...")))
+			g, err := decodeGraph(bytes.NewReader(run("go", "list", "-deps", "-export", "-json", "./...")))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,19 +88,14 @@ func TestProductionGraphs(t *testing.T) {
 				}
 			}
 
-			// Use this target's compiler archives for go/types, never the host's
-			// installed packages. Compare keys to catch truncation between objects.
-			exports := map[string]string{}
-			out := run("go", "list", "-export", "-deps", "-f", "{{.ImportPath}}\t{{.Export}}", "./...")
-			for line := range strings.SplitSeq(strings.TrimSuffix(string(out), "\n"), "\n") {
-				path, file, ok := strings.Cut(line, "\t")
-				if !ok || g[path] == nil {
-					t.Fatalf("unexpected package in export list: %q", path)
+			// Use the compiler archives from this same graph for go/types.
+			// unsafe is built in, and test-only packages have no production archive.
+			exports := make(map[string]string, len(g))
+			for path, pkg := range g {
+				if path != "unsafe" && len(pkg.GoFiles)+len(pkg.CgoFiles) != 0 && pkg.Export == "" {
+					t.Fatalf("missing compiler export for %s", path)
 				}
-				exports[path] = file
-			}
-			if len(g) != len(exports) {
-				t.Fatalf("graph has %d packages, export list has %d", len(g), len(exports))
+				exports[path] = pkg.Export
 			}
 			var packages, source, cgo, tests, external int
 			for _, p := range g {

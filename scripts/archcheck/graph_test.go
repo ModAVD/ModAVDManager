@@ -13,7 +13,7 @@ const internal = "modavd/internal/"
 // Only Imports forms the production graph. TestImports and XTestImports are
 // reported separately, never followed or mixed with production sources.
 type listedPackage struct {
-	ImportPath, Dir, Name              string
+	ImportPath, Dir, Name, Export      string
 	Imports, TestImports, XTestImports []string
 	GoFiles, CgoFiles, IgnoredGoFiles  []string
 	Module                             *module
