@@ -2,6 +2,8 @@ package update
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +20,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/hostproxy"
 	"modavd/internal/logx"
+	"modavd/internal/root"
 )
 
 const (
@@ -425,7 +428,19 @@ func TestAPIDoesNotRetryInterruptedHTTPErrorBodies(t *testing.T) {
 					return retryResponse(req, status, body, "application/json"), nil
 				}))
 				_, err := source.query(u, context.Background(), retryCDKCanary)
-				requireRetryFixedError(t, err, retryBodyCanary, retryEndpointCanary, "read interrupted")
+				got := retryErrorMessage(err)
+				if source.name == apiSourceGitHub {
+					if want := fmt.Sprintf("GitHub 返回 HTTP %d", status); !strings.HasPrefix(got, want) {
+						t.Errorf("error = %q, want prefix %q", got, want)
+					}
+				} else if want := fmt.Sprintf("Mirror 酱 HTTP 响应异常: %d", status); got != want {
+					t.Errorf("error = %q, want %q", got, want)
+				}
+				for _, secret := range []string{retryBodyCanary, retryEndpointCanary, "read interrupted"} {
+					if strings.Contains(got, secret) {
+						t.Errorf("error contains %q: %q", secret, got)
+					}
+				}
 				if source.name == apiSourceGitHub && errs.CodeOf(err) != errs.UpdateUnavailable {
 					t.Errorf("GitHub error code = %q, want %q", errs.CodeOf(err), errs.UpdateUnavailable)
 				}
@@ -747,6 +762,66 @@ func TestAPIRetriesRespectCancellationAndBudget(t *testing.T) {
 			})
 		}
 	})
+}
+
+// The message names the kind of network failure, and never the host, address or error text.
+func TestAPINamesNetworkFailureKind(t *testing.T) {
+	const host = "private-host.invalid"
+	for _, c := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"DNS", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}}, apiDNSMessage},
+		{"certificate", &tls.CertificateVerificationError{Err: x509.HostnameError{Certificate: &x509.Certificate{}, Host: host}}, apiCertificateMessage},
+		{"timeout", &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}, apiTimeoutMessage},
+		{"budget", fmt.Errorf("get %s: %w", host, context.DeadlineExceeded), apiTimeoutMessage},
+		{"refused", &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("refused by " + host)}, apiConnectionMessage},
+	} {
+		for _, source := range retryTestSources() {
+			t.Run(c.name+"/"+source.name, func(t *testing.T) {
+				u, capture := newRetryUpdater(t, sourceTransport(func(*http.Request) (*http.Response, error) { return nil, c.err }))
+				_, err := source.query(u, context.Background(), retryCDKCanary)
+				if got := retryErrorMessage(err); got != c.want {
+					t.Errorf("error = %q, want %q", got, c.want)
+				}
+				requireRetryLogs(t, capture, 1, 5, host, retryCDKCanary, retryEndpointCanary)
+			})
+		}
+	}
+}
+
+// Canceling the MirrorChyan query must not go on to GitHub, for a check or for an update.
+func TestCancelDuringMirrorDoesNotFallBackToGitHub(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		query func(*Updater, context.Context, *Status) (*release, error)
+	}{
+		{"check", (*Updater).latest},
+		{"update", (*Updater).pick},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			attempts := 0
+			u, capture := newRetryUpdater(t, sourceTransport(func(*http.Request) (*http.Response, error) {
+				attempts++
+				cancel()
+				return nil, errors.New("canceled")
+			}))
+			u.Root = &root.Root{Dir: t.TempDir()}
+			cdk := retryCDKCanary
+			u.Opt.Source, u.Opt.CDK = SourceMirrorChyan, &cdk
+			st := &Status{Source: SourceMirrorChyan}
+			_, err := c.query(u, ctx, st)
+			if errs.CodeOf(err) != errs.Canceled {
+				t.Errorf("error = %v, want canceled", err)
+			}
+			if attempts != 1 || len(st.Notices) != 0 || strings.Contains(capture.text(), "查询 "+apiSourceGitHub) {
+				t.Errorf("attempts = %d, notices = %v, logs:\n%s", attempts, st.Notices, capture.text())
+			}
+		})
+	}
 }
 
 func TestAPIErrorTypesKeepsOnlySafeSyscallMetadata(t *testing.T) {

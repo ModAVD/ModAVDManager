@@ -7,6 +7,7 @@ package update
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -50,6 +51,9 @@ const (
 	apiSourceMirror = "Mirror 酱"
 
 	apiConnectionMessage    = "连接中断，请检查网络或代理"
+	apiTimeoutMessage       = "连接超时，请检查网络或代理"
+	apiDNSMessage           = "解析不了服务器的域名，请检查网络或代理"
+	apiCertificateMessage   = "服务器证书校验没通过，请检查系统时间或代理"
 	githubTooLargeResponse  = "GitHub 的响应超过 %d MiB"
 	mirrorTooLargeResponse  = "Mirror 酱的响应超过 %d MiB"
 	apiAttemptFailedMessage = "查询 %s 最新版本第 %d/%d 次失败：HTTP 状态码 %d，Content-Type：%s，已读 %d 字节；原因：%s"
@@ -133,6 +137,33 @@ type apiFailure struct {
 	tooLarge                    bool
 	status, attempts, bytesRead int
 	contentType, reason         string
+	message                     string // for the user, "" for a plain interruption
+}
+
+// userMessage says what went wrong without any error text, address or URL.
+func (f *apiFailure) userMessage() string {
+	if f.message == "" {
+		return apiConnectionMessage
+	}
+	return f.message
+}
+
+// httpError reports whether the server did answer, with an error status: that status matters more than a broken body.
+func (f *apiFailure) httpError() bool { return f.status != 0 && !apiStatusOK(f.status) }
+
+func apiNetworkMessage(err error) string {
+	var cert *tls.CertificateVerificationError
+	var dns *net.DNSError
+	var network net.Error
+	switch {
+	case errors.As(err, &cert):
+		return apiCertificateMessage
+	case errors.As(err, &dns):
+		return apiDNSMessage
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout():
+		return apiTimeoutMessage
+	}
+	return apiConnectionMessage
 }
 
 // apiGet performs one API query with at most two retries. Every retry reuses the same request deadline, so slow
@@ -153,7 +184,7 @@ func (u *Updater) apiGet(ctx context.Context, source string, client *http.Client
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			failed = &apiFailure{attempts: attempt, contentType: "-", reason: "transport: " + apiErrorTypes(err)}
+			failed = &apiFailure{attempts: attempt, contentType: "-", reason: "transport: " + apiErrorTypes(err), message: apiNetworkMessage(err)}
 			if resp != nil {
 				failed.status, failed.contentType = resp.StatusCode, apiContentTypeName(resp.Header)
 				if resp.Body != nil {
@@ -186,7 +217,7 @@ func (u *Updater) apiGet(ctx context.Context, source string, client *http.Client
 			return nil, failed
 		}
 		if readErr != nil {
-			failed.reason = "body: " + apiErrorTypes(readErr)
+			failed.reason, failed.message = "body: "+apiErrorTypes(readErr), apiNetworkMessage(readErr)
 			u.warnAPIAttempt(source, failed)
 			if !apiStatusOK(resp.StatusCode) || !u.waitAPIRetry(ctx, source, attempt) {
 				return nil, failed
@@ -389,6 +420,14 @@ func (u *Updater) githubClient(endpoint, token, accept string, rejected *atomic.
 	return &client
 }
 
+func githubStatusError(status int) *errs.Error {
+	hint := ""
+	if status == http.StatusForbidden || status == http.StatusTooManyRequests {
+		hint = "，可能是查询次数超过了 GitHub 的限制，稍后再试"
+	}
+	return sourceError("GitHub 返回 HTTP %d%s", status, hint)
+}
+
 func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	api := u.githubAPI
 	if api == "" {
@@ -417,15 +456,14 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 		if failed.tooLarge {
 			return nil, sourceError(githubTooLargeResponse, maxAPIBytes>>20).WithAdvice(hostproxy.Advice())
 		}
-		return nil, sourceError(apiConnectionMessage).WithAdvice(hostproxy.Advice())
+		if failed.httpError() {
+			return nil, githubStatusError(failed.status)
+		}
+		return nil, sourceError("%s", failed.userMessage()).WithAdvice(hostproxy.Advice())
 	}
 	if reply.status != http.StatusOK {
-		hint := ""
-		if reply.status == 403 || reply.status == 429 {
-			hint = "，可能是查询次数超过了 GitHub 的限制，稍后再试"
-		}
 		u.warnAPIReply(apiSourceGitHub, reply, "unexpected HTTP status")
-		return nil, sourceError("GitHub 返回 HTTP %d%s", reply.status, hint)
+		return nil, githubStatusError(reply.status)
 	}
 	var body struct {
 		TagName string `json:"tag_name"`
@@ -528,7 +566,10 @@ func (u *Updater) mirrorLatest(ctx context.Context, cdk string, base *Version) (
 		if failed.tooLarge {
 			return nil, &mirrorError{Msg: fmt.Sprintf(mirrorTooLargeResponse, maxAPIBytes>>20)}
 		}
-		return nil, &mirrorError{Msg: apiConnectionMessage}
+		if failed.httpError() {
+			return nil, &mirrorError{Msg: fmt.Sprintf("Mirror 酱 HTTP 响应异常: %d", failed.status)}
+		}
+		return nil, &mirrorError{Msg: failed.userMessage()}
 	}
 	var payload struct {
 		Code *json.RawMessage `json:"code"`
