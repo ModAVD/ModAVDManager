@@ -52,15 +52,26 @@ func TestInfoAndListDistinguishPackageFromManager(t *testing.T) {
 	check := func(want, wantBuild string) {
 		t.Helper()
 		var list emu.ListResult
-		get("/api/instances", s.handleList, &list)
+		if root.CurrentPlatform().AppleSilicon() {
+			w := httptest.NewRecorder()
+			s.handleList(w, httptest.NewRequest("GET", "/api/instances", nil))
+			if w.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("instance management enabled without Mac lifecycle: %d", w.Code)
+			}
+		} else {
+			get("/api/instances", s.handleList, &list)
+			if list.Version != want || list.BuildID != wantBuild {
+				t.Fatalf("list=%+v", list)
+			}
+		}
 		var info struct {
 			Version  string
 			Protocol int
 			Root     emu.RootInfo
 		}
 		get("/api/info", s.handleInfo, &info)
-		if info.Version != "1.0.0" || info.Protocol != buildinfo.Protocol || list.Version != want ||
-			info.Root.Version != want || list.BuildID != wantBuild || info.Root.BuildID != wantBuild {
+		if info.Version != "1.0.0" || info.Protocol != buildinfo.Protocol ||
+			info.Root.Version != want || info.Root.BuildID != wantBuild {
 			t.Fatalf("list=%+v info=%+v", list, info)
 		}
 	}

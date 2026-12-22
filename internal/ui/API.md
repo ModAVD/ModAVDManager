@@ -241,7 +241,7 @@ data: {}                    每 15 秒
 
 ### Google Play 商店 `PlayStoreStatus`、`PlayStoreImportResult`、`PlayStoreResult`
 
-Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，归档 `arm64-v8a-35_r09.zip`；实例内装卸仍返回 `unsupported`。Windows 经典引擎使用 API34 x86_64 r14。`PlayStoreStatus` 增加 `archive`（可导入的官方归档名）、`download_bytes`（归档大小）和 `install_supported`（当前宿主是否已支持实例装卸）；界面按这些字段展示大小、导入提示和能力边界。macOS 的 `ready` 同时检查 `source.properties` 的 ABI、API 和镜像类型，仍不替代导入/下载时的摘要校验。
+Apple Silicon macOS 的 Android 17 Google Play ARM64 镜像已含商店。`PlayStoreStatus` 的 `archive` 和 `download_bytes` 表示完整镜像，`ready` 检查文件和版本，`install_supported` 为 false。独立导入会在读取上传内容前返回 `unsupported`。Windows 经典引擎仍可导入 API 34 x86_64 r14 的商店文件。
 
 经典引擎的商店是可选的。Windows 上不再提供下载（以前下好的文件照常能用），自行导入后，五个文件保存在 `sdk\playstore\` 下，按需装进经典实例。
 

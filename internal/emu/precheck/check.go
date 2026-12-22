@@ -193,7 +193,7 @@ func (c *Checker) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 			items = append(items, hint)
 		}
 	}
-	items = append(items, c.platformCheckItems()...)
+	items = append(items, c.platformCheckItems(false)...)
 	if it, ok := portsItem(c.Root.Ports(), c.Root.CheckPorts()); ok {
 		items = append(items[:1], append([]CheckItem{it}, items[1:]...)...)
 	}
@@ -390,7 +390,7 @@ func (c *Checker) BeforeLaunch(ctx context.Context, k engine.Kind, launchDisk fu
 		return err
 	}
 	items = append(items, launchDisk())
-	items = append(items, c.platformCheckItems()...)
+	items = append(items, c.platformCheckItems(true)...)
 	if err := contract.CtxErr(ctx); err != nil {
 		return err
 	}

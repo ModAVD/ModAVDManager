@@ -9,7 +9,6 @@
   "Android 模拟器（emulator）": "Android emulator",
   "Google Play 商店": "Google Play Store",
   "Google Play 商店（取自 Android 14 Google Play x86_64 镜像 r14）": "Google Play Store (from the Android 14 Google Play x86_64 image r14)",
-  "Google Play 商店（取自 Android 15 Google Play arm64-v8a 镜像 r9）": "Google Play Store (from the Android 15 Google Play arm64-v8a image r9)",
   "ModAVD 实例 %d 正被另一个 modavd 改动（新建、改设置或删除），等了 %.0f 秒仍没改完": "ModAVD instance %d is being changed by another modavd (create, change settings or delete); still not finished after waiting %.0f s",
   "ModAVD 的模拟器组件不完整，请更新组件后再试": "The emulator components of ModAVD are incomplete; update the components and try again",
   "mas-avd.json 正被另一个 modavd 改写，等了 %.0f 秒仍没改完": "mas-avd.json is being rewritten by another modavd; still not finished after waiting %.0f s",

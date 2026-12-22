@@ -27,7 +27,9 @@ func TestAppleSiliconPolicy(t *testing.T) {
 		}
 	}
 	host.MirrorArch = "x64"
-	if _, reason := PolicyFor(host, true).Select(Next); reason != UnsupportedHost {
-		t.Fatal("unverified Mac architecture")
+	for _, k := range []Kind{"", Classic, Next} {
+		if _, reason := PolicyFor(host, true).Select(k); reason != UnsupportedHost {
+			t.Fatalf("unverified Mac architecture accepted %q", k)
+		}
 	}
 }

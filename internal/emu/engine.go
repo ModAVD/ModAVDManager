@@ -305,7 +305,9 @@ func requireWindows() error {
 // must fail before creating instance metadata or partial initialization state.
 func requireLifecycle() error {
 	p := root.CurrentPlatform()
-	if p.Supported() && adb.OwnershipSupported {
+	// This stage only supports inspecting and installing the Mac SDK.
+	// The packaged Next process adapter cannot own a headless Mac instance.
+	if p.Supported() && adb.OwnershipSupported && engine.Next.Runtime().Window != engine.WindowNone {
 		return nil
 	}
 	return errs.New(errs.Unsupported, "当前平台暂不支持实例管理")

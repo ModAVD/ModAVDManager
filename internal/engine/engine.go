@@ -258,7 +258,7 @@ func definitionFor(p root.Platform, k Kind) definition {
 			return definition{Runtime{LaunchSDK, WindowEmulator, SetupClassic}, classic, true}
 		}
 	case Next:
-		if p.MirrorOS == "macos" && p.MirrorArch == "arm64" && p.Supported() {
+		if p.AppleSilicon() && p.Supported() {
 			return definition{Runtime{LaunchPackage, WindowNone, SetupStock}, darwinNext, true}
 		}
 		if p.Linux() {

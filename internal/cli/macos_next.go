@@ -15,7 +15,7 @@ func macComponentsHelp(flags []flagSpec) (string, string, []flagSpec) {
 	}
 	flags = slices.DeleteFunc(flags, func(f flagSpec) bool {
 		switch f.name {
-		case "kernelsu", "play-store", "lkm-sha256", "yes":
+		case "kernelsu", "lkm-sha256", "yes":
 			return true
 		}
 		return false

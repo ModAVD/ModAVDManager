@@ -1720,7 +1720,8 @@
   "无法关闭临时 system.img": "Could not close the temporary system.img",
   "实例 %d 正在准备不加密的 system.img 副本": "Instance %d is preparing the unencrypted system.img copy",
   "system.img 不是非空的普通文件": "system.img is not a non-empty regular file",
-  "Android 17 Google Play ARM64 镜像的文件、摘要或版本信息与已验证的 r08 不符": "The Android 17 Google Play ARM64 image files, hashes or metadata differ from the verified r08 archive",
   "缺少通过校验的 macOS ARM64 Next 引擎": "Missing or unverified Next engine for macOS ARM64",
-  "请在两个同级目录分别准备 macOS ARM64 SDK 工具 37.3.10 和 Next 37.1.11（engine-next），再补齐 Android 17 Google Play arm64-v8a 镜像": "Place macOS ARM64 SDK tools 37.3.10 and Next 37.1.11 (engine-next) in sibling directories, then install the Android 17 Google Play arm64-v8a image"
+  "请在两个同级目录分别准备 macOS ARM64 SDK 工具 37.3.10 和 Next 37.1.11（engine-next），再补齐 Android 17 Google Play arm64-v8a 镜像": "Place macOS ARM64 SDK tools 37.3.10 and Next 37.1.11 (engine-next) in sibling directories, then install the Android 17 Google Play arm64-v8a image",
+  "Android 17 Google Play ARM64 镜像的文件、摘要或版本信息与已验证的 r08 不符": "The Android 17 Google Play ARM64 image files, hashes or metadata differ from the verified r08 archive",
+  "Android 17 Google Play ARM64 镜像的文件或版本信息与已验证的 r08 不符": "The Android 17 Google Play ARM64 image files or metadata differ from the verified r08 archive"
 }
