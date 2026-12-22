@@ -439,7 +439,7 @@ Apple Silicon macOS 可运行 `ModAVD` 管理器；`ModAVD.app` 放在包根目�
 - 选项：`--root`、`--port`、`--no-window`（只起服务）、`--dev`（放出 `/dev/` 下的假后端，给页面调样式用）、`--start <编号>`、`--launch <包名[/Activity]>`。
 - `ModAVD.exe --start 3 [--launch 包名[/Activity]]`：起来以后带窗口开 3 号实例，`--launch` 再在开好后打开这个应用，适合做桌面快捷方式。这个根目录的管理器已经在运行时，不再起第二个，请求发给正在运行的那个（和再次启动重开窗口是同一套办法，它带窗口开机并打开应用）；没在运行就先起管理器再开。`--no-window` 照旧不弹管理器窗口。编号或包名不对按「用法和参数错误」那条输出、退出码 2，什么也不开；管理器拒绝（比如这台实例上正有别的任务）按启动错误输出、退出码 1；应用没装等打开失败只在管理器里那条开机任务的结果里看（`app`，退出码不反映它）。管理器页面的开机接口 `POST /api/instances/{i}/start` 也接受可选的 `launch`。
 - 用法和参数错误（Windows）：`--help` 退出码 0，参数不对 2。标准输出、标准错误重定向到文件或管道时，用法写进标准输出、错误写进标准错误；没重定向但从终端启动的，写到那个终端；双击、快捷方式启动的照旧弹框。启动以后的错误（找不到根目录等）也这样输出。PowerShell 不等 GUI 程序退出，要拿输出和退出码就用 `Start-Process -Wait -PassThru` 加重定向，例如 `(Start-Process .\ModAVD.exe '--help' -Wait -PassThru -RedirectStandardOutput help.txt).ExitCode`。
-- 前后端接口：`internal/ui/API.md`。页面在 `internal/ui/web/`，图标不随代码许可授权（见 `internal/ui/web/assets/README.md` 和 [NOTICE](NOTICE)）。
+- HTTP 接口（官方页面和第三方界面共用）：`internal/ui/API.md`。页面在 `internal/ui/web/`，图标不随代码许可授权（见 `internal/ui/web/assets/README.md` 和 [NOTICE](NOTICE)）。
 
 ## 更新 ModAVD
 

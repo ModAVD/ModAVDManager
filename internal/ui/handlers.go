@@ -31,11 +31,12 @@ func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Version            string       `json:"version"`
 		Protocol           int          `json:"protocol"`
+		APIVersion         int          `json:"api_version"`
 		Root               emu.RootInfo `json:"root"`
 		LiveScreenshots    bool         `json:"live_screenshots"`
 		BugReportSupported bool         `json:"bug_report_supported"`
 		GameSessions       bool         `json:"game_sessions,omitempty"`
-	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported() && !HeadlessHost()})
+	}{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported() && !HeadlessHost()})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {

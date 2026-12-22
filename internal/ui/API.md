@@ -1,10 +1,83 @@
-# modavd 管理器的 HTTP 接口（`internal/ui` ↔ `internal/ui/web`）
+# modavd 管理器的 HTTP 接口
 
 **简体中文** | [English](API.en.md)
 
 <!-- API.md 和 API.en.md 逐节对应：改了其中一份，请在同一个 PR 里把另一份也改了。 -->
 
-内部契约，前端（`web/`）和服务端（`*.go`）按这份写；改了两边一起改。字段名、结构和 CLI `--json` 的 `data` 相同（`internal/emu/types.go`）。
+管理器的 Go 后端对外提供的接口，官方页面（`web/`）和第三方界面都按这份写。改接口时，服务端（`*.go`）、官方页面和这份文档一起改，并守住下面的承诺。字段名、结构和 CLI `--json` 的 `data` 相同（`internal/emu/types.go`）。
+
+## 版本和承诺
+
+官方页面和第三方界面用同一套接口。`GET /api/info` 的 `api_version` 是这套接口的版本，现在是 1；它和命令行的 `protocol` 各算各的。没有 `api_version` 的旧版管理器不在承诺范围内。
+
+- 同一个 `api_version` 里只增加接口、返回字段、事件和任务种类。核心和可选接口要改名、删除或改变含义时，`api_version` 加 1。
+- 客户端要忽略返回里不认识的字段、不认识的事件，把不认识的任务 `kind` 当普通任务显示。
+- 请求里不认识的字段会回 400，所以新字段要先确认这一版管理器支持再发。
+- 判断情况用错误的 `code` 和 `details`。`message`、`advice`、进度文字会跟着语言和版本变。
+- 事件 `instances`、`job`、`update`、`proxy`、`ping` 的格式在承诺内；`log` 只承诺外层字段。日志文件的内容不承诺。
+- 更新换上新版后，管理器会重新启动，地址和令牌都会变。
+
+第三方界面怎么启动管理器、取得地址和令牌还没有定，见 ModAVD/ModAVD#808。
+
+### 核心
+
+稳定，可以依赖。
+
+| 功能 | 接口 |
+| --- | --- |
+| 连接信息 | `GET /api/info` |
+| 事件流 | `GET /api/events` |
+| 任务 | `GET /api/jobs`、`GET /api/jobs/{id}`、`POST /api/jobs/{id}/cancel` |
+| 实例列表和详情 | `GET /api/instances`、`GET /api/instances/{i}` |
+| 新建、修改、删除 | `POST /api/instances`、`PATCH /api/instances/{i}`、`DELETE /api/instances/{i}` |
+| 重做失败的新建、复制 | `POST /api/instances/{i}/resume`、`POST /api/instances/{i}/clone` |
+| 开机、关机 | `POST /api/instances/{i}/start`、`POST /api/instances/{i}/stop` |
+| 装应用、列应用 | `POST /api/instances/{i}/install`、`GET /api/instances/{i}/packages` |
+| 截图、点击输入 | `GET /api/instances/{i}/screenshot`、`POST /api/instances/{i}/input` |
+| 日志 | `GET /api/instances/{i}/log` |
+| 数据盘 | `GET /api/instances/{i}/disk`、`POST /api/instances/{i}/disk-compact`、`POST /api/instances/{i}/disk-reclaim` |
+| 电脑检查、存储用量 | `GET /api/check`、`GET /api/usage` |
+| 组件 | `GET /api/components`、`GET /api/components/license`、`GET /api/components/source`、`PUT /api/components/source`、`POST /api/components/fetch` |
+
+### 可选
+
+同样稳定，但受平台、引擎或镜像限制。先看 `/api/info` 的 `root` 和实例的 `engine_caps`；没有对应字段的，不支持时回 422 `unsupported`，或者任务以 `unsupported` 失败。
+
+| 功能 | 接口 |
+| --- | --- |
+| 机型预设 | `GET /api/instances/{i}/device-options` |
+| 按应用走代理 | `GET /api/instances/{i}/proxy`、`PUT /api/instances/{i}/proxy`、`GET /api/proxy/suggest`、`POST /api/proxy/probe` |
+| 导入游戏 | `GET /api/game-sources`、`POST /api/game-sources/browse`、`POST /api/game-sources/browse/end`、`POST /api/game-sources/estimate`、`POST /api/instances/{i}/import-game` |
+| Play 商店 | `POST /api/instances/{i}/playstore-install`、`POST /api/instances/{i}/playstore-uninstall`、`GET /api/instances/{i}/playstore-gsfid`、`POST /api/components/import-playstore` |
+| 应用 root | `GET /api/instances/{i}/app-root`、`POST /api/instances/{i}/app-root` |
+| 恢复执行桥 | `POST /api/instances/{i}/bridge-restore` |
+| 按键映射（原生方案） | `GET /api/instances/{i}/keymap`、`PUT /api/instances/{i}/keymap`、`GET /api/instances/{i}/keymap/capabilities`、`POST /api/instances/{i}/keymap/import`、`POST /api/instances/{i}/keymap/replace`、`POST /api/instances/{i}/keymap/undo-replace`、`POST /api/instances/{i}/keymap/restore-v1`、`GET /api/instances/{i}/keymap/export`、`POST /api/keymap/draft-export`、`POST /api/keymap/native-preview` |
+| 问题包和诊断 | `GET /api/diag/recent-instances`、`POST /api/diag/collect`、`GET /api/diag/report-config`、`GET /api/instances/{i}/diagnostics/preview` |
+| 更新 | `GET /api/update`、`POST /api/update/check`、`POST /api/update/settings`、`POST /api/update/apply` |
+| 窗口和老板键 | `POST /api/windows/arrange`、`GET /api/boss-keys`、`POST /api/boss-keys/check` |
+| 用户设置 | `GET /api/locale`、`PUT /api/locale`、`GET /api/theme`、`PUT /api/theme`、`GET /api/boot-count`、`PUT /api/boot-count` |
+| 打开目录 | `POST /api/open` |
+
+### 实验
+
+可以调用，不在承诺内，可能改或删。
+
+| 功能 | 接口 |
+| --- | --- |
+| KernelSU | `POST /api/instances/{i}/ksu-install`、`POST /api/instances/{i}/ksu-uninstall`、`GET /api/instances/{i}/ksu-modules`、`POST /api/instances/{i}/ksu-modules/install`、`POST /api/instances/{i}/ksu-modules/remove`、`POST /api/components/import-ksu`、`POST /api/components/fetch-ksu` |
+| 报告 GLES 3.2 | `POST /api/instances/{i}/gles32-on`、`POST /api/instances/{i}/gles32-off` |
+| 从雷电、MuMu 转换按键方案 | `POST /api/instances/{i}/keymap/vendor-preview`、`POST /api/instances/{i}/keymap/vendor-draft`、`POST /api/keymap/vendor-preview`、`GET /api/keymap/vendor-sources`、`POST /api/keymap/ldplayer-macro-preview` |
+
+### 内部
+
+只给官方管理器用，第三方界面不要调用。
+
+| 功能 | 接口 |
+| --- | --- |
+| 官方管理器窗口 | `POST /api/window` |
+| 更新后的结果交接 | `POST /api/update/handoff/take`、`POST /api/update/handoff/receive` |
+| 经典实例迁移提示 | `POST /api/classic-migration-hint` |
+| 清理预览版旧组件 | `GET /api/components/legacy`、`POST /api/components/prune-legacy` |
 
 ## 连接与安全
 
@@ -12,7 +85,7 @@
 - 启动器打开 `/?t=<令牌>`：服务回 `Set-Cookie: modavd_ui_<端口>=<令牌>; HttpOnly; SameSite=Strict; Path=/` 和 302 跳到 `/`。令牌每次启动随机生成（32 字节）。cookie 名带端口：cookie 只按主机分、不按端口分，所有管理器窗口又共用一个 Edge 配置，同名的话后开的管理器会把先开的那个顶掉。
 - 所有 `/api/*` 都要带这个 cookie，没有或不对回 401。
 - `Host` 不是 `127.0.0.1:<端口>` 或 `localhost:<端口>` 的请求一律 403（防 DNS 重绑定）。
-- 非 GET 请求：`Origin` 必须是本服务自己的地址（浏览器会带），否则 403；请求体是 JSON（`Content-Type: application/json`），上传 APK 和导入 Google Play 商店的文件例外。
+- 非 GET 请求：`Origin` 必须是本服务自己的地址（浏览器会带，别的客户端要自己加上），否则 403；请求体是 JSON（`Content-Type: application/json`），上传 APK 和导入 Google Play 商店的文件例外。
 - 静态文件 `/`、`/app.css`、`/js/*`、`/assets/*` 不要 cookie（页面要先加载才能带 cookie），但同样校验 Host。
 
 ## 错误
@@ -84,7 +157,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 | 方法 | 路径 | 请求 | 返回 |
 | --- | --- | --- | --- |
-| GET | `/api/info` | | `{"version","protocol","root":RootInfo,"live_screenshots":bool,"bug_report_supported":bool,"game_sessions"?:bool}` |
+| GET | `/api/info` | | `{"version","protocol","api_version","root":RootInfo,"live_screenshots":bool,"bug_report_supported":bool,"game_sessions"?:bool}` |
 | GET | `/api/usage` | | 存储用量，与 `modavd usage --json` 的 `data` 相同 |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`：管理器现在用的语言（`zh-CN` / `en`）、设置里选的（`auto` 是跟随系统）、跟随系统时会选哪种、可选的语言，以及页面自己那部分字符串的译文（键是中文原文，中文时是 `{}`）。后端发给页面的文字（错误、进度、日志、检查项）已经按 `language` 翻好；命令行 `--json`、MCP、日志和问题包不翻，照旧是中文 |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\language.json`（命令行也按它选），管理器马上换语言，页面随后重新加载 |
