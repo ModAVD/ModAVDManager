@@ -95,7 +95,7 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		}
 	}
 	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
-		if err := nextVacant(m.Root, i); err != nil {
+		if err := nextVacantUnderStop(m.Root, i); err != nil {
 			unlock()
 			return nil, err
 		}

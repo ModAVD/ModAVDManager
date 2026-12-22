@@ -1579,7 +1579,8 @@ func runComponents(c *cmdCtx) (any, error) {
 		action = strings.ToLower(c.inv.pos[0])
 	}
 	if action != "fetch" && action != "status" && action != "source" && action != "prune-legacy" && action != "import-playstore" && action != "import-ksu" {
-		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch、prune-legacy、import-playstore 或 import-ksu，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
+		cmd := findCommand("components")
+		return nil, errs.Newf(errs.Usage, "只能是 %s，收到「%s」", cmd.posNames[0], c.inv.pos[0]).WithAdvice(cmd.usageAdvice())
 	}
 	if action != "prune-legacy" && c.inv.isSet("yes") {
 		return nil, errs.New(errs.Usage, "--yes 只用于 components prune-legacy").WithAdvice(findCommand("components").usageAdvice())
@@ -1668,7 +1669,7 @@ func runComponents(c *cmdCtx) (any, error) {
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
-		if root.CurrentPlatform().ManualSDKAdvice() != "" || engine.Next.Runtime().Window == engine.WindowNone {
+		if root.CurrentPlatform().ManualSDKAdvice() != "" || engine.Next.Runtime().Process == engine.DarwinNextProcess {
 			res.PlayStore = components.BuiltInPlayStore(r)
 			return res, nil
 		}
@@ -1792,7 +1793,7 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 	if _, err := avd.NewInstanceSpec(kind); err != nil {
 		return o, err
 	}
-	if o.PlayStore && engine.Next.Runtime().Window == engine.WindowNone {
+	if o.PlayStore && engine.Next.Runtime().Process == engine.DarwinNextProcess {
 		return o, errs.New(errs.Usage, "Android 17 镜像已包含 Google Play 商店")
 	}
 	if o.PlayStore && root.CurrentPlatform().Windows() {
