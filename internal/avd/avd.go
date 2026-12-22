@@ -986,13 +986,11 @@ const ClassicCreationRetired = "不再支持新建安卓 14 实例，已有的�
 
 // NewInstanceSpec applies the host default only to new instances.
 func NewInstanceSpec(k engine.Kind) (engine.Spec, error) {
-	if k == "" {
-		k = engine.DefaultForHost()
-	}
-	if k == engine.Classic && root.CurrentPlatform().Windows() {
+	spec, reason := engine.HostPolicy().Select(k)
+	if reason == engine.CreationRetired {
 		return engine.Spec{}, errs.New(errs.Usage, ClassicCreationRetired)
 	}
-	return EngineSpec(k)
+	return checkedEngineSpec(k, spec, reason)
 }
 
 const LinuxNextOnly = "Linux 仅支持 Android 17（API 37）Google Play x86_64 实例"
@@ -1024,22 +1022,24 @@ func CreateSpec(k engine.Kind) (engine.Spec, error) {
 // in this version) and runnable on this host. It returns the engine's
 // description so callers write the same values.
 func EngineSpec(k engine.Kind) (engine.Spec, error) {
-	kind, ok := engine.Parse(string(k))
-	if !ok {
+	spec, reason := engine.HostPolicy().Check(k)
+	return checkedEngineSpec(k, spec, reason)
+}
+
+func checkedEngineSpec(k engine.Kind, spec engine.Spec, reason engine.Refusal) (engine.Spec, error) {
+	switch reason {
+	case engine.Allowed:
+		return spec, nil
+	case engine.UnknownEngine:
 		return engine.Spec{}, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", k)
-	}
-	spec, hostOK := engine.For(kind)
-	if !engine.Offered(spec) {
+	case engine.PreviewDisabled:
 		return spec, errs.New(errs.Unsupported, "这个引擎还是预览功能，还没有打开").
 			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
 	}
-	if !hostOK && engine.NextOnlyHost() {
+	if engine.NextOnlyHost() {
 		return spec, errs.New(errs.Unsupported, LinuxNextOnly)
 	}
-	if !hostOK {
-		return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
-	}
-	return spec, nil
+	return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
 }
 
 // requireNextParts refuses a create whose new engine or system image is not
