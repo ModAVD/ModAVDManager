@@ -24,6 +24,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"modavd/internal/download"
@@ -141,8 +142,13 @@ var (
 	pending sync.WaitGroup
 )
 
-// Activate lets this process report. Only the entry points of modavd and ModAVD call it, so no test ever sends.
-func Activate() { active.Store(true) }
+// Activate lets this process report. The entry points of modavd and ModAVD call it. Some tests run a whole entry point,
+// in the test program or as a child of it, against a made-up emulator: a program built by go test never reports.
+func Activate() {
+	if !testing.Testing() {
+		active.Store(true)
+	}
+}
 
 // Go reports the boot that collect describes, in the background. collect runs there too, and only when needed.
 func Go(collect func() (Boot, bool)) {
