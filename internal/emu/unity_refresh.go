@@ -30,10 +30,10 @@ const (
 // transport. Manager keeps a per-instance preference and invokes only the
 // reviewed engine entrypoint from the installed component.
 var unityEngineSource = map[string]string{
-	"loader.py":              "dec940155d4d8343600d89d23d37105b4bd0d82716ac21726cf70fa0d30d3adc",
-	"loader-cmodule.py":      "7dba9edc6a39ca687978442dd48002a2cf9b36ddc8b07a7ecf12265750e2f36d",
-	"loader-cmodule.js":      "fbadec26add29cfb0c6c969f5564ba376b8f85cf617abd1fcfbef8a1cf404854",
-	"payload.SHA256SUMS.txt": "a226a2b0517f95a8d24276ca736115a06ecfef31774af13b64165e84f1be22f7",
+	"loader.py":              "67251e2e0ba4adcdc27e6ecc7d319e0a6f4145d00996a86d4ef7e9e935da69b9",
+	"loader-cmodule.py":      "13c6bc9a62b122a8f30ffbf3d4bc5cef31d5b8ba5f79920c1a795bfd8c76e132",
+	"loader-cmodule.js":      "36c220891e2f637c77c2acfb99a8ac4ba21b58f635b7f0b1d97df4d02e1c02f2",
+	"payload.SHA256SUMS.txt": "062f22b58417305ddd514a946f35671f5cece8a3403d079a8fa65fa226b7507b",
 	"profiles.json":          "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
 	"bootstrap-runtime.ps1":  "4c02dc78a838e7a40a6049fed969712606b7d0be8e3a0584f4d4d4e6f518af48",
 	"build_runtime.py":       "0753b25361ccaa85307dc27bd42b8383f70ff1076f07fa5b0c622f759200a23a",
