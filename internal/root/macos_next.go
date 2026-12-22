@@ -1,7 +1,9 @@
 package root
 
 import (
+	"encoding/xml"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,13 +76,52 @@ func (c SDKComponent) matchesDarwinImage(dir string) bool {
 		c.Version != p.Version || !matchesProgramFile(filepath.Join(dir, EngineProps), p.KeyHashes[EngineProps]) {
 		return false
 	}
-	// The ZIP has no package.xml. If present, require the exact SDK Manager
-	// 24.0 document tested with this archive (including path and revision).
-	xml := filepath.Join(dir, "package.xml")
-	if _, err := os.Lstat(xml); errors.Is(err, os.ErrNotExist) {
+	// The archive has no package.xml. SDK Manager may add a document whose
+	// formatting and namespace prefixes vary between versions.
+	return matchesDarwinPackage(filepath.Join(dir, "package.xml"), p.CatalogueRevision)
+}
+
+func matchesDarwinPackage(path, revision string) bool {
+	const limit = 1 << 20
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
 		return true
 	}
-	return matchesProgramFile(xml, "c567647e4445a02770886fe7b83b167221e652d3dae8c5ff313afd1830e7bea5")
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
+		return false
+	}
+	var repo struct {
+		XMLName  xml.Name `xml:"repository"`
+		Packages []struct {
+			Path     string `xml:"path,attr"`
+			Revision []struct {
+				Major   []string `xml:"major"`
+				Minor   []int    `xml:"minor"`
+				Micro   []int    `xml:"micro"`
+				Preview []int    `xml:"preview"`
+			} `xml:"revision"`
+		} `xml:"localPackage"`
+	}
+	r := &io.LimitedReader{R: f, N: limit + 1}
+	dec := xml.NewDecoder(r)
+	if dec.Decode(&repo) != nil || dec.Decode(new(any)) != io.EOF || r.N == 0 || len(repo.Packages) != 1 {
+		return false
+	}
+	p := repo.Packages[0]
+	if p.Path != "system-images;android-37.0;google_apis_playstore;arm64-v8a" || len(p.Revision) != 1 {
+		return false
+	}
+	v := p.Revision[0]
+	zero := func(n []int) bool { return len(n) == 0 || len(n) == 1 && n[0] == 0 }
+	return len(v.Major) == 1 && v.Major[0] == revision && zero(v.Minor) && zero(v.Micro) && zero(v.Preview)
 }
 
 func darwinProgramFiles(dir string) bool {

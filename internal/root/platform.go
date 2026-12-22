@@ -54,11 +54,17 @@ func (p Platform) Windows() bool { return p.MirrorOS == "win" }
 // Linux reports whether the supported Linux x64 row is selected.
 func (p Platform) Linux() bool { return p.MirrorOS == "linux" }
 
+// AppleSilicon identifies the supported ARM64 macOS SDK, independent of cgo.
+func (p Platform) AppleSilicon() bool { return p.MirrorOS == "macos" && p.MirrorArch == "arm64" }
+
 // SDKEngine identifies the engine offered by the host SDK layout.
 // A separate packaged engine, when available, has its own subdirectory.
 func (p Platform) SDKEngine() string {
-	if p.Linux() || p.MirrorOS == "macos" {
+	if p.Linux() || p.AppleSilicon() {
 		return NextEngineName
+	}
+	if p.MirrorOS == "macos" {
+		return ""
 	}
 	return ClassicEngineName
 }
