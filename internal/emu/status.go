@@ -148,6 +148,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 			caps.PlayStore = false
 			caps.Disk.Grow = caps.Disk.Grow && in.NextPlay()
 			caps.SmartMemoryOptimization = smartMemorySupported(in)
+			caps.UnityRefresh = in.NextPlay() && unityHostSupported()
 			if !in.NextPlay() {
 				caps.AppProxy, caps.ProxyNextBoot, caps.Diagnostics, caps.AppKeepalive = false, false, false, false
 			} else {

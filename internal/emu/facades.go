@@ -3454,11 +3454,19 @@ func (m *Manager) appLauncher() *appctl.LaunchService {
 }
 
 func (m *Manager) openApp(ctx context.Context, i int, t AppTarget) *AppLaunch {
-	return m.appLauncher().OpenApp(ctx, i, t)
+	app := m.appLauncher().OpenApp(ctx, i, t)
+	if app != nil && app.OK {
+		m.scheduleUnityRefresh(ctx, i, t.Package)
+	}
+	return app
 }
 
 func (m *Manager) LaunchApp(ctx context.Context, i int, t AppTarget) (*LaunchResult, error) {
-	return m.appLauncher().LaunchApp(ctx, i, t)
+	res, err := m.appLauncher().LaunchApp(ctx, i, t)
+	if err == nil && res != nil && res.App != nil && res.App.OK {
+		m.scheduleUnityRefresh(ctx, i, t.Package)
+	}
+	return res, err
 }
 
 // ==================== emubridge.go ====================
@@ -3530,9 +3538,4 @@ func (m *Manager) inspectBridgeDisk(ctx context.Context, overlay, target string,
 
 func (m *Manager) rebaseBridgeCopy(ctx context.Context, repair backingDisk) error {
 	return m.bridgeBackingService().Rebase(ctx, repair)
-}
-
-// ApplyUnityRefresh explicitly runs an ephemeral developer session for one authorized app.
-func (m *Manager) ApplyUnityRefresh(ctx context.Context, i int, o ksu.UnitySessionOptions) (ksu.UnitySessionResult, error) {
-	return m.ksuService().ApplyUnityRefresh(ctx, i, o)
 }

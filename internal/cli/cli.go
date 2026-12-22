@@ -291,6 +291,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return emu.RunBootOverlay(args[1:], stderr)
 		case emu.LogcatCaptureArg:
 			return emu.RunLogcatCapture(args[1:], stderr)
+		case emu.UnityRefreshLaunchArg:
+			return emu.RunUnityRefreshLaunch(args[1:])
 		case emu.DiagnosticArchiveArg:
 			return emu.RunDiagnosticArchive(args[1:], stderr)
 		}

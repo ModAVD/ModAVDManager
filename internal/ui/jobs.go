@@ -30,9 +30,11 @@ const (
 	kindInput      = "input"
 	rootJobIndex   = -1
 
-	kindDiskCompact = "disk-compact"
-	kindDiskReclaim = "disk-reclaim"
-	kindAppRoot     = "app-root"
+	kindDiskCompact         = "disk-compact"
+	kindDiskReclaim         = "disk-reclaim"
+	kindAppRoot             = "app-root"
+	kindUnityRefresh        = "unity-refresh-test"
+	kindUnityRefreshPrepare = "unity-refresh-prepare"
 
 	// the Google Play Store (playstore.go): an instance's install and uninstall, the root's import of its files
 	kindPlayStoreInstall   = "playstore-install"
@@ -122,14 +124,14 @@ func kindLabel(kind string) string {
 // sdkJob: a root job that writes the root's sdk\ (components fetch, the store's import, KernelSU import). bootJob: an instance job that
 // boots the instance, so reads sdk\. The two never run at the same time.
 func sdkJob(kind string) bool {
-	return kind == kindComponents || kind == kindPlayStoreImport || kind == kindKernelSUImport
+	return kind == kindComponents || kind == kindPlayStoreImport || kind == kindKernelSUImport || kind == kindUnityRefreshPrepare
 }
 
 func bootJob(kind string) bool {
 	switch kind {
 	case kindStart, kindCreate, "restart", kindPlayStoreInstall, kindPlayStoreUninstall,
 		kindKernelSUInstall, kindKernelSUUninstall, kindKernelSUModuleInstall, kindKernelSUModuleRemove,
-		kindBridgeRestore, kindAppRoot, kindGLES32On, kindGLES32Off, kindDiskReclaim:
+		kindBridgeRestore, kindAppRoot, kindUnityRefresh, kindGLES32On, kindGLES32Off, kindDiskReclaim:
 		return true
 	}
 	return false
