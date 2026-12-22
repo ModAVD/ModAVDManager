@@ -209,7 +209,7 @@ internal/avd/avd.go	Update	root.Root.EditInstanceMeta	1	1	1
 internal/avd/avd.go	Update	root.Root.UpdateInstanceMeta	2	2	2
 internal/avd/avd.go	deleteInstanceFiles	root.Root.RemoveInstanceMeta	1	1	1
 
-[adapter] Only the native ADB adapter prepares its private home before key generation. Accelerator diagnostics use a disposable home.
+[adapter] Among the checked bypasses, only the native ADB adapter prepares the private home before key generation. Accelerator diagnostics use a disposable home.
 internal/adb/next_darwin.go	preparePlatformHome	root.Root.PrepareNextHome	1	0	0
 
 [N3] Private server, process identity and discovery paths are selected by the current ADB adapter.

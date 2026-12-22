@@ -56,14 +56,13 @@ func TestProductionGraphs(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Logf("uname -m=%s, macOS SDK=%s", machine, strings.TrimSpace(string(run("xcrun", "--sdk", "macosx", "--show-sdk-version"))))
+			} else if err := checkCrossTarget(target, arch, goenv); err != nil {
+				t.Fatal(err)
 			}
 			t.Logf("GOHOSTOS GOHOSTARCH GOOS GOARCH CGO_ENABLED=%v\n%s", goenv, run("go", "env", "-json", "GOVERSION", "GOFLAGS", "CC"))
 			if target == "darwin-nocgo" {
 				// Include test packages here. A production-only graph misses
 				// tests that reference implementations excluded without cgo.
-				if len(goenv) != 5 || strings.Join(goenv[2:], "/") != "darwin/arm64/0" {
-					t.Fatalf("unexpected cross-build environment: %v", goenv)
-				}
 				run("go", "list", "-deps", "-test", "-export", "./...")
 				return
 			}

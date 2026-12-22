@@ -79,6 +79,14 @@ func checkDarwinHost(machine string, env []string) error {
 	return nil
 }
 
+func checkCrossTarget(target, arch string, env []string) error {
+	want := []string{strings.TrimSuffix(target, "-nocgo"), arch, "0"}
+	if len(env) != 5 || !slices.Equal(env[2:], want) {
+		return fmt.Errorf("expected GOOS GOARCH CGO_ENABLED=%v, got go env %v", want, env)
+	}
+	return nil
+}
+
 func (g graph) checkDarwinFiles() error {
 	for _, r := range []struct {
 		path              string

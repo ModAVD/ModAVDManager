@@ -80,13 +80,17 @@ func checkImports(g graph, imports map[edge][]finding) []finding {
 				return false
 			}
 			seen[e] = true
+			// External dependencies have no local AST. Report the import
+			// that crossed the module boundary, retaining the full path.
+			for i := len(chain) - 2; i >= 0; i-- {
+				if g[chain[i]].local() {
+					e = edge{chain[i], chain[i+1]}
+					break
+				}
+			}
 			sites := imports[e]
 			if len(sites) == 0 {
-				// A dependency outside the main module has no local AST.
-				sites = imports[edge{src, chain[1]}]
-			}
-			if len(sites) == 0 {
-				sites = []finding{{site: site{from, "import", to}}}
+				sites = []finding{{site: site{e.from, "import", e.to}}}
 			}
 			for _, hit := range sites {
 				hit.rule = strings.Join(chain, " -> ")

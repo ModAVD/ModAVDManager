@@ -61,6 +61,29 @@ func TestDarwinGraph(t *testing.T) {
 	}
 }
 
+func TestCrossTargets(t *testing.T) {
+	for _, tc := range []struct{ target, os, arch string }{
+		{"linux", "linux", "amd64"},
+		{"windows", "windows", "amd64"},
+		{"darwin-nocgo", "darwin", "arm64"},
+	} {
+		env := []string{"linux", "amd64", tc.os, tc.arch, "0"}
+		if err := checkCrossTarget(tc.target, tc.arch, env); err != nil {
+			t.Fatal(err)
+		}
+		for _, bad := range [][]string{
+			env[:4],
+			{"linux", "amd64", "freebsd", tc.arch, "0"},
+			{"linux", "amd64", tc.os, "386", "0"},
+			{"linux", "amd64", tc.os, tc.arch, "1"},
+		} {
+			if checkCrossTarget(tc.target, tc.arch, bad) == nil {
+				t.Errorf("%s accepted %v", tc.target, bad)
+			}
+		}
+	}
+}
+
 func TestIncompleteGraph(t *testing.T) {
 	if checkDarwinHost("arm64", []string{"linux", "amd64", "darwin", "arm64", "1"}) == nil ||
 		checkDarwinHost("x86_64", []string{"darwin", "arm64", "darwin", "arm64", "1"}) == nil {
@@ -134,6 +157,26 @@ func TestImportBoundaries(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExternalRPCImportSite(t *testing.T) {
+	const grpc = "google.golang.org/grpc"
+	g := graph{
+		"app":       {Name: "main", Module: &module{true}, Imports: []string{"adapter"}},
+		"adapter":   {Module: &module{true}, Imports: []string{"library"}},
+		"library":   {Imports: []string{"transport"}},
+		"transport": {Imports: []string{grpc}},
+		grpc:        {},
+	}
+	imports := map[edge][]finding{
+		{"app", "adapter"}:     {{site: site{"main.go", "import", "adapter"}, line: 3}},
+		{"adapter", "library"}: {{site: site{"adapter.go", "import", "library"}, line: 8}},
+	}
+	hits := checkImports(g, imports)
+	if len(hits) != 1 || hits[0].file != "adapter.go" || hits[0].line != 8 ||
+		hits[0].rule != "app -> adapter -> library -> transport -> "+grpc {
+		t.Fatalf("wrong local import or path: %+v", hits)
 	}
 }
 
