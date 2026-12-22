@@ -89,6 +89,9 @@ func (m *Manager) bakeWith(i int, dir string, image guestpatch.Image, abi string
 		return
 	}
 	defer lock.Unlock()
+	if m.lockHeld(i, unityRefreshLock) {
+		return
+	}
 	remote, ok := push()
 	if !ok {
 		return

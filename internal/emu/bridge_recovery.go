@@ -85,7 +85,12 @@ func (m *Manager) takeBridgeLock(i int, b *bridgeBoot) (*host.FileLock, bool, er
 		b.backupLock = nil
 		return l, true, nil
 	}
-	return host.TryLock(m.lockPath(i, "bridge"))
+	l, ok, err := host.TryLock(m.lockPath(i, "bridge"))
+	if err == nil && ok && m.lockHeld(i, unityRefreshLock) {
+		l.Unlock()
+		return nil, false, nil
+	}
+	return l, ok, err
 }
 
 func (m *Manager) discardUnusedBridgeBackup(i int) {

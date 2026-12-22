@@ -20,18 +20,22 @@ import (
 	"modavd/internal/root"
 )
 
-const unityRefreshSetting = "unityHighRefresh"
+const (
+	unityRefreshSetting = "unityHighRefresh"
+	unityRefreshLock    = "unity-refresh"
+	unityProfilesFile   = "unity-refresh-profiles.json"
+)
 
 // Engine owns compatibility, profiles, app identity, native behavior and
 // transport. Manager keeps a per-instance preference and invokes only the
 // reviewed engine entrypoint from the installed component.
 var unityEngineSource = map[string]string{
-	"loader.py":              "bf56bcbf3e78e4269b2936681cd16d399a32ad2a9efc929757f12ce0f94b8efd",
-	"loader-cmodule.py":      "a43097cbd76a87d3e1bbcb216f1f20034172f58c5619e984b95288214e2d9c63",
-	"loader-cmodule.js":      "898a18ec3408366a5228a4ac080e9614af7ca4cfcd036963077cefac3cfe5b03",
+	"loader.py":              "dec940155d4d8343600d89d23d37105b4bd0d82716ac21726cf70fa0d30d3adc",
+	"loader-cmodule.py":      "7dba9edc6a39ca687978442dd48002a2cf9b36ddc8b07a7ecf12265750e2f36d",
+	"loader-cmodule.js":      "fbadec26add29cfb0c6c969f5564ba376b8f85cf617abd1fcfbef8a1cf404854",
 	"payload.SHA256SUMS.txt": "a226a2b0517f95a8d24276ca736115a06ecfef31774af13b64165e84f1be22f7",
 	"profiles.json":          "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
-	"bootstrap-runtime.ps1":  "1c815334d5d73d8e269a933bfea9c73506e7b605c081de8ddf0192cf22ebce12",
+	"bootstrap-runtime.ps1":  "4c02dc78a838e7a40a6049fed969712606b7d0be8e3a0584f4d4d4e6f518af48",
 	"build_runtime.py":       "0753b25361ccaa85307dc27bd42b8383f70ff1076f07fa5b0c622f759200a23a",
 	"runtime.SHA256SUMS.txt": "6dbedf6241b1f6f08febe035e1c6df168d8d747dfd003f1b1cb7093c24719efd",
 }
@@ -60,7 +64,7 @@ func unityEnabled(meta *jsonord.Obj) bool {
 	return valid && enabled
 }
 func (m *Manager) unityComponent() string {
-	return filepath.Join(m.Root.RuntimeSDK(), "emulator", "engine-next", "unity-refresh")
+	return filepath.Join(m.Root.CoreDir(), root.NextEngineDir, "unity-refresh")
 }
 func unitySourceBytes(path, pin string) ([]byte, error) {
 	f, err := os.Open(path)
@@ -140,6 +144,26 @@ func (m *Manager) unityRuntimePresent() bool {
 	}
 	return true
 }
+
+// The runtime is shared by all instances and Manager processes. Hold a stable
+// sibling lock outside the atomically replaced cache directory. Sessions may
+// coexist, but no installation/repair can race verification or execution.
+func (m *Manager) lockUnityRuntime(exclusive bool) (*host.FileLock, error) {
+	path := filepath.Join(m.Root.Dir, ".unity-refresh-runtime.lock")
+	take := host.TrySharedLock
+	if exclusive {
+		take = host.TryLock
+	}
+	lock, ok, err := take(path)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errs.New(errs.Busy, "Compatibility runtime is in use; retry after active sessions or preparation finish")
+	}
+	return lock, nil
+}
+
 func (m *Manager) PrepareUnityRefresh(ctx context.Context, i int, confirmed bool) (UnityRefreshInfo, error) {
 	if !confirmed {
 		return UnityRefreshInfo{}, errs.New(errs.InvalidArgument, "Explicit component download confirmation required")
@@ -151,6 +175,11 @@ func (m *Manager) PrepareUnityRefresh(ctx context.Context, i int, confirmed bool
 	if !in.NextPlay() || !unityComponentReady(m.unityComponent()) {
 		return UnityRefreshInfo{}, errs.New(errs.NotReady, "Unity refresh component unavailable")
 	}
+	lease, err := m.lockUnityRuntime(true)
+	if err != nil {
+		return UnityRefreshInfo{}, err
+	}
+	defer lease.Unlock()
 	temp, err := m.unityStage()
 	if err != nil {
 		return UnityRefreshInfo{}, err
@@ -173,7 +202,6 @@ func (m *Manager) UnityRefreshStatus(ctx context.Context, i int, pkg string) (Un
 	result := UnityRefreshInfo{Index: i, Target: in.FPS(), Enabled: unityEnabled(meta), State: "unavailable"}
 	result.Installable = in.NextPlay() && unityComponentReady(m.unityComponent())
 	result.Available = result.Installable && m.unityRuntimePresent()
-	result.Installable = result.Installable && !result.Available
 	if !result.Available {
 		return result, nil
 	}
@@ -207,21 +235,107 @@ func (m *Manager) SetUnityRefresh(ctx context.Context, i int, enabled bool) (Uni
 	}
 	return m.UnityRefreshStatus(ctx, i, "")
 }
+
+// Keep the long compatibility session separate from component installation's
+// bridge lock. The engine rechecks boot, process and preference before and
+// during attachment; ordinary application launches remain available.
+func (m *Manager) lockUnityRefresh(i int) (*host.FileLock, error) {
+	lock, ok, err := m.tryOperationLock(i, unityRefreshLock)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errs.WithDetails(errs.New(errs.Busy, "Unity refresh session already running"), map[string]string{errs.Reason: "locked", errs.Lock: unityRefreshLock})
+	}
+	return lock, nil
+}
+
+func (m *Manager) unityCancelPath(i int) string {
+	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".unity-refresh.cancel")
+}
+
+// The caller owns the unity lock. Remove only our fixed, per-instance marker;
+// the stop lock is checked after this so a concurrent Stop cannot be lost.
+func (m *Manager) unitySessionContext(ctx context.Context, i int) (context.Context, func(), error) {
+	path := m.unityCancelPath(i)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return ctx, func() {}, err
+	}
+	if m.stopping(i) || m.lockHeld(i, "start") || m.lockHeld(i, bridgeTaskLock) || m.lockHeld(i, "bridge") {
+		return ctx, func() {}, errs.New(errs.Busy, "Instance lifecycle is changing")
+	}
+	active, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				cancel()
+				return
+			}
+			select {
+			case <-active.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	return active, func() { cancel(); <-done }, nil
+}
+
+// Stop owns the stop lock. Ask the compatibility session to clean up and wait
+// briefly for its lock to drop; never replace graceful shutdown with a kill.
+func (m *Manager) requestUnityStop(ctx context.Context, i int, wait time.Duration) bool {
+	if !m.lockHeld(i, unityRefreshLock) {
+		return true
+	}
+	f, err := os.OpenFile(m.unityCancelPath(i), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err == nil {
+		_ = f.Close()
+	} else if !os.IsExist(err) {
+		return false
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for m.lockHeld(i, unityRefreshLock) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return false
+		case <-ticker.C:
+		}
+	}
+	return true
+}
+
 func (m *Manager) TestUnityRefresh(ctx context.Context, i int, pkg string, confirmed bool) (UnityRefreshInfo, error) {
 	if !confirmed || pkg == "" {
 		return UnityRefreshInfo{}, errs.New(errs.InvalidArgument, "Explicit application test confirmation required")
 	}
-	lock, err := m.lockBridgeOperation(i)
+	lock, err := m.lockUnityRefresh(i)
 	if err != nil {
 		return UnityRefreshInfo{}, err
 	}
 	defer lock.Unlock()
+	ctx, closeSession, err := m.unitySessionContext(ctx, i)
+	if err != nil {
+		return UnityRefreshInfo{}, err
+	}
+	defer closeSession()
 	result, err := m.UnityRefreshStatus(ctx, i, "")
 	if err != nil || result.State != "ready" {
 		return result, err
 	}
 	if err = m.creationAttempt().RequireReady(i, "Unity refresh"); err != nil {
 		return result, err
+	}
+	if m.stopping(i) || m.lockHeld(i, "bridge") {
+		return result, errs.New(errs.Busy, "Instance is stopping or its guest component is changing")
 	}
 	if err = m.overlayPendingError(i); err != nil {
 		return result, err
@@ -232,7 +346,11 @@ func (m *Manager) TestUnityRefresh(ctx context.Context, i int, pkg string, confi
 		}
 		return result, errs.New(errs.NotReady, "Selected instance is not running")
 	}
-	return m.runUnityEngine(ctx, result, pkg, "self-test", "")
+	bootID := m.guestBootIDOf(ctx, i)()
+	if bootID == "" {
+		return result, errs.New(errs.NotReady, "Cannot verify selected instance boot")
+	}
+	return m.runUnityEngine(ctx, result, pkg, "self-test", bootID)
 }
 
 func decodeUnityResult(result UnityRefreshInfo, data []byte, statusOnly bool) (UnityRefreshInfo, error) {
@@ -273,6 +391,11 @@ func decodeUnityResult(result UnityRefreshInfo, data []byte, statusOnly bool) (U
 }
 
 func (m *Manager) runUnityEngine(ctx context.Context, result UnityRefreshInfo, pkg, mode, bootID string) (UnityRefreshInfo, error) {
+	lease, err := m.lockUnityRuntime(false)
+	if err != nil {
+		return result, err
+	}
+	defer lease.Unlock()
 	dir := m.unityComponent()
 	temp, err := m.unityStage()
 	if err != nil {
@@ -280,14 +403,14 @@ func (m *Manager) runUnityEngine(ctx context.Context, result UnityRefreshInfo, p
 	}
 	defer os.RemoveAll(temp)
 	if err = m.unityBootstrap(ctx, temp, true); err != nil {
-		return result, fmt.Errorf("Engine compatibility dependency verification failed")
+		return result, fmt.Errorf("Engine compatibility dependency verification failed; prepare or repair the component and retry")
 	}
 	// Only engine source staged above is importable from this working directory.
 	runner := "import runpy,sys; from pathlib import Path; p=Path(sys.argv.pop(1)); sys.path.insert(0,str(p)); runpy.run_path(str(p/'loader-cmodule.py'),run_name='__main__')"
-	args := []string{"-I", "-B", "-c", runner, temp, "--root", m.Root.Dir, "--instance", strconv.Itoa(result.Index), "--package", pkg, "--fps", strconv.Itoa(result.Target), "--native-library", filepath.Join(dir, "x86_64", "libmodavd_unity_refresh.modavdunity.so"), "--frida-server", filepath.Join(m.unityRuntime(), "frida-server")}
+	args := []string{"-I", "-B", "-c", runner, temp, "--root", m.Root.Dir, "--adb", m.Root.AdbExe(), "--engine-marker", filepath.Join(m.Root.CoreDir(), root.NextEngineDir, root.EngineMarkerFile), "--instance", strconv.Itoa(result.Index), "--package", pkg, "--fps", strconv.Itoa(result.Target), "--native-library", filepath.Join(dir, "x86_64", "libmodavd_unity_refresh.modavdunity.so"), "--frida-server", filepath.Join(m.unityRuntime(), "frida-server")}
 	switch mode {
 	case "self-test":
-		args = append(args, "--self-test")
+		args = append(args, "--self-test", "--expected-boot-id", bootID)
 	case "on-launch":
 		args = append(args, "--on-launch", "--expected-boot-id", bootID)
 	default:
@@ -311,7 +434,7 @@ func (m *Manager) runUnityEngine(ctx context.Context, result UnityRefreshInfo, p
 		return result, fmt.Errorf("Engine compatibility test did not finish")
 	}
 	if ctx.Err() != nil {
-		return result, ctx.Err()
+		return result, errs.Wrap(errs.Canceled, ctx.Err(), "Compatibility session canceled")
 	}
 	return result, nil
 }
@@ -380,12 +503,41 @@ func runUnityRead(ctx context.Context, exe string, args []string, temp string) (
 	return out.buf.Bytes(), err
 }
 
+// unityProfileCandidate cheaply filters unrelated launches before any guest or runtime checks.
+// Only engine verification of the complete fingerprint authorizes compatibility.
+func unityProfileCandidate(dir, pkg string) bool {
+	if pkg == "" {
+		return false
+	}
+	path := filepath.Join(dir, unityProfilesFile)
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 64<<10 {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 64<<10+1))
+	var entries []struct{ Fingerprint struct{ Package string } }
+	if err != nil || len(data) > 64<<10 || json.Unmarshal(data, &entries) != nil || len(entries) > 64 {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.Fingerprint.Package == pkg {
+			return true
+		}
+	}
+	return false
+}
+
 // UnityRefreshLaunchArg is a one-shot internal child of an ordinary Manager app
 // launch. The engine, not Manager, decides whether a verified profile applies.
 const UnityRefreshLaunchArg = "__unity_refresh_launch"
 
 func (m *Manager) scheduleUnityRefresh(ctx context.Context, i int, pkg string) {
-	if !unityHostSupported() || ctx.Err() != nil {
+	if m == nil || m.Root == nil || !unityHostSupported() || ctx.Err() != nil {
 		return
 	}
 	in, err := m.instance(i)
@@ -394,7 +546,7 @@ func (m *Manager) scheduleUnityRefresh(ctx context.Context, i int, pkg string) {
 	}
 	// Without a locally observed profile there is no normal compatibility
 	// session. Engine validates its exact selected-package profile again.
-	if fi, err := os.Stat(filepath.Join(in.Dir, "unity-refresh-profiles.json")); err != nil || !fi.Mode().IsRegular() {
+	if !unityProfileCandidate(in.Dir, pkg) {
 		return
 	}
 	meta, err := m.Root.ReadInstanceMeta(i)
@@ -423,13 +575,25 @@ func RunUnityRefreshLaunch(args []string) int {
 	m := New(r, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	lock, err := m.lockBridgeOperation(i)
+	deadline := time.Now().Add(5 * time.Second)
+	for m.lockHeld(i, "start") || m.lockHeld(i, bridgeTaskLock) {
+		if ctx.Err() != nil || time.Now().After(deadline) || m.stopping(i) {
+			return 0
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	lock, err := m.lockUnityRefresh(i)
 	if err != nil {
 		return 0
 	}
 	defer lock.Unlock()
+	ctx, closeSession, err := m.unitySessionContext(ctx, i)
+	if err != nil {
+		return 0
+	}
+	defer closeSession()
 	result, err := m.UnityRefreshStatus(ctx, i, "")
-	if err != nil || result.State != "ready" || m.guestBootIDOf(ctx, i)() != args[3] {
+	if err != nil || result.State != "ready" || m.stopping(i) || m.lockHeld(i, "bridge") || m.overlayPendingError(i) != nil || m.guestBootIDOf(ctx, i)() != args[3] {
 		return 0
 	}
 	_, err = m.runUnityEngine(ctx, result, args[2], "on-launch", args[3])

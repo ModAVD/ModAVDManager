@@ -139,6 +139,10 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		opt.BeforeShutdown()
 	}
 
+	if !mm.requestUnityStop(ctx, i, 3*time.Second) {
+		mm.Log.Warnf("实例 %d 高帧率兼容会话未确认清理，继续正常关机", i)
+	}
+
 	fx := shutdown.StopEffects{
 		Find:           func() (host.Process, bool, error) { return mm.qemuOf(i) },
 		Starting:       func() bool { return mm.lockHeld(i, "start") },

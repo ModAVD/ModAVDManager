@@ -11,7 +11,7 @@ import (
 
 func TestPlanAndCopyExcludeVolatileFiles(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
-	for _, name := range []string{"disk.img", "instance.lock", "hardware-qemu.ini"} {
+	for _, name := range []string{"disk.img", "instance.lock", "hardware-qemu.ini", "unity-refresh-profiles.json"} {
 		if err := os.WriteFile(filepath.Join(src, name), []byte("disk"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -29,7 +29,9 @@ func TestPlanAndCopyExcludeVolatileFiles(t *testing.T) {
 	if err != nil || string(got) != "disk" {
 		t.Fatalf("%s %v", got, err)
 	}
-	if _, err := os.Stat(filepath.Join(dst, "instance.lock")); !os.IsNotExist(err) {
-		t.Fatal("source lock should not be copied")
+	for _, name := range []string{"instance.lock", "unity-refresh-profiles.json"} {
+		if _, err := os.Stat(filepath.Join(dst, name)); !os.IsNotExist(err) {
+			t.Fatalf("instance-local file %s should not be copied", name)
+		}
 	}
 }

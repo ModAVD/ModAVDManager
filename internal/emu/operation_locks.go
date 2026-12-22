@@ -38,6 +38,9 @@ func (m *Manager) tryOperationLock(i int, kind string) (*host.FileLock, bool, er
 	}
 	if !ok {
 		err = m.compactBusy(i)
+	} else if kind == "bridge" && m.lockHeld(i, unityRefreshLock) {
+		l.Unlock()
+		return nil, false, errs.WithDetails(errs.New(errs.Busy, "Unity refresh session already running"), map[string]string{errs.Reason: "locked", errs.Lock: unityRefreshLock})
 	}
 	return l, ok, err
 }

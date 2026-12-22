@@ -117,7 +117,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/app-root` | `{"enabled":true}` 或 `{"enabled":false}` | 202 `Job` （`app-root`），仅限新引擎 Google Play 实例，结果为 `AppRootStatus`。|
 | GET | `/api/instances/{i}/unity-refresh?package=<package>` | | 高帧率兼容状态（应用可选）：available、installable、enabled（默认开）、index、target、state，可附 requested_target（显示刷新率验证前的请求值）、 message、observed、modified、cleaned。引擎组件缺失时不可用；已有组件但共享依赖未准备时可选择准备。只读，不附加应用。 |
 | POST | `/api/instances/{i}/unity-refresh` | `{"enabled":bool}` | 保存实例兼容偏好，返回状态。关闭后停止增强，应用若已改变目标需重启恢复。 |
-| POST | `/api/instances/{i}/unity-refresh/prepare` | `{"confirmed":true}` | 202 根目录 Job（unity-refresh-prepare），经确认准备共享官方依赖；不默认下载。 |
+| POST | `/api/instances/{i}/unity-refresh/prepare` | `{"confirmed":true}` | 202 根目录 Job（unity-refresh-prepare），经确认准备共享官方依赖；不默认下载。 可再次执行以检查或修复组件，已有文件也会验证；未知目录不会被覆盖。 |
 | POST | `/api/instances/{i}/unity-refresh/test` | `{"package":string,"confirmed":true}` | 202 Job（unity-refresh-test），用户确认后测试选中且已在前台的应用。observed 仅表示观察到有效设置器，不代表实测帧率；已自测通过的同版本应用由管理器启动时才尝试增强，不监控 Android 启动器。 |
 | POST | `/api/instances/{i}/playstore-install` | `{}` | 202 任务 `playstore-install`，返回 `PlayStoreResult`。经典引擎通过执行桥安装五个文件，藏起占位应用并冷启动，完成后恢复原来的开关机状态。组件缺失或损坏回 422 `not_ready`（`playstore_files_missing`），实例缺执行桥回 422 `not_ready`（`no_bridge`），arm64 客体回 422 `unsupported`（`unsupported_guest`），新建中回 409 `busy`，实例不存在回 404。失败后撤不干净时设置 `play_store_partial` |
 | POST | `/api/instances/{i}/playstore-uninstall` | `{}` | 202 任务 `playstore-uninstall`，返回 `PlayStoreResult`。移除商店及其更新，冷启动后恢复占位应用。只装了一部分也能移除，无需 SDK 商店组件，不检查执行桥 |

@@ -1312,6 +1312,8 @@
   "正在等存储就绪…": "Waiting for storage…",
   "正在等安卓开机…": "Waiting for Android to boot…",
   "正在装卸执行桥": "installing or removing the execution bridge",
+  "正在高帧率兼容增强": "running high-refresh compatibility",
+  "实例 %d 高帧率兼容会话未确认清理，继续正常关机": "instance %d compatibility session cleanup unverified; continuing normal shutdown",
   "正在设置按应用走代理": "setting up per-app proxy",
   "正在设置输入法…": "Setting up the input method…",
   "正在量要搬的大小…": "Measuring what to move...",

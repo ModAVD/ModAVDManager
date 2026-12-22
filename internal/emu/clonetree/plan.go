@@ -36,7 +36,7 @@ const (
 // cloneSkipDirs and cloneSkipFiles are left out of the copy (names inside the instance directory, any case).
 var (
 	cloneSkipDirs  = []string{"snapshots", "tmpAdbCmds"}
-	cloneSkipFiles = []string{"hardware-qemu.ini", "emu-launch-params.txt", disk.UserdataCompactTmp, "userdata.cmp"}
+	cloneSkipFiles = []string{"hardware-qemu.ini", "emu-launch-params.txt", disk.UserdataCompactTmp, "userdata.cmp", "unity-refresh-profiles.json"}
 )
 
 // File is one file of the copy: rel inside the instance directory, size in bytes (the logical length), alloc

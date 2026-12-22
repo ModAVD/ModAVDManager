@@ -15,7 +15,7 @@ import (
 
 const lockPollInterval = 100 * time.Millisecond
 
-// FileLock holds an exclusive flock until Unlock or process exit.
+// FileLock holds a flock until Unlock or process exit.
 type FileLock struct{ f *os.File }
 
 // A probe and a contender must use the same regular file. Never wait on a
@@ -42,6 +42,12 @@ func TryLock(path string) (*FileLock, bool, error) { return Lock(path, 0) }
 // Lock creates the lock file and its directory, then waits up to timeout for an
 // exclusive flock. A busy lock is not an error; other failures are reported.
 func Lock(path string, timeout time.Duration) (*FileLock, bool, error) {
+	return lockMode(path, timeout, syscall.LOCK_EX)
+}
+
+func TrySharedLock(path string) (*FileLock, bool, error) { return lockMode(path, 0, syscall.LOCK_SH) }
+
+func lockMode(path string, timeout time.Duration, mode int) (*FileLock, bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, false, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了锁文件目录 %s: %v", filepath.Dir(path), err))
 	}
@@ -51,7 +57,7 @@ func Lock(path string, timeout time.Duration) (*FileLock, bool, error) {
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err = syscall.Flock(int(f.Fd()), mode|syscall.LOCK_NB)
 		if err == nil {
 			return &FileLock{f: f}, true, nil
 		}

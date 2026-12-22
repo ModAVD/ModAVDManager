@@ -73,7 +73,7 @@ var (
 
 // cloneMetaDrop are the keys of instances.<i> that belong to the source alone.
 var cloneMetaDrop = []string{"creationState", "creationError", "creationLog", "diagnostics", "diagnosticsSince", nextGrowthKey,
-	bosskey.MetaKey, avd.NextBridgeKey} // a new instance has neither bridge consent nor a pending transaction
+	bosskey.MetaKey, avd.NextBridgeKey, unityRefreshSetting} // a new instance has neither bridge consent nor a pending transaction
 
 // lockInstanceForClone takes the source's locks so nobody boots, stops, bridges, creates or compacts it while it is
 // copied (the same set as compact). errs.Busy when one is held; the func releases them.
@@ -83,6 +83,7 @@ func (m *Manager) lockInstanceForClone(i int) (func(), error) {
 		{"start", "正在启动"},
 		{"stop", "正在关闭"},
 		{"bridge", "正在装卸执行桥"},
+		{unityRefreshLock, "正在高帧率兼容增强"},
 		{"create", "正在新建"},
 	}
 	var locks []*host.FileLock

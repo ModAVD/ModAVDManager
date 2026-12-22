@@ -71,7 +71,16 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		stopLock.Unlock()
 		return nil, err
 	}
+	unityLock, err := m.tryInstanceLock(i, unityRefreshLock, "正在高帧率兼容增强")
+	if err != nil {
+		createLock.Unlock()
+		bridgeLock.Unlock()
+		startLock.Unlock()
+		stopLock.Unlock()
+		return nil, err
+	}
 	unlock := func() {
+		unityLock.Unlock()
 		createLock.Unlock()
 		bridgeLock.Unlock()
 		stopLock.Unlock()
@@ -215,9 +224,10 @@ func (m *Manager) removeInstanceFile(i int, path string) {
 // removeLockFiles deletes the lock files, the setup marker, create's progress / cancellation files, the clock source
 // record and the boot record (after Delete); best effort. Only instance i's own files go (removeInstanceFile).
 func (m *Manager) removeLockFiles(i int) {
-	for _, kind := range []string{"start", "boot", "stop", "watch", "logcat", "bridge", "create", "proxy", "disk", "overlay", "overlaymark", "crash-copy", "window"} {
+	for _, kind := range []string{"start", "boot", "stop", "watch", "logcat", "bridge", "create", "proxy", "disk", "overlay", "overlaymark", "crash-copy", "window", unityRefreshLock} {
 		m.removeInstanceFile(i, m.lockPath(i, kind))
 	}
+	m.removeInstanceFile(i, m.unityCancelPath(i))
 	m.removeInstanceFile(i, m.stoppedQemuPath(i))
 	m.removeInstanceFile(i, m.setupMarkerPath(i))
 	m.removeInstanceFile(i, m.windowRecordPath(i))

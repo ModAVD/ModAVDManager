@@ -39,8 +39,12 @@ func openLockFile(path string) (*os.File, error) {
 // handle, so a second handle in the same process conflicts like another process does (emu probes its own locks
 // that way).
 func lockFile(f *os.File) (bool, error) {
+	return lockFileMode(f, lockfileExclusiveLock|lockfileFailImmediately)
+}
+
+func lockFileMode(f *os.File, flags uintptr) (bool, error) {
 	var ol syscall.Overlapped
-	r, err := call(procLockFileEx, f.Fd(), lockfileExclusiveLock|lockfileFailImmediately, 0, 0xFFFFFFFF, 0xFFFFFFFF,
+	r, err := call(procLockFileEx, f.Fd(), flags, 0, 0xFFFFFFFF, 0xFFFFFFFF,
 		uintptr(unsafe.Pointer(&ol)))
 	if r != 0 {
 		return true, nil
@@ -58,6 +62,20 @@ func TryLock(path string) (*FileLock, bool, error) {
 		return nil, false, err
 	}
 	ok, err := lockFile(f)
+	if !ok {
+		f.Close()
+		return nil, false, err
+	}
+	return &FileLock{f: f}, true, nil
+}
+
+// TrySharedLock takes a non-blocking shared lease on the same lock file.
+func TrySharedLock(path string) (*FileLock, bool, error) {
+	f, err := openLockFile(path)
+	if err != nil {
+		return nil, false, err
+	}
+	ok, err := lockFileMode(f, lockfileFailImmediately)
 	if !ok {
 		f.Close()
 		return nil, false, err

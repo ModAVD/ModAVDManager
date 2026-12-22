@@ -85,7 +85,8 @@ func StartOrphan(string, []string, StartOptions) (Process, error) { return Proce
 func SpawnHelperMain([]string, *os.File) int { return 1 }
 
 // TryLock takes a non-blocking Windows LockFileEx lock.
-func TryLock(string) (*FileLock, bool, error) { return nil, false, errUnsupported }
+func TryLock(string) (*FileLock, bool, error)       { return nil, false, errUnsupported }
+func TrySharedLock(string) (*FileLock, bool, error) { return nil, false, errUnsupported }
 
 // Lock retries Windows LockFileEx until the timeout.
 func Lock(string, time.Duration) (*FileLock, bool, error) { return nil, false, errUnsupported }

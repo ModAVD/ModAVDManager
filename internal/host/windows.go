@@ -116,7 +116,8 @@ func SpawnHelperMain(args []string, stdout *os.File) int {
 	return win.SpawnHelperMain(args, stdout)
 }
 
-func TryLock(path string) (*FileLock, bool, error) { return win.TryLock(path) }
+func TryLock(path string) (*FileLock, bool, error)       { return win.TryLock(path) }
+func TrySharedLock(path string) (*FileLock, bool, error) { return win.TrySharedLock(path) }
 func Lock(path string, timeout time.Duration) (*FileLock, bool, error) {
 	return win.Lock(path, timeout)
 }

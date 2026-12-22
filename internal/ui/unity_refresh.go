@@ -49,11 +49,18 @@ func (s *server) handleUnityRefreshSetting(w http.ResponseWriter, r *http.Reques
 		writeError(w, errs.New(errs.Unsupported, "Unity refresh unavailable"))
 		return
 	}
-	res, err := b.SetUnityRefresh(r.Context(), i, *body.Enabled)
+	release, err := s.beginInstanceAction(kindSettings, i)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
+	defer release()
+	res, err := b.SetUnityRefresh(detached(r), i, *body.Enabled)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	s.hub.requestRefresh()
 	writeJSON(w, http.StatusOK, res)
 }
 func (s *server) handleUnityRefreshTest(w http.ResponseWriter, r *http.Request) {

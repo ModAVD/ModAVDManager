@@ -239,14 +239,14 @@ func (t *jobTable) waitIdle(d time.Duration) {
 	}
 }
 
-// busyWith is the running job of instance i that keeps a new job of kind from starting, nil when it may start. The
-// one exception: a stop may start while a start runs (emu stops an instance that is booting, and so do we).
+// busyWith is the running job of instance i that keeps a new job of kind from starting, nil when it may start.
+// A stop may start while a start or compatibility test runs; emu coordinates cancellation.
 func (t *jobTable) busyWith(kind string, i int) *job {
 	for _, o := range t.list {
 		if o.view.State != stateRunning || o.view.Index != i {
 			continue
 		}
-		if kind == kindStop && o.view.Kind == kindStart {
+		if kind == kindStop && (o.view.Kind == kindStart || o.view.Kind == kindUnityRefresh) {
 			continue
 		}
 		return o

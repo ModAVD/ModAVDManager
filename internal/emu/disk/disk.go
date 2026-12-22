@@ -525,6 +525,7 @@ func (s *Service) lockInstanceForCompact(i int) (func(), error) {
 		{"start", "正在启动"},
 		{"stop", "正在关闭"},
 		{"bridge", "正在装卸执行桥"},
+		{"unity-refresh", "正在高帧率兼容增强"},
 		{"create", "正在新建"},
 	}
 	var locks []*host.FileLock

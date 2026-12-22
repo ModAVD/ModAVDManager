@@ -22,6 +22,12 @@ func (b fakeBackend) TestUnityRefresh(_ context.Context, i int, pkg string, conf
 func (b fakeBackend) PrepareUnityRefresh(_ context.Context, i int, confirmed bool) (emu.UnityRefreshInfo, error) {
 	return emu.UnityRefreshInfo{Index: i, Available: confirmed, Enabled: true, State: "ready"}, nil
 }
+func TestUnityRefreshSettingHonorsUpdateAdmission(t *testing.T) {
+	h := newHarness(t, nil)
+	h.s.handingOff.Store(true)
+	response := h.do("POST", "/api/instances/3/unity-refresh", map[string]bool{"enabled": false})
+	expectError(t, response, http.StatusConflict, "busy")
+}
 func TestUnityRefreshRoutes(t *testing.T) {
 	h := newHarness(t, nil)
 	var status emu.UnityRefreshInfo
@@ -55,4 +61,18 @@ func TestUnityRefreshRoutes(t *testing.T) {
 	}
 	h.waitJob(job.ID, stateIs(stateDone))
 
+}
+
+func TestUnityRefreshAllowsStopButNotConflictingJobs(t *testing.T) {
+	active := &job{view: jobView{Kind: kindUnityRefresh, Index: 3, State: stateRunning}}
+	table := jobTable{list: []*job{active}}
+	if table.busyWith(kindStop, 3) != nil {
+		t.Fatal("stop must coordinate cleanup")
+	}
+	if table.busyWith(kindStart, 3) != active || table.busyWith(kindSettings, 3) != active {
+		t.Fatal("conflicting action allowed")
+	}
+	if table.busyWith(kindStart, 4) != nil {
+		t.Fatal("other instance blocked")
+	}
 }
