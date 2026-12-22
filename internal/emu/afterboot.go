@@ -121,6 +121,15 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			return r, err
 		}
 		if !r.nextRestart {
+			// Windows Next Play advertises the virtual display mode through QEMU,
+			// but Android can still select its default 60 Hz render vote.
+			if inst.NextPlay() && (mode == setupLaunched || mode == setupOwed || mode == setupNextRebooted) {
+				trace.Run("guest-refresh", func() {
+					if !m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched) && ctx.Err() == nil {
+						m.Log.Warnf("实例 %d 未能同步 Android 刷新率，下次开机重试", i)
+					}
+				})
+			}
 			if captivePortalFallback(runtime.GOOS == "windows", inst.NextPlay(), settings) {
 				trace.Run("captive-portal", func() { m.startCaptivePortalFallback(ctx, i) })
 			} else {

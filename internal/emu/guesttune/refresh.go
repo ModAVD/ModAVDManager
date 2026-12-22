@@ -18,7 +18,7 @@ const readRefresh = "settings --user 0 get system peak_refresh_rate && settings 
 
 var refreshPair = regexp.MustCompile(`^(null|[0-9]{1,6}(\.[0-9]+)?):(null|[0-9]{1,6}(\.[0-9]+)?)$`)
 
-// SyncRefresh runs after boot on Linux Preview. hw.lcd.vsync
+// SyncRefresh runs after managed boot on stock/Next Play guests. hw.lcd.vsync
 // controls the display mode, but Android can still render at a divisor of
 // that rate unless its minimum render rate is raised too.
 func (m Service) SyncRefresh(ctx context.Context, inst *avd.Instance, launched bool) bool {
@@ -36,7 +36,15 @@ func (m Service) SyncRefresh(ctx context.Context, inst *avd.Instance, launched b
 			return false
 		}
 	}
-	return m.syncRefresh(ctx, inst.Index, hz)
+	if !m.syncRefresh(ctx, inst.Index, hz) {
+		return false
+	}
+	// Next Play has a fixed virtual hardware mode. At high targets the
+	// ordinary Android vote still permits app render-rate divisors.
+	if inst.NextPlay() && hz > 60 {
+		return m.pinRenderMode(ctx, inst.Index)
+	}
+	return true
 }
 
 func (m Service) syncRefresh(ctx context.Context, i, hz int) bool {
