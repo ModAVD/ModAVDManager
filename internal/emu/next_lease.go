@@ -79,9 +79,24 @@ func nextPortsAndLockFree(avd string, port int) bool {
 	return err == nil && len(busy) == 0
 }
 
-// Called under start or stop admission. Recheck under the lease lock before
-// retiring a fully released boot. Never unlink emulator locks or registrations.
-func nextVacant(r *root.Root, i int) error {
+// Start has already dropped its stop lock. Creation cleanup can race with
+// stop --cancel-create too. Never wait here: Stop may be waiting for Start.
+// Keep the stop lock through retirement, always before the lease lock.
+func (m *Manager) nextVacant(i int) error {
+	stop, ok, err := m.tryOperationLock(i, "stop")
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nextLeaseBusy(i)
+	}
+	defer stop.Unlock()
+	return nextVacantUnderStop(m.Root, i)
+}
+
+// Stop and Delete already hold the stop lock. Recheck under the lease lock
+// before retiring a fully released boot, including an abandoned drain.
+func nextVacantUnderStop(r *root.Root, i int) error {
 	l, err := r.ReadNextLease(i)
 	if errors.Is(err, os.ErrNotExist) {
 		if !adb.NextRegistrationClear(r, i) || !nextPortsAndLockFree(filepath.Join(r.AvdHome(), root.AvdName(i)+".avd"), r.Ports().Console(i)) {

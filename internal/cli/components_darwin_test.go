@@ -27,3 +27,13 @@ func TestMacComponentOptions(t *testing.T) {
 		t.Fatalf("unexpected import response: %d %s %s", code, out.String(), diagnostics.String())
 	}
 }
+
+func TestMacUnknownComponentAction(t *testing.T) {
+	var out, diagnostics bytes.Buffer
+	code := Main([]string{"--json", "components", "bad-action"}, strings.NewReader(""), &out, &diagnostics)
+	text := out.String()
+	if code == 0 || !strings.Contains(text, "bad-action") || !strings.Contains(text, "fetch") ||
+		strings.Contains(text, "import-playstore") || strings.Contains(text, "import-ksu") || strings.Contains(text, "prune-legacy") {
+		t.Fatalf("unexpected actions: %d %s %s", code, text, diagnostics.String())
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/root"
 )
 
 type nextGuest interface {
@@ -80,9 +81,14 @@ func (m *Manager) stopMacNext(ctx context.Context, i int, q host.Process, force 
 	if err != nil {
 		return "", synced, err
 	}
-	// The durable draining lease prevents admission. Drop the file lock
-	// during the slow exit wait, then verify identity and release together.
+	// Stop keeps the operation lock while waiting. The draining lease blocks
+	// spawn and bind, and only the stop lock owner can retire the lease.
 	lock.Unlock()
+	return m.waitNextExit(ctx, pinned)
+}
+
+func (m *Manager) waitNextExit(ctx context.Context, pinned root.NextLease) (string, bool, error) {
+	r, i := m.Root, pinned.Instance
 	for !nextReleased(r, pinned) {
 		if !sleepOrDone(ctx, 150*time.Millisecond) {
 			return "", true, errs.Newf(errs.Timeout, "实例 %d 的 QEMU、启动器、运行记录、锁或端口尚未全部释放，已保留启动租约", i)

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/engine"
@@ -81,7 +82,7 @@ func TestNextLaunchReservationIsNotAnOfflineInstance(t *testing.T) {
 			t.Fatal(err)
 		}
 		reject()
-		if !m.nextLeasePresent(i) || nextVacant(r, i) == nil || nextReleased(r, l) {
+		if !m.nextLeasePresent(i) || m.nextVacant(i) == nil || nextReleased(r, l) {
 			t.Fatalf("retired %s without a bound QEMU", phase)
 		}
 		if got, err := r.ReadNextLease(i); err != nil || got != l {
@@ -92,7 +93,7 @@ func TestNextLaunchReservationIsNotAnOfflineInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 	reject()
-	if !m.nextLeasePresent(i) || nextVacant(r, i) == nil {
+	if !m.nextLeasePresent(i) || m.nextVacant(i) == nil {
 		t.Fatal("treated invalid evidence as an offline instance")
 	}
 	if data, err := os.ReadFile(r.NextLeasePath(i)); err != nil || string(data) != "{" {
@@ -177,4 +178,92 @@ func TestMacNextRejectsInvalidBootIDBeforeADB(t *testing.T) {
 			t.Fatalf("bad boot ID %q: %v", id, err)
 		}
 	}
+}
+
+// Model the interval after emu kill, when both processes are gone but Stop
+// still owns its operation lock and has not yet taken the lease lock again.
+func TestMacNextDrainOwnership(t *testing.T) {
+	m := bootTestManager(t)
+	r := m.Root
+	const i = 1
+	if err := os.WriteFile(filepath.Join(r.Dir, root.MetadataFile), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.PrepareNextHome(); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{filepath.Join(r.AvdHome(), root.AvdName(i)+".avd"), r.EngineEmulatorDir(), r.CoreDir()} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, err := r.NewNextLease(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Launcher = root.NextProcess{PID: 999991, Created: 1}
+	l.QEMU = root.NextProcess{PID: 999992, Created: 2}
+	l.Phase, l.BootID = "draining", "cccfb894-e651-41c7-83d3-518a62c0b15a"
+	if !nextReleased(r, l) {
+		t.Fatal("test root is not vacant")
+	}
+	for _, tc := range []struct {
+		name  string
+		check func() error
+	}{
+		{"start", func() error { return m.nextVacant(i) }},
+		{"create cleanup", func() error { return m.stopAndWait(t.Context(), i) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stop, ok, err := m.tryOperationLock(i, "stop")
+			if err != nil || !ok {
+				t.Fatalf("taking stop lock: %v", err)
+			}
+			defer stop.Unlock()
+			if err := r.WriteNextLease(l); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.check(); errs.CodeOf(err) != errs.Busy {
+				t.Fatalf("active Stop lost ownership: %v", err)
+			}
+			if now, err := r.ReadNextLease(i); err != nil || now != l {
+				t.Fatalf("draining lease changed: %+v, %v", now, err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			if method, synced, err := m.waitNextExit(ctx, l); err != nil || !synced || method != "emu_kill" || m.nextLeasePresent(i) {
+				t.Fatalf("final drain: %q %v %v", method, synced, err)
+			}
+			if err := r.WriteNextLease(l); err != nil {
+				t.Fatal(err)
+			}
+			stop.Unlock() // Simulate a stopped or crashed owner leaving its file behind.
+			if err := tc.check(); err != nil || m.nextLeasePresent(i) {
+				t.Fatalf("abandoned drain not retired: %v", err)
+			}
+		})
+	}
+	t.Run("stop retry", func(t *testing.T) {
+		stop, ok, err := m.tryOperationLock(i, "stop")
+		if err != nil || !ok {
+			t.Fatalf("taking stop lock: %v", err)
+		}
+		defer stop.Unlock()
+		replacement := l
+		replacement.LaunchID += "-new"
+		if err := r.WriteNextLease(replacement); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		if _, _, err := m.waitNextExit(ctx, l); errs.CodeOf(err) != errs.Busy {
+			t.Fatalf("accepted a different launch: %v", err)
+		}
+		if got, err := r.ReadNextLease(i); err != nil || got != replacement {
+			t.Fatalf("different launch was changed: %+v, %v", got, err)
+		}
+		if err := m.unregisteredLauncher(i); err != nil || m.nextLeasePresent(i) {
+			t.Fatalf("stop lock owner could not retire abandoned drain: %v", err)
+		}
+	})
 }

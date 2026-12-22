@@ -452,7 +452,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				return emuboot.Attempt{}, errBootStopped
 			}
 			if rt.Process == engine.DarwinNextProcess {
-				if err := nextVacant(m.Root, i); err != nil {
+				if err := m.nextVacant(i); err != nil {
 					return emuboot.Attempt{}, err
 				}
 			}

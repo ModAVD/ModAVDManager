@@ -246,7 +246,7 @@
   "只用一个内置镜像：googledownloads_cn / tencent / google": "Use only one built-in mirror: googledownloads_cn / tencent / google",
   "只能是 on、off、auto 或 status": "Use on, off, auto or status.",
   "只能是 status、check、prepare、install 或 recover，收到「%s」": "Must be status, check, prepare, install or recover, got \"%s\"",
-  "只能是 status、source、fetch、prune-legacy、import-playstore 或 import-ksu，收到「%s」": "must be status, source, fetch, prune-legacy, import-playstore or import-ksu, got \"%s\"",
+  "只能是 %s，收到「%s」": "must be %s, got \"%s\"",
   "只装了一部分": "Only partly installed",
   "可以清理的旧组件（共 %s）：\n": "Old components that can be cleaned up (%s in total):\n",
   "可用": "usable",

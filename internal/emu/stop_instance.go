@@ -64,7 +64,7 @@ func (m *Manager) unregisteredLauncherOf(i int) (host.Process, bool) {
 func (m *Manager) unregisteredLauncher(i int) error {
 	p, ok := m.unregisteredLauncherOf(i)
 	if !ok && engine.Next.Runtime().Process == engine.DarwinNextProcess {
-		return nextVacant(m.Root, i)
+		return nextVacantUnderStop(m.Root, i)
 	}
 	if !ok {
 		return nil
