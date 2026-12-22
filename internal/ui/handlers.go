@@ -925,7 +925,7 @@ func startWithSession(ctx context.Context, b backend, i int, opt emu.StartOption
 		if opt.Launch == nil || !opt.Window || opt.Headless {
 			return nil, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
 		}
-		args := []string{"play", strconv.Itoa(i), opt.Launch.String()}
+		args := []string{"play", strconv.Itoa(i), emu.FormatAppTarget(*opt.Launch)}
 		if opt.WaitGame {
 			args = append(args, "--wait")
 		}
