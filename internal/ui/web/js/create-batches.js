@@ -44,12 +44,21 @@ function makeRow({ b }) {
     title: t('已完成的实例会保留，排队的实例不会开建。'),
   });
   const detail = btn('btn btn-ghost btn-sm', t('查看详情'), () => detail.job && openActivity(detail.job));
+  const retry = btn('btn btn-secondary btn-sm', t('重试'), () => loadCreateBatch(b.id, true));
   const el = h('section', { class: 'create-batch', 'data-batch-id': b.id },
-    h('div', { role: 'status', 'aria-atomic': 'true' }, title, info), cancel, detail);
-  return { el, title, info, cancel, word, detail };
+    h('div', { role: 'status', 'aria-atomic': 'true' }, title, info), cancel, detail, retry);
+  return { el, title, info, cancel, word, detail, retry };
 }
 
 function fillRow(r, v) {
+  r.retry.hidden = !v.b.readFailed;
+  r.retry.disabled = v.b.reading;
+  if (v.b.readFailed) {
+    setText(r.title, v.b.reading ? t('正在读取批次详情…') : t('无法读取批次详情'));
+    setText(r.info, '');
+    r.cancel.hidden = r.detail.hidden = true;
+    return;
+  }
   const stopping = v.b.cancelRequested || v.b.cancelPending;
   // A reconnect may have seen only earlier, finished members. Until GET completes, this is not a final result.
   const awaitingDetails = !v.b.loaded && !v.running;

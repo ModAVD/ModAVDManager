@@ -41,7 +41,7 @@ const safe = (fn) => async (...a) => { try { return await fn(...a); } catch (e) 
 // separately from the bounded recent-job list, so earlier completed members do not disappear from the counts.
 function createBatch(id) {
   let b = S.createBatches.get(id);
-  if (!b) S.createBatches.set(id, (b = { id, jobs: new Map(), loaded: false, readAttempted: false, reading: false,
+  if (!b) S.createBatches.set(id, (b = { id, jobs: new Map(), loaded: false, readAttempted: false, reading: false, readFailed: false,
     cancelRequested: false, cancelPending: false }));
   return b;
 }
@@ -50,24 +50,41 @@ export function onCreateBatch(v, before) {
   if (!v?.batch_id || !Array.isArray(v.jobs)) return;
   const b = createBatch(v.batch_id);
   b.loaded = true;
+  b.readFailed = false;
   b.cancelRequested ||= v.cancel_requested === true;
   for (const j of v.jobs) if (!before || before.get(j.id) === b.jobs.get(j.id)) onJob(j);
   update();
 }
 
 // Recover whole-batch membership on reload and after a lost event stream. GET responses never undo a cancel.
-export async function loadCreateBatch(id) {
+export async function loadCreateBatch(id, retry = false) {
   const b = S.createBatches.get(id);
-  if (!b || b.reading || b.readAttempted) return;
+  if (!b || b.reading || (b.readAttempted && !retry)) return;
   b.readAttempted = true;
   b.reading = true;
+  if (retry) update();
   const before = new Map(b.jobs);
-  try { onCreateBatch(await api.get(`/api/create-batches/${encodeURIComponent(id)}`), before); } catch { /* retry on reconnect */ }
-  finally { b.reading = false; }
+  try {
+    onCreateBatch(await api.get(`/api/create-batches/${encodeURIComponent(id)}`), before);
+  } catch (e) {
+    if (e.status === 404) {
+      // The server no longer retains this completed batch. Do not invent a terminal result.
+      S.createBatches.delete(id);
+      for (const [jobID, job] of S.jobs) {
+        if (job.batch_id === id) S.jobs.delete(jobID);
+      }
+    } else {
+      b.readFailed = true;
+    }
+  } finally {
+    b.reading = false;
+    update();
+  }
 }
 
 export function refreshCreateBatchReads() {
   for (const b of S.createBatches.values()) {
+    if (b.reading) continue;
     if (!b.loaded) b.readAttempted = false;
     // Repair missing terminal events or a cancel accepted while this window was disconnected.
     if (b.loaded && [...b.jobs.values()].some(j => j.state === 'running')) {

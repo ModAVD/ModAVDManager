@@ -212,33 +212,83 @@ test('single creation stays unchanged and cancellation with failure is not misla
   assert.match(status(h.row('combo')), /已完成 1 台 · 已取消 0 台 · 未开始 1 台 · 失败 1 台/);
 });
 
-test('a transient batch read failure never reports a partial snapshot as finished', async () => {
-  const reads = [];
+test('a transient detail read can be retried in a healthy window without inventing a result', async () => {
+  let reads = 0;
+  const secondRead = pending();
   const posts = [];
   const done = member('j31', 'reconnect', 'done', 'active');
-  const active = member('j32', 'reconnect', 'running', 'active');
-  const waiting = member('j33', 'reconnect', 'running', 'queued');
-  const h = await harness({
+  const failed = member('j32', 'reconnect', 'failed', 'active');
+  const h = await harness({ withApp: true,
     get: path => {
-      reads.push(path);
-      return reads.length === 1 ? Promise.reject(new Error('transient GET failure')) :
-        Promise.resolve(envelope('reconnect', [done, active, waiting]));
+      if (path === '/api/jobs') return Promise.resolve({ jobs: [] });
+      if (path !== '/api/create-batches/reconnect') return Promise.resolve({});
+      return ++reads === 1 ? Promise.reject(Object.assign(new Error('transient GET failure'), { status: 503 })) :
+        secondRead.promise;
     },
     post: path => posts.push(path),
   });
-  h.actions.onJob(done);
-  h.render();
+  h.events.open();
+  h.events.job(done); // only one finished member reached the window
+  h.render(); // starts the detail read, which fails asynchronously
   await new Promise(resolve => setImmediate(resolve));
+  h.events.instances({ instances: [] }); // connection remains healthy
   h.render();
-  assert.match(status(h.row('reconnect')), /正在读取批次详情/);
-  assert.doesNotMatch(status(h.row('reconnect')), /本批新建已结束/);
+  assert.equal(h.state.conn, 'open');
+  assert.match(status(h.row('reconnect')), /无法读取批次详情/);
+  assert.doesNotMatch(status(h.row('reconnect')), /本批新建已结束|已完成/);
   assert.equal(h.row('reconnect').nodes[2].hidden, true);
-  h.actions.refreshCreateBatchReads();
+  assert.equal(reads, 1);
+  const retry = h.row('reconnect').nodes[3];
+  assert.equal(retry.hidden, false);
+  const retrying = retry.click();
   h.render();
+  assert.equal(retry.disabled, true);
+  assert.match(status(h.row('reconnect')), /正在读取批次详情/);
+  await retry.click();
+  assert.equal(reads, 2);
+  secondRead.resolve(envelope('reconnect', [done, failed]));
+  await retrying;
+  h.render();
+  assert.match(status(h.row('reconnect')), /本批新建已结束.*已完成 1 台.*失败 1 台/);
+  assert.equal(retry.hidden, true);
+  assert.equal(reads, 2);
+  assert.deepEqual(posts, []);
+});
+
+test('a batch absent from server history is removed from the banner and local activity after its 404', async () => {
+  let detailReads = 0;
+  const posts = [];
+  const expired = member('j41', 'expired', 'running', 'active');
+  const earlier = member('j42', 'expired', 'done', 'active');
+  const other = member('j43', 'other', 'done', 'active');
+  const unrelated = { id: 'j44', kind: 'create', state: 'done', index: 1, created_at: stamp };
+  const h = await harness({ withApp: true,
+    get: path => {
+      if (path === '/api/jobs') return Promise.resolve({ jobs: [unrelated, other] });
+      if (path === '/api/create-batches/expired') {
+        detailReads++;
+        return Promise.reject(Object.assign(new Error('not in recent server history'), { status: 404 }));
+      }
+      return Promise.resolve({});
+    },
+    post: path => posts.push(path),
+  });
+  h.actions.onCreateBatch(envelope('expired', [earlier, expired]));
+  h.actions.onCreateBatch(envelope('other', [other]));
+  h.render();
+  assert.equal(cancel(h.row('expired')).hidden, false); // still looked active before reconnect
+  h.events.lost(false);
+  h.events.open(); // recent jobs contain newer history, and detail now returns 404
   await new Promise(resolve => setImmediate(resolve));
   h.render();
-  assert.match(status(h.row('reconnect')), /正在依次新建 3 台实例.*已完成 1 台 · 正在新建 1 台 · 排队 1 台/);
-  assert.deepEqual(reads, ['/api/create-batches/reconnect', '/api/create-batches/reconnect']);
+  assert.equal(detailReads, 1);
+  assert.equal(h.row('expired'), undefined);
+  assert.ok(h.row('other'));
+  assert.equal(h.state.createBatches.has('expired'), false);
+  assert.equal(h.state.jobs.has(expired.id), false);
+  assert.equal(h.state.jobs.has(earlier.id), false);
+  assert.equal(h.state.jobs.has(other.id), true);
+  assert.equal(h.state.jobs.has(unrelated.id), true);
   assert.deepEqual(posts, []);
 });
 

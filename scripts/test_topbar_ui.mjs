@@ -1533,7 +1533,7 @@ test('late desktop frames cannot display, hold or delay the next session', async
 // ---- the page itself: index.html, app.js, app.css, dom.js
 
 test('home shows only B, first from the list then from /api/info; an unknown B hides the label', async () => {
-  const elements = new Map(), S = { list: null, info: null, conn: 'open' };
+  const elements = new Map(), S = { list: null, info: null, conn: 'open', createBatches: new Map() };
   const get = id => {
     if (!elements.has(id)) {
       const el = new Element('span');
@@ -1549,7 +1549,7 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
   await load('app.js', {
     'i18n.js': { t: x => x, cap: x => x, translateStatic: noop },
     'dom.js': { ...dom, hydrateIcons: noop },
-    'store.js': { S, subscribe: fn => { render = fn; }, update: () => render() },
+    'store.js': { S, subscribe: fn => { render = fn; }, update: () => render(), newestFirst: noop },
     'api.js': { api: { get: route => {
       routes.push(route);
       if (route === '/api/info') return info;
@@ -1562,7 +1562,7 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
     'proxy.js': mocks('openProxy'), 'panels.js': mocks('runCheck openFeedback openComponents openActivity renderComponentsChip renderFeedbackChip'),
     'viewer.js': mocks('openViewer openLogs'), 'update.js': mocks('loadUpdate onUpdate renderUpdateChip'),
     'settings-page.js': mocks('openManagerSettings'), 'theme.js': {normalTheme: v => v, syncTheme: noop},
-    'actions.js': mocks('setOnStartQueued loadInstances reloadComponents onJob'),
+    'actions.js': mocks('setOnStartQueued loadInstances reloadComponents onJob refreshCreateBatchReads cancelCreateBatch loadCreateBatch'),
   }, { location: {search: '?theme=system'}, window: {}, addEventListener: noop, setTimeout: noop,
     document: {getElementById: get, documentElement: get('html'), body: get('body')} });
   const label = get('ver'), shown = () => [label.hidden, label.textContent];
