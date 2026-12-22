@@ -83,6 +83,7 @@ type Updater struct {
 	// test hooks
 	githubAPI, mirrorAPI string
 	httpClient           *http.Client
+	apiWait              func(context.Context, time.Duration) error
 	stallTimeout         time.Duration
 	scan                 func(programs bool) ([]processUse, error)
 	localOperation       bool // offline updates do not open saved credentials
