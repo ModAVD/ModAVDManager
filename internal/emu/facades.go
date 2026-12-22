@@ -3531,3 +3531,8 @@ func (m *Manager) inspectBridgeDisk(ctx context.Context, overlay, target string,
 func (m *Manager) rebaseBridgeCopy(ctx context.Context, repair backingDisk) error {
 	return m.bridgeBackingService().Rebase(ctx, repair)
 }
+
+// ApplyUnityRefresh explicitly runs an ephemeral developer session for one authorized app.
+func (m *Manager) ApplyUnityRefresh(ctx context.Context, i int, o ksu.UnitySessionOptions) (ksu.UnitySessionResult, error) {
+	return m.ksuService().ApplyUnityRefresh(ctx, i, o)
+}

@@ -5,6 +5,7 @@ package win
 import (
 	"encoding/binary"
 	"fmt"
+	"net"
 	"sort"
 	"sync"
 	"syscall"
@@ -151,4 +152,51 @@ func BusyPorts(ports []int) ([]int, error) {
 	}
 	sort.Ints(out)
 	return out, nil
+}
+
+// LoopbackListenerOnly confirms every listening endpoint on the selected port
+// belongs to the expected PID and is loopback. No connection is performed.
+func LoopbackListenerOnly(port int, pid uint32) bool {
+	found := false
+	for _, af := range []uintptr{afInet, afInet6} {
+		buf, err := tcpTable(af)
+		if err != nil {
+			if af == afInet6 && (err == syscall.Errno(errorNotSupported) || err == errorInvalidParameter) {
+				continue
+			}
+			return false
+		}
+		size, addrOff, addrLen, pOff, pidOff := tcp4RowSize, 4, 4, tcp4Port, tcp4PID
+		if af == afInet6 {
+			size, addrOff, addrLen, pOff, pidOff = tcp6RowSize, 0, 16, tcp6Port, tcp6PID
+		}
+		ok, n := loopbackListenerRows(buf, size, addrOff, addrLen, pOff, pidOff, port, pid)
+		if !ok {
+			return false
+		}
+		found = found || n
+	}
+	return found
+}
+func loopbackListenerRows(buf []byte, size, addrOff, addrLen, pOff, pidOff, port int, pid uint32) (bool, bool) {
+	if len(buf) < 4 {
+		return false, false
+	}
+	n := int(binary.LittleEndian.Uint32(buf))
+	if n < 0 || n > (len(buf)-4)/size {
+		return false, false
+	}
+	found := false
+	for i := 0; i < n; i++ {
+		row := 4 + i*size
+		v := binary.LittleEndian.Uint32(buf[row+pOff:])
+		if int(v&0xff)<<8|int(v>>8&0xff) != port {
+			continue
+		}
+		found = true
+		if binary.LittleEndian.Uint32(buf[row+pidOff:]) != pid || !net.IP(buf[row+addrOff:row+addrOff+addrLen]).IsLoopback() {
+			return false, false
+		}
+	}
+	return true, found
 }
