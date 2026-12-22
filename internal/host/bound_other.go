@@ -7,16 +7,14 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"time"
 )
 
-// RunBound retains the command behavior for non-Windows builds. Disk operations
-// themselves require Windows; kill-on-close jobs are a Windows host feature.
+// RunBound captures helper output and bounds cancellation on non-Windows hosts.
 func RunBound(ctx context.Context, exe string, args ...string) ([]byte, []byte, *os.ProcessState, error) {
 	cmd := exec.CommandContext(ctx, exe, args...)
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se
-	cmd.WaitDelay = 2 * time.Second
+	bindCommand(cmd)
 	err := cmd.Run()
 	return so.Bytes(), se.Bytes(), cmd.ProcessState, err
 }

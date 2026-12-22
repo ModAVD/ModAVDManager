@@ -19,8 +19,8 @@ var importPlayStore = components.ImportPlayStore
 // runImportPlayStore is `components import-playstore <file or folder>...`: the Google Play Store's files from what the
 // user has (components.ImportPlayStore), no license and no download.
 func runImportPlayStore(c *cmdCtx) (any, error) {
-	if root.CurrentPlatform().AppleSilicon() {
-		return nil, errs.New(errs.Unsupported, "Android 17 镜像已包含 Google Play 商店")
+	if err := components.CheckSeparatePlayStore(); err != nil {
+		return nil, err
 	}
 	var given []string
 	for _, f := range fetchFlags {
