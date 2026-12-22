@@ -36,6 +36,18 @@ const (
 	ImportReasonIncomplete = "incomplete"   // some of the five are neither given nor already in sdk\playstore
 )
 
+// Select the catalogue from the SDK platform even in builds without cgo.
+var playStorePlatform = root.CurrentPlatform()
+
+// CheckSeparatePlayStore lets callers reject an import before reading user
+// files when the store is already part of the only supported image.
+func CheckSeparatePlayStore() error {
+	if fetchGOOS == "darwin" && playStorePlatform.AppleSilicon() {
+		return errs.New(errs.Unsupported, "Android 17 镜像已包含 Google Play 商店")
+	}
+	return nil
+}
+
 // playStoreFiles is the table of the five files (a variable for the tests, with root.PlayStoreComponent's pins
 // swapped in through playStoreCatalogue to match).
 var playStoreFiles = playstore.WindowsProfile().Files
@@ -64,7 +76,7 @@ type PlayStoreStatus struct {
 
 // PlayStoreState reads r's Google Play Store files (in the SDK the instances run on).
 func PlayStoreState(r *root.Root) PlayStoreStatus {
-	if root.CurrentPlatform().AppleSilicon() {
+	if playStorePlatform.AppleSilicon() {
 		return BuiltInPlayStore(r)
 	}
 	p := playstore.WindowsProfile()
@@ -76,7 +88,7 @@ func PlayStoreState(r *root.Root) PlayStoreStatus {
 // or install action are required on API 37.
 func BuiltInPlayStore(r *root.Root) PlayStoreStatus {
 	c := root.NextSystemImageComponent()
-	if root.CurrentPlatform().AppleSilicon() {
+	if playStorePlatform.AppleSilicon() {
 		c = root.DarwinNextImage()
 	}
 	dir := c.Dir(r.RuntimeSDK())
@@ -86,7 +98,7 @@ func BuiltInPlayStore(r *root.Root) PlayStoreStatus {
 func playStoreState(r *root.Root, c root.SDKComponent, profile playstore.Profile) PlayStoreStatus {
 	dir := c.Dir(r.RuntimeSDK())
 	st := PlayStoreStatus{Dir: dir, Files: []PlayStoreFile{}, Archive: filepath.Base(profile.ImageURL),
-		DownloadBytes: profile.ImageSize, InstallSupported: root.CurrentPlatform().Windows()}
+		DownloadBytes: profile.ImageSize, InstallSupported: playStorePlatform.Windows()}
 	all := true
 	for _, f := range profile.Files {
 		fi, err := os.Stat(filepath.Join(dir, f.Name))
@@ -194,8 +206,8 @@ func importRejected(reason, format string, args ...any) *errs.Error {
 // Busy (a fetch or an import runs), PrecheckFailed (space), ComponentsRejected (errs.Reason: ImportReason*),
 // Canceled, Internal.
 func ImportPlayStore(ctx context.Context, r *root.Root, files []ImportFile, o Options) (res *PlayStoreImportResult, err error) {
-	if fetchGOOS == "darwin" && root.CurrentPlatform().AppleSilicon() {
-		return nil, errs.New(errs.Unsupported, "Android 17 镜像已包含 Google Play 商店")
+	if err := CheckSeparatePlayStore(); err != nil {
+		return nil, err
 	}
 	if fetchGOOS != "windows" {
 		return nil, errs.New(errs.Unsupported, "这个系统还没有组件清单")
@@ -212,7 +224,7 @@ func ImportPlayStore(ctx context.Context, r *root.Root, files []ImportFile, o Op
 	}
 	o.PlayStore = true
 	f := &fetcher{r: r, o: o, sdk: r.SDK()}
-	emulator := filepath.Join("sdk", "emulator", root.CurrentPlatform().Emulator)
+	emulator := filepath.Join("sdk", "emulator", playStorePlatform.Emulator)
 	if !root.EmulatorLauncherPresent(f.sdk) {
 		return nil, errs.Newf(errs.NotReady, "这里没有 %s，不像是 ModAVD 的文件夹：%s", emulator, r.Dir)
 	}
