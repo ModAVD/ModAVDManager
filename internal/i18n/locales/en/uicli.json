@@ -1,0 +1,7 @@
+{
+  "创建命令行输入管道失败": "Failed to create command-line input pipe",
+  "创建命令行输出管道失败": "Failed to create command-line output pipe",
+  "创建命令行错误管道失败": "Failed to create command-line error pipe",
+  "已取消": "Canceled",
+  "启动命令行工具失败: %v": "Failed to launch command-line tool: %v"
+}
