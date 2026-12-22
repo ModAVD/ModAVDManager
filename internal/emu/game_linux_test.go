@@ -5,13 +5,13 @@ package emu
 import (
 	"context"
 	"errors"
-	"modavd/internal/bootcount"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/bootcount"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/logx"
@@ -33,7 +33,7 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 		t.Fatal("missing test identity")
 	}
 	opt := StartOptions{Game: true, Window: true, Launch: &AppTarget{Package: "com.example.game"}}
-	for _, mode := range []string{"cold window error", "attach error", "boot error", "missing app", "stale process", "unknown boot", "reboot", "reboot during launch", "reboot and cancel", "reuse without evidence", "watch", "success"} {
+	for _, mode := range []string{"cold window error", "late window error", "attach error", "launch error", "boot error", "missing app", "stale process", "unknown boot", "reboot", "reboot during launch", "reboot and cancel", "reuse without evidence", "watch", "success"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -47,8 +47,15 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 				if _, err := m.Start(ctx, i, opt); errs.CodeOf(err) != errs.Busy {
 					t.Fatal("concurrent launch", err)
 				}
-				if mode == "boot error" {
+				switch mode {
+				case "boot error":
 					return nil, context.Canceled
+				case "launch error":
+					return nil, errs.New(errs.LaunchFailed, "emulator")
+				case "attach error":
+					return nil, gameWindowError()
+				case "cold window error":
+					return &StartResult{Launched: true, qemu: q}, gameWindowError()
 				}
 				identity := q
 				if mode == "stale process" {
@@ -61,6 +68,9 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 				return &StartResult{Launched: !reuse, qemu: identity, gameBootID: id, gameWindowReady: !strings.HasSuffix(mode, "error")}, nil
 			}
 			appGuestOf = func(*Manager, int) appGuest {
+				if strings.HasSuffix(mode, "error") {
+					t.Fatal("opened app after boot or presentation error")
+				}
 				return appGuest{Shell: func(_ context.Context, command string, _ time.Duration) adb.Result {
 					if strings.Contains(command, "modavd-game-end") && !strings.Contains(command, "dumpsys window windows") {
 						if !opt.WaitGame {
@@ -110,7 +120,7 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 				if !errors.Is(err, context.Canceled) {
 					t.Fatal(err)
 				}
-			case "cold window error", "attach error", "stale process", "unknown boot":
+			case "cold window error", "late window error", "attach error", "launch error", "stale process", "unknown boot":
 				if errs.CodeOf(err) != errs.LaunchFailed {
 					t.Fatal(err)
 				}
@@ -135,8 +145,14 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 					t.Fatal(res, err)
 				}
 			}
-			if mode == "success" && count != 1 || reuse && count != 0 {
-				t.Fatalf("boot count %d", count)
+			// Early presentation failure doesn't establish a boot outcome.
+			// Losing the window after Android is ready still counts that boot.
+			want := 1
+			if reuse || mode == "cold window error" || mode == "boot error" {
+				want = 0
+			}
+			if count != want {
+				t.Fatalf("boot count %d, want %d", count, want)
 			}
 			if held, err := host.ExclusiveLockHeld(m.lockPath(2, "game")); held || err != nil {
 				t.Fatal("leaked game lock", err)

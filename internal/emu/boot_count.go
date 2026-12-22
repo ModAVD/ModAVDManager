@@ -1,6 +1,9 @@
 package emu
 
 import (
+	"context"
+	"errors"
+
 	"modavd/internal/avd"
 	"modavd/internal/bootcount"
 	"modavd/internal/emu/precheck"
@@ -14,6 +17,11 @@ var startCountBoot = bootcount.Go
 // countBoot hands the outcome of a start to the monthly boot count. A start that found the instance already running
 // booted nothing.
 func (m *Manager) countBoot(i int, res *StartResult, err error) {
+	// A canceled wait or failed window attachment leaves the guest's boot
+	// outcome unknown. In particular, an adoption has no launcher result.
+	if errors.Is(err, errGameWindow) || errors.Is(err, context.Canceled) {
+		return
+	}
 	result := bootcount.Result(err)
 	if result == "" || (err == nil && (res == nil || !res.Launched)) {
 		return

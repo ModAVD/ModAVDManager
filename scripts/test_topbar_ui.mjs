@@ -1016,20 +1016,20 @@ async function feedbackPage(o = {}) {
   return p;
 }
 
-test('English game window and activation warnings have one sentence boundary', async () => {
+test('English game notices reflect the window result', async () => {
   const messages = JSON.parse(await readFile(new URL('../internal/i18n/locales/en/web.json', import.meta.url), 'utf8'));
   const { mod } = await load('format.js', {}, {
     document: { documentElement: {} },
     fetch: async () => ({ ok: true, json: async () => ({ language: 'en', messages }) }),
   });
-  for (const window of ['timeout', 'unavailable', 'drawn']) {
-    const text = mod.gameStatusText({ game: { window, activation_failed: true } });
-    assert.match(text, /\. Could not activate the existing window\./);
-    assert.doesNotMatch(text, /\.\./);
+  for (const [window, expected] of [
+    ['timeout', /Timed out waiting/], ['unavailable', /Could not confirm/], ['drawn', /has drawn a frame/],
+  ]) {
+    assert.match(mod.gameStatusText({ game: { window } }), expected);
   }
 });
 
-test('game notices and recent jobs keep the end reason and both window warnings', async () => {
+test('game notices and recent jobs keep the end reason and window warnings', async () => {
   const notices = [];
   const a = await load('actions.js', {
     'ui.js': { toast: item => notices.push(item), toastError: noop, copyText: noop },
@@ -1047,10 +1047,17 @@ test('game notices and recent jobs keep the end reason and both window warnings'
   assert.match(started.text, /com\.example\.game/);
   assert.match(started.text, /1 个设置步骤没成功/);
   assert.ok(started.action);
+  a.mod.notifyJob(job('cold', 'start', 3, 'done', {
+    result: { game: { window: 'drawn' }, app: { ok: true, package: 'com.example.game' }, first_boot: true, total_seconds: 27 },
+  }));
+  const clean = notices.pop();
+  assert.equal(clean.tone, 'ok');
+  assert.match(clean.text, /com\.example\.game/);
+  assert.match(clean.text, /首次初始化已完成/);
+  assert.match(clean.text, /用时 27 秒/);
   for (const [game, status] of [
     [{ window: 'timeout' }, /绘制超时/],
     [{ window: 'unavailable' }, /尚未确认/],
-    [{ window: 'drawn', activation_failed: true }, /无法激活/],
   ]) {
     a.mod.notifyJob(job('j2', 'start', 3, 'done', {
       warnings: ['setup', 'network'],
@@ -1060,13 +1067,12 @@ test('game notices and recent jobs keep the end reason and both window warnings'
     assert.equal(warning.tone, 'warn');
     assert.deepEqual(warning.text.match(/\d+ 个设置步骤没成功/g), ['2 个设置步骤没成功']);
     assert.match(warning.text, status);
-    if (game.window === 'drawn' || game.activation_failed) assert.match(warning.text, /com\.example\.game/);
+    assert.match(warning.text, /com\.example\.game/);
     assert.ok(warning.action);
   }
   for (const [game, expected] of [
-    [{ window: 'timeout', activation_failed: true }, [/绘制超时/, /无法激活/]],
-    [{ window: 'unavailable', activation_failed: true }, [/尚未确认/, /无法激活/]],
-    [{ window: 'drawn', activation_failed: true }, [/无法激活/]],
+    [{ window: 'timeout' }, [/绘制超时/]],
+    [{ window: 'unavailable' }, [/尚未确认/]],
     [{ end: 'stopped', window: 'unavailable' }, [/模拟器已退出/]],
     [{ end: 'rebooted', window: 'unavailable' }, [/Android 已重启/]],
     [{ end: 'disconnected' }, [/失去连接/]],

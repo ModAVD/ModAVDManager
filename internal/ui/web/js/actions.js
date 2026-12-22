@@ -87,11 +87,10 @@ function notify(job) {
       return toast({ tone: 'warn', title: t('{who}的游戏会话已中断', { who }), text: gameDetails(), action: activity });
     }
     if (r.app && !r.app.ok) return toast({ tone: 'warn', title: t('{who}已开机，应用未能启动', { who }), text: r.app.message, advice: r.app.advice, action: activity });
-    if (r.game?.activation_failed || (r.game?.window && r.game.window !== 'drawn')) {
+    if (r.game?.window && !drawn) {
       return toast({ tone: w ? 'warn' : 'info', title: t('应用已到前台'), text: gameDetails(), action: activity });
     }
     const title = drawn ? t('{who}已启动游戏', { who }) : t('{who}已开机', { who });
-    if (!w && drawn) return toast({ title, text: pkg });
     toast({ tone: w ? 'warn' : 'ok', title, action: w ? activity : null,
       text: [pkg, r.first_boot && t('首次初始化已完成'), r.total_seconds && t('用时 {time}', { time: dur(r.total_seconds) }), warning].filter(Boolean).join(comma()) });
   } else if (job.kind === 'components') toast({ title: t('组件补全完成'), text: t('已重新检查这台电脑。') });

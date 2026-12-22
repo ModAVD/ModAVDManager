@@ -95,11 +95,8 @@ export function gameStatusText({ game, app }) {
       default: return app?.message || t('游戏会话已中断');
     }
   }
-  const status = game.window === 'drawn' ? t('游戏窗口已绘制')
+  return game.window === 'drawn' ? t('游戏窗口已绘制')
     : game.window === 'timeout' ? t('游戏窗口绘制超时，请查看模拟器画面') : t('尚未确认游戏窗口已绘制，请查看模拟器画面');
-  if (!game.activation_failed) return status;
-  const separator = status.endsWith(stop()) ? gap() : stop() + gap();
-  return status + separator + t('无法激活已有窗口，请在桌面切回模拟器');
 }
 
 // gameImportText is one line per app imported from another instance: what moved,

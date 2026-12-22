@@ -424,8 +424,9 @@ func (s *server) startInstanceJob(i int, launch *string, game bool) (jobView, er
 	return s.startJob(kindStart, i, func(ctx context.Context, j *job, b backend) (any, error) {
 		opt.Progress = s.progressFn(j)
 		res, err := startWithSession(ctx, b, i, opt)
-		if err == nil {
-			// The boot's after-boot work has completed. Refresh the package snapshot without extending the start job.
+		if err == nil && res != nil && (res.Game == nil || !res.Game.Interrupted) {
+			// An interrupted game launch may have lost this boot's identity.
+			// Refresh only after setup is complete on the intended guest.
 			s.saveProxyPackagesAsync(b, i, packagesWait)
 		}
 		return res, err

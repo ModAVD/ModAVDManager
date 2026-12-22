@@ -2,6 +2,7 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	emuboot "modavd/internal/emu/boot"
 	emubridge "modavd/internal/emu/bridge"
@@ -87,8 +88,12 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 	return res, nil
 }
 
+// Failure to present a window says nothing about whether Android booted.
+// Keep the public launch_failed code without reporting a failed boot.
+var errGameWindow = errors.New("game window unavailable")
+
 func gameWindowError() error {
-	return errs.New(errs.LaunchFailed, "未能确认模拟器窗口，未启动游戏")
+	return errs.Wrap(errs.LaunchFailed, errGameWindow, "未能确认模拟器窗口，未启动游戏")
 }
 
 // Count before opening an app or waiting for its exit on either path.
@@ -550,7 +555,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 
 		// Preserve the outer boot lock and the optional live USB probe during this wait.
 		outcome, err := emuboot.WaitPinned(ctx, emuboot.WaitEffects{
-			Observe: func(q host.Process, changed bool) {
+			Observe: func(q host.Process, changed bool) error {
 				if q.PID != 0 && q.Created != 0 {
 					res.qemu = q
 				}
@@ -565,9 +570,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				// publishes gRPC, and Fishtank must track that exact process.
 				if changed && res.launchWindow && rt.Window == engine.WindowManager && root.CurrentPlatform().Linux() {
 					if _, ok := m.startWindowProgram(ctx, inst, q); opt.Game && !ok {
-						res.gameWindowFailed = true
+						return gameWindowError()
 					}
 				}
+				return nil
 			},
 			Watch: func(ctx context.Context, q host.Process, cancel context.CancelCauseFunc) {
 				m.watchBootProcess(ctx, i, q, cancel, false)
@@ -610,7 +616,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			i, adopted.PID)
 	})
 	if err != nil {
-		if !attempt.Waited {
+		if !attempt.Waited || errors.Is(err, errGameWindow) {
+			// The guest can continue booting. Keep its setup marker for adoption.
 			return launchedResult(res), err
 		}
 		switch err {
@@ -918,8 +925,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			res.gameBootID = bootID
 		}
 		// Recheck the recorded Fishtank against this exact QEMU after setup.
-		_, ok := m.windowProgramOf(i, &qemu)
-		res.gameWindowReady = ok && !res.gameWindowFailed
+		_, res.gameWindowReady = m.windowProgramOf(i, &qemu)
 	}
 	res.TotalSeconds = time.Since(t0).Seconds()
 	res.qemu = qemu

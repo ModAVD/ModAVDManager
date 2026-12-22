@@ -1209,7 +1209,6 @@
   "镜像默认机型": "Image default",
   "机型列表读取失败": "Could not load device profiles",
   "游戏窗口绘制超时，请查看模拟器画面": "Timed out waiting for the game to draw its window. Check the emulator window.",
-  "无法激活已有窗口，请在桌面切回模拟器": "Could not activate the existing window. Switch to the emulator on your desktop.",
   "Android 已重启，游戏启动已中断": "Android restarted while the game was opening.",
   "模拟器已退出，游戏启动已中断": "The emulator stopped while the game was opening.",
   "与游戏实例失去连接": "Lost connection to the game instance.",

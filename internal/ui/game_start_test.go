@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -51,6 +52,8 @@ type gameStartBackend struct {
 	opt   emu.StartOptions
 }
 
+func (b *gameStartBackend) RootInfo() emu.RootInfo { return emu.RootInfo{} }
+
 func (b *gameStartBackend) Start(_ context.Context, i int, opt emu.StartOptions) (*emu.StartResult, error) {
 	b.index, b.opt = i, opt
 	return nil, errs.New(errs.Canceled, "test")
@@ -72,6 +75,7 @@ func TestGameStartHTTP(t *testing.T) {
 		{"ordinary", `{"launch":"com.example.app/.Main"}`, http.StatusAccepted},
 		{"desktop", play, desktop},
 		{"no display", play, desktop},
+		{"Wayland only", play, http.StatusUnprocessableEntity},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("WAYLAND_DISPLAY", "")
@@ -82,8 +86,25 @@ func TestGameStartHTTP(t *testing.T) {
 					tc.status = http.StatusUnprocessableEntity
 				}
 			}
+			if tc.name == "Wayland only" {
+				t.Setenv("DISPLAY", "")
+				t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+				if runtime.GOOS == "linux" && HeadlessHost() {
+					t.Fatal("a Wayland desktop is not headless")
+				}
+			}
 			b := &gameStartBackend{}
-			s := &server{hub: newHub(), log: logx.Nop(), jobCtx: t.Context(), newBackend: func(*logx.Logger) backend { return b }}
+			s := &server{mgr: b, hub: newHub(), log: logx.Nop(), jobCtx: t.Context(), newBackend: func(*logx.Logger) backend { return b }}
+			if tc.body == play {
+				info := httptest.NewRecorder()
+				s.handleInfo(info, httptest.NewRequest(http.MethodGet, "/api/info", nil))
+				var data struct {
+					GameSessions bool `json:"game_sessions"`
+				}
+				if info.Code != http.StatusOK || json.Unmarshal(info.Body.Bytes(), &data) != nil || data.GameSessions != (tc.status == http.StatusAccepted) {
+					t.Fatalf("unexpected /api/info response %d %s", info.Code, info.Body)
+				}
+			}
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPost, "/api/instances/3/start", strings.NewReader(tc.body))
 			r.Header.Set("Content-Type", "application/json")
