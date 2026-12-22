@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -136,7 +137,8 @@ func ReplaceFileDurable(src, dst string) error {
 
 // RunBound owns a new process group so cancellation also stops tool children.
 func RunBound(ctx context.Context, exe string, args ...string) ([]byte, []byte, *os.ProcessState, error) {
-	cmd := posix.BoundCommand(ctx, exe, args...)
+	cmd := exec.CommandContext(ctx, exe, args...)
+	posix.BindCommand(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

@@ -3,7 +3,6 @@
 package posix
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,10 +10,9 @@ import (
 	"time"
 )
 
-// BoundCommand keeps the child and any tool helpers in a process group.
-// Callers still choose the executable, environment and output limits.
-func BoundCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, exe, args...)
+// BindCommand gives a fresh exec.CommandContext its own process group.
+// The host adapter retains ownership of creating and running the command.
+func BindCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -24,5 +22,4 @@ func BoundCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
 		return err
 	}
 	cmd.WaitDelay = 2 * time.Second
-	return cmd
 }
