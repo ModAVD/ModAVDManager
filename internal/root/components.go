@@ -24,21 +24,19 @@ import (
 // The values are fetch-components.ps1's $Components, the same as AUTO-MAS constants.py REQUIRED_COMPONENTS: change
 // them together with both and test a real download again.
 //
-// Two rules decide whether a component is there, on purpose:
+// Present is the inexpensive rule for check and components status. It checks
+// StatusFiles, plus pinned metadata for the Mac image. Mac platform tools
+// are small enough to verify in full on each check.
 //
-//   - Present (check, components status, Missing, EnsureMetadata): AUTO-MAS components.py install_status, every
-//     StatusFiles entry is a file. AUTO-MAS manages the same roots, so the two have to agree on what is missing.
-//   - Complete (components fetch: what it skips, and what it requires before and after moving a component into
-//     place): fetch-components.ps1 Test-ComponentFiles, every KeyFiles entry is a non-empty file; for a component
-//     with KeyHashes (adb) also every pinned SHA-256 and exactly one Pkg.Revision line in source.properties, equal to
-//     Version. A system image (no pins) of another revision is complete; fetch only notes the difference.
-//   - UnpackedHashes (UnpackedHashMismatch): only once, right after a download is unpacked, never by Complete or
-//     Present. For files too large to hash on the paths that run all the time (the API 37 image's system.img).
+// Complete is required for installation and before starting Mac Next. It
+// checks non-empty KeyFiles, executable bits, pinned KeyHashes and required
+// metadata. This includes the full P37 system image digest on Apple Silicon.
+// Unpinned images can still be complete at a different revision. Separate
+// UnpackedHashes apply only just after extraction.
 //
-// StatusFiles is part of KeyFiles, so what fetch leaves complete is present for check. The reverse does not hold: an
-// adb.exe without its DLLs, or another adb build, is present but not complete, and fetch sets that directory aside
-// (<dir>.incomplete-<time>, never deleted) and installs the tested one. Check cannot take the stricter rule without
-// reporting roots as broken that AUTO-MAS reports as ready.
+// A present component need not be complete. For example, adb.exe with
+// missing DLLs is present per AUTO-MAS, but fetch sets that directory aside
+// (<dir>.incomplete-<time>, never deleted) and installs the tested one.
 
 // SDKComponent is one Google component under <sdk>.
 type SDKComponent struct {
