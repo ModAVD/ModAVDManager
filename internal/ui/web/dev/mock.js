@@ -17,7 +17,7 @@
 // keywindow=old|other|paused|incompatible|… (what the emulator's window says about the key mapping), keysources=none (no
 // other emulator on this computer),
 // n=2 (only the first two instances of the scenario), portrait=0,2 (these stand upright),
-// apps=many|none (how many apps every instance has; otherwise it differs from one to the next), inside=1 (one more was installed
+// apps=many|none|unread (how many apps every instance has; otherwise it differs from one to the next), inside=1 (one more was installed
 // in Android: it is there once the list is asked for with fresh=1),
 // locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English; the instances are still the
 // mock's). window.__mockShots counts
@@ -167,7 +167,8 @@ function proxyActive(inst) {
 function proxyMark(inst) {
   if (!proxyActive(inst) || inst.status !== 'online' || inst.busy) return null;
   const s = inst._.proxy;
-  if ((db.proxyfail && inst.index === 0) || inst._.proxyErr) return { index: inst.index, tone: 'err', text: '代理连不上（名单里的应用现在断网）：127.0.0.1:7890 上没有程序在听' };
+  if ((db.proxyfail && inst.index === 0) || inst._.proxyErr) return { index: inst.index, tone: 'err', text: '无法连接代理，名单中的应用无法联网：127.0.0.1:7890 上没有程序在听', unreachable: true };
+  if (inst._.proxyNext) return { index: inst.index, tone: 'info', text: '更改将在下次开机时生效' };
   const missing = s.apps.filter((p) => !PKGS.some((k) => k.package === p)).length;
   return { index: inst.index, tone: 'ok', text: `已生效：${s.apps.length} 个应用${missing ? `（${missing} 个还没装）→ ` : ' → '}${s.server}` };
 }
@@ -1263,6 +1264,29 @@ async function handle(url, init) {
   // boss keys: Ctrl+Alt+Shift+3 stands for a key another program holds
   if (p === '/api/boss-keys') return json({ supported: true, taken: ['Ctrl+Alt+Shift+3'] });
   if (p === '/api/boss-keys/check' && method === 'POST') return json({ key: body.key === 'none' ? '' : body.key, taken: body.key === 'Ctrl+Alt+Shift+3' });
+  if (p === '/api/game-sources') {
+    await sleep(500);
+    if (db.sources === 'none') return json([]);
+    return json([{ kind: 'mumu', index: 0, installation: 'm12', edition: 'MuMu 12', name: '主号', running: true, ready: true },
+      { kind: 'mumu', index: 1, installation: 'm12', edition: 'MuMu 12', name: '小号', running: false, ready: false },
+      { kind: 'ldplayer', index: 0, installation: 'ld9', edition: '雷电模拟器 9', name: '雷电模拟器', running: false, ready: false, error_code: 5 },
+      ...(db.insts.get(Number(url.searchParams.get('target')))?.engine === 'next' ? [...db.insts.values()].filter((x) => !x.engine).map((x) => ({ kind: 'modavd', index: x.index, name: x.title, running: x.running, ready: x.booted })) : [])]);
+  }
+  if (p === '/api/game-sources/browse/end') return json({});
+  if (p === '/api/game-sources/browse' && method === 'POST') {
+    await sleep(body.package ? 400 : 1200);
+    if (body.package) {
+      return json({ '': ['files/', 'cache/', 'il2cpp/'], files: ['AssetBundles/', 'Persistent/', 'version.txt'], 'files/AssetBundles': ['a.bundle', 'b.bundle'] }[body.path || '']
+        ?.map((x) => ({ name: x.replace('/', ''), directory: x.endsWith('/') })) || []);
+    }
+    if (body.player === 'mumu' && body.source === 1) return json([]);
+    return json([[0, 1.9, 3.9], [1, 2.4, 6.8], [4, 0.1, 0]].map(([k, apk, res]) => ({ package: pkgOf(k), name: GAMES[k], ...(body.player === 'modavd' && { apk_bytes: apk * 2 ** 30, resource_bytes: res * 2 ** 30 }) })));
+  }
+  if (p === '/api/game-sources/estimate') {
+    await sleep(900);
+    const bytes = body.games.reduce((n, g) => n + (g.apk_bytes ? g.apk_bytes + g.resource_bytes : (1.9 + (g.data?.length || 0) * 3.6) * 2 ** 30), 0);
+    return json({ seconds: Math.round(bytes / (40 * 2 ** 20)) + 30 * body.games.length, bytes, speed: 41943040, speed_from: 'default' });
+  }
   if (p === '/api/proxy/suggest') {
     await sleep(200);
     return json({ server: 'socks5://10.0.2.2:7890', notes: ['代理地址取自Windows 代理设置：127.0.0.1:7890', '实例里连宿主要用 10.0.2.2，代理地址记成 socks5://10.0.2.2:7890'] });
@@ -1277,7 +1301,7 @@ async function handle(url, init) {
     const j = db.jobs.find((x) => x.id === decodeURIComponent(m[1]));
     if (!j) return errResp('not_found', `没有任务 ${m[1]}`);
     if (m[2] && method === 'POST') {
-      if (j.state === 'running' && (j.kind === 'start' || j.kind === 'components' || j.kind === 'collect-info' || j.kind === 'playstore-import' || j.kind === 'clone' || j.kind === 'disk-reclaim' || j.progress?.step === 'grace')) {
+      if (j.state === 'running' && (j.kind === 'start' || j.kind === 'components' || j.kind === 'collect-info' || j.kind === 'playstore-import' || j.kind === 'clone' || j.kind === 'import-game' || j.kind === 'disk-reclaim' || j.progress?.step === 'grace')) {
         j.state = 'canceled';
         j.finished_at = iso();
         j.error = { code: 'canceled', message: j.kind === 'start' ? '已停止等待，模拟器继续开机' : '已取消后台任务', advice: '' };
@@ -1426,7 +1450,14 @@ async function handle(url, init) {
     if (busyJob) return errResp('busy', `ModAVD 实例 ${i} 正在做别的事`, '等它做完再试');
     const f = init.body instanceof FormData ? init.body.get('apk') : null;
     if (!f) return errResp('usage', '没有收到 APK 文件');
+    await sleep(700); // the file is on its way
     const j = newJob('install', i);
+    j.target = f.name;
+    j.progress = { step: 'install', message: `实例 ${i} 正在安装 ${f.name}`, done: 0, total: 1000 };
+    if (/bad/i.test(f.name)) { // what Android answers when it was signed by someone else
+      setTimeout(() => failJob(j, 'internal', `安装 ${f.name} 失败：Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]`), 1500);
+      return json(j, 202);
+    }
     log('info', `实例 ${i} 开始安装 ${f.name}（${(f.size / 1048576).toFixed(1)} MB）`, j.id);
     setTimeout(() => {
       const pkg = 'com.example.' + (f.name.replace(/\.apk$/i, '').replace(/\W+/g, '').toLowerCase() || 'app');
@@ -1548,6 +1579,21 @@ async function handle(url, init) {
     emit('instances', list());
     return json({});
   }
+  if (act === 'import-game') {
+    if (inst.status !== 'online') return errResp('not_ready', '请先启动目标 ModAVD 实例');
+    if (busyJob) return errResp('busy', `实例 ${i} 正在做别的事`, '等它做完再试');
+    const j = newJob('import-game', i);
+    j.target = `${body.player}-${body.source} ${body.games.map((g) => [g.package, ...(g.data || [])].join('+')).join(' ')}`;
+    const at = (name, done, remaining) => () => { if (j.state === 'running') { j.progress = { step: name, message: '正在导入', done, total: 1000, remaining }; emit('job', j); } };
+    // importfail=1: the last game differs from the one that is there, unless it may be replaced
+    const wrong = db.importfail && !body.games.at(-1).overwrite;
+    const good = (wrong ? body.games.slice(0, -1) : body.games).map((g) => ({ package: g.package, apk_bytes: 1, resource_bytes: 1 }));
+    run(j, [[300, at('precheck', 0)], [900, at('copy', 120, 42)], [1500, at('copy', 430, 27)], [1500, at('copy', 760, 12)], [1500, at('install', 900)], [1200, () => {
+      if (j.state !== 'running') return;
+      if (wrong) { j.result = good; failJob(j, 'already_exists', '目标已有不同的安装包，请启用覆盖导入或另选实例'); } else finishJob(j, good);
+    }]]);
+    return json(j, 202);
+  }
   if (act === 'proxy' && method === 'GET') return json(proxyView(inst));
   if (act === 'proxy' && method === 'PUT') {
     if (body.enabled == null && body.server == null && body.apps == null) return errResp('usage', '没有要改的设置', '至少给出 enabled、server、apps 中的一项');
@@ -1578,7 +1624,8 @@ async function handle(url, init) {
     setProxy(inst, s);
     emit('instances', list());
     emit('proxy', marks());
-    const applied = inst.status === 'online' ? (proxyActive(inst) ? 'now' : 'off') : inst.running ? 'booting' : proxyActive(inst) ? 'next_boot' : 'off';
+    inst._.proxyNext = inst.engine === 'next' && inst.running; // it takes the change at its next start
+    const applied = inst.engine === 'next' ? 'next_boot' : inst.status === 'online' ? (proxyActive(inst) ? 'now' : 'off') : inst.running ? 'booting' : proxyActive(inst) ? 'next_boot' : 'off';
     log('info', `已写入实例 ${i} 的按应用走代理：${s.enabled ? '开' : '关'}，${s.server || '没有地址'}，${s.apps.length} 个应用`);
     return json(proxyView(inst, applied, notes));
   }
@@ -1586,7 +1633,7 @@ async function handle(url, init) {
     if (db.inside && !inst._.added && inst.status === 'online' && url.searchParams.get('fresh') === '1') {
       setTimeout(() => { inst._.added = [{ package: 'com.example.inside', name: '示例商店应用', system: false, icon: iconOf(60) }]; emit('apps', { index: i }); }, 900);
     }
-    return json({ apps: appsOf(inst), at: iso() });
+    return json(db.apps === 'unread' ? { apps: [], at: '' } : { apps: appsOf(inst), at: iso() });
   }
   if (act === 'launch' && method === 'POST') {
     if (inst.status !== 'online') return errResp('unsupported', `ModAVD 实例 ${i} 没有在运行`);
@@ -1686,6 +1733,8 @@ export function install(scenario, params) {
   db.keymap = keymapMock({ window: params.get('keywindow') || '', sources: params.get('keysources') !== 'none' });
   db.realLocale = params.get('locale') === 'real';
   db.apps = params.get('apps') || '';
+  db.sources = params.get('sources') || '';
+  db.importfail = params.get('importfail') === '1';
   db.inside = params.get('inside') === '1';
   serveIcons();
   const view = params.get('view');

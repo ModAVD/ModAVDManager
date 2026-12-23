@@ -172,11 +172,11 @@ async function notify(job) {
 }
 
 // onErr: what to do when the server refuses at once (default: a toast with its message and advice)
-async function run(i, kind, body, onErr = toastError) {
+async function run(i, kind, body, onErr = toastError, opt = undefined) {
   S.pending[i] = body?.grace ? 'grace' : kind;
   update();
   try {
-    const job = await api.post(`/api/instances/${i}/${kind}`, body);
+    const job = await api.post(`/api/instances/${i}/${kind}`, body, opt);
     const seen = S.jobs.get(job.id);
     if (seen && seen.state !== 'running') notify(seen); // the stream was faster than the response
     else {
@@ -257,10 +257,19 @@ export const resumeCreate = (i) => run(i, 'resume', {});
 
 export const importGames = (i, source, games) => run(i, 'import-game', { ...source, games });
 
+// installing an APK: until the server has the whole file there is no task yet, and it can be stopped
+const sending = new Map(); // index -> {name, stop}
+export const sendingOf = (i) => sending.get(i);
 export async function install(i, file) {
+  if (sending.has(i)) return;
+  const request = new AbortController();
   const fd = new FormData();
   fd.append('apk', file, file.name);
-  await run(i, 'install', fd);
+  sending.set(i, { name: file.name, stop: () => request.abort() });
+  try { await run(i, 'install', fd, toastError, { signal: request.signal }); } finally {
+    sending.delete(i);
+    update();
+  }
 }
 
 // 释放空间 is the whole manual reclaim (boot if needed, trim and wait, shut down, compact, back the same way); the page asks

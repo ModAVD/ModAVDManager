@@ -83,8 +83,16 @@ export function discard(i) {
 
 // At every news about the instances. What is left of ones that are gone goes: a new one may get the number
 export function keepOnly(indexes) {
-  for (const i of all.keys()) if (!indexes.includes(i)) all.delete(i);
+  for (const x of [all, drafts]) for (const i of x.keys()) if (!indexes.includes(i)) x.delete(i);
   for (const inst of S.list?.instances || []) if (all.has(inst.index)) prune(inst);
+}
+
+// A page that saves with a request of its own keeps its changes here, as {what: value}, for the same reasons.
+const drafts = new Map(); // index -> {page: its changes}
+export const draftOf = (i, page) => drafts.get(i)?.[page] || {};
+export function keepDraft(i, page, changes) {
+  drafts.set(i, { ...drafts.get(i), [page]: changes });
+  update();
 }
 
 // patch: change settings at once. The answer's instance is on the page before the next event brings it.

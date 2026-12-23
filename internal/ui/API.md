@@ -213,8 +213,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/instances/{i}/apps` | `?fresh=1`（可选） | `{"apps":[{"package","name","system","icon"?}],"at","reading"}`：实例里有桌面入口的应用（用户 0），第三方的和系统的都有，不含 ModAVD 自带的桌面、输入法和应用安装器。`name` 跟随安卓的语言，没有名字时是包名；`system` 是系统应用；`icon` 是图标图片的 SHA-256，取不到图标时没有这个字段。第三方在前、系统在后，各自按名字排。总是立即返回存着的名单，没开机也一样；从没取过时 `apps` 是 `[]`、`at` 是 `""`，否则 `at` 是取的时间（RFC 3339）。管理器在开机任务、装 APK、导入游戏做完后在后台取一次；实例开着而这次开机还没取过时（例如命令行开的机），这个请求也会触发一次。在安卓里安装或卸载的应用不会自动进名单：带 `fresh=1` 时，开着的实例在后台重新取一次（同一台正在取，或 3 秒内取过的不重复取），返回的仍是存着的名单。`reading` 为 `true` 表示后台正在取，返回的名单可能还是旧的；取完（名单没变、没取到也算）发 `apps` 事件。名单变了也发 `apps` 事件。取不到时保留旧的，不影响任务结果。实例不存在回 404。 |
 | POST | `/api/instances/{i}/launch` | `{app: "<包名>[/<Activity>]"}` | `{"instance", "app"}`：在开着的实例里打开应用，等它到前台（最多 30 秒）才返回，同 `modavd launch`；`app` 和 `StartResult` 的 `app` 一样，应用打不开也是 200，看 `app.ok`。只打开应用：不开机，不重做开机后的设置，也不改变窗口（无头的照样无头）。不建任务，请求断开就不再等。`app.code` 是 `app_not_installed` 时，在后台重新取一次应用名单。名字不对回 400 `invalid_argument`；实例没开机回 422 `unsupported`；正在开机、关机或有别的任务回 409 `busy` |
 | GET | `/api/app-icons/{hash}` | | `image/png`，144×144。`hash` 取自上面的 `icon`（64 位小写十六进制），其余一律 404。内容由地址决定，`Cache-Control: private, max-age=31536000, immutable`。自适应图标是铺满的方图，圆角由页面裁 |
-| GET | `/api/proxy/suggest` | | `{"server","notes"}`：这台电脑的代理设置（同 `modavd proxy --server auto`），换成实例里看到的地址，设置没说是 SOCKS5 时探测协议；`notes` 说取自哪里。没设代理回 502 `proxy_unavailable` |
-| POST | `/api/proxy/probe` | `{server}` | `{"server","host_addr","kind","udp","udp_error","notes"}`：在这台电脑上探测这个地址：是 SOCKS5 还是 HTTP 代理，SOCKS5 再经它发一个 DNS 查询试 UDP。`server` 换成实例里看到的地址（`127.0.0.1`、`localhost` 记成 `10.0.2.2`），协议换成探测到的，`notes` 说改了什么。连不上回 502 `proxy_unavailable` |
+| GET | `/api/proxy/suggest` | | `{"server","notes","auth_dropped"}`：这台电脑的代理设置（同 `modavd proxy --server auto`），换成实例里看到的地址，设置没说是 SOCKS5 时探测协议；`notes` 说取自哪里。`auth_dropped` 为 `true` 表示设置里有账号密码，`server` 不带它们（按应用走代理不支持要认证的代理）。没设代理回 502 `proxy_unavailable` |
+| POST | `/api/proxy/probe` | `{server}` | `{"server","host_addr","kind","udp","udp_error","notes"}`：在这台电脑上探测这个地址：是 SOCKS5 还是 HTTP 代理，SOCKS5 再经它发一个 DNS 查询试 UDP。`server` 换成实例里看到的地址（`127.0.0.1`、`localhost` 记成 `10.0.2.2`），协议换成探测到的，`notes` 说改了什么。连不上回 502 `proxy_unavailable`；SOCKS5 代理要账号密码时带 `details.reason` = `proxy_auth`（上一行和 PUT 探测时同样） |
 | POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"pictures"\|"downloads"\|"collect-info"\|"homepage"\|"uncertified", index?, job?}` | `{}`，用系统文件管理器打开目录。Linux x64 需要桌面环境和 `xdg-open`，缺少时返回 `unsupported`。`pictures` 是当前用户的「图片」文件夹，截图存在那里。`downloads` 是「下载」文件夹，页面导出的按键方案和宏由窗口存在那里，找不到时 404 `not_found`。`homepage` 用默认浏览器打开固定的项目主页，`uncertified` 同样打开固定的 Google 设备登记页面（Windows 和支持上述操作的 Linux）。`collect-info` 按已完成的收集问题信息任务 `job` 打开问题包所在目录。请求不能指定路径或网址 |
 | GET | `/api/components` | 可选查询参数 `engine` | `{"root","components":[…],"play_store":PlayStoreStatus}`：组件状态；`components` 最后一项是可选的 Google Play 商店的概要（`id` 为 `play-store`，`optional: true`，五个文件都在就是 `installed`），`play_store` 是它的细节，见下。`engine=next` 时 `components` 换为新引擎的组件表，`play_store` 是新引擎系统镜像自带商店的状态（多一个 `engine: "next"`，见下「引擎」）；不带参数时和以前完全一样 |
 | GET | `/api/components/legacy` | | `{"root","blocked","instances":[…],"items":[…],"bytes"}`：0.51 预览版留下的旧组件（Android 17 调试版系统镜像和 `playstore-next`）。`blocked` 为 true 时 `instances` 是还在用调试版镜像的实例编号，`items` 为空、不列。`items` 每项 `{"id","name","path","bytes"}`：`id` 为 `system-image` 或 `play-store`，`path` 相对根目录，`bytes` 是目录里普通文件的实际大小（不跟随链接），`bytes` 是合计 |
@@ -393,11 +393,12 @@ data: {}                    每 15 秒
 用 `PUT` 传 `{"enabled":false,"server":""}` 清除代理地址并关闭代理，保留应用名单，等同于 `modavd proxy <i> --clear`（或 `--server=`）。只传 `{"enabled":false}` 会保留地址。代理仍开着时不能把地址设为空。
 
 - `applied`：GET 是 `""`；PUT 是 `now`（客体里已生效）、`failed`（客体没接受，`error` 说为什么）、`booting`（正在开机，开完马上生效）、`next_boot`（没开机）、`off`（关了，客体里不留它的程序和规则）。
-- `ProxyMark` 是 `{"index","tone","text"}`：
+- `ProxyMark` 是 `{"index","tone","text","unreachable"?}`：
   - `ok`：客体里的程序在跑、规则就位，代理通着。
   - `warn`：规则缺了几条、正在补；或者客体最近一次经代理的连接没成功，但这台电脑上能连到代理（可能是目标本身没回应）；或者这次没问到客体（adb、su 没回应）。
   - `err`：名单里的应用现在断网或直连：客体里没有它在跑、规则挂不上，或者代理连不上（客体最近一次连接失败，这台电脑上也连不上）。
   - `text` 是给人看的一句话。
+  - `unreachable`：`true` 表示名单里的应用断网是因为代理连不上（这台电脑上也连不上）；其他情况没有这个字段。
 - 卡片的标记：页面连着时，服务每 30 秒问一次每个开着这个设置、已开机的实例（一条 root 命令），实例的状态或设置一变就马上问；正在开机、关机或做开机后设置的不问。GET、PUT 的结果也会更新标记。
 - 没开机的实例没有 `ProxyMark`：页面按 `InstanceInfo.app_proxy`（只读配置的概要）显示「下次开机生效」。
 

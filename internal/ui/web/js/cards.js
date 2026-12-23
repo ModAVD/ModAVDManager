@@ -16,13 +16,13 @@ import * as A from './actions.js';
 import * as ui from './ui.js';
 import { bootGate, bootGateFetch, bootGateHint, openBootGate } from './bootgate.js';
 import { openDelete } from './delete.js';
-import { openProxy, markOf } from './proxy.js';
+import { markOf } from './proxy.js';
 import { zoomed, zoomIn, zoomOut, initZoom, dress, undress, dropStill, refresh, ratioOf, tap } from './zoom.js';
 import * as panels from './panels.js';
 import { desk, arrange, sorted, DRAFT } from './desk.js';
 import { autoLayout, focusLayout, GAP } from './grid.js';
 import { startOrRestore, initApkInput } from './inst-rows.js';
-import { paneAt, togglePane } from './pane.js';
+import { openPane, paneAt, togglePane } from './pane.js';
 import { keepApps } from './apps.js';
 import { makeDeck, updateDeck } from './deck.js';
 
@@ -296,7 +296,7 @@ function makeCard(i) {
   c.screen = h('div', { class: 'screen', role: 'button', onclick: onScreen, onkeydown: onKeys(onScreen) }, c.land.el, c.img, c.sun, c.prog, c.peek);
 
   c.title = h('h2', { class: 'card-title', id: `card-t-${i}` });
-  c.pmark = markButton(icon('cat'), () => openProxy(i));
+  c.pmark = markButton(icon('cat'), () => openPane({ id: i, page: 'proxy' }));
   c.nmark = mark('14', T.card.a14);
   c.umark = mark(icon('unknown'), T.card.engine);
   c.kmark = mark('K', T.card.ksu);

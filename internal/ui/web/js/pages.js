@@ -17,6 +17,9 @@ import { bridge } from './pane-bridge.js';
 import { keymap } from './pane-keymap.js';
 import { keymapVendor } from './pane-keymap-vendor.js';
 import { keymapMacro } from './pane-keymap-macro.js';
+import { apps } from './pane-apps.js';
+import { importing } from './pane-import.js';
+import { proxy } from './pane-proxy.js';
 
 export const PAGES = {
   inst: settings,
@@ -36,4 +39,7 @@ export const PAGES = {
   'inst.play': play,
   'inst.gles': gles,
   'inst.bridge': bridge,
+  'inst.apps': apps,
+  'inst.import': importing,
+  'inst.proxy': proxy,
 };

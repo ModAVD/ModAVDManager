@@ -12,6 +12,12 @@ const lists = new Map(); // index -> {apps, boot (the one they were asked in), o
 // (not before), waits, sent (requests so far), read (the last of them answered with no reading of the guest under way)}
 
 export const appsOf = (i) => lists.get(i)?.apps || [];
+// what is known of them: 'ing' (being read), 'bad' (that did not work, it is tried again), 'none' (nobody has read them yet: it
+// has not run since the manager can do that), or '' (they are what appsOf says)
+export function appsState(i) {
+  const { asking, reading, bad, at } = lists.get(i) || {};
+  return bad ? 'bad' : at ? '' : asking || reading || at == null ? 'ing' : 'none';
+}
 const has = (i, pkg) => appsOf(i).some((x) => x.package === pkg);
 export const appName = (i, pkg) => appsOf(i).find((x) => x.package === pkg)?.name || pkg;
 
@@ -35,13 +41,13 @@ async function load(i, list, boot) {
   Object.assign(list, { asking: true, old: false, fresh: false });
   const n = ++list.sent;
   try {
-    const res = await api.get(`/api/instances/${i}/apps${query}`);
-    list.apps = res.apps || [];
-    if (!res.reading) list.read = n;
+    const got = await api.get(`/api/instances/${i}/apps${query}`);
+    Object.assign(list, { apps: got.apps || [], at: got.at || '', reading: !!got.reading, bad: false });
+    if (!got.reading) list.read = n;
     list.next = 0;
     if (boot != null) list.boot = boot;
   } catch {
-    Object.assign(list, { old: true, next: Date.now() + RETRY_MS });
+    Object.assign(list, { old: true, bad: true, next: Date.now() + RETRY_MS });
   }
   list.asking = false;
   for (const look of [...list.waits]) look();

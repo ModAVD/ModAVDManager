@@ -14,6 +14,8 @@ const PLANS = {
     steps: [{ text: T.step.new1, at: 0.04, grow: 12 }, { text: T.step.new2, at: 0.76, grow: 50 }, { text: T.step.new3, at: 0.88, grow: 22 }, { text: T.step.new4, at: 1, grow: 16 }],
     names: { queued: 0, create: 0, launch: 1, boot: 1, create_stop: 3, done: 3 }, other: 2, texts: { queued: T.step.wait },
   },
+  // the file goes to the server first; the task begins when it is there
+  install: { steps: [{ text: T.step.send, at: 0.5 }, { text: T.step.setup, at: 1 }], names: { install: 1, done: 1 }, other: 1 },
   // several games are copied and installed in turn, so there is one segment and only its words change
   'import-game': { steps: [{ text: '', at: 1 }], texts: { precheck: T.step.prep, start: T.step.prep, estimate: T.step.prep, copy: T.step.copy, install: T.step.install } },
   components: { steps: [{ text: T.step.get, at: 0.9 }, { text: T.step.verify, at: 0.97 }, { text: T.step.unzip, at: 1 }], names: { downloading: 0, verifying: 1, extracting: 2, done: 2 }, other: 0 },

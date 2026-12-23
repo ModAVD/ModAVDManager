@@ -13,9 +13,9 @@ import { label, shortBytes } from './format.js';
 import * as A from './actions.js';
 import { openPane } from './pane.js';
 import { bootGate, bootGateFetch, bootGateHint } from './bootgate.js';
-import { viewState, look, HOLDS } from './cardlook.js';
-import { openProxy, markOf } from './proxy.js';
-import { changed } from './edits.js';
+import { viewState, look, appsLook, HOLDS } from './cardlook.js';
+import { markOf } from './proxy.js';
+import { changed, draftOf } from './edits.js';
 
 const $apk = () => document.getElementById('apkInput');
 
@@ -28,13 +28,19 @@ export function initApkInput() {
   });
 }
 
-// 安装 APK…, here and in the menu of the row of apps
-export function apkItem(inst, v) {
-  const off = inst.status !== 'online';
-  return { label: T.menu.apk, icon: 'apk', disabled: !!v.held || off || v.kind === 'install', title: off ? T.card.apkOff : '', run: () => pickApk(inst.index) };
+// noApk: why no APK can be installed now, '' when one can
+export function noApk(inst, v = viewState(inst)) {
+  if (inst.status !== 'online') return T.card.apkOff;
+  return v.held || v.key === 'stopping' ? T.menu.wait : v.kind || inst.busy ? T.menu.taken : '';
 }
 
-function pickApk(i) {
+// 安装 APK… in the menu of the row of apps
+export function apkItem(inst, v) {
+  const why = noApk(inst, v);
+  return { label: T.menu.apk, icon: 'apk', disabled: !!why, title: why, run: () => pickApk(inst.index) };
+}
+
+export function pickApk(i) {
   $apk().dataset.index = String(i);
   $apk().click();
 }
@@ -58,19 +64,9 @@ export function stateOf(inst) {
 // ---- the large buttons on top
 export function quickRows(inst) {
   const i = inst.index;
-  const { v, held, taken, off } = stateOf(inst);
-  const online = inst.status === 'online';
-  const gate = bootGate(inst);
   return [
-    { key: 'apps', icon: 'apk', label: T.page.apps, items: [
-      { ...apkItem(inst, v), hint: online ? '' : T.menu.on },
-      S.info?.game_sessions && can(inst, 'boot') && { label: T.menu.play, icon: 'screen',
-        disabled: off || !!inst.busy || !!inst.bridge_recovery || !!gate,
-        hint: inst.bridge_recovery ? T.menu.mended : bootGateHint(gate),
-        run: async () => (await import('./play.js')).openGame(inst) },
-    ].filter(Boolean) },
-    !!S.list?.game_import_supported && { key: 'import', icon: 'import', label: T.page.import, disabled: !online || taken,
-      title: !online ? T.menu.importOff : taken ? T.menu.taken : '', run: async () => (await import('./game-import.js')).openGameImport(i) },
+    { key: 'apps', icon: 'apk', label: T.page.apps, page: 'apps' },
+    !!S.list?.game_import_supported && { key: 'import', icon: 'import', label: T.page.import, page: 'import' },
     { key: 'log', icon: 'file', label: T.page.log, page: 'log' },
     { key: 'folder', icon: 'folder', label: T.act.folder, run: () => A.openFolder('instance', i) },
   ].filter(Boolean);
@@ -92,8 +88,8 @@ export function moreRows(inst, read = {}) {
     S.list?.keymap_supported && can(inst, 'keymap') && { key: 'keymap', icon: 'keymap', label: T.page.keymap, value: read.scheme,
       disabled: taken, title: taken ? T.menu.taken : '', page: 'keymap' },
     can(inst, 'appProxy') && { key: 'proxy', icon: 'cat', label: T.page.proxy,
-      value: markOf(inst)?.tone === 'err' ? T.val.broken : proxy?.enabled ? T.unit.apps(proxy.apps || 0) : T.val.off,
-      title: engineCapsOf(inst)?.proxy_next_boot ? T.menu.proxyLater : '', run: () => openProxy(i) },
+      value: markOf(inst)?.unreachable ? T.val.broken : proxy?.enabled ? T.unit.apps(proxy.apps || 0) : T.val.off,
+      dirty: Object.keys(draftOf(i, 'proxy')).length > 0, page: 'proxy' },
     (can(inst, 'compact') || canGrow(inst)) && { key: 'disk', icon: 'disk', label: T.page.disk,
       value: used >= 0 ? T.card.disk(shortBytes(used)) : '', dirty: edited.includes('data_limit'), page: 'disk' },
     can(inst, 'change') && (inst.boss_key || read.boss) && { key: 'boss', icon: 'eyeOff', label: T.page.boss, value: inst.boss_key || T.val.noKey, page: 'boss' },
@@ -125,6 +121,14 @@ export function systemRows(inst) {
 const rootNote = (state) => (state.unreadable ? T.root.unread : state.settings_invalid ? (state.cleanup_pending ? T.root.wrongLeft : T.root.wrong)
   : state.blocked ? T.menu.ksu : state.cleanup_pending ? T.root.leftNote : ''); // without KernelSU no start takes anything back
 
+// the card's look, with what keeps this computer from starting it
+function lookOf(inst, v) {
+  const gate = bootGate(inst);
+  return look(inst, v, { gate: gate && { fetch: bootGateFetch(gate), why: bootGateHint(gate) } });
+}
+// what 打开 of one of its apps does now, and why not: the same as on the card (cardlook.js)
+export const appsNow = (inst) => { const v = viewState(inst); return appsLook(inst, v, lookOf(inst, v)) || { act: '', why: '' }; };
+
 // ---- the two buttons at the end
 
 // The left one: 后台开机 while the instance is off, 强制关机 while it is not.
@@ -139,8 +143,7 @@ export function powerRow(inst) {
     return { force: true, disabled: held || !running || (v.key === 'stopping' && !selfClosing), title: '', run: () => A.stop(inst.index, true) };
   }
   // the same judgment as the card's 开机. While the bridge has to be put back first, only the card's button does it
-  const gate = bootGate(inst);
-  const { power } = look(inst, v, { gate: gate && { fetch: bootGateFetch(gate), why: bootGateHint(gate) } });
+  const { power } = lookOf(inst, v);
   const mend = !!inst.bridge_recovery && !inst.bridge_retry;
   const disabled = power.act !== 'start' || !!power.off || mend;
   return { force: false, disabled, title: !disabled ? T.card.bareWhy : power.why || (inst.legacy_next_image ? T.card.old : mend ? T.menu.mended : T.menu.taken),

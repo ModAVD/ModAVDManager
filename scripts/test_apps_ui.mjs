@@ -147,7 +147,7 @@ const saved = async () => { server.sent.length = 0; pass(300); await settle(); r
 beforeEach(async () => {
   for (let x; (x = told()[0]); ) dropReceipt(Number(x.key.slice(4)));
   page.querySelector('.menu')?.remove();
-  Object.assign(S, { jobs: new Map(), pending: {}, check: null });
+  Object.assign(S, { jobs: new Map(), pending: {}, check: null, conn: 'open' });
   Object.assign(server, { apps: {}, sent: [], asked: [], answer: null, fresh: null, reading: false });
   document.activeElement = page;
   await show(inst(9)); // the others are gone, with what was chosen for them

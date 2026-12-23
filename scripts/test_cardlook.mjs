@@ -149,7 +149,11 @@ test('jobs that have the instance to themselves', () => {
 test('installing an app or importing a game leaves the instance usable', () => {
   job('install', { progress: { step: 'install', done: 0, total: 1000 } });
   const s = see(online());
-  assert.deepEqual([s.st, s.sub, s.progress.text, ...does(s)], ['on', '正在安装 APK', '正在安装 APK', 'stop-soon', 'view', 'view']);
+  assert.deepEqual([s.st, s.sub, s.progress.text, ...does(s)], ['on', '正在安装 APK', '安装', 'stop-soon', 'view', 'view']);
+  S.jobs.clear();
+  S.pending[3] = 'install'; // the file is still on its way to the server
+  assert.deepEqual([see(online()).sub, see(online()).progress.text, see(online()).progress.steps], ['正在安装 APK', '传输文件', ['传输文件', '安装']]);
+  delete S.pending[3];
 });
 
 test('the picture: on its way, cannot be read, there', () => {

@@ -24,7 +24,7 @@ async function harness() {
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
     'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop, openDialog: noop, inDialog: () => false },
     'delete.js': { openDelete: noop },
-    'proxy.js': { openProxy: noop, markOf: noop },
+    'proxy.js': { markOf: noop },
     'zoom.js': zoomStub(),
     'panels.js': { openActivity: noop, runCheck: noop },
     'land.js': { landscape: noop },
@@ -201,7 +201,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function pageHarness({ nextCaps, diagnostics = true, running = true, get, onCreateBatch = () => {}, notifyJob = () => {}, config, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, stopSoon = () => {}, resumeCreate = () => {}, realActions = false, post } = {}) {
+async function pageHarness({ nextCaps, diagnostics = true, running = true, get, onCreateBatch = () => {}, notifyJob = () => {}, config, requestAnimationFrame = () => {}, markOf = () => null, openViewer = () => {}, start = () => {}, stop = () => {}, stopSoon = () => {}, resumeCreate = () => {}, realActions = false, post } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [], activity = [], acted = [], lights = new Map();
   const noop = () => {};
   // an action a card may ask for that has no option of its own: noted down as [name, ...arguments]
@@ -257,7 +257,7 @@ async function pageHarness({ nextCaps, diagnostics = true, running = true, get, 
       cancelCreate: act('cancelCreate'), cancelJob: act('cancelJob'), exportLogs: act('exportLogs'), restoreBridge: act('restoreBridge') },
     // the picture under the screenshot: how far it is lit is what a test reads
     'land.js': { landscape: () => { const el = h('svg', { class: 'land' }); return { el, light: p => lights.set(el, p) }; } },
-    'proxy.js': { openProxy, markOf },
+    'proxy.js': { markOf },
     'zoom.js': zoomStub(openViewer),
     // where 问题反馈 is opened at: [job, inst] (a task id; an instance number for a 新建失败 with no task)
     'panels.js': { openActivity: (job, inst) => activity.push([job ?? null, inst ?? null]), runCheck: noop },
@@ -408,9 +408,8 @@ test('cards have no Google Play Store mark', async () => {
 // letter, a number or one icon, no words; the meaning is in title and aria-label. The proxy mark is the cat head
 // alone, and looks like the other marks unless something is wrong.
 test('the proxy mark is a cat-head button without words; only a problem gives it a state colour', async () => {
-  const opened = [];
   let mark = { tone: 'ok', text: '已生效：2 个应用 → socks5://10.0.2.2:7890' };
-  const h = await pageHarness({ markOf: () => mark, openProxy: i => opened.push(i) });
+  const h = await pageHarness({ markOf: () => mark });
   const proxied = { ...h.inst, status: 'online', running: true, app_proxy: { enabled: true, server: 's', apps: 2 } };
   const c = h.makeCard(proxied);
   assert.equal(c.pmark.hidden, false);
@@ -421,9 +420,6 @@ test('the proxy mark is a cat-head button without words; only a problem gives it
   assert.equal(iconOf(c.pmark), 'cat');
   assert.equal(tip(c.pmark), '正在使用应用代理');
   assert.equal(c.pmark.getAttribute('aria-label'), '正在使用应用代理');
-  // still a button: a click opens the dialog of this instance
-  c.pmark.dispatch('click');
-  assert.deepEqual(opened, [3]);
   // every tone markOf gives: ok and info are plain; whatever is not simply working says what it is
   for (const [tone, text, cls, says] of [['info', '正在读取状态', 'mk', '应用代理：正在读取状态'], ['warn', 'UDP 没试通', 'mk tone-warn', '应用代理：UDP 没试通'],
     ['err', '代理连不上', 'mk tone-err', '应用代理：代理连不上'], ['ok', '已生效', 'mk', '正在使用应用代理']]) {

@@ -9,6 +9,7 @@ import { initGrid, renderGrid, act, moreOf } from './cards.js';
 import { desk, adopt } from './desk.js';
 import { loadPageState } from './pagestate.js';
 import { initArrange, openLayout } from './arrange.js';
+import { initDrop } from './drop.js';
 import { initMulti, updateMulti, isPicking, leavePicking, batchButton } from './multi.js';
 import { mountStatusLine } from './statusline.js';
 import { isStale } from './notices.js';
@@ -21,7 +22,6 @@ import { openDelete } from './delete.js';
 import { initPane, openPane, updatePane } from './pane.js';
 import { PAGES } from './pages.js';
 import { openComponentFetch } from './diagnostics.js';
-import { openProxy } from './proxy.js';
 import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip } from './panels.js';
 import { zoomIn, zoomed } from './zoom.js';
 import { loadUpdate, onUpdate, renderUpdatePill } from './update.js';
@@ -86,12 +86,13 @@ addEventListener('pointerdown', () => document.documentElement.classList.remove(
 
 initUI();
 A.setOnStartQueued((inst) => {
-  void maybeShowClassicHint(inst, async (i) => (await import('./game-import.js')).openGameImport(i));
+  void maybeShowClassicHint(inst, (i) => openPane({ id: i, page: 'import' }));
 });
 // a blocked 开机's way out (bootgate.js): the 组件 page, the new engine's download, or a toast
 setBootGateOpeners({ openComponents, openComponentFetch, toast });
 initGrid($('grid'));
 initArrange($('grid'), () => isPicking() || zoomed() != null);
+initDrop($('grid'));
 $('layoutBtn').onclick = () => openLayout($('layoutBtn'));
 // How the user has his cards is known before the first one is drawn (?view=auto | free | list for screenshots, not saved)
 let arranged = false;
@@ -202,13 +203,13 @@ function render() {
   status.update();
 
   // ?open=create | components | check (the old name of components) | feedback | activity | update | settings:<i> (&field=memory_mb:
-  // at that setting, &page=ksu: that page of it) | delete:<i> | keymap:<i> | proxy:<i> | viewer:<i> | logs:<i>  (deep links, screenshots)
+  // at that setting, &page=ksu: that page of it) | delete:<i> | keymap:<i> | apps:<i> | import:<i> | proxy:<i> | viewer:<i> | logs:<i>  (deep links, screenshots)
   if (!opened && list) {
     opened = true;
     const [k, a] = (params.get('open') || '').split(':');
     const i = Number(a);
     const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => (params.get('page') && openPane({ id: i, page: params.get('page') })) || openPane({ id: i, field: params.get('field') || '' }), delete: () => openPane({ id: i, field: 'delete' }) || openDelete(i),
-      keymap: () => openPane({ id: i, page: 'keymap' }), proxy: () => openProxy(i), viewer: () => zoomIn(i), logs: () => openPane({ id: i, page: 'log', field: params.get('kind') || '' }) }[k];
+      keymap: () => openPane({ id: i, page: 'keymap' }), apps: () => openPane({ id: i, page: 'apps' }), import: () => openPane({ id: i, page: 'import' }), proxy: () => openPane({ id: i, page: 'proxy' }), viewer: () => zoomIn(i), logs: () => openPane({ id: i, page: 'log', field: params.get('kind') || '' }) }[k];
     if (fn) setTimeout(fn, 30);
   }
 }

@@ -221,7 +221,7 @@ export function collect(does, now = Date.now()) {
     const cancel = power.off ? null : power.act === 'stop' && v.key === 'starting' ? act('cancel' + index, T.act.cancelBoot, () => does.stop(index), T.act.cancel)
       : power.act === 'cancel-create' ? act('cancel' + index, T.act.cancelNew, () => does.cancelCreate(index), T.act.cancel)
         : job && (power.act === 'cancel-job' || v.kind === 'import-game') ? act('cancel' + index, T.act.cancel, () => does.cancelJob(job.id)) : null;
-    add('doing', 'busy', { key: 'busy' + index, inst: index, batch: v.kind === 'create' ? v.job?.batch_id : undefined, verb: !job && v.key in T.strip.group ? v.key : '', title: job ? taskName(job, inst) : label(inst), word: s.progress.text, progress: s.progress, acts: cancel ? [cancel] : [] });
+    add('doing', 'busy', { key: 'busy' + index, inst: index, batch: v.kind === 'create' ? v.job?.batch_id : undefined, verb: !job && v.key in T.strip.group ? v.key : '', title: job ? taskName(job, inst) : v.kind === 'install' ? taskName({ kind: v.kind }, inst) : label(inst), word: s.progress.text, progress: s.progress, acts: cancel ? [cancel] : [] });
   }
   joinSoon(out, does);
 

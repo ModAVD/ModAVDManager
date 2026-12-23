@@ -152,6 +152,7 @@ const app = document.body = new Element('body');
 const box = new Element('main');
 const grid = new Element('div');
 const host = new Element('aside');
+document.documentElement = new Element('html');
 app.append(box, host);
 box.append(grid);
 host.setAttribute('id', 'pane');
@@ -244,7 +245,7 @@ beforeEach(async () => {
   closePane();
   for (const i of [0, 1, 2, 3]) edits.discard(i);
   for (const x of collect({}).filter((q) => q.key.startsWith('told'))) dropReceipt(Number(x.key.slice(4)));
-  Object.assign(S, { jobs: new Map(), pending: {}, check: null, info: null, components: { kernelsu: { install_supported: true, ready: true } }, proxyMarks: {} });
+  Object.assign(S, { jobs: new Map(), pending: {}, check: null, conn: 'open', info: null, components: { kernelsu: { install_supported: true, ready: true } }, proxyMarks: {} });
   Object.assign(server, { sent: [], refuse: {}, answer: { 'GET /api/instances/0/keymap': { enabled: true, activeProfileId: 'a', profiles: [{ id: 'a', name: '基建' }] } } });
   opened = null;
   steps.length = 0;
@@ -374,7 +375,10 @@ test('Android 14: KernelSU, Play Store and OpenGL ES instead of what only the ne
   await change(0, { kernelsu: false, kernelsu_partial: true, play_store: false, play_store_partial: true });
   assert.deepEqual(['KernelSU', 'Play 商店'].map(value), ['未启用', '安装不完整']);
   await change(0, ON);
-  S.proxyMarks = { 0: { index: 0, tone: 'err', text: 'x' } };
+  S.proxyMarks = { 0: { index: 0, tone: 'err', text: 'x' } }; // something else is wrong with it: its page says what
+  await change(0, {});
+  assert.equal(value('应用代理'), '2 个应用');
+  S.proxyMarks = { 0: { index: 0, tone: 'err', text: 'x', unreachable: true } };
   await change(0, {});
   assert.equal(value('应用代理'), '无法连接');
 });
@@ -1099,21 +1103,16 @@ test('several actions behind a button are picked from a menu', async () => {
   openPane({ id: 0 });
   await settle();
   await click(button('应用'));
-  assert.deepEqual(document.body.querySelector('.menu').children.map((x) => x.textContent), ['安装 APK…开机后可用']);
-  document.body.querySelector('.menu').children[0].focus();
-  key(document.activeElement, 'Escape');
-  S.info = { game_sessions: true };
-  assert.deepEqual(quickRows(S.list.instances[0])[0].items.map((x) => [x.label, !!x.disabled]), [['安装 APK…', true], ['启动游戏', false]]);
+  assert.deepEqual([paneAt().page, document.body.querySelector('.menu')], ['apps', null], 'a page of its own');
 });
 
 test('what needs it on or off says so and does nothing', async () => {
   await show(next(0, ON), next(1));
   openPane({ id: 0 });
   await settle();
-  assert.equal(isOff(button('导入游戏')), false);
   openPane({ id: 1 });
   await settle();
-  assert.deepEqual([isOff(button('导入游戏')), button('导入游戏').title], [true, '开机后才能导入']);
+  assert.equal(isOff(button('导入游戏')), false, 'its page says what is needed first');
 });
 
 test('the root switch: what cannot be changed says why under its name', async () => {

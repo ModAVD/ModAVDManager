@@ -54,7 +54,6 @@ export function t(key, vars) {
 // is chosen here, by language, instead of through t().
 const en = () => lang() === 'en';
 export const comma = () => (en() ? ', ' : '，');
-export const semi = () => (en() ? '; ' : '；');
 export const stop = () => (en() ? '.' : '。');
 export const enumComma = () => (en() ? ', ' : '、');
 export const colon = () => (en() ? ': ' : '：');

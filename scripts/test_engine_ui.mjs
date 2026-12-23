@@ -202,7 +202,7 @@ async function card(inst, { preview = true, caps, check, manualAdvice, get, migr
     'land.js': { landscape: () => ({ el: h('svg', { class: 'land' }), light: noop }) },
     'ui.js': { toast: (o) => toasts.push(o), toastError: noop, copyText: noop, openMenu: noop, openDialog: (o) => { dialogs.push(o); return { close: noop }; } },
     'delete.js': { openDelete: noop },
-    'proxy.js': { openProxy: noop, markOf: () => null },
+    'proxy.js': { markOf: () => null },
     'zoom.js': zoomStub(),
     'panels.js': { openActivity: (job, inst) => activity.push([job, inst]), runCheck: noop },
   }, { document: { visibilityState: 'hidden', addEventListener: noop, getElementById: () => h('input') },

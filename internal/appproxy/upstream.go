@@ -123,7 +123,8 @@ func readSOCKSAddr(r io.Reader) (Target, error) {
 
 var (
 	errNotSOCKS5 = errors.New("这个端口说的不是 SOCKS5")
-	errSOCKSAuth = errors.New("代理要账号密码，这一版只支持不要认证的代理")
+	// ErrSOCKSAuth: the SOCKS5 proxy asks for a user name and password.
+	ErrSOCKSAuth = errors.New("代理要账号密码，这一版只支持不要认证的代理")
 )
 
 // socksHello is the no-authentication greeting.
@@ -139,7 +140,7 @@ func socksHello(c net.Conn) error {
 	case b[0] != socksVersion:
 		return errNotSOCKS5
 	case b[1] == 0xff:
-		return errSOCKSAuth
+		return ErrSOCKSAuth
 	case b[1] != 0:
 		return fmt.Errorf("代理选了认证方式 %d，这一版只支持不要认证的代理", b[1])
 	}

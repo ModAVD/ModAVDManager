@@ -78,16 +78,6 @@ export function fmtBytes(n) {
 // without a fraction that says nothing: 23 GB
 export const shortBytes = (n) => fmtBytes(n).replace('.0 ', ' ');
 
-// importPartialHint is what the app list says about directories the shell cannot read: the import tries them
-// again as the game's own user, so only what is still unreadable then is skipped.
-export function importPartialHint(dirs) {
-  return t('普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过：{list}', { list: dirs.join('、') });
-}
-
-export function importUnreadableHint(n) {
-  return t('，{n} 个文件普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过', { n });
-}
-
 // The activity log and the toast must preserve the same launch evidence.
 export function gameStatusText({ game, app }) {
   if (game.end) {

@@ -118,7 +118,8 @@ export function receiptOf(job, does) {
       const games = Array.isArray(job.result) ? job.result : [];
       const failed = games.filter((g) => g.error).length;
       if (failed) return odd(T.done.importPart(games.length - failed, failed), '');
-      return games.some((g) => g.skipped_dirs?.length || g.skipped_files) ? odd(T.done.importSkip(name), '') : said(T.done.imported(name));
+      if (games.some((g) => g.skipped_dirs?.length || g.skipped_files)) return odd(T.done.importSkip(name), '');
+      return said(T.done.imported(name), games.length === 1 && { acts: [{ text: T.act.open, run: () => does.openApp(i, games[0].package) }] });
     }
     case 'install': return said(T.done.app(r.package ? appName(i, r.package) : 'APK', name), r.package && { acts: [{ text: T.act.open, run: () => does.openApp(i, r.package) }] });
     case 'disk-compact': return freed(name, r);

@@ -81,6 +81,8 @@ func TestMarkOf(t *testing.T) {
 			t.Errorf("%s: no mark", c.name)
 		case m.Tone != c.tone || !strings.Contains(m.Text, c.text) || m.Index != 3:
 			t.Errorf("%s: %+v, want %s %q", c.name, m, c.tone, c.text)
+		case m.Unreachable != (c.probe != nil):
+			t.Errorf("%s: unreachable %v", c.name, m.Unreachable)
 		}
 		if probed != c.probed {
 			t.Errorf("%s: probed %v", c.name, probed)

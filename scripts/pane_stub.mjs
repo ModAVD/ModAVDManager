@@ -238,7 +238,7 @@ export async function reset() {
   closePane();
   for (let i = 0; i < 10; i++) edits.discard(i);
   for (const x of receipts()) dropReceipt(Number(x.key.slice(4)));
-  Object.assign(S, { jobs: new Map(), pending: {}, check: null, info: null, components: null, proxyMarks: {} });
+  Object.assign(S, { jobs: new Map(), pending: {}, check: null, conn: 'open', info: null, components: null, proxyMarks: {} });
   Object.assign(server, { sent: [], refuse: {}, answer: {} });
   document.activeElement = app;
   adopt({});

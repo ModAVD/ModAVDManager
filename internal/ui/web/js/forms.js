@@ -5,7 +5,6 @@ import { update } from './store.js';
 import { toast } from './ui.js';
 
 export const hint = (text, id) => h('p', { class: 'f-hint', text, id });
-export const cell = (...kids) => h('div', { class: 'f-ctl' }, kids);
 export const errorBox = () => h('div', { class: 'form-error', role: 'alert', hidden: true });
 
 export function setBusy(b, busy, text) {

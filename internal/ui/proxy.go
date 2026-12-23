@@ -40,6 +40,8 @@ type proxyMark struct {
 	Index int    `json:"index"`
 	Tone  string `json:"tone"` // "ok", "warn" (to look at, not known to cut the listed apps off or send them direct), "err"
 	Text  string `json:"text"`
+	// Unreachable: the listed apps are offline because the proxy cannot be reached, from this computer either.
+	Unreachable bool `json:"unreachable,omitempty"`
 }
 
 // proxyView is GET and PUT /api/instances/{i}/proxy: AppProxyResult with the mark while the guest has it on.
@@ -89,7 +91,7 @@ func markOf(res *emu.AppProxyResult, online bool, probe func() error) *proxyMark
 		m.Text = "规则未生效，名单中的应用正在直接联网"
 	case g.Server.TCP == "failed":
 		if err := probe(); err != nil {
-			m.Text = "无法连接代理，名单中的应用无法联网：" + errs.As(err).Message
+			m.Text, m.Unreachable = "无法连接代理，名单中的应用无法联网："+errs.As(err).Message, true
 		} else {
 			m.Tone, m.Text = "warn", "最近一次通过代理的连接失败："+orText(g.Server.LastError, "原因未知")+"（此电脑可以连接代理）"
 		}

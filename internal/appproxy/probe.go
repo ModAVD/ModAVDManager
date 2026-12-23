@@ -93,7 +93,7 @@ func probeSOCKS(ctx context.Context, addr netip.AddrPort) (bool, error) {
 		return false, errNotSOCKS5
 	}
 	if b[1] != 0 {
-		return false, errSOCKSAuth
+		return false, ErrSOCKSAuth
 	}
 	return true, nil
 }

@@ -150,7 +150,7 @@ async function menuFor(ksu, inst = {}, context = {}) {
     'format.js': Object.fromEntries(FORMAT.map(k => [k, noop])),
     'ui.js': { toast: noop, toastError: noop, copyText: noop, inDialog: () => false, openMenu: noop, openDialog: noop },
     'delete.js': { openDelete: noop },
-    'proxy.js': { openProxy: noop, markOf: noop },
+    'proxy.js': { markOf: noop },
     'zoom.js': zoomStub(),
     'panels.js': { openActivity: noop, runCheck: noop },
   }, context);

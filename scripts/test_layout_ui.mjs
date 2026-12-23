@@ -122,15 +122,17 @@ Object.assign(globalThis, {
 });
 // a button that has just become another one takes no click for a moment, and so do the cards that have just moved and a
 // question that has just come up: later
-const realNow = performance.now.bind(performance);
-let ahead = 0;
-performance.now = () => realNow() + ahead;
-const later = () => { ahead += 1000; };
-const realTimeout = setTimeout;
+// Time stands still but for that: how fast the computer is makes no difference
+const began = Date.now();
+let passed = 1000;
+performance.now = () => passed;
+Date.now = () => began + passed;
+const later = () => { passed += 1000; };
 globalThis.setTimeout = (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; };
 globalThis.clearTimeout = (t) => { timers = timers.filter((x) => x !== t); };
 const pass = () => { const due = timers; timers = []; for (const t of due) if (!(t.ms > 1000)) t.fn(); };
-const settle = () => new Promise((r) => { realTimeout(r, 5); });
+// the answers of the server: they wait for nothing but each other
+const settle = async () => { for (let k = 0; k < 10; k++) await new Promise((r) => { setImmediate(r); }); };
 const app = document.body = new Element('body');
 const desk = new Element('main');
 const grid = new Element('div');
@@ -200,7 +202,7 @@ beforeEach(() => {
   later();
   document.visibilityState = 'hidden';
   for (let x; (x = receipt()); ) dropReceipt(Number(x.key.slice(4)));
-  Object.assign(S, { jobs: new Map(), pending: {}, check: null });
+  Object.assign(S, { jobs: new Map(), pending: {}, check: null, conn: 'open' }); // still connecting after 4 s is all there would be to say
   Object.assign(store, { sent: [], refuse: {} });
   timers = [];
   desk.scrollTop = 0;
