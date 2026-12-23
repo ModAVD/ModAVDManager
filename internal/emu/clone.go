@@ -211,27 +211,38 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		}
 		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", dstDir, err))
 	}
-	rollback := func() {
-		os.RemoveAll(dstDir)
+	// What is left when a file stays open is not listed and its index is skipped; only Delete clears it.
+	rollback := func() error {
+		left := avd.RemoveTree(dstDir)
 		os.Remove(avd.IniPath(m.Root, dst))
 		m.Root.RemoveInstanceMeta(dst)
 		lock.Unlock()
 		m.removeLockFiles(dst)
+		if left != nil {
+			m.Log.Warnf("复制没有完成，实例 %d 的部分文件没有删掉（可以运行 modavd delete %d --yes 删除）：%v", dst, dst, left)
+		}
+		return left
+	}
+	canceled := func() error {
+		if rollback() != nil {
+			return errs.Wrap(errs.Canceled, ctx.Err(), fmt.Sprintf("已取消复制，但实例 %d 的部分文件没有删掉", dst)).
+				WithAdvice(fmt.Sprintf("关掉占用这些文件的程序后运行 modavd delete %d --yes", dst))
+		}
+		return errs.Wrap(errs.Canceled, ctx.Err(), "已取消复制，没复制完的实例已删掉")
 	}
 	m.Log.Infof("正在把 ModAVD 实例 %d 复制成实例 %d（约 %s）", src, dst, gib(need))
 	copied, err := m.cloneFiles().Copy(ctx, src, in.Dir, dstDir, files, need, req.Progress)
 	if err != nil {
-		rollback()
 		if ctx.Err() != nil {
-			return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消复制，没复制完的实例已删掉")
+			return nil, canceled()
 		}
+		rollback()
 		return nil, err
 	}
 	// The last block can finish after a cancel that came too late for the copy to see: check once more before the
 	// new instance is registered, and roll back as any canceled copy.
 	if ctx.Err() != nil {
-		rollback()
-		return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消复制，没复制完的实例已删掉")
+		return nil, canceled()
 	}
 
 	meta := m.Root.InstanceMeta(src)

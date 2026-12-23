@@ -2172,6 +2172,63 @@ func TestCloneRollsBack(t *testing.T) {
 
 }
 
+// A canceled copy whose files somebody has open: for a moment, and it is gone as well; for longer, and the error does not
+// say it was deleted but how to do that, which then works.
+func TestCloneCanceledWhileAFileIsOpen(t *testing.T) {
+	m, _, _ := cloneTestSetup(t)
+	cancelHolding := func(hold func(*os.File)) error {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		held := false
+		_, err := m.Clone(ctx, 0, CloneRequest{Progress: func(p Progress) {
+			if p.Done != 1000 || held {
+				return
+			}
+			f, err := os.Open(filepath.Join(avd.Dir(m.Root, 1), "userdata-qemu.img.qcow2"))
+			if err != nil {
+				t.Error(err)
+			} else {
+				held = true
+				hold(f)
+			}
+			cancel()
+		}})
+		if !held || errs.CodeOf(err) != errs.Canceled {
+			t.Fatalf("held %v: %v", held, err)
+		}
+		return err
+	}
+
+	closed := make(chan struct{})
+	err := cancelHolding(func(f *os.File) {
+		go func() {
+			defer close(closed)
+			time.Sleep(150 * time.Millisecond)
+			f.Close()
+		}()
+	})
+	<-closed
+	nothingOf1(t, m, "open for a moment")
+	if strings.Contains(err.Error(), "没有删掉") {
+		t.Errorf("open for a moment: %v", err)
+	}
+
+	var open *os.File
+	err = cancelHolding(func(f *os.File) { open = f })
+	open.Close()
+	e := errs.As(err)
+	if !strings.Contains(e.Message, "实例 1 的部分文件没有删掉") || !strings.Contains(e.Advice, "modavd delete 1 --yes") {
+		t.Errorf("open all the time: %q, advice %q", e.Message, e.Advice)
+	}
+	if len(provision.Leftovers(m.Root, 1)) == 0 {
+		t.Error("open all the time: nothing left, the case tests nothing")
+	}
+	if _, err := m.Delete(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	nothingOf1(t, m, "deleted afterwards")
+}
 func TestCloneBackings(t *testing.T) {
 	m, fake, src := cloneTestSetup(t)
 	outside := filepath.Join(t.TempDir(), "base.img")

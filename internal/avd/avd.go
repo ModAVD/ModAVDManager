@@ -1224,7 +1224,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", dir, err))
 	}
 	rollback := func() {
-		os.RemoveAll(dir)
+		RemoveTree(dir)
 		os.Remove(iniPath)
 	}
 	if err := WriteIni(filepath.Join(dir, "config.ini"), cfg); err != nil {
@@ -1893,10 +1893,10 @@ func Delete(r *root.Root, i int) error {
 	return err
 }
 
-// removeTree deletes dir and what is in it. Windows does not delete a file that somebody has open, and one of an instance may
+// RemoveTree deletes dir and what is in it. Windows does not delete a file that somebody has open, and one of an instance may
 // be open for a moment: the list of instances is read all the time, and virus scanners look at what has just changed. So it is
 // tried again for a good second before that is an error; what is gone by then stays gone.
-func removeTree(dir string) error {
+func RemoveTree(dir string) error {
 	for wait := 20 * time.Millisecond; ; wait *= 2 {
 		err := os.RemoveAll(dir)
 		if err == nil || wait > 700*time.Millisecond {
@@ -1913,7 +1913,7 @@ func deleteInstanceFiles(r *root.Root, i int) error {
 			return errs.Newf(errs.Unsupported, "实例目录 %s 是链接，不能跟着它删除", dir).
 				WithAdvice("请手动删除这个链接和它指向的数据")
 		}
-		if err := removeTree(dir); err != nil {
+		if err := RemoveTree(dir); err != nil {
 			return errs.Wrap(errs.Internal, err, fmt.Sprintf("删除 %s 失败：%v", dir, err)).
 				WithAdvice("可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试")
 		}
