@@ -75,7 +75,7 @@ GOOS=darwin GOARCH=arm64 go vet ./...
 GOOS=linux GOARCH=amd64 go vet ./...
 ```
 
-修改 `internal/ui/web/` 页面脚本后，请在本地运行对应的 Node 测试：
+修改 `internal/ui/web/` 或手机页面 `internal/ui/phone/web/` 的脚本后，请在本地运行对应的 Node 测试：
 
 ```sh
 node --test scripts/test_*.mjs

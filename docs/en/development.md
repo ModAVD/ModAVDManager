@@ -75,7 +75,7 @@ GOOS=darwin GOARCH=arm64 go vet ./...
 GOOS=linux GOARCH=amd64 go vet ./...
 ```
 
-When modifying scripts under `internal/ui/web/`, run the corresponding Node tests locally:
+When modifying scripts under `internal/ui/web/` or of the phone page, `internal/ui/phone/web/`, run the corresponding Node tests locally:
 
 ```sh
 node --test scripts/test_*.mjs
