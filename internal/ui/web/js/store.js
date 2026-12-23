@@ -17,6 +17,7 @@ export const S = {
   conn: 'connecting', // connecting | open | lost | auth
   lostAt: 0, // when the event stream went down (0 while it is up)
   pending: {}, // index -> kind while the POST is in flight
+  phone: null, // PhoneView: 手机访问 (phone.js)
   proxyMarks: {}, // index -> {index, tone, text}: the split-arrow mark of a running instance (the proxy event)
 };
 

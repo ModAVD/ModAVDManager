@@ -73,7 +73,7 @@ export function connectEvents(on) {
         on.lost(true);
       } else on.lost(false);
     };
-    for (const type of ['instances', 'job', 'log', 'update', 'proxy', 'apps']) {
+    for (const type of ['instances', 'job', 'log', 'update', 'proxy', 'apps', 'phone']) {
       me.addEventListener(type, (ev) => {
         if (me !== es) return;
         let d;

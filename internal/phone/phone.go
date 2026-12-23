@@ -910,6 +910,28 @@ func (s *Server) Remove(id string) error {
 	return err
 }
 
+// Disconnect is 断开连接: the phone loses the picture it looks at, as when another phone has taken the instance, so it does
+// not come back by itself. It stays paired.
+func (s *Server) Disconnect(id string) error {
+	if err := s.supported(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	known := s.set.deviceByID(id) != nil
+	for st := range s.streams {
+		if st.device == id && st.index >= 0 {
+			st.end("taken")
+			delete(s.streams, st)
+		}
+	}
+	s.mu.Unlock()
+	if !known {
+		return noDevice()
+	}
+	s.opt.Changed()
+	return nil
+}
+
 // Restore is 撤销 of Remove, within ten seconds.
 func (s *Server) Restore(id string) error {
 	if err := s.supported(); err != nil {

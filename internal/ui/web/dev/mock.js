@@ -26,6 +26,7 @@
 // Screens are drawn on a canvas: abstract shapes only, no real game content.
 
 import { keymapMock } from './mock-keymap.js';
+import { mockPhone } from './mock-phone.js'; // ?phone=…
 
 const ROOT = 'X:\\ModAVD';
 const INDEXES = [0, 1, 2, 3, 4, 6, 7, 8, 9];
@@ -1151,6 +1152,10 @@ async function handle(url, init) {
       total_bytes: instances_bytes + components_bytes + cache_bytes + logs_bytes, free_bytes: 400 * 2 ** 30,
       unreadable: 0, skipped_links: 0 });
   }
+  if (p.startsWith('/api/phone')) {
+    const r = db.phone(p, method, body);
+    return Array.isArray(r) ? fail(r[0], r[1], r[2]) : json(r);
+  }
   if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: true, ...(db.game ? { game_sessions: true } : {}) });
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {
@@ -1209,7 +1214,7 @@ async function handle(url, init) {
       const cj = db.jobs.find((j) => j.id === body.job);
       return cj && cj.kind === 'collect-info' && cj.state === 'done' ? json({}) : errResp('not_found', `任务 ${body.job} 不是做完了的收集问题信息`);
     }
-    if (!['root', 'logs', 'instance', 'pictures', 'downloads', 'homepage', 'uncertified', 'windows-features'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage、uncertified 或 windows-features（给的是 "${body.what}"）`);
+    if (!['root', 'logs', 'instance', 'pictures', 'downloads', 'homepage', 'uncertified', 'windows-features', 'firewall'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage、uncertified、windows-features 或 firewall（给的是 "${body.what}"）`);
     return json({});
   }
   if (p === '/api/components' && method === 'GET') {
@@ -1753,6 +1758,7 @@ export function install(scenario, params) {
   db.sources = params.get('sources') || '';
   db.importfail = params.get('importfail') === '1';
   db.inside = params.get('inside') === '1';
+  db.phone = mockPhone(params.get('phone') || 'off', emit);
   serveIcons();
   const view = params.get('view');
   db.page = { layout: { mode: ['free', 'list'].includes(view) ? view : 'auto', base: Number(params.get('base')) || 285,

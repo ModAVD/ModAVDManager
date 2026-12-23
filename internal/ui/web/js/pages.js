@@ -20,6 +20,7 @@ import { keymapMacro } from './pane-keymap-macro.js';
 import { apps } from './pane-apps.js';
 import { importing } from './pane-import.js';
 import { proxy } from './pane-proxy.js';
+import { phone } from './pane-phone.js';
 import { comp } from './pane-comp.js';
 import { lic } from './pane-lic.js';
 import { feed } from './pane-feed.js';
@@ -27,6 +28,7 @@ import { manager } from './pane-manager.js';
 
 export const PAGES = {
   inst: settings,
+  phone,
   'inst.keymap': keymap,
   'inst.keymap.vendor': keymapVendor,
   'inst.keymap.macro': keymapMacro,

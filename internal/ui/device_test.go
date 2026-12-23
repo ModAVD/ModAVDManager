@@ -281,10 +281,11 @@ func TestOpenFolders(t *testing.T) {
 	expect(t, h.do("POST", "/api/open", `{"what":"homepage"}`), 200, nil)
 	expect(t, h.do("POST", "/api/open", `{"what":"uncertified"}`), 200, nil)
 	expect(t, h.do("POST", "/api/open", `{"what":"windows-features"}`), 200, nil)
+	expect(t, h.do("POST", "/api/open", `{"what":"firewall"}`), 200, nil)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	want := []string{r.Dir, r.LogsDir(), inst, "https://github.com/ModAVD/ModAVD", "https://www.google.com/android/uncertified/",
-		filepath.Join(os.Getenv("SystemRoot"), "System32", "OptionalFeatures.exe")}
+		filepath.Join(os.Getenv("SystemRoot"), "System32", "OptionalFeatures.exe"), "firewall"}
 	if strings.Join(h.opened, "|") != strings.Join(want, "|") {
 		t.Fatalf("opened %v, want %v", h.opened, want)
 	}

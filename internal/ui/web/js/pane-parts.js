@@ -154,7 +154,7 @@ export function entries(cls, go) {
     const off = x.disabled || !!only?.disabled;
     setText(r.name, x.label);
     setText(r.note, x.note);
-    r.note.hidden = !x.note;
+    attr(r.note, 'hidden', x.note ? null : '');
     setText(r.value, x.value);
     attr(r.el, 'aria-disabled', off ? 'true' : null);
     attr(r.el, 'title', x.title || only?.title || (off && only?.hint) || null);
@@ -163,7 +163,7 @@ export function entries(cls, go) {
     attr(r.el, 'data-key', x.key);
     r.el.classList.toggle('is-dirty', !!x.dirty);
   };
-  return { el, set(list) { keyed(el, rows, list, (x) => x.key, make, fill); el.hidden = !list.length; } };
+  return { el, set(list) { keyed(el, rows, list, (x) => x.key, make, fill); showIn(el, !!list.length); } };
 }
 
 // A question in the place of what asked it: one sentence, 取消 and what is going to be done.
@@ -262,6 +262,7 @@ export function saveBar(i) {
 
 // showIn: shown or not; the focus that was in it stays in the panel
 export function showIn(el, on) {
+  if (el.hidden === !on) return;
   const had = !on && !el.hidden && el.contains(document.activeElement);
   el.hidden = !on;
   if (had) el.closest('.pane')?.focus({ preventScroll: true });

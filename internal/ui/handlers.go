@@ -531,6 +531,18 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, struct{}{})
 		return
+	case "firewall":
+		// for a phone that cannot reach this computer (手机访问)
+		if !platform.Windows() {
+			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持打开防火墙设置"))
+			return
+		}
+		if err := s.firewall(); err != nil {
+			writeError(w, errs.Wrap(errs.Internal, err, "打开 Windows 防火墙设置失败: "+err.Error()))
+			return
+		}
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
 	case "root":
 		dir = s.root.Dir
 	case "logs":
@@ -579,7 +591,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		dir = filepath.Dir(zip)
 	default:
-		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage、uncertified 或 windows-features（给的是 %q）", body.What))
+		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage、uncertified、windows-features 或 firewall（给的是 %q）", body.What))
 		return
 	}
 	if err := s.openPath(dir); err != nil {

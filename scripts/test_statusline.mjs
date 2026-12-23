@@ -444,6 +444,41 @@ test('a row that goes brings the next one under the pointer: that one takes no c
   assert.equal(document.activeElement, line.querySelector('button'));
 });
 
+test('拒绝 and 断开连接 clicked twice are one answer, not one more about the next phone', () => {
+  const phones = (...ids) => ids.map((id, using) => ({ id, name: id, using }));
+  const later = new Date(Date.now() + 60000).toISOString();
+  for (const pinned of [false, true]) { // from the line as it is, and from what is opened below it
+    S.phone = { request: { id: 'r1', code: '482716', expires_at: later }, devices: phones('a', 'b') };
+    asked.length = 0;
+    show(online(0, '主号'), online(1, '小号'));
+    failed(0); // comes to the line when the request is gone, with a button of its own
+    S.jobs.get('j' + seq).error.code = 'insufficient_memory';
+    S.list.instances[0].status = 'offline';
+    status.update();
+    if (pinned) click(line.querySelector('button'));
+    const where = pinned ? body : line;
+    const deny = button('拒绝');
+    click(deny);
+    assert.deepEqual(asked, [['refusePhone', 'r1']]);
+    S.phone = { devices: phones('a', 'b') };
+    status.update();
+    clock += 200;
+    assert.ok(button('重新开机', line), 'there is another button now');
+    fire(button('重新开机', line), 'click');
+    assert.equal(asked.length, 1, 'nothing else was started');
+    if (!pinned) continue;
+    clock += 1000;
+    click(button('断开连接', where));
+    assert.deepEqual(asked.at(-1), ['cutPhone', 'a']);
+    S.phone = { devices: phones('a', 'b').slice(1) };
+    status.update();
+    clock += 200;
+    fire(button('断开连接', where), 'click');
+    assert.equal(asked.length, 2);
+  }
+  S.phone = null;
+});
+
 test('the keyboard in the table: the focus stays with its instance, a key held down is one press', () => {
   show(online(1, '主号'), inst(2, '小号'));
   click(line.querySelector('button'));

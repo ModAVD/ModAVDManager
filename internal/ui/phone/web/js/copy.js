@@ -237,7 +237,7 @@ const en = {
 
   control: {
     viewOnly: 'This phone can only view',
-    viewOnlyNote: 'To control the instance, change the permission of this phone to Can control in Phone access on the computer',
+    viewOnlyNote: 'To control the instance, change the permission of this phone to Control in Phone access on the computer',
     shot: 'Screenshot saved to this phone',
     input: 'Enter text',
     noField: 'First tap the place in the picture to type in',

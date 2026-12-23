@@ -143,6 +143,7 @@ type server struct {
 	dev        bool
 	files      map[string]*staticFile
 	openPath   func(path string) error
+	firewall   func() error // opens the settings of Windows Firewall
 	frame      func(rootDir, serial string, format uint32, reuse func(sharedFrame) bool) (sharedFrame, error)
 	launch     func(url string) (*Window, error)
 	removeOld  func(log *logx.Logger)
@@ -265,6 +266,7 @@ func newServer(opt Options) (*server, error) {
 		dev:        opt.Dev,
 		files:      files,
 		openPath:   opt.openPath,
+		firewall:   openFirewall,
 		launch:     opt.launch,
 		removeOld:  opt.removeOld,
 		pollEvery:  pollInterval,

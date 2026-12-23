@@ -18,7 +18,7 @@ import (
 func TestOpenUnsupportedBeforeSideEffects(t *testing.T) {
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "")
-	for _, body := range []string{`{"what":"root"}`, `{"what":"logs"}`, `{"what":"instance","index":1}`, `{"what":"homepage"}`, `{"what":"uncertified"}`, `{"what":"windows-features"}`} {
+	for _, body := range []string{`{"what":"root"}`, `{"what":"logs"}`, `{"what":"instance","index":1}`, `{"what":"homepage"}`, `{"what":"uncertified"}`, `{"what":"windows-features"}`, `{"what":"firewall"}`} {
 		t.Run(body, func(t *testing.T) {
 			r, err := root.New(testutil.TempDir(t))
 			if err != nil {

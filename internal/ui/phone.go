@@ -119,6 +119,12 @@ func (s *server) handlePhoneRemove(w http.ResponseWriter, r *http.Request) {
 	s.phoneDone(w, s.phone.Remove(r.PathValue("id")))
 }
 
+func (s *server) handlePhoneDisconnect(w http.ResponseWriter, r *http.Request) {
+	if decode(w, r, &struct{}{}) {
+		s.phoneDone(w, s.phone.Disconnect(r.PathValue("id")))
+	}
+}
+
 func (s *server) handlePhoneRestore(w http.ResponseWriter, r *http.Request) {
 	if decode(w, r, &struct{}{}) {
 		s.phoneDone(w, s.phone.Restore(r.PathValue("id")))

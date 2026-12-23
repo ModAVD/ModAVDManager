@@ -79,7 +79,7 @@
 | 更新后的结果交接 | `POST /api/update/handoff/take`、`POST /api/update/handoff/receive` |
 | 经典实例迁移提示 | `POST /api/classic-migration-hint` |
 | 清理预览版旧组件 | `GET /api/components/legacy`、`POST /api/components/prune-legacy` |
-| 手机访问（见「手机访问」） | `GET /api/phone`、`PUT /api/phone`、`POST /api/phone/network`、`POST /api/phone/pairing`、`POST /api/phone/request/{id}/refuse`、`PATCH /api/phone/devices/{id}`、`DELETE /api/phone/devices/{id}`、`POST /api/phone/devices/{id}/restore` |
+| 手机访问（见「手机访问」） | `GET /api/phone`、`PUT /api/phone`、`POST /api/phone/network`、`POST /api/phone/pairing`、`POST /api/phone/request/{id}/refuse`、`PATCH /api/phone/devices/{id}`、`DELETE /api/phone/devices/{id}`、`POST /api/phone/devices/{id}/disconnect`、`POST /api/phone/devices/{id}/restore` |
 
 ## 连接与安全
 
@@ -215,7 +215,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/app-icons/{hash}` | | `image/png`，144×144。`hash` 取自上面的 `icon`（64 位小写十六进制），其余一律 404。内容由地址决定，`Cache-Control: private, max-age=31536000, immutable`。自适应图标是铺满的方图，圆角由页面裁 |
 | GET | `/api/proxy/suggest` | | `{"server","notes","auth_dropped"}`：这台电脑的代理设置（同 `modavd proxy --server auto`），换成实例里看到的地址，设置没说是 SOCKS5 时探测协议；`notes` 说取自哪里。`auth_dropped` 为 `true` 表示设置里有账号密码，`server` 不带它们（按应用走代理不支持要认证的代理）。没设代理回 502 `proxy_unavailable` |
 | POST | `/api/proxy/probe` | `{server}` | `{"server","host_addr","kind","udp","udp_error","notes"}`：在这台电脑上探测这个地址：是 SOCKS5 还是 HTTP 代理，SOCKS5 再经它发一个 DNS 查询试 UDP。`server` 换成实例里看到的地址（`127.0.0.1`、`localhost` 记成 `10.0.2.2`），协议换成探测到的，`notes` 说改了什么。连不上回 502 `proxy_unavailable`；SOCKS5 代理要账号密码时带 `details.reason` = `proxy_auth`（上一行和 PUT 探测时同样） |
-| POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"pictures"\|"downloads"\|"collect-info"\|"homepage"\|"uncertified"\|"windows-features", index?, job?}` | `{}`，用系统文件管理器打开目录。Linux x64 需要桌面环境和 `xdg-open`，缺少时返回 `unsupported`。`pictures` 是当前用户的「图片」文件夹，截图存在那里。`downloads` 是「下载」文件夹，页面导出的按键方案和宏由窗口存在那里，找不到时 404 `not_found`。`homepage` 用默认浏览器打开固定的项目主页，`uncertified` 同样打开固定的 Google 设备登记页面（Windows 和支持上述操作的 Linux）。`windows-features` 打开 Windows 自带的「启用或关闭 Windows 功能」，参数固定在后端（只在 Windows 上，其他平台返回 `unsupported`）。`collect-info` 按已完成的收集问题信息任务 `job` 打开问题包所在目录。请求不能指定路径或网址 |
+| POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"pictures"\|"downloads"\|"collect-info"\|"homepage"\|"uncertified"\|"windows-features"\|"firewall", index?, job?}` | `{}`，用系统文件管理器打开目录。Linux x64 需要桌面环境和 `xdg-open`，缺少时返回 `unsupported`。`pictures` 是当前用户的「图片」文件夹，截图存在那里。`downloads` 是「下载」文件夹，页面导出的按键方案和宏由窗口存在那里，找不到时 404 `not_found`。`homepage` 用默认浏览器打开固定的项目主页，`uncertified` 同样打开固定的 Google 设备登记页面（Windows 和支持上述操作的 Linux）。`windows-features` 打开 Windows 自带的「启用或关闭 Windows 功能」，`firewall` 打开 Windows 防火墙允许的应用列表，参数固定在后端（只在 Windows 上，其他平台返回 `unsupported`）。`collect-info` 按已完成的收集问题信息任务 `job` 打开问题包所在目录。请求不能指定路径或网址 |
 | GET | `/api/components` | 可选查询参数 `engine` | `{"root","components":[…],"play_store":PlayStoreStatus}`：组件状态；`components` 最后一项是可选的 Google Play 商店的概要（`id` 为 `play-store`，`optional: true`，五个文件都在就是 `installed`），`play_store` 是它的细节，见下。`engine=next` 时 `components` 换为新引擎的组件表，`play_store` 是新引擎系统镜像自带商店的状态（多一个 `engine: "next"`，见下「引擎」）；不带参数时和以前完全一样 |
 | GET | `/api/components/legacy` | | `{"root","blocked","instances":[…],"items":[…],"bytes"}`：0.51 预览版留下的旧组件（Android 17 调试版系统镜像和 `playstore-next`）。`blocked` 为 true 时 `instances` 是还在用调试版镜像的实例编号，`items` 为空、不列。`items` 每项 `{"id","name","path","bytes"}`：`id` 为 `system-image` 或 `play-store`，`path` 相对根目录，`bytes` 是目录里普通文件的实际大小（不跟随链接），`bytes` 是合计 |
 | POST | `/api/components/prune-legacy` | `{"ids":[…]}` | `{"root","removed":[…],"removed_bytes"}`：只直接删除确认过且当前仍可清理的交集，不进回收站。`ids` 必须非空、不重复且限于 `system-image`、`play-store`，否则回 400 `invalid_argument`。新出现且未确认的项保留。还有实例使用时回 422 `not_ready`；引用状态不明、目录被重定向或身份变化时拒绝清理。逐项清理中途失败时，`error.details.removed_components` 是已删完的 ID（逗号分隔，可能为空），`failed_component` 是失败的 ID。无论成败都要重新获取清单。 |
@@ -339,6 +339,7 @@ data: {}                    每 15 秒
 | POST | `/api/phone/request/{id}/refuse` | | 拒绝正在请求连接的手机，5 分钟内不再出现新的请求 |
 | PATCH | `/api/phone/devices/{id}` | `{control: bool}` | 可操作，或仅查看；立即生效 |
 | DELETE | `/api/phone/devices/{id}` | | 移除，立即断开 |
+| POST | `/api/phone/devices/{id}/disconnect` | | 断开它正在看的画面，配对保留；手机上要点「切换到本机」才会再连。没在看时什么也不做 |
 | POST | `/api/phone/devices/{id}/restore` | | 10 秒内撤销移除 |
 
 ```

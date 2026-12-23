@@ -28,7 +28,7 @@ export function mistakes(texts) {
     for (const word of NOT_OURS) if (text.includes(word)) say(`E, ${word}`);
     const stops = (text.match(/。/g) || []).length;
     if (stops === 1 && text.endsWith('。')) say('G1, one sentence takes no full stop');
-    if (stops && !text.endsWith('。')) say('G1, two sentences: each takes one');
+    if (stops && !/[。：]$/.test(text)) say('G1, two sentences: each takes one'); // a colon: what follows it is on the page
     if (/[\u4e00-\u9fff][A-Za-z0-9]|[A-Za-z0-9][\u4e00-\u9fff]/.test(text)) say('G3, a space between Chinese and Latin or digits');
     if (/[两三四五六七八九十][台个次种项步分秒条]/.test(text)) say('G4, digits');
     if (/…/.test(text) && !['menu.apk', 'ksu.modAdd', 'keymap.replace', 'keymap.file', 'vendor.file', 'comp.file'].includes(id)) say('G5, no ellipsis but where a file is chosen next');

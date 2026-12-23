@@ -163,7 +163,7 @@ export function mountStatusLine(host, { does, bounds, before = null }) {
     return h('section', { class: 'stat-detail', 'data-key': x.key }, text && h('p', { text }), more.length > 0 && h('div', { class: 'stat-acts' }, more));
   }
 
-  const item = (x) => h('li', { 'data-key': x.key, 'data-k': x.k }, dot(TINT[x.k]), h('b', { text: x.title }), h('span', { class: x.word ? null : 'is-more', title: x.word && x.text || null, text: x.word || x.text }),
+  const item = (x) => h('li', { 'data-key': x.key, 'data-k': x.k }, dot(TINT[x.k]), h('b', { text: x.title }), h('span', { class: x.word ? null : 'is-more', title: x.word && x.text || null, text: x.brief || x.word || x.text }),
     x.progress && !x.progress.roam && [part('bar', plain(x.progress)), part('pct', h('em', { text: x.progress.percent }))],
     x.acts[0] ? part('act', button(x.acts[0], '', x.acts[0].short || x.acts[0].text)) : x.got && part('act', button(x.got)));
 

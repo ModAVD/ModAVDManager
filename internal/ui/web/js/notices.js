@@ -4,15 +4,17 @@
 //   1 wrong   a start, a creation or a task failed; components are missing; the back end does not answer. Stays until it
 //             is dealt with or 知道了 is clicked.
 //   2 ask     a drive is nearly full, no graphics acceleration, an instance that stopped answering. Yellow, said once.
-//   3 now     a shutdown that can still be canceled. Gone when its time is up.
+//   3 now     a shutdown that can still be canceled, a phone that asks to be let in. Gone when its time is up.
 //   4 done    what the user asked for is finished (tell). A few seconds, longer when there is something to click.
 //   5 doing   starting, creating, shutting down, tasks: as long as they take, with the step they are at.
+//   6 link    a phone is using an instance.
 //
 // 3 and 4 are short, so they borrow the line from what is above them and give it back.
 
 import { T } from './copy.js';
 import { S, instance, jobsSorted, update } from './store.js';
 import { label, softwareSetting } from './format.js';
+import { spaced, leftOf } from './phone.js';
 import { viewState, look, spaceNote } from './cardlook.js';
 import { bootGateFetch, bootGateHint } from './bootgate.js';
 import { progressOf } from './steps.js';
@@ -20,7 +22,7 @@ import { unseenProblems, markSeen } from './problems.js';
 import { isSeen, see, unsee } from './pagestate.js';
 import { failedWord, inRoot, isFull, taskName, whyFailed, whyTask } from './receipts.js';
 
-export const LEVEL = { wrong: 1, ask: 2, now: 3, done: 4, doing: 5 };
+export const LEVEL = { wrong: 1, ask: 2, now: 3, done: 4, doing: 5, link: 6 };
 
 // ---- receipts: what was asked for is done
 let ids = 0;
@@ -28,8 +30,9 @@ const receipts = [];
 
 // tell puts a sentence on the status line for a while. tone: ok, info, warn, err; acts: [{text, run}]; name: whose start
 // or creation this is: several in a row (kind start or create) become one sentence with their number. slot: of the same slot
-// only the last one stays (the layout changed several times: one 撤销).
-export function tell({ tone = 'ok', icon = '', title, word = '', text = '', acts = [], kind = '', name = '', slot = '', ms = 0 }) {
+// only the last one stays (the layout changed several times: one 撤销). last: ms after which it goes in any case, because its
+// button does nothing any more then.
+export function tell({ tone = 'ok', icon = '', title, word = '', text = '', acts = [], kind = '', name = '', slot = '', ms = 0, last = 0 }) {
   const now = Date.now();
   if (slot) for (let i = receipts.length - 1; i >= 0; i--) if (receipts[i].slot === slot) receipts.splice(i, 1);
   const stay = ms || (tone === 'err' ? 10000 : acts.length || text ? 6000 : 3200);
@@ -37,8 +40,9 @@ export function tell({ tone = 'ok', icon = '', title, word = '', text = '', acts
   if (same) {
     if (!same.names.includes(name)) same.names.push(name);
     Object.assign(same, { title: T.done[kind](same.names), acts: [], word: '', text: '', until: now + stay });
-  } else receipts.push({ id: ++ids, tone, icon, title: title || T.done[kind]([name]), word, text, acts, kind, slot, names: [name], until: now + stay, stay });
+  } else receipts.push({ id: ++ids, tone, icon, title: title || T.done[kind]([name]), word, text, acts, kind, slot, names: [name], until: now + stay, stay, last: last ? now + last : Infinity });
   setTimeout(update, stay + 50);
+  if (last) setTimeout(update, last + 50);
   update();
 }
 
@@ -49,7 +53,7 @@ export function askOnLine(q) { question = q; update(); }
 
 // While the pointer is on the line nothing runs out; it gets a moment more after that.
 export function holdReceipts(now = Date.now()) {
-  for (const r of receipts) if (r.until > now) r.until = Math.max(r.until, now + 1500);
+  for (const r of receipts) if (r.until > now) r.until = Math.max(r.until, Math.min(now + 1500, r.last));
 }
 export function dropReceipt(id) {
   const at = receipts.findIndex((r) => r.id === id);
@@ -255,6 +259,17 @@ export function collect(does, now = Date.now()) {
     add('ask', 'ask', { key, icon: 'alert', title: b.reading ? T.createBatch.reading : T.createBatch.unread,
       got: { id: 'got' + key, text: T.act.got, run: () => { b.hushed = true; update(); } }, // not with see(): the numbers of batches begin anew with the manager
       acts: b.reading ? [] : [act('read' + b.id, T.act.retry, () => does.readBatch(b.id))] });
+  }
+
+  // a phone that asks to be let in, with the digits to type on it; and the phones that are at an instance
+  const ask = S.phone?.request;
+  if (ask && leftOf(ask.expires_at)) {
+    add('now', 'ask', { key: 'phone' + ask.id, icon: 'phone', title: T.phone.ask, word: spaced(ask.code), brief: T.phone.askCode(spaced(ask.code)), text: T.phone.askWhy,
+      acts: [act('deny' + ask.id, T.phone.deny, () => does.refusePhone(ask.id))] });
+  }
+  for (const x of S.phone?.devices || []) {
+    if (x.using == null) continue;
+    add('link', 'info', { key: 'used' + x.id, icon: 'phone', title: T.phone.used, word: label(instance(x.using) || { index: x.using }), text: T.phone.usedWhy, acts: [act('cut' + x.id, T.phone.cut, () => does.cutPhone(x.id))] });
   }
 
   for (let i = receipts.length - 1; i >= 0; i--) if (receipts[i].until <= now) receipts.splice(i, 1);

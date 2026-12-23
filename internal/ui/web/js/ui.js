@@ -2,7 +2,7 @@
 
 import { t, cap } from './i18n.js';
 import { T } from './copy.js';
-import { h, icon, btn, ibtn } from './dom.js';
+import { h, icon, btn, ibtn, attr } from './dom.js';
 import { tell } from './notices.js';
 
 let host;
@@ -342,8 +342,8 @@ export function radioRow(el, apply) {
   const set = (v, remember) => {
     v = apply(v, remember);
     for (const b of btns) {
-      b.setAttribute('aria-checked', b.dataset.v === v);
-      b.tabIndex = b.dataset.v === v ? 0 : -1;
+      attr(b, 'aria-checked', String(b.dataset.v === v));
+      attr(b, 'tabindex', b.dataset.v === v ? '0' : '-1');
     }
   };
   for (const b of btns) b.addEventListener('click', () => set(b.dataset.v, true));

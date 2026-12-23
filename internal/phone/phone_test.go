@@ -540,7 +540,7 @@ func TestUnsupported(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 	for name, err := range map[string]error{"set": s.Set(&yes, nil), "pairing": s.Pairing(&yes, false), "refuse": s.RefuseRequest("x"),
-		"control": s.SetControl("x", true), "network": s.ChooseNetwork("0123456789abcdef", true), "remove": s.Remove("x"), "restore": s.Restore("x")} {
+		"control": s.SetControl("x", true), "network": s.ChooseNetwork("0123456789abcdef", true), "remove": s.Remove("x"), "disconnect": s.Disconnect("x"), "restore": s.Restore("x")} {
 		if errs.CodeOf(err) != errs.Unsupported {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -1456,6 +1456,32 @@ func TestOnePhonePerInstanceTwoInAll(t *testing.T) {
 	again := b.screen("7/screen") // b looks at another one: its first stream ends
 	second.over("taken")
 	again.want(kindSize, `{"h":720,"w":1280}`)
+}
+
+// 断开连接 at the computer: the picture ends and does not come back by itself; the phone stays paired and may ask again.
+func TestDisconnect(t *testing.T) {
+	f := newFixture(t).on()
+	h, id := f.paired(phoneAddr)
+	ev := h.events()
+	ev.want("state", "")
+	p := h.screen("0/screen")
+	p.want(kindSize, `{"h":720,"w":1280}`)
+	p.want(kindFrame, "picture 1")
+	if v := f.s.View(); v.Devices[0].Using == nil || *v.Devices[0].Using != 0 {
+		t.Fatalf("%+v", v.Devices)
+	}
+	if err := f.s.Disconnect(id); err != nil {
+		t.Fatal(err)
+	}
+	p.over("taken")
+	if v := f.s.View(); len(v.Devices) != 1 || v.Devices[0].Using != nil {
+		t.Fatalf("%+v", v.Devices)
+	}
+	h.want(200, "", "GET", "/r/state", "")
+	h.screen("0/screen?take=1").want(kindSize, `{"h":720,"w":1280}`)
+	if err := f.s.Disconnect("x"); errs.CodeOf(err) != errs.NotFound {
+		t.Fatalf("%v", err)
+	}
 }
 
 // ---- being cut off -----------------------------------------------------------------------------------------------

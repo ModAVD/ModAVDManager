@@ -28,6 +28,7 @@ import { normalTheme, syncTheme } from './theme.js';
 import { paint } from './paint.js';
 import * as A from './actions.js';
 import { appsChanged } from './apps.js';
+import { onPhone, loadPhone, phoneSupported, refusePhone, cutPhone } from './phone.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -94,6 +95,7 @@ initDrop($('grid'));
 // The entries of the top bar, each a page of the panel by its kind: a click opens it (byKey: with the keyboard), one more
 // closes it.
 const CHIPS = {
+  phone: { chip: $('phoneChip'), open: (byKey) => openPane({ kind: 'phone' }, byKey) },
   comp: { chip: $('compChip'), open: (byKey) => openComponents('', byKey) },
   feed: { chip: $('feedbackChip'), open: (byKey) => openFeedback(byKey) },
   set: { chip: $('updChip'), open: (byKey) => openManagerSettings('', byKey) },
@@ -145,6 +147,8 @@ const status = mountStatusLine(head, {
     log: A.exportLogs,
     detail: openActivity,
     usage: () => openManagerSettings('usage'),
+    refusePhone,
+    cutPhone,
   },
   bounds: () => {
     const from = head.getBoundingClientRect().left;
@@ -183,6 +187,7 @@ function render() {
   // 组件: red and glowing while the root cannot boot. No dot and no number (the maintainer on 12-02: 「不要数字和红点」).
   // Everything else that went wrong is in the status line.
   renderComponentsChip($('compChip'));
+  $('phoneChip').hidden = !phoneSupported();
   renderChips();
   renderUpdatePill($('updPill'));
 
@@ -211,13 +216,13 @@ function render() {
   $('grid').classList.toggle('stale', isStale() && !!list);
   status.update();
 
-  // ?open=create | components | check (the old name of components) | feedback | activity | update | settings:<i> (&field=memory_mb:
+  // ?open=create | components | check (the old name of components) | feedback | phone | activity | update | settings:<i> (&field=memory_mb:
   // at that setting, &page=ksu: that page of it) | delete:<i> | keymap:<i> | apps:<i> | import:<i> | proxy:<i> | viewer:<i> | logs:<i>  (deep links, screenshots)
   if (!opened && list) {
     opened = true;
     const [k, a] = (params.get('open') || '').split(':');
     const i = Number(a);
-    const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => (params.get('page') && openPane({ id: i, page: params.get('page') })) || openPane({ id: i, field: params.get('field') || '' }), delete: () => openPane({ id: i, field: 'delete' }) || openDelete(i),
+    const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), phone: () => phoneRead.then(() => phoneSupported() && openPane({ kind: 'phone' })), settings: () => (params.get('page') && openPane({ id: i, page: params.get('page') })) || openPane({ id: i, field: params.get('field') || '' }), delete: () => openPane({ id: i, field: 'delete' }) || openDelete(i),
       keymap: () => openPane({ id: i, page: 'keymap' }), apps: () => openPane({ id: i, page: 'apps' }), import: () => openPane({ id: i, page: 'import' }), proxy: () => openPane({ id: i, page: 'proxy' }), viewer: () => zoomIn(i), logs: () => openPane({ id: i, page: 'log', field: params.get('kind') || '' }) }[k];
     if (fn) setTimeout(fn, 30);
   }
@@ -247,6 +252,7 @@ api.get('/api/info').then((info) => { S.info = info; update(); }).catch(() => {}
 A.loadInstances();
 loadJobs();
 loadUpdate();
+const phoneRead = loadPhone();
 runCheck(false);
 A.reloadComponents();
 
@@ -258,7 +264,7 @@ const events = connectEvents({
     loadJobs(); // changes before the first subscription or while the stream was down
     const back = silent || isStale();
     silent = false;
-    if (S.conn === 'lost' || S.conn === 'auth') { loadUpdate(); appsChanged(); }
+    if (S.conn === 'lost' || S.conn === 'auth') { loadUpdate(); loadPhone(); appsChanged(); }
     S.conn = 'open';
     S.lostAt = 0;
     clearTimeout(staleTimer);
@@ -291,6 +297,7 @@ const events = connectEvents({
     update();
   },
   apps: (d) => appsChanged(d.index),
+  phone: onPhone,
   log(l) {
     S.logs.push(l);
     if (S.logs.length > 600) S.logs.splice(0, 100);

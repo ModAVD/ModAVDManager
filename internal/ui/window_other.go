@@ -33,3 +33,6 @@ func AppDataDir() string {
 }
 func removeOldEdgeProfiles(string, string, *logx.Logger) {}
 func FindEdge() string                                   { return "" }
+func openFirewall() error {
+	return errs.New(errs.Unsupported, "当前平台暂不支持打开防火墙设置")
+}

@@ -1345,6 +1345,63 @@ html.kbd .is-pick:focus-visible { outline-offset: 2px; border-radius: 6px; }
 .card.is-nodrop[data-drop]::after { background: rgba(38, 26, 20, .78); color: #FFF3EA; }
 .card:is([data-size="S"], [data-size="R"], [data-size="T"])[data-drop]::after { font-size: 14px; }
 
+
+/* ---- the panel: 手机访问 (js/pane-phone.js) -------------------------------------------------------------------------- */
+
+/* what it is for, while it is off: the same picture on a screen and on a phone in front of it */
+.phone-art { position: relative; width: 300px; height: 196px; margin: 22px auto 18px; }
+.phone-art span { position: relative; display: block; height: 100%; overflow: hidden; }
+.phone-pc { position: absolute; left: 10px; top: 0; width: 226px; height: 148px; padding: 7px; border-radius: 15px; background: var(--tile); box-shadow: var(--shadow-1); }
+.phone-pc > span { border-radius: 9px; }
+.phone-pc::before { content: ""; position: absolute; left: 50%; bottom: -30px; width: 84px; height: 30px; margin-left: -42px; background: linear-gradient(var(--ridge-1), var(--ridge-1)) center / 26px 100% no-repeat, linear-gradient(var(--ridge-1), var(--ridge-1)) bottom / 100% 6px no-repeat; }
+.phone-hand { position: absolute; right: 10px; top: 52px; width: 78px; height: 142px; padding: 5px; border-radius: 17px; background: var(--ink-2); box-shadow: 0 0 0 5px var(--panel); }
+.phone-hand > span { border-radius: 12px; }
+.phone-what { color: var(--ink-2); font-size: 13.5px; text-align: center; }
+
+.phone-port > div { display: flex; gap: 8px; }
+.phone-port .input { flex: 1; min-width: 0; height: 34px; font-variant-numeric: tabular-nums; }
+.phone-port .tip { color: var(--alarm); }
+
+/* the code: always dark on white, cameras need that. High contrast does not change it either */
+.qr { display: flex; align-items: center; gap: 16px; }
+.line:not([hidden]) ~ .qr { margin-top: 8px; }
+.qr-code { flex: none; width: 146px; height: 146px; padding: 10px; border-radius: 14px; background: #FFF; box-shadow: inset 0 0 0 1px var(--line); forced-color-adjust: none; }
+.qr-code svg { display: block; width: 100%; height: 100%; }
+.qr-code path { fill: #1D120E; }
+.qr dl { flex: 1; min-width: 0; margin: 0; }
+.qr dt { color: var(--ink-3); font-size: 12px; line-height: 1.45; }
+.qr dd { margin: 0; }
+.qr .qr-address { margin-bottom: 9px; font-size: 13.5px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; user-select: text; }
+.qr .qr-digits { margin: 1px 0 6px; font: 600 25px/1.15 var(--font-num); font-variant-numeric: tabular-nums; letter-spacing: .02em; white-space: nowrap; user-select: text; }
+.qr-left { display: flex; align-items: center; gap: 9px; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.qr-left i { flex: 1; height: 4px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
+.qr-left u { display: block; height: 100%; background: var(--ink-2); transform-origin: 0 50%; }
+.qr[aria-busy="true"] .qr-left { visibility: hidden; }
+
+/* a phone that has been let in */
+.device { display: flex; align-items: center; gap: 10px; min-height: 60px; }
+.device + .device { border-top: 1px solid var(--line); }
+.device > .ic { flex: none; width: 20px; height: 20px; color: var(--ink-2); }
+.device > div:not(.radios) { flex: 1; min-width: 0; }
+.device b { display: block; overflow: hidden; font-size: 13.5px; font-weight: 400; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.device small { display: block; color: var(--ink-3); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.device small.is-live { color: var(--ok); }
+.device .radios { flex: none; }
+.device .radios button { flex: none; font-size: 12.5px; }
+.device .icon-btn { margin: 0 -8px 0 -6px; }
+
+.phone-can { display: flex; align-items: baseline; gap: 6px; padding: 4px 0; }
+.phone-can > span { flex: none; min-width: 42px; color: var(--ink-2); }
+.phone-can > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.phone-can i { display: inline-flex; align-items: center; height: 23px; padding: 0 8px; border-radius: 8px; background: var(--well); color: var(--ink-2); font-size: 12px; font-style: normal; white-space: nowrap; }
+.phone-can i.is-ok { background: var(--ok-tint); color: var(--ok); }
+
+@media (forced-colors: active) {
+  .qr-left i, .phone-can i, .phone-pc, .phone-hand { border: 1px solid; }
+  .qr-left i { height: 6px; }
+  .qr-left u { forced-color-adjust: none; background: CanvasText; }
+}
+
 /* ---- nothing to show ------------------------------------------------------------------------------------------- */
 
 /* the first answer is on its way */

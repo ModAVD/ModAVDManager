@@ -711,6 +711,7 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 	s.readDisplayRotation = func(context.Context, int, string, func(displayRotation)) {}
 	s.picturesDir = func() (string, string) { return "", "not in tests" } // never the user's own
 	s.downloadsDir = s.picturesDir
+	s.firewall = func() error { return opt.openPath("firewall") }
 	h.s = s
 	h.ts = httptest.NewUnstartedServer(s)
 	s.port = h.ts.Listener.Addr().(*net.TCPAddr).Port

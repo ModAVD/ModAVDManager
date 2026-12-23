@@ -138,6 +138,7 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/phone/request/{id}/refuse", s.handlePhoneRefuse)
 	m.HandleFunc("PATCH /api/phone/devices/{id}", s.handlePhoneControl)
 	m.HandleFunc("DELETE /api/phone/devices/{id}", s.handlePhoneRemove)
+	m.HandleFunc("POST /api/phone/devices/{id}/disconnect", s.handlePhoneDisconnect)
 	m.HandleFunc("POST /api/phone/devices/{id}/restore", s.handlePhoneRestore)
 	s.mux = m
 }

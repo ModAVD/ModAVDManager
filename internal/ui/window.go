@@ -594,7 +594,14 @@ var (
 
 // shellOpen is ShellExecuteW "open": a folder opens in Explorer, a URL in the default browser. It runs on a locked
 // thread with COM initialized, since ShellExecute may hand the verb to shell extensions over COM.
-func shellOpen(target string) error {
+func shellOpen(target string) error { return shellRun(target, "") }
+
+// openFirewall opens the list of programs Windows Firewall lets through, a page of the Control Panel (its canonical name).
+func openFirewall() error {
+	return shellRun(filepath.Join(os.Getenv("SystemRoot"), "System32", "control.exe"), "/name Microsoft.WindowsFirewall /page pageConfigureApps")
+}
+
+func shellRun(target, args string) error {
 	done := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
@@ -604,12 +611,12 @@ func shellOpen(target string) error {
 				defer procCoUninitialize.Call()
 			}
 		}
-		done <- shellExecute(target)
+		done <- shellExecute(target, args)
 	}()
 	return <-done
 }
 
-func shellExecute(target string) error {
+func shellExecute(target, args string) error {
 	verb, err := syscall.UTF16PtrFromString("open")
 	if err != nil {
 		return err
@@ -618,11 +625,17 @@ func shellExecute(target string) error {
 	if err != nil {
 		return err
 	}
+	var params *uint16
+	if args != "" {
+		if params, err = syscall.UTF16PtrFromString(args); err != nil {
+			return err
+		}
+	}
 	if err := procShellExecuteW.Find(); err != nil {
 		return err
 	}
 	const swShowNormal = 1
-	r, _, _ := procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)), 0, 0,
+	r, _, _ := procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)), uintptr(unsafe.Pointer(params)), 0,
 		swShowNormal)
 	if r <= 32 { // ShellExecute's "success" is any value above 32
 		return fmt.Errorf("ShellExecute 返回 %d", r)

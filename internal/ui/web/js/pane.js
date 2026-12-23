@@ -10,8 +10,8 @@
 // name of the page: 'inst' is the first page of an instance, 'inst.boss' the one behind 老板键, 'inst.keymap.macro' one
 // deeper. The arrow back goes one step up. To lead there, give the entry in inst-rows.js  page: 'boss'  instead of run.
 //
-// The pages of the manager itself have no id, and a kind each: the entry of the top bar they are behind (app.js CHIPS): 'comp',
-// 'feed', 'set'; 'comp.lic' is one deeper. What opens one is in panels.js. For them inst() is null and update gets null, also
+// The pages of the manager itself have no id, and a kind each: the entry of the top bar they are behind (app.js CHIPS): 'phone',
+// 'comp', 'feed', 'set'; 'comp.lic' is one deeper. What opens one is in panels.js. For them inst() is null and update gets null, also
 // while the list of the instances cannot be read (S.list is null then).
 //
 //   export const boss = {
