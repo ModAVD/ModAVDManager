@@ -2481,11 +2481,11 @@ var (
 var liveLogcatArgs = []string{"-d", "-v", "threadtime", "-b", "main,system,crash,events"}
 
 // captureLiveLogcats stages a fresh logcat of each selected running Next instance before arknightsLaunches reads them.
-// The resource watch writes its records into the guest's main buffer; a boot that started no host capture (the
-// next engine's log step is still pending on-device verification, ENGINE-DESIGN §3.3c) or whose capture file is
-// not copied yet would leave the package without the watch record of a failure that just happened. Only an
-// instance whose live permit still holds is read, through liveAdb (the identity gate of the live section), and
-// the snapshot is named like a logs\logcat file: the summary and the raw text then come from the same ZIP.
+// The resource watch writes its records into the guest's main buffer; a boot whose host capture did not run (for
+// example, skipped because of an external capture or a failure) or whose capture file has not been copied yet would
+// leave the package without the watch record of a failure that just happened. Only an instance whose live permit
+// still holds is read, through liveAdb (the identity gate of the live section), and the snapshot is named like a
+// logs\logcat file: the summary and the raw text then come from the same ZIP.
 func (c *collector) captureLiveLogcats() {
 	if len(c.running) == 0 || c.adbPort == 5037 {
 		return

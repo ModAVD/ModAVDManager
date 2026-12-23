@@ -80,6 +80,8 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/instances/{i}/keymap/undo-replace", s.handleKeymapWrite)
 	m.HandleFunc("POST /api/instances/{i}/keymap/restore-v1", s.handleKeymapWrite)
 	m.HandleFunc("GET /api/instances/{i}/keymap/export", s.handleKeymapExport)
+	m.HandleFunc("GET /api/instances/{i}/keymap/macro-backups", s.handleKeymapMacroBackups)
+	m.HandleFunc("GET /api/instances/{i}/keymap/macro-backups/{revision}", s.handleKeymapMacroBackups)
 	m.HandleFunc("POST /api/keymap/draft-export", s.handleKeymapDraftExport)
 	m.HandleFunc("POST /api/keymap/native-preview", s.handleKeymapNativePreview)
 	m.HandleFunc("POST /api/keymap/ldplayer-macro-preview", s.handleKeymapMacroPreview)

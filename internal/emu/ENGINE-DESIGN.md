@@ -354,7 +354,8 @@ func opsFor(k engine.Kind) engineOps
 | 资源监视（`setupResWatch`） | 做 | E26：和下载盘同一条路（客体脚本、`su 0`），排在下载盘之后。脚本只读 /data/media 和 FUSE 视图，用的是 AOSP 一直提供的路径和 toybox 命令；FUSE 视图、logcat 和 su 的权限还要上机看。 |
 | 方向（`setupOrientation`） | 做 | `wm user-rotation` / `wm fixed-to-user-rotation` 在 API 37 上可用（上机读到 `free` / `default`），结果和经典一致；标题栏点旋转的回调不在这一轮。 |
 | 应用保活 | Google Play + KernelSU，冷启动生效 | 维持新引擎原有默认行为（保活）。只有明确关闭保活后，模块才以 shell 身份启动后台清理脚本。 |
-| 诊断模式 | Google Play + KernelSU，支持运行中切换 | 宿主调整已有 logd 的缓冲区、沿用 `ensureLogcat`、轮转与清理策略。无模块载荷或冷启动要求。 |
+| 宿主 logcat 采集（`ensureLogcat`） | 做（普通开机即开，不依赖 KernelSU） | 沿用经典的独立采集进程、256 MiB 换行切分、每台关闭分段留 10 份与 `logs\` 1 GiB 上限；adb 重新登记后自动恢复。 |
+| 诊断模式 | Google Play + KernelSU，支持运行中切换 | 宿主调整已有 logd 的缓冲区、扩展到 kernel 与 dmesg 并使用 4 GiB / 30 天保留；关闭后切回上面的普通采集，不停掉采集。无模块载荷或冷启动要求。 |
 | 时钟源（`recordClocksource`） | 不做 | 经典调优步骤。 |
 | 宿主调度调优、idlepoll（`tuneHostScheduling`、`setupIdlepoll`） | 不做（等上机验证） | 只动宿主上的 qemu，风险低，但没在新引擎上验证过。 |
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
@@ -371,7 +372,7 @@ func opsFor(k engine.Kind) engineOps
 `boot-completed.sh` 运行。启动参数只带设置摘要，没有服务器、DNS 或包名。模块只在摘要匹配时才运行本次服务，
 所以关机后撤销设置、升级中暂存了旧副本或用原始底座启动，都不会重新启用旧配置。代理仅在开关打开且名单非空时打包。
 代理和清理进程随客体关机退出，规则也不跨冷启动；不从 adb 启动它们。保活打开时没有清理进程，保活关闭时仍有 60 秒宽限。
-诊断由宿主处理，不进模块摘要，也不写持久属性；关闭诊断只结束本实例自己的采集，不影响外部 logcat。
+普通开机即在宿主持续采集 logcat，adb 重新登记后恢复；诊断由宿主处理，不进模块摘要，也不写持久属性；关闭诊断只把本实例自己的采集切回普通缓冲区，不影响外部 logcat。
 
 模块更新同时核对当前目录和 `modules_update` 中实际的脚本、程序、配置哈希，不用 `module.prop` 推断当前内容。
 启动器自己拉起的实例在需要切换服务时复用一次冷重启；接管中的实例不重启。接管后如只在客体内重启，新的模块设置

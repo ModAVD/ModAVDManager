@@ -182,18 +182,20 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 				}
 			}
 		}
-		if rooted && inst.NextPlay() && !r.nextRestart {
-			// Diagnostic policy is live and host-owned. Its failure must not
-			// affect boot; there is no module payload or receipt for logd.
-			if m.diagnosticPolicy(i).Enabled {
+		if !r.nextRestart {
+			// Diagnostic policy is live and host-owned; ordinary host logcat
+			// capture runs on every boot without requiring diagnostics or root.
+			if rooted && inst.NextPlay() {
 				diagnostic := trace.Begin("diagnostic-guest")
 				_, err := m.applyDiagnosticGuest(ctx, i)
 				diagnostic.Finish(err)
 				if err != nil {
-					m.Log.Warnf("实例 %d 诊断模式未能调整客体缓冲区: %v", i, err)
+					m.Log.Warnf("实例 %d 设置日志缓冲区失败: %v", i, err)
 				}
-				trace.Run("diagnostic-logcat", func() { r.LogcatFile = m.ensureLogcat(ctx, i) })
 			}
+			trace.Run("logcat", func() { r.LogcatFile = m.ensureLogcat(ctx, i) })
+		}
+		if rooted && inst.NextPlay() && !r.nextRestart {
 			// The receipt comes last: an optional worker must not skip the
 			// normal setup, and untuned boots must not appear proxy-enabled.
 			expect := r.nextServices

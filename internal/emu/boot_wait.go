@@ -73,7 +73,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		Recover:    func(ctx context.Context) (bool, error) { return m.recoverUnauthorized(ctx, i, &unauthorized) },
 		Unusable:   func(booted time.Time) error { return m.adbUnusableAfterBoot(i, booted) },
 	}
-	if emulator != nil && adopted == nil && input.PackagedLauncher && root.CurrentPlatform().Windows() {
+	if emulator != nil && adopted == nil && input.PackagedLauncher && bootRegistrationHint {
 		watch, cancel := context.WithCancel(ctx)
 		defer cancel()
 		device.Registration = m.ADB.RegistrationHint(watch, m.Root.Ports().Serial(i))

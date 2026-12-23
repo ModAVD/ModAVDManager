@@ -859,7 +859,6 @@
   "实例 %d 设置轻量桌面失败: %s": "Instance %d: failed to set the lightweight launcher: %s",
   "实例 %d 诊断模式已关闭，清理 %d 份日志，释放 %d 字节": "Instance %d diagnostics mode turned off; cleaned up %d logs, freed %d bytes",
   "实例 %d 诊断模式已打开：最多多用约 4 GiB 磁盘和 48 MiB 客体内存；日志可能含账号信息，只存本机": "Instance %d diagnostics mode turned on: uses up to about 4 GiB more disk and 48 MiB more guest memory; logs may contain account information and are stored on this computer only",
-  "实例 %d 诊断模式未能调整客体缓冲区: %v": "Instance %d: diagnostics could not resize guest log buffers: %v",
   "实例 %d 诊断转储后台复制没起来，下次开机重试: %v": "Instance %d: background copy of diagnostic dumps did not start, will retry at the next start: %v",
   "实例 %d 诊断转储未复制完整，下次开机重试: %v": "Instance %d: diagnostic dumps were not copied completely, will retry at the next start: %v",
   "实例 %d 语言设置未完成，下次继续: %v": "Instance %d: language setting did not finish, will continue next time: %v",

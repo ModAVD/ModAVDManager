@@ -179,15 +179,31 @@ func (s *Service) ApplyDiagnosticGuest(ctx context.Context, i int) (bool, error)
 
 // NextDiagnosticsAvailable reports whether live diagnostics can run on a Next instance.
 func (s *Service) NextDiagnosticsAvailable(in *avd.Instance, q *host.Process) bool {
-	if !s.NextSvcsAvail(in) {
+	if in == nil || s.NextSvcsAvail == nil || !s.NextSvcsAvail(in) {
 		return false
 	}
-	if q != nil {
+	if q != nil && s.ReadBootRecord != nil {
 		if rec, ok := s.ReadBootRecord(in.Index); ok && rec.Names(*q) && rec.NextRootOff {
 			return false
 		}
 	}
 	return true
+}
+
+// EffectiveDiagnosticPolicy returns the runtime diagnostics policy for host capture
+// and post-reregister recovery. A Next instance without KernelSU/Play diagnostics
+// support still runs ordinary host logcat capture even if stale diagnostics metadata
+// remains in mas-avd.json.
+func (s *Service) EffectiveDiagnosticPolicy(i int, in *avd.Instance, q *host.Process) (diagnostics.State, error) {
+	policy, err := s.ReadDiagnosticPolicy(i)
+	if err != nil {
+		return diagnostics.State{}, err
+	}
+	if in != nil && in.Engine == engine.Next && !s.NextDiagnosticsAvailable(in, q) {
+		policy.Enabled = false
+		policy.Since = ""
+	}
+	return policy, nil
 }
 
 // ApplyDiagnosticGuestRuntime applies logd buffer sizing inside the running guest.

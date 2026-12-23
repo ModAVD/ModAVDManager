@@ -163,6 +163,10 @@ func TestKeymapCLI(t *testing.T) {
 	call("", 2, "restore-v1", "3", "--expect-revision", "6", "--upgrade-v2")
 	call("", 2, "export", "3", "--macro", "one", "--macros")
 	call("", 2, "export", "3", "--macros", "--profile", id)
+	call("", 2, "export", "3", "--backup-revision", "7")
+	call("", 2, "get", "3", "--backup-revision", "7")
+	call("", 2, "export", "3", "--backup-revision", "../7", "--macros")
+	call("", 4, "export", "3", "--backup-revision", "7", "--macros")
 	call("", 3, "export", "3", "--macros")
 	if after := call("", 0, "get", "3"); after != saved {
 		t.Fatal("an unverified macro operation modified the v1 document")
@@ -192,6 +196,16 @@ func TestKeymapCLI(t *testing.T) {
 		restored, err := keymap.DecodeDocument(strings.NewReader(call("", 0, args...)))
 		if err != nil || restored.ActiveProfileID != tc.want || restored.Enabled != (tc.want != "") {
 			t.Fatalf("restore with %q: enabled %v, selected %q, error %v", tc.flag, restored.Enabled, restored.ActiveProfileID, err)
+		}
+	}
+	if got := strings.TrimSpace(call("", 0, "macro-backups", "3")); got != "[7]" {
+		t.Fatalf("backups after rollback: %s", got)
+	}
+	for _, scope := range [][]string{{"--macros"}, {"--macro", x.Macros[0].ID}} {
+		args := append([]string{"export", "3", "--backup-revision", "7"}, scope...)
+		got := call("", 0, args...)
+		if got != checked {
+			t.Fatalf("unexpected macro backup export: %s", got)
 		}
 	}
 }
