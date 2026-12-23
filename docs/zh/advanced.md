@@ -78,7 +78,7 @@
 | `[guest] next_balloon` | `"on"` | — | 仅 Windows 新引擎（需 KernelSU 及支持空闲页上报的 QEMU）。空闲时回收未用内存；设 `"off"` 单独关闭气球设备。 |
 | `[guest] next_app_root` | `false` | — | 仅 Windows 新引擎（需 KernelSU）。是否允许向应用授予 root，对应 `modavd app-root`。 |
 | `[guest] next_minitouch` | 开 | — | Windows 新引擎的 Google Play 实例允许 `adb shell` 写入主屏触控设备（`virtio_input_multi_touch_1`），使 MAA / MaaFramework 的 `minitouch` 触控正常工作（ModAVD/ModAVD#333）。需要 KernelSU；通过专用 SELinux 类型（`modavd_touch_device`）仅放开主屏触控节点，SELinux 保持 Enforcing，普通应用、键盘、电源键及非主屏虚拟触控设备不受影响。在 `[guest]` 下写 `next_minitouch = "off"` 可恢复原版策略，KernelSU 照常运行；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。 |
-| `[guest] next_wifi` | 开 | — | Windows 新引擎的 Google Play 实例在安卓里显示已连接 Wi-Fi（网络名 `VirtWifi`），不算计费流量，网速和移动数据一样；移动数据留作备用，关掉 Wi-Fi 就走它。需要 KernelSU。在 `[guest]` 下写 `next_wifi = "off"` 后只有移动数据；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。没建起来时照常走移动数据。 |
+| `[guest] next_wifi` | 开 | — | Windows 新引擎的 Google Play 实例在安卓里显示已连接 Wi-Fi（网络名 `VirtWifi`），不算计费流量，网速和移动数据一样；移动数据留作备用，关掉 Wi-Fi 就走它。安卓按 Wi-Fi 对待后，Google Play 会在后台自动更新应用；电脑用的是按流量计费的网络时，可以关掉这个开关。需要 KernelSU。在 `[guest]` 下写 `next_wifi = "off"` 后只有移动数据；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。没建起来时照常走移动数据。 |
 | `[guest] captive_portal_https_url` | 安卓已有地址就不改；Windows 新引擎 Google Play 实例只在默认检测不通时改用小米的 | — | 安卓的 HTTPS 联网检测地址，详见下文。 |
 
 > [!NOTE]
