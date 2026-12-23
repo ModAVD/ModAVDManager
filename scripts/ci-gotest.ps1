@@ -39,14 +39,22 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $OutputEncoding = $utf8
 [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
 
-function Write-GoOutput([string]$Text) {
-    if ($Group) { $Text = $Text -replace '(?m)^(?=[^\r\n])', "[$Group] " }
-    Write-Host -NoNewline $Text
-}
-
 # Runs `go test -json @GoArgs` and returns what happened. Output is printed as it would be without -json.
 function Invoke-GoTestJson {
     param([string[]]$GoArgs, [string]$JsonFile)
+
+    # One line can span several Go Output events. Keep its tail local to this process.
+    $pending = [Text.StringBuilder]::new()
+    function Write-GoOutput([string]$Text) {
+        if (!$Group) { Write-Host -NoNewline $Text; return }
+        $end = $Text.LastIndexOf("`n") + 1
+        if ($end) {
+            $lines = $pending.Append($Text, 0, $end).ToString()
+            [void]$pending.Clear()
+            Write-Host -NoNewline ($lines -replace '(?m)^(?=[^\r\n])', "[$Group] ")
+        }
+        [void]$pending.Append($Text, $end, $Text.Length - $end)
+    }
 
     $st = @{
         PkgOut   = @{}                                  # package -> package-level output lines
@@ -111,8 +119,9 @@ function Invoke-GoTestJson {
                     # package result
                     $st.PkgTimes.Add([pscustomobject]@{ Pkg = $pkg; Elapsed = $elapsed })
                     $pkgLines = if ($st.PkgOut.ContainsKey($pkg)) { @($st.PkgOut[$pkg]) } else { @() }
+                    $pkgText = $pkgLines -join ''
                     if ($action -ne 'fail') {
-                        foreach ($l in $pkgLines) { if ($l -match '^(ok|\?)\s') { Write-GoOutput $l } }
+                        foreach ($l in ($pkgText -split '(?<=\n)')) { if ($l -match '^(ok|\?)\s') { Write-GoOutput $l } }
                         return
                     }
                     $mine = @($st.Failed | Where-Object { $_.Pkg -eq $pkg })
@@ -120,7 +129,6 @@ function Invoke-GoTestJson {
                         $k = "$pkg|$($t.Test)"
                         if ($st.TestOut.ContainsKey($k)) { Write-GoOutput (($st.TestOut[$k]) -join '') }
                     }
-                    $pkgText = $pkgLines -join ''
                     Write-GoOutput $pkgText
                     $unfinished = $st.Running.ContainsKey($pkg) -and $st.Running[$pkg].Count -gt 0
                     if ($e.ContainsKey('FailedBuild') -or $unfinished -or $mine.Count -eq 0 -or $pkgText -match 'panic: |test timed out|fatal error: |\[build failed\]|\[setup failed\]') {
@@ -132,6 +140,7 @@ function Invoke-GoTestJson {
         $st.ExitCode = $LASTEXITCODE
     } finally {
         $writer.Dispose()
+        if ($pending.Length) { Write-GoOutput "`n" }
     }
     $st
 }
