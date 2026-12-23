@@ -13,8 +13,7 @@ import { failedWord, inRoot, isFull, whyTask } from './receipts.js';
 import { unseenProblems, markSeen } from './problems.js';
 import { act } from './cards.js';
 import { openPane } from './pane.js';
-import { openActivity } from './panels.js';
-import { openManagerSettings } from './settings-page.js';
+import { openActivity, openManagerSettings } from './panels.js';
 import * as A from './actions.js';
 import * as edits from './edits.js';
 

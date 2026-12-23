@@ -391,25 +391,30 @@ func TestUpdateSettings(t *testing.T) {
 		v["checking"] != false || v["handoff"] != nil {
 		t.Fatalf("GET /api/update: %v", v)
 	}
-	resp := h.do("POST", "/api/update/settings", `{"source":"mirrorchyan","cdk":"cdk-xyz-1"}`)
+	resp := h.do("POST", "/api/update/settings", `{"source":"mirrorchyan","cdk":"cdk-xyz-0-7F2A"}`)
 	body := readBody(t, resp)
-	if resp.StatusCode != http.StatusOK || strings.Contains(body, "cdk-xyz-1") ||
-		!strings.Contains(body, `"source":"mirrorchyan"`) || !strings.Contains(body, `"cdk_set":true`) {
+	if resp.StatusCode != http.StatusOK || strings.Contains(body, "cdk-xyz") ||
+		!strings.Contains(body, `"source":"mirrorchyan"`) || !strings.Contains(body, `"cdk_set":true`) || !strings.Contains(body, `"cdk_tail":"7F2A"`) {
 		t.Fatalf("POST settings: %d %s", resp.StatusCode, body)
 	}
 	expect(t, h.do("POST", "/api/update/settings", `{"cdk":""}`), http.StatusOK, &v)
-	if v["cdk_set"] != false || v["source"] != "mirrorchyan" {
+	if v["cdk_set"] != false || v["cdk_tail"] != "" || v["source"] != "mirrorchyan" {
 		t.Fatalf("clear CDK: %v", v)
 	}
 	expectError(t, h.do("POST", "/api/update/settings", `{}`), 400, errs.Usage)
 	expectError(t, h.do("POST", "/api/update/settings", `{"source":"ftp"}`), 400, errs.InvalidArgument)
 	resp = h.do("POST", "/api/update/settings", `{"source":"github","github_token":"github_pat_fixture_428"}`)
 	body = readBody(t, resp)
-	if resp.StatusCode != http.StatusOK || strings.Contains(body, "github_pat_fixture_428") ||
-		!strings.Contains(body, `"github_token_set":true`) {
+	if resp.StatusCode != http.StatusOK || strings.Contains(body, "github_pat") ||
+		!strings.Contains(body, `"github_token_set":true`) || !strings.Contains(body, `"github_token_tail":"_428"`) {
 		t.Fatalf("POST GitHub token: unexpected response %d", resp.StatusCode)
 	}
 	expectError(t, h.do("POST", "/api/update/settings", `{"github_token":"token with spaces"}`), 400, errs.InvalidArgument)
+	// four characters of a short one would be much of it
+	expect(t, h.do("POST", "/api/update/settings", `{"github_token":"short_token"}`), http.StatusOK, &v)
+	if v["github_token_set"] != true || v["github_token_tail"] != "" {
+		t.Fatalf("short token: %v", v)
+	}
 	// a manager that cannot start itself again (no Options.Reopen) does not install
 	expectError(t, h.do("POST", "/api/update/apply", `{}`), 422, errs.Unsupported)
 }

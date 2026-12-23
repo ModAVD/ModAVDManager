@@ -5,9 +5,10 @@ import { h, icon, btn, attr, setText } from './dom.js';
 
 let seq = 0;
 
-// unfold(name, body, onOpen): a row that shows body under it. set(value): what is written on its right
+// unfold(name, body, onOpen): a row that shows body under it. set(value, name): what is written on its right, and its name
 export function unfold(name, body, onOpen) {
   const id = 'pl' + ++seq;
+  const text = h('span', { text: name });
   const value = h('span', { class: 'line-value' });
   const box = h('div', { class: 'unfolded', id, hidden: true }, body);
   const toggle = (open = box.hidden) => {
@@ -15,8 +16,8 @@ export function unfold(name, body, onOpen) {
     attr(head, 'aria-expanded', String(open));
     if (open) onOpen?.();
   };
-  const head = btn('line is-entry is-fold', [h('span', { class: 'line-name' }, h('span', { text: name })), value, icon('chevron')], () => toggle(), { 'aria-expanded': 'false', 'aria-controls': id });
-  return { el: h('div', { class: 'fold' }, head, box), head, box, toggle, set(text) { setText(value, text); } };
+  const head = btn('line is-entry is-fold', [h('span', { class: 'line-name' }, text), value, icon('chevron')], () => toggle(), { 'aria-expanded': 'false', 'aria-controls': id });
+  return { el: h('div', { class: 'fold' }, head, box), head, box, toggle, set(now, title = name) { setText(value, now); setText(text, title); } };
 }
 
 // pick(role, onPick): role checkbox or radio. set({name, note, on, off, lead (an element, taken once), title})

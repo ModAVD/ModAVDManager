@@ -9,7 +9,8 @@
 // KernelSU are there in part; what is done to its system fails), check=notready|missing|warn|accel (the check of notready:
 // components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
 // and a hint, the components there) with the scenario's instances, createfail=1 (one more instance left 新建失败 with no
-// task behind it, as if created from the command line),
+// task behind it, as if created from the command line), junk=1 (what the 0.51 preview left can be deleted), update=new|min|bad|fail
+// (what a check of the update source finds; without it a new version),
 // nolist=1 (the instances cannot be read; with offline=1 it stays so), nocreate=1 (a creation is refused), nopatch=2 (so is a change of the settings of instance 2),
 // next=all or next=0,2 (these instances have the new engine, Android 17, and what it can do; game=1: apps can be opened from
 // the manager),
@@ -366,16 +367,17 @@ function checkResult() {
     it('vulkan', '显卡 Vulkan', true, false, '可用显卡：NVIDIA GeForce RTX 3060'),
     it('disk', '磁盘', true, true, '实例所在盘 E:\\ 剩余 412.6 GB'),
   ];
+  const image = db.next ? 'Android 37.0 Google Play x86_64' : 'Android 14 Google APIs x86_64';
   const comps = [
     { id: 'platform-tools', name: '平台工具（adb）', version: '36.0.0', build: '', installed: true, optional: false, local_sdk: false },
     { id: 'emulator', name: 'Android 模拟器', version: '37.2.10', build: 'mas-35', installed: true, optional: false, local_sdk: false },
-    { id: 'system-image', name: '系统镜像 Android 14 Google APIs x86_64', version: '14', build: 'r07', installed: true, optional: false, local_sdk: false },
+    { id: 'system-image', name: '系统镜像 ' + image, version: db.next ? '37' : '14', build: 'r07', installed: true, optional: false, local_sdk: false },
     { id: 'launcher', name: '轻量桌面 µLauncher', version: '0.6.1', build: '', installed: true, optional: true, local_sdk: false },
     { id: 'ime', name: '宿主输入法', version: '1.2.0', build: '', installed: true, optional: true, local_sdk: false },
   ];
   // accel: another blocking item failed (no hardware virtualization) with a hint beside it, the components all there
   if (db.check === 'accel') {
-    Object.assign(items[3], { ok: false, reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
+    Object.assign(items[3], { ok: false, cause: 'no_virtualization', reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
   }
   if (db.check === 'warn' || db.check === 'accel') {
     Object.assign(items[4], { ok: false, reason: '没有找到能用 Vulkan 的显卡（只有 Microsoft Basic Render Driver）', advice: '安装或更新显卡驱动（NVIDIA / AMD / Intel 官网驱动自带 Vulkan）。没有可用的显卡时模拟器只能软件渲染，游戏会占满 CPU，性能会很差' });
@@ -383,7 +385,7 @@ function checkResult() {
   const missing = (db.check === 'notready' || db.check === 'missing') && !db.componentsReady;
   if (missing) Object.assign(items[1], { ok: false, reason: '这个目录里缺少：平台工具（adb）、系统镜像 Android 14 Google APIs x86_64', advice: '在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次' });
   if (db.check === 'notready') {
-    Object.assign(items[3], { ok: false, reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
+    Object.assign(items[3], { ok: false, cause: 'no_virtualization', reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
     Object.assign(items[4], { ok: null, reason: '查不了 Vulkan：探测程序 8 秒内没有结束' });
     Object.assign(items[2], { reason: '内测包 0.35.0（37.2.10）' });
     // the host IME is optional and stays missing, also after a fetch (it is not a downloaded component)
@@ -395,7 +397,8 @@ function checkResult() {
   }
   const ready = !items.some((x) => x.blocking && x.ok === false);
   const gone = comps.filter((c) => !c.optional && !c.installed).map((c) => c.id);
-  return { ...rootInfo(), ready, items, components: comps, engine_checks: [...(db.next ? ['next'] : []), 'classic'].map((kind) => ({ kind, ready, ...(gone.length && { missing: gone }) })) };
+  return { ...rootInfo(), ready, items, components: comps, ...(db.next && { system_image: { choice: false, satisfied_by: missing ? [] : ['next'], images: [] },
+    engine_checks: ['next', 'classic'].map((kind) => ({ kind, ready, ...(gone.length && { missing: gone }) })) }) }; // a host with one engine has neither
 }
 
 // ---- the Google Play Store: the root's five files (GET /api/components play_store) -------------------------------------
@@ -1152,14 +1155,18 @@ async function handle(url, init) {
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {
     await sleep(400);
-    Object.assign(updateView, { checked: true, latest_version: 'v0.46.0', update_available: true });
+    const mode = db.update;
+    if (mode === 'bad') { Object.assign(updateView, { error: { code: 'update_unavailable', message: '连不上更新源（mock）', advice: '检查网络' } }); return json(updateView); }
+    Object.assign(updateView, { checked: true, error: null, latest_version: mode === 'new' ? updateView.current_version : 'v0.46.0', update_available: mode !== 'new', latest_size: 338 * 2 ** 20,
+      ...(mode === 'min' && { updater_upgrade_required: true, required_updater: 'v0.45.0', advice: '请从 ModAVD 发布页下载 0.45.0 版整包 ZIP（mock）。' }),
+      ...(mode === 'fail' && { last_update_failure: { code: 'update_rejected', message: '下载的文件大小不对（mock）', advice: '重试' } }) });
     return json(updateView);
   }
   if (p === '/api/update/settings' && method === 'POST') {
     if (body.cdk && /[\s&?#=]/.test(body.cdk)) return errResp('invalid_argument', 'CDK 的格式不对');
     if (body.github_token && /[^a-zA-Z0-9_]/.test(body.github_token)) return errResp('invalid_argument', 'GitHub token 的格式不对');
-    if ('cdk' in body) updateView.cdk_set = !!body.cdk;
-    if ('github_token' in body) updateView.github_token_set = !!body.github_token;
+    if ('cdk' in body) Object.assign(updateView, { cdk_set: !!body.cdk, cdk_tail: body.cdk.length < 12 ? '' : body.cdk.slice(-4) });
+    if ('github_token' in body) Object.assign(updateView, { github_token_set: !!body.github_token, github_token_tail: body.github_token.length < 12 ? '' : body.github_token.slice(-4) });
     if ('source' in body) updateView.source = body.source;
     return json(updateView);
   }
@@ -1202,12 +1209,20 @@ async function handle(url, init) {
       const cj = db.jobs.find((j) => j.id === body.job);
       return cj && cj.kind === 'collect-info' && cj.state === 'done' ? json({}) : errResp('not_found', `任务 ${body.job} 不是做完了的收集问题信息`);
     }
-    if (!['root', 'logs', 'instance', 'pictures', 'downloads', 'homepage', 'uncertified'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage 或 uncertified（给的是 "${body.what}"）`);
+    if (!['root', 'logs', 'instance', 'pictures', 'downloads', 'homepage', 'uncertified', 'windows-features'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage、uncertified 或 windows-features（给的是 "${body.what}"）`);
     return json({});
   }
   if (p === '/api/components' && method === 'GET') {
     if (db.diagMode === 'components-error') return errResp('internal', '组件状态暂不可用', '稍后重试');
     return json({ root: ROOT, components: componentList(), play_store: storeStatus(), kernelsu: ksuStatus() });
+  }
+  if (p === '/api/components/legacy' && method === 'GET') {
+    const items = db.junk ? [{ id: 'system-image', name: 'Android 17 调试版系统镜像', path: 'x', bytes: 3.4 * 2 ** 30 }, { id: 'play-store', name: '商店组件 play-store-next', path: 'y', bytes: 0.2 * 2 ** 30 }] : [];
+    return json({ root: ROOT, blocked: false, instances: [], items, bytes: items.reduce((n, x) => n + x.bytes, 0) });
+  }
+  if (p === '/api/components/prune-legacy' && method === 'POST') {
+    db.junk = false;
+    return json({ root: ROOT, removed: body.ids, removed_bytes: 3.6 * 2 ** 30 });
   }
   if (p === '/api/components/import-playstore' && method === 'POST') {
     if (!(init.body instanceof FormData)) return errResp('usage', '导入要用 multipart/form-data 上传，文件字段名 file（每个文件一个）');
@@ -1725,6 +1740,8 @@ export function install(scenario, params) {
   if (['download', 'import'].includes(params.get('store'))) db.store = { ready: true, source: params.get('store') };
   if (['none', 'ready', 'download'].includes(params.get('ksu'))) db.ksu = params.get('ksu');
   db.sys = params.get('sys') || '';
+  db.junk = params.get('junk') === '1';
+  db.update = params.get('update') || '';
   db.storefail = params.get('storefail') === '1';
   db.nolist = params.get('nolist') === '1';
   db.createfail = params.get('nocreate') === '1';

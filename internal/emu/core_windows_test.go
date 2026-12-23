@@ -1031,7 +1031,7 @@ func TestCheckClassicImageOnlyWithAClassicInstance(t *testing.T) {
 		if it.Advice != root.ClassicImageMissing {
 			t.Errorf("advice = %q, want %q", it.Advice, root.ClassicImageMissing)
 		}
-		if strings.Contains(it.Advice, "components fetch") || strings.Contains(it.Advice, "补全组件") {
+		if strings.Contains(it.Advice, "components fetch") || strings.Contains(it.Advice, "下载组件") {
 			t.Errorf("the retired image still offers a download: %q", it.Advice)
 		}
 		si := got.res.SystemImage

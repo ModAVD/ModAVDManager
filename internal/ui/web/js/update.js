@@ -1,16 +1,14 @@
-// Settings and the whole-package update workflow (internal/ui/API.md).
-import { t, lang } from './i18n.js';
-import { T } from './copy.js';
-import { h, icon, btn, attr, setText, showError } from './dom.js';
-import { S, update, subscribe } from './store.js';
-import { api } from './api.js';
-import { openDialog } from './ui.js';
-import { activeJob, latestJob, progressText } from './diagnostics.js';
-import { onJob, notifyJob } from './actions.js';
-import { quoted } from './format.js';
+// The update of ModAVD (internal/ui/API.md 更新): what the settings page says about it and does. No DOM of its own but the mark in the
+// top bar; the page is pane-manager.js.
 
-const ver = (v) => v ? v.replace(/^v/, '') : '';
-let pending = null;
+import { S, update } from './store.js';
+import { T } from './copy.js';
+import { api } from './api.js';
+import { activeJob, latestJob, startJob } from './diagnostics.js';
+
+const ver = (v) => (v ? v.replace(/^v/, '') : '');
+let pending = null; // {kind: check | install | settings, source} while a request is on its way
+let refused = null; // {kind, error}: the last one was refused
 let handoffResult = null;
 
 export function loadUpdate() {
@@ -39,38 +37,6 @@ async function claimHandoff(x) {
   }
 }
 
-const installable = (v) => !!(v?.can_install && v.updatable && !v.updater_upgrade_required && (v.update_available || v.prepared_update)
-  && !pending && !v.checking && !activeJob('update'));
-
-function minimumUpdaterNotice(v) {
-  if (!v?.updater_upgrade_required) return false;
-  const min = ver(v.required_updater);
-  return [
-    t('有新版本 {latest}，但须先升级到 {min}', { latest: ver(v.latest_version), min }),
-    v.advice,
-  ].filter(Boolean).join('\n');
-}
-
-function confirmInstall(apply) {
-  const running = (S.list?.instances || []).filter(x => x.running);
-  const confirmed = running.map(x => x.index);
-  if (!running.length) {
-    apply(confirmed);
-    return;
-  }
-  const names = running.map(x => quoted(x, x.index)).join(lang() === 'en' ? ', ' : '');
-  const go = btn('btn btn-primary', [icon('stop'), t('关机并更新')], () => {
-    dlg.close();
-    apply(confirmed);
-  });
-  const dlg = openDialog({
-    title: t('要关掉 {n} 台实例', { n: running.length }), light: true,
-    body: h('div', { class: 'dlg-body' },
-      h('p', { text: t('下载并核对新版后会正常关掉{names}，然后更新。', { names }) })),
-    actions: { ok: go },
-  });
-}
-
 // 可更新 next to the version in the top bar: it opens 设置 at the update
 export function renderUpdatePill(pill) {
   const v = S.update;
@@ -78,138 +44,77 @@ export function renderUpdatePill(pill) {
   if (!pill.hidden) pill.title = T.top.newer(ver(v.latest_version));
 }
 
-export function createUpdatePanel() {
-  const current = h('span', { class: 'upd-version' });
-  const latest = h('span', { class: 'upd-version' });
-  const bar = h('progress', { max: '100', 'aria-label': t('更新进度') });
-  const status = h('span', { role: 'status' });
-  const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
-  const progress = h('div', { class: 'upd-progress', hidden: true }, bar, status, error);
-  const radios = ['github', 'mirrorchyan'].map(value => h('input', { type: 'radio', name: 'upd-src', value }));
-  const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': 'manager-update-source' },
-    h('label', null, radios[0], h('span', { text: 'GitHub' })), h('label', null, radios[1], h('span', { text: t('Mirror 酱') })));
-  const secretLabel = h('label', { class: 'f-label', for: 'upd-credential' });
-  const secret = h('input', { type: 'password', id: 'upd-credential', class: 'input', autocomplete: 'off', spellcheck: 'false', maxlength: '256' });
-  const save = btn('btn btn-secondary', t('保存'), () => saveCredential(secret.value.trim()));
-  const clear = btn('btn btn-ghost', t('清除'), () => saveCredential(''));
-  const source = h('div', { class: 'fields' },
-    h('div', { class: 'f-ctl upd-source-choice' }, seg),
-    secretLabel, h('div', { class: 'f-ctl upd-inline' }, secret, save, clear));
-  const checkBtn = btn('btn btn-secondary', [icon('refresh'), t('检查更新')], () => check());
-  const installBtn = btn('btn btn-primary', [icon('download'), t('更新')], () => {
-    if (installable(S.update)) confirmInstall(apply);
-  }, { disabled: true });
+// ---- what is asked of the server, one at a time
+const leaving = () => !!latestJob('update')?.result?.handoff; // the new version is being put in place: this window is about to close
+const taken = () => !!pending || !!S.update?.checking || !!activeJob('update') || leaving();
+export const updateBusy = () => !S.update || taken();
 
-  let requestError = null;
-  let credentialSource;
-  function run(request, action) {
-    if (pending || S.update?.checking || activeJob('update')) return;
-    pending = request;
-    requestError = null;
-    render();
+async function run(request, action) {
+  if (taken()) return false;
+  pending = request;
+  refused = null;
+  update();
+  try {
+    await action();
+    return true;
+  } catch (error) {
+    refused = { kind: request.kind, error };
+    return false;
+  } finally {
+    pending = null;
     update();
-    return Promise.resolve().then(action).catch(e => { requestError = e; }).finally(() => {
-      pending = null;
-      render();
-      update();
-    });
   }
+}
 
-  function check() {
-    return run({ kind: 'check' }, () => api.post('/api/update/check').then(onUpdate));
-  }
+export const checkUpdate = () => run({ kind: 'check' }, () => api.post('/api/update/check').then(onUpdate));
+// confirmed: the running instances the user agreed to have shut down. One that was started since is not among them: the server
+// shuts down nothing then
+export const installUpdate = (confirmed) => (installable(S.update) ? run({ kind: 'install' }, () => startJob(api.post('/api/update/apply', { confirmed }))) : false);
+// what the source before, or without this credential, has answered says nothing any more: it is asked again
+async function save(body, source) {
+  const done = await run({ kind: 'settings', source }, () => api.post('/api/update/settings', body).then(onUpdate));
+  if (done) void checkUpdate();
+  return done;
+}
+export const setSource = (source) => save({ source }, source);
+// the credential of the source that is chosen; empty: cleared
+export const setKey = (value) => save({ [sourceNow().mirror ? 'cdk' : 'github_token']: value });
 
-  function apply(confirmed) {
-    return run({ kind: 'install' }, async () => {
-      const j = await api.post('/api/update/apply', { confirmed });
-      const seen = S.jobs.get(j.id);
-      if (seen && seen.state !== 'running') notifyJob(seen);
-      else {
-        S.watch.add(j.id);
-        if (!seen) onJob(j);
-      }
-    });
-  }
+const installable = (v) => !!(v?.can_install && v.updatable && !v.updater_upgrade_required && (v.update_available || v.prepared_update));
 
-  function saveCredential(value) {
-    const key = credentialSource === 'mirrorchyan' ? 'cdk' : 'github_token';
-    return run({ kind: 'settings' }, async () => {
-      onUpdate(await api.post('/api/update/settings', { [key]: value }));
-      secret.value = '';
-    });
-  }
+// ---- what the page shows
+// the source: {source, mirror, set: a credential is saved, tail: its last four characters, error: saving was refused}
+export function sourceNow() {
+  const v = S.update;
+  const source = pending?.source || v?.source || 'github';
+  const mirror = source === 'mirrorchyan';
+  return { source, mirror, set: !!(mirror ? v?.cdk_set : v?.github_token_set), tail: (mirror ? v?.cdk_tail : v?.github_token_tail) || '', error: refused?.kind === 'settings' ? refused.error : null };
+}
 
-  for (const r of radios) r.addEventListener('change', () => {
-    if (r.checked) run({ kind: 'settings', source: r.value }, () => api.post('/api/update/settings', { source: r.value }).then(onUpdate));
-  });
-  secret.addEventListener('input', () => { save.disabled = secret.disabled || !secret.value.trim(); });
-  secret.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !save.disabled) {
-      e.preventDefault();
-      saveCredential(secret.value.trim());
-    }
-  });
-
-  const render = () => {
-    const v = S.update;
-    const job = activeJob('update');
-    const lastJob = latestJob('update');
-    const checking = v?.checking || pending?.kind === 'check';
-    const installing = !!job || pending?.kind === 'install' || !!lastJob?.result?.handoff;
-    const blocked = !!pending || checking || installing;
-    const chosen = pending?.source || v?.source || 'github';
-    if (credentialSource !== chosen) {
-      credentialSource = chosen;
-      secret.value = '';
-    }
-    for (const r of radios) {
-      r.disabled = !v || blocked;
-      r.checked = r.value === chosen;
-    }
-    const mirror = chosen === 'mirrorchyan';
-    const stored = mirror ? v?.cdk_set : v?.github_token_set;
-    setText(secretLabel, mirror ? t('Mirror 酱 CDK') : t('GitHub token'));
-    secret.placeholder = stored ? t('已填，输入新的会替换') : '';
-    secret.disabled = clear.disabled = !v || blocked;
-    save.disabled = secret.disabled || !secret.value.trim();
-    clear.hidden = !stored;
-
-    setText(current, ver(v?.current_version) || '—');
-    setText(latest, ver(v?.latest_version || (v?.prepared_update && v.prepared_version)) || '—');
-    checkBtn.disabled = blocked;
-    installBtn.disabled = installing || !installable(v);
-    attr(checkBtn, 'aria-busy', checking || null);
-    attr(installBtn, 'aria-busy', installing || null);
-    attr(installBtn, 'title', !v?.can_install ? t('这个管理器不能自己更新') : v?.not_updatable_reason || null);
-
-    const failedHandoff = handoffResult && !handoffResult.ok ? handoffResult.error || handoffResult : v?.last_update_failure;
-    const failure = !checking && !installing && (requestError || v?.error || lastJob?.error || failedHandoff);
-    const activity = job ? progressText(job) : checking ? t('正在检查…') : installing ? lastJob?.result?.message || t('正在更新…')
-      : lastJob?.result?.message || (handoffResult?.ok ? handoffResult.message : '');
-    const warning = !checking && !requestError && (job || lastJob)?.warnings?.at(-1);
-    const idle = !checking && !installing;
-    const unavailable = idle && v && !v.can_install && t('这个管理器不能自己更新');
-    const reason = idle && v?.not_updatable_reason;
-    const prerequisite = idle && minimumUpdaterNotice(v);
-    installBtn.hidden = !!v?.updater_upgrade_required;
-    const prepared = idle && !failure && !prerequisite && v?.prepared_update && v.message;
-    const message = [...new Set([failure ? '' : activity, unavailable, reason, prerequisite, prepared, warning].filter(Boolean))].join('\n');
-    const step = job?.progress;
-    attr(bar, 'value', step?.total > 0 ? 100 * step.done / step.total : null);
-    bar.hidden = !checking && !installing;
-    setText(status, message);
-    status.hidden = !message;
-    if (failure) showError(error, failure);
-    else error.hidden = true;
-    progress.hidden = !failure && !message;
-  };
-  render();
-  return {
-    body: h('div', { class: 'upd-panel' },
-      h('div', { class: 'fields upd-versions' },
-        h('span', { class: 'f-label', text: t('当前版本') }), current,
-        h('span', { class: 'f-label', text: t('最新版本') }), latest),
-      h('div', { class: 'upd-actions' }, checkBtn, installBtn), progress),
-    source, check, dispose: subscribe(render),
-  };
+// updateNow: {is, …}, the first that holds of
+//   run     it is downloaded and prepared: job           leave   the new one is being put in place
+//   start   asked for                                    check   the source is asked
+//   bad     the source could not be asked: error, can    fail    the update did not go through: error
+//   min     another version has to come first: min, advice
+//   has     there is a new one: latest, size, can (it can be installed from here), why (not)
+//   new     there is none; done: the version that was just installed; why
+// cur: the version that is installed. warning: what the last task had to say
+export function updateNow() {
+  const v = S.update;
+  const job = activeJob('update');
+  const last = latestJob('update');
+  const now = { cur: ver(v?.current_version), latest: ver(v?.latest_version || (v?.prepared_update && v.prepared_version)), warning: (job || last)?.warnings?.at(-1) || '' };
+  if (job) return { ...now, is: job.progress?.step === 'handoff' ? 'leave' : 'run', job };
+  if (leaving()) return { ...now, is: 'leave' };
+  if (pending?.kind === 'install') return { ...now, is: 'start' };
+  if (!v || v.checking || pending?.kind === 'check') return { ...now, is: 'check' };
+  const handoff = handoffResult && !handoffResult.ok ? handoffResult.error || handoffResult : v.last_update_failure;
+  const error = refused?.kind === 'check' ? refused.error : v.error;
+  if (error && refused?.kind !== 'install') return { ...now, is: 'bad', error, can: installable(v) };
+  const failed = refused?.kind === 'install' ? refused.error : last?.error || handoff;
+  if (failed) return { ...now, is: 'fail', error: failed, can: installable(v) };
+  if (v.updater_upgrade_required) return { ...now, is: 'min', min: ver(v.required_updater), advice: v.advice || '' };
+  const why = !v.can_install ? T.upd.cannot : v.not_updatable_reason || '';
+  if (now.latest && (v.update_available || v.prepared_update)) return { ...now, is: 'has', size: v.latest_size || 0, can: installable(v), why };
+  return { ...now, is: 'new', checked: !!v.checked, done: handoffResult?.ok && handoffResult.updated ? ver(handoffResult.version) : '', why };
 }

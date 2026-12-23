@@ -119,7 +119,7 @@ Object.assign(globalThis, {
   document: Object.assign(doc, { createElement: (t) => new Element(t), createElementNS: (_, t) => new Element(t), createTextNode: (t) => new Text(t), activeElement: null, visibilityState: 'hidden',
     getElementById: (id) => (byId[id] ||= new Element('input')), querySelector: (q) => document.body.querySelector(q) }),
   fetch: async (path, init) => {
-    const body = init.body ? JSON.parse(init.body) : undefined;
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body; // files are sent as they are
     server.sent.push([init.method, path, body]);
     const key = init.method + ' ' + path;
     const no = server.refuse[key]; // a message, or {status, message, advice, …}

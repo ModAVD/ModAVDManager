@@ -38,7 +38,7 @@ go test ./internal/i18n -run TestCatalog -update -prune   # 同时删掉源码�
 | 根目录 | root folder |
 | 管理器 | manager |
 | 命令行 | command line, CLI |
-| 组件 / 补全组件 | components / Fetch components |
+| 组件 / 下载组件（管理器的按钮） / 补全组件（命令行） | components / Download (the manager's button) / fetch components (command line) |
 | 数据盘 / 自动扩盘 | data disk / automatic size |
 | 无头 | headless |
 | 老板键 | boss key |

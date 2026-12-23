@@ -1,4 +1,4 @@
-// The panel on the right: what is set and done for an instance (and later for the manager itself) opens here, beside the cards,
+// The panel on the right: what is set and done for an instance, and for the manager itself, opens here, beside the cards,
 // never over them: the desk gets narrower and the cards move together. Dialogs still open on top of it.
 //
 //   openPane({kind, id, page, field}, byKey)   show a page; at the same place it stays as it is
@@ -10,6 +10,10 @@
 // name of the page: 'inst' is the first page of an instance, 'inst.boss' the one behind 老板键, 'inst.keymap.macro' one
 // deeper. The arrow back goes one step up. To lead there, give the entry in inst-rows.js  page: 'boss'  instead of run.
 //
+// The pages of the manager itself have no id, and a kind each: the entry of the top bar they are behind (app.js CHIPS): 'comp',
+// 'feed', 'set'; 'comp.lic' is one deeper. What opens one is in panels.js. For them inst() is null and update gets null, also
+// while the list of the instances cannot be read (S.list is null then).
+//
 //   export const boss = {
 //     title: T.page.boss,                      or (inst) => text; the name of the instance is written behind it
 //     there: () => …,                          optional: false when there is nothing (any more) to show it for: the panel closes
@@ -18,13 +22,14 @@
 //   };
 //
 //   open     builds the page once. ctx: id, the number of the instance; inst(), the instance as it is now; signal, aborted when
-//            the page goes: give it to addEventListener and api.get; go(page, field), back(), close()
+//            the page goes: give it to addEventListener and api.get; go(page, field), back(), close(); field, what it was
+//            opened for (show gets it too, after the first update)
 //   body     its elements (pane-parts.js has the parts: section, line, toggle, radios, choice, entries, question, tip)
 //   foot     optional, stays at the lower end: saveBar(ctx.id) where settings are changed (edits.js keeps what is not saved)
 //   head     optional, in the place of the title
 //   update   (inst) => …, at every change of anything, also right after open. Write what is different into the elements, never
 //            build them anew: the focus, what is typed, an open list and the scroll position have to stay
-//   show     optional, (field) => …: go to one thing on the page (openPane's field)
+//   show     optional, (field) => …: go to one thing on the page (openPane's field; a name, or an object that says more)
 //   escape   optional, () => true when it closed something of the page's own; else Escape goes back or closes the panel
 //   close    optional: what else has to be put away. The page is gone when another one or another instance is shown
 //
@@ -90,7 +95,7 @@ export function openPane({ kind = 'inst', id = null, page = '', field = '' }, by
   const where = { kind, id, page };
   const to = pages[keyOf(where)];
   if (!to || !allowed(where) || (kind === 'inst' && to.has && !to.has(instance(id)))) return false;
-  if (!at || at.kind !== kind || at.id !== id || at.page !== page) put(where);
+  if (!at || at.kind !== kind || at.id !== id || at.page !== page) put(where, field);
   if (field) view.show?.(field);
   else if (byKey) el.focus({ preventScroll: true });
   return true;
@@ -101,7 +106,7 @@ export function togglePane(where, byKey = false) {
   else openPane(where, byKey);
 }
 
-function put(where) {
+function put(where, field) {
   const was = at;
   const had = el.contains(document.activeElement);
   const near = was && was.kind === where.kind && was.id === where.id; // a step between the pages of one thing
@@ -112,8 +117,8 @@ function put(where) {
   at = where;
   ac = new AbortController();
   const page = pages[keyOf(where)];
-  view = page.open({ id: where.id, inst: () => instance(where.id), signal: ac.signal, back, close: closePane,
-    go: (name, field) => openPane({ ...where, page: name, field }) });
+  view = page.open({ id: where.id, inst: () => instance(where.id), signal: ac.signal, field, back, close: closePane,
+    go: (name, to) => openPane({ ...where, page: name, field: to }) });
   part.back.hidden = !where.page;
   part.slot.replaceChildren(view.head || part.head);
   part.body.replaceChildren(...[view.body].flat().filter(Boolean));
@@ -128,7 +133,7 @@ function put(where) {
   // the focus stays in the panel: on the arrow back, or on the entry that led to where we come from
   if (had) {
     const entry = near && !deeper && part.body.querySelector(`[data-page="${was.page}"]`);
-    (deeper ? part.back : entry || el).focus({ preventScroll: true });
+    (deeper ? part.back : entry && !entry.closest('[hidden]') ? entry : el).focus({ preventScroll: true });
   }
   update();
 }
@@ -172,7 +177,7 @@ function refresh() {
 // updatePane: after every change of the instances
 export function updatePane() {
   if (S.list) keepOnly(S.list.instances.map((x) => x.index));
-  if (!at || !S.list) return;
+  if (!at || (at.kind === 'inst' && !S.list)) return;
   if (!allowed(at)) return void closePane();
   refresh();
   fade();

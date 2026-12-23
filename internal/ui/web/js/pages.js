@@ -20,6 +20,10 @@ import { keymapMacro } from './pane-keymap-macro.js';
 import { apps } from './pane-apps.js';
 import { importing } from './pane-import.js';
 import { proxy } from './pane-proxy.js';
+import { comp } from './pane-comp.js';
+import { lic } from './pane-lic.js';
+import { feed } from './pane-feed.js';
+import { manager } from './pane-manager.js';
 
 export const PAGES = {
   inst: settings,
@@ -42,4 +46,8 @@ export const PAGES = {
   'inst.apps': apps,
   'inst.import': importing,
   'inst.proxy': proxy,
+  comp,
+  'comp.lic': lic,
+  feed,
+  set: manager,
 };

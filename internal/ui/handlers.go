@@ -476,6 +476,11 @@ func (s *server) respondJob(w http.ResponseWriter) func(jobView, error) {
 // homepageURL is the project page the title bar opens in the default browser.
 const homepageURL = "https://github.com/ModAVD/ModAVD"
 
+// windowsFeatures is the program behind 「启用或关闭 Windows 功能」, in the folder of Windows itself.
+func windowsFeatures() string {
+	return filepath.Join(os.Getenv("SystemRoot"), "System32", "OptionalFeatures.exe")
+}
+
 func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	platform := root.CurrentPlatform()
 	homepage := platform.HomepageSupported()
@@ -510,6 +515,18 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := s.openPath(url); err != nil {
 			writeError(w, errs.Wrap(errs.Internal, err, "在默认浏览器里打开 "+url+" 失败: "+err.Error()))
+			return
+		}
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
+	case "windows-features":
+		// 组件 leads here while hardware virtualization is off; a fixed program of Windows, which asks for the rights itself
+		if !platform.Windows() {
+			writeError(w, errs.New(errs.Unsupported, "只有 Windows 有「启用或关闭 Windows 功能」"))
+			return
+		}
+		if err := s.openPath(windowsFeatures()); err != nil {
+			writeError(w, errs.Wrap(errs.Internal, err, "打开「启用或关闭 Windows 功能」失败: "+err.Error()))
 			return
 		}
 		writeJSON(w, http.StatusOK, struct{}{})
@@ -562,7 +579,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		dir = filepath.Dir(zip)
 	default:
-		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage 或 uncertified（给的是 %q）", body.What))
+		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage、uncertified 或 windows-features（给的是 %q）", body.What))
 		return
 	}
 	if err := s.openPath(dir); err != nil {

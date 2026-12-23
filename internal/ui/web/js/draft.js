@@ -1,11 +1,12 @@
 // The instance that is being filled in: what has been chosen for it, whether it can be made now, and making it. Its card is
 // draft-card.js, the page with everything pane-create.js. There is one at a time; it is kept until it is made or canceled,
-// also while 多选 is on (then it is not shown). No DOM.
+// also while 多选 is on (then it is not shown) and when another language reloads the page (carry.js). No DOM.
 //
 // Language and time zone are no choice here: the server takes both from Windows (ModAVD/ModAVD#372).
 
 import { T } from './copy.js';
 import { api } from './api.js';
+import { carry } from './carry.js';
 import { S, instance, update } from './store.js';
 import { bootGate, bootGateFetch, bootGateHint } from './bootgate.js';
 import { defaultOf, DPI_OF } from './edits.js';
@@ -18,7 +19,8 @@ const INDEXES = [0, 1, 2, 3, 4, 6, 7, 8, 9];
 export const GB_MIN = 16;
 const GB_MAX = 512;
 
-let d = null;
+// not what is being made: that has a task. Why it could not be made was said in the language before
+let d = carry('draft', () => (d && !d.busy ? { ...d, wrong: null, missing: null } : null));
 let away = false; // 多选 is on
 
 export const draft = () => (away ? null : d);

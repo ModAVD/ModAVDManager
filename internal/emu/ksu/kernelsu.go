@@ -201,7 +201,7 @@ func (s Service) kernelSUReady(in *avd.Instance) error {
 	kernel := filepath.Join(s.KernelSUImageDir(in), "kernel-ranchu")
 	if err := s.FilesReady(s.KernelSUDir(), kernel); err != nil {
 		e := errs.Newf(errs.NotReady, "这个根目录还没有齐全的 KernelSU 组件文件（%s）：%v", s.KernelSUDir(), err).
-			WithAdvice("先在管理器的「补全组件」里导入 KernelSU 组件文件，或运行 modavd components import-ksu <文件或文件夹>")
+			WithAdvice("先在管理器的「组件」里导入 KernelSU 组件文件，或运行 modavd components import-ksu <文件或文件夹>")
 		return errs.WithDetail(e, errs.Reason, KernelSUReasonFiles)
 	}
 	return nil

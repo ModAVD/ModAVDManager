@@ -61,7 +61,6 @@ export const colon = () => (en() ? ': ' : '：');
 export const cap = (s) => (en() && s ? s.trim().charAt(0).toUpperCase() + s.trim().slice(1) : s);
 export const gap = () => (en() ? ' ' : ''); // between two sentences
 export const quote = (s) => (en() ? `“${s}”` : `「${s}」`);
-export const paren = (s) => (en() ? ` (${s})` : `（${s}）`);
 
 // tNode(text, nodes): text is an already translated string (t('… {who} …')) whose {name} placeholders are replaced by
 // DOM nodes (or strings): the array to pass as an element's children, so a name can be bold inside a sentence.

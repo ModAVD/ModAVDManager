@@ -230,7 +230,8 @@ func TestInstallFromGitHub(t *testing.T) {
 	ctx := context.Background()
 
 	st, err := u.Check(ctx)
-	if err != nil || !st.UpdateAvailable || st.LatestVersion != "v0.37.0" || st.CurrentVersion != "v0.36.0" || st.RequiredAutoMAS != "5.8.0" {
+	if err != nil || !st.UpdateAvailable || st.LatestVersion != "v0.37.0" || st.CurrentVersion != "v0.36.0" || st.RequiredAutoMAS != "5.8.0" ||
+		st.LatestSize != int64(len(f.zip)) {
 		t.Fatalf("check: %+v %v", st, err)
 	}
 	u.Opt.AutoMASVersion = "5.7.9"

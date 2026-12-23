@@ -1,12 +1,13 @@
 // The changes to the settings of the instances that are not saved yet. Each instance has its own; they stay while the panel
-// shows something else or is closed, until they are saved, discarded, or the instance is gone. Closing the window drops them.
-// No DOM.
+// shows something else or is closed, until they are saved, discarded, or the instance is gone. Another language reloads the page:
+// they come along (carry.js). Closing the window drops them. No DOM.
 //
 // A setting has the name it has in PATCH /api/instances/{i}. A change is one only while it differs from what the instance
 // has: set back, or set elsewhere to the same (the title bar of the emulator turns the screen, the command line), it is none
 // any more, and none again when that changes later.
 
 import { api } from './api.js';
+import { carry } from './carry.js';
 import { S, update } from './store.js';
 import { engineCapsOf } from './enginecaps.js';
 
@@ -34,7 +35,8 @@ export function saved(inst, key) {
   }
 }
 
-const all = new Map(); // index -> {setting: value}
+const kept = carry('edits', () => ({ all: [...all], drafts: [...drafts] }));
+const all = new Map(kept?.all); // index -> {setting: value}
 const saving = new Set();
 const own = (i) => all.get(i) || {};
 
@@ -88,7 +90,7 @@ export function keepOnly(indexes) {
 }
 
 // A page that saves with a request of its own keeps its changes here, as {what: value}, for the same reasons.
-const drafts = new Map(); // index -> {page: its changes}
+const drafts = new Map(kept?.drafts); // index -> {page: its changes}
 export const draftOf = (i, page) => drafts.get(i)?.[page] || {};
 export function keepDraft(i, page, changes) {
   drafts.set(i, { ...drafts.get(i), [page]: changes });

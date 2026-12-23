@@ -1170,3 +1170,8 @@ test('one core is not several', async () => {
   await i18n.loadLocale();
   assert.deepEqual([1, 2].map(T.unit.core), ['1 核', '2 核']);
 });
+
+test('one file on its way is not several', () => {
+  const messages = JSON.parse(readFileSync(new URL('../internal/i18n/locales/en/web.json', import.meta.url), 'utf8'));
+  assert.doesNotMatch(messages['正在传输 {n} 个文件（{size}）'].replace('{n}', '1'), /\b1 \w+s\b/);
+});

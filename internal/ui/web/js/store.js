@@ -11,7 +11,6 @@ export const S = {
   check: null, // CheckResult
   checking: false,
   checkError: null,
-  checkedAt: 0,
   update: null, // GET /api/update and the "update" event
   components: null, // GET /api/components
   componentsError: null,

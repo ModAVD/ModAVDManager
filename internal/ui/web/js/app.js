@@ -19,13 +19,11 @@ import { draft } from './draft.js';
 import { initDraft, openDraft, allOptions, tend } from './draft-card.js';
 import { initBlank } from './blank.js';
 import { openDelete } from './delete.js';
-import { initPane, openPane, updatePane } from './pane.js';
+import { initPane, openPane, closePane, updatePane, paneAt } from './pane.js';
 import { PAGES } from './pages.js';
-import { openComponentFetch } from './diagnostics.js';
-import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip } from './panels.js';
+import { runCheck, openFeedback, openComponents, openComponentFetch, openActivity, openManagerSettings, renderComponentsChip } from './panels.js';
 import { zoomIn, zoomed } from './zoom.js';
 import { loadUpdate, onUpdate, renderUpdatePill } from './update.js';
-import { openManagerSettings } from './settings-page.js';
 import { normalTheme, syncTheme } from './theme.js';
 import { paint } from './paint.js';
 import * as A from './actions.js';
@@ -93,14 +91,24 @@ setBootGateOpeners({ openComponents, openComponentFetch, toast });
 initGrid($('grid'));
 initArrange($('grid'), () => isPicking() || zoomed() != null);
 initDrop($('grid'));
+// The entries of the top bar, each a page of the panel by its kind: a click opens it (byKey: with the keyboard), one more
+// closes it.
+const CHIPS = {
+  comp: { chip: $('compChip'), open: (byKey) => openComponents('', byKey) },
+  feed: { chip: $('feedbackChip'), open: (byKey) => openFeedback(byKey) },
+  set: { chip: $('updChip'), open: (byKey) => openManagerSettings('', byKey) },
+};
+for (const [kind, { chip, open }] of Object.entries(CHIPS)) {
+  chip.onclick = (e) => { if (paneAt()?.kind === kind) closePane(); else open(e.detail === 0); };
+}
+const renderChips = () => {
+  for (const [kind, { chip }] of Object.entries(CHIPS)) attr(chip, 'aria-expanded', String(paneAt()?.kind === kind));
+};
 $('layoutBtn').onclick = () => openLayout($('layoutBtn'));
 // How the user has his cards is known before the first one is drawn (?view=auto | free | list for screenshots, not saved)
 let arranged = false;
 const byParam = () => { const view = params.get('view'); if (view) desk.mode = ['free', 'list'].includes(view) ? view : 'auto'; };
 loadPageState((saved) => { adopt(saved); byParam(); update(); }).then(() => { byParam(); arranged = true; update(); });
-$('compChip').onclick = () => openComponents();
-$('feedbackChip').onclick = () => openFeedback();
-$('updChip').onclick = () => openManagerSettings();
 $('updPill').onclick = () => openManagerSettings('update');
 const showBlank = initBlank({ box: $('emptyBox'), none: $('emptyState'), failed: $('failState'), retry: A.loadInstances });
 const openCreateInstance = () => leavePicking(openDraft);
@@ -145,8 +153,8 @@ const status = mountStatusLine(head, {
 });
 addEventListener('resize', status.update);
 // In this order Escape closes them: the status line, the panel, 多选, and last the card that is watched large (zoom.js).
-// The panel on the right: when it closes the focus goes back to its card, or where that is gone to the first ⋯
-initPane($('pane'), PAGES, ({ kind, id }) => (kind === 'batch' ? batchButton() : kind === 'new' ? allOptions() || createButton() : moreOf(id) || document.querySelector('.act-more') || $('emptyCreate')));
+// The panel on the right: when it closes the focus goes back to what opened it: the entry of the top bar, its card, or where that is gone to the first ⋯
+initPane($('pane'), PAGES, ({ kind, id }) => CHIPS[kind]?.chip || (kind === 'batch' ? batchButton() : kind === 'new' ? allOptions() || createButton() : moreOf(id) || document.querySelector('.act-more') || $('emptyCreate')));
 initDraft({ fetch: () => openComponentFetch({ engine: 'next' }), help: () => openComponents() }, createButton);
 initMulti($('pickBtn'), document.querySelector('.app'), $('grid'));
 // the time left counts down between two reports, and a notice that has had its time goes
@@ -175,6 +183,7 @@ function render() {
   // 组件: red and glowing while the root cannot boot. No dot and no number (the maintainer on 12-02: 「不要数字和红点」).
   // Everything else that went wrong is in the status line.
   renderComponentsChip($('compChip'));
+  renderChips();
   renderUpdatePill($('updPill'));
 
   const none = !!list && !list.instances.length;

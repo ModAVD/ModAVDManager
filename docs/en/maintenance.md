@@ -65,7 +65,7 @@ Packages must satisfy the [macOS update contract](../../internal/update/MACOS.en
 
 ## Fetching the Google components
 
-Google's `adb` (`platform-tools 37.0.1`) and system images are covered by the Android SDK License Agreement and are not redistributed with ModAVD. Fetch them with `modavd components fetch` or **Components → Fetch components**.
+Google's `adb` (`platform-tools 37.0.1`) and system images are covered by the Android SDK License Agreement and are not redistributed with ModAVD. Fetch them with `modavd components fetch` or **Components → Download**.
 
 | Platform | `components fetch` | What is fetched |
 | --- | --- | --- |
@@ -105,7 +105,7 @@ Google's `adb` (`platform-tools 37.0.1`) and system images are covered by the An
 The Classic Google APIs image omits the Play Store. Five files (Store, Google-signed Play services, GSF, Partner Setup, and the Store's fs-verity certificate) are placed into the execution bridge's writable overlay:
 
 1. **Prepare the five files** (`sdk\playstore\`; optional, never required by `check`):
-   - **Import your own files**: Windows no longer offers Android 14 Store downloads. Run `modavd components import-playstore <file or folder>…` (or **Use my own files…** in the manager) with the official `x86_64-34_r14.zip` (1,510,752,654 bytes) or the five files directly. Read-only, no download, no license prompt; any mismatch or missing file fails with exit code `9`.
+   - **Import your own files**: Windows no longer offers Android 14 Store downloads. Run `modavd components import-playstore <file or folder>…` (or **Components → Optional components → Choose files…** in the manager, shown while an Android 14 instance exists) with the official `x86_64-34_r14.zip` (1,510,752,654 bytes) or the five files directly. Read-only, no download, no license prompt; any mismatch or missing file fails with exit code `9`.
 2. **Install / uninstall**:
    - `modavd playstore <i> install`: Requires the execution bridge and the five files. Replaces test-signed components, hides `LicenseChecker`, and cold-boots once.
    - `modavd playstore <i> uninstall`: Disables the Store, removes updates and added files, cold-boots, and restores the placeholder. Uninstall the Store before uninstalling the execution bridge.
@@ -120,7 +120,7 @@ The Classic Google APIs image omits the Play Store. Five files (Store, Google-si
 > Third-party KernelSU modules run with **root privileges** inside the guest—use trusted sources only. Enabling KernelSU leaves existing root indicators and adds the KernelSU Manager app and kernel module, which some games detect and penalize.
 
 - **Windows Classic engine (Android 14, API 34)**:
-  1. Prepare the five assets (`kernelsu.ko`, `ksuinit`, `ksud`, KernelSU Manager APK, `meta-overlayfs.zip`): download via **Components → Optional components** or run `modavd components fetch --kernelsu` on its own (official LKM from [ModAVDKernelSU](https://github.com/ModAVD/ModAVDKernelSU/releases), checked against pinned size and SHA-256; it **cannot** be combined with `--engine`, `--accept-license`, `--mirror` or any other `fetch` option, or it exits with `usage` / code `2`). For locally built modules, run `modavd components import-ksu <file or folder>… --lkm-sha256 <SHA256>` (must match the exact kernel release).
+  1. Prepare the five assets (`kernelsu.ko`, `ksuinit`, `ksud`, KernelSU Manager APK, `meta-overlayfs.zip`): download via **Components → Optional components** (shown while an Android 14 instance exists) or run `modavd components fetch --kernelsu` on its own (official LKM from [ModAVDKernelSU](https://github.com/ModAVD/ModAVDKernelSU/releases), checked against pinned size and SHA-256; it **cannot** be combined with `--engine`, `--accept-license`, `--mirror` or any other `fetch` option, or it exits with `usage` / code `2`). For locally built modules, run `modavd components import-ksu <file or folder>… --lkm-sha256 <SHA256>` (must match the exact kernel release).
   2. Enable and manage modules per instance:
 
      ```powershell

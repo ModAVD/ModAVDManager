@@ -935,7 +935,7 @@ func accelItemForEngine(res AccelResult, summary string, engineScoped bool) Chec
 	}
 	return CheckItem{
 		ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true,
-		Reason: reason, Advice: advice,
+		Reason: reason, Advice: advice, Cause: CauseNoVirtualization,
 	}
 }
 

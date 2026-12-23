@@ -215,7 +215,7 @@ func (r *Root) MissingFor(kind string) []string {
 // from components fetch --engine next (§7.16); the engine itself only from the
 // package.
 const (
-	NextFetchComponentsAdvice = "在管理器里点「补全组件」并选择新引擎，或运行 tools\\modavd.exe components fetch --engine next；" +
+	NextFetchComponentsAdvice = "在管理器的「组件」里点「下载组件」，或运行 tools\\modavd.exe components fetch --engine next；" +
 		"它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 Android 37.0 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次"
 	NextPackageAdvice = "新引擎随 ModAVD 发布包一起提供，不单独下载：请从 https://github.com/ModAVD/ModAVD/releases 重新下载并完整解压发布包，" +
 		"或更新到带新引擎的版本"

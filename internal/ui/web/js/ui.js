@@ -81,6 +81,14 @@ export function closeDialog(ctl, then) {
   ctl.close();
 }
 
+// leaveDialogs(then): what comes next is on the page, so the dialogs over it close first. One that asks something before it
+// closes may stay: then does not run.
+export function leaveDialogs(then) {
+  const top = stack.at(-1);
+  if (top) closeDialog(top, () => leaveDialogs(then));
+  else then();
+}
+
 const FOCUSABLE = 'button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
 let seq = 0;
 
