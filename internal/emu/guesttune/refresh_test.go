@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -86,5 +87,41 @@ func TestResumeRefreshUsesRunningMode(t *testing.T) {
 	}
 	if !svc.SyncRefresh(t.Context(), in, false) || calls != 2 {
 		t.Fatalf("first setup ignored the running mode, calls=%d", calls)
+	}
+}
+
+// After a guest-only reboot only the runtime policy is lost: the settings are
+// not touched, and the running mode decides, not the next boot's.
+func TestRestoreRenderMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, running string
+		want          bool
+		commands      []string
+	}{
+		{"high refresh", "144", true, []string{getMatchContentRate, disableMatchContentRate, getMatchContentRate}},
+		{"normal refresh", "60", true, nil},
+		{"unknown running mode", "", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := &avd.Instance{Dir: t.TempDir(), Engine: engine.Next, Config: avd.NewIni()}
+			in.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64")
+			in.Config.Set("hw.lcd.vsync", "60")
+			if tc.running != "" {
+				if err := os.WriteFile(filepath.Join(in.Dir, "hardware-qemu.ini"), []byte("hw.lcd.vsync = "+tc.running+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var got []string
+			svc := Service{Shell: func(ctx context.Context, i int, cmd string, timeout time.Duration) adb.Result {
+				got = append(got, cmd)
+				if len(got) == 1 {
+					return adb.Result{Out: "Match content frame rate type: 1"}
+				}
+				return adb.Result{Out: matchContentRateNever}
+			}}
+			if ok := svc.RestoreRenderMode(t.Context(), in); ok != tc.want || !slices.Equal(got, tc.commands) {
+				t.Fatalf("RestoreRenderMode = %v, commands %q; want %v, %q", ok, got, tc.want, tc.commands)
+			}
+		})
 	}
 }

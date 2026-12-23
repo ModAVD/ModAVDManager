@@ -7,6 +7,7 @@
 - [service.go](service.go)：`Service` 汇总并连接各项开机后客体设置能力。
 - [app_keepalive.go](app_keepalive.go) / [captive_portal.go](captive_portal.go) / [quietnotifs.go](quietnotifs.go) / [notifysound.go](notifysound.go)：应用保活、联网门户检测、通知静默与默认通知音关闭。
 - [vkmode.go](vkmode.go) / [renderer.go](renderer.go) / [gles32.go](gles32.go)：Vulkan 模式、GLES/软件渲染检测及记录过期判定，以及 `GLES32Service` 客体 GLES 3.2 能力检查与切换。
+- [refresh.go](refresh.go) / [refresh_mode.go](refresh_mode.go)：按实例刷新率同步 Android 最低和最高刷新率，高刷时关闭内容帧率匹配。
 - [orientation.go](orientation.go) / [runtime.go](runtime.go) / [preinstalled.go](preinstalled.go)：屏幕方向与运行中画布调整、客体回写/气球/忙等预算、两代引擎预装应用停用清单。
 
 ## 边界
