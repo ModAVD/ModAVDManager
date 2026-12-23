@@ -685,11 +685,9 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 			}
 			got, err := m.afterBoot(ctx, in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 			if tc.name == "balloon off" {
-				// A supported QEMU alone must not replace a healthy v8 module when
-				// this boot carries no balloon device: nothing is sent, so nothing
-				// is left to fail the boot.
-				if err != nil || got.nextRestart || warnings != 0 || f.count("/modavd.zip") != 0 || f.count("ksud module install") != 0 {
-					t.Fatalf("balloon off still upgraded the module: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
+				// Upgrade the boot hook even when this boot has no balloon device.
+				if err != nil || got.nextRestart || warnings != 0 || f.count("/modavd.zip") < 1 || f.count("ksud module install") != 1 {
+					t.Fatalf("balloon off did not upgrade the boot hook: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
 				}
 				return
 			}

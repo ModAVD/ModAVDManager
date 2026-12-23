@@ -18,6 +18,7 @@ import (
 	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/shutdown"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -628,6 +629,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 		want += lib.bindCommand()
 	}
 	want += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
+	want += ksu.NextARTLargeObjects
 	profileHook, hadOldPrefix := strings.CutPrefix(afterLinker, want)
 	if !ok || !hadOldPrefix || !strings.Contains(profileHook, "case \" $(cat /proc/cmdline) \" in") ||
 		!strings.HasSuffix(profileHook, "\nesac\n") || !strings.Contains(profileHook, "modavd.model=pixel-11-pro") ||
@@ -705,7 +707,7 @@ func TestNextLibraryPendingSwitch(t *testing.T) {
 		if err != nil || !state.consoleQuiet || !state.hasLibraries(off) {
 			t.Fatalf("%s: lost live module state: %+v, %v", step, state, err)
 		}
-		if write := !state.nextBootMatches(rec, desired, noServices(t), nil, func() bool { return true }); write != wantWrite {
+		if write := !state.nextBootMatches(rec, desired, noServices(t), nil); write != wantWrite {
 			t.Fatalf("%s: got write=%t, want %t", step, write, wantWrite)
 		}
 		if wantWrite {
@@ -827,12 +829,16 @@ func checkNextBootFailures(t *testing.T, script string) {
 		"/apex/", "./apex/", "/system/", "./system/", "/proc/", "./proc/",
 		"/vendor/", "./vendor/", "/sys/", "./sys/", " > /dev/kmsg", " >> kmsg",
 	).Replace(script)
-	const fake = `insmod() { return 1; }
+	const fake = `getprop() { return 1; }
+insmod() { return 1; }
 sha256sum() { echo unknown; }
 mount() { exit 88; }
 chown() { exit 89; }
 `
-	cmd := exec.Command(sh, "-c", fake+script, "./post-fs-data.sh")
+	if err := os.WriteFile(filepath.Join(dir, "post-fs-data.sh"), []byte(fake+script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sh, "./post-fs-data.sh")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("post-fs-data: %v: %s", err, out)

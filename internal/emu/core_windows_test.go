@@ -6080,7 +6080,7 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 	}
 	run := func(restart bool, count int) {
 		t.Helper()
-		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true)
+		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()))
 		if err != nil || got.restart != restart || installs != count {
 			t.Fatal(got, err, installs, f.cmds)
 		}
@@ -6156,7 +6156,7 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 		return 0
 	}
 	adopt := func() (nextModuleBoot, error) {
-		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, guestpatch.Options{NDKTable: false}, true)
+		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, guestpatch.Options{NDKTable: false})
 	}
 	// Even a healthy old module cannot stand in for a pending change
 	// that would contradict the setting on the next boot.
@@ -6206,11 +6206,11 @@ func TestNextModuleBalloonUpgrade(t *testing.T) {
 	state := nextModuleState{installed: true, nextModuleFiles: live}
 	check := func(step string, match bool) {
 		t.Helper()
-		if state.nextBootMatches(rec, nil, services, nil, m.Root.NextBalloonSupported) != match {
+		if state.nextBootMatches(rec, nil, services, nil) != match {
 			t.Fatalf("%s: expected match=%t, got %+v", step, match, state)
 		}
 	}
-	check("old engine", true)
+	check("old engine without balloon, update boot hook", false)
 	state.actual = rec.OrigSHA256
 	check("damaged alias", false)
 	state.nextModuleFiles = live
@@ -6224,6 +6224,8 @@ func TestNextModuleBalloonUpgrade(t *testing.T) {
 	check("new engine", false)
 	state.version = "9"
 	check("previous plain version", false)
+	state.version = "11"
+	check("previous profile module", false)
 	state.version = strconv.Itoa(nextModuleVersion)
 	check("shared version", true)
 }

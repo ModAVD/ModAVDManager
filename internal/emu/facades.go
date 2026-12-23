@@ -2296,8 +2296,8 @@ func (s nextModuleFiles) hasLibraries(libs []nextLibrary) bool {
 	return toKSUFiles(s).HasLibraries(toKSURootLibraries(libs))
 }
 
-func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload, bridge *nextBridgePair, supportsBalloon func() bool) bool {
-	return toKSUState(s).NextBootMatches(toKSURecord(r), toKSURootLibraries(libs), toKSUServicePayload(services), toKSUBridgePair(bridge), supportsBalloon)
+func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload, bridge *nextBridgePair) bool {
+	return toKSUState(s).NextBootMatches(toKSURecord(r), toKSURootLibraries(libs), toKSUServicePayload(services), toKSUBridgePair(bridge))
 }
 
 func (s nextModuleState) pendingBridgeSwitch(mode bootSetup, rec linkerAliasRecord, libs []nextLibrary, bridge *nextBridgePair, services nextServicePayload) bool {
@@ -2429,12 +2429,12 @@ func (m *Manager) nextRamdisk() (string, error) {
 	return m.ksuService().NextRamdisk()
 }
 
-func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options, balloon bool) (nextModuleBoot, error) {
+func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options) (nextModuleBoot, error) {
 	ksuMode := ksu.SetupAdopted
 	if mode == setupLaunched {
 		ksuMode = ksu.SetupLaunched
 	}
-	boot, err := m.ksuService().EnsureNextKernelSU(ctx, inst, ksuMode, opts, balloon, rootKSUProgress{prog})
+	boot, err := m.ksuService().EnsureNextKernelSU(ctx, inst, ksuMode, opts, rootKSUProgress{prog})
 	return nextModuleBoot{
 		restart:         boot.Restart,
 		consoleQuiet:    boot.ConsoleQuiet,

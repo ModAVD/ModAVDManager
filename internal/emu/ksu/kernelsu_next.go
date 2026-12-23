@@ -57,8 +57,8 @@ const (
 	NextModuleID = "modavd"
 	// One schema revision for the plain and bridge layouts. A bridge is
 	// distinguished by its pinned partial set and hook hashes, not versionCode.
-	// 11 adds the optional early device profile hook.
-	NextModuleVersion  = 11
+	// 12 adds the boot-only ART large object policy for the Next Play image.
+	NextModuleVersion  = 12
 	NextModuleDir      = "/data/adb/modules/" + NextModuleID
 	NextUpdateDir      = "/data/adb/modules_update/" + NextModuleID
 	NextInstallTimeout = 2 * time.Minute
@@ -184,6 +184,7 @@ func NextModuleScripts(rec LinkerAliasRecord, libs []Library, bridge *NextBridge
 		script += lib.BindCommand()
 	}
 	script += strings.ReplaceAll(NextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
+	script += NextARTLargeObjects
 	script += nextDeviceProfileScript()
 	if bridge != nil {
 		script += bridge.PostFS()
@@ -384,7 +385,7 @@ func (s ModuleFiles) Matches(r LinkerAliasRecord) bool {
 
 // A queued replacement, even a broken one, takes precedence at the next
 // boot. Never use the live settings to decide that a pending change is OK.
-func (s ModuleState) NextBootMatches(r LinkerAliasRecord, libs []Library, services ServicePayload, bridge *NextBridgePair, supportsBalloon func() bool) bool {
+func (s ModuleState) NextBootMatches(r LinkerAliasRecord, libs []Library, services ServicePayload, bridge *NextBridgePair) bool {
 	if !s.Installed || !s.VerifiedLinker(r) {
 		return false
 	}
@@ -400,10 +401,6 @@ func (s ModuleState) NextBootMatches(r LinkerAliasRecord, libs []Library, servic
 	}
 	if target.BridgeFiles != nil {
 		return false
-	}
-	// Keep the pre-balloon plain-module compatibility for a verified live v8 only.
-	if s.Pending == nil && s.Version == "8" {
-		return !supportsBalloon()
 	}
 	return target.Matches(r)
 }
@@ -491,7 +488,7 @@ func (s Service) PlayAlias(i int, fx *LinkerIO, st ModuleState) (LinkerAliasReco
 	return rec, data, WriteLinkerAliasRecord(fx.Record, rec)
 }
 
-func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mode SetupMode, opts guestpatch.Options, balloon bool, prog ProgressSink) (NextModuleBoot, error) {
+func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mode SetupMode, opts guestpatch.Options, prog ProgressSink) (NextModuleBoot, error) {
 	var boot NextModuleBoot
 	trace := s.traceOf(ctx)
 	fx := s.linkerIO(ctx, inst)
@@ -557,17 +554,15 @@ func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mod
 		}
 		return boot, nil
 	}
-	// next_balloon = "off" means this boot carries no balloon device, so a
-	// healthy v8 module must not be replaced just to load its driver.
-	wantBalloon := func() bool { return balloon && s.Root.NextBalloonSupported() }
+	// ART policy upgrades are independent of whether balloon reporting is enabled.
 	plan := NextLibraryPlan(opts)
-	if state.NextBootMatches(rec, plan, services, bridge, wantBalloon) {
+	if state.NextBootMatches(rec, plan, services, bridge) {
 		return finish(state.PendingBridgeSwitch(mode, rec, plan, bridge, services))
 	}
 	libs := s.prepareNextLibraries(inst.Index, plan)
 	// Unsupported originals may leave a subset ready. Retry preparation
 	// next time, but never reinstall an identical subset on every boot.
-	if state.NextBootMatches(rec, libs, services, bridge, wantBalloon) {
+	if state.NextBootMatches(rec, libs, services, bridge) {
 		return finish(state.PendingBridgeSwitch(mode, rec, libs, bridge, services))
 	}
 	if prog != nil {
