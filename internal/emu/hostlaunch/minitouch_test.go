@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"modavd/internal/emu/contract"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
 )
 
 func TestNextMinitouchBootArgs(t *testing.T) {
@@ -28,13 +30,21 @@ func TestNextMinitouchBootArgs(t *testing.T) {
 		{"non-play", ArgsOptions{GPUMode: "host", NextPlay: false, NextRamdisk: "ksu.img", NextMinitouch: true}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			args, err := NextArgs("mas_7", 20070, 4096, tc.o)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := strings.Contains(" "+appendVal(args)+" ", " "+contract.NextMinitouchBootArg+" ")
-			if got != tc.want {
-				t.Fatalf("NextMinitouch arg present=%t, want %t (args=%q)", got, tc.want, args)
+			for _, p := range []engine.ProcessModel{engine.WindowsNextProcess, engine.LinuxNextProcess, engine.DarwinNextProcess} {
+				args, err := nextArgsFor(p, "mas_7", 20070, 4096, tc.o)
+				if p == engine.DarwinNextProcess && tc.o.NextRamdisk != "" {
+					if errs.CodeOf(err) != errs.Unsupported || len(args) != 0 {
+						t.Fatalf("Mac accepted a custom ramdisk: %q, %v", args, err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatalf("process %v: %v", p, err)
+				}
+				got := strings.Contains(" "+appendVal(args)+" ", " "+contract.NextMinitouchBootArg+" ")
+				if got != tc.want {
+					t.Fatalf("process %v: NextMinitouch arg present=%t, want %t (args=%q)", p, got, tc.want, args)
+				}
 			}
 		})
 	}

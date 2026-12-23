@@ -46,6 +46,12 @@ var setEmulatorWindowsVisible = host.SetEmulatorWindowsVisible
 // target (qemu for the classic engine, the window program for the new one), not looked up by title: the title is
 // going to change (ModAVD/ModAVD#58).
 func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*WindowResult, error) {
+	if engine.Next.Runtime().UsesDisplaySession() {
+		if visible {
+			return m.nextDisplayVisible(ctx, i, "Reveal")
+		}
+		return m.nextDisplayVisible(ctx, i, "Hide")
+	}
 	if err := requireWindows(); err != nil {
 		return nil, err
 	}
@@ -121,6 +127,11 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 	return res, nil
 }
 
+// Detach closes only the independent display, leaving its guest online.
+func (m *Manager) Detach(ctx context.Context, i int) (*WindowResult, error) {
+	return m.nextDisplayVisible(ctx, i, "Detach")
+}
+
 const (
 	windowProgramName     = windowrec.ProgramName
 	windowProgramExitWait = emuwindow.ExitWait
@@ -146,6 +157,13 @@ func (m *Manager) windowProcess() *emuwindow.ProcService {
 func (m *Manager) windowRecordPath(i int) string { return windowrec.Path(m.Root, i) }
 func (m *Manager) removeWindowRecord(i int)      { m.windowProcess().Remove(i) }
 func (m *Manager) windowProgramOf(i int, q *host.Process) (host.Process, bool) {
+	if engine.Next.Runtime().UsesDisplaySession() {
+		if q != nil {
+			p, active, _ := m.nextDisplayTarget(i, *q)
+			return p, active
+		}
+		return host.Process{}, false
+	}
 	return m.windowProcess().Find(i, q)
 }
 func (m *Manager) windowProgramCheck(i int, q *host.Process) (host.Process, windowRecord, error) {
@@ -206,6 +224,9 @@ func (m *Manager) managedWindow(i int) bool {
 
 // A managed window has a separate close event from the QEMU process.
 func (m *Manager) bootWindowClosingFor(i int, q host.Process) bool {
+	if engine.Next.Runtime().UsesDisplaySession() {
+		return false
+	}
 	if m.managedWindow(i) {
 		return m.windowProgramWindowClosing(i, q)
 	}
@@ -227,8 +248,9 @@ func (m *Manager) attachWindow(ctx context.Context, in *avd.Instance, q host.Pro
 // when that cannot be told.
 func (m *Manager) windowTargetOf(i int, p host.Process) (pid uint32, windowed, known bool) {
 	// The child of a headless Mac launcher has no -no-window argument.
-	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
-		return 0, false, true
+	if engine.Next.Runtime().UsesDisplaySession() {
+		target, active, known := m.nextDisplayTarget(i, p)
+		return target.PID, active, known
 	}
 	if m.managedWindow(i) {
 		wp, ok := m.windowProgramOf(i, &p)

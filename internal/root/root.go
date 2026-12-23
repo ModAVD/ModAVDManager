@@ -492,12 +492,19 @@ func (r *Root) lockMetadata(ctx context.Context) (*fileLock, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	wait := metadataLockWait
+	wait, untilDeadline := metadataLockWait, false
 	if deadline, ok := ctx.Deadline(); ok {
-		wait = min(wait, time.Until(deadline))
+		if left := time.Until(deadline); left < wait {
+			wait, untilDeadline = left, true
+		}
 	}
 	path := r.MetadataPath() + ".lock"
 	l, ok, err := lockFile(path, wait)
+	if untilDeadline && !ok && err == nil {
+		// The caller's deadline ended the wait, but ctx's own timer may run a moment later than ours. Without this
+		// the caller would get Busy, naming a wait of metadataLockWait that never happened.
+		<-ctx.Done()
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		l.unlock()
 		return nil, ctxErr

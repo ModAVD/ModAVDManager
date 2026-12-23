@@ -1,4 +1,9 @@
 {
+  "实例 %d 的独立窗口已退出，未能清理窗口记录": "The display for instance %d exited, but its window record could not be removed.",
+  "等待 macOS 独立窗口响应超时": "Timed out waiting for the macOS display to respond.",
+  "未绑定 NextDisplay.app 或签名校验失败，请检查窗口程序和本地签名配置": "NextDisplay.app is not configured or its signature could not be verified. Check the app and the local signing configuration.",
+  "实例 %d 未能确认独立窗口撤权（%s），将继续核验并同步客体数据": "Could not confirm display revocation for instance %d (%s). Continuing with guest verification and sync.",
+  "未能确认 macOS 独立窗口，请检查窗口程序和本地签名配置": "Could not verify the macOS display. Check the display app and local signing configuration.",
   "请检查此根目录的 pid_*.ini 注册记录、端口和实例锁。其他实例的注册记录不完整也会阻止操作。确认全部进程已退出后才可隔离残留记录，请勿直接删除租约。": "Check pid_*.ini registrations, ports and instance locks in this root. An incomplete registration for another instance can also block operations. Only quarantine stale registrations after confirming all processes have exited. Do not delete leases.",
   "此实例使用旧版 Linux 模拟器数据盘，请保留原文件并新建 Next 实例": "This instance uses an older Linux emulator disk. Keep the original files and create a new Next instance.",
   "缺少可用的 Linux 新引擎（sdk/emulator/engine-next）": "The Linux Next engine is missing or unusable (sdk/emulator/engine-next)",

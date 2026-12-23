@@ -9608,6 +9608,13 @@ func TestSetEnabledCheckedLooksRightBeforeTheCall(t *testing.T) {
 	if ok, timedOut, skipped := setEnabledChecked(ops, w, false, time.Second); !ok || skipped || ops.Enabled(391) {
 		t.Fatalf("its own window: ok %v timedOut %v skipped %v enabled %v calls %d", ok, timedOut, skipped, ops.Enabled(391), ops.setCallsOf(391))
 	}
+	// An answered call is over: the next one for the same window is never taken for a call still in flight.
+	for n := range 500 {
+		on := n%2 == 0
+		if ok, timedOut, skipped := setEnabledChecked(ops, w, on, 10*time.Second); !ok || timedOut || skipped || ops.Enabled(391) != on {
+			t.Fatalf("call %d right after an answer: ok %v timedOut %v skipped %v enabled %v", n, ok, timedOut, skipped, ops.Enabled(391))
+		}
+	}
 }
 
 // Nothing is disabled before the boot watch of this qemu is running; after overlayGuardianWait without it the keeper gives
@@ -10081,7 +10088,20 @@ const (
 func startPrivateAdb(t *testing.T, exe string) int {
 	t.Helper()
 	copyTestExe(t, exe)
-	p := startFake(t, exe, "server", 0)
+	for {
+		if port := fakeServerPort(t, startFake(t, exe, "server", 0)); !onLegacyPlan(port) {
+			return port
+		}
+		// That fake keeps its port until the test ends, so the next one gets another.
+	}
+}
+
+// onLegacyPlan: port is an instance port of the port plan 49100, which some tests switch a root to. That plan lies in
+// the range :0 hands out ports from, and a root ignores an adb server port on one of its own instances' ports.
+func onLegacyPlan(port int) bool { return root.PortPlan{Base: 49100}.InstancePorts()[port] }
+
+func fakeServerPort(t *testing.T, p win.Process) int {
+	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
 		listeners, err := win.Listeners()
 		if err != nil {
@@ -10120,12 +10140,15 @@ func portPlanRoot(t *testing.T) (*root.Root, string) {
 	adbExe := filepath.Join(dir, "dev-sdk", "platform-tools", "adb.exe")
 	server := startPrivateAdb(t, adbExe)
 	// The script port is metadata only. No process rebinds it.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	script := 0
+	for script == 0 || onLegacyPlan(script) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close() // held until then, so another try gets another port
+		script = ln.Addr().(*net.TCPAddr).Port
 	}
-	defer ln.Close()
-	script := ln.Addr().(*net.TCPAddr).Port
 	sdk, _ := json.Marshal(filepath.Dir(filepath.Dir(adbExe)))
 	meta := fmt.Sprintf(`{"portBase": 21000, "adbServerPort": %d, "scriptAdbServerPort": %d, "sdkRoot": %s}`,
 		server, script, sdk)
@@ -12156,6 +12179,7 @@ func TestRunStopBeforeShutdownHangs(t *testing.T) {
 func TestStopOpsBeforeShutdownCommands(t *testing.T) {
 	r, log := portPlanRoot(t)
 	m := New(r, logx.Nop())
+	m.ADB.Exec = fakeAdbInProcess // as in TestStopOpsShutdownCommands: both commands share 3 s
 	six := 6
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
 		t.Fatal(err)
@@ -12521,6 +12545,7 @@ func TestGracefulBudget(t *testing.T) {
 func TestStopOpsShutdownCommands(t *testing.T) {
 	r, log := portPlanRoot(t)
 	m := New(r, logx.Nop())
+	m.ADB.Exec = fakeAdbInProcess // HOME and sync have 2 s each, which starting a process can use up on a busy machine
 	six := 6
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
 		t.Fatal(err)
@@ -12544,7 +12569,7 @@ func TestStopOpsShutdownCommands(t *testing.T) {
 		return code
 	}
 	ops.ReleaseDownloadDisk(downloadDiskReleaseTimeout)
-	m.ADB.Exec = nil
+	m.ADB.Exec = fakeAdbInProcess
 	if ok, out := ops.Sync(shutdownSyncTimeout); !ok {
 		t.Fatalf("sync: %s", out)
 	}
@@ -12579,6 +12604,7 @@ func TestStopOpsShutdownCommands(t *testing.T) {
 func TestStopOpsShutdownCommandsNext(t *testing.T) {
 	r, log := portPlanRoot(t)
 	m := New(r, logx.Nop())
+	m.ADB.Exec = fakeAdbInProcess // as in TestStopOpsShutdownCommands
 	six := 6
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
 		t.Fatal(err)
@@ -12604,7 +12630,7 @@ func TestStopOpsShutdownCommandsNext(t *testing.T) {
 		return code
 	}
 	ops.ReleaseDownloadDisk(downloadDiskReleaseTimeout)
-	m.ADB.Exec = nil
+	m.ADB.Exec = fakeAdbInProcess
 	if ok, out := ops.Sync(shutdownSyncTimeout); !ok {
 		t.Fatalf("sync: %s", out)
 	}

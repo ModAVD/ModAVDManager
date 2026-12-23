@@ -2,6 +2,7 @@ package appproxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -19,7 +20,11 @@ import (
 
 func startTestProxy(t *testing.T, mode testproxy.Mode) *testproxy.Proxy {
 	t.Helper()
-	p, err := testproxy.Start(testproxy.Options{Mode: mode})
+	// Nothing here needs a target. A CONNECT answers 502 at once, not after a real dial that has to fail within the
+	// probe's 3 s.
+	p, err := testproxy.Start(testproxy.Options{Mode: mode, Dial: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("test proxy: no targets")
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

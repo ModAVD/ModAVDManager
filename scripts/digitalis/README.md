@@ -31,16 +31,16 @@ candidate=$(echo "$work"/digitalis-candidate.*)
 
 两次构建复用同一份精简 AOSP 源码。优化版通过上游下载工具单独拉取固定版本的转译器，只替换工作目录中的副本。每次构建都执行上游宿主测试，然后将 74 项产物打包到 `bundle/` 并校验。包内的 `SOURCES.json` 记录了转译器提交号、打包工具版本和输入库的哈希。脚本不会刷机或改写现有镜像。
 
-Android 候选版还应用 [lite-fp32.patch](lite-fp32.patch)。它让轻量 JIT 在支持 FMA3 的宿主上也使用 Digitalis 已有的单精度融合乘加实现，处理舍入、下溢和异常标志。补丁仅影响轻量 JIT 的四处指令选择。高级优化器和 glibc 构建保持上游行为。打包时在 `SOURCES.json` 记录补丁哈希。
+Android 候选版还应用 [lite-fp32.patch](lite-fp32.patch)。它让轻量 JIT 在支持 FMA3 的宿主上也使用 Digitalis 已有的单精度融合乘加实现，处理舍入、下溢和异常标志。补丁仅影响轻量 JIT 的四处指令选择。高级优化器和 glibc 构建保持上游行为。[vk-layer-enumeration.patch](vk-layer-enumeration.patch) 修复自带 Vulkan 插件的应用启动黑屏。打包时在 `SOURCES.json` 记录补丁哈希。
 
 ## 在原版 Google Play 实例上试用
 
-按[管理器的 Linux 说明](../../README.md#linux-x64实验性)准备专用根目录和 Google Play 实例，关机后安装与内核匹配的三个 KernelSU 文件。以下命令假设 `MODAVD_TEST_ROOT` 指向该根目录，SDK 位于其 `sdk/` 下。若单独配置了 SDK，请改用实际路径。先确认 `engine-next/digitalis` 不存在。
+按[管理器的 Linux 说明](../../README.md#linux-x64实验性)准备专用根目录和 Google Play 实例，关机后安装与内核匹配的三个 KernelSU 文件。以下命令假设 `MODAVD_TEST_ROOT` 指向该根目录，SDK 位于其 `sdk/` 下。若单独配置了 SDK，请改用实际路径。先确认 `engine-next/digitalis` 不存在。不想自己构建，可以下载 [ModAVDDigitalis 1.0.1](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.0.1)，内容相同。
 
 ```sh
 engine="$MODAVD_TEST_ROOT/sdk/emulator/engine-next"
-bundle="$candidate/bundle/digitalis-prebuilts"
-echo "39caef3285e822be6681b736c2ad24470e4b8516ba85f14e48a82364254f344c  $bundle/SHA256SUMS" | sha256sum -c -
+bundle="$candidate/bundle/digitalis-prebuilts"  # 或者 ModAVDDigitalis 1.0.1 解开的目录
+echo "ed9785151f248905ae7f5fe8e169f4f489e144ff30cb92f809340cbdb168ce2f  $bundle/SHA256SUMS" | sha256sum -c -
 (cd "$bundle" && sha256sum -c SHA256SUMS)
 mkdir "$engine/digitalis"
 cp -a "$bundle/." "$engine/digitalis/"

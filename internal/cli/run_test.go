@@ -195,6 +195,11 @@ func (f *fakeManager) Check(ctx context.Context, opt emu.CheckOptions) (*emu.Che
 	return &emu.CheckResult{Ready: false, Items: []emu.CheckItem{{ID: "disk", Title: "磁盘", OK: &no, Blocking: true}}}, nil
 }
 
+func (f *fakeManager) Detach(ctx context.Context, i int) (*emu.WindowResult, error) {
+	f.record("window " + itoa(i) + " detach")
+	return &emu.WindowResult{Index: i, Windows: 1, Detached: true}, nil
+}
+
 func (f *fakeManager) SetWindowVisible(ctx context.Context, i int, visible bool) (*emu.WindowResult, error) {
 	if visible {
 		f.record("window " + itoa(i) + " show")
