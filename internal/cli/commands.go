@@ -21,6 +21,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/i18n"
+	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 	"modavd/internal/mcp"
 	"modavd/internal/regional"
@@ -97,6 +98,7 @@ func dataGBOpt(inv *invocation) (gb *int, auto bool, err error) {
 var (
 	optIndex           = flagSpec{"index", kindString, "N", "实例编号（不给就取最大编号之后的第一个空编号，后面没有了才用前面的空位；端口也要空着）"}
 	optImportTarget    = flagSpec{"target", kindString, "N", "要导入到的新引擎实例；本机 ModAVD 源必须给，目标不是新引擎实例就不会启动源"}
+	optNextTranslator  = flagSpec{"next-translator", kindString, "auto|google|digitalis", "ARM64 转译层（冷启动后生效）"}
 	optTitle           = flagSpec{"title", kindString, "T", "显示名称"}
 	optMemory          = flagSpec{"memory", kindString, "M", "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"}
 	optCreateEngine    = flagSpec{"engine", kindString, "next", "新建只支持 Android 17 新引擎（Windows）"}
@@ -317,14 +319,14 @@ func init() {
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
 		{
-			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none]",
+			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key 组合|none]",
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +
 				"--sound 设这台的声音，下次开机起生效：always（老的 on 也是它）一直开启，带窗口和无头都有声音；window 只在带窗口时开启，无头开机（AUTO-MAS、脚本）不带声卡；默认 off 不开启。有声卡时会多占一些 CPU。" +
 				"--boss-key 是这台的老板键：管理器开着时（窗口关了、留在托盘也算），按一下藏起这台带窗口运行的模拟器窗口，再按一下叫回来；" +
 				"几台设成同一个键就一起藏、一起显示。没设过时编号 0–9 默认 Ctrl+Alt+Shift+编号，超过 9 没有；none 是不要。立即生效，只有 Windows。",
-			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optBossKey},
+			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optNextTranslator, optBossKey},
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			final: true,
 			run:   runSet, human: humanOf(formatUpdate),
@@ -894,6 +896,10 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		return req, err
 	}
 	req.Orientation = strPtrOpt(inv, "orientation")
+	req.NextTranslator = strPtrOpt(inv, "next-translator")
+	if req.NextTranslator != nil && !instsettings.ValidNextTranslator(*req.NextTranslator) {
+		return req, errs.New(errs.InvalidArgument, "转译层只能是 auto、google 或 digitalis")
+	}
 	gb, auto, err := dataGBOpt(inv)
 	if err != nil {
 		return req, err
@@ -927,8 +933,8 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		req.BossKey = &k
 	}
 	if req.Title == nil && req.MemoryMB == nil && req.CPU == nil && req.FPS == nil && req.Resolution == nil && req.DPI == nil && req.Orientation == nil && req.DataPartitionGB == nil &&
-		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.Language == nil && req.TimeZone == nil {
-		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--boss-key 中的一个").
+		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.NextTranslator == nil && req.Language == nil && req.TimeZone == nil {
+		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--boss-key 中的一个").
 			WithAdvice(findCommand("set").usageAdvice())
 	}
 	return req, nil

@@ -7,6 +7,7 @@
 - [service.go](service.go) / [helpers.go](helpers.go)：`Service` 依赖注入定义与通用辅助函数。
 - [kernelsu.go](kernelsu.go) / [kernelsu_proof.go](kernelsu_proof.go)：经典引擎 KernelSU 的启用、清除及 ramdisk 证明校验。
 - [kernelsu_next.go](kernelsu_next.go) / [kernelsu_next_bridge.go](kernelsu_next_bridge.go) / [kernelsu_next_libs.go](kernelsu_next_libs.go) / [kernelsu_next_bridge.sh](kernelsu_next_bridge.sh) / [minitouch.go](minitouch.go)：Next 引擎模块构建、执行桥脚本、主屏触控 SELinux 策略与原生库载荷管理。
+- [digitalis.go](digitalis.go) / [digitalis_guest.go](digitalis_guest.go)：Digitalis 组件校验，Linux 的可选模块。[digitalis_play.go](digitalis_play.go) / [digitalis_play_postfs.sh](digitalis_play_postfs.sh)：Windows 的模块、挂载和开机后探测；选哪个转译层、退回和记录在根包 [translator.go](../translator.go)。
 
 ## 边界
 

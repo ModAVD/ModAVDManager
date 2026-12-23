@@ -37,6 +37,8 @@ type Screencap struct {
 }
 
 type InstanceConfig struct {
+	// NextTranslator is the ARM64 translator chosen in modavd.toml (auto, google or digitalis), Windows Next Play only.
+	NextTranslator  string `json:"next_translator,omitempty"`
 	ShowWindowFPS   bool   `json:"show_window_fps"`
 	DeviceProfile   string `json:"device_profile,omitempty"`
 	MemoryMB        int    `json:"memory_mb"` // what the next boot passes as -memory
@@ -67,10 +69,12 @@ type InstanceConfig struct {
 }
 
 type InstanceInfo struct {
-	Regional *RegionalConfig `json:"regional,omitempty"`
-	Index    int             `json:"index"`
-	Name     string          `json:"name"`  // mas_<i>
-	Title    string          `json:"title"` // display name (avd.ini.displayname)
+	// Translator is what the last cold boot ran ARM64 code with, Windows Next Play only.
+	Translator *TranslatorStatus `json:"translator,omitempty"`
+	Regional   *RegionalConfig   `json:"regional,omitempty"`
+	Index      int               `json:"index"`
+	Name       string            `json:"name"`  // mas_<i>
+	Title      string            `json:"title"` // display name (avd.ini.displayname)
 	// Engine: "next" for a new-engine instance; omitted for the classic engine, so
 	// classic JSON output stays byte for byte the same. An unknown value is shown
 	// as it is in mas-avd.json; a value that is there but not a string is
@@ -246,11 +250,12 @@ type CreateRequest struct {
 }
 
 type UpdateRequest struct {
-	ShowWindowFPS *bool
-	DeviceProfile *string
-	Language      *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
-	TimeZone      *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
-	Diagnostics   *bool
+	NextTranslator *string // auto, google or digitalis, from the next cold boot
+	ShowWindowFPS  *bool
+	DeviceProfile  *string
+	Language       *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
+	TimeZone       *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
+	Diagnostics    *bool
 	// BossKey: the instance's boss key ("Ctrl+Alt+Shift+1"; "" or "none" = no boss key). Takes effect at once in a
 	// running manager. Windows only.
 	BossKey    *string
@@ -319,9 +324,11 @@ type StartOptions struct {
 	installerXStockRecovery bool
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
-	nextRestarted   bool   // one cold restart for Play setup or app root revocation
-	bootTraceReason string // diagnostic reason only for this immediate launch
-	stopTraceOrigin string // label only the immediate cold restart, not subsequent boots
+	nextRestarted   bool // one cold restart for Play setup or app root revocation
+	// translatorGoogle: this cold restart leaves a Digitalis boot that did not check out (translator.go)
+	translatorGoogle bool
+	bootTraceReason  string // diagnostic reason only for this immediate launch
+	stopTraceOrigin  string // label only the immediate cold restart, not subsequent boots
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
 	creating bool
 	// noAutoTrim: the caller trims itself after this boot (disk reclaim, reclaim.go), so the boot's
@@ -389,13 +396,15 @@ type StartResult struct {
 	// launchWindow: the qemu this call launched has the emulator window (false for a headless launch, and when it
 	// launched nothing). A start asked for a window launches headless while the execution bridge is still to be
 	// installed (bridgePrepLaunch); its last boot gets the window.
-	launchWindow      bool
-	bridgeSnapshot    *bridgeSnapshot
-	nextRestart       bool
-	bootTraceReason   string
-	nextBridgeChecked bool
-	qemu              host.Process // the boot this result belongs to, including across a bridge restart
-	launcher          host.Process // the emulator.exe this call started, named until qemu registers
+	launchWindow   bool
+	bridgeSnapshot *bridgeSnapshot
+	nextRestart    bool
+	// translatorFallback: nextRestart goes back to the Google translator
+	translatorFallback bool
+	bootTraceReason    string
+	nextBridgeChecked  bool
+	qemu               host.Process // the boot this result belongs to, including across a bridge restart
+	launcher           host.Process // the emulator.exe this call started, named until qemu registers
 }
 
 type StopOptions struct {

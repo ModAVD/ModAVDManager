@@ -257,7 +257,8 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	}
 	res.Warnings = col.Messages()
 	if res.nextRestart {
-		if opt.nextRestarted {
+		// Going back to the Google translator is allowed once on top of the setup's own restart.
+		if opt.nextRestarted && (!res.translatorFallback || opt.translatorGoogle) {
 			return res, errs.WithBootResult(
 				errs.New(errs.LaunchFailed, "重启后 KernelSU 设置仍未完成，请检查启动日志"),
 				errs.BootResultKernelSUSetupFailed)
@@ -266,6 +267,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 			return nil, errBootStopped
 		}
 		opt.nextRestarted = true
+		opt.translatorGoogle = opt.translatorGoogle || res.translatorFallback
 		if forward := opt.Progress; forward != nil && !opt.creating {
 			last := progressIme
 			opt.Progress = func(ev Progress) {
@@ -351,11 +353,14 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	// the instance's modavd.toml, once for this start: the launch and the after-boot setup go by it
 	settings := m.bootSettings(inst)
+	bridged := inst.NextBridge != "" || opt.nextBridgeAction != ""
 	var bridgeErr error
 	inst, bridgeErr = m.prepareNextBridge(inst, &opt, &settings)
 	if bridgeErr != nil {
 		return nil, bridgeErr
 	}
+	translator := m.planTranslator(inst, &settings, bridged, opt.translatorGoogle)
+	ctx = context.WithValue(ctx, translatorPlanKey{}, translator)
 	newStop := func() bool {
 		stop := m.readStoppedQemu(i)
 		// Use the recorded process even before this start has observed QEMU.
@@ -541,6 +546,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			emulator = &p
 			res.Launched = true
 			res.launcher = p
+			m.translatorLaunched(inst, translator)
 			res.launchWindow = launchWindow
 			mode = setupLaunched
 			res.LogFile = plan.logPath
@@ -817,6 +823,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	if ab.nextRestart {
 		res.nextRestart = true
+		res.translatorFallback = ab.translatorFallback
 		res.bootTraceReason = ab.bootTraceReason
 		prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
 		return res, nil
@@ -838,6 +845,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		}
 	}
 	trace.Run("next-bridge-lists", func() { m.setupNextBridgeLists(ctx, inst, &settings, mode, opt, bootID) })
+	m.recordTranslator(ctx, inst, translator, mode)
 	res.FirstBoot = ab.FirstBoot
 	res.ZygoteRestarted = ab.ZygoteRestarted || earlyRestarted
 	// what this boot mounted, the early pass and the setup pass together, a name at most once (the pass that did not

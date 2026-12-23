@@ -20,3 +20,12 @@ func TestWindowFPSSettingsHTTP(t *testing.T) {
 	}
 	expectError(t, h.do("PATCH", "/api/instances/3", `{"show_window_fps":"yes"}`), http.StatusBadRequest, errs.InvalidArgument)
 }
+
+func TestNextTranslatorHTTP(t *testing.T) {
+	h := newHarness(t, nil)
+	var r emu.UpdateResult
+	expect(t, h.do("PATCH", "/api/instances/3", map[string]any{"next_translator": "google"}), http.StatusOK, &r)
+	if r.Applied["next_translator"] != "google" || r.Instance.Config.NextTranslator != "google" {
+		t.Fatalf("translator response: %+v", r)
+	}
+}

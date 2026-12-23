@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/pelletier/go-toml/v2/unstable"
 )
@@ -17,6 +19,24 @@ func WithNextAppRoot(data []byte, value string) ([]byte, error) {
 	} else if value != "true" && value != "false" {
 		return nil, invalid
 	}
+	return withGuestSetting(data, KeyNextAppRoot, value, invalid)
+}
+
+// WithNextTranslator edits the choice in place; it never rewrites another option.
+func WithNextTranslator(data []byte, value string) ([]byte, error) {
+	invalid := fmt.Errorf("无法修改 modavd.toml，请检查 [guest] 和 next_translator 的写法")
+	if !ValidNextTranslator(value) {
+		return nil, invalid
+	}
+	return withGuestSetting(data, KeyNextTranslator, strconv.Quote(value), invalid)
+}
+
+func ValidNextTranslator(value string) bool {
+	return value == "auto" || value == "google" || value == "digitalis"
+}
+
+func withGuestSetting(data []byte, key, value string, invalid error) ([]byte, error) {
+	name := strings.TrimPrefix(key, "guest.")
 	if vals, _ := parse(data); vals == nil {
 		return nil, invalid
 	}
@@ -26,7 +46,7 @@ func WithNextAppRoot(data []byte, value string) ([]byte, error) {
 		nl = "\r\n"
 	}
 	start, end := len(base), len(base)
-	insert := nl + "[guest]" + nl + "next_app_root = " + value + nl
+	insert := nl + "[guest]" + nl + name + " = " + value + nl
 	var p unstable.Parser
 	p.Reset(base)
 	var table []string
@@ -35,7 +55,7 @@ func WithNextAppRoot(data []byte, value string) ([]byte, error) {
 		keys, _ := keyOf(&p, e.Key())
 		path := append(slices.Clone(parent), keys...)
 		v := e.Value()
-		if o, ok := optionAt(path); ok && o.key == KeyNextAppRoot {
+		if o, ok := optionAt(path); ok && o.key == key {
 			start = int(v.Raw.Offset)
 			end = start + int(v.Raw.Length)
 			insert = value
@@ -44,18 +64,18 @@ func WithNextAppRoot(data []byte, value string) ([]byte, error) {
 		if len(parent) == 0 && path[0] == "guest" {
 			if len(path) > 1 {
 				start, end = 0, 0
-				insert = KeyNextAppRoot + " = " + value + nl
+				insert = key + " = " + value + nl
 			} else if v.Kind == unstable.InlineTable {
 				start = int(v.Raw.Offset) + 1
 				end = start
-				insert = "next_app_root = " + value
+				insert = name + " = " + value
 				it := v.Children()
 				for it.Next() {
 					if it.Node().Kind == unstable.KeyValue {
 						if visit(path, it.Node()) {
 							return true
 						}
-						insert = "next_app_root = " + value + ", "
+						insert = name + " = " + value + ", "
 					}
 				}
 			}
@@ -81,14 +101,14 @@ func WithNextAppRoot(data []byte, value string) ([]byte, error) {
 					start--
 				}
 				end = start
-				insert = nl + "next_app_root = " + value
+				insert = nl + name + " = " + value
 			}
 		}
 	}
 	offset := len(data) - len(base)
 	out := slices.Replace(bytes.Clone(data), offset+start, offset+end, []byte(insert)...)
 	vals, _ := parse(out)
-	if fv, ok := vals[KeyNextAppRoot]; !ok || fv.invalid {
+	if fv, ok := vals[key]; !ok || fv.invalid {
 		return nil, invalid
 	}
 	return out, nil

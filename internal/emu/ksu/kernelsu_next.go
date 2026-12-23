@@ -57,9 +57,10 @@ const (
 	NextModuleID = "modavd"
 	// One schema revision for the plain and bridge layouts. A bridge is
 	// distinguished by its pinned partial set and hook hashes, not versionCode.
-	// 11 added the built-in device-profile selector hook; 12 adds the scoped
-	// primary-touchscreen SELinux rule for minitouch.
-	NextModuleVersion        = 12
+	// 11 added the built-in device-profile selector hook; 12 the scoped
+	// primary-touchscreen SELinux rule for minitouch; 13 leaves the Google table
+	// patch unmounted on a Digitalis boot.
+	NextModuleVersion        = 13
 	nextDeviceProfileVersion = 11
 	NextModuleDir            = "/data/adb/modules/" + NextModuleID
 	NextUpdateDir            = "/data/adb/modules_update/" + NextModuleID

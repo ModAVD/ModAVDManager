@@ -181,7 +181,7 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 			if emubridge.IsDigest(o.NextServiceID) {
 				boot = append(boot, contract.NextServiceBootArg+o.NextServiceID)
 			}
-			if process == engine.LinuxNextProcess && emubridge.IsDigest(o.NextDigitalis) {
+			if emubridge.IsDigest(o.NextDigitalis) {
 				boot = append(boot, contract.NextDigitalisBootArg+o.NextDigitalis)
 			}
 			if o.NextMinitouch {

@@ -519,6 +519,12 @@ export function openSettings(i, field) {
     : null;
   const windowFpsRow = windowFps && inputRow(t('显示 Android 帧率'), h('span', { class: 'checkbox p-switch' }, windowFps),
     hint(t('在模拟器窗口左上角显示安卓画面的实际帧率，下次打开窗口时生效。'), 's-window-fps-h'));
+  const translator = ['auto', 'google', 'digitalis'].includes(cfg.next_translator)
+    ? h('select', { class: 'select', id: 's-next-translator', name: 'next_translator' },
+      [['auto', t('自动')], ['google', 'Google'], ['digitalis', 'Digitalis']].map(([value, text]) => h('option', { value, text })))
+    : null;
+  if (translator) translator.value = cfg.next_translator;
+  const translatorRow = translator && inputRow(t('ARM64 转译层'), translator);
   const profile0 = cfg.device_profile || 'default';
   let profileLoaded = false;
   const profile = inst0.engine === 'next' && typeof cfg.device_profile === 'string' ? h('select', {
@@ -570,6 +576,7 @@ export function openSettings(i, field) {
         windowFpsRow,
         smartMemoryRow,
         profileRow,
+        translatorRow,
         diagnosticsRow,
         boss.row),
       box,
@@ -586,6 +593,7 @@ export function openSettings(i, field) {
     if (keepalive.checked !== initKeepalive) out.app_keepalive = keepalive.checked;
     if (smartMemory && smartMemory.checked !== initSmartMemory) out.smart_memory_optimization = smartMemory.checked;
     if (windowFps && windowFps.checked !== initWindowFps) out.show_window_fps = windowFps.checked;
+    if (translator && translator.value !== cfg.next_translator) out.next_translator = translator.value;
     if (profileLoaded && !profile.disabled && profile.value && profile.value !== profile0) out.device_profile = profile.value;
     if (sound.value !== initSound) out.sound = sound.value;
     if (boss.changed()) out.boss_key = boss.value();

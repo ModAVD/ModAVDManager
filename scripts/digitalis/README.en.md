@@ -35,12 +35,12 @@ The Android candidate also applies [lite-fp32.patch](lite-fp32.patch). It select
 
 ## Try Digitalis on a stock Google Play instance
 
-Follow the [Linux setup instructions](../../README.en.md) to prepare a dedicated root and a Google Play instance. Shut it down and install the three KernelSU files matching its kernel. Set `MODAVD_TEST_ROOT` to this root. Adjust the SDK path if it lives outside `sdk/`. Start with no existing `engine-next/digitalis` directory. If you would rather not build it, download [ModAVDDigitalis 1.0.1](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.0.1), which has the same contents.
+Follow the [Linux setup instructions](../../README.en.md) to prepare a dedicated root and a Google Play instance. Shut it down and install the three KernelSU files matching its kernel. Set `MODAVD_TEST_ROOT` to this root. Adjust the SDK path if it lives outside `sdk/`. Start with no existing `engine-next/digitalis` directory. If you would rather not build it, download [ModAVDDigitalis 1.0.2](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.0.2), which has the same contents.
 
 ```sh
 engine="$MODAVD_TEST_ROOT/sdk/emulator/engine-next"
-bundle="$candidate/bundle/digitalis-prebuilts"  # or the unpacked ModAVDDigitalis 1.0.1
-echo "ed9785151f248905ae7f5fe8e169f4f489e144ff30cb92f809340cbdb168ce2f  $bundle/SHA256SUMS" | sha256sum -c -
+bundle="$candidate/bundle/digitalis-prebuilts"  # or the unpacked ModAVDDigitalis 1.0.2
+echo "e2cea45087198144b8b0d3bdd60a2c29dbb7dc4f7729ac72a2c35320daa72fc4  $bundle/SHA256SUMS" | sha256sum -c -
 (cd "$bundle" && sha256sum -c SHA256SUMS)
 mkdir "$engine/digitalis"
 cp -a "$bundle/." "$engine/digitalis/"

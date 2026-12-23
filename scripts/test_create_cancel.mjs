@@ -403,6 +403,18 @@ test('keep background apps defaults to off and sends a settings patch', async ()
   assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { app_keepalive: true } }]);
 });
 
+test('the translator drop-down appears where the instance has the choice and patches it', async () => {
+  const none = await settingsHarness();
+  assert.equal(none.control('s-next-translator'), null);
+  const h = await settingsHarness({ config: { next_translator: 'auto' } });
+  const control = h.control('s-next-translator');
+  assert.equal(control.value, 'auto');
+  control.value = 'google';
+  h.settings.form.dispatch('change');
+  await h.submit();
+  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { next_translator: 'google' } }]);
+});
+
 test('diagnostic save displays the external capture warning from its result', async () => {
   const h = await settingsHarness({ diagnostics: false, patch: async () => ({
     instance: { index: 3, diagnostics: true }, warnings: ['已有其它程序采集 logcat，诊断模式未接管宿主采集'],

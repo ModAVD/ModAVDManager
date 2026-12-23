@@ -139,6 +139,9 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		Screencap:  Screencap{Shm: emudiag.ScreenshotShmName(ports.Console(i))},
 		Path:       in.Dir,
 	}
+	if windowsTranslator(in) {
+		info.Translator = LastTranslatorStatus(in.Dir)
+	}
 	runtimeMode := in.Engine.Runtime()
 	// Classic omits these fields for wire compatibility.
 	if in.Engine != engine.Classic {

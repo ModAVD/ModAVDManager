@@ -83,7 +83,6 @@
   "<i> <包名[/Activity]>": "<i> <PACKAGE[/ACTIVITY]>",
   "<i> [--] <adb 参数...>": "<i> [--] <adb arguments...>",
   "<i> [--timeout 秒] <命令...>": "<i> [--timeout SECONDS] <command...>",
-  "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none]": "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|language] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key combo|none]",
   "<i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]": "<i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch PACKAGE[/ACTIVITY]]",
   "<i> [on|off|test] [--server URL|auto | --clear] [--add 包名] [--remove 包名] [--apps 包名]": "<i> [on|off|test] [--server URL|auto | --clear] [--add PACKAGE] [--remove PACKAGE] [--apps PACKAGE]",
   "APK 路径": "APK path",
@@ -534,7 +533,6 @@
   "没有": "None",
   "没有可以清理的旧组件。": "No old components to clean up.",
   "没有正在运行的实例": "No running instances",
-  "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--boss-key 中的一个": "Nothing to change: give at least one of --title, --memory, --cpu, --fps, --resolution, --dpi, --orientation, --data-gb, --language, --timezone, --diagnostics, --sound, --app-keepalive, --boss-key",
   "没生效：%v": "Not in effect: %v",
   "没能打开应用 %s（%s）：%s\n": "Could not open app %s (%s): %s\n",
   "没装": "Not installed",
@@ -721,5 +719,10 @@
   "模拟器已退出，游戏启动已中断": "The emulator stopped while the game was opening.",
   "Android 已重启，游戏启动已中断": "Android restarted while the game was opening.",
   "查看或补全 adb 和 Android 17 Google Play 系统镜像": "Check or install adb and the Android 17 Google Play system image",
-  "status、source 或 fetch": "status, source or fetch"
+  "status、source 或 fetch": "status, source or fetch",
+  "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key 组合|none]": "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|language] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key combo|none]",
+  "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--boss-key 中的一个": "Nothing to change: give at least one of --title, --memory, --cpu, --fps, --resolution, --dpi, --orientation, --data-gb, --language, --timezone, --diagnostics, --sound, --app-keepalive, --next-translator, --boss-key",
+  "ARM64 转译层（冷启动后生效）": "ARM64 translator (takes effect after a cold boot)",
+  "转译层只能是 auto、google 或 digitalis": "The translator must be auto, google or digitalis",
+  "ARM64 转译层": "ARM64 translator"
 }

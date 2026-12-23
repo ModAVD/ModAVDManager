@@ -343,7 +343,7 @@
   "，释放 %s": ", freed %s",
   "实例 %d 回收并整理完成": "instance %d reclaimed and compacted",
   "保存迁移提示设置失败": "Could not save the migration reminder preference",
-  "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization, device_profile or show_window_fps",
   "当前环境不支持带窗口启动游戏": "This environment cannot start a game in a window",
-  "游戏会话需要带窗口启动并指定应用": "A game session requires a window and an app to start"
+  "游戏会话需要带窗口启动并指定应用": "A game session requires a window and an app to start",
+  "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、next_translator 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization, device_profile, show_window_fps or next_translator"
 }
