@@ -13,11 +13,11 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostsched"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
-	"modavd/internal/root"
 )
 
 // afterBootNext first checks KernelSU on rooted Play images and can request
@@ -194,7 +194,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 // exited since is refused by its start time. The spare capacity Tune returns sizes the classic guest busy loops
 // (SetupIdlepoll), which this engine does not run.
 func (m *Manager) tuneNextHost(inst *avd.Instance, p host.Process, running bool, logPath string, settings instsettings.Settings) {
-	if !running || !root.CurrentPlatform().Windows() {
+	if !running || inst.Engine.Runtime().Process != engine.WindowsNextProcess {
 		return
 	}
 	cores, ok := inst.CPU()

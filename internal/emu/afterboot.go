@@ -197,7 +197,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			// The clock source, step 13 of the classic setup and late for the same reason. Windows only, as
 			// tsc=nowatchdog is: under KVM the launcher passes tsc=reliable, a Mac guest has no tsc. A cancelled start
 			// must not replace the record of a good boot.
-			if root.CurrentPlatform().Windows() && ctx.Err() == nil {
+			if inst.Engine.Runtime().Process == engine.WindowsNextProcess && ctx.Err() == nil {
 				trace.Run("clock-source", func() { m.recordNextClocksource(ctx, inst, rooted, logPath) })
 			}
 		}

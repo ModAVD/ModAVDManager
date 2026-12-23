@@ -161,16 +161,21 @@ func TestAfterBootNextPersistentSettingsFailure(t *testing.T) {
 // The real calls on a live process: the qemu of this boot ends up above normal, and a process that is not the one the
 // boot saw (its start time differs) is left alone.
 func TestNextHostTuneLiveProcess(t *testing.T) {
-	const normal, aboveNormal = 0x20, 0x8000
+	const aboveNormal = 0x8000
 	m, inst, q, _, getLog := liveNextCapture(t, false)
+	// Not always normal: a child of a process below it starts below it too, as on the CI runners.
+	before, err := host.GetPriorityClass(q)
+	if err != nil || before == aboveNormal {
+		t.Fatalf("at the start: priority 0x%x, %v", before, err)
+	}
 	stale := q
 	stale.Created++
 	m.tuneNextHost(inst, stale, true, "", instsettings.Defaults())
-	if class, err := host.GetPriorityClass(q); err != nil || class != normal {
+	if class, err := host.GetPriorityClass(q); err != nil || class != before {
 		t.Fatalf("after a stale identity: priority 0x%x, %v", class, err)
 	}
 	m.tuneNextHost(inst, q, false, "", instsettings.Defaults())
-	if class, err := host.GetPriorityClass(q); err != nil || class != normal {
+	if class, err := host.GetPriorityClass(q); err != nil || class != before {
 		t.Fatalf("not running: priority 0x%x, %v", class, err)
 	}
 	m.tuneNextHost(inst, q, true, "", instsettings.Defaults())
