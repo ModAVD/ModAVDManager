@@ -89,7 +89,7 @@ func TestDetachedBootCoverDrawsHeaderInPalette(t *testing.T) {
 	var detached uintptr
 	h.on(func(o *Overlay) {
 		// the old window was remembered, but its capture never came (a blank GPU surface)
-		o.header.source = bootHeaderSource{owner: f.Main, pid: f.PID, width: frame.Width(), height: frame.Height(), strip: strip}
+		o.header.source = bootHeaderSource{owner: f.Main, pid: f.PID, width: frame.Width(), height: frame.Height(), strip: strip, dpi: 96}
 		o.header.title = "mas_0"
 		o.Sync([]CoverSpec{{Rect: frame, Main: true, Show: true}})
 		detached = o.CoverOf(0)
@@ -107,7 +107,7 @@ func TestDetachedBootCoverDrawsHeaderInPalette(t *testing.T) {
 			t.Errorf("bar %v / %v, body %v; want bar %v", top, left, below, rgb(want.Background))
 		}
 		// the title is written in the palette's text colour, after the room of the icon
-		textLeft, _ := headerLayout(strip)
+		textLeft, _, _ := headerLayout(strip, 0, 96)
 		found := false
 		for y := 0; y < strip && !found; y++ {
 			for x := textLeft; x < min(w, textLeft+60); x++ {
@@ -135,9 +135,21 @@ func TestDetachedBootCoverDrawsHeaderInPalette(t *testing.T) {
 }
 
 func TestHeaderLayout(t *testing.T) {
-	for strip, want := range map[int][2]int{32: {34, 12}, 48: {51, 18}, 40: {43, 15}, 8: {9, 6}} {
-		if l, px := headerLayout(strip); l != want[0] || px != want[1] {
-			t.Errorf("strip %d: title at %d, %d px; want %v", strip, l, px, want)
+	for _, c := range []struct {
+		strip, over, dpi, left, px int
+		bold                       bool
+	}{
+		// the classic engine's 32 px at 100, 125, 150 and 200 %
+		{32, 0, 96, 34, 12, false}, {40, 0, 120, 43, 15, false}, {48, 0, 144, 51, 18, false}, {64, 0, 192, 68, 24, false},
+		{8, 0, 96, 9, 6, false},
+		// the same in a maximized window: as high as the new engine's, but for what hangs over the screen's edge
+		{40, 8, 96, 43, 15, false}, {50, 10, 120, 53, 19, false}, {60, 12, 144, 64, 23, false}, {76, 12, 192, 81, 29, false},
+		// the new engine's 40 px, then maximized
+		{40, 0, 96, 44, 14, true}, {50, 0, 120, 55, 18, true}, {60, 0, 144, 66, 21, true}, {80, 0, 192, 88, 28, true},
+		{48, 8, 96, 44, 14, true}, {60, 10, 120, 55, 18, true}, {72, 12, 144, 66, 21, true}, {92, 12, 192, 88, 28, true},
+	} {
+		if l, px, bold := headerLayout(c.strip, c.over, c.dpi); l != c.left || px != c.px || bold != c.bold {
+			t.Errorf("strip %d, %d of it over the edge, at %d DPI: title at %d, %d px, bold %v; want %+v", c.strip, c.over, c.dpi, l, px, bold, c)
 		}
 	}
 }

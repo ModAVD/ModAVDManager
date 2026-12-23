@@ -268,7 +268,7 @@
   "一开始就是 {gb} GB，按实际写入占电脑硬盘，不用管大小": "It is {gb} GB from the start and only takes as much space on the computer as is written; no need to care about the size",
   "一次最多选 {max} 个文件": "Select at most {max} files at a time",
   "一般要几分钟": "usually a few minutes",
-  "下次开机生效。要立即转屏，请点模拟器标题栏的旋转按钮。换分辨率时 DPI 会改成对应的默认值，自动化工具的分辨率也要跟着改。": "Changes take effect at the next start. To rotate now, use the emulator title bar. Changing the resolution resets DPI to its default. Update the resolution in your automation tool too.",
+  "下次开机生效。要立即转屏，请点模拟器标题栏的旋转按钮，Windows 新引擎在三点菜单里。换分辨率时 DPI 会改成对应的默认值，自动化工具的分辨率也要跟着改。": "Changes take effect at the next start. To rotate now, use the emulator title bar; on the new engine on Windows it is in the three-dot menu. Changing the resolution resets DPI to its default. Update the resolution in your automation tool too.",
   "下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。": "Takes effect at the next boot. When off, third-party apps stop after 60 seconds in the background. Returning to an app cancels its timer.",
   "一直开启：带窗口和无头开机都有声音；只在带窗口时开启：无头开机（AUTO-MAS、脚本）不带声卡，省 CPU；不开启：都没有声音。下次开机生效，有声卡时会多占一些 CPU。": "Always on: sound with a window and headless. Only with a window: a headless start (AUTO-MAS, scripts) has no sound card and saves CPU. Off: no sound. Takes effect at the next start; a sound card uses some more CPU.",
   "下次开机生效。换分辨率时 DPI 会改成对应的默认值。自动化工具里的分辨率也要跟着改。": "Takes effect at the next start. Changing the resolution resets DPI to its default. Update the resolution in your automation tool too.",

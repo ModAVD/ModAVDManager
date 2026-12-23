@@ -147,9 +147,9 @@ function displayFields(prefix, { resolution = 1080, dpi_setting, orientation } =
     dpiSelect.el.value = String(RESOLUTION_DPI.get(Number(resolutionSelect.el.value)));
   });
   const values = () => ({ resolution: Number(resolutionSelect.el.value), dpi: Number(dpiSelect.el.value), orientation: orientationSelect.el.value });
-  // the title-bar rotate button exists only with a window: not offered on create or while running headless
+  // rotating from the title bar needs a window: not offered on create or while running headless
   const plainHelp = t('下次开机生效。换分辨率时 DPI 会改成对应的默认值。自动化工具里的分辨率也要跟着改。');
-  const rotateHelp = t('下次开机生效。要立即转屏，请点模拟器标题栏的旋转按钮。换分辨率时 DPI 会改成对应的默认值，自动化工具的分辨率也要跟着改。');
+  const rotateHelp = t('下次开机生效。要立即转屏，请点模拟器标题栏的旋转按钮，Windows 新引擎在三点菜单里。换分辨率时 DPI 会改成对应的默认值，自动化工具的分辨率也要跟着改。');
   const helpEl = hint(prefix === 's' ? rotateHelp : plainHelp, prefix + '-display-h');
   return {
     row: selectRow(prefix + '-display', t('显示'), helpEl, [resolutionSelect, dpiSelect, orientationSelect]),
