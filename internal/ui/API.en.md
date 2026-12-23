@@ -65,6 +65,7 @@ Usable, but not covered; they may change or go away.
 | Feature | Endpoints |
 | --- | --- |
 | KernelSU | `POST /api/instances/{i}/ksu-install`, `POST /api/instances/{i}/ksu-uninstall`, `GET /api/instances/{i}/ksu-modules`, `POST /api/instances/{i}/ksu-modules/install`, `POST /api/instances/{i}/ksu-modules/remove`, `POST /api/components/import-ksu`, `POST /api/components/fetch-ksu` |
+| Batches of new instances | `GET /api/create-batches/{id}`, `POST /api/create-batches/{id}/cancel` |
 | Report GLES 3.2 | `POST /api/instances/{i}/gles32-on`, `POST /api/instances/{i}/gles32-off` |
 | Convert LDPlayer and MuMu key profiles | `POST /api/instances/{i}/keymap/vendor-preview`, `POST /api/instances/{i}/keymap/vendor-draft`, `POST /api/keymap/vendor-preview`, `GET /api/keymap/vendor-sources`, `POST /api/keymap/ldplayer-macro-preview` |
 

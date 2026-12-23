@@ -462,6 +462,7 @@ export function openCreate(opts = {}) {
           });
           // The manager owns the queue; the banner can cancel only this server-issued batch.
           if (res.batch_id) {
+            for (const job of res.jobs) S.watch.add(job.id);
             A.onCreateBatch(res);
             return { title: t('正在依次新建 {n} 台实例', { n: res.jobs.length }),
               text: t('实例列表上方可以查看批次进度或取消。关掉窗口也会在后台继续。') };
