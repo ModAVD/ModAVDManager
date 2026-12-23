@@ -432,6 +432,32 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(ci_scope.changed_paths(pr, True), paths + ["other.go"])
             self.assertEqual(ci_scope.changed_paths({"head": {"sha": base}}, False), [])
 
+    def test_macos_pr_routing(self):
+        # (portable merge tests, native head preview, other previews)
+        for paths, expected in [
+            ([], (True, True, True)),
+            (["README.md"], (False, False, False)),
+            (["cmd/main.go"], (True, True, True)),
+            (["go.mod"], (True, True, True)),
+            (["build.ps1"], (True, True, True)),
+            ([".github/workflows/release.yml"], (True, True, True)),
+            ([".github/workflows/ci.yml"], (True, False, False)),
+            (["scripts/test_a.py"], (False, False, False)),
+            (["a_darwin_test.go"], (True, False, False)),
+            (["a_windows.go"], (False, False, True)),
+        ]:
+            with self.subTest(paths=paths):
+                f = ci_scope.preview_flags(paths, paths, [], [])
+                self.assertEqual((not f["skip_portable"], not (f["skip_preview"] or f["skip_macos"]),
+                                  not f["skip_preview"]), expected)
+        # A base advance or changed embed directive can require only one side.
+        f = ci_scope.preview_flags(["a_windows.go"], ["a_windows.go", "other.go"], [], [])
+        self.assertTrue(f["skip_portable"])
+        self.assertFalse(f["skip_macos"])
+        f = ci_scope.preview_flags(["a_windows.go"], ["a_windows.go"], ["a_windows.go"], [])
+        self.assertFalse(f["skip_portable"])
+        self.assertTrue(f["skip_macos"])
+
     def test_workflow_permission_boundary(self):
         workflow = (HERE.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
         before, publish = workflow.split("\n  publish:\n")
@@ -441,7 +467,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("needs.windows.result == 'success'", publish)
         self.assertIn("needs.assemble.result == 'success'", publish)
         self.assertIn("scripts/ci_scope.py --preview", before)
-        self.assertIn("if: steps.scope.outputs.tests_only != 'true'", before)
+        self.assertIn("if: steps.scope.outputs.skip_preview != 'true'", before)
         self.assertNotIn("--preview", publish)
         self.assertIn("!cancelled()", publish)
         self.assertIn("name: release-assembled", publish)
@@ -452,6 +478,12 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("needs.macos.result == 'cancelled' || needs.macos.result == 'abandoned'", before_download)
         self.assertIn("needs.macos.outputs.started", before_download)
         self.assertIn("exit 1", before_download)
+        self.assertIn("GITHUB_STEP_SUMMARY", before_download)
+        self.assertIn("needs.macos.result == 'failure'", before_download)
+        mac = before.split("\n  macos:\n")[1].split("\n  assemble:\n")[0]
+        self.assertIn("ref: ${{ github.sha }}", mac)
+        self.assertIn("ref: ${{ needs.validate.outputs.commit }}", mac)
+        self.assertIn("directory: portable", mac)
         proof = before.split("PR only - consume the actual signed ZIP", 1)[1].split("      - id: mac_screenshot", 1)[0]
         self.assertEqual(proof.count("if: github.event_name == 'pull_request'"), 2)
         self.assertIn("macos_component_reuse.py", proof)
@@ -466,7 +498,10 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("run-id:", workflow)
         self.assertNotIn("ref: main", workflow)
         self.assertEqual(workflow.count("uses: actions/checkout"), workflow.count("persist-credentials: false"))
-        for line in workflow.splitlines():
+        action = (HERE.parent / ".github/actions/portable-macos/action.yml").read_text(encoding="utf-8")
+        for line in (workflow + action).splitlines():
+            if line.strip() in ("- uses: $/.github/actions/portable-macos", "uses: $/.github/actions/portable-macos"):
+                continue
             if "uses: " in line:
                 self.assertRegex(line, r"@[a-f0-9]{40}\b")
 

@@ -51,6 +51,8 @@ python3 -B ../ModAVD/ports/macos/manager/build.py --component-tag "$tag" --sourc
 
 代码 PR 以实际 head 构建，只在一次性克隆中生成本地合成 tag，复用正式版本的构建和打包步骤。Actions 试产物以 `preview-` 命名，ZIP 内部布局不变，只有 PR 预演允许上述固定构建器 SHA 指向尚未合入的主仓 PR：目标必须是 ModAVD/ModAVD 的 main，SHA 必须等于该开放 PR 的当前 head。过时的 head、不同目标和浮动 ref 均不行。若 squash 合并，请将 pin 换成实际进入 main 的提交。PR 不得发布。可用 `python -B -I -X utf8 scripts/test_component_release.py` 离线演练身份、重试、摘要和假发布。试产物或绿色组件测试都不表示已发布模拟器整包。
 
+PR 同时需要 macOS 预演和原生测试时，`release.yml` 在同一台 `macos-15` 上先打包 PR head，再在独立目录中对合并提交执行 `go vet`、Darwin 依赖检查和 `go test`。仅需原生测试时，单独运行 `portable (macos-15)`。若 `assemble` 提示未记录到启动，请先查看 runner 队列和作业注解。缺少启动记录无法证明构建失败，也不能单凭它断定 runner 缺货。
+
 macOS PR 另上传 `preview-macos-manager-reuse`。JSON 记录该次真实已签组件经固定装配器进入两个整包版本的管理器布局；它不是完整模拟器包，也没有下载 SDK。全量装配由主仓另用隔离 SDK 夹具验证。此 JSON 和夹具都不是 Release 附件。
 
 仅 PR 预演会从实际 ZIP 启动并截取管理器主页。`preview-linux-manager-screenshot` 是独立 Xvfb、空根目录里管理器自己的 GTK/WebKit 窗口；`preview-macos-manager-screenshot` 仅使用合成的整包与核心版本记录，不含真实 SDK，并区分本地 Chrome 应用窗口、仅页面截图或抓取失败。不会上传整桌面、浏览器配置或任何正式 Release 附件；两张图都不是模拟器验收。

@@ -28,7 +28,6 @@ jobs:
     timeout-minutes: 3
     outputs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
-      skip_macos: ${{ steps.scope.outputs.skip_macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -212,39 +211,17 @@ jobs:
           MODAVD_REQUIRE_INSTALLERX_SH: '1'
         run: go test ./...
 
-  # macOS runners are scarce: the job waited the full 15 minutes for a runner and was cancelled 52 times in a month, 13
-  # of them in the merge queue, which kicked the PR out. Keep it for shared code, native inputs and release branches.
+  # PRs run these checks in release.yml so the preview can reuse the same runner.
   portable-macos:
     name: portable (macos-15)
-    needs: changes
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.changes.outputs.skip_macos != 'true' }}
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 12
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: go version
-        id: go
-        shell: bash
-        run: |
-          v=$(sed -nE 's/^toolchain[[:space:]]+go//p' go.mod | head -n 1)
-          test -n "$v"
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: ${{ steps.go.outputs.version }}
-          cache: false
-      - name: go vet
-        run: go vet ./...
-      - name: Native Darwin dependency checks
-        env:
-          CGO_ENABLED: '1'
-        run: go test -count=1 -v -tags=archcheck ./scripts/archcheck -args -targets=darwin
-      - name: go test
-        run: go test ./...
+      - uses: $/.github/actions/portable-macos
 
   # A required check, so the name stays. It is only a Node test: no Windows runner needed.
   create-cancel:
