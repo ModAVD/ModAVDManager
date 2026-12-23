@@ -28,7 +28,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", NextTranslator: "google", NextBalloon: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextTranslator: "google", NextBalloon: "on", NextMinitouch: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -231,7 +231,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", NextTranslator: "google", NextBalloon: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextTranslator: "google", NextBalloon: "on", NextMinitouch: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -444,6 +444,7 @@ func TestSummary(t *testing.T) {
 		"guest.next_kernelsu = auto（开）",
 		"guest.next_translator = auto（Google）",
 		"guest.next_balloon = auto（开）",
+		"guest.next_minitouch = auto（开）",
 		"guest.next_app_root = auto（关）",
 		"guest.launch_prefetch = auto（开）",
 		"guest.bake_lib_patches = auto（开）",
@@ -1725,6 +1726,32 @@ func TestNextBalloonSetting(t *testing.T) {
 		!strings.Contains(next, "# next_balloon = \"auto\"   # auto | on | off") ||
 		!strings.Contains(next, "气球设备") || !strings.Contains(next, "balloon device") {
 		t.Fatal("wrong balloon template")
+	}
+}
+
+func TestNextMinitouchSetting(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		value, want string
+		source      Source
+	}{
+		{"auto", "on", Auto},
+		{"on", "on", File},
+		{"off", "off", File},
+		{"bad", "on", Auto},
+	} {
+		write(t, dir, "[guest]\nnext_minitouch = \""+tc.value+"\"\n")
+		s, warnings := Load(dir, noEnv)
+		if s.NextMinitouch != tc.want || s.Source(KeyNextMinitouch) != tc.source || s.NextKernelSU != "on" ||
+			(len(warnings) != 0) != (tc.value == "bad") {
+			t.Errorf("%s: %+v %v", tc.value, s, warnings)
+		}
+	}
+	next := string(Template(engine.Next))
+	if strings.Contains(string(Template(engine.Classic)), "next_minitouch") ||
+		!strings.Contains(next, "# next_minitouch = \"auto\"   # auto | on | off") ||
+		!strings.Contains(next, "minitouch") || !strings.Contains(next, "primary touchscreen") {
+		t.Fatal("wrong minitouch template")
 	}
 }
 

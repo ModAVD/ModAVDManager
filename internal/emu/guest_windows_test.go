@@ -426,7 +426,7 @@ func TestAppRootRestoresModule(t *testing.T) {
 		}
 		return boot.exec(ctx, args, out, stderr)
 	}
-	got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true)
+	got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true, true)
 	if err != nil || got.restart || len(warnings) != 1 || !slices.Equal(commands, []string{"su 0 /data/adb/ksud module undo-uninstall modavd", "su 0 /data/adb/ksud module enable modavd"}) {
 		t.Fatal(got, err, commands, warnings)
 	}

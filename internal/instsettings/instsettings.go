@@ -73,6 +73,7 @@ const (
 	KeyNextKernelSU      = "guest.next_kernelsu"
 	KeyNextTranslator    = "guest.next_translator"
 	KeyNextBalloon       = "guest.next_balloon"
+	KeyNextMinitouch     = "guest.next_minitouch"
 	KeyNextAppRoot       = "guest.next_app_root"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
@@ -158,6 +159,7 @@ type Settings struct {
 	NextKernelSU     string
 	NextTranslator   string
 	NextBalloon      string
+	NextMinitouch    string
 	NextHostComposer string
 	NextAppRoot      bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
@@ -364,6 +366,12 @@ var options = []option{
 		zh:    "Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。需要 KernelSU 和支持空闲页上报的 QEMU。改成 off 可单独关闭气球设备，下次冷启动生效。",
 		en:    "An idle Google Play instance on the new Windows engine returns unused memory to your PC. Requires KernelSU and a QEMU build with free page reporting. Set this to off to disable only the balloon device at the next cold boot.",
 		field: func(s *Settings) any { return &s.NextBalloon },
+	},
+	{
+		key: KeyNextMinitouch, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "Windows 新引擎的 Google Play 实例允许 adb shell 写入主屏触控设备，使 minitouch 触控正常工作。需要 KernelSU；SELinux 保持 Enforcing，普通应用及键盘、非主屏触控设备不受影响。改成 off 可恢复原版策略，下次冷启动生效。",
+		en:    "Allow adb shell to write only the primary touchscreen device on Windows new-engine Google Play instances so minitouch works. Requires KernelSU; SELinux stays enforcing, and apps, keyboards and secondary virtual touch devices remain unchanged. Set off to keep the stock policy at the next cold boot.",
+		field: func(s *Settings) any { return &s.NextMinitouch },
 	},
 	{
 		key: KeyNextAppRoot, auto: "false",
@@ -1057,12 +1065,12 @@ func Template(k engine.Kind) []byte {
 	return []byte(b.String())
 }
 
-// Only the new engine's template lists its KernelSU, balloon and app root switches.
+// Only the new engine's template lists its KernelSU, balloon, minitouch and app root switches.
 func inTemplate(o option, k engine.Kind) bool {
 	if o.key == KeyNextTranslator {
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
 	}
-	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextAppRoot && o.key != KeyNextHostComposer) || k == engine.Next
+	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextMinitouch && o.key != KeyNextAppRoot && o.key != KeyNextHostComposer) || k == engine.Next
 }
 
 // writeOption writes one switch as the template does: its comment in both languages, what auto is now and how to pin

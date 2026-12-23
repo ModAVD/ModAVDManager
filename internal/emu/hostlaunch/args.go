@@ -110,6 +110,7 @@ type ArgsOptions struct {
 	NextDigitalis       string
 	NextHostComposerOff bool   // opt out of gfxstream composition on this Next boot
 	NextBalloon         bool   // enable free page reporting on this Next boot
+	NextMinitouch       bool   // allow adb shell to write only the primary touchscreen on this Next boot
 	Headless            bool   // no window
 	Sound               bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
 	SavePath            string // -save-path; "" leaves it out
@@ -174,6 +175,9 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 			}
 			if process == engine.LinuxNextProcess && emubridge.IsDigest(o.NextDigitalis) {
 				args[len(args)-1] += " " + contract.NextDigitalisBootArg + o.NextDigitalis
+			}
+			if o.NextMinitouch {
+				args[len(args)-1] += " " + contract.NextMinitouchBootArg
 			}
 			args = append(args, "-ramdisk", o.NextRamdisk)
 		}

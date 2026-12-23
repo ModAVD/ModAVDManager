@@ -4035,7 +4035,7 @@ func TestE25ModuleLifecycle(t *testing.T) {
 		case strings.HasSuffix(cmd, nextProbe):
 			orig, fix := guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData))
 			write := func(p nextServicePayload) {
-				fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+				fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n%s  %s\n", orig, fix, nextModuleVersion, fix, nextSEPolicySHA256, nextSEPolicyFile)
 				for name, sum := range p.sums {
 					fmt.Fprintf(out, "%s  %s\n", sum, name)
 				}
@@ -4061,7 +4061,7 @@ func TestE25ModuleLifecycle(t *testing.T) {
 	}
 	run := func(mode bootSetup, restart bool, n int) {
 		t.Helper()
-		got, err := m.ensureNextKernelSU(t.Context(), inst, mode, &progressor{}, guestpatch.Options{}, true)
+		got, err := m.ensureNextKernelSU(t.Context(), inst, mode, &progressor{}, guestpatch.Options{}, true, true)
 		// Finishing module installation is not itself a receipt check. A
 		// normal launch carries the expected services to the final boot step.
 		if !restart && got.services.Cleanup {
@@ -4190,8 +4190,8 @@ func TestE25R2ReceiptAtEndOfSetup(t *testing.T) {
 				cmd := strings.Join(args, " ")
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
-					fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n",
-						guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)), nextModuleVersion, guestpatch.SHA256Hex([]byte(fakeAliasData)))
+					fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n%s  %s\n",
+						guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)), nextModuleVersion, guestpatch.SHA256Hex([]byte(fakeAliasData)), nextSEPolicySHA256, nextSEPolicyFile)
 					for name, sum := range payload.sums {
 						fmt.Fprintf(out, "%s  %s\n", sum, name)
 					}

@@ -1832,6 +1832,8 @@ const (
 	nextCPUInfoSHA          = ksu.NextCPUInfoSHA
 	nextCPUInfo             = ksu.NextCPUInfo
 	nextBalloon             = ksu.NextBalloon
+	nextSEPolicyFile        = ksu.NextSEPolicyFile
+	nextSEPolicyRule        = ksu.NextSEPolicyRule
 	nextPrintkWrite         = ksu.NextPrintkWrite
 	nextConsoleProbe        = ksu.NextConsoleProbe
 	nextPendingMarker       = ksu.NextPendingMarker
@@ -1848,7 +1850,10 @@ const (
 	nextBridgeBootCompleted = ksu.NextBridgeBootCompleted
 )
 
-var nextBridgePostFS = ksu.NextBridgePostFS
+var (
+	nextBridgePostFS   = ksu.NextBridgePostFS
+	nextSEPolicySHA256 = ksu.NextSEPolicySHA256
+)
 
 // The released build carries the ELF; tests substitute inert bytes.
 var nextDaemonBytes = guest.ProxyDaemonForABI
@@ -2158,9 +2163,9 @@ type nextModuleBoot struct {
 }
 
 type nextModuleFiles struct {
-	version, original, alias, actual string
-	libraries, services              map[string]string
-	bridgeFiles                      map[string]string
+	version, original, alias, actual, sepolicy string
+	libraries, services                        map[string]string
+	bridgeFiles                                map[string]string
 }
 
 type nextModuleState struct {
@@ -2204,6 +2209,7 @@ func toKSUFiles(s nextModuleFiles) ksu.ModuleFiles {
 		Original:    s.original,
 		Alias:       s.alias,
 		Actual:      s.actual,
+		SEPolicy:    s.sepolicy,
 		Libraries:   cloneStringMap(s.libraries),
 		Services:    cloneStringMap(s.services),
 		BridgeFiles: cloneStringMap(s.bridgeFiles),
@@ -2216,6 +2222,7 @@ func fromKSUFiles(s ksu.ModuleFiles) nextModuleFiles {
 		original:    s.Original,
 		alias:       s.Alias,
 		actual:      s.Actual,
+		sepolicy:    s.SEPolicy,
 		libraries:   cloneStringMap(s.Libraries),
 		services:    cloneStringMap(s.Services),
 		bridgeFiles: cloneStringMap(s.BridgeFiles),
@@ -2296,8 +2303,8 @@ func (s nextModuleFiles) hasLibraries(libs []nextLibrary) bool {
 	return toKSUFiles(s).HasLibraries(toKSURootLibraries(libs))
 }
 
-func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload, bridge *nextBridgePair, supportsBalloon func() bool) bool {
-	return toKSUState(s).NextBootMatches(toKSURecord(r), toKSURootLibraries(libs), toKSUServicePayload(services), toKSUBridgePair(bridge), supportsBalloon)
+func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload, bridge *nextBridgePair, supportsBalloon func() bool, wantMinitouch bool) bool {
+	return toKSUState(s).NextBootMatches(toKSURecord(r), toKSURootLibraries(libs), toKSUServicePayload(services), toKSUBridgePair(bridge), supportsBalloon, wantMinitouch)
 }
 
 func (s nextModuleState) pendingBridgeSwitch(mode bootSetup, rec linkerAliasRecord, libs []nextLibrary, bridge *nextBridgePair, services nextServicePayload) bool {
@@ -2429,12 +2436,12 @@ func (m *Manager) nextRamdisk() (string, error) {
 	return m.ksuService().NextRamdisk()
 }
 
-func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options, balloon bool) (nextModuleBoot, error) {
+func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options, balloon, minitouch bool) (nextModuleBoot, error) {
 	ksuMode := ksu.SetupAdopted
 	if mode == setupLaunched {
 		ksuMode = ksu.SetupLaunched
 	}
-	boot, err := m.ksuService().EnsureNextKernelSU(ctx, inst, ksuMode, opts, balloon, rootKSUProgress{prog})
+	boot, err := m.ksuService().EnsureNextKernelSU(ctx, inst, ksuMode, opts, balloon, minitouch, rootKSUProgress{prog})
 	return nextModuleBoot{
 		restart:         boot.Restart,
 		consoleQuiet:    boot.ConsoleQuiet,
