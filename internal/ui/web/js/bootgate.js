@@ -1,8 +1,7 @@
 // The one boot gate of an instance, by its engine: whether 开机 may be sent, and where a blocked one leads.
 // CheckResult.ready is a root summary. Use CheckResult.engine_checks to avoid blocking one engine on the other's
 // components or allowing a boot on an unready engine. This is a module of its
-// own because the card, the list row, the retry after a failed boot and the viewer all use it (cards.js imports
-// viewer.js, so the viewer cannot import cards.js).
+// own because the card, the list row and the retry after a failed boot all use it.
 //
 // It reads the state and the texts only. What a blocked boot opens (a panel, a dialog, a toast) is wired in by
 // app.js through setBootGateOpeners, so importing this module never pulls panels.js or diagnostics.js into a

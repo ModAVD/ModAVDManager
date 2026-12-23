@@ -11,7 +11,7 @@
 // next=all or next=0,2 (these instances have the new engine, Android 17, and what it can do; game=1: apps can be opened from
 // the manager),
 // view=auto|free|list (the saved arrangement of the cards), with sizes=0:L,1:S, order=2,0,1 and base=300,
-// n=2 (only the first two instances of the scenario),
+// n=2 (only the first two instances of the scenario), portrait=0,2 (these stand upright),
 // locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English; the instances are still the
 // mock's). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
@@ -919,8 +919,11 @@ function shade(hex, amt) {
 }
 
 async function screenshot(inst, format) {
-  if (!canvas) { canvas = document.createElement('canvas'); canvas.width = 1280; canvas.height = 720; }
+  canvas ||= document.createElement('canvas');
+  const upright = inst.config.height > inst.config.width;
+  Object.assign(canvas, upright ? { width: 720, height: 1280 } : { width: 1280, height: 720 });
   const g = canvas.getContext('2d');
+  if (upright) g.setTransform(1280 / 720, 0, 0, 1280 / 720, -640, 0); // the middle of the scene
   const t = now() / 1000;
   const mode = inst._.mode;
   if (mode === 'home') sceneHome(g);
@@ -933,6 +936,7 @@ async function screenshot(inst, format) {
     }
   }
   const tap = inst._.tap;
+  g.resetTransform(); // a tap is in the pixels of the screen
   if (tap && now() - tap.t < 1200) {
     g.strokeStyle = 'rgba(253,239,220,.9)'; g.lineWidth = 4;
     g.beginPath(); g.arc(tap.x, tap.y, 26 + (now() - tap.t) / 30, 0, 7); g.stroke();
@@ -1094,7 +1098,7 @@ async function handle(url, init) {
       const cj = db.jobs.find((j) => j.id === body.job);
       return cj && cj.kind === 'collect-info' && cj.state === 'done' ? json({}) : errResp('not_found', `任务 ${body.job} 不是做完了的收集问题信息`);
     }
-    if (!['root', 'logs', 'instance', 'homepage'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、collect-info 或 homepage（给的是 "${body.what}"）`);
+    if (!['root', 'logs', 'instance', 'pictures', 'homepage'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、pictures、collect-info 或 homepage（给的是 "${body.what}"）`);
     return json({});
   }
   if (p === '/api/components' && method === 'GET') {
@@ -1365,7 +1369,15 @@ async function handle(url, init) {
     window.__mockShots[i] = (window.__mockShots[i] || 0) + 1;
     if (inst.status !== 'online') return errResp('busy', `ModAVD 实例 ${i} 没有开机`);
     if (db.shotfail || !inst.screencap.shm_ready) return errResp('internal', '取不到画面', '');
+    if (method === 'POST') return json({ file: `${inst.title} 2026-01-02 03-04-05.png` });
     return screenshot(inst, url.searchParams.get('format'));
+  }
+  if (act === 'window' && method === 'POST') {
+    if (inst.status !== 'online') return errResp('busy', `ModAVD 实例 ${i} 没有开机`);
+    if (!inst.window) await sleep(900);
+    inst.window = true;
+    emit('instances', list());
+    return json({});
   }
   if (act === 'proxy' && method === 'GET') return json(proxyView(inst));
   if (act === 'proxy' && method === 'PUT') {
@@ -1498,6 +1510,10 @@ export function install(scenario, params) {
   setup(scenario);
   for (const inst of db.insts.values()) if (next === 'all' || next?.split(',').includes(String(inst.index))) makeNext(inst);
   if (params.get('n')) for (const i of [...db.insts.keys()].slice(Number(params.get('n')))) db.insts.delete(i);
+  for (const i of (params.get('portrait') || '').split(',').filter(Boolean)) {
+    const { config } = db.insts.get(Number(i)) || {};
+    if (config) Object.assign(config, { orientation: 'portrait', width: config.height, height: config.width });
+  }
   db.jobs = db.jobs.filter((j) => j.index < 0 || db.insts.has(j.index));
   // createfail=1: one more instance left 新建失败 with no task of this manager behind it (created from the command line)
   if (params.get('createfail') === '1') {

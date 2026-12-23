@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import { zoomStub } from './zoom_stub.mjs';
 
 const web = new URL('../internal/ui/web/', import.meta.url);
 const base = new URL('js/', web);
@@ -1060,7 +1061,7 @@ test('game notices keep the end reason and window warnings', async () => {
     'ui.js': { toast: item => notices.push(item), toastError: noop, copyText: noop, inDialog: () => false },
     'api.js': { api: {} },
     'panels.js': { openActivity: id => opened.push(['detail', id]), runCheck: noop },
-    'viewer.js': { openViewer: i => opened.push(['view', i]) },
+    'zoom.js': zoomStub(i => opened.push(['view', i])),
   });
   a.S.list = { instances: [inst(3, '终末地')] };
   // what a start is told as, and where its one button leads
@@ -1459,7 +1460,7 @@ async function cardPage(calls, starts, context = {}) {
     'delete.js': { openDelete: noop }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
     'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
-    'viewer.js': { openViewer: noop, openLogs: noop },
+    'viewer.js': { openLogs: noop }, 'zoom.js': zoomStub(),
     'panels.js': { openActivity: noop, runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
@@ -1769,7 +1770,7 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
     'bootgate.js': mocks('bootGate bootGateFetch bootGateHint setBootGateOpeners'), 'classic-hint.js': mocks('maybeShowClassicHint'),
     'forms.js': mocks('openCreate'), 'delete.js': mocks('openDelete'), 'pages.js': { PAGES: {} }, 'pane.js': mocks('initPane openPane updatePane'), 'diagnostics.js': mocks('openComponentFetch'),
     'proxy.js': mocks('openProxy'), 'panels.js': mocks('runCheck openFeedback openComponents openActivity renderComponentsChip'),
-    'viewer.js': mocks('openViewer openLogs'), 'update.js': mocks('loadUpdate onUpdate renderUpdatePill'),
+    'viewer.js': mocks('openLogs'), 'zoom.js': zoomStub(), 'update.js': mocks('loadUpdate onUpdate renderUpdatePill'),
     'settings-page.js': mocks('openManagerSettings'), 'theme.js': {normalTheme: v => v || 'system', syncTheme: async () => null},
     'actions.js': mocks('setOnStartQueued loadInstances reloadComponents onJob readCreateBatches refreshCreateBatchReads cancelCreateBatch loadCreateBatch'),
   }, { location: {search: ''}, window: {}, addEventListener: noop, setTimeout: noop,
@@ -1872,216 +1873,6 @@ test('the icons: a puzzle piece for 组件, a speech bubble with an exclamation 
   assert.equal(d, FLUENT_PUZZLE_20_REGULAR);
   assert.match(await readFile(new URL('../NOTICE', import.meta.url), 'utf8'), /internal\/ui\/web\/js\/dom\.js[^]*Puzzle Piece[^]*Copyright \(c\) Microsoft Corporation\./);
   assert.match(js, /\n {2}feedback: '<path d="M6 4\.25h12[^']*"\/><path d="M12 7\.6v3\.5M12 13\.35h\.01"\/>'/);
-});
-
-test('the viewer says where to go while the root cannot boot', async () => {
-  const js = await text('js/viewer.js');
-  assert.match(js, /bootGateHint/);
-  assert.match(await text('js/bootgate.js'), /T\.gate\.get : T\.gate\.any;/);
-  assert.match(await text('js/copy.js'), /any: t\('暂时无法开机，请在「组件」中查看原因'\)/);
-  await turns(1);
-});
-
-test('the live viewer retries an unchanged frame once at 30 fps and keeps the next frame due', async () => {
-  const document = new Element('document');
-  document.visibilityState = 'visible';
-  document.removeEventListener = (type, fn) => {
-    document.events.set(type, (document.events.get(type) || []).filter(handler => handler !== fn));
-  };
-  const timers = new Map();
-  const requests = [];
-  const timeouts = [];
-  const callbacks = [];
-  const draws = [];
-  let nextTimer = 0, dialog, clock = 0;
-  const visible = { index: 3, status: 'online', title: 'Test' };
-  const { mod } = await load('viewer.js', {
-    'api.js': { api: { get: (path, { signal }) => new Promise((resolve, reject) => {
-      requests.push({ path, signal, resolve });
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    }) } },
-    'i18n.js': { t: text => text },
-    'dom.js': { ...dom, h(tag, props, ...kids) {
-      const el = h(tag, props, ...kids);
-      if (tag === 'input') el.value = props.value; // the target-fps slider, as a browser reflects it
-      if (tag === 'canvas') el.getContext = () => ({
-        putImageData: image => draws.push(['pixels', [...image.data]]),
-        setTransform: (...args) => draws.push(['transform', ...args]),
-        drawImage: () => draws.push(['draw']),
-      });
-      return el;
-    } },
-    'store.js': { S: { info: {}, pending: {} }, subscribe: () => noop, instance: () => visible, rootBlocked: () => false },
-    'bootgate.js': { bootGate: () => null, bootGateHint: () => '', openBootGate: noop },
-    'ui.js': { openDialog: options => {
-      dialog = options;
-      return { subEl: { id: 'viewer-sub' }, onClose: callbacks };
-    } },
-    'format.js': { label: inst => inst.title },
-    'actions.js': {},
-    'bootview.js': { createBootScreen: () => ({ el: h('div'), update: noop }) },
-    'panels.js': { openComponents: noop },
-  }, {
-    document, AbortController, performance: { now: () => clock },
-    AbortSignal: {
-      any: signals => AbortSignal.any(signals),
-      timeout: ms => {
-        const controller = new AbortController();
-        timeouts.push({ expires: clock + ms, controller });
-        return controller.signal;
-      },
-    },
-    setTimeout: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
-    clearTimeout: id => timers.delete(id),
-    ImageData: class { constructor(data) { this.data = data; } },
-  });
-  const tick = () => {
-    assert.equal(timers.size, 1);
-    const [id, { fn }] = [...timers][0];
-    timers.delete(id);
-    return fn();
-  };
-  const nextDelay = () => [...timers.values()][0].ms;
-  const frame = id => ({ status: 200,
-    arrayBuffer: async () => Uint8Array.of(1, 2, 3, 0, 4, 5, 6, 0, 9, 9, 9, 9).buffer,
-    headers: new Headers({ 'X-Shot-Frame': id, 'X-Shot-Width': '2', 'X-Shot-Height': '1',
-      'X-Shot-Stride': '12', 'X-Shot-Rotation': '90' }) });
-  mod.openViewer(3);
-  let polling = tick();
-  assert.match(requests[0].path, /\?format=rgba&after=$/);
-  assert.equal(timers.size, 0, 'a request in flight must not queue another poll');
-  requests[0].resolve(frame('frame-1'));
-  clock = 10;
-  await polling;
-  // Default 15 fps: the next poll is due 66.7 ms after this one started, not after it finished.
-  assert.ok(Math.abs(nextDelay() - (1000 / 15 - 10)) < 1e-9);
-  const canvas = all(dialog.body).find(el => el.tagName === 'CANVAS');
-  assert.deepEqual([canvas.width, canvas.height], [1, 2]);
-  assert.deepEqual(draws, [['pixels', [1, 2, 3, 255, 4, 5, 6, 255]], ['transform', 0, -1, 1, 0, 0, 2], ['draw']]);
-  clock = 78; // the timer fired late, as Windows rounds longer timers up to its 15.6 ms tick
-  polling = tick();
-  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-1$/);
-  clock = 80;
-  requests.at(-1).resolve({ status: 204 });
-  await polling;
-  assert.ok(Math.abs(nextDelay() - (2000 / 15 - 80)) < 1e-9, 'a late timer must not push back the next frame');
-  assert.equal(draws.length, 3, '204 must keep the canvas as it was');
-  assert.equal(all(dialog.tools).some(el => el.classList.contains('viewer-status')), false);
-
-  all(dialog.tools).find(el => el.tagName === 'INPUT').value = '30';
-  const period = 1000 / 30;
-  // One regular poll: wait for its timer, answer it `took` ms later, and return when it started.
-  const slot = async (reply, took = 2) => {
-    clock += nextDelay();
-    const regular = clock;
-    polling = tick();
-    clock += took;
-    requests.at(-1).resolve(reply);
-    await polling;
-    return regular;
-  };
-  const onCadence = regular => Math.abs(clock + nextDelay() - (regular + period)) < 1e-9;
-  // The 15 fps slot above drew nothing, so this unchanged frame is not retried.
-  let regular = await slot({ status: 204 });
-  assert.notEqual(nextDelay(), 6, 'no retry unless the previous slot drew a new frame');
-  assert.ok(onCadence(regular));
-  await slot(frame('frame-2'));
-  assert.equal(draws.length, 6);
-
-  regular = await slot({ status: 204 });
-  assert.equal(nextDelay(), 6, '30 fps may take one more sample after a new frame');
-  clock += nextDelay();
-  polling = tick();
-  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-2$/);
-  assert.equal(timers.size, 0, 'the regular poll must wait for the retry to finish');
-  clock += 1;
-  requests.at(-1).resolve({ status: 204 });
-  await polling;
-  assert.ok(onCadence(regular), 'keep the next regular poll on its original cadence');
-  // A still screen: from the second unchanged slot on, poll once per frame only.
-  for (let n = 0; n < 2; n++) {
-    regular = await slot({ status: 204 });
-    assert.notEqual(nextDelay(), 6, 'only the first of several unchanged slots is retried');
-    assert.ok(onCadence(regular), 'wait for the next regular poll instead');
-  }
-  assert.equal(draws.length, 6);
-
-  // A new frame from a regular poll allows the retry again.
-  await slot(frame('frame-3'));
-  assert.equal(draws.length, 9);
-  regular = await slot({ status: 204 });
-  assert.equal(nextDelay(), 6);
-  clock += nextDelay();
-  polling = tick();
-  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-3$/);
-  clock += 1;
-  requests.at(-1).resolve(frame('frame-4'));
-  await polling;
-  assert.ok(onCadence(regular), 'keep the next regular poll on its original cadence');
-  assert.equal(draws.length, 12, 'a new frame received on the retry is drawn');
-
-  // So does a new frame from the retry.
-  await slot({ status: 204 }, 0);
-  assert.equal(nextDelay(), 6, 'a new frame from the retry allows the next retry');
-  clock += period + 1;
-  polling = tick();
-  requests.at(-1).resolve(frame('frame-5'));
-  await polling;
-  assert.ok(Math.abs(nextDelay() - (period - 1)) < 1e-9, 'a late retry timer takes the regular slot');
-  assert.equal(draws.length, 15);
-
-  await slot({ status: 204 }, period - 3);
-  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-5$/);
-  assert.ok(Math.abs(nextDelay() - 3) < 1e-9, 'skip the retry when the next regular poll is too close');
-  await slot(frame('frame-6'));
-  assert.equal(draws.length, 18);
-
-  clock += nextDelay();
-  const due = clock + period;
-  polling = tick();
-  clock += 25;
-  requests.at(-1).resolve({ status: 204 });
-  await polling;
-  clock += nextDelay();
-  polling = tick();
-  const slowRetry = requests.at(-1);
-  const { expires, controller } = timeouts.at(-1);
-  assert.ok(expires <= due && due - expires < 1, 'a retry must time out by the next regular poll');
-  clock = due;
-  controller.abort(new DOMException('Retry ran out of time', 'TimeoutError'));
-  await polling;
-  assert.equal(slowRetry.signal.aborted, true);
-  slowRetry.resolve(frame('too-late'));
-  assert.equal(draws.length, 18);
-  assert.equal(nextDelay(), 0, 'do not back off after an optional retry times out');
-
-  regular = await slot({ status: 204 });
-  assert.match(requests.at(-1).path, /\?format=rgba&after=frame-6$/);
-  assert.ok(onCadence(regular), 'a retry that timed out drew nothing, so the next unchanged slot is not retried');
-  await slot(frame('frame-7'));
-  await slot({ status: 204 });
-  assert.equal(nextDelay(), 6);
-  const requestCount = requests.length;
-  document.visibilityState = 'hidden';
-  await document.dispatch('visibilitychange');
-  assert.equal(timers.size, 0, 'hiding also cancels a scheduled retry');
-  assert.equal(requests.length, requestCount);
-
-  document.visibilityState = 'visible';
-  await document.dispatch('visibilitychange');
-  polling = tick();
-  document.visibilityState = 'hidden';
-  await document.dispatch('visibilitychange');
-  await polling;
-  assert.equal(requests.at(-1).signal.aborted, true);
-  assert.equal(timers.size, 0);
-  document.visibilityState = 'visible';
-  await document.dispatch('visibilitychange');
-  polling = tick();
-  callbacks.forEach(fn => fn());
-  await polling;
-  assert.equal(requests.at(-1).signal.aborted, true);
-  assert.equal(timers.size, 0);
 });
 
 // ---- keymap.js: offline profile drafts and revision conflicts

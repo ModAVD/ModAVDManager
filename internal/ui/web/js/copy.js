@@ -60,6 +60,7 @@ export const T = {
     discard: t('不保存'),
     back: t('返回'),
     fold: t('收起'),
+    win: t('打开窗口'),
     rename: t('重命名'),
     clear: t('清除'),
     copy: t('复制'),
@@ -333,6 +334,7 @@ export const T = {
     adb: (address) => t('复制 ADB 地址 {address}，供脚本和工具连接', { address }),
     bootOf: (name) => t('将「{name}」开机', { name }),
     viewOf: (name) => t('查看「{name}」的画面', { name }),
+    swap: (name, state) => t('切换到「{name}」', { name }) + i18n.comma() + state, // a small picture beside the large one
     moreOf: (name) => t('「{name}」的设置', { name }),
     moreOff: t('新建完成后才能更改设置'),
     named: (name, ...states) => [i18n.quote(name), ...states.filter(Boolean)].join(i18n.comma()),
@@ -347,6 +349,17 @@ export const T = {
     diag: t('诊断模式'),
     soft: t('无法使用显卡加速，游戏可能卡顿。请更新显卡驱动，然后重启此实例。'),
     softSet: t('此实例设置为不使用显卡加速，游戏可能卡顿'),
+  },
+
+  // one instance watched large (zoom.js); 返回 and 打开窗口 are under act
+  stage: {
+    home: t('主页'),
+    recents: t('最近任务'),
+    shot: t('截图'),
+    picture: (name) => t('「{name}」的画面', { name }),
+    winTo: (name) => t('已切换到「{name}」的窗口', { name }),
+    winOpen: (name) => t('已打开「{name}」的窗口', { name }),
+    shotOk: t('截图已保存到「图片」文件夹'),
   },
 
   // no instance yet, or the list cannot be read

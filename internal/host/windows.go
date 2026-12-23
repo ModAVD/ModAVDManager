@@ -162,6 +162,9 @@ func SetWindowProgramWindowsVisible(pid uint32, visible bool) (int, error) {
 	return win.SetWindowProgramWindowsVisible(pid, visible)
 }
 
+// RaiseWindow brings the main window of process pid (program: the manager's window program) in front of the others.
+func RaiseWindow(pid uint32, program bool) (bool, error) { return win.RaiseWindow(pid, program) }
+
 // WindowProgramWindowsShown tells whether a main window of the manager's window program process pid is shown.
 func WindowProgramWindowsShown(pid uint32) (bool, int, error) {
 	return win.WindowProgramWindowsShown(pid)

@@ -223,3 +223,77 @@ export function listLayout(ids, W) {
   const gap = 8;
   return { tiles: ids.map((id, i) => ({ id, size: 'R', x: 0, y: i * (h + gap), w: W, h, bar: false, deck: 0, foot: h })), total: Math.max(0, ids.length * (h + gap) - gap) };
 }
+
+// ---- one of them large: it has the main part of the desk, and the others are small pictures beside it, in one to three
+// columns, or in rows below it where the desk is higher than it is wide.
+const STRIP = 10; // between the small ones
+const NAME = 26; // below their pictures
+const STRIP_MIN = 96;
+const STRIP_MAX = 260;
+const SHARE = 0.24; // no more of the width than this, unless the large one cannot use it
+const ROOM = 620; // the bar of the large one needs this much: a picture that is higher than wide has ground beside it
+
+// focusLayout: the answer of layout, the large one first (size F), then the others (size T). ratio: the width of its picture
+// to its height.
+export function focusLayout(ids, id, W, H, ratio = 1 / PIC) {
+  const rest = ids.filter((x) => x !== id);
+  const n = rest.length;
+  // the large one in a room of w x h: its picture is as large as it goes there
+  const main = (w, h) => {
+    const pic = Math.max(0, Math.min(h - BAR, w / ratio));
+    return { w: Math.max(pic * ratio, Math.min(w, ROOM)), h: pic + BAR, area: pic * pic * ratio };
+  };
+  const answer = (m, x, y, sw, cols, left) => {
+    const sh = sw * PIC + NAME;
+    const tiles = [{ id, size: 'F', x: left, y: 0, w: m.w, h: m.h, bar: true, deck: 0, foot: BAR },
+      ...rest.map((q, i) => ({ id: q, size: 'T', x: x + (i % cols) * (sw + STRIP), y: y + Math.floor(i / cols) * (sh + STRIP), w: sw, h: sh, bar: false, deck: 0, foot: NAME }))];
+    const total = Math.max(H, ...tiles.map((t) => t.y + t.h));
+    return { tiles, total, scroll: total > H + 1 };
+  };
+  if (!n) {
+    const m = main(W, H);
+    return answer(m, 0, 0, STRIP_MIN, 1, (W - m.w) / 2);
+  }
+
+  let best = null;
+  for (let cols = 1; cols <= Math.min(3, n); cols++) {
+    const rows = Math.ceil(n / cols);
+    const gaps = (cols - 1) * STRIP + GAP;
+    // the small ones are together no higher than the large one, which is the lower the wider they are: it settles
+    const most = Math.min(200, (W * SHARE) / cols);
+    let sw = most;
+    let m;
+    for (let k = 0; k < 24; k++) {
+      m = main(W - cols * sw - gaps, H);
+      sw = Math.max(STRIP_MIN, Math.min(most, ((m.h - (rows - 1) * STRIP) / rows - NAME) / PIC));
+    }
+    m = main(W - cols * sw - gaps, H);
+    if (m.w <= 0 || rows * (sw * PIC + NAME) + (rows - 1) * STRIP > m.h + 0.5) continue;
+    // where the height was the limit there is width left: the small ones take it
+    sw = Math.max(sw, Math.min(STRIP_MAX, (W - m.w - gaps) / cols, ((m.h - (rows - 1) * STRIP) / rows - NAME) / PIC));
+    const score = m.area + 0.25 * n * sw * sw * PIC;
+    if (!best || score > best.score) best = { m, sw, cols, gaps, score };
+  }
+
+  let below = null;
+  for (let rows = 1; rows <= n; rows++) {
+    const cols = Math.ceil(n / rows);
+    const sw = Math.min(172, (W - (cols - 1) * STRIP) / cols);
+    if (sw < Math.min(STRIP_MIN, W)) continue;
+    const high = rows * (sw * PIC + NAME) + (rows - 1) * STRIP;
+    const m = main(W, H - high - GAP);
+    if (!below || m.area > below.m.area) below = { m, sw, cols };
+  }
+  if (!best || below.m.area > best.m.area * 1.15) {
+    let { m } = below;
+    if (m.h < BAR + 120) m = main(W, Math.max(H, BAR + 120)); // there is no room for all of it: the desk scrolls
+    return answer(m, (W - below.cols * below.sw - (below.cols - 1) * STRIP) / 2, m.h + GAP, below.sw, below.cols, (W - m.w) / 2);
+  }
+  const { m, sw, cols, gaps } = best;
+  // a little that nobody needs is ground beside the picture, so that both edges stay in line; more than that is left free on
+  // both sides
+  const spare = Math.max(0, W - m.w - gaps - cols * sw);
+  if (spare < m.w * 0.1) m.w += spare;
+  const left = Math.max(0, W - m.w - gaps - cols * sw) / 2;
+  return answer(m, left + m.w + GAP, 0, sw, cols, left);
+}

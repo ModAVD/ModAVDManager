@@ -1,7 +1,7 @@
 // node --test scripts/test_grid.mjs: where the cards lie (js/grid.js) and how the user has them (js/desk.js), numbers only.
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { BAR, GAP, SIZES, autoLayout, colsFor, layout, listLayout, span } from '../internal/ui/web/js/grid.js';
+import { BAR, GAP, SIZES, autoLayout, colsFor, focusLayout, layout, listLayout, span } from '../internal/ui/web/js/grid.js';
 import { adopt, arrange, commonSize, desk, goFree, moveTo, placeOf, setAll, setMode, setSize, sizeOf, snapshot } from '../internal/ui/web/js/desk.js';
 
 // the room the cards have in a window: 36 less in width, and the two rows on top and the padding less in height
@@ -105,6 +105,37 @@ test('the list: a row for each', () => {
   const g = listLayout([3, 1], 864);
   assert.deepEqual(g.tiles.map((t) => [t.id, t.size, t.y, t.w, t.h]), [[3, 'R', 0, 864, 62], [1, 'R', 70, 864, 62]]);
   assert.equal(g.total, 132);
+});
+
+test('one large: whole and as large as it goes, the others beside it are 16:9; nothing overlaps or leaves the desk', () => {
+  for (const [W, H] of WINDOWS) for (const shape of [16 / 9, 9 / 16]) for (let n = 1; n <= 9; n++) {
+    const what = `${W} ${shape.toFixed(2)} ${n}`;
+    const g = focusLayout(ids(n), n - 1, W, H, shape);
+    sound(g, W, what);
+    assert.deepEqual([g.total, g.scroll], [H, false], what);
+    const [main, ...rest] = g.tiles;
+    assert.deepEqual([main.id, main.size, main.foot, main.bar, rest.map((t) => t.id)], [n - 1, 'F', BAR, true, ids(n - 1)], what);
+    assert.ok(rest.every((t) => t.size === 'T' && t.w >= 96 && near(ratio(t), 16 / 9)), what);
+    // the whole picture is there, and its bar has room for what is in it; what is beside it is ground
+    const pic = main.h - BAR;
+    assert.ok(pic * shape <= main.w + 0.01 && main.w >= 620, `${what}: ${main.w} x ${pic}`);
+    if (shape < 1) assert.ok(near(main.h, H), `${what}: as high as the desk`);
+    else assert.ok(main.w <= pic * shape * 1.1 + 0.01 && pic * shape > W * 0.7, `${what}: ${pic * shape}`);
+    if (n > 1) assert.ok(rest.every((t) => t.x >= main.x + main.w + GAP - 0.01), `${what}: beside it`);
+    // the same room on both sides
+    assert.ok(near(main.x, W - Math.max(...g.tiles.map((t) => t.x + t.w)), 0.1), what);
+  }
+});
+
+test('one large on a narrow desk: the others below it, and when there is no room for all of it the desk scrolls', () => {
+  const tall = focusLayout(ids(5), 0, 664, 886);
+  sound(tall, 664, 'tall');
+  assert.ok(near(tall.tiles[0].w, 664) && tall.tiles.slice(1).every((t) => t.y >= tall.tiles[0].h + GAP - 0.01));
+  for (const [W, H] of [[464, 446], [300, 300], [464, 200], [90, 90]]) for (const shape of [16 / 9, 9 / 16]) for (let n = 1; n <= 9; n++) {
+    const g = focusLayout(ids(n), 0, W, H, shape);
+    sound(g, W, `${W} ${H} ${n}`);
+    assert.ok(g.tiles.every((t) => t.w > 0 && t.h > 0) && g.scroll === g.total > H + 1);
+  }
 });
 
 // ---- desk.js

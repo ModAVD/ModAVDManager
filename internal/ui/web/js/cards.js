@@ -1,6 +1,6 @@
 // Instance cards: keyed by index, built once and patched in place (an update never loses the picture).
-// The same elements make every size of a card and the row of the list (data-size on the card: S, M, L, X or R; the rest is
-// CSS). Where each one lies and how large it is comes from desk.js, what it looks like (the words, the progress, the two
+// The same elements make every size of a card and the row of the list (data-size on the card: S, M, L, X or R, F for the one
+// that is watched large and T for the others then; the rest is CSS). Where each one lies and how large it is comes from desk.js, what it looks like (the words, the progress, the two
 // buttons) from cardlook.js.
 
 import { lang } from './i18n.js';
@@ -17,10 +17,10 @@ import * as ui from './ui.js';
 import { bootGate, bootGateFetch, bootGateHint, openBootGate } from './bootgate.js';
 import { openDelete } from './delete.js';
 import { openProxy, markOf } from './proxy.js';
-import { openViewer } from './viewer.js';
+import { zoomed, zoomIn, zoomOut, initZoom, dress, undress, dropStill, refresh, ratioOf, tap } from './zoom.js';
 import * as panels from './panels.js';
 import { desk, arrange, sorted } from './desk.js';
-import { autoLayout } from './grid.js';
+import { autoLayout, focusLayout, GAP } from './grid.js';
 import { startOrRestore, initApkInput } from './inst-rows.js';
 import { paneAt, togglePane } from './pane.js';
 
@@ -50,7 +50,15 @@ export function initGrid(el, adapter = null) {
   setInterval(tick, 250);
   addEventListener('focus', tick);
   document.addEventListener('visibilitychange', tick);
-  if (!desktop) initApkInput();
+  if (!desktop) {
+    initApkInput();
+    initZoom({ grid, card: (i) => cards.get(i), cards: allCards, render: () => renderGrid(),
+      changed(c) {
+        if (c.live.state.fails > 1) dropShot(c); // a picture of before is no picture of now
+        if (Math.abs(ratioOf(c.inst, c) - laid.ratio) > 0.02) renderGrid(); // the screen was turned
+        else updateCard(c, c.inst);
+      } });
+  }
   if (typeof ResizeObserver === 'undefined' || !grid.parentElement) return;
   // The window is being resized: the cards follow at once. When only the page changes (the panel on the right) they move to
   // their new places.
@@ -66,6 +74,7 @@ export function initGrid(el, adapter = null) {
     const before = sizes();
     renderGrid();
     if (sizes() !== before) update(); // the panel says how large the card is
+    if (!still && paneAt()?.kind === 'inst') reveal(paneAt().id); // the one whose settings were opened has gone somewhere else
     if (still) void grid.offsetWidth; // the new places are taken before they can be moved to
     grid.classList.remove('is-still');
   }).observe(grid.parentElement);
@@ -108,15 +117,25 @@ export function renderGrid(ready = !waiting) {
     grid.removeAttribute('aria-busy');
   }
   const rows = new Map(S.list.instances.map((x) => [x.index, x]));
+  const large = zoomed();
+  if (large != null && !rows.has(large)) return void zoomOut({ focus: false }); // it was deleted; this comes back here
+  let order = sorted([...rows.keys()]);
   if (space) {
     laid = arrange([...rows.keys()], ...space);
+    if (large != null) {
+      const ratio = ratioOf(rows.get(large), cards.get(large));
+      laid = { ...focusLayout(order, large, ...space, ratio), ratio };
+    }
     grid.style.height = laid.total.toFixed(1) + 'px';
   }
-  grid.classList.toggle('is-list', desk.mode === 'list');
+  grid.classList.toggle('is-list', desk.mode === 'list' && large == null);
+  grid.classList.toggle('is-zoomed', large != null);
+  // moving to their places the cards may lie below the desk for a moment: no scroll bar for that
+  grid.parentElement?.classList.toggle('is-fixed', large != null && !laid.scroll);
   const tiles = new Map(laid.tiles.map((x) => [x.id, x]));
   // The elements are in the order they are seen in, row by row, for the Tab key (a small card may lie before a larger one
   // that comes earlier). Not while one is being dragged: an element that is moved in the page loses the pointer.
-  let order = space ? [...laid.tiles].sort((a, b) => Math.round(a.y - b.y) || a.x - b.x).map((x) => x.id) : sorted([...rows.keys()]);
+  if (space) order = [...laid.tiles].sort((a, b) => Math.round(a.y - b.y) || a.x - b.x).map((x) => x.id);
   if (held) {
     const at = (i) => { const k = [...grid.children].indexOf(cards.get(i)?.el); return k < 0 ? Infinity : k; };
     order = order.map((i) => [i, at(i)]).sort((a, b) => a[1] - b[1] || 0).map(([i]) => i);
@@ -126,16 +145,30 @@ export function renderGrid(ready = !waiting) {
     place(c, tiles.get(inst.index));
     updateCard(c, inst);
   });
-  if (focused && focused !== document.activeElement && grid.contains(focused)) focused.focus({ preventScroll: true });
+  // an element that was moved has lost it
+  if (focused && !grid.contains(document.activeElement) && grid.contains(focused)) focused.focus({ preventScroll: true });
 }
 
 // hold: a card is being dragged
 export const hold = (on) => { held = on; };
 // the answer of grid.js that is on the page now
 export const layoutNow = () => laid;
+
+// reveal: the card may lie somewhere else now, out of sight
+export function reveal(i) {
+  const tile = laid.tiles.find((x) => x.id === i);
+  const box = grid.parentElement;
+  if (!tile) return;
+  const top = tile.y + tile.h > box.scrollTop + box.clientHeight ? Math.min(tile.y, tile.y + tile.h - box.clientHeight + 2 * GAP) : tile.y < box.scrollTop ? tile.y : null;
+  if (top != null) box.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
 export const allCards = () => [...cards.values()];
-// ⋯ of the card: where the focus goes back to when the panel closes
-export const moreOf = (i) => cards.get(i)?.more;
+// Where the focus goes back to when the panel closes: ⋯ of the card, or what can have it while that cannot: the card itself in
+// 多选, the picture of a small one beside the large one
+export const moreOf = (i) => {
+  const c = cards.get(i);
+  return c && (c.foot.inert ? c.el : sizeOf(c) === 'T' ? c.screen : c.more);
+};
 
 function put(el, tile, moves = true) {
   const at = [tile.x, tile.y, tile.w, tile.h, moves].join();
@@ -159,11 +192,15 @@ function place(c, tile) {
   c.el.classList.toggle('is-wide', tile.bar);
   c.el.classList.toggle('is-narrow', tile.w < NARROW);
   c.el.classList.toggle('is-tight', tile.w < TIGHT);
+  c.el.classList.toggle('is-short', tile.size === 'F' && tile.w < 580); // a panel beside the desk: the words of the buttons go
   c.foot.style.height = ['S', 'R'].includes(tile.size) ? '' : tile.foot.toFixed(1) + 'px';
 }
 
 // the size of the card, also before it has a place
-const sizeOf = (c) => (desk.mode === 'list' ? 'R' : c.tile && c.tile.size !== 'R' ? c.tile.size : 'M');
+const sizeOf = (c) => {
+  if (zoomed() != null) return c.i === zoomed() ? 'F' : 'T';
+  return desk.mode === 'list' ? 'R' : c.tile && !['R', 'F', 'T'].includes(c.tile.size) ? c.tile.size : 'M';
+};
 // a small card and a row of the list have no picture: the state is written there, and no screenshot is taken for them
 const pictured = (c) => !['S', 'R'].includes(sizeOf(c));
 
@@ -189,8 +226,11 @@ function run(c, act) {
     case 'folder': return A.openFolder('instance', i);
     case 'delete': return openDelete(i);
     case 'log': return A.exportLogs(i);
-    case 'view': return desktop ? desktop.openViewer(i) : openViewer(i);
+    case 'view': return desktop ? desktop.openViewer(i) : zoomIn(i);
+    case 'swap': return zoomIn(i);
+    case 'fold': return zoomOut();
     case 'retry':
+      if (c.live) return c.live.retry();
       c.fail = 0;
       c.next = 0;
       c.hold = null;
@@ -245,7 +285,7 @@ function makeCard(i) {
   c.prog = h('div', { class: 'prog', id: `card-p-${i}`, hidden: true }, h('div', { class: 'prog-row' }, c.progText, c.progLeft, c.progPercent, c.progMore), c.steps.el);
   // the picture is one button; what lies on it is decoration (a nested button would act twice)
   c.peek = h('span', { class: 'peek', 'aria-hidden': 'true' }, icon('expand'));
-  const onScreen = does('screen');
+  const onScreen = (e) => (c.acts.screen === 'tap' ? e && tap(e) : does('screen')()); // a key taps nowhere
   c.screen = h('div', { class: 'screen', role: 'button', onclick: onScreen, onkeydown: onKeys(onScreen) }, c.land.el, c.img, c.sun, c.prog, c.peek);
 
   c.title = h('h2', { class: 'card-title', id: `card-t-${i}` });
@@ -288,7 +328,12 @@ function makeCard(i) {
     // a finger is taken for the nearest thing that can be clicked, so the corner has to be one
     h('span', { class: 'card-grip', 'aria-hidden': 'true', title: T.layout.grip, onclick: () => {} }));
   c.el.card = c;
-  c.gone = () => { io.unobserve(c.el); cancelDesktopFrame(c); dropShot(c); };
+  c.gone = () => {
+    if (c.live) undress();
+    io.unobserve(c.el);
+    cancelDesktopFrame(c);
+    dropShot(c);
+  };
   io.observe(c.el);
   return c;
 }
@@ -336,18 +381,23 @@ function renderProgress(c, s) {
   c.land.light(s.st === 'busy' ? Math.max(0.03, p?.share || 0) : 0);
 }
 
+// a picture of the instance as it is now: its thumbnail, or the live one of the large card (zoom.js), whose last one stays
+// until there is a thumbnail again
+const hasPicture = (c) => !!(c.url || c.live?.state.drawn || c.still);
+
 export const describe = (c, inst = c.inst, now = Date.now()) => {
   const v = viewState(inst);
-  const live = v.key === 'online' && pictured(c) && !c.url;
+  const live = v.key === 'online' && pictured(c) && !hasPicture(c);
   const gate = desktop ? null : bootGate(inst);
   c.job = v.job;
   const s = look(inst, v, { now, gate: gate && { fetch: bootGateFetch(gate), why: bootGateHint(gate) },
-    shot: live ? (c.fail > 1 ? 'bad' : 'ing') : '' });
+    shot: live ? ((c.live ? c.live.state.fails : c.fail) > 1 ? 'bad' : 'ing') : '' });
   return { v, s };
 };
 
 function updateCard(c, inst) {
   c.inst = inst;
+  dress(c);
   const { v, s } = describe(c);
   const size = sizeOf(c);
   const live = inst.status === 'online';
@@ -396,7 +446,7 @@ function updateCard(c, inst) {
 
   // The list has room for what a card only says on hover; a wide card has its buttons beside the line. A small one has the
   // settings behind its state.
-  const brief = c.tile?.bar && c.tile.w < 540;
+  const brief = c.tile?.bar && c.tile.w < (size === 'F' ? 800 : 540);
   setText(c.cfg, size !== 'R' ? cfgText(inst.config, brief ? null : space) : s.sub || [inst.diagnostics && T.card.diag, cfgText(inst.config, space)].filter(Boolean).join(' · '));
   attr(c.cfg, 'title', cfgText(inst.config, space, true));
 
@@ -416,14 +466,15 @@ function updateCard(c, inst) {
     c.session = inst.session;
     c.last = 0;
   }
-  if (restarted || !live || v.key === 'stopping') {
+  const showing = live && v.key !== 'stopping';
+  if (restarted || !showing) {
     cancelDesktopFrame(c);
     dropShot(c);
     c.fail = 0;
     c.next = 0;
     c.hold = null;
   }
-  c.screen.classList.toggle('has-shot', live && v.key !== 'stopping' && !!c.url);
+  c.screen.classList.toggle('has-shot', showing && hasPicture(c));
   c.creating = v.key === 'creating';
 
   if (c.sunIcon !== s.sun) {
@@ -432,7 +483,7 @@ function updateCard(c, inst) {
   }
   renderProgress(c, s);
   renderButton(c, 'power', s.power);
-  renderButton(c, 'show', s.show);
+  renderButton(c, 'show', size === 'F' ? { act: 'fold', text: T.act.fold, icon: 'shrink' } : s.show);
   attr(c.more, 'aria-label', T.card.moreOf(name));
   if (!desktop) {
     const at = paneAt();
@@ -444,15 +495,20 @@ function updateCard(c, inst) {
     attr(c.more, 'title', none ? T.card.moreOff : T.act.more);
   }
 
-  const act = s.screen && allowed(s.screen) ? s.screen : '';
+  // The large picture that is there takes taps for Android: it is no button then, but the focus comes to it. A small one
+  // beside it is a button in every state.
+  const act = size === 'T' ? 'swap' : size === 'F' && s.screen === 'view' ? 'tap' : s.screen && allowed(s.screen) ? s.screen : '';
   c.acts.screen = act;
-  attr(c.screen, 'tabindex', act ? '0' : null);
+  attr(c.screen, 'role', act === 'tap' ? 'group' : 'button');
+  attr(c.screen, 'tabindex', act && act !== 'tap' ? '0' : size === 'F' ? '-1' : null);
   attr(c.screen, 'aria-disabled', act ? null : 'true');
-  attr(c.screen, 'aria-label', act === 'view' ? T.card.viewOf(name) : act === 'start' && s.st === 'off' ? T.card.bootOf(name)
+  attr(c.screen, 'aria-label', act === 'tap' ? T.stage.picture(name) : act === 'swap' ? T.card.swap(name, s.note?.text || s.word) : act === 'view' ? T.card.viewOf(name) : act === 'start' && s.st === 'off' ? T.card.bootOf(name)
     : T.card.named(name, s.word, s.note?.text !== s.word && s.note?.text, act === 'gate' ? s.power.text : act ? s.note?.more : s.st === 'off' && s.screenWhy));
   attr(c.screen, 'aria-describedby', s.progress ? c.prog.id : null); // the step and the time left are written on the picture
-  attr(c.screen, 'title', reason || s.screenWhy || null);
-  if (live && v.key !== 'stopping' && !c.url) tick();
+  const failed = c.live?.state.fails > 1 && [c.live.state.error.message, c.live.state.error.advice].filter(Boolean).join('\n');
+  attr(c.screen, 'title', reason || failed || (act === 'swap' ? [name, s.note?.text].filter(Boolean).join('\n') : s.screenWhy) || null);
+  if (c.live) refresh(inst, showing);
+  else if (showing && !c.url) tick();
 }
 
 // what is being done with its percentage, or the state; on a small card the settings after it
@@ -483,7 +539,7 @@ function tick() {
   const live = S.info?.live_screenshots !== false;
   if (!live && !focused) return;
   for (const c of cards.values()) {
-    if (!pictured(c) || !shotAllowed(c) || c.inflight || !c.visible) continue;
+    if (c.live || !pictured(c) || !shotAllowed(c) || c.inflight || !c.visible) continue;
     if (c.hold && (c.hold === true || c.hold === S.list)) continue;
     let due = c.next;
     if (!focused && !c.fail) due = Math.max(c.next, c.last + SHOT_EVERY_UNFOCUSED);
@@ -543,6 +599,7 @@ async function shoot(c) {
     }
     if (res.status === 204) {
       ok = true;
+      dropStill(c); // the thumbnail is still the picture of now
       return;
     }
     if (!res.ok) return;
@@ -561,6 +618,7 @@ async function shoot(c) {
     c.frameID = res.headers?.get('X-Shot-Frame');
     url = null;
     if (old) URL.revokeObjectURL(old);
+    if (!c.live) dropStill(c);
     c.screen.classList.add('has-shot');
     if (!old) updateCard(c, c.inst); // the first picture: 正在加载画面 goes
   } catch {
@@ -586,6 +644,7 @@ async function shoot(c) {
 
 function dropShot(c) {
   c.frameID = null;
+  dropStill(c);
   if (!c.url) return;
   URL.revokeObjectURL(c.url);
   c.url = null;

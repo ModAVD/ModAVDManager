@@ -78,7 +78,7 @@ export function mountStatusLine(host, { does, bounds, before = null }) {
   });
   // wherever the focus is: opened by the pointer it has none
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !open || document.querySelector('dialog[open]')) return;
+    if (e.key !== 'Escape' || !open || e.defaultPrevented || document.querySelector('dialog[open]')) return;
     e.preventDefault();
     if (el.contains(document.activeElement)) line.querySelector('button')?.focus();
     set(false);

@@ -8006,6 +8006,42 @@ func (m *Manager) windowProgramEnv(i int) ([]string, error) {
 }
 
 // ==================== window_test.go ====================
+// TestRaiseWindow: the window that was shown is brought to the front, by the process it belongs to; there is nothing to
+// raise without one, and a window that cannot be raised is still shown.
+func TestRaiseWindow(t *testing.T) {
+	m := New(managerTestRoot(t, 1), nil)
+	logs := &logx.Collector{}
+	m.Log = logx.New(logs.Sink())
+	scan, set, raise := qemuScan, setEmulatorWindowsVisible, raiseWindow
+	t.Cleanup(func() { qemuScan, setEmulatorWindowsVisible, raiseWindow = scan, set, raise })
+	qemuScan = func([]int) map[int]win.Process { return map[int]win.Process{1: {PID: 4242}} }
+	windows := 2
+	setEmulatorWindowsVisible = func(uint32, bool) (int, error) { return windows, nil }
+	var raised []uint32
+	var raiseErr error
+	raiseWindow = func(pid uint32, program bool) (bool, error) {
+		if program {
+			t.Error("a classic instance has no window program")
+		}
+		raised = append(raised, pid)
+		return raiseErr == nil, raiseErr
+	}
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 2 || !slices.Equal(raised, []uint32{4242}) {
+		t.Fatalf("%+v %v, raised %v", res, err, raised)
+	}
+	raiseErr = errors.New("test raise failed")
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 2 || len(logs.Messages()) == 0 {
+		t.Fatalf("%+v %v, log %q", res, err, logs.Messages())
+	}
+	windows, raised = 0, nil
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 0 || len(raised) != 0 {
+		t.Fatalf("headless: %+v %v, raised %v", res, err, raised)
+	}
+	if _, err := m.RaiseWindow(context.Background(), 11); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("index 11: %v", err)
+	}
+}
+
 // An instance whose qemu does not run has no window to show or hide: zero windows, no error, no warning (scripts call
 // this every round); the running check is the Manager's own process scan.
 func TestSetWindowVisibleNotRunning(t *testing.T) {

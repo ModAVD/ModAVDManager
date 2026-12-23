@@ -31,6 +31,7 @@ const (
 	kindDelete     = "delete"
 	kindClone      = "clone"
 	kindInput      = "input"
+	kindWindow     = "window"
 	rootJobIndex   = -1
 
 	kindDiskCompact = "disk-compact"
@@ -88,6 +89,8 @@ func kindLabel(kind string) string {
 		return "复制实例"
 	case kindInput:
 		return "发送操作"
+	case kindWindow:
+		return "打开窗口"
 	case kindDiskCompact:
 		return "整理磁盘"
 	case kindDiskReclaim:

@@ -8,6 +8,7 @@ import { bootGate, bootGateFetch } from './bootgate.js';
 import { allCards, describe } from './cards.js';
 import * as A from './actions.js';
 import { shutTogether } from './notices.js';
+import { zoomed, zoomOut } from './zoom.js';
 import { toast } from './ui.js';
 
 const GRACE = 3300; // ms: a shutdown can be taken back for three seconds, and until then it is not one
@@ -46,6 +47,8 @@ export function initMulti(button, host, grid) {
   el.no = btn('', T.act.cancel, () => unask());
   el.yes = btn('is-main is-danger', T.act.del, () => { if (!deleting && performance.now() - asked > ASK_MS) void remove(); });
   el.ask = h('div', { class: 'dock-row', role: 'alertdialog', 'aria-labelledby': 'dock-t', 'aria-describedby': 'dock-n', hidden: true }, el.title, el.note, el.no, el.yes);
+  // the question has the focus: it comes before the panel on the right
+  el.ask.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); unask(); } });
   host.append(bar = h('div', { class: 'dock', hidden: true }, el.bar, el.ask));
 
   // what is on a card is inert meanwhile (updateMulti), so the card itself has the click and the key
@@ -70,6 +73,7 @@ export function initMulti(button, host, grid) {
 const numbers = () => (S.list?.instances || []).map((x) => x.index);
 
 function start() {
+  zoomOut({ focus: false });
   on = true;
   updateMulti();
 }
@@ -77,7 +81,7 @@ function start() {
 // leave 多选 (nothing happens while the instances are being deleted)
 export function stopPicking() {
   if (!on || deleting) return;
-  const back = bar.contains(document.activeElement);
+  const back = bar.contains(document.activeElement) || !!document.activeElement?.card; // a card does not have it any more either
   on = false;
   ask = null;
   picked.clear();
@@ -98,7 +102,7 @@ export function updateMulti() {
   const all = numbers();
   const gone = [...picked].filter((i) => !all.includes(i));
   gone.forEach((i) => picked.delete(i));
-  if (on && !deleting && ((gone.length && !picked.size) || !all.length)) return void stopPicking();
+  if (on && !deleting && ((gone.length && !picked.size) || !all.length || zoomed() != null)) return void stopPicking();
   attr(toggle, 'aria-pressed', on ? 'true' : 'false');
   app.classList.toggle('is-picking', on);
   bar.hidden = !on;

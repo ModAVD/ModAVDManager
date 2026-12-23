@@ -464,6 +464,7 @@ internal/host/windows.go	MoveFileReplaceThrough	win.MoveFileReplaceThrough	0	0	1
 internal/host/windows.go	ReplaceFileDurable	win.MoveFileReplaceThrough	0	0	1
 internal/host/windows.go	RunBound	win.RunBound	0	0	1
 internal/host/windows.go	SetEmulatorWindowsVisible	win.SetEmulatorWindowsVisible	0	0	1
+internal/host/windows.go	RaiseWindow	win.RaiseWindow	0	0	1
 internal/host/windows.go	SetWindowProgramWindowsVisible	win.SetWindowProgramWindowsVisible	0	0	1
 internal/host/windows.go	SpawnHelperMain	win.SpawnHelperMain	0	0	1
 internal/host/windows.go	StartDetached	win.StartDetached	0	0	1

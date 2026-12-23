@@ -41,7 +41,7 @@ test('compact text distinguishes skip from rewrite', () => {
 test('compact notifications: growth, skip, and a stale snapshot does not reopen a done job', async () => {
   const notices = [];
   const S = { jobs: new Map(), watch: new Set(), logs: [] };
-  const scope = { ...i18n, ...fmt, S, instance: () => null, update() {}, receiptOf, openViewer() {}, inDialog: () => false, toast: (r) => notices.push(r) };
+  const scope = { ...i18n, ...fmt, S, instance: () => null, update() {}, receiptOf, zoomIn() {}, inDialog: () => false, toast: (r) => notices.push(r) };
   vm.runInNewContext(moduleBody(await read('actions.js')) + '\nglobalThis.accept = onJob;', scope);
   const send = (id, kind, result) => {
     S.watch.add(id);

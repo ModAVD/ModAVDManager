@@ -9,7 +9,7 @@ import { toast, toastError, copyText, inDialog } from './ui.js';
 import { label } from './format.js';
 import { batchReceipt, failedWord, receiptOf, taskName, whyFailed, whyTask } from './receipts.js';
 import { openActivity, runCheck } from './panels.js';
-import { openViewer } from './viewer.js';
+import { zoomIn } from './zoom.js';
 
 // The root's components changed (a fetch or an import finished): 组件 and the Google Play Store state read again.
 // Also read once when the page opens: whether KernelSU is offered on this root decides whether the instance menus
@@ -145,7 +145,7 @@ function notify(job) {
   }
   // a member of a batch that went well is told with the whole batch (reportBatch); a failed one is like any other
   if (job.kind === 'create' && job.batch_id && job.state === 'done') return;
-  const receipt = receiptOf(job, { detail: (id) => openActivity(id), start, view: openViewer, openExport: (id) => openFolder('collect-info', undefined, id) });
+  const receipt = receiptOf(job, { detail: (id) => openActivity(id), start, view: zoomIn, openExport: (id) => openFolder('collect-info', undefined, id) });
   if (receipt) toast(receipt.title ? receipt : { ...receipt, title: T.done[receipt.kind]([receipt.name]) });
   // the status line has a failure until it is looked at; behind a dialog it cannot be seen
   else if (job.state === 'failed' && inDialog()) {
@@ -258,6 +258,17 @@ export const arrangeWindows = safe(async () => {
   toast(count ? { icon: 'windows', title: T.layout.windows(count) } : { tone: 'warn', title: T.layout.windows2 });
 });
 export const openFolder = safe((what, index, job) => api.post('/api/open', { what, ...(index == null ? {} : { index }), ...(job ? { job } : {}) }));
+// 截图 of a screen that is watched large, into the user's Pictures folder
+export const saveShot = safe(async (i) => {
+  await api.post(`/api/instances/${i}/screenshot`);
+  toast({ icon: 'camera', title: T.stage.shotOk, acts: [{ text: T.act.folder, run: () => openFolder('pictures') }] });
+});
+// 打开窗口: the emulator's window comes to the front; an instance that runs in the background gets one
+export const showWindow = safe(async (i) => {
+  const inst = instance(i);
+  await api.post(`/api/instances/${i}/window`);
+  toast({ icon: 'window', title: (inst?.window === false ? T.stage.winOpen : T.stage.winTo)(label(inst || { index: i })) });
+});
 export const input = safe((i, body) => api.post(`/api/instances/${i}/input`, body));
 
 export async function copy(text) {

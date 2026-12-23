@@ -154,7 +154,7 @@ host.className = 'pane';
 host.hidden = true;
 
 function fire(target, type, more = {}) {
-  const e = { type, target, detail: 1, button: 0, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...more };
+  const e = { type, target, detail: 1, button: 0, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, stopImmediatePropagation() { this.stopped = true; }, ...more };
   for (let n = target; n; n = n.parentNode) {
     if (e.stopped) return e;
     for (const x of n.handlers.filter((q) => q.type === type)) x.fn(e);
@@ -283,12 +283,14 @@ test('by the keyboard the focus goes into the panel, and back to ⋯ when it clo
   more(0).focus();
   await click(more(0));
   assert.ok(document.activeElement === more(0));
-  key(more(0), 'Escape'); // the focus is on the card: the panel stays
-  assert.equal(host.hidden, false);
+  assert.equal(key(more(0), 'Escape').defaultPrevented, true); // the focus is still on the card
+  assert.deepEqual([host.hidden, document.activeElement === more(0)], [true, true]);
+  assert.equal(key(more(0), 'Escape').defaultPrevented, false, 'closed, it takes no key');
+  await click(more(0));
   opened = control('内存'); // Escape is for the open list
   opened.focus();
-  key(opened, 'Escape');
-  assert.equal(host.hidden, false);
+  const list = key(opened, 'Escape');
+  assert.deepEqual([host.hidden, list.defaultPrevented, list.stopped], [false, false, true], 'nothing behind it closes either');
 });
 
 test('an instance that is being made or was not finished has no settings: ⋯ is off, and an open panel closes', async () => {

@@ -4,8 +4,8 @@
 // One server manages one root. Every request must carry our own Host (127.0.0.1 or localhost with our port), so a
 // DNS-rebound name never reaches the API; /api/* also needs the login cookie and, unless GET, our own Origin. Long
 // operations (create, start, stop, install, disk-compact) run as jobs and report through the event stream (/api/events). The manager
-// boots instances with their window, or without one when the request says so (headless), and has no restart; a running
-// instance is never switched between the two.
+// boots instances with their window, or without one when the request says so (headless), and has no restart; how a
+// running instance runs is never switched, except that one running in the background can get its window (zoom.go).
 //
 // Lifetime: the server exits once its window is gone (the browser app process it started exited, or no event stream has
 // been connected for IdleExit) and the running jobs are done. With the tray icon (Options.Tray, bosskey.go) it stays
@@ -30,7 +30,6 @@ import (
 	"syscall"
 	"time"
 
-	"modavd/internal/bootscreen"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
@@ -148,6 +147,7 @@ type server struct {
 	mux        *http.ServeMux
 
 	readDisplayRotation func(context.Context, int, string, func(displayRotation))
+	picturesDir         func() (dir, why string) // the user's Pictures folder; "" and why when there is none
 
 	pollEvery, pingEvery, exitEvery, idleExit, closeGrace, stopWait, proxyEvery time.Duration
 
@@ -235,14 +235,7 @@ func newServer(opt Options) (*server, error) {
 	if err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "读不出打包的页面文件")
 	}
-	// the boot screen's pictures are the Go package's own files, served beside the page's assets (js/bootview.js)
-	art, err := loadStatic(bootscreen.ArtFS())
-	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "读不出打包的开机画面美术")
-	}
-	for name, f := range art {
-		files["assets/boot/"+name] = f
-	}
+
 	idle := opt.IdleExit
 	if idle == 0 {
 		idle = defaultIdleExit
@@ -274,6 +267,7 @@ func newServer(opt Options) (*server, error) {
 		managerWindows:      func(toggle bool) (bool, error) { return changeManagerWindows(opt.Root.Dir, toggle) },
 		closeWindow:         func() error { return closeManagerWindows(opt.Root.Dir) },
 		readDisplayRotation: watchDisplayRotation,
+		picturesDir:         emu.PicturesDir,
 	}
 	if s.openPath == nil {
 		s.openPath = shellOpen

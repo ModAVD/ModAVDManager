@@ -90,6 +90,8 @@ type backend interface {
 	ToggleBossKey(ctx context.Context, key string) (*emu.BossKeyToggle, error)
 	ShowHiddenWindows(ctx context.Context) ([]int, error)
 	ArrangeWindows(ctx context.Context) (int, error)
+	// RaiseWindow brings an instance's emulator window to the front; a running headless instance of the new engine gets one.
+	RaiseWindow(ctx context.Context, i int) (*emu.WindowResult, error)
 }
 
 // managerBackend adapts *emu.Manager.

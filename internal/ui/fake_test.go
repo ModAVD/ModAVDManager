@@ -95,6 +95,11 @@ type fake struct {
 	toggles     []string
 	showHidden  int
 
+	// RaiseWindow answers windows and raiseErr
+	raised   []int
+	windows  int
+	raiseErr error
+
 	listCalls atomic.Int32
 	checks    atomic.Int32
 }
@@ -327,6 +332,13 @@ func (b fakeBackend) ToggleBossKey(ctx context.Context, key string) (*emu.BossKe
 }
 
 func (b fakeBackend) ArrangeWindows(context.Context) (int, error) { return 2, nil }
+
+func (b fakeBackend) RaiseWindow(_ context.Context, i int) (*emu.WindowResult, error) {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	b.f.raised = append(b.f.raised, i)
+	return &emu.WindowResult{Index: i, Visible: true, Windows: b.f.windows}, b.f.raiseErr
+}
 
 func (b fakeBackend) ShowHiddenWindows(ctx context.Context) ([]int, error) {
 	b.f.mu.Lock()
@@ -645,6 +657,7 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 	// the rotation watcher would dial the temporary root's adb server port, which defaults to the production one
 	// (20050); a test that needs rotations sets its own
 	s.readDisplayRotation = func(context.Context, int, string, func(displayRotation)) {}
+	s.picturesDir = func() (string, string) { return "", "not in tests" } // never the user's own
 	h.s = s
 	h.ts = httptest.NewUnstartedServer(s)
 	s.port = h.ts.Listener.Addr().(*net.TCPAddr).Port

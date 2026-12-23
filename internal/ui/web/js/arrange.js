@@ -7,7 +7,8 @@ import { S, update } from './store.js';
 import { label } from './format.js';
 import { GAP, SIZES } from './grid.js';
 import { desk, commonSize, goFree, keep, moveTo, placeOf, setAll, setMode, setSize, placesFor, sizeOf, snapshot } from './desk.js';
-import { hold, layoutNow, renderGrid } from './cards.js';
+import { hold, layoutNow, renderGrid, reveal } from './cards.js';
+import { zoomOut } from './zoom.js';
 import * as ui from './ui.js';
 
 const START = 5; // px before a press becomes a drag
@@ -18,11 +19,10 @@ const SCROLL = 0.85; // px in a millisecond, at the edge itself
 let grid;
 let box; // what scrolls
 let cells;
-let off = () => false; // 多选 is on
+let off = () => false; // 多选 is on, or one is watched large
 let drag = null;
 
 const nameOf = (i) => label(S.list?.instances.find((x) => x.index === i) || { index: i });
-const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
 export function initArrange(el, isOff) {
   grid = el;
@@ -46,6 +46,7 @@ export function initArrange(el, isOff) {
 }
 
 export function resizeCard(i, size) {
+  zoomOut({ focus: false, scroll: false }); // from the panel, while one is watched large
   const back = snapshot();
   setSize(i, size);
   done(T.layout.sized(nameOf(i), T.size[size]), back);
@@ -65,17 +66,11 @@ function show() {
   update();
 }
 
-// the card may lie somewhere else now
-function reveal(i) {
-  const tile = layoutNow().tiles.find((x) => x.id === i);
-  if (!tile) return;
-  const top = tile.y + tile.h > box.scrollTop + box.clientHeight ? Math.min(tile.y, tile.y + tile.h - box.clientHeight + 2 * GAP) : tile.y < box.scrollTop ? tile.y : null;
-  if (top != null) box.scrollTo({ top, behavior: smooth() });
-}
-
 // ---- 布局
 export function openLayout(button) {
-  const pick = (mode) => () => { setMode(mode); show(); };
+  // what is chosen here is about all of them: the one that is watched large goes back among them
+  const back = () => zoomOut({ focus: false, scroll: false });
+  const pick = (mode) => () => { setMode(mode); if (back()) keep(); else show(); };
   const mode = (id, icon, text, hint) => ({ label: text, icon, hint, checked: desk.mode === id, run: pick(id) });
   const common = commonSize();
   ui.openMenu(button, [
@@ -84,7 +79,7 @@ export function openLayout(button) {
     mode('list', 'rows', T.layout.list, T.layout.listNote),
     { sep: true },
     { label: T.layout.all, choices: SIZES.map((size) => ({ label: T.size[size], checked: common === size,
-      run: () => { const back = snapshot(); setAll(size); done(T.layout.allSized(T.size[size]), back); } })) },
+      run: () => { const undo = snapshot(); setAll(size); back(); done(T.layout.allSized(T.size[size]), undo); } })) },
   ]);
 }
 

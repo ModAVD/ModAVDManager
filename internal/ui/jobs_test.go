@@ -313,7 +313,8 @@ func TestStartWithWindowAndFailedJob(t *testing.T) {
 	expectError(t, h.do("POST", "/api/instances/4/start", `{"headless":true,"game":true,"launch":"com.example.app"}`), http.StatusUnprocessableEntity, errs.Unsupported)
 	expectError(t, h.do("POST", "/api/instances/3/start", `{"window":false}`), http.StatusBadRequest, errs.Usage)
 	expectError(t, h.do("POST", "/api/instances/3/restart", `{}`), http.StatusNotFound, errs.NotFound)
-	expectError(t, h.do("POST", "/api/instances/3/window", `{"visible":true}`), http.StatusNotFound, errs.NotFound)
+	// the window can be brought to the front (zoom_test.go), not hidden
+	expectError(t, h.do("POST", "/api/instances/3/window", `{"visible":false}`), http.StatusBadRequest, errs.Usage)
 
 	// emu's error becomes the job's error
 	expect(t, h.do("POST", "/api/instances/8/start", nil), http.StatusAccepted, &j)

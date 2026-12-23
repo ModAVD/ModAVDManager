@@ -637,6 +637,48 @@ button.mk:hover { box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink); }
 .cells:not(.is-on) i { display: none; }
 .cells i { position: absolute; border-radius: 13px; background: color-mix(in srgb, var(--tile) 34%, transparent); box-shadow: inset 0 0 0 1.5px var(--line); }
 
+/* ---- one watched large (js/zoom.js): F is the large one, T the small ones beside it ------------------------------- */
+
+.desk.is-fixed { overflow: hidden; }
+.is-zoomed .card-grip { display: none !important; }
+.is-zoomed .card-meta { cursor: default; }
+[data-size="F"] { z-index: 1; box-shadow: var(--shadow-2); transition: left .25s var(--ease), top .25s var(--ease), width .25s var(--ease), height .25s var(--ease), box-shadow var(--t); }
+.live { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; background: var(--screen); -webkit-user-drag: none; }
+:is([data-size="F"], [data-size="T"]) .peek { display: none; }
+[data-size="F"] .screen[role="group"] { cursor: crosshair; }
+[data-size="F"] .card-meta { min-width: 0; }
+.ripple {
+  position: absolute; z-index: 2; width: 40px; height: 40px; margin: -20px 0 0 -20px; border: 2px solid rgba(253, 239, 220, .95); border-radius: 50%;
+  background: color-mix(in srgb, var(--glow) 35%, transparent); pointer-events: none; animation: ripple .55s var(--ease) forwards;
+}
+
+.card-keys { display: flex; flex: none; align-items: center; gap: 2px; margin-right: 10px; }
+.key {
+  display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--r-ctl); background: none; color: var(--ink-2);
+  cursor: pointer; transition: background-color var(--t), color var(--t);
+}
+.key:hover { background: var(--hover); color: var(--ink); }
+.key .ic { width: 19px; height: 19px; }
+.key:is([aria-disabled="true"], [aria-busy]) { background: none; opacity: .4; cursor: default; }
+/* little room (a panel is beside the desk): the buttons keep their icons, the words are for screen readers */
+.is-short .card-acts button:not(.act-more) { width: 38px; min-width: 0; padding: 0; }
+.is-short .card-acts button > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+
+[data-size="T"] { border-radius: 11px; cursor: pointer; }
+[data-size="T"] :is(.marks, .card-cfg, .card-acts) { display: none; }
+[data-size="T"] .card-meta { height: 26px; padding: 0 8px; cursor: pointer; }
+[data-size="T"] .card-who { justify-content: center; height: 26px; }
+[data-size="T"] .card-title { font-size: 12px; font-weight: 400; }
+[data-size="T"] .sun { top: 50%; width: 32px; height: 32px; margin: -16px 0 0 -16px; }
+[data-size="T"] .sun .ic { width: 17px; height: 17px; }
+[data-size="T"][data-st="busy"] .sun { transform: scale(.6); }
+/* what is being done: the bar alone. What is wrong is seen from the sun; only a picture that cannot be read has none. */
+[data-size="T"] .prog { left: 8px; right: 8px; bottom: 6px; padding: 0; background: none; }
+[data-size="T"] .prog .steps { margin: 0; }
+[data-size="T"] .prog .steps > i { height: 4px; background: color-mix(in srgb, var(--tile) 70%, transparent); }
+[data-size="T"] .prog:not(.is-note) .prog-row, [data-size="T"]:not([data-st="on"]) .prog.is-note, [data-size="T"] .prog-row em { display: none; }
+[data-size="T"] .prog.is-note { padding: 1px 6px; border-radius: 7px; background: color-mix(in srgb, var(--tile) 92%, transparent); text-align: center; }
+[data-size="T"] .prog.is-note .prog-row { justify-content: center; font-size: 12px; }
 /* ---- several at once (js/multi.js) ------------------------------------------------------------------------------- */
 
 .is-picking .desk { margin-bottom: 76px; mask-image: linear-gradient(#000 calc(100% - 16px), transparent); }
@@ -1358,36 +1400,6 @@ html.kbd .group .row:focus-visible, html.kbd .fold-head:focus-visible { outline:
 .ll.error { color: var(--alarm); }
 .ll.dim { color: var(--ink-3); }
 
-/* viewer: the dialog hugs the 16:9 frame (no side bands), the keys sit in the title row */
-.dlg-viewer { --w: min(1180px, calc((100vh - 176px) * 16 / 9 + 40px)); }
-.dlg-viewer .dlg-body { padding: 0 20px 20px; overflow: hidden; scrollbar-gutter: auto; }
-.viewer-tools { display: flex; align-items: center; gap: 8px 12px; flex: none; flex-wrap: wrap; margin-top: -2px; }
-.viewer-rate { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
-.viewer-rate input { width: 88px; }
-.viewer-frame {
-  position: relative; width: 100%; max-height: calc(100vh - 176px); aspect-ratio: 16 / 9; margin: 0 auto;
-  border-radius: 14px; overflow: hidden; background: var(--screen); cursor: crosshair; user-select: none;
-  box-shadow: var(--shadow-1);
-}
-.viewer-frame.off { cursor: default; background: var(--sky-2); }
-.vshot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; -webkit-user-drag: none; }
-.vph { padding: 24px; text-align: center; }
-.vph { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
-.vph-tile { display: grid; place-items: center; width: 64px; height: 64px; margin-bottom: 4px; border-radius: 50%; background: var(--sun); color: var(--sun-ink); box-shadow: var(--shadow-2); font: 600 20px/1 var(--font-num); }
-.vph-text { position: relative; display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); }
-.vph-lead:empty { display: none; }
-.vph-lead { display: inline-flex; color: var(--ink-3); }
-.vph-lead .ic { width: 16px; height: 16px; }
-.vph-lead .spin { width: 14px; height: 14px; border-width: 1.75px; color: var(--warn-dot); }
-.vph-sub { position: relative; margin-top: -4px; color: var(--ink-2); font-size: 13px; max-width: 440px; }
-.vph .btn { position: relative; margin-top: 8px; }
-.ripple {
-  position: absolute; width: 40px; height: 40px; margin: -20px 0 0 -20px; z-index: 2; pointer-events: none;
-  border-radius: 50%; border: 2px solid rgba(253, 239, 220, .95); background: color-mix(in srgb, var(--glow) 35%, transparent);
-  animation: ripple .55s var(--ease) forwards;
-}
-.navkeys { display: flex; gap: 4px; }
-
 /* logs */
 .dlg-logs { --w: 1080px; }
 .dlg-logs .dlg-body { display: flex; flex-direction: column; overflow: hidden; scrollbar-gutter: auto; padding-bottom: 20px; }
@@ -1449,9 +1461,3 @@ html.kbd .group .row:focus-visible, html.kbd .fold-head:focus-visible { outline:
   .fields, .select-row { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .f-label { padding-top: 10px; }
 }
-
-/* the boot screen of the viewer (js/bootview.js): drawn on a canvas, the same picture as the emulator window's (internal/bootscreen) */
-.vboot { position: absolute; inset: 0; background: #251915; }
-.vboot[hidden] { display: none; }
-.vboot-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.vboot-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

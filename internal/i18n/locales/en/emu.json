@@ -1794,5 +1794,6 @@
   "Digitalis 模块被停用": "the Digitalis module is disabled",
   "没能核对转译层": "the translator could not be checked",
   "原因未知": "unknown reason",
+  "ModAVD 实例 %d 的窗口没能放到最前: %v": "Could not bring the window of ModAVD instance %d to the front: %v",
   "若实例仍在运行，请先正常关机。然后在管理器中打开实例 %d 的设置，点击「执行桥」，恢复更新前的执行桥，或运行 modavd bridge %d restore。": "If the instance is still running, shut it down normally. Then open the settings of instance %d in the manager and click Execution bridge to restore the previous one, or run modavd bridge %d restore."
 }

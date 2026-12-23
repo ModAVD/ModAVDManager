@@ -21,7 +21,8 @@ import { PAGES } from './pages.js';
 import { openComponentFetch } from './diagnostics.js';
 import { openProxy } from './proxy.js';
 import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip } from './panels.js';
-import { openViewer, openLogs } from './viewer.js';
+import { openLogs } from './viewer.js';
+import { zoomIn, zoomed } from './zoom.js';
 import { loadUpdate, onUpdate, renderUpdatePill } from './update.js';
 import { openManagerSettings } from './settings-page.js';
 import { normalTheme, syncTheme } from './theme.js';
@@ -89,9 +90,7 @@ A.setOnStartQueued((inst) => {
 // a blocked 开机's way out (bootgate.js): the 组件 page, the new engine's download, or a toast
 setBootGateOpeners({ openComponents, openComponentFetch, toast });
 initGrid($('grid'));
-initArrange($('grid'), isPicking);
-// the panel on the right; when it closes the focus goes back to the ⋯ of its card, or where that is gone to the first one
-initPane($('pane'), PAGES, ({ id }) => moreOf(id) || document.querySelector('.act-more') || $('emptyCreate'));
+initArrange($('grid'), () => isPicking() || zoomed() != null);
 $('layoutBtn').onclick = () => openLayout($('layoutBtn'));
 // How the user has his cards is known before the first one is drawn (?view=auto | free | list for screenshots, not saved)
 let arranged = false;
@@ -141,7 +140,9 @@ const status = mountStatusLine(head, {
   },
 });
 addEventListener('resize', status.update);
-// after the status line: Escape closes that one first
+// In this order Escape closes them: the status line, the panel, 多选, and last the card that is watched large (zoom.js).
+// The panel on the right: when it closes the focus goes back to its card, or where that is gone to the first ⋯
+initPane($('pane'), PAGES, ({ id }) => moreOf(id) || document.querySelector('.act-more') || $('emptyCreate'));
 initMulti($('pickBtn'), document.querySelector('.app'), $('grid'));
 // the time left counts down between two reports, and a notice that has had its time goes
 setInterval(() => { if (document.visibilityState === 'visible') status.update(); }, 1000);
@@ -209,7 +210,7 @@ function render() {
     const [k, a] = (params.get('open') || '').split(':');
     const i = Number(a);
     const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openPane({ id: i, field: params.get('field') || '' }), delete: () => openPane({ id: i, field: 'delete' }) || openDelete(i),
-      proxy: () => openProxy(i), viewer: () => openViewer(i), logs: () => openLogs(i, params.get('kind')) }[k];
+      proxy: () => openProxy(i), viewer: () => zoomIn(i), logs: () => openLogs(i, params.get('kind')) }[k];
     if (fn) setTimeout(fn, 30);
   }
 }

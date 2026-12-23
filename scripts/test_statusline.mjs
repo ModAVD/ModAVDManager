@@ -375,6 +375,9 @@ test('the pointer opens and closes it after a moment, a click keeps it open, Esc
   pass(1000);
   assert.equal(isOpen(), true);
   body.querySelector('button').focus();
+  fire(body, 'keydown', { key: 'Escape', defaultPrevented: true });
+  pass(10);
+  assert.equal(isOpen(), true, 'something else has closed with it');
   fire(body, 'keydown', { key: 'Escape' });
   pass(10);
   assert.equal(isOpen(), false);

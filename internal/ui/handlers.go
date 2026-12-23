@@ -533,6 +533,14 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 			writeError(w, errs.Newf(errs.NotFound, "实例 %d 的文件夹不存在: %s", *body.Index, dir))
 			return
 		}
+	case "pictures":
+		// where a screenshot was saved (zoom.go)
+		d, why := s.picturesDir()
+		if d == "" {
+			writeError(w, noPictures(why))
+			return
+		}
+		dir = d
 	case "collect-info":
 		// only the folder of a problem package this manager made: the page names the job, never a path
 		zip, err := s.collectZip(body.Job)
@@ -542,7 +550,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		dir = filepath.Dir(zip)
 	default:
-		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、collect-info 或 homepage（给的是 %q）", body.What))
+		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、pictures、collect-info 或 homepage（给的是 %q）", body.What))
 		return
 	}
 	if err := s.openPath(dir); err != nil {

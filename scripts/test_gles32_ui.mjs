@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import { zoomStub } from './zoom_stub.mjs';
 
 const base = new URL('../internal/ui/web/js/', import.meta.url);
 // every look at it is a second later, so no click counts as the second one of a double click (cards.js SETTLE_MS)
@@ -132,7 +133,7 @@ async function menuFor(inst, jobs = []) {
     'delete.js': { openDelete: noop }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
     'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
-    'viewer.js': { openViewer: noop, openLogs: noop },
+    'viewer.js': { openLogs: noop }, 'zoom.js': zoomStub(),
     'panels.js': { openActivity: noop, runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
@@ -288,7 +289,7 @@ async function actions() {
     'api.js': { api: { post: async (path, body) => { r.posts.push({ path, body }); return { id: 'j1', kind: 'gles32-on', state: 'running', index: 3 }; }, get: async () => ({}) } },
     'ui.js': { toast: t => r.toasts.push(t), toastError: e => r.toasts.push({ error: e }), copyText: noop, inDialog: () => r.dialogOpen },
     'panels.js': { openActivity: id => r.opened.push(id), runCheck: noop },
-    'viewer.js': { openViewer: noop },
+    'zoom.js': zoomStub(),
   });
   m.S.list = { instances: [{ index: 3, name: 'mas_3', title: '明日方舟', status: 'online', running: true }] };
   return Object.assign(r, { mod: m.mod, S: m.S });

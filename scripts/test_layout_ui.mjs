@@ -1,6 +1,8 @@
 // node --test scripts/test_layout_ui.mjs: what the user does with the cards: the 布局 menu, dragging a corner and a name, + and -
-// (arrange.js), and 多选 (multi.js). The real modules, on as much of a page as they need.
+// (arrange.js), 多选 (multi.js), and 查看画面, one card large and the others small beside it (zoom.js). The real modules, on as
+// much of a page as they need.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { beforeEach, test } from 'node:test';
 
 // ---- the page. The desk is 1180 x 668 and lies under the two rows on top (96 high); a pointer event goes to the element
@@ -14,6 +16,7 @@ class Target {
     this.handlers.push(x);
     options.signal?.addEventListener('abort', () => { this.handlers = this.handlers.filter((q) => q !== x); });
   }
+  removeEventListener(type, fn) { this.handlers = this.handlers.filter((q) => q.type !== type || q.fn !== fn); }
 }
 class Text { constructor(data) { this.data = data; } get textContent() { return this.data; } }
 // The tree is out of node's sight: an assertion that fails writes out all it can reach, which is the whole page again and again
@@ -87,30 +90,42 @@ class Element extends Target {
     if (this === grid) return { left: 18, top: 96 - desk.scrollTop, right: 1162 };
     return { left: 700, top: 50, right: 780, bottom: 82, width: 80, height: 32 };
   }
-  get offsetWidth() { return this === desk ? 1180 : 288; }
+  get offsetWidth() { return this === desk ? 1180 - beside : 288; }
   get offsetHeight() { return 200; }
+  getContext() { return { putImageData() {}, setTransform() {}, drawImage() {} }; }
   get clientHeight() { return this === desk ? 668 : 200; }
   scrollTo({ top }) { this.scrollTop = top; }
 }
 const win = new Target();
 const doc = new Target();
 const store = { sent: [], refuse: {} }; // what goes to the server
+let beside = 0; // the room the panel takes
+const sizers = [];
+const resized = () => sizers.forEach((f) => f());
 let timers = [];
 let frames = [];
 Object.assign(globalThis, {
   window: globalThis, innerWidth: 1180, innerHeight: 760, addEventListener: win.addEventListener.bind(win), matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ paddingLeft: '18px', paddingRight: '18px', paddingTop: '4px', paddingBottom: '18px', marginBottom: '0px' }),
   requestAnimationFrame: (fn) => frames.push(fn), setInterval: () => 0, IntersectionObserver: class { observe() {} unobserve() {} },
-  document: Object.assign(doc, { createElement: (t) => new Element(t), createElementNS: (_, t) => new Element(t), createTextNode: (t) => new Text(t), activeElement: null, visibilityState: 'hidden',
+  ResizeObserver: class { constructor(fn) { sizers.push(fn); } observe() {} },
+  document: Object.assign(doc, { createElement: (t) => new Element(t), createElementNS: (_, t) => new Element(t), createTextNode: (t) => new Text(t), activeElement: null, visibilityState: 'hidden', hasFocus: () => true,
     getElementById: () => new Element('input'), querySelector: (q) => document.body.querySelector(q) }),
   fetch: async (path, init) => {
     const body = init.body ? JSON.parse(init.body) : undefined;
     store.sent.push([init.method, path, body]);
     const i = Number(/instances\/(\d+)/.exec(path)?.[1] ?? -1);
+    if (path.includes('/screenshot?')) return store.shot(path);
     const bad = init.method === 'DELETE' && store.refuse[i];
     const answer = bad ? { error: { code: 'busy', message: bad } } : init.method === 'POST' ? { id: 'j' + store.sent.length, index: i, kind: path.split('/').at(-1), state: 'running', created_at: '2026-01-01T00:00:00Z', progress: body?.grace ? { step: 'grace' } : null } : {};
     return { ok: !bad, status: bad ? 409 : 200, headers: { get: () => 'application/json' }, json: async () => answer };
   },
 });
+// a button that has just become another one takes no click for a moment, and so do the cards that have just moved and a
+// question that has just come up: later
+const realNow = performance.now.bind(performance);
+let ahead = 0;
+performance.now = () => realNow() + ahead;
+const later = () => { ahead += 1000; };
 const realTimeout = setTimeout;
 globalThis.setTimeout = (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; };
 globalThis.clearTimeout = (t) => { timers = timers.filter((x) => x !== t); };
@@ -121,37 +136,36 @@ const desk = new Element('main');
 const grid = new Element('div');
 const layoutBtn = new Element('button');
 const pickBtn = new Element('button');
-app.append(layoutBtn, pickBtn, desk);
+const side = new Element('aside');
+side.hidden = true;
+app.append(layoutBtn, pickBtn, desk, side);
 desk.append(grid);
 
 function fire(target, type, more = {}) {
-  const e = { type, target, button: 0, isPrimary: true, pointerId: 1, pointerType: 'mouse', defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...more };
+  const e = { type, target, button: 0, isPrimary: true, pointerId: 1, pointerType: 'mouse', defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, stopImmediatePropagation() { this.stopped = this.halted = true; }, ...more };
   const path = [];
   for (let n = target; n && n !== win; n = n.parentNode) if (n !== doc) path.push(n);
   const up = [...path, ...(target === win ? [] : [doc]), win];
-  const run = (n, capture) => { if (!capture) n['on' + type]?.(e); for (const x of n.handlers.filter((q) => q.type === type && q.capture === capture)) x.fn(e); };
+  const run = (n, capture) => { if (!capture) n['on' + type]?.(e); for (const x of n.handlers.filter((q) => q.type === type && q.capture === capture)) if (!e.halted) x.fn(e); };
   for (const n of [...up].reverse()) { if (e.stopped) return e; run(n, true); }
   for (const n of up) { if (e.stopped) return e; run(n, false); }
   return e;
 }
 
-// a question that has just come up takes no answer yet: later
-const realNow = performance.now.bind(performance);
-let ahead = 0;
-performance.now = () => realNow() + ahead;
-const later = () => { ahead += 1000; };
-
 const { S } = await import('../internal/ui/web/js/store.js');
 const { initUI } = await import('../internal/ui/web/js/ui.js');
-const { initGrid, renderGrid, allCards, layoutNow } = await import('../internal/ui/web/js/cards.js');
+const { initGrid, renderGrid, allCards, layoutNow, moreOf } = await import('../internal/ui/web/js/cards.js');
 const { adopt, desk: how } = await import('../internal/ui/web/js/desk.js');
 const { loadPageState } = await import('../internal/ui/web/js/pagestate.js');
 const { initArrange, openLayout } = await import('../internal/ui/web/js/arrange.js');
+const { initPane, openPane, closePane, updatePane, paneAt } = await import('../internal/ui/web/js/pane.js');
 const { initMulti, isPicking, updateMulti, stopPicking } = await import('../internal/ui/web/js/multi.js');
+const { zoomIn, zoomOut, zoomed } = await import('../internal/ui/web/js/zoom.js');
 const { collect, dropReceipt } = await import('../internal/ui/web/js/notices.js');
 initUI();
 initGrid(grid);
-initArrange(grid, isPicking);
+initArrange(grid, () => isPicking() || zoomed() != null); // as app.js does
+initPane(side, { inst: { title: 'Settings', open: () => ({ body: [new Element('button')], update() {} }) } }, ({ id }) => moreOf(id)); // before 多选, as in app.js
 initMulti(pickBtn, app, grid);
 layoutBtn.addEventListener('click', () => openLayout(layoutBtn));
 await loadPageState(() => {});
@@ -169,6 +183,8 @@ const spot = (i) => { const t = layoutNow().tiles.find((x) => x.id === i); retur
 const by = ({ clientX, clientY }, x, y) => ({ clientX: clientX + x, clientY: clientY + y });
 const receipt = () => collect({}).find((x) => x.key.startsWith('told'));
 const graceOver = () => { const due = timers.filter((t) => t.ms === 3300); timers = timers.filter((t) => t.ms !== 3300); due.forEach((t) => t.fn()); };
+// assert.equal would print the whole page
+const focusOn = (el, why = '') => assert.ok(document.activeElement === el, `${why} the focus is on ${document.activeElement?.tagName}.${document.activeElement?.className}`);
 const undo = () => { receipt().acts.find((a) => a.text === '撤销').run(); renderGrid(); };
 const saved = async () => { store.sent.length = 0; pass(); await settle(); return store.sent.find(([m]) => m === 'PUT')?.[2].layout; };
 const press = (el, at, more) => fire(el, 'pointerdown', { ...at, ...more });
@@ -178,7 +194,11 @@ const tick = (ms = 16) => { clock += ms; frames.splice(0).forEach((f) => f(clock
 const letGo = (at, el = grid) => { fire(win, 'pointerup', at); return fire(el, 'click', at); };
 
 beforeEach(() => {
+  closePane();
   stopPicking();
+  zoomOut();
+  later();
+  document.visibilityState = 'hidden';
   for (let x; (x = receipt()); ) dropReceipt(Number(x.key.slice(4)));
   Object.assign(S, { jobs: new Map(), pending: {}, check: null });
   Object.assign(store, { sent: [], refuse: {} });
@@ -828,4 +848,269 @@ test('an instance that is deleted elsewhere is not picked any more; without any 
   assert.equal(isPicking(), true, 'none picked yet is no reason');
   show();
   assert.equal(isPicking(), false);
+});
+
+// ---- 查看画面
+
+const large = () => grid.children.filter((x) => x.dataset.size === 'F').map((x) => x.card.i);
+const keys = (i) => card(i).el.querySelectorAll('.key');
+const key = (i, text) => keys(i).find((b) => b.title === text);
+const escape = (el = app, more) => fire(el, 'keydown', { key: 'Escape', ...more });
+const five = () => [on(0), on(1), inst(2), on(3), inst(4)];
+// the picture of the large one is there; [width, height] of the screen
+const picture = async (width = 4, height = 2) => {
+  document.visibilityState = 'visible';
+  store.shot = () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(width * height * 4),
+    headers: new Headers({ 'X-Shot-Width': width, 'X-Shot-Height': height, 'X-Shot-Stride': width * 4, 'X-Shot-Rotation': 0 }) });
+  globalThis.ImageData = class {};
+  fire(doc, 'visibilitychange');
+  pass();
+  await settle();
+  document.visibilityState = 'hidden';
+};
+
+test('查看画面: from every arrangement and back to it, with the focus and the place the desk was scrolled to', () => {
+  for (const mode of ['auto', 'free', 'list']) {
+    adopt({ mode, sizes: { 0: 'X', 1: 'L', 3: 'X' } });
+    show(...five());
+    const was = JSON.stringify([order(), layoutNow()]);
+    desk.scrollTop = 120;
+    fire(card(3).show, 'click');
+    assert.deepEqual([zoomed(), large(), order(), desk.scrollTop, grid.classList.contains('is-list')], [3, [3], [3, 0, 1, 2, 4], 0, false], mode);
+    assert.ok([0, 1, 2, 4].every((i) => card(i).el.dataset.size === 'T'));
+    focusOn(card(3).screen);
+    assert.deepEqual([card(3).show.textContent, card(3).screen.getAttribute('role'), card(3).screen.getAttribute('aria-label')], ['收起', 'group', '「实例 3」的画面']);
+    later();
+    fire(card(3).show, 'click');
+    later();
+    assert.deepEqual([zoomed(), large(), desk.scrollTop, document.activeElement === card(3).show], [null, [], 120, true], mode);
+    assert.equal(JSON.stringify([order(), layoutNow()]), was, mode);
+    assert.equal(card(3).show.textContent, '查看画面');
+    assert.equal(card(3).el.querySelector('.card-keys'), null, 'what only the large one has is gone');
+  }
+  assert.deepEqual(store.sent.filter(([m]) => m !== 'GET'), [], 'nothing of it is saved');
+});
+
+test('a small one changes places with the large one, whatever state it is in; the focus goes along', () => {
+  show(...five());
+  zoomIn(0);
+  assert.deepEqual([0, 1, 2].map((i) => card(i).screen.getAttribute('aria-label')), ['「实例 0」的画面', '切换到「实例 1」，运行中', '切换到「实例 2」，已关机']);
+  assert.equal(card(1).screen.title, '实例 1'); // there is little room for the name
+  fire(card(2).screen, 'click');
+  assert.deepEqual([large(), order(), card(2).acts.screen, S.pending], [[2], [2, 0, 1, 3, 4], 'start', {}], 'it is only shown, not started');
+  focusOn(card(2).screen);
+  assert.equal(card(2).el.querySelector('.card-keys').hidden, true, 'no picture, no icons for it');
+  fire(card(1).title, 'click');
+  assert.deepEqual([large(), card(2).el.querySelector('.card-keys'), keys(1).length], [[1], null, 5], 'the name is part of it');
+  fire(card(0).screen, 'keydown', { key: 'Enter' });
+  assert.deepEqual(large(), [0]);
+});
+
+test('the second click of a double click hits nothing that has just come under the pointer', () => {
+  show(...five());
+  fire(card(0).show, 'click', { detail: 1 });
+  assert.ok(fire(card(0).show, 'click', { detail: 2 }).stopped);
+  assert.deepEqual(large(), [0]);
+  assert.ok(fire(card(1).screen, 'mousedown', { detail: 2 }).defaultPrevented, 'nor does it take the focus away');
+  assert.equal(fire(card(1).screen, 'click', { detail: 0 }).stopped, false, 'a key is no second click');
+});
+
+test('Escape: a menu, the status line and a panel first, a dialog keeps it for itself; the large one is the last', () => {
+  show(...five());
+  zoomIn(0);
+  fire(layoutBtn, 'click');
+  assert.ok(app.querySelector('.menu'));
+  escape(document.activeElement);
+  assert.deepEqual([app.querySelector('.menu'), large()], [null, [0]]);
+  for (const from of [card(0).more, card(0).screen, side]) { // opened by the pointer the focus stays on ⋯
+    openPane({ id: 0 });
+    from.focus();
+    escape(from);
+    assert.deepEqual([paneAt(), large()], [null, [0]]);
+  }
+  openPane({ id: 0 });
+  assert.equal(escape(app, { isComposing: true }).defaultPrevented, false);
+  assert.deepEqual([paneAt()?.id, large()], [0, [0]], 'that one is for the input method');
+  closePane();
+  const dialog = new Element('dialog');
+  dialog.setAttribute('open', '');
+  app.append(dialog);
+  escape();
+  assert.deepEqual(large(), [0]);
+  dialog.remove();
+  escape(card(0).screen);
+  assert.deepEqual(large(), []);
+  focusOn(card(0).show);
+  assert.equal(escape().defaultPrevented, false);
+});
+
+test('the panel closes: the focus goes to what can be seen of its card', () => {
+  show(...five());
+  const close = () => { openPane({ id: 1 }, true); focusOn(side); escape(side); };
+  close();
+  focusOn(card(1).more);
+  zoomIn(0);
+  close();
+  focusOn(card(1).screen, 'a small one has no ⋯:');
+  assert.equal(card(1).screen.getAttribute('tabindex'), '0');
+  zoomIn(1);
+  close();
+  focusOn(card(1).more);
+  assert.deepEqual(large(), [1]);
+});
+
+test('多选 with the panel open: Escape is for the question, then for the panel, then for 多选', () => {
+  show(...five());
+  openPane({ id: 2 });
+  fire(pickBtn, 'click');
+  fire(card(2).el, 'click');
+  const del = app.querySelector('.dock').querySelectorAll('button').find((b) => b.textContent === '删除');
+  fire(del, 'click');
+  assert.equal(document.activeElement.textContent, '取消');
+  escape(document.activeElement);
+  assert.deepEqual([document.activeElement === del, paneAt()?.id, isPicking()], [true, 2, true]);
+  side.focus();
+  escape(side);
+  assert.deepEqual([paneAt(), isPicking()], [null, true]);
+  focusOn(card(2).el, 'the buttons on it are inert:');
+  escape(card(2).el);
+  assert.equal(isPicking(), false);
+  focusOn(pickBtn);
+});
+
+test('app.js sets them up in the order Escape closes them', async () => {
+  const js = await readFile(new URL('../internal/ui/web/js/app.js', import.meta.url), 'utf8');
+  const at = ['mountStatusLine(', 'initPane(', 'initMulti('].map((x) => js.indexOf(x));
+  assert.ok(at[0] > 0 && at[0] < at[1] && at[1] < at[2], at.join());
+});
+
+test('while one is large nothing is dragged and no size changes; 多选 and 布局 put it back first', () => {
+  show(...five());
+  zoomIn(0);
+  const before = JSON.stringify(layoutNow());
+  const from = spot(0);
+  for (const el of [name(0), corner(0), name(1)]) {
+    press(el, from);
+    moveTo(by(from, 200, 100));
+    letGo(from);
+  }
+  fire(card(0).show, 'keydown', { key: '+' });
+  assert.deepEqual([JSON.stringify(layoutNow()), how.mode, large()], [before, 'auto', [0]]);
+  fire(pickBtn, 'click');
+  assert.deepEqual([isPicking(), large(), card(0).screen.inert], [true, [], true]);
+  zoomIn(1); // 查看画面 in the status line
+  updateMulti();
+  assert.deepEqual([isPicking(), large(), card(1).screen.inert], [false, [1], false]);
+  fire(layoutBtn, 'click');
+  fire(app.querySelector('.menu').querySelectorAll('button')[2], 'click');
+  assert.deepEqual([how.mode, large(), grid.classList.contains('is-list')], ['list', [], true]);
+  zoomIn(1);
+  fire(layoutBtn, 'click');
+  fire(app.querySelector('.menu').querySelectorAll('button')[3], 'click');
+  assert.deepEqual([large(), sizes()[1]], [[], 'S']);
+  undo();
+  assert.equal(how.mode, 'list');
+});
+
+test('shut down, it stays where it is without a picture; started again it is there again; deleted, the cards come back', async () => {
+  show(...five());
+  desk.scrollTop = 30;
+  zoomIn(0);
+  await picture();
+  const c = card(0);
+  assert.deepEqual([c.screen.classList.contains('has-shot'), c.live.state.drawn, c.el.querySelector('.card-keys').hidden], [true, true, false]);
+  c.power.focus();
+  show(on(0, { busy: 'stopping' }), ...five().slice(1));
+  assert.deepEqual([large(), c.screen.classList.contains('has-shot'), c.live.el.hidden, c.prog.textContent.includes('正在关机'), c.el.querySelector('.card-keys').hidden], [[0], false, true, true, true]);
+  keys(0)[0].focus();
+  show(inst(0), ...five().slice(1));
+  assert.deepEqual([large(), c.power.textContent, c.show.textContent, c.acts.screen], [[0], '开机', '收起', 'start']);
+  focusOn(c.screen, 'it does not go with the icons:');
+  show(...five());
+  await picture();
+  assert.equal(c.screen.classList.contains('has-shot'), true);
+  show(...five().slice(1));
+  assert.deepEqual([large(), order(), desk.scrollTop], [[], [1, 2, 3, 4], 30]);
+  show(...five());
+  assert.deepEqual(large(), [], 'a new one with its number is an ordinary card');
+});
+
+test('a tap and the icons: what is sent, and what is said', async () => {
+  show(on(0), on(1, { window: false, engine: 'next' }), on(2, { window: false }));
+  S.list.arrange_windows_supported = true;
+  zoomIn(0);
+  assert.deepEqual(keys(0).map((b) => [b.title, b.getAttribute('aria-label') === b.title, isOff(b)]), [['返回', true, true], ['主页', true, true], ['最近任务', true, true], ['截图', true, true], ['打开窗口', true, false]]);
+  store.sent.length = 0;
+  fire(key(0, '返回'), 'click');
+  fire(card(0).screen, 'click', { clientX: 740, clientY: 66 });
+  assert.deepEqual(posts(), [], 'there is no picture yet');
+  await picture(1280, 512);
+  store.sent.length = 0;
+  fire(card(0).screen, 'click', { clientX: 740, clientY: 66 });
+  const ripple = card(0).screen.querySelector('.ripple');
+  assert.deepEqual([ripple.style.left, ripple.style.top], ['40px', '16px']);
+  fire(card(0).screen, 'keydown', { key: 'Enter' });
+  fire(key(0, '主页'), 'click');
+  assert.deepEqual(posts(), [['POST', '0/input', { type: 'tap', x: 640, y: 256 }], ['POST', '0/input', { type: 'key', key: 'home' }]]);
+  store.sent.length = 0;
+  fire(key(0, '截图'), 'click');
+  fire(key(0, '截图'), 'click');
+  assert.deepEqual(posts(), [['POST', '0/screenshot', {}]], 'one at a time');
+  await settle();
+  assert.equal(receipt().title, '截图已保存到「图片」文件夹');
+  receipt().acts.find((a) => a.text === '打开文件夹').run();
+  assert.deepEqual(posts().at(-1), ['POST', '/api/open', { what: 'pictures' }]);
+  fire(key(0, '打开窗口'), 'click');
+  await settle();
+  assert.deepEqual([posts().at(-1), receipt().title], [['POST', '0/window', {}], '已切换到「实例 0」的窗口']);
+  // running in the background: the new engine can still get a window, the old one cannot; elsewhere than on Windows none
+  zoomIn(1);
+  fire(key(1, '打开窗口'), 'click');
+  await settle();
+  assert.equal(collect({}).filter((x) => x.key.startsWith('told'))[0].title, '已打开「实例 1」的窗口');
+  zoomIn(2);
+  assert.equal(key(2, '打开窗口').hidden, true);
+  show(on(0));
+  zoomIn(0);
+  assert.equal(key(0, '打开窗口').hidden, true);
+});
+
+test('a picture that cannot be read: the card says so and a click tries again; a screen that is turned gets another place', async () => {
+  show(...five());
+  zoomIn(0);
+  await picture();
+  const c = card(0);
+  const wide = layoutNow().tiles[0].h;
+  await picture(2, 4);
+  assert.ok(layoutNow().tiles[0].h > wide && layoutNow().ratio === 0.5, 'upright');
+  store.shot = () => ({ ok: false, status: 500, headers: { get: () => '' }, json: async () => ({ error: { message: '取不到画面', advice: '检查组件' } }) });
+  document.visibilityState = 'visible';
+  for (let k = 0; k < 2; k++) {
+    timers.splice(0).forEach((x) => x.fn());
+    await settle();
+  }
+  assert.deepEqual([c.live.state.fails, c.screen.classList.contains('has-shot'), c.progText.textContent, c.progMore.textContent, c.screen.title], [2, false, '画面加载失败', '重试', '取不到画面\n检查组件']);
+  assert.deepEqual([c.acts.screen, c.show.textContent, isOff(key(0, '截图'))], ['retry', '收起', true]);
+  fire(c.screen, 'click');
+  await picture(2, 4);
+  assert.deepEqual([c.live.state.fails, c.screen.classList.contains('has-shot'), c.acts.screen], [0, true, 'tap']);
+});
+
+test('the settings of an instance are opened and the cards make room: its card is still to be seen', () => {
+  adopt({ mode: 'free', sizes: { 0: 'L', 1: 'L', 2: 'L', 3: 'L' } });
+  show(inst(0), inst(1), inst(2), inst(3));
+  resized();
+  desk.scrollTop = 0;
+  const seen = (i) => { const t = layoutNow().tiles.find((x) => x.id === i); return t.y >= desk.scrollTop && t.y + t.h <= desk.scrollTop + desk.clientHeight; };
+  openPane({ id: 3 });
+  beside = 380;
+  resized();
+  assert.ok(seen(3), 'where it lies now is scrolled to');
+  desk.scrollTop = 0;
+  resized();
+  assert.equal(desk.scrollTop, 0, 'after that the user scrolls');
+  closePane();
+  beside = 0;
+  resized();
+  assert.equal(desk.scrollTop, 0);
 });

@@ -65,9 +65,12 @@ export function initPane(host, table, from) {
   el.append(h('header', { class: 'pane-head' }, part.back, part.slot, ibtn('x', T.act.fold, closePane, 'icon-btn pane-x')), part.body, part.foot);
   part.body.addEventListener('scroll', fade, { passive: true });
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fade).observe(part.body);
-  el.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
-    try { if (el.querySelector('select:open')) return; } catch { /* no list that takes styles: the browser closes its own */ }
+  // wherever the focus is: opened by the pointer the panel has none
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !at || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+    let own = e.isComposing; // the browser's own: nothing else closes with it either
+    try { own ||= !!el.querySelector('select:open'); } catch { /* no list that takes styles: the browser closes its own */ }
+    if (own) return void e.stopImmediatePropagation();
     e.preventDefault();
     if (view.escape?.()) return;
     if (at.page) back();

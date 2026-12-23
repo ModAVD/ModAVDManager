@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import { zoomStub } from './zoom_stub.mjs';
 
 // every look at it is a second later, so no click counts as the second one of a double click (cards.js SETTLE_MS)
 const slowClock = () => { let at = 0; return { now: () => (at += 1000) }; };
@@ -25,7 +26,7 @@ async function harness() {
     'delete.js': { openDelete: noop }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
     'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
-    'viewer.js': { openViewer: noop, openLogs: noop },
+    'viewer.js': { openLogs: noop }, 'zoom.js': zoomStub(),
     'panels.js': { openActivity: noop, runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
@@ -262,7 +263,7 @@ async function pageHarness({ nextCaps, diagnostics = true, running = true, get, 
     // the picture under the screenshot: how far it is lit is what a test reads
     'land.js': { landscape: () => { const el = h('svg', { class: 'land' }); return { el, light: p => lights.set(el, p) }; } },
     'proxy.js': { openProxy, markOf },
-    'viewer.js': { openViewer, openLogs: noop },
+    'viewer.js': { openLogs: noop }, 'zoom.js': zoomStub(openViewer),
     // where 问题反馈 is opened at: [job, inst] (a task id; an instance number for a 新建失败 with no task)
     'panels.js': { openActivity: (job, inst) => activity.push([job ?? null, inst ?? null]), runCheck: noop },
     'delete.js': { openDelete: act('openDelete') }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },

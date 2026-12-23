@@ -1,0 +1,154 @@
+// The picture of a running instance as it moves, and a tap on it. What is around it, and when it is on, is up to the page
+// that shows it (zoom.js).
+//
+// Where the server reads the emulator's shared memory (live_screenshots) raw frames are drawn on a canvas, 15 a second;
+// elsewhere it is a PNG every half second.
+
+import { h } from './dom.js';
+import { api } from './api.js';
+import { S } from './store.js';
+import { displayTap, paintFrame } from './display.js';
+
+const FPS = 15;
+const TIMEOUT_MS = 8000;
+
+// livePicture(i, changed): {el, state, run(on), retry(), tap(e), close()}. changed() is called when state is another one:
+// {drawn: a picture of now is in el, fails: how often in a row it could not be read, error: why, width, height: the
+// screen's, in its own pixels}. Turned off, el is hidden and keeps the last picture.
+export function livePicture(i, changed) {
+  const raw = S.info?.live_screenshots !== false;
+  const el = raw ? h('canvas', { class: 'live', hidden: true, 'aria-hidden': 'true' }) : h('img', { class: 'live', hidden: true, alt: '', draggable: 'false' });
+  const unrotated = raw && h('canvas');
+  const state = { drawn: false, fails: 0, error: null, width: 0, height: 0 };
+  let on = false;
+  let timer = 0;
+  let pending = null;
+  let frame = ''; // what the server called the last one: it answers 204 while it is still that
+  // When the current poll was meant to start. Pacing from it rather than from when the frame finished keeps the rate even
+  // when the system rounds each timer up to its tick.
+  let due = 0;
+  let url = '';
+
+  const set = (next) => {
+    const same = Object.keys(next).every((k) => state[k] === next[k]);
+    Object.assign(state, next);
+    if (same) return;
+    if (on) el.hidden = !state.drawn;
+    changed();
+  };
+  const schedule = (ms) => {
+    clearTimeout(timer);
+    if (on && !pending && document.visibilityState === 'visible') timer = setTimeout(poll, Math.max(0, ms));
+  };
+
+  async function show(res, signal) {
+    if (raw) {
+      const data = await res.arrayBuffer();
+      signal.throwIfAborted();
+      paintFrame(el, unrotated, res.headers, data);
+      return [el.width, el.height];
+    }
+    const next = URL.createObjectURL(await res.blob());
+    try {
+      const picture = new Image();
+      picture.src = next;
+      await picture.decode(); // before the swap: it never shows a blank or a broken one
+      signal.throwIfAborted();
+      el.src = next;
+      if (url) URL.revokeObjectURL(url);
+      url = next;
+      return [picture.naturalWidth, picture.naturalHeight];
+    } catch (e) {
+      URL.revokeObjectURL(next);
+      throw e;
+    }
+  }
+
+  async function poll() {
+    if (!on || document.visibilityState !== 'visible') return;
+    if (document.querySelector('dialog[open]')) { // it is covered
+      due = 0;
+      schedule(250);
+      return;
+    }
+    const t0 = performance.now();
+    const mine = pending = new AbortController();
+    const signal = AbortSignal.any([mine.signal, AbortSignal.timeout(TIMEOUT_MS)]);
+    let wait = 0;
+    try {
+      const res = await api.get(`/api/instances/${i}/screenshot${raw ? `?format=rgba&after=${encodeURIComponent(frame)}` : ''}`, { raw: true, signal });
+      let size = [state.width, state.height];
+      if (res.status !== 204) {
+        size = await show(res, signal);
+        frame = res.headers.get('X-Shot-Frame') || '';
+      }
+      signal.throwIfAborted();
+      const now = performance.now();
+      // a poll that ran past its slot starts the next one now instead of catching up in a burst
+      due = Math.max((due || t0) + 1000 / FPS, now);
+      wait = raw ? due - now : (document.hasFocus() ? 500 : 2000) - (now - t0);
+      set({ drawn: true, fails: 0, error: null, width: size[0], height: size[1] });
+    } catch (e) {
+      if (mine.signal.aborted) return; // turned off, or the window is hidden
+      frame = '';
+      due = 0;
+      if (e.status === 409) { // it has just gone down: the list will say so
+        wait = 500;
+        set({ drawn: false, fails: 0, error: null });
+      } else {
+        const fails = state.fails + 1;
+        wait = Math.min(10000, 500 * 2 ** fails) - (performance.now() - t0);
+        set({ drawn: state.drawn && fails < 2, fails, error: e }); // one that is missing is not worth a word
+      }
+    } finally {
+      if (pending === mine) {
+        pending = null;
+        schedule(wait);
+      }
+    }
+  }
+
+  const stop = () => {
+    clearTimeout(timer);
+    pending?.abort();
+    pending = null;
+    due = 0;
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === 'visible') schedule(0);
+    else stop();
+  };
+
+  return {
+    el,
+    state,
+    run(want) {
+      if (want === on) return;
+      on = want;
+      Object.assign(state, { drawn: false, fails: 0, error: null });
+      frame = '';
+      el.hidden = true;
+      if (on) {
+        document.addEventListener('visibilitychange', onVisibility);
+        schedule(0);
+      } else {
+        document.removeEventListener('visibilitychange', onVisibility);
+        stop();
+      }
+    },
+    retry() {
+      if (!on) return;
+      stop();
+      set({ fails: 0, error: null });
+      schedule(0);
+    },
+    // where in the screen's own pixels a click was, as POST input takes it; null beside the picture. The size is that of
+    // the frame: the configuration may describe the next boot already.
+    tap: (e) => (state.drawn ? displayTap(el.getBoundingClientRect(), state.width, state.height, e.clientX, e.clientY) : null),
+    close() {
+      this.run(false);
+      el.remove();
+      if (url) URL.revokeObjectURL(url);
+    },
+  };
+}

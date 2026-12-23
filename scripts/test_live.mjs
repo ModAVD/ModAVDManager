@@ -1,0 +1,182 @@
+// node --test scripts/test_live.mjs: the live picture of a running instance (js/live.js): how often it asks, what it does when
+// there is nothing new or nothing at all, and where a tap goes. The clock, the timers and the server are the test's.
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+
+let clock = 0;
+let timers = [];
+let requests = [];
+let drawn = [];
+let covered = false; // a dialog is open
+const urls = [];
+const seen = new Map(); // document's listeners
+
+class Element {
+  constructor(tag) { Object.assign(this, { tagName: tag, hidden: false, width: 0, height: 0, gone: false, src: '' }); }
+  setAttribute(k) { if (k === 'hidden') this.hidden = true; }
+  getContext() { return { putImageData: (x) => drawn.push(['pixels', ...x.data]), setTransform: (...m) => drawn.push(['turned', ...m]), drawImage: () => drawn.push(['copied']) }; }
+  getBoundingClientRect() { return { left: 100, top: 50, width: 320, height: 180 }; }
+  remove() { this.gone = true; }
+}
+Object.assign(globalThis, {
+  document: { visibilityState: 'visible', hasFocus: () => true, createElement: (t) => new Element(t), querySelector: () => (covered ? {} : null),
+    addEventListener: (type, fn) => seen.set(type, [...(seen.get(type) || []), fn]), removeEventListener: (type, fn) => seen.set(type, seen.get(type).filter((x) => x !== fn)) },
+  setTimeout: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
+  clearTimeout: (t) => { timers = timers.filter((x) => x !== t); },
+  ImageData: class { constructor(data) { this.data = data; } },
+  Image: class { naturalWidth = 720; naturalHeight = 1280; async decode() { if (this.src.endsWith('bad')) throw new Error('broken'); } },
+  fetch: (path, { signal }) => new Promise((resolve, reject) => {
+    requests.push({ path, signal, answer: resolve });
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }),
+});
+performance.now = () => clock;
+AbortSignal.timeout = (ms) => { assert.equal(ms, 8000); return new AbortController().signal; };
+URL.createObjectURL = (blob) => { urls.push('+' + blob); return 'blob:' + blob; };
+URL.revokeObjectURL = (url) => urls.push('-' + url);
+
+const { S } = await import('../internal/ui/web/js/store.js');
+const { livePicture } = await import('../internal/ui/web/js/live.js');
+
+const turns = async () => { for (let k = 0; k < 12; k++) await null; };
+// a 2 x 1 frame with one padded row, as the emulator's shared memory has it
+const frame = (id, turn = 0) => ({ ok: true, status: 200, arrayBuffer: async () => Uint8Array.of(1, 2, 3, 0, 4, 5, 6, 0, 9, 9, 9, 9).buffer,
+  headers: new Headers({ 'X-Shot-Frame': id, 'X-Shot-Width': '2', 'X-Shot-Height': '1', 'X-Shot-Stride': '12', 'X-Shot-Rotation': String(turn) }) });
+const same = { ok: true, status: 204, headers: new Headers() };
+const refused = (status) => ({ ok: false, status, headers: new Headers(), json: async () => ({ error: { code: 'x', message: '取不到画面', advice: '检查组件' } }) });
+// the one timer runs out; it is answered took ms later
+const next = async (answer, took = 2) => {
+  assert.equal(timers.length, 1);
+  const [{ fn, ms }] = timers;
+  timers = [];
+  clock += ms;
+  fn();
+  assert.equal(timers.length, 0, 'no second request while one is on its way');
+  if (!answer) return requests.at(-1);
+  clock += took;
+  requests.at(-1).answer(answer);
+  await turns();
+  return requests.at(-1);
+};
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} is not ${b}`);
+
+let changes = 0;
+const open = () => livePicture(3, () => changes++);
+beforeEach(() => {
+  [clock, timers, requests, drawn, covered, changes, urls.length] = [0, [], [], [], false, 0, 0];
+  document.visibilityState = 'visible';
+  seen.clear();
+  S.info = {};
+});
+
+test('fifteen frames a second, counted from when each was due; a frame that is still the same is not sent again', async () => {
+  const live = open();
+  assert.deepEqual([live.el.tagName, live.el.hidden, timers.length], ['canvas', true, 0], 'off until it is told to run');
+  live.run(true);
+  live.run(true);
+  assert.equal((await next(frame('f1'), 10)).path, '/api/instances/3/screenshot?format=rgba&after=');
+  assert.deepEqual([live.state.drawn, live.el.hidden, changes], [true, false, 1]);
+  near(timers[0].ms, 1000 / 15 - 10);
+  timers[0].ms += 12; // the system rounds it up
+  assert.match((await next(same)).path, /&after=f1$/);
+  near(timers[0].ms, 2000 / 15 - clock);
+  assert.deepEqual([drawn.length, changes], [1, 1]);
+  await next(frame('f2'), 500);
+  near(timers[0].ms, 0); // it took longer than a frame: the next one at once, and no burst after it
+  await next(same, 1);
+  near(timers[0].ms, 1000 / 15 - 1);
+});
+
+test('a screen that is turned: the frame is, and the size is that of the screen', async () => {
+  const live = open();
+  live.run(true);
+  await next(frame('f1', 90));
+  assert.deepEqual([live.state.width, live.state.height], [1, 2]);
+  assert.deepEqual(drawn, [['pixels', 1, 2, 3, 255, 4, 5, 6, 255], ['turned', 0, -1, 1, 0, 0, 2], ['copied']]);
+  await next(frame('f2'));
+  assert.deepEqual([live.state.width, live.state.height, changes], [2, 1, 2], 'whoever shows it hears of that');
+});
+
+test('one that is missing is not worth a word, two in a row are; it asks less and less often until it is told to try again', async () => {
+  const live = open();
+  live.run(true);
+  await next(frame('f1'));
+  await next(refused(500), 0);
+  assert.deepEqual([live.state.drawn, live.state.fails, live.el.hidden, timers[0].ms], [true, 1, false, 1000]);
+  await next(refused(500), 0);
+  assert.deepEqual([live.state.drawn, live.state.fails, live.el.hidden, timers[0].ms, live.state.error.advice], [false, 2, true, 2000, '检查组件']);
+  assert.match(requests.at(-1).path, /&after=$/, 'the picture that comes next is a whole one');
+  for (let k = 0; k < 4; k++) await next(refused(500), 0);
+  assert.equal(timers[0].ms, 10000);
+  live.retry();
+  assert.deepEqual([live.state.fails, timers.length, timers[0].ms], [0, 1, 0]);
+  await next(frame('f9'));
+  assert.deepEqual([live.state.drawn, live.state.fails, live.state.error], [true, 0, null]);
+  // pixels that do not fit their size count as a failure too
+  await next({ ...frame('f10'), arrayBuffer: async () => new ArrayBuffer(3) });
+  assert.equal(live.state.fails, 1);
+});
+
+test('409, it has just gone down: no failure, and no old picture', async () => {
+  const live = open();
+  live.run(true);
+  await next(frame('f1'));
+  await next(refused(409));
+  assert.deepEqual([live.state.drawn, live.state.fails, timers[0].ms], [false, 0, 500]);
+});
+
+test('nothing is asked for while the window is hidden, a dialog covers it, or it is turned off', async () => {
+  const live = open();
+  live.run(true);
+  await next(frame('f1'));
+  const { signal } = await next();
+  document.visibilityState = 'hidden';
+  seen.get('visibilitychange').forEach((f) => f());
+  await turns();
+  assert.deepEqual([signal.aborted, timers.length, live.state.fails, live.state.drawn], [true, 0, 0, true]);
+  document.visibilityState = 'visible';
+  seen.get('visibilitychange').forEach((f) => f());
+  covered = true;
+  const n = requests.length;
+  timers.splice(0).forEach((x) => x.fn());
+  assert.deepEqual([requests.length, timers[0].ms], [n, 250]);
+  covered = false;
+  const asked = await next();
+  live.run(false);
+  asked.answer(frame('late'));
+  await turns();
+  assert.deepEqual([asked.signal.aborted, timers.length, drawn.length, live.el.hidden, seen.get('visibilitychange').length], [true, 0, 1, true, 0]);
+  assert.equal(live.state.width, 2, 'the shape of the screen is still known');
+  live.retry();
+  assert.equal(timers.length, 0);
+});
+
+test('a tap: the pixel of the screen it was on, whatever size the picture has; beside it there is none', async () => {
+  const live = open();
+  const at = (clientX, clientY) => live.tap({ clientX, clientY });
+  assert.equal(at(260, 140), null, 'no picture yet');
+  live.run(true);
+  await next(frame('f1'));
+  Object.assign(live.state, { width: 1920, height: 1080 });
+  assert.deepEqual(at(260, 140), { type: 'tap', x: 960, y: 540 });
+  assert.deepEqual(at(420, 230), { type: 'tap', x: 1919, y: 1079 });
+  Object.assign(live.state, { width: 720, height: 1280 }); // 101 wide in the middle of 320
+  assert.deepEqual(at(260, 140), { type: 'tap', x: 360, y: 640 });
+  assert.equal(at(150, 140), null);
+});
+
+test('where there is no shared memory: PNGs, twice a second, each released when the next is there', async () => {
+  S.info = { live_screenshots: false };
+  const png = (name) => ({ ok: true, status: 200, headers: new Headers(), blob: async () => name });
+  const live = open();
+  live.run(true);
+  assert.equal(live.el.tagName, 'img');
+  assert.equal((await next(png('a'))).path, '/api/instances/3/screenshot');
+  assert.deepEqual([live.el.src, live.state.width, live.state.height, timers[0].ms], ['blob:a', 720, 1280, 498]);
+  await next(png('b'));
+  await next(png('bad'));
+  assert.deepEqual([live.el.src, live.state.fails], ['blob:b', 1], 'a broken one never shows');
+  live.close();
+  assert.deepEqual(urls, ['+a', '+b', '-blob:a', '+bad', '-blob:bad', '-blob:b']);
+  assert.equal(live.el.gone, true);
+});
