@@ -2,6 +2,5 @@
 
 package hostframegen
 
-import "os/exec"
-
-func hideProbeWindow(cmd *exec.Cmd) {}
+// NativeSupported is a build-specific capability; callers never probe the host OS.
+const NativeSupported = false

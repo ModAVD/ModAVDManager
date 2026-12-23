@@ -434,21 +434,21 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 
 func (m *Manager) hostFrameGenerationAvailable() bool {
 	layout := m.Root.WindowProgramLayout()
-	return root.CurrentPlatform().Windows() && !layout.Linux && hostframegen.Available(layout.Exe())
+	return hostframegen.NativeSupported && !layout.Linux && hostframegen.Available(layout.Exe())
 }
 
 // WarmHostFrameGeneration refreshes the root-local host GPU capability
 // outside HTTP requests. No guest is started and no instance config changes.
 func WarmHostFrameGeneration(ctx context.Context, r *root.Root) {
 	layout := r.WindowProgramLayout()
-	if !root.CurrentPlatform().Windows() || layout.Linux {
+	if !hostframegen.NativeSupported || layout.Linux {
 		return
 	}
 	hostframegen.Warm(ctx, layout.Exe())
 }
 func (m *Manager) hostFrameGenerationOptions() ([]string, map[string][]int) {
 	layout := m.Root.WindowProgramLayout()
-	if !root.CurrentPlatform().Windows() || layout.Linux {
+	if !hostframegen.NativeSupported || layout.Linux {
 		return []string{}, map[string][]int{}
 	}
 	return hostframegen.Options(layout.Exe())
@@ -461,7 +461,7 @@ func (m *Manager) hostFrameGenerationBackends() []string {
 
 func (m *Manager) hostSuperResolutionTargets() []string {
 	layout := m.Root.WindowProgramLayout()
-	if !root.CurrentPlatform().Windows() || layout.Linux {
+	if !hostframegen.NativeSupported || layout.Linux {
 		return []string{}
 	}
 	return hostsuperres.Targets(layout.Exe())
@@ -469,8 +469,13 @@ func (m *Manager) hostSuperResolutionTargets() []string {
 
 func (m *Manager) hostFrameGenerationMultipliers(backend string) []int {
 	layout := m.Root.WindowProgramLayout()
-	if !root.CurrentPlatform().Windows() || layout.Linux {
+	if !hostframegen.NativeSupported || layout.Linux {
 		return []int{}
 	}
 	return hostframegen.Multipliers(layout.Exe(), backend)
 }
+
+// These validators describe the configuration contract, without performing a host probe.
+func ValidHostFrameGenerationBackend(value string) bool { return hostframegen.ValidBackend(value) }
+func ValidHostFrameGenerationMultiplier(value int) bool { return hostframegen.ValidMultiplier(value) }
+func ValidHostSuperResolution(value string) bool        { return hostsuperres.Valid(value) }

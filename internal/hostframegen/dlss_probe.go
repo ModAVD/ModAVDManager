@@ -9,13 +9,12 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 
+	"modavd/internal/emu/windowprobe"
 	"modavd/internal/host"
 	"modavd/internal/hostsuperres"
 )
@@ -70,15 +69,10 @@ func (b *limitedOutput) Write(p []byte) (int, error) {
 func queryCapabilities(parent context.Context, exe string) probeResponse {
 	ctx, cancel := context.WithTimeout(parent, probeTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, "--host-fg-capabilities-json")
-	cmd.Dir = filepath.Dir(exe)
 	// The query must not inherit any live window/game overrides.
-	cmd.Env = hostsuperres.Strip(Strip(os.Environ()))
-	hideProbeWindow(cmd)
+	env := hostsuperres.Strip(Strip(os.Environ()))
 	var output limitedOutput
-	cmd.Stdout = &output
-	cmd.Stderr = io.Discard
-	if err := cmd.Run(); err != nil {
+	if err := windowprobe.RunWindowCapabilityProbe(ctx, exe, env, &output); err != nil {
 		return probeResponse{}
 	}
 	var response probeResponse
@@ -247,7 +241,7 @@ func measureSnapshot(ctx context.Context, exe string, m marker, key string) (pro
 	if ctx.Err() != nil {
 		return probeReceipt{}, false
 	}
-	if runtime.GOOS == "windows" && (r.Verified[DLSS] || (m.XeSSCapabilitiesQuery && r.Verified[XeSS])) {
+	if NativeSupported && (r.Verified[DLSS] || (m.XeSSCapabilitiesQuery && r.Verified[XeSS])) {
 		if safeCombinedProbe(exe, m, memo) && ctx.Err() == nil {
 			attempted = true
 			r.Response = queryCapabilities(ctx, exe)
@@ -273,7 +267,7 @@ func capabilitySnapshot(exe string, m marker) probeReceipt {
 // caller of Options. A background worker never queues behind a CLI probe.
 func Warm(ctx context.Context, exe string) {
 	m, ok := readMarker(exe)
-	if ok && runtime.GOOS == "windows" && (m.DLSSSupported || m.XeSSCapabilitiesQuery) {
+	if ok && NativeSupported && (m.DLSSSupported || m.XeSSCapabilitiesQuery) {
 		_ = capabilitySnapshotMode(ctx, exe, m, true)
 	}
 }
@@ -283,7 +277,7 @@ func capabilitySnapshotMode(ctx context.Context, exe string, m marker, refresh b
 		return probeReceipt{}
 	}
 	key := snapshotFingerprint(exe, m)
-	if runtime.GOOS != "windows" || (!m.DLSSSupported && !m.XeSSCapabilitiesQuery) {
+	if !NativeSupported || (!m.DLSSSupported && !m.XeSSCapabilitiesQuery) {
 		// Fixed-multiplier legacy windows need no SDK startup or disk receipt.
 		r, _ := measureSnapshot(ctx, exe, m, key)
 		return r
@@ -347,7 +341,7 @@ func probeBackend(exe string, m marker, backend string, fresh bool) (probeRespon
 	// Fresh launch retains independent exact artifact verification and does
 	// not consume the UI receipt, even while another process refreshes it.
 	memo := map[artifact]bool{}
-	if runtime.GOOS != "windows" || !verifyBackendOnce(exe, m, backend, memo) || !safeCombinedProbe(exe, m, memo) {
+	if !NativeSupported || !verifyBackendOnce(exe, m, backend, memo) || !safeCombinedProbe(exe, m, memo) {
 		return probeResponse{}, false
 	}
 	probeMu.Lock()

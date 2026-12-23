@@ -20,8 +20,6 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
-	"modavd/internal/hostframegen"
-	"modavd/internal/hostsuperres"
 	"modavd/internal/i18n"
 	"modavd/internal/logx"
 	"modavd/internal/mcp"
@@ -924,25 +922,25 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 	}
 	if inv.isSet("host-frame-generation") {
 		value := strings.ToLower(inv.strOpt("host-frame-generation"))
-		if value != "on" && !hostframegen.ValidBackend(value) {
+		if value != "on" && !emu.ValidHostFrameGenerationBackend(value) {
 			return req, errs.New(errs.InvalidArgument, "--host-frame-generation 只能是 on、off、fsr、xess 或 dlss")
 		}
 		on := value != "off"
 		req.HostFrameGeneration = &on
-		if hostframegen.ValidBackend(value) {
+		if emu.ValidHostFrameGenerationBackend(value) {
 			req.HostFrameGenerationBackend = &value
 		}
 	}
 	if inv.isSet("host-super-resolution") {
 		value := strings.ToLower(strings.TrimSpace(inv.strOpt("host-super-resolution")))
-		if !hostsuperres.Valid(value) {
+		if !emu.ValidHostSuperResolution(value) {
 			return req, errs.New(errs.InvalidArgument, "--host-super-resolution 只能是 off、1080p、1440p 或 2160p")
 		}
 		req.HostSuperResolution = &value
 	}
 	if inv.isSet("host-frame-generation-multiplier") {
 		req.HostFrameGenerationMultiplier = intPtrOpt(inv, "host-frame-generation-multiplier")
-		if req.HostFrameGenerationMultiplier != nil && !hostframegen.ValidMultiplier(*req.HostFrameGenerationMultiplier) {
+		if req.HostFrameGenerationMultiplier != nil && !emu.ValidHostFrameGenerationMultiplier(*req.HostFrameGenerationMultiplier) {
 			return req, errs.New(errs.Unsupported, "host frame generation multiplier is outside the supported range")
 		}
 	}

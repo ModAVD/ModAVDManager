@@ -2,11 +2,5 @@
 
 package hostframegen
 
-import (
-	"os/exec"
-	"syscall"
-)
-
-func hideProbeWindow(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-}
+// NativeSupported is a build-specific capability; callers never probe the host OS.
+const NativeSupported = true
