@@ -139,7 +139,7 @@ test('a creation from the command line: the instance has the clock, there is no 
 test('jobs that have the instance to themselves', () => {
   job('clone', { progress: { step: 'copy', done: 359, total: 1000 } });
   let s = see(inst());
-  assert.deepEqual([s.st, s.word, s.sub, s.progress.text, s.power.text, ...does(s)], ['busy', '正在处理 35%', '正在复制实例', '正在复制实例', '取消', 'cancel-job', '', '']);
+  assert.deepEqual([s.st, s.word, s.sub, s.progress.text, s.power.text, ...does(s)], ['busy', '正在处理 35%', '正在复制实例', '复制数据', '取消', 'cancel-job', '', '']);
   S.jobs.clear();
   job('ksu-install', { progress: { step: 'ksu-install', done: 0, total: 1000 } });
   s = see(online());

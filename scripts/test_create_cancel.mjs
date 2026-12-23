@@ -23,15 +23,13 @@ async function harness() {
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
     'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop, openDialog: noop, inDialog: () => false },
-    'delete.js': { openDelete: noop }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
-    'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
+    'delete.js': { openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
-    'viewer.js': { openLogs: noop }, 'zoom.js': zoomStub(),
+    'zoom.js': zoomStub(),
     'panels.js': { openActivity: noop, runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
-    'disk-reclaim.js': { openDiskReclaim: noop },
     'land.js': { landscape: noop },
   };
   async function load(name) {
@@ -263,15 +261,13 @@ async function pageHarness({ nextCaps, diagnostics = true, running = true, get, 
     // the picture under the screenshot: how far it is lit is what a test reads
     'land.js': { landscape: () => { const el = h('svg', { class: 'land' }); return { el, light: p => lights.set(el, p) }; } },
     'proxy.js': { openProxy, markOf },
-    'viewer.js': { openLogs: noop }, 'zoom.js': zoomStub(openViewer),
+    'zoom.js': zoomStub(openViewer),
     // where 问题反馈 is opened at: [job, inst] (a task id; an instance number for a 新建失败 with no task)
     'panels.js': { openActivity: (job, inst) => activity.push([job ?? null, inst ?? null]), runCheck: noop },
-    'delete.js': { openDelete: act('openDelete') }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
-    'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
+    'delete.js': { openDelete: act('openDelete') },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
-    'disk-reclaim.js': { openDiskReclaim: noop },
   };
   async function load(name) {
     if (cache.has(name)) return cache.get(name);

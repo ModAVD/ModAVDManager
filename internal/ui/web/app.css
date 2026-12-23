@@ -160,8 +160,6 @@ button { -webkit-tap-highlight-color: transparent; }
 /* the native spinner would sit on top of 「GB」; arrow keys still step the value */
 .with-suffix .input::-webkit-inner-spin-button, .with-suffix .input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .suffix { position: absolute; right: 12px; color: var(--ink-3); font-size: 13px; pointer-events: none; }
-/* the field that takes a key combination */
-.dlg-key .input { height: 46px; font-size: 15px; text-align: center; caret-color: transparent; cursor: pointer; }
 
 .seg { display: inline-flex; gap: 2px; padding: 3px; flex-wrap: wrap; border-radius: 11px; background: var(--well); }
 .seg label { position: relative; display: block; }
@@ -850,6 +848,7 @@ html.kbd .deck-app:focus-visible { outline: 2px solid var(--coral); outline-offs
 .radios { display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: var(--well); }
 .radios button { flex: 1; min-width: 0; height: 29px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color var(--t), color var(--t); }
 .radios button:hover { color: var(--ink); }
+.radios button[aria-disabled="true"], .pane .input:disabled { opacity: .45; cursor: default; }
 .radios [aria-checked="true"] { background: var(--seg-on); color: var(--ink); box-shadow: var(--shadow-1); }
 html.kbd .radios button:focus-visible { outline-offset: -1px; }
 
@@ -917,6 +916,113 @@ html.kbd .radios button:focus-visible { outline-offset: -1px; }
 .btn.is-alarm { background: var(--alarm-tint); color: var(--alarm); }
 .btn.is-alarm:hover { background: color-mix(in srgb, var(--alarm) 24%, transparent); }
 
+/* ---- the panel: what is being done, what went wrong, what has to be done first (pane-parts.js) ---------------------- */
+
+.task { padding: 4px 0; }
+.task-head { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.task-head b { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 400; overflow-wrap: anywhere; }
+.task-head .icon-btn { margin-right: -6px; }
+.task-meter .steps { margin-top: 6px; }
+.task-line { display: flex; align-items: baseline; gap: 10px; min-height: 19px; margin-top: 6px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.task-left { flex: 1; min-width: 0; color: var(--ink-3); text-align: right; }
+.task-line em { min-width: 32px; color: var(--ink-2); font-style: normal; text-align: right; }
+.task-line em:empty { display: none; }
+
+.gate { padding: 14px; border-radius: 14px; background: var(--well); }
+.gate-box > p { font-size: 13.5px; text-align: center; }
+.gate-box > .btn { width: 100%; height: 36px; margin-top: 11px; }
+.gate-box > .btn-secondary { background: var(--tile); }
+.gate-box > .btn-secondary:hover { background: var(--well-2); }
+.gate-box > .task-meter { margin-top: 4px; }
+.gate .task { padding: 0; }
+
+.notice { display: flex; gap: 8px; margin: 8px 0; padding: 11px 8px 12px 14px; border-radius: 14px; background: var(--well); --c: var(--ink); }
+.notice.is-ok { background: var(--ok-tint); --c: var(--ok); }
+.notice.is-warn { background: var(--warn-tint); --c: var(--warn); }
+.notice.is-err { background: var(--alarm-tint); --c: var(--alarm); }
+.notice-text { flex: 1; min-width: 0; padding-right: 6px; overflow-wrap: anywhere; }
+.notice-text > b { display: block; color: var(--c); font-size: 13.5px; font-weight: 400; line-height: 20px; }
+.notice-text > span { display: block; margin-top: 2px; font-size: 12.5px; white-space: pre-line; }
+.notice-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.notice-acts .btn { background: var(--tile); }
+.notice-acts .btn:hover { background: var(--well-2); }
+.notice > .icon-btn { margin: -4px 0; }
+/* ---- the panel: 存储空间, 老板键, 机型, 复制实例, 实例信息 and 日志 (pane-disk.js … pane-log.js) ------------------------- */
+
+.btn.is-wide { width: 100%; height: 36px; margin-top: 12px; }
+/* changed on the page behind it and not saved */
+.is-entry.is-dirty .line-name > span::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 7px; border-radius: 50%; background: var(--coral); vertical-align: 2px; }
+
+/* one of many, in a column */
+.picks { margin-top: 8px; }
+.line.pick { width: 100%; min-height: 46px; padding: 4px 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.pick ~ .pick { border-top: 1px solid var(--line); }
+.pick:hover .line-name > span { color: var(--coral-ink); }
+.pick-dot { display: grid; place-items: center; flex: none; width: 21px; height: 21px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--field-line); color: transparent; }
+.pick-dot .ic { width: 14px; height: 14px; stroke-width: 2.6; }
+.pick[aria-checked="true"] .pick-dot { background: var(--coral); box-shadow: none; color: var(--on-coral); }
+html.kbd .pick:focus-visible { outline-offset: 3px; border-radius: 6px; }
+
+.disk-now { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; color: var(--ink-2); font-size: 12.5px; }
+.disk-now > div { font-size: 14px; }
+.disk-now b { color: var(--ink); font: 600 27px/1.2 var(--font-num); font-variant-numeric: tabular-nums; }
+.disk-bar { height: 9px; margin-top: 9px; border-radius: 5px; background: var(--well-2); overflow: hidden; }
+.disk-bar > i { display: block; min-width: 4px; height: 100%; border-radius: 5px; background: var(--ink-2); }
+.pane .with-suffix { flex: none; width: 104px; }
+.pane .with-suffix .input { height: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.line-name small.is-bad { color: var(--alarm); }
+.tip.has-more { margin-bottom: 8px; }
+.notice[hidden] + .sec { padding-top: 6px; }
+.sec > .radios + .line { margin-top: 6px; border-top: 0; }
+
+/* the keys as keys */
+.boss-key { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; width: 100%; min-height: 84px; padding: 10px; border: 0; border-radius: 14px; background: var(--well); color: var(--ink-2); cursor: pointer; }
+.boss-key:hover { background: var(--well-2); }
+.boss-key[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--coral); color: var(--coral-ink); }
+html.kbd .boss-key[aria-pressed="true"]:focus-visible { outline: none; }
+.boss-key kbd { padding: 8px 14px; border-radius: 9px; background: var(--tile); box-shadow: var(--shadow-1); color: var(--ink); font: 600 15px/1.2 var(--font-num); }
+.boss-key ~ .tip.is-bad { margin: 10px 0 0; white-space: pre-line; }
+
+.field-name { display: block; margin-bottom: 8px; color: var(--ink-3); font-size: 12px; }
+.gate + form, .notice + form { margin-top: 6px; }
+
+.facts { margin: 0; }
+.fact { display: flex; gap: 12px; min-height: 34px; padding: 6px 0; font-size: 12.5px; line-height: 22px; }
+.fact dt { flex: none; width: 84px; color: var(--ink-3); }
+.fact dd { display: flex; flex: 1; align-items: flex-start; gap: 6px; min-width: 0; margin: 0; }
+.fact-value { flex: 1; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; user-select: text; }
+.fact small { display: block; color: var(--ink-3); font-size: 12px; line-height: 1.45; }
+.fact .icon-btn { margin: -3px 0; }
+.fact .icon-btn:last-child { margin-right: -6px; }
+
+/* the log fills the panel; its lines wrap, the panel is narrow */
+.pane-body:has(> .log-page) { display: flex; overflow: hidden; padding-bottom: 12px; }
+.log-page { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.log-box { position: relative; flex: 1; min-height: 0; margin-top: 12px; border-radius: 12px; background: var(--well); overflow: hidden; }
+.log-view { height: 100%; padding: 10px 12px; font: 11.5px/1.6 var(--mono); overflow: hidden auto; scrollbar-width: thin; overflow-anchor: none; user-select: text; }
+html.kbd .log-view:focus-visible { outline-offset: -2px; border-radius: 12px; }
+.log-view p { display: flex; gap: 10px; padding: 1px 0; }
+.log-view time { flex: none; color: var(--ink-3); }
+.log-view span { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.log-view .is-dim span { color: var(--ink-3); }
+.log-view .is-warn span { color: var(--warn); }
+.log-view .is-bad span { color: var(--alarm); }
+.log-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 20px; color: var(--ink-3); font-size: 12.5px; text-align: center; }
+.log-empty .ic { width: 26px; height: 26px; margin-bottom: 4px; }
+.log-empty b { color: var(--ink-2); font-size: 13.5px; font-weight: 400; }
+.log-foot { display: flex; align-items: center; gap: 4px; padding-top: 12px; color: var(--ink-2); font-size: 13px; }
+.log-foot .switch { margin-left: 8px; }
+.log-foot .icon-btn + span { margin-left: 6px; }
+
+/* what a ground or a shadow shows, in high contrast mode; after the rules above, which take the borders off */
+@media (forced-colors: active) {
+  .gate, .notice, .boss-key, .log-box, .pick-dot, .disk-bar, .pane .btn, .switch, .choice { border: 1px solid; }
+  .disk-bar > i { forced-color-adjust: none; background: Highlight; }
+  .is-dirty .line-name > span::after { forced-color-adjust: none; background: Highlight !important; }
+  .boss-key[aria-pressed="true"] { outline: 2px solid Highlight; }
+  .switch::after { background: ButtonText; }
+  .switch[aria-checked="true"] { forced-color-adjust: none; background: Highlight; }
+}
 /* ---- nothing to show ------------------------------------------------------------------------------------------- */
 
 /* the first answer is on its way */
@@ -1197,16 +1303,6 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 /* delete */
 .dlg-delete { --w: 480px; }
 .danger-text { color: var(--ink-2); }
-.dlg-info { --w: 560px; }
-/* the storage of an instance */
-.disk-limit { display: grid; gap: 10px; justify-items: start; }
-.disk-limit .radios { width: 100%; }
-.disk-limit .f-label { padding: 0; }
-.disk-limit .f-hint { margin: 0; }
-.f-hint.is-bad { color: var(--alarm); }
-.disk-tidy { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.disk-limit + .disk-tidy { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
-.disk-tidy .f-hint { margin-top: 1px; }
 
 /* check: anchored at the top, so the panel's top edge stays put when the result replaces the skeleton (a fixed
    height would leave a large blank once the passed items fold away) */
@@ -1446,27 +1542,6 @@ html.kbd .group .row:focus-visible, html.kbd .fold-head:focus-visible { outline:
 .ll.warn { color: var(--warn); }
 .ll.error { color: var(--alarm); }
 .ll.dim { color: var(--ink-3); }
-
-/* logs */
-.dlg-logs { --w: 1080px; }
-.dlg-logs .dlg-body { display: flex; flex-direction: column; overflow: hidden; scrollbar-gutter: auto; padding-bottom: 20px; }
-.logs-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-.tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--well); border: 1px solid var(--line); }
-.tab { height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-2); font-size: 13px; cursor: pointer; }
-.tab:hover { color: var(--ink); }
-.tab[aria-selected="true"] { background: var(--seg-on); color: var(--ink); box-shadow: var(--shadow-1); }
-.logs-bar .select { width: auto; height: 32px; }
-.logs-bar .checkbox { align-items: center; font-size: 13px; color: var(--ink-2); }
-.logs-bar .checkbox input { margin: 0; }
-.logview {
-  flex: none; height: max(200px, min(calc(100vh - 290px), 600px)); margin: 0; padding: 12px 16px; overflow: auto;
-  border: 1px solid var(--line); border-radius: 10px; background: var(--well); color: var(--ink);
-  font-family: var(--mono); font-size: 12px; line-height: 1.62; white-space: pre-wrap; overflow-wrap: anywhere;
-  tab-size: 4;
-}
-.log-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 100%; color: var(--ink-2); font-family: var(--font); font-size: 14px; text-align: center; white-space: normal; }
-.log-state .ic { width: 26px; height: 26px; color: var(--ink-3); }
-.log-state .muted { font-size: 13px; }
 
 /* ---- motion ----------------------------------------------------------------------------------------------- */
 

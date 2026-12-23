@@ -83,13 +83,13 @@ jobs:
         run: node --test scripts/test_display_tap.mjs
       - name: disk UI tests
         if: env.FULL == 'true'
-        run: node --test scripts/test_compact_format.mjs scripts/test_card_cfg.mjs scripts/test_disk_reclaim.mjs
+        run: node --test scripts/test_compact_format.mjs scripts/test_card_cfg.mjs
       - name: theme UI tests
         if: env.FULL == 'true'
         run: node --test scripts/test_theme_ui.mjs
       - name: look and text tests
         if: env.FULL == 'true'
-        run: node --test scripts/test_palette.mjs scripts/test_cardlook.mjs scripts/test_copy.mjs scripts/test_notices.mjs scripts/test_statusline.mjs scripts/test_grid.mjs scripts/test_pagestate.mjs scripts/test_layout_ui.mjs scripts/test_pane_ui.mjs scripts/test_live.mjs scripts/test_apps_ui.mjs scripts/test_phone_copy.mjs scripts/test_phone_page.mjs scripts/test_phone_logic.mjs scripts/test_phone_ui.mjs scripts/test_phone_iphone.mjs scripts/test_phone_full.mjs
+        run: node --test scripts/test_palette.mjs scripts/test_cardlook.mjs scripts/test_copy.mjs scripts/test_notices.mjs scripts/test_statusline.mjs scripts/test_grid.mjs scripts/test_pagestate.mjs scripts/test_layout_ui.mjs scripts/test_pane_ui.mjs scripts/test_live.mjs scripts/test_apps_ui.mjs scripts/test_phone_copy.mjs scripts/test_phone_page.mjs scripts/test_phone_logic.mjs scripts/test_phone_ui.mjs scripts/test_phone_iphone.mjs scripts/test_phone_full.mjs scripts/test_pane_pages.mjs
       - name: window UI tests
         if: env.FULL == 'true'
         run: node --test scripts/test_window_ui.mjs

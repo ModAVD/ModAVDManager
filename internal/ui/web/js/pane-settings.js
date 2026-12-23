@@ -16,6 +16,7 @@ import { resizeCard } from './arrange.js';
 import { quickRows, moreRows, systemRows, powerRow, removal } from './inst-rows.js';
 import { change, valueOf, changed, saved, defaultOf, patch, DPI_OF } from './edits.js';
 import { section, line, toggle, radios, choice, tip, entries, question, saveBar, SETTLE_MS } from './pane-parts.js';
+import { readModels, modelName } from './pane-model.js';
 import { toast, toastError, onDialogClose } from './ui.js';
 
 // ---- the steps of the lists. An instance of the new engine says what it can have; the others have these
@@ -56,7 +57,7 @@ function groupsOf(inst, key, now) {
 }
 
 let bossKeys = null; // whether this manager has them: asked once, and only when an instance has none set
-const models = new Map(); // id -> name, of the devices an instance can say it is
+let modelsRead = false; // the names of the devices are asked for once
 
 export const settings = {
   title: T.page.set,
@@ -193,11 +194,9 @@ export const settings = {
         }));
       }
       if (!inst.boss_key && bossKeys == null) jobs.push(api.get('/api/boss-keys', { signal }).then((x) => { bossKeys = !!x?.supported; }));
-      const model = inst.config?.device_profile;
-      if (model && model !== 'default' && !models.has(model)) {
-        models.set(model, ''); // asked once
-        jobs.push(api.get(`/api/instances/${i}/device-options`, { signal }).then((x) => { for (const p of x?.device_profiles || []) models.set(p.id, p.name || p.model); })
-          .catch(() => models.delete(model)));
+      if (inst.config?.device_profile && !modelName(inst) && !modelsRead) {
+        modelsRead = true;
+        jobs.push(readModels(i, signal).catch(() => { modelsRead = false; }));
       }
       if (jobs.length) await Promise.allSettled(jobs);
       if (!signal.aborted) now();
@@ -240,7 +239,7 @@ export const settings = {
         run.hidden = [...run.children].slice(1).every((x) => x.hidden);
 
         rows.next_translator.show(inst, free && ['auto', 'google', 'digitalis'].includes(cfg.next_translator), marks);
-        const list1 = moreRows(inst, { scheme: read.scheme, boss: bossKeys, model: models.get(cfg.device_profile) });
+        const list1 = moreRows(inst, { scheme: read.scheme, boss: bossKeys, model: modelName(inst) });
         more.set(list1);
         moreBox.hidden = !list1.length;
         system.set(systemRows(inst));

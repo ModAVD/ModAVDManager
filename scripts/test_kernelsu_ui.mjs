@@ -93,7 +93,7 @@ const dialogs = r => ({
   },
   toast: t => r.toasts.push(t), toastError: e => r.errors.push(e), copyText: noop, openMenu: noop,
 });
-const FORMAT = ['label', 'fmtMem', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'gameImportText', 'playStoreText', 'gles32Text', 'ksuText', 'clock', 'parseTime', 'stopMethod', 'fmtBytes', 'shortBytes', 'softwareSetting', 'gpuModeText', 'rendererNote'];
+const FORMAT = ['label', 'fmtMem', 'ownTitle', 'defaultName', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'gameImportText', 'playStoreText', 'gles32Text', 'ksuText', 'clock', 'parseTime', 'stopMethod', 'fmtBytes', 'shortBytes', 'softwareSetting'];
 
 // load(entry, stubs): the page module entry with every module named in stubs replaced (the others are the real ones).
 async function load(entry, stubs, context = {}) {
@@ -150,10 +150,9 @@ async function menuFor(ksu, inst = {}, context = {}) {
     'land.js': { landscape: () => ({ el: h('svg'), light: noop }) },
     'format.js': Object.fromEntries(FORMAT.map(k => [k, noop])),
     'ui.js': { toast: noop, toastError: noop, copyText: noop, inDialog: () => false, openMenu: noop, openDialog: noop },
-    'delete.js': { openDelete: noop }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
-    'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
+    'delete.js': { openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
-    'viewer.js': { openLogs: noop }, 'zoom.js': zoomStub(),
+    'zoom.js': zoomStub(),
     'panels.js': { openActivity: noop, runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: (i, action) => calls.push([i, action]), openKernelSUModules: i => calls.push([i, 'modules']) },

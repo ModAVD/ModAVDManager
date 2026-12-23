@@ -21,7 +21,6 @@ import { PAGES } from './pages.js';
 import { openComponentFetch } from './diagnostics.js';
 import { openProxy } from './proxy.js';
 import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip } from './panels.js';
-import { openLogs } from './viewer.js';
 import { zoomIn, zoomed } from './zoom.js';
 import { loadUpdate, onUpdate, renderUpdatePill } from './update.js';
 import { openManagerSettings } from './settings-page.js';
@@ -211,7 +210,7 @@ function render() {
     const [k, a] = (params.get('open') || '').split(':');
     const i = Number(a);
     const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openPane({ id: i, field: params.get('field') || '' }), delete: () => openPane({ id: i, field: 'delete' }) || openDelete(i),
-      proxy: () => openProxy(i), viewer: () => zoomIn(i), logs: () => openLogs(i, params.get('kind')) }[k];
+      proxy: () => openProxy(i), viewer: () => zoomIn(i), logs: () => openPane({ id: i, page: 'log', field: params.get('kind') || '' }) }[k];
     if (fn) setTimeout(fn, 30);
   }
 }

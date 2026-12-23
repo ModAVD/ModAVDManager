@@ -22,6 +22,8 @@ const PLANS = {
     steps: [{ text: T.step.trim, at: 0.35 }, { text: T.step.pack, at: 0.9 }, { text: T.step.last, at: 1 }],
     names: { reclaim: 0, reclaim_boot: 0, reclaim_trim: 0, reclaim_wait: 0, reclaim_stop: 1, reclaim_compact: 1, reclaim_restart: 2, done: 2 }, other: 0,
   },
+  // the share is that of the bytes: what comes after them takes a moment and is not counted
+  clone: { steps: [{ text: T.step.data, at: 0.99, grow: 92 }, { text: T.step.last, at: 1, grow: 8 }] },
 };
 const PLAIN = { steps: [{ text: '', at: 1 }] };
 

@@ -155,21 +155,3 @@ test('新建 has no language or time zone and never sends them', async () => {
   assert.equal('language' in f.posts[0].body, false);
   assert.equal('time_zone' in f.posts[0].body, false);
 });
-
-test('实例信息 names a broken saved section and reads nothing from Android', async () => {
-  const gets = [], dialogs = [];
-  const m = await load('info.js', {
-    'dom.js': { ...dom, showError: (el, e) => { el.textContent = e.message + (e.advice || ''); el.hidden = false; } },
-    'forms.js': { errorBox: () => h('div', { hidden: true }) },
-    'api.js': { api: { get: async path => { gets.push(path); return {}; } } },
-    'ui.js': { openDialog: o => { const ctl = { options: o, onClose: [], close() {} }; dialogs.push(ctl); return ctl; } },
-    'actions.js': { copy: noop, openFolder: noop },
-  });
-  m.S.list = { instances: [{ index: 3, name: 'mas_3', status: 'online', running: true, config: {}, regional: { language: 'host', time_zone: 'host', error: 'regional.timeZone 无效' } }] };
-  m.mod.openInfo(3);
-  await turns();
-  const text = dialogs[0].options.body.textContent;
-  assert.doesNotMatch(text, /安卓当前|语言、时区|指定时区|保持安卓语言|沿用原行为/);
-  assert.deepEqual(gets, []);
-  assert.match(text, /语言\/时区配置无效：regional\.timeZone 无效/);
-});

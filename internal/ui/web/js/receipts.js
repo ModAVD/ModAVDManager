@@ -36,7 +36,7 @@ const APK = [
   [/INSTALL_FAILED_(OLDER_SDK|NEWER_SDK|DEPRECATED_SDK_VERSION|NO_MATCHING_ABIS|CPU_ABI_INCOMPATIBLE)/, (inst) => T.apk.android(inst?.engine === 'next' ? 17 : 14)],
   [/INSTALL_FAILED_INSUFFICIENT_STORAGE/, () => T.apk.room],
 ];
-const driveOf = (dir) => /^([A-Za-z]):/.exec(dir || '')?.[1].toUpperCase() || '';
+export const driveOf = (dir) => /^([A-Za-z]):/.exec(dir || '')?.[1].toUpperCase() || '';
 export function whyTask(job, inst) {
   const e = job.error || {};
   if (isFull(job)) return { text: driveOf(e.details.volume) ? T.strip.driveUp(driveOf(e.details.volume)) : T.strip.diskUp, known: true };
@@ -142,7 +142,7 @@ export function receiptOf(job, does) {
 }
 
 // what the file on this computer became smaller by; less than 1 MB is nothing
-const bytesOf = (compact) => (compact && !compact.skipped && compact.freed_bytes >= 2 ** 20 ? compact.freed_bytes : 0);
+export const bytesOf = (compact) => (compact && !compact.skipped && compact.freed_bytes >= 2 ** 20 ? compact.freed_bytes : 0);
 function freed(name, compact) {
   const bytes = bytesOf(compact);
   return { tone: 'ok', title: bytes ? T.done.freed(name, size(bytes)) : T.done.freedNone(name) };

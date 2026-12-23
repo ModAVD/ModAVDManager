@@ -2,9 +2,9 @@
 // Which of them there are, what each says now, when it cannot be used and why. What the instance does not support is not
 // here at all; what only needs it to be started or shut down is here and says so.
 //
-// An entry: {key, icon, label, value: what it is set to, note: a line under the name, title, disabled, run}, or with items
-// instead of run: the actions behind it, {label, icon, disabled, hint, title, run}. One action is done at once, of several
-// the user picks from a menu. An entry that has become a page of the panel has page instead: the name of that page.
+// An entry: {key, icon, label, value: what it is set to, note: a line under the name, title, disabled, dirty: changed there and
+// not saved, run}, or with items instead of run: the actions behind it, {label, icon, disabled, hint, title, run}. One action
+// is done at once, of several the user picks from a menu. An entry that has become a page of the panel has page instead: the name of that page.
 
 import { t } from './i18n.js';
 import { T } from './copy.js';
@@ -18,15 +18,10 @@ import * as ui from './ui.js';
 import { bootGate, bootGateFetch, bootGateHint, openBootGate } from './bootgate.js';
 import { viewState, look, HOLDS } from './cardlook.js';
 import { openProxy, markOf } from './proxy.js';
-import { openLogs } from './viewer.js';
 import { openPlayStore, openGSFID } from './playstore.js';
 import { openKernelSU, openKernelSUModules } from './kernelsu.js';
 import { openGLES32, GLES32_NOTE } from './gles32.js';
-import { openStorage } from './storage.js';
-import { openBossKey } from './boss-key.js';
-import { openModel } from './model.js';
-import { openClone } from './clone.js';
-import { openInfo } from './info.js';
+import { changed } from './edits.js';
 
 const $apk = () => document.getElementById('apkInput');
 
@@ -93,7 +88,7 @@ export function quickRows(inst) {
     ].filter(Boolean) },
     !!S.list?.game_import_supported && { key: 'import', icon: 'import', label: T.page.import, disabled: !online || taken,
       title: !online ? T.menu.importOff : taken ? T.menu.taken : '', run: async () => (await import('./game-import.js')).openGameImport(i) },
-    { key: 'log', icon: 'file', label: T.page.log, run: () => openLogs(i) },
+    { key: 'log', icon: 'file', label: T.page.log, page: 'log' },
     { key: 'folder', icon: 'folder', label: T.act.folder, run: () => A.openFolder('instance', i) },
   ].filter(Boolean);
 }
@@ -109,7 +104,7 @@ export function moreRows(inst, read = {}) {
   const { taken } = stateOf(inst);
   const proxy = inst.app_proxy;
   const used = inst.data_space?.host_bytes;
-  const running = inst.status !== 'offline';
+  const edited = changed(inst); // on those pages, and not saved yet
   return [
     S.list?.keymap_supported && can(inst, 'keymap') && { key: 'keymap', icon: 'keymap', label: T.page.keymap, value: read.scheme,
       disabled: taken, title: taken ? T.menu.taken : '', run: async () => (await import('./keymap.js')).openKeymap(i) },
@@ -117,12 +112,11 @@ export function moreRows(inst, read = {}) {
       value: markOf(inst)?.tone === 'err' ? T.val.broken : proxy?.enabled ? T.unit.apps(proxy.apps || 0) : T.val.off,
       title: engineCapsOf(inst)?.proxy_next_boot ? T.menu.proxyLater : '', run: () => openProxy(i) },
     (can(inst, 'compact') || canGrow(inst)) && { key: 'disk', icon: 'disk', label: T.page.disk,
-      value: used >= 0 ? T.card.disk(shortBytes(used)) : '', run: () => openStorage(i) },
-    can(inst, 'change') && (inst.boss_key || read.boss) && { key: 'boss', icon: 'eyeOff', label: T.page.boss, value: inst.boss_key || T.val.noKey, run: () => openBossKey(i) },
-    hasModels(inst) && { key: 'model', icon: 'phone', label: T.page.model, value: inst.config.device_profile === 'default' ? T.model.sys : read.model, run: () => openModel(i) },
-    // the whole instance is copied, its storage included: it has to be off
-    inst.engine === 'next' && can(inst, 'clone') && { key: 'clone', icon: 'copy', label: T.page.clone, value: running ? T.menu.off : '',
-      disabled: running || taken, title: !running && taken ? T.menu.taken : '', run: () => openClone(i) },
+      value: used >= 0 ? T.card.disk(shortBytes(used)) : '', dirty: edited.includes('data_limit'), page: 'disk' },
+    can(inst, 'change') && (inst.boss_key || read.boss) && { key: 'boss', icon: 'eyeOff', label: T.page.boss, value: inst.boss_key || T.val.noKey, page: 'boss' },
+    hasModels(inst) && { key: 'model', icon: 'phone', label: T.page.model, value: read.model,
+      dirty: edited.includes('device_profile'), page: 'model' },
+    inst.engine === 'next' && can(inst, 'clone') && { key: 'clone', icon: 'copy', label: T.page.clone, page: 'clone' },
   ].filter(Boolean);
 }
 
@@ -140,7 +134,7 @@ export function systemRows(inst) {
       items: storeItems(inst, i, off) },
     can(inst, 'gles') && glesRow(inst, i, off),
     bridgeRow(inst, i, off),
-    { key: 'info', icon: 'info', label: T.page.info, run: () => openInfo(i) },
+    { key: 'info', icon: 'info', label: T.page.info, page: 'info' },
   ].filter(Boolean);
 }
 

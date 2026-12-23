@@ -544,10 +544,9 @@ async function card(inst, { preview = true, caps, check, manualAdvice, get, migr
     'dom.js': dom,
     'land.js': { landscape: () => ({ el: h('svg', { class: 'land' }), light: noop }) },
     'ui.js': { toast: (o) => toasts.push(o), toastError: noop, copyText: noop, openMenu: noop, openDialog: (o) => { dialogs.push(o); return { close: noop }; } },
-    'delete.js': { openDelete: noop }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
-    'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
+    'delete.js': { openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: () => null },
-    'viewer.js': { openLogs: noop }, 'zoom.js': zoomStub(),
+    'zoom.js': zoomStub(),
     'panels.js': { openActivity: (job, inst) => activity.push([job, inst]), runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
@@ -653,10 +652,8 @@ test('an instance with the Play image has its storage and a copy, no store to ad
   const inst = { engine: 'next', play_store: true };
   const off = await menu({ ...inst, status: 'offline', running: false }, { caps });
   const on = await menu({ ...inst, status: 'online', running: true }, { caps });
-  assert.equal(off.named('复制实例').disabled, false);
-  assert.equal(on.named('复制实例').disabled, true);
-  // the space can be freed also while it runs (storage.js): the reclaim shuts it down and starts it again
-  for (const m of [off, on]) assert.ok(m.named('存储空间') && !m.named('存储空间').disabled);
+  // their pages say what has to be done first (pane-disk.js, pane-clone.js)
+  for (const m of [off, on]) for (const label of ['存储空间', '复制实例']) assert.ok(m.named(label) && !m.named(label).disabled);
   for (const label of ['安装 Play 商店', '卸载 Play 商店', '启用 KernelSU',
     '执行桥\u2060', 'OpenGL ES 版本', '应用代理']) {
     assert.equal(off.labels.includes(label), false, label);
@@ -1027,23 +1024,6 @@ test('an older back end without engine_checks: the one check result gates as bef
   assert.equal(m.c.acts.power, 'gate');
 });
 
-// ---- 实例信息 (info.js; the settings themselves: test_pane_ui.mjs)
-
-async function info(inst, { disk } = {}) {
-  const dialogs = [];
-  const gets = [];
-  const m = await load('info.js', {
-    'dom.js': dom,
-    'forms.js': { errorBox: () => h('div', { hidden: true }) },
-    'api.js': { api: { get: async (path) => { gets.push(path); return disk; } } },
-    'ui.js': { openDialog: (o) => { const ctl = { form: h('div', null, o.body), options: o, onClose: [], closed: false, close() { this.closed = true; } }; dialogs.push(ctl); return ctl; } },
-    'actions.js': { copy: noop, openFolder: noop },
-  });
-  m.S.list = { instances: [inst] };
-  m.mod.openInfo(inst.index);
-  return { ...m, dlg: dialogs[0], gets };
-}
-
 test('classic host limits apply without enabling the engine preview', async () => {
   // Stock Linux supports boot and resume, with no optional features or disk tools.
   const caps = { ...UNKNOWN_CAPS, known: true, boot: true, resume: true };
@@ -1056,92 +1036,6 @@ test('classic host limits apply without enabling the engine preview', async () =
   assert.ok(m.labels.includes('实例信息'));
   assert.equal(m.c.acts.power, 'start');
   assert.equal(off(m.c.power), false);
-});
-
-// ---- the renderer rows (info.js, format.js; ModAVD/ModAVD#612)
-
-const RENDERER_INST = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next', engine_caps: NEXT,
-  config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, data_disk_mode: 'manual' },
-  ports: {}, screencap: {},
-  renderer: 'GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2' };
-
-test('a classic instance ignores hw.gpu.mode and still reports a driver fallback', async () => {
-  for (const gpu_mode of ['host', 'software']) {
-    const s = await info({ ...RENDERER_INST, engine: '', engine_caps: undefined, gpu_mode, software_renderer: true });
-    const text = s.dlg.form.textContent;
-    assert.ok(!text.includes('渲染方式'), text);
-    assert.ok(text.includes('显卡驱动有问题，退回了软件渲染'), text);
-  }
-});
-
-test('实例信息 shows the render setting and the renderer apart, and says 退回 only when hardware was chosen', async () => {
-  const fell = await info({ ...RENDERER_INST, gpu_mode: 'host', software_renderer: true });
-  const fellText = fell.dlg.form.textContent;
-  assert.ok(fellText.includes('渲染方式'), fellText);
-  assert.ok(fellText.includes('硬件（host）'), fellText);
-  assert.ok(fellText.includes('显卡驱动有问题，退回了软件渲染'), fellText);
-  const chose = await info({ ...RENDERER_INST, gpu_mode: 'software', software_renderer: true });
-  const choseText = chose.dlg.form.textContent;
-  assert.ok(choseText.includes('渲染方式'), choseText);
-  assert.ok(choseText.includes('软件（software）'), choseText);
-  assert.ok(choseText.includes('lavapipe'), choseText);
-  assert.ok(!choseText.includes('退回'), choseText);
-});
-
-test('实例信息 says a record made with another render setting is the last result, not a driver problem', async () => {
-  // The user changed the setting after the detection (or the re-detection after a boot gave nothing): the
-  // renderer shown belongs to another setting, so it is not reported as the driver having fallen back.
-  const stale = await info({ ...RENDERER_INST, gpu_mode: 'host', software_renderer: true, renderer_stale: true });
-  const text = stale.dlg.form.textContent;
-  assert.ok(text.includes('上次检测的结果，下次开机会重新检测'), text);
-  assert.ok(!text.includes('退回'), text);
-  assert.ok(!text.includes('显卡驱动有问题'), text);
-});
-
-// ---- 数据盘详情: read on demand, never with the list poll (info.js)
-
-const DETAIL_INST = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next',
-  engine_caps: { ...NEXT, disk: { ...NEXT.disk, info: true } },
-  config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, data_disk_mode: 'manual' }, ports: {}, screencap: {} };
-
-async function openDetails(s) {
-  const b = all(s.dlg.form).find((x) => x.tagName === 'BUTTON' && x.textContent === '详情');
-  assert.ok(b, 'the 详情 button is there');
-  await b.dispatch('click');
-  await turns();
-}
-
-test('the data disk details are read only when 详情 is opened', async () => {
-  const disk = { index: 3, overlay: 'C:\\x\\userdata-qemu.img.qcow2', logical_bytes: 64 * 2 ** 30, on_disk_bytes: 2 * 2 ** 30, sparse: true,
-    backing: { path: 'C:\\x\\userdata.img', logical_bytes: 64 * 2 ** 30, on_disk_bytes: 1 * 2 ** 30, sparse: false } };
-  const s = await info(DETAIL_INST, { disk });
-  assert.ok(!s.gets.some((p) => p.endsWith('/disk')), 'nothing is read before the details are opened');
-  await openDetails(s);
-  assert.deepEqual(s.gets.filter((p) => p.endsWith('/disk')), ['/api/instances/3/disk']);
-  const text = s.dlg.form.textContent;
-  for (const label of ['逻辑大小', '宿主占用', '稀疏文件', '后备盘 · 逻辑大小', '后备盘 · 宿主占用', '后备盘 · 稀疏文件']) {
-    assert.ok(text.includes(label), label);
-  }
-  assert.match(text, /64\.0 GB/);
-  assert.match(text, /2\.0 GB/);
-  assert.match(text, /1\.0 GB/);
-  // the details were read once: no button to ask again
-  assert.equal(all(s.dlg.form).find((x) => x.tagName === 'BUTTON' && x.textContent === '详情'), undefined);
-});
-
-test('a classic instance shows only the disk details it has', async () => {
-  const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false,
-    config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64 }, ports: {}, screencap: {} };
-  const disk = { index: 3, overlay: 'C:\\x\\userdata-qemu.img.qcow2', logical_bytes: 8 * 2 ** 30, on_disk_bytes: 3 * 2 ** 30 };
-  const s = await info(inst, { disk });
-  await openDetails(s);
-  const text = s.dlg.form.textContent;
-  assert.ok(text.includes('逻辑大小'));
-  assert.ok(text.includes('宿主占用'));
-  assert.ok(!text.includes('稀疏文件'), 'no sparse attribute to show');
-  assert.ok(!text.includes('后备盘'), 'no backing disk to show');
-  const labels = all(s.dlg.form).filter((x) => x.tagName === 'DT').map((x) => x.textContent);
-  assert.deepEqual(labels.filter((x) => x.includes('无')), [], 'nothing is written as 无');
 });
 
 // ---- 补全组件 for the new engine (diagnostics.js)

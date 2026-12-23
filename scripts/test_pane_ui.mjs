@@ -1,5 +1,5 @@
 // node --test scripts/test_pane_ui.mjs: the panel on the right (pane.js), the settings page of an instance (pane-settings.js,
-// inst-rows.js, edits.js) and the small dialogs behind its rows. The real modules, on as much of a page as they need.
+// inst-rows.js, edits.js). The pages behind its rows: test_pane_pages.mjs. The real modules, on as much of a page as they need.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
@@ -182,9 +182,6 @@ const { settings } = await import('../internal/ui/web/js/pane-settings.js');
 const edits = await import('../internal/ui/web/js/edits.js');
 const { quickRows, moreRows, systemRows, powerRow, removal } = await import('../internal/ui/web/js/inst-rows.js');
 const { collect, dropReceipt } = await import('../internal/ui/web/js/notices.js');
-const { bossKeyOf, bossKeyName, openBossKey } = await import('../internal/ui/web/js/boss-key.js');
-const { openStorage } = await import('../internal/ui/web/js/storage.js');
-const { openModel } = await import('../internal/ui/web/js/model.js');
 const { openDelete } = await import('../internal/ui/web/js/delete.js');
 
 // a page of a page, as another file would add it
@@ -1119,19 +1116,10 @@ test('what needs it on or off says so and does nothing', async () => {
   await show(next(0, ON), next(1));
   openPane({ id: 0 });
   await settle();
-  assert.deepEqual([isOff(line('复制实例')), line('复制实例').querySelector('.line-value').textContent], [true, '关机后可用']);
-  await click(line('复制实例'));
-  assert.equal(dialog()?.textContent, undefined);
   assert.equal(isOff(button('导入游戏')), false);
   openPane({ id: 1 });
   await settle();
   assert.deepEqual([isOff(button('导入游戏')), button('导入游戏').title], [true, '开机后才能导入']);
-  await click(line('复制实例'));
-  assert.match(dialog().textContent, /需要占用 23 GB/);
-  assert.deepEqual(posts(), []);
-  fire(dialog().querySelector('form'), 'submit');
-  await settle();
-  assert.deepEqual(posts(), [['/api/instances/1/clone', {}]]);
   // a row is off with the only action behind it, and says why
   assert.deepEqual(systemRows(inst(2, { bridge: 'off' })).find((x) => x.key === 'play').items.map((x) => [x.disabled, x.hint]), [[true, '需要启用执行桥']]);
 });
@@ -1164,107 +1152,11 @@ test('what a dialog changed is read again when it closes', async () => {
   openPane({ id: 0 });
   await settle();
   server.answer['GET /api/instances/0/keymap'] = { enabled: false, activeProfileId: 'a', profiles: [{ id: 'a', name: '基建' }] };
-  await click(line('复制实例'));
+  openDelete(0);
+  await settle();
   fire(dialog(), 'cancel', { cancelable: true });
   await settle();
   assert.equal(line('按键映射').querySelector('.line-value').textContent, '未启用');
-});
-
-// ---- the small dialogs
-test('a keydown becomes a boss key only with Ctrl, Alt or Shift and never with Win', () => {
-  const of = (e) => bossKeyOf({ ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, key: 'x', ...e });
-  assert.deepEqual(of({ code: 'Digit1', ctrlKey: true, altKey: true, shiftKey: true }), { key: 'Ctrl+Alt+Shift+1' });
-  assert.deepEqual(of({ code: 'KeyA', altKey: true }), { key: 'Alt+A' });
-  assert.deepEqual(of({ code: 'F12', shiftKey: true }), { key: 'Shift+F12' });
-  assert.deepEqual(of({ code: 'Numpad0', ctrlKey: true }), { key: 'Ctrl+Num0' });
-  assert.deepEqual(of({ code: 'ArrowUp', ctrlKey: true }), { key: 'Ctrl+Up' });
-  assert.equal(of({ code: 'Digit1' }).error, T.boss.bad);
-  assert.equal(of({ code: 'Digit1', ctrlKey: true, metaKey: true }).error, T.boss.win);
-  assert.equal(of({ code: 'Minus', ctrlKey: true }).error, T.boss.key);
-  assert.equal(of({ code: 'ShiftLeft', key: 'Shift', shiftKey: true, ctrlKey: true }).partial, 'Ctrl+Shift');
-  for (const k of ['Tab', 'Escape', 'Enter']) assert.equal(of({ code: k, key: k }), null, k);
-  assert.equal(bossKeyName('F25'), '');
-});
-
-test('the boss key: pressed, tried at once, saved; cleared', async () => {
-  await show(next(0));
-  server.answer['POST /api/boss-keys/check'] = (body) => ({ key: body.key, taken: body.key === 'Ctrl+Alt+Shift+7' });
-  openBossKey(0);
-  await settle();
-  const input = dialog().querySelector('#bk-key');
-  const press = async (e) => { fire(input, 'keydown', { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, key: '', ...e }); await settle(); };
-  const wrong = () => { const x = dialog().querySelector('.f-err'); return x.hidden ? '' : x.textContent; };
-  assert.deepEqual([input.value, wrong()], ['Ctrl+Alt+Shift+0', '']);
-  await press({ code: 'Digit7', key: '7', ctrlKey: true, altKey: true, shiftKey: true });
-  assert.deepEqual([input.value, wrong()], ['Ctrl+Alt+Shift+7', T.boss.used]);
-  await press({ code: 'Digit8', key: '8' });
-  assert.deepEqual([input.value, wrong()], ['Ctrl+Alt+Shift+7', T.boss.bad]);
-  server.answer['PATCH /api/instances/0'] = (body) => ({ instance: next(0, body), boss_key_taken: true });
-  fire(dialog().querySelector('form'), 'submit');
-  await settle();
-  assert.deepEqual([patches(), S.list.instances[0].boss_key], [[[0, { boss_key: 'Ctrl+Alt+Shift+7' }]], 'Ctrl+Alt+Shift+7']);
-  assert.match(said(), /已被其他程序占用/);
-  openBossKey(0);
-  await settle();
-  await click(button('清除', dialog()));
-  fire(dialog().querySelector('form'), 'submit');
-  await settle();
-  assert.deepEqual(patches().at(-1), [0, { boss_key: '' }]);
-});
-
-test('the storage: a limit can only grow; free space goes on to its own question', async () => {
-  await show(next(0, { config: { data_disk_mode: 'manual', data_partition_gb: 64 } }), next(1), next(2, { config: { data_disk_mode: 'manual', data_partition_gb: 128 }, data_growth: { actual_bytes: 64 * 2 ** 30 } }));
-  const open = async (i) => { openStorage(i); await settle(); return { size: dialog().querySelector('#ds-size'), save: button('保存', dialog()), note: () => dialog().querySelector('#ds-note').textContent }; };
-  const type = (el, v) => { el.value = v; fire(el, 'input'); };
-  const submit = async () => { fire(dialog().querySelector('form'), 'submit'); await settle(); };
-  let d = await open(0);
-  assert.deepEqual([d.size.value, isOff(d.save), d.note()], ['64', true, T.disk.growOnly]);
-  type(d.size, '32');
-  await submit();
-  assert.deepEqual([patches(), d.note(), d.size.getAttribute('aria-invalid')], [[], '请输入 64–512', 'true']);
-  type(d.size, '96');
-  await submit();
-  assert.deepEqual(patches(), [[0, { data_partition_gb: 96 }]]);
-  d = await open(0);
-  await click(button('自动扩展', dialog()));
-  assert.equal(d.size.inHidden(), true);
-  await submit();
-  assert.deepEqual(patches().at(-1), [0, { data_disk_auto: true }]);
-  d = await open(1);
-  assert.deepEqual([d.note(), isOff(d.save)], [T.disk.autoTip, true]);
-  await click(button('取消', dialog()));
-  d = await open(2); // a new size that has not come true yet may be taken back to the real one
-  type(d.size, '64');
-  await submit();
-  assert.deepEqual(patches().at(-1), [2, { data_partition_gb: 64 }]);
-  await open(1);
-  await click(button('释放空间', dialog()));
-  assert.deepEqual(posts(), [['/api/instances/1/disk-reclaim', { yes: false }]]);
-});
-
-test('the device: only what the image can do, and only a change is saved', async () => {
-  await show(next(0), next(1, { config: { device_profile: 'pixel-8' } }));
-  const devices = { profile_available: true, device_profiles: [{ id: 'galaxy-a08', name: 'Galaxy A08', model: 'SM-A085F' }, { id: 'pixel-8', name: 'Google Pixel 8', model: 'Pixel 8' }] };
-  server.answer['GET /api/instances/0/device-options'] = devices;
-  openModel(0);
-  await settle();
-  const list = () => dialog().querySelector('#dm-list');
-  assert.deepEqual([list().children.map((x) => x.textContent), list().value, list().disabled, isOff(button('保存', dialog()))], [['系统默认', 'Galaxy A08 (SM-A085F)', 'Google Pixel 8'], 'default', false, true]);
-  list().value = 'galaxy-a08';
-  fire(list(), 'change');
-  fire(dialog().querySelector('form'), 'submit');
-  await settle();
-  assert.deepEqual(patches(), [[0, { device_profile: 'galaxy-a08' }]]);
-  server.answer['GET /api/instances/1/device-options'] = { ...devices, profile_available: false };
-  openModel(1); // the image cannot do it any more: the way back stays
-  await settle();
-  assert.deepEqual([list().children.map((x) => x.value), list().disabled], [['default', 'pixel-8'], false]);
-  await click(button('取消', dialog()));
-  server.answer['GET /api/instances/0/device-options'] = { ...devices, profile_available: false };
-  S.list.instances[0].config.device_profile = 'default';
-  openModel(0);
-  await settle();
-  assert.deepEqual([list().disabled, dialog().querySelector('#dm-note').textContent], [true, T.model.none]);
 });
 
 // ---- the styles

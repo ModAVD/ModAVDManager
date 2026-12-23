@@ -28,6 +28,8 @@ export function saved(inst, key) {
     case 'orientation': return cfg.orientation || 'landscape';
     case 'sound': return SOUNDS.includes(cfg.sound) ? cfg.sound : 'off';
     case 'next_translator': return cfg.next_translator;
+    case 'device_profile': return cfg.device_profile || 'default';
+    case 'data_limit': return cfg.data_disk_mode === 'manual' ? cfg.data_partition_gb || 16 : 'auto'; // auto, or GB
     default: return cfg[key] === true; // the switches
   }
 }
@@ -40,6 +42,20 @@ const own = (i) => all.get(i) || {};
 export const valueOf = (inst, key) => own(inst.index)[key] ?? saved(inst, key);
 export const changed = (inst) => Object.keys(own(inst.index)).filter((key) => own(inst.index)[key] !== saved(inst, key));
 export const isSaving = (i) => saving.has(i);
+
+// The limit of the storage can only grow; a new one that has not come true yet may still be taken back to the real size.
+const MOST = 512; // GB
+export function leastLimit(inst) {
+  const real = inst.data_growth?.actual_bytes;
+  return Math.max(16, real > 0 ? Math.ceil(real / 2 ** 30) : inst.config?.data_partition_gb || 16);
+}
+// The limit of an Android 17 instance changes only while it is off: the server refuses the whole request else. What was
+// chosen before it started stays a change, and the rest is saved without it.
+export const limitWaits = (inst) => inst.engine === 'next' && (!!inst.running || inst.status === 'starting' || inst.busy === 'starting');
+export function limitBad(inst) {
+  const n = valueOf(inst, 'data_limit');
+  return !limitWaits(inst) && n !== 'auto' && n !== saved(inst, 'data_limit') && !(Number.isInteger(n) && n >= leastLimit(inst) && n <= MOST);
+}
 
 export function change(inst, key, value) {
   const mine = { ...own(inst.index), [key]: value };
@@ -81,8 +97,12 @@ export async function patch(i, body) {
 }
 
 export function patchOf(inst) {
-  const body = Object.fromEntries(changed(inst).map((key) => [key, valueOf(inst, key)]));
+  const body = Object.fromEntries(changed(inst).filter((key) => key !== 'data_limit' || !limitWaits(inst)).map((key) => [key, valueOf(inst, key)]));
   if ('resolution' in body) body.dpi = valueOf(inst, 'dpi'); // always together
+  if ('data_limit' in body) {
+    Object.assign(body, body.data_limit === 'auto' ? { data_disk_auto: true } : { data_partition_gb: body.data_limit });
+    delete body.data_limit;
+  }
   return body;
 }
 

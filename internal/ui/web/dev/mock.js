@@ -55,7 +55,8 @@ const NEXT_CAPS = { known: true, clone: true, boot: true, resume: true, bridge: 
   disk: { info: true, compact: true, trim: true, download_disk: true, grow: true }, keymap: true, keymap_manage: true,
   min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [2, 4, 6], fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500],
   min_fps: 15, max_fps: 500, default_fps: 60, min_memory_mb: 1024, max_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144], default_memory_mb: 6144 };
-const DEVICES = [{ id: 'pixel-8', name: 'Google Pixel 8', manufacturer: 'Google', brand: 'google', model: 'Pixel 8' },
+const DEVICES = [{ id: 'xiaomi-18', name: 'Xiaomi 18', manufacturer: 'Xiaomi', brand: 'Xiaomi', model: 'M261DB' },
+  { id: 'galaxy-a08', name: 'Samsung Galaxy A08', manufacturer: 'samsung', brand: 'samsung', model: 'SM-A085F' }, { id: 'pixel-8', name: 'Google Pixel 8', manufacturer: 'Google', brand: 'google', model: 'Pixel 8' },
   { id: 'pixel-9-pro', name: 'Google Pixel 9 Pro', manufacturer: 'Google', brand: 'google', model: 'Pixel 9 Pro' }];
 function makeNext(inst) {
   Object.assign(inst, { engine: 'next', engine_caps: NEXT_CAPS, bridge: 'off', play_store: true, next_app_root: { index: inst.index, setting: 'auto', enabled: false, manager_installed: null } });
@@ -1227,7 +1228,7 @@ async function handle(url, init) {
     const j = db.jobs.find((x) => x.id === decodeURIComponent(m[1]));
     if (!j) return errResp('not_found', `没有任务 ${m[1]}`);
     if (m[2] && method === 'POST') {
-      if (j.state === 'running' && (j.kind === 'start' || j.kind === 'components' || j.kind === 'collect-info' || j.kind === 'playstore-import' || j.progress?.step === 'grace')) {
+      if (j.state === 'running' && (j.kind === 'start' || j.kind === 'components' || j.kind === 'collect-info' || j.kind === 'playstore-import' || j.kind === 'clone' || j.kind === 'disk-reclaim' || j.progress?.step === 'grace')) {
         j.state = 'canceled';
         j.finished_at = iso();
         j.error = { code: 'canceled', message: j.kind === 'start' ? '已停止等待，模拟器继续开机' : '已取消后台任务', advice: '' };
@@ -1306,6 +1307,7 @@ async function handle(url, init) {
   }
   if (act === 'keymap' && method === 'GET') return json(clone(KEYMAP));
   if (act === 'device-options') return json({ profile_available: true, device_profiles: DEVICES });
+  if (act === 'disk') return json({ index: i, overlay: inst.path + '\\userdata-qemu.img.qcow2', logical_bytes: 256 * 2 ** 30, on_disk_bytes: 22 * 2 ** 30, sparse: true, backing: { logical_bytes: 256 * 2 ** 30, on_disk_bytes: 2 ** 30, sparse: true } });
   if (act === 'app-root' && method === 'GET') return json({ ...inst.next_app_root, manager_installed: true });
   if (p.endsWith('/diagnostics/preview')) return json({ index: i, files: 12, bytes: 186 * 2 ** 20 });
   if (act === 'start') {
@@ -1407,13 +1409,33 @@ async function handle(url, init) {
     const d = (inst._.disk ||= { logical: 64 * GB, onDisk: 12 * GB, alloc: 9.6 * GB });
     const j = newJob(act, i);
     step(j, 'reclaim_trim', `实例 ${i} 正在回收磁盘空间`, 0);
+    for (const [ms, name, share] of [[900, 'reclaim_wait', 200], [2000, 'reclaim_stop', 400], [3000, 'reclaim_compact', 620], [4400, 'reclaim_restart', 920]]) setTimeout(() => { if (j.state === 'running') step(j, name, '', share); }, ms);
     setTimeout(() => {
+      if (j.state !== 'running') return;
       const before = d.onDisk;
       d.onDisk = Math.min(before, d.alloc + 0.1 * GB);
       finishJob(j, { index: i, was_running: wasRunning, restarted: wasRunning, stopped: !wasRunning, trim_confirmed: true,
         discard_max_bytes: 4 * GB,
         compact: { index: i, overlay: `${inst.path}\\userdata-qemu.img.qcow2`, before_on_disk_bytes: Math.round(before), after_on_disk_bytes: Math.round(d.onDisk), freed_bytes: Math.round(before - d.onDisk), on_disk_delta_bytes: Math.round(d.onDisk - before), skipped: false, reclaim_threshold_bytes: 16 * GB / 1024 } });
     }, 5000);
+    return json(j, 202);
+  }
+  if (act === 'clone') {
+    if (busyJob) return errResp('busy', `实例 ${i} 正在做别的事`, '等它做完再试');
+    const j = newJob(act, i);
+    let share = 0;
+    const timer = setInterval(() => {
+      if (j.state !== 'running') return void clearInterval(timer);
+      share = Math.min(1000, share + 60);
+      step(j, 'copy', `正在复制实例 ${i}`, share);
+      if (share < 1000) return;
+      clearInterval(timer);
+      const at = INDEXES.concat(5).find((k) => !db.insts.has(k));
+      const made = mk(at, body.title || '');
+      if (inst.engine === 'next') makeNext(made);
+      emit('instances', list());
+      finishJob(j, { source: i, instance: pub(made), copied_bytes: 23 * 2 ** 30 });
+    }, 400);
     return json(j, 202);
   }
   if (act === 'input') {

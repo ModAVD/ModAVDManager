@@ -250,12 +250,12 @@ export async function install(i, file) {
   await run(i, 'install', fd);
 }
 
-// 整理磁盘 is the whole manual reclaim now (boot if needed, trim and wait, shut down, compact, back the same way);
-// the page asks first when the instance is running (disk-reclaim.js).
-export const diskReclaim = (i, yes = false) => run(i, 'disk-reclaim', { yes });
+// 释放空间 is the whole manual reclaim (boot if needed, trim and wait, shut down, compact, back the same way); the page asks
+// first when the instance is running (pane-disk.js).
+export const diskReclaim = (i, yes, onErr) => run(i, 'disk-reclaim', { yes }, onErr);
 
 // 复制实例 (clone): copies the shut-down instance whole into a new one (minutes for a large data disk); the new one shows up when done
-export const clone = (i) => run(i, 'clone', {});
+export const clone = (i, title, onErr) => run(i, 'clone', { title }, onErr);
 
 // 补全 / 移除 Google Play 商店 (action install | uninstall): a job that boots the instance cold once (playstore.js asks first)
 export const playStore = (i, action, onErr) => run(i, 'playstore-' + action, {}, onErr);

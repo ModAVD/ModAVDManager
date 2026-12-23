@@ -205,15 +205,6 @@ export function gles32Text(kind, r) {
   return text + (done && (r.notes || []).length ? gap() + r.notes.join(gap()) : '');
 }
 
-export function uptime(started) {
-  const ms = parseTime(started);
-  if (ms == null) return '';
-  const m = Math.floor((Date.now() - ms) / 60000);
-  if (m < 1) return t('刚开机');
-  if (m < 60) return t('已运行 {m} 分钟', { m });
-  return t('已运行 {h} 小时 {m} 分', { h: Math.floor(m / 60), m: m % 60 });
-}
-
 // Progress messages start with "实例 8 " (in English "Instance 8 "; the back end translates them); on a card or job
 // row that is already said, so the prefix goes. The first letter is raised again when the rest was a sentence.
 export function stripInst(msg) {
@@ -254,35 +245,8 @@ export function cfgText(cfg, space, full = false) {
   return parts.join(' · ');
 }
 
-// The renderer rows of 实例设置 (ModAVD/ModAVD#612), said as three things apart: the render setting the user chose
-// (inst.gpu_mode, config.ini hw.gpu.mode), the renderer the guest reports (inst.renderer), and — when hardware was
-// chosen but a software implementation came up — that the graphics driver sent it back to software rendering.
-function gpuMode(inst) {
-  // Classic writes host to config.ini but ignores this setting, including edits to software.
-  return inst.engine === 'next' ? inst.gpu_mode : '';
-}
-
-export function gpuModeText(inst) {
-  const mode = gpuMode(inst);
-  switch (String(mode ?? '').trim().toLowerCase()) {
-    case 'host': return t('硬件（host）');
-    case 'software': return t('软件（software）');
-    case '': return '';
-    default: return String(mode).trim();
-  }
-}
-
-// softwareSetting: the render setting is software (config.ini hw.gpu.mode).
+// softwareSetting: the user has chosen to render without the graphics card (config.ini hw.gpu.mode; ModAVD/ModAVD#612).
+// Classic writes host there but ignores the setting, an edit to software included.
 export function softwareSetting(inst) {
-  return String(gpuMode(inst) ?? '').trim().toLowerCase() === 'software';
-}
-
-// rendererNote is the note after the renderer string. A record made with another render setting is only the last
-// result (the setting changed since, or the re-detection gave nothing): say that instead of blaming the driver. With
-// the record matching the setting, the note is the driver problem behind a software renderer the setting did not
-// ask for; '' when the setting chose software itself, or when nothing about the renderer was found.
-export function rendererNote(inst) {
-  if (inst.engine === 'next' && inst.renderer_stale) return t('上次检测的结果，下次开机会重新检测');
-  if (!inst.software_renderer || softwareSetting(inst)) return '';
-  return t('显卡驱动有问题，退回了软件渲染');
+  return inst.engine === 'next' && String(inst.gpu_mode ?? '').trim().toLowerCase() === 'software';
 }
