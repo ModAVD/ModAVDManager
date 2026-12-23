@@ -462,7 +462,8 @@ type ServersResult struct {
 }
 
 type WindowResult struct {
-	Index   int  `json:"index"`
-	Visible bool `json:"visible"`
-	Windows int  `json:"windows"` // windows shown / hidden; 0 for a headless instance
+	Detached bool `json:"detached,omitempty"`
+	Index    int  `json:"index"`
+	Visible  bool `json:"visible"`
+	Windows  int  `json:"windows"` // windows shown / hidden; 0 for a headless instance
 }

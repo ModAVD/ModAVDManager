@@ -67,7 +67,7 @@ func ApplyPresentation(r *root.Root, inst *avd.Instance, k engine.Kind, window b
 		log.Warnf("实例 %d 的声音设置没能写进 config.ini，这次照样按开机参数开机: %v", i, err)
 	}
 	var savePath string
-	if k.Runtime().Window != engine.WindowNone {
+	if rt := k.Runtime(); rt.Window != engine.WindowNone && rt.Process != engine.DarwinNextProcess {
 		savePath = ScreenshotSavePath(log, pictures)
 	}
 	o := ArgsOptions{Headless: headless, Sound: sound, SavePath: savePath,

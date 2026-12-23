@@ -17,7 +17,7 @@ const foregroundProbe = `{ dumpsys activity activities && echo modavd-activity-c
   sed -n -E -e '/^modavd-activity-complete$/p' -e '/topResumedActivity=|mResumedActivity:/s/^/top: /p'`
 
 const windowProbe = `{ dumpsys window windows && echo modavd-window-complete; } |
-  grep -E '^(modavd-window-complete$|[[:space:]]*(Window #[0-9]+ Window|mOwnerUid=|mAttrs=|ty=|mDrawState=|isOnScreen=|isVisible=))'`
+  ` + surfaceFilter + `grep -E '^(modavd-window-complete$|[[:space:]]*(Window #[0-9]+ Window|mOwnerUid=|mAttrs=|ty=|mDrawState=|isOnScreen=|isVisible=))'`
 
 func drawnWindow(out, pkg string) bool {
 	var window, owner, app, drawn, onScreen, visible bool

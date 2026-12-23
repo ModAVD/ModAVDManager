@@ -24,7 +24,11 @@ func PreviewEnabled() bool {
 }
 
 // HostPolicy snapshots the switch once for this operation.
-func HostPolicy() Policy { return PolicyFor(hostPlatform, PreviewEnabled()) }
+func HostPolicy() Policy {
+	p := PolicyFor(hostPlatform, PreviewEnabled())
+	p.next.spec.Runtime = boundRuntime(p.next.spec.Runtime)
+	return p
+}
 
 // Offered is the preview gate for existing boot and feature entry points.
 // It does not decide host support, creation eligibility or the default.
@@ -35,7 +39,14 @@ func Offered(spec Spec) bool {
 // DefaultForHost deliberately has no dependency on the preview switch.
 func DefaultForHost() Kind { return PolicyFor(hostPlatform, false).Default() }
 
-func (k Kind) Runtime() Runtime { return definitionFor(hostPlatform, k).Runtime }
+func boundRuntime(rt Runtime) Runtime {
+	if rt.Process == DarwinNextProcess && displayAvailable() {
+		rt.Window = WindowManager
+	}
+	return rt
+}
+
+func (k Kind) Runtime() Runtime { return boundRuntime(definitionFor(hostPlatform, k).Runtime) }
 
 // InstanceLauncher returns no launcher for an unknown engine or one this
 // host cannot run. Neither case may fall through to SDK process matching.
@@ -59,5 +70,7 @@ func NextOnlyHost() bool {
 
 // For returns the description and whether this host can launch the engine.
 func For(k Kind) (Spec, bool) {
-	return specFor(hostPlatform, k)
+	s, ok := specFor(hostPlatform, k)
+	s.Runtime = boundRuntime(s.Runtime)
+	return s, ok
 }

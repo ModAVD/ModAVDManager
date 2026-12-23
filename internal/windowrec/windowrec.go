@@ -28,6 +28,14 @@ type Record struct {
 	Engine  string `json:"engine"`
 	// Identifies this managed keymap launch even if the guest stays up.
 	KeymapSession string `json:"keymap_session,omitempty"`
+	// Optional NextDisplay v1 control journal. Never stores credentials.
+	WindowSessionID string `json:"window_session_id,omitempty"`
+	Rendezvous      string `json:"rendezvous,omitempty"`
+	LaunchID        string `json:"launch_id,omitempty"`
+	BootID          string `json:"boot_id,omitempty"`
+	State           string `json:"state,omitempty"`
+	Protocol        int    `json:"protocol,omitempty"`
+	GrantRequestID  string `json:"grant_request_id,omitempty"`
 	// The engine boot it belongs to, named as the setup marker names one:
 	// qemu's identity, or the launcher's before qemu is known.
 	QemuPID         uint32 `json:"qemu_pid,omitempty"`

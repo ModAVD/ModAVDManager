@@ -6,8 +6,7 @@ import (
 	"modavd/internal/root"
 )
 
-// WindowNone is a headless-only engine. It has no window executable or
-// shared-memory video surface. WindowManager would try to start Fishtank.
+// The registry stays headless. Only the host adapter can bind NextDisplay.
 const WindowNone WindowMode = "none"
 
 // The Mac launcher owns the console and the AVD lock. Its QEMU child owns

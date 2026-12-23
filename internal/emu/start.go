@@ -419,7 +419,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		}
 		// no switch between window and headless while it runs (StartOptions.Window); when that cannot be told, it is
 		// adopted as it runs
-		if running && opt.watchQemu == nil {
+		if running && opt.watchQemu == nil && rt.Process != engine.DarwinNextProcess {
 			if windowed, known := m.qemuWindowedOf(i, p); known {
 				if rt.Window == engine.WindowManager && opt.Window && !windowed {
 					// The new engine's window is a separate program: it can be added to a
@@ -471,8 +471,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 					m.Log.Warnf("实例 %d 没放上执行桥的开机标记: %v", i, err)
 				}
 			}
-			launchWindow := opt.Window && !opt.launchHeadless
-			if !launchWindow {
+			// NextDisplay may only attach to a ready, leased boot. The Mac
+			// launch itself always uses the existing headless setup.
+			launchWindow := opt.Window && !opt.launchHeadless && rt.Process != engine.DarwinNextProcess
+			if !launchWindow && rt.Process != engine.DarwinNextProcess {
 				// No engine is running here, so a window record on disk is the last boot's. The
 				// window program can finish the shutdown itself, without the manager's cleanup,
 				// and a headless boot writes no new record: the boot poll would take the old one
@@ -925,7 +927,18 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if opt.bridgeRecovery {
 		startCtx = ctx
 	}
+	if rt.Process == engine.DarwinNextProcess && opt.Window {
+		if _, err := m.openNextDisplay(startCtx, i, qemu, "Activate"); err != nil {
+			return launchedResult(res), err
+		}
+		// The independent display completes this boot. Do not let
+		// afterStartBridge treat it as a headless preparation round.
+		res.launchWindow = res.Launched
+	}
 	res.Instance = m.instanceInfoAfterStart(startCtx, inst, &qemu)
+	if rt.Process == engine.DarwinNextProcess && opt.Window && !res.Instance.Window {
+		return launchedResult(res), gameWindowError()
+	}
 	if opt.Game {
 		if isUUID(bootID) {
 			res.gameBootID = bootID
