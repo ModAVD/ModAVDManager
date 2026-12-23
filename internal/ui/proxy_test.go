@@ -350,7 +350,7 @@ func seedInstanceMeta(t *testing.T, h *harness, i int) {
 
 func waitSavedPackages(t *testing.T, h *harness, i int) {
 	t.Helper()
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(30 * time.Second) // a hang guard: the save runs in the background after the job
 	for {
 		if _, ok := h.s.savedProxyPackages(i); ok {
 			return

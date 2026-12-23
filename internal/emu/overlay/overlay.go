@@ -253,12 +253,13 @@ func SetEnabledChecked(ops Windows, w Win, on bool, d time.Duration) (ok, timedO
 	type result struct{ ok, skipped bool }
 	res := make(chan result, 1)
 	go func() {
-		defer inflight.Delete(h)
-		if w.stateOf(ops) != windowOurs {
-			res <- result{skipped: true}
-			return
+		r := result{skipped: true}
+		if w.stateOf(ops) == windowOurs {
+			r = result{ok: ops.SetEnabled(h, on)}
 		}
-		res <- result{ok: ops.SetEnabled(h, on)}
+		// Before the answer goes out: a caller that has it may call again for the same window at once.
+		inflight.Delete(h)
+		res <- r
 	}()
 	t := time.NewTimer(d)
 	defer t.Stop()

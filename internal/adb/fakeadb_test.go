@@ -840,10 +840,12 @@ func TestRunThroughExec(t *testing.T) {
 		t.Fatalf("fake server did not start: %v %v", ok, err)
 	}
 	var got [][]string
+	onHang := func() {}
 	f.c.Exec = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		got = append(got, args)
 		switch args[len(args)-1] {
 		case "hang":
+			onHang()
 			<-ctx.Done()
 			return -1
 		case "both":
@@ -875,7 +877,8 @@ func TestRunThroughExec(t *testing.T) {
 		t.Errorf("timeout: %+v", res)
 	}
 	cctx, cancel := context.WithCancel(ctx)
-	time.AfterFunc(100*time.Millisecond, cancel)
+	defer cancel()
+	onHang = cancel // while it runs, however long Run took to get there
 	if res := f.c.Run(cctx, RunOptions{Timeout: time.Minute}, "hang"); res.Code != -1 || res.Out != "adb hang 已取消" {
 		t.Errorf("cancel: %+v", res)
 	}
