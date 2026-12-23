@@ -18,6 +18,7 @@ import (
 	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/shutdown"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -630,7 +631,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 	want += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
 	profileHook, hadOldPrefix := strings.CutPrefix(afterLinker, want)
 	if !ok || !hadOldPrefix || !strings.Contains(profileHook, "case \" $(cat /proc/cmdline) \" in") ||
-		!strings.HasSuffix(profileHook, "\nesac\n") || !strings.Contains(profileHook, "modavd.model=pixel-11-pro") ||
+		!strings.HasSuffix(profileHook, "\nesac\n"+ksu.NextWiFi) || !strings.Contains(profileHook, "modavd.model=pixel-11-pro") ||
 		!strings.Contains(profileHook, "label_primary_touch") ||
 		!strings.Contains(afterLinker, "\nload_balloon\n") ||
 		strings.Contains(script, "@ORDER@") || strings.Contains(script, nextPrintkWrite) ||
