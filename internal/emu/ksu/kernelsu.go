@@ -397,6 +397,10 @@ func (s Service) KernelSU(ctx context.Context, i int, action string, purge bool)
 			} else {
 				res.Stopped = true
 			}
+			// the manager says "put back" only with this; a ramdisk rollback that failed before is not put back
+			if errs.DetailsOf(startErr)["kernelsu_recovery_error"] == "" {
+				startErr = errs.WithDetail(startErr, "kernelsu_restored", "true")
+			}
 			return res, startErr
 		}
 		if !OwnsData(s.Root.InstanceMeta(i)) {

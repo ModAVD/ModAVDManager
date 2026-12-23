@@ -549,6 +549,9 @@ test('other tasks name the instance and what came of it', () => {
   assert.equal(end('import-game', 1, { result: [{ package: 'a', skipped_files: 2 }] }).tone, 'warn');
   assert.deepEqual(brief(end('collect-info', -1, { result: { zip_bytes: 5 * 2 ** 20 } })).slice(0, 2), ['ok', '日志已导出（5 MB）']);
   assert.equal(end('update', -1), null);
+  assert.equal(end('app-root', 1, { result: { cleanup_pending: true } }).title, '「主号」将在下次开机时收回 root 权限');
+  // without KernelSU the next start takes nothing back
+  assert.deepEqual(brief(end('app-root', 1, { result: { cleanup_pending: true, blocked: true } })).slice(0, 3), ['warn', '「主号」的 root 权限尚未收回', '需要启用 KernelSU。请将 modavd.toml 中的 next_kernelsu 改为 on 或 auto，然后重新开机。']);
   for (const [kind, good, title, poor] of [
     ['ksu-install', { installed: true }, '「主号」已启用 KernelSU', { installed: false }],
     ['ksu-uninstall', { state: 'absent' }, '「主号」已停用 KernelSU', { state: 'absent', warnings: ['x'] }],

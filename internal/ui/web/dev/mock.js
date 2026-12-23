@@ -4,7 +4,9 @@
 // (component status request or fetch fails), store=download|import (the root has the Google Play Store's five files,
 // fetched or imported), storefail=1 (an instance's 补全 Google Play 商店 fails in the guest and leaves it partial),
 // nogsf=1 (复制 GSF ID finds no ID yet), ksu=none|ready|download (KernelSU's files: a build without the official
-// module and nothing imported; imported; downloadable, the default), check=notready|missing|warn|accel (the check of notready:
+// module and nothing imported; imported; downloadable, the default), sys=bridge|bridgenext|retry|off|half|fail (instance 0: an
+// update of its execution bridge failed, on Android 14 or 17, or can be tried again; the bridge is turned off; the store and
+// KernelSU are there in part; what is done to its system fails), check=notready|missing|warn|accel (the check of notready:
 // components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
 // and a hint, the components there) with the scenario's instances, createfail=1 (one more instance left 新建失败 with no
 // task behind it, as if created from the command line),
@@ -88,7 +90,7 @@ function mk(i, title, o = {}) {
     boss_key: 'Ctrl+Alt+Shift+' + i,
     app_proxy: null,
     // the execution bridge (off | pending | installed | unknown) and the Google Play Store's record
-    bridge: o.bridge || (initialized ? 'installed' : 'pending'), kernelsu: !!o.ksu, play_store: !!o.store, play_store_partial: false, gles32: false,
+    bridge: o.bridge || (initialized ? 'installed' : 'pending'), kernelsu: !!o.ksu, ...(o.ksu && { kernelsu_data: true }), play_store: !!o.store, play_store_partial: false, gles32: false,
     // the data disk on the host and /data after the last boot (API.md 数据盘); o.ds overrides
     data_space: { free_bytes: initialized ? 200 * 2 ** 30 : 0, total_bytes: initialized ? (o.disk || 256) * 2 ** 30 : 0,
       checked_at: initialized ? iso(now() - 3600000) : '', low: false, host_bytes: initialized ? 23 * 2 ** 30 : 2 ** 30, host_free_bytes: 400 * 2 ** 30,
@@ -537,6 +539,28 @@ function runPlayStore(inst, j, action) {
       restarted: true, stopped: !was, warnings: [] });
   }]);
   run(j, steps);
+}
+
+// 应用 root 权限, KernelSU and its modules, and putting the execution bridge back: steps (a list of 'off' and 'on') is how the
+// instance goes through it; one that was off ends off. ?sys=fail: it fails after the first of them.
+function runSystem(inst, j, message, steps, done) {
+  const was = inst.running;
+  const set = (o) => { Object.assign(inst, o); emit('instances', list()); };
+  const down = [[500, () => set({ busy: 'stopping' })], [1200, () => { set({ status: 'offline', running: false, booted: false, busy: '', pid: 0, started_at: '' }); inst.screencap.shm_ready = false; }]];
+  const up = [[500, () => set({ status: 'starting', running: true, busy: 'starting', pid: 10000 + Math.floor(Math.random() * 9000), started_at: iso() })],
+    [1800, () => { set({ status: 'online', booted: true, busy: '' }); inst.screencap.shm_ready = true; }]];
+  j.progress = { step: j.kind, message, done: 0, total: 1000 };
+  emit('job', j);
+  log('info', message, j.id);
+  const fail = db.sys === 'fail' && inst.index === 0;
+  const all = steps.map((x) => (x === 'on' ? up : down));
+  const back = was === (steps.at(-1) === 'on') || !steps.length ? [] : [was ? up : down];
+  run(j, [...(fail ? [...all.slice(0, 1), ...(steps[0] === 'off' && was ? [up] : [])] : [...all, ...back]).flat(), [700, () => {
+    if (fail) return failJob(j, 'launch_failed', `实例 ${inst.index} 重启后安卓系统未能启动（mock）`, '请重试；如果仍然失败，可以导出日志并反馈问题');
+    const result = done();
+    emit('instances', list());
+    finishJob(j, result);
+  }]]);
 }
 
 // ---- jobs ------------------------------------------------------------------------------------------------------------
@@ -1169,7 +1193,7 @@ async function handle(url, init) {
       const cj = db.jobs.find((j) => j.id === body.job);
       return cj && cj.kind === 'collect-info' && cj.state === 'done' ? json({}) : errResp('not_found', `任务 ${body.job} 不是做完了的收集问题信息`);
     }
-    if (!['root', 'logs', 'instance', 'pictures', 'homepage'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、pictures、collect-info 或 homepage（给的是 "${body.what}"）`);
+    if (!['root', 'logs', 'instance', 'pictures', 'homepage', 'uncertified'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、pictures、collect-info、homepage 或 uncertified（给的是 "${body.what}"）`);
     return json({});
   }
   if (p === '/api/components' && method === 'GET') {
@@ -1255,7 +1279,7 @@ async function handle(url, init) {
     }
     return json(clone(j));
   }
-  m = /^\/api\/instances\/(\d+)(?:\/([a-z-]+)(?:\/preview)?)?$/.exec(p);
+  m = /^\/api\/instances\/(\d+)(?:\/([a-z\d-]+(?:\/(?:install|remove))?)(?:\/preview)?)?$/.exec(p);
   if (!m) return errResp('not_found', '没有这个接口：' + p);
   const i = Number(m[1]);
   const inst = db.insts.get(i);
@@ -1326,7 +1350,44 @@ async function handle(url, init) {
   if (act === 'keymap' && method === 'GET') return json(clone(KEYMAP));
   if (act === 'device-options') return json({ profile_available: true, device_profiles: DEVICES });
   if (act === 'disk') return json({ index: i, overlay: inst.path + '\\userdata-qemu.img.qcow2', logical_bytes: 256 * 2 ** 30, on_disk_bytes: 22 * 2 ** 30, sparse: true, backing: { logical_bytes: 256 * 2 ** 30, on_disk_bytes: 2 ** 30, sparse: true } });
-  if (act === 'app-root' && method === 'GET') return json({ ...inst.next_app_root, manager_installed: true });
+  if (act === 'app-root' && method === 'GET') return json({ ...inst.next_app_root, manager_installed: inst.status === 'online' ? inst.next_app_root.enabled : null });
+  if (['app-root', 'bridge-restore', 'ksu-install', 'ksu-uninstall', 'ksu-modules/install', 'ksu-modules/remove'].includes(act)) {
+    if (busyJob || inst.status === 'creating') return errResp('busy', `ModAVD 实例 ${i} 正在做别的事`, '等它做完再试');
+    const j = newJob({ 'ksu-modules/install': 'ksu-module-install', 'ksu-modules/remove': 'ksu-module-remove' }[act] || act, i);
+    const mods = (inst._.mods ||= [{ id: 'meta-overlayfs', name: 'meta-overlayfs', version: '1.3.1', author: 'KernelSU', enabled: true }, { id: 'rezygisk', name: 'ReZygisk', version: 'v1.0.0', author: 'PerformanC', enabled: true }]);
+    if (act === 'app-root') {
+      const on = body.enabled === true;
+      const was = inst.running;
+      runSystem(inst, j, '正在修改应用 root 设置', !on && was ? ['off', 'on'] : [], () => (inst.next_app_root = { index: i, setting: on ? 'on' : 'off', enabled: on, cleanup_pending: !on && !was, manager_installed: was ? on : null }));
+    } else if (act === 'bridge-restore') {
+      if (inst.running) { db.jobs = db.jobs.filter((x) => x !== j); return errResp('busy', `请先正常关闭实例 ${i}`, ''); }
+      const next = inst.engine === 'next';
+      inst.bridge_recovery = false;
+      runSystem(inst, j, '正在恢复执行桥…', [], () => { Object.assign(inst, { bridge: next ? 'off' : 'installed', bridge_retry: false }); return { next_bridge_restored: next }; });
+    } else if (act === 'ksu-install') {
+      runSystem(inst, j, '正在启用 KernelSU（会冷启动两次以激活模块系统）', inst.running ? ['off', 'on', 'off', 'on'] : ['on', 'off', 'on'], () => {
+        Object.assign(inst, { kernelsu: true, kernelsu_partial: false, kernelsu_data: true });
+        return { state: 'installed', installed: true, version: '3.3.1', modules: mods, warnings: [] };
+      });
+    } else if (act === 'ksu-uninstall') {
+      runSystem(inst, j, '正在移除 KernelSU', inst.running ? ['off', 'on'] : body.purge ? ['on'] : [], () => {
+        Object.assign(inst, { kernelsu: false, kernelsu_partial: !body.purge && !!inst.kernelsu_data, kernelsu_data: !body.purge && !!inst.kernelsu_data });
+        return { state: 'absent', installed: false, warnings: [] };
+      });
+    } else {
+      const names = act === 'ksu-modules/install' ? init.body.getAll('file').map((f) => f.name.replace(/\.zip$/i, '')) : [];
+      runSystem(inst, j, names.length ? `正在刷入 ${names.length} 个 KernelSU 模块` : '正在移除模块', inst.running ? ['off', 'on'] : ['on', 'off', 'on'], () => {
+        inst._.mods = names.length ? [...mods, ...names.map((n) => ({ id: n, name: n, version: 'v1', author: '', enabled: true }))] : mods.filter((m) => m.id !== body.id);
+        return { installed: names.map((id) => ({ id })), modules: inst._.mods, id: body.id };
+      });
+    }
+    return json(j, 202);
+  }
+  if (act === 'ksu-modules') {
+    if (inst.status !== 'online') return errResp('busy', `实例 ${i} 没有开机`, '开机后才能查看已安装的 KernelSU 模块');
+    await sleep(500);
+    return json({ index: i, modules: inst._.mods ||= [{ id: 'meta-overlayfs', name: 'meta-overlayfs', version: '1.3.1', author: 'KernelSU', enabled: true }, { id: 'rezygisk', name: 'ReZygisk', version: 'v1.0.0', author: 'PerformanC', enabled: true }] });
+  }
   if (p.endsWith('/diagnostics/preview')) return json({ index: i, files: 12, bytes: 186 * 2 ** 20 });
   if (act === 'start') {
     if (busyJob) return errResp('busy', `ModAVD 实例 ${i} ${busyJob.kind === 'stop' ? '正在关机' : '正在开机或做开机后设置'}`, '等它做完再试');
@@ -1609,6 +1670,7 @@ export function install(scenario, params) {
   db.diagMode = params.get('diag') || (scenario === 'components-fail' ? 'components-fail' : scenario === 'diag-fail' ? 'diag-fail' : '');
   if (['download', 'import'].includes(params.get('store'))) db.store = { ready: true, source: params.get('store') };
   if (['none', 'ready', 'download'].includes(params.get('ksu'))) db.ksu = params.get('ksu');
+  db.sys = params.get('sys') || '';
   db.storefail = params.get('storefail') === '1';
   db.nolist = params.get('nolist') === '1';
   db.createfail = params.get('nocreate') === '1';
@@ -1628,6 +1690,13 @@ export function install(scenario, params) {
   db.game = params.get('game') === '1';
   setup(scenario);
   for (const inst of db.insts.values()) if (next === 'all' || next?.split(',').includes(String(inst.index))) makeNext(inst);
+  // sys=: what the pages of the system have to say about instance 0
+  const first = db.insts.get(0);
+  if (first) {
+    if (['bridge', 'bridgenext', 'retry'].includes(db.sys)) Object.assign(first, { bridge: 'unknown', bridge_recovery: true, bridge_retry: db.sys === 'retry' });
+    if (db.sys === 'off') first.bridge = 'off';
+    if (db.sys === 'half') Object.assign(first, { play_store_partial: true, play_store: false, kernelsu_partial: true, kernelsu_data: true, kernelsu: false });
+  }
   if (params.get('n')) for (const i of [...db.insts.keys()].slice(Number(params.get('n')))) db.insts.delete(i);
   for (const i of (params.get('portrait') || '').split(',').filter(Boolean)) {
     const { config } = db.insts.get(Number(i)) || {};

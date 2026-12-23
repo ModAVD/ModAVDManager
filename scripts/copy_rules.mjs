@@ -31,7 +31,7 @@ export function mistakes(texts) {
     if (stops && !text.endsWith('。')) say('G1, two sentences: each takes one');
     if (/[\u4e00-\u9fff][A-Za-z0-9]|[A-Za-z0-9][\u4e00-\u9fff]/.test(text)) say('G3, a space between Chinese and Latin or digits');
     if (/[两三四五六七八九十][台个次种项步分秒条]/.test(text)) say('G4, digits');
-    if (/…/.test(text) && id !== 'menu.apk') say('G5, no ellipsis but where a file is chosen next');
+    if (/…/.test(text) && !['menu.apk', 'ksu.modAdd'].includes(id)) say('G5, no ellipsis but where a file is chosen next');
     if (/[\u4e00-\u9fff][,;:?()]/.test(text)) say('G, full-width punctuation');
     if (/^(act|st)\./.test(id) && [...text].length > 8) say('H1, too long for a button or a state');
   }

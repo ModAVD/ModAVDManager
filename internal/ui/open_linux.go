@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"modavd/internal/emu"
 	"modavd/internal/errs"
 )
 
@@ -16,7 +17,7 @@ func shellOpen(target string) error {
 	if HeadlessHost() {
 		return errs.New(errs.Unsupported, "在 Linux 上打开目录或主页需要桌面环境和 xdg-open")
 	}
-	if target != homepageURL {
+	if target != homepageURL && target != emu.PlayStoreUncertifiedURL {
 		// Absolute paths cannot be mistaken for options or URI schemes.
 		if !filepath.IsAbs(target) {
 			return os.ErrInvalid

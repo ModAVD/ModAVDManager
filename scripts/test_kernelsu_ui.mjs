@@ -1,7 +1,7 @@
 // Run: node --experimental-vm-modules --test scripts/test_kernelsu_ui.mjs
 // KernelSU (实验) in the manager's page (ModAVD/ModAVD#124): the page offers it only where the root does (GET
-// /api/components kernelsu: ready, or download_available), an instance that has it keeps 移除, and the question
-// before 启用 and the block under 组件 say what it risks and the way back. Runs the page's own modules, stubbing only
+// /api/components kernelsu: ready, or download_available) or the instance has it, and the block under 组件 says what it
+// risks and the way back. Its page in the panel: test_pane_system.mjs. Runs the page's own modules, stubbing only
 // their browser / HTTP neighbours (the same small DOM as test_playstore_ui.mjs).
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -143,7 +143,6 @@ const components = ksu => (ksu === undefined ? null : { root: 'X', components: [
 const entries = (m, inst) => [...m.quickRows(inst), ...m.moreRows(inst), ...m.systemRows(inst)].flatMap(x => x.items || [x]);
 
 async function menuFor(ksu, inst = {}, context = {}) {
-  const calls = [];
   const m = await load('cards.js', {
     'api.js': { api: {} },
     'dom.js': dom,
@@ -154,15 +153,12 @@ async function menuFor(ksu, inst = {}, context = {}) {
     'proxy.js': { openProxy: noop, markOf: noop },
     'zoom.js': zoomStub(),
     'panels.js': { openActivity: noop, runCheck: noop },
-    'playstore.js': { openPlayStore: noop, openGSFID: noop },
-    'kernelsu.js': { openKernelSU: (i, action) => calls.push([i, action]), openKernelSUModules: i => calls.push([i, 'modules']) },
-    'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
   }, context);
   m.S.list = { game_import_supported: true, instances: [] };
   m.S.components = components(ksu);
   const items = entries(m.ns('inst-rows.js'), { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst });
   // spread: an array of this realm (the page's arrays compare unequal to ours)
-  return { calls, cards: m.mod, ksu: [...items.filter(x => /KernelSU/.test(x.label || '')).map(x => x.label)] };
+  return { cards: m.mod, ksu: [...items.filter(x => /KernelSU/.test(x.label || '')).map(x => x.label)] };
 }
 
 test('the card marks a configured KernelSU instance and hides the mark after removal', async () => {
@@ -191,27 +187,10 @@ test('the card marks a configured KernelSU instance and hides the mark after rem
   assert.equal(mark.hidden, true);
 });
 
-test('without the official module or imported files, no instance menu offers KernelSU', async () => {
-  for (const state of [undefined, 'none', 'mac']) {
-    const { ksu } = await menuFor(state && KSU[state]);
-    assert.deepEqual(ksu, [], String(state));
+test('the page of KernelSU is offered where the root has its files or can get them, or the instance has something of it', async () => {
+  for (const [ksu, inst, there] of [[undefined, {}, false], [KSU.none, {}, false], [KSU.mac, {}, false], [KSU.ready, {}, true], [KSU.download, {}, true], [KSU.none, { kernelsu: true }, true], [KSU.none, { kernelsu_partial: true }, true]]) {
+    assert.equal((await menuFor(ksu, inst)).ksu.length > 0, there, JSON.stringify([ksu, inst]));
   }
-});
-
-test('with the files imported, or the official module downloadable, the menu offers 启用 KernelSU', async () => {
-  for (const state of ['ready', 'download']) {
-    const m = await menuFor(KSU[state]);
-    assert.deepEqual(m.ksu, ['启用 KernelSU'], state);
-  }
-});
-
-test('an instance that has KernelSU keeps its items, 移除 above all, whatever the root offers', async () => {
-  const on = await menuFor(KSU.none, { kernelsu: true });
-  assert.deepEqual(on.ksu, ['安装 KernelSU 模块', '停用 KernelSU']);
-  const partial = await menuFor(KSU.none, { kernelsu_partial: true });
-  assert.deepEqual(partial.ksu, ['停用 KernelSU']);
-  const offered = await menuFor(KSU.ready, { kernelsu_partial: true });
-  assert.deepEqual(offered.ksu, ['启用 KernelSU', '停用 KernelSU']);
 });
 
 // ---- panels.js: the KernelSU block under 组件 and the instance shortcut to it
@@ -395,48 +374,6 @@ test('while components are being fetched, both buttons wait', async () => {
   assert.equal(b.own.getAttribute('aria-disabled'), 'true');
   await b.own.dispatch('click');
   assert.equal(b.input.clicked, undefined);
-});
-
-// ---- the question before 启用 (kernelsu.js)
-
-async function kernelsu(ksu) {
-  const r = { dialogs: [], toasts: [], errors: [], targets: [], posts: [] };
-  let S;
-  const m = await load('kernelsu.js', {
-    'dom.js': dom,
-    'api.js': { api: { get: async () => ({ modules: [] }) } },
-    'ui.js': dialogs(r),
-    'format.js': { quoted: (inst, i) => `「实例 ${i}」` },
-    'diagnostics.js': { loadDiagnostics: async () => { S.components = components(ksu); }, ksuRiskNote: () => h('div', { text: '风险说明（替身）' }) },
-    'panels.js': { openComponents: target => r.targets.push(target) },
-    'actions.js': { ksuInstall: (i, onErr) => r.posts.push(['install', i, onErr]), ksuUninstall: (i, purge) => r.posts.push(['uninstall', i, purge]) },
-  });
-  S = m.S;
-  S.list = { instances: [{ index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false }] };
-  return { ...r, open: m.mod.openKernelSU };
-}
-
-test('启用 asks with the risks and the way back; 移除 does not repeat them', async () => {
-  const k = await kernelsu(KSU.ready);
-  await k.open(3, 'install');
-  assert.equal(k.dialogs.length, 1);
-  const body = k.dialogs[0].options.body.textContent;
-  assert.match(body, /风险说明（替身）/);
-  assert.match(body, /实验功能/);
-  assert.equal(k.dialogs[0].options.focus, '.dlg-foot .btn-ghost'); // not the issue link in the warning
-  k.dialogs[0].options.onSubmit();
-  assert.equal(k.posts[0][0], 'install');
-  await k.open(3, 'uninstall');
-  assert.doesNotMatch(k.dialogs[1].options.body.textContent, /风险说明/);
-});
-
-test('启用 without the files leads to the block, which may download them', async () => {
-  const k = await kernelsu(KSU.download);
-  await k.open(3, 'install');
-  assert.equal(k.dialogs.length, 0);
-  assert.equal(k.posts.length, 0);
-  assert.deepEqual(k.targets, ['ksu']);
-  assert.match(k.toasts[0].text, /下载或导入/);
 });
 
 // ---- panels.js: 组件 opened from a refused 开机 lands on the check item that did not pass (ModAVD/ModAVD#368)

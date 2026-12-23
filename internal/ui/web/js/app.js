@@ -202,12 +202,12 @@ function render() {
   status.update();
 
   // ?open=create | components | check (the old name of components) | feedback | activity | update | settings:<i> (&field=memory_mb:
-  // at that setting) | delete:<i> | proxy:<i> | viewer:<i> | logs:<i>  (deep links, screenshots)
+  // at that setting, &page=ksu: that page of it) | delete:<i> | proxy:<i> | viewer:<i> | logs:<i>  (deep links, screenshots)
   if (!opened && list) {
     opened = true;
     const [k, a] = (params.get('open') || '').split(':');
     const i = Number(a);
-    const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openPane({ id: i, field: params.get('field') || '' }), delete: () => openPane({ id: i, field: 'delete' }) || openDelete(i),
+    const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => (params.get('page') && openPane({ id: i, page: params.get('page') })) || openPane({ id: i, field: params.get('field') || '' }), delete: () => openPane({ id: i, field: 'delete' }) || openDelete(i),
       proxy: () => openProxy(i), viewer: () => zoomIn(i), logs: () => openPane({ id: i, page: 'log', field: params.get('kind') || '' }) }[k];
     if (fn) setTimeout(fn, 30);
   }

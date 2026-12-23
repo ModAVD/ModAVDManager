@@ -1449,7 +1449,7 @@ test('storage scans on demand, shows partial totals and cancels on close', async
 
 // ---- cards.js: 开机 while the root cannot boot
 
-async function cardPage(calls, starts, context = {}) {
+async function cardPage(calls, starts, context = {}, more = {}) {
   return load('cards.js', {
     'api.js': { api: {} },
     'dom.js': dom,
@@ -1461,9 +1461,7 @@ async function cardPage(calls, starts, context = {}) {
     'proxy.js': { openProxy: noop, markOf: noop },
     'zoom.js': zoomStub(),
     'panels.js': { openActivity: noop, runCheck: noop },
-    'playstore.js': { openPlayStore: noop, openGSFID: noop },
-    'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
-    'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
+    ...more,
   }, {
     AbortController, AbortSignal,
     ...context,
@@ -1513,9 +1511,9 @@ test('a card while the root cannot boot says to go to 组件 and opens it, start
   assert.equal(calls.length, 3);
 });
 
-test('the regular page still asks before restoring the bridge from the screen or power button', async () => {
+test('the bridge that has to be restored leads to its page from the screen and the power button, starting nothing', async () => {
   const calls = [], starts = [];
-  const m = await cardPage(calls, starts);
+  const m = await cardPage([], starts, {}, { 'pane.js': { openPane: where => calls.push(where), togglePane: noop, paneAt: () => null } });
   m.mod.initGrid(new Element('div'));
   m.S.check = { ready: true, items: [], components: [] };
   const card = m.mod.makeCard(3);
@@ -1523,7 +1521,7 @@ test('the regular page still asks before restoring the bridge from the screen or
   assert.equal(card.power.textContent, '恢复并开机');
   await card.screen.dispatch('click');
   await card.power.dispatch('click');
-  assert.deepEqual(calls.map(d => d.title), ['恢复执行桥？', '恢复执行桥？']);
+  assert.deepEqual(calls.map(w => [w.id, w.page, w.field].join()), ['3,bridge,go', '3,bridge,go']);
   assert.deepEqual(starts, []);
 });
 

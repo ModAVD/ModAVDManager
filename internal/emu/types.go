@@ -123,6 +123,9 @@ type InstanceInfo struct {
 	// cleared by uninstall; kernelsu.go). Read from that record only; `ksu <i> status` asks the guest.
 	KernelSU        bool `json:"kernelsu"`
 	KernelSUPartial bool `json:"kernelsu_partial,omitempty"`
+	// KernelSUData: the guest has files that enabling KernelSU put there and uninstall --purge can delete; they stay when
+	// KernelSU is turned off without it.
+	KernelSUData bool `json:"kernelsu_data,omitempty"`
 	// GLES32: the guest is told to report OpenGL ES 3.2 (instances.<i>.gles32, set by `gles32 <i> on`; guesttune.go).
 	// Read from that record only; `gles32 <i> status` asks the guest.
 	GLES32 bool `json:"gles32"`

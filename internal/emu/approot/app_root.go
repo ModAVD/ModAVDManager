@@ -27,6 +27,7 @@ type Status struct {
 	Setting          string `json:"setting"`
 	Enabled          bool   `json:"enabled"`
 	Blocked          bool   `json:"blocked"`
+	BootBlocked      bool   `json:"boot_blocked"` // the running boot has no KernelSU: nothing is taken back before the next one
 	ManagerInstalled *bool  `json:"manager_installed"`
 	CleanupPending   bool   `json:"cleanup_pending"`
 	Unreadable       bool   `json:"unreadable"`
@@ -107,6 +108,7 @@ func (s *Service) blocked(cfg instsettings.Settings, i int, p *host.Process) boo
 func (s *Service) StatusOf(ctx context.Context, in *avd.Instance, p *host.Process, probeManager bool) *Status {
 	cfg, _ := instsettings.Load(in.Dir, nil)
 	a := &Status{Index: in.Index, Setting: "auto", Enabled: cfg.NextAppRoot, Blocked: s.blocked(cfg, in.Index, p)}
+	a.BootBlocked = s.BootRecordRootOff != nil && s.BootRecordRootOff(in.Index, p)
 	if cfg.Source(instsettings.KeyNextAppRoot) == instsettings.File {
 		a.Setting = map[bool]string{true: "on", false: "off"}[cfg.NextAppRoot]
 	}

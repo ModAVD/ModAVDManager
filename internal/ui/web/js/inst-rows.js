@@ -6,21 +6,15 @@
 // not saved, run}, or with items instead of run: the actions behind it, {label, icon, disabled, hint, title, run}. One action
 // is done at once, of several the user picks from a menu. An entry that has become a page of the panel has page instead: the name of that page.
 
-import { t } from './i18n.js';
 import { T } from './copy.js';
-import { h, icon } from './dom.js';
 import { S, ksuOffered } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
 import { label, shortBytes } from './format.js';
 import * as A from './actions.js';
-import { api } from './api.js';
-import * as ui from './ui.js';
-import { bootGate, bootGateFetch, bootGateHint, openBootGate } from './bootgate.js';
+import { openPane } from './pane.js';
+import { bootGate, bootGateFetch, bootGateHint } from './bootgate.js';
 import { viewState, look, HOLDS } from './cardlook.js';
 import { openProxy, markOf } from './proxy.js';
-import { openPlayStore, openGSFID } from './playstore.js';
-import { openKernelSU, openKernelSUModules } from './kernelsu.js';
-import { openGLES32, GLES32_NOTE } from './gles32.js';
 import { changed } from './edits.js';
 
 const $apk = () => document.getElementById('apkInput');
@@ -45,26 +39,15 @@ function pickApk(i) {
   $apk().click();
 }
 
-// 开机; an instance whose execution bridge could not be updated asks first, then goes back to the old one and starts
-export function startOrRestore(inst, explicit = false) {
-  const i = inst.index;
-  const next = inst.engine === 'next';
-  if (!inst.bridge_recovery && !(next && explicit) || inst.bridge_retry && !explicit) return A.start(i);
-  const ctl = ui.openDialog({
-    title: next ? t('停用执行桥？') : t('恢复执行桥？'), cls: 'dlg-store', form: true,
-    sub: label(inst),
-    body: h('div', { class: 'dlg-body' }, h('p', { class: 'store-q', text: next ? t('将改用系统自带的版本并开机，应用和数据不受影响。停用后，需要通过命令行才能重新安装。') : t('将恢复到更新前的版本并开机，应用和数据不受影响。有新版本时会再次自动更新。') })),
-    actions: { ok: h('button', { type: 'submit', class: 'btn btn-primary', text: next ? T.act.unbridge : T.act.mend }) },
-    onSubmit() {
-      ctl.close();
-      A.restoreBridge(i);
-    },
-  });
+// 开机; while the execution bridge could not be updated, its page instead: it says what putting it back or turning it off does
+export function startOrRestore(inst) {
+  if (!inst.bridge_recovery || inst.bridge_retry) return void A.start(inst.index);
+  openPane({ id: inst.index, page: 'bridge', field: 'go' });
 }
 
 // held: 关机 was clicked and can still be taken back: the server takes nothing else until it is done or taken back.
 // taken: something is being done to it. off: what changes the whole instance has to wait.
-function stateOf(inst) {
+export function stateOf(inst) {
   const v = viewState(inst);
   const held = !!v.held;
   const taken = held || !!v.kind;
@@ -121,113 +104,26 @@ export function moreRows(inst, read = {}) {
 }
 
 // ---- 系统
+export const hasRoot = (inst) => inst.engine === 'next' && !!inst.next_app_root;
+// The execution bridge: where there is something to know or do about it: an update of it that failed, one that can be turned
+// off (the new engine), or one that was turned off (Android 14, where it is there by itself).
+export const hasBridge = (inst) => can(inst, 'bridge') && !!(inst.bridge_recovery || (inst.engine === 'next' ? inst.bridge && inst.bridge !== 'off' : inst.bridge === 'off'));
+
 export function systemRows(inst) {
-  const i = inst.index;
-  const { off } = stateOf(inst);
   const root = inst.next_app_root;
-  const ksu = can(inst, 'kernelsu') ? ksuItems(inst, i, off) : [];
   return [
-    inst.engine === 'next' && root && { key: 'root', icon: 'lock', label: T.page.root, value: root.unreadable || root.settings_invalid ? '' : root.enabled ? T.val.on : T.val.off,
-      note: rootNote(root), items: [rootItem(inst, i, off), rootAppItem(i, off)] },
-    !!ksu.length && { key: 'ksu', icon: 'shield', label: T.page.ksu, value: inst.kernelsu ? T.val.enabled : inst.kernelsu_partial ? T.val.half : T.val.disabled, items: ksu },
-    can(inst, 'store') && { key: 'play', icon: 'bag', label: T.page.play, value: inst.play_store ? T.val.yes : inst.play_store_partial ? T.val.part : T.val.no,
-      items: storeItems(inst, i, off) },
-    can(inst, 'gles') && glesRow(inst, i, off),
-    bridgeRow(inst, i, off),
+    hasRoot(inst) && { key: 'root', icon: 'lock', label: T.page.root, value: root.unreadable || root.settings_invalid ? '' : root.enabled ? T.val.on : T.val.off, note: rootNote(root), page: 'root' },
+    // only where the root has its files or can get them (ksuOffered); an instance that has it, or something of it, keeps the way back
+    can(inst, 'kernelsu') && (inst.kernelsu || inst.kernelsu_partial || ksuOffered()) && { key: 'ksu', icon: 'shield', label: T.page.ksu, value: inst.kernelsu ? T.val.enabled : T.val.disabled, page: 'ksu' },
+    can(inst, 'store') && { key: 'play', icon: 'bag', label: T.page.play, value: inst.play_store ? T.val.yes : inst.play_store_partial ? T.val.part : T.val.no, page: 'play' },
+    can(inst, 'gles') && { key: 'gles', icon: 'screen', label: T.page.gles, value: inst.gles32 ? '3.2' : '3.1', page: 'gles' },
+    hasBridge(inst) && { key: 'bridge', icon: 'swap', label: T.page.bridge, value: inst.bridge_recovery ? T.val.failed : inst.bridge === 'off' ? T.val.unused : T.val.enabled, page: 'bridge' },
     { key: 'info', icon: 'info', label: T.page.info, page: 'info' },
   ].filter(Boolean);
 }
 
-// The execution bridge: only where there is something to do about it: putting back the old one after an update that failed,
-// or, on the new engine, going on without it.
-function bridgeRow(inst, i, off) {
-  if (!can(inst, 'bridge') || !(inst.bridge_recovery || inst.engine === 'next' && inst.bridge && inst.bridge !== 'off')) return null;
-  const { running } = stateOf(inst);
-  const gate = bootGate(inst);
-  return { key: 'bridge', icon: 'swap', label: T.page.bridge, value: inst.bridge_recovery ? T.val.failed : T.val.enabled,
-    disabled: running || off || !!inst.busy || !!gate, title: running ? T.menu.off : bootGateHint(gate) || (off ? T.menu.taken : ''),
-    run: () => { if (!openBootGate(inst)) startOrRestore(inst, true); } };
-}
-
-const rootNote = (state) => (state.unreadable ? t('无法读取配置文件，当前授权保持不变')
-  : state.settings_invalid ? (state.cleanup_pending ? t('配置无效，无法自动收回授权') : t('配置无效，当前授权保持不变'))
-    : state.cleanup_pending ? t('将在下次开机时收回') : state.blocked && !state.enabled ? T.menu.ksu : '');
-
-function rootAppItem(i, off) {
-  return {
-    label: T.menu.rootApp, icon: 'info', disabled: off, hint: off ? T.menu.taken : '',
-    async run() {
-      try {
-        const state = await api.get('/api/instances/' + i + '/app-root');
-        const installed = state?.manager_installed;
-        ui.toast({ title: installed == null ? t('无法确认 KernelSU 应用是否已安装') : installed ? t('KernelSU 应用已安装') : t('KernelSU 应用未安装') });
-      } catch (e) { ui.toastError(e); }
-    },
-  };
-}
-
-function rootItem(inst, i, off) {
-  const state = inst.next_app_root;
-  if (state.unreadable || state.settings_invalid) {
-    return { label: T.menu.rootOn, icon: 'lock', disabled: true, title: state.unreadable ? '' : t('请检查 modavd.toml 中 [guest] 下的 next_app_root') };
-  }
-  const enable = !state.enabled && !state.cleanup_pending;
-  const blocked = !!state.blocked && enable;
-  return {
-    label: enable ? T.menu.rootOn : T.menu.rootOff, icon: 'lock',
-    disabled: off || blocked, title: blocked ? t('请将 next_kernelsu 改为 on 或 auto，然后重新开机') : '',
-    run() {
-      const ok = h('button', { type: 'submit', class: 'btn btn-primary', text: enable ? t('允许') : inst.running ? t('收回并重启') : t('收回') });
-      const ctl = ui.openDialog({
-        title: enable ? t('允许应用申请 root 权限？') : t('收回 root 权限？'), cls: 'dlg-store', form: true,
-        body: h('div', { class: 'dlg-body' },
-          h('p', { class: 'store-q', text: label(inst) }),
-          h('p', { text: enable ? t('将在实例中安装 KernelSU 应用，请在其中选择要授权的应用')
-            : inst.running ? t('将收回已授予的全部 root 权限，并重启此实例，约需几分钟。请先保存游戏进度。') : t('将收回已授予的全部 root 权限') }),
-          enable && h('div', { class: 'note-box tone-warn' }, icon('alert'),
-            h('span', { text: t('获得 root 权限的应用可以读取和修改此实例中的全部数据') })),
-          !inst.running && h('p', { text: t('下次开机时生效') })),
-        actions: { ok },
-        onSubmit() { ctl.close(); return A.appRoot(i, enable); },
-      });
-    },
-  };
-}
-
-// Only classic gets the writable system from its bridge. With the store: 卸载 and 复制设备编号 (the running guest's, to
-// register it); after an install that failed half way (partial): 安装 to finish it and 卸载 to take it out.
-function storeItems(inst, i, off) {
-  const needsBridge = can(inst, 'bridge') && inst.bridge === 'off';
-  const add = { label: T.menu.shopIn, icon: 'plus', disabled: off || needsBridge,
-    hint: needsBridge ? T.menu.bridge : '', run: () => openPlayStore(i, 'install') };
-  const remove = { label: T.menu.shopOut, icon: 'x', disabled: off, run: () => openPlayStore(i, 'uninstall') };
-  if (inst.play_store) {
-    const online = inst.status === 'online';
-    return [remove, { label: T.menu.gsf, icon: 'copy', disabled: off || !online, hint: online ? '' : T.menu.on, run: () => openGSFID(i) }];
-  }
-  return inst.play_store_partial ? [add, remove] : [add];
-}
-
-// KernelSU: 启用 only where the root offers it (ksuOffered: its files are there, or the official module can be
-// downloaded). An instance that has KernelSU, even partly, keeps 停用 (the way back to the stock boot) whatever the root.
-function ksuItems(inst, i, off) {
-  const remove = { label: T.menu.ksuOff, icon: 'x', disabled: off, run: () => openKernelSU(i, 'uninstall') };
-  if (inst.kernelsu) {
-    return [{ label: T.menu.mods, icon: 'download', disabled: off, run: () => openKernelSUModules(i) }, remove];
-  }
-  const enable = ksuOffered() ? [{ label: T.menu.ksuOn, icon: 'plus', disabled: off, run: () => openKernelSU(i, 'install') }] : [];
-  return inst.kernelsu_partial ? [...enable, remove] : enable;
-}
-
-// The OpenGL ES version the instance reports (InstanceInfo.gles32). A change boots it cold once (gles32.js asks first); the
-// line lives in the execution bridge's writable system overlay, so without the bridge it cannot be raised. Going back stays
-// possible whatever the bridge says.
-function glesRow(inst, i, off) {
-  const on = !!inst.gles32;
-  const noBridge = !on && inst.bridge === 'off';
-  return { key: 'gles', icon: 'screen', label: T.page.gles, value: on ? '3.2' : '3.1', disabled: off || noBridge,
-    title: noBridge ? T.menu.bridge : off ? T.menu.taken : GLES32_NOTE, run: () => openGLES32(i, on ? 'off' : 'on') };
-}
+const rootNote = (state) => (state.unreadable ? T.root.unread : state.settings_invalid ? (state.cleanup_pending ? T.root.wrongLeft : T.root.wrong)
+  : state.blocked ? T.menu.ksu : state.cleanup_pending ? T.root.leftNote : ''); // without KernelSU no start takes anything back
 
 // ---- the two buttons at the end
 

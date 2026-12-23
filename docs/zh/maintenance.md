@@ -111,7 +111,7 @@ Google 的 `adb`（`platform-tools 37.0.1`）和系统镜像受《Android SDK �
    - `modavd playstore <i> uninstall`：停用商店、移除更新与文件、冷启动后恢复占位应用。安装商店后须先卸载商店才能卸载执行桥。
    - 若安装中途失败且无法完全回滚，状态会标记为 `partial`，可再执行 `install` 补全或 `uninstall` 移除。
 3. **未认证设备处理**：
-   - 实例未通过 Play 保护认证时，在线执行 `modavd playstore <i> gsfid`（或在管理器的实例设置中点击「Play 商店 → 复制设备编号（GSF ID）」），获取十进制 / 十六进制 ID 后前往 <https://www.google.com/android/uncertified/> 登记。若提示 `no_gsf_id`，请保持联网等待 1–2 分钟重试。
+   - 实例未通过 Play 保护认证时，在线执行 `modavd playstore <i> gsfid`获取十进制 / 十六进制 ID，然后前往 <https://www.google.com/android/uncertified/> 登记。也可以在管理器的实例设置中打开「Play 商店」，按页面下方的步骤复制编号并打开登记页面。若提示 `no_gsf_id`，请保持联网等待 1–2 分钟重试。
    - 依赖 Play Integrity 的游戏多半无法通过校验（镜像为 userdebug 测试密钥）。
 
 ## KernelSU（实验）
@@ -131,6 +131,8 @@ Google 的 `adb`（`platform-tools 37.0.1`）和系统镜像受《Android SDK �
      modavd ksu 0 module remove <id> [--no-reboot]
      ```
   3. 异常恢复与卸载：运行 `modavd ksu 0 uninstall` 恢复原版启动（默认保留客体应用和数据）；加 `--purge --yes` 可同时清理受管理的 KernelSU 专用数据与管理应用（保留共享模块目录）。
+
+  以上操作也可以在管理器的实例设置中打开「KernelSU」完成：启用、查看和安装或卸载模块、停用。停用后仍可在此页面删除保留的 KernelSU 应用和授权记录。
 - **Windows 新引擎（Android 17）**：KernelSU 随整包提供，默认用于向 `adb shell` 提供 root。应用 Root 与关闭选项见[实例设置：应用 Root](instances.md#应用-root新引擎) 及 `modavd.toml` 的 `next_kernelsu`。
 - **Linux Next**：可选功能的组件目录与启用条件见 [Linux 指南](linux.md#机型和-arm64-转译)。
 

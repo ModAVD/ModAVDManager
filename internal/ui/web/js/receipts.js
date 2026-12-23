@@ -127,7 +127,9 @@ export function receiptOf(job, does) {
       return r.trim_confirmed ? freed(name, r.compact) : odd(bytesOf(r.compact) ? freed(name, r.compact).title : T.done.freedNot(name), T.done.freedLater);
     }
     case 'clone': return r.instance ? said(T.done.clone(label(r.instance)), { text: T.done.cloneNote, acts: [{ text: T.act.boot, run: () => does.start(r.instance.index) }], ms: 9000 }) : null;
-    case 'app-root': return r.cleanup_pending ? { tone: 'warn', title: T.done.rootLater(name) } : r.enabled ? said(T.done.root(name), { text: T.done.rootNote }) : said(T.done.rootOff(name));
+    case 'app-root':
+      if (r.cleanup_pending) return r.blocked ? odd(T.done.rootLeft(name), T.root.blocked) : { tone: 'warn', title: T.done.rootLater(name) };
+      return r.enabled ? said(T.done.root(name), { text: T.done.rootNote }) : said(T.done.rootOff(name));
     case 'playstore-install': return r.installed ? said(T.done.shop(name), { text: T.done.shopNote, ms: 12000 }) : odd(T.done.shopPart(name), T.done.shopPartNote);
     case 'playstore-uninstall': return r.state === 'absent' ? said(T.done.shopGone(name)) : odd(T.done.shopLeft(name), T.done.again);
     case 'playstore-import': case 'ksu-import': return said(r.skipped ? T.done.filesSame : T.done.files);

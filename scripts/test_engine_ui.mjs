@@ -205,9 +205,6 @@ async function card(inst, { preview = true, caps, check, manualAdvice, get, migr
     'proxy.js': { openProxy: noop, markOf: () => null },
     'zoom.js': zoomStub(),
     'panels.js': { openActivity: (job, inst) => activity.push([job, inst]), runCheck: noop },
-    'playstore.js': { openPlayStore: noop, openGSFID: noop },
-    'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
-    'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
   }, { document: { visibilityState: 'hidden', addEventListener: noop, getElementById: () => h('input') },
     IntersectionObserver: class { observe() {} unobserve() {} } });
   // where a blocked boot leads is wired by app.js in the page; here it is what the test collects
@@ -311,7 +308,7 @@ test('an instance with the Play image has its storage and a copy, no store to ad
   const on = await menu({ ...inst, status: 'online', running: true }, { caps });
   // their pages say what has to be done first (pane-disk.js, pane-clone.js)
   for (const m of [off, on]) for (const label of ['存储空间', '复制实例']) assert.ok(m.named(label) && !m.named(label).disabled);
-  for (const label of ['安装 Play 商店', '卸载 Play 商店', '启用 KernelSU',
+  for (const label of ['Play 商店', 'KernelSU',
     '执行桥\u2060', 'OpenGL ES 版本', '应用代理']) {
     assert.equal(off.labels.includes(label), false, label);
     assert.equal(on.labels.includes(label), false, label);
@@ -335,52 +332,15 @@ test('keymap management falls back to the previous menu flag only for older engi
   }
 });
 
-test('only next offers app root and asks about both risks before enabling it', async () => {
-  const entry = '允许应用申请 root 权限';
-  const statusEntry = '检查 KernelSU 应用';
-  const classic = await menu({});
-  assert.equal(classic.named(entry), undefined);
-  assert.equal(classic.named(statusEntry), undefined);
-  const show = (state, get) => menu({ engine: 'next', next_app_root: state }, { caps: NEXT_CAPS, get });
-  assert.equal((await show({ blocked: true })).named(entry).disabled, true);
-  const m = await show({ enabled: false });
-  m.named(entry).run();
-  assert.equal(m.posts.length, 0);
-  const d = m.dialogs[0];
-  assert.match(d.body.textContent, /可以读取和修改此实例中的全部数据/);
-  assert.match(d.body.textContent, /KernelSU 应用.*选择要授权的应用/);
-  await d.onSubmit();
-  assert.deepEqual(m.posts, [{ path: '/api/instances/3/app-root', body: { enabled: true } }]);
-  const on = await show({ enabled: true });
-  const off = on.named('收回 root 权限');
-  off.run();
-  assert.match(on.dialogs[0].body.textContent, /将收回已授予的全部 root 权限/);
-  // The status entry reports what the backend says, including "unknown" when adb could not answer.
-  for (const [installed, text] of [[true, 'KernelSU 应用已安装'], [false, 'KernelSU 应用未安装'], [undefined, '无法确认 KernelSU 应用是否已安装']]) {
-    const q = await show({ enabled: false }, async () => ({ manager_installed: installed }));
-    await q.named(statusEntry).run();
-    assert.deepEqual(q.gets, ['/api/instances/3/app-root']);
-    assert.equal(q.toasts.at(-1).title, text);
-  }
-  // An unreadable state file keeps the real grants: no switch-off that can only fail.
-  const bad = await show({ enabled: true, unreadable: true });
-  assert.equal(bad.named('收回 root 权限'), undefined);
-  assert.equal(bad.named(entry).disabled, true);
-  assert.match(bad.named(entry).note, /无法读取配置文件，当前授权保持不变/);
-  const pending = await show({ cleanup_pending: true, settings_invalid: true });
-  assert.equal(pending.named(entry).disabled, true);
-  assert.match(pending.named(entry).note, /无法自动收回授权/);
-  assert.match(pending.named(entry).title, /next_app_root/);
-  const invalid = await show({ settings_invalid: true });
-  assert.match(invalid.named(entry).note, /当前授权保持不变/);
+test('only next offers app root', async () => {
+  assert.equal((await menu({})).named('应用 root 权限'), undefined);
+  assert.equal((await menu({ engine: 'next', next_app_root: { enabled: false } }, { caps: NEXT_CAPS })).named('应用 root 权限').page, 'root');
 });
 
 test('a classic instance has every entry (no caps, preview on or off)', async () => {
   for (const preview of [true, false]) {
-    const off = await menu({ status: 'offline', running: false, bridge: 'off' }, { preview });
-    assert.equal(off.named('安装 Play 商店').disabled, true);
     const m = await menu({ status: 'offline', running: false, bridge: 'installed' }, { preview });
-    for (const kept of ['安装 Play 商店', '启用 KernelSU', 'OpenGL ES 版本', '存储空间', '按键映射', '应用代理', '实例信息']) {
+    for (const kept of ['Play 商店', 'KernelSU', 'OpenGL ES 版本', '存储空间', '按键映射', '应用代理', '实例信息']) {
       assert.ok(m.labels.includes(kept), `${kept} (preview ${preview})`);
     }
   }
@@ -566,35 +526,6 @@ test('the boot gate is each engine\'s own: only the failing engine is blocked', 
     const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
     assert.equal(n.c.acts.power, nextReady ? 'start' : 'gate', `next ${classicReady}/${nextReady}`);
   }
-});
-
-test('the entry of the bridge follows the selected engine, even with an older mixed-root summary', async () => {
-  for (const [classicReady, nextReady] of [[true, false], [false, true], [false, false]]) {
-    for (const kind of ['classic', 'next']) {
-      const next = kind === 'next';
-      const inst = { engine: kind, bridge_recovery: true };
-      const caps = next ? { ...BOOT_CAPS, bridge: true } : undefined;
-      const isReady = next ? nextReady : classicReady;
-      // Test both the old all-engines summary and the new any-engine summary.
-      for (const ready of new Set([classicReady && nextReady, classicReady || nextReady])) {
-        const check = { ...CHECK({ classicReady, nextReady }), ready };
-        const m = await card(inst, { caps, check });
-        const action = m.entries().find((x) => x.key === 'bridge');
-        assert.ok(action, kind);
-        assert.equal(action.disabled, !isReady, JSON.stringify([kind, classicReady, nextReady, ready]));
-        action.run();
-        assert.equal(m.dialogs.length, isReady ? 1 : 0);
-        assert.deepEqual(m.opened, isReady ? [] : ['components']);
-        assert.deepEqual(m.posts, [], 'no recovery request before confirmation');
-      }
-    }
-  }
-});
-
-test('bridge recovery keeps the root gate for older back ends without engine checks', async () => {
-  const m = await card({ bridge_recovery: true }, { check: { ready: false } });
-  const action = m.entries().find((x) => x.key === 'bridge');
-  assert.ok(action?.disabled);
 });
 
 test('a common component missing blocks both engines', async () => {

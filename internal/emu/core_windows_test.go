@@ -6465,8 +6465,8 @@ func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !m.instanceInfo(ctx, in, nil, nil).KernelSU {
-		t.Fatal("InstanceInfo.KernelSU should be true after install")
+	if info := m.instanceInfo(ctx, in, nil, nil); !info.KernelSU || !info.KernelSUData {
+		t.Fatal("InstanceInfo.KernelSU and KernelSUData should be true after install")
 	}
 
 	// Uninstall removes ramdisk and clears metadata.
@@ -6478,8 +6478,9 @@ func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
 	if len(kernelSUTestLaunchArgs(t, m, i)) != 0 {
 		t.Fatal("expected no -ramdisk after uninstall")
 	}
-	if m.instanceInfo(ctx, in, nil, nil).KernelSU {
-		t.Fatal("InstanceInfo.KernelSU should be false after uninstall")
+	// what it put into the guest stays without --purge
+	if info := m.instanceInfo(ctx, in, nil, nil); info.KernelSU || !info.KernelSUPartial || !info.KernelSUData {
+		t.Fatal("InstanceInfo after uninstall should have only KernelSU's data")
 	}
 }
 
@@ -6594,12 +6595,20 @@ func TestKernelSURestoresEarlierBootAndPreservesSourceOnFailure(t *testing.T) {
 		}
 		return &StartResult{}, nil
 	}
-	if _, err := m.KernelSU(context.Background(), i, "install", false); errs.CodeOf(err) != errs.LaunchFailed {
-		t.Fatalf("install returned %v", err)
+	_, installErr := m.KernelSU(context.Background(), i, "install", false)
+	if errs.CodeOf(installErr) != errs.LaunchFailed || errs.DetailsOf(installErr)["kernelsu_restored"] != "true" {
+		t.Fatalf("install returned %v %v", installErr, errs.DetailsOf(installErr))
 	}
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != "old" || len(overrides) != 3 || overrides[0] == "" || overrides[0] != overrides[1] || overrides[2] != "" {
 		t.Fatalf("rollback: ramdisk %q, err %v, trial launches %v", got, err, overrides)
+	}
+	// a busy instance ends the install where it is: nothing was put back, and nothing may say so
+	ksuStart = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		return nil, errs.New(errs.Busy, "busy")
+	}
+	if _, err := m.KernelSU(context.Background(), i, "install", false); errs.CodeOf(err) != errs.Busy || errs.DetailsOf(err)["kernelsu_restored"] != "" {
+		t.Fatalf("busy install returned %v %v", err, errs.DetailsOf(err))
 	}
 }
 

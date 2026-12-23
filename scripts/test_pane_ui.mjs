@@ -372,7 +372,7 @@ test('Android 14: KernelSU, Play Store and OpenGL ES instead of what only the ne
   await change(0, { kernelsu: true, play_store: true, gles32: true });
   assert.deepEqual(['KernelSU', 'Play 商店', 'OpenGL ES 版本'].map(value), ['已启用', '已安装', '3.2']);
   await change(0, { kernelsu: false, kernelsu_partial: true, play_store: false, play_store_partial: true });
-  assert.deepEqual(['KernelSU', 'Play 商店'].map(value), ['未完全启用', '安装不完整']);
+  assert.deepEqual(['KernelSU', 'Play 商店'].map(value), ['未启用', '安装不完整']);
   await change(0, ON);
   S.proxyMarks = { 0: { index: 0, tone: 'err', text: 'x' } };
   await change(0, {});
@@ -403,9 +403,9 @@ test('only where the manager, the root and the instance have it', async () => {
   // KernelSU: only where its files are or can be had; an instance that has it keeps the way back
   S.components = null;
   assert.deepEqual(systemRows(inst(0)).map((x) => x.key), ['play', 'gles', 'info']);
-  assert.deepEqual(systemRows(inst(0, { kernelsu: true })).find((x) => x.key === 'ksu').items.map((x) => x.label), ['安装 KernelSU 模块', '停用 KernelSU']);
+  assert.deepEqual([{ kernelsu: true }, { kernelsu_partial: true }].map((x) => systemRows(inst(0, x)).find((r) => r.key === 'ksu')?.value), ['已启用', '未启用']);
   // the bridge: only where there is something to do about it
-  assert.deepEqual([{}, { bridge_recovery: true }].map((x) => systemRows(inst(0, x)).find((r) => r.key === 'bridge')?.value), [undefined, '更新失败']);
+  assert.deepEqual([{}, { bridge_recovery: true }, { bridge: 'off' }].map((x) => systemRows(inst(0, x)).find((r) => r.key === 'bridge')?.value), [undefined, '更新失败', '已停用']);
   assert.deepEqual(['off', 'installed'].map((bridge) => systemRows(next(0, { bridge })).find((r) => r.key === 'bridge')?.value), [undefined, '已启用']);
 });
 
@@ -1094,16 +1094,10 @@ test('删除 on a card asks in a dialog with the same words: there the panel can
 });
 
 // ---- what leads somewhere
-test('one action behind a row is done at once, several are picked from a menu', async () => {
+test('several actions behind a button are picked from a menu', async () => {
   await show(inst(0, { play_store: true }));
   openPane({ id: 0 });
   await settle();
-  await click(line('Play 商店'));
-  const menu = document.body.querySelector('.menu');
-  assert.deepEqual(menu.children.map((x) => [x.children[1].textContent, isOff(x)]), [['卸载 Play 商店', false], ['复制设备编号（GSF ID）', true]]);
-  assert.equal(line('Play 商店').getAttribute('aria-haspopup'), 'menu');
-  key(document.activeElement, 'Escape');
-  assert.equal(line('KernelSU').getAttribute('aria-haspopup'), null);
   await click(button('应用'));
   assert.deepEqual(document.body.querySelector('.menu').children.map((x) => x.textContent), ['安装 APK…开机后可用']);
   document.body.querySelector('.menu').children[0].focus();
@@ -1120,18 +1114,14 @@ test('what needs it on or off says so and does nothing', async () => {
   openPane({ id: 1 });
   await settle();
   assert.deepEqual([isOff(button('导入游戏')), button('导入游戏').title], [true, '开机后才能导入']);
-  // a row is off with the only action behind it, and says why
-  assert.deepEqual(systemRows(inst(2, { bridge: 'off' })).find((x) => x.key === 'play').items.map((x) => [x.disabled, x.hint]), [[true, '需要启用执行桥']]);
 });
 
 test('the root switch: what cannot be changed says why under its name', async () => {
   const root = (state) => systemRows(next(0, { next_app_root: state })).find((x) => x.key === 'root');
-  assert.deepEqual([root({ enabled: true }).value, root({ enabled: true }).items[0].label, root({ enabled: true }).note], ['已开启', '收回 root 权限', '']);
-  assert.deepEqual([root({ blocked: true }).note, root({ blocked: true }).items[0].disabled], [T.menu.ksu, true]);
-  assert.deepEqual([root({ unreadable: true, enabled: true }).value, root({ unreadable: true }).items[0].disabled], ['', true]);
+  assert.deepEqual([root({ enabled: true }).value, root({ enabled: true }).page, root({ enabled: true }).note], ['已开启', 'root', '']);
+  assert.deepEqual([root({ blocked: true }).note, root({ unreadable: true, enabled: true }).value], [T.menu.ksu, '']);
   assert.match(root({ unreadable: true }).note, /当前授权保持不变/);
   assert.match(root({ settings_invalid: true, cleanup_pending: true }).note, /无法自动收回授权/);
-  assert.match(root({ settings_invalid: true }).items[0].title, /next_app_root/);
   assert.match(root({ cleanup_pending: true }).note, /下次开机时收回/);
   await show(next(0, { next_app_root: { blocked: true } }));
   openPane({ id: 0 });

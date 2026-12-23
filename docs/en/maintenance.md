@@ -111,7 +111,7 @@ The Classic Google APIs image omits the Play Store. Five files (Store, Google-si
    - `modavd playstore <i> uninstall`: Disables the Store, removes updates and added files, cold-boots, and restores the placeholder. Uninstall the Store before uninstalling the execution bridge.
    - If installation fails partway and cannot roll back completely, status becomes `partial`; rerun `install` to finish or `uninstall` to remove.
 3. **Uncertified device registration**:
-   - If signing in reports an uncertified device, run `modavd playstore <i> gsfid` online (or **Play Store → Copy the device ID (GSF ID)** in the instance settings of the manager) to obtain decimal/hex IDs, then register at <https://www.google.com/android/uncertified/>. If `no_gsf_id` is returned, wait 1–2 minutes online and retry.
+   - If signing in reports an uncertified device, run `modavd playstore <i> gsfid` online to obtain decimal/hex IDs, then register at <https://www.google.com/android/uncertified/>. Or open **Play Store** in the instance settings of the manager and follow the steps at the bottom, which copy the ID and open the registration page. If `no_gsf_id` is returned, wait 1–2 minutes online and retry.
    - Games enforcing Play Integrity usually fail because the image is a `userdebug` build with test keys.
 
 ## KernelSU (experimental)
@@ -131,6 +131,8 @@ The Classic Google APIs image omits the Play Store. Five files (Store, Google-si
      modavd ksu 0 module remove <id> [--no-reboot]
      ```
   3. Recover or remove: Run `modavd ksu 0 uninstall` to restore stock boot (keeps guest apps and data by default). Pass `--purge --yes` to remove managed KernelSU data and the Manager app while preserving the shared module directory.
+
+  All of this is also under **KernelSU** in the instance settings of the manager: enable it, list, install or uninstall modules, and turn it off. Once it is off, the KernelSU app and grants that were kept can still be deleted there.
 - **Windows Next engine (Android 17)**: KernelSU is bundled with the full package and enabled by default to give `adb shell` root access. See [App Root](instances.md#app-root-next-engine) and `next_kernelsu` in `modavd.toml`.
 - **Linux Next**: The [Linux guide](linux.md#device-profiles-and-arm64-translation) lists the files and requirements for optional features.
 

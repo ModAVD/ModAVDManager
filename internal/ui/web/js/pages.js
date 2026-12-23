@@ -9,6 +9,11 @@ import { info } from './pane-info.js';
 import { log } from './pane-log.js';
 import { create } from './pane-create.js';
 import { batch } from './pane-batch.js';
+import { root } from './pane-root.js';
+import { ksu } from './pane-ksu.js';
+import { play } from './pane-play.js';
+import { gles } from './pane-gles.js';
+import { bridge } from './pane-bridge.js';
 
 export const PAGES = {
   inst: settings,
@@ -20,4 +25,9 @@ export const PAGES = {
   'inst.log': log,
   new: create,
   batch,
+  'inst.root': root,
+  'inst.ksu': ksu,
+  'inst.play': play,
+  'inst.gles': gles,
+  'inst.bridge': bridge,
 };

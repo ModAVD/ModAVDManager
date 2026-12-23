@@ -27,9 +27,6 @@ async function harness() {
     'proxy.js': { openProxy: noop, markOf: noop },
     'zoom.js': zoomStub(),
     'panels.js': { openActivity: noop, runCheck: noop },
-    'playstore.js': { openPlayStore: noop, openGSFID: noop },
-    'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
-    'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
     'land.js': { landscape: noop },
   };
   async function load(name) {
@@ -265,9 +262,6 @@ async function pageHarness({ nextCaps, diagnostics = true, running = true, get, 
     // where 问题反馈 is opened at: [job, inst] (a task id; an instance number for a 新建失败 with no task)
     'panels.js': { openActivity: (job, inst) => activity.push([job ?? null, inst ?? null]), runCheck: noop },
     'delete.js': { openDelete: act('openDelete') },
-    'playstore.js': { openPlayStore: noop, openGSFID: noop },
-    'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
-    'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
   };
   async function load(name) {
     if (cache.has(name)) return cache.get(name);

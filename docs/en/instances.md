@@ -123,7 +123,7 @@ The execution bridge applies only to listed games (other apps use the default tr
 ### Recovery
 
 - **Interrupted cold boot**: After files are installed, if a port conflict or WHPX access denial interrupts the cold boot, fix the issue and run `modavd start <i>` to verify the new version without reinstalling.
-- **Restore previous overlays**: Shut down normally and click **Execution bridge** in the instance settings, or run `modavd bridge <i> restore`. App data, Play Store and GLES settings are kept. Automatic updates pause for that payload until it changes.
+- **Restore previous overlays**: Shut down normally and open **Execution bridge** in the instance settings and click **Restore**, or run `modavd bridge <i> restore`. App data, Play Store and GLES settings are kept. Automatic updates pause for that payload until it changes.
 - **Missing or corrupt backup**: Back up the instance yourself first. To keep the current overlays, shut down and run `modavd bridge <i> keep-current`. It boots windowed and clears recovery metadata only if the bridge matches a complete old or new version.
 
 ### Recovering the package installer
@@ -143,14 +143,15 @@ Experimental (Classic engine instances with the execution bridge):
 - **Requirements**: Without the execution bridge it fails with `not_ready` (`reason: gles32_no_bridge`). You cannot run `bridge <i> uninstall` until `gles32 <i> off`. `on` / `off` perform one cold boot and verify the reported value.
 - **Play Store cache**: Clear Google Play Store storage inside Android (**Settings → Apps → Google Play Store → Storage**; your account stays signed in) so the store re-evaluates compatibility.
 
-Recorded as `instances.<i>.gles32`; in the manager, click **OpenGL ES version** in the instance settings to change it.
+Recorded as `instances.<i>.gles32`; in the manager, open **OpenGL ES version** in the instance settings to change it.
 
 ## App Root (Next engine)
 
 Windows Next engine (Android 17 Google Play) loads KernelSU by default so `adb shell` has root, while keeping app root disabled.
 
 - Manage via `modavd app-root <i> on|off|auto|status` (`auto` currently means `off`), or set `next_app_root = true|false` under `[guest]` in `modavd.toml`.
-- `on` installs the official KernelSU Manager app so you can grant root per app; `off` removes the Manager, clears grants and restarts. Changes apply at the next boot.
+- `on` installs the official KernelSU Manager app so you can grant root per app; `off` removes the Manager, clears grants and restarts. While the instance is off, changes apply at the next boot.
+- Or open **Root access for apps** in the instance settings of the manager; while the instance runs it also shows whether the KernelSU app is installed.
 
 > [!WARNING]
 > Apps granted root can read and write all instance data, and some games may detect the KernelSU Manager and refuse to run or penalize the account.

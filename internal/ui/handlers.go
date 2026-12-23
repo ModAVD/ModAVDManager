@@ -498,14 +498,18 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	var dir string
 	switch body.What {
-	case "homepage":
-		// Only the fixed project URL may reach the default browser.
+	case "homepage", "uncertified":
+		// a fixed address, never one the page names
+		url := homepageURL
+		if body.What == "uncertified" {
+			url = emu.PlayStoreUncertifiedURL // where a GSF ID is registered
+		}
 		if !homepage {
-			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持在浏览器里打开主页"))
+			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持在浏览器里打开网页"))
 			return
 		}
-		if err := s.openPath(homepageURL); err != nil {
-			writeError(w, errs.Wrap(errs.Internal, err, "在默认浏览器里打开 "+homepageURL+" 失败: "+err.Error()))
+		if err := s.openPath(url); err != nil {
+			writeError(w, errs.Wrap(errs.Internal, err, "在默认浏览器里打开 "+url+" 失败: "+err.Error()))
 			return
 		}
 		writeJSON(w, http.StatusOK, struct{}{})
@@ -550,7 +554,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		dir = filepath.Dir(zip)
 	default:
-		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、pictures、collect-info 或 homepage（给的是 %q）", body.What))
+		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、pictures、collect-info、homepage 或 uncertified（给的是 %q）", body.What))
 		return
 	}
 	if err := s.openPath(dir); err != nil {

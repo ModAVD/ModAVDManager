@@ -270,7 +270,7 @@ export const diskReclaim = (i, yes, onErr) => run(i, 'disk-reclaim', { yes }, on
 // 复制实例 (clone): copies the shut-down instance whole into a new one (minutes for a large data disk); the new one shows up when done
 export const clone = (i, title, onErr) => run(i, 'clone', { title }, onErr);
 
-// 补全 / 移除 Google Play 商店 (action install | uninstall): a job that boots the instance cold once (playstore.js asks first)
+// 补全 / 移除 Google Play 商店 (action install | uninstall): a job that boots the instance cold once (pane-play.js asks first)
 export const playStore = (i, action, onErr) => run(i, 'playstore-' + action, {}, onErr);
 
 export const appRoot = (i, enabled) => run(i, 'app-root', { enabled });
@@ -285,7 +285,7 @@ export async function ksuModuleInstall(i, files) {
 }
 export const ksuModuleRemove = (i, id) => run(i, 'ksu-modules/remove', { id });
 
-// 开启 / 关闭报告 GLES 3.2 (action on | off): a job that boots the instance cold once (gles32.js asks first)
+// 开启 / 关闭报告 GLES 3.2 (action on | off): a job that boots the instance cold once (pane-gles.js asks first)
 export const gles32 = (i, action, onErr) => run(i, 'gles32-' + action, {}, onErr);
 
 // 导出日志 of one instance; the task's end says where the file is (notify, collect-info)

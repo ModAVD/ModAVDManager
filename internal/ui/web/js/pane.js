@@ -13,6 +13,7 @@
 //   export const boss = {
 //     title: T.page.boss,                      or (inst) => text; the name of the instance is written behind it
 //     there: () => …,                          optional: false when there is nothing (any more) to show it for: the panel closes
+//     has: (inst) => true or false,            optional: false where the instance has no such page: it does not open
 //     open(ctx) { … return { body, foot, head, update, show, escape, close }; },
 //   };
 //
@@ -87,7 +88,8 @@ function fade() {
 
 export function openPane({ kind = 'inst', id = null, page = '', field = '' }, byKey = false) {
   const where = { kind, id, page };
-  if (!pages[keyOf(where)] || !allowed(where)) return false;
+  const to = pages[keyOf(where)];
+  if (!to || !allowed(where) || (kind === 'inst' && to.has && !to.has(instance(id)))) return false;
   if (!at || at.kind !== kind || at.id !== id || at.page !== page) put(where);
   if (field) view.show?.(field);
   else if (byKey) el.focus({ preventScroll: true });
