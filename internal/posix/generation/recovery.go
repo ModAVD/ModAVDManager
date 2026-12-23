@@ -11,13 +11,13 @@ import (
 )
 
 // The checkpoint is an independent candidate, never a second active pointer.
-func (s *Store) rollback(ctx context.Context, st *state) error {
+func (s *Store) rollback(ctx context.Context, st *state) (*pendingTrial, error) {
 	if st.Recovery != nil && st.Recovery.Attempts >= maxRecovery {
-		return ErrBlocked
+		return nil, ErrBlocked
 	}
 	cp, err := s.usableCheckpoint()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	choices := []*Ref{st.PreviousStable, st.LastKnownGood}
 	if cp != nil {
@@ -37,10 +37,11 @@ func (s *Store) rollback(ctx context.Context, st *state) error {
 		writeCtx := ctx
 		if check != nil {
 			if !errors.As(check, &evidence) || !evidence.valid() {
-				return check
+				return nil, check
 			}
 			writeCtx = context.WithoutCancel(ctx)
 		}
+		var created *pendingTrial
 		err = s.change(writeCtx, func(current *state) (bool, error) {
 			if current.RecordID != st.RecordID || current.Pending != nil {
 				return false, ErrStale
@@ -51,14 +52,18 @@ func (s *Store) rollback(ctx context.Context, st *state) error {
 			if check != nil {
 				current.Bad = append(current.Bad, fault{GenerationID: ref.ID, Source: "trial", Reason: string(evidence)})
 			} else {
-				current.Pending = &pendingTrial{OperationID: newID(), Kind: "rollback", Candidate: *ref}
+				created = &pendingTrial{OperationID: newID(), Kind: "rollback", Candidate: *ref}
+				current.Pending = created
 			}
 			return true, nil
 		})
+		if err != nil {
+			return nil, err
+		}
 		// Re-read all references and the budget on the next iteration.
-		return err
+		return created, nil
 	}
-	return ErrBlocked
+	return nil, ErrBlocked
 }
 
 // Preserve bad v1 bytes before replacing them. A document whose schema cannot
@@ -116,6 +121,9 @@ func (s *Store) rebuild(ctx context.Context) error {
 			return err
 		}
 	}
+	// This pending rollback is the only link to a recoverable selection
+	// in the rebuilt state. Treat it as inherited, even in this call:
+	// cancellation must leave it available for explicit recovery.
 	st := state{Schema: 1, RecordID: newID(), Bad: []fault{}, Recovery: &recoveryRound{RoundID: newID()},
 		Pending: &pendingTrial{OperationID: newID(), Kind: "rollback", Candidate: cp.LastKnownGood}}
 	data, err := json.Marshal(st)

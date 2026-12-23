@@ -7,18 +7,22 @@ package update
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
+	"unicode"
 
 	"modavd/internal/download"
 	"modavd/internal/errs"
@@ -36,6 +40,25 @@ const (
 	apiTimeout     = 15 * time.Second
 	maxAPIBytes    = 4 << 20
 	userAgentApp   = "ModAVDManager"
+	apiAttempts    = 3
+	apiContentType = 80
+)
+
+var apiRetryDelays = [...]time.Duration{time.Second, 2 * time.Second}
+
+const (
+	apiSourceGitHub = "GitHub"
+	apiSourceMirror = "Mirror 酱"
+
+	apiConnectionMessage    = "连接中断，请检查网络或代理"
+	apiTimeoutMessage       = "连接超时，请检查网络或代理"
+	apiDNSMessage           = "解析不了服务器的域名，请检查网络或代理"
+	apiCertificateMessage   = "服务器证书校验没通过，请检查系统时间或代理"
+	githubTooLargeResponse  = "GitHub 的响应超过 %d MiB"
+	mirrorTooLargeResponse  = "Mirror 酱的响应超过 %d MiB"
+	apiAttemptFailedMessage = "查询 %s 最新版本第 %d/%d 次失败：HTTP 状态码 %d，Content-Type：%s，已读 %d 字节；原因：%s"
+	apiRetryMessage         = "查询 %s 最新版本失败，%s 后重试（第 %d/%d 次尝试）"
+	apiQueryMessage         = "查询 %s 最新版本（代理类型：%s）"
 )
 
 var errGitHubToken = errs.New(errs.UpdateUnavailable, "GitHub token 无效或已过期").
@@ -103,6 +126,255 @@ func sourceError(format string, args ...any) *errs.Error {
 	return errs.Newf(errs.UpdateUnavailable, format, args...)
 }
 
+// apiReply is a complete HTTP response. Callers inspect its status and JSON; only apiGet retries.
+type apiReply struct {
+	status, attempts, bytesRead int
+	contentType                 string
+	body                        []byte
+}
+
+type apiFailure struct {
+	tooLarge                    bool
+	status, attempts, bytesRead int
+	contentType, reason         string
+	message                     string // for the user, "" for a plain interruption
+}
+
+// userMessage says what went wrong without any error text, address or URL.
+func (f *apiFailure) userMessage() string {
+	if f.message == "" {
+		return apiConnectionMessage
+	}
+	return f.message
+}
+
+// httpError reports whether the server did answer, with an error status: that status matters more than a broken body.
+func (f *apiFailure) httpError() bool { return f.status != 0 && !apiStatusOK(f.status) }
+
+func apiNetworkMessage(err error) string {
+	var cert *tls.CertificateVerificationError
+	var dns *net.DNSError
+	var network net.Error
+	switch {
+	case errors.As(err, &cert):
+		return apiCertificateMessage
+	case errors.As(err, &dns):
+		return apiDNSMessage
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout():
+		return apiTimeoutMessage
+	}
+	return apiConnectionMessage
+}
+
+// apiGet performs one API query with at most two retries. Every retry reuses the same request deadline, so slow
+// servers and backoff share the 15-second budget. A non-2xx response is a final answer even if its body breaks.
+func (u *Updater) apiGet(ctx context.Context, source string, client *http.Client,
+	newRequest func(context.Context) (*http.Request, error)) (*apiReply, *apiFailure) {
+	u.Log.Infof(apiQueryMessage, source, hostproxy.CurrentMode().Label())
+	ctx, cancel := context.WithTimeout(ctx, apiTimeout)
+	defer cancel()
+	var failed *apiFailure
+	for attempt := 1; attempt <= apiAttempts; attempt++ {
+		failed = nil
+		req, err := newRequest(ctx)
+		if err != nil {
+			failed = &apiFailure{attempts: attempt, contentType: "-", reason: "request: " + apiErrorTypes(err)}
+			u.warnAPIAttempt(source, failed)
+			return nil, failed
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			failed = &apiFailure{attempts: attempt, contentType: "-", reason: "transport: " + apiErrorTypes(err), message: apiNetworkMessage(err)}
+			if resp != nil {
+				failed.status, failed.contentType = resp.StatusCode, apiContentTypeName(resp.Header)
+				if resp.Body != nil {
+					_ = resp.Body.Close()
+				}
+				u.warnAPIAttempt(source, failed)
+				return nil, failed
+			}
+			u.warnAPIAttempt(source, failed)
+			if !u.waitAPIRetry(ctx, source, attempt) {
+				return nil, failed
+			}
+			continue
+		}
+		if resp.Body == nil {
+			failed = &apiFailure{status: resp.StatusCode, attempts: attempt, contentType: apiContentTypeName(resp.Header), reason: "response body missing"}
+			u.warnAPIAttempt(source, failed)
+			if !apiStatusOK(resp.StatusCode) || !u.waitAPIRetry(ctx, source, attempt) {
+				return nil, failed
+			}
+			continue
+		}
+		b, readErr := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes+1))
+		_ = resp.Body.Close()
+		failed = &apiFailure{status: resp.StatusCode, attempts: attempt, bytesRead: len(b), contentType: apiContentTypeName(resp.Header)}
+		if len(b) > maxAPIBytes {
+			failed.tooLarge = true
+			failed.reason = fmt.Sprintf("response exceeds %d bytes", maxAPIBytes)
+			u.warnAPIAttempt(source, failed)
+			return nil, failed
+		}
+		if readErr != nil {
+			failed.reason, failed.message = "body: "+apiErrorTypes(readErr), apiNetworkMessage(readErr)
+			u.warnAPIAttempt(source, failed)
+			if !apiStatusOK(resp.StatusCode) || !u.waitAPIRetry(ctx, source, attempt) {
+				return nil, failed
+			}
+			continue
+		}
+		return &apiReply{status: resp.StatusCode, attempts: attempt, bytesRead: len(b), contentType: failed.contentType, body: b}, nil
+	}
+	return nil, failed
+}
+
+func apiStatusOK(status int) bool { return status >= 200 && status <= 299 }
+
+// waitAPIRetry announces and performs one backoff, unless it would outlive the request budget.
+func (u *Updater) waitAPIRetry(ctx context.Context, source string, attempt int) bool {
+	if attempt >= apiAttempts || ctx.Err() != nil {
+		return false
+	}
+	delay := apiRetryDelays[attempt-1]
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
+		return false
+	}
+	u.Log.Warnf(apiRetryMessage, source, delay.String(), attempt+1, apiAttempts)
+	if u.apiWait != nil {
+		return u.apiWait(ctx, delay) == nil && ctx.Err() == nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return ctx.Err() == nil
+	}
+}
+
+func (u *Updater) warnAPIAttempt(source string, failed *apiFailure) {
+	u.Log.Warnf(apiAttemptFailedMessage, source, failed.attempts, apiAttempts, failed.status, failed.contentType, failed.bytesRead, failed.reason)
+}
+
+func (u *Updater) warnAPIReply(source string, reply *apiReply, reason string) {
+	u.warnAPIAttempt(source, &apiFailure{status: reply.status, attempts: reply.attempts, bytesRead: reply.bytesRead, contentType: reply.contentType, reason: reason})
+}
+
+// apiContentTypeName keeps an arbitrary server header on one short line in a diagnostic message.
+func apiContentTypeName(h http.Header) string {
+	if h == nil {
+		return "-"
+	}
+	return apiOneLine(h.Get("Content-Type"), apiContentType)
+}
+
+func apiOneLine(s string, limit int) string {
+	var b strings.Builder
+	space := false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			if b.Len() > 0 {
+				space = true
+			}
+			continue
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		if space {
+			b.WriteByte(' ')
+			space = false
+		}
+		b.WriteRune(r)
+	}
+	if b.Len() == 0 {
+		return "-"
+	}
+	chars := []rune(b.String())
+	if len(chars) > limit {
+		return string(chars[:limit]) + "..."
+	}
+	return string(chars)
+}
+
+// apiErrorTypes names transport error types and includes only whitelisted, address-free network metadata.
+// It never copies error text, addresses, URLs, tokens or a CDK.
+func apiErrorTypes(err error) string {
+	var types []string
+	for depth := 0; err != nil && depth < 8; depth++ {
+		types = append(types, apiErrorType(err))
+		next, ok := err.(interface{ Unwrap() error })
+		if !ok {
+			break
+		}
+		err = next.Unwrap()
+	}
+	return strings.Join(types, " -> ")
+}
+
+func apiErrorType(err error) string {
+	// Match only the sentinel node itself: wrapping errors keep their safe type metadata and unwrap to this label.
+	switch err {
+	case io.ErrUnexpectedEOF:
+		return "unexpected EOF"
+	case io.EOF:
+		return "EOF"
+	case context.DeadlineExceeded:
+		return "context deadline exceeded"
+	case context.Canceled:
+		return "context canceled"
+	}
+	switch typed := err.(type) {
+	case *net.OpError:
+		if apiSafeNetOp(typed.Op) {
+			return fmt.Sprintf("%T(op=%s)", typed, typed.Op)
+		}
+	case *os.SyscallError:
+		if apiSafeSyscall(typed.Syscall) {
+			return fmt.Sprintf("%T(syscall=%s)", typed, typed.Syscall)
+		}
+	case syscall.Errno:
+		return fmt.Sprintf("%T(errno=%d)", err, uint64(typed))
+	}
+	return fmt.Sprintf("%T", err)
+}
+
+func apiSafeNetOp(op string) bool {
+	switch op {
+	case "dial", "read", "write":
+		return true
+	}
+	return false
+}
+
+func apiSafeSyscall(name string) bool {
+	switch name {
+	case "connect", "connectex", "read", "recvfrom", "recvmsg", "write", "sendto", "sendmsg",
+		"wsarecv", "wsarecvfrom", "wsarecvmsg", "wsasend", "wsasendto", "wsasendmsg":
+		return true
+	}
+	return false
+}
+
+// jsonErrorSummary reports the type and position of a JSON decode error, never the response text in it.
+func jsonErrorSummary(err error) string {
+	var syntax *json.SyntaxError
+	if errors.As(err, &syntax) {
+		return fmt.Sprintf("json.SyntaxError offset=%d", syntax.Offset)
+	}
+	var kind *json.UnmarshalTypeError
+	if errors.As(err, &kind) {
+		field := kind.Field
+		if field == "" {
+			field = "<root>"
+		}
+		return fmt.Sprintf("json.UnmarshalTypeError field=%s type=%s offset=%d", apiOneLine(field, apiContentType), kind.Type.String(), kind.Offset)
+	}
+	return fmt.Sprintf("%T", err)
+}
+
 func (u *Updater) client() *http.Client {
 	if u.httpClient == nil {
 		return download.NewHTTPClient(0)
@@ -148,33 +420,50 @@ func (u *Updater) githubClient(endpoint, token, accept string, rejected *atomic.
 	return &client
 }
 
+func githubStatusError(status int) *errs.Error {
+	hint := ""
+	if status == http.StatusForbidden || status == http.StatusTooManyRequests {
+		hint = "，可能是查询次数超过了 GitHub 的限制，稍后再试"
+	}
+	return sourceError("GitHub 返回 HTTP %d%s", status, hint)
+}
+
 func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	api := u.githubAPI
 	if api == "" {
 		api = githubAPI
 	}
-	ctx, cancel := context.WithTimeout(ctx, apiTimeout)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, api, nil)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", download.UserAgent())
-	req.Header.Set("Accept-Encoding", "identity")
 	token := u.settings().githubToken
 	var rejected atomic.Bool
-	resp, err := u.githubClient(githubAPI, token, "application/vnd.github+json", &rejected).Do(req)
-	if err != nil {
-		return nil, sourceError("连不上 GitHub（%s）", download.NetError(err, "")).WithAdvice(hostproxy.Advice())
-	}
-	defer resp.Body.Close()
+	client := u.githubClient(githubAPI, token, "application/vnd.github+json", &rejected)
+	reply, failed := u.apiGet(ctx, apiSourceGitHub, client, func(ctx context.Context) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, api, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", download.UserAgent())
+		req.Header.Set("Accept-Encoding", "identity")
+		return req, nil
+	})
 	if rejected.Load() {
+		if failed == nil {
+			u.warnAPIReply(apiSourceGitHub, reply, "HTTP 401: saved token rejected")
+		}
 		return nil, errGitHubToken
 	}
-	if resp.StatusCode != http.StatusOK {
-		hint := ""
-		if resp.StatusCode == 403 || resp.StatusCode == 429 {
-			hint = "，可能是查询次数超过了 GitHub 的限制，稍后再试"
+	if failed != nil {
+		if failed.tooLarge {
+			return nil, sourceError(githubTooLargeResponse, maxAPIBytes>>20).WithAdvice(hostproxy.Advice())
 		}
-		return nil, sourceError("GitHub 返回 HTTP %d%s", resp.StatusCode, hint)
+		if failed.httpError() {
+			return nil, githubStatusError(failed.status)
+		}
+		return nil, sourceError("%s", failed.userMessage()).WithAdvice(hostproxy.Advice())
+	}
+	if reply.status != http.StatusOK {
+		u.warnAPIReply(apiSourceGitHub, reply, "unexpected HTTP status")
+		return nil, githubStatusError(reply.status)
 	}
 	var body struct {
 		TagName string `json:"tag_name"`
@@ -188,12 +477,13 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 			Digest string `json:"digest"`
 		} `json:"assets"`
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes))
-	if err != nil || json.Unmarshal(b, &body) != nil {
+	if err := json.Unmarshal(reply.body, &body); err != nil {
+		u.warnAPIReply(apiSourceGitHub, reply, jsonErrorSummary(err))
 		return nil, sourceError("GitHub 返回的内容不是 JSON")
 	}
 	v, ok := ParseVersion(body.TagName)
 	if !ok {
+		u.warnAPIReply(apiSourceGitHub, reply, "invalid release tag")
 		return nil, sourceError("认不出最新版本的 tag: %q", body.TagName)
 	}
 	ver := strings.TrimPrefix(strings.TrimSpace(body.TagName), "v")
@@ -209,6 +499,7 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 			continue
 		}
 		if a.URL == "" || a.Size <= 0 {
+			u.warnAPIReply(apiSourceGitHub, reply, "incomplete release asset")
 			return nil, sourceError("GitHub 返回的附件信息不完整: %s", a.Name)
 		}
 		r.assetName, r.url, r.size = a.Name, a.URL, a.Size
@@ -218,6 +509,7 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 		}
 		return r, nil
 	}
+	u.warnAPIReply(apiSourceGitHub, reply, "release has no matching asset")
 	return nil, sourceError("%s 里没有本机（%s）能用的包 %s", r.tag, platform, name)
 }
 
@@ -260,38 +552,54 @@ func (u *Updater) mirrorLatest(ctx context.Context, cdk string, base *Version) (
 	if cdk != "" {
 		q.Set("cdk", cdk)
 	}
-	ctx, cancel := context.WithTimeout(ctx, apiTimeout)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(api, "/")+"/"+mirrorRID+"/latest?"+q.Encode(), nil)
-	req.Header.Set("User-Agent", download.UserAgent())
-	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := u.client().Do(req)
-	if err != nil {
-		return nil, &mirrorError{Msg: "连不上 Mirror 酱（" + download.NetError(err, cdk) + "）"}
+	endpoint := strings.TrimRight(api, "/") + "/" + mirrorRID + "/latest?" + q.Encode()
+	reply, failed := u.apiGet(ctx, apiSourceMirror, u.client(), func(ctx context.Context) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", download.UserAgent())
+		req.Header.Set("Accept-Encoding", "identity")
+		return req, nil
+	})
+	if failed != nil {
+		if failed.tooLarge {
+			return nil, &mirrorError{Msg: fmt.Sprintf(mirrorTooLargeResponse, maxAPIBytes>>20)}
+		}
+		if failed.httpError() {
+			return nil, &mirrorError{Msg: fmt.Sprintf("Mirror 酱 HTTP 响应异常: %d", failed.status)}
+		}
+		return nil, &mirrorError{Msg: failed.userMessage()}
 	}
-	defer resp.Body.Close()
 	var payload struct {
 		Code *json.RawMessage `json:"code"`
 		Msg  string           `json:"msg"`
 		Data json.RawMessage  `json:"data"`
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes))
-	if err != nil || json.Unmarshal(b, &payload) != nil {
-		return nil, &mirrorError{Msg: fmt.Sprintf("Mirror 酱的回答读不懂（HTTP %d）", resp.StatusCode)}
+	if err := json.Unmarshal(reply.body, &payload); err != nil {
+		u.warnAPIReply(apiSourceMirror, reply, jsonErrorSummary(err))
+		return nil, &mirrorError{Msg: fmt.Sprintf("Mirror 酱的回答读不懂（HTTP %d）", reply.status)}
 	}
 	code := 0
-	if payload.Code == nil || json.Unmarshal(*payload.Code, &code) != nil {
+	if payload.Code == nil {
+		u.warnAPIReply(apiSourceMirror, reply, "missing business code")
+		return nil, &mirrorError{Msg: "Mirror 酱响应 code 非整数"}
+	}
+	if err := json.Unmarshal(*payload.Code, &code); err != nil {
+		u.warnAPIReply(apiSourceMirror, reply, jsonErrorSummary(err))
 		return nil, &mirrorError{Msg: "Mirror 酱响应 code 非整数"}
 	}
 	if code != 0 {
+		u.warnAPIReply(apiSourceMirror, reply, fmt.Sprintf("business code %d", code))
 		msg, ok := mirrorMessages[code]
 		if !ok {
 			msg = fmt.Sprintf("错误码 %d", code)
 		}
 		return nil, &mirrorError{Code: code, Msg: msg}
 	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, &mirrorError{Msg: fmt.Sprintf("Mirror 酱 HTTP 响应异常: %d", resp.StatusCode)}
+	if !apiStatusOK(reply.status) {
+		u.warnAPIReply(apiSourceMirror, reply, "unexpected HTTP status")
+		return nil, &mirrorError{Msg: fmt.Sprintf("Mirror 酱 HTTP 响应异常: %d", reply.status)}
 	}
 	var d struct {
 		VersionName string  `json:"version_name"`
@@ -301,11 +609,13 @@ func (u *Updater) mirrorLatest(ctx context.Context, cdk string, base *Version) (
 		UpdateType  string  `json:"update_type"`
 		SHA256      *string `json:"sha256"`
 	}
-	if json.Unmarshal(payload.Data, &d) != nil {
+	if err := json.Unmarshal(payload.Data, &d); err != nil {
+		u.warnAPIReply(apiSourceMirror, reply, jsonErrorSummary(err))
 		return nil, &mirrorError{Msg: "Mirror 酱返回的数据不完整"}
 	}
 	v, ok := ParseVersion(d.VersionName)
 	if !ok {
+		u.warnAPIReply(apiSourceMirror, reply, "invalid release version")
 		return nil, &mirrorError{Msg: fmt.Sprintf("认不出 Mirror 酱上最新版本的版本号: %q", d.VersionName)}
 	}
 	mi := parseMachineLine(d.ReleaseNote, u.Log)
@@ -315,6 +625,7 @@ func (u *Updater) mirrorLatest(ctx context.Context, cdk string, base *Version) (
 		return r, nil
 	}
 	if d.Filesize == nil || *d.Filesize <= 0 {
+		u.warnAPIReply(apiSourceMirror, reply, "incomplete release asset")
 		return nil, &mirrorError{Msg: "Mirror 酱给了下载地址，但没给包的大小"}
 	}
 	r.url, r.size = d.URL, *d.Filesize
@@ -323,6 +634,7 @@ func (u *Updater) mirrorLatest(ctx context.Context, cdk string, base *Version) (
 	}
 	if d.UpdateType == "incremental" {
 		if base == nil {
+			u.warnAPIReply(apiSourceMirror, reply, "incremental update without base version")
 			return nil, &mirrorError{Msg: "Mirror 酱给了增量包，但请求没带当前版本"}
 		}
 		r.incremental, r.base = true, *base

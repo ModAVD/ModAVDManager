@@ -1,0 +1,34 @@
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_fp_scalar.inc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_fp_scalar.inc
+@@ -492,5 +492,5 @@
+       return;
+     }
+-    if (!host_platform::kHasFMA) {
++    if (ftype == 0b00 || !host_platform::kHasFMA) {
+       if (ftype == 0b00) {
+         EmitFmaSingle(PackFmaSingleArgs(rd, rn, rm, ra, o0 != o1, o1));
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_three_same.inc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_three_same.inc
+@@ -2335,5 +2335,5 @@
+         const bool is_double = (args.size & 1);
+         if (is_double && !args.q) { success_ = false; return; }
+-        if (!host_platform::kHasFMA) {
++        if (!is_double || !host_platform::kHasFMA) {
+           if (is_double) {
+             success_ = false;
+--- a/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_indexed.inc
++++ b/cpu_emulation/lite_translator/arm64_to_x86_64/lite_translator_simd_indexed.inc
+@@ -1174,5 +1174,5 @@
+     const bool needs_fma =
+         (args.opcode == Op::kFmla || args.opcode == Op::kFmls);
+-    if (needs_fma && !host_platform::kHasFMA) {
++    if (needs_fma && (args.size == 0b10 || !host_platform::kHasFMA)) {
+       if (args.size == 0b10) {
+         EmitFmaSingle(PackFmaSingleArgs(args.rd,
+@@ -1436,5 +1436,5 @@
+     }
+     const bool needs_fma = (args.opcode == Op::kFmla || args.opcode == Op::kFmls);
+-    if (needs_fma && !host_platform::kHasFMA) {
++    if (needs_fma && (args.size == 0b10 || !host_platform::kHasFMA)) {
+       if (args.size == 0b10) {
+         EmitFmaSingle(PackFmaSingleArgs(args.rd,

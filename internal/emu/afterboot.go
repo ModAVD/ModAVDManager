@@ -235,19 +235,22 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		return r, err
 	}
 
-	// Install only on a cold boot we launched with an explicit preset. Never
+	// Install only on a cold boot we launched with explicit settings. Never
 	// restart an adopted VM because its settings changed while it was running.
-	if mode == setupLaunched && launchWithProfile(inst, settings) {
+	if mode == setupLaunched && (launchWithProfile(inst, settings) || launchWithDigitalis(inst, settings)) {
 		if !running || m.bootStopped(i, p) {
 			return r, errBootStopped
 		}
-		restart, err := m.prepareStockProfile(ctx, inst)
+		restart, err := m.prepareStockModules(ctx, inst, settings)
 		if err != nil {
 			return r, err
 		}
 		if restart {
 			r.nextRestart = true
 			r.bootTraceReason = profileRestartReason
+			if launchWithDigitalis(inst, settings) {
+				r.bootTraceReason = digitalisRestartReason
+			}
 			return r, nil
 		}
 	}

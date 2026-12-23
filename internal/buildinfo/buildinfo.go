@@ -16,3 +16,8 @@ var Version = "0.55.0"
 //	   MCP start_instance's window has no default (omitted adopts either way); new fields window and
 //	   creation_progress.
 const Protocol = 2
+
+// HTTPAPIVersion is the version of the manager's HTTP API for other front ends (internal/ui/API.md, "版本和承诺"),
+// sent as api_version by GET /api/info. It is separate from Protocol, the command line's contract. Adding an endpoint,
+// a response field, an event or a job kind keeps it; bump it when a core or optional endpoint changes or goes away.
+const HTTPAPIVersion = 1

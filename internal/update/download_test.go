@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,14 +56,16 @@ func (f sourceTransport) RoundTrip(r *http.Request) (*http.Response, error) { re
 
 func TestMirrorAPIUsesSharedHeadersAndRedaction(t *testing.T) {
 	secret := "a b/+?CDK"
+	calls := 0
 	u := &Updater{httpClient: &http.Client{Transport: sourceTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
 		if r.URL.Query().Get("cdk") != secret || r.Header.Get("User-Agent") != "ModAVDManager/"+buildinfo.Version || r.Header.Get("Accept-Encoding") != "identity" {
 			t.Errorf("API headers or CDK not forwarded")
 		}
-		return nil, errors.New("transport echoed " + secret + " " + url.QueryEscape(secret))
-	})}}
+		return nil, errors.New("transport echoed " + secret + " a%20b%2F%2B%3FCDK at https://proxy.invalid:7890")
+	})}, apiWait: func(context.Context, time.Duration) error { return nil }}
 	_, err := u.mirrorLatest(context.Background(), secret, nil)
-	if err == nil || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), url.QueryEscape(secret)) || !strings.Contains(err.Error(), "***") {
+	if err == nil || err.Error() != apiConnectionMessage || calls != apiAttempts || strings.Contains(err.Error(), secret) {
 		t.Fatalf("unsafe API error: %v", err)
 	}
 }
