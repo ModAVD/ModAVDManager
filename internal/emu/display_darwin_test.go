@@ -14,9 +14,12 @@ import (
 	"time"
 
 	"modavd/internal/engine"
+	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/logx"
 	"modavd/internal/macos"
 	"modavd/internal/root"
+	"modavd/internal/windowrec"
 )
 
 func TestW2RecoverGrant(t *testing.T) {
@@ -106,7 +109,7 @@ func TestW2PreparingDeadline(t *testing.T) {
 				t.Fatalf("Attach=%d, Status=%d", attaches, polls)
 			}
 			if timeout == time.Second {
-				if !errors.Is(err, context.DeadlineExceeded) || commits != 0 {
+				if !errors.Is(err, context.DeadlineExceeded) || errs.CodeOf(windowFailure(err)) != errs.Timeout || commits != 0 {
 					t.Fatalf("expired grant: %v, commits=%d", err, commits)
 				}
 			} else if err != nil || polls != 30 || commits != 1 {
@@ -114,6 +117,22 @@ func TestW2PreparingDeadline(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestW2WindowFailure(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		code  string
+	}{
+		{context.DeadlineExceeded, errs.Timeout},
+		{context.Canceled, errs.Canceled},
+		{macos.ErrDisplayPeer, errs.LaunchFailed},
+	} {
+		err := windowFailure(errors.Join(errors.New("private detail"), tc.cause))
+		if errs.CodeOf(err) != tc.code || strings.Contains(err.Error(), "private detail") {
+			t.Fatalf("got %v, want %s without private details", err, tc.code)
+		}
+	}
 }
 
 func TestW2JournalBeforeCommit(t *testing.T) {
@@ -226,6 +245,64 @@ func displayTestLease(t *testing.T, m *Manager) root.NextLease {
 		t.Fatal(err)
 	}
 	return l
+}
+
+func TestW2RevokeWarning(t *testing.T) {
+	t.Setenv("MODAVD_NEXT_DISPLAY", "")
+	m := bootTestManager(t)
+	l := displayTestLease(t, m)
+	var warnings []string
+	m.Log = logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warnings = append(warnings, msg)
+		}
+	})
+	m.revokeNextDisplay(t.Context(), l)
+	if len(warnings) != 0 {
+		t.Fatal("unexpected warning for a headless instance")
+	}
+	self, ok := host.FindProcess(uint32(os.Getpid()))
+	if !ok {
+		t.Fatal("self")
+	}
+	rec := windowRecord{PID: self.PID, Created: self.Created, Protocol: 1, State: "active", Engine: string(engine.Next),
+		QemuPID: l.QEMU.PID, QemuCreated: l.QEMU.Created, BootID: l.BootID, LaunchID: l.LaunchID,
+		GrantRequestID: macos.DisplayID(), Rendezvous: macos.DisplayID()[:16], WindowSessionID: macos.DisplayID()}
+	if err := windowrec.WriteNext(m.Root, l.Instance, rec); err != nil {
+		t.Fatal(err)
+	}
+	m.revokeNextDisplay(t.Context(), l)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "display_unavailable") {
+		t.Fatal("missing warning for an unreachable holder")
+	}
+	for _, private := range []string{m.Root.Dir, rec.BootID, rec.LaunchID, rec.Rendezvous, rec.GrantRequestID, rec.WindowSessionID} {
+		if strings.Contains(warnings[0], private) {
+			t.Fatal("warning leaked session details")
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	m.retireExitedDisplay(ctx, l)
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatal("did not give the live display time to drain")
+	}
+	if got, ok := m.readNextDisplay(l.Instance); !ok || got != rec {
+		t.Fatal("unconfirmed revocation removed a live holder")
+	}
+	rec.Created++ // The recorded process incarnation is gone.
+	if err := windowrec.WriteNext(m.Root, l.Instance, rec); err != nil {
+		t.Fatal(err)
+	}
+	other := l
+	other.LaunchID = macos.DisplayID()
+	m.retireExitedDisplay(t.Context(), other)
+	if got, ok := m.readNextDisplay(l.Instance); !ok || got != rec {
+		t.Fatal("removed a record from another boot")
+	}
+	m.retireExitedDisplay(t.Context(), l)
+	if _, err := os.Lstat(windowrec.Path(m.Root, l.Instance)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("stale record after verified exit")
+	}
 }
 
 func TestW2ReserveRetry(t *testing.T) {

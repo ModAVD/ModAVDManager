@@ -65,7 +65,7 @@ func (c *command) usage() string {
 }
 
 func (c *command) usageAdvice() string {
-	if c.name == "window" && engine.Next.Runtime().UsesDisplaySession() {
+	if c.name == "window" && hasWindowDetach() {
 		return "用法：" + macWindowUsage
 	}
 	return "用法：" + c.usage()
@@ -1932,6 +1932,10 @@ func askComponentSource(c *cmdCtx, input io.Reader) (components.SourceSettings, 
 	return components.SaveSourceSettings(mirror, nil)
 }
 
+func hasWindowDetach() bool {
+	return engine.Next.Runtime().UsesDisplaySession() && emu.GameSessionsSupported()
+}
+
 func runWindow(c *cmdCtx) (any, error) {
 	i, err := parseIndex(c.inv.pos[0])
 	if err != nil {
@@ -1951,12 +1955,12 @@ func runWindow(c *cmdCtx) (any, error) {
 		visible = true
 	case "hide":
 	default:
-		if independent {
+		if hasWindowDetach() {
 			return nil, errs.Newf(errs.Usage, "第二个参数只能是 show、hide 或 detach，收到「%s」", c.inv.pos[1]).
-				WithAdvice(findCommand("window").usageAdvice())
+				WithAdvice("用法：" + macWindowUsage)
 		}
 		return nil, errs.Newf(errs.Usage, "第二个参数只能是 show 或 hide，收到「%s」", c.inv.pos[1]).
-			WithAdvice(findCommand("window").usageAdvice())
+			WithAdvice("用法：" + findCommand("window").usage())
 	}
 	m, err := c.mgr()
 	if err != nil {

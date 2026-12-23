@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -41,7 +42,7 @@ var (
 	errDisplayPending = errors.New("listener_pending")
 )
 
-// Display binds a verified local product pair. Only the random file label
+// Display names a local product pair. Only the random file label
 // goes to Launch Services. Neither the pins nor a workspace path go there.
 type Display struct {
 	bundle, manifest, pin string
@@ -134,6 +135,20 @@ func localDisplay() (Display, string, error) {
 	return Display{bundle, label, display}, manager, nil
 }
 
+// DisplayBinding resolves the local opt-in without scanning the bundle.
+// Launch checks the signature itself. For an existing holder, use Valid
+// before issuing a mutating command.
+func DisplayBinding() (Display, error) {
+	d, _, err := localDisplay()
+	return d, err
+}
+
+// Valid rejects a changed binding as well as a failed signature check.
+func (d Display) Valid() bool {
+	current, err := ConfiguredDisplay()
+	return err == nil && current == d
+}
+
 // ConfiguredDisplay revalidates the signed product when opening a session.
 func ConfiguredDisplay() (Display, error) {
 	d, manager, err := localDisplay()
@@ -146,7 +161,7 @@ func ConfiguredDisplay() (Display, error) {
 // DisplayStatus verifies the live holder in both directions. It does not
 // launch a bundle or grant access, so do not rescan the static app here.
 func DisplayStatus(ctx context.Context, p Process, key string, target DisplayTarget) (string, error) {
-	d, _, err := localDisplay()
+	d, err := DisplayBinding()
 	if err != nil {
 		return "", err
 	}
@@ -162,6 +177,31 @@ func displayAddress(dir, key string) (string, error) {
 		return "", ErrDisplayLength
 	}
 	return address, nil
+}
+
+// Some Launch Services versions add one process serial number before or
+// after the application arguments. Never skip arbitrary flags or values.
+func matchesDisplayArgs(args, want []string) bool {
+	if len(args) == len(want)+1 {
+		extra := args[len(args)-1]
+		if strings.HasPrefix(args[0], "-psn_") {
+			extra, args = args[0], args[1:]
+		} else {
+			args = args[:len(args)-1]
+		}
+		serial, ok := strings.CutPrefix(extra, "-psn_")
+		high, low, split := strings.Cut(serial, "_")
+		if !ok || !split {
+			return false
+		}
+		if _, err := strconv.ParseUint(high, 10, 32); err != nil {
+			return false
+		}
+		if _, err := strconv.ParseUint(low, 10, 32); err != nil {
+			return false
+		}
+	}
+	return slices.Equal(args, want)
 }
 
 // Launch returns a release function for the exact NSRunningApplication.
@@ -186,14 +226,17 @@ func (d Display) Launch(ctx context.Context, key string) (Process, func(bool), e
 	// Boot may have taken minutes since the initial capability check.
 	// Revalidate immediately before executing a new bundle. Never change
 	// to a different binding or repeat this check for an Active receipt.
-	if current, err := ConfiguredDisplay(); err != nil || current != d {
+	if !d.Valid() {
 		return Process{}, nil, ErrDisplayBinding
 	}
 	timeout := 10 * time.Second
 	if dl, ok := ctx.Deadline(); ok {
 		timeout = min(timeout, time.Until(dl))
 	}
-	if ctx.Err() != nil || timeout < time.Millisecond {
+	if err := ctx.Err(); err != nil {
+		return Process{}, nil, err
+	}
+	if timeout < time.Millisecond {
 		return Process{}, nil, context.DeadlineExceeded
 	}
 	a, b, c := C.CString(d.bundle), C.CString(key), C.CString(d.manifest)
@@ -203,6 +246,12 @@ func (d Display) Launch(ctx context.Context, key string) (Process, func(bool), e
 	var created C.uint64_t
 	var handle unsafe.Pointer
 	pid := C.mv_display_launch(a, b, c, C.int(timeout.Milliseconds()), &created, &handle)
+	if pid < 0 {
+		if err := ctx.Err(); err != nil {
+			return Process{}, nil, err
+		}
+		return Process{}, nil, context.DeadlineExceeded
+	}
 	if pid <= 0 || created == 0 || handle == nil {
 		return Process{}, nil, ErrDisplayBinding
 	}
@@ -214,7 +263,7 @@ func (d Display) Launch(ctx context.Context, key string) (Process, func(bool), e
 	if d.manifest != "" {
 		want = append(want, "--peer-manifest", d.manifest)
 	}
-	if err != nil || len(args) == 0 || !slices.Equal(args[1:], want) {
+	if err != nil || len(args) == 0 || !matchesDisplayArgs(args[1:], want) {
 		C.mv_display_finish(handle, created, 0)
 		return Process{}, nil, ErrDisplayBinding
 	}

@@ -73,12 +73,18 @@ func TestMacMissingDisplayStaysHeadless(t *testing.T) {
 func TestMacDisplayArguments(t *testing.T) {
 	t.Setenv("MODAVD_NEXT_DISPLAY", "")
 	for _, tc := range []struct{ action, want string }{
-		{"wrong", "detach"}, {"DETACH", "unsupported"},
+		{"", "show|hide"}, {"wrong", "show|hide"},
+		{"show", "display_unavailable"}, {"hide", "display_unavailable"}, {"DETACH", "display_unavailable"},
 	} {
 		var out, diagnostics bytes.Buffer
-		code := run(t.Context(), []string{"--root", t.TempDir(), "--json", "window", "0", tc.action},
-			strings.NewReader(""), &out, &diagnostics, defaultDeps())
-		if code == 0 || !strings.Contains(out.String(), tc.want) {
+		args := []string{"--root", t.TempDir(), "--json", "window", "0"}
+		if tc.action != "" {
+			args = append(args, tc.action)
+		}
+		code := run(t.Context(), args, strings.NewReader(""), &out, &diagnostics, defaultDeps())
+		result := out.String()
+		if code == 0 || !strings.Contains(result, tc.want) || strings.Contains(result, "detach") ||
+			(tc.want == "display_unavailable" && !strings.Contains(result, "unsupported")) {
 			t.Fatalf("%s: %d %s %s", tc.action, code, out.String(), diagnostics.String())
 		}
 	}

@@ -45,6 +45,26 @@ func TestW3DisplayIOError(t *testing.T) {
 	}
 }
 
+func TestW3DisplayLaunchArguments(t *testing.T) {
+	const serial = "-psn_0_1234"
+	want := []string{"--listen", "--rendezvous", "0123456789abcdef", "--peer-manifest", "fedcba9876543210"}
+	for _, args := range [][]string{want, append([]string{serial}, want...), append(want, serial)} {
+		if !matchesDisplayArgs(args, want) {
+			t.Fatalf("rejected valid launch %v", args)
+		}
+	}
+	for _, args := range [][]string{
+		nil, want[:3], append(want, "--lab"), append(want, "-psn_1_x"), append(want, "-psn__1"),
+		append(want, "-psn_0_4294967296"), append(append([]string{serial}, want...), serial),
+		{"--listen", "--rendezvous", want[2], serial, "--peer-manifest", want[4]},
+		{serial, "--listen", "--rendezvous", want[4], "--peer-manifest", want[2]},
+	} {
+		if matchesDisplayArgs(args, want) {
+			t.Fatalf("accepted changed launch %v", args)
+		}
+	}
+}
+
 func testDisplayEndpoint(t *testing.T) (*net.UnixListener, string, string) {
 	t.Helper()
 	root, err := userTemp()

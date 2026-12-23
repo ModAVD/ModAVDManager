@@ -148,7 +148,7 @@ int mv_display_launch(const char *bundle, const char *key, const char *manifest,
         [condition lock];
         while (!complete && [condition waitUntilDate:until]) {}
         abandoned = !complete;
-        int result = complete ? pid : 0;
+        int result = complete ? pid : -1; // distinguish timeout from a rejected launch
         *handle = launched;
         *created = start;
         [condition unlock];

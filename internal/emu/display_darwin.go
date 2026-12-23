@@ -18,18 +18,34 @@ import (
 	"modavd/internal/windowrec"
 )
 
-func windowFailure(err error) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return errs.Wrap(errs.Canceled, err, "已取消")
+func windowReason(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return errs.Timeout
+	case errors.Is(err, context.Canceled):
+		return errs.Canceled
 	}
-	reason := "window_control_failed"
 	for _, e := range []error{macos.ErrDisplayBinding, macos.ErrDisplayPeer, macos.ErrDisplayPath, macos.ErrDisplayLength, macos.ErrStaleSession} {
 		if errors.Is(err, e) {
-			reason = e.Error()
-			break
+			return e.Error()
 		}
 	}
+	return macos.ErrDisplayControl.Error()
+}
+
+func windowFailure(err error) error {
+	reason := windowReason(err)
+	switch reason {
+	case errs.Timeout:
+		return errs.Wrap(errs.Timeout, err, "等待 macOS 独立窗口响应超时")
+	case errs.Canceled:
+		return errs.Wrap(errs.Canceled, err, "已取消")
+	}
 	return errs.WithDetail(errs.New(errs.LaunchFailed, "未能确认 macOS 独立窗口，请检查窗口程序和本地签名配置"), errs.Reason, reason)
+}
+
+func displayUnavailable() error {
+	return errs.WithDetail(errs.New(errs.Unsupported, "未绑定 NextDisplay.app 或签名校验失败，请检查窗口程序和本地签名配置"), errs.Reason, macos.ErrDisplayBinding.Error())
 }
 
 func (m *Manager) readNextDisplay(i int) (windowRecord, bool) {
@@ -58,7 +74,11 @@ func displayCommand(ctx context.Context, d macos.Display, rec windowRecord, comm
 		id = macos.DisplayID()
 	}
 	target := macos.DisplayTarget{Session: rec.WindowSessionID, Launch: rec.LaunchID, Boot: rec.BootID}
-	return d.Call(ctx, displayProcess(rec), rec.Rendezvous, target, id, command, offer)
+	state, err := d.Call(ctx, displayProcess(rec), rec.Rendezvous, target, id, command, offer)
+	if err != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return state, err
 }
 
 // A lost reply is not a failed transaction. Ask the same holder, even
@@ -80,6 +100,9 @@ func (g displayGrant) run(ctx context.Context, fresh bool, phase, reveal string)
 			return err
 		}
 		state, err := g.call(cmd)
+		if done := ctx.Err(); done != nil {
+			return done
+		}
 		if err != nil {
 			failures++
 			if errors.Is(err, macos.ErrStaleSession) || errors.Is(err, macos.ErrDisplayPeer) || failures >= 3 {
@@ -300,12 +323,23 @@ func (m *Manager) openNextDisplay(ctx context.Context, i int, q host.Process, d 
 		return m.ADB.NextSession(ctx, i, q)
 	}, d.Launch)
 	if err != nil {
+		if ctx.Err() != nil {
+			return none, windowFailure(ctx.Err())
+		}
+		if reveal == "Reveal" && errors.Is(err, macos.ErrDisplayBinding) {
+			return none, displayUnavailable()
+		}
 		if r.offer == nil && !errors.Is(err, macos.ErrStaleSession) {
 			return none, err
 		}
 		return none, windowFailure(err)
 	}
 	defer m.releaseDisplay(i, r)
+	// A new window was checked at launch. For show on a live holder
+	// verify the same binding here, before sending any command.
+	if reveal == "Reveal" && r.offer == nil && !d.Valid() {
+		return none, displayUnavailable()
+	}
 	rec := r.rec
 	grant := displayGrant{
 		call: func(cmd string) (string, error) {
@@ -365,8 +399,53 @@ func (m *Manager) nextDisplayTarget(i int, q host.Process) (host.Process, bool, 
 	return displayProcess(rec), true, true
 }
 
-// Stop owns the stop and lease locks. A missing, newer or unreachable
-// display is never a reason to signal a PID or to bypass guest sync.
+// The stop and lease locks are held here. Only log stable reason codes.
+// A missing or unreachable display must never bypass guest sync.
+func (m *Manager) revokeNextDisplay(ctx context.Context, l root.NextLease) {
+	if _, err := m.endNextDisplay(ctx, l, "Revoke", nil); err != nil {
+		m.Log.Warnf("实例 %d 未能确认独立窗口撤权（%s），将继续核验并同步客体数据", l.Instance, windowReason(err))
+	}
+}
+
+// A display which missed Revoke can outlive QEMU by a few frames while
+// draining input. Stop still owns the verified lease. Give this exact
+// process a bounded grace period without holding the window lock.
+func (m *Manager) retireExitedDisplay(ctx context.Context, l root.NextLease) {
+	rec, ok := m.readNextDisplay(l.Instance)
+	if !ok || !displayMatches(rec, l) {
+		return
+	}
+	wait, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	p := displayProcess(rec)
+	for p.Alive() {
+		if !sleepOrDone(wait, 20*time.Millisecond) {
+			return
+		}
+	}
+	lock, ok, err := m.tryOperationLock(l.Instance, "window")
+	if err != nil || !ok {
+		return
+	}
+	defer lock.Unlock()
+	if current, ok := m.readNextDisplay(l.Instance); !ok || current != rec {
+		return
+	}
+	if err := m.clearExitedDisplay(rec, l); err != nil {
+		m.Log.Warnf("实例 %d 的独立窗口已退出，未能清理窗口记录", l.Instance)
+	}
+}
+
+// The window lock is held and the recorded process is gone. Check the
+// journal again after endpoint cleanup before removing it.
+func (m *Manager) clearExitedDisplay(rec windowRecord, l root.NextLease) error {
+	retireDisplay(rec, l)
+	if current, ok := m.readNextDisplay(l.Instance); ok && current == rec {
+		return os.Remove(windowrec.Path(m.Root, l.Instance))
+	}
+	return nil
+}
+
 func (m *Manager) endNextDisplay(ctx context.Context, l root.NextLease, cmd string, d *nextDisplay) (bool, error) {
 	i := l.Instance
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -385,6 +464,7 @@ func (m *Manager) endNextDisplay(ctx context.Context, l root.NextLease, cmd stri
 	}
 	p := displayProcess(rec)
 	had := p.Alive()
+	var revokeErr error
 	if had {
 		if d == nil {
 			d = configuredNextDisplay()
@@ -393,11 +473,17 @@ func (m *Manager) endNextDisplay(ctx context.Context, l root.NextLease, cmd stri
 			return false, macos.ErrDisplayBinding
 		}
 		state, err := displayCommand(ctx, *d, rec, cmd, nil)
+		if err == nil && (cmd == "Hide" && state != "Active" || cmd != "Hide" && state != "Closed") {
+			err = macos.ErrDisplayControl
+		}
 		if cmd == "Hide" {
 			return state == "Active", err
 		}
 		wait := 2 * time.Second
 		if err != nil {
+			if cmd == "Revoke" {
+				revokeErr = err
+			}
 			wait = 250 * time.Millisecond
 		}
 		deadline, _ := ctx.Deadline()
@@ -408,19 +494,16 @@ func (m *Manager) endNextDisplay(ctx context.Context, l root.NextLease, cmd stri
 			return false, macos.ErrDisplayControl
 		}
 	}
-	if current, ok := m.readNextDisplay(i); ok && rec == current {
-		retireDisplay(rec, l)
-		if err := os.Remove(windowrec.Path(m.Root, i)); err != nil {
-			return had, err
-		}
+	if err := m.clearExitedDisplay(rec, l); err != nil {
+		return had, err
 	}
-	return had, nil
+	return had, revokeErr
 }
 
 func (m *Manager) nextDisplayVisible(ctx context.Context, i int, cmd string) (*WindowResult, error) {
-	d := configuredNextDisplay()
-	if d == nil {
-		return nil, errs.New(errs.Unsupported, "当前平台暂不支持此操作")
+	d, err := macos.DisplayBinding()
+	if err != nil || cmd != "Reveal" && !d.Valid() {
+		return nil, displayUnavailable()
 	}
 	if _, err := m.instance(i); err != nil {
 		return nil, err
@@ -433,6 +516,9 @@ func (m *Manager) nextDisplayVisible(ctx context.Context, i int, cmd string) (*W
 	res := &WindowResult{Index: i, Visible: cmd == "Reveal"}
 	q, ok, err := m.qemuOf(i)
 	if err != nil || !ok {
+		if err == nil && res.Visible && !d.Valid() {
+			return nil, displayUnavailable()
+		}
 		return res, err
 	}
 	if res.Visible {
@@ -443,7 +529,7 @@ func (m *Manager) nextDisplayVisible(ctx context.Context, i int, cmd string) (*W
 			return nil, windowFailure(err)
 		}
 		defer lock.Unlock()
-		if _, err = m.openNextDisplay(ctx, i, q, *d, cmd); err != nil {
+		if _, err = m.openNextDisplay(ctx, i, q, d, cmd); err != nil {
 			return nil, err
 		}
 		res.Windows = 1
@@ -452,7 +538,7 @@ func (m *Manager) nextDisplayVisible(ctx context.Context, i int, cmd string) (*W
 		if !ok {
 			return nil, nextLeaseBusy(i)
 		}
-		had, err := m.endNextDisplay(ctx, l, cmd, d)
+		had, err := m.endNextDisplay(ctx, l, cmd, &d)
 		if err != nil {
 			return nil, windowFailure(err)
 		}

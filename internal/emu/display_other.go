@@ -20,9 +20,8 @@ func (*Manager) openNextDisplay(context.Context, int, host.Process, nextDisplay,
 func (*Manager) nextDisplayTarget(int, host.Process) (host.Process, bool, bool) {
 	return host.Process{}, false, true
 }
-func (*Manager) endNextDisplay(context.Context, root.NextLease, string, *nextDisplay) (bool, error) {
-	return false, nil
-}
+func (*Manager) revokeNextDisplay(context.Context, root.NextLease)   {}
+func (*Manager) retireExitedDisplay(context.Context, root.NextLease) {}
 func (*Manager) nextDisplayVisible(context.Context, int, string) (*WindowResult, error) {
 	return nil, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
 }
