@@ -348,7 +348,7 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 		// A regular Next module restart must preserve this boot's opt-out
 		// (or explicit request). A classic bridge restart still skips installation.
 		NoBridge: !opt.nextRestarted || opt.NoBridge, Headless: opt.nextRestarted && opt.Headless,
-		creating: opt.creating, nextRestarted: opt.nextRestarted, bootTraceReason: reason,
+		creating: opt.creating, nextRestarted: opt.nextRestarted, translatorGoogle: opt.translatorGoogle, bootTraceReason: reason,
 		nextBridgeAction: opt.nextBridgeAction, bridgeLocked: opt.bridgeLocked || opt.nextBridgeAction != "",
 		bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
 		prefetchPackage: opt.prefetchPackage})

@@ -104,6 +104,14 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			}
 			restart = restart || revoke
 		}
+		translator, err := m.setupTranslator(ctx, inst, mode, restart, prog)
+		if err != nil {
+			return r, err
+		}
+		if translator.restart && !restart {
+			restart, r.bootTraceReason = true, translator.traceReason
+		}
+		r.translatorFallback = translator.fallback
 		if restart {
 			r.nextRestart = true
 			return r, nil

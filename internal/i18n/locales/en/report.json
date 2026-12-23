@@ -588,5 +588,6 @@
   "  app-proxy：已记录新引擎代理的脱敏状态。": "  app-proxy: Redacted Next engine proxy status recorded.",
   "新引擎代理诊断仅支持 Play 实例；未读取代理文件。": "Next proxy diagnostics are available only for Play instances; proxy files were not read.",
   "  app-proxy：无法识别实例引擎，未读取代理文件。": "  app-proxy: The instance engine is unknown; proxy files were not read.",
-  "代理类型：%s": null
+  "代理类型：%s": null,
+  "%s：上次冷启动的 ARM64 转译层：%s": null
 }

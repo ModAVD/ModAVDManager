@@ -226,6 +226,18 @@ type option struct {
 	field       func(s *Settings) any // *bool, *string or *[]string
 }
 
+// translatorAuto is what next_translator's auto stands for on this host.
+var translatorAuto = translatorAutoFor(engine.Next.Runtime().Process)
+
+type translatorChoice struct{ value, name string }
+
+func translatorAutoFor(p engine.ProcessModel) translatorChoice {
+	if p == engine.WindowsNextProcess {
+		return translatorChoice{"digitalis", "Digitalis"}
+	}
+	return translatorChoice{"google", "Google"}
+}
+
 var options = []option{
 	{
 		key: KeyWHPXKernelIRQChip, env: IRQChipEnv, values: []string{IRQChipAuto, IRQChipOn, IRQChipOff}, auto: IRQChipAuto,
@@ -354,9 +366,13 @@ var options = []option{
 		field: func(s *Settings) any { return &s.NextKernelSU },
 	},
 	{
-		key: KeyNextTranslator, values: []string{AutoValue, "google", "digitalis"}, auto: "google", autoZh: "Google", autoEn: "Google",
-		zh:    "Linux 新引擎的 Google Play 实例默认使用 Google ARM64 转译器。试用 Digitalis 还需安装组件并显式设置 next_kernelsu = \"on\"，这会允许 adb shell 使用 root。改回 google 后冷启动即可恢复。",
-		en:    "Linux Next Google Play instances use the Google ARM64 translator by default. To try Digitalis, install its files and explicitly set next_kernelsu = \"on\". This gives adb shell root access. Set google and cold boot to restore the default.",
+		key: KeyNextTranslator, values: []string{AutoValue, "google", "digitalis"},
+		auto: translatorAuto.value, autoZh: translatorAuto.name, autoEn: translatorAuto.name,
+		zh: "新引擎 Google Play 实例的 ARM64 转译层，冷启动后生效。Windows 上 Digitalis 用不了时自动改用 Google，装了执行桥的实例继续用执行桥。" +
+			"Linux 上用 Digitalis 还需安装组件并显式设置 next_kernelsu = \"on\"，这会允许 adb shell 使用 root。",
+		en: "The ARM64 translator of the next engine's Google Play instances. Takes effect on the next cold boot. On Windows, " +
+			"Google is used when Digitalis is unavailable, and an instance with the execution bridge keeps the bridge. On Linux, " +
+			"Digitalis also needs its files installed and next_kernelsu = \"on\" set explicitly, which gives adb shell root access.",
 		field: func(s *Settings) any { return &s.NextTranslator },
 	},
 	{
@@ -1060,7 +1076,7 @@ func Template(k engine.Kind) []byte {
 // Only the new engine's template lists its KernelSU, balloon and app root switches.
 func inTemplate(o option, k engine.Kind) bool {
 	if o.key == KeyNextTranslator {
-		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
+		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
 	}
 	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextAppRoot && o.key != KeyNextHostComposer) || k == engine.Next
 }

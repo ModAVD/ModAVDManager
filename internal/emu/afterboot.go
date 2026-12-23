@@ -77,10 +77,12 @@ const allowInstallSourcesScript = `set -o pipefail; ` +
 type afterBootResult struct {
 	nextRestart     bool
 	bootTraceReason string
-	nextServices    nextServiceExpect
-	FirstBoot       bool
-	HostIME         bool
-	ZygoteRestarted bool
+	// translatorFallback: the restart goes back to the Google translator (translator.go)
+	translatorFallback bool
+	nextServices       nextServiceExpect
+	FirstBoot          bool
+	HostIME            bool
+	ZygoteRestarted    bool
 	// GuestFixes: the guest library fixes this boot's setup mounted (their short names); the boot's early pass may
 	// have mounted some before this (Start unions the two).
 	GuestFixes      []string

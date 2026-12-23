@@ -273,6 +273,9 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	if in.NextAppRoot != nil {
 		formatAppRoot(w, in.NextAppRoot)
 	}
+	if in.Translator != nil {
+		kv("ARM64 转译层", in.Translator.Text())
+	}
 	if runtime.GOOS == "windows" {
 		kv("老板键", bossKeyText(in.BossKey))
 	}

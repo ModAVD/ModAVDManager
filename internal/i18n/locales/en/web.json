@@ -1234,5 +1234,6 @@
   "正在读取应用列表…": "Loading apps…",
   "游戏会话已中断": "Game session interrupted",
   "游戏窗口已绘制": "The game window has drawn a frame",
-  "请先恢复执行桥": "Restore the execution bridge first"
+  "请先恢复执行桥": "Restore the execution bridge first",
+  "ARM64 转译层": "ARM64 translator"
 }

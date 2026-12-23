@@ -172,7 +172,7 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 			if emubridge.IsDigest(o.NextServiceID) {
 				args[len(args)-1] += " " + contract.NextServiceBootArg + o.NextServiceID
 			}
-			if process == engine.LinuxNextProcess && emubridge.IsDigest(o.NextDigitalis) {
+			if emubridge.IsDigest(o.NextDigitalis) {
 				args[len(args)-1] += " " + contract.NextDigitalisBootArg + o.NextDigitalis
 			}
 			args = append(args, "-ramdisk", o.NextRamdisk)

@@ -182,6 +182,10 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
+	translator := translatorPlanOf(ctx)
+	if translator != nil && translator.err != nil {
+		return nil, translator.err
+	}
 	digitalis := launchWithDigitalis(inst, settings)
 	if !digitalis && settings.NextTranslator == "digitalis" && spec.Process == engine.LinuxNextProcess {
 		m.Log.Warnf("实例 %d 未启用 Digitalis，请使用 Google Play 镜像并在 modavd.toml 中显式开启 KernelSU", i)
@@ -228,6 +232,8 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextDeviceProfile = inst.DeviceProfile()
 	if digitalis {
 		o.NextDigitalis = ksu.DigitalisDigest
+	} else if translator != nil && translator.component != nil {
+		o.NextDigitalis = translator.component.Digest
 	}
 	o.NextHostComposerOff = settings.NextHostComposer == "off"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
