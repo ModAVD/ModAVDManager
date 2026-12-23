@@ -179,6 +179,9 @@ func CoreClasses() []CoreClass { return win.CoreClasses() }
 // DisableExecutionThrottling turns EcoQoS off for p; errs.Unsupported on a Windows without the switch.
 func DisableExecutionThrottling(p Process) error { return win.DisableExecutionThrottling(p) }
 
+// ReleaseExecutionThrottling leaves EcoQoS for p to Windows again; errs.Unsupported on a Windows without the switch.
+func ReleaseExecutionThrottling(p Process) error { return win.ReleaseExecutionThrottling(p) }
+
 // InfoBox displays an informational message with the Windows backend.
 func InfoBox(message string) error { return win.InfoBox(message) }
 

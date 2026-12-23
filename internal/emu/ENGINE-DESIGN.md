@@ -357,7 +357,8 @@ func opsFor(k engine.Kind) engineOps
 | 宿主 logcat 采集（`ensureLogcat`） | 做（普通开机即开，不依赖 KernelSU） | 沿用经典的独立采集进程、256 MiB 换行切分、每台关闭分段留 10 份与 `logs\` 1 GiB 上限；adb 重新登记后自动恢复。 |
 | 诊断模式 | Google Play + KernelSU，支持运行中切换 | 宿主调整已有 logd 的缓冲区、扩展到 kernel 与 dmesg 并使用 4 GiB / 30 天保留；关闭后切回上面的普通采集，不停掉采集。无模块载荷或冷启动要求。 |
 | 时钟源（`recordClocksource`） | 不做 | 经典调优步骤。 |
-| 宿主调度调优、idlepoll（`tuneHostScheduling`、`setupIdlepoll`） | 不做（等上机验证） | 只动宿主上的 qemu，风险低，但没在新引擎上验证过。 |
+| 宿主调度调优（`tuneNextHost`） | 做（只在 Windows 上；优先级和进程节流上机验证过，X3D 绑核没有） | 和经典同一套 `hostsched`：优先级、X3D 绑核、进程节流，对象是认领到的 `qemu-system-x86_64.exe`，不是启动程序；每次完成的开机都做，接管的也做。引擎自己开机时就关了进程节流（`System::DisableAppNap`），`qos_boost = false` 时交还给系统；优先级和绑核引擎不管。 |
+| 空闲状态表、idlepoll（`sync_io`、`setupIdlepoll`） | 不做（先测） | `ioeventfd=off` 引擎自己总带（`VirtioIoeventfdConfig`）；空闲状态表和忙等循环在新引擎上的收益没测过。 |
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
 | 数据盘预读与启动预读（`startDataPrefetch`、`setupLaunchPrefetch`） | 做 | E11 支持宿主预读覆盖层和开机后在客体回放。 |
 | 自动回收（`autoTrim`） | 按期触发 | 接管已运行实例、首次设置、新建过程中的各次开机、关闭 KernelSU 或等待模块重启时都跳过。Android 17 的回收效果待上机核对。 |

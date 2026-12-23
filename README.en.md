@@ -228,7 +228,7 @@ On Apple Silicon macOS, the Android 17 ARM64 image includes the Google Play Stor
 
 **Host scheduling in the post-boot tuning**:
 
-- qemu runs at above-normal priority.
+- qemu runs at above-normal priority, and Windows is kept from slowing it down (`qos_boost`, see the settings file below). Priority, throttling and pinning apply to both the classic and the new engine; on the new engine they act on `qemu-system-x86_64.exe`.
 - Pinning only happens on processors whose L3 caches come in groups of different sizes (X3D parts such as the 7950X3D, Ryzen AI 300, and so on); other processors are not pinned:
   - The group with the largest free share (free logical processors ÷ the group's logical processors) is chosen, the bigger L3 on a tie; a single instance gets the big-L3 group.
   - When no group has room for the instance's vCPUs, it is not pinned.

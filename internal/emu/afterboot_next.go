@@ -12,13 +12,17 @@ import (
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/guesttune"
+	"modavd/internal/emu/hostsched"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
+	"modavd/internal/host"
 	"modavd/internal/instsettings"
+	"modavd/internal/root"
 )
 
 // afterBootNext first checks KernelSU on rooted Play images and can request
-// a restart before setup. It checks the host IME on every completed boot.
+// a restart before setup. A boot that stays gets its qemu tuned on the host
+// (tuneNextHost). It checks the host IME on every completed boot.
 // On the first boot it disables
 // Bluetooth (its stack otherwise keeps a core busy), disables the preinstalled
 // apps the image has, installs the list launcher, records the renderer, locks
@@ -114,6 +118,8 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		}
 		r.nextServices = boot.services
 	}
+	// Before the setup, which then runs at the raised priority too.
+	trace.Run("host-scheduling", func() { m.tuneNextHost(inst, p, running, logPath, settings) })
 	// The Play module normally binds before zygote. A pending module
 	// update may still need the namespace mount.
 	// EnsureLinkerAlias logs a failure and the boot goes on without it. An
@@ -180,6 +186,27 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	r.FirstBoot = true
 	return m.afterBootNextHostIme(ctx, i, prog, r, needConsoleFallback)
+}
+
+// tuneNextHost is the host scheduling of the classic setup (step 1) for the new engine: the priority, the L3 group on
+// X3D parts and Windows' power throttling of p, the qemu-system process that runs the guest, not its launcher. On every
+// completed boot, a take-over included, as on classic; without the process there is nothing to tune, and one that has
+// exited since is refused by its start time. The spare capacity Tune returns sizes the classic guest busy loops
+// (SetupIdlepoll), which this engine does not run.
+func (m *Manager) tuneNextHost(inst *avd.Instance, p host.Process, running bool, logPath string, settings instsettings.Settings) {
+	if !running || !root.CurrentPlatform().Windows() {
+		return
+	}
+	cores, ok := inst.CPU()
+	if !ok || cores <= 0 {
+		cores = avd.DefaultCPU
+	}
+	nextHostTune(hostsched.BootSession{Root: m.Root, Index: inst.Index, LogPath: logPath, Log: m.Log}, p, cores, settings)
+}
+
+// nextHostTune applies it; a variable for the tests.
+var nextHostTune = func(session hostsched.BootSession, p host.Process, cores int, settings instsettings.Settings) {
+	session.Tune(p, true, cores, settings)
 }
 
 // nextKernelConsoleQuiet lowers the guest console log level to 3 once Android is up: the engine runs with
