@@ -407,7 +407,7 @@ func Run(ctx context.Context, opt Options) error {
 		if opt.Start.Launch != "" {
 			launch = &opt.Start.Launch
 		}
-		if _, err := s.startInstanceJob(opt.Start.Index, launch); err != nil {
+		if _, err := s.startInstanceJob(opt.Start.Index, launch, false); err != nil {
 			s.log.Errorf("按命令行要求开实例 %d，管理器没有受理: %v", opt.Start.Index, err)
 			startErr = &StartRefusedError{Index: opt.Start.Index, Err: err}
 		}

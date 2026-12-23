@@ -27,9 +27,9 @@ func TestEnvironmentOwnsInheritedFieldsAndRuntimePaths(t *testing.T) {
 		t.Fatalf("borrowed base changed: %v", base)
 	}
 	l, a := NextRuntimeDirs(r)
-	if root.CurrentPlatform().Linux() {
+	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		if l != "" || a != "" || strings.Contains(strings.Join(after, " "), "LOCALAPPDATA=") {
-			t.Fatalf("Windows runtime paths in Linux environment: %v", after)
+			t.Fatalf("Windows runtime paths in a stock environment: %v", after)
 		}
 		return
 	}

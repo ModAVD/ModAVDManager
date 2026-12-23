@@ -16,6 +16,7 @@
 //	proxy <i> test                                        emu.AppProxyTestResult
 //	delete <i> --yes                                      emu.DeleteResult (without --yes: usage error)
 //	clone <i> [--title T]                                 emu.CloneResult {source,instance,copied_bytes}
+//	play <i> PKG[/ACTIVITY] [--wait] [--timeout 300]    emu.StartResult with game window and optional session outcome
 //	start <i> [--window|--headless] [--timeout 300] [--launch PKG[/ACTIVITY]]   emu.StartResult (running the other way
 //	                                                      than asked: busy; with --launch the result has "app", and a
 //	                                                      failure to open the app is the exit code of its error:

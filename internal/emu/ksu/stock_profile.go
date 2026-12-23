@@ -23,11 +23,12 @@ func profileZip() ([]byte, error) {
 	})
 }
 
-// Only read the profile module's metadata. Treat a partial installation
+// Only read the selected module's metadata. Treat a partial installation
 // as an error, so a damaged or disabled module is never silently replaced.
-const stockProfileProbe = `su 0 sh -c '
-live=` + NextModuleDir + profileSuffix + `
-pending=` + NextUpdateDir + profileSuffix + `
+func stockModuleProbe(suffix string) string {
+	return `su 0 sh -c '
+live=` + NextModuleDir + suffix + `
+pending=` + NextUpdateDir + suffix + `
 if ! test -x /data/adb/ksud; then
   test ! -e "$live" && test ! -e "$pending" || exit 1
   echo missing
@@ -40,28 +41,33 @@ for dir in "$live" "$pending"; do
   test "$dir" != "$pending" || echo ` + NextPendingMarker + `
   grep -E "^versionCode=[0-9]+$" "$dir/module.prop" || exit 1
 done'`
+}
 
 // Stage once, then let Start handle the single, bounded cold restart.
 // A failed probe must not overwrite an installation or a user's disable flag.
 func EnsureStockProfile(g GuestIO, p kernelsu.Profile, dir string, trace Trace) (bool, error) {
-	st, err := readModule(g, stockProfileProbe)
+	return ensureStockModule(g, p, dir, trace, stockModuleProbe(profileSuffix), profileVersion, profileZip)
+}
+
+func ensureStockModule(g GuestIO, p kernelsu.Profile, dir string, trace Trace, probe, version string, archive func() ([]byte, error)) (bool, error) {
+	st, err := readModule(g, probe)
 	if err != nil {
 		return false, err
 	}
 	if st.Disabled || st.Removed {
-		return false, fmt.Errorf("ModAVD device profile module is disabled or removed")
+		return false, fmt.Errorf("KernelSU module is disabled or removed")
 	}
 	if st.Pending != nil {
-		if st.Pending.Version == profileVersion {
+		if st.Pending.Version == version {
 			return true, nil
 		}
-		return false, fmt.Errorf("unexpected pending device profile module")
+		return false, fmt.Errorf("unexpected pending KernelSU module version")
 	}
-	if st.Version == profileVersion {
+	if st.Version == version {
 		return false, nil
 	}
 	if st.Version != "" {
-		return false, fmt.Errorf("unsupported device profile module version")
+		return false, fmt.Errorf("unsupported KernelSU module version")
 	}
 	var daemon []byte
 	if !st.Installed {
@@ -70,7 +76,7 @@ func EnsureStockProfile(g GuestIO, p kernelsu.Profile, dir string, trace Trace) 
 			return false, err
 		}
 	}
-	data, err := profileZip()
+	data, err := archive()
 	if err != nil {
 		return false, err
 	}

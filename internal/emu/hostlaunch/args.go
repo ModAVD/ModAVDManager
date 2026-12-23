@@ -107,6 +107,7 @@ type ArgsOptions struct {
 	NextRamdisk         string
 	NextServiceID       string
 	NextDeviceProfile   string
+	NextDigitalis       string
 	NextHostComposerOff bool   // opt out of gfxstream composition on this Next boot
 	NextBalloon         bool   // enable free page reporting on this Next boot
 	Headless            bool   // no window
@@ -143,9 +144,16 @@ const nextRendererFeatures = "VulkanAllocateUncachedHostVisibleAsCached:enabled;
 // Ignore arbitrary qemuExtra. Only the verified Win32 balloon goes after
 // -qemu, and only on a boot that carries the guest module loader.
 func NextArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ...string) ([]string, error) {
+	return nextArgsFor(engine.Next.Runtime().Process, avdName, console, memoryMB, o)
+}
+
+func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB int, o ArgsOptions) ([]string, error) {
 	gpu, err := NextGPU(o.GPUMode)
 	if err != nil {
 		return nil, err
+	}
+	if process == engine.DarwinNextProcess {
+		return macNextArgs(avdName, console, memoryMB, gpu, o)
 	}
 	args := []string{
 		"-avd", avdName,
@@ -163,6 +171,9 @@ func NextArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ..
 			}
 			if emubridge.IsDigest(o.NextServiceID) {
 				args[len(args)-1] += " " + contract.NextServiceBootArg + o.NextServiceID
+			}
+			if process == engine.LinuxNextProcess && emubridge.IsDigest(o.NextDigitalis) {
+				args[len(args)-1] += " " + contract.NextDigitalisBootArg + o.NextDigitalis
 			}
 			args = append(args, "-ramdisk", o.NextRamdisk)
 		}
@@ -197,11 +208,11 @@ func NextArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ..
 		"-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures,
 	)
-	if root.CurrentPlatform().Linux() {
+	if process == engine.LinuxNextProcess {
 		args = append(args, "-no-qt")
 	}
 	var qemu []string
-	if o.NextBalloon && o.NextPlay && o.NextRamdisk != "" && root.CurrentPlatform().Windows() {
+	if o.NextBalloon && o.NextPlay && o.NextRamdisk != "" && process == engine.WindowsNextProcess {
 		qemu = append(qemu, "-device", balloonDevice+",ioeventfd=off")
 	}
 	if o.NextHostComposerOff {

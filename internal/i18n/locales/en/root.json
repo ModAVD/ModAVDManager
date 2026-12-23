@@ -9,7 +9,6 @@
   "Android 模拟器（emulator）": "Android emulator",
   "Google Play 商店": "Google Play Store",
   "Google Play 商店（取自 Android 14 Google Play x86_64 镜像 r14）": "Google Play Store (from the Android 14 Google Play x86_64 image r14)",
-  "Google Play 商店（取自 Android 15 Google Play arm64-v8a 镜像 r9）": "Google Play Store (from the Android 15 Google Play arm64-v8a image r9)",
   "ModAVD 实例 %d 正被另一个 modavd 改动（新建、改设置或删除），等了 %.0f 秒仍没改完": "ModAVD instance %d is being changed by another modavd (create, change settings or delete); still not finished after waiting %.0f s",
   "ModAVD 的模拟器组件不完整，请更新组件后再试": "The emulator components of ModAVD are incomplete; update the components and try again",
   "mas-avd.json 正被另一个 modavd 改写，等了 %.0f 秒仍没改完": "mas-avd.json is being rewritten by another modavd; still not finished after waiting %.0f s",
@@ -56,7 +55,6 @@
   "系统镜像 Android 14 Google APIs x86_64": "System image Android 14 Google APIs x86_64",
   "系统镜像 Android 15 Google APIs arm64-v8a": "System image Android 15 Google APIs arm64-v8a",
   "系统镜像 Android 37.0 Google Play x86_64": "Android 37.0 Google Play x86_64 system image",
-  "系统镜像（Android 15 Google APIs arm64-v8a）": "System image (Android 15 Google APIs arm64-v8a)",
   "系统镜像（Android 37.0 Google Play x86_64）": "System image (Android 37.0 Google Play x86_64)",
   "请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator 37.3.10、platform-tools 和 Android 17 Google Play x86_64 镜像，并将 Preview 37.1.11（emulators;17204250）安装到 emulator/engine-next": "Prepare Linux x64 Emulator 37.3.10, platform-tools and the Android 17 Google Play x86_64 image in sdk or sdkRoot. Install Preview 37.1.11 (emulators;17204250) under emulator/engine-next",
   "运行 SDK 路径必须是绝对路径": "The run SDK path must be absolute",
@@ -67,5 +65,13 @@
   "这份文件没有被改动；请修好它（JSON 格式）后再试": "This file was not changed; fix it (JSON format) and try again",
   "；ModAVD.app 放在根目录，或 modavd 放在根目录或 tools 文件夹里时会自动找到": "; it is found automatically when ModAVD.app is in the root folder, or modavd is in the root folder or its tools folder",
   "；modavd.exe 放在根目录或根目录的 tools 文件夹里时会自动找到": "; it is found automatically when modavd.exe is in the root folder or its tools folder",
-  "；另外缺少：%v": "; also missing: %v"
+  "；另外缺少：%v": "; also missing: %v",
+  "请从已校验的本机归档恢复 engine-next 目录中的 macOS ARM64 Next 37.1.11": "Restore macOS ARM64 Next 37.1.11 in engine-next from a verified local archive",
+  "请从已校验的本机归档恢复 emulator 目录中的 macOS ARM64 SDK 工具 37.3.10": "Restore macOS ARM64 SDK tools 37.3.10 in emulator from a verified local archive",
+  "请运行 tools/modavd components fetch --engine next，核对 Google 许可后补齐缺少的 adb 或 Android 17 Google Play arm64-v8a 镜像": "Run tools/modavd components fetch --engine next and review the Google licenses to install missing adb or Android 17 Google Play arm64-v8a image files",
+  "系统镜像 Android 17 Google Play arm64-v8a": "Android 17 Google Play arm64-v8a system image",
+  "Android 私有目录不能是链接或与其他用户共享": "Private Android directories must be real directories with private permissions",
+  "实例 %d 的启动租约不完整或与当前工作区不符，已保留占用": "The launch lease for instance %d is incomplete or belongs to another workspace. Its reservation was retained",
+  "无法创建当前根目录的私有 Android 目录": "Failed to create private Android directories for this root",
+  "无法确认新引擎的启动阶段": "Could not verify the Next engine launch phase"
 }

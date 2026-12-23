@@ -32,6 +32,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/hostproxy"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
@@ -218,6 +219,11 @@ type collector struct {
 
 func (c *collector) L(s string) { c.lines = append(c.lines, s) }
 
+// proxyTypeSummary identifies the selected proxy path without exposing its address, port or credentials.
+func proxyTypeSummary() string {
+	return fmt.Sprintf("代理类型：%s", hostproxy.CurrentMode().Label())
+}
+
 func (c *collector) section(title string) {
 	c.L("")
 	c.L("== " + title + " ==")
@@ -336,6 +342,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 		c.L(line)
 	}
 	c.L("Go：" + runtime.Version())
+	c.L(proxyTypeSummary())
 
 	metadata, diagErr := opt.metadata(&root.Root{Dir: c.root})
 	if diagErr == nil {

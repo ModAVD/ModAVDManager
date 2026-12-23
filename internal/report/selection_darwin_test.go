@@ -22,7 +22,7 @@ func TestDarwinReportPackageAndRunningManager(t *testing.T) {
 	buildinfo.Version = "1.0.0"
 	t.Cleanup(func() { buildinfo.Version = old })
 	r := &root.Root{Dir: t.TempDir()}
-	writeConfigFile(t, r.Dir, "sdk/emulator/source.properties", "Pkg.Revision=37.2.13\nPkg.BuildId=0.55.0\n")
+	writeConfigFile(t, r.Dir, "sdk/engine-next/source.properties", "Pkg.Revision=37.1.11\nPkg.BuildId=0.55.0\n")
 	writeConfigFile(t, r.Dir, root.ManifestFile, `{"version":"0.56.1","build":"0.55.0","components":{"manager":{"version":"0.99.0"}}}`)
 	h := configHost(t)
 	cfg := buildDarwinConfig(t.Context(), r, h, nil, CollectOptions{})
@@ -66,14 +66,14 @@ func TestDarwinReportUsesBoundCore(t *testing.T) {
 	}
 	parent := t.TempDir()
 	core := filepath.Join(parent, "payload")
-	writeConfigFile(t, core, "source.properties", "Pkg.Revision=37.2.13\nPkg.BuildId=0.55.0\n")
+	writeConfigFile(t, filepath.Join(core, "engine-next"), "source.properties", "Pkg.Revision=37.1.11\nPkg.Path=emulators;17204250\n")
 	bound, err := r.WithProgram("test", strings.Repeat("a", 64), core)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := configHost(t)
 	build := func() string { return buildDarwinConfig(t.Context(), bound, h, nil, CollectOptions{}).EmulatorBuild }
-	if got := build(); got != "0.55.0" {
+	if got := build(); got != "17204250" {
 		t.Fatalf("wrong core: %q", got)
 	}
 	moved := filepath.Join(parent, "moved")
@@ -83,7 +83,7 @@ func TestDarwinReportUsesBoundCore(t *testing.T) {
 	if err := os.Symlink(moved, core); err != nil {
 		t.Fatal(err)
 	}
-	if build() == "0.55.0" {
+	if build() == "17204250" {
 		t.Fatal("followed a replaced core directory")
 	}
 }
@@ -219,5 +219,38 @@ func TestDarwinScopedLogCounts(t *testing.T) {
 	}
 	if copied != 8 {
 		t.Fatalf("packed %d logs", copied)
+	}
+}
+
+func TestDarwinAccelUsesSnapshotAndDisposableHome(t *testing.T) {
+	r := &root.Root{Dir: t.TempDir()}
+	sdk, core := t.TempDir(), t.TempDir()
+	frozen, err := r.WithRuntime(root.RuntimeConfig{SDKRoot: sdk, PortBase: 20100, AdbServerPort: 20149, ScriptAdbServerPort: 20148})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ADB_SERVER_SOCKET", "unexpected")
+	const probe = `#!/bin/sh
+set -eu
+test "$1" = accel
+test -z "${ADB_SERVER_SOCKET:-}"
+test "$ANDROID_SDK_ROOT" = "$ANDROID_HOME"
+test "$HOME" = "$ANDROID_AVD_HOME"
+touch "$HOME/probe"
+printf '%s\n%s\n%s' "$ANDROID_HOME" "$ANDROID_ADB_SERVER_PORT" "$HOME"
+`
+	if err := os.WriteFile(filepath.Join(core, "emulator-check"), []byte(probe), 0700); err != nil {
+		t.Fatal(err)
+	}
+	res, err := darwinAccel(t.Context(), &macHost{}, frozen, core)
+	parts := strings.Split(string(res.Stdout), "\n")
+	if err != nil || res.ExitCode != 0 || len(parts) != 3 || parts[0] != sdk || parts[1] != "20149" {
+		t.Fatalf("probe: %+v %v", res, err)
+	}
+	if _, err := os.Stat(parts[2]); !os.IsNotExist(err) {
+		t.Fatalf("left diagnostic home: %v", err)
+	}
+	if entries, err := os.ReadDir(r.Dir); err != nil || len(entries) > 0 {
+		t.Fatalf("changed workspace: %v %v", entries, err)
 	}
 }

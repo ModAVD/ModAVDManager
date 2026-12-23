@@ -38,6 +38,9 @@ func NextDiscoveryDir(r *root.Root) string {
 		return ""
 	}
 	spec, _ := engine.For(engine.Next)
+	if spec.Process == engine.DarwinNextProcess {
+		return filepath.Join(r.NextHome(), "Library", "Caches", "TemporaryItems", "avd", "running")
+	}
 	if spec.LocalAppDataRel == "" {
 		return ""
 	}

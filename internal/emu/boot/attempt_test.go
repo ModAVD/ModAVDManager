@@ -46,7 +46,7 @@ func TestWaitPinnedOnlyTracksIdentifiedProcessesAndReleasesRound(t *testing.T) {
 	var revisions []uint64
 	var waitCtx context.Context
 	result, err := WaitPinned(t.Context(), WaitEffects{
-		Observe: func(_ host.Process, _ bool) {},
+		Observe: func(_ host.Process, _ bool) error { return nil },
 		Watch: func(ctx context.Context, p host.Process, cancel context.CancelCauseFunc) {
 			revisions = append(revisions, p.Created)
 			waitCtx = ctx
@@ -69,5 +69,37 @@ func TestWaitPinnedOnlyTracksIdentifiedProcessesAndReleasesRound(t *testing.T) {
 	})
 	if err != ErrStopped || result.Process.Created != 2 || !slices.Equal(revisions, []uint64{1, 2}) {
 		t.Fatalf("result %+v, error %v, watched %v", result, err, revisions)
+	}
+}
+
+func TestWaitPinnedObservationFailureReleasesBeforeDeviceProbe(t *testing.T) {
+	q := host.Process{PID: 41, Created: 1}
+	failure := errs.New(errs.LaunchFailed, "window")
+	released := 0
+	_, err := WaitPinned(t.Context(), WaitEffects{
+		Observe: func(got host.Process, changed bool) error {
+			if !changed || DifferentProcess(got, q) {
+				t.Fatal("unexpected identity", got)
+			}
+			return failure
+		},
+		Watch: func(context.Context, host.Process, context.CancelCauseFunc) { t.Fatal("started watcher") },
+		Wait: func(ctx context.Context, see func(host.Process), stop *bool) (host.Process, error) {
+			return Wait(ctx, Request{Timeout: 300 * time.Second}, Processes{
+				Find:    func() (host.Process, bool, error) { return q, true, nil },
+				Stopped: func(host.Process) bool { return false },
+				Closing: func(host.Process) bool { return false },
+			}, Device{Probe: func(context.Context, bool) (bool, bool) {
+				t.Fatal("probed guest after presentation failed")
+				return false, false
+			}}, Reporting{}, see, stop, nil)
+		},
+		AfterBoot: func(context.Context, host.Process) error { t.Fatal("ran setup"); return nil },
+		Closing:   func(host.Process) bool { return false },
+		Stopped:   func() bool { return false },
+		Release:   func() { released++ },
+	})
+	if err != failure || released != 1 {
+		t.Fatalf("err=%v released=%d", err, released)
 	}
 }

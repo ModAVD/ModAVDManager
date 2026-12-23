@@ -61,6 +61,16 @@ func TestImageChoiceReadsDisk(t *testing.T) {
 		t.Fatalf("empty root: %+v", got)
 	}
 	put(NextSystemImageComponent())
+	if CurrentPlatform().MirrorOS == "macos" {
+		if r.ImageChoice(true).Satisfied() {
+			t.Fatal("x86_64 image must not satisfy a Mac root")
+		}
+		put(DarwinNextImage())
+		if r.ImageChoice(true).Satisfied() {
+			t.Fatal("unverified ARM64 files must not count as an installed image")
+		}
+		return
+	}
 	if got := r.ImageChoice(true); got != (ImageChoice{Available: true, Next: true}) {
 		t.Fatalf("Android 17 only: %+v", got)
 	}

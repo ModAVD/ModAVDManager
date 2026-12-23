@@ -84,10 +84,11 @@ func (s *Store) RecordActiveFault(ctx context.Context, id, commit string, e Evid
 // Activate selects a published Manager/Core pair. Its files must remain
 // available throughout verification and the trial. Only an explicit retry
 // may try a previously rejected pair again. On rejection the returned
-// selection can still describe a healthy fallback. A local error ends the
-// pending operation without rejecting the pair. Call Activate again to
-// retry it or to select a different pair. A new upgrade after a local
-// error starts with a fresh attempt budget, even after an earlier timeout.
+// selection can still describe a healthy fallback. A local error ends a
+// new upgrade without rejecting the pair. Call Activate again to retry it
+// with a fresh budget or to select a different pair. Cancellation or expiry
+// of the caller's deadline during a resumed trial preserves the previous
+// owner's registration and spent attempts.
 func (s *Store) Activate(ctx context.Context, r Ref, retry bool) (Selection, error) {
 	if !r.valid() {
 		return Selection{}, ErrInvalid
@@ -252,12 +253,24 @@ func canAbandon(err error) bool {
 // Stop an operation after a local failure, even if the caller was canceled.
 // Release only this owner's reservation. Interrupted owners still leave a
 // durable attempt for recovery, and earlier rollback attempts stay charged.
-func (s *Store) abandon(ctx context.Context, p *pendingTrial, reserved bool, cause error) error {
+func (s *Store) abandon(ctx context.Context, p, restore *pendingTrial, reserved bool, cause error) error {
+	if !canAbandon(cause) {
+		return cause
+	}
+	// Ordinary local upgrade failures still allow choosing a different
+	// pair. Cancellation and inherited rollbacks retain the prior record.
+	canceled := ctx.Err() != nil || errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded)
+	if p.Kind == "upgrade" && !canceled {
+		restore = nil
+	}
+	if !reserved && restore != nil {
+		return cause
+	}
 	err := s.change(context.WithoutCancel(ctx), func(st *state) (bool, error) {
 		if !sameAttempt(st.Pending, p) {
 			return false, ErrStale
 		}
-		st.Pending = nil
+		st.Pending = restore
 		if reserved && p.Kind == "rollback" {
 			st.Recovery.Attempts--
 		}
@@ -268,8 +281,14 @@ func (s *Store) abandon(ctx context.Context, p *pendingTrial, reserved bool, cau
 
 // One reservation is spent even if the owner dies before exec. A new owner
 // can only enter here after reacquiring trial.lock.
-func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
+func (s *Store) runPending(ctx context.Context, st *state, owned bool) (Selection, error) {
 	p := st.Pending
+	// reserve reads a fresh state, so this snapshot still describes the
+	// previous owner's exact attempt if we have to undo our reservation.
+	var restore *pendingTrial
+	if !owned {
+		restore = p
+	}
 	fail := func(reason string) (Selection, error) {
 		// A confirmed crash or invalid payload remains evidence even if
 		// the caller canceled while the result was in flight.
@@ -290,18 +309,15 @@ func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 		if errors.As(err, &e) && e.valid() {
 			return fail(string(e))
 		}
-		return Selection{}, s.abandon(ctx, p, false, err)
+		return Selection{}, s.abandon(ctx, p, restore, false, err)
 	}
 	reserved, err := s.reserve(ctx, p)
 	if err != nil {
-		if !canAbandon(err) {
-			return Selection{}, err
-		}
-		return Selection{}, s.abandon(ctx, p, false, err)
+		return Selection{}, s.abandon(ctx, p, restore, false, err)
 	}
 	p = reserved
 	local := func(cause error) (Selection, error) {
-		return Selection{}, s.abandon(ctx, p, true, cause)
+		return Selection{}, s.abandon(ctx, p, restore, true, cause)
 	}
 	// Cancellation may have arrived while the reservation was syncing.
 	if err := ctx.Err(); err != nil {
@@ -314,6 +330,9 @@ func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 	var evidence Evidence
 	if errors.As(err, &evidence) && evidence.valid() {
 		return fail(string(evidence))
+	}
+	if !canAbandon(err) {
+		return Selection{}, err
 	}
 	if ctx.Err() != nil {
 		return local(ctx.Err())
@@ -331,7 +350,7 @@ func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 			return local(check)
 		}
 		result, err := s.commit(ctx, p)
-		if err != nil && canAbandon(err) {
+		if err != nil {
 			return local(err)
 		}
 		return result, err
@@ -349,7 +368,7 @@ func (s *Store) runPending(ctx context.Context, st *state) (Selection, error) {
 	if !sameAttempt(next.Pending, p) {
 		return Selection{}, ErrStale
 	}
-	return s.runPending(ctx, next)
+	return s.runPending(ctx, next, owned)
 }
 
 // checkActive is for explicit recovery only. Persist a verified fault
@@ -418,16 +437,21 @@ func (s *Store) advance(ctx context.Context, created *pendingTrial) (Selection, 
 	var rejected error
 	for {
 		st, err := s.nextState(ctx)
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
-			if created != nil && canAbandon(err) {
-				err = s.abandon(ctx, created, false, err)
+			if created != nil {
+				err = s.abandon(ctx, created, nil, false, err)
 			}
 			return Selection{}, err
 		}
-		// From here runPending owns cleanup, including any later retry.
-		created = nil
+		if created != nil && !sameAttempt(st.Pending, created) {
+			return Selection{}, ErrStale
+		}
 		if st.Pending != nil {
-			result, err := s.runPending(ctx, st)
+			result, err := s.runPending(ctx, st, created != nil)
+			created = nil
 			if !errors.Is(err, ErrRejected) {
 				return result, err
 			}
@@ -457,7 +481,7 @@ func (s *Store) advance(ctx context.Context, created *pendingTrial) (Selection, 
 			}
 			return result, nil
 		}
-		if err = s.rollback(ctx, st); err != nil {
+		if created, err = s.rollback(ctx, st); err != nil {
 			return Selection{}, errors.Join(err, rejected)
 		}
 	}

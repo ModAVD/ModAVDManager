@@ -432,6 +432,35 @@ func validPackageName(s string) bool {
 	return true
 }
 
+var resumedMarkers = [...]string{"topResumedActivity=", "mResumedActivity:"}
+
+// AppPresence reads the pid and top lines used by the guest launch probe.
+// Missing output must not be interpreted as an exit.
+func AppPresence(out string) (foreground string, process, ok bool) {
+	// Multiple displays may report resumed activities. Prefer the explicit
+	// top record and keep contradictory evidence from becoming an exit.
+	lines := contract.OutputLines(out)
+	for _, mark := range resumedMarkers {
+		seen := false
+		for _, line := range lines {
+			top, found := strings.CutPrefix(strings.TrimSpace(line), "top:")
+			if !found || !strings.Contains(top, mark) {
+				continue
+			}
+			pkg, _, valid := resumedPackage(top)
+			if !valid || (seen && pkg != foreground) {
+				return "", false, false
+			}
+			foreground, seen = pkg, true
+		}
+		if seen {
+			running, pidOK := parseAppPid(out)
+			return foreground, running, pidOK
+		}
+	}
+	return "", false, false
+}
+
 func parseForegroundProbe(out string) (top, home string, topOK, homeOK bool) {
 	for _, line := range contract.OutputLines(out) {
 		line = strings.TrimSpace(line)
@@ -445,7 +474,7 @@ func parseForegroundProbe(out string) (top, home string, topOK, homeOK bool) {
 }
 
 func resumedPackage(line string) (pkg string, none, ok bool) {
-	for _, mark := range []string{"topResumedActivity=", "mResumedActivity:"} {
+	for _, mark := range resumedMarkers {
 		k := strings.Index(line, mark)
 		if k < 0 {
 			continue

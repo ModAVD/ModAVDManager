@@ -28,18 +28,21 @@ func TestWorkspaceRuntime(t *testing.T) {
 		}
 	}
 	write(r.MetadataPath(), `{"portBase":21100,"adbServerPort":21150,"scriptAdbServerPort":21149,"shareDefaultAdbServer":true}`)
-	core, id := t.TempDir(), strings.Repeat("c", 64)
+	payload, id := t.TempDir(), strings.Repeat("c", 64)
+	core := filepath.Join(payload, "emulator")
 	for _, name := range keyFiles["emulator"] {
 		write(filepath.Join(core, name), "fixture")
 	}
-	write(filepath.Join(core, "qemu-img"), "fixture")
-	write(filepath.Join(core, "source.properties"), "Pkg.Revision=37.2.13\n")
+	if err := os.Chmod(filepath.Join(core, "qemu-img"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(core, "source.properties"), "Pkg.Revision=37.3.10\n")
 
-	bound, err := r.WithProgram("work", id, core)
+	bound, err := r.WithProgram("work", id, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.WorkspaceID() != "" || r.CoreDir() != filepath.Join(r.SDK(), "emulator") || !r.ShareDefaultAdbServer() {
+	if r.WorkspaceID() != "" || r.CoreDir() != filepath.Join(r.SDK(), "emulator") || r.ShareDefaultAdbServer() {
 		t.Fatal("bound the original root")
 	}
 	write(r.MetadataPath(), `{"sdkRoot":"other","adbServerPort":22250}`)
@@ -52,9 +55,9 @@ func TestWorkspaceRuntime(t *testing.T) {
 		t.Fatalf("runtime changed: %+v, %v", cfg, err)
 	}
 	p := CurrentPlatform()
-	if launch.WorkspaceID() != "work" || launch.CoreID() != id || launch.CoreDir() != core ||
+	if launch.WorkspaceID() != "work" || launch.CoreID() != id || launch.CoreDir() != core || launch.EngineEmulatorDir() != filepath.Join(payload, NextEngineDir) ||
 		launch.RuntimeSDK() != r.SDK() || launch.ShareDefaultAdbServer() || !launch.EmulatorPresent() ||
-		launch.EmulatorExe() != filepath.Join(core, p.Emulator) || launch.EmulatorVersion() != "37.2.13" ||
+		launch.EmulatorExe() != filepath.Join(core, p.Emulator) || launch.EmulatorVersion() != "37.3.10" ||
 		launch.QemuHeadlessExe() != filepath.Join(core, "qemu", p.QemuDir, p.QEMUHeadless) ||
 		launch.AdbExe() != filepath.Join(r.SDK(), "platform-tools", p.ADB) {
 		t.Fatal("lost core or SDK routing")

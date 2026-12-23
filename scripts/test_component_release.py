@@ -371,6 +371,11 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("name: release-assembled", publish)
         self.assertIn("name: preview-macos-manager-reuse", before)
         self.assertNotIn("macos-reuse", publish)
+        # The jobs API reports cancelled for a queued job that needs.macos.result calls abandoned.
+        before_download = before.split("\n  assemble:\n")[1].split("      - uses:", 1)[0]
+        self.assertIn("needs.macos.result == 'cancelled' || needs.macos.result == 'abandoned'", before_download)
+        self.assertIn("needs.macos.outputs.started", before_download)
+        self.assertIn("exit 1", before_download)
         proof = before.split("PR only - consume the actual signed ZIP", 1)[1].split("      - id: mac_screenshot", 1)[0]
         self.assertEqual(proof.count("if: github.event_name == 'pull_request'"), 2)
         self.assertIn("macos_component_reuse.py", proof)

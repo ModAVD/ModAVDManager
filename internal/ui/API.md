@@ -1,10 +1,83 @@
-# modavd 管理器的 HTTP 接口（`internal/ui` ↔ `internal/ui/web`）
+# modavd 管理器的 HTTP 接口
 
 **简体中文** | [English](API.en.md)
 
 <!-- API.md 和 API.en.md 逐节对应：改了其中一份，请在同一个 PR 里把另一份也改了。 -->
 
-内部契约，前端（`web/`）和服务端（`*.go`）按这份写；改了两边一起改。字段名、结构和 CLI `--json` 的 `data` 相同（`internal/emu/types.go`）。
+管理器的 Go 后端对外提供的接口，官方页面（`web/`）和第三方界面都按这份写。改接口时，服务端（`*.go`）、官方页面和这份文档一起改，并守住下面的承诺。字段名、结构和 CLI `--json` 的 `data` 相同（`internal/emu/types.go`）。
+
+## 版本和承诺
+
+官方页面和第三方界面用同一套接口。`GET /api/info` 的 `api_version` 是这套接口的版本，现在是 1；它和命令行的 `protocol` 各算各的。没有 `api_version` 的旧版管理器不在承诺范围内。
+
+- 同一个 `api_version` 里只增加接口、返回字段、事件和任务种类。核心和可选接口要改名、删除或改变含义时，`api_version` 加 1。
+- 客户端要忽略返回里不认识的字段、不认识的事件，把不认识的任务 `kind` 当普通任务显示。
+- 请求里不认识的字段会回 400，所以新字段要先确认这一版管理器支持再发。
+- 判断情况用错误的 `code` 和 `details`。`message`、`advice`、进度文字会跟着语言和版本变。
+- 事件 `instances`、`job`、`update`、`proxy`、`ping` 的格式在承诺内；`log` 只承诺外层字段。日志文件的内容不承诺。
+- 更新换上新版后，管理器会重新启动，地址和令牌都会变。
+
+第三方界面怎么启动管理器、取得地址和令牌还没有定，见 ModAVD/ModAVD#808。
+
+### 核心
+
+稳定，可以依赖。
+
+| 功能 | 接口 |
+| --- | --- |
+| 连接信息 | `GET /api/info` |
+| 事件流 | `GET /api/events` |
+| 任务 | `GET /api/jobs`、`GET /api/jobs/{id}`、`POST /api/jobs/{id}/cancel` |
+| 实例列表和详情 | `GET /api/instances`、`GET /api/instances/{i}` |
+| 新建、修改、删除 | `POST /api/instances`、`PATCH /api/instances/{i}`、`DELETE /api/instances/{i}` |
+| 重做失败的新建、复制 | `POST /api/instances/{i}/resume`、`POST /api/instances/{i}/clone` |
+| 开机、关机 | `POST /api/instances/{i}/start`、`POST /api/instances/{i}/stop` |
+| 装应用、列应用 | `POST /api/instances/{i}/install`、`GET /api/instances/{i}/packages` |
+| 截图、点击输入 | `GET /api/instances/{i}/screenshot`、`POST /api/instances/{i}/input` |
+| 日志 | `GET /api/instances/{i}/log` |
+| 数据盘 | `GET /api/instances/{i}/disk`、`POST /api/instances/{i}/disk-compact`、`POST /api/instances/{i}/disk-reclaim` |
+| 电脑检查、存储用量 | `GET /api/check`、`GET /api/usage` |
+| 组件 | `GET /api/components`、`GET /api/components/license`、`GET /api/components/source`、`PUT /api/components/source`、`POST /api/components/fetch` |
+
+### 可选
+
+同样稳定，但受平台、引擎或镜像限制。先看 `/api/info` 的 `root` 和实例的 `engine_caps`；没有对应字段的，不支持时回 422 `unsupported`，或者任务以 `unsupported` 失败。
+
+| 功能 | 接口 |
+| --- | --- |
+| 机型预设 | `GET /api/instances/{i}/device-options` |
+| 按应用走代理 | `GET /api/instances/{i}/proxy`、`PUT /api/instances/{i}/proxy`、`GET /api/proxy/suggest`、`POST /api/proxy/probe` |
+| 导入游戏 | `GET /api/game-sources`、`POST /api/game-sources/browse`、`POST /api/game-sources/browse/end`、`POST /api/game-sources/estimate`、`POST /api/instances/{i}/import-game` |
+| Play 商店 | `POST /api/instances/{i}/playstore-install`、`POST /api/instances/{i}/playstore-uninstall`、`GET /api/instances/{i}/playstore-gsfid`、`POST /api/components/import-playstore` |
+| 应用 root | `GET /api/instances/{i}/app-root`、`POST /api/instances/{i}/app-root` |
+| 恢复执行桥 | `POST /api/instances/{i}/bridge-restore` |
+| 按键映射（原生方案） | `GET /api/instances/{i}/keymap`、`PUT /api/instances/{i}/keymap`、`GET /api/instances/{i}/keymap/capabilities`、`POST /api/instances/{i}/keymap/import`、`POST /api/instances/{i}/keymap/replace`、`POST /api/instances/{i}/keymap/undo-replace`、`POST /api/instances/{i}/keymap/restore-v1`、`GET /api/instances/{i}/keymap/export`、`POST /api/keymap/draft-export`、`POST /api/keymap/native-preview` |
+| 问题包和诊断 | `GET /api/diag/recent-instances`、`POST /api/diag/collect`、`GET /api/diag/report-config`、`GET /api/instances/{i}/diagnostics/preview` |
+| 更新 | `GET /api/update`、`POST /api/update/check`、`POST /api/update/settings`、`POST /api/update/apply` |
+| 窗口和老板键 | `POST /api/windows/arrange`、`GET /api/boss-keys`、`POST /api/boss-keys/check` |
+| 用户设置 | `GET /api/locale`、`PUT /api/locale`、`GET /api/theme`、`PUT /api/theme`、`GET /api/boot-count`、`PUT /api/boot-count` |
+| 打开目录 | `POST /api/open` |
+
+### 实验
+
+可以调用，不在承诺内，可能改或删。
+
+| 功能 | 接口 |
+| --- | --- |
+| KernelSU | `POST /api/instances/{i}/ksu-install`、`POST /api/instances/{i}/ksu-uninstall`、`GET /api/instances/{i}/ksu-modules`、`POST /api/instances/{i}/ksu-modules/install`、`POST /api/instances/{i}/ksu-modules/remove`、`POST /api/components/import-ksu`、`POST /api/components/fetch-ksu` |
+| 报告 GLES 3.2 | `POST /api/instances/{i}/gles32-on`、`POST /api/instances/{i}/gles32-off` |
+| 从雷电、MuMu 转换按键方案 | `POST /api/instances/{i}/keymap/vendor-preview`、`POST /api/instances/{i}/keymap/vendor-draft`、`POST /api/keymap/vendor-preview`、`GET /api/keymap/vendor-sources`、`POST /api/keymap/ldplayer-macro-preview` |
+
+### 内部
+
+只给官方管理器用，第三方界面不要调用。
+
+| 功能 | 接口 |
+| --- | --- |
+| 官方管理器窗口 | `POST /api/window` |
+| 更新后的结果交接 | `POST /api/update/handoff/take`、`POST /api/update/handoff/receive` |
+| 经典实例迁移提示 | `POST /api/classic-migration-hint` |
+| 清理预览版旧组件 | `GET /api/components/legacy`、`POST /api/components/prune-legacy` |
 
 ## 连接与安全
 
@@ -12,7 +85,7 @@
 - 启动器打开 `/?t=<令牌>`：服务回 `Set-Cookie: modavd_ui_<端口>=<令牌>; HttpOnly; SameSite=Strict; Path=/` 和 302 跳到 `/`。令牌每次启动随机生成（32 字节）。cookie 名带端口：cookie 只按主机分、不按端口分，所有管理器窗口又共用一个 Edge 配置，同名的话后开的管理器会把先开的那个顶掉。
 - 所有 `/api/*` 都要带这个 cookie，没有或不对回 401。
 - `Host` 不是 `127.0.0.1:<端口>` 或 `localhost:<端口>` 的请求一律 403（防 DNS 重绑定）。
-- 非 GET 请求：`Origin` 必须是本服务自己的地址（浏览器会带），否则 403；请求体是 JSON（`Content-Type: application/json`），上传 APK 和导入 Google Play 商店的文件例外。
+- 非 GET 请求：`Origin` 必须是本服务自己的地址（浏览器会带，别的客户端要自己加上），否则 403；请求体是 JSON（`Content-Type: application/json`），上传 APK 和导入 Google Play 商店的文件例外。
 - 静态文件 `/`、`/app.css`、`/js/*`、`/assets/*` 不要 cookie（页面要先加载才能带 cookie），但同样校验 Host。
 
 ## 错误
@@ -84,7 +157,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 | 方法 | 路径 | 请求 | 返回 |
 | --- | --- | --- | --- |
-| GET | `/api/info` | | `{"version","protocol","root":RootInfo,"live_screenshots":bool,"bug_report_supported":bool}` |
+| GET | `/api/info` | | `{"version","protocol","api_version","root":RootInfo,"live_screenshots":bool,"bug_report_supported":bool,"game_sessions"?:bool}` |
 | GET | `/api/usage` | | 存储用量，与 `modavd usage --json` 的 `data` 相同 |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`：管理器现在用的语言（`zh-CN` / `en`）、设置里选的（`auto` 是跟随系统）、跟随系统时会选哪种、可选的语言，以及页面自己那部分字符串的译文（键是中文原文，中文时是 `{}`）。后端发给页面的文字（错误、进度、日志、检查项）已经按 `language` 翻好；命令行 `--json`、MCP、日志和问题包不翻，照旧是中文 |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\language.json`（命令行也按它选），管理器马上换语言，页面随后重新加载 |
@@ -100,7 +173,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | PATCH | `/api/instances/{i}` | `{title?, memory_mb?, cpu?, fps?, show_window_fps?, resolution?, dpi?, orientation?: string, data_partition_gb?, data_disk_auto?: bool, diagnostics?: bool, sound?: string, app_keepalive?: bool, boss_key?: string, language?: string, time_zone?: string}` | `UpdateResult`；诊断和老板键立即生效，普通配置（包括 `sound` 和 `app_keepalive`）下次开机生效。`sound` 是 `always`（一直开启）、`window`（只在带窗口时开启，无头开机不带声卡）或 `off`（不开启，默认）；老调用方的 `true` / `false` 照旧认，分别等于 `always` / `off`。结果的 `config.sound` 和 `applied.sound` 是这三个字符串之一。`data_partition_gb` 把数据盘改成指定大小（只能改大），`data_disk_auto: true` 改成自动扩盘，两个不能同时给。给了 `boss_key` 时多一个 `boss_key_taken`（bool）：新键当场试注册过，被别的程序占着是 `true`（见下「老板键和托盘」）。`fps` 与新建时使用同一规则；仅经典引擎取档时会在 `warnings` 里说明。 `show_window_fps` 是 PATCH 与 `config` 中的布尔字段，仅限 Next，默认关闭，需要兼容引擎，下次打开窗口时生效。统计 Android 主屏提交的帧，不是屏幕刷新率。首次统计前不显示；有过统计后，满一秒未提交新帧则显示 0FPS。 |
 | GET | `/api/instances/{i}/diagnostics/preview` | | `{"index","files","bytes"}`：关闭诊断时预计清理的份数、字节，不改配置、不删文件 |
 | DELETE | `/api/instances/{i}?confirm=1` | 不带 `confirm=1` 回 400 `usage` | `DeleteResult` |
-| POST | `/api/instances/{i}/start` | `{launch?: string}` | 202 `Job`：一律带窗口开机（管理器不开无头的，无头开机只走命令行）；实例要先装执行桥时，装桥这几次准备用的开机都无头，装好后正常关机，最后一次带窗口开机（同 `modavd start <i> --window`）；实例已经以无头方式在运行时，任务失败，code 是 `busy`（运行中不切换）。`launch`（`<包名>` 或 `<包名>/<Activity>`，同 `modavd start --launch`）让实例开好后再打开这个应用，并等它到前台（最多 30 秒）；名字格式不对（包括显式给空串）是 400 `invalid_argument`、不建任务，不给这个字段或给 `null` 就不打开应用；应用打不开不算任务失败：`StartResult` 里有 `app`（`{package, component, ok, state?, seconds, code?, message?, advice?}`，`state` 只在 `ok` 时有：`launched` / `resumed` / `already-running`，含义同 `modavd start --launch`；`code` 是 `app_not_installed`、`app_launch_failed` 或 `timeout`），任务的警告里也会写。`ModAVD.exe --start` 在管理器已运行时就是把这个请求发给它 |
+| POST | `/api/instances/{i}/start` | `{launch?: string, game?: bool}` | 202 `Job`：默认带窗口开机。Linux 上没有显示服务时以无头方式启动。实例要先装执行桥时，装桥这几次准备用的开机都无头，装好后正常关机，最后一次带窗口开机（同 `modavd start <i> --window`）；实例已经以无头方式在运行时，任务失败，code 是 `busy`（运行中不切换）。`launch`（`<包名>` 或 `<包名>/<Activity>`，同 `modavd start --launch`）让实例开好后再打开这个应用，并等它到前台（最多 30 秒）；名字格式不对（包括显式给空串）是 400 `invalid_argument`、不建任务，不给这个字段或给 `null` 就不打开应用；应用打不开不算任务失败：`StartResult` 里有 `app`（`{package, component, ok, state?, seconds, code?, message?, advice?}`，`state` 只在 `ok` 时有：`launched` / `resumed` / `already-running`，含义同 `modavd start --launch`；`code` 是 `app_not_installed`、`app_launch_failed` 或 `timeout`），任务的警告里也会写。`ModAVD.exe --start` 在管理器已运行时就是把这个请求发给它。传 `game: true` 时需同时给出 `launch` 且 `/api/info` 声明支持 `game_sessions`。缺少目标返回 400，宿主不支持时返回 422。应用成功到达前台后，`result.game.window` 为 `drawn`、`timeout` 或 `unavailable`，启动或等待窗口期间中断时，`result.game.interrupted` 为 `true`，`result.game.end` 为 `stopped`、`rebooted` 或 `canceled`。在打开应用时中断，`app.code` 可能为 `launch_failed` 或 `canceled`。仅 Linux x86_64 的 X11 或 XWayland 会话可用，窗口失败时不启动应用。任务不等游戏退出。 |
 | POST | `/api/instances/{i}/stop` | `{force?: bool, cancel_create?: bool}` | 202 `Job`；新建中默认 busy，显式 `cancel_create: true` 才取消；`force` 只管是否跳过 Android 正常关机。被取消的新建在结果里标记 `interrupted_create: true` |
 | GET | `/api/game-sources` | 可选查询参数 `target`（要导入到的实例编号） | 本机 MuMu 和雷电实例的类型 `kind`、编号、名称和运行状态。`target` 是新引擎实例时，还列出本根的经典实例（`kind` 为 `modavd`）；目标是经典实例或不给 `target` 时不列。MuMu 还返回产品名 `edition` 和安装标识 `installation`；同一个安装的标识和按键方案 `vendor-sources` 列出的安装 `id`（即 `sourceInstall`）相同。读不出的安装返回一行 `index` 为 -1、带 `error` 的记录 |
 | POST | `/api/game-sources/browse` | `player`（`mumu`、`ldplayer` 或本机的 `modavd`）、源编号 `source`，可选 `installation`、`package`、`path`；`modavd` 源必须带 `target`（要导入到的实例编号） | 按需启动源实例；`modavd` 源只在 `target` 是新引擎实例时才启动，否则在启动前就回错。省略 `installation` 时选择第一个找到的安装。默认返回第三方包名；应用列表加 `names: true` 时，MuMu、雷电也返回含 `package` 和可选 `name` 的对象，名称来自源设备当前语言下的桌面入口或应用名，取不到时只显示包名。指定包名时返回公开数据目录下一级的 `name`、`directory`。`modavd` 源返回的每个应用（`package`、`name`、`apk_bytes`、`resource_bytes`……）还带 `estimate_seconds`：只导这一个应用大约要多少秒，按现在两台实例开没开、这个根上次导入量到的速度算，用的是已经量到的大小，不重新扫描；没有上次的速度就按默认的 40 MiB/s。 |
@@ -128,7 +201,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/instances/{i}/log?kind=emulator\|logcat&lines=300` | | `text/plain; charset=utf-8`，最新那份日志的末尾；没有回 404 |
 | GET | `/api/instances/{i}/proxy` | | `ProxyView`，见下 |
 | PUT | `/api/instances/{i}/proxy` | `{enabled?: bool, server?: string, apps?: [string]}` | `ProxyView`：给出的项换成新值，没给的不变；一项都没给回 400 `usage`。`server` 可以不写协议（探测出来）或写 `auto`（取这台电脑的代理设置）；第一次打开没给地址也按 `auto`。地址探测不到回 502 `proxy_unavailable`。实例开着就马上生效，几秒内回 |
-| GET | `/api/instances/{i}/packages` | | `{"packages":[{"package","name","uid","system"}]}`：实例里装的第三方应用，加上装了的话「Google Play 服务」（`system: true`）；`name` 是认得的游戏的中文名和「Google Play 服务」，其余是 `""`。认得的游戏在前，然后按包名排。开着机时取客体并更新最近名单，没开机时返回最近一次名单；从没记过且没开机回 409 `busy` |
+| GET | `/api/instances/{i}/packages` | | `{"packages":[{"package","name","uid","system"}]}`：实例里装的第三方应用，加上装了的话「Google Play 服务」（`system: true`）；`name` 是认得的游戏的中文名和「Google Play 服务」，其余是 `""`。认得的游戏在前，然后按包名排。开着机时取客体并更新最近名单，没开机时返回最近一次名单；从没记过且没开机回 409 `busy`。使用上次保存的名单时会带 `cached: true`。游戏选择器会过滤系统应用。 |
 | GET | `/api/proxy/suggest` | | `{"server","notes"}`：这台电脑的代理设置（同 `modavd proxy --server auto`），换成实例里看到的地址，设置没说是 SOCKS5 时探测协议；`notes` 说取自哪里。没设代理回 502 `proxy_unavailable` |
 | POST | `/api/proxy/probe` | `{server}` | `{"server","host_addr","kind","udp","udp_error","notes"}`：在这台电脑上探测这个地址：是 SOCKS5 还是 HTTP 代理，SOCKS5 再经它发一个 DNS 查询试 UDP。`server` 换成实例里看到的地址（`127.0.0.1`、`localhost` 记成 `10.0.2.2`），协议换成探测到的，`notes` 说改了什么。连不上回 502 `proxy_unavailable` |
 | POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"collect-info"\|"homepage", index?, job?}` | `{}`，在资源管理器里打开；`homepage` 用系统默认浏览器打开写死在后端的项目主页（只在 Windows 上，其他平台返回 `unsupported`）；`collect-info` 打开那个做完了的收集问题信息任务（`job` 是任务 id）生成的问题包所在的文件夹，不接受页面给的路径 |
@@ -241,7 +314,7 @@ data: {}                    每 15 秒
 
 ### Google Play 商店 `PlayStoreStatus`、`PlayStoreImportResult`、`PlayStoreResult`
 
-Apple Silicon macOS 的组件下载/导入使用 API35 Google Play ARM64 r9，归档 `arm64-v8a-35_r09.zip`；实例内装卸仍返回 `unsupported`。Windows 经典引擎使用 API34 x86_64 r14。`PlayStoreStatus` 增加 `archive`（可导入的官方归档名）、`download_bytes`（归档大小）和 `install_supported`（当前宿主是否已支持实例装卸）；界面按这些字段展示大小、导入提示和能力边界。macOS 的 `ready` 同时检查 `source.properties` 的 ABI、API 和镜像类型，仍不替代导入/下载时的摘要校验。
+Apple Silicon macOS 的 Android 17 Google Play ARM64 镜像已含商店。`PlayStoreStatus` 的 `archive` 和 `download_bytes` 表示完整镜像，`ready` 检查文件和版本，`install_supported` 为 false。独立导入会在读取上传内容前返回 `unsupported`。Windows 经典引擎仍可导入 API 34 x86_64 r14 的商店文件。
 
 经典引擎的商店是可选的。Windows 上不再提供下载（以前下好的文件照常能用），自行导入后，五个文件保存在 `sdk\playstore\` 下，按需装进经典实例。
 

@@ -234,6 +234,9 @@ func (m *Manager) stopAndWait(ctx context.Context, i int) error {
 			return err
 		}
 		if !running {
+			if engine.Next.Runtime().Process == engine.DarwinNextProcess && m.nextLeasePresent(i) {
+				return m.nextVacant(i)
+			}
 			return nil
 		}
 	}

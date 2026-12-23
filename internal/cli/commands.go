@@ -204,15 +204,10 @@ func init() {
 		"退出码：没同意许可协议是 2（license_declined），路径有中文、空间不够、不是 ModAVD 的文件夹是 4，" +
 		"正在补全是 5，下不成是 9（components_unavailable），下载或解压后没通过校验、导入的文件被拒收也是 9（components_rejected，" +
 		"--json 的 error.details.reason 是 unknown_file、mismatch 或 incomplete）。"
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-		componentDetails = "status（默认）查看组件，和 check 里的组件一样。fetch 补全缺少的 adb 和 Android 15 Google APIs ARM64 系统镜像：" +
-			"先从镜像取待下载组件的 Google 许可协议全文，逐份输入 y 同意才继续，否则不下载归档。" +
-			"默认依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载约 1.8 GB，中断后再次运行会接着下；" +
-			"校验归档、版本和平台后装进 sdk/，保留执行权限。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
-			"SDK 使用中会拒绝补全，请先自行关闭使用它的进程。组件补全后，当前 macOS 版本仍未开放实例创建与启动。" +
-			"--play-store 可选下载 Android 15 Google Play arm64-v8a r9 镜像（约 1.8 GB），校验后只保留商店等五个文件。" +
-			"import-playstore 可导入官方 arm64-v8a-35_r09.zip 或五个文件，按固定大小和摘要检查，不下载。" +
-			"这两项仅准备文件，当前 macOS 版本尚未开放实例内安装与移除。" +
+	var macDetails string
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		optHeadless.help = "无头启动（默认）"
+		macDetails = "status（默认）检查 Next、SDK 工具、adb 和 Android 17 Google Play arm64-v8a 镜像。fetch 按 Google 许可协议补齐 adb 和镜像（约 2.2 GB），不下载引擎。" +
 			"source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）；--mirror 或 --mirror-url 可覆盖本次选择。" +
 			"--json 时必须给 --accept-license（仅 fetch），表示已同意待下载组件的全部许可协议。" +
 			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
@@ -253,8 +248,8 @@ func init() {
 	}
 	nextOnly := engine.NextOnlyHost()
 	if nextOnly {
-		createEngineDetails = avd.LinuxNextOnly + "。"
-		createEngineFlag.help = avd.LinuxNextOnly
+		createEngineDetails = avd.NextOnlyAdvice() + "。"
+		createEngineFlag.help = avd.NextOnlyAdvice()
 		optMemory.help, optCPU.help, optFPS.help = createMemory.help, createCPU.help, createFPS.help
 	}
 	createFlags := []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, optDataEncryption, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone}
@@ -267,6 +262,16 @@ func init() {
 		componentsArgs = "[status [--engine next]]"
 		componentDetails = advice
 		componentFlags = []flagSpec{createEngineFlag}
+	}
+	componentSummary := "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）"
+	componentActions := "status、source、fetch、prune-legacy、import-playstore 或 import-ksu"
+	if macDetails != "" {
+		componentDetails = macDetails
+		componentsArgs, componentFlags = macComponentsHelp(componentFlags)
+		componentSummary = "查看或补全 adb 和 Android 17 Google Play 系统镜像"
+		componentActions = "status、source 或 fetch"
+		createSetup = "做完开机设置和首次初始化，"
+		createArgs = strings.Replace(createArgs, " [--data-encryption none]", "", 1)
 	}
 	commands = []*command{
 		{
@@ -374,6 +379,15 @@ func init() {
 			run:   runStart, human: humanOf(formatStart), exit: exitStart,
 		},
 		{
+			name: "play", args: "<i> <包名[/Activity]>", summary: "带窗口启动游戏，按需等游戏退出（Linux x86_64）",
+			details: "使用已有窗口或带窗口开机。确认应用到前台后，最多再等 5 秒检查游戏窗口是否已绘制。需要 X11 或 XWayland 和 Fishtank，挂窗失败时不启动游戏。" +
+				"加 --wait 会持续观察这次开机，游戏连续 12 秒不在前台且主进程消失后返回。切换到登录页不等于退出。结束观察不会关闭游戏或模拟器。" +
+				"--json 的 data.game.window 为 drawn、timeout 或 unavailable，end 为 exited、stopped、rebooted、disconnected 或 canceled。启动期间模拟器退出或重启时 interrupted 为 true，退出码为 7。失联退出码为 6，取消为 8。应用启动失败时沿用 start --launch 的 app 和退出码。",
+			flags:    []flagSpec{optTimeout, {"wait", kindBool, "", "等到游戏退出、实例关机或重启，按 Ctrl+C 可停止观察"}},
+			posNames: []string{"实例编号", "包名[/Activity]"}, minPos: 2, maxPos: 2,
+			final: true, run: runStart, human: humanOf(formatStart), exit: exitStart,
+		},
+		{
 			name: "launch", args: "<i> <包名[/Activity]>", summary: "在已开机的实例上打开一个应用，绝不开机",
 			details:  "和 start --launch 打开应用的那一步一样（查装没装、找桌面启动入口、等它到前台，最多 30 秒），但只在已经运行的实例上做，绝不开机、不做开机后的设置：实例没有在运行报 unsupported（退出码 4），正在开机、做开机后的设置或正在关机报 busy（退出码 5）。只给包名就打开它的桌面启动入口，给了 包名/Activity（.Main 或完整类名）就直接打开那个；只给包名而它本来就是前台时不再发 am start。包名和 Activity 先检查，格式不对（只许字母、数字、下划线和点）报 invalid_argument，不碰实例。没装这个应用是 app_not_installed，退出码 3；打不开（没有启动入口、am start 报错）是 app_launch_failed，退出码 7；30 秒没到前台是 timeout，退出码 6；这些时信封里的 ok 仍是 true。--json 的 data 是 {instance, app}，app 是 {package, component, ok, state, seconds, code, message, advice}，state 同 start --launch：launched（进程原本不在，冷启动）、resumed（进程在后台，切回前台）、already-running（只给了包名而它本来就是前台，没有发 am start）；读不出进程在不在按 launched 算。",
 			posNames: []string{"实例编号", "包名[/Activity]"}, minPos: 2, maxPos: 2,
@@ -424,10 +438,10 @@ func init() {
 		},
 		{
 			name: "components", args: componentsArgs,
-			summary:  "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）",
+			summary:  componentSummary,
 			details:  componentDetails,
 			flags:    componentFlags,
-			posNames: []string{"status、source、fetch、prune-legacy、import-playstore 或 import-ksu", "下载源或要导入的文件"}, maxPos: -1,
+			posNames: []string{componentActions, "下载源或要导入的文件"}, maxPos: -1,
 			final: true,
 			run:   runComponents, human: formatComponents,
 		},
@@ -947,8 +961,13 @@ func buildStartOptions(inv *invocation) (emu.StartOptions, error) {
 		}
 		opt.Timeout = time.Duration(s) * time.Second
 	}
-	if inv.isSet("launch") {
-		t, err := emu.ParseAppTarget(inv.strOpt("launch"))
+	launch := inv.strOpt("launch")
+	if inv.cmd != nil && inv.cmd.name == "play" {
+		opt.Window, opt.Game, opt.WaitGame = true, true, inv.boolOpt("wait")
+		launch = inv.pos[1]
+	}
+	if opt.Game || inv.isSet("launch") {
+		t, err := emu.ParseAppTarget(launch)
 		if err != nil {
 			return opt, err
 		}
@@ -962,6 +981,18 @@ func buildStartOptions(inv *invocation) (emu.StartOptions, error) {
 func exitStart(data any, _ bool) int {
 	switch r := data.(type) {
 	case *emu.StartResult:
+		if r.Game != nil {
+			switch r.Game.End {
+			case "stopped", "rebooted":
+				if r.Game.Interrupted {
+					return errs.ExitCode(errs.New(errs.LaunchFailed, "游戏会话已中断"))
+				}
+			case "disconnected":
+				return errs.ExitCode(errs.New(errs.Timeout, "与游戏实例失去连接"))
+			case "canceled":
+				return errs.ExitCode(errs.New(errs.Canceled, "已取消"))
+			}
+		}
 		return errs.ExitCode(r.App.Err())
 	case *emu.LaunchResult:
 		return errs.ExitCode(r.App.Err())
@@ -1574,7 +1605,8 @@ func runComponents(c *cmdCtx) (any, error) {
 		action = strings.ToLower(c.inv.pos[0])
 	}
 	if action != "fetch" && action != "status" && action != "source" && action != "prune-legacy" && action != "import-playstore" && action != "import-ksu" {
-		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch、prune-legacy、import-playstore 或 import-ksu，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
+		cmd := findCommand("components")
+		return nil, errs.Newf(errs.Usage, "只能是 %s，收到「%s」", cmd.posNames[0], c.inv.pos[0]).WithAdvice(cmd.usageAdvice())
 	}
 	if action != "prune-legacy" && c.inv.isSet("yes") {
 		return nil, errs.New(errs.Usage, "--yes 只用于 components prune-legacy").WithAdvice(findCommand("components").usageAdvice())
@@ -1663,7 +1695,7 @@ func runComponents(c *cmdCtx) (any, error) {
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
-		if root.CurrentPlatform().ManualSDKAdvice() != "" {
+		if root.CurrentPlatform().ManualSDKAdvice() != "" || engine.Next.Runtime().Process == engine.DarwinNextProcess {
 			res.PlayStore = components.BuiltInPlayStore(r)
 			return res, nil
 		}
@@ -1786,6 +1818,9 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 	}
 	if _, err := avd.NewInstanceSpec(kind); err != nil {
 		return o, err
+	}
+	if o.PlayStore && engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		return o, errs.New(errs.Usage, "Android 17 镜像已包含 Google Play 商店")
 	}
 	if o.PlayStore && root.CurrentPlatform().Windows() {
 		return o, errs.New(errs.Usage, root.ClassicImageDownloadRetired)
@@ -2467,6 +2502,9 @@ func entryOf(c *command) HelpEntry {
 			flag += " " + f.arg
 		}
 		e.Options = append(e.Options, HelpOption{Flag: flag, Help: f.help})
+	}
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		macHeadlessHelp(&e)
 	}
 	return e
 }

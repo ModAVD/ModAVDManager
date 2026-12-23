@@ -31,6 +31,11 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	if err := m.creationAttempt().RequireReady(i, "不能修改"); err != nil {
 		return nil, err
 	}
+	if in.Engine.Runtime().Process == engine.DarwinNextProcess && m.nextLeasePresent(i) {
+		if _, running, err := m.qemuOf(i); err != nil || !running {
+			return nil, nextLeaseBusy(i)
+		}
+	}
 	// The switches the configured engine cannot apply are refused
 	// here, before any of this request is written (it may carry others too).
 	// The engine comes from a strict read: the list shows unreadable metadata

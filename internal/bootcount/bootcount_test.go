@@ -148,6 +148,16 @@ func TestInactiveProcessSendsNothing(t *testing.T) {
 	}
 }
 
+func TestActivateDoesNothingInATestProgram(t *testing.T) {
+	_, got := fixture(t, 200)
+	active.Store(false)
+	Activate()
+	boot(sample)
+	if len(*got) != 0 {
+		t.Fatal("reported")
+	}
+}
+
 func TestUnexpectedValuesAreNotSent(t *testing.T) {
 	_, got := fixture(t, 200)
 	odd := sample

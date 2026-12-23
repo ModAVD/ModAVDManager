@@ -71,6 +71,9 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 		if found && onQemu != nil {
 			// before the getprop, which may take seconds: a cancel then must find qemu already recorded
 			onQemu(q)
+			if err := contextError(ctx); err != nil {
+				return host.Process{}, err
+			}
 		}
 		answered := false
 		if found {

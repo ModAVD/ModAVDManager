@@ -84,6 +84,21 @@ export function importUnreadableHint(n) {
   return t('，{n} 个文件普通权限读不了，导入时改用游戏自己的身份再读，仍读不了的才跳过', { n });
 }
 
+// The activity log and the toast must preserve the same launch evidence.
+export function gameStatusText({ game, app }) {
+  if (game.end) {
+    switch (game.end) {
+      case 'rebooted': return t('Android 已重启，游戏启动已中断');
+      case 'stopped': return t('模拟器已退出，游戏启动已中断');
+      case 'disconnected': return t('与游戏实例失去连接');
+      case 'canceled': return t('已取消');
+      default: return app?.message || t('游戏会话已中断');
+    }
+  }
+  return game.window === 'drawn' ? t('游戏窗口已绘制')
+    : game.window === 'timeout' ? t('游戏窗口绘制超时，请查看模拟器画面') : t('尚未确认游戏窗口已绘制，请查看模拟器画面');
+}
+
 // gameImportText is one line per app imported from another instance: what moved,
 // what was skipped and how the APK hashes compared. A canceled or failed app
 // also says which resource directories are in the target and how a retry goes.

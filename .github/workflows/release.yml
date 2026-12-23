@@ -206,6 +206,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     outputs:
+      started: ${{ steps.runner_start.outputs.started }}
       acceptance: ${{ steps.result.outputs.result }}
       sha256: ${{ steps.digest.outputs.sha256 }}
     env:
@@ -216,7 +217,9 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
       - name: A full builder pin is mandatory; never fall back to main
+        id: runner_start
         run: |
+          echo "started=true" >> "$GITHUB_OUTPUT"
           set -eu
           test "$(uname -m)" = arm64
           [[ "$BUILDER" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Pin the merged ModAVD macOS component builder first"; exit 1; }
@@ -330,6 +333,18 @@ jobs:
       MAC_SHA: ${{ needs.macos.outputs.sha256 }}
       LINUX_SHA: ${{ needs.linux.outputs.sha256 }}
     steps:
+      # A queued job with no runner can be "abandoned" in needs even when the Jobs API shows "cancelled".
+      - name: Report cancelled macOS validation before collecting artifacts
+        if: needs.macos.result == 'cancelled' || needs.macos.result == 'abandoned'
+        env:
+          STARTED: ${{ needs.macos.outputs.started }}
+        run: |
+          if [[ "$STARTED" == true ]]; then
+            echo "::error::macOS validation ended after starting ($MAC_RESULT)."
+          else
+            echo "::error::macOS validation ended without a recorded start ($MAC_RESULT). Check runner availability and the job annotations."
+          fi
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.commit }}

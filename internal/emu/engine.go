@@ -26,7 +26,7 @@ import (
 func strictEngine(in *avd.Instance) (engine.Spec, error) {
 	spec, hostOK := engine.For(in.Engine)
 	if !hostOK && engine.NextOnlyHost() && (in.Engine == "" || in.Engine == engine.Classic) {
-		return spec, errs.New(errs.Unsupported, avd.LinuxNextOnly)
+		return spec, errs.New(errs.Unsupported, avd.NextOnlyAdvice())
 	}
 	if spec.Kind == "" {
 		return engine.Spec{}, unknownEngine(in)
@@ -109,7 +109,7 @@ func requireBootableEngine(in *avd.Instance) error {
 		return err
 	}
 	if !in.VisibleOnHost() {
-		return errs.New(errs.Unsupported, avd.LinuxNextOnly)
+		return errs.New(errs.Unsupported, avd.NextOnlyAdvice())
 	}
 	// Preview uses userdata.img. Opening an SDK AVD as Next would
 	// silently create a second data disk next to the user's original.
@@ -225,7 +225,10 @@ type engineOps interface {
 // exactly Root.EmulatorExe().
 func launcherExe(r *root.Root, k engine.Kind) string {
 	spec, _ := engine.For(k)
-	return filepath.Join(r.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher)
+	if spec.Launch == engine.LaunchPackage {
+		return filepath.Join(r.EngineEmulatorDir(), spec.Launcher)
+	}
+	return filepath.Join(r.CoreDir(), spec.Launcher)
 }
 
 // Resolve the engine once through the registry. Process ownership and launch
@@ -265,7 +268,8 @@ func claimProcess(r *root.Root, i int, p host.Process) bool {
 // Windows Next uses per-root registrations. Linux Preview and the other
 // SDK launchers use the host discovery directory.
 func discoveryDirFor(r *root.Root, k engine.Kind) string {
-	if k.Runtime().Launch == engine.LaunchPackage && !root.CurrentPlatform().Linux() {
+	switch k.Runtime().Process {
+	case engine.WindowsNextProcess, engine.DarwinNextProcess:
 		return adb.NextDiscoveryDir(r)
 	}
 	return adb.EmulatorDiscoveryDir()

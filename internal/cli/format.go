@@ -675,6 +675,44 @@ func formatStart(w io.Writer, r *emu.StartResult) {
 	}
 	writeWarnings(w, r.Warnings)
 	writeAppLaunch(w, r.App)
+	if r.Game != nil {
+		if r.Game.Interrupted && r.App != nil && !r.App.OK {
+			return // writeAppLaunch already gave the specific reason.
+		}
+		if !r.Game.Interrupted {
+			switch r.Game.Window {
+			case "drawn":
+				fmt.Fprintln(w, "游戏窗口已绘制")
+			case "timeout":
+				fmt.Fprintln(w, "游戏窗口绘制超时，请查看模拟器画面")
+			default:
+				fmt.Fprintln(w, "尚未确认游戏窗口已绘制，请查看模拟器画面")
+			}
+		}
+		if r.Game.Interrupted {
+			switch r.Game.End {
+			case "canceled":
+				fmt.Fprintln(w, "已取消等待游戏窗口")
+			case "stopped":
+				fmt.Fprintln(w, "模拟器已退出，游戏启动已中断")
+			case "rebooted":
+				fmt.Fprintln(w, "Android 已重启，游戏启动已中断")
+			}
+			return
+		}
+		switch r.Game.End {
+		case "exited":
+			fmt.Fprintln(w, "游戏已退出")
+		case "stopped":
+			fmt.Fprintln(w, "模拟器已退出，已停止观察")
+		case "rebooted":
+			fmt.Fprintln(w, "Android 已重启，已停止观察")
+		case "disconnected":
+			fmt.Fprintln(w, "与游戏实例失去连接")
+		case "canceled":
+			fmt.Fprintln(w, "已停止观察游戏")
+		}
+	}
 }
 
 // writeAppLaunch says how opening the app went (start --launch, launch); nothing for nil.
@@ -877,7 +915,7 @@ func formatComponents(w io.Writer, data any) {
 			}
 			fmt.Fprintln(w, line)
 		}
-		if r.Next == nil && root.CurrentPlatform().ManualSDKAdvice() == "" {
+		if r.Next == nil && !engine.NextOnlyHost() {
 			fmt.Fprintln(w, playStoreStateLine(r.PlayStore))
 			fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
 		}

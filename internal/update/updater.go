@@ -83,6 +83,7 @@ type Updater struct {
 	// test hooks
 	githubAPI, mirrorAPI string
 	httpClient           *http.Client
+	apiWait              func(context.Context, time.Duration) error
 	stallTimeout         time.Duration
 	scan                 func(programs bool) ([]processUse, error)
 	localOperation       bool // offline updates do not open saved credentials
@@ -270,6 +271,9 @@ func (u *Updater) latest(ctx context.Context, st *Status) (*release, error) {
 		if err == nil {
 			return r, nil
 		}
+		if cause := ctx.Err(); cause != nil {
+			return nil, errs.Wrap(errs.Canceled, cause, "已取消")
+		}
 		mirrorErr = err
 	}
 	r, err := u.githubLatest(ctx)
@@ -452,6 +456,9 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 			base = &local
 		}
 		r, err := u.mirrorLatest(ctx, set.CDK(), base)
+		if cause := ctx.Err(); err != nil && cause != nil {
+			return nil, errs.Wrap(errs.Canceled, cause, "已取消")
+		}
 		var me *mirrorError
 		switch {
 		case err == nil && r.url != "" && newer(r):
