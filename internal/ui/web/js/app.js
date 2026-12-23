@@ -5,12 +5,16 @@ import { h, icon, setText, attr, fillCopy, hydrateIcons } from './dom.js';
 import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI, toast, radioRow } from './ui.js';
-import { initGrid, renderGrid, setView, act } from './cards.js';
+import { initGrid, renderGrid, act } from './cards.js';
+import { desk, adopt } from './desk.js';
+import { loadPageState } from './pagestate.js';
+import { initArrange, openLayout } from './arrange.js';
+import { initMulti, updateMulti, isPicking, stopPicking } from './multi.js';
 import { mountStatusLine } from './statusline.js';
 import { isStale } from './notices.js';
 import { bootGate, bootGateFetch, bootGateHint, setBootGateOpeners } from './bootgate.js';
 import { maybeShowClassicHint } from './classic-hint.js';
-import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
+import { openCreate, openSettings, openDelete } from './forms.js';
 import { openComponentFetch } from './diagnostics.js';
 import { openProxy } from './proxy.js';
 import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip } from './panels.js';
@@ -82,21 +86,19 @@ A.setOnStartQueued((inst) => {
 // a blocked 开机's way out (bootgate.js): the 组件 page, the new engine's download, or a toast
 setBootGateOpeners({ openComponents, openComponentFetch, toast });
 initGrid($('grid'));
-// ---- 卡片 / 列表 (?view= for screenshots, not remembered)
-radioRow($('viewSeg'), (v, remember) => {
-  v = v === 'list' ? 'list' : 'card';
-  setView(v);
-  if (remember) save('modavd.view', v);
-  return v;
-})(params.get('view') || load('modavd.view'), false);
+initArrange($('grid'), isPicking);
+$('layoutBtn').onclick = () => openLayout($('layoutBtn'));
+// How the user has his cards is known before the first one is drawn (?view=auto | free | list for screenshots, not saved)
+let arranged = false;
+const byParam = () => { const view = params.get('view'); if (view) desk.mode = ['free', 'list'].includes(view) ? view : 'auto'; };
+loadPageState((saved) => { adopt(saved); byParam(); update(); }).then(() => { byParam(); arranged = true; update(); });
 $('compChip').onclick = () => openComponents();
 $('feedbackChip').onclick = () => openFeedback();
 $('updChip').onclick = () => openManagerSettings();
 $('updPill').onclick = () => openManagerSettings('update');
 $('emptyState').prepend(landscape(4).el); // the peak to the right, clear of the words
-const openCreateInstance = () => openCreate({ fetch: openComponentFetch });
+const openCreateInstance = () => { stopPicking(); openCreate({ fetch: openComponentFetch }); };
 $('createBtn').onclick = $('emptyCreate').onclick = openCreateInstance;
-$('deleteManyBtn').onclick = () => openDeleteMany();
 $('arrangeBtn').onclick = async () => {
   const button = $('arrangeBtn');
   button.disabled = true;
@@ -134,6 +136,8 @@ const status = mountStatusLine(head, {
   },
 });
 addEventListener('resize', status.update);
+// after the status line: Escape closes that one first
+initMulti($('pickBtn'), document.querySelector('.app'), $('grid'));
 // the time left counts down between two reports, and a notice that has had its time goes
 setInterval(() => { if (document.visibilityState === 'visible') status.update(); }, 1000);
 
@@ -172,12 +176,13 @@ function render() {
     $('createBtn').title = full ? T.top.full : '';
   }
   $('createBtn').hidden = none || !!failed;
-  $('deleteManyBtn').hidden = none || !!failed || !list || list.instances.length < 2;
-  $('arrangeBtn').hidden = !!failed || !root?.arrange_windows_supported || !list || list.instances.length < 2;
-  $('viewSeg').hidden = none || !!failed;
+  const cards = !!list && !none;
+  $('layoutBtn').hidden = $('pickBtn').hidden = !cards;
+  $('arrangeBtn').hidden = !cards || !root?.arrange_windows_supported;
   $('grid').hidden = !!failed || none;
   A.readCreateBatches();
-  renderGrid();
+  renderGrid(arranged);
+  updateMulti();
   if (failed && failBox.err !== S.loadError) {
     failBox.err = S.loadError;
     failBox.replaceChildren(landscape(4).el, h('button', { class: 'sun', type: 'button', title: T.act.retry, 'aria-label': T.act.retry, onclick: A.loadInstances }, icon('refresh')),

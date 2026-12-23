@@ -8,6 +8,8 @@
 // components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
 // and a hint, the components there) with the scenario's instances, createfail=1 (one more instance left 新建失败 with no
 // task behind it, as if created from the command line),
+// view=auto|free|list (the saved arrangement of the cards), with sizes=0:L,1:S, order=2,0,1 and base=300,
+// n=2 (only the first two instances of the scenario),
 // locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English; the instances are still the
 // mock's). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
@@ -995,6 +997,15 @@ async function handle(url, init) {
     }
     return json({ preference: db.theme || 'system', saved: !!db.theme, color: db.color || '' });
   }
+  if (p === '/api/page-state') { // kept while the page is open
+    if (method === 'PUT') {
+      if (!body.layout && !body.seen) return errResp('usage', '缺少 layout 或 seen');
+      if (body.seen && (body.seen.length > 200 || body.seen.some((x) => !x || [...x].length > 300))) return errResp('invalid_argument', '看过的提醒超出限制');
+      if (body.layout) db.page.layout = body.layout;
+      if (body.seen) db.page.seen = body.seen;
+    }
+    return json(clone(db.page));
+  }
   if (p === '/api/boot-count') {
     if (method === 'PUT') db.bootCountOff = !body.enabled;
     return json({ enabled: !db.bootCountOff });
@@ -1448,8 +1459,14 @@ export function install(scenario, params) {
   db.storefail = params.get('storefail') === '1';
   db.nogsf = params.get('nogsf') === '1';
   db.realLocale = params.get('locale') === 'real';
+  const view = params.get('view');
+  db.page = { layout: { mode: ['free', 'list'].includes(view) ? view : 'auto', base: Number(params.get('base')) || 285,
+    sizes: Object.fromEntries((params.get('sizes') || '').split(',').filter(Boolean).map((x) => x.split(':'))),
+    order: (params.get('order') || '').split(',').filter(Boolean).map(Number) }, seen: [] };
   window.__mockShots = {};
   setup(scenario);
+  if (params.get('n')) for (const i of [...db.insts.keys()].slice(Number(params.get('n')))) db.insts.delete(i);
+  db.jobs = db.jobs.filter((j) => j.index < 0 || db.insts.has(j.index));
   // createfail=1: one more instance left 新建失败 with no task of this manager behind it (created from the command line)
   if (params.get('createfail') === '1') {
     const i = INDEXES.find((x) => !db.insts.has(x));

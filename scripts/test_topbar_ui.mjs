@@ -557,18 +557,17 @@ test('play picks a package, retains it on refusal and accepts manual input while
 
 // ---- panels.js: the two dialogs and the chip
 
-// a browser profile's localStorage (shared by the loads that pass the same one: a reload of the page)
-const storage = () => {
-  const items = new Map();
-  return { items, getItem: k => (items.has(k) ? items.get(k) : null), setItem: (k, v) => { items.set(k, String(v)); } };
-};
+// what the back end keeps for the page (GET / PUT /api/page-state), shared by the loads that pass the same one: the next start
+// of the manager
+const storage = (seen = []) => ({ seen });
 
-async function panels({ running = null, localStorage } = {}) {
+async function panels({ running = null, kept = null } = {}) {
   const r = { dialogs: [], toasts: [], errors: [], fetches: 0, settings: [] };
   const m = await load('panels.js', {
     'forms.js': { openSettings: (...a) => r.settings.push(a) },
     'dom.js': dom,
-    'api.js': { api: { get: async () => ({}), post: async () => ({}) } },
+    'api.js': { api: { get: async path => (path === '/api/page-state' ? { seen: [...kept.seen] } : {}), post: async () => ({}),
+      put: async (path, { see = [], unsee = [] }) => { assert.equal(path, '/api/page-state'); kept.seen = [...kept.seen.filter(k => ![...see, ...unsee].includes(k)), ...see].slice(-200); } } },
     'ui.js': dialogs(r),
     'diagnostics.js': {
       openComponentFetch: (o) => { r.fetches++; (r.fetchArgs ||= []).push(o); }, activeJob: kind => (running && running.kind === kind ? running : null), latestJob: () => null, progressText: () => '42%',
@@ -578,7 +577,8 @@ async function panels({ running = null, localStorage } = {}) {
       ksuBox: () => ({ el: h('section', { class: 'store-box', text: 'KernelSU' }), download: h('button'), own: h('button') }), fillKSUBox: noop,
     },
     'actions.js': { openFolder: noop, cancelJob: noop },
-  }, localStorage ? { localStorage } : {});
+  }, kept ? { addEventListener: noop, clearTimeout: noop, setTimeout: fn => { setImmediate(fn); } } : {});
+  if (kept) await m.ns('pagestate.js').loadPageState(noop);
   return Object.assign(r, { P: m.mod, S: m.S, ns: m.ns });
 }
 
@@ -1016,7 +1016,6 @@ test('the 组件 chip glows red while the root cannot boot and says why; plain a
 // no task. The status line lists it (test_notices.mjs); 问题反馈 opens at it, and listed there it is seen
 
 const ROOT_INFO = { version: '0.1.0', root: { root: 'X:\\ModAVD' } };
-const SEEN = 'modavd.feedback.seen:X:\\ModAVD';
 const MEM = { code: 'insufficient_memory', message: '实例 3 启动失败：电脑内存不足', advice: '请关闭部分程序、调小实例内存' };
 const inst = (index, title, more = {}) => ({ index, name: 'mas_' + index, title, status: 'offline', ...more });
 const job = (id, kind, index, state, more = {}) => ({ id, kind, index, state, created_at: '2026-12-02T10:0' + id.slice(1) + ':00+01:00', ...more });
@@ -1103,7 +1102,7 @@ test('recent jobs keep the end reason and the setup warnings of a start with a g
 });
 
 test('a failed task is a problem not seen yet, named by its kind and instance; nothing failed: none', async () => {
-  const p = await feedbackPage({ localStorage: storage() });
+  const p = await feedbackPage({ kept: storage() });
   assert.deepEqual(p.unseen(), []);
   p.S.jobs.set('j2', job('j2', 'start', 3, 'failed', { error: MEM }));
   assert.deepEqual(p.unseen(), ['开机「终末地」']);
@@ -1112,21 +1111,23 @@ test('a failed task is a problem not seen yet, named by its kind and instance; n
   assert.deepEqual(p.unseen(), ['补全组件', '开机「终末地」']);
 });
 
-test('canceled tasks, 软件渲染 and disk space are no problems; nor is anything before the root is known', async () => {
-  const p = await feedbackPage({ localStorage: storage() });
+test('canceled tasks, 软件渲染 and disk space are no problems; nor is anything while it is not known what was seen', async () => {
+  const p = await feedbackPage({ kept: storage() });
   p.S.jobs.set('j1', job('j1', 'start', 3, 'canceled', { error: { code: 'canceled', message: '已停止等待' } }));
   p.S.jobs.set('j2', job('j2', 'stop', 4, 'done'));
   assert.deepEqual(p.unseen(), []);
   assert.equal(p.problems().length, 0);
   p.S.jobs.set('j3', job('j3', 'start', 3, 'failed', { error: MEM }));
-  p.S.info = null;
-  p.S.list = { instances: p.S.list.instances };
-  assert.deepEqual(p.unseen(), [], 'the root folder not known yet: the seen ones are not known either');
+  assert.equal(p.unseen().length, 1);
+  const reading = p.ns('pagestate.js').loadPageState(noop);
+  assert.deepEqual(p.unseen(), [], 'the back end has not answered yet');
+  await reading;
+  assert.equal(p.unseen().length, 1);
 });
 
 test('a click on 问题反馈 lands on the newest failure, with why, what to do and 调小内存; seen: remembered', async () => {
-  const ls = storage();
-  const p = await feedbackPage({ localStorage: ls });
+  const kept = storage();
+  const p = await feedbackPage({ kept });
   p.S.jobs.set('j1', job('j1', 'stop', 4, 'failed', { error: { message: '关机超时', advice: '再试一次' } }));
   p.S.jobs.set('j2', job('j2', 'start', 3, 'failed', { error: MEM }));
   p.S.jobs.set('j3', job('j3', 'start', 4, 'running'));
@@ -1156,12 +1157,13 @@ test('a click on 问题反馈 lands on the newest failure, with why, what to do 
   // the other failure has no 调小内存
   const other = all(d.options.body).find(x => x.tagName === 'LI' && /^关机「星铁」/.test(x.textContent));
   assert.ok(!all(other).some(x => x.tagName === 'BUTTON' && x.textContent === '调小内存'));
-  // seen: nothing left to say, and kept in this browser profile for this root folder
+  // seen: nothing left to say, and the back end keeps it
   assert.deepEqual(p.unseen(), []);
+  await turns();
   // oldest first: the record is cut at its front
-  assert.deepEqual(JSON.parse(ls.items.get(SEEN)), ['job:j1@' + p.S.jobs.get('j1').created_at, 'job:j2@' + p.S.jobs.get('j2').created_at]);
-  // a reload of the page: the same failures stay seen
-  const q = await feedbackPage({ localStorage: ls });
+  assert.deepEqual(kept.seen, ['job:j1@' + p.S.jobs.get('j1').created_at, 'job:j2@' + p.S.jobs.get('j2').created_at]);
+  // the next start of the manager: the same failures stay seen
+  const q = await feedbackPage({ kept });
   for (const [k, v] of p.S.jobs) q.S.jobs.set(k, v);
   assert.deepEqual(q.unseen(), []);
   // a new failure is to be seen again; opened from elsewhere (the status line's 查看详情) it is seen too
@@ -1177,7 +1179,7 @@ test('a click on 问题反馈 lands on the newest failure, with why, what to do 
 });
 
 test('nothing unseen: 问题反馈 opens at the top as before', async () => {
-  const p = await feedbackPage({ localStorage: storage() });
+  const p = await feedbackPage({ kept: storage() });
   p.S.jobs.set('j1', job('j1', 'start', 3, 'done'));
   p.P.openFeedback();
   const focused = all(p.dialogs[0].options.body).filter(x => x.focused);
@@ -1185,8 +1187,8 @@ test('nothing unseen: 问题反馈 opens at the top as before', async () => {
 });
 
 test('a 新建失败 instance with no task is a problem, listed on top of 最近任务和消息 and landed on', async () => {
-  const ls = storage();
-  const p = await feedbackPage({ localStorage: ls });
+  const kept = storage();
+  const p = await feedbackPage({ kept });
   const failed = inst(6, '命令行新建', { status: 'create_failed', creation_error: '首次初始化没做完：安卓开机超时', creation_log: 'X:\\ModAVD\\logs\\mas_6-create.log' });
   p.S.list.instances.push(failed);
   p.S.jobs.set('j1', job('j1', 'start', 3, 'done'));
@@ -1202,7 +1204,7 @@ test('a 新建失败 instance with no task is a problem, listed on top of 最近
   assert.match(next.textContent, /^开机「终末地」/);
   assert.deepEqual(p.unseen(), []);
   // one with a task of this manager behind it (failed or canceled) is that task's row, not a second one
-  const q = await feedbackPage({ localStorage: storage() });
+  const q = await feedbackPage({ kept: storage() });
   q.S.list.instances.push(failed);
   q.S.jobs.set('j5', job('j5', 'create', 6, 'canceled', { error: { message: '已取消' } }));
   assert.deepEqual(q.unseen(), []);
@@ -1216,7 +1218,7 @@ test('a 新建失败 instance with no task is a problem, listed on top of 最近
 // A card's 开机失败 / 新建失败 label opens 问题反馈 through openActivity(job, inst): it lands there the way a click on
 // 问题反馈 does (the row focused), never a second way of marking a row; only the one it was opened for is seen then
 test('openActivity(job, inst) lands on the task, else on the 新建失败 instance row; only that one counts as seen', async () => {
-  const p = await feedbackPage({ localStorage: storage() });
+  const p = await feedbackPage({ kept: storage() });
   const failed = inst(6, '命令行新建', { status: 'create_failed', creation_error: '首次初始化没做完：安卓开机超时' });
   p.S.list.instances.push(failed);
   p.S.jobs.set('j1', job('j1', 'start', 3, 'failed', { error: MEM }));
@@ -1257,38 +1259,38 @@ test('the row 问题反馈 lands on has one look for the mark', async () => {
   assert.equal([...css.matchAll(/\.job\.is-target\b/g)].length, 1);
 });
 
-test('the seen record keeps the last 100 keys', async () => {
-  const ls = storage();
-  ls.setItem(SEEN, JSON.stringify(Array.from({ length: 100 }, (_, k) => 'job:old' + k + '@')));
-  const p = await feedbackPage({ localStorage: ls });
+test('the seen record keeps the last 200 keys', async () => {
+  const kept = storage(Array.from({ length: 200 }, (_, k) => 'job:old' + k + '@'));
+  const p = await feedbackPage({ kept });
   p.S.jobs.set('j1', job('j1', 'start', 3, 'failed', { error: MEM }));
   p.P.openFeedback();
-  const kept = JSON.parse(ls.items.get(SEEN));
-  assert.equal(kept.length, 100);
-  assert.equal(kept[0], 'job:old1@');
-  assert.equal(kept.at(-1), 'job:j1@' + p.S.jobs.get('j1').created_at);
+  await turns();
+  assert.equal(kept.seen.length, 200);
+  assert.equal(kept.seen[0], 'job:old1@');
+  assert.equal(kept.seen.at(-1), 'job:j1@' + p.S.jobs.get('j1').created_at);
 });
 
-test('more failures than the record holds at once: the newest are kept, all of them are seen and stay so', async () => {
-  const ls = storage();
-  const p = await feedbackPage({ localStorage: ls });
+test('more failures than are listed at once: the newest are kept, all of them are seen and stay so', async () => {
+  const kept = storage();
+  const p = await feedbackPage({ kept });
   const at = (n) => new Date(Date.UTC(2026, 11, 2, 8, 0, n)).toISOString();
   for (let n = 1; n <= 105; n++) p.S.jobs.set('j' + n, job('j' + n, 'start', 3, 'failed', { error: MEM, created_at: at(n) }));
   assert.equal(p.unseen().length, 100);
   assert.equal(p.problems().length, 100, 'what the record could not hold is not a problem to see');
   p.P.openFeedback();
-  const kept = JSON.parse(ls.items.get(SEEN));
-  assert.equal(kept.length, 100);
-  assert.equal(kept.at(-1), 'job:j105@' + at(105), 'the newest is in the record');
-  assert.equal(kept[0], 'job:j6@' + at(6));
+  await turns();
+  assert.equal(kept.seen.length, 100);
+  assert.equal(kept.seen.at(-1), 'job:j105@' + at(105), 'the newest is in the record');
+  assert.equal(kept.seen[0], 'job:j6@' + at(6));
   assert.deepEqual(p.unseen(), [], 'nothing is left unseen, so nothing stays on the status line or keeps redrawing');
-  // one more failure: it is the one not seen, and the record keeps its newest 100
+  // one more failure: it is the one not seen, and it is the newest of the record
   p.dialogs.at(-1).close();
   p.S.jobs.set('j106', job('j106', 'start', 3, 'failed', { error: MEM, created_at: at(106) }));
   assert.equal(p.unseen().length, 1);
   p.P.openFeedback();
   assert.deepEqual(p.unseen(), []);
-  assert.equal(JSON.parse(ls.items.get(SEEN)).at(-1), 'job:j106@' + at(106));
+  await turns();
+  assert.equal(kept.seen.at(-1), 'job:j106@' + at(106));
 });
 
 test('only 组件 glows (one animation); 问题反馈 stays plain, what went wrong is in the status line; no dot, no count', async () => {
@@ -1449,7 +1451,7 @@ async function cardPage(calls, starts, context = {}) {
     'api.js': { api: {} },
     'dom.js': dom,
     'land.js': { landscape: () => ({ el: h('svg'), light: noop }) },
-    'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '', quoted: (_inst, i) => String(i), softwareSetting: noop },
+    'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '', fmtMem: () => '', quoted: (_inst, i) => String(i), softwareSetting: noop },
     'actions.js': { start: i => starts.push(i), stop: noop, resumeCreate: noop },
     'ui.js': { openMenu: noop, toast: noop, openDialog: dialog => calls.push(dialog) },
     'forms.js': { openSettings: noop, openDelete: noop },
@@ -1759,9 +1761,10 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
       if (route === '/api/jobs') return Promise.resolve({jobs: []});
       throw Error('unexpected network request ' + route);
     } }, connectEvents: callbacks => { events = callbacks; return {}; } },
-    'cards.js': mocks('initGrid renderGrid setView act'),
+    'cards.js': mocks('initGrid renderGrid act'), 'desk.js': { desk: {}, adopt: noop }, 'pagestate.js': { loadPageState: async () => {} },
+    'arrange.js': mocks('initArrange openLayout'), 'multi.js': mocks('initMulti updateMulti isPicking stopPicking'),
     'bootgate.js': mocks('bootGate bootGateFetch bootGateHint setBootGateOpeners'), 'classic-hint.js': mocks('maybeShowClassicHint'),
-    'forms.js': mocks('openCreate openSettings openDelete openDeleteMany'), 'diagnostics.js': mocks('openComponentFetch'),
+    'forms.js': mocks('openCreate openSettings openDelete'), 'diagnostics.js': mocks('openComponentFetch'),
     'proxy.js': mocks('openProxy'), 'panels.js': mocks('runCheck openFeedback openComponents openActivity renderComponentsChip'),
     'viewer.js': mocks('openViewer openLogs'), 'update.js': mocks('loadUpdate onUpdate renderUpdatePill'),
     'settings-page.js': mocks('openManagerSettings'), 'theme.js': {normalTheme: v => v || 'system', syncTheme: async () => null},

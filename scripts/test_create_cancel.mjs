@@ -868,7 +868,9 @@ test('no state puts a box under the card', async () => {
     for (const j of jobs) h.state.jobs.set(j.id, j);
     const c = h.makeCard(inst);
     const part = cls => descendants(c.el).find(x => x.className === cls);
-    assert.deepEqual(c.el.childNodes, [c.screen, c.state, part('card-foot'), c.bar.el], inst.status);
+    assert.deepEqual(c.el.childNodes.slice(0, 4), [c.screen, c.state, c.foot, c.bar.el], inst.status);
+    // the tick of 多选 and the corner to drag lie over the card
+    assert.deepEqual(c.el.childNodes.slice(4).map(x => x.className), ['card-pick', 'card-grip'], inst.status);
     assert.deepEqual(part('card-foot').childNodes.map(x => x.className), ['card-meta', 'card-addr', 'card-acts'], inst.status);
     assert.deepEqual(part('card-meta').childNodes.map(x => x.className), ['card-who', 'card-cfg'], inst.status);
     assert.deepEqual(part('card-acts').childNodes, [c.power, c.show, c.more], inst.status);
@@ -1023,25 +1025,26 @@ test('the first start of a new instance is a line on the 开机 button hover tex
 });
 
 // The styling the tests above rely on, read from the stylesheet: the state label is hidden the sr-only way (not
-// display: none, which would take it from screen readers) and only in the card view; every part under the picture has a
-// fixed height and what a state says lies on the picture; a mark is plain unless it carries tone-warn or tone-err.
-test('the stylesheet hides the status label in the card view only and keeps the card height', async () => {
+// display: none, which would take it from screen readers) and only where there is a picture; how high a card is comes from
+// grid.js and what a state says lies on the picture; a mark is plain unless it carries tone-warn or tone-err.
+test('the stylesheet hides the status label on the cards with a picture only, and no content makes a card higher', async () => {
   const css = await readFile(new URL('../internal/ui/web/app.css', import.meta.url), 'utf8');
   const rule = sel => {
     const i = css.indexOf('\n' + sel + ' {');
     assert.ok(i >= 0, sel);
     return css.slice(i, css.indexOf('}', i));
   };
-  const srOnly = rule('.grid:not(.is-list) .card-state');
+  const srOnly = rule('.card:not([data-size="S"], [data-size="R"]) .card-state');
   assert.match(srOnly, /position: absolute; width: 1px; height: 1px/);
   assert.match(srOnly, /clip-path: inset\(50%\)/);
   assert.doesNotMatch(srOnly, /display|visibility/);
   assert.match(rule('.card-state'), /display: flex/);
   assert.doesNotMatch(css, /\n\.card-state[^{]*\{[^}]*(display: none|visibility: hidden)/);
-  assert.doesNotMatch(css, /\.grid:not\(\.is-list\) \.card-state[^{]*\{[^}]*(display: none|visibility: hidden)/);
-  assert.match(rule('.is-list .card-state.is-link'), /cursor: pointer/);
-  // one height in every state
-  assert.match(rule('.screen'), /aspect-ratio: 16 \/ 9/);
+  assert.match(rule('.card-state.is-link'), /cursor: pointer/);
+  // the height is that of the desk's cells: the picture takes what the foot leaves, and nothing sticks out
+  assert.match(rule('.card'), /position: absolute;[^}]*overflow: hidden/);
+  assert.match(rule('.screen'), /flex: 1; min-height: 0/);
+  assert.match(rule('.shot'), /object-fit: contain/, 'a picture is never cut');
   assert.match(css, /html\.kbd \.screen:focus-visible::after \{[^}]*outline: 3px solid var\(--coral\)/, 'the focus ring lies over the picture');
   assert.match(rule('.prog'), /position: absolute/, 'what a state says lies on the picture');
   assert.match(rule('.card-meta'), /height: 54px/);
@@ -1064,8 +1067,8 @@ test('the stylesheet hides the status label in the card view only and keeps the 
   assert.match(rule('.card-acts .act-more'), /flex: none; width: 34px/);
   assert.doesNotMatch(css, /\.card-acts( button|:not\([^)]*\)| \.act-\w+)* \{[^}]*display: none/, 'no view hides a button');
   // the list: one row per instance, without the picture
-  assert.match(rule('.is-list .card'), /flex-direction: row;[^}]*height: 62px/);
-  assert.match(rule('.is-list .screen'), /display: none/);
+  assert.match(rule('.is-list .card'), /flex-direction: row/);
+  assert.match(rule(':is([data-size="S"], [data-size="R"]) .screen'), /display: none/);
 });
 
 test('both views have the same power and screen controls, wired to the card', async () => {

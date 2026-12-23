@@ -19,7 +19,6 @@
   --r-panel: 20px;
   --r-ctl: 10px;
   --r-sm: 7px;
-  --gap: 14px;
   --ease: cubic-bezier(.22, .8, .24, 1);
   --t: .16s;
 
@@ -41,6 +40,9 @@
   --cocoa: #40261E;
   --dock: #40261E;
   --dock-on: #FFF6F0;
+  --dock-bad: #FF9FAF;
+  --dock-alarm: #FF7A91;
+  --on-dock-alarm: #2D0710;
   --scrim: rgba(40, 24, 19, .34);
 
   --coral: #D6412D;

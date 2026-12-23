@@ -3,8 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
-const kept = new Map(); // what the page keeps in the browser: the failures already looked at
-Object.assign(globalThis, { requestAnimationFrame: () => 0, localStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) } });
+globalThis.requestAnimationFrame = () => 0;
 const { S } = await import('../internal/ui/web/js/store.js');
 const { collect, isStale, tell, dropReceipt, holdReceipts, LEVEL } = await import('../internal/ui/web/js/notices.js');
 const { receiptOf } = await import('../internal/ui/web/js/receipts.js');
@@ -12,10 +11,9 @@ const { receiptOf } = await import('../internal/ui/web/js/receipts.js');
 const asked = []; // [what, ...arguments] of every button pressed
 const does = new Proxy({}, { get: (_, what) => (...args) => asked.push([what, ...args]) });
 let seq = 0;
-let root = 0;
 const inst = (index, title, more = {}) => ({ index, name: 'mas_' + index, title, status: 'offline', running: false, initialized: true, busy: '', config: {}, ...more });
 const online = (index, title, more = {}) => inst(index, title, { status: 'online', running: true, window: true, started_at: 'then', ...more });
-const show = (...instances) => { S.list = { root: 'X:\\ModAVD-' + root, instances }; };
+const show = (...instances) => { S.list = { root: 'X:\\ModAVD', instances }; };
 const job = (kind, index, more = {}) => {
   const j = { id: 'j' + ++seq, index, kind, state: 'running', created_at: new Date(Date.UTC(2026, 0, 1) + seq * 1000).toISOString(), ...more };
   S.jobs.set(j.id, j);
@@ -34,7 +32,6 @@ const press = (x, text) => {
 
 beforeEach(() => {
   for (let x; (x = all(Infinity).find((q) => q.key.startsWith('told'))); ) dropReceipt(Number(x.key.slice(4)));
-  root++; // nothing has been looked at on a new root
   Object.assign(S, { jobs: new Map(), pending: {}, check: null, conn: 'open', lostAt: 0 });
   show();
 });
@@ -123,6 +120,28 @@ test('a full drive is said for a creation and a start as well', () => {
   failed('create', 2, full);
   assert.deepEqual(all().map((x) => [x.title, x.text.slice(0, 11), x.acts.map((a) => a.text)]), [
     ['新的', 'E 盘空间已用尽，操作', ['查看占用', '继续新建', '导出日志', '删除']], ['主号', 'E 盘空间已用尽，操作', ['查看占用', '重新开机', '查看详情']]]);
+});
+
+test('of one slot only the last receipt stays', () => {
+  tell({ title: '「主号」已移到第 2 位', slot: 'layout' });
+  tell({ title: '已复制' });
+  tell({ title: '「主号」已移到第 1 位', slot: 'layout' });
+  assert.deepEqual(all().map((x) => x.title), ['「主号」已移到第 1 位', '已复制']);
+});
+
+test('知道了 on storage is for this time: once there is room again, the next time is said', () => {
+  const space = (index, state) => inst(index, '主号' + index, { data_space: { state, free_bytes: 2 ** 30, host_free_bytes: 2 ** 32 } });
+  show(space(1, 'low'), space(2, 'host_low'));
+  for (const x of all()) press(x, '知道了');
+  assert.deepEqual(all(), []);
+  show(inst(1, '主号1'), inst(2, '主号2')); // not known: nothing changes
+  assert.deepEqual(all(), []);
+  show(space(1, 'low'), space(2, 'host_low'));
+  assert.deepEqual(all(), []);
+  show(space(1, ''), space(2, ''));
+  assert.deepEqual(all(), []);
+  show(space(1, 'low'), space(2, 'host_low'));
+  assert.equal(all().length, 2);
 });
 
 test('what is only told has no check mark', () => {
@@ -223,6 +242,67 @@ test('two instances of which only the request is on its way (an upload) are no g
   S.pending = { 1: 'install', 2: 'install' };
   assert.deepEqual(all().filter((x) => x.k === 'busy').map((x) => x.verb), ['', '']);
   S.pending = {};
+});
+
+test('the bridge that has to be put back: 知道了 is for this time and this failure only', () => {
+  const said = () => all().filter((x) => x.key.includes(':bridge')).map((x) => x.word);
+  const broken = () => inst(1, '主号', { bridge_recovery: true });
+  show(broken());
+  assert.equal(said().length, 1);
+  all()[0].got.run();
+  assert.deepEqual(said(), []);
+  failed('bridge-restore', 1, { message: 'x' });
+  assert.equal(said().length, 1, 'putting it back did not work');
+  all()[0].got.run();
+  assert.deepEqual(said(), []);
+  const old = [...S.jobs.values()].at(-1);
+  S.jobs.set(old.id, { ...old, created_at: '2027-01-05T10:00:00Z' }); // the ids start over with the manager
+  assert.equal(said().length, 1);
+  S.jobs.clear();
+  show(inst(1, '主号')); // it is as it was
+  all();
+  show(broken());
+  assert.equal(said().length, 1, 'weeks later');
+});
+
+test('知道了 also holds after the manager was started again, when the task is gone', () => {
+  const half = () => inst(3, '新号', { status: 'create_failed', creation_log: 'logs/a.log' });
+  show(half());
+  failed('create', 3, { message: 'x' });
+  all()[0].got.run();
+  S.jobs.clear();
+  show(half());
+  assert.deepEqual(all(), []);
+  show(inst(1, '主号', { bridge_recovery: true }));
+  failed('bridge-restore', 1, { message: 'x' });
+  all()[0].got.run();
+  S.jobs.clear();
+  show(inst(1, '主号', { bridge_recovery: true }));
+  assert.deepEqual(all(), []);
+});
+
+test('a drive that gets fuller is said again, once below 5 GB and once below 1 GB; with room again all of it is forgotten', () => {
+  const left = (gb) => show(inst(1, '主号', { data_space: { state: gb < 20 ? 'host_low' : 'ok', host_free_bytes: gb * 2 ** 30 } }));
+  const said = () => all().map((x) => x.key);
+  left(19);
+  assert.deepEqual(said(), ['drive']);
+  all()[0].got.run();
+  left(12);
+  assert.deepEqual(said(), []);
+  left(4);
+  assert.deepEqual(said(), ['drive:5']);
+  all()[0].got.run();
+  left(8);
+  assert.deepEqual(said(), [], 'a little better is no news');
+  left(0.5);
+  assert.deepEqual(said(), ['drive:1']);
+  all()[0].got.run();
+  left(3);
+  assert.deepEqual(said(), []);
+  left(50);
+  all();
+  left(19);
+  assert.deepEqual(said(), ['drive']);
 });
 
 test('a creation that got no instance, and creations waiting for their turn', () => {

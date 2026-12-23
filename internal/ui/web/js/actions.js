@@ -4,6 +4,7 @@ import { t, comma } from './i18n.js';
 import { T } from './copy.js';
 import { api } from './api.js';
 import { S, update, instance } from './store.js';
+import { forget } from './desk.js';
 import { toast, toastError, copyText, inDialog } from './ui.js';
 import { label } from './format.js';
 import { batchReceipt, failedWord, receiptOf, taskName, whyFailed, whyTask } from './receipts.js';
@@ -193,6 +194,14 @@ export const stop = (i, force = false) => run(i, 'stop', { force });
 // 关机 of an instance that runs: the server waits three seconds first, in which the job can be canceled
 export const stopSoon = (i) => run(i, 'stop', { grace: true });
 
+// 删除: it is gone from the page at once
+export async function remove(i) {
+  await api.del(`/api/instances/${i}?confirm=1`);
+  forget(i);
+  S.list.instances = S.list.instances.filter((x) => x.index !== i);
+  update();
+}
+
 export const cancelCreate = (i) => run(i, 'stop', { cancel_create: true });
 // 重试初始化: the setup of a new instance that failed (its job is a create job)
 export const resumeCreate = (i) => run(i, 'resume', {});
@@ -246,7 +255,7 @@ export const cancelJob = safe(async (id) => onJob(await api.post(`/api/jobs/${en
 export const openHomepage = safe(() => api.post('/api/open', { what: 'homepage' }));
 export const arrangeWindows = safe(async () => {
   const { count } = await api.post('/api/windows/arrange');
-  toast({ title: count ? t('已排列 {n} 个窗口', { n: count }) : t('同一显示器上至少需要两个可见的实例窗口') });
+  toast(count ? { icon: 'windows', title: T.layout.windows(count) } : { tone: 'warn', title: T.layout.windows2 });
 });
 export const openFolder = safe((what, index, job) => api.post('/api/open', { what, ...(index == null ? {} : { index }), ...(job ? { job } : {}) }));
 export const input = safe((i, body) => api.post(`/api/instances/${i}/input`, body));

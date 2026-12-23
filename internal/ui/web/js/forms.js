@@ -1,8 +1,8 @@
 // New instance, settings drawer, delete confirmation.
 
-import { t, tNode, gap, semi, cap, enumComma } from './i18n.js';
+import { t, tNode, gap, semi, cap } from './i18n.js';
 import { T } from './copy.js';
-import { h, icon, btn, ibtn, showError, attr, setText } from './dom.js';
+import { h, icon, btn, ibtn, showError, attr } from './dom.js';
 import { api } from './api.js';
 import { S, update, subscribe, instance, lastJob } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
@@ -910,8 +910,7 @@ export function openDelete(i) {
     onSubmit() {
       if (!chk.checked) chk.focus();
       submit(ctl, del, t('正在删除…'), box, async () => {
-        await api.del(`/api/instances/${i}?confirm=1`);
-        S.list.instances = S.list.instances.filter((x) => x.index !== i);
+        await A.remove(i);
         const s = settingsOpen.get(i);
         if (s) s.close();
         return { title: t('已删除{who}', { who }) };
@@ -933,73 +932,6 @@ export function openDelete(i) {
     }
     if (!ctl.busy) attr(del, 'aria-disabled', chk.checked && !cur.running ? null : true);
   }
-  chk.addEventListener('change', sync);
-  ctl.onClose.push(subscribe(sync));
-  sync();
-}
-
-// ---- delete several (ModAVD#240): tick the instances (running ones cannot be ticked), the names to be deleted are
-// listed, one confirmation; then they are deleted one after another and the toast says which were and which not
-export function openDeleteMany() {
-  if (!S.list) return;
-  const picks = new Map();
-  const listEl = h('div', { class: 'pick-list' });
-  for (const inst of S.list.instances) {
-    const c = h('input', { type: 'checkbox' });
-    const note = h('span', { class: 'muted' });
-    picks.set(inst.index, { c, note });
-    listEl.append(h('label', { class: 'checkbox' }, c, h('span', { text: quoted(inst, inst.index) }), note));
-  }
-  const descId = 'dm-desc';
-  const desc = h('p', { class: 'danger-text', id: descId });
-  const chk = h('input', { type: 'checkbox', id: 'dm-ok' });
-  const box = errorBox();
-  const del = h('button', { class: 'btn btn-danger', type: 'submit', 'aria-disabled': 'true' }, icon('trash'), h('span', { text: t('永久删除') }));
-  const selected = () => [...picks].filter(([, p]) => p.c.checked && !p.c.disabled).map(([i]) => i);
-  const ctl = openDialog({
-    title: t('批量删除实例'), cls: 'dlg-delete', form: true, alert: true, desc: descId,
-    lead: h('span', { class: 'dlg-lead tone-err' }, icon('trash')),
-    body: h('div', { class: 'dlg-body' }, hint(t('勾上要删除的实例；在运行的要先关机。')), listEl, desc,
-      h('label', { class: 'checkbox danger' }, chk, h('span', { text: t('我明白，勾上的实例所有数据都会删除') })), box),
-    actions: { ok: del },
-    onSubmit() {
-      const sel = selected();
-      if (!sel.length || !chk.checked) { chk.focus(); return; }
-      submit(ctl, del, t('正在删除…'), box, async () => {
-        const done = [];
-        const failed = [];
-        for (const i of sel) {
-          const who = quoted(instance(i), i);
-          try {
-            await api.del(`/api/instances/${i}?confirm=1`);
-            done.push(who);
-            S.list.instances = S.list.instances.filter((x) => x.index !== i);
-            const s = settingsOpen.get(i);
-            if (s) s.close();
-          } catch (e) {
-            failed.push(t('{who}没删：{reason}', { who, reason: e.message || String(e) }));
-          }
-        }
-        const deleted = done.length ? t('已删除{names}', { names: done.join(enumComma()) }) : '';
-        if (!failed.length) return { title: t('已删除 {n} 台实例', { n: done.length }), text: deleted };
-        return { tone: 'err', title: t('{n} 台实例没删', { n: failed.length }), text: [...failed, deleted].filter(Boolean).join(semi()) };
-      }, sync);
-    },
-  });
-  function sync() {
-    for (const [i, p] of picks) {
-      const cur = instance(i);
-      p.c.disabled = !cur || cur.running;
-      if (p.c.disabled) p.c.checked = false;
-      setText(p.note, !cur ? t('已删除') : cur.running ? t('运行中，先关机') : '');
-    }
-    const sel = selected();
-    desc.replaceChildren(...(sel.length
-      ? tNode(t('{who}会连同里面装的游戏、登录状态和所有数据一起永久删除，不能恢复。'), { who: h('strong', { text: sel.map((i) => quoted(instance(i), i)).join(enumComma()) }) })
-      : [t('勾上要删除的实例。')]));
-    if (!ctl.busy) attr(del, 'aria-disabled', sel.length && chk.checked ? null : true);
-  }
-  listEl.addEventListener('change', sync);
   chk.addEventListener('change', sync);
   ctl.onClose.push(subscribe(sync));
   sync();

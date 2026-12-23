@@ -54,12 +54,9 @@
     <h1 id="instTitle" data-copy="top.inst"></h1>
     <span class="count" id="instCount"></span>
     <div class="ops" id="ops">
-      <div class="iseg" id="viewSeg" role="radiogroup" data-copy-label="top.view">
-        <button type="button" role="radio" data-v="card" data-copy-label="top.cards"><span data-icon="cards"></span></button>
-        <button type="button" role="radio" data-v="list" data-copy-label="top.list"><span data-icon="rows"></span></button>
-      </div>
+      <button class="tc" id="layoutBtn" type="button" aria-haspopup="menu" aria-expanded="false" data-copy-label="top.layout" hidden><span data-icon="layout"></span><span class="lbl" data-copy="top.layout"></span></button>
       <button class="tc" id="arrangeBtn" type="button" data-copy-label="top.arrange" hidden><span data-icon="windows"></span><span class="lbl" data-copy="top.arrange"></span></button>
-      <button class="tc" id="deleteManyBtn" type="button" data-copy-label="top.delMany" hidden><span data-icon="trash"></span><span class="lbl" data-copy="top.delMany"></span></button>
+      <button class="tc" id="pickBtn" type="button" aria-pressed="false" data-copy-label="top.pick" hidden><span data-icon="select"></span><span class="lbl" data-copy="top.pick"></span></button>
       <button class="main-btn" id="createBtn" type="button"><span data-icon="plus"></span><span data-copy="page.create"></span></button>
     </div>
   </div>

@@ -46,6 +46,8 @@ export const T = {
     force: t('强制关机'),
     detail: t('查看详情'),
     got: t('知道了'),
+    undo: t('撤销'),
+    done: t('完成'),
   },
 
   // the state of an instance
@@ -92,13 +94,61 @@ export const T = {
     close: t('关闭'),
     home: t('在浏览器中打开项目主页'),
     inst: t('实例'),
-    view: t('显示方式'),
-    cards: t('卡片'),
-    list: t('列表'),
+    layout: t('布局'),
     arrange: t('排列窗口'),
-    delMany: t('批量删除'),
+    pick: t('多选'),
     full: t('实例已达上限（9 台）'),
     fullWhy: t('实例已达上限（9 台），删除不需要的实例后才能新建'),
+  },
+
+  // how the cards lie on the desk
+  layout: {
+    auto: t('自动排列'),
+    autoNote: t('自动调整卡片大小'),
+    free: t('自定义排列'),
+    freeNote: t('拖动卡片调整位置和大小'),
+    list: t('列表'),
+    listNote: t('每行显示一台'),
+    all: t('统一卡片大小'),
+    grip: t('拖动调整大小'),
+    sized: (name, size) => t('「{name}」的卡片大小已改为「{size}」', { name, size }),
+    moved: (name, n) => t('「{name}」已移到第 {n} 位', { name, n }),
+    allSized: (size) => t('所有卡片的大小已改为「{size}」', { size }),
+    windows: (n) => t('已排列 {n} 个窗口', { n }),
+    windows2: t('同一显示器上至少打开 2 个窗口后才能排列'),
+  },
+  size: {
+    S: t('小'),
+    M: t('中'),
+    L: t('大'),
+    X: t('特大'),
+  },
+
+  // several instances at once
+  multi: {
+    picked: (n) => t('已选择 {n} 台', { n }),
+    all: t('全选'),
+    none: t('取消全选'),
+    delOn: t('关机后才能删除'),
+    delBusy: t('当前操作完成后才能删除'),
+    askOf: (names) => (names.length > 2 ? t('删除「{name}」等 {n} 台？', { name: names[0], n: names.length })
+      : names.length > 1 ? t('删除「{a}」「{b}」？', { a: names[0], b: names[1] }) : t('删除「{name}」？', { name: names[0] })),
+    ask: t('实例中的全部数据将一并删除，且无法恢复'),
+    askLive: (n) => t('实例中的全部数据将一并删除，且无法恢复。{n} 台尚未关机，将跳过。', { n }),
+    askBusy: (n) => t('实例中的全部数据将一并删除，且无法恢复。{n} 台正在执行其他操作，将跳过。', { n }),
+    askBoth: (n) => t('实例中的全部数据将一并删除，且无法恢复。{n} 台当前无法删除，将跳过。', { n }),
+    deleting: t('正在删除'),
+    deleted: (n) => t('已删除 {n} 台', { n }),
+    failed: (names) => (names.length > 1 ? t('{n} 台无法删除', { n: names.length }) : t('无法删除「{name}」', { name: names[0] })),
+    why: (name, reason) => name + i18n.colon() + reason,
+    allOn: t('所选实例均已开机'),
+    allOff: t('所选实例均已关机'),
+    cantOn: t('所选实例当前无法开机，请查看各实例的状态'),
+    cantOff: t('所选实例当前无法关机，请查看各实例的状态'),
+    onSame: (n, rest) => t('{n} 台正在开机，另外 {rest} 台已在运行', { n, rest }),
+    onSkip: (n, rest) => t('{n} 台正在开机，已跳过 {rest} 台', { n, rest }),
+    offSame: (n, rest) => t('{n} 台正在关机，另外 {rest} 台已关机', { n, rest }),
+    offSkip: (n, rest) => t('{n} 台正在关机，已跳过 {rest} 台', { n, rest }),
   },
 
   // what keeps every instance of an engine from starting (bootgate.js)
@@ -146,6 +196,7 @@ export const T = {
 
   card: {
     cfg: (cpu, mem, fps) => t('{cpu} 核 · {mem} GB · {fps} 帧', { cpu, mem, fps }),
+    line: (state, cpu, mem) => t('{state} · {cpu} 核 {mem} GB', { state, cpu, mem }), // a small card
     disk: (size) => t('已占用 {size}', { size }),
     limit: (gb) => t('存储容量上限 {gb} GB', { gb }),
     proxy: t('正在使用应用代理'),
@@ -323,6 +374,7 @@ export const T = {
       creating: (n) => t('{n} 台正在新建', { n }),
       stopping: (n) => t('{n} 台正在关机', { n }),
     },
+    soon: (n) => t('{n} 台即将关机', { n }), // of one 关机 of several, while it can be taken back
     verb: { starting: t('正在开机'), creating: t('正在新建'), stopping: t('正在关机') },
     running: (n) => t('{n} 台正在运行', { n }),
     allOff: t('全部已关机'),

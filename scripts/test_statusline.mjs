@@ -57,11 +57,10 @@ class Element extends Node {
 const fire = (el, type, more = {}) => { const e = { type, target: el, preventDefault() {}, ...more }; for (let n = el; n; n = n.parentNode) for (const fn of n.handlers?.get(type) || []) fn(e); };
 let clock = 100000;
 let timers = [];
-const kept = new Map();
 const page = new Element('div');
 Object.assign(globalThis, {
   document: { activeElement: null, querySelector: () => null, createElement: (n) => new Element(n), createElementNS: (_, n) => new Element(n), createTextNode: (t) => new Text(t), addEventListener: (type, fn) => page.addEventListener(type, fn) },
-  requestAnimationFrame: () => 0, innerWidth: 1180, innerHeight: 760, localStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) },
+  requestAnimationFrame: () => 0, innerWidth: 1180, innerHeight: 760,
   setTimeout: (fn, ms) => { const t = { fn, at: clock + (ms || 0) }; timers.push(t); return t; }, clearTimeout: (t) => { timers = timers.filter((x) => x !== t); },
 });
 globalThis.performance.now = () => clock;
@@ -69,17 +68,17 @@ const pass = (ms) => { clock += ms; for (const t of timers.filter((x) => x.at <=
 
 const { S } = await import('../internal/ui/web/js/store.js');
 const { mountStatusLine } = await import('../internal/ui/web/js/statusline.js');
-const { tell } = await import('../internal/ui/web/js/notices.js');
+const { tell, shutTogether } = await import('../internal/ui/web/js/notices.js');
 
 const asked = [];
 const does = new Proxy({}, { get: (_, what) => (...args) => (what === 'gate' ? null : void asked.push([what, ...args.map((a) => a?.index ?? a)])) });
 let seq = 0;
-let root = 0;
 const inst = (index, title, more = {}) => ({ index, name: 'mas_' + index, title, status: 'offline', initialized: true, busy: '', config: {}, ...more });
 const online = (index, title, more = {}) => inst(index, title, { status: 'online', running: true, window: true, ...more });
 const starting = (index, title, done) => inst(index, title, { status: 'starting', boot_progress: done });
 const failed = (index) => { const id = 'j' + ++seq; S.jobs.set(id, { id, index, kind: 'start', state: 'failed', created_at: new Date(Date.UTC(2026, 0, 1) + seq * 1000).toISOString(), error: { code: 'timeout' } }); };
 let el, line, body, status;
+let root = 0;
 const show = (...instances) => { S.list = { root: 'X:\\' + root, instances, host_memory: { total_bytes: 32 * 2 ** 30, available_bytes: 20 * 2 ** 30 } }; status.update(); };
 const words = (x) => x.childNodes.map((n) => n.textContent).filter(Boolean).join(' | ');
 const face = () => words(line.children[0]);
@@ -145,6 +144,30 @@ test('one thing on the line, its button right there, the rest as a number', () =
   assert.equal(face(), '日常3 秒后关机 | 取消 | 另有 1 项待处理');
   assert.ok(line.querySelector('.stat-more').classList.contains('is-bad'));
   assert.equal(line.querySelectorAll('.drain').length, 1);
+});
+
+test('关机 of several at once is one countdown with one 取消; opened, which ones, each to be taken back alone', () => {
+  show(online(1, '主号'), online(2, '小号'), online(3, '日常'));
+  shutTogether([1, 2, 3]);
+  for (const i of [1, 2, 3]) S.jobs.set('s' + i, { id: 's' + i, index: i, kind: 'stop', state: 'running', progress: { step: 'grace' } });
+  status.update();
+  assert.equal(face(), '3 台即将关机 | 取消');
+  assert.equal(line.querySelectorAll('.drain').length, 1);
+  click(button('取消', line));
+  assert.deepEqual(asked.splice(0), [['cancelJob', 's1'], ['cancelJob', 's2'], ['cancelJob', 's3']]);
+  click(line.querySelector('button'));
+  assert.deepEqual(rows(), ['主号 | 3 秒后关机 | 取消', '小号 | 3 秒后关机 | 取消', '日常 | 3 秒后关机 | 取消']);
+  click(button('取消', body.querySelectorAll('li')[1]));
+  assert.deepEqual(asked.splice(0), [['cancelJob', 's2']]);
+  S.jobs.delete('s2');
+  status.update();
+  assert.deepEqual([face(), rows()], ['2 台即将关机 | 取消', ['主号 | 3 秒后关机 | 取消', '日常 | 3 秒后关机 | 取消']]);
+  // the last one left is written as one, where the group was
+  S.jobs.delete('s1');
+  status.update();
+  assert.deepEqual([face(), rows()], ['日常3 秒后关机 | 取消', []]);
+  click(button('取消', line));
+  assert.deepEqual(asked, [['cancelJob', 's3']]);
 });
 
 test('the countdown on the line goes from where it is, also when it gets there later', () => {

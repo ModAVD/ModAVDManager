@@ -212,7 +212,8 @@ html.kbd .checkbox input:focus-visible { outline: 2px solid var(--coral); outlin
 /* high contrast mode replaces grounds and drops shadows: a swatch is its ground, and what is chosen was shown by one */
 .swatches button { forced-color-adjust: none; }
 @media (forced-colors: active) {
-  [role="radio"][aria-checked="true"] { outline: 2px solid Highlight; outline-offset: 2px; }
+  :is([role="radio"], [role="menuitemradio"], [role="checkbox"])[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: 2px; }
+  .card, .dock { border: 1px solid; }
   .input, .select { border: 1px solid; }
   .stat-line, .stat.is-open::before { border: 1px solid; }
   .steps > i { border: 1px solid; }
@@ -266,7 +267,7 @@ html.kbd .checkbox input:focus-visible { outline: 2px solid var(--coral); outlin
 .tc.is-alarm:hover { background: var(--alarm-tint); color: var(--alarm); }
 @keyframes alarm { 50% { box-shadow: inset 0 0 0 1px var(--alarm), 0 0 0 5px color-mix(in srgb, var(--alarm) 34%, transparent); } }
 
-/* icon radios: the theme, 卡片 / 列表 */
+/* icon radios: the theme */
 .iseg { display: inline-flex; gap: 1px; padding: 2px; flex: none; border-radius: var(--r-ctl); background: var(--hover); }
 .tools .iseg { margin-left: 4px; }
 .iseg button {
@@ -301,7 +302,6 @@ html.kbd .checkbox input:focus-visible { outline: 2px solid var(--coral); outlin
 .head h1 { flex: none; font-size: 18px; font-weight: 600; }
 .count { flex: none; margin-left: -4px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .ops { display: flex; align-items: center; gap: 2px; margin-left: auto; }
-.ops .iseg { margin-right: 6px; }
 .main-btn {
   display: flex; align-items: center; gap: 7px; flex: none;
   height: 36px; margin-left: 10px; padding: 0 17px 0 13px;
@@ -402,31 +402,33 @@ html.kbd .checkbox input:focus-visible { outline: 2px solid var(--coral); outlin
 .stat-foot b { font-weight: 400; }
 
 /* the desk: only this part scrolls */
-.desk { min-width: 0; min-height: 0; overflow: hidden auto; padding: 4px 18px 18px; scrollbar-color: auto; /* inherited, it would turn the thin one below off */ }
+.desk { position: relative; grid-area: 3 / 1; min-width: 0; min-height: 0; overflow: hidden auto; padding: 4px 18px 18px; scrollbar-color: auto; /* inherited, it would turn the thin one below off */ }
 .desk::-webkit-scrollbar { width: 8px; }
 .desk::-webkit-scrollbar-thumb { border-radius: 4px; background: var(--line-2); }
 
 /* ---- cards --------------------------------------------------------------------------------------------------- */
 
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(262px, 1fr)); gap: var(--gap); transition: opacity .2s var(--ease); }
-
+.grid { position: relative; transition: opacity .2s var(--ease); }
 /* the event stream has been down for a while: what is shown may be old */
 .grid.stale { opacity: .5; filter: saturate(.5); }
 
-/* Every card is the same height in every state: the picture (16:9), the name and one line of settings, one row of
-   buttons. What a state has to say is written on the picture; nothing is ever added below. */
+/* Where a card lies and how large it is comes from js/grid.js, never from what is in it: the picture (16:9), the name and one
+   line of settings, one row of buttons. What a state has to say is written on the picture; nothing is ever added below.
+   data-size: S (no picture), M, L, X, or R for a row of the list; .is-wide: the name and the buttons are in one row. */
 .card {
-  position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+  position: absolute; display: flex; flex-direction: column; min-width: 0; overflow: hidden;
   border-radius: var(--r-tile); background: var(--tile); box-shadow: var(--shadow-1);
-  transition: box-shadow var(--t);
+  transition: left .25s var(--ease), top .25s var(--ease), width .25s var(--ease), height .25s var(--ease), z-index 0s .25s, box-shadow var(--t);
+  z-index: 0;
   --dot: var(--peak);
 }
+.is-still .card { transition: none; }
 .card:hover { box-shadow: var(--shadow-2); }
 .card[data-st="on"] { --dot: var(--ok-dot); }
 .card:is([data-st="busy"], [data-st="stop"], [data-st="warn"]) { --dot: var(--warn-dot); }
 .card[data-st="bad"] { --dot: var(--alarm); }
 
-.screen { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: var(--sky-2); }
+.screen { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--sky-2); }
 .screen[role="button"] { cursor: pointer; }
 .screen[aria-disabled="true"] { cursor: default; }
 /* the pictures lie over an outline of the button itself */
@@ -434,9 +436,10 @@ html.kbd .screen:focus-visible { outline: none; }
 html.kbd .screen:focus-visible::after { content: ""; position: absolute; inset: 0; z-index: 4; outline: 3px solid var(--coral); outline-offset: -3px; pointer-events: none; }
 .screen.has-shot { background: var(--screen); }
 .land, .shot { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
-.shot { object-fit: cover; opacity: 0; transition: opacity .4s ease; -webkit-user-drag: none; }
-.shot.portrait { object-fit: contain; background: #000; }
+.shot { object-fit: contain; opacity: 0; transition: opacity .4s ease; -webkit-user-drag: none; }
+.shot.portrait { background: #000; }
 .screen.has-shot .shot { opacity: 1; }
+.screen.has-shot .land { opacity: 0; transition: opacity .1s .4s; } /* the strips beside a picture are plain ground */
 
 /* the sun over the mountains: the power button of an instance that is off; it lights up while the instance starts */
 .sun {
@@ -484,8 +487,10 @@ html.kbd .screen:focus-visible::after { content: ""; position: absolute; inset: 
 .card[data-st="on"] .screen:hover .peek, .card[data-st="on"] .screen:focus-visible .peek { opacity: 1; transform: none; }
 
 /* the name and its marks, one line of settings under it, one row of buttons */
-.card-foot { flex: none; }
-.card-meta { height: 54px; padding: 9px 13px 0; min-width: 0; }
+/* a little more or less than the 98 it needs, so that the cards beside a large one end where that one ends */
+.card-foot { flex: none; display: flex; flex-direction: column; justify-content: space-between; height: 98px; }
+.can-arrange .card-meta { cursor: grab; }
+.card-meta { flex: none; height: 54px; padding: 9px 13px 0; min-width: 0; }
 .card-who { display: flex; align-items: center; gap: 8px; height: 21px; }
 /* the name first: marks that do not fit are left out whole, the name is never cut for them */
 .card-title { flex: 0 0 auto; max-width: 100%; font-size: 15px; font-weight: 600; line-height: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -515,7 +520,7 @@ button.mk:hover { box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink); }
   button.mk:not(:has(.ic)) { padding-top: 0; } /* a button centres its content itself */
 }
 
-.card-acts { display: flex; gap: 6px; height: 44px; padding: 0 10px 10px; }
+.card-acts { display: flex; gap: 6px; height: 44px; min-height: 0; padding: 0 10px 10px; }
 .card-acts button {
   flex: 1 1 0; display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 34px; padding: 0 5px;
   border: 0; border-radius: var(--r-ctl); background: var(--well); font-size: 13px; white-space: nowrap; cursor: pointer;
@@ -533,26 +538,52 @@ button.mk:hover { box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink); }
 .card-acts .act-more .ic { width: 18px; height: 18px; }
 .card-acts .act-more[aria-expanded="true"] { background: var(--well-2); color: var(--ink); }
 
-/* the state in words: the list shows it; on a card the picture says it, so there it is for screen readers only (it stays
-   in the page: never display: none) */
+/* wide: the name on the left, the buttons on the right */
+.is-wide .card-foot { flex-direction: row; align-items: center; }
+.is-wide .card-meta { flex: 1; height: auto; padding: 0 12px 0 15px; }
+.is-wide .card-acts { flex: none; align-items: center; gap: 8px; height: 40px; padding: 0 10px 0 0; }
+.is-wide .card-acts button { flex: none; width: 92px; height: 38px; }
+.is-wide .card-acts .act-power { width: auto; min-width: 92px; padding: 0 12px; }
+.is-wide .card-acts .act-show { width: auto; min-width: 92px; max-width: 132px; padding: 0 10px; }
+.is-wide .card-acts .act-more { width: 38px; }
+.is-wide .prog { left: 50%; right: auto; bottom: 12px; width: min(420px, 100% - 28px); transform: translateX(-50%); }
+
+/* narrow (many on one page): the words are kept, the icons and the time left go */
+.is-tight .card-acts button:not(.act-more) { padding: 0 3px; }
+.is-tight .card-acts button:not(.act-more) .ic, .is-narrow .prog-row span { display: none; }
+.is-narrow .card-meta { padding: 9px 11px 0 12px; }
+.is-narrow .prog { left: 7px; right: 7px; bottom: 7px; padding: 6px 10px 9px; }
+.is-narrow .prog.is-note { padding-bottom: 6px; }
+.is-narrow .sun { top: 35%; width: 44px; height: 44px; margin: -22px 0 0 -22px; }
+
+/* the state in words: written where there is no picture; on the others the picture says it, so there it is for screen readers
+   only (it stays in the page: never display: none) */
 .card-state { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .card-state::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
 .card-state > span { overflow: hidden; text-overflow: ellipsis; }
-.grid:not(.is-list) .card-state {
+.card:not([data-size="S"], [data-size="R"]) .card-state {
   position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%);
 }
 .card-addr, .card-bar { display: none; }
+:is([data-size="S"], [data-size="R"]) .screen { display: none; }
+:is([data-size="S"], [data-size="R"])[data-st="bad"] .card-state { color: var(--alarm); }
+.card-state.is-link { cursor: pointer; }
+.card-state.is-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* small: the name, the state with the settings, the bar of what is being done, the buttons. The first three are in the
+   middle of what the buttons leave. */
+[data-size="S"] .card-foot { justify-content: flex-end; height: 100%; }
+[data-size="S"] .card-meta { position: absolute; left: 0; right: 0; top: calc(50% - 45px); height: 21px; padding: 0 13px 0 15px; }
+[data-size="S"] .card-cfg { display: none; }
+[data-size="S"] .card-state { position: absolute; left: 15px; right: 13px; top: calc(50% - 23px); height: 20px; font-size: 12.5px; }
+[data-size="S"].is-busy .card-bar { display: flex; position: absolute; left: 31px; right: 15px; top: calc(50% + 1px); }
+[data-size="S"] .steps > i { height: 4px; }
 
 /* ---- the list: the same elements, one row per instance --------------------------------------------------------- */
 
-.grid.is-list { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.is-list .card { flex-direction: row; align-items: center; height: 62px; padding: 0 12px 0 18px; border-radius: 13px; }
-.is-list .screen { display: none; }
+.is-list .card { flex-direction: row; align-items: center; padding: 0 12px 0 18px; border-radius: 13px; }
 .is-list .card-state { flex: none; width: 128px; }
-.is-list .card[data-st="bad"] .card-state { color: var(--alarm); }
-.is-list .card-state.is-link { cursor: pointer; }
-.is-list .card-state.is-link:hover { text-decoration: underline; text-underline-offset: 3px; }
-.is-list .card-foot { flex: 1; display: flex; align-items: center; gap: 20px; min-width: 0; }
+.is-list .card-foot { flex: 1; flex-direction: row; justify-content: flex-start; height: auto; align-items: center; gap: 20px; min-width: 0; }
 .is-list .card-meta { flex: 1; display: flex; align-items: center; gap: 20px; height: auto; padding: 0; }
 .is-list .card-who { flex: 0 1 290px; min-width: 0; }
 .is-list .card-title { flex: 0 1 auto; }
@@ -574,11 +605,83 @@ button.mk:hover { box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink); }
 }
 @container app (max-width: 560px) { .is-list .card { gap: 10px; } .is-list .card-state { width: 70px; gap: 6px; font-size: 12px; } .is-list .card-state > span { overflow: hidden; text-overflow: ellipsis; } }
 
+/* ---- arranging (js/arrange.js) ----------------------------------------------------------------------------------- */
+
+/* the corner: only its outer edge takes the pointer, the button beside it stays free. A finger has no hover, so it is
+   always seen there, and only here a finger drags instead of scrolling. */
+.card-grip { display: none; }
+.can-arrange:not(.is-list) .card-grip {
+  position: absolute; right: 0; bottom: 0; z-index: 5; display: block; width: 34px; height: 34px;
+  clip-path: polygon(100% 0, 100% 100%, 0 100%, 0 calc(100% - 10px), calc(100% - 10px) calc(100% - 10px), calc(100% - 10px) 0);
+  cursor: nwse-resize; touch-action: none; opacity: 0; transition: opacity var(--t);
+}
+.card-grip::after { content: ""; position: absolute; right: 3px; bottom: 3px; width: 17px; height: 17px; border: solid var(--coral); border-width: 0 3px 3px 0; border-radius: 0 0 13px; }
+.can-arrange:not(.is-list, .is-moving) .card:hover .card-grip, .can-arrange .is-sized .card-grip { opacity: 1; }
+@media (hover: none) { .can-arrange:not(.is-list) .card-grip { opacity: 1; } }
+.is-moving, .is-moving * { cursor: grabbing !important; }
+.is-sizing, .is-sizing * { cursor: nwse-resize !important; }
+/* the others do not light up while one passes over them */
+:is(.is-moving, .is-sizing) .card:not(.is-dragged, .is-sized) { pointer-events: none; }
+.card.is-dragged { z-index: 20; box-shadow: var(--shadow-3); transition: width .25s var(--ease), height .25s var(--ease), box-shadow var(--t); }
+.card.is-sized { z-index: 20; box-shadow: 0 0 0 2.5px var(--coral), var(--shadow-3); transition: left .25s var(--ease), top .25s var(--ease), width .25s var(--ease), height .25s var(--ease), box-shadow var(--t); }
+.is-sized :is(.card-acts, .marks, .prog, .card-bar) { opacity: .16; }
+.sizes { position: absolute; right: 24px; bottom: 24px; z-index: 6; display: flex; gap: 2px; padding: 4px; border-radius: 11px; background: var(--panel); box-shadow: var(--shadow-3); }
+.sizes b { padding: 0 11px; border-radius: 8px; color: var(--ink-2); font-size: 12.5px; font-weight: 400; line-height: 26px; white-space: nowrap; }
+.sizes .is-on { background: var(--coral); color: var(--on-coral); font-weight: 600; }
+.cells { position: absolute; left: 18px; top: 4px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.cells.is-on { opacity: 1; }
+.cells:not(.is-on) i { display: none; }
+.cells i { position: absolute; border-radius: 13px; background: color-mix(in srgb, var(--tile) 34%, transparent); box-shadow: inset 0 0 0 1.5px var(--line); }
+
+/* ---- several at once (js/multi.js) ------------------------------------------------------------------------------- */
+
+.is-picking .desk { margin-bottom: 76px; mask-image: linear-gradient(#000 calc(100% - 16px), transparent); }
+.is-picking .card { cursor: pointer; }
+.is-picking .card-grip { display: none !important; }
+/* a ring and a tick, not the colour alone */
+.card.is-picked { box-shadow: 0 0 0 3px var(--coral), var(--shadow-2); }
+.card-pick {
+  position: absolute; left: 10px; top: 10px; z-index: 4; display: none; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--tile); box-shadow: inset 0 0 0 2px var(--field-line), var(--shadow-1);
+}
+.card-pick .ic { stroke-width: 2.8; visibility: hidden; }
+.is-picking .card-pick { display: grid; }
+.is-picked .card-pick { background: var(--coral); box-shadow: var(--shadow-1); color: var(--on-coral); }
+.is-picked .card-pick .ic { visibility: visible; }
+.is-picking [data-size="S"] .card-pick { left: auto; right: 10px; }
+.is-picking [data-size="S"] .card-meta { padding-right: 44px; }
+.is-picking [data-size="R"] { padding-left: 52px; }
+.is-picking [data-size="R"] .card-pick { left: 14px; top: 18px; }
+.is-picking .is-list .card.is-busy .card-bar { left: 68px; }
+
+.dock {
+  grid-area: 3 / 1; z-index: 30; align-self: end; justify-self: center; max-width: calc(100% - 36px); margin-bottom: 16px; min-width: 0;
+  border-radius: 18px; background: var(--dock); color: var(--dock-on); box-shadow: var(--shadow-3); animation: rise .25s var(--ease);
+}
+.dock-row { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 6px 9px 6px 18px; }
+.dock-row b { flex: none; max-width: 24em; margin-right: 8px; overflow: hidden; text-overflow: ellipsis; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dock-row > span { flex: 0 1 auto; min-width: 16em; margin-right: 10px; font-size: 12.5px; line-height: 18px; }
+.dock-row button {
+  display: flex; align-items: center; justify-content: center; gap: 7px; flex: none; height: 38px; padding: 0 13px;
+  border: 0; border-radius: 11px; background: none; white-space: nowrap; cursor: pointer; transition: background-color var(--t);
+}
+.dock-row button:hover { background: color-mix(in srgb, var(--dock-on) 14%, transparent); }
+.dock-row button:focus-visible { outline-color: var(--dock-on); }
+.dock-row .ic { width: 18px; height: 18px; }
+.dock-row .is-bad { color: var(--dock-bad); }
+.dock-row [aria-disabled="true"] { opacity: .4; cursor: default; }
+.dock-row [aria-disabled="true"]:hover { background: none; }
+.dock-row .is-main { min-width: 66px; margin-left: 6px; background: var(--dock-on); color: var(--dock); font-weight: 600; }
+.dock-row .is-main:hover { background: color-mix(in srgb, var(--dock-on) 86%, var(--dock)); }
+.dock-row .is-danger { background: var(--dock-alarm); color: var(--on-dock-alarm); }
+.dock-row .is-danger:hover, .dock-row .is-danger[aria-disabled="true"]:hover { background: var(--dock-bad); }
+.dock-row hr { width: 1px; height: 24px; margin: 0 6px; border: 0; background: color-mix(in srgb, var(--dock-on) 22%, transparent); }
+@container app (max-width: 800px) { .dock-row button:not(.is-main) .ic + span { display: none; } }
+
 /* ---- nothing to show ------------------------------------------------------------------------------------------- */
 
 /* the first answer is on its way */
-.card.skel { height: 252px; box-shadow: none; opacity: .6; animation: wait 1.4s ease-in-out infinite; }
-.is-list .card.skel { height: 62px; }
+.card.skel { box-shadow: none; opacity: .6; animation: wait 1.4s ease-in-out infinite; }
 
 /* no instance yet, or the list cannot be read: the mountains over the whole desk, the sun is the button */
 .blank { position: relative; height: 100%; min-height: 380px; border-radius: 22px; overflow: hidden; text-align: center; }
@@ -649,7 +752,15 @@ html.kbd .menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--coral); }
 .menu-item.danger, .menu-item.danger > .ic { color: var(--alarm); }
 .menu-item.danger:hover { background: var(--alarm-tint); }
 .menu-hint { margin-left: auto; padding-left: 16px; color: var(--ink-3); font-size: 12px; text-align: right; }
+.menu-item[aria-checked="true"] { background: var(--coral-tint); color: var(--coral-ink); }
+.menu-item[aria-checked="true"] :is(.ic, .menu-hint) { color: inherit; }
 .menu-sep { height: 1px; margin: 6px 11px; background: var(--line); }
+.menu-cap { padding: 5px 11px 6px; color: var(--ink-3); font-size: 12px; }
+.menu-row { display: flex; gap: 2px; margin: 0 4px 3px; padding: 3px; border-radius: 11px; background: var(--well); }
+.menu-row button { flex: 1 1 0; min-width: max-content; height: 29px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); font-size: 13px; white-space: nowrap; cursor: pointer; }
+.menu-row button:hover { color: var(--ink); background: var(--hover); }
+.menu-row [aria-checked="true"] { background: var(--seg-on); color: var(--ink); box-shadow: var(--shadow-1); }
+html.kbd .menu-row button:focus-visible { outline: 2px solid var(--coral); outline-offset: -1px; }
 
 /* ---- dialogs ---------------------------------------------------------------------------------------------- */
 
@@ -999,7 +1110,7 @@ html.kbd .group .row:focus-visible, html.kbd .fold-head:focus-visible { outline:
 .legacy-list:empty { display: none; }
 .store-choose .f-hint, .store-own { margin-left: 28px; }
 .store-choose .checkbox input:disabled { opacity: .5; cursor: default; }
-/* 批量删除 (ModAVD#240): the instances to tick */
+/* 导出日志: the instances to tick */
 .pick-list { display: grid; gap: 10px; margin: 12px 0 16px; }
 .export-instances { max-height: 9rem; overflow-y: auto; }
 .pick-list .checkbox input:disabled { opacity: .5; cursor: default; }
@@ -1142,6 +1253,7 @@ html.kbd .group .row:focus-visible, html.kbd .fold-head:focus-visible { outline:
 @keyframes dlg-out { to { opacity: 0; transform: translateY(4px) scale(.99); } }
 @keyframes drawer-in { from { opacity: 0; transform: translateX(28px); } }
 @keyframes drawer-out { to { opacity: 0; transform: translateX(20px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
 @keyframes menu-in { from { opacity: 0; transform: scale(.97) translateY(-2px); } }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
 @keyframes toast-out { to { opacity: 0; transform: translateX(12px); } }

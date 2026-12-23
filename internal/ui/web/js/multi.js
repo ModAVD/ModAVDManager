@@ -1,0 +1,212 @@
+// 多选: a click on a card picks it, and the bar at the bottom does the same thing to all that are picked.
+
+import { T } from './copy.js';
+import { h, btn, icon, attr, setText } from './dom.js';
+import { S, instance } from './store.js';
+import { label } from './format.js';
+import { bootGate, bootGateFetch } from './bootgate.js';
+import { allCards, describe } from './cards.js';
+import * as A from './actions.js';
+import { shutTogether } from './notices.js';
+import { toast } from './ui.js';
+
+const GRACE = 3300; // ms: a shutdown can be taken back for three seconds, and until then it is not one
+
+const ASK_MS = 700; // so long the answer takes no click: it may be the second one of a double click
+
+const picked = new Set();
+let on = false;
+let ask = null; // the question before deleting: the numbers it is about. They get fewer, never more, while it is open
+let asked = 0; // when the question came up
+let deleting = false;
+let toggle; // the button in the title row
+let app;
+let bar;
+const el = {};
+
+export const isPicking = () => on;
+
+// initMulti(button, host, grid): host is where the bar stands in
+export function initMulti(button, host, grid) {
+  toggle = button;
+  app = host;
+  toggle.onclick = () => (on ? stopPicking() : start());
+  const act = (name, ic, text, run, cls = '') => {
+    el[name] = btn(cls, [icon(ic), h('span', { text })], () => { if (el[name].getAttribute('aria-disabled') !== 'true') run(); }, { title: text });
+    return el[name];
+  };
+  el.count = h('b', { role: 'status' });
+  el.all = btn('', null, () => { const all = numbers(); const none = all.every((i) => picked.has(i)); picked.clear(); if (!none) all.forEach((i) => picked.add(i)); updateMulti(); });
+  el.bar = h('div', { class: 'dock-row', role: 'toolbar', 'aria-label': T.top.pick }, el.count, el.all, h('hr'),
+    act('boot', 'power', T.act.boot, () => boot(false)), act('bare', 'monitorOff', T.act.bare, () => boot(true)), act('stop', 'stop', T.act.stop, shutDown),
+    act('del', 'trash', T.act.del, () => { ask = deletable(); asked = performance.now(); updateMulti(); el.no.focus(); }, 'is-bad'),
+    btn('is-main', T.act.done, () => stopPicking()));
+  el.title = h('b', { id: 'dock-t' });
+  el.note = h('span', { id: 'dock-n' });
+  el.no = btn('', T.act.cancel, () => unask());
+  el.yes = btn('is-main is-danger', T.act.del, () => { if (!deleting && performance.now() - asked > ASK_MS) void remove(); });
+  el.ask = h('div', { class: 'dock-row', role: 'alertdialog', 'aria-labelledby': 'dock-t', 'aria-describedby': 'dock-n', hidden: true }, el.title, el.note, el.no, el.yes);
+  host.append(bar = h('div', { class: 'dock', hidden: true }, el.bar, el.ask));
+
+  // what is on a card is inert meanwhile (updateMulti), so the card itself has the click and the key
+  const pick = (e) => {
+    const card = on && !deleting && e.target.closest?.('.card')?.card;
+    if (!card) return;
+    e.preventDefault();
+    if (!picked.delete(card.i)) picked.add(card.i);
+    ask = null;
+    updateMulti();
+  };
+  grid.addEventListener('click', pick);
+  grid.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) pick(e); });
+  document.addEventListener('keydown', (e) => {
+    if (!on || e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+    e.preventDefault();
+    if (ask) unask();
+    else stopPicking();
+  });
+}
+
+const numbers = () => (S.list?.instances || []).map((x) => x.index);
+
+function start() {
+  on = true;
+  updateMulti();
+}
+
+// leave 多选 (nothing happens while the instances are being deleted)
+export function stopPicking() {
+  if (!on || deleting) return;
+  const back = bar.contains(document.activeElement);
+  on = false;
+  ask = null;
+  picked.clear();
+  updateMulti();
+  if (back) toggle.focus({ preventScroll: true });
+}
+
+function unask() {
+  if (deleting) return;
+  ask = null;
+  updateMulti();
+  el.del.focus();
+}
+
+// updateMulti: after every change of the instances. One that was deleted elsewhere is not picked any more, and when that was
+// the last one there is nothing left to do.
+export function updateMulti() {
+  const all = numbers();
+  const gone = [...picked].filter((i) => !all.includes(i));
+  gone.forEach((i) => picked.delete(i));
+  if (on && !deleting && ((gone.length && !picked.size) || !all.length)) return void stopPicking();
+  attr(toggle, 'aria-pressed', on ? 'true' : 'false');
+  app.classList.toggle('is-picking', on);
+  bar.hidden = !on;
+  for (const c of allCards()) {
+    for (const part of [c.screen, c.state, c.foot]) part.inert = on;
+    c.el.classList.toggle('is-picked', picked.has(c.i));
+    attr(c.el, 'role', on ? 'checkbox' : null);
+    attr(c.el, 'aria-checked', on ? String(picked.has(c.i)) : null);
+    attr(c.el, 'tabindex', on ? '0' : null);
+  }
+  if (!on) return;
+
+  setText(el.count, T.multi.picked(picked.size));
+  setText(el.all, all.length && all.every((i) => picked.has(i)) ? T.multi.none : T.multi.all);
+  for (const name of ['boot', 'bare', 'stop']) attr(el[name], 'aria-disabled', picked.size ? null : 'true');
+  const can = deletable();
+  if (ask && !deleting) {
+    ask = ask.filter((i) => can.includes(i));
+    if (!ask.length) ask = null;
+  }
+  attr(el.del, 'aria-disabled', can.length ? null : 'true');
+  el.del.title = !picked.size || can.length ? T.act.del : kinds(can).live ? T.multi.delOn : T.multi.delBusy;
+  el.bar.hidden = !!ask;
+  el.ask.hidden = !ask;
+  if (!ask || deleting) return;
+  const { live, busy } = kinds(ask);
+  // long names are cut, not the sentence: how many there are has to be seen
+  const room = ask.length === 2 ? 8 : 14;
+  setText(el.title, T.multi.askOf(ask.map(nameOf).map((x) => ([...x].length > room ? [...x].slice(0, room - 1).join('') + '…' : x))));
+  el.title.title = ask.map(nameOf).join('\n');
+  setText(el.note, live && busy ? T.multi.askBoth(live + busy) : live ? T.multi.askLive(live) : busy ? T.multi.askBusy(busy) : T.multi.ask);
+}
+
+const nameOf = (i) => label(instance(i) || { index: i });
+
+// ---- what can be done to each. The answer is that of its card (cardlook.js), so the bar never does what the card would not
+// offer.
+const looks = () => allCards().filter((c) => picked.has(c.i) && c.inst).map((c) => ({ i: c.i, c, inst: c.inst, ...describe(c) }));
+const rests = ({ s }) => ['off', 'warn', 'bad'].includes(s.st);
+const free = (x) => rests(x) && !x.inst.running;
+const deletable = () => looks().filter(free).map((x) => x.i);
+
+// why the others are not deleted: they are not shut down, or something else is being done to them. One that has shut down since
+// the question was asked stays with those: it was said that it is skipped.
+function kinds(chosen) {
+  const others = looks().filter((x) => !chosen.includes(x.i));
+  const live = others.filter((x) => free(x) || (x.v.key !== 'creating' && (x.inst.running || ['starting', 'stopping'].includes(x.v.key)))).length;
+  return { live, busy: others.length - live };
+}
+
+// Every start is its own request, all at once: the server has a job and locks for each instance and none for all of them.
+// What goes wrong with one is said by the status line.
+function boot(bare) {
+  const list = looks();
+  // the bridge that has to be put back asks a question first; that is not for several at once
+  const go = list.filter(({ s, inst }) => s.power.act === 'start' && !s.power.off && !(inst.bridge_recovery && !inst.bridge_retry));
+  for (const { i } of go) void A.start(i, bare);
+  const rest = list.filter((x) => !go.includes(x));
+  const same = rest.every(({ v }) => v.key === 'online' && !v.held);
+  if (go.length) return leave(go.length, rest.length, same ? T.multi.onSame : T.multi.onSkip, bare ? 'monitorOff' : 'power');
+  const missing = rest.some(({ s, inst }) => s.power.act === 'gate' && bootGateFetch(bootGate(inst)));
+  return toast({ tone: 'warn', title: same ? T.multi.allOn : missing ? T.gate.get : T.multi.cantOn });
+}
+
+function shutDown() {
+  const list = looks();
+  const go = list.filter(({ s }) => s.power.act === 'stop-soon' && !s.power.off);
+  const jobs = go.map(({ i }) => A.stopSoon(i));
+  shutTogether(go.map(({ i }) => i));
+  const rest = list.filter((x) => !go.includes(x));
+  const same = rest.every(rests);
+  if (go.length) {
+    stopPicking();
+    return void (rest.length && Promise.all(jobs).then((list) => setTimeout(() => {
+      const n = list.filter((job) => job && S.jobs.get(job.id)?.state !== 'canceled').length;
+      if (n) toast({ tone: 'info', icon: 'stop', title: (same ? T.multi.offSame : T.multi.offSkip)(n, rest.length) });
+    }, GRACE)));
+  }
+  return toast({ tone: 'warn', title: same ? T.multi.allOff : T.multi.cantOff });
+}
+
+// done: that all of them do it is seen on the cards and in the status line, only the others need a word
+function leave(n, rest, text, ic) {
+  stopPicking();
+  if (rest) toast({ tone: 'info', icon: ic, title: text(n, rest) });
+}
+
+// one after the other; one that cannot be deleted does not keep the next from it
+async function remove() {
+  const can = deletable();
+  const list = (ask || []).filter((i) => can.includes(i));
+  if (!list.length) return;
+  deleting = true;
+  setText(el.title, T.multi.deleting);
+  setText(el.note, '');
+  for (const b of [el.no, el.yes]) attr(b, 'aria-disabled', 'true');
+  const failed = [];
+  for (const i of list) {
+    const name = nameOf(i);
+    try {
+      await A.remove(i);
+    } catch (e) { failed.push([name, e.message || String(e)]); }
+  }
+  for (const b of [el.no, el.yes]) attr(b, 'aria-disabled', null);
+  deleting = false;
+  stopPicking();
+  const done = list.length - failed.length;
+  if (!failed.length) return toast({ icon: 'trash', title: T.multi.deleted(done) });
+  return toast({ tone: 'err', title: T.multi.failed(failed.map(([name]) => name)),
+    text: [...(failed.length > 1 ? failed.map(([name, why]) => T.multi.why(name, why)) : [failed[0][1]]), done && T.multi.deleted(done)].filter(Boolean).join('\n') });
+}

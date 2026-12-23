@@ -174,8 +174,12 @@ export function openDialog(o) {
   return ctl;
 }
 
-// ---- menus: [{label, icon, run, disabled, danger, hint, title} | {sep: true} | falsy]
+// ---- menus: [{label, icon, run, disabled, danger, hint, title, checked} | {sep: true} | {label, choices: [{label, run, checked}]} | falsy]
+// checked (true or false): one of several of which one is on. choices: such a set in one row under its label.
 let menu = null;
+let closedBy = null;
+// closedMenu(e): this press closed a menu; it is not the start of anything else
+export const closedMenu = (e) => closedBy === e;
 
 function closeMenu(refocus) {
   if (!menu) return;
@@ -193,18 +197,26 @@ export function openMenu(anchor, items) {
   if (again) return;
   const el = h('div', { class: 'menu', role: 'menu' });
   const btns = [];
+  const entry = (cls, it, kids) => {
+    const b = btn(cls, kids, () => { if (!it.disabled) { closeMenu(true); it.run(); } }, { role: it.checked == null ? 'menuitem' : 'menuitemradio',
+      'aria-checked': it.checked == null ? null : String(it.checked), 'data-action': it.action, tabindex: '-1', 'aria-disabled': it.disabled && 'true', title: it.title });
+    btns.push(b);
+    return b;
+  };
   for (const it of items) {
     if (!it) continue;
     if (it.sep) {
       if (btns.length && el.lastChild.tagName === 'BUTTON') el.append(h('div', { class: 'menu-sep', role: 'separator' }));
       continue;
     }
-    const b = btn('menu-item' + (it.danger ? ' danger' : ''), [it.icon && icon(it.icon), h('span', { text: it.label }), it.hint && h('span', { class: 'menu-hint', text: it.hint })],
-      () => { if (!it.disabled) { closeMenu(true); it.run(); } }, { role: 'menuitem', 'data-action': it.action, tabindex: '-1', 'aria-disabled': it.disabled && 'true', title: it.title });
-    el.append(b);
-    btns.push(b);
+    if (it.choices) {
+      el.append(h('div', { class: 'menu-cap', 'aria-hidden': 'true', text: it.label }),
+        h('div', { class: 'menu-row', role: 'group', 'aria-label': it.label }, it.choices.map((x) => entry('', x, x.label))));
+      continue;
+    }
+    el.append(entry('menu-item' + (it.danger ? ' danger' : ''), it, [it.icon && icon(it.icon), h('span', { text: it.label }), it.hint && h('span', { class: 'menu-hint', text: it.hint })]));
   }
-  if (el.lastChild.tagName !== 'BUTTON') el.lastChild.remove();
+  if (el.lastChild.className === 'menu-sep') el.lastChild.remove();
   document.body.append(el);
 
   const r = anchor.getBoundingClientRect();
@@ -219,7 +231,8 @@ export function openMenu(anchor, items) {
 
   el.addEventListener('keydown', (e) => {
     const k = btns.indexOf(document.activeElement);
-    const to = { ArrowDown: k + 1, ArrowUp: k - 1, Home: 0, End: btns.length - 1 }[e.key];
+    const row = btns[k]?.parentNode !== el; // left and right go on in a row of choices
+    const to = { ArrowDown: k + 1, ArrowUp: k - 1, Home: 0, End: btns.length - 1, ...(row && { ArrowRight: k + 1, ArrowLeft: k - 1 }) }[e.key];
     if (to != null) {
       e.preventDefault();
       btns[(to + btns.length) % btns.length].focus();
@@ -230,13 +243,13 @@ export function openMenu(anchor, items) {
   });
   const ac = new AbortController();
   const away = () => closeMenu(false);
-  document.addEventListener('pointerdown', (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) away(); }, { capture: true, signal: ac.signal });
+  document.addEventListener('pointerdown', (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) { closedBy = e; away(); } }, { capture: true, signal: ac.signal });
   // the window losing focus (not an element's blur: capture would see the button's own blur), resizing, scrolling anything
   addEventListener('blur', away, { signal: ac.signal });
   addEventListener('resize', away, { signal: ac.signal });
   addEventListener('scroll', away, { capture: true, signal: ac.signal });
   menu = { el, anchor, ac };
-  (btns.find((b) => !b.hasAttribute('aria-disabled')) || btns[0]).focus({ preventScroll: true });
+  (btns.find((b) => b.getAttribute('aria-checked') === 'true') || btns.find((b) => !b.hasAttribute('aria-disabled')) || btns[0]).focus({ preventScroll: true });
 }
 
 // ---- clipboard (127.0.0.1 is a secure context; the textarea path is for a denied permission)

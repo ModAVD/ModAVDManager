@@ -17,6 +17,7 @@ import { viewState, look, spaceNote } from './cardlook.js';
 import { bootGateFetch, bootGateHint } from './bootgate.js';
 import { progressOf } from './steps.js';
 import { unseenProblems, markSeen } from './problems.js';
+import { isSeen, see, unsee } from './pagestate.js';
 import { failedWord, inRoot, isFull, taskName, whyFailed, whyTask } from './receipts.js';
 
 export const LEVEL = { wrong: 1, ask: 2, now: 3, done: 4, doing: 5 };
@@ -26,15 +27,17 @@ let ids = 0;
 const receipts = [];
 
 // tell puts a sentence on the status line for a while. tone: ok, info, warn, err; acts: [{text, run}]; name: whose start
-// or creation this is: several in a row (kind start or create) become one sentence with their number.
-export function tell({ tone = 'ok', icon = '', title, word = '', text = '', acts = [], kind = '', name = '', ms = 0 }) {
+// or creation this is: several in a row (kind start or create) become one sentence with their number. slot: of the same slot
+// only the last one stays (the layout changed several times: one 撤销).
+export function tell({ tone = 'ok', icon = '', title, word = '', text = '', acts = [], kind = '', name = '', slot = '', ms = 0 }) {
   const now = Date.now();
+  if (slot) for (let i = receipts.length - 1; i >= 0; i--) if (receipts[i].slot === slot) receipts.splice(i, 1);
   const stay = ms || (tone === 'err' ? 10000 : acts.length || text ? 6000 : 3200);
   const same = kind && receipts.find((r) => r.kind === kind && r.until > now);
   if (same) {
     if (!same.names.includes(name)) same.names.push(name);
     Object.assign(same, { title: T.done[kind](same.names), acts: [], word: '', text: '', until: now + stay });
-  } else receipts.push({ id: ++ids, tone, icon, title: title || T.done[kind]([name]), word, text, acts, kind, names: [name], until: now + stay, stay });
+  } else receipts.push({ id: ++ids, tone, icon, title: title || T.done[kind]([name]), word, text, acts, kind, slot, names: [name], until: now + stay, stay });
   setTimeout(update, stay + 50);
   update();
 }
@@ -49,9 +52,39 @@ export function dropReceipt(id) {
   update();
 }
 
-// what 知道了 was clicked on (level 2), until the page is loaded again
-const quiet = new Set();
-const hush = (key) => { quiet.add(key); update(); };
+// 关机 of several at once (multi.js) is one thing to say and to take back. A number leaves its group when it does not count
+// down any more, so a later 关机 of it alone is its own.
+let groups = 0;
+const soon = []; // {id, of: the numbers still counting down}
+export function shutTogether(indices) {
+  if (indices.length > 1) soon.push({ id: ++groups, of: new Set(indices) });
+}
+
+// The countdowns of a group become one item, with the single ones as its members (statusline.js lists them below it). The
+// last one left is itself again, under the group's key: it stays where the group was.
+function joinSoon(out, does) {
+  for (let i = soon.length - 1; i >= 0; i--) {
+    const { id, of } = soon[i];
+    const members = out.filter((x) => x.level === LEVEL.now && of.has(x.inst));
+    for (const index of of) if (!members.some((x) => x.inst === index)) of.delete(index);
+    if (!members.length) soon.splice(i, 1);
+    else if (members.length === 1) members[0].key = 'soon' + id;
+    else {
+      // only when every one of them has its task: one click takes back all of them or none
+      const acts = members.every((x) => x.acts[0]) ? [{ id: 'keepsoon' + id, text: T.act.cancel, run: () => members.forEach((x) => x.acts[0].run()) }] : [];
+      out.splice(out.indexOf(members[0]), 0, { level: LEVEL.now, k: 'ask', key: 'soon' + id, icon: '', title: T.strip.soon(members.length), word: '', text: '', drain: true, since: members[0].since, acts, members });
+      for (const x of members) out.splice(out.indexOf(x), 1);
+    }
+  }
+}
+
+// 知道了 was clicked on it: it is remembered like a failure that has been looked at. What is about an instance has a key that
+// starts with its number and a colon: it goes with the instance (pagestate.js forgetOthers).
+// also: what the same thing is called later on, or was called before it got worse.
+const hush = (key, also = []) => { see([...also, key]); update(); };
+// a drive that gets fuller is said again below these, in GB
+const FULLER = [1, 5];
+const DRIVE = ['drive', ...FULLER.map((n) => 'drive:' + n)];
 
 // The creations of one batch (S.createBatches) are one thing: one 取消 ends the whole of it, with one request. The single
 // ones are its members (statusline.js lists them below it). With one left that one is itself again, unless the batch is
@@ -134,6 +167,10 @@ export function collect(does, now = Date.now()) {
 
   const list = S.list?.instances || [];
   let drive = false; // a full drive is one thing to say, not one per instance on it
+  // there is room again, or the bridge is as it was: 知道了 was for that time only
+  const spaces = list.filter((x) => x.data_space);
+  unsee([...(spaces.length && spaces.every((x) => x.data_space.state !== 'host_low') ? DRIVE : []), ...spaces.filter((x) => x.data_space.state !== 'low').map((x) => x.index + ':room'),
+    ...list.filter((x) => !x.bridge_recovery).map((x) => x.index + ':bridge')]);
   for (const inst of list) {
     const { index } = inst;
     const v = viewState(inst);
@@ -141,33 +178,34 @@ export function collect(does, now = Date.now()) {
       add('now', 'ask', { key: 'held' + index, inst: index, title: label(inst), word: T.st.grace, drain: true, since: v.since, acts: v.job ? [act('keep' + v.job.id, T.act.cancel, () => does.cancelJob(v.job.id))] : [] });
       continue;
     }
-    const once = (key, item, level = 'ask', k = 'ask') => { if (!quiet.has(key)) add(level, k, { key, icon: 'alert', got: { id: 'got' + key, text: T.act.got, run: () => hush(key) }, ...item }); };
+    const once = (key, item, level = 'ask', k = 'ask', also = []) => { if (!isSeen(key)) add(level, k, { key, icon: 'alert', got: { id: 'got' + key, text: T.act.got, run: () => hush(key, also) }, ...item }); };
     // it cannot be started any more, or only once the bridge is as it was
     if (inst.legacy_next_image) {
-      once('old' + index, { inst: index, title: label(inst), word: T.st.old, tail: T.strip.cantTail, text: T.card.old,
+      once(index + ':old', { inst: index, title: label(inst), word: T.st.old, tail: T.strip.cantTail, text: T.card.old,
         acts: [act('folder' + index, T.act.folder, () => does.folder(index)), act('new', T.page.create, does.create), act('del' + index, T.act.del, () => does.remove(index))] }, 'wrong', 'bad');
       continue;
     }
     if (mending(inst) && !v.kind && (v.key === 'offline' || v.key === 'error')) {
       const { failed } = v; // putting it back did not work, or the start after it did not
-      once(`bridge${index}:${failed?.id || ''}`, { inst: index, title: label(inst), word: T.strip.cant, text: inst.engine === 'next' ? T.strip.bridgeNext : T.strip.bridge,
-        acts: [act('mend' + index, inst.engine === 'next' ? T.act.unbridge : T.act.mend, () => does.start(index)), failed && act('detail' + failed.id, T.act.detail, () => does.detail(failed.id))].filter(Boolean) }, 'wrong', 'bad');
+      once(failed ? `${index}:bridge:${failed.id}@${failed.created_at || ''}` : index + ':bridge', { inst: index, title: label(inst), word: T.strip.cant, text: inst.engine === 'next' ? T.strip.bridgeNext : T.strip.bridge,
+        acts: [act('mend' + index, inst.engine === 'next' ? T.act.unbridge : T.act.mend, () => does.start(index)), failed && act('detail' + failed.id, T.act.detail, () => does.detail(failed.id))].filter(Boolean) }, 'wrong', 'bad', [index + ':bridge']);
     }
     // it hangs, and nobody is shutting it down (ModAVD/ModAVD#352)
-    const stuck = `stuck${index}:${inst.started_at || ''}`;
-    if (hangs(inst, v, now) && !quiet.has(stuck)) {
+    const stuck = `${index}:stuck:${inst.started_at || ''}`;
+    if (hangs(inst, v, now) && !isSeen(stuck)) {
       add('ask', 'ask', { key: stuck, icon: 'alert', inst: index, title: label(inst), word: T.strip.stuck, text: T.strip.stuckWhy,
         acts: [act('wait' + stuck, T.strip.wait, () => hush(stuck)), act('force' + stuck, T.act.force, () => does.force(index))] });
       continue;
     }
     const low = spaceNote(inst);
-    if (low?.own) once('room' + index, { inst: index, title: label(inst), word: low.title, text: low.text });
+    if (low?.own) once(index + ':room', { inst: index, title: label(inst), word: low.title, text: low.text });
     else if (low && !drive) {
       drive = true;
-      once('drive', { title: low.title, text: low.text, acts: [act('usage', T.strip.usage, does.usage)] });
+      const step = FULLER.find((n) => inst.data_space.host_free_bytes < n * 2 ** 30);
+      once(step ? 'drive:' + step : 'drive', { title: low.title, text: low.text, acts: [act('usage', T.strip.usage, does.usage)] }, 'ask', 'ask', step ? DRIVE.filter((x) => x === 'drive' || Number(x.slice(6)) > step) : []);
     }
     if (inst.status === 'online' && inst.software_renderer && !inst.renderer_stale && !softwareSetting(inst)) {
-      const soft = `soft${index}:${inst.started_at || ''}`;
+      const soft = `${index}:soft:${inst.started_at || ''}`;
       once(soft, { inst: index, title: label(inst), word: T.strip.soft, tail: T.strip.softTail, text: T.strip.softWhy, acts: [act('got' + soft, T.act.got, () => hush(soft))], got: null });
     }
     // what is being done to it, by this manager or elsewhere
@@ -180,6 +218,7 @@ export function collect(does, now = Date.now()) {
         : job && (power.act === 'cancel-job' || v.kind === 'import-game') ? act('cancel' + index, T.act.cancel, () => does.cancelJob(job.id)) : null;
     add('doing', 'busy', { key: 'busy' + index, inst: index, batch: v.kind === 'create' ? v.job?.batch_id : undefined, verb: !job && v.key in T.strip.group ? v.key : '', title: job ? taskName(job, inst) : label(inst), word: s.progress.text, progress: s.progress, acts: cancel ? [cancel] : [] });
   }
+  joinSoon(out, does);
 
   // tasks of the root: components, logs, an update; and creations waiting for their turn, of which there is no instance yet
   for (const job of S.jobs.values()) {
@@ -200,8 +239,9 @@ export function collect(does, now = Date.now()) {
   // a batch whose members could not be read: nothing is said about how it ended, the read can be asked for again
   for (const b of S.createBatches.values()) {
     const key = 'unread' + b.id;
-    if (!b.readFailed || b.reported || quiet.has(key)) continue;
-    add('ask', 'ask', { key, icon: 'alert', title: b.reading ? T.createBatch.reading : T.createBatch.unread, got: { id: 'got' + key, text: T.act.got, run: () => hush(key) },
+    if (!b.readFailed || b.reported || b.hushed) continue;
+    add('ask', 'ask', { key, icon: 'alert', title: b.reading ? T.createBatch.reading : T.createBatch.unread,
+      got: { id: 'got' + key, text: T.act.got, run: () => { b.hushed = true; update(); } }, // not with see(): the numbers of batches begin anew with the manager
       acts: b.reading ? [] : [act('read' + b.id, T.act.retry, () => does.readBatch(b.id))] });
   }
 

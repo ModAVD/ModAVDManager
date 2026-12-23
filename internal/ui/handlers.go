@@ -21,6 +21,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/pagestate"
 	"modavd/internal/root"
 )
 
@@ -275,6 +276,10 @@ func (s *server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.shots.forget(i)
+	// the next instance made gets this number: it must not come with the deleted one's card size and place
+	if err := pagestate.Forget(s.root.Dir, i); err != nil {
+		s.log.Warnf("删掉实例 %d 的卡片大小和顺序失败: %v", i, err)
+	}
 	s.hub.dropCached()
 	s.hub.requestRefresh()
 	writeJSON(w, http.StatusOK, res)

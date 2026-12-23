@@ -3,28 +3,13 @@
 // task of this manager behind it (created from the command line). What always holds (no graphics acceleration, disk space)
 // is no problem here. The status line shows the ones not seen; 问题反馈 lists them all, and listed there is seen, except when
 // it was opened for one of them (查看详情): then only that one is.
-// The keys seen are kept in this browser profile, per root folder, the last SEEN_MAX of them: a reload does not bring the
-// same ones back.
+// The keys seen are kept by the back end (pagestate.js): the next start of the manager does not bring the same ones back.
 import { gap, quote, cap } from './i18n.js';
 import { S, instance, jobsSorted, update } from './store.js';
 import { KIND, label, defaultName } from './format.js';
+import { isSeen, see } from './pagestate.js';
 
-const SEEN_MAX = 100;
-const rootDir = () => S.info?.root?.root || S.list?.root || '';
-const seenStore = (root) => 'modavd.feedback.seen:' + root;
-let seen = null; // { root, keys }
-
-// the keys seen on this root; null until the root is known (nothing lights up, nothing is marked before that)
-function seenKeys() {
-  const root = rootDir();
-  if (!root) return null;
-  if (seen?.root !== root) {
-    let keys = [];
-    try { keys = JSON.parse(localStorage.getItem(seenStore(root)) || '[]'); } catch { keys = []; } // storage blocked: nothing seen yet
-    seen = { root, keys: new Set(Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : []) };
-  }
-  return seen;
-}
+const MAX = 100; // fewer than are remembered as seen
 
 // the instances that read 新建失败 with no 新建 / 重试初始化 task of this manager behind them (a canceled one counts:
 // the user stopped it), by number
@@ -41,33 +26,30 @@ const jobName = (j) => {
 };
 
 // The problems, newest task first, then the 新建失败 instances; key: what 「seen」 remembers (a job id with its time: the
-// ids start over with the manager; an instance by number, name and its creation error).
+// ids start over with the manager; an instance by its number and its creation error, forgotten when it is deleted).
 export function problems() {
   const out = jobsSorted().filter((j) => j.state === 'failed').map((j) => ({ key: `job:${j.id}@${j.created_at || ''}`, job: j.id, text: jobName(j) }));
   for (const inst of createFailures()) {
-    out.push({ key: `create:${inst.index}:${inst.name || ''}:${inst.creation_log || inst.creation_error || ''}`, inst: inst.index, text: quote(label(inst)) });
+    out.push({ key: createKey(inst), inst: inst.index, text: quote(label(inst)) });
   }
-  return out.slice(0, SEEN_MAX); // what the record can hold: more than that could never all be seen
+  return out.slice(0, MAX); // more than what is remembered could never all be seen
+}
+
+const createKey = (inst) => `${inst.index}:create:${inst.creation_log || inst.creation_error || ''}`;
+// what the same thing is called when the manager has been started again and its task is gone
+function later(p) {
+  const job = p.job && S.jobs.get(p.job);
+  const inst = job && ['create', 'resume'].includes(job.kind) && instance(job.index);
+  return inst?.status === 'create_failed' ? [createKey(inst)] : [];
 }
 
 // the problems not seen yet
-export function unseenProblems() {
-  const s = seenKeys();
-  return s ? problems().filter((p) => !s.keys.has(p.key)) : [];
-}
+export const unseenProblems = () => problems().filter((p) => !isSeen(p.key));
 
-// The keys are kept oldest first and the record is cut at its front, so the newest failures are what stays: the ones
-// marked now go in at the end, the oldest of them first (problems() is newest first, and at most SEEN_MAX long).
+// The oldest of the record go first, so the newest failures are what stays: the ones marked now go in at the end, the
+// oldest of them first (problems() is newest first).
 export function markSeen(list) {
-  const s = seenKeys();
-  const fresh = s ? list.filter((p) => !s.keys.has(p.key)) : [];
-  if (!fresh.length) return;
-  for (const p of [...list].reverse()) {
-    s.keys.delete(p.key);
-    s.keys.add(p.key);
-  }
-  const keys = [...s.keys].slice(-SEEN_MAX);
-  s.keys = new Set(keys);
-  try { localStorage.setItem(seenStore(s.root), JSON.stringify(keys)); } catch { /* storage blocked: seen until a reload */ }
+  if (list.every((p) => isSeen(p.key))) return;
+  see(list.flatMap((p) => [p.key, ...later(p)]).reverse());
   update();
 }

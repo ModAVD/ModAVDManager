@@ -42,7 +42,8 @@ export function keyed(parent, rows, items, key, make, upd) {
     let r = rows.get(k);
     if (!r) rows.set(k, (r = make(it)));
     const want = prev ? prev.el.nextSibling : parent.firstChild;
-    if (want !== r.el) parent.insertBefore(r.el, want);
+    // a row that only changes its place keeps its focus and its running transitions where the browser can (moveBefore)
+    if (want !== r.el) parent[parent.moveBefore && r.el.parentNode === parent ? 'moveBefore' : 'insertBefore'](r.el, want);
     upd(r, it);
     seen.add(k);
     prev = r;
@@ -149,7 +150,8 @@ const I = {
   check: '<path d="M5.5 12.6l4.2 4.2 8.8-9.3"/>',
   drop: '<path d="M13.4 6.1l4.5 4.5M15.1 4.4a2.1 2.1 0 0 1 3 0l1.5 1.5a2.1 2.1 0 0 1 0 3L17 11.5 12.5 7zM13.8 8.3l-8 8V19h2.7l8-8"/>',
   windows: '<rect x="3.75" y="7.75" width="12.5" height="11" rx="2"/><path d="M8.25 7.75V6.5a1.75 1.75 0 0 1 1.75-1.75h8.5a1.75 1.75 0 0 1 1.75 1.75v7a1.75 1.75 0 0 1-1.75 1.75h-2.25"/><path d="M3.75 11h12.5"/>',
-  cards: '<rect x="4.25" y="4.75" width="6.5" height="6.25" rx="1.75"/><rect x="13.25" y="4.75" width="6.5" height="6.25" rx="1.75"/><rect x="4.25" y="13" width="6.5" height="6.25" rx="1.75"/><rect x="13.25" y="13" width="6.5" height="6.25" rx="1.75"/>',
+  layout: '<rect x="3.75" y="4.25" width="10" height="9.5" rx="2"/><rect x="16.25" y="4.25" width="4" height="9.5" rx="1.6"/><rect x="3.75" y="16.25" width="4" height="3.75" rx="1.4"/><rect x="10.25" y="16.25" width="10" height="3.75" rx="1.4"/>',
+  select: '<path d="M4 8.25V6.5A2.5 2.5 0 0 1 6.5 4h1.75M15.75 4h1.75A2.5 2.5 0 0 1 20 6.5v1.75M20 15.75v1.75a2.5 2.5 0 0 1-2.5 2.5h-1.75M8.25 20H6.5A2.5 2.5 0 0 1 4 17.5v-1.75"/><path d="M8.6 12.2l2.4 2.4 4.5-4.8"/>',
   rows: '<path d="M9.75 6.75h9.5M9.75 12h9.5M9.75 17.25h9.5"/><circle cx="5.5" cy="6.75" r="1.25" fill="currentColor" stroke="none"/><circle cx="5.5" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="5.5" cy="17.25" r="1.25" fill="currentColor" stroke="none"/>',
 };
 

@@ -23,6 +23,7 @@ export async function request(method, path, body, opt = {}) {
     init.body = JSON.stringify(body);
   }
   if (opt.signal) init.signal = opt.signal;
+  if (opt.keepalive) init.keepalive = true; // it is still sent when the page goes
   let res;
   try {
     res = await fetch(path, init);
@@ -50,7 +51,7 @@ export const api = {
   get: (p, o) => request('GET', p, undefined, o),
   post: (p, b = {}, o) => request('POST', p, b, o),
   patch: (p, b) => request('PATCH', p, b),
-  put: (p, b) => request('PUT', p, b),
+  put: (p, b, o) => request('PUT', p, b, o),
   del: (p) => request('DELETE', p, {}), // non-GET bodies are JSON (API.md), even an empty one
 };
 

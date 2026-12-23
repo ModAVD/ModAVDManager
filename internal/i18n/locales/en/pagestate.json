@@ -1,0 +1,14 @@
+{
+  "不认识的卡片大小 %q": "Unknown card size %q",
+  "不认识的排列方式 %q": "Unknown arrangement %q",
+  "保存页面状态失败: %v": "Cannot save the page state: %v",
+  "卡片大小里的实例编号 %q 不可用": "Instance number %q in the card sizes cannot be used",
+  "基准列宽 %d 超出范围（%d–%d）": "Base column width %d is out of range (%d-%d)",
+  "找不到当前用户的配置目录，无法保存页面状态": "Cannot find the settings folder of the current user; the page state cannot be saved",
+  "排列顺序里的实例编号 %d 不可用": "Instance number %d in the order cannot be used",
+  "排列顺序里的实例编号 %d 重复了": "Instance number %d is in the order twice",
+  "看过的提醒最多记 %d 条，收到 %d 条": "At most %d seen reminders are kept, got %d",
+  "看过的提醒每条要有 1–%d 个字符，收到 %d 个": "Each seen reminder must be 1-%d characters long, got %d",
+  "页面状态正被另一个管理器改写，请稍后再试": "Another manager is writing the page state. Try again later",
+  "读取页面状态失败: %v": "Cannot read the page state: %v"
+}

@@ -2,7 +2,7 @@
 // What the page knows of a batch of new instances: the real actions.js, notices.js and app.js with a JSON API boundary.
 // How the status line writes it: test_statusline.mjs.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
@@ -27,6 +27,8 @@ class Element {
   querySelectorAll() { return []; }
 }
 const noop = () => {};
+// what a harness with app.js has as it is
+const REAL = new Set(['actions.js', 'store.js', 'notices.js', 'copy.js', 'i18n.js', 'dom.js']);
 async function harness({ get = () => Promise.reject(new Error('no fixture GET')),
   post = () => Promise.reject(new Error('no fixture POST')), withApp = false } = {}) {
   const errors = [];
@@ -41,16 +43,20 @@ async function harness({ get = () => Promise.reject(new Error('no fixture GET'))
   };
   let events;
   if (withApp) {
-    const otherModules = {
-      'cards.js': ['initGrid', 'renderGrid', 'setView', 'act'],
-      'classic-hint.js': ['maybeShowClassicHint'],
-      'forms.js': ['openCreate', 'openSettings', 'openDelete', 'openDeleteMany'],
-      'diagnostics.js': ['openComponentFetch'],
-      'proxy.js': ['openProxy'],
-      'update.js': ['loadUpdate', 'onUpdate', 'renderUpdatePill'],
-      'settings-page.js': ['openManagerSettings'],
-    };
-    for (const [name, exports] of Object.entries(otherModules)) stubs[name] = Object.fromEntries(exports.map(key => [key, noop]));
+    // app.js stands on the whole page. What it imports is nothing here, except what batches need: every name that anything
+    // imports from such a module is there and answers later with nothing.
+    const js = new URL('../internal/ui/web/js/', import.meta.url);
+    const names = new Map();
+    const wanted = new Set();
+    for (const file of await readdir(js)) {
+      if (!file.endsWith('.js')) continue;
+      for (const [, list, from] of (await readFile(new URL(file, js), 'utf8')).matchAll(/import \{([^}]*)\} from '\.\/([\w-]+\.js)'/g)) {
+        if (file === 'app.js' && !REAL.has(from)) wanted.add(from);
+        if (!names.has(from)) names.set(from, new Set());
+        for (const name of list.split(',')) if (name.trim()) names.get(from).add(name.trim().split(' as ')[0]);
+      }
+    }
+    for (const name of wanted) stubs[name] = { ...Object.fromEntries([...names.get(name)].map(key => [key, async () => {}])), ...stubs[name] };
     Object.assign(stubs['api.js'], { connectEvents: handlers => { events = handlers; return { reconnect: noop }; } });
     Object.assign(stubs['ui.js'], { initUI: noop, radioRow: (_el, pick) => pick });
     Object.assign(stubs['panels.js'], { openFeedback: noop, openComponents: noop, renderComponentsChip: noop });
