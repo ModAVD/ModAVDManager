@@ -410,6 +410,7 @@ func (m *Manager) revokeNextDisplay(ctx context.Context, l root.NextLease) {
 // A display which missed Revoke can outlive QEMU by a few frames while
 // draining input. Stop still owns the verified lease. Give this exact
 // process a bounded grace period without holding the window lock.
+// Use only the remaining time to reacquire it for cleanup.
 func (m *Manager) retireExitedDisplay(ctx context.Context, l root.NextLease) {
 	rec, ok := m.readNextDisplay(l.Instance)
 	if !ok || !displayMatches(rec, l) {
@@ -423,8 +424,8 @@ func (m *Manager) retireExitedDisplay(ctx context.Context, l root.NextLease) {
 			return
 		}
 	}
-	lock, ok, err := m.tryOperationLock(l.Instance, "window")
-	if err != nil || !ok {
+	lock, err := m.lock(wait, l.Instance, "window", time.Second, "正在打开窗口")
+	if err != nil {
 		return
 	}
 	defer lock.Unlock()

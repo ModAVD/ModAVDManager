@@ -299,7 +299,24 @@ func TestW2RevokeWarning(t *testing.T) {
 	if got, ok := m.readNextDisplay(l.Instance); !ok || got != rec {
 		t.Fatal("removed a record from another boot")
 	}
-	m.retireExitedDisplay(t.Context(), l)
+	lock, ok, err := m.tryOperationLock(l.Instance, "window")
+	if err != nil || !ok {
+		t.Fatalf("hold window lock: acquired=%v err=%v", ok, err)
+	}
+	defer lock.Unlock()
+	synctest.Test(t, func(t *testing.T) {
+		short, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+		defer cancel()
+		m.retireExitedDisplay(short, l)
+		if !errors.Is(short.Err(), context.DeadlineExceeded) {
+			t.Fatal("gave up on the busy window lock before the deadline")
+		}
+		if got, ok := m.readNextDisplay(l.Instance); !ok || got != rec {
+			t.Fatal("removed a record without the window lock")
+		}
+		time.AfterFunc(20*time.Millisecond, lock.Unlock)
+		m.retireExitedDisplay(t.Context(), l)
+	})
 	if _, err := os.Lstat(windowrec.Path(m.Root, l.Instance)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("stale record after verified exit")
 	}
