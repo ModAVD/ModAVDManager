@@ -333,15 +333,16 @@ jobs:
       MAC_SHA: ${{ needs.macos.outputs.sha256 }}
       LINUX_SHA: ${{ needs.linux.outputs.sha256 }}
     steps:
+      # A queued job with no runner can be "abandoned" in needs even when the Jobs API shows "cancelled".
       - name: Report cancelled macOS validation before collecting artifacts
-        if: env.MAC_RESULT == 'cancelled'
+        if: needs.macos.result == 'cancelled' || needs.macos.result == 'abandoned'
         env:
           STARTED: ${{ needs.macos.outputs.started }}
         run: |
           if [[ "$STARTED" == true ]]; then
-            echo "::error::macOS validation was cancelled after starting."
+            echo "::error::macOS validation ended after starting ($MAC_RESULT)."
           else
-            echo "::error::macOS validation was cancelled without a recorded start. Check runner availability and the job annotations."
+            echo "::error::macOS validation ended without a recorded start ($MAC_RESULT). Check runner availability and the job annotations."
           fi
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
