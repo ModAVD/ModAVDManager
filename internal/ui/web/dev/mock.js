@@ -14,6 +14,8 @@
 // next=all or next=0,2 (these instances have the new engine, Android 17, and what it can do; game=1: apps can be opened from
 // the manager),
 // view=auto|free|list (the saved arrangement of the cards), with sizes=0:L,1:S, order=2,0,1 and base=300,
+// keywindow=old|other|paused|incompatible|… (what the emulator's window says about the key mapping), keysources=none (no
+// other emulator on this computer),
 // n=2 (only the first two instances of the scenario), portrait=0,2 (these stand upright),
 // apps=many|none (how many apps every instance has; otherwise it differs from one to the next), inside=1 (one more was installed
 // in Android: it is there once the list is asked for with fresh=1),
@@ -21,6 +23,8 @@
 // mock's). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
 // Screens are drawn on a canvas: abstract shapes only, no real game content.
+
+import { keymapMock } from './mock-keymap.js';
 
 const ROOT = 'X:\\ModAVD';
 const INDEXES = [0, 1, 2, 3, 4, 6, 7, 8, 9];
@@ -65,7 +69,6 @@ function makeNext(inst) {
   Object.assign(inst, { engine: 'next', engine_caps: NEXT_CAPS, bridge: 'off', play_store: true, next_app_root: { index: inst.index, setting: 'auto', enabled: false, manager_installed: null } });
   Object.assign(inst.config, { next_translator: 'auto', show_window_fps: false, device_profile: 'default', data_encryption: 'none' });
 }
-const KEYMAP = { enabled: true, activeProfileId: 'a', profiles: [{ id: 'a', name: '基建' }, { id: 'b', name: '战斗' }], macros: [] };
 
 const GPU = 'Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 3060/PCIe/SSE2), OpenGL ES 3.0 (4.5.0 NVIDIA 566.36)';
 const SWIFT = 'Google (Google Inc.), Android Emulator OpenGL ES Translator (Google SwiftShader), OpenGL ES 3.0 (SwiftShader 4.1.0.7)';
@@ -1173,6 +1176,11 @@ async function handle(url, init) {
     })();
     return json(j, 202);
   }
+  if (p.startsWith('/api/keymap/') || /^\/api\/instances\/\d+\/keymap/.test(p)) {
+    const of = db.insts.get(Number(p.split('/')[3]));
+    const r = db.keymap.handle(method, url, init.body && (typeof init.body === 'string' ? init.body : await init.body.text()), of);
+    return json(r.json, r.status);
+  }
   if (p === '/api/instances' && method === 'GET') return db.nolist ? errResp('internal', '无法读取实例文件夹', '请确认磁盘已连接，然后重试') : json(list());
   if (p === '/api/instances' && method === 'POST') {
     if ('play_store' in body) return errResp('usage', '新建不带 Google Play 商店（没有 play_store 字段）', '建好后在实例的设置中安装');
@@ -1193,7 +1201,7 @@ async function handle(url, init) {
       const cj = db.jobs.find((j) => j.id === body.job);
       return cj && cj.kind === 'collect-info' && cj.state === 'done' ? json({}) : errResp('not_found', `任务 ${body.job} 不是做完了的收集问题信息`);
     }
-    if (!['root', 'logs', 'instance', 'pictures', 'homepage', 'uncertified'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、pictures、collect-info、homepage 或 uncertified（给的是 "${body.what}"）`);
+    if (!['root', 'logs', 'instance', 'pictures', 'downloads', 'homepage', 'uncertified'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage 或 uncertified（给的是 "${body.what}"）`);
     return json({});
   }
   if (p === '/api/components' && method === 'GET') {
@@ -1347,7 +1355,6 @@ async function handle(url, init) {
       return json({ index: i, name: inst.name, path: inst.path });
     }
   }
-  if (act === 'keymap' && method === 'GET') return json(clone(KEYMAP));
   if (act === 'device-options') return json({ profile_available: true, device_profiles: DEVICES });
   if (act === 'disk') return json({ index: i, overlay: inst.path + '\\userdata-qemu.img.qcow2', logical_bytes: 256 * 2 ** 30, on_disk_bytes: 22 * 2 ** 30, sparse: true, backing: { logical_bytes: 256 * 2 ** 30, on_disk_bytes: 2 ** 30, sparse: true } });
   if (act === 'app-root' && method === 'GET') return json({ ...inst.next_app_root, manager_installed: inst.status === 'online' ? inst.next_app_root.enabled : null });
@@ -1676,6 +1683,7 @@ export function install(scenario, params) {
   db.createfail = params.get('nocreate') === '1';
   db.patchfail = params.get('nopatch');
   db.nogsf = params.get('nogsf') === '1';
+  db.keymap = keymapMock({ window: params.get('keywindow') || '', sources: params.get('keysources') !== 'none' });
   db.realLocale = params.get('locale') === 'real';
   db.apps = params.get('apps') || '';
   db.inside = params.get('inside') === '1';

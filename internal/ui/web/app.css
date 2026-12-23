@@ -1114,6 +1114,95 @@ html.kbd .log-view:focus-visible { outline-offset: -2px; border-radius: 12px; }
 
 .blank .sun[aria-busy="true"] .ic { animation: spin 1s linear infinite; }
 
+/* ---- the panel: the key mapping (js/pane-keymap*.js, js/keymap-parts.js) --------------------------------------------- */
+
+/* the group before it may be hidden */
+.sec[hidden]:first-child + .sec { padding-top: 6px; }
+
+/* how it is: a dot, a sentence, a line under it */
+.km-state { display: flex; align-items: center; gap: 11px; min-height: 52px; padding: 10px 14px; border-radius: 14px; background: var(--well); --c: var(--ink-3); }
+.km-state.is-ok { background: var(--ok-tint); --c: var(--ok-dot); }
+.km-state.is-warn { background: var(--warn-tint); --c: var(--warn-dot); }
+.km-state > i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+.km-state > div { flex: 1; min-width: 0; }
+.km-state b { display: block; font-size: 14px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.km-state span { display: block; color: var(--ink-2); font-size: 12.5px; line-height: 1.45; white-space: pre-line; }
+
+/* where the keys are, on the mountains instead of the game */
+.km-map { position: relative; margin-top: 12px; border-radius: 14px; overflow: hidden; background: var(--sky-2); }
+.km-map.is-tall { width: fit-content; height: 300px; margin-inline: auto; }
+.km-map .land { position: absolute; inset: 0; width: 100%; height: 100%; }
+.km-map kbd {
+  position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center; min-width: 25px; height: 25px; padding: 0 7px; border-radius: 13px;
+  background: var(--dock); color: var(--dock-on); box-shadow: 0 0 0 1px var(--line-2); font: 600 11.5px/1 var(--font); white-space: nowrap;
+}
+.km-map.is-off kbd { opacity: .4; }
+.km-wide { width: 100%; height: 36px; margin-top: 12px; }
+.km-state ~ .gate { margin-top: 12px; }
+
+/* one of a list, and what can be done with it */
+.km-item + .km-item, .km-pick + div > .km-item, .entries:not([hidden]) + .km-item { border-top: 1px solid var(--line); }
+.km-two { display: flex; align-items: center; gap: 4px; }
+.km-two > .line, .km-two > .line-name { flex: 1; min-width: 0; }
+.km-more { margin-right: -6px; }
+.km-pick { width: 100%; padding-inline: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.km-pick .line-name, .km-fold .line-name, .km-found .line-name { overflow-wrap: anywhere; }
+.km-pick:not([aria-disabled="true"]):hover .line-name > span { color: var(--coral-ink); }
+.km-pick[aria-disabled="true"] { cursor: default; }
+.km-pick[aria-disabled="true"] :is(.line-name > span, .km-mark) { opacity: .5; }
+.km-mark { display: grid; place-items: center; flex: none; width: 21px; height: 21px; margin-right: 2px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+.km-mark .ic { visibility: hidden; width: 14px; height: 14px; stroke-width: 2.6; }
+[aria-checked="true"] > .km-mark { background: var(--coral); box-shadow: none; color: var(--on-coral); }
+[aria-checked="true"] > .km-mark .ic { visibility: visible; }
+.km-box { padding: 0 0 12px; }
+.km-box, .km-check, .km-item { scroll-margin-bottom: 26px; }
+.km-box > .tip { margin: 0 0 9px; }
+.km-fold > .ic { width: 21px; height: 21px; margin-right: -2px; transition: transform .2s var(--ease); }
+.km-fold[aria-expanded="true"] > .ic { transform: rotate(180deg); }
+.km-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.km-acts .is-bad { color: var(--alarm); }
+.km-form { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
+.km-form .input { flex: 1; min-width: 0; padding: 0 10px; }
+.km-form .choice { flex: none; width: 78px; }
+.km-form + .tip.is-bad { margin: 6px 0 0; }
+.km-clear { display: flex; align-items: center; gap: 12px; }
+.km-clear .tip { flex: 1; }
+.km-do .is-entry:not([data-page]) > .ic { display: none; } /* it is done here, it leads nowhere */
+.km-which .choice { width: 100%; }
+
+/* a file, looked at before it is taken */
+.km-check { margin: 8px 0; padding: 13px 14px 14px; border-radius: 14px; background: var(--well); animation: ask-in .2s var(--ease); }
+.km-check > b { font-size: 13px; }
+.km-check .tip { margin: 6px 0 0; }
+.km-found { padding: 8px 0; }
+.km-found + .km-found { border-top: 1px solid var(--line); }
+.km-check .btn:not(.btn-primary, .btn-danger) { background: var(--tile); }
+.km-check .btn:not(.btn-primary, .btn-danger):hover { background: var(--well-2); }
+.km-answer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 11px; }
+
+/* from another emulator */
+.sec > h3.km-head { display: flex; align-items: center; justify-content: space-between; }
+.km-again { height: 26px; margin: -5px 0; }
+.km-keys { flex: none; min-width: 34px; max-width: 96px; padding: 6px 9px; border-radius: 9px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line); font-size: 12.5px; line-height: 17px; text-align: center; }
+.km-lost { margin: 0; padding: 0; list-style: none; }
+.km-lost li { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 6px 0; }
+.km-lost li + li { border-top: 1px solid var(--line); }
+.km-lost .line-name { font-size: 13px; }
+
+/* a macro: its key, its steps */
+.km-key { flex: none; min-width: 34px; max-width: 132px; min-height: 30px; padding: 6px 11px; border: 0; border-radius: 9px; background: var(--well); box-shadow: inset 0 0 0 1px var(--line); font: 600 12.5px/18px var(--font); cursor: pointer; }
+.km-key:not([aria-disabled="true"]):hover { background: var(--well-2); }
+@media (forced-colors: active) { :is(.km-state, .km-check, .km-keys, .km-mark, .km-key) { border: 1px solid; } }
+.km-key.is-none { color: var(--ink-2); font-weight: 400; }
+.km-key[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--coral); color: var(--coral-ink); }
+.km-key[aria-disabled="true"] { opacity: .5; cursor: default; }
+.km-steps { margin: 0 0 10px; padding: 0; list-style: none; }
+.km-steps .line { gap: 10px; min-height: 40px; }
+.km-steps .icon-btn { margin-right: -6px; }
+.km-n { flex: none; width: 18px; color: var(--ink-3); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+.km-box h4 { margin: 0; padding-top: 4px; color: var(--ink-3); font-size: 12px; font-weight: 400; }
+.icon-btn[aria-disabled="true"] { opacity: .4; cursor: default; }
+
 /* ---- nothing to show ------------------------------------------------------------------------------------------- */
 
 /* the first answer is on its way */
@@ -1249,9 +1338,6 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 .keymap-view { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .keymap-view label, .keymap-profiles > label:has(input[type="text"], select) { display: grid; gap: 4px; }
 .dlg-vendor-keymap { --w: 800px; }
-.dlg-next-keymap { --w: 740px; }
-.keymap-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.keymap-preview-head strong { overflow-wrap: anywhere; }
 .dlg-keymap-points { --w: 840px; }
 .keymap-points { display: grid; grid-template-columns: minmax(185px, 1fr) minmax(0, 2fr); gap: 18px; }
 .keymap-point-list { max-height: min(56vh, 440px); overflow: auto; }

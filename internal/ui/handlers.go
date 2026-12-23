@@ -545,6 +545,14 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		dir = d
+	case "downloads":
+		// where the window saves what the page exports (a key mapping, a macro)
+		d, why := s.downloadsDir()
+		if d == "" {
+			writeError(w, errs.New(errs.NotFound, "找不到「下载」文件夹: "+why))
+			return
+		}
+		dir = d
 	case "collect-info":
 		// only the folder of a problem package this manager made: the page names the job, never a path
 		zip, err := s.collectZip(body.Job)
@@ -554,7 +562,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		dir = filepath.Dir(zip)
 	default:
-		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、pictures、collect-info、homepage 或 uncertified（给的是 %q）", body.What))
+		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage 或 uncertified（给的是 %q）", body.What))
 		return
 	}
 	if err := s.openPath(dir); err != nil {

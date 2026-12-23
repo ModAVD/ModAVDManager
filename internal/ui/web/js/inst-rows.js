@@ -90,7 +90,7 @@ export function moreRows(inst, read = {}) {
   const edited = changed(inst); // on those pages, and not saved yet
   return [
     S.list?.keymap_supported && can(inst, 'keymap') && { key: 'keymap', icon: 'keymap', label: T.page.keymap, value: read.scheme,
-      disabled: taken, title: taken ? T.menu.taken : '', run: async () => (await import('./keymap.js')).openKeymap(i) },
+      disabled: taken, title: taken ? T.menu.taken : '', page: 'keymap' },
     can(inst, 'appProxy') && { key: 'proxy', icon: 'cat', label: T.page.proxy,
       value: markOf(inst)?.tone === 'err' ? T.val.broken : proxy?.enabled ? T.unit.apps(proxy.apps || 0) : T.val.off,
       title: engineCapsOf(inst)?.proxy_next_boot ? T.menu.proxyLater : '', run: () => openProxy(i) },

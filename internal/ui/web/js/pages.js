@@ -14,9 +14,15 @@ import { ksu } from './pane-ksu.js';
 import { play } from './pane-play.js';
 import { gles } from './pane-gles.js';
 import { bridge } from './pane-bridge.js';
+import { keymap } from './pane-keymap.js';
+import { keymapVendor } from './pane-keymap-vendor.js';
+import { keymapMacro } from './pane-keymap-macro.js';
 
 export const PAGES = {
   inst: settings,
+  'inst.keymap': keymap,
+  'inst.keymap.vendor': keymapVendor,
+  'inst.keymap.macro': keymapMacro,
   'inst.disk': disk,
   'inst.boss': boss,
   'inst.model': model,

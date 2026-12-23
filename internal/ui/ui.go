@@ -150,6 +150,7 @@ type server struct {
 
 	readDisplayRotation func(context.Context, int, string, func(displayRotation))
 	picturesDir         func() (dir, why string) // the user's Pictures folder; "" and why when there is none
+	downloadsDir        func() (dir, why string) // the user's Downloads folder, the same way
 
 	pollEvery, pingEvery, exitEvery, idleExit, closeGrace, stopWait, proxyEvery time.Duration
 
@@ -281,6 +282,7 @@ func newServer(opt Options) (*server, error) {
 		closeWindow:         func() error { return closeManagerWindows(opt.Root.Dir) },
 		readDisplayRotation: watchDisplayRotation,
 		picturesDir:         emu.PicturesDir,
+		downloadsDir:        emu.DownloadsDir,
 	}
 	if s.openPath == nil {
 		s.openPath = shellOpen

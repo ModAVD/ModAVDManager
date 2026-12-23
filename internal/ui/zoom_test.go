@@ -69,6 +69,20 @@ func TestSaveScreenshot(t *testing.T) {
 	expectError(t, h.do("POST", "/api/open", `{"what":"pictures"}`), http.StatusNotFound, errs.NotFound)
 }
 
+// 打开文件夹 after an export of the page
+func TestOpenDownloads(t *testing.T) {
+	h := newHarness(t, nil)
+	expectError(t, h.do("POST", "/api/open", `{"what":"downloads"}`), http.StatusNotFound, errs.NotFound)
+	dir := testutil.TempDir(t)
+	h.s.downloadsDir = func() (string, string) { return dir, "" }
+	expect(t, h.do("POST", "/api/open", `{"what":"downloads"}`), http.StatusOK, nil)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !slices.Equal(h.opened, []string{dir}) {
+		t.Errorf("opened %v", h.opened)
+	}
+}
+
 func TestShotName(t *testing.T) {
 	at := time.Date(2026, 12, 23, 9, 5, 7, 0, time.UTC)
 	for title, want := range map[string]string{

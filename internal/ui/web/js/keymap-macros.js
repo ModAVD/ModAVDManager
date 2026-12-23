@@ -1,12 +1,13 @@
 import { api } from './api.js';
 import { h, btn, showError } from './dom.js';
 import { t } from './i18n.js';
+import { T } from './copy.js';
 import { openDialog } from './ui.js';
 import { newStep, stepEditor } from './keymap-macro-steps.js';
 import { editCommands } from './keymap-macro-commands.js';
-import { keys, keyLabel, macroSummary, captureKey, reservedShortcut } from './keymap-bindings.js';
+import { keys, keyLabel, macroSummary, captureKey, reservedShortcut, takenBy } from './keymap-bindings.js';
 
-const compatible = (a, b) => a.width === b.width && a.height === b.height && a.rotation === b.rotation;
+export const compatible = (a, b) => a.width === b.width && a.height === b.height && a.rotation === b.rotation;
 const references = (doc, macro) => doc.profiles.flatMap(profile =>
   profile.bindings.filter(b => b.action.macroId === macro.id).map(binding => ({ profile, binding })));
 
@@ -20,7 +21,7 @@ export function sequenceMacro(profile, binding) {
 
 // Only build the rows for the current profile. A file may hold up to 128
 // profiles of 256 bindings each, while the library holds at most 128 macros.
-function chooseMacros({ macros = [], profiles = [] }, capacity) {
+export function chooseMacros({ macros = [], profiles = [] }, capacity) {
   const groups = [];
   if (macros.length) groups.push({ name: t('原生宏'), items: macros });
   for (const p of profiles) {
@@ -85,13 +86,14 @@ function chooseBackup(revisions) {
   });
 }
 
-export function openMacroLibrary({ saved, viewport, copyName, download, confirmChange, path, writable, releaseWritable, save }) {
+// start: the macro it opens at
+export function openMacroLibrary({ start, saved, viewport, copyName, download, confirmChange, path, writable, releaseWritable, save }) {
   const doc = { ...structuredClone(saved), schemaVersion: 2 };
   doc.macros ||= [];
   delete doc.replacementBackup;
   const base = JSON.stringify(doc);
   const needsRelease = () => !releaseWritable && doc.macros.some(m => m.onRelease);
-  let macro = doc.macros[0], editor, profileId, committed = false;
+  let macro = doc.macros.find(m => m.id === start) || doc.macros[0], editor, profileId, committed = false;
   const dirty = () => JSON.stringify(doc) !== base;
   const picker = h('select', { class: 'input', 'aria-label': t('选择宏') });
   picker.onchange = () => {
@@ -177,7 +179,7 @@ export function openMacroLibrary({ saved, viewport, copyName, download, confirmC
   const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const fields = h('fieldset', { class: 'keymap-profiles' },
     h('div', { class: 'keymap-actions macro-toolbar' }, picker, create, importFile, external, recover, convert, copy, remove), body, notice);
-  const ctl = openDialog({ title: t('宏库'), cls: 'dlg-keymap-macros',
+  const ctl = openDialog({ title: T.macro.editor, cls: 'dlg-keymap-macros',
     beforeClose: () => !ctl.busy && (committed || !dirty() || confirmChange(t('放弃未保存的宏和绑定修改？'), t('放弃修改'))),
     body: h('div', { class: 'dlg-body' }, fields, error, offline),
     actions: { left: h('div', { class: 'keymap-actions left' }, exportFile, exportDraft), ok: saveButton } });
@@ -226,7 +228,7 @@ export function openMacroLibrary({ saved, viewport, copyName, download, confirmC
     create.disabled = importFile.disabled = recover.disabled = convert.disabled = doc.macros.length >= 128;
     if (!macro) {
       editor = null;
-      body.replaceChildren(h('p', { class: 'dlg-sub', text: t('宏库为空。可新建宏或从文件提取宏。') }));
+      body.replaceChildren(h('p', { class: 'dlg-sub', text: T.macro.none }));
       update();
       return;
     }
@@ -318,11 +320,7 @@ export function openMacroLibrary({ saved, viewport, copyName, download, confirmC
         showError(error, { message: t('该方案已有 256 个绑定，请选择其他方案。') });
         return;
       }
-      if (profile.bindings.some(({ trigger: tr }) => {
-        if (tr.type === 'directional') return !trigger.modifiers.length && [tr.up, tr.down, tr.left, tr.right].includes(trigger.code);
-        if (tr.type === 'modifier') return tr.mode === 'immediateHold' && trigger.modifiers.includes(tr.key);
-        return tr.code === trigger.code && [...(tr.modifiers || [])].sort().join() === [...trigger.modifiers].sort().join();
-      })) {
+      if (takenBy(profile, trigger)) {
         showError(error, { message: t('此按键已被占用，请更换按键或先解绑。') });
         return;
       }
