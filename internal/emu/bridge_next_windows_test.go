@@ -39,6 +39,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -4478,38 +4479,41 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 			}
 			f := &nextBootFake{packages: []string{youtube, gmail, already}, disabled: []string{already}}
 			blocked := false
-			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
-				cmd := args[len(args)-1]
-				if cmd == list && f.listCalls == 0 {
-					deadline, _ = ctx.Deadline()
-				}
-				if cmd == tc.block && f.countExact(cmd)+1 == tc.blockAt {
-					blocked = true
-					f.cmds = append(f.cmds, cmd)
-					if d, ok := ctx.Deadline(); !ok || !d.Equal(deadline) || time.Until(d) > budget {
-						t.Fatalf("deadline for %q = %v, want the first list read's deadline %v within %v", cmd, d, deadline, budget)
+			// Keep fixture startup on the real clock, but isolate the simulated boot deadline from host scheduling.
+			synctest.Test(t, func(t *testing.T) {
+				m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+					cmd := args[len(args)-1]
+					if cmd == list && f.listCalls == 0 {
+						deadline, _ = ctx.Deadline()
 					}
-					<-ctx.Done()
-					return 1
+					if cmd == tc.block && f.countExact(cmd)+1 == tc.blockAt {
+						blocked = true
+						f.cmds = append(f.cmds, cmd)
+						if d, ok := ctx.Deadline(); !ok || !d.Equal(deadline) || time.Until(d) > budget {
+							t.Fatalf("deadline for %q = %v, want the first list read's deadline %v within %v", cmd, d, deadline, budget)
+						}
+						<-ctx.Done()
+						return 1
+					}
+					// For initial setup the orientation command follows the
+					// debloat step. Catch-up reports its own warning above.
+					// Do not charge later boot work, such as E12's /data probe,
+					// to the debloat deadline.
+					if !tc.catchUp && blocked && strings.Contains(cmd, "wm user-rotation lock") && afterDebloat.IsZero() {
+						afterDebloat = time.Now()
+					}
+					return f.exec(ctx, args, out, stderr)
 				}
-				// For initial setup the orientation command follows the
-				// debloat step. Catch-up reports its own warning above.
-				// Do not charge later boot work, such as E12's /data probe,
-				// to the debloat deadline.
-				if !tc.catchUp && blocked && strings.Contains(cmd, "wm user-rotation lock") && afterDebloat.IsZero() {
-					afterDebloat = time.Now()
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
+					time.Time{}, "", "", &progressor{}); err != nil {
+					t.Fatal(err)
 				}
-				return f.exec(ctx, args, out, stderr)
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
-				time.Time{}, "", "", &progressor{}); err != nil {
-				t.Fatal(err)
-			}
-			if !blocked || ctx.Err() != nil || afterDebloat.IsZero() || afterDebloat.Sub(deadline) > time.Second {
-				t.Fatalf("blocked=%v, boot error=%v, next boot step at %v (debloat deadline %v)", blocked, ctx.Err(), afterDebloat, deadline)
-			}
+				if !blocked || ctx.Err() != nil || afterDebloat.IsZero() || afterDebloat.Sub(deadline) > time.Second {
+					t.Fatalf("blocked=%v, boot error=%v, next boot step at %v (debloat deadline %v)", blocked, ctx.Err(), afterDebloat, deadline)
+				}
+			})
 			if f.countExact(list) != 2 || f.count("pm disable-user") != tc.wantDisable || f.countExact(disabled) != tc.wantChecks {
 				t.Fatalf("unexpected commands around the timeout: %q", f.cmds)
 			}
