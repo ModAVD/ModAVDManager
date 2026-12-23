@@ -222,25 +222,76 @@ func TestW1DiscoveryFromWorkspaceAlias(t *testing.T) {
 			t.Fatal("non-private discovery path")
 		}
 	}
-	reject := func() {
+	rejectRead := func() {
 		t.Helper()
 		if fd, err := discoveryDirectory(r); err == nil {
 			unix.Close(fd)
 			t.Fatal("accepted unsafe discovery")
 		}
+	}
+	reject := func() {
+		t.Helper()
+		rejectRead()
 		if r.PrepareNextHome() == nil {
 			t.Fatal("created inside unsafe discovery")
 		}
 	}
-	if err := os.Chmod(dir, 0755); err != nil {
+	// Older emulators could create every component below HOME with a
+	// 022 umask. Reads must fail without changing the tree.
+	for p := dir; p != r.NextHome(); p = filepath.Dir(p) {
+		if err := os.Chmod(p, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rejectRead()
+	checkModes := func(want os.FileMode) {
+		t.Helper()
+		for p := dir; p != r.NextHome(); p = filepath.Dir(p) {
+			if st, err := os.Lstat(p); err != nil || st.Mode().Perm() != want {
+				t.Fatalf("unexpected mode on %s, want %o", filepath.Base(p), want)
+			}
+		}
+	}
+	checkModes(0755)
+	if err := r.PrepareNextHome(); err != nil {
 		t.Fatal(err)
 	}
-	reject()
+	checkModes(0700)
+	if err := os.Chmod(dir, os.ModeSetgid|0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.PrepareNextHome(); err != nil {
+		t.Fatal(err)
+	}
+	if fd, err := discoveryDirectory(r); err != nil {
+		t.Fatal(err)
+	} else {
+		unix.Close(fd)
+	}
+	for _, mode := range []os.FileMode{0775, 0702, 0777} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		reject()
+		if st, err := os.Stat(dir); err != nil || st.Mode().Perm() != mode {
+			t.Fatal("changed a writable directory")
+		}
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(workspace, dir); err != nil {
+	target := t.TempDir()
+	if err := os.Chmod(target, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, dir); err != nil {
 		t.Fatal(err)
 	}
 	reject()
+	if st, err := os.Stat(target); err != nil || st.Mode().Perm() != 0755 {
+		t.Fatal("changed a symlink target")
+	}
 }

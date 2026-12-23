@@ -10,17 +10,12 @@ import (
 	"golang.org/x/sys/unix"
 
 	"modavd/internal/errs"
-	"modavd/internal/macos"
+	"modavd/internal/posix"
 )
 
-// Resolve only the chosen root. Pin each child with openat before creating
-// the next one. A pre-existing runtime may be readable, never writable, by
-// other users. All Next descendants are private, including QEMU's folders.
-func (r *Root) nextDirectory(path string, create bool) (int, error) {
-	rel, err := filepath.Rel(r.Dir, path)
-	if err != nil || !filepath.IsLocal(rel) {
-		return -1, os.ErrInvalid
-	}
+// Resolve only the chosen workspace. Both startup and credential reads walk
+// the same pinned path. Only startup creates directories or narrows access.
+func (r *Root) nextDirectory(create bool) (int, error) {
 	root, err := filepath.EvalSymlinks(r.Dir)
 	if err != nil {
 		return -1, err
@@ -29,14 +24,47 @@ func (r *Root) nextDirectory(path string, create bool) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	for part := range strings.SplitSeq(rel, "/") {
+	child := func(name string, discovery bool) (int, error) {
 		if create {
-			if err := unix.Mkdirat(fd, part, 0700); err != nil && err != unix.EEXIST {
-				unix.Close(fd)
+			if err := unix.Mkdirat(fd, name, 0700); err != nil && err != unix.EEXIST {
 				return -1, err
 			}
 		}
-		next, _, err := macos.OpenPrivateDirAt(fd, part, part == "runtime")
+		next, st, err := posix.OpenOwnedDirAt(fd, name)
+		if err != nil {
+			return -1, err
+		}
+		if name == "runtime" || st.Mode&0077 == 0 {
+			return next, nil
+		}
+		// Legacy QEMU discovery directories may be 0755. Never repair
+		// a shared home, an untrusted writer or a path opened for reading.
+		if create && discovery && st.Mode&0700 == 0700 && unix.Fchmod(next, 0700) == nil &&
+			unix.Fstat(next, &st) == nil && st.Uid == uint32(os.Geteuid()) && st.Mode&0777 == 0700 {
+			return next, nil
+		}
+		unix.Close(next)
+		return -1, os.ErrPermission
+	}
+	// Keep the common parents open for their other children.
+	for _, step := range []struct{ name, extra string }{{"runtime", ""}, {"next", "tmp"}, {"home", ".android"}} {
+		next, err := child(step.name, false)
+		unix.Close(fd)
+		if err != nil {
+			return -1, err
+		}
+		fd = next
+		if create && step.extra != "" {
+			side, err := child(step.extra, false)
+			if err != nil {
+				unix.Close(fd)
+				return -1, err
+			}
+			unix.Close(side)
+		}
+	}
+	for name := range strings.SplitSeq(nextDiscoveryRel, "/") {
+		next, err := child(name, true)
 		unix.Close(fd)
 		if err != nil {
 			return -1, err
@@ -47,17 +75,15 @@ func (r *Root) nextDirectory(path string, create bool) (int, error) {
 }
 
 func (r *Root) PrepareNextHome() error {
-	for _, path := range []string{r.NextTemp(), filepath.Join(r.NextHome(), ".android"), r.NextDiscovery()} {
-		fd, err := r.nextDirectory(path, true)
-		if err != nil {
-			return errs.New(errs.NotReady, "Android 私有目录不能是链接或与其他用户共享")
-		}
-		unix.Close(fd)
+	fd, err := r.nextDirectory(true)
+	if err != nil {
+		return errs.New(errs.NotReady, "Android 私有目录不能是链接或与其他用户共享")
 	}
+	unix.Close(fd)
 	return nil
 }
 
 // OpenNextDiscovery returns a pinned directory for credential reads only.
 func (r *Root) OpenNextDiscovery() (int, error) {
-	return r.nextDirectory(r.NextDiscovery(), false)
+	return r.nextDirectory(false)
 }

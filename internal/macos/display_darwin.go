@@ -29,6 +29,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"modavd/internal/posix"
 )
 
 var (
@@ -66,11 +68,15 @@ func userTemp() (string, error) {
 }
 
 func openDir(parent int, name string) (int, unix.Stat_t, error) {
-	fd, st, err := OpenPrivateDirAt(parent, name, false)
+	fd, st, err := posix.OpenOwnedDirAt(parent, name)
 	if err == unix.ENOENT {
 		return -1, st, errDisplayPending
 	}
 	if err != nil {
+		return -1, st, ErrDisplayPath
+	}
+	if st.Mode != unix.S_IFDIR|0700 {
+		unix.Close(fd)
 		return -1, st, ErrDisplayPath
 	}
 	return fd, st, nil

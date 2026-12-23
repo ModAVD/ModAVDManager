@@ -13,9 +13,11 @@ import (
 func (r *Root) NextHome() string { return filepath.Join(r.Dir, "runtime", "next", "home") }
 func (r *Root) NextTemp() string { return filepath.Join(r.Dir, "runtime", "next", "tmp") }
 
+const nextDiscoveryRel = "Library/Caches/TemporaryItems/avd/running"
+
 // NextDiscovery is the Mac emulator's private registration directory.
 func (r *Root) NextDiscovery() string {
-	return filepath.Join(r.NextHome(), "Library", "Caches", "TemporaryItems", "avd", "running")
+	return filepath.Join(r.NextHome(), filepath.FromSlash(nextDiscoveryRel))
 }
 
 // NextEnvironment applies the isolated Mac process settings last, including
