@@ -73,5 +73,7 @@
   "Android 私有目录不能是链接或与其他用户共享": "Private Android directories must be real directories with private permissions",
   "实例 %d 的启动租约不完整或与当前工作区不符，已保留占用": "The launch lease for instance %d is incomplete or belongs to another workspace. Its reservation was retained",
   "无法创建当前根目录的私有 Android 目录": "Failed to create private Android directories for this root",
-  "无法确认新引擎的启动阶段": "Could not verify the Next engine launch phase"
+  "无法确认新引擎的启动阶段": "Could not verify the Next engine launch phase",
+  "应用图标正被另一个 modavd 改写": "Another modavd is writing the app icons",
+  "应用图标的锁文件打不开: %v": "The app icon lock file cannot be opened: %v"
 }

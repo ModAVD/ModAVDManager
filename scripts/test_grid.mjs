@@ -77,6 +77,36 @@ test('with the row of apps (step 7) an X card is a row higher and its picture is
   }
 });
 
+test('any mixture with the row of apps: nothing overlaps, and the row is there with room or not at all', () => {
+  let seed = 11;
+  const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (const [W, H] of [...WINDOWS, [2524, 1286], [400, 400]]) {
+    for (let k = 0; k < 60; k++) {
+      const all = ids(1 + Math.floor(random() * 9));
+      const sizes = Object.fromEntries(all.map((i) => [i, SIZES[Math.floor(random() * 4)]]));
+      const g = layout(all, sizes, W, H, 250 + Math.floor(random() * 71), { deck: true });
+      sound(g, W, `apps ${W} ${JSON.stringify(sizes)}`);
+      for (const t of g.tiles) {
+        if (t.size === 'S') { assert.equal(t.deck, 0); continue; }
+        assert.ok(near(ratio(t), 16 / 9), `${t.size} ${W}: ${ratio(t)}`);
+        assert.ok(t.deck === 0 || t.deck >= 43.99, `the row ${t.deck}`);
+        assert.ok(t.foot >= (t.bar ? 50 : 94) - 0.01, `room for the buttons: ${t.foot}`);
+        if (t.w > 2.5 * g.w) assert.ok(t.deck > 0, 'an X card has it');
+      }
+    }
+  }
+});
+
+test('automatic: in a low window the row of apps gives way before the pictures do', () => {
+  const W = 1144;
+  const row = [560, 480, 460, 440, 400].map((H) => {
+    const g = autoLayout(ids(2), W, H, { deck: true });
+    assert.ok(g.total <= H + 1 && g.tiles.every((t) => near(t.w, (W - GAP) / 2) && near(ratio(t), 16 / 9)), String(H));
+    return Math.round(g.tiles[0].deck);
+  });
+  assert.deepEqual(row, [112, 104, 84, 64, 0]);
+});
+
 test('automatic: one page without a scroll bar for 1 to 9 instances, whole pictures, and cards one can still read', () => {
   for (const [W, H] of WINDOWS) {
     for (let n = 1; n <= 9; n++) {

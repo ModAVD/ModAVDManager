@@ -107,7 +107,7 @@ export function updateMulti() {
   app.classList.toggle('is-picking', on);
   bar.hidden = !on;
   for (const c of allCards()) {
-    for (const part of [c.screen, c.state, c.foot]) part.inert = on;
+    for (const part of [c.screen, c.state, c.foot, c.deck]) part.inert = on;
     c.el.classList.toggle('is-picked', picked.has(c.i));
     attr(c.el, 'role', on ? 'checkbox' : null);
     attr(c.el, 'aria-checked', on ? String(picked.has(c.i)) : null);

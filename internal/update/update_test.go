@@ -208,7 +208,7 @@ func TestParseVersionAndPaths(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"../x", "/x", "a//b", "a/./b", "c:/x", "avd/mas_0.avd/x", "mas-avd.json", "MAS-AVD.JSON",
-		"sdk/platform-tools/adb.exe", "sdk/system-images/x", ".update/state.json", "logs/x", "con.txt", "a/b. ", "x\x01"} {
+		"sdk/platform-tools/adb.exe", "sdk/system-images/x", ".update/state.json", "logs/x", "app-icons/x", "con.txt", "a/b. ", "x\x01"} {
 		if _, err := packagePath(bad, ""); errs.CodeOf(err) != errs.UpdateRejected {
 			t.Errorf("packagePath(%q) = %v", bad, err)
 		}

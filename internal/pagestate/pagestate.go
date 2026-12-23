@@ -1,6 +1,6 @@
 // Package pagestate is what the manager's page remembers between runs (ModAVD/ModAVD#827): the layout of the instance
-// cards and the reminders already seen. The manager listens on a new port every start, so the page's own storage does
-// not last. Saved for the Windows user in page-state.json next to theme.json, one entry per installation (root).
+// cards, the apps on them and the reminders already seen. The manager listens on a new port every start, so the page's own
+// storage does not last. Saved for the Windows user in page-state.json next to theme.json, one entry per installation (root).
 package pagestate
 
 import (
@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"modavd/internal/appproxy"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -35,6 +36,8 @@ const (
 	MaxSeen       = 200 // reminders kept for an installation
 	MaxSeenLength = 300 // characters of one of them
 
+	MaxApps = 200 // apps chosen for the card of one instance
+
 	maxRoots = 20 // installations kept; the one written longest ago goes first
 	lockWait = 5 * time.Second
 )
@@ -54,13 +57,17 @@ type Layout struct {
 type State struct {
 	Layout Layout   `json:"layout"`
 	Seen   []string `json:"seen"` // keys the page makes up for the reminders it has shown, the newest last
+	// Apps: instance number -> the packages the user chose for its card, in their order. An instance that is not in it
+	// has no choice made; an empty list is a choice too.
+	Apps map[string][]string `json:"apps"`
 }
 
 // Change is what to save. The reminders come one by one, so that two pages do not write over what the other has seen.
 type Change struct {
-	Layout *Layout  // replaces the saved one as a whole; nil keeps it
-	See    []string // seen now: they become the newest, and the oldest go when there are more than MaxSeen
-	Unsee  []string // news again the next time
+	Layout *Layout             // replaces the saved one as a whole; nil keeps it
+	See    []string            // seen now: they become the newest, and the oldest go when there are more than MaxSeen
+	Unsee  []string            // news again the next time
+	Apps   map[string][]string // replaces the saved ones as a whole; nil keeps them
 }
 
 type entry struct {
@@ -104,6 +111,11 @@ func Save(rootDir string, c Change) (State, error) {
 			return State{}, err
 		}
 	}
+	if c.Apps != nil {
+		if err := checkApps(c.Apps); err != nil {
+			return State{}, err
+		}
+	}
 	return update(rootDir, func(s *State) bool {
 		if c.Layout != nil {
 			s.Layout = *c.Layout
@@ -115,20 +127,26 @@ func Save(rootDir string, c Change) (State, error) {
 			}
 		}
 		s.Seen = s.Seen[max(0, len(s.Seen)-MaxSeen):]
+		if c.Apps != nil {
+			s.Apps = c.Apps
+		}
 		return true
 	})
 }
 
 // Forget takes instance i out of what is kept for the installation: a new instance gets the number of a deleted one and
-// must not come with its size and place, nor with its reminders seen (their keys start with "<number>:").
+// must not come with its size, its place and its apps, nor with its reminders seen (their keys start with "<number>:").
 func Forget(rootDir string, i int) error {
 	_, err := update(rootDir, func(s *State) bool {
 		key := strconv.Itoa(i)
 		of := func(seen string) bool { return strings.HasPrefix(seen, key+":") }
-		if _, sized := s.Layout.Sizes[key]; !sized && !slices.Contains(s.Layout.Order, i) && !slices.ContainsFunc(s.Seen, of) {
+		_, sized := s.Layout.Sizes[key]
+		_, chosen := s.Apps[key]
+		if !sized && !chosen && !slices.Contains(s.Layout.Order, i) && !slices.ContainsFunc(s.Seen, of) {
 			return false
 		}
 		delete(s.Layout.Sizes, key)
+		delete(s.Apps, key)
 		s.Layout.Order = slices.DeleteFunc(s.Layout.Order, func(n int) bool { return n == i })
 		s.Seen = slices.DeleteFunc(s.Seen, of)
 		return true
@@ -144,7 +162,7 @@ func checkLayout(l Layout) error {
 		return errs.Newf(errs.InvalidArgument, "基准列宽 %d 超出范围（%d–%d）", l.Base, MinBase, MaxBase)
 	}
 	for key, size := range l.Sizes {
-		if i, err := strconv.Atoi(key); err != nil || strconv.Itoa(i) != key || !root.ValidIndex(i) {
+		if !validKey(key) {
 			return errs.Newf(errs.InvalidArgument, "卡片大小里的实例编号 %q 不可用", key)
 		}
 		if size != "S" && size != "M" && size != "L" && size != "X" {
@@ -174,6 +192,32 @@ func checkSeen(seen []string) error {
 	return nil
 }
 
+// validKey: an instance number the way the maps have it.
+func validKey(key string) bool {
+	i, err := strconv.Atoi(key)
+	return err == nil && strconv.Itoa(i) == key && root.ValidIndex(i)
+}
+
+func checkApps(apps map[string][]string) error {
+	for key, list := range apps {
+		if !validKey(key) {
+			return errs.Newf(errs.InvalidArgument, "卡片应用里的实例编号 %q 不可用", key)
+		}
+		if len(list) > MaxApps {
+			return errs.Newf(errs.InvalidArgument, "每台实例的卡片最多记 %d 个应用，收到 %d 个", MaxApps, len(list))
+		}
+		for k, pkg := range list {
+			if !appproxy.ValidPackage(pkg) {
+				return errs.Newf(errs.InvalidArgument, "卡片应用里的包名 %q 不正确", pkg)
+			}
+			if slices.Contains(list[:k], pkg) {
+				return errs.Newf(errs.InvalidArgument, "卡片应用里的包名 %q 重复了", pkg)
+			}
+		}
+	}
+	return nil
+}
+
 // clean is s with the defaults in place of a part that is missing or not valid (a file edited by hand), and with no
 // null in it.
 func (s State) clean() State {
@@ -188,6 +232,14 @@ func (s State) clean() State {
 	}
 	if s.Seen == nil || checkSeen(s.Seen) != nil {
 		s.Seen = []string{}
+	}
+	if s.Apps == nil || checkApps(s.Apps) != nil {
+		s.Apps = map[string][]string{}
+	}
+	for key, list := range s.Apps {
+		if list == nil {
+			s.Apps[key] = []string{}
+		}
 	}
 	return s
 }

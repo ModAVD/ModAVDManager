@@ -112,7 +112,7 @@ Object.assign(globalThis, {
     getElementById: () => new Element('input'), querySelector: (q) => document.body.querySelector(q) }),
   fetch: async (path, init) => {
     const body = init.body ? JSON.parse(init.body) : undefined;
-    store.sent.push([init.method, path, body]);
+    if (init.method !== 'GET') store.sent.push([init.method, path, body]);
     const i = Number(/instances\/(\d+)/.exec(path)?.[1] ?? -1);
     if (path.includes('/screenshot?')) return store.shot(path);
     const bad = init.method === 'DELETE' && store.refuse[i];
@@ -566,7 +566,7 @@ test('多选: a click or a key on a card picks it, and nothing on the card does 
   assert.deepEqual(['开机', '后台开机', '关机', '删除'].map((x) => isOff(button(x))), [true, true, true, true]);
   assert.equal(button('批量设置'), undefined);
   const c = card(1);
-  assert.ok([c.screen, c.state, c.foot].every((x) => x.inert));
+  assert.ok([c.screen, c.state, c.foot, c.deck].every((x) => x.inert));
   assert.deepEqual([c.el.getAttribute('role'), c.el.getAttribute('aria-checked'), c.el.getAttribute('tabindex')], ['checkbox', 'false', '0']);
   fire(c.el, 'click');
   assert.deepEqual([picked(), c.el.getAttribute('aria-checked'), dock().querySelector('b').textContent], [[1], 'true', '已选择 1 台']);

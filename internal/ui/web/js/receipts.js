@@ -5,6 +5,7 @@ import { T } from './copy.js';
 import { comma, gap } from './i18n.js';
 import { S, instance } from './store.js';
 import { fmtBytes, label } from './format.js';
+import { appName } from './apps.js';
 
 const size = (bytes) => fmtBytes(bytes).replace('.0 ', ' ');
 
@@ -65,7 +66,15 @@ export function batchReceipt(jobs) {
   return { tone: failed ? 'warn' : 'info', title: T.createBatch.over, word, ms: 9000 };
 }
 
-// does: detail(job id), view(i), start(i), openExport(job id)
+// An app that could not be opened: why, by its name, and where it can be seen. app: AppLaunch of the server, whose own words
+// are the command line's; they are in the log. view(): what 查看画面 does.
+export function appFailed(app, name, view) {
+  const why = T.done.appWhy[app.code] || T.done.appWhy.app_launch_failed;
+  const looks = app.code !== 'app_not_installed' && app.code !== 'canceled';
+  return { text: why(name), acts: looks ? [{ text: T.act.view, run: view }] : [] };
+}
+
+// does: detail(job id), view(i), start(i), openApp(i, package), openExport(job id)
 export function receiptOf(job, does) {
   const r = job.result || {};
   const e = job.error || {};
@@ -85,13 +94,15 @@ export function receiptOf(job, does) {
       // A warning is a sentence with no kind to it, so it says itself. 系统设置 is only what the result marks as owed.
       const owed = [r.setup_pending, r.language_pending].filter(Boolean).length;
       const notes = [...new Set([...(job.warnings || []), ...(r.warnings || [])])];
-      if (r.game?.end) return odd(T.done.gameEnd(name), T.done.gameWhy[r.game.end] || r.app?.message || '');
-      if (r.app && !r.app.ok) return odd(T.done.appBad(name), [r.app.message, r.app.advice].filter(Boolean).join(' '));
+      const bad = r.app && !r.app.ok && appFailed(r.app, appName(i, r.app.package), () => does.view(i));
+      if (r.game?.end) return odd(T.done.gameEnd(name), T.done.gameWhy[r.game.end] || (bad ? bad.text : ''));
+      if (bad) return odd(T.done.appBad(name), bad.text, { acts: [...bad.acts, detail] });
       if (r.game?.window && r.game.window !== 'drawn') return odd(T.done.gameWait(name), T.done.gameLook);
       if (owed) return odd(T.done.start([name]), T.done.setupLeft(owed));
       if (notes.length > 1) return odd(T.done.start([name]), notes.join('\n'), { word: T.done.notes(notes.length) });
       if (notes.length) return odd(T.done.start([name]), notes[0]);
       if (r.game?.window) return said(T.done.game(name), { acts: [{ text: T.act.view, run: () => does.view(i) }] });
+      if (r.app) return said(T.done.startApp(name, appName(i, r.app.package)), { acts: [{ text: T.act.view, run: () => does.view(i) }] });
       return { tone: 'ok', kind: 'start', name, acts: [{ text: T.act.view, run: () => does.view(i) }] };
     }
     case 'stop': {
@@ -109,7 +120,7 @@ export function receiptOf(job, does) {
       if (failed) return odd(T.done.importPart(games.length - failed, failed), '');
       return games.some((g) => g.skipped_dirs?.length || g.skipped_files) ? odd(T.done.importSkip(name), '') : said(T.done.imported(name));
     }
-    case 'install': return said(T.done.app(r.package || 'APK', name));
+    case 'install': return said(T.done.app(r.package ? appName(i, r.package) : 'APK', name), r.package && { acts: [{ text: T.act.open, run: () => does.openApp(i, r.package) }] });
     case 'disk-compact': return freed(name, r);
     case 'disk-reclaim': {
       if (r.reclaim_skipped) return odd(T.done.freedNot(name), T.done.freedRoot);

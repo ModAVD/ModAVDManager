@@ -61,6 +61,8 @@ export const T = {
     back: t('返回'),
     fold: t('收起'),
     win: t('打开窗口'),
+    add: t('添加'),
+    open: t('打开'),
     rename: t('重命名'),
     clear: t('清除'),
     copy: t('复制'),
@@ -349,6 +351,13 @@ export const T = {
     diag: t('诊断模式'),
     soft: t('无法使用显卡加速，游戏可能卡顿。请更新显卡驱动，然后重启此实例。'),
     softSet: t('此实例设置为不使用显卡加速，游戏可能卡顿'),
+    apps: t('在卡片上显示'),
+    appMax: (n) => t('最多 {n} 个', { n }),
+    appOut: t('未显示'),
+    appFull: t('位置已满。取消勾选其他应用，或将卡片调大后即可显示。'),
+    appOpen: (name, app) => t('已在「{name}」中打开「{app}」', { name, app }),
+    appBoot: (app) => t('正在开机，完成后将打开「{app}」', { app }),
+    apkOff: t('开机后才能安装应用'),
   },
 
   // one instance watched large (zoom.js); 返回 and 打开窗口 are under act
@@ -570,7 +579,15 @@ export const T = {
     forcedLost: t('安卓系统未能正常关机，最近几秒的数据可能丢失'),
     setupLeft: (n) => t('有 {n} 项系统设置未完成', { n }),
     notes: (n) => t('有 {n} 条提示', { n }),
+    startApp: (name, app) => t('「{name}」已开机，正在打开「{app}」', { name, app }),
     appBad: (name) => t('「{name}」已开机，应用未能打开', { name }),
+    // why it could not be opened: the code the server gives
+    appWhy: {
+      app_not_installed: (app) => t('此实例未安装「{app}」。请安装后重试。', { app }),
+      app_launch_failed: (app) => t('「{app}」启动失败。请查看画面中的提示，或重新安装此应用。', { app }),
+      timeout: (app) => t('「{app}」可能仍在启动，或正在等待授权、更新。请查看画面。', { app }),
+      canceled: () => t('已取消'),
+    },
     game: (name) => t('「{name}」已打开游戏', { name }),
     gameEnd: (name) => t('「{name}」的游戏已中断', { name }),
     gameWhy: { rebooted: t('安卓系统已重启'), stopped: t('模拟器已退出'), disconnected: t('与实例的连接已断开'), canceled: t('已取消') },

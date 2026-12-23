@@ -39,6 +39,12 @@ export function initApkInput() {
   });
 }
 
+// 安装 APK…, here and in the menu of the row of apps
+export function apkItem(inst, v) {
+  const off = inst.status !== 'online';
+  return { label: T.menu.apk, icon: 'apk', disabled: !!v.held || off || v.kind === 'install', title: off ? T.card.apkOff : '', run: () => pickApk(inst.index) };
+}
+
 function pickApk(i) {
   $apk().dataset.index = String(i);
   $apk().click();
@@ -79,7 +85,7 @@ export function quickRows(inst) {
   const gate = bootGate(inst);
   return [
     { key: 'apps', icon: 'apk', label: T.page.apps, items: [
-      { label: T.menu.apk, icon: 'apk', disabled: held || !online || v.kind === 'install', hint: online ? '' : T.menu.on, run: () => pickApk(i) },
+      { ...apkItem(inst, v), hint: online ? '' : T.menu.on },
       S.info?.game_sessions && can(inst, 'boot') && { label: T.menu.play, icon: 'screen',
         disabled: off || !!inst.busy || !!inst.bridge_recovery || !!gate,
         hint: inst.bridge_recovery ? T.menu.mended : bootGateHint(gate),

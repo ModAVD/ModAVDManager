@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"modavd/internal/appicons"
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
 	"modavd/internal/emu/clonetree"
@@ -244,6 +245,10 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	if _, err := avd.RegisterCopy(m.Root, dst, in.Config, req.Title, meta); err != nil {
 		rollback()
 		return nil, err
+	}
+	if err := appicons.Copy(m.Root, src, dst); err != nil {
+		// A cache: the copy gets its own list the next time it runs.
+		m.Log.Infof("应用图标缓存没有带到实例 %d: %v", dst, err)
 	}
 	lock.Unlock()
 	m.Log.Infof("已把 ModAVD 实例 %d 复制成实例 %d", src, dst)

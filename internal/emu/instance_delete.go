@@ -9,12 +9,14 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/appicons"
 	"modavd/internal/avd"
 	"modavd/internal/diagnostics"
 	"modavd/internal/emu/provision"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/pagestate"
 	"modavd/internal/root"
 )
 
@@ -121,6 +123,14 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 			WithAdvice(fmt.Sprintf("关掉占用这些文件的程序后再运行一次 modavd delete %d --yes，会接着删", i))
 	}
 	_ = cleanupDataEncryptionImageIfUnused(m.Root)
+	if err := appicons.Remove(m.Root, i); err != nil {
+		// A cache: a list left behind is not shown for another instance of this index (appicons.Owner).
+		m.Log.Infof("实例 %d 的应用图标缓存没删掉: %v", i, err)
+	}
+	// the next instance made gets this number: it must not come with the deleted one's card size, place and apps
+	if err := pagestate.Forget(m.Root.Dir, i); err != nil {
+		m.Log.Warnf("删掉实例 %d 的卡片大小和顺序失败: %v", i, err)
+	}
 	// Clear the task state while its lock still excludes another start.
 	m.clearBridgeBoot(i)
 	// The lock files can only go once nobody holds them (an open file cannot be deleted).

@@ -216,6 +216,8 @@ html.kbd .checkbox input:focus-visible { outline: 2px solid var(--coral); outlin
   .input, .select { border: 1px solid; }
   .stat-line, .stat.is-open::before { border: 1px solid; }
   .steps > i { border: 1px solid; }
+  .menu, .menu-tick, .app-ic.is-letter, .deck-add .app-ic { border: 1px solid; }
+  .menu .menu-sep { background: CanvasText; }
   .steps u, .dot, .card-state::before { forced-color-adjust: none; }
   .input:focus, .select:focus { outline: 2px solid Highlight; }
 }
@@ -582,6 +584,36 @@ button.mk:hover { box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink); }
 [data-size="S"].is-busy .card-bar { display: flex; position: absolute; left: 31px; right: 15px; top: calc(50% + 1px); }
 [data-size="S"] .steps > i { height: 4px; }
 
+/* ---- the apps (js/apps.js) and the row of them at the bottom of a large card (js/deck.js) ------------------------- */
+
+/* the icon of an app: a square picture whose corners are cut here, or a letter */
+.app-ic { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 28%; overflow: hidden; color: var(--ink-2); font: 600 13px/1 var(--font); }
+.app-ic img { display: block; width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
+.app-ic.is-letter { background: var(--well-2); }
+
+/* 1px of the height is the line above */
+.deck { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 9px 2px 10px; border-top: 1px solid var(--line); overflow: hidden; }
+.deck-app {
+  display: flex; align-items: center; flex: none; gap: 8px; min-width: 0; max-width: 112px; height: 36px; padding: 0 11px 0 5px;
+  border: 0; border-radius: var(--r-ctl); background: none; color: var(--ink-2); font-size: 12px; cursor: pointer;
+  transition: background-color var(--t), color var(--t);
+}
+.deck-app > span:last-child { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 16px; }
+.deck-app:hover, .deck-app[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
+.deck-app[aria-disabled="true"] { opacity: .5; cursor: default; }
+.deck-app[aria-disabled="true"]:hover { background: none; color: var(--ink-2); }
+.deck-app[aria-busy="true"] .app-ic { animation: wait 1.4s ease-in-out infinite; }
+html.kbd .deck-app:focus-visible { outline: 2px solid var(--coral); outline-offset: -2px; }
+.deck .app-ic { width: 26px; height: 26px; font-size: 12px; }
+.deck-add .app-ic { box-shadow: inset 0 0 0 1.5px var(--line-2); color: var(--ink-3); }
+.deck-add .ic { width: 17px; height: 17px; }
+.deck-add:hover .app-ic, .deck-add[aria-expanded="true"] .app-ic { box-shadow: inset 0 0 0 1.5px var(--ink-3); color: var(--ink); }
+/* high: the names under the icons, the first icon in line with the name of the card */
+.deck[data-look="high"] { padding: 0 12px 2px 0; }
+[data-look="high"] .deck-app { flex-direction: column; justify-content: center; gap: 6px; width: 84px; height: 88px; padding: 0 5px; border-radius: 14px; }
+[data-look="high"] .app-ic { width: 46px; height: 46px; font-size: 18px; }
+[data-look="high"] .deck-add .ic { width: 21px; height: 21px; }
+
 /* ---- the list: the same elements, one row per instance --------------------------------------------------------- */
 
 .is-list .card { flex-direction: row; align-items: center; padding: 0 12px 0 18px; border-radius: 13px; }
@@ -628,7 +660,7 @@ button.mk:hover { box-shadow: inset 0 0 0 1px var(--ink-3); color: var(--ink); }
 :is(.is-moving, .is-sizing) .card:not(.is-dragged, .is-sized) { pointer-events: none; }
 .card.is-dragged { z-index: 20; box-shadow: var(--shadow-3); transition: width .25s var(--ease), height .25s var(--ease), box-shadow var(--t); }
 .card.is-sized { z-index: 20; box-shadow: 0 0 0 2.5px var(--coral), var(--shadow-3); transition: left .25s var(--ease), top .25s var(--ease), width .25s var(--ease), height .25s var(--ease), box-shadow var(--t); }
-.is-sized :is(.card-acts, .marks, .prog, .card-bar) { opacity: .16; }
+.is-sized :is(.card-acts, .marks, .prog, .card-bar, .deck) { opacity: .16; }
 .sizes { position: absolute; right: 24px; bottom: 24px; z-index: 6; display: flex; gap: 2px; padding: 4px; border-radius: 11px; background: var(--panel); box-shadow: var(--shadow-3); }
 .sizes b { padding: 0 11px; border-radius: 8px; color: var(--ink-2); font-size: 12.5px; font-weight: 400; line-height: 26px; white-space: nowrap; }
 .sizes .is-on { background: var(--coral); color: var(--on-coral); font-weight: 600; }
@@ -968,6 +1000,21 @@ html.kbd .menu-item:focus-visible { box-shadow: inset 0 0 0 2px var(--coral); }
 .menu-row button:hover { color: var(--ink); background: var(--hover); }
 .menu-row [aria-checked="true"] { background: var(--seg-on); color: var(--ink); box-shadow: var(--shadow-1); }
 html.kbd .menu-row button:focus-visible { outline: 2px solid var(--coral); outline-offset: -1px; }
+
+/* any number of apps, each with a tick: they scroll, what is above and below them stays */
+.menu.has-list { display: flex; flex-direction: column; width: 256px; }
+.menu.has-list > * { flex: none; }
+.menu-list { flex: 0 1 auto !important; min-height: 74px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.menu-list .menu-item { min-height: 38px; }
+.menu-list .menu-item > span:not([class]) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-item[role="menuitemcheckbox"][aria-checked="true"] { background: none; color: var(--ink); }
+.has-list .menu-cap { display: flex; }
+.menu-list .menu-hint, .menu-list .menu-item[aria-checked="true"] .menu-hint { flex: none; padding-left: 0; color: var(--ink-3); }
+.menu-item[role="menuitemcheckbox"]:is(:hover, :focus-visible) { background: var(--hover); }
+.menu-tick { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 6px; box-shadow: inset 0 0 0 1.5px var(--field-line); color: var(--on-coral); }
+.menu-tick .ic { width: 15px; height: 15px; stroke-width: 2.6; visibility: hidden; }
+[aria-checked="true"] > .menu-tick { background: var(--coral); box-shadow: none; }
+.menu-item[aria-checked="true"] > .menu-tick .ic { visibility: visible; }
 
 /* ---- dialogs ---------------------------------------------------------------------------------------------- */
 

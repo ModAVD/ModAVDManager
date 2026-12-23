@@ -12,6 +12,8 @@
 // the manager),
 // view=auto|free|list (the saved arrangement of the cards), with sizes=0:L,1:S, order=2,0,1 and base=300,
 // n=2 (only the first two instances of the scenario), portrait=0,2 (these stand upright),
+// apps=many|none (how many apps every instance has; otherwise it differs from one to the next), inside=1 (one more was installed
+// in Android: it is there once the list is asked for with fresh=1),
 // locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English; the instances are still the
 // mock's). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
@@ -104,6 +106,46 @@ const PKGS = [
   { package: 'de.jrpie.android.launcher', name: '', uid: 10101, system: false },
   { package: 'com.google.android.gms', name: 'Google Play 服务', uid: 10120, system: true },
 ];
+
+// ---- the apps of an instance and their icons: a plain ground with a simple shape. The third has a picture that cannot be
+// loaded, the fourth none, the fifth no name either.
+const GAMES = ['示例游戏', '示例策略', '示例冒险', '示例音乐', '', '示例社区', 'Example Adventure With A Very Long Name', '示例影音', '示例跑酷', '示例拼图', '示例赛车', '示例农场', '示例棋牌', '示例阅读', '示例天气', '示例地图', '示例笔记', '示例相机'];
+const SYSTEM = ['设置', '文件', '浏览器'];
+const pkgOf = (k) => 'com.example.app' + k;
+const drawn = new Map(); // the hash of a picture -> the picture
+
+function iconOf(k) {
+  const hash = String(k).padStart(64, '0');
+  if (!drawn.has(hash)) {
+    const c = Object.assign(document.createElement('canvas'), { width: 144, height: 144 });
+    const g = c.getContext('2d');
+    g.fillStyle = `hsl(${(k * 67) % 360} 42% 52%)`;
+    g.fillRect(0, 0, 144, 144);
+    g.fillStyle = 'rgba(255,255,255,.86)';
+    g.beginPath();
+    if (k % 3 === 0) g.arc(72, 72, 34, 0, 7);
+    else if (k % 3 === 1) g.roundRect(42, 42, 60, 60, 14);
+    else { g.moveTo(72, 36); g.lineTo(108, 100); g.lineTo(36, 100); g.closePath(); }
+    g.fill();
+    drawn.set(hash, c.toDataURL());
+  }
+  return hash;
+}
+
+function appsOf(inst) {
+  const n = db.apps === 'many' ? GAMES.length : db.apps === 'none' ? 0 : [5, 2, 9, 1, 7, 3, 0, 4][inst.index % 8];
+  const app = (name, k, system) => ({ package: pkgOf(k), name: name || pkgOf(k), system, ...(![3, 4].includes(k) && { icon: k === 2 ? 'f'.repeat(64) : iconOf(k) }) });
+  return [...GAMES.slice(0, n).map((name, k) => app(name, k, false)), ...(inst._.added || []), ...SYSTEM.map((name, k) => app(name, 40 + k, true))];
+}
+
+// An <img> does not go through fetch: the address of a drawn icon becomes the picture itself.
+function serveIcons() {
+  const set = Element.prototype.setAttribute;
+  HTMLImageElement.prototype.setAttribute = function (key, value) {
+    const [, hash] = /^\/api\/app-icons\/(\w+)$/.exec(key === 'src' ? value : '') || [];
+    set.call(this, key, drawn.get(hash) || value);
+  };
+}
 
 function setProxy(inst, s) {
   inst._.proxy = s;
@@ -610,7 +652,14 @@ function runDiag(j, kind = j.kind, store = false) {
   }, 500);
 }
 
-function startSeq(inst, j, window) {
+// the answer about an app that is to be opened
+function openIn(inst, target) {
+  const pkg = target.split('/')[0];
+  const ok = appsOf(inst).some((x) => x.package === pkg);
+  return { package: pkg, ok, ...(ok ? { state: 'launched' } : { code: 'app_not_installed', message: '实例里没有安装应用 ' + pkg, advice: '' }) };
+}
+
+function startSeq(inst, j, window, launch) {
   const i = inst.index;
   if (!db.ready) {
     setTimeout(() => failJob(j, 'not_ready', '这个目录里缺少：平台工具（adb）、系统镜像 Android 14 Google APIs x86_64', '在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；完成后再检查一次'), 600);
@@ -622,6 +671,7 @@ function startSeq(inst, j, window) {
   }
   const first = !inst.initialized;
   const boot = 15 + Math.random() * 6;
+  const app = launch && openIn(inst, launch);
   const steps = [
     [500, () => {
       Object.assign(inst, { status: 'starting', running: true, busy: 'starting', pid: 10000 + Math.floor(Math.random() * 9000), started_at: iso() });
@@ -650,7 +700,7 @@ function startSeq(inst, j, window) {
   }
   steps.push([800, () => {
     inst.busy = '';
-    finishJob(j, startResult(inst, boot, boot + (first ? 14 : 4.2), first));
+    finishJob(j, { ...startResult(inst, boot, boot + (first ? 14 : 4.2), first), ...(app && { app }) });
   }]);
   run(j, steps);
 }
@@ -1021,10 +1071,13 @@ async function handle(url, init) {
   }
   if (p === '/api/page-state') { // kept while the page is open
     if (method === 'PUT') {
-      if (!body.layout && !body.seen) return errResp('usage', '缺少 layout 或 seen');
-      if (body.seen && (body.seen.length > 200 || body.seen.some((x) => !x || [...x].length > 300))) return errResp('invalid_argument', '看过的提醒超出限制');
-      if (body.layout) db.page.layout = body.layout;
-      if (body.seen) db.page.seen = body.seen;
+      const { layout, see = [], unsee = [], apps } = body;
+      if (!layout && !body.see && !body.unsee && !apps) return errResp('usage', '缺少 layout、see、unsee 或 apps');
+      if ([see, unsee].some((keys) => keys.length > 200 || keys.some((x) => !x || [...x].length > 300))) return errResp('invalid_argument', '看过的提醒超出限制');
+      if (apps && Object.values(apps).some((list) => list.length > 200 || list.some((x) => !PKG.test(x)))) return errResp('invalid_argument', '卡片应用超出限制');
+      if (layout) db.page.layout = layout;
+      db.page.seen = [...db.page.seen.filter((x) => !unsee.includes(x) && !see.includes(x)), ...see].slice(-200);
+      if (apps) db.page.apps = apps;
     }
     return json(clone(db.page));
   }
@@ -1246,6 +1299,7 @@ async function handle(url, init) {
       if (inst.running || busyJob) return errResp('busy', `ModAVD 实例 ${i} 未关闭，无法删除`, '先关机再删除');
       await sleep(700);
       db.insts.delete(i);
+      delete db.page.apps[i];
       emit('instances', list());
       return json({ index: i, name: inst.name, path: inst.path });
     }
@@ -1265,7 +1319,7 @@ async function handle(url, init) {
       return json(j, 202);
     }
     const j = newJob(act, i);
-    startSeq(inst, j, !body.headless);
+    startSeq(inst, j, !body.headless, body.launch);
     return json(j, 202);
   }
   if (act === 'stop') {
@@ -1286,7 +1340,14 @@ async function handle(url, init) {
     if (!f) return errResp('usage', '没有收到 APK 文件');
     const j = newJob('install', i);
     log('info', `实例 ${i} 开始安装 ${f.name}（${(f.size / 1048576).toFixed(1)} MB）`, j.id);
-    setTimeout(() => finishJob(j, { index: i, apk: f.name, package: 'com.example.' + f.name.replace(/\.apk$/i, '').replace(/\W+/g, '').toLowerCase(), output: 'Success' }), 3000);
+    setTimeout(() => {
+      const pkg = 'com.example.' + (f.name.replace(/\.apk$/i, '').replace(/\W+/g, '').toLowerCase() || 'app');
+      finishJob(j, { index: i, apk: f.name, package: pkg, output: 'Success' });
+      setTimeout(() => { // the back end reads the apps after an installation
+        inst._.added = [...(inst._.added || []).filter((x) => x.package !== pkg), { package: pkg, name: f.name.replace(/\.apk$/i, ''), system: false, icon: iconOf(50 + f.name.length) }];
+        emit('apps', { index: i });
+      }, 1200);
+    }, 3000);
     return json(j, 202);
   }
   if (act === 'playstore-install' || act === 'playstore-uninstall') {
@@ -1413,6 +1474,18 @@ async function handle(url, init) {
     log('info', `已写入实例 ${i} 的按应用走代理：${s.enabled ? '开' : '关'}，${s.server || '没有地址'}，${s.apps.length} 个应用`);
     return json(proxyView(inst, applied, notes));
   }
+  if (act === 'apps') {
+    if (db.inside && !inst._.added && inst.status === 'online' && url.searchParams.get('fresh') === '1') {
+      setTimeout(() => { inst._.added = [{ package: 'com.example.inside', name: '示例商店应用', system: false, icon: iconOf(60) }]; emit('apps', { index: i }); }, 900);
+    }
+    return json({ apps: appsOf(inst), at: iso() });
+  }
+  if (act === 'launch' && method === 'POST') {
+    if (inst.status !== 'online') return errResp('unsupported', `ModAVD 实例 ${i} 没有在运行`);
+    if (busyJob) return errResp('busy', `实例 ${i} 正在做别的事（任务 ${busyJob.id}），等它做完再试`);
+    await sleep(900);
+    return json({ instance: i, app: openIn(inst, String(body.app || '')) });
+  }
   if (act === 'packages') {
     if (inst.status !== 'online') return errResp('busy', `实例 ${i} 没有开机`, '开机后才能列出装了哪些应用；没开机时可以手填包名');
     await sleep(500);
@@ -1499,10 +1572,13 @@ export function install(scenario, params) {
   db.storefail = params.get('storefail') === '1';
   db.nogsf = params.get('nogsf') === '1';
   db.realLocale = params.get('locale') === 'real';
+  db.apps = params.get('apps') || '';
+  db.inside = params.get('inside') === '1';
+  serveIcons();
   const view = params.get('view');
   db.page = { layout: { mode: ['free', 'list'].includes(view) ? view : 'auto', base: Number(params.get('base')) || 285,
     sizes: Object.fromEntries((params.get('sizes') || '').split(',').filter(Boolean).map((x) => x.split(':'))),
-    order: (params.get('order') || '').split(',').filter(Boolean).map(Number) }, seen: [] };
+    order: (params.get('order') || '').split(',').filter(Boolean).map(Number) }, seen: [], apps: {} };
   window.__mockShots = {};
   const next = params.get('next');
   db.next = !!next;

@@ -9,7 +9,7 @@ import { h, icon, btn, keyed, setText, attr } from './dom.js';
 import { S, previewEngines, update } from './store.js';
 import { can } from './enginecaps.js';
 import { label, ownTitle, cfgText, fmtMem, softwareSetting } from './format.js';
-import { viewState, failureOf, look, spaceNote, hasSettings } from './cardlook.js';
+import { viewState, failureOf, look, appsLook, spaceNote, hasSettings } from './cardlook.js';
 import { landscape } from './land.js';
 import { stepsBar } from './steps.js';
 import * as A from './actions.js';
@@ -23,6 +23,8 @@ import { desk, arrange, sorted } from './desk.js';
 import { autoLayout, focusLayout, GAP } from './grid.js';
 import { startOrRestore, initApkInput } from './inst-rows.js';
 import { paneAt, togglePane } from './pane.js';
+import { keepApps } from './apps.js';
+import { makeDeck, updateDeck } from './deck.js';
 
 const cards = new Map();
 let grid;
@@ -108,7 +110,7 @@ export function renderGrid(ready = !waiting) {
       grid.replaceChildren(...skeleton);
       grid.setAttribute('aria-busy', 'true');
     }
-    if (space) autoLayout([0, 1, 2, 3], ...space).tiles.forEach((tile, i) => put(skeleton[i], tile));
+    if (space) autoLayout([0, 1, 2, 3], ...space, { deck: !desktop }).tiles.forEach((tile, i) => put(skeleton[i], tile));
     return;
   }
   if (skeleton) {
@@ -117,11 +119,12 @@ export function renderGrid(ready = !waiting) {
     grid.removeAttribute('aria-busy');
   }
   const rows = new Map(S.list.instances.map((x) => [x.index, x]));
+    keepApps([...rows.keys()]);
   const large = zoomed();
   if (large != null && !rows.has(large)) return void zoomOut({ focus: false }); // it was deleted; this comes back here
   let order = sorted([...rows.keys()]);
   if (space) {
-    laid = arrange([...rows.keys()], ...space);
+    laid = arrange([...rows.keys()], ...space, { apps: !desktop });
     if (large != null) {
       const ratio = ratioOf(rows.get(large), cards.get(large));
       laid = { ...focusLayout(order, large, ...space, ratio), ratio };
@@ -323,7 +326,8 @@ function makeCard(i) {
     h('div', { class: 'card-meta' }, h('div', { class: 'card-who' }, c.title, h('span', { class: 'marks' }, c.pmark, c.nmark, c.umark, c.kmark, c.hmark, c.adbTag)), c.cfg),
     c.addr,
     h('div', { class: 'card-acts' }, c.power, c.show, c.more));
-  c.el = h('article', { class: 'card', 'aria-labelledby': `card-t-${i}` }, c.screen, c.state, c.foot, c.bar.el,
+  c.deck = makeDeck(c);
+  c.el = h('article', { class: 'card', 'aria-labelledby': `card-t-${i}` }, c.screen, c.state, c.foot, c.deck, c.bar.el,
     h('span', { class: 'card-pick', 'aria-hidden': 'true' }, icon('check')), // 多选
     // a finger is taken for the nearest thing that can be clicked, so the corner has to be one
     h('span', { class: 'card-grip', 'aria-hidden': 'true', title: T.layout.grip, onclick: () => {} }));
@@ -486,6 +490,7 @@ function updateCard(c, inst) {
   renderButton(c, 'show', size === 'F' ? { act: 'fold', text: T.act.fold, icon: 'shrink' } : s.show);
   attr(c.more, 'aria-label', T.card.moreOf(name));
   if (!desktop) {
+    updateDeck(c, appsLook(inst, v, s));
     const at = paneAt();
     const open = at?.kind === 'inst' && at.id === c.i;
     c.el.classList.toggle('is-open', open);

@@ -189,8 +189,12 @@ export function openDialog(o) {
   return ctl;
 }
 
-// ---- menus: [{label, icon, run, disabled, danger, hint, title, checked} | {sep: true} | {label, choices: [{label, run, checked}]} | falsy]
+// ---- menus: [{label, icon, run, disabled, danger, hint, title, checked} | {sep: true} | {label, choices: [{label, run, checked}]} |
+// {label, note, list: [{key, label, lead, hint, title, checked, toggle}]} | falsy]
 // checked (true or false): one of several of which one is on. choices: such a set in one row under its label.
+// list: any number of them can be on, each with a tick; it scrolls when there are many. toggle changes one and answers whether
+// it is on now; the menu stays. lead: an element in the place of the icon. note: beside the label. key: which one it is when the
+// menu is filled again (refreshMenu).
 let menu = null;
 let closedBy = null;
 // closedMenu(e): this press closed a menu; it is not the start of anything else
@@ -213,16 +217,75 @@ export function openMenu(anchor, items, { start = false } = {}) {
   if (again) return;
   const el = h('div', { class: 'menu', role: 'menu' });
   const btns = [];
+  const ac = new AbortController();
+  menu = { el, btns, anchor, ac, start };
+  fillMenu(menu, items);
+  document.body.append(el);
+  placeMenu(menu);
+  anchor.setAttribute('aria-expanded', 'true');
+
+  el.addEventListener('keydown', (e) => {
+    const k = btns.indexOf(document.activeElement);
+    const row = btns[k]?.parentNode.className === 'menu-row'; // left and right go on in a row of choices
+    const to = { ArrowDown: k + 1, ArrowUp: k - 1, Home: 0, End: btns.length - 1, ...(row && { ArrowRight: k + 1, ArrowLeft: k - 1 }) }[e.key];
+    if (to != null) {
+      e.preventDefault();
+      btns[(to + btns.length) % btns.length].focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeMenu(true);
+    } else if (e.key === 'Tab') closeMenu(false);
+  });
+  const away = () => closeMenu(false);
+  document.addEventListener('pointerdown', (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) { closedBy = e; away(); } }, { capture: true, signal: ac.signal });
+  // the window losing focus (not an element's blur: capture would see the button's own blur), resizing, scrolling anything
+  addEventListener('blur', away, { signal: ac.signal });
+  addEventListener('resize', away, { signal: ac.signal });
+  addEventListener('scroll', (e) => { if (!el.contains(e.target)) away(); }, { capture: true, signal: ac.signal });
+  (btns.find((b) => b.getAttribute('role') === 'menuitemradio' && b.getAttribute('aria-checked') === 'true') || btns.find((b) => !b.hasAttribute('aria-disabled')) || btns[0]).focus({ preventScroll: true });
+}
+
+// refreshMenu: there is news while the menu of this button is open. The focus stays on the entry it is on, and the list where it is.
+export function refreshMenu(anchor, items) {
+  if (menu?.anchor !== anchor) return;
+  const { el, btns } = menu;
+  const at = btns.indexOf(document.activeElement);
+  const key = btns[at]?.getAttribute('data-key');
+  const down = el.querySelector('.menu-list')?.scrollTop;
+  fillMenu(menu, items);
+  placeMenu(menu);
+  const list = el.querySelector('.menu-list');
+  if (list && down) list.scrollTop = down;
+  if (at >= 0) ((key && btns.find((b) => b.getAttribute('data-key') === key)) || btns[Math.min(at, btns.length - 1)]).focus({ preventScroll: true });
+}
+
+function fillMenu({ el, btns }, items) {
+  btns.length = 0;
+  el.replaceChildren();
   const entry = (cls, it, kids) => {
-    const b = btn(cls, kids, () => { if (!it.disabled) { closeMenu(true); it.run(); } }, { role: it.checked == null ? 'menuitem' : 'menuitemradio',
-      'aria-checked': it.checked == null ? null : String(it.checked), 'data-action': it.action, tabindex: '-1', 'aria-disabled': it.disabled && 'true', title: it.title });
+    const act = () => {
+      if (it.disabled) return;
+      if (it.toggle) return void b.setAttribute('aria-checked', String(it.toggle()));
+      closeMenu(true);
+      it.run();
+    };
+    const b = btn(cls, kids, act, { role: it.checked == null ? 'menuitem' : it.toggle ? 'menuitemcheckbox' : 'menuitemradio',
+      'aria-checked': it.checked == null ? null : String(it.checked), 'data-action': it.action, 'data-key': it.key, tabindex: '-1', 'aria-disabled': it.disabled && 'true', title: it.title });
     btns.push(b);
     return b;
   };
   for (const it of items) {
     if (!it) continue;
     if (it.sep) {
-      if (btns.length && el.lastChild.tagName === 'BUTTON') el.append(h('div', { class: 'menu-sep', role: 'separator' }));
+      if (btns.length && (el.lastChild.tagName === 'BUTTON' || el.lastChild.className === 'menu-list')) el.append(h('div', { class: 'menu-sep', role: 'separator' }));
+      continue;
+    }
+    if (it.list) {
+      const row = (x, k) => [k > 0 && x.apart && h('div', { class: 'menu-sep', role: 'separator' }),
+        entry('menu-item', x, [x.lead, h('span', { text: x.label }), x.hint && h('span', { class: 'menu-hint', text: x.hint }), h('span', { class: 'menu-tick' }, icon('check'))])];
+      el.classList.add('has-list');
+      el.append(h('div', { class: 'menu-cap', 'aria-hidden': 'true' }, h('span', { text: it.label }), it.note && h('span', { class: 'menu-hint', text: it.note })),
+        h('div', { class: 'menu-list', role: 'group', 'aria-label': [it.label, it.note].filter(Boolean).join(' ') }, it.list.map(row)));
       continue;
     }
     if (it.choices) {
@@ -233,39 +296,19 @@ export function openMenu(anchor, items, { start = false } = {}) {
     el.append(entry('menu-item' + (it.danger ? ' danger' : ''), it, [it.icon && icon(it.icon), h('span', { text: it.label }), it.hint && h('span', { class: 'menu-hint', text: it.hint })]));
   }
   if (el.lastChild.className === 'menu-sep') el.lastChild.remove();
-  document.body.append(el);
+}
 
+function placeMenu({ el, anchor, start }) {
   const r = anchor.getBoundingClientRect();
   let top = r.bottom + 6;
+  el.classList.remove('up');
+  if (el.classList.contains('has-list')) el.style.maxHeight = Math.max(r.top, innerHeight - r.bottom) - 14 + 'px'; // the list gives way
   if (top + el.offsetHeight > innerHeight - 8) {
     top = Math.max(8, r.top - el.offsetHeight - 6);
     el.classList.add('up');
   }
   el.style.left = Math.max(8, Math.min(start ? r.left : r.right - el.offsetWidth, innerWidth - el.offsetWidth - 8)) + 'px';
   el.style.top = top + 'px';
-  anchor.setAttribute('aria-expanded', 'true');
-
-  el.addEventListener('keydown', (e) => {
-    const k = btns.indexOf(document.activeElement);
-    const row = btns[k]?.parentNode !== el; // left and right go on in a row of choices
-    const to = { ArrowDown: k + 1, ArrowUp: k - 1, Home: 0, End: btns.length - 1, ...(row && { ArrowRight: k + 1, ArrowLeft: k - 1 }) }[e.key];
-    if (to != null) {
-      e.preventDefault();
-      btns[(to + btns.length) % btns.length].focus();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      closeMenu(true);
-    } else if (e.key === 'Tab') closeMenu(false);
-  });
-  const ac = new AbortController();
-  const away = () => closeMenu(false);
-  document.addEventListener('pointerdown', (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) { closedBy = e; away(); } }, { capture: true, signal: ac.signal });
-  // the window losing focus (not an element's blur: capture would see the button's own blur), resizing, scrolling anything
-  addEventListener('blur', away, { signal: ac.signal });
-  addEventListener('resize', away, { signal: ac.signal });
-  addEventListener('scroll', away, { capture: true, signal: ac.signal });
-  menu = { el, anchor, ac };
-  (btns.find((b) => b.getAttribute('aria-checked') === 'true') || btns.find((b) => !b.hasAttribute('aria-disabled')) || btns[0]).focus({ preventScroll: true });
 }
 
 // ---- clipboard (127.0.0.1 is a secure context; the textarea path is for a denied permission)

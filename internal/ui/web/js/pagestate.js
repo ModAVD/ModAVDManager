@@ -1,13 +1,14 @@
-// What the page remembers between two runs: how the cards lie, and which notices and failures have been looked at. The back
-// end keeps it for this user and this installation (GET / PUT /api/page-state): the manager listens on another port every
-// time, so the browser's own storage would be empty. Nobody is bothered when it cannot be read or saved: the page goes by its
-// defaults.
+// What the page remembers between two runs: how the cards lie, which apps are on them, and which notices and failures have
+// been looked at. The back end keeps it for this user and this installation (GET / PUT /api/page-state): the manager listens on
+// another port every time, so the browser's own storage would be empty. Nobody is bothered when it cannot be read or saved: the
+// page goes by its defaults.
 
 import { api } from './api.js';
 
 const PATH = '/api/page-state';
 const SEEN_MAX = 200; // the server's limits: how many keys, and how long one is
 const KEY_MAX = 300;
+const APPS_MAX = 200; // for one instance
 const SAVE_MS = 300;
 
 let asked = false;
@@ -17,6 +18,9 @@ let touched = false; // the layout was changed on this page: an answer that come
 let seen = new Set(); // oldest first
 let added = new Set(); // the changes of it that are not saved yet
 let dropped = new Set();
+let answered = false; // the saved state has been read
+let chosen = {}; // index -> the packages the user wants on its card
+let chosenChanged = false;
 let timer = 0;
 let last = Promise.resolve(); // one save after the other
 
@@ -29,6 +33,9 @@ export function loadPageState(take, wait = 1000) {
   asked = true;
   const reading = api.get(PATH).then((state) => {
     seen = new Set([...(state.seen || []), ...seen]);
+    chosen = { ...state.apps, ...chosen };
+    answered = true;
+    if (chosenChanged) later();
     if (state.layout && !touched) take(state.layout);
   }).catch(() => {});
   addEventListener('pagehide', () => save(true));
@@ -66,10 +73,21 @@ export function unsee(keys) {
   if (gone.length && asked) later();
 }
 
-// forget what was seen of the instances that are not among these numbers any more: a new one may get the number of one of them.
-// A key about an instance starts with its number and a colon.
+// forget what was seen and chosen of the instances that are not among these numbers any more: a new one may get the number of
+// one of them. A key about an instance starts with its number and a colon.
 export function forgetOthers(numbers) {
+  chosen = Object.fromEntries(Object.entries(chosen).filter(([i]) => numbers.includes(Number(i))));
   unsee([...seen].filter((key) => /^\d+:/.test(key) && !numbers.includes(parseInt(key, 10))));
+}
+
+// chosenApps: the packages the user wants on the card of instance i, in his order; null when he has not chosen any yet (an
+// empty list is a choice)
+export const chosenApps = (i) => chosen[i] || null;
+
+export function chooseApps(i, packages) {
+  chosen = { ...chosen, [i]: packages.slice(-APPS_MAX) };
+  chosenChanged = true;
+  if (asked) later();
 }
 
 function later() {
@@ -81,14 +99,18 @@ function save(leaving = false) {
   clearTimeout(timer);
   const put = () => {
     const now = { layout, see: [...added].slice(-SEEN_MAX), unsee: [...dropped].slice(-SEEN_MAX) };
+    // saved as a whole, so not before it is known what was chosen earlier
+    if (chosenChanged && answered) now.apps = chosen;
     const body = Object.fromEntries(Object.entries(now).filter(([, v]) => (Array.isArray(v) ? v.length : v)));
     if (!Object.keys(body).length) return undefined;
+    if (now.apps) chosenChanged = false;
     layout = null;
     added = new Set();
     dropped = new Set();
     // not saved: it goes along with the next change
     return api.put(PATH, body, { keepalive: leaving }).catch(() => {
       layout ||= now.layout;
+      chosenChanged ||= !!now.apps;
       added = new Set([...now.see.filter((key) => !dropped.has(key)), ...added]);
       dropped = new Set([...now.unsee.filter((key) => !added.has(key)), ...dropped]);
     });

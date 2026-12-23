@@ -30,6 +30,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/logx"
+	"modavd/internal/pagestate"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
@@ -38,6 +39,7 @@ const testToken = "test-token-0123456789"
 
 // fake is the emu side of the tests: instances in memory, calls recorded, Start / Stop optionally held at a gate.
 type fake struct {
+	rootDir    string // the harness's root: Delete forgets what the page kept of an instance
 	mu         sync.Mutex
 	instances  map[int]emu.InstanceInfo
 	infoErr    map[int]error
@@ -47,6 +49,9 @@ type fake struct {
 	updated    []emu.UpdateRequest
 	deleted    []int
 	starts     []emu.StartOptions
+	launches   []string      // "3 com.example.app/.Main" of each LaunchApp
+	launchGate chan struct{} // LaunchApp waits here when set
+	launchErr  error         // LaunchApp fails with it when set
 	stops      []emu.StopOptions
 	// imports: the sources of the import requests that reached the back end
 	imports []gamesource.Source
@@ -66,11 +71,13 @@ type fake struct {
 	shellCode   int
 	shellOut    string
 	shellErr    error
-	installs    []fakeInstall
-	disk        []string               // "info 3", "trim 3", "compact 3" in call order
-	diskErr     error                  // returned by every disk call when set
-	diskGate    chan struct{}          // DiskCompact waits here when set
-	reclaim     *emu.DiskReclaimResult // DiskReclaim's answer when set
+	// onShell, when set, answers Shell instead (called without the lock, so it may wait)
+	onShell  func(command string) (*emu.ShellResult, error)
+	installs []fakeInstall
+	disk     []string               // "info 3", "trim 3", "compact 3" in call order
+	diskErr  error                  // returned by every disk call when set
+	diskGate chan struct{}          // DiskCompact waits here when set
+	reclaim  *emu.DiskReclaimResult // DiskReclaim's answer when set
 
 	// the per-app proxy: AppProxy answers proxy[i] (a fresh unset one when missing); SetAppProxy records the change,
 	// applies it to proxy[i] and answers with proxyApplied ("next_boot" when "")
@@ -362,6 +369,9 @@ func (b fakeBackend) Delete(ctx context.Context, i int) (*emu.DeleteResult, erro
 	}
 	delete(b.f.instances, i)
 	b.f.deleted = append(b.f.deleted, i)
+	if b.f.rootDir != "" {
+		_ = pagestate.Forget(b.f.rootDir, i) // as emu.Manager.Delete does (TestAppListFollowsCloneAndDelete)
+	}
 	return &emu.DeleteResult{Index: i, Name: root.AvdName(i)}, nil
 }
 
@@ -413,6 +423,34 @@ func (b fakeBackend) Start(ctx context.Context, i int, opt emu.StartOptions) (*e
 	return &emu.StartResult{Instance: in, Launched: true, Warnings: []string{}}, nil
 }
 
+func (b fakeBackend) LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error) {
+	b.f.mu.Lock()
+	b.f.launches = append(b.f.launches, fmt.Sprintf("%d %s", i, t))
+	gate, err := b.f.launchGate, b.f.launchErr
+	b.f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, canceledErr(ctx)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	in, ok := b.f.get(i)
+	if !ok {
+		return nil, errs.Newf(errs.NotFound, "ModAVD 实例 %d 不存在", i)
+	}
+	if !in.Running {
+		return nil, errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
+	}
+	if t.Package == "com.example.missing" {
+		return &emu.LaunchResult{Instance: i, App: &emu.AppLaunch{Package: t.Package, Code: errs.AppNotInstalled, Message: "实例里没有安装应用"}}, nil
+	}
+	return &emu.LaunchResult{Instance: i, App: &emu.AppLaunch{Package: t.Package, Component: t.Package + "/.Main", OK: true, State: emu.AppLaunched}}, nil
+}
+
 func (b fakeBackend) CheckBridgeRestart(int) error { return nil }
 
 func (b fakeBackend) Stop(ctx context.Context, i int, opt emu.StopOptions) (*emu.StopResult, error) {
@@ -459,8 +497,12 @@ func (b fakeBackend) Check(ctx context.Context, opt emu.CheckOptions) (*emu.Chec
 
 func (b fakeBackend) Shell(ctx context.Context, i int, command string, timeout time.Duration) (*emu.ShellResult, error) {
 	b.f.mu.Lock()
-	defer b.f.mu.Unlock()
 	b.f.shells = append(b.f.shells, command)
+	if answer := b.f.onShell; answer != nil {
+		b.f.mu.Unlock()
+		return answer(command)
+	}
+	defer b.f.mu.Unlock()
 	if b.f.shellErr != nil {
 		return nil, b.f.shellErr
 	}
@@ -633,6 +675,7 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 		t.Fatal(err)
 	}
 	h := &harness{t: t, f: newFake()}
+	h.f.rootDir = r.Dir
 	opt := Options{
 		Root:       r,
 		token:      testToken,
@@ -677,6 +720,7 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 		s.jobCancel()
 		h.ts.Close()
 		s.jobs.waitIdle(5 * time.Second)
+		s.apps.wg.Wait() // readings of apps still write under the temporary root
 	})
 	return h
 }

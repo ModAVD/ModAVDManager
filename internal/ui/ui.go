@@ -166,6 +166,7 @@ type server struct {
 	check checkCache
 	upd   *updatePanel // update.go
 	marks *proxyMarks  // proxy.go
+	apps  appReads     // apps.go
 
 	// 设置 → 更新 (update_apply.go): how we come back, the steps, and the exit the hand-off asks for
 	reopen        *Reopen

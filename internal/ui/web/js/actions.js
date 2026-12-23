@@ -7,9 +7,10 @@ import { S, update, instance } from './store.js';
 import { forget } from './desk.js';
 import { toast, toastError, copyText, inDialog } from './ui.js';
 import { label } from './format.js';
-import { batchReceipt, failedWord, receiptOf, taskName, whyFailed, whyTask } from './receipts.js';
+import { appFailed, batchReceipt, failedWord, receiptOf, taskName, whyFailed, whyTask } from './receipts.js';
 import { openActivity, runCheck } from './panels.js';
 import { zoomIn } from './zoom.js';
+import { appName, appNamed, appsOf } from './apps.js';
 
 // The root's components changed (a fetch or an import finished): 组件 and the Google Play Store state read again.
 // Also read once when the page opens: whether KernelSU is offered on this root decides whether the instance menus
@@ -138,14 +139,16 @@ export function onJob(job, streamed = false) {
 
 export function notifyJob(job) { notify(job); }
 
-function notify(job) {
+async function notify(job) {
   if (job.kind === 'update') {
     if (job.result?.handoff) setTimeout(() => window.close(), 1200); // the new manager opens its own window
     return;
   }
   // a member of a batch that went well is told with the whole batch (reportBatch); a failed one is like any other
   if (job.kind === 'create' && job.batch_id && job.state === 'done') return;
-  const receipt = receiptOf(job, { detail: (id) => openActivity(id), start, view: zoomIn, openExport: (id) => openFolder('collect-info', undefined, id) });
+  // which app it was is said by its name
+  if (job.kind === 'install' && job.state === 'done' && job.result?.package) await appNamed(job.index, job.result.package);
+  const receipt = receiptOf(job, { detail: (id) => openActivity(id), start, view: zoomIn, openApp, openExport: (id) => openFolder('collect-info', undefined, id) });
   if (receipt) toast(receipt.title ? receipt : { ...receipt, title: T.done[receipt.kind]([receipt.name]) });
   // the status line has a failure until it is looked at; behind a dialog it cannot be seen
   else if (job.state === 'failed' && inDialog()) {
@@ -189,6 +192,39 @@ async function queueStart(i, body) {
   if (job) onStartQueued?.(inst); // the boot job is already running; never wait for the hint
   return job;
 }
+
+// openApp: an app of an instance, by its package. One that runs is left as it is, with a window or without; one that is off
+// is started for it. Whether that can be done now: appsLook (cardlook.js).
+const opening = new Map(); // index -> the request, with the app it is for
+export const isOpening = (i, pkg) => opening.get(i)?.pkg === pkg;
+export async function openApp(i, pkg) {
+  const inst = instance(i);
+  if (!inst || S.pending[i] || isOpening(i, pkg)) return;
+  const app = appName(i, pkg);
+  if (inst.status !== 'online') {
+    toast({ tone: 'info', title: T.card.appBoot(app) });
+    // where a game has a session of its own (Linux) the window comes first; what belongs to Android needs none
+    const game = S.info?.game_sessions && !appsOf(i).find((x) => x.package === pkg)?.system;
+    await queueStart(i, { launch: pkg, ...(game && { game: true }) });
+    return;
+  }
+  opening.get(i)?.abort(); // only the last one that was clicked is waited for
+  const request = Object.assign(new AbortController(), { pkg });
+  opening.set(i, request);
+  update();
+  try {
+    const res = await api.post(`/api/instances/${i}/launch`, { app: pkg }, { signal: request.signal });
+    if (res.app.ok) toast({ title: T.card.appOpen(label(inst), app) });
+    // shut down meanwhile: the card says it
+    else if (instance(i)?.status === 'online') toast({ tone: 'warn', title: T.done.appBad(label(inst)), ...appFailed(res.app, app, () => zoomIn(i)) });
+  } catch (e) {
+    if (!request.signal.aborted) toastError(e);
+  } finally {
+    if (opening.get(i) === request) opening.delete(i);
+    update();
+  }
+}
+
 export const restoreBridge = (i) => run(i, 'bridge-restore', {});
 export const stop = (i, force = false) => run(i, 'stop', { force });
 // 关机 of an instance that runs: the server waits three seconds first, in which the job can be canceled

@@ -29,6 +29,7 @@ import { normalTheme, syncTheme } from './theme.js';
 import { paint } from './paint.js';
 import { landscape } from './land.js';
 import * as A from './actions.js';
+import { appsChanged } from './apps.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -250,7 +251,7 @@ const events = connectEvents({
     loadJobs(); // changes before the first subscription or while the stream was down
     const back = silent || isStale();
     silent = false;
-    if (S.conn === 'lost' || S.conn === 'auth') loadUpdate();
+    if (S.conn === 'lost' || S.conn === 'auth') { loadUpdate(); appsChanged(); }
     S.conn = 'open';
     S.lostAt = 0;
     clearTimeout(staleTimer);
@@ -282,6 +283,7 @@ const events = connectEvents({
     S.proxyMarks = Object.fromEntries((d.marks || []).map((m) => [m.index, m]));
     update();
   },
+  apps: (d) => appsChanged(d.index),
   log(l) {
     S.logs.push(l);
     if (S.logs.length > 600) S.logs.splice(0, 100);

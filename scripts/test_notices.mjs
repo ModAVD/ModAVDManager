@@ -500,7 +500,9 @@ const brief = (r) => r && [r.tone, r.title || r.kind, r.text || '', (r.acts || [
 test('a start that went well, and what may be missing from it', () => {
   show(online(1, '主号'));
   assert.deepEqual(brief(end('start', 1)), ['ok', 'start', '', ['查看画面']]);
-  assert.deepEqual(brief(end('start', 1, { result: { app: { ok: false, message: '没有这个应用', advice: '先安装' } } })), ['warn', '「主号」已开机，应用未能打开', '没有这个应用 先安装', ['查看详情']]);
+  assert.deepEqual(brief(end('start', 1, { result: { app: { ok: false, package: 'com.a', code: 'app_not_installed', message: '没有 com.a', advice: 'modavd install' } } })), ['warn', '「主号」已开机，应用未能打开', '此实例未安装「com.a」。请安装后重试。', ['查看详情']]);
+  assert.deepEqual(brief(end('start', 1, { result: { app: { ok: false, package: 'com.a', code: 'timeout', message: 'x', advice: 'modavd shell' } } })).slice(2), ['「com.a」可能仍在启动，或正在等待授权、更新。请查看画面。', ['查看画面', '查看详情']]);
+  assert.equal(end('start', 1, { result: { game: { end: 'else' }, app: { ok: false, package: 'com.a', code: 'launch_failed', message: 'am start' } } }).text, '「com.a」启动失败。请查看画面中的提示，或重新安装此应用。');
   assert.deepEqual(brief(end('start', 1, { result: { game: { window: 'drawn' }, app: { ok: true } } })), ['ok', '「主号」已打开游戏', '', ['查看画面']]);
   assert.equal(end('start', 1, { result: { game: { end: 'crash' }, app: { ok: true } } }).title, '「主号」的游戏已中断');
 });

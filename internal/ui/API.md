@@ -14,7 +14,7 @@
 - 客户端要忽略返回里不认识的字段、不认识的事件，把不认识的任务 `kind` 当普通任务显示。
 - 请求里不认识的字段会回 400，所以新字段要先确认这一版管理器支持再发。
 - 判断情况用错误的 `code` 和 `details`。`message`、`advice`、进度文字会跟着语言和版本变。
-- 事件 `instances`、`job`、`update`、`proxy`、`ping` 的格式在承诺内；`log` 只承诺外层字段。日志文件的内容不承诺。
+- 事件 `instances`、`job`、`update`、`proxy`、`apps`、`ping` 的格式在承诺内；`log` 只承诺外层字段。日志文件的内容不承诺。
 - 更新换上新版后，管理器会重新启动，地址和令牌都会变。
 
 第三方界面怎么启动管理器、取得地址和令牌还没有定，见 ModAVD/ModAVD#808。
@@ -32,7 +32,7 @@
 | 新建、修改、删除 | `POST /api/instances`、`PATCH /api/instances/{i}`、`DELETE /api/instances/{i}` |
 | 重做失败的新建、复制 | `POST /api/instances/{i}/resume`、`POST /api/instances/{i}/clone` |
 | 开机、关机 | `POST /api/instances/{i}/start`、`POST /api/instances/{i}/stop` |
-| 装应用、列应用 | `POST /api/instances/{i}/install`、`GET /api/instances/{i}/packages` |
+| 装应用、列应用、打开应用 | `POST /api/instances/{i}/install`、`POST /api/instances/{i}/launch`、`GET /api/instances/{i}/packages`、`GET /api/instances/{i}/apps`、`GET /api/app-icons/{hash}` |
 | 截图、点击输入 | `GET /api/instances/{i}/screenshot`、`POST /api/instances/{i}/screenshot`、`POST /api/instances/{i}/input` |
 | 日志 | `GET /api/instances/{i}/log` |
 | 数据盘 | `GET /api/instances/{i}/disk`、`POST /api/instances/{i}/disk-compact`、`POST /api/instances/{i}/disk-reclaim` |
@@ -165,8 +165,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\language.json`（命令行也按它选），管理器马上换语言，页面随后重新加载。之后在 Windows 上打开的新引擎窗口带上 `MODAVD_LANG=<language>`，已经打开的窗口不变 |
 | GET | `/api/theme` | | `{"preference","saved","color"}`：界面主题（`system` 跟随系统 / `light` / `dark`），`saved` 是 `false` 时还没存过（按 `system`），页面会把自己浏览器里旧的选择搬过来一次。`color` 是界面颜色，空串为默认；只给官方页面用，含义见 `web/js/palette.js` 的 `byId`。`index.html` 下发时已经把这两样写进 `<html>`（`data-theme`、`data-color`） |
 | PUT | `/api/theme` | `{preference?: "system"\|"light"\|"dark", color?}`，至少给一样 | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\theme.json`。之后开的实例（管理器、命令行、AUTO-MAS 通过命令行开的都算）启动模拟器时带上 `MODAVD_THEME=<它>`，模拟器标题栏和开机遮罩画的标题栏按它配色；已经开着的实例下次开机才换 |
-| GET | `/api/page-state` | | `{"layout":{"mode","base","sizes","order"},"seen"}`：页面要跨重启记住的东西。`layout` 是实例卡片怎么排：`mode` 是 `auto`（没存过时）/ `free` / `list`，`base` 是自定义排列的基准列宽（整数 250–320，没存过是 285），`sizes` 是实例编号到卡片大小 `S` / `M` / `L` / `X`（没存过是 `{}`），`order` 是实例编号的先后（没存过是 `[]`）。`seen` 是看过的提醒，键由页面自己起，新的在后（没存过是 `[]`）；和某台实例有关的键以「编号:」开头。删掉实例时，它的编号从 `sizes` 和 `order` 里去掉，它的键从 `seen` 里去掉。文件在、但一时打不开时回 500 `internal` |
-| PUT | `/api/page-state` | `{layout?: {mode, base, sizes?, order?}, see?: [string], unsee?: [string]}`，至少给一样 | 同上；`layout` 整个换掉存着的，`see` 把键加进 `seen` 的末尾，`unsee` 把键从 `seen` 里去掉，没给的不动，一样都没给回 400 `usage`。`layout` 里 `mode`、`base` 必填；`sizes`、`order` 里的编号要能用（0–9，5 除外），`order` 不能重复；`see`、`unsee` 一次各最多 200 条，每条 1–300 个字符；`seen` 只留最近 200 条；不合格回 400 `invalid_argument`，什么都不改。整个请求体受通用的 64 KiB 限制。记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\page-state.json`，按根目录分开存，最多记 20 个根目录 |
+| GET | `/api/page-state` | | `{"layout":{"mode","base","sizes","order"},"seen","apps"}`：页面要跨重启记住的东西。`layout` 是实例卡片怎么排：`mode` 是 `auto`（没存过时）/ `free` / `list`，`base` 是自定义排列的基准列宽（整数 250–320，没存过是 285），`sizes` 是实例编号到卡片大小 `S` / `M` / `L` / `X`（没存过是 `{}`），`order` 是实例编号的先后（没存过是 `[]`）。`seen` 是看过的提醒，键由页面自己起，新的在后（没存过是 `[]`）；和某台实例有关的键以「编号:」开头。`apps` 是实例编号到用户为这张卡片勾选的应用包名（按显示的先后），没勾选过的实例不在里面，全部取消勾选的是 `[]`（没存过是 `{}`）。删掉实例时，它的编号从 `sizes`、`order` 和 `apps` 里去掉，它的键从 `seen` 里去掉。文件在、但一时打不开时回 500 `internal` |
+| PUT | `/api/page-state` | `{layout?: {mode, base, sizes?, order?}, see?: [string], unsee?: [string], apps?: {"<i>": [string]}}`，至少给一样 | 同上；`layout` 和 `apps` 各自整个换掉存着的，`see` 把键加进 `seen` 的末尾，`unsee` 把键从 `seen` 里去掉，没给的不动，一样都没给回 400 `usage`。`layout` 里 `mode`、`base` 必填；`sizes`、`order` 里的编号要能用（0–9，5 除外），`order` 不能重复；`see`、`unsee` 一次各最多 200 条，每条 1–300 个字符；`seen` 只留最近 200 条；`apps` 里每台实例最多 200 个包名，不能重复；不合格回 400 `invalid_argument`，什么都不改。整个请求体受通用的 64 KiB 限制。记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\page-state.json`，按根目录分开存，最多记 20 个根目录 |
 | GET | `/api/boot-count` | | `{"enabled"}`：开机后的使用统计开着没有，没选过是 `true`（上报的字段见 `internal/bootcount`） |
 | PUT | `/api/boot-count` | `{enabled: bool}` | 同上；记进这个系统用户的设置目录（Windows 是 `%LOCALAPPDATA%\ModAVD\boot-count.json`），命令行开机也照它 |
 | GET | `/api/instances` | | `ListResult`，另有这台电脑当时的内存 `host_memory: {total_bytes, available_bytes}`（读不到时没有这个字段，目前只有 Windows 能读）。事件 `instances` 的内容相同 |
@@ -208,6 +208,9 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/instances/{i}/proxy` | | `ProxyView`，见下 |
 | PUT | `/api/instances/{i}/proxy` | `{enabled?: bool, server?: string, apps?: [string]}` | `ProxyView`：给出的项换成新值，没给的不变；一项都没给回 400 `usage`。`server` 可以不写协议（探测出来）或写 `auto`（取这台电脑的代理设置）；第一次打开没给地址也按 `auto`。地址探测不到回 502 `proxy_unavailable`。实例开着就马上生效，几秒内回 |
 | GET | `/api/instances/{i}/packages` | | `{"packages":[{"package","name","uid","system"}]}`：实例里装的第三方应用，加上装了的话「Google Play 服务」（`system: true`）；`name` 是认得的游戏的中文名和「Google Play 服务」，其余是 `""`。认得的游戏在前，然后按包名排。开着机时取客体并更新最近名单，没开机时返回最近一次名单；从没记过且没开机回 409 `busy`。使用上次保存的名单时会带 `cached: true`。游戏选择器会过滤系统应用。 |
+| GET | `/api/instances/{i}/apps` | `?fresh=1`（可选） | `{"apps":[{"package","name","system","icon"?}],"at","reading"}`：实例里有桌面入口的应用（用户 0），第三方的和系统的都有，不含 ModAVD 自带的桌面、输入法和应用安装器。`name` 跟随安卓的语言，没有名字时是包名；`system` 是系统应用；`icon` 是图标图片的 SHA-256，取不到图标时没有这个字段。第三方在前、系统在后，各自按名字排。总是立即返回存着的名单，没开机也一样；从没取过时 `apps` 是 `[]`、`at` 是 `""`，否则 `at` 是取的时间（RFC 3339）。管理器在开机任务、装 APK、导入游戏做完后在后台取一次；实例开着而这次开机还没取过时（例如命令行开的机），这个请求也会触发一次。在安卓里安装或卸载的应用不会自动进名单：带 `fresh=1` 时，开着的实例在后台重新取一次（同一台正在取，或 3 秒内取过的不重复取），返回的仍是存着的名单。`reading` 为 `true` 表示后台正在取，返回的名单可能还是旧的；取完（名单没变、没取到也算）发 `apps` 事件。名单变了也发 `apps` 事件。取不到时保留旧的，不影响任务结果。实例不存在回 404。 |
+| POST | `/api/instances/{i}/launch` | `{app: "<包名>[/<Activity>]"}` | `{"instance", "app"}`：在开着的实例里打开应用，等它到前台（最多 30 秒）才返回，同 `modavd launch`；`app` 和 `StartResult` 的 `app` 一样，应用打不开也是 200，看 `app.ok`。只打开应用：不开机，不重做开机后的设置，也不改变窗口（无头的照样无头）。不建任务，请求断开就不再等。`app.code` 是 `app_not_installed` 时，在后台重新取一次应用名单。名字不对回 400 `invalid_argument`；实例没开机回 422 `unsupported`；正在开机、关机或有别的任务回 409 `busy` |
+| GET | `/api/app-icons/{hash}` | | `image/png`，144×144。`hash` 取自上面的 `icon`（64 位小写十六进制），其余一律 404。内容由地址决定，`Cache-Control: private, max-age=31536000, immutable`。自适应图标是铺满的方图，圆角由页面裁 |
 | GET | `/api/proxy/suggest` | | `{"server","notes"}`：这台电脑的代理设置（同 `modavd proxy --server auto`），换成实例里看到的地址，设置没说是 SOCKS5 时探测协议；`notes` 说取自哪里。没设代理回 502 `proxy_unavailable` |
 | POST | `/api/proxy/probe` | `{server}` | `{"server","host_addr","kind","udp","udp_error","notes"}`：在这台电脑上探测这个地址：是 SOCKS5 还是 HTTP 代理，SOCKS5 再经它发一个 DNS 查询试 UDP。`server` 换成实例里看到的地址（`127.0.0.1`、`localhost` 记成 `10.0.2.2`），协议换成探测到的，`notes` 说改了什么。连不上回 502 `proxy_unavailable` |
 | POST | `/api/open` | `{what: "root"\|"logs"\|"instance"\|"pictures"\|"collect-info"\|"homepage", index?, job?}` | `{}`，用系统文件管理器打开目录。Linux x64 需要桌面环境和 `xdg-open`，缺少时返回 `unsupported`。`pictures` 是当前用户的「图片」文件夹，截图存在那里。`homepage` 用默认浏览器打开固定的项目主页（Windows 和支持上述操作的 Linux）。`collect-info` 按已完成的收集问题信息任务 `job` 打开问题包所在目录。请求不能指定路径或网址 |
@@ -254,7 +257,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 在「设置 → 通用 → 存储」点「查看用量」或「重新统计」时才扫描当前根目录。按文件实际分配的字节数统计，跳过稀疏文件的空洞。硬链接只算首次遇到的路径。根目录外的 SDK 和问题包不在统计范围内。
 
-- `total_bytes` 是 `instances_bytes`、`components_bytes`（含程序和 SDK）、`cache_bytes`（含下载和更新目录、安装暂存目录 `sdk/.staging`）、`logs_bytes`（含根目录里的问题包）和 `other_bytes` 之和。
+- `total_bytes` 是 `instances_bytes`、`components_bytes`（含程序和 SDK）、`cache_bytes`（含下载和更新目录、安装暂存目录 `sdk/.staging`、应用图标目录 `app-icons`）、`logs_bytes`（含根目录里的问题包）和 `other_bytes` 之和。
 - `instances` 按 `index` 排序。每台的 `total_bytes` 包括数据盘 `data_bytes`、系统和 vendor 覆盖层 `overlay_bytes`，以及缓存、快照等 `other_bytes`。
 - `free_bytes` 是根目录所在卷可用的字节数，未知时为 `null`。合计不含无法读取的项目（`unreadable`）及跳过的符号链接和重解析点（`skipped_links`）。两个计数都按条目计算，整棵子目录跳过时只计一次。
 
@@ -308,6 +311,9 @@ data: <UpdateView>          检查、设置有变化时，以及更新任务下�
 
 event: proxy
 data: {"marks":[ProxyMark]} 按应用走代理的卡片标记，全量；连上时发一次（有过的话），之后有变化时
+
+event: apps
+data: {"index":3}           这台实例的应用名单变了，或回过 `reading: true` 的那次读取结束了，要用就重新 GET /api/instances/{i}/apps；连上时不补发
 
 event: ping
 data: {}                    每 15 秒

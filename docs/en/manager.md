@@ -17,7 +17,7 @@ Double-click `ModAVD.exe` in the package root. The window opens with the followi
 
 ### Key features
 
-- **Instance cards and actions**: Live screen thumbnails when online, status, and the current step, percentage and time left of creations, boots and other tasks. Android 14 instances are marked “14” after the name. Create, start and shut down instances (**Start** shows the emulator window; no restart).
+- **Instance cards and actions**: Live screen thumbnails when online, status, and the current step, percentage and time left of creations, boots and other tasks. Android 14 instances are marked “14” after the name. Create, start and shut down instances (**Start** shows the emulator window; no restart). Extra large cards, and large ones with room for it, have a row of apps at the bottom: a click opens one in that instance, starting it first when it is off. The apps you installed are shown until you choose others under **Add**.
 - **Instance settings**: Click **⋯** on a card. The settings open on the right side of the window and the cards make room. Click **⋯** again, the close icon at the top right, or press `Esc` to close them; **⋯** of another instance switches to it. What an instance does not support is not shown.
   - At the top: install an APK (**Apps**), import games, view logs and open the folder. Click the name in the title to rename the instance.
   - Changes to performance, display, sound and running apps take effect after **Save**; one that needs a restart is marked next to its name. Unsaved changes are kept when you switch to another instance or close the settings, and are lost when the manager window closes. Diagnostics mode and the card size change at once.

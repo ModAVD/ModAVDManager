@@ -26,7 +26,7 @@ func useTempFile(t *testing.T) string {
 }
 
 func defaults() State {
-	return State{Layout: Layout{Mode: ModeAuto, Base: DefaultBase, Sizes: map[string]string{}, Order: []int{}}, Seen: []string{}}
+	return State{Layout: Layout{Mode: ModeAuto, Base: DefaultBase, Sizes: map[string]string{}, Order: []int{}}, Seen: []string{}, Apps: map[string][]string{}}
 }
 
 func someLayout() Layout {
@@ -177,7 +177,7 @@ func TestRefused(t *testing.T) {
 		full[k] = strings.Repeat("长", MaxSeenLength-3) + fmt.Sprintf("%03d", k)
 	}
 	l := Layout{Mode: ModeAuto, Base: MaxBase, Sizes: map[string]string{"9": "X", "0": "M"}, Order: []int{9, 8, 7, 6, 4, 3, 2, 1, 0}}
-	is(t, save(t, dir, Change{Layout: &l, See: full}), State{Layout: l, Seen: full})
+	is(t, save(t, dir, Change{Layout: &l, See: full}), State{Layout: l, Seen: full, Apps: map[string][]string{}})
 }
 
 func TestInstallationsAreKeptApart(t *testing.T) {
@@ -286,7 +286,7 @@ func TestForget(t *testing.T) {
 	if err := Forget(dir, 3); err != nil {
 		t.Fatal(err)
 	}
-	want := State{Layout: Layout{Mode: ModeFree, Base: 300, Sizes: map[string]string{"0": "L"}, Order: []int{0, 1}}, Seen: seen}
+	want := State{Layout: Layout{Mode: ModeFree, Base: 300, Sizes: map[string]string{"0": "L"}, Order: []int{0, 1}}, Seen: seen, Apps: map[string][]string{}}
 	is(t, load(t, dir), want)
 	// in the order only, then among the reminders only
 	if err := Forget(dir, 1); err != nil {
@@ -298,4 +298,72 @@ func TestForget(t *testing.T) {
 	want.Layout.Order = []int{0}
 	want.Seen = seen[:3]
 	is(t, load(t, dir), want)
+}
+
+func TestApps(t *testing.T) {
+	path := useTempFile(t)
+	dir := testutil.TempDir(t)
+	keep := func(apps map[string][]string) State {
+		t.Helper()
+		s, err := Save(dir, Change{Apps: apps})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	want := defaults()
+	want.Apps = map[string][]string{"0": {"com.b", "com.a.x"}, "3": {}}
+	is(t, keep(map[string][]string{"0": {"com.b", "com.a.x"}, "3": nil}), want)
+	is(t, load(t, dir), want)
+	written := contents(t, path)
+
+	for name, apps := range map[string]map[string][]string{
+		"no instance":    {"10": {"com.a"}},
+		"the reserved":   {"5": {}},
+		"03":             {"03": {}},
+		"no package":     {"1": {"app"}},
+		"an activity":    {"1": {"com.a/.Main"}},
+		"an empty one":   {"1": {""}},
+		"twice":          {"1": {"com.a", "com.b", "com.a"}},
+		"too many":       {"1": slices.Repeat([]string{"com.a"}, MaxApps+1)},
+		"one of two":     {"1": {"com.a"}, "2": {"com.b;reboot"}},
+		"a long one":     {"1": {"com." + strings.Repeat("a", 255)}},
+		"another letter": {"1": {"com.é"}},
+	} {
+		if _, err := Save(dir, Change{See: []string{"other"}, Apps: apps}); errs.CodeOf(err) != errs.InvalidArgument {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if got := contents(t, path); got != written {
+		t.Fatalf("a refused save wrote the file:\n%s", got)
+	}
+
+	// the whole part is replaced, the others stay
+	layout := someLayout()
+	want.Layout = layout
+	is(t, save(t, dir, Change{Layout: &layout}), want)
+	want.Apps = map[string][]string{"3": {"com.c"}, "7": {}}
+	is(t, keep(map[string][]string{"3": {"com.c"}, "7": {}}), want)
+
+	// a deleted instance leaves nothing, also when it has only its apps
+	if err := Forget(dir, 7); err != nil {
+		t.Fatal(err)
+	}
+	delete(want.Apps, "7")
+	is(t, load(t, dir), want)
+	if err := Forget(dir, 3); err != nil {
+		t.Fatal(err)
+	}
+	if got := load(t, dir); len(got.Apps) != 0 {
+		t.Fatalf("%v", got.Apps)
+	}
+
+	// edited into something invalid: as never chosen
+	keep(map[string][]string{"0": {"com.a"}})
+	if err := os.WriteFile(path, []byte(strings.Replace(contents(t, path), "com.a", "com", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := load(t, dir); len(got.Apps) != 0 || got.Layout.Mode != ModeFree {
+		t.Fatalf("%+v", got)
+	}
 }

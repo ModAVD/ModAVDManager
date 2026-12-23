@@ -171,6 +171,10 @@ func (s *server) handleGameImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.respondJob(w)(s.startJobFor(kindGameImport, i, importTarget(source, b.Games), func(ctx context.Context, j *job, m backend) (any, error) {
-		return m.ImportGames(ctx, i, source, b.Games, s.progressFn(j))
+		res, err := m.ImportGames(ctx, i, source, b.Games, s.progressFn(j))
+		if err == nil || len(res) > 0 { // a partial import added apps too
+			s.refreshApps(i)
+		}
+		return res, err
 	}))
 }

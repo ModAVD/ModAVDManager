@@ -19,11 +19,16 @@ class Element extends Target {
   constructor(tag) {
     super();
     Object.assign(this, { tagName: tag.toUpperCase(), childNodes: [], parentNode: null, attrs: new Map(), dataset: {}, style: {}, inert: false, scrollTop: 0, offsetWidth: 800, offsetHeight: 200, clientHeight: 600, scrollHeight: 600, v: '' });
+    // out of node's sight: an assertion that fails writes out all it can reach, the whole page again and again until there is
+    // no memory left. made keeps two elements different all the same
+    this.made = Element.made = (Element.made || 0) + 1;
+    for (const k of ['childNodes', 'parentNode', 'card', 'handlers']) Object.defineProperty(this, k, { value: this[k], writable: true });
     this.classList = {
       contains: (c) => this.className.split(' ').includes(c), add: (...l) => l.forEach((c) => this.classList.toggle(c, true)), remove: (...l) => l.forEach((c) => this.classList.toggle(c, false)),
       toggle: (c, on = !this.classList.contains(c)) => { const l = this.className.split(' ').filter((x) => x && x !== c); this.className = (on ? [...l, c] : l).join(' '); },
     };
   }
+  scrollTo({ top }) { this.scrollTop = top; }
   get className() { return this.attrs.get('class') || ''; }
   set className(v) { this.attrs.set('class', v); }
   get id() { return this.attrs.get('id') || ''; }

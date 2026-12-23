@@ -127,6 +127,18 @@ function progressAt(inst, v, now, from) {
   return p?.estimate > 0 && !progress.left ? { ...progress, left: needText(p.estimate) } : progress;
 }
 
+// appsLook: what a click on one of its apps does: {act: 'open' | 'start' (it is off: started, and the app opened then) | '',
+// why (not)}. s is look's answer. null when there are none to show: the instance is not made yet, or cannot be used any more.
+export function appsLook(inst, v, s) {
+  if (v.key === 'creating' || v.key === 'createfail' || inst.legacy_next_image) return null;
+  const no = (why) => ({ act: '', why: why || '' });
+  if (v.held || v.key === 'starting' || v.key === 'stopping') return no(T.menu.wait);
+  if (v.kind || inst.busy) return no(s.show.why || T.doing[v.kind] || T.st.busy);
+  if (v.key === 'online') return { act: 'open', why: '' };
+  if (inst.bridge_recovery && !inst.bridge_retry) return no(T.menu.mended); // that asks a question first
+  return s.power.act === 'start' && !s.power.off ? { act: 'start', why: '' } : no(s.power.why);
+}
+
 // look: what to show. ctx: gate, what keeps this instance's engine from starting (bootgate.js: {why, fetch}); shot, how its picture is
 // ('' fine, 'ing' the first one is on its way, 'bad' it cannot be read).
 //

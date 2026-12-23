@@ -13,6 +13,7 @@ export const desk = { mode: 'auto', base: BASE, sizes: {}, order: [] };
 
 let ids = []; // the instances there are, in their order
 let room = [1144, 646]; // the width and the height for them
+let deck = false; // whether the cards can have the row of apps
 let auto = null; // what the automatic arrangement looks like now
 
 // take the layout the back end has kept
@@ -27,8 +28,8 @@ export function adopt(saved) {
 // arrange: the instances with these numbers on a desk of W x H: {tiles, total, …} of grid.js. One that has no place in the
 // order comes after the others, by its number. One that is gone leaves nothing behind: a new one may get its number. The back
 // end does the same when it deletes one, so nothing is saved here; and none at all is no reason either: a drive that is away for
-// a moment looks like that.
-export function arrange(numbers, W, H) {
+// a moment looks like that. apps: large cards have the row of apps.
+export function arrange(numbers, W, H, { apps = false } = {}) {
   if (numbers.length && (!ids.length || ids.some((i) => !numbers.includes(i)))) {
     desk.sizes = Object.fromEntries(Object.entries(desk.sizes).filter(([i]) => numbers.includes(Number(i))));
     desk.order = desk.order.filter((i) => numbers.includes(i));
@@ -36,6 +37,7 @@ export function arrange(numbers, W, H) {
   }
   ids = sorted(numbers);
   room = [W, H];
+  deck = apps;
   auto = null;
   return desk.mode === 'auto' ? automatic() : lay(ids);
 }
@@ -43,7 +45,7 @@ export function arrange(numbers, W, H) {
 function lay(order) {
   const [W, H] = room;
   if (desk.mode === 'list') return listLayout(order, W);
-  return desk.mode === 'free' ? layout(order, desk.sizes, W, H, desk.base) : autoLayout(order, W, H);
+  return desk.mode === 'free' ? layout(order, desk.sizes, W, H, desk.base, { deck }) : autoLayout(order, W, H, { deck });
 }
 
 // placesFor: where i would lie at each place among the others. Nothing is changed. It is asked at every move of the pointer,
@@ -51,7 +53,7 @@ function lay(order) {
 let asked = { key: '', places: [] };
 export function placesFor(i) {
   const rest = ids.filter((x) => x !== i);
-  const key = JSON.stringify([i, rest, room, desk.mode, desk.base, desk.sizes]);
+  const key = JSON.stringify([i, rest, room, desk.mode, desk.base, desk.sizes, deck]);
   if (key !== asked.key) asked = { key, places: ids.map((_, k) => lay(rest.toSpliced(k, 0, i)).tiles.find((x) => x.id === i)) };
   return asked.places;
 }
@@ -64,7 +66,7 @@ export function forget(i) {
   forgetOthers(ids);
 }
 
-const automatic = () => (auto ||= autoLayout(ids, ...room));
+const automatic = () => (auto ||= autoLayout(ids, ...room, { deck }));
 
 export function sorted(numbers) {
   const placed = desk.order.filter((i) => numbers.includes(i));

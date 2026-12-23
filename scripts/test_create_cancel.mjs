@@ -528,9 +528,10 @@ test('no state puts a box under the card', async () => {
     for (const j of jobs) h.state.jobs.set(j.id, j);
     const c = h.makeCard(inst);
     const part = cls => descendants(c.el).find(x => x.className === cls);
-    assert.deepEqual(c.el.childNodes.slice(0, 4), [c.screen, c.state, c.foot, c.bar.el], inst.status);
+    assert.deepEqual(c.el.childNodes.slice(0, 5), [c.screen, c.state, c.foot, c.deck, c.bar.el], inst.status);
+    assert.equal(c.deck.hidden, true, 'no row of apps without the room for it');
     // the tick of 多选 and the corner to drag lie over the card
-    assert.deepEqual(c.el.childNodes.slice(4).map(x => x.className), ['card-pick', 'card-grip'], inst.status);
+    assert.deepEqual(c.el.childNodes.slice(5).map(x => x.className), ['card-pick', 'card-grip'], inst.status);
     assert.deepEqual(part('card-foot').childNodes.map(x => x.className), ['card-meta', 'card-addr', 'card-acts'], inst.status);
     assert.deepEqual(part('card-meta').childNodes.map(x => x.className), ['card-who', 'card-cfg'], inst.status);
     assert.deepEqual(part('card-acts').childNodes, [c.power, c.show, c.more], inst.status);
@@ -655,7 +656,7 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   assert.equal(tip(cf.screen), '新建在首次开机时中断。可以继续新建，或删除此实例。');
   // no 调小内存 link (it is on the task in 问题反馈), no dismiss button, no 详情 link: the buttons with words are the
   // two of the bottom row (ModAVD/ModAVD#663), not the A mark
-  const buttons = descendants(cf.el).filter(x => x.tagName === 'BUTTON' && x !== cf.adbTag).map(x => x.textContent.trim()).filter(Boolean);
+  const buttons = descendants(cf.foot).filter(x => x.tagName === 'BUTTON' && x !== cf.adbTag).map(x => x.textContent.trim()).filter(Boolean);
   assert.deepEqual(buttons, ['继续新建', '删除']);
   assert.doesNotMatch(cf.el.textContent, /调小内存|不再显示|详情/);
   cf.power.dispatch('click');

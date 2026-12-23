@@ -32,6 +32,7 @@ const (
 	kindClone      = "clone"
 	kindInput      = "input"
 	kindWindow     = "window"
+	kindLaunch     = "launch"
 	rootJobIndex   = -1
 
 	kindDiskCompact = "disk-compact"
@@ -91,6 +92,8 @@ func kindLabel(kind string) string {
 		return "发送操作"
 	case kindWindow:
 		return "打开窗口"
+	case kindLaunch:
+		return "打开应用"
 	case kindDiskCompact:
 		return "整理磁盘"
 	case kindDiskReclaim:
@@ -360,8 +363,8 @@ func (s *server) enterUpdateExclusive(ctx context.Context, j *job, version strin
 	}
 	for a := range s.jobs.actions {
 		// One tap or key already on its way ends by itself in a moment and changes nothing a shutdown cares about;
-		// new ones are refused from here on (updateAdmissionError).
-		if a.kind == kindInput {
+		// new ones are refused from here on (updateAdmissionError). So does opening an app, in half a minute at most.
+		if a.kind == kindInput || a.kind == kindLaunch {
 			continue
 		}
 		return errs.Newf(errs.Busy, "实例 %d 正在%s，一台实例都没关", a.index, kindLabel(a.kind)).WithAdvice(advice)

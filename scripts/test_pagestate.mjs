@@ -97,6 +97,44 @@ test('an instance that is gone takes along what was seen of it', async () => {
   assert.deepEqual(['3:room', '4:room', 'job:3', 'drive'].map(p.isSeen), [false, true, true, true]);
 });
 
+test('the apps on a card: none chosen yet is not an empty choice; saved as a whole, and an instance that is gone leaves nothing', async () => {
+  const p = await page();
+  p.load();
+  p.answer({ ...SAVED, apps: { 0: ['com.a'], 3: [] } });
+  await p.promise;
+  assert.deepEqual([0, 3, 4].map(p.chosenApps), [['com.a'], [], null]);
+  p.chooseApps(4, ['com.b', 'com.a']);
+  await p.pass(300);
+  assert.deepEqual(p.bodies(), [{ apps: { 0: ['com.a'], 3: [], 4: ['com.b', 'com.a'] } }]);
+  p.forgetOthers([0, 3]);
+  await p.pass(300);
+  assert.deepEqual([p.chosenApps(4), p.sent.length], [null, 1], 'the back end forgets it by itself');
+  p.chooseApps(0, Array.from({ length: 205 }, (_, i) => 'com.x' + i));
+  await p.pass(300);
+  assert.deepEqual([p.bodies()[1].apps[0].length, p.bodies()[1].apps[0].at(-1)], [200, 'com.x204']);
+});
+
+test('apps chosen before the answer wait for it: what was chosen for the others is not written over', async () => {
+  const p = await page();
+  p.load();
+  await p.pass(1000);
+  p.chooseApps(4, ['com.b']);
+  await p.pass(300);
+  assert.deepEqual([p.sent, p.chosenApps(4)], [[], ['com.b']]);
+  p.answer({ ...SAVED, apps: { 0: ['com.a'], 4: ['com.old'] } });
+  await settle();
+  await p.pass(300);
+  assert.deepEqual(p.bodies(), [{ apps: { 0: ['com.a'], 4: ['com.b'] } }]);
+  // a save that failed goes along with the next change
+  p.refuse = true;
+  p.chooseApps(4, []);
+  await p.pass(300);
+  p.refuse = false;
+  p.see(['drive']);
+  await p.pass(300);
+  assert.deepEqual(p.bodies().at(-1), { see: ['drive'], apps: { 0: ['com.a'], 4: [] } });
+});
+
 test('the page is closed before the save: it goes along at once and once', async () => {
   const p = await page();
   p.load();

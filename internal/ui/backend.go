@@ -39,6 +39,8 @@ type backend interface {
 	// Clone copies a stopped instance into a new one (modavd clone): minutes for a large data disk, so a job.
 	Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error)
 	Start(ctx context.Context, i int, opt emu.StartOptions) (*emu.StartResult, error)
+	// LaunchApp opens an app on an instance that runs (`modavd launch`) and changes nothing else about it.
+	LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error)
 	RestoreBridge(ctx context.Context, i int) (*emu.StartResult, error)
 	Stop(ctx context.Context, i int, opt emu.StopOptions) (*emu.StopResult, error)
 	CheckBridgeRestart(i int) error

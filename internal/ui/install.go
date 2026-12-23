@@ -58,6 +58,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		}
 		// InstallResult.APK would name our temporary copy; the page shows the file the user picked
 		res.APK = name
+		s.refreshApps(i)
 		s.setProgress(j, jobProgress{Step: "done", Message: fmt.Sprintf("实例 %d 已安装 %s", i, name), Done: progressTotal, Total: progressTotal})
 		return res, nil
 	})
