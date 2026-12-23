@@ -392,50 +392,65 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	release, err := s.beginInstanceAction(kindInput, i)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	defer release()
-	in, err := s.instanceNow(r.Context(), i)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	if !in.Booted {
-		writeError(w, notBooted(i))
-		return
-	}
-	if body.Type == "tap" {
+	err := s.sendInput(r.Context(), i, func() (string, error) {
+		if body.Type != "tap" {
+			return command, nil
+		}
 		// Config describes the next boot. A running guest may still use the previous
 		// preset, so validate against the current screenshot dimensions.
 		data, _, err := s.screenshot(r.Context(), i, false, 0)
 		if err != nil {
-			writeError(w, err)
-			return
+			return "", err
 		}
 		display, err := png.DecodeConfig(bytes.NewReader(data))
 		if err != nil {
-			writeError(w, errs.New(errs.Internal, "截图的显示尺寸读不出"))
-			return
+			return "", errs.New(errs.Internal, "截图的显示尺寸读不出")
 		}
 		wd, ht := display.Width, display.Height
 		x, y := *body.X, *body.Y
 		if math.IsNaN(x) || math.IsNaN(y) || x < 0 || y < 0 || x >= float64(wd) || y >= float64(ht) {
-			writeError(w, errs.Newf(errs.InvalidArgument, "点击位置 (%g, %g) 不在 %d×%d 的画面里", x, y, wd, ht))
-			return
+			return "", errs.Newf(errs.InvalidArgument, "点击位置 (%g, %g) 不在 %d×%d 的画面里", x, y, wd, ht)
 		}
-		command = fmt.Sprintf("input tap %d %d", int(x), int(y))
-	}
-	res, err := s.mgr.Shell(detached(r), i, command, inputTimeout)
+		return fmt.Sprintf("input tap %d %d", int(x), int(y)), nil
+	})
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	if res.ExitCode != 0 {
-		writeError(w, errs.Newf(errs.Internal, "实例 %d 发送 %s 失败: %s", i, command, clip(res.Output, 300)))
-		return
-	}
 	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+// sendInput runs one input command in a booted instance, unless an update or a deletion is going on; command says which
+// once the instance is known to be up.
+func (s *server) sendInput(ctx context.Context, i int, command func() (string, error)) error {
+	return s.whileBooted(ctx, i, func(emu.InstanceInfo) error {
+		text, err := command()
+		if err != nil {
+			return err
+		}
+		res, err := s.mgr.Shell(context.WithoutCancel(ctx), i, text, inputTimeout)
+		if err != nil {
+			return err
+		}
+		if res.ExitCode != 0 {
+			return errs.Newf(errs.Internal, "实例 %d 发送 %s 失败: %s", i, text, clip(res.Output, 300))
+		}
+		return nil
+	})
+}
+
+func (s *server) whileBooted(ctx context.Context, i int, do func(emu.InstanceInfo) error) error {
+	release, err := s.beginInstanceAction(kindInput, i)
+	if err != nil {
+		return err
+	}
+	defer release()
+	in, err := s.instanceNow(ctx, i)
+	if err != nil {
+		return err
+	}
+	if !in.Booted {
+		return notBooted(i)
+	}
+	return do(in)
 }

@@ -129,6 +129,16 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/update/apply", s.handleUpdateApply)
 	m.HandleFunc("POST /api/update/handoff/take", s.handleUpdateHandoffTake)
 	m.HandleFunc("POST /api/update/handoff/receive", s.handleUpdateHandoffReceive)
+	// The switch and the phones of the phone port (phone.go). What the phones themselves may call is not here: that port has
+	// its own routes (internal/phone).
+	m.HandleFunc("GET /api/phone", s.handlePhone)
+	m.HandleFunc("PUT /api/phone", s.handlePhoneSet)
+	m.HandleFunc("POST /api/phone/network", s.handlePhoneNetwork)
+	m.HandleFunc("POST /api/phone/pairing", s.handlePhonePairing)
+	m.HandleFunc("POST /api/phone/request/{id}/refuse", s.handlePhoneRefuse)
+	m.HandleFunc("PATCH /api/phone/devices/{id}", s.handlePhoneControl)
+	m.HandleFunc("DELETE /api/phone/devices/{id}", s.handlePhoneRemove)
+	m.HandleFunc("POST /api/phone/devices/{id}/restore", s.handlePhoneRestore)
 	s.mux = m
 }
 

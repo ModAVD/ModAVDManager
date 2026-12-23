@@ -171,6 +171,16 @@ func (h *hub) cachedListJSON(maxAge time.Duration) ([]byte, bool) {
 	return h.listRaw, true
 }
 
+// listWithin is the cached list when younger than maxAge, else nil.
+func (h *hub) listWithin(maxAge time.Duration) *emu.ListResult {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.list == nil || time.Since(h.listAt) > maxAge {
+		return nil
+	}
+	return h.list
+}
+
 // cachedInstance is instance i from a list younger than maxAge.
 func (h *hub) cachedInstance(i int, maxAge time.Duration) (emu.InstanceInfo, bool) {
 	h.mu.Lock()
@@ -204,8 +214,8 @@ func (h *hub) pollErr(msg string) bool {
 	return true
 }
 
-// pollLoop lists the instances every pollEvery and on request, but only while some event stream is connected: a
-// list costs one adb call per running instance.
+// pollLoop lists the instances every pollEvery and on request, but only while some event stream is connected (the
+// page's, or a phone's): a list costs one adb call per running instance.
 func (s *server) pollLoop() {
 	t := time.NewTicker(s.pollEvery)
 	defer t.Stop()
@@ -216,7 +226,7 @@ func (s *server) pollLoop() {
 		case <-t.C:
 		case <-s.hub.refresh:
 		}
-		if s.hub.count() == 0 {
+		if s.hub.count() == 0 && !s.phone.Watching() {
 			continue
 		}
 		s.refreshInstances()
@@ -240,6 +250,7 @@ func (s *server) refreshInstances() {
 	}
 	if data := s.hub.storeList(res); data != nil {
 		s.hub.send("instances", data)
+		s.phone.Notify()
 	}
 	s.marks.kick()
 }

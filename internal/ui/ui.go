@@ -33,6 +33,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/phone"
 	"modavd/internal/root"
 	"modavd/internal/update"
 )
@@ -109,6 +110,7 @@ type Options struct {
 	launch         func(url string) (*Window, error)
 	removeOld      func(log *logx.Logger) // removeOldEdgeProfiles on AppDataDir
 	proxyEvery     time.Duration
+	phone          func(*phone.Options)
 }
 
 const (
@@ -167,6 +169,16 @@ type server struct {
 	upd   *updatePanel // update.go
 	marks *proxyMarks  // proxy.go
 	apps  appReads     // apps.go
+
+	// the phone port (phone.go, internal/phone)
+	phone       *phone.Server
+	phoneThumbs phoneThumbs
+	phoneList   sync.Mutex // one listing for the phones at a time
+	phoneLogs   phoneLogs
+	phoneSent   struct {
+		sync.Mutex
+		view []byte // the last phone event
+	}
 
 	// 设置 → 更新 (update_apply.go): how we come back, the steps, and the exit the hand-off asks for
 	reopen        *Reopen
@@ -338,6 +350,9 @@ func newServer(opt Options) (*server, error) {
 	s.mgr = newBackend(lg.Tee(s.eventLogSink("")))
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.jobCtx, s.jobCancel = context.WithCancel(context.Background())
+	if s.phone, err = newPhone(s, opt.phone); err != nil {
+		return nil, errs.Wrap(errs.Internal, err, "读不出打包的手机页面")
+	}
 	s.routes()
 	return s, nil
 }
@@ -351,6 +366,7 @@ func Run(ctx context.Context, opt Options) error {
 	}
 	defer s.cancel()
 	defer s.jobCancel()
+	defer s.phone.Close()
 
 	addr := opt.Addr
 	if addr == "" {
@@ -389,6 +405,7 @@ func Run(ctx context.Context, opt Options) error {
 	}()
 	go s.pollLoop()
 	go s.proxyLoop()
+	s.phone.Start()
 	cleanUploads(s.log)
 
 	base := s.base
@@ -429,6 +446,7 @@ func Run(ctx context.Context, opt Options) error {
 	if startErr == nil {
 		s.waitForExit(ctx, w)
 	}
+	s.phone.Close()
 	s.closeManagerWindowForExit()
 	s.stopTray()
 
@@ -515,7 +533,8 @@ func (s *server) closeManagerWindowForExit() {
 // idleExit. A page that connects again while jobs finish keeps the manager running.
 //
 // With the tray icon (bosskey.go) a gone window does not end the manager: it stays in the tray until 退出 in the
-// icon's menu, which then ends it once no job runs, whether or not a page is still open.
+// icon's menu, which then ends it once no job runs, whether or not a page is still open. While 手机访问 is on a gone window
+// does not end it either.
 func (s *server) waitForExit(ctx context.Context, w *Window) {
 	var edgeDone <-chan struct{}
 	if w != nil && (w.Edge || w.Wails) {
@@ -567,7 +586,8 @@ func (s *server) waitForExit(ctx context.Context, w *Window) {
 		case <-tick.C:
 		}
 		if !exitAsked {
-			if resident {
+			// while phones may connect there is nothing to be idle about, also without the tray icon
+			if resident || s.phone.On() {
 				continue
 			}
 			clients, idle := s.hub.idle()

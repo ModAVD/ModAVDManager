@@ -79,6 +79,7 @@
 | 更新后的结果交接 | `POST /api/update/handoff/take`、`POST /api/update/handoff/receive` |
 | 经典实例迁移提示 | `POST /api/classic-migration-hint` |
 | 清理预览版旧组件 | `GET /api/components/legacy`、`POST /api/components/prune-legacy` |
+| 手机访问（见「手机访问」） | `GET /api/phone`、`PUT /api/phone`、`POST /api/phone/network`、`POST /api/phone/pairing`、`POST /api/phone/request/{id}/refuse`、`PATCH /api/phone/devices/{id}`、`DELETE /api/phone/devices/{id}`、`POST /api/phone/devices/{id}/restore` |
 
 ## 连接与安全
 
@@ -88,6 +89,7 @@
 - `Host` 不是 `127.0.0.1:<端口>` 或 `localhost:<端口>` 的请求一律 403（防 DNS 重绑定）。
 - 非 GET 请求：`Origin` 必须是本服务自己的地址（浏览器会带，别的客户端要自己加上），否则 403；请求体是 JSON（`Content-Type: application/json`），上传 APK 和导入 Google Play 商店的文件例外。
 - 静态文件 `/`、`/app.css`、`/js/*`、`/assets/*` 不要 cookie（页面要先加载才能带 cookie），但同样校验 Host。
+- 手机用的是另一个监听口、另一套接口和钥匙，见「手机访问」。这里的接口、令牌和 cookie 在那边都无效，反过来也一样。
 
 ## 错误
 
@@ -315,9 +317,74 @@ data: {"marks":[ProxyMark]} 按应用走代理的卡片标记，全量；连上�
 event: apps
 data: {"index":3}           这台实例的应用名单变了，或回过 `reading: true` 的那次读取结束了，要用就重新 GET /api/instances/{i}/apps；连上时不补发
 
+event: phone
+data: <PhoneView>           手机访问的状态有变化时，内容同 GET /api/phone
+
 event: ping
 data: {}                    每 15 秒
 ```
+
+### 手机访问 `PhoneView`
+
+同一网络里的手机用浏览器看实例的画面、操作、开关机。实现在 `internal/phone`（手机口）和 `phone.go`（管理器这边）。只有 Windows 支持：别的平台 `GET /api/phone` 的 `error` 是 `unsupported`，其余接口回 422 `unsupported`。
+
+**管理器的接口**（在本机的 `/api` 下，只给电脑上的页面用；都返回最新的 `PhoneView`）
+
+| 方法 | 路径 | 请求 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/phone` | | 全部状态 |
+| PUT | `/api/phone` | `{enabled?: bool, port?: int}`，至少给一样 | 开关和端口（1024–65535，默认 20080） |
+| POST | `/api/phone/network` | `{id, allow: bool}` | 允许在 `networks` 里的这个公用网络中使用，或撤回。允许时 `id` 要是电脑现在所在的公用网络，否则 404；撤回不要求，立即停止在这个网络上监听。只记住这一个网络，最多记 20 个 |
+| POST | `/api/phone/pairing` | `{open: bool}` 或 `{renew: true}` | 页面开着时每 20 秒发一次 `open: true`，停了 60 秒或发 `false` 就不再接受配对，码作废。`renew` 换一组码。没开启时什么也不做 |
+| POST | `/api/phone/request/{id}/refuse` | | 拒绝正在请求连接的手机，5 分钟内不再出现新的请求 |
+| PATCH | `/api/phone/devices/{id}` | `{control: bool}` | 可操作，或仅查看；立即生效 |
+| DELETE | `/api/phone/devices/{id}` | | 移除，立即断开 |
+| POST | `/api/phone/devices/{id}/restore` | | 10 秒内撤销移除 |
+
+```
+{"enabled","port","listening","error","suggest_port",
+ "addresses":[{"name","url"}],
+ "networks":[{"id","name","adapter","state":"public|allowed|unknown"}],
+ "pairing":{"code","secret","expires_at"},          没有就省略
+ "request":{"id","code","expires_at"},              没有就省略
+ "devices":[{"id","name","last_seen","control","using"}]}
+```
+
+- `error`：`port_in_use`（`suggest_port` 是可用的端口，没找到是 0）、`public_network`（当前是 Windows 里的公用网络，用户还没有允许）、`network_unknown`（Windows 还没有说出当前网络的类型：刚连上时会有几秒，一直这样多半是「Network List Service」服务没在运行；连续 3 次读不出网卡或网络类型时也是它，局域网停止监听；不满 3 次时，网卡、地址和网关都没变的局域网照常使用）、`virtual_adapter`（能上网的是一块认不准的虚拟网卡，例如网桥或网卡聚合）、`offline`（没有可用的网络）、`unsupported`，正常是空串。除 `port_in_use` 以外都表示一个地址也没在监听。`using` 是手机正在看哪一台，没看就省略。
+- `networks` 是要用户留意的局域网，专用网络不列。`state`：`public` 是公用网络，没有监听；`allowed` 是用户允许过的公用网络，正在使用；`unknown` 是类型还不知道，没有监听。`name` 是 Windows 里的网络名，`adapter` 是网卡名。`id` 为空的不能允许（没有默认网关，以后认不出是不是同一个）。有几个局域网时，只要有一个在监听 `error` 就是空串，其余的仍列在这里。
+- `pairing` 只在页面开着时有。输错 5 次后它会消失，要 `renew` 才有新的。多组码累计输错 20 次后也一样，直到电脑上的页面关闭（`open: false`）后重新打开、换一组码，或者有手机配对成功。只是停发一阵再接着发，会换新的码，但不清零。二维码的内容是 `<url>/#p=<secret>`。
+- 设置和已配对的手机按 Windows 用户和根目录存在 `%LOCALAPPDATA%\ModAVD\phone-<根目录哈希>.json`，只有钥匙的哈希。文件读不出或内容不对时，按没开启、没有配对过处理。
+- 开着手机访问时，管理器不会因为没有窗口或空闲而退出。
+
+**手机口**（`http://<电脑的地址>:20080`，明文 HTTP，默认关闭）
+
+- 只监听物理网卡（包括交给了 Hyper-V 外部交换机的）的私有 IPv4 地址（RFC 1918）。虚拟网卡一律不监听，不看名字和地址，它是唯一的网卡时也一样。Windows 里的公用网络要用户允许过才监听。不监听 `127.0.0.1` 和 `0.0.0.0`。网卡和地址变了，几秒内跟着变。
+- 只接受同一网段来的连接。局域网以外的地址、这台电脑自己（隧道、端口转发、安卓实例都是从本机连过来的）、带 `X-Forwarded-*`、`Forwarded`、`Via`、`X-Real-IP`、`CF-*` 这类转发头的请求一律拒绝。
+- `Host` 必须是所连的地址加端口。POST 要带正确的 `Origin`。GET 带了 `Origin` 的也要对。画面流必须带请求头 `X-ModAVD: 1`，别的来源的网页加不了这个头。
+- 钥匙在 cookie `modavd_phone_<随机>` 里（HttpOnly、SameSite=Strict），30 天没用就失效，用一次续一次。最多 20 台手机，每台手机最多 16 条连接。没有有效的钥匙，除页面、`/r/hello`、`/r/pair` 以外都是 401 `unpaired`。
+- 没列在下面的路径和方法都是 404。错误体是 `{"error":{"code":"…"}}`，没有给人看的句子。
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /`、`GET /p/<文件>` | 手机页面（`internal/ui/phone/web`），不要钥匙，里面没有数据 |
+| `POST /r/hello` | 请求连接，电脑上出现一组 6 位码。返回 `{"wait_s"}`。429 `slow_down`（10 分钟最多 6 次，或刚被拒绝过）、403 `closed`（累计输错太多次，要先到电脑上重新打开页面或换一组码） |
+| `POST /r/pair` | `{"secret"}` 或 `{"code"}`。成功后设 cookie，返回 `{"device":{"name","control"}}`。403：`pair_wrong`（带 `left`）、`pair_over`、`pair_closed`、`refused`、`pair_full` |
+| `GET /r/state` | `{"device":{"name","control"},"instances":[{"index","title","state","portrait","progress","note","no_text"}]}` |
+| `GET /r/events` | SSE：`state`（内容同上）、`ping`、`bye`（`{"why":"removed\|expired\|off"}`，之后断开） |
+| `POST /r/instances/{i}/start` | 后台开机，不带窗口。202 |
+| `POST /r/instances/{i}/stop` | 正常关机，3 秒内可以取消。202。没有强制关机 |
+| `POST /r/instances/{i}/cancel` | 取消正在等的关机，或正在开的机。202 |
+| `GET /r/instances/{i}/thumb?edge=480` | 一张 JPEG，每台实例每秒最多重取一次，每台手机每秒最多要 20 张 |
+| `GET /r/instances/{i}/screen?edge=1280&fps=12&q=75[&take=1]` | 画面流，每台手机每秒最多开 5 次。上限：边长 1600、每秒 20 帧、质量 85。同一台只给一部手机看，409 `taken`，`take=1` 接管；同时最多两部手机，429 `too_many` |
+| `POST /r/instances/{i}/input` | `{"type":"tap","x","y"}`、`{"type":"swipe","x","y","to_x","to_y","ms"}`、`{"type":"key","key":"back\|home\|recents"}`、`{"type":"text","text"}`（最多 2000 字）。坐标是画面上的比例（0–1）。每台手机每秒最多 20 次 |
+
+- `start`、`stop`、`cancel`、`input` 和 `take=1` 要「可操作」，否则 403 `view_only`。前三个没有选项，请求体可以不带。
+- `state`：`on`、`off`、`boot`、`grace`（3 秒后关机）、`stop`、`create`、`fail`、`half`（新建未完成）、`blocked`（要到电脑上处理）。`progress` 是 `{"step","share","left_s"}`，不知道的省略；`step` 是 `boot1`–`boot3`、`new1`–`new4`。
+- `no_text`：运行中的实例不能打字时才有，值就是打字会得到的错误码：`ime_window`（在电脑上开着窗口）或 `ime_unavailable`（安卓 14）。没有它不保证能打：宿主输入法有没有响应，要到打字时才知道。
+- 画面流是 `application/octet-stream`，一条接一条：4 字节大端长度（只算内容）、1 字节种类、内容。种类 `1` 是 `{"w","h"}`，`2` 是一帧 JPEG，`3` 是 `{"why":"taken\|off\|removed\|lost"}`（之后断开），`0` 是保活。画面没变就不发。
+- 打字走宿主输入法，先核对对面真是它才发。实例在电脑上开着窗口时输入法被窗口占着，回 409 `ime_window`。没有点中输入框是 409 `no_field`。用不了宿主输入法是 409 `ime_unavailable`。
+- 其他错误码：400 `bad_request`，403 `forbidden`，404 `not_found`，409 `off`（实例没在运行）、`busy`、`blocked`，429 `slow_down`，500 `internal`。
+- 手机的名字和地址只写进这台电脑的日志，问题包里会去掉。码、钥匙、画面和打的字都不记。
 
 ### 按应用走代理 `ProxyView`、`ProxyMark`
 
@@ -426,6 +493,7 @@ Apple Silicon macOS 的 Android 17 Google Play ARM64 镜像已含商店。`PlayS
   - Edge 进程在启动后 10 秒内就退出：当作把窗口交给了同一配置下已在运行的 Edge，不算关窗，之后按事件流规则判断。
   - 真正关窗后，5 秒内没有事件流连着就退出（有任务先等任务做完）。
   - `--dev` 不会因为空闲退出。
+  - 开着「手机访问」时不会因为关窗或空闲退出。
 
 ## 老板键和托盘
 

@@ -559,6 +559,7 @@ func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 // publishJob sends the job event; refresh also asks for a fresh instance list (a job step changes instance state).
 func (s *server) publishJob(v jobView, refresh bool) {
 	s.hub.broadcast("job", v)
+	s.phone.Notify()
 	if refresh {
 		s.hub.requestRefresh()
 	}
@@ -685,6 +686,19 @@ func (s *server) cancelJob(id string) (jobView, error) {
 		s.log.Infof("[%s] 请求取消", id)
 	}
 	return s.jobView(j), nil
+}
+
+// cancelGrace takes back a 关机 that still waits (stopGrace); false: none does.
+func (s *server) cancelGrace(i int) bool {
+	s.jobs.mu.Lock()
+	defer s.jobs.mu.Unlock()
+	for _, j := range s.jobs.list {
+		if v := j.view; v.State == stateRunning && v.Index == i && v.Kind == kindStop && v.Progress != nil && v.Progress.Step == "grace" {
+			j.cancel(nil)
+			return true
+		}
+	}
+	return false
 }
 
 // stopStarts cancels the start and waits so that Stop sees the qemu it launched.

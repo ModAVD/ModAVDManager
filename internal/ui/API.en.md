@@ -79,6 +79,7 @@ For the official manager only; third-party front ends must not call them.
 | Hand-over of an update's result | `POST /api/update/handoff/take`, `POST /api/update/handoff/receive` |
 | Classic instance migration hint | `POST /api/classic-migration-hint` |
 | Clean up components of the preview builds | `GET /api/components/legacy`, `POST /api/components/prune-legacy` |
+| Phone access (see "Phone access") | `GET /api/phone`, `PUT /api/phone`, `POST /api/phone/network`, `POST /api/phone/pairing`, `POST /api/phone/request/{id}/refuse`, `PATCH /api/phone/devices/{id}`, `DELETE /api/phone/devices/{id}`, `POST /api/phone/devices/{id}/restore` |
 
 ## Connection and security
 
@@ -88,6 +89,7 @@ For the official manager only; third-party front ends must not call them.
 - A request whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>` always gets 403 (protection against DNS rebinding).
 - Non-GET requests: `Origin` must be the server's own address (browsers send it, other clients have to add it), otherwise 403. The request body is JSON (`Content-Type: application/json`), except for uploading an APK and importing Google Play store files.
 - Static files `/`, `/app.css`, `/js/*`, `/assets/*` do not need the cookie (the page has to load before it can send one), but the Host check still applies.
+- Phones use another port with its own endpoints and keys, see "Phone access". The endpoints, the token and the cookie of this one are worth nothing there, and the other way round.
 
 ## Errors
 
@@ -313,9 +315,73 @@ data: {"marks":[ProxyMark]} the badges on the per-app proxy cards, in full; sent
 event: apps
 data: {"index":3}           the app list of this instance changed, or a reading answered with `reading: true` ended; GET /api/instances/{i}/apps again if you use it. Not sent on connecting
 
+event: phone
+data: <PhoneView>           when phone access changes; the same as GET /api/phone
+
 event: ping
 data: {}                    every 15 seconds
 ```
+
+### Phone access `PhoneView`
+
+A phone in the same network sees and uses the instances in its browser, and starts and shuts them down. The code is in `internal/phone` (the phone port) and `phone.go` (the manager's side). Windows only: elsewhere `GET /api/phone` has `error` `unsupported`, and the other endpoints answer 422 `unsupported`.
+
+**The manager's endpoints** (under `/api` on this computer, for the page on the computer only; each returns the current `PhoneView`)
+
+| Method | Path | Request | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/phone` | | The whole state |
+| PUT | `/api/phone` | `{enabled?: bool, port?: int}`, at least one | The switch and the port (1024–65535, 20080 by default) |
+| POST | `/api/phone/network` | `{id, allow: bool}` | Allow the use in this public network, one of `networks`, or take that back. To allow one, `id` has to be a public network the computer is in now, otherwise 404. Taking it back does not ask for that, and ends the listening there at once. Only this one network is remembered, 20 at most |
+| POST | `/api/phone/pairing` | `{open: bool}` or `{renew: true}` | The page sends `open: true` every 20 seconds while it is on the screen. After 60 seconds without it, or on `false`, no phone can be paired and the codes are void. `renew` makes new codes. Does nothing while phone access is off |
+| POST | `/api/phone/request/{id}/refuse` | | Refuses the phone that asks to connect; no new request shows up for 5 minutes |
+| PATCH | `/api/phone/devices/{id}` | `{control: bool}` | Full control, or view only; takes effect at once |
+| DELETE | `/api/phone/devices/{id}` | | Removes the phone and cuts it off at once |
+| POST | `/api/phone/devices/{id}/restore` | | Takes a removal back, within 10 seconds |
+
+```
+{"enabled","port","listening","error","suggest_port",
+ "addresses":[{"name","url"}],
+ "pairing":{"code","secret","expires_at"},          left out when there is none
+ "request":{"id","code","expires_at"},              left out when there is none
+ "devices":[{"id","name","last_seen","control","using"}]}
+```
+
+- `error`: `port_in_use` (`suggest_port` is one that is free, 0 when none was found), `public_network` (Windows has the current network as a public one and the user has not allowed it), `network_unknown` (Windows has not said yet what kind of network this is: normal for some seconds after connecting; if it stays, the “Network List Service” is probably not running; also after the network cards or the kind of their networks could not be read 3 times in a row, which ends the listening on the LAN; until then a LAN stays in use whose card, addresses and gateway are the same), `virtual_adapter` (the way to the network is a virtual adapter that cannot be told for certain, such as a bridge or a team), `offline` (no usable network), `unsupported`; empty when all is well. All but `port_in_use` mean that it listens on no address. `using` is the instance the phone is looking at, left out when it is not looking at any.
+- `networks` are the LANs the user may have to look at; private ones are not listed. `state`: `public`, a public network, not listened on; `allowed`, a public one the user has allowed, in use; `unknown`, its kind is not known yet, not listened on. `name` is what Windows calls the network, `adapter` the network card. One with an empty `id` cannot be allowed (it has no default gateway, so it could not be told from others later). With several LANs `error` is empty as soon as one is listened on; the others are still listed here.
+- `pairing` is there only while the page is open. After 5 wrong tries it goes away until `renew`. The same happens after 20 wrong tries over any number of codes, until the page on the computer is closed (`open: false`) and opened again, the codes are renewed, or a phone is paired. After a mere pause there is a new code, but the count goes on. The QR code says `<url>/#p=<secret>`.
+- The settings and the paired phones are kept per Windows user and root folder in `%LOCALAPPDATA%\ModAVD\phone-<hash of the root folder>.json`, with only the hash of each key. A file that cannot be read or is not as expected counts as switched off with no phones.
+- While phone access is on, the manager does not exit for lack of a window or for being idle.
+
+**The phone port** (`http://<address of the computer>:20080`, plain HTTP, off by default)
+
+- Listens only on the private IPv4 addresses of physical network cards (also one given to an external Hyper-V switch) (RFC 1918), never on `127.0.0.1` or `0.0.0.0`. No virtual adapter is listened on, whatever its name and address, also when it is the only one. In a network that Windows has as public it listens only after the user has allowed it. It follows changes of the network within seconds.
+- Accepts connections only from the same network. Addresses outside the LAN, this computer itself (tunnels, port forwarders and the Android instances all connect from here), and requests with forwarding headers such as `X-Forwarded-*`, `Forwarded`, `Via`, `X-Real-IP` or `CF-*` are always refused.
+- `Host` must be the address and port connected to. A POST needs the right `Origin`; a GET that has one needs the right one too. The picture stream needs the request header `X-ModAVD: 1`, which a page of another origin cannot add.
+- The key is in the cookie `modavd_phone_<random>` (HttpOnly, SameSite=Strict). It expires after 30 days without use, and each use renews it. At most 20 phones, each with at most 16 connections. Without a valid key everything but the page, `/r/hello` and `/r/pair` is 401 `unpaired`.
+- Any path or method not listed here is 404. Errors are `{"error":{"code":"…"}}`, without a sentence for people.
+
+| Endpoint | Notes |
+| --- | --- |
+| `GET /`, `GET /p/<file>` | The phone's page (`internal/ui/phone/web`); needs no key and has no data in it |
+| `POST /r/hello` | Asks to connect; the computer shows a 6-digit code. Returns `{"wait_s"}`. 429 `slow_down` (at most 6 in 10 minutes, or just refused), 403 `closed` (too many wrong codes in all; somebody has to open the page on the computer first) |
+| `POST /r/pair` | `{"secret"}` or `{"code"}`. Sets the cookie and returns `{"device":{"name","control"}}`. 403: `pair_wrong` (with `left`), `pair_over`, `pair_closed`, `refused`, `pair_full` |
+| `GET /r/state` | `{"device":{"name","control"},"instances":[{"index","title","state","portrait","progress","note","no_text"}]}` |
+| `GET /r/events` | SSE: `state` (the same as above), `ping`, `bye` (`{"why":"removed\|expired\|off"}`, then the end) |
+| `POST /r/instances/{i}/start` | Starts it in the background, without a window. 202 |
+| `POST /r/instances/{i}/stop` | A normal shutdown that can be canceled for 3 seconds. 202. There is no forced one |
+| `POST /r/instances/{i}/cancel` | Cancels a shutdown that is waiting, or a boot. 202 |
+| `GET /r/instances/{i}/thumb?edge=480` | One JPEG, taken again at most once a second per instance; at most 20 a second per phone |
+| `GET /r/instances/{i}/screen?edge=1280&fps=12&q=75[&take=1]` | The picture stream, begun at most 5 times a second per phone. Limits: 1600 pixels, 20 frames a second, quality 85. One phone per instance, 409 `taken`; `take=1` takes over. Two phones at a time, 429 `too_many` |
+| `POST /r/instances/{i}/input` | `{"type":"tap","x","y"}`, `{"type":"swipe","x","y","to_x","to_y","ms"}`, `{"type":"key","key":"back\|home\|recents"}`, `{"type":"text","text"}` (at most 2000 characters). Positions are shares of the picture (0–1). At most 20 a second per phone |
+
+- `start`, `stop`, `cancel`, `input` and `take=1` need full control, otherwise 403 `view_only`. The first three have no options; the body may be left out.
+- `state`: `on`, `off`, `boot`, `grace` (shuts down in 3 seconds), `stop`, `create`, `fail`, `half` (creation not finished), `blocked` (has to be dealt with on the computer). `progress` is `{"step","share","left_s"}`, without what is not known; `step` is `boot1`–`boot3` or `new1`–`new4`.
+- `no_text`: only for a running instance that takes no text, with the error code typing would get: `ime_window` (it has a window open on the computer) or `ime_unavailable` (Android 14). Without it typing may still fail: whether the host input method answers is only known then.
+- The picture stream is `application/octet-stream`, one message after another: 4 bytes of length (big-endian, the content only), 1 byte of kind, the content. Kind `1` is `{"w","h"}`, `2` a JPEG frame, `3` `{"why":"taken\|off\|removed\|lost"}` (then the end), `0` keeps the connection alive. An unchanged picture is not sent.
+- Typing goes through the host input method, after checking that it really is the one listening. While the instance has a window on the computer, that window has the input method: 409 `ime_window`. No text field selected is 409 `no_field`. When the host input method cannot be used it is 409 `ime_unavailable`.
+- Other error codes: 400 `bad_request`, 403 `forbidden`, 404 `not_found`, 409 `off` (the instance is not running), `busy`, `blocked`, 429 `slow_down`, 500 `internal`.
+- The names and addresses of phones are written only to the log on this computer and are removed from problem reports. Codes, keys, pictures and typed text are never logged.
 
 ### Per-app proxy `ProxyView`, `ProxyMark`
 
@@ -424,6 +490,7 @@ All the fields of `update.Status` (the same as the `data` of `modavd update --js
   - If the Edge process exits within 10 seconds of starting: it is taken as having handed the window over to an Edge already running on the same profile, which does not count as closing the window; after that the event stream rules apply.
   - After the window is really closed, the server exits if no event stream is connected within 5 seconds (it waits for jobs to finish first, if any).
   - `--dev` never exits because of idleness.
+  - While phone access is on, it exits neither for a closed window nor for idleness.
 
 ## Boss keys and the tray
 

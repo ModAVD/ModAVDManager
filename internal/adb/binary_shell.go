@@ -25,18 +25,41 @@ type BinaryShell struct {
 func privateADBPort(port int) bool { return port > 0 && port != 5037 && port <= 65535 }
 
 func OpenBinaryShell(ctx context.Context, port int, serial, command string) (*BinaryShell, error) {
+	return openService(ctx, port, serial, "shell,v2,raw:"+command)
+}
+
+// OpenLocalSocket connects to a socket in the guest's abstract namespace: what is read and written goes to whoever
+// listens there. The caller has to find out who that is, and set its own deadlines.
+func OpenLocalSocket(ctx context.Context, port int, serial, name string) (net.Conn, error) {
+	s, err := openService(ctx, port, serial, "localabstract:"+name)
+	if err != nil {
+		return nil, err
+	}
+	s.conn.SetDeadline(time.Time{})
+	return localSocket{s.conn, s.stop}, nil
+}
+
+type localSocket struct {
+	net.Conn
+	stop func() bool
+}
+
+func (s localSocket) Close() error { s.stop(); return s.Conn.Close() }
+
+// openService asks the private adb server for a service of one local instance.
+func openService(ctx context.Context, port int, serial, service string) (*BinaryShell, error) {
 	if !privateADBPort(port) {
 		return nil, fmt.Errorf("invalid private adb port %d", port)
 	}
-	service, emulator := strings.CutPrefix(serial, "emulator-")
+	instance, emulator := strings.CutPrefix(serial, "emulator-")
 	if !emulator {
 		addr, tcpPort, err := net.SplitHostPort(serial)
 		if err != nil || addr != "127.0.0.1" {
 			return nil, fmt.Errorf("invalid adb endpoint %q", serial)
 		}
-		service = tcpPort
+		instance = tcpPort
 	}
-	devicePort, portErr := strconv.ParseUint(service, 10, 16)
+	devicePort, portErr := strconv.ParseUint(instance, 10, 16)
 	if portErr != nil || devicePort == 0 {
 		return nil, fmt.Errorf("invalid adb endpoint %q", serial)
 	}
@@ -45,7 +68,7 @@ func OpenBinaryShell(ctx context.Context, port int, serial, command string) (*Bi
 		return nil, err
 	}
 	s := &BinaryShell{conn: c, stop: context.AfterFunc(ctx, func() { c.Close() })}
-	for _, service := range []string{"host:transport:" + serial, "shell,v2,raw:" + command} {
+	for _, service := range []string{"host:transport:" + serial, service} {
 		if err := s.request(service); err != nil {
 			s.Close()
 			return nil, err

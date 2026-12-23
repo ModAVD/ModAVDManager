@@ -1796,7 +1796,10 @@
   "原因未知": "unknown reason",
   "ModAVD 实例 %d 的窗口没能放到最前: %v": "Could not bring the window of ModAVD instance %d to the front: %v",
   "删掉实例 %d 的卡片大小和顺序失败: %v": "Cannot remove the card size and place of instance %d: %v",
+  "安卓里没有点中输入框": "No text field is selected in Android",
   "实例 %d 的应用图标缓存没删掉: %v": "The app icon cache of instance %d could not be removed: %v",
+  "宿主输入法正被实例的窗口使用": "The instance's window is using the host input method",
   "应用图标缓存没有带到实例 %d: %v": "The app icon cache was not copied to instance %d: %v",
+  "用不了宿主输入法: %v": "The host input method cannot be used: %v",
   "若实例仍在运行，请先正常关机。然后在管理器中打开实例 %d 的设置，点击「执行桥」，恢复更新前的执行桥，或运行 modavd bridge %d restore。": "If the instance is still running, shut it down normally. Then open the settings of instance %d in the manager and click Execution bridge to restore the previous one, or run modavd bridge %d restore."
 }

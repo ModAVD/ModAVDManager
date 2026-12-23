@@ -71,6 +71,8 @@ type fake struct {
 	shellCode   int
 	shellOut    string
 	shellErr    error
+	typed       []string // "3 text"
+	typeErr     error
 	// onShell, when set, answers Shell instead (called without the lock, so it may wait)
 	onShell  func(command string) (*emu.ShellResult, error)
 	installs []fakeInstall
@@ -507,6 +509,13 @@ func (b fakeBackend) Shell(ctx context.Context, i int, command string, timeout t
 		return nil, b.f.shellErr
 	}
 	return &emu.ShellResult{ExitCode: b.f.shellCode, Output: b.f.shellOut}, nil
+}
+
+func (b fakeBackend) TypeText(_ context.Context, i int, text string) error {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	b.f.typed = append(b.f.typed, fmt.Sprintf("%d %s", i, text))
+	return b.f.typeErr
 }
 
 func (b fakeBackend) AppProxy(ctx context.Context, i int) (*emu.AppProxyResult, error) {

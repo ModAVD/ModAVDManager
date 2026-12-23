@@ -2,7 +2,7 @@
 
 [简体中文](../zh/manager.md) | **English** · [Back to README](../../README.en.md) · [Documentation](README.md)
 
-The graphical manager runs a local server bound to `127.0.0.1` with all HTML, CSS and JS embedded in the binary. Opening the interface requires no network connection.
+The graphical manager runs a local server bound to `127.0.0.1` with all HTML, CSS and JS embedded in the binary. Opening the interface requires no network connection. Phones in the same network can connect only after you turn on [phone access](#phone-access).
 
 ## Windows
 
@@ -52,6 +52,26 @@ Closing the manager window leaves it in the tray (if the tray icon cannot be cre
 - **Double click**: Hides or shows this root's manager windows while preserving page state, or opens one if none exists. When running in the default browser, double-clicking only opens the manager.
 - **Right click → Open manager**: Restores existing manager windows first.
 - **Right click → Exit**: Waits for running jobs to finish, closes this root's manager windows, and restores hidden instance windows.
+
+### Phone access
+
+Windows only, off by default, and for use within the same LAN only. Once it is on, a phone in the same LAN can view and control the instances, type, start them and shut them down in its browser, with no app to install. It cannot create, delete or update instances, or change settings.
+
+- **Connecting a phone**: open **Phone access** in the title bar, turn it on and scan the QR code, or enter the address in the phone's browser and then the 6-digit pairing code. The QR code and the pairing code change every 2 minutes and work once; after 5 wrong tries a new code is needed. No phone can be paired after the page is closed, unless it asks to connect: the computer then shows a code, and you can refuse.
+- **Paired phones**: up to 20, each **View only** or **Can control**. Changing that or removing a phone takes effect at once. A phone not used for 30 days has to be paired again.
+- **Networks**: the LAN addresses of physical network cards (also one given to an external Hyper-V virtual switch). No other virtual adapter is used. The phone and the computer have to be on the same network; connections from elsewhere are not accepted.
+- **Public networks**: while Windows has the current network as **Public**, no connection is accepted, so that nothing stays open when you take the computer to a public place. If it is your home network, change it to **Private** in the network settings of Windows, or allow this network in **Phone access**. That holds for this one network; in another one you have to choose again.
+- **No usable network**: without the Windows service “Network List Service” the kind of a network is not known and the LAN cannot be used. With a network bridge, a team of network cards, or a Hyper-V virtual switch whose MAC address differs from the network card's, it is not certain which network the virtual adapter is in, and it cannot be used either. Connect the network card directly instead.
+- **Port**: `20080` by default; pick another one when it is in use. If the phone cannot open the page, allow the ModAVD manager in Windows Firewall.
+- **Starting and shutting down**: a start from a phone shows no emulator window. A shutdown waits 3 seconds and can be canceled meanwhile; phones cannot force one.
+- **Typing**: text goes through the host input method, in any language. It works for new-engine instances without an open window, after tapping a text field.
+- **At the same time**: two phones can watch a screen at once, and each instance is given to one phone at a time.
+- **In the background**: while phone access is on, closing the manager's window does not end the program.
+
+> [!WARNING]
+> The phone and the computer talk over unencrypted HTTP. Do not turn this on in a public Wi-Fi: others in the network may see the screen, what you type and the pairing credentials. A phone that can control an instance can use every account signed in there.
+
+The settings and the paired phones are kept per Windows user and root folder in `%LOCALAPPDATA%\ModAVD\phone-<hash of the root folder>.json`, with only a hash of each phone's key and of each public network you allowed. The names and addresses of phones are written only to the log on this computer and are left out of exported logs; pairing codes, pictures and typed text are never logged.
 
 ## macOS
 

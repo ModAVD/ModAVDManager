@@ -405,17 +405,21 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
+	s.respondJob(w)(s.stopInstanceJob(i, body.Force, body.CancelCreate, body.Grace))
+}
+
+// stopInstanceJob is the stop job of instance i.
+func (s *server) stopInstanceJob(i int, force, cancelCreate, grace bool) (jobView, error) {
 	if runtime.GOOS == "windows" {
 		if err := s.mgr.CheckBridgeRestart(i); err != nil {
-			writeError(w, err)
-			return
+			return jobView{}, err
 		}
 	}
 	var first *jobProgress
-	if body.Grace {
+	if grace {
 		first = &jobProgress{Step: "grace", Message: fmt.Sprintf("实例 %d 将在 %d 秒后关机", i, int(stopGrace.Seconds())), Total: progressTotal}
 	}
-	s.respondJob(w)(s.startJobAt(kindStop, i, first, func(ctx context.Context, j *job, b backend) (any, error) {
+	return s.startJobAt(kindStop, i, first, func(ctx context.Context, j *job, b backend) (any, error) {
 		if first != nil {
 			// 关机 in the page can be taken back for a moment, by canceling this job. The wait is here, not in the page:
 			// closing the window right after the click must not lose the shutdown.
@@ -425,11 +429,11 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 			case <-time.After(stopGrace):
 			}
 		}
-		opt := emu.StopOptions{Force: body.Force, CancelCreate: body.CancelCreate}
+		opt := emu.StopOptions{Force: force, CancelCreate: cancelCreate}
 		prepare := func() {
 			s.stopStarts(ctx, j, i)
 			s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在关机", i), Total: progressTotal})
-			if !body.Force {
+			if !force {
 				// Android is still reachable here. A short snapshot attempt must never hold up normal shutdown.
 				s.saveProxyPackages(ctx, b, i, packagesSaveWait)
 			}
@@ -448,7 +452,7 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 		}
 		s.setProgress(j, jobProgress{Step: "done", Message: stopMessage(res), Done: progressTotal, Total: progressTotal})
 		return res, nil
-	}))
+	})
 }
 
 func stopMessage(res *emu.StopResult) string {
