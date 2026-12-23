@@ -18,6 +18,8 @@ Use `modavd --root <root> keymap` followed by one of these actions. Pass UTF-8 J
 | `restore-v1 <i> --expect-revision N [--disable-mapping]` | | Back up v2 and restore the pre-upgrade v1 document at a new revision |
 | `export <i> [--profile ID]` | | All profiles and macros, or the selected profile with its dependencies |
 | `export <i> --macro ID` or `--macros` | | A standalone file with one or all macros |
+| `macro-backups <i>` | | Pre-rollback v2 backup revisions, newest first |
+| `export <i> --macros --backup-revision R` | | Export the library from backup R. Use `--macro ID` for a single macro. |
 
 Use the revision from the last read or successful write for `N`. Each successful write advances the revision by one. A concurrent change returns exit code 5 with reason `revision_conflict` in the JSON error details. Reload the document before applying the draft again. The instance file records the requested settings. The emulator window reports the revision actually applied.
 
@@ -90,6 +92,8 @@ Use **Export full draft** when offline or after a save conflict to keep all prof
 Confirm the upgrade before the first v2 write. For the CLI, add `--upgrade-v2` to `save`, native `import` or `replace`. Adding, editing or enabling macros requires a paired Next window that reports both `keymap.v2` and `macro.once.v2` in both `execute` and `edit`. Press and release macros also require `macro.pressRelease.v2` in both arrays. Older components cannot read v2. Using v1 alone leaves the format unchanged.
 
 The upgrade saves `modavd-keymap.json.v1-rN.json` beside the document, where N is its previous revision. **Restore v1…** or `restore-v1` saves the current `modavd-keymap.json.v2-rN.json` before restoring the entire pre-upgrade snapshot. A failed backup leaves the current document intact. These backups are instance snapshots. Use export to share profiles.
+
+After a rollback, go to **Key mapping → Macro library → Recover from backup…** and choose the backup and macros you want. The manager adds independent copies to the draft and keeps your current profiles and bindings. You can preview or export them offline. Saving to a v1 instance still requires a compatible window and confirmation to back up and upgrade. On the command line, list revisions with `macro-backups`, retrieve the macros with `export`, and pass the result to `import` if needed. Profiles export in v1 format when the library is empty.
 
 If the backup enabled a guest Esc binding and the window cannot confirm Android Back support, cancel and retry with the matching window open or choose **Restore with mapping off** (`--disable-mapping` on the command line). This preserves profiles and bindings, clears the active selection and keeps mapping off even after undoing a replacement. Enabling the binding again still requires a compatible window.
 

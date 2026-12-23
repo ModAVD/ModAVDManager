@@ -294,11 +294,11 @@ func (m *ProcService) Environment(i int) ([]string, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	env = windowfps.Environment(env, windowfps.Enabled(m.Root.InstanceMeta(i)))
 	if layout := m.Root.WindowProgramLayout(); layout.Linux {
 		return linuxPlayerEnv(m.Root, layout.Dir, i, env), "", nil
 	}
 	env = RuntimeEnv(m.Root, env)
-	env = windowfps.Environment(env, windowfps.Enabled(m.Root.InstanceMeta(i)))
 	if !root.CurrentPlatform().Windows() {
 		return env, "", nil
 	}

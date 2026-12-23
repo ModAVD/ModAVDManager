@@ -16,11 +16,20 @@ func Install(ctx context.Context, dst string, build func(string) error, register
 		}
 		return e
 	}
-	stage, e := os.MkdirTemp(filepath.Dir(dst), ".modavd-import-*")
-	if e != nil {
+	stage := stageFor(dst)
+	if e := os.Mkdir(stage, 0700); e != nil {
 		return e
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(stage)) }()
+	published := false
+	defer func() {
+		if !published {
+			err = errors.Join(err, os.RemoveAll(stage))
+		}
+	}()
+	if e := os.WriteFile(filepath.Join(stage, stageMarker), []byte(filepath.Base(dst)), 0600); e != nil {
+		return e
+	}
+	var e error
 	if e = build(stage); e != nil {
 		return e
 	}
@@ -29,6 +38,10 @@ func Install(ctx context.Context, dst string, build func(string) error, register
 	}
 	if e = publishDirectory(stage, dst); e != nil {
 		return e
+	}
+	published = true
+	if e = os.Remove(filepath.Join(dst, stageMarker)); e != nil {
+		return errors.Join(e, os.RemoveAll(dst))
 	}
 	if e = register(); e != nil {
 		return errors.Join(e, os.RemoveAll(dst))

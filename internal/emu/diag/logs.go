@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -272,7 +273,15 @@ func (s *Service) EnsureLogcatRuntime(ctx context.Context, i int) string {
 	if len(running) > 0 {
 		state, _ := s.ReadCaptureState(i)
 		if _, ours := s.OwnedCapture(i, state); !ours {
-			s.WarnExternalCapture(i, s.DiagnosticPolicy(i))
+			inst, _ := s.instanceOf(i)
+			var qp *host.Process
+			if inst != nil && inst.Engine == engine.Next {
+				if q, ok, qerr := s.qemuOf(i); qerr == nil && ok {
+					qp = &q
+				}
+			}
+			policy, _ := s.EffectiveDiagnosticPolicy(i, inst, qp)
+			s.WarnExternalCapture(i, policy)
 		}
 		return OpenLogFile(s.Root.LogsDir(), "logcat-"+root.AvdName(i)+"-", ".txt")
 	}
@@ -308,7 +317,9 @@ func (s *Service) EnsureLogcatRuntime(ctx context.Context, i int) string {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if clients, err := s.FindLogcatProcesses(serial); err == nil && len(clients) > 0 {
-		s.WarnExternalCapture(i, s.DiagnosticPolicy(i))
+		inst, _ := s.instanceOf(i)
+		policy, _ := s.EffectiveDiagnosticPolicy(i, inst, &q)
+		s.WarnExternalCapture(i, policy)
 		return ""
 	}
 	s.log().Warnf("实例 %d 客体日志采集没有就绪", i)
@@ -347,11 +358,24 @@ func (s *Service) LogcatAfterReregister(serial string) {
 		return
 	}
 	in, err := avd.Get(s.Root, i)
-	if err != nil || (in.NextPlay() && (!s.NextSvcsAvail(in) || !s.DiagnosticPolicy(i).Enabled)) {
+	if err != nil {
 		return
 	}
-	if _, err := s.ApplyDiagnosticGuest(context.Background(), i); err != nil {
-		s.log().Warnf("实例 %d 重新登记后恢复日志缓冲区失败: %v", i, err)
+	if spec, supported := engine.For(in.Engine); !supported || spec.Setup == engine.SetupStock {
+		return
+	}
+	applyGuest := true
+	if in.Engine == engine.Next {
+		var qp *host.Process
+		if q, ok, qerr := s.qemuOf(i); qerr == nil && ok {
+			qp = &q
+		}
+		applyGuest = s.NextDiagnosticsAvailable(in, qp)
+	}
+	if applyGuest {
+		if _, err := s.ApplyDiagnosticGuest(context.Background(), i); err != nil {
+			s.log().Warnf("实例 %d 重新登记后恢复日志缓冲区失败: %v", i, err)
+		}
 	}
 	s.EnsureLogcat(context.Background(), i)
 	if err := s.WaitDiagnosticCapture(context.Background(), i, 10*time.Second); err != nil {

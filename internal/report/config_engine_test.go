@@ -281,7 +281,7 @@ func samePath(a, b string) bool {
 	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 }
 
-func TestNextOnlyCollectorAcceleration(t *testing.T) {
+func TestNextCollectorAcceleration(t *testing.T) {
 	if !root.CurrentPlatform().Windows() {
 		t.Skip("Windows report")
 	}
@@ -296,6 +296,11 @@ func TestNextOnlyCollectorAcceleration(t *testing.T) {
 		c := collector{ctx: t.Context(), root: dir, sdkDir: filepath.Join(dir, "sdk"), h: h}
 		if err := c.accelCheck(); err != nil {
 			t.Fatal(err)
+		}
+		last := len(h.ran) - 1
+		if last < 0 || !samePath(h.ran[last], filepath.Join(dir, "sdk/emulator/engine-next/emulator-check.exe")) ||
+			!slices.Equal(h.args[last], []string{"accel"}) || !slices.Contains(c.lines, "  WHPX(10.0.26200) is installed and usable.") {
+			t.Fatalf("next probe: %v %v %v", h.ran, h.args, c.lines)
 		}
 		if dual {
 			if len(h.ran) != 2 || filepath.Base(h.ran[0]) != "emulator.exe" || strings.Join(h.args[0], " ") != "-accel-check" || !slices.Contains(c.lines, "== emulator -accel-check ==") {

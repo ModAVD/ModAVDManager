@@ -71,7 +71,9 @@ const (
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
 	KeyNextKernelSU      = "guest.next_kernelsu"
+	KeyNextTranslator    = "guest.next_translator"
 	KeyNextBalloon       = "guest.next_balloon"
+	KeyNextMinitouch     = "guest.next_minitouch"
 	KeyNextAppRoot       = "guest.next_app_root"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
@@ -155,7 +157,9 @@ type Settings struct {
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch   bool
 	NextKernelSU     string
+	NextTranslator   string
 	NextBalloon      string
+	NextMinitouch    string
 	NextHostComposer string
 	NextAppRoot      bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
@@ -263,8 +267,8 @@ var options = []option{
 			"front to back in the background to put it into the Windows file cache, so that a boot with a cold cache waits less " +
 			"for the disk (the gain with a cold cache has not been measured). Read-only, the file is not changed; skipped when less than 4 GB of memory is available (Windows only). " +
 			"Set false if the disk is too busy or memory too short during a boot.",
-		nextZh: "新引擎开机时在后台顺序读取 userdata.img.qcow2 的前 2 GB，放进 Windows 文件缓存。可用内存不到 4 GB 时跳过。改成 false 可关闭。",
-		nextEn: "At startup, the new engine reads the first 2 GB of userdata.img.qcow2 sequentially into the Windows file cache in the background. Skipped when less than 4 GB of memory is available. Set false to disable.",
+		nextZh: "新引擎开机时在后台顺序读取 userdata.img.qcow2 的前 2 GB，放进 Windows 文件缓存。可用内存不到 4 GB 时跳过。新建过程中的立即重启默认跳过，设为 true 可保留。设为 false 关闭预读。",
+		nextEn: "At startup, the new engine reads the first 2 GB of userdata.img.qcow2 sequentially into the Windows file cache in the background. Skipped when less than 4 GB of memory is available. The immediate restart during creation skips this by default. Set true to keep it or false to disable prefetch.",
 		field:  func(s *Settings) any { return &s.DataPrefetch },
 	},
 	{
@@ -352,10 +356,22 @@ var options = []option{
 		field: func(s *Settings) any { return &s.NextKernelSU },
 	},
 	{
+		key: KeyNextTranslator, values: []string{AutoValue, "google", "digitalis"}, auto: "google", autoZh: "Google", autoEn: "Google",
+		zh:    "Linux 新引擎的 Google Play 实例默认使用 Google ARM64 转译器。试用 Digitalis 还需安装组件并显式设置 next_kernelsu = \"on\"，这会允许 adb shell 使用 root。改回 google 后冷启动即可恢复。",
+		en:    "Linux Next Google Play instances use the Google ARM64 translator by default. To try Digitalis, install its files and explicitly set next_kernelsu = \"on\". This gives adb shell root access. Set google and cold boot to restore the default.",
+		field: func(s *Settings) any { return &s.NextTranslator },
+	},
+	{
 		key: KeyNextBalloon, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
 		zh:    "Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。需要 KernelSU 和支持空闲页上报的 QEMU。改成 off 可单独关闭气球设备，下次冷启动生效。",
 		en:    "An idle Google Play instance on the new Windows engine returns unused memory to your PC. Requires KernelSU and a QEMU build with free page reporting. Set this to off to disable only the balloon device at the next cold boot.",
 		field: func(s *Settings) any { return &s.NextBalloon },
+	},
+	{
+		key: KeyNextMinitouch, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "Windows 新引擎的 Google Play 实例允许 adb shell 写入主屏触控设备，使 minitouch 触控正常工作。需要 KernelSU；SELinux 保持 Enforcing，普通应用及键盘、非主屏触控设备不受影响。改成 off 可恢复原版策略，下次冷启动生效。",
+		en:    "Allow adb shell to write only the primary touchscreen device on Windows new-engine Google Play instances so minitouch works. Requires KernelSU; SELinux stays enforcing, and apps, keyboards and secondary virtual touch devices remain unchanged. Set off to keep the stock policy at the next cold boot.",
+		field: func(s *Settings) any { return &s.NextMinitouch },
 	},
 	{
 		key: KeyNextAppRoot, auto: "false",
@@ -1049,9 +1065,12 @@ func Template(k engine.Kind) []byte {
 	return []byte(b.String())
 }
 
-// Only the new engine's template lists its KernelSU, balloon and app root switches.
+// Only the new engine's template lists its KernelSU, balloon, minitouch and app root switches.
 func inTemplate(o option, k engine.Kind) bool {
-	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextAppRoot && o.key != KeyNextHostComposer) || k == engine.Next
+	if o.key == KeyNextTranslator {
+		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
+	}
+	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextMinitouch && o.key != KeyNextAppRoot && o.key != KeyNextHostComposer) || k == engine.Next
 }
 
 // writeOption writes one switch as the template does: its comment in both languages, what auto is now and how to pin

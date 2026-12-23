@@ -44,7 +44,13 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 	// AUTO-MAS through the CLI); it is read when the emulator starts (ModAVD/ModAVD#386).
 	env = append(env, "MODAVD_CLI="+exe,
 		root.EnvRoot+"="+r.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i), theme.Env())
-	if k.Runtime().Launch != engine.LaunchPackage || root.CurrentPlatform().Linux() {
+	if k.Runtime().Process == engine.DarwinNextProcess {
+		if err := r.PrepareNextHome(); err != nil {
+			return nil, err
+		}
+		return r.NextEnvironment(append(env, extra...), r.AdbServerPort()), nil
+	}
+	if k.Runtime().Process != engine.WindowsNextProcess {
 		// Only the Windows package needs private LOCALAPPDATA and ANDROID_TMP.
 		return append(env, extra...), nil
 	}
@@ -58,15 +64,16 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 		}
 	}
 	env = append(env, extra...)
-	// The new engine starts crashpad_handler.exe at every launch; crash reporting is off (as in the manual
-	// on-machine tests). The classic engine's environment is unchanged.
+	// Enable local minidumps only. The packaged launcher enforces Consent::NEVER.
+	// Clear any inherited database override so Crashpad uses this root's ANDROID_TMP.
 	// LOGNAME and HOSTNAME: the engine appends " <user>@<host>" to the adb public key it writes into the guest's
 	// bootconfig, taking the first set of LOGNAME/USER/USERNAME and HOSTNAME/COMPUTERNAME. A user or computer name
 	// that is not ASCII is a non-printable byte to the kernel's bootconfig parser: the whole bootconfig is dropped,
 	// first-stage init finds no fstab and the kernel panics a second into boot (WHPX "Unexpected VP exit code 4",
 	// seen on a user's machine 12-15). The two Windows does not set themselves come first in the engine's lookup;
 	// the comment is only a label, adb authorizes by the key.
-	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp, "ANDROID_EMU_ENABLE_CRASH_REPORTING=0",
+	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp, "ANDROID_EMU_ENABLE_CRASH_REPORTING=1",
+		"ANDROID_EMU_CRASH_REPORTING_DATABASE=", "AEMU_UPLOAD_CONSENT=never",
 		"LOGNAME="+nextKeyLabel, "HOSTNAME="+nextKeyLabel), nil
 }
 

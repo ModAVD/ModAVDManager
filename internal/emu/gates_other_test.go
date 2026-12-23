@@ -143,8 +143,8 @@ func TestBridgeWantedUsesConfig(t *testing.T) {
 			if tc.value != "" {
 				cfg.Set("abi.type", tc.value)
 			}
-			if root.CurrentPlatform().Linux() {
-				tc.want = false // no Windows bridge on the stock Linux emulator
+			if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
+				tc.want = false // no Windows bridge on the stock emulator
 			}
 			if got := m.bridgeWanted(1, cfg); got != tc.want {
 				t.Fatalf("bridgeWanted = %v, want %v", got, tc.want)

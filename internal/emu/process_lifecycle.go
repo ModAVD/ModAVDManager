@@ -2,11 +2,11 @@ package emu
 
 import (
 	"context"
-	emuwindow "modavd/internal/emu/window"
-
 	"time"
 
 	emuboot "modavd/internal/emu/boot"
+	emuwindow "modavd/internal/emu/window"
+	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/root"
 )
@@ -62,6 +62,9 @@ func (m *Manager) waitLauncherQemu(ctx context.Context, b startedBoot, stop func
 			return nil
 		}
 		if time.Now().After(deadline) {
+			if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+				return nextLeaseBusy(b.index)
+			}
 			return bootKillTree(b.launcher)
 		}
 		select {

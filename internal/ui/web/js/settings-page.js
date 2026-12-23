@@ -29,6 +29,37 @@ function languageSelect(error) {
   return select;
 }
 
+// The switch of the monthly boot count (internal/bootcount): disabled until the saved choice is read.
+function bootCountRow(error) {
+  const box = h('input', { type: 'checkbox', id: 'boot-count', 'aria-describedby': 'boot-count-h', disabled: true });
+  const run = async (request) => {
+    box.disabled = true;
+    try {
+      box.checked = (await request()).enabled;
+      box.disabled = false;
+      return true;
+    } catch (e) {
+      showError(error, e);
+      return false;
+    }
+  };
+  box.addEventListener('change', async () => {
+    const wanted = box.checked;
+    error.hidden = true;
+    if (!await run(() => api.put('/api/boot-count', { enabled: wanted }))) {
+      box.checked = !wanted;
+      box.disabled = false;
+    }
+  });
+  run(() => api.get('/api/boot-count'));
+  const privacy = localeView().language === 'en' ? 'https://modavd.github.io/en/guide/privacy' : 'https://modavd.github.io/guide/privacy';
+  return [h('label', { class: 'f-label', for: 'boot-count', text: t('使用统计') }),
+    h('div', { class: 'f-ctl' }, h('span', { class: 'checkbox p-switch' }, box),
+      h('div', { class: 'f-hint', id: 'boot-count-h' },
+        t('开机后上报 ModAVD 和安卓版本、数据盘是否加密、系统和架构、显卡厂商、开机结果，同样的情况每月最多一次。'),
+        h('a', { href: privacy, target: '_blank', rel: 'noopener noreferrer', text: t('隐私说明') })))];
+}
+
 function section(id, title, ...children) {
   return h('section', { class: 'manager-section', 'aria-labelledby': id },
     h('h3', { class: 'sec-title', id, text: title, tabindex: '-1' }), ...children);
@@ -92,7 +123,8 @@ export function openManagerSettings(target) {
   const general = section('manager-general', t('通用'), h('div', { class: 'fields' },
     h('label', { class: 'f-label', for: 'upd-lang', text: t('语言') }), languageSelect(error),
     h('span', { class: 'f-label', text: t('根目录') }), h('div', { class: 'f-ctl upd-inline upd-root' }, path, folder),
-    h('span', { class: 'f-label', text: t('存储') }), h('div', { class: 'f-ctl' }, measure)), error, usageError, usage);
+    h('span', { class: 'f-label', text: t('存储') }), h('div', { class: 'f-ctl' }, measure),
+    bootCountRow(error)), error, usageError, usage);
   const ctl = openDialog({ title: t('设置'), cls: 'dlg-check dlg-manager-settings', light: true,
     body: h('div', { class: 'dlg-body' }, updates, sources, general) });
 

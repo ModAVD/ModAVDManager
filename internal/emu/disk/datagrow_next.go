@@ -345,7 +345,9 @@ func (s *Service) checkNextGrow(ctx context.Context, in *avd.Instance, spec engi
 	}
 	fs, err := VolumeFileSystem(overlay)
 	if err != nil {
-		return errs.Wrap(errs.PrecheckFailed, err, "无法读取数据盘所在卷的文件系统，不能扩容")
+		return errs.WithBootResult(
+			errs.Wrap(errs.PrecheckFailed, err, "无法读取数据盘所在卷的文件系统，不能扩容"),
+			errs.BootResultPrecheckDisk)
 	}
 	if !CompactFileSystems[strings.ToUpper(fs)] {
 		return errs.Newf(errs.Unsupported, "数据盘所在卷是 %s，扩容要求 NTFS 或 ReFS", fs)

@@ -52,7 +52,7 @@ func publishDirectory(src, dst string) error { return publishNew(src, dst) }
 // LocalArchiveDir rejects a mapped network drive and linked parents before opening a selected backup.
 func LocalArchiveDir(path string) bool {
 	vol := filepath.VolumeName(path)
-	if len(vol) != 2 || vol[1] != ':' {
+	if len(vol) != 2 || vol[1] != ':' || strings.Contains(path[len(vol):], ":") || !filepath.IsLocal(strings.TrimLeft(path[len(vol):], `/\`)) {
 		return false
 	}
 	drive, e := windows.UTF16PtrFromString(vol + `\`)

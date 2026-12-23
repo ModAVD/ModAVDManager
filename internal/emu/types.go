@@ -6,6 +6,7 @@ import (
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/game"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 )
@@ -219,8 +220,9 @@ type CreateRequest struct {
 	// DataPartitionGB is a data partition size the user chose (manual); nil: the engine's default
 	// (自动扩盘 on the classic engine, the fixed avd.AutoDataPartitionGB on the new one).
 	DataPartitionGB *int
-	// DataEncryption is the new-instance-only userdata mode. nil or empty keeps
-	// the historical encrypted default; "none" is Windows Next Play plaintext /data.
+	// DataEncryption is the new-instance-only userdata mode. nil or empty = not given: plaintext
+	// /data on Windows Next Play, encrypted on anything else (no error). "encrypted" is an explicit
+	// choice; "none" errors on an unsupported combination.
 	DataEncryption *string
 	FPS            *int
 	Resolution     *int
@@ -338,9 +340,15 @@ type StartOptions struct {
 	bridgeBoot *bridgeBoot
 	// launchHeadless: set by Start for start: a launch is headless whatever Window says (a bridge prep boot).
 	launchHeadless bool
+	// A verified, operation-scoped binding. The Mac engine itself stays headless.
+	display *nextDisplay
 	// Launch: open this app once the instance is booted and set up, and report it in StartResult.App (the instance
 	// stays up when the app cannot be opened). nil: open nothing.
 	Launch *AppTarget
+	// Game requests a windowed session for Launch. WaitGame keeps the
+	// caller attached to the target after revealing the window.
+	Game, WaitGame bool
+
 	// prefetchPackage carries the validated package through the bridge's internal cold boots. They must not
 	// inherit Launch itself: only the outer Start opens the app, after the last boot has been checked.
 	prefetchPackage string
@@ -373,7 +381,10 @@ type StartResult struct {
 	HostIME      bool     `json:"host_ime"`
 	// App is the outcome of StartOptions.Launch; absent without it. A failure to open the app is not a failure of the
 	// start: the instance is up, and the exit code of `modavd start` (not the envelope) says so.
-	App *AppLaunch `json:"app,omitempty"`
+	App             *AppLaunch   `json:"app,omitempty"`
+	Game            *game.Result `json:"game,omitempty"`
+	gameBootID      string
+	gameWindowReady bool
 
 	// launchWindow: the qemu this call launched has the emulator window (false for a headless launch, and when it
 	// launched nothing). A start asked for a window launches headless while the execution bridge is still to be
@@ -453,7 +464,8 @@ type ServersResult struct {
 }
 
 type WindowResult struct {
-	Index   int  `json:"index"`
-	Visible bool `json:"visible"`
-	Windows int  `json:"windows"` // windows shown / hidden; 0 for a headless instance
+	Detached bool `json:"detached,omitempty"`
+	Index    int  `json:"index"`
+	Visible  bool `json:"visible"`
+	Windows  int  `json:"windows"` // windows shown / hidden; 0 for a headless instance
 }

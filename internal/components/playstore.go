@@ -1,11 +1,7 @@
 package components
 
-// The Google Play Store's five files (root.PlayStoreComponent, ModAVD/ModAVD#125). They get into sdk\playstore two
-// ways, and only they stay there: fetched along with the other components when asked for (Options.PlayStore: Google's
-// Play image is downloaded, the files are taken out of its system.img, the image and the zip are deleted), or imported
-// from what the user has (ImportPlayStore): that zip, or the five files themselves. Each file is checked against its
-// pinned size and SHA-256 before it goes in; source.properties says where they came from (ModAVD.Source). Instances
-// get the store with `modavd playstore <i> install` (package emu); new instances never do.
+// Classic Windows can import five pinned files or the corresponding Play
+// image. Android 17 provides the store in the system image itself.
 
 import (
 	"context"
@@ -40,9 +36,21 @@ const (
 	ImportReasonIncomplete = "incomplete"   // some of the five are neither given nor already in sdk\playstore
 )
 
+// Select the catalogue from the SDK platform even in builds without cgo.
+var playStorePlatform = root.CurrentPlatform()
+
+// CheckSeparatePlayStore lets callers reject an import before reading user
+// files when the store is already part of the only supported image.
+func CheckSeparatePlayStore() error {
+	if fetchGOOS == "darwin" && playStorePlatform.AppleSilicon() {
+		return errs.New(errs.Unsupported, "Android 17 镜像已包含 Google Play 商店")
+	}
+	return nil
+}
+
 // playStoreFiles is the table of the five files (a variable for the tests, with root.PlayStoreComponent's pins
 // swapped in through playStoreCatalogue to match).
-var playStoreFiles = playstore.CurrentProfile().Files
+var playStoreFiles = playstore.WindowsProfile().Files
 
 // PlayStoreFile is one of the five files in a PlayStoreStatus.
 type PlayStoreFile struct {
@@ -68,7 +76,10 @@ type PlayStoreStatus struct {
 
 // PlayStoreState reads r's Google Play Store files (in the SDK the instances run on).
 func PlayStoreState(r *root.Root) PlayStoreStatus {
-	p := playstore.CurrentProfile()
+	if playStorePlatform.AppleSilicon() {
+		return BuiltInPlayStore(r)
+	}
+	p := playstore.WindowsProfile()
 	p.Files = playStoreFiles
 	return playStoreState(r, playStoreCatalogue(), p)
 }
@@ -77,6 +88,9 @@ func PlayStoreState(r *root.Root) PlayStoreStatus {
 // or install action are required on API 37.
 func BuiltInPlayStore(r *root.Root) PlayStoreStatus {
 	c := root.NextSystemImageComponent()
+	if playStorePlatform.AppleSilicon() {
+		c = root.DarwinNextImage()
+	}
 	dir := c.Dir(r.RuntimeSDK())
 	return PlayStoreStatus{Dir: dir, Ready: c.Present(dir), Version: root.Revision(dir), Files: []PlayStoreFile{}, Archive: filepath.Base(c.URL), DownloadBytes: c.Size}
 }
@@ -84,7 +98,7 @@ func BuiltInPlayStore(r *root.Root) PlayStoreStatus {
 func playStoreState(r *root.Root, c root.SDKComponent, profile playstore.Profile) PlayStoreStatus {
 	dir := c.Dir(r.RuntimeSDK())
 	st := PlayStoreStatus{Dir: dir, Files: []PlayStoreFile{}, Archive: filepath.Base(profile.ImageURL),
-		DownloadBytes: profile.ImageSize, InstallSupported: root.CurrentPlatform().Windows()}
+		DownloadBytes: profile.ImageSize, InstallSupported: playStorePlatform.Windows()}
 	all := true
 	for _, f := range profile.Files {
 		fi, err := os.Stat(filepath.Join(dir, f.Name))
@@ -192,36 +206,31 @@ func importRejected(reason, format string, args ...any) *errs.Error {
 // Busy (a fetch or an import runs), PrecheckFailed (space), ComponentsRejected (errs.Reason: ImportReason*),
 // Canceled, Internal.
 func ImportPlayStore(ctx context.Context, r *root.Root, files []ImportFile, o Options) (res *PlayStoreImportResult, err error) {
-	if fetchGOOS != "windows" && !(fetchGOOS == "darwin" && nativeDarwinComponents) {
-		return nil, errs.New(errs.Unsupported, "这个系统还没有组件清单").WithAdvice("目前支持 Windows 和 Apple Silicon macOS")
+	if err := CheckSeparatePlayStore(); err != nil {
+		return nil, err
+	}
+	if fetchGOOS != "windows" {
+		return nil, errs.New(errs.Unsupported, "这个系统还没有组件清单")
 	}
 	if r == nil {
 		return nil, errs.New(errs.NotFound, "找不到 ModAVD 根目录")
 	}
 	if len(files) == 0 {
 		return nil, errs.New(errs.Usage, "没有给要导入的文件").
-			WithAdvice("给 Google Play 版镜像的压缩包 " + filepath.Base(playstore.CurrentProfile().ImageURL) + "，或者商店的五个文件：" + strings.Join(playStoreNames(), "、"))
+			WithAdvice("给 Google Play 版镜像的压缩包 " + filepath.Base(playstore.WindowsProfile().ImageURL) + "，或者商店的五个文件：" + strings.Join(playStoreNames(), "、"))
 	}
 	if o.Log == nil {
 		o.Log = logx.Nop()
 	}
 	o.PlayStore = true
 	f := &fetcher{r: r, o: o, sdk: r.SDK()}
-	emulator := filepath.Join("sdk", "emulator", root.CurrentPlatform().Emulator)
+	emulator := filepath.Join("sdk", "emulator", playStorePlatform.Emulator)
 	if !root.EmulatorLauncherPresent(f.sdk) {
 		return nil, errs.Newf(errs.NotReady, "这里没有 %s，不像是 ModAVD 的文件夹：%s", emulator, r.Dir)
 	}
 	if r.LocalSDKRoot() != "" {
 		return nil, errs.New(errs.NotReady, "这个根目录在 mas-avd.json 里设了 sdkRoot（开发用的本地 SDK），不导入组件").
 			WithAdvice(`实例用的是那份 SDK；要给这个根目录的 sdk\ 导入，先去掉 sdkRoot`)
-	}
-	if f.darwin() {
-		if err := f.platformPaths(); err != nil {
-			return nil, err
-		}
-		if err := f.checkImportSources(files); err != nil {
-			return nil, err
-		}
 	}
 	f.openLog()
 	defer f.closeLog()
@@ -236,22 +245,12 @@ func ImportPlayStore(ctx context.Context, r *root.Root, files []ImportFile, o Op
 				f.note("失败：" + f.where)
 			}
 			f.note("原因：" + errs.As(err).Error())
-			if !f.darwin() || f.platformPaths() == nil {
-				f.clearStaging()
-			}
+			f.clearStaging()
 		}
 		f.note(fmt.Sprintf("退出码 %d", errs.ExitCode(err)))
 	}()
 	f.say("ModAVD：用自己的文件补全 Google Play 商店")
 	f.say("文件夹：" + r.Dir)
-	if f.darwin() {
-		if err := f.platformPaths(); err != nil {
-			return nil, err
-		}
-		if err := f.platformIdle(); err != nil {
-			return nil, err
-		}
-	}
 	f.clearStaging()
 
 	c := playStoreCatalogue()
@@ -276,18 +275,6 @@ func ImportPlayStore(ctx context.Context, r *root.Root, files []ImportFile, o Op
 	if zipItem != nil {
 		res.From = "zip"
 		need = 500<<20 + c.ExtractedBytes
-		if f.darwin() {
-			// Hash and extract the same private copy: the user's path may be
-			// replaced after the import has verified it.
-			need += c.Size
-		}
-	} else if f.darwin() {
-		// Missing files are copied from the old component too. It remains in
-		// place until the complete replacement is ready.
-		need = 500 << 20
-		for _, pf := range playStoreFiles {
-			need += pf.Size
-		}
 	}
 	if err := f.importSpace(need); err != nil {
 		return nil, err
@@ -301,9 +288,7 @@ func ImportPlayStore(ctx context.Context, r *root.Root, files []ImportFile, o Op
 	zipPath := ""
 	if zipItem != nil {
 		zipPath = zipItem.Path
-		if f.darwin() {
-			zipPath = filepath.Join(staging, "source.zip")
-		}
+
 	}
 	// every given file first: a wrong one refuses the import before the 3 GB of a zip are unpacked
 	have := make([]bool, len(playStoreFiles))
@@ -319,11 +304,7 @@ func ImportPlayStore(ctx context.Context, r *root.Root, files []ImportFile, o Op
 				algorithm += "、SHA-256"
 			}
 			f.say("校验 " + it.name() + "（" + algorithm + "）…")
-			copyTo := ""
-			if f.darwin() && it == zipItem {
-				copyTo = zipPath
-			}
-			if err := f.verifyImportArchive(ctx, *it, c, copyTo); err != nil {
+			if err := f.verifyImportArchive(ctx, *it, c); err != nil {
 				return nil, err
 			}
 		} else {
@@ -357,11 +338,6 @@ func ImportPlayStore(ctx context.Context, r *root.Root, files []ImportFile, o Op
 	}
 	if zipItem != nil {
 		emptyDir(out)
-		if f.darwin() {
-			if err := f.importSpace(500<<20 + c.ExtractedBytes); err != nil {
-				return nil, err
-			}
-		}
 		if err := f.playStoreFromZip(ctx, c, zipPath, staging, out); err != nil {
 			return nil, err
 		}
@@ -401,72 +377,14 @@ func ImportPlayStore(ctx context.Context, r *root.Root, files []ImportFile, o Op
 	return res, nil
 }
 
-// A source inside staging would be deleted by clearStaging before it is read.
-// Compare real ancestor identities to cover symlinks and case aliases too.
-// This must run before any cleanup defer is registered.
-func (f *fetcher) checkImportSources(files []ImportFile) error {
-	staging, err := os.Stat(f.stagingRoot())
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return errs.Wrap(errs.Internal, err, "读不了组件暂存目录")
-	}
-	for _, in := range files {
-		current, err := filepath.EvalSymlinks(in.Path)
-		if err != nil {
-			return errs.Newf(errs.NotFound, "找不到 %s", in.name())
-		}
-		current, err = filepath.Abs(current)
-		if err != nil {
-			return errs.Wrap(errs.Internal, err, "解析不了导入文件路径")
-		}
-		for {
-			info, err := os.Stat(current)
-			if err != nil {
-				return errs.Wrap(errs.Internal, err, "读不了导入文件的目录")
-			}
-			if os.SameFile(info, staging) {
-				return importRejected(ImportReasonUnknown, "%s 位于组件暂存目录内，不能作为导入源文件", in.name()).
-					WithAdvice("请先把源文件移到 sdk/.staging 之外，再重新导入；原文件未改动")
-			}
-			parent := filepath.Dir(current)
-			if parent == current {
-				break
-			}
-			current = parent
-		}
-	}
-	return nil
-}
-
-// verifyImportArchive checks the bytes read, and on macOS retains that checked
-// copy in private staging so extraction never reopens the user's mutable path.
-func (f *fetcher) verifyImportArchive(ctx context.Context, it importItem, c root.SDKComponent, copyTo string) error {
+func (f *fetcher) verifyImportArchive(ctx context.Context, it importItem, c root.SDKComponent) error {
 	var writer io.Writer
 	var strong hash.Hash
 	if c.SHA256 != "" {
 		strong = sha256.New()
 		writer = strong
 	}
-	var out *os.File
-	if copyTo != "" {
-		var err error
-		out, err = os.OpenFile(copyTo, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-		if err != nil {
-			return errs.Wrap(errs.Internal, err, "写不了导入镜像的暂存副本")
-		}
-		writer = out
-		if strong != nil {
-			writer = io.MultiWriter(out, strong)
-		}
-	}
 	sum, err := f.readHashed(ctx, it.Path, sha1.New(), writer, it.name(), c.Size)
-	if out != nil {
-		if cerr := out.Close(); err == nil && cerr != nil {
-			err = errs.Wrap(errs.Internal, cerr, "写不了导入镜像的暂存副本")
-		}
-	}
 	if err != nil {
 		return err
 	}

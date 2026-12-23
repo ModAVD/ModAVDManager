@@ -18,7 +18,7 @@ import (
 )
 
 func TestSetupPublishesOnlyVerifiedShutdown(t *testing.T) {
-	for _, name := range []string{"ready", "stop-error", "recovery-needed", "resume-stop-error", "canceled-during-stop"} {
+	for _, name := range []string{"ready", "stop-error", "boot-error", "verify-error", "recovery-needed", "resume-stop-error", "canceled-during-stop"} {
 		t.Run(name, func(t *testing.T) {
 			const index = 3
 			r := &root.Root{Dir: t.TempDir()}
@@ -38,6 +38,7 @@ func TestSetupPublishesOnlyVerifiedShutdown(t *testing.T) {
 				return os.WriteFile(path, data, 0o600)
 			}}
 			var order []string
+			var events []contract.Progress
 			checkActive := func(step string) {
 				t.Helper()
 				order = append(order, step)
@@ -58,10 +59,18 @@ func TestSetupPublishesOnlyVerifiedShutdown(t *testing.T) {
 					if !noBridge || limit != bootTimeout {
 						t.Fatalf("boot options: %v %v", noBridge, limit)
 					}
+					progress(contract.Progress{Step: "launch"})
+					if name == "boot-error" {
+						return "/test/emulator.log", errs.New(errs.LaunchFailed, "boot failed")
+					}
+					progress(contract.Progress{Step: "done"})
 					return "/test/emulator.log", nil
 				},
 				Verify: func(context.Context, bool) error {
 					checkActive("verify")
+					if name == "verify-error" {
+						return errs.New(errs.NotReady, "setup failed")
+					}
 					if name == "recovery-needed" {
 						return recovery
 					}
@@ -69,6 +78,18 @@ func TestSetupPublishesOnlyVerifiedShutdown(t *testing.T) {
 				},
 				Stop: func(ctx context.Context) error {
 					checkActive("stop")
+					prev, stop := events[len(events)-2], events[len(events)-1]
+					percent, eta := store.Read(index)
+					if stop.Step != "create_stop" || percent != stop.Percent() || eta != stop.CreateETA {
+						t.Fatalf("stop event and progress file disagree: %+v, %d, %+v", stop, percent, eta)
+					}
+					if name == "boot-error" || name == "verify-error" {
+						if prev.CreateETA.TotalMS == 0 || stop.Done != prev.Done || stop.Remaining != 0 || eta != (contract.CreateETA{}) {
+							t.Fatalf("cleanup moved the bar or kept its clock: %+v -> %+v", prev, stop)
+						}
+					} else if eta.TotalMS == 0 {
+						t.Fatal("normal shutdown lost its countdown")
+					}
 					if _, ok := ctx.Deadline(); !ok {
 						t.Fatal("stop needs its own deadline")
 					}
@@ -93,6 +114,7 @@ func TestSetupPublishesOnlyVerifiedShutdown(t *testing.T) {
 			}
 			err := (Setup{Attempt: attempt, Progress: store, Log: nop}).Run(t.Context(), SetupRequest{
 				Index: index, Resume: name == "resume-stop-error",
+				Progress: func(ev contract.Progress) { events = append(events, ev) },
 			}, fx)
 			want := []string{"plan", "boot", "verify", "stop", "complete"}
 			switch name {
@@ -100,7 +122,9 @@ func TestSetupPublishesOnlyVerifiedShutdown(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-			case "stop-error", "canceled-during-stop":
+			case "boot-error":
+				want = []string{"plan", "boot", "stop"}
+			case "stop-error", "canceled-during-stop", "verify-error":
 				want = want[:4]
 				if name == "canceled-during-stop" && errs.CodeOf(err) != errs.Canceled {
 					t.Fatalf("late cancellation is not an ordinary failure: %v", err)

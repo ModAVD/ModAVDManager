@@ -273,11 +273,12 @@ func (i installation) ready(ctx context.Context, s Source, launch bool) (Player,
 			return Player{}, fmt.Errorf("%s info %d: %d", s.Kind, s.Index, p.Error)
 		}
 		if p.Ready {
+			// ldPort uses the edition tagged by listAll; fresh rows from list need it too.
+			i.tag(&p)
 			if s.Kind == "ldplayer" {
 				p.Port = ldPort(i.data, p)
 			}
 			if p.Port > 0 && p.Port <= 65535 {
-				i.tag(&p)
 				return p, nil
 			}
 		}

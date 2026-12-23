@@ -384,6 +384,7 @@
   "提示：%v": null,
   "收集到的文件留在：%v": "The collected files are kept in: %v",
   "收集耗时：%v 秒": null,
+  "收集范围：仅 ModAVD 经典引擎和本安装目录下的新引擎；合计取近 7 天内最新 3 份": null,
   "收集范围：仅 ModAVD 的 emu-crash-<version>-mas.db；近 7 天内最新 3 份": null,
   "收集过程": null,
   "收集问题信息目前只支持 Windows 和 Apple Silicon macOS": "Collecting problem report info is only supported on Windows and Apple Silicon macOS for now",
@@ -392,7 +393,6 @@
   "新引擎 emulator：Pkg.Revision=%s  Pkg.BuildId=%s": null,
   "新引擎标记：%v": null,
   "新引擎标记：version=%s base_commit=%s": null,
-  "新引擎：": null,
   "新引擎：%v": null,
   "无": null,
   "无效的实例编号：%d": "Invalid instance number: %d",
@@ -587,5 +587,6 @@
   "  app-proxy：新引擎：见「新引擎服务」一段。": "  app-proxy: Next engine; see the Next engine services section.",
   "  app-proxy：已记录新引擎代理的脱敏状态。": "  app-proxy: Redacted Next engine proxy status recorded.",
   "新引擎代理诊断仅支持 Play 实例；未读取代理文件。": "Next proxy diagnostics are available only for Play instances; proxy files were not read.",
-  "  app-proxy：无法识别实例引擎，未读取代理文件。": "  app-proxy: The instance engine is unknown; proxy files were not read."
+  "  app-proxy：无法识别实例引擎，未读取代理文件。": "  app-proxy: The instance engine is unknown; proxy files were not read.",
+  "代理类型：%s": null
 }

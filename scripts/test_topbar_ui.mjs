@@ -460,7 +460,7 @@ async function load(entry, stubs, context = {}) {
   async function get(name) {
     if (cache.has(name)) return cache.get(name);
     const values = stubs[name];
-    const extra = name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems };' : '';
+    const extra = name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems, shoot, tick, cards };' : '';
     let text = '';
     if (!values) {
       if (!sources.has(name)) sources.set(name, readFile(new URL(name, base), 'utf8'));
@@ -481,6 +481,64 @@ async function load(entry, stubs, context = {}) {
   const ns = name => cache.get(name)?.namespace;
   return { mod: mod.namespace, ns, S: ns('store.js')?.S };
 }
+
+// ---- game picker
+
+async function gamePicker(get, play) {
+  const r = { dialogs: [] };
+  const m = await load('play.js', {
+    'api.js': { api: { get } }, 'dom.js': dom, 'ui.js': dialogs(r),
+    'actions.js': { play }, 'format.js': { label: () => 'Device 3' },
+  }, { AbortController });
+  m.mod.openGame({ index: 3, status: 'online' });
+  return r.dialogs[0];
+}
+
+test('play offers user packages, keeps a typed activity and sends one start', async () => {
+  let reply, signal;
+  const calls = [];
+  const ctl = await gamePicker((path, opt) => {
+    assert.equal(path, '/api/instances/3/packages');
+    signal = opt.signal;
+    return new Promise(resolve => { reply = resolve; });
+  }, async (...args) => { calls.push(args); return { id: 'ok' }; });
+  const { body, onSubmit } = ctl.options;
+  const input = all(body).find(el => el.tagName === 'INPUT');
+  input.value = 'com.manual.game/.Main';
+  await input.dispatch('input');
+  reply({ packages: [{ package: 'com.example.game', name: 'Example' }, { package: 'com.system', system: true }] });
+  await turns();
+  assert.equal(input.value, 'com.manual.game/.Main');
+  assert.doesNotMatch(body.textContent, /com.system/);
+  assert.match(body.textContent, /Example/);
+  await Promise.all([onSubmit(), onSubmit()]);
+  assert.deepEqual(calls, [[3, 'com.manual.game/.Main']]);
+  assert.equal(ctl.closed, true);
+  assert.equal(signal.aborted, true);
+});
+
+test('play picks a package, retains it on refusal and accepts manual input while offline', async () => {
+  const calls = [];
+  const ctl = await gamePicker(async () => ({ cached: true, packages: [{ package: 'com.example.game' }] }),
+    async (...a) => { calls.push(a); });
+  await turns();
+  const { body, onSubmit } = ctl.options;
+  assert.match(body.textContent, /上次记录的应用/);
+  await all(body).find(el => el.tagName === 'BUTTON').dispatch('click');
+  await onSubmit();
+  assert.deepEqual(calls, [[3, 'com.example.game']]);
+  assert.equal(ctl.closed, false);
+  const manual = await gamePicker(async () => { throw Error('offline'); }, async (...a) => { calls.push(a); return {}; });
+  await turns();
+  assert.match(manual.options.body.textContent, /offline/);
+  await manual.options.onSubmit();
+  assert.equal(calls.length, 1);
+  const input = all(manual.options.body).find(el => el.tagName === 'INPUT');
+  input.value = ' com.manual.game ';
+  await input.dispatch('input');
+  await manual.options.onSubmit();
+  assert.deepEqual(calls[1], [3, 'com.manual.game']);
+});
 
 // ---- panels.js: the two dialogs and the chip
 
@@ -958,6 +1016,82 @@ async function feedbackPage(o = {}) {
   return p;
 }
 
+test('English game notices reflect the window result', async () => {
+  const messages = JSON.parse(await readFile(new URL('../internal/i18n/locales/en/web.json', import.meta.url), 'utf8'));
+  const { mod } = await load('format.js', {}, {
+    document: { documentElement: {} },
+    fetch: async () => ({ ok: true, json: async () => ({ language: 'en', messages }) }),
+  });
+  for (const [window, expected] of [
+    ['timeout', /Timed out waiting/], ['unavailable', /Could not confirm/], ['drawn', /has drawn a frame/],
+  ]) {
+    assert.match(mod.gameStatusText({ game: { window } }), expected);
+  }
+});
+
+test('game notices and recent jobs keep the end reason and window warnings', async () => {
+  const notices = [];
+  const a = await load('actions.js', {
+    'ui.js': { toast: item => notices.push(item), toastError: noop, copyText: noop },
+    'api.js': { api: {} },
+    'panels.js': { openActivity: noop, runCheck: noop },
+  });
+  const p = await feedbackPage();
+  a.S.list = p.S.list;
+  a.mod.notifyJob(job('drawn', 'start', 3, 'done', {
+    result: { game: { window: 'drawn' }, app: { ok: true, package: 'com.example.game' }, warnings: ['setup'] },
+  }));
+  const started = notices.pop();
+  assert.match(started.title, /已启动游戏/);
+  assert.equal(started.tone, 'warn');
+  assert.match(started.text, /com\.example\.game/);
+  assert.match(started.text, /1 个设置步骤没成功/);
+  assert.ok(started.action);
+  a.mod.notifyJob(job('cold', 'start', 3, 'done', {
+    result: { game: { window: 'drawn' }, app: { ok: true, package: 'com.example.game' }, first_boot: true, total_seconds: 27 },
+  }));
+  const clean = notices.pop();
+  assert.equal(clean.tone, 'ok');
+  assert.match(clean.text, /com\.example\.game/);
+  assert.match(clean.text, /首次初始化已完成/);
+  assert.match(clean.text, /用时 27 秒/);
+  for (const [game, status] of [
+    [{ window: 'timeout' }, /绘制超时/],
+    [{ window: 'unavailable' }, /尚未确认/],
+  ]) {
+    a.mod.notifyJob(job('j2', 'start', 3, 'done', {
+      warnings: ['setup', 'network'],
+      result: { game, app: { ok: true, package: 'com.example.game' }, warnings: ['setup'] },
+    }));
+    const warning = notices.pop();
+    assert.equal(warning.tone, 'warn');
+    assert.deepEqual(warning.text.match(/\d+ 个设置步骤没成功/g), ['2 个设置步骤没成功']);
+    assert.match(warning.text, status);
+    assert.match(warning.text, /com\.example\.game/);
+    assert.ok(warning.action);
+  }
+  for (const [game, expected] of [
+    [{ window: 'timeout' }, [/绘制超时/]],
+    [{ window: 'unavailable' }, [/尚未确认/]],
+    [{ end: 'stopped', window: 'unavailable' }, [/模拟器已退出/]],
+    [{ end: 'rebooted', window: 'unavailable' }, [/Android 已重启/]],
+    [{ end: 'disconnected' }, [/失去连接/]],
+    [{ end: 'canceled' }, [/已取消/]],
+  ]) {
+    const p = await feedbackPage();
+    a.S.list = p.S.list;
+    const j = job('j1', 'start', 3, 'done', { result: { game, app: { ok: !game.end } } });
+    a.mod.notifyJob(j);
+    p.S.jobs.set(j.id, j);
+    p.P.openActivity(j.id);
+    const notice = notices.pop().text, history = p.dialogs[0].options.body.textContent;
+    for (const pattern of expected) {
+      assert.match(notice, pattern);
+      assert.match(history, pattern);
+    }
+  }
+});
+
 test('a failed task lights 问题反馈 up like 组件 and names it; nothing failed: plain', async () => {
   const p = await feedbackPage({ localStorage: storage() });
   p.render();
@@ -1206,6 +1340,38 @@ test('设置 opens with one check above update source and general settings', asy
   assert.match(d.options.body.textContent, /根目录/);
 });
 
+test('使用统计 shows the saved choice, saves a change and goes back when saving fails', async () => {
+  const r = { dialogs: [], errors: [] };
+  let saved = true, fail = false;
+  const m = await load('settings-page.js', {
+    'dom.js': { ...dom, showError: (box, e) => r.errors.push(e.message) }, 'ui.js': dialogs(r),
+    'api.js': { api: {
+      get: async () => ({ enabled: saved }),
+      put: async (path, body) => {
+        if (fail) throw new Error('refused');
+        saved = body.enabled;
+        return { enabled: saved };
+      },
+    } },
+    'update.js': { createUpdatePanel: () => ({ body: h('div'), source: h('div'), check: noop, dispose: noop }) },
+  });
+  m.mod.openManagerSettings();
+  const box = all(r.dialogs[0].options.body).find(el => el.id === 'boot-count');
+  await new Promise(setImmediate);
+  assert.equal(box.checked, true);
+  assert.equal(box.disabled, false);
+  box.checked = false;
+  await box.dispatch('change');
+  assert.equal(saved, false);
+  assert.equal(box.checked, false);
+  fail = true;
+  box.checked = true;
+  await box.dispatch('change');
+  assert.equal(box.checked, false);
+  assert.equal(box.disabled, false);
+  assert.deepEqual(r.errors, ['refused']);
+});
+
 test('storage scans on demand, shows partial totals and cancels on close', async () => {
   const r = { dialogs: [] };
   const requests = [];
@@ -1245,15 +1411,13 @@ test('storage scans on demand, shows partial totals and cancels on close', async
 
 // ---- cards.js: 开机 while the root cannot boot
 
-test('开机 on a card while the root cannot boot says to go to 组件 and opens it, starting nothing', async () => {
-  const calls = [];
-  const starts = [];
-  const m = await load('cards.js', {
+async function cardPage(calls, starts, context = {}) {
+  return load('cards.js', {
     'api.js': { api: {} },
     'dom.js': dom,
     'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '', quoted: (_inst, i) => String(i), softwareSetting: noop },
     'actions.js': { start: i => starts.push(i), stop: noop, resumeCreate: noop },
-    'ui.js': { openMenu: noop, toast: noop, openDialog: noop },
+    'ui.js': { openMenu: noop, toast: noop, openDialog: dialog => calls.push(dialog) },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -1262,10 +1426,18 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
   }, {
+    AbortController, AbortSignal,
+    ...context,
     IntersectionObserver: class { observe() {} unobserve() {} },
     addEventListener: noop,
-    document: { getElementById: () => new Element('input'), addEventListener: noop },
+    document: { getElementById: () => new Element('input'), addEventListener: noop, visibilityState: 'visible', hasFocus: () => true, querySelector: () => null },
   });
+}
+
+test('开机 on a card while the root cannot boot says to go to 组件 and opens it, starting nothing', async () => {
+  const calls = [];
+  const starts = [];
+  const m = await cardPage(calls, starts);
   // where a blocked boot leads is wired by app.js in the page; here it is what the test collects
   m.ns('bootgate.js').setBootGateOpeners({ openComponents: (...a) => calls.push(a), toast: noop });
   m.mod.initGrid(new Element('div'));
@@ -1290,6 +1462,208 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
   assert.equal(calls.length, 1);
 });
 
+test('the regular page still asks before restoring the bridge from the screen or power button', async () => {
+  const calls = [], starts = [];
+  const m = await cardPage(calls, starts);
+  m.mod.initGrid(new Element('div'));
+  m.S.check = { ready: true, items: [], components: [] };
+  const card = m.mod.makeCard(3);
+  m.mod.updateCard(card, { index: 3, status: 'offline', initialized: true, bridge_recovery: true });
+  await card.screen.dispatch('click');
+  await card.primary.dispatch('click');
+  assert.deepEqual(calls.map(d => d.title), ['恢复更新前的执行桥？', '恢复更新前的执行桥？']);
+  assert.deepEqual(starts, []);
+});
+
+const desktopHost = {
+  start: noop, stop: noop, resumeCreate: noop, copy: noop, menu: () => [], activity: noop,
+  openViewer: noop, frame: () => ({ status: 204 }),
+};
+
+test('desktop requires a complete adapter and owns boot checks', async () => {
+  const starts = [];
+  const m = await cardPage([], []);
+  assert.throws(() => m.mod.initGrid(new Element('div'), { ...desktopHost, menu: null }), /menu/);
+  m.mod.initGrid(new Element('div'), { ...desktopHost, start: i => starts.push(i) });
+  m.S.check = { ready: false, items: [], components: [] };
+  const card = m.mod.makeCard(3);
+  const inst = { index: 3, initialized: true, status: 'offline' };
+  m.mod.updateCard(card, inst);
+  await card.screen.dispatch('click');
+  await card.primary.dispatch('click');
+  assert.deepEqual(starts, [3, 3]);
+  assert.deepEqual(Array.from(m.mod.summaryParts({ instances: [inst] })[0]), ['idle', 1, '已关机']);
+});
+
+test('desktop cards send actions to the adapter', async () => {
+  const starts = [], actions = [];
+  const m = await cardPage([], starts);
+  m.mod.initGrid(new Element('div'), {
+    ...desktopHost,
+    start: i => actions.push(['start', i]),
+    stop: i => actions.push(['stop', i]),
+    openViewer: i => actions.push(['view', i]),
+    menu: row => { actions.push(['menu', row.session]); return []; },
+    copy: address => actions.push(['copy', address]),
+  });
+  m.S.check = { ready: true, items: [], components: [] };
+  const card = m.mod.makeCard(3);
+  const row = { index: 3, name: 'mas_3', initialized: true };
+  m.mod.updateCard(card, { ...row, status: 'offline' });
+  await card.screen.dispatch('click');
+  await card.primary.dispatch('click');
+  m.mod.updateCard(card, { ...row, running: true, status: 'online', session: 7, adb_address: 'test-address' });
+  await card.screen.dispatch('click');
+  await card.view.dispatch('click');
+  await card.cshow.dispatch('click');
+  await card.more.dispatch('click');
+  await card.copy.dispatch('click');
+  await card.primary.dispatch('click');
+  assert.deepEqual(actions, [['start', 3], ['start', 3], ['view', 3], ['view', 3], ['view', 3], ['menu', 7], ['copy', 'test-address'], ['stop', 3]]);
+  assert.deepEqual(starts, []);
+});
+
+test('a pending desktop frame cannot occupy the new session, even when the id is reused', async () => {
+  const pending = [];
+  const m = await cardPage([], []);
+  m.mod.initGrid(new Element('div'), {
+    ...desktopHost,
+    frame: (row, signal) => new Promise(resolve => pending.push({ signal, resolve })),
+  });
+  const card = m.mod.makeCard(3);
+  const show = session => m.mod.updateCard(card, { index: 3, initialized: true, running: true, status: 'online', session });
+  show(1);
+  const first = m.mod.shoot(card);
+  show(2);
+  show(1);
+  assert.equal(card.inflight, false);
+  assert.equal(pending[0].signal.aborted, true);
+  const second = m.mod.shoot(card);
+  pending[0].resolve({ status: 409 });
+  await first;
+  assert.ok(card.inflight);
+  assert.equal(card.hold, null);
+  assert.equal(card.next, 0);
+  card.gone();
+  assert.equal(pending[1].signal.aborted, true);
+  pending[1].resolve({ status: 503 });
+  await second;
+  assert.equal(card.inflight, false);
+  assert.equal(card.fail, 0);
+});
+
+test('unresponsive native frame requests time out and back off', async () => {
+  let timeout;
+  const m = await cardPage([], [], {
+    setTimeout: (fn, ms) => { assert.equal(ms, 8000); timeout = fn; return 1; },
+  });
+  m.mod.initGrid(new Element('div'), { ...desktopHost, frame: () => new Promise(() => {}) });
+  const card = m.mod.makeCard(3);
+  m.mod.updateCard(card, { index: 3, initialized: true, running: true, status: 'online', session: 42 });
+  const pending = m.mod.shoot(card);
+  timeout();
+  await pending;
+  assert.equal(card.inflight, false);
+  assert.equal(card.fail, 1);
+  assert.ok(card.next > Date.now());
+});
+
+test('a desktop 409 survives polling and a completed capture releases its timer and listener', async () => {
+  let captures = 0, timers = 0, listeners = 0;
+  class Capture extends AbortController {
+    constructor() {
+      super();
+      const s = this.signal;
+      const add = s.addEventListener.bind(s), remove = s.removeEventListener.bind(s);
+      s.addEventListener = (...args) => { listeners++; add(...args); };
+      s.removeEventListener = (...args) => { listeners--; remove(...args); };
+    }
+  }
+  const m = await cardPage([], [], {
+    AbortController: Capture, AbortSignal: {},
+    setTimeout: () => ++timers, clearTimeout: () => timers--,
+  });
+  m.mod.initGrid(new Element('div'), { ...desktopHost, frameInterval: 0, frame: () => {
+    captures++;
+    return { status: 409 };
+  } });
+  const card = m.mod.makeCard(3);
+  card.visible = true;
+  m.mod.cards.set(3, card);
+  const refresh = session => {
+    const row = { index: 3, initialized: true, running: true, status: 'online', session };
+    m.S.list = { instances: [row] };
+    m.mod.updateCard(card, row);
+    m.mod.tick();
+  };
+  refresh(7);
+  await turns();
+  assert.equal(card.next, card.last);
+  refresh(7);
+  await turns();
+  assert.equal(captures, 1);
+  refresh(8);
+  await turns();
+  assert.deepEqual([captures, timers, listeners], [2, 0, 0]);
+});
+
+test('late desktop frames cannot display, hold or delay the next session', async () => {
+  const revoked = [];
+  let frame, decode = noop;
+  const m = await cardPage([], [], {
+    URL: { createObjectURL: b => b, revokeObjectURL: url => revoked.push(url) },
+    Image: class { async decode() { decode(); } },
+  });
+  m.mod.initGrid(new Element('div'), { ...desktopHost, frame: row => frame(row), frameInterval: 5000 });
+  const card = m.mod.makeCard(3);
+  card.el.isConnected = true;
+  let session = 0;
+  const restart = () => {
+    const row = { index: 3, initialized: true, running: true, status: 'online', session: ++session };
+    m.S.list = { instances: [row] };
+    m.mod.updateCard(card, row);
+  };
+  const ready = () => {
+    assert.equal(card.url, null);
+    assert.equal(card.inflight, false);
+    assert.equal(card.hold, null);
+    assert.equal(card.fail, 0);
+    assert.equal(card.last, 0);
+    assert.equal(card.next, 0);
+  };
+  restart();
+  const image = row => ({ ok: true, blob: async () => row.session });
+  for (const reply of [image, () => ({ status: 409 }), () => ({ status: 503 }), async () => { throw Error('expired'); }]) {
+    frame = reply;
+    const pending = m.mod.shoot(card);
+    restart();
+    await pending;
+    ready();
+  }
+  frame = row => ({ ok: true, blob: async () => { restart(); return row.session; } });
+  await m.mod.shoot(card);
+  ready();
+  assert.deepEqual(revoked, []);
+  // A session can change after a blob URL is allocated but before decode finishes.
+  frame = image;
+  const stale = session;
+  decode = restart;
+  await m.mod.shoot(card);
+  ready();
+  assert.deepEqual(revoked, [stale]);
+  decode = noop;
+  const current = session;
+  frame = row => ({ ...image(row), headers: { get: () => 'live' } });
+  await m.mod.shoot(card);
+  assert.equal(card.frameID, 'live');
+  assert.equal(card.url, current);
+  assert.equal(card.next - card.last, 5000);
+  restart();
+  ready();
+  assert.deepEqual(revoked, [stale, current]);
+  assert.equal(card.frameID, null);
+});
+
 // ---- the page itself: index.html, app.js, app.css, dom.js
 
 test('home shows only B, first from the list then from /api/info; an unknown B hides the label', async () => {
@@ -1307,7 +1681,7 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
   const info = new Promise(resolve => { answerInfo = resolve; });
   const routes = [];
   await load('app.js', {
-    'i18n.js': { t: x => x, translateStatic: noop },
+    'i18n.js': { t: x => x, cap: x => x, translateStatic: noop },
     'dom.js': { ...dom, hydrateIcons: noop },
     'store.js': { S, subscribe: fn => { render = fn; }, update: () => render(), lastJob: noop, instanceArchiveOffered: () => false },
     'api.js': { api: { get: route => {
@@ -1316,7 +1690,7 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
       if (route === '/api/jobs') return Promise.resolve({jobs: []});
       throw Error('unexpected network request ' + route);
     } }, connectEvents: callbacks => { events = callbacks; return {}; } },
-    'ui.js': mocks('initUI toast'), 'cards.js': mocks('initGrid renderGrid viewState setView'),
+    'cards.js': { ...mocks('initGrid renderGrid setView'), summaryParts: () => [] },
     'bootgate.js': mocks('setBootGateOpeners'), 'classic-hint.js': mocks('maybeShowClassicHint'),
     'forms.js': mocks('openCreate openSettings openDelete openDeleteMany'), 'diagnostics.js': mocks('openComponentFetch'),
     'proxy.js': mocks('openProxy'), 'panels.js': mocks('runCheck openFeedback openComponents openActivity renderComponentsChip renderFeedbackChip'),
@@ -1824,6 +2198,7 @@ test('Next previews native profiles, selects only the imported copy, and recover
   const guest = { id: 'copy', name: 'Imported', viewport: { width: 720, height: 1280, rotation: 90 },
     bindings: [{ action: { type: 'guestKey', key: 'ESCAPE' } }] };
   let saved = { revision: 5, enabled: true, activeProfileId: 'old', profiles: [old] };
+  const instance = { engine: 'next', window: true, config: { width: 1280, height: 720, orientation: 'landscape' } };
   const caps = { source: 'live', protocol: 1, execute: ['guestKey.v1'], edit: [], guestKeys: ['ESCAPE'],
     runtime: { state: 'active', activeProfileId: 'old', appliedRevision: 5 } };
   let writes = 0, previewed;
@@ -1850,7 +2225,7 @@ test('Next previews native profiles, selects only the imported copy, and recover
       },
     } },
     'dom.js': dom, 'ui.js': dialogs(r), 'format.js': { quoted: () => 'Next' },
-    'store.js': { S: {}, instance: () => ({ engine: 'next', config: { width: 1280, height: 720, orientation: 'landscape' } }) },
+    'store.js': { S: {}, instance: () => instance },
     'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]) },
   }, { Blob, structuredClone });
   await mod.openKeymap(1);
@@ -1878,6 +2253,24 @@ test('Next previews native profiles, selects only the imported copy, and recover
     assert.equal(active.value, 'old');
   }
   assert.match(body.textContent, /已保存版本 6.*「Current」.*版本 5/);
+  saved = { schemaVersion: 1, revision: 7, enabled: true, activeProfileId: 'copy', profiles: [guest] };
+  delete caps.runtime;
+  const reload = all(body).find(x => x.textContent === '重新加载');
+  instance.window = false;
+  for (const source of ['offline', 'unknown']) {
+    caps.source = source;
+    await reload.dispatch('click');
+    assert.doesNotMatch(body.textContent, /旧版窗口不会加载|更新窗口组件/);
+  }
+  instance.window = true;
+  await reload.dispatch('click');
+  assert.match(body.textContent, /旧版窗口不会加载含 Android 返回的方案.*更新窗口组件.*不启用/);
+  assert.equal(writes, 1);
+  caps.source = 'live';
+  caps.runtime = { state: 'active', activeProfileId: 'copy', appliedRevision: 7 };
+  await reload.dispatch('click');
+  assert.match(body.textContent, /「Imported」已生效/);
+  assert.doesNotMatch(body.textContent, /旧版窗口不会加载/);
   caps.runtime = { state: 'guest_stopped' };
   saved = { revision: 7, enabled: false, activeProfileId: 'copy', profiles: [guest] };
   await all(body).find(x => x.textContent === '重新加载').dispatch('click');
@@ -1989,6 +2382,53 @@ test('extracting a tap sequence creates an independent, unbound macro without mo
     [['tap', 0, 40], ['wait', undefined, 120], ['tap', 0, 60]]);
   m.onPress[0].point[0] = 1;
   assert.equal(binding.action.steps[0].point[0], 0.25);
+});
+
+test('backup recovery previews the selected revision as an unbound draft until save', async () => {
+  const r = { dialogs: [], errors: [], toasts: [] };
+  const src = JSON.parse(await readFile(new URL('../internal/keymap/testdata/two-fingers.modavd-macro.json', import.meta.url)));
+  const path = '/api/instances/1/keymap';
+  const saved = { schemaVersion: 1, revision: 14, profiles: [], enabled: false, activeProfileId: '' };
+  const calls = [];
+  let committed;
+  const { mod } = await load('keymap-macros.js', {
+    'api.js': { api: { get: async url => {
+      calls.push(url);
+      return url.endsWith('/macro-backups') ? [13, 6] : structuredClone(src);
+    } } },
+    'dom.js': dom, 'ui.js': dialogs(r),
+    'keymap-macro-steps.js': { newStep: noop, stepEditor: () => ({ actions: h('div'), draw: noop, stop: noop }) },
+    'keymap-bindings.js': { keys: () => [], keyLabel: noop, macroSummary: noop, captureKey: () => h('div'), reservedShortcut: noop },
+    'keymap-macro-commands.js': { editCommands: noop },
+    'i18n.js': { t: (s, vars) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]) },
+  }, { structuredClone, crypto: { randomUUID: () => 'fresh' } });
+  mod.openMacroLibrary({ path, saved, writable: true, releaseWritable: true,
+    save: async doc => { committed = doc; return true; } });
+  const { body, actions } = r.dialogs[0].options;
+  all(body).find(el => el.tagName === 'FIELDSET').querySelectorAll = () => [];
+  const recover = all(body).find(el => el.textContent === '从备份取回…');
+  for (const accept of [false, true]) {
+    const pending = recover.dispatch('click');
+    await turns();
+    const chooser = r.dialogs.at(-1);
+    const select = all(chooser.options.body).find(el => el.tagName === 'SELECT');
+    assert.match(select.textContent, /版本 13.*版本 6/);
+    select.value = '6';
+    if (accept) await chooser.options.actions.ok.dispatch('click');
+    else chooser.close();
+    await pending;
+    assert.equal(actions.ok.disabled, !accept);
+    assert.equal(committed, undefined);
+  }
+  assert.deepEqual(calls, [path + '/macro-backups', path + '/macro-backups', path + '/macro-backups/6']);
+  assert.match(body.textContent, /已提取 1 个宏到草稿/);
+  await actions.ok.dispatch('click');
+  assert.equal(saved.macros, undefined);
+  assert.equal(committed.schemaVersion, 2);
+  assert.equal(committed.revision, 14);
+  assert.equal(committed.macros[0].id, 'fresh');
+  assert.deepEqual(committed.macros[0].onPress, src.macros[0].onPress);
+  assert.equal(committed.profiles.length, 0);
 });
 
 test('Next confirms migration once before the first native macro import and restores only by explicit choice', async () => {

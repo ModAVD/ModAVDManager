@@ -476,12 +476,7 @@ func (c Codec) Restore(ctx context.Context, r *Reader, dir string, progress Prog
 	if e := c.checkSpace(parent, r.restoreBytes(), errImportSpace); e != nil {
 		return e
 	}
-	// This sibling is never part of the directory that Install may publish.
-	tmp, e := os.MkdirTemp(parent, ".modavd-restore-*")
-	if e != nil {
-		return e
-	}
-	defer func() { err = errors.Join(err, os.RemoveAll(tmp)) }()
+	// Keep transient merge data inside the unpublished, slot-owned stage.
 	base := filepath.Join(dir, "userdata.img")
 	buf := make([]byte, transferBlock)
 	var done int64
@@ -491,12 +486,12 @@ func (c Codec) Restore(ctx context.Context, r *Reader, dir string, progress Prog
 			progress(done, r.Bytes)
 		}
 	}
-	if e = r.extract(ctx, 0, base, buf, added, backing{}); e != nil {
+	if e := r.extract(ctx, 0, base, buf, added, backing{}); e != nil {
 		return e
 	}
 	names := [2]string{base, c.KeyBase}
 	overlays := [2]string{base + ".qcow2", filepath.Join(dir, "encryptionkey.img.qcow2")}
-	raw := filepath.Join(tmp, "merge.raw")
+	raw := filepath.Join(dir, "merge.raw")
 	for j, external := range names {
 		i := j + 1
 		in, e := regular(external)

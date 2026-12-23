@@ -467,7 +467,7 @@ var kernelLogLine = regexp.MustCompile(`^\S+：关机前的内核日志`)
 func goOnlyLine(line string) bool {
 	return line == "  宿主帧：仅新引擎支持，跳过" || strings.HasPrefix(line, "  "+goOnlyLiveTag+"：") || strings.HasPrefix(line, "  这台实例没有 root，跳过 ") ||
 		kernelLogLine.MatchString(line) ||
-		strings.HasPrefix(line, "  dropbox：") || strings.HasPrefix(line, "  bugreport：")
+		strings.HasPrefix(line, "  dropbox：") || strings.HasPrefix(line, "  bugreport：") || strings.HasPrefix(line, "代理类型：")
 }
 
 // withoutGoOnly drops goOnlySections from summary lines: each with the empty line before its header and its lines.

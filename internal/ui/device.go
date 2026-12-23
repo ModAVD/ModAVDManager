@@ -272,6 +272,7 @@ func (s *server) captureSharedFrame(i int, e *shotEntry, shot *shotImage) ([]byt
 		cached = s.cachedSharedFrame(shot, id)
 		return cached != nil
 	})
+	defer frame.releasePixels()
 	if err != nil {
 		return nil, "", err
 	}
@@ -304,6 +305,7 @@ func (s *server) readSharedFrame(i int, e *shotEntry, format uint32, reusable fu
 		}
 		rotation, known := s.shotRotationFor(i, e)
 		if known && (!knownBefore || before != rotation) && attempt == 0 {
+			frame.releasePixels()
 			continue
 		}
 		angle := rotation.angle

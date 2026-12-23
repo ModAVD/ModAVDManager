@@ -179,8 +179,8 @@ func TestStrictEngine(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			spec, err := strictEngine(&avd.Instance{Index: 3, Engine: c.kind})
-			if root.CurrentPlatform().Linux() && c.want == "" {
-				c.want = avd.LinuxNextOnly
+			if root.CurrentPlatform().SDKEngine() == root.NextEngineName && c.want == "" {
+				c.want = avd.NextOnlyAdvice()
 			}
 			if c.want == "" {
 				if err != nil || spec.Kind != engine.Classic {
@@ -197,7 +197,7 @@ func TestStrictEngine(t *testing.T) {
 
 func TestSDKOps(t *testing.T) {
 	k := engine.Classic
-	if root.CurrentPlatform().Linux() {
+	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		if opsFor(k) != nil || opsFor("") != nil {
 			t.Fatal("unexpected default launcher")
 		}
@@ -247,7 +247,7 @@ func TestLauncherExe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if root.CurrentPlatform().Linux() {
+	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		if got := launcherExe(r, engine.Next); got != filepath.Join(r.EngineEmulatorDir(), "emulator") {
 			t.Fatal(got)
 		}
@@ -265,7 +265,7 @@ func TestLauncherExe(t *testing.T) {
 func TestSpecDataDisk(t *testing.T) {
 	k := engine.Classic
 	want := []string{userdataBacking, userdataOverlay}
-	if root.CurrentPlatform().Linux() {
+	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		k = engine.Next
 		want = []string{"userdata.img", "userdata.img.qcow2"}
 	}
@@ -290,14 +290,14 @@ func TestEngineCaps(t *testing.T) {
 			t.Errorf("engineCaps(%q).KeymapManage = %v, want %v", kind, got, want)
 		}
 	}
-	if root.CurrentPlatform().Linux() {
+	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		if classic.Known || classic.Boot || classic.Resume {
 			t.Fatalf("unexpected classic capabilities: %+v", classic)
 		}
 		if !next.Known || !next.Boot || !next.Resume || next.Clone || next.Bridge || next.PlayStore ||
 			next.KernelSU || next.GuestLibPatches || next.AppProxy || next.AppKeepalive ||
 			next.Diagnostics || next.GLES32 || next.Keymap || next.Disk != (EngineDiskCaps{}) {
-			t.Errorf("stock Linux capabilities = %+v", next)
+			t.Errorf("stock Next capabilities = %+v", next)
 		}
 	} else {
 		if !classic.Known || !classic.Clone || !classic.Boot || !classic.Resume || !classic.Bridge || !classic.PlayStore ||
@@ -349,7 +349,8 @@ func TestEngineCaps(t *testing.T) {
 	for _, k := range []engine.Kind{engine.Classic, engine.Next, engine.Unknown, "bogus"} {
 		cfg := avd.NewIni()
 		cfg.Set("target", "android-37.0")
-		cfg.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
+		spec, _ := engine.For(engine.Next)
+		cfg.Set("image.sysdir.1", spec.ImageSysdir)
 		bootable := requireBootableEngine(&avd.Instance{Index: 3, Engine: k, Config: cfg}) == nil
 		if got := engineCaps(k).Boot; got != bootable {
 			t.Errorf("engineCaps(%q).Boot = %v, but requireBootableEngine accepts = %v", k, got, bootable)
@@ -464,6 +465,43 @@ func writeMinimalAPK(t *testing.T, path, pkg string, versionCode uint32) []byte 
 }
 
 // ==================== instsettings_test.go ====================
+
+func TestCreateWarmPrefetch(t *testing.T) {
+	restart := StartOptions{creating: true, nextRestarted: true}
+	for _, tc := range []struct {
+		name, file, env string
+		opt             StartOptions
+		skip, enabled   bool
+	}{
+		{"ordinary", "", "", StartOptions{}, false, true},
+		{"ordinary restart", "", "", StartOptions{nextRestarted: true}, false, true},
+		{"first create or resume boot", "", "", StartOptions{creating: true}, false, true},
+		{"create restart", "", "", restart, true, true},
+		{"file on", "true", "", restart, false, true},
+		{"file off", "false", "", restart, false, false},
+		{"env on", "false", "1", restart, false, true},
+		{"env off", "true", "0", restart, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.file != "" {
+				if err := os.WriteFile(filepath.Join(dir, instsettings.FileName), []byte("[host]\ndata_prefetch = "+tc.file+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			settings, warnings := instsettings.Load(dir, func(k string) string {
+				if k == "MODAVD_DATA_PREFETCH" {
+					return tc.env
+				}
+				return ""
+			})
+			if len(warnings) != 0 || settings.DataPrefetch != tc.enabled || tc.opt.skipWarmPrefetch(settings) != tc.skip {
+				t.Fatalf("enabled=%v skip=%v warnings=%v", settings.DataPrefetch, tc.opt.skipWarmPrefetch(settings), warnings)
+			}
+		})
+	}
+}
+
 // allLines keeps every log line, info included.
 type allLines struct{ lines []string }
 
@@ -565,7 +603,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 		t.Fatal(err)
 	}
 	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	if err != nil || len(z.File) != 4+len(libs) {
+	if err != nil || len(z.File) != 5+len(libs) {
 		t.Fatalf("unexpected archive: %v", err)
 	}
 	read := func(name string) []byte {
@@ -593,12 +631,14 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 	profileHook, hadOldPrefix := strings.CutPrefix(afterLinker, want)
 	if !ok || !hadOldPrefix || !strings.Contains(profileHook, "case \" $(cat /proc/cmdline) \" in") ||
 		!strings.HasSuffix(profileHook, "\nesac\n") || !strings.Contains(profileHook, "modavd.model=pixel-11-pro") ||
+		!strings.Contains(profileHook, "label_primary_touch") ||
 		!strings.Contains(afterLinker, "\nload_balloon\n") ||
 		strings.Contains(script, "@ORDER@") || strings.Contains(script, nextPrintkWrite) ||
+		string(read(nextSEPolicyFile)) != nextSEPolicyRule ||
 		string(read("boot-completed.sh")) != nextBootCompleted || !strings.Contains(string(read("module.prop")), fmt.Sprintf("versionCode=%d\n", nextModuleVersion)) {
 		t.Fatal("incomplete or reordered module, or printk mixed into post-fs-data")
 	}
-	state := "installed\n" + string(read("module.prop")) + rec.FixSHA256 + "  linker64.alias\n"
+	state := "installed\n" + string(read("module.prop")) + rec.FixSHA256 + "  linker64.alias\n" + nextSEPolicySHA256 + "  " + nextSEPolicyFile + "\n"
 	for _, lib := range libs {
 		if !bytes.Equal(read(lib.Source.Name), lib.data) || strings.Count(script, lib.bindCommand()) != 1 ||
 			!strings.Contains(nextProbe, lib.Source.Name) || strings.Contains(string(read("boot-completed.sh")), lib.Source.Name) {
@@ -649,7 +689,7 @@ func TestNextLibraryPendingSwitch(t *testing.T) {
 	on := nextLibraryPlan(guestpatch.Options{NDKTable: true})
 	files := func(libs []nextLibrary) string {
 		var b strings.Builder
-		fmt.Fprintf(&b, "versionCode=%d\noriginal=%s\nalias=%s\n%s  linker64.alias\n", nextModuleVersion, rec.OrigSHA256, rec.FixSHA256, rec.FixSHA256)
+		fmt.Fprintf(&b, "versionCode=%d\noriginal=%s\nalias=%s\n%s  linker64.alias\n%s  %s\n", nextModuleVersion, rec.OrigSHA256, rec.FixSHA256, rec.FixSHA256, nextSEPolicySHA256, nextSEPolicyFile)
 		fmt.Fprintln(&b, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 		for _, lib := range libs {
 			fmt.Fprintf(&b, "%s  %s\n", lib.FixSHA256, lib.Source.Name)
@@ -667,7 +707,7 @@ func TestNextLibraryPendingSwitch(t *testing.T) {
 		if err != nil || !state.consoleQuiet || !state.hasLibraries(off) {
 			t.Fatalf("%s: lost live module state: %+v, %v", step, state, err)
 		}
-		if write := !state.nextBootMatches(rec, desired, noServices(t), nil, func() bool { return true }); write != wantWrite {
+		if write := !state.nextBootMatches(rec, desired, noServices(t), nil, func() bool { return true }, true); write != wantWrite {
 			t.Fatalf("%s: got write=%t, want %t", step, write, wantWrite)
 		}
 		if wantWrite {
@@ -774,8 +814,10 @@ func checkNextBootFailures(t *testing.T, script string) {
 	for path, body := range map[string]string{
 		"system/etc/berberis/cpuinfo.arm64.txt": "unknown template\n",
 		"proc/cpuinfo":                          "processor : 0\n",
+		"proc/cmdline":                          contract.NextMinitouchBootArg + "\n",
 		"proc/self/mountinfo":                   "unused\n",
 		"sys/bus/virtio/devices/virtio0/device": "0x0005\n",
+		"dev/input/.keep":                       "",
 	} {
 		dst := filepath.Join(dir, path)
 		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
@@ -787,14 +829,18 @@ func checkNextBootFailures(t *testing.T, script string) {
 	}
 	script = strings.NewReplacer(
 		"/apex/", "./apex/", "/system/", "./system/", "/proc/", "./proc/",
-		"/vendor/", "./vendor/", "/sys/", "./sys/", " > /dev/kmsg", " >> kmsg",
+		"/vendor/", "./vendor/", "/sys/", "./sys/", "/dev/input", "./dev/input", " > /dev/kmsg", " >> kmsg",
 	).Replace(script)
 	const fake = `insmod() { return 1; }
 sha256sum() { echo unknown; }
 mount() { exit 88; }
 chown() { exit 89; }
 `
-	cmd := exec.Command(sh, "-c", fake+script, "./post-fs-data.sh")
+	runScript := filepath.Join(dir, "post-fs-data.sh")
+	if err := os.WriteFile(runScript, []byte(fake+script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sh, "./post-fs-data.sh")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("post-fs-data: %v: %s", err, out)
@@ -804,7 +850,8 @@ chown() { exit 89; }
 		t.Fatal(err)
 	}
 	for _, message := range []string{"linker64 alias missing", "cpuinfo image changed",
-		"vulkan.ranchu.so skipped", "libndk_translation.so skipped", "virtio_balloon insmod failed"} {
+		"vulkan.ranchu.so skipped", "libndk_translation.so skipped", "virtio_balloon insmod failed",
+		"primary touch device not found"} {
 		if !bytes.Contains(log, []byte(message)) {
 			t.Fatalf("missing %q: %s", message, log)
 		}

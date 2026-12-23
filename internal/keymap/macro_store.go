@@ -10,10 +10,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
+	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
@@ -106,6 +109,69 @@ func ExportMacro(doc Document, id string) (Exchange, error) {
 
 func migrationPath(path string, version int, revision int64) string {
 	return fmt.Sprintf("%s.v%d-r%d.json", path, version, revision)
+}
+
+func backupRevision(s string) (int64, bool) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil && n > 0 && n <= MaxRevision && strconv.FormatInt(n, 10) == s
+}
+
+// MacroBackups lists candidates newest first. Decode only the selected
+// snapshot, so opening the picker never parses every historical document.
+func MacroBackups(r *root.Root, index int) ([]int64, error) {
+	if _, err := avd.Get(r, index); err != nil {
+		return nil, err
+	}
+	files, err := os.ReadDir(filepath.Dir(Path(r, index)))
+	if err != nil {
+		return nil, errs.Wrap(errs.Internal, err, "无法列出宏库备份")
+	}
+	revisions := []int64{}
+	for _, file := range files {
+		name, ok := strings.CutPrefix(file.Name(), FileName+".v2-r")
+		if !ok || !file.Type().IsRegular() {
+			continue
+		}
+		number, ok := strings.CutSuffix(name, ".json")
+		if n, valid := backupRevision(number); ok && valid {
+			revisions = append(revisions, n)
+		}
+	}
+	slices.Sort(revisions)
+	slices.Reverse(revisions)
+	return revisions, nil
+}
+
+// ExportBackupMacros only exposes the library. Importing it as copies uses
+// the normal upgrade confirmation, revision check and live window checks.
+func ExportBackupMacros(r *root.Root, index int, revision, id string) (Exchange, error) {
+	n, ok := backupRevision(revision)
+	if !ok {
+		return Exchange{}, errs.New(errs.InvalidArgument, "宏库备份版本号无效")
+	}
+	if _, err := avd.Get(r, index); err != nil {
+		return Exchange{}, err
+	}
+	unavailable := errs.New(errs.NotReady, "无法读取该版本的宏库备份，请重新选择")
+	path := migrationPath(Path(r, index), MacroVersion, n)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxBytes {
+		return Exchange{}, unavailable
+	}
+	f, err := root.OpenShared(path)
+	if err != nil {
+		return Exchange{}, unavailable
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return Exchange{}, unavailable
+	}
+	doc, err := DecodeDocument(io.LimitReader(f, MaxBytes+1))
+	if err != nil || doc.SchemaVersion != MacroVersion || doc.Revision != n {
+		return Exchange{}, unavailable
+	}
+	return ExportMacro(doc, id)
 }
 
 // Keep replacement selection metadata in the snapshot itself. It must

@@ -151,6 +151,30 @@ func darwinPackageVersion(dir, buildID string) string {
 	return fmt.Sprintf("%d.%d.%d", ma, mi, pa)
 }
 
+// Probe with the same SDK and private port as the report snapshot. No user
+// profile, ADB credentials or runtime directories in the workspace are needed.
+func darwinAccel(ctx context.Context, h Host, runtimeRoot *root.Root, core string) (RunResult, error) {
+	exe := filepath.Join(core, "emulator-check")
+	args := []string{"accel"}
+	if _, native := h.(*macHost); !native {
+		return h.Run(ctx, exe, args, 20*time.Second)
+	}
+	tmp, err := os.MkdirTemp("", "modavd-accel-")
+	if err != nil {
+		return RunResult{}, err
+	}
+	defer os.RemoveAll(tmp)
+	sdk := runtimeRoot.RuntimeSDK()
+	env := []string{
+		"HOME=" + tmp, "CFFIXED_USER_HOME=" + tmp, "TMPDIR=" + tmp + "/",
+		"ANDROID_SDK_HOME=" + tmp, "ANDROID_USER_HOME=" + tmp, "ANDROID_EMULATOR_HOME=" + tmp, "ANDROID_AVD_HOME=" + tmp,
+		"ANDROID_HOME=" + sdk, "ANDROID_SDK_ROOT=" + sdk, "ANDROID_EMU_ENABLE_CRASH_REPORTING=0",
+		"ANDROID_ADB_SERVER_PORT=" + strconv.Itoa(runtimeRoot.AdbServerPort()), "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+	}
+	result, err := macos.RunDiagnosticEnv(ctx, exe, args, 20*time.Second, env)
+	return RunResult{TimedOut: result.TimedOut, ExitCode: result.ExitCode, Stdout: result.Stdout, Stderr: result.Stderr}, err
+}
+
 func buildDarwinConfig(ctx context.Context, r *root.Root, h Host, instances []int, opt CollectOptions) *ConfigResult {
 	sanitize := darwinSanitizer(r.Dir)
 	res := &ConfigResult{VersionInfo: reportVersions(""), CPUs: []string{}, GPUs: []string{}, Instances: []ConfigInstance{}, EmulatorBuild: "读不到"}
@@ -198,9 +222,16 @@ func buildDarwinConfig(ctx context.Context, r *root.Root, h Host, instances []in
 	settings := readDarwinSettings(r)
 	if settings.runtime != nil {
 		runtimeRoot := settings.runtime
-		if props, err := readDarwinText(runtimeRoot.RuntimeSDK(), "emulator/source.properties", false); err == nil {
+		// Keep the core directory inside the no-follow portion of the read.
+		core := runtimeRoot.EngineEmulatorDir()
+		container := filepath.Dir(core)
+		propsPath := filepath.Join(filepath.Base(container), filepath.Base(core), "source.properties")
+		if props, err := readDarwinText(filepath.Dir(container), propsPath, false); err == nil {
 			_, values := root.ReadKeyValues(props, false)
 			res.EmulatorBuild = values["Pkg.BuildId"]
+			if values["Pkg.Path"] == root.StockPreviewPackage {
+				res.EmulatorBuild = strings.TrimPrefix(root.StockPreviewPackage, "emulators;")
+			}
 			if res.EmulatorBuild == "" {
 				res.EmulatorBuild = "读不到"
 			}
@@ -209,7 +240,7 @@ func buildDarwinConfig(ctx context.Context, r *root.Root, h Host, instances []in
 		} else {
 			res.Emulator = "组件版本读不到"
 		}
-		if check, err := h.Run(ctx, runtimeRoot.EmulatorExe(), []string{"-accel-check"}, 20*time.Second); err == nil {
+		if check, err := darwinAccel(ctx, h, runtimeRoot, core); err == nil {
 			if check.TimedOut {
 				res.Acceleration += "；模拟器检查超时"
 			} else {
@@ -441,7 +472,7 @@ func collectDarwin(ctx context.Context, r *root.Root, h Host, opt CollectOptions
 	progress("正在收集：macOS / CPU / 内存 / HVF / Metal")
 	available := darwinInstances(r)
 	config := buildDarwinConfig(ctx, r, h, available, opt)
-	lines := []string{config.Text}
+	lines := []string{proxyTypeSummary(), config.Text}
 	lines = append(lines, opt.selectionSummary(available)...)
 	if drive, err := h.Drive(r.Dir); err == nil {
 		lines = append(lines, fmt.Sprintf("实例所在卷：%s，剩余 %s / 共 %s", drive.Format, formatSize(float64(drive.Free)), formatSize(float64(drive.Total))))
@@ -452,7 +483,7 @@ func collectDarwin(ctx context.Context, r *root.Root, h Host, opt CollectOptions
 	}
 	if settings.runtime != nil {
 		progress("正在收集：组件版本")
-		for _, component := range append(root.DarwinComponents(), root.PlayStoreComponent()) {
+		for _, component := range root.DarwinComponents() {
 			name := filepath.Join(component.Target, "source.properties")
 			data, err := readDarwinText(settings.runtime.RuntimeSDK(), name, false)
 			if err != nil {

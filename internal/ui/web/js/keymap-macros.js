@@ -68,7 +68,24 @@ function chooseMacros({ macros = [], profiles = [] }, capacity) {
   });
 }
 
-export function openMacroLibrary({ saved, viewport, copyName, download, confirmChange, writable, releaseWritable, save }) {
+function chooseBackup(revisions) {
+  if (!revisions.length) throw new Error(t('没有回退前的 v2 备份。'));
+  if (revisions.length === 1) return revisions[0];
+  return new Promise(resolve => {
+    const versions = h('select', { class: 'input' }, revisions.map(revision =>
+      h('option', { value: revision, text: t('版本 {revision}', { revision }) })));
+    let selected;
+    const ok = btn('btn btn-primary', t('打开备份'), () => {
+      selected = versions.value;
+      dialog.close();
+    });
+    const dialog = openDialog({ title: t('从备份取回宏'), actions: { ok },
+      body: h('div', { class: 'dlg-body keymap-profiles' }, h('label', null, t('回退前的 v2 备份'), versions)) });
+    dialog.onClose.push(() => resolve(selected));
+  });
+}
+
+export function openMacroLibrary({ saved, viewport, copyName, download, confirmChange, path, writable, releaseWritable, save }) {
   const doc = { ...structuredClone(saved), schemaVersion: 2 };
   doc.macros ||= [];
   delete doc.replacementBackup;
@@ -109,6 +126,11 @@ export function openMacroLibrary({ saved, viewport, copyName, download, confirmC
   const convert = btn('btn btn-secondary', t('提取连续点按…'), () => run(() => extract({ profiles: doc.profiles })));
   convert.hidden = !saved.profiles.some(p => p.bindings.some(b => b.action.type === 'sequence'));
   const importFile = btn('btn btn-secondary', t('导入宏…'), () => external.click());
+  const recover = btn('btn btn-secondary', t('从备份取回…'), () => run(async () => {
+    const backups = path + '/macro-backups';
+    const revision = await chooseBackup(await api.get(backups));
+    if (revision) await extract(await api.get(backups + '/' + revision));
+  }));
   const create = btn('btn btn-secondary', t('新建宏'), () => {
     if (macro && !valid()) return;
     insert({ name: t('新建宏'), viewport, mode: 'once', reentry: 'ignore', onPress: [newStep()] });
@@ -154,7 +176,7 @@ export function openMacroLibrary({ saved, viewport, copyName, download, confirmC
   const offline = h('p', { class: 'dlg-sub' });
   const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
   const fields = h('fieldset', { class: 'keymap-profiles' },
-    h('div', { class: 'keymap-actions macro-toolbar' }, picker, create, importFile, external, convert, copy, remove), body, notice);
+    h('div', { class: 'keymap-actions macro-toolbar' }, picker, create, importFile, external, recover, convert, copy, remove), body, notice);
   const ctl = openDialog({ title: t('宏库'), cls: 'dlg-keymap-macros',
     beforeClose: () => !ctl.busy && (committed || !dirty() || confirmChange(t('放弃未保存的宏和绑定修改？'), t('放弃修改'))),
     body: h('div', { class: 'dlg-body' }, fields, error, offline),
@@ -201,7 +223,7 @@ export function openMacroLibrary({ saved, viewport, copyName, download, confirmC
     notice.textContent = '';
     picker.replaceChildren(...doc.macros.map(m => h('option', { value: m.id, text: m.name })));
     picker.disabled = copy.disabled = remove.disabled = !macro;
-    create.disabled = importFile.disabled = convert.disabled = doc.macros.length >= 128;
+    create.disabled = importFile.disabled = recover.disabled = convert.disabled = doc.macros.length >= 128;
     if (!macro) {
       editor = null;
       body.replaceChildren(h('p', { class: 'dlg-sub', text: t('宏库为空。可新建宏或从文件提取宏。') }));

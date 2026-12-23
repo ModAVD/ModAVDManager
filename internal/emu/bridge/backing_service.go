@@ -198,7 +198,9 @@ func (s BackingService) Rebase(ctx context.Context, repair Disk) error {
 		return err
 	}
 	if free < uint64(fi.Size())+emudisk.CompactSpaceSlack {
-		return errs.Newf(errs.PrecheckFailed, "修正 %s 需要 %s 空闲空间（含临时副本），请腾出空间再开机", repair.Overlay, emudisk.GiB(fi.Size()+emudisk.CompactSpaceSlack))
+		return errs.WithBootResult(
+			errs.Newf(errs.PrecheckFailed, "修正 %s 需要 %s 空闲空间（含临时副本），请腾出空间再开机", repair.Overlay, emudisk.GiB(fi.Size()+emudisk.CompactSpaceSlack)),
+			errs.BootResultPrecheckDisk)
 	}
 	tmp, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {

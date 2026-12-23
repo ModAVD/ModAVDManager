@@ -124,6 +124,9 @@ func (m *Manager) instance(i int) (*avd.Instance, error) {
 	if !root.ValidIndex(i) {
 		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		return m.macNextInstance(i)
+	}
 	in, err := avd.Get(m.Root, i)
 	if err == nil && !in.VisibleOnHost() {
 		return nil, errs.New(errs.Unsupported, avd.LinuxNextOnly)
@@ -139,7 +142,7 @@ func (m *Manager) engineOptions() []EngineOption {
 	var out []EngineOption
 	for _, k := range []engine.Kind{engine.Next} {
 		if spec, ok := engine.For(k); ok && engine.Offered(spec) {
-			out = append(out, EngineOption{Kind: string(k), EngineCaps: engineCaps(k)})
+			out = append(out, EngineOption{Kind: string(k), EngineCaps: engineCaps(k), DataEncryptionOption: avd.DataEncryptionConfigurable(k)})
 		}
 	}
 	return out

@@ -83,7 +83,7 @@ func (b *NextBridgePair) Valid() bool {
 }
 
 func (s ModuleFiles) MatchesBridge(r LinkerAliasRecord, libs []Library, b *NextBridgePair, services ServicePayload) bool {
-	if s.Version != strconv.Itoa(NextModuleVersion) || !s.VerifiedLinker(r) ||
+	if s.Version != strconv.Itoa(NextModuleVersion) || !s.VerifiedLinker(r) || s.SEPolicy != NextSEPolicySHA256 ||
 		len(s.BridgeFiles) != 5 || s.BridgeFiles[NextShimPath] != b.ShimSHA || s.BridgeFiles[NextGatePath] != b.GateSHA {
 		return false
 	}

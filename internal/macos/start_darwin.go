@@ -179,7 +179,7 @@ func darwinLaunchError(exe string, err error) error {
 func StartDetached(exe string, args []string, opt StartOptions) (Process, error) {
 	abs, err := darwinResolveExe(exe)
 	if err != nil {
-		return Process{}, darwinLaunchError(exe, err)
+		return Process{}, errs.BeforeStart(darwinLaunchError(exe, err))
 	}
 	cmd := exec.Command(abs, args...)
 	cmd.Dir = opt.Dir
@@ -190,7 +190,7 @@ func StartDetached(exe string, args []string, opt StartOptions) (Process, error)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	input, err := os.Open(os.DevNull)
 	if err != nil {
-		return Process{}, darwinLaunchError(abs, err)
+		return Process{}, errs.BeforeStart(darwinLaunchError(abs, err))
 	}
 	defer input.Close()
 	output := opt.Output
@@ -199,17 +199,17 @@ func StartDetached(exe string, args []string, opt StartOptions) (Process, error)
 		if path == "" {
 			path = os.DevNull
 		} else if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return Process{}, darwinLaunchError(abs, err)
+			return Process{}, errs.BeforeStart(darwinLaunchError(abs, err))
 		}
 		output, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 		if err != nil {
-			return Process{}, darwinLaunchError(abs, err)
+			return Process{}, errs.BeforeStart(darwinLaunchError(abs, err))
 		}
 		defer output.Close()
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, output
 	if err := cmd.Start(); err != nil {
-		return Process{}, darwinLaunchError(abs, err)
+		return Process{}, errs.BeforeStart(darwinLaunchError(abs, err))
 	}
 	// Do not reap before reading creation time: even a very short lived child is
 	// still ours as a zombie, so its PID cannot already identify an unrelated one.
@@ -232,9 +232,10 @@ type darwinSpawnRequest struct {
 }
 
 type darwinSpawnReply struct {
-	PID     uint32 `json:"pid,omitempty"`
-	Created uint64 `json:"created,omitempty"`
-	Error   string `json:"error,omitempty"`
+	NotStarted bool   `json:"not_started,omitempty"`
+	PID        uint32 `json:"pid,omitempty"`
+	Created    uint64 `json:"created,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // StartOrphan runs the existing __spawn protocol in a short lived helper. It
@@ -244,33 +245,33 @@ type darwinSpawnReply struct {
 // An empty helper falls back to StartDetached.
 func StartOrphan(exe string, args []string, opt StartOptions, helperPath string) (Process, error) {
 	if opt.Output != nil {
-		return Process{}, errs.New(errs.Internal, "StartOrphan 只能用 OutputPath 指定输出文件")
+		return Process{}, errs.BeforeStart(errs.New(errs.Internal, "StartOrphan 只能用 OutputPath 指定输出文件"))
 	}
 	if helperPath == "" {
 		return StartDetached(exe, args, opt)
 	}
 	abs, err := darwinResolveExe(exe)
 	if err != nil {
-		return Process{}, darwinLaunchError(exe, err)
+		return Process{}, errs.BeforeStart(darwinLaunchError(exe, err))
 	}
 	req := darwinSpawnRequest{Exe: abs, Args: args, Dir: opt.Dir, OutputPath: opt.OutputPath}
 	if req.Dir == "" {
 		req.Dir = filepath.Dir(abs)
 	} else if req.Dir, err = filepath.Abs(req.Dir); err != nil {
-		return Process{}, darwinLaunchError(abs, err)
+		return Process{}, errs.BeforeStart(darwinLaunchError(abs, err))
 	}
 	if req.OutputPath != "" {
 		if req.OutputPath, err = filepath.Abs(req.OutputPath); err != nil {
-			return Process{}, darwinLaunchError(abs, err)
+			return Process{}, errs.BeforeStart(darwinLaunchError(abs, err))
 		}
 	}
 	encoded, err := json.Marshal(req)
 	if err != nil {
-		return Process{}, darwinLaunchError(abs, err)
+		return Process{}, errs.BeforeStart(darwinLaunchError(abs, err))
 	}
 	reader, writer, err := os.Pipe()
 	if err != nil {
-		return Process{}, darwinLaunchError(abs, err)
+		return Process{}, errs.BeforeStart(darwinLaunchError(abs, err))
 	}
 	defer reader.Close()
 	cmd := exec.Command(helperPath, SpawnHelperArg, string(encoded))
@@ -279,7 +280,7 @@ func StartOrphan(exe string, args []string, opt StartOptions, helperPath string)
 	cmd.Stdout, cmd.Stderr = writer, writer
 	if err := cmd.Start(); err != nil {
 		writer.Close()
-		return Process{}, darwinLaunchError(abs, err)
+		return Process{}, errs.BeforeStart(darwinLaunchError(abs, err))
 	}
 	writer.Close()
 	helper, helperKnown := startedProcess(uint32(cmd.Process.Pid))
@@ -326,7 +327,7 @@ func StartOrphan(exe string, args []string, opt StartOptions, helperPath string)
 	}
 	var reply darwinSpawnReply
 	if line.err != nil || len(line.line) > 1<<16 || json.Unmarshal([]byte(line.line), &reply) != nil ||
-		(reply.Error == "" && (reply.PID == 0 || reply.Created == 0)) {
+		(reply.Error == "" && (reply.NotStarted || reply.PID == 0 || reply.Created == 0)) {
 		return failed(errors.New("中转进程没有正常回报"))
 	}
 	if reply.PID != 0 && reply.Created != 0 {
@@ -338,7 +339,13 @@ func StartOrphan(exe string, args []string, opt StartOptions, helperPath string)
 	select {
 	case err := <-waited:
 		if reply.Error != "" {
-			return Process{}, errs.New(errs.LaunchFailed, reply.Error)
+			failure := errs.New(errs.LaunchFailed, reply.Error)
+			// SpawnHelperMain exits 1 for a structured launch failure.
+			var exit *exec.ExitError
+			if reply.NotStarted && reply.PID == 0 && reply.Created == 0 && errors.As(err, &exit) && exit.ExitCode() == 1 {
+				return Process{}, errs.BeforeStart(failure)
+			}
+			return Process{}, failure
 		}
 		if err != nil {
 			return failed(fmt.Errorf("中转进程退出失败: %w", err))
@@ -385,17 +392,17 @@ func SpawnHelperMain(args []string, stdout *os.File) int {
 		return json.NewEncoder(stdout).Encode(rep) == nil
 	}
 	if len(args) != 1 {
-		reply(darwinSpawnReply{Error: fmt.Sprintf("中转进程要一个 JSON 参数，收到 %d 个", len(args))})
+		reply(darwinSpawnReply{NotStarted: true, Error: fmt.Sprintf("中转进程要一个 JSON 参数，收到 %d 个", len(args))})
 		return 1
 	}
 	var req darwinSpawnRequest
 	if err := json.Unmarshal([]byte(args[0]), &req); err != nil || req.Exe == "" {
-		reply(darwinSpawnReply{Error: "中转进程的 JSON 参数无效或没有要启动的程序"})
+		reply(darwinSpawnReply{NotStarted: true, Error: "中转进程的 JSON 参数无效或没有要启动的程序"})
 		return 1
 	}
 	p, err := StartDetached(req.Exe, req.Args, StartOptions{Dir: req.Dir, OutputPath: req.OutputPath})
 	if err != nil {
-		reply(darwinSpawnReply{Error: errs.As(err).Message})
+		reply(darwinSpawnReply{Error: errs.As(err).Message, NotStarted: errs.DidNotStart(err)})
 		return 1
 	}
 	if !reply(darwinSpawnReply{PID: p.PID, Created: p.Created}) {

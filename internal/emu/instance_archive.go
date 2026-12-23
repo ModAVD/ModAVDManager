@@ -60,10 +60,6 @@ func archiveLocalPath(file string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	v := filepath.VolumeName(p)
-	if root.CurrentPlatform().Windows() && (len(v) != 2 || v[1] != ':' || strings.Contains(p[len(v):], ":") || !filepath.IsLocal(strings.TrimLeft(p[len(v):], `/\`))) {
-		return "", reject
-	}
 	if !instancearchive.LocalArchiveDir(p) {
 		return "", reject
 	}
@@ -140,6 +136,10 @@ func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progre
 		if !known || k != engine.Next || in.Config.Value("abi.type") != spec.GuestABI || !in.NextPlay() || in.Config.Value("target") != spec.TargetAPI || !strings.EqualFold(filepath.Clean(in.Config.Value("image.sysdir.1")), filepath.Clean(spec.ImageSysdir)) {
 			return nil, empty, errs.New(errs.Unsupported, "只支持导出使用原版 Google Play 镜像的新引擎实例")
 		}
+		mode, e := dataEncryptionMode(meta)
+		if e != nil {
+			return nil, empty, e
+		}
 		reg, e := avd.ReadIni(avd.IniPath(m.Root, i))
 		if e != nil {
 			return nil, empty, e
@@ -169,7 +169,7 @@ func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progre
 		settings := instancearchive.Settings{
 			Title: in.Title, MemoryMB: mem, CPU: cpu, FPS: in.FPS(),
 			Resolution: in.Resolution(), DPI: avd.DPIMeta(meta), Orientation: in.Orientation(),
-			DataGB: size, Manual: !avd.DataDiskAutoMeta(meta), DataEncryption: avd.DataEncryptionMeta(meta),
+			DataGB: size, Manual: !avd.DataDiskAutoMeta(meta), DataEncryption: mode,
 			Initialized: contract.JSONTruthy(meta.Get("initialized")),
 		}
 		_, e = avd.ConfigForArchivedInstance(i, spec, archiveOptions(settings))
@@ -279,7 +279,7 @@ func (m *Manager) ImportInstance(ctx context.Context, file, title string, progre
 func (m *Manager) nextArchiveIndex() (int, error) {
 	occupied := map[int]bool{}
 	for i := 0; i <= root.MaxIndex; i++ {
-		if m.Root.HasInstanceMeta(i) {
+		if m.Root.HasInstanceMeta(i) || instancearchive.StageOccupied(avd.Dir(m.Root, i)) {
 			occupied[i] = true
 		}
 	}

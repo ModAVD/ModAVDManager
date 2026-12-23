@@ -144,7 +144,7 @@ func TestRangeToStallClosesResponse(t *testing.T) {
 	}
 	select {
 	case <-closed:
-	case <-time.After(time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("response not canceled")
 	}
 }

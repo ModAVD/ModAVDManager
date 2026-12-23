@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -184,8 +185,7 @@ func RunLogcatCaptureWithLimit(args []string, stderr io.Writer, limit int64, new
 		return 1
 	}
 	defer os.Remove(s.CaptureStatePath(i))
-	inst, _ := s.Instance(i)
-	diagnosticOnly := inst.NextPlay()
+	inst, _ := s.instanceOf(i)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -201,12 +201,11 @@ func RunLogcatCaptureWithLimit(args []string, stderr io.Writer, limit int64, new
 			s.log().Warnf("实例 %d 不起重复采集: %v", i, err)
 			return 0
 		}
-		policy := s.DiagnosticPolicy(i)
-		if diagnosticOnly && !policy.Enabled {
-			return 0
-		}
-		if _, err := s.ApplyDiagnosticGuest(ctx, i); err != nil {
-			s.log().Warnf("实例 %d 客体日志缓冲区设置失败: %v", i, err)
+		policy, _ := s.EffectiveDiagnosticPolicy(i, inst, &q)
+		if inst == nil || inst.Engine != engine.Next || s.NextDiagnosticsAvailable(inst, &q) {
+			if _, err := s.ApplyDiagnosticGuest(ctx, i); err != nil {
+				s.log().Warnf("实例 %d 客体日志缓冲区设置失败: %v", i, err)
+			}
 		}
 		w, err := NewLogcatWriter(r.LogsDir(), i, limit, func() { s.PruneLogs(i) })
 		if err != nil {
@@ -235,8 +234,8 @@ func RunLogcatCaptureWithLimit(args []string, stderr io.Writer, limit int64, new
 				case <-captureCtx.Done():
 					return
 				case <-ticker.C:
-					current := s.DiagnosticPolicy(i)
-					if current != policy || CaptureServerChanged(&observedServer, s.serverProcess()) {
+					current, _ := s.EffectiveDiagnosticPolicy(i, inst, &q)
+					if current.Enabled != policy.Enabled || current.Since != policy.Since || CaptureServerChanged(&observedServer, s.serverProcess()) {
 						stopCapture()
 						return
 					}

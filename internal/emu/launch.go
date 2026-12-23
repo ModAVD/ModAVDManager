@@ -7,6 +7,7 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/ksu"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,6 +54,9 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	if err := m.prepareBridgeBackings(ctx, inst); err != nil {
+		if errs.CodeOf(err) == errs.PrecheckFailed && errs.BootResultOf(err) == "" {
+			return nil, errs.WithBootResult(err, errs.BootResultPrecheckDiskBacking)
+		}
 		return nil, err
 	}
 	if missing := precheck.MissingFor(m.Root, k); len(missing) > 0 {
@@ -178,7 +182,16 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
-	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) {
+	digitalis := launchWithDigitalis(inst, settings)
+	if !digitalis && settings.NextTranslator == "digitalis" && spec.Process == engine.LinuxNextProcess {
+		m.Log.Warnf("实例 %d 未启用 Digitalis，请使用 Google Play 镜像并在 modavd.toml 中显式开启 KernelSU", i)
+	}
+	if digitalis {
+		if err := ksu.CheckDigitalis(m.Root.EngineEmulatorDir()); err != nil {
+			return nil, errs.Wrap(errs.NotReady, err, "Digitalis 组件校验失败："+err.Error()).WithAdvice(digitalisAdvice)
+		}
+	}
+	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) || digitalis {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
 			return nil, err
@@ -213,6 +226,9 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
 	o.NextDeviceProfile = inst.DeviceProfile()
+	if digitalis {
+		o.NextDigitalis = ksu.DigitalisDigest
+	}
 	o.NextHostComposerOff = settings.NextHostComposer == "off"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
 	o.NextBalloon = m.nextBalloonEnabled(settings, ramdisk)
@@ -221,6 +237,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	} else {
 		span.End("omitted")
 	}
+	o.NextMinitouch = m.nextMinitouchEnabled(modules, settings, ramdisk)
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
 		return nil, err
@@ -254,6 +271,12 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 // pinned "on" cannot add a device the packaged QEMU does not support.
 func (m *Manager) nextBalloonEnabled(settings instsettings.Settings, ramdisk string) bool {
 	return ramdisk != "" && settings.NextBalloon == "on" && m.Root.NextBalloonSupported()
+}
+
+// Only the Play KernelSU modavd module loads the scoped touch SELinux policy
+// and relabels the primary touchscreen node during post-fs-data.
+func (m *Manager) nextMinitouchEnabled(modules bool, settings instsettings.Settings, ramdisk string) bool {
+	return modules && ramdisk != "" && settings.NextKernelSU != "off" && settings.NextMinitouch == "on"
 }
 
 func insertLauncherArgs(args []string, extra ...string) []string {
@@ -291,6 +314,9 @@ func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o h
 // startEmulator binds the private ADB environment and existing runner to this launch.
 func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, newStop func() bool,
 	spawn func(string, []string, host.StartOptions) (host.Process, error)) (host.Process, error) {
+	if plan.engine.Runtime().Process == engine.DarwinNextProcess {
+		spawn = m.macNextSpawn(ctx, i, m.admitMacNext, spawn)
+	}
 	return hostlaunch.Spawn(ctx, m.Root, i, hostlaunch.SpawnPlan{
 		Engine: plan.engine, Args: plan.args, Env: plan.env, LogPath: plan.logPath,
 	}, hostlaunch.SpawnEffects{

@@ -83,6 +83,7 @@ type Updater struct {
 	// test hooks
 	githubAPI, mirrorAPI string
 	httpClient           *http.Client
+	apiWait              func(context.Context, time.Duration) error
 	stallTimeout         time.Duration
 	scan                 func(programs bool) ([]processUse, error)
 	localOperation       bool // offline updates do not open saved credentials
@@ -270,6 +271,9 @@ func (u *Updater) latest(ctx context.Context, st *Status) (*release, error) {
 		if err == nil {
 			return r, nil
 		}
+		if cause := ctx.Err(); cause != nil {
+			return nil, errs.Wrap(errs.Canceled, cause, "已取消")
+		}
 		mirrorErr = err
 	}
 	r, err := u.githubLatest(ctx)
@@ -452,6 +456,9 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 			base = &local
 		}
 		r, err := u.mirrorLatest(ctx, set.CDK(), base)
+		if cause := ctx.Err(); err != nil && cause != nil {
+			return nil, errs.Wrap(errs.Canceled, cause, "已取消")
+		}
 		var me *mirrorError
 		switch {
 		case err == nil && r.url != "" && newer(r):
@@ -629,13 +636,15 @@ func versionLess(a, b string) bool {
 	return false
 }
 
+var diskFree = host.DiskFree // tests replace it
+
 func (u *Updater) checkSpace() error { return u.checkSpaceExtra(0) }
 
 func (u *Updater) checkSpaceExtra(extra int64) error {
 	if u.nativeUpdates() {
 		return u.nativeCheckSpace()
 	}
-	free, err := host.DiskFree(u.Root.Dir)
+	free, err := diskFree(u.Root.Dir)
 	if err != nil || free >= uint64(minFreeBytes+extra) {
 		return nil
 	}
@@ -647,7 +656,7 @@ func (u *Updater) checkSpaceExtra(extra int64) error {
 }
 
 func (u *Updater) checkCopyDiskSpace(extra int64) error {
-	free, err := host.DiskFree(u.Root.Dir)
+	free, err := diskFree(u.Root.Dir)
 	if err == nil && free < uint64(extra+(8<<20)) {
 		return errs.Newf(errs.PrecheckFailed, "%s 剩余空间不足，保留经典引擎还需约 %.0f MB，请先清理", filepath.VolumeName(u.Root.Dir), float64(extra)/(1<<20))
 	}
