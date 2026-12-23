@@ -18,6 +18,7 @@ func RunWindowCapabilityProbe(ctx context.Context, exe string, env []string, out
 	cmd.Dir = filepath.Dir(exe)
 	cmd.Env = env
 	host.HideConsoleCmd(cmd)
+	cmd.SysProcAttr.HideWindow = true
 	cmd.Stdout = output
 	cmd.Stderr = io.Discard
 	return cmd.Run()
