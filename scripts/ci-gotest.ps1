@@ -39,6 +39,11 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $OutputEncoding = $utf8
 [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
 
+function Write-GoOutput([string]$Text) {
+    if ($Group) { $Text = $Text -replace '(?m)^(?=[^\r\n])', "[$Group] " }
+    Write-Host -NoNewline $Text
+}
+
 # Runs `go test -json @GoArgs` and returns what happened. Output is printed as it would be without -json.
 function Invoke-GoTestJson {
     param([string[]]$GoArgs, [string]$JsonFile)
@@ -64,14 +69,14 @@ function Invoke-GoTestJson {
             if (-not $e -or -not $e.ContainsKey('Action')) {
                 # not a test event (go command message, stderr): show it as it is
                 $st.NonJson++
-                Write-Host $text
+                Write-GoOutput "$text`n"
                 return
             }
             $pkg = [string]$e['Package']
             $test = [string]$e['Test']
             $key = "$pkg|$test"
             switch ($e['Action']) {
-                'build-output' { Write-Host -NoNewline ([string]$e['Output']) }
+                'build-output' { Write-GoOutput ([string]$e['Output']) }
                 'build-fail' { }
                 'run' { if (-not $st.Running.ContainsKey($pkg)) { $st.Running[$pkg] = [Collections.Generic.HashSet[string]]::new() }; [void]$st.Running[$pkg].Add($test) }
                 'output' {
@@ -97,16 +102,16 @@ function Invoke-GoTestJson {
                     $st.PkgTimes.Add([pscustomobject]@{ Pkg = $pkg; Elapsed = $elapsed })
                     $pkgLines = if ($st.PkgOut.ContainsKey($pkg)) { @($st.PkgOut[$pkg]) } else { @() }
                     if ($action -ne 'fail') {
-                        foreach ($l in $pkgLines) { if ($l -match '^(ok|\?)\s') { Write-Host -NoNewline $l } }
+                        foreach ($l in $pkgLines) { if ($l -match '^(ok|\?)\s') { Write-GoOutput $l } }
                         return
                     }
                     $mine = @($st.Failed | Where-Object { $_.Pkg -eq $pkg })
                     foreach ($t in $mine) {
                         $k = "$pkg|$($t.Test)"
-                        if ($st.TestOut.ContainsKey($k)) { Write-Host -NoNewline (($st.TestOut[$k]) -join '') }
+                        if ($st.TestOut.ContainsKey($k)) { Write-GoOutput (($st.TestOut[$k]) -join '') }
                     }
                     $pkgText = $pkgLines -join ''
-                    Write-Host -NoNewline $pkgText
+                    Write-GoOutput $pkgText
                     $unfinished = $st.Running.ContainsKey($pkg) -and $st.Running[$pkg].Count -gt 0
                     if ($e.ContainsKey('FailedBuild') -or $unfinished -or $mine.Count -eq 0 -or $pkgText -match 'panic: |test timed out|fatal error: |\[build failed\]|\[setup failed\]') {
                         $st.PkgFail.Add($pkg)
@@ -164,22 +169,31 @@ if ($ParallelEmu) {
     $all = @(go list @Packages)
     if ($LASTEXITCODE -ne 0 -or $all -cnotcontains $emu -or $all.Count -lt 2) { throw 'Unexpected package list' }
     # Stable by name, even for newly added tests. The complementary -skip covers examples and fuzz seeds as well.
-    $tests = @(go test -list '^Test' $emu | Where-Object { $_ -cmatch '^Test\w*$' })
-    if ($LASTEXITCODE -ne 0 -or !$tests) { throw 'Cannot list emu tests' }
-    $half = $tests | Where-Object { [Security.Cryptography.SHA256]::HashData($utf8.GetBytes($_))[0] % 2 -eq 0 }
+    $tests = @(go test -list '^Test' $emu | Where-Object { $_ -cmatch '^Test\w*$' } | Sort-Object -Unique -CaseSensitive)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot list emu tests' }
+    $half = @($tests | Where-Object { [Security.Cryptography.SHA256]::HashData($utf8.GetBytes($_))[0] % 2 -eq 0 })
     $pattern = '^(' + ($half -join '|') + ')$'
+    $other = @($all | Where-Object { $_ -cne $emu })
+    # Reserve room under CreateProcessW's 32,767 characters for Go, the test binary and their flags.
+    if (!$half.Count -or $half.Count -eq $tests.Count -or $pattern.Length -gt 24000 -or ($other -join ' ').Length -gt 24000) {
+        Write-Warning "Empty partition or long argument list (pattern: $($pattern.Length) chars). Running unsharded."
+        $ParallelEmu = $false
+    }
+}
+if ($ParallelEmu) {
     $groups = @(
         @{ Name = 'emu-1'; Args = @('-run', $pattern, $emu) }
         @{ Name = 'emu-2'; Args = @('-skip', $pattern, $emu) }
-        @{ Name = 'other'; Args = @($all | Where-Object { $_ -cne $emu }) }
+        @{ Name = 'other'; Args = $other }
     )
     $entry = $PSCommandPath
     $parts = @($groups | ForEach-Object -ThrottleLimit 3 -Parallel {
         & $using:entry -Group $_.Name -Packages $_.Args -JsonDir $using:JsonDir -Timeout $using:Timeout
     })
     if ($parts.Count -ne $groups.Count) { throw 'Missing Go test results' }
+    $failedGroups = @($parts | Where-Object { $_.ExitCode -ne 0 })
     $first = @{
-        ExitCode = [int][bool]($parts.ExitCode -ne 0)
+        ExitCode = [int]($failedGroups.Count -gt 0)
         Failed = @(foreach ($part in $parts) { $part.Failed })
         PkgFail = @(foreach ($part in $parts) { $part.PkgFail })
         Times = @(foreach ($part in $parts) { $part.Times })

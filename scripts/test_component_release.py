@@ -366,7 +366,9 @@ class ReleaseTest(unittest.TestCase):
             ([], (False, False, False)),
             (["README.md", "changelog.d/a.fix.md"], (True, True, False)),
             (["internal/emu/a_test.go", "README.md"], (False, False, True)),
-            (["scripts/test_a.py", "scripts/test_b.mjs", "README.md"], (False, False, True)),
+            (["scripts/test_a.py", "scripts/test_b.mjs", "README.md"], (False, True, True)),
+            (["scripts/test_a.py", "b_linux_test.go"], (False, True, True)),
+            (["scripts/test_a.py", "b_darwin_test.go"], (False, False, True)),
             (["scripts/test_a.py", "common.go"], (False, False, False)),
             (["scripts/nested/test_a.py"], (False, False, False)),
             (["scripts/test_a.ps1"], (False, False, False)),
@@ -395,6 +397,17 @@ class ReleaseTest(unittest.TestCase):
             self.assertTrue(ci_scope.scope(["other/assets/guide.md"], patterns)["docs_only"])
             self.assertTrue(ci_scope.scope(["pkg/extras/doc_test.go"], patterns)["tests_only"])
 
+    def test_quoted_and_unrecognized_embeds_stay_local_to_the_package(self):
+        self.file("pkg/files.go", 'package files\n//go:embed "all:two words" `more files/*.md`\n')
+        self.file("other/files.go", 'package other\n//go:embed assets/[a-z]*\n')
+        self.commit("more embedded inputs")
+        with cwd(self.repo):
+            patterns = ci_scope.embed_patterns("HEAD")
+        for path in ("pkg/two words/notes.md", "pkg/more files/one.md", "other/assets/notes.md", "other/README.md"):
+            self.assertFalse(any(ci_scope.scope([path], patterns).values()), path)
+        for path in ("pkg/readme.md", "other-docs/assets/notes.md", "docs/guide.md"):
+            self.assertTrue(ci_scope.scope([path], patterns)["docs_only"], path)
+
     def test_scope_uses_both_sides_of_a_move_and_ignores_base_drift(self):
         self.file("common.go", "package main\n")
         self.commit("shared code")
@@ -412,6 +425,8 @@ class ReleaseTest(unittest.TestCase):
             self.commit("unrelated")
             self.git("merge", "--quiet", "--no-ff", "-m", "merge", "topic")
             self.assertEqual(ci_scope.changed_paths(pr, False), paths)
+            self.assertEqual(ci_scope.changed_paths(pr, True), paths + ["other.go"])
+            pr["base"]["sha"] = "0" * 40
             self.assertEqual(ci_scope.changed_paths(pr, True), [])
             pr["base"]["sha"] = self.git("rev-parse", "HEAD^1")
             self.assertEqual(ci_scope.changed_paths(pr, True), paths + ["other.go"])
