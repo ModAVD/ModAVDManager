@@ -26,6 +26,48 @@
 
 便携测试根的 `sdk/emulator` 提供 SDK 工具，`sdk/engine-next` 提供启动器、加速检查和 QEMU。两者同级，嵌套会破坏 Google 资源签名。原生工作区由 `WithProgram` 绑定工作区外的同级程序目录，工作区的 `sdk` 只放平台工具和系统镜像。缺少引擎或 SDK 工具时按固定版本重新装配，`components fetch --engine next` 只能补齐 adb 和 P37。
 
-`create` 在无头初始化后同步关机。`start` 默认无头，拒绝 `--window`。每轮启动先固定目录、程序和端口，再依次记录 `intent`、`launching`、`bound`、`ready`。私有 ADB 服务需指向同一客体，Android 和包管理器均就绪后才发布成功。超时后可再次执行 `start` 接管。原生工作区不会派生只知道根路径的开机守护，客体自行重启后须重新执行 `start`。
+`create` 在无头初始化后同步关机。`start` 默认无头，仅在[绑定独立窗口](#macos-独立窗口)后支持 `--window`。每轮启动先固定目录、程序和端口，再依次记录 `intent`、`launching`、`bound`、`ready`。私有 ADB 服务需指向同一客体，Android 和包管理器均就绪后才发布成功。超时后可再次执行 `start` 接管。原生工作区不会派生只知道根路径的开机守护，客体自行重启后须重新执行 `start`。
 
 `stop` 复核身份并通过脚本端口执行 `sync`，重新核对开机标识，记录 `draining` 后才发送 `emu kill`。启动器、QEMU、运行记录、锁和本轮三个端口全部释放后才删除租约。私有服务可留给同工作区的其他实例。证据不足会保留占用，不支持 `--force`。不要手动删除运行锁或租约。
+
+## macOS 独立窗口
+
+Apple Silicon 原生 cgo 构建可以显式绑定 Core 的 `NextDisplay.app`。将 `MODAVD_NEXT_DISPLAY` 设为相对于 CLI 程序目录的包名或子路径。未绑定、缺包或验签失败时保留无头模式。正式签名要求同一团队的 Developer ID Application，CLI 与窗口标识依次为 `org.modavd.manager.cli`、`org.modavd.NextDisplay.lab`。
+
+开发时，先在可信的隔离根中完成两个产物的 ad-hoc 签名，再从两者所在的程序目录运行以下示例。清单保存在系统用户临时根的 `mv.peer.<label>`，仅本人可读写。每次重新构建后需要重新生成。只传短标签，禁止把摘要、令牌或路径用作标签。
+
+```sh
+umask 077
+export MODAVD_NEXT_DISPLAY=NextDisplay.app
+label=$(python3 -B -I - <<'PYTHON'
+from pathlib import Path
+import os, re, secrets, subprocess
+root = Path(subprocess.check_output(["getconf", "DARWIN_USER_TEMP_DIR"], text=True).strip()).resolve()
+assert root.is_relative_to("/private/var/folders") and root.stat().st_uid == os.getuid()
+def digest(name):
+    data = subprocess.check_output(["codesign", "-d", "--verbose=4", name], stderr=subprocess.STDOUT)
+    return re.search(rb"(?m)^CDHash=([0-9a-f]{40})$", data)[1]
+pair = digest("./modavd") + b"\n" + digest("NextDisplay.app") + b"\n"
+label = secrets.token_hex(8)
+with (root / ("mv.peer." + label)).open("xb") as f:
+    f.write(pair)
+print(label)
+PYTHON
+) && export MODAVD_NEXT_PEER_MANIFEST="$label"
+./modavd --json help start
+./modavd --json start 0 --window
+./modavd --json status 0
+```
+
+`cmd/modavd-macos` 可在调用 CLI 时传入同一组绑定。检查 `--json help start` 中 `data.commands[]` 的 `name == "start"` 项，在 `options[].flag` 中找到 `--window` 才启用窗口操作。
+
+| 调用 | 行为和结果 |
+| --- | --- |
+| `start <i> --window` | 无头启动或接管，验证进程、租约、开机 ID 与发现记录，再通过 NSWorkspace 打开窗口。已有授权时只查询和激活。成功时 `data.instance.window=true`，`window_pid` 是窗口进程。 |
+| `start <i> --headless` | 保持原有无头启动方式，不关闭已有窗口。 |
+| `status <i>`、`list` | 读取 `data.window` 或 `data.instances[].window`。值表示当前开机有可核验的活动授权，暂时隐藏仍为真。 |
+| `window <i> show\|hide\|detach` | 显示或新开、暂时隐藏、关闭窗口。关窗和分离都不关机。 |
+| `start <i> --window --launch <包名>`、`play <i> <包名> [--wait]` | 在 `Active` 后才打开应用。`play` 单独报告客体应用的 `data.game.window`，值为 `drawn`、`timeout` 或 `unavailable`。 |
+| `stop <i>` | 先向匹配会话发 `Revoke`。失联时跳过，继续原有核验和同步流程。仍禁用 `--force`。 |
+
+`window_protocol=1` 使用私有 Unix socket，每次连接都用审计令牌和代码签名双向鉴权。首次交接只发送一次凭据和一个只读心跳 FD。控制进程退出后，独立的 `/bin/cat -u` 只转发固定的开机 ID 输出流。输入按进程和开机标识隔离，断流或 3 秒无有效心跳时关闭窗口。需要保留清单供后续命令验证。所有会话关闭后删除自己创建的清单并取消两个环境变量。

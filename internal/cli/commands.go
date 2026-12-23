@@ -1932,6 +1932,13 @@ func runWindow(c *cmdCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess && strings.EqualFold(c.inv.pos[1], "detach") {
+		m, err := c.mgr()
+		if err != nil {
+			return nil, err
+		}
+		return m.Detach(c.ctx, i)
+	}
 	var visible bool
 	switch strings.ToLower(c.inv.pos[1]) {
 	case "show":
