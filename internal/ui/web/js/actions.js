@@ -178,8 +178,9 @@ async function run(i, kind, body, onErr = toastError) {
 let onStartQueued;
 export function setOnStartQueued(fn) { onStartQueued = fn; }
 
-// the manager boots with the window only (the server makes it so); there is no restart and no headless boot here
-export const start = i => queueStart(i, {});
+// 开机 shows the emulator's window, 后台开机 (bare) does not; how it runs cannot be changed while it runs, and there is no
+// restart here
+export const start = (i, bare = false) => queueStart(i, bare ? { headless: true } : {});
 export const play = (i, launch) => queueStart(i, { launch, game: true });
 async function queueStart(i, body) {
   const inst = instance(i);

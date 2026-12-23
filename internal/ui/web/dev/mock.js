@@ -1213,7 +1213,7 @@ async function handle(url, init) {
   }
   if (act === 'start') {
     if (busyJob) return errResp('busy', `ModAVD 实例 ${i} ${busyJob.kind === 'stop' ? '正在关机' : '正在开机或做开机后设置'}`, '等它做完再试');
-    // the manager boots with the window only; one running headless is not adopted (no switch while it runs)
+    // one running headless is not adopted (no switch while it runs)
     if (inst.running && !inst._.win) return errResp('busy', `ModAVD 实例 ${i} 正以无头方式运行，运行中不能换成带窗口`, `先关机再换：modavd stop ${i}，再 modavd start ${i} --window`);
     if (inst.status === 'online') {
       const j = newJob('start', i);
@@ -1222,7 +1222,7 @@ async function handle(url, init) {
       return json(j, 202);
     }
     const j = newJob(act, i);
-    startSeq(inst, j, true);
+    startSeq(inst, j, !body.headless);
     return json(j, 202);
   }
   if (act === 'stop') {

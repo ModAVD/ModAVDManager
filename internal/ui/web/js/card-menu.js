@@ -1,5 +1,6 @@
 // The menu behind 更多操作 on a card and a list row, until the panel on the right takes its entries over. What the card's own
-// buttons do (开机, 关机, 继续新建, 取消; 打开文件夹 and 删除 while they are there) is not repeated here.
+// buttons do (开机, 关机, 继续新建, 取消; 打开文件夹 and 删除 while they are there) is not repeated here. 后台开机, the start
+// without a window, is only here (the maintainer on 12-23).
 
 import { t } from './i18n.js';
 import { T } from './copy.js';
@@ -68,8 +69,10 @@ export function menuItems(c) {
   // (ModAVD/ModAVD#352). 强制关机 stays open then; a stop that we, the command line or another process run keeps it
   // grey. A job of this page other than a start would only get busy back, so it keeps it grey too.
   const selfClosing = v.key === 'stopping' && inst.closing_itself === true && (!v.kind || v.kind === 'start');
-  // no 带窗口开机 (开机 is with the window), no 重启 and no 显示 / 隐藏窗口: the manager never switches how an instance runs
+  // no 重启 and no 显示 / 隐藏窗口: the manager never switches how an instance runs
   return [
+    // where the card's button is 开机 or 重新开机
+    onCard('start') && (!inst.bridge_recovery || inst.bridge_retry) && { label: T.act.bare, icon: 'monitorOff', title: T.card.bareWhy, run: () => A.start(i, true) },
     // while it has to be put back before a start, the main button does it
     (inst.bridge_recovery ? inst.bridge_retry || !onCard('start') : inst.engine === 'next' && inst.bridge && inst.bridge !== 'off') && can(inst, 'bridge') &&
       { label: inst.engine === 'next' ? T.menu.bridgeOff : T.menu.bridgeBack, icon: 'refresh',

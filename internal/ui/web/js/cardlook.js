@@ -205,5 +205,6 @@ export function look(inst, v, { gate = null, shot = '', now = Date.now() } = {})
   // an instance that has never been started: the first boot sets it up, which takes longer
   const first = !why && !inst.initialized && !inst.creation ? T.card.first : '';
   return { st: 'off', word: T.st.off, sun: 'power', screen: why ? '' : 'start', screenWhy: why || first,
-    power: { act: 'start', text: T.act.boot, icon: 'power', go: true, off: !!why, why: why || first }, show: noView };
+    power: { act: 'start', text: T.act.boot, icon: 'power', go: true, off: !!why, why: why || first },
+    show: noView };
 }

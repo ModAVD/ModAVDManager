@@ -4,8 +4,8 @@
 // One server manages one root. Every request must carry our own Host (127.0.0.1 or localhost with our port), so a
 // DNS-rebound name never reaches the API; /api/* also needs the login cookie and, unless GET, our own Origin. Long
 // operations (create, start, stop, install, disk-compact) run as jobs and report through the event stream (/api/events). The manager
-// boots instances with their window only and has no restart: headless boots, and switching between the two, are not
-// its to do (the CLI boots headless; a running instance is never switched).
+// boots instances with their window, or without one when the request says so (headless), and has no restart; a running
+// instance is never switched between the two.
 //
 // Lifetime: the server exits once its window is gone (the browser app process it started exited, or no event stream has
 // been connected for IdleExit) and the running jobs are done. With the tray icon (Options.Tray, bosskey.go) it stays
@@ -407,7 +407,7 @@ func Run(ctx context.Context, opt Options) error {
 		if opt.Start.Launch != "" {
 			launch = &opt.Start.Launch
 		}
-		if _, err := s.startInstanceJob(opt.Start.Index, launch, false); err != nil {
+		if _, err := s.startInstanceJob(opt.Start.Index, launch, false, false); err != nil {
 			s.log.Errorf("按命令行要求开实例 %d，管理器没有受理: %v", opt.Start.Index, err)
 			startErr = &StartRefusedError{Index: opt.Start.Index, Err: err}
 		}

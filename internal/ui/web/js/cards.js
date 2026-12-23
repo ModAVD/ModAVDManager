@@ -272,6 +272,9 @@ function updateCard(c, inst) {
   c.umark.hidden = !engines || !inst.engine || inst.engine === 'next';
   c.kmark.hidden = !inst.kernelsu;
   c.hmark.hidden = !(inst.running && inst.window === false && v.key !== 'creating');
+  const bare = v.key === 'starting' ? T.card.bareBoot : T.card.bare;
+  attr(c.hmark, 'title', bare);
+  attr(c.hmark, 'aria-label', bare);
   const proxy = can(inst, 'appProxy') ? markOf(inst) : null;
   c.pmark.hidden = !proxy;
   if (proxy) {

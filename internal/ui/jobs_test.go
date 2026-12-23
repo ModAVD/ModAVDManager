@@ -287,7 +287,7 @@ func TestCanceledJobKeepsPartialResult(t *testing.T) {
 	}
 }
 
-// TestStartWithWindowAndFailedJob: the manager boots with the window only (no headless option, no restart, no
+// TestStartWithWindowAndFailedJob: the manager boots with the window unless the request says headless (no restart, no
 // showing or hiding windows); emu's error becomes the job's.
 func TestStartWithWindowAndFailedJob(t *testing.T) {
 	h := newHarness(t, nil)
@@ -302,6 +302,15 @@ func TestStartWithWindowAndFailedJob(t *testing.T) {
 	if len(starts) != 1 || !starts[0].Window || starts[0].Headless {
 		t.Fatalf("start options %+v", starts)
 	}
+	expect(t, h.do("POST", "/api/instances/4/start", `{"headless":true}`), http.StatusAccepted, &j)
+	h.waitJob(j.ID, stateIs(stateDone))
+	h.f.mu.Lock()
+	last := h.f.starts[len(h.f.starts)-1]
+	h.f.mu.Unlock()
+	if last.Window || !last.Headless {
+		t.Fatalf("headless start options %+v", last)
+	}
+	expectError(t, h.do("POST", "/api/instances/4/start", `{"headless":true,"game":true,"launch":"com.example.app"}`), http.StatusUnprocessableEntity, errs.Unsupported)
 	expectError(t, h.do("POST", "/api/instances/3/start", `{"window":false}`), http.StatusBadRequest, errs.Usage)
 	expectError(t, h.do("POST", "/api/instances/3/restart", `{}`), http.StatusNotFound, errs.NotFound)
 	expectError(t, h.do("POST", "/api/instances/3/window", `{"visible":true}`), http.StatusNotFound, errs.NotFound)

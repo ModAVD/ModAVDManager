@@ -123,6 +123,18 @@ test('ordinary force stop does not opt into canceling creation', async () => {
   assert.notEqual(h.requests[0].body.cancel_create, true);
 });
 
+test('开机 asks for the window, 后台开机 in the menu for none', async () => {
+  const h = await settingsHarness({ realActions: true, running: false, post: () => ({ id: 'j2', kind: 'start', state: 'running', index: 4 }) });
+  const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
+  c.power.dispatch('click');
+  await turn();
+  const bare = h.cards.menuItems(c).filter(Boolean)[0];
+  assert.deepEqual([bare.label, bare.title, bare.disabled], ['后台开机', '开机，但不显示模拟器窗口', undefined]);
+  bare.run();
+  await turn();
+  assert.deepEqual(h.requests.filter(r => r.method === 'POST').map(r => [r.path, r.body]), [['/api/instances/3/start', {}], ['/api/instances/3/start', { headless: true }]]);
+});
+
 test('关机 on the card asks the server to wait, 强制关机 in the menu does not', async () => {
   const h = await settingsHarness({ realActions: true, post: () => ({ id: 'j2', kind: 'stop', state: 'running', index: 3 }) });
   const online = { ...h.inst, status: 'online', running: true };
@@ -1111,8 +1123,9 @@ test('card screen: one button, decoration inside; 更多 does not repeat the but
   assert.equal(tip(s.screen), null);
   h.patchCard(s, { ...h.inst, status: 'online', running: true, initialized: false });
   assert.equal(tip(s.screen), null);
-  // every power action is one of the card's two buttons in both views, and the menu does not have it a second time
-  const labels = inst => h.cards.menuItems({ acts: {}, i: 3, inst }).filter(Boolean).map(x => x.label);
+  // every power action is one of the card's two buttons in both views, and the menu does not have it a second time; the
+  // start without a window is in the menu, where the button is 开机 or 重新开机
+  const labels = (inst, acts = {}) => h.cards.menuItems({ acts, i: 3, inst }).filter(Boolean).map(x => x.label);
   const failedBoot = { ...h.inst, status: 'offline', running: false };
   const cases = [
     [{ ...h.inst, status: 'online', running: true }, 'stop-soon', '关机', []],
@@ -1129,7 +1142,8 @@ test('card screen: one button, decoration inside; 更多 does not repeat the but
       h.patchCard(c, inst);
       assert.equal(c.acts.power, act, text);
       assert.equal(c.power.textContent, text);
-      const menu = labels(inst);
+      const menu = labels(inst, c.acts);
+      assert.equal(menu.includes('后台开机'), act === 'start', `${view} ${text}`);
       for (const twice of ['开机', '重新开机', '关机', '继续新建', '重试初始化', '取消新建']) assert.ok(!menu.includes(twice), `${view} ${text}: ${twice}`);
     }
   }

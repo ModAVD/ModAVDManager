@@ -313,8 +313,8 @@ func (s *server) handleClone(w http.ResponseWriter, r *http.Request) {
 	}))
 }
 
-// handleStart boots an instance with its window: the manager starts no headless ones (only the CLI does). One already
-// running headless is not adopted (emu: no switch while it runs).
+// handleStart boots an instance, with its window unless {"headless": true} asks for none. One that runs already keeps the
+// way it runs (emu: no switch while it runs).
 //
 // {"launch": "<package>[/<activity>]"} also opens that app once the instance is up (emu.StartOptions.Launch); a bad
 // name is 400 before any job, an app that cannot be opened is in the result's app, the job still done.
@@ -324,13 +324,14 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Launch *string `json:"launch"`
-		Game   bool    `json:"game"`
+		Launch   *string `json:"launch"`
+		Game     bool    `json:"game"`
+		Headless bool    `json:"headless"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	s.respondJob(w)(s.startInstanceJob(i, body.Launch, body.Game))
+	s.respondJob(w)(s.startInstanceJob(i, body.Launch, body.Game, body.Headless))
 }
 
 // HeadlessHost reports whether the Linux manager has no display for either
@@ -359,8 +360,8 @@ func startOptions(launch *string, game, supported, headless bool) (emu.StartOpti
 
 // startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
 // an empty name is a bad name like any other, not "none").
-func (s *server) startInstanceJob(i int, launch *string, game bool) (jobView, error) {
-	opt, err := startOptions(launch, game, emu.GameSessionsSupported(), HeadlessHost())
+func (s *server) startInstanceJob(i int, launch *string, game, headless bool) (jobView, error) {
+	opt, err := startOptions(launch, game, emu.GameSessionsSupported(), headless || HeadlessHost())
 	if err != nil {
 		return jobView{}, err
 	}
