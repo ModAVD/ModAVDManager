@@ -1,0 +1,4 @@
+# Android 17 translator revisions shared by the Bionic and glibc builds.
+# Both come from DigitalisX64/platform_frameworks_libs_binary_translation.
+digitalis_base=1f1efae4697b24d363b6d8589aa47030a98552f0
+digitalis_candidate=293807044be2ea9d714d6dd3a14dde50cddaf584

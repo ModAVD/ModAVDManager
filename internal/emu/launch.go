@@ -7,6 +7,7 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/ksu"
 	"slices"
 	"strconv"
 	"strings"
@@ -178,7 +179,16 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
-	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) {
+	digitalis := launchWithDigitalis(inst, settings)
+	if !digitalis && settings.NextTranslator == "digitalis" && spec.Process == engine.LinuxNextProcess {
+		m.Log.Warnf("实例 %d 未启用 Digitalis，请使用 Google Play 镜像并在 modavd.toml 中显式开启 KernelSU", i)
+	}
+	if digitalis {
+		if err := ksu.CheckDigitalis(m.Root.EngineEmulatorDir()); err != nil {
+			return nil, errs.Wrap(errs.NotReady, err, "Digitalis 组件校验失败："+err.Error()).WithAdvice(digitalisAdvice)
+		}
+	}
+	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) || digitalis {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
 			return nil, err
@@ -213,6 +223,9 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
 	o.NextDeviceProfile = inst.DeviceProfile()
+	if digitalis {
+		o.NextDigitalis = ksu.DigitalisDigest
+	}
 	o.NextHostComposerOff = settings.NextHostComposer == "off"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
 	o.NextBalloon = m.nextBalloonEnabled(settings, ramdisk)

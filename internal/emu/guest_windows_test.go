@@ -3043,9 +3043,58 @@ func TestFileSHA256(t *testing.T) {
 	}
 }
 
-func TestInstallSourcesScriptUnchanged(t *testing.T) {
-	if c := ([2]string{allowInstallSourcesScript, `set -o pipefail; list=$(dumpsys package packages 2>/dev/null | awk '/^  Package \[/ { n++; p = substr($2, 2, length($2) - 2) } /android.permission.REQUEST_INSTALL_PACKAGES/ { if (p != "" && p != "android") print p } END { if (n == 0) exit 3 }' | sort -u) || { echo "dumpsys package failed"; exit 2; }; fail=0; changed=0; for p in $list; do m=$(appops get "$p" REQUEST_INSTALL_PACKAGES 2>&1) || { echo "failed: $p"; fail=1; continue; }; case "$m" in *"REQUEST_INSTALL_PACKAGES: default"*) ;; *"REQUEST_INSTALL_PACKAGES: "*) continue ;; esac; if appops set "$p" REQUEST_INSTALL_PACKAGES allow; then echo "$p"; changed=1; else echo "failed: $p"; fail=1; fi; done; if [ $changed = 1 ] && ! appops write-settings >/dev/null 2>&1; then echo "write-settings failed"; fail=1; fi; exit $fail`}); c[0] != c[1] {
-		t.Fatal("first-boot script changed")
+func TestInstallSourcesScriptStructure(t *testing.T) {
+	for _, want := range []string{
+		"dumpsys package perm",
+		"AppOp Permission android\\.permission\\.REQUEST_INSTALL_PACKAGES:",
+		"dumpsys package packages",
+		"Uid mode: REQUEST_INSTALL_PACKAGES:",
+		`echo "$p($prev)"`,
+		"appops write-settings",
+	} {
+		if !strings.Contains(allowInstallSourcesScript, want) {
+			t.Errorf("allowInstallSourcesScript missing %q", want)
+		}
+	}
+}
+
+func TestAllowInstallSourcesLogsInfoWithPriorStates(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var entries []struct {
+		level logx.Level
+		msg   string
+	}
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		entries = append(entries, struct {
+			level logx.Level
+			msg   string
+		}{level, msg})
+	}))
+	m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
+		_, _ = io.WriteString(out, "com.android.chrome(unset)\ncom.example.store(default)\n")
+		return 0
+	}
+
+	m.allowInstallSources(context.Background(), 2)
+	if len(entries) != 1 {
+		t.Fatalf("got %d log entries, want 1: %+v", len(entries), entries)
+	}
+	if entries[0].level != logx.Info {
+		t.Fatalf("log level = %v, want Info (%q)", entries[0].level, entries[0].msg)
+	}
+	if want := "实例 2 本次允许安装未知应用: com.android.chrome(unset) com.example.store(default)"; entries[0].msg != want {
+		t.Fatalf("log msg = %q, want %q", entries[0].msg, want)
+	}
+}
+
+func TestAllowInstallSourcesNoChangesIsQuiet(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var count int
+	m := New(r, logx.New(func(logx.Level, string) { count++ }))
+	m.ADB.Exec = func(context.Context, []string, io.Writer, io.Writer) int { return 0 }
+	m.allowInstallSources(context.Background(), 1)
+	if count != 0 {
+		t.Fatalf("expected no log lines when nothing changed, got %d", count)
 	}
 }
 

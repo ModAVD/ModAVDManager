@@ -13,7 +13,6 @@ import (
 )
 
 // Auto means stock on Linux, even when the optional files have been installed.
-// Returning to the system profile must also remove the guest ramdisk override.
 func stockProfileOptIn(in *avd.Instance, settings instsettings.Settings) bool {
 	return in.NextPlay() && in.Engine.Runtime().Setup == engine.SetupStock &&
 		!settings.Unreadable() && !settings.Invalid(instsettings.KeyNextKernelSU) &&
@@ -50,27 +49,48 @@ func (m *Manager) deviceProfilesAvailable(in *avd.Instance) bool {
 	return true
 }
 
-func (m *Manager) prepareStockProfile(ctx context.Context, in *avd.Instance) (bool, error) {
+const digitalisAdvice = "请检查 engine-next/digitalis 下的组件，或将 next_translator 改为 google 后冷启动"
+
+func launchWithDigitalis(in *avd.Instance, settings instsettings.Settings) bool {
+	return stockProfileOptIn(in, settings) && in.Engine.Runtime().Process == engine.LinuxNextProcess &&
+		!settings.Invalid(instsettings.KeyNextTranslator) && settings.Source(instsettings.KeyNextTranslator) == instsettings.File &&
+		settings.NextTranslator == "digitalis"
+}
+
+func (m *Manager) prepareStockModules(ctx context.Context, in *avd.Instance, settings instsettings.Settings) (bool, error) {
 	profile, dir, err := m.nextKernelSU()
 	if err != nil {
 		return false, err
 	}
 	g := m.guestIO(ctx, in.Index)
-	restart, err := ksu.EnsureStockProfile(ksu.GuestIO{Shell: g.shell, ADB: g.adb}, profile, dir, ksuTraceOf(bootTiming(ctx)))
+	guest := ksu.GuestIO{Shell: g.shell, ADB: g.adb}
+	trace := ksuTraceOf(bootTiming(ctx))
+	var restart bool
+	if launchWithDigitalis(in, settings) {
+		restart, err = ksu.EnsureDigitalis(guest, profile, dir, trace, m.Root.EngineEmulatorDir())
+		if err != nil {
+			return false, errs.Wrap(errs.LaunchFailed, err, "Digitalis 未就绪："+err.Error()).WithAdvice(digitalisAdvice)
+		}
+	}
+	if !launchWithProfile(in, settings) {
+		return restart, nil
+	}
+	profileRestart, err := ksu.EnsureStockProfile(guest, profile, dir, trace)
 	if err != nil {
 		return false, errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error())
 	}
-	if restart {
+	if profileRestart {
 		return true, nil
 	}
 	selected, ok := avd.LookupDeviceProfile(in.DeviceProfile())
 	if !ok || !m.bootModelMatches(ctx, in, selected) {
 		return false, errs.Newf(errs.LaunchFailed, "实例 %d：Android 未应用所选机型 %s，请检查 KernelSU 或恢复默认后冷启动", in.Index, in.DeviceProfile())
 	}
-	return false, nil
+	return restart, nil
 }
 
 const profileRestartReason = "linux-device-profile"
+const digitalisRestartReason = "linux-digitalis"
 
 // The Preview launcher may still own the console briefly after QEMU exits.
 // Allow it to finish. The regular launch preflight remains authoritative
