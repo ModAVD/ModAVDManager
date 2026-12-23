@@ -352,6 +352,7 @@ def main():
         p = sub.add_parser(action)
         if action == "assemble":
             p.add_argument("--incoming", type=Path, required=True)
+            p.add_argument("--preview", action="store_true")
         p.add_argument("--version", required=True)
         p.add_argument("--commit", required=True)
         p.add_argument("--previous", required=False, default="")
@@ -397,7 +398,7 @@ def main():
                         and (folder / name).is_file() and not (folder / name).is_symlink(), "invalid platform artifact")
                 (folder / name).rename(args.assets / name)
         assemble(args.assets, args.version, args.commit, states, hashes, existing=args.action == "publish", builder=builder_pin(repo))
-        preview = os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+        preview = args.action == "assemble" and args.preview
         body = (notes(repo, args.previous, args.commit) + "\n\n" + platform_notes(states, preview) + "\n").encode()
         if args.action == "assemble":
             args.notes.write_bytes(body)

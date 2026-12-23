@@ -361,10 +361,15 @@ class ReleaseTest(unittest.TestCase):
                 self.assertFalse(saved.info)
 
     def test_pr_scope(self):
+        patterns = ci_scope.embed_patterns("HEAD")
         for paths, expected in [
             ([], (False, False, False)),
             (["README.md", "changelog.d/a.fix.md"], (True, True, False)),
             (["internal/emu/a_test.go", "README.md"], (False, False, True)),
+            (["scripts/test_a.py", "scripts/test_b.mjs", "README.md"], (False, False, True)),
+            (["scripts/test_a.py", "common.go"], (False, False, False)),
+            (["scripts/nested/test_a.py"], (False, False, False)),
+            (["scripts/test_a.ps1"], (False, False, False)),
             (["a_windows.go", "b_linux_test.go"], (False, True, False)),
             (["a_windows_test.go"], (False, True, True)),
             (["a_linux.go", "go.mod"], (False, False, False)),
@@ -375,10 +380,20 @@ class ReleaseTest(unittest.TestCase):
             (["a_darwin.go"], (False, False, False)),
         ]:
             with self.subTest(paths=paths):
-                flags = ci_scope.scope(paths)
+                flags = ci_scope.scope(paths, patterns)
                 self.assertEqual((flags["docs_only"], flags["skip_macos"], flags["tests_only"]), expected)
         self.assertIn("omitted from preview", r.platform_notes(dict.fromkeys(r.PLATFORMS, "skipped"), preview=True))
         self.assertIn("manual retry", r.platform_notes(dict.fromkeys(r.PLATFORMS, "skipped")))
+
+    def test_scope_follows_new_go_embed_directives(self):
+        self.file("pkg/files.go", "package files\n//go:embed all:assets extras/*.md generated/*_test.go\n")
+        self.commit("new embedded inputs")
+        with cwd(self.repo):
+            patterns = ci_scope.embed_patterns("HEAD")
+            for path in ("pkg/assets/nested/guide.md", "pkg/extras/doc.md", "pkg/generated/x_windows_test.go"):
+                self.assertFalse(any(ci_scope.scope([path], patterns).values()), path)
+            self.assertTrue(ci_scope.scope(["other/assets/guide.md"], patterns)["docs_only"])
+            self.assertTrue(ci_scope.scope(["pkg/extras/doc_test.go"], patterns)["tests_only"])
 
     def test_scope_uses_both_sides_of_a_move_and_ignores_base_drift(self):
         self.file("common.go", "package main\n")
@@ -390,7 +405,7 @@ class ReleaseTest(unittest.TestCase):
         pr = {"head": {"sha": self.git("rev-parse", "HEAD")}, "base": {"sha": base}}
         with cwd(self.repo):
             paths = ["common.go", "foo_windows_test.go"]
-            self.assertEqual(ci_scope.changed_paths(pr, True), paths)
+            self.assertEqual(ci_scope.changed_paths(pr, True), [])
             self.assertEqual(ci_scope.changed_paths(pr, False), [])
             self.git("switch", "-q", "main")
             self.file("other.go", "package main\n")
@@ -398,6 +413,8 @@ class ReleaseTest(unittest.TestCase):
             self.git("merge", "--quiet", "--no-ff", "-m", "merge", "topic")
             self.assertEqual(ci_scope.changed_paths(pr, False), paths)
             self.assertEqual(ci_scope.changed_paths(pr, True), [])
+            pr["base"]["sha"] = self.git("rev-parse", "HEAD^1")
+            self.assertEqual(ci_scope.changed_paths(pr, True), paths + ["other.go"])
             self.assertEqual(ci_scope.changed_paths({"head": {"sha": base}}, False), [])
 
     def test_workflow_permission_boundary(self):
@@ -408,6 +425,9 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("needs.validate.outputs.channel == 'release'", publish)
         self.assertIn("needs.windows.result == 'success'", publish)
         self.assertIn("needs.assemble.result == 'success'", publish)
+        self.assertIn("scripts/ci_scope.py --preview", before)
+        self.assertIn("if: steps.scope.outputs.tests_only != 'true'", before)
+        self.assertNotIn("--preview", publish)
         self.assertIn("!cancelled()", publish)
         self.assertIn("name: release-assembled", publish)
         self.assertIn("name: preview-macos-manager-reuse", before)

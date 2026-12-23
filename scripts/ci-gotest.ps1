@@ -16,6 +16,8 @@
     Subtests are matched by their top-level test name.
   - The raw `-json` stream of both runs is kept in -JsonDir for the artifact; the step summary lists the slowest tests
     of -SlowPackage and the slowest packages.
+  - With -ParallelEmu, run the Windows suite in three processes. Only the first runs are parallel. The parent
+    applies the same retry policy and writes one summary, keeping each process's JSON stream separate.
 #>
 [CmdletBinding()]
 param(
@@ -25,10 +27,13 @@ param(
     [string]$SummaryPath = $env:GITHUB_STEP_SUMMARY,
     [string]$AllowlistPath = (Join-Path $PSScriptRoot 'ci-retry-allowlist.txt'),
     [string]$SlowPackage = 'internal/emu',
-    [int]$Top = 20
+    [int]$Top = 20,
+    [switch]$ParallelEmu,
+    [Parameter(DontShow)][ValidateSet('emu-1', 'emu-2', 'other')][string]$Group
 )
 
 $ErrorActionPreference = 'Continue'
+$PSNativeCommandUseErrorActionPreference = $false
 $utf8 = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $utf8
 $OutputEncoding = $utf8
@@ -42,7 +47,6 @@ function Invoke-GoTestJson {
         PkgOut   = @{}                                  # package -> package-level output lines
         TestOut  = @{}                                  # "pkg|test" -> output lines
         Running  = @{}                                  # package -> HashSet of tests started and not finished
-        Started  = @{}                                  # top-level test -> wall clock at the run event
         Failed   = [Collections.Generic.List[object]]::new()      # @{ Pkg; Test } in the order they failed
         PkgFail  = [Collections.Generic.List[string]]::new()      # packages that failed in a way that is never rerun
         Times    = [Collections.Generic.List[object]]::new()      # @{ Pkg; Test; Elapsed }
@@ -50,6 +54,7 @@ function Invoke-GoTestJson {
         NonJson  = 0
     }
     $writer = [IO.StreamWriter]::new($JsonFile, $false, $utf8)
+    $writer.NewLine = "`n"
     try {
         & go test -json @GoArgs 2>&1 | ForEach-Object {
             $text = if ($_ -is [Management.Automation.ErrorRecord]) { $_.ToString() } else { [string]$_ }
@@ -68,11 +73,7 @@ function Invoke-GoTestJson {
             switch ($e['Action']) {
                 'build-output' { Write-Host -NoNewline ([string]$e['Output']) }
                 'build-fail' { }
-                'run' {
-                    if (-not $st.Running.ContainsKey($pkg)) { $st.Running[$pkg] = [Collections.Generic.HashSet[string]]::new() }
-                    [void]$st.Running[$pkg].Add($test)
-                    if ($e.Time -and -not $test.Contains('/')) { $st.Started[$key] = [datetimeoffset]$e.Time }
-                }
+                'run' { if (-not $st.Running.ContainsKey($pkg)) { $st.Running[$pkg] = [Collections.Generic.HashSet[string]]::new() }; [void]$st.Running[$pkg].Add($test) }
                 'output' {
                     if ($test) {
                         if (-not $st.TestOut.ContainsKey($key)) { $st.TestOut[$key] = [Collections.Generic.List[string]]::new() }
@@ -86,11 +87,6 @@ function Invoke-GoTestJson {
                     $action = $e['Action']
                     $elapsed = if ($e.ContainsKey('Elapsed')) { [double]$e['Elapsed'] } else { 0.0 }
                     if ($test) {
-                        # Go's parent Elapsed excludes time spent waiting for t.Parallel children.
-                        if ($e.Time -and $st.Started.ContainsKey($key)) {
-                            $elapsed = ([datetimeoffset]$e.Time - $st.Started[$key]).TotalSeconds
-                            $st.Started.Remove($key)
-                        }
                         if ($st.Running.ContainsKey($pkg)) { [void]$st.Running[$pkg].Remove($test) }
                         if ($action -ne 'fail') { $st.TestOut.Remove($key) }
                         if ($action -eq 'fail') { $st.Failed.Add([pscustomobject]@{ Pkg = $pkg; Test = $test }) }
@@ -126,7 +122,7 @@ function Invoke-GoTestJson {
 }
 
 function Add-Summary([string]$Text) {
-    if ($SummaryPath) { Add-Content -LiteralPath $SummaryPath -Value $Text -Encoding utf8 }
+    if ($SummaryPath) { [IO.File]::AppendAllText($SummaryPath, $Text.Replace("`r`n", "`n") + "`n", $utf8) }
 }
 
 function Get-TopLevel([string]$Name) { ($Name -split '/', 2)[0] }
@@ -150,16 +146,48 @@ function Read-Allowlist([string]$Path) {
 function Find-Entry($Entries, [string]$Pkg, [string]$Name, [bool]$Never) {
     @($Entries | Where-Object { $_.Never -eq $Never -and $_.Name -ceq $Name -and (-not $_.Pkg -or $Pkg -eq $_.Pkg -or $Pkg.EndsWith('/' + $_.Pkg)) }).Count -gt 0
 }
-$allowlist = Read-Allowlist $AllowlistPath
-
-New-Item -ItemType Directory -Force -Path $JsonDir | Out-Null
-$firstJson = Join-Path $JsonDir 'gotest.json'
-$rerunJson = Join-Path $JsonDir 'gotest-rerun.json'
-
+$JsonDir = [IO.Directory]::CreateDirectory($JsonDir).FullName
 $firstArgs = @()
 if ($Timeout) { $firstArgs += @('-timeout', $Timeout) }
-$firstArgs += $Packages
-$first = Invoke-GoTestJson -GoArgs $firstArgs -JsonFile $firstJson
+if ($Group) {
+    Write-Host "[$Group] starting go test"
+    $result = Invoke-GoTestJson -GoArgs ($firstArgs + $Packages) -JsonFile (Join-Path $JsonDir "gotest-$Group.json")
+    Write-Host "[$Group] go test exit code $($result.ExitCode)"
+    if ($result.ExitCode -ne 0 -and !$result.Failed.Count -and !$result.PkgFail.Count) { $result.PkgFail.Add($Group) }
+    return $result
+}
+
+$allowlist = Read-Allowlist $AllowlistPath
+$rerunJson = Join-Path $JsonDir 'gotest-rerun.json'
+if ($ParallelEmu) {
+    $emu = 'modavd/internal/emu'
+    $all = @(go list @Packages)
+    if ($LASTEXITCODE -ne 0 -or $all -cnotcontains $emu -or $all.Count -lt 2) { throw 'Unexpected package list' }
+    # Stable by name, even for newly added tests. The complementary -skip covers examples and fuzz seeds as well.
+    $tests = @(go test -list '^Test' $emu | Where-Object { $_ -cmatch '^Test\w*$' })
+    if ($LASTEXITCODE -ne 0 -or !$tests) { throw 'Cannot list emu tests' }
+    $half = $tests | Where-Object { [Security.Cryptography.SHA256]::HashData($utf8.GetBytes($_))[0] % 2 -eq 0 }
+    $pattern = '^(' + ($half -join '|') + ')$'
+    $groups = @(
+        @{ Name = 'emu-1'; Args = @('-run', $pattern, $emu) }
+        @{ Name = 'emu-2'; Args = @('-skip', $pattern, $emu) }
+        @{ Name = 'other'; Args = @($all | Where-Object { $_ -cne $emu }) }
+    )
+    $entry = $PSCommandPath
+    $parts = @($groups | ForEach-Object -ThrottleLimit 3 -Parallel {
+        & $using:entry -Group $_.Name -Packages $_.Args -JsonDir $using:JsonDir -Timeout $using:Timeout
+    })
+    if ($parts.Count -ne $groups.Count) { throw 'Missing Go test results' }
+    $first = @{
+        ExitCode = [int][bool]($parts.ExitCode -ne 0)
+        Failed = @(foreach ($part in $parts) { $part.Failed })
+        PkgFail = @(foreach ($part in $parts) { $part.PkgFail })
+        Times = @(foreach ($part in $parts) { $part.Times })
+        PkgTimes = @(foreach ($part in $parts) { $part.PkgTimes })
+    }
+} else {
+    $first = Invoke-GoTestJson -GoArgs ($firstArgs + $Packages) -JsonFile (Join-Path $JsonDir 'gotest.json')
+}
 Write-Host "go test exit code $($first.ExitCode); $($first.Failed.Count) failed tests, $($first.PkgFail.Count) packages failed as a whole"
 
 # ---- timing summary
@@ -168,16 +196,18 @@ $sb = [Text.StringBuilder]::new()
 $slow = @($first.Times | Where-Object { $_.Pkg -like "*/$SlowPackage" -and $_.Test -and -not $_.Test.Contains('/') } | Sort-Object Elapsed -Descending | Select-Object -First $Top)
 if ($slow) {
     [void]$sb.AppendLine('')
-    [void]$sb.AppendLine("Slowest $($slow.Count) top-level tests in ``$SlowPackage`` (wall time including parallel subtests):")
+    [void]$sb.AppendLine("Slowest $($slow.Count) top-level tests in ``$SlowPackage`` (subtests are included in their parent):")
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('| Test | Seconds |')
     [void]$sb.AppendLine('|---|---|')
     foreach ($t in $slow) { [void]$sb.AppendLine(('| `{0}` | {1:N2} |' -f $t.Test, $t.Elapsed)) }
 }
-$slowPk = @($first.PkgTimes | Sort-Object Elapsed -Descending | Select-Object -First 10)
+$slowPk = @($first.PkgTimes | Group-Object Pkg | ForEach-Object {
+    $_.Group | Sort-Object Elapsed -Descending | Select-Object -First 1
+} | Sort-Object Elapsed -Descending | Select-Object -First 10)
 if ($slowPk) {
     [void]$sb.AppendLine('')
-    [void]$sb.AppendLine('Slowest packages (packages run in parallel):')
+    [void]$sb.AppendLine('Slowest packages (longest invocation per package):')
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('| Package | Seconds |')
     [void]$sb.AppendLine('|---|---|')

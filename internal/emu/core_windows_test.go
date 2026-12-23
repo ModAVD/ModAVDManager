@@ -9947,8 +9947,8 @@ func copyTestExe(t *testing.T, path string) {
 	}
 }
 
-// startFake starts exe (a copy of this binary) in mode with args, listening on listen when it is not 0, and ends it
-// (by its PID) when the test is done. It returns once the process runs (and listens).
+// startFake starts a copy of this binary and ends it by PID after the test.
+// A server with port zero binds an ephemeral port, discovered by startPrivateAdb.
 func startFake(t *testing.T, exe, mode string, listen int, args ...string) win.Process {
 	t.Helper()
 	env := append(os.Environ(), fakeAdbEnv+"="+mode)
@@ -9956,6 +9956,8 @@ func startFake(t *testing.T, exe, mode string, listen int, args ...string) win.P
 		if _, up, _ := win.ListenerPID(listen); up {
 			t.Skipf("port %d is in use on this machine", listen)
 		}
+	}
+	if listen != 0 || mode == "server" {
 		env = append(env, fakeAdbPortEnv+"="+strconv.Itoa(listen))
 	}
 	p, err := win.StartDetached(exe, args, win.StartOptions{Env: env})
@@ -10068,12 +10070,31 @@ const (
 	fakeAdbRegionalExitEnv       = "MODAVD_EMU_FAKE_REGIONAL_EXIT"
 )
 
-// Separate test binaries can run at the same time. Only the fixtures that
-// actually bind a private adb server need a port outside the shared test plan.
+// Let the child bind :0 itself. A port reserved and closed in the parent could
+// be taken by a concurrent test binary before the child starts.
+func startPrivateAdb(t *testing.T, exe string) int {
+	t.Helper()
+	copyTestExe(t, exe)
+	p := startFake(t, exe, "server", 0)
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+		listeners, err := win.Listeners()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range listeners {
+			if l.PID == p.PID {
+				return l.Port
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("fake adb %d did not listen", p.PID)
+	return 0
+}
+
 func startFakePrivateServer(t *testing.T, m *Manager) {
 	t.Helper()
-	copyTestExe(t, m.Root.AdbExe())
-	port := freeTCPPort(t)
+	port := startPrivateAdb(t, m.Root.AdbExe())
 	if err := m.Root.UpdateMetadata(func(meta *jsonord.Obj) error {
 		meta.Set("adbServerPort", jsonord.NewInt(int64(port)))
 		return nil
@@ -10083,17 +10104,6 @@ func startFakePrivateServer(t *testing.T, m *Manager) {
 	if m.Root.AdbServerPort() != port {
 		t.Fatal("private adb test port was not applied")
 	}
-	startFake(t, m.Root.AdbExe(), "server", port)
-}
-
-func freeTCPPort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
 }
 
 // portPlanRoot is a root with portBase 21000 whose SDK (sdkRoot) holds the fake adb.exe, its private server
@@ -10102,8 +10112,14 @@ func portPlanRoot(t *testing.T) (*root.Root, string) {
 	t.Helper()
 	dir := opsTestTempDir(t)
 	adbExe := filepath.Join(dir, "dev-sdk", "platform-tools", "adb.exe")
-	copyTestExe(t, adbExe)
-	server, script := freeTCPPort(t), freeTCPPort(t)
+	server := startPrivateAdb(t, adbExe)
+	// The script port is metadata only. No process rebinds it.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	script := ln.Addr().(*net.TCPAddr).Port
 	sdk, _ := json.Marshal(filepath.Dir(filepath.Dir(adbExe)))
 	meta := fmt.Sprintf(`{"portBase": 21000, "adbServerPort": %d, "scriptAdbServerPort": %d, "sdkRoot": %s}`,
 		server, script, sdk)
@@ -10119,7 +10135,6 @@ func portPlanRoot(t *testing.T) (*root.Root, string) {
 			r.CheckPorts())
 	}
 
-	startFake(t, adbExe, "server", server)
 	log := filepath.Join(dir, "fake-adb.log")
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, log)
