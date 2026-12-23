@@ -226,6 +226,10 @@ func (m *Manager) attachWindow(ctx context.Context, in *avd.Instance, q host.Pro
 // the classic engine, the window program for the new one. windowed: it has a window now. known=false
 // when that cannot be told.
 func (m *Manager) windowTargetOf(i int, p host.Process) (pid uint32, windowed, known bool) {
+	// The child of a headless Mac launcher has no -no-window argument.
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		return 0, false, true
+	}
 	if m.managedWindow(i) {
 		wp, ok := m.windowProgramOf(i, &p)
 		return wp.PID, ok, true

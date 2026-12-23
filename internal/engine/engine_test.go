@@ -48,8 +48,20 @@ func TestOf(t *testing.T) {
 func TestSDKMatchesPlatform(t *testing.T) {
 	p := root.CurrentPlatform()
 	k := engine.Classic
-	if p.Linux() {
-		k = engine.Next
+	if p.SDKEngine() == root.NextEngineName {
+		s, ok := engine.For(engine.Next)
+		window := engine.WindowManager
+		if p.MirrorOS == "macos" {
+			window = engine.WindowNone
+		}
+		if !ok || s.Launch != engine.LaunchPackage || s.Window != window || s.Setup != engine.SetupStock ||
+			s.Dir != root.NextEngineDir || s.Launcher != p.Emulator || s.Qemu != p.QEMU || s.QemuDir != "bin" ||
+			s.QemuHeadless != "" || s.AccelCheck.Exe != "emulator-check" || !s.AccelCheck.Code ||
+			!slices.Equal(s.AccelCheck.Args, []string{"accel"}) || s.ImageSysdir != p.SystemImageDir+"/" ||
+			s.Disk != (engine.DiskOps{}) || s.Features != (engine.Features{}) {
+			t.Fatalf("stock Preview spec: %+v", s)
+		}
+		return
 	}
 	s, ok := engine.For(k)
 	if !ok {
@@ -83,18 +95,12 @@ func TestSDKMatchesPlatform(t *testing.T) {
 	if s.Window != engine.WindowEmulator || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("classic window/screenshot = %q/%q", s.Window, s.Screenshot)
 	}
-	if p.Linux() {
-		if s.Disk != (engine.DiskOps{}) || s.Features != (engine.Features{}) {
-			t.Errorf("stock Linux emulator advertised unsupported features: %+v", s)
-		}
-	} else {
-		if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow || !d.Prefetch {
-			t.Errorf("classic disk ops = %+v", d)
-		}
-		if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.Clone || !f.GuestLibPatches || !f.AppProxy ||
-			!f.AppKeepalive || !f.Diagnostics || !f.GLES32 || f.PreviewOnly {
-			t.Errorf("classic features = %+v", f)
-		}
+	if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow || !d.Prefetch {
+		t.Errorf("classic disk ops = %+v", d)
+	}
+	if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.Clone || !f.GuestLibPatches || !f.AppProxy ||
+		!f.AppKeepalive || !f.Diagnostics || !f.GLES32 || f.PreviewOnly {
+		t.Errorf("classic features = %+v", f)
 	}
 	if len(s.SharedOverlays) != 2 || s.SharedOverlays[0].Name != "system.img.qcow2" ||
 		s.SharedOverlays[1].Name != "vendor.img.qcow2" || s.SharedOverlays[0].CheckBacking || s.SharedOverlays[1].CheckBacking {
@@ -105,10 +111,10 @@ func TestSDKMatchesPlatform(t *testing.T) {
 // TestClassicSpecMatchesAvdOptions: the spec's memory options are the ones avd
 // validates against (engine cannot import avd, so the values are repeated).
 func TestClassicSpecMatchesAvdOptions(t *testing.T) {
-	if root.CurrentPlatform().Linux() {
+	if engine.NextOnlyHost() {
 		s, ok := engine.For(engine.Next)
 		if !ok || !slices.Equal(s.MemoryChoices, []int{1024, 1536, 2048, 3072, 4096, 6144}) || s.DefaultMemoryMB != avd.DefaultMemoryMB || s.ConfigKeys["PlayStore.enabled"] != "yes" || s.ConfigKeys["trampoline.force_version"] != "" {
-			t.Fatalf("Linux Next: %+v", s)
+			t.Fatalf("stock Next: %+v", s)
 		}
 		return
 	}
@@ -126,7 +132,7 @@ func TestClassicSpecMatchesAvdOptions(t *testing.T) {
 
 func TestForKinds(t *testing.T) {
 	for _, k := range []engine.Kind{"", engine.Classic} {
-		if _, ok := engine.For(k); ok == root.CurrentPlatform().Linux() {
+		if _, ok := engine.For(k); ok == engine.NextOnlyHost() {
 			t.Errorf("For(%q) = %t", k, ok)
 		}
 	}
@@ -138,9 +144,9 @@ func TestForKinds(t *testing.T) {
 	}
 
 	s, ok := engine.For(engine.Next)
-	if root.CurrentPlatform().Linux() {
-		if !ok || engine.DefaultForHost() != engine.Next || s.Window != engine.WindowEmulator || s.Kind != engine.Next {
-			t.Errorf("Linux Next = %+v", s)
+	if engine.NextOnlyHost() {
+		if !ok || engine.DefaultForHost() != engine.Next || s.Setup != engine.SetupStock || s.Kind != engine.Next {
+			t.Errorf("stock Next = %+v", s)
 		}
 		return
 	}

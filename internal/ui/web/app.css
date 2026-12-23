@@ -1056,6 +1056,13 @@ fieldset.keymap-profiles { border: 0; padding: 0; margin: 0 0 16px; min-width: 0
 .manager-section > .sec-title { margin-top: 0; }
 .dlg-update { --w: 560px; }
 .game-import-body { display: grid; gap: 12px; }
+.game-picker { display: grid; gap: 8px; }
+.game-picker .f-hint { margin: 6px 0 0; }
+.game-choices { max-height: min(32vh, 260px); overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 4px; }
+.game-choice { display: grid; gap: 2px; width: 100%; padding: 9px 10px; border: 0; border-radius: 7px; background: none; text-align: left; color: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.game-choice:hover { background: var(--hover); }
+.game-choice code { color: var(--text-2); font-size: 13px; }
+.game-choice[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent-text); box-shadow: inset 3px 0 var(--accent); }
 .game-import-body > .f-hint { margin: 0; }
 .game-resource-tree { margin-inline-start: 1rem; overflow-wrap: anywhere; }
 .game-resource-tree summary { cursor: pointer; padding-block: .25rem; }

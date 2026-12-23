@@ -113,7 +113,7 @@ func shmFrame(rootDir, serial string, format uint32, reuse func(sharedFrame) boo
 				return frame, nil
 			}
 		}
-		buf := make([]byte, int(size))
+		buf, scratch := frameBuffer(format, int(size))
 		switch r := call(buf, &info); r {
 		case mxOK:
 			actualSize := int64(info.Stride) * int64(info.Height)
@@ -121,7 +121,7 @@ func shmFrame(rootDir, serial string, format uint32, reuse func(sharedFrame) boo
 				return sharedFrame{}, errors.New("shared frame has a bad size")
 			}
 			return sharedFrame{
-				pixels: buf[:actualSize], width: int(info.Width), height: int(info.Height), stride: int(info.Stride),
+				pixels: buf[:actualSize], scratch: scratch, width: int(info.Width), height: int(info.Height), stride: int(info.Stride),
 				number: info.FrameNumber, timestamp: info.TimestampUs,
 			}, nil
 		case -5: // MODAVD_E_BUFFER: grew in between, probe again

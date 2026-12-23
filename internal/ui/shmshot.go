@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/png"
 	"sync"
+	"weak"
 )
 
 const (
@@ -28,11 +29,54 @@ func (p *shotEncoderPool) Put(b *png.EncoderBuffer) { p.buffers.Put(b) }
 
 var shotEncoder = png.Encoder{CompressionLevel: png.BestSpeed, BufferPool: &shotEncoderPool{}}
 
+// Only the temporary BGRA copy for PNG encoding may be reused. Raw RGBA
+// responses keep their own bytes, including row padding. Leave unusually
+// large frames to the GC instead of retaining them for the next capture.
+const maxShotScratch = 8 << 20
+
+// A single weak slot across all instances. A pool per worker can keep
+// several full frames alive while the manager is idle.
+var shotScratch struct {
+	sync.Mutex
+	spare weak.Pointer[[]byte]
+}
+
+func frameBuffer(format uint32, size int) ([]byte, *[]byte) {
+	if format != mxFmtBGRA || size > maxShotScratch {
+		return make([]byte, size), nil
+	}
+	shotScratch.Lock()
+	b := shotScratch.spare.Value()
+	shotScratch.spare = weak.Pointer[[]byte]{}
+	shotScratch.Unlock()
+	if b == nil {
+		b = new([]byte)
+	}
+	if cap(*b) < size {
+		*b = make([]byte, size)
+	} else {
+		// Give the DLL the same zeroed destination as a fresh allocation,
+		// including any bytes the previous instance wrote in row padding.
+		clear((*b)[:size])
+	}
+	return (*b)[:size], b
+}
+
 type sharedFrame struct {
 	pixels                []byte
+	scratch               *[]byte
 	width, height, stride int
 	number                uint32
 	timestamp             uint64
+}
+
+func (f *sharedFrame) releasePixels() {
+	if f.scratch != nil {
+		shotScratch.Lock()
+		shotScratch.spare = weak.Make(f.scratch)
+		shotScratch.Unlock()
+		f.scratch, f.pixels = nil, nil
+	}
 }
 
 func (f sharedFrame) id(angle displayRotation) string {
@@ -42,7 +86,7 @@ func (f sharedFrame) id(angle displayRotation) string {
 	return fmt.Sprintf("%x-%x-%x", f.timestamp, f.number, angle)
 }
 
-func (f sharedFrame) png(rotation displayRotation, edge int) ([]byte, error) {
+func (f *sharedFrame) png(rotation displayRotation, edge int) ([]byte, error) {
 	if f.width <= 0 || f.height <= 0 || f.stride/4 < f.width || len(f.pixels)/f.stride < f.height {
 		return nil, errors.New("shared frame has a bad size")
 	}
@@ -84,9 +128,17 @@ func (f sharedFrame) png(rotation displayRotation, edge int) ([]byte, error) {
 			pos += dstPixelStep
 		}
 	}
+	// Scaling and rotation have finished reading the native copy. Other
+	// captures can use it while the independent RGBA image is compressed.
+	f.releasePixels()
 	var b bytes.Buffer
-	if err := shotEncoder.Encode(&b, img); err != nil {
+	err := shotEncoder.Encode(&b, img)
+	data := b.Bytes()
+	// The pooled encoder may still reference its last image and writer.
+	img.Pix = nil
+	b = bytes.Buffer{}
+	if err != nil {
 		return nil, err
 	}
-	return b.Bytes(), nil
+	return data, nil
 }

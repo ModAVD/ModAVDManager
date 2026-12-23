@@ -16,6 +16,7 @@
 //	proxy <i> test                                        emu.AppProxyTestResult
 //	delete <i> --yes                                      emu.DeleteResult (without --yes: usage error)
 //	clone <i> [--title T]                                 emu.CloneResult {source,instance,copied_bytes}
+//	play <i> PKG[/ACTIVITY] [--wait] [--timeout 300]    emu.StartResult with game window and optional session outcome
 //	start <i> [--window|--headless] [--timeout 300] [--launch PKG[/ACTIVITY]]   emu.StartResult (running the other way
 //	                                                      than asked: busy; with --launch the result has "app", and a
 //	                                                      failure to open the app is the exit code of its error:
@@ -140,6 +141,7 @@ import (
 	"time"
 
 	"modavd/internal/appproxy"
+	"modavd/internal/bootcount"
 	"modavd/internal/components"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
@@ -307,6 +309,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// Back to the default handler: a second Ctrl+C ends modavd at once (lock files die with the process).
 		stop()
 	}()
+	bootcount.Activate()
+	defer bootcount.Wait()
 	return run(ctx, args, stdin, stdout, stderr, defaultDeps())
 }
 

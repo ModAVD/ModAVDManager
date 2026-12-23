@@ -344,7 +344,7 @@ func JSONNeedsLicense() *errs.Error {
 }
 
 // Fetch downloads and installs the components of r that are not complete (see the package comment). Error codes:
-// Unsupported (no catalogue on this host), InvalidArgument (options), PrecheckFailed (a non-ASCII path, not enough
+// Unsupported (no catalogue on this host), InvalidArgument (options), PrecheckFailed (a non-ASCII portable path, not enough
 // space), NotReady (not a ModAVD root, or sdkRoot set), Busy (another fetch runs), Usage (JSON without
 // AcceptLicense), LicenseDeclined, ComponentsUnavailable / ComponentsRejected (see errs), Canceled, Internal.
 func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
@@ -354,8 +354,11 @@ func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
 	if fetchGOOS == "windows" && (!o.EngineNext || o.PlayStore) {
 		return nil, errs.New(errs.Usage, root.ClassicImageDownloadRetired)
 	}
-	if o.EngineNext && fetchGOOS != "windows" {
-		return nil, errs.New(errs.Unsupported, "新引擎第一版只支持 Windows")
+	if fetchGOOS == "darwin" {
+		if o.PlayStore {
+			return nil, errs.New(errs.Usage, "Android 17 镜像已包含 Google Play 商店")
+		}
+		o.EngineNext = true
 	}
 	if r == nil {
 		return nil, errs.New(errs.NotFound, "找不到 ModAVD 根目录")
@@ -374,9 +377,32 @@ func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
 	return f.run(ctx)
 }
 
+func (f *fetcher) installed(ctx context.Context, c root.SDKComponent, dir string) (bool, error) {
+	if ctx.Err() != nil {
+		return false, canceled(ctx)
+	}
+	var ok bool
+	switch {
+	case f.r.WorkspaceID() == "":
+		ok = c.Complete(dir)
+	default:
+		// A workspace must retain the receipt across core changes. A failed
+		// inventory check normally schedules repair unless the caller canceled.
+		ok = verifySDKComponent(ctx, c, f.sdk, "") == nil
+	}
+	if ctx.Err() != nil {
+		return false, canceled(ctx)
+	}
+	return ok, nil
+}
+
 func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	r := f.r
 	isRoot := root.EmulatorLauncherPresent(f.sdk)
+	if r.WorkspaceID() != "" {
+		info, err := os.Lstat(r.EmulatorExe())
+		isRoot = err == nil && info.Mode().IsRegular()
+	}
 	if isRoot && f.darwin() && r.LocalSDKRoot() == "" {
 		if err := f.platformPaths(); err != nil {
 			return nil, err
@@ -405,13 +431,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		f.note(fmt.Sprintf("退出码 %d", errs.ExitCode(err)))
 	}()
 	androidVersion := "37.0 Google Play"
-	if f.darwin() {
-		androidVersion = "15"
-	}
 	what := "adb、Android " + androidVersion + " 系统镜像"
-	if f.o.PlayStore {
-		what += "、Google Play 商店"
-	}
 	if f.o.EngineNext {
 		what = "新引擎的 " + what
 	}
@@ -426,7 +446,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		f.o.Mirror, strings.Join(f.o.MirrorURLs, ","), f.o.KeepDownloads, seconds(f.o.ConnectTimeout),
 		seconds(f.o.StallTimeout), seconds(f.o.ManifestTimeout), free, f.o.PlayStore))
 
-	if !isASCII(r.Dir) {
+	if r.WorkspaceID() == "" && !isASCII(r.Dir) {
 		advice := `请把整个文件夹挪到只含英文、数字的路径下（例如 D:\ModAVD），再重新运行`
 		if f.darwin() {
 			advice = "请把整个文件夹挪到只含英文、数字的路径下（例如 /Users/you/ModAVD），再重新运行"
@@ -457,7 +477,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	}
 	f.clearStaging()
 
-	if f.o.EngineNext {
+	if f.o.EngineNext && !f.darwin() {
 		f.engineReady, f.engineProblem = nextEngineReady(r)
 	}
 
@@ -467,12 +487,6 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	} else {
 		specs = nextComponentCatalogue()
 	}
-	var storeID string
-	if f.darwin() && f.o.PlayStore {
-		store := playStoreCatalogue()
-		storeID = store.ID
-		specs = append(specs, store)
-	}
 	res = &Result{Root: r.Dir, Components: []ComponentResult{}, Downloads: []string{}}
 	if f.o.EngineNext {
 		res.Engine = root.NextEngineName
@@ -480,7 +494,12 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	var todo []root.SDKComponent
 	for _, c := range specs {
 		cr := ComponentResult{ID: c.ID, Name: c.FetchName}
-		if dir := c.Dir(f.sdk); c.Complete(dir) {
+		dir := c.Dir(f.sdk)
+		installed, checkErr := f.installed(ctx, c, dir)
+		if checkErr != nil {
+			return nil, checkErr
+		}
+		if installed {
 			rev := root.Revision(dir)
 			shown := rev
 			if shown == "" {
@@ -517,7 +536,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 	if err := f.checkSpace(todo); err != nil {
 		return nil, err
 	}
-	if f.o.EngineNext && !f.engineReady {
+	if f.o.EngineNext && !f.darwin() && !f.engineReady {
 		// Said before the license and the 2 GB: the image can be fetched
 		// first, but it alone cannot create a new-type instance.
 		f.warn("注意：" + f.engineProblem + "：这次只补镜像，补完也还不能新建新类型实例。请重新安装或更新 ModAVD 整包。")
@@ -537,17 +556,18 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		if err != nil {
 			return nil, err
 		}
+		if c.Target == root.NextSystemImageTarget() {
+			if err := invalidatePlaintextSystemImageCache(ctx, r); err != nil {
+				return nil, errs.Wrap(errs.Internal, err, "无法清理旧的明文 system.img 副本")
+			}
+		}
 		if f.darwin() {
 			if err := f.checkSpace([]root.SDKComponent{c}); err != nil {
 				return nil, err
 			}
 		}
 		f.say("  解压安装…")
-		install := f.install
-		if c.ID == storeID {
-			install = f.installPlayStore
-		}
-		aside, err := install(ctx, c, zipFile)
+		aside, err := f.install(ctx, c, zipFile)
 		if aside != "" {
 			f.asides = append(f.asides, setAsideRel(f.sdk, aside))
 		}
@@ -589,6 +609,47 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		f.say("完成，可以新建新类型实例了。")
 	}
 	return res, nil
+}
+
+// invalidatePlaintextSystemImageCache runs after a new Next system image has
+// been installed. The source pin/mtime no longer matches, so retaining the
+// previous full-size copy would waste space and make the next plaintext boot
+// fail its free-space check before it can regenerate.
+func invalidatePlaintextSystemImageCache(ctx context.Context, r *root.Root) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var lock *host.FileLock
+	if root.CurrentPlatform().Windows() {
+		var ok bool
+		var err error
+		lock, ok, err = host.Lock(filepath.Join(r.GuestPatchDir(), ".system-img-data-encryption.lock"), 10*time.Minute)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errs.New(errs.Busy, "等待明文 system.img 缓存锁超时")
+		}
+		defer lock.Unlock()
+	}
+	for _, name := range []string{"system-img-data-none.img", "system-img-data-none.json"} {
+		path := filepath.Join(r.GuestPatchDir(), name)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	for _, pattern := range []string{".system-img-data-none-*"} {
+		matches, err := filepath.Glob(filepath.Join(r.GuestPatchDir(), pattern))
+		if err != nil {
+			return err
+		}
+		for _, path := range matches {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // nextEngineReady is the new engine's own part of --engine next: its key files

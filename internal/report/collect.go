@@ -27,12 +27,12 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/appproxy"
 	"modavd/internal/avd"
-	"modavd/internal/buildinfo"
 	"modavd/internal/components"
 	"modavd/internal/diagnostics"
 	"modavd/internal/emu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/hostproxy"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
@@ -219,6 +219,11 @@ type collector struct {
 
 func (c *collector) L(s string) { c.lines = append(c.lines, s) }
 
+// proxyTypeSummary identifies the selected proxy path without exposing its address, port or credentials.
+func proxyTypeSummary() string {
+	return fmt.Sprintf("代理类型：%s", hostproxy.CurrentMode().Label())
+}
+
 func (c *collector) section(title string) {
 	c.L("")
 	c.L("== " + title + " ==")
@@ -332,8 +337,12 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	}
 	c.L(note)
 	c.L("生成时间：" + start.Format("2006-01-02 15:04:05 -07:00"))
-	// the script names the PowerShell that ran it here
-	c.L("modavd：" + buildinfo.Version + "（" + runtime.Version() + "）")
+	// Keep the runtime and engine details separate from the package and manager identities.
+	for _, line := range reportVersions((&root.Root{Dir: c.root}).ReportVersionText()).lines() {
+		c.L(line)
+	}
+	c.L("Go：" + runtime.Version())
+	c.L(proxyTypeSummary())
 
 	metadata, diagErr := opt.metadata(&root.Root{Dir: c.root})
 	if diagErr == nil {
@@ -688,28 +697,7 @@ func nextAccelerationOK(r RunResult, checkCode bool) bool {
 
 func (c *collector) accelCheck() error {
 	if c.sdkDir != "" && nextOnlyReportEngine(filepath.Join(c.sdk(), "emulator")) {
-		c.section("新引擎加速检查（emulator-check.exe accel）")
-		spec, _ := engine.For(engine.Next)
-		exe := filepath.Join(c.sdk(), "emulator", spec.Dir, spec.AccelCheck.Exe)
-		if spec.AccelCheck.Exe == "" || !exists(exe) {
-			c.L("跳过：没有新引擎加速检查程序")
-			return nil
-		}
-		r, err := c.h.Run(c.ctx, exe, spec.AccelCheck.Args, accelTimeout)
-		if err != nil {
-			return err
-		}
-		if r.TimedOut {
-			c.L("超时（30 秒），已放弃")
-			return nil
-		}
-		c.L("退出码：" + strconv.Itoa(r.ExitCode))
-		if nextAccelerationOK(r, spec.AccelCheck.Code) {
-			c.L("硬件加速可用")
-		} else {
-			c.L("硬件加速检查未通过")
-		}
-		return nil
+		return c.nextAccelCheck()
 	}
 	c.section("emulator -accel-check")
 	if c.sdkDir == "" {
@@ -722,15 +710,36 @@ func (c *collector) accelCheck() error {
 	} else if err := c.accelCheckExe(filepath.Join(c.sdk(), "emulator", "emulator.exe")); err != nil {
 		return err
 	}
-	// The new engine has its own launcher: check it too when it is installed. A root with only the classic engine
-	// reads exactly as before.
-	next := filepath.Join(c.sdk(), "emulator", "engine-next", "emulator.exe")
-	if exists(next) {
-		c.L("新引擎：")
-		if err := c.accelCheckExe(next); err != nil {
-			return err
-		}
+	if exists(filepath.Join(c.sdk(), "emulator", root.NextEngineDir, "emulator.exe")) {
+		return c.nextAccelCheck()
 	}
+	return nil
+}
+
+// The next launcher resolves AVD paths before parsing flags and has no -accel-check.
+func (c *collector) nextAccelCheck() error {
+	c.section("新引擎加速检查（emulator-check.exe accel）")
+	spec, _ := engine.For(engine.Next)
+	exe := filepath.Join(c.sdk(), "emulator", spec.Dir, spec.AccelCheck.Exe)
+	if spec.AccelCheck.Exe == "" || !exists(exe) {
+		c.L("跳过：没有新引擎加速检查程序")
+		return nil
+	}
+	r, err := c.h.Run(c.ctx, exe, spec.AccelCheck.Args, accelTimeout)
+	if err != nil {
+		return err
+	}
+	if r.TimedOut {
+		c.L("超时（30 秒），已放弃")
+		return nil
+	}
+	c.L("退出码：" + strconv.Itoa(r.ExitCode))
+	if nextAccelerationOK(r, spec.AccelCheck.Code) {
+		c.L("硬件加速可用")
+	} else {
+		c.L("硬件加速检查未通过")
+	}
+	c.accelOutput(r)
 	return nil
 }
 
@@ -747,12 +756,16 @@ func (c *collector) accelCheckExe(exe string) error {
 		code = strconv.Itoa(r.ExitCode)
 	}
 	c.L("退出码：" + code)
+	c.accelOutput(r)
+	return nil
+}
+
+func (c *collector) accelOutput(r RunResult) {
 	for _, line := range splitCRLF(decodeText(r.Stdout) + "\n" + decodeText(r.Stderr)) {
 		if netTrim(line) != "" {
 			c.L("  " + netTrimEnd(line))
 		}
 	}
-	return nil
 }
 
 func (c *collector) antivirus() error {
@@ -2049,13 +2062,36 @@ func newestByName(all []fs.FileInfo, re *regexp.Regexp, n int) []fs.FileInfo {
 	return out
 }
 
+// Only match the developer database under this installation's ANDROID_TMP.
+var nextCrashDB = regexp.MustCompile(`(?i)^emu-dev-crash-[0-9]+\.[0-9]+\.[0-9]+\.db$`)
 var crashDB = regexp.MustCompile(`(?i)^emu-crash-[0-9]+\.[0-9]+\.[0-9]+-mas\.db$`)
+
+// A junction to the shared Android temp folder must not widen the collection scope.
+func nextCrashDir(dir string) string {
+	spec, ok := engine.For(engine.Next)
+	if !ok || spec.AndroidTmpRel == "" || dir == "" {
+		return ""
+	}
+	for _, part := range strings.Split(spec.AndroidTmpRel, string(filepath.Separator)) {
+		dir = filepath.Join(dir, part)
+		info, err := os.Lstat(dir)
+		if err != nil || !info.IsDir() {
+			return ""
+		}
+	}
+	return dir
+}
 
 func (c *collector) crashDumps() error {
 	c.section("模拟器崩溃转储")
 	// a dump does not say which instance crashed, so it is a host source like the Windows events: collected the same
 	// with or without a selection of instances (the scoped privacy note says it may be about other instances)
-	c.L("收集范围：仅 ModAVD 的 emu-crash-<version>-mas.db；近 7 天内最新 3 份")
+	nextTmp := nextCrashDir(c.root)
+	if nextTmp != "" {
+		c.L("收集范围：仅 ModAVD 经典引擎和本安装目录下的新引擎；合计取近 7 天内最新 3 份")
+	} else {
+		c.L("收集范围：仅 ModAVD 的 emu-crash-<version>-mas.db；近 7 天内最新 3 份")
+	}
 	var bases []string
 	for _, b := range []struct{ env, sub string }{{"LOCALAPPDATA", `Temp\AndroidEmulator`}, {"TEMP", "AndroidEmulator"}} {
 		v := c.opt.getenv(b.env)
@@ -2082,13 +2118,13 @@ func (c *collector) crashDumps() error {
 		info     fs.FileInfo
 	}
 	var dumps []dump
-	for _, b := range bases {
+	scan := func(b string, match *regexp.Regexp) {
 		ents, err := listDir(b, false)
 		if err != nil {
-			continue
+			return
 		}
 		for _, db := range ents {
-			if !db.IsDir() || !crashDB.MatchString(db.Name()) {
+			if !db.IsDir() || !match.MatchString(db.Name()) {
 				continue
 			}
 			for _, f := range findFiles(filepath.Join(b, db.Name()), func(n string) bool { return strings.HasSuffix(strings.ToLower(n), ".dmp") }) {
@@ -2105,6 +2141,12 @@ func (c *collector) crashDumps() error {
 				}
 			}
 		}
+	}
+	for _, b := range bases {
+		scan(b, crashDB)
+	}
+	if nextTmp != "" {
+		scan(nextTmp, nextCrashDB)
 	}
 	sort.SliceStable(dumps, func(i, j int) bool { return dumps[i].info.ModTime().After(dumps[j].info.ModTime()) })
 	if len(dumps) > 3 {

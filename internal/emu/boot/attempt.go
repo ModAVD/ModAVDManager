@@ -34,7 +34,7 @@ func StartRounds(reason string, exitWindow time.Duration, run func(string) (Atte
 // WaitEffects binds the watcher and probes to that round only. Release is the
 // existing boot lock release (a no-op for an adopted boot).
 type WaitEffects struct {
-	Observe   func(host.Process, bool)
+	Observe   func(host.Process, bool) error
 	Watch     func(context.Context, host.Process, context.CancelCauseFunc)
 	Wait      func(context.Context, func(host.Process), *bool) (host.Process, error)
 	AfterBoot func(context.Context, host.Process) error
@@ -46,18 +46,31 @@ type WaitEffects struct {
 func WaitPinned(ctx context.Context, fx WaitEffects) (Attempt, error) {
 	waitCtx, cancel := context.WithCancelCause(ctx)
 	var observed host.Process
+	var observeErr error
 	out := Attempt{Waited: true}
 	observe := func(q host.Process) {
 		changed := q.PID != 0 && q.Created != 0 && (observed.PID == 0 || DifferentProcess(observed, q))
-		fx.Observe(q, changed)
+		if observeErr != nil {
+			return
+		}
 		if changed {
 			observed = q
+		}
+		if observeErr = fx.Observe(q, changed); observeErr != nil {
+			// Abort just this wait. Release the boot lock on the same path
+			// as a stop, even when no watcher was started.
+			cancel(observeErr)
+			return
+		}
+		if changed {
 			fx.Watch(waitCtx, q, cancel)
 		}
 	}
 	found, err := fx.Wait(waitCtx, observe, &out.StopSeen)
 	out.Process = found
-	if err == nil {
+	if observeErr != nil {
+		err = observeErr
+	} else if err == nil {
 		err = fx.AfterBoot(waitCtx, found)
 	}
 	closing := err == ErrClosing || context.Cause(waitCtx) == ErrClosing || fx.Closing(observed)

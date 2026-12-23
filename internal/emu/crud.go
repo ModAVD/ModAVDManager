@@ -70,6 +70,13 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	if orientation, err = avd.ValidateOrientation(orientation); err != nil {
 		return nil, err
 	}
+	// Reject a missing Linux Preview before preparing the instance. A
+	// headless create never needs the optional Fishtank program.
+	if spec.Setup == engine.SetupStock && !req.filesOnly {
+		if missing := m.Root.MissingFor(string(spec.Kind)); len(missing) != 0 {
+			return nil, m.Root.MissingErrorFor(string(spec.Kind), missing)
+		}
+	}
 	// A root used by modavd alone has no mas-avd.json yet (AUTO-MAS writes it when the root is added).
 	if _, err := m.Root.EnsureMetadata(); err != nil {
 		return nil, err
@@ -117,11 +124,18 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	if err != nil {
 		return nil, err
 	}
+	// not given (nil or empty) lets avd.Create pick: none where supported, encrypted elsewhere; an explicit
+	// "encrypted" or "none" is taken as written
+	dataEncryption := ""
+	if req.DataEncryption != nil {
+		dataEncryption = strings.TrimSpace(*req.DataEncryption)
+	}
+	dataEncryptionAuto := dataEncryption == ""
 	in, err := avd.Create(m.Root, i, avd.CreateOptions{
 		Engine:         spec.Kind,
 		StockInstaller: req.StockInstaller,
 		Title:          req.Title, MemoryMB: memory, CPU: cpu, DataPartitionGB: dataGB, DataDiskManual: manualDisk, FPS: fps, Resolution: resolution,
-		DPI: dpi, Orientation: orientation,
+		DPI: dpi, Orientation: orientation, DataEncryption: dataEncryption, DataEncryptionAuto: dataEncryptionAuto,
 		Creating: !req.filesOnly,
 		Regional: regionalSettings,
 	})

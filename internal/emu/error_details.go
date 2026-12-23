@@ -10,6 +10,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
@@ -40,9 +41,19 @@ var errorRunning = func(m *Manager, i int) string {
 		return unknownState
 	}
 	running := "false"
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess && m.nextLeasePresent(i) {
+		// Neither an unregistered child nor a pending handoff proves the guest has exited.
+		running = unknownState
+	}
 	console := plan.Console(i)
 	for _, p := range procs {
 		if !emuboot.IsQemu(p.Name) {
+			continue
+		}
+		if engine.NextOnlyHost() {
+			if adb.QemuBelongsToNext(m.Root, p, i) {
+				return "true"
+			}
 			continue
 		}
 		args, err := p.CommandLine()

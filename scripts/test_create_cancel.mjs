@@ -18,7 +18,7 @@ async function harness() {
       return { id: 'j2', kind: 'stop', state: 'running', index: 3 };
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'fmtBytes', 'diskCompactText', 'diskReclaimText', 'gameImportText', 'playStoreText', 'ksuText', 'gles32Text', 'softwareSetting'].map(k => [k, noop])),
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'fmtBytes', 'diskCompactText', 'diskReclaimText', 'gameImportText', 'gameStatusText', 'playStoreText', 'ksuText', 'gles32Text', 'softwareSetting'].map(k => [k, noop])),
     'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop, openDialog: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
@@ -1199,7 +1199,7 @@ async function shotHarness() {
   c.el.isConnected = true;
   const map = h.cardsMap();
   map.set(3, c);
-  return { h, c, live, shots, revoked, tick: () => h.tickCards() };
+  return { h, c, live, shots, revoked, allocated: () => n, tick: () => h.tickCards() };
 }
 
 test('card thumbnails use physical pixels and retain the displayed image on an unchanged frame', async () => {
@@ -1255,7 +1255,7 @@ test('a card that enters 关机中 loses its thumbnail and is not polled again',
 });
 
 test('a frame still in flight when the card enters 关机中 is discarded', async () => {
-  const { h, c, live, shots, revoked, tick } = await shotHarness();
+  const { h, c, live, shots, revoked, allocated, tick } = await shotHarness();
   tick();
   assert.equal(shots.length, 1);
   h.patchCard(c, { ...live, busy: 'stopping' });
@@ -1263,7 +1263,8 @@ test('a frame still in flight when the card enters 关机中 is discarded', asyn
   await turn(); await turn();
   assert.equal(c.url, null);
   assert.ok(!c.screen.className.split(' ').includes('has-shot'));
-  assert.deepEqual(revoked, ['blob:1'], 'the late frame is released');
+  assert.equal(allocated(), 0, 'a late frame never allocates a blob URL');
+  assert.deepEqual(revoked, []);
   assert.equal(c.inflight, false);
 });
 
@@ -1362,6 +1363,42 @@ test('the new-instance dialog offers the performance presets and sends the selec
   assert.equal(post.body.fps, 15);
   assert.equal(post.body.resolution, 1080);
   assert.equal(post.body.dpi, 280);
+});
+
+// The 数据盘加密 switch of the create form: only where the back end says the engine can leave /data plaintext, off by
+// default (nothing is sent, the back end default is plaintext), on sends data_encryption 'encrypted'.
+test('the new-instance dialog: data disk encryption switch is hidden when unsupported, off by default, and sends encrypted when on', async () => {
+  const report = () => ({ engine: 'next', components: [
+    { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] });
+  const open = async (option) => {
+    const h = await settingsHarness({ running: false, get: report });
+    h.state.list.engines = [{ kind: 'next', data_encryption_option: option }];
+    h.forms.openCreate();
+    return { h, create: h.dialogs.at(-1) };
+  };
+  const post = (h) => h.requests.find((x) => x.method === 'POST' && x.path === '/api/instances');
+
+  let { h, create } = await open(undefined);
+  assert.equal(create.form.querySelector('#c-encrypt'), null, 'hidden when the back end does not offer it');
+  assert.doesNotMatch(create.options.body.textContent, /数据盘加密/);
+  create.options.onSubmit();
+  await turn(); await turn(); await turn();
+  assert.equal(post(h).body.data_encryption, undefined);
+
+  ({ h, create } = await open(true));
+  const box = create.form.querySelector('#c-encrypt');
+  assert.equal(box.checked, false, 'off by default');
+  const text = create.options.body.textContent;
+  assert.ok(text.includes('数据盘加密') && text.includes('关闭时 /data 以明文保存，可在电脑上直接读取和修复；建好后不能更改'), text);
+  create.options.onSubmit();
+  await turn(); await turn(); await turn();
+  assert.equal(post(h).body.data_encryption, undefined, 'off sends nothing: the back end default');
+
+  ({ h, create } = await open(true));
+  create.form.querySelector('#c-encrypt').checked = true;
+  create.options.onSubmit();
+  await turn(); await turn(); await turn();
+  assert.equal(post(h).body.data_encryption, 'encrypted');
 });
 
 test('legacy DPI shows the effective value and is omitted when another setting changes', async () => {

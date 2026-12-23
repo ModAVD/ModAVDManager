@@ -3422,6 +3422,9 @@ type (
 
 func ParseAppTarget(s string) (AppTarget, error) { return appctl.ParseAppTarget(s) }
 
+// FormatAppTarget preserves the optional activity when forwarding to the CLI.
+func FormatAppTarget(t AppTarget) string { return t.String() }
+
 // appGuestOf is how openApp reaches the guest; tests replace it with a fake guest.
 var appGuestOf = (*Manager).appGuest
 

@@ -46,6 +46,7 @@ import (
 	"syscall"
 	"time"
 
+	"modavd/internal/bootcount"
 	"modavd/internal/buildinfo"
 	"modavd/internal/cli"
 	"modavd/internal/emu"
@@ -87,6 +88,7 @@ func main() {
 	if exe, err := os.Executable(); err == nil {
 		host.SetOrphanHelper(exe)
 	}
+	bootcount.Activate()
 	os.Exit(run(os.Args[1:]))
 }
 

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -62,6 +63,9 @@ func (m *Manager) unregisteredLauncherOf(i int) (host.Process, bool) {
 // case the create cleanup runs into when it is canceled between the launcher starting and qemu registering).
 func (m *Manager) unregisteredLauncher(i int) error {
 	p, ok := m.unregisteredLauncherOf(i)
+	if !ok && engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		return nextVacantUnderStop(m.Root, i)
+	}
 	if !ok {
 		return nil
 	}
@@ -102,7 +106,7 @@ func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
 				_, alive := m.unregisteredLauncherOf(i)
 				// A window program left running without its engine is stopped too.
 				_, windowed := m.windowProgramOf(i, nil)
-				if !alive && !windowed {
+				if !alive && !windowed && !(engine.Next.Runtime().Process == engine.DarwinNextProcess && m.nextLeasePresent(i)) {
 					continue
 				}
 			}

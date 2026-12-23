@@ -28,7 +28,7 @@
 
 ## 和 ModAVD 的关系
 
-- 管理器和命令行在本仓库由 CI 发版，版本号与 ModAVD 整包相同。整包发版时先发出同版本的管理器 Release，再按发布配置钉住它。
+- 管理器和命令行使用独立版本。整包固定已发布的管理器，可以连续几版复用它，不会因管理器单独发版而提示整包更新。主页和实例列表显示所选根目录的本地整包版本，认不出就留空，不需要联网。`modavd version --json` 报告运行中的管理器版本，不是整包号。
 - ModAVD 整包仍带 `ModAVD.exe` 和 `tools\modavd.exe`；现有自更新仍更新整包，而不是单独更新管理器。
 - 单独下载包可在任意目录使用；给 `--root` 或设置 `MODAVD_ROOT` 指向 ModAVD 根目录，并按下面的哈希核对下载内容。不要把它解压到 ModAVD 根目录覆盖整包里的文件。
 
@@ -69,6 +69,7 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 | `delete <i> --yes` | 删除已关机的实例，连同游戏数据 |
 | `clone <i> [--title T]` | 把已关机的实例整份复制成一台新实例（游戏、登录状态、设置都带上）：新实例用最大编号之后的第一个空编号（后面没有了才用前面的空位）和它的端口，其余设置照源实例；数据盘整份复制，两台互不影响，可用空间不够时报错（`precheck_failed`）、什么都不复制；失败或取消时复制到一半的会删掉。两台的安卓设备标识（Android ID、GSF ID）相同 |
 | `start <i> [--window \| --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]` | 开机（默认无头，`--window` 带窗口），等开完并做完开机后的设置，返回前确认 `/sdcard` 能写进文件（一般这时早已就绪；最多再等 60 秒，到点只警告）；实例正在关机时（比如刚点了模拟器窗口的 ×）先等它关完（最多 30 秒）再开机；实例还没有执行桥时接着装上，`--no-bridge` 这次不装；装桥要冷启动一两次，带 `--window` 时这几次准备用的开机都无头，装好后正常关机，最后一次才带窗口开机（实例还没有开机标记、一定要装桥时，第一次开机就无头；有标记的要开起来才知道装没装，第一次照样带窗口）。运行中不换方式：实例已经在运行时，给了 `--window` / `--headless` 而它不是这种方式，就报错（退出码 5），不接管也不重启，要换先 `stop` 再 `start`；两个都不给就照原样接管。`--launch` 在上面都做完以后打开一个应用（桌面快捷方式、脚本里「开机并直接进游戏」用）：只给包名就打开它的桌面启动入口（`cmd package resolve-activity` 解出），给了 `包名/Activity`（`.Main` 或完整类名）就直接打开那个，然后等它到前台（最多 30 秒）；实例已经开着就直接打开，只给包名而它本来就是前台时不再发 `am start`，直接算成功。包名和 Activity 开机前先检查，只许字母、数字、下划线和点（不支持带 `$` 的内部类），不合格报 `invalid_argument`、不开机。没装这个应用不算开机失败，实例照常开着：`--json` 的 `data.app` 是 `{package, component, ok, state, seconds, code, message, advice}`。`ok:true` 时有 `state`：`launched`（这个应用的进程原本不在，这次冷启动）、`resumed`（进程在后台，这次切回前台）、`already-running`（只给了包名而它本来就是前台，没有发 `am start`）；读不出进程在不在按 `launched` 算。`ok:false` 时没有 `state`，`code` 是 `app_not_installed`（退出码 3）、`app_launch_failed`（没有桌面启动入口或 `am start` 报错，退出码 7）、`timeout`（30 秒没到前台，退出码 6），信封里的 `ok` 仍是 `true`。MCP `start_instance` 有同名可选参数 `launch`，结果里同样有 `app`（不算工具错误） |
+| `play <i> <包名[/Activity]> [--timeout 秒] [--wait]` | Linux x86_64 在 X11 或 XWayland 下可带窗口启动游戏，按需接管已有实例，检查游戏窗口是否绘制，或加 `--wait` 等游戏退出。见[游戏会话和平台分工](docs/posix-game-sessions.md)。 |
 | `launch <i> <包名[/Activity]>` | 在**已经开着**的实例上打开一个应用，**绝不开机**（给脚本和 AUTO-MAS 用：实例中途被关掉时，不会像 `start --launch` 那样把它重新开起来）。打开的做法和 `start --launch` 一样：只给包名就打开它的桌面启动入口，给了 `包名/Activity` 就直接打开那个，然后等它到前台（最多 30 秒）；只给包名而它本来就是前台时不再发 `am start`。包名和 Activity 先检查，格式不对报 `invalid_argument`、不碰实例。实例没在运行报 `unsupported`（退出码 4），正在开机、做开机后的设置或正在关机报 `busy`（退出码 5）。`--json` 的 `data` 是 `{instance, app}`，`app` 同 `start --launch` 的 `data.app`（`{package, component, ok, state, seconds, code, message, advice}`，`state` 是 `launched` / `resumed` / `already-running`）；应用没能打开时退出码和 `start --launch` 一样：`app_not_installed` 3、`timeout` 6、`app_launch_failed` 7，信封里的 `ok` 仍是 `true` |
 | `stop <i> [--force] [--cancel-create]`、`stop --all [--force]` | 关机：前台开着应用时先按 HOME，等 2 秒让它保存；再 sync，让安卓正常关机（前台应用先收到暂停、停止），不成再 sync + kill；`--force` 是 sync + 强杀。新建中默认拒绝，`--cancel-create` 显式取消；`--all` 也关闭新建中的实例，结果标记 `interrupted_create: true`；结果的 `adb_state` 写明关机前私有 adb server 上这台实例的状态（`device`、`registered`、`recovered`、`offline`、`unknown`、`not_found`、`server_down`），走了 `sync_kill`、`console_kill` 时可以看它 |
 | `bridge <i> install\|uninstall\|verify\|restore\|keep-current\|recover-installer` | 装、卸、检查或恢复 arm64 执行桥，或恢复应用安装器（见下） |
@@ -138,11 +139,11 @@ Apple Silicon macOS 使用 SDK 中原生的 `qemu-img`。磁盘占用按宿主�
 
 **Google Play 商店**（`components fetch --play-store`、`components import-playstore`、`playstore`，ModAVD#125）：
 
-Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` r9：官方归档为 `arm64-v8a-35_r09.zip`（约 1.8 GB）。许可确认后下载，或导入自己的归档/五个文件，按该版本的大小和摘要校验后保存到 `sdk/playstore/`。它与下面的 Windows API34 x86_64 文件不混用。当前 macOS 仅准备组件，实例内安装与移除尚未开放，不要求安装执行桥。
+Apple Silicon macOS 使用自带 Google Play 商店的 Android 17 ARM64 镜像。用 `components fetch --engine next` 补齐镜像和 adb。无需单独下载或导入商店文件。以下五文件流程只适用于 Windows 经典引擎。
 
 - 实例用的 Google APIs 镜像有 Play 服务、没有商店。商店取自 Google 官方的 `system-images;android-34;google_apis_playstore;x86_64` r14（和实例的镜像同一期）里的五个文件：商店、Google 签名的 Play 服务、GSF、合作伙伴设置和商店的 fs-verity 证书。根目录只留这五个文件（`sdk\playstore\`），每台实例要的时候再装进去；新建的实例不带。
-- 根目录的五个文件有两种来法，都是可选的，`components status`、`check` 不把它们算进必需组件：
-  - 下载：Windows 上不再提供（安卓 14 镜像和商店组件已不再下载，已经下好的文件照常能用）。Apple Silicon macOS 上仍可用 `components fetch --play-store`：同意许可协议后下载 Android 15 的镜像（约 1.8 GB），从里面的 `system.img` 只读取出五个文件，每个都核对写死的大小和 SHA-256，然后删掉解出的镜像和下载的压缩包（`--keep-downloads` 时压缩包留着）。已经有了就跳过。
+- 根目录的五个文件是可选组件，`components status`、`check` 不把它们算进必需组件。
+  - 已经下载的安卓 14 文件照常能用，现已停止提供下载。
   - 用自己的文件：`components import-playstore <文件或文件夹>…`（管理器里「使用我自己的文件」）。给 Google 官方的压缩包 `x86_64-34_r14.zip`（名字不限，按 Google 仓库清单核对大小 1,510,752,654 字节和 SHA-1，再像下载的一样取出五个文件），或者那五个文件本身（名字不限，逐个核对大小和 SHA-256，值和[文档站](https://modavd.github.io/guide/playstore)的表一样；给文件夹就取里面同名的几个）。认不出的文件、对不上的哈希、缺了文件，一律拒收（退出码 9，`components_rejected`，`--json` 的 `error.details.reason` 是 `unknown_file`、`mismatch` 或 `incomplete`），什么也不改；只读你的文件，不动它们。不下载，也不问许可协议。
   - `components status` 列出五个文件在不在、从哪来（`play_store.source`：`download` 或 `import`）。
 - 只放商店不够：镜像自带的 Play 服务和 GSF 是测试证书签的，和商店签名对不上，Google 的组件会拒绝工作，所以一起换成 Play 版镜像里同版本的。
@@ -279,7 +280,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
 | `[emulator] whpx_kernel_irqchip` | 交给虚拟化层（Windows 10、11 都交） | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 本地 APIC 交不交给 Windows 的虚拟化层：`auto` 和 `on` 都设成 `2`（Windows 10、11 都交），`off` 设成 `0`（留在模拟器里，开不了机、卡住时的退路）（ModAVD/ModAVD#487） |
 | `[emulator] sync_io` | 开 | `MODAVD_SYNC_IO=0` | 开机带不带上面那两个读写参数 |
 | `[host] qos_boost` | 开 | `MODAVD_QOS_BOOST=0` | 不让 Windows 给 qemu 降速（EcoQoS） |
-| `[host] data_prefetch` | 开 | `MODAVD_DATA_PREFETCH=0` | 开机时在后台把数据盘文件的前 2 GB 读进 Windows 的文件缓存（可用内存不到 4 GB 时不读） |
+| `[host] data_prefetch` | 开 | `MODAVD_DATA_PREFETCH=0` | 开机时在后台把数据盘文件的前 2 GB 读进 Windows 的文件缓存。新建过程中的立即重启默认跳过，设为 true 可保留。可用内存不到 4 GB 时不读。 |
 | `[guest] download_disk` | 开 | `MODAVD_DL_DISK=0` | 上面的下载盘 |
 | `[guest] resource_watch` | 开 | `MODAVD_RES_WATCH=0` | 上面的资源文件监视 |
 | `[guest] bridge_games` | 阴阳师（7 个渠道包）、如鸢国服 | `MODAVD_BRIDGE_GAMES=<包名>,<包名>`，`0` 表示一个都不要 | 执行桥对哪些游戏生效（ModAVD/ModAVD#506），见下 |
@@ -438,7 +439,7 @@ Apple Silicon macOS 可运行 `ModAVD` 管理器；`ModAVD.app` 放在包根目�
 - 选项：`--root`、`--port`、`--no-window`（只起服务）、`--dev`（放出 `/dev/` 下的假后端，给页面调样式用）、`--start <编号>`、`--launch <包名[/Activity]>`。
 - `ModAVD.exe --start 3 [--launch 包名[/Activity]]`：起来以后带窗口开 3 号实例，`--launch` 再在开好后打开这个应用，适合做桌面快捷方式。这个根目录的管理器已经在运行时，不再起第二个，请求发给正在运行的那个（和再次启动重开窗口是同一套办法，它带窗口开机并打开应用）；没在运行就先起管理器再开。`--no-window` 照旧不弹管理器窗口。编号或包名不对按「用法和参数错误」那条输出、退出码 2，什么也不开；管理器拒绝（比如这台实例上正有别的任务）按启动错误输出、退出码 1；应用没装等打开失败只在管理器里那条开机任务的结果里看（`app`，退出码不反映它）。管理器页面的开机接口 `POST /api/instances/{i}/start` 也接受可选的 `launch`。
 - 用法和参数错误（Windows）：`--help` 退出码 0，参数不对 2。标准输出、标准错误重定向到文件或管道时，用法写进标准输出、错误写进标准错误；没重定向但从终端启动的，写到那个终端；双击、快捷方式启动的照旧弹框。启动以后的错误（找不到根目录等）也这样输出。PowerShell 不等 GUI 程序退出，要拿输出和退出码就用 `Start-Process -Wait -PassThru` 加重定向，例如 `(Start-Process .\ModAVD.exe '--help' -Wait -PassThru -RedirectStandardOutput help.txt).ExitCode`。
-- 前后端接口：`internal/ui/API.md`。页面在 `internal/ui/web/`，图标不随代码许可授权（见 `internal/ui/web/assets/README.md` 和 [NOTICE](NOTICE)）。
+- HTTP 接口（官方页面和第三方界面共用）：`internal/ui/API.md`。页面在 `internal/ui/web/`，图标不随代码许可授权（见 `internal/ui/web/assets/README.md` 和 [NOTICE](NOTICE)）。
 
 ## 更新 ModAVD
 
@@ -485,7 +486,9 @@ ModAVD 的发布包里没有 adb（平台工具 37.0.1）和 Google 系统镜像
 
 ## Linux x64（实验性）
 
-在 Linux x64 上用 Go 1.26.5 或更新版本构建。命令行和桌面管理器是两个独立程序，可以单独构建和运行。
+在[管理器 Releases](https://github.com/ModAVD/ModAVDManager/releases) 选择提供 `linux-x64.zip` 的版本，按同一 Release 的 `SHA256SUMS.txt` 核对后解压。用 `./modavd-gui --root <已有根目录>` 启动，或用 `./modavd --root <已有根目录> check` 检查环境。GTK 桌面版也接受 `--browser` 参数，但两种方式都需要 GTK 3 和 WebKitGTK 4.1 运行库；没有这些库可直接用 CLI。ZIP 不带 SDK、引擎、镜像或 Fishtank。手工准备的 SDK 没有整包版本，主页不会把 SDK 或 Preview 引擎号当作整包号，Linux 不检查或安装整包更新。
+
+从源码构建：在 Linux x64 上用 Go 1.26.5 或更新版本。命令行和桌面管理器是两个独立程序，可以单独构建和运行。
 
 ```sh
 ./build.sh cli      # out/linux-x64/modavd
@@ -497,13 +500,44 @@ ModAVD 的发布包里没有 adb（平台工具 37.0.1）和 Google 系统镜像
 
 给测试单独准备一个已存在、可写的根目录，在其 `sdk/` 下准备官方 Linux Emulator 37.3.10、platform-tools 和 Android 17（API 37）Google Play x86_64 镜像（路径为 `system-images/android-37.0/google_apis_playstore/x86_64/`），或在 `mas-avd.json` 里用 `sdkRoot` 指向该 SDK。需可读的 `/proc`、当前用户可用的 KVM 和足够的磁盘空间。强制终止进程还需要 `pidfd_open` 和 `pidfd_send_signal`（Linux 5.3 起，且系统策略允许）；不具备时拒绝强制终止，不会改用裸 PID。
 
+Linux Next 还需要官方 Linux x64 Android Emulator Preview 37.1.11（SDK 包 `emulators;17204250`，QEMU 11.0.2）。将预览包内 `emulator/` 的全部内容放入 `sdk/emulator/engine-next/`，保留目录结构和执行权限。使用 `sdkRoot` 时在它下面按相同结构安装。管理器只运行预览版引擎，常规 SDK 提供 `qemu-img` 等依赖。
+
+```text
+sdk/emulator/
+├── emulator
+├── qemu-img
+├── source.properties
+└── engine-next/
+    ├── emulator
+    ├── emulator-check
+    ├── source.properties
+    ├── bin/qemu-system-x86_64
+    └── …
+```
+
+**升级前请保留旧实例。** 先用旧版管理器关机并备份。预览版使用 `userdata.img`，无法直接启动带 `userdata-qemu.img` 或其覆盖层的旧实例。请给 Next 新建实例，原有文件不会自动转换或删除。
+
 进入 `out/linux-x64/`，先运行 `./modavd --root <根目录> check`，再用 `create`、`list`、`set`、`start 0 --headless`、`status 0`、`stop 0` 管理实例。Linux 只支持新引擎（`next`），新建时无需指定引擎。默认使用根目录的私有 ADB，不主动注册到 5037。
 
 运行 `./modavd-gui --root <根目录>` 打开管理窗口，再次运行会请求唤回同一窗口。加 `--browser` 使用系统浏览器。没有显示会话或加 `--no-window` 时，只打印本地登录文件地址。没有 X11 或 Wayland 显示会话时，页面也会以无头模式启动实例。状态目录 `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` 应归当前用户所有、权限为 0700。请勿分享登录文件，退出后会自动清理。
 
-关闭实例后可在实例目录的 `config.ini` 设置 `hw.gpu.mode=host`（默认）或 `hw.gpu.mode=software`。带窗口和无头启动都使用该配置。下次冷启动后可用 `info 0` 核对实际渲染器。Linux 不支持自定义机型预设，可恢复默认机型。
+关闭实例后可在实例目录的 `config.ini` 设置 `hw.gpu.mode=host`（默认）或 `hw.gpu.mode=software`。带窗口和无头启动都使用该配置。下次冷启动后可用 `info 0` 核对实际渲染器。
 
-Linux 直接调用官方 SDK 的 `emulator`，模拟器与管理器各用自己的窗口。Linux x64 暂无整包，尚不支持执行桥、KernelSU、客体库补丁、克隆和离线磁盘工具。
+Linux Next 默认使用系统机型。实验性的机型选择仅在 Google Play 镜像、内核匹配且 KernelSU 组件通过校验时可用。当前匹配的组件为 `ksuinit`、`ksud` 和 `kernelsu.ko`，目录是 `<根目录>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/`。机型功能不需要 `manager.apk`。
+
+请先备份实例，在该实例的 `modavd.toml` 的 `[guest]` 下明确设置 `next_kernelsu = "on"`，再从机型列表选择内置预设。机型只影响 Android 报告的制造商、品牌和型号，不会改变实际硬件或保证游戏开放高帧率。
+
+Google Play 实例默认使用 Google 的 ARM64 转译器。要试用 [Digitalis](scripts/digitalis/README.md)，请在关机后安装校验通过的转译组件，并在同一节设置 `next_kernelsu = "on"` 和 `next_translator = "digitalis"`。改回 `"google"` 或 `"auto"` 后冷启动即可恢复 Google 转译器。无需更换系统镜像。
+
+机型预设和 Digitalis 首次安装时可共用一次额外的冷启动。两者都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。两项都恢复默认后，冷启动使用原始启动镜像，已安装的客体文件会保留。
+
+Linux Next 以 `-no-window -no-qt` 启动预览版引擎。要从管理器或用 `start 0 --window` 打开实例窗口，请把 Linux 版 Fishtank 和随附的 `lib64/` 等文件装到 `<根目录>/ui/fishtank/`，确保其中的 `fishtank` 可执行，并提供 X11 或 XWayland。窗口组件缺失时，带窗口启动会报错。创建实例和 `start 0 --headless` 无需安装该组件。实例已经在后台运行时，`start 0 --window` 只打开或复用独立窗口，`info 0` 可查看引擎和窗口各自的进程号。
+
+要在窗口中编辑按键映射，把本次构建的命令行程序放到 `<根目录>/modavd` 并保留执行权限。打开目标应用后按 F10 或点标题栏的键盘按钮，添加控件并选择「保存并启用」。窗口调用管理器保存到对应实例的 `modavd-keymap.json`，可以用 `keymap get 0` 核对。
+
+用 `set 0 --fps 144` 等命令设置高于 60 Hz 的目标后，下次冷启动会把 Android 的最低和峰值刷新率设为相同的值。调回 60 Hz 或更低时，下次冷启动会恢复原设置。运行中改档后重新打开窗口不会提前应用。应用的实际帧率仍取决于应用和硬件。
+
+Linux x64 暂无整包，尚不支持执行桥、向应用授予 root、客体库补丁、克隆和离线磁盘工具。
 
 ## 构建
 
@@ -517,7 +551,7 @@ pwsh -NoProfile -File build.ps1 -Out <目录> -Go <go1.26.5 的 go.exe>
 
 - 用哪个 go：`-Go`，没给就用环境变量 `MODAVD_GO`，再没有就用 PATH 上的 go。版本和 `go.mod` 的 `toolchain` 不一致就报错，不会悄悄换别的版本编。
 - `-trimpath -buildvcs=false`，不用 `-X` 写版本号：同一份源码在哪台机器、哪个目录编，结果都逐字节相同。
-- 不加 `-s -w`，exe 留着符号表；两个 exe 都带版本信息（产品名、说明、版本号），来自提交在仓库里的 `rsrc_windows_amd64.syso`（根目录一份给 `modavd.exe`，`cmd/modavd-gui/` 一份给 `ModAVD.exe`）。没签名、去了符号的 Go 程序最容易被杀毒软件的机器学习规则误报。改了 `internal/buildinfo` 的版本号、图标或清单，要跑 `go generate ./cmd/modavd-gui` 重新生成两份 syso 一起提交，没重新生成单测会失败。
+- 不加 `-s -w`，exe 留着符号表；两个 exe 都带版本信息（产品名、说明、版本号），来自提交在仓库里的 `rsrc_windows_amd64.syso`（根目录一份给 `modavd.exe`，`cmd/modavd-gui/` 一份给 `ModAVD.exe`）。没签名、去了符号的 Go 程序最容易被杀毒软件的机器学习规则误报。开发基线、图标或清单有变化时，要跑 `go generate ./cmd/modavd-gui` 重新生成两份 syso 一起提交，没重新生成单测会失败。
 - 第三方依赖只有 go-toml（`github.com/pelletier/go-toml/v2`，MIT），版本和哈希钉在 `go.mod`、`go.sum`。`build.ps1` 先 `go mod download`（模块缓存里已经有就不联网），再用 `GOPROXY=off` 编。
 - `.gitattributes` 让仓库里的文本文件一律 LF（图标等二进制文件除外）：`go:embed` 嵌的是工作区里的字节，换成 CRLF 编出来的 exe 就不一样了。
 
@@ -549,14 +583,11 @@ go test ./...
 
 ## 单独下载与哈希
 
-- 每个版本的 GitHub Release 附 `ModAVDManager-<版本>-win-x64.zip` 和 `SHA256SUMS.txt`。新的 CI 发版会生成这两份附件，不再提交发版校验表。
-- zip 没有顶层目录，里面是 `ModAVD.exe`、`tools\modavd.exe`、`LICENSE`、`NOTICE`、`LICENSES\Go-LICENSE.txt`，以及单独下载包的标记 `modavd-manager.json`（版本号和其余各文件的 SHA-256）。
-- 核对：`Get-FileHash .\ModAVDManager-0.54.1-win-x64.zip -Algorithm SHA256` 与 `SHA256SUMS.txt` 比；解包后可用 `modavd-manager.json` 核对各文件。
-- 自己编出同样的字节：Go 1.26.5、`GOTOOLCHAIN=local`，`pwsh -NoProfile -File build.ps1 -Out out`，再 `go run ./internal/tools/mkzip -dir out -version <版本>` 打 zip。
-- 单独使用时给 `--root` 或设 `MODAVD_ROOT`，否则会提示找不到 ModAVD 根目录。不要把 zip 解压到 ModAVD 根目录里覆盖包里的那份。
-- 单独下载的管理器不会自己更新，新版本要手动下载替换；ModAVD 包里的那份随 ModAVD 更新（见「更新 ModAVD」）。
-
-- 准备整包发版时，管理器先改为本次整包的版本号，并重新生成 Windows 资源。合进 `main` 后，在组织仓库手动触发 `release.yml`，输入不带 v 的同一版本号。
+- 在[管理器 Releases](https://github.com/ModAVD/ModAVDManager/releases) 查实际附件。Windows x64 为必发平台；macOS ARM64 和实验性的 Linux x64 各自单独构建，只有验收通过的平台才提供 ZIP。管理器 ZIP 不包含模拟器整包。
+- 例如 Windows 选 `ModAVDManager-<M>-win-x64.zip`。用 `Get-FileHash <ZIP路径> -Algorithm SHA256` 对照同一 Release 的 `SHA256SUMS.txt`。解压后的 `modavd-manager.json` 标明管理器版本 M 和各文件摘要；Windows 程序为 `ModAVD.exe` 和 `tools\modavd.exe`。
+- 单独下载时请解压到自己的文件夹，用 `--root` 或 `MODAVD_ROOT` 选择已有根目录，不覆盖整包中的文件。macOS 组件仅做 ad-hoc 完整性签名，不带 Developer ID 签名或公证。
+- 管理器单独发布不会改动已安装根目录。支持更新的平台只安装主仓整包；要求先升级到某一整包版本时，不能通过只换管理器跳过。Windows 和 Mac 的配置及问题反馈会分别标出整包版本和运行中的管理器版本。
+- 从指定 tag 构建和核对三端附件，见[管理器组件发版](docs/component-release.md)。源码里的开发默认版本不是已发版的证明；正式构建只在临时源码副本里写入 tag 版本，Windows 也在副本中重新生成版本资源。
 
 ## 参与
 

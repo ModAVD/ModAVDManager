@@ -455,7 +455,7 @@ func TestLinuxNextGPU(t *testing.T) {
 				continue
 			}
 			idx := slices.Index(args, "-gpu")
-			if err != nil || idx < 0 || idx+1 >= len(args) || args[idx+1] != mode || slices.Contains(args, "-no-window") != headless {
+			if err != nil || idx < 0 || idx+1 >= len(args) || args[idx+1] != mode || !slices.Contains(args, "-no-window") {
 				t.Fatalf("gpu=%s headless=%v: %v %v", mode, headless, args, err)
 			}
 		}

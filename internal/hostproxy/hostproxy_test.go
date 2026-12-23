@@ -119,6 +119,32 @@ func TestAdvice(t *testing.T) {
 	}
 }
 
+func TestCurrentMode(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		s     settings
+		env   bool
+		want  Mode
+		label string
+	}{
+		{"direct", settings{}, false, ModeNone, "没有设置"},
+		{"system", settings{enabled: true, server: "127.0.0.1:7890"}, false, ModeSystem, "系统代理"},
+		{"PAC", settings{autoConfig: true}, false, ModePAC, "只有 PAC（不支持）"},
+		{"environment first", settings{enabled: true, server: "127.0.0.1:7890"}, true, ModeEnv, "环境变量"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			noEnv(t, c.s)
+			if c.env {
+				t.Setenv("HTTPS_PROXY", "http://user:password@proxy.invalid:7890")
+			}
+			got := CurrentMode()
+			if got != c.want || got.Label() != c.label {
+				t.Fatalf("CurrentMode() = %v %q, want %v %q", got, got.Label(), c.want, c.label)
+			}
+		})
+	}
+}
+
 func TestOnlyNoProxyKeepsSystemProxy(t *testing.T) {
 	noEnv(t, settings{enabled: true, server: "127.0.0.1:7890"})
 	for _, key := range []string{"NO_PROXY", "no_proxy"} {

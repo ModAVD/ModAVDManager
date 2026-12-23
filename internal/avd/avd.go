@@ -68,6 +68,11 @@ const (
 	DataDiskModeKey = "dataDiskMode"
 	DataDiskAuto    = "auto"
 	DataDiskManual  = "manual"
+	// DataEncryptionKey is instances.<i>.dataEncryption. Missing means the
+	// legacy/default encrypted userdata path; the only opt-out is "none".
+	DataEncryptionKey       = "dataEncryption"
+	DataEncryptionEncrypted = "encrypted"
+	DataEncryptionNone      = "none"
 	// SoundKey is instances.<i>.sound in mas-avd.json: the instance's sound mode (SoundMode, ModAVD/ModAVD#373),
 	// "always", "window" or "off". Before #373 it was a boolean (ModAVD/ModAVD#226): true reads as "always", false
 	// as "off"; absent (every instance before #226) is "off", the default. The boot reads only this key (SoundModeMeta)
@@ -163,6 +168,9 @@ var nextConfigOverrides = [][2]string{
 func (in *Instance) nextImageTag() string {
 	if in == nil || in.Engine != engine.Next || in.Config == nil {
 		return ""
+	}
+	if in.Engine.Runtime().Process == engine.DarwinNextProcess && imageDirectory(in.Config.Value("image.sysdir.1")) == root.MacOSNextImageDir {
+		return "google_apis_playstore"
 	}
 	return nextImageTag(in.Config)
 }
@@ -450,6 +458,31 @@ func (in *Instance) DataPartitionGB() (int, bool) {
 func DataDiskAutoMeta(meta *jsonord.Obj) bool {
 	s, _ := meta.Get(DataDiskModeKey).Str()
 	return s != DataDiskManual
+}
+
+// DataEncryptionMeta returns the persisted mode. Missing or malformed values
+// deliberately mean encrypted so older instances keep their old behavior.
+func DataEncryptionMeta(meta *jsonord.Obj) string {
+	if meta != nil {
+		if s, ok := meta.Get(DataEncryptionKey).Str(); ok && s == DataEncryptionNone {
+			return DataEncryptionNone
+		}
+	}
+	return DataEncryptionEncrypted
+}
+
+// NormalizeDataEncryption accepts the shared HTTP/MCP/CLI spellings. An empty
+// result means the historical encrypted default; only none is persisted.
+func NormalizeDataEncryption(value string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(value))
+	switch v {
+	case "", DataEncryptionEncrypted:
+		return "", nil
+	case DataEncryptionNone:
+		return DataEncryptionNone, nil
+	default:
+		return "", errs.Newf(errs.InvalidArgument, "%s 只能是 %q 或 %q", DataEncryptionKey, DataEncryptionEncrypted, DataEncryptionNone)
+	}
 }
 
 // AutoDataTarget is the configured target for auto, which never lowers a
@@ -956,13 +989,8 @@ const ClassicCreationRetired = "不再支持新建安卓 14 实例，已有的�
 
 // NewInstanceSpec applies the host default only to new instances.
 func NewInstanceSpec(k engine.Kind) (engine.Spec, error) {
-	if k == "" {
-		k = engine.DefaultForHost()
-	}
-	if k == engine.Classic && root.CurrentPlatform().Windows() {
-		return engine.Spec{}, errs.New(errs.Usage, ClassicCreationRetired)
-	}
-	return EngineSpec(k)
+	spec, reason := engine.HostPolicy().Select(k)
+	return checkedEngineSpec(k, spec, reason)
 }
 
 const LinuxNextOnly = "Linux 仅支持 Android 17（API 37）Google Play x86_64 实例"
@@ -994,22 +1022,26 @@ func CreateSpec(k engine.Kind) (engine.Spec, error) {
 // in this version) and runnable on this host. It returns the engine's
 // description so callers write the same values.
 func EngineSpec(k engine.Kind) (engine.Spec, error) {
-	kind, ok := engine.Parse(string(k))
-	if !ok {
+	spec, reason := engine.HostPolicy().Check(k)
+	return checkedEngineSpec(k, spec, reason)
+}
+
+func checkedEngineSpec(k engine.Kind, spec engine.Spec, reason engine.Refusal) (engine.Spec, error) {
+	switch reason {
+	case engine.Allowed:
+		return spec, nil
+	case engine.CreationRetired:
+		return engine.Spec{}, errs.New(errs.Usage, ClassicCreationRetired)
+	case engine.UnknownEngine:
 		return engine.Spec{}, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", k)
-	}
-	spec, hostOK := engine.For(kind)
-	if !engine.Offered(spec) {
+	case engine.PreviewDisabled:
 		return spec, errs.New(errs.Unsupported, "这个引擎还是预览功能，还没有打开").
 			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
 	}
-	if !hostOK && engine.NextOnlyHost() {
-		return spec, errs.New(errs.Unsupported, LinuxNextOnly)
+	if engine.NextOnlyHost() {
+		return spec, errs.New(errs.Unsupported, NextOnlyAdvice())
 	}
-	if !hostOK {
-		return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
-	}
-	return spec, nil
+	return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
 }
 
 // requireNextParts refuses a create whose new engine or system image is not
@@ -1049,6 +1081,13 @@ type CreateOptions struct {
 	// DataDiskManual: DataPartitionGB is a size the user chose (dataDiskMode manual); otherwise the data disk grows by
 	// itself (dataDiskMode auto; the caller passes AutoDataPartitionGB).
 	DataDiskManual bool
+	// DataEncryption is empty for the default encrypted userdata, or "none"
+	// for a new Windows Next Play instance with plaintext /data.
+	DataEncryption string
+	// DataEncryptionAuto: the caller did not choose. A supported combination (see ValidateDataEncryption) then
+	// gets "none"; any other keeps encrypted without an error. Ignored when DataEncryption is "none"; an explicit
+	// "encrypted" is DataEncryption "" with Auto false.
+	DataEncryptionAuto bool
 	// Creating also sets instances.<i>.creationState = "creating" (emu's create setup), in the same write as the other
 	// keys: the instance is never listed without it.
 	Creating bool
@@ -1073,6 +1112,9 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	}
 	spec, err := CreateSpec(opt.Engine)
 	if err != nil {
+		return nil, err
+	}
+	if opt.DataEncryption, err = NormalizeDataEncryption(opt.DataEncryption); err != nil {
 		return nil, err
 	}
 	memory, cpu, dataGB, err := ValidateOptionsFor(spec.Kind, &opt.MemoryMB, &opt.CPU, &opt.DataPartitionGB)
@@ -1110,7 +1152,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if _, err := r.ReadMetadata(); err != nil {
 		return nil, err
 	}
-	if spec.Launch == engine.LaunchPackage {
+	if spec.Setup == engine.SetupModules {
 		if err := requireNextParts(r, spec); err != nil {
 			return nil, err
 		}
@@ -1120,18 +1162,10 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if title == "" {
 		title = name
 	}
-	cfg := NewIni()
-	for _, kv := range ConfigTemplate {
-		cfg.Set(kv[0], kv[1])
+	cfg := baseCreateConfig(spec)
+	if opt.DataEncryption, err = resolveDataEncryption(spec.Kind, cfg, opt.DataEncryption, opt.DataEncryptionAuto, root.CurrentPlatform().Windows()); err != nil {
+		return nil, err
 	}
-	if spec.Launch == engine.LaunchPackage {
-		for _, kv := range nextConfigOverrides {
-			cfg.Set(kv[0], kv[1])
-		}
-	}
-	cfg.Set("abi.type", spec.GuestABI)
-	cfg.Set("hw.cpu.arch", spec.GuestArch)
-	cfg.Set("target", spec.TargetAPI)
 	// in the template's place (landscape there): the emulator turns its window when this and the size disagree
 	cfg.Set(display[4][0], display[4][1])
 	if len(spec.ConfigKeys) > 0 {
@@ -1214,6 +1248,9 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 			mode = DataDiskManual
 		}
 		meta.Set(DataDiskModeKey, jsonord.NewString(mode))
+		if opt.DataEncryption == DataEncryptionNone {
+			meta.Set(DataEncryptionKey, jsonord.NewString(DataEncryptionNone))
+		}
 		if opt.DPI != 0 {
 			meta.Set(DPIKey, jsonord.NewInt(int64(opt.DPI)))
 		}
@@ -1242,6 +1279,77 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 
 // ValidateTitle refuses a title Create and Update would refuse (line breaks).
 func ValidateTitle(title string) error { return validateTitle(title) }
+
+// ValidateDataEncryption accepts the opt-out only for the supported Windows
+// Next Android 17 Google Play image. An empty value preserves the historical
+// encrypted userdata behavior for every engine and existing caller.
+func ValidateDataEncryption(kind engine.Kind, cfg *Ini, value string) error {
+	return validateDataEncryption(kind, cfg, value, root.CurrentPlatform().Windows())
+}
+
+func validateDataEncryption(kind engine.Kind, cfg *Ini, value string, windows bool) error {
+	normalized, err := NormalizeDataEncryption(value)
+	if err != nil {
+		return err
+	}
+	if normalized == "" {
+		return nil
+	}
+	if !windows || kind != engine.Next || cfg == nil ||
+		cfg.Value("target") != "android-37.0" || cfg.Value("tag.id") != "google_apis_playstore" ||
+		!strings.EqualFold(cfg.Value("PlayStore.enabled"), "yes") ||
+		!strings.EqualFold(cfg.Value("abi.type"), "x86_64") || !strings.EqualFold(cfg.Value("hw.cpu.arch"), "x86_64") {
+		return errs.New(errs.Unsupported, "只有 Windows 新引擎 Android 17 Google Play 新建实例支持 dataEncryption=none")
+	}
+	return nil
+}
+
+// baseCreateConfig is the config.ini a new instance of the engine starts from, before the per-instance values.
+func baseCreateConfig(spec engine.Spec) *Ini {
+	cfg := NewIni()
+	for _, kv := range ConfigTemplate {
+		cfg.Set(kv[0], kv[1])
+	}
+	if spec.Launch == engine.LaunchPackage {
+		for _, kv := range nextConfigOverrides {
+			cfg.Set(kv[0], kv[1])
+		}
+	}
+	cfg.Set("abi.type", spec.GuestABI)
+	cfg.Set("hw.cpu.arch", spec.GuestArch)
+	cfg.Set("target", spec.TargetAPI)
+	return cfg
+}
+
+// DataEncryptionConfigurable: a new instance of the engine can have plaintext /data on this host, i.e. the create
+// form may offer the encryption switch (and an omitted choice means plaintext).
+func DataEncryptionConfigurable(kind engine.Kind) bool {
+	spec, err := CreateSpec(kind)
+	if err != nil {
+		return false
+	}
+	return ValidateDataEncryption(spec.Kind, baseCreateConfig(spec), DataEncryptionNone) == nil
+}
+
+// resolveDataEncryption returns the mode Create persists: "none" or "" (encrypted). An explicit "none" must be
+// supported (error otherwise); with auto and no explicit "none" the new default applies: "none" where supported,
+// encrypted elsewhere.
+func resolveDataEncryption(kind engine.Kind, cfg *Ini, value string, auto, windows bool) (string, error) {
+	normalized, err := NormalizeDataEncryption(value)
+	if err != nil {
+		return "", err
+	}
+	if normalized == "" && auto {
+		if validateDataEncryption(kind, cfg, DataEncryptionNone, windows) == nil {
+			return DataEncryptionNone, nil
+		}
+		return "", nil
+	}
+	if err := validateDataEncryption(kind, cfg, normalized, windows); err != nil {
+		return "", err
+	}
+	return normalized, nil
+}
 
 // registerCopySpec describes the engine a copy is registered as. A variable so a
 // test can exercise the capability check with an engine that cannot copy.

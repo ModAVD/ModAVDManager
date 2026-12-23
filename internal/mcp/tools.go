@@ -17,48 +17,26 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/mcp/stdio"
 	"modavd/internal/root"
 )
 
-// toolDef is one tool: the wire definition (exported fields, as tools/list sends it) plus how to run it.
 type toolDef struct {
-	Name         string         `json:"name"`
-	Title        string         `json:"title,omitempty"`
-	Description  string         `json:"description"`
-	InputSchema  map[string]any `json:"inputSchema"`
-	OutputSchema map[string]any `json:"outputSchema,omitempty"`
-	Annotations  *annotations   `json:"annotations,omitempty"`
-	Meta         map[string]any `json:"_meta,omitempty"`
-
-	props    []string // accepted argument names, in schema order
-	required []string
-	run      func(ctx context.Context, b backend, a args, progress func(emu.Progress)) (any, error)
-	// keep: the tool writes files and does not stop half way on cancellation; at shutdown it is given time to finish
-	// instead of being canceled (see server.shutdown).
-	keep bool
+	*stdio.Tool
+	run func(ctx context.Context, b backend, a args, progress func(emu.Progress)) (any, error)
 }
 
 // finishing marks t as keep.
 func finishing(t *toolDef) *toolDef {
-	t.keep = true
+	t.Keep = true
 	return t
 }
 
-// annotations are hints for the client (Claude Code runs readOnly calls in parallel, asks before destructive ones).
-type annotations struct {
-	ReadOnlyHint    *bool `json:"readOnlyHint,omitempty"`
-	DestructiveHint *bool `json:"destructiveHint,omitempty"`
-	IdempotentHint  *bool `json:"idempotentHint,omitempty"`
-	OpenWorldHint   *bool `json:"openWorldHint,omitempty"`
-}
+type annotations = stdio.Annotations
 
-func readOnly() *annotations {
-	return &annotations{ReadOnlyHint: ptr(true), OpenWorldHint: ptr(false)}
-}
-
+func readOnly() *annotations { return stdio.ReadOnly() }
 func mutating(destructive, idempotent bool) *annotations {
-	return &annotations{ReadOnlyHint: ptr(false), DestructiveHint: ptr(destructive), IdempotentHint: ptr(idempotent),
-		OpenWorldHint: ptr(false)}
+	return stdio.Mutating(destructive, idempotent)
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -133,18 +111,9 @@ func timeoutProp(def time.Duration, desc string) prop {
 
 func newTool(name, title, desc string, ann *annotations, out reflect.Type, props []prop,
 	run func(ctx context.Context, b backend, a args, progress func(emu.Progress)) (any, error)) *toolDef {
-	properties := map[string]any{}
-	t := &toolDef{Name: name, Title: title, Description: desc, Annotations: ann, run: run}
+	t := &toolDef{Tool: stdio.NewTool(name, title, desc, ann), run: run}
 	for _, p := range props {
-		properties[p.name] = p.schema
-		t.props = append(t.props, p.name)
-		if p.required {
-			t.required = append(t.required, p.name)
-		}
-	}
-	t.InputSchema = map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
-	if len(t.required) > 0 {
-		t.InputSchema["required"] = t.required
+		t.AddInput(p.name, p.required, p.schema)
 	}
 	if out != nil {
 		t.OutputSchema = schemaOf(out)
@@ -255,6 +224,8 @@ func toolDefs() []*toolDef {
 					"maximum": avd.MaxDataPartitionGB, "description": fmt.Sprintf("A fixed size of the data partition (games) "+
 						"in GB. Omitted: automatic data disk (%d GB from the start; the disk image is sparse, so the host only "+
 						"pays for what is written).", avd.AutoDataPartitionGB)}},
+				{"data_encryption", false, map[string]any{"type": "string", "enum": []string{avd.DataEncryptionEncrypted, avd.DataEncryptionNone},
+					"description": "/data encryption of the new instance. Omitted: unencrypted (plaintext) on Windows Next Android 17 Google Play instances, encrypted on any other. encrypted turns encryption on; none on an unsupported instance is an error. Cannot be changed after creation."}},
 				createFPS,
 				resolutionProp("Display preset: 1080 = 1920×1080 / DPI 280 (default), 720 = 1280×720 / DPI 240."),
 				dpiProp("Display density; 0 (default) = the resolution's own (720p 240, 1080p 280)."),
@@ -293,6 +264,9 @@ func toolDefs() []*toolDef {
 					return nil, err
 				}
 				if req.DataPartitionGB, err = a.optInt("data_partition_gb"); err != nil {
+					return nil, err
+				}
+				if req.DataEncryption, err = a.optString("data_encryption"); err != nil {
 					return nil, err
 				}
 				if req.FPS, err = a.optInt("fps"); err != nil {
@@ -719,33 +693,9 @@ func toolDefs() []*toolDef {
 // args are the tools/call arguments. JSON null counts as absent.
 type args map[string]json.RawMessage
 
-// checkArgs: unknown names (additionalProperties false) and missing required ones are usage errors.
-func (t *toolDef) checkArgs(a args) error {
-	var unknown []string
-	for k := range a {
-		if !slices.Contains(t.props, k) {
-			unknown = append(unknown, k)
-		}
-	}
-	if len(unknown) > 0 {
-		slices.Sort(unknown)
-		if len(t.props) == 0 {
-			return errs.Newf(errs.Usage, "%s 不接受参数，收到了: %s", t.Name, strings.Join(unknown, ", "))
-		}
-		return errs.Newf(errs.Usage, "不认识的参数: %s（%s 只接受 %s）", strings.Join(unknown, ", "), t.Name,
-			strings.Join(t.props, ", "))
-	}
-	for _, k := range t.required {
-		if v, ok := a[k]; !ok || isNull(v) {
-			return errs.Newf(errs.Usage, "缺少参数 %s", k)
-		}
-	}
-	return nil
-}
-
 func (a args) optInt(name string) (*int, error) {
 	raw, ok := a[name]
-	if !ok || isNull(raw) {
+	if !ok || stdio.IsNull(raw) {
 		return nil, nil
 	}
 	raw = bytes.TrimSpace(raw)
@@ -782,7 +732,7 @@ func (a args) reqInt(name string) (int, error) {
 
 func (a args) optString(name string) (*string, error) {
 	raw, ok := a[name]
-	if !ok || isNull(raw) {
+	if !ok || stdio.IsNull(raw) {
 		return nil, nil
 	}
 	var s string
@@ -794,7 +744,7 @@ func (a args) optString(name string) (*string, error) {
 
 func (a args) optStrings(name string) (*[]string, error) {
 	raw, ok := a[name]
-	if !ok || isNull(raw) {
+	if !ok || stdio.IsNull(raw) {
 		return nil, nil
 	}
 	var s []string // [] decodes to an empty slice, not nil: "clear the list" stays apart from "absent"
@@ -806,7 +756,7 @@ func (a args) optStrings(name string) (*[]string, error) {
 
 func (a args) optBool(name string) (*bool, error) {
 	raw, ok := a[name]
-	if !ok || isNull(raw) {
+	if !ok || stdio.IsNull(raw) {
 		return nil, nil
 	}
 	switch string(bytes.TrimSpace(raw)) {

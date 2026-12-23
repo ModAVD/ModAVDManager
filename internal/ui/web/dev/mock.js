@@ -993,6 +993,10 @@ async function handle(url, init) {
     }
     return json({ preference: db.theme || 'system', saved: !!db.theme });
   }
+  if (p === '/api/boot-count') {
+    if (method === 'PUT') db.bootCountOff = !body.enabled;
+    return json({ enabled: !db.bootCountOff });
+  }
   if (p === '/api/classic-migration-hint' && method === 'POST') {
     const show = !db.classicMigrationHintSeen;
     db.classicMigrationHintSeen = true;

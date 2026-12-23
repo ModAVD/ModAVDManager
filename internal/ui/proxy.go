@@ -495,6 +495,11 @@ func (s *server) persistProxyPackagesAsync(i int, pkgs []appPackage) {
 	}()
 }
 
+type packageList struct {
+	Packages []appPackage `json:"packages"`
+	Cached   bool         `json:"cached,omitempty"`
+}
+
 // handleProxyPackages is GET /api/instances/{i}/packages: the apps the dialog lists, from the running guest.
 func (s *server) handleProxyPackages(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
@@ -504,9 +509,7 @@ func (s *server) handleProxyPackages(w http.ResponseWriter, r *http.Request) {
 	// A recent list that says it is not booted saves an adb call (pm needs Android up anyway).
 	if in, ok := s.hub.cachedInstance(i, statusMaxAge); ok && !in.Booted {
 		if pkgs, found := s.savedProxyPackages(i); found {
-			writeJSON(w, http.StatusOK, struct {
-				Packages []appPackage `json:"packages"`
-			}{pkgs})
+			writeJSON(w, http.StatusOK, packageList{Packages: pkgs, Cached: true})
 			return
 		}
 		writeError(w, notRunning(i))
@@ -516,9 +519,7 @@ func (s *server) handleProxyPackages(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errs.CodeOf(err) == errs.Unsupported { // emu: not running
 			if pkgs, found := s.savedProxyPackages(i); found {
-				writeJSON(w, http.StatusOK, struct {
-					Packages []appPackage `json:"packages"`
-				}{pkgs})
+				writeJSON(w, http.StatusOK, packageList{Packages: pkgs, Cached: true})
 				return
 			}
 			err = notRunning(i)

@@ -6,6 +6,7 @@ import (
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/game"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 )
@@ -44,6 +45,8 @@ type InstanceConfig struct {
 	FPSInvalid      bool   `json:"fps_invalid,omitempty"` // a saved Next value must be repaired before boot
 	Resolution      int    `json:"resolution"`
 	DataPartitionGB int    `json:"data_partition_gb"`
+	// DataEncryption is "none" for a newly created plaintext Next userdata instance, otherwise "encrypted" (including legacy missing metadata).
+	DataEncryption string `json:"data_encryption,omitempty"`
 	// DataDiskMode: "auto" (自动扩盘: the data partition is avd.AutoDataPartitionGB and the host pays only for what is
 	// written; also an instance whose mas-avd.json says nothing) or "manual" (DataPartitionGB as the user set it).
 	DataDiskMode string `json:"data_disk_mode"`
@@ -217,10 +220,14 @@ type CreateRequest struct {
 	// DataPartitionGB is a data partition size the user chose (manual); nil: the engine's default
 	// (自动扩盘 on the classic engine, the fixed avd.AutoDataPartitionGB on the new one).
 	DataPartitionGB *int
-	FPS             *int
-	Resolution      *int
-	DPI             *int    // nil / 0 = the resolution's density; else one of avd.DPIChoices
-	Orientation     *string // nil = landscape; "landscape" / "portrait"
+	// DataEncryption is the new-instance-only userdata mode. nil or empty = not given: plaintext
+	// /data on Windows Next Play, encrypted on anything else (no error). "encrypted" is an explicit
+	// choice; "none" errors on an unsupported combination.
+	DataEncryption *string
+	FPS            *int
+	Resolution     *int
+	DPI            *int    // nil / 0 = the resolution's density; else one of avd.DPIChoices
+	Orientation    *string // nil = landscape; "landscape" / "portrait"
 	// NoBridge: no execution bridge (bridge.go), recorded for good. By default a new instance gets the bridge's boot
 	// marker and create's setup installs it.
 	NoBridge bool
@@ -336,6 +343,10 @@ type StartOptions struct {
 	// Launch: open this app once the instance is booted and set up, and report it in StartResult.App (the instance
 	// stays up when the app cannot be opened). nil: open nothing.
 	Launch *AppTarget
+	// Game requests a windowed session for Launch. WaitGame keeps the
+	// caller attached to the target after revealing the window.
+	Game, WaitGame bool
+
 	// prefetchPackage carries the validated package through the bridge's internal cold boots. They must not
 	// inherit Launch itself: only the outer Start opens the app, after the last boot has been checked.
 	prefetchPackage string
@@ -368,7 +379,10 @@ type StartResult struct {
 	HostIME      bool     `json:"host_ime"`
 	// App is the outcome of StartOptions.Launch; absent without it. A failure to open the app is not a failure of the
 	// start: the instance is up, and the exit code of `modavd start` (not the envelope) says so.
-	App *AppLaunch `json:"app,omitempty"`
+	App             *AppLaunch   `json:"app,omitempty"`
+	Game            *game.Result `json:"game,omitempty"`
+	gameBootID      string
+	gameWindowReady bool
 
 	// launchWindow: the qemu this call launched has the emulator window (false for a headless launch, and when it
 	// launched nothing). A start asked for a window launches headless while the execution bridge is still to be

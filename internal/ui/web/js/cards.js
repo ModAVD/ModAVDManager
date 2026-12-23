@@ -46,7 +46,17 @@ export function androidBadgeText(inst, digits = ANDROID_BADGE_DIGITS) {
   return digits === 1 ? s.slice(-1) : s;
 }
 
-export function initGrid(el) {
+// A desktop host can supply actions, a menu and session-bound screenshots
+// while the regular page keeps using its HTTP handlers.
+let desktop;
+export function initGrid(el, adapter = null) {
+  // Mixing a partial native bridge with HTTP actions can target a different instance.
+  if (adapter !== null) {
+    for (const action of ['start', 'stop', 'resumeCreate', 'copy', 'openViewer', 'activity', 'menu', 'frame']) {
+      if (typeof adapter[action] !== 'function') throw new TypeError('Missing desktop action: ' + action);
+    }
+  }
+  desktop = adapter;
   grid = el;
   io = new IntersectionObserver((es) => {
     for (const e of es) if (e.target.card) e.target.card.visible = e.isIntersecting;
@@ -55,7 +65,7 @@ export function initGrid(el) {
   setInterval(tick, 250);
   addEventListener('focus', tick);
   document.addEventListener('visibilitychange', tick);
-  $apk().addEventListener('change', () => {
+  if (!desktop) $apk().addEventListener('change', () => {
     const f = $apk().files[0];
     $apk().value = '';
     if (f) A.install(Number($apk().dataset.index), f);
@@ -103,6 +113,12 @@ export function viewState(inst) {
   }
   if (failed && key === 'offline' && (failed.kind === 'start' || failed.kind === 'bridge-restore')) key = 'error';
   return { key, job, kind, failed };
+}
+
+export function summaryParts(list) {
+  const c = { online: 0, starting: 0, stopping: 0, offline: 0, creating: 0, createfail: 0 };
+  for (const inst of list.instances) c[viewState(inst).key.replace('error', 'offline')]++;
+  return [['ok', c.online, t('运行中')], ['warn', c.starting, t('开机中')], ['warn', c.creating, t('新建中')], ['warn', c.stopping, t('关机中')], ['err', c.createfail, t('新建失败')], ['idle', c.offline, t('已关机')]].filter((p) => p[1]);
 }
 
 // The viewer's one condition (ModAVD/ModAVD#663): the screen opens it exactly then. 显示 follows it and adds one more
@@ -153,8 +169,11 @@ export function renderGrid() {
 
 function makeCard(i) {
   const c = { i, url: null, next: 0, last: 0, fail: 0, visible: false };
-  const view = () => { if (c.inst.status === 'online') openViewer(i); };
-  const menu = () => ui.openMenu(c.more, menuItems(c));
+  const actions = desktop || A;
+  const start = () => desktop ? desktop.start(i) : startOrRestore(c.inst);
+  const viewer = desktop ? index => desktop.openViewer(index) : openViewer;
+  const view = () => { if (c.inst.status === 'online') viewer(i); };
+  const menu = () => ui.openMenu(c.more, desktop ? desktop.menu(c.inst) : menuItems(c));
   c.img = h('img', { class: 'shot', alt: '', draggable: 'false' });
   c.phText = h('span', { class: 'ph-text' });
   c.progMsg = h('span', { class: 'prog-msg' });
@@ -164,16 +183,20 @@ function makeCard(i) {
   // decoration only: the screen itself is the button (a nested button would open the viewer twice)
   c.peek = h('span', { class: 'peek', 'aria-hidden': 'true' }, icon('screen'));
   // 开机失败 and 新建失败: to the task in 问题反馈, landed on the way a click on the glowing 问题反馈 lands on a failure
-  const showFailure = () => { if (c.failure) panels.openActivity(c.failure.job, c.failure.inst); };
+  const showFailure = () => {
+    if (!c.failure) return;
+    if (desktop) desktop.activity(c.failure.job, c.failure.inst);
+    else panels.openActivity(c.failure.job, c.failure.inst);
+  };
   const activateScreen = () => {
     if (!c.inst) return;
     // 开机失败 and 新建失败: the screen is the way to 问题反馈 at that task (开机 and 重试初始化 are in 更多)
     if (c.failure) return showFailure();
-    if (canView(c)) return openViewer(i);
+    if (canView(c)) return viewer(i);
     const mode = c.primary.dataset.mode;
     if (mode === 'blocked') openBootGate(c.inst);
-    else if (mode === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
-    else if (mode === 'resume' && can(c.inst, 'resume')) A.resumeCreate(i);
+    else if (mode === 'start' && can(c.inst, 'boot')) start();
+    else if (mode === 'resume' && can(c.inst, 'resume')) actions.resumeCreate(i);
   };
   const screenKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateScreen(); } };
   c.phNum = h('span', { class: 'ph-num', text: String(i) });
@@ -234,7 +257,7 @@ function makeCard(i) {
   // the list view's label is the same way in (the card view's is for screen readers only, with no click)
   c.pill = h('span', { class: 'pill', onclick: () => { if (getView() === 'list') showFailure(); },
     onkeydown: (e) => { if (getView() === 'list' && c.failure && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showFailure(); } } }, c.pillText);
-  const copyAdb = () => A.copy(c.inst.adb_address);
+  const copyAdb = () => actions.copy(c.inst.adb_address);
   c.adbTag = btn('adb-tag tone-idle', 'A', copyAdb);
   c.adb = h('span', { class: 'adb-addr' });
   c.copy = ibtn('copy', t('复制 adb 地址'), copyAdb);
@@ -244,9 +267,9 @@ function makeCard(i) {
     const m = c.primary.dataset.mode;
     // the root cannot boot: 组件 at what keeps it from booting, instead of starting a job that fails
     if (m === 'blocked') openBootGate(c.inst);
-    else if (m === 'start' && can(c.inst, 'boot')) startOrRestore(c.inst);
-    else if (m === 'stop') A.stop(i);
-    else if (m === 'resume' && can(c.inst, 'resume')) A.resumeCreate(i);
+    else if (m === 'start' && can(c.inst, 'boot')) start();
+    else if (m === 'stop') actions.stop(i);
+    else if (m === 'resume' && can(c.inst, 'resume')) actions.resumeCreate(i);
   };
   c.primary = btn('btn btn-power', null, runPower);
   c.view = btn('btn btn-ghost act-view', [icon('screen'), t('画面')], view);
@@ -259,7 +282,7 @@ function makeCard(i) {
   // that runs. A state those labels do not name (a store job) reads its own name (mode[1]). The right one, 显示, opens
   // the viewer exactly when the screen does (canView). Each disabled one says why on hover.
   c.cpower = btn('btn btn-power act-card-power', null, () => { if (c.cpower.getAttribute('aria-disabled') !== 'true') runPower(); });
-  c.cshow = btn('btn btn-ghost act-card-show', t('显示'), () => { if (c.cshow.getAttribute('aria-disabled') !== 'true') openViewer(i); });
+  c.cshow = btn('btn btn-ghost act-card-show', t('显示'), () => { if (c.cshow.getAttribute('aria-disabled') !== 'true') viewer(i); });
   c.crow = h('div', { class: 'card-power-row' }, c.cpower, c.cshow);
   // list view only: the boot progress as a hairline along the row's bottom edge
   c.lfill = h('i');
@@ -273,7 +296,7 @@ function makeCard(i) {
     c.crow,
     c.lbar);
   c.el.card = c;
-  c.gone = () => { io.unobserve(c.el); dropShot(c); };
+  c.gone = () => { io.unobserve(c.el); cancelDesktopFrame(c); dropShot(c); };
   io.observe(c.el);
   return c;
 }
@@ -386,7 +409,13 @@ function updateCard(c, inst) {
 
   // Android may leave the last frame visible for a while after the shutdown request. Once the card is in 关机中,
   // show the stable power placeholder instead of presenting that frame as current.
-  if (!live || v.key === 'stopping') {
+  const restarted = desktop && c.session !== inst.session;
+  if (restarted) {
+    c.session = inst.session;
+    c.last = 0;
+  }
+  if (restarted || !live || v.key === 'stopping') {
+    cancelDesktopFrame(c);
     dropShot(c);
     c.fail = 0;
     c.next = 0;
@@ -419,7 +448,7 @@ function updateCard(c, inst) {
   c.view.title = live ? t('实时画面，可以点按') : t('开机后才能看画面');
 
   // The boot gate of this instance's engine (bootgate.js): the check's own result is the classic engine's.
-  const gate = bootGate(inst);
+  const gate = desktop ? null : bootGate(inst);
   const blocked = !!gate;
   // Root blocked only keeps its 组件 way in when the engine could boot at all: opening 组件 does not help an
   // engine this version cannot boot.
@@ -558,6 +587,10 @@ function menuItems(c) {
         hint: t('除非卡死，不建议用'),
         title: t('直接结束模拟器，不等安卓关机。最后一次同步后写入的数据可能丢失，下次开机可能会额外检查磁盘。') },
     { sep: true },
+    S.info?.game_sessions && can(inst, 'boot') && { label: t('启动游戏…'), icon: 'screen',
+      disabled: fresh || busy || !!v.kind || !!inst.busy || !!inst.bridge_recovery || !!gate,
+      hint: inst.bridge_recovery ? t('请先恢复执行桥') : bootGateHint(gate),
+      run: async () => (await import('./play.js')).openGame(inst) },
     !!(S.list && S.list.game_import_supported) && { label: t('从模拟器导入游戏…'), icon: 'download', disabled: inst.status !== 'online' || !!v.kind, run: async () => (await import('./game-import.js')).openGameImport(i) },
     { label: t('安装 APK…'), icon: 'download', disabled: inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },
     ...(can(inst, 'store') ? storeItems(inst, i, fresh || busy || !!v.kind) : []),
@@ -693,15 +726,41 @@ function tick() {
   if (!live && !focused) return;
   for (const c of cards.values()) {
     if (!shotAllowed(c) || c.inflight || !c.visible) continue;
-    if (c.hold && c.hold === S.list) continue;
+    if (c.hold && (c.hold === true || c.hold === S.list)) continue;
     let due = c.next;
     if (!focused && !c.fail) due = Math.max(c.next, c.last + SHOT_EVERY_UNFOCUSED);
     if (now >= due) shoot(c);
   }
 }
 
+function cancelDesktopFrame(c) {
+  if (!desktop || !c.inflight) return;
+  const request = c.inflight;
+  c.inflight = false;
+  request.abort();
+}
+
+// The host can release the capture immediately on abort. Bound the wait
+// even for adapters which cannot cancel a native call already in progress.
+async function desktopFrame(row, request) {
+  const { signal } = request;
+  const timeout = setTimeout(() => request.abort(), 8000);
+  let onAbort;
+  const canceled = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([desktop.frame(row, signal), canceled]);
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
 async function shoot(c) {
-  c.inflight = true;
+  const request = desktop ? new AbortController() : true;
+  c.inflight = request;
   c.hold = null;
   let url = null;
   let ok = false;
@@ -713,9 +772,13 @@ async function shoot(c) {
       const edge = Math.min(1024, Math.ceil(cssEdge * (globalThis.devicePixelRatio || 1)));
       path += `?format=thumbnail&edge=${edge}&after=${encodeURIComponent(c.frameID || '')}`;
     }
-    const res = await fetch(path, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    const res = desktop ? await desktopFrame(c.inst, request)
+      : await fetch(path, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    if (c.inflight !== request) return;
     if (res.status === 409) {
-      c.hold = S.list;
+      // Polling hosts replace S.list even for unchanged rows. A desktop session
+      // must change on restart. An offline event also clears the hold in updateCard.
+      c.hold = desktop && c.session != null ? true : S.list;
       dropShot(c);
       ok = true;
       return;
@@ -725,17 +788,19 @@ async function shoot(c) {
       return;
     }
     if (!res.ok) return;
-    url = URL.createObjectURL(await res.blob());
+    const blob = await res.blob();
+    if (!shotAllowed(c) || !c.el.isConnected || c.inflight !== request) return;
+    url = URL.createObjectURL(blob);
     // decode off screen first: the swap never shows a blank frame, and a broken image counts as a failure
     const im = new Image();
     im.src = url;
     await im.decode();
     ok = true;
-    if (!shotAllowed(c) || !c.el.isConnected) return;
+    if (!shotAllowed(c) || !c.el.isConnected || c.inflight !== request) return;
     const old = c.url;
     c.img.classList.toggle('portrait', im.naturalHeight > im.naturalWidth);
     c.img.src = c.url = url;
-    c.frameID = res.headers.get('X-Shot-Frame');
+    c.frameID = res.headers?.get('X-Shot-Frame');
     url = null;
     if (old) URL.revokeObjectURL(old);
     c.screen.classList.add('has-shot');
@@ -743,24 +808,27 @@ async function shoot(c) {
     // timeout, network or decode error: back off below
   } finally {
     if (url) URL.revokeObjectURL(url);
-    c.inflight = false;
-    if (ok) {
-      c.fail = 0;
-      c.last = Date.now();
-      c.next = c.last + (S.info?.live_screenshots === false ? 5000 : SHOT_EVERY);
-    } else {
-      dropShot(c);
-      c.fail++;
-      c.next = Date.now() + Math.min(30000, 2000 * 2 ** c.fail);
+    // A late reply or rejection belongs to the old session's refresh schedule.
+    if (c.inflight === request) {
+      c.inflight = false;
+      if (ok) {
+        c.fail = 0;
+        c.last = Date.now();
+        c.next = c.last + (desktop?.frameInterval ?? (S.info?.live_screenshots === false ? 5000 : SHOT_EVERY));
+      } else {
+        dropShot(c);
+        c.fail++;
+        c.next = Date.now() + Math.min(30000, 2000 * 2 ** c.fail);
+      }
     }
   }
 }
 
 function dropShot(c) {
+  c.frameID = null;
   if (!c.url) return;
   URL.revokeObjectURL(c.url);
   c.url = null;
-  c.frameID = null;
   c.img.removeAttribute('src');
   c.img.classList.remove('portrait');
   c.screen.classList.remove('has-shot');

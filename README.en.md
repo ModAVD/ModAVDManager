@@ -28,7 +28,7 @@ Usage instructions and guidance for contributing are on the ModAVD documentation
 
 ## How it relates to ModAVD
 
-- CI releases the manager and command line from this repository at the same version as the full ModAVD package. Publish that manager release first, then pin it in the package configuration.
+- The manager and CLI share an independent version. Multiple ModAVD packages can pin the same published manager; a manager release does not trigger a package update. The home page and instance list show the selected root's locally installed package version, or no version if it is unknown. They do not need a network lookup. `modavd version --json` identifies the running manager, not the package.
 - The ModAVD package still ships `ModAVD.exe` and `tools\modavd.exe`; the package manifest records their file hashes.
 - The standalone download works from any folder: pass `--root` or set `MODAVD_ROOT` to point it at the ModAVD root folder, and check the download against the hashes below. Do not unpack it into the ModAVD root folder over the files from the package.
 
@@ -69,6 +69,7 @@ modavd [--root <dir>] [--json] [--quiet] [--verbose] <command> [args]
 | `delete <i> --yes` | Delete a stopped instance, together with its game data |
 | `clone <i> [--title T]` | Copy a stopped instance whole into a new one (games, logins and settings included): the new one takes the first free index after the highest one (a gap before it only when none is left) and its ports, everything else follows the source. The data disk is copied whole, so the two do not affect each other; without enough free space the command fails (`precheck_failed`) and copies nothing, and a failed or canceled copy is deleted. Both have the same Android device IDs (Android ID, GSF ID) |
 | `start <i> [--window \| --headless] [--timeout 300] [--no-bridge] [--launch PACKAGE[/ACTIVITY]]` | Start (headless by default, with the window for `--window`), wait until boot finishes and the post-boot setup is done, and before returning confirm that files can be written to `/sdcard` (normally it is ready long before this; it waits up to 60 more seconds and only warns at the deadline). If the instance is shutting down (for example, right after a click on the emulator window's ×), it first waits for the shutdown to finish (up to 30 seconds) and then starts it. If the instance has no execution bridge yet, install it afterward; `--no-bridge` skips that this time. The install takes a cold boot or two: with `--window`, the boots that only prepare it are headless, and after a normal shutdown the last boot has the window (when the instance has no boot marker yet, so the bridge is surely to be installed, the first boot is headless too; with the marker there, whether the bridge is installed is only known once it runs, so the first boot has the window). No switch while it runs: if the instance is already running and `--window` / `--headless` asks for the other way, it fails (exit code 5) without taking it over or restarting it; to switch, `stop` and then `start`. With neither, it is taken over as it runs. `--launch` opens an app once all of the above is done (for desktop shortcuts and scripts that should boot and go straight into a game): with only a package name it opens the app's launcher entry (looked up with `cmd package resolve-activity`), with `package/Activity` (`.Main` or a full class name) it opens that one, and then it waits until the app is in front (up to 30 seconds); an instance that is running already just opens it, except that a package name alone that is in front already is not started again (no `am start`, it counts as done). The package name and Activity are checked before booting: only letters, digits, underscores and dots (inner classes with `$` are not supported), anything else is `invalid_argument` and nothing is booted. An app that cannot be opened is not a failed start, the instance stays up: `data.app` of `--json` is `{package, component, ok, state, seconds, code, message, advice}`. With `ok:true` it has `state`: `launched` (the app had no process, this is a cold start), `resumed` (it had a process in the background, this brought it to the front) or `already-running` (only a package name was given and it was in front already, no `am start` was sent); when the process cannot be read it counts as `launched`. With `ok:false` there is no `state`, the `code` is `app_not_installed` (exit code 3), `app_launch_failed` (no launcher entry, or `am start` reported an error; exit code 7) or `timeout` (not in front after 30 seconds; exit code 6), while `ok` in the envelope stays `true`. MCP `start_instance` takes the same optional `launch`, and its result has `app` too (not a tool error) |
+| `play <i> <PACKAGE[/ACTIVITY]> [--timeout S] [--wait]` | Start a game in a window on Linux x86_64 with X11 or XWayland. Reuse a running instance where possible, check for a drawn window and optionally wait for game exit. See [game sessions and platform boundaries](docs/posix-game-sessions.en.md). |
 | `launch <i> <PACKAGE[/ACTIVITY]>` | Open an app on an instance that is **already running**, and **never boot it** (for scripts and AUTO-MAS: if the instance was shut down in the meantime, it is not started again the way `start --launch` would). It opens the app the way `start --launch` does: with only a package name it opens the launcher entry, with `package/Activity` that one, and then waits until the app is in front (up to 30 seconds); with only a package name that is in front already, no `am start` is sent. The package name and Activity are checked first; a malformed one is `invalid_argument` and the instance is not touched. An instance that is not running is `unsupported` (exit code 4); one that is booting, doing its post-boot setup or shutting down is `busy` (exit code 5). `data` of `--json` is `{instance, app}`, with `app` as `data.app` of `start --launch` (`{package, component, ok, state, seconds, code, message, advice}`, `state` is `launched` / `resumed` / `already-running`); when the app cannot be opened the exit codes are those of `start --launch`: `app_not_installed` 3, `timeout` 6, `app_launch_failed` 7, while `ok` in the envelope stays `true` |
 | `stop <i> [--force] [--cancel-create]`, `stop --all [--force]` | Shut down: an app in the foreground is first sent home and given 2 s to save; then sync and ask Android for a clean shutdown (the foreground app is paused and stopped first), and if that fails, sync + kill; `--force` is sync + force-kill. Creating instances are refused unless `--cancel-create` is given. `--all` also stops creating instances and marks their results with `interrupted_create: true`; `adb_state` in the result says what the private adb server had of the instance before the shutdown (`device`, `registered`, `recovered`, `offline`, `unknown`, `not_found`, `server_down`), which tells why a stop ended in `sync_kill` or `console_kill` |
 | `bridge <i> install\|uninstall\|verify\|restore\|keep-current\|recover-installer` | Install, uninstall, check or restore the arm64 execution bridge, or recover the package installer (see below) |
@@ -132,11 +133,11 @@ Apple Silicon macOS uses the SDK's native `qemu-img`. Host usage counts allocate
 
 **Google Play Store** (`components fetch --play-store`, `components import-playstore`, `playstore`, ModAVD#125):
 
-On Apple Silicon macOS, downloads and imports use Android 15 Google Play `arm64-v8a` r9: the official `arm64-v8a-35_r09.zip` archive (about 1.8 GB). After license consent, download it or import your own archive/five files; their pinned sizes and hashes are checked before publication to `sdk/playstore/`. These files are separate from the Windows API34 x86_64 profile described below. macOS currently only prepares the component; installation into an instance and removal remain unavailable, and no execution bridge is required to prepare the files.
+On Apple Silicon macOS, the Android 17 ARM64 image includes the Google Play Store. Run `components fetch --engine next` to install the image and adb. The five-file procedure below applies only to Classic on Windows.
 
 - The instances' Google APIs image has Google Play services but no store. The store is five files of Google's official `system-images;android-34;google_apis_playstore;x86_64` r14, the same release as the instances' image: the store, the Google-signed Play services, GSF and Partner Setup, and the store's fs-verity certificate. The root folder keeps only these five files (`sdk\playstore\`), and each instance gets them when asked; new instances never do.
-- The root gets the five files one of two ways, both optional (`components status` and `check` never count them as required):
-  - Download: no longer offered on Windows (the Android 14 image and the Store files are retired; files downloaded before keep working). On Apple Silicon macOS `components fetch --play-store` still downloads the Android 15 image (about 1.8 GB) after the license agreement, reads the five files out of its `system.img` read-only, each checked against its built-in size and SHA-256, and deletes the unpacked image and the downloaded zip (the zip stays with `--keep-downloads`). Skipped when the files are there already.
+- The five files are optional. Neither `components status` nor `check` requires them.
+  - Previously downloaded Android 14 files still work. Downloads have been retired.
   - Your own files: `components import-playstore <file or folder>...` (in the manager, "Use my own files…"). Give Google's zip `x86_64-34_r14.zip` (any name; checked against the size, 1,510,752,654 bytes, and SHA-1 of Google's repository, then read like a download) or the five files themselves (any names; each checked against its size and SHA-256, the values in the [documentation](https://modavd.github.io/en/guide/playstore); a folder gives the files in it with those names). A file that is neither, a hash that does not match or a missing file is refused (exit code 9, `components_rejected`; `error.details.reason` with `--json` is `unknown_file`, `mismatch` or `incomplete`) and nothing changes. Your files are only read. Nothing is downloaded and no license is asked.
   - `components status` lists whether the five files are there and where they came from (`play_store.source`: `download` or `import`).
 - The store alone is not enough: the image's own Play services and GSF are signed with the test certificate, so their signature does not match the store's and Google's components refuse to work. They are replaced by the copies of the same version from the Play image.
@@ -273,7 +274,7 @@ On Apple Silicon macOS, downloads and imports use Android 15 Google Play `arm64-
 | `[emulator] whpx_kernel_irqchip` | hand it to the hypervisor (Windows 10 and 11 alike) | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | Whether the local APIC goes to the Windows hypervisor: `auto` and `on` set `2` (Windows 10 and 11 alike), `off` sets `0` (keeps it in the emulator; the way back if an instance does not start or hangs) (ModAVD/ModAVD#487) |
 | `[emulator] sync_io` | on | `MODAVD_SYNC_IO=0` | Whether a start gets the two disk I/O arguments above |
 | `[host] qos_boost` | on | `MODAVD_QOS_BOOST=0` | Keeps Windows from slowing qemu down (EcoQoS) |
-| `[host] data_prefetch` | on | `MODAVD_DATA_PREFETCH=0` | While starting, reads the first 2 GB of the data disk file into the Windows file cache in the background (skipped below 4 GB of available memory) |
+| `[host] data_prefetch` | on | `MODAVD_DATA_PREFETCH=0` | Reads the first 2 GB of the data disk into the Windows file cache at startup. The immediate restart during creation skips this by default. Set true to keep it. Skipped below 4 GB of available memory. |
 | `[guest] download_disk` | on | `MODAVD_DL_DISK=0` | The download disk above |
 | `[guest] resource_watch` | on | `MODAVD_RES_WATCH=0` | The resource file watch above |
 | `[guest] bridge_games` | Onmyoji (7 channel packages), Ruyuan China server | `MODAVD_BRIDGE_GAMES=<package>,<package>`, `0` for none | Which games the execution bridge works for (ModAVD/ModAVD#506), see below |
@@ -435,7 +436,7 @@ Double-click `ModAVD.exe` in the package root: it starts a local server that lis
 - Options: `--root`, `--port`, `--no-window` (start only the server), `--dev` (exposes a fake backend under `/dev/`, for adjusting page styles), `--start <number>`, `--launch <package[/Activity]>`.
 - `ModAVD.exe --start 3 [--launch package[/Activity]]`: once it is up, starts instance 3 with its window, and `--launch` then opens that app when the instance is ready; made for desktop shortcuts. When a manager for this root is already running, no second one is started: the request goes to the running one (the same way a second launch reopens the window), which starts the instance with its window and opens the app; when none is running, the manager is started first. `--no-window` still keeps the manager window from opening. A wrong number or package name is reported like the usage and argument errors (see the item above), exit code 2, and nothing is started; a manager that refuses (for example another job is running on that instance) is reported like a startup error, exit code 1; an app that cannot be opened (not installed and so on) shows only in the result of the start job in the manager (`app`; the exit code does not reflect it). The page's start endpoint `POST /api/instances/{i}/start` also takes an optional `launch`.
 - Usage and argument errors (Windows): `--help` exits with 0, wrong arguments with 2. When stdout and stderr are redirected to a file or a pipe, the usage goes to stdout and errors to stderr; without redirection but started from a terminal, they go to that terminal; started by a double click or a shortcut, a box shows them as before. Errors after the start (root folder not found and so on) go the same way. PowerShell does not wait for a GUI program to exit: to get the output and the exit code, use `Start-Process -Wait -PassThru` with redirection, for example `(Start-Process .\ModAVD.exe '--help' -Wait -PassThru -RedirectStandardOutput help.txt).ExitCode`.
-- The front end / back end API is in `internal/ui/API.en.md`. The pages are in `internal/ui/web/`; the icons are not licensed under the code license (see `internal/ui/web/assets/README.md` and [NOTICE](NOTICE)).
+- The HTTP API, shared by the official pages and third-party front ends, is in `internal/ui/API.en.md`. The pages are in `internal/ui/web/`; the icons are not licensed under the code license (see `internal/ui/web/assets/README.md` and [NOTICE](NOTICE)).
 
 ## Updating ModAVD
 
@@ -482,7 +483,9 @@ The ModAVD release package does not include adb (platform-tools 37.0.1) or Googl
 
 ## Linux x64 (experimental)
 
-Build on Linux x64 with Go 1.26.5 or later. The CLI and desktop manager are independent programs. You can build and run either one on its own.
+Choose a [manager release](https://github.com/ModAVD/ModAVDManager/releases) with a `linux-x64.zip` attachment, verify it against the same release's `SHA256SUMS.txt` and unpack it. Start with `./modavd-gui --root <existing-root>`, or check the setup with `./modavd --root <existing-root> check`. The desktop executable also accepts `--browser`, but both modes need the GTK 3 and WebKitGTK 4.1 runtime libraries. Use the CLI if they are missing. The ZIP does not include the SDK, engine, image or Fishtank. A manual SDK has no package version: the home page does not substitute the SDK or Preview engine build, and Linux does not check for or install package updates.
+
+To build from source on Linux x64, use Go 1.26.5 or later. The CLI and desktop manager are independent programs. You can build and run either one on its own.
 
 ```sh
 ./build.sh cli      # out/linux-x64/modavd
@@ -494,13 +497,44 @@ Run `./build.sh` to build both the CLI and desktop manager. Only the desktop bui
 
 Use a separate, writable root directory that already exists. Under its `sdk/`, install the official Linux Emulator 37.3.10, platform-tools and the Android 17 (API 37) Google Play x86_64 system image at `system-images/android-37.0/google_apis_playstore/x86_64/`, or point `sdkRoot` in `mas-avd.json` at that SDK. You need readable `/proc`, KVM access and enough free disk space. Forced termination also requires `pidfd_open` and `pidfd_send_signal` (Linux 5.3 or later, permitted by system policy). Without them the manager refuses to force termination rather than signalling a numeric PID.
 
+Linux Next also requires the official Linux x64 Android Emulator Preview 37.1.11 (SDK package `emulators;17204250`, QEMU 11.0.2). Copy the entire contents of the preview archive's `emulator/` directory into `sdk/emulator/engine-next/`, preserving the directory structure and executable permissions. Use the same layout under `sdkRoot` for an external SDK. The manager launches only Preview. The regular SDK supplies dependencies such as `qemu-img`.
+
+```text
+sdk/emulator/
+├── emulator
+├── qemu-img
+├── source.properties
+└── engine-next/
+    ├── emulator
+    ├── emulator-check
+    ├── source.properties
+    ├── bin/qemu-system-x86_64
+    └── …
+```
+
+**Keep existing instances when upgrading.** Shut them down with the previous manager and back up their data. Preview uses `userdata.img` and cannot directly boot older instances with `userdata-qemu.img` or its overlay. Create a new Next instance. The manager leaves old disks in place without converting or deleting them.
+
 In `out/linux-x64/`, run `./modavd --root <directory> check` first, then use `create`, `list`, `set`, `start 0 --headless`, `status 0` and `stop 0` to manage instances. Linux supports only `next`, which is selected automatically. The root uses private ADB by default and does not register with port 5037.
 
 Run `./modavd-gui --root <directory>` to open the desktop manager. Running it again requests focus for the existing window. Use `--browser` to open the default browser. With no desktop or with `--no-window` the manager prints the local login file URI without opening it. With neither an X11 nor a Wayland display, starting an instance from the page also selects headless mode. The current user must own `${XDG_CACHE_HOME:-$HOME/.cache}/ModAVD` with mode 0700. Do not share the login file. The manager removes it on exit.
 
-With the instance off, set `hw.gpu.mode=host` (default) or `hw.gpu.mode=software` in its `config.ini`. Both windowed and headless launches use this setting. Run `info 0` after a cold boot to check the detected renderer. Linux allows resetting the device profile to the default but cannot apply a custom profile.
+With the instance off, set `hw.gpu.mode=host` (default) or `hw.gpu.mode=software` in its `config.ini`. Both windowed and headless launches use this setting. Run `info 0` after a cold boot to check the detected renderer.
 
-Linux launches the official SDK `emulator` in its own window. There is no full Linux x64 distribution yet. The execution bridge, KernelSU, guest library patches, cloning and offline disk tools are unavailable.
+Linux Next uses the system model by default. Experimental device profiles require a Play image, a matching kernel and verified KernelSU files. Place `ksuinit`, `ksud` and `kernelsu.ko` in `<root>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/` for the current profile. Device profiles do not require `manager.apk`.
+
+Back up the instance and explicitly set `next_kernelsu = "on"` under `[guest]` in its `modavd.toml`, then choose a preset. A preset changes the reported Android manufacturer, brand and model. It cannot change hardware or guarantee higher frame rates.
+
+Google Play instances use the Google ARM64 translator by default. To try [Digitalis](scripts/digitalis/README.en.md), stop the instance, install the verified translator files and set both `next_kernelsu = "on"` and `next_translator = "digitalis"` in the same section. Set the translator back to `"google"` or `"auto"` and cold boot to restore the Google translator. The system image stays intact.
+
+A preset and Digitalis can share one extra cold boot on first installation. Both give root access to the guest ADB shell. Apps have no grant by default. Games may restrict this environment. Returning both features to their defaults and cold booting restores the original boot image and leaves installed guest files in place.
+
+Linux Next launches Preview with `-no-window -no-qt`. To open an instance window from the manager or with `start 0 --window`, install Linux Fishtank and its bundled files including `lib64/` under `<root>/ui/fishtank/`. The `fishtank` file must be executable and X11 or XWayland must be available. A windowed start reports an error if the component is missing. You can still create instances and use `start 0 --headless`. If the instance is already running, `start 0 --window` opens or reuses its separate window. Run `info 0` to see the engine and window process IDs.
+
+To edit key mappings in the window, install the CLI from this build as `<root>/modavd` and keep it executable. Open the target app, press F10 or click the keyboard button in the title bar, add a control and choose Save and enable. Fishtank calls the manager to save the instance's `modavd-keymap.json`. Use `keymap get 0` to verify the result.
+
+A target above 60 Hz, such as `set 0 --fps 144`, sets both the minimum and peak Android refresh rates at the next cold boot. Returning to 60 Hz or lower restores the original settings at the next cold boot. Reopening a window does not apply pending changes. Actual frame rates depend on the app and hardware.
+
+There is no full Linux x64 distribution yet. The execution bridge, app root grants, guest library patches, cloning and offline disk tools are unavailable.
 
 ## Building
 
@@ -514,7 +548,7 @@ pwsh -NoProfile -File build.ps1 -Out <dir> -Go <go.exe of go1.26.5>
 
 - Which go: `-Go`; if not given, the environment variable `MODAVD_GO`; otherwise the go on PATH. If the version differs from the `toolchain` in `go.mod`, it reports an error and never quietly builds with another version.
 - It uses `-trimpath -buildvcs=false` and does not use `-X` to write the version number: the same source gives byte-identical results on any machine and in any directory.
-- It does not pass `-s -w`, so the exes keep their symbol table; both carry version information (product name, description, version) from the committed `rsrc_windows_amd64.syso` files (one in the root for `modavd.exe`, one in `cmd/modavd-gui/` for `ModAVD.exe`). Unsigned, stripped Go programs are what the machine-learning rules of antivirus programs flag most. After changing the version in `internal/buildinfo`, the icon or the manifest, run `go generate ./cmd/modavd-gui` and commit both .syso files; a unit test fails until then.
+- It does not pass `-s -w`, so the exes keep their symbol table; both carry version information (product name, description, version) from the committed `rsrc_windows_amd64.syso` files (one in the root for `modavd.exe`, one in `cmd/modavd-gui/` for `ModAVD.exe`). Unsigned, stripped Go programs are what the machine-learning rules of antivirus programs flag most. After changing the development baseline version, icon or manifest, run `go generate ./cmd/modavd-gui` and commit both .syso files; a unit test fails until then.
 - Its only third-party dependency is go-toml (`github.com/pelletier/go-toml/v2`, MIT), pinned by version and hash in `go.mod` and `go.sum`. `build.ps1` runs `go mod download` first (no network when the module cache has it), then builds with `GOPROXY=off`.
 - `.gitattributes` makes all text files in the repository LF (binary files such as icons excepted): `go:embed` embeds the bytes in the working tree, and an exe built from CRLF files would differ.
 
@@ -546,14 +580,11 @@ The 4 KiB guest helper in `internal/guest/regional/Regional.java` includes its c
 
 ## Standalone download and hashes
 
-- Each GitHub Release attaches `ModAVDManager-<version>-win-x64.zip` and `SHA256SUMS.txt`. CI generates both for new releases; do not commit a new release checksum file.
-- The zip has no top-level folder. It contains `ModAVD.exe`, `tools\modavd.exe`, `LICENSE`, `NOTICE`, `LICENSES\Go-LICENSE.txt`, and `modavd-manager.json`, the marker for standalone download packages (the version number and the SHA-256 of each of the other files).
-- To verify: compare `Get-FileHash .\ModAVDManager-0.54.1-win-x64.zip -Algorithm SHA256` with `SHA256SUMS.txt`; after unpacking, use the hashes in `modavd-manager.json`.
-- To build the same bytes yourself: Go 1.26.5, `GOTOOLCHAIN=local`, `pwsh -NoProfile -File build.ps1 -Out out`, then `go run ./internal/tools/mkzip -dir out -version <version>` to make the zip.
-- When using it standalone, pass `--root` or set `MODAVD_ROOT`; otherwise it will say it cannot find the ModAVD root folder. Do not unpack the zip into the ModAVD root folder over the files from the package.
-- The standalone manager does not update itself; download the new version and replace it by hand. The one in the ModAVD package is updated with ModAVD (see "Updating ModAVD").
-
-- When preparing a full ModAVD package release, set the manager to that same version and regenerate the Windows resources. After merging to `main`, manually dispatch `release.yml` in the organization repository with the same version, without a leading v.
+- Check the [manager Release](https://github.com/ModAVD/ModAVDManager/releases) for available assets. Windows x64 is required; macOS ARM64 and experimental Linux x64 are built independently and only ship when verified. A manager ZIP is not a full emulator package.
+- On Windows choose `ModAVDManager-<M>-win-x64.zip`. Compare `Get-FileHash <ZIP-path> -Algorithm SHA256` with `SHA256SUMS.txt` from that release. After extraction, `modavd-manager.json` identifies manager version M and the file hashes; the executables are `ModAVD.exe` and `tools\modavd.exe`.
+- Extract the standalone download into its own folder. Select an existing root with `--root` or `MODAVD_ROOT`; do not overwrite the package files. The macOS component is ad-hoc signed for integrity, without Developer ID signing or notarization.
+- A manager release does not change an installed root. On supported hosts, updates install only full packages from the main project. Replacing just the manager cannot satisfy a minimum package prerequisite. Windows and Mac configuration and problem reports identify both the installed package and the running manager.
+- See [manager component releases](docs/component-release.en.md) to reproduce and verify the platform assets from a tag. The source baseline is a development default, not proof of a release. Release builds inject the tag version into disposable source snapshots and regenerate Windows resources there.
 
 ## Contributing
 

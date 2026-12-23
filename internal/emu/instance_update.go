@@ -31,6 +31,11 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	if err := m.creationAttempt().RequireReady(i, "不能修改"); err != nil {
 		return nil, err
 	}
+	if in.Engine.Runtime().Process == engine.DarwinNextProcess && m.nextLeasePresent(i) {
+		if _, running, err := m.qemuOf(i); err != nil || !running {
+			return nil, nextLeaseBusy(i)
+		}
+	}
 	// The switches the configured engine cannot apply are refused
 	// here, before any of this request is written (it may carry others too).
 	// The engine comes from a strict read: the list shows unreadable metadata
@@ -51,7 +56,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		if req.DeviceProfile != nil && (spec.Kind != engine.Next || spec.Kind != in.Engine) {
 			return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
 		}
-		if req.DeviceProfile != nil && *req.DeviceProfile != avd.DefaultDeviceProfile && !nextServicesAvailable(in) {
+		if req.DeviceProfile != nil && *req.DeviceProfile != avd.DefaultDeviceProfile && !m.deviceProfilesAvailable(in) {
 			return nil, errs.New(errs.Unsupported, "机型预设需要 Google Play 镜像和 KernelSU")
 		}
 		if req.SmartMemoryOptimization != nil && *req.SmartMemoryOptimization && (spec.Kind != engine.Next || !smartMemorySupported(in)) {
@@ -278,6 +283,9 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	cfg.ShowWindowFPS = in.Engine == engine.Next && windowfps.Enabled(meta)
 	cfg.SmartMemoryOptimization = smartMemoryEnabled(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
+	if avd.DataEncryptionMeta(meta) == avd.DataEncryptionNone {
+		cfg.DataEncryption = avd.DataEncryptionNone
+	}
 	if in.NextPlay() {
 		cfg.AppKeepalive = nextKeepBackgroundApps(meta)
 	}

@@ -42,6 +42,7 @@ function Invoke-GoTestJson {
         PkgOut   = @{}                                  # package -> package-level output lines
         TestOut  = @{}                                  # "pkg|test" -> output lines
         Running  = @{}                                  # package -> HashSet of tests started and not finished
+        Started  = @{}                                  # top-level test -> wall clock at the run event
         Failed   = [Collections.Generic.List[object]]::new()      # @{ Pkg; Test } in the order they failed
         PkgFail  = [Collections.Generic.List[string]]::new()      # packages that failed in a way that is never rerun
         Times    = [Collections.Generic.List[object]]::new()      # @{ Pkg; Test; Elapsed }
@@ -67,7 +68,11 @@ function Invoke-GoTestJson {
             switch ($e['Action']) {
                 'build-output' { Write-Host -NoNewline ([string]$e['Output']) }
                 'build-fail' { }
-                'run' { if (-not $st.Running.ContainsKey($pkg)) { $st.Running[$pkg] = [Collections.Generic.HashSet[string]]::new() }; [void]$st.Running[$pkg].Add($test) }
+                'run' {
+                    if (-not $st.Running.ContainsKey($pkg)) { $st.Running[$pkg] = [Collections.Generic.HashSet[string]]::new() }
+                    [void]$st.Running[$pkg].Add($test)
+                    if ($e.Time -and -not $test.Contains('/')) { $st.Started[$key] = [datetimeoffset]$e.Time }
+                }
                 'output' {
                     if ($test) {
                         if (-not $st.TestOut.ContainsKey($key)) { $st.TestOut[$key] = [Collections.Generic.List[string]]::new() }
@@ -81,6 +86,11 @@ function Invoke-GoTestJson {
                     $action = $e['Action']
                     $elapsed = if ($e.ContainsKey('Elapsed')) { [double]$e['Elapsed'] } else { 0.0 }
                     if ($test) {
+                        # Go's parent Elapsed excludes time spent waiting for t.Parallel children.
+                        if ($e.Time -and $st.Started.ContainsKey($key)) {
+                            $elapsed = ([datetimeoffset]$e.Time - $st.Started[$key]).TotalSeconds
+                            $st.Started.Remove($key)
+                        }
                         if ($st.Running.ContainsKey($pkg)) { [void]$st.Running[$pkg].Remove($test) }
                         if ($action -ne 'fail') { $st.TestOut.Remove($key) }
                         if ($action -eq 'fail') { $st.Failed.Add([pscustomobject]@{ Pkg = $pkg; Test = $test }) }
@@ -158,7 +168,7 @@ $sb = [Text.StringBuilder]::new()
 $slow = @($first.Times | Where-Object { $_.Pkg -like "*/$SlowPackage" -and $_.Test -and -not $_.Test.Contains('/') } | Sort-Object Elapsed -Descending | Select-Object -First $Top)
 if ($slow) {
     [void]$sb.AppendLine('')
-    [void]$sb.AppendLine("Slowest $($slow.Count) top-level tests in ``$SlowPackage`` (subtests are included in their parent):")
+    [void]$sb.AppendLine("Slowest $($slow.Count) top-level tests in ``$SlowPackage`` (wall time including parallel subtests):")
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('| Test | Seconds |')
     [void]$sb.AppendLine('|---|---|')

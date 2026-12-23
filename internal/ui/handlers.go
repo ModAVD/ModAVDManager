@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,10 +31,12 @@ func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Version            string       `json:"version"`
 		Protocol           int          `json:"protocol"`
+		APIVersion         int          `json:"api_version"`
 		Root               emu.RootInfo `json:"root"`
 		LiveScreenshots    bool         `json:"live_screenshots"`
 		BugReportSupported bool         `json:"bug_report_supported"`
-	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil})
+		GameSessions       bool         `json:"game_sessions,omitempty"`
+	}{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported() && !HeadlessHost()})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +72,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		MemoryMB        *int    `json:"memory_mb"`
 		CPU             *int    `json:"cpu"`
 		DataPartitionGB *int    `json:"data_partition_gb"`
+		DataEncryption  *string `json:"data_encryption"`
 		FPS             *int    `json:"fps"`
 		Resolution      *int    `json:"resolution"`
 		DPI             *int    `json:"dpi"`
@@ -80,7 +84,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	req := emu.CreateRequest{Engine: engine.DefaultForHost(), Index: body.Index, MemoryMB: body.MemoryMB, CPU: body.CPU,
 		Language: body.Language, TimeZone: body.TimeZone,
-		DataPartitionGB: body.DataPartitionGB, FPS: body.FPS, Resolution: body.Resolution,
+		DataPartitionGB: body.DataPartitionGB, DataEncryption: body.DataEncryption, FPS: body.FPS, Resolution: body.Resolution,
 		DPI: body.DPI, Orientation: body.Orientation}
 	if body.Engine != nil && *body.Engine != "" { // "" is as good as omitted
 		k, ok := engine.Parse(*body.Engine)
@@ -379,11 +383,12 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Launch *string `json:"launch"`
+		Game   bool    `json:"game"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	s.respondJob(w)(s.startInstanceJob(i, body.Launch))
+	s.respondJob(w)(s.startInstanceJob(i, body.Launch, body.Game))
 }
 
 // HeadlessHost reports whether the Linux manager has no display for either
@@ -392,22 +397,37 @@ func HeadlessHost() bool {
 	return root.CurrentPlatform().Linux() && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
 }
 
-// startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
-// an empty name is a bad name like any other, not "none").
-func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
+func startOptions(launch *string, game, supported, headless bool) (emu.StartOptions, error) {
 	var target *emu.AppTarget
 	if launch != nil {
 		t, err := emu.ParseAppTarget(*launch)
 		if err != nil {
-			return jobView{}, err
+			return emu.StartOptions{}, err
 		}
 		target = &t
 	}
+	if game && target == nil {
+		return emu.StartOptions{}, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
+	}
+	if game && (!supported || headless) {
+		return emu.StartOptions{}, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
+	}
+	return emu.StartOptions{Window: !headless, Headless: headless, Launch: target, Game: game}, nil
+}
+
+// startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
+// an empty name is a bad name like any other, not "none").
+func (s *server) startInstanceJob(i int, launch *string, game bool) (jobView, error) {
+	opt, err := startOptions(launch, game, emu.GameSessionsSupported(), HeadlessHost())
+	if err != nil {
+		return jobView{}, err
+	}
 	return s.startJob(kindStart, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		headless := HeadlessHost()
-		res, err := b.Start(ctx, i, emu.StartOptions{Window: !headless, Headless: headless, Progress: s.progressFn(j), Launch: target})
-		if err == nil {
-			// The boot's after-boot work has completed. Refresh the package snapshot without extending the start job.
+		opt.Progress = s.progressFn(j)
+		res, err := startWithSession(ctx, b, i, opt)
+		if err == nil && res != nil && (res.Game == nil || !res.Game.Interrupted) {
+			// An interrupted game launch may have lost this boot's identity.
+			// Refresh only after setup is complete on the intended guest.
 			s.saveProxyPackagesAsync(b, i, packagesWait)
 		}
 		return res, err
@@ -896,4 +916,29 @@ func (s *server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+// A CLI-backed job must use play. Passing Game to an older Start adapter
+// would silently turn it into a plain start --launch.
+func startWithSession(ctx context.Context, b backend, i int, opt emu.StartOptions) (*emu.StartResult, error) {
+	if cli, ok := b.(interface {
+		runCLIJSON(context.Context, []string, func(emu.Progress), any) error
+	}); ok && opt.Game {
+		if opt.Launch == nil || !opt.Window || opt.Headless {
+			return nil, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
+		}
+		args := []string{"play", strconv.Itoa(i), emu.FormatAppTarget(*opt.Launch)}
+		if opt.WaitGame {
+			args = append(args, "--wait")
+		}
+		if opt.Timeout > 0 {
+			args = append(args, "--timeout="+strconv.Itoa(int((opt.Timeout-1)/time.Second)+1))
+		}
+		var result emu.StartResult
+		if err := cli.runCLIJSON(ctx, args, opt.Progress, &result); err != nil {
+			return nil, err
+		}
+		return &result, nil
+	}
+	return b.Start(ctx, i, opt)
 }

@@ -199,7 +199,7 @@ var reworded = []struct{ script, modavd string }{
 //   - reworded.
 func (f *fixture) modavdLine(line string) string {
 	if line == "PowerShell：{{PSVERSION}}" {
-		return "modavd：" + buildinfo.Version + "（" + runtime.Version() + "）"
+		return "Go：" + runtime.Version()
 	}
 	if line == scriptPrivacyHead {
 		return modavdPrivacyHead()
@@ -320,6 +320,9 @@ func TestCollectMatchesScript(t *testing.T) {
 			}
 			var wantLines []string
 			for _, l := range lines(wantSummary) {
+				if l == "PowerShell：{{PSVERSION}}" {
+					wantLines = append(wantLines, f.expectedVersionLines()...)
+				}
 				wantLines = append(wantLines, f.modavdLine(l))
 			}
 			// ModAVD adds a diagnostic state line for each canonical instance.
@@ -464,7 +467,7 @@ var kernelLogLine = regexp.MustCompile(`^\S+：关机前的内核日志`)
 func goOnlyLine(line string) bool {
 	return line == "  宿主帧：仅新引擎支持，跳过" || strings.HasPrefix(line, "  "+goOnlyLiveTag+"：") || strings.HasPrefix(line, "  这台实例没有 root，跳过 ") ||
 		kernelLogLine.MatchString(line) ||
-		strings.HasPrefix(line, "  dropbox：") || strings.HasPrefix(line, "  bugreport：")
+		strings.HasPrefix(line, "  dropbox：") || strings.HasPrefix(line, "  bugreport：") || strings.HasPrefix(line, "代理类型：")
 }
 
 // withoutGoOnly drops goOnlySections from summary lines: each with the empty line before its header and its lines.
@@ -497,6 +500,16 @@ func goOnlyEntry(name string) bool {
 			strings.HasSuffix(name, "-dropbox.txt"))
 }
 
+// The historical script has no package/manager split. Keep comparing its
+// other lines verbatim; these two additional lines are checked, not stripped.
+func (f *fixture) expectedVersionLines() []string {
+	b := (&root.Root{Dir: f.root}).ReportVersionText()
+	if b == "" {
+		b = "未知"
+	}
+	return []string{"ModAVD 整包：" + b, "管理器：" + buildinfo.Version}
+}
+
 func TestReportConfigMatchesScript(t *testing.T) {
 	for _, name := range []string{"full", "bare", "shortname"} {
 		t.Run(name, func(t *testing.T) {
@@ -524,6 +537,9 @@ func TestReportConfigMatchesScript(t *testing.T) {
 					l = configTail[0]
 				}
 				wl = append(wl, f.modavdLine(l))
+				if f.modavdLine(l) == configTitle {
+					wl = append(wl, f.expectedVersionLines()...)
+				}
 			}
 			if len(wl) < 3 || wl[0] != "" || wl[len(wl)-2] != "" {
 				t.Fatalf("unexpected golden shape: %q", wl)

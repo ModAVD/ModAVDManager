@@ -335,6 +335,11 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 	if err := m.waitQemuGone(ctx, i); err != nil {
 		return nil, err
 	}
+	if opt.bootTraceReason == profileRestartReason || opt.bootTraceReason == digitalisRestartReason {
+		if err := waitProfilePorts(ctx, m.Root.Ports().Console(i), host.BusyPorts); err != nil {
+			return nil, err
+		}
+	}
 	reason := opt.bootTraceReason
 	if reason == "" {
 		reason = "execution-bridge-restart"

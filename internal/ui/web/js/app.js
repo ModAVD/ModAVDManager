@@ -4,8 +4,8 @@ import { t, translateStatic } from './i18n.js'; // first: it loads the locale (a
 import { h, icon, btn, setText, attr, hydrateIcons } from './dom.js';
 import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
-import { initUI, toast } from './ui.js';
-import { initGrid, renderGrid, viewState, setView } from './cards.js';
+import { initUI, toast, radioRow } from './ui.js';
+import { initGrid, renderGrid, summaryParts, setView } from './cards.js';
 import { setBootGateOpeners } from './bootgate.js';
 import { maybeShowClassicHint } from './classic-hint.js';
 import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
@@ -24,28 +24,6 @@ const bootAt = Date.now();
 
 const load = (k) => { try { return localStorage.getItem(k); } catch { return null; } }; // storage blocked: defaults
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage blocked: not remembered */ } };
-
-// A row of icon radios (roving tabindex, arrow keys move and pick). apply(v) returns the value it settled on.
-function radioRow(el, apply) {
-  const btns = [...el.children];
-  const set = (v, remember) => {
-    v = apply(v, remember);
-    for (const b of btns) {
-      b.setAttribute('aria-checked', b.dataset.v === v);
-      b.tabIndex = b.dataset.v === v ? 0 : -1;
-    }
-  };
-  for (const b of btns) b.addEventListener('click', () => set(b.dataset.v, true));
-  el.addEventListener('keydown', (e) => {
-    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    if (!d) return;
-    e.preventDefault();
-    const next = btns[(btns.findIndex((b) => b.tabIndex === 0) + d + btns.length) % btns.length];
-    set(next.dataset.v, true);
-    next.focus();
-  });
-  return set;
-}
 
 // ---- theme: 系统 / 浅色 / 深色, saved by the back end for this Windows user (the emulators' title bars follow it from
 // their next start; theme.js), copied in this browser profile to show it at once (?theme= for screenshots, not saved)
@@ -148,9 +126,7 @@ function render() {
   const failed = !list && S.loadError;
   if (list) {
     setText($('instCount'), t('{n} 台', { n: list.instances.length }));
-    const c = { online: 0, starting: 0, stopping: 0, offline: 0, creating: 0, createfail: 0 };
-    for (const inst of list.instances) c[viewState(inst).key.replace('error', 'offline')]++;
-    const parts = [['ok', c.online, t('运行中')], ['warn', c.starting, t('开机中')], ['warn', c.creating, t('新建中')], ['warn', c.stopping, t('关机中')], ['err', c.createfail, t('新建失败')], ['idle', c.offline, t('已关机')]].filter((p) => p[1]);
+    const parts = summaryParts(list);
     if (changed('sum', parts.join('|'))) $('summary').replaceChildren(...parts.map(([tone, k, label]) => h('span', { class: 'sum-item tone-' + tone, text: `${k} ${label}` })));
     const full = list.instances.length >= 9;
     attr($('createBtn'), 'aria-disabled', full || null);

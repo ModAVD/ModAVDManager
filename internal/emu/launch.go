@@ -7,6 +7,7 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/ksu"
 	"slices"
 	"strconv"
 	"strings"
@@ -107,7 +108,40 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	return m.launchPlanFor(ctx, inst, settings, memoryMB, window, kernelSURamdisk...)
+	plan, err := m.launchPlanFor(ctx, inst, settings, memoryMB, window, kernelSURamdisk...)
+	if err != nil {
+		return nil, err
+	}
+	if k == engine.Next {
+		plan, err = m.applyDataEncryptionSystemImage(ctx, inst, plan)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return plan, nil
+}
+
+// applyDataEncryptionSystemImage is the guarded launch boundary for the
+// plaintext mode. A preparation error must abort the launch; never fall back
+// to the stock image, which would silently re-enable encryption.
+func (m *Manager) applyDataEncryptionSystemImage(ctx context.Context, inst *avd.Instance, plan *launchPlan) (*launchPlan, error) {
+	systemImage, err := m.dataEncryptionSystemImage(ctx, inst)
+	if err != nil {
+		return nil, err
+	}
+	if systemImage != "" {
+		// The Next launcher consumes a raw full system image. This is inserted
+		// only for dataEncryption=none; encrypted instances use the stock image.
+		plan.args = dataEncryptionLauncherArgs(plan.args, systemImage)
+	}
+	return plan, nil
+}
+
+func dataEncryptionLauncherArgs(args []string, systemImage string) []string {
+	if systemImage == "" {
+		return args
+	}
+	return insertLauncherArgs(args, "-system", systemImage)
 }
 
 // launchPlanFor is the rest of prepareLaunch, once the checks passed: the instance's ports in the root's plan (free?),
@@ -145,7 +179,16 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
-	if modules && settings.NextKernelSU != "off" {
+	digitalis := launchWithDigitalis(inst, settings)
+	if !digitalis && settings.NextTranslator == "digitalis" && spec.Process == engine.LinuxNextProcess {
+		m.Log.Warnf("实例 %d 未启用 Digitalis，请使用 Google Play 镜像并在 modavd.toml 中显式开启 KernelSU", i)
+	}
+	if digitalis {
+		if err := ksu.CheckDigitalis(m.Root.EngineEmulatorDir()); err != nil {
+			return nil, errs.Wrap(errs.NotReady, err, "Digitalis 组件校验失败："+err.Error()).WithAdvice(digitalisAdvice)
+		}
+	}
+	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) || digitalis {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
 			return nil, err
@@ -180,6 +223,9 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
 	o.NextDeviceProfile = inst.DeviceProfile()
+	if digitalis {
+		o.NextDigitalis = ksu.DigitalisDigest
+	}
 	o.NextHostComposerOff = settings.NextHostComposer == "off"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
 	o.NextBalloon = m.nextBalloonEnabled(settings, ramdisk)
@@ -258,6 +304,9 @@ func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o h
 // startEmulator binds the private ADB environment and existing runner to this launch.
 func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, newStop func() bool,
 	spawn func(string, []string, host.StartOptions) (host.Process, error)) (host.Process, error) {
+	if plan.engine.Runtime().Process == engine.DarwinNextProcess {
+		spawn = m.macNextSpawn(ctx, i, m.admitMacNext, spawn)
+	}
 	return hostlaunch.Spawn(ctx, m.Root, i, hostlaunch.SpawnPlan{
 		Engine: plan.engine, Args: plan.args, Env: plan.env, LogPath: plan.logPath,
 	}, hostlaunch.SpawnEffects{
