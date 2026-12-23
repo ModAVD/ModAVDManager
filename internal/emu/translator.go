@@ -323,7 +323,6 @@ func (m *Manager) planTranslator(in *avd.Instance, s *instsettings.Settings, bri
 		return back(translatorWord(failed.Reason), translatorWord(failed.Detail), true)
 	}
 	t.component = component
-	s.NDKTablePatch = false
 	return t
 }
 

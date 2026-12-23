@@ -272,7 +272,7 @@ umount() {
 		{"ok", "selected", []string{"sync 1", "mount ./system/lib64", "mount ./system/bin/arm64", "mount ." + stockRunner, "entry libberberis_arm64.so"}, true, true},
 		{"unfinished", "interrupted", nil, false, true},
 		{"bridge", "conflict execution-bridge", nil, false, false},
-		{"table", "conflict ndk-table-patch", nil, false, false},
+		{"table", "selected", []string{"mount ./system/lib64", "entry libberberis_arm64.so"}, true, true},
 		{"foreign", "conflict mount ./system/lib64", nil, false, false},
 		{"image", "unsupported image", nil, false, false},
 		{"stock", "unsupported stock-files", nil, false, false},

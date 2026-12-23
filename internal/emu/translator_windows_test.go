@@ -202,8 +202,8 @@ func (f *translatorFixture) boot(google bool) (*translatorPlan, afterBootResult,
 	if plan.component != nil {
 		digest = plan.component.Digest
 	}
-	if patched := len(nextLibraryPlan(guestfix.PatchOptions(settings))) > 1; patched == (digest != "") {
-		f.t.Fatal("the Google table patch must go exactly with the Google translator")
+	if len(nextLibraryPlan(guestfix.PatchOptions(settings))) < 2 {
+		f.t.Fatal("switching translators must not replace the module that carries the Google table patch")
 	}
 	f.guest.boot(digest)
 	f.m.translatorLaunched(f.in, plan)
@@ -272,7 +272,7 @@ func TestTranslatorPlan(t *testing.T) {
 			}
 			settings, _ := instsettings.Load(f.in.Dir, nil)
 			p := f.m.planTranslator(f.in, &settings, tc.bridged, false)
-			if (p.component != nil) != tc.want || settings.NDKTablePatch == tc.want || p.status.Reason != tc.reason ||
+			if (p.component != nil) != tc.want || !settings.NDKTablePatch || p.status.Reason != tc.reason ||
 				p.status.Fallback != tc.fallback || (p.warning != "") != tc.warn || (p.err != nil) != tc.err {
 				t.Fatalf("plan %+v, table patch %t", p, settings.NDKTablePatch)
 			}

@@ -83,7 +83,7 @@ func (d *PlayDigitalis) moduleFiles() []ModuleFile {
 	prop := "id=" + NextModuleID + digitalisSuffix + "\nname=ModAVD Digitalis ARM64\nversion=" + d.Version +
 		"\nversionCode=" + playDigitalisVersion + "\nauthor=ModAVD\ndescription=ARM64 translator for Android 17 Google Play\n"
 	script := strings.NewReplacer(
-		"@DIGEST@", d.Digest, "@BOOTARG@", contract.NextDigitalisBootArg, "@MODULE@", NextModuleDir,
+		"@DIGEST@", d.Digest, "@BOOTARG@", contract.NextDigitalisBootArg,
 		"@RUNNERFILE@", digitalisRunner, "@RUNNER@", stockRunner,
 		"@LIBRARY_SHA@", d.bundle.library, "@RUNNER_SHA@", d.bundle.runner,
 		"@STARTING@", playDigitalisStarting, "@RESULT@", playDigitalisResult,

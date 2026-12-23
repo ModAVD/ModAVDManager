@@ -70,9 +70,9 @@ if [ -e "$starting" ] || [ -L "$starting" ]; then
   skip interrupted
 fi
 
-# Never share a boot with the execution bridge or the Google table patch.
+# Never share a boot with the execution bridge. The modavd module leaves its
+# Google table patch unmounted on this boot; an older one shows up below.
 [ -z "$(getprop ro.boot.modavd.bridge.games)" ] || skip conflict execution-bridge
-[ ! -e @MODULE@/libndk_translation.so ] || skip conflict ndk-table-patch
 for info in /proc/self/mountinfo /proc/1/mountinfo; do
   for point in /system/lib64 /system/bin/arm64 "$runner"; do
     clear_at "$point" "$info" || skip conflict "mount $point"
