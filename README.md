@@ -228,7 +228,7 @@ Apple Silicon macOS 使用自带 Google Play 商店的 Android 17 ARM64 镜像�
 - Windows 上，管理器和命令行启动模拟器时，默认在模拟器进程里关闭 OBS、RTSS（RivaTuner Statistics Server）、小黑盒、WeGame、Epic Online Services 和 Steam 的 Vulkan 捕获或叠加层（ModAVD/ModAVD#353）。只用这些层清单里的开关，保留显卡驱动的选卡逻辑。
   - 需要录制或排查显示问题时，先设环境变量 `MODAVD_DISABLE_VULKAN_OVERLAYS=0` 再启动管理器或命令行，实例下次开机恢复原来的行为。模拟器自带的 gfxstream 仍按自己的规则处理隐式层。
   - 如果已设 `ANDROID_EMU_RENDERDOC`、`VK_INSTANCE_LAYERS` 或 `VK_LOADER_LAYERS_ENABLE`、`VK_LOADER_LAYERS_ALLOW`、`VK_LOADER_LAYERS_DISABLE` 中的任一个，管理器不加这些开关。如果已单独设置某一层的开关，管理器保留该值。
-- 宿主 logcat 由 `tools\modavd.exe` 的独立采集进程写入 `logs\logcat-mas_<i>-<时间>.txt`，启动命令或管理器退出后仍继续；这次开机的 qemu 退出后，采集进程主动结束自己的 adb 并退出。每满 256 MiB 在下一处换行切分，同一条 adb 输出流接着写新文件；关闭的分段每台留最新 10 份，并计入 `logs\` 的 1 GiB 清理上限，正在写的文件不计入。
+- Windows 上，经典和新引擎实例每次开机都会由 `tools\modavd.exe` 的独立采集进程将宿主 logcat 写入 `logs\logcat-mas_<i>-<时间>.txt`（不用先开诊断模式），启动命令或管理器退出后仍继续；这次开机的 qemu 退出后，采集进程主动结束自己的 adb 并退出。每满 256 MiB 在下一处换行切分，同一条 adb 输出流接着写新文件；关闭的分段每台留最新 10 份，并计入 `logs\` 的 1 GiB 清理上限，正在写的文件不计入。
 - 开机成功后，每台实例另有一个同样不在进程树里的开机守护，随 qemu 退出而结束。客体自己重启（qemu 没退）后，它补做开机调优和客体库补丁（Vulkan 驱动、ARM 转译层、图形库），绝不拉起新的模拟器。
 - 同一实例的开机、关机按 `<根>\avd\.mas_<i>.{start,boot,stop}.lock` 排队：开机等前一次开机和关机做完；关机可以打断正在开机的实例。
 
@@ -369,7 +369,7 @@ Windows 时区使用 `GetDynamicTimeZoneInformation` 的稳定键名，按 [CLDR
 - 每次开机前另起短期后台任务，把上次成功扫描以来的 ModAVD 崩溃转储复制到 `logs\mas_<i>-crashdumps\`，不等待复制再开机。共享 crashpad 库中的转储无法精确归属到某台实例，可能顺带归档别台的新转储；不改 crashpad 自己的保留规则。
 - `collect-info` 对每台诊断实例各取最新 30 份模拟器日志和 logcat，连同归档转储合用独立的 1 GiB 复制预算；失败现场另限 300 MiB。转储按内容去重，过大的二进制文件整份跳过。文本只复制所选快照长度，增长或容量截断写进 summary。开着的诊断实例另收全部 logcat 缓冲区、dmesg、meminfo 和 activity processes，summary 记录开关与开启时间。普通实例仍共享原来的 300 MiB 日志预算；普通失败现场保留原有的最新目录完整收取、达到 100 MiB 后停止后续目录的规则。
 
-用 `modavd set <i> --diagnostics off` 关闭时，立即把已关闭的模拟器日志、logcat、执行桥日志各清到最新 10 份，失败现场留 3 个，删除该台转储归档。留下的文件回到普通全根目录 1 GiB 池，超限时也可能淘汰其它普通实例的旧日志。客体缓冲区恢复为 16 MiB，采集恢复普通缓冲区。命令返回实际清理的份数和字节；失败后可再次关闭，继续未完成的清理或客体恢复。管理器在关闭前预览清理数量并确认。
+用 `modavd set <i> --diagnostics off` 关闭时，立即把已关闭的模拟器日志、logcat、执行桥日志各清到最新 10 份，失败现场留 3 个，删除该台转储归档。留下的文件回到普通全根目录 1 GiB 池，超限时也可能淘汰其它普通实例的旧日志。客体缓冲区恢复为 16 MiB，宿主采集切回普通缓冲区继续记录（经典和新引擎实例都不会停掉采集）。命令返回实际清理的份数和字节；失败后可再次关闭，继续未完成的清理或客体恢复。管理器在关闭前预览清理数量并确认。
 
 ## MCP
 

@@ -126,14 +126,19 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 			trace.WriteString(emudiag.EmulatorLogLine(line))
 		}
 	}}
-	prog.OnEvent(func(ev contract.Progress) {
-		now := time.Now()
+	var lastDone int
+	publish := func(now time.Time, ev contract.Progress) {
 		traceProgress.Observe(now, ev)
-		timing.Update(&ev, prog.Position(), now)
 		setup.Progress.Write(i, ev)
 		if req.Progress != nil {
 			req.Progress(ev)
 		}
+	}
+	prog.OnEvent(func(ev contract.Progress) {
+		now := time.Now()
+		timing.Update(&ev, prog.Position(), now)
+		lastDone = ev.Done
+		publish(now, ev)
 	})
 	prog.Stage("create", fmt.Sprintf("实例 %d：后台无头开机，做完%s后正常关机（一般几分钟）", i, what))
 	setup.Log.Infof("实例 %d 新建后的初始化：后台无头开机，做完%s后正常关机", i, what)
@@ -159,7 +164,12 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 		if err == nil {
 			prog.Stage("create_stop", fmt.Sprintf("实例 %d 初始化做完，先 sync 再正常关机", i))
 		} else {
-			prog.PausedAt("create_stop", fmt.Sprintf("实例 %d 初始化没做完，先 sync 再正常关机", i))
+			// Cleanup has its own deadline. Do not advance the failed setup's
+			// clock or publish its completion estimate to other processes.
+			publish(time.Now(), contract.Progress{
+				Step: "create_stop", Message: fmt.Sprintf("实例 %d 初始化没做完，先 sync 再正常关机", i),
+				Done: lastDone, Total: contract.ProgressTotal,
+			})
 		}
 		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), SetupStopTimeout)
 		stopErr = fx.Stop(sctx)

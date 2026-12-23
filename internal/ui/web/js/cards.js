@@ -313,7 +313,8 @@ function renderProgress(c, line, n) {
 // The job and the cross-process status carry the same clock. A quiet step
 // (e.g. shutdown) needs no extra server events to count down.
 function renderCreateProgress(c, inst, progress, now) {
-  const eta = progress?.create_eta ?? inst.create_eta;
+  // Cleanup after a failed setup clears the job clock before the next instance refresh.
+  const eta = progress?.create_eta ?? (progress?.step === 'create_stop' ? null : inst.create_eta);
   const done = pct(progress) ?? inst.creation_progress ?? 0;
   const left = eta?.total_ms > 0 ? Math.max(0, eta.end_ms - now) : null;
   const elapsed = left == null ? 0 : 100 * (1 - left / eta.total_ms);

@@ -61,3 +61,17 @@ func (s *Service) withRuntime(r *root.Root) *Service {
 	c.Root = r
 	return &c
 }
+
+func (s *Service) instanceOf(i int) (*avd.Instance, error) {
+	if s.Instance == nil {
+		return nil, nil
+	}
+	return s.Instance(i)
+}
+
+func (s *Service) qemuOf(i int) (host.Process, bool, error) {
+	if s.QemuOf == nil {
+		return host.Process{}, false, nil
+	}
+	return s.QemuOf(i)
+}
