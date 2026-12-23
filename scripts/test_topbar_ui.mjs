@@ -529,7 +529,7 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
     'cards.js': mocks('initGrid renderGrid act moreOf'), 'desk.js': { desk: {}, adopt: noop }, 'pagestate.js': { loadPageState: async () => {} }, 'apps.js': mocks('appsChanged'),
     'arrange.js': mocks('initArrange openLayout'), 'multi.js': mocks('initMulti updateMulti isPicking leavePicking batchButton'),
     'bootgate.js': mocks('bootGate bootGateFetch bootGateHint setBootGateOpeners'), 'classic-hint.js': mocks('maybeShowClassicHint'),
-    'draft.js': mocks('draft'), 'draft-card.js': mocks('initDraft openDraft allOptions tend'), 'blank.js': { initBlank: () => noop }, 'delete.js': mocks('openDelete'), 'pages.js': { PAGES: {} }, 'pane.js': mocks('initPane openPane closePane updatePane paneAt'), 'phone.js': mocks('onPhone loadPhone phoneSupported refusePhone cutPhone'),
+    'draft.js': mocks('draft'), 'draft-card.js': mocks('initDraft openDraft allOptions tend'), 'blank.js': { initBlank: () => noop }, 'delete.js': mocks('openDelete'), 'pages.js': { PAGES: {} }, 'pane.js': mocks('initPane openPane closePane updatePane paneAt'), 'phone.js': mocks('onPhone loadPhone phoneSupported refusePhone cutPhone answerFar'),
     'drop.js': mocks('initDrop'), 'panels.js': mocks('runCheck openFeedback openComponents openComponentFetch openActivity openManagerSettings renderComponentsChip'),
     'zoom.js': zoomStub(), 'update.js': mocks('loadUpdate onUpdate renderUpdatePill'),
     'theme.js': {normalTheme: v => v || 'system', syncTheme: async () => null},

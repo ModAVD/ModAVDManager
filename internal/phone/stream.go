@@ -94,10 +94,8 @@ func (st *stream) reason() (string, bool) {
 func (s *Server) newStream(w http.ResponseWriter, r *http.Request, d device, index int) *stream {
 	st := &stream{device: d.ID, index: index, seq: time.Now(), kick: make(chan struct{}, 1), over: make(chan struct{}),
 		rc: http.NewResponseController(w)}
-	for _, p := range s.ports {
-		if p.host == r.Host {
-			st.port = p
-		}
+	if p := portOf(r); slices.Contains(s.ports, p) || slices.Contains(s.remote.ports, p) {
+		st.port = p
 	}
 	return st
 }
@@ -151,7 +149,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, d device) {
 	s.renewCookie(w, r, d)
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
-	h.Set("Connection", "close")
+	lastAnswer(h, r)
 	w.WriteHeader(http.StatusOK)
 	if st.write(w, []byte("retry: 1500\n\n"), false) != nil {
 		return
@@ -185,6 +183,14 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, d device) {
 	}
 }
 
+// lastAnswer: the connection is over after this answer. Not the one to the module, which all its phones share (HTTP/2 takes
+// this header as the end of the whole connection).
+func lastAnswer(h http.Header, r *http.Request) {
+	if portOf(r).via == "" {
+		h.Set("Connection", "close")
+	}
+}
+
 // bye says why the events end, when there is a reason to tell.
 func (s *Server) bye(w http.ResponseWriter, st *stream) {
 	if why, ended := st.reason(); ended && why != "" {
@@ -204,7 +210,7 @@ func (s *Server) stateFor(ctx ctx, id string) (string, error) {
 		s.mu.Unlock()
 		return "", errors.New("gone")
 	}
-	body := stateBody{deviceState{d.Name, d.Control}, some(list)}
+	body := stateBody{d.state(), some(list)}
 	s.mu.Unlock()
 	data, err := json.Marshal(body)
 	return string(data), err
@@ -326,7 +332,7 @@ func (s *Server) screen(w http.ResponseWriter, r *http.Request, d device) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
-	h.Set("Connection", "close")
+	lastAnswer(h, r)
 	w.WriteHeader(http.StatusOK)
 
 	end := func(why string) {

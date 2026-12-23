@@ -28,7 +28,7 @@ import { normalTheme, syncTheme } from './theme.js';
 import { paint } from './paint.js';
 import * as A from './actions.js';
 import { appsChanged } from './apps.js';
-import { onPhone, loadPhone, phoneSupported, refusePhone, cutPhone } from './phone.js';
+import { onPhone, loadPhone, phoneSupported, refusePhone, cutPhone, answerFar } from './phone.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -148,6 +148,7 @@ const status = mountStatusLine(head, {
     detail: openActivity,
     usage: () => openManagerSettings('usage'),
     refusePhone,
+    answerFar,
     cutPhone,
   },
   bounds: () => {

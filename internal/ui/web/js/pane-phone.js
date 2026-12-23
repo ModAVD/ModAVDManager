@@ -12,7 +12,7 @@ import { toast, toastError, copyText } from './ui.js';
 import { unfold } from './pane-lists.js';
 import { landscape } from './land.js';
 import { qr, qrPath } from './qr.js';
-import { holdCodes, loadPhone, setPhone, allowNetwork, setControl, removePhone, restorePhone, spaced, leftOf } from './phone.js';
+import { holdCodes, loadPhone, setPhone, allowNetwork, setControl, removePhone, restorePhone, setModule, spaced, leftOf } from './phone.js';
 
 const LIFE = 120000; // of a code: the whole length of its bar
 const MIN_PORT = 1024;
@@ -150,6 +150,36 @@ export const phone = {
     }));
     const help = unfold(T.phone.help, h('ol', { class: 'ways' }, h('li', null, h('span', { text: T.phone.help1 })), h('li', null, h('span', { text: T.phone.help2 }), firewall)));
     const connect = section('', net, spent.el, box, copy, help.el);
+    const lanOnly = [...box.querySelectorAll('dt')]; // how to get in without the camera: only in the LAN
+
+    // ---- the remote access module, when the user has imported one
+    let opening = false; // 允许从公网连接 was clicked
+    const awaySw = toggle(T.phone.awaySw, (enabled) => run(() => setModule({ enabled })));
+    const openSw = toggle(T.phone.openSw, (on) => { if (on) { opening = true; update(); } else void run(() => setModule({ public: false })); });
+    const openLine = line(T.phone.openSw, openSw.el, { note: T.phone.openNote });
+    const openAsk = question(() => { if (!busy) { opening = false; update(); } }, () => void run(async () => { try { await setModule({ public: true }); } finally { opening = false; } }));
+    const awayBad = notice();
+    const awayTip = h('p', { class: 'tip', text: T.phone.awayTip });
+    const away = section(T.phone.away, line(T.phone.awaySw, awaySw.el, { note: T.phone.awayNote }).el, awayBad.el, openLine.el, openAsk.el, awayTip);
+    const showAway = (view) => {
+      const now = view.remote;
+      // without a module the page does not even have the words for it
+      if (now && view.enabled) { if (!away.isConnected) abilities.before(away); } else if (away.isConnected) away.remove();
+      if (!now || !now.enabled || now.public || !now.can_public) opening = false;
+      if (!now) return;
+      const gone = now.state === 'changed';
+      awaySw.set(now.enabled, busy || gone);
+      awayBad.set(gone ? { tone: 'warn', title: T.phone.awayChanged, text: T.phone.awayAgain }
+        : now.state === 'starting' ? { tone: 'idle', title: T.phone.awayWait }
+          : now.state === 'failed' ? { tone: 'err', title: T.phone.awayBad, text: T.phone.awayWhy[now.reason] || T.phone.awayWhy[''] }
+            : now.reason ? { tone: 'warn', title: T.phone.awayWhy[now.reason] || T.phone.awayWhy[''] } : null);
+      const can = now.enabled && (now.can_public || now.public || now.public_idle);
+      showIn(openLine.el, can && !opening);
+      openLine.say(now.public_idle ? T.phone.openIdle : T.phone.openNote, false);
+      openSw.set(now.public, busy);
+      openAsk.set(opening ? { text: T.phone.openAsk, yes: T.phone.openYes, bad: true, disabled: busy } : null);
+      showIn(awayTip, now.enabled);
+    };
 
     // ---- the phones that may come in
     const rows = new Map();
@@ -173,8 +203,10 @@ export const phone = {
     const fill = (r, x) => {
       const on = x.using != null;
       setText(r.name, x.name);
-      setText(r.seen, on ? T.phone.using(label(instance(x.using) || { index: x.using })) : seenText(x.last_seen));
+      const seen = on ? T.phone.using(label(instance(x.using) || { index: x.using })) : seenText(x.last_seen);
+      setText(r.seen, x.via ? T.phone.via[x.via] + ' · ' + seen : seen);
       r.seen.classList.toggle('is-live', on);
+      showIn(r.access.el, !x.via); // it can only view
       attr(r.access.el, 'aria-label', T.phone.perm(x.name));
       r.access.set(x.control ? 'rw' : 'ro');
       attr(r.remove, 'title', T.phone.remove(x.name));
@@ -208,9 +240,14 @@ export const phone = {
 
     const reach = (view) => {
       const { addresses, pairing } = view;
-      url = (addresses.find((x) => x.url === picked) || addresses[0]).url;
+      const at = addresses.find((x) => x.url === picked) || addresses[0];
+      ({ url } = at);
+      const far = !!at.via;
       showIn(net, addresses.length > 1); // several network cards: only the one the phone is in reaches it
-      nets.set([{ options: addresses.map((x) => [x.url, x.name, short(x.url)]) }], url);
+      nets.set([{ options: addresses.map((x) => [x.url, x.via ? T.phone.via[x.via] : x.name, short(x.url)]) }], url);
+      setText(lanOnly[0], far ? T.phone.awayHow : T.phone.how);
+      lanOnly[1].hidden = digits.hidden = far; // the digits are for the LAN
+      showIn(help.el, !far);
       const left = leftOf(pairing?.expires_at);
       const over = codes.spent();
       spent.set(over ? { tone: 'warn', title: T.phone.spent, text: T.phone.spentNote, acts: [{ text: T.phone.renew, run: () => void codes.renew() }] } : null);
@@ -220,6 +257,7 @@ export const phone = {
       setText(address, short(url));
       setText(digits, left ? spaced(pairing.code) : '\u00a0');
       count();
+      return far;
     };
 
     const show = () => {
@@ -250,13 +288,14 @@ export const phone = {
 
       const open = view.enabled && view.addresses.length > 0;
       if (open || !view.enabled) codes.check();
-      if (open) reach(view);
+      const far = open && reach(view);
       beat(open && document.visibilityState === 'visible');
       keyed(list, rows, view.devices, (x) => x.id, make, fill);
       showIn(connect, open);
       showIn(devices, open && view.devices.length > 0);
       showIn(abilities, open);
-      showIn(wifi, open);
+      showIn(wifi, open && !far);
+      showAway(view);
     };
 
     document.addEventListener('visibilitychange', show, { signal: ctx.signal });
@@ -265,8 +304,11 @@ export const phone = {
       body: [section('', line(T.phone.sw, sw.el).el, wrong.el, portForm, around), off, connect, devices, abilities, wifi],
       update: show,
       escape() {
-        if (!asking) return false;
-        if (!busy) answer('');
+        if (!asking && !opening) return false;
+        if (!busy) {
+          opening = false;
+          answer('');
+        }
         return true;
       },
       close() {

@@ -361,6 +361,8 @@ button, input { font: inherit; color: inherit; }
 .m-ask p:empty { display: none; }
 .m-ask .m-gone { margin-bottom: 10px; color: var(--alarm); font-weight: 600; }
 .m-wait { width: 240px; min-height: 160px; }
+.m-ask .m-number { margin-bottom: 10px; font-size: 56px; line-height: 1.1; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+.m-check p { max-width: 340px; margin: 10px auto 18px; line-height: 1.55; }
 .m-lost p { max-width: 340px; margin: 10px auto 18px; line-height: 1.55; }
 .m .m-lost .m-main { margin: 0 auto; }
 .m-cells { position: relative; display: flex; justify-content: center; gap: 8px; width: max-content; margin: 18px auto 13px; cursor: text; }

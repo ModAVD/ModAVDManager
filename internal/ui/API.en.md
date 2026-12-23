@@ -79,7 +79,7 @@ For the official manager only; third-party front ends must not call them.
 | Hand-over of an update's result | `POST /api/update/handoff/take`, `POST /api/update/handoff/receive` |
 | Classic instance migration hint | `POST /api/classic-migration-hint` |
 | Clean up components of the preview builds | `GET /api/components/legacy`, `POST /api/components/prune-legacy` |
-| Phone access (see "Phone access") | `GET /api/phone`, `PUT /api/phone`, `POST /api/phone/network`, `POST /api/phone/pairing`, `POST /api/phone/request/{id}/refuse`, `PATCH /api/phone/devices/{id}`, `DELETE /api/phone/devices/{id}`, `POST /api/phone/devices/{id}/disconnect`, `POST /api/phone/devices/{id}/restore` |
+| Phone access (see "Phone access") | `GET /api/phone`, `PUT /api/phone`, `POST /api/phone/network`, `POST /api/phone/pairing`, `POST /api/phone/request/{id}/refuse`, `PATCH /api/phone/devices/{id}`, `DELETE /api/phone/devices/{id}`, `POST /api/phone/devices/{id}/disconnect`, `POST /api/phone/devices/{id}/restore`, `POST /api/phone/remote`, `PATCH /api/phone/remote`, `DELETE /api/phone/remote`, `POST /api/phone/confirm/{id}` |
 
 ## Connection and security
 
@@ -340,6 +340,10 @@ A phone in the same network sees and uses the instances in its browser, and star
 | DELETE | `/api/phone/devices/{id}` | | Removes the phone and cuts it off at once |
 | POST | `/api/phone/devices/{id}/disconnect` | | Ends the picture it is looking at; it stays paired, and only comes back when the user taps the button on the phone. Does nothing while it looks at none |
 | POST | `/api/phone/devices/{id}/restore` | | Takes a removal back, within 10 seconds |
+| POST | `/api/phone/remote` | multipart, one `file` | Imports a remote access module (see below) in the place of the one before; it is off then |
+| PATCH | `/api/phone/remote` | `{enabled?: bool, public?: bool}`, at least one | Switches the module; allows it to take connections from the internet. 404 when none is imported |
+| DELETE | `/api/phone/remote` | | Stops and deletes the module, and removes every phone paired through it |
+| POST | `/api/phone/confirm/{id}` | `{allow: bool}` | Allows or refuses the phone in `confirm` |
 
 ```
 {"enabled","port","listening","error","suggest_port",
@@ -354,6 +358,23 @@ A phone in the same network sees and uses the instances in its browser, and star
 - `pairing` is there only while the page is open. After 5 wrong tries it goes away until `renew`. The same happens after 20 wrong tries over any number of codes, until the page on the computer is closed (`open: false`) and opened again, the codes are renewed, or a phone is paired. After a mere pause there is a new code, but the count goes on. The QR code says `<url>/#p=<secret>`.
 - The settings and the paired phones are kept per Windows user and root folder in `%LOCALAPPDATA%\ModAVD\phone-<hash of the root folder>.json`, with only the hash of each key. A file that cannot be read or is not as expected counts as switched off with no phones.
 - While phone access is on, the manager does not exit for lack of a window or for being idle.
+
+**The remote access module** (`internal/remotemodule`, `internal/phone/remote.go`)
+
+The manager itself is for the LAN only. The module is a program that users build from the source in another repository; it is not released with ModAVD and cannot be downloaded in it. Without an imported one, `PhoneView` has none of the fields below, and nothing is started.
+
+```
+"remote":{"version","enabled","state":"off|starting|ready|failed|changed","reason","public","can_public","public_idle"},
+"confirm":{"id","number","name","via","expires_at"},        only while a phone waits for it
+"addresses":[…,{"name","url","via":"mesh|public"}],  "devices":[{…,"via":"mesh|public"}]
+```
+
+- An import only looks at the file and does not run it: it has to be an exe for x64 with `MODAVD-REMOTE-MODULE interface=1 version=<version>;` in it. Another interface version is refused. The file is kept in `%LOCALAPPDATA%\ModAVD\phone-<hash of the root folder>-module\`, together with its SHA-256, which is compared before every start: a file that differs is switched off (`changed`) until it is imported again. It cannot be replaced while it runs.
+- It runs only while phone access is on and the module is enabled: `modavd-remote.exe serve --interface 1 [--public]`, in a job object that only the manager has. It ends when phone access or the module is switched off, when it is removed, and with the manager. After an unexpected end it is started again, after 2 seconds, then twice as long each time, up to 5 minutes.
+- Standard input and output are one HTTP/2 connection without TLS, with the manager as the server. The module passes the requests of the phones on as they are (`:authority` is the address the phone has used) and adds `Modavd-Way` (`mesh`: a private network of the user's own devices, `public`: the internet) and `Modavd-Peer` (address and port of the phone); it drops headers of these names that a phone has sent. The manager opens no port for the module. Standard error has one JSON object a line: `{"state":"starting|ready|failed","reason","ways":[{"kind","url"}],"public"}`; `public` says that the module's own settings allow the internet.
+- `reason`: `setup` (it has not been set up), `expired` (it has to be set up again), `offline`, `in_use` (another copy is running), `no_public` (the way from the internet cannot be opened); empty for anything else.
+- A `public` address has to be HTTPS, and is not taken unless it is allowed in the manager. After 7 days in a row without a phone from the internet that is no longer allowed (`public_idle`).
+- Requests through the module have the same routes, keys and checks. Only “from the same network” is replaced by “from this pipe”. Some things are stricter: a phone gets in with the QR code only, not with the 6 digits, and cannot ask to connect (both 403 `scan`); `POST /r/pair` with `secret` answers 202 `{"confirm":{"number","ticket","wait_s"}}`, somebody at the computer has to compare the number and allow it, and the phone asks with `{"ticket"}` until it gets its key; it can only view, and cannot be given control (until ModAVD/ModAVD#835 is solved); its key ends 30 days after the pairing; a key is good only for the way it was given for.
 
 **The phone port** (`http://<address of the computer>:20080`, plain HTTP, off by default)
 
