@@ -392,6 +392,26 @@ func Run(ctx context.Context, opt Options) error {
 			s.log.Errorf("管理器的 HTTP 服务出错: %v", err)
 		}
 	}()
+	// The GPU capability cache is refreshed outside HTTP requests. Only the
+	// actual manager owns this worker; test/fake backends do not start probes.
+	// An explicit start shortcut already performs a fresh launch query.
+	if opt.newBackend == nil {
+		go func() {
+			if opt.Start == nil {
+				emu.WarmHostFrameGeneration(s.ctx, s.root)
+			}
+			ticker := time.NewTicker(time.Hour)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-s.ctx.Done():
+					return
+				case <-ticker.C:
+					emu.WarmHostFrameGeneration(s.ctx, s.root)
+				}
+			}
+		}()
+	}
 	go s.pollLoop()
 	go s.proxyLoop()
 	cleanUploads(s.log)

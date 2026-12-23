@@ -7312,8 +7312,8 @@ func TestOpsInstanceLifecycle(t *testing.T) {
 	if !root.ValidIndex(i) || created.Title != "测试实例" || created.Status != StatusOffline || created.Running || created.PID != 0 {
 		t.Fatalf("created = %+v", created)
 	}
-	want := InstanceConfig{MemoryMB: 6144, CPU: 6, FPS: 60, DataPartitionGB: 256, DataDiskMode: "auto", Resolution: 1080, Width: 1920, Height: 1080, DPI: 280, Orientation: "landscape", Sound: avd.SoundOff}
-	if created.Config != want {
+	want := InstanceConfig{MemoryMB: 6144, CPU: 6, FPS: 60, DataPartitionGB: 256, DataDiskMode: "auto", Resolution: 1080, Width: 1920, Height: 1080, DPI: 280, Orientation: "landscape", Sound: avd.SoundOff, HostFrameGenerationBackend: "off", HostFrameGenerationBackends: []string{}, HostFrameGenerationMultiplier: 2, HostFrameGenerationMultipliers: []int{}, HostFrameGenerationMultipliersByBackend: map[string][]int{}, HostSuperResolution: "off", HostSuperResolutionTargets: []string{}}
+	if !reflect.DeepEqual(created.Config, want) {
 		t.Fatalf("config = %+v, want %+v", created.Config, want)
 	}
 	def := root.PortPlan{Base: root.DefaultPortBase}
@@ -9848,6 +9848,10 @@ const (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "--host-fg-capabilities-json" {
+		fmt.Println(`{"schema":1,"xess":{"available":true,"max_multiplier":4,"adapter_luid":"00000000:0000d77a","adapter_name":"fixture GPU"}}`)
+		os.Exit(0)
+	}
 	if wintest.IsChild() {
 		os.Exit(wintest.ChildMain()) // the stand-in for the emulator's windows (overlay_test.go)
 	}

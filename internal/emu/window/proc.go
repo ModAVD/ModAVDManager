@@ -34,6 +34,8 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/hostframegen"
+	"modavd/internal/hostsuperres"
 	"modavd/internal/keymap"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -294,8 +296,12 @@ func (m *ProcService) Environment(i int) ([]string, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	env = windowfps.Environment(env, windowfps.Enabled(m.Root.InstanceMeta(i)))
-	if layout := m.Root.WindowProgramLayout(); layout.Linux {
+	meta := m.Root.InstanceMeta(i)
+	layout := m.Root.WindowProgramLayout()
+	env = windowfps.Environment(env, windowfps.Enabled(meta))
+	env = hostframegen.WindowEnvironmentForMultiplier(env, hostframegen.Requested(meta), hostframegen.RequestedMultiplier(meta), root.CurrentPlatform().Windows() && !layout.Linux, layout.Exe())
+	env = hostsuperres.WindowEnvironment(env, hostsuperres.Requested(meta), root.CurrentPlatform().Windows() && !layout.Linux, layout.Exe())
+	if layout.Linux {
 		return linuxPlayerEnv(m.Root, layout.Dir, i, env), "", nil
 	}
 	env = RuntimeEnv(m.Root, env)
