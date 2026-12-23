@@ -603,7 +603,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 		t.Fatal(err)
 	}
 	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	if err != nil || len(z.File) != 4+len(libs) {
+	if err != nil || len(z.File) != 5+len(libs) {
 		t.Fatalf("unexpected archive: %v", err)
 	}
 	read := func(name string) []byte {
@@ -631,12 +631,14 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 	profileHook, hadOldPrefix := strings.CutPrefix(afterLinker, want)
 	if !ok || !hadOldPrefix || !strings.Contains(profileHook, "case \" $(cat /proc/cmdline) \" in") ||
 		!strings.HasSuffix(profileHook, "\nesac\n") || !strings.Contains(profileHook, "modavd.model=pixel-11-pro") ||
+		!strings.Contains(profileHook, "label_primary_touch") ||
 		!strings.Contains(afterLinker, "\nload_balloon\n") ||
 		strings.Contains(script, "@ORDER@") || strings.Contains(script, nextPrintkWrite) ||
+		string(read(nextSEPolicyFile)) != nextSEPolicyRule ||
 		string(read("boot-completed.sh")) != nextBootCompleted || !strings.Contains(string(read("module.prop")), fmt.Sprintf("versionCode=%d\n", nextModuleVersion)) {
 		t.Fatal("incomplete or reordered module, or printk mixed into post-fs-data")
 	}
-	state := "installed\n" + string(read("module.prop")) + rec.FixSHA256 + "  linker64.alias\n"
+	state := "installed\n" + string(read("module.prop")) + rec.FixSHA256 + "  linker64.alias\n" + nextSEPolicySHA256 + "  " + nextSEPolicyFile + "\n"
 	for _, lib := range libs {
 		if !bytes.Equal(read(lib.Source.Name), lib.data) || strings.Count(script, lib.bindCommand()) != 1 ||
 			!strings.Contains(nextProbe, lib.Source.Name) || strings.Contains(string(read("boot-completed.sh")), lib.Source.Name) {
@@ -687,7 +689,7 @@ func TestNextLibraryPendingSwitch(t *testing.T) {
 	on := nextLibraryPlan(guestpatch.Options{NDKTable: true})
 	files := func(libs []nextLibrary) string {
 		var b strings.Builder
-		fmt.Fprintf(&b, "versionCode=%d\noriginal=%s\nalias=%s\n%s  linker64.alias\n", nextModuleVersion, rec.OrigSHA256, rec.FixSHA256, rec.FixSHA256)
+		fmt.Fprintf(&b, "versionCode=%d\noriginal=%s\nalias=%s\n%s  linker64.alias\n%s  %s\n", nextModuleVersion, rec.OrigSHA256, rec.FixSHA256, rec.FixSHA256, nextSEPolicySHA256, nextSEPolicyFile)
 		fmt.Fprintln(&b, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 		for _, lib := range libs {
 			fmt.Fprintf(&b, "%s  %s\n", lib.FixSHA256, lib.Source.Name)
@@ -705,7 +707,7 @@ func TestNextLibraryPendingSwitch(t *testing.T) {
 		if err != nil || !state.consoleQuiet || !state.hasLibraries(off) {
 			t.Fatalf("%s: lost live module state: %+v, %v", step, state, err)
 		}
-		if write := !state.nextBootMatches(rec, desired, noServices(t), nil, func() bool { return true }); write != wantWrite {
+		if write := !state.nextBootMatches(rec, desired, noServices(t), nil, func() bool { return true }, true); write != wantWrite {
 			t.Fatalf("%s: got write=%t, want %t", step, write, wantWrite)
 		}
 		if wantWrite {
@@ -812,8 +814,10 @@ func checkNextBootFailures(t *testing.T, script string) {
 	for path, body := range map[string]string{
 		"system/etc/berberis/cpuinfo.arm64.txt": "unknown template\n",
 		"proc/cpuinfo":                          "processor : 0\n",
+		"proc/cmdline":                          contract.NextMinitouchBootArg + "\n",
 		"proc/self/mountinfo":                   "unused\n",
 		"sys/bus/virtio/devices/virtio0/device": "0x0005\n",
+		"dev/input/.keep":                       "",
 	} {
 		dst := filepath.Join(dir, path)
 		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
@@ -825,14 +829,18 @@ func checkNextBootFailures(t *testing.T, script string) {
 	}
 	script = strings.NewReplacer(
 		"/apex/", "./apex/", "/system/", "./system/", "/proc/", "./proc/",
-		"/vendor/", "./vendor/", "/sys/", "./sys/", " > /dev/kmsg", " >> kmsg",
+		"/vendor/", "./vendor/", "/sys/", "./sys/", "/dev/input", "./dev/input", " > /dev/kmsg", " >> kmsg",
 	).Replace(script)
 	const fake = `insmod() { return 1; }
 sha256sum() { echo unknown; }
 mount() { exit 88; }
 chown() { exit 89; }
 `
-	cmd := exec.Command(sh, "-c", fake+script, "./post-fs-data.sh")
+	runScript := filepath.Join(dir, "post-fs-data.sh")
+	if err := os.WriteFile(runScript, []byte(fake+script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sh, "./post-fs-data.sh")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("post-fs-data: %v: %s", err, out)
@@ -842,7 +850,8 @@ chown() { exit 89; }
 		t.Fatal(err)
 	}
 	for _, message := range []string{"linker64 alias missing", "cpuinfo image changed",
-		"vulkan.ranchu.so skipped", "libndk_translation.so skipped", "virtio_balloon insmod failed"} {
+		"vulkan.ranchu.so skipped", "libndk_translation.so skipped", "virtio_balloon insmod failed",
+		"primary touch device not found"} {
 		if !bytes.Contains(log, []byte(message)) {
 			t.Fatalf("missing %q: %s", message, log)
 		}

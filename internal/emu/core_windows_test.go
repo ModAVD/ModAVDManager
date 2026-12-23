@@ -5853,7 +5853,7 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	if err != nil || len(z.File) != 4 {
+	if err != nil || len(z.File) != 5 {
 		t.Fatal("unexpected zip", err)
 	}
 	read := func(name string) string {
@@ -5870,6 +5870,9 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 	}
 	if read("linker64.alias") != "alias" {
 		t.Fatal("bad copy")
+	}
+	if read(nextSEPolicyFile) != nextSEPolicyRule {
+		t.Fatal("bad sepolicy.rule")
 	}
 	script := read("post-fs-data.sh")
 	_, afterLinker, found := strings.Cut(script, "\nbind_linker\n")
@@ -5906,12 +5909,12 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		t.Fatal("old installations would miss the module update")
 	}
 	state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
-		return adb.Result{Out: "installed\n" + prop + rec.FixSHA256 + "  linker64.alias"}
+		return adb.Result{Out: "installed\n" + prop + rec.FixSHA256 + "  linker64.alias\n" + nextSEPolicySHA256 + "  " + nextSEPolicyFile}
 	}})
 	if err != nil || !state.matches(rec) {
 		t.Fatal(state, err)
 	}
-	for _, field := range []*string{&state.version, &state.original, &state.alias, &state.actual} {
+	for _, field := range []*string{&state.version, &state.original, &state.alias, &state.actual, &state.sepolicy} {
 		old := *field
 		*field = "stale"
 		if state.matches(rec) {
@@ -6080,7 +6083,7 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 	}
 	run := func(restart bool, count int) {
 		t.Helper()
-		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true)
+		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true, true)
 		if err != nil || got.restart != restart || installs != count {
 			t.Fatal(got, err, installs, f.cmds)
 		}
@@ -6141,7 +6144,7 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 				fakeModuleProbe(out, orig, fix, fmt.Sprint(nextModuleVersion))
 			}
 			fmt.Fprintln(out, nextPendingMarker)
-			fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+			fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n%s  %s\n", orig, fix, nextModuleVersion, fix, nextSEPolicySHA256, nextSEPolicyFile)
 			fmt.Fprintln(out, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 			if pendingNDK {
 				fmt.Fprintln(out, guestpatch.SHA256Hex([]byte("old"))+"  libndk_translation.so")
@@ -6156,7 +6159,7 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 		return 0
 	}
 	adopt := func() (nextModuleBoot, error) {
-		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, guestpatch.Options{NDKTable: false}, true)
+		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, guestpatch.Options{NDKTable: false}, true, true)
 	}
 	// Even a healthy old module cannot stand in for a pending change
 	// that would contradict the setting on the next boot.
@@ -6204,28 +6207,31 @@ func TestNextModuleBalloonUpgrade(t *testing.T) {
 	services := noServices(t)
 	live := nextModuleFiles{version: "8", original: rec.OrigSHA256, alias: rec.FixSHA256, actual: rec.FixSHA256, services: services.sums}
 	state := nextModuleState{installed: true, nextModuleFiles: live}
-	check := func(step string, match bool) {
+	check := func(step string, wantMinitouch, match bool) {
 		t.Helper()
-		if state.nextBootMatches(rec, nil, services, nil, m.Root.NextBalloonSupported) != match {
+		if state.nextBootMatches(rec, nil, services, nil, m.Root.NextBalloonSupported, wantMinitouch) != match {
 			t.Fatalf("%s: expected match=%t, got %+v", step, match, state)
 		}
 	}
-	check("old engine", true)
+	check("old engine without minitouch", false, true)
+	check("old engine with minitouch", true, false)
 	state.actual = rec.OrigSHA256
-	check("damaged alias", false)
+	check("damaged alias", false, false)
 	state.nextModuleFiles = live
 	state.services = nil
-	check("missing boot hook", false)
+	check("missing boot hook", false, false)
 	state.nextModuleFiles = live
 	state.pending = &live
-	check("queued v8", false)
+	check("queued v8", false, false)
 	state.pending = nil
 	markNextBalloonSupported(t, m)
-	check("new engine", false)
+	check("new engine", false, false)
 	state.version = "9"
-	check("previous plain version", false)
+	check("previous plain version", false, false)
 	state.version = strconv.Itoa(nextModuleVersion)
-	check("shared version", true)
+	check("missing sepolicy", true, false)
+	state.sepolicy = nextSEPolicySHA256
+	check("shared version", true, true)
 }
 
 func TestNextPlayOff(t *testing.T) {

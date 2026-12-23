@@ -13,6 +13,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/contract"
 	"modavd/internal/emu/guesthome"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostlaunch"
@@ -629,6 +630,11 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 		{"push", "1", fix, "/modavd.zip", true},
 		{"balloon", "8", fix, "/modavd.zip", true},
 		{"balloon off", "8", fix, "", false},
+		{"minitouch", "11", fix, "/modavd.zip", true},
+		{"minitouch on v8", "8", fix, "/modavd.zip", true},
+		{"profile v11 defer", "11", fix, "/modavd.zip", true},
+		{"profile v11 stage", "11", fix, "", false},
+		{"profile v8 upgrades", "8", fix, "", false},
 		{"cancel", "1", fix, "/modavd.zip", false},
 		{"no module", "", "", "/modavd.zip", false},
 		{"invalid version", "bad", fix, "/modavd.zip", false},
@@ -647,10 +653,14 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				}
 			}))
 			in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			if tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
+				in.Config.Set("modavd.deviceProfile", "xiaomi-18")
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			f := &nextBootFake{}
-			if tc.name == "balloon" || tc.name == "balloon off" {
+			if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" ||
+				tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 				markNextBalloonSupported(t, m)
 			}
 			if tc.fail != "" {
@@ -661,7 +671,8 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
 					fmt.Fprintln(out, "installed\nprintk=7")
-					if tc.name == "balloon" || tc.name == "balloon off" {
+					if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" ||
+						tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 						fakeModuleProbe(out, orig, fix, tc.version)
 					} else if tc.version != "" {
 						fmt.Fprintf(out, "versionCode=%s\noriginal=%s\nalias=%s\n%s  linker64.alias\n", tc.version, orig, fix, tc.actual)
@@ -680,16 +691,37 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				return f.exec(ctx, args, out, stderr)
 			}
 			settings := instsettings.Defaults()
-			if tc.name == "balloon off" {
+			if tc.name == "balloon off" || tc.name == "profile v8 upgrades" {
 				settings.NextBalloon = "off"
+				settings.NextMinitouch = "off"
+			} else if tc.name == "minitouch on v8" {
+				settings.NextBalloon = "off"
+				settings.NextMinitouch = "on"
 			}
 			got, err := m.afterBoot(ctx, in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 			if tc.name == "balloon off" {
 				// A supported QEMU alone must not replace a healthy v8 module when
-				// this boot carries no balloon device: nothing is sent, so nothing
-				// is left to fail the boot.
+				// balloon, minitouch and device-profile hooks are all off/unused:
+				// nothing is sent, so nothing is left to fail the boot.
 				if err != nil || got.nextRestart || warnings != 0 || f.count("/modavd.zip") != 0 || f.count("ksud module install") != 0 {
 					t.Fatalf("balloon off still upgraded the module: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
+				}
+				return
+			}
+			if tc.name == "profile v11 stage" {
+				// Live v11 already has the device-profile hook, so staging v12 for
+				// minitouch must not trigger an extra device-profile cold restart.
+				if err != nil || got.nextRestart || warnings != 0 || f.count("ksud module install") != 1 {
+					t.Fatalf("profile v11 stage: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
+				}
+				return
+			}
+			if tc.name == "profile v8 upgrades" {
+				// Live v8 lacks the device-profile hook, so even with balloon and
+				// minitouch off it must stage v12 before requesting the cold restart.
+				if err != nil || !got.nextRestart || got.bootTraceReason != "next-device-profile-module" ||
+					warnings != 0 || f.count("ksud module install") != 1 {
+					t.Fatalf("profile v8 upgrades: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
 				}
 				return
 			}
@@ -1430,6 +1462,9 @@ func fakeInstalledPlayModule(t *testing.T, m *Manager, inst *avd.Instance) {
 
 func fakeModuleProbe(out io.Writer, orig, fix, version string) {
 	fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%s\n%s  linker64.alias\n", orig, fix, version, fix)
+	if version == strconv.Itoa(nextModuleVersion) {
+		fmt.Fprintln(out, nextSEPolicySHA256+"  "+nextSEPolicyFile)
+	}
 	fmt.Fprintln(out, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 }
 
@@ -6416,6 +6451,53 @@ func TestNextBalloonLaunchArgs(t *testing.T) {
 				if slices.Contains(got[:len(got)-len(tail)], a) {
 					t.Fatalf("unexpected %q before tail: %q", a, got)
 				}
+			}
+		})
+	}
+}
+
+func TestNextMinitouchLaunchArgs(t *testing.T) {
+	for _, c := range []struct {
+		name                            string
+		modules, play, ksu, hasRd, want bool
+		value                           string
+	}{
+		{"auto", true, true, true, true, true, "auto"},
+		{"on", true, true, true, true, true, "on"},
+		{"off", true, true, true, true, false, "off"},
+		{"KernelSU off", true, true, false, false, false, "on"},
+		{"stock profile ramdisk", false, true, true, true, false, "on"},
+		{"not Play", false, false, true, true, false, "on"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := New(managerTestRoot(t), nil)
+			dir := t.TempDir()
+			ksuVal := "on"
+			if !c.ksu {
+				ksuVal = "off"
+			}
+			writeTestFile(t, instsettings.Path(dir), "[guest]\nnext_kernelsu = \""+ksuVal+"\"\nnext_minitouch = \""+c.value+"\"\n")
+			settings, warnings := instsettings.Load(dir, func(string) string { return "" })
+			if len(warnings) != 0 {
+				t.Fatal(warnings)
+			}
+			o := hostlaunch.ArgsOptions{GPUMode: "host", NextPlay: c.play}
+			if c.hasRd {
+				o.NextRamdisk = "rd.img"
+			}
+			o.NextMinitouch = m.nextMinitouchEnabled(c.modules, settings, o.NextRamdisk)
+			got, err := hostlaunch.NextArgs("mas_3", 20030, 6144, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			appendIdx := slices.Index(got, "-append")
+			var appendVal string
+			if appendIdx >= 0 && appendIdx+1 < len(got) {
+				appendVal = got[appendIdx+1]
+			}
+			has := strings.Contains(" "+appendVal+" ", " "+contract.NextMinitouchBootArg+" ")
+			if has != c.want {
+				t.Fatalf("has %q = %t, want %t (args=%q)", contract.NextMinitouchBootArg, has, c.want, got)
 			}
 		})
 	}

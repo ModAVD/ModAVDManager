@@ -57,11 +57,13 @@ const (
 	NextModuleID = "modavd"
 	// One schema revision for the plain and bridge layouts. A bridge is
 	// distinguished by its pinned partial set and hook hashes, not versionCode.
-	// 11 adds the optional early device profile hook.
-	NextModuleVersion  = 11
-	NextModuleDir      = "/data/adb/modules/" + NextModuleID
-	NextUpdateDir      = "/data/adb/modules_update/" + NextModuleID
-	NextInstallTimeout = 2 * time.Minute
+	// 11 added the built-in device-profile selector hook; 12 adds the scoped
+	// primary-touchscreen SELinux rule for minitouch.
+	NextModuleVersion        = 12
+	nextDeviceProfileVersion = 11
+	NextModuleDir            = "/data/adb/modules/" + NextModuleID
+	NextUpdateDir            = "/data/adb/modules_update/" + NextModuleID
+	NextInstallTimeout       = 2 * time.Minute
 )
 
 // Each section returns independently. Check the underlying image as well as
@@ -185,6 +187,7 @@ func NextModuleScripts(rec LinkerAliasRecord, libs []Library, bridge *NextBridge
 	}
 	script += strings.ReplaceAll(NextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
 	script += nextDeviceProfileScript()
+	script += NextPrimaryTouch
 	if bridge != nil {
 		script += bridge.PostFS()
 	}
@@ -220,7 +223,9 @@ func NextModuleZip(rec LinkerAliasRecord, alias []byte, libs []Library, services
 	}
 	prop, script := NextModuleScripts(rec, libs, bridge)
 	files := []ModuleFile{
-		{"module.prop", []byte(prop)}, {linkerAliasCacheName, alias},
+		{"module.prop", []byte(prop)},
+		{linkerAliasCacheName, alias},
+		{NextSEPolicyFile, []byte(NextSEPolicyRule)},
 	}
 	files = append(files, services.Files...)
 	for _, lib := range libs {
@@ -281,7 +286,7 @@ const NextModuleProbe = `probe_module() (
   cd "$1" 2>/dev/null || exit 0
   cat module.prop 2>/dev/null
   echo
-  sha256sum linker64.alias vulkan.ranchu.so libndk_translation.so ` + NextServiceFiles + ` 2>/dev/null || true
+  sha256sum linker64.alias vulkan.ranchu.so libndk_translation.so ` + NextSEPolicyFile + ` ` + NextServiceFiles + ` 2>/dev/null || true
 ` + NextBridgeProbe + `
 )
 probe_module ` + NextModuleDir + `
@@ -354,6 +359,8 @@ func readModule(g GuestIO, probe string) (ModuleState, error) {
 					files.BridgeFiles[name] = f[0]
 				} else if name == "linker64.alias" {
 					files.Actual = f[0]
+				} else if name == NextSEPolicyFile {
+					files.SEPolicy = f[0]
 				} else if strings.HasSuffix(name, ".so") {
 					if files.Libraries == nil {
 						files.Libraries = make(map[string]string)
@@ -379,12 +386,17 @@ func (s ModuleFiles) VerifiedLinker(r LinkerAliasRecord) bool {
 }
 
 func (s ModuleFiles) Matches(r LinkerAliasRecord) bool {
-	return s.Version == strconv.Itoa(NextModuleVersion) && s.VerifiedLinker(r)
+	return s.Version == strconv.Itoa(NextModuleVersion) && s.VerifiedLinker(r) && s.SEPolicy == NextSEPolicySHA256
+}
+
+func (s ModuleFiles) hasDeviceProfile() bool {
+	v, err := strconv.Atoi(s.Version)
+	return err == nil && v >= nextDeviceProfileVersion && s.Version == strconv.Itoa(v)
 }
 
 // A queued replacement, even a broken one, takes precedence at the next
 // boot. Never use the live settings to decide that a pending change is OK.
-func (s ModuleState) NextBootMatches(r LinkerAliasRecord, libs []Library, services ServicePayload, bridge *NextBridgePair, supportsBalloon func() bool) bool {
+func (s ModuleState) NextBootMatches(r LinkerAliasRecord, libs []Library, services ServicePayload, bridge *NextBridgePair, supportsBalloon func() bool, wantMinitouch bool) bool {
 	if !s.Installed || !s.VerifiedLinker(r) {
 		return false
 	}
@@ -401,9 +413,11 @@ func (s ModuleState) NextBootMatches(r LinkerAliasRecord, libs []Library, servic
 	if target.BridgeFiles != nil {
 		return false
 	}
-	// Keep the pre-balloon plain-module compatibility for a verified live v8 only.
+	// Keep the pre-balloon plain-module compatibility for a verified live v8 only
+	// when neither balloon nor a newer module feature (minitouch, device profile)
+	// requires replacing it.
 	if s.Pending == nil && s.Version == "8" {
-		return !supportsBalloon()
+		return !supportsBalloon() && !wantMinitouch
 	}
 	return target.Matches(r)
 }
@@ -491,7 +505,7 @@ func (s Service) PlayAlias(i int, fx *LinkerIO, st ModuleState) (LinkerAliasReco
 	return rec, data, WriteLinkerAliasRecord(fx.Record, rec)
 }
 
-func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mode SetupMode, opts guestpatch.Options, balloon bool, prog ProgressSink) (NextModuleBoot, error) {
+func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mode SetupMode, opts guestpatch.Options, balloon, minitouch bool, prog ProgressSink) (NextModuleBoot, error) {
 	var boot NextModuleBoot
 	trace := s.traceOf(ctx)
 	fx := s.linkerIO(ctx, inst)
@@ -537,7 +551,7 @@ func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mod
 	// merely adopted or for unrelated library-only updates.
 	changed := !state.HasServices(services) && (services.ID != "" || len(state.Services) > 1)
 	_, selected := avd.LookupDeviceProfile(inst.DeviceProfile())
-	profileUpgrade := selected && state.Version != strconv.Itoa(NextModuleVersion)
+	profileUpgrade := selected && !state.hasDeviceProfile()
 
 	finish := func(switching bool) (NextModuleBoot, error) {
 		if mode == SetupLaunched {
@@ -557,17 +571,18 @@ func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mod
 		}
 		return boot, nil
 	}
-	// next_balloon = "off" means this boot carries no balloon device, so a
-	// healthy v8 module must not be replaced just to load its driver.
+	// When next_balloon = "off" and next_minitouch = "off" and no device profile
+	// needs a newer hook, keep a healthy v8 module instead of replacing it.
 	wantBalloon := func() bool { return balloon && s.Root.NextBalloonSupported() }
+	wantUpgrade := minitouch || profileUpgrade
 	plan := NextLibraryPlan(opts)
-	if state.NextBootMatches(rec, plan, services, bridge, wantBalloon) {
+	if state.NextBootMatches(rec, plan, services, bridge, wantBalloon, wantUpgrade) {
 		return finish(state.PendingBridgeSwitch(mode, rec, plan, bridge, services))
 	}
 	libs := s.prepareNextLibraries(inst.Index, plan)
 	// Unsupported originals may leave a subset ready. Retry preparation
 	// next time, but never reinstall an identical subset on every boot.
-	if state.NextBootMatches(rec, libs, services, bridge, wantBalloon) {
+	if state.NextBootMatches(rec, libs, services, bridge, wantBalloon, wantUpgrade) {
 		return finish(state.PendingBridgeSwitch(mode, rec, libs, bridge, services))
 	}
 	if prog != nil {
