@@ -10068,6 +10068,24 @@ const (
 	fakeAdbRegionalExitEnv       = "MODAVD_EMU_FAKE_REGIONAL_EXIT"
 )
 
+// Separate test binaries can run at the same time. Only the fixtures that
+// actually bind a private adb server need a port outside the shared test plan.
+func startFakePrivateServer(t *testing.T, m *Manager) {
+	t.Helper()
+	copyTestExe(t, m.Root.AdbExe())
+	port := freeTCPPort(t)
+	if err := m.Root.UpdateMetadata(func(meta *jsonord.Obj) error {
+		meta.Set("adbServerPort", jsonord.NewInt(int64(port)))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if m.Root.AdbServerPort() != port {
+		t.Fatal("private adb test port was not applied")
+	}
+	startFake(t, m.Root.AdbExe(), "server", port)
+}
+
 func freeTCPPort(t *testing.T) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

@@ -2615,8 +2615,7 @@ func TestLaunchPlanNextSavedFPS(t *testing.T) {
 // ==================== afterboot_test.go ====================
 func TestSetupOrientationPolicy(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	for _, tc := range []struct {
 		orientation, rotation, fixed string

@@ -3052,8 +3052,7 @@ func TestInstallSourcesScriptUnchanged(t *testing.T) {
 // ==================== installerx_windows_test.go ====================
 func TestSetupGuestInstallerRunsThroughSu(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	logPath := filepath.Join(testutil.TempDir(t), "adb.log")
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, logPath)
@@ -3113,8 +3112,7 @@ func TestInstallerXStockInstallerCreationKeepsTheBridge(t *testing.T) {
 
 func TestUpdateBridgeWithInstallerX(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
 	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
@@ -3198,8 +3196,7 @@ func TestUpdateBridgeWithInstallerX(t *testing.T) {
 
 func TestInstallAndUpdateBridgeSkipRestartOnInstallerXUnsafe(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
 	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")

@@ -30,7 +30,7 @@ $jobs = foreach ($group in $groups) {
     Start-Job -Name $group.Name -WorkingDirectory $PWD.Path -ArgumentList $script,$dir,$group -ScriptBlock {
         param($entry, $dir, $group)
         $ErrorActionPreference = 'Stop'
-        $env:TEMP = $env:TMP = $dir
+        # Leave the OS temp volume unchanged: some NTFS tests require 8.3 names.
         & $entry -Packages $group.Packages -JsonDir $dir -SummaryPath (Join-Path $dir 'summary.md')
         if ($LASTEXITCODE -ne 0) { throw "go test failed in $($group.Name)" }
     }
@@ -38,6 +38,7 @@ $jobs = foreach ($group in $groups) {
 # Wait for every result even if another group failed. Keep the original artifact
 # layout and distinguish reruns in different processes.
 $jobs | Receive-Job -Wait -ErrorAction Continue
+if ($jobs.Count -ne $groups.Count) { throw 'Not all Go test groups started' }
 $failed = @($jobs | Where-Object State -ne 'Completed')
 $combined = [IO.File]::Create((Join-Path $root 'gotest.json'))
 try {
