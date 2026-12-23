@@ -30,12 +30,27 @@ test('off, starting, running, shutting down', () => {
 
   S.jobs.clear();
   s = see(online());
-  assert.deepEqual([s.st, s.word, s.power.text, s.progress, ...does(s)], ['on', '运行中', '关机', null, 'stop', 'view', 'view']);
+  assert.deepEqual([s.st, s.word, s.power.text, s.progress, ...does(s)], ['on', '运行中', '关机', null, 'stop-soon', 'view', 'view']);
 
   job('stop');
   s = see(online());
   assert.deepEqual([s.st, s.word, s.progress.roam, ...does(s)], ['stop', '正在关机', true, '', '', '']);
   assert.equal(s.power.why, '正在关机'); // a button that does nothing says why
+});
+
+test('关机 can be taken back while the server waits: a countdown, and 取消 cancels that task', () => {
+  S.pending[3] = 'grace'; // sent, not answered: there is no task to cancel yet
+  let s = see(online());
+  assert.deepEqual([s.st, s.word, s.progress.text, s.progress.drain, s.progress.roam, s.power.text, ...does(s)], ['stop', '3 秒后关机', '3 秒后关机', true, false, '取消', '', '', '']);
+  S.pending = {};
+  const j = job('stop', { progress: { step: 'grace', done: 0, total: 1000 } });
+  s = see(online());
+  assert.deepEqual([s.word, s.power.text, s.show.why, ...does(s)], ['3 秒后关机', '取消', '3 秒后关机', 'cancel-job', '', '']);
+  j.progress = { step: 'stop', done: 0, total: 1000 }; // the wait is over
+  s = see(online());
+  assert.deepEqual([s.word, !!s.progress.drain, ...does(s)], ['正在关机', false, '', '', '']);
+  j.state = 'canceled'; // taken back
+  assert.deepEqual([see(online()).word, ...does(see(online()))], ['运行中', 'stop-soon', 'view', 'view']);
 });
 
 test('a start just sent cannot be canceled before the server knows it', () => {
@@ -63,7 +78,7 @@ test('the bridge restarting the guest is part of the start and cannot be cancele
 test('opening an app on an instance that runs already: the button still says that it shuts it down', () => {
   job('start', { progress: { step: 'launch', done: 0, total: 1000 } });
   const s = see(online());
-  assert.deepEqual([s.power.text, ...does(s)], ['关机', 'stop', 'view', 'view']);
+  assert.deepEqual([s.power.text, ...does(s)], ['关机', 'stop-soon', 'view', 'view']);
   const setup = see(online({ busy: 'starting' })); // the settings after a boot are not done yet: that can be canceled
   assert.deepEqual([setup.power.text, setup.power.why, ...does(setup)], ['取消', '取消开机', 'stop', 'view', 'view']);
 });
@@ -134,7 +149,7 @@ test('jobs that have the instance to themselves', () => {
 test('installing an app or importing a game leaves the instance usable', () => {
   job('install', { progress: { step: 'install', done: 0, total: 1000 } });
   const s = see(online());
-  assert.deepEqual([s.st, s.sub, s.progress.text, ...does(s)], ['on', '正在安装 APK', '正在安装 APK', 'stop', 'view', 'view']);
+  assert.deepEqual([s.st, s.sub, s.progress.text, ...does(s)], ['on', '正在安装 APK', '正在安装 APK', 'stop-soon', 'view', 'view']);
 });
 
 test('the picture: on its way, cannot be read, there', () => {

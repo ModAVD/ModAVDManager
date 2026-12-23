@@ -16,6 +16,8 @@ const PLANS = {
   },
   // several games are copied and installed in turn, so there is one segment and only its words change
   'import-game': { steps: [{ text: '', at: 1 }], texts: { precheck: T.step.prep, start: T.step.prep, estimate: T.step.prep, copy: T.step.copy, install: T.step.install } },
+  components: { steps: [{ text: T.step.get, at: 0.9 }, { text: T.step.verify, at: 0.97 }, { text: T.step.unzip, at: 1 }], names: { downloading: 0, verifying: 1, extracting: 2, done: 2 }, other: 0 },
+  update: { steps: [{ text: T.step.get, at: 0.8 }, { text: T.step.unzip, at: 0.92 }, { text: T.step.replace, at: 1 }], names: { downloading: 0, extracting: 1, installing: 2, stopping: 2, handoff: 2, done: 2 }, other: 0 },
   'disk-reclaim': {
     steps: [{ text: T.step.trim, at: 0.35 }, { text: T.step.pack, at: 0.9 }, { text: T.step.last, at: 1 }],
     names: { reclaim: 0, reclaim_boot: 0, reclaim_trim: 0, reclaim_wait: 0, reclaim_stop: 1, reclaim_compact: 1, reclaim_restart: 2, done: 2 }, other: 0,
@@ -29,7 +31,8 @@ export const leftText = (seconds) => (seconds > 90 ? T.time.min(Math.ceil(second
 
 // progressOf: kind, a job's kind; share 0–1, or null when nothing says how far it is; name, the server's step; left,
 // seconds still; from, the step this job had reached before.
-// The answer: {at (the step), share, text, percent, left, fills (one 0–1 per segment), grows, roam}.
+// The answer: {at (the step), share, text, percent, left, steps (their names),
+// fills (one 0–1 per segment), grows, roam}.
 export function progressOf(kind, { share = null, name = '', left = null, from = 0 } = {}) {
   const plan = PLANS[kind] || PLAIN;
   const { steps, names } = plan;
@@ -48,6 +51,7 @@ export function progressOf(kind, { share = null, name = '', left = null, from = 
     text: plan.texts?.[name] || steps[at].text,
     percent: share == null ? '' : Math.floor(clamp(share) * 100 + 1e-9) + '%',
     left: left > 0 ? leftText(left) : '',
+    steps: steps.map((s) => s.text),
     fills: steps.map((_, i) => (i < at ? 1 : i > at ? 0 : inside)),
     grows: steps.map((s, i) => s.grow || Math.round((s.at - (i ? steps[i - 1].at : 0)) * 100)),
     roam: share == null,
@@ -67,6 +71,7 @@ export function stepsBar(cls = '') {
         el.replaceChildren(...fills.map((fill) => h('i', null, fill)));
       }
       el.classList.toggle('roam', p.roam);
+      el.classList.toggle('drain', !!p.drain);
       fills.forEach((fill, i) => {
         fill.style.width = p.roam ? '' : (p.fills[i] * 100).toFixed(1) + '%';
         fill.parentNode.style.flexGrow = p.roam ? '1' : String(p.grows[i]);

@@ -57,7 +57,8 @@ export function menuItems(c) {
   const inst = c.inst;
   const i = c.i;
   const v = viewState(inst);
-  const busy = v.key === 'starting' || v.key === 'stopping' || v.key === 'creating';
+  const held = !!v.held; // 关机 was clicked: the server takes nothing else until it is done or taken back
+  const busy = held || v.key === 'starting' || v.key === 'stopping' || v.key === 'creating';
   const running = inst.running || v.key === 'starting';
   const fresh = v.key === 'creating' || v.key === 'createfail'; // create's setup is not done
   const gate = bootGate(inst);
@@ -72,37 +73,37 @@ export function menuItems(c) {
     // while it has to be put back before a start, the main button does it
     (inst.bridge_recovery ? inst.bridge_retry || !onCard('start') : inst.engine === 'next' && inst.bridge && inst.bridge !== 'off') && can(inst, 'bridge') &&
       { label: inst.engine === 'next' ? T.menu.bridgeOff : T.menu.bridgeBack, icon: 'refresh',
-      disabled: running || busy || fresh || !!v.kind || !!inst.busy || !!gate,
+      disabled: running || busy || fresh || (held || !!v.kind) || !!inst.busy || !!gate,
       hint: running ? T.menu.off : bootGateHint(gate), run: () => { if (!openBootGate(inst)) startOrRestore(inst, true); } },
-    v.key !== 'creating' && { label: T.act.force, icon: 'bolt', disabled: !running || (v.key === 'stopping' && !selfClosing), run: () => A.stop(i, true),
+    v.key !== 'creating' && { label: T.act.force, icon: 'bolt', disabled: held || !running || (v.key === 'stopping' && !selfClosing), run: () => A.stop(i, true),
       hint: T.menu.forceHint, title: T.menu.forceWhy },
     { sep: true },
     S.info?.game_sessions && can(inst, 'boot') && { label: T.menu.play, icon: 'screen',
-      disabled: fresh || busy || !!v.kind || !!inst.busy || !!inst.bridge_recovery || !!gate,
+      disabled: fresh || busy || (held || !!v.kind) || !!inst.busy || !!inst.bridge_recovery || !!gate,
       hint: inst.bridge_recovery ? T.menu.mended : bootGateHint(gate),
       run: async () => (await import('./play.js')).openGame(inst) },
-    !!(S.list && S.list.game_import_supported) && { label: T.page.import, icon: 'download', disabled: inst.status !== 'online' || !!v.kind, run: async () => (await import('./game-import.js')).openGameImport(i) },
-    { label: T.menu.apk, icon: 'download', disabled: inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },
-    ...(can(inst, 'store') ? storeItems(inst, i, fresh || busy || !!v.kind) : []),
-    ...(can(inst, 'kernelsu') ? ksuItems(inst, i, fresh || busy || !!v.kind) : []),
-    inst.engine === 'next' && inst.next_app_root && appRootItem(inst, i, fresh || busy || !!v.kind),
-    inst.engine === 'next' && inst.next_app_root && appRootStatusItem(i, fresh || busy || !!v.kind),
-    can(inst, 'gles') && glesItem(inst, i, fresh || busy || !!v.kind),
+    !!(S.list && S.list.game_import_supported) && { label: T.page.import, icon: 'download', disabled: inst.status !== 'online' || (held || !!v.kind), run: async () => (await import('./game-import.js')).openGameImport(i) },
+    { label: T.menu.apk, icon: 'download', disabled: held || inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },
+    ...(can(inst, 'store') ? storeItems(inst, i, fresh || busy || (held || !!v.kind)) : []),
+    ...(can(inst, 'kernelsu') ? ksuItems(inst, i, fresh || busy || (held || !!v.kind)) : []),
+    inst.engine === 'next' && inst.next_app_root && appRootItem(inst, i, fresh || busy || (held || !!v.kind)),
+    inst.engine === 'next' && inst.next_app_root && appRootStatusItem(i, fresh || busy || (held || !!v.kind)),
+    can(inst, 'gles') && glesItem(inst, i, fresh || busy || (held || !!v.kind)),
     // 整理 now does the whole reclaim: it may boot a stopped instance (and shut it down again) or shut a running
     // one down and start it again, so both states are offered (disk-reclaim.js asks before shutting one down).
     can(inst, 'compact') && { label: T.menu.free, icon: 'disk',
-      disabled: !(inst.status === 'offline' || inst.status === 'online') || !!v.kind,
+      disabled: !(inst.status === 'offline' || inst.status === 'online') || (held || !!v.kind),
       hint: inst.status === 'offline' || inst.status === 'online' ? '' : T.menu.wait,
       title: T.menu.freeWhy,
       run: () => openDiskReclaim(i) },
     // 复制 copies the whole instance (data disk included), so it must be off too
-    inst.engine === 'next' && can(inst, 'clone') && { label: T.page.clone, icon: 'copy', disabled: inst.status !== 'offline' || fresh || !!v.kind, hint: inst.status !== 'offline' ? T.menu.off : '', run: () => A.clone(i) },
+    inst.engine === 'next' && can(inst, 'clone') && { label: T.page.clone, icon: 'copy', disabled: inst.status !== 'offline' || fresh || (held || !!v.kind), hint: inst.status !== 'offline' ? T.menu.off : '', run: () => A.clone(i) },
     !!inst.adb_address && { label: T.menu.adb, icon: 'copy', run: () => A.copy(inst.adb_address) }, // the A after the name, for the keyboard
     { label: T.menu.logs, icon: 'file', run: () => openLogs(i) },
     !onCard('folder') && { label: T.act.folder, icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },
     can(inst, 'change') && { label: T.page.set, icon: 'gear', disabled: fresh, run: () => openSettings(i) },
-    S.list?.keymap_supported && can(inst, 'keymap') && { label: T.page.keymap, icon: 'window', disabled: fresh || !!v.kind, run: async () => (await import('./keymap.js')).openKeymap(i) },
+    S.list?.keymap_supported && can(inst, 'keymap') && { label: T.page.keymap, icon: 'window', disabled: fresh || (held || !!v.kind), run: async () => (await import('./keymap.js')).openKeymap(i) },
     can(inst, 'appProxy') && { label: T.page.proxy, icon: 'cat', disabled: fresh,
       title: engineCapsOf(inst)?.proxy_next_boot ? T.menu.proxyLater : '', run: () => openProxy(i) },
     !onCard('delete') && { label: T.act.del, icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? T.menu.off : '', run: () => openDelete(i) },

@@ -97,10 +97,11 @@ async function load(entry, stubs) {
       }, { context: ctx })
       : new vm.SourceTextModule(text, { context: ctx });
     cache.set(name, mod);
-    await mod.link(specifier => get(specifier.replace(/^\.\//, '')));
     return mod;
   }
   const mod = await get(entry);
+  // linked once, from the entry: it takes its imports along, and nothing is instantiated before all of them are there
+  await mod.link(specifier => get(specifier.replace(/^\.\//, '')));
   await mod.evaluate();
   return { mod: mod.namespace, S: cache.get('store.js')?.namespace.S };
 }

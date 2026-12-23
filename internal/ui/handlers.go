@@ -46,7 +46,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.storeList(res)
-	writeJSON(w, http.StatusOK, res)
+	writeJSON(w, http.StatusOK, withMemory(res))
 }
 
 func (s *server) handleGet(w http.ResponseWriter, r *http.Request) {
@@ -387,6 +387,9 @@ func (s *server) handleRestoreBridge(w http.ResponseWriter, r *http.Request) {
 	}))
 }
 
+// stopGrace is how long 关机 can be taken back; the page draws its countdown for the same three seconds (app.css .drain).
+var stopGrace = 3 * time.Second // shortened by tests
+
 func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {
@@ -395,6 +398,7 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Force        bool `json:"force"`
 		CancelCreate bool `json:"cancel_create"`
+		Grace        bool `json:"grace"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -405,7 +409,20 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.respondJob(w)(s.startJob(kindStop, i, func(ctx context.Context, j *job, b backend) (any, error) {
+	var first *jobProgress
+	if body.Grace {
+		first = &jobProgress{Step: "grace", Message: fmt.Sprintf("实例 %d 将在 %d 秒后关机", i, int(stopGrace.Seconds())), Total: progressTotal}
+	}
+	s.respondJob(w)(s.startJobAt(kindStop, i, first, func(ctx context.Context, j *job, b backend) (any, error) {
+		if first != nil {
+			// 关机 in the page can be taken back for a moment, by canceling this job. The wait is here, not in the page:
+			// closing the window right after the click must not lose the shutdown.
+			select {
+			case <-ctx.Done():
+				return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
+			case <-time.After(stopGrace):
+			}
+		}
 		opt := emu.StopOptions{Force: body.Force, CancelCreate: body.CancelCreate}
 		prepare := func() {
 			s.stopStarts(ctx, j, i)

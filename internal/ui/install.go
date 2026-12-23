@@ -49,7 +49,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := filepath.Base(path)
-	v, err := s.startJob(kindInstall, i, func(ctx context.Context, j *job, b backend) (any, error) {
+	v, err := s.startJobFor(kindInstall, i, name, func(ctx context.Context, j *job, b backend) (any, error) {
 		defer os.RemoveAll(dir)
 		s.setProgress(j, jobProgress{Step: "install", Message: fmt.Sprintf("实例 %d 正在安装 %s", i, name), Total: progressTotal})
 		res, err := b.InstallAPK(ctx, i, path)

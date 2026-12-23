@@ -5,14 +5,15 @@ import { h, icon, setText, attr, fillCopy, hydrateIcons } from './dom.js';
 import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI, toast, radioRow } from './ui.js';
-import { initGrid, renderGrid, summaryParts, setView } from './cards.js';
-import { renderCreateBatches } from './create-batches.js';
-import { setBootGateOpeners } from './bootgate.js';
+import { initGrid, renderGrid, setView, act } from './cards.js';
+import { mountStatusLine } from './statusline.js';
+import { isStale } from './notices.js';
+import { bootGate, bootGateFetch, bootGateHint, setBootGateOpeners } from './bootgate.js';
 import { maybeShowClassicHint } from './classic-hint.js';
 import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
 import { openComponentFetch } from './diagnostics.js';
 import { openProxy } from './proxy.js';
-import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip, renderFeedbackChip } from './panels.js';
+import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip } from './panels.js';
 import { openViewer, openLogs } from './viewer.js';
 import { loadUpdate, onUpdate, renderUpdatePill } from './update.js';
 import { openManagerSettings } from './settings-page.js';
@@ -103,9 +104,40 @@ $('arrangeBtn').onclick = async () => {
   finally { button.disabled = false; }
 };
 
+// ---- the status line: what is going on, and what its buttons do
+const head = document.querySelector('.head');
+const status = mountStatusLine(head, {
+  before: $('ops'),
+  does: {
+    relink: () => reconnect(),
+    components: (missing) => (missing ? openComponentFetch() : openComponents()),
+    gate: (inst) => { const g = bootGate(inst); return g && { fetch: bootGateFetch(g), why: bootGateHint(g) }; },
+    power: (inst, name) => act(inst.index, name),
+    start: (i) => act(i, 'start'),
+    stop: A.stop,
+    force: (i) => A.stop(i, true),
+    resume: A.resumeCreate,
+    create: () => openCreateInstance(),
+    remove: (i) => act(i, 'delete'),
+    folder: (i) => act(i, 'folder'),
+    cancelCreate: (i) => act(i, 'cancel-create'),
+    cancelJob: A.cancelJob,
+    cancelBatch: A.cancelCreateBatch,
+    readBatch: (id) => A.loadCreateBatch(id, true),
+    log: A.exportLogs,
+    detail: openActivity,
+    usage: () => openManagerSettings('usage'),
+  },
+  bounds: () => {
+    const from = head.getBoundingClientRect().left;
+    return { left: $('instCount').getBoundingClientRect().right - from + 14, right: $('ops').getBoundingClientRect().left - from };
+  },
+});
+addEventListener('resize', status.update);
+// the time left counts down between two reports, and a notice that has had its time goes
+setInterval(() => { if (document.visibilityState === 'visible') status.update(); }, 1000);
+
 const failBox = $('failState');
-const sigs = {};
-const changed = (k, v) => (sigs[k] === v ? false : ((sigs[k] = v), true));
 let opened = false;
 
 // ---- render
@@ -126,19 +158,15 @@ function render() {
     }
   }
 
-  // 组件: red and glowing while the root cannot boot (no banner on the main page); 问题反馈: red and glowing while a
-  // failure has not been seen (no failure box under the cards). The red of the chip is the whole signal: neither has a
-  // dot, and 问题反馈 has no count of the running tasks (the maintainer on 12-02: 「不要数字和红点」)
+  // 组件: red and glowing while the root cannot boot. No dot and no number (the maintainer on 12-02: 「不要数字和红点」).
+  // Everything else that went wrong is in the status line.
   renderComponentsChip($('compChip'));
-  renderFeedbackChip($('feedbackChip'));
   renderUpdatePill($('updPill'));
 
   const none = !!list && !list.instances.length;
   const failed = !list && S.loadError;
   if (list) {
     setText($('instCount'), T.unit.sets(list.instances.length));
-    const parts = summaryParts(list);
-    if (changed('sum', parts.join('|'))) $('summary').replaceChildren(...parts.map(([tone, k, label]) => h('span', { class: 'sum-item tone-' + tone, text: `${k} ${label}` })));
     const full = list.instances.length >= 9;
     attr($('createBtn'), 'aria-disabled', full || null);
     $('createBtn').title = full ? T.top.full : '';
@@ -147,9 +175,8 @@ function render() {
   $('deleteManyBtn').hidden = none || !!failed || !list || list.instances.length < 2;
   $('arrangeBtn').hidden = !!failed || !root?.arrange_windows_supported || !list || list.instances.length < 2;
   $('viewSeg').hidden = none || !!failed;
-  $('summary').hidden = none;
   $('grid').hidden = !!failed || none;
-  renderCreateBatches($('createBatches'));
+  A.readCreateBatches();
   renderGrid();
   if (failed && failBox.err !== S.loadError) {
     failBox.err = S.loadError;
@@ -160,16 +187,9 @@ function render() {
   failBox.hidden = !failed;
   $('emptyBox').hidden = !none && !failed;
 
-  // the stream is down: a quiet bar first; after 10 s say that what is shown may be old, dim it, offer a retry
-  const lost = S.conn === 'lost' || S.conn === 'auth' || (S.conn === 'connecting' && Date.now() - bootAt > 4000);
-  const since = S.lostAt || bootAt;
-  const stale = lost && S.conn !== 'auth' && Date.now() - since > 10000;
-  $('reconnect').hidden = !lost;
-  $('reconnect').classList.toggle('auth', S.conn === 'auth');
-  $('reconnect').classList.toggle('stale', stale);
-  setText($('reconnectText'), S.conn === 'auth' ? T.link.lost : stale ? T.link.stale : T.link.ing);
-  $('reconnectBtn').hidden = !stale;
-  $('grid').classList.toggle('stale', stale && !!list);
+  // the event stream is down for a while: what is shown may be old
+  $('grid').classList.toggle('stale', isStale() && !!list);
+  status.update();
 
   // ?open=create | components | check (the old name of components) | feedback | activity | update | settings:<i> | delete:<i> | proxy:<i> |
   // viewer:<i> | logs:<i>  (deep links, screenshots)
@@ -212,13 +232,17 @@ A.reloadComponents();
 
 const probe = () => api.get('/api/info').then((info) => { S.info = info; }).catch((e) => { if (e.status === 401) { S.conn = 'auth'; update(); } });
 let staleTimer = 0;
+let silent = false; // 重新连接 was clicked: say when it worked, however soon
 const events = connectEvents({
   open() {
     loadJobs(); // changes before the first subscription or while the stream was down
+    const back = silent || isStale();
+    silent = false;
     if (S.conn === 'lost' || S.conn === 'auth') loadUpdate();
     S.conn = 'open';
     S.lostAt = 0;
     clearTimeout(staleTimer);
+    if (back) toast({ title: T.done.linked });
     update();
   },
   lost(closed) {
@@ -239,7 +263,7 @@ const events = connectEvents({
   },
   job(j) {
     if (j.kind === 'create' && j.batch_id) for (const read of readingJobs) read.add(j.id);
-    A.onJob(j);
+    A.onJob(j, true);
   },
   update: onUpdate,
   proxy(d) {
@@ -253,13 +277,14 @@ const events = connectEvents({
   },
 });
 
-// 重新连接: ask the server once and open a new stream right away; the 10 s grace starts over
-$('reconnectBtn').onclick = () => {
+// 重新连接: ask the server once and open a new stream right away; the ten seconds of grace start over
+function reconnect() {
   if (S.conn === 'auth') return;
+  silent = true;
   S.lostAt = Date.now();
   clearTimeout(staleTimer);
   staleTimer = setTimeout(update, 10100);
   update();
   probe();
   events.reconnect();
-};
+}

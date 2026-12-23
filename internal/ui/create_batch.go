@@ -71,7 +71,7 @@ func (s *server) startCreateBatch(w http.ResponseWriter, req emu.CreateRequest, 
 		if req.Title != "" {
 			r.Title = fmt.Sprintf("%s %d", req.Title, k+1)
 		}
-		j, ctx := s.registerJobLocked(kindCreate, i)
+		j, ctx := s.registerJobLocked(jobView{Kind: kindCreate, Index: i})
 		j.createBatch = b
 		j.view.BatchID, j.view.BatchStage = b.id, batchQueued
 		if k > 0 {

@@ -7,6 +7,7 @@ import { fmtBytes, label } from './format.js';
 import { fold } from './fold.js';
 import { hasNextEngine } from './images.js';
 import * as A from './actions.js';
+import { importAdvice } from './receipts.js';
 
 // before a package exists; afterwards the panel shows the note that came with it (what is inside, what may be shared)
 const PRIVACY_BEFORE = t('问题包只保存在这台电脑上，不会自动上传。生成以后，这里会写明包里有什么、哪些可以公开、哪些不要公开。');
@@ -402,7 +403,7 @@ export function fillStoreBox(b) {
   const sig = failed && !ready && !run && !upload ? `${failed.message}|${failed.advice}` : '';
   if (b.sig !== sig) {
     b.sig = sig;
-    if (sig) showError(b.err, { message: t('没有导入：{reason}', { reason: failed.message || t('原因未知') }), advice: A.importAdvice(failed) });
+    if (sig) showError(b.err, { message: t('没有导入：{reason}', { reason: failed.message || t('原因未知') }), advice: importAdvice(failed) });
     b.err.hidden = !sig;
   }
 }

@@ -1,6 +1,6 @@
 // Run: node --experimental-vm-modules --test scripts/test_gles32_ui.mjs
 // 报告 GLES 3.2（实验）in the manager's page (ModAVD/ModAVD#131): the instance menu's item, the question before the job,
-// the job's toast and texts. Runs the page's own modules, stubbing only their browser / HTTP neighbours.
+// what is said when the job has ended (receipts.js). Runs the page's own modules, stubbing only their browser / HTTP neighbours.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
@@ -124,8 +124,8 @@ async function menuFor(inst, jobs = []) {
   const m = await load('card-menu.js', {
     'api.js': { api: { post: async path => { posts.push(path); return { id: 'new', kind: 'start', index: 3, state: 'running' }; } } },
     'dom.js': dom,
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'playStoreText', 'gles32Text', 'ksuText', 'softwareSetting'].map(k => [k, noop])),
-    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop, openDialog: o => calls.push(o) },
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'playStoreText', 'gles32Text', 'ksuText', 'softwareSetting', 'fmtBytes'].map(k => [k, noop])),
+    'ui.js': { toast: noop, toastError: noop, copyText: noop, inDialog: () => false, openMenu: noop, openDialog: o => calls.push(o) },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -276,14 +276,15 @@ test('关闭 asks with its own words; a refusal of the server is a toast', async
   assert.deepEqual(p.errors, [e]);
 });
 
-// ---- the outcome (actions.js, format.js)
+// ---- the outcome (actions.js, receipts.js, format.js)
 
 async function actions() {
-  const r = { toasts: [], posts: [] };
+  const r = { toasts: [], posts: [], opened: [], dialogOpen: false };
   const m = await load('actions.js', {
     'api.js': { api: { post: async (path, body) => { r.posts.push({ path, body }); return { id: 'j1', kind: 'gles32-on', state: 'running', index: 3 }; }, get: async () => ({}) } },
-    'ui.js': { toast: t => r.toasts.push(t), toastError: e => r.toasts.push({ error: e }), copyText: noop },
-    'panels.js': { openActivity: noop, runCheck: noop },
+    'ui.js': { toast: t => r.toasts.push(t), toastError: e => r.toasts.push({ error: e }), copyText: noop, inDialog: () => r.dialogOpen },
+    'panels.js': { openActivity: id => r.opened.push(id), runCheck: noop },
+    'viewer.js': { openViewer: noop },
   });
   m.S.list = { instances: [{ index: 3, name: 'mas_3', title: '明日方舟', status: 'online', running: true }] };
   return Object.assign(r, { mod: m.mod, S: m.S });
@@ -294,14 +295,18 @@ test('bridge restore posts an empty body and tells the user when updates resume'
   await a.mod.restoreBridge(3);
   assert.deepEqual(plain(a.posts), [{ path: '/api/instances/3/bridge-restore', body: {} }]);
   a.mod.notifyJob({ id: 'j2', kind: 'bridge-restore', index: 3, state: 'done', result: {} });
-  assert.match(a.toasts[0].text, /自动更新/);
+  assert.equal(a.toasts[0].tone, 'ok');
+  assert.match(a.toasts[0].title, /「明日方舟」已恢复执行桥并开机/);
+  assert.match(a.toasts[0].text, /有新版本时会再次自动更新/);
 });
 
 test('a canceled update with recovery pending keeps the specific advice', async () => {
   const a = await actions();
   a.mod.notifyJob({ id: 'j3', kind: 'start', index: 3, state: 'canceled',
     error: { message: 'stopped', advice: 'restore', details: { reason: 'stopped', bridge_recovery: 'true' } } });
-  assert.equal(a.toasts[0].advice, 'restore');
+  assert.deepEqual(plain([a.toasts[0].tone, a.toasts[0].title, a.toasts[0].text]), ['warn', 'stopped', 'restore']);
+  a.toasts[0].acts.find(x => x.text === '查看详情').run();
+  assert.deepEqual(a.opened, ['j3']);
 });
 
 test('gles32 posts to gles32-on / gles32-off as an instance job', async () => {
@@ -311,28 +316,36 @@ test('gles32 posts to gles32-on / gles32-off as an instance job', async () => {
   assert.deepEqual(plain(a.posts.map(x => x.path)), ['/api/instances/3/gles32-on', '/api/instances/3/gles32-off']);
 });
 
-test('a finished 开启 says what the guest reports, and the store note when there is one', async () => {
+test('a finished 开启 says the version it reports now, and the store note when there is one', async () => {
   const a = await actions();
   const note = 'Play 商店会记着旧的设备信息；要它按新版本重新判断兼容，到 设置 → 应用 → Google Play 商店 → 存储，清除数据（账号不会退出）';
   a.mod.notifyJob({ id: 'j1', kind: 'gles32-on', index: 3, state: 'done', result: { state: 'on', enabled: true, prop: '196610', restarted: true, stopped: false, notes: [note] } });
   const t = a.toasts[0];
   assert.equal(t.tone, 'ok');
-  assert.match(t.title, /开启报告 GLES 3\.2了/);
-  assert.match(t.text, /ro\.opengles\.version=196610/);
-  assert.match(t.text, /冷启动过一次/);
-  assert.match(t.text, /清除数据/);
+  assert.equal(t.title, '「明日方舟」的 OpenGL ES 版本已更改为 3.2');
+  assert.equal(t.text, note);
+  a.mod.notifyJob({ id: 'j2', kind: 'gles32-on', index: 3, state: 'done', result: { state: 'on', prop: '196610', restarted: true, notes: [] } });
+  assert.equal(a.toasts[1].title, t.title);
+  assert.ok(!a.toasts[1].text);
 });
 
-test('a 开启 that did not take is a warning with the activity link; a failed job names its kind', async () => {
+test('a 开启 that did not take is a warning with the activity link; a failed job names its kind over an open dialog', async () => {
   const a = await actions();
   a.mod.notifyJob({ id: 'j2', kind: 'gles32-on', index: 3, state: 'done', result: { state: 'pending-on', prop: '196609', stopped: true, notes: [] } });
   assert.equal(a.toasts[0].tone, 'warn');
-  assert.match(a.toasts[0].text, /还没有生效/);
-  assert.ok(a.toasts[0].action);
-  a.mod.notifyJob({ id: 'j3', kind: 'gles32-off', index: 3, state: 'failed', error: { message: '冷启动后对不上', advice: '再看一次' } });
+  assert.match(a.toasts[0].text, /^请重试/);
+  assert.match(a.toasts[0].title, /未能更改/);
+  a.toasts[0].acts.find(x => x.text === '查看详情').run();
+  assert.deepEqual(a.opened, ['j2']);
+  const failed = { id: 'j3', kind: 'gles32-off', index: 3, state: 'failed', error: { message: '冷启动后对不上', advice: '再看一次' } };
+  a.mod.notifyJob(failed); // on the page itself the status line has it (test_notices.mjs)
+  assert.equal(a.toasts.length, 1);
+  a.dialogOpen = true;
+  a.mod.notifyJob(failed);
   assert.equal(a.toasts[1].tone, 'err');
-  assert.match(a.toasts[1].title, /关闭报告 GLES 3\.2没有成功/);
+  assert.match(a.toasts[1].title, /明日方舟.*更改 OpenGL ES 版本.*操作失败/);
+  assert.equal(a.toasts[1].text, '冷启动后对不上\n再看一次');
   a.mod.notifyJob({ id: 'j4', kind: 'gles32-off', index: 3, state: 'done', result: { state: 'off', prop: '196609', restarted: true, notes: [] } });
   assert.equal(a.toasts[2].tone, 'ok');
-  assert.match(a.toasts[2].text, /改回报 GLES 3\.1/);
+  assert.equal(a.toasts[2].title, '「明日方舟」的 OpenGL ES 版本已更改为 3.1');
 });

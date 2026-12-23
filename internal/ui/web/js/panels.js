@@ -4,6 +4,7 @@ import { t, comma, stop, gap, quote, cap, enumComma } from './i18n.js';
 import { h, icon, btn, keyed, showError, setText, attr } from './dom.js';
 import { T } from './copy.js';
 import { api } from './api.js';
+import { problems, createFailures, markSeen, unseenProblems } from './problems.js';
 import { S, update, subscribe, instance, jobsSorted, ksuOffered, previewEngines } from './store.js';
 import { openDialog } from './ui.js';
 import { fold } from './fold.js';
@@ -363,98 +364,16 @@ export function renderComponentsChip(chip) {
   attr(chip, 'title', name);
 }
 
-// ---- 问题反馈 lights up for what went wrong just now (ModAVD/ModAVD#381, the maintainer on 12-02: no failure box under
-// the cards; 「在问题反馈哪里闪红然后点进去提示」「就那种动态类的」). A problem is a task of this manager that failed (any
-// kind: 开机, 关机, 新建, 补全组件, 导入, 导出 …; one the user canceled is not), or an instance left 新建失败 with no task
-// of this manager behind it (created from the command line). What always holds (软件渲染, disk space) is no problem here.
-// Seen: once 问题反馈 lists it in front of the user (the drawer opened, at it). The keys seen are kept in this browser
-// profile, per root folder, the last SEEN_MAX of them: a reload does not light the chip up again for the same ones.
-const SEEN_MAX = 100;
-const rootDir = () => S.info?.root?.root || S.list?.root || '';
-const seenStore = (root) => 'modavd.feedback.seen:' + root;
-let seen = null; // { root, keys }
-
-// the keys seen on this root; null until the root is known (nothing lights up, nothing is marked before that)
-function seenKeys() {
-  const root = rootDir();
-  if (!root) return null;
-  if (seen?.root !== root) {
-    let keys = [];
-    try { keys = JSON.parse(localStorage.getItem(seenStore(root)) || '[]'); } catch { keys = []; } // storage blocked: nothing seen yet
-    seen = { root, keys: new Set(Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : []) };
-  }
-  return seen;
-}
-
-// the instances that read 新建失败 with no 新建 / 重试初始化 task of this manager behind them (a canceled one counts:
-// the user stopped it), by number
-function createFailures() {
-  const jobs = [...S.jobs.values()];
-  return (S.list?.instances || []).filter((inst) => inst.status === 'create_failed'
-    && !jobs.some((j) => j.index === inst.index && (j.kind === 'create' || j.kind === 'resume')));
-}
-
-const jobName = (j) => {
-  if (j.index < 0) return cap(KIND[j.kind] || j.kind);
-  const inst = instance(j.index);
-  return cap(KIND[j.kind] || j.kind) + gap() + quote(inst ? label(inst) : defaultName(j.index));
-};
-
-// The problems, newest task first, then the 新建失败 instances; key: what 「seen」 remembers (a job id with its time: the
-// ids start over with the manager; an instance by number, name and its creation error).
-export function problems() {
-  const out = jobsSorted().filter((j) => j.state === 'failed').map((j) => ({ key: `job:${j.id}@${j.created_at || ''}`, job: j.id, text: jobName(j) }));
-  for (const inst of createFailures()) {
-    out.push({ key: `create:${inst.index}:${inst.name || ''}:${inst.creation_log || inst.creation_error || ''}`, inst: inst.index, text: quote(label(inst)) });
-  }
-  return out.slice(0, SEEN_MAX); // what the record can hold: more than that could never all be seen
-}
-
-// the problems not seen yet
-export function unseenProblems() {
-  const s = seenKeys();
-  return s ? problems().filter((p) => !s.keys.has(p.key)) : [];
-}
-
-// The keys are kept oldest first and the record is cut at its front, so the newest failures are what stays: the ones
-// marked now go in at the end, the oldest of them first (problems() is newest first, and at most SEEN_MAX long).
-function markSeen(list) {
-  const s = seenKeys();
-  const fresh = s ? list.filter((p) => !s.keys.has(p.key)) : [];
-  if (!fresh.length) return;
-  for (const p of [...list].reverse()) {
-    s.keys.delete(p.key);
-    s.keys.add(p.key);
-  }
-  const keys = [...s.keys].slice(-SEEN_MAX);
-  s.keys = new Set(keys);
-  try { localStorage.setItem(seenStore(s.root), JSON.stringify(keys)); } catch { /* storage blocked: seen until a reload */ }
-  update();
-}
-
-// The 问题反馈 chip: red and glowing like 组件 while a problem has not been seen, its name saying which; plain after.
-// No dot and no count on it (nor a dot on 组件): the red of the chip is the whole signal.
-export function renderFeedbackChip(chip) {
-  const fresh = unseenProblems();
-  const tasks = fresh.filter((p) => p.job);
-  const creates = fresh.filter((p) => p.inst != null);
-  const why = [tasks.length && t('{n} 个任务失败：', { n: tasks.length }) + gap() + tasks.map((p) => p.text).join(enumComma()),
-    creates.length && t('{n} 台实例新建失败：', { n: creates.length }) + gap() + creates.map((p) => p.text).join(enumComma())].filter(Boolean);
-  const name = why.length ? t('问题反馈') + ' · ' + why.join(stop() + gap()) : t('问题反馈');
-  chip.classList.toggle('is-alarm', !!why.length);
-  attr(chip, 'aria-label', name);
-  attr(chip, 'title', name);
-}
-
 // ---- 问题反馈: 导出日志 and 最近任务和消息 (the check moved to 组件)
 let feedback = null;
 
-// target: the section (0 导出日志, 1 最近任务和消息); job: a task's row there, inst: a 新建失败 instance's row
-function showFeedback(target, { job, inst } = {}) {
+// target: the section (0 导出日志, 1 最近任务和消息); job: a task's row there, inst: a 新建失败 instance's row; one: only that
+// one has been looked at then, though the others are listed as well
+function showFeedback(target, { job, inst, one = false } = {}) {
   if (!feedback?.ctl.isTop()) {
     const previous = feedback;
     const logs = createExportPanel();
-    const activity = activityPanel();
+    const activity = activityPanel(one && { job, inst });
     const panels = [[t('导出日志'), logs], [t('最近任务和消息'), activity]];
     const sections = panels.map(([title, panel]) => h('section', { class: 'manager-section' },
       h('h3', { class: 'sec-title', text: title, tabindex: '-1' }), panel.body));
@@ -462,6 +381,7 @@ function showFeedback(target, { job, inst } = {}) {
     feedback = { ctl, sections, activity };
     ctl.onClose.push(() => { for (const [, panel] of panels) panel.dispose(); feedback = previous; });
   }
+  feedback.activity.look(one && { job, inst });
   // the row landed on stays marked while the dialog is open (a mouse click gives it the focus but no focus ring, and the
   // row above may read the same): one mark at a time
   const row = feedback.activity.row(job) || feedback.activity.instRow(inst) || null;
@@ -490,12 +410,12 @@ export function openFeedback() {
 
 // openActivity: 问题反馈 at 最近任务和消息, at the row of job (a task id) when it is listed, else at the row of inst (an
 // instance number: a 新建失败 instance with no task, listed on top), else at the section's top. A card's 开机失败 /
-// 新建失败 label and a toast's 查看详情 come here; landing on a row is what a click on the glowing 问题反馈 does, and
-// seen is the same too (listed is seen).
-export function openActivity(job, inst) { showFeedback(1, { job, inst }); }
+// 新建失败 label and 查看详情 of a toast or the status line come here. The row landed on is seen; the other failures are not,
+// the status line goes on showing them. Asked for no row at all it is like 问题反馈: what is listed is seen.
+export function openActivity(job, inst) { showFeedback(1, { job, inst, one: job != null || inst != null }); }
 
 // ---- activity
-function activityPanel() {
+function activityPanel(only) {
   const list = h('ul', { class: 'jobs' });
   const empty = h('div', { class: 'act-empty' }, icon('pulse'), h('p', { text: t('还没有任务') }),
     h('p', { class: 'muted', text: t('新建、开机、关机、安装 APK 和磁盘操作都会显示在这里。') }));
@@ -504,14 +424,14 @@ function activityPanel() {
   let shown = 0;
   let first = null;
 
+  const saw = () => markSeen(problems().filter((p) => !only || (p.job ? p.job === only.job : p.inst === only.inst)));
   const render = () => {
     // 新建失败 instances with no task first (the same row as a task), then the tasks, newest first
     const items = [...createFailures().map((inst) => ({ key: 'create:' + inst.index, inst })), ...jobsSorted().map((job) => ({ key: job.id, job }))];
     empty.hidden = items.length > 0;
     keyed(list, rows, items, (x) => x.key, (x) => (x.inst ? createFailRow(x.inst) : jobRow(x.job)),
       (r, x) => (x.inst ? fillCreateFailRow(r, x.inst) : updateJob(r, x.job)));
-    // what is listed here is in front of the user: seen (问题反馈 goes plain again)
-    markSeen(problems());
+    saw();
     // messages: append what is new; rebuild when the buffer was trimmed at the front
     const logs = S.logs;
     if (logs[0] !== first || logs.length < shown) { logBox.replaceChildren(); shown = 0; first = logs[0]; }
@@ -528,6 +448,7 @@ function activityPanel() {
   render();
   logBox.scrollTop = logBox.scrollHeight;
   return { body: h('div', null, list, empty, h('h4', { class: 'sec-title', text: t('消息') }), logBox),
+    look: (one) => { only = one; saw(); },
     row: (id) => (id ? rows.get(id)?.el : null), instRow: (i) => (i == null ? null : rows.get('create:' + i)?.el), dispose: un };
 }
 

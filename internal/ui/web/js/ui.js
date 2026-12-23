@@ -1,7 +1,9 @@
 // Toasts, dialogs (native <dialog> with a focus trap), menus, clipboard.
 
 import { t, cap } from './i18n.js';
+import { T } from './copy.js';
 import { h, icon, btn, ibtn } from './dom.js';
+import { tell } from './notices.js';
 
 let host;
 const stack = [];
@@ -18,7 +20,20 @@ function placeHost() {
 }
 
 // ---- toasts
-export function toast({ tone = 'ok', title, text, advice, action, timeout }) {
+// toast says something in passing: {tone, title, text, advice, action: {label, run}, acts: [{text, run}], ms}. On the page the
+// status line has it (notices.js tell). While a dialog is open the page behind it is inert, so then it is a small panel
+// inside the dialog.
+export const inDialog = () => stack.length > 0;
+
+export function toast(o) {
+  const acts = o.acts || (o.action ? [{ text: o.action.label, run: o.action.run }] : []);
+  const ms = o.ms || o.timeout;
+  if (!inDialog()) {
+    tell({ ...o, text: [o.text, o.advice].filter(Boolean).join('\n'), acts, ms });
+    return;
+  }
+  const { tone = 'ok', title, advice } = o;
+  const text = [o.word, o.text].filter(Boolean).join('\n'); // what the status line writes beside the title, and below it
   let timer = 0;
   const gone = () => {
     clearTimeout(timer);
@@ -26,14 +41,14 @@ export function toast({ tone = 'ok', title, text, advice, action, timeout }) {
     el.classList.add('out');
     later(() => el.remove(), 170);
   };
-  const arm = (ms) => { clearTimeout(timer); timer = setTimeout(gone, ms); };
+  const arm = (wait) => { clearTimeout(timer); timer = setTimeout(gone, wait); };
   const el = h('div', { class: `toast tone-${tone}`, role: tone === 'err' ? 'alert' : 'status' },
     h('span', { class: 'toast-ic' }, icon({ ok: 'ok', err: 'bad', warn: 'alert' }[tone] || 'info')),
     h('div', { class: 'toast-body' },
       h('div', { class: 'toast-title', text: cap(title) }),
       text && h('div', { class: 'toast-text', text }),
       advice && h('div', { class: 'advice' }, icon('bulb'), h('span', { text: advice })),
-      action && btn('link-btn', action.label, () => { gone(); action.run(); })),
+      acts.map((a) => btn('link-btn', a.text, () => { gone(); a.run(); }))),
     ibtn('x', t('关闭提示'), () => gone()),
   );
   el.addEventListener('pointerenter', () => clearTimeout(timer));
@@ -41,13 +56,14 @@ export function toast({ tone = 'ok', title, text, advice, action, timeout }) {
   el.addEventListener('pointerleave', () => arm(2500));
   host.append(el);
   while (host.children.length > 4) host.firstElementChild.remove();
-  arm(timeout || (tone === 'err' ? 10000 : advice ? 7000 : 3200));
+  arm(ms || (tone === 'err' ? 10000 : advice ? 7000 : 3200));
 }
 
 export function toastError(e) {
   if (!e || e.name === 'AbortError') return;
-  if (e.name === 'TimeoutError') toast({ tone: 'err', title: t('ModAVD 后台程序响应超时'), advice: t('请稍后重试') });
-  else toast({ tone: 'err', title: e.message || String(e), advice: e.advice });
+  const [title, advice] = e.name === 'TimeoutError' ? [t('ModAVD 后台程序响应超时'), t('请稍后重试')] : [e.message || String(e), e.advice];
+  if (inDialog()) toast({ tone: 'err', title, advice });
+  else tell({ tone: 'err', title: T.strip.bad, word: title, text: advice || '' });
 }
 
 // ---- dialogs

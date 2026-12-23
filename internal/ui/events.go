@@ -120,9 +120,31 @@ func (h *hub) requestRefresh() {
 	}
 }
 
+// hostMemory is the memory of this computer, for the page's status line; only where the system says it (Windows).
+type hostMemory struct {
+	Total     uint64 `json:"total_bytes"`
+	Available uint64 `json:"available_bytes"`
+}
+
+// instanceList is what the page gets: the list and the computer's memory at that moment.
+type instanceList struct {
+	*emu.ListResult
+	HostMemory *hostMemory `json:"host_memory,omitempty"`
+}
+
+var readHostMemory = emu.HostMemory // a variable for tests
+
+func withMemory(res *emu.ListResult) instanceList {
+	list := instanceList{ListResult: res}
+	if total, available := readHostMemory(); total > 0 {
+		list.HostMemory = &hostMemory{Total: total, Available: available}
+	}
+	return list
+}
+
 // storeList caches a fresh list and returns its JSON.
 func (h *hub) storeList(res *emu.ListResult) []byte {
-	data, err := json.Marshal(res)
+	data, err := json.Marshal(withMemory(res))
 	if err != nil {
 		return nil
 	}

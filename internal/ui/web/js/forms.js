@@ -1,6 +1,7 @@
 // New instance, settings drawer, delete confirmation.
 
 import { t, tNode, gap, semi, cap, enumComma } from './i18n.js';
+import { T } from './copy.js';
 import { h, icon, btn, ibtn, showError, attr, setText } from './dom.js';
 import { api } from './api.js';
 import { S, update, subscribe, instance, lastJob } from './store.js';
@@ -260,7 +261,7 @@ export async function submit(ctl, b, text, box, work, onFail) {
     update();
     ctl.busy = false;
     ctl.close();
-    toast(msg);
+    if (msg) toast(msg);
   } catch (e) {
     ctl.busy = false;
     setBusy(b, false);
@@ -278,7 +279,7 @@ export function openCreate(opts = {}) {
   const used = new Set(S.list.instances.map((x) => x.index));
   const free = INDEXES.filter((i) => !used.has(i));
   if (!free.length) {
-    toast({ tone: 'info', title: t('已经有 9 台实例了'), text: t('最多 9 台（编号 0–9，5 除外）。删掉不用的实例再新建。') });
+    toast({ tone: 'warn', title: T.top.fullWhy });
     return;
   }
   const title = h('input', { class: 'input', id: 'c-title', maxlength: '40', autocomplete: 'off', placeholder: t('明日方舟 · 主号') });
@@ -460,7 +461,7 @@ export function openCreate(opts = {}) {
             count: snap.count > 1 ? snap.count : undefined,
             data_encryption: snap.encrypt ? 'encrypted' : undefined,
           });
-          // The manager owns the queue; the banner can cancel only this server-issued batch.
+          // The manager owns the queue; the status line can cancel only this server-issued batch.
           if (res.batch_id) {
             for (const job of res.jobs) {
               const seen = S.jobs.get(job.id);
@@ -469,15 +470,14 @@ export function openCreate(opts = {}) {
             }
             A.onCreateBatch(res);
             return { title: t('正在依次新建 {n} 台实例', { n: res.jobs.length }),
-              text: t('实例列表上方可以查看批次进度或取消。关掉窗口也会在后台继续。') };
+              text: t('可在标题旁的状态条查看进度或取消。关闭窗口后，新建仍在后台继续。') };
           }
           // Older back ends still show each job in 问题反馈's 最近任务.
           for (const job of res.jobs || [res]) {
             A.onJob(job);
             S.watch.add(job.id);
           }
-          if (res.jobs) return { title: t('正在依次新建 {n} 台实例', { n: res.jobs.length }), text: t('按编号一台做完再建下一台，每台{time}；进度在「问题反馈」的最近任务里，关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
-          return { title: t('正在新建实例 {index}', { index: res.index }), text: t('后台无头开机做完初始化后关机，{time}；关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
+          return null; // the card and the status line show it from here on
         });
       };
       if (snap.engine === 'classic') {

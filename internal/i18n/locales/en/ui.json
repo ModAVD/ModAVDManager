@@ -337,6 +337,7 @@
   "不认识的颜色 %q": "Unknown color %q",
   "保存外观设置失败: %v": "Cannot save the appearance setting: %v",
   "原因未知": "unknown reason",
+  "实例 %d 将在 %d 秒后关机": "Instance %d shuts down in %d s",
   "已意外停止，名单中的应用无法联网": "Stopped unexpectedly; the listed apps have no network",
   "无法读取状态：%v": "The status cannot be read: %v",
   "无法连接代理，名单中的应用无法联网：%v": "Cannot reach the proxy; the listed apps have no network: %v",

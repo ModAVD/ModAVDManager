@@ -21,8 +21,7 @@ async function harness() {
       return { id: 'j2', kind: 'stop', state: 'running', index: 3 };
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'fmtBytes', 'diskCompactText', 'diskReclaimText', 'gameImportText', 'gameStatusText', 'playStoreText', 'ksuText', 'gles32Text', 'softwareSetting'].map(k => [k, noop])),
-    'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop, openDialog: noop },
+    'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop, openDialog: noop, inDialog: () => false },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -65,13 +64,15 @@ test('a late stop response cannot erase progress already received from the event
   assert.equal(state.jobs.get(job.id).state, 'done');
 });
 
-test('a shutdown that canceled startup reports the shutdown cause', async () => {
+// A start whose waiting was canceled goes on by itself, which is worth a word; one that a shutdown ended does not go on, and
+// the card says 正在关机: no receipt, and above all not that it goes on.
+test('a start that a shutdown ended is not said to go on; one that is only not waited for is', async () => {
   const h = await harness();
   const start = { kind: 'start', index: 3, state: 'canceled' };
   h.actions.notifyJob({ ...start, error: { message: '开机被关机打断', details: { reason: 'stopped' } } });
+  assert.deepEqual(h.notices, []);
   h.actions.notifyJob(start);
-  assert.equal(h.notices[0].text, '开机被关机打断');
-  assert.match(h.notices[1].text, /继续开机/);
+  assert.deepEqual(h.notices.map(x => [x.tone, x.title]), [['info', '已停止等待，「emu-3」将继续开机']]);
 });
 
 // 取消 on the card of an instance that is being created (it is not in 更多 a second time).
@@ -120,6 +121,16 @@ test('ordinary force stop does not opt into canceling creation', async () => {
   assert.equal(h.requests[0].path, '/api/instances/3/stop');
   assert.equal(h.requests[0].body.force, true);
   assert.notEqual(h.requests[0].body.cancel_create, true);
+});
+
+test('关机 on the card asks the server to wait, 强制关机 in the menu does not', async () => {
+  const h = await settingsHarness({ realActions: true, post: () => ({ id: 'j2', kind: 'stop', state: 'running', index: 3 }) });
+  const online = { ...h.inst, status: 'online', running: true };
+  h.makeCard(online).power.dispatch('click');
+  assert.equal(h.state.pending[3], 'grace', 'until the server answers');
+  await turn();
+  await h.cards.menuItems({ acts: {}, i: 3, inst: online }).find(x => x && x.label === '强制关机').run();
+  assert.deepEqual(h.requests.map(x => [x.path, x.body]), [['/api/instances/3/stop', { grace: true }], ['/api/instances/3/stop', { force: true }]]);
 });
 
 // ModAVD/ModAVD#352: an instance that reads 关机中 only because its guest stopped answering and nobody stops it
@@ -227,7 +238,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ nextCaps, diagnostics = true, running = true, get, onCreateBatch = () => {}, notifyJob = () => {}, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, resumeCreate = () => {}, realActions = false, post } = {}) {
+async function settingsHarness({ nextCaps, diagnostics = true, running = true, get, onCreateBatch = () => {}, notifyJob = () => {}, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, stopSoon = () => {}, resumeCreate = () => {}, realActions = false, post } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [], activity = [], acted = [], lights = new Map();
   const noop = () => {};
   // an action a card may ask for that has no option of its own: noted down as [name, ...arguments]
@@ -289,8 +300,8 @@ async function settingsHarness({ nextCaps, diagnostics = true, running = true, g
       setText: (el, text) => { el.textContent = text; },
       showError: (el, error) => { el.textContent = error.message; el.hidden = false; errors.push(error); },
     },
-    'ui.js': { openDialog, toast: value => toasts.push(value), openMenu: noop, toastError: e => { throw e; }, copyText: noop },
-    'actions.js': realActions ? undefined : { copy: act('copy'), openFolder: act('openFolder'), stop, start, resumeCreate, onJob: noop, onCreateBatch, notifyJob,
+    'ui.js': { openDialog, toast: value => toasts.push(value), openMenu: noop, toastError: e => { throw e; }, copyText: noop, inDialog: () => dialogs.some(d => !d.closed) },
+    'actions.js': realActions ? undefined : { copy: act('copy'), openFolder: act('openFolder'), stop, stopSoon, start, resumeCreate, onJob: noop, onCreateBatch, notifyJob,
       cancelCreate: act('cancelCreate'), cancelJob: act('cancelJob'), exportLogs: act('exportLogs'), restoreBridge: act('restoreBridge') },
     // the picture under the screenshot: how far it is lit is what a test reads
     'land.js': { landscape: () => { const el = h('svg', { class: 'land' }); return { el, light: p => lights.set(el, p) }; } },
@@ -691,7 +702,7 @@ test('cards mark a headless instance in the title line, after the KernelSU mark'
   assert.equal(c.hmark.hidden, false);
   assert.doesNotMatch(c.el.textContent, /后台|无头/, 'a mark, not a word');
   // it can be shut down here like any other
-  assert.equal(c.acts.power, 'stop');
+  assert.equal(c.acts.power, 'stop-soon');
   // with a window, stopped, creating, and a record that does not say: no mark
   for (const inst of [{ ...running, window: true }, { ...h.inst, status: 'offline', running: false, window: false }, { ...running }]) {
     h.patchCard(c, inst);
@@ -825,7 +836,9 @@ test('the card view has no visible status label in any state; the list view show
 // start, software rendering or a nearly full disk, so no state makes a card taller. What the boxes said is in hover texts.
 const failedStart = { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z', finished_at: '2026-12-02T10:00:02Z',
   error: { code: 'insufficient_memory', message: '电脑内存不足，模拟器分不到实例的内存', advice: '请关闭部分程序、调小实例内存' } };
-const lowDisk = { state: 'low', message: '数据盘只剩 1.8 GB（共 47.0 GB）', advice: '改成自动扩盘：modavd set 3 --data-gb auto' };
+// as the server sends it: its message and advice are the command line's, the card has its own words for people
+const lowDisk = { state: 'low', free_bytes: 1.8 * 2 ** 30, total_bytes: 47 * 2 ** 30, message: '数据盘只剩 1.8 GB（共 47.0 GB）', advice: '改成自动扩盘：modavd set 3 --data-gb auto' };
+const lowHost = { state: 'host_low', free_bytes: 0, total_bytes: 0, host_free_bytes: 12 * 2 ** 30, message: '宿主盘只剩 12.0 GB', advice: '腾出宿主盘的空间' };
 
 test('no state puts a box under the card', async () => {
   const h = await settingsHarness({ diagnostics: false });
@@ -862,13 +875,16 @@ test('software rendering and a nearly full disk are lines on the name hover text
   assert.equal(name({ ...h.inst, engine: 'next', gpu_mode: 'software', software_renderer: true }), '此实例设置为不使用显卡加速，游戏可能卡顿');
   // a record made with another render setting says nothing about the driver (ModAVD/ModAVD#612)
   assert.equal(name({ ...h.inst, engine: 'next', software_renderer: true, renderer_stale: true }), null);
-  assert.equal(name({ ...h.inst, data_space: lowDisk }), '数据盘只剩 1.8 GB（共 47.0 GB）\n改成自动扩盘：modavd set 3 --data-gb auto');
-  // a data_space without a message (the disk is fine) adds nothing; one without advice is the message alone
-  assert.equal(name({ ...h.inst, data_space: { state: '', message: '', advice: '' } }), null);
-  assert.equal(name({ ...h.inst, data_space: { state: 'host_low', message: '宿主盘只剩 12.0 GB', advice: '' } }), '宿主盘只剩 12.0 GB');
+  const low = '存储容量仅剩 1.8 GB\n存储容量用尽后，应用将无法保存数据。请在此实例的设置中提高容量上限，或删除不用的应用和游戏。';
+  assert.equal(name({ ...h.inst, data_space: lowDisk }), low);
+  // a data_space without a state (the disk is fine) adds nothing; a drive that is low is named when the root says which
+  assert.equal(name({ ...h.inst, data_space: { state: '', free_bytes: 0, host_free_bytes: 400 * 2 ** 30, message: '', advice: '' } }), null);
+  assert.equal(name({ ...h.inst, data_space: lowHost }), '磁盘仅剩 12 GB\n磁盘空间用尽后，实例将无法保存数据。请及时清理磁盘。');
+  h.state.list.root = 'E:\\ModAVD';
+  assert.equal(name({ ...h.inst, data_space: lowHost }), 'E 盘仅剩 12 GB\nE 盘空间用尽后，实例将无法保存数据。请及时清理 E 盘。');
   // after the name and the diagnostics line
   assert.equal(name({ ...h.inst, title: '星铁', diagnostics: true, software_renderer: true, data_space: lowDisk }),
-    `星铁\n诊断模式\n${driver}\n数据盘只剩 1.8 GB（共 47.0 GB）\n改成自动扩盘：modavd set 3 --data-gb auto`);
+    `星铁\n诊断模式\n${driver}\n${low}`);
   const c = h.makeCard({ ...h.inst, software_renderer: true, data_space: lowDisk });
   assert.equal(c.word.textContent, '运行中', 'the status name for screen readers does not carry them');
   assert.equal(c.screen.getAttribute('aria-label'), '查看「emu-3」的画面');
@@ -1099,7 +1115,7 @@ test('card screen: one button, decoration inside; 更多 does not repeat the but
   const labels = inst => h.cards.menuItems({ acts: {}, i: 3, inst }).filter(Boolean).map(x => x.label);
   const failedBoot = { ...h.inst, status: 'offline', running: false };
   const cases = [
-    [{ ...h.inst, status: 'online', running: true }, 'stop', '关机', []],
+    [{ ...h.inst, status: 'online', running: true }, 'stop-soon', '关机', []],
     [{ ...h.inst, status: 'create_failed', running: false }, 'resume', '继续新建', []],
     [failedBoot, 'start', '重新开机', [failedStart]],
     [failedBoot, 'start', '开机', []],
@@ -1125,8 +1141,8 @@ test('card screen: one button, decoration inside; 更多 does not repeat the but
 // ModAVD/ModAVD#663: the row of two equal buttons (the CSS, checked above): the left one follows the state, the right
 // one is 查看画面, the same as the picture, or what a failure needs.
 test('the card buttons: the left one follows the state, 查看画面 opens the viewer only while running', async () => {
-  const opened = [], started = [], stopped = [], resumed = [];
-  const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), stop: (...a) => stopped.push(a), resumeCreate: i => resumed.push(i), running: false });
+  const opened = [], started = [], stopped = [], soon = [], resumed = [];
+  const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), stop: (...a) => stopped.push(a), stopSoon: (...a) => soon.push(a), resumeCreate: i => resumed.push(i), running: false });
   const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
   const walks = inst => { h.patchCard(c, inst); return [c.power.textContent, off(c.power), c.show.textContent, off(c.show)]; };
   // 已关机: 开机, clickable; 查看画面 is disabled, not hidden
@@ -1146,10 +1162,10 @@ test('the card buttons: the left one follows the state, 查看画面 opens the v
   c.power.dispatch('click');
   assert.deepEqual([started.length, stopped.length], [1, 1], 'a disabled button sends nothing');
   delete h.state.pending[3];
-  // 运行中 (with a window): 关机; 查看画面 opens the viewer
+  // 运行中 (with a window): 关机, the one that can be taken back for three seconds; 查看画面 opens the viewer
   assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, window: true }), ['关机', null, '查看画面', null]);
   c.power.dispatch('click');
-  assert.deepEqual(stopped, [[3], [3]]);
+  assert.deepEqual([stopped, soon], [[[3]], [[3]]]);
   c.show.dispatch('click');
   assert.deepEqual(opened, [3]);
   // 运行中 (headless): the same
@@ -1159,16 +1175,16 @@ test('the card buttons: the left one follows the state, 查看画面 opens the v
   // 正在关机: both disabled (the instance is still online, but it is going down)
   assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, busy: 'stopping' }), ['正在关机', 'true', '查看画面', 'true']);
   c.power.dispatch('click');
-  assert.equal(stopped.length, 2);
+  assert.deepEqual([stopped.length, soon.length], [1, 1]);
   // 正在新建: it can be canceled at any time
   assert.deepEqual(walks({ ...h.inst, status: 'creating', running: true }), ['取消', null, '查看画面', 'true']);
   c.power.dispatch('click');
   assert.deepEqual(h.acted, [['cancelCreate', 3]]);
-  assert.equal(stopped.length, 2, 'not as an ordinary shutdown');
+  assert.deepEqual([stopped.length, soon.length], [1, 1], 'not as an ordinary shutdown');
   // bridging (the execution bridge's stop and cold start) is a boot that cannot be canceled
   assert.deepEqual(walks({ ...h.inst, status: 'online', running: true, busy: 'bridging' }), ['取消', 'true', '查看画面', 'true']);
   c.power.dispatch('click');
-  assert.equal(stopped.length, 2);
+  assert.deepEqual([stopped.length, soon.length], [1, 1]);
   // 新建未完成: go on with it, or delete it
   assert.deepEqual(walks({ ...h.inst, status: 'create_failed', running: false, initialized: false }), ['继续新建', null, '删除', null]);
   c.power.dispatch('click');
@@ -1249,31 +1265,50 @@ test('查看画面 opens the viewer exactly when the screen does', async () => {
 });
 
 // Clicking 关机: until the instance's status changes it is still online, but the stop is underway, so 查看画面 must not
-// open the viewer; once it runs steadily again it does.
+// open the viewer; once it runs steadily again it does. For the first three seconds 取消 takes the shutdown back.
 test('查看画面 waits while a shutdown is underway and opens again once running', async () => {
   const opened = [], stopped = [];
-  const h = await settingsHarness({ openViewer: i => opened.push(i), stop: i => stopped.push(i) });
+  const h = await settingsHarness({ openViewer: i => opened.push(i), stopSoon: i => stopped.push(i) });
   const online = { ...h.inst, status: 'online', running: true };
   const c = h.makeCard(online);
   assert.equal(off(c.show), null);
   c.power.dispatch('click');
   assert.deepEqual(stopped, [3]);
   // the POST is in flight (S.pending, as run() sets it): the status has not changed yet
-  h.state.pending[3] = 'stop';
-  h.patchCard(c, online);
-  assert.equal(c.power.textContent, '正在关机');
-  assert.equal(off(c.show), 'true');
-  assert.equal(tip(c.show), '正在关机');
-  c.show.dispatch('click');
-  c.screen.dispatch('click');
-  assert.deepEqual(opened, [], 'nothing opens the viewer while the stop runs');
-  // the stop job is running, still online
+  const closed = (why) => {
+    h.patchCard(c, online);
+    assert.deepEqual([off(c.show), tip(c.show)], ['true', why]);
+    c.show.dispatch('click');
+    c.screen.dispatch('click');
+    assert.deepEqual(opened, [], 'nothing opens the viewer while the stop runs');
+  };
+  h.state.pending[3] = 'grace';
+  closed('3 秒后关机');
+  assert.deepEqual([c.word.textContent, c.progText.textContent, c.power.textContent, off(c.power)], ['3 秒后关机', '3 秒后关机', '取消', 'true']);
+  c.power.dispatch('click');
+  assert.deepEqual([h.acted, stopped], [[], [3]], 'there is no task to cancel yet');
+  // the server waits: 取消 cancels that task, it is no second shutdown
   delete h.state.pending[3];
-  h.state.jobs.set('j22', { id: 'j22', index: 3, kind: 'stop', state: 'running', created_at: '2026-12-02T10:06:00Z' });
-  h.patchCard(c, online);
-  assert.equal(off(c.show), 'true');
-  c.show.dispatch('click');
-  assert.deepEqual(opened, []);
+  const task = { id: 'j22', index: 3, kind: 'stop', state: 'running', created_at: '2026-12-02T10:06:00Z' };
+  h.state.jobs.set('j22', { ...task, progress: { step: 'grace', done: 0, total: 1000 } });
+  closed('3 秒后关机');
+  assert.deepEqual([c.power.textContent, off(c.power)], ['取消', null]);
+  assert.match(c.steps.el.className, /\bdrain\b/);
+  c.power.dispatch('click');
+  assert.deepEqual([h.acted, stopped], [[['cancelJob', 'j22']], [3]]);
+  // the three seconds are over and it shuts down, still online: too late to take it back
+  h.state.jobs.set('j22', { ...task, progress: { step: 'stop', done: 0, total: 1000 } });
+  closed('正在关机');
+  assert.deepEqual([c.power.textContent, off(c.power)], ['正在关机', 'true']);
+  assert.doesNotMatch(c.steps.el.className, /\bdrain\b/);
+  c.power.dispatch('click');
+  assert.equal(h.acted.length, 1);
+  // a shutdown without the wait (强制关机) that is on its way to the server
+  h.state.jobs.clear();
+  h.state.pending[3] = 'stop';
+  closed('正在关机');
+  assert.equal(c.power.textContent, '正在关机');
+  delete h.state.pending[3];
   // the stop is over and the instance runs steadily again
   h.state.jobs.delete('j22');
   h.patchCard(c, online);
@@ -1373,6 +1408,14 @@ test('a 取消 that cannot be pressed says why, not what it would do', async () 
   h.patchCard(c, { ...h.inst, status: 'offline', running: false });
   assert.equal(off(c.power), 'true');
   assert.equal(tip(c.power), '正在开机');
+});
+
+test('the 取消 of a shutdown that is still being sent says why it cannot be pressed', async () => {
+  const h = await settingsHarness();
+  h.state.pending[3] = 'grace';
+  const c = h.makeCard({ ...h.inst, status: 'online', running: true });
+  assert.equal(off(c.power), 'true');
+  assert.equal(tip(c.power), '3 秒后关机');
 });
 
 // A card in 关机中 is still status 'online' and the backend still answers /screenshot: no frame may come back.
@@ -1613,7 +1656,7 @@ test('a batch from the new-instance dialog keeps the result message of every mem
 });
 
 for (const terminal of ['done', 'failed']) {
-  test(`a batch reports each ${terminal} member once on either side of the submit response`, async () => {
+  test(`a batch with ${terminal} members is told once, as a whole, on either side of the submit response`, async () => {
     const a = await harness();
     const member = (id, index) => ({ id, index, kind: 'create', batch_id: 'b1', state: 'running', batch_stage: 'queued' });
     const first = member('j1', 4), next = member('j2', 5);
@@ -1630,15 +1673,16 @@ for (const terminal of ['done', 'failed']) {
     d.form.querySelector('#c-count').value = '2';
     d.options.onSubmit();
     await turn(); await turn(); await turn();
-    assert.equal(a.notices.length, 1);
-    if (terminal === 'failed') assert.equal(a.notices[0].text, 'space');
+    // one member has ended: nothing is told yet (why one failed is in the status line meanwhile, notices.js)
+    assert.equal(a.notices.length, 0);
     assert.equal(a.state.watch.has(first.id), false);
     assert.equal(a.state.watch.has(next.id), true);
     a.actions.onJob(result); // replayed after reconnect
     a.actions.onJob({ ...result, id: 'other', batch_id: 'b2' }); // submitted from a different window
-    assert.equal(a.notices.length, 1);
+    assert.equal(a.notices.length, 0);
     a.actions.onJob({ ...next, state: terminal, batch_stage: 'active' }); // normal event after the POST
-    assert.equal(a.notices.length, 2);
+    a.actions.onJob({ ...next, state: terminal, batch_stage: 'active' });
+    assert.deepEqual(a.notices.map(x => [x.title, x.word || '']), [terminal === 'done' ? ['2 台均已新建', ''] : ['本批新建已结束', '已完成 0 台，失败 2 台']]);
     assert.equal(a.state.watch.size, 0);
   });
 }

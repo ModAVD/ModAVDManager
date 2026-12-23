@@ -7,8 +7,14 @@ import { T } from '../internal/ui/web/js/copy.js';
 
 const web = new URL('../internal/ui/web/', import.meta.url);
 const HOLE = '\u0001'; // stands for a name or a number in a text
-const texts = Object.entries(T).flatMap(([section, part]) => Object.entries(part).map(([key, value]) =>
-  [`${section}.${key}`, typeof value === 'function' ? value(...Array.from({ length: Math.max(1, value.length) }, () => HOLE)) : value]));
+const holes = (n) => Array.from({ length: n }, () => HOLE);
+// [id, text] of every text, those in groups included (strip.group.starting). A text that takes the names of several
+// instances is looked at with one and with two of them.
+const flat = (part, path = '') => Object.entries(part).flatMap(([key, value]) => {
+  if (typeof value === 'function') return [value(...holes(Math.max(1, value.length))), ...(path === 'done.' && value.length === 1 ? [value(holes(2))] : [])].map((text) => [path + key, text]);
+  return typeof value === 'object' ? flat(value, `${path}${key}.`) : [[path + key, value]];
+});
+const texts = flat(T);
 
 // words of the spoken language, and what this page calls differently
 const SPOKEN = /好了|掉了|没|开着|关着|开起来|开不了|关不了|用不了|连不上|打不开|装不上|(?<!查)看(原因|办法|详情|占用)|装好|卸掉|关掉|去掉|删掉|清掉|换成|改成|接着|走代理|哪台|这台(?!电脑)|那台|几台|弄|搬|拿|腾出|试试|看看|一下|自己|别(?=在|用|让|把)|不让|怎么|咱|呗|啦|吧(?=$|。)|呢(?=$|。)|就能|就行|也行|都行|搞|老是|没事/;
@@ -20,7 +26,7 @@ test('the texts follow the writing rules', () => {
     const say = (rule) => wrong.push(`${id}: ${rule}: ${text.replaceAll(HOLE, '{…}')}`);
     assert.equal(typeof text, 'string', id);
     if (SPOKEN.test(text)) say(`F, spoken: ${SPOKEN.exec(text)[0]}`);
-    if (/了(?=[，。；「」）]|$)/.test(text)) say('F, 了');
+    if (text !== '知道了' && /了(?=[，。；「」）]|$)/.test(text)) say('F, 了');
     if (/我们|您/.test(text)) say('B3');
     if (/[！!]|抱歉|对不起/.test(text)) say('B4');
     if (text.split(/[。；]/).some((s) => (s.match(/请/g) || []).length > 1)) say('B5, two 请 in a sentence');
@@ -53,7 +59,14 @@ test('every text is used, and every text a module asks for is there', () => {
       }
     }
   }
-  assert.deepEqual(texts.map(([id]) => id).filter((id) => !used.has(id) && !whole.has(id.split('.')[0])), []);
+  const unused = texts.map(([id]) => id.split('.').slice(0, 2).join('.')).filter((id) => !used.has(id) && !whole.has(id.split('.')[0]));
+  assert.deepEqual(unused, []);
+});
+
+// The catalog has one English per text: where the number can be 1, no plural noun stands after it.
+test('in English, a count of one reads right', () => {
+  const en = JSON.parse(readFileSync(new URL('../../i18n/locales/en/web.json', web), 'utf8'));
+  for (const key of ['{n} 台正在开机', '{n} 台正在新建', '{n} 台正在关机']) assert.doesNotMatch(en[key].replace('{n}', '1'), /\b1 \w+s\b/, key);
 });
 
 test('index.html has no words of its own', () => {

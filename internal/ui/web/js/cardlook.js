@@ -7,11 +7,26 @@ import { can, engineCapsOf } from './enginecaps.js';
 import { pct } from './format.js';
 import { needText, progressOf } from './steps.js';
 
-// The instance's own state, refined by the job running on it.
+// Failed starts that a later run has left behind. The command line or AUTO-MAS started the instance since, which makes no
+// newer job here; by the job's id, because it stays so when that run is over. The server's times are whole seconds.
+const past = new Set();
+const isStart = (job) => job.kind === 'start' || job.kind === 'bridge-restore';
+function isPast(inst, job) {
+  if (isStart(job) && (inst.started_at_ms || Date.parse(inst.started_at)) >= Date.parse(job.finished_at) + 1000) past.add(job.id);
+  return past.has(job.id);
+}
+
+// The instance's own state, refined by the job running on it. held: 关机 was clicked and can still be taken back.
+const clicked = new Map(); // index -> when its 关机 was seen waiting: the countdown goes from there
 export function viewState(inst) {
   const i = inst.index;
   const job = lastJob(i, true);
-  const kind = (job && job.kind) || S.pending[i];
+  let kind = (job && job.kind) || S.pending[i];
+  const held = kind === 'grace' || (kind === 'stop' && job?.progress?.step === 'grace');
+  if (held) {
+    kind = '';
+    if (!clicked.has(i)) clicked.set(i, Date.now());
+  } else clicked.delete(i);
   let key = 'offline';
   if (kind === 'create' || kind === 'resume' || inst.status === 'creating') key = 'creating';
   else if (inst.status === 'create_failed') key = 'createfail';
@@ -23,10 +38,10 @@ export function viewState(inst) {
   let failed = null;
   if (!kind) {
     const last = lastJob(i);
-    if (last && last.state === 'failed') failed = last;
+    if (last && last.state === 'failed' && !isPast(inst, last)) failed = last;
   }
-  if (failed && key === 'offline' && (failed.kind === 'start' || failed.kind === 'bridge-restore')) key = 'error';
-  return { key, job, kind, failed };
+  if (failed && key === 'offline' && isStart(failed)) key = 'error';
+  return { key, job, kind, failed, held, since: clicked.get(i) };
 }
 
 // Jobs that have the instance to themselves: it cannot be started or shut down meanwhile. The ones that can be
@@ -46,6 +61,20 @@ export function failureOf(inst, v) {
   if (v.key !== 'error') return null;
   const e = v.failed.error || {};
   return { text: e.message || T.card.unknown, advice: e.advice || '', job: v.failed.id, inst: null };
+}
+
+// Storage that is running out: the instance's own (own), or the drive its files are on. The server's texts for it are the
+// command line's. null while there is room.
+export function spaceNote(inst) {
+  const space = inst.data_space || {};
+  const gb = (bytes) => { const n = bytes / 2 ** 30; return n >= 10 ? Math.round(n) : Math.round(n * 10) / 10; };
+  if (space.state === 'low') {
+    const { data_partition_gb: size = 0, data_disk_mode: mode } = inst.config || {};
+    return { own: true, title: T.low.own(gb(space.free_bytes)), text: mode === 'auto' && size < 256 ? T.low.soon : size < 512 ? T.low.more : T.low.full };
+  }
+  if (space.state !== 'host_low') return null;
+  const drive = /^([a-z]):/i.exec(S.list?.root || '')?.[1].toUpperCase();
+  return { own: false, title: drive ? T.low.drive(drive, gb(space.host_free_bytes)) : T.low.disk(gb(space.host_free_bytes)), text: drive ? T.low.driveWhy(drive) : T.low.diskWhy };
 }
 
 // Why this version cannot do an action to the instance ('' when it can).
@@ -102,7 +131,7 @@ function progressAt(inst, v, now, from) {
 //   word     the state in words (the list, screen readers)
 //   sub      what the list writes instead of the settings line while something is being done
 //   sun      the icon in the picture while there is no live one
-//   progress progressOf's answer, or null
+//   progress progressOf's answer, or null; drain: a countdown instead
 //   note     one sentence on the picture instead: {text, more}, more is what a click does
 //   screen   what a click on the picture does
 //   power, show  the two buttons: {act, text, icon, go (the main one), off, why}
@@ -117,6 +146,10 @@ export function look(inst, v, { gate = null, shot = '', now = Date.now() } = {})
       progress: { ...progress, text: progress.text || label }, screenWhy: label, power, show: { ...noView, why: label } };
   };
 
+  if (v.held) {
+    return { st: 'stop', word: T.st.grace, sun: 'power', progress: { ...progressOf(''), text: T.st.grace, roam: false, drain: true, fills: [1], grows: [1] },
+      power: { act: 'cancel-job', text: T.act.cancel, icon: 'x', off: !v.job, why: v.job ? '' : T.st.grace }, show: { ...noView, why: T.st.grace } };
+  }
   if (HOLDS.has(v.kind)) {
     const text = v.kind === 'bridge-restore' && inst.engine === 'next' ? T.doing.bridgeOff : T.doing[v.kind];
     const cancel = CANCELS.has(v.kind) && v.job;
@@ -131,7 +164,7 @@ export function look(inst, v, { gate = null, shot = '', now = Date.now() } = {})
     if (inst.status !== 'online' || again) return s;
     // Android is up and only the settings after it are left: its picture is there and can be looked at. Not even those: an app
     // is being opened on an instance that has long been running, and what the button would do is shut it down.
-    return { ...s, screen: 'view', screenWhy: '', show: view, power: inst.busy ? s.power : { act: 'stop', text: T.act.stop, icon: 'power' } };
+    return { ...s, screen: 'view', screenWhy: '', show: view, power: inst.busy ? s.power : { act: 'stop-soon', text: T.act.stop, icon: 'power' } };
   }
   if (v.key === 'stopping') {
     return { st: 'stop', word: T.st.stop, sun: 'power', progress: { ...progressOf('stop'), text: T.st.stop },
@@ -143,7 +176,7 @@ export function look(inst, v, { gate = null, shot = '', now = Date.now() } = {})
     const note = doing ? null : shot === 'bad' ? { text: T.st.loadBad, more: T.act.retry } : null;
     return { st: 'on', word: T.st.on, sub: doing, sun: 'power', note,
       progress: running ? { ...running, text: running.text || doing } : shot === 'ing' ? { ...progressOf(''), text: T.st.loading } : null,
-      screen: shot === 'bad' ? 'retry' : 'view', power: { act: 'stop', text: T.act.stop, icon: 'power' }, show: view };
+      screen: shot === 'bad' ? 'retry' : 'view', power: { act: 'stop-soon', text: T.act.stop, icon: 'power' }, show: view };
   }
   if (v.key === 'createfail') {
     const why = cannot(inst, 'resume');

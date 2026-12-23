@@ -73,7 +73,7 @@ function installRefused(e) {
 
 function needFiles() {
   openComponents('playStore');
-  toast({ tone: 'info', title: t('缺少 Play 商店组件'), text: t('此组件已不再提供下载，请先导入已有的文件'), timeout: 8000 });
+  toast({ tone: 'warn', title: t('缺少 Play 商店组件'), text: t('此组件已不再提供下载，请先导入已有的文件'), timeout: 8000 });
 }
 
 // 复制 GSF ID (API.md GET playstore-gsfid): the running instance's GSF ID, the decimal one copied at once and both
@@ -86,7 +86,7 @@ export async function openGSFID(i) {
     r = await api.get(`/api/instances/${i}/playstore-gsfid`);
   } catch (e) {
     if (e && e.details && e.details.reason === 'no_gsf_id') {
-      toast({ tone: 'info', title: t('还没有 GSF ID'), text: t('实例里的 Google 服务框架联网登记后才有：开着网等一两分钟，再试一次。'), timeout: 8000 });
+      toast({ tone: 'warn', title: t('还没有 GSF ID'), text: t('实例里的 Google 服务框架联网登记后才有：开着网等一两分钟，再试一次。'), timeout: 8000 });
     } else toastError(e);
     return;
   } finally {

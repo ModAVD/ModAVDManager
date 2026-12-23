@@ -147,7 +147,7 @@ function storageRows(data) {
 
 let current = null;
 
-// target 'update' focuses the update section when opening Settings from a deep link.
+// target: 'update' focuses the update section, 'usage' counts what takes up the disk.
 export function openManagerSettings(target) {
   if (current) {
     current.go(target);
@@ -195,6 +195,7 @@ export function openManagerSettings(target) {
     body: h('div', { class: 'dlg-body' }, updates, sources, color.el, general) });
 
   function go(target) {
+    if (target === 'usage') return void measure.click();
     if (target !== 'update') return;
     const element = updates.firstElementChild;
     element.scrollIntoView({ block: 'nearest' });

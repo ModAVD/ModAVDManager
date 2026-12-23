@@ -138,8 +138,8 @@ async function menuFor(inst, jobs = []) {
   const m = await load('card-menu.js', {
     'api.js': { api: {} },
     'dom.js': dom,
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'playStoreText', 'gles32Text', 'ksuText', 'softwareSetting'].map(k => [k, noop])),
-    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop, openDialog: noop },
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'playStoreText', 'gles32Text', 'ksuText', 'softwareSetting', 'fmtBytes'].map(k => [k, noop])),
+    'ui.js': { toast: noop, toastError: noop, copyText: noop, inDialog: () => false, openMenu: noop, openDialog: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
@@ -327,7 +327,7 @@ test('复制 GSF ID without an ID yet says to wait online; other errors are the 
   await p.gsf(3);
   assert.equal(p.dialogs.length, 0);
   assert.equal(p.copied.length, 0);
-  assert.equal(p.toasts[0].tone, 'info');
+  assert.equal(p.toasts[0].tone, 'warn');
   assert.match(p.toasts[0].title, /还没有 GSF ID/);
   assert.match(p.toasts[0].text, /等一两分钟/);
   assert.equal(p.errors.length, 0);
@@ -341,17 +341,18 @@ test('复制 GSF ID without an ID yet says to wait online; other errors are the 
 // ---- the jobs (actions.js)
 
 async function actions(post) {
-  const r = { toasts: [], requests: [] };
+  const r = { toasts: [], requests: [], opened: [], dialogOpen: false };
   const m = await load('actions.js', {
     'api.js': { api: {
       post: async (path, body) => { r.requests.push(['POST', path, body]); return post ? post(path) : { id: 'j5', kind: 'playstore-install', index: 3, state: 'running' }; },
       get: async path => { r.requests.push(['GET', path]); return { root: 'X', components: [], play_store: { ready: true } }; },
     } },
-    'ui.js': { toast: t => r.toasts.push(t), toastError: e => r.toasts.push({ error: e }), copyText: noop },
-    'panels.js': { openActivity: noop, runCheck: noop },
+    'ui.js': { toast: t => r.toasts.push(t), toastError: e => r.toasts.push({ error: e }), copyText: noop, inDialog: () => r.dialogOpen },
+    'panels.js': { openActivity: id => r.opened.push(id), runCheck: noop },
+    'viewer.js': { openViewer: noop },
   });
   m.S.list = { instances: [{ index: 3, name: 'mas_3', title: 'mas_3' }] };
-  return { ...r, A: m.mod, S: m.S };
+  return Object.assign(r, { A: m.mod, S: m.S });
 }
 
 test('补全 and 移除 post an empty body to their endpoints and watch the job', async () => {
@@ -372,31 +373,47 @@ test('a refusal before the job goes to the caller\'s handler, not the generic to
 
 test('a refused import says what to give instead; the server\'s own advice wins', async () => {
   const a = await actions();
-  assert.match(a.A.importAdvice({ code: 'components_rejected', details: { reason: 'mismatch' } }), /重新下载/);
-  assert.match(a.A.importAdvice({ code: 'components_rejected', details: { reason: 'unknown_file' } }), /x86_64-34_r14\.zip/);
-  assert.equal(a.A.importAdvice({ code: 'components_rejected', advice: '把五个文件一起给出', details: { reason: 'incomplete' } }), '把五个文件一起给出');
+  const { importAdvice } = (await load('receipts.js', {})).mod;
+  assert.match(importAdvice({ code: 'components_rejected', details: { reason: 'mismatch' } }), /重新下载/);
+  assert.match(importAdvice({ code: 'components_rejected', details: { reason: 'unknown_file' } }), /x86_64-34_r14\.zip/);
+  assert.equal(importAdvice({ code: 'components_rejected', advice: '把五个文件一起给出', details: { reason: 'incomplete' } }), '把五个文件一起给出');
+  a.dialogOpen = true; // the files are picked in 组件
   a.S.watch.add('j7');
   a.A.onJob({ id: 'j7', kind: 'playstore-import', index: -1, state: 'running', created_at: '' });
   a.A.onJob({ id: 'j7', kind: 'playstore-import', index: -1, state: 'failed', created_at: '', error: { code: 'components_rejected', message: 'a.apk 的 SHA-256 对不上', advice: '', details: { reason: 'mismatch' } } });
   assert.equal(a.toasts[0].tone, 'err');
-  assert.match(a.toasts[0].title, /导入 Google Play 商店的文件没有成功/);
-  assert.match(a.toasts[0].advice, /重新下载/);
+  assert.match(a.toasts[0].title, /导入 Play 商店组件.*操作失败/);
+  assert.match(a.toasts[0].text, /SHA-256 对不上\n.*重新下载/);
   await turns();
   assert.ok(a.requests.some(x => x[1] === '/api/components'), 'the store state is read again');
 });
 
-test('a finished install says the instance booted cold and what the store needs next', async () => {
+// the server sends these refusals without advice (components.ImportReason*); the page has it
+test('a refused import on the status line says what to give instead too', async () => {
+  const m = await load('notices.js', {}, { localStorage: { getItem: () => null, setItem: noop } });
+  m.S.list = { root: 'X', instances: [] };
+  m.S.jobs.set('j7', { id: 'j7', kind: 'playstore-import', index: -1, state: 'failed', created_at: '', error: { code: 'components_rejected', message: 'a.apk 的 SHA-256 对不上', advice: '', details: { reason: 'mismatch' } } });
+  const [x] = m.mod.collect({});
+  assert.match(x.text, /SHA-256 对不上/);
+  assert.match(x.text, /重新下载/);
+});
+
+test('a finished install says so and what the store needs next; one that is not whole is a warning', async () => {
   const a = await actions();
   a.S.watch.add('j6');
   a.A.onJob({ id: 'j6', kind: 'playstore-install', index: 3, state: 'running', created_at: '' });
   a.A.onJob({ id: 'j6', kind: 'playstore-install', index: 3, state: 'done', created_at: '',
     result: { index: 3, action: 'install', state: 'installed', installed: true, restarted: true, stopped: false, warnings: [] } });
-  assert.match(a.toasts[0].title, /已补全 Google Play 商店/);
-  assert.match(a.toasts[0].text, /冷启动过一次/);
-  // it points at 复制 GSF ID and the page, not at the documentation's script (instances it installs have none)
+  assert.equal(a.toasts[0].tone, 'ok');
+  assert.match(a.toasts[0].title, /已安装 Play 商店/);
+  // it points at 复制 GSF ID (whose dialog has the page's address), not at the documentation's script (instances it installs have none)
   assert.match(a.toasts[0].text, /「复制设备编号（GSF ID）」/);
-  assert.match(a.toasts[0].text, /https:\/\/www\.google\.com\/android\/uncertified\//);
   assert.doesNotMatch(a.toasts[0].text, /文档/);
+  a.A.notifyJob({ id: 'j8', kind: 'playstore-install', index: 3, state: 'done', result: { state: 'partial', installed: false } });
+  assert.equal(a.toasts[1].tone, 'warn');
+  assert.match(a.toasts[1].title, /安装不完整/);
+  a.toasts[1].acts.find(x => x.text === '查看详情').run();
+  assert.deepEqual(a.opened, ['j8']);
 });
 
 // ---- 补全组件's option and 使用我自己的文件 (diagnostics.js)

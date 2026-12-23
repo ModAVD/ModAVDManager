@@ -390,7 +390,7 @@ func TestBatchRetainsFinishedMembersWhileActive(t *testing.T) {
 	batchWait(t, started)
 	s.jobs.mu.Lock()
 	for range maxJobs + 10 {
-		j, _ := s.registerJobLocked(kindCollect, rootJobIndex)
+		j, _ := s.registerJobLocked(jobView{Kind: kindCollect, Index: rootJobIndex})
 		j.view.State = stateDone
 		j.cancel(nil)
 		close(j.done)

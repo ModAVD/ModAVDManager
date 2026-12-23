@@ -579,7 +579,7 @@ async function panels({ running = null, localStorage } = {}) {
     },
     'actions.js': { openFolder: noop, cancelJob: noop },
   }, localStorage ? { localStorage } : {});
-  return Object.assign(r, { P: m.mod, S: m.S });
+  return Object.assign(r, { P: m.mod, S: m.S, ns: m.ns });
 }
 
 const NEXT_IMAGE_NAME = '系统镜像 Android 37.0 Google Play x86_64';
@@ -975,6 +975,7 @@ test('the three dialogs keep their sections apart by space, not a line', async (
   assert.doesNotMatch(css, /\.manager-section \+ \.manager-section \{[^}]*border/);
 });
 
+// Every test that opens 问题反馈. Remove it with the imports back in place.
 test('问题反馈 has only 导出日志 and 最近任务和消息: no check, no components', async () => {
   const p = await panels();
   p.S.check = MISSING;
@@ -1011,8 +1012,8 @@ test('the 组件 chip glows red while the root cannot boot and says why; plain a
   assert.ok(!chip.classList.contains('is-alarm'));
 });
 
-// ---- 问题反馈 lights up for what went wrong just now (ModAVD/ModAVD#381, 12-02: 「在问题反馈哪里闪红然后点进去提示」
-// 「就那种动态类的」): a failed task, a 新建失败 instance with no task; seen once 问题反馈 lists it
+// ---- what went wrong and has not been looked at (problems.js, ModAVD/ModAVD#381): a failed task, a 新建失败 instance with
+// no task. The status line lists it (test_notices.mjs); 问题反馈 opens at it, and listed there it is seen
 
 const ROOT_INFO = { version: '0.1.0', root: { root: 'X:\\ModAVD' } };
 const SEEN = 'modavd.feedback.seen:X:\\ModAVD';
@@ -1022,12 +1023,10 @@ const job = (id, kind, index, state, more = {}) => ({ id, kind, index, state, cr
 
 async function feedbackPage(o = {}) {
   const p = await panels(o);
-  p.chip = h('button');
   p.S.info = ROOT_INFO;
   p.S.list = { root: 'X:\\ModAVD', instances: [inst(3, '终末地'), inst(4, '星铁', { software_renderer: true, data_space: { state: 'low', message: '数据盘只剩 1 GB' } })] };
-  p.render = () => p.P.renderFeedbackChip(p.chip);
-  p.name = () => p.chip.getAttribute('aria-label');
-  p.lit = () => p.chip.classList.contains('is-alarm');
+  p.problems = () => p.ns('problems.js').problems();
+  p.unseen = () => Array.from(p.ns('problems.js').unseenProblems(), x => x.text); // what the status line still lists
   return p;
 }
 
@@ -1044,107 +1043,94 @@ test('English game notices reflect the window result', async () => {
   }
 });
 
-test('game notices and recent jobs keep the end reason and window warnings', async () => {
-  const notices = [];
+// how a start with a game ended, and what both the receipt and the list say about it
+const GAME_ENDS = [
+  // what 问题反馈 says, and the receipt
+  [{ window: 'timeout' }, /绘制超时/, '请在模拟器窗口中查看'],
+  [{ window: 'unavailable' }, /尚未确认/, '请在模拟器窗口中查看'],
+  [{ end: 'stopped', window: 'unavailable' }, /模拟器已退出/, '模拟器已退出'],
+  [{ end: 'rebooted', window: 'unavailable' }, /Android 已重启/, '安卓系统已重启'],
+  [{ end: 'disconnected' }, /失去连接/, '与实例的连接已断开'],
+  [{ end: 'canceled' }, /已取消/, '已取消'],
+];
+
+test('game notices keep the end reason and window warnings', async () => {
+  const notices = [], opened = [];
   const a = await load('actions.js', {
-    'ui.js': { toast: item => notices.push(item), toastError: noop, copyText: noop },
+    'ui.js': { toast: item => notices.push(item), toastError: noop, copyText: noop, inDialog: () => false },
     'api.js': { api: {} },
-    'panels.js': { openActivity: noop, runCheck: noop },
+    'panels.js': { openActivity: id => opened.push(['detail', id]), runCheck: noop },
+    'viewer.js': { openViewer: i => opened.push(['view', i]) },
   });
-  const p = await feedbackPage();
-  a.S.list = p.S.list;
-  a.mod.notifyJob(job('drawn', 'start', 3, 'done', {
-    result: { game: { window: 'drawn' }, app: { ok: true, package: 'com.example.game' }, warnings: ['setup'] },
-  }));
-  const started = notices.pop();
-  assert.match(started.title, /已启动游戏/);
-  assert.equal(started.tone, 'warn');
-  assert.match(started.text, /com\.example\.game/);
-  assert.match(started.text, /1 个设置步骤没成功/);
-  assert.ok(started.action);
-  a.mod.notifyJob(job('cold', 'start', 3, 'done', {
-    result: { game: { window: 'drawn' }, app: { ok: true, package: 'com.example.game' }, first_boot: true, total_seconds: 27 },
-  }));
-  const clean = notices.pop();
-  assert.equal(clean.tone, 'ok');
-  assert.match(clean.text, /com\.example\.game/);
-  assert.match(clean.text, /首次初始化已完成/);
-  assert.match(clean.text, /用时 27 秒/);
-  for (const [game, status] of [
-    [{ window: 'timeout' }, /绘制超时/],
-    [{ window: 'unavailable' }, /尚未确认/],
-  ]) {
-    a.mod.notifyJob(job('j2', 'start', 3, 'done', {
-      warnings: ['setup', 'network'],
-      result: { game, app: { ok: true, package: 'com.example.game' }, warnings: ['setup'] },
-    }));
-    const warning = notices.pop();
-    assert.equal(warning.tone, 'warn');
-    assert.deepEqual(warning.text.match(/\d+ 个设置步骤没成功/g), ['2 个设置步骤没成功']);
-    assert.match(warning.text, status);
-    assert.match(warning.text, /com\.example\.game/);
-    assert.ok(warning.action);
+  a.S.list = { instances: [inst(3, '终末地')] };
+  // what a start is told as, and where its one button leads
+  const said = more => {
+    a.mod.notifyJob(job('j2', 'start', 3, 'done', more));
+    assert.equal(notices.length, 1);
+    const { tone, title, text = '', acts } = notices.pop();
+    assert.equal(acts.length, 1);
+    acts[0].run();
+    return { tone, title, text, leads: opened.pop() };
+  };
+  const app = { ok: true, package: 'com.example.game' };
+  assert.deepEqual(said({ result: { game: { window: 'drawn' }, app, warnings: ['setup'] } }),
+    { tone: 'warn', title: '「终末地」已开机', text: 'setup', leads: ['detail', 'j2'] });
+  assert.deepEqual(said({ result: { game: { window: 'drawn' }, app, first_boot: true, total_seconds: 27 } }),
+    { tone: 'ok', title: '「终末地」已打开游戏', text: '', leads: ['view', 3] });
+  // the same warning in the task and in its result counts once
+  assert.equal(said({ warnings: ['setup', 'network'], result: { game: { window: 'drawn' }, app, warnings: ['setup'] } }).text, 'setup\nnetwork');
+  for (const [game, , receipt] of GAME_ENDS) {
+    const r = said({ warnings: ['setup', 'network'], result: { game, app: { ...app, ok: !game.end }, warnings: ['setup'] } });
+    assert.equal(r.tone, 'warn');
+    assert.equal(r.title, game.end ? '「终末地」的游戏已中断' : '「终末地」已打开应用，画面尚未显示');
+    assert.equal(r.text, receipt);
+    assert.deepEqual(r.leads, ['detail', 'j2']);
   }
-  for (const [game, expected] of [
-    [{ window: 'timeout' }, [/绘制超时/]],
-    [{ window: 'unavailable' }, [/尚未确认/]],
-    [{ end: 'stopped', window: 'unavailable' }, [/模拟器已退出/]],
-    [{ end: 'rebooted', window: 'unavailable' }, [/Android 已重启/]],
-    [{ end: 'disconnected' }, [/失去连接/]],
-    [{ end: 'canceled' }, [/已取消/]],
-  ]) {
+});
+
+test('recent jobs keep the end reason and the setup warnings of a start with a game', async () => {
+  for (const [game, status] of GAME_ENDS) {
     const p = await feedbackPage();
-    a.S.list = p.S.list;
-    const j = job('j1', 'start', 3, 'done', { result: { game, app: { ok: !game.end } } });
-    a.mod.notifyJob(j);
+    const j = job('j1', 'start', 3, 'done', { warnings: ['设置甲', '设置乙'], result: { game, app: { ok: !game.end }, warnings: ['设置甲'] } });
     p.S.jobs.set(j.id, j);
     p.P.openActivity(j.id);
-    const notice = notices.pop().text, history = p.dialogs[0].options.body.textContent;
-    for (const pattern of expected) {
-      assert.match(notice, pattern);
-      assert.match(history, pattern);
-    }
+    const { body } = p.dialogs[0].options;
+    assert.match(body.textContent, status);
+    const warns = all(body).find(x => x.className === 'job-warn');
+    assert.equal(warns.hidden, false);
+    assert.deepEqual(warns.childNodes.map(x => x.textContent), ['设置甲', '设置乙'], 'each once');
   }
 });
 
-test('a failed task lights 问题反馈 up like 组件 and names it; nothing failed: plain', async () => {
+test('a failed task is a problem not seen yet, named by its kind and instance; nothing failed: none', async () => {
   const p = await feedbackPage({ localStorage: storage() });
-  p.render();
-  assert.ok(!p.lit());
-  assert.equal(p.name(), '问题反馈');
+  assert.deepEqual(p.unseen(), []);
   p.S.jobs.set('j2', job('j2', 'start', 3, 'failed', { error: MEM }));
-  p.render();
-  assert.ok(p.lit());
-  assert.equal(p.name(), '问题反馈 · 1 个任务失败：开机「终末地」');
-  assert.equal(p.chip.title, p.name());
+  assert.deepEqual(p.unseen(), ['开机「终末地」']);
   // a task of the root (no instance): its kind alone
   p.S.jobs.set('j3', job('j3', 'components', -1, 'failed', { error: { message: '下载失败' } }));
-  p.render();
-  assert.equal(p.name(), '问题反馈 · 2 个任务失败：补全组件、开机「终末地」');
+  assert.deepEqual(p.unseen(), ['补全组件', '开机「终末地」']);
 });
 
-test('canceled tasks, 软件渲染 and disk space do not light it up; nor anything before the root is known', async () => {
+test('canceled tasks, 软件渲染 and disk space are no problems; nor is anything before the root is known', async () => {
   const p = await feedbackPage({ localStorage: storage() });
   p.S.jobs.set('j1', job('j1', 'start', 3, 'canceled', { error: { code: 'canceled', message: '已停止等待' } }));
   p.S.jobs.set('j2', job('j2', 'stop', 4, 'done'));
-  p.render();
-  assert.ok(!p.lit());
-  assert.equal(p.P.problems().length, 0);
+  assert.deepEqual(p.unseen(), []);
+  assert.equal(p.problems().length, 0);
   p.S.jobs.set('j3', job('j3', 'start', 3, 'failed', { error: MEM }));
   p.S.info = null;
   p.S.list = { instances: p.S.list.instances };
-  p.render();
-  assert.ok(!p.lit(), 'the root folder not known yet: the seen ones are not known either');
+  assert.deepEqual(p.unseen(), [], 'the root folder not known yet: the seen ones are not known either');
 });
 
-test('a click on 问题反馈 lands on the newest failure, with why, what to do and 调小内存; seen: plain, remembered', async () => {
+test('a click on 问题反馈 lands on the newest failure, with why, what to do and 调小内存; seen: remembered', async () => {
   const ls = storage();
   const p = await feedbackPage({ localStorage: ls });
   p.S.jobs.set('j1', job('j1', 'stop', 4, 'failed', { error: { message: '关机超时', advice: '再试一次' } }));
   p.S.jobs.set('j2', job('j2', 'start', 3, 'failed', { error: MEM }));
   p.S.jobs.set('j3', job('j3', 'start', 4, 'running'));
-  p.render();
-  assert.ok(p.lit());
+  assert.equal(p.unseen().length, 2);
   p.P.openFeedback();
   const d = p.dialogs[0];
   assert.equal(d.options.title, '问题反馈');
@@ -1170,31 +1156,24 @@ test('a click on 问题反馈 lands on the newest failure, with why, what to do 
   // the other failure has no 调小内存
   const other = all(d.options.body).find(x => x.tagName === 'LI' && /^关机「星铁」/.test(x.textContent));
   assert.ok(!all(other).some(x => x.tagName === 'BUTTON' && x.textContent === '调小内存'));
-  // seen: plain again, and kept in this browser profile for this root folder
-  p.render();
-  assert.ok(!p.lit());
-  assert.equal(p.name(), '问题反馈');
+  // seen: nothing left to say, and kept in this browser profile for this root folder
+  assert.deepEqual(p.unseen(), []);
   // oldest first: the record is cut at its front
   assert.deepEqual(JSON.parse(ls.items.get(SEEN)), ['job:j1@' + p.S.jobs.get('j1').created_at, 'job:j2@' + p.S.jobs.get('j2').created_at]);
   // a reload of the page: the same failures stay seen
   const q = await feedbackPage({ localStorage: ls });
   for (const [k, v] of p.S.jobs) q.S.jobs.set(k, v);
-  q.render();
-  assert.ok(!q.lit());
-  // a new failure lights it up again; opened from elsewhere (a toast's 查看详情) it is seen too
+  assert.deepEqual(q.unseen(), []);
+  // a new failure is to be seen again; opened from elsewhere (the status line's 查看详情) it is seen too
   d.close();
   p.S.jobs.set('j4', job('j4', 'install', 3, 'failed', { error: { message: '安装失败' } }));
-  p.render();
-  assert.ok(p.lit());
-  assert.equal(p.name(), '问题反馈 · 1 个任务失败：安装 APK「终末地」');
+  assert.deepEqual(p.unseen(), ['安装 APK「终末地」']);
   p.P.openActivity('j4');
-  p.render();
-  assert.ok(!p.lit());
+  assert.deepEqual(p.unseen(), []);
   // the same job id after the manager started over (ids start from j1 again) is a new failure
   p.dialogs.at(-1).close();
   p.S.jobs.set('j2', job('j2', 'start', 3, 'failed', { error: MEM, created_at: '2026-12-03T08:00:00+01:00' }));
-  p.render();
-  assert.ok(p.lit());
+  assert.deepEqual(p.unseen(), ['开机「终末地」']);
 });
 
 test('nothing unseen: 问题反馈 opens at the top as before', async () => {
@@ -1205,15 +1184,13 @@ test('nothing unseen: 问题反馈 opens at the top as before', async () => {
   assert.deepEqual(focused.map(x => x.textContent), ['导出日志']);
 });
 
-test('a 新建失败 instance with no task is listed on top of 最近任务和消息, lights the chip up and is landed on', async () => {
+test('a 新建失败 instance with no task is a problem, listed on top of 最近任务和消息 and landed on', async () => {
   const ls = storage();
   const p = await feedbackPage({ localStorage: ls });
   const failed = inst(6, '命令行新建', { status: 'create_failed', creation_error: '首次初始化没做完：安卓开机超时', creation_log: 'X:\\ModAVD\\logs\\mas_6-create.log' });
   p.S.list.instances.push(failed);
   p.S.jobs.set('j1', job('j1', 'start', 3, 'done'));
-  p.render();
-  assert.ok(p.lit());
-  assert.equal(p.name(), '问题反馈 · 1 台实例新建失败：「命令行新建」');
+  assert.deepEqual(p.unseen(), ['「命令行新建」']);
   p.P.openFeedback();
   const list = all(p.dialogs[0].options.body).find(x => x.tagName === 'UL' && x.className === 'jobs');
   const [top, next] = list.childNodes;
@@ -1223,14 +1200,12 @@ test('a 新建失败 instance with no task is listed on top of 最近任务和�
   const pill = all(top).find(x => /\bpill\b/.test(x.className));
   assert.match(pill.className, /tone-err/);
   assert.match(next.textContent, /^开机「终末地」/);
-  p.render();
-  assert.ok(!p.lit());
+  assert.deepEqual(p.unseen(), []);
   // one with a task of this manager behind it (failed or canceled) is that task's row, not a second one
   const q = await feedbackPage({ localStorage: storage() });
   q.S.list.instances.push(failed);
   q.S.jobs.set('j5', job('j5', 'create', 6, 'canceled', { error: { message: '已取消' } }));
-  q.render();
-  assert.ok(!q.lit());
+  assert.deepEqual(q.unseen(), []);
   q.P.openFeedback();
   const rows = all(q.dialogs[0].options.body).find(x => x.tagName === 'UL' && x.className === 'jobs').childNodes;
   assert.equal(rows.length, 1);
@@ -1238,16 +1213,15 @@ test('a 新建失败 instance with no task is listed on top of 最近任务和�
   assert.match(rows[0].textContent, /已取消/);
 });
 
-// A card's 开机失败 / 新建失败 label opens 问题反馈 through openActivity(job, inst): it lands there the way a click on the
-// glowing chip does (the row focused, everything listed seen), never a second way of marking a row
-test('openActivity(job, inst) lands on the task, else on the 新建失败 instance row, and counts as seen', async () => {
+// A card's 开机失败 / 新建失败 label opens 问题反馈 through openActivity(job, inst): it lands there the way a click on
+// 问题反馈 does (the row focused), never a second way of marking a row; only the one it was opened for is seen then
+test('openActivity(job, inst) lands on the task, else on the 新建失败 instance row; only that one counts as seen', async () => {
   const p = await feedbackPage({ localStorage: storage() });
   const failed = inst(6, '命令行新建', { status: 'create_failed', creation_error: '首次初始化没做完：安卓开机超时' });
   p.S.list.instances.push(failed);
   p.S.jobs.set('j1', job('j1', 'start', 3, 'failed', { error: MEM }));
   p.S.jobs.set('j2', job('j2', 'stop', 4, 'done'));
-  p.render();
-  assert.ok(p.lit());
+  assert.equal(p.unseen().length, 2);
   // a 新建失败 with no task: the instance's own row on top, though a failed task is newer
   p.P.openActivity(null, 6);
   assert.equal(p.dialogs.length, 1);
@@ -1259,14 +1233,14 @@ test('openActivity(job, inst) lands on the task, else on the 新建失败 instan
   assert.equal(focused.length, 1);
   assert.match(focused[0], /^新建「命令行新建」新建失败/);
   assert.deepEqual(marked(), focused);
-  p.render();
-  assert.ok(!p.lit(), 'listed is seen, as when the chip is clicked');
+  assert.deepEqual(p.unseen(), ['开机「终末地」'], 'the other failure is listed too, but nobody asked for it');
   // the task's row; an id that is not listed falls back to the instance row, then to the section
   blur();
   p.P.openActivity('j1', 6);
   focused = focusedText();
   assert.match(focused[0], /^开机「终末地」/);
   assert.deepEqual(marked(), focused, 'the mark moved to the task');
+  assert.deepEqual(p.unseen(), []);
   blur();
   p.P.openActivity('j99', 6);
   assert.match(focusedText()[0], /^新建「命令行新建」/);
@@ -1295,34 +1269,29 @@ test('the seen record keeps the last 100 keys', async () => {
   assert.equal(kept.at(-1), 'job:j1@' + p.S.jobs.get('j1').created_at);
 });
 
-test('more failures than the record holds at once: the newest are kept, 问题反馈 goes plain and stays so', async () => {
+test('more failures than the record holds at once: the newest are kept, all of them are seen and stay so', async () => {
   const ls = storage();
   const p = await feedbackPage({ localStorage: ls });
   const at = (n) => new Date(Date.UTC(2026, 11, 2, 8, 0, n)).toISOString();
   for (let n = 1; n <= 105; n++) p.S.jobs.set('j' + n, job('j' + n, 'start', 3, 'failed', { error: MEM, created_at: at(n) }));
-  p.render();
-  assert.ok(p.lit());
-  assert.equal(p.P.problems().length, 100, 'what the record could not hold is not a problem to see');
+  assert.equal(p.unseen().length, 100);
+  assert.equal(p.problems().length, 100, 'what the record could not hold is not a problem to see');
   p.P.openFeedback();
   const kept = JSON.parse(ls.items.get(SEEN));
   assert.equal(kept.length, 100);
   assert.equal(kept.at(-1), 'job:j105@' + at(105), 'the newest is in the record');
   assert.equal(kept[0], 'job:j6@' + at(6));
-  p.render();
-  assert.ok(!p.lit(), 'nothing is left unseen, so nothing keeps glowing or redrawing');
-  assert.equal(p.P.unseenProblems().length, 0);
-  // one more failure: it is the one that lights it up, and the record keeps its newest 100
+  assert.deepEqual(p.unseen(), [], 'nothing is left unseen, so nothing stays on the status line or keeps redrawing');
+  // one more failure: it is the one not seen, and the record keeps its newest 100
   p.dialogs.at(-1).close();
   p.S.jobs.set('j106', job('j106', 'start', 3, 'failed', { error: MEM, created_at: at(106) }));
-  p.render();
-  assert.equal(p.P.unseenProblems().length, 1);
+  assert.equal(p.unseen().length, 1);
   p.P.openFeedback();
-  p.render();
-  assert.ok(!p.lit());
+  assert.deepEqual(p.unseen(), []);
   assert.equal(JSON.parse(ls.items.get(SEEN)).at(-1), 'job:j106@' + at(106));
 });
 
-test('问题反馈 glows with the very rule of 组件 (no second animation); neither has a dot or a count; the page renders it', async () => {
+test('only 组件 glows (one animation); 问题反馈 stays plain, what went wrong is in the status line; no dot, no count', async () => {
   const html = await text('index.html');
   // the maintainer on 12-02: 「不要数字和红点」: the red of the chip is the whole signal
   assert.doesNotMatch(html, /feedbackBadge|compBadge|actBadge|feedback-tools/);
@@ -1332,8 +1301,11 @@ test('问题反馈 glows with the very rule of 组件 (no second animation); nei
   assert.equal([...css.matchAll(/animation: [\w-]*alarm\b/g)].length, 1);
   assert.doesNotMatch(css, /is-blocked|is-failed|feedback-alarm/);
   const app = await text('js/app.js');
-  assert.match(app, /renderFeedbackChip\(\$\('feedbackChip'\)\);/);
+  assert.match(app, /renderComponentsChip\(\$\('compChip'\)\);/);
   assert.match(app, /\$\('feedbackChip'\)\.onclick = \(\) => openFeedback\(\);/);
+  assert.match(app, /function render\(\) \{[\s\S]*\n {2}status\.update\(\);\n/, 'every change of the state reaches the status line');
+  assert.equal([...app.matchAll(/feedbackChip/gi)].length, 1, 'opening it is all the page does with it');
+  assert.match(app, /mountStatusLine\(head, /);
 });
 
 // ---- settings-page.js: 更新, 更新源, 颜色 and 通用
@@ -1581,7 +1553,9 @@ test('desktop requires a complete adapter and owns boot checks', async () => {
   await card.screen.dispatch('click');
   await card.power.dispatch('click');
   assert.deepEqual(starts, [3, 3]);
-  assert.deepEqual(Array.from(m.mod.summaryParts({ instances: [inst] })[0]), ['idle', 1, '已关机']);
+  // the failed check is not the desktop's: the card is an ordinary one that is off
+  assert.equal(card.word.textContent, '已关机');
+  assert.equal(card.power.textContent, '开机');
 });
 
 test('desktop cards send actions to the adapter', async () => {
@@ -1777,21 +1751,23 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
     'dom.js': { ...dom, fillCopy },
     'paint.js': mocks('paint'), 'land.js': { landscape: () => ({ el: h('svg'), light: noop }) },
     'store.js': { S, subscribe: fn => { render = fn; }, update: () => render(), newestFirst: noop },
+    'ui.js': { initUI: noop, toast: noop, radioRow: (_row, pick) => pick },
+    'statusline.js': { mountStatusLine: () => ({ update: noop }) }, 'notices.js': { isStale: () => false },
     'api.js': { api: { get: route => {
       routes.push(route);
       if (route === '/api/info') return info;
       if (route === '/api/jobs') return Promise.resolve({jobs: []});
       throw Error('unexpected network request ' + route);
     } }, connectEvents: callbacks => { events = callbacks; return {}; } },
-    'cards.js': { ...mocks('initGrid renderGrid setView'), summaryParts: () => [] },
-    'bootgate.js': mocks('setBootGateOpeners'), 'classic-hint.js': mocks('maybeShowClassicHint'),
+    'cards.js': mocks('initGrid renderGrid setView act'),
+    'bootgate.js': mocks('bootGate bootGateFetch bootGateHint setBootGateOpeners'), 'classic-hint.js': mocks('maybeShowClassicHint'),
     'forms.js': mocks('openCreate openSettings openDelete openDeleteMany'), 'diagnostics.js': mocks('openComponentFetch'),
-    'proxy.js': mocks('openProxy'), 'panels.js': mocks('runCheck openFeedback openComponents openActivity renderComponentsChip renderFeedbackChip'),
+    'proxy.js': mocks('openProxy'), 'panels.js': mocks('runCheck openFeedback openComponents openActivity renderComponentsChip'),
     'viewer.js': mocks('openViewer openLogs'), 'update.js': mocks('loadUpdate onUpdate renderUpdatePill'),
     'settings-page.js': mocks('openManagerSettings'), 'theme.js': {normalTheme: v => v || 'system', syncTheme: async () => null},
-    'actions.js': mocks('setOnStartQueued loadInstances reloadComponents onJob refreshCreateBatchReads cancelCreateBatch loadCreateBatch'),
+    'actions.js': mocks('setOnStartQueued loadInstances reloadComponents onJob readCreateBatches refreshCreateBatchReads cancelCreateBatch loadCreateBatch'),
   }, { location: {search: ''}, window: {}, addEventListener: noop, setTimeout: noop,
-    document: {getElementById: get, querySelectorAll: (q) => (q === '[data-copy]' ? [title] : q === '[data-copy-label]' ? [close] : []), documentElement: get('html'), body: get('body')} });
+    document: {getElementById: get, querySelector: get, querySelectorAll: (q) => (q === '[data-copy]' ? [title] : q === '[data-copy-label]' ? [close] : []), documentElement: get('html'), body: get('body')} });
   assert.equal(get('html').dataset.theme, 'dark', 'the theme the page came with stays');
   // the words of index.html
   assert.deepEqual([title.textContent, close.title, close.getAttribute('aria-label')], ['实例', '关闭', '关闭']);
@@ -2111,14 +2087,17 @@ test('a guarded dialog keeps Escape cancelable and releases the toast host on na
     if (node === host) host.parentNode = this;
   }
   body.append = append;
+  Object.defineProperty(host, 'children', { get: () => host.childNodes });
+  const told = []; // what the status line gets instead
   const { mod } = await load('ui.js', {
+    'notices.js': { tell: item => told.push(item) },
     'dom.js': { ...dom, h(tag, props, ...kids) {
       const el = h(tag, props, ...kids);
       if (tag === 'dialog') Object.assign(el, { append, showModal: noop, remove: noop });
       return el;
     } },
     'i18n.js': { t: text => text, cap: text => text },
-  }, { document: { body, getElementById: () => host } });
+  }, { document: { body, getElementById: () => host }, setTimeout: noop, clearTimeout: noop });
   mod.initUI();
   let finish, prompts = 0, closed = 0;
   const dlg = mod.openDialog({ title: 'Draft', beforeClose: () => {
@@ -2140,10 +2119,20 @@ test('a guarded dialog keeps Escape cancelable and releases the toast host on na
     assert.ok(dlg.isTop());
     assert.equal(host.parentNode, dlg.el);
   }
+  // the page behind the dialog is inert: what is said now is said inside it
+  assert.equal(mod.inDialog(), true);
+  mod.toast({ title: 'Inside' });
+  assert.deepEqual(host.childNodes.map(x => all(x).find(y => y.className === 'toast-title').textContent), ['Inside']);
+  assert.equal(told.length, 0);
   await dlg.el.dispatch('close');
   assert.equal(closed, 1);
   assert.equal(dlg.isTop(), false);
   assert.equal(host.parentNode, body);
+  // no dialog any more: the status line has it
+  assert.equal(mod.inDialog(), false);
+  mod.toast({ title: 'Outside', text: 'Why', advice: 'What to do' });
+  assert.deepEqual(told.map(x => [x.title, x.text]), [['Outside', 'Why\nWhat to do']]);
+  assert.equal(host.childNodes.length, 1);
 });
 
 test('offline keymap creates, duplicates, renames, and deletes profiles only on save', async () => {

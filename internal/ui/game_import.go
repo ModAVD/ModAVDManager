@@ -3,7 +3,10 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 
 	"modavd/internal/emu"
 	"modavd/internal/errs"
@@ -130,6 +133,20 @@ func (s *server) handleGameBrowseEnd(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct{}{})
 }
 
+// importTarget names an import: from where, which games and which of their folders. Another choice is another import.
+func importTarget(source gamesource.Source, games []emu.ImportGame) string {
+	names := make([]string, len(games))
+	for k, g := range games {
+		names[k] = strings.Join(append([]string{g.Package}, slices.Sorted(slices.Values(g.Data))...), "+")
+	}
+	slices.Sort(names)
+	from := fmt.Sprintf("%s-%d", source.Kind, source.Index)
+	if source.Install != "" {
+		from += "@" + source.Install // the same index in another installation is another instance
+	}
+	return from + " " + strings.Join(names, " ")
+}
+
 func (s *server) handleGameImport(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {
@@ -153,7 +170,7 @@ func (s *server) handleGameImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	s.respondJob(w)(s.startJob(kindGameImport, i, func(ctx context.Context, j *job, m backend) (any, error) {
+	s.respondJob(w)(s.startJobFor(kindGameImport, i, importTarget(source, b.Games), func(ctx context.Context, j *job, m backend) (any, error) {
 		return m.ImportGames(ctx, i, source, b.Games, s.progressFn(j))
 	}))
 }

@@ -1647,6 +1647,16 @@ func init() {
 	}
 }
 
+// HostMemory is the physical memory of this computer in bytes and how much of it is available now; zeros where the system
+// does not say (read on Windows only).
+func HostMemory() (total, available uint64) {
+	m, err := systemMemory()
+	if err != nil {
+		return 0, 0
+	}
+	return m.TotalPhys, m.AvailPhys
+}
+
 // Hooks set in init so watchService does not statically reference Start/overlay (avoids init cycles).
 var (
 	watchStartHook   func(m *Manager, ctx context.Context, i int, q host.Process) (float64, int, error)

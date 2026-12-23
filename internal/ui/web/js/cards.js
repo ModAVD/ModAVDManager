@@ -7,7 +7,7 @@ import { h, icon, btn, keyed, setText, attr } from './dom.js';
 import { S, previewEngines } from './store.js';
 import { can } from './enginecaps.js';
 import { label, ownTitle, cfgText, softwareSetting } from './format.js';
-import { viewState, failureOf, look } from './cardlook.js';
+import { viewState, failureOf, look, spaceNote } from './cardlook.js';
 import { landscape } from './land.js';
 import { stepsBar } from './steps.js';
 import * as A from './actions.js';
@@ -56,14 +56,6 @@ export function setView(v) {
   tick();
 }
 
-// The counts in the title line. An instance that failed to start is off, one that is not created yet counts as such.
-export function summaryParts(list) {
-  const count = { online: 0, starting: 0, stopping: 0, offline: 0, creating: 0, createfail: 0 };
-  for (const inst of list.instances) count[viewState(inst).key.replace('error', 'offline')]++;
-  return [['ok', count.online, T.st.on], ['warn', count.starting, T.st.boot], ['warn', count.creating, T.st.create], ['warn', count.stopping, T.st.stop],
-    ['err', count.createfail, T.st.createN], ['idle', count.offline, T.st.off]].filter((part) => part[1]);
-}
-
 export function renderGrid() {
   if (!S.list) {
     if (!skeleton) {
@@ -83,7 +75,7 @@ export function renderGrid() {
 
 // What the buttons, the picture and the state label do. A desktop host has only its own actions: the others stay off
 // there (allowed), they would go to another instance.
-const HOST_ACTS = new Set(['', 'start', 'stop', 'resume', 'view', 'retry', 'failure']);
+const HOST_ACTS = new Set(['', 'start', 'stop', 'stop-soon', 'resume', 'view', 'retry', 'failure']);
 const allowed = (act) => !desktop || HOST_ACTS.has(act);
 
 function run(c, act) {
@@ -92,6 +84,7 @@ function run(c, act) {
   switch (act) {
     case 'start': return desktop ? desktop.start(i) : startOrRestore(inst);
     case 'stop': return actions.stop(i);
+    case 'stop-soon': return desktop ? desktop.stop(i) : A.stopSoon(i);
     case 'resume': return actions.resumeCreate(i);
     // our own creation is a task that is canceled; one of another process (the command line, AUTO-MAS) is ended by a
     // normal shutdown that says so. Either way it shuts down normally and can be continued.
@@ -109,7 +102,7 @@ function run(c, act) {
       c.hold = null;
       updateCard(c, inst);
       return tick();
-    // 开机失败 and 新建未完成: to the task in 问题反馈, landed on the way a click on the glowing 问题反馈 lands on a failure
+    // 开机失败 and 新建未完成: to the task in 问题反馈, at its row
     case 'failure': {
       const f = c.failure;
       if (!f) return undefined;
@@ -117,6 +110,12 @@ function run(c, act) {
     }
     default: return undefined;
   }
+}
+
+// act does it for an instance by its number: the status line's buttons.
+export function act(i, name) {
+  const c = cards.get(i);
+  if (c) run(c, name);
 }
 
 // Marks after the name: one rule for all of them (the styles are in app.css, with the same text).
@@ -256,16 +255,16 @@ function updateCard(c, inst) {
   c.el.classList.toggle('is-busy', !!s.progress && (s.st !== 'on' || !!s.sub));
 
   // The hover text of the name carries what has no other place on the card: diagnostics mode, software rendering, a data
-  // disk that is nearly full or a drive that is low (InstanceInfo.data_space, with its advice). A setting that chose
+  // disk that is nearly full or a drive that is low. A setting that chose
   // software itself (gpu_mode) is no driver problem; a record made with another setting (renderer_stale) says nothing
   // about the driver either (ModAVD/ModAVD#612).
   setText(c.title, name);
   const space = inst.data_space;
   const growth = inst.data_growth;
-  const said = (x) => x && x.message && [x.message, x.advice].filter(Boolean).join('\n');
+  const said = (x) => x && (x.title || x.message) && [x.title || x.message, x.text || x.advice].filter(Boolean).join('\n');
   const stale = inst.engine === 'next' && inst.renderer_stale;
   attr(c.title, 'title', [ownTitle(inst) && name, inst.diagnostics && T.card.diag, inst.software_renderer && !stale && (softwareSetting(inst) ? T.card.softSet : T.card.soft),
-    said(space), said(growth)].filter(Boolean).join('\n') || null);
+    said(spaceNote(inst)), said(growth)].filter(Boolean).join('\n') || null);
 
   // the marks. The version is marked only where a root offers more than the old engine: without it every card has the same
   const engines = previewEngines();

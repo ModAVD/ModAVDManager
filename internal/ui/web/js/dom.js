@@ -72,6 +72,35 @@ export function attr(el, k, v) {
   if (el.getAttribute(k) !== v) el.setAttribute(k, v);
 }
 
+// morph(el, nodes): the children of el become the given ones, changing only what differs. A button is not swapped under the
+// pointer; hover, focus and running animations go on. A node with a data-key is that thing: it is not made into another one,
+// and it stays the element it is when something comes or goes before it. Handlers do not come along: what is morphed is
+// handled by one listener on its parent.
+export function morph(el, nodes) {
+  const want = nodes.flat().filter((n) => n != null && n !== false && n !== '');
+  const keys = new Set(want.map((n) => n.dataset?.key).filter(Boolean)); // still to be placed
+  for (const old of [...el.childNodes]) if (old.dataset?.key && !keys.has(old.dataset.key)) old.remove();
+  want.forEach((next, i) => {
+    if (typeof next === 'string') next = document.createTextNode(next);
+    const old = el.childNodes[i];
+    const key = next.dataset?.key;
+    if (!old) el.append(next);
+    else if (old.nodeType !== next.nodeType || old.nodeName !== next.nodeName || old.dataset?.key !== key) {
+      if (old.dataset?.key && old.dataset.key !== key && keys.has(old.dataset.key)) el.insertBefore(next, old); // its place is further on
+      else old.replaceWith(next);
+    } else if (next.nodeType === 3) {
+      if (old.data !== next.data) old.data = next.data;
+    } else {
+      for (const { name } of [...old.attributes]) if (name !== 'style' && !next.hasAttribute(name)) old.removeAttribute(name);
+      for (const { name, value } of next.attributes) if (name !== 'style' && old.getAttribute(name) !== value) old.setAttribute(name, value);
+      if (old.style.cssText !== next.style.cssText) old.style.cssText = next.style.cssText; // the attribute itself is blocked by the CSP
+      morph(old, [...next.childNodes]);
+    }
+    keys.delete(key);
+  });
+  for (const old of [...el.childNodes].slice(want.length)) old.remove();
+}
+
 const dot = (x) => `<circle cx="${x}" cy="12" r="1.5" fill="currentColor" stroke="none"/>`;
 
 const I = {

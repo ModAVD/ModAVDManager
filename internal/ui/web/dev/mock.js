@@ -282,7 +282,7 @@ function longStart(i, elapsed, quiet) {
 }
 
 function pub(inst) { return clone(inst); }
-function list() { return { ...rootInfo(), instances: [...db.insts.values()].sort((a, b) => a.index - b.index).map(pub) }; }
+function list() { return { ...rootInfo(), host_memory: { total_bytes: 32 * 2 ** 30, available_bytes: (26 - 5 * [...db.insts.values()].filter((x) => x.running).length / 2) * 2 ** 30 }, instances: [...db.insts.values()].sort((a, b) => a.index - b.index).map(pub) }; }
 
 // ---- check -----------------------------------------------------------------------------------------------------------
 
@@ -1141,7 +1141,7 @@ async function handle(url, init) {
     const j = db.jobs.find((x) => x.id === decodeURIComponent(m[1]));
     if (!j) return errResp('not_found', `没有任务 ${m[1]}`);
     if (m[2] && method === 'POST') {
-      if (j.state === 'running' && (j.kind === 'start' || j.kind === 'components' || j.kind === 'collect-info' || j.kind === 'playstore-import')) {
+      if (j.state === 'running' && (j.kind === 'start' || j.kind === 'components' || j.kind === 'collect-info' || j.kind === 'playstore-import' || j.progress?.step === 'grace')) {
         j.state = 'canceled';
         j.finished_at = iso();
         j.error = { code: 'canceled', message: j.kind === 'start' ? '已停止等待，模拟器继续开机' : '已取消后台任务', advice: '' };
@@ -1230,6 +1230,9 @@ async function handle(url, init) {
     const j = newJob('stop', i);
     if (!inst.running) {
       setTimeout(() => finishJob(j, { index: i, name: inst.name, method: 'already_offline', synced: false, seconds: 0.1, warnings: [] }), 300);
+    } else if (body.grace) {
+      j.progress = { step: 'grace', message: `实例 ${i} 将在 3 秒后关机`, done: 0, total: 1000 };
+      setTimeout(() => { if (j.state === 'running') { step(j, 'stop', `实例 ${i} 正在关机`, 0); stopSeq(inst, j, false); } }, 3000);
     } else stopSeq(inst, j, !!body.force);
     return json(j, 202);
   }

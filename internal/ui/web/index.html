@@ -53,8 +53,7 @@
   <div class="head">
     <h1 id="instTitle" data-copy="top.inst"></h1>
     <span class="count" id="instCount"></span>
-    <div class="summary" id="summary"></div>
-    <div class="ops">
+    <div class="ops" id="ops">
       <div class="iseg" id="viewSeg" role="radiogroup" data-copy-label="top.view">
         <button type="button" role="radio" data-v="card" data-copy-label="top.cards"><span data-icon="cards"></span></button>
         <button type="button" role="radio" data-v="list" data-copy-label="top.list"><span data-icon="rows"></span></button>
@@ -66,7 +65,6 @@
   </div>
 
   <main class="desk" aria-labelledby="instTitle">
-    <div class="create-batches" id="createBatches" hidden></div>
     <div class="grid" id="grid" aria-live="off"></div>
     <div id="emptyBox" hidden>
       <div class="blank" id="emptyState">
@@ -79,7 +77,6 @@
   </main>
 </div>
 
-<div class="reconnect" id="reconnect" role="status" hidden><span class="spin"></span><span id="reconnectText"></span><button class="link-btn" id="reconnectBtn" type="button" hidden data-copy="act.relink"></button></div>
 <div class="toasts" id="toasts"></div>
 <input type="file" id="apkInput" accept=".apk,application/vnd.android.package-archive" hidden>
 </body>

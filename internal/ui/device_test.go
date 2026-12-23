@@ -328,7 +328,7 @@ func TestInstallUpload(t *testing.T) {
 	body, ct := multipartBody(t, "apk", "游戏 1.2.apk", "PK\x03\x04 fake apk")
 	var j jobView
 	expect(t, h.do("POST", "/api/instances/3/install", body, withHeader("Content-Type", ct)), http.StatusAccepted, &j)
-	if j.Kind != kindInstall || j.Index != 3 {
+	if j.Kind != kindInstall || j.Index != 3 || j.Target != "游戏 1.2.apk" {
 		t.Fatalf("install job %+v", j)
 	}
 	var done struct {

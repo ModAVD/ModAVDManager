@@ -144,7 +144,7 @@ async function menuFor(ksu, inst = {}, context = {}) {
     'dom.js': dom,
     'land.js': { landscape: () => ({ el: h('svg'), light: noop }) },
     'format.js': Object.fromEntries(FORMAT.map(k => [k, noop])),
-    'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop, openDialog: noop },
+    'ui.js': { toast: noop, toastError: noop, copyText: noop, inDialog: () => false, openMenu: noop, openDialog: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },

@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -194,6 +196,61 @@ func TestStopCancelCreateOption(t *testing.T) {
 				t.Fatalf("stop options %+v", opt)
 			}
 		})
+	}
+}
+
+// 关机 of the page (grace): the job waits first; canceled in that time nothing is shut down, otherwise it goes on.
+func TestStopGrace(t *testing.T) {
+	old := stopGrace
+	t.Cleanup(func() { stopGrace = old })
+	h := newHarness(t, nil)
+	stops := func() int {
+		h.f.mu.Lock()
+		defer h.f.mu.Unlock()
+		return len(h.f.stops)
+	}
+	inGrace := func(v jobView) bool { return v.Progress != nil && v.Progress.Step == "grace" }
+
+	stopGrace = time.Hour
+	var j jobView
+	expect(t, h.do("POST", "/api/instances/3/stop", `{"grace":true}`), http.StatusAccepted, &j)
+	if !inGrace(j) { // from the first moment: the page would show 正在关机 until the step arrives
+		t.Fatalf("job %+v", j)
+	}
+	expect(t, h.do("POST", "/api/jobs/"+j.ID+"/cancel", nil), http.StatusOK, nil)
+	h.waitJob(j.ID, stateIs(stateCanceled))
+	if n := stops(); n != 0 {
+		t.Fatalf("a shutdown taken back still stopped the instance (%d)", n)
+	}
+
+	stopGrace = time.Millisecond
+	expect(t, h.do("POST", "/api/instances/3/stop", `{"grace":true}`), http.StatusAccepted, &j)
+	h.waitJob(j.ID, stateIs(stateDone))
+	if n := stops(); n != 1 {
+		t.Fatalf("stops = %d, want 1", n)
+	}
+}
+
+func TestJobSaysDiskFull(t *testing.T) {
+	h := newHarness(t, nil)
+	fail := func(err error) *errorBody {
+		t.Helper()
+		j, e := h.s.startJob(kindClone, 3, func(context.Context, *job, backend) (any, error) { return nil, err })
+		if e != nil {
+			t.Fatal(e)
+		}
+		return h.waitJob(j.ID, stateIs(stateFailed)).Error
+	}
+	path := filepath.Join(t.TempDir(), "x")
+	write := &os.PathError{Op: "write", Path: path, Err: diskFullErrors[0]}
+	if e := fail(errs.Wrap(errs.Internal, write, "复制失败")); e.Details[errs.Reason] != reasonDiskFull || e.Details[detailVolume] != filepath.VolumeName(path) || e.Message != "复制失败" {
+		t.Errorf("a full drive: %+v", e)
+	}
+	if e := fail(errs.WithDetail(errs.Wrap(errs.Busy, write, "x"), errs.Reason, "locked")); e.Details[errs.Reason] != "locked" {
+		t.Errorf("another reason was replaced: %+v", e)
+	}
+	if e := fail(errs.New(errs.Internal, "x")); e.Details != nil {
+		t.Errorf("no full drive: %+v", e)
 	}
 }
 

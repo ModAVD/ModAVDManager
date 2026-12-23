@@ -2,7 +2,10 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -156,6 +159,7 @@ type jobView struct {
 	ID                   string       `json:"id"`
 	Kind                 string       `json:"kind"`
 	Index                int          `json:"index"`
+	Target               string       `json:"target,omitempty"` // which of several things the user could have picked (startJobFor)
 	State                string       `json:"state"`
 	CreatedAt            string       `json:"created_at"`
 	FinishedAt           string       `json:"finished_at"`
@@ -385,14 +389,30 @@ type jobFunc func(ctx context.Context, j *job, b backend) (any, error)
 // startJob registers a job of kind on instance i and runs fn in its own goroutine with a backend whose log feeds the
 // job (file log with the job id, log events, warnings). errs.Busy when the instance has a conflicting job.
 func (s *server) startJob(kind string, i int, fn jobFunc) (jobView, error) {
+	return s.startJobAt(kind, i, nil, fn)
+}
+
+// startJobAt is startJob with the progress the job has from the first moment, for a page that must not show it without.
+func (s *server) startJobAt(kind string, i int, first *jobProgress, fn jobFunc) (jobView, error) {
+	return s.startJobWith(jobView{Kind: kind, Index: i, Progress: first}, fn)
+}
+
+// startJobFor is startJob for a job about one of several things the user could have picked (an APK, the games of an import,
+// modules): target names it, so that another try of the same can be told from a job about something else.
+func (s *server) startJobFor(kind string, i int, target string, fn jobFunc) (jobView, error) {
+	return s.startJobWith(jobView{Kind: kind, Index: i, Target: target}, fn)
+}
+
+func (s *server) startJobWith(view jobView, fn jobFunc) (jobView, error) {
+	kind, i := view.Kind, view.Index
 	s.jobs.mu.Lock()
 	if err := s.admissionError(kind, i); err != nil {
 		s.jobs.mu.Unlock()
 		return jobView{}, err
 	}
-	j, ctx := s.registerJobLocked(kind, i)
+	j, ctx := s.registerJobLocked(view)
 	s.jobs.prune()
-	view := j.snapshot()
+	view = j.snapshot()
 	s.jobs.mu.Unlock()
 
 	b := s.newBackend(logx.New(s.jobLogSink(j)))
@@ -402,22 +422,15 @@ func (s *server) startJob(kind string, i int, fn jobFunc) (jobView, error) {
 	return view, nil
 }
 
-// registerJobLocked adds an admitted job; callers must hold jobs.mu and publish it before running it.
-func (s *server) registerJobLocked(kind string, i int) (*job, context.Context) {
+// registerJobLocked adds an admitted job for what view says of it (Kind, Index, …); callers must hold jobs.mu and publish it before running it.
+func (s *server) registerJobLocked(view jobView) (*job, context.Context) {
 	s.jobs.seq++
 	ctx, cancel := context.WithCancelCause(s.jobCtx)
-	j := &job{
-		view: jobView{
-			ID:        "j" + strconv.Itoa(s.jobs.seq),
-			Kind:      kind,
-			Index:     i,
-			State:     stateRunning,
-			CreatedAt: time.Now().Format(time.RFC3339),
-			Warnings:  []string{},
-		},
-		cancel: cancel,
-		done:   make(chan struct{}),
-	}
+	view.ID = "j" + strconv.Itoa(s.jobs.seq)
+	view.State = stateRunning
+	view.CreatedAt = time.Now().Format(time.RFC3339)
+	view.Warnings = []string{}
+	j := &job{view: view, cancel: cancel, done: make(chan struct{})}
 	s.jobs.list = append(s.jobs.list, j)
 	return j, ctx
 }
@@ -456,6 +469,22 @@ func (s *server) runJob(ctx context.Context, j *job, b backend, fn jobFunc) {
 	s.finishJob(ctx, j, res, err)
 }
 
+// reasonDiskFull is the errs.Reason of a job that failed because a drive had no room left in the middle of it, and
+// detailVolume says which one ("C:"), empty when the error does not tell. It is not always the root's: some jobs write to
+// the temporary folder or the desktop first.
+const (
+	reasonDiskFull = "disk_full"
+	detailVolume   = "volume"
+)
+
+func volumeOf(err error) string {
+	var file *os.PathError
+	if errors.As(err, &file) {
+		return filepath.VolumeName(file.Path)
+	}
+	return ""
+}
+
 func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 	if err != nil && ctx.Err() != nil && errs.CodeOf(err) != errs.Canceled {
 		// whatever broke after a cancel broke because of it (an adb killed half way ...)
@@ -481,6 +510,9 @@ func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 		}
 	default:
 		v.State = stateFailed
+		if diskFull(err) && errs.DetailsOf(err)[errs.Reason] == "" {
+			err = errs.WithDetails(err, map[string]string{errs.Reason: reasonDiskFull, detailVolume: volumeOf(err)})
+		}
 	}
 	// A canceled or failed job can still have a partial result (the apps
 	// that were already imported): keep it, the page shows what is there.

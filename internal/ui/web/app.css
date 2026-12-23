@@ -130,6 +130,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .steps > i { flex: 1; height: 6px; border-radius: 3px; background: var(--line-2); overflow: hidden; }
 .steps u { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--coral); transition: width .3s linear; }
 .steps.roam u { width: 38%; animation: roam 1.5s ease-in-out infinite; }
+.steps.drain u { width: 100%; transform-origin: 0 50%; animation: drain 3s linear forwards; }
 
 .tag {
   display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
@@ -213,6 +214,9 @@ html.kbd .checkbox input:focus-visible { outline: 2px solid var(--coral); outlin
 @media (forced-colors: active) {
   [role="radio"][aria-checked="true"] { outline: 2px solid Highlight; outline-offset: 2px; }
   .input, .select { border: 1px solid; }
+  .stat-line, .stat.is-open::before { border: 1px solid; }
+  .steps > i { border: 1px solid; }
+  .steps u, .dot, .card-state::before { forced-color-adjust: none; }
   .input:focus, .select:focus { outline: 2px solid Highlight; }
 }
 .color-more { margin-top: 10px; }
@@ -293,12 +297,9 @@ html.kbd .checkbox input:focus-visible { outline: 2px solid var(--coral); outlin
 .wails-window #windowClose { --wails-non-client-region: close; }
 
 /* second row: the instances (how many, how they are, what to do with all of them) */
-.head { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 0 18px 2px 20px; }
+.head { position: relative; z-index: 46; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 0 18px 2px 20px; }
 .head h1 { flex: none; font-size: 18px; font-weight: 600; }
 .count { flex: none; margin-left: -4px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.summary { display: flex; align-items: center; gap: 14px; min-width: 0; margin-left: 4px; overflow: hidden; color: var(--ink-2); white-space: nowrap; }
-.sum-item { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
-.sum-item::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--td); }
 .ops { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 .ops .iseg { margin-right: 6px; }
 .main-btn {
@@ -316,20 +317,89 @@ html.kbd .checkbox input:focus-visible { outline: 2px solid var(--coral); outlin
 /* narrow windows: first the first row's words go, then the second row's; the icons keep their names (title) */
 @container app (max-width: 1040px) { .top .tc .lbl { display: none; } }
 @container app (max-width: 980px) { .head .tc .lbl { display: none; } }
-@container app (max-width: 760px) { .summary, .brand-ver { display: none; } }
+@container app (max-width: 1100px) { :lang(en) .head .tc .lbl { display: none; } } /* longer words */
+@container app (max-width: 760px) { .brand-ver { display: none; } }
 
-.reconnect {
-  position: fixed; top: 96px; left: 50%; z-index: 40; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 9px;
-  max-width: calc(100vw - 32px); padding: 9px 16px 9px 13px; border-radius: 14px;
-  background: var(--panel); box-shadow: var(--shadow-3);
-  color: var(--ink-2); white-space: nowrap;
-  animation: fade .2s var(--ease);
+/* ---- the status line (js/statusline.js): as high and as round as the buttons, right behind the title. Opened, the line
+   stays where it is and a panel grows from its upper left corner behind it. Five grounds, no more: none when nothing is
+   going on, white while something is, green when it is done, yellow for a question, red when something is wrong. */
+.stat { position: absolute; z-index: 1; top: 6px; height: 32px; white-space: nowrap; font-variant-numeric: tabular-nums; --fg: var(--ink-2); --on: transparent; --w: 0px; --h: 32px; }
+.stat:is([data-k="busy"], [data-k="info"]) { --on: var(--tile); --lift: var(--shadow-1); }
+.stat[data-k="done"] { --on: var(--ok-tint); --fg: var(--ok); --lift: var(--shadow-1); }
+.stat[data-k="ask"] { --on: var(--warn-tint); --fg: var(--warn); --lift: var(--shadow-1); }
+.stat[data-k="bad"] { --on: var(--alarm-tint); --fg: var(--alarm); --lift: var(--shadow-1); }
+.stat::before {
+  content: ""; position: absolute; z-index: -1; left: 0; top: 0; width: var(--w); height: var(--h);
+  border-radius: 10px; background: var(--panel); box-shadow: var(--shadow-3); opacity: 0;
+  transition: left .28s var(--ease), top .28s var(--ease), width .28s var(--ease), height .28s var(--ease), border-radius .28s var(--ease), opacity .14s;
 }
-.reconnect .spin { color: var(--warn-dot); }
-.reconnect.auth { color: var(--alarm); }
-.reconnect.stale { color: var(--ink); }
-.reconnect .link-btn { margin-left: 4px; }
+.stat.is-open::before { left: -7px; top: -7px; border-radius: 16px; opacity: 1; }
+.stat-line { height: 32px; overflow: hidden; border-radius: var(--r-ctl); background: var(--on); box-shadow: var(--lift, none); transition: width .28s var(--ease), background-color .2s, box-shadow .2s; }
+.stat.is-open .stat-line { box-shadow: none; }
+.stat.is-open:is([data-k="busy"], [data-k="info"]) { --on: var(--well); }
+.stat-row { display: flex; align-items: center; width: max-content; height: 32px; }
+.stat-main { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; height: 32px; padding: 0 12px 0 11px; border: 0; border-radius: var(--r-ctl); background: none; cursor: pointer; overflow: hidden; }
+.stat-main:focus-visible { outline-offset: -2px; }
+.stat-main > .ic { width: 18px; height: 18px; margin-left: -2px; color: var(--fg); }
+/* too little room: the name gives way first, down to two characters, and only then what is said about it */
+.stat-main b, .stat-list b { flex: 0 99999 auto; min-width: 2em; max-width: 26em; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.stat-main span { flex: 0 1 auto; min-width: 0; max-width: 24em; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
+.stat-tail { font-style: normal; }
+@container app (max-width: 1080px) { .stat-tail { display: none; } }
+.stat:is([data-k="bad"], [data-k="ask"]) .stat-main span { font-weight: 600; }
+.stat[data-k="idle"] .stat-main b { min-width: auto; font-weight: 400; }
+.stat[data-k="idle"]:not(.is-open):hover .stat-line { background: var(--hover); }
+.stat em { font-style: normal; font-weight: 600; color: var(--coral-ink); }
+.stat-main em { min-width: 29px; text-align: right; }
+.stat .steps { flex: none; width: 76px; }
+.stat[data-k="ask"] .stat-main .steps { width: 46px; }
+.stat-main .steps.drain u { background: var(--warn-dot); }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--peak); }
+.dot.is-ok { background: var(--ok-dot); }
+.dot.is-warn { background: var(--warn-dot); }
+.dot.is-bad { background: var(--alarm); }
+.stat-act { flex: none; height: 24px; margin: 0 4px 0 -2px; padding: 0 11px; border: 0; border-radius: var(--r-sm); background: var(--tile); color: var(--ink); font-size: 12.5px; font-weight: 600; cursor: pointer; box-shadow: var(--shadow-1); transition: background-color var(--t); }
+.stat-act:hover { background: var(--well-2); }
+.stat-act[aria-disabled="true"], .stat-list button[aria-disabled="true"] { opacity: .45; cursor: default; }
+.stat-more { flex: none; height: 32px; padding: 0 12px 0 0; border: 0; background: none; color: var(--ink-2); font-size: 12.5px; cursor: pointer; }
+.stat-more::before { content: ""; display: inline-block; width: 1px; height: 14px; margin: 0 10px -2px 0; background: var(--line-2); }
+.stat-act + .stat-more { padding-left: 6px; }
+.stat-more.is-bad { color: var(--alarm); font-weight: 600; }
+/* something has just gone wrong: a ring twice, then it stays there quietly */
+.stat-line.is-new { animation: ring .9s ease-in-out 2; }
+@keyframes ring { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--alarm) 34%, transparent); } }
+
+.stat-body { position: absolute; left: 0; top: 32px; overflow: hidden auto; opacity: 0; clip-path: inset(0 0 100% 0); pointer-events: none; transition: opacity .12s, clip-path .28s var(--ease); }
+.stat.is-open .stat-body { opacity: 1; clip-path: inset(0); pointer-events: auto; transition: opacity .2s .05s, clip-path .28s var(--ease); }
+.stat-detail { padding: 9px 11px 11px; }
+.stat-detail p { color: var(--ink-2); line-height: 20px; white-space: pre-line; overflow-wrap: anywhere; user-select: text; }
+.stat-detail > .steps { width: auto; margin-top: 9px; }
+.stat-top { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.stat-top p { flex: 1; }
+.stat-acts { display: flex; gap: 8px; margin-top: 9px; }
+.stat-steps { display: flex; gap: 14px; margin-top: 6px; color: var(--ink-3); font-size: 12px; line-height: 18px; }
+.stat-steps span { display: flex; align-items: center; gap: 3px; }
+.stat-steps .is-now { color: var(--ink); font-weight: 600; }
+.stat-steps .ic { width: 13px; height: 13px; stroke-width: 2.4; color: var(--coral-ink); }
+.stat-body button { flex: none; height: 30px; min-width: 52px; padding: 0 13px; border: 0; border-radius: 9px; background: var(--well); color: var(--ink); font-size: 12.5px; cursor: pointer; transition: background-color var(--t); }
+.stat-body button:hover { background: var(--well-2); }
+.stat-body .is-go { background: var(--coral-tint); color: var(--coral-ink); font-weight: 600; }
+.stat-body .is-go:hover { background: var(--coral-tint-2); }
+.stat-list, .stat-table { margin: 0; padding: 0 11px; list-style: none; }
+.stat-body li { display: flex; align-items: center; gap: 9px; min-width: 0; height: 42px; border-top: 1px solid var(--line); }
+.stat-list span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); font-size: 12.5px; }
+.stat-list .is-more { flex-basis: 0; } /* the title says it already */
+.stat-list li[data-k="bad"] span { color: var(--alarm); }
+.stat-list em { min-width: 32px; text-align: right; }
+.stat-list:first-child li:first-child { margin-top: 6px; border: 0; }
+.stat-table { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 20px; margin-top: 6px; padding-bottom: 4px; }
+.stat-table li:nth-child(-n+2) { border: 0; }
+.stat-table b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+.stat-table .steps { width: 38px; }
+.stat-table button { height: 28px; }
+.stat-table .is-off, .stat-table .is-off:hover { min-width: 0; padding: 0 2px; background: none; color: var(--ink-3); cursor: default; }
+.stat-foot { display: flex; align-items: center; justify-content: space-between; height: 36px; margin: 0 11px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 12.5px; }
+.stat-foot b { font-weight: 400; }
 
 /* the desk: only this part scrolls */
 .desk { min-width: 0; min-height: 0; overflow: hidden auto; padding: 4px 18px 18px; scrollbar-color: auto; /* inherited, it would turn the thin one below off */ }
@@ -339,16 +409,6 @@ html.kbd .checkbox input:focus-visible { outline: 2px solid var(--coral); outlin
 /* ---- cards --------------------------------------------------------------------------------------------------- */
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(262px, 1fr)); gap: var(--gap); transition: opacity .2s var(--ease); }
-
-/* a batch of new instances: how far it is, and the one button that ends it */
-.create-batches { display: grid; gap: 8px; margin-bottom: var(--gap); }
-.create-batch {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
-  padding: 10px 14px; border-radius: var(--r-tile); background: var(--tile); box-shadow: var(--shadow-1);
-}
-.create-batch > div { flex: 1; min-width: 0; }
-.create-batch h2 { font-size: 13px; font-weight: 600; line-height: 1.5; }
-.create-batch p { font-size: 12px; line-height: 1.5; color: var(--ink-2); }
 
 /* the event stream has been down for a while: what is shown may be old */
 .grid.stale { opacity: .5; filter: saturate(.5); }
@@ -970,7 +1030,7 @@ html.kbd .group .row:focus-visible, html.kbd .fold-head:focus-visible { outline:
 /* activity */
 .jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .job { padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--tile); }
-/* the row 问题反馈 was opened at (a card's 开机失败 / 新建失败 label, the glowing chip): marked while the dialog is open */
+/* the row 问题反馈 was opened at (a card's 开机失败 / 新建失败 label, 查看详情 on the status line): marked while the dialog is open */
 .job.is-target { border-color: var(--coral); box-shadow: 0 0 0 1px var(--coral); }
 .job-head { display: flex; align-items: center; gap: 10px; }
 .job-ic { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: var(--well); color: var(--ink-2); flex: none; }
@@ -1076,6 +1136,7 @@ html.kbd .group .row:focus-visible, html.kbd .fold-head:focus-visible { outline:
 @keyframes fade { from { opacity: 0; } }
 @keyframes fade-out { to { opacity: 0; } }
 @keyframes indet { from { left: -36%; } to { left: 100%; } }
+@keyframes drain { to { transform: scaleX(0); } }
 @keyframes roam { from { transform: translateX(-100%); } to { transform: translateX(263%); } }
 @keyframes dlg-in { from { opacity: 0; transform: translateY(8px) scale(.985); } }
 @keyframes dlg-out { to { opacity: 0; transform: translateY(4px) scale(.99); } }
@@ -1095,6 +1156,7 @@ html.kbd .group .row:focus-visible, html.kbd .fold-head:focus-visible { outline:
   .spin { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
   .bar.indet > i { animation: none !important; left: 0; width: 100%; opacity: .45; }
   .steps.roam u { animation: none !important; width: 100%; opacity: .45; }
+  .steps.drain u { animation-duration: 3s !important; }
   .tc.is-alarm { animation: none !important; }
 }
 

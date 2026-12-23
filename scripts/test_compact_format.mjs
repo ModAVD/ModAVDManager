@@ -6,10 +6,18 @@ import vm from 'node:vm';
 const source = await readFile(new URL('../internal/ui/web/js/format.js', import.meta.url), 'utf8');
 const fmt = await import(new URL('../internal/ui/web/js/format.js', import.meta.url));
 const i18n = await import(new URL('../internal/ui/web/js/i18n.js', import.meta.url));
+const { receiptOf } = await import(new URL('../internal/ui/web/js/receipts.js', import.meta.url));
 const { diskCompactText } = fmt;
 const read = (name) => readFile(new URL(`../internal/ui/web/js/${name}`, import.meta.url), 'utf8');
 const moduleBody = (s) => s.replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
 
+// what 最近任务和消息 says about these; the status line only names the outcome
+test('a changed OpenGL ES version and an installed store keep their details for the task list', () => {
+  const on = fmt.gles32Text('gles32-on', { state: 'on', prop: '196610', restarted: true, notes: ['清除数据'] });
+  for (const part of [/ro\.opengles\.version=196610/, /冷启动过一次/, /清除数据/]) assert.match(on, part);
+  assert.match(fmt.gles32Text('gles32-off', { state: 'off', prop: '196609', restarted: true }), /改回报 GLES 3\.1/);
+  assert.match(fmt.playStoreText('playstore-install', { state: 'installed', restarted: true }), /冷启动过一次/);
+});
 test('compact text reports small growth without claiming a saving', () => {
   const text = diskCompactText({ before_on_disk_bytes: 2 ** 30, after_on_disk_bytes: 2 ** 30 + 1, freed_bytes: 0 });
   assert.match(text, /增加 1 B/);
@@ -29,10 +37,11 @@ test('compact text distinguishes skip from rewrite', () => {
   assert.match(text, /占用 4 KB/);
 });
 
+// The receipt only says whether space was freed; how much it grew and why it was skipped are in 问题反馈 (diskCompactText, above).
 test('compact notifications: growth, skip, and a stale snapshot does not reopen a done job', async () => {
   const notices = [];
   const S = { jobs: new Map(), watch: new Set(), logs: [] };
-  const scope = { ...i18n, ...fmt, S, instance: () => null, update() {}, toast: (r) => notices.push(r) };
+  const scope = { ...i18n, ...fmt, S, instance: () => null, update() {}, receiptOf, openViewer() {}, inDialog: () => false, toast: (r) => notices.push(r) };
   vm.runInNewContext(moduleBody(await read('actions.js')) + '\nglobalThis.accept = onJob;', scope);
   const send = (id, kind, result) => {
     S.watch.add(id);
@@ -40,11 +49,9 @@ test('compact notifications: growth, skip, and a stale snapshot does not reopen 
     return notices.at(-1);
   };
   const growth = send('growth', 'disk-compact', { before_on_disk_bytes: 32 * 2 ** 20, after_on_disk_bytes: 33 * 2 ** 20, on_disk_delta_bytes: 2 ** 20, freed_bytes: 0 });
-  assert.match(growth.text, /增加 1 MB/);
-  assert.doesNotMatch(growth.text, /省下|释放/);
+  assert.deepEqual([growth.title, growth.text], ['「emu-2」暂无可释放的空间', undefined], 'growth is never called a saving');
   const skip = send('skip', 'disk-compact', { before_on_disk_bytes: 4096, skipped: true, reclaim_threshold_bytes: 16 * 2 ** 20 });
-  assert.match(skip.title, /已跳过磁盘重写/);
-  assert.match(skip.text, /已跳过重写/);
+  assert.deepEqual([skip.title, skip.text], ['「emu-2」暂无可释放的空间', undefined]);
   assert.equal(notices.length, 2);
   // An old progress snapshot must not replace a completed job.
   scope.accept({ id: 'growth', kind: 'disk-compact', state: 'running' });
