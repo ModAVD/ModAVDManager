@@ -22,7 +22,7 @@ CGO_ENABLED=1 go test -count=1 -v -tags=archcheck ./scripts/archcheck
 
 检查不修改仓库、不启动模拟器。还需单独执行原生 vet、测试和受影响包的竞态检测。托管 Mac 作业的覆盖状态单独记录。
 
-Ubuntu 在 PR 和合并队列中检查 Linux、Windows 两张生产图，并对 Darwin 无 cgo 构建执行交叉 vet 和含测试包的编译检查。macos-15 只检查原生 Darwin cgo 图，合并队列跳过此作业。纯文档变更沿用工作流的跳过条件。
+Ubuntu 在 PR 和合并队列中检查 Linux、Windows 两张生产图，并对 Darwin 无 cgo 构建执行交叉 vet 和含测试包的编译检查。macos-15 只检查原生 Darwin cgo 图，合并队列跳过此作业。纯文档变更跳过此作业；代码改动只有 `_windows.go`、`_linux.go`（含对应测试）或 `scripts/test_*.py`、`scripts/test_*.mjs` 的 PR 也跳过（见 `scripts/ci_scope.py`）。
 
 ```sh
 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
