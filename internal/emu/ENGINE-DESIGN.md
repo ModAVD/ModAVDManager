@@ -365,7 +365,8 @@ func opsFor(k engine.Kind) engineOps
 | 数据盘扩容（`checkDataSpace`） | 按能力 | Play 镜像取得 root 且无需重启后按实际挂载设备在线扩展 ext4，记录可用空间。 |
 | 下载盘（`setupDownloadDisk`） | 做 | E10：客体脚本在 API 37 镜像上不用改，loop 盘、overlayfs、`su 0` 都能用（12-16 上机）。 |
 | 持久设置（`setupPersistentSettings`） | 做 | 每次开机写一遍 `hide_error_dialogs`、`network_watchlist_enabled`，和经典一致；adb shell 就能写，不需要 root，已有的实例下次开机补上。 |
-| 客体回写、气球、cpuinfo、未知应用安装、网络（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`allowInstallSourcesScript`、`setupNetwork`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
+| 客体回写、气球、cpuinfo、未知应用安装（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`allowInstallSourcesScript`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
+| 网络（`setupNetwork`） | 独立实现（只在 Windows 上，Google Play + KernelSU） | 经典的 `mas-wifi-fastpath.sh` 要有虚拟 Wi-Fi 做门面，新引擎的 Wi-Fi 只有 netsim 一种后端，关着 netsim 就没有热点。改为多给一块网卡（`next_wifi`，PCI 插槽 `contract.NextWiFiSlot`），模块在 `post-fs-data.sh` 用镜像自带的 `virt_wifi` 包成 `wlan0`（`ksu/wifi.go`），开机后存一次网络（`SetupNextWiFi`）。不改路由，流量直接走这块网卡；建不起来就照旧走 eth0 的移动数据。 |
 | `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |
 | 关机前 HOME（`sendHome`）、下载中记录与内核日志（`recordBeforeShutdown`）、下载盘释放 | 不做 | 关机只要 sync 后退出；这些是经典关机流程的附带步骤。 |
 | 带窗口开机 | 不做 | 窗口程序是 B6；这次一律按无头开，调用方要窗口时在返回里说明。 |

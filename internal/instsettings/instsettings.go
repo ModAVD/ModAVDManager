@@ -75,6 +75,7 @@ const (
 	KeyNextTranslator    = "guest.next_translator"
 	KeyNextBalloon       = "guest.next_balloon"
 	KeyNextMinitouch     = "guest.next_minitouch"
+	KeyNextWiFi          = "guest.next_wifi"
 	KeyNextAppRoot       = "guest.next_app_root"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
@@ -162,6 +163,7 @@ type Settings struct {
 	NextTranslator   string
 	NextBalloon      string
 	NextMinitouch    string
+	NextWiFi         string
 	NextHostComposer string
 	NextAppRoot      bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
@@ -408,6 +410,12 @@ var options = []option{
 		zh:    "Windows 新引擎的 Google Play 实例允许 adb shell 写入主屏触控设备，使 minitouch 触控正常工作。需要 KernelSU；SELinux 保持 Enforcing，普通应用及键盘、非主屏触控设备不受影响。改成 off 可恢复原版策略，下次冷启动生效。",
 		en:    "Allow adb shell to write only the primary touchscreen device on Windows new-engine Google Play instances so minitouch works. Requires KernelSU; SELinux stays enforcing, and apps, keyboards and secondary virtual touch devices remain unchanged. Set off to keep the stock policy at the next cold boot.",
 		field: func(s *Settings) any { return &s.NextMinitouch },
+	},
+	{
+		key: KeyNextWiFi, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "Windows 新引擎的 Google Play 实例在安卓里显示已连接 Wi-Fi，网速和移动数据一样，移动数据留作备用。需要 KernelSU。改成 off 后只有移动数据，下次冷启动生效。",
+		en:    "Google Play instances on the Windows new engine show a connected Wi-Fi network, as fast as mobile data, which stays as a fallback. Requires KernelSU. Set off for mobile data only at the next cold boot.",
+		field: func(s *Settings) any { return &s.NextWiFi },
 	},
 	{
 		key: KeyNextAppRoot, auto: "false",
@@ -1123,7 +1131,7 @@ func inTemplate(o option, k engine.Kind) bool {
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
 	case KeyNextTranslator:
 		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
-	case KeyNextKernelSU, KeyNextBalloon, KeyNextMinitouch, KeyNextAppRoot, KeyNextHostComposer:
+	case KeyNextKernelSU, KeyNextBalloon, KeyNextMinitouch, KeyNextWiFi, KeyNextAppRoot, KeyNextHostComposer:
 		return k == engine.Next
 	default:
 		return true

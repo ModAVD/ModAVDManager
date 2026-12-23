@@ -632,6 +632,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 		{"balloon off", "8", fix, "", false},
 		{"minitouch", "11", fix, "/modavd.zip", true},
 		{"minitouch on v8", "8", fix, "/modavd.zip", true},
+		{"wifi on v8", "8", fix, "/modavd.zip", true},
 		{"profile v11 defer", "11", fix, "/modavd.zip", true},
 		{"profile v11 stage", "11", fix, "", false},
 		{"profile v8 upgrades", "8", fix, "", false},
@@ -659,7 +660,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			f := &nextBootFake{}
-			if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" ||
+			if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" || tc.name == "wifi on v8" ||
 				tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 				markNextBalloonSupported(t, m)
 			}
@@ -671,7 +672,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
 					fmt.Fprintln(out, "installed\nprintk=7")
-					if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" ||
+					if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" || tc.name == "wifi on v8" ||
 						tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 						fakeModuleProbe(out, orig, fix, tc.version)
 					} else if tc.version != "" {
@@ -693,10 +694,12 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 			settings := instsettings.Defaults()
 			if tc.name == "balloon off" || tc.name == "profile v8 upgrades" {
 				settings.NextBalloon = "off"
-				settings.NextMinitouch = "off"
+				settings.NextMinitouch, settings.NextWiFi = "off", "off"
 			} else if tc.name == "minitouch on v8" {
 				settings.NextBalloon = "off"
-				settings.NextMinitouch = "on"
+				settings.NextMinitouch, settings.NextWiFi = "on", "off"
+			} else if tc.name == "wifi on v8" {
+				settings.NextBalloon, settings.NextMinitouch = "off", "off"
 			}
 			got, err := m.afterBoot(ctx, in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 			if tc.name == "balloon off" {

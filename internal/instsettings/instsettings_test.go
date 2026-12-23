@@ -30,7 +30,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -233,7 +233,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -448,6 +448,7 @@ func TestSummary(t *testing.T) {
 		"guest.next_translator = auto（" + translatorAuto.name + "）",
 		"guest.next_balloon = auto（开）",
 		"guest.next_minitouch = auto（开）",
+		"guest.next_wifi = auto（开）",
 		"guest.next_app_root = auto（关）",
 		"guest.launch_prefetch = auto（开）",
 		"guest.bake_lib_patches = auto（开）",
@@ -1783,6 +1784,29 @@ func TestNextBalloonSetting(t *testing.T) {
 		!strings.Contains(next, "# next_balloon = \"auto\"   # auto | on | off") ||
 		!strings.Contains(next, "气球设备") || !strings.Contains(next, "balloon device") {
 		t.Fatal("wrong balloon template")
+	}
+}
+
+func TestNextWiFiSetting(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		value, want string
+		source      Source
+	}{
+		{"auto", "on", Auto},
+		{"on", "on", File},
+		{"off", "off", File},
+		{"bad", "on", Auto},
+	} {
+		write(t, dir, "[guest]\nnext_wifi = \""+tc.value+"\"\n")
+		s, warnings := Load(dir, noEnv)
+		if s.NextWiFi != tc.want || s.Source(KeyNextWiFi) != tc.source || (len(warnings) != 0) != (tc.value == "bad") {
+			t.Errorf("%s: %+v %v", tc.value, s, warnings)
+		}
+	}
+	if strings.Contains(string(Template(engine.Classic)), "next_wifi") ||
+		!strings.Contains(string(Template(engine.Next)), "# next_wifi = \"auto\"   # auto | on | off") {
+		t.Fatal("wrong next_wifi template")
 	}
 }
 

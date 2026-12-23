@@ -59,7 +59,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
 	} else if inst.NextPlay() {
 		ksu := trace.Begin("kernel-su")
-		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts, settings.NextBalloon != "off", settings.NextMinitouch != "off")
+		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts, settings.NextBalloon != "off", settings.NextMinitouch != "off" || settings.NextWiFi != "off")
 		ksu.Finish(err)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -125,6 +125,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			m.checkBootModel(ctx, inst)
 		}
 		r.nextServices = boot.services
+		if inst.Engine.Runtime().Process == engine.WindowsNextProcess && settings.NextWiFi != "off" {
+			trace.Run("wifi", func() { m.guestTune().SetupNextWiFi(ctx, i) })
+		}
 	}
 	// Before the setup, which then runs at the raised priority too.
 	trace.Run("host-scheduling", func() { m.tuneNextHost(inst, p, running, logPath, settings) })

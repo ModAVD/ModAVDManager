@@ -6,7 +6,7 @@
 
 - [service.go](service.go) / [helpers.go](helpers.go)：`Service` 依赖注入定义与通用辅助函数。
 - [kernelsu.go](kernelsu.go) / [kernelsu_proof.go](kernelsu_proof.go)：经典引擎 KernelSU 的启用、清除及 ramdisk 证明校验。
-- [kernelsu_next.go](kernelsu_next.go) / [kernelsu_next_bridge.go](kernelsu_next_bridge.go) / [kernelsu_next_libs.go](kernelsu_next_libs.go) / [kernelsu_next_bridge.sh](kernelsu_next_bridge.sh) / [minitouch.go](minitouch.go)：Next 引擎模块构建、执行桥脚本、主屏触控 SELinux 策略与原生库载荷管理。
+- [kernelsu_next.go](kernelsu_next.go) / [kernelsu_next_bridge.go](kernelsu_next_bridge.go) / [kernelsu_next_libs.go](kernelsu_next_libs.go) / [kernelsu_next_bridge.sh](kernelsu_next_bridge.sh) / [minitouch.go](minitouch.go) / [wifi.go](wifi.go)：Next 引擎模块构建、执行桥脚本、主屏触控 SELinux 策略、用第二块网卡建 Wi-Fi 与原生库载荷管理。
 - [digitalis.go](digitalis.go) / [digitalis_guest.go](digitalis_guest.go)：Digitalis 组件校验，Linux 的可选模块。[digitalis_play.go](digitalis_play.go) / [digitalis_play_postfs.sh](digitalis_play_postfs.sh)：Windows 的模块、挂载和开机后探测；选哪个转译层、退回和记录在根包 [translator.go](../translator.go)。
 - [stock_linker.go](stock_linker.go) 为 Linux Next 单独打包和校验 linker64 符号别名模块，按本次启动参数决定是否挂载，并在 zygote64 的挂载命名空间里核对哈希。
 
