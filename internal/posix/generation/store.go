@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -266,18 +265,6 @@ func hasRecords(fd int) (bool, error) {
 }
 
 const directoryFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
-
-// macOS exposes its temporary directories via these system aliases.
-// Walk the fixed physical paths, never a caller-supplied link target.
-func physicalAncestor(path string) string {
-	if runtime.GOOS == "darwin" {
-		root, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
-		if root == "var" || root == "tmp" {
-			return "/private" + path
-		}
-	}
-	return path
-}
 
 // Walk existing components too: O_NOFOLLOW on the last component alone
 // would accept a link higher up. System parents need not be user-owned.
