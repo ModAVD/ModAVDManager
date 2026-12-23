@@ -356,7 +356,7 @@ func opsFor(k engine.Kind) engineOps
 | 应用保活 | Google Play + KernelSU，冷启动生效 | 维持新引擎原有默认行为（保活）。只有明确关闭保活后，模块才以 shell 身份启动后台清理脚本。 |
 | 宿主 logcat 采集（`ensureLogcat`） | 做（普通开机即开，不依赖 KernelSU） | 沿用经典的独立采集进程、256 MiB 换行切分、每台关闭分段留 10 份与 `logs\` 1 GiB 上限；adb 重新登记后自动恢复。 |
 | 诊断模式 | Google Play + KernelSU，支持运行中切换 | 宿主调整已有 logd 的缓冲区、扩展到 kernel 与 dmesg 并使用 4 GiB / 30 天保留；关闭后切回上面的普通采集，不停掉采集。无模块载荷或冷启动要求。 |
-| 时钟源（`recordClocksource`） | 不做 | 经典调优步骤。 |
+| 时钟源（`recordNextClocksource`） | 做（只在 Windows 上） | 开机带 `tsc=nowatchdog`（`-append`，各种镜像都带），开机后记下时钟源，不是 tsc 就警告。有 root 时读 sysfs、存 `dmesg`；没有 root 时 SELinux 可能不让读，改取模拟器日志里客体内核的输出（`-show-kernel`）。 |
 | 宿主调度调优（`tuneNextHost`） | 做（只在 Windows 上；优先级和进程节流上机验证过，X3D 绑核没有） | 和经典同一套 `hostsched`：优先级、X3D 绑核、进程节流，对象是认领到的 `qemu-system-x86_64.exe`，不是启动程序；每次完成的开机都做，接管的也做。引擎自己开机时就关了进程节流（`System::DisableAppNap`），`qos_boost = false` 时交还给系统；优先级和绑核引擎不管。 |
 | 空闲状态表、idlepoll（`sync_io`、`setupIdlepoll`） | 不做（先测） | `ioeventfd=off` 引擎自己总带（`VirtioIoeventfdConfig`）；空闲状态表和忙等循环在新引擎上的收益没测过。 |
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |

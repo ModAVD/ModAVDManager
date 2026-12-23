@@ -3,16 +3,21 @@
 package emu
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"modavd/internal/emu/diag"
 	"modavd/internal/emu/hostsched"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
+	"modavd/internal/logx"
 	"modavd/internal/win"
 )
 
@@ -30,7 +35,7 @@ func recordNextTune(t *testing.T) *[]string {
 }
 
 // What every completed boot of the new engine gets as a classic one does (ModAVD/ModAVD#821): its qemu tuned on the
-// host. A first boot, a later one, a take-over and a boot without root alike; without the process there is nothing to tune.
+// host, the clock source recorded. A first boot, a later one, a take-over and a boot without root alike; without the process there is nothing to tune.
 func TestAfterBootNextEveryBoot(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -47,7 +52,8 @@ func TestAfterBootNextEveryBoot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)
-			m := New(r, nil)
+			var log []string
+			m := New(r, logx.New(func(_ logx.Level, msg string) { log = append(log, msg) }))
 			noQemuProcesses(t)
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			i := inst.Index
@@ -64,10 +70,17 @@ func TestAfterBootNextEveryBoot(t *testing.T) {
 			}
 			tuned := recordNextTune(t)
 			f := &nextBootFake{}
-			m.ADB.Exec = f.exec
+			m.ADB.Exec = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+				if strings.Contains(strings.Join(args, " "), "current_clocksource") {
+					fmt.Fprint(stdout, "tsc\n---\ntsc hpet acpi_pm\n---\nx86_64\n")
+				}
+				return f.exec(ctx, args, stdout, stderr)
+			}
 			s := instsettings.Defaults()
+			clock := diag.ClocksourceScript
 			if tc.noRoot {
 				s.NextKernelSU = "off"
+				clock = diag.NextClocksourceScript
 			}
 			logPath := filepath.Join(r.LogsDir(), "mas_boot.log")
 			if _, err := m.afterBoot(t.Context(), inst, s, tc.mode, "", time.Time{}, logPath, "", &progressor{}); err != nil {
@@ -84,11 +97,20 @@ func TestAfterBootNextEveryBoot(t *testing.T) {
 			if !slices.Equal(*tuned, want) {
 				t.Errorf("host scheduling: %q, want %q", *tuned, want)
 			}
+			if n := f.countExact(clock); n != 1 {
+				t.Errorf("clock source read %d times, want 1: %q", n, f.cmds)
+			}
+			if b, err := os.ReadFile(m.clocksourcePath(i)); err != nil || !strings.Contains(string(b), `"clocksource":"tsc"`) {
+				t.Errorf("clock source record: %s, %v", b, err)
+			}
+			if !slices.ContainsFunc(log, func(line string) bool { return strings.Contains(line, "客体时钟源: tsc") }) {
+				t.Errorf("clock source not logged: %q", log)
+			}
 		})
 	}
 }
 
-// A boot that ends in a KernelSU restart is not tuned: the next one is.
+// A boot that ends in a KernelSU restart is not tuned and not recorded: the next one is.
 func TestAfterBootNextRestartSkipsHostSteps(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	m := New(r, nil)
@@ -103,8 +125,8 @@ func TestAfterBootNextRestartSkipsHostSteps(t *testing.T) {
 	if err != nil || !ab.nextRestart {
 		t.Fatalf("%+v, %v", ab, err)
 	}
-	if len(*tuned) != 0 {
-		t.Errorf("restart boot: tuned %q", *tuned)
+	if len(*tuned) != 0 || f.count("clocksource") != 0 {
+		t.Errorf("restart boot: tuned %q, commands %q", *tuned, f.cmds)
 	}
 }
 

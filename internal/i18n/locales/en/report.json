@@ -401,6 +401,7 @@
   "无法读取宿主存储信息": "Could not read host storage information",
   "日志目录无法完整读取": null,
   "时钟源不是 tsc 时存的客体内核日志（*-clocksource.txt）：取了 %d 份，%s：%s": null,
+  "时钟源（最近一次开机，%s 取自模拟器日志里的内核输出）：": null,
   "时钟源（最近一次开机，%s 读）：": null,
   "明日方舟启动记录（按 logcat 归类）": "Arknights starts (classified from logcat)",
   "明日方舟（B 服）": null,

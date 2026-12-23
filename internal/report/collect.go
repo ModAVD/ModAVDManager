@@ -995,6 +995,7 @@ func clocksourceLine(avdDir, name string) string {
 		X86         bool   `json:"x86"`
 		KernelLog   string `json:"kernel_log"`
 		Error       string `json:"error"`
+		Console     bool   `json:"console"`
 	}
 	if json.Unmarshal(b, &rec) != nil || rec.At == "" {
 		return ""
@@ -1004,6 +1005,9 @@ func clocksourceLine(avdDir, name string) string {
 		at = t.Local().Format("2006-01-02 15:04:05")
 	}
 	line := fmt.Sprintf("时钟源（最近一次开机，%s 读）：", at)
+	if rec.Console { // a new-engine guest that did not tell (no root): see emu/diag/clocksource.go
+		line = fmt.Sprintf("时钟源（最近一次开机，%s 取自模拟器日志里的内核输出）：", at)
+	}
 	switch {
 	case rec.Clocksource == "":
 		return line + "读不到"

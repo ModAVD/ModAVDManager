@@ -503,6 +503,9 @@ func (m *Manager) recordBeforeShutdown(i int, budget time.Duration, run func(com
 func (m *Manager) recordClocksource(ctx context.Context, inst *avd.Instance) {
 	m.diagService().RecordClocksource(ctx, inst)
 }
+func (m *Manager) recordNextClocksource(ctx context.Context, inst *avd.Instance, rooted bool, emulatorLog string) {
+	m.diagService().RecordNextClocksource(ctx, inst, rooted, emulatorLog)
+}
 func (m *Manager) clocksourcePath(i int) string { return m.diagService().ClocksourcePath(i) }
 
 func logTail(path string, n int) string { return emudiag.LogTail(path, n) }
