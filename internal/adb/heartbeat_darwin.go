@@ -40,8 +40,6 @@ import "C"
 
 import (
 	"context"
-	"encoding/binary"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -60,14 +58,11 @@ const heartbeatCommand = "shell,v2,raw:while cat /proc/sys/kernel/random/boot_id
 
 // Read one complete boot ID, leaving the stream at a v2 frame boundary.
 func firstBeat(r io.Reader, boot string) bool {
-	var header [5]byte
 	var line [37]byte
 	for offset := 0; offset < len(line); {
-		if _, err := io.ReadFull(r, header[:]); err != nil || header[0] != 1 {
-			return false
-		}
-		n := int(binary.LittleEndian.Uint32(header[1:]))
-		if n <= 0 || n > len(line)-offset {
+		channel, size, err := shellHeader(r)
+		n := int(size)
+		if err != nil || channel != 1 || n <= 0 || n > len(line)-offset {
 			return false
 		}
 		if _, err := io.ReadFull(r, line[offset:offset+n]); err != nil {
@@ -79,20 +74,15 @@ func firstBeat(r io.Reader, boot string) bool {
 }
 
 func heartbeatRequest(conn net.Conn, service string) bool {
-	if _, err := fmt.Fprintf(conn, "%04x%s", len(service), service); err != nil {
-		return false
-	}
-	var code [4]byte
-	_, err := io.ReadFull(conn, code[:])
-	return err == nil && string(code[:]) == "OKAY"
+	status, err := adbRequestStatus(conn, service)
+	return err == nil && status == "OKAY"
 }
 
 func heartbeatDial(ctx context.Context, port int, owned func() bool) (*net.TCPConn, error) {
-	if port < 1024 || port == 5037 || port > 65535 || !owned() {
+	if port < 1024 || !privateADBPort(port) || !owned() {
 		return nil, nextIdentityError()
 	}
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	c, err := dialPrivateADB(ctx, port)
 	if err != nil {
 		return nil, nextIdentityError()
 	}
@@ -104,7 +94,7 @@ func heartbeatDial(ctx context.Context, port int, owned func() bool) (*net.TCPCo
 		c.Close()
 		return nil, nextIdentityError()
 	}
-	return c.(*net.TCPConn), nil
+	return c, nil
 }
 
 func transportID(rows, serial string) string {

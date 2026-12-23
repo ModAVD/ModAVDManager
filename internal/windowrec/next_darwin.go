@@ -3,62 +3,32 @@
 package windowrec
 
 import (
-	"bytes"
-	"encoding/json"
-	"os"
-	"path/filepath"
-
+	"modavd/internal/host"
+	"modavd/internal/macos"
 	"modavd/internal/root"
 )
 
-// DecodeNext accepts only v1 records published by WriteNext. A canonical
-// round trip rejects duplicate keys, unrelated fields and ambiguous IDs.
-// The older Windows and Linux formats still use Read.
+// DecodeNext accepts v1 fields in any order, exactly once. The older
+// Windows and Linux formats still use Read.
 func DecodeNext(data []byte) (Record, bool) {
-	if len(data) > 1024 {
+	var r Record
+	if len(data) > 1024 || !macos.DecodeDisplayFields(data, map[string]any{
+		"pid": &r.PID, "created": &r.Created, "engine": &r.Engine,
+		"window_session_id": &r.WindowSessionID, "rendezvous": &r.Rendezvous,
+		"launch_id": &r.LaunchID, "boot_id": &r.BootID, "state": &r.State,
+		"protocol": &r.Protocol, "grant_request_id": &r.GrantRequestID,
+		"qemu_pid": &r.QemuPID, "qemu_created": &r.QemuCreated,
+	}) || r.PID == 0 || r.Created == 0 || r.Protocol != macos.DisplayProtocol || r.Engine != "next" ||
+		r.QemuPID == 0 || r.QemuCreated == 0 || r.LaunchID == "" || r.BootID == "" ||
+		!macos.ValidDisplayID(r.WindowSessionID) || !macos.ValidDisplayID(r.GrantRequestID) ||
+		!macos.ValidRendezvous(r.Rendezvous) || (r.State != "pending" && r.State != "granted" && r.State != "active") {
 		return Record{}, false
 	}
-	var rec Record
-	if json.Unmarshal(data, &rec) != nil || rec.PID == 0 || rec.Created == 0 || rec.Protocol != 1 {
-		return Record{}, false
-	}
-	canonical, err := json.Marshal(rec)
-	if err != nil || !bytes.Equal(data, canonical) {
-		return Record{}, false
-	}
-	return rec, true
+	return r, true
 }
 
 // WriteNext publishes a private record and syncs the directory before
 // allowing Commit. The caller serializes replacements per instance.
 func WriteNext(r *root.Root, i int, rec Record) error {
-	path := Path(r, i)
-	data, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".window-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return host.WritePrivateJSON(Path(r, i), rec)
 }

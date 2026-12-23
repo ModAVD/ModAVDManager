@@ -3,8 +3,10 @@
 package cli
 
 import (
+	"bytes"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -65,5 +67,36 @@ func TestMacMissingDisplayStaysHeadless(t *testing.T) {
 		if entry := entryOf(findCommand("start")); strings.Contains(entry.Usage, "--window") {
 			t.Fatal("unavailable window advertised")
 		}
+	}
+}
+
+func TestMacDisplayArguments(t *testing.T) {
+	t.Setenv("MODAVD_NEXT_DISPLAY", "")
+	for _, tc := range []struct{ action, want string }{
+		{"wrong", "detach"}, {"DETACH", "unsupported"},
+	} {
+		var out, diagnostics bytes.Buffer
+		code := run(t.Context(), []string{"--root", t.TempDir(), "--json", "window", "0", tc.action},
+			strings.NewReader(""), &out, &diagnostics, defaultDeps())
+		if code == 0 || !strings.Contains(out.String(), tc.want) {
+			t.Fatalf("%s: %d %s %s", tc.action, code, out.String(), diagnostics.String())
+		}
+	}
+}
+
+func TestMacHelpBindingScope(t *testing.T) {
+	calls := 0
+	display := sync.OnceValue(func() bool { calls++; return false })
+	for _, name := range []string{"stop", "create", "components", "status", "list"} {
+		commandHelp(findCommand(name), display)
+	}
+	if calls != 0 {
+		t.Fatal("probed display on unrelated help")
+	}
+	for _, name := range []string{"start", "window", "play"} {
+		commandHelp(findCommand(name), display)
+	}
+	if calls != 1 {
+		t.Fatal("binding was not scoped to one help operation")
 	}
 }

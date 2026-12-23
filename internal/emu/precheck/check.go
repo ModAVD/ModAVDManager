@@ -871,7 +871,7 @@ func (c *Checker) accelerationCheckItem(ctx context.Context, useCache bool, k en
 			advice := root.NextPackageAdvice
 			if root.CurrentPlatform().Linux() {
 				advice = root.LinuxSDKAdvice
-			} else if spec.Process == engine.DarwinNextProcess {
+			} else if spec.Window == engine.WindowNone {
 				advice = root.MacOSNextProgramAdvice
 			}
 			return CheckItem{

@@ -32,7 +32,11 @@
 
 ## macOS 独立窗口
 
-Apple Silicon 原生 cgo 构建可以显式绑定 Core 的 `NextDisplay.app`。将 `MODAVD_NEXT_DISPLAY` 设为相对于 CLI 程序目录的包名或子路径。未绑定、缺包或验签失败时保留无头模式。正式签名要求同一团队的 Developer ID Application，CLI 与窗口标识依次为 `org.modavd.manager.cli`、`org.modavd.NextDisplay.lab`。
+Apple Silicon 原生 cgo 构建可以显式绑定 Core 的 `NextDisplay.app`。将 `MODAVD_NEXT_DISPLAY` 设为相对于 CLI 程序目录的包名或子路径。未绑定、缺包或验签失败时保留无头模式。正式签名要求同一团队的 Developer ID Application，CLI 与窗口标识依次为 `org.modavd.cli`、`org.modavd.NextDisplay.lab`。
+
+引擎定义始终使用 `WindowNone` 启动无头进程。独立窗口由 Manager 在处理命令时检查绑定，帮助查询仅在本次调用内复用检查结果。执行窗口操作时严格校验应用签名，若要新建进程，在 Launch Services 执行前再确认仍是同一绑定。`list` 和 `status` 不扫描整个应用包，仍核验当前进程、租约和双向签名挑战。
+
+选定的工作区根可以是符号链接。启动前解析根路径，逐级创建并核对私有目录，拒绝根内的链接。发现记录所在的 `Library/Caches/TemporaryItems/avd/running` 及各级子目录由当前用户持有，权限为 0700。
 
 开发时，先在可信的隔离根中完成两个产物的 ad-hoc 签名，再从两者所在的程序目录运行以下示例。清单保存在系统用户临时根的 `mv.peer.<label>`，仅本人可读写。每次重新构建后需要重新生成。只传短标签，禁止把摘要、令牌或路径用作标签。
 
@@ -63,11 +67,13 @@ PYTHON
 
 | 调用 | 行为和结果 |
 | --- | --- |
-| `start <i> --window` | 无头启动或接管，验证进程、租约、开机 ID 与发现记录，再通过 NSWorkspace 打开窗口。已有授权时只查询和激活。成功时 `data.instance.window=true`，`window_pid` 是窗口进程。 |
+| `start <i> --window` | 无头启动或接管，先核对进程、租约、开机 ID 和首条心跳，再通过 NSWorkspace 打开窗口。已有授权时只查询和激活。直接用本轮授权回执返回启动结果。成功时 `data.instance.window=true`，`window_pid` 是窗口进程。 |
 | `start <i> --headless` | 保持原有无头启动方式，不关闭已有窗口。 |
-| `status <i>`、`list` | 读取 `data.window` 或 `data.instances[].window`。值表示当前开机有可核验的活动授权，暂时隐藏仍为真。 |
+| `status <i>`、`list` | 读取 `data.window` 或 `data.instances[].window`。值表示当前开机有可核验的活动授权，暂时隐藏或画面重连时，只要授权和心跳仍有效，值就保持为真。重连时暂停新输入直到收到新首帧。 |
 | `window <i> show\|hide\|detach` | 显示或新开、暂时隐藏、关闭窗口。关窗和分离都不关机。 |
 | `start <i> --window --launch <包名>`、`play <i> <包名> [--wait]` | 在 `Active` 后才打开应用。`play` 单独报告客体应用的 `data.game.window`，值为 `drawn`、`timeout` 或 `unavailable`。 |
 | `stop <i>` | 先向匹配会话发 `Revoke`。失联时跳过，继续原有核验和同步流程。仍禁用 `--force`。 |
+
+首次交接后，窗口立即回复 `Preparing`。Manager 通过 `Status` 等待 `Ready`，持久化授权后再提交。等待首帧期间仍可撤权。交接前失败会放弃本次启动并清理匹配的未发送记录，可立即重试。回执丢失时查询原会话，绝不重发凭据。若窗口被强制终止，重挂或停止时只回收与同一次开机匹配且经核验已无人使用的端点和输入锁。
 
 `window_protocol=1` 使用私有 Unix socket，每次连接都用审计令牌和代码签名双向鉴权。首次交接只发送一次凭据和一个只读心跳 FD。控制进程退出后，独立的 `/bin/cat -u` 只转发固定的开机 ID 输出流。输入按进程和开机标识隔离，断流或 3 秒无有效心跳时关闭窗口。需要保留清单供后续命令验证。所有会话关闭后删除自己创建的清单并取消两个环境变量。

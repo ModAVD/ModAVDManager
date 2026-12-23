@@ -46,7 +46,7 @@ var setEmulatorWindowsVisible = host.SetEmulatorWindowsVisible
 // target (qemu for the classic engine, the window program for the new one), not looked up by title: the title is
 // going to change (ModAVD/ModAVD#58).
 func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*WindowResult, error) {
-	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+	if engine.Next.Runtime().UsesDisplaySession() {
 		if visible {
 			return m.nextDisplayVisible(ctx, i, "Reveal")
 		}
@@ -157,7 +157,7 @@ func (m *Manager) windowProcess() *emuwindow.ProcService {
 func (m *Manager) windowRecordPath(i int) string { return windowrec.Path(m.Root, i) }
 func (m *Manager) removeWindowRecord(i int)      { m.windowProcess().Remove(i) }
 func (m *Manager) windowProgramOf(i int, q *host.Process) (host.Process, bool) {
-	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+	if engine.Next.Runtime().UsesDisplaySession() {
 		if q != nil {
 			p, active, _ := m.nextDisplayTarget(i, *q)
 			return p, active
@@ -224,7 +224,7 @@ func (m *Manager) managedWindow(i int) bool {
 
 // A managed window has a separate close event from the QEMU process.
 func (m *Manager) bootWindowClosingFor(i int, q host.Process) bool {
-	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+	if engine.Next.Runtime().UsesDisplaySession() {
 		return false
 	}
 	if m.managedWindow(i) {
@@ -240,10 +240,6 @@ func (m *Manager) attachWindow(ctx context.Context, in *avd.Instance, q host.Pro
 	if in.Engine.Runtime().Window != engine.WindowManager {
 		return host.Process{}, false
 	}
-	if in.Engine.Runtime().Process == engine.DarwinNextProcess {
-		p, err := m.openNextDisplay(ctx, in.Index, q, "Activate")
-		return p, err == nil
-	}
 	return m.startWindowProgram(ctx, in, q)
 }
 
@@ -252,7 +248,7 @@ func (m *Manager) attachWindow(ctx context.Context, in *avd.Instance, q host.Pro
 // when that cannot be told.
 func (m *Manager) windowTargetOf(i int, p host.Process) (pid uint32, windowed, known bool) {
 	// The child of a headless Mac launcher has no -no-window argument.
-	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+	if engine.Next.Runtime().UsesDisplaySession() {
 		target, active, known := m.nextDisplayTarget(i, p)
 		return target.PID, active, known
 	}

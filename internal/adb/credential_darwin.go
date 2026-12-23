@@ -4,40 +4,20 @@ package adb
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
+
 	"modavd/internal/macos"
 	"modavd/internal/root"
 )
 
-// Walk downward from the selected workspace. Do not follow a replaced
-// component of HOME or rely on permissions checked before openat.
+// The configured workspace may be an alias. No component below it may be.
 func discoveryDirectory(r *root.Root) (int, error) {
-	path, err := filepath.Rel(r.Dir, NextDiscoveryDir(r))
-	if err != nil || !filepath.IsLocal(path) {
-		return -1, nextIdentityError()
-	}
-	fd, err := unix.Open(r.Dir, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	fd, err := r.OpenNextDiscovery()
 	if err != nil {
 		return -1, nextIdentityError()
-	}
-	for part := range strings.SplitSeq(path, "/") {
-		next, err := unix.Openat(fd, part, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
-		unix.Close(fd)
-		if err != nil {
-			return -1, nextIdentityError()
-		}
-		fd = next
-		var st unix.Stat_t
-		if unix.Fstat(fd, &st) != nil || st.Uid != uint32(os.Geteuid()) || st.Mode&0022 != 0 ||
-			(part != "runtime" && st.Mode&0077 != 0) {
-			unix.Close(fd)
-			return -1, nextIdentityError()
-		}
 	}
 	return fd, nil
 }
@@ -62,7 +42,7 @@ func credentialField(data []byte) []byte {
 		}
 		switch strings.ToLower(string(bytes.TrimSpace(key))) {
 		case "emulator.build":
-			if build || !bytes.Equal(value, []byte("17204250")) {
+			if build || !bytes.Equal(value, []byte(root.StockPreviewBuild)) {
 				return nil
 			}
 			build = true

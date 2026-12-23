@@ -69,60 +69,58 @@ type displayGrant struct {
 }
 
 func (g displayGrant) run(ctx context.Context, fresh bool, phase, reveal string) error {
-	initial := "Status"
+	cmd := "Status"
 	if fresh {
-		initial = "Attach"
+		cmd = "Attach"
 	}
-	state, err := g.call(initial)
-	for attempts := 0; ; attempts++ {
-		if err != nil || state == "Preparing" {
-			if errors.Is(err, macos.ErrStaleSession) || errors.Is(err, macos.ErrDisplayPeer) {
-				return err
-			}
-			for retry := 0; retry < 25; retry++ {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				state, err = g.call("Status")
-				if err == nil && state != "Preparing" || errors.Is(err, macos.ErrStaleSession) || errors.Is(err, macos.ErrDisplayPeer) {
-					break
-				}
-				if !sleepOrDone(ctx, 100*time.Millisecond) {
-					return ctx.Err()
-				}
-			}
-			if err != nil {
-				return err
-			}
-		}
-		if state == "Active" {
-			if phase == "pending" {
-				return macos.ErrStaleSession
-			}
-			if !fresh {
-				state, err = g.call(reveal)
-				if err != nil {
-					return err
-				}
-				if state != "Active" {
-					return macos.ErrDisplayControl
-				}
-			}
-			return g.publish("active")
-		}
-		if state != "Ready" || phase == "active" || attempts == 2 {
-			return macos.ErrDisplayControl
-		}
-		if err = g.publish("granted"); err != nil {
+	commits, failures := 0, 0
+	for {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		phase = "granted"
-		if ctx.Err() != nil {
-			return ctx.Err()
+		state, err := g.call(cmd)
+		if err != nil {
+			failures++
+			if errors.Is(err, macos.ErrStaleSession) || errors.Is(err, macos.ErrDisplayPeer) || failures >= 3 {
+				return err
+			}
+		} else {
+			failures = 0
+			switch state {
+			case "Active":
+				if phase == "pending" {
+					return macos.ErrStaleSession
+				}
+				if !fresh && commits == 0 {
+					active, err := g.call(reveal)
+					if err != nil {
+						return err
+					}
+					if active != "Active" {
+						return macos.ErrDisplayControl
+					}
+				}
+				return g.publish("active")
+			case "Ready":
+				if phase == "active" || commits >= 2 {
+					return macos.ErrDisplayControl
+				}
+				if err := g.publish("granted"); err != nil {
+					return err
+				}
+				phase, cmd = "granted", "Commit"
+				commits++
+				continue
+			case "Preparing":
+				// Healthy preparation uses the operation deadline, not a
+				// retry count. A lost receipt always reconciles via Status.
+			default:
+				return macos.ErrDisplayControl
+			}
 		}
-		state, err = g.call("Commit")
-		if err == nil && state == "Active" {
-			return g.publish("active")
+		cmd = "Status"
+		if !sleepOrDone(ctx, 100*time.Millisecond) {
+			return ctx.Err()
 		}
 	}
 }
@@ -132,39 +130,141 @@ func (m *Manager) displayLease(i int, q host.Process) (root.NextLease, bool) {
 	return l, err == nil && l.Phase == "ready" && isUUID(l.BootID) && l.QEMU == nextProcess(q)
 }
 
-func (m *Manager) reserveDisplay(ctx context.Context, d macos.Display, l root.NextLease) (windowRecord, bool, error) {
+// The caller holds the start lock throughout the handoff. The window lock
+// only protects journal mutations. A slow ADB or Launch Services call must
+// never prevent Stop from finding and revoking an existing holder.
+func (m *Manager) displayHolder(l root.NextLease) (windowRecord, error) {
 	i := l.Instance
-	lock, err := m.lock(ctx, i, "window", 12*time.Second, "正在打开窗口")
-	if err != nil {
-		return windowRecord{}, false, err
-	}
-	defer lock.Unlock()
 	if current, err := m.Root.ReadNextLease(i); err != nil || current != l || m.stopping(i) {
-		return windowRecord{}, false, macos.ErrStaleSession
+		return windowRecord{}, macos.ErrStaleSession
 	}
 	if rec, ok := m.readNextDisplay(i); ok {
 		if displayProcess(rec).Alive() {
 			if !displayMatches(rec, l) {
-				return windowRecord{}, false, macos.ErrStaleSession
+				return windowRecord{}, macos.ErrStaleSession
 			}
-			return rec, false, nil
+			return rec, nil
 		}
 	} else if _, err := os.Lstat(windowrec.Path(m.Root, i)); !errors.Is(err, os.ErrNotExist) {
 		// A damaged record cannot prove absence of an input holder.
-		return windowRecord{}, false, macos.ErrStaleSession
+		return windowRecord{}, macos.ErrStaleSession
 	}
-	rec := windowRecord{Engine: string(engine.Next), Protocol: macos.DisplayProtocol,
+	return windowRecord{}, nil
+}
+
+type displayReservation struct {
+	rec     windowRecord
+	offer   *macos.DisplayOffer
+	release func(bool)
+}
+
+type displayGuest interface {
+	GuestID(context.Context) (string, error)
+	Heartbeat(context.Context, string) (*os.File, error)
+	DisplayCredential() (int, []byte, error)
+}
+
+type launchDisplay func(context.Context, string) (host.Process, func(bool), error)
+
+// Only a matching lease identifies the files of a dead window.
+func retireDisplay(rec windowRecord, l root.NextLease) {
+	if displayMatches(rec, l) {
+		macos.RetireDisplay(displayProcess(rec), host.Process{PID: l.QEMU.PID, Created: l.QEMU.Created}, rec.Rendezvous)
+	}
+}
+
+func (m *Manager) reserveDisplay(ctx context.Context, l root.NextLease, session func() (displayGuest, error), launch launchDisplay) (r displayReservation, err error) {
+	if r.rec, err = m.displayHolder(l); err != nil || r.rec.PID != 0 {
+		return
+	}
+	// No new process or pending journal until all guest probes have passed.
+	guest, err := session()
+	if err != nil {
+		return r, err
+	}
+	if id, err := guest.GuestID(ctx); err != nil || id != l.BootID {
+		return r, nextLeaseBusy(l.Instance)
+	}
+	stream, err := guest.Heartbeat(ctx, l.BootID)
+	if err != nil {
+		return r, err
+	}
+	r.offer = &macos.DisplayOffer{
+		QEMU: host.Process{PID: l.QEMU.PID, Created: l.QEMU.Created}, Heartbeat: stream,
+		Credential: func() (int, []byte, error) {
+			if !m.currentDisplay(l, r.rec) {
+				return 0, nil, macos.ErrStaleSession
+			}
+			return guest.DisplayCredential()
+		},
+	}
+	defer func() {
+		if err != nil {
+			r.offer.Heartbeat.Close()
+			if r.release != nil {
+				r.release(true)
+			}
+		}
+	}()
+	if err = ctx.Err(); err != nil {
+		return
+	}
+	if m.stopping(l.Instance) {
+		return r, macos.ErrStaleSession
+	}
+	r.rec = windowRecord{Engine: string(engine.Next), Protocol: macos.DisplayProtocol,
 		QemuPID: l.QEMU.PID, QemuCreated: l.QEMU.Created, LaunchID: l.LaunchID, BootID: l.BootID,
 		Rendezvous: macos.DisplayID()[:16], WindowSessionID: macos.DisplayID(), GrantRequestID: macos.DisplayID(), State: "pending"}
-	p, err := d.Launch(ctx, rec.Rendezvous)
+	var p host.Process
+	p, r.release, err = launch(ctx, r.rec.Rendezvous)
 	if err != nil {
-		return windowRecord{}, false, err
+		return
 	}
-	rec.PID, rec.Created = p.PID, p.Created
-	if err = windowrec.WriteNext(m.Root, i, rec); err != nil {
-		return windowRecord{}, false, err
+	r.rec.PID, r.rec.Created = p.PID, p.Created
+	lock, err := m.lock(ctx, l.Instance, "window", 2*time.Second, "正在打开窗口")
+	if err != nil {
+		return
 	}
-	return rec, true, nil
+	defer lock.Unlock()
+	if err = ctx.Err(); err != nil {
+		return
+	}
+	current, err := m.displayHolder(l)
+	if err != nil {
+		return
+	}
+	if current.PID != 0 {
+		return r, macos.ErrStaleSession
+	}
+	if old, ok := m.readNextDisplay(l.Instance); ok {
+		retireDisplay(old, l)
+	}
+	if err = windowrec.WriteNext(m.Root, l.Instance, r.rec); err != nil {
+		// Rename may have succeeded even when the directory sync failed.
+		m.removePendingDisplay(l.Instance, r.rec)
+	}
+	return
+}
+
+// Only discard our own unoffered record, under the window lock.
+func (m *Manager) removePendingDisplay(i int, rec windowRecord) {
+	if current, ok := m.readNextDisplay(i); ok && current == rec && rec.State == "pending" {
+		_ = os.Remove(windowrec.Path(m.Root, i))
+	}
+}
+
+func (m *Manager) releaseDisplay(i int, r displayReservation) {
+	if r.offer == nil {
+		return
+	}
+	r.offer.Heartbeat.Close()
+	r.release(!r.offer.Sent)
+	if !r.offer.Sent {
+		if lock, ok, err := m.tryOperationLock(i, "window"); err == nil && ok {
+			defer lock.Unlock()
+			m.removePendingDisplay(i, r.rec)
+		}
+	}
 }
 
 func (m *Manager) currentDisplay(l root.NextLease, rec windowRecord) bool {
@@ -173,14 +273,20 @@ func (m *Manager) currentDisplay(l root.NextLease, rec windowRecord) bool {
 	return err == nil && current == l && ok && r == rec && !m.stopping(l.Instance) && displayProcess(rec).Alive()
 }
 
-func (m *Manager) openNextDisplay(ctx context.Context, i int, q host.Process, reveal string) (host.Process, error) {
-	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
-	defer cancel()
-	var none host.Process
+type nextDisplay = macos.Display
+
+func configuredNextDisplay() *nextDisplay {
 	d, err := macos.ConfiguredDisplay()
 	if err != nil {
-		return none, windowFailure(err)
+		return nil
 	}
+	return &d
+}
+
+func (m *Manager) openNextDisplay(ctx context.Context, i int, q host.Process, d nextDisplay, reveal string) (host.Process, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var none host.Process
 	l, ok := m.displayLease(i, q)
 	if !ok {
 		return none, nextLeaseBusy(i)
@@ -188,38 +294,25 @@ func (m *Manager) openNextDisplay(ctx context.Context, i int, q host.Process, re
 	if _, verified := adb.NextRuntimeOf(m.Root, q, i); !verified {
 		return none, nextLeaseBusy(i)
 	}
-	rec, fresh, err := m.reserveDisplay(ctx, d, l)
+
+	r, err := m.reserveDisplay(ctx, l, func() (displayGuest, error) {
+		return m.ADB.NextSession(ctx, i, q)
+	}, d.Launch)
 	if err != nil {
+		if r.offer == nil && !errors.Is(err, macos.ErrStaleSession) {
+			return none, err
+		}
 		return none, windowFailure(err)
 	}
-	var offer *macos.DisplayOffer
-	if fresh {
-		session, err := m.ADB.NextSession(ctx, i, q)
-		if err != nil {
-			return none, err
-		}
-		if id, err := session.GuestID(ctx); err != nil || id != l.BootID {
-			return none, nextLeaseBusy(i)
-		}
-		stream, err := session.Heartbeat(ctx, l.BootID)
-		if err != nil {
-			return none, err
-		}
-		defer stream.Close()
-		offer = &macos.DisplayOffer{QEMU: q, Heartbeat: stream, Credential: func() (int, []byte, error) {
-			if !m.currentDisplay(l, rec) {
-				return 0, nil, macos.ErrStaleSession
-			}
-			return session.DisplayCredential()
-		}}
-	}
+	defer m.releaseDisplay(i, r)
+	rec := r.rec
 	grant := displayGrant{
 		call: func(cmd string) (string, error) {
 			if !m.currentDisplay(l, rec) {
 				return "", macos.ErrStaleSession
 			}
 			if cmd == "Attach" {
-				return displayCommand(ctx, d, rec, cmd, offer)
+				return displayCommand(ctx, d, rec, cmd, r.offer)
 			}
 			return displayCommand(ctx, d, rec, cmd, nil)
 		},
@@ -238,11 +331,16 @@ func (m *Manager) openNextDisplay(ctx context.Context, i int, q host.Process, re
 			if _, valid := adb.NextRuntimeOf(m.Root, q, i); !valid {
 				return macos.ErrStaleSession
 			}
-			rec.State = state
-			return windowrec.WriteNext(m.Root, i, rec)
+			next := rec
+			next.State = state
+			if err := windowrec.WriteNext(m.Root, i, next); err != nil {
+				return err
+			}
+			rec = next
+			return nil
 		},
 	}
-	if err = grant.run(ctx, fresh, rec.State, reveal); err != nil {
+	if err = grant.run(ctx, r.offer != nil, rec.State, reveal); err != nil {
 		return none, windowFailure(err)
 	}
 	return displayProcess(rec), nil
@@ -257,13 +355,9 @@ func (m *Manager) nextDisplayTarget(i int, q host.Process) (host.Process, bool, 
 	if !ok || !displayMatches(rec, l) || rec.State == "pending" {
 		return host.Process{}, false, false
 	}
-	d, err := macos.ConfiguredDisplay()
-	if err != nil {
-		return host.Process{}, false, false
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	state, err := displayCommand(ctx, d, rec, "Status", nil)
+	state, err := macos.DisplayStatus(ctx, displayProcess(rec), rec.Rendezvous, macos.DisplayTarget{Session: rec.WindowSessionID, Launch: rec.LaunchID, Boot: rec.BootID})
 	if err != nil || state != "Active" {
 		return host.Process{}, false, err == nil
 	}
@@ -272,7 +366,7 @@ func (m *Manager) nextDisplayTarget(i int, q host.Process) (host.Process, bool, 
 
 // Stop owns the stop and lease locks. A missing, newer or unreachable
 // display is never a reason to signal a PID or to bypass guest sync.
-func (m *Manager) endNextDisplay(ctx context.Context, l root.NextLease, cmd string) (bool, error) {
+func (m *Manager) endNextDisplay(ctx context.Context, l root.NextLease, cmd string, d *nextDisplay) (bool, error) {
 	i := l.Instance
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -291,22 +385,30 @@ func (m *Manager) endNextDisplay(ctx context.Context, l root.NextLease, cmd stri
 	p := displayProcess(rec)
 	had := p.Alive()
 	if had {
-		d, err := macos.ConfiguredDisplay()
-		if err != nil {
-			return false, err
+		if d == nil {
+			d = configuredNextDisplay()
 		}
-		state, err := displayCommand(ctx, d, rec, cmd, nil)
+		if d == nil {
+			return false, macos.ErrDisplayBinding
+		}
+		state, err := displayCommand(ctx, *d, rec, cmd, nil)
 		if cmd == "Hide" {
 			return state == "Active", err
 		}
-		if err != nil && !p.Wait(250*time.Millisecond) {
-			return false, err
+		wait := 2 * time.Second
+		if err != nil {
+			wait = 250 * time.Millisecond
 		}
-		if !p.Wait(2 * time.Second) {
+		deadline, _ := ctx.Deadline()
+		if !p.Wait(max(0, min(wait, time.Until(deadline)))) {
+			if err != nil {
+				return false, err
+			}
 			return false, macos.ErrDisplayControl
 		}
 	}
 	if current, ok := m.readNextDisplay(i); ok && rec == current {
+		retireDisplay(rec, l)
 		if err := os.Remove(windowrec.Path(m.Root, i)); err != nil {
 			return had, err
 		}
@@ -315,7 +417,8 @@ func (m *Manager) endNextDisplay(ctx context.Context, l root.NextLease, cmd stri
 }
 
 func (m *Manager) nextDisplayVisible(ctx context.Context, i int, cmd string) (*WindowResult, error) {
-	if engine.Next.Runtime().Window != engine.WindowManager {
+	d := configuredNextDisplay()
+	if d == nil {
 		return nil, errs.New(errs.Unsupported, "当前平台暂不支持此操作")
 	}
 	if _, err := m.instance(i); err != nil {
@@ -339,7 +442,7 @@ func (m *Manager) nextDisplayVisible(ctx context.Context, i int, cmd string) (*W
 			return nil, windowFailure(err)
 		}
 		defer lock.Unlock()
-		if _, err = m.openNextDisplay(ctx, i, q, cmd); err != nil {
+		if _, err = m.openNextDisplay(ctx, i, q, *d, cmd); err != nil {
 			return nil, err
 		}
 		res.Windows = 1
@@ -348,7 +451,7 @@ func (m *Manager) nextDisplayVisible(ctx context.Context, i int, cmd string) (*W
 		if !ok {
 			return nil, nextLeaseBusy(i)
 		}
-		had, err := m.endNextDisplay(ctx, l, cmd)
+		had, err := m.endNextDisplay(ctx, l, cmd, d)
 		if err != nil {
 			return nil, windowFailure(err)
 		}

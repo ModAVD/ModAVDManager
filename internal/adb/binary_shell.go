@@ -22,8 +22,10 @@ type BinaryShell struct {
 	exited    bool
 }
 
+func privateADBPort(port int) bool { return port > 0 && port != 5037 && port <= 65535 }
+
 func OpenBinaryShell(ctx context.Context, port int, serial, command string) (*BinaryShell, error) {
-	if port <= 0 || port == 5037 || port > 65535 {
+	if !privateADBPort(port) {
 		return nil, fmt.Errorf("invalid private adb port %d", port)
 	}
 	service, emulator := strings.CutPrefix(serial, "emulator-")
@@ -38,8 +40,7 @@ func OpenBinaryShell(ctx context.Context, port int, serial, command string) (*Bi
 	if portErr != nil || devicePort == 0 {
 		return nil, fmt.Errorf("invalid adb endpoint %q", serial)
 	}
-	dial := net.Dialer{Timeout: 5 * time.Second}
-	c, err := dial.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	c, err := dialPrivateADB(ctx, port)
 	if err != nil {
 		return nil, err
 	}
@@ -53,19 +54,41 @@ func OpenBinaryShell(ctx context.Context, port int, serial, command string) (*Bi
 	return s, nil
 }
 
-func (s *BinaryShell) request(service string) error {
-	if len(service) > 65535 {
-		return fmt.Errorf("adb service too long")
+func dialPrivateADB(ctx context.Context, port int) (*net.TCPConn, error) {
+	if !privateADBPort(port) {
+		return nil, fmt.Errorf("invalid private adb port %d", port)
 	}
-	s.conn.SetDeadline(time.Now().Add(10 * time.Second))
-	if _, err := fmt.Fprintf(s.conn, "%04x%s", len(service), service); err != nil {
-		return err
+	dial := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dial.DialContext(ctx, "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return nil, err
+	}
+	return conn.(*net.TCPConn), nil
+}
+
+// The caller sets its own deadline and decides whether a FAIL diagnostic
+// is appropriate. The heartbeat never reads an arbitrary peer diagnostic.
+func adbRequestStatus(conn io.ReadWriter, service string) (string, error) {
+	if len(service) > 65535 {
+		return "", fmt.Errorf("adb service too long")
+	}
+	if _, err := fmt.Fprintf(conn, "%04x%s", len(service), service); err != nil {
+		return "", err
 	}
 	var status [4]byte
-	if _, err := io.ReadFull(s.conn, status[:]); err != nil {
+	if _, err := io.ReadFull(conn, status[:]); err != nil {
+		return "", err
+	}
+	return string(status[:]), nil
+}
+
+func (s *BinaryShell) request(service string) error {
+	s.conn.SetDeadline(time.Now().Add(10 * time.Second))
+	status, err := adbRequestStatus(s.conn, service)
+	if err != nil {
 		return err
 	}
-	switch string(status[:]) {
+	switch status {
 	case "OKAY":
 		return nil
 	case "FAIL":
@@ -88,6 +111,15 @@ func (s *BinaryShell) readFull(p []byte) error {
 	return err
 }
 
+func shellHeader(r io.Reader) (byte, uint32, error) {
+	var h [5]byte
+	_, err := io.ReadFull(r, h[:])
+	if err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	return h[0], binary.LittleEndian.Uint32(h[1:]), err
+}
+
 func (s *BinaryShell) Read(p []byte) (int, error) {
 	for !s.exited {
 		s.conn.SetReadDeadline(time.Now().Add(90 * time.Second))
@@ -99,15 +131,14 @@ func (s *BinaryShell) Read(p []byte) (int, error) {
 			}
 			return n, err
 		}
-		var h [5]byte
-		if err := s.readFull(h[:]); err != nil {
+		channel, n, err := shellHeader(s.conn)
+		if err != nil {
 			return 0, err
 		}
-		n := binary.LittleEndian.Uint32(h[1:])
 		if n > 1<<20 {
 			return 0, fmt.Errorf("adb shell frame: %d", n)
 		}
-		switch h[0] {
+		switch channel {
 		case 1:
 			s.remaining = n
 		case 2:
@@ -132,7 +163,7 @@ func (s *BinaryShell) Read(p []byte) (int, error) {
 				return 0, fmt.Errorf("adb shell exit %d: %s", b[0], s.stderr)
 			}
 		default:
-			return 0, fmt.Errorf("adb shell frame type %d", h[0])
+			return 0, fmt.Errorf("adb shell frame type %d", channel)
 		}
 	}
 	return 0, io.EOF

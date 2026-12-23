@@ -54,6 +54,7 @@ type DisplayOffer struct {
 	QEMU       Process
 	Heartbeat  *os.File
 	Credential func() (int, []byte, error)
+	Sent       bool // true once the complete offer was sent, even when the reply was lost
 }
 
 func DisplayID() string {
@@ -61,6 +62,9 @@ func DisplayID() string {
 	rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
+
+func ValidDisplayID(id string) bool  { return lowerHex(id, 32) }
+func ValidRendezvous(id string) bool { return lowerHex(id, 16) }
 
 func checkNode(dir int, name string, expected *unix.Stat_t) bool {
 	var st unix.Stat_t
@@ -112,13 +116,12 @@ func connectDisplay(ctx context.Context, p Process, key string, wait bool) (*net
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(8 * time.Second)
 	for {
 		if !p.Alive() {
 			return nil, ErrDisplayPeer
 		}
 		c, err := dialDisplay(ctx, root, key)
-		if !wait || err != errDisplayPending || time.Now().After(deadline) {
+		if !wait || err != errDisplayPending {
 			return c, err
 		}
 		select {
@@ -138,7 +141,7 @@ func displayPacket(r displayRequest) []byte {
 }
 
 func sendOffer(c *net.UnixConn, r displayRequest, offer *DisplayOffer, verify func() bool) error {
-	if offer == nil || offer.Heartbeat == nil || offer.Credential == nil || offer.QEMU.PID == 0 || offer.QEMU.Created == 0 {
+	if offer == nil || offer.Sent || offer.Heartbeat == nil || offer.Credential == nil || offer.QEMU.PID == 0 || offer.QEMU.Created == 0 {
 		return ErrDisplayControl
 	}
 	port, secret, err := offer.Credential()
@@ -175,7 +178,10 @@ func sendOffer(c *net.UnixConn, r displayRequest, offer *DisplayOffer, verify fu
 	binary.BigEndian.PutUint32(packet, uint32(len(packet)-4))
 	rights := unix.UnixRights(int(offer.Heartbeat.Fd()))
 	n, oob, err := c.WriteMsgUnix(packet, rights, nil)
-	if err != nil || n != len(packet) || oob != len(rights) {
+	if n == len(packet) && oob == len(rights) {
+		offer.Sent = true
+	}
+	if err != nil || !offer.Sent {
 		return ErrDisplayControl
 	}
 	return nil
@@ -190,6 +196,12 @@ func decodeReply(data []byte, reply *displayReply) bool {
 		"command": &reply.Command, "client_nonce": &reply.ClientNonce, "nonce": &reply.Nonce,
 		"state": &reply.State, "error": &reply.Error,
 	}
+	return DecodeDisplayFields(data, fields, "error") && reply.State != ""
+}
+
+// DecodeDisplayFields consumes exactly the given v1 object. The map belongs
+// to the caller for this decode only. Field order and whitespace are free.
+func DecodeDisplayFields(data []byte, fields map[string]any, optional ...string) bool {
 	d := json.NewDecoder(bytes.NewReader(data))
 	if open, err := d.Token(); err != nil || open != json.Delim('{') {
 		return false
@@ -202,8 +214,10 @@ func decodeReply(data []byte, reply *displayReply) bool {
 		}
 		delete(fields, key)
 	}
-	delete(fields, "error")
-	if close, err := d.Token(); err != nil || close != json.Delim('}') || len(fields) != 0 || reply.State == "" {
+	for _, key := range optional {
+		delete(fields, key)
+	}
+	if close, err := d.Token(); err != nil || close != json.Delim('}') || len(fields) != 0 {
 		return false
 	}
 	_, err := d.Token()
@@ -247,8 +261,11 @@ func readDisplayReply(c io.Reader, r displayRequest, challenge bool) (displayRep
 }
 
 func (d Display) Call(ctx context.Context, p Process, key string, t DisplayTarget, request, command string, offer *DisplayOffer) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 26*time.Second)
-	defer cancel()
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+	}
 	c, err := connectDisplay(ctx, p, key, command == "Attach")
 	if err != nil {
 		return "", err
@@ -256,8 +273,13 @@ func (d Display) Call(ctx context.Context, p Process, key string, t DisplayTarge
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
-	deadline, _ := ctx.Deadline()
-	if c.SetDeadline(minDeadline(deadline, 3*time.Second)) != nil {
+	// No reply waits for a first frame. The caller bounds the whole
+	// transaction, including listener startup and any Status polling.
+	deadline := time.Now().Add(3 * time.Second)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
+		deadline = dl
+	}
+	if c.SetDeadline(deadline) != nil {
 		return "", ErrDisplayControl
 	}
 	var peer auditIdentity
@@ -284,20 +306,9 @@ func (d Display) Call(ctx context.Context, p Process, key string, t DisplayTarge
 	} else if _, err = c.Write(displayPacket(r)); err != nil {
 		return "", ErrDisplayControl
 	}
-	if c.SetReadDeadline(deadline) != nil {
-		return "", ErrDisplayControl
-	}
 	reply, err := readDisplayReply(c, r, false)
 	if err != nil {
 		return "", err
 	}
 	return reply.State, nil
-}
-
-func minDeadline(t time.Time, after time.Duration) time.Time {
-	end := time.Now().Add(after)
-	if end.Before(t) {
-		return end
-	}
-	return t
 }

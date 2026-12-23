@@ -196,3 +196,51 @@ func TestW4HeartbeatFraming(t *testing.T) {
 		}
 	}
 }
+
+func TestW1DiscoveryFromWorkspaceAlias(t *testing.T) {
+	parent, workspace := t.TempDir(), t.TempDir()
+	alias := filepath.Join(parent, "独立 根")
+	if err := os.Symlink(workspace, alias); err != nil {
+		t.Fatal(err)
+	}
+	r, err := root.New(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.PrepareNextHome(); err != nil {
+		t.Fatal(err)
+	}
+	if fd, err := discoveryDirectory(r); err != nil {
+		t.Fatal(err)
+	} else {
+		unix.Close(fd)
+	}
+	dir := NextDiscoveryDir(r)
+	for p := dir; p != r.NextHome(); p = filepath.Dir(p) {
+		st, err := os.Lstat(p)
+		if err != nil || !st.IsDir() || st.Mode().Perm() != 0700 {
+			t.Fatal("non-private discovery path")
+		}
+	}
+	reject := func() {
+		t.Helper()
+		if fd, err := discoveryDirectory(r); err == nil {
+			unix.Close(fd)
+			t.Fatal("accepted unsafe discovery")
+		}
+		if r.PrepareNextHome() == nil {
+			t.Fatal("created inside unsafe discovery")
+		}
+	}
+	if err := os.Chmod(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(workspace, dir); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+}

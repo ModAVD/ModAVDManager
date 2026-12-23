@@ -10,13 +10,17 @@ import (
 	"modavd/internal/root"
 )
 
-func (*Manager) openNextDisplay(context.Context, int, host.Process, string) (host.Process, error) {
+type nextDisplay struct{}
+
+func configuredNextDisplay() *nextDisplay { return nil }
+
+func (*Manager) openNextDisplay(context.Context, int, host.Process, nextDisplay, string) (host.Process, error) {
 	return host.Process{}, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
 }
 func (*Manager) nextDisplayTarget(int, host.Process) (host.Process, bool, bool) {
 	return host.Process{}, false, true
 }
-func (*Manager) endNextDisplay(context.Context, root.NextLease, string) (bool, error) {
+func (*Manager) endNextDisplay(context.Context, root.NextLease, string, *nextDisplay) (bool, error) {
 	return false, nil
 }
 func (*Manager) nextDisplayVisible(context.Context, int, string) (*WindowResult, error) {

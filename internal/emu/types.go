@@ -340,6 +340,8 @@ type StartOptions struct {
 	bridgeBoot *bridgeBoot
 	// launchHeadless: set by Start for start: a launch is headless whatever Window says (a bridge prep boot).
 	launchHeadless bool
+	// A verified, operation-scoped binding. The Mac engine itself stays headless.
+	display *nextDisplay
 	// Launch: open this app once the instance is booted and set up, and report it in StartResult.App (the instance
 	// stays up when the app cannot be opened). nil: open nothing.
 	Launch *AppTarget

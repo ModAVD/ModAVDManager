@@ -119,14 +119,15 @@ func macRegistration(data []byte, r *root.Root, i int) (RuntimeFile, bool) {
 		return RuntimeFile{}, false
 	}
 	rt, ok := parseRuntimeFile(metadata)
+	return rt, ok && matchesRegistration(rt, r, i)
+}
+
+func matchesRegistration(rt RuntimeFile, r *root.Root, i int) bool {
 	port := r.Ports().Console(i)
 	// N11 puts the user-editable display title in avd.name. avd.id is
 	// the stable instance identity even when the user renames the guest.
-	if !ok || rt.AvdID != root.AvdName(i) || !samePath(rt.AvdDir, instanceDir(r, i)) ||
-		rt.Console != port || rt.Adb != port+1 || rt.Grpc != port+2 {
-		return RuntimeFile{}, false
-	}
-	return rt, true
+	return rt.AvdID == root.AvdName(i) && samePath(rt.AvdDir, instanceDir(r, i)) &&
+		rt.Console == port && rt.Adb == port+1 && rt.Grpc == port+2
 }
 
 // NextRegistrationClear also covers a lost lease. Never reuse an AVD with
@@ -165,7 +166,7 @@ func noOtherRegistration(r *root.Root, i int, except string) bool {
 		}
 		// An incomplete or conflicting record cannot prove that it names
 		// another instance. Wait for the publisher to finish.
-		if _, ok := macRegistration(metadata, r, other); !ok {
+		if !matchesRegistration(rt, r, other) {
 			return false
 		}
 	}

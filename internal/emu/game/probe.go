@@ -16,8 +16,11 @@ import (
 const foregroundProbe = `{ dumpsys activity activities && echo modavd-activity-complete; } |
   sed -n -E -e '/^modavd-activity-complete$/p' -e '/topResumedActivity=|mResumedActivity:/s/^/top: /p'`
 
+// P37 nests the draw state in a Surface line. Preserve the same allowlist
+// for all hosts and do not promote a hidden surface to a drawn window.
 const windowProbe = `{ dumpsys window windows && echo modavd-window-complete; } |
-  ` + surfaceFilter + `grep -E '^(modavd-window-complete$|[[:space:]]*(Window #[0-9]+ Window|mOwnerUid=|mAttrs=|ty=|mDrawState=|isOnScreen=|isVisible=))'`
+  sed -E 's/^[[:space:]]*Surface: shown=true[[:space:]]+mDrawState=/mDrawState=/' |
+  grep -E '^(modavd-window-complete$|[[:space:]]*(Window #[0-9]+ Window|mOwnerUid=|mAttrs=|ty=|mDrawState=|isOnScreen=|isVisible=))'`
 
 func drawnWindow(out, pkg string) bool {
 	var window, owner, app, drawn, onScreen, visible bool

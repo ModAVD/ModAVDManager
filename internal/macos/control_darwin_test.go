@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func testCodePin(t *testing.T) string {
@@ -236,5 +239,63 @@ func TestW3PrivateManifest(t *testing.T) {
 	}
 	if _, _, err = pins(key); err == nil {
 		t.Fatal("public manifest")
+	}
+}
+
+func TestW3RetireOnlyDeadDisplay(t *testing.T) {
+	l, key, dir := testDisplayEndpoint(t)
+	socket := filepath.Join(dir, "mv."+key, "w")
+	live, ok := FindProcess(uint32(os.Getpid()))
+	if !ok {
+		t.Fatal("self")
+	}
+	old := live
+	old.Created++
+	name := filepath.Join(dir, fmt.Sprintf("mv.input.%d.%d", live.PID, live.Created))
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal("private fixture")
+	}
+	defer os.Remove(name)
+	defer f.Close()
+	exists := func(path string) bool { _, err := os.Lstat(path); return err == nil }
+	RetireDisplay(old, live, key)
+	if !exists(socket) || !exists(name) {
+		t.Fatal("removed live listener")
+	}
+	l.Close()
+	RetireDisplay(live, live, key)
+	if !exists(socket) || !exists(name) {
+		t.Fatal("removed live process")
+	}
+	if unix.Flock(int(f.Fd()), unix.LOCK_EX) != nil {
+		t.Fatal("lock")
+	}
+	RetireDisplay(old, live, key)
+	if exists(filepath.Dir(socket)) || !exists(name) {
+		t.Fatalf("after ownership check: directory=%t socket=%t input lock=%t", exists(filepath.Dir(socket)), exists(socket), exists(name))
+	}
+	if unix.Flock(int(f.Fd()), unix.LOCK_UN) != nil {
+		t.Fatal("unlock")
+	}
+	RetireDisplay(old, live, key)
+	if exists(name) {
+		t.Fatal("orphan lock")
+	}
+}
+
+func TestW3RetireRejectsReplacedSocket(t *testing.T) {
+	l, key, dir := testDisplayEndpoint(t)
+	socket := filepath.Join(dir, "mv."+key, "w")
+	live, _ := FindProcess(uint32(os.Getpid()))
+	old := live
+	old.Created++
+	l.Close()
+	if os.Remove(socket) != nil || os.Symlink(dir, socket) != nil {
+		t.Fatal("swap")
+	}
+	RetireDisplay(old, live, key)
+	if st, err := os.Lstat(socket); err != nil || st.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("removed replacement")
 	}
 }

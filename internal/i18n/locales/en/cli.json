@@ -576,6 +576,7 @@
   "第二个参数只能是 install、uninstall、verify、restore、keep-current、recover-installer 或 keep-stock-installer，收到「%s」": "The second argument must be install, uninstall, verify, restore, keep-current, recover-installer, or keep-stock-installer. Got \"%s\".",
   "第二个参数只能是 on、off 或 status，收到「%s」": "The second argument must be on, off or status, got \"%s\"",
   "第二个参数只能是 on、off 或 test，收到「%s」": "The second argument must be on, off or test, got \"%s\"",
+  "第二个参数只能是 show、hide 或 detach，收到「%s」": "The second argument must be show, hide or detach, got \"%s\"",
   "第二个参数只能是 show 或 hide，收到「%s」": "The second argument must be show or hide, got \"%s\"",
   "第二个参数只能是 trim、info、compact 或 reclaim，收到「%s」": "the second argument must be trim, info, compact or reclaim, got \"%s\"",
   "等服务器回应（连接、TLS 握手、返回响应头）的上限，1–600，默认 20，超时换下一个镜像": "Limit for waiting for the server's response (connect, TLS handshake, response headers), 1-600, default 20; on timeout the next mirror is tried",

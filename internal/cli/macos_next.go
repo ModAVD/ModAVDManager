@@ -1,10 +1,6 @@
 package cli
 
-import (
-	"slices"
-
-	"modavd/internal/engine"
-)
+import "slices"
 
 func macComponentsHelp(flags []flagSpec) (string, []flagSpec) {
 	args := "[status [--engine next]] | source [auto|googledownloads_cn|tencent|google] | fetch [--engine next] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads]"
@@ -28,9 +24,7 @@ func macComponentsHelp(flags []flagSpec) (string, []flagSpec) {
 
 // Keep parsing unsupported switches so every caller gets a specific
 // explanation, but advertise only the capabilities of this installation.
-func macHeadlessHelp(entry *HelpEntry) {
-	macDisplayHelp(entry, engine.Next.Runtime().Window == engine.WindowManager)
-}
+const macWindowUsage = "modavd window <i> show|hide|detach"
 
 func macDisplayHelp(entry *HelpEntry, bound bool) {
 	if !bound && (entry.Name == "play" || entry.Name == "window") {
@@ -40,7 +34,7 @@ func macDisplayHelp(entry *HelpEntry, bound bool) {
 	}
 	switch entry.Name {
 	case "window":
-		entry.Usage = "modavd window <i> show|hide|detach"
+		entry.Usage = macWindowUsage
 		entry.Details = "show 显示或新开独立窗口，hide 暂时隐藏，detach 关闭窗口并保持实例运行。"
 	case "play":
 		entry.Summary = "带独立窗口启动游戏，按需等游戏退出"

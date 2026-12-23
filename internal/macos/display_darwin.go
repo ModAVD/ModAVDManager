@@ -9,7 +9,8 @@ package macos
 #include <limits.h>
 int mv_temporary_root(char *);
 int mv_display_valid(const char *, const char *, const char *);
-int mv_display_launch(const char *, const char *, const char *, uint64_t, int, uint64_t *);
+int mv_display_launch(const char *, const char *, const char *, int, uint64_t *, void **);
+void mv_display_finish(void *, uint64_t, int);
 int mv_display_peer(int, int, uint64_t, unsigned int, const char *, unsigned char *, int);
 */
 import "C"
@@ -21,8 +22,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 	"unsafe"
@@ -65,16 +66,11 @@ func userTemp() (string, error) {
 }
 
 func openDir(parent int, name string) (int, unix.Stat_t, error) {
-	var st unix.Stat_t
-	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		if err == unix.ENOENT {
-			return -1, st, errDisplayPending
-		}
-		return -1, st, ErrDisplayPath
+	fd, st, err := OpenPrivateDirAt(parent, name, false)
+	if err == unix.ENOENT {
+		return -1, st, errDisplayPending
 	}
-	if unix.Fstat(fd, &st) != nil || st.Uid != uint32(os.Geteuid()) || st.Mode != unix.S_IFDIR|0700 {
-		unix.Close(fd)
+	if err != nil {
 		return -1, st, ErrDisplayPath
 	}
 	return fd, st, nil
@@ -84,7 +80,7 @@ func pins(label string) (string, string, error) {
 	if label == "" {
 		return "", "", nil
 	}
-	if !lowerHex(label, 16) {
+	if !ValidRendezvous(label) {
 		return "", "", ErrDisplayBinding
 	}
 	root, err := userTemp()
@@ -149,39 +145,18 @@ func ConfiguredDisplay() (Display, error) {
 	return d, nil
 }
 
-// Runtime is also used by process polling. Cache only the capability hint,
-// keyed by the local pins and executable identity, never peer authentication.
-var availability struct {
-	sync.Mutex
-	display Display
-	manager string
-	file    os.FileInfo
-}
-
-func DisplayAvailable() bool {
-	d, manager, err := localDisplay()
+// DisplayStatus verifies the live holder in both directions. It does not
+// launch a bundle or grant access, so do not rescan the static app here.
+func DisplayStatus(ctx context.Context, p Process, key string, target DisplayTarget) (string, error) {
+	d, _, err := localDisplay()
 	if err != nil {
-		return false
+		return "", err
 	}
-	st, err := os.Lstat(filepath.Join(d.bundle, "Contents", "MacOS", "NextDisplay"))
-	if err != nil || !st.Mode().IsRegular() || st.Mode()&0111 == 0 {
-		return false
-	}
-	a := &availability
-	a.Lock()
-	defer a.Unlock()
-	if a.display == d && a.manager == manager && a.file != nil && os.SameFile(a.file, st) && a.file.ModTime() == st.ModTime() && a.file.Size() == st.Size() {
-		return true
-	}
-	if !displayValid(d.bundle, manager, d.pin) {
-		return false
-	}
-	a.display, a.manager, a.file = d, manager, st
-	return true
+	return d.Call(ctx, p, key, target, DisplayID(), "Status", nil)
 }
 
 func displayAddress(dir, key string) (string, error) {
-	if !lowerHex(key, 16) || !utf8.ValidString(dir) || strings.IndexByte(dir, 0) >= 0 {
+	if !ValidRendezvous(key) || !utf8.ValidString(dir) || strings.IndexByte(dir, 0) >= 0 {
 		return "", ErrDisplayPath
 	}
 	address := filepath.Join(dir, "mv."+key, "w")
@@ -191,40 +166,67 @@ func displayAddress(dir, key string) (string, error) {
 	return address, nil
 }
 
-func (d Display) Launch(ctx context.Context, key string) (Process, error) {
+// Launch returns a release function for the exact NSRunningApplication.
+// Call it once, passing true only if the offer never reached the listener.
+func (d Display) Launch(ctx context.Context, key string) (Process, func(bool), error) {
 	dir, err := userTemp()
 	if err != nil {
-		return Process{}, err
+		return Process{}, nil, err
 	}
 	if _, err = displayAddress(dir, key); err != nil {
-		return Process{}, err
+		return Process{}, nil, err
 	}
 	parent, _, err := openDir(unix.AT_FDCWD, dir)
 	if err != nil {
-		return Process{}, ErrDisplayPath
+		return Process{}, nil, ErrDisplayPath
 	}
 	defer unix.Close(parent)
 	var st unix.Stat_t
 	if unix.Fstatat(parent, "mv."+key, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
-		return Process{}, ErrDisplayPath
+		return Process{}, nil, ErrDisplayPath
+	}
+	// Boot may have taken minutes since the initial capability check.
+	// Revalidate immediately before executing a new bundle. Never change
+	// to a different binding or repeat this check for an Active receipt.
+	if current, err := ConfiguredDisplay(); err != nil || current != d {
+		return Process{}, nil, ErrDisplayBinding
 	}
 	timeout := 10 * time.Second
 	if dl, ok := ctx.Deadline(); ok {
 		timeout = min(timeout, time.Until(dl))
 	}
 	if ctx.Err() != nil || timeout < time.Millisecond {
-		return Process{}, context.DeadlineExceeded
+		return Process{}, nil, context.DeadlineExceeded
 	}
 	a, b, c := C.CString(d.bundle), C.CString(key), C.CString(d.manifest)
 	defer C.free(unsafe.Pointer(a))
 	defer C.free(unsafe.Pointer(b))
 	defer C.free(unsafe.Pointer(c))
 	var created C.uint64_t
-	pid := C.mv_display_launch(a, b, c, C.uint64_t(time.Now().UnixMicro()), C.int(timeout.Milliseconds()), &created)
-	if pid <= 0 || created == 0 {
-		return Process{}, ErrDisplayBinding
+	var handle unsafe.Pointer
+	pid := C.mv_display_launch(a, b, c, C.int(timeout.Milliseconds()), &created, &handle)
+	if pid <= 0 || created == 0 || handle == nil {
+		return Process{}, nil, ErrDisplayBinding
 	}
-	return Process{PID: uint32(pid), Created: uint64(created)}, nil
+	p := Process{PID: uint32(pid), Created: uint64(created)}
+	// The random rendezvous binds this launch even if the clock stepped
+	// during NSWorkspace startup. Never abandon another application.
+	args, err := p.CommandLine()
+	want := []string{"--listen", "--rendezvous", key}
+	if d.manifest != "" {
+		want = append(want, "--peer-manifest", d.manifest)
+	}
+	if err != nil || len(args) == 0 || !slices.Equal(args[1:], want) {
+		C.mv_display_finish(handle, created, 0)
+		return Process{}, nil, ErrDisplayBinding
+	}
+	return p, func(abandon bool) {
+		var cancel C.int
+		if abandon {
+			cancel = 1
+		}
+		C.mv_display_finish(handle, created, cancel)
+	}, nil
 }
 
 type auditIdentity [32]byte

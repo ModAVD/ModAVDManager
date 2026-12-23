@@ -197,8 +197,15 @@ func TestW4OfferOneReadOnlyRight(t *testing.T) {
 	value := []byte("synthetic")
 	offer := &DisplayOffer{QEMU: Process{PID: 3, Created: 1}, Heartbeat: f, Credential: func() (int, []byte, error) { return 65535, value, nil }}
 	r := displayRequest{Protocol: 1, Command: "Attach"}
-	if sendOffer(c, r, offer, func() bool { return true }) != nil || !bytes.Equal(value, make([]byte, len(value))) {
+	if sendOffer(c, r, offer, func() bool { return true }) != nil || !offer.Sent || !bytes.Equal(value, make([]byte, len(value))) {
 		t.Fatal("credential lifetime")
+	}
+	offer.Credential = func() (int, []byte, error) {
+		t.Fatal("read credential twice")
+		return 0, nil, ErrDisplayControl
+	}
+	if sendOffer(c, r, offer, func() bool { return true }) != ErrDisplayControl {
+		t.Fatal("repeated offer")
 	}
 	dst, oob := make([]byte, 1024), make([]byte, unix.CmsgSpace(8))
 	peer.SetReadDeadline(time.Now().Add(time.Second))

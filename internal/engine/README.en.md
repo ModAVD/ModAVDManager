@@ -32,7 +32,11 @@ In a portable test root, `sdk/emulator` supplies SDK tools and its sibling `sdk/
 
 ## Standalone display on macOS
 
-Native Apple silicon builds with cgo can opt into Core’s `NextDisplay.app`. Set `MODAVD_NEXT_DISPLAY` to the bundle name or a subpath relative to the CLI executable. The engine remains headless if the binding is absent, the bundle is missing or verification fails. Release mode requires Developer ID Application signatures from the same team and the respective identifiers `org.modavd.manager.cli` and `org.modavd.NextDisplay.lab`.
+Native Apple silicon builds with cgo can opt into Core’s `NextDisplay.app`. Set `MODAVD_NEXT_DISPLAY` to the bundle name or a subpath relative to the CLI executable. The engine remains headless if the binding is absent, the bundle is missing or verification fails. Release mode requires Developer ID Application signatures from the same team and the respective identifiers `org.modavd.cli` and `org.modavd.NextDisplay.lab`.
+
+The engine definition always starts a headless process with `WindowNone`. Manager checks the standalone display binding per operation. A help request shares one result across its entries. Window operations validate the signed bundle. Before launching a new process, Manager verifies that the same binding is still valid. Both `list` and `status` check the live process, lease and mutual signature challenge without scanning the whole bundle.
+
+The selected workspace root may be a symlink. Manager resolves the root, creates private directories before launch and rejects links below the root. The registration directory `Library/Caches/TemporaryItems/avd/running` and each component under the private home must belong to the current user and have mode 0700.
 
 For local development, ad-hoc sign both products in a trusted isolated workspace. Run this example from the program directory containing both products. It creates a private `mv.peer.<label>` in the system user temporary directory. Regenerate it after rebuilding. Pass only the short label. Keep digests, tokens and paths out of the label.
 
@@ -63,11 +67,13 @@ Pass the same bindings when `cmd/modavd-macos` invokes the CLI. In `--json help 
 
 | Command | Behavior and result |
 | --- | --- |
-| `start <i> --window` | Boot headlessly or adopt the running guest. Verify the process, lease, boot ID and discovery file before opening a new instance via NSWorkspace. Query and activate an existing grant. On success `data.instance.window=true` and `window_pid` identifies the display. |
+| `start <i> --window` | Boot headlessly or adopt the running guest. Verify the process, lease, boot ID and first heartbeat before opening a new instance via NSWorkspace. Query and activate an existing grant. Return the result using the authenticated receipt. On success `data.instance.window=true` and `window_pid` identifies the display. |
 | `start <i> --headless` | Preserve the headless boot flow and leave an existing display alone. |
-| `status <i>`, `list` | Read `data.window` or `data.instances[].window`. A verified active grant for this boot counts even when hidden. |
+| `status <i>`, `list` | Read `data.window` or `data.instances[].window`. A verified grant with a fresh heartbeat stays active while hidden or reconnecting video. New input waits for the first frame of the new stream. |
 | `window <i> show\|hide\|detach` | Reveal or attach, hide temporarily, or close the display. Closing or detaching leaves the guest running. |
 | `start <i> --window --launch <package>`, `play <i> <package> [--wait]` | Open the app only after `Active`. The separate `data.game.window` returned by `play` describes the guest app and can be `drawn`, `timeout` or `unavailable`. |
 | `stop <i>` | Send `Revoke` to the matching session if reachable. Continue with the existing verification and sync steps. The `--force` flag stays disabled. |
+
+The display replies to the initial handoff with `Preparing` immediately. Manager polls `Status` until `Ready` and persists the grant before committing. Revocation remains available while waiting for the first frame. A failure before handoff abandons only the new launch and its unsent record, so a retry can proceed immediately. A lost receipt triggers a query to the same session without resending credentials. After a forced exit, a new attachment or stop can reclaim verified, unused sockets and input locks for that boot.
 
 With `window_protocol=1`, each private Unix socket connection authenticates both peers by audit token and code signature. Credentials and one read-only heartbeat FD are transferred once. An independent `/bin/cat -u` forwards only the fixed boot ID output stream after the controller exits. Input is bound to one process and boot. EOF or three seconds without a valid heartbeat closes the display. Retain the manifest for further calls. After all sessions close, remove the manifest you created and unset both variables.

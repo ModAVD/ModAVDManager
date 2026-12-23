@@ -2,6 +2,4 @@
 
 package emu
 
-import "modavd/internal/engine"
-
-func GameSessionsSupported() bool { return engine.Next.Runtime().Window == engine.WindowManager }
+func GameSessionsSupported() bool { return configuredNextDisplay() != nil }

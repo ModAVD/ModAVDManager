@@ -107,18 +107,18 @@ func (m *Manager) Info(ctx context.Context, i int) (*InstanceInfo, error) {
 // instanceInfo builds the InstanceInfo of in. p is its qemu process when running. booted, when not nil, is the
 // already known boot state (skips the getprop).
 func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool) InstanceInfo {
-	return m.instanceInfoSnapshot(ctx, in, p, booted, false)
+	return m.instanceInfoSnapshot(ctx, in, p, booted, false, nil)
 }
 
 // instanceInfoAfterStart snapshots committed metadata after setup, while this
 // Start still owns its lock. An ordinary List/Info must keep treating that
 // lock as busy until Start releases it.
-func (m *Manager) instanceInfoAfterStart(ctx context.Context, in *avd.Instance, p *host.Process) InstanceInfo {
+func (m *Manager) instanceInfoAfterStart(ctx context.Context, in *avd.Instance, p, display *host.Process) InstanceInfo {
 	if fresh, err := m.instance(in.Index); err == nil {
 		in = fresh
 	}
 	booted := true
-	info := m.instanceInfoSnapshot(ctx, in, p, &booted, true)
+	info := m.instanceInfoSnapshot(ctx, in, p, &booted, true, display)
 	if info.Busy == "starting" {
 		// Preserve the existing Classic Start result behavior.
 		info.Busy = ""
@@ -126,7 +126,7 @@ func (m *Manager) instanceInfoAfterStart(ctx context.Context, in *avd.Instance, 
 	return info
 }
 
-func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool, startComplete bool) InstanceInfo {
+func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool, startComplete bool, display *host.Process) InstanceInfo {
 	i := in.Index
 	ports := m.Root.Ports()
 	info := InstanceInfo{
@@ -171,11 +171,14 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	if p != nil {
 		info.Running = true
 		m.RecoverOverlay(i) // layer 4 of overlay.go: windows left disabled by an overlay that is gone
-		pid, windowed, _ := m.windowTargetOf(i, *p)
-		info.Window = windowed
-		if runtimeMode.Window == engine.WindowManager && windowed {
-			// The new engine's window belongs to the window program, not to qemu.
-			info.WindowPID = int(pid)
+		if display != nil {
+			info.Window, info.WindowPID = true, int(display.PID)
+		} else {
+			pid, windowed, _ := m.windowTargetOf(i, *p)
+			info.Window = windowed
+			if runtimeMode.Window != engine.WindowEmulator && windowed {
+				info.WindowPID = int(pid)
+			}
 		}
 		info.PID = int(p.PID)
 		// The new engine's ports are the ones its runtime file names (it is the only

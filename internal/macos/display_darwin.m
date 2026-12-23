@@ -3,7 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <Security/Security.h>
 #include <bsm/libbsm.h>
-#include <libproc.h>
+#include "proc_darwin.h"
 #include <mach/mach.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -15,12 +15,7 @@ int mv_temporary_root(char *out) {
     return n && n <= sizeof(buf) && realpath(buf, out) != NULL;
 }
 
-static uint64_t creation(pid_t pid) {
-    struct proc_bsdinfo b = {0};
-    if (pid <= 0 || proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &b, sizeof(b)) != sizeof(b) ||
-        b.pbi_uid != geteuid()) return 0;
-    return b.pbi_start_tvsec * 1000000ULL + b.pbi_start_tvusec;
-}
+static NSString *const displayID = @"org.modavd.NextDisplay.lab";
 
 static NSString *teamID(SecCodeRef code) {
     SecStaticCodeRef binary = NULL;
@@ -60,8 +55,8 @@ int mv_display_valid(const char *bundle, const char *manager, const char *displa
     @autoreleasepool {
         SecCodeRef self = NULL;
         if (SecCodeCopySelf(0, &self)) return 0;
-        SecRequirementRef own = requirement(self, manager, @"org.modavd.manager.cli");
-        SecRequirementRef target = requirement(self, display, @"org.modavd.NextDisplay.lab");
+        SecRequirementRef own = requirement(self, manager, @"org.modavd.cli");
+        SecRequirementRef target = requirement(self, display, displayID);
         SecStaticCodeRef code = NULL;
         NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:bundle] isDirectory:YES];
         BOOL ok = own && target && !SecCodeCheckValidity(self, 0, own) &&
@@ -90,15 +85,15 @@ int mv_display_peer(int fd, int pid, uint64_t created, uid_t uid, const char *pi
             audit_token_to_auid(token) == (au_id_t)-1 || audit_token_to_asid(token) <= 0 ||
             audit_token_to_auid(token) != audit_token_to_auid(local) ||
             audit_token_to_pid(token) != pid || audit_token_to_pidversion(token) <= 0 ||
-            !created || creation(pid) != created ||
+            !created || owned_birth(pid) != created ||
             (again && memcmp(previous, &token, sizeof(token)))) return 0;
         NSData *data = [NSData dataWithBytes:&token length:sizeof(token)];
         NSDictionary *attrs = @{(NSString *)kSecGuestAttributeAudit: data};
         SecCodeRef self = NULL, peer = NULL;
         if (SecCodeCopySelf(0, &self)) return 0;
-        SecRequirementRef target = requirement(self, pin, @"org.modavd.NextDisplay.lab");
+        SecRequirementRef target = requirement(self, pin, displayID);
         BOOL ok = target && !SecCodeCopyGuestWithAttributes(NULL, (CFDictionaryRef)attrs, 0, &peer)
-            && !SecCodeCheckValidity(peer, 0, target) && creation(pid) == created;
+            && !SecCodeCheckValidity(peer, 0, target) && owned_birth(pid) == created;
         if (peer) CFRelease(peer);
         if (target) CFRelease(target);
         CFRelease(self);
@@ -108,7 +103,7 @@ int mv_display_peer(int fd, int pid, uint64_t created, uid_t uid, const char *pi
 }
 
 int mv_display_launch(const char *bundle, const char *key, const char *manifest,
-                      uint64_t earliest, int timeoutMs, uint64_t *created) {
+                      int timeoutMs, uint64_t *created, void **handle) {
     @autoreleasepool {
         NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:bundle] isDirectory:YES];
         NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
@@ -125,16 +120,21 @@ int mv_display_launch(const char *bundle, const char *key, const char *manifest,
         NSCondition *condition = [[[NSCondition alloc] init] autorelease];
         __block int pid = 0;
         __block uint64_t start = 0;
+        __block NSRunningApplication *launched = nil;
         __block BOOL complete = NO;
+        __block BOOL abandoned = NO;
         [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:config
             completionHandler:^(NSRunningApplication *app, NSError *error) {
                 [condition lock];
-                if (!error && app && !app.terminated &&
+                if (!abandoned && !error && app && !app.terminated &&
                     [app.bundleURL.URLByResolvingSymlinksInPath.path
                      isEqualToString:url.URLByResolvingSymlinksInPath.path]) {
                     pid_t candidate = app.processIdentifier;
-                    uint64_t birth = creation(candidate);
-                    if (birth >= earliest && !app.terminated && creation(candidate) == birth) {
+                    uint64_t birth = owned_birth(candidate);
+                    // Launch Services supplies the actual instance. Bind to its
+                    // kernel identity, never to a sample of the wall clock.
+                    if (birth && !app.terminated && owned_birth(candidate) == birth) {
+                        launched = [app retain];
                         pid = candidate;
                         start = birth;
                     }
@@ -146,9 +146,22 @@ int mv_display_launch(const char *bundle, const char *key, const char *manifest,
         NSDate *until = [NSDate dateWithTimeIntervalSinceNow:timeoutMs / 1000.0];
         [condition lock];
         while (!complete && [condition waitUntilDate:until]) {}
+        abandoned = !complete;
         int result = complete ? pid : 0;
+        *handle = launched;
         *created = start;
         [condition unlock];
         return result;
+    }
+}
+
+// Only the exact object returned by our own launch can be abandoned.
+// Never look up a process by PID in order to terminate it.
+void mv_display_finish(void *handle, uint64_t created, int abandon) {
+    @autoreleasepool {
+        NSRunningApplication *app = (NSRunningApplication *)handle;
+        if (abandon && !app.terminated && created && owned_birth(app.processIdentifier) == created)
+            [app terminate];
+        [app release];
     }
 }
