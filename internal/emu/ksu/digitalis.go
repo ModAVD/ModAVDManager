@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	DigitalisDigest     = "ed9785151f248905ae7f5fe8e169f4f489e144ff30cb92f809340cbdb168ce2f"
+	DigitalisDigest     = "e2cea45087198144b8b0d3bdd60a2c29dbb7dc4f7729ac72a2c35320daa72fc4"
 	digitalisSuffix     = "_digitalis"
 	digitalisVersion    = "1"
 	digitalisLibrary    = "system/lib64/libberberis_arm64.so"
