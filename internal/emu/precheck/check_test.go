@@ -244,8 +244,20 @@ func TestFirstBlockingFailureAndPrecheckError(t *testing.T) {
 	}
 
 	err := precheckError(bad, func() error { return nil })
-	if errs.CodeOf(err) != errs.PrecheckFailed || err.Error() != "r。a" {
-		t.Fatalf("disk -> %v (%s)", err, errs.CodeOf(err))
+	if errs.CodeOf(err) != errs.PrecheckFailed || err.Error() != "r。a" ||
+		errs.BootResultOf(err) != errs.BootResultPrecheckDisk || errs.DetailsOf(err) != nil {
+		t.Fatalf("disk -> %v (%s, sub=%q, details=%v)", err, errs.CodeOf(err), errs.BootResultOf(err), errs.DetailsOf(err))
+	}
+	for id, wantSub := range map[string]string{
+		"path":               errs.BootResultPrecheckPath,
+		"acceleration":       errs.BootResultPrecheckAcceleration,
+		"disk":               errs.BootResultPrecheckDisk,
+		"guest-architecture": "",
+	} {
+		pe := precheckError(CheckItem{ID: id, Reason: "bad"}, func() error { return nil })
+		if errs.CodeOf(pe) != errs.PrecheckFailed || errs.BootResultOf(pe) != wantSub || errs.DetailsOf(pe) != nil {
+			t.Fatalf("%s -> code=%q sub=%q details=%v", id, errs.CodeOf(pe), errs.BootResultOf(pe), errs.DetailsOf(pe))
+		}
 	}
 	err = precheckError(CheckItem{ID: "emulator", Reason: "old"}, func() error { return nil })
 	if errs.CodeOf(err) != errs.NotReady {

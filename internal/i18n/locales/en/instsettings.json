@@ -26,6 +26,8 @@
   "关": "off",
   "固定为 %s（%s 第 %d 行）": "pinned to %s (%s line %d)",
   "固定为 %s（环境变量 %s）": "pinned to %s (environment variable %s)",
+  "新引擎不用这个开关": "the new engine does not use this switch",
+  "%v，新引擎不用这个开关": "%v, the new engine does not use this switch",
   "客体里监视明日方舟的资源文件，游戏报资源加载失败时把当时的情况写进日志，问题包会带上；只读，不改游戏文件（只在 Windows 上）。不想要它时改成 false。": null,
   "带执行桥的实例（默认带）把上面这些客体库补丁写进实例自己的系统覆盖层，之后每次开机不用再挂补丁、重启 zygote，开机快约 3 秒（只对 x86_64 实例）。怀疑和它有关时改成 false：下次开机删掉写进去的文件，再下一次起回到每次开机挂补丁。": null,
   "开": "on",
@@ -50,8 +52,8 @@
   "%s 第 %d 行有一个不认识的开关，不用它（是不是要写 %s？）": "%s line %d has an unknown setting and it will be ignored (did you mean %s?)",
   "（是不是要写在 [%v] 下面？）": " (did you mean to put it under [%v]?)",
   "Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。需要 KernelSU 和支持空闲页上报的 QEMU。改成 off 可单独关闭气球设备，下次冷启动生效。": "An idle Google Play instance on the new Windows engine returns unused memory to your PC. Requires KernelSU and a QEMU build with free page reporting. Set this to off to disable only the balloon device at the next cold boot.",
+  "Windows 新引擎的 Google Play 实例允许 adb shell 写入主屏触控设备，使 minitouch 触控正常工作。需要 KernelSU；SELinux 保持 Enforcing，普通应用及键盘、非主屏触控设备不受影响。改成 off 可恢复原版策略，下次冷启动生效。": "Allow adb shell to write only the primary touchscreen device on Windows new-engine Google Play instances so minitouch works. Requires KernelSU; SELinux stays enforcing, and apps, keyboards and secondary virtual touch devices remain unchanged. Set off to keep the stock policy at the next cold boot.",
   "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。": "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
-  "Linux 新引擎的 Google Play 实例默认使用 Google ARM64 转译器。试用 Digitalis 还需安装组件并显式设置 next_kernelsu = \"on\"，这会允许 adb shell 使用 root。改回 google 后冷启动即可恢复。": "Linux Next Google Play instances use the Google ARM64 translator by default. To try Digitalis, install its files and explicitly set next_kernelsu = \"on\". This gives adb shell root access. Set google and cold boot to restore the default.",
   "把 x86_64 实例的 ARM 二级翻译表缩到四分之一。经典引擎每个游戏进程实测少占约 90–230 MB；新引擎需要 KernelSU，更新模块后下次冷启动生效。游戏崩溃、卡住或算错时可改成 false。": null,
   "\"auto\" 或英文双引号括起来的 HTTPS 地址（无账号、查询参数或片段）": "\"auto\" or an HTTPS URL in straight double quotes (no credentials, query, or fragment)",
   "不写或写 \"auto\"：安卓已有地址就不改，Windows 新引擎 Google Play 实例只在默认检测不通时改用小米的地址。固定地址时用英文双引号，不带账号、查询参数或片段；固定了就不再自动切换。": null,
@@ -63,5 +65,7 @@
   "实例 %d 的设置: %s": "Instance %d settings: %s",
   "实例 %d 的设置文件 %s 补上了 %d 个新开关的说明（都是 auto）: %s": "Instance %d: settings file %s gained %d new switches (all auto): %s",
   "实例 %d 补上了设置文件模板 %s（里面的开关都是 auto）": "Instance %d: wrote the settings file template %s (every switch at auto)",
-  "实例 %d 这次开机固定了的设置（其余都是 auto）: %s": "Instance %d settings pinned for this start (the rest are auto): %s"
+  "实例 %d 这次开机固定了的设置（其余都是 auto）: %s": "Instance %d settings pinned for this start (the rest are auto): %s",
+  "新引擎 Google Play 实例的 ARM64 转译层，冷启动后生效。Windows 上 Digitalis 用不了时自动改用 Google，装了执行桥的实例继续用执行桥。Linux 上用 Digitalis 还需安装组件并显式设置 next_kernelsu = \"on\"，这会允许 adb shell 使用 root。": "The ARM64 translator of the next engine's Google Play instances. Takes effect on the next cold boot. On Windows, Google is used when Digitalis is unavailable, and an instance with the execution bridge keeps the bridge. On Linux, Digitalis also needs its files installed and next_kernelsu = \"on\" set explicitly, which gives adb shell root access.",
+  "无法修改 modavd.toml，请检查 [guest] 和 next_translator 的写法": "Could not change modavd.toml. Check how [guest] and next_translator are written"
 }

@@ -6,9 +6,12 @@ import (
 	"modavd/internal/root"
 )
 
-// WindowNone is a headless-only engine. It has no window executable or
-// shared-memory video surface. WindowManager would try to start Fishtank.
+// The Mac engine always boots headless. A separate session may attach after boot.
 const WindowNone WindowMode = "none"
+
+// UsesDisplaySession selects the post-boot control protocol. Whether this
+// installation has a verified display is decided at the operation boundary.
+func (r Runtime) UsesDisplaySession() bool { return r.Process == DarwinNextProcess }
 
 // The Mac launcher owns the console and the AVD lock. Its QEMU child owns
 // ADB and authenticated gRPC. The SDK emulator only supplies tools.

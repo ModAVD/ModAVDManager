@@ -71,3 +71,40 @@ func TestJoinedStartDetails(t *testing.T) {
 		t.Fatalf("lost error information: %v", got)
 	}
 }
+
+func TestBootResult(t *testing.T) {
+	base := New(LaunchFailed, "exited").WithAdvice("retry")
+	tagged := WithBootResult(base, BootResultEmulatorExitedBeforeBoot)
+	if base == tagged || BootResultOf(base) != "" || BootResultOf(tagged) != BootResultEmulatorExitedBeforeBoot {
+		t.Fatalf("WithBootResult mutated original or lost tag: base=%q tagged=%q", BootResultOf(base), BootResultOf(tagged))
+	}
+	if tagged.Code != LaunchFailed || tagged.Advice != "retry" || DetailsOf(tagged) != nil {
+		t.Fatalf("public fields changed: %+v details=%v", tagged, DetailsOf(tagged))
+	}
+
+	// Preserved across WithDetail / WithDetails and Wrap with the same Code.
+	withDetails := WithDetails(tagged, map[string]string{InstanceStatus: "offline"})
+	if BootResultOf(withDetails) != BootResultEmulatorExitedBeforeBoot || DetailsOf(withDetails)[InstanceStatus] != "offline" {
+		t.Fatalf("lost through WithDetails: %q %v", BootResultOf(withDetails), DetailsOf(withDetails))
+	}
+	wrappedSame := Wrap(LaunchFailed, fmt.Errorf("ctx: %w", withDetails), "outer")
+	if BootResultOf(wrappedSame) != BootResultEmulatorExitedBeforeBoot {
+		t.Fatalf("lost through same-code Wrap: %q", BootResultOf(wrappedSame))
+	}
+
+	// Outer tag overrides inner tag for the same Code.
+	overridden := WithBootResult(wrappedSame, BootResultKernelSUSetupFailed)
+	if BootResultOf(overridden) != BootResultKernelSUSetupFailed {
+		t.Fatalf("outer tag did not win: %q", BootResultOf(overridden))
+	}
+
+	// Changing Code in an outer Wrap must not inherit an inner sub-code of a different Code.
+	wrappedOther := Wrap(Internal, WithBootResult(New(PrecheckFailed, "disk"), BootResultPrecheckDisk), "internal")
+	if BootResultOf(wrappedOther) != "" {
+		t.Fatalf("leaked across Code change: %q", BootResultOf(wrappedOther))
+	}
+
+	if WithBootResult(nil, BootResultPrecheckDisk) != nil || BootResultOf(nil) != "" || BootResultOf(errors.New("plain")) != "" {
+		t.Fatal("nil or plain error should have no boot result")
+	}
+}

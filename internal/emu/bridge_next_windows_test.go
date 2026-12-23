@@ -39,6 +39,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -541,7 +542,7 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 					t.Fatal(err)
 				}
 				// Pass the original pre-write instance, just as start does.
-				started := StartResult{Instance: m.instanceInfoAfterStart(ctx, in, &q)}
+				started := StartResult{Instance: m.instanceInfoAfterStart(ctx, in, &q, nil)}
 				l.Unlock()
 				list, err := m.List(ctx)
 				if err != nil || len(list.Instances) != 1 {
@@ -956,8 +957,7 @@ func bridgeUpdateFixture(t *testing.T, m *Manager, i int) *StartResult {
 
 func bridgeUpdateHomeScreen(t *testing.T, m *Manager) {
 	t.Helper()
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
 	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
@@ -2115,8 +2115,7 @@ func TestStopDuringBridgeTaskBeforeRestart(t *testing.T) {
 // Fake adb, fake hooks, temporary root.
 func TestBridgeRestartsGiveUpAfterAStop(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
 	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
@@ -4036,7 +4035,7 @@ func TestE25ModuleLifecycle(t *testing.T) {
 		case strings.HasSuffix(cmd, nextProbe):
 			orig, fix := guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData))
 			write := func(p nextServicePayload) {
-				fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+				fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n%s  %s\n", orig, fix, nextModuleVersion, fix, nextSEPolicySHA256, nextSEPolicyFile)
 				for name, sum := range p.sums {
 					fmt.Fprintf(out, "%s  %s\n", sum, name)
 				}
@@ -4062,7 +4061,7 @@ func TestE25ModuleLifecycle(t *testing.T) {
 	}
 	run := func(mode bootSetup, restart bool, n int) {
 		t.Helper()
-		got, err := m.ensureNextKernelSU(t.Context(), inst, mode, &progressor{}, guestpatch.Options{}, true)
+		got, err := m.ensureNextKernelSU(t.Context(), inst, mode, &progressor{}, guestpatch.Options{}, true, true)
 		// Finishing module installation is not itself a receipt check. A
 		// normal launch carries the expected services to the final boot step.
 		if !restart && got.services.Cleanup {
@@ -4191,8 +4190,8 @@ func TestE25R2ReceiptAtEndOfSetup(t *testing.T) {
 				cmd := strings.Join(args, " ")
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
-					fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n",
-						guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)), nextModuleVersion, guestpatch.SHA256Hex([]byte(fakeAliasData)))
+					fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n%s  %s\n",
+						guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)), nextModuleVersion, guestpatch.SHA256Hex([]byte(fakeAliasData)), nextSEPolicySHA256, nextSEPolicyFile)
 					for name, sum := range payload.sums {
 						fmt.Fprintf(out, "%s  %s\n", sum, name)
 					}
@@ -4480,38 +4479,41 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 			}
 			f := &nextBootFake{packages: []string{youtube, gmail, already}, disabled: []string{already}}
 			blocked := false
-			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
-				cmd := args[len(args)-1]
-				if cmd == list && f.listCalls == 0 {
-					deadline, _ = ctx.Deadline()
-				}
-				if cmd == tc.block && f.countExact(cmd)+1 == tc.blockAt {
-					blocked = true
-					f.cmds = append(f.cmds, cmd)
-					if d, ok := ctx.Deadline(); !ok || !d.Equal(deadline) || time.Until(d) > budget {
-						t.Fatalf("deadline for %q = %v, want the first list read's deadline %v within %v", cmd, d, deadline, budget)
+			// Keep fixture startup on the real clock, but isolate the simulated boot deadline from host scheduling.
+			synctest.Test(t, func(t *testing.T) {
+				m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+					cmd := args[len(args)-1]
+					if cmd == list && f.listCalls == 0 {
+						deadline, _ = ctx.Deadline()
 					}
-					<-ctx.Done()
-					return 1
+					if cmd == tc.block && f.countExact(cmd)+1 == tc.blockAt {
+						blocked = true
+						f.cmds = append(f.cmds, cmd)
+						if d, ok := ctx.Deadline(); !ok || !d.Equal(deadline) || time.Until(d) > budget {
+							t.Fatalf("deadline for %q = %v, want the first list read's deadline %v within %v", cmd, d, deadline, budget)
+						}
+						<-ctx.Done()
+						return 1
+					}
+					// For initial setup the orientation command follows the
+					// debloat step. Catch-up reports its own warning above.
+					// Do not charge later boot work, such as E12's /data probe,
+					// to the debloat deadline.
+					if !tc.catchUp && blocked && strings.Contains(cmd, "wm user-rotation lock") && afterDebloat.IsZero() {
+						afterDebloat = time.Now()
+					}
+					return f.exec(ctx, args, out, stderr)
 				}
-				// For initial setup the orientation command follows the
-				// debloat step. Catch-up reports its own warning above.
-				// Do not charge later boot work, such as E12's /data probe,
-				// to the debloat deadline.
-				if !tc.catchUp && blocked && strings.Contains(cmd, "wm user-rotation lock") && afterDebloat.IsZero() {
-					afterDebloat = time.Now()
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
+					time.Time{}, "", "", &progressor{}); err != nil {
+					t.Fatal(err)
 				}
-				return f.exec(ctx, args, out, stderr)
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
-				time.Time{}, "", "", &progressor{}); err != nil {
-				t.Fatal(err)
-			}
-			if !blocked || ctx.Err() != nil || afterDebloat.IsZero() || afterDebloat.Sub(deadline) > time.Second {
-				t.Fatalf("blocked=%v, boot error=%v, next boot step at %v (debloat deadline %v)", blocked, ctx.Err(), afterDebloat, deadline)
-			}
+				if !blocked || ctx.Err() != nil || afterDebloat.IsZero() || afterDebloat.Sub(deadline) > time.Second {
+					t.Fatalf("blocked=%v, boot error=%v, next boot step at %v (debloat deadline %v)", blocked, ctx.Err(), afterDebloat, deadline)
+				}
+			})
 			if f.countExact(list) != 2 || f.count("pm disable-user") != tc.wantDisable || f.countExact(disabled) != tc.wantChecks {
 				t.Fatalf("unexpected commands around the timeout: %q", f.cmds)
 			}

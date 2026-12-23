@@ -77,10 +77,12 @@ const allowInstallSourcesScript = `set -o pipefail; ` +
 type afterBootResult struct {
 	nextRestart     bool
 	bootTraceReason string
-	nextServices    nextServiceExpect
-	FirstBoot       bool
-	HostIME         bool
-	ZygoteRestarted bool
+	// translatorFallback: the restart goes back to the Google translator (translator.go)
+	translatorFallback bool
+	nextServices       nextServiceExpect
+	FirstBoot          bool
+	HostIME            bool
+	ZygoteRestarted    bool
 	// GuestFixes: the guest library fixes this boot's setup mounted (their short names); the boot's early pass may
 	// have mounted some before this (Start unions the two).
 	GuestFixes      []string
@@ -194,6 +196,12 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 				}
 			}
 			trace.Run("logcat", func() { r.LogcatFile = m.ensureLogcat(ctx, i) })
+			// The clock source, step 13 of the classic setup and late for the same reason. Windows only, as
+			// tsc=nowatchdog is: under KVM the launcher passes tsc=reliable, a Mac guest has no tsc. A cancelled start
+			// must not replace the record of a good boot.
+			if inst.Engine.Runtime().Process == engine.WindowsNextProcess && ctx.Err() == nil {
+				trace.Run("clock-source", func() { m.recordNextClocksource(ctx, inst, rooted, logPath) })
+			}
 		}
 		if rooted && inst.NextPlay() && !r.nextRestart {
 			// The receipt comes last: an optional worker must not skip the

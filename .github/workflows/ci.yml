@@ -22,10 +22,7 @@ env:
   GOTOOLCHAIN: local
 
 jobs:
-  # Decides whether a pull request only touches documentation. Anything else (and every other event: merge queue,
-  # release branches, manual runs) is a full run. Jobs use this in job- or step-level `if`, never in workflow-level
-  # `paths`: a required check that is never reported would block the merge queue forever. If this job itself fails,
-  # docs_only is empty and everything runs.
+  # Keep reporting required checks. Only narrow a verified PR diff, and run everything on missing outputs.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -37,31 +34,9 @@ jobs:
           persist-credentials: false
           # refs/pull/N/merge is a merge commit: its first parent is the base branch, its second the PR head
           fetch-depth: 2
-      - name: Only documentation changed?
+      - name: Select PR checks
         id: scope
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -u
-          docs_only=false
-          if [ "$EVENT" = pull_request ] && [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3 ]; then
-            count=0
-            other=0
-            while IFS= read -r -d '' f; do
-              count=$((count + 1))
-              case "$f" in
-                # embedded into the binary (go:embed web, go:embed proxyd) and checked by tests: not documentation
-                internal/ui/web/* | internal/guest/proxyd/*) other=$((other + 1)) ;;
-                *.md | changelog.d/*) ;;
-                *) other=$((other + 1)) ;;
-              esac
-            done < <(git diff --name-only --no-renames -z HEAD^1 HEAD)
-            if [ "$count" -gt 0 ] && [ "$other" -eq 0 ]; then docs_only=true; fi
-            echo "$count changed files, $other of them are not documentation"
-          fi
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "docs_only=$docs_only"
+        run: python3 -B -I scripts/ci_scope.py
 
   checks:
     needs: changes
@@ -131,11 +106,6 @@ jobs:
         run: |
           $bad = gofmt -l .
           if ($bad) { $bad; throw 'gofmt required' }
-      # These two packages most often break because of the PR itself (a missing translation, a stale .syso). Run them
-      # on their own so that the 4 minute full run is not needed to find out; the full run repeats them for a few seconds.
-      - name: i18n and syso tests
-        if: env.FULL == 'true'
-        run: go test ./internal/i18n ./cmd/modavd-gui
       - name: go vet
         if: env.FULL == 'true'
         run: go vet ./...
@@ -146,7 +116,7 @@ jobs:
       - name: go test
         if: env.FULL == 'true'
         shell: pwsh
-        run: scripts/ci-gotest.ps1
+        run: scripts/ci-gotest.ps1 -ParallelEmu -Timeout 10m
       - name: go test json (timings)
         if: ${{ !cancelled() && env.FULL == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -241,39 +211,17 @@ jobs:
           MODAVD_REQUIRE_INSTALLERX_SH: '1'
         run: go test ./...
 
-  # macOS runners are scarce: the job waited the full 15 minutes for a runner and was cancelled 52 times in a month, 13
-  # of them in the merge queue, which kicked the PR out. It still runs on pull requests and release branches.
+  # PRs run these checks in release.yml so the preview can reuse the same runner.
   portable-macos:
     name: portable (macos-15)
-    needs: changes
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.changes.outputs.docs_only != 'true' }}
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 12
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: go version
-        id: go
-        shell: bash
-        run: |
-          v=$(sed -nE 's/^toolchain[[:space:]]+go//p' go.mod | head -n 1)
-          test -n "$v"
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: ${{ steps.go.outputs.version }}
-          cache: false
-      - name: go vet
-        run: go vet ./...
-      - name: Native Darwin dependency checks
-        env:
-          CGO_ENABLED: '1'
-        run: go test -count=1 -v -tags=archcheck ./scripts/archcheck -args -targets=darwin
-      - name: go test
-        run: go test ./...
+      - uses: $/.github/actions/portable-macos
 
   # A required check, so the name stays. It is only a Node test: no Windows runner needed.
   create-cancel:

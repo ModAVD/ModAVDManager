@@ -141,7 +141,9 @@ func EmulatorExitedError(i int, code, logPath string) error {
 		return errs.Newf(errs.InsufficientMemory, "ModAVD 实例 %d 启动失败：电脑内存不足，模拟器分不到实例的内存（emulator.exe 退出码 %s）：%s",
 			i, code, LogTail(logPath, 8)).WithAdvice("请关闭部分程序、调小实例内存，或调大虚拟内存（页面文件）")
 	}
-	return errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 启动失败（emulator.exe 退出码 %s）：%s", i, code, LogTail(logPath, 8))
+	return errs.WithBootResult(
+		errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 启动失败（emulator.exe 退出码 %s）：%s", i, code, LogTail(logPath, 8)),
+		errs.BootResultEmulatorExitedBeforeBoot)
 }
 
 // FileContains reports whether the file holds needle (the emulator log's modavd_ime line).

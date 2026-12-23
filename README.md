@@ -234,12 +234,12 @@ Apple Silicon macOS 使用自带 Google Play 商店的 Android 17 ARM64 镜像�
 
 **开机后调优里的宿主调度**：
 
-- qemu 设为「高于正常」优先级。
+- qemu 设为「高于正常」优先级，并且不让 Windows 给它降速（`qos_boost`，见下面的设置文件）。优先级、降速、绑核这几项经典引擎和新引擎都做，新引擎动的是 `qemu-system-x86_64.exe`。
 - 绑核只在 L3 分大小几组的处理器（7950X3D 这类 X3D、Ryzen AI 300 等）上做，别的处理器不绑：
   - 选空余比例（空余核数 ÷ 这组的核数）最大的一组，一样时选 L3 大的；只开一台时就是 L3 大的那组。
   - 各组都放不下本实例的 vCPU 就不绑。
   - 空余是扣掉整台机器上所有 qemu 的 vCPU 以后算的，包括别的根目录和 AUTO-MAS 起的。那些进程只读、不改。
-- 下载这类小块密集写盘，在 Windows 上靠开机时多给 QEMU 的两个参数加速，「写完」的含义不变（数据进了宿主文件才算完成）：
+- 下载这类小块密集写盘，在 Windows 上靠开机时多给 QEMU 的两个参数加速，「写完」的含义不变（数据进了宿主文件才算完成）。这一条和下一条只对经典引擎：新引擎自己总带 `ioeventfd=off`，不带空闲状态表，不起忙等循环，也不读 `sync_io`：
   - `-global virtio-blk-pci.ioeventfd=off`：读写请求由 vCPU 线程直接处理，少几次线程交接。
   - `-acpitable`：给客体一张空闲状态表（实例目录里的 `modavd-cst.aml`，按核数生成）。客体等读写完成时先忙等一小段（最多 200 µs）再停机，其余时候照常停机。
   - 实例设置文件里写 `sync_io = false`（或设环境变量 `MODAVD_SYNC_IO=0`）再开机，这两个参数都不带。
@@ -268,7 +268,7 @@ Apple Silicon macOS 使用自带 Google Play 商店的 Android 17 ARM64 镜像�
 
 **实例设置文件 `modavd.toml`**（ModAVD/ModAVD#491）：每个实例目录里一份 `<根>\avd\mas_<i>.avd\modavd.toml`，放只能手改的高级开关，每个开关上面有中英注释，说明做什么、`auto` 现在是什么、什么时候该固定成别的值。
 
-- 每个开关都可以写 `"auto"`，省略也一样，都会跟随这一版 ModAVD 的推荐。想固定就写 `true` / `false`，`whpx_kernel_irqchip` 和 `next_balloon` 写 `"on"` / `"off"`，名单写自己的列表。即使写的值和推荐一样，也算固定。
+- 每个开关都可以写 `"auto"`，省略也一样，都会跟随这一版 ModAVD 的推荐。想固定就写 `true` / `false`，`whpx_kernel_irqchip`、`next_balloon` 和 `next_minitouch` 写 `"on"` / `"off"`，名单写自己的列表。即使写的值和推荐一样，也算固定。
 - 新建实例时写一份模板，每个开关都注释着写成 `key = "auto"`；已有的实例开机时没有就补一份，有了绝不覆盖（以前写了 `true` / `false` 或名单的照旧认，算固定）。复制实例时跟着复制，删除实例时一起删。
 - 每次开机读一次，改完下次开机生效；删掉等于全是 `auto`。
 - 优先级：环境变量 > 这个文件 > `auto`，环境变量只在值认得时才盖过文件；环境变量写 `auto`（不分大小写）等于没设。环境变量照旧能用，留给 A/B 测试和排障。
@@ -277,9 +277,9 @@ Apple Silicon macOS 使用自带 Google Play 商店的 Android 17 ARM64 镜像�
 
 | 开关 | `auto` 现在是 | 对应的环境变量 | 管什么 |
 | --- | --- | --- | --- |
-| `[emulator] whpx_kernel_irqchip` | 交给虚拟化层（Windows 10、11 都交） | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 本地 APIC 交不交给 Windows 的虚拟化层：`auto` 和 `on` 都设成 `2`（Windows 10、11 都交），`off` 设成 `0`（留在模拟器里，开不了机、卡住时的退路）（ModAVD/ModAVD#487） |
-| `[emulator] sync_io` | 开 | `MODAVD_SYNC_IO=0` | 开机带不带上面那两个读写参数 |
-| `[host] qos_boost` | 开 | `MODAVD_QOS_BOOST=0` | 不让 Windows 给 qemu 降速（EcoQoS） |
+| `[emulator] whpx_kernel_irqchip` | 交给虚拟化层（Windows 10、11 都交） | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 本地 APIC 交不交给 Windows 的虚拟化层：`auto` 和 `on` 都设成 `2`（Windows 10、11 都交），`off` 设成 `0`（留在模拟器里，开不了机、卡住时的退路）；只对经典引擎，新引擎的模板里没有（ModAVD/ModAVD#487） |
+| `[emulator] sync_io` | 开 | `MODAVD_SYNC_IO=0` | 开机带不带上面那两个读写参数（只对经典引擎，新引擎的模板里没有） |
+| `[host] qos_boost` | 开 | `MODAVD_QOS_BOOST=0` | 不让 Windows 给 qemu 降速（EcoQoS），两种引擎都有效 |
 | `[host] data_prefetch` | 开 | `MODAVD_DATA_PREFETCH=0` | 开机时在后台把数据盘文件的前 2 GB 读进 Windows 的文件缓存。新建过程中的立即重启默认跳过，设为 true 可保留。可用内存不到 4 GB 时不读。 |
 | `[guest] download_disk` | 开 | `MODAVD_DL_DISK=0` | 上面的下载盘 |
 | `[guest] resource_watch` | 开 | `MODAVD_RES_WATCH=0` | 上面的资源文件监视 |
@@ -288,7 +288,9 @@ Apple Silicon macOS 使用自带 Google Play 商店的 Android 17 ARM64 镜像�
 | `[guest] ndk_direct_chain` | 明日方舟官服、B 服 | `MODAVD_NDK_DIRECT_CHAIN=<包名>,<包名>`，`0` 表示一个都不要 | 名单里的游戏打开 ARM 转译层的直接链接（ModAVD/ModAVD#489），见下 |
 | `[guest] gfx_watchdog_patch` | 开 | `MODAVD_GFX_WD_PATCH=0` | 开机后给客体图形库 `/vendor/lib64/libandroidemu.so` 挂补丁：每个用 GL / Vulkan 的进程里不再起 gfxstream 的看门狗线程（它只在一次图形调用等宿主超过 5 秒时往客体日志写一行，上游已删掉），游戏少占 1–5 % 单核。补丁库照 Vulkan 驱动补丁的办法在本机从镜像自己的库生成，只认核对过的原库哈希 |
 | `[guest] ndk_table_patch` | 开 | `MODAVD_NDK_TABLE_PATCH=0` | ARM 二级翻译表按 4 字节对齐的地址索引。经典引擎每张表从 128 MiB 缩到 32 MiB。每个游戏进程的翻译表写脏内存，明日方舟到主页时从 150 MiB 降到 57 MiB，星铁从 381 MiB 降到 152 MiB。同一个位置挂的是另一份补丁库（缓存文件名、哈希都不同），开关改了下次开机就换过来。新引擎的 API 37 Play r08 镜像每张表从 64 MiB 缩到 16 MiB，实际内存收益待测；需开启 KernelSU，管理器更新模块后下次冷启动生效，不写共享系统盘。故意跳到不对齐地址的代码可能出错，游戏崩溃、卡住、算错时把它关掉：文件里写 `ndk_table_patch = false`，或者设 `MODAVD_NDK_TABLE_PATCH=0` |
+| `[guest] next_translator` | Windows 是 Digitalis，Linux 是 Google | — | 新引擎 Google Play 实例的 ARM64 转译层，写 `"google"` 或 `"digitalis"` 固定，冷启动后生效，也能在实例设置里或用 `modavd set <编号> --next-translator` 改。Windows 上组件不对、没挂上、上次没开完机或开机后没核对到，都改用 Google 照常开机并给出原因；没挂上、没开完机、没核对到的那份组件不再自动重试，换了新组件或重新设置一次才再试。写死 `"digitalis"` 时用不了会报错。装了执行桥的实例继续用执行桥。用 Digitalis 时不挂 `ndk_table_patch`。`modavd info <编号> --json` 的 `translator` 是上次冷启动实际用的转译层 |
 | `[guest] next_balloon` | 开 | — | Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。在 `[guest]` 下写 `next_balloon = "off"` 可单独关闭气球设备，KernelSU 照常运行。写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效。需要 KernelSU 和支持空闲页上报的 QEMU，缺少任一条件时三种设置都不加设备。已有实例首次更新模块后，驱动在下一次冷启动加载。 |
+| `[guest] next_minitouch` | 开 | — | Windows 新引擎的 Google Play 实例允许 `adb shell` 写入主屏触控设备（`virtio_input_multi_touch_1`），使 MAA / MaaFramework 的 `minitouch` 触控正常工作（ModAVD/ModAVD#333）。需要 KernelSU；通过专用 SELinux 类型（`modavd_touch_device`）仅放开主屏触控节点，SELinux 保持 Enforcing，普通应用、键盘、电源键及非主屏虚拟触控设备不受影响。在 `[guest]` 下写 `next_minitouch = "off"` 可恢复原版策略，KernelSU 照常运行；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。 |
 | `[guest] captive_portal_https_url` | 安卓已有地址就不改；Windows 新引擎 Google Play 实例只在默认检测不通时改用小米的 | — | 安卓的 HTTPS 联网检测地址，详见下文。 |
 | `[guest] launch_prefetch` | 开 | `MODAVD_LAUNCH_PREFETCH=0` | 上面的启动预读 |
 | `[guest] bake_lib_patches` | 开 | `MODAVD_BAKE_LIB_PATCHES=0` | 带执行桥的实例（默认带，按可写系统镜像开机）在一次挂过客体库补丁的开机之后，把同样的补丁库写进实例自己的 system / vendor 覆盖层（在实例的 `system.img.qcow2` 里），并在覆盖层旁记下写了哪个文件、对应哪个原版和系统镜像。之后开机看到镜像里已是补丁版，就不挂、不重启 zygote，开机快约 3 秒（init 要等第一个 zygote 起来满 5 秒才起第二个）。补丁换了版本（管理器升级、`ndk_table_patch` 改了）的那次开机照旧挂上新的并重启，开完机改写覆盖层里的文件；系统镜像换了就删掉写进去的文件。`ndk_direct_chain` 名单里有游戏时，还写一个开机脚本，在第一个 zygote 之前打开直接链接的总开关（以前靠那次 zygote 重启才打开）；名单清空就删掉。名单刚加上游戏的那次开机，管理器在开机过程中打开总开关、补重启一次 zygote；要是那时安卓已经开完，这次开机不生效，下次开机由开机脚本打开。改成 `false`：下次开机删掉写进去的文件（那次开机还用着），再下一次起照旧每次开机挂。没装执行桥的实例不受影响 |
@@ -320,7 +322,7 @@ Apple Silicon macOS 使用自带 Google Play 商店的 Android 17 ARM64 镜像�
   - `auto` 现在的名单是明日方舟官服和 B 服（B 服没有单独实测，游戏本体和官服一样）。想关掉，就把名单写成 `[]`（或者设 `MODAVD_NDK_DIRECT_CHAIN=0`）；只想去掉其中一个，就把剩下的那个写进名单。写进去的游戏卡死、闪退就删掉它。
   - 开机时管理器设三个客体属性：`modavd.chain=1`（总开关）、`modavd.chain.stage=3`、`modavd.chain.target=<名单，逗号隔开>`；名单空了就把 `modavd.chain` 设回 `0`。总开关是 zygote 启动时读的，所以在挂客体库补丁重启 zygote 之前设好；实例原来就开着、zygote 没在那之后重启过的，日志里写明这次开机不生效、下次开机才生效。名单在游戏的进程启动时读。属性值最长 91 字节，放不下的包名不写，日志里有警告。
   - 链接器只认镜像里的那一版转译层（ndk_translation 0.2.3）；对不上时一个字节都不改，logcat 里标签 `modavd_chain` 的 `install:` 行写原因；生效时同一个标签下有游戏进程的 `enable:` 行。要实例带执行桥（默认带），没装时的警告和上面一样。
-- `gfx_watchdog_patch`、`ndk_table_patch`、`bake_lib_patches` 只对 x86_64 实例起作用，新引擎只用其中的 `ndk_table_patch`；除了它们和 `bridge_games`、`ndk_fast_sigsegv`、`ndk_direct_chain`、`captive_portal_https_url`，都只在 Windows 上起作用。`mas-avd.json` 不变：管理器自己维护的状态，以及界面和 `modavd set` 能改的设置还在那里。
+- `gfx_watchdog_patch`、`ndk_table_patch`、`bake_lib_patches` 只对 x86_64 实例起作用，新引擎只用其中的 `ndk_table_patch`，另两个不写进它的模板；除了它们和 `bridge_games`、`ndk_fast_sigsegv`、`ndk_direct_chain`、`captive_portal_https_url`，都只在 Windows 上起作用。`mas-avd.json` 不变：管理器自己维护的状态，以及界面和 `modavd set` 能改的设置还在那里。
 
 分辨率只有两档：1080p 为 1920×1080 / DPI 280，720p 为 1280×720 / DPI 240。新建默认 1080p，720p 更省资源。管理器的新建和实例设置、CLI `--resolution 1080|720`、MCP `resolution` 使用同一套档位。已有实例按宽高识别：横屏或竖屏的 1920×1080 保持 1080p，其余配置及缺字段的旧配置保持 720p。换档联动宽、高和默认 DPI，保留方向，下次冷启动生效；不使用运行时 `wm size` 或 `wm density`。自动化工具里的分辨率也要跟着改。
 

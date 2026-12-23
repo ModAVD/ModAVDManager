@@ -23,10 +23,34 @@ func macComponentsHelp(flags []flagSpec) (string, []flagSpec) {
 }
 
 // Keep parsing unsupported switches so every caller gets a specific
-// explanation, but advertise only capabilities of the headless engine.
-func macHeadlessHelp(entry *HelpEntry) {
+// explanation, but advertise only the capabilities of this installation.
+const macWindowUsage = "modavd window <i> show|hide|detach"
+
+func macDisplayHelp(entry *HelpEntry, bound bool) {
+	if !bound && (entry.Name == "play" || entry.Name == "window") {
+		entry.Summary = "需要先绑定 NextDisplay 独立窗口"
+		entry.Details = "当前仅可无头启动。绑定本机窗口程序并通过签名校验后才能使用此命令。"
+		return
+	}
 	switch entry.Name {
+	case "window":
+		entry.Usage = macWindowUsage
+		entry.Details = "show 显示或新开独立窗口，hide 暂时隐藏，detach 关闭窗口并保持实例运行。"
+	case "play":
+		entry.Summary = "带独立窗口启动游戏，按需等游戏退出"
+		entry.Details = "先确认独立窗口已就绪，再启动应用。加 --wait 持续观察本次开机，按 Ctrl+C 停止观察。"
 	case "start":
+		if bound {
+			entry.Usage = "modavd start <i> [--window | --headless] [--timeout 300] [--launch 包名[/Activity]]"
+			entry.Details = "默认无头启动。--window 在 Android 就绪后打开或激活独立窗口，窗口授权成功后才执行 --launch。关闭窗口不会关机。"
+			entry.Options = slices.DeleteFunc(entry.Options, func(o HelpOption) bool { return o.Flag == "--no-bridge" })
+			for i := range entry.Options {
+				if entry.Options[i].Flag == "--window" {
+					entry.Options[i].Help = "打开或激活 NextDisplay 独立窗口"
+				}
+			}
+			return
+		}
 		entry.Usage = "modavd start <i> [--headless] [--timeout 300] [--launch 包名[/Activity]]"
 		entry.Details = "macOS 仅支持无头启动。按 Ctrl+C 或 --timeout 到点只停止等待，模拟器会接着开机。再运行一次 start 会核验并接管同一实例。"
 		entry.Options = slices.DeleteFunc(entry.Options, func(o HelpOption) bool { return o.Flag == "--window" || o.Flag == "--no-bridge" })

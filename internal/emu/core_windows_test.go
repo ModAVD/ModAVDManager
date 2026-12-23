@@ -5853,7 +5853,7 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	if err != nil || len(z.File) != 4 {
+	if err != nil || len(z.File) != 5 {
 		t.Fatal("unexpected zip", err)
 	}
 	read := func(name string) string {
@@ -5870,6 +5870,9 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 	}
 	if read("linker64.alias") != "alias" {
 		t.Fatal("bad copy")
+	}
+	if read(nextSEPolicyFile) != nextSEPolicyRule {
+		t.Fatal("bad sepolicy.rule")
 	}
 	script := read("post-fs-data.sh")
 	_, afterLinker, found := strings.Cut(script, "\nbind_linker\n")
@@ -5906,12 +5909,12 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		t.Fatal("old installations would miss the module update")
 	}
 	state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
-		return adb.Result{Out: "installed\n" + prop + rec.FixSHA256 + "  linker64.alias"}
+		return adb.Result{Out: "installed\n" + prop + rec.FixSHA256 + "  linker64.alias\n" + nextSEPolicySHA256 + "  " + nextSEPolicyFile}
 	}})
 	if err != nil || !state.matches(rec) {
 		t.Fatal(state, err)
 	}
-	for _, field := range []*string{&state.version, &state.original, &state.alias, &state.actual} {
+	for _, field := range []*string{&state.version, &state.original, &state.alias, &state.actual, &state.sepolicy} {
 		old := *field
 		*field = "stale"
 		if state.matches(rec) {
@@ -6080,7 +6083,7 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 	}
 	run := func(restart bool, count int) {
 		t.Helper()
-		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true)
+		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true, true)
 		if err != nil || got.restart != restart || installs != count {
 			t.Fatal(got, err, installs, f.cmds)
 		}
@@ -6141,7 +6144,7 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 				fakeModuleProbe(out, orig, fix, fmt.Sprint(nextModuleVersion))
 			}
 			fmt.Fprintln(out, nextPendingMarker)
-			fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+			fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n%s  %s\n", orig, fix, nextModuleVersion, fix, nextSEPolicySHA256, nextSEPolicyFile)
 			fmt.Fprintln(out, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 			if pendingNDK {
 				fmt.Fprintln(out, guestpatch.SHA256Hex([]byte("old"))+"  libndk_translation.so")
@@ -6156,7 +6159,7 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 		return 0
 	}
 	adopt := func() (nextModuleBoot, error) {
-		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, guestpatch.Options{NDKTable: false}, true)
+		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, guestpatch.Options{NDKTable: false}, true, true)
 	}
 	// Even a healthy old module cannot stand in for a pending change
 	// that would contradict the setting on the next boot.
@@ -6204,28 +6207,31 @@ func TestNextModuleBalloonUpgrade(t *testing.T) {
 	services := noServices(t)
 	live := nextModuleFiles{version: "8", original: rec.OrigSHA256, alias: rec.FixSHA256, actual: rec.FixSHA256, services: services.sums}
 	state := nextModuleState{installed: true, nextModuleFiles: live}
-	check := func(step string, match bool) {
+	check := func(step string, wantMinitouch, match bool) {
 		t.Helper()
-		if state.nextBootMatches(rec, nil, services, nil, m.Root.NextBalloonSupported) != match {
+		if state.nextBootMatches(rec, nil, services, nil, m.Root.NextBalloonSupported, wantMinitouch) != match {
 			t.Fatalf("%s: expected match=%t, got %+v", step, match, state)
 		}
 	}
-	check("old engine", true)
+	check("old engine without minitouch", false, true)
+	check("old engine with minitouch", true, false)
 	state.actual = rec.OrigSHA256
-	check("damaged alias", false)
+	check("damaged alias", false, false)
 	state.nextModuleFiles = live
 	state.services = nil
-	check("missing boot hook", false)
+	check("missing boot hook", false, false)
 	state.nextModuleFiles = live
 	state.pending = &live
-	check("queued v8", false)
+	check("queued v8", false, false)
 	state.pending = nil
 	markNextBalloonSupported(t, m)
-	check("new engine", false)
+	check("new engine", false, false)
 	state.version = "9"
-	check("previous plain version", false)
+	check("previous plain version", false, false)
 	state.version = strconv.Itoa(nextModuleVersion)
-	check("shared version", true)
+	check("missing sepolicy", true, false)
+	state.sepolicy = nextSEPolicySHA256
+	check("shared version", true, true)
 }
 
 func TestNextPlayOff(t *testing.T) {
@@ -9602,6 +9608,13 @@ func TestSetEnabledCheckedLooksRightBeforeTheCall(t *testing.T) {
 	if ok, timedOut, skipped := setEnabledChecked(ops, w, false, time.Second); !ok || skipped || ops.Enabled(391) {
 		t.Fatalf("its own window: ok %v timedOut %v skipped %v enabled %v calls %d", ok, timedOut, skipped, ops.Enabled(391), ops.setCallsOf(391))
 	}
+	// An answered call is over: the next one for the same window is never taken for a call still in flight.
+	for n := range 500 {
+		on := n%2 == 0
+		if ok, timedOut, skipped := setEnabledChecked(ops, w, on, 10*time.Second); !ok || timedOut || skipped || ops.Enabled(391) != on {
+			t.Fatalf("call %d right after an answer: ok %v timedOut %v skipped %v enabled %v", n, ok, timedOut, skipped, ops.Enabled(391))
+		}
+	}
 }
 
 // Nothing is disabled before the boot watch of this qemu is running; after overlayGuardianWait without it the keeper gives
@@ -9947,8 +9960,8 @@ func copyTestExe(t *testing.T, path string) {
 	}
 }
 
-// startFake starts exe (a copy of this binary) in mode with args, listening on listen when it is not 0, and ends it
-// (by its PID) when the test is done. It returns once the process runs (and listens).
+// startFake starts a copy of this binary and ends it by PID after the test.
+// A server with port zero binds an ephemeral port, discovered by startPrivateAdb.
 func startFake(t *testing.T, exe, mode string, listen int, args ...string) win.Process {
 	t.Helper()
 	env := append(os.Environ(), fakeAdbEnv+"="+mode)
@@ -9956,6 +9969,8 @@ func startFake(t *testing.T, exe, mode string, listen int, args ...string) win.P
 		if _, up, _ := win.ListenerPID(listen); up {
 			t.Skipf("port %d is in use on this machine", listen)
 		}
+	}
+	if listen != 0 || mode == "server" {
 		env = append(env, fakeAdbPortEnv+"="+strconv.Itoa(listen))
 	}
 	p, err := win.StartDetached(exe, args, win.StartOptions{Env: env})
@@ -10068,14 +10083,53 @@ const (
 	fakeAdbRegionalExitEnv       = "MODAVD_EMU_FAKE_REGIONAL_EXIT"
 )
 
-func freeTCPPort(t *testing.T) int {
+// Let the child bind :0 itself. A port reserved and closed in the parent could
+// be taken by a concurrent test binary before the child starts.
+func startPrivateAdb(t *testing.T, exe string) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
+	copyTestExe(t, exe)
+	for {
+		if port := fakeServerPort(t, startFake(t, exe, "server", 0)); !onLegacyPlan(port) {
+			return port
+		}
+		// That fake keeps its port until the test ends, so the next one gets another.
+	}
+}
+
+// onLegacyPlan: port is an instance port of the port plan 49100, which some tests switch a root to. That plan lies in
+// the range :0 hands out ports from, and a root ignores an adb server port on one of its own instances' ports.
+func onLegacyPlan(port int) bool { return root.PortPlan{Base: 49100}.InstancePorts()[port] }
+
+func fakeServerPort(t *testing.T, p win.Process) int {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+		listeners, err := win.Listeners()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range listeners {
+			if l.PID == p.PID {
+				return l.Port
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("fake adb %d did not listen", p.PID)
+	return 0
+}
+
+func startFakePrivateServer(t *testing.T, m *Manager) {
+	t.Helper()
+	port := startPrivateAdb(t, m.Root.AdbExe())
+	if err := m.Root.UpdateMetadata(func(meta *jsonord.Obj) error {
+		meta.Set("adbServerPort", jsonord.NewInt(int64(port)))
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	if m.Root.AdbServerPort() != port {
+		t.Fatal("private adb test port was not applied")
+	}
 }
 
 // portPlanRoot is a root with portBase 21000 whose SDK (sdkRoot) holds the fake adb.exe, its private server
@@ -10084,8 +10138,17 @@ func portPlanRoot(t *testing.T) (*root.Root, string) {
 	t.Helper()
 	dir := opsTestTempDir(t)
 	adbExe := filepath.Join(dir, "dev-sdk", "platform-tools", "adb.exe")
-	copyTestExe(t, adbExe)
-	server, script := freeTCPPort(t), freeTCPPort(t)
+	server := startPrivateAdb(t, adbExe)
+	// The script port is metadata only. No process rebinds it.
+	script := 0
+	for script == 0 || onLegacyPlan(script) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close() // held until then, so another try gets another port
+		script = ln.Addr().(*net.TCPAddr).Port
+	}
 	sdk, _ := json.Marshal(filepath.Dir(filepath.Dir(adbExe)))
 	meta := fmt.Sprintf(`{"portBase": 21000, "adbServerPort": %d, "scriptAdbServerPort": %d, "sdkRoot": %s}`,
 		server, script, sdk)
@@ -10101,7 +10164,6 @@ func portPlanRoot(t *testing.T) (*root.Root, string) {
 			r.CheckPorts())
 	}
 
-	startFake(t, adbExe, "server", server)
 	log := filepath.Join(dir, "fake-adb.log")
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, log)
@@ -12117,6 +12179,7 @@ func TestRunStopBeforeShutdownHangs(t *testing.T) {
 func TestStopOpsBeforeShutdownCommands(t *testing.T) {
 	r, log := portPlanRoot(t)
 	m := New(r, logx.Nop())
+	m.ADB.Exec = fakeAdbInProcess // as in TestStopOpsShutdownCommands: both commands share 3 s
 	six := 6
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
 		t.Fatal(err)
@@ -12482,6 +12545,7 @@ func TestGracefulBudget(t *testing.T) {
 func TestStopOpsShutdownCommands(t *testing.T) {
 	r, log := portPlanRoot(t)
 	m := New(r, logx.Nop())
+	m.ADB.Exec = fakeAdbInProcess // HOME and sync have 2 s each, which starting a process can use up on a busy machine
 	six := 6
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
 		t.Fatal(err)
@@ -12505,7 +12569,7 @@ func TestStopOpsShutdownCommands(t *testing.T) {
 		return code
 	}
 	ops.ReleaseDownloadDisk(downloadDiskReleaseTimeout)
-	m.ADB.Exec = nil
+	m.ADB.Exec = fakeAdbInProcess
 	if ok, out := ops.Sync(shutdownSyncTimeout); !ok {
 		t.Fatalf("sync: %s", out)
 	}
@@ -12540,6 +12604,7 @@ func TestStopOpsShutdownCommands(t *testing.T) {
 func TestStopOpsShutdownCommandsNext(t *testing.T) {
 	r, log := portPlanRoot(t)
 	m := New(r, logx.Nop())
+	m.ADB.Exec = fakeAdbInProcess // as in TestStopOpsShutdownCommands
 	six := 6
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
 		t.Fatal(err)
@@ -12565,7 +12630,7 @@ func TestStopOpsShutdownCommandsNext(t *testing.T) {
 		return code
 	}
 	ops.ReleaseDownloadDisk(downloadDiskReleaseTimeout)
-	m.ADB.Exec = nil
+	m.ADB.Exec = fakeAdbInProcess
 	if ok, out := ops.Sync(shutdownSyncTimeout); !ok {
 		t.Fatalf("sync: %s", out)
 	}

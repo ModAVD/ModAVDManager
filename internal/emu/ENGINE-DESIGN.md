@@ -356,14 +356,16 @@ func opsFor(k engine.Kind) engineOps
 | 应用保活 | Google Play + KernelSU，冷启动生效 | 维持新引擎原有默认行为（保活）。只有明确关闭保活后，模块才以 shell 身份启动后台清理脚本。 |
 | 宿主 logcat 采集（`ensureLogcat`） | 做（普通开机即开，不依赖 KernelSU） | 沿用经典的独立采集进程、256 MiB 换行切分、每台关闭分段留 10 份与 `logs\` 1 GiB 上限；adb 重新登记后自动恢复。 |
 | 诊断模式 | Google Play + KernelSU，支持运行中切换 | 宿主调整已有 logd 的缓冲区、扩展到 kernel 与 dmesg 并使用 4 GiB / 30 天保留；关闭后切回上面的普通采集，不停掉采集。无模块载荷或冷启动要求。 |
-| 时钟源（`recordClocksource`） | 不做 | 经典调优步骤。 |
-| 宿主调度调优、idlepoll（`tuneHostScheduling`、`setupIdlepoll`） | 不做（等上机验证） | 只动宿主上的 qemu，风险低，但没在新引擎上验证过。 |
+| 时钟源（`recordNextClocksource`） | 做（只在 Windows 上） | 开机带 `tsc=nowatchdog`（`-append`，各种镜像都带），开机后记下时钟源，不是 tsc 就警告。有 root 时读 sysfs、存 `dmesg`；没有 root 时 SELinux 可能不让读，改取模拟器日志里客体内核的输出（`-show-kernel`）。 |
+| 宿主调度调优（`tuneNextHost`） | 做（只在 Windows 上；优先级和进程节流上机验证过，X3D 绑核没有） | 和经典同一套 `hostsched`：优先级、X3D 绑核、进程节流，对象是认领到的 `qemu-system-x86_64.exe`，不是启动程序；每次完成的开机都做，接管的也做。引擎自己开机时就关了进程节流（`System::DisableAppNap`），`qos_boost = false` 时交还给系统；优先级和绑核引擎不管。 |
+| 空闲状态表、idlepoll（`sync_io`、`setupIdlepoll`） | 不做（先测） | `ioeventfd=off` 引擎自己总带（`VirtioIoeventfdConfig`）；空闲状态表和忙等循环在新引擎上的收益没测过，`sync_io` 标成只对经典引擎。 |
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
 | 数据盘预读与启动预读（`startDataPrefetch`、`setupLaunchPrefetch`） | 做 | E11 支持宿主预读覆盖层和开机后在客体回放。 |
 | 自动回收（`autoTrim`） | 按期触发 | 接管已运行实例、首次设置、新建过程中的各次开机、关闭 KernelSU 或等待模块重启时都跳过。Android 17 的回收效果待上机核对。 |
 | 数据盘扩容（`checkDataSpace`） | 按能力 | Play 镜像取得 root 且无需重启后按实际挂载设备在线扩展 ext4，记录可用空间。 |
 | 下载盘（`setupDownloadDisk`） | 做 | E10：客体脚本在 API 37 镜像上不用改，loop 盘、overlayfs、`su 0` 都能用（12-16 上机）。 |
-| 客体回写、气球、cpuinfo、持久设置、未知应用安装、网络（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`setupPersistentSettings`、`allowInstallSourcesScript`、`setupNetwork`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
+| 持久设置（`setupPersistentSettings`） | 做 | 每次开机写一遍 `hide_error_dialogs`、`network_watchlist_enabled`，和经典一致；adb shell 就能写，不需要 root，已有的实例下次开机补上。 |
+| 客体回写、气球、cpuinfo、未知应用安装、网络（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`allowInstallSourcesScript`、`setupNetwork`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
 | `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |
 | 关机前 HOME（`sendHome`）、下载中记录与内核日志（`recordBeforeShutdown`）、下载盘释放 | 不做 | 关机只要 sync 后退出；这些是经典关机流程的附带步骤。 |
 | 带窗口开机 | 不做 | 窗口程序是 B6；这次一律按无头开，调用方要窗口时在返回里说明。 |

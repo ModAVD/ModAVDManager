@@ -16,12 +16,18 @@ import (
 // The execution speed throttling of qemu is turned off by default (ModAVD/ModAVD#290): a headless or background
 // instance is otherwise an EcoQoS candidate, which on hybrid processors means the efficiency cores and lower clocks for
 // the translated game's main thread. MODAVD_QOS_BOOST=0 or qos_boost = false in the instance's modavd.toml
-// (instsettings) leave it to Windows (A/B runs, and the way back).
+// (instsettings) leave it to Windows (A/B runs, and the way back). The new engine's qemu turns it off by itself when it
+// starts (goldfish plugin.cc, System::DisableAppNap), so leaving it to Windows takes a call too (ModAVD/ModAVD#821); for
+// a qemu that never touched it that call changes nothing.
 
-// QoSBoostNote runs disable (host.DisableExecutionThrottling) when on, and says what came of it for the scheduling
-// line; off, why names what turned it off (instsettings.Settings.Origin). A Windows without the switch is no failure.
-func QoSBoostNote(on bool, why string, disable func() error) string {
+// QoSBoostNote runs disable (host.DisableExecutionThrottling) when on, else release (host.ReleaseExecutionThrottling),
+// and says what came of it for the scheduling line; off, why names what turned it off (instsettings.Settings.Origin).
+// A Windows without the switch is no failure.
+func QoSBoostNote(on bool, why string, disable, release func() error) string {
 	if !on {
+		if err := release(); err != nil && errs.CodeOf(err) != errs.Unsupported {
+			return "按 " + why + " 不关进程节流，" + fmt.Sprintf("交还给系统失败（%v）", err)
+		}
 		return "按 " + why + " 不关进程节流"
 	}
 	switch err := disable(); {

@@ -38,8 +38,10 @@ func (m *Manager) prepareNextKeyDisk(ctx context.Context, in *avd.Instance, spec
 			if afterCreate {
 				return err
 			}
-			return errs.Wrap(errs.PrecheckFailed, err, fmt.Sprintf("实例 %d 的磁盘检查未通过，已停止开机以保留原文件：%v", in.Index, err)).
-				WithAdvice("请确认整个 ModAVD 文件夹和原系统镜像都已移到新位置。不要删除实例磁盘，缺少原盘时请从完整备份恢复")
+			return errs.WithBootResult(
+				errs.Wrap(errs.PrecheckFailed, err, fmt.Sprintf("实例 %d 的磁盘检查未通过，已停止开机以保留原文件：%v", in.Index, err)).
+					WithAdvice("请确认整个 ModAVD 文件夹和原系统镜像都已移到新位置。不要删除实例磁盘，缺少原盘时请从完整备份恢复"),
+				errs.BootResultPrecheckDiskBacking)
 		}
 	}
 	return nil

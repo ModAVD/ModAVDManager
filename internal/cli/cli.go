@@ -175,6 +175,7 @@ type manager interface {
 	Start(ctx context.Context, i int, opt emu.StartOptions) (*emu.StartResult, error)
 	Stop(ctx context.Context, i int, opt emu.StopOptions) (*emu.StopResult, error)
 	Check(ctx context.Context, opt emu.CheckOptions) (*emu.CheckResult, error)
+	Detach(ctx context.Context, i int) (*emu.WindowResult, error)
 	SetWindowVisible(ctx context.Context, i int, visible bool) (*emu.WindowResult, error)
 	Shell(ctx context.Context, i int, command string, timeout time.Duration) (*emu.ShellResult, error)
 	AdbPassthrough(ctx context.Context, i int, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error)

@@ -68,6 +68,21 @@ const (
 // kernel anti-cheat runs; it works again once that game has quit. A caller can show the advice and try again later.
 const HypervisorAccessDenied = "hypervisor_access_denied"
 
+// Boot-count sub-codes attached with WithBootResult (ModAVD/ModAVD#798). They refine LaunchFailed and PrecheckFailed
+// in monthly usage reporting without changing public Error.Code or Error.Details.
+const (
+	BootResultLaunchSpawnFailed         = "launch_spawn_failed"
+	BootResultEmulatorExitedBeforeBoot  = "emulator_exited_before_boot"
+	BootResultEmulatorExitedDuringSetup = "emulator_exited_during_setup"
+	BootResultKernelSUSetupFailed       = "kernelsu_setup_failed"
+
+	BootResultPrecheckPath           = "precheck_path"
+	BootResultPrecheckAcceleration   = "precheck_acceleration"
+	BootResultPrecheckDisk           = "precheck_disk"
+	BootResultPrecheckDataEncryption = "precheck_data_encryption"
+	BootResultPrecheckDiskBacking    = "precheck_disk_backing"
+)
+
 type Error struct {
 	Code    string
 	Message string
@@ -76,6 +91,8 @@ type Error struct {
 	// API's, MCP's error text. Read them with DetailsOf, which also finds those of the errors this one wraps.
 	Details map[string]string
 	Cause   error
+	// bootResult refines Code for monthly usage reporting (internal/bootcount) only; it is never exposed in JSON.
+	bootResult string
 }
 
 func (e *Error) Error() string {
@@ -119,6 +136,36 @@ func WithDetails(err error, details map[string]string) *Error {
 	maps.Copy(d, details)
 	e.Details = d
 	return &e
+}
+
+// WithBootResult copies As(err) with an internal boot-count sub-code (err itself is left unchanged).
+// Public Code and Details are not modified.
+func WithBootResult(err error, result string) *Error {
+	if err == nil {
+		return nil
+	}
+	e := *As(err)
+	e.bootResult = result
+	return &e
+}
+
+// BootResultOf returns the first boot-count sub-code attached to an *Error in err's unwrap chain whose Code matches
+// CodeOf(err), or "" when none is set.
+func BootResultOf(err error) string {
+	code := CodeOf(err)
+	if code == "" {
+		return ""
+	}
+	for ; err != nil; err = errors.Unwrap(err) {
+		e, ok := err.(*Error)
+		if !ok {
+			continue
+		}
+		if e.Code == code && e.bootResult != "" {
+			return e.bootResult
+		}
+	}
+	return ""
 }
 
 // DetailsOf follows the same pre-order traversal as errors.As, including

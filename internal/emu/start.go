@@ -74,8 +74,16 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 	if opt.WaitGame && !opt.Game || opt.Game && (!opt.Window || opt.Headless || opt.Launch == nil) {
 		return nil, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
 	}
+	independent := opt.Window && engine.Next.Runtime().UsesDisplaySession()
+	if independent {
+		opt.display = configuredNextDisplay()
+	}
 	if opt.Game {
-		if !GameSessionsSupported() {
+		supported := opt.display != nil
+		if !independent {
+			supported = GameSessionsSupported()
+		}
+		if !supported {
 			return nil, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
 		}
 		return m.startGame(ctx, i, opt)
@@ -139,7 +147,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	if rt.Process == engine.DarwinNextProcess && !macNextConfig(inst) {
 		return nil, errs.New(errs.Unsupported, "macOS Next 需要 Android 17 Google Play arm64-v8a 实例配置")
 	}
-	if opt.Window && rt.Window == engine.WindowNone {
+	if opt.Window && rt.Window == engine.WindowNone && opt.display == nil {
 		return nil, errs.New(errs.Unsupported, "macOS Next 当前只支持无头启动，请移除窗口选项")
 	}
 	if opt.Window && rt.Window == engine.WindowManager && root.CurrentPlatform().Linux() {
@@ -249,13 +257,17 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	}
 	res.Warnings = col.Messages()
 	if res.nextRestart {
-		if opt.nextRestarted {
-			return res, errs.New(errs.LaunchFailed, "重启后 KernelSU 设置仍未完成，请检查启动日志")
+		// Going back to the Google translator is allowed once on top of the setup's own restart.
+		if opt.nextRestarted && (!res.translatorFallback || opt.translatorGoogle) {
+			return res, errs.WithBootResult(
+				errs.New(errs.LaunchFailed, "重启后 KernelSU 设置仍未完成，请检查启动日志"),
+				errs.BootResultKernelSUSetupFailed)
 		}
 		if m.bootStopped(i, res.qemu) {
 			return nil, errBootStopped
 		}
 		opt.nextRestarted = true
+		opt.translatorGoogle = opt.translatorGoogle || res.translatorFallback
 		if forward := opt.Progress; forward != nil && !opt.creating {
 			last := progressIme
 			opt.Progress = func(ev Progress) {
@@ -341,11 +353,14 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	// the instance's modavd.toml, once for this start: the launch and the after-boot setup go by it
 	settings := m.bootSettings(inst)
+	bridged := inst.NextBridge != "" || opt.nextBridgeAction != ""
 	var bridgeErr error
 	inst, bridgeErr = m.prepareNextBridge(inst, &opt, &settings)
 	if bridgeErr != nil {
 		return nil, bridgeErr
 	}
+	translator := m.planTranslator(inst, &settings, bridged, opt.translatorGoogle)
+	ctx = context.WithValue(ctx, translatorPlanKey{}, translator)
 	newStop := func() bool {
 		stop := m.readStoppedQemu(i)
 		// Use the recorded process even before this start has observed QEMU.
@@ -411,11 +426,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			only = opt.bridgeBoot.confirmQemu
 		}
 		if only != nil && (!running || p.PID != only.PID || p.Created != only.Created) {
-			return emuboot.Attempt{}, errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, only.PID)
+			return emuboot.Attempt{}, errs.WithBootResult(
+				errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, only.PID),
+				errs.BootResultEmulatorExitedBeforeBoot)
 		}
 		// no switch between window and headless while it runs (StartOptions.Window); when that cannot be told, it is
 		// adopted as it runs
-		if running && opt.watchQemu == nil {
+		if running && opt.watchQemu == nil && rt.Window != engine.WindowNone {
 			if windowed, known := m.qemuWindowedOf(i, p); known {
 				if rt.Window == engine.WindowManager && opt.Window && !windowed {
 					// The new engine's window is a separate program: it can be added to a
@@ -467,8 +484,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 					m.Log.Warnf("实例 %d 没放上执行桥的开机标记: %v", i, err)
 				}
 			}
-			launchWindow := opt.Window && !opt.launchHeadless
-			if !launchWindow {
+			// NextDisplay may only attach to a ready, leased boot. The Mac
+			// launch itself always uses the existing headless setup.
+			launchWindow := opt.Window && !opt.launchHeadless && rt.Window != engine.WindowNone
+			if !launchWindow && rt.Window != engine.WindowNone {
 				// No engine is running here, so a window record on disk is the last boot's. The
 				// window program can finish the shutdown itself, without the manager's cleanup,
 				// and a headless boot writes no new record: the boot poll would take the old one
@@ -527,6 +546,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			emulator = &p
 			res.Launched = true
 			res.launcher = p
+			m.translatorLaunched(inst, translator)
 			res.launchWindow = launchWindow
 			mode = setupLaunched
 			res.LogFile = plan.logPath
@@ -652,8 +672,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	m.watchBootProcess(ctx, i, waitedQemu, cancelSetup, true)
 	exited := func() error {
 		m.removeSetupMarker(i)
-		return errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 在开机后设置期间退出了（模拟器 pid %d）：%s", i,
-			qemu.PID, orText(logTail(res.LogFile, 8), "日志见 "+m.Root.LogsDir()))
+		return errs.WithBootResult(
+			errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 在开机后设置期间退出了（模拟器 pid %d）：%s", i,
+				qemu.PID, orText(logTail(res.LogFile, 8), "日志见 "+m.Root.LogsDir())),
+			errs.BootResultEmulatorExitedDuringSetup)
 	}
 	setupStopped := func() error {
 		if context.Cause(ctx) == errBootStopped || newStop() {
@@ -801,6 +823,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	if ab.nextRestart {
 		res.nextRestart = true
+		res.translatorFallback = ab.translatorFallback
 		res.bootTraceReason = ab.bootTraceReason
 		prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
 		return res, nil
@@ -822,6 +845,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		}
 	}
 	trace.Run("next-bridge-lists", func() { m.setupNextBridgeLists(ctx, inst, &settings, mode, opt, bootID) })
+	m.recordTranslator(ctx, inst, translator, mode)
 	res.FirstBoot = ab.FirstBoot
 	res.ZygoteRestarted = ab.ZygoteRestarted || earlyRestarted
 	// what this boot mounted, the early pass and the setup pass together, a name at most once (the pass that did not
@@ -919,13 +943,28 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if opt.bridgeRecovery {
 		startCtx = ctx
 	}
-	res.Instance = m.instanceInfoAfterStart(startCtx, inst, &qemu)
+	var display *host.Process
+	if opt.display != nil && opt.Window {
+		holder, err := m.openNextDisplay(startCtx, i, qemu, *opt.display, "Activate")
+		if err != nil {
+			return launchedResult(res), err
+		}
+		// This authenticated Active receipt is the result of this operation.
+		// A second Status query cannot make the grant more authoritative.
+		display = &holder
+		res.launchWindow = res.Launched
+	}
+	res.Instance = m.instanceInfoAfterStart(startCtx, inst, &qemu, display)
 	if opt.Game {
 		if isUUID(bootID) {
 			res.gameBootID = bootID
 		}
-		// Recheck the recorded Fishtank against this exact QEMU after setup.
-		_, res.gameWindowReady = m.windowProgramOf(i, &qemu)
+		if display != nil {
+			res.gameWindowReady = true
+		} else {
+			// Recheck the recorded Fishtank against this exact QEMU after setup.
+			_, res.gameWindowReady = m.windowProgramOf(i, &qemu)
+		}
 	}
 	res.TotalSeconds = time.Since(t0).Seconds()
 	res.qemu = qemu

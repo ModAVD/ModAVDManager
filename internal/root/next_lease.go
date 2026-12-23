@@ -140,30 +140,7 @@ func (r *Root) WriteNextLease(l NextLease) error {
 	if target, err := r.nextTarget(l.Instance); err != nil || target != l.NextTarget || !l.validPhase() || l.LaunchID == "" {
 		return errs.New(errs.NotReady, "无法确认新引擎的启动阶段")
 	}
-	path := r.NextLeasePath(l.Instance)
-	data, err := json.Marshal(l)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".lease-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	return syncLeaseDir(path)
+	return host.WritePrivateJSON(r.NextLeasePath(l.Instance), l)
 }
 
 func (r *Root) ReleaseNextLease(i int) error {
@@ -171,14 +148,5 @@ func (r *Root) ReleaseNextLease(i int) error {
 	if err := os.Remove(path); err != nil {
 		return err
 	}
-	return syncLeaseDir(path)
-}
-
-func syncLeaseDir(path string) error {
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return host.SyncParent(path)
 }

@@ -12,13 +12,17 @@ import (
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/guesttune"
+	"modavd/internal/emu/hostsched"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
+	"modavd/internal/host"
 	"modavd/internal/instsettings"
 )
 
 // afterBootNext first checks KernelSU on rooted Play images and can request
-// a restart before setup. It checks the host IME on every completed boot.
+// a restart before setup. A boot that stays gets its qemu tuned on the host
+// (tuneNextHost). It checks the host IME on every completed boot.
 // On the first boot it disables
 // Bluetooth (its stack otherwise keeps a core busy), disables the preinstalled
 // apps the image has, installs the list launcher, records the renderer, locks
@@ -55,7 +59,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
 	} else if inst.NextPlay() {
 		ksu := trace.Begin("kernel-su")
-		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts, settings.NextBalloon != "off")
+		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts, settings.NextBalloon != "off", settings.NextMinitouch != "off")
 		ksu.Finish(err)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -64,7 +68,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			if errs.CodeOf(err) == errs.NotReady {
 				return r, err
 			}
-			return r, errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error())
+			return r, errs.WithBootResult(
+				errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error()),
+				errs.BootResultKernelSUSetupFailed)
 		}
 		// Only a boot this start launched may be restarted for a KernelSU
 		// or app root change: a take-over runs an instance somebody may be
@@ -102,6 +108,14 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			}
 			restart = restart || revoke
 		}
+		translator, err := m.setupTranslator(ctx, inst, mode, restart, prog)
+		if err != nil {
+			return r, err
+		}
+		if translator.restart && !restart {
+			restart, r.bootTraceReason = true, translator.traceReason
+		}
+		r.translatorFallback = translator.fallback
 		if restart {
 			r.nextRestart = true
 			return r, nil
@@ -112,6 +126,8 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		}
 		r.nextServices = boot.services
 	}
+	// Before the setup, which then runs at the raised priority too.
+	trace.Run("host-scheduling", func() { m.tuneNextHost(inst, p, running, logPath, settings) })
 	// The Play module normally binds before zygote. A pending module
 	// update may still need the namespace mount.
 	// EnsureLinkerAlias logs a failure and the boot goes on without it. An
@@ -180,6 +196,27 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	return m.afterBootNextHostIme(ctx, i, prog, r, needConsoleFallback)
 }
 
+// tuneNextHost is the host scheduling of the classic setup (step 1) for the new engine: the priority, the L3 group on
+// X3D parts and Windows' power throttling of p, the qemu-system process that runs the guest, not its launcher. On every
+// completed boot, a take-over included, as on classic; without the process there is nothing to tune, and one that has
+// exited since is refused by its start time. The spare capacity Tune returns sizes the classic guest busy loops
+// (SetupIdlepoll), which this engine does not run.
+func (m *Manager) tuneNextHost(inst *avd.Instance, p host.Process, running bool, logPath string, settings instsettings.Settings) {
+	if !running || inst.Engine.Runtime().Process != engine.WindowsNextProcess {
+		return
+	}
+	cores, ok := inst.CPU()
+	if !ok || cores <= 0 {
+		cores = avd.DefaultCPU
+	}
+	nextHostTune(hostsched.BootSession{Root: m.Root, Index: inst.Index, LogPath: logPath, Log: m.Log}, p, cores, settings)
+}
+
+// nextHostTune applies it; a variable for the tests.
+var nextHostTune = func(session hostsched.BootSession, p host.Process, cores int, settings instsettings.Settings) {
+	session.Tune(p, true, cores, settings)
+}
+
 // nextKernelConsoleQuiet lowers the guest console log level to 3 once Android is up: the engine runs with
 // -show-kernel (launch_next.go), so everything the console prints lands in the emulator log. Up to here that is
 // the boot, which is what a guest dying before adb leaves; after it the API 37 image keeps printing (servicemanager
@@ -199,8 +236,10 @@ func (m *Manager) quietNextKernelConsole(ctx context.Context, i int) {
 }
 
 // afterBootNextHostIme runs the steps every completed boot needs, a take-over
-// included, as on classic: the install-sources app op (7c, allowInstallSources)
-// and the host IME check. Both are optional, so they run after the required
+// included, as on classic: the persistent settings (7 and 7b,
+// setupPersistentSettings, which adb shell may write without root), the
+// install-sources app op (7c, allowInstallSources) and the host IME check. All
+// are optional, so they run after the required
 // setup and checks: a slow install can never use up a create's time budget
 // before the first-boot record is written. The IME result describes the default
 // keyboard only and never decides whether initialization succeeded; a
@@ -213,6 +252,7 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 	if needConsoleFallback {
 		trace.Run("kernel-console-fallback", func() { m.quietNextKernelConsole(ctx, i) })
 	}
+	trace.Run("persistent-settings", func() { m.setupPersistentSettings(ctx, i) })
 	m.allowInstallSources(ctx, i)
 	trace.Run("host-ime", func() { r.HostIME = m.setupNextHostIme(ctx, i, prog) })
 	prog.readyStep(readyStepTune)

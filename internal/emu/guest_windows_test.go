@@ -426,7 +426,7 @@ func TestAppRootRestoresModule(t *testing.T) {
 		}
 		return boot.exec(ctx, args, out, stderr)
 	}
-	got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true)
+	got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true, true)
 	if err != nil || got.restart || len(warnings) != 1 || !slices.Equal(commands, []string{"su 0 /data/adb/ksud module undo-uninstall modavd", "su 0 /data/adb/ksud module enable modavd"}) {
 		t.Fatal(got, err, commands, warnings)
 	}
@@ -3101,8 +3101,7 @@ func TestAllowInstallSourcesNoChangesIsQuiet(t *testing.T) {
 // ==================== installerx_windows_test.go ====================
 func TestSetupGuestInstallerRunsThroughSu(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	logPath := filepath.Join(testutil.TempDir(t), "adb.log")
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, logPath)
@@ -3162,8 +3161,7 @@ func TestInstallerXStockInstallerCreationKeepsTheBridge(t *testing.T) {
 
 func TestUpdateBridgeWithInstallerX(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
 	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
@@ -3247,8 +3245,7 @@ func TestUpdateBridgeWithInstallerX(t *testing.T) {
 
 func TestInstallAndUpdateBridgeSkipRestartOnInstallerXUnsafe(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
 	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")

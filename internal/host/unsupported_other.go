@@ -61,6 +61,9 @@ func CoreClasses() []CoreClass { return nil }
 // DisableExecutionThrottling calls SetProcessInformation(ProcessPowerThrottling) on Windows.
 func DisableExecutionThrottling(Process) error { return errUnsupported }
 
+// ReleaseExecutionThrottling calls SetProcessInformation(ProcessPowerThrottling) on Windows.
+func ReleaseExecutionThrottling(Process) error { return errUnsupported }
+
 // SharedMemoryExists calls OpenFileMappingW for the Windows named mapping.
 func SharedMemoryExists(string) bool { return false }
 

@@ -18,10 +18,13 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // Env marks the child: a test binary that sees it in TestMain runs ChildMain instead of the tests.
@@ -185,9 +188,59 @@ type Emulator struct {
 	out                *bufio.Reader
 }
 
+// The stand-ins of every test process are at the same place and the tests hit-test it, so test processes that run at the
+// same time take turns. A mutex has to be released by the thread that took it, hence the goroutine of its own.
+var turn struct {
+	sync.Mutex
+	users   int
+	release chan struct{}
+	done    chan struct{}
+}
+
+func takeTurn(t testing.TB) {
+	t.Helper()
+	turn.Lock()
+	defer turn.Unlock()
+	if turn.users == 0 {
+		release, done, ready := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		go func() {
+			defer close(done)
+			runtime.LockOSThread() // not unlocked: the thread ends with this goroutine
+			name, _ := windows.UTF16PtrFromString(`Local\modavd-wintest`)
+			h, err := windows.CreateMutex(nil, false, name)
+			if h == 0 {
+				ready <- err
+				return
+			}
+			defer windows.CloseHandle(h)
+			// WAIT_ABANDONED (the holder died) also makes us the owner.
+			_, err = windows.WaitForSingleObject(h, windows.INFINITE)
+			ready <- err
+			if err == nil {
+				<-release
+				windows.ReleaseMutex(h)
+			}
+		}()
+		if err := <-ready; err != nil {
+			t.Fatalf("fake emulator mutex: %v", err)
+		}
+		turn.release, turn.done = release, done
+	}
+	turn.users++
+	t.Cleanup(func() {
+		turn.Lock()
+		defer turn.Unlock()
+		if turn.users--; turn.users == 0 {
+			close(turn.release)
+			<-turn.done
+		}
+	})
+}
+
 // Start runs the stand-in (this test binary again) and waits for its windows; it ends with the test.
 func Start(t testing.TB) *Emulator {
 	t.Helper()
+	takeTurn(t) // first: its cleanup runs after the windows are gone
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

@@ -201,8 +201,9 @@ func TestCPURanges(t *testing.T) {
 	}
 }
 
-// The QoS boost (ModAVD/ModAVD#290): off (MODAVD_QOS_BOOST=off, qos_boost = false) skips the call and names why; a
-// Windows without the switch is a skip, not a failure; any other error is named.
+// The QoS boost (ModAVD/ModAVD#290): on turns the throttling off, off (MODAVD_QOS_BOOST=off, qos_boost = false) hands
+// it back to Windows (the new engine's qemu turned it off for itself, ModAVD/ModAVD#821) and names why; a Windows
+// without the switch is a skip, not a failure; any other error is named.
 func TestQoSBoostNote(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -216,16 +217,21 @@ func TestQoSBoostNote(t *testing.T) {
 		{"off by env", false, "MODAVD_QOS_BOOST=off", nil, false, "按 MODAVD_QOS_BOOST=off 不关进程节流"},
 		{"off by file", false, "modavd.toml 第 5 行 qos_boost = false", nil, false,
 			"按 modavd.toml 第 5 行 qos_boost = false 不关进程节流"},
+		{"off, unsupported", false, "MODAVD_QOS_BOOST=0", errs.New(errs.Unsupported, "x"), false,
+			"按 MODAVD_QOS_BOOST=0 不关进程节流"},
+		{"off, failed", false, "MODAVD_QOS_BOOST=0", errs.New(errs.Internal, "拒绝访问"), false,
+			"按 MODAVD_QOS_BOOST=0 不关进程节流，交还给系统失败（拒绝访问）"},
 		{"unsupported", true, "", errs.New(errs.Unsupported, "x"), true, "系统不支持关进程节流，跳过"},
 		{"wrapped unsupported", true, "", errs.Wrap(errs.Internal, errs.New(errs.Unsupported, "x"), "y"), true,
 			"系统不支持关进程节流，跳过"},
 		{"failed", true, "", errs.New(errs.Internal, "拒绝访问"), true, "关进程节流失败（拒绝访问）"},
 	}
 	for _, c := range cases {
-		called := false
-		got := QoSBoostNote(c.on, c.why, func() error { called = true; return c.err })
-		if got != c.want || called != c.called {
-			t.Errorf("%s: %q called %v, want %q called %v", c.name, got, called, c.want, c.called)
+		called, released := false, false
+		got := QoSBoostNote(c.on, c.why, func() error { called = true; return c.err },
+			func() error { released = true; return c.err })
+		if got != c.want || called != c.called || released == c.called {
+			t.Errorf("%s: %q called %v released %v, want %q called %v", c.name, got, called, released, c.want, c.called)
 		}
 	}
 }

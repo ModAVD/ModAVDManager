@@ -88,18 +88,25 @@ func TestOncePerCombinationAndMonth(t *testing.T) {
 		t.Fatalf("same combination: %d reports", len(*got))
 	}
 	for _, change := range []func(*Boot){
-		func(b *Boot) { b.Android = "14" }, func(b *Boot) { b.Encrypted = true }, func(b *Boot) { b.Result = errs.Timeout },
+		func(b *Boot) { b.Android = "14" },
+		func(b *Boot) { b.Encrypted = true },
+		func(b *Boot) { b.Result = errs.Timeout },
+		func(b *Boot) { b.Result = errs.HypervisorAccessDenied },
+		func(b *Boot) { b.Result = errs.BootResultEmulatorExitedBeforeBoot },
+		func(b *Boot) { b.Result = errs.BootResultKernelSUSetupFailed },
+		func(b *Boot) { b.Result = errs.BootResultPrecheckDataEncryption },
 	} {
 		b := sample
 		change(&b)
 		boot(b)
+		boot(b) // same sub-code in the same month is deduplicated
 	}
-	if len(*got) != 4 {
+	if len(*got) != 8 {
 		t.Fatalf("other combinations: %d reports", len(*got))
 	}
 	now = func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }
 	boot(sample)
-	if len(*got) != 5 {
+	if len(*got) != 9 {
 		t.Fatalf("next month: %d reports", len(*got))
 	}
 	if months, _ := os.ReadDir(filepath.Join(d, sentDir)); len(months) != 1 || months[0].Name() != "2027-01" {
@@ -167,6 +174,14 @@ func TestUnexpectedValuesAreNotSent(t *testing.T) {
 		t.Fatal("reported an unknown Android version")
 	}
 	odd = sample
+	odd.Result = "not_a_known_result"
+	boot(odd)
+	odd.Result = "../escape"
+	boot(odd)
+	if len(*got) != 0 {
+		t.Fatal("reported an unknown result")
+	}
+	odd = sample
 	odd.Version = "not a version: someone"
 	boot(odd)
 	if len(*got) != 1 || bytes.Contains((*got)[0], []byte("someone")) {
@@ -182,6 +197,23 @@ func TestResult(t *testing.T) {
 		{nil, OK},
 		{errs.New(errs.InsufficientMemory, "x"), errs.InsufficientMemory},
 		{errs.New(errs.Timeout, "x"), errs.Timeout},
+		{errs.WithDetail(errs.New(errs.Timeout, "whpx"), errs.Reason, errs.HypervisorAccessDenied), errs.HypervisorAccessDenied},
+		{errs.WithDetail(errs.New(errs.LaunchFailed, "whpx"), errs.Reason, errs.HypervisorAccessDenied), errs.HypervisorAccessDenied},
+		{errs.WithBootResult(errs.New(errs.LaunchFailed, "spawn"), errs.BootResultLaunchSpawnFailed), errs.BootResultLaunchSpawnFailed},
+		{errs.WithBootResult(errs.New(errs.LaunchFailed, "before"), errs.BootResultEmulatorExitedBeforeBoot), errs.BootResultEmulatorExitedBeforeBoot},
+		{errs.WithBootResult(errs.New(errs.LaunchFailed, "setup"), errs.BootResultEmulatorExitedDuringSetup), errs.BootResultEmulatorExitedDuringSetup},
+		{errs.WithBootResult(errs.New(errs.LaunchFailed, "ksu"), errs.BootResultKernelSUSetupFailed), errs.BootResultKernelSUSetupFailed},
+		{errs.New(errs.LaunchFailed, "other"), errs.LaunchFailed},
+		{errs.WithBootResult(errs.New(errs.LaunchFailed, "bad sub"), "arbitrary_text"), errs.LaunchFailed},
+		{errs.WithBootResult(errs.New(errs.LaunchFailed, "cross code"), errs.BootResultPrecheckDisk), errs.LaunchFailed},
+		{errs.WithBootResult(errs.New(errs.PrecheckFailed, "path"), errs.BootResultPrecheckPath), errs.BootResultPrecheckPath},
+		{errs.WithBootResult(errs.New(errs.PrecheckFailed, "accel"), errs.BootResultPrecheckAcceleration), errs.BootResultPrecheckAcceleration},
+		{errs.WithBootResult(errs.New(errs.PrecheckFailed, "disk"), errs.BootResultPrecheckDisk), errs.BootResultPrecheckDisk},
+		{errs.WithBootResult(errs.New(errs.PrecheckFailed, "enc"), errs.BootResultPrecheckDataEncryption), errs.BootResultPrecheckDataEncryption},
+		{errs.WithBootResult(errs.New(errs.PrecheckFailed, "backing"), errs.BootResultPrecheckDiskBacking), errs.BootResultPrecheckDiskBacking},
+		{errs.New(errs.PrecheckFailed, "other"), errs.PrecheckFailed},
+		{errs.WithBootResult(errs.New(errs.PrecheckFailed, "bad sub"), "arbitrary_text"), errs.PrecheckFailed},
+		{errs.WithBootResult(errs.New(errs.PrecheckFailed, "cross code"), errs.BootResultKernelSUSetupFailed), errs.PrecheckFailed},
 		{errors.New("x"), errs.Internal},
 		{errs.New(errs.Busy, "x"), ""},
 		{errs.New(errs.Canceled, "x"), ""},

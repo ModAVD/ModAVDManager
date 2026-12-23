@@ -279,6 +279,10 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 		in.Config.ShowWindowFPS = *req.ShowWindowFPS
 		applied["show_window_fps"] = *req.ShowWindowFPS
 	}
+	if req.NextTranslator != nil {
+		in.Config.NextTranslator = *req.NextTranslator
+		applied["next_translator"] = *req.NextTranslator
+	}
 	if req.DeviceProfile != nil {
 		in.Config.DeviceProfile = *req.DeviceProfile
 		applied["device_profile"] = *req.DeviceProfile

@@ -54,6 +54,9 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	if err := m.prepareBridgeBackings(ctx, inst); err != nil {
+		if errs.CodeOf(err) == errs.PrecheckFailed && errs.BootResultOf(err) == "" {
+			return nil, errs.WithBootResult(err, errs.BootResultPrecheckDiskBacking)
+		}
 		return nil, err
 	}
 	if missing := precheck.MissingFor(m.Root, k); len(missing) > 0 {
@@ -179,6 +182,10 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
+	translator := translatorPlanOf(ctx)
+	if translator != nil && translator.err != nil {
+		return nil, translator.err
+	}
 	digitalis := launchWithDigitalis(inst, settings)
 	if !digitalis && settings.NextTranslator == "digitalis" && spec.Process == engine.LinuxNextProcess {
 		m.Log.Warnf("实例 %d 未启用 Digitalis，请使用 Google Play 镜像并在 modavd.toml 中显式开启 KernelSU", i)
@@ -225,6 +232,8 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextDeviceProfile = inst.DeviceProfile()
 	if digitalis {
 		o.NextDigitalis = ksu.DigitalisDigest
+	} else if translator != nil && translator.component != nil {
+		o.NextDigitalis = translator.component.Digest
 	}
 	o.NextHostComposerOff = settings.NextHostComposer == "off"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
@@ -234,6 +243,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	} else {
 		span.End("omitted")
 	}
+	o.NextMinitouch = m.nextMinitouchEnabled(modules, settings, ramdisk)
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
 		return nil, err
@@ -267,6 +277,12 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 // pinned "on" cannot add a device the packaged QEMU does not support.
 func (m *Manager) nextBalloonEnabled(settings instsettings.Settings, ramdisk string) bool {
 	return ramdisk != "" && settings.NextBalloon == "on" && m.Root.NextBalloonSupported()
+}
+
+// Only the Play KernelSU modavd module loads the scoped touch SELinux policy
+// and relabels the primary touchscreen node during post-fs-data.
+func (m *Manager) nextMinitouchEnabled(modules bool, settings instsettings.Settings, ramdisk string) bool {
+	return modules && ramdisk != "" && settings.NextKernelSU != "off" && settings.NextMinitouch == "on"
 }
 
 func insertLauncherArgs(args []string, extra ...string) []string {

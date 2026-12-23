@@ -99,6 +99,9 @@ func (m *Manager) dataEncryptionSystemImage(ctx context.Context, in *avd.Instanc
 	}
 	mode, err := dataEncryptionMode(meta)
 	if err != nil {
+		if errs.CodeOf(err) == errs.PrecheckFailed {
+			return "", errs.WithBootResult(err, errs.BootResultPrecheckDataEncryption)
+		}
 		return "", err
 	}
 	if mode != avd.DataEncryptionNone {
@@ -108,9 +111,13 @@ func (m *Manager) dataEncryptionSystemImage(ctx context.Context, in *avd.Instanc
 	if err != nil {
 		return "", err
 	}
-	return ensureDataEncryptionImageWithProgress(ctx, m.Root, source, func() {
+	img, err := ensureDataEncryptionImageWithProgress(ctx, m.Root, source, func() {
 		m.Log.Infof("实例 %d 正在准备不加密的 system.img 副本", in.Index)
 	})
+	if err != nil && errs.CodeOf(err) == errs.PrecheckFailed && errs.BootResultOf(err) == "" {
+		return "", errs.WithBootResult(err, errs.BootResultPrecheckDataEncryption)
+	}
+	return img, err
 }
 
 func hashDataEncryptionFile(ctx context.Context, path string) (string, error) {

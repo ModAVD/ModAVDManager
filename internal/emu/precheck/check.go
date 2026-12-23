@@ -454,7 +454,16 @@ func precheckError(it CheckItem, missingErr func() error) error {
 	case "emulator":
 		return errs.New(errs.NotReady, it.Reason).WithAdvice(it.Advice)
 	default:
-		return errs.New(errs.PrecheckFailed, it.Reason).WithAdvice(it.Advice)
+		err := errs.New(errs.PrecheckFailed, it.Reason).WithAdvice(it.Advice)
+		switch it.ID {
+		case "path":
+			return errs.WithBootResult(err, errs.BootResultPrecheckPath)
+		case "acceleration":
+			return errs.WithBootResult(err, errs.BootResultPrecheckAcceleration)
+		case "disk":
+			return errs.WithBootResult(err, errs.BootResultPrecheckDisk)
+		}
+		return err
 	}
 }
 
@@ -873,7 +882,12 @@ func (c *Checker) accelerationCheckItem(ctx context.Context, useCache bool, k en
 		}
 		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: nil, Blocking: true, Reason: "模拟器组件还没装好，装好后再检查"}
 	}
-	res := c.checkAcceleration(ctx, useCache, k)
+	res, err := c.checkAcceleration(ctx, useCache, k)
+	if err != nil {
+		// The probe could not start. A workspace error says nothing
+		// about the availability of the hypervisor.
+		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true, Reason: err.Error()}
+	}
 	summary := accelSummary(res.Detail)
 	c.log().Debugf("-accel-check 输出: %s", summary)
 	if engineScoped {
@@ -932,14 +946,14 @@ var accelCommandContext = exec.CommandContext
 // checkAcceleration is the engine's acceleration probe (the classic launcher's -accel-check, AUTO-MAS
 // check_acceleration; the new engine's emulator-check.exe accel), cached per root and engine for 120 s: it runs before
 // every boot, but several boots within seconds need not start it again.
-func (c *Checker) checkAcceleration(ctx context.Context, useCache bool, k engine.Kind) AccelResult {
+func (c *Checker) checkAcceleration(ctx context.Context, useCache bool, k engine.Kind) (AccelResult, error) {
 	key := accelCacheKey(c.Root.Dir, k)
 	if useCache {
 		accelCache.Lock()
 		e, ok := accelCache.m[key]
 		accelCache.Unlock()
 		if ok && time.Since(e.at) < accelCacheFor {
-			return e.res
+			return e.res, nil
 		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, accelCheckTimeout)
@@ -948,10 +962,10 @@ func (c *Checker) checkAcceleration(ctx context.Context, useCache bool, k engine
 	exe := c.AccelCheckExe(spec)
 	if spec.Process == engine.DarwinNextProcess {
 		if !c.Root.StockPreviewReady() {
-			return AccelResult{Detail: root.MacOSNextProgramAdvice}
+			return AccelResult{}, errors.New(root.MacOSNextProgramAdvice)
 		}
 		if err := c.Root.PrepareNextHome(); err != nil {
-			return AccelResult{Detail: err.Error()}
+			return AccelResult{}, err
 		}
 	}
 	cmd := accelCommandContext(cctx, exe, spec.AccelCheck.Args...)
@@ -976,7 +990,7 @@ func (c *Checker) checkAcceleration(ctx context.Context, useCache bool, k engine
 		res = parseAccelProbe(0, text, spec.AccelCheck.Code)
 	case ctx.Err() != nil:
 		// The caller gave up: not a result, not cached.
-		return AccelResult{OK: false, Detail: "已取消"}
+		return AccelResult{OK: false, Detail: "已取消"}, nil
 	case cctx.Err() != nil:
 		res = AccelResult{OK: false, Detail: fmt.Sprintf("-accel-check 超时（%.0f 秒）", accelCheckTimeout.Seconds())}
 	case errors.As(err, &exitErr):
@@ -987,7 +1001,7 @@ func (c *Checker) checkAcceleration(ctx context.Context, useCache bool, k engine
 	accelCache.Lock()
 	accelCache.m[key] = accelCacheEntry{at: time.Now(), res: res}
 	accelCache.Unlock()
-	return res
+	return res, nil
 }
 
 // ProbeHVF prints an OS version rather than "usable". Accept its known success

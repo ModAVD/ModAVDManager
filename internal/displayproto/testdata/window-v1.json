@@ -1,0 +1,8 @@
+{
+  "window_protocol": 1,
+  "engine_version": "37.1.11",
+  "engine_build": "17204250",
+  "cli_identifier": "org.modavd.cli",
+  "display_identifier": "org.modavd.NextDisplay.lab",
+  "input_lock_prefix": "mv.input."
+}

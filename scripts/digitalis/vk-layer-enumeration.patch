@@ -1,0 +1,51 @@
+diff --git a/native_bridge/native_bridge.cc b/native_bridge/native_bridge.cc
+index d9f111ce..d27d7e6c 100644
+--- a/native_bridge/native_bridge.cc
++++ b/native_bridge/native_bridge.cc
+@@ -595,6 +595,31 @@ void* native_bridge_loadLibrary(const char* libpath, int flag) {
+   return g_berberis_native_bridge.LoadLibrary(libpath, flag);
+ }
+ 
++// region digitalis
++// Android's Vulkan loader asks an application's layer library for these four functions
++// without a shorty. The libvulkan proxy registers wrappers for them, but only once the
++// guest itself loads libvulkan.so. HWUI can enumerate layers before that, and the
++// ANativeActivity_onCreate fallback below would then read the Vulkan arguments as an
++// ANativeActivity. All arguments are 64-bit integers or pointers, all results VkResult.
++const char* VulkanEnumerationShorty(const char* name) {
++  static constexpr struct {
++    const char* name;
++    const char* shorty;
++  } kFunctions[] = {
++      {"vkEnumerateInstanceLayerProperties", "IJJ"},
++      {"vkEnumerateInstanceExtensionProperties", "IJJJ"},
++      {"vkEnumerateDeviceLayerProperties", "IJJJ"},
++      {"vkEnumerateDeviceExtensionProperties", "IJJJJ"},
++  };
++  for (const auto& function : kFunctions) {
++    if (strcmp(name, function.name) == 0) {
++      return function.shorty;
++    }
++  }
++  return nullptr;
++}
++// endregion
++
+ void* native_bridge_getTrampolineWithJNICallType(void* handle,
+                                                  const char* name,
+                                                  const char* shorty,
+@@ -627,6 +652,14 @@ void* native_bridge_getTrampolineWithJNICallType(void* handle,
+   }
+ 
+   berberis::HostCode result = berberis::WrapKnownGuestFunction(guest_addr, name);
++  // region digitalis
++  if (result == nullptr) {
++    if (const char* vulkan_shorty = VulkanEnumerationShorty(name)) {
++      return const_cast<void*>(berberis::WrapGuestJNIFunction(
++          guest_addr, vulkan_shorty, name, /* has_jnienv_and_jobject */ false));
++    }
++  }
++  // endregion
+   if (result == nullptr) {
+     // No wrapper is registered for this function name.
+     // This usually happens for ANativeActivity_onCreate renamed with android.app.func_name.

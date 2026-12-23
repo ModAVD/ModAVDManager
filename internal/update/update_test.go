@@ -26,6 +26,9 @@ import (
 	"modavd/internal/testutil"
 )
 
+// The packages here are a few KB: how much room the machine's temp drive has must not decide a test.
+func init() { diskFree = func(string) (uint64, error) { return 1 << 40, nil } }
+
 // pkgFiles is a ModAVD package of build n: the emulator, a script, a licence and (optionally) more.
 func pkgFiles(n int, extra map[string]string) map[string]string {
 	files := map[string]string{

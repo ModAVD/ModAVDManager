@@ -156,8 +156,9 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 			*stopSeen = true
 		}
 		if in.Adopted != nil && (replaced || !found && !in.Adopted.Alive()) {
-			return host.Process{}, errs.Wrap(errs.LaunchFailed, ErrAdoptedGone,
-				fmt.Sprintf("ModAVD 实例 %d 的模拟器（pid %d）在等安卓开机时退出了", in.Index, in.Adopted.PID))
+			return host.Process{}, errs.WithBootResult(errs.Wrap(errs.LaunchFailed, ErrAdoptedGone,
+				fmt.Sprintf("ModAVD 实例 %d 的模拟器（pid %d）在等安卓开机时退出了", in.Index, in.Adopted.PID)),
+				errs.BootResultEmulatorExitedBeforeBoot)
 		}
 		if !time.Now().Before(deadline) {
 			if !booted.IsZero() {
