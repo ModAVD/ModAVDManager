@@ -101,6 +101,7 @@ const dom = {
   h, keyed, icon: name => h('svg', { 'data-name': name }), btn: (cls, kids, fn, more) => h('button', { class: cls, onclick: fn, ...more }, kids),
   ibtn: (ic, text, fn) => h('button', { onclick: fn, 'aria-label': text }), add: noop, hydrateIcons: noop,
   attr: (el, key, value) => value == null || value === false ? el.removeAttribute(key) : el.setAttribute(key, value),
+  hide: (el, off) => { el.hidden = !!off; },
   setText: (el, text) => { el.textContent = text == null ? '' : text; },
   showError: (el, e) => { el.textContent = e.message + (e.advice ? ' / ' + e.advice : ''); el.hidden = false; },
 };

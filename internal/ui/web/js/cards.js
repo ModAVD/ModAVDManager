@@ -5,7 +5,7 @@
 
 import { lang } from './i18n.js';
 import { T } from './copy.js';
-import { h, icon, btn, keyed, setText, attr } from './dom.js';
+import { h, icon, btn, keyed, setText, attr, hide } from './dom.js';
 import { S, previewEngines, update } from './store.js';
 import { can } from './enginecaps.js';
 import { label, ownTitle, cfgText, fmtMem, softwareSetting } from './format.js';
@@ -195,7 +195,7 @@ function place(c, tile) {
   if (!tile) return;
   c.tile = tile;
   put(c.el, tile, !c.floating);
-  c.el.dataset.size = tile.size;
+  if (c.el.dataset.size !== tile.size) c.el.dataset.size = tile.size;
   c.el.classList.toggle('is-wide', tile.bar);
   c.el.classList.toggle('is-narrow', tile.w < NARROW);
   c.el.classList.toggle('is-tight', tile.w < TIGHT);
@@ -368,15 +368,15 @@ function renderButton(c, name, b) {
 function renderProgress(c, s) {
   const p = s.progress;
   const words = p || s.note;
-  c.prog.hidden = !words;
+  hide(c.prog, !words);
   attr(c.prog, 'class', p ? 'prog' : 'prog is-note');
-  c.steps.el.hidden = !p;
+  hide(c.steps.el, !p);
   setText(c.progText, words ? words.text : '');
   setText(c.progLeft, p ? p.left : '');
   setText(c.progPercent, p ? p.percent : '');
-  c.progPercent.hidden = !p;
+  hide(c.progPercent, !p);
   const more = p || !s.note ? '' : s.note.more;
-  c.progMore.hidden = !more;
+  hide(c.progMore, !more);
   if (c.moreText !== more) {
     c.moreText = more;
     c.progMore.replaceChildren(...(more ? [more, icon('right')] : []));
@@ -411,7 +411,7 @@ function updateCard(c, inst) {
   const live = inst.status === 'online';
   const name = label(inst);
   c.failure = s.st === 'bad' ? failureOf(inst, v) : null;
-  c.el.dataset.st = s.st;
+  if (c.el.dataset.st !== s.st) c.el.dataset.st = s.st;
   c.el.classList.toggle('is-busy', !!s.progress && (s.st !== 'on' || !!s.sub));
 
   // The hover text of the name carries what has no other place on the card: diagnostics mode, software rendering, a data
@@ -428,15 +428,15 @@ function updateCard(c, inst) {
 
   // the marks. The version is marked only where a root offers more than the old engine: without it every card has the same
   const engines = previewEngines();
-  c.nmark.hidden = !engines || !!inst.engine;
-  c.umark.hidden = !engines || !inst.engine || inst.engine === 'next';
-  c.kmark.hidden = !inst.kernelsu;
-  c.hmark.hidden = !(inst.running && inst.window === false && v.key !== 'creating');
+  hide(c.nmark, !engines || !!inst.engine);
+  hide(c.umark, !engines || !inst.engine || inst.engine === 'next');
+  hide(c.kmark, !inst.kernelsu);
+  hide(c.hmark, !(inst.running && inst.window === false && v.key !== 'creating'));
   const bare = v.key === 'starting' ? T.card.bareBoot : T.card.bare;
   attr(c.hmark, 'title', bare);
   attr(c.hmark, 'aria-label', bare);
   const proxy = can(inst, 'appProxy') ? markOf(inst) : null;
-  c.pmark.hidden = !proxy;
+  hide(c.pmark, !proxy);
   if (proxy) {
     const wrong = proxy.tone === 'warn' || proxy.tone === 'err';
     attr(c.pmark, 'class', 'mk' + (wrong ? ' tone-' + proxy.tone : ''));
@@ -445,7 +445,7 @@ function updateCard(c, inst) {
     attr(c.pmark, 'aria-label', tip);
   }
   const address = inst.adb_address || '';
-  c.adbTag.hidden = !address;
+  hide(c.adbTag, !address);
   setText(c.addr, address);
   if (address) {
     attr(c.adbTag, 'title', T.card.adb(address));
@@ -459,7 +459,7 @@ function updateCard(c, inst) {
   attr(c.cfg, 'title', cfgText(inst.config, space, true));
 
   setText(c.word, wordOf(c, s));
-  c.diag.hidden = !inst.diagnostics;
+  hide(c.diag, !inst.diagnostics);
   const linked = !!c.failure && !pictured(c);
   attr(c.state, 'class', 'card-state' + (linked ? ' is-link' : ''));
   attr(c.state, 'role', linked ? 'button' : null);

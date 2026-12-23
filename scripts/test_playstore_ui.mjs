@@ -95,6 +95,7 @@ const dom = {
     parent.replaceChildren(...els);
   },
   attr: (el, key, value) => value == null || value === false ? el.removeAttribute(key) : el.setAttribute(key, value),
+  hide: (el, off) => { el.hidden = !!off; },
   setText: (el, text) => { el.textContent = text == null ? '' : text; },
   showError: (el, e) => { el.textContent = e.message + (e.advice ? ' / ' + e.advice : ''); el.hidden = false; },
 };

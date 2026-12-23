@@ -67,6 +67,12 @@ export function setText(el, t) {
   if (el.textContent !== t) el.textContent = t;
 }
 
+// A write of the value it has already still counts as a change for the browser: what is updated all the time asks first.
+export function hide(el, off) {
+  off = !!off;
+  if (el.hidden !== off) el.hidden = off;
+}
+
 export function attr(el, k, v) {
   if (v == null || v === false) { if (el.hasAttribute(k)) el.removeAttribute(k); return; }
   v = String(v); // true -> "true" (aria-* attributes want the word)

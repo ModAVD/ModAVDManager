@@ -8,6 +8,7 @@ let timers = [];
 let requests = [];
 let drawn = [];
 let covered = false; // a dialog is open
+let focused = true;
 const urls = [];
 const seen = new Map(); // document's listeners
 
@@ -19,7 +20,7 @@ class Element {
   remove() { this.gone = true; }
 }
 Object.assign(globalThis, {
-  document: { visibilityState: 'visible', hasFocus: () => true, createElement: (t) => new Element(t), querySelector: () => (covered ? {} : null),
+  document: { visibilityState: 'visible', hasFocus: () => focused, createElement: (t) => new Element(t), querySelector: () => (covered ? {} : null),
     addEventListener: (type, fn) => seen.set(type, [...(seen.get(type) || []), fn]), removeEventListener: (type, fn) => seen.set(type, seen.get(type).filter((x) => x !== fn)) },
   setTimeout: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
   clearTimeout: (t) => { timers = timers.filter((x) => x !== t); },
@@ -38,10 +39,16 @@ URL.revokeObjectURL = (url) => urls.push('-' + url);
 const { S } = await import('../internal/ui/web/js/store.js');
 const { livePicture } = await import('../internal/ui/web/js/live.js');
 
-const turns = async () => { for (let k = 0; k < 12; k++) await null; };
+const turns = async () => { for (let k = 0; k < 60; k++) await null; };
+// what comes in for a frame, in pieces
+const pieces = (...list) => new ReadableStream({ type: 'bytes', pull(c) {
+  if (list.length) return c.enqueue(Uint8Array.from(list.shift()));
+  c.close();
+  c.byobRequest?.respond(0);
+} });
 // a 2 x 1 frame with one padded row, as the emulator's shared memory has it
-const frame = (id, turn = 0) => ({ ok: true, status: 200, arrayBuffer: async () => Uint8Array.of(1, 2, 3, 0, 4, 5, 6, 0, 9, 9, 9, 9).buffer,
-  headers: new Headers({ 'X-Shot-Frame': id, 'X-Shot-Width': '2', 'X-Shot-Height': '1', 'X-Shot-Stride': '12', 'X-Shot-Rotation': String(turn) }) });
+const frame = (id, turn = 0, body = pieces([1, 2, 3, 0, 4], [5, 6, 0, 9, 9, 9, 9])) => ({ ok: true, status: 200, body,
+  headers: new Headers({ 'Content-Length': '12', 'X-Shot-Frame': id, 'X-Shot-Width': '2', 'X-Shot-Height': '1', 'X-Shot-Stride': '12', 'X-Shot-Rotation': String(turn) }) });
 const same = { ok: true, status: 204, headers: new Headers() };
 const refused = (status) => ({ ok: false, status, headers: new Headers(), json: async () => ({ error: { code: 'x', message: '取不到画面', advice: '检查组件' } }) });
 // the one timer runs out; it is answered took ms later
@@ -64,6 +71,7 @@ let changes = 0;
 const open = () => livePicture(3, () => changes++);
 beforeEach(() => {
   [clock, timers, requests, drawn, covered, changes, urls.length] = [0, [], [], [], false, 0, 0];
+  focused = true;
   document.visibilityState = 'visible';
   seen.clear();
   S.info = {};
@@ -83,6 +91,17 @@ test('fifteen frames a second, counted from when each was due; a frame that is s
   assert.deepEqual([drawn.length, changes], [1, 1]);
   await next(frame('f2'), 500);
   near(timers[0].ms, 0); // it took longer than a frame: the next one at once, and no burst after it
+  await next(same, 1);
+  near(timers[0].ms, 1000 / 15 - 1);
+});
+
+test('while another window is being used the picture comes five times a second, and at the full rate again after that', async () => {
+  const live = open();
+  live.run(true);
+  focused = false;
+  await next(frame('f1'), 10);
+  near(timers[0].ms, 1000 / 5 - 10);
+  focused = true;
   await next(same, 1);
   near(timers[0].ms, 1000 / 15 - 1);
 });
@@ -113,8 +132,31 @@ test('one that is missing is not worth a word, two in a row are; it asks less an
   await next(frame('f9'));
   assert.deepEqual([live.state.drawn, live.state.fails, live.state.error], [true, 0, null]);
   // pixels that do not fit their size count as a failure too
-  await next({ ...frame('f10'), arrayBuffer: async () => new ArrayBuffer(3) });
+  await next(frame('f10', 0, pieces([7, 7, 7])));
   assert.equal(live.state.fails, 1);
+  drawn = [];
+  await next(frame('f11'));
+  assert.deepEqual([live.state.fails, drawn], [0, [['pixels', 1, 2, 3, 255, 4, 5, 6, 255]]], 'nothing of the broken one is left');
+});
+
+test('the pixels of a frame are written over those of the one before; another size has a buffer of its own', async (t) => {
+  let made = [];
+  const Real = ArrayBuffer;
+  t.after(() => { globalThis.ArrayBuffer = Real; });
+  globalThis.ArrayBuffer = class extends Real { constructor(n) { super(n); made.push(n); } };
+  const live = open();
+  live.run(true);
+  await next(frame('f1'));
+  await next(frame('f2', 0, pieces([8, 8, 8, 0], [7, 7, 7, 0, 0, 0, 0, 0])));
+  await next(same);
+  await next(frame('f3', 0, pieces([1, 1, 1, 0, 2, 2, 2, 0, 0, 0], [0, 0])));
+  assert.deepEqual(drawn, [['pixels', 1, 2, 3, 255, 4, 5, 6, 255], ['pixels', 8, 8, 8, 255, 7, 7, 7, 255], ['pixels', 1, 1, 1, 255, 2, 2, 2, 255]]);
+  assert.deepEqual(made.filter((n) => n === 12), [12], 'one buffer for three frames');
+  const small = frame('f4', 0, pieces([5, 5, 5, 0]));
+  for (const [k, v] of [['Content-Length', '4'], ['X-Shot-Width', '1'], ['X-Shot-Stride', '4']]) small.headers.set(k, v);
+  await next(small);
+  assert.deepEqual([drawn.at(-1), live.state.width], [['pixels', 5, 5, 5, 255], 1]);
+  assert.ok(made.includes(4));
 });
 
 test('409, it has just gone down: no failure, and no old picture', async () => {

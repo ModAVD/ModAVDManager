@@ -21,7 +21,7 @@ async function harness() {
       requests.push({ path, body });
       return { id: 'j2', kind: 'stop', state: 'running', index: 3 };
     } } },
-    'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
+    'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr', 'hide'].map(k => [k, noop])),
     'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop, openDialog: noop, inDialog: () => false },
     'delete.js': { openDelete: noop },
     'proxy.js': { markOf: noop },
@@ -249,6 +249,7 @@ async function pageHarness({ nextCaps, diagnostics = true, running = true, get, 
     'dom.js': { h, icon: name => h('svg', { 'data-icon': name }), btn: (cls, kids, fn, more) => h('button', { class: cls, onclick: fn, ...more }, kids),
       ibtn: (ic, text, fn) => h('button', { onclick: fn, 'aria-label': text }), keyed: noop,
       attr: (el, key, value) => value == null || value === false ? el.removeAttribute(key) : el.setAttribute(key, value),
+      hide: (el, off) => { el.hidden = !!off; },
       setText: (el, text) => { el.textContent = text; },
       showError: (el, error) => { el.textContent = error.message; el.hidden = false; errors.push(error); },
     },

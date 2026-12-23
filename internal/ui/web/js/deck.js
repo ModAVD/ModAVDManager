@@ -3,7 +3,7 @@
 // beside them; what does not fit is left out.
 
 import { T } from './copy.js';
-import { h, icon, btn, keyed, setText, attr } from './dom.js';
+import { h, icon, btn, keyed, setText, attr, hide } from './dom.js';
 import { viewState } from './cardlook.js';
 import { appIcon, appsOf, cardApps, needApps, readApps, toggleApp } from './apps.js';
 import * as A from './actions.js';
@@ -25,7 +25,7 @@ export function makeDeck(c) {
 // updateDeck: can is appsLook's answer; without one the picture has the room and the card keeps its height
 export function updateDeck(c, can) {
   const height = c.tile?.deck || 0;
-  c.deck.hidden = !height || !can;
+  hide(c.deck, !height || !can);
   if (c.deck.hidden) return;
   needApps(c.inst);
   const look = height >= HIGH ? 'high' : 'low';

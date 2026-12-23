@@ -268,6 +268,23 @@ test('a small card and a row say the state in words; the picture and its size ar
   assert.deepEqual([card(1).el.style.left, card(1).el.style.width, card(1).el.style.height], [t.x, t.w, t.h].map((n) => n.toFixed(1) + 'px'));
 });
 
+test('an instance that is reported again as it was: nothing of its card is hidden, shown or sized once more', () => {
+  const report = () => [on(0, { adb_address: '127.0.0.1:16384' }), inst(1), inst(2, { status: 'starting', boot_progress: 420 })];
+  show(...report());
+  const writes = [];
+  for (const { el } of allCards()) {
+    for (const x of [el, ...el.querySelectorAll('span'), ...el.querySelectorAll('div'), ...el.querySelectorAll('em'), ...el.querySelectorAll('button')]) {
+      let value = x.hidden;
+      Object.defineProperty(x, 'hidden', { configurable: true, get: () => value, set(v) { writes.push(`${x.tagName}.${x.className}`); value = v; } });
+    }
+    el.dataset = new Proxy(el.dataset, { set(o, k, v) { writes.push('data-' + k); o[k] = v; return true; } });
+  }
+  show(...report());
+  assert.deepEqual(writes, []);
+  show(on(0), inst(1), inst(2, { status: 'starting', boot_progress: 420 }));
+  assert.ok(writes.length > 0, 'what is another now is written');
+});
+
 test('the elements are in the order they are seen in: a small card in a gap comes before the large one below it', () => {
   adopt({ mode: 'free', sizes: { 0: 'L', 1: 'X', 2: 'S', 3: 'S' } });
   show(inst(0), inst(1), inst(2), inst(3));
@@ -861,8 +878,8 @@ const five = () => [on(0), on(1), inst(2), on(3), inst(4)];
 // the picture of the large one is there; [width, height] of the screen
 const picture = async (width = 4, height = 2) => {
   document.visibilityState = 'visible';
-  store.shot = () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(width * height * 4),
-    headers: new Headers({ 'X-Shot-Width': width, 'X-Shot-Height': height, 'X-Shot-Stride': width * 4, 'X-Shot-Rotation': 0 }) });
+  store.shot = () => new Response(new Uint8Array(width * height * 4), {
+    headers: { 'Content-Length': width * height * 4, 'X-Shot-Width': width, 'X-Shot-Height': height, 'X-Shot-Stride': width * 4, 'X-Shot-Rotation': 0 } });
   globalThis.ImageData = class {};
   fire(doc, 'visibilitychange');
   pass();
