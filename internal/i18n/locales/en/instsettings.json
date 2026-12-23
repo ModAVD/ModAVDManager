@@ -26,6 +26,8 @@
   "关": "off",
   "固定为 %s（%s 第 %d 行）": "pinned to %s (%s line %d)",
   "固定为 %s（环境变量 %s）": "pinned to %s (environment variable %s)",
+  "新引擎不用这个开关": "the new engine does not use this switch",
+  "%v，新引擎不用这个开关": "%v, the new engine does not use this switch",
   "客体里监视明日方舟的资源文件，游戏报资源加载失败时把当时的情况写进日志，问题包会带上；只读，不改游戏文件（只在 Windows 上）。不想要它时改成 false。": null,
   "带执行桥的实例（默认带）把上面这些客体库补丁写进实例自己的系统覆盖层，之后每次开机不用再挂补丁、重启 zygote，开机快约 3 秒（只对 x86_64 实例）。怀疑和它有关时改成 false：下次开机删掉写进去的文件，再下一次起回到每次开机挂补丁。": null,
   "开": "on",

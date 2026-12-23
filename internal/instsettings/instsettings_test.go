@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"modavd/internal/engine"
+	"modavd/internal/logx"
 )
 
 func noEnv(string) string { return "" }
@@ -144,7 +145,7 @@ func TestAutoInFile(t *testing.T) {
 	if env := s.EmulatorEnv(true); !reflect.DeepEqual(env, []string{"ANDROID_EMU_WHPX_KERNEL_IRQCHIP=2"}) {
 		t.Errorf("EmulatorEnv = %q", env)
 	}
-	sum := strings.Join(Summary(dir, noEnv), "\n")
+	sum := strings.Join(Summary(dir, engine.Classic, noEnv), "\n")
 	for _, want := range []string{
 		"\nemulator.whpx_kernel_irqchip = auto（交给虚拟化层，Windows 10、11 都交）\n",
 		"\nemulator.sync_io = auto（开）\n",
@@ -184,7 +185,7 @@ func TestAutoFollowsTheTable(t *testing.T) {
 	if s, _ := Load(dir, noEnv); s.SyncIO {
 		t.Errorf("auto: %+v", s)
 	}
-	if sum := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(sum, "\nemulator.sync_io = auto（关）\n") {
+	if sum := strings.Join(Summary(dir, engine.Classic, noEnv), "\n"); !strings.Contains(sum, "\nemulator.sync_io = auto（关）\n") {
 		t.Errorf("Summary:\n%s", sum)
 	}
 	write(t, dir, "[emulator]\nsync_io = true\n")
@@ -356,7 +357,7 @@ func TestWarningsDoNotQuoteTheFile(t *testing.T) {
 					t.Errorf("warning quotes the file: %q", w)
 				}
 			}
-			for _, l := range Summary(dir, noEnv) {
+			for _, l := range Summary(dir, engine.Classic, noEnv) {
 				if strings.Contains(l, secret) {
 					t.Errorf("summary quotes the file: %q", l)
 				}
@@ -423,7 +424,7 @@ func TestSummary(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "# private note about Dave\n[emulator]\nwhpx_kernel_irqchip = \"on\"\nsync_io = \"maybe\"\n"+
 		"[host]\nqos_boost = false\n[guest]\nresource_watch = false  # why\nmy_secret = 1\nlaunch_prefetch = \"auto\"\n")
-	got := strings.Join(Summary(dir, envOf2(map[string]string{"MODAVD_RES_WATCH": "off", "MODAVD_DL_DISK": "true"})), "\n")
+	got := strings.Join(Summary(dir, engine.Classic, envOf2(map[string]string{"MODAVD_RES_WATCH": "off", "MODAVD_DL_DISK": "true"})), "\n")
 	want := strings.Join([]string{
 		"modavd.toml 整理后的内容：每个已识别的开关的有效值和来源，再加上这次读文件的警告。",
 		"auto 是跟随这一版 ModAVD 的推荐，括号里是它现在是什么；固定为 … 是用户写死的值。",
@@ -463,14 +464,14 @@ func TestSummary(t *testing.T) {
 		}
 	}
 	// the emulator's own variable: what the file says is not used
-	got = strings.Join(Summary(dir, envOf2(map[string]string{IRQChipEnv: "2"})), "\n")
+	got = strings.Join(Summary(dir, engine.Classic, envOf2(map[string]string{IRQChipEnv: "2"})), "\n")
 	if !strings.Contains(got, "emulator.whpx_kernel_irqchip = 由模拟器按环境变量 ANDROID_EMU_WHPX_KERNEL_IRQCHIP 决定\n") {
 		t.Errorf("Summary with %s:\n%s", IRQChipEnv, got)
 	}
 	// no warnings
 	dir = t.TempDir()
 	write(t, dir, string(Template(engine.Classic)))
-	got = strings.Join(Summary(dir, noEnv), "\n")
+	got = strings.Join(Summary(dir, engine.Classic, noEnv), "\n")
 	if !strings.HasSuffix(got, "\n\n警告：无") || strings.Contains(got, "= 固定为") {
 		t.Errorf("Summary of the template:\n%s", got)
 	}
@@ -646,7 +647,7 @@ func TestGfxWatchdogPatch(t *testing.T) {
 		t.Errorf("wrong table: %+v %q", s, warns)
 	}
 	write(t, dir, "[guest]\ngfx_watchdog_patch = false\n")
-	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.gfx_watchdog_patch = 固定为 false（modavd.toml 第 2 行）\n") {
+	if got := strings.Join(Summary(dir, engine.Classic, noEnv), "\n"); !strings.Contains(got, "\nguest.gfx_watchdog_patch = 固定为 false（modavd.toml 第 2 行）\n") {
 		t.Errorf("Summary:\n%s", got)
 	}
 }
@@ -684,7 +685,7 @@ func TestNDKTablePatch(t *testing.T) {
 		t.Errorf("string value: %+v %q", s, warns)
 	}
 	write(t, dir, "[guest]\nndk_table_patch = false\n")
-	if got := strings.Join(Summary(dir, noEnv), "\n"); !strings.Contains(got, "\nguest.ndk_table_patch = 固定为 false（modavd.toml 第 2 行）\n") {
+	if got := strings.Join(Summary(dir, engine.Classic, noEnv), "\n"); !strings.Contains(got, "\nguest.ndk_table_patch = 固定为 false（modavd.toml 第 2 行）\n") {
 		t.Errorf("Summary:\n%s", got)
 	}
 }
@@ -1002,7 +1003,7 @@ func TestListLogsDistinguishFalseFromEmpty(t *testing.T) {
 		line := KeyNDKDirectChain + " = " + want
 		if len(warnings) != 0 || s.NDKDirectChain != nil ||
 			s.Origin(KeyNDKDirectChain) != "modavd.toml 第 2 行 ndk_direct_chain = "+spelling ||
-			s.Describe(KeyNDKDirectChain) != want || !slices.Contains(s.Fixed(), line) || !slices.Contains(Summary(dir, noEnv), line) {
+			s.Describe(KeyNDKDirectChain) != want || !slices.Contains(s.Fixed(), line) || !slices.Contains(Summary(dir, engine.Classic, noEnv), line) {
 			t.Fatalf("%s: %+v, %q, %q", spelling, s, s.Fixed(), warnings)
 		}
 	}
@@ -1298,7 +1299,7 @@ func TestEnvSwitchValues(t *testing.T) {
 			t.Errorf("warning repeats the value %q: %q", bad, warns)
 		}
 		// the summary carries the warning too
-		if sum := strings.Join(Summary(dir, envOf2(map[string]string{"MODAVD_QOS_BOOST": bad})), "\n"); !strings.Contains(sum, "- "+warning) {
+		if sum := strings.Join(Summary(dir, engine.Classic, envOf2(map[string]string{"MODAVD_QOS_BOOST": bad})), "\n"); !strings.Contains(sum, "- "+warning) {
 			t.Errorf("Summary lacks the warning:\n%s", sum)
 		}
 	}
@@ -1385,7 +1386,7 @@ func TestPackageListInFile(t *testing.T) {
 		if !reflect.DeepEqual(s.NDKFastSigsegv, defaultNoSigsegv) || !reflect.DeepEqual(warns, []string{want}) {
 			t.Errorf("%s: got %q %q", name, s.NDKFastSigsegv, warns)
 		}
-		for _, l := range Summary(dir, noEnv) {
+		for _, l := range Summary(dir, engine.Classic, noEnv) {
 			if strings.Contains(l, secret) {
 				t.Errorf("%s: summary quotes the file: %q", name, l)
 			}
@@ -1774,5 +1775,71 @@ func TestNextHostComposerSetting(t *testing.T) {
 	s, warnings := Load(dir, noEnv)
 	if len(warnings) != 0 || s.NextHostComposer != "on" || s.Source(KeyNextHostComposer) != Auto {
 		t.Fatalf("uncommented composer switch: %q, source %v, warnings %v", s.NextHostComposer, s.Source(KeyNextHostComposer), warnings)
+	}
+}
+
+// Switches only the classic engine reads (ModAVD/ModAVD#821): a new-engine instance's template leaves them out, and
+// where someone wrote one anyway the start's log and the problem report say that it has no effect. qos_boost works on
+// both.
+func TestClassicOnlySwitches(t *testing.T) {
+	type classicOnlyCase struct {
+		name, text string
+		env        string
+		k          engine.Kind
+		want       string // in the summary; in the start's log too when pinned
+		pinned     bool
+	}
+	if s := string(Template(engine.Next)); !strings.Contains(s, "# qos_boost = ") {
+		t.Error("the new engine's template lacks qos_boost")
+	}
+	for _, sw := range []struct{ key, env, off, auto string }{
+		{KeyWHPXKernelIRQChip, "", `"off"`, "交给虚拟化层，Windows 10、11 都交"},
+		{KeySyncIO, "MODAVD_SYNC_IO", "false", "开"},
+		{KeyGfxWatchdogPatch, "MODAVD_GFX_WD_PATCH", "false", "开"},
+		{KeyBakeLibPatches, "MODAVD_BAKE_LIB_PATCHES", "false", "开"},
+	} {
+		section, name, _ := strings.Cut(sw.key, ".")
+		if s := string(Template(engine.Classic)); !strings.Contains(s, "# "+name+" = ") {
+			t.Errorf("the classic template lacks %s", name)
+		}
+		if s := string(Template(engine.Next)); strings.Contains(s, name) {
+			t.Errorf("the new engine's template has %s", name)
+		}
+		dir := t.TempDir()
+		write(t, dir, "["+section+"]\n")
+		if added, err := Complete(dir, engine.Next); err != nil || slices.Contains(added, sw.key) {
+			t.Errorf("completed with %s: %q, %v", sw.key, added, err)
+		}
+		text := "[" + section + "]\n" + name + " = " + sw.off + "\n"
+		cases := []classicOnlyCase{
+			{"classic auto", "", "", engine.Classic, "auto（" + sw.auto + "）", false},
+			{"classic pinned", text, "", engine.Classic, "固定为 " + sw.off + "（modavd.toml 第 2 行）", true},
+			{"new engine auto", "", "", engine.Next, "新引擎不用这个开关", false},
+			{"new engine pinned", text, "", engine.Next, "固定为 " + sw.off + "（modavd.toml 第 2 行），新引擎不用这个开关", true},
+		}
+		env := sw.env
+		if env == "" {
+			// the emulator's own variable, which the new QEMU does not read either
+			env = IRQChipEnv
+			cases = append(cases, classicOnlyCase{"new engine variable", "", "0", engine.Next, "由模拟器按环境变量 " + env + " 决定，新引擎不用这个开关", true})
+		} else {
+			cases = append(cases, classicOnlyCase{"new engine variable", "", "0", engine.Next, "固定为 false（环境变量 " + env + "），新引擎不用这个开关", true})
+		}
+		for _, c := range cases {
+			t.Run(name+" "+c.name, func(t *testing.T) {
+				dir := t.TempDir()
+				write(t, dir, c.text)
+				t.Setenv(env, c.env)
+				want := sw.key + " = " + c.want
+				if sum := Summary(dir, c.k, envOf2(map[string]string{env: c.env})); !slices.Contains(sum, want) {
+					t.Errorf("summary lacks %q:\n%s", want, strings.Join(sum, "\n"))
+				}
+				var log []string
+				BootSettings(1, dir, c.k, logx.New(func(_ logx.Level, msg string) { log = append(log, msg) }))
+				if got := strings.Contains(strings.Join(log, "\n"), want); got != c.pinned {
+					t.Errorf("in the start's log: %v, want %v: %q", got, c.pinned, log)
+				}
+			})
+		}
 	}
 }
