@@ -7,6 +7,8 @@ import (
 	"os"
 
 	"golang.org/x/sys/unix"
+
+	"modavd/internal/displayproto"
 )
 
 // RetireDisplay is best-effort cleanup after an abnormal exit. The caller
@@ -57,7 +59,7 @@ func RetireDisplay(p, q Process, key string) {
 		return
 	}
 
-	lock := fmt.Sprintf("mv.input.%d.%d", q.PID, q.Created)
+	lock := fmt.Sprintf(displayproto.InputLockPrefix+"%d.%d", q.PID, q.Created)
 	f, err := unix.Openat(parent, lock, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return

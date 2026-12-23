@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/displayproto"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -44,7 +45,7 @@ func displayProcess(rec windowRecord) host.Process {
 }
 
 func displayMatches(rec windowRecord, l root.NextLease) bool {
-	return rec.Protocol == macos.DisplayProtocol && rec.Engine == string(engine.Next) &&
+	return rec.Protocol == displayproto.Version && rec.Engine == string(engine.Next) &&
 		rec.LaunchID == l.LaunchID && rec.BootID == l.BootID && isUUID(rec.BootID) &&
 		rec.QemuPID == l.QEMU.PID && rec.QemuCreated == l.QEMU.Created &&
 		rec.PID != 0 && rec.Created != 0 && rec.GrantRequestID != "" && rec.WindowSessionID != "" &&
@@ -212,7 +213,7 @@ func (m *Manager) reserveDisplay(ctx context.Context, l root.NextLease, session 
 	if m.stopping(l.Instance) {
 		return r, macos.ErrStaleSession
 	}
-	r.rec = windowRecord{Engine: string(engine.Next), Protocol: macos.DisplayProtocol,
+	r.rec = windowRecord{Engine: string(engine.Next), Protocol: displayproto.Version,
 		QemuPID: l.QEMU.PID, QemuCreated: l.QEMU.Created, LaunchID: l.LaunchID, BootID: l.BootID,
 		Rendezvous: macos.DisplayID()[:16], WindowSessionID: macos.DisplayID(), GrantRequestID: macos.DisplayID(), State: "pending"}
 	var p host.Process

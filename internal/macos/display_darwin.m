@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <Security/Security.h>
 #include <bsm/libbsm.h>
+#include "display_darwin.h"
 #include "proc_darwin.h"
 #include <mach/mach.h>
 #include <sys/socket.h>
@@ -15,7 +16,7 @@ int mv_temporary_root(char *out) {
     return n && n <= sizeof(buf) && realpath(buf, out) != NULL;
 }
 
-static NSString *const displayID = @"org.modavd.NextDisplay.lab";
+static NSString *const displayID = @MV_DISPLAY_IDENTIFIER;
 
 static NSString *teamID(SecCodeRef code) {
     SecStaticCodeRef binary = NULL;
@@ -55,7 +56,7 @@ int mv_display_valid(const char *bundle, const char *manager, const char *displa
     @autoreleasepool {
         SecCodeRef self = NULL;
         if (SecCodeCopySelf(0, &self)) return 0;
-        SecRequirementRef own = requirement(self, manager, @"org.modavd.cli");
+        SecRequirementRef own = requirement(self, manager, @MV_CLI_IDENTIFIER);
         SecRequirementRef target = requirement(self, display, displayID);
         SecStaticCodeRef code = NULL;
         NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:bundle] isDirectory:YES];

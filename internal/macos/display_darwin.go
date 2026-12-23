@@ -5,19 +5,12 @@ package macos
 /*
 #cgo LDFLAGS: -framework AppKit -lbsm
 #include <stdlib.h>
-#include <stdint.h>
-#include <limits.h>
-int mv_temporary_root(char *);
-int mv_display_valid(const char *, const char *, const char *);
-int mv_display_launch(const char *, const char *, const char *, int, uint64_t *, void **);
-void mv_display_finish(void *, uint64_t, int);
-int mv_display_peer(int, int, uint64_t, unsigned int, const char *, unsigned char *, int);
+#include "display_darwin.h"
 */
 import "C"
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"net"
 	"os"
@@ -30,7 +23,14 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"modavd/internal/displayproto"
 	"modavd/internal/posix"
+)
+
+// These identifiers are also used in the Security framework requirements.
+const (
+	CLIIdentifier     = C.MV_CLI_IDENTIFIER
+	DisplayIdentifier = C.MV_DISPLAY_IDENTIFIER
 )
 
 var (
@@ -45,14 +45,6 @@ var (
 // goes to Launch Services. Neither the pins nor a workspace path go there.
 type Display struct {
 	bundle, manifest, pin string
-}
-
-func lowerHex(s string, n int) bool {
-	if len(s) != n || strings.ToLower(s) != s {
-		return false
-	}
-	_, err := hex.DecodeString(s)
-	return err == nil
 }
 
 func userTemp() (string, error) {
@@ -86,7 +78,7 @@ func pins(label string) (string, string, error) {
 	if label == "" {
 		return "", "", nil
 	}
-	if !ValidRendezvous(label) {
+	if !displayproto.ValidRendezvous(label) {
 		return "", "", ErrDisplayBinding
 	}
 	root, err := userTemp()
@@ -104,7 +96,7 @@ func pins(label string) (string, string, error) {
 	}
 	defer clear(b)
 	manager, display := string(b[:40]), string(b[41:81])
-	if !lowerHex(manager, 40) || !lowerHex(display, 40) || manager == display {
+	if !displayproto.LowerHex(manager, 40) || !displayproto.LowerHex(display, 40) || manager == display {
 		return "", "", ErrDisplayBinding
 	}
 	return manager, display, nil
@@ -162,7 +154,7 @@ func DisplayStatus(ctx context.Context, p Process, key string, target DisplayTar
 }
 
 func displayAddress(dir, key string) (string, error) {
-	if !ValidRendezvous(key) || !utf8.ValidString(dir) || strings.IndexByte(dir, 0) >= 0 {
+	if !displayproto.ValidRendezvous(key) || !utf8.ValidString(dir) || strings.IndexByte(dir, 0) >= 0 {
 		return "", ErrDisplayPath
 	}
 	address := filepath.Join(dir, "mv."+key, "w")

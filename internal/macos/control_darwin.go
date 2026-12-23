@@ -3,7 +3,6 @@
 package macos
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -17,10 +16,11 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"modavd/internal/displayproto"
 )
 
 const displayLimit = 64 << 10
-const DisplayProtocol = 1
 
 var (
 	ErrDisplayControl = errors.New("window_control_failed")
@@ -62,9 +62,6 @@ func DisplayID() string {
 	rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
-
-func ValidDisplayID(id string) bool  { return lowerHex(id, 32) }
-func ValidRendezvous(id string) bool { return lowerHex(id, 16) }
 
 func checkNode(dir int, name string, expected *unix.Stat_t) bool {
 	var st unix.Stat_t
@@ -140,19 +137,23 @@ func displayPacket(r displayRequest) []byte {
 	return append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...)
 }
 
+// A socket deadline may fire just before the context timer. Preserve
+// the timeout without exposing an address or other transport details.
+func displayIOError(err error) error {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return ErrDisplayControl
+}
+
 func sendOffer(c *net.UnixConn, r displayRequest, offer *DisplayOffer, verify func() bool) error {
 	if offer == nil || offer.Sent || offer.Heartbeat == nil || offer.Credential == nil || offer.QEMU.PID == 0 || offer.QEMU.Created == 0 {
 		return ErrDisplayControl
 	}
 	port, secret, err := offer.Credential()
 	defer clear(secret)
-	if err != nil || port < 1024 || port > 65535 || len(secret) == 0 || len(secret) > 8192 {
+	if err != nil || port < 1024 || port > 65535 || !displayproto.ValidCredential(secret) {
 		return ErrDisplayControl
-	}
-	for _, b := range secret {
-		if b < '!' || b > '~' || b == '"' || b == '\\' {
-			return ErrDisplayControl
-		}
 	}
 	base := displayPacket(r)
 	if len(base) < 5 {
@@ -182,7 +183,7 @@ func sendOffer(c *net.UnixConn, r displayRequest, offer *DisplayOffer, verify fu
 		offer.Sent = true
 	}
 	if err != nil || !offer.Sent {
-		return ErrDisplayControl
+		return displayIOError(err)
 	}
 	return nil
 }
@@ -196,39 +197,14 @@ func decodeReply(data []byte, reply *displayReply) bool {
 		"command": &reply.Command, "client_nonce": &reply.ClientNonce, "nonce": &reply.Nonce,
 		"state": &reply.State, "error": &reply.Error,
 	}
-	return DecodeDisplayFields(data, fields, "error") && reply.State != ""
-}
-
-// DecodeDisplayFields consumes exactly the given v1 object. The map belongs
-// to the caller for this decode only. Field order and whitespace are free.
-func DecodeDisplayFields(data []byte, fields map[string]any, optional ...string) bool {
-	d := json.NewDecoder(bytes.NewReader(data))
-	if open, err := d.Token(); err != nil || open != json.Delim('{') {
-		return false
-	}
-	for d.More() {
-		token, err := d.Token()
-		key, ok := token.(string)
-		if err != nil || !ok || fields[key] == nil || d.Decode(fields[key]) != nil {
-			return false
-		}
-		delete(fields, key)
-	}
-	for _, key := range optional {
-		delete(fields, key)
-	}
-	if close, err := d.Token(); err != nil || close != json.Delim('}') || len(fields) != 0 {
-		return false
-	}
-	_, err := d.Token()
-	return err == io.EOF
+	return displayproto.DecodeFields(data, fields, "error") && reply.State != ""
 }
 
 func readDisplayReply(c io.Reader, r displayRequest, challenge bool) (displayReply, error) {
 	var header [4]byte
 	var reply displayReply
 	if _, err := io.ReadFull(c, header[:]); err != nil {
-		return reply, ErrDisplayControl
+		return reply, displayIOError(err)
 	}
 	n := binary.BigEndian.Uint32(header[:])
 	if n == 0 || n > displayLimit {
@@ -236,13 +212,13 @@ func readDisplayReply(c io.Reader, r displayRequest, challenge bool) (displayRep
 	}
 	data := make([]byte, n)
 	if _, err := io.ReadFull(c, data); err != nil {
-		return reply, ErrDisplayControl
+		return reply, displayIOError(err)
 	}
 	if !decodeReply(data, &reply) {
 		return displayReply{}, ErrDisplayControl
 	}
 	if challenge {
-		if reply.State != "Challenge" || !lowerHex(reply.Nonce, 32) {
+		if reply.State != "Challenge" || !displayproto.ValidID(reply.Nonce) {
 			return displayReply{}, ErrDisplayPeer
 		}
 		r.Nonce = reply.Nonce
@@ -287,9 +263,9 @@ func (d Display) Call(ctx context.Context, p Process, key string, t DisplayTarge
 	if !checkDisplayPeer(c, p, os.Geteuid(), d.pin, &peer, false) {
 		return "", ErrDisplayPeer
 	}
-	r := displayRequest{t, DisplayProtocol, command, request, DisplayID(), ""}
+	r := displayRequest{t, displayproto.Version, command, request, DisplayID(), ""}
 	if _, err = c.Write(displayPacket(r)); err != nil {
-		return "", ErrDisplayControl
+		return "", displayIOError(err)
 	}
 	challenge, err := readDisplayReply(c, r, true)
 	if err != nil {
@@ -304,7 +280,7 @@ func (d Display) Call(ctx context.Context, p Process, key string, t DisplayTarge
 			return "", err
 		}
 	} else if _, err = c.Write(displayPacket(r)); err != nil {
-		return "", ErrDisplayControl
+		return "", displayIOError(err)
 	}
 	reply, err := readDisplayReply(c, r, false)
 	if err != nil {

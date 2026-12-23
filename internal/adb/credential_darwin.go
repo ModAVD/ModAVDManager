@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"modavd/internal/displayproto"
 	"modavd/internal/macos"
 	"modavd/internal/root"
 )
@@ -47,13 +48,8 @@ func credentialField(data []byte) []byte {
 			}
 			build = true
 		case "grpc.token":
-			if token != nil || len(value) < 1 || len(value) > 8192 {
+			if token != nil || !displayproto.ValidCredential(value) {
 				return nil
-			}
-			for _, v := range value {
-				if v < '!' || v > '~' || v == '"' || v == '\\' {
-					return nil
-				}
 			}
 			token = value
 		}

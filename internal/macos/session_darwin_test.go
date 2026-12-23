@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"modavd/internal/displayproto"
 )
 
 type testHolder struct {
@@ -41,7 +43,7 @@ func testExchange(t *testing.T, c *net.UnixConn, h testHolder) bool {
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(4 * time.Second))
 	hello := testRequest(t, c)
-	if hello.Protocol != 1 || hello.Nonce != "" || !lowerHex(hello.ClientNonce, 32) {
+	if hello.Protocol != 1 || hello.Nonce != "" || !displayproto.ValidID(hello.ClientNonce) {
 		t.Fatal("bad hello")
 	}
 	hello.Nonce = DisplayID()

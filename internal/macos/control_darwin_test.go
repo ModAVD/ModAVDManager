@@ -4,6 +4,7 @@ package macos
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,15 @@ func testCodePin(t *testing.T) string {
 		t.Fatal("test code is unsigned")
 	}
 	return string(m[1])
+}
+
+func TestW3DisplayIOError(t *testing.T) {
+	if !errors.Is(displayIOError(&net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}), context.DeadlineExceeded) {
+		t.Fatal("lost socket deadline")
+	}
+	if displayIOError(io.ErrUnexpectedEOF) != ErrDisplayControl {
+		t.Fatal("unexpected EOF is not a timeout")
+	}
 }
 
 func testDisplayEndpoint(t *testing.T) (*net.UnixListener, string, string) {
