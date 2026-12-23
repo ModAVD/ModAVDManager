@@ -1096,10 +1096,10 @@ type CreateOptions struct {
 // ConfigForArchivedInstance builds a host-local configuration, accepting an existing Next
 // refresh rate that is valid for boot even if it is no longer offered for new instances.
 func ConfigForArchivedInstance(i int, spec engine.Spec, opt CreateOptions) (*Ini, error) {
-	return configForNewInstance(i, spec, opt, true)
+	return configForNewInstance(i, spec, &opt, true)
 }
 
-func configForNewInstance(i int, spec engine.Spec, opt CreateOptions, saved bool) (*Ini, error) {
+func configForNewInstance(i int, spec engine.Spec, opt *CreateOptions, saved bool) (*Ini, error) {
 	memory, cpu, dataGB, err := ValidateOptionsFor(spec.Kind, &opt.MemoryMB, &opt.CPU, &opt.DataPartitionGB)
 	if err != nil {
 		return nil, err
@@ -1199,7 +1199,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	if opt.DataEncryption, err = NormalizeDataEncryption(opt.DataEncryption); err != nil {
 		return nil, err
 	}
-	cfg, err := configForNewInstance(i, spec, opt, false)
+	cfg, err := configForNewInstance(i, spec, &opt, false)
 	if err != nil {
 		return nil, err
 	}

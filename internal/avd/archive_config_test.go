@@ -14,7 +14,7 @@ func TestArchivedNextConfigPreservesHistoricalFPS(t *testing.T) {
 	if err != nil || cfg.Value("hw.lcd.vsync") != "173" {
 		t.Fatalf("restore did not retain 173 Hz: %v", err)
 	}
-	if _, e := configForNewInstance(7, spec, opts, false); errs.CodeOf(e) != errs.InvalidArgument {
+	if _, e := configForNewInstance(7, spec, &opts, false); errs.CodeOf(e) != errs.InvalidArgument {
 		t.Fatalf("new configuration accepted an off-menu refresh rate: %v", e)
 	}
 	opts.FPS = 1001
