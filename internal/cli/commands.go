@@ -64,7 +64,12 @@ func (c *command) usage() string {
 	return "modavd " + c.name + " " + c.args
 }
 
-func (c *command) usageAdvice() string { return "用法：" + c.usage() }
+func (c *command) usageAdvice() string {
+	if c.name == "window" && hasWindowDetach() {
+		return "用法：" + macWindowUsage
+	}
+	return "用法：" + c.usage()
+}
 
 const helpAdvice = "运行 modavd help 查看全部命令"
 
@@ -1927,10 +1932,22 @@ func askComponentSource(c *cmdCtx, input io.Reader) (components.SourceSettings, 
 	return components.SaveSourceSettings(mirror, nil)
 }
 
+func hasWindowDetach() bool {
+	return engine.Next.Runtime().UsesDisplaySession() && emu.GameSessionsSupported()
+}
+
 func runWindow(c *cmdCtx) (any, error) {
 	i, err := parseIndex(c.inv.pos[0])
 	if err != nil {
 		return nil, err
+	}
+	independent := engine.Next.Runtime().UsesDisplaySession()
+	if independent && strings.EqualFold(c.inv.pos[1], "detach") {
+		m, err := c.mgr()
+		if err != nil {
+			return nil, err
+		}
+		return m.Detach(c.ctx, i)
 	}
 	var visible bool
 	switch strings.ToLower(c.inv.pos[1]) {
@@ -1938,8 +1955,12 @@ func runWindow(c *cmdCtx) (any, error) {
 		visible = true
 	case "hide":
 	default:
+		if hasWindowDetach() {
+			return nil, errs.Newf(errs.Usage, "第二个参数只能是 show、hide 或 detach，收到「%s」", c.inv.pos[1]).
+				WithAdvice("用法：" + macWindowUsage)
+		}
 		return nil, errs.Newf(errs.Usage, "第二个参数只能是 show 或 hide，收到「%s」", c.inv.pos[1]).
-			WithAdvice(findCommand("window").usageAdvice())
+			WithAdvice("用法：" + findCommand("window").usage())
 	}
 	m, err := c.mgr()
 	if err != nil {
@@ -2490,6 +2511,10 @@ func runHelp(c *cmdCtx) (any, error) {
 const globalUsage = "modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]"
 
 func entryOf(c *command) HelpEntry {
+	return commandHelp(c, emu.GameSessionsSupported)
+}
+
+func commandHelp(c *command, display func() bool) HelpEntry {
 	e := HelpEntry{Name: c.name, Usage: c.usage(), Summary: c.summary, Details: c.details, Options: []HelpOption{}}
 	for _, f := range c.flags {
 		if f.name == optEngine.name {
@@ -2503,16 +2528,18 @@ func entryOf(c *command) HelpEntry {
 		}
 		e.Options = append(e.Options, HelpOption{Flag: flag, Help: f.help})
 	}
-	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
-		macHeadlessHelp(&e)
+	if engine.Next.Runtime().UsesDisplaySession() {
+		needsDisplay := c.name == "start" || c.name == "play" || c.name == "window"
+		macDisplayHelp(&e, needsDisplay && display())
 	}
 	return e
 }
 
 func helpAll() *HelpResult {
 	r := &HelpResult{Usage: globalUsage, Commands: []HelpEntry{}, all: true}
+	display := sync.OnceValue(emu.GameSessionsSupported)
 	for _, c := range commands {
-		r.Commands = append(r.Commands, entryOf(c))
+		r.Commands = append(r.Commands, commandHelp(c, display))
 	}
 	return r
 }

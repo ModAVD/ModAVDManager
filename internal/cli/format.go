@@ -987,6 +987,8 @@ func formatComponents(w io.Writer, data any) {
 
 func formatWindow(w io.Writer, r *emu.WindowResult) {
 	switch {
+	case r.Detached:
+		fmt.Fprintf(w, "实例 %d 的独立窗口已关闭，实例仍在运行\n", r.Index)
 	case r.Windows == 0:
 		fmt.Fprintf(w, "实例 %d 没有窗口（无头开机的实例没有窗口；要窗口请用 start --window 开机）\n", r.Index)
 	case r.Visible:

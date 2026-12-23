@@ -38,7 +38,8 @@ const (
 // real package has them: the launcher at the top, qemu under bin\.
 const (
 	StockPreviewVersion = "37.1.11"
-	StockPreviewPackage = "emulators;17204250"
+	StockPreviewBuild   = "17204250"
+	StockPreviewPackage = "emulators;" + StockPreviewBuild
 	NextEngineDir       = "engine-next"
 	EngineMarkerFile    = "modavd-engine.json"
 	EngineProps         = "source.properties"

@@ -542,7 +542,7 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 					t.Fatal(err)
 				}
 				// Pass the original pre-write instance, just as start does.
-				started := StartResult{Instance: m.instanceInfoAfterStart(ctx, in, &q)}
+				started := StartResult{Instance: m.instanceInfoAfterStart(ctx, in, &q, nil)}
 				l.Unlock()
 				list, err := m.List(ctx)
 				if err != nil || len(list.Instances) != 1 {

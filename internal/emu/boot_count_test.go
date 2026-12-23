@@ -178,6 +178,11 @@ func TestStartBootedSecondRestartBootResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfgText := "target=" + spec.TargetAPI + "\nimage.sysdir.1=" + spec.ImageSysdir + "\n"
+	// The fixture must pass host profile validation before the stubbed restart.
+	cfgText += "abi.type=" + spec.GuestABI + "\nhw.cpu.arch=" + spec.GuestArch + "\n"
+	if tag := spec.ConfigKeys["tag.id"]; tag != "" {
+		cfgText += "tag.id=" + tag + "\n"
+	}
 	if err := os.WriteFile(filepath.Join(instDir, "config.ini"), []byte(cfgText), 0o644); err != nil {
 		t.Fatal(err)
 	}

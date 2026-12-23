@@ -3,6 +3,7 @@
 package adb
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -88,30 +89,45 @@ func matchesNextEnvironment(r *root.Root, env map[string]string, launcher bool) 
 		env["ADB_LOCAL_TRANSPORT_MAX_PORT"] == root.NoLocalScanEnv["ADB_LOCAL_TRANSPORT_MAX_PORT"]
 }
 
+// Keep the bearer value out of strings and non-secret runtime metadata.
+func registrationMetadata(data []byte) ([]byte, bool) {
+	seen := map[string]bool{}
+	var fields []byte
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
+		raw, _, _ := bytes.Cut(line, []byte("="))
+		key := strings.ToLower(string(bytes.TrimSpace(raw)))
+		switch key {
+		case "avd.dir", "avd.id", "avd.name", "port.serial", "port.adb", "grpc.port", "grpc.token", "emulator.build":
+			if seen[key] {
+				return nil, false
+			}
+			seen[key] = true
+			if key != "grpc.token" && key != "emulator.build" {
+				fields = append(fields, line...)
+				fields = append(fields, '\n')
+			}
+		}
+	}
+	return fields, true
+}
+
 // Reject duplicate identity fields. Never log, retain or return the other
 // fields of a discovery record (including credentials).
 func macRegistration(data []byte, r *root.Root, i int) (RuntimeFile, bool) {
-	seen := map[string]bool{}
-	for _, line := range strings.Split(string(data), "\n") {
-		key, _, _ := strings.Cut(line, "=")
-		key = strings.ToLower(strings.TrimSpace(key))
-		switch key {
-		case "avd.dir", "avd.id", "avd.name", "port.serial", "port.adb", "grpc.port":
-			if seen[key] {
-				return RuntimeFile{}, false
-			}
-			seen[key] = true
-		}
+	metadata, valid := registrationMetadata(data)
+	if !valid {
+		return RuntimeFile{}, false
 	}
-	rt, ok := parseRuntimeFile(data)
+	rt, ok := parseRuntimeFile(metadata)
+	return rt, ok && matchesRegistration(rt, r, i)
+}
+
+func matchesRegistration(rt RuntimeFile, r *root.Root, i int) bool {
 	port := r.Ports().Console(i)
 	// N11 puts the user-editable display title in avd.name. avd.id is
 	// the stable instance identity even when the user renames the guest.
-	if !ok || rt.AvdID != root.AvdName(i) || !samePath(rt.AvdDir, instanceDir(r, i)) ||
-		rt.Console != port || rt.Adb != port+1 || rt.Grpc != port+2 {
-		return RuntimeFile{}, false
-	}
-	return rt, true
+	return rt.AvdID == root.AvdName(i) && samePath(rt.AvdDir, instanceDir(r, i)) &&
+		rt.Console == port && rt.Adb == port+1 && rt.Grpc == port+2
 }
 
 // NextRegistrationClear also covers a lost lease. Never reuse an AVD with
@@ -138,14 +154,19 @@ func noOtherRegistration(r *root.Root, i int, except string) bool {
 		if err != nil {
 			return false
 		}
-		rt, ok := parseRuntimeFile(data)
+		metadata, valid := registrationMetadata(data)
+		clear(data)
+		if !valid {
+			return false
+		}
+		rt, ok := parseRuntimeFile(metadata)
 		other, planned := r.Ports().IndexOfConsole(rt.Console)
 		if !ok || !planned || !root.ValidIndex(other) || other == i {
 			return false
 		}
 		// An incomplete or conflicting record cannot prove that it names
 		// another instance. Wait for the publisher to finish.
-		if _, ok := macRegistration(data, r, other); !ok {
+		if !matchesRegistration(rt, r, other) {
 			return false
 		}
 	}
@@ -188,6 +209,7 @@ func macNextRuntime(r *root.Root, process host.Process, i int, platform root.Pla
 	}
 	path := runtimeFilePath(NextDiscoveryDir(r), q)
 	data, before, err := readIdentityFile(path, 1<<20)
+	defer clear(data)
 	if err != nil || before.ModTime().Before(q.StartedAt()) {
 		return RuntimeFile{}, false
 	}

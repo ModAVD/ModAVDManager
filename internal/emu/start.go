@@ -74,8 +74,16 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 	if opt.WaitGame && !opt.Game || opt.Game && (!opt.Window || opt.Headless || opt.Launch == nil) {
 		return nil, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
 	}
+	independent := opt.Window && engine.Next.Runtime().UsesDisplaySession()
+	if independent {
+		opt.display = configuredNextDisplay()
+	}
 	if opt.Game {
-		if !GameSessionsSupported() {
+		supported := opt.display != nil
+		if !independent {
+			supported = GameSessionsSupported()
+		}
+		if !supported {
 			return nil, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
 		}
 		return m.startGame(ctx, i, opt)
@@ -139,7 +147,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	if rt.Process == engine.DarwinNextProcess && !macNextConfig(inst) {
 		return nil, errs.New(errs.Unsupported, "macOS Next 需要 Android 17 Google Play arm64-v8a 实例配置")
 	}
-	if opt.Window && rt.Window == engine.WindowNone {
+	if opt.Window && rt.Window == engine.WindowNone && opt.display == nil {
 		return nil, errs.New(errs.Unsupported, "macOS Next 当前只支持无头启动，请移除窗口选项")
 	}
 	if opt.Window && rt.Window == engine.WindowManager && root.CurrentPlatform().Linux() {
@@ -419,7 +427,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		}
 		// no switch between window and headless while it runs (StartOptions.Window); when that cannot be told, it is
 		// adopted as it runs
-		if running && opt.watchQemu == nil {
+		if running && opt.watchQemu == nil && rt.Window != engine.WindowNone {
 			if windowed, known := m.qemuWindowedOf(i, p); known {
 				if rt.Window == engine.WindowManager && opt.Window && !windowed {
 					// The new engine's window is a separate program: it can be added to a
@@ -471,8 +479,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 					m.Log.Warnf("实例 %d 没放上执行桥的开机标记: %v", i, err)
 				}
 			}
-			launchWindow := opt.Window && !opt.launchHeadless
-			if !launchWindow {
+			// NextDisplay may only attach to a ready, leased boot. The Mac
+			// launch itself always uses the existing headless setup.
+			launchWindow := opt.Window && !opt.launchHeadless && rt.Window != engine.WindowNone
+			if !launchWindow && rt.Window != engine.WindowNone {
 				// No engine is running here, so a window record on disk is the last boot's. The
 				// window program can finish the shutdown itself, without the manager's cleanup,
 				// and a headless boot writes no new record: the boot poll would take the old one
@@ -925,13 +935,28 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if opt.bridgeRecovery {
 		startCtx = ctx
 	}
-	res.Instance = m.instanceInfoAfterStart(startCtx, inst, &qemu)
+	var display *host.Process
+	if opt.display != nil && opt.Window {
+		holder, err := m.openNextDisplay(startCtx, i, qemu, *opt.display, "Activate")
+		if err != nil {
+			return launchedResult(res), err
+		}
+		// This authenticated Active receipt is the result of this operation.
+		// A second Status query cannot make the grant more authoritative.
+		display = &holder
+		res.launchWindow = res.Launched
+	}
+	res.Instance = m.instanceInfoAfterStart(startCtx, inst, &qemu, display)
 	if opt.Game {
 		if isUUID(bootID) {
 			res.gameBootID = bootID
 		}
-		// Recheck the recorded Fishtank against this exact QEMU after setup.
-		_, res.gameWindowReady = m.windowProgramOf(i, &qemu)
+		if display != nil {
+			res.gameWindowReady = true
+		} else {
+			// Recheck the recorded Fishtank against this exact QEMU after setup.
+			_, res.gameWindowReady = m.windowProgramOf(i, &qemu)
+		}
 	}
 	res.TotalSeconds = time.Since(t0).Seconds()
 	res.qemu = qemu
