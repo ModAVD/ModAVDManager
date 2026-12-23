@@ -181,6 +181,9 @@ func (s *server) handleCreateBatchView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleCancelCreateBatch(w http.ResponseWriter, r *http.Request) {
+	if !decode(w, r, &struct{}{}) {
+		return
+	}
 	s.respondCreateBatch(w, r, true)
 }
 

@@ -189,7 +189,14 @@ func TestBatchCancelLeavesCompletedAndNeverStartsQueued(t *testing.T) {
 		t.Fatalf("foreign-origin request: %d", w.Code)
 	}
 	batchJSON(t, s, "POST", batchURL("stale-batch")+"/cancel", "{}", http.StatusNotFound, nil)
+	for _, bad := range []string{"{", strings.Repeat(" ", maxJSONBody+1)} {
+		batchJSON(t, s, "POST", path, bad, http.StatusBadRequest, nil)
+	}
 	var v createBatchView
+	batchJSON(t, s, "GET", batchURL(initial.BatchID), "", http.StatusOK, &v)
+	if v.CancelRequested {
+		t.Fatal("bad request canceled a batch")
+	}
 	batchJSON(t, s, "POST", path, "{}", http.StatusOK, &v)
 	batchWait(t, cleaning)
 	if !v.CancelRequested || v.Jobs[0].State != stateDone || v.Jobs[0].Result == nil ||
@@ -202,7 +209,7 @@ func TestBatchCancelLeavesCompletedAndNeverStartsQueued(t *testing.T) {
 		}
 	}
 	var repeated createBatchView
-	batchJSON(t, s, "POST", path, "{}", http.StatusOK, &repeated)
+	batchJSON(t, s, "POST", path, "", http.StatusOK, &repeated)
 	if !reflect.DeepEqual(v, repeated) {
 		t.Fatalf("retry changed batch: %+v vs %+v", v, repeated)
 	}
