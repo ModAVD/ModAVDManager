@@ -126,7 +126,12 @@ type ArgsOptions struct {
 // boot. tsc=nowatchdog only takes the TSC out of the watchdog; the boot-time TSC synchronization check still runs, so
 // vCPUs whose TSCs really differ are still caught (unlike tsc=reliable, which skips that check too). "-append" after
 // -qemu is merged into the kernel command line by the emulator, not passed on to QEMU as a replacement.
-var tscNoWatchdogArgs = []string{"-append", "tsc=nowatchdog"}
+//
+// The new engine's guest runs under the same WHPX with the same emulated HPET, and its launcher adds tsc=reliable for
+// KVM only, so its kernel command line gets the parameter too (nextArgsFor, ModAVD/ModAVD#821).
+const tscNoWatchdog = "tsc=nowatchdog"
+
+var tscNoWatchdogArgs = []string{"-append", tscNoWatchdog}
 
 // nextRendererFeatures is the new engine's -renderer-features value. It is one
 // argument: the features are separated by ';' inside it.
@@ -164,23 +169,34 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 		"-grpc", strconv.Itoa(console + 2),
 		"-grpc-use-token",
 	}
+	// The launcher puts each -append value on the guest kernel command line as it is (launch_qemu/kernel_device.cc);
+	// one value holds all of ours.
+	var boot []string
 	if o.NextPlay {
-		args = append(args, "-append", fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guesttune.DirtyExpireCs, guesttune.DirtyWritebackCs))
+		boot = append(boot, fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guesttune.DirtyExpireCs, guesttune.DirtyWritebackCs))
 		if o.NextRamdisk != "" {
 			if profile, ok := avd.LookupDeviceProfile(o.NextDeviceProfile); ok {
-				args[len(args)-1] += " " + avd.DeviceProfileBootArg + profile.ID
+				boot = append(boot, avd.DeviceProfileBootArg+profile.ID)
 			}
 			if emubridge.IsDigest(o.NextServiceID) {
-				args[len(args)-1] += " " + contract.NextServiceBootArg + o.NextServiceID
+				boot = append(boot, contract.NextServiceBootArg+o.NextServiceID)
 			}
 			if process == engine.LinuxNextProcess && emubridge.IsDigest(o.NextDigitalis) {
-				args[len(args)-1] += " " + contract.NextDigitalisBootArg + o.NextDigitalis
+				boot = append(boot, contract.NextDigitalisBootArg+o.NextDigitalis)
 			}
 			if o.NextMinitouch {
-				args[len(args)-1] += " " + contract.NextMinitouchBootArg
+				boot = append(boot, contract.NextMinitouchBootArg)
 			}
-			args = append(args, "-ramdisk", o.NextRamdisk)
 		}
+	}
+	if process == engine.WindowsNextProcess {
+		boot = append(boot, tscNoWatchdog)
+	}
+	if len(boot) > 0 {
+		args = append(args, "-append", strings.Join(boot, " "))
+	}
+	if o.NextPlay && o.NextRamdisk != "" {
+		args = append(args, "-ramdisk", o.NextRamdisk)
 	}
 	if !o.Sound {
 		// -no-audio, not -audio none: the new launcher still turns the mixer on

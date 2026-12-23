@@ -6597,7 +6597,11 @@ func TestNextPlayLaunchArgs(t *testing.T) {
 	for _, path := range []string{"", `C:\test folder\rd.img`} {
 		o.NextRamdisk = path
 		got, err := launchArgsFor(engine.Next, inst, 20030, 6144, o)
-		want := slices.Insert(slices.Clone(baseline), 10, "-append", "sysctl.vm.dirty_expire_centisecs=200 sysctl.vm.dirty_writeback_centisecs=100")
+		want := slices.Clone(baseline)
+		if want[10] != "-append" {
+			t.Fatalf("baseline: %q", want)
+		}
+		want[11] = "sysctl.vm.dirty_expire_centisecs=200 sysctl.vm.dirty_writeback_centisecs=100 " + want[11]
 		if path != "" {
 			want = slices.Insert(want, 12, "-ramdisk", path)
 		}
