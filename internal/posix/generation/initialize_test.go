@@ -3,6 +3,7 @@
 package generation
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,12 +12,19 @@ import (
 	"testing"
 )
 
+func openPlanned(t *testing.T, base string) *Store {
+	t.Helper()
+	s, err := OpenStore(base, func(context.Context, Ref) error { return nil }, func(context.Context, Ref, string) error { return nil }, fixtureVolume)
+	must(t, err)
+	return s
+}
+
 func plannedStore(t *testing.T) (*Store, []string) {
 	t.Helper()
 	root := t.TempDir()
 	first := filepath.Join(root, "one")
 	second := filepath.Join(first, "two")
-	s := &Store{base: filepath.Join(second, "install"), volume: fixtureVolume, syncDir: syncDirectory}
+	s := openPlanned(t, filepath.Join(second, "install"))
 	return s, []string{s.control(""), s.base, second, first, root}
 }
 
@@ -57,22 +65,158 @@ func TestInitializeSyncFailure(t *testing.T) {
 		t.Run(cause.Error(), func(t *testing.T) {
 			for i := range 5 {
 				s, paths := plannedStore(t)
-				var synced []string
-				s.syncDir = func(dir *os.File) error {
-					synced = append(synced, dir.Name())
-					if dir.Name() == paths[i] {
-						return cause
+				for attempt := range 3 {
+					if attempt == 2 {
+						s = openPlanned(t, s.base)
 					}
-					return syncDirectory(dir)
+					var synced []string
+					s.syncDir = func(dir *os.File) error {
+						synced = append(synced, dir.Name())
+						if dir.Name() == paths[i] {
+							return cause
+						}
+						return syncDirectory(dir)
+					}
+					_, err := s.Activate(t.Context(), pair("a"), false)
+					if !errors.Is(err, cause) || !slices.Equal(synced, paths[:i+1]) {
+						t.Fatalf("attempt %d, failing %s: got %v, synced %v", attempt+1, paths[i], err, synced)
+					}
+					for _, name := range []string{activeFile, checkpointFile} {
+						if _, err := os.Lstat(s.control(name)); !errors.Is(err, os.ErrNotExist) {
+							t.Fatalf("unexpected %s: %v", name, err)
+						}
+					}
 				}
-				if err := s.initialize(); !errors.Is(err, cause) || !slices.Equal(synced, paths[:i+1]) {
-					t.Fatal(err, synced, paths[i])
-				}
-				if _, err := os.Lstat(s.control(activeFile)); !errors.Is(err, os.ErrNotExist) {
-					t.Fatal(err)
+				s.syncDir = syncDirectory
+				got, err := s.Activate(t.Context(), pair("a"), false)
+				if err != nil || got.Generation != pair("a") {
+					t.Fatal(got, err)
 				}
 			}
 		})
+	}
+}
+
+func TestInitializeRetryAfterPartialLocks(t *testing.T) {
+	s, paths := plannedStore(t)
+	// A dangling link fails the second open even when the tests run as root.
+	s.volume = func(path string) error {
+		if path == s.base {
+			must(t, os.Mkdir(s.control(""), 0700))
+			return os.Symlink("missing", s.control(trialLock))
+		}
+		return nil
+	}
+	if _, err := s.Activate(t.Context(), pair("a"), false); !errors.Is(err, syscall.ELOOP) {
+		t.Fatal(err)
+	}
+	original, err := os.Lstat(s.control(stateLock))
+	must(t, err)
+	must(t, os.Remove(s.control(trialLock)))
+	s = openPlanned(t, s.base)
+	var synced []string
+	s.syncDir = func(dir *os.File) error {
+		synced = append(synced, dir.Name())
+		if dir.Name() == paths[4] {
+			return syscall.EIO
+		}
+		return syncDirectory(dir)
+	}
+	if _, err := s.Activate(t.Context(), pair("a"), false); !errors.Is(err, syscall.EIO) || !slices.Equal(synced, paths) {
+		t.Fatal(err, synced)
+	}
+	if _, err := os.Lstat(s.control(activeFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	s.syncDir = syncDirectory
+	if got, err := s.Activate(t.Context(), pair("a"), false); err != nil || got.Generation != pair("a") {
+		t.Fatal(got, err)
+	}
+	current, err := os.Lstat(s.control(stateLock))
+	must(t, err)
+	if !os.SameFile(original, current) {
+		t.Fatal("replaced the first lock")
+	}
+}
+
+func TestInitializeRetryFromPartialTree(t *testing.T) {
+	s, paths := plannedStore(t)
+	s.volume = func(path string) error {
+		if path == paths[4] {
+			must(t, os.Mkdir(paths[3], 0700))
+			return os.WriteFile(paths[2], nil, 0600)
+		}
+		return nil
+	}
+	if err := s.initialize(); err == nil {
+		t.Fatal("accepted a file as a directory")
+	}
+	must(t, os.Remove(paths[2]))
+	s = openPlanned(t, s.base)
+	var synced []string
+	s.syncDir = func(dir *os.File) error {
+		synced = append(synced, dir.Name())
+		return syncDirectory(dir)
+	}
+	must(t, s.initialize())
+	if !slices.Equal(synced, paths) {
+		t.Fatal(synced)
+	}
+	if _, err := os.Lstat(filepath.Join(paths[4], s.markerName())); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("left an installation marker", err)
+	}
+}
+
+func TestInitializePopulatedSkipsStaleBoundary(t *testing.T) {
+	for _, record := range []string{activeFile, checkpointFile} {
+		t.Run(record, func(t *testing.T) {
+			s, paths := plannedStore(t)
+			s.syncDir = func(dir *os.File) error {
+				if dir.Name() == paths[4] {
+					return syscall.EIO
+				}
+				return syncDirectory(dir)
+			}
+			if err := s.initialize(); !errors.Is(err, syscall.EIO) {
+				t.Fatal(err)
+			}
+			// Model a committed record with an old marker still visible.
+			must(t, os.WriteFile(s.control(record), nil, 0600))
+			s = openPlanned(t, s.base)
+			var synced []string
+			s.syncDir = func(dir *os.File) error {
+				synced = append(synced, dir.Name())
+				return syncDirectory(dir)
+			}
+			must(t, s.initialize())
+			if !slices.Equal(synced, paths[:2]) {
+				t.Fatal(synced)
+			}
+		})
+	}
+}
+
+func TestInitializeMarkerReplacedDuringSync(t *testing.T) {
+	s, paths := plannedStore(t)
+	var replacement os.FileInfo
+	path := filepath.Join(paths[4], s.markerName())
+	s.syncDir = func(dir *os.File) error {
+		if dir.Name() == paths[4] {
+			must(t, os.Rename(path, path+".old"))
+			must(t, os.Mkdir(path, 0700))
+			var err error
+			replacement, err = os.Lstat(path)
+			must(t, err)
+		}
+		return syncDirectory(dir)
+	}
+	if _, err := s.Activate(t.Context(), pair("a"), false); !errors.Is(err, syscall.ESTALE) {
+		t.Fatal(err)
+	}
+	current, err := os.Lstat(path)
+	must(t, err)
+	if !os.SameFile(replacement, current) {
+		t.Fatal("removed another installer's marker")
 	}
 }
 
@@ -130,6 +274,12 @@ func TestInitializeReplacedPath(t *testing.T) {
 				case "existing":
 					must(t, os.MkdirAll(paths[0], 0700))
 					replace()
+					if i != 0 {
+						s.volume = func(string) error {
+							t.Fatal("volume check followed a symlink")
+							return nil
+						}
+					}
 				case "volume":
 					s.volume = func(path string) error {
 						if path == s.base {

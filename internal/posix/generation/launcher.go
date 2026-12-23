@@ -86,8 +86,9 @@ func (s *Store) RecordActiveFault(ctx context.Context, id, commit string, e Evid
 // may try a previously rejected pair again. On rejection the returned
 // selection can still describe a healthy fallback. A local error ends a
 // new upgrade without rejecting the pair. Call Activate again to retry it
-// with a fresh budget or to select a different pair. Canceling a resumed
-// trial preserves the previous owner's registration and spent attempts.
+// with a fresh budget or to select a different pair. Cancellation or expiry
+// of the caller's deadline during a resumed trial preserves the previous
+// owner's registration and spent attempts.
 func (s *Store) Activate(ctx context.Context, r Ref, retry bool) (Selection, error) {
 	if !r.valid() {
 		return Selection{}, ErrInvalid

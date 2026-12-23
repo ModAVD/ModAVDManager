@@ -108,9 +108,6 @@ func (s *Store) initialize() error {
 		missing = append(missing, filepath.Base(ancestor))
 		ancestor = parent
 	}
-	if err := s.volume(ancestor); err != nil {
-		return err
-	}
 	parent, err := s.openAncestor(ancestor, info)
 	if err != nil {
 		return err
@@ -121,7 +118,27 @@ func (s *Store) initialize() error {
 			dir.Close()
 		}
 	}()
-	dev := info.Sys().(*syscall.Stat_t).Dev
+	if err := s.volume(ancestor); err != nil {
+		return err
+	}
+
+	// An interrupted install can leave any prefix of the path visible.
+	// Establish the flush boundary before the first mkdir, including when
+	// another process has already created some of the missing components.
+	above, marker, err := s.installBoundary(parent)
+	if err != nil {
+		return err
+	}
+	if marker != nil {
+		defer marker.Close()
+		dirs = append(above, parent)
+		if err := s.checkLayout(dirs); err != nil {
+			return err
+		}
+		if err := checkEntry(dirs[0], marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	// Include raced EEXIST entries in the flush, without assuming we own
 	// their creation. Never remove a partial tree on error.
 	slices.Reverse(missing)
@@ -131,14 +148,7 @@ func (s *Store) initialize() error {
 			return err
 		}
 		dirs = append(dirs, child)
-		stat, err := child.Stat()
-		if err != nil {
-			return err
-		}
-		if stat.Sys().(*syscall.Stat_t).Dev != dev {
-			return syscall.EXDEV
-		}
-		if err := checkDirectory(child.Name(), stat); err != nil {
+		if err := checkEntry(parent, child); err != nil {
 			return err
 		}
 		if child.Name() == s.base {
@@ -161,7 +171,98 @@ func (s *Store) initialize() error {
 			return &os.PathError{Op: "sync", Path: dir.Name(), Err: err}
 		}
 	}
-	return s.checkLayout(dirs)
+	if err := s.checkLayout(dirs); err != nil {
+		return err
+	}
+	if marker == nil {
+		return nil
+	}
+	// A concurrent installer may already have completed the flush.
+	err = checkEntry(dirs[0], marker)
+	if err == nil {
+		err = unix.Unlinkat(int(dirs[0].Fd()), filepath.Base(marker.Name()), unix.AT_REMOVEDIR)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) markerName() string {
+	return ".modavd-init-" + hash([]byte(physicalAncestor(s.base)))
+}
+
+// The location of this empty private directory identifies the original
+// ancestor. An atomic mkdir leaves no partially written record to parse.
+// Do not consult it on a populated store, even if a stale marker survived.
+func (s *Store) installBoundary(parent *os.File) ([]*os.File, *os.File, error) {
+	if parent.Name() == s.base {
+		fd, err := unix.Openat(int(parent.Fd()), "control", directoryFlags, 0)
+		if err == nil {
+			populated, err := hasRecords(fd)
+			unix.Close(fd)
+			if err != nil || populated {
+				return nil, nil, err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, err
+		}
+	}
+	name := s.markerName()
+	// Probe only from pinned FDs. Retain the chain for the flush only if
+	// we find a marker, and never walk above a macOS system alias.
+	var above []*os.File
+	defer func() {
+		for _, dir := range above {
+			dir.Close()
+		}
+	}()
+	for current := parent; current.Name() != "/"; {
+		path := filepath.Dir(current.Name())
+		if physicalAncestor(path) != filepath.Dir(physicalAncestor(current.Name())) {
+			break
+		}
+		fd, err := unix.Openat(int(current.Fd()), "..", directoryFlags, 0)
+		if err != nil {
+			return nil, nil, err
+		}
+		current = os.NewFile(uintptr(fd), path)
+		above = append(above, current)
+		fd, err = unix.Openat(int(current.Fd()), name, directoryFlags, 0)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		slices.Reverse(above)
+		chain := above
+		above = nil // Transfer the open descriptors to initialize.
+		return chain, os.NewFile(uintptr(fd), filepath.Join(path, name)), nil
+	}
+	if parent.Name() == s.base {
+		return nil, nil, nil
+	}
+	marker, err := makeDirectory(parent, name)
+	if errors.Is(err, os.ErrNotExist) {
+		// A peer completed between mkdirat(EEXIST) and openat.
+		marker, err = makeDirectory(parent, name)
+	}
+	return nil, marker, err
+}
+
+func hasRecords(fd int) (bool, error) {
+	for _, name := range []string{activeFile, checkpointFile} {
+		var st unix.Stat_t
+		err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 const directoryFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
@@ -240,26 +341,36 @@ func (s *Store) checkLayout(dirs []*os.File) error {
 	}
 	current.Close()
 	for i, dir := range dirs[1:] {
-		info, err := dir.Stat()
-		if err != nil {
-			return err
-		}
-		var entry unix.Stat_t
-		if err := unix.Fstatat(int(dirs[i].Fd()), filepath.Base(dir.Name()), &entry, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-			return err
-		}
-		pinned := info.Sys().(*syscall.Stat_t)
-		if entry.Dev != pinned.Dev {
-			return syscall.EXDEV
-		}
-		if entry.Ino != pinned.Ino {
-			return syscall.ESTALE
-		}
-		if err := checkDirectory(dir.Name(), info); err != nil {
+		if err := checkEntry(dirs[i], dir); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Check the pinned FD against its parent's entry, including on retries
+// where both directories were already present.
+func checkEntry(parent, dir *os.File) error {
+	info, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	parentInfo, err := parent.Stat()
+	if err != nil {
+		return err
+	}
+	var entry unix.Stat_t
+	if err := unix.Fstatat(int(parent.Fd()), filepath.Base(dir.Name()), &entry, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return err
+	}
+	pinned := info.Sys().(*syscall.Stat_t)
+	if entry.Dev != pinned.Dev || pinned.Dev != parentInfo.Sys().(*syscall.Stat_t).Dev {
+		return syscall.EXDEV
+	}
+	if entry.Ino != pinned.Ino {
+		return syscall.ESTALE
+	}
+	return checkDirectory(dir.Name(), info)
 }
 
 // Missing locks on a populated store require repair. Recreating one
@@ -268,15 +379,12 @@ func initializeLock(dir *os.File, name string) error {
 	path := filepath.Join(dir.Name(), name)
 	f, err := openPrivateAt(dir, path, os.O_RDWR)
 	if errors.Is(err, os.ErrNotExist) {
-		for _, record := range []string{activeFile, checkpointFile} {
-			var st unix.Stat_t
-			e := unix.Fstatat(int(dir.Fd()), record, &st, unix.AT_SYMLINK_NOFOLLOW)
-			if e == nil {
-				return err
-			}
-			if !errors.Is(e, os.ErrNotExist) {
-				return e
-			}
+		populated, e := hasRecords(int(dir.Fd()))
+		if e != nil {
+			return e
+		}
+		if populated {
+			return err
 		}
 		f, err = openPrivateAt(dir, path, os.O_RDWR|os.O_CREATE|os.O_EXCL)
 		if errors.Is(err, os.ErrExist) {
