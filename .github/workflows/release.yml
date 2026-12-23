@@ -219,7 +219,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     outputs:
-      started: ${{ steps.native.outputs.started }}
+      started: ${{ steps.runner_start.outputs.started }}
       acceptance: ${{ steps.result.outputs.result }}
       sha256: ${{ steps.digest.outputs.sha256 }}
     env:
@@ -230,7 +230,7 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
       - name: A full builder pin is mandatory; never fall back to main
-        id: native
+        id: runner_start
         run: |
           echo "started=true" >> "$GITHUB_OUTPUT"
           set -eu
