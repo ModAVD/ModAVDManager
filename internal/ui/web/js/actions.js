@@ -106,6 +106,15 @@ export async function cancelCreateBatch(id) {
 }
 
 // Job snapshots come from POST responses and from the event stream in either order: an older one never wins.
+// ended: resolves with the task when it is over. It is heard of here and not on the page's redraw, which rests while the window
+// is minimized.
+const ends = new Map(); // id -> who waits
+export const ended = (id) => new Promise((done) => {
+  const job = S.jobs.get(id);
+  if (job && job.state !== 'running') done(job);
+  else ends.set(id, [...(ends.get(id) || []), done]);
+});
+
 // streamed: it came with the event stream, so it happened while this page was there.
 export function onJob(job, streamed = false) {
   if (!job || !job.id) return;
@@ -121,6 +130,10 @@ export function onJob(job, streamed = false) {
       (!admitted && prev.progress && (!job.progress || (sameProgressScale && job.progress.done < prev.progress.done))))) return;
   if (b) b.jobs.set(job.id, job);
   S.jobs.set(job.id, job);
+  if (job.state !== 'running') {
+    for (const done of ends.get(job.id) || []) done(job);
+    ends.delete(job.id);
+  }
   // components were just installed: 组件 and its chip in the top bar read the root again (the server dropped its cached check)
   if (job.kind === 'components' && job.state === 'done' && prev && prev.state === 'running') runCheck(true);
   if ((job.kind === 'components' || job.kind === 'playstore-import' || job.kind === 'ksu-import') && job.state !== 'running' && prev && prev.state === 'running') reloadComponents();

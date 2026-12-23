@@ -603,47 +603,6 @@ test('补全组件 waits while an import of the store\'s files runs', async () =
   assert.match(d.dialogs[0].options.body.textContent, /正在导入 Google Play 商店的文件/);
 });
 
-// ---- 新建 without the store (forms.js)
-
-test('新建 has no Google Play Store choice and never sends play_store', async () => {
-  const posts = [];
-  const dialogs = [];
-  const m = await load('forms.js', {
-    'dom.js': dom,
-    'api.js': { api: {
-      get: async () => ({ engine: 'next', components: [
-        { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] }),
-      post: async (path, body) => { posts.push({ path, body }); return { id: 'j1', kind: 'create', index: 0, state: 'running' }; },
-    } },
-    'ui.js': {
-      openDialog: o => {
-        const form = h('form', null, o.body, o.actions?.ok);
-        const inputs = all(form).filter(x => x.tagName === 'INPUT');
-        form.elements = {};
-        for (const name of new Set(inputs.filter(x => x.name).map(x => x.name))) {
-          Object.defineProperty(form.elements, name, { get: () => ({ value: inputs.find(x => x.name === name && x.checked)?.value ?? '' }) });
-        }
-        const ctl = { form, options: o, onClose: [], close() { this.closed = true; } };
-        dialogs.push(ctl);
-        return ctl;
-      },
-      toast: noop,
-    },
-    'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
-  });
-  m.S.list = { instances: [], port_base: 20000 };
-  m.mod.openCreate();
-  const form = dialogs[0].form;
-  assert.equal(all(form).filter(x => x.type === 'checkbox').length, 0);
-  assert.doesNotMatch(dialogs[0].options.body.textContent, /Google Play/);
-  form.querySelector('#c-disk').value = '64';
-  await dialogs[0].options.onSubmit();
-  await turns();
-  assert.equal(posts.length, 1);
-  assert.equal(posts[0].path, '/api/instances');
-  assert.equal('play_store' in posts[0].body, false);
-});
-
 // ---- 导出日志 (ModAVD/ModAVD#466): actual ZIP size
 
 test('a package over 25 MB says to tick fewer instances or drop mas and crash', async () => {

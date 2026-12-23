@@ -42,6 +42,11 @@ export function tell({ tone = 'ok', icon = '', title, word = '', text = '', acts
   update();
 }
 
+// ---- a question that belongs to no card and no page: {title, word, text, yes: the word on the button, run, valid: () => whether
+// there is still a reason to ask}. It stays until it is answered; there is one at a time.
+let question = null;
+export function askOnLine(q) { question = q; update(); }
+
 // While the pointer is on the line nothing runs out; it gets a moment more after that.
 export function holdReceipts(now = Date.now()) {
   for (const r of receipts) if (r.until > now) r.until = Math.max(r.until, now + 1500);
@@ -219,6 +224,13 @@ export function collect(does, now = Date.now()) {
     add('doing', 'busy', { key: 'busy' + index, inst: index, batch: v.kind === 'create' ? v.job?.batch_id : undefined, verb: !job && v.key in T.strip.group ? v.key : '', title: job ? taskName(job, inst) : label(inst), word: s.progress.text, progress: s.progress, acts: cancel ? [cancel] : [] });
   }
   joinSoon(out, does);
+
+  if (question?.valid?.() === false) question = null;
+  if (question) {
+    const { title, word, text, yes, run } = question;
+    const answer = (then) => () => { question = null; update(); then?.(); };
+    add('now', 'ask', { key: 'ask', icon: 'refresh', title, word, text, acts: [act('ask.yes', yes, answer(run)), act('ask.no', T.act.cancel, answer())] });
+  }
 
   // tasks of the root: components, logs, an update; and creations waiting for their turn, of which there is no instance yet
   for (const job of S.jobs.values()) {

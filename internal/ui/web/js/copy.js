@@ -108,6 +108,7 @@ export const T = {
     feed: t('问题反馈'),
     set: t('设置'),
     create: t('新建实例'),
+    batch: t('批量设置'),
     apps: t('应用'),
     import: t('导入游戏'),
     log: t('日志'),
@@ -178,6 +179,7 @@ export const T = {
     none: t('取消全选'),
     delOn: t('关机后才能删除'),
     delBusy: t('当前操作完成后才能删除'),
+    unsaved: t('修改未保存'), // for screen readers
     askOf: (names) => (names.length > 2 ? t('删除「{name}」等 {n} 台？', { name: names[0], n: names.length })
       : names.length > 1 ? t('删除「{a}」「{b}」？', { a: names[0], b: names[1] }) : t('删除「{name}」？', { name: names[0] })),
     ask: t('实例中的全部数据将一并删除，且无法恢复'),
@@ -290,6 +292,64 @@ export const T = {
     room: t('磁盘空间不足'),
     roomOn: (need, left, drive) => t('需要 {need}，{drive} 盘仅剩 {left}。请清理 {drive} 盘后重试。', { need, left, drive }),
     roomAny: (need, left) => t('需要 {need}，磁盘仅剩 {left}。请清理磁盘后重试。', { need, left }),
+  },
+
+  // the card of an instance that is not made yet
+  draft: {
+    title: t('新实例'),
+    all: t('全部选项'),
+    name: t('输入名称'),
+    make: t('新建'),
+    makeN: (n) => t('新建 {n} 台', { n }),
+    auto: (name) => t('默认名称：{name}', { name }),
+    limit: (n) => t('上限 {n} GB', { n }),
+    enc: t('加密'),
+  },
+
+  // all that can be chosen for it (the panel)
+  create: {
+    cant: t('暂时无法新建'),
+    image: t('下载系统镜像（2.2 GB）后才能新建'),
+    virt: t('开启后才能新建'),
+    full: t('删除不需要的实例后才能新建'),
+    count: t('数量'),
+    less: t('减少 1 台'),
+    plus: t('增加 1 台'),
+    several: t('将依次新建，名称后自动添加序号'),
+    max: t('上限'),
+    grow: t('新建后只能增大'),
+    fixed: t('新建后无法更改'),
+    enc: t('数据加密'),
+    encNote: t('加密保存此实例的数据，新建后无法更改'),
+    tip: t('性能和显示选项在新建后可以修改。关闭管理器窗口不影响新建。'),
+  },
+
+  // the settings of several instances at once (the panel)
+  batch: {
+    empty: t('请先在左侧选择实例'),
+    cant: t('所选实例当前无法更改设置，请查看各实例的状态'),
+    mixed: t('多个值'),
+    lost: t('请重新选择'),
+    lostWhy: (...names) => t('部分所选实例不支持已选择的值，请重新选择{names}', { names: names.map((name) => i18n.quote(name)).join(i18n.gap()) }),
+    undo: (name) => t('撤销对「{name}」的修改', { name }),
+    notOld: t('不适用于安卓 14 实例'),
+    sum: (n, ...said) => t('{n} 台', { n }) + i18n.colon() + said.join(i18n.comma()),
+    mem: (n) => t('内存 {n} GB', { n }),
+    cpu: (n) => t('处理器 {n} 核', { n }),
+    fps: (n) => t('帧率 {n} 帧', { n }),
+    res: (n) => t('分辨率 {n}p', { n }),
+    dpi: (n) => t('显示大小 {n}', { n }),
+    is: (name, value) => name + i18n.colon() + value,
+    later: (n) => t('{n} 台正在运行，下次开机后生效', { n }),
+    done: (n) => t('已修改 {n} 台', { n }),
+    doneOn: (n, on) => t('已修改 {n} 台，其中 {on} 台重启后生效', { n, on }),
+    failed: (names) => (names.length > 1 ? t('{n} 台的设置无法保存', { n: names.length }) : t('无法保存「{name}」的设置', { name: names[0] })),
+    sized: (n, size) => t('{n} 张卡片的大小已改为「{size}」', { n, size }),
+    again: t('立即重启'),
+    ask: (n) => t('将重启 {n} 台实例', { n }),
+    askSave: t('请先保存游戏进度'),
+    askTime: t('约需几分钟'),
+    yes: t('重启'),
   },
 
   boss: {

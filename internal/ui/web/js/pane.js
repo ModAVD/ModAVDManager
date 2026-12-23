@@ -12,6 +12,7 @@
 //
 //   export const boss = {
 //     title: T.page.boss,                      or (inst) => text; the name of the instance is written behind it
+//     there: () => …,                          optional: false when there is nothing (any more) to show it for: the panel closes
 //     open(ctx) { … return { body, foot, head, update, show, escape, close }; },
 //   };
 //
@@ -48,7 +49,7 @@ const tops = new Map(); // how far the pages above this one were scrolled
 export const paneAt = () => at;
 
 const keyOf = ({ kind, page }) => (page ? `${kind}.${page}` : kind);
-const allowed = ({ kind, id }) => kind !== 'inst' || (!!instance(id) && hasSettings(instance(id)));
+const allowed = ({ kind, id, page }) => pages[keyOf({ kind, page })].there?.() !== false && (kind !== 'inst' || (!!instance(id) && hasSettings(instance(id))));
 
 // initPane(host, pages, opener): opener(where) is the element that opened it
 export function initPane(host, table, from) {

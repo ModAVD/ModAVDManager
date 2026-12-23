@@ -64,6 +64,7 @@ async function harness({ get = () => Promise.reject(new Error('no fixture GET'))
     Object.assign(stubs, { 'paint.js': { paint: noop }, 'land.js': { landscape: () => ({ el: new Element('svg'), light: noop }) } });
     stubs['theme.js'] = { normalTheme: () => 'system', syncTheme: async () => null };
     stubs['statusline.js'] = { mountStatusLine: () => ({ update: noop }) };
+    stubs['blank.js'] = { initBlank: () => noop };
   }
   const ids = new Map();
   const frames = [];

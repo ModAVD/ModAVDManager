@@ -107,6 +107,8 @@ const dot = (x) => `<circle cx="${x}" cy="12" r="1.5" fill="currentColor" stroke
 const I = {
   power: '<path d="M12 3.75v7.5"/><path d="M7.1 6.6a7.25 7.25 0 1 0 9.8 0"/>',
   plus: '<path d="M12 5.5v13M5.5 12h13"/>',
+  minus: '<path d="M5.5 12h13"/>',
+  undo: '<path d="M8.5 5.5L4.75 9.25l3.75 3.75"/><path d="M4.75 9.25h9a5 5 0 0 1 0 10H9.5"/>',
   more: dot(5.5) + dot(12) + dot(18.5),
   copy: '<rect x="8.75" y="8.75" width="11" height="11" rx="2.5"/><path d="M15.25 8.75V7A2.25 2.25 0 0 0 13 4.75H7A2.25 2.25 0 0 0 4.75 7v6A2.25 2.25 0 0 0 7 15.25h1.75"/>',
   x: '<path d="M6.75 6.75l10.5 10.5M17.25 6.75L6.75 17.25"/>',

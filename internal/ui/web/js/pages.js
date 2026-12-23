@@ -7,6 +7,8 @@ import { model } from './pane-model.js';
 import { clone } from './pane-clone.js';
 import { info } from './pane-info.js';
 import { log } from './pane-log.js';
+import { create } from './pane-create.js';
+import { batch } from './pane-batch.js';
 
 export const PAGES = {
   inst: settings,
@@ -16,4 +18,6 @@ export const PAGES = {
   'inst.clone': clone,
   'inst.info': info,
   'inst.log': log,
+  new: create,
+  batch,
 };

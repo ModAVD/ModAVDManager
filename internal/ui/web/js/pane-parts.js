@@ -47,7 +47,12 @@ export function line(name, control, { note = '', even = false } = {}) {
 // a switch
 export function toggle(name, flip) {
   const el = btn('switch', null, () => { if (el.getAttribute('aria-disabled') !== 'true') flip(el.getAttribute('aria-checked') !== 'true'); }, { role: 'switch', 'aria-label': name, 'aria-checked': 'false' });
-  return { el, set(on, off = false) { attr(el, 'aria-checked', String(!!on)); attr(el, 'aria-disabled', off ? 'true' : null); } };
+  // on: true, false, or 'mixed', on for some of several instances: a click turns it on for all of them
+  return { el, set(on, off = false) {
+    attr(el, 'role', on === 'mixed' ? 'checkbox' : 'switch');
+    attr(el, 'aria-checked', on === 'mixed' ? on : String(!!on));
+    attr(el, 'aria-disabled', off ? 'true' : null);
+  } };
 }
 
 // one of a few, all of them in sight. options: [value, text]
@@ -99,19 +104,20 @@ export function picks(name, pick) {
   } };
 }
 
-// one of many, in a list that opens. groups: [{label, options: [[value, text, note]]}]
+// one of many, in a list that opens. groups: [{label, options: [[value, text, note]]}]; none: what it says while nothing is
+// chosen
 const isOpen = (el) => { try { return el.matches(':open'); } catch { return false; } }; // unknown to an older engine
 export function choice(name, pick) {
   // the button is what a list that takes styles shows closed; an engine without them leaves it out
   const el = h('select', { class: 'choice', 'aria-label': name, onchange: () => pick(el.value) }, h('button', { type: 'button' }, h('selectedcontent')));
   let now = '';
   const option = ([value, text, note]) => h('option', { value: String(value) }, h('span', { text }), note && h('small', { text: note }));
-  return { el, set(groups, value) {
-    const sign = JSON.stringify(groups);
+  return { el, set(groups, value, none = '') {
+    const sign = JSON.stringify([groups, none]);
     if (sign !== now && !isOpen(el)) {
       now = sign;
       while (el.children.length > 1) el.lastElementChild.remove();
-      el.append(h('option', { value: '', disabled: true, hidden: true }), // nothing chosen
+      el.append(h('option', { value: '', disabled: true, hidden: true }, none && h('span', { text: none })), // nothing chosen
         ...groups.flatMap((g) => (g.label ? h('optgroup', { label: g.label }, g.options.map(option)) : g.options.map(option))));
       el.value = '';
     }

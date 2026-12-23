@@ -1754,7 +1754,7 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
   Object.assign(close.dataset, { copyLabel: 'top.close' });
   await load('app.js', {
     'dom.js': { ...dom, fillCopy },
-    'paint.js': mocks('paint'), 'land.js': { landscape: () => ({ el: h('svg'), light: noop }) },
+    'paint.js': mocks('paint'),
     'store.js': { S, subscribe: fn => { render = fn; }, update: () => render(), newestFirst: noop },
     'ui.js': { initUI: noop, toast: noop, radioRow: (_row, pick) => pick },
     'statusline.js': { mountStatusLine: () => ({ update: noop }) }, 'notices.js': { isStale: () => false },
@@ -1765,9 +1765,9 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
       throw Error('unexpected network request ' + route);
     } }, connectEvents: callbacks => { events = callbacks; return {}; } },
     'cards.js': mocks('initGrid renderGrid act moreOf'), 'desk.js': { desk: {}, adopt: noop }, 'pagestate.js': { loadPageState: async () => {} }, 'apps.js': mocks('appsChanged'),
-    'arrange.js': mocks('initArrange openLayout'), 'multi.js': mocks('initMulti updateMulti isPicking stopPicking'),
+    'arrange.js': mocks('initArrange openLayout'), 'multi.js': mocks('initMulti updateMulti isPicking leavePicking batchButton'),
     'bootgate.js': mocks('bootGate bootGateFetch bootGateHint setBootGateOpeners'), 'classic-hint.js': mocks('maybeShowClassicHint'),
-    'forms.js': mocks('openCreate'), 'delete.js': mocks('openDelete'), 'pages.js': { PAGES: {} }, 'pane.js': mocks('initPane openPane updatePane'), 'diagnostics.js': mocks('openComponentFetch'),
+    'draft.js': mocks('draft'), 'draft-card.js': mocks('initDraft openDraft allOptions tend'), 'blank.js': { initBlank: () => noop }, 'delete.js': mocks('openDelete'), 'pages.js': { PAGES: {} }, 'pane.js': mocks('initPane openPane updatePane'), 'diagnostics.js': mocks('openComponentFetch'),
     'proxy.js': mocks('openProxy'), 'panels.js': mocks('runCheck openFeedback openComponents openActivity renderComponentsChip'),
     'zoom.js': zoomStub(), 'update.js': mocks('loadUpdate onUpdate renderUpdatePill'),
     'settings-page.js': mocks('openManagerSettings'), 'theme.js': {normalTheme: v => v || 'system', syncTheme: async () => null},

@@ -53,6 +53,14 @@ export function resizeCard(i, size) {
   reveal(i);
 }
 
+// the same for several; all: there are no others
+export function resizeCards(list, size, all) {
+  zoomOut({ focus: false, scroll: false });
+  const back = snapshot();
+  for (const i of list) setSize(i, size);
+  done(list.length === 1 ? T.layout.sized(nameOf(list[0]), T.size[size]) : all ? T.layout.allSized(T.size[size]) : T.batch.sized(list.length, T.size[size]), back);
+}
+
 // a change is made: show it, keep it, say it. back takes it back
 function done(title, back) {
   show();

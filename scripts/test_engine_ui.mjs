@@ -161,353 +161,10 @@ async function load(entry, stubs, extra = {}) {
   return { mod, ns, get, S: ns('store.js')?.S };
 }
 
-// ---- 新建: the engine choice (forms.js)
-
-const ENGINE_OK = { engine: 'next', components: [
-  { id: 'platform-tools', name: '平台工具（adb）', installed: true },
-  { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
-  { id: 'system-image', name: '系统镜像 Android 37.0 Google Play x86_64', installed: true },
-] };
-const ENGINE_NO_IMAGE = { engine: 'next', components: [
-  { id: 'platform-tools', name: '平台工具（adb）', installed: true },
-  { id: 'emulator', name: 'Android 模拟器（emulator）', installed: true },
-  { id: 'system-image', name: '系统镜像 Android 37.0 Google Play x86_64', installed: false },
-] };
-const ENGINE_NO_ENGINE = { engine: 'next', components: [
-  { id: 'platform-tools', name: '平台工具（adb）', installed: true },
-  { id: 'emulator', name: 'Android 模拟器（emulator）', installed: false },
-  { id: 'system-image', name: '系统镜像 Android 37.0 Google Play x86_64', installed: true },
-] };
-
-async function createForm({ preview = false, engines, errors = [], report = ENGINE_OK, get, check, instances = [] } = {}) {
-  const posts = [];
-  const gets = [];
-  const fetches = [];
-  const dialogs = [];
-  const m = await load('forms.js', {
-    'dom.js': dom,
-    'api.js': { api: {
-      get: async (path) => {
-        gets.push(path);
-        if (get) return get(path);
-        if (path === '/api/components?engine=next') return plain(report);
-        return {};
-      },
-      post: async (path, body) => {
-        posts.push({ path, body: plain(body) });
-        if (errors.length) throw errors.shift();
-        return { id: 'j1', kind: 'create', index: 0, state: 'running' };
-      },
-    } },
-    'ui.js': {
-      openDialog: (o) => {
-        const form = h('form', null, o.body, o.actions?.ok);
-        // like ui.js: closing runs the onClose callbacks (once)
-        const ctl = { form, options: o, onClose: [], busy: false, closed: false, close() { if (this.closed) return; this.closed = true; for (const fn of this.onClose) fn(); } };
-        dialogs.push(ctl);
-        return ctl;
-      },
-      toast: noop, toastError: noop, copyText: noop,
-    },
-    'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
-  });
-  m.S.list = { instances, preview_engines: preview, ...(engines ? { engines } : {}) };
-  if (check) m.S.check = check;
-  m.mod.openCreate({ fetch: (o) => { fetches.push(o); } });
-  const dlg = dialogs[0];
-  const control = (id) => all(dlg.form).find((x) => x.id === id);
-  const choose = (value) => { const el = control('c-engine'); el.value = value; return el.dispatch('change'); };
-  return { ...m, posts, gets, fetches, dialogs, dlg, control, choose, submit: () => dlg.options.onSubmit() };
-}
-
 const NEXT = { kind: 'next', known: true, boot: false, resume: false, bridge: false, play_store: true, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
   disk: { info: true, compact: true, trim: true, download_disk: true, grow: false },
   keymap: false, memory_choices: [3072, 4096, 6144], default_memory_mb: 6144 };
-const optionValues = (select) => select.childNodes.filter((x) => x.tagName === 'OPTION').map((x) => x.value);
-
-// ModAVD/ModAVD#658: the name hint is the number the server picks first (avd.FreeIndex: the first free one after the
-// highest instance, a gap only when none is left there), not the smallest free one.
-test('the name hint takes the first number after the highest instance, not the smallest gap', async () => {
-  const hintOf = (c) => all(c.dlg.options.body).find((x) => /不填就显示/.test(x.textContent))?.textContent;
-  const instances = (...indexes) => indexes.map((index) => ({ index }));
-  const gap = hintOf(await createForm({ instances: instances(0, 1, 3) }));
-  assert.match(gap, /emu-4/);
-  assert.doesNotMatch(gap, /emu-2/);
-  // nothing free after the highest: the smallest gap
-  assert.match(hintOf(await createForm({ instances: instances(0, 2, 3, 4, 6, 7, 8, 9) })), /emu-1/);
-  // the reserved 5 is skipped, and with no instance the first is 0
-  assert.match(hintOf(await createForm({ instances: instances(0, 1, 2, 3, 4) })), /emu-6/);
-  assert.match(hintOf(await createForm({})), /emu-0/);
-});
-
-test('the create form has no engine choice; with the Next engine it sends Next', async () => {
-  const c = await createForm({ engines: [NEXT] });
-  assert.equal(c.control('c-engine'), undefined);
-  assert.doesNotMatch(c.dlg.options.body.textContent, /引擎/);
-  await c.submit();
-  await turns();
-  assert.deepEqual(c.gets, ['/api/components?engine=next']);
-  assert.equal(c.posts.length, 1);
-  assert.equal(c.posts[0].body.engine, 'next');
-});
-
-test('without an engine beyond classic the form is the classic one, with no component check', async () => {
-  const c = await createForm({});
-  await c.submit();
-  await turns();
-  assert.deepEqual(c.gets, []);
-  assert.equal(c.posts.length, 1);
-  assert.equal(c.posts[0].body.engine, 'classic');
-});
-
-test('the offered Next engine sets the memory steps and the fixed disk', async () => {
-  const c = await createForm({ preview: false, engines: [NEXT] });
-  assert.deepEqual(optionValues(c.control('c-memory_mb')), ['3072', '4096', '6144']);
-  assert.equal(c.control('c-memory_mb').value, '6144');
-  const seg = all(c.dlg.form).find((x) => x.className === 'seg');
-  assert.equal(seg.hidden, true, 'uses the Next engine’s fixed-disk option');
-  await c.submit();
-  await turns();
-  assert.deepEqual(c.gets, ['/api/components?engine=next']);
-  assert.equal(c.posts.length, 1);
-  assert.equal(c.posts[0].body.engine, 'next');
-  assert.equal(c.posts[0].body.memory_mb, 6144);
-  assert.equal(c.posts[0].body.data_partition_gb, 64);
-});
-
-const NEXT_CUSTOM = { ...NEXT, min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [1, 2, 4, 6],
-  min_memory_mb: 1024, max_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144],
-  min_fps: 15, max_fps: 500, fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500], default_fps: 60 };
-
-test('a Next back end with ranges gets the custom create fields; a bad value stops the create', async () => {
-  const c = await createForm({ engines: [NEXT_CUSTOM] });
-  assert.equal(c.control('c-cpu').getAttribute('max'), '6');
-  assert.equal(c.control('c-memory_mb').getAttribute('min'), '1024');
-  assert.equal(c.control('c-fps').tagName, 'SELECT');
-  assert.deepEqual(optionValues(c.control('c-fps')), NEXT_CUSTOM.fps_choices.map(String));
-  c.control('c-cpu').value = '3';
-  c.control('c-memory_mb').value = '512';
-  c.control('c-fps').value = '500';
-  await c.submit();
-  assert.deepEqual(c.gets, []);
-  assert.deepEqual(c.posts, []);
-  c.control('c-memory_mb').value = '1537';
-  await c.submit();
-  await turns();
-  assert.equal(c.posts[0].body.engine, 'next');
-  assert.equal(c.posts[0].body.memory_mb, 1537);
-  assert.equal(c.posts[0].body.cpu, 3);
-  assert.equal(c.posts[0].body.fps, 500);
-});
-
-test('a create the server refuses shows its message in the dialog, not a generic one', async () => {
-  const e = Object.assign(new Error('新引擎的系统镜像还没准备好：X 不在'), { code: 'not_ready' });
-  const c = await createForm({ preview: true, engines: [NEXT], errors: [e] });
-  await c.submit();
-  await turns();
-  const box = all(c.dlg.form).find((x) => x.className === 'form-error' && /系统镜像还没准备好/.test(x.textContent));
-  assert.ok(box, 'the error box with the server message');
-  assert.equal(box.hidden, false);
-});
-
-test('without the API 37 image the form offers the download and does not create', async () => {
-  const c = await createForm({ preview: false, engines: [NEXT], report: ENGINE_NO_IMAGE });
-  await c.submit();
-  await turns();
-  assert.equal(c.posts.length, 0, 'no create request');
-  assert.deepEqual(c.gets, ['/api/components?engine=next']);
-  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
-  assert.equal(note.hidden, false);
-  assert.match(note.textContent, /Android 17.*2\.2 GB/);
-  assert.doesNotMatch(note.textContent, /Android 14/);
-  const dl = all(note).find((x) => x.tagName === 'BUTTON' && /下载 API 37 镜像/.test(x.textContent));
-  assert.ok(dl, 'the download entry is there');
-  assert.equal(dl.hidden, false);
-  await dl.dispatch('click');
-  assert.deepEqual(plain(c.fetches), [{ engine: 'next' }]);
-});
-
-test('default Android 17 missing bundled KernelSU calls for the release package, with no download button', async () => {
-  const report = { engine: 'next', components: [...ENGINE_OK.components, { id: 'kernelsu-next', optional: true, installed: false }] };
-  const c = await createForm({ preview: false, engines: [NEXT], report });
-  await c.submit();
-  await turns();
-  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
-  assert.equal(c.posts.length, 0);
-  assert.match(note.textContent, /KernelSU.*解压/);
-  assert.equal(all(note).find((x) => x.tagName === 'BUTTON').hidden, true);
-});
-
-test('new engine itself missing or not ours: the form says to update the package and offers no download', async () => {
-  const c = await createForm({ preview: true, engines: [NEXT], report: ENGINE_NO_ENGINE });
-  await c.submit();
-  await turns();
-  assert.equal(c.posts.length, 0, 'no create request');
-  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
-  assert.equal(note.hidden, false);
-  assert.match(note.textContent, /重新安装或更新 ModAVD/);
-  const dl = all(note).find((x) => x.tagName === 'BUTTON');
-  assert.ok(dl);
-  assert.equal(dl.hidden, true, 'no download entry for the engine itself');
-});
-
-test('manual SDK hosts explain how to install missing files on create and boot', async () => {
-  const advice = 'Install the SDK manually';
-  for (const [report, id] of [[ENGINE_NO_ENGINE, 'emulator'], [ENGINE_NO_IMAGE, 'system-image']]) {
-    const form = await createForm({ preview: true, engines: [NEXT], report });
-    form.S.list.manual_sdk_advice = advice;
-    await form.submit();
-    await turns();
-    const note = all(form.dlg.form).find((x) => x.className === 'form-error');
-    assert.equal(note.hidden, false);
-    assert.ok(note.textContent.includes(advice));
-    assert.ok(all(note).find((x) => x.tagName === 'BUTTON').hidden);
-    assert.deepEqual(form.posts, []);
-
-    const check = CHECK({ nextReady: false, nextMissing: [id] });
-    const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check, manualAdvice: advice });
-    assert.equal(n.c.acts.power, 'gate');
-    assert.ok(tip(n.c.power).includes(advice));
-    n.c.power.dispatch('click');
-    await turns();
-    assert.deepEqual(n.fetches, []);
-    assert.deepEqual(n.posts, []);
-    assert.equal(n.toasts[0].text, advice);
-  }
-});
-
-test('after the image download the same form creates, fields kept, no reopening', async () => {
-  let report = ENGINE_NO_IMAGE;
-  const c = await createForm({ preview: true, engines: [NEXT], get: (path) => path === '/api/components?engine=next' ? report : {} });
-  c.control('c-title').value = '明日方舟 · 主号';
-  await c.submit();
-  await turns();
-  assert.equal(c.posts.length, 0);
-  report = ENGINE_OK; // the download job finished
-  await c.submit();
-  await turns();
-  assert.equal(c.dialogs.length, 1, 'the same dialog, not a new one');
-  assert.equal(c.posts.length, 1);
-  assert.equal(c.posts[0].body.engine, 'next');
-  assert.equal(c.posts[0].body.title, '明日方舟 · 主号');
-});
-
-// ---- a slow component check: one snapshot per 新建, the form locked while the answer is on its way
-
-test('while the engine report is on its way the whole form is locked', async () => {
-  const gate = deferred();
-  const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
-  await c.submit();
-  await turns();
-  for (const id of ['c-title', 'c-count', 'c-memory_mb', 'c-cpu', 'c-fps', 'c-resolution', 'c-dpi', 'c-orientation', 'c-disk']) {
-    assert.equal(c.control(id)?.disabled, true, id);
-  }
-  gate.resolve(ENGINE_OK);
-  await turns();
-  for (const id of ['c-title', 'c-memory_mb', 'c-disk']) {
-    assert.equal(c.control(id).disabled, false, id);
-  }
-  assert.equal(c.posts.length, 1);
-});
-
-test('a late "image missing" report: the download asks for the Next engine', async () => {
-  const gate = deferred();
-  const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
-  await c.submit();
-  await turns();
-  assert.equal(c.control('c-title').disabled, true, 'the form cannot change while the check runs');
-  gate.resolve(ENGINE_NO_IMAGE);
-  await turns();
-  assert.equal(c.posts.length, 0);
-  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
-  assert.equal(note.hidden, false);
-  const dl = all(note).find((x) => x.tagName === 'BUTTON' && /下载 API 37 镜像/.test(x.textContent));
-  assert.ok(dl, 'the download entry is there');
-  await dl.dispatch('click');
-  assert.deepEqual(plain(c.fetches), [{ engine: 'next' }]);
-});
-
-test('a late "all there" report creates from the snapshot taken at 新建, not from the form as it is then', async () => {
-  const gate = deferred();
-  const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
-  c.control('c-title').value = '快照标题';
-  c.control('c-count').value = '2';
-  c.control('c-memory_mb').value = '3072';
-  c.control('c-cpu').value = '2';
-  c.control('c-fps').value = '30';
-  c.control('c-resolution').value = '720';
-  c.control('c-dpi').value = '240';
-  c.control('c-orientation').value = 'portrait';
-  c.control('c-disk').value = '77';
-  await c.submit();
-  await turns();
-  // the form is locked; change everything behind its back while the answer is on its way
-  c.control('c-title').value = '改过的标题';
-  c.control('c-count').value = '3';
-  c.control('c-memory_mb').value = '4096';
-  c.control('c-cpu').value = '4';
-  c.control('c-fps').value = '15';
-  c.control('c-resolution').value = '1080';
-  c.control('c-dpi').value = '480';
-  c.control('c-orientation').value = 'landscape';
-  c.control('c-disk').value = '88';
-  gate.resolve(ENGINE_OK);
-  await turns();
-  assert.equal(c.posts.length, 1);
-  assert.deepEqual(c.posts[0].body, {
-    memory_mb: 3072, cpu: 2, fps: 30, engine: 'next', title: '快照标题',
-    resolution: 720, dpi: 240, orientation: 'portrait', data_partition_gb: 77, count: 2,
-  });
-});
-
-test('closing the form while the report is on its way drops the answer', async () => {
-  const gate = deferred();
-  const c = await createForm({ preview: true, engines: [NEXT], get: () => gate.promise });
-  await c.submit();
-  await turns();
-  c.dlg.close();
-  gate.resolve(ENGINE_OK);
-  await turns();
-  assert.equal(c.posts.length, 0);
-  assert.deepEqual(c.fetches, []);
-});
-
-test('after the image download the next 新建 creates from the same snapshot', async () => {
-  let report = ENGINE_NO_IMAGE;
-  const c = await createForm({ preview: true, engines: [NEXT], get: () => report });
-  c.control('c-title').value = '第一次的标题';
-  c.control('c-memory_mb').value = '3072';
-  await c.submit();
-  await turns();
-  assert.equal(c.posts.length, 0);
-  assert.deepEqual(c.gets, ['/api/components?engine=next']);
-  report = ENGINE_OK; // the download finished
-  await c.submit();
-  await turns();
-  assert.equal(c.posts.length, 1);
-  assert.equal(c.posts[0].body.engine, 'next');
-  assert.equal(c.posts[0].body.title, '第一次的标题');
-  assert.equal(c.posts[0].body.memory_mb, 3072);
-});
-
-test('an edit after the answer drops the pending choice: the next 新建 reads the form again', async () => {
-  let report = ENGINE_NO_IMAGE;
-  const c = await createForm({ preview: true, engines: [NEXT], get: () => report });
-  c.control('c-title').value = '旧';
-  await c.submit();
-  await turns();
-  report = ENGINE_OK;
-  c.control('c-title').value = '新';
-  await c.dlg.form.dispatch('input');
-  const note = all(c.dlg.form).find((x) => x.className === 'form-error');
-  assert.equal(note.hidden, true, 'the note of the old choice is gone');
-  await c.submit();
-  await turns();
-  assert.equal(c.posts.length, 1);
-  assert.equal(c.posts[0].body.title, '新');
-  assert.equal(c.posts[0].body.engine, 'next');
-});
 
 // ---- the card's engine marks (cards.js)
 
@@ -1024,6 +681,21 @@ test('an older back end without engine_checks: the one check result gates as bef
   assert.equal(m.c.acts.power, 'gate');
 });
 
+test('manual SDK hosts explain how to install missing files on boot', async () => {
+  const advice = 'Install the SDK manually';
+  for (const id of ['emulator', 'system-image']) {
+    const check = CHECK({ nextReady: false, nextMissing: [id] });
+    const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check, manualAdvice: advice });
+    assert.equal(n.c.acts.power, 'gate');
+    assert.ok(tip(n.c.power).includes(advice));
+    n.c.power.dispatch('click');
+    await turns();
+    assert.deepEqual(n.fetches, []);
+    assert.deepEqual(n.posts, []);
+    assert.equal(n.toasts[0].text, advice);
+  }
+});
+
 test('classic host limits apply without enabling the engine preview', async () => {
   // Stock Linux supports boot and resume, with no optional features or disk tools.
   const caps = { ...UNKNOWN_CAPS, known: true, boot: true, resume: true };
@@ -1253,7 +925,7 @@ test('a failed new-engine create: a missing image offers the engine download, a 
   assert.equal(classic.render({ ...errBase, details: { missing_components: 'system-image' } }).links.length, 0, 'classic instances are unchanged');
 });
 
-// ---- the system image is a choice: Android 14 or Android 17 (images.js, forms.js, diagnostics.js, bootgate.js; ModAVD/ModAVD#576)
+// ---- the system image is a choice: Android 14 or Android 17 (images.js, diagnostics.js, bootgate.js; ModAVD/ModAVD#576)
 
 // A CheckResult as the page reads it: the required rows are the new engine's
 // image (and, with classicRow, a classic instance's Android 14 image under its
@@ -1375,14 +1047,6 @@ test('a broken Next marker still lists its rows; the emulator item is what fails
   assert.deepEqual(bad.engine_checks.find((x) => x.kind === 'next').missing || [], [], 'its files are all there');
   assert.deepEqual(mod.requiredComponents(bad).map((x) => [x.id, x.installed]), [
     ['platform-tools', true], ['emulator', true], ['system-image', true], ['classic-system-image', false]]);
-});
-
-test('the create form cannot create on a root with an unusable engine marker', async () => {
-  const c = await createForm({ preview: false, engines: [NEXT], check: IMG({ next: true, engine: 'marker' }), report: ENGINE_NO_ENGINE });
-  await c.submit();
-  await turns();
-  assert.equal(c.posts.length, 0);
-  assert.match(c.dlg.options.body.textContent, /重新安装或更新 ModAVD/);
 });
 
 test('E33 keeps diagnostics on Android 17 for a declared Next-only package', async () => {

@@ -1,8 +1,9 @@
-// 多选: a click on a card picks it, and the bar at the bottom does the same thing to all that are picked.
+// 多选: a click on a card picks it, and the bar at the bottom does the same thing to all that are picked. 批量设置 opens in the
+// panel (pane-batch.js); what is changed there and not saved is asked about before 多选 ends or the instances start or stop.
 
 import { T } from './copy.js';
 import { h, btn, icon, attr, setText } from './dom.js';
-import { S, instance } from './store.js';
+import { S, instance, update } from './store.js';
 import { label } from './format.js';
 import { bootGate, bootGateFetch } from './bootgate.js';
 import { allCards, describe } from './cards.js';
@@ -10,38 +11,45 @@ import * as A from './actions.js';
 import { shutTogether } from './notices.js';
 import { zoomed, zoomOut } from './zoom.js';
 import { toast } from './ui.js';
+import { paneAt, openPane, togglePane } from './pane.js';
+import { picks, changedKeys, lostKeys, forgetAll, saveAll, isSavingAll } from './batch.js';
+import { hideDraft } from './draft.js';
 
 const GRACE = 3300; // ms: a shutdown can be taken back for three seconds, and until then it is not one
 
 const ASK_MS = 700; // so long the answer takes no click: it may be the second one of a double click
 
-const picked = new Set();
+const picked = picks.numbers;
 let on = false;
 let ask = null; // the question before deleting: the numbers it is about. They get fewer, never more, while it is open
-let asked = 0; // when the question came up
+let asked = 0; // when a question came up: before deleting, or about what is not saved
 let deleting = false;
+let then = null; // what was clicked while changes are not saved: done once that is answered
 let toggle; // the button in the title row
 let app;
 let bar;
 const el = {};
 
 export const isPicking = () => on;
+// where the focus goes when 批量设置 closes
+export const batchButton = () => (on ? el.batch : toggle);
 
 // initMulti(button, host, grid): host is where the bar stands in
 export function initMulti(button, host, grid) {
   toggle = button;
   app = host;
-  toggle.onclick = () => (on ? stopPicking() : start());
+  toggle.onclick = () => (on ? settle(stopPicking) : start());
   const act = (name, ic, text, run, cls = '') => {
-    el[name] = btn(cls, [icon(ic), h('span', { text })], () => { if (el[name].getAttribute('aria-disabled') !== 'true') run(); }, { title: text });
+    el[name] = btn(cls, [icon(ic), h('span', { text })], (e) => { if (el[name].getAttribute('aria-disabled') !== 'true') run(e); }, { title: text });
     return el[name];
   };
   el.count = h('b', { role: 'status' });
-  el.all = btn('', null, () => { const all = numbers(); const none = all.every((i) => picked.has(i)); picked.clear(); if (!none) all.forEach((i) => picked.add(i)); updateMulti(); });
+  el.all = btn('', null, () => { const all = numbers(); const none = all.every((i) => picked.has(i)); picked.clear(); if (!none) all.forEach((i) => picked.add(i)); updateMulti(); update(); });
   el.bar = h('div', { class: 'dock-row', role: 'toolbar', 'aria-label': T.top.pick }, el.count, el.all, h('hr'),
-    act('boot', 'power', T.act.boot, () => boot(false)), act('bare', 'monitorOff', T.act.bare, () => boot(true)), act('stop', 'stop', T.act.stop, shutDown),
+    act('boot', 'power', T.act.boot, () => settle(() => boot(false))), act('bare', 'monitorOff', T.act.bare, () => settle(() => boot(true))), act('stop', 'stop', T.act.stop, () => settle(shutDown)),
+    act('batch', 'gear', T.page.batch, (e) => togglePane({ kind: 'batch', id: null, page: '' }, e.detail === 0)),
     act('del', 'trash', T.act.del, () => { ask = deletable(); asked = performance.now(); updateMulti(); el.no.focus(); }, 'is-bad'),
-    btn('is-main', T.act.done, () => stopPicking()));
+    el.done = btn('is-main', T.act.done, () => settle(stopPicking)));
   el.title = h('b', { id: 'dock-t' });
   el.note = h('span', { id: 'dock-n' });
   el.no = btn('', T.act.cancel, () => unask());
@@ -49,16 +57,44 @@ export function initMulti(button, host, grid) {
   el.ask = h('div', { class: 'dock-row', role: 'alertdialog', 'aria-labelledby': 'dock-t', 'aria-describedby': 'dock-n', hidden: true }, el.title, el.note, el.no, el.yes);
   // the question has the focus: it comes before the panel on the right
   el.ask.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); unask(); } });
-  host.append(bar = h('div', { class: 'dock', hidden: true }, el.bar, el.ask));
+  el.changes = h('b');
+  el.keep = btn('is-main', T.act.save, async () => {
+    if (isSavingAll() || performance.now() - asked <= ASK_MS) return; // it lies where 开机 and 关机 were
+    const [lost] = lostKeys();
+    if (lost) { // that has to be chosen again first
+      takeBack();
+      return void openPane({ kind: 'batch', field: lost });
+    }
+    const go = then;
+    const all = await saveAll();
+    if (then !== go) return; // taken back meanwhile
+    then = null;
+    updateMulti();
+    if (all) go?.();
+    else el.done.focus(); // what is left and why is said
+  });
+  el.drop = btn('', T.act.discard, () => {
+    if (isSavingAll() || performance.now() - asked <= ASK_MS) return;
+    const go = then;
+    then = null;
+    forgetAll();
+    updateMulti();
+    go?.();
+  });
+  el.unsaved = h('div', { class: 'dock-row is-plain', role: 'alertdialog', 'aria-label': T.multi.unsaved, hidden: true }, el.changes, el.drop, el.keep);
+  el.unsaved.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); takeBack(); } });
+  host.append(bar = h('div', { class: 'dock', hidden: true }, el.bar, el.ask, el.unsaved));
 
   // what is on a card is inert meanwhile (updateMulti), so the card itself has the click and the key
   const pick = (e) => {
     const card = on && !deleting && e.target.closest?.('.card')?.card;
     if (!card) return;
     e.preventDefault();
+    if (isSavingAll()) return;
     if (!picked.delete(card.i)) picked.add(card.i);
-    ask = null;
+    ask = then = null;
     updateMulti();
+    update(); // the panel
   };
   grid.addEventListener('click', pick);
   grid.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) pick(e); });
@@ -66,7 +102,8 @@ export function initMulti(button, host, grid) {
     if (!on || e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return;
     e.preventDefault();
     if (ask) unask();
-    else stopPicking();
+    else if (then) takeBack();
+    else settle(stopPicking);
   });
 }
 
@@ -74,16 +111,43 @@ const numbers = () => (S.list?.instances || []).map((x) => x.index);
 
 function start() {
   zoomOut({ focus: false });
-  on = true;
+  on = picks.on = true;
+  hideDraft(true);
   updateMulti();
+  update();
 }
 
-// leave 多选 (nothing happens while the instances are being deleted)
+// settle(go): go, once there are no changes left that are not saved
+function settle(go) {
+  if (deleting || isSavingAll()) return;
+  if (!changedKeys().length) return void go();
+  then = go;
+  asked = performance.now();
+  updateMulti();
+  el.keep.focus();
+}
+
+function takeBack() {
+  if (isSavingAll()) return;
+  then = null;
+  updateMulti();
+  el.done.focus();
+}
+
+// leavePicking(go): end 多选 for something else, and then do that
+export function leavePicking(go) {
+  if (on) settle(() => { stopPicking(); go(); });
+  else go();
+}
+
+// end 多选 at once, and what is not saved with it (nothing happens while the instances are being deleted)
 export function stopPicking() {
   if (!on || deleting) return;
   const back = bar.contains(document.activeElement) || !!document.activeElement?.card; // a card does not have it any more either
-  on = false;
-  ask = null;
+  on = picks.on = false;
+  ask = then = null;
+  hideDraft(false);
+  forgetAll();
   picked.clear();
   updateMulti();
   if (back) toggle.focus({ preventScroll: true });
@@ -124,8 +188,21 @@ export function updateMulti() {
     if (!ask.length) ask = null;
   }
   attr(el.del, 'aria-disabled', can.length ? null : 'true');
+  const open = paneAt()?.kind === 'batch';
+  const changes = changedKeys().length;
+  attr(el.batch, 'aria-disabled', picked.size || open ? null : 'true');
+  attr(el.batch, 'aria-expanded', String(open));
+  attr(el.batch, 'aria-controls', 'pane');
+  el.batch.classList.toggle('is-dotted', changes > 0 && !open);
+  if (!changes && !isSavingAll()) then = null; // they were saved in the panel
   el.del.title = !picked.size || can.length ? T.act.del : kinds(can).live ? T.multi.delOn : T.multi.delBusy;
-  el.bar.hidden = !!ask;
+  el.bar.hidden = !!(ask || then);
+  el.unsaved.hidden = !then || !!ask;
+  if (then) {
+    if (changes) setText(el.changes, T.save.changed(changes));
+    for (const b of [el.drop, el.keep]) attr(b, 'aria-disabled', isSavingAll() ? 'true' : null);
+    attr(el.keep, 'aria-busy', isSavingAll() ? 'true' : null);
+  }
   el.ask.hidden = !ask;
   if (!ask || deleting) return;
   const { live, busy } = kinds(ask);

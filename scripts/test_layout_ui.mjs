@@ -563,8 +563,7 @@ test('多选: a click or a key on a card picks it, and nothing on the card does 
   assert.equal(dock().hidden, true);
   fire(pickBtn, 'click');
   assert.deepEqual([isPicking(), pickBtn.getAttribute('aria-pressed'), dock().hidden], [true, 'true', false]);
-  assert.deepEqual(['开机', '后台开机', '关机', '删除'].map((x) => isOff(button(x))), [true, true, true, true]);
-  assert.equal(button('批量设置'), undefined);
+  assert.deepEqual(['开机', '后台开机', '关机', '批量设置', '删除'].map((x) => isOff(button(x))), [true, true, true, true, true]);
   const c = card(1);
   assert.ok([c.screen, c.state, c.foot, c.deck].every((x) => x.inert));
   assert.deepEqual([c.el.getAttribute('role'), c.el.getAttribute('aria-checked'), c.el.getAttribute('tabindex')], ['checkbox', 'false', '0']);

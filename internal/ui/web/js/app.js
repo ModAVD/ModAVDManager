@@ -1,7 +1,7 @@
 // Entry: theme, the optional mock backend (?mock=…), first load, the event stream and the top-level render.
 
 import { T } from './copy.js'; // first: it loads the locale (and installs ?mock= before that) before the others run
-import { h, icon, setText, attr, fillCopy, hydrateIcons } from './dom.js';
+import { setText, attr, fillCopy, hydrateIcons } from './dom.js';
 import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI, toast, radioRow } from './ui.js';
@@ -9,12 +9,14 @@ import { initGrid, renderGrid, act, moreOf } from './cards.js';
 import { desk, adopt } from './desk.js';
 import { loadPageState } from './pagestate.js';
 import { initArrange, openLayout } from './arrange.js';
-import { initMulti, updateMulti, isPicking, stopPicking } from './multi.js';
+import { initMulti, updateMulti, isPicking, leavePicking, batchButton } from './multi.js';
 import { mountStatusLine } from './statusline.js';
 import { isStale } from './notices.js';
 import { bootGate, bootGateFetch, bootGateHint, setBootGateOpeners } from './bootgate.js';
 import { maybeShowClassicHint } from './classic-hint.js';
-import { openCreate } from './forms.js';
+import { draft } from './draft.js';
+import { initDraft, openDraft, allOptions, tend } from './draft-card.js';
+import { initBlank } from './blank.js';
 import { openDelete } from './delete.js';
 import { initPane, openPane, updatePane } from './pane.js';
 import { PAGES } from './pages.js';
@@ -26,7 +28,6 @@ import { loadUpdate, onUpdate, renderUpdatePill } from './update.js';
 import { openManagerSettings } from './settings-page.js';
 import { normalTheme, syncTheme } from './theme.js';
 import { paint } from './paint.js';
-import { landscape } from './land.js';
 import * as A from './actions.js';
 import { appsChanged } from './apps.js';
 
@@ -100,8 +101,8 @@ $('compChip').onclick = () => openComponents();
 $('feedbackChip').onclick = () => openFeedback();
 $('updChip').onclick = () => openManagerSettings();
 $('updPill').onclick = () => openManagerSettings('update');
-$('emptyState').prepend(landscape(4).el); // the peak to the right, clear of the words
-const openCreateInstance = () => { stopPicking(); openCreate({ fetch: openComponentFetch }); };
+const showBlank = initBlank({ box: $('emptyBox'), none: $('emptyState'), failed: $('failState'), retry: A.loadInstances });
+const openCreateInstance = () => leavePicking(openDraft);
 $('createBtn').onclick = $('emptyCreate').onclick = openCreateInstance;
 $('arrangeBtn').onclick = async () => {
   const button = $('arrangeBtn');
@@ -112,6 +113,8 @@ $('arrangeBtn').onclick = async () => {
 
 // ---- the status line: what is going on, and what its buttons do
 const head = document.querySelector('.head');
+// 新建实例: the button in the title row, or the large one where there is no instance yet
+const createButton = () => ($('createBtn').hidden ? $('emptyCreate') : $('createBtn'));
 const status = mountStatusLine(head, {
   before: $('ops'),
   does: {
@@ -142,12 +145,12 @@ const status = mountStatusLine(head, {
 addEventListener('resize', status.update);
 // In this order Escape closes them: the status line, the panel, 多选, and last the card that is watched large (zoom.js).
 // The panel on the right: when it closes the focus goes back to its card, or where that is gone to the first ⋯
-initPane($('pane'), PAGES, ({ id }) => moreOf(id) || document.querySelector('.act-more') || $('emptyCreate'));
+initPane($('pane'), PAGES, ({ kind, id }) => (kind === 'batch' ? batchButton() : kind === 'new' ? allOptions() || createButton() : moreOf(id) || document.querySelector('.act-more') || $('emptyCreate')));
+initDraft({ fetch: () => openComponentFetch({ engine: 'next' }), help: () => openComponents() }, createButton);
 initMulti($('pickBtn'), document.querySelector('.app'), $('grid'));
 // the time left counts down between two reports, and a notice that has had its time goes
 setInterval(() => { if (document.visibilityState === 'visible') status.update(); }, 1000);
 
-const failBox = $('failState');
 let opened = false;
 
 // ---- render
@@ -185,19 +188,14 @@ function render() {
   const cards = !!list && !none;
   $('layoutBtn').hidden = $('pickBtn').hidden = !cards;
   $('arrangeBtn').hidden = !cards || !root?.arrange_windows_supported;
-  $('grid').hidden = !!failed || none;
+  const blank = failed ? 'failed' : none && !draft() ? 'none' : '';
+  $('grid').hidden = !!blank;
+  showBlank(blank, S.loadError);
+  tend();
   A.readCreateBatches();
   renderGrid(arranged);
   updateMulti();
   updatePane();
-  if (failed && failBox.err !== S.loadError) {
-    failBox.err = S.loadError;
-    failBox.replaceChildren(landscape(4).el, h('button', { class: 'sun', type: 'button', title: T.act.retry, 'aria-label': T.act.retry, onclick: A.loadInstances }, icon('refresh')),
-      h('h2', { text: T.empty.bad }), h('p', { text: [S.loadError.message || T.empty.badNote, S.loadError.advice].filter(Boolean).join('\n') }));
-  }
-  $('emptyState').hidden = !none;
-  failBox.hidden = !failed;
-  $('emptyBox').hidden = !none && !failed;
 
   // the event stream is down for a while: what is shown may be old
   $('grid').classList.toggle('stale', isStale() && !!list);

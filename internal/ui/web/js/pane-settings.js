@@ -9,52 +9,16 @@ import { api } from './api.js';
 import * as A from './actions.js';
 import { S, instance, update } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
+import { groupsOf, densities, RESOLUTIONS, DIRECTIONS } from './levels.js';
 import { label, ownTitle, defaultName, fmtBytes } from './format.js';
 import { desk, sizeOf } from './desk.js';
 import { SIZES } from './grid.js';
 import { resizeCard } from './arrange.js';
 import { quickRows, moreRows, systemRows, powerRow, removal } from './inst-rows.js';
-import { change, valueOf, changed, saved, defaultOf, patch, DPI_OF } from './edits.js';
+import { change, valueOf, changed, patch } from './edits.js';
 import { section, line, toggle, radios, choice, tip, entries, question, saveBar, SETTLE_MS } from './pane-parts.js';
 import { readModels, modelName } from './pane-model.js';
 import { toast, toastError, onDialogClose } from './ui.js';
-
-// ---- the steps of the lists. An instance of the new engine says what it can have; the others have these
-const MEM = [3072, 4096, 5120, 6144, 8192];
-const CPU = [2, 4, 6];
-const FPS = [15, 30, 60];
-const DPI = [160, 240, 280, 320, 400, 480];
-
-const upTo = (from, to, step) => Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, k) => from + k * step);
-const isRange = (caps, name) => Number.isInteger(caps?.['min_' + name]) && Number.isInteger(caps['max_' + name]);
-
-function choicesOf(inst, key) {
-  const caps = engineCapsOf(inst);
-  const next = inst.engine === 'next' && ['cpu', 'memory_mb', 'fps'].every((name) => isRange(caps, name));
-  if (key === 'cpu') return next ? upTo(caps.min_cpu, caps.max_cpu, 1) : CPU;
-  if (key === 'fps') return next && caps.fps_choices?.length ? caps.fps_choices : FPS;
-  if (!next) return caps?.memory_choices?.length ? caps.memory_choices : MEM;
-  return [...new Set([...upTo(caps.min_memory_mb, caps.max_memory_mb, 512), caps.max_memory_mb])];
-}
-
-const TEXT = {
-  memory_mb: (n) => (n % 512 ? n + ' MB' : n / 1024 + ' GB'),
-  cpu: T.unit.core,
-  fps: T.unit.fps,
-};
-
-// the steps, what the instance has (also while another one is chosen) and what is shown
-const withOwn = (steps, inst, key, now) => [...new Set([...steps, saved(inst, key), now])].filter((n) => n != null).sort((a, b) => a - b);
-
-// the groups of a list; the usual one is marked
-function groupsOf(inst, key, now) {
-  const values = withOwn(choicesOf(inst, key), inst, key, now);
-  const option = (n) => [n, TEXT[key](n), n === defaultOf(inst, key) ? T.unit.def : ''];
-  const part = (text, of) => ({ label: text, options: values.filter(of).map(option) });
-  if (key === 'memory_mb' && inst.engine === 'next') return [part(T.unit.memLow, (n) => n < 4096), part(T.unit.memStd, (n) => n >= 4096)].filter((g) => g.options.length);
-  if (key === 'fps' && values.length > 6) return [part(T.unit.std, (n) => n <= 60), part(T.unit.high, (n) => n > 60)];
-  return [{ options: values.map(option) }];
-}
 
 let bossKeys = null; // whether this manager has them: asked once, and only when an instance has none set
 let modelsRead = false; // the names of the devices are asked for once
@@ -84,7 +48,7 @@ export const settings = {
       return row.el;
     };
     const edit = (key, of = (x) => x) => (value) => change(ctx.inst(), key, of(value));
-    const list = (key, text) => { const part = choice(text, edit(key, Number)); return setting(key, text, part, (inst, value) => part.set(groupsOf(inst, key, value), value)); };
+    const list = (key, text) => { const part = choice(text, edit(key, Number)); return setting(key, text, part, (inst, value) => part.set(groupsOf([inst], key, value), value)); };
     const few = (key, text, options, of) => { const part = radios(text, options, edit(key, of)); return setting(key, text, part, (_, value) => part.set(String(value))); };
     const flag = (key, text, more) => { const part = toggle(text, edit(key)); return setting(key, text, part, (_, value) => part.set(value), { even: false, ...more }); };
 
@@ -93,9 +57,9 @@ export const settings = {
 
     const resTip = tip();
     const dpi = choice(T.set.dpi, edit('dpi', Number));
-    const disp = section(T.set.disp, few('resolution', T.set.res, [...DPI_OF.keys()].sort((a, b) => a - b).map((n) => [String(n), n + 'p']), Number),
-      setting('dpi', T.set.dpi, dpi, (inst, value) => dpi.set([{ options: withOwn(DPI, inst, 'dpi', value).map((n) => [n, String(n)]) }], value)),
-      few('orientation', T.set.dir, [['landscape', T.set.land], ['portrait', T.set.port]]), resTip.el);
+    const disp = section(T.set.disp, few('resolution', T.set.res, RESOLUTIONS, Number),
+      setting('dpi', T.set.dpi, dpi, (inst, value) => dpi.set(densities(value, inst), value)),
+      few('orientation', T.set.dir, DIRECTIONS), resTip.el);
 
     // the one setting of its group: the title of the group is its name
     const sound = radios(T.set.snd, [['always', T.set.sndOn], ['window', T.set.sndWin], ['off', T.set.sndOff]], edit('sound'));

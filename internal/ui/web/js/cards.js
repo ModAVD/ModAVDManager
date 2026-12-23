@@ -19,7 +19,7 @@ import { openDelete } from './delete.js';
 import { openProxy, markOf } from './proxy.js';
 import { zoomed, zoomIn, zoomOut, initZoom, dress, undress, dropStill, refresh, ratioOf, tap } from './zoom.js';
 import * as panels from './panels.js';
-import { desk, arrange, sorted } from './desk.js';
+import { desk, arrange, sorted, DRAFT } from './desk.js';
 import { autoLayout, focusLayout, GAP } from './grid.js';
 import { startOrRestore, initApkInput } from './inst-rows.js';
 import { paneAt, togglePane } from './pane.js';
@@ -32,6 +32,9 @@ let io;
 let skeleton = null;
 let laid = { tiles: [] }; // what grid.js answered last
 let held = false;
+// a card that is no instance (draft-card.js): {there(), put(grid, tile)}; tile is null while it is not to be seen
+let guest = null;
+export const setGuest = (card) => { guest = card; };
 
 // A desktop host can supply actions, a menu and session-bound screenshots
 // while the regular page keeps using its HTTP handlers.
@@ -124,7 +127,7 @@ export function renderGrid(ready = !waiting) {
   if (large != null && !rows.has(large)) return void zoomOut({ focus: false }); // it was deleted; this comes back here
   let order = sorted([...rows.keys()]);
   if (space) {
-    laid = arrange([...rows.keys()], ...space, { apps: !desktop });
+    laid = arrange([...rows.keys()], ...space, { apps: !desktop, draft: large == null && !!guest?.there() });
     if (large != null) {
       const ratio = ratioOf(rows.get(large), cards.get(large));
       laid = { ...focusLayout(order, large, ...space, ratio), ratio };
@@ -138,7 +141,7 @@ export function renderGrid(ready = !waiting) {
   const tiles = new Map(laid.tiles.map((x) => [x.id, x]));
   // The elements are in the order they are seen in, row by row, for the Tab key (a small card may lie before a larger one
   // that comes earlier). Not while one is being dragged: an element that is moved in the page loses the pointer.
-  if (space) order = [...laid.tiles].sort((a, b) => Math.round(a.y - b.y) || a.x - b.x).map((x) => x.id);
+  if (space) order = laid.tiles.filter((x) => rows.has(x.id)).sort((a, b) => Math.round(a.y - b.y) || a.x - b.x).map((x) => x.id);
   if (held) {
     const at = (i) => { const k = [...grid.children].indexOf(cards.get(i)?.el); return k < 0 ? Infinity : k; };
     order = order.map((i) => [i, at(i)]).sort((a, b) => a[1] - b[1] || 0).map(([i]) => i);
@@ -148,6 +151,7 @@ export function renderGrid(ready = !waiting) {
     place(c, tiles.get(inst.index));
     updateCard(c, inst);
   });
+  guest?.put(grid, tiles.get(DRAFT) || null);
   // an element that was moved has lost it
   if (focused && !grid.contains(document.activeElement) && grid.contains(focused)) focused.focus({ preventScroll: true });
 }
@@ -173,7 +177,7 @@ export const moreOf = (i) => {
   return c && (c.foot.inert ? c.el : sizeOf(c) === 'T' ? c.screen : c.more);
 };
 
-function put(el, tile, moves = true) {
+export function put(el, tile, moves = true) {
   const at = [tile.x, tile.y, tile.w, tile.h, moves].join();
   if (el.at === at) return;
   el.at = at;

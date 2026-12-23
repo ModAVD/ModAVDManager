@@ -287,14 +287,11 @@ async function pageHarness({ nextCaps, diagnostics = true, running = true, get, 
   await cards.link(specifier => load(specifier.replace(/^\.\//, '')));
   await cards.evaluate();
   state = cache.get('store.js').namespace.S;
-  const forms = await load('forms.js');
-  await forms.link(specifier => load(specifier.replace(/^\.\//, '')));
-  await forms.evaluate();
   const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: running ? 'online' : 'offline', running, initialized: true, diagnostics, boss_key: 'Ctrl+Alt+Shift+3',
     config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, ...config }, ports: {}, screencap: {} };
   if (nextCaps) Object.assign(inst, { engine: 'next', engine_caps: nextCaps });
   state.list = { instances: [inst] };
-  return { context, requests, dialogs, toasts, errors, activity, acted, state, inst, forms: forms.namespace, update: cache.get('store.js').namespace.update,
+  return { context, requests, dialogs, toasts, errors, activity, acted, state, inst, update: cache.get('store.js').namespace.update,
     // a card as the grid builds it (makeCard), then patched with inst
     makeCard(inst) {
       if (!this.gridReady) { cards.namespace.initGrid(h('div')); this.gridReady = true; }
@@ -1227,122 +1224,6 @@ test('every mark after the name is one letter, the number 14 or one icon, never 
   assert.equal(tip(classic.kmark), 'KernelSU 已启用');
   assert.equal(tip(classic.nmark), '安卓 14');
   assert.equal(tip(other.umark), '无法识别此实例的系统版本');
-});
-
-const optionValues = select => select.childNodes.map(x => x.value);
-
-test('the new-instance dialog offers the performance presets and sends the selected values', async () => {
-  // the form checks the new engine's components before it creates
-  const h = await pageHarness({ running: false, get: () => ({ engine: 'next', components: [
-    { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] }) });
-  h.forms.openCreate();
-  const create = h.dialogs.at(-1);
-  const memory = create.form.querySelector('#c-memory_mb');
-  const cpu = create.form.querySelector('#c-cpu');
-  const fps = create.form.querySelector('#c-fps');
-  assert.deepEqual(optionValues(memory), ['3072', '4096', '5120', '6144', '8192']);
-  assert.equal(memory.value, '6144');
-  assert.deepEqual(optionValues(cpu), ['2', '4', '6']);
-  assert.equal(cpu.value, '6');
-  assert.deepEqual(optionValues(fps), ['60', '30', '15']);
-  assert.equal(fps.value, '60');
-  assert.doesNotMatch(create.options.body.textContent, /15 只适合纯挂机/);
-  memory.value = '4096';
-  cpu.value = '4';
-  fps.value = '15';
-  create.options.onSubmit();
-  await turn(); await turn(); await turn();
-  const post = h.requests.find((x) => x.method === 'POST' && x.path === '/api/instances');
-  assert.equal(post.body.memory_mb, 4096);
-  assert.equal(post.body.cpu, 4);
-  assert.equal(post.body.fps, 15);
-  assert.equal(post.body.resolution, 1080);
-  assert.equal(post.body.dpi, 280);
-});
-
-test('a batch from the new-instance dialog keeps the result message of every member', async () => {
-  const batches = [];
-  const h = await pageHarness({ running: false,
-    get: () => ({ engine: 'next', components: [
-      { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] }),
-    post: () => ({ batch_id: 'b1', jobs: [{ id: 'j1', index: 4 }, { id: 'j2', index: 5 }] }),
-    // members are watched before the batch is handed over: one may already have ended in this response
-    onCreateBatch: (v) => { batches.push([v.batch_id, [...h.state.watch]]); } });
-  h.forms.openCreate();
-  const create = h.dialogs.at(-1);
-  create.form.querySelector('#c-count').value = '2';
-  create.options.onSubmit();
-  await turn(); await turn(); await turn();
-  assert.equal(h.requests.find((x) => x.method === 'POST' && x.path === '/api/instances').body.count, 2);
-  assert.deepEqual(batches, [['b1', ['j1', 'j2']]]);
-});
-
-for (const terminal of ['done', 'failed']) {
-  test(`a batch with ${terminal} members is told once, as a whole, on either side of the submit response`, async () => {
-    const a = await harness();
-    const member = (id, index) => ({ id, index, kind: 'create', batch_id: 'b1', state: 'running', batch_stage: 'queued' });
-    const first = member('j1', 4), next = member('j2', 5);
-    const result = { ...first, state: terminal, batch_stage: 'active', error: terminal === 'failed' ? { message: 'space' } : undefined };
-    const f = await pageHarness({ running: false,
-      get: () => ({ engine: 'next', components: ['platform-tools', 'emulator', 'system-image'].map(id => ({ id, installed: true })) }),
-      post: () => { a.actions.onJob(result); return { batch_id: 'b1', jobs: [first, next] }; },
-      onCreateBatch: a.actions.onCreateBatch, notifyJob: a.actions.notifyJob });
-    // The form and the event handler use one store in the real page.
-    f.state.jobs = a.state.jobs;
-    f.state.watch = a.state.watch;
-    f.forms.openCreate();
-    const d = f.dialogs.at(-1);
-    d.form.querySelector('#c-count').value = '2';
-    d.options.onSubmit();
-    await turn(); await turn(); await turn();
-    // one member has ended: nothing is told yet (why one failed is in the status line meanwhile, notices.js)
-    assert.equal(a.notices.length, 0);
-    assert.equal(a.state.watch.has(first.id), false);
-    assert.equal(a.state.watch.has(next.id), true);
-    a.actions.onJob(result); // replayed after reconnect
-    a.actions.onJob({ ...result, id: 'other', batch_id: 'b2' }); // submitted from a different window
-    assert.equal(a.notices.length, 0);
-    a.actions.onJob({ ...next, state: terminal, batch_stage: 'active' }); // normal event after the POST
-    a.actions.onJob({ ...next, state: terminal, batch_stage: 'active' });
-    assert.deepEqual(a.notices.map(x => [x.title, x.word || '']), [terminal === 'done' ? ['2 台均已新建', ''] : ['本批新建已结束', '已完成 0 台，失败 2 台']]);
-    assert.equal(a.state.watch.size, 0);
-  });
-}
-
-// The 数据盘加密 switch of the create form: only where the back end says the engine can leave /data plaintext, off by
-// default (nothing is sent, the back end default is plaintext), on sends data_encryption 'encrypted'.
-test('the new-instance dialog: data disk encryption switch is hidden when unsupported, off by default, and sends encrypted when on', async () => {
-  const report = () => ({ engine: 'next', components: [
-    { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] });
-  const open = async (option) => {
-    const h = await pageHarness({ running: false, get: report });
-    h.state.list.engines = [{ kind: 'next', data_encryption_option: option }];
-    h.forms.openCreate();
-    return { h, create: h.dialogs.at(-1) };
-  };
-  const post = (h) => h.requests.find((x) => x.method === 'POST' && x.path === '/api/instances');
-
-  let { h, create } = await open(undefined);
-  assert.equal(create.form.querySelector('#c-encrypt'), null, 'hidden when the back end does not offer it');
-  assert.doesNotMatch(create.options.body.textContent, /数据盘加密/);
-  create.options.onSubmit();
-  await turn(); await turn(); await turn();
-  assert.equal(post(h).body.data_encryption, undefined);
-
-  ({ h, create } = await open(true));
-  const box = create.form.querySelector('#c-encrypt');
-  assert.equal(box.checked, false, 'off by default');
-  const text = create.options.body.textContent;
-  assert.ok(text.includes('数据盘加密') && text.includes('关闭时 /data 以明文保存，可在电脑上直接读取和修复；建好后不能更改'), text);
-  create.options.onSubmit();
-  await turn(); await turn(); await turn();
-  assert.equal(post(h).body.data_encryption, undefined, 'off sends nothing: the back end default');
-
-  ({ h, create } = await open(true));
-  create.form.querySelector('#c-encrypt').checked = true;
-  create.options.onSubmit();
-  await turn(); await turn(); await turn();
-  assert.equal(post(h).body.data_encryption, 'encrypted');
 });
 
 // A running game import on its card: what is being done and how far, over the picture of an instance that goes on running.

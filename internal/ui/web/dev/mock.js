@@ -8,6 +8,7 @@
 // components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
 // and a hint, the components there) with the scenario's instances, createfail=1 (one more instance left 新建失败 with no
 // task behind it, as if created from the command line),
+// nolist=1 (the instances cannot be read; with offline=1 it stays so), nocreate=1 (a creation is refused), nopatch=2 (so is a change of the settings of instance 2),
 // next=all or next=0,2 (these instances have the new engine, Android 17, and what it can do; game=1: apps can be opened from
 // the manager),
 // view=auto|free|list (the saved arrangement of the cards), with sizes=0:L,1:S, order=2,0,1 and base=300,
@@ -52,7 +53,7 @@ function rootInfo() {
 // what the new engine can do (InstanceInfo.engine_caps)
 const NEXT_CAPS = { known: true, clone: true, boot: true, resume: true, bridge: true, play_store: false, kernelsu: false, guest_lib_patches: false,
   app_proxy: true, proxy_next_boot: true, app_keepalive: true, smart_memory_optimization: true, diagnostics: true, gles32: false,
-  disk: { info: true, compact: true, trim: true, download_disk: true, grow: true }, keymap: true, keymap_manage: true,
+  disk: { info: true, compact: true, trim: true, download_disk: true, grow: true }, data_encryption_option: true, keymap: true, keymap_manage: true,
   min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [2, 4, 6], fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500],
   min_fps: 15, max_fps: 500, default_fps: 60, min_memory_mb: 1024, max_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144], default_memory_mb: 6144 };
 const DEVICES = [{ id: 'xiaomi-18', name: 'Xiaomi 18', manufacturer: 'Xiaomi', brand: 'Xiaomi', model: 'M261DB' },
@@ -388,7 +389,7 @@ function checkResult() {
   }
   const ready = !items.some((x) => x.blocking && x.ok === false);
   const gone = comps.filter((c) => !c.optional && !c.installed).map((c) => c.id);
-  return { ...rootInfo(), ready, items, components: comps, engine_checks: [{ kind: 'classic', ready, ...(gone.length && { missing: gone }) }] };
+  return { ...rootInfo(), ready, items, components: comps, engine_checks: [...(db.next ? ['next'] : []), 'classic'].map((kind) => ({ kind, ready, ...(gone.length && { missing: gone }) })) };
 }
 
 // ---- the Google Play Store: the root's five files (GET /api/components play_store) -------------------------------------
@@ -1029,8 +1030,9 @@ function probeAt(server) {
 }
 const errResp = (code, message, advice) => fail(STATUS_OF[code] || 500, code, message, advice);
 
-function validate(b, create) {
-  if (b.memory_mb != null && !MEM.includes(b.memory_mb)) return ['invalid_argument', `内存只能选 3、4、5、6、8 GB（收到 ${b.memory_mb} MB）`, ''];
+function validate(b, create, inst = null) {
+  const next = create ? b.engine === 'next' : inst?.engine === 'next';
+  if (b.memory_mb != null && !(next ? b.memory_mb >= 1024 && b.memory_mb <= 6144 : MEM.includes(b.memory_mb))) return ['invalid_argument', `内存只能选 3、4、5、6、8 GB（收到 ${b.memory_mb} MB）`, ''];
   if (b.cpu != null && !(Number.isInteger(b.cpu) && b.cpu >= 1 && b.cpu <= 6)) return ['invalid_argument', `CPU 核数只能是 2、4 或 6（收到 ${b.cpu}）`, ''];
   if (b.resolution != null && ![1080, 720].includes(b.resolution)) return ['invalid_argument', '分辨率只能是 1080 或 720', ''];
   if (b.dpi != null && ![0, 160, 240, 280, 320, 400, 480].includes(b.dpi)) return ['invalid_argument', 'DPI 只能选 160 / 240 / 280 / 320 / 400 / 480，或 0（跟随分辨率）', ''];
@@ -1041,6 +1043,22 @@ function validate(b, create) {
   }
   if (b.title != null && b.title.length > 40) return ['invalid_argument', '名称太长了（最多 40 个字）', ''];
   return null;
+}
+
+async function runCreates(jobs, body) {
+  for (const [k, j] of jobs.entries()) {
+    if (j.state !== 'running') continue;
+    const inst = mk(j.index, body.title && jobs.length > 1 ? `${body.title} ${k + 1}` : body.title, { mem: body.memory_mb, cpu: body.cpu, fps: body.fps, resolution: body.resolution || 1080, dpi: body.dpi, orientation: body.orientation, disk: body.data_partition_gb, initialized: false, scene: j.index });
+    if (body.engine === 'next') makeNext(inst);
+    Object.assign(inst, { status: 'creating', running: true });
+    for (const [name, done] of [['create', 20], ['launch', 120], ['boot', 400], ['boot', 700], ['first_boot', 820], ['create_stop', 930]]) {
+      step(j, name, '', done);
+      await sleep(1500);
+      if (j.state !== 'running') break;
+    }
+    Object.assign(inst, { status: 'offline', running: false, initialized: true });
+    finishJob(j, pub(inst));
+  }
 }
 
 const runningJobOf = (i) => db.jobs.find((j) => j.index === i && j.state === 'running');
@@ -1131,21 +1149,20 @@ async function handle(url, init) {
     })();
     return json(j, 202);
   }
-  if (p === '/api/instances' && method === 'GET') return json(list());
+  if (p === '/api/instances' && method === 'GET') return db.nolist ? errResp('internal', '无法读取实例文件夹', '请确认磁盘已连接，然后重试') : json(list());
   if (p === '/api/instances' && method === 'POST') {
     if ('play_store' in body) return errResp('usage', '新建不带 Google Play 商店（没有 play_store 字段）', '建好后在实例的设置中安装');
     const bad = validate(body, true);
     if (bad) return errResp(...bad);
-    let i = body.index;
-    if (i == null) i = INDEXES.find((k) => !db.insts.has(k));
-    if (i == null) return errResp('invalid_argument', '没有空闲的实例编号了（最多 9 台）');
-    if (!INDEXES.includes(i)) return errResp('invalid_argument', `实例编号 ${i} 不可用（只能是 0–9，5 除外）`);
-    if (db.insts.has(i)) return errResp('already_exists', `实例 mas_${i} 已存在`);
+    const top = Math.max(-1, ...db.insts.keys());
+    const free = INDEXES.filter((k) => !db.insts.has(k)).sort((x, y) => (x < top) - (y < top) || x - y);
+    const n = body.count || 1;
+    if (free.length < n) return errResp('busy', '没有空闲的实例编号了（最多 9 台）');
     await sleep(500);
-    const inst = mk(i, body.title, { mem: body.memory_mb, cpu: body.cpu, fps: body.fps && snapFPS(body.fps), resolution: body.resolution || 1080, dpi: body.dpi, orientation: body.orientation, disk: body.data_partition_gb, initialized: false, scene: i });
-    log('info', `已新建 ModAVD 实例 ${i}（内存 ${inst.config.memory_mb} MB / ${inst.config.cpu} 核 / 数据盘 ${body.data_partition_gb ? inst.config.data_partition_gb + ' GB' : '自动扩盘'} / 帧率 ${inst.config.fps}）`);
-    emit('instances', list());
-    return json(pub(inst), 201);
+    if (db.createfail) return errResp('internal', '无法写入实例配置', '请确认磁盘有剩余空间，然后重试');
+    const jobs = free.slice(0, n).map((i) => { const j = newJob('create', i); j.progress = { step: 'queued', message: '', done: 0, total: 1000 }; return j; });
+    runCreates(jobs, body);
+    return json(n > 1 ? { jobs: clone(jobs) } : clone(jobs[0]), 202);
   }
   if (p === '/api/open') {
     if (body.what === 'collect-info') {
@@ -1249,8 +1266,9 @@ async function handle(url, init) {
   if (!act) {
     if (method === 'GET') return json(pub(inst));
     if (method === 'PATCH') {
-      const bad = validate(body, false);
+      const bad = validate(body, false, inst);
       if (bad) return errResp(...bad);
+      if (db.patchfail === String(i)) return errResp('busy', `ModAVD 实例 ${i} 正在做别的事`, '等它做完再试');
       const applied = {};
       if (body.title != null) { inst.title = body.title || inst.name; applied.title = body.title; }
       if (body.resolution != null) {
@@ -1592,6 +1610,9 @@ export function install(scenario, params) {
   if (['download', 'import'].includes(params.get('store'))) db.store = { ready: true, source: params.get('store') };
   if (['none', 'ready', 'download'].includes(params.get('ksu'))) db.ksu = params.get('ksu');
   db.storefail = params.get('storefail') === '1';
+  db.nolist = params.get('nolist') === '1';
+  db.createfail = params.get('nocreate') === '1';
+  db.patchfail = params.get('nopatch');
   db.nogsf = params.get('nogsf') === '1';
   db.realLocale = params.get('locale') === 'real';
   db.apps = params.get('apps') || '';
