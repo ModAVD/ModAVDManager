@@ -251,8 +251,8 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 		qemu = append(qemu, "-set", "device.gpu0.x-gfxstream-composer=off")
 	}
 	if wifi {
-		// The NIC ksu.NextWiFi makes wlan0 from (ModAVD/ModAVD#834). Like the mobile data next to it, it has no IPv6,
-		// which the host may not be able to reach (ModAVD/ModAVD#717), and an address of its own.
+		// The NIC ksu.NextWiFi makes wlan0 from (ModAVD/ModAVD#834). Its address differs from the one of the mobile
+		// data next to it. No IPv6: the host may have no route for it, and the guest would try it (ModAVD/ModAVD#717).
 		qemu = append(qemu, "-netdev", "user,id=modavdwifi,ipv6=off,dhcpstart=10.0.2.16",
 			"-device", "virtio-net-pci,netdev=modavdwifi,addr=0x"+contract.NextWiFiSlot)
 	}
