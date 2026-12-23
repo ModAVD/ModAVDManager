@@ -44,9 +44,12 @@ export function viewState(inst) {
   return { key, job, kind, failed, held, since: clicked.get(i) };
 }
 
+// An instance that is being made, or whose creation was not finished, has nothing to set yet.
+export const hasSettings = (inst) => !['creating', 'createfail'].includes(viewState(inst).key);
+
 // Jobs that have the instance to themselves: it cannot be started or shut down meanwhile. The ones that can be
 // canceled half way give it back.
-const HOLDS = new Set(['clone', 'disk-compact', 'disk-reclaim', 'app-root', 'playstore-install', 'playstore-uninstall', 'ksu-install',
+export const HOLDS = new Set(['clone', 'disk-compact', 'disk-reclaim', 'app-root', 'playstore-install', 'playstore-uninstall', 'ksu-install',
   'ksu-uninstall', 'ksu-module-install', 'ksu-module-remove', 'bridge-restore', 'gles32-on', 'gles32-off']);
 const CANCELS = new Set(['clone', 'disk-compact', 'disk-reclaim']);
 

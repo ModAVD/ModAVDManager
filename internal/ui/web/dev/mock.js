@@ -8,6 +8,8 @@
 // components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
 // and a hint, the components there) with the scenario's instances, createfail=1 (one more instance left 新建失败 with no
 // task behind it, as if created from the command line),
+// next=all or next=0,2 (these instances have the new engine, Android 17, and what it can do; game=1: apps can be opened from
+// the manager),
 // view=auto|free|list (the saved arrangement of the cards), with sizes=0:L,1:S, order=2,0,1 and base=300,
 // n=2 (only the first two instances of the scenario),
 // locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English; the instances are still the
@@ -41,8 +43,23 @@ function rootInfo() {
     root: ROOT, sdk: ROOT + '\\sdk', local_sdk: false, adb_exe: ROOT + '\\sdk\\platform-tools\\adb.exe',
     adb_server_port: 20050, script_adb_server_port: 20049, game_import_supported: true, homepage_supported: true, arrange_windows_supported: true,
     version: db.ready ? '0.35.0' : '', build: db.ready ? 35 : 0, ...(db.ready ? { build_id: 'mas-35' } : {}),
+    keymap_supported: true, ...(db.next ? { preview_engines: true, engines: [{ kind: 'next', ...NEXT_CAPS }] } : {}),
   };
 }
+
+// what the new engine can do (InstanceInfo.engine_caps)
+const NEXT_CAPS = { known: true, clone: true, boot: true, resume: true, bridge: true, play_store: false, kernelsu: false, guest_lib_patches: false,
+  app_proxy: true, proxy_next_boot: true, app_keepalive: true, smart_memory_optimization: true, diagnostics: true, gles32: false,
+  disk: { info: true, compact: true, trim: true, download_disk: true, grow: true }, keymap: true, keymap_manage: true,
+  min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [2, 4, 6], fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500],
+  min_fps: 15, max_fps: 500, default_fps: 60, min_memory_mb: 1024, max_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144], default_memory_mb: 6144 };
+const DEVICES = [{ id: 'pixel-8', name: 'Google Pixel 8', manufacturer: 'Google', brand: 'google', model: 'Pixel 8' },
+  { id: 'pixel-9-pro', name: 'Google Pixel 9 Pro', manufacturer: 'Google', brand: 'google', model: 'Pixel 9 Pro' }];
+function makeNext(inst) {
+  Object.assign(inst, { engine: 'next', engine_caps: NEXT_CAPS, bridge: 'off', play_store: true, next_app_root: { index: inst.index, setting: 'auto', enabled: false, manager_installed: null } });
+  Object.assign(inst.config, { next_translator: 'auto', show_window_fps: false, device_profile: 'default', data_encryption: 'none' });
+}
+const KEYMAP = { enabled: true, activeProfileId: 'a', profiles: [{ id: 'a', name: '基建' }, { id: 'b', name: '战斗' }], macros: [] };
 
 const GPU = 'Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 3060/PCIe/SSE2), OpenGL ES 3.0 (4.5.0 NVIDIA 566.36)';
 const SWIFT = 'Google (Google Inc.), Android Emulator OpenGL ES Translator (Google SwiftShader), OpenGL ES 3.0 (SwiftShader 4.1.0.7)';
@@ -64,6 +81,7 @@ function mk(i, title, o = {}) {
     initialized, launcher: initialized ? 'µLauncher' : '',
     renderer: initialized ? (o.sw ? SWIFT : GPU) : '', software_renderer: !!o.sw, gpu_mode: o.gpu || 'host', renderer_stale: !!o.stale,
     path: `${ROOT}\\avd\\mas_${i}.avd`,
+    boss_key: 'Ctrl+Alt+Shift+' + i,
     app_proxy: null,
     // the execution bridge (off | pending | installed | unknown) and the Google Play Store's record
     bridge: o.bridge || (initialized ? 'installed' : 'pending'), kernelsu: !!o.ksu, play_store: !!o.store, play_store_partial: false, gles32: false,
@@ -958,7 +976,7 @@ const errResp = (code, message, advice) => fail(STATUS_OF[code] || 500, code, me
 
 function validate(b, create) {
   if (b.memory_mb != null && !MEM.includes(b.memory_mb)) return ['invalid_argument', `内存只能选 3、4、5、6、8 GB（收到 ${b.memory_mb} MB）`, ''];
-  if (b.cpu != null && ![2, 4, 6].includes(b.cpu)) return ['invalid_argument', `CPU 核数只能是 2、4 或 6（收到 ${b.cpu}）`, ''];
+  if (b.cpu != null && !(Number.isInteger(b.cpu) && b.cpu >= 1 && b.cpu <= 6)) return ['invalid_argument', `CPU 核数只能是 2、4 或 6（收到 ${b.cpu}）`, ''];
   if (b.resolution != null && ![1080, 720].includes(b.resolution)) return ['invalid_argument', '分辨率只能是 1080 或 720', ''];
   if (b.dpi != null && ![0, 160, 240, 280, 320, 400, 480].includes(b.dpi)) return ['invalid_argument', 'DPI 只能选 160 / 240 / 280 / 320 / 400 / 480，或 0（跟随分辨率）', ''];
   if (b.orientation != null && !['landscape', 'portrait'].includes(b.orientation)) return ['invalid_argument', '方向只能选 landscape（横屏）或 portrait（竖屏）', ''];
@@ -1026,7 +1044,7 @@ async function handle(url, init) {
       total_bytes: instances_bytes + components_bytes + cache_bytes + logs_bytes, free_bytes: 400 * 2 ** 30,
       unreadable: 0, skipped_links: 0 });
   }
-  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: true });
+  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: true, ...(db.game ? { game_sessions: true } : {}) });
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {
     await sleep(400);
@@ -1057,7 +1075,7 @@ async function handle(url, init) {
   }
   if (p === '/api/instances' && method === 'GET') return json(list());
   if (p === '/api/instances' && method === 'POST') {
-    if ('play_store' in body) return errResp('usage', '新建不带 Google Play 商店（没有 play_store 字段）', '建好后在实例的「更多操作」里补全');
+    if ('play_store' in body) return errResp('usage', '新建不带 Google Play 商店（没有 play_store 字段）', '建好后在实例的设置中安装');
     const bad = validate(body, true);
     if (bad) return errResp(...bad);
     let i = body.index;
@@ -1162,7 +1180,7 @@ async function handle(url, init) {
     }
     return json(clone(j));
   }
-  m = /^\/api\/instances\/(\d+)(?:\/([a-z-]+))?$/.exec(p);
+  m = /^\/api\/instances\/(\d+)(?:\/([a-z-]+)(?:\/preview)?)?$/.exec(p);
   if (!m) return errResp('not_found', '没有这个接口：' + p);
   const i = Number(m[1]);
   const inst = db.insts.get(i);
@@ -1192,7 +1210,9 @@ async function handle(url, init) {
         Object.assign(inst.config, { orientation: body.orientation, width: w, height: inst.config.resolution });
         applied.orientation = body.orientation;
       }
-      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive']) if (body[k] != null) { inst.config[k] = k === 'fps' ? snapFPS(body[k]) : body[k]; applied[k] = inst.config[k]; }
+      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'next_translator', 'device_profile']) {
+        if (body[k] != null) { inst.config[k] = k === 'fps' && inst.engine !== 'next' ? snapFPS(body[k]) : body[k]; applied[k] = inst.config[k]; }
+      }
       if (body.sound != null) {
         inst.config.sound = applied.sound = body.sound === true ? 'always' : body.sound === false ? 'off' : body.sound;
       }
@@ -1209,9 +1229,13 @@ async function handle(url, init) {
         Object.assign(applied, { data_partition_gb: body.data_partition_gb, data_disk_mode: 'manual' });
       }
       const out = {};
+      if (body.diagnostics != null) {
+        inst.diagnostics = applied.diagnostics = body.diagnostics;
+        if (!body.diagnostics) out.diagnostics_cleanup = { files: 12, bytes: 186 * 2 ** 20 };
+      }
       if (body.boss_key != null) { inst.boss_key = applied.boss_key = body.boss_key; out.boss_key_taken = body.boss_key === 'Ctrl+Alt+Shift+3'; }
       emit('instances', list());
-      return json({ instance: pub(inst), applied, applies_next_boot: inst.running && Object.keys(applied).some((k) => k !== 'boss_key'), ...out });
+      return json({ instance: pub(inst), applied, applies_next_boot: inst.running && Object.keys(applied).some((k) => !['boss_key', 'title', 'diagnostics', 'smart_memory_optimization', 'show_window_fps'].includes(k)), ...out });
     }
     if (method === 'DELETE') {
       if (url.searchParams.get('confirm') !== '1') return errResp('usage', '删除要带 confirm=1');
@@ -1222,6 +1246,10 @@ async function handle(url, init) {
       return json({ index: i, name: inst.name, path: inst.path });
     }
   }
+  if (act === 'keymap' && method === 'GET') return json(clone(KEYMAP));
+  if (act === 'device-options') return json({ profile_available: true, device_profiles: DEVICES });
+  if (act === 'app-root' && method === 'GET') return json({ ...inst.next_app_root, manager_installed: true });
+  if (p.endsWith('/diagnostics/preview')) return json({ index: i, files: 12, bytes: 186 * 2 ** 20 });
   if (act === 'start') {
     if (busyJob) return errResp('busy', `ModAVD 实例 ${i} ${busyJob.kind === 'stop' ? '正在关机' : '正在开机或做开机后设置'}`, '等它做完再试');
     // one running headless is not adopted (no switch while it runs)
@@ -1464,7 +1492,11 @@ export function install(scenario, params) {
     sizes: Object.fromEntries((params.get('sizes') || '').split(',').filter(Boolean).map((x) => x.split(':'))),
     order: (params.get('order') || '').split(',').filter(Boolean).map(Number) }, seen: [] };
   window.__mockShots = {};
+  const next = params.get('next');
+  db.next = !!next;
+  db.game = params.get('game') === '1';
   setup(scenario);
+  for (const inst of db.insts.values()) if (next === 'all' || next?.split(',').includes(String(inst.index))) makeNext(inst);
   if (params.get('n')) for (const i of [...db.insts.keys()].slice(Number(params.get('n')))) db.insts.delete(i);
   db.jobs = db.jobs.filter((j) => j.index < 0 || db.insts.has(j.index));
   // createfail=1: one more instance left 新建失败 with no task of this manager behind it (created from the command line)

@@ -6,22 +6,23 @@
 import { lang } from './i18n.js';
 import { T } from './copy.js';
 import { h, icon, btn, keyed, setText, attr } from './dom.js';
-import { S, previewEngines } from './store.js';
+import { S, previewEngines, update } from './store.js';
 import { can } from './enginecaps.js';
 import { label, ownTitle, cfgText, fmtMem, softwareSetting } from './format.js';
-import { viewState, failureOf, look, spaceNote } from './cardlook.js';
+import { viewState, failureOf, look, spaceNote, hasSettings } from './cardlook.js';
 import { landscape } from './land.js';
 import { stepsBar } from './steps.js';
 import * as A from './actions.js';
 import * as ui from './ui.js';
 import { bootGate, bootGateFetch, bootGateHint, openBootGate } from './bootgate.js';
-import { openDelete } from './forms.js';
+import { openDelete } from './delete.js';
 import { openProxy, markOf } from './proxy.js';
 import { openViewer } from './viewer.js';
 import * as panels from './panels.js';
 import { desk, arrange, sorted } from './desk.js';
 import { autoLayout } from './grid.js';
-import { menuItems, startOrRestore, initApkInput } from './card-menu.js';
+import { startOrRestore, initApkInput } from './inst-rows.js';
+import { paneAt, togglePane } from './pane.js';
 
 const cards = new Map();
 let grid;
@@ -51,7 +52,8 @@ export function initGrid(el, adapter = null) {
   document.addEventListener('visibilitychange', tick);
   if (!desktop) initApkInput();
   if (typeof ResizeObserver === 'undefined' || !grid.parentElement) return;
-  // The window is being resized: the cards follow at once. When only the page changes they move to their new places.
+  // The window is being resized: the cards follow at once. When only the page changes (the panel on the right) they move to
+  // their new places.
   let size = '';
   new ResizeObserver(() => {
     const { offsetWidth, clientHeight } = grid.parentElement;
@@ -60,7 +62,10 @@ export function initGrid(el, adapter = null) {
     if (size === was) return;
     const still = !was || was.split(',').slice(2).join() !== [innerWidth, innerHeight].join();
     grid.classList.toggle('is-still', still);
+    const sizes = () => laid.tiles.map((x) => x.id + x.size).join();
+    const before = sizes();
     renderGrid();
+    if (sizes() !== before) update(); // the panel says how large the card is
     if (still) void grid.offsetWidth; // the new places are taken before they can be moved to
     grid.classList.remove('is-still');
   }).observe(grid.parentElement);
@@ -129,6 +134,8 @@ export const hold = (on) => { held = on; };
 // the answer of grid.js that is on the page now
 export const layoutNow = () => laid;
 export const allCards = () => [...cards.values()];
+// ⋯ of the card: where the focus goes back to when the panel closes
+export const moreOf = (i) => cards.get(i)?.more;
 
 function put(el, tile, moves = true) {
   const at = [tile.x, tile.y, tile.w, tile.h, moves].join();
@@ -208,7 +215,7 @@ export function act(i, name) {
 // Marks after the name: one rule for all of them (the styles are in app.css, with the same text).
 //  - A mark is one glyph in an 18px box with a 1px frame and no ground: a letter, the number 14, or an icon. No words;
 //    what it means is its title and aria-label. The ones that are buttons darken their frame on hover; they are short
-//    cuts for the mouse, the keyboard has the same in 更多操作. A mark takes a colour only when something is wrong.
+//    cuts for the mouse, the keyboard has the same on the settings page. A mark takes a colour only when something is wrong.
 //  - Today: cat head = 应用代理 (a button, opens it), 14 = Android 14 (the version the new instances have is not marked),
 //    question mark = a version this manager does not know, K = KernelSU, monitor with a slash = running without a
 //    window, A = copy the ADB address (a button).
@@ -257,14 +264,19 @@ function makeCard(i) {
   const onState = () => { if (!pictured(c) && c.failure) run(c, 'failure'); };
   c.state = h('span', { class: 'card-state', onclick: onState, onkeydown: onKeys(onState) }, c.word, c.diag);
 
-  const menu = () => ui.openMenu(c.more, desktop ? desktop.menu(c.inst) : menuItems(c));
+  // the settings of the instance, in the panel on the right; a desktop host has its own menu there
+  const menu = () => ui.openMenu(c.more, desktop.menu(c.inst));
+  const more = (e) => {
+    if (desktop) menu();
+    else if (c.more.getAttribute('aria-disabled') !== 'true') togglePane({ kind: 'inst', id: i }, e.detail === 0);
+  };
   const button = (name, cls) => btn(cls, null, () => {
     if (c[name].getAttribute('aria-disabled') !== 'true' && performance.now() - c[name].since >= SETTLE_MS) does(name)();
   }, { 'aria-describedby': `card-t-${i}`, onkeydown: (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); } });
   c.power = button('power', 'act-power');
   c.show = button('show', 'act-show');
-  c.more = btn('act-more', icon('more'), menu, { 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: T.act.more,
-    onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); menu(); } } });
+  c.more = btn('act-more', icon('more'), more, { 'aria-expanded': 'false', title: T.act.more, ...(desktop ? { 'aria-haspopup': 'menu',
+    onkeydown: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); menu(); } } } : { 'aria-controls': 'pane' }) });
 
   c.bar = stepsBar('card-bar'); // without a picture: the same bar under the state
   c.foot = h('div', { class: 'card-foot' },
@@ -422,6 +434,15 @@ function updateCard(c, inst) {
   renderButton(c, 'power', s.power);
   renderButton(c, 'show', s.show);
   attr(c.more, 'aria-label', T.card.moreOf(name));
+  if (!desktop) {
+    const at = paneAt();
+    const open = at?.kind === 'inst' && at.id === c.i;
+    c.el.classList.toggle('is-open', open);
+    attr(c.more, 'aria-expanded', String(open));
+    const none = !hasSettings(inst);
+    attr(c.more, 'aria-disabled', none ? 'true' : null);
+    attr(c.more, 'title', none ? T.card.moreOff : T.act.more);
+  }
 
   const act = s.screen && allowed(s.screen) ? s.screen : '';
   c.acts.screen = act;

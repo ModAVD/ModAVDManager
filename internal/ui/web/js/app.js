@@ -5,7 +5,7 @@ import { h, icon, setText, attr, fillCopy, hydrateIcons } from './dom.js';
 import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI, toast, radioRow } from './ui.js';
-import { initGrid, renderGrid, act } from './cards.js';
+import { initGrid, renderGrid, act, moreOf } from './cards.js';
 import { desk, adopt } from './desk.js';
 import { loadPageState } from './pagestate.js';
 import { initArrange, openLayout } from './arrange.js';
@@ -14,7 +14,10 @@ import { mountStatusLine } from './statusline.js';
 import { isStale } from './notices.js';
 import { bootGate, bootGateFetch, bootGateHint, setBootGateOpeners } from './bootgate.js';
 import { maybeShowClassicHint } from './classic-hint.js';
-import { openCreate, openSettings, openDelete } from './forms.js';
+import { openCreate } from './forms.js';
+import { openDelete } from './delete.js';
+import { initPane, openPane, updatePane } from './pane.js';
+import { PAGES } from './pages.js';
 import { openComponentFetch } from './diagnostics.js';
 import { openProxy } from './proxy.js';
 import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip } from './panels.js';
@@ -87,6 +90,8 @@ A.setOnStartQueued((inst) => {
 setBootGateOpeners({ openComponents, openComponentFetch, toast });
 initGrid($('grid'));
 initArrange($('grid'), isPicking);
+// the panel on the right; when it closes the focus goes back to the ⋯ of its card, or where that is gone to the first one
+initPane($('pane'), PAGES, ({ id }) => moreOf(id) || document.querySelector('.act-more') || $('emptyCreate'));
 $('layoutBtn').onclick = () => openLayout($('layoutBtn'));
 // How the user has his cards is known before the first one is drawn (?view=auto | free | list for screenshots, not saved)
 let arranged = false;
@@ -183,6 +188,7 @@ function render() {
   A.readCreateBatches();
   renderGrid(arranged);
   updateMulti();
+  updatePane();
   if (failed && failBox.err !== S.loadError) {
     failBox.err = S.loadError;
     failBox.replaceChildren(landscape(4).el, h('button', { class: 'sun', type: 'button', title: T.act.retry, 'aria-label': T.act.retry, onclick: A.loadInstances }, icon('refresh')),
@@ -196,13 +202,13 @@ function render() {
   $('grid').classList.toggle('stale', isStale() && !!list);
   status.update();
 
-  // ?open=create | components | check (the old name of components) | feedback | activity | update | settings:<i> | delete:<i> | proxy:<i> |
-  // viewer:<i> | logs:<i>  (deep links, screenshots)
+  // ?open=create | components | check (the old name of components) | feedback | activity | update | settings:<i> (&field=memory_mb:
+  // at that setting) | delete:<i> | proxy:<i> | viewer:<i> | logs:<i>  (deep links, screenshots)
   if (!opened && list) {
     opened = true;
     const [k, a] = (params.get('open') || '').split(':');
     const i = Number(a);
-    const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openSettings(i), delete: () => openDelete(i),
+    const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openPane({ id: i, field: params.get('field') || '' }), delete: () => openPane({ id: i, field: 'delete' }) || openDelete(i),
       proxy: () => openProxy(i), viewer: () => openViewer(i), logs: () => openLogs(i, params.get('kind')) }[k];
     if (fn) setTimeout(fn, 30);
   }

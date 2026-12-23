@@ -1496,7 +1496,6 @@
   "腾出宿主盘的空间": "Free up space on the host drive",
   "自动扩盘": "Automatic size",
   "若实例仍在运行，先正常关机，再执行 modavd bridge %d %s": "If the instance is still running, shut it down normally, then run modavd bridge %d %s.",
-  "若实例仍在运行，请先正常关机。然后在管理器中打开实例 %d 的「更多操作」，选择「恢复更新前的执行桥」，或运行 modavd bridge %d restore。": "If the instance is still running, shut it down normally. In the manager, open More actions for instance %d and choose Restore the previous execution bridge, or run modavd bridge %d restore.",
   "虚拟显卡": "virtual GPU",
   "虚拟盘已扩到 %d GiB，客体文件系统容量待确认": "The virtual disk is now %d GiB. The guest filesystem size has not been verified.",
   "表的相对路径 %s 里有 QEMU 命令行放不下的字符": "The relative path %s of the table contains characters that cannot go into the QEMU command line",
@@ -1794,5 +1793,6 @@
   "Digitalis 和其它模块冲突": "Digitalis conflicts with another module",
   "Digitalis 模块被停用": "the Digitalis module is disabled",
   "没能核对转译层": "the translator could not be checked",
-  "原因未知": "unknown reason"
+  "原因未知": "unknown reason",
+  "若实例仍在运行，请先正常关机。然后在管理器中打开实例 %d 的设置，点击「执行桥」，恢复更新前的执行桥，或运行 modavd bridge %d restore。": "If the instance is still running, shut it down normally. Then open the settings of instance %d in the manager and click Execution bridge to restore the previous one, or run modavd bridge %d restore."
 }

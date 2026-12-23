@@ -84,6 +84,7 @@ const dom = {
   showError: (el, e) => { el.textContent = e.message + (e.advice ? ' / ' + e.advice : ''); el.hidden = false; },
 };
 const dialogs = r => ({
+  closeDialog: noop,
   openDialog: o => {
     const ctl = { options: o, onClose: [], closed: false, isTop() { return !this.closed; }, close() { if (!this.closed) { this.closed = true; for (const fn of this.onClose) fn(); } } };
     r.dialogs.push(ctl);
@@ -91,7 +92,7 @@ const dialogs = r => ({
   },
   toast: t => r.toasts.push(t), toastError: e => r.errors.push(e), copyText: noop, openMenu: noop,
 });
-const FORMAT = ['label', 'fmtMem', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'gameImportText', 'playStoreText', 'gles32Text', 'ksuText', 'clock', 'parseTime', 'stopMethod', 'fmtBytes', 'softwareSetting', 'gpuModeText', 'rendererNote'];
+const FORMAT = ['label', 'fmtMem', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'gameImportText', 'playStoreText', 'gles32Text', 'ksuText', 'clock', 'parseTime', 'stopMethod', 'fmtBytes', 'shortBytes', 'softwareSetting', 'gpuModeText', 'rendererNote'];
 
 // load(entry, stubs): the page module entry with every module named in stubs replaced (the others are the real ones).
 async function load(entry, stubs, context = {}) {
@@ -135,7 +136,10 @@ const KSU = {
 };
 const components = ksu => (ksu === undefined ? null : { root: 'X', components: [], play_store: null, kernelsu: ksu });
 
-// ---- the instance menu (card-menu.js) and the mark on the card (cards.js)
+// ---- the settings page of an instance (inst-rows.js) and the mark on the card (cards.js)
+
+// every entry of the settings page (inst-rows.js), with the actions behind one in its place
+const entries = (m, inst) => [...m.quickRows(inst), ...m.moreRows(inst), ...m.systemRows(inst)].flatMap(x => x.items || [x]);
 
 async function menuFor(ksu, inst = {}, context = {}) {
   const calls = [];
@@ -145,7 +149,8 @@ async function menuFor(ksu, inst = {}, context = {}) {
     'land.js': { landscape: () => ({ el: h('svg'), light: noop }) },
     'format.js': Object.fromEntries(FORMAT.map(k => [k, noop])),
     'ui.js': { toast: noop, toastError: noop, copyText: noop, inDialog: () => false, openMenu: noop, openDialog: noop },
-    'forms.js': { openSettings: noop, openDelete: noop },
+    'delete.js': { openDelete: noop }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
+    'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
     'panels.js': { openActivity: noop, runCheck: noop },
@@ -155,7 +160,7 @@ async function menuFor(ksu, inst = {}, context = {}) {
   }, context);
   m.S.list = { game_import_supported: true, instances: [] };
   m.S.components = components(ksu);
-  const items = m.ns('card-menu.js').menuItems({ acts: {}, i: 3, inst: { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst } }).filter(Boolean);
+  const items = entries(m.ns('inst-rows.js'), { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst });
   // spread: an array of this realm (the page's arrays compare unequal to ours)
   return { calls, cards: m.mod, ksu: [...items.filter(x => /KernelSU/.test(x.label || '')).map(x => x.label)] };
 }
@@ -225,7 +230,7 @@ async function componentsAt(ksu, target) {
       ksuBox: () => block, fillKSUBox: noop,
     },
     'format.js': Object.fromEntries([...FORMAT, 'KIND', 'KIND_ICON', 'STATE', 'STATE_TONE'].map(k => [k, k.toUpperCase() === k ? {} : noop])),
-    'actions.js': { openFolder: noop, cancelJob: noop },
+    'actions.js': { openFolder: noop, cancelJob: noop }, 'pane.js': { openPane: noop },
   });
   m.S.components = components(ksu);
   m.S.check = { ready: true, components: [], items: [] };
@@ -284,7 +289,7 @@ test('the block says what enabling risks and the way back, and names no module',
   assert.match(text, /游戏和应用可能检测到 root/);
   assert.match(text, /拒绝运行或处罚账号/);
   assert.match(text, /以 root 运行/);
-  assert.match(text, /「停用 KernelSU」/);
+  assert.match(text, /在实例的设置中停用 KernelSU/);
   assert.match(text, /modavd ksu <编号> uninstall/);
   assert.doesNotMatch(text, /ReZygisk|LSPosed|Zygisk|Vector/);
   assert.ok(text.includes(D.KSU_RISK));
@@ -453,7 +458,7 @@ test('组件 opens at the first blocking item when the root cannot boot, unfoldi
       createExportPanel: () => ({ body: h('div'), dispose: noop }), loadDiagnostics: async () => {},
       storeBox: () => ({ el: h('section') }), fillStoreBox: noop, ksuBox: () => ({ el: h('section') }), fillKSUBox: noop },
     'format.js': Object.fromEntries([...FORMAT, 'KIND', 'KIND_ICON', 'STATE', 'STATE_TONE'].map(k => [k, k.toUpperCase() === k ? {} : noop])),
-    'actions.js': { openFolder: noop, cancelJob: noop },
+    'actions.js': { openFolder: noop, cancelJob: noop }, 'pane.js': { openPane: noop },
   });
   m.S.check = { ready: false, components: [], items: [
     { id: 'gpu', title: 'GPU', ok: true, blocking: true, reason: 'ok' },

@@ -67,6 +67,20 @@ export function toastError(e) {
 }
 
 // ---- dialogs
+// onDialogClose(fn, signal): fn runs whenever a dialog has closed: what it changed can be read again
+const closed = new Set();
+export function onDialogClose(fn, signal) {
+  closed.add(fn);
+  signal.addEventListener('abort', () => closed.delete(fn));
+}
+
+// closeDialog(ctl, then): then runs when the page behind the dialog can be used again
+export function closeDialog(ctl, then) {
+  const ac = new AbortController();
+  onDialogClose(() => { ac.abort(); then(); }, ac.signal);
+  ctl.close();
+}
+
 const FOCUSABLE = 'button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
 let seq = 0;
 
@@ -154,6 +168,7 @@ export function openDialog(o) {
     const top = stack.at(-1)?.el;
     const target = opener?.isConnected && (!top || top.contains(opener)) ? opener : top;
     target?.focus({ preventScroll: true });
+    for (const fn of closed) fn();
   }
 
   async function close() {
@@ -191,7 +206,8 @@ function closeMenu(refocus) {
   if (refocus) m.anchor.focus();
 }
 
-export function openMenu(anchor, items) {
+// start: the menu begins where the button does instead of ending there
+export function openMenu(anchor, items, { start = false } = {}) {
   const again = menu && menu.anchor === anchor;
   closeMenu(again);
   if (again) return;
@@ -225,7 +241,7 @@ export function openMenu(anchor, items) {
     top = Math.max(8, r.top - el.offsetHeight - 6);
     el.classList.add('up');
   }
-  el.style.left = Math.max(8, Math.min(r.right - el.offsetWidth, innerWidth - el.offsetWidth - 8)) + 'px';
+  el.style.left = Math.max(8, Math.min(start ? r.left : r.right - el.offsetWidth, innerWidth - el.offsetWidth - 8)) + 'px';
   el.style.top = top + 'px';
   anchor.setAttribute('aria-expanded', 'true');
 

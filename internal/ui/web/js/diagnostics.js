@@ -77,8 +77,8 @@ const storeArchive = () => (storeStatus() || {}).archive || 'x86_64-34_r14.zip';
 const storeDownload = () => `${(((storeStatus() || {}).download_bytes || 1510752654) / 1e9).toFixed(1)} GB`;
 function storeInstallNote() {
   if ((storeStatus() || {}).install_supported === false) return t('当前平台尚未开放实例内安装与移除。');
-  if (nextHost()) return t('可以在已有安卓 14 实例的「更多操作」中安装 Play 商店');
-  return t('新建的安卓 14 实例没有 Play 商店，可以在实例的「更多操作」中安装');
+  if (nextHost()) return t('可以在已有安卓 14 实例的设置中安装 Play 商店');
+  return t('新建的安卓 14 实例没有 Play 商店，可以在实例的设置中安装');
 }
 
 function storeReadyText(st) {
@@ -131,7 +131,7 @@ export async function importKernelSU(files) {
 // What enabling KernelSU risks, said where it is offered (this block under 组件 and the question before 启用,
 // kernelsu.js): games may notice the root, and the way back when the instance no longer boots (the instance's
 // 停用 KernelSU, or `modavd ksu <i> uninstall`: back to the stock ramdisk, apps and data kept).
-export const KSU_RISK = t('游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。如果启用后无法开机，请先关机，再在实例的「更多操作」中点击「停用 KernelSU」，或运行 modavd ksu <编号> uninstall，恢复原版启动。');
+export const KSU_RISK = t('游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。如果启用后无法开机，请先关机，再在实例的设置中停用 KernelSU，或运行 modavd ksu <编号> uninstall，恢复原版启动。');
 // The known issue said with it (ModAVD/ModAVD#311: its syscall hooks make every system call slower).
 export const KSU_KNOWN_PERF = t('已知问题：启用 KernelSU 后系统调用会变慢，这台实例的性能会比不启用时低一些，见 {issue}。');
 const KSU_PERF_ISSUE = 'https://github.com/ModAVD/ModAVD/issues/311';
@@ -202,7 +202,7 @@ export function fillKSUBox(b) {
   setText(b.pill, cap(own ? t('进行中') : ready ? t('已就绪') : st ? t('没有') : t('未知')));
   b.pill.className = 'pill tone-' + (own ? 'warn' : ready ? 'ok' : 'idle');
   unfold(b, own);
-  setText(b.note, t('导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里启用 KernelSU 并导入模块。', { ver: (st && st.kernel_version) || '—' }));
+  setText(b.note, t('导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的设置中启用 KernelSU 并导入模块。', { ver: (st && st.kernel_version) || '—' }));
   b.choose.hidden = ready;
   attr(b.download, 'aria-disabled', busy || !st?.download_available ? true : null);
   b.download.title = !st?.download_available ? t('正式模块尚未发布') : '';
@@ -214,7 +214,7 @@ export function fillKSUBox(b) {
     h('li', {}, h('a', { href: f.download_url, target: '_blank', rel: 'noopener noreferrer', text: f.name }))));
   b.state.hidden = !ready;
   if (ready) {
-    const bits = [t('KernelSU {ver} 组件已就绪，可在实例的「更多操作」里启用并导入模块。', { ver: st.version || '3.3.1' })];
+    const bits = [t('KernelSU {ver} 组件已就绪，可在实例的设置中启用并导入模块。', { ver: st.version || '3.3.1' })];
     if (st.lkm_verification === 'official') bits.push(t('内核模块匹配正式发布的校验值。'));
     if (st.lkm_verification === 'trusted') bits.push(t('内核模块仅按本地记录的校验值核对。'));
     if (st.source === 'download') bits.push(t('内核模块通过下载取得。'));

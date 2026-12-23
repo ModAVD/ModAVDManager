@@ -116,17 +116,21 @@ async function load(entry, stubs, context = {}) {
 }
 
 
-// ---- the instance menu (card-menu.js)
+// ---- the settings page of an instance (inst-rows.js)
+
+// every entry of the settings page (inst-rows.js), with the actions behind one in its place
+const entries = (m, inst) => [...m.quickRows(inst), ...m.moreRows(inst), ...m.systemRows(inst)].flatMap(x => x.items || [x]);
 
 async function menuFor(inst, jobs = []) {
   const calls = [];
   const posts = [];
-  const m = await load('card-menu.js', {
+  const m = await load('inst-rows.js', {
     'api.js': { api: { post: async path => { posts.push(path); return { id: 'new', kind: 'start', index: 3, state: 'running' }; } } },
     'dom.js': dom,
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'playStoreText', 'gles32Text', 'ksuText', 'softwareSetting', 'fmtBytes'].map(k => [k, noop])),
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'playStoreText', 'gles32Text', 'ksuText', 'softwareSetting', 'fmtBytes', 'shortBytes'].map(k => [k, noop])),
     'ui.js': { toast: noop, toastError: noop, copyText: noop, inDialog: () => false, openMenu: noop, openDialog: o => calls.push(o) },
-    'forms.js': { openSettings: noop, openDelete: noop },
+    'delete.js': { openDelete: noop }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
+    'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
     'panels.js': { openActivity: noop, runCheck: noop },
@@ -136,19 +140,19 @@ async function menuFor(inst, jobs = []) {
   });
   for (const j of jobs) m.S.jobs.set(j.id, j);
   const row = { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst };
-  const items = m.mod.menuItems({ acts: {}, i: 3, inst: row }).filter(Boolean);
+  const items = entries(m.mod, row);
   // what the card's own power button says, and what it does (cards.js runs startOrRestore for 'start')
   const looks = m.ns('cardlook.js');
   const { power } = looks.look(row, looks.viewState(row));
   return { items, calls, posts, power, press: () => m.mod.startOrRestore(row), gl: items.find(x => /^OpenGL ES/.test(x.label || '')) };
 }
 
-test('an instance with the switch off offers 开启, which asks gles32.js to turn it on; it sits after the store items', async () => {
+test('an instance that reports 3.1 says so, and asks gles32.js for 3.2; it sits after the store', async () => {
   const { items, gl, calls } = await menuFor({});
   assert.equal(items.filter(x => /^OpenGL ES/.test(x.label || '')).length, 1);
-  assert.equal(gl.label, 'OpenGL ES 更改为 3.2');
+  assert.equal(gl.value, '3.1');
   assert.ok(!gl.disabled);
-  assert.equal(gl.hint, '仅更改向应用声明的版本');
+  assert.equal(gl.title, '只改报告的版本');
   assert.ok(items.indexOf(gl) > items.findIndex(x => /Play 商店/.test(x.label || '')));
   gl.run();
   assert.deepEqual(calls, [[3, 'on']]);
@@ -170,24 +174,24 @@ test('an interrupted script allows a normal retry as well as explicit restore', 
   await script.press();
   assert.deepEqual(script.calls, []);
   assert.deepEqual(script.posts, ['/api/instances/3/start']);
-  // the menu repeats neither (the button is on the card in both views)
+  // the page repeats neither (the button is on the card)
   for (const m of [cold, script]) assert.ok(!m.items.some(x => /^(重新)?开机$/.test(x.label || '')));
-  script.items.find(x => x.label === '恢复执行桥').run();
+  script.items.find(x => x.key === 'bridge').run();
   assert.equal(script.calls[0].actions.ok.textContent, '恢复并开机');
 });
 
-test('an instance with the switch on offers 关闭 instead', async () => {
+test('an instance that reports 3.2 goes back to 3.1', async () => {
   const { gl, calls } = await menuFor({ gles32: true, status: 'online', running: true });
-  assert.equal(gl.label, 'OpenGL ES 恢复为 3.1');
+  assert.equal(gl.value, '3.2');
   assert.ok(!gl.disabled);
   gl.run();
   assert.deepEqual(calls, [[3, 'off']]);
 });
 
-test('without the execution bridge 开启 is off and says why; 关闭 still works', async () => {
+test('without the execution bridge 3.2 is off and says why; the way back still works', async () => {
   const off = await menuFor({ bridge: 'off' });
   assert.ok(off.gl.disabled);
-  assert.equal(off.gl.hint, '需要启用执行桥');
+  assert.equal(off.gl.title, '需要启用执行桥');
   const had = await menuFor({ bridge: 'off', gles32: true });
   assert.ok(!had.gl.disabled);
 });
@@ -202,7 +206,7 @@ test('the item waits while the instance is being created, set up or busy with a 
 });
 
 test('bridge restore requires a pending update and an idle, stopped instance', async () => {
-  const item = r => r.items.find(x => x.label === '恢复执行桥');
+  const item = r => r.items.find(x => x.key === 'bridge');
   assert.equal(item(await menuFor({})), undefined);
   const pending = { bridge_recovery: true, gles32: true, play_store: true };
   const r = await menuFor(pending);

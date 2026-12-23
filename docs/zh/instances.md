@@ -123,7 +123,7 @@ modavd regional 0 --json
 ### 故障恢复
 
 - **冷启动中断**：若文件已装好但因端口冲突、WHPX 拒绝访问等原因未能完成冷启动，排除问题后直接再执行 `modavd start <i>`，管理器会核对新版本而不重复安装。
-- **回退旧覆盖层**：仍无法启动时，正常关机后在「更多操作 → 恢复执行桥」或运行 `modavd bridge <i> restore`。该操作保留应用数据、Play 商店和 GLES 设置；恢复成功后会跳过当前载荷，直至下次载荷更新。
+- **回退旧覆盖层**：仍无法启动时，正常关机后，在实例设置中点击「执行桥」恢复，或运行 `modavd bridge <i> restore`。该操作保留应用数据、Play 商店和 GLES 设置；恢复成功后会跳过当前载荷，直至下次载荷更新。
 - **备份丢失时**：先自行备份实例；确认保留当前覆盖层时，关机后执行 `modavd bridge <i> keep-current`。命令会带窗口开机，仅在执行桥与完整新/旧版本一致时清理恢复记录与临时备份。
 
 ### 恢复应用安装器
@@ -143,7 +143,7 @@ modavd regional 0 --json
 - **前置与限制**：无执行桥会报 `not_ready`（`reason: gles32_no_bridge`）；开启时无法执行 `bridge <i> uninstall`，需先 `gles32 <i> off`。`on` / `off` 会冷启动一次并核对结果。
 - **商店缓存**：已安装 Google Play 商店时，需进入实例的 **设置 → 应用 → Google Play 商店 → 存储** 清除数据（不会退出账号），商店才会重新判定兼容性。
 
-配置记录在 `instances.<i>.gles32`，管理器入口位于实例「更多操作 → OpenGL ES 更改为 3.2 / OpenGL ES 恢复为 3.1」。
+配置记录在 `instances.<i>.gles32`，也可在管理器的实例设置中点击「OpenGL ES 版本」更改。
 
 ## 应用 Root（新引擎）
 

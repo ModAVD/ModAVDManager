@@ -3,7 +3,7 @@
 
 import { T } from './copy.js';
 import { h } from './dom.js';
-import { S } from './store.js';
+import { S, update } from './store.js';
 import { label } from './format.js';
 import { GAP, SIZES } from './grid.js';
 import { desk, commonSize, goFree, keep, moveTo, placeOf, setAll, setMode, setSize, placesFor, sizeOf, snapshot } from './desk.js';
@@ -38,21 +38,31 @@ export function initArrange(el, isOff) {
     const size = SIZES[SIZES.indexOf(sizeOf(card.i)) + step];
     if (desk.mode === 'list' || !size) return;
     e.preventDefault();
-    const back = snapshot();
     const at = document.activeElement;
-    setSize(card.i, size);
-    done(T.layout.sized(nameOf(card.i), T.size[size]), back);
+    resizeCard(card.i, size);
     // the picture is not there at every size: what had the focus may be gone
     if (!at.getClientRects().length || at.tabIndex < 0) card.power.focus({ preventScroll: true });
-    reveal(card.i);
   });
+}
+
+export function resizeCard(i, size) {
+  const back = snapshot();
+  setSize(i, size);
+  done(T.layout.sized(nameOf(i), T.size[size]), back);
+  reveal(i);
 }
 
 // a change is made: show it, keep it, say it. back takes it back
 function done(title, back) {
+  show();
+  ui.toast({ tone: 'ok', icon: 'layout', slot: 'layout', title, acts: [{ text: T.act.undo, run: () => { back(); show(); } }] });
+}
+
+// the cards at once, and then what else says how they are arranged (the panel of an instance)
+function show() {
   renderGrid();
   keep();
-  ui.toast({ tone: 'ok', icon: 'layout', slot: 'layout', title, acts: [{ text: T.act.undo, run: () => { back(); renderGrid(); keep(); } }] });
+  update();
 }
 
 // the card may lie somewhere else now
@@ -65,7 +75,7 @@ function reveal(i) {
 
 // ---- 布局
 export function openLayout(button) {
-  const pick = (mode) => () => { setMode(mode); renderGrid(); keep(); };
+  const pick = (mode) => () => { setMode(mode); show(); };
   const mode = (id, icon, text, hint) => ({ label: text, icon, hint, checked: desk.mode === id, run: pick(id) });
   const common = commonSize();
   ui.openMenu(button, [

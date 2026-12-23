@@ -131,16 +131,20 @@ async function load(entry, stubs, context = {}) {
   return { mod: mod.namespace, ns, S: ns('store.js')?.S };
 }
 
-// ---- the instance menu (card-menu.js)
+// ---- the settings page of an instance (inst-rows.js)
+
+// every entry of the settings page (inst-rows.js), with the actions behind one in its place
+const entries = (m, inst) => [...m.quickRows(inst), ...m.moreRows(inst), ...m.systemRows(inst)].flatMap(x => x.items || [x]);
 
 async function menuFor(inst, jobs = []) {
   const calls = [];
-  const m = await load('card-menu.js', {
+  const m = await load('inst-rows.js', {
     'api.js': { api: {} },
     'dom.js': dom,
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'playStoreText', 'gles32Text', 'ksuText', 'softwareSetting', 'fmtBytes'].map(k => [k, noop])),
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'playStoreText', 'gles32Text', 'ksuText', 'softwareSetting', 'fmtBytes', 'shortBytes'].map(k => [k, noop])),
     'ui.js': { toast: noop, toastError: noop, copyText: noop, inDialog: () => false, openMenu: noop, openDialog: noop },
-    'forms.js': { openSettings: noop, openDelete: noop },
+    'delete.js': { openDelete: noop }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
+    'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
     'panels.js': { openActivity: noop, runCheck: noop },
@@ -149,7 +153,7 @@ async function menuFor(inst, jobs = []) {
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
   });
   for (const j of jobs) m.S.jobs.set(j.id, j);
-  const items = m.mod.menuItems({ acts: {}, i: 3, inst: { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst } }).filter(Boolean);
+  const items = entries(m.mod, { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst });
   const named = label => items.find(x => x.label === label);
   return { items, calls, named, store: items.find(x => /Play 商店/.test(x.label || '')) };
 }
@@ -407,7 +411,7 @@ test('a finished install says so and what the store needs next; one that is not 
   assert.equal(a.toasts[0].tone, 'ok');
   assert.match(a.toasts[0].title, /已安装 Play 商店/);
   // it points at 复制 GSF ID (whose dialog has the page's address), not at the documentation's script (instances it installs have none)
-  assert.match(a.toasts[0].text, /「复制设备编号（GSF ID）」/);
+  assert.match(a.toasts[0].text, /设置中打开「Play 商店」，复制设备编号（GSF ID）/);
   assert.doesNotMatch(a.toasts[0].text, /文档/);
   a.A.notifyJob({ id: 'j8', kind: 'playstore-install', index: 3, state: 'done', result: { state: 'partial', installed: false } });
   assert.equal(a.toasts[1].tone, 'warn');
@@ -482,7 +486,7 @@ test('where the new engine runs the store row only imports: the note says no dow
   d.S.components = { play_store: { ready: false, download_bytes: 1510752654 } };
   const b = d.D.storeBox('check');
   assert.match(b.note.textContent, /安卓 14 的商店组件已不再提供下载/);
-  assert.match(b.note.textContent, /可以在已有安卓 14 实例的「更多操作」中安装 Play 商店/);
+  assert.match(b.note.textContent, /可以在已有安卓 14 实例的设置中安装 Play 商店/);
   assert.doesNotMatch(b.note.textContent, /新建的安卓 14 实例/);
   assert.equal(b.get.hidden, true);
   assert.equal(b.sum.textContent, 'Google Play 商店服务（安卓 14 实例用）没有');
@@ -491,7 +495,7 @@ test('where the new engine runs the store row only imports: the note says no dow
   d.D.fillStoreBox(b);
   assert.equal(b.note.hidden, true);
   assert.equal(b.state.hidden, false);
-  assert.match(b.state.textContent, /可以在已有安卓 14 实例的「更多操作」中安装 Play 商店/);
+  assert.match(b.state.textContent, /可以在已有安卓 14 实例的设置中安装 Play 商店/);
 });
 
 test('组件 block: the download and import note is for the box with nothing yet, ready says it once', async () => {
@@ -823,8 +827,8 @@ test('without a readable instance list the panel says so and shows no list', asy
   panel.dispose();
 });
 
-test('the instance menu has 查看日志 but no 导出日志: logs are exported from 问题反馈 only', async () => {
+test('the settings page of an instance has 日志 but no 导出日志: logs are exported from 问题反馈 only', async () => {
   const { items } = await menuFor({});
-  assert.ok(items.some(x => x.label === '查看日志'));
+  assert.ok(items.some(x => x.label === '日志'));
   assert.equal(items.some(x => /导出/.test(x.label || '')), false);
 });

@@ -17,7 +17,12 @@ Double-click `ModAVD.exe` in the package root. The window opens with the followi
 
 ### Key features
 
-- **Instance cards and actions**: Live screen thumbnails when online, status, and the current step, percentage and time left of creations, boots and other tasks. Android 14 instances are marked “14” after the name. Create, start, shut down (**Start** shows the emulator window; **More actions → Start hidden** does not, like `start --headless` on the CLI; no restart), configure and delete instances.
+- **Instance cards and actions**: Live screen thumbnails when online, status, and the current step, percentage and time left of creations, boots and other tasks. Android 14 instances are marked “14” after the name. Create, start and shut down instances (**Start** shows the emulator window; no restart).
+- **Instance settings**: Click **⋯** on a card. The settings open on the right side of the window and the cards make room. Click **⋯** again, the close icon at the top right, or press `Esc` to close them; **⋯** of another instance switches to it. What an instance does not support is not shown.
+  - At the top: install an APK (**Apps**), import games, view logs and open the folder. Click the name in the title to rename the instance.
+  - Changes to performance, display, sound and running apps take effect after **Save**; one that needs a restart is marked next to its name. Unsaved changes are kept when you switch to another instance or close the settings, and are lost when the manager window closes. Diagnostics mode and the card size change at once.
+  - **More** and **System** have key mapping, app proxy, storage (limit, free up space), boss key, device profile, copying, root access for apps or KernelSU, Play Store, OpenGL ES version, execution bridge and instance info.
+  - At the bottom: **Start hidden** while the instance is off (no emulator window, like `start --headless` on the CLI) or **Force stop** while it runs, and **Delete**, which needs the instance to be shut down and deletes it once confirmed.
 - **Layout**: **Layout** in the title row switches between automatic, custom and list, or gives all cards one size. Cards are small, medium, large or extra large: drag the lower right corner to resize one, drag its name to move it; with the focus on a card, `+` and `-` resize it too. Saved per Windows user and root folder in `%LOCALAPPDATA%\ModAVD\page-state.json`.
 - **Selecting several**: click **Select**, then the cards, and start, start hidden, shut down or delete them together from the bar at the bottom. Instances that are not shut down or are busy with another task are skipped and never deleted.
 - **Status line**: what is going on, right after the title **Instances**. In this order: a task that failed or an instance that cannot start, something to look after (such as a drive that is nearly full), a shutdown that can still be canceled, what has just finished, and what is in progress; with nothing going on, how many instances run and the memory in use. Hover or click to open it: the reason, the steps, everything else, and the buttons for each. A failure stays until a retry succeeds, its details were viewed or **Got it** is clicked; installing another package or viewing another failure does not remove it.
@@ -33,11 +38,11 @@ Double-click `ModAVD.exe` in the package root. The window opens with the followi
 
 Each instance can have a global shortcut to hide its emulator window and press again to restore it.
 
-- **Configuration**: In an instance's settings, click the boss key field and press the desired combination. It must include at least one of `Ctrl`, `Alt` or `Shift`; `Win` combinations are rejected. Clear the field to disable. Changes apply immediately without restarting the instance.
+- **Configuration**: In an instance's settings, click **Boss key**, click the field, press the desired combination and save. It must include at least one of `Ctrl`, `Alt` or `Shift`; `Win` combinations are rejected. Click **Clear** to disable it. Changes apply immediately without restarting the instance.
 - **Defaults and storage**: When unset, indices 0–9 default to `Ctrl+Alt+Shift+<digit>` (main digit row); indices above 9 have none. Stored as `instances.<i>.bossKey` in `mas-avd.json` (empty string means disabled), and editable via [`set <i> --boss-key`](cli.md#set).
 - **Shared keys**: Assigning the same shortcut to multiple instances is allowed. Pressing it hides all bound windows if any is currently visible, and shows them all if all are hidden. It checks current visibility, so windows hidden by AUTO-MAS or `modavd window hide` are restored as well.
 - **Scope and behavior**: Applies only to windowed instances. Hidden windows keep rendering, keep the screenshot channel working and leave no taskbar button; they reappear at the same position and size.
-- **Registration and conflicts**: Registered by the manager (remains active while the manager is in the tray), only while a windowed instance using that key is running. If another program holds the key, settings shows a warning icon with an explanation on hover.
+- **Registration and conflicts**: Registered by the manager (remains active while the manager is in the tray), only while a windowed instance using that key is running. If another program holds the key, the **Boss key** dialog asks for another one; it can still be saved and works once that program exits.
 
 #### System tray (Windows only)
 
@@ -105,7 +110,7 @@ For the HTTP API specification see [internal/ui/API.en.md](../../internal/ui/API
 
 ## Importing games
 
-Open **More actions → Import games** on the target instance, then pick the source instance and games.
+Start the target instance, click **⋯** on its card and then **Import games**, and pick the source instance and games.
 
 - **Supported sources**: Local MuMu (`mumu`) and LDPlayer (`ldplayer`) emulators; when importing into a Windows Next engine instance, local Classic ModAVD instances (`modavd`) are also supported. When both LDPlayer 14 and 9 are installed, the list labels each instance with its version.
 - **What is copied**: Selecting a game copies its base APK, split APKs and public OBB files. Expanding `Android/data` lets you tick specific files or folders to copy verbatim (resources are usually under `files/`, and some games store saves there). Importing from a local Classic ModAVD instance transfers whole directories and does not take `--data` subpaths.

@@ -1,0 +1,104 @@
+// The changes to the settings of the instances that are not saved yet. Each instance has its own; they stay while the panel
+// shows something else or is closed, until they are saved, discarded, or the instance is gone. Closing the window drops them.
+// No DOM.
+//
+// A setting has the name it has in PATCH /api/instances/{i}. A change is one only while it differs from what the instance
+// has: set back, or set elsewhere to the same (the title bar of the emulator turns the screen, the command line), it is none
+// any more, and none again when that changes later.
+
+import { api } from './api.js';
+import { S, update } from './store.js';
+import { engineCapsOf } from './enginecaps.js';
+
+// the density an instance gets with a resolution
+export const DPI_OF = new Map([[1080, 280], [720, 240]]);
+export const SOUNDS = ['always', 'window', 'off']; // when boots get a sound card; window leaves it out of the ones without a window
+const DEFAULTS = { memory_mb: 6144, cpu: 6, fps: 60 };
+
+export const defaultOf = (inst, key) => engineCapsOf(inst)?.['default_' + key] || DEFAULTS[key];
+
+// what the instance has now
+export function saved(inst, key) {
+  const cfg = inst.config || {};
+  switch (key) {
+    case 'memory_mb': case 'cpu': return cfg[key] || defaultOf(inst, key);
+    case 'fps': return cfg.fps_invalid === true ? null : cfg.fps || defaultOf(inst, key); // null: another one has to be chosen
+    case 'resolution': return cfg.resolution || 1080;
+    case 'dpi': return cfg.dpi_setting || DPI_OF.get(cfg.resolution || 1080);
+    case 'orientation': return cfg.orientation || 'landscape';
+    case 'sound': return SOUNDS.includes(cfg.sound) ? cfg.sound : 'off';
+    case 'next_translator': return cfg.next_translator;
+    default: return cfg[key] === true; // the switches
+  }
+}
+
+const all = new Map(); // index -> {setting: value}
+const saving = new Set();
+const own = (i) => all.get(i) || {};
+
+// what the panel shows: the change, or what the instance has
+export const valueOf = (inst, key) => own(inst.index)[key] ?? saved(inst, key);
+export const changed = (inst) => Object.keys(own(inst.index)).filter((key) => own(inst.index)[key] !== saved(inst, key));
+export const isSaving = (i) => saving.has(i);
+
+export function change(inst, key, value) {
+  const mine = { ...own(inst.index), [key]: value };
+  // another resolution comes with its usual density; back at the first one, so is the density, unless it was chosen
+  if (key === 'resolution') {
+    const usual = DPI_OF.get(valueOf(inst, 'resolution'));
+    if (value !== saved(inst, 'resolution')) mine.dpi = DPI_OF.get(value);
+    else if (mine.dpi === usual) delete mine.dpi;
+  }
+  all.set(inst.index, mine);
+  prune(inst);
+  update();
+}
+
+// what is the same as in the instance is no change. Not while it is being saved: then the old value may be what the user wants back
+function prune(inst) {
+  const mine = own(inst.index);
+  if (!saving.has(inst.index)) for (const key of Object.keys(mine)) if (mine[key] === saved(inst, key)) delete mine[key];
+}
+
+export function discard(i) {
+  all.delete(i);
+  update();
+}
+
+// At every news about the instances. What is left of ones that are gone goes: a new one may get the number
+export function keepOnly(indexes) {
+  for (const i of all.keys()) if (!indexes.includes(i)) all.delete(i);
+  for (const inst of S.list?.instances || []) if (all.has(inst.index)) prune(inst);
+}
+
+// patch: change settings at once. The answer's instance is on the page before the next event brings it.
+export async function patch(i, body) {
+  const r = await api.patch(`/api/instances/${i}`, body);
+  const k = S.list?.instances.findIndex((x) => x.index === i) ?? -1;
+  if (k >= 0 && r.instance) S.list.instances[k] = r.instance;
+  update();
+  return r;
+}
+
+export function patchOf(inst) {
+  const body = Object.fromEntries(changed(inst).map((key) => [key, valueOf(inst, key)]));
+  if ('resolution' in body) body.dpi = valueOf(inst, 'dpi'); // always together
+  return body;
+}
+
+export async function save(inst) {
+  const i = inst.index;
+  const sent = patchOf(inst);
+  if (saving.has(i) || !Object.keys(sent).length) return null;
+  saving.add(i);
+  update();
+  try {
+    const r = await patch(i, sent);
+    // what was changed meanwhile stays a change
+    all.set(i, Object.fromEntries(Object.entries(own(i)).filter(([key, value]) => sent[key] !== value)));
+    return r;
+  } finally {
+    saving.delete(i);
+    update();
+  }
+}

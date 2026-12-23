@@ -543,7 +543,8 @@ async function card(inst, { preview = true, caps, check, manualAdvice, get, migr
     'dom.js': dom,
     'land.js': { landscape: () => ({ el: h('svg', { class: 'land' }), light: noop }) },
     'ui.js': { toast: (o) => toasts.push(o), toastError: noop, copyText: noop, openMenu: noop, openDialog: (o) => { dialogs.push(o); return { close: noop }; } },
-    'forms.js': { openSettings: noop, openDelete: noop },
+    'delete.js': { openDelete: noop }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
+    'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
     'proxy.js': { openProxy: noop, markOf: () => null },
     'viewer.js': { openViewer: noop, openLogs: noop },
     'panels.js': { openActivity: (job, inst) => activity.push([job, inst]), runCheck: noop },
@@ -568,9 +569,10 @@ async function card(inst, { preview = true, caps, check, manualAdvice, get, migr
   m.mod.initGrid(h('div'));
   const c = m.mod.makeCard(3);
   m.mod.updateCard(c, full);
-  const menuItems = m.ns('card-menu.js').menuItems;
-  const labels = () => menuItems({ acts: {}, i: 3, inst: full }).filter(Boolean).map((x) => x.label);
-  return { ...m, c, inst: full, menuItems, labels, posts, opened, fetches, gets, toasts, dialogs, imports, activity };
+  const rows = m.ns('inst-rows.js');
+  // the settings page: every entry, with the actions behind one in its place
+  const entries = () => [...rows.quickRows(full), ...rows.moreRows(full), ...rows.systemRows(full)].flatMap((x) => (x.items ? x.items.map((i) => ({ ...i, key: x.key, note: x.note })) : [x]));
+  return { ...m, c, inst: full, rows, entries, posts, opened, fetches, gets, toasts, dialogs, imports, activity };
 }
 
 const marksOf = (c) => all(c.el).find((x) => x.className === 'marks');
@@ -627,7 +629,7 @@ test('preview off: even an engine value adds no mark', async () => {
   }
 });
 
-// ---- the menu: only what the engine can do (cards.js)
+// ---- the settings page: only what the engine can do (inst-rows.js)
 
 const NEXT_CAPS = { known: true, clone: true, boot: false, resume: false, bridge: false, play_store: true, kernelsu: false,
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
@@ -640,31 +642,29 @@ async function menu(inst, { preview = true, caps, get } = {}) {
   const m = await card(inst, { preview, caps, get });
   m.S.components = { kernelsu: { install_supported: true, ready: true } };
   m.S.list.keymap_supported = true;
-  const items = m.menuItems({ acts: {}, i: 3, inst: m.inst }).filter(Boolean);
+  const items = m.entries();
   const labels = items.map((x) => x.label);
   return { ...m, items, labels, named: (label) => items.find((x) => x.label === label) };
 }
 
-test('the Play image menu offers offline compaction and clone without store transplant or classic installers', async () => {
+test('an instance with the Play image has its storage and a copy, no store to add and no classic installers', async () => {
   const caps = { ...NEXT_CAPS, play_store: false };
   const inst = { engine: 'next', play_store: true };
   const off = await menu({ ...inst, status: 'offline', running: false }, { caps });
   const on = await menu({ ...inst, status: 'online', running: true }, { caps });
   assert.equal(off.named('复制实例').disabled, false);
-  assert.equal(off.named('释放空间').disabled, false);
-  assert.match(off.named('释放空间').title, /回收/);
-  // a running instance is offered too now: the reclaim shuts it down and starts it again
-  assert.equal(on.named('释放空间').disabled, false);
+  assert.equal(on.named('复制实例').disabled, true);
+  // the space can be freed also while it runs (storage.js): the reclaim shuts it down and starts it again
+  for (const m of [off, on]) assert.ok(m.named('存储空间') && !m.named('存储空间').disabled);
   for (const label of ['安装 Play 商店', '卸载 Play 商店', '启用 KernelSU',
-    '恢复执行桥', 'OpenGL ES 更改为 3.2', '应用代理']) {
+    '执行桥\u2060', 'OpenGL ES 版本', '应用代理']) {
     assert.equal(off.labels.includes(label), false, label);
     assert.equal(on.labels.includes(label), false, label);
   }
   for (const m of [off, on]) {
     assert.equal(m.named('按键映射')?.disabled, false);
-    assert.equal(m.labels.indexOf('按键映射'), m.labels.indexOf('设置') + 1);
     m.S.list.keymap_supported = false;
-    assert.ok(!m.menuItems({ acts: {}, i: 3, inst: m.inst }).some(x => x?.label === '按键映射'));
+    assert.ok(!m.entries().some(x => x.label === '按键映射'));
   }
 });
 
@@ -711,21 +711,21 @@ test('only next offers app root and asks about both risks before enabling it', a
   const bad = await show({ enabled: true, unreadable: true });
   assert.equal(bad.named('收回 root 权限'), undefined);
   assert.equal(bad.named(entry).disabled, true);
-  assert.match(bad.named(entry).hint, /无法读取配置文件，当前授权保持不变/);
+  assert.match(bad.named(entry).note, /无法读取配置文件，当前授权保持不变/);
   const pending = await show({ cleanup_pending: true, settings_invalid: true });
   assert.equal(pending.named(entry).disabled, true);
-  assert.match(pending.named(entry).hint, /无法自动收回授权/);
+  assert.match(pending.named(entry).note, /无法自动收回授权/);
   assert.match(pending.named(entry).title, /next_app_root/);
   const invalid = await show({ settings_invalid: true });
-  assert.match(invalid.named(entry).hint, /当前授权保持不变/);
+  assert.match(invalid.named(entry).note, /当前授权保持不变/);
 });
 
-test('the classic menu keeps every item (no caps, preview on or off)', async () => {
+test('a classic instance has every entry (no caps, preview on or off)', async () => {
   for (const preview of [true, false]) {
     const off = await menu({ status: 'offline', running: false, bridge: 'off' }, { preview });
     assert.equal(off.named('安装 Play 商店').disabled, true);
     const m = await menu({ status: 'offline', running: false, bridge: 'installed' }, { preview });
-    for (const kept of ['安装 Play 商店', '启用 KernelSU', 'OpenGL ES 更改为 3.2', '释放空间', '按键映射', '设置']) {
+    for (const kept of ['安装 Play 商店', '启用 KernelSU', 'OpenGL ES 版本', '存储空间', '按键映射', '应用代理', '实例信息']) {
       assert.ok(m.labels.includes(kept), `${kept} (preview ${preview})`);
     }
   }
@@ -733,13 +733,15 @@ test('the classic menu keeps every item (no caps, preview on or off)', async () 
 
 test('an engine this version does not know offers nothing that would change it', async () => {
   const m = await menu({ status: 'offline', running: false, engine: 'bogus' }, { caps: UNKNOWN_CAPS });
-  for (const gone of ['设置', '应用代理', '复制实例', '安装 Play 商店', '启用 KernelSU', '释放空间']) {
+  for (const gone of ['老板键', '应用代理', '复制实例', '安装 Play 商店', '启用 KernelSU', '存储空间']) {
     assert.equal(m.labels.includes(gone), false, gone);
   }
-  for (const kept of ['强制关机', '查看日志', '打开文件夹', '删除']) assert.ok(m.labels.includes(kept), kept);
+  for (const kept of ['日志', '打开文件夹', '实例信息']) assert.ok(m.labels.includes(kept), kept);
+  assert.equal(m.rows.removal(m.inst).ok, true, 'it can be deleted');
+  assert.equal(m.rows.powerRow({ ...m.inst, status: 'online', running: true }).disabled, false, 'and shut down');
 });
 
-// ---- the power button, the screen and the list row: the same judgment as the menu (cards.js, cardlook.js)
+// ---- the power button, the screen and the list row: the same judgment as the settings page (cards.js, cardlook.js)
 
 test('an offline instance of an unknown engine: the card screen and the list 开机 send nothing', async () => {
   const m = await card({ engine: 'bogus' }, { caps: UNKNOWN_CAPS });
@@ -787,7 +789,6 @@ test('an unfinished creation of an unknown engine: 继续新建 is unavailable a
   assert.equal(m.c.screen.getAttribute('tabindex'), '0');
   assert.equal(m.c.acts.screen, 'failure');
   assert.equal(m.c.screen.getAttribute('aria-label'), '「emu-3」，新建未完成，查看原因');
-  assert.equal(m.labels().some((x) => /继续新建|重试初始化/.test(x)), false);
   m.c.power.dispatch('click');
   m.c.screen.dispatch('click');
   await turns();
@@ -795,11 +796,11 @@ test('an unfinished creation of an unknown engine: 继续新建 is unavailable a
   assert.deepEqual(m.activity, [[null, 3]], 'the click on the screen led to the details');
 });
 
-test('a failed boot of an unknown engine offers no boot, on the card or in 更多', async () => {
+test('a failed boot of an unknown engine offers no boot, on the card or on the settings page', async () => {
   const m = await card({ engine: 'bogus' }, { caps: UNKNOWN_CAPS });
   m.S.jobs.set('j9', { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z' });
   m.mod.updateCard(m.c, m.inst);
-  assert.equal(m.labels().includes('开机'), false);
+  assert.equal(m.rows.powerRow(m.inst).disabled, true);
   assert.equal(m.c.power.textContent, '重新开机');
   assert.equal(off(m.c.power), true);
   assert.equal(tip(m.c.power), UNKNOWN_ENGINE);
@@ -820,8 +821,6 @@ test('a classic instance keeps 开机 from the screen and 继续新建 from the 
   const f = await card({ status: 'create_failed', running: false, initialized: false });
   assert.equal(f.c.power.textContent, '继续新建');
   assert.equal(off(f.c.power), false);
-  // the button of the card is the one place for it: 更多 does not repeat it
-  assert.equal(f.labels().some((x) => /继续新建|重试初始化/.test(x)), false);
   f.c.power.dispatch('click');
   await turns();
   assert.deepEqual(f.posts.map((p) => p.path), ['/api/instances/3/resume']);
@@ -884,7 +883,7 @@ test('a retired Android 17 instance cannot start even with a complete Play image
   legacy.c.power.dispatch('click');
   await turns();
   assert.deepEqual(legacy.posts, [{ path: '/api/open', body: { what: 'instance', index: 3 } }]);
-  assert.equal(legacy.labels().includes('开机'), false);
+  assert.equal(legacy.rows.powerRow(legacy.inst).disabled, true);
 });
 
 test('API 34 complete, API 37 missing: the classic instance starts, the new one gets the download', async () => {
@@ -914,11 +913,10 @@ test('the boot gate is each engine\'s own: only the failing engine is blocked', 
   }
 });
 
-test('bridge recovery menu follows the selected engine, even with an older mixed-root summary', async () => {
+test('the entry of the bridge follows the selected engine, even with an older mixed-root summary', async () => {
   for (const [classicReady, nextReady] of [[true, false], [false, true], [false, false]]) {
     for (const kind of ['classic', 'next']) {
       const next = kind === 'next';
-      const label = next ? '停用执行桥' : '恢复执行桥';
       const inst = { engine: kind, bridge_recovery: true };
       const caps = next ? { ...BOOT_CAPS, bridge: true } : undefined;
       const isReady = next ? nextReady : classicReady;
@@ -926,8 +924,8 @@ test('bridge recovery menu follows the selected engine, even with an older mixed
       for (const ready of new Set([classicReady && nextReady, classicReady || nextReady])) {
         const check = { ...CHECK({ classicReady, nextReady }), ready };
         const m = await card(inst, { caps, check });
-        const action = m.menuItems({ acts: {}, i: 3, inst: m.inst }).filter(Boolean).find((x) => x.label === label);
-        assert.ok(action, label);
+        const action = m.entries().find((x) => x.key === 'bridge');
+        assert.ok(action, kind);
         assert.equal(action.disabled, !isReady, JSON.stringify([kind, classicReady, nextReady, ready]));
         action.run();
         assert.equal(m.dialogs.length, isReady ? 1 : 0);
@@ -940,7 +938,7 @@ test('bridge recovery menu follows the selected engine, even with an older mixed
 
 test('bridge recovery keeps the root gate for older back ends without engine checks', async () => {
   const m = await card({ bridge_recovery: true }, { check: { ready: false } });
-  const action = m.menuItems({ acts: {}, i: 3, inst: m.inst }).filter(Boolean).find((x) => x.label === '恢复执行桥');
+  const action = m.entries().find((x) => x.key === 'bridge');
   assert.ok(action?.disabled);
 });
 
@@ -1028,117 +1026,22 @@ test('an older back end without engine_checks: the one check result gates as bef
   assert.equal(m.c.acts.power, 'gate');
 });
 
-// ---- 设置 of a new-engine instance: its memory steps, no data disk (forms.js)
+// ---- 实例信息 (info.js; the settings themselves: test_pane_ui.mjs)
 
-async function settings(inst, { preview = true, disk, deviceOptions } = {}) {
+async function info(inst, { disk } = {}) {
   const dialogs = [];
   const gets = [];
-  const patches = [];
-  const m = await load('forms.js', {
+  const m = await load('info.js', {
     'dom.js': dom,
-    'api.js': { api: {
-      get: async (path) => {
-        gets.push(path);
-        if (path === `/api/instances/${inst.index}/disk`) return disk;
-        if (path === `/api/instances/${inst.index}/device-options`) return deviceOptions;
-        return { supported: false, taken: [] };
-      },
-      post: async () => ({}), patch: async (path, body) => {
-        patches.push({ path, body: plain(body) });
-        return {};
-      },
-    } },
-    'ui.js': { openDialog: (o) => { const form = h('form', null, o.body, o.actions?.ok); const ctl = { form, options: o, onClose: [], busy: false, closed: false, close() { this.closed = true; } }; dialogs.push(ctl); return ctl; }, toast: noop, toastError: noop, copyText: noop },
-    'actions.js': { onJob: noop, copy: noop, openFolder: noop, stop: noop },
+    'forms.js': { errorBox: () => h('div', { hidden: true }) },
+    'api.js': { api: { get: async (path) => { gets.push(path); return disk; } } },
+    'ui.js': { openDialog: (o) => { const ctl = { form: h('div', null, o.body), options: o, onClose: [], closed: false, close() { this.closed = true; } }; dialogs.push(ctl); return ctl; } },
+    'actions.js': { copy: noop, openFolder: noop },
   });
-  m.S.list = { instances: [inst], preview_engines: preview };
-  m.mod.openSettings(inst.index);
-  const dlg = dialogs[0];
-  return { ...m, dlg, gets, patches, control: (id) => all(dlg.form).find((x) => x.id === id) };
+  m.S.list = { instances: [inst] };
+  m.mod.openInfo(inst.index);
+  return { ...m, dlg: dialogs[0], gets };
 }
-
-function settingsNextWithFPS(fps, invalid = false) {
-  return { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next', engine_caps: NEXT_CUSTOM,
-    config: { memory_mb: 6144, cpu: 6, fps, ...(invalid ? { fps_invalid: true } : {}), resolution: 1080, data_partition_gb: 64 },
-    ports: {}, screencap: {} };
-}
-
-test('smart memory optimization is shown only for supported Next instances and sends one boolean', async () => {
-  const next = settingsNextWithFPS(60);
-  const supported = { ...next, engine_caps: { ...next.engine_caps, smart_memory_optimization: true } };
-  assert.equal((await settings(next)).control('s-smart-memory'), undefined);
-  assert.equal((await settings({ ...supported, engine: 'classic' })).control('s-smart-memory'), undefined);
-  for (const initial of [undefined, true]) {
-    const s = await settings({ ...supported, config: { ...supported.config, smart_memory_optimization: initial } });
-    const input = s.control('s-smart-memory');
-    assert.equal(input.checked, initial === true);
-    assert.equal(input.getAttribute('aria-describedby'), 's-smart-memory-h');
-    assert.equal(s.control('s-smart-memory-h').textContent, '运行时智能管理内存，减低内存使用率，可能对游戏流畅性造成影响');
-    assert.equal(s.dlg.options.actions.ok.getAttribute('aria-disabled'), 'true');
-    await s.dlg.options.onSubmit();
-    assert.deepEqual(s.patches, []);
-    input.checked = !input.checked;
-    await s.dlg.form.dispatch('change');
-    await s.dlg.options.onSubmit();
-    assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { smart_memory_optimization: initial !== true } }]);
-  }
-});
-
-test('Next device profile appears when the API supports it and patches only a selected change', async () => {
-  const next = settingsNextWithFPS(60);
-  assert.equal((await settings(next)).control('s-device-profile'), undefined);
-  const cfg = { ...next.config, device_profile: 'default' };
-  const options = { profile_available: true, device_profiles: [{ id: 'galaxy-a08', name: 'Galaxy A08', model: 'SM-A085F' }] };
-  const s = await settings({ ...next, config: cfg }, { deviceOptions: options });
-  await turns();
-  assert.deepEqual(s.gets.filter((path) => path.endsWith('/device-options')), ['/api/instances/3/device-options']);
-  const input = s.control('s-device-profile');
-  assert.equal(input.value, 'default');
-  assert.notEqual(input.disabled, true);
-  await s.dlg.options.onSubmit();
-  assert.deepEqual(s.patches, []);
-  input.value = 'galaxy-a08';
-  await s.dlg.form.dispatch('change');
-  await s.dlg.options.onSubmit();
-  assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { device_profile: 'galaxy-a08' } }]);
-  const blocked = await settings({ ...next, config: cfg }, { deviceOptions: { ...options, profile_available: false } });
-  await turns();
-  assert.equal(blocked.control('s-device-profile').disabled, true);
-});
-
-test('invalid saved Next rate is announced and the suggested 60 can be saved without changing the input', async () => {
-  const s = await settings(settingsNextWithFPS(60, true));
-  assert.equal(s.control('s-fps').value, '60');
-  assert.match(s.control('s-fps-repair').textContent, /保存的帧率无效/);
-  assert.equal(s.control('s-fps').getAttribute('aria-describedby'), 's-fps-repair');
-  assert.notEqual(s.dlg.options.actions.ok.getAttribute('aria-disabled'), 'true');
-  await s.dlg.options.onSubmit();
-  assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { fps: 60 } }]);
-});
-
-test('changing CPU preserves a legacy target above the new highest preset', async () => {
-  const s = await settings(settingsNextWithFPS(777));
-  assert.equal(s.control('s-fps').value, '777');
-  s.control('s-cpu').value = '3';
-  await s.dlg.form.dispatch('input');
-  await s.dlg.options.onSubmit();
-  assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { cpu: 3 } }]);
-});
-
-test('legacy Next rates remain visible but are not selectable targets', async () => {
-  const s = await settings(settingsNextWithFPS(173));
-  assert.equal(s.control('s-fps').value, '173');
-  const legacy = s.control('s-fps').childNodes.find(n => n.value === '173');
-  assert.ok(legacy.disabled || legacy.getAttribute('disabled') !== null);
-  assert.equal(s.control('s-fps-repair'), undefined);
-  assert.equal(s.dlg.options.actions.ok.getAttribute('aria-disabled'), 'true');
-  await s.dlg.options.onSubmit();
-  assert.deepEqual(s.patches, []);
-  s.control('s-fps').value = '165';
-  await s.dlg.form.dispatch('input');
-  await s.dlg.options.onSubmit();
-  assert.deepEqual(s.patches, [{ path: '/api/instances/3', body: { fps: 165 } }]);
-});
 
 test('classic host limits apply without enabling the engine preview', async () => {
   // Stock Linux supports boot and resume, with no optional features or disk tools.
@@ -1149,69 +1052,34 @@ test('classic host limits apply without enabling the engine preview', async () =
   for (const gone of ['复制实例', '释放空间', '应用代理', '按键映射', '安装 Play 商店']) {
     assert.equal(m.labels.includes(gone), false, gone);
   }
-  assert.ok(m.labels.includes('设置'));
+  assert.ok(m.labels.includes('实例信息'));
   assert.equal(m.c.acts.power, 'start');
   assert.equal(off(m.c.power), false);
-  const s = await settings(inst, { preview: false });
-  assert.equal(s.control('s-disk-l').hidden, true);
-  for (const id of ['s-keepalive', 's-diagnostics']) {
-    let cell = s.control(id);
-    while (cell && cell.className !== 'f-ctl') cell = cell.parentNode;
-    assert.equal(cell.hidden, true, id);
-  }
 });
 
-test('the settings of a new-engine instance offer its memory steps, no data disk field and no keepalive or diagnostics', async () => {
-  const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next', engine_caps: NEXT,
-    config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, data_disk_mode: 'manual' }, ports: {}, screencap: {} };
-  const s = await settings(inst);
-  assert.deepEqual(optionValues(s.control('s-memory_mb')), ['3072', '4096', '6144']);
-  // the data disk row (its label and its cell) is hidden; the input is inside it
-  const label = all(s.dlg.form).find((x) => x.id === 's-disk-l');
-  assert.equal(label.hidden, true);
-  let cell = s.control('s-disk').parentNode;
-  while (cell && cell.className !== 'f-ctl') cell = cell.parentNode;
-  assert.equal(cell.hidden, true, 'the data disk cell is hidden');
-  // The new engine has neither app keepalive nor diagnostics.
-  const cellOf = (id) => { let el = s.control(id); while (el && el.className !== 'f-ctl') el = el.parentNode; return el; };
-  assert.equal(cellOf('s-keepalive').hidden, true, 'app keepalive is hidden');
-  assert.equal(cellOf('s-diagnostics').hidden, true, 'diagnostics is hidden');
-});
-
-test('the settings of a classic instance are exactly as before', async () => {
-  const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false,
-    config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64 }, ports: {}, screencap: {} };
-  const s = await settings(inst);
-  assert.deepEqual(optionValues(s.control('s-memory_mb')), ['3072', '4096', '5120', '6144', '8192']);
-  assert.equal(all(s.dlg.form).find((x) => x.id === 's-disk-l').hidden, false);
-  const cellOf = (id) => { let el = s.control(id); while (el && el.className !== 'f-ctl') el = el.parentNode; return el; };
-  assert.equal(cellOf('s-keepalive').hidden, false);
-  assert.equal(cellOf('s-diagnostics').hidden, false);
-});
-
-// ---- the renderer rows of 设置 (forms.js, format.js; ModAVD/ModAVD#612)
+// ---- the renderer rows (info.js, format.js; ModAVD/ModAVD#612)
 
 const RENDERER_INST = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next', engine_caps: NEXT,
   config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, data_disk_mode: 'manual' },
   ports: {}, screencap: {},
   renderer: 'GLES: Google (Google Inc.), Android Emulator OpenGL ES Translator (lavapipe (Mesa 24.2)), OpenGL ES 3.2' };
 
-test('classic settings ignore hw.gpu.mode and still report a driver fallback', async () => {
+test('a classic instance ignores hw.gpu.mode and still reports a driver fallback', async () => {
   for (const gpu_mode of ['host', 'software']) {
-    const s = await settings({ ...RENDERER_INST, engine: '', engine_caps: undefined, gpu_mode, software_renderer: true });
+    const s = await info({ ...RENDERER_INST, engine: '', engine_caps: undefined, gpu_mode, software_renderer: true });
     const text = s.dlg.form.textContent;
     assert.ok(!text.includes('渲染方式'), text);
     assert.ok(text.includes('显卡驱动有问题，退回了软件渲染'), text);
   }
 });
 
-test('设置 shows the render setting and the renderer apart, and says 退回 only when hardware was chosen', async () => {
-  const fell = await settings({ ...RENDERER_INST, gpu_mode: 'host', software_renderer: true });
+test('实例信息 shows the render setting and the renderer apart, and says 退回 only when hardware was chosen', async () => {
+  const fell = await info({ ...RENDERER_INST, gpu_mode: 'host', software_renderer: true });
   const fellText = fell.dlg.form.textContent;
   assert.ok(fellText.includes('渲染方式'), fellText);
   assert.ok(fellText.includes('硬件（host）'), fellText);
   assert.ok(fellText.includes('显卡驱动有问题，退回了软件渲染'), fellText);
-  const chose = await settings({ ...RENDERER_INST, gpu_mode: 'software', software_renderer: true });
+  const chose = await info({ ...RENDERER_INST, gpu_mode: 'software', software_renderer: true });
   const choseText = chose.dlg.form.textContent;
   assert.ok(choseText.includes('渲染方式'), choseText);
   assert.ok(choseText.includes('软件（software）'), choseText);
@@ -1219,17 +1087,17 @@ test('设置 shows the render setting and the renderer apart, and says 退回 on
   assert.ok(!choseText.includes('退回'), choseText);
 });
 
-test('设置 says a record made with another render setting is the last result, not a driver problem', async () => {
+test('实例信息 says a record made with another render setting is the last result, not a driver problem', async () => {
   // The user changed the setting after the detection (or the re-detection after a boot gave nothing): the
   // renderer shown belongs to another setting, so it is not reported as the driver having fallen back.
-  const stale = await settings({ ...RENDERER_INST, gpu_mode: 'host', software_renderer: true, renderer_stale: true });
+  const stale = await info({ ...RENDERER_INST, gpu_mode: 'host', software_renderer: true, renderer_stale: true });
   const text = stale.dlg.form.textContent;
   assert.ok(text.includes('上次检测的结果，下次开机会重新检测'), text);
   assert.ok(!text.includes('退回'), text);
   assert.ok(!text.includes('显卡驱动有问题'), text);
 });
 
-// ---- 数据盘详情: read on demand, never with the list poll (forms.js)
+// ---- 数据盘详情: read on demand, never with the list poll (info.js)
 
 const DETAIL_INST = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine: 'next',
   engine_caps: { ...NEXT, disk: { ...NEXT.disk, info: true } },
@@ -1245,7 +1113,7 @@ async function openDetails(s) {
 test('the data disk details are read only when 详情 is opened', async () => {
   const disk = { index: 3, overlay: 'C:\\x\\userdata-qemu.img.qcow2', logical_bytes: 64 * 2 ** 30, on_disk_bytes: 2 * 2 ** 30, sparse: true,
     backing: { path: 'C:\\x\\userdata.img', logical_bytes: 64 * 2 ** 30, on_disk_bytes: 1 * 2 ** 30, sparse: false } };
-  const s = await settings(DETAIL_INST, { disk });
+  const s = await info(DETAIL_INST, { disk });
   assert.ok(!s.gets.some((p) => p.endsWith('/disk')), 'nothing is read before the details are opened');
   await openDetails(s);
   assert.deepEqual(s.gets.filter((p) => p.endsWith('/disk')), ['/api/instances/3/disk']);
@@ -1264,7 +1132,7 @@ test('a classic instance shows only the disk details it has', async () => {
   const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false,
     config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64 }, ports: {}, screencap: {} };
   const disk = { index: 3, overlay: 'C:\\x\\userdata-qemu.img.qcow2', logical_bytes: 8 * 2 ** 30, on_disk_bytes: 3 * 2 ** 30 };
-  const s = await settings(inst, { disk });
+  const s = await info(inst, { disk });
   await openDetails(s);
   const text = s.dlg.form.textContent;
   assert.ok(text.includes('逻辑大小'));

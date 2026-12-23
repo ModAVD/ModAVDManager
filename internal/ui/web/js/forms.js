@@ -1,13 +1,12 @@
-// New instance, settings drawer, delete confirmation.
+// The form of a new instance, and the parts of a form that the other dialogs use too.
 
-import { t, tNode, gap, semi, cap } from './i18n.js';
+import { t } from './i18n.js';
 import { T } from './copy.js';
-import { h, icon, btn, ibtn, showError, attr } from './dom.js';
+import { h, icon, showError, attr } from './dom.js';
 import { api } from './api.js';
-import { S, update, subscribe, instance, lastJob } from './store.js';
-import { can, engineCapsOf } from './enginecaps.js';
+import { S, update } from './store.js';
 import { openDialog, toast } from './ui.js';
-import { quoted, label, ownTitle, defaultName, uptime, fmtBytes, gpuModeText, rendererNote } from './format.js';
+import { defaultName } from './format.js';
 import * as A from './actions.js';
 
 const MEM = [3072, 4096, 5120, 6144, 8192];
@@ -16,12 +15,7 @@ const FPS = [60, 30, 15];
 const RESOLUTION_DPI = new Map([[1080, 280], [720, 240]]);
 const DPI = [160, 240, 280, 320, 400, 480];
 const ORIENTATION = [['landscape', t('横屏')], ['portrait', t('竖屏')]];
-// ModAVD/ModAVD#373: when boots get a sound card; 'window' leaves it out of headless boots (AUTO-MAS, scripts)
-const SOUND = [['always', t('一直开启')], ['window', t('只在带窗口时开启')], ['off', t('不开启')]];
 const INDEXES = [0, 1, 2, 3, 4, 6, 7, 8, 9];
-const MIN12 = t('约 1⁠–⁠2 分钟');
-const CREATE_TIME = t('一般要几分钟');
-const settingsOpen = new Map();
 
 // the form parts the other dialogs (proxy.js) use too
 export const hint = (text, id) => h('p', { class: 'f-hint', text, id });
@@ -50,27 +44,21 @@ function customResources(caps) {
     Number.isInteger(caps['min_' + name]) && Number.isInteger(caps['max_' + name]));
 }
 
-function nextPerformanceFields(prefix, caps, config = {}) {
+function nextPerformanceFields(prefix, caps) {
   const controls = [
     number('memory_mb', t('内存（MB）'), caps.memory_choices, n => n % 1024 ? n + ' MB' : n / 1024 + ' GB'),
     number('cpu', t('CPU 核数'), caps.cpu_choices, n => n === 1 ? t('1 核') : t('{n} 核', { n })),
     refreshRate(),
   ];
-  const repairFPS = config.fps_invalid === true;
-  const warning = repairFPS && h('p', { class: 'f-err', id: prefix + '-fps-repair', role: 'status',
-    text: t('保存的帧率无效。请选一个合法值并保存；也可以直接保存推荐值。') });
-  if (warning) attr(controls.find(({ el }) => el.name === 'fps').el, 'aria-describedby', warning.id);
   return {
-    row: selectRow(prefix + '-performance', t('性能'), warning, controls),
+    row: selectRow(prefix + '-performance', t('性能'), null, controls),
     values: () => Object.fromEntries(controls.map(({ el }) => [el.name, Number(el.value)])),
-    changes: () => Object.fromEntries(controls.filter(({ el, current }) =>
-      Number(el.value) !== current || (repairFPS && el.name === 'fps')).map(({ el }) => [el.name, Number(el.value)])),
     lockables: controls.map(({ el }) => el),
     validate(box) {
-      for (const { el, current, choices, min, max, text } of controls) {
+      for (const { el, choices, min, max, text } of controls) {
         const value = Number(el.value);
         if (choices) {
-          if (choices.includes(value) || (config.fps === current && value === current && !repairFPS)) continue;
+          if (choices.includes(value)) continue;
           showError(box, { message: t('请选择列表中的刷新率。') });
           el.focus();
           return false;
@@ -86,41 +74,33 @@ function nextPerformanceFields(prefix, caps, config = {}) {
 
   function refreshRate() {
     const choices = caps.fps_choices?.length ? caps.fps_choices : FPS;
-    const current = config.fps ?? caps.default_fps ?? 60;
-    const options = choices.map(n => h('option', { value: String(n), text: n + ' Hz' }));
-    // Keep existing off-menu rates visible, never offer them as a new choice.
-    if (!choices.includes(current)) options.push(h('option', { value: String(current), disabled: true,
-      text: t('当前：{n} Hz', { n: current }) }));
-    const el = h('select', { class: 'select', id: prefix + '-fps', name: 'fps' }, options);
-    el.value = String(current);
-    return { el, current, choices, field: h('label', null, h('span', { text: t('帧率（Hz）') }), el) };
+    const el = h('select', { class: 'select', id: prefix + '-fps', name: 'fps' }, choices.map(n => h('option', { value: String(n), text: n + ' Hz' })));
+    el.value = String(caps.default_fps ?? 60);
+    return { el, choices, field: h('label', null, h('span', { text: t('帧率（Hz）') }), el) };
   }
 
   function number(name, text, suggestions = [], label) {
     const id = prefix + '-' + name;
     const min = caps['min_' + name], max = caps['max_' + name];
-    const current = config[name] ?? caps['default_' + name];
     const list = h('datalist', { id: id + '-choices' }, suggestions.filter(n => n >= min && n <= max)
       .map(n => h('option', { value: String(n), label: label(n) })));
     const el = h('input', { class: 'input', id, name, type: 'number', step: 1, inputmode: 'numeric',
-      min, max, required: true, value: String(current), list: list.id, title: min + '–' + max });
-    return { el, current, min, max, text, field: h('label', null, h('span', { text }), el, list) };
+      min, max, required: true, value: String(caps['default_' + name]), list: list.id, title: min + '–' + max });
+    return { el, min, max, text, field: h('label', null, h('span', { text }), el, list) };
   }
 }
 
-function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {}, memoryChoices = MEM) {
+function performanceFields(prefix) {
   const memLabel = (n) => n % 1024 ? n + ' MB' : n / 1024 + ' GB';
-  const memory = select('memory_mb', t('内存'), memoryChoices, memory_mb, memLabel);
+  const memory = select('memory_mb', t('内存'), MEM, 6144, memLabel);
   const controls = [
     memory,
-    select('cpu', 'CPU', CPU, cpu, n => n === 1 ? t('1 核') : t('{n} 核', { n })),
-    select('fps', t('帧率'), FPS, fps, n => n + ' Hz'),
+    select('cpu', 'CPU', CPU, 6, n => t('{n} 核', { n })),
+    select('fps', t('帧率'), FPS, 60, n => n + ' Hz'),
   ];
   return {
     row: selectRow(prefix + '-performance', t('性能'), null, controls),
     values: () => Object.fromEntries(controls.map(({ el }) => [el.name, Number(el.value)])),
-    changes: () => Object.fromEntries(controls.filter(({ el, current }) => Number(el.value) !== current)
-      .map(({ el }) => [el.name, Number(el.value)])),
     lockables: controls.map(({ el }) => el),
     // setMemory swaps the memory steps (the create form's engine choice): the
     // value stays when the engine has it, else the engine's default.
@@ -133,14 +113,12 @@ function performanceFields(prefix, { memory_mb = 6144, cpu = 6, fps = 60 } = {},
   };
 
   function select(name, text, presets, current, label) {
-    const choices = presets.includes(current) ? presets : [...presets, current];
-    const options = choices.map(value => [value, value === 0 ? '—' : label(value)]);
-    return { ...selectField(prefix + '-' + name, name, text, options, current), current };
+    return selectField(prefix + '-' + name, name, text, presets.map(value => [value, label(value)]), current);
   }
 }
 
-function displayFields(prefix, { resolution = 1080, dpi_setting, orientation } = {}) {
-  const initial = { resolution, dpi: dpi_setting || RESOLUTION_DPI.get(resolution), orientation: orientation || 'landscape' };
+function displayFields(prefix) {
+  const initial = { resolution: 1080, dpi: RESOLUTION_DPI.get(1080), orientation: 'landscape' };
   const resolutionSelect = select('resolution', t('分辨率'), Array.from(RESOLUTION_DPI.keys(), (value) => [value, value + 'p']));
   const dpiSelect = select('dpi', 'DPI', DPI.map((dpi) => [dpi, String(dpi)]));
   const orientationSelect = select('orientation', t('方向'), ORIENTATION);
@@ -148,34 +126,10 @@ function displayFields(prefix, { resolution = 1080, dpi_setting, orientation } =
     dpiSelect.el.value = String(RESOLUTION_DPI.get(Number(resolutionSelect.el.value)));
   });
   const values = () => ({ resolution: Number(resolutionSelect.el.value), dpi: Number(dpiSelect.el.value), orientation: orientationSelect.el.value });
-  // rotating from the title bar needs a window: not offered on create or while running headless
-  const plainHelp = t('下次开机生效。换分辨率时 DPI 会改成对应的默认值。自动化工具里的分辨率也要跟着改。');
-  const rotateHelp = t('下次开机生效。要立即转屏，请点模拟器标题栏的旋转按钮，Windows 新引擎在三点菜单里。换分辨率时 DPI 会改成对应的默认值，自动化工具的分辨率也要跟着改。');
-  const helpEl = hint(prefix === 's' ? rotateHelp : plainHelp, prefix + '-display-h');
   return {
-    row: selectRow(prefix + '-display', t('显示'), helpEl, [resolutionSelect, dpiSelect, orientationSelect]),
+    row: selectRow(prefix + '-display', t('显示'), t('下次开机生效。换分辨率时 DPI 会改成对应的默认值。自动化工具里的分辨率也要跟着改。'), [resolutionSelect, dpiSelect, orientationSelect]),
     values,
     lockables: [resolutionSelect.el, dpiSelect.el, orientationSelect.el],
-    headless(on) {
-      if (prefix !== 's') return;
-      const text = on ? plainHelp : rotateHelp;
-      if (helpEl.textContent !== text) helpEl.textContent = text;
-    },
-    syncOrientation(saved) {
-      if (saved === initial.orientation) return false;
-      if (orientationSelect.el.value === initial.orientation) orientationSelect.el.value = saved;
-      initial.orientation = saved;
-      return true;
-    },
-    changes() {
-      const current = values();
-      const out = {};
-      const resolutionChanged = current.resolution !== initial.resolution;
-      if (resolutionChanged) out.resolution = current.resolution;
-      if (resolutionChanged || current.dpi !== initial.dpi) out.dpi = current.dpi;
-      if (current.orientation !== initial.orientation) out.orientation = current.orientation;
-      return out;
-    },
   };
 
   function select(name, text, options) {
@@ -184,8 +138,7 @@ function displayFields(prefix, { resolution = 1080, dpi_setting, orientation } =
 }
 
 // Data disk (ModAVD#153): 自动扩盘 (the default: 256 GB from the start, the host only pays for what is written) or a
-// size the user sets; the size box shows only for the latter. minGB: the smallest size (16, or the current size in
-// the settings: it can only grow). value(quiet) is {auto: true}, {auto: false, gb}, or null after showing the error
+// size the user sets; the size box shows only for the latter. minGB: the smallest size. value(quiet) is {auto: true}, {auto: false, gb}, or null after showing the error
 // (quiet: no error shown).
 const DISK_AUTO_GB = 256;
 const DISK_MAX_GB = 512;
@@ -494,445 +447,4 @@ export function openCreate(opts = {}) {
   ctl.form.addEventListener('input', () => { pending = null; hideEngineNote(); });
   ctl.form.addEventListener('change', () => { pending = null; hideEngineNote(); });
   ctl.onClose.push(() => { pending = null; });
-}
-
-// ---- settings
-// field: 'memory' focuses the memory choice (「调小内存」 on a 内存不够 failure in 问题反馈)
-export function openSettings(i, field) {
-  const inst0 = instance(i);
-  if (!inst0 || settingsOpen.has(i)) return;
-  const cfg = inst0.config || {};
-  const initTitle = ownTitle(inst0);
-  const initDiagnostics = inst0.diagnostics === true;
-  const title = h('input', { class: 'input', id: 's-title', maxlength: '40', autocomplete: 'off', value: initTitle, placeholder: defaultName(i) });
-  const diagnostics = h('input', { type: 'checkbox', id: 's-diagnostics', checked: initDiagnostics, 'aria-describedby': 's-diagnostics-h' });
-  const initKeepalive = cfg.app_keepalive === true;
-  const keepalive = h('input', { type: 'checkbox', id: 's-keepalive', checked: initKeepalive, 'aria-describedby': 's-keepalive-h' });
-  const keepaliveRow = inputRow(t('应用保活'), h('span', { class: 'checkbox p-switch' }, keepalive),
-    hint(inst0.engine_caps?.proxy_next_boot
-      ? t('新引擎要冷启动后生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。')
-      : t('下次开机生效。关闭时，第三方应用退到后台满 60 秒后结束，切回前台会取消计时。'), 's-keepalive-h'));
-  const diagnosticsRow = inputRow(t('诊断模式'), h('span', { class: 'checkbox p-switch' }, diagnostics),
-    hint(t('立即生效。历史日志上限 4 GiB、客体内存最多增加 48 MiB；日志可能包含账号信息，仅保存在本机。'), 's-diagnostics-h'));
-  // The after-boot steps of these switches do not run on every engine: hide the row there, as the menu hides its items.
-  if (!can(inst0, 'appKeepalive')) for (const row of keepaliveRow) row.hidden = true;
-  if (!can(inst0, 'diagnostics')) for (const row of diagnosticsRow) row.hidden = true;
-  const smartMemorySupported = inst0.engine === 'next' && inst0.engine_caps?.smart_memory_optimization === true;
-  const initSmartMemory = cfg.smart_memory_optimization === true;
-  const smartMemory = smartMemorySupported
-    ? h('input', { type: 'checkbox', id: 's-smart-memory', checked: initSmartMemory, 'aria-describedby': 's-smart-memory-h' })
-    : null;
-  const smartMemoryRow = smartMemory && inputRow(t('智能优化内存'), h('span', { class: 'checkbox p-switch' }, smartMemory),
-    hint(t('运行时智能管理内存，减低内存使用率，可能对游戏流畅性造成影响'), 's-smart-memory-h'));
-  const initWindowFps = cfg.show_window_fps === true;
-  const windowFps = inst0.engine === 'next' && typeof cfg.show_window_fps === 'boolean'
-    ? h('input', { type: 'checkbox', id: 's-window-fps', checked: initWindowFps, 'aria-describedby': 's-window-fps-h' })
-    : null;
-  const windowFpsRow = windowFps && inputRow(t('显示 Android 帧率'), h('span', { class: 'checkbox p-switch' }, windowFps),
-    hint(t('在模拟器窗口左上角显示安卓画面的实际帧率，下次打开窗口时生效。'), 's-window-fps-h'));
-  const translator = ['auto', 'google', 'digitalis'].includes(cfg.next_translator)
-    ? h('select', { class: 'select', id: 's-next-translator', name: 'next_translator' },
-      [['auto', t('自动')], ['google', 'Google'], ['digitalis', 'Digitalis']].map(([value, text]) => h('option', { value, text })))
-    : null;
-  if (translator) translator.value = cfg.next_translator;
-  const translatorRow = translator && inputRow(t('ARM64 转译层'), translator);
-  const profile0 = cfg.device_profile || 'default';
-  let profileLoaded = false;
-  const profile = inst0.engine === 'next' && typeof cfg.device_profile === 'string' ? h('select', {
-    class: 'select', id: 's-device-profile', name: 'device_profile',
-    disabled: true,
-  }, h('option', { value: profile0, text: t('正在读取机型…') })) : null;
-  const profileRow = profile && inputRow(t('机型'), profile);
-  const initSound = SOUND.some(([v]) => v === cfg.sound) ? cfg.sound : 'off';
-  const sound = h('select', { class: 'select', id: 's-sound', name: 'sound', 'aria-describedby': 's-sound-h' },
-    SOUND.map(([value, text]) => h('option', { value, text })));
-  sound.value = initSound;
-  const boss = bossKeyField(inst0.boss_key || '', () => dirty());
-  const runNote = h('div', { class: 'note-box tone-warn', role: 'status' }, icon('info'), h('span', { text: t('实例运行中，内存、CPU、帧率、分辨率、DPI、数据盘和声音在下次开机生效。诊断设置立即生效。') }));
-  const kv = h('dl', { class: 'kv' });
-  // What the engine can do (InstanceInfo.engine_caps), the same per-instance limits as the menu (engineCapsOf).
-  // null for a classic instance on Windows: the drawer is then exactly what it was.
-  const caps = engineCapsOf(inst0);
-  // No data disk changes for an engine without them (the size, 自动扩盘): the field is not shown at all.
-  const diskEditable = !caps || caps.disk?.grow;
-  const diskAuto0 = cfg.data_disk_mode !== 'manual';
-  const diskGB0 = cfg.data_partition_gb || 16;
-  // A deferred target may be lowered to the actual size, never below it.
-  const actualBytes = inst0.data_growth?.actual_bytes;
-  const diskFloor = actualBytes > 0 ? Math.ceil(actualBytes / (2 ** 30)) : diskGB0;
-  const disk = diskField('s', cfg.data_disk_mode, diskGB0, Math.max(16, diskFloor));
-  if (!diskEditable) for (const row of disk.rows) row.hidden = true;
-  const performance = inst0.engine === 'next' && customResources(caps)
-    ? nextPerformanceFields('s', caps, cfg)
-    : performanceFields('s', cfg, caps?.memory_choices?.length ? caps.memory_choices : MEM);
-  const display = displayFields('s', cfg);
-  // language and time zone are Android's own after the first boot: no fields here (ModAVD/ModAVD#372)
-  const box = errorBox();
-  const save = h('button', { class: 'btn btn-primary', type: 'submit', 'aria-disabled': 'true' }, h('span', { text: t('保存') }));
-  const del = btn('btn btn-danger-ghost left', [icon('trash'), t('删除…')], () => { if (!instance(i).running) openDelete(i); });
-  let confirmation = null;
-  const ctl = openDialog({
-    title: t('设置'), sub: label(inst0), cls: 'drawer', form: true,
-    focus: field === 'memory' ? '#s-memory_mb' : '#s-title',
-    body: h('div', { class: 'dlg-body' }, runNote,
-      h('h3', { class: 'sec-title', text: t('可以修改') }),
-      h('div', { class: 'fields' },
-        inputRow(t('名称'), title, hint(t('不填就显示「{name}」', { name: defaultName(i) }))),
-        performance.row,
-        display.row,
-        disk.rows,
-        inputRow(t('声音'), sound,
-          hint(t('一直开启：带窗口和无头开机都有声音；只在带窗口时开启：无头开机（AUTO-MAS、脚本）不带声卡，省 CPU；不开启：都没有声音。下次开机生效，有声卡时会多占一些 CPU。'), 's-sound-h')),
-        keepaliveRow,
-        windowFpsRow,
-        smartMemoryRow,
-        profileRow,
-        translatorRow,
-        diagnosticsRow,
-        boss.row),
-      box,
-      h('h3', { class: 'sec-title', text: t('实例信息') }), kv),
-    actions: { left: del, ok: save },
-    onSubmit: saveSettings,
-  });
-  settingsOpen.set(i, ctl);
-
-  function changes() {
-    const out = {};
-    if (title.value.trim() !== initTitle) out.title = title.value.trim();
-    if (diagnostics.checked !== initDiagnostics) out.diagnostics = diagnostics.checked;
-    if (keepalive.checked !== initKeepalive) out.app_keepalive = keepalive.checked;
-    if (smartMemory && smartMemory.checked !== initSmartMemory) out.smart_memory_optimization = smartMemory.checked;
-    if (windowFps && windowFps.checked !== initWindowFps) out.show_window_fps = windowFps.checked;
-    if (translator && translator.value !== cfg.next_translator) out.next_translator = translator.value;
-    if (profileLoaded && !profile.disabled && profile.value && profile.value !== profile0) out.device_profile = profile.value;
-    if (sound.value !== initSound) out.sound = sound.value;
-    if (boss.changed()) out.boss_key = boss.value();
-    Object.assign(out, performance.changes(), display.changes());
-    // 自动扩盘 or a size; an invalid size is no change yet (saving shows the error)
-    if (diskEditable) {
-      const d = disk.value(true);
-      if (d && d.auto && !diskAuto0) out.data_disk_auto = true;
-      else if (d && !d.auto && (diskAuto0 || d.gb !== diskGB0)) out.data_partition_gb = d.gb;
-    }
-    return out;
-  }
-  function dirty() {
-    if (!ctl.busy) attr(save, 'aria-disabled', Object.keys(changes()).length ? null : true);
-  }
-  ctl.form.addEventListener('input', dirty);
-  ctl.form.addEventListener('change', dirty);
-  if (profile) void loadProfiles();
-  async function loadProfiles() {
-    try {
-      const data = await api.get('/api/instances/' + i + '/device-options');
-      if (ctl.closed) return;
-      if (!Array.isArray(data?.device_profiles)) throw new Error('device_profiles');
-      const items = [h('option', { value: 'default', text: t('镜像默认机型') })];
-      for (const p of data.device_profiles) {
-        if (data.profile_available !== true && p.id !== profile0) continue;
-        items.push(h('option', { value: p.id, text: !p.name ? p.model : p.name.endsWith(p.model) ? p.name : p.name + ' (' + p.model + ')' }));
-      }
-      if (!items.some((option) => option.value === profile0)) {
-        items.push(h('option', { value: profile0, text: profile0 }));
-      }
-      profile.replaceChildren(...items);
-      profile.value = profile0;
-      profileLoaded = true;
-      profile.disabled = data.profile_available !== true && profile0 === 'default';
-      dirty();
-    } catch {
-      if (ctl.closed) return;
-      profile.replaceChildren(h('option', { value: profile0, text: t('机型列表读取失败') }));
-    }
-  }
-  // a broken saved section still stops the instance's launch: say so, though there are no fields for it
-  if (inst0.regional && inst0.regional.error) showError(box, { message: t('语言/时区配置无效：{error}', { error: inst0.regional.error }), advice: t('修正 mas-avd.json 的 regional 设置后重试。') });
-
-  async function saveSettings() {
-    if (ctl.busy || save.getAttribute('aria-disabled') === 'true') return;
-    if (performance.validate && !performance.validate(box)) return;
-    if (diskEditable && disk.value() === null) return;
-    const pending = changes();
-    if (pending.diagnostics === false) {
-      ctl.busy = true;
-      diagnostics.disabled = true;
-      box.hidden = true;
-      setBusy(save, true, t('正在读取清理范围…'));
-      try {
-        const preview = await api.get(`/api/instances/${i}/diagnostics/preview`);
-        if (ctl.closed) return;
-        if (!preview || preview.index !== i || !Number.isSafeInteger(preview.files) || preview.files < 0 || !Number.isSafeInteger(preview.bytes) || preview.bytes < 0) {
-          throw new Error(t('读不到诊断日志清理范围，请稍后重试'));
-        }
-        if (!await confirmDisable(preview)) return;
-      } catch (e) {
-        showError(box, e);
-        return;
-      } finally {
-        ctl.busy = false;
-        diagnostics.disabled = false;
-        setBusy(save, false);
-        dirty();
-      }
-      if (ctl.closed) return;
-    }
-    return submit(ctl, save, t('正在保存…'), box, async () => {
-      const r = await api.patch(`/api/instances/${i}`, pending);
-      const k = S.list.instances.findIndex((x) => x.index === i);
-      if (k >= 0 && r.instance) S.list.instances[k] = r.instance;
-      if (r.boss_key_taken) {
-        // saved, but another program has the key: say so (the settings page marks it too)
-        return { tone: 'warn', title: t('已保存，但老板键用不了'), text: t('{boss_key} 被别的程序占了，在设置里换一个。', { boss_key: r.instance.boss_key }) };
-      }
-      if ('diagnostics' in pending) {
-        let text = t('诊断模式已开启，立即生效。');
-        if (!pending.diagnostics) {
-          const cleanup = r.diagnostics_cleanup;
-          text = cleanup ? t('诊断模式已关闭，已清理 {files} 个文件（{bytes}）。', { files: cleanup.files, bytes: fmtBytes(cleanup.bytes) }) : t('诊断模式已关闭。');
-        }
-        if (r.applies_next_boot && Object.keys(pending).some((k) => k !== 'diagnostics')) text += t('其他设置在下次开机生效。');
-        if (r.warnings && r.warnings.length) text += gap() + r.warnings.join(semi());
-        return { title: t('已保存'), text };
-      }
-      return r.applies_next_boot ? { title: t('已保存，下次开机生效'), text: t('实例正在运行，这次开机还是原来的设置。') } : { title: t('已保存') };
-    }, dirty);
-  }
-
-  function confirmDisable(preview) {
-    return new Promise((resolve) => {
-      let accepted = false;
-      const desc = 's-diagnostics-off-' + i;
-      const ok = h('button', { class: 'btn btn-danger', type: 'submit' }, h('span', { text: t('关闭并清理日志') }));
-      const confirm = openDialog({
-        title: t('关闭诊断模式？'), form: true, alert: true, desc,
-        body: h('div', { class: 'dlg-body' }, h('p', { id: desc, text: t('预计清理 {files} 个日志文件（{bytes}）。', { files: preview.files, bytes: fmtBytes(preview.bytes) }) })),
-        actions: { ok },
-        onSubmit() { accepted = true; confirm.close(); },
-      });
-      confirmation = confirm;
-      confirm.onClose.push(() => { confirmation = null; resolve(accepted); });
-    });
-  }
-
-  // The data disk details (GET /api/instances/{i}/disk) are read once, when 详情 is opened; the list poll never asks
-  // for them. Each row is shown only when the back end could read it (never a placeholder).
-  let diskInfo = null;
-  let diskLoading = false;
-  async function openDiskDetails() {
-    if (diskLoading || diskInfo) return;
-    diskLoading = true;
-    render();
-    try {
-      const info = await api.get(`/api/instances/${i}/disk`);
-      if (ctl.closed) return;
-      if (!info || info.index !== i) throw new Error(t('读不到数据盘的信息，请稍后重试'));
-      diskInfo = info;
-    } catch (e) {
-      if (!ctl.closed) showError(box, e);
-    } finally {
-      diskLoading = false;
-      if (!ctl.closed) render();
-    }
-  }
-  function diskDetailRows() {
-    if (!diskInfo) return [];
-    const rows = [];
-    const add = (info, prefix) => {
-      if (info.logical_bytes > 0) rows.push([prefix + t('逻辑大小'), fmtBytes(info.logical_bytes)]);
-      if (info.on_disk_bytes != null) rows.push([prefix + t('宿主占用'), fmtBytes(info.on_disk_bytes)]);
-      if (info.sparse != null) rows.push([prefix + t('稀疏文件'), info.sparse ? t('是') : t('否')]);
-    };
-    add(diskInfo, '');
-    if (diskInfo.backing) add(diskInfo.backing, t('后备盘') + ' · ');
-    return rows;
-  }
-  const diskAction = (inst) => (!can(inst, 'diskInfo') || diskInfo ? null
-    : btn('link-btn', diskLoading ? t('读取中…') : t('详情'), openDiskDetails, diskLoading ? { 'aria-disabled': 'true' } : null));
-
-  let sig = '';
-  const render = () => {
-    const inst = instance(i);
-    if (!inst) { ctl.close(); return; }
-    if (display.syncOrientation(inst.config?.orientation || 'landscape')) dirty();
-    display.headless(inst.running && inst.window === false);
-    runNote.hidden = !inst.running;
-    attr(del, 'aria-disabled', inst.running || null);
-    del.title = inst.running ? t('先关机才能删除') : '';
-    const rows = infoRows(inst, diskAction(inst), diskDetailRows());
-    const s = JSON.stringify(rows.map((r) => r.slice(0, 3))) + (diskLoading ? '…' : '');
-    if (s === sig) return;
-    sig = s;
-    kv.replaceChildren(...rows.flatMap(([k, v, extra, act]) => [h('dt', { text: cap(k) }),
-      h('dd', null, h('span', { class: extra === 'mono' ? 'v mono' : 'v' }, v, extra && extra !== 'mono' && h('span', { class: 'dim', text: extra })), act)]));
-  };
-  const un = subscribe(render);
-  render();
-  dirty(); // an invalid saved Next rate can be repaired by saving the proposed default as-is
-  ctl.onClose.push(() => { if (confirmation) confirmation.close(); un(); settingsOpen.delete(i); });
-}
-
-// ---- boss key (ModAVD/ModAVD#101)
-// The key a KeyboardEvent.code stands for, as the manager writes it ("1", "A", "F5", "Num0", "PageUp"); '' when a boss
-// key cannot use it. The code is the key's place, not its character: Ctrl+Alt+Shift+1 stays "1" on any layout.
-const NAMED_KEYS = { Space: 'Space', PageUp: 'PageUp', PageDown: 'PageDown', End: 'End', Home: 'Home', Insert: 'Insert',
-  Delete: 'Delete', ArrowLeft: 'Left', ArrowUp: 'Up', ArrowRight: 'Right', ArrowDown: 'Down' };
-export function bossKeyName(code) {
-  let m;
-  if ((m = /^Digit([0-9])$/.exec(code))) return m[1];
-  if ((m = /^Key([A-Z])$/.exec(code))) return m[1];
-  if ((m = /^F([1-9]|1[0-9]|2[0-4])$/.exec(code))) return 'F' + m[1];
-  if ((m = /^Numpad([0-9])$/.exec(code))) return 'Num' + m[1];
-  return NAMED_KEYS[code] || '';
-}
-
-// bossKeyOf is the key combination of a keydown: { key } ("Ctrl+Alt+Shift+1"), { partial } while only modifiers are
-// held, { error } for one a boss key cannot be, or null for keys the field lets through (Tab moves on).
-export function bossKeyOf(e) {
-  const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean);
-  if (e.metaKey || e.key === 'Meta' || e.key === 'OS') return { error: t('Win 的组合 Windows 自己留着用，换一个') };
-  if (['Control', 'Alt', 'Shift', 'AltGraph'].includes(e.key)) return { partial: mods.join('+') };
-  if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) return null;
-  const name = bossKeyName(e.code);
-  if (!name) return { error: t('这个键不能用：要数字、字母、F1–F24、小键盘数字或 Home / End 这类键') };
-  if (!mods.length) return { error: t('至少要带 Ctrl、Alt、Shift 中的一个') };
-  return { key: [...mods, name].join('+') };
-}
-
-// bossKeyField is the 老板键 row of the settings drawer: click the field and press the combination; the × clears it.
-// A key is tried at once (POST /api/boss-keys/check) and marked when another program has it. Hidden when this
-// manager has no boss keys (not Windows).
-function bossKeyField(initial, onChange) {
-  let value = initial;
-  const input = h('input', { class: 'input', id: 's-bosskey', readonly: true, autocomplete: 'off', value: initial,
-    placeholder: t('无'), 'aria-describedby': 's-bosskey-h' });
-  const warn = h('span', { class: 'bk-warn', role: 'img', title: t('这个键被别的程序占了，换一个'), 'aria-label': t('这个键被别的程序占了，换一个'), hidden: true }, icon('alert'));
-  const clear = ibtn('x', t('清空老板键（这台不要老板键）'), () => set(''));
-  const err = h('p', { class: 'f-err', role: 'alert', hidden: true });
-  const help = hint(t('点一下输入框，再按想用的组合，至少带 Ctrl、Alt、Shift 中的一个。按一下藏起这台的窗口，再按一下叫回来；几台用同一个键就一起藏、一起显示。立即生效；关掉管理器窗口后留在托盘，照样能用。'), 's-bosskey-h');
-  const label = h('label', { class: 'f-label', for: 's-bosskey', text: t('老板键') });
-  const ctl = cell(h('span', { class: 'bosskey' }, input, clear, warn), err, help);
-  label.hidden = ctl.hidden = true;
-  let seq = 0;
-  const check = async (key) => {
-    const n = ++seq;
-    if (!key) { warn.hidden = true; return; }
-    try {
-      const r = await api.post('/api/boss-keys/check', { key });
-      if (n === seq) warn.hidden = !r.taken;
-    } catch { if (n === seq) warn.hidden = true; }
-  };
-  function set(key) {
-    err.hidden = true;
-    value = key;
-    input.value = key;
-    onChange();
-    check(key);
-  }
-  input.addEventListener('keydown', (e) => {
-    const k = bossKeyOf(e);
-    if (!k) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (k.partial !== undefined) { input.value = k.partial ? k.partial + '+…' : value; return; }
-    if (k.error) {
-      input.value = value;
-      err.replaceChildren(icon('alert'), h('span', { text: k.error }));
-      err.hidden = false;
-      return;
-    }
-    set(k.key);
-  });
-  // letting go of the modifiers without a key puts the value back
-  input.addEventListener('keyup', (e) => { if (!e.ctrlKey && !e.altKey && !e.shiftKey) input.value = value; });
-  input.addEventListener('blur', () => { input.value = value; });
-  api.get('/api/boss-keys').then((r) => {
-    if (!r || !r.supported) return;
-    label.hidden = ctl.hidden = false;
-    warn.hidden = !initial || !(r.taken || []).includes(initial);
-  }).catch(() => {});
-  return { row: [label, ctl], value: () => value, changed: () => value !== initial };
-}
-
-function infoRows(inst, diskAction, diskRows = []) {
-  const p = inst.ports || {};
-  const cfg = inst.config || {};
-  const shm = inst.screencap || {};
-  const port = S.list && S.list.adb_server_port;
-  const gpuMode = gpuModeText(inst);
-  return [
-    [t('编号'), String(inst.index)],
-    [t('状态'), inst.status === 'online' ? t('运行中 · PID {pid} · {uptime}', { pid: inst.pid, uptime: uptime(inst.started_at) }) : inst.status === 'starting' ? t('开机中 · PID {pid}', { pid: inst.pid }) : t('已关机')],
-    [t('adb 地址'), inst.adb_address, 'mono', ibtn('copy', t('复制 adb 地址'), () => A.copy(inst.adb_address))],
-    [t('序列号'), inst.serial, port ? t('私有 adb server {port} 上', { port }) : ''],
-    [t('端口'), t('控制台 {console} · adb {adb} · gRPC {grpc}', { console: p.console, adb: p.adb, grpc: p.grpc })],
-    [t('数据盘'), cfg.data_disk_mode === 'manual' ? t('{gb} GB（指定大小）', { gb: cfg.data_partition_gb }) : t('自动扩盘（{gb} GB）', { gb: cfg.data_partition_gb }),
-      inst.data_space && inst.data_space.host_bytes >= 0 ? t('电脑上实际占 {size}', { size: fmtBytes(inst.data_space.host_bytes) }) : '', diskAction],
-    ...(inst.engine === 'next' ? [[t('数据盘加密'), cfg.data_encryption === 'none' ? t('未加密（明文保存，建好后不能更改）') : t('已加密（建好后不能更改）')]] : []),
-    ...(inst.data_growth ? [[t('数据盘扩容'), inst.data_growth.message, inst.data_growth.advice || '']] : []),
-    ...diskRows,
-    [t('显示'), cfg.width ? `${cfg.width}×${cfg.height} · ${cfg.dpi} dpi` : '—'],
-    ...(gpuMode ? [[t('渲染方式'), gpuMode]] : []),
-    [t('渲染器'), inst.renderer || cap(inst.initialized ? t('未知') : t('首次开机后才知道')), rendererNote(inst)],
-    [t('截图共享内存'), shm.shm || '—', shm.shm ? (shm.shm_ready ? t('已就绪') : t('未就绪')) : ''],
-    [t('首次初始化'), inst.initialized ? t('已完成') : t('还没做（首次开机时做，{time}）', { time: MIN12 })],
-    // the record in mas-avd.json (InstanceInfo.play_store, play_store_partial); the card's 「更多操作」 menu adds or removes it
-    inst.engine === 'next' && inst.play_store && !inst.legacy_next_image ? [t('Google Play 商店'), t('系统自带'), '']
-      : inst.play_store_partial ? [t('Google Play 商店'), t('只装了一部分'), t('商店文件不全或版本过旧，请在「更多操作」里重新补全或移除')]
-      : [t('Google Play 商店'), inst.play_store ? t('已补全') : t('没有'), inst.play_store ? '' : t('要用的话在实例的「更多操作」菜单里补全')],
-    [t('报告 GLES 3.2'), cap(inst.gles32 ? t('开（实验）') : t('关')), inst.gles32 ? t('只改报的版本，实际渲染仍是 3.1；在「更多操作」里关闭') : t('实验功能，要用的话在实例的「更多操作」菜单里开启')],
-    [t('路径'), inst.path, 'mono', ibtn('folder', t('打开实例目录'), () => A.openFolder('instance', inst.index))],
-  ];
-}
-
-// ---- delete
-export function openDelete(i) {
-  const inst = instance(i);
-  if (!inst) return;
-  const who = quoted(inst);
-  const descId = 'd-desc-' + i;
-  const chk = h('input', { type: 'checkbox', id: 'd-ok' });
-  // running: say so and offer the 关机 right here (the note hides by itself once the instance is off)
-  const stopBtn = h('button', { class: 'btn btn-secondary btn-sm', type: 'button' });
-  stopBtn.addEventListener('click', () => { if (stopBtn.getAttribute('aria-disabled') !== 'true') A.stop(i); });
-  const runNote = h('div', { class: 'note-box tone-warn has-act', role: 'status' }, icon('alert'),
-    h('span', { class: 'nb-text', text: t('实例正在运行，先关机才能删除。') }), stopBtn);
-  const box = errorBox();
-  const del = h('button', { class: 'btn btn-danger', type: 'submit', 'aria-disabled': 'true' }, icon('trash'), h('span', { text: t('永久删除') }));
-  const ctl = openDialog({
-    title: t('删除实例？'), cls: 'dlg-delete', form: true, focus: '#d-ok', alert: true, desc: descId,
-    lead: h('span', { class: 'dlg-lead tone-err' }, icon('trash')),
-    body: h('div', { class: 'dlg-body' },
-      h('p', { class: 'danger-text', id: descId }, ...tNode(t('{who}会连同里面装的游戏、登录状态和所有数据一起永久删除，不能恢复。'), { who: h('strong', { text: who }) })),
-      h('div', { class: 'path-box', text: inst.path }), runNote,
-      h('label', { class: 'checkbox danger' }, chk, h('span', { text: t('我明白，所有数据都会删除') })), box),
-    actions: { ok: del },
-    onSubmit() {
-      if (!chk.checked) chk.focus();
-      submit(ctl, del, t('正在删除…'), box, async () => {
-        await A.remove(i);
-        const s = settingsOpen.get(i);
-        if (s) s.close();
-        return { title: t('已删除{who}', { who }) };
-      }, sync);
-    },
-  });
-  let stopSig = '';
-  function sync() {
-    const cur = instance(i);
-    if (!cur) return;
-    runNote.hidden = !cur.running;
-    const job = lastJob(i, true);
-    const stopping = S.pending[i] === 'stop' || cur.busy === 'stopping' || (job && job.kind === 'stop');
-    if (stopSig !== String(stopping)) {
-      stopSig = String(stopping);
-      stopBtn.replaceChildren(...(stopping ? [h('span', { class: 'spin' }), h('span', { text: t('正在关机…') })] : [icon('power'), h('span', { text: t('关机') })]));
-      attr(stopBtn, 'aria-busy', stopping || null);
-      attr(stopBtn, 'aria-disabled', stopping || null);
-    }
-    if (!ctl.busy) attr(del, 'aria-disabled', chk.checked && !cur.running ? null : true);
-  }
-  chk.addEventListener('change', sync);
-  ctl.onClose.push(subscribe(sync));
-  sync();
 }

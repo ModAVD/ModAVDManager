@@ -75,6 +75,9 @@ export function fmtBytes(n) {
   return n + ' B';
 }
 
+// without a fraction that says nothing: 23 GB
+export const shortBytes = (n) => fmtBytes(n).replace('.0 ', ' ');
+
 // importPartialHint is what the app list says about directories the shell cannot read: the import tries them
 // again as the game's own user, so only what is still unreadable then is skipped.
 export function importPartialHint(dirs) {
@@ -247,7 +250,7 @@ export function cfgText(cfg, space, full = false) {
   cfg = cfg || {};
   const parts = [T.card.cfg(cfg.cpu || '—', fmtMem(cfg.memory_mb, ''), cfg.fps_invalid === true ? '—' : cfg.fps || '—')];
   if (full && cfg.data_disk_mode === 'manual') parts.push(T.card.limit(cfg.data_partition_gb || '—'));
-  if (space && space.host_bytes >= 0) parts.push(T.card.disk(fmtBytes(space.host_bytes).replace('.0 ', ' ')));
+  if (space && space.host_bytes >= 0) parts.push(T.card.disk(shortBytes(space.host_bytes)));
   return parts.join(' · ');
 }
 

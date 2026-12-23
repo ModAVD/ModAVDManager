@@ -6,10 +6,11 @@ import { T } from './copy.js';
 import { api } from './api.js';
 import { problems, createFailures, markSeen, unseenProblems } from './problems.js';
 import { S, update, subscribe, instance, jobsSorted, ksuOffered, previewEngines } from './store.js';
-import { openDialog } from './ui.js';
+import { openDialog, closeDialog } from './ui.js';
 import { fold } from './fold.js';
 import { requiredComponents, hasNextEngine } from './images.js';
-import { openSettings } from './forms.js';
+import { openPane } from './pane.js';
+import { hasSettings } from './cardlook.js';
 import { openComponentFetch, activeJob, latestJob, progressText, createExportPanel, loadDiagnostics, storeBox, fillStoreBox, ksuBox, fillKSUBox } from './diagnostics.js';
 import { KIND, KIND_ICON, STATE, STATE_TONE, clock, dur, label, quoted, defaultName, parseTime, pct, stripInst, stopMethod, diskCompactText, diskReclaimText, gameImportText, gameStatusText, playStoreText, ksuText, gles32Text } from './format.js';
 import * as A from './actions.js';
@@ -552,8 +553,8 @@ function updateJob(r, j) {
 
   const e = j.state === 'failed' && j.error;
   r.err.hidden = !e;
-  // 内存不够 is the one failure a setting fixes: 调小内存 opens the instance's settings at 内存
-  const mem = !!e && e.code === 'insufficient_memory' && !!inst;
+  // 内存不够 is the one failure a setting fixes: 调小内存 closes this dialog and opens the instance's settings at 内存
+  const mem = !!e && e.code === 'insufficient_memory' && !!inst && hasSettings(inst);
   // A new-type instance whose create / start said not_ready: the way out is the engine's own components, never
   // the classic 组件 page. The back end's missing_components says which part: the API 37 image can be downloaded,
   // the engine itself only comes with the package (its advice says to reinstall or update it).
@@ -565,7 +566,7 @@ function updateJob(r, j) {
   if (r.esig !== esig) {
     r.esig = esig;
     r.err.replaceChildren(e ? h('strong', { text: e.message || t('没有成功') }) : '', e && e.advice ? advice(e.advice) : '',
-      mem ? h('div', { class: 'job-links' }, btn('link-btn', t('调小内存'), () => openSettings(j.index, 'memory'))) : '',
+      mem ? h('div', { class: 'job-links' }, btn('link-btn', t('调小内存'), () => closeDialog(feedback.ctl, () => openPane({ id: j.index, field: 'memory_mb' })))) : '',
       canFetchEngine ? h('div', { class: 'job-links' }, btn('link-btn', t('下载 API 37 镜像…'), () => openComponentFetch({ engine: 'next' }))) : '');
   }
   const warns = [...new Set([...(j.warnings || []), ...((j.result && j.result.warnings) || [])])];

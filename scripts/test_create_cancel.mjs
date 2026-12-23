@@ -1,5 +1,5 @@
 // Run: node --experimental-vm-modules --test scripts/test_create_cancel.mjs
-// Execute the actual card menu, settings and actions, stubbing only their browser / HTTP dependencies.
+// Execute the actual cards, the entries of the settings page and the actions, stubbing only their browser / HTTP dependencies.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
@@ -22,7 +22,8 @@ async function harness() {
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
     'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop, openDialog: noop, inDialog: () => false },
-    'forms.js': { openSettings: noop, openDelete: noop },
+    'delete.js': { openDelete: noop }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
+    'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
     'panels.js': { openActivity: noop, runCheck: noop },
@@ -50,7 +51,7 @@ async function harness() {
   await cards.link(specifier => load(specifier.replace(/^\.\//, '')));
   await cards.evaluate();
   const state = cache.get('store.js').namespace.S;
-  return { cards: cache.get('card-menu.js').namespace, actions: cache.get('actions.js').namespace, state, requests, notices };
+  return { rows: cache.get('inst-rows.js').namespace, actions: cache.get('actions.js').namespace, state, requests, notices };
 }
 
 test('a late stop response cannot erase progress already received from the event stream', async () => {
@@ -75,9 +76,9 @@ test('a start that a shutdown ended is not said to go on; one that is only not w
   assert.deepEqual(h.notices.map(x => [x.tone, x.title]), [['info', '已停止等待，「emu-3」将继续开机']]);
 });
 
-// 取消 on the card of an instance that is being created (it is not in 更多 a second time).
+// 取消 on the card of an instance that is being created.
 const cancelable = async () => {
-  const h = await settingsHarness({ realActions: true, post: path => ({ id: path.includes('/jobs/') ? 'j1' : 'j2', kind: 'stop', state: 'running', index: 3 }) });
+  const h = await pageHarness({ realActions: true, post: path => ({ id: path.includes('/jobs/') ? 'j1' : 'j2', kind: 'stop', state: 'running', index: 3 }) });
   h.creating = { ...h.inst, status: 'creating', running: true };
   return h;
 };
@@ -107,79 +108,34 @@ test('cancel this window creation cancels its own job', async () => {
   assert.equal(h.requests[0].path, '/api/jobs/j1/cancel');
 });
 
-test('a creation has no force stop: its cancel is the graceful one', async () => {
-  const h = await harness();
-  const labels = h.cards.menuItems({ acts: {}, i: 3, inst: { index: 3, status: 'creating', running: true } }).filter(Boolean).map(x => x.label);
-  assert.ok(!labels.includes('强制关机'));
-  assert.ok(!labels.includes('取消新建'), 'the button of the card has it');
-});
-
 test('ordinary force stop does not opt into canceling creation', async () => {
   const h = await harness();
-  const menu = h.cards.menuItems({ acts: {}, i: 3, inst: { index: 3, status: 'online', running: true } });
-  await menu.find(x => x.label === '强制关机').run();
+  await h.rows.powerRow({ index: 3, status: 'online', running: true }).run();
   assert.equal(h.requests[0].path, '/api/instances/3/stop');
   assert.equal(h.requests[0].body.force, true);
   assert.notEqual(h.requests[0].body.cancel_create, true);
 });
 
-test('开机 asks for the window, 后台开机 in the menu for none', async () => {
-  const h = await settingsHarness({ realActions: true, running: false, post: () => ({ id: 'j2', kind: 'start', state: 'running', index: 4 }) });
+test('开机 asks for the window, 后台开机 for none', async () => {
+  const h = await pageHarness({ realActions: true, running: false, post: () => ({ id: 'j2', kind: 'start', state: 'running', index: 4 }) });
   const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
   c.power.dispatch('click');
   await turn();
-  const bare = h.cards.menuItems(c).filter(Boolean)[0];
-  assert.deepEqual([bare.label, bare.title, bare.disabled], ['后台开机', '开机，但不显示模拟器窗口', undefined]);
+  const bare = h.module('inst-rows.js').powerRow(c.inst);
+  assert.deepEqual([bare.force, bare.title, bare.disabled], [false, '开机，但不显示模拟器窗口', false]);
   bare.run();
   await turn();
   assert.deepEqual(h.requests.filter(r => r.method === 'POST').map(r => [r.path, r.body]), [['/api/instances/3/start', {}], ['/api/instances/3/start', { headless: true }]]);
 });
 
-test('关机 on the card asks the server to wait, 强制关机 in the menu does not', async () => {
-  const h = await settingsHarness({ realActions: true, post: () => ({ id: 'j2', kind: 'stop', state: 'running', index: 3 }) });
+test('关机 on the card asks the server to wait, 强制关机 does not', async () => {
+  const h = await pageHarness({ realActions: true, post: () => ({ id: 'j2', kind: 'stop', state: 'running', index: 3 }) });
   const online = { ...h.inst, status: 'online', running: true };
   h.makeCard(online).power.dispatch('click');
   assert.equal(h.state.pending[3], 'grace', 'until the server answers');
   await turn();
-  await h.cards.menuItems({ acts: {}, i: 3, inst: online }).find(x => x && x.label === '强制关机').run();
+  await h.module('inst-rows.js').powerRow(online).run();
   assert.deepEqual(h.requests.map(x => [x.path, x.body]), [['/api/instances/3/stop', { grace: true }], ['/api/instances/3/stop', { force: true }]]);
-});
-
-// ModAVD/ModAVD#352: an instance that reads 关机中 only because its guest stopped answering and nobody stops it
-// (closing_itself) may stay so for as long as its emulator hangs; 强制关机 stays open there. A stop that is running
-// (ours, the command line's: no closing_itself) keeps it grey.
-test('force stop stays open on an instance that is going down by itself or hangs', async () => {
-  const h = await harness();
-  const hung = { index: 3, status: 'starting', running: true, busy: 'stopping', closing_itself: true };
-  const force = inst => h.cards.menuItems({ acts: {}, i: 3, inst }).find(x => x && x.label === '强制关机');
-  assert.equal(force(hung).disabled, false);
-  await force(hung).run();
-  assert.equal(h.requests.length, 1);
-  assert.equal(h.requests[0].path, '/api/instances/3/stop');
-  assert.equal(h.requests[0].body.force, true);
-  // another process holds the stop lock: no closing_itself
-  assert.equal(force({ ...hung, closing_itself: undefined }).disabled, true);
-  // this page's own stop runs (or is being sent)
-  h.state.jobs.set('j1', { id: 'j1', kind: 'stop', index: 3, state: 'running', created_at: '2026-12-02T10:00:00Z' });
-  assert.equal(force(hung).disabled, true);
-  h.state.jobs.clear();
-  h.state.pending[3] = 'stop';
-  assert.equal(force(hung).disabled, true);
-  delete h.state.pending[3];
-  // a start of this page is still running: a stop is accepted next to it
-  h.state.jobs.set('j3', { id: 'j3', kind: 'start', index: 3, state: 'running', created_at: '2026-12-02T10:00:00Z' });
-  assert.equal(force(hung).disabled, false);
-  h.state.jobs.clear();
-});
-
-test('import-from-emulator menu entry only where the manager can import', async () => {
-  const h = await harness();
-  const item = () => h.cards.menuItems({ acts: {}, i: 3, inst: { index: 3, status: 'online', running: true } }).find(x => x && x.label === '导入游戏');
-  assert.equal(item(), undefined);
-  h.state.list = { instances: [] };
-  assert.equal(item(), undefined);
-  h.state.list = { instances: [], game_import_supported: true };
-  assert.equal(item().disabled, false);
 });
 
 // Copying is for the new engine only: a copy of a classic instance would be another Android 14
@@ -187,8 +143,7 @@ test('import-from-emulator menu entry only where the manager can import', async 
 // (ENGINE-DESIGN §7.13), and an unknown engine gets nothing that changes the instance.
 test('copy instance only for the new engine', async () => {
   const h = await harness();
-  const item = inst => h.cards.menuItems({ acts: {}, i: 3, inst: { index: 3, status: 'offline', ...inst } })
-    .find(x => x && x.label === '复制实例');
+  const item = inst => h.rows.moreRows({ index: 3, status: 'offline', ...inst }).find(x => x.key === 'clone');
   assert.equal(item({}), undefined, 'classic: a copy would be another Android 14 instance');
   assert.equal(item({ engine: 'classic' }), undefined);
   assert.ok(item({ engine: 'next' }), 'next with no caps');
@@ -199,7 +154,7 @@ test('copy instance only for the new engine', async () => {
   assert.ok(item({ engine: 'next' }), 'the preview switch does not change it');
 });
 
-// Small browser boundary for the actual settings submit and card update paths. No emulator or network is used.
+// Small browser boundary for the actual card update paths. No emulator or network is used. (The settings page: test_pane_ui.mjs.)
 class Element {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
@@ -250,7 +205,7 @@ function descendants(root) {
   return root.childNodes.flatMap(x => x instanceof Element ? [x, ...descendants(x)] : []);
 }
 
-async function settingsHarness({ nextCaps, diagnostics = true, running = true, get, onCreateBatch = () => {}, notifyJob = () => {}, patch, config, bossKeys = { supported: true, taken: [] }, checkTaken = () => false, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, stopSoon = () => {}, resumeCreate = () => {}, realActions = false, post } = {}) {
+async function pageHarness({ nextCaps, diagnostics = true, running = true, get, onCreateBatch = () => {}, notifyJob = () => {}, config, requestAnimationFrame = () => {}, markOf = () => null, openProxy = () => {}, openViewer = () => {}, start = () => {}, stop = () => {}, stopSoon = () => {}, resumeCreate = () => {}, realActions = false, post } = {}) {
   const requests = [], dialogs = [], toasts = [], errors = [], activity = [], acted = [], lights = new Map();
   const noop = () => {};
   // an action a card may ask for that has no option of its own: noted down as [name, ...arguments]
@@ -287,23 +242,12 @@ async function settingsHarness({ nextCaps, diagnostics = true, running = true, g
   const stubs = {
     'api.js': { api: {
       get: async path => {
-        // the boss key field asks once when the drawer opens; the diagnostics tests count only their own requests
-        if (path === '/api/boss-keys') return bossKeys;
         requests.push({ method: 'GET', path });
-        return get ? get() : { index: 3, files: 3, bytes: 6 * 2 ** 20 };
+        return get ? get() : {};
       },
       post: async (path, body) => {
         requests.push({ method: 'POST', path, body: body && JSON.parse(JSON.stringify(body)) });
-        if (post) return post(path, body);
-        return { key: body.key, taken: checkTaken(body.key) };
-      },
-      patch: async (path, body) => {
-        requests.push({ method: 'PATCH', path, body: JSON.parse(JSON.stringify(body)) });
-        return patch ? patch(body) : {
-          instance: { ...state.list.instances[0], diagnostics: body.diagnostics ?? diagnostics },
-          applies_next_boot: running,
-          diagnostics_cleanup: { files: 2, bytes: 4 * 2 ** 20 },
-        };
+        return post ? post(path, body) : {};
       },
     } },
     'dom.js': { h, icon: name => h('svg', { 'data-icon': name }), btn: (cls, kids, fn, more) => h('button', { class: cls, onclick: fn, ...more }, kids),
@@ -321,6 +265,8 @@ async function settingsHarness({ nextCaps, diagnostics = true, running = true, g
     'viewer.js': { openViewer, openLogs: noop },
     // where 问题反馈 is opened at: [job, inst] (a task id; an instance number for a 新建失败 with no task)
     'panels.js': { openActivity: (job, inst) => activity.push([job ?? null, inst ?? null]), runCheck: noop },
+    'delete.js': { openDelete: act('openDelete') }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
+    'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
@@ -336,7 +282,7 @@ async function settingsHarness({ nextCaps, diagnostics = true, running = true, g
       ? new vm.SyntheticModule(Object.keys(values), function() {
         for (const [key, value] of Object.entries(values)) this.setExport(key, value);
       }, { context })
-      : new vm.SourceTextModule(text + (name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems, tick, cards };' : ''), { context });
+      : new vm.SourceTextModule(text + (name === 'cards.js' ? '\nexport { makeCard, updateCard, tick, cards };' : ''), { context });
     cache.set(name, mod);
     return mod;
   }
@@ -344,27 +290,14 @@ async function settingsHarness({ nextCaps, diagnostics = true, running = true, g
   await cards.link(specifier => load(specifier.replace(/^\.\//, '')));
   await cards.evaluate();
   state = cache.get('store.js').namespace.S;
+  const forms = await load('forms.js');
+  await forms.link(specifier => load(specifier.replace(/^\.\//, '')));
+  await forms.evaluate();
   const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: running ? 'online' : 'offline', running, initialized: true, diagnostics, boss_key: 'Ctrl+Alt+Shift+3',
     config: { memory_mb: 6144, cpu: 6, fps: 60, resolution: 1080, data_partition_gb: 64, ...config }, ports: {}, screencap: {} };
   if (nextCaps) Object.assign(inst, { engine: 'next', engine_caps: nextCaps });
   state.list = { instances: [inst] };
-  cache.get('forms.js').namespace.openSettings(3);
-  const settings = dialogs[0];
-  return { context, requests, dialogs, toasts, errors, activity, acted, settings, state, inst, forms: cache.get('forms.js').namespace, update: cache.get('store.js').namespace.update,
-    control: id => settings.form.querySelector('#' + id),
-    // a keydown on the boss key field: { code, key, ctrlKey, altKey, shiftKey, metaKey }
-    press(e) {
-      const ev = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, key: '', ...e, preventDefault() {}, stopPropagation() {} };
-      for (const fn of this.control('s-bosskey').events.get('keydown') || []) fn(ev);
-    },
-    toggle(on) { this.control('s-diagnostics').checked = on; settings.form.dispatch('change'); },
-    select(id, value) {
-      const control = this.control(id);
-      control.value = String(value);
-      control.dispatch('change');
-      settings.form.dispatch('change');
-    },
-    submit: () => settings.options.onSubmit(),
+  return { context, requests, dialogs, toasts, errors, activity, acted, state, inst, forms: forms.namespace, update: cache.get('store.js').namespace.update,
     // a card as the grid builds it (makeCard), then patched with inst
     makeCard(inst) {
       if (!this.gridReady) { cards.namespace.initGrid(h('div')); this.gridReady = true; }
@@ -384,280 +317,6 @@ async function settingsHarness({ nextCaps, diagnostics = true, running = true, g
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
-test('settings has a diagnostic checkbox with limits, privacy and immediate application', async () => {
-  const h = await settingsHarness();
-  assert.deepEqual(descendants(h.settings.form).filter(x => x.type === 'checkbox').map(x => x.attrs.get('id')), ['s-keepalive', 's-diagnostics']);
-  assert.equal(h.control('s-diagnostics').checked, true);
-  const text = h.settings.options.body.textContent;
-  for (const expected of ['历史日志上限 4 GiB', '客体内存最多增加 48 MiB', '账号信息', '仅保存在本机', '诊断设置立即生效']) assert.ok(text.includes(expected), text);
-});
-
-test('enabling diagnostics patches a boolean immediately without a deletion preview', async () => {
-  const h = await settingsHarness({ diagnostics: false });
-  h.toggle(true);
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { diagnostics: true } }]);
-  assert.equal(h.state.list.instances[0].diagnostics, true);
-  assert.match(h.toasts[0].text, /已开启，立即生效/);
-  assert.doesNotMatch(h.toasts[0].title + h.toasts[0].text, /下次开机/);
-});
-
-// ModAVD/ModAVD#373: a drop-down like the other settings rows, off unless config says otherwise; a change patches the
-// mode alone, for the next boot.
-test('the sound drop-down offers three modes, is off by default and patches the mode', async () => {
-  const h = await settingsHarness();
-  const sound = h.control('s-sound');
-  assert.equal(sound.tagName, 'SELECT');
-  assert.deepEqual(optionValues(sound), ['always', 'window', 'off']);
-  assert.equal(sound.value, 'off');
-  const text = h.settings.options.body.textContent;
-  for (const expected of ['声音', '一直开启', '只在带窗口时开启', '不开启', '下次开机生效', '多占一些 CPU', '无头开机']) assert.ok(text.includes(expected), text);
-  h.select('s-sound', 'window');
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { sound: 'window' } }]);
-});
-
-test('the sound drop-down shows the saved mode', async () => {
-  for (const [config, want] of [[{ sound: 'always' }, 'always'], [{ sound: 'window' }, 'window'], [{ sound: 'off' }, 'off'],
-    [{}, 'off'], [{ sound: 'loud' }, 'off']]) {
-    const h = await settingsHarness({ config });
-    assert.equal(h.control('s-sound').value, want, JSON.stringify(config));
-    await h.submit();
-    assert.deepEqual(h.requests, [], JSON.stringify(config));
-  }
-  const h = await settingsHarness({ config: { sound: 'always' } });
-  h.select('s-sound', 'off');
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { sound: 'off' } }]);
-});
-
-test('a title-bar rotation refreshes the open drawer and saving another edit keeps the new orientation', async () => {
-  const h = await settingsHarness({ requestAnimationFrame: fn => fn() });
-  h.select('s-memory_mb', 4096);
-  h.state.list.instances = [{ ...h.inst, config: { ...h.inst.config, orientation: 'portrait' } }];
-  h.update();
-  assert.equal(h.control('s-orientation').value, 'portrait');
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 4096 } }]);
-});
-
-test('the display hint names the title-bar rotate button only when the instance has a window', async () => {
-  const h = await settingsHarness({ requestAnimationFrame: fn => fn() });
-  assert.match(h.control('s-display-h').textContent, /标题栏/);
-  h.state.list.instances = [{ ...h.inst, window: false }];
-  h.update();
-  assert.doesNotMatch(h.control('s-display-h').textContent, /标题栏/);
-  assert.match(h.control('s-display-h').textContent, /下次开机生效/);
-  h.state.list.instances = [{ ...h.inst, window: true }];
-  h.update();
-  assert.match(h.control('s-display-h').textContent, /标题栏/);
-});
-
-test('keep background apps defaults to off and sends a settings patch', async () => {
-  const h = await settingsHarness();
-  const control = h.control('s-keepalive');
-  assert.equal(control.checked, false);
-  control.checked = true;
-  h.settings.form.dispatch('change');
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { app_keepalive: true } }]);
-});
-
-test('the translator drop-down appears where the instance has the choice and patches it', async () => {
-  const none = await settingsHarness();
-  assert.equal(none.control('s-next-translator'), null);
-  const h = await settingsHarness({ config: { next_translator: 'auto' } });
-  const control = h.control('s-next-translator');
-  assert.equal(control.value, 'auto');
-  control.value = 'google';
-  h.settings.form.dispatch('change');
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { next_translator: 'google' } }]);
-});
-
-test('diagnostic save displays the external capture warning from its result', async () => {
-  const h = await settingsHarness({ diagnostics: false, patch: async () => ({
-    instance: { index: 3, diagnostics: true }, warnings: ['已有其它程序采集 logcat，诊断模式未接管宿主采集'],
-  }) });
-  h.toggle(true);
-  await h.submit();
-  assert.match(h.toasts[0].text, /未接管宿主采集/);
-});
-
-test('disabling waits for preview and confirmation, then reports actual cleanup', async () => {
-  const h = await settingsHarness();
-  h.toggle(false);
-  const pending = h.submit();
-  await turn();
-  assert.deepEqual(h.requests, [{ method: 'GET', path: '/api/instances/3/diagnostics/preview' }]);
-  assert.equal(h.control('s-diagnostics').disabled, true);
-  const confirm = h.dialogs[1];
-  assert.match(confirm.options.body.textContent, /3 个日志文件（6 MB）/);
-  assert.equal(confirm.options.body.querySelector('#' + confirm.options.desc).textContent, confirm.options.body.textContent);
-  await h.submit(); // a second Save must not start another preview or patch
-  assert.equal(h.requests.length, 1);
-  confirm.options.onSubmit();
-  confirm.options.onSubmit(); // native dialog close has an animation; a second click must be harmless
-  await pending;
-  assert.deepEqual(h.requests[1], { method: 'PATCH', path: '/api/instances/3', body: { diagnostics: false } });
-  assert.match(h.toasts[0].text, /已清理 2 个文件（4 MB）/);
-  assert.doesNotMatch(h.toasts[0].text, /3 个|6 MB|下次开机/);
-});
-
-test('canceling diagnostic cleanup makes no patch and a retry gets a fresh preview', async () => {
-  let previews = 0;
-  const h = await settingsHarness({ get: () => ({ index: 3, files: ++previews, bytes: 0 }) });
-  h.toggle(false);
-  h.select('s-memory_mb', 4096);
-  const first = h.submit();
-  await turn();
-  h.dialogs[1].close();
-  await first;
-  assert.equal(h.requests.filter(x => x.method === 'PATCH').length, 0);
-  assert.equal(h.settings.closed, false);
-  assert.equal(h.settings.busy, false);
-  const retry = h.submit();
-  await turn();
-  assert.match(h.dialogs[2].options.body.textContent, /2 个日志文件/);
-  h.dialogs[2].close();
-  await retry;
-  assert.equal(h.requests.filter(x => x.method === 'PATCH').length, 0);
-  assert.equal(h.toasts.length, 0);
-});
-
-test('a failed or malformed preview never permits a diagnostic patch', async () => {
-  for (const get of [() => { throw new Error('preview failed'); }, () => null, () => ({ index: 4, files: 1, bytes: 0 }),
-    () => ({ index: 3, files: -1, bytes: 0 }), () => ({ index: 3, files: 1, bytes: -1 })]) {
-    const h = await settingsHarness({ get });
-    h.toggle(false);
-    await h.submit();
-    assert.equal(h.requests.length, 1);
-    assert.equal(h.requests[0].method, 'GET');
-    assert.equal(h.dialogs.length, 1);
-    assert.equal(h.settings.closed, false);
-    assert.equal(h.control('s-diagnostics').disabled, false);
-    assert.equal(h.errors.length, 1);
-  }
-});
-
-test('diagnostics and ordinary settings share one patch with separate application timing', async () => {
-  const h = await settingsHarness();
-  h.toggle(false);
-  h.select('s-memory_mb', 4096);
-  const pending = h.submit();
-  await turn();
-  h.dialogs[1].options.onSubmit();
-  await pending;
-  assert.deepEqual(h.requests[1].body, { diagnostics: false, memory_mb: 4096 });
-  assert.match(h.toasts[0].text, /诊断模式已关闭.*其他设置在下次开机生效/);
-});
-
-test('ordinary settings omit diagnostics and keep the existing next-boot response', async () => {
-  const h = await settingsHarness();
-  h.select('s-memory_mb', 4096);
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 4096 } }]);
-  assert.equal(h.toasts[0].title, '已保存，下次开机生效');
-});
-
-test('closing settings while preview is pending cannot open confirmation or patch later', async () => {
-  let finish;
-  const h = await settingsHarness({ get: () => new Promise(resolve => { finish = resolve; }) });
-  h.toggle(false);
-  const pending = h.submit();
-  await turn();
-  h.settings.close();
-  finish({ index: 3, files: 1, bytes: 0 });
-  await pending;
-  assert.equal(h.requests.length, 1);
-  assert.equal(h.dialogs.length, 1);
-  assert.equal(h.toasts.length, 0);
-});
-
-test('closing settings also cancels an open diagnostic confirmation without patching', async () => {
-  const h = await settingsHarness();
-  h.toggle(false);
-  const pending = h.submit();
-  await turn();
-  h.settings.close();
-  await pending;
-  assert.equal(h.dialogs[1].closed, true);
-  assert.equal(h.requests.length, 1);
-  assert.equal(h.toasts.length, 0);
-});
-
-test('a failed diagnostic patch preserves settings and retries from a fresh preview', async () => {
-  const h = await settingsHarness({ patch: () => { throw new Error('patch failed'); } });
-  h.toggle(false);
-  const pending = h.submit();
-  await turn();
-  h.dialogs[1].options.onSubmit();
-  await pending;
-  assert.equal(h.settings.closed, false);
-  assert.equal(h.state.list.instances[0].diagnostics, true);
-  assert.equal(h.errors[0].message, 'patch failed');
-  assert.equal(h.toasts.length, 0);
-  const retry = h.submit();
-  await turn();
-  assert.deepEqual(h.requests.map(x => x.method), ['GET', 'PATCH', 'GET']);
-  h.dialogs[2].close();
-  await retry;
-  assert.equal(h.requests.filter(x => x.method === 'PATCH').length, 1);
-});
-
-// ---- boss key (ModAVD/ModAVD#101)
-
-test('a keydown becomes a boss key only with Ctrl, Alt or Shift and never with Win', async () => {
-  const { forms } = await settingsHarness();
-  const of = (e) => forms.bossKeyOf({ ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, key: 'x', ...e });
-  assert.deepEqual({ ...of({ code: 'Digit1', ctrlKey: true, altKey: true, shiftKey: true }) }, { key: 'Ctrl+Alt+Shift+1' });
-  assert.deepEqual({ ...of({ code: 'KeyA', altKey: true }) }, { key: 'Alt+A' });
-  assert.deepEqual({ ...of({ code: 'F12', shiftKey: true }) }, { key: 'Shift+F12' });
-  assert.deepEqual({ ...of({ code: 'Numpad0', ctrlKey: true }) }, { key: 'Ctrl+Num0' });
-  assert.deepEqual({ ...of({ code: 'ArrowUp', ctrlKey: true }) }, { key: 'Ctrl+Up' });
-  assert.ok(of({ code: 'Digit1' }).error, 'no modifier');
-  assert.ok(of({ code: 'Digit1', ctrlKey: true, metaKey: true }).error, 'Win');
-  assert.ok(of({ code: 'Minus', ctrlKey: true }).error, 'a key we do not take');
-  assert.equal(of({ code: 'ShiftLeft', key: 'Shift', shiftKey: true, ctrlKey: true }).partial, 'Ctrl+Shift');
-  assert.equal(of({ code: 'Tab', key: 'Tab' }), null, 'Tab moves on');
-  assert.equal(forms.bossKeyName('F25'), '');
-});
-
-test('the boss key field takes a combination, tries it at once and saves it with the others', async () => {
-  const h = await settingsHarness({ running: false, checkTaken: (key) => key === 'Ctrl+Alt+Shift+7' });
-  await turn();
-  assert.equal(h.control('s-bosskey').value, 'Ctrl+Alt+Shift+3');
-  assert.match(h.settings.options.body.textContent, /老板键/);
-  h.press({ code: 'Digit7', key: '7', ctrlKey: true, altKey: true, shiftKey: true });
-  await turn();
-  assert.equal(h.control('s-bosskey').value, 'Ctrl+Alt+Shift+7');
-  assert.deepEqual(h.requests, [{ method: 'POST', path: '/api/boss-keys/check', body: { key: 'Ctrl+Alt+Shift+7' } }]);
-  const warn = descendants(h.settings.form).find((x) => x.className === 'bk-warn');
-  assert.equal(warn.hidden, false, 'taken key marked');
-  h.press({ code: 'Digit8', key: '8' }); // no modifier: refused, value kept
-  assert.equal(h.control('s-bosskey').value, 'Ctrl+Alt+Shift+7');
-  await h.submit();
-  assert.deepEqual(h.requests.at(-1), { method: 'PATCH', path: '/api/instances/3', body: { boss_key: 'Ctrl+Alt+Shift+7' } });
-});
-
-test('clearing the boss key saves an empty one; a taken key on open is marked; no boss keys hides the row', async () => {
-  const h = await settingsHarness({ running: false, bossKeys: { supported: true, taken: ['Ctrl+Alt+Shift+3'] } });
-  await turn();
-  const warn = descendants(h.settings.form).find((x) => x.className === 'bk-warn');
-  assert.equal(warn.hidden, false);
-  descendants(h.settings.form).find((x) => x.getAttribute('aria-label')?.startsWith('清空老板键')).dispatch('click');
-  await turn();
-  assert.equal(warn.hidden, true);
-  await h.submit();
-  assert.deepEqual(h.requests.at(-1), { method: 'PATCH', path: '/api/instances/3', body: { boss_key: '' } });
-
-  const none = await settingsHarness({ bossKeys: { supported: false, taken: [] } });
-  await turn();
-  assert.equal(none.control('s-bosskey').hidden ?? false, false); // the input itself; its row is what hides
-  const label = descendants(none.settings.form).find((x) => x.getAttribute('for') === 's-bosskey');
-  assert.equal(label.hidden, true);
-});
-
 // What a card says, read the way the page writes it.
 const tip = el => el.getAttribute('title');
 const off = el => el.getAttribute('aria-disabled');
@@ -667,7 +326,7 @@ const press = (el, key) => { for (const fn of el.events.get('keydown') || []) fn
 const FIRST = '首次开机需要初始化，约需 1 至 2 分钟';
 
 test('diagnostics mode is a line on the hover text of the name; the list has room to say it, a screen reader hears it', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   const c = h.makeCard({ ...h.inst, diagnostics: false });
   assert.equal(tip(c.title), null);
   h.patchCard(c, { ...h.inst, title: 'Arknights Daily Main Account', diagnostics: false });
@@ -699,7 +358,7 @@ test('diagnostics mode is a line on the hover text of the name; the list has roo
 // ModAVD/ModAVD#377: the card is the title and one config line, so running without a window is a small mark after
 // the others in the title line (a monitor with a slash through it), not a line of its own.
 test('cards mark a headless instance in the title line, after the KernelSU mark', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   const running = { ...h.inst, status: 'online', running: true, diagnostics: false };
   const c = h.makeCard({ ...running, window: false, play_store: true });
   const who = descendants(c.el).find((x) => x.className === 'card-who');
@@ -729,7 +388,7 @@ test('cards mark a headless instance in the title line, after the KernelSU mark'
 // ModAVD/ModAVD#435: the card's ADB address is a small letter A mark after the title (the full address on hover and
 // for screen readers, a click copies it), hidden without a port; the list writes the address out.
 test('cards show the ADB letter mark and the config line', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   const c = h.makeCard({ ...h.inst, adb_address: '127.0.0.1:20011' });
   assert.equal(c.adbTag.textContent, 'A');
   assert.equal(c.adbTag.tagName, 'BUTTON');
@@ -751,7 +410,7 @@ test('cards show the ADB letter mark and the config line', async () => {
 
 // Both engines bring the Google Play Store (or can install it), so the card no longer marks it.
 test('cards have no Google Play Store mark', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   const shown = c => descendants(c.el).find((x) => x.className === 'marks').childNodes.filter(x => !x.hidden);
   assert.deepEqual(shown(h.makeCard({ ...h.inst, play_store: true })), []);
   assert.deepEqual(shown(h.makeCard({ ...h.inst, play_store: false })), []);
@@ -763,7 +422,7 @@ test('cards have no Google Play Store mark', async () => {
 test('the proxy mark is a cat-head button without words; only a problem gives it a state colour', async () => {
   const opened = [];
   let mark = { tone: 'ok', text: '已生效：2 个应用 → socks5://10.0.2.2:7890' };
-  const h = await settingsHarness({ markOf: () => mark, openProxy: i => opened.push(i) });
+  const h = await pageHarness({ markOf: () => mark, openProxy: i => opened.push(i) });
   const proxied = { ...h.inst, status: 'online', running: true, app_proxy: { enabled: true, server: 's', apps: 2 } };
   const c = h.makeCard(proxied);
   assert.equal(c.pmark.hidden, false);
@@ -796,7 +455,7 @@ test('the proxy mark is a cat-head button without words; only a problem gives it
 // for screen readers (the sr-only styling is in the stylesheet, only in the card view) and takes no click, focus or
 // hover text there. The list view shows it.
 test('the card view has no visible status label in any state; the list view shows it', async () => {
-  const h = await settingsHarness({ diagnostics: false });
+  const h = await pageHarness({ diagnostics: false });
   const c = h.makeCard({ ...h.inst, status: 'online', running: true });
   const failed = { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z', finished_at: '2026-12-02T10:00:02Z',
     error: { message: '原因', advice: '建议' } };
@@ -853,7 +512,7 @@ const lowDisk = { state: 'low', free_bytes: 1.8 * 2 ** 30, total_bytes: 47 * 2 *
 const lowHost = { state: 'host_low', free_bytes: 0, total_bytes: 0, host_free_bytes: 12 * 2 ** 30, message: '宿主盘只剩 12.0 GB', advice: '腾出宿主盘的空间' };
 
 test('no state puts a box under the card', async () => {
-  const h = await settingsHarness({ diagnostics: false });
+  const h = await pageHarness({ diagnostics: false });
   const states = [
     [{ ...h.inst, status: 'online', running: true }, []],
     [{ ...h.inst, status: 'offline', running: false }, [failedStart]],
@@ -880,7 +539,7 @@ test('no state puts a box under the card', async () => {
 });
 
 test('software rendering and a nearly full disk are lines on the name hover text', async () => {
-  const h = await settingsHarness({ diagnostics: false });
+  const h = await pageHarness({ diagnostics: false });
   const name = inst => tip(h.makeCard(inst).title);
   const driver = '无法使用显卡加速，游戏可能卡顿。请更新显卡驱动，然后重启此实例。';
   assert.equal(name({ ...h.inst }), null);
@@ -906,7 +565,7 @@ test('software rendering and a nearly full disk are lines on the name hover text
 
 test('a failed boot or create: the reason is the screen hover text, and the screen opens 问题反馈 at the task', async () => {
   const started = [], resumed = [];
-  const h = await settingsHarness({ diagnostics: false, start: i => started.push(i), resumeCreate: i => resumed.push(i) });
+  const h = await pageHarness({ diagnostics: false, start: i => started.push(i), resumeCreate: i => resumed.push(i) });
   h.state.jobs.clear();
   h.state.jobs.set(failedStart.id, failedStart);
   const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
@@ -1000,15 +659,14 @@ test('a failed boot or create: the reason is the screen hover text, and the scre
   assert.doesNotMatch(cf.el.textContent, /调小内存|不再显示|详情/);
   cf.power.dispatch('click');
   assert.deepEqual(resumed, [3]);
-  const before = h.dialogs.length;
+  h.acted.length = 0;
   cf.show.dispatch('click');
-  assert.equal(h.dialogs.length, before + 1);
-  assert.equal(h.dialogs.at(-1).options.title, '删除实例？', '删除 asks first');
+  assert.deepEqual(h.acted, [['openDelete', 3]], '删除 asks first (delete.js)');
   assert.deepEqual(h.requests, [], 'nothing is deleted by the click');
   h.state.jobs.clear();
 });
 test('the first start of a new instance is a line on the 开机 button hover text', async () => {
-  const h = await settingsHarness({ diagnostics: false, running: false });
+  const h = await pageHarness({ diagnostics: false, running: false });
   const first = h.makeCard({ ...h.inst, initialized: false });
   assert.equal(tip(first.power), FIRST);
   assert.equal(tip(h.makeCard({ ...h.inst, initialized: true }).power), null);
@@ -1073,7 +731,7 @@ test('the stylesheet hides the status label on the cards with a picture only, an
 
 test('both views have the same power and screen controls, wired to the card', async () => {
   const opened = [], started = [];
-  const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), running: false });
+  const h = await pageHarness({ openViewer: i => opened.push(i), start: i => started.push(i), running: false });
   const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
   let n = 0;
   for (const view of ['card', 'list']) {
@@ -1098,9 +756,9 @@ test('both views have the same power and screen controls, wired to the card', as
 
 // A card's screen is the one button over the picture: a second button inside it would bubble its click to the screen
 // and open the viewer twice, so everything on it is decoration. What the two buttons under it do is not in 更多 again.
-test('card screen: one button, decoration inside; 更多 does not repeat the buttons', async () => {
+test('card screen: one button, decoration inside; the settings page has the start without a window', async () => {
   const opened = [], started = [], resumed = [];
-  const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), resumeCreate: i => resumed.push(i), running: false });
+  const h = await pageHarness({ openViewer: i => opened.push(i), start: i => started.push(i), resumeCreate: i => resumed.push(i), running: false });
   const c = h.makeCard({ ...h.inst, status: 'online', running: true });
   assert.equal(c.peek.tagName, 'SPAN');
   assert.equal(c.peek.getAttribute('aria-hidden'), 'true');
@@ -1126,9 +784,9 @@ test('card screen: one button, decoration inside; 更多 does not repeat the but
   assert.equal(tip(s.screen), null);
   h.patchCard(s, { ...h.inst, status: 'online', running: true, initialized: false });
   assert.equal(tip(s.screen), null);
-  // every power action is one of the card's two buttons in both views, and the menu does not have it a second time; the
-  // start without a window is in the menu, where the button is 开机 or 重新开机
-  const labels = (inst, acts = {}) => h.cards.menuItems({ acts, i: 3, inst }).filter(Boolean).map(x => x.label);
+  // every power action is one of the card's two buttons in both views; the start without a window is on the settings page,
+  // where the button is 开机 or 重新开机
+  const { powerRow } = h.module('inst-rows.js');
   const failedBoot = { ...h.inst, status: 'offline', running: false };
   const cases = [
     [{ ...h.inst, status: 'online', running: true }, 'stop-soon', '关机', []],
@@ -1145,21 +803,20 @@ test('card screen: one button, decoration inside; 更多 does not repeat the but
       h.patchCard(c, inst);
       assert.equal(c.acts.power, act, text);
       assert.equal(c.power.textContent, text);
-      const menu = labels(inst, c.acts);
-      assert.equal(menu.includes('后台开机'), act === 'start', `${view} ${text}`);
-      for (const twice of ['开机', '重新开机', '关机', '继续新建', '重试初始化', '取消新建']) assert.ok(!menu.includes(twice), `${view} ${text}: ${twice}`);
+      const { force, disabled } = powerRow(inst);
+      assert.equal(!force && !disabled, act === 'start', `${view} ${text}`);
     }
   }
   h.state.jobs.clear();
   h.setView('card');
-  assert.ok(labels({ ...h.inst, status: 'online', running: true }).includes('强制关机'), 'what only the menu has stays there');
+  assert.equal(powerRow({ ...h.inst, status: 'online', running: true }).force, true);
 });
 
 // ModAVD/ModAVD#663: the row of two equal buttons (the CSS, checked above): the left one follows the state, the right
 // one is 查看画面, the same as the picture, or what a failure needs.
 test('the card buttons: the left one follows the state, 查看画面 opens the viewer only while running', async () => {
   const opened = [], started = [], stopped = [], soon = [], resumed = [];
-  const h = await settingsHarness({ openViewer: i => opened.push(i), start: i => started.push(i), stop: (...a) => stopped.push(a), stopSoon: (...a) => soon.push(a), resumeCreate: i => resumed.push(i), running: false });
+  const h = await pageHarness({ openViewer: i => opened.push(i), start: i => started.push(i), stop: (...a) => stopped.push(a), stopSoon: (...a) => soon.push(a), resumeCreate: i => resumed.push(i), running: false });
   const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
   const walks = inst => { h.patchCard(c, inst); return [c.power.textContent, off(c.power), c.show.textContent, off(c.show)]; };
   // 已关机: 开机, clickable; 查看画面 is disabled, not hidden
@@ -1222,7 +879,7 @@ test('the card buttons: the left one follows the state, 查看画面 opens the v
 // and there is nothing to press.
 test('a store job is named on the picture and the button, whatever the instance reads meanwhile', async () => {
   const stopped = [], started = [];
-  const h = await settingsHarness({ stop: i => stopped.push(i), start: i => started.push(i) });
+  const h = await pageHarness({ stop: i => stopped.push(i), start: i => started.push(i) });
   const c = h.makeCard({ ...h.inst, status: 'online', running: true });
   const run = (kind, inst) => {
     h.state.jobs.set('j20', { id: 'j20', index: 3, kind, state: 'running', created_at: '2026-12-02T10:05:00Z', progress: { step: 'x', done: 0, total: 1000 } });
@@ -1256,7 +913,7 @@ test('a store job is named on the picture and the button, whatever the instance 
 // Two ways into the viewer, one judgment: the picture opens it exactly when 查看画面 does.
 test('查看画面 opens the viewer exactly when the screen does', async () => {
   const opened = [];
-  const h = await settingsHarness({ openViewer: i => opened.push(i) });
+  const h = await pageHarness({ openViewer: i => opened.push(i) });
   const c = h.makeCard({ ...h.inst, status: 'online', running: true });
   // [the button opened the viewer, the screen opened the viewer]
   const walk = (inst) => {
@@ -1285,7 +942,7 @@ test('查看画面 opens the viewer exactly when the screen does', async () => {
 // open the viewer; once it runs steadily again it does. For the first three seconds 取消 takes the shutdown back.
 test('查看画面 waits while a shutdown is underway and opens again once running', async () => {
   const opened = [], stopped = [];
-  const h = await settingsHarness({ openViewer: i => opened.push(i), stopSoon: i => stopped.push(i) });
+  const h = await pageHarness({ openViewer: i => opened.push(i), stopSoon: i => stopped.push(i) });
   const online = { ...h.inst, status: 'online', running: true };
   const c = h.makeCard(online);
   assert.equal(off(c.show), null);
@@ -1337,7 +994,7 @@ test('查看画面 waits while a shutdown is underway and opens again once runni
 // A disabled button says why it is disabled.
 test('a disabled card button says why on hover', async () => {
   const started = [], openedComponents = [];
-  const h = await settingsHarness({ start: i => started.push(i) });
+  const h = await pageHarness({ start: i => started.push(i) });
   const c = h.makeCard({ ...h.inst, status: 'offline', running: false, initialized: true });
   assert.equal(tip(c.power), null);
   assert.equal(tip(c.show), '开机后即可查看画面');
@@ -1377,7 +1034,7 @@ test('a disabled card button says why on hover', async () => {
 
 test('the second click of a double click does not reach what the button has become', async () => {
   const sent = [];
-  const h = await settingsHarness({ start: () => sent.push('start'), stop: () => sent.push('stop'), resumeCreate: () => sent.push('resume') });
+  const h = await pageHarness({ start: () => sent.push('start'), stop: () => sent.push('stop'), resumeCreate: () => sent.push('resume') });
   let now = 5000;
   h.context.performance = { now: () => now };
   const off = { ...h.inst, status: 'offline', running: false };
@@ -1405,7 +1062,7 @@ test('the second click of a double click does not reach what the button has beco
 });
 
 test('what the picture says is in its name for a screen reader, and the steps describe it', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   const c = h.makeCard({ ...h.inst, status: 'offline', running: false });
   h.state.check = { ready: false, items: [], engine_checks: [{ kind: 'classic', ready: false, missing: ['platform-tools'] }] };
   h.patchCard(c, { ...h.inst, status: 'offline', running: false });
@@ -1417,7 +1074,7 @@ test('what the picture says is in its name for a screen reader, and the steps de
 });
 
 test('a 取消 that cannot be pressed says why, not what it would do', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   const c = h.makeCard({ ...h.inst, status: 'online', running: true, busy: 'bridging' });
   assert.equal(off(c.power), 'true');
   assert.equal(tip(c.power), '正在开机');
@@ -1428,7 +1085,7 @@ test('a 取消 that cannot be pressed says why, not what it would do', async () 
 });
 
 test('the 取消 of a shutdown that is still being sent says why it cannot be pressed', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   h.state.pending[3] = 'grace';
   const c = h.makeCard({ ...h.inst, status: 'online', running: true });
   assert.equal(off(c.power), 'true');
@@ -1438,7 +1095,7 @@ test('the 取消 of a shutdown that is still being sent says why it cannot be pr
 // A card in 关机中 is still status 'online' and the backend still answers /screenshot: no frame may come back.
 // Drives the page's own tick() with a fake fetch; the grid's keyed() is stubbed, so the card is put in the map here.
 async function shotHarness() {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   const shots = [], revoked = [];
   let n = 0;
   Object.assign(h.context, {
@@ -1551,7 +1208,7 @@ test('a picture on its way or unreadable is said on the card, and a click tries 
 });
 
 test('every mark after the name is one letter, the number 14 or one icon, never a word', async () => {
-  const h = await settingsHarness({ markOf: () => ({ tone: 'ok', text: 'x' }) });
+  const h = await pageHarness({ markOf: () => ({ tone: 'ok', text: 'x' }) });
   h.state.list.engines = [{ kind: 'next' }]; // the version is marked only where there is more than the old one
   const all = { ...h.inst, status: 'online', running: true, window: false, play_store: true, kernelsu: true, adb_address: '127.0.0.1:20011' };
   const classic = h.makeCard(all), next = h.makeCard({ ...all, engine: 'next' }), other = h.makeCard({ ...all, engine: 'other' });
@@ -1574,61 +1231,11 @@ test('every mark after the name is one letter, the number 14 or one icon, never 
   assert.equal(tip(other.umark), '无法识别此实例的系统版本');
 });
 
-test('Next settings accept exact resources but reject fractional, empty and out-of-range inputs', async () => {
-  const nextCaps = { known: true, min_cpu: 1, max_cpu: 6, min_memory_mb: 1024, max_memory_mb: 6144, min_fps: 15, max_fps: 500, fps_choices: [15, 30, 60, 200, 500] };
-  const h = await settingsHarness({ nextCaps, config: { memory_mb: 1537, cpu: 3, fps: 200 } });
-  assert.equal(h.control('s-memory_mb').value, '1537');
-  assert.equal(h.control('s-cpu').value, '3');
-  assert.equal(h.control('s-fps').value, '200');
-  for (const [name, bad, valid] of [['s-cpu', [0, 0.6, 7], 5], ['s-memory_mb', [512, 6145, 4096.5], 2901], ['s-fps', ['', 0, 237, 1001, 59.5], 500]]) {
-    for (const value of bad) {
-      h.select(name, value);
-      await h.submit();
-      assert.deepEqual(h.requests, []);
-    }
-    h.select(name, valid);
-  }
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 2901, cpu: 5, fps: 500 } }]);
-});
-
 const optionValues = select => select.childNodes.map(x => x.value);
-
-test('settings offer three frame rates without persistent help, and patch the chosen one', async () => {
-  const h = await settingsHarness();
-  assert.deepEqual(optionValues(h.control('s-fps')), ['60', '30', '15']);
-  assert.equal(h.control('s-fps').value, '60');
-  const text = h.settings.options.body.textContent;
-  for (const expected of ['60 Hz', '30 Hz', '15 Hz']) assert.ok(text.includes(expected), text);
-  assert.doesNotMatch(text, /锁 30 帧|纯挂机/);
-  assert.doesNotMatch(text, /1–60/);
-  h.select('s-fps', 30);
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { fps: 30 } }]);
-});
-
-test('settings keep current performance values when they are outside the presets', async () => {
-  const h = await settingsHarness({ config: { memory_mb: 3584, cpu: 3, fps: 15 } });
-  const memory = h.control('s-memory_mb');
-  const cpu = h.control('s-cpu');
-  assert.deepEqual(optionValues(memory), ['3072', '4096', '5120', '6144', '8192', '3584']);
-  assert.equal(memory.value, '3584');
-  assert.deepEqual(optionValues(cpu), ['2', '4', '6', '3']);
-  assert.equal(cpu.value, '3');
-  assert.equal(h.control('s-fps').value, '15');
-  assert.equal(h.settings.options.actions.ok.getAttribute('aria-disabled'), 'true');
-  h.select('s-cpu', 4);
-  assert.equal(h.settings.options.actions.ok.getAttribute('aria-disabled'), null);
-  h.select('s-cpu', 3);
-  assert.equal(h.settings.options.actions.ok.getAttribute('aria-disabled'), 'true');
-  h.select('s-memory_mb', 4096);
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { memory_mb: 4096 } }]);
-});
 
 test('the new-instance dialog offers the performance presets and sends the selected values', async () => {
   // the form checks the new engine's components before it creates
-  const h = await settingsHarness({ running: false, get: () => ({ engine: 'next', components: [
+  const h = await pageHarness({ running: false, get: () => ({ engine: 'next', components: [
     { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] }) });
   h.forms.openCreate();
   const create = h.dialogs.at(-1);
@@ -1657,7 +1264,7 @@ test('the new-instance dialog offers the performance presets and sends the selec
 
 test('a batch from the new-instance dialog keeps the result message of every member', async () => {
   const batches = [];
-  const h = await settingsHarness({ running: false,
+  const h = await pageHarness({ running: false,
     get: () => ({ engine: 'next', components: [
       { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] }),
     post: () => ({ batch_id: 'b1', jobs: [{ id: 'j1', index: 4 }, { id: 'j2', index: 5 }] }),
@@ -1678,7 +1285,7 @@ for (const terminal of ['done', 'failed']) {
     const member = (id, index) => ({ id, index, kind: 'create', batch_id: 'b1', state: 'running', batch_stage: 'queued' });
     const first = member('j1', 4), next = member('j2', 5);
     const result = { ...first, state: terminal, batch_stage: 'active', error: terminal === 'failed' ? { message: 'space' } : undefined };
-    const f = await settingsHarness({ running: false,
+    const f = await pageHarness({ running: false,
       get: () => ({ engine: 'next', components: ['platform-tools', 'emulator', 'system-image'].map(id => ({ id, installed: true })) }),
       post: () => { a.actions.onJob(result); return { batch_id: 'b1', jobs: [first, next] }; },
       onCreateBatch: a.actions.onCreateBatch, notifyJob: a.actions.notifyJob });
@@ -1710,7 +1317,7 @@ test('the new-instance dialog: data disk encryption switch is hidden when unsupp
   const report = () => ({ engine: 'next', components: [
     { id: 'platform-tools', installed: true }, { id: 'emulator', installed: true }, { id: 'system-image', installed: true }] });
   const open = async (option) => {
-    const h = await settingsHarness({ running: false, get: report });
+    const h = await pageHarness({ running: false, get: report });
     h.state.list.engines = [{ kind: 'next', data_encryption_option: option }];
     h.forms.openCreate();
     return { h, create: h.dialogs.at(-1) };
@@ -1740,50 +1347,12 @@ test('the new-instance dialog: data disk encryption switch is hidden when unsupp
   assert.equal(post(h).body.data_encryption, 'encrypted');
 });
 
-test('legacy DPI shows the effective value and is omitted when another setting changes', async () => {
-  for (const dpi_setting of [undefined, 0]) {
-    const h = await settingsHarness({ config: { resolution: 720, dpi_setting } });
-    assert.equal(h.control('s-dpi').value, '240');
-    await h.submit();
-    assert.deepEqual(h.requests, []);
-    h.select('s-orientation', 'portrait');
-    await h.submit();
-    assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { orientation: 'portrait' } }]);
-  }
-});
-
-test('changing resolution sets its default DPI, which can then be overridden', async () => {
-  const h = await settingsHarness({ config: { resolution: 720, dpi_setting: 320, orientation: 'portrait' } });
-  assert.equal(h.control('s-dpi').value, '320');
-  h.select('s-resolution', 1080);
-  assert.equal(h.control('s-dpi').value, '280');
-  assert.equal(h.control('s-orientation').value, 'portrait');
-  h.select('s-dpi', 480);
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { resolution: 1080, dpi: 480 } }]);
-});
-
-test('changing resolution saves a concrete DPI even if it matches the initial effective value', async () => {
-  const h = await settingsHarness({ config: { dpi_setting: 240 } });
-  h.select('s-resolution', 720);
-  assert.equal(h.control('s-dpi').value, '240');
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { resolution: 720, dpi: 240 } }]);
-});
-
-test('changing only DPI leaves the resolution untouched', async () => {
-  const h = await settingsHarness({ config: { dpi_setting: 0 } });
-  h.select('s-dpi', 400);
-  await h.submit();
-  assert.deepEqual(h.requests, [{ method: 'PATCH', path: '/api/instances/3', body: { dpi: 400 } }]);
-});
-
 // A running game import on its card: what is being done and how far, over the picture of an instance that goes on running.
 const importJob = progress => ({ id: 'j20', index: 3, kind: 'import-game', state: 'running', created_at: '2026-12-14T10:00:00Z', progress });
 
 test('a running import card shows what is done and how far, and the instance stays usable', async () => {
   const opened = [];
-  const h = await settingsHarness({ openViewer: i => opened.push(i) });
+  const h = await pageHarness({ openViewer: i => opened.push(i) });
   const inst = { ...h.inst, status: 'online', running: true };
   for (const [progress, text, percent, fill] of [[{ step: 'copy', done: 500, total: 1000 }, '复制游戏数据', '50%', '50.0%'], [{ step: 'install', done: 999, total: 1000 }, '安装应用', '99%', '99.9%'],
     [{ step: 'estimate', done: 0, total: 1000 }, '准备导入', '', ''], [{ step: 'something new', done: 0, total: 1000 }, '正在导入游戏', '', '']]) {
@@ -1807,7 +1376,7 @@ test('a running import card shows what is done and how far, and the instance sta
 });
 
 test('a running import card shows the time left the server gives', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   for (const [remaining, text] of [[180, '剩余约 3 分钟'], [42, '剩余约 42 秒'], [undefined, '']]) {
     h.state.jobs.set('j20', importJob({ step: 'copy', message: '正在导入 example.game（5 / 10 MiB）', done: 500, total: 1000, remaining }));
     assert.equal(h.makeCard({ ...h.inst, status: 'online', running: true }).progLeft.textContent, text);
@@ -1815,7 +1384,7 @@ test('a running import card shows the time left the server gives', async () => {
 });
 
 test('an import card names the step and says how long it will take before anything is copied', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   for (const [progress, says] of [
     [{ step: 'precheck', done: 0, total: 1000 }, ['准备导入', '', '']],
     [{ step: 'estimate', done: 0, total: 1000, estimate: 300 }, ['准备导入', '约需 5 分钟', '']],
@@ -1829,7 +1398,7 @@ test('an import card names the step and says how long it will take before anythi
 });
 
 test('disk-reclaim card counts the whole job even during a nested boot, and never rounds up', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   const inst = { ...h.inst, status: 'starting', boot_progress: 920 };
   const j = { id: 'r1', index: 3, kind: 'disk-reclaim', state: 'running', created_at: '2026-12-14T10:00:00Z' };
   const show = (step, done) => {
@@ -1857,7 +1426,7 @@ test('disk-reclaim card counts the whole job even during a nested boot, and neve
 });
 
 test('create cards show only their own countdown and weighted bar, then hold where the step ends', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   let now = 10000;
   h.context.Date = class extends Date { static now() { return now; } };
   const progress = { step: 'launch', message: '模拟器已拉起（pid 34348）', done: 700, total: 1000,
@@ -1889,7 +1458,7 @@ test('create cards show only their own countdown and weighted bar, then hold whe
 });
 
 test('the state in words counts with the bar of a creation between two reports', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   let now = 10000;
   h.context.Date = class extends Date { static now() { return now; } };
   const c = h.makeCard({ ...h.inst, status: 'creating', create_eta: { end_ms: 20000, total_ms: 20000 } });
@@ -1902,7 +1471,7 @@ test('the state in words counts with the bar of a creation between two reports',
 });
 
 test('failed create cleanup ignores the old instance countdown on both cards', async () => {
-  const h = await settingsHarness();
+  const h = await pageHarness();
   let now = 10000;
   h.context.Date = class extends Date { static now() { return now; } };
   const progress = { step: 'create_stop', done: 320, total: 1000 };

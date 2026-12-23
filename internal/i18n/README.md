@@ -50,7 +50,7 @@ go test ./internal/i18n -run TestCatalog -update -prune   # 同时删掉源码�
 | Mirror 酱 | MirrorChyan |
 | 客体 / 宿主 | guest / host |
 | 首次初始化 | initial setup |
-| 更多操作 | More actions |
+| 更多 | More |
 | 设置 | Settings |
 | 检查更新 / 更新 | Check for updates / Update |
 | 打开管理器 / 退出 | Open manager / Exit |

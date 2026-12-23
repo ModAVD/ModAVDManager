@@ -109,6 +109,7 @@ const dialogs = r => ({
     r.dialogs.push(ctl);
     return ctl;
   },
+  closeDialog: (ctl, then) => { ctl.close(); then(); },
   toast: t => r.toasts.push(t), toastError: e => r.errors.push(e), copyText: noop, openMenu: noop,
 });
 
@@ -564,7 +565,7 @@ const storage = (seen = []) => ({ seen });
 async function panels({ running = null, kept = null } = {}) {
   const r = { dialogs: [], toasts: [], errors: [], fetches: 0, settings: [] };
   const m = await load('panels.js', {
-    'forms.js': { openSettings: (...a) => r.settings.push(a) },
+    'pane.js': { openPane: (...a) => r.settings.push(a) },
     'dom.js': dom,
     'api.js': { api: { get: async path => (path === '/api/page-state' ? { seen: [...kept.seen] } : {}), post: async () => ({}),
       put: async (path, { see = [], unsee = [] }) => { assert.equal(path, '/api/page-state'); kept.seen = [...kept.seen.filter(k => ![...see, ...unsee].includes(k)), ...see].slice(-200); } } },
@@ -1153,7 +1154,8 @@ test('a click on 问题反馈 lands on the newest failure, with why, what to do 
   assert.ok(fix, '调小内存 on the 内存不够 failure');
   assert.match(fix.className, /link-btn/);
   await fix.dispatch('click');
-  assert.deepEqual(p.settings, [[3, 'memory']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(p.settings)), [[{ id: 3, field: 'memory_mb' }]]);
+  assert.equal(d.closed, true, 'the settings are on the page behind it');
   // the other failure has no 调小内存
   const other = all(d.options.body).find(x => x.tagName === 'LI' && /^关机「星铁」/.test(x.textContent));
   assert.ok(!all(other).some(x => x.tagName === 'BUTTON' && x.textContent === '调小内存'));
@@ -1451,10 +1453,11 @@ async function cardPage(calls, starts, context = {}) {
     'api.js': { api: {} },
     'dom.js': dom,
     'land.js': { landscape: () => ({ el: h('svg'), light: noop }) },
-    'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '', fmtMem: () => '', quoted: (_inst, i) => String(i), softwareSetting: noop },
+    'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '', fmtMem: () => '', shortBytes: noop, defaultName: noop, quoted: (_inst, i) => String(i), softwareSetting: noop },
     'actions.js': { start: i => starts.push(i), stop: noop, resumeCreate: noop },
     'ui.js': { openMenu: noop, toast: noop, openDialog: dialog => calls.push(dialog) },
-    'forms.js': { openSettings: noop, openDelete: noop },
+    'delete.js': { openDelete: noop }, 'storage.js': { openStorage: noop }, 'boss-key.js': { openBossKey: noop }, 'model.js': { openModel: noop },
+    'clone.js': { openClone: noop }, 'info.js': { openInfo: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
     'viewer.js': { openViewer: noop, openLogs: noop },
     'panels.js': { openActivity: noop, runCheck: noop },
@@ -1761,10 +1764,10 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
       if (route === '/api/jobs') return Promise.resolve({jobs: []});
       throw Error('unexpected network request ' + route);
     } }, connectEvents: callbacks => { events = callbacks; return {}; } },
-    'cards.js': mocks('initGrid renderGrid act'), 'desk.js': { desk: {}, adopt: noop }, 'pagestate.js': { loadPageState: async () => {} },
+    'cards.js': mocks('initGrid renderGrid act moreOf'), 'desk.js': { desk: {}, adopt: noop }, 'pagestate.js': { loadPageState: async () => {} },
     'arrange.js': mocks('initArrange openLayout'), 'multi.js': mocks('initMulti updateMulti isPicking stopPicking'),
     'bootgate.js': mocks('bootGate bootGateFetch bootGateHint setBootGateOpeners'), 'classic-hint.js': mocks('maybeShowClassicHint'),
-    'forms.js': mocks('openCreate openSettings openDelete'), 'diagnostics.js': mocks('openComponentFetch'),
+    'forms.js': mocks('openCreate'), 'delete.js': mocks('openDelete'), 'pages.js': { PAGES: {} }, 'pane.js': mocks('initPane openPane updatePane'), 'diagnostics.js': mocks('openComponentFetch'),
     'proxy.js': mocks('openProxy'), 'panels.js': mocks('runCheck openFeedback openComponents openActivity renderComponentsChip'),
     'viewer.js': mocks('openViewer openLogs'), 'update.js': mocks('loadUpdate onUpdate renderUpdatePill'),
     'settings-page.js': mocks('openManagerSettings'), 'theme.js': {normalTheme: v => v || 'system', syncTheme: async () => null},
