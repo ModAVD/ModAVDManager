@@ -89,22 +89,6 @@ export function localeView() {
   return view;
 }
 
-// translateStatic translates index.html: the text of elements marked data-t, and the title / placeholder / aria-label /
-// alt attributes that hold Chinese.
-export function translateStatic(root = document) {
-  if (lang() === 'zh-CN') return;
-  for (const el of root.querySelectorAll('[data-t]')) {
-    const key = el.textContent.trim();
-    if (key) el.textContent = t(key);
-  }
-  for (const a of ['title', 'placeholder', 'aria-label', 'alt']) {
-    for (const el of root.querySelectorAll(`[${a}]`)) {
-      const v = el.getAttribute(a);
-      if (/[一-鿿]/.test(v)) el.setAttribute(a, t(v));
-    }
-  }
-}
-
 // ---- dev only: ?mock=… installs the fake back end before the locale is read (app.js used to do it after the imports)
 if (inPage && typeof location !== 'undefined') {
   const params = new URLSearchParams(location.search);

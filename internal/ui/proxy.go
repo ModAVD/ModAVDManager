@@ -57,7 +57,7 @@ func markOf(res *emu.AppProxyResult, online bool, probe func() error) *proxyMark
 		return nil
 	}
 	if res.Applied == "next_boot" {
-		return &proxyMark{Index: res.Index, Tone: "info", Text: "代理改动将在下次冷启动生效"}
+		return &proxyMark{Index: res.Index, Tone: "info", Text: "更改将在下次开机时生效"}
 	}
 	if !res.Enabled || len(res.Apps) == 0 {
 		return nil
@@ -66,32 +66,32 @@ func markOf(res *emu.AppProxyResult, online bool, probe func() error) *proxyMark
 	g := res.Guest
 	switch {
 	case res.Applied == "failed":
-		m.Text = "没生效：" + res.Error
+		m.Text = "设置未生效：" + res.Error
 	case g == nil && res.GuestError != "":
-		m.Tone, m.Text = "warn", "问不到客体里的状态："+res.GuestError
+		m.Tone, m.Text = "warn", "无法读取状态："+res.GuestError
 	case g == nil:
-		m.Text = "客体里没有按应用走代理在跑：名单里的应用现在直连"
+		m.Text = "未运行，名单中的应用正在直接联网"
 		if len(res.Notes) > 0 {
 			m.Text += "（" + strings.Join(res.Notes, "；") + "）"
 		}
 	case !g.Running && g.Rules == appproxy.RulesPartial:
-		m.Text = "客体程序停了，规则还在：名单里的应用现在断网"
+		m.Text = "已意外停止，名单中的应用无法联网"
 	case !g.Running:
-		m.Text = "客体程序没在运行：名单里的应用现在直连"
+		m.Text = "未运行，名单中的应用正在直接联网"
 		if g.Error != "" {
 			m.Text += "（" + g.Error + "）"
 		}
 	case g.Rules == appproxy.RulesFailed:
-		m.Text = "规则挂不上：" + orText(g.RulesError, "原因不明") + "；名单里的应用现在直连"
+		m.Text = "规则添加失败，名单中的应用正在直接联网：" + orText(g.RulesError, "原因未知")
 	case g.Rules == appproxy.RulesPartial:
-		m.Tone, m.Text = "warn", "规则缺了几条，正在补上"
+		m.Tone, m.Text = "warn", "部分规则缺失，正在恢复"
 	case g.Rules != appproxy.RulesOK:
-		m.Text = "规则没挂上：名单里的应用现在直连"
+		m.Text = "规则未生效，名单中的应用正在直接联网"
 	case g.Server.TCP == "failed":
 		if err := probe(); err != nil {
-			m.Text = "代理连不上（名单里的应用现在断网）：" + errs.As(err).Message
+			m.Text = "无法连接代理，名单中的应用无法联网：" + errs.As(err).Message
 		} else {
-			m.Tone, m.Text = "warn", "最近一次经代理的连接没成功："+orText(g.Server.LastError, "原因不明")+"（这台电脑上能连到代理）"
+			m.Tone, m.Text = "warn", "最近一次通过代理的连接失败："+orText(g.Server.LastError, "原因未知")+"（此电脑可以连接代理）"
 		}
 	default:
 		apps := guestApps(g)
@@ -101,7 +101,7 @@ func markOf(res *emu.AppProxyResult, online bool, probe func() error) *proxyMark
 		}
 		m.Tone, m.Text = "ok", "已生效："+apps+arrow+res.Server
 		if g.Server.UDP == "unsupported" {
-			m.Text += "（UDP 不通）"
+			m.Text += "（不支持 UDP）"
 		}
 	}
 	return m
@@ -283,7 +283,7 @@ func (s *server) checkProxies() {
 			cancel()
 			return
 		case err != nil:
-			m = &proxyMark{Index: i, Tone: "warn", Text: "问不到客体里的状态：" + errs.As(err).Message}
+			m = &proxyMark{Index: i, Tone: "warn", Text: "无法读取状态：" + errs.As(err).Message}
 		default:
 			m = markOf(res, true, probeFor(ctx, s.poll, res))
 		}

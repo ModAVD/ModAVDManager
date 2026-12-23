@@ -13,7 +13,7 @@ export class ApiError extends Error {
 
 import { t } from './i18n.js';
 
-const RELOGIN = t('关掉这个窗口，再双击 ModAVD 重新打开');
+const RELOGIN = t('请关闭窗口并重新打开 ModAVD');
 
 export async function request(method, path, body, opt = {}) {
   const init = { method, credentials: 'same-origin', cache: 'no-store', headers: {} };
@@ -29,7 +29,7 @@ export async function request(method, path, body, opt = {}) {
   } catch (e) {
     // a caller's own abort or AbortSignal.timeout(): not "the server is gone"
     if (e && (e.name === 'AbortError' || e.name === 'TimeoutError')) throw e;
-    throw new ApiError(0, 'network', t('连不上 ModAVD 的后台服务'), t('后台可能已经退出。关掉这个窗口，再双击 ModAVD 重新打开'));
+    throw new ApiError(0, 'network', t('无法连接 ModAVD 后台程序'), RELOGIN);
   }
   if (!res.ok) throw await toError(res);
   if (opt.raw) return res;
@@ -39,11 +39,11 @@ export async function request(method, path, body, opt = {}) {
 }
 
 async function toError(res) {
-  if (res.status === 401) return new ApiError(401, 'unauthorized', t('和后台的连接已失效'), RELOGIN);
+  if (res.status === 401) return new ApiError(401, 'unauthorized', t('与 ModAVD 后台程序的连接已断开'), RELOGIN);
   let e = null;
   try { e = (await res.json()).error; } catch { /* not JSON */ }
   return new ApiError(res.status, (e && e.code) || 'http_' + res.status,
-    (e && e.message) || t('请求没有成功（HTTP {status}）', { status: res.status }), e && e.advice, e && e.details);
+    (e && e.message) || t('操作失败（HTTP {status}）', { status: res.status }), e && e.advice, e && e.details);
 }
 
 export const api = {

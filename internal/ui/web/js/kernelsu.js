@@ -36,7 +36,7 @@ export async function openKernelSU(i, action) {
   const purgeBox = !install ? h('input', { type: 'checkbox', id: 'ksu-purge-' + i }) : null;
   const ok = h('button', { class: install ? 'btn btn-primary' : 'btn btn-danger', type: 'submit' },
     icon(install ? 'plus' : 'x'),
-    h('span', { text: install ? t('启用') : t('移除') }));
+    h('span', { text: install ? t('启用') : t('停用') }));
   asking.add(i);
   const body = h('div', { class: 'dlg-body' },
     h('p', { id: desc, class: 'store-q' }, install
@@ -50,7 +50,7 @@ export async function openKernelSU(i, action) {
         : t('恢复原版启动。未勾选清理时，客体内的应用和数据会保留。{how}', { how }),
     })));
   const ctl = openDialog({
-    title: install ? t('启用 KernelSU？') : t('移除 KernelSU？'), cls: 'dlg-store', form: true, desc,
+    title: install ? t('启用 KernelSU？') : t('停用 KernelSU？'), cls: 'dlg-store', form: true, desc,
     // 启用: the issue link in the warning is the body's first focusable; start on 取消 instead (Enter does not enable)
     focus: install ? '.dlg-foot .btn-ghost' : undefined,
     body,
@@ -78,8 +78,8 @@ function needKSUFiles() {
   openComponents('ksu');
   toast({
     tone: 'info',
-    title: t('先导入 KernelSU 组件文件'),
-    text: t('这个目录还没有齐全的 KernelSU 五个文件：在下面下载或导入后，再给实例启用。'),
+    title: t('缺少 KernelSU 组件'),
+    text: t('请先在此处下载或导入组件，然后再启用'),
     timeout: 8000,
   });
 }
@@ -101,7 +101,7 @@ export async function openKernelSUModules(i) {
     listEl.replaceChildren(...mods.map((m) => {
       const title = m.name ? `${m.name} (${m.id})` : m.id;
       const meta = [m.version, m.author].filter(Boolean).join(' · ');
-      const rmBtn = btn('btn btn-ghost btn-sm', [icon('trash'), t('移除')], () => {
+      const rmBtn = btn('btn btn-ghost btn-sm', [icon('trash'), t('卸载')], () => {
         ctl.close();
         A.ksuModuleRemove(i, m.id);
       });
@@ -126,7 +126,7 @@ export async function openKernelSUModules(i) {
     setText(statusNote, t('实例当前关机：可以直接导入模块 .zip（会在后台自动开机刷入并冷启动生效），查看已安装列表需要开机。'));
   }
 
-  const pickBtn = btn('btn btn-primary', [icon('download'), t('导入模块 (.zip)…')], () => input.click());
+  const pickBtn = btn('btn btn-primary', [icon('download'), t('安装模块…')], () => input.click());
   asking.add(i);
   const ctl = openDialog({
     title: t('KernelSU 模块'),

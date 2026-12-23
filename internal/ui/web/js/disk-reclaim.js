@@ -19,10 +19,10 @@ export function openDiskReclaim(i) {
     return;
   }
   const who = quoted(inst, i);
-  const ok = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('disk'), h('span', { text: t('关机并整理') }));
+  const ok = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('disk'), h('span', { text: t('关机并释放空间') }));
   asking.add(i);
   const ctl = openDialog({
-    title: t('要关机整理磁盘吗？'), cls: 'dlg-store', form: true,
+    title: t('释放空间？'), cls: 'dlg-store', form: true,
     body: h('div', { class: 'dlg-body' },
       h('p', { class: 'store-q' },
         tNode(t('{who}正开着。要关机整理，做完按原来的方式开回来。'), { who: h('strong', { text: who }) })),

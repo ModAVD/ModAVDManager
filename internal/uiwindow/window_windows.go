@@ -97,11 +97,12 @@ func Run(args []string) int {
 
 func validTheme(theme string) bool { return theme == "light" || theme == "dark" }
 
+// background is what the window shows before the page is there: --desk of internal/ui/web/tokens.css.
 func background(theme string) application.RGBA {
 	if theme == "dark" {
-		return application.NewRGB(22, 17, 15)
+		return application.NewRGB(21, 17, 15)
 	}
-	return application.NewRGB(246, 241, 235)
+	return application.NewRGB(234, 228, 223)
 }
 
 func windowTheme(theme string) application.Theme {

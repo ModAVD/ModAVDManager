@@ -2,6 +2,7 @@
 
 import { t, comma, stop, gap, quote, cap, enumComma } from './i18n.js';
 import { h, icon, btn, keyed, showError, setText, attr } from './dom.js';
+import { T } from './copy.js';
 import { api } from './api.js';
 import { S, update, subscribe, instance, jobsSorted, ksuOffered, previewEngines } from './store.js';
 import { openDialog } from './ui.js';
@@ -545,8 +546,7 @@ function createFailRow() {
 function fillCreateFailRow(r, inst) {
   setText(r.title, cap(KIND.create) + gap() + quote(label(inst)));
   attr(r.title, 'title', `${inst.name} · ${t('编号 {index}', { index: inst.index })}`);
-  const tip = inst.creation_log ? t('点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 {log}', { log: inst.creation_log })
-    : t('点「重试初始化」再做一次，或在「更多」里删除这台实例');
+  const tip = [inst.creation_error ? T.card.halfDo : T.card.half, inst.creation_log && T.card.log(inst.creation_log)].filter(Boolean).join('\n');
   const sig = (inst.creation_error || '') + tip;
   if (r.sig === sig) return;
   r.sig = sig;

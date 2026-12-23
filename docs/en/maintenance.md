@@ -111,7 +111,7 @@ The Classic Google APIs image omits the Play Store. Five files (Store, Google-si
    - `modavd playstore <i> uninstall`: Disables the Store, removes updates and added files, cold-boots, and restores the placeholder. Uninstall the Store before uninstalling the execution bridge.
    - If installation fails partway and cannot roll back completely, status becomes `partial`; rerun `install` to finish or `uninstall` to remove.
 3. **Uncertified device registration**:
-   - If signing in reports an uncertified device, run `modavd playstore <i> gsfid` online (or **More actions → Copy GSF ID**) to obtain decimal/hex IDs, then register at <https://www.google.com/android/uncertified/>. If `no_gsf_id` is returned, wait 1–2 minutes online and retry.
+   - If signing in reports an uncertified device, run `modavd playstore <i> gsfid` online (or **More actions → Copy the device ID (GSF ID)**) to obtain decimal/hex IDs, then register at <https://www.google.com/android/uncertified/>. If `no_gsf_id` is returned, wait 1–2 minutes online and retry.
    - Games enforcing Play Integrity usually fail because the image is a `userdebug` build with test keys.
 
 ## KernelSU (experimental)

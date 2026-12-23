@@ -37,7 +37,7 @@ test('a running instance is asked first, then shut down and brought back', () =>
   p.open(3);
   assert.equal(p.posts.length, 0);
   const d = p.dialogs[0];
-  assert.equal(d.options.title, '要关机整理磁盘吗？');
+  assert.equal(d.options.title, '释放空间？');
   const text = JSON.stringify(d.options.body);
   assert.match(text, /要关机整理，做完按原来的方式开回来/);
   assert.match(text, /「明日方舟」正开着/);

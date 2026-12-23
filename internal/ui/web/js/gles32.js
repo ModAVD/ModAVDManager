@@ -24,10 +24,10 @@ export function openGLES32(i, action) {
   const how = inst.running
     ? t('它正开着：会先关机，做完按原来的方式开回来。')
     : t('它现在关着：会在后台开机，做完再关上。');
-  const ok = h('button', { class: 'btn btn-primary', type: 'submit' }, icon(on ? 'plus' : 'x'), h('span', { text: on ? t('开启') : t('关闭') }));
+  const ok = h('button', { class: 'btn btn-primary', type: 'submit' }, icon(on ? 'plus' : 'x'), h('span', { text: on ? t('更改为 3.2') : t('恢复为 3.1') }));
   asking.add(i);
   const ctl = openDialog({
-    title: on ? t('开启「报告 GLES 3.2」？') : t('关闭「报告 GLES 3.2」？'), cls: 'dlg-store', form: true, desc,
+    title: t('更改 OpenGL ES 版本？'), cls: 'dlg-store', form: true, desc,
     body: h('div', { class: 'dlg-body' },
       h('p', { id: desc, class: 'store-q' }, on
         ? tNode(t('让{who}把 OpenGL ES 版本报成 3.2（原来是 3.1），Google Play 就不会再把要求 GLES 3.2 的游戏判成不兼容。'), { who: h('strong', { text: who }) })

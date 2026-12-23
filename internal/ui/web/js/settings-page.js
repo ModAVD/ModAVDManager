@@ -1,10 +1,14 @@
 import { t, localeView, setPreference } from './i18n.js';
-import { h, icon, btn, setText, showError } from './dom.js';
+import { h, icon, btn, setText, attr, showError } from './dom.js';
 import { fmtBytes, label } from './format.js';
 import { S, subscribe, instance } from './store.js';
 import { openDialog } from './ui.js';
 import { api } from './api.js';
 import { createUpdatePanel } from './update.js';
+import { T } from './copy.js';
+import { fold } from './fold.js';
+import { DEFAULT, PRESETS, GRID, byId, ofHex } from './palette.js';
+import { paint, currentColor, chip, onPaint } from './paint.js';
 
 function languageSelect(error) {
   const locale = localeView();
@@ -58,6 +62,67 @@ function bootCountRow(error) {
       h('div', { class: 'f-hint', id: 'boot-count-h' },
         t('开机后上报 ModAVD 和安卓版本、数据盘是否加密、系统和架构、显卡厂商、开机结果，同样的情况每月最多一次。'),
         h('a', { href: privacy, target: '_blank', rel: 'noopener noreferrer', text: t('隐私说明') })))];
+}
+
+// 颜色: what is picked is on the page at once and saved for this Windows user; nothing to confirm. The answer: {el, dispose}.
+function colorSection(error) {
+  const now = h('span', { class: 'sec-now' });
+  const code = h('input', { class: 'input', maxlength: '7', spellcheck: 'false', autocomplete: 'off', placeholder: '#2F6FDE', 'aria-label': T.pal.code });
+  const all = [];
+  const tints = []; // a swatch shows what its colour looks like in the theme that is on
+  const show = () => {
+    const { id } = currentColor();
+    setText(now, T.pal[id] || T.pal.own);
+    for (const row of all) {
+      const on = row.find((b) => b.dataset.v === id);
+      for (const b of row) {
+        attr(b, 'aria-checked', b === on);
+        b.tabIndex = b === (on || row[0]) ? 0 : -1; // one stop per row for Tab, the arrows go on from there
+      }
+    }
+  };
+  const pick = (id) => {
+    paint(id);
+    show();
+    error.hidden = true;
+    api.put('/api/theme', { color: id === DEFAULT ? '' : id }).catch((e) => showError(error, e));
+  };
+  const swatches = (colors, name, cls, title) => {
+    const row = colors.map((p, i) => {
+      const b = btn('', icon('check'), () => { code.value = ''; pick(p.id); }, { role: 'radio', title: name(p, i), 'aria-label': name(p, i), 'data-v': p.id });
+      tints.push(() => {
+        const { fill, tick } = chip(p);
+        b.style.background = fill;
+        b.style.color = tick;
+      });
+      return b;
+    });
+    all.push(row);
+    return h('div', { class: cls, role: 'radiogroup', 'aria-label': title,
+      onkeydown: (e) => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const next = row[(row.indexOf(document.activeElement) + step + row.length) % row.length];
+        next.click();
+        next.focus();
+      } }, row);
+  };
+  const strengths = [T.pal.vivid, T.pal.soft, T.pal.plain];
+  code.addEventListener('input', () => { const p = ofHex(code.value); if (p) pick(p.id); });
+  const dropper = typeof EyeDropper === 'function' && btn('btn btn-secondary', [icon('drop'), T.pal.pick], async () => {
+    let got;
+    try { got = await new EyeDropper().open(); } catch { return; } // Escape: nothing picked
+    code.value = got.sRGBHex.toUpperCase();
+    pick(byId(code.value).id);
+  });
+  const more = fold('color-more', [T.pal.more], swatches(GRID, (_, i) => strengths[Math.floor(i / 12)](i % 12 + 1), 'swatches more', T.pal.more), h('div', { class: 'swatch-row' }, code, dropper));
+  const el = section('manager-color', T.pal.title, swatches(PRESETS, (p) => T.pal[p.id], 'swatches', T.pal.title), more.el);
+  el.firstElementChild.append(now);
+  show();
+  const tint = () => { for (const fn of tints) fn(); };
+  tint();
+  return { el, dispose: onPaint(tint) };
 }
 
 function section(id, title, ...children) {
@@ -125,8 +190,9 @@ export function openManagerSettings(target) {
     h('span', { class: 'f-label', text: t('根目录') }), h('div', { class: 'f-ctl upd-inline upd-root' }, path, folder),
     h('span', { class: 'f-label', text: t('存储') }), h('div', { class: 'f-ctl' }, measure),
     bootCountRow(error)), error, usageError, usage);
+  const color = colorSection(error);
   const ctl = openDialog({ title: t('设置'), cls: 'dlg-check dlg-manager-settings', light: true,
-    body: h('div', { class: 'dlg-body' }, updates, sources, general) });
+    body: h('div', { class: 'dlg-body' }, updates, sources, color.el, general) });
 
   function go(target) {
     if (target !== 'update') return;
@@ -142,7 +208,7 @@ export function openManagerSettings(target) {
     folder.disabled = !root;
   };
   const unsubscribe = subscribe(render);
-  ctl.onClose.push(() => { scan?.abort(); unsubscribe(); update.dispose(); current = null; });
+  ctl.onClose.push(() => { scan?.abort(); unsubscribe(); update.dispose(); color.dispose(); current = null; });
   render();
   go(target);
   update.check();

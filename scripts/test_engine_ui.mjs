@@ -9,6 +9,9 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 const base = new URL('../internal/ui/web/js/', import.meta.url);
+// every look at it is a second later, so no click counts as the second one of a double click (cards.js SETTLE_MS)
+const slowClock = () => { let at = 0; return { now: () => (at += 1000) }; };
+
 const noop = () => {};
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 const turns = async (n = 8) => { for (let k = 0; k < n; k++) await turn(); };
@@ -39,6 +42,7 @@ class Element {
       },
       add: (name) => this.classList.toggle(name, true),
       remove: (name) => this.classList.toggle(name, false),
+      contains: (name) => this.className.split(' ').includes(name),
     };
   }
   append(...kids) {
@@ -108,7 +112,7 @@ const dom = {
 // A real module runs as a script in the shared context: its import lines become local bindings of what the
 // dependencies put there, and its exports are put back on the context (test_compact_format.mjs's moduleBody way).
 // The wrapper is async because i18n.js has a top-level await.
-const extraExports = { 'cards.js': ['makeCard', 'updateCard', 'menuItems'] };
+const extraExports = { 'cards.js': ['makeCard', 'updateCard'] };
 const importLine = /^import\s+(?:([^;]*?)\s+from\s+)?['"]\.\/([^'"]+)['"];?[ \t\r]*$/gm;
 const exportNames = (text) => [...text.matchAll(/^export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]);
 function importBinding(clause, file) {
@@ -123,7 +127,7 @@ function importBinding(clause, file) {
 }
 
 async function load(entry, stubs, extra = {}) {
-  const ctx = vm.createContext({ requestAnimationFrame: noop, setInterval: noop, setTimeout, clearTimeout,
+  const ctx = vm.createContext({ performance: slowClock(), requestAnimationFrame: noop, setInterval: noop, setTimeout, clearTimeout,
     addEventListener: noop, FormData, File, URLSearchParams, console, ...extra });
   const cache = new Map();
   async function get(name) {
@@ -341,7 +345,7 @@ test('new engine itself missing or not ours: the form says to update the package
   assert.equal(c.posts.length, 0, 'no create request');
   const note = all(c.dlg.form).find((x) => x.className === 'form-error');
   assert.equal(note.hidden, false);
-  assert.match(note.textContent, /重新安装或更新 ModAVD 整包/);
+  assert.match(note.textContent, /重新安装或更新 ModAVD/);
   const dl = all(note).find((x) => x.tagName === 'BUTTON');
   assert.ok(dl);
   assert.equal(dl.hidden, true, 'no download entry for the engine itself');
@@ -362,9 +366,9 @@ test('manual SDK hosts explain how to install missing files on create and boot',
 
     const check = CHECK({ nextReady: false, nextMissing: [id] });
     const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check, manualAdvice: advice });
-    assert.equal(n.c.primary.dataset.mode, 'blocked');
-    assert.ok(n.c.primary.title.includes(advice));
-    n.c.primary.dispatch('click');
+    assert.equal(n.c.acts.power, 'gate');
+    assert.ok(tip(n.c.power).includes(advice));
+    n.c.power.dispatch('click');
     await turns();
     assert.deepEqual(n.fetches, []);
     assert.deepEqual(n.posts, []);
@@ -506,6 +510,8 @@ test('an edit after the answer drops the pending choice: the next 新建 reads t
 
 // ---- the card's engine marks (cards.js)
 
+const UNKNOWN_ENGINE = '无法识别此实例的系统版本';
+
 async function card(inst, { preview = true, caps, check, manualAdvice, get, migration = null, engines = migration ? [NEXT] : undefined } = {}) {
   const posts = [];
   const opened = [];
@@ -514,6 +520,7 @@ async function card(inst, { preview = true, caps, check, manualAdvice, get, migr
   const toasts = [];
   const dialogs = [];
   const imports = [];
+  const activity = [];
   const m = await load('cards.js', {
     'api.js': { api: {
       get: async (path) => {
@@ -534,12 +541,12 @@ async function card(inst, { preview = true, caps, check, manualAdvice, get, migr
       },
     } },
     'dom.js': dom,
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'stripInst', 'pct', 'cfgText', 'quoted', 'defaultName', 'uptime', 'dur', 'diskCompactText', 'diskReclaimText', 'playStoreText', 'ksuText', 'gles32Text'].map((k) => [k, (x) => typeof x === 'string' ? x : ''])),
+    'land.js': { landscape: () => ({ el: h('svg', { class: 'land' }), light: noop }) },
     'ui.js': { toast: (o) => toasts.push(o), toastError: noop, copyText: noop, openMenu: noop, openDialog: (o) => { dialogs.push(o); return { close: noop }; } },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: () => null },
     'viewer.js': { openViewer: noop, openLogs: noop },
-    'panels.js': { openActivity: noop, runCheck: noop },
+    'panels.js': { openActivity: (job, inst) => activity.push([job, inst]), runCheck: noop },
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: noop, openKernelSUModules: noop },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
@@ -561,74 +568,63 @@ async function card(inst, { preview = true, caps, check, manualAdvice, get, migr
   m.mod.initGrid(h('div'));
   const c = m.mod.makeCard(3);
   m.mod.updateCard(c, full);
-  return { ...m, c, inst: full, posts, opened, fetches, gets, toasts, dialogs, imports };
+  const menuItems = m.ns('card-menu.js').menuItems;
+  const labels = () => menuItems({ acts: {}, i: 3, inst: full }).filter(Boolean).map((x) => x.label);
+  return { ...m, c, inst: full, menuItems, labels, posts, opened, fetches, gets, toasts, dialogs, imports, activity };
 }
 
-const tline = (c) => all(c.el).find((x) => x.className === 'card-tline');
+const marksOf = (c) => all(c.el).find((x) => x.className === 'marks');
+const shownMarks = (c) => marksOf(c).childNodes.filter((x) => !x.hidden);
+const off = (b) => b.getAttribute('aria-disabled') === 'true';
+const tip = (b) => b.getAttribute('title');
 
-test('a classic card shows the Android version 14 in the same place, with hover text', async () => {
+test('a classic card is marked 14 after its name, with hover text; the order of the marks is fixed', async () => {
   const { c } = await card({});
-  assert.deepEqual(tline(c).childNodes, [c.title, c.nmark, c.umark, c.pmark, c.kmark, c.hmark, c.adbTag]);
-  assert.equal(c.nmark.hidden, false);
-  assert.equal(c.umark.hidden, true);
+  assert.deepEqual(all(c.el).find((x) => x.className === 'card-who').childNodes, [c.title, marksOf(c)]);
+  assert.deepEqual(marksOf(c).childNodes, [c.pmark, c.nmark, c.umark, c.kmark, c.hmark, c.adbTag]);
+  assert.deepEqual(shownMarks(c), [c.nmark]);
+  assert.equal(c.nmark.className, 'mk');
   assert.equal(c.nmark.textContent, '14');
-  assert.equal(c.nmark.getAttribute('title'), 'Android 14');
-  assert.equal(c.nmark.getAttribute('aria-label'), 'Android 14');
-});
-
-test('preview off: a classic card has no version mark and its title line is unchanged', async () => {
-  const { c } = await card({}, { preview: false });
-  assert.deepEqual(tline(c).childNodes, [c.title, c.pmark, c.kmark, c.hmark, c.adbTag]);
-  assert.equal(c.nmark.hidden, true);
-  assert.equal(c.umark.hidden, true);
-});
-
-test('the new engine shows 17 in the title line, with hover text', async () => {
-  const { c } = await card({ engine: 'next' }, { caps: NEXT });
-  assert.deepEqual(tline(c).childNodes, [c.title, c.nmark, c.umark, c.pmark, c.kmark, c.hmark, c.adbTag]);
-  assert.equal(c.nmark.hidden, false);
-  assert.equal(c.umark.hidden, true);
-  assert.equal(c.nmark.className, 'nmark');
   assert.equal(c.nmark.getAttribute('role'), 'img');
-  assert.equal(c.nmark.getAttribute('title'), 'Android 17 · 新引擎（预览）');
-  assert.equal(c.nmark.getAttribute('aria-label'), 'Android 17 · 新引擎（预览）');
-  assert.equal(c.nmark.textContent, '17');
+  assert.equal(tip(c.nmark), '安卓 14');
+  assert.equal(c.nmark.getAttribute('aria-label'), '安卓 14');
 });
 
-test('the version comes from the image API level when the instance has one, else from the engine', async () => {
-  const { c, mod } = await card({ engine: 'next', api_level: 35 }, { caps: NEXT });
-  assert.equal(c.nmark.textContent, '15');
-  assert.equal(c.nmark.getAttribute('title'), 'Android 15 · 新引擎（预览）');
-  for (const [inst, want] of [
-    [{ api_level: 34 }, 14], [{ api_level: 35 }, 15], [{ api_level: 36 }, 16], [{ api_level: 37 }, 17],
-    [{ api_level: '37' }, 17], [{}, 14], [{ engine: 'next' }, 17],
-    [{ api_level: 99 }, 14], [{ engine: 'next', api_level: 99 }, 17], [{ engine: 'next', api_level: null }, 17],
-  ]) assert.equal(mod.androidVersion(inst), want, JSON.stringify(inst));
+test('preview off: a classic card has no version mark', async () => {
+  const { c } = await card({}, { preview: false });
+  assert.deepEqual(shownMarks(c), []);
 });
 
-test('one digit mode shows 4 and 7; the default is two digits', async () => {
-  const { mod } = await card({});
-  assert.equal(mod.ANDROID_BADGE_DIGITS, 2);
-  assert.equal(mod.androidBadgeText({}, 1), '4');
-  assert.equal(mod.androidBadgeText({ engine: 'next' }, 1), '7');
-  assert.equal(mod.androidBadgeText({}, 2), '14');
-  assert.equal(mod.androidBadgeText({ engine: 'next' }), '17');
+test('the new engine is what every new instance has: its card carries no version mark', async () => {
+  const { c } = await card({ engine: 'next' }, { caps: NEXT });
+  assert.deepEqual(shownMarks(c), []);
 });
 
-test('an engine value this version does not know gets the 引擎不明 mark', async () => {
+test('the version mark follows the engine, not the image API level', async () => {
+  for (const api_level of [34, 35, 36, 37, '37', 99, null]) {
+    const next = await card({ engine: 'next', api_level }, { caps: NEXT });
+    assert.deepEqual(shownMarks(next.c), [], `next ${api_level}`);
+    const classic = await card({ api_level });
+    assert.deepEqual(shownMarks(classic.c), [classic.c.nmark], `classic ${api_level}`);
+    assert.equal(classic.c.nmark.textContent, '14');
+  }
+});
+
+test('an engine value this version does not know gets the question mark, not a version', async () => {
   for (const engineValue of ['unknown', 'bogus']) {
     const { c } = await card({ engine: engineValue }, { caps: UNKNOWN_CAPS });
-    assert.equal(c.nmark.hidden, true, engineValue);
-    assert.equal(c.umark.hidden, false, engineValue);
-    assert.equal(c.umark.getAttribute('title'), '引擎不明');
-    assert.equal(c.umark.getAttribute('aria-label'), '引擎不明');
+    assert.deepEqual(shownMarks(c), [c.umark], engineValue);
+    assert.equal(tip(c.umark), UNKNOWN_ENGINE);
+    assert.equal(c.umark.getAttribute('aria-label'), UNKNOWN_ENGINE);
     assert.equal(c.umark.childNodes[0].getAttribute('data-icon'), 'unknown');
   }
 });
 
 test('preview off: even an engine value adds no mark', async () => {
-  const { c } = await card({ engine: 'next' }, { preview: false, caps: NEXT });
-  assert.deepEqual(tline(c).childNodes, [c.title, c.pmark, c.kmark, c.hmark, c.adbTag]);
+  for (const engine of ['next', 'bogus']) {
+    const { c } = await card({ engine }, { preview: false, caps: NEXT });
+    assert.deepEqual(shownMarks(c), [], engine);
+  }
 });
 
 // ---- the menu: only what the engine can do (cards.js)
@@ -644,7 +640,7 @@ async function menu(inst, { preview = true, caps, get } = {}) {
   const m = await card(inst, { preview, caps, get });
   m.S.components = { kernelsu: { install_supported: true, ready: true } };
   m.S.list.keymap_supported = true;
-  const items = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean);
+  const items = m.menuItems({ acts: {}, i: 3, inst: m.inst }).filter(Boolean);
   const labels = items.map((x) => x.label);
   return { ...m, items, labels, named: (label) => items.find((x) => x.label === label) };
 }
@@ -655,20 +651,20 @@ test('the Play image menu offers offline compaction and clone without store tran
   const off = await menu({ ...inst, status: 'offline', running: false }, { caps });
   const on = await menu({ ...inst, status: 'online', running: true }, { caps });
   assert.equal(off.named('复制实例').disabled, false);
-  assert.equal(off.named('整理磁盘').disabled, false);
-  assert.match(off.named('整理磁盘').title, /回收/);
+  assert.equal(off.named('释放空间').disabled, false);
+  assert.match(off.named('释放空间').title, /回收/);
   // a running instance is offered too now: the reclaim shuts it down and starts it again
-  assert.equal(on.named('整理磁盘').disabled, false);
-  for (const label of ['补全 Google Play 商店…', '移除 Google Play 商店…', '启用 KernelSU（实验）…',
-    '恢复更新前的执行桥', '开启报告 GLES 3.2（实验）…', '按应用走代理…']) {
+  assert.equal(on.named('释放空间').disabled, false);
+  for (const label of ['安装 Play 商店', '卸载 Play 商店', '启用 KernelSU',
+    '恢复执行桥', 'OpenGL ES 更改为 3.2', '应用代理']) {
     assert.equal(off.labels.includes(label), false, label);
     assert.equal(on.labels.includes(label), false, label);
   }
   for (const m of [off, on]) {
-    assert.equal(m.named('按键映射…')?.disabled, false);
-    assert.equal(m.labels.indexOf('按键映射…'), m.labels.indexOf('设置…') + 1);
+    assert.equal(m.named('按键映射')?.disabled, false);
+    assert.equal(m.labels.indexOf('按键映射'), m.labels.indexOf('设置') + 1);
     m.S.list.keymap_supported = false;
-    assert.ok(!m.mod.menuItems({ i: 3, inst: m.inst }).some(x => x?.label === '按键映射…'));
+    assert.ok(!m.menuItems({ acts: {}, i: 3, inst: m.inst }).some(x => x?.label === '按键映射'));
   }
 });
 
@@ -680,13 +676,13 @@ test('keymap management falls back to the previous menu flag only for older engi
     [{ ...UNKNOWN_CAPS, keymap_manage: true }, false],
   ]) {
     const m = await menu({ status: 'offline', running: false }, { caps });
-    assert.equal(m.labels.includes('按键映射…'), shown);
+    assert.equal(m.labels.includes('按键映射'), shown);
   }
 });
 
 test('only next offers app root and asks about both risks before enabling it', async () => {
-  const entry = '允许给应用 root…';
-  const statusEntry = '查看 KernelSU 管理应用状态';
+  const entry = '允许应用申请 root 权限';
+  const statusEntry = '检查 KernelSU 应用';
   const classic = await menu({});
   assert.equal(classic.named(entry), undefined);
   assert.equal(classic.named(statusEntry), undefined);
@@ -696,41 +692,40 @@ test('only next offers app root and asks about both risks before enabling it', a
   m.named(entry).run();
   assert.equal(m.posts.length, 0);
   const d = m.dialogs[0];
-  assert.match(d.body.textContent, /读写整台实例的数据/);
-  assert.match(d.body.textContent, /游戏可能查到.*KernelSU/);
+  assert.match(d.body.textContent, /可以读取和修改此实例中的全部数据/);
+  assert.match(d.body.textContent, /KernelSU 应用.*选择要授权的应用/);
   await d.onSubmit();
   assert.deepEqual(m.posts, [{ path: '/api/instances/3/app-root', body: { enabled: true } }]);
   const on = await show({ enabled: true });
-  const off = on.named('关闭「允许给应用 root」…');
+  const off = on.named('收回 root 权限');
   off.run();
-  assert.match(on.dialogs[0].body.textContent, /清除.*重启/);
+  assert.match(on.dialogs[0].body.textContent, /将收回已授予的全部 root 权限/);
   // The status entry reports what the backend says, including "unknown" when adb could not answer.
-  for (const [installed, text] of [[true, '管理应用已安装'], [false, '管理应用未安装'], [undefined, '暂时无法确认管理应用是否安装']]) {
+  for (const [installed, text] of [[true, 'KernelSU 应用已安装'], [false, 'KernelSU 应用未安装'], [undefined, '无法确认 KernelSU 应用是否已安装']]) {
     const q = await show({ enabled: false }, async () => ({ manager_installed: installed }));
     await q.named(statusEntry).run();
     assert.deepEqual(q.gets, ['/api/instances/3/app-root']);
-    assert.equal(q.toasts.at(-1).text, text);
+    assert.equal(q.toasts.at(-1).title, text);
   }
   // An unreadable state file keeps the real grants: no switch-off that can only fail.
   const bad = await show({ enabled: true, unreadable: true });
-  assert.equal(bad.named('关闭「允许给应用 root」…'), undefined);
-  assert.equal(bad.named('应用 root').disabled, true);
-  assert.match(bad.named('应用 root').hint, /读不出/);
+  assert.equal(bad.named('收回 root 权限'), undefined);
+  assert.equal(bad.named(entry).disabled, true);
+  assert.match(bad.named(entry).hint, /无法读取配置文件，当前授权保持不变/);
   const pending = await show({ cleanup_pending: true, settings_invalid: true });
-  assert.equal(pending.named(entry), undefined);
-  assert.equal(pending.named('应用 root').disabled, true);
-  assert.match(pending.named('应用 root').hint, /待撤销.*不能自动清理/);
-  assert.match(pending.named('应用 root').title, /next_app_root/);
+  assert.equal(pending.named(entry).disabled, true);
+  assert.match(pending.named(entry).hint, /无法自动收回授权/);
+  assert.match(pending.named(entry).title, /next_app_root/);
   const invalid = await show({ settings_invalid: true });
-  assert.match(invalid.named('应用 root').hint, /授权保持原样/);
+  assert.match(invalid.named(entry).hint, /当前授权保持不变/);
 });
 
 test('the classic menu keeps every item (no caps, preview on or off)', async () => {
   for (const preview of [true, false]) {
     const off = await menu({ status: 'offline', running: false, bridge: 'off' }, { preview });
-    assert.equal(off.named('补全 Google Play 商店…').disabled, true);
+    assert.equal(off.named('安装 Play 商店').disabled, true);
     const m = await menu({ status: 'offline', running: false, bridge: 'installed' }, { preview });
-    for (const kept of ['补全 Google Play 商店…', '启用 KernelSU（实验）…', '开启报告 GLES 3.2（实验）…', '整理磁盘', '按键映射…', '设置…']) {
+    for (const kept of ['安装 Play 商店', '启用 KernelSU', 'OpenGL ES 更改为 3.2', '释放空间', '按键映射', '设置']) {
       assert.ok(m.labels.includes(kept), `${kept} (preview ${preview})`);
     }
   }
@@ -738,24 +733,28 @@ test('the classic menu keeps every item (no caps, preview on or off)', async () 
 
 test('an engine this version does not know offers nothing that would change it', async () => {
   const m = await menu({ status: 'offline', running: false, engine: 'bogus' }, { caps: UNKNOWN_CAPS });
-  for (const gone of ['设置…', '按应用走代理…', '复制实例', '补全 Google Play 商店…', '启用 KernelSU（实验）…', '整理磁盘']) {
+  for (const gone of ['设置', '应用代理', '复制实例', '安装 Play 商店', '启用 KernelSU', '释放空间']) {
     assert.equal(m.labels.includes(gone), false, gone);
   }
-  for (const kept of ['强制关机', '查看日志', '打开目录', '删除…']) assert.ok(m.labels.includes(kept), kept);
+  for (const kept of ['强制关机', '查看日志', '打开文件夹', '删除']) assert.ok(m.labels.includes(kept), kept);
 });
 
-// ---- the primary button, the screen and the list row: the same judgment as the menu (cards.js)
+// ---- the power button, the screen and the list row: the same judgment as the menu (cards.js, cardlook.js)
 
 test('an offline instance of an unknown engine: the card screen and the list 开机 send nothing', async () => {
   const m = await card({ engine: 'bogus' }, { caps: UNKNOWN_CAPS });
-  assert.equal(m.c.primary.dataset.mode, 'start');
-  assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
-  assert.equal(m.c.primary.title, '引擎不明');
+  assert.equal(m.c.power.textContent, '开机');
+  assert.equal(off(m.c.power), true);
+  assert.equal(tip(m.c.power), UNKNOWN_ENGINE);
   assert.equal(m.c.screen.getAttribute('tabindex'), null);
-  assert.equal(m.c.screen.getAttribute('aria-disabled'), 'true');
-  assert.equal(m.c.screen.getAttribute('aria-label'), '开机 · 引擎不明');
+  assert.equal(off(m.c.screen), true);
+  assert.equal(m.c.screen.getAttribute('aria-label'), '「emu-3」，已关机，' + UNKNOWN_ENGINE);
+  assert.equal(tip(m.c.screen), UNKNOWN_ENGINE);
+  m.c.screen.dispatch('click');
   m.mod.setView('list'); // the list row's 开机 is the same button
-  m.c.primary.dispatch('click');
+  m.mod.updateCard(m.c, m.inst);
+  assert.equal(off(m.c.power), true);
+  m.c.power.dispatch('click');
   m.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(m.posts, []);
@@ -763,62 +762,67 @@ test('an offline instance of an unknown engine: the card screen and the list 开
 
 test('a new-engine instance whose back end says it cannot boot yet: 开机 is unavailable', async () => {
   const m = await card({ engine: 'next' }, { caps: NEXT_CAPS });
-  assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
-  assert.equal(m.c.primary.title, '这个引擎这一版还不能开机');
+  assert.equal(off(m.c.power), true);
+  assert.equal(tip(m.c.power), '当前版本不支持此操作');
   m.c.screen.dispatch('click');
-  m.c.primary.dispatch('click');
+  m.c.power.dispatch('click');
   await turns();
   assert.deepEqual(m.posts, []);
 });
 
 test('开机 follows the back end capability, not the engine name', async () => {
   const m = await card({ engine: 'next' }, { caps: { ...NEXT_CAPS, boot: true } });
-  assert.equal(m.c.primary.getAttribute('aria-disabled'), null);
+  assert.equal(off(m.c.power), false);
   m.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
 });
 
-test('a failed setup of an unknown engine: 重试初始化 is unavailable and sends nothing', async () => {
+test('an unfinished creation of an unknown engine: 继续新建 is unavailable and sends nothing', async () => {
   const m = await card({ engine: 'bogus', status: 'create_failed', running: false, initialized: false }, { caps: UNKNOWN_CAPS });
-  assert.equal(m.c.primary.dataset.mode, 'resume');
-  assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
-  assert.equal(m.c.primary.title, '引擎不明');
+  assert.equal(m.c.power.textContent, '继续新建');
+  assert.equal(off(m.c.power), true);
+  assert.equal(tip(m.c.power), UNKNOWN_ENGINE);
   // the screen still opens the failure details (that stays), but it is no resume
   assert.equal(m.c.screen.getAttribute('tabindex'), '0');
-  assert.equal(m.c.screen.getAttribute('aria-label'), '新建失败 · 查看详情');
-  const labels = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).map((x) => x.label);
-  assert.equal(labels.includes('重试初始化'), false);
-  m.c.primary.dispatch('click');
+  assert.equal(m.c.acts.screen, 'failure');
+  assert.equal(m.c.screen.getAttribute('aria-label'), '「emu-3」，新建未完成，查看原因');
+  assert.equal(m.labels().some((x) => /继续新建|重试初始化/.test(x)), false);
+  m.c.power.dispatch('click');
   m.c.screen.dispatch('click');
+  await turns();
+  assert.deepEqual(m.posts, []);
+  assert.deepEqual(m.activity, [[null, 3]], 'the click on the screen led to the details');
+});
+
+test('a failed boot of an unknown engine offers no boot, on the card or in 更多', async () => {
+  const m = await card({ engine: 'bogus' }, { caps: UNKNOWN_CAPS });
+  m.S.jobs.set('j9', { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z' });
+  m.mod.updateCard(m.c, m.inst);
+  assert.equal(m.labels().includes('开机'), false);
+  assert.equal(m.c.power.textContent, '重新开机');
+  assert.equal(off(m.c.power), true);
+  assert.equal(tip(m.c.power), UNKNOWN_ENGINE);
+  m.c.power.dispatch('click');
   await turns();
   assert.deepEqual(m.posts, []);
 });
 
-test('a failed boot of an unknown engine offers no 开机 in 更多 either', async () => {
-  const m = await card({ engine: 'bogus' }, { caps: UNKNOWN_CAPS });
-  m.S.jobs.set('j9', { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z' });
-  m.mod.updateCard(m.c, m.inst);
-  const labels = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).map((x) => x.label);
-  assert.equal(labels.includes('开机'), false);
-  assert.equal(m.c.primary.getAttribute('aria-disabled'), 'true');
-});
-
-test('a classic instance keeps 开机 from the screen and 重试初始化 from the menu', async () => {
+test('a classic instance keeps 开机 from the screen and 继续新建 from the button', async () => {
   const m = await card({});
-  assert.equal(m.c.primary.dataset.mode, 'start');
-  assert.equal(m.c.primary.getAttribute('aria-disabled'), null);
-  assert.equal(m.c.primary.title, '');
+  assert.equal(m.c.power.textContent, '开机');
+  assert.equal(off(m.c.power), false);
+  assert.equal(tip(m.c.power), null);
   m.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
 
   const f = await card({ status: 'create_failed', running: false, initialized: false });
-  assert.equal(f.c.primary.dataset.mode, 'resume');
-  assert.equal(f.c.primary.getAttribute('aria-disabled'), null);
-  const labels = f.mod.menuItems({ i: 3, inst: f.inst }).filter(Boolean).map((x) => x.label);
-  assert.ok(labels.includes('重试初始化'));
-  f.c.primary.dispatch('click');
+  assert.equal(f.c.power.textContent, '继续新建');
+  assert.equal(off(f.c.power), false);
+  // the button of the card is the one place for it: 更多 does not repeat it
+  assert.equal(f.labels().some((x) => /继续新建|重试初始化/.test(x)), false);
+  f.c.power.dispatch('click');
   await turns();
   assert.deepEqual(f.posts.map((p) => p.path), ['/api/instances/3/resume']);
 });
@@ -847,17 +851,18 @@ const BOOT_CAPS = { ...NEXT_CAPS, boot: true };
 test('API 37 complete, API 34 missing: the new engine starts, the classic instance is told its image is gone', async () => {
   const check = CHECK({ classicReady: false, classicMissing: ['system-image'] });
   const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
-  assert.equal(n.c.primary.dataset.mode, 'start');
-  assert.equal(n.c.primary.getAttribute('aria-disabled'), null);
+  assert.equal(n.c.acts.power, 'start');
+  assert.equal(off(n.c.power), false);
   n.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(n.posts.map((p) => p.path), ['/api/instances/3/start']);
 
   const c = await card({}, { check });
-  assert.equal(c.c.primary.dataset.mode, 'blocked');
-  assert.match(c.c.primary.title, /安卓 14 镜像缺失，已不再提供下载/);
-  c.mod.setView('list'); // the list row's 开机 is the same button and the same gate
-  c.c.primary.dispatch('click');
+  assert.equal(c.c.acts.power, 'gate');
+  assert.match(tip(c.c.power), /缺少安卓 14 系统镜像，此镜像已不再提供下载/);
+  c.mod.setView('list'); // the list row's button is the same one, with the same gate
+  c.mod.updateCard(c.c, c.inst);
+  c.c.power.dispatch('click');
   await turns();
   assert.deepEqual(c.posts, []);
   assert.deepEqual(c.opened, ['components']);
@@ -867,24 +872,33 @@ test('API 37 complete, API 34 missing: the new engine starts, the classic instan
 test('a retired Android 17 instance cannot start even with a complete Play image', async () => {
   const legacy = await card({ engine: 'next', legacy_next_image: true },
     { caps: { ...BOOT_CAPS, boot: false, resume: false, play_store: false }, check: CHECK({}) });
-  assert.equal(legacy.c.primary.getAttribute('aria-disabled'), 'true');
-  assert.match(legacy.c.primary.title, /0\.51/);
-  legacy.c.primary.dispatch('click');
+  // no 开机 at all: the two buttons are the way to its files and the way to get rid of it
+  assert.equal(legacy.c.word.textContent, '版本过旧');
+  assert.equal(legacy.c.el.dataset.st, 'warn');
+  assert.deepEqual([legacy.c.power.textContent, legacy.c.show.textContent], ['打开文件夹', '删除']);
+  assert.match(tip(legacy.c.screen), /早期预览版.*已不支持/);
+  assert.equal(off(legacy.c.screen), true);
+  legacy.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(legacy.posts, []);
+  legacy.c.power.dispatch('click');
+  await turns();
+  assert.deepEqual(legacy.posts, [{ path: '/api/open', body: { what: 'instance', index: 3 } }]);
+  assert.equal(legacy.labels().includes('开机'), false);
 });
 
 test('API 34 complete, API 37 missing: the classic instance starts, the new one gets the download', async () => {
   const check = CHECK({ nextReady: false, nextMissing: ['system-image'] });
   const c = await card({}, { check });
-  assert.equal(c.c.primary.dataset.mode, 'start');
+  assert.equal(c.c.acts.power, 'start');
   c.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(c.posts.map((p) => p.path), ['/api/instances/3/start']);
 
   const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
-  assert.equal(n.c.primary.dataset.mode, 'blocked');
-  n.c.primary.dispatch('click');
+  assert.equal(n.c.acts.power, 'gate');
+  assert.equal(n.c.power.textContent, '下载组件');
+  n.c.power.dispatch('click');
   await turns();
   assert.deepEqual(n.posts, []);
   assert.deepEqual(plain(n.fetches), [{ engine: 'next' }]);
@@ -894,9 +908,9 @@ test('the boot gate is each engine\'s own: only the failing engine is blocked', 
   for (const [classicReady, nextReady] of [[false, true], [true, false], [true, true], [false, false]]) {
     const check = CHECK({ classicReady, nextReady });
     const c = await card({}, { check });
-    assert.equal(c.c.primary.dataset.mode, classicReady ? 'start' : 'blocked', `classic ${classicReady}/${nextReady}`);
+    assert.equal(c.c.acts.power, classicReady ? 'start' : 'gate', `classic ${classicReady}/${nextReady}`);
     const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
-    assert.equal(n.c.primary.dataset.mode, nextReady ? 'start' : 'blocked', `next ${classicReady}/${nextReady}`);
+    assert.equal(n.c.acts.power, nextReady ? 'start' : 'gate', `next ${classicReady}/${nextReady}`);
   }
 });
 
@@ -904,7 +918,7 @@ test('bridge recovery menu follows the selected engine, even with an older mixed
   for (const [classicReady, nextReady] of [[true, false], [false, true], [false, false]]) {
     for (const kind of ['classic', 'next']) {
       const next = kind === 'next';
-      const label = next ? '停用执行桥' : '恢复更新前的执行桥';
+      const label = next ? '停用执行桥' : '恢复执行桥';
       const inst = { engine: kind, bridge_recovery: true };
       const caps = next ? { ...BOOT_CAPS, bridge: true } : undefined;
       const isReady = next ? nextReady : classicReady;
@@ -912,7 +926,7 @@ test('bridge recovery menu follows the selected engine, even with an older mixed
       for (const ready of new Set([classicReady && nextReady, classicReady || nextReady])) {
         const check = { ...CHECK({ classicReady, nextReady }), ready };
         const m = await card(inst, { caps, check });
-        const action = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).find((x) => x.label === label);
+        const action = m.menuItems({ acts: {}, i: 3, inst: m.inst }).filter(Boolean).find((x) => x.label === label);
         assert.ok(action, label);
         assert.equal(action.disabled, !isReady, JSON.stringify([kind, classicReady, nextReady, ready]));
         action.run();
@@ -926,7 +940,7 @@ test('bridge recovery menu follows the selected engine, even with an older mixed
 
 test('bridge recovery keeps the root gate for older back ends without engine checks', async () => {
   const m = await card({ bridge_recovery: true }, { check: { ready: false } });
-  const action = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).find((x) => x.label === '恢复更新前的执行桥');
+  const action = m.menuItems({ acts: {}, i: 3, inst: m.inst }).filter(Boolean).find((x) => x.label === '恢复执行桥');
   assert.ok(action?.disabled);
 });
 
@@ -934,7 +948,8 @@ test('a common component missing blocks both engines', async () => {
   const check = CHECK({ commonReady: false });
   for (const [inst, caps] of [[{}, undefined], [{ engine: 'next' }, BOOT_CAPS]]) {
     const m = await card(inst, { caps, check });
-    assert.equal(m.c.primary.dataset.mode, 'blocked', JSON.stringify(inst));
+    assert.equal(m.c.acts.power, 'gate', JSON.stringify(inst));
+    m.c.power.dispatch('click');
     m.c.screen.dispatch('click');
     await turns();
     assert.deepEqual(m.posts, [], JSON.stringify(inst));
@@ -949,7 +964,7 @@ test('the new engine itself missing: the gate says to update the package, no dow
   assert.deepEqual(m.posts, []);
   assert.deepEqual(m.fetches, []);
   assert.equal(m.toasts.length, 1);
-  assert.match(m.toasts[0].text, /重新安装或更新 ModAVD 整包/);
+  assert.match(m.toasts[0].text, /重新安装或更新 ModAVD/);
 });
 
 test('the retry after a failed boot uses the same gate', async () => {
@@ -957,24 +972,51 @@ test('the retry after a failed boot uses the same gate', async () => {
   const m = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
   m.S.jobs.set('j9', { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z' });
   m.mod.updateCard(m.c, m.inst);
-  const retry = m.mod.menuItems({ i: 3, inst: m.inst }).filter(Boolean).find((x) => x.label === '开机');
-  assert.ok(retry, 'the retry is offered');
-  retry.run();
+  assert.equal(m.c.power.textContent, '重新开机', 'the retry is offered');
+  m.c.power.dispatch('click');
   await turns();
   assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
+
+  // the same failure on an instance whose own engine is not ready: the gate, not a boot that fails again
+  const b = await card({}, { check });
+  b.S.jobs.set('j9', { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z' });
+  b.mod.updateCard(b.c, b.inst);
+  b.c.power.dispatch('click');
+  await turns();
+  assert.deepEqual(b.posts, []);
+  assert.deepEqual(b.opened, ['components']);
+});
+
+test('a failed boot that is now blocked: the picture still leads to the failure, the button to what is missing', async () => {
+  const m = await card({}, { check: CHECK({ classicReady: false, classicMissing: ['system-image'] }) });
+  m.S.jobs.set('j9', { id: 'j9', index: 3, kind: 'start', state: 'failed', created_at: '2026-12-02T10:00:00Z', error: { message: '旧的失败原因' } });
+  m.mod.updateCard(m.c, m.inst);
+  assert.deepEqual([m.c.word.textContent, m.c.acts.screen, m.c.acts.power], ['开机失败', 'failure', 'gate']);
+  assert.equal(tip(m.c.screen), '旧的失败原因');
+  assert.match(tip(m.c.power), /缺少安卓 14 系统镜像/);
+  m.c.power.dispatch('click');
+  await turns();
+  assert.deepEqual([m.posts, m.opened], [[], ['components']]);
+});
+
+test('a blocked boot whose components cannot be downloaded does not promise a download', async () => {
+  const classic = await card({}, { check: CHECK({ classicReady: false, classicMissing: ['system-image'] }) });
+  const engine = await card({ engine: 'next' }, { caps: BOOT_CAPS, check: CHECK({ nextReady: false, nextMissing: ['emulator'] }) });
+  const manual = await card({ engine: 'next' }, { caps: BOOT_CAPS, check: CHECK({ nextReady: false, nextMissing: ['system-image'] }), manualAdvice: 'Install the SDK manually' });
+  assert.deepEqual([classic, engine, manual].map((m) => m.c.power.textContent), ['查看帮助', '查看帮助', '查看帮助']);
 });
 
 test('preview off: a classic instance keeps the old gate, the old texts and the old request', async () => {
   const m = await card({}, { preview: false, check: CHECK() });
-  assert.equal(m.c.primary.dataset.mode, 'start');
-  assert.equal(m.c.primary.title, '');
+  assert.equal(m.c.acts.power, 'start');
+  assert.equal(tip(m.c.power), null);
   m.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(m.posts.map((p) => p.path), ['/api/instances/3/start']);
 
   // a new-engine instance is judged as a classic one (the page is what it was; no download)
   const n = await card({ engine: 'next' }, { preview: false, check: CHECK({ classicReady: false, classicMissing: ['system-image'] }) });
-  assert.equal(n.c.primary.dataset.mode, 'blocked');
+  assert.equal(n.c.acts.power, 'gate');
   n.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(n.fetches, []);
@@ -983,7 +1025,7 @@ test('preview off: a classic instance keeps the old gate, the old texts and the 
 
 test('an older back end without engine_checks: the one check result gates as before', async () => {
   const m = await card({ engine: 'next' }, { caps: BOOT_CAPS, check: { ready: false, items: [{ id: 'components', blocking: true, ok: false }] } });
-  assert.equal(m.c.primary.dataset.mode, 'blocked');
+  assert.equal(m.c.acts.power, 'gate');
 });
 
 // ---- 设置 of a new-engine instance: its memory steps, no data disk (forms.js)
@@ -1104,12 +1146,12 @@ test('classic host limits apply without enabling the engine preview', async () =
   const inst = { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', running: false, engine_caps: caps,
     config: { memory_mb: 4096, cpu: 4, fps: 60, resolution: 1080, data_partition_gb: 64 }, ports: {}, screencap: {} };
   const m = await menu(inst, { preview: false });
-  for (const gone of ['复制实例', '整理磁盘', '按应用走代理…', '按键映射…', '补全 Google Play 商店…']) {
+  for (const gone of ['复制实例', '释放空间', '应用代理', '按键映射', '安装 Play 商店']) {
     assert.equal(m.labels.includes(gone), false, gone);
   }
-  assert.ok(m.labels.includes('设置…'));
-  assert.equal(m.c.primary.dataset.mode, 'start');
-  assert.notEqual(m.c.primary.getAttribute('aria-disabled'), 'true');
+  assert.ok(m.labels.includes('设置'));
+  assert.equal(m.c.acts.power, 'start');
+  assert.equal(off(m.c.power), false);
   const s = await settings(inst, { preview: false });
   assert.equal(s.control('s-disk-l').hidden, true);
   for (const id of ['s-keepalive', 's-diagnostics']) {
@@ -1550,15 +1592,15 @@ test('the named entries: engine next opens, engine classic is retired', async ()
 test('the classic instance of a root that has only Android 17: its 开机 says the image is gone; the new one starts', async () => {
   const check = IMG({ next: true, classicRow: true });
   const c = await card({}, { check });
-  assert.equal(c.c.primary.dataset.mode, 'blocked');
-  assert.match(c.c.primary.title, /安卓 14 镜像缺失，已不再提供下载/);
-  c.c.primary.dispatch('click');
+  assert.equal(c.c.acts.power, 'gate');
+  assert.match(tip(c.c.power), /缺少安卓 14 系统镜像，此镜像已不再提供下载/);
+  c.c.power.dispatch('click');
   await turns();
   assert.deepEqual(c.posts, []);
   assert.deepEqual(c.opened, ['components']);
   assert.deepEqual(plain(c.fetches), []);
   const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
-  assert.equal(n.c.primary.dataset.mode, 'start');
+  assert.equal(n.c.acts.power, 'start');
   n.c.screen.dispatch('click');
   await turns();
   assert.deepEqual(n.posts.map((p) => p.path), ['/api/instances/3/start']);
@@ -1577,7 +1619,7 @@ test('the create form cannot create on a root with an unusable engine marker', a
   await c.submit();
   await turns();
   assert.equal(c.posts.length, 0);
-  assert.match(c.dlg.options.body.textContent, /重新安装或更新 ModAVD 整包/);
+  assert.match(c.dlg.options.body.textContent, /重新安装或更新 ModAVD/);
 });
 
 test('E33 keeps diagnostics on Android 17 for a declared Next-only package', async () => {

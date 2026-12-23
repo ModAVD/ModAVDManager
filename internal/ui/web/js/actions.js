@@ -1,6 +1,7 @@
 // Everything that changes something on the server, with the toasts that go with it.
 
 import { t, comma, gap } from './i18n.js';
+import { T } from './copy.js';
 import { api } from './api.js';
 import { S, update, instance } from './store.js';
 import { toast, toastError, copyText } from './ui.js';
@@ -15,7 +16,7 @@ const VERB = { 'import-game': t('导入游戏'), start: t('开机'), stop: t('�
   update: t('整包更新') };
 // what the store needs once it is in an instance: registering its GSF ID (playstore.js openGSFID, the page is
 // playstore.js UNCERTIFIED; not imported from there, as playstore.js imports this module)
-const GSF = t('登录时提示设备未经 Play 保护机制认证的，在实例的「更多操作」里点「复制 GSF ID」，到 https://www.google.com/android/uncertified/ 登记。');
+const GSF = t('如果登录时提示「设备未经认证」，请在实例的「更多操作」中点击「复制设备编号（GSF ID）」，然后前往 https://www.google.com/android/uncertified/ 登记。');
 // an import the server refused (components_rejected, details.reason) when its message has no advice of its own
 const IMPORT_ADVICE = {
   unknown_file: t('要的是 Google 官方的 Google Play 版镜像压缩包 x86_64-34_r14.zip，或者从它里面取出的五个文件。'),
@@ -298,6 +299,19 @@ export const ksuModuleRemove = (i, id) => run(i, 'ksu-modules/remove', { id });
 
 // 开启 / 关闭报告 GLES 3.2 (action on | off): a job that boots the instance cold once (gles32.js asks first)
 export const gles32 = (i, action, onErr) => run(i, 'gles32-' + action, {}, onErr);
+
+// 导出日志 of one instance; the task's end says where the file is (notify, collect-info)
+let exporting = null; // the instance whose logs this page asked for last
+export const exportLogs = safe(async (i) => {
+  if ([...S.jobs.values()].some((j) => j.kind === 'collect-info' && j.state === 'running')) return toast({ tone: 'info', title: exporting === i ? T.doing.log : T.doing.logOther });
+  exporting = i;
+  const job = await api.post('/api/diag/collect', { instances: [i] });
+  const seen = S.jobs.get(job.id);
+  if (seen && seen.state !== 'running') return notify(seen); // the stream was faster than the response
+  S.watch.add(job.id);
+  toast({ tone: 'info', title: T.doing.log });
+  return onJob(job);
+});
 
 export const cancelJob = safe(async (id) => onJob(await api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`)));
 export const openHomepage = safe(() => api.post('/api/open', { what: 'homepage' }));

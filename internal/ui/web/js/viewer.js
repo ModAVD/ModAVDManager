@@ -28,7 +28,7 @@ export function openViewer(i) {
   const phSub = h('p', { class: 'vph-sub' });
   // the root cannot boot: 开机 opens 组件 at the reason, as on the card
   const startBtn = btn('btn btn-tonal', [icon('power'), t('开机')], () => { if (startBtn.getAttribute('aria-disabled') !== 'true') A.start(i); else openBootGate(inst); });
-  const ph = h('div', { class: 'ph vph' }, h('span', { class: 'ph-tile' }, h('span', { class: 'ph-num', text: String(i) })),
+  const ph = h('div', { class: 'vph' }, h('span', { class: 'vph-tile', text: String(i) }),
     h('p', { class: 'vph-text' }, phLead, phMsg), phSub, startBtn);
   const boot = createBootScreen();
   const frame = h('div', { class: 'viewer-frame off', role: 'group', 'aria-label': t('「{name}」的画面', { name: label(inst) }) }, screen, ph, boot.el);

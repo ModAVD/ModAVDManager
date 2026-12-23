@@ -8,6 +8,9 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 const base = new URL('../internal/ui/web/js/', import.meta.url);
+// every look at it is a second later, so no click counts as the second one of a double click (cards.js SETTLE_MS)
+const slowClock = () => { let at = 0; return { now: () => (at += 1000) }; };
+
 const noop = () => {};
 const turn = () => new Promise(resolve => setImmediate(resolve));
 // values made inside the page's realm compared by their content
@@ -99,13 +102,12 @@ const dom = {
 
 // load(entry, stubs): the page module entry with every module named in stubs replaced (the others are the real ones).
 async function load(entry, stubs, context = {}) {
-  const ctx = vm.createContext({ requestAnimationFrame: noop, setTimeout, clearTimeout, FormData, File, URLSearchParams, console, ...context });
+  const ctx = vm.createContext({ performance: slowClock(), requestAnimationFrame: noop, setTimeout, clearTimeout, FormData, File, URLSearchParams, console, ...context });
   const cache = new Map();
   const sources = new Map(); // name -> the file's text (a promise), read once
   async function get(name) {
     if (cache.has(name)) return cache.get(name);
     const values = typeof stubs[name] === 'function' ? stubs[name](cache) : stubs[name];
-    const extra = name === 'cards.js' ? '\nexport { menuItems };' : '';
     let text = '';
     if (!values) {
       if (!sources.has(name)) sources.set(name, readFile(new URL(name, base), 'utf8'));
@@ -117,22 +119,23 @@ async function load(entry, stubs, context = {}) {
       ? new vm.SyntheticModule(Object.keys(values), function() {
         for (const [k, v] of Object.entries(values)) this.setExport(k, v);
       }, { context: ctx })
-      : new vm.SourceTextModule(text + extra, { context: ctx });
+      : new vm.SourceTextModule(text, { context: ctx });
     cache.set(name, mod);
-    await mod.link(specifier => get(specifier.replace(/^\.\//, '')));
     return mod;
   }
   const mod = await get(entry);
+  // linked once, from the entry: it takes its imports along, and nothing is instantiated before all of them are there
+  await mod.link(specifier => get(specifier.replace(/^\.\//, '')));
   await mod.evaluate();
   const ns = name => cache.get(name)?.namespace;
   return { mod: mod.namespace, ns, S: ns('store.js')?.S };
 }
 
-// ---- the instance menu (cards.js)
+// ---- the instance menu (card-menu.js)
 
 async function menuFor(inst, jobs = []) {
   const calls = [];
-  const m = await load('cards.js', {
+  const m = await load('card-menu.js', {
     'api.js': { api: {} },
     'dom.js': dom,
     'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'playStoreText', 'gles32Text', 'ksuText', 'softwareSetting'].map(k => [k, noop])),
@@ -146,15 +149,15 @@ async function menuFor(inst, jobs = []) {
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
   });
   for (const j of jobs) m.S.jobs.set(j.id, j);
-  const items = m.mod.menuItems({ i: 3, inst: { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst } }).filter(Boolean);
+  const items = m.mod.menuItems({ acts: {}, i: 3, inst: { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst } }).filter(Boolean);
   const named = label => items.find(x => x.label === label);
-  return { items, calls, named, store: items.find(x => /Google Play 商店/.test(x.label || '')) };
+  return { items, calls, named, store: items.find(x => /Play 商店/.test(x.label || '')) };
 }
 
 test('an instance without the store offers 补全 Google Play 商店, which asks playstore.js to install', async () => {
   const { items, store, calls } = await menuFor({});
-  assert.equal(items.filter(x => /Google Play 商店/.test(x.label || '')).length, 1);
-  assert.equal(store.label, '补全 Google Play 商店…');
+  assert.equal(items.filter(x => /Play 商店/.test(x.label || '')).length, 1);
+  assert.equal(store.label, '安装 Play 商店');
   assert.ok(!store.disabled);
   store.run();
   assert.deepEqual(calls, [[3, 'install']]);
@@ -162,7 +165,7 @@ test('an instance without the store offers 补全 Google Play 商店, which asks
 
 test('an instance with the store offers 移除 Google Play 商店 instead', async () => {
   const { store, calls } = await menuFor({ play_store: true, status: 'online', running: true });
-  assert.equal(store.label, '移除 Google Play 商店…');
+  assert.equal(store.label, '卸载 Play 商店');
   assert.ok(!store.disabled);
   store.run();
   assert.deepEqual(calls, [[3, 'uninstall']]);
@@ -171,37 +174,37 @@ test('an instance with the store offers 移除 Google Play 商店 instead', asyn
 test('without the execution bridge 补全 is off and says why; removing still works', async () => {
   const off = await menuFor({ bridge: 'off' });
   assert.ok(off.store.disabled);
-  assert.equal(off.store.hint, '要执行桥');
+  assert.equal(off.store.hint, '需要启用执行桥');
   const had = await menuFor({ bridge: 'off', play_store: true });
   assert.ok(!had.store.disabled);
 });
 
 test('with the store 复制 GSF ID reads it from the running instance; off it waits for a boot', async () => {
   const on = await menuFor({ play_store: true, status: 'online', running: true });
-  const gsf = on.named('复制 GSF ID');
+  const gsf = on.named('复制设备编号（GSF ID）');
   assert.ok(gsf && !gsf.disabled);
-  assert.equal(on.items.indexOf(gsf), on.items.indexOf(on.named('移除 Google Play 商店…')) + 1);
+  assert.equal(on.items.indexOf(gsf), on.items.indexOf(on.named('卸载 Play 商店')) + 1);
   gsf.run();
   assert.deepEqual(on.calls, [[3, 'gsfid']]);
   const off = await menuFor({ play_store: true });
-  assert.ok(off.named('复制 GSF ID').disabled);
-  assert.equal(off.named('复制 GSF ID').hint, '开机后可用');
+  assert.ok(off.named('复制设备编号（GSF ID）').disabled);
+  assert.equal(off.named('复制设备编号（GSF ID）').hint, '开机后可用');
   const busy = await menuFor({ play_store: true, status: 'online', running: true }, [{ id: 'j9', kind: 'install', index: 3, state: 'running' }]);
-  assert.ok(busy.named('复制 GSF ID').disabled);
+  assert.ok(busy.named('复制设备编号（GSF ID）').disabled);
   const none = await menuFor({ status: 'online', running: true });
-  assert.equal(none.named('复制 GSF ID'), undefined);
+  assert.equal(none.named('复制设备编号（GSF ID）'), undefined);
 });
 
 test('after an install that failed half way (partial) both 补全 and 移除 are offered', async () => {
   const { items, named, calls } = await menuFor({ play_store_partial: true });
-  assert.deepEqual(plain(items.filter(x => /Google Play 商店/.test(x.label || '')).map(x => x.label)), ['补全 Google Play 商店…', '移除 Google Play 商店…']);
-  assert.ok(!named('补全 Google Play 商店…').disabled && !named('移除 Google Play 商店…').disabled);
-  assert.equal(named('复制 GSF ID'), undefined);
-  named('移除 Google Play 商店…').run();
+  assert.deepEqual(plain(items.filter(x => /Play 商店/.test(x.label || '')).map(x => x.label)), ['安装 Play 商店', '卸载 Play 商店']);
+  assert.ok(!named('安装 Play 商店').disabled && !named('卸载 Play 商店').disabled);
+  assert.equal(named('复制设备编号（GSF ID）'), undefined);
+  named('卸载 Play 商店').run();
   assert.deepEqual(calls, [[3, 'uninstall']]);
   const noBridge = await menuFor({ play_store_partial: true, bridge: 'off' });
-  assert.ok(noBridge.named('补全 Google Play 商店…').disabled);
-  assert.ok(!noBridge.named('移除 Google Play 商店…').disabled);
+  assert.ok(noBridge.named('安装 Play 商店').disabled);
+  assert.ok(!noBridge.named('卸载 Play 商店').disabled);
 });
 
 test('the store items wait while the instance is being created, set up or busy with a job', async () => {
@@ -247,7 +250,7 @@ test('补全 without the root\'s five files goes to the store block under 组件
   assert.equal(p.dialogs.length, 0);
   assert.equal(p.posts.length, 0);
   assert.deepEqual(p.targets, ['playStore']);
-  assert.match(p.toasts[0].title, /先补全 Google Play 商店服务/);
+  assert.match(p.toasts[0].title, /缺少 Play 商店组件/);
 });
 
 test('补全 reads the files\' state first (the page may not have it, or an old one)', async () => {
@@ -261,7 +264,7 @@ test('补全 asks first, says it boots cold, and only then starts the job', asyn
   const p = await playstore({ components: files(true) });
   await p.open(3, 'install');
   const d = p.dialogs[0];
-  assert.equal(d.options.title, '补全 Google Play 商店？');
+  assert.equal(d.options.title, '安装 Play 商店？');
   assert.match(d.options.body.textContent, /冷启动一次/);
   assert.match(d.options.body.textContent, /会先关机/); // it is running
   assert.equal(p.posts.length, 0);
@@ -292,7 +295,7 @@ test('移除 asks with its own words and does not need the files', async () => {
   await p.open(3, 'uninstall');
   assert.equal(p.targets.length, 0);
   const d = p.dialogs[0];
-  assert.equal(d.options.title, '移除 Google Play 商店？');
+  assert.equal(d.options.title, '卸载 Play 商店？');
   assert.match(d.options.body.textContent, /换回系统原来的占位应用/);
   d.options.onSubmit();
   assert.equal(p.posts[0].action, 'uninstall');
@@ -391,7 +394,7 @@ test('a finished install says the instance booted cold and what the store needs 
   assert.match(a.toasts[0].title, /已补全 Google Play 商店/);
   assert.match(a.toasts[0].text, /冷启动过一次/);
   // it points at 复制 GSF ID and the page, not at the documentation's script (instances it installs have none)
-  assert.match(a.toasts[0].text, /「复制 GSF ID」/);
+  assert.match(a.toasts[0].text, /「复制设备编号（GSF ID）」/);
   assert.match(a.toasts[0].text, /https:\/\/www\.google\.com\/android\/uncertified\//);
   assert.doesNotMatch(a.toasts[0].text, /文档/);
 });
@@ -462,8 +465,8 @@ test('where the new engine runs the store row only imports: the note says no dow
   d.S.components = { play_store: { ready: false, download_bytes: 1510752654 } };
   const b = d.D.storeBox('check');
   assert.match(b.note.textContent, /安卓 14 的商店组件已不再提供下载/);
-  assert.match(b.note.textContent, /可在已有安卓 14 实例的「更多操作」里补全商店/);
-  assert.doesNotMatch(b.note.textContent, /新建的经典实例/);
+  assert.match(b.note.textContent, /可以在已有安卓 14 实例的「更多操作」中安装 Play 商店/);
+  assert.doesNotMatch(b.note.textContent, /新建的安卓 14 实例/);
   assert.equal(b.get.hidden, true);
   assert.equal(b.sum.textContent, 'Google Play 商店服务（安卓 14 实例用）没有');
 
@@ -471,7 +474,7 @@ test('where the new engine runs the store row only imports: the note says no dow
   d.D.fillStoreBox(b);
   assert.equal(b.note.hidden, true);
   assert.equal(b.state.hidden, false);
-  assert.match(b.state.textContent, /可在已有安卓 14 实例的「更多操作」里补全商店/);
+  assert.match(b.state.textContent, /可以在已有安卓 14 实例的「更多操作」中安装 Play 商店/);
 });
 
 test('组件 block: the download and import note is for the box with nothing yet, ready says it once', async () => {
@@ -481,7 +484,7 @@ test('组件 block: the download and import note is for the box with nothing yet
   assert.equal(b.note.hidden, false);
   assert.equal(b.get.hidden, false);
   assert.match(b.note.textContent, /从 Google 官方下载 Google Play 版系统镜像/);
-  assert.match(b.note.textContent, /新建的经典实例不带商店/);
+  assert.match(b.note.textContent, /新建的安卓 14 实例没有 Play 商店/);
   assert.equal(b.state.hidden, true);
 
   d.S.components = { play_store: { ready: true, source: 'download', version: '14' } };
@@ -490,7 +493,7 @@ test('组件 block: the download and import note is for the box with nothing yet
   assert.equal(b.state.hidden, false);
   assert.match(b.state.textContent, /已就绪（从 Google 官方下载，r14）/);
   const shown = [b.state, b.note].filter(x => !x.hidden).map(x => x.textContent).join('\n');
-  assert.equal(shown.split('新建的经典实例不带商店').length - 1, 1, 'the install note once');
+  assert.equal(shown.split('新建的安卓 14 实例没有 Play 商店').length - 1, 1, 'the install note once');
   assert.doesNotMatch(shown, /从 Google 官方下载 Google Play 版系统镜像|导入 x86_64/);
 
   // back to nothing (the files removed): the note comes back

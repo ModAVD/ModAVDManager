@@ -76,8 +76,8 @@ const storeArchive = () => (storeStatus() || {}).archive || 'x86_64-34_r14.zip';
 const storeDownload = () => `${(((storeStatus() || {}).download_bytes || 1510752654) / 1e9).toFixed(1)} GB`;
 function storeInstallNote() {
   if ((storeStatus() || {}).install_supported === false) return t('当前平台尚未开放实例内安装与移除。');
-  if (nextHost()) return t('可在已有安卓 14 实例的「更多操作」里补全商店。');
-  return t('新建的经典实例不带商店，要用的实例在「更多操作」里补全。');
+  if (nextHost()) return t('可以在已有安卓 14 实例的「更多操作」中安装 Play 商店');
+  return t('新建的安卓 14 实例没有 Play 商店，可以在实例的「更多操作」中安装');
 }
 
 function storeReadyText(st) {
@@ -129,8 +129,8 @@ export async function importKernelSU(files) {
 
 // What enabling KernelSU risks, said where it is offered (this block under 组件 and the question before 启用,
 // kernelsu.js): games may notice the root, and the way back when the instance no longer boots (the instance's
-// 移除 KernelSU, or `modavd ksu <i> uninstall`: back to the stock ramdisk, apps and data kept).
-export const KSU_RISK = t('游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。启用后开不了机时，先关机，再在实例的「更多操作」里点「移除 KernelSU…」，或运行 modavd ksu <编号> uninstall，恢复原版启动。');
+// 停用 KernelSU, or `modavd ksu <i> uninstall`: back to the stock ramdisk, apps and data kept).
+export const KSU_RISK = t('游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。如果启用后无法开机，请先关机，再在实例的「更多操作」中点击「停用 KernelSU」，或运行 modavd ksu <编号> uninstall，恢复原版启动。');
 // The known issue said with it (ModAVD/ModAVD#311: its syscall hooks make every system call slower).
 export const KSU_KNOWN_PERF = t('已知问题：启用 KernelSU 后系统调用会变慢，这台实例的性能会比不启用时低一些，见 {issue}。');
 const KSU_PERF_ISSUE = 'https://github.com/ModAVD/ModAVD/issues/311';

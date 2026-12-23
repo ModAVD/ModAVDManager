@@ -1,4 +1,5 @@
 import { t, comma, stop, gap, quote, paren } from './i18n.js';
+import { T } from './copy.js';
 
 // Formatting for people (text through t(); the Chinese text is the key).
 
@@ -239,25 +240,15 @@ export function stopMethod(m) {
   return term ? t('{what}，最后强行结束了模拟器进程', { what }) : what;
 }
 
-// The card's config line (ModAVD/ModAVD#376): short, 「6C · 6G · 60 Hz · 盘 64 GB · 占 12.3 GB」, cores first; full
-// (the hover and screen-reader text), 「6 核 CPU · 内存 6 GB · 帧率 60 Hz · 数据盘 64 GB · 占用磁盘 12.3 GB」. The
-// disk size only for a set size (自动扩盘 is the default, nothing to tell); 占 is what the data disk takes on the
-// computer now (space.host_bytes, only what was written), left out when unknown.
+// The settings line of a card, 「6 核 · 6 GB · 60 帧 · 已占用 12.3 GB」: the size is what the instance takes on the computer
+// now (space.host_bytes, only what was written), left out when unknown. full, its hover text, adds the size limit when
+// the user set one (it grows by itself otherwise, nothing to tell).
 export function cfgText(cfg, space, full = false) {
   cfg = cfg || {};
-  const cpu = cfg.cpu || '—';
-  const fps = cfg.fps_invalid === true ? '—' : cfg.fps || '—';
-  const fields = [full ? t('{cpu} 核 CPU · 内存 {mem} · 帧率 {fps} Hz', { cpu, mem: fmtMem(cfg.memory_mb), fps })
-    : `${cpu}C · ${fmtMem(cfg.memory_mb, 'G')} · ${fps} Hz`];
-  if (cfg.data_disk_mode === 'manual') {
-    const gb = cfg.data_partition_gb || '—';
-    fields.push(full ? t('数据盘 {gb} GB', { gb }) : t('盘 {gb} GB', { gb }));
-  }
-  if (space && space.host_bytes >= 0) {
-    const size = fmtBytes(space.host_bytes);
-    fields.push(full ? t('占用磁盘 {size}', { size }) : t('占 {size}', { size }));
-  }
-  return fields.join(' · ');
+  const parts = [T.card.cfg(cfg.cpu || '—', fmtMem(cfg.memory_mb, ''), cfg.fps_invalid === true ? '—' : cfg.fps || '—')];
+  if (full && cfg.data_disk_mode === 'manual') parts.push(T.card.limit(cfg.data_partition_gb || '—'));
+  if (space && space.host_bytes >= 0) parts.push(T.card.disk(fmtBytes(space.host_bytes).replace('.0 ', ' ')));
+  return parts.join(' · ');
 }
 
 // The renderer rows of 实例设置 (ModAVD/ModAVD#612), said as three things apart: the render setting the user chose

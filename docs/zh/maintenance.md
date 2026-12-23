@@ -111,7 +111,7 @@ Google 的 `adb`（`platform-tools 37.0.1`）和系统镜像受《Android SDK �
    - `modavd playstore <i> uninstall`：停用商店、移除更新与文件、冷启动后恢复占位应用。安装商店后须先卸载商店才能卸载执行桥。
    - 若安装中途失败且无法完全回滚，状态会标记为 `partial`，可再执行 `install` 补全或 `uninstall` 移除。
 3. **未认证设备处理**：
-   - 实例未通过 Play 保护认证时，在线执行 `modavd playstore <i> gsfid`（或管理器「更多操作 → 复制 GSF ID」），获取十进制 / 十六进制 ID 后前往 <https://www.google.com/android/uncertified/> 登记。若提示 `no_gsf_id`，请保持联网等待 1–2 分钟重试。
+   - 实例未通过 Play 保护认证时，在线执行 `modavd playstore <i> gsfid`（或管理器「更多操作 → 复制设备编号（GSF ID）」），获取十进制 / 十六进制 ID 后前往 <https://www.google.com/android/uncertified/> 登记。若提示 `no_gsf_id`，请保持联网等待 1–2 分钟重试。
    - 依赖 Play Integrity 的游戏多半无法通过校验（镜像为 userdebug 测试密钥）。
 
 ## KernelSU（实验）

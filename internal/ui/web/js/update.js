@@ -1,5 +1,6 @@
 // Settings and the whole-package update workflow (internal/ui/API.md).
 import { t, lang } from './i18n.js';
+import { T } from './copy.js';
 import { h, icon, btn, attr, setText, showError } from './dom.js';
 import { S, update, subscribe } from './store.js';
 import { api } from './api.js';
@@ -70,12 +71,11 @@ function confirmInstall(apply) {
   });
 }
 
-export function renderUpdateChip(chip, badge) {
+// 可更新 next to the version in the top bar: it opens 设置 at the update
+export function renderUpdatePill(pill) {
   const v = S.update;
-  const fresh = !!v?.update_available;
-  badge.hidden = !fresh;
-  chip.title = fresh ? t('有新版本 ModAVD {version}', { version: ver(v.latest_version) }) : t('设置');
-  chip.setAttribute('aria-label', fresh ? t('设置，有新版本 ModAVD {version}', { version: ver(v.latest_version) }) : chip.title);
+  pill.hidden = !v?.update_available;
+  if (!pill.hidden) pill.title = T.top.newer(ver(v.latest_version));
 }
 
 export function createUpdatePanel() {

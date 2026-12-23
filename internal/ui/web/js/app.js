@@ -1,7 +1,7 @@
 // Entry: theme, the optional mock backend (?mock=…), first load, the event stream and the top-level render.
 
-import { t, translateStatic } from './i18n.js'; // first: it loads the locale (and installs ?mock= before that) before the others run
-import { h, icon, btn, setText, attr, hydrateIcons } from './dom.js';
+import { T } from './copy.js'; // first: it loads the locale (and installs ?mock= before that) before the others run
+import { h, icon, setText, attr, fillCopy, hydrateIcons } from './dom.js';
 import { S, update, subscribe } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI, toast, radioRow } from './ui.js';
@@ -14,9 +14,11 @@ import { openComponentFetch } from './diagnostics.js';
 import { openProxy } from './proxy.js';
 import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip, renderFeedbackChip } from './panels.js';
 import { openViewer, openLogs } from './viewer.js';
-import { loadUpdate, onUpdate, renderUpdateChip } from './update.js';
+import { loadUpdate, onUpdate, renderUpdatePill } from './update.js';
 import { openManagerSettings } from './settings-page.js';
 import { normalTheme, syncTheme } from './theme.js';
+import { paint } from './paint.js';
+import { landscape } from './land.js';
 import * as A from './actions.js';
 
 const params = new URLSearchParams(location.search);
@@ -26,17 +28,21 @@ const bootAt = Date.now();
 const load = (k) => { try { return localStorage.getItem(k); } catch { return null; } }; // storage blocked: defaults
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage blocked: not remembered */ } };
 
-// ---- theme: 系统 / 浅色 / 深色, saved by the back end for this Windows user (the emulators' title bars follow it from
-// their next start; theme.js), copied in this browser profile to show it at once (?theme= for screenshots, not saved)
+// ---- the words of index.html
 hydrateIcons(document.body);
-translateStatic(document); // the locale is loaded by i18n.js before this module runs
-window.modavdWindowLabels = { maximize: t('最大化'), restore: t('还原') };
+fillCopy(document, T);
+window.modavdWindowLabels = { maximize: T.top.max, restore: T.top.restore };
+
+// ---- theme: 跟随系统 / 浅色 / 深色, saved by the back end for this Windows user (the emulators' title bars follow it from
+// their next start; theme.js), copied in this browser profile to show it at once (?theme= for screenshots, not saved).
+// The interface colour is saved with it and is on the page before this module runs (paint.js; ?color= for screenshots).
 let themePicked = false;
 const setTheme = radioRow($('themeSeg'), (theme, remember) => {
   theme = normalTheme(theme);
   if (theme === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
   window.modavdWindowTheme?.(theme);
+  paint(); // the same colour in the other theme
   if (remember) {
     themePicked = true;
     save('modavd.theme', theme);
@@ -44,8 +50,10 @@ const setTheme = radioRow($('themeSeg'), (theme, remember) => {
   }
   return theme;
 });
+if (params.get('color')) paint(params.get('color'));
 const themeParam = params.get('theme');
-setTheme(themeParam || load('modavd.theme'), false);
+// what the back end wrote into the page is the choice itself; the copy is for a page it did not write (the mock)
+setTheme(themeParam || document.documentElement.dataset.theme || load('modavd.theme'), false);
 if (!themeParam) {
   syncTheme({ get: () => api.get('/api/theme'), put: (p) => api.put('/api/theme', { preference: p }), local: load('modavd.theme'),
     picked: () => themePicked })
@@ -83,6 +91,8 @@ radioRow($('viewSeg'), (v, remember) => {
 $('compChip').onclick = () => openComponents();
 $('feedbackChip').onclick = () => openFeedback();
 $('updChip').onclick = () => openManagerSettings();
+$('updPill').onclick = () => openManagerSettings('update');
+$('emptyState').prepend(landscape(4).el); // the peak to the right, clear of the words
 const openCreateInstance = () => openCreate({ fetch: openComponentFetch });
 $('createBtn').onclick = $('emptyCreate').onclick = openCreateInstance;
 $('deleteManyBtn').onclick = () => openDeleteMany();
@@ -111,7 +121,7 @@ function render() {
     const canOpen = !!root.homepage_supported;
     if (link.disabled === canOpen) {
       link.disabled = !canOpen;
-      link.title = canOpen ? t('在浏览器里打开 GitHub 页') : '';
+      link.title = canOpen ? T.top.home : '';
       link.onclick = canOpen ? () => A.openHomepage() : null;
     }
   }
@@ -121,17 +131,17 @@ function render() {
   // dot, and 问题反馈 has no count of the running tasks (the maintainer on 12-02: 「不要数字和红点」)
   renderComponentsChip($('compChip'));
   renderFeedbackChip($('feedbackChip'));
-  renderUpdateChip($('updChip'), $('updBadge'));
+  renderUpdatePill($('updPill'));
 
   const none = !!list && !list.instances.length;
   const failed = !list && S.loadError;
   if (list) {
-    setText($('instCount'), t('{n} 台', { n: list.instances.length }));
+    setText($('instCount'), T.unit.sets(list.instances.length));
     const parts = summaryParts(list);
     if (changed('sum', parts.join('|'))) $('summary').replaceChildren(...parts.map(([tone, k, label]) => h('span', { class: 'sum-item tone-' + tone, text: `${k} ${label}` })));
     const full = list.instances.length >= 9;
     attr($('createBtn'), 'aria-disabled', full || null);
-    $('createBtn').title = full ? t('最多 9 台实例（编号 0–9，5 除外）') : '';
+    $('createBtn').title = full ? T.top.full : '';
   }
   $('createBtn').hidden = none || !!failed;
   $('deleteManyBtn').hidden = none || !!failed || !list || list.instances.length < 2;
@@ -143,8 +153,8 @@ function render() {
   renderGrid();
   if (failed && failBox.err !== S.loadError) {
     failBox.err = S.loadError;
-    failBox.replaceChildren(h('span', { class: 'banner-ic' }, icon('alert')), h('h2', { text: S.loadError.message }),
-      S.loadError.advice && h('p', { text: S.loadError.advice }), btn('btn btn-secondary', [icon('refresh'), t('重试')], A.loadInstances));
+    failBox.replaceChildren(landscape(4).el, h('button', { class: 'sun', type: 'button', title: T.act.retry, 'aria-label': T.act.retry, onclick: A.loadInstances }, icon('refresh')),
+      h('h2', { text: T.empty.bad }), h('p', { text: [S.loadError.message || T.empty.badNote, S.loadError.advice].filter(Boolean).join('\n') }));
   }
   $('emptyState').hidden = !none;
   failBox.hidden = !failed;
@@ -157,8 +167,7 @@ function render() {
   $('reconnect').hidden = !lost;
   $('reconnect').classList.toggle('auth', S.conn === 'auth');
   $('reconnect').classList.toggle('stale', stale);
-  setText($('reconnectText'), S.conn === 'auth' ? t('和后台的连接已失效，请关掉窗口后重新打开 ModAVD')
-    : stale ? t('后台没有回应，显示的可能不是最新状态') : t('正在重新连接…'));
+  setText($('reconnectText'), S.conn === 'auth' ? T.link.lost : stale ? T.link.stale : T.link.ing);
   $('reconnectBtn').hidden = !stale;
   $('grid').classList.toggle('stale', stale && !!list);
 

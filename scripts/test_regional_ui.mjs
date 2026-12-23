@@ -8,6 +8,9 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 const base = new URL('../internal/ui/web/js/', import.meta.url);
+// every look at it is a second later, so no click counts as the second one of a double click (cards.js SETTLE_MS)
+const slowClock = () => { let at = 0; return { now: () => (at += 1000) }; };
+
 const noop = () => {};
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const turns = async (n = 6) => { for (let k = 0; k < n; k++) await turn(); };
@@ -81,7 +84,7 @@ const dom = {
 
 // load(entry, stubs): the page module entry with every module named in stubs replaced (the others are the real ones).
 async function load(entry, stubs) {
-  const ctx = vm.createContext({ requestAnimationFrame: noop, setTimeout, clearTimeout, FormData, File, URLSearchParams, console });
+  const ctx = vm.createContext({ performance: slowClock(), requestAnimationFrame: noop, setTimeout, clearTimeout, FormData, File, URLSearchParams, console });
   const cache = new Map();
   async function get(name) {
     if (cache.has(name)) return cache.get(name);

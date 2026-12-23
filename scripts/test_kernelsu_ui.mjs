@@ -9,6 +9,9 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 const base = new URL('../internal/ui/web/js/', import.meta.url);
+// every look at it is a second later, so no click counts as the second one of a double click (cards.js SETTLE_MS)
+const slowClock = () => { let at = 0; return { now: () => (at += 1000) }; };
+
 const noop = () => {};
 
 class Element {
@@ -92,14 +95,14 @@ const FORMAT = ['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct'
 
 // load(entry, stubs): the page module entry with every module named in stubs replaced (the others are the real ones).
 async function load(entry, stubs, context = {}) {
-  const ctx = vm.createContext({ requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, FormData, File, URLSearchParams, console,
+  const ctx = vm.createContext({ performance: slowClock(), requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, FormData, File, URLSearchParams, console,
     matchMedia: () => ({ matches: true }), ...context });
   const cache = new Map();
   const sources = new Map();
   async function get(name) {
     if (cache.has(name)) return cache.get(name);
     const values = stubs[name];
-    const extra = name === 'cards.js' ? '\nexport { menuItems, makeCard, updateCard };' : '';
+    const extra = name === 'cards.js' ? '\nexport { makeCard, updateCard };' : '';
     let text = '';
     if (!values) {
       if (!sources.has(name)) sources.set(name, readFile(new URL(name, base), 'utf8'));
@@ -112,10 +115,11 @@ async function load(entry, stubs, context = {}) {
       }, { context: ctx })
       : new vm.SourceTextModule(text + extra, { context: ctx });
     cache.set(name, mod);
-    await mod.link(specifier => get(specifier.replace(/^\.\//, '')));
     return mod;
   }
   const mod = await get(entry);
+  // linked once, from the entry: it takes its imports along, and nothing is instantiated before all of them are there
+  await mod.link(specifier => get(specifier.replace(/^\.\//, '')));
   await mod.evaluate();
   const ns = name => cache.get(name)?.namespace;
   return { mod: mod.namespace, ns, S: ns('store.js')?.S };
@@ -131,13 +135,14 @@ const KSU = {
 };
 const components = ksu => (ksu === undefined ? null : { root: 'X', components: [], play_store: null, kernelsu: ksu });
 
-// ---- the instance menu (cards.js)
+// ---- the instance menu (card-menu.js) and the mark on the card (cards.js)
 
 async function menuFor(ksu, inst = {}, context = {}) {
   const calls = [];
   const m = await load('cards.js', {
     'api.js': { api: {} },
     'dom.js': dom,
+    'land.js': { landscape: () => ({ el: h('svg'), light: noop }) },
     'format.js': Object.fromEntries(FORMAT.map(k => [k, noop])),
     'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop, openDialog: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
@@ -150,7 +155,7 @@ async function menuFor(ksu, inst = {}, context = {}) {
   }, context);
   m.S.list = { game_import_supported: true, instances: [] };
   m.S.components = components(ksu);
-  const items = m.mod.menuItems({ i: 3, inst: { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst } }).filter(Boolean);
+  const items = m.ns('card-menu.js').menuItems({ acts: {}, i: 3, inst: { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst } }).filter(Boolean);
   // spread: an array of this realm (the page's arrays compare unequal to ours)
   return { calls, cards: m.mod, ksu: [...items.filter(x => /KernelSU/.test(x.label || '')).map(x => x.label)] };
 }
@@ -166,12 +171,14 @@ test('the card marks a configured KernelSU instance and hides the mark after rem
   const card = cards.makeCard(3);
   const inst = { index: 3, status: 'offline', initialized: true };
   cards.updateCard(card, { ...inst, kernelsu: true });
-  const mark = all(card.el).find(el => el.className === 'kmark');
+  const mark = card.kmark;
+  assert.ok(all(card.el).includes(mark));
+  assert.equal(mark.className, 'mk');
   assert.equal(mark.hidden, false);
-  // a single-glyph block (see the rule in cards.js): the letter K, the name only in title and aria-label
+  // one glyph (see the rule in cards.js): the letter K, the name only in title and aria-label
   assert.equal(mark.textContent, 'K');
-  assert.equal(mark.getAttribute('title'), '已配置 KernelSU');
-  assert.equal(mark.getAttribute('aria-label'), '已配置 KernelSU');
+  assert.equal(mark.getAttribute('title'), 'KernelSU 已启用');
+  assert.equal(mark.getAttribute('aria-label'), 'KernelSU 已启用');
 
   cards.updateCard(card, { ...inst, kernelsu_partial: true });
   assert.equal(mark.hidden, true);
@@ -189,17 +196,17 @@ test('without the official module or imported files, no instance menu offers Ker
 test('with the files imported, or the official module downloadable, the menu offers 启用 KernelSU', async () => {
   for (const state of ['ready', 'download']) {
     const m = await menuFor(KSU[state]);
-    assert.deepEqual(m.ksu, ['启用 KernelSU（实验）…'], state);
+    assert.deepEqual(m.ksu, ['启用 KernelSU'], state);
   }
 });
 
 test('an instance that has KernelSU keeps its items, 移除 above all, whatever the root offers', async () => {
   const on = await menuFor(KSU.none, { kernelsu: true });
-  assert.deepEqual(on.ksu, ['导入 KernelSU 模块…', '移除 KernelSU…']);
+  assert.deepEqual(on.ksu, ['安装 KernelSU 模块', '停用 KernelSU']);
   const partial = await menuFor(KSU.none, { kernelsu_partial: true });
-  assert.deepEqual(partial.ksu, ['移除 KernelSU…']);
+  assert.deepEqual(partial.ksu, ['停用 KernelSU']);
   const offered = await menuFor(KSU.ready, { kernelsu_partial: true });
-  assert.deepEqual(offered.ksu, ['启用 KernelSU（实验）…', '移除 KernelSU…']);
+  assert.deepEqual(offered.ksu, ['启用 KernelSU', '停用 KernelSU']);
 });
 
 // ---- panels.js: the KernelSU block under 组件 and the instance shortcut to it
@@ -277,7 +284,7 @@ test('the block says what enabling risks and the way back, and names no module',
   assert.match(text, /游戏和应用可能检测到 root/);
   assert.match(text, /拒绝运行或处罚账号/);
   assert.match(text, /以 root 运行/);
-  assert.match(text, /「移除 KernelSU…」/);
+  assert.match(text, /「停用 KernelSU」/);
   assert.match(text, /modavd ksu <编号> uninstall/);
   assert.doesNotMatch(text, /ReZygisk|LSPosed|Zygisk|Vector/);
   assert.ok(text.includes(D.KSU_RISK));

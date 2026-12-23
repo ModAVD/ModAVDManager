@@ -3,6 +3,7 @@
 // event's (S.proxyMarks), which the server keeps from what the guest says.
 
 import { t, semi, paren } from './i18n.js';
+import { T } from './copy.js';
 import { h, icon, btn, showError, attr, setText } from './dom.js';
 import { api } from './api.js';
 import { S, update, subscribe, instance } from './store.js';
@@ -38,7 +39,7 @@ export function markOf(inst) {
     if (m && (ap?.enabled && ap.apps || inst.engine_caps?.proxy_next_boot && m.tone === 'info')) {
       return { tone: m.tone, text: m.text };
     }
-    return ap?.enabled && ap.apps ? { tone: 'info', text: t('正在问客体里的状态') } : null;
+    return ap?.enabled && ap.apps ? { tone: 'info', text: t('正在读取状态') } : null;
   }
   if (!ap || !ap.enabled || !ap.apps) return null;
   if (inst.running) return { tone: 'info', text: t('实例正在开机或关机') };
@@ -47,13 +48,13 @@ export function markOf(inst) {
 
 // What the saved setting does now (the line under the form; edits count once saved).
 function stateOf(v, inst) {
-  if (inst?.running && v.applied === 'next_boot') return { tone: 'info', text: t('代理改动将在下次冷启动生效') };
+  if (inst?.running && v.applied === 'next_boot') return { tone: 'info', text: t('更改将在下次开机时生效') };
   if (!v.enabled) return { tone: 'info', text: t('关着：名单里的应用直连') };
   if (!v.apps.length) return { tone: 'info', text: t('开着，但名单是空的：没有应用走代理') };
   if (!inst || !inst.running) return { tone: 'info', text: t('实例没开：下次开机生效（用管理器或 modavd 开机时）') };
   if (inst.status !== 'online' || inst.busy) return { tone: 'info', text: t('实例正在开机：开完马上生效') };
   const m = S.proxyMarks[inst.index] || v.mark;
-  return m ? { tone: m.tone, text: m.text } : { tone: 'info', text: t('正在问客体里的状态…') };
+  return m ? { tone: m.tone, text: m.text } : { tone: 'info', text: t('正在读取状态') };
 }
 
 export function openProxy(i) {
@@ -100,10 +101,10 @@ export function openProxy(i) {
   const save = h('button', { class: 'btn btn-primary', type: 'submit', 'aria-disabled': 'true' }, h('span', { text: t('保存') }));
 
   const ctl = openDialog({
-    title: t('按应用走代理'), sub: label(inst0), cls: 'drawer dlg-proxy', form: true, focus: '#p-on',
+    title: T.page.proxy, sub: label(inst0), cls: 'drawer dlg-proxy', form: true, focus: '#p-on',
     body: h('div', { class: 'dlg-body' },
       h('p', { class: 'p-intro', text: t('名单里的应用走代理，其余照常直连。代理连不上时名单里的应用断网，不会改走直连。') }),
-      inst0.engine_caps?.proxy_next_boot && h('p', { class: 'p-intro', text: t('需要 KernelSU，改动在下次冷启动生效') }),
+      inst0.engine_caps?.proxy_next_boot && h('p', { class: 'p-intro', text: t('需要启用 KernelSU，更改在下次开机时生效') }),
       loading, form, box),
     actions: { ok: save },
     onSubmit() {

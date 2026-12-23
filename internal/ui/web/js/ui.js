@@ -46,7 +46,7 @@ export function toast({ tone = 'ok', title, text, advice, action, timeout }) {
 
 export function toastError(e) {
   if (!e || e.name === 'AbortError') return;
-  if (e.name === 'TimeoutError') toast({ tone: 'err', title: t('后台太久没有回应'), advice: t('稍后再试一次') });
+  if (e.name === 'TimeoutError') toast({ tone: 'err', title: t('ModAVD 后台程序响应超时'), advice: t('请稍后重试') });
   else toast({ tone: 'err', title: e.message || String(e), advice: e.advice });
 }
 

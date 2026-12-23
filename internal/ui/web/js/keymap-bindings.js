@@ -148,7 +148,7 @@ export function inspectBindings(profile, macros = []) {
     }
     g.stroke();
     if (!points.length) return;
-    g.fillStyle = color('--text-3');
+    g.fillStyle = color('--ink-3');
     entries.forEach((e, i) => {
       if (index === i || !e.points.length) return;
       g.beginPath();
@@ -157,7 +157,7 @@ export function inspectBindings(profile, macros = []) {
     });
     if (radius || swipe) {
       g.beginPath();
-      g.strokeStyle = color('--accent-text');
+      g.strokeStyle = color('--coral-ink');
       g.lineWidth = 4;
       if (radius) g.arc(...path(points[0]), radius * Math.min(w, height), 0, 2 * Math.PI);
       else { g.moveTo(...path(points[0])); g.lineTo(...path(points[1])); }
@@ -169,10 +169,10 @@ export function inspectBindings(profile, macros = []) {
     points.forEach((pt, i) => {
       const xy = path(pt);
       g.beginPath();
-      g.fillStyle = color('--accent-text');
+      g.fillStyle = color('--coral-ink');
       g.arc(...xy, 21, 0, 2 * Math.PI);
       g.fill();
-      g.fillStyle = color('--surface');
+      g.fillStyle = color('--tile');
       g.fillText(i + 1, ...xy);
     });
   }

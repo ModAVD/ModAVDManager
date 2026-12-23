@@ -42,12 +42,12 @@ export async function openPlayStore(i, action) {
     ? t('它正开着：会先关机，做完按原来的方式开回来。')
     : t('它现在关着：会在后台开机，做完再关上。');
   const ok = h('button', { class: install ? 'btn btn-primary' : 'btn btn-danger', type: 'submit' }, icon(install ? 'plus' : 'x'),
-    h('span', { text: install ? t('补全') : t('移除') }));
+    h('span', { text: install ? t('安装') : t('卸载') }));
   asking.add(i);
   const question = install ? t('把这个目录里的 Google Play 商店（商店、Play 服务、GSF 和合作伙伴设置）装进{who}，藏起系统原来的占位应用。')
     : t('从{who}里移除 Google Play 商店：卸掉 Google Play 装的商店和 Play 服务更新，删掉商店的文件，换回系统原来的占位应用。');
   const ctl = openDialog({
-    title: install ? t('补全 Google Play 商店？') : t('移除 Google Play 商店？'), cls: 'dlg-store', form: true, desc,
+    title: install ? t('安装 Play 商店？') : t('卸载 Play 商店？'), cls: 'dlg-store', form: true, desc,
     body: h('div', { class: 'dlg-body' },
       h('p', { id: desc, class: 'store-q' }, tNode(question, { who: h('strong', { text: who }) })),
       h('div', { class: 'note-box tone-info' }, icon('info'), h('span', { text: t('要冷启动一次，几分钟，期间这台实例不能用。{how}', { how }) }))),
@@ -73,7 +73,7 @@ function installRefused(e) {
 
 function needFiles() {
   openComponents('playStore');
-  toast({ tone: 'info', title: t('先补全 Google Play 商店服务'), text: t('这个目录还没有商店的五个文件；不再提供下载，请先导入已持有的文件。'), timeout: 8000 });
+  toast({ tone: 'info', title: t('缺少 Play 商店组件'), text: t('此组件已不再提供下载，请先导入已有的文件'), timeout: 8000 });
 }
 
 // 复制 GSF ID (API.md GET playstore-gsfid): the running instance's GSF ID, the decimal one copied at once and both

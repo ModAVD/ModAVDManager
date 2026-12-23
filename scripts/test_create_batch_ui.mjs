@@ -23,6 +23,7 @@ class Element {
   hasAttribute(k) { return this.attrs.has(k); }
   removeAttribute(k) { this.attrs.delete(k); }
   append(...kids) { for (const k of kids) this.insertBefore(k); }
+  prepend(...kids) { const at = this.nodes[0]; for (const k of kids) this.insertBefore(k, at); }
   remove() { if (this.parent) { this.parent.nodes.splice(this.parent.nodes.indexOf(this), 1); this.parent = null; } }
   insertBefore(n, before) {
     if (n instanceof Element) { n.remove(); n.parent = this; }
@@ -55,13 +56,14 @@ async function harness({ get = () => Promise.reject(new Error('no fixture GET'))
       'diagnostics.js': ['openComponentFetch'],
       'proxy.js': ['openProxy'],
       'viewer.js': ['openViewer', 'openLogs'],
-      'update.js': ['loadUpdate', 'onUpdate', 'renderUpdateChip'],
+      'update.js': ['loadUpdate', 'onUpdate', 'renderUpdatePill'],
       'settings-page.js': ['openManagerSettings'],
     };
     for (const [name, exports] of Object.entries(otherModules)) stubs[name] = Object.fromEntries(exports.map(key => [key, noop]));
     Object.assign(stubs['api.js'], { connectEvents: handlers => { events = handlers; return { reconnect: noop }; } });
     Object.assign(stubs['ui.js'], { initUI: noop, radioRow: (_el, pick) => pick });
     Object.assign(stubs['panels.js'], { openFeedback: noop, openComponents: noop, renderComponentsChip: noop, renderFeedbackChip: noop });
+    Object.assign(stubs, { 'paint.js': { paint: noop }, 'land.js': { landscape: () => ({ el: new Element('svg'), light: noop }) } });
     stubs['theme.js'] = { normalTheme: () => 'system', syncTheme: noop };
   }
   const context = vm.createContext({
@@ -69,6 +71,7 @@ async function harness({ get = () => Promise.reject(new Error('no fixture GET'))
     requestAnimationFrame: noop, addEventListener: noop, setTimeout: noop, clearTimeout: noop,
     document: {
       body: new Element('body'), documentElement: { dataset: {} },
+      querySelectorAll: () => [],
       createElement: tag => new Element(tag), createElementNS: (_ns, tag) => new Element(tag),
       getElementById(id) {
         if (!ids.has(id)) ids.set(id, new Element('div'));

@@ -7,6 +7,9 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 const base = new URL('../internal/ui/web/js/', import.meta.url);
+// every look at it is a second later, so no click counts as the second one of a double click (cards.js SETTLE_MS)
+const slowClock = () => { let at = 0; return { now: () => (at += 1000) }; };
+
 const noop = () => {};
 const turn = () => new Promise(resolve => setImmediate(resolve));
 // values made inside the page's realm compared by their content
@@ -83,13 +86,12 @@ const dom = {
 
 // load(entry, stubs): the page module entry with every module named in stubs replaced (the others are the real ones).
 async function load(entry, stubs, context = {}) {
-  const ctx = vm.createContext({ requestAnimationFrame: noop, setTimeout, clearTimeout, FormData, File, URLSearchParams, console, ...context });
+  const ctx = vm.createContext({ performance: slowClock(), requestAnimationFrame: noop, setTimeout, clearTimeout, FormData, File, URLSearchParams, console, ...context });
   const cache = new Map();
   const sources = new Map(); // name -> the file's text (a promise), read once
   async function get(name) {
     if (cache.has(name)) return cache.get(name);
     const values = typeof stubs[name] === 'function' ? stubs[name](cache) : stubs[name];
-    const extra = name === 'cards.js' ? '\nexport { menuItems };' : '';
     let text = '';
     if (!values) {
       if (!sources.has(name)) sources.set(name, readFile(new URL(name, base), 'utf8'));
@@ -101,24 +103,26 @@ async function load(entry, stubs, context = {}) {
       ? new vm.SyntheticModule(Object.keys(values), function() {
         for (const [k, v] of Object.entries(values)) this.setExport(k, v);
       }, { context: ctx })
-      : new vm.SourceTextModule(text + extra, { context: ctx });
+      : new vm.SourceTextModule(text, { context: ctx });
     cache.set(name, mod);
-    await mod.link(specifier => get(specifier.replace(/^\.\//, '')));
     return mod;
   }
   const mod = await get(entry);
+  // linked once, from the entry: it takes its imports along, and nothing is instantiated before all of them are there
+  await mod.link(specifier => get(specifier.replace(/^\.\//, '')));
   await mod.evaluate();
   const ns = name => cache.get(name)?.namespace;
   return { mod: mod.namespace, ns, S: ns('store.js')?.S };
 }
 
 
-// ---- the instance menu (cards.js)
+// ---- the instance menu (card-menu.js)
 
 async function menuFor(inst, jobs = []) {
   const calls = [];
-  const m = await load('cards.js', {
-    'api.js': { api: {} },
+  const posts = [];
+  const m = await load('card-menu.js', {
+    'api.js': { api: { post: async path => { posts.push(path); return { id: 'new', kind: 'start', index: 3, state: 'running' }; } } },
     'dom.js': dom,
     'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'diskCompactText', 'diskReclaimText', 'gameStatusText', 'playStoreText', 'gles32Text', 'ksuText', 'softwareSetting'].map(k => [k, noop])),
     'ui.js': { toast: noop, toastError: noop, copyText: noop, openMenu: noop, openDialog: o => calls.push(o) },
@@ -131,17 +135,21 @@ async function menuFor(inst, jobs = []) {
     'gles32.js': { openGLES32: (i, action) => calls.push([i, action]), GLES32_NOTE: '只改报告的版本' },
   });
   for (const j of jobs) m.S.jobs.set(j.id, j);
-  const items = m.mod.menuItems({ i: 3, inst: { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst } }).filter(Boolean);
-  return { items, calls, gl: items.find(x => /GLES 3\.2/.test(x.label || '')) };
+  const row = { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst };
+  const items = m.mod.menuItems({ acts: {}, i: 3, inst: row }).filter(Boolean);
+  // what the card's own power button says, and what it does (cards.js runs startOrRestore for 'start')
+  const looks = m.ns('cardlook.js');
+  const { power } = looks.look(row, looks.viewState(row));
+  return { items, calls, posts, power, press: () => m.mod.startOrRestore(row), gl: items.find(x => /^OpenGL ES/.test(x.label || '')) };
 }
 
 test('an instance with the switch off offers 开启, which asks gles32.js to turn it on; it sits after the store items', async () => {
   const { items, gl, calls } = await menuFor({});
-  assert.equal(items.filter(x => /GLES 3\.2/.test(x.label || '')).length, 1);
-  assert.equal(gl.label, '开启报告 GLES 3.2（实验）…');
+  assert.equal(items.filter(x => /^OpenGL ES/.test(x.label || '')).length, 1);
+  assert.equal(gl.label, 'OpenGL ES 更改为 3.2');
   assert.ok(!gl.disabled);
-  assert.match(gl.hint, /渲染仍是 3\.1/);
-  assert.ok(items.indexOf(gl) > items.findIndex(x => /Google Play 商店/.test(x.label || '')));
+  assert.equal(gl.hint, '仅更改向应用声明的版本');
+  assert.ok(items.indexOf(gl) > items.findIndex(x => /Play 商店/.test(x.label || '')));
   gl.run();
   assert.deepEqual(calls, [[3, 'on']]);
 });
@@ -149,17 +157,28 @@ test('an instance with the switch off offers 开启, which asks gles32.js to tur
 test('an interrupted script allows a normal retry as well as explicit restore', async () => {
   const failed = [{ id: 's', index: 3, kind: 'start', state: 'failed' }];
   const pending = { bridge_recovery: true };
+  // no plain boot while the recovery is pending: the card's button is the restore, and it asks first
   const cold = await menuFor(pending, failed);
-  assert.ok(!cold.items.some(x => x.label === '开机'));
+  assert.deepEqual(plain([cold.power.act, cold.power.text]), ['start', '恢复并开机']);
+  await cold.press();
+  assert.equal(cold.calls.length, 1);
+  assert.equal(cold.calls[0].actions.ok.textContent, '恢复并开机');
+  assert.deepEqual(cold.posts, []);
+  // the script was only interrupted: the button boots again without a question
   const script = await menuFor({ ...pending, bridge_retry: true }, failed);
-  assert.ok(script.items.some(x => x.label === '开机'));
-  script.items.find(x => x.label === '恢复更新前的执行桥').run();
+  assert.deepEqual(plain([script.power.act, script.power.text]), ['start', '重新开机']);
+  await script.press();
+  assert.deepEqual(script.calls, []);
+  assert.deepEqual(script.posts, ['/api/instances/3/start']);
+  // the menu repeats neither (the button is on the card in both views)
+  for (const m of [cold, script]) assert.ok(!m.items.some(x => /^(重新)?开机$/.test(x.label || '')));
+  script.items.find(x => x.label === '恢复执行桥').run();
   assert.equal(script.calls[0].actions.ok.textContent, '恢复并开机');
 });
 
 test('an instance with the switch on offers 关闭 instead', async () => {
   const { gl, calls } = await menuFor({ gles32: true, status: 'online', running: true });
-  assert.equal(gl.label, '关闭报告 GLES 3.2（实验）…');
+  assert.equal(gl.label, 'OpenGL ES 恢复为 3.1');
   assert.ok(!gl.disabled);
   gl.run();
   assert.deepEqual(calls, [[3, 'off']]);
@@ -168,7 +187,7 @@ test('an instance with the switch on offers 关闭 instead', async () => {
 test('without the execution bridge 开启 is off and says why; 关闭 still works', async () => {
   const off = await menuFor({ bridge: 'off' });
   assert.ok(off.gl.disabled);
-  assert.equal(off.gl.hint, '要执行桥');
+  assert.equal(off.gl.hint, '需要启用执行桥');
   const had = await menuFor({ bridge: 'off', gles32: true });
   assert.ok(!had.gl.disabled);
 });
@@ -183,7 +202,7 @@ test('the item waits while the instance is being created, set up or busy with a 
 });
 
 test('bridge restore requires a pending update and an idle, stopped instance', async () => {
-  const item = r => r.items.find(x => x.label === '恢复更新前的执行桥');
+  const item = r => r.items.find(x => x.label === '恢复执行桥');
   assert.equal(item(await menuFor({})), undefined);
   const pending = { bridge_recovery: true, gles32: true, play_store: true };
   const r = await menuFor(pending);
@@ -218,7 +237,7 @@ test('开启 asks first, says it is an experiment and boots cold, and only then 
   const p = await dialog();
   p.open(3, 'on');
   const d = p.dialogs[0];
-  assert.equal(d.options.title, '开启「报告 GLES 3.2」？');
+  assert.equal(d.options.title, '更改 OpenGL ES 版本？');
   const text = d.options.body.textContent;
   assert.match(text, /实验功能/);
   assert.match(text, /实际渲染仍是 3\.1/);
@@ -249,7 +268,7 @@ test('关闭 asks with its own words; a refusal of the server is a toast', async
   const p = await dialog();
   p.open(3, 'off');
   const d = p.dialogs[0];
-  assert.equal(d.options.title, '关闭「报告 GLES 3.2」？');
+  assert.equal(d.options.title, '更改 OpenGL ES 版本？');
   d.options.onSubmit();
   assert.equal(p.posts[0].action, 'off');
   const e = { code: 'not_ready', message: '没有执行桥', details: { reason: 'gles32_no_bridge' } };

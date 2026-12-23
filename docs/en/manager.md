@@ -17,11 +17,11 @@ Double-click `ModAVD.exe` in the package root. The window opens with the followi
 
 ### Key features
 
-- **Instance cards and actions**: Live screen thumbnails when online, status, engine type, and creation/boot progress. Create, start, shut down (always windowed; headless start is CLI-only; no restart), configure and delete instances.
-- **Headless indicator**: Instances started headless via the CLI show "headless" in the card subtitle and can be shut down from the manager. Hiding a windowed instance does not make it headless.
+- **Instance cards and actions**: Live screen thumbnails when online, status, and the current step, percentage and time left of creations, boots and other tasks. Android 14 instances are marked “14” after the name. Create, start, shut down (always windowed; headless start is CLI-only; no restart), configure and delete instances.
+- **Headless indicator**: Instances started headless via the CLI have a background icon after the name (“Running in the background without a window” on hover) and can be shut down from the manager. Hiding a windowed instance does not make it headless.
 - **Screen viewer**: Click to tap; Back, Home and Recent tasks buttons are provided.
 - **Components and Problem reports**: **Components** combines system checks, required Google component fetching and optional components; the top-bar entry flashes red when instances cannot start. **Problem reports** exports logs and displays recent tasks and messages; it flashes red when a task fails and jumps directly to it.
-- **Utilities and appearance**: Install APKs, inspect logs, open instance or root folders, and switch between light, dark and system themes. UI languages include Chinese and English.
+- **Utilities and appearance**: Install APKs, inspect logs, open instance or root folders, and switch between light, dark and system themes. **Settings** changes the interface color: presets, more colors, a color code, or a color picked from the screen, saved per Windows user. Emulator title bars follow light and dark only, not this color. UI languages include Chinese and English.
 
 ### Boss keys and the system tray
 
@@ -101,7 +101,7 @@ For the HTTP API specification see [internal/ui/API.en.md](../../internal/ui/API
 
 ## Importing games
 
-Open **More actions → Import games from an emulator** on the target instance, then pick the source instance and games.
+Open **More actions → Import games** on the target instance, then pick the source instance and games.
 
 - **Supported sources**: Local MuMu (`mumu`) and LDPlayer (`ldplayer`) emulators; when importing into a Windows Next engine instance, local Classic ModAVD instances (`modavd`) are also supported. When both LDPlayer 14 and 9 are installed, the list labels each instance with its version.
 - **What is copied**: Selecting a game copies its base APK, split APKs and public OBB files. Expanding `Android/data` lets you tick specific files or folders to copy verbatim (resources are usually under `files/`, and some games store saves there). Importing from a local Classic ModAVD instance transfers whole directories and does not take `--data` subpaths.

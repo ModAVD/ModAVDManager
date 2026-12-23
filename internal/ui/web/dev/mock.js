@@ -201,7 +201,7 @@ function setup(sc) {
     mk(10, '新建失败 · 有任务', { status: 'offline', initialized: false });
     Object.assign(db.insts.get(10), { status: 'create_failed', running: false, window: false, pid: 0, started_at: '', booted: false, busy: '',
       creation_error: '新建时开机超时（1200 秒）' });
-    oldJob('create', 10, 'failed', 300, 1200, { error: { code: 'timeout', message: '新建时开机超时（1200 秒）', advice: '点「重试初始化」再做一次' } });
+    oldJob('create', 10, 'failed', 300, 1200, { error: { code: 'timeout', message: '新建时开机超时（1200 秒）', advice: '可以继续新建，或删除此实例' } });
     mk(11, '日常 · 已关机', { status: 'offline' });
     oldJob('stop', 11, 'done', 3600, 9, { result: { index: 11, name: 'mas_11', method: 'graceful', synced: true, seconds: 8.6, warnings: [] } });
     return;
@@ -324,7 +324,8 @@ function checkResult() {
     comps[2].installed = false; comps[2].version = ''; comps[2].build = '';
   }
   const ready = !items.some((x) => x.blocking && x.ok === false);
-  return { ...rootInfo(), ready, items, components: comps };
+  const gone = comps.filter((c) => !c.optional && !c.installed).map((c) => c.id);
+  return { ...rootInfo(), ready, items, components: comps, engine_checks: [{ kind: 'classic', ready, ...(gone.length && { missing: gone }) }] };
 }
 
 // ---- the Google Play Store: the root's five files (GET /api/components play_store) -------------------------------------
@@ -988,10 +989,11 @@ async function handle(url, init) {
   }
   if (p === '/api/theme') { // the saved theme: none until the first PUT (the page then moves its own copy over)
     if (method === 'PUT') {
-      if (!['system', 'light', 'dark'].includes(body.preference)) return errResp('invalid_argument', `不认识的主题 ${JSON.stringify(body.preference)}`);
-      db.theme = body.preference;
+      if ('preference' in body && !['system', 'light', 'dark'].includes(body.preference)) return errResp('invalid_argument', `不认识的主题 ${JSON.stringify(body.preference)}`);
+      if ('preference' in body) db.theme = body.preference;
+      if ('color' in body) db.color = body.color;
     }
-    return json({ preference: db.theme || 'system', saved: !!db.theme });
+    return json({ preference: db.theme || 'system', saved: !!db.theme, color: db.color || '' });
   }
   if (p === '/api/boot-count') {
     if (method === 'PUT') db.bootCountOff = !body.enabled;

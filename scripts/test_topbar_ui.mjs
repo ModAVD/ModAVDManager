@@ -10,6 +10,9 @@ import vm from 'node:vm';
 
 const web = new URL('../internal/ui/web/', import.meta.url);
 const base = new URL('js/', web);
+// every look at it is a second later, so no click counts as the second one of a double click (cards.js SETTLE_MS)
+const slowClock = () => { let at = 0; return { now: () => (at += 1000) }; };
+
 const noop = () => {};
 const turns = async (n = 6) => { for (let k = 0; k < n; k++) await new Promise(resolve => setImmediate(resolve)); };
 
@@ -39,7 +42,17 @@ class Element {
     };
   }
   append(...kids) {
-    for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false && kid !== '') this.childNodes.push(kid);
+    for (const kid of kids.flat(Infinity)) {
+      if (kid == null || kid === false || kid === '') continue;
+      if (kid instanceof Element) kid.parentNode = this;
+      this.childNodes.push(kid);
+    }
+  }
+  prepend(...kids) {
+    const rest = this.childNodes;
+    this.childNodes = [];
+    this.append(...kids);
+    this.childNodes.push(...rest);
   }
   replaceChildren(...kids) { this.childNodes = []; this.append(...kids); }
   get firstChild() { return this.childNodes[0] || null; }
@@ -50,6 +63,7 @@ class Element {
   setAttribute(key, value) {
     this.attrs.set(key, String(value));
     if (['id', 'name', 'type', 'class', 'title'].includes(key)) this[key === 'class' ? 'className' : key] = String(value);
+    if (key.startsWith('data-')) this.dataset[key.slice(5)] = String(value);
   }
   getAttribute(key) { return this.attrs.get(key) ?? null; }
   hasAttribute(key) { return this.attrs.has(key); }
@@ -453,14 +467,14 @@ test('import estimate words: under a minute, minutes, hours', async () => {
   assert.equal(mod.estimateText(300), '预计用时：约 5 分钟');
 });
 async function load(entry, stubs, context = {}) {
-  const ctx = vm.createContext({ requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, setInterval: noop, URLSearchParams, console,
+  const ctx = vm.createContext({ performance: slowClock(), requestAnimationFrame: fn => setImmediate(fn), setTimeout, clearTimeout, setInterval: noop, URLSearchParams, console,
     matchMedia: () => ({ matches: true }), ...context });
   const cache = new Map();
   const sources = new Map();
   async function get(name) {
     if (cache.has(name)) return cache.get(name);
     const values = stubs[name];
-    const extra = name === 'cards.js' ? '\nexport { makeCard, updateCard, menuItems, shoot, tick, cards };' : '';
+    const extra = name === 'cards.js' ? '\nexport { makeCard, updateCard, shoot, tick, cards };' : '';
     let text = '';
     if (!values) {
       if (!sources.has(name)) sources.set(name, readFile(new URL(name, base), 'utf8'));
@@ -473,10 +487,11 @@ async function load(entry, stubs, context = {}) {
       }, { context: ctx })
       : new vm.SourceTextModule(text + extra, { context: ctx });
     cache.set(name, mod);
-    await mod.link(specifier => get(specifier.replace(/^\.\//, '')));
     return mod;
   }
   const mod = await get(entry);
+  // linked once, from the entry: it takes its imports along, and nothing is instantiated before all of them are there
+  await mod.link(specifier => get(specifier.replace(/^\.\//, '')));
   await mod.evaluate();
   const ns = name => cache.get(name)?.namespace;
   return { mod: mod.namespace, ns, S: ns('store.js')?.S };
@@ -1204,7 +1219,7 @@ test('a 新建失败 instance with no task is listed on top of 最近任务和�
   const [top, next] = list.childNodes;
   assert.equal(top.focused, true);
   assert.match(top.className, /^job is-target$/, 'the row of a task, marked as the one landed on');
-  assert.match(top.textContent, /^新建「命令行新建」新建失败首次初始化没做完：安卓开机超时点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 X:\\ModAVD\\logs\\mas_6-create\.log$/);
+  assert.match(top.textContent, /^新建「命令行新建」新建失败首次初始化没做完：安卓开机超时可以继续新建，或删除此实例\n日志：X:\\ModAVD\\logs\\mas_6-create\.log$/);
   const pill = all(top).find(x => /\bpill\b/.test(x.className));
   assert.match(pill.className, /tone-err/);
   assert.match(next.textContent, /^开机「终末地」/);
@@ -1313,38 +1328,84 @@ test('问题反馈 glows with the very rule of 组件 (no second animation); nei
   assert.doesNotMatch(html, /feedbackBadge|compBadge|actBadge|feedback-tools/);
   const css = await text('app.css');
   assert.doesNotMatch(css, /actBadge|feedback-tools/);
-  assert.equal([...css.matchAll(/@keyframes chip-alarm/g)].length, 1);
+  assert.equal([...css.matchAll(/@keyframes [\w-]*alarm\b/g)].length, 1);
+  assert.equal([...css.matchAll(/animation: [\w-]*alarm\b/g)].length, 1);
   assert.doesNotMatch(css, /is-blocked|is-failed|feedback-alarm/);
   const app = await text('js/app.js');
   assert.match(app, /renderFeedbackChip\(\$\('feedbackChip'\)\);/);
   assert.match(app, /\$\('feedbackChip'\)\.onclick = \(\) => openFeedback\(\);/);
 });
 
-// ---- settings-page.js: 更新 and 通用 only
+// ---- settings-page.js: 更新, 更新源, 颜色 and 通用
 
-test('设置 opens with one check above update source and general settings', async () => {
+// paint.js paints the real page: here it keeps what was painted
+const painter = (id = 'coral') => {
+  const p = { painted: [], paint: x => { id = x; p.painted.push(x); }, currentColor: () => ({ id }), chip: () => ({ fill: p.fill, tick: '#EEEEEE' }), fill: '#111111', watch: new Set(), onPaint: fn => { p.watch.add(fn); return () => p.watch.delete(fn); } };
+  return p;
+};
+const paintStub = ({ paint, currentColor, chip, onPaint } = painter()) => ({ paint, currentColor, chip, onPaint });
+
+test('设置 opens with one check above update source, colour and general settings', async () => {
   const r = { dialogs: [], toasts: [], errors: [] };
   let checks = 0;
   const m = await load('settings-page.js', {
     'dom.js': dom,
     'ui.js': dialogs(r),
     'api.js': { api: {} },
+    'paint.js': paintStub(),
     'update.js': { createUpdatePanel: () => ({ body: h('div'), source: h('div'), check: () => checks++, dispose: noop }) },
   });
   m.mod.openManagerSettings();
   const d = r.dialogs[0];
   assert.equal(d.options.title, '设置');
-  assert.deepEqual(titles(d), ['更新', '更新源', '通用']);
+  // 颜色 has the name of the current colour at the end of its line
+  assert.deepEqual(titles(d), ['更新', '更新源', '颜色珊瑚', '通用']);
   assert.equal(checks, 1);
   assert.doesNotMatch(d.options.body.textContent, /可选组件|Google Play|KernelSU/);
   assert.match(d.options.body.textContent, /根目录/);
+});
+
+test('颜色: a pick is on the page at once and saved, the default one as none; a refused save says so', async () => {
+  const r = { dialogs: [], errors: [] };
+  const puts = [];
+  let fail = false;
+  const page = painter();
+  const m = await load('settings-page.js', {
+    'dom.js': { ...dom, showError: (box, e) => r.errors.push(e.message) }, 'ui.js': dialogs(r), 'paint.js': paintStub(page),
+    'api.js': { api: {
+      get: async () => ({ enabled: true }),
+      put: async (path, body) => { if (fail) throw new Error('refused'); puts.push([path, body.color]); },
+    } },
+    'update.js': { createUpdatePanel: () => ({ body: h('div'), source: h('div'), check: noop, dispose: noop }) },
+  });
+  m.mod.openManagerSettings();
+  const swatches = all(r.dialogs[0].options.body).filter(el => el.getAttribute('role') === 'radio' && el.dataset.v);
+  const swatch = id => swatches.find(el => el.dataset.v === id);
+  const checked = () => swatches.filter(el => el.getAttribute('aria-checked') === 'true').map(el => el.dataset.v);
+  assert.deepEqual(checked(), ['coral']);
+  await swatch('sea').dispatch('click');
+  await swatch('coral').dispatch('click');
+  fail = true;
+  await swatch('pine').dispatch('click');
+  await turns();
+  assert.deepEqual(page.painted, ['sea', 'coral', 'pine']);
+  assert.deepEqual(puts, [['/api/theme', 'sea'], ['/api/theme', '']]);
+  assert.deepEqual(checked(), ['pine']);
+  assert.deepEqual(r.errors, ['refused']);
+  // Windows goes dark while it is open: a swatch shows what its colour looks like now
+  assert.equal(swatch('sea').style.background, '#111111');
+  page.fill = '#222222';
+  for (const fn of page.watch) fn();
+  assert.equal(swatch('sea').style.background, '#222222');
+  for (const fn of r.dialogs[0].onClose) fn();
+  assert.equal(page.watch.size, 0);
 });
 
 test('使用统计 shows the saved choice, saves a change and goes back when saving fails', async () => {
   const r = { dialogs: [], errors: [] };
   let saved = true, fail = false;
   const m = await load('settings-page.js', {
-    'dom.js': { ...dom, showError: (box, e) => r.errors.push(e.message) }, 'ui.js': dialogs(r),
+    'dom.js': { ...dom, showError: (box, e) => r.errors.push(e.message) }, 'ui.js': dialogs(r), 'paint.js': paintStub(),
     'api.js': { api: {
       get: async () => ({ enabled: saved }),
       put: async (path, body) => {
@@ -1380,7 +1441,7 @@ test('storage scans on demand, shows partial totals and cancels on close', async
     signal.addEventListener('abort', () => reject(new Error('aborted')));
   });
   const m = await load('settings-page.js', {
-    'dom.js': dom, 'ui.js': dialogs(r), 'api.js': { api: { get } },
+    'dom.js': dom, 'ui.js': dialogs(r), 'api.js': { api: { get } }, 'paint.js': paintStub(),
     'update.js': { createUpdatePanel: () => ({ body: h('div'), source: h('div'), check: noop, dispose: noop }) },
   }, { AbortController });
   m.S.list = { instances: [{ index: 2, title: 'Test game' }] };
@@ -1415,6 +1476,7 @@ async function cardPage(calls, starts, context = {}) {
   return load('cards.js', {
     'api.js': { api: {} },
     'dom.js': dom,
+    'land.js': { landscape: () => ({ el: h('svg'), light: noop }) },
     'format.js': { label: inst => inst.title || 'emu-' + inst.index, ownTitle: noop, stripInst: noop, pct: noop, cfgText: () => '', quoted: (_inst, i) => String(i), softwareSetting: noop },
     'actions.js': { start: i => starts.push(i), stop: noop, resumeCreate: noop },
     'ui.js': { openMenu: noop, toast: noop, openDialog: dialog => calls.push(dialog) },
@@ -1434,7 +1496,7 @@ async function cardPage(calls, starts, context = {}) {
   });
 }
 
-test('开机 on a card while the root cannot boot says to go to 组件 and opens it, starting nothing', async () => {
+test('a card while the root cannot boot says to go to 组件 and opens it, starting nothing', async () => {
   const calls = [];
   const starts = [];
   const m = await cardPage(calls, starts);
@@ -1444,22 +1506,34 @@ test('开机 on a card while the root cannot boot says to go to 组件 and opens
   m.S.check = { ready: false, items: [], components: [] };
   const card = m.mod.makeCard(3);
   m.mod.updateCard(card, { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', initialized: true, adb_address: '' });
-  const power = all(card.el).find(x => /btn-power/.test(x.className));
-  assert.equal(power.dataset.mode, 'blocked');
-  assert.equal(power.getAttribute('aria-disabled'), 'true');
-  assert.equal(power.title, '这个目录现在还不能开机，先在顶栏「组件」里处理');
-  assert.doesNotMatch(power.title, /上方/);
+  const power = card.power;
+  assert.ok(all(card.el).includes(power));
+  // not 开机: the button names what it does, so it is not disabled; why is its hover text
+  assert.equal(card.acts.power, 'gate');
+  assert.equal(power.textContent, '查看帮助');
+  assert.equal(power.getAttribute('aria-disabled'), null);
+  assert.equal(power.getAttribute('title'), '暂时无法开机，请在「组件」中查看原因');
   await power.dispatch('click');
   assert.equal(calls.length, 1);
+  await card.screen.dispatch('click');
+  assert.equal(calls.length, 2, 'the picture leads there too');
+  assert.deepEqual(starts, []);
+  // components are missing: the button says what to do about it
+  m.S.check = { ready: false, items: [], components: [], engine_checks: [{ kind: 'classic', ready: false, missing: ['platform-tools'] }] };
+  m.mod.updateCard(card, { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', initialized: true, adb_address: '' });
+  assert.equal(power.textContent, '下载组件');
+  await power.dispatch('click');
+  assert.equal(calls.length, 3);
   assert.deepEqual(starts, []);
   // the root can boot again: 开机 starts it
   m.S.check = { ready: true, items: [], components: [] };
   m.mod.updateCard(card, { index: 3, name: 'mas_3', title: 'mas_3', status: 'offline', initialized: true, adb_address: '' });
-  assert.equal(power.dataset.mode, 'start');
-  assert.equal(power.title, '');
+  assert.equal(card.acts.power, 'start');
+  assert.equal(power.textContent, '开机');
+  assert.equal(power.getAttribute('title'), null);
   await power.dispatch('click');
   assert.deepEqual(starts, [3]);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 3);
 });
 
 test('the regular page still asks before restoring the bridge from the screen or power button', async () => {
@@ -1469,9 +1543,24 @@ test('the regular page still asks before restoring the bridge from the screen or
   m.S.check = { ready: true, items: [], components: [] };
   const card = m.mod.makeCard(3);
   m.mod.updateCard(card, { index: 3, status: 'offline', initialized: true, bridge_recovery: true });
+  assert.equal(card.power.textContent, '恢复并开机');
   await card.screen.dispatch('click');
-  await card.primary.dispatch('click');
-  assert.deepEqual(calls.map(d => d.title), ['恢复更新前的执行桥？', '恢复更新前的执行桥？']);
+  await card.power.dispatch('click');
+  assert.deepEqual(calls.map(d => d.title), ['恢复执行桥？', '恢复执行桥？']);
+  assert.deepEqual(starts, []);
+});
+
+test('an instance waiting for the bridge restore leads to 组件 as well while the root cannot boot', async () => {
+  const calls = [], starts = [];
+  const m = await cardPage(calls, starts);
+  m.ns('bootgate.js').setBootGateOpeners({ openComponents: () => calls.push({ title: 'components' }), toast: noop });
+  m.mod.initGrid(new Element('div'));
+  m.S.check = { ready: false, items: [], components: [] };
+  const card = m.mod.makeCard(3);
+  m.mod.updateCard(card, { index: 3, status: 'offline', initialized: true, bridge_recovery: true });
+  await card.screen.dispatch('click');
+  await card.power.dispatch('click');
+  assert.deepEqual(calls.map(d => d.title), ['components', 'components']);
   assert.deepEqual(starts, []);
 });
 
@@ -1490,7 +1579,7 @@ test('desktop requires a complete adapter and owns boot checks', async () => {
   const inst = { index: 3, initialized: true, status: 'offline' };
   m.mod.updateCard(card, inst);
   await card.screen.dispatch('click');
-  await card.primary.dispatch('click');
+  await card.power.dispatch('click');
   assert.deepEqual(starts, [3, 3]);
   assert.deepEqual(Array.from(m.mod.summaryParts({ instances: [inst] })[0]), ['idle', 1, '已关机']);
 });
@@ -1511,15 +1600,14 @@ test('desktop cards send actions to the adapter', async () => {
   const row = { index: 3, name: 'mas_3', initialized: true };
   m.mod.updateCard(card, { ...row, status: 'offline' });
   await card.screen.dispatch('click');
-  await card.primary.dispatch('click');
+  await card.power.dispatch('click');
   m.mod.updateCard(card, { ...row, running: true, status: 'online', session: 7, adb_address: 'test-address' });
   await card.screen.dispatch('click');
-  await card.view.dispatch('click');
-  await card.cshow.dispatch('click');
+  await card.show.dispatch('click');
   await card.more.dispatch('click');
-  await card.copy.dispatch('click');
-  await card.primary.dispatch('click');
-  assert.deepEqual(actions, [['start', 3], ['start', 3], ['view', 3], ['view', 3], ['view', 3], ['menu', 7], ['copy', 'test-address'], ['stop', 3]]);
+  await card.adbTag.dispatch('click');
+  await card.power.dispatch('click');
+  assert.deepEqual(actions, [['start', 3], ['start', 3], ['view', 3], ['view', 3], ['menu', 7], ['copy', 'test-address'], ['stop', 3]]);
   assert.deepEqual(starts, []);
 });
 
@@ -1680,9 +1768,14 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
   let render = noop, events, answerInfo;
   const info = new Promise(resolve => { answerInfo = resolve; });
   const routes = [];
+  const title = new Element('h1'), close = new Element('button');
+  const { mod: { fillCopy } } = await load('dom.js', {});
+  Object.assign(title.dataset, { copy: 'top.inst' });
+  get('html').dataset.theme = 'dark'; // written by the back end
+  Object.assign(close.dataset, { copyLabel: 'top.close' });
   await load('app.js', {
-    'i18n.js': { t: x => x, cap: x => x, translateStatic: noop },
-    'dom.js': { ...dom, hydrateIcons: noop },
+    'dom.js': { ...dom, fillCopy },
+    'paint.js': mocks('paint'), 'land.js': { landscape: () => ({ el: h('svg'), light: noop }) },
     'store.js': { S, subscribe: fn => { render = fn; }, update: () => render(), newestFirst: noop },
     'api.js': { api: { get: route => {
       routes.push(route);
@@ -1694,11 +1787,14 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
     'bootgate.js': mocks('setBootGateOpeners'), 'classic-hint.js': mocks('maybeShowClassicHint'),
     'forms.js': mocks('openCreate openSettings openDelete openDeleteMany'), 'diagnostics.js': mocks('openComponentFetch'),
     'proxy.js': mocks('openProxy'), 'panels.js': mocks('runCheck openFeedback openComponents openActivity renderComponentsChip renderFeedbackChip'),
-    'viewer.js': mocks('openViewer openLogs'), 'update.js': mocks('loadUpdate onUpdate renderUpdateChip'),
-    'settings-page.js': mocks('openManagerSettings'), 'theme.js': {normalTheme: v => v, syncTheme: noop},
+    'viewer.js': mocks('openViewer openLogs'), 'update.js': mocks('loadUpdate onUpdate renderUpdatePill'),
+    'settings-page.js': mocks('openManagerSettings'), 'theme.js': {normalTheme: v => v || 'system', syncTheme: async () => null},
     'actions.js': mocks('setOnStartQueued loadInstances reloadComponents onJob refreshCreateBatchReads cancelCreateBatch loadCreateBatch'),
-  }, { location: {search: '?theme=system'}, window: {}, addEventListener: noop, setTimeout: noop,
-    document: {getElementById: get, documentElement: get('html'), body: get('body')} });
+  }, { location: {search: ''}, window: {}, addEventListener: noop, setTimeout: noop,
+    document: {getElementById: get, querySelectorAll: (q) => (q === '[data-copy]' ? [title] : q === '[data-copy-label]' ? [close] : []), documentElement: get('html'), body: get('body')} });
+  assert.equal(get('html').dataset.theme, 'dark', 'the theme the page came with stays');
+  // the words of index.html
+  assert.deepEqual([title.textContent, close.title, close.getAttribute('aria-label')], ['实例', '关闭', '关闭']);
   const label = get('ver'), shown = () => [label.hidden, label.textContent];
   const root = {version: '0.56.1', build_id: '0.55.0', next_version: '0.55.0'};
   events.instances({...root, instances: []});
@@ -1719,13 +1815,20 @@ const FLUENT_PUZZLE_20_REGULAR = 'M11 3C10.3096 3 9.75 3.55964 9.75 4.25V5H6.5C6
 
 test('the top bar has 组件, 问题反馈 and 设置 in that order; no banner on the main page', async () => {
   const html = await text('index.html');
-  const ids = [...html.matchAll(/<button class="tchip" id="(\w+)"/g)].map(x => x[1]);
-  assert.deepEqual(ids, ['compChip', 'feedbackChip', 'updChip']);
-  assert.match(html, /id="compChip"[^>]*>\s*<span data-icon="puzzle"><\/span><span class="lbl" data-t="">组件<\/span>\s*<\/button>/);
-  assert.match(html, /id="feedbackChip"[^>]*>\s*<span data-icon="feedback"><\/span><span class="lbl" data-t="">问题反馈<\/span>\s*<\/button>/);
+  const top = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+  // index.html has no words: data-copy names the text in copy.js, app.js writes it
+  const { mod: { T } } = await load('copy.js', {});
+  const words = path => path.split('.').reduce((o, k) => o?.[k], T);
+  const entries = [...top.matchAll(/<button class="tc" id="(\w+)"[^>]*>\s*<span data-icon="(\w+)"><\/span><span class="lbl" data-copy="([\w.]+)"><\/span>\s*<\/button>/g)];
+  assert.deepEqual(entries.map(x => [x[1], x[2], words(x[3])]), [['compChip', 'puzzle', '组件'], ['feedbackChip', 'feedback', '问题反馈'], ['updChip', 'gear', '设置']]);
+  assert.equal([...top.matchAll(/class="tc"/g)].length, 3);
+  const paths = [...html.matchAll(/data-copy(?:-label)?="([^"]+)"/g)].map(x => x[1]);
+  assert.ok(paths.length > entries.length);
+  for (const path of paths) assert.ok(typeof words(path) === 'string' && words(path), path);
   assert.doesNotMatch(html, /id="banner"|checkBadge/);
   const app = await text('js/app.js');
   assert.doesNotMatch(app, /renderBanner|checkBadge/);
+  assert.match(app, /fillCopy\(document, T\);/);
   assert.match(app, /\$\('compChip'\)\.onclick = \(\) => openComponents\(\);/);
   // deep links: the old ?open=check opens 组件 too
   assert.match(app, /components: \(\) => openComponents\(\), check: \(\) => openComponents\(\)/);
@@ -1734,13 +1837,36 @@ test('the top bar has 组件, 问题反馈 and 设置 in that order; no banner o
   assert.doesNotMatch(panels, /renderBanner|bannerCheck/);
 });
 
+test('可更新 next to the version shows only while there is a newer release, names it and opens 设置 at the update', async () => {
+  const html = await text('index.html');
+  assert.match(html, /id="ver" hidden><\/span>\s*<button class="upd-pill" id="updPill"[^>]* hidden data-copy="top\.update"><\/button>/);
+  const app = await text('js/app.js');
+  assert.match(app, /renderUpdatePill\(\$\('updPill'\)\);/);
+  assert.match(app, /\$\('updPill'\)\.onclick = \(\) => openManagerSettings\('update'\);/);
+  const m = await load('update.js', { 'dom.js': dom, 'api.js': { api: {} }, 'ui.js': { openDialog: noop },
+    'diagnostics.js': { activeJob: noop, latestJob: noop, progressText: noop }, 'actions.js': { onJob: noop, notifyJob: noop } });
+  const pill = new Element('button');
+  m.mod.renderUpdatePill(pill);
+  assert.equal(pill.hidden, true);
+  m.S.update = { update_available: true, latest_version: 'v9.9.9' };
+  m.mod.renderUpdatePill(pill);
+  assert.equal(pill.hidden, false);
+  assert.equal(pill.title, '有新版本 ModAVD 9.9.9');
+  m.S.update = { update_available: false, latest_version: 'v9.9.9' };
+  m.mod.renderUpdatePill(pill);
+  assert.equal(pill.hidden, true);
+});
+
 test('the chip glows about once a second, and only stays red under reduced motion', async () => {
   const css = await text('app.css');
-  assert.match(css, /\.tchip\.is-alarm \{[^}]*color: var\(--err\);[^}]*animation: chip-alarm 1s ease-in-out infinite;/);
-  assert.match(css, /\.tchip\.is-alarm > \.ic \{ color: var\(--err\); \}/);
-  assert.match(css, /@keyframes chip-alarm \{[^@]*50% \{ box-shadow:/);
+  // the ring of box-shadow is there without the animation too: it is what stays under reduced motion
+  assert.match(css, /\n\.tc\.is-alarm \{[^}]*color: var\(--alarm\); box-shadow: inset [^;]*var\(--alarm\);[^}]*animation: alarm 1\.1s ease-in-out infinite;/);
+  assert.match(css, /\n\.tc\.is-alarm:hover \{[^}]*color: var\(--alarm\);/);
+  // the icon takes the colour of the entry: no rule gives it one of its own
+  assert.doesNotMatch(css, /\.tc[^{},]*\.ic \{[^}]*color:/);
+  assert.match(css, /@keyframes alarm \{ 50% \{ box-shadow:/);
   const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
-  assert.match(reduced.slice(0, reduced.indexOf('\n}\n')), /\.tchip\.is-alarm \{ animation: none !important;/);
+  assert.match(reduced.slice(0, reduced.indexOf('\n}\n')), /\.tc\.is-alarm \{ animation: none !important;/);
   assert.doesNotMatch(css, /#banner|\.banner \{|\.banner-actions/);
 });
 
@@ -1750,7 +1876,7 @@ test('组件: an item that did not pass shows all of its text; only the folded p
   assert.doesNotMatch(rule('.row-desc'), /line-clamp|overflow: hidden/);
   assert.match(rule('.passed .row-desc'), /-webkit-line-clamp: 3; overflow: hidden/);
   assert.doesNotMatch(css, /\.check-item \.row-desc \{[^}]*clamp/);
-  assert.match(rule('.job-adv'), /margin-top: 2px; color: var\(--text-2\)/);
+  assert.match(rule('.job-adv'), /margin-top: 2px; color: var\(--ink-2\)/);
   assert.doesNotMatch(css, /\.job-err \.advice/);
 });
 
@@ -1769,9 +1895,8 @@ test('the icons: a puzzle piece for 组件, a speech bubble with an exclamation 
 test('the viewer says where to go while the root cannot boot', async () => {
   const js = await text('js/viewer.js');
   assert.match(js, /bootGateHint/);
-  const gate = await text('js/bootgate.js');
-  assert.match(gate, /这个目录现在还不能开机，先在顶栏「组件」里处理/);
-  assert.doesNotMatch(gate, /主页上方/);
+  assert.match(await text('js/bootgate.js'), /T\.gate\.get : T\.gate\.any;/);
+  assert.match(await text('js/copy.js'), /any: t\('暂时无法开机，请在「组件」中查看原因'\)/);
   await turns(1);
 });
 

@@ -8,6 +8,7 @@ import vm from 'node:vm';
 
 const source = await readFile(new URL('../internal/ui/web/js/update.js', import.meta.url), 'utf8');
 const i18n = await import(new URL('../internal/ui/web/js/i18n.js', import.meta.url));
+const { T } = await import(new URL('../internal/ui/web/js/copy.js', import.meta.url));
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 async function page(post, instances = []) {
@@ -28,6 +29,7 @@ async function page(post, instances = []) {
     './diagnostics.js': { openDiagnostics: noop, activeJob: noop, latestJob: noop, progressText: noop },
     './actions.js': { onJob: noop, notifyJob: noop },
     './i18n.js': { ...i18n },
+    './copy.js': { T },
     './format.js': { quoted: x => `「${x.title}」` },
   };
   const context = vm.createContext({});

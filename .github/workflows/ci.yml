@@ -87,6 +87,9 @@ jobs:
       - name: theme UI tests
         if: env.FULL == 'true'
         run: node --test scripts/test_theme_ui.mjs
+      - name: look and text tests
+        if: env.FULL == 'true'
+        run: node --test scripts/test_palette.mjs scripts/test_cardlook.mjs scripts/test_copy.mjs
       - name: window UI tests
         if: env.FULL == 'true'
         run: node --test scripts/test_window_ui.mjs

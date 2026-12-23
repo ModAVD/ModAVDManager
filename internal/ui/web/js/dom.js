@@ -1,4 +1,4 @@
-// DOM helpers and the icon set. Icons: 24px grid, stroke 1.75 (set in CSS), round caps and joins.
+// DOM helpers and the icon set. Icons: 24px grid, the stroke set in CSS, round caps and joins.
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -115,6 +115,11 @@ const I = {
   auto: '<circle cx="12" cy="12" r="8.25"/><path d="M12 3.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor" stroke="none"/>',
   bulb: '<path d="M9.5 17.5h5M10.25 20.25h3.5"/><path d="M12 3.75a5.75 5.75 0 0 0-3.4 10.4c.55.4.9 1.05.9 1.75v.1h5v-.1c0-.7.35-1.35.9-1.75A5.75 5.75 0 0 0 12 3.75z"/>',
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/>',
+  expand: '<path d="M14 4.75h5.25V10M10 19.25H4.75V14M19.25 4.75l-6 6M4.75 19.25l6-6"/>',
+  right: '<path d="M9.75 6.5l5.5 5.5-5.5 5.5"/>',
+  check: '<path d="M5.5 12.6l4.2 4.2 8.8-9.3"/>',
+  drop: '<path d="M13.4 6.1l4.5 4.5M15.1 4.4a2.1 2.1 0 0 1 3 0l1.5 1.5a2.1 2.1 0 0 1 0 3L17 11.5 12.5 7zM13.8 8.3l-8 8V19h2.7l8-8"/>',
+  windows: '<rect x="3.75" y="7.75" width="12.5" height="11" rx="2"/><path d="M8.25 7.75V6.5a1.75 1.75 0 0 1 1.75-1.75h8.5a1.75 1.75 0 0 1 1.75 1.75v7a1.75 1.75 0 0 1-1.75 1.75h-2.25"/><path d="M3.75 11h12.5"/>',
   cards: '<rect x="4.25" y="4.75" width="6.5" height="6.25" rx="1.75"/><rect x="13.25" y="4.75" width="6.5" height="6.25" rx="1.75"/><rect x="4.25" y="13" width="6.5" height="6.25" rx="1.75"/><rect x="13.25" y="13" width="6.5" height="6.25" rx="1.75"/>',
   rows: '<path d="M9.75 6.75h9.5M9.75 12h9.5M9.75 17.25h9.5"/><circle cx="5.5" cy="6.75" r="1.25" fill="currentColor" stroke="none"/><circle cx="5.5" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="5.5" cy="17.25" r="1.25" fill="currentColor" stroke="none"/>',
 };
@@ -127,6 +132,16 @@ export function icon(name, cls) {
   s.setAttribute('focusable', 'false');
   s.innerHTML = I[name] || '';
   return s;
+}
+
+// Put the words into index.html: data-copy names a text (section.key), data-copy-label a title and aria-label.
+export function fillCopy(root, texts) {
+  const at = (path) => path.split('.').reduce((o, key) => o[key], texts);
+  for (const el of root.querySelectorAll('[data-copy]')) el.textContent = at(el.dataset.copy);
+  for (const el of root.querySelectorAll('[data-copy-label]')) {
+    el.title = at(el.dataset.copyLabel);
+    el.setAttribute('aria-label', el.title);
+  }
 }
 
 // Replace every <span data-icon="name"> in root with the icon.
