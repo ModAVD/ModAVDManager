@@ -22,46 +22,22 @@ env:
   GOTOOLCHAIN: local
 
 jobs:
-  # Decides whether a pull request only touches documentation. Anything else (and every other event: merge queue,
-  # release branches, manual runs) is a full run. Jobs use this in job- or step-level `if`, never in workflow-level
-  # `paths`: a required check that is never reported would block the merge queue forever. If this job itself fails,
-  # docs_only is empty and everything runs.
+  # Keep reporting required checks. Only narrow a verified PR diff, and run everything on missing outputs.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
+      skip_macos: ${{ steps.scope.outputs.skip_macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # refs/pull/N/merge is a merge commit: its first parent is the base branch, its second the PR head
           fetch-depth: 2
-      - name: Only documentation changed?
+      - name: Select PR checks
         id: scope
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -u
-          docs_only=false
-          if [ "$EVENT" = pull_request ] && [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3 ]; then
-            count=0
-            other=0
-            while IFS= read -r -d '' f; do
-              count=$((count + 1))
-              case "$f" in
-                # embedded into the binary (go:embed web, go:embed proxyd) and checked by tests: not documentation
-                internal/ui/web/* | internal/guest/proxyd/*) other=$((other + 1)) ;;
-                *.md | changelog.d/*) ;;
-                *) other=$((other + 1)) ;;
-              esac
-            done < <(git diff --name-only --no-renames -z HEAD^1 HEAD)
-            if [ "$count" -gt 0 ] && [ "$other" -eq 0 ]; then docs_only=true; fi
-            echo "$count changed files, $other of them are not documentation"
-          fi
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "docs_only=$docs_only"
+        run: python3 -B -I scripts/ci_scope.py
 
   checks:
     needs: changes
@@ -242,11 +218,11 @@ jobs:
         run: go test ./...
 
   # macOS runners are scarce: the job waited the full 15 minutes for a runner and was cancelled 52 times in a month, 13
-  # of them in the merge queue, which kicked the PR out. It still runs on pull requests and release branches.
+  # of them in the merge queue, which kicked the PR out. Keep it for shared code, native inputs and release branches.
   portable-macos:
     name: portable (macos-15)
     needs: changes
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.changes.outputs.skip_macos != 'true' }}
     runs-on: macos-15
     timeout-minutes: 12
     permissions:

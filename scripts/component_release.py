@@ -312,10 +312,10 @@ def assemble(assets, version, commit, states, expected, existing=False, builder=
         checks.write_bytes(table)
 
 
-def platform_notes(states):
+def platform_notes(states, preview=False):
     lines = ["## 平台 / Platforms", ""]
     reason = {"success": "已包含 / included", "failure": "构建或验收失败 / build or validation failed",
-              "skipped": "重试时未选择 / omitted on manual retry"}
+              "skipped": "预览未选择此平台 / omitted from preview" if preview else "重试时未选择 / omitted on manual retry"}
     for p in PLATFORMS:
         lines.append(f"- {p}: {reason[states[p]]}")
     if states["macos-arm64"] == "success":
@@ -397,7 +397,8 @@ def main():
                         and (folder / name).is_file() and not (folder / name).is_symlink(), "invalid platform artifact")
                 (folder / name).rename(args.assets / name)
         assemble(args.assets, args.version, args.commit, states, hashes, existing=args.action == "publish", builder=builder_pin(repo))
-        body = (notes(repo, args.previous, args.commit) + "\n\n" + platform_notes(states) + "\n").encode()
+        preview = os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+        body = (notes(repo, args.previous, args.commit) + "\n\n" + platform_notes(states, preview) + "\n").encode()
         if args.action == "assemble":
             args.notes.write_bytes(body)
         else:

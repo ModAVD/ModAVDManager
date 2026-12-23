@@ -13,6 +13,7 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import ci_scope
 import component_release as r
 from prepare_component_version import prepare
 
@@ -358,6 +359,46 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(saved.size, img.size)
                 self.assertEqual(saved.tobytes(), img.tobytes())
                 self.assertFalse(saved.info)
+
+    def test_pr_scope(self):
+        for paths, expected in [
+            ([], (False, False, False)),
+            (["README.md", "changelog.d/a.fix.md"], (True, True, False)),
+            (["internal/emu/a_test.go", "README.md"], (False, False, True)),
+            (["a_windows.go", "b_linux_test.go"], (False, True, False)),
+            (["a_windows_test.go"], (False, True, True)),
+            (["a_linux.go", "go.mod"], (False, False, False)),
+            (["common.go", "b_windows_test.go"], (False, False, False)),
+            (["internal/ui/web/a_windows_test.go"], (False, False, False)),
+            (["internal/guest/proxyd/guide.md"], (False, False, False)),
+            (["internal/i18n/locales/file_linux.go"], (False, False, False)),
+            (["a_darwin.go"], (False, False, False)),
+        ]:
+            with self.subTest(paths=paths):
+                flags = ci_scope.scope(paths)
+                self.assertEqual((flags["docs_only"], flags["skip_macos"], flags["tests_only"]), expected)
+        self.assertIn("omitted from preview", r.platform_notes(dict.fromkeys(r.PLATFORMS, "skipped"), preview=True))
+        self.assertIn("manual retry", r.platform_notes(dict.fromkeys(r.PLATFORMS, "skipped")))
+
+    def test_scope_uses_both_sides_of_a_move_and_ignores_base_drift(self):
+        self.file("common.go", "package main\n")
+        self.commit("shared code")
+        base = self.git("rev-parse", "HEAD")
+        self.git("switch", "-qc", "topic")
+        self.git("mv", "common.go", "foo_windows_test.go")
+        self.commit("move")
+        pr = {"head": {"sha": self.git("rev-parse", "HEAD")}, "base": {"sha": base}}
+        with cwd(self.repo):
+            paths = ["common.go", "foo_windows_test.go"]
+            self.assertEqual(ci_scope.changed_paths(pr, True), paths)
+            self.assertEqual(ci_scope.changed_paths(pr, False), [])
+            self.git("switch", "-q", "main")
+            self.file("other.go", "package main\n")
+            self.commit("unrelated")
+            self.git("merge", "--quiet", "--no-ff", "-m", "merge", "topic")
+            self.assertEqual(ci_scope.changed_paths(pr, False), paths)
+            self.assertEqual(ci_scope.changed_paths(pr, True), [])
+            self.assertEqual(ci_scope.changed_paths({"head": {"sha": base}}, False), [])
 
     def test_workflow_permission_boundary(self):
         workflow = (HERE.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")

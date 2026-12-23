@@ -1025,6 +1025,9 @@ fixture_prop() {
 		dropped  = "unstage\n"
 		rollback = "rollback\n" + dropped
 	)
+	// Every scenario has a private directory and shell. Bound the number of
+	// simultaneous shell process trees even on high-core development machines.
+	slots := make(chan struct{}, 4)
 	for _, tc := range []struct{ name, events string }{
 		{"forward", selected}, {"absent", ""}, {"partial", ""}, {"late", ""}, {"other_entry", ""},
 		{"failed_boot", ""}, {"bad_runner", ""}, {"changed_image", ""}, {"wrong_gate", ""}, {"extra", ""},
@@ -1040,6 +1043,10 @@ fixture_prop() {
 		{"write_error", selected + "libndk_translation.so\n" + rollback}, {"restore_error", selected + "libndk_translation.so\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+
 			dir := t.TempDir()
 			entry := "libndk_translation.so"
 			files := map[string][]byte{
@@ -1068,7 +1075,7 @@ fixture_prop() {
 			case "extra":
 				files["mod/bridge/.unexpected"] = nil
 			case "nested":
-				files["self.mounts"] = append(mounts, []byte("2 1 0:3 / ./lib/libndk_translation.so ro\n")...)
+				files["self.mounts"] = slices.Concat(mounts, []byte("2 1 0:3 / ./lib/libndk_translation.so ro\n"))
 			}
 			files["entry"] = []byte(entry + "\n")
 			for name, data := range files {
