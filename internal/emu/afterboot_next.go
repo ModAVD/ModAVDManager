@@ -228,8 +228,10 @@ func (m *Manager) quietNextKernelConsole(ctx context.Context, i int) {
 }
 
 // afterBootNextHostIme runs the steps every completed boot needs, a take-over
-// included, as on classic: the install-sources app op (7c, allowInstallSources)
-// and the host IME check. Both are optional, so they run after the required
+// included, as on classic: the persistent settings (7 and 7b,
+// setupPersistentSettings, which adb shell may write without root), the
+// install-sources app op (7c, allowInstallSources) and the host IME check. All
+// are optional, so they run after the required
 // setup and checks: a slow install can never use up a create's time budget
 // before the first-boot record is written. The IME result describes the default
 // keyboard only and never decides whether initialization succeeded; a
@@ -242,6 +244,7 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 	if needConsoleFallback {
 		trace.Run("kernel-console-fallback", func() { m.quietNextKernelConsole(ctx, i) })
 	}
+	trace.Run("persistent-settings", func() { m.setupPersistentSettings(ctx, i) })
 	m.allowInstallSources(ctx, i)
 	trace.Run("host-ime", func() { r.HostIME = m.setupNextHostIme(ctx, i, prog) })
 	prog.readyStep(readyStepTune)

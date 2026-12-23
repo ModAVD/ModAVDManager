@@ -35,7 +35,8 @@ func recordNextTune(t *testing.T) *[]string {
 }
 
 // What every completed boot of the new engine gets as a classic one does (ModAVD/ModAVD#821): its qemu tuned on the
-// host, the clock source recorded. A first boot, a later one, a take-over and a boot without root alike; without the process there is nothing to tune.
+// host, the persistent settings, the clock source recorded. A first boot, a later one, a take-over and a boot without
+// root alike; without the process there is nothing to tune.
 func TestAfterBootNextEveryBoot(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -97,6 +98,9 @@ func TestAfterBootNextEveryBoot(t *testing.T) {
 			if !slices.Equal(*tuned, want) {
 				t.Errorf("host scheduling: %q, want %q", *tuned, want)
 			}
+			if n := f.countExact(persistentSettingsCommand); n != 1 {
+				t.Errorf("persistent settings written %d times, want 1: %q", n, f.cmds)
+			}
 			if n := f.countExact(clock); n != 1 {
 				t.Errorf("clock source read %d times, want 1: %q", n, f.cmds)
 			}
@@ -125,8 +129,32 @@ func TestAfterBootNextRestartSkipsHostSteps(t *testing.T) {
 	if err != nil || !ab.nextRestart {
 		t.Fatalf("%+v, %v", ab, err)
 	}
-	if len(*tuned) != 0 || f.count("clocksource") != 0 {
+	if len(*tuned) != 0 || f.count("clocksource") != 0 || f.countExact(persistentSettingsCommand) != 0 {
 		t.Errorf("restart boot: tuned %q, commands %q", *tuned, f.cmds)
+	}
+}
+
+// A failed settings write is a warning, as on classic.
+func TestAfterBootNextPersistentSettingsFailure(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warnings []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warnings = append(warnings, msg)
+		}
+	}))
+	noQemuProcesses(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fastDebloatWait(t)
+	fakeNextQemu(t)
+	recordNextTune(t)
+	f := &nextBootFake{fail: []string{"network_watchlist_enabled"}}
+	m.ADB.Exec = f.exec
+	if _, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatalf("a failed settings write ended the boot: %v", err)
+	}
+	if !slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, "关闭 NetworkWatchlistService 失败") }) {
+		t.Errorf("no warning: %q", warnings)
 	}
 }
 
