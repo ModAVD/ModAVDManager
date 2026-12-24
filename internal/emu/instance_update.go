@@ -426,7 +426,7 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	cfg.HostFrameGenerationMultipliersByBackend = map[string][]int{}
 	cfg.HostFrameGenerationBackend = hostframegen.Off
 	if in.Engine == engine.Next {
-		cfg.HostFrameGenerationBackends, cfg.HostFrameGenerationMultipliersByBackend = m.hostFrameGenerationOptions()
+		cfg.HostFrameGenerationBackends, cfg.HostFrameGenerationMultipliersByBackend, cfg.HostFrameGenerationPending = m.hostFrameGenerationOptionsCached()
 		cfg.HostFrameGenerationBackend = hostframegen.Resolve(meta, cfg.HostFrameGenerationBackends)
 	}
 	cfg.HostFrameGenerationAvailable = len(cfg.HostFrameGenerationBackends) > 0
@@ -467,6 +467,14 @@ func WarmHostFrameGeneration(ctx context.Context, r *root.Root) {
 	}
 	hostframegen.Warm(ctx, layout.Exe())
 }
+func (m *Manager) hostFrameGenerationOptionsCached() ([]string, map[string][]int, bool) {
+	layout := m.Root.WindowProgramLayout()
+	if !hostframegen.NativeSupported || layout.Linux {
+		return []string{}, map[string][]int{}, false
+	}
+	return hostframegen.OptionsCached(layout.Exe())
+}
+
 func (m *Manager) hostFrameGenerationOptions() ([]string, map[string][]int) {
 	layout := m.Root.WindowProgramLayout()
 	if !hostframegen.NativeSupported || layout.Linux {

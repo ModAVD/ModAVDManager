@@ -381,13 +381,32 @@ func cachedBackend(exe string, m marker, backend string) bool {
 // multipliers. Callers listing many instances reuse one receipt and never
 // perform a separate native SDK invocation for each backend or instance.
 func Options(exe string) ([]string, map[string][]int) {
-	backends := []string{}
-	options := map[string][]int{}
 	m, ok := readMarker(exe)
 	if !ok {
-		return backends, options
+		return []string{}, map[string][]int{}
 	}
-	r := capabilitySnapshot(exe, m)
+	return snapshotOptions(m, capabilitySnapshot(exe, m))
+}
+
+// OptionsCached is the latency-sensitive list/config API. Pending means the
+// dynamic capabilities are unknown; do not substitute an FSR-only list or
+// modify the stored provider until a completed probe is available.
+func OptionsCached(exe string) ([]string, map[string][]int, bool) {
+	m, ok := readMarker(exe)
+	if !ok {
+		return []string{}, map[string][]int{}, false
+	}
+	r, pending := cachedCapabilitySnapshot(exe, m)
+	if pending {
+		return []string{}, map[string][]int{}, true
+	}
+	backends, options := snapshotOptions(m, r)
+	return backends, options, false
+}
+
+func snapshotOptions(m marker, r probeReceipt) ([]string, map[string][]int) {
+	backends := []string{}
+	options := map[string][]int{}
 	add := func(backend string, max int) {
 		backends = append(backends, backend)
 		values := make([]int, 0, max-DefaultMultiplier+1)

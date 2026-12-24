@@ -17,6 +17,16 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == WarmProbeArg {
+		os.Exit(RunWarmProbe(os.Args[2:]))
+	}
+	if len(os.Args) == 3 && os.Args[1] == "--host-fg-cached-fixture" {
+		backends, opts, pending := OptionsCached(os.Args[2])
+		if !pending || len(backends) != 0 || len(opts) != 0 {
+			os.Exit(5)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 3 && os.Args[1] == "--host-fg-options-fixture" {
 		_, opts := Options(os.Args[2])
 		_ = json.NewEncoder(os.Stdout).Encode(opts)
@@ -35,6 +45,9 @@ func TestMain(m *testing.M) {
 			}
 			_, _ = f.WriteString("probe\n")
 			_ = f.Close()
+		}
+		if os.Getenv("MODAVD_TEST_SLOW_PROBE") == "1" {
+			time.Sleep(11 * time.Second)
 		}
 		fmt.Println("verified signed SDK plugin")
 		switch os.Getenv("MODAVD_TEST_XESS_RESULT") {
@@ -106,10 +119,40 @@ func TestDLSSVerifiedProbeAndMultiplier(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, MarkerName), b, 0600); err != nil {
 		t.Fatal(err)
 	}
-	// Independent CLI processes racing the cold receipt must share exactly
+	// Independent CLI processes and a cold detached worker must share exactly
 	// one native probe; repeated Backends/Multipliers use the same receipt.
 	countFile := filepath.Join(t.TempDir(), "queries")
 	t.Setenv("MODAVD_TEST_PROBE_COUNT_FILE", countFile)
+	t.Setenv("MODAVD_TEST_SLOW_PROBE", "1")
+	start := time.Now()
+	if err := exec.Command(current, "--host-fg-cached-fixture", exe).Run(); err != nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("cold CLI request blocked or invented capabilities: %v", err)
+	}
+	// This short-lived CLI has already exited. Before introducing any blocking
+	// callers, prove the detached helper actually starts and completes alone.
+	deadline := time.Now().Add(probeTimeout)
+	for {
+		got, opts, pending := OptionsCached(exe)
+		if !pending {
+			if !slices.Equal(got, []string{FSR, XeSS, DLSS}) || !slices.Equal(opts[DLSS], []int{2, 3, 4, 5, 6}) {
+				t.Fatalf("background result incorrect: %v %v", got, opts)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("detached helper did not complete after initiating CLI exited")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if b, err := os.ReadFile(countFile); err != nil || strings.Count(string(b), "probe") != 1 {
+		t.Fatalf("detached worker did not share exactly one probe: %q %v", b, err)
+	}
+	// A different cache root then preserves the independent, simultaneous cold
+	// blocking CLI regression without another intentionally slow query.
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	countFile = filepath.Join(t.TempDir(), "queries")
+	t.Setenv("MODAVD_TEST_PROBE_COUNT_FILE", countFile)
+	t.Setenv("MODAVD_TEST_SLOW_PROBE", "")
 	var wg sync.WaitGroup
 	errs := make(chan error, 3)
 	for i := 0; i < 3; i++ {
@@ -127,6 +170,7 @@ func TestDLSSVerifiedProbeAndMultiplier(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	t.Setenv("MODAVD_TEST_SLOW_PROBE", "")
 	close(errs)
 	for err := range errs {
 		if err != nil {
@@ -135,6 +179,9 @@ func TestDLSSVerifiedProbeAndMultiplier(t *testing.T) {
 	}
 	if b, err := os.ReadFile(countFile); err != nil || strings.Count(string(b), "probe") != 1 {
 		t.Fatalf("cold concurrent calls did not share a probe: %q %v", b, err)
+	}
+	if got, opts, pending := OptionsCached(exe); pending || !slices.Equal(got, []string{FSR, XeSS, DLSS}) || !slices.Equal(opts[DLSS], []int{2, 3, 4, 5, 6}) {
+		t.Fatalf("background result not visible: %v %v %v", got, opts, pending)
 	}
 	if got := Backends(exe); !slices.Equal(got, []string{FSR, XeSS, DLSS}) {
 		t.Fatal(got)
@@ -154,7 +201,7 @@ func TestDLSSVerifiedProbeAndMultiplier(t *testing.T) {
 	// Expired refresh age does not expire a verified UI receipt:
 	// readers keep options; only the asynchronous manager refresh probes.
 	key := snapshotFingerprint(exe, m)
-	cachePath := filepath.Join(os.Getenv("LOCALAPPDATA"), "ModAVD", "host-fg-probe-v4", key+".json")
+	cachePath := filepath.Join(os.Getenv("LOCALAPPDATA"), "ModAVD", probeCacheDir, key+".json")
 	old, ok := recentReceipt(cachePath, key)
 	if !ok {
 		t.Fatal("missing shared capability receipt")
@@ -220,6 +267,10 @@ func TestDLSSVerifiedProbeAndMultiplier(t *testing.T) {
 	if got := Backends(exe); !slices.Equal(got, []string{FSR}) {
 		t.Fatal(got)
 	}
+	if got, _, pending := OptionsCached(exe); pending || !slices.Equal(got, []string{FSR}) {
+		t.Fatalf("verified artifact refusal should not masquerade as an in-progress query: %v %v", got, pending)
+	}
+
 	if got := WindowEnvironmentForMultiplier(base, XeSS, 4, true, exe); !slices.Equal(got, []string{"KEEP=1"}) {
 		t.Fatal(got)
 	}

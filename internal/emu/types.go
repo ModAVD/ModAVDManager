@@ -42,6 +42,7 @@ type InstanceConfig struct {
 	ShowWindowFPS                           bool             `json:"show_window_fps"`
 	HostFrameGeneration                     bool             `json:"host_frame_generation"`
 	HostFrameGenerationAvailable            bool             `json:"host_frame_generation_available"`
+	HostFrameGenerationPending              bool             `json:"host_frame_generation_pending,omitempty"`
 	HostFrameGenerationBackend              string           `json:"host_frame_generation_backend"`
 	HostFrameGenerationBackends             []string         `json:"host_frame_generation_backends"`
 	HostFrameGenerationMultiplier           int              `json:"host_frame_generation_multiplier"`

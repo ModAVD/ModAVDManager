@@ -129,6 +129,16 @@ func TestNextXeSSMultiplierSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !info.Config.HostFrameGenerationPending || len(info.Config.HostFrameGenerationBackends) != 0 || info.Config.HostFrameGenerationBackend != "off" {
+		t.Fatalf("cold configuration did not expose unknown capability: %+v", info.Config)
+	}
+	// Explicit selection validates synchronously. Wait for the same receipt
+	// here without inventing a capability or bypassing the native fixture.
+	_, _ = hostframegen.Options(layout.Exe())
+	info, err = m.Info(t.Context(), inst.Index)
+	if err != nil || info.Config.HostFrameGenerationPending {
+		t.Fatalf("background capability not visible: %+v %v", info.Config, err)
+	}
 	if !slices.Equal(info.Config.HostFrameGenerationMultipliersByBackend["xess"], []int{2, 3, 4}) || !slices.Equal(info.Config.HostFrameGenerationMultipliersByBackend["fsr"], []int{2}) || len(info.Config.HostFrameGenerationMultipliers) != 0 {
 		t.Fatalf("unexpected off config: %+v", info.Config)
 	}

@@ -37,8 +37,16 @@ type probeResponse struct {
 // Actual window launch always rechecks hardware and hashes.
 const probeTTL = 24 * time.Hour
 const refreshProbeAfter = time.Hour
-const failedProbeTTL = 5 * time.Minute
-const probeTimeout = 10 * time.Second
+const failedProbeTTL = time.Minute
+
+// Signed SDK initialization on a busy GPU can take several dozen seconds.
+// Never use this budget on a UI read; only background measurement or launch.
+const probeTimeout = 45 * time.Second
+const probeCacheDir = "host-fg-probe-v5"
+const warmRequestInterval = 5 * time.Second
+
+// WarmProbeArg is the bounded internal helper used by short-lived CLI reads.
+const WarmProbeArg = "__host-fg-probe"
 
 var probeMu sync.Mutex
 
@@ -92,6 +100,7 @@ type probeReceipt struct {
 	Response    probeResponse   `json:"response"`
 	Fingerprint string          `json:"fingerprint"`
 	Verified    map[string]bool `json:"verified"`
+	ProbeFailed bool            `json:"probe_failed,omitempty"`
 }
 
 // The combined native query can load both vendors even if only one is
@@ -245,6 +254,7 @@ func measureSnapshot(ctx context.Context, exe string, m marker, key string) (pro
 		if safeCombinedProbe(exe, m, memo) && ctx.Err() == nil {
 			attempted = true
 			r.Response = queryCapabilities(ctx, exe)
+			r.ProbeFailed = r.Response.Schema != 1
 		} else {
 			// An unverified DLL must never be loaded by the combined query.
 			// FSR (fixed 2x) and verified legacy XeSS remain independent.
@@ -257,6 +267,83 @@ func measureSnapshot(ctx context.Context, exe string, m marker, key string) (pro
 		return probeReceipt{}, false
 	}
 	return r, attempted
+}
+
+// Both GUI and short-lived CLI processes share one on-disk receipt.
+func capabilityCacheDir() (string, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(cache, "ModAVD", probeCacheDir)
+	return dir, os.MkdirAll(dir, 0700)
+}
+
+// cachedCapabilitySnapshot never waits for native SDK initialization. An
+// absent or unsuccessful dynamic receipt is unknown, rather than a claim that
+// the GPU supports only FSR. A detached bounded helper survives CLI exit.
+func cachedCapabilitySnapshot(exe string, m marker) (probeReceipt, bool) {
+	if !NativeSupported || (!m.DLSSSupported && !m.XeSSCapabilitiesQuery) {
+		r, _ := measureSnapshot(context.Background(), exe, m, snapshotFingerprint(exe, m))
+		return r, false
+	}
+	key := snapshotFingerprint(exe, m)
+	dir, err := capabilityCacheDir()
+	if err != nil {
+		return probeReceipt{}, true
+	}
+	receipt := filepath.Join(dir, key+".json")
+	if r, ok := recentReceipt(receipt, key); ok {
+		return r, r.ProbeFailed
+	}
+	requestBackgroundProbe(exe, dir, key)
+	return probeReceipt{}, true
+}
+
+// A second lock protects the short process-start handoff; the actual probe
+// owns the existing fingerprint lock. No callers wait for either lock here.
+func requestBackgroundProbe(exe, dir, key string) {
+	lock, ok, err := host.TryLock(filepath.Join(dir, key+".start.lock"))
+	if err != nil || !ok {
+		return
+	}
+	defer lock.Unlock()
+	if _, ok := recentReceipt(filepath.Join(dir, key+".json"), key); ok {
+		return
+	}
+	if held, err := host.ExclusiveLockHeld(filepath.Join(dir, key+".lock")); err == nil && held {
+		return
+	}
+	stamp := filepath.Join(dir, key+".requested")
+	if info, err := os.Stat(stamp); err == nil && time.Since(info.ModTime()) < warmRequestInterval {
+		return
+	}
+	if err := os.WriteFile(stamp, nil, 0600); err != nil {
+		return
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	// The helper runs only the same marker-verified, time-bounded native
+	// query as Warm, with the same fingerprint lock and provider digest gate.
+	_, _ = host.StartDetached(self, []string{WarmProbeArg, exe}, host.StartOptions{
+		Dir: filepath.Dir(self), NoErrorDialogs: true,
+	})
+}
+
+// RunWarmProbe handles only the native window capability query, not an
+// arbitrary command. Re-read the marker, verify all SDK files and deduplicate
+// with any GUI background worker before running the probe.
+func RunWarmProbe(args []string) int {
+	if len(args) != 1 || !NativeSupported || !filepath.IsAbs(args[0]) ||
+		!strings.EqualFold(filepath.Base(args[0]), "fishtank.exe") {
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout+15*time.Second)
+	defer cancel()
+	Warm(ctx, args[0])
+	return 0
 }
 
 func capabilitySnapshot(exe string, m marker) probeReceipt {
@@ -282,12 +369,8 @@ func capabilitySnapshotMode(ctx context.Context, exe string, m marker, refresh b
 		r, _ := measureSnapshot(ctx, exe, m, key)
 		return r
 	}
-	cacheDir, err := os.UserCacheDir()
+	dir, err := capabilityCacheDir()
 	if err != nil {
-		return probeReceipt{}
-	}
-	dir := filepath.Join(cacheDir, "ModAVD", "host-fg-probe-v4")
-	if os.MkdirAll(dir, 0700) != nil {
 		return probeReceipt{}
 	}
 	receipt := filepath.Join(dir, key+".json")

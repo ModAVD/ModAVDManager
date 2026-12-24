@@ -28,7 +28,7 @@ Available ranges depend on the engine (see [CLI: Engine resource limits](cli.md#
 
 ## Frame generation and super resolution
 
-Windows Next supports host display frame generation (AMD FSR, Intel XeSS and NVIDIA DLSS) and independent super resolution through a compatible window component. Both are off by default; supported choices depend on the GPU and runtime capability probe. The 2–6 multiplier does not raise Android’s source frame rate, and the super resolution target does not change the Android canvas resolution. Reopen the emulator window to apply changes; headless starts do not use these host display features. See [CLI settings](cli.md#instance-lifecycle).
+Windows Next supports host display frame generation (AMD FSR, Intel XeSS and NVIDIA DLSS) and independent super resolution through a compatible window component. Both are off by default; supported choices depend on the GPU and runtime capability probe. The first probe runs in the background; while the result is pending, capabilities are unknown and the stored provider and multiplier are not changed. The 2–6 multiplier does not raise Android’s source frame rate, and the super resolution target does not change the Android canvas resolution. Reopen the emulator window to apply changes; headless starts do not use these host display features. See [CLI settings](cli.md#instance-lifecycle).
 
 ## Data disk
 

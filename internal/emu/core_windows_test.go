@@ -39,6 +39,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
+	"modavd/internal/hostframegen"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/kernelsu"
@@ -9927,6 +9928,10 @@ const (
 )
 
 func TestMain(m *testing.M) {
+
+	if len(os.Args) > 1 && os.Args[1] == hostframegen.WarmProbeArg {
+		os.Exit(hostframegen.RunWarmProbe(os.Args[2:]))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--host-fg-capabilities-json" {
 		fmt.Println(`{"schema":1,"xess":{"available":true,"max_multiplier":4,"adapter_luid":"00000000:0000d77a","adapter_name":"fixture GPU"}}`)
 		os.Exit(0)
