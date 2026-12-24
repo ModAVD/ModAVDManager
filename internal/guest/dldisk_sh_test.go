@@ -837,8 +837,9 @@ func TestDownloadDiskUnpublishedImport(t *testing.T) {
 // Killed while it copies the disk back: neither tree is touched, and the staged copy, which can be as large as the
 // download, does not stay beside the game's folder for ever.
 func TestDownloadDiskHandbackKilledDuringCopy(t *testing.T) {
-	for _, next := range []string{"off", "once"} {
-		t.Run(next, func(t *testing.T) {
+	for _, name := range []string{"off", "once", "once, still mounted"} {
+		t.Run(name, func(t *testing.T) {
+			next, _, mounted := strings.Cut(name, ",")
 			g := newDDGuest(t)
 			g.install()
 			g.launched()
@@ -846,8 +847,10 @@ func TestDownloadDiskHandbackKilledDuringCopy(t *testing.T) {
 			g.run("once")
 			g.wantOnDisk("adopted")
 			g.write(ddInner+"/upper"+ddPart, "whole")
-			if out, err := g.runResult("release"); err != nil {
-				t.Fatalf("release: %v: %s", err, out)
+			if !mounted {
+				if out, err := g.runResult("release"); err != nil {
+					t.Fatalf("release: %v: %s", err, out)
+				}
 			}
 			binCP := filepath.Join(filepath.Dir(g.root), "bin", "cp")
 			if err := os.WriteFile(binCP, []byte(`#!/bin/sh
@@ -876,7 +879,9 @@ exec /bin/cp "$@"
 			if err := os.Remove(binCP); err != nil {
 				t.Fatal(err)
 			}
-			g.write("/proc/sys/kernel/random/boot_id", "boot2\n")
+			if !mounted {
+				g.write("/proc/sys/kernel/random/boot_id", "boot2\n")
+			}
 			if out, err := g.runResult(next); err != nil {
 				t.Fatalf("%s: %v: %s", next, err, out)
 			}

@@ -344,7 +344,11 @@ setup() {
     gave_up "$pkg" && return 0
     if mounted "$view"; then
         # still good unless the app's data was cleared under it or the image went read-only on an error
-        if [ -d "$lower" ] && ! read_only "$in"; then note "$pkg" "on its disk"; return 0; fi
+        if [ -d "$lower" ] && ! read_only "$in"; then
+            recover_plain # an off stopped during its copy, with the disk still up: only that copy goes
+            note "$pkg" "on its disk"
+            return 0
+        fi
         running "$uid" && return 0
         if [ -f "$d/adopted" ] && [ -d "$lower" ]; then
             note "$pkg" "the disk is read-only, image kept"
