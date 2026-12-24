@@ -89,7 +89,7 @@ export const settings = {
     const power = btn('btn btn-secondary', powerText, () => {
       if (power.getAttribute('aria-disabled') === 'true' || performance.now() - since < SETTLE_MS) return;
       const x = powerRow(ctx.inst());
-      if (x.force !== force) return; // it is another one by now, only not on the page yet
+      if (x.disabled || x.force !== force) return; // the job can change before the next render
       if (x.force) ask('force');
       else x.run();
     });

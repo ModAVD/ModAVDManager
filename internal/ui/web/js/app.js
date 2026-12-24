@@ -200,8 +200,14 @@ function render() {
     attr($('createBtn'), 'aria-disabled', full || null);
     $('createBtn').title = full ? T.top.full : '';
   }
-  $('importInstanceBtn').hidden = !list || !instanceArchiveOffered();
-  $('importInstanceBtn').disabled = !!S.pending[-1] || !!lastJob(-1, true);
+  // An import has no card with a Cancel button, and another notice can take the status line.
+  const rootJob = lastJob(-1, true);
+  const canImport = !!list && instanceArchiveOffered();
+  const importing = canImport && rootJob?.kind === 'import-instance';
+  $('importInstanceBtn').hidden = !canImport || importing;
+  $('importInstanceBtn').disabled = !!S.pending[-1] || !!rootJob;
+  $('cancelImportBtn').hidden = !importing;
+  $('cancelImportBtn').onclick = importing ? () => A.cancelJob(rootJob.id) : null;
   $('createBtn').hidden = none || !!failed;
   const cards = !!list && !none;
   $('layoutBtn').hidden = $('pickBtn').hidden = !cards;

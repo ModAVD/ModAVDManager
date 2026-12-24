@@ -693,6 +693,8 @@
   "复制十六进制编号": "Copy the hexadecimal ID",
   "复制序列号": "Copy serial number",
   "复制数据": "Copying data",
+  "重建磁盘": "Rebuilding disk",
+  "取消导入": "Cancel import",
   "复制文件路径": "Copy file path",
   "复制此实例的设备编号（GSF ID）": "Copy the device ID (GSF ID) of this instance",
   "复制游戏数据": "Copying game data",
