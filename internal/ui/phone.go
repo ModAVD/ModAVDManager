@@ -475,7 +475,7 @@ func phoneNoText(in emu.InstanceInfo) string {
 
 // phoneHolds are the jobs that have an instance to themselves (HOLDS of web/js/cardlook.js).
 var phoneHolds = map[string]bool{
-	kindClone: true, kindDiskCompact: true, kindDiskReclaim: true, kindAppRoot: true, kindBridgeRestore: true,
+	kindClone: true, kindInstanceExport: true, kindDiskCompact: true, kindDiskReclaim: true, kindAppRoot: true, kindBridgeRestore: true,
 	kindPlayStoreInstall: true, kindPlayStoreUninstall: true, kindKernelSUInstall: true, kindKernelSUUninstall: true,
 	kindKernelSUModuleInstall: true, kindKernelSUModuleRemove: true, kindGLES32On: true, kindGLES32Off: true,
 }

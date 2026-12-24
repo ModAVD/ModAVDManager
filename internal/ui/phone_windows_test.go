@@ -348,6 +348,7 @@ func TestPhoneStates(t *testing.T) {
 		{"created by the command line", emu.InstanceInfo{Status: emu.StatusCreating, CreationProgress: 80}, nil, false, `create {"step":"new3","share":0.8}`},
 		{"creation failed", emu.InstanceInfo{Status: emu.StatusCreateFailed, CreationError: `C:\x`}, nil, false, `half`},
 		{"being copied", offline, []jobView{job(kindClone, stateRunning, nil)}, true, `blocked`},
+		{"being exported", emu.InstanceInfo{Status: emu.StatusOffline, Busy: "bridging"}, []jobView{job(kindInstanceExport, stateRunning, nil)}, true, `blocked`},
 		{"its root is changed", online, []jobView{job(kindAppRoot, stateRunning, nil)}, false, `blocked`},
 		{"a game is imported", online, []jobView{job(kindGameImport, stateRunning, nil)}, false, `on`},
 	} {
@@ -753,4 +754,88 @@ func TestPhoneKeepsTheManager(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("it stays after it was switched off")
 	}
+}
+
+// The export worker holds the same clone transaction locks as a copy. While
+// qemu is down the actual Info projection reports Busy=bridging, not a boot.
+// Drive the desktop archive job and the paired phone's real loopback HTTP
+// endpoints, substituting just the long-running archive worker/instance status.
+func TestPhoneExportBlocksPowerActions(t *testing.T) {
+	p := newPhoneHarness(t)
+	p.pair()
+	calls := make(chan archiveCall, 1)
+	newBackend := p.s.newBackend
+	p.s.newBackend = func(l *logx.Logger) backend {
+		return archiveHTTPProbe{backend: newBackend(l), calls: calls}
+	}
+	state := func() phone.Instance {
+		var out struct{ Instances []phone.Instance }
+		if err := json.Unmarshal([]byte(p.want(200, "", "GET", "/r/state", "")), &out); err != nil {
+			t.Fatal(err)
+		}
+		for _, in := range out.Instances {
+			if in.Index == 3 {
+				return in
+			}
+		}
+		t.Fatal("instance 3 missing")
+		return phone.Instance{}
+	}
+	if got := state(); got.State != "off" {
+		t.Fatalf("before export: %+v", got)
+	}
+
+	// POST via the existing desktop archive API and wait for its worker.
+	path := filepath.Join(testutil.TempDir(t), "phone-export-fixture.modavd")
+	body, _ := json.Marshal(map[string]string{"path": path})
+	var ex jobView
+	expect(t, p.do("POST", "/api/instances/3/export", string(body)), http.StatusAccepted, &ex)
+	if ex.Kind != kindInstanceExport || ex.Index != 3 {
+		t.Fatalf("export job %+v", ex)
+	}
+	p.waitJob(ex.ID, func(j jobView) bool { return j.State == stateRunning && j.Progress != nil && j.Progress.Done == 300 })
+	if got := <-calls; got != (archiveCall{3, path, ""}) {
+		t.Fatalf("archive worker %+v", got)
+	}
+	p.f.mu.Lock()
+	in := p.f.instances[3]
+	in.Busy = "bridging" // export's existing clone lock set includes bridge/start/stop
+	p.f.instances[3] = in
+	p.f.mu.Unlock()
+	p.s.hub.dropCached()
+	got := state()
+	if got.State != "blocked" || got.Progress != nil {
+		t.Errorf("exporting phone state=%q progress=%+v want blocked and no boot/cancel", got.State, got.Progress)
+	}
+	for _, verb := range []string{"start", "stop", "cancel"} {
+		res := p.ask("POST", "/r/instances/3/"+verb, "")
+		data, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		var msg struct{ Error struct{ Code string } }
+		if err == nil {
+			err = json.Unmarshal(data, &msg)
+		}
+		if err != nil || res.StatusCode != http.StatusConflict || msg.Error.Code != "blocked" {
+			t.Errorf("phone %s while exporting status=%d code=%q want 409 blocked; %v", verb, res.StatusCode, msg.Error.Code, err)
+		}
+	}
+	jobs := p.s.listJobs()
+	if len(jobs) != 1 || jobs[0].ID != ex.ID || jobs[0].State != stateRunning {
+		t.Fatalf("phone actions changed archive job: %+v", jobs)
+	}
+	p.f.mu.Lock()
+	powered := len(p.f.starts) + len(p.f.stops)
+	p.f.mu.Unlock()
+	if powered != 0 {
+		t.Fatalf("phone actions requested power %d times", powered)
+	}
+	// Desktop job cancel, not the phone boot-cancel button, is allowed.
+	expect(t, p.do("POST", "/api/jobs/"+ex.ID+"/cancel", "{}"), http.StatusOK, nil)
+	p.waitJob(ex.ID, stateIs(stateCanceled))
+	p.f.put(3, emu.StatusOffline)
+	p.s.hub.dropCached()
+	if got := state(); got.State != "off" || got.Progress != nil {
+		t.Fatalf("after archive cancel: %+v", got)
+	}
+	t.Logf("paired phone real HTTP: offline -> %s while archive job, no power activity, desktop cancels archive -> offline", got.State)
 }
