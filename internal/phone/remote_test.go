@@ -69,8 +69,16 @@ func (m *fakeModules) start(dir, sum string, public bool) (*remotemodule.Process
 			return there, nil
 		}}}
 	m.now = f
-	return remotemodule.NewProcess(here, out, f.done, f.end), nil
+	return remotemodule.NewProcess(&endingConn{here, f.end}, out, f.done, f.end), nil
 }
+
+// endingConn ends the module when it is closed, as the pipes of a real one do.
+type endingConn struct {
+	net.Conn
+	end func()
+}
+
+func (c *endingConn) Close() error { go c.end(); return nil }
 
 func (m *fakeModules) running() *fakeModule {
 	m.mu.Lock()
@@ -564,6 +572,35 @@ func TestModuleTrouble(t *testing.T) {
 	eventually(t, "that is said", func() bool { v := f.s.View(); return v.Remote.State == "failed" && len(v.Addresses) == 1 })
 	f.s.wakeRemote() // the wait is over
 	eventually(t, "it runs again", func() bool { return f.mod.running() != nil })
+}
+
+// A module that hangs is started again; one that is only quiet is not.
+func TestModuleHangs(t *testing.T) {
+	every, wait := modulePingEvery, modulePingWait
+	modulePingEvery, modulePingWait = 100*time.Millisecond, time.Second
+	t.Cleanup(func() { modulePingEvery, modulePingWait = every, wait })
+	f := newFixture(t).remote()
+	first := f.mod.running()
+	f.far("mesh").want(200, "", "GET", "/", "")
+	time.Sleep(1500 * time.Millisecond)
+	if f.mod.running() != first {
+		t.Fatal("a quiet module was ended")
+	}
+	must(t, f.s.SetRemote(ptr(false), nil))
+	must(t, f.s.SetRemote(ptr(true), nil))
+	eventually(t, "it runs again", func() bool { return f.mod.running() != nil && f.mod.running() != first })
+	hung := f.mod.running()
+	go io.Copy(io.Discard, hung.conn)
+	hung.conn.Write([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00")) // says hello, then nothing
+	eventually(t, "the hung module was ended", func() bool {
+		select {
+		case <-hung.done:
+			return true
+		default:
+			return false
+		}
+	})
+	eventually(t, "that is shown", func() bool { return f.s.View().Remote.State == "failed" })
 }
 
 func TestModuleFileChanged(t *testing.T) {

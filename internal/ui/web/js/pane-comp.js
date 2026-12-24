@@ -257,11 +257,12 @@ function moduleRow() {
     error = null;
     update();
   });
+  const src = btn('btn btn-secondary btn-sm', T.comp.modSrc, () => api.post('/api/open', { what: 'module-source' }).catch(toastError));
   const file = btn('btn btn-secondary btn-sm', T.comp.file, () => { if (!busy) input.click(); });
   const out = btn('btn btn-secondary btn-sm', T.comp.modOut, () => { if (busy) return; leaving = true; picked = error = null; update(); });
   const version = h('span', { class: 'line-value' });
   const tick = h('span', { class: 'fact-end' }, icon('check'));
-  const line = h('div', { class: 'line' }, h('span', { class: 'line-name' }, h('span', { text: T.comp.mod }), h('small', { text: T.comp.modNote })), version, tick, file, out);
+  const line = h('div', { class: 'line' }, h('span', { class: 'line-name' }, h('span', { text: T.comp.mod }), h('small', { text: T.comp.modNote })), version, tick, src, file, out);
   const cancel = () => { picked = null; leaving = false; update(); };
   const run = async (job, done) => {
     if (busy) return;
@@ -290,6 +291,7 @@ function moduleRow() {
       const usable = !!now && now.state !== 'changed';
       setText(version, usable ? now.version : '');
       version.hidden = tick.hidden = !usable;
+      showIn(src, !usable);
       showIn(file, !usable);
       showIn(out, !!now);
       for (const b of [file, out]) attr(b, 'aria-disabled', busy ? 'true' : null);

@@ -1248,6 +1248,7 @@ export const T = {
     // the module a user has built (pane-comp.js)
     mod: t('远程访问模块'),
     modNote: t('需要自行构建'),
+    modSrc: t('查看源码'),
     modAsk: t('此文件将以当前 Windows 用户的权限运行。请只导入自行构建的文件。'),
     modYes: t('导入'),
     modIn: t('已导入远程访问模块'),

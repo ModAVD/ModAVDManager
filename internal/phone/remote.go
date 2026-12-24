@@ -313,6 +313,12 @@ func (s *Server) setRemoteState(state, reason string, canPublic bool) {
 	s.opt.Changed()
 }
 
+// A module that hangs without ending answers no ping. The connection is closed then, which ends the process, and it is started again.
+var (
+	modulePingEvery = 30 * time.Second // without a sign of it
+	modulePingWait  = 15 * time.Second
+)
+
 // moduleServer answers the module's requests. It never listens anywhere.
 func (s *Server) moduleServer() *http.Server {
 	var h2 http.Protocols
@@ -320,7 +326,7 @@ func (s *Server) moduleServer() *http.Server {
 	return &http.Server{
 		Handler:        http.HandlerFunc(s.handleRemote),
 		Protocols:      &h2,
-		HTTP2:          &http.HTTP2Config{MaxConcurrentStreams: maxRemote},
+		HTTP2:          &http.HTTP2Config{MaxConcurrentStreams: maxRemote, SendPingTimeout: modulePingEvery, PingTimeout: modulePingWait},
 		WriteTimeout:   30 * time.Second, // of one answer, as on the phone port
 		MaxHeaderBytes: 16 << 10,
 		ErrorLog:       log.New(&s.httpLog, "", 0),

@@ -1123,8 +1123,11 @@ test('the remote access module: only a file of the user, asked about before it i
   assert.equal(fileRows().length, 0);
   await module(null);
   const [mine] = fileRows();
-  assert.deepEqual(all('button', one('.line', mine)).map((x) => bare(x.textContent)), [T.comp.file]);
+  assert.deepEqual(all('button', one('.line', mine)).map((x) => bare(x.textContent)), [T.comp.modSrc, T.comp.file]);
   assert.doesNotMatch(mine.textContent, /下载|公网|Tailscale|组网/);
+  await click(button(T.comp.modSrc, mine));
+  assert.deepEqual(posts().pop(), ['/api/open', { what: 'module-source' }]);
+  server.sent.length = 0;
   server.answer['POST /api/phone/remote'] = () => ({ ...PHONE, remote: { version: '0.1.0', enabled: false, state: 'off' } });
   await choose(file('modavd-remote.exe'));
   assert.deepEqual([posts().length, text('p', one('.ask', mine))], [0, T.comp.modAsk]);
@@ -1142,7 +1145,7 @@ test('the remote access module: a refusal is said, one that has changed is impor
   openComponents();
   await settle();
   const [mine] = fileRows();
-  assert.deepEqual([all('button', one('.line', mine)).map((x) => bare(x.textContent)), text('b', one('.notice', mine))], [[T.comp.file, T.comp.modOut], T.phone.awayChanged]);
+  assert.deepEqual([all('button', one('.line', mine)).map((x) => bare(x.textContent)), text('b', one('.notice', mine))], [[T.comp.modSrc, T.comp.file, T.comp.modOut], T.phone.awayChanged]);
   server.refuse['POST /api/phone/remote'] = '所选文件不是远程访问模块';
   await choose(file('other.exe'));
   await click(button(T.comp.modYes, mine));
@@ -1151,5 +1154,5 @@ test('the remote access module: a refusal is said, one that has changed is impor
   await click(button(T.comp.modOut, one('.line', mine)));
   assert.equal(text('p', one('.ask', mine)), T.comp.modAskOut);
   await click(button(T.comp.modOut, one('.ask', mine)));
-  assert.deepEqual([S.phone.remote, all('button', one('.line', mine)).map((x) => bare(x.textContent))], [undefined, [T.comp.file]]);
+  assert.deepEqual([S.phone.remote, all('button', one('.line', mine)).map((x) => bare(x.textContent))], [undefined, [T.comp.modSrc, T.comp.file]]);
 });
