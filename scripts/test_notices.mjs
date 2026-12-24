@@ -527,6 +527,13 @@ test('canceled and failed tasks', () => {
   assert.equal(end('start', 1, { state: 'canceled', error: { details: { reason: 'stopped' } } }), null);
   assert.deepEqual(brief(end('start', 1, { state: 'canceled', error: {} })), ['info', '已停止等待，「主号」将继续开机', '', []]);
   assert.deepEqual(brief(end('start', 1, { state: 'canceled', error: { message: '已取消更新', advice: '先恢复', details: { bridge_recovery: 'true' } } })), ['warn', '已取消更新', '先恢复', ['查看详情']]);
+  // a copy or an import that left something behind says so; one that did not needs no word
+  assert.equal(end('clone', 1, { state: 'canceled', error: { message: '已取消复制，没复制完的实例已删掉' } }), null);
+  assert.deepEqual(brief(end('clone', 1, { state: 'canceled', error: { message: '已取消复制，但实例 2 的部分文件没有删掉', advice: 'modavd delete 2 --yes' } })), ['warn', '已取消复制，但实例 2 的部分文件没有删掉', 'modavd delete 2 --yes', ['查看详情']]);
+  assert.equal(end('clone', 1, { state: 'canceled', error: { message: 'x', advice: 'y' } }).ms, 15000); // longer than usual: it is nowhere else but in the records
+  assert.equal(end('import-game', 1, { state: 'canceled', error: { message: '已取消' }, result: [{ package: 'a' }] }), null);
+  assert.equal(end('import-game', 1, { state: 'canceled', error: { message: '已取消' } }), null);
+  assert.deepEqual(brief(end('import-game', 1, { state: 'canceled', error: { message: '已取消，b 没有搬完' }, result: [{ package: 'a' }, { package: 'b', incomplete: true }] })), ['warn', '已取消，b 没有搬完', '', ['查看详情']]);
 });
 
 test('a shutdown is worth a word only when it was not a normal one', () => {

@@ -85,6 +85,10 @@ export function receiptOf(job, does) {
   const odd = (title, text, more = {}) => ({ tone: 'warn', title, text, acts: [detail], ...more });
   if (job.state === 'failed') return null;
   if (job.state === 'canceled') {
+    // What a canceled copy or import left behind is in no list, so it is said here: files of a copy that could not be deleted
+    // (then the error has advice), an app that is only partly there.
+    const left = job.kind === 'clone' ? e.advice : job.kind === 'import-game' && Array.isArray(job.result) && job.result.some((g) => g.incomplete);
+    if (left) return odd(e.message, e.advice || '', { ms: 15000 });
     if (e.details?.bridge_recovery === 'true') return odd(e.message, e.advice || '');
     // 取消等待 in 问题反馈 ends only the waiting. A start that a shutdown ended needs no word: the card says 正在关机.
     return job.kind === 'start' && e.details?.reason !== 'stopped' ? { tone: 'info', title: T.done.goesOn(name) } : null;
