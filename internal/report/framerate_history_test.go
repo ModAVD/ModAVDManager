@@ -56,12 +56,29 @@ func TestFrameRateHistory(t *testing.T) {
 		"mas_0 2026-12-24 17:10 至 17:15，5 条：",
 		// 59.8 is the middle of the whole minutes 12.3, 59.8 and 60; the first and the last count only for the hitches
 		"  com.example.game：5 条，每分钟平均帧率的中位数 59.8，最低 12.3（17:12）；帧间隔 95% 17 ms；停顿 100 ms 以上的 41 次，最长约 1000 ms",
-		"  StatusBar：1 条，每分钟平均帧率的中位数 0.0，最低 0.0（17:13）；帧间隔 95% 0 ms",
 		"mas_0 2026-12-24 17:00 至 17:01，1 条：",
 		"  画面没有更新",
 	}
 	if got := strings.Join(c.lines, "\n"); !strings.HasSuffix(got, strings.Join(want, "\n")) {
 		t.Errorf("got\n%s\nwant it to end with\n%s", got, strings.Join(want, "\n"))
+	}
+}
+
+// A game that hangs for a whole minute has no frames to report, so its sample does not name it.
+func TestFrameHistoryHang(t *testing.T) {
+	bar := framerate.App{App: "StatusBar", Frames: 1}
+	game := framerate.App{App: "com.example.game", Frames: 1800, FPS: 30, P50MS: 33, P95MS: 34, MaxMS: 40}
+	other := framerate.App{App: "com.example.other", Frames: 600, FPS: 10, P50MS: 100, P95MS: 100, MaxMS: 90}
+	var samples []framerate.Sample
+	for k, apps := range [][]framerate.App{{bar}, {game}, {game}, {bar}, {}, {other}, {game, bar}, {game}, {bar}} {
+		samples = append(samples, framerate.Sample{Time: time.Date(2026, 12, 24, 13, k, 0, 0, time.Local).Format(time.RFC3339), QemuPID: 1, WindowS: 60, Apps: apps})
+	}
+	got := strings.Join(frameHistoryText("mas_0", samples)[1:], "\n")
+	// 13:03 and 13:04 count as the hang; 13:05 was another app's, 13:00 and 13:08 are before and after the game.
+	want := "  com.example.game：6 条，每分钟平均帧率的中位数 30.0，最低 0.0（13:03）；帧间隔 95% 34 ms；有 2 条一帧都没有\n" +
+		"  com.example.other：1 条，每分钟平均帧率的中位数 10.0，最低 10.0（13:05）；帧间隔 95% 100 ms"
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
 

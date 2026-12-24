@@ -24,7 +24,7 @@ const sectionFrameHistory = "以前的帧率（运行时每分钟一条）"
 
 const (
 	frameHistoryBoots = 10
-	frameHistoryApps  = 3
+	frameHistoryTop   = 3
 	// frameHistoryFile: a full log is one line over framerate's limit at most.
 	frameHistoryFile = 1<<20 + 64<<10
 )
@@ -92,9 +92,9 @@ type frameHistoryMinute struct {
 // frameHistoryText is the lines of one instance: its last boots, the newest first, each with its busiest apps.
 func frameHistoryText(name string, samples []framerate.Sample) []string {
 	type boot struct {
-		from, to time.Time
-		samples  int
-		apps     map[string][]frameHistoryMinute
+		from    time.Time
+		times   []time.Time // of the samples
+		samples []framerate.Sample
 	}
 	var boots []*boot
 	pid := uint32(0)
@@ -104,15 +104,11 @@ func frameHistoryText(name string, samples []framerate.Sample) []string {
 			continue
 		}
 		if len(boots) == 0 || s.QemuPID != pid {
-			boots = append(boots, &boot{from: at.Add(-time.Duration(s.WindowS) * time.Second), apps: map[string][]frameHistoryMinute{}})
+			boots = append(boots, &boot{from: at.Add(-time.Duration(s.WindowS) * time.Second)})
 			pid = s.QemuPID
 		}
 		b := boots[len(boots)-1]
-		b.to = at
-		b.samples++
-		for _, a := range s.Apps {
-			b.apps[a.App] = append(b.apps[a.App], frameHistoryMinute{at: at, App: a})
-		}
+		b.times, b.samples = append(b.times, at), append(b.samples, s)
 	}
 	slices.Reverse(boots)
 	var out []string
@@ -121,10 +117,11 @@ func frameHistoryText(name string, samples []framerate.Sample) []string {
 			out = append(out, fmt.Sprintf("%s 更早的 %d 次开机略过", name, len(boots)-k))
 			break
 		}
-		out = append(out, fmt.Sprintf("%s %s 至 %s，%d 条：", name, b.from.Local().Format("2006-01-02 15:04"), b.to.Local().Format("15:04"), b.samples))
-		apps := make([]string, 0, len(b.apps))
+		out = append(out, fmt.Sprintf("%s %s 至 %s，%d 条：", name, b.from.Local().Format("2006-01-02 15:04"), b.times[len(b.times)-1].Local().Format("15:04"), len(b.samples)))
+		byApp := frameHistoryApps(b.times, b.samples)
+		apps := make([]string, 0, len(byApp))
 		frames := map[string]int{}
-		for app, minutes := range b.apps {
+		for app, minutes := range byApp {
 			apps = append(apps, app)
 			for _, m := range minutes {
 				frames[app] += m.Frames
@@ -139,9 +136,39 @@ func frameHistoryText(name string, samples []framerate.Sample) []string {
 		if len(apps) == 0 {
 			out = append(out, "  画面没有更新")
 		}
-		for _, app := range apps[:min(len(apps), frameHistoryApps)] {
-			out = append(out, "  "+app+"："+frameHistoryApp(b.apps[app]))
+		for _, app := range apps[:min(len(apps), frameHistoryTop)] {
+			out = append(out, "  "+app+"："+frameHistoryApp(byApp[app]))
 		}
+	}
+	return out
+}
+
+// frameHistoryApps sorts the samples of a boot by app. An app that never reached a frame a second did not show anything
+// (the status bar's clock). A sample without the app between two with it is a minute in which the app drew nothing,
+// which is what a hang looks like, unless another app was drawing then.
+func frameHistoryApps(times []time.Time, samples []framerate.Sample) map[string][]frameHistoryMinute {
+	drew := func(a framerate.App) bool { return a.FPS >= 1 }
+	out := map[string][]frameHistoryMinute{}
+	for _, s := range samples {
+		for _, a := range s.Apps {
+			if drew(a) {
+				out[a.App] = nil
+			}
+		}
+	}
+	for app := range out {
+		var minutes, silent []frameHistoryMinute // silent: not yet known to be between two samples with the app
+		for k, s := range samples {
+			i := slices.IndexFunc(s.Apps, func(a framerate.App) bool { return a.App == app })
+			switch {
+			case i >= 0:
+				minutes = append(append(minutes, silent...), frameHistoryMinute{at: times[k], App: s.Apps[i]})
+				silent = nil
+			case len(minutes) > 0 && !slices.ContainsFunc(s.Apps, drew):
+				silent = append(silent, frameHistoryMinute{at: times[k], App: framerate.App{App: app}})
+			}
+		}
+		out[app] = minutes
 	}
 	return out
 }
@@ -149,9 +176,12 @@ func frameHistoryText(name string, samples []framerate.Sample) []string {
 // frameHistoryApp sums up one app's samples of a boot. The first and the last are left out of the frame rates: the app
 // was on the screen for only a part of them.
 func frameHistoryApp(minutes []frameHistoryMinute) string {
-	slow, longest := 0, 0
+	slow, longest, none := 0, 0, 0
 	for _, m := range minutes {
 		slow, longest = slow+m.Slow, max(longest, m.MaxMS)
+		if m.Frames == 0 {
+			none++
+		}
 	}
 	whole := minutes
 	if len(minutes) >= 3 {
@@ -161,11 +191,19 @@ func frameHistoryApp(minutes []frameHistoryMinute) string {
 	sort.SliceStable(byFPS, func(i, j int) bool { return byFPS[i].FPS < byFPS[j].FPS })
 	p95 := make([]int, 0, len(whole))
 	for _, m := range whole {
-		p95 = append(p95, m.P95MS)
+		if m.Frames > 0 {
+			p95 = append(p95, m.P95MS)
+		}
 	}
 	sort.Ints(p95)
-	s := fmt.Sprintf("%d 条，每分钟平均帧率的中位数 %.1f，最低 %.1f（%s）；帧间隔 95%% %d ms", len(minutes),
-		byFPS[len(byFPS)/2].FPS, byFPS[0].FPS, byFPS[0].at.Local().Format("15:04"), p95[len(p95)/2])
+	s := fmt.Sprintf("%d 条，每分钟平均帧率的中位数 %.1f，最低 %.1f（%s）", len(minutes),
+		byFPS[len(byFPS)/2].FPS, byFPS[0].FPS, byFPS[0].at.Local().Format("15:04"))
+	if len(p95) > 0 {
+		s += fmt.Sprintf("；帧间隔 95%% %d ms", p95[len(p95)/2])
+	}
+	if none > 0 {
+		s += fmt.Sprintf("；有 %d 条一帧都没有", none)
+	}
 	if slow > 0 {
 		s += fmt.Sprintf("；停顿 %d ms 以上的 %d 次，最长约 %d ms", framerate.SlowMS, slow, longest)
 	}
