@@ -955,6 +955,7 @@ export const T = {
   // one instance watched large (zoom.js); 返回 and 打开窗口 are under act
   stage: {
     home: t('主页'),
+    waitingRotation: t('正在确认屏幕方向，请稍后再试'),
     recents: t('最近任务'),
     shot: t('截图'),
     picture: (name) => t('「{name}」的画面', { name }),

@@ -7,6 +7,7 @@ import { T } from './copy.js';
 import { h, icon, btn, attr } from './dom.js';
 import { S, instance, update } from './store.js';
 import { livePicture } from './live.js';
+import { toast } from './ui.js';
 import * as A from './actions.js';
 
 // The cards are moving to other places: for this long a click is the second one of a double click, meant for what was there.
@@ -181,7 +182,7 @@ export function refresh(inst, showing) {
 
 // a click on its picture
 export function tap(e) {
-  const point = on?.live.tap(e);
+  const point = on?.live.tap(e, () => toast({ tone: 'info', title: T.stage.waitingRotation }));
   if (!point) return;
   const { screen } = on.c;
   const box = screen.getBoundingClientRect();

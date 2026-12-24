@@ -204,7 +204,7 @@ export function makeControl(app) {
     if (ev.button || ev.target.closest('button') || kindOf(cur())) return;
     ev.preventDefault();
     if (!app.S.control) { say(T.control.viewOnly); return; }
-    if (!layout) { say(layout === null ? T.control.oldScreen : T.control.staleScreen); return; }
+    if (!layout) { say(layout === null ? T.control.oldScreen : T.control.waitingRotation); return; }
     if (!finger.down(ev)) return;
     try { stage.setPointerCapture(ev.pointerId); } catch { /* it is gone already */ }
     if (flying) { flying = false; render(); }

@@ -193,10 +193,17 @@ test('only the displayed layout accepts a touch, even on a half turn and delayed
   } finally {
     globalThis.createImageBitmap = decode;
   }
+  screen.size(''); // the watcher is still waiting for Android
+  screen.frame();
+  await settled();
+  await tap();
+  assert.equal(chip(), T.control.waitingRotation);
+  assert.equal(pc.inputs.length, 2);
   screen.size(undefined); // connected to an old manager: view only
   screen.frame();
   await settled();
   await tap();
+  assert.equal(chip(), T.control.oldScreen);
   assert.equal(pc.inputs.length, 2);
 });
 

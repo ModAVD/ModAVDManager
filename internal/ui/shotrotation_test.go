@@ -86,10 +86,16 @@ func TestShotRotationSharesAndExpiresStream(t *testing.T) {
 
 		check(rotation270)
 		first, _ := s.currentShotRotation(e)
+		time.Sleep(shotRotationStart - time.Millisecond)
 		updates <- rotationPending
 		synctest.Wait()
 		if _, ok := s.currentShotRotation(e); ok {
 			t.Fatal("an app is being rotated within the old viewport")
+		}
+		time.Sleep(2 * time.Millisecond)
+		synctest.Wait()
+		if e.rotation == nil || e.rotation.ctx.Err() != nil {
+			t.Fatal("a launch in progress expired while the picture was still in use")
 		}
 		updates <- rotation270 // the launch was canceled
 		synctest.Wait()
