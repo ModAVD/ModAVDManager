@@ -20,7 +20,7 @@ export function makePair({ done, known }) {
   const below = h('p', { role: 'status' });
   const code = h('div', { class: 'm-ask' }, above, h('h2', { text: T.pair.title }), h('label', { class: 'm-cells' }, input, cells), below);
   const wait = h('div', { class: 'm-ask m-wait' }, roam());
-  // through the remote access module: the two digits to compare with the computer's, or that the QR code has to be scanned
+  // not in the computer's network: the two digits to compare with the computer's, or that the QR code has to be scanned
   const number = h('h2', { class: 'm-number' });
   const checkTitle = h('h2', { role: 'status' });
   const checkNote = h('p');

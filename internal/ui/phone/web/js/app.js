@@ -89,7 +89,7 @@ function got(v) {
   if (!v || S.view === 'pair') return;
   S.known = true;
   S.control = !!v.device?.control;
-  S.away = !!v.device?.via; // through the remote access module
+  S.away = !!v.device?.via; // not from the computer's own network
   S.instances = (v.instances || []).filter((c) => Number.isInteger(c?.index)).map((c) => ({ ...c, title: String(c.title || c.index) }));
   for (const c of S.instances) if (hoped.has(c.index) && hoped.get(c.index).from !== c.state) hoped.delete(c.index);
   render();

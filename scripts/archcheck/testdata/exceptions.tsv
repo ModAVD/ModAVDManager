@@ -58,6 +58,7 @@ internal/ui/install.go	server.handleInstall	os.RemoveAll	2	2	2
 internal/ui/kernelsu.go	receiveBoundedImport	os.RemoveAll	1	1	1
 internal/ui/kernelsu.go	server.handleImportKernelSU	os.RemoveAll	2	2	2
 internal/ui/kernelsu.go	server.handleKernelSUModuleInstall	os.RemoveAll	2	2	2
+internal/ui/phone.go	server.handleRemoteImport	os.RemoveAll	1	1	1
 internal/ui/playstore.go	receiveImport	os.RemoveAll	1	1	1
 internal/ui/playstore.go	saveImportPart	os.OpenFile	1	1	1
 internal/ui/playstore.go	server.handleImportPlayStore	os.RemoveAll	2	2	2
@@ -487,6 +488,11 @@ internal/testutil/guestsh.go	SkipGuestShellOnWindows	runtime.GOOS	1	1	1
 internal/testutil/userdirs.go	RunWithTempUserDirs	runtime.GOOS	1	1	1
 internal/tools/macossdk/main.go	run	runtime.GOARCH	1	1	1
 internal/tools/macossdk/main.go	run	runtime.GOOS	1	1	1
+
+[adapter] The remote access module a user imports is a child of the manager for the phone port, not a part of the engine.
+internal/remotemodule/start_windows.go	Start	win.Bound.Kill	0	0	1
+internal/remotemodule/start_windows.go	Start	win.Bound.Wait	0	0	1
+internal/remotemodule/start_windows.go	Start	win.StartBound	0	0	1
 
 [adapter] macOS desktop, diagnostics, launch and hardware probes call system programs.
 internal/macos/desktop_darwin.go	LaunchManagerWindow	os/exec.Cmd.Start	1	0	0
