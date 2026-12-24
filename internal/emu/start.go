@@ -63,6 +63,7 @@ func (opt StartOptions) skipWarmPrefetch(settings instsettings.Settings) bool {
 // With opt.Launch, the app is opened once all of that is done (appctl.go). The name is checked first, so a bad one
 // boots nothing; an app that cannot be opened leaves the instance up and is reported in StartResult.App.
 func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+	ctx = withADBAuthRetryBudget(ctx)
 	if opt.Launch != nil {
 		target := *opt.Launch
 		if err := target.Validate(); err != nil {
@@ -241,6 +242,21 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	// The reason was for this start only, never for a later bridge restart.
 	opt.bootTraceReason = ""
 	if err != nil {
+		var authRetry *adbAuthRetryCandidate
+		if errors.As(err, &authRetry) {
+			// start has returned and released its start lock. Stop and the nested
+			// Start need that lock, so the automatic restart belongs here, not
+			// inside start. Its ctx is this Start's, including its one-use budget.
+			handled, retried, retryErr := m.retryADBAuthAfterBoot(ctx, i, opt, authRetry)
+			if handled {
+				if retried != nil {
+					retried.TotalSeconds = time.Since(t0).Seconds()
+					retried.Warnings = append(col.Messages(), retried.Warnings...)
+				}
+				return retried, retryErr
+			}
+			return launchedResult(res), m.startFailure(ctx, i, authRetry.err, string(StatusStarting))
+		}
 		if opt.retrySnapshot != nil {
 			return launchedResult(res), emubridge.RecoveryError(i, err, "")
 		}
@@ -647,6 +663,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			m.removeSetupMarker(i)
 			return launchedResult(res), errBootClosing
 		default:
+			if retry := newADBAuthRetryCandidate(ctx, err, res, attempt); retry != nil {
+				retry.err = owed(err)
+				return launchedResult(res), retry
+			}
+			err = adbAuthErrorAfterRetry(ctx, i, err, m.Root.LogsDir())
 			return launchedResult(res), m.startFailure(ctx, i, owed(err), string(StatusStarting))
 		}
 	}
