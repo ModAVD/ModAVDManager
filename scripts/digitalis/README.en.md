@@ -35,12 +35,12 @@ The Android candidate also applies [lite-fp32.patch](lite-fp32.patch). It select
 
 ## Try Digitalis on a stock Google Play instance
 
-Follow the [Linux setup instructions](../../README.en.md) to prepare a dedicated root and a Google Play instance. Shut it down and install the three KernelSU files matching its kernel. Set `MODAVD_TEST_ROOT` to this root. Adjust the SDK path if it lives outside `sdk/`. Start with no existing `engine-next/digitalis` directory. If you would rather not build it, download [ModAVDDigitalis 1.0.2](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.0.2), which has the same contents.
+Follow the [Linux setup instructions](../../README.en.md) to prepare a dedicated root and a Google Play instance. Shut it down and install the three KernelSU files matching its kernel. Set `MODAVD_TEST_ROOT` to this root. Adjust the SDK path if it lives outside `sdk/`. Start with no existing `engine-next/digitalis` directory. The manager accepts only the [ModAVDDigitalis 1.1.0](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.1.0) release package, so download and unpack it. The candidate built by the scripts above lacks the 1.1.0 changes and fails this check.
 
 ```sh
 engine="$MODAVD_TEST_ROOT/sdk/emulator/engine-next"
-bundle="$candidate/bundle/digitalis-prebuilts"  # or the unpacked ModAVDDigitalis 1.0.2
-echo "e2cea45087198144b8b0d3bdd60a2c29dbb7dc4f7729ac72a2c35320daa72fc4  $bundle/SHA256SUMS" | sha256sum -c -
+bundle=/path/to/digitalis  # the unpacked ModAVDDigitalis 1.1.0
+echo "454f27b7eb42aac7f044e9f9f42a80c00867497ec7a5d0fc8d6f191626427523  $bundle/SHA256SUMS" | sha256sum -c -
 (cd "$bundle" && sha256sum -c SHA256SUMS)
 mkdir "$engine/digitalis"
 cp -a "$bundle/." "$engine/digitalis/"
@@ -63,7 +63,7 @@ If verification fails, check the build and component directory. Leave disabled, 
 Use the same instance, image, CPU, memory, resolution and GPU settings for both runs. Cold boot with Google first. Set `PRIVATE_ADB_PORT` to the private ADB server port and `SERIAL` to the emulator serial or loopback address listed by that server. The script rejects port 5037.
 
 ```sh
-bridge=bundle/digitalis-prebuilts/system/lib64/libberberis_arm64.so
+bridge="$bundle/system/lib64/libberberis_arm64.so"
 python3 -I "$d/workloads/android.py" --bin-dir "$work/cpu" --processes 7 \
     -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator google --output "$work/base.json"
 ```
@@ -72,7 +72,7 @@ Switch to Digitalis and cold boot. The runner checks the translator and test bin
 
 ```sh
 python3 -I "$d/workloads/android.py" --bin-dir "$work/cpu" --processes 7 \
-    -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator digitalis --bridge "$candidate/$bridge" \
+    -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator digitalis --bridge "$bridge" \
     --baseline "$work/base.json" --output "$work/candidate.json"
 python3 -B -I "$d/workloads/test_android.py"
 ```
@@ -94,7 +94,7 @@ Install a static AArch64 user-mode QEMU and adb on Linux. Use the same candidate
 
 ```sh
 QEMU_AARCH64=qemu-aarch64-static ADB=adb \
-    "$d/workloads/check-fma.sh" "$candidate/aosp" "$candidate/$bridge" \
+    "$d/workloads/check-fma.sh" "$candidate/aosp" "$bridge" \
     "$PRIVATE_ADB_PORT" "$SERIAL"
 ```
 
