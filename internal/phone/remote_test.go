@@ -24,7 +24,7 @@ import (
 
 const (
 	meshURL   = "http://100.101.102.103:20080"
-	publicURL = "https://pc.example.ts.net"
+	publicURL = "https://pc.example.net"
 )
 
 // fakeModules stands in for the process: the other ends of its pipes.
@@ -611,7 +611,7 @@ func TestWayPort(t *testing.T) {
 		kind, url string
 		ok        bool
 	}{
-		{"mesh", meshURL, true}, {"mesh", "https://pc.example.ts.net", true}, {"public", publicURL, true}, {"public", "https://phone.example.com:8443", true},
+		{"mesh", meshURL, true}, {"mesh", "https://pc.example.net", true}, {"public", publicURL, true}, {"public", "https://phone.example.com:8443", true},
 		{"public", "http://phone.example.com", false}, // not without TLS
 		{"lan", meshURL, false}, {"mesh", "", false}, {"mesh", meshURL + "/", false}, {"mesh", meshURL + "/#p=x", false},
 		{"mesh", "http://a@100.1.1.1", false}, {"mesh", "http://127.0.0.1:20080", false}, {"mesh", "http://0.0.0.0", false}, {"mesh", "ftp://a.b", false},

@@ -32,7 +32,7 @@ export function mockPhone(mode, emit) {
     if (s.request && Date.now() >= s.request.expires) s.request = null;
     if (s.confirm && Date.now() >= s.confirm.expires) s.confirm = null;
     const taken = mode === 'port' && s.port === 20080;
-    const far = s.enabled && s.remote?.enabled && s.remote.state === 'ready' ? [{ name: 'mesh', url: 'http://100.101.102.103:20080', via: 'mesh' }, ...(s.remote.public ? [{ name: 'public', url: 'https://modavd.example.ts.net', via: 'public' }] : [])] : [];
+    const far = s.enabled && s.remote?.enabled && s.remote.state === 'ready' ? [{ name: 'mesh', url: 'http://100.101.102.103:20080', via: 'mesh' }, ...(s.remote.public ? [{ name: 'public', url: 'https://modavd.example.net', via: 'public' }] : [])] : [];
     const here = !s.enabled ? [] : mode === 'port' && !taken ? [LAN] : place?.state === 'allowed' ? [LAN, ...nets] : nets;
     return { enabled: s.enabled, port: s.port, listening: here.length > 0, error: !s.enabled ? '' : taken ? 'port_in_use' : here.length ? '' : place ? { public: 'public_network', unknown: 'network_unknown' }[place.state] : { offline: 'offline', virtual: 'virtual_adapter' }[mode] || '',
       suggest_port: s.enabled && taken ? 20081 : 0, addresses: [...here.map(({ host, ...x }) => ({ ...x, url: `http://${host}:${s.port}` })), ...far],

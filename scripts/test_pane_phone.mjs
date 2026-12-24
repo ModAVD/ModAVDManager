@@ -449,7 +449,7 @@ test('only the same network: no way in from elsewhere is offered', async () => {
 // ---- the remote access module: what is there once the user has imported one
 const AWAY = { version: '0.1.0', enabled: true, state: 'ready', public: false, can_public: false, public_idle: false };
 const MESH = { name: 'mesh', url: 'http://100.101.102.103:20080', via: 'mesh' };
-const NET = { name: 'public', url: 'https://pc.example.ts.net', via: 'public' };
+const NET = { name: 'public', url: 'https://pc.example.net', via: 'public' };
 const switches = () => all('.switch').map((x) => [x.getAttribute('aria-label'), x.getAttribute('aria-checked')]);
 const flip = (name) => click(all('.switch').find((x) => x.getAttribute('aria-label') === name));
 const patches = () => server.sent.filter(([method, path]) => method === 'PATCH' && path === '/api/phone/remote').map(([, , body]) => body);
@@ -500,7 +500,7 @@ test('the QR code of a way through the module: no digits, and no advice about th
   list.onchange?.();
   p.fire(list, 'change');
   await settle();
-  assert.deepEqual([text('.qr-address'), all('.qr-digits').length, all('.is-fold').length, text('dt'), picture() === before], ['pc.example.ts.net', 0, 0, T.phone.awayHow, false]);
+  assert.deepEqual([text('.qr-address'), all('.qr-digits').length, all('.is-fold').length, text('dt'), picture() === before], ['pc.example.net', 0, 0, T.phone.awayHow, false]);
   assert.doesNotMatch(all('.tip').map((x) => x.textContent).join(), /同一网络中/);
 });
 
