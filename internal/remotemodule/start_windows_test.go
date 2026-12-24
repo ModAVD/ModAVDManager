@@ -82,6 +82,10 @@ func TestStart(t *testing.T) {
 		began := time.Now()
 		p.Stop()
 		p.Stop()
+		p.Release()
+		if _, err := p.Conn.Read(got); err == nil {
+			t.Error("its pipe is still open")
+		}
 		if took := time.Since(began); took >= leaveTime {
 			t.Errorf("it took %v to end by itself", took)
 		}

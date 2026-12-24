@@ -153,6 +153,8 @@ type Server struct {
 	saved    map[string]time.Time // the last use of a phone as the file has it
 	loggedAt map[string]time.Time
 	remote   remote
+
+	httpLog httpLog
 }
 
 type undo struct {
@@ -212,7 +214,8 @@ func New(opt Options) (*Server, error) {
 		stop: make(chan struct{}), done: make(chan struct{}),
 		removed: map[string]undo{}, limits: map[string]*limit{}, streams: map[*stream]bool{},
 		saved: map[string]time.Time{}, loggedAt: map[string]time.Time{},
-		remote: remote{phones: map[string]int{}, wake: make(chan struct{}, 1), over: make(chan struct{})},
+		httpLog: httpLog{log: opt.Log, now: opt.Now},
+		remote:  remote{strangers: map[string]int{}, phones: map[string]int{}, wake: make(chan struct{}, 1), over: make(chan struct{})},
 	}
 	s.set = defaults()
 	if opt.Supported {
@@ -465,7 +468,7 @@ func (s *Server) serve(a Address, ln net.Listener) {
 		WriteTimeout:                 30 * time.Second, // a whole answer; the streams set their own for every message
 		MaxHeaderBytes:               16 << 10,
 		DisableGeneralOptionsHandler: true,
-		ErrorLog:                     log.New(httpLog{s}, "", 0),
+		ErrorLog:                     log.New(&s.httpLog, "", 0),
 		ConnContext:                  func(ctx context.Context, c net.Conn) context.Context { return context.WithValue(ctx, connKey{}, c) },
 	}
 	s.ports = append(s.ports, p)
@@ -641,17 +644,26 @@ func (s *Server) logSome(key string, level logx.Level, msg string) {
 	s.log.Log(level, msg)
 }
 
-// httpLog is net/http's own error log: it names addresses, so all of it stays on this computer.
-type httpLog struct{ s *Server }
+// httpLog is net/http's own error log: it names addresses, so all of it stays on this computer. It has a lock of its own:
+// with HTTP/2 it is written by what others wait for while they hold the server's.
+type httpLog struct {
+	log *logx.Logger
+	now func() time.Time
+	mu  sync.Mutex
+	at  time.Time
+}
 
-func (h httpLog) Write(p []byte) (int, error) {
+func (h *httpLog) Write(p []byte) (int, error) {
 	line, _, _ := strings.Cut(strings.TrimSpace(string(p)), "\n")
 	if len(line) > 300 {
 		line = line[:300]
 	}
-	h.s.mu.Lock()
-	defer h.s.mu.Unlock()
-	h.s.logSome("http", logx.Warn, "手机访问的 HTTP 服务报错"+logx.Private(strings.ToValidUTF8(line, "?")))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if now := h.now(); h.at.IsZero() || now.Sub(h.at) >= time.Minute || now.Before(h.at) {
+		h.at = now
+		h.log.Warnf("手机访问的 HTTP 服务报错%s", logx.Private(strings.ToValidUTF8(line, "?")))
+	}
 	return len(p), nil
 }
 

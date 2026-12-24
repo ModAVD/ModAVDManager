@@ -4,7 +4,6 @@
   "当前平台暂不支持手机访问": "Phone access is not available on this platform yet",
   "手机访问已关闭": null,
   "手机访问已开启（端口 %d）": null,
-  "手机访问的 HTTP 服务报错%v": null,
   "手机访问的设置写不进去: %v": null,
   "手机访问的设置读不出，按没开启、没有配对过的手机处理: %v": null,
   "手机访问：一台手机 30 天没有使用，配对已失效%s": null,
@@ -53,5 +52,8 @@
   "缺少 enabled 或 public": "enabled or public is missing",
   "远程访问模块仍在运行，请稍后重试": "The remote access module is still running. Try again later",
   "远程访问模块的文件已更改，请重新导入": "The file of the remote access module has changed. Import it again",
-  "通过远程访问模块连接的手机只能查看": "A phone connected through the remote access module can only view"
+  "通过远程访问模块连接的手机只能查看": "A phone connected through the remote access module can only view",
+  "手机访问的 HTTP 服务报错%s": null,
+  "手机访问：无法清理远程访问模块的文件: %v": null,
+  "找不到当前用户的设置文件夹": "The settings folder of the current user cannot be found"
 }

@@ -49,8 +49,8 @@ const (
 	// confirmLife is for somebody to compare the digits at the computer and for the phone to fetch its key.
 	confirmLife = 2 * time.Minute
 
-	maxRemote          = 64 // requests at the same time
-	maxRemoteStrangers = 16 // of phones without a key
+	maxRemote          = 100 // requests at the same time
+	maxRemoteStrangers = 24  // of phones without a key, for each way: the internet takes no place of the private network's
 
 	startWait = 2 * time.Second // before the module is started again, twice as long every time
 	startMax  = 5 * time.Minute
@@ -84,8 +84,8 @@ type remote struct {
 	ports     []*port
 	state     string // of the module: "", starting, ready or failed
 	reason    string
-	canPublic bool // the module's own settings allow it
-	strangers int  // requests on their way of phones without a key
+	canPublic bool           // the module's own settings allow it
+	strangers map[string]int // requests on their way of phones without a key, by the way they came
 	phones    map[string]int
 	confirm   *confirm
 	wake      chan struct{}
@@ -131,7 +131,7 @@ func (s *Server) wakeRemote() {
 // runRemote keeps the module running while the settings ask for it.
 func (s *Server) runRemote() {
 	defer close(s.remote.over)
-	s.verifyModule()
+	s.checkModule()
 	wait := startWait
 	for {
 		s.mu.Lock()
@@ -176,12 +176,24 @@ func (s *Server) sleep(d time.Duration) bool {
 	return true
 }
 
-// verifyModule looks once, when the manager starts, whether the imported file is still the same.
-func (s *Server) verifyModule() {
+// checkModule looks once, when the manager starts, whether the imported file is still the same. Without settings for one that
+// lies there (they could not be read), it goes: nothing could remove it any more.
+func (s *Server) checkModule() {
+	s.modules.Lock()
+	defer s.modules.Unlock()
 	s.mu.Lock()
 	r := s.set.Remote
 	s.mu.Unlock()
-	if r != nil && !r.Changed && errors.Is(remotemodule.Verify(s.moduleDir(), r.Sum), remotemodule.ErrChanged) {
+	if s.opt.Path == "" {
+		return
+	}
+	if r == nil {
+		if err := remotemodule.Remove(s.moduleDir()); err != nil {
+			s.log.Warnf("手机访问：无法清理远程访问模块的文件: %v", err)
+		}
+		return
+	}
+	if !r.Changed && errors.Is(remotemodule.Verify(s.moduleDir(), r.Sum), remotemodule.ErrChanged) {
 		s.moduleChanged(r.Sum)
 	}
 }
@@ -207,8 +219,23 @@ func (s *Server) setRemote(change func(*remoteSet)) {
 
 // runModule runs the module once. It returns whether it has ended although it is still wanted.
 func (s *Server) runModule(want remoteWant) bool {
+	s.mu.Lock()
+	if s.remoteWant() != want {
+		s.mu.Unlock()
+		return false
+	}
+	s.remote.running = true // from here on the file is held: haltModule waits
+	s.mu.Unlock()
+	stopped := func() {
+		s.mu.Lock()
+		s.remote.running = false
+		s.mu.Unlock()
+	}
 	s.setRemoteState("starting", "", false)
 	proc, err := s.opt.StartModule(s.moduleDir(), want.sum, want.public)
+	if err != nil {
+		stopped()
+	}
 	if errors.Is(err, remotemodule.ErrChanged) {
 		s.moduleChanged(want.sum)
 		s.setRemoteState("", "", false)
@@ -220,10 +247,7 @@ func (s *Server) runModule(want remoteWant) bool {
 		s.setRemoteState("failed", "", false)
 		return true
 	}
-	s.mu.Lock()
-	s.remote.running = true
 	s.log.Infof("手机访问：远程访问模块已启动")
-	s.mu.Unlock()
 
 	srv := s.moduleServer()
 	served := make(chan struct{})
@@ -259,6 +283,7 @@ func (s *Server) runModule(want remoteWant) bool {
 	proc.Stop()
 	<-served
 	<-heard
+	proc.Release()
 	s.mu.Lock()
 	s.closeWays(nil) // what it has still said meanwhile
 	s.remote.running = false
@@ -295,7 +320,7 @@ func (s *Server) moduleServer() *http.Server {
 		HTTP2:          &http.HTTP2Config{MaxConcurrentStreams: maxRemote},
 		WriteTimeout:   30 * time.Second, // of one answer, as on the phone port
 		MaxHeaderBytes: 16 << 10,
-		ErrorLog:       log.New(httpLog{s}, "", 0),
+		ErrorLog:       log.New(&s.httpLog, "", 0),
 	}
 }
 
@@ -438,6 +463,11 @@ func (s *Server) handleRemote(w http.ResponseWriter, r *http.Request) {
 	}
 	p := s.remote.ports[at]
 	s.mu.Unlock()
+	if r.Method == http.MethodGet && r.ContentLength != 0 {
+		// nobody reads it, and while the answer lasts it takes up what the connection has for everybody's
+		answer(w, refuse(400, "bad_request"))
+		return
+	}
 	s.handle(p, w, r)
 }
 
@@ -445,14 +475,15 @@ func (s *Server) handleRemote(w http.ResponseWriter, r *http.Request) {
 // leave has to be called when the request is over, if it may be answered.
 func (s *Server) enter(r *http.Request) (leave func(), ok bool) {
 	d, known := s.deviceOf(r)
+	via := portOf(r).via
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !known {
-		if s.remote.strangers >= maxRemoteStrangers {
+		if s.remote.strangers[via] >= maxRemoteStrangers {
 			return nil, false
 		}
-		s.remote.strangers++
-		return func() { s.mu.Lock(); s.remote.strangers--; s.mu.Unlock() }, true
+		s.remote.strangers[via]++
+		return func() { s.mu.Lock(); s.remote.strangers[via]--; s.mu.Unlock() }, true
 	}
 	if s.remote.phones[d.ID] >= maxOfPhone {
 		return nil, false
@@ -629,6 +660,9 @@ func noModule() error { return errs.New(errs.NotFound, "未导入远程访问模
 func (s *Server) ImportModule(path string) error {
 	if err := s.supported(); err != nil {
 		return err
+	}
+	if s.opt.Path == "" {
+		return errs.New(errs.Internal, "找不到当前用户的设置文件夹")
 	}
 	s.modules.Lock()
 	defer s.modules.Unlock()

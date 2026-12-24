@@ -14,6 +14,7 @@ type Process struct {
 	Done   chan struct{} // closed when it has exited
 	stop   func()
 	once   sync.Once
+	files  []io.Closer // the ends of the pipes that are still read after the end
 }
 
 // NewProcess is for tests: a module without a process. stop has to close done.
@@ -25,6 +26,13 @@ func NewProcess(conn net.Conn, status io.Reader, done chan struct{}, stop func()
 func (p *Process) Stop() {
 	p.once.Do(p.stop)
 	<-p.Done
+}
+
+// Release closes what is left of a module that has ended, after the last of Conn and Status was read.
+func (p *Process) Release() {
+	for _, f := range p.files {
+		f.Close()
+	}
 }
 
 // pipes is the two pipes as a connection. Pipes have no deadlines: a module that takes nothing any more is ended by Stop.

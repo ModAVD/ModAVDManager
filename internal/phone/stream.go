@@ -14,8 +14,9 @@ import (
 type ctx = context.Context
 
 const (
-	maxViewers = 2 // phones that see a moving picture at the same time
-	maxEvents  = 6 // event streams of one phone: its open tabs, and connections that broke unnoticed
+	maxViewers       = 2 // phones that see a moving picture at the same time
+	maxRemoteViewers = 1 // the same for those that come through the module: they take no place of the LAN's
+	maxEvents        = 6 // event streams of one phone: its open tabs, and connections that broke unnoticed
 
 	aliveEvery = 10 * time.Second
 	pingEvery  = 15 * time.Second
@@ -82,7 +83,16 @@ func (st *stream) write(w http.ResponseWriter, data []byte, last bool) error {
 	if _, err := w.Write(data); err != nil {
 		return err
 	}
-	return st.rc.Flush()
+	if err := st.rc.Flush(); err != nil {
+		return err
+	}
+	// It was for this message only. With HTTP/2 a time that has come ends the stream, also when there is nothing to write.
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.ended {
+		st.rc.SetWriteDeadline(time.Time{})
+	}
+	return nil
 }
 
 func (st *stream) reason() (string, bool) {
@@ -252,7 +262,8 @@ func (s *Server) holder(i int, device string) *stream {
 	return nil
 }
 
-// watch gives the phone the picture of instance i: one phone per instance, two phones in all, one instance per phone.
+// watch gives the phone the picture of instance i: one phone per instance, two phones in all (and one through the module), one
+// instance per phone.
 func (s *Server) watch(w http.ResponseWriter, r *http.Request, d device, i int, take bool) (*stream, *Refusal) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -267,13 +278,16 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request, d device, i int, 
 	if other != nil && !take {
 		return nil, refuse(409, "taken")
 	}
-	phones := map[string]bool{}
+	phones, most := map[string]bool{}, maxViewers
+	if d.Via != "" {
+		most = maxRemoteViewers
+	}
 	for o := range s.streams {
-		if _, ended := o.reason(); o.index >= 0 && o.device != d.ID && o != other && !ended {
+		if _, ended := o.reason(); o.index >= 0 && o.device != d.ID && o != other && !ended && (o.port.via != "") == (d.Via != "") {
 			phones[o.device] = true
 		}
 	}
-	if len(phones) >= maxViewers {
+	if len(phones) >= most {
 		return nil, refuse(429, "too_many")
 	}
 	st := s.newStream(w, r, d, i)

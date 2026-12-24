@@ -404,14 +404,78 @@ func TestRemoteLimits(t *testing.T) {
 			q.Header.Set("Content-Type", "application/json")
 		})
 	}
-	eventually(t, "they are all in", func() bool { f.s.mu.Lock(); defer f.s.mu.Unlock(); return f.s.remote.strangers == maxRemoteStrangers })
+	inside := func(n int) func() bool {
+		return func() bool { f.s.mu.Lock(); defer f.s.mu.Unlock(); return f.s.remote.strangers["public"] == n }
+	}
+	eventually(t, "they are all in", inside(maxRemoteStrangers))
 	f.far("public").want(429, "slow_down", "GET", "/", "")
 	h.want(200, "", "GET", "/r/state", "")
+	f.far("mesh").want(200, "", "GET", "/", "") // a new phone in the private network does not notice
 	for _, w := range bodies {
 		w.CloseWithError(errors.New("gone"))
 	}
-	eventually(t, "they are gone", func() bool { f.s.mu.Lock(); defer f.s.mu.Unlock(); return f.s.remote.strangers == 0 })
+	eventually(t, "they are gone", inside(0))
 	f.far("public").want(200, "", "GET", "/", "")
+}
+
+// A picture that does not move, and instances that do nothing: the streams stay. With HTTP/2 a write deadline that is left
+// behind ends them.
+func TestRemoteStillStreams(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t).remote()
+	h := f.far("mesh")
+	f.letIn(h)
+	h.client = &http.Client{Transport: h.client.Transport} // without the time limit of the others
+	ev, p := h.events(), h.screen("0/screen")
+	ev.want("state", "")
+	p.want(kindSize, `{"h":720,"w":1280}`)
+	p.want(kindFrame, "picture 1")
+	began := time.Now()
+	p.want(kindAlive, "")
+	ev.want("ping", "")
+	if took := time.Since(began); took < writeTime+time.Second {
+		t.Fatalf("over after %v: too early to say anything", took)
+	}
+	f.back.set(func() { f.back.frame.ID, f.back.frame.JPEG = "2", []byte("picture 2") })
+	p.want(kindFrame, "picture 2")
+}
+
+// The places of the module's phones are not the LAN's.
+func TestRemoteViewers(t *testing.T) {
+	f := newFixture(t).remote()
+	a, b := f.far("mesh"), f.far("public")
+	f.letIn(a)
+	f.letIn(b)
+	pic := a.screen("0/screen")
+	pic.want(kindSize, `{"h":720,"w":1280}`)
+	b.want(429, "too_many", "GET", "/r/instances/3/screen", "")
+	for k, at := range []string{"1", "2"} {
+		lan, _ := f.paired(fmt.Sprintf("192.168.1.%d", 60+k))
+		lan.screen(at + "/screen")
+	}
+	third, _ := f.paired("192.168.1.70")
+	third.want(429, "too_many", "GET", "/r/instances/4/screen", "")
+}
+
+// What nobody reads would take the whole connection's share.
+func TestRemoteBody(t *testing.T) {
+	f := newFixture(t).remote()
+	h := f.far("mesh")
+	f.letIn(h)
+	h.want(400, "bad_request", "GET", "/r/events", strings.Repeat("x", 1<<20))
+	h.want(200, "", "GET", "/r/state", "")
+}
+
+// Settings that cannot be read say nothing of a module: its file goes, for nothing could remove it later.
+func TestModuleLeftOver(t *testing.T) {
+	f := newFixture(t).remote()
+	f.s.Close()
+	must(t, os.WriteFile(f.path, []byte("{"), 0o600))
+	f.open()
+	eventually(t, "the file is gone", func() bool { _, err := os.Stat(f.s.moduleDir()); return errors.Is(err, os.ErrNotExist) })
+	if f.s.View().Remote != nil {
+		t.Error("there is a module")
+	}
 }
 
 func TestRemoteRunsOut(t *testing.T) {

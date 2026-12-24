@@ -2,6 +2,7 @@ package remotemodule
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -72,7 +73,7 @@ func Start(dir, sum string, public bool) (*Process, error) {
 	}
 	closeAll(inR, outW, errW)
 
-	p := &Process{Status: errR, Done: make(chan struct{})}
+	p := &Process{Status: errR, Done: make(chan struct{}), files: []io.Closer{outR, errR}}
 	go func() {
 		child.Wait()
 		file.Close()
