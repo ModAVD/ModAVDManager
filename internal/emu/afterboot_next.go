@@ -51,9 +51,18 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	needConsoleFallback := rooted
 	if !rooted {
+		var state string
+		if running && !settings.Unreadable() && !appRootInvalid {
+			state, err = m.appRootService().SettleCleared(inst, p)
+			if err != nil {
+				m.Log.Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
+			}
+		} else {
+			state, _ = readAppRoot(inst)
+		}
 		if appRoot {
 			m.Log.Warnf("给应用 root 需要 KernelSU，请将 next_kernelsu 改为 on 或 auto 并重新开机")
-		} else if state, _ := readAppRoot(inst); state != "" && !appRootInvalid {
+		} else if state != "" && !appRootInvalid {
 			m.Log.Warnf("待清除授权并重启，需带 KernelSU 开机")
 		}
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)

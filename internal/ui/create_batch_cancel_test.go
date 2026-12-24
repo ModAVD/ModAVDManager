@@ -26,9 +26,10 @@ import (
 // Only create and its preflight are implemented. An accidental Stop or Delete of an instance is a test failure.
 type batchTestBackend struct {
 	backend
-	free   func(int) []int
-	space  func() error
-	create func(context.Context, emu.CreateRequest) (*emu.InstanceInfo, error)
+	free               func(int) []int
+	reservationManager *emu.Manager
+	space              func() error
+	create             func(context.Context, emu.CreateRequest) (*emu.InstanceInfo, error)
 }
 
 func (b *batchTestBackend) FreeIndexes(n int) ([]int, error) {
@@ -36,6 +37,10 @@ func (b *batchTestBackend) FreeIndexes(n int) ([]int, error) {
 		return b.free(n), nil
 	}
 	return []int{0, 1, 2, 3, 4, 6, 7, 8, 9}[:n], nil
+}
+
+func (b *batchTestBackend) ReserveCreateIndexes(ctx context.Context, indexes []int) ([]*emu.CreateReservation, error) {
+	return b.reservationManager.ReserveCreateIndexes(ctx, indexes)
 }
 
 func (b *batchTestBackend) CreateSpaceError() error {
@@ -52,6 +57,11 @@ func (b *batchTestBackend) Create(ctx context.Context, req emu.CreateRequest) (*
 func newBatchTestServer(t *testing.T, b *batchTestBackend) *server {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
+	r, err := root.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.reservationManager = emu.New(r, logx.Nop())
 	s := &server{
 		mgr: b, newBackend: func(*logx.Logger) backend { return b }, jobCtx: ctx,
 		log: logx.Nop(), hub: newHub(), port: 17655, token: "test-session",

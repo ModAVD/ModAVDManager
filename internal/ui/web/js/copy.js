@@ -340,6 +340,8 @@ export const T = {
     askSave: t('请先保存游戏进度'),
     askTime: t('约需几分钟'),
     yes: t('重启'),
+    restartUnknown: (name) => t('无法确认「{name}」的关机结果', { name }),
+    restartByHand: t('未自动开机。请查看实例状态，已关机时手动开机。'),
   },
 
   // 应用 root 权限

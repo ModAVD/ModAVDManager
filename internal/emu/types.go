@@ -248,6 +248,8 @@ type CreateRequest struct {
 	LogToInstance bool `json:"-"`
 	// Resume runs the setup again on instance *Index, whose setup failed; the other options are not used.
 	Resume bool
+	// Reservation holds the slot selected when the manager admitted a batch. Not a wire option.
+	Reservation *CreateReservation `json:"-"`
 	// filesOnly: only the files, no setup (the first start sets the instance up, as before 0.2.0). Tests.
 	filesOnly bool
 }

@@ -149,3 +149,29 @@ func TestArchiveImportSkipsUnmarkedStagingName(t *testing.T) {
 		t.Fatalf("unowned stage should remain empty and intact: entries=%v, err=%v", entries, err)
 	}
 }
+
+func TestArchiveImportSkipsBatchReservationWithoutCreatingLocks(t *testing.T) {
+	m, _ := opsTestManager(t)
+	indexes, err := m.FreeIndexes(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservations, err := m.ReserveCreateIndexes(t.Context(), indexes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reservation := range reservations {
+		defer reservation.Release()
+	}
+	other := New(m.Root, nil)
+	next, err := other.nextArchiveIndex()
+	if err != nil || next == indexes[0] || next == indexes[1] {
+		t.Fatalf("import selected a queued slot: %d (%v), reserved %v", next, err, indexes)
+	}
+	if _, err = os.Lstat(m.lockPath(next, "create")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("only looking for an import slot materialized its create lock: %v", err)
+	}
+	if !m.creationAttempt().Held(indexes[0]) || !m.creationAttempt().Held(indexes[1]) {
+		t.Fatal("import lookup released the batch reservation")
+	}
+}
