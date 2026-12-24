@@ -703,6 +703,9 @@ func TestDownloadDiskOffRetriesAfterHandback(t *testing.T) {
 					if g.read(ddLower+ddPart) != "more" || !g.exists(ddDisk+"/dl.img") {
 						t.Fatalf("handback: %s", out)
 					}
+					if out = g.run("status"); !strings.Contains(out, ddPkg+": the old disk is still busy") {
+						t.Fatalf("status: %s", out)
+					}
 				}
 				// Still busy with the disk turned on again: the game stays in its plain folder.
 				if again == "once" {
@@ -828,6 +831,104 @@ func TestDownloadDiskUnpublishedImport(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Killed while it copies the disk back: neither tree is touched, and the staged copy, which can be as large as the
+// download, does not stay beside the game's folder for ever.
+func TestDownloadDiskHandbackKilledDuringCopy(t *testing.T) {
+	for _, next := range []string{"off", "once"} {
+		t.Run(next, func(t *testing.T) {
+			g := newDDGuest(t)
+			g.install()
+			g.launched()
+			g.write(ddLower+ddPart, "half")
+			g.run("once")
+			g.wantOnDisk("adopted")
+			g.write(ddInner+"/upper"+ddPart, "whole")
+			if out, err := g.runResult("release"); err != nil {
+				t.Fatalf("release: %v: %s", err, out)
+			}
+			binCP := filepath.Join(filepath.Dir(g.root), "bin", "cp")
+			if err := os.WriteFile(binCP, []byte(`#!/bin/sh
+case "$1 $3" in "-a "*/.modavd.*/new)
+	mkdir -p "$3" && echo incomplete > "$3/index.json"
+	kill -9 $PPID
+	exit 1 ;;
+esac
+exec /bin/cp "$@"
+`), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := g.runResult("off"); err == nil {
+				t.Fatalf("off survived the kill: %s", out)
+			}
+			staged := func() []string {
+				found, err := filepath.Glob(g.path(filepath.ToSlash(filepath.Dir(ddLower)) + "/.modavd.*"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return found
+			}
+			if len(staged()) != 1 || g.read(ddLower+ddPart) != "half" || g.read(ddInner+"/upper"+ddPart) != "whole" {
+				t.Fatalf("not stopped during the copy: %v", staged())
+			}
+			if err := os.Remove(binCP); err != nil {
+				t.Fatal(err)
+			}
+			g.write("/proc/sys/kernel/random/boot_id", "boot2\n")
+			if out, err := g.runResult(next); err != nil {
+				t.Fatalf("%s: %v: %s", next, err, out)
+			}
+			if left := staged(); len(left) != 0 {
+				t.Errorf("the staged copy stays: %v", left)
+			}
+			if next == "once" {
+				g.wantOnDisk("turned on again")
+				if g.read(ddLower+ddPart) != "half" || g.read(ddInner+"/upper"+ddPart) != "whole" {
+					t.Fatal("a download was changed")
+				}
+				return
+			}
+			g.wantNoDisk("off again")
+			if g.read(ddLower+ddPart) != "whole" {
+				t.Fatal("the progress on the disk was not handed back")
+			}
+		})
+	}
+}
+
+// The manager gave up waiting: nobody reads the messages any more. The other games still get their turn, and the lock
+// is let go.
+func TestDownloadDiskOffWithoutReader(t *testing.T) {
+	g := newDDGuest(t)
+	list := ddList(t)
+	for n, e := range list {
+		uid := "1019" + string(rune('4'+n))
+		g.mkdir("/data/data/" + e.pkg)
+		g.write("/data/data/"+e.pkg+".owner", uid+":"+uid)
+	}
+	g.run("once")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	defer w.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, g.sh, "-c", stubbedSh, "sh", filepath.ToSlash(g.path("/data/local/tmp/modavd-dldisk.sh")), "off")
+	cmd.Env, cmd.Stdout, cmd.Stderr = g.env, w, w
+	if err := cmd.Run(); err != nil {
+		t.Errorf("off: %v", err)
+	}
+	for _, e := range list {
+		if g.exists(ddBase + "/" + e.short) {
+			t.Errorf("%s: its disk was not looked at", e.pkg)
+		}
+	}
+	if g.exists(ddBase + "/.lock") {
+		t.Error("the lock stays")
 	}
 }
 func TestDownloadDiskAdoptMountFailure(t *testing.T) {

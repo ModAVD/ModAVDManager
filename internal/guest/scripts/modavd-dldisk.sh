@@ -70,6 +70,7 @@ SIZE=16G
 MIN_FREE_KB=2097152
 TICK=3
 MAX_FAILS=3
+OLD_DISK_BUSY="the old disk is still busy, downloads stay in the plain folder"
 
 say() { echo "$TAG: $*"; /system/bin/log -t $TAG "$*" 2>/dev/null; }
 
@@ -206,26 +207,28 @@ return_download() {
     # Leave the disk visible throughout the long copy. If the game starts
     # (even if it exits again) do not publish a stale copy or detach under it.
     stage=$(mktemp -d "${lower%/*}/.modavd.XXXXXXXX") || return 1
-    if ! { snapshot "$d/inner/upper" "$d/.active" &&
+    # Recorded before the copy: whatever stops it, the next pass or off knows what to delete.
+    if ! { echo "$stage" > "$d/returning" && snapshot "$d/inner/upper" "$d/.active" &&
         cp -a "$d/inner/upper" "$stage/new" &&
         chcon -R "$(label_of "$lower")" "$stage/new" &&
-        echo "$stage" > "$d/returning" && sync && plain_unchanged &&
+        sync && plain_unchanged &&
         snapshot "$d/inner/upper" "$d/.now" && cmp -s "$d/.now" "$d/.active" &&
         unmount_for_return && mv "$lower" "$stage/old"; }; then
-        rm -rf "$stage"
+        rm -rf "$stage" && rm -f "$d/returning"
         return 1
     fi
     if [ -e "$lower" ] || ! mv "$stage/new" "$lower"; then
-        [ ! -e "$lower" ] && mv "$stage/old" "$lower" && rm -f "$d/returning" && rm -rf "$stage"
+        [ ! -e "$lower" ] && mv "$stage/old" "$lower" && rm -rf "$stage" && rm -f "$d/returning"
         return 1
     fi
-    handed_back && rm -f "$d/returning" && rm -rf "$stage"
+    handed_back && rm -rf "$stage" && rm -f "$d/returning"
 }
 
-# Interrupted between the two renames: restore the original before either
-# setup or off can mistake the missing folder for cleared application data.
-# Interrupted after the second one: the new tree is in place, only the marker
-# is missing.
+# Interrupted during the copy: the plain folder is untouched, only the staged
+# copy has to go. Interrupted between the two renames: restore the original
+# before either setup or off can mistake the missing folder for cleared
+# application data. Interrupted after the second one: the new tree is in place,
+# only the marker is missing.
 recover_plain() {
     [ -f "$d/returning" ] || return 0
     stage=$(cat "$d/returning") || return 1
@@ -242,8 +245,9 @@ recover_plain() {
             handed_back || return 1
         fi
     fi
+    # The cp of a killed off can still be writing: keep the record until the copy is really gone.
+    [ -z "$ours" ] || rm -rf "$stage" || return 1
     rm -f "$d/returning"
-    [ -z "$ours" ] || rm -rf "$stage"
 }
 
 # mkpath <package> <folder> <uid>
@@ -352,7 +356,7 @@ setup() {
     [ -d "$VIEW" ] || return 0
     recover_plain || { note "$pkg" "cannot adopt the plain download"; return 0; }
     # off gave everything back but could not delete the disk: only the plain folder counts
-    if [ -f "$d/returned" ]; then drop "$sn" || return 0; fi
+    if [ -f "$d/returned" ]; then drop "$sn" || { note "$pkg" "$OLD_DISK_BUSY"; return 0; }; fi
     if [ ! -d "$lower" ]; then
         drop "$sn" || return 0
         mkpath "$pkg" "$rel" "$uid" || { note "$pkg" "cannot make ${lower#$R}"; return 0; }
@@ -505,6 +509,10 @@ pass() {
 
 watchers() { pgrep -f "$TAG.sh watch"; }
 
+# The manager stops waiting after 90 s. The next message then meets a closed pipe, and that must not end the work with
+# the lock held and the other games not looked at.
+trap '' PIPE
+
 case "$1" in
 daemon)
     if [ -z "$(watchers)" ] && [ ! -d "$HOLD" ]; then
@@ -607,6 +615,7 @@ off)
             rm -f "$BASE/.$pkg.note" "$BASE/.$pkg.fails"
             say "$pkg: disk removed"
         else
+            [ ! -f "$d/returned" ] || note "$pkg" "$OLD_DISK_BUSY" # status must not say "on its disk" any more
             say "$pkg: could not remove its disk, kept"
             failed=1
         fi

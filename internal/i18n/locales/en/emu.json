@@ -1257,6 +1257,7 @@
   "日志见 %v": "See log %v",
   "日志身份已变化，未删除 %s": "The log identity changed; %s was not deleted",
   "日志采集的 qemu 身份、端口或根目录归属不匹配": "The qemu identity, port or root folder ownership of the log collection does not match",
+  "旧下载盘还没卸掉，先在普通目录里下载": "The old download disk is still in use; downloads stay in the normal folder for now",
   "旧日志 %s 不能安全删除: %v": "Old log %s cannot be deleted safely: %v",
   "旧日志 %s 删不掉，跳过: %v": "Old log %s could not be deleted, skipped: %v",
   "旧日志 %s 删除失败: %v": "Failed to delete old log %s: %v",
