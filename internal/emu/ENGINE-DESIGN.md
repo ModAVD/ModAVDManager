@@ -341,7 +341,7 @@ func opsFor(k engine.Kind) engineOps
 | 关蓝牙（`svc bluetooth disable`） | 做 | 不关的话蓝牙进程会一直占满一个核（上机事实）。 |
 | 首次初始化记录（`initialized` / `initializedAt` / `initErrors`） | 做 | 新建流程据此判定初始化完成；做完就关机。 |
 | 关机：`sync` → 控制台 `kill` → 等进程退出 | 做 | 先 sync 再退出。控制台回 `KO: Deadline Exceeded` 但进程正常退出也算成功；只有进程退出才算。等不到时沿用经典的超时和强制结束。 |
-| 开机守护（`startBootWatch`） | 只做遮罩恢复 | 带窗口开机起遮罩时用 `__bootwatch <root> <i> <pid> <created> --overlay-only`，只按本次 QEMU 身份恢复残留窗口。不跑客体重启后的补设置、ADB 维护或宿主监视。 |
+| 开机守护（`startBootWatch`） | 遮罩恢复、智能内存、宿主占用记录 | Windows 上每次开机都随 QEMU 起 `__bootwatch <root> <i> <pid> <created> --overlay-only`，无头也起：按本次 QEMU 身份恢复残留窗口，每分钟记电脑的内存和 CPU 前几名，并做宿主采样（和经典引擎同一套记录）。不跑客体重启后的补设置和 ADB 维护。 |
 | 客体库补丁 | 不做经典的开机后补丁和写盘；Play 模块在 zygote 前挂载 Vulkan HAL 和 ARM 转译层（`guest.ndk_table_patch` 可关）的副本，linker64 仍由 `EnsureLinkerAlias` 兜底。 | `PlayLibraries` 只用于 API 37 Play x86_64。管理器从共享只读镜像按哈希制作副本；每次冷启动脚本核对原库和副本，不覆盖已有挂载。模块升级下次开机生效，不为换库杀应用。 |
 | 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 独立实现 | `ModuleBridge` 仅供新引擎使用。关机后运行 `modavd bridge <i> install` 或 `uninstall`，管理器可恢复原厂入口。名单随冷启动传送，不运行经典安装脚本。 |
 | Play 商店、KernelSU | 镜像自带商店，默认启用 KernelSU | `ensureNextKernelSU` 检查并安装模块。需要冷重启时先返回，重启后继续设置。 |
@@ -766,7 +766,7 @@ boot ID，不随调优标记过期；对同一次启动重试仍检查，检查�
 | 排列窗口（`/api/windows/arrange`） | 照做，按窗口程序的 PID 排列它的主窗口。 |
 | 键位映射（开机时的 `MODAVD_KEYMAP_*` 环境） | 照做，环境交给窗口程序。 |
 | 开机遮罩（`__bootoverlay`） | 照做，对象是窗口程序：按它的 PID 找主窗口（不盖工具栏），主窗口晚出现就等（有限时）。标记头部仍记 qemu（开机守护按它恢复），窗口条目记窗口程序。窗口一直不出现就照经典起不了遮罩时处理：开机照常，记一条日志。 |
-| 窗口状态采样（开机守护的窗口行、`EmulatorWindowState`） | 不采样。新引擎带窗口开机起遮罩时会启动 `--overlay-only` 守护，只负责恢复遮罩留下的窗口状态（§3.3c）。 |
+| 窗口状态采样（开机守护的窗口行、`EmulatorWindowState`） | 不采样：QEMU 自己没有窗口，照经典的办法会记成无头。`--overlay-only` 守护的内存记录里不带窗口状态（§3.3c）。 |
 | 关窗口 | 窗口程序做安全关机，管理器当正常关机：开机期间关窗口算「已取消」，不算启动失败；状态如实变化。 |
 | 管理器关机、强制关机、删除实例 | 照 B5 关引擎，然后等窗口程序自己退出；超时还在，只按记下的 PID 结束它。删除时 qemu 已关，同样按记录收掉。 |
 

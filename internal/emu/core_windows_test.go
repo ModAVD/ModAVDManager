@@ -39,6 +39,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
+	"modavd/internal/hostmem"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/kernelsu"
@@ -7810,6 +7811,50 @@ func TestKeeperNeedsTheWindowProgramsWholeIdentity(t *testing.T) {
 	}
 }
 
+// A headless boot has no boot screen, but the computer's load is recorded for it as well, from the launch on; and so it is
+// for an instance that an older manager started without a watch.
+func TestStartNextHeadlessStartsTheWatch(t *testing.T) {
+	m, _ := opsTestManager(t)
+	m.ADB.Exec = fakeAdbInProcess
+	i := nextInstance(t, m)
+	launcher, _ := startSleeper(t)
+	q, _ := startSleeper(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	withVar(t, &startFindQemu, func(*Manager, int) (host.Process, bool, error) { return host.Process{}, false, nil })
+	withVar(t, &startPrepareLaunch, func(_ *Manager, _ context.Context, in *avd.Instance, _ instsettings.Settings, window bool, _ ...string) (*launchPlan, error) {
+		if window || in.Engine != engine.Next {
+			t.Fatal("not a headless Next launch")
+		}
+		return &launchPlan{engine: engine.Next, args: []string{"-no-window"}, logPath: filepath.Join(m.Root.LogsDir(), "launch.log")}, nil
+	})
+	withVar(t, &spawnBootOverlay, func(*Manager, int, string) (host.Process, error) {
+		t.Error("a headless boot got a boot screen")
+		return host.Process{}, errors.New("no boot screen")
+	})
+	var watches [][]string
+	withVar(t, &spawnBootProcess, func(exe string, args []string, _ host.StartOptions) (host.Process, error) {
+		if exe == launcherExe(m.Root, engine.Next) {
+			return launcher, nil
+		}
+		watches = append(watches, slices.Clone(args))
+		return host.Process{}, nil
+	})
+	withVar(t, &waitBootFindQemu, func(*Manager, int) (host.Process, bool, error) { return q, true, nil })
+	withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
+		cancel()
+		return false, false
+	})
+	res, err := m.Start(ctx, i, StartOptions{NoBridge: true, Timeout: time.Second})
+	if errs.CodeOf(err) != errs.Canceled || res == nil || !res.Launched {
+		t.Fatalf("cold start: result %+v, error %v", res, err)
+	}
+	want := []string{BootWatchArg, m.Root.Dir, strconv.Itoa(i), strconv.FormatUint(uint64(q.PID), 10), strconv.FormatUint(q.Created, 10), "--overlay-only"}
+	if len(watches) != 1 || !slices.Equal(watches[0], want) {
+		t.Fatalf("watches %q, want one %q", watches, want)
+	}
+}
+
 // Start with no running instance: the cover starts before the first observed
 // qemu. End the start there, then lose the overlay too. Only the detached
 // recovery watch remains to give the separate window program its input back.
@@ -7878,13 +7923,19 @@ func TestStartNextWindowedColdBootOnlyWatchesOverlay(t *testing.T) {
 	})
 	done := make(chan struct{})
 	var code int
-	go func() { code = RunBootWatch(watchArgs, io.Discard); close(done) }()
+	var log bytes.Buffer // read after done
+	go func() { code = RunBootWatch(watchArgs, &log); close(done) }()
 	defer func() {
 		endQemu()
 		select {
 		case <-done:
 			if code != 0 || m.lockHeld(i, "watch") {
 				t.Errorf("watch exit code %d or lock leaked", code)
+			}
+			// What the computer was doing is recorded, without a window state: qemu has none to read.
+			if out := log.String(); !strings.Contains(out, fmt.Sprintf(`"%s":{"instance":%d,"qemu_pid":%d,`, hostmem.Field, i, q.PID)) ||
+				!strings.Contains(out, "内存退出汇总") || strings.Contains(out, `"window"`) || strings.Contains(out, "无头") {
+				t.Errorf("host usage record:\n%s", out)
 			}
 			if probes.Load() != 0 || win.OrphanHelper != "" {
 				t.Error("the recovery watch started classic guest maintenance")

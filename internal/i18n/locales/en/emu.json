@@ -931,7 +931,7 @@
   "实例 %d 这轮没装上执行桥: %v": "Instance %d: execution bridge installation failed in this round: %v",
   "实例 %d 这轮没装上执行桥（退出码 %d：%s），日志见 %s": "Instance %d: execution bridge installation failed in this round (exit code %d: %s). See %s for details.",
   "实例 %d 通知提示音已关，但结果没写进 mas-avd.json，下次开机再关一次: %v": "Instance %d: notification sound is off, but the result was not written to mas-avd.json; turning it off once more at the next boot: %v",
-  "实例 %d 遮罩恢复守护没起来，开机遮罩不会禁用窗口: %v": "Instance %d: the boot screen recovery guard could not start; the boot screen will not disable the window: %v",
+  "实例 %d 开机守护没起来（开机遮罩不会禁用窗口，也不记录电脑的 CPU 和内存占用）: %v": "Instance %d: the start guard could not start (the boot screen will not disable the window, and the computer's CPU and memory use is not recorded): %v",
   "实例 %d 遮罩收尾时有窗口没在 %v 内应答，留给恢复的后几层": null,
   "实例 %d 遮罩标记改不了: %v": null,
   "实例 %d 里建不了 %s：%s": "Instance %d: cannot create %s: %s",
