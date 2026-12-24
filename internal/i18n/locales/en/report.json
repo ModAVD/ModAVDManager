@@ -202,6 +202,7 @@
   "(?i)(实例\\s*|\\binstance\\s+|mas_|modavd-bridge-|emulator-|SHM_videmulator)([0-9]+)": null,
   "(?i)token|password|passwd|secret|credential|authorization|cookie|api.?key|adbkey|private.?key|cdk|account|username|email|login|access.?key|(?:^|\\W)(?:key|user|uid|serial|device.?id)\\s*[:=]|账号|账户|密码|口令|兑换码|密钥|用户名|手机号": null,
   "A-重试": null,
+  "A2（热更新页资源初始化）": "A2 (resource initialization on the hot-update screen)",
   "AUTO-MAS 日志": "AUTO-MAS logs",
   "B2（检查更新后的重载）": null,
   "B（点开始后的重载）": null,
