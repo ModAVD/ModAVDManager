@@ -496,7 +496,7 @@ test('late desktop frames cannot display, hold or delay the next session', async
 // ---- the page itself: index.html, app.js, app.css, dom.js
 
 test('home shows only B, first from the list then from /api/info; an unknown B hides the label', async () => {
-  const elements = new Map(), S = { list: null, info: null, conn: 'open', createBatches: new Map() };
+  const elements = new Map(), S = { list: null, info: null, conn: 'open', createBatches: new Map(), jobs: new Map(), watch: new Set() };
   const get = id => {
     if (!elements.has(id)) {
       const el = new Element('span');

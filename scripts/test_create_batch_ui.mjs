@@ -94,7 +94,7 @@ async function harness({ get = () => Promise.reject(new Error('no fixture GET'))
     return made;
   };
   const root = new vm.SourceTextModule([withApp && "import './app.js';", "export * as actions from './actions.js';",
-    "export * as notices from './notices.js';", "export * as store from './store.js';"].filter(Boolean).join('\n'), { context });
+    "export * as notices from './notices.js';", "export * as store from './store.js';", "export { viewState } from './cardlook.js';"].filter(Boolean).join('\n'), { context });
   await root.link(spec => make(spec.replace(/^\.\//, '')));
   await root.evaluate();
   const actions = root.namespace.actions;
@@ -103,7 +103,7 @@ async function harness({ get = () => Promise.reject(new Error('no fixture GET'))
   const does = { cancelBatch: actions.cancelCreateBatch, readBatch: id => actions.loadCreateBatch(id, true), cancelJob: noop, cancelCreate: noop };
   const items = () => root.namespace.notices.collect(does);
   return {
-    errors, toasts, actions, state, get events() { return events; }, items,
+    errors, toasts, actions, state, card: root.namespace.viewState, get events() { return events; }, items,
     item: key => items().find(x => x.key === key),
     // what a render does: the page itself (app.js) where it is loaded, else the one call of it that reads
     render: () => { if (withApp) for (const f of frames.splice(0)) f(); else actions.readCreateBatches(); },
@@ -363,4 +363,304 @@ test('a detail response does not overwrite events received while waiting for it'
   await turn();
   assert.deepEqual(h.state.jobs.get(old.id).warnings, fresh.warnings);
   assert.equal(h.state.createBatches.get('details').jobs.size, 2);
+});
+
+
+// ModAVD/ModAVD#786: the full jobs snapshot retains active jobs, not all
+// terminal history. No emulator is involved; app.js, store.js and the card's
+// viewState use the real page callbacks with a controlled JSON boundary.
+function lifecycleRow(id, kind, state, index = 3, extra = {}) {
+  return { id, kind, state, index, created_at: stamp, ...extra };
+}
+async function lifecycleHarness({initial = true} = {}) {
+  const reads = [];
+  const h = await harness({withApp: true, get: p => {
+    if (p !== '/api/jobs') return Promise.resolve({});
+    const gate = pending(); reads.push(gate); return gate.promise;
+  }});
+  const take = () => { assert.ok(reads.length, 'jobs request expected'); return reads.shift(); };
+  const finish = async jobs => { take().resolve({jobs: structuredClone(jobs)}); await turn(); };
+  const reconnect = () => { h.events.lost(false); h.events.open(); };
+  if (initial) await finish([]);
+  return {h, reads, take, finish, reconnect};
+}
+
+test('reconnect clears expired start and stop rows but retains active and new rows', async () => {
+  const {h, finish, reconnect} = await lifecycleHarness();
+  const card = () => h.card({index: 3, status: 'offline'}).key;
+  let stuck = 0;
+  for (let n = 0; n < 64; n++) {
+    const kind = n % 2 ? 'start' : 'stop';
+    const old = lifecycleRow('expired'+n, kind, 'running');
+    const active = lifecycleRow('active'+n, 'stop', 'running', 8);
+    h.events.job(old);
+    h.events.job(active);
+    h.state.watch.add(old.id);
+    assert.equal(card(), kind === 'start' ? 'starting' : 'stopping');
+    reconnect();
+    const fresh = lifecycleRow('fresh'+n, 'start', 'running', 9);
+    h.events.job(fresh); // created after the read began
+    await finish([active, ...Array.from({length:49}, (_,i) => lifecycleRow('done'+n+'-'+i,'stop','done',10))]);
+    if (card() !== 'offline' || h.state.jobs.has(old.id) || h.state.watch.has(old.id)) {
+      stuck++;
+      // Each round starts with an independent remembered job, as a fresh page
+      // would; do not let failures in earlier rounds affect the next count.
+      h.state.jobs.delete(old.id);
+      h.state.watch.delete(old.id);
+    }
+    assert.equal(h.state.jobs.get(active.id).state, 'running');
+    assert.equal(h.state.jobs.get(fresh.id), fresh);
+    h.events.job({...active, state:'done'});
+    h.events.job({...fresh, state:'done'});
+  }
+  assert.equal(stuck, 0, stuck+'/64 stale lifecycle/card states');
+});
+
+test('reconnect removes expired lifecycle even when an older overlapping HTTP read applies first', async () => {
+  const {h, finish, reconnect} = await lifecycleHarness();
+  const old = lifecycleRow('stop-overlap','stop','running');
+  h.events.job(old);
+  h.state.watch.add(old.id);
+  reconnect(); reconnect();
+  await finish([{...old}]); // earlier read returned a new JS object for the same job
+  await finish([]);
+  assert.equal(h.state.jobs.has(old.id), false);
+  assert.equal(h.state.watch.has(old.id), false);
+  assert.equal(h.card({index:3,status:'offline'}).key,'offline');
+});
+
+test('first SSE read removes a lifecycle row discovered only by the earlier initial HTTP response', async () => {
+  const {h, finish} = await lifecycleHarness({initial: false});
+  const old = lifecycleRow('initial-old','stop','running');
+  h.events.open();
+  await finish([old]); // initial GET returned while the newer on-open GET was in flight
+  await finish([]);    // authoritative newer GET no longer has this job
+  assert.equal(h.state.jobs.has(old.id), false);
+  assert.equal(h.card({index:3,status:'offline'}).key,'offline');
+});
+
+test('reconnect does not discard lifecycle updates, failed reads or old responses', async () => {
+  const {h, take, finish, reconnect} = await lifecycleHarness();
+  const old = lifecycleRow('stop-still','stop','running',3,{progress:{done:1,total:4,message:'before'}});
+  h.events.job(old); h.state.watch.add(old.id);
+  reconnect(); take().reject(new Error('transport')); await turn();
+  assert.equal(h.state.jobs.get(old.id),old);
+  reconnect(); take().resolve({jobs:null}); await turn();
+  assert.equal(h.state.jobs.get(old.id),old);
+  reconnect(); await finish([old]); // active still belongs to server
+  assert.equal(h.state.watch.has(old.id),true);
+  reconnect(); reconnect();
+  const progress = {...old,progress:{...old.progress,message:'new stream event'}};
+  h.events.job(progress);
+  await finish([{...old}]); // old HTTP response must not replace the newer stream identity
+  await finish([]);
+  assert.equal(h.state.jobs.get(old.id),progress);
+  assert.equal(h.state.watch.has(old.id),true);
+  reconnect(); reconnect();
+  const post = {...progress,progress:{...progress.progress,message:'new cancel-job action response'}};
+  h.actions.onJob(post);
+  await finish([{...progress}]);
+  await finish([{...progress}]);
+  assert.equal(h.state.jobs.get(old.id),post);
+  reconnect(); const late=take();
+  reconnect(); await finish([]);
+  late.resolve({jobs:[old]}); await turn();
+  assert.equal(h.state.jobs.has(old.id),false);
+  assert.equal(h.state.watch.has(old.id),false);
+});
+
+test('a known terminal lifecycle snapshot still wins over a running event seen during its read', async () => {
+  const {h, finish, reconnect} = await lifecycleHarness();
+  const old = lifecycleRow('terminal-control','stop','running');
+  h.events.job(old);
+  h.state.watch.add(old.id);
+  reconnect();
+  h.events.job({...old,progress:{done:1,total:2}});
+  await finish([{...old,state:'done'}]);
+  assert.equal(h.state.jobs.get(old.id).state,'done');
+  assert.equal(h.state.watch.has(old.id),false);
+  // A late warning can be published against a completed stop by jobLogSink/addWarning.
+  const done = h.state.jobs.get(old.id);
+  reconnect();
+  const warned = {...done,warnings:['late warning']};
+  h.events.job(warned);
+  await finish([{...done,warnings:[]}]);
+  assert.equal(h.state.jobs.get(old.id),warned);
+  assert.deepEqual(h.state.jobs.get(old.id).warnings,['late warning']);
+});
+
+
+// startJobWith returns the view captured at admission, before the goroutine
+// runs. The actual actions.run() therefore must not resurrect an expired ID
+// or replace a later lifecycle view merely because its POST arrived late.
+async function pendingLifecycleAdmission(kind) {
+  const reply = pending();
+  const reads = [];
+  const h = await harness({withApp:true,get:p=>{
+    if(p !== '/api/jobs') return Promise.resolve({});
+    const gate=pending(); reads.push(gate); return gate.promise;
+  },post:p=>{
+    assert.equal(p, '/api/instances/3/'+kind);
+    return reply.promise;
+  }});
+  const finish = async jobs => { assert.ok(reads.length); reads.shift().resolve({jobs:structuredClone(jobs)}); await turn(); };
+  const reconnect = () => { h.events.lost(false); h.events.open(); };
+  const admit = () => kind==='start' ? h.actions.start(3) : h.actions.stop(3,false);
+  await finish([]);
+  return {h,reply,finish,reconnect,admit};
+}
+const retainedAfter = n => Array.from({length:50},(_,i)=>lifecycleRow('j'+(n+i),'stop','done',10));
+
+test('late running admission after authoritative absence cannot restore an expired lifecycle', async () => {
+  for (const kind of ['start','stop']) {
+    const {h,reply,finish,reconnect,admit}=await pendingLifecycleAdmission(kind);
+    const old=lifecycleRow('j1',kind,'running');
+    const admission=admit();
+    h.events.job(old);
+    assert.equal(h.state.pending[3],kind);
+    reconnect();
+    await finish(retainedAfter(2));
+    assert.equal(h.state.jobs.has(old.id),false);
+    const told=h.toasts.length;
+    reply.resolve({...old});
+    assert.equal(await admission,undefined,kind+' expired result is not a new running action');
+    await turn();
+    assert.equal(h.state.jobs.has(old.id),false,kind+' delayed admission must not resurrect an expired row');
+    assert.equal(h.state.watch.has(old.id),false);
+    assert.equal(h.state.pending[3],undefined);
+    assert.equal(h.toasts.length,told,kind+' unknown outcome never generates a success toast');
+    assert.equal(h.card({index:3,status:'offline'}).key,'offline');
+  }
+});
+
+test('known running admission while a complete GET is pending cannot block absence cleanup', async () => {
+  for (const kind of ['start','stop']) {
+    const {h,reply,finish,reconnect,admit}=await pendingLifecycleAdmission(kind);
+    const old=lifecycleRow('j1',kind,'running');
+    const admission=admit();
+    h.events.job(old);
+    reconnect();
+    reply.resolve({...old});
+    await admission; await turn();
+    assert.equal(h.state.jobs.get(old.id),old,kind+' admission must retain observed job identity');
+    assert.equal(h.state.watch.has(old.id),true);
+    await finish(retainedAfter(2));
+    assert.equal(h.state.jobs.has(old.id),false,kind+' old known ID was absent in latest complete snapshot');
+    assert.equal(h.state.watch.has(old.id),false);
+    assert.equal(h.card({index:3,status:'offline'}).key,'offline');
+  }
+});
+
+test('genuinely new admission after a GET is issued is kept, and a known terminal event is not reopened', async () => {
+  for (const kind of ['start','stop']) {
+    const {h,reply,finish,reconnect,admit}=await pendingLifecycleAdmission(kind);
+    reconnect();
+    const fresh=lifecycleRow('j51',kind,'running');
+    const admission=admit();
+    reply.resolve(fresh);
+    await admission;await turn();
+    await finish(retainedAfter(1));
+    assert.equal(h.state.jobs.get(fresh.id).state,'running');
+    assert.equal(h.state.watch.has(fresh.id),true);
+
+    const terminal=await pendingLifecycleAdmission(kind);
+    const old=lifecycleRow('j1',kind,'running');
+    const done={...old,state:'done'};
+    const waiting=terminal.admit();
+    terminal.h.events.job(done);
+    terminal.reply.resolve({...old});
+    await waiting;await turn();
+    assert.equal(terminal.h.state.jobs.get(old.id),done);
+    assert.equal(terminal.h.state.watch.has(old.id),false);
+  }
+});
+
+
+test('late admission suppression does not affect a later active job on the same instance', async () => {
+  for (const kind of ['start','stop']) {
+    const {h,reply,finish,reconnect,admit}=await pendingLifecycleAdmission(kind);
+    const old=lifecycleRow('j1',kind,'running');
+    const admission=admit();
+    h.events.job(old);
+    reconnect(); await finish(retainedAfter(2));
+    assert.equal(h.state.jobs.has(old.id),false);
+    const nextKind=kind==='start'?'stop':'start';
+    const fresh=lifecycleRow('j52',nextKind,'running',3,{created_at:'2026-01-01T00:01:00Z'});
+    h.events.job(fresh);
+    reconnect(); await finish([fresh,...retainedAfter(3).slice(0,49)]);
+    reply.resolve({...old}); assert.equal(await admission,undefined); await turn();
+    assert.equal(h.state.jobs.has(old.id),false);
+    assert.equal(h.state.watch.has(old.id),false);
+    assert.equal(h.state.jobs.get(fresh.id).state,'running');
+    assert.equal(h.card({index:3,status:'offline'}).key,nextKind==='start'?'starting':'stopping');
+  }
+});
+
+test('running admission does not replace a same ID already observed with a newer warning', async () => {
+  for (const kind of ['start','stop']) {
+    const {h,reply,admit}=await pendingLifecycleAdmission(kind);
+    const old=lifecycleRow('j1',kind,'running',3,{warnings:[]});
+    const admission=admit();
+    h.events.job(old);
+    const newer={...old,warnings:['new warning while running']};
+    h.events.job(newer);
+    reply.resolve({...old});
+    assert.equal((await admission).state,'running');
+    assert.equal(h.state.jobs.get(old.id),newer);
+    assert.equal(h.state.watch.has(old.id),true);
+    h.events.job({...newer,state:'done'});
+    assert.equal(h.state.jobs.get(old.id).state,'done');
+    assert.equal(h.state.watch.has(old.id),false);
+  }
+});
+
+
+test('running cancel response cannot undo complete absence whether it arrives first or last', async () => {
+  for (const responseFirst of [true,false]) {
+    const reads=[], cancellation=pending();
+    const h=await harness({withApp:true,get:p=>{
+      if(p!=='/api/jobs')return Promise.resolve({});
+      const gate=pending();reads.push(gate);return gate.promise;
+    },post:p=>{
+      assert.equal(p,'/api/jobs/j1/cancel');return cancellation.promise;
+    }});
+    const finish=async jobs=>{assert.ok(reads.length);reads.shift().resolve({jobs:structuredClone(jobs)});await turn();};
+    await finish([]);
+    const old=lifecycleRow('j1','stop','running',3,{progress:{step:'grace',done:0,total:100,message:'shutdown grace'}});
+    const view=()=>h.card({index:3,status:'online',running:true});
+    h.events.job(old);h.state.watch.add(old.id);
+    assert.equal(view().held,true);
+    const cancel=h.actions.cancelJob(old.id);
+    h.events.lost(false);h.events.open();
+    if(responseFirst){cancellation.resolve({...old});await cancel;await turn();}
+    await finish(retainedAfter(2));
+    if(!responseFirst){cancellation.resolve({...old});await cancel;await turn();}
+    assert.equal(h.state.jobs.has(old.id),false);
+    assert.equal(h.state.watch.has(old.id),false);
+    assert.equal(view().key,'online');
+    assert.equal(view().held,false);
+  }
+});
+
+test('actual terminal cancel response is accepted despite absence and unknown new lifecycle stays', async () => {
+  const reads=[], cancellation=pending();
+  const h=await harness({withApp:true,get:p=>{
+    if(p!=='/api/jobs')return Promise.resolve({});
+    const gate=pending();reads.push(gate);return gate.promise;
+  },post:p=>{
+    assert.equal(p,'/api/jobs/j1/cancel');return cancellation.promise;
+  }});
+  const finish=async jobs=>{assert.ok(reads.length);reads.shift().resolve({jobs:structuredClone(jobs)});await turn();};
+  await finish([]);
+  const old=lifecycleRow('j1','stop','running',3,{progress:{step:'grace',done:0,total:100,message:'shutdown grace'}});
+  h.events.job(old);h.state.watch.add(old.id);
+  const cancel=h.actions.cancelJob(old.id);
+  h.events.lost(false);h.events.open();
+  await finish(retainedAfter(2));
+  const fresh=lifecycleRow('j52','start','running',8);
+  h.events.job(fresh);
+  cancellation.resolve({...old,state:'canceled'});await cancel;await turn();
+  assert.equal(h.state.jobs.get(old.id).state,'canceled');
+  assert.equal(h.state.watch.has(old.id),false);
+  assert.equal(h.state.jobs.get(fresh.id),fresh);
 });

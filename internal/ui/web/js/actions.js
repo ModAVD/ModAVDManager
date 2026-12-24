@@ -171,8 +171,22 @@ async function notify(job) {
   }
 }
 
+// A start/stop POST returns its admission snapshot, even if the job completed while the response was in flight.
+// A cancel POST can also return a running view before cancellation takes effect. Remember a proven expiry
+// only for matching lifecycle POSTs already in flight, until each request settles.
+const lifecyclePosts = new Set();
+export function forgetLifecycleJob(job) {
+  for (const post of lifecyclePosts) {
+    if (post.id === job.id || (post.index === job.index && post.kind === job.kind)) post.expired.add(job.id);
+  }
+  S.jobs.delete(job.id);
+  S.watch.delete(job.id);
+}
+
 // onErr: what to do when the server refuses at once (default: a toast with its message and advice)
 async function run(i, kind, body, onErr = toastError, opt = undefined) {
+  const lifecycle = kind === 'start' || kind === 'stop' ? {index: i, kind, expired: new Set()} : null;
+  if (lifecycle) lifecyclePosts.add(lifecycle);
   S.pending[i] = body?.grace ? 'grace' : kind;
   update();
   try {
@@ -180,13 +194,16 @@ async function run(i, kind, body, onErr = toastError, opt = undefined) {
     const seen = S.jobs.get(job.id);
     if (seen && seen.state !== 'running') notify(seen); // the stream was faster than the response
     else {
+      if (job.state === 'running' && lifecycle?.expired.has(job.id)) return;
       S.watch.add(job.id);
-      onJob(job);
+      // An already observed lifecycle job is newer than (or equal to) its admission response.
+      if (!lifecycle || job.state !== 'running' || !seen) onJob(job);
     }
     return job;
   } catch (e) {
     onErr(e);
   } finally {
+    if (lifecycle) lifecyclePosts.delete(lifecycle);
     delete S.pending[i];
     update();
   }
@@ -309,7 +326,17 @@ export const exportLogs = safe(async (i = exporting) => {
   return onJob(job);
 });
 
-export const cancelJob = safe(async (id) => onJob(await api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`)));
+export const cancelJob = safe(async (id) => {
+  const kind = S.jobs.get(id)?.kind;
+  const lifecycle = kind === 'start' || kind === 'stop' ? {id, expired: new Set()} : null;
+  if (lifecycle) lifecyclePosts.add(lifecycle);
+  try {
+    const job = await api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`);
+    if (job.state !== 'running' || !lifecycle?.expired.has(id)) onJob(job);
+  } finally {
+    if (lifecycle) lifecyclePosts.delete(lifecycle);
+  }
+});
 export const openHomepage = safe(() => api.post('/api/open', { what: 'homepage' }));
 export const arrangeWindows = safe(async () => {
   const { count } = await api.post('/api/windows/arrange');
