@@ -143,9 +143,13 @@ can_return() {
 }
 
 prepare_upper() {
+    # .incoming is a copy that was never published, so the game has never
+    # seen it. Without a baseline, or with a plain folder that has moved on
+    # since, start over from the plain folder (.prior held only an index).
+    if [ ! -f "$d/adopted" ] || { [ -d "$in/.incoming" ] && ! plain_unchanged; }; then
+        rm -rf "$in/.incoming" "$in/.prior" && rm -f "$d/adopted" || return 1
+    fi
     if [ ! -f "$d/adopted" ]; then
-        # No baseline means an interrupted import has never been exposed.
-        rm -rf "$in/.incoming" || return 1
         mkdir -p "$in/upper" && download_list "$lower" || return 1
         [ -s "$d/.files" ] || return 0
         # A pre-existing download with no baseline could be newer. An
@@ -185,13 +189,18 @@ unmount_for_return() {
     fi
 }
 
+# From here on the disk only waits to be deleted. If that fails (inner still
+# busy), the next off or pass must not compare the returned files with the old
+# baseline and take them for another download, nor copy them a second time.
+handed_back() { echo 1 > "$d/returned" && sync; }
+
 # Return an adopted tree as a whole: a file removed/renamed on the disk
 # must not reappear from the plain snapshot. Stage beside the destination
 # so the final moves are renames, not copies across filesystems.
 return_download() {
     RETURN_ERR="could not copy the downloads back, disk kept"
     if [ ! -f "$d/adopted" ]; then
-        unmount_for_return && cp -a "$d/inner/upper/." "$lower/"
+        unmount_for_return && cp -a "$d/inner/upper/." "$lower/" && sync && handed_back
         return
     fi
     # Leave the disk visible throughout the long copy. If the game starts
@@ -207,24 +216,34 @@ return_download() {
         return 1
     fi
     if [ -e "$lower" ] || ! mv "$stage/new" "$lower"; then
-        [ ! -e "$lower" ] && mv "$stage/old" "$lower" && rm -f "$d/returning"
+        [ ! -e "$lower" ] && mv "$stage/old" "$lower" && rm -f "$d/returning" && rm -rf "$stage"
         return 1
     fi
-    sync && rm -f "$d/returning" && rm -rf "$stage"
+    handed_back && rm -f "$d/returning" && rm -rf "$stage"
 }
 
 # Interrupted between the two renames: restore the original before either
 # setup or off can mistake the missing folder for cleared application data.
+# Interrupted after the second one: the new tree is in place, only the marker
+# is missing.
 recover_plain() {
     [ -f "$d/returning" ] || return 0
+    stage=$(cat "$d/returning") || return 1
+    ours=
+    if [ "${stage%/*}" = "${lower%/*}" ] && [ ! -L "$stage" ] && [ ! -L "$stage/old" ]; then
+        case "${stage##*/}" in .modavd.????????) ours=1 ;; esac
+    fi
     if [ ! -d "$lower" ]; then
-        stage=$(cat "$d/returning") || return 1
-        [ "${stage%/*}" = "${lower%/*}" ] || return 1
-        case "${stage##*/}" in .modavd.????????) ;; *) return 1 ;; esac
-        [ ! -L "$stage" ] && [ ! -L "$stage/old" ] && [ -d "$stage/old" ] &&
-            mv "$stage/old" "$lower" || return 1
+        [ -n "$ours" ] && [ -d "$stage/old" ] && mv "$stage/old" "$lower" || return 1
+    elif [ -n "$ours" ] && [ -d "$stage/old" ]; then
+        if [ -e "$stage/new" ]; then
+            ours= # the app made a folder of its own in between: delete neither tree
+        else
+            handed_back || return 1
+        fi
     fi
     rm -f "$d/returning"
+    [ -z "$ours" ] || rm -rf "$stage"
 }
 
 # mkpath <package> <folder> <uid>
@@ -248,7 +267,8 @@ drop() {
     if mounted "$dd/inner"; then umount "$dd/inner" || return 1; fi
     l=$(loop_of "$dd/dl.img")
     [ -n "$l" ] && losetup -d "$l" 2>/dev/null
-    rm -rf "$dd"
+    # in this order: a stop halfway must not leave a baseline without its image, nor an image without "returned"
+    rm -f "$dd/dl.img" "$dd/adopted" && rm -rf "$dd"
 }
 
 # open_image <directory name>: the image mounted on its inner directory (journal replay included); what the failed
@@ -331,6 +351,8 @@ setup() {
     running "$uid" && return 0
     [ -d "$VIEW" ] || return 0
     recover_plain || { note "$pkg" "cannot adopt the plain download"; return 0; }
+    # off gave everything back but could not delete the disk: only the plain folder counts
+    if [ -f "$d/returned" ]; then drop "$sn" || return 0; fi
     if [ ! -d "$lower" ]; then
         drop "$sn" || return 0
         mkpath "$pkg" "$rel" "$uid" || { note "$pkg" "cannot make ${lower#$R}"; return 0; }
@@ -548,8 +570,8 @@ off)
             continue
         fi
         recover_plain || { say "$pkg: cannot restore its plain folder, disk kept"; failed=1; continue; }
-        # hand the downloads in flight back to the plain folder
-        if [ -n "$uid" ] && [ -d "$lower" ] && [ -f "$d/dl.img" ]; then
+        # hand the downloads in flight back to the plain folder, unless an earlier off did and only the disk is left
+        if [ ! -f "$d/returned" ] && [ -n "$uid" ] && [ -d "$lower" ] && [ -f "$d/dl.img" ]; then
             # A disk that cannot be read is not an empty one: keep it and say why.
             if ! open_image "$sn"; then
                 say "$pkg: cannot read its disk (${OPEN_ERR:-no message}), disk kept"
@@ -558,18 +580,21 @@ off)
             fi
             # Only a listing that ran to its end says whether there is anything: an I/O error must not read as
             # an empty disk and delete the image with what it holds.
-            list=$d/.list
-            if ! find "$d/inner/upper" -mindepth 1 -print > "$list" 2>/dev/null; then
+            # An import that was never published has nothing to give back: the game has only ever used the plain
+            # folder. There may be no upper to list then.
+            list=$d/.list; has=
+            if [ ! -d "$d/inner/.incoming" ]; then
+                if ! find "$d/inner/upper" -mindepth 1 -print > "$list" 2>/dev/null; then
+                    rm -f "$list"
+                    say "$pkg: cannot list its disk, disk kept"
+                    failed=1
+                    continue
+                fi
+                if [ -s "$list" ] || [ -f "$d/adopted" ]; then has=1; fi
                 rm -f "$list"
-                say "$pkg: cannot list its disk, disk kept"
-                failed=1
-                continue
             fi
-            has=
-            [ -s "$list" ] && has=1
-            rm -f "$list"
-            if [ -n "$has" ] || [ -f "$d/adopted" ]; then
-                if [ -d "$d/inner/.incoming" ] || ! can_return; then
+            if [ -n "$has" ]; then
+                if ! can_return; then
                     # A different download may have started while no disk was mounted.
                     say "$pkg: a download is under way in the plain folder, keeping it and the disk"
                     failed=1

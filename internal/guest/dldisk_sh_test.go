@@ -679,6 +679,157 @@ func TestDownloadDiskAdoptInterruptedHandback(t *testing.T) {
 	}
 }
 
+// The returned files are in the plain folder, but the image does not unmount. The next off only has the disk to delete:
+// it must neither take the returned files for another download nor copy the disk over what the game did with them.
+func TestDownloadDiskOffRetriesAfterHandback(t *testing.T) {
+	for _, adopted := range []bool{true, false} {
+		for _, again := range []string{"off", "once"} {
+			t.Run(map[bool]string{true: "adopted ", false: "plain "}[adopted]+again, func(t *testing.T) {
+				g := newDDGuest(t)
+				g.install()
+				g.launched()
+				if adopted {
+					g.write(ddLower+ddPart, "half")
+				}
+				g.run("once")
+				g.wantOnDisk("first pass")
+				g.write(ddInner+"/upper"+ddPart, "more")
+				g.write("/umount.fail", "/inner")
+				for range 2 {
+					out, err := g.runResult("off")
+					if err == nil || !strings.Contains(out, "could not remove its disk") {
+						t.Fatalf("the busy disk is not reported: %v: %s", err, out)
+					}
+					if g.read(ddLower+ddPart) != "more" || !g.exists(ddDisk+"/dl.img") {
+						t.Fatalf("handback: %s", out)
+					}
+				}
+				// Still busy with the disk turned on again: the game stays in its plain folder.
+				if again == "once" {
+					g.run("once")
+					if g.mountedOn(ddOver) {
+						t.Fatal("the old disk was put over the returned files")
+					}
+				}
+				g.write(ddLower+ddPart, "more in the plain folder")
+				g.remove("/umount.fail")
+				if out, err := g.runResult(again); err != nil {
+					t.Fatalf("%s: %v: %s", again, err, out)
+				}
+				if again == "off" {
+					g.wantNoDisk("retried off")
+				} else {
+					g.wantOnDisk("turned on again")
+					if g.calls("mke2fs.log") != 2 || g.read(ddInner+"/upper"+ddPart) != "more in the plain folder" {
+						t.Fatal("the new disk did not start from the plain folder")
+					}
+				}
+				if g.read(ddLower+ddPart) != "more in the plain folder" {
+					t.Fatal("the old disk was copied over newer progress")
+				}
+			})
+		}
+	}
+}
+
+// Stopped after the returned tree was renamed into place but before that was recorded.
+func TestDownloadDiskOffAfterPublishedHandback(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write(ddLower+ddPart, "old")
+	g.run("once")
+	g.wantOnDisk("adopted")
+	g.write(ddInner+"/upper"+ddPart, "whole")
+	if out, err := g.runResult("release"); err != nil {
+		t.Fatalf("release: %v: %s", err, out)
+	}
+	stage := filepath.ToSlash(filepath.Dir(ddLower)) + "/.modavd.abcdefgh"
+	g.mkdir(stage)
+	g.write(ddDisk+"/returning", g.root+stage+"\n")
+	if err := os.Rename(g.path(ddLower), g.path(stage+"/old")); err != nil {
+		t.Fatal(err)
+	}
+	g.write(ddLower+ddPart, "whole and more")
+	if out, err := g.runResult("off"); err != nil {
+		t.Fatalf("off: %v: %s", err, out)
+	}
+	g.wantNoDisk("published handback")
+	if g.read(ddLower+ddPart) != "whole and more" || g.exists(stage) {
+		t.Fatal("off replaced the returned download or left its staging copy")
+	}
+}
+
+// Both trees stay when something else made the plain folder between the two renames.
+func TestDownloadDiskHandbackKeepsForeignFolder(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write(ddLower+ddPart, "old")
+	g.run("once")
+	g.write(ddInner+"/upper"+ddPart, "whole")
+	if out, err := g.runResult("release"); err != nil {
+		t.Fatalf("release: %v: %s", err, out)
+	}
+	stage := filepath.ToSlash(filepath.Dir(ddLower)) + "/.modavd.abcdefgh"
+	g.write(stage+"/new"+ddPart, "whole")
+	g.write(ddDisk+"/returning", g.root+stage+"\n")
+	if err := os.Rename(g.path(ddLower), g.path(stage+"/old")); err != nil {
+		t.Fatal(err)
+	}
+	g.write(ddLower+ddPart, "separate")
+	if out, err := g.runResult("off"); err == nil {
+		t.Fatalf("off reported success with a conflict: %s", out)
+	}
+	if g.read(ddLower+ddPart) != "separate" || g.read(stage+"/old"+ddPart) != "old" ||
+		g.read(ddInner+"/upper"+ddPart) != "whole" {
+		t.Fatal("a download was deleted or replaced")
+	}
+}
+
+// An import stopped before its copy was published: the game only ever used the plain folder.
+func TestDownloadDiskUnpublishedImport(t *testing.T) {
+	for _, baseline := range []bool{true, false} {
+		for _, action := range []string{"off", "once"} {
+			t.Run(map[bool]string{true: "baseline ", false: "no baseline "}[baseline]+action, func(t *testing.T) {
+				g := newDDGuest(t)
+				g.install()
+				g.launched()
+				g.write(ddLower+ddPart, "half")
+				g.run("once")
+				g.wantOnDisk("adopted")
+				if out, err := g.runResult("release"); err != nil {
+					t.Fatalf("release: %v: %s", err, out)
+				}
+				// back to the moment between the two renames of the import
+				if err := os.Rename(g.path(ddInner+"/upper"), g.path(ddInner+"/.incoming")); err != nil {
+					t.Fatal(err)
+				}
+				g.write(ddInner+"/.prior/index.json", "obsolete")
+				if !baseline {
+					g.remove(ddDisk + "/adopted")
+				}
+				g.write(ddLower+ddPart, "half and more") // the game went on without the disk
+				g.write("/proc/sys/kernel/random/boot_id", "boot2\n")
+				out, err := g.runResult(action)
+				if err != nil {
+					t.Fatalf("%s: %v: %s", action, err, out)
+				}
+				if g.read(ddLower+ddPart) != "half and more" {
+					t.Fatal("the plain download was changed")
+				}
+				if action == "off" {
+					g.wantNoDisk("off")
+					return
+				}
+				g.wantOnDisk("imported again")
+				if g.read(ddInner+"/upper"+ddPart) != "half and more" {
+					t.Fatal("the unpublished copy hid newer progress")
+				}
+			})
+		}
+	}
+}
 func TestDownloadDiskAdoptMountFailure(t *testing.T) {
 	g := newDDGuest(t)
 	g.install()
