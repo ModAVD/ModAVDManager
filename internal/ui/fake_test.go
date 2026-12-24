@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
+	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/pagestate"
 	"modavd/internal/root"
@@ -239,6 +241,7 @@ func (b fakeBackend) FreeIndex() (int, error) {
 	for i := range b.f.instances {
 		used[i] = true
 	}
+	b.markReservedIndexes(used)
 	return freeIndexIn(used)
 }
 
@@ -250,6 +253,7 @@ func (b fakeBackend) FreeIndexes(n int) ([]int, error) {
 	for i := range b.f.instances {
 		used[i] = true
 	}
+	b.markReservedIndexes(used)
 	var out []int
 	for len(out) < n {
 		i, err := freeIndexIn(used)
@@ -260,6 +264,34 @@ func (b fakeBackend) FreeIndexes(n int) ([]int, error) {
 		out = append(out, i)
 	}
 	return out, nil
+}
+
+func (b fakeBackend) ReserveCreateIndexes(ctx context.Context, indexes []int) ([]*emu.CreateReservation, error) {
+	r, err := root.New(b.f.rootDir)
+	if err != nil {
+		return nil, err
+	}
+	return emu.New(r, b.log).ReserveCreateIndexes(ctx, indexes)
+}
+
+func (b fakeBackend) markReservedIndexes(used map[int]bool) {
+	if b.f.rootDir == "" {
+		return
+	}
+	r, err := root.New(b.f.rootDir)
+	if err != nil {
+		return
+	}
+	for i := 0; i <= root.MaxIndex; i++ {
+		path := filepath.Join(r.AvdHome(), "."+root.AvdName(i)+".create.lock")
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		held, _ := host.ExclusiveLockHeld(path)
+		if held {
+			used[i] = true
+		}
+	}
 }
 
 // CreateSpaceError answers spaceErr(): nil unless a test sets it.
@@ -661,6 +693,14 @@ func (fakeBackend) AdbRun(context.Context, adb.RunOptions, ...string) adb.Result
 }
 
 func (b fakeBackend) RootInfo() emu.RootInfo { return fakeRoot }
+
+func (fakeBackend) ExportInstance(context.Context, int, string, func(emu.Progress)) (*emu.InstanceArchiveResult, error) {
+	return nil, errs.New(errs.Unsupported, "unused by this test backend")
+}
+
+func (fakeBackend) ImportInstance(context.Context, string, string, func(emu.Progress)) (*emu.InstanceArchiveResult, error) {
+	return nil, errs.New(errs.Unsupported, "unused by this test backend")
+}
 
 func (b fakeBackend) Serial(i int) string { return fakePorts.Serial(i) }
 

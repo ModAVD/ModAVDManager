@@ -2,7 +2,7 @@
 
 import { T } from './copy.js'; // first: it loads the locale (and installs ?mock= before that) before the others run
 import { setText, attr, fillCopy, hydrateIcons } from './dom.js';
-import { S, update, subscribe } from './store.js';
+import { S, update, subscribe, lastJob, instanceArchiveOffered } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI, toast, radioRow } from './ui.js';
 import { initGrid, renderGrid, act, moreOf } from './cards.js';
@@ -115,6 +115,7 @@ $('updPill').onclick = () => openManagerSettings('update');
 const showBlank = initBlank({ box: $('emptyBox'), none: $('emptyState'), failed: $('failState'), retry: A.loadInstances });
 const openCreateInstance = () => leavePicking(openDraft);
 $('createBtn').onclick = $('emptyCreate').onclick = openCreateInstance;
+$('importInstanceBtn').onclick = async () => (await import('./instance-archive.js')).openInstanceArchive();
 $('arrangeBtn').onclick = async () => {
   const button = $('arrangeBtn');
   button.disabled = true;
@@ -200,6 +201,8 @@ function render() {
     attr($('createBtn'), 'aria-disabled', full || null);
     $('createBtn').title = full ? T.top.full : '';
   }
+  $('importInstanceBtn').hidden = !list || !instanceArchiveOffered();
+  $('importInstanceBtn').disabled = !!S.pending[-1] || !!lastJob(-1, true);
   $('createBtn').hidden = none || !!failed;
   const cards = !!list && !none;
   $('layoutBtn').hidden = $('pickBtn').hidden = !cards;
@@ -238,14 +241,44 @@ setTimeout(update, 4100);
 let jobRead = 0;
 let appliedJobRead = 0;
 const readingJobs = new Set();
+const lifecycleJob = j => j.kind === 'start' || j.kind === 'stop';
+// HTTP snapshots can overlap at the first subscription or on another reconnect. Keep their provenance separate
+// from a job we heard about from the stream or an action response, whose object replaces the earlier view.
+const jobSnapshotRead = new WeakMap();
 const loadJobs = () => {
   const read = ++jobRead;
+  const lifecycle = new Map([...S.jobs.values()].filter(lifecycleJob).map(j => [j.id, j]));
   const streamed = new Set();
   readingJobs.add(streamed);
   return api.get('/api/jobs').then((r) => {
     if (read < appliedJobRead) return;
     appliedJobRead = read;
-    for (const j of r.jobs || []) if (!streamed.has(j.id)) A.onJob(j);
+    // The server retains running jobs. Only the latest complete read can forget a missing known lifecycle job,
+    // including a row introduced by an older overlapping read. A job event or an unknown new admission stays.
+    if (read === jobRead && Array.isArray(r.jobs)) {
+      const present = new Set(r.jobs.map(j => j.id));
+      let changed = false;
+      for (const j of S.jobs.values()) {
+        if (j.state !== 'running' || !lifecycleJob(j) || present.has(j.id) || streamed.has(j.id)) continue;
+        if (!lifecycle.has(j.id) && !(jobSnapshotRead.get(j) < read)) continue;
+        A.forgetLifecycleJob(j);
+        changed = true;
+      }
+      if (changed) update();
+    }
+    for (const j of r.jobs || []) {
+      const life = lifecycleJob(j);
+      const current = life ? S.jobs.get(j.id) : null;
+      if (streamed.has(j.id) && (!life || j.state === 'running' || current?.state !== 'running')) continue;
+      if (life) {
+        // A known terminal result may advance a running view. Otherwise a read must not replace a newer
+        // stream/action view (a completed job can still receive warnings).
+        if (current && lifecycle.get(j.id) !== current && !(jobSnapshotRead.get(current) < read) &&
+            (j.state === 'running' || current.state !== 'running')) continue;
+        jobSnapshotRead.set(j, read);
+      }
+      A.onJob(j);
+    }
     A.refreshCreateBatchReads();
   }).catch(() => {}).finally(() => readingJobs.delete(streamed));
 };
@@ -289,7 +322,7 @@ const events = connectEvents({
     update();
   },
   job(j) {
-    if (j.kind === 'create' && j.batch_id) for (const read of readingJobs) read.add(j.id);
+    if ((j.kind === 'create' && j.batch_id) || lifecycleJob(j)) for (const read of readingJobs) read.add(j.id);
     A.onJob(j, true);
   },
   update: onUpdate,

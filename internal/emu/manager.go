@@ -166,6 +166,7 @@ func (m *Manager) RootInfo() RootInfo {
 		Version:                 m.Root.VersionText(),
 	}
 	info.ManualSDKAdvice = root.CurrentPlatform().ManualSDKAdvice()
+	info.InstanceArchiveSupported = InstanceArchiveSupported()
 	// The engines the create form may offer: the new engine is open, so this is
 	// every engine this host can run (none on macOS).
 	info.Engines = m.engineOptions()

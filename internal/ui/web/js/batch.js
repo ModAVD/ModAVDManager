@@ -139,7 +139,9 @@ function askRestart(list) {
 }
 
 async function restart(i) {
-  const bare = instance(i).window === false;
-  const job = await A.stop(i);
-  if (job && (await A.ended(job.id)).state === 'done') await A.start(i, bare);
+  const inst = instance(i);
+  const bare = inst.window === false;
+  const job = await A.stopForRestart(i);
+  if (job === null) toast({ tone: 'warn', title: T.batch.restartUnknown(label(inst)), text: T.batch.restartByHand });
+  else if (job?.state === 'done') await A.start(i, bare);
 }

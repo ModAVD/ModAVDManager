@@ -31,6 +31,7 @@ type backend interface {
 	FreeIndex() (int, error)
 	// FreeIndexes are the indexes a batch create takes; CreateSpaceError its disk check before each instance.
 	FreeIndexes(n int) ([]int, error)
+	ReserveCreateIndexes(context.Context, []int) ([]*emu.CreateReservation, error)
 	CreateSpaceError() error
 	DeviceOptions(ctx context.Context, i int) (*emu.DeviceOptions, error)
 	Update(ctx context.Context, i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
@@ -38,6 +39,8 @@ type backend interface {
 	Delete(ctx context.Context, i int) (*emu.DeleteResult, error)
 	// Clone copies a stopped instance into a new one (modavd clone): minutes for a large data disk, so a job.
 	Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error)
+	ExportInstance(context.Context, int, string, func(emu.Progress)) (*emu.InstanceArchiveResult, error)
+	ImportInstance(context.Context, string, string, func(emu.Progress)) (*emu.InstanceArchiveResult, error)
 	Start(ctx context.Context, i int, opt emu.StartOptions) (*emu.StartResult, error)
 	// LaunchApp opens an app on an instance that runs (`modavd launch`) and changes nothing else about it.
 	LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error)

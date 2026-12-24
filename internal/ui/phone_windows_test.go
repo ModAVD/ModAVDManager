@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -348,6 +349,7 @@ func TestPhoneStates(t *testing.T) {
 		{"created by the command line", emu.InstanceInfo{Status: emu.StatusCreating, CreationProgress: 80}, nil, false, `create {"step":"new3","share":0.8}`},
 		{"creation failed", emu.InstanceInfo{Status: emu.StatusCreateFailed, CreationError: `C:\x`}, nil, false, `half`},
 		{"being copied", offline, []jobView{job(kindClone, stateRunning, nil)}, true, `blocked`},
+		{"being exported", emu.InstanceInfo{Status: emu.StatusOffline, Busy: "bridging"}, []jobView{job(kindInstanceExport, stateRunning, nil)}, true, `blocked`},
 		{"its root is changed", online, []jobView{job(kindAppRoot, stateRunning, nil)}, false, `blocked`},
 		{"a game is imported", online, []jobView{job(kindGameImport, stateRunning, nil)}, false, `on`},
 	} {
@@ -504,7 +506,11 @@ func TestPhoneFrame(t *testing.T) {
 	number := screenOf(h, rotation0)
 	b := phoneBackend{h.s}
 	f, err := b.Frame(t.Context(), 3, 1280, 75, "")
-	if err != nil || f.Width != 8 || f.Height != 4 || f.ID == "" {
+	for deadline := time.Now().Add(time.Second); err == nil && f.Layout == "" && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+		f, err = b.Frame(t.Context(), 3, 1280, 75, "")
+	}
+	if err != nil || f.Width != 8 || f.Height != 4 || f.ID == "" || f.Layout == "" {
 		t.Fatalf("%+v %v", f, err)
 	}
 	img, err := jpeg.Decode(bytes.NewReader(f.JPEG))
@@ -571,6 +577,48 @@ func TestPhoneThumb(t *testing.T) {
 	p.want(404, "not_found", "GET", "/r/instances/7/thumb", "")
 }
 
+func (p *handset) openPicture() io.ReadCloser {
+	p.t.Helper()
+	res := p.ask("GET", "/r/instances/3/screen?layout=1", "")
+	p.t.Cleanup(func() { res.Body.Close() })
+	if res.StatusCode != 200 {
+		p.t.Fatalf("screen: %d", res.StatusCode)
+	}
+	return res.Body
+}
+
+// Read the actual public wire format, including the JPEG following the size.
+func readLayout(t *testing.T, stream io.Reader) string {
+	t.Helper()
+	var size struct{ Layout string }
+	for {
+		var h [5]byte
+		if _, err := io.ReadFull(stream, h[:]); err != nil {
+			t.Fatal(err)
+		}
+		n := binary.BigEndian.Uint32(h[:4])
+		if n > 1<<20 {
+			t.Fatalf("unexpected message size %d", n)
+		}
+		b := make([]byte, n)
+		if _, err := io.ReadFull(stream, b); err != nil {
+			t.Fatal(err)
+		}
+		switch h[4] {
+		case 1:
+			if err := json.Unmarshal(b, &size); err != nil {
+				t.Fatal(err)
+			}
+		case 2:
+			if size.Layout != "" {
+				return size.Layout
+			}
+		case 3:
+			t.Fatalf("stream ended: %s", b)
+		}
+	}
+}
+
 func TestPhoneInput(t *testing.T) {
 	for _, tc := range []struct {
 		angle displayRotation
@@ -583,19 +631,12 @@ func TestPhoneInput(t *testing.T) {
 			p := newPhoneHarness(t)
 			screenOf(p.harness, tc.angle)
 			p.pair()
-			(phoneBackend{p.s}).onScreen(3, 0, 0) // the rotation is known from here on
-			deadline := time.Now().Add(2 * time.Second)
-			for time.Now().Before(deadline) {
-				p.s.shots.mu.Lock()
-				known := p.s.shots.entry(3).rotation != nil && p.s.shots.entry(3).rotation.known
-				p.s.shots.mu.Unlock()
-				if known {
-					break
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
+			layout := readLayout(t, p.openPicture())
 			for _, body := range []string{`{"type":"tap","x":0.5,"y":0.5}`, `{"type":"tap","x":1,"y":1}`,
 				`{"type":"swipe","x":0,"y":0,"to_x":0.99,"to_y":0.3,"ms":200}`, `{"type":"key","key":"back"}`} {
+				if !strings.Contains(body, `"key"`) {
+					body = strings.TrimSuffix(body, "}") + `,"layout":"` + layout + `"}`
+				}
 				p.want(200, "", "POST", "/r/instances/3/input", body)
 			}
 			p.f.mu.Lock()
@@ -615,13 +656,133 @@ func TestPhoneInputRefused(t *testing.T) {
 	p.want(409, "off", "POST", "/r/instances/3/input", `{"type":"text","text":"x"}`)
 	p.want(404, "not_found", "POST", "/r/instances/7/input", tap)
 	screenOf(p.harness, rotation0)
+	layout := readLayout(t, p.openPicture())
+	validTap := fmt.Sprintf(`{"type":"tap","x":0.5,"y":0.5,"layout":%q}`, layout)
 	p.f.shellCode, p.f.shellOut = 1, `error in C:\secret place`
-	if body := p.want(500, "internal", "POST", "/r/instances/3/input", tap); strings.Contains(body, "secret") {
+	if body := p.want(500, "internal", "POST", "/r/instances/3/input", validTap); strings.Contains(body, "secret") {
 		t.Fatal(body)
 	}
 	p.s.handingOff.Store(true) // an update is being put in
 	p.want(409, "busy", "POST", "/r/instances/3/input", tap)
 	p.want(409, "busy", "POST", "/r/instances/3/input", `{"type":"text","text":"x"}`)
+}
+
+func TestPhoneInputRequiresThePaintedLayout(t *testing.T) {
+	p := newPhoneHarness(t)
+	number := screenOf(p.harness, rotation0)
+	p.pair()
+	observed := make(chan func(displayRotation), 1)
+	p.s.readDisplayRotation = func(ctx context.Context, _ int, _ string, set func(displayRotation)) {
+		set(rotation0)
+		observed <- set
+		<-ctx.Done()
+	}
+	first := p.openPicture()
+	layout := readLayout(t, first)
+	set := <-observed
+	const path = "/r/instances/3/input"
+	tap := func(tag string) string { return fmt.Sprintf(`{"type":"tap","x":0.875,"y":0.25,"layout":%q}`, tag) }
+	stale := func(tag string) { t.Helper(); p.want(409, "stale_screen", "POST", path, tap(tag)) }
+	p.want(409, "stale_screen", "POST", path, `{"type":"tap","x":0.875,"y":0.25}`)
+	number.Add(1) // an ordinary animation frame is still the same layout
+	p.want(200, "", "POST", path, tap(layout))
+	set(rotationPending)
+	stale(layout)
+	frame, err := (phoneBackend{s: p.s}).Frame(t.Context(), 3, 720, 75, "last")
+	if err != nil || frame.JPEG != nil || frame.ID != "last" {
+		t.Fatalf("replaced the phone picture during a fixed rotation: %v, %q", err, frame.ID)
+	}
+	set(rotation180) // dimensions do not change
+	stale(layout)
+	half := readLayout(t, first)
+	if half == layout {
+		t.Fatal("half turn reused a layout")
+	}
+	set(rotation90)
+	p.want(409, "stale_screen", "POST", path, fmt.Sprintf(`{"type":"swipe","x":0,"y":0,"to_x":1,"to_y":1,"ms":150,"layout":%q}`, half))
+	set(rotation0) // A -> B -> A can reuse the very same pixels and frame number
+	stale(layout)
+	for next := readLayout(t, first); ; next = readLayout(t, first) {
+		if next == layout || next == half {
+			t.Fatal("repeated an obsolete layout")
+		}
+		// An intermediate portrait frame might already be in flight.
+		body := p.ask("POST", path, tap(next))
+		body.Body.Close()
+		if body.StatusCode == 409 {
+			continue
+		}
+		if body.StatusCode != 200 {
+			t.Fatalf("fresh tap: %d", body.StatusCode)
+		}
+		layout = next
+		break
+	}
+	second := p.openPicture()
+	fresh := readLayout(t, second)
+	stale(layout) // same phone and angle, superseded stream
+	p.want(200, "", "POST", path, tap(fresh))
+	p.want(200, "", "POST", path, `{"type":"key","key":"back"}`)
+	p.f.mu.Lock()
+	defer p.f.mu.Unlock()
+	if !slices.Equal(p.f.shells, []string{"input tap 7 1", "input tap 7 1", "input tap 7 1", "input keyevent KEYCODE_BACK"}) {
+		t.Fatalf("unexpected input: %q", p.f.shells)
+	}
+}
+
+func TestLivePreviewRejectsOldLayout(t *testing.T) {
+	h := newHarness(t, nil)
+	number := screenOf(h, rotation0)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h.s.shots.mu.Lock()
+	e := h.s.shots.entry(3)
+	e.rotation = &shotRotation{ctx: ctx, cancel: cancel, known: true, angle: rotation0}
+	e.invalidateShotRotation()
+	h.s.shots.mu.Unlock()
+	snap := func(after string) (string, string) {
+		t.Helper()
+		resp := h.do("GET", "/api/instances/3/screenshot?format=rgba&after="+after, nil)
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("capture: %v", resp.StatusCode)
+		}
+		return resp.Header.Get("X-Shot-Layout"), resp.Header.Get("X-Shot-Frame")
+	}
+	layout, id := snap("")
+	if layout == "" {
+		t.Fatal("no layout")
+	}
+	body := fmt.Sprintf(`{"type":"tap","x":2,"y":3,"layout":%q}`, layout)
+	number.Add(1)
+	same, newID := snap(id)
+	if same != layout || newID == id {
+		t.Fatalf("ordinary frame changed layout or reused id: %s %s", same, newID)
+	}
+	expect(t, h.do("POST", "/api/instances/3/input", body), 200, nil)
+	h.s.shots.mu.Lock()
+	e.rotation.angle, e.rotation.known = rotationPending, false
+	e.invalidateShotRotation()
+	h.s.shots.mu.Unlock()
+	expect(t, h.do("GET", "/api/instances/3/screenshot?format=rgba&after="+newID, nil), 204, nil)
+	expectError(t, h.do("POST", "/api/instances/3/input", body), 409, errs.Busy)
+	h.s.shots.mu.Lock()
+	e.rotation.known = true
+	e.rotation.angle = rotation180
+	e.invalidateShotRotation()
+	e.rotation.angle = rotation0
+	e.invalidateShotRotation()
+	h.s.shots.mu.Unlock()
+	expectError(t, h.do("POST", "/api/instances/3/input", body), 409, errs.Busy)
+	newLayout, after := snap(newID)
+	if newLayout == layout || after == newID {
+		t.Fatal("an old picture survived the round trip")
+	}
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if !slices.Equal(h.f.shells, []string{"input tap 2 3"}) {
+		t.Fatalf("stale tap escaped: %v", h.f.shells)
+	}
 }
 
 // Nothing a phone can ask for writes a line every time it asks.
@@ -753,4 +914,88 @@ func TestPhoneKeepsTheManager(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("it stays after it was switched off")
 	}
+}
+
+// The export worker holds the same clone transaction locks as a copy. While
+// qemu is down the actual Info projection reports Busy=bridging, not a boot.
+// Drive the desktop archive job and the paired phone's real loopback HTTP
+// endpoints, substituting just the long-running archive worker/instance status.
+func TestPhoneExportBlocksPowerActions(t *testing.T) {
+	p := newPhoneHarness(t)
+	p.pair()
+	calls := make(chan archiveCall, 1)
+	newBackend := p.s.newBackend
+	p.s.newBackend = func(l *logx.Logger) backend {
+		return archiveHTTPProbe{backend: newBackend(l), calls: calls}
+	}
+	state := func() phone.Instance {
+		var out struct{ Instances []phone.Instance }
+		if err := json.Unmarshal([]byte(p.want(200, "", "GET", "/r/state", "")), &out); err != nil {
+			t.Fatal(err)
+		}
+		for _, in := range out.Instances {
+			if in.Index == 3 {
+				return in
+			}
+		}
+		t.Fatal("instance 3 missing")
+		return phone.Instance{}
+	}
+	if got := state(); got.State != "off" {
+		t.Fatalf("before export: %+v", got)
+	}
+
+	// POST via the existing desktop archive API and wait for its worker.
+	path := filepath.Join(testutil.TempDir(t), "phone-export-fixture.modavd")
+	body, _ := json.Marshal(map[string]string{"path": path})
+	var ex jobView
+	expect(t, p.do("POST", "/api/instances/3/export", string(body)), http.StatusAccepted, &ex)
+	if ex.Kind != kindInstanceExport || ex.Index != 3 {
+		t.Fatalf("export job %+v", ex)
+	}
+	p.waitJob(ex.ID, func(j jobView) bool { return j.State == stateRunning && j.Progress != nil && j.Progress.Done == 300 })
+	if got := <-calls; got != (archiveCall{3, path, ""}) {
+		t.Fatalf("archive worker %+v", got)
+	}
+	p.f.mu.Lock()
+	in := p.f.instances[3]
+	in.Busy = "bridging" // export's existing clone lock set includes bridge/start/stop
+	p.f.instances[3] = in
+	p.f.mu.Unlock()
+	p.s.hub.dropCached()
+	got := state()
+	if got.State != "blocked" || got.Progress != nil {
+		t.Errorf("exporting phone state=%q progress=%+v want blocked and no boot/cancel", got.State, got.Progress)
+	}
+	for _, verb := range []string{"start", "stop", "cancel"} {
+		res := p.ask("POST", "/r/instances/3/"+verb, "")
+		data, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		var msg struct{ Error struct{ Code string } }
+		if err == nil {
+			err = json.Unmarshal(data, &msg)
+		}
+		if err != nil || res.StatusCode != http.StatusConflict || msg.Error.Code != "blocked" {
+			t.Errorf("phone %s while exporting status=%d code=%q want 409 blocked; %v", verb, res.StatusCode, msg.Error.Code, err)
+		}
+	}
+	jobs := p.s.listJobs()
+	if len(jobs) != 1 || jobs[0].ID != ex.ID || jobs[0].State != stateRunning {
+		t.Fatalf("phone actions changed archive job: %+v", jobs)
+	}
+	p.f.mu.Lock()
+	powered := len(p.f.starts) + len(p.f.stops)
+	p.f.mu.Unlock()
+	if powered != 0 {
+		t.Fatalf("phone actions requested power %d times", powered)
+	}
+	// Desktop job cancel, not the phone boot-cancel button, is allowed.
+	expect(t, p.do("POST", "/api/jobs/"+ex.ID+"/cancel", "{}"), http.StatusOK, nil)
+	p.waitJob(ex.ID, stateIs(stateCanceled))
+	p.f.put(3, emu.StatusOffline)
+	p.s.hub.dropCached()
+	if got := state(); got.State != "off" || got.Progress != nil {
+		t.Fatalf("after archive cancel: %+v", got)
+	}
+	t.Logf("paired phone real HTTP: offline -> %s while archive job, no power activity, desktop cancels archive -> offline", got.State)
 }

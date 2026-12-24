@@ -49,9 +49,9 @@ export const hasSettings = (inst) => !['creating', 'createfail'].includes(viewSt
 
 // Jobs that have the instance to themselves: it cannot be started or shut down meanwhile. The ones that can be
 // canceled half way give it back.
-export const HOLDS = new Set(['clone', 'disk-compact', 'disk-reclaim', 'app-root', 'playstore-install', 'playstore-uninstall', 'ksu-install',
+export const HOLDS = new Set(['clone', 'export-instance', 'disk-compact', 'disk-reclaim', 'app-root', 'playstore-install', 'playstore-uninstall', 'ksu-install',
   'ksu-uninstall', 'ksu-module-install', 'ksu-module-remove', 'bridge-restore', 'gles32-on', 'gles32-off']);
-const CANCELS = new Set(['clone', 'disk-compact', 'disk-reclaim']);
+const CANCELS = new Set(['clone', 'export-instance', 'disk-compact', 'disk-reclaim']);
 
 // Where 开机失败 / 新建未完成 come from: the reason (the hover text of the screen) and where 问题反馈 lands: job, the task's
 // row; inst, for a creation that failed with no task of this manager behind it (from the command line), its own row.

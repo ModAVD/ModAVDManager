@@ -21,7 +21,7 @@ type DigitalisRelease struct {
 // WindowsDigitalis is the build in engine-next\digitalis of the Windows
 // package, the same one as on Linux. A different digest is also what makes an
 // instance that fell back to Google try again.
-var WindowsDigitalis = DigitalisRelease{Digest: DigitalisDigest, Version: "1.0.2"}
+var WindowsDigitalis = DigitalisRelease{Digest: DigitalisDigest, Version: "1.1.0"}
 
 // ErrNoDigitalis: this package carries no component at all (not a broken one).
 var ErrNoDigitalis = errors.New("Digitalis is not part of this package")

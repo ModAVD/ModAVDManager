@@ -41,5 +41,6 @@ export function makeFinger(frame) {
       return spoilt ? null : gestureOf({ from, to: place(ev), moved, ms: ev.timeStamp - since });
     },
     cancel(ev) { if (mine(ev)) f = null; },
+    reset() { f = null; },
   };
 }

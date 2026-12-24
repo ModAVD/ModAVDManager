@@ -85,6 +85,7 @@ export function makeControl(app) {
   let quality = 'auto';
   let auto = makeAuto();
   let size = null; // of the picture the computer sends
+  let layout = ''; // only the picture currently drawn can receive touches
   let bytes = null; // the JPEG on the canvas
   let borrowed = false; // the card's picture stands on it instead
   let frames = []; // when the last pictures came
@@ -99,15 +100,27 @@ export function makeControl(app) {
   const cur = () => app.cards().find((c) => c.index === index);
 
   // ---- the picture stream
+  function invalidate() {
+    layout = '';
+    finger.reset();
+    trails.clear();
+  }
   const level = () => (quality === 'auto' ? auto.level : quality);
   const link = makeLink({ open: ({ up, down }) => openScreen({
     index, level: LEVELS[level()], take, canvas: live,
     on: {
       up() { take = false; up(); },
-      size(s) { if (!size || s.w / s.h !== size.w / size.h) { size = s; render(); } else size = s; },
+      pending: invalidate,
+      size(s) {
+        const changed = !size || s.w / s.h !== size.w / size.h;
+        size = s;
+        layout = s.layout;
+        if (changed) render();
+      },
       picture(jpeg) { blind = false; const first = !bytes; bytes = jpeg; shown++; frames.push(performance.now()); if (frames.length > 200) frames.splice(0, 100); if (first) render(); },
       chunk(waiting) { if (quality === 'auto' && auto.chunk(performance.now(), waiting)) sync(); },
       end(why) {
+        invalidate();
         if (why === 'view_only') why = 'taken'; // it may look only while nobody else does
         if (why === 'taken' || why === 'full') { barred = why; sync(); render(); return; }
         if (why === 'unpaired' || why === 'removed') app.check();
@@ -124,6 +137,7 @@ export function makeControl(app) {
     const next = c && (c.state === 'on' || c.state === 'grace') ? `${index}/${level()}` : '';
     if (next === wanted) return;
     wanted = next;
+    invalidate();
     link.stop();
     if (next) link.start();
   }
@@ -137,7 +151,10 @@ export function makeControl(app) {
     if (queued > 6) return Promise.reject(new Error('busy'));
     const to = index;
     queued++;
-    const sent = chain.then(() => call('POST', `/r/instances/${to}/input`, { body }));
+    const sent = chain.then(() => {
+      if (body.layout && (to !== index || body.layout !== layout)) return;
+      return call('POST', `/r/instances/${to}/input`, { body });
+    });
     chain = sent.catch(() => {}).finally(() => { queued--; });
     return sent;
   }
@@ -145,6 +162,7 @@ export function makeControl(app) {
   // noText: why the running instance takes no text, as a text of T.control; the computer knows it beforehand
   const noText = () => WHY[cur()?.no_text] || '';
   const failed = (e, otherwise) => {
+    if (e.code === 'stale_screen') { say(T.control.staleScreen); return; }
     if (e.code === 'taken') { barred = 'taken'; sync(); render(); } else if (WHY[e.code] || otherwise) say(T.control[WHY[e.code] || otherwise]);
     app.doubt(e);
   };
@@ -186,6 +204,7 @@ export function makeControl(app) {
     if (ev.button || ev.target.closest('button') || kindOf(cur())) return;
     ev.preventDefault();
     if (!app.S.control) { say(T.control.viewOnly); return; }
+    if (!layout) { say(layout === null ? T.control.oldScreen : T.control.staleScreen); return; }
     if (!finger.down(ev)) return;
     try { stage.setPointerCapture(ev.pointerId); } catch { /* it is gone already */ }
     if (flying) { flying = false; render(); }
@@ -200,9 +219,10 @@ export function makeControl(app) {
   const lifted = (ev) => { trails.up(ev.pointerId); if (typing) putAway(); };
   stage.addEventListener('pointerup', (ev) => {
     const gesture = finger.up(ev);
+    const seen = layout;
     lifted(ev);
     if (canFull) laid();
-    if (gesture) send(gesture).catch((e) => failed(e));
+    if (gesture && seen) send({ ...gesture, layout: seen }).catch((e) => failed(e));
   });
   // the system took the finger over (its own back gesture): nothing has been sent, and nothing is
   stage.addEventListener('pointercancel', (ev) => { finger.cancel(ev); lifted(ev); });
@@ -283,7 +303,12 @@ export function makeControl(app) {
     if (now !== lying && G) turned = false; // the phone was turned: the picture need not be any more
     lying = now;
     const ratio = size ? size.w / size.h : c.portrait ? 9 / 16 : 16 / 9;
+    const previous = G;
     G = arrange({ W, H, lying, insets: app.insets(), turned: turned && !typing, typing, ratio, notch: notch() });
+    if (previous && ['turned', 'x', 'y', 'w', 'h'].some((k) => previous[k] !== G[k])) {
+      finger.reset();
+      trails.clear();
+    }
     attr(el, 'data-theme', G.land ? 'dark' : null);
     attr(el, 'data-land', G.land);
     attr(el, 'data-ro', !app.S.control);

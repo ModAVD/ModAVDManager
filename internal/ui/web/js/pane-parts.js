@@ -321,7 +321,7 @@ export function taskOf(inst, kinds = null) {
 export function lastOf(i, kinds) {
   for (const j of jobsSorted()) {
     if (j.index === i && kinds.includes(j.kind) && j.state !== 'canceled') return j;
-    if ((j.kind === 'create' && j.index === i) || (j.kind === 'clone' && j.result?.instance?.index === i)) return null;
+    if ((j.kind === 'create' && j.index === i) || ((j.kind === 'clone' || j.kind === 'import-instance') && j.result?.instance?.index === i)) return null;
   }
   return null;
 }

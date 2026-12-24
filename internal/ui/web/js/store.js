@@ -77,6 +77,11 @@ export function ksuOffered() {
   return !!(k && k.install_supported && (k.ready || k.download_available));
 }
 
+// No archive UI is offered until the back end advertises support for this host.
+export function instanceArchiveOffered() {
+  return !!((S.info?.root || S.list)?.instance_archive_supported);
+}
+
 // The engine entry points in the page need an engine beyond classic to offer
 // (RootInfo.engines, built from engine.Spec) or the preview switch (for engines
 // still behind it). Without either nothing new is shown and nothing new is sent,

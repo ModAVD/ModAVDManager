@@ -85,6 +85,12 @@ export function receiptOf(job, does) {
   const odd = (title, text, more = {}) => ({ tone: 'warn', title, text, acts: [detail], ...more });
   if (job.state === 'failed') return null;
   if (job.state === 'canceled') {
+    // What a canceled copy or import left behind is in no list, so it is said here: files of a copy that could not be deleted
+    // (then the error has advice), an app that is only partly there.
+    const archived = job.kind === 'import-instance' || job.kind === 'export-instance';
+    const left = job.kind === 'clone' || archived ? e.advice : job.kind === 'import-game' && Array.isArray(job.result) && job.result.some((g) => g.incomplete);
+    if (left) return odd(e.message, e.advice || '', { ms: 15000 });
+    if (archived) return { tone: 'info', title: T.feed.canceled, acts: [detail] };
     if (e.details?.bridge_recovery === 'true') return odd(e.message, e.advice || '');
     // 取消等待 in 问题反馈 ends only the waiting. A start that a shutdown ended needs no word: the card says 正在关机.
     return job.kind === 'start' && e.details?.reason !== 'stopped' ? { tone: 'info', title: T.done.goesOn(name) } : null;
@@ -127,6 +133,8 @@ export function receiptOf(job, does) {
       if (r.reclaim_skipped) return odd(T.done.freedNot(name), T.done.freedRoot);
       return r.trim_confirmed ? freed(name, r.compact) : odd(bytesOf(r.compact) ? freed(name, r.compact).title : T.done.freedNot(name), T.done.freedLater);
     }
+    case 'export-instance': return said(T.archive.exported(name), { text: T.archive.path(r.path), acts: [detail], ms: 9000 });
+    case 'import-instance': return r.instance ? said(T.archive.imported(label(r.instance)), { text: T.archive.note, acts: [detail] }) : null;
     case 'clone': return r.instance ? said(T.done.clone(label(r.instance)), { text: T.done.cloneNote, acts: [{ text: T.act.boot, run: () => does.start(r.instance.index) }], ms: 9000 }) : null;
     case 'app-root':
       if (r.cleanup_pending) return r.blocked ? odd(T.done.rootLeft(name), T.root.blocked) : { tone: 'warn', title: T.done.rootLater(name) };

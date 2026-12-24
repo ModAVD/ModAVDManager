@@ -207,9 +207,17 @@ jobs:
         run: go vet ./...
       - name: Linux and Windows dependency checks and Darwin builds without cgo
         run: go test -count=1 -v -tags=archcheck ./scripts/archcheck -args -targets=linux,windows,darwin-nocgo
+      - name: Install tools for archive round trips
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils
+          # The test looks for qemu-io alongside qemu-img. Missing either must fail this job, not skip the fixture.
+          test -x /usr/bin/qemu-img && test -x /usr/bin/qemu-io
       - name: go test
-        # Linux must run the InstallerX guest script tests, not skip them for a missing tool.
+        # Linux owns the archive round trips and the InstallerX guest script tests.
         env:
+          MODAVD_TEST_QEMU_IMG: /usr/bin/qemu-img
           MODAVD_REQUIRE_INSTALLERX_SH: '1'
         run: go test ./...
 

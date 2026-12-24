@@ -1314,7 +1314,11 @@ func (m *Manager) creationAttempt() provision.Attempt {
 	}
 }
 func (m *Manager) allocator() provision.Allocator {
-	return provision.Allocator{Root: m.Root, DiskFree: hostDiskFree}
+	return provision.Allocator{Root: m.Root, DiskFree: hostDiskFree, CreateLockHeld: func(i int) bool {
+		// The Windows probe can create its lock file. Do not materialize locks
+		// for unused slots merely by looking for an available index.
+		return fileOrDirExists(m.lockPath(i, "create")) && m.creationAttempt().Held(i)
+	}}
 }
 func (m *Manager) FreeIndex() (int, error)          { return m.allocator().FreeIndex() }
 func (m *Manager) FreeIndexes(n int) ([]int, error) { return m.allocator().FreeIndexes(n) }

@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -556,8 +557,14 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		if err != nil {
 			return nil, err
 		}
+		if ctx.Err() != nil {
+			return nil, canceled(ctx)
+		}
 		if c.Target == root.NextSystemImageTarget() {
 			if err := invalidatePlaintextSystemImageCache(ctx, r); err != nil {
+				if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+					return nil, canceled(ctx)
+				}
 				return nil, errs.Wrap(errs.Internal, err, "无法清理旧的明文 system.img 副本")
 			}
 		}
@@ -631,6 +638,10 @@ func invalidatePlaintextSystemImageCache(ctx context.Context, r *root.Root) erro
 			return errs.New(errs.Busy, "等待明文 system.img 缓存锁超时")
 		}
 		defer lock.Unlock()
+		// A cancellation while waiting for this lock must not invalidate the existing cache.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	for _, name := range []string{"system-img-data-none.img", "system-img-data-none.json"} {
 		path := filepath.Join(r.GuestPatchDir(), name)

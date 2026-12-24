@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"modavd/internal/errs"
 )
 
 // One game of an external emulator goes through the same transfer code: with a job it tells its estimate once its
@@ -131,5 +133,59 @@ func TestImportGamesOfAnExternalEmulatorAreOneImport(t *testing.T) {
 	_, _ = importGame(context.Background(), src2.device(), dst2.device(), ImportGame{Package: "example.game", Data: []string{"files/assets"}}, nil)
 	if !src2.ran("-type f -print0 |") {
 		t.Fatal("no count without the counts of the import")
+	}
+}
+
+// A cancel says which game was only partly moved: the one that was being copied, not one that is done and not one whose
+// copy had not begun.
+func TestImportFromAnExternalEmulatorCanceledHalfWay(t *testing.T) {
+	res := "/sdcard/Android/data/example.game/files/assets"
+	counted := map[string]gameSizes{"example.game": {Resources: []string{res}, APKBytes: 100, ResourceBytes: 200,
+		Sizes: map[string]int64{res: 200}, Skipped: map[string]unreadableInfo{res: {}}}}
+	game := ImportGame{Package: "example.game", Data: []string{"files/assets"}}
+	for _, tc := range []struct {
+		name  string
+		at    int // the copy (two for each game: its APK, its resources) that is canceled; 0: before the first one
+		whole int // the games that are done by then
+		half  bool
+	}{{"nothing copied yet", 0, 0, false}, {"the APK of the first", 1, 0, true}, {"the resources of the first", 2, 0, true}, {"the resources of the second", 4, 1, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeStream(t, func(read, write string) int {
+				if strings.HasPrefix(write, "cat > ") {
+					return 100
+				}
+				return 200
+			})
+			ctx, cancel := context.WithCancel(withImportSizes(context.Background(), counted))
+			defer cancel()
+			inner, n := importStreamFunc, 0
+			setTestVar(t, &importStreamFunc, func(ctx context.Context, src, dst importDevice, read, write string, copyData func(w io.Writer, r io.Reader) error) error {
+				if n++; n == tc.at {
+					cancel()
+					return context.Canceled
+				}
+				return inner(ctx, src, dst, read, write, copyData)
+			})
+			if tc.at == 0 {
+				cancel()
+			}
+			src, dst := flowGuests(t, false)
+			results, err := src.m.importEach(ctx, src.device(), dst.device(), []ImportGame{game, game}, nil)
+			if errs.CodeOf(err) != errs.Canceled || strings.Contains(err.Error(), "example.game 没有搬完") != tc.half {
+				t.Fatalf("err %v", err)
+			}
+			want := tc.whole
+			if tc.half {
+				want++
+			}
+			if len(results) != want {
+				t.Fatalf("results %+v", results)
+			}
+			for k, r := range results {
+				if last := tc.half && k == want-1; r.Incomplete != last || (r.Error != "") != last {
+					t.Errorf("result %d: %+v", k, r)
+				}
+			}
+		})
 	}
 }

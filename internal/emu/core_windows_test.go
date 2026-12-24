@@ -119,6 +119,35 @@ func TestShellNotRunning(t *testing.T) {
 }
 
 // ==================== batch_windows_test.go ====================
+// A create/clone can be requested while import holds the target create lock
+// but has not published its instance directory or registration yet.
+func TestAllocationSkipsUnpublishedCreateLock(t *testing.T) {
+	m, _ := opsTestManager(t)
+	first, err := m.FreeIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := m.creationAttempt().Begin(t.Context(), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		defer lock.Unlock()
+		if next, err := m.FreeIndex(); err != nil || next == first {
+			t.Fatalf("held slot %d returned by FreeIndex: next=%d err=%v", first, next, err)
+		}
+		if batch, err := m.FreeIndexes(2); err != nil || slices.Contains(batch, first) {
+			t.Fatalf("held slot %d in batch: %v err=%v", first, batch, err)
+		}
+		if next, err := m.nextArchiveIndex(); err != nil || next == first {
+			t.Fatalf("another import selected held slot %d: next=%d err=%v", first, next, err)
+		}
+	}()
+	if next, err := m.FreeIndex(); err != nil || next != first {
+		t.Fatalf("released slot %d lost: next=%d err=%v", first, next, err)
+	}
+}
+
 // TestFreeIndexes: a batch create's indexes follow FreeIndex, in order and skipping instances; asking for more
 // than are free is refused, saying how many are (ModAVD/ModAVD#240).
 func TestFreeIndexes(t *testing.T) {

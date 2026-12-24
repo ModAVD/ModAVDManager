@@ -89,7 +89,7 @@ internal/emu/engine.go	engineCaps	root.CurrentPlatform	1	1	1
 internal/emu/manager.go	Manager.RootInfo	root.CurrentPlatform	6	6	6
 
 [N2] SDK creation, legacy visibility, registration and encryption still depend on platform defaults.
-internal/avd/avd.go	Create	root.CurrentPlatform	1	1	1
+internal/avd/avd.go	configForNewInstance	root.CurrentPlatform	1	1	1
 internal/avd/avd.go	CreateSpec	root.CurrentPlatform	1	1	1
 internal/avd/avd.go	Delete	root.CurrentPlatform	1	1	1
 internal/avd/avd.go	Instance.VisibleOnHost	root.CurrentPlatform	1	1	1

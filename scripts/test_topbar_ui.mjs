@@ -496,7 +496,7 @@ test('late desktop frames cannot display, hold or delay the next session', async
 // ---- the page itself: index.html, app.js, app.css, dom.js
 
 test('home shows only B, first from the list then from /api/info; an unknown B hides the label', async () => {
-  const elements = new Map(), S = { list: null, info: null, conn: 'open', createBatches: new Map() };
+  const elements = new Map(), S = { list: null, info: null, pending: {}, conn: 'open', createBatches: new Map(), jobs: new Map(), watch: new Set() };
   const get = id => {
     if (!elements.has(id)) {
       const el = new Element('span');
@@ -517,7 +517,7 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
   await load('app.js', {
     'dom.js': { ...dom, fillCopy },
     'paint.js': mocks('paint'),
-    'store.js': { S, subscribe: fn => { render = fn; }, update: () => render(), newestFirst: noop },
+    'store.js': { S, lastJob: noop, instanceArchiveOffered: () => !!S.list?.instance_archive_supported, subscribe: fn => { render = fn; }, update: () => render(), newestFirst: noop },
     'ui.js': { initUI: noop, toast: noop, radioRow: (_row, pick) => pick },
     'statusline.js': { mountStatusLine: () => ({ update: noop }) }, 'notices.js': { isStale: () => false },
     'api.js': { api: { get: route => {
@@ -542,6 +542,14 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
   const label = get('ver'), shown = () => [label.hidden, label.textContent];
   const root = {version: '0.56.1', build_id: '0.55.0', next_version: '0.55.0'};
   events.instances({...root, instances: []});
+  assert.equal(get('importInstanceBtn').hidden, true);
+  events.instances({...root, instance_archive_supported: true, instances: []});
+  assert.equal(get('importInstanceBtn').hidden, false);
+  assert.equal(get('importInstanceBtn').disabled, false);
+  S.pending[-1] = 'import-instance';
+  render();
+  assert.equal(get('importInstanceBtn').disabled, true);
+  delete S.pending[-1];
   assert.deepEqual(shown(), [false, '0.56.1']);
   answerInfo({version: '1.0.0', root});
   await turns();

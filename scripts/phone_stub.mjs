@@ -104,14 +104,15 @@ export async function pass(ms) {
 export const LIST = { device: { name: 'Pixel', control: true }, instances: [{ index: 0, title: 'one', state: 'on' }, { index: 1, title: 'two', state: 'off' }] };
 export const no = (status, code, more) => [status, { error: { code, ...more } }];
 export const pc = {
-  reset() { this.asked = []; this.events = []; this.streams = []; this.paired = true; this.control = true; this.answer = {}; },
+  reset() { this.asked = []; this.inputs = []; this.events = []; this.streams = []; this.paired = true; this.control = true; this.answer = {}; },
   count(path) { return this.asked.filter((x) => x.split('?')[0] === path).length; },
 };
 const json = (status, body) => new Response(JSON.stringify(body), { status });
 const message = (kind, body) => { const b = new TextEncoder().encode(body); const out = new Uint8Array(5 + b.length); new DataView(out.buffer).setUint32(0, b.length); out[4] = kind; out.set(b, 5); return out; };
-async function fetch(path, { signal } = {}) {
+async function fetch(path, { signal, body: payload } = {}) {
   pc.asked.push(path);
   const bare = path.split('?')[0];
+  if (bare.endsWith('/input')) pc.inputs.push(JSON.parse(payload));
   const own = pc.answer[bare.split('/').pop()];
   if (own) return json(...(typeof own === 'function' ? own(path) : own));
   if (bare === '/r/hello') return json(200, { wait_s: 120 });
@@ -121,8 +122,14 @@ async function fetch(path, { signal } = {}) {
     let out;
     const body = new ReadableStream({ start(c) { out = c; } });
     signal.addEventListener('abort', () => { try { out.error(signal.reason); } catch { /* closed */ } });
-    out.enqueue(message(1, '{"w":1280,"h":720}'));
-    pc.streams.push({ end(why) { out.enqueue(message(3, JSON.stringify({ why }))); } });
+    const screen = {
+      size(layout) { out.enqueue(message(1, JSON.stringify({ w: 1280, h: 720, layout }))); },
+      frame() { out.enqueue(message(2, 'picture')); },
+      end(why) { out.enqueue(message(3, JSON.stringify({ why }))); },
+    };
+    screen.size('test-screen');
+    screen.frame();
+    pc.streams.push(screen);
     return new Response(body);
   }
   if (bare.endsWith('/thumb')) return json(...no(409, 'off'));
@@ -154,6 +161,7 @@ const globals = {
   requestAnimationFrame: (f) => later(f, 16), cancelAnimationFrame() {},
 };
 for (const [k, value] of Object.entries(globals)) Object.defineProperty(globalThis, k, { value, writable: true, configurable: true });
+globalThis.createImageBitmap = async () => ({ width: 1280, height: 720 });
 win.localStorage = globals.localStorage;
 win.visualViewport = Object.assign(new Target(), { scale: 1, offsetTop: 0 });
 Object.defineProperty(win.visualViewport, 'height', { get: () => sheet.height });

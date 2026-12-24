@@ -362,6 +362,8 @@ func init() {
 			final: true,
 			run:   runClone, human: humanOf(formatClone),
 		},
+		instanceExportCommand(),
+		instanceImportCommand(),
 		{
 			name: "start", args: "<i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]", summary: "开机，等 Android 开完并做好开机后的设置",
 			details: "默认无头启动，--window 带窗口（新引擎的窗口由窗口程序提供）。运行中不能换成无头：实例已经在运行（或正被另一次 start 开着）时，" +
@@ -1268,7 +1270,6 @@ func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBat
 		return nil, err
 	}
 	res := &CreateBatchResult{Results: []emu.InstanceInfo{}, Failed: []InstanceFailure{}}
-	c.log.Infof("依次新建 %d 台实例：%s", n, joinInts(indexes, "、"))
 	fail := func(i int, err error) {
 		if c.ctx.Err() != nil && errs.CodeOf(err) != errs.Canceled {
 			err = errs.Wrap(errs.Canceled, err, "已取消")
@@ -1276,6 +1277,23 @@ func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBat
 		c.log.Warnf("实例 %d 没建成: %s", i, errs.As(err).Error())
 		res.Failed = append(res.Failed, InstanceFailure{Index: i, Error: errorInfo(err)})
 	}
+	reservations, err := m.ReserveCreateIndexes(c.ctx, indexes)
+	if err != nil {
+		if c.ctx.Err() != nil || errs.CodeOf(err) == errs.Canceled {
+			// A Ctrl+C before admission still reports all selected members canceled.
+			for _, i := range indexes {
+				fail(i, err)
+			}
+			return res, nil
+		}
+		return nil, err
+	}
+	defer func() {
+		for _, r := range reservations {
+			r.Release()
+		}
+	}()
+	c.log.Infof("依次新建 %d 台实例：%s", n, joinInts(indexes, "、"))
 	for k, i := range indexes {
 		if err := c.ctx.Err(); err != nil {
 			fail(i, errs.Wrap(errs.Canceled, err, "已取消"))
@@ -1289,11 +1307,14 @@ func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBat
 		}
 		r := req
 		r.Index = &i
+		r.Reservation = reservations[k]
 		if req.Title != "" {
 			r.Title = fmt.Sprintf("%s %d", req.Title, k+1)
 		}
 		r.Progress = createProgressLogger(c.log, fmt.Sprintf("[%d/%d] ", k+1, n))
 		in, err := m.Create(c.ctx, r)
+		// A prerequisite error may have returned before Create took its lock.
+		reservations[k].Release()
 		if err == nil && in == nil {
 			err = errs.Newf(errs.Internal, "实例 %d 新建没有返回结果", i)
 		}

@@ -162,6 +162,8 @@ func handleMessage(app *application.App, window *application.WebviewWindow, mess
 		// state instead of relying on having heard the event.
 		window.ExecJS(fmt.Sprintf("window.dispatchEvent(new CustomEvent('modavd-window-maximized',{detail:{maximized:%v}}))",
 			window.IsMaximised()))
+	case message == "modavd:instance-archive:open" || message == "modavd:instance-archive:save":
+		go pickInstanceArchive(app, window, expected, message == "modavd:instance-archive:save")
 	case strings.HasPrefix(message, "modavd:theme:"):
 		theme := strings.TrimPrefix(message, "modavd:theme:")
 		if validTheme(theme) {

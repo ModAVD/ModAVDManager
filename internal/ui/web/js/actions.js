@@ -106,10 +106,14 @@ export async function cancelCreateBatch(id) {
 }
 
 // Job snapshots come from POST responses and from the event stream in either order: an older one never wins.
-// ended: resolves with the task when it is over. It is heard of here and not on the page's redraw, which rests while the window
-// is minimized.
+// ended: resolves with the terminal task, or null when the server no longer retains its result. It is heard of here,
+// not on the page's redraw, which rests while the window is minimized.
 const ends = new Map(); // id -> who waits
-export const ended = (id) => new Promise((done) => {
+function settleEnded(id, result) {
+  for (const done of ends.get(id) || []) done(result);
+  ends.delete(id);
+}
+const ended = (id) => new Promise((done) => {
   const job = S.jobs.get(id);
   if (job && job.state !== 'running') done(job);
   else ends.set(id, [...(ends.get(id) || []), done]);
@@ -130,10 +134,7 @@ export function onJob(job, streamed = false) {
       (!admitted && prev.progress && (!job.progress || (sameProgressScale && job.progress.done < prev.progress.done))))) return;
   if (b) b.jobs.set(job.id, job);
   S.jobs.set(job.id, job);
-  if (job.state !== 'running') {
-    for (const done of ends.get(job.id) || []) done(job);
-    ends.delete(job.id);
-  }
+  if (job.state !== 'running') settleEnded(job.id, job);
   // components were just installed: 组件 and its chip in the top bar read the root again (the server dropped its cached check)
   if (job.kind === 'components' && job.state === 'done' && prev && prev.state === 'running') runCheck(true);
   if ((job.kind === 'components' || job.kind === 'playstore-import' || job.kind === 'ksu-import') && job.state !== 'running' && prev && prev.state === 'running') reloadComponents();
@@ -171,22 +172,43 @@ async function notify(job) {
   }
 }
 
+// A start/stop POST returns its admission snapshot, even if the job completed while the response was in flight.
+// A cancel POST can also return a running view before cancellation takes effect. Remember a proven expiry
+// only for matching lifecycle POSTs already in flight, until each request settles.
+const lifecyclePosts = new Set();
+export function forgetLifecycleJob(job) {
+  for (const post of lifecyclePosts) {
+    if (post.id === job.id || (post.index === job.index && post.kind === job.kind)) post.expired.add(job.id);
+  }
+  S.jobs.delete(job.id);
+  S.watch.delete(job.id);
+  settleEnded(job.id, null);
+}
+
 // onErr: what to do when the server refuses at once (default: a toast with its message and advice)
-async function run(i, kind, body, onErr = toastError, opt = undefined) {
+async function run(i, kind, body, onErr = toastError, opt = undefined, endpoint = `/api/instances/${i}/${kind}`, waitForEnd = false) {
+  const lifecycle = kind === 'start' || kind === 'stop' ? {index: i, kind, expired: new Set()} : null;
+  if (lifecycle) lifecyclePosts.add(lifecycle);
   S.pending[i] = body?.grace ? 'grace' : kind;
   update();
   try {
-    const job = await api.post(`/api/instances/${i}/${kind}`, body, opt);
+    const job = await api.post(endpoint, body, opt);
     const seen = S.jobs.get(job.id);
-    if (seen && seen.state !== 'running') notify(seen); // the stream was faster than the response
-    else {
+    if (seen && seen.state !== 'running') {
+      notify(seen); // the stream was faster than the response
+      return waitForEnd ? seen : job;
+    } else {
+      if (job.state === 'running' && lifecycle?.expired.has(job.id)) return waitForEnd ? null : undefined;
       S.watch.add(job.id);
-      onJob(job);
+      // An already observed lifecycle job is newer than (or equal to) its admission response.
+      if (!lifecycle || job.state !== 'running' || !seen) onJob(job);
     }
-    return job;
+    // Register the waiter before releasing the admission lifecycle. The finally block below still clears pending.
+    return waitForEnd && job.state === 'running' ? ended(job.id) : job;
   } catch (e) {
     onErr(e);
   } finally {
+    if (lifecycle) lifecyclePosts.delete(lifecycle);
     delete S.pending[i];
     update();
   }
@@ -240,6 +262,7 @@ export async function openApp(i, pkg) {
 
 export const restoreBridge = (i) => run(i, 'bridge-restore', {});
 export const stop = (i, force = false) => run(i, 'stop', { force });
+export const stopForRestart = (i) => run(i, 'stop', { force: false }, undefined, undefined, undefined, true);
 // 关机 of an instance that runs: the server waits three seconds first, in which the job can be canceled
 export const stopSoon = (i) => run(i, 'stop', { grace: true });
 
@@ -309,7 +332,24 @@ export const exportLogs = safe(async (i = exporting) => {
   return onJob(job);
 });
 
-export const cancelJob = safe(async (id) => onJob(await api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`)));
+// The manager opens the chosen local file; no archive data is sent over HTTP.
+export function archiveInstance(i, path, title, onErr) {
+  return i == null
+    ? run(-1, 'import-instance', { path, title }, onErr, undefined, '/api/instances/import')
+    : run(i, 'export-instance', { path }, onErr, undefined, `/api/instances/${i}/export`);
+}
+
+export const cancelJob = safe(async (id) => {
+  const kind = S.jobs.get(id)?.kind;
+  const lifecycle = kind === 'start' || kind === 'stop' ? {id, expired: new Set()} : null;
+  if (lifecycle) lifecyclePosts.add(lifecycle);
+  try {
+    const job = await api.post(`/api/jobs/${encodeURIComponent(id)}/cancel`);
+    if (job.state !== 'running' || !lifecycle?.expired.has(id)) onJob(job);
+  } finally {
+    if (lifecycle) lifecyclePosts.delete(lifecycle);
+  }
+});
 export const openHomepage = safe(() => api.post('/api/open', { what: 'homepage' }));
 export const arrangeWindows = safe(async () => {
   const { count } = await api.post('/api/windows/arrange');

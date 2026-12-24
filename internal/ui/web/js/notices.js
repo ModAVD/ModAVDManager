@@ -129,7 +129,7 @@ export function collect(does, now = Date.now()) {
   const newest = latestTries();
   const born = new Map(); // index -> when the instance that has the number now was created
   for (const j of jobsSorted()) {
-    const index = j.kind === 'create' ? j.index : j.kind === 'clone' ? j.result?.instance?.index : null;
+    const index = j.kind === 'create' ? j.index : (j.kind === 'clone' || j.kind === 'import-instance') ? j.result?.instance?.index : null;
     if (index != null && !born.has(index)) born.set(index, j.created_at);
   }
   const down = new Set(); // instances whose start failed with the emulator still up: that is said, not 正在开机

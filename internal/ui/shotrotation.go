@@ -6,6 +6,7 @@ import (
 	"context"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"modavd/internal/adb"
@@ -19,6 +20,7 @@ const (
 	rotation90
 	rotation180
 	rotation270
+	rotationPending // the launching activity is temporarily transformed
 )
 
 // A shared frame is the emulator's canvas as is; the guest's current display rotation says how to turn it upright.
@@ -26,7 +28,7 @@ const (
 // one, a thumbnail is turned by the instance's setting (fallbackShotRotation), as before ModAVD/ModAVD#391, and is never
 // held back or sent to adb for it: once the watcher knows the rotation, the frames turned by the setting are dropped.
 const (
-	// shotRotationStart: how long a new watcher may take for its first rotation (adb connection plus dumpsys input,
+	// shotRotationStart: how long a new watcher may take for its first rotation (adb connection plus dumpsys,
 	// slow while a game keeps the guest busy) before it is given up; nothing waits for it meanwhile.
 	shotRotationStart = 5 * time.Second
 	shotRotationIdle  = 12 * time.Second
@@ -52,12 +54,18 @@ type shotRotationSample struct {
 func (s *server) currentShotRotation(e *shotEntry) (shotRotationSample, bool) {
 	s.shots.mu.Lock()
 	defer s.shots.mu.Unlock()
+	return e.sampleRotation(time.Now())
+}
+
+// Under shots.mu. A pending launch invalidates input even if the final
+// angle stays the same. The live views can keep their last picture.
+func (e *shotEntry) sampleRotation(now time.Time) (shotRotationSample, bool) {
 	r := e.rotation
-	if r == nil || !r.known || r.ctx.Err() != nil {
+	if r == nil || r.ctx.Err() != nil {
 		return shotRotationSample{}, false
 	}
-	r.lastUsed = time.Now()
-	return shotRotationSample{angle: r.angle, revision: e.rotationRevision}, true
+	r.lastUsed = now
+	return shotRotationSample{angle: r.angle, revision: e.rotationRevision}, r.known
 }
 
 // shotRotationFor is the guest's display rotation when the watcher knows it. Otherwise it starts the watcher (outside
@@ -83,11 +91,7 @@ func (s *server) shotRotationFor(i int, e *shotEntry) (shotRotationSample, bool)
 		r.expiry = time.AfterFunc(shotRotationStart, func() { s.expireShotRotation(i, e, r) })
 		go s.runShotRotation(i, e, r)
 	}
-	r.lastUsed = now
-	if !r.known || r.ctx.Err() != nil {
-		return shotRotationSample{}, false
-	}
-	return shotRotationSample{angle: r.angle, revision: e.rotationRevision}, true
+	return e.sampleRotation(now)
 }
 
 // fallbackShotRotation turns a frame by the instance's setting while the guest's rotation is unknown: the rotation the
@@ -130,7 +134,7 @@ func (s *server) runShotRotation(i int, e *shotEntry, r *shotRotation) {
 			return
 		}
 		e.rotation = nil
-		if !r.known {
+		if !r.known && r.angle != rotationPending {
 			e.rotationRetry = time.Now().Add(shotRotationRetry)
 		}
 		if r.known {
@@ -145,29 +149,61 @@ func (s *server) runShotRotation(i int, e *shotEntry, r *shotRotation) {
 			return
 		}
 		// the first rotation too: frames until now were turned by the instance's setting
-		if !r.known || r.angle != angle {
+		known := angle != rotationPending
+		if r.angle != angle || r.known != known {
 			e.invalidateShotRotation()
 		}
-		r.angle, r.known = angle, true
+		r.angle, r.known = angle, known
 	})
 }
 
+// Recreating an instance's cache must not revive a layout from its previous
+// boot, even if it has the same size, angle and shared frame number.
+var nextRotationRevision atomic.Uint64
+
 func (e *shotEntry) invalidateShotRotation() {
-	e.rotationRevision++
+	e.rotationRevision = nextRotationRevision.Add(1)
 	e.full.data = nil
 	for _, shot := range e.thumbnails {
 		shot.data = nil
 	}
 }
 
-// Read events beginning just before the snapshot so a switch during dumpsys is visible.
-const shotRotationCommand = `since=$(date +%s.%N) || exit 1; ` +
-	`dumpsys input | sed -n '/^[[:space:]]*Viewport INTERNAL: displayId=0,/p'; ` +
-	`exec logcat -b system --uid=1000 -v raw -T "$since" ` +
-	`-e '^Override config changes=.* for displayId=0$' WindowManager:I '*:S'`
+// Subscribe from before the snapshot. WindowManager can lead the input
+// viewport, and a fixed-rotation launch can run in the old viewport for
+// an entire animation before either changes. Check the primary display on
+// activity resume. Poll only while that transform is in progress, including
+// cancellation (which need not generate a rotation event).
+const shotRotationCommand = `
+since=$(date +%s.%N) || exit 1
+snapshot() {
+    while :; do
+        state=$(dumpsys window displays | sed -n -E '
+            /^[[:space:]]*Display: mDisplayId=0([[:space:]]|$)/,/^[[:space:]]*Display: /{
+                /^[[:space:]]*mFixedRotationLaunchingApp=ActivityRecord/s/.*/pending/p
+                /^[[:space:]]*mRotation=[0-3]([[:space:]]|$)/p
+            }')
+        case "$state" in
+            *pending*) echo pending || exit 1; sleep 0.1 ;;
+            '') dumpsys input | sed -n '/^[[:space:]]*Viewport INTERNAL: displayId=0,/p'; break ;;
+            *) echo "$state"; break ;;
+        esac
+    done
+}
+snapshot
+logcat -b system -b events --uid=1000 -v tag -T "$since" \
+    -e '^Override config changes=.* for displayId=0$|^\[[0-9]+,' \
+    WindowManager:I wm_set_resumed_activity:I '*:S' |
+while IFS= read -r line; do
+    case "$line" in
+        I/wm_set_resumed_activity:*) snapshot ;;
+        I/WindowManager:\ Override*) printf '%s\n' "${line#*: }" || exit 1 ;;
+    esac
+done
+`
 
 var (
-	shotRotationSnapshot = regexp.MustCompile(`^Viewport INTERNAL: displayId=0, .* orientation=([0-3]),`)
+	shotRotationSnapshot = regexp.MustCompile(`^(?:mRotation=|Viewport INTERNAL: displayId=0, .* orientation=)([0-3])(?:[, ]|$)`)
 	shotRotationEvent    = regexp.MustCompile(`^Override config changes=.* mDisplayRotation=ROTATION_(0|90|180|270) .* for displayId=0$`)
 )
 
@@ -187,6 +223,9 @@ func watchDisplayRotation(ctx context.Context, port int, serial string, publish 
 
 func parseShotRotation(line string) (displayRotation, bool) {
 	line = strings.TrimSpace(line)
+	if line == "pending" {
+		return rotationPending, true
+	}
 	if match := shotRotationSnapshot.FindStringSubmatch(line); match != nil {
 		return displayRotation(match[1][0] - '0'), true
 	}

@@ -64,6 +64,7 @@
 
 | 功能 | 接口 |
 | --- | --- |
+| Windows Next 实例归档 | `POST /api/instances/{i}/export`, `POST /api/instances/import` |
 | KernelSU | `POST /api/instances/{i}/ksu-install`、`POST /api/instances/{i}/ksu-uninstall`、`GET /api/instances/{i}/ksu-modules`、`POST /api/instances/{i}/ksu-modules/install`、`POST /api/instances/{i}/ksu-modules/remove`、`POST /api/components/import-ksu`、`POST /api/components/fetch-ksu` |
 | 批量新建的批次 | `GET /api/create-batches/{id}`、`POST /api/create-batches/{id}/cancel` |
 | 报告 GLES 3.2 | `POST /api/instances/{i}/gles32-on`、`POST /api/instances/{i}/gles32-off` |
@@ -190,6 +191,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/instances/{i}/disk` | | `DiskDetailsResult`：数据盘的大小与稀疏属性（覆盖层和后备盘的逻辑大小、宿主占用、稀疏）。只读 qcow2 文件头和宿主文件属性，不拿实例启动锁，也不运行 `qemu-img check`，所以看详情不会挡住开机；打开实例页的详情时才读，列表轮询不调用。要已分配、可回收这类完整检查结果，用 `modavd disk <i> info` |
 | POST | `/api/instances/{i}/disk-compact` | `{}` | 202 `Job`（`kind` 是 `disk-compact`）：整理已关机实例的数据盘文件；预估收益不足时跳过重写；实例没关机时任务失败，code 是 `busy`；结果是 `DiskCompactResult` |
 | POST | `/api/instances/{i}/disk-reclaim` | `{yes?: bool}` | 202 `Job`（`kind` 是 `disk-reclaim`）：一次做完手动整理。实例关着就后台无头开机、回收并等客体回收做完、正常关机、整理，保持关机；实例开着时要 `yes: true` 才关机，做完按原来的方式（带窗口或无头）开回来，不带就任务失败，code 是 `busy`。整理失败或不被支持时也会先开回来，任务仍以失败结束。引擎不支持回收时任务以 `unsupported` 失败，不开机。等回收最多 5 分钟，到点照常整理，结果里标没确认完成。开机没有 root 时（新引擎 Play 实例关了 KernelSU）不回收：关着的直接整理，开着的不回收、关机整理后再开回来，结果的 `reclaim_skipped` 和 `reclaim_message` 写明原因。结果是 `DiskReclaimResult` |
+| POST | `/api/instances/{i}/export` | `{path: string}` | 202 `Job`（`export-instance`，任务挂在源实例上）：导出已关机的实例，路径是本机新的 `.modavd` 文件，不覆盖已有文件。 |
+| POST | `/api/instances/import` | `{path: string, title?: string}` | 202 `Job`（`import-instance`，`index: -1`）：从本机备份导入为一台新实例，不接管或覆盖已有实例。 |
 | POST | `/api/instances/{i}/clone` | `{title?: string}` | 202 `Job`（`kind` 是 `clone`，任务挂在源实例上）：把已关机的实例整份复制成一台新实例（同 `modavd clone <i>`）；源实例没关机时任务失败，code 是 `busy`；可用空间不够是 `precheck_failed`；取消任务会删掉复制到一半的实例；结果是 `CloneResult`（`source`、`instance`、`copied_bytes`） |
 | POST | `/api/instances/{i}/resume` | `{}` | 202 `Job`（`kind` 是 `create`）：重做新建失败的那台的初始化 |
 | GET | `/api/instances/{i}/app-root` | | 按需返回 `AppRootStatus`；不启动实例，不修改设置。无法确认管理应用是否安装时 `manager_installed` 为 `null`。 |
@@ -200,9 +203,9 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/gles32-on` | `{}` | 202 `Job`（`kind` 是 `gles32-on`）：实验功能，让实例把 `ro.opengles.version` 报成 196610（GLES 3.2），Google Play 就不会把清单里要求 GLES 3.2 的游戏判成不兼容（同 `modavd gles32 <i> on`）。只改报的版本，实际渲染仍是 3.1。在执行桥带来的可写系统镜像覆盖层里改 `/vendor/build.prop`，冷启动一次生效；关着的做完再关上，开着的照原来的方式开回来，要几分钟；冷启动后核对客体报的版本，对不上任务失败。结果是 `GLES32Result`。开始前先检查，不行立即回错误、不开任务：实例没有执行桥是 422 `not_ready`，`details.reason` 为 `gles32_no_bridge`；arm64 客体是 422 `unsupported`；新建中 409 `busy`；不存在 404。任务里客体脚本发现系统不可写也是 `not_ready` / `gles32_no_bridge`。开着时 `bridge <i> uninstall` 拒绝 |
 | POST | `/api/instances/{i}/gles32-off` | `{}` | 202 `Job`（`kind` 是 `gles32-off`）：去掉上面写进去的行，冷启动后实例改回报 3.1（同 `gles32 <i> off`）；结果是 `GLES32Result`。检查同 `gles32-on` |
 | GET | `/api/instances/{i}/playstore-gsfid` | | `{"index","decimal","hex"}`：开着的实例的 GSF ID（同 `modavd playstore <i> gsfid --json`；十进制是 GSF 记的，十六进制是同一个数，负数按补码），几秒钟。用来到 https://www.google.com/android/uncertified/ 登记。没开机（按最近的列表）或实例上有任务在跑是 409 `busy`；还没有 ID 是 422 `not_ready`，`details.reason` 为 `no_gsf_id`（开着网等一两分钟再试） |
-| POST | `/api/instances/{i}/input` | `{type:"tap", x, y}`（坐标是这台实例显示的像素（1280×720 或 1920×1080，竖屏时宽高对调））或 `{type:"key", key:"back"\|"home"\|"recents"}` | `{}` |
+| POST | `/api/instances/{i}/input` | `{type:"tap", x, y, layout?}`（坐标是实例画面上的像素）或 `{type:"key", key:"back"\|"home"\|"recents"}`。Windows 放大预览点击时传已显示画面的 `X-Shot-Layout`。原有只传像素的接口保留 | `{}`。传入的布局为空或已失效时回 409，不发送点击 |
 | GET | `/api/instances/{i}/screenshot` | 可选查询参数 `after`，填上次返回的 `X-Shot-Frame`，实时取图的首次请求留空 | Windows 上共享内存的当前方向 `image/png` 和帧标识 `X-Shot-Frame`（可用时）。帧没变回 204，没开机回 409，共享内存不可用时报错。`Cache-Control: no-store`。读到客体方向前按实例设置的方向转。macOS 仍使用 adb 截图。 |
-| GET | `/api/instances/{i}/screenshot?format=rgba` | Windows 上放大的画面使用，可选 `after` 同上 | `application/octet-stream`，共享内存的 RGBA 像素，按原始行顺序发送。响应头 `X-Shot-Width`、`X-Shot-Height` 是原始像素尺寸，`X-Shot-Stride` 是每行字节数，`X-Shot-Rotation` 是逆时针旋转角度（0、90、180、270）。`X-Shot-Frame`（可用时）包括方向，帧没变回 204。未开机回 409，共享内存不可用时报错。 |
+| GET | `/api/instances/{i}/screenshot?format=rgba` | Windows 上放大的画面使用，可选 `after` 同上 | `application/octet-stream`，共享内存的 RGBA 像素，按原始行顺序发送。响应头 `X-Shot-Width`、`X-Shot-Height` 是原始像素尺寸，`X-Shot-Stride` 是每行字节数，`X-Shot-Rotation` 是逆时针旋转角度（0、90、180、270）。`X-Shot-Layout` 标识当前布局，方向待确认时为空。`X-Shot-Frame`（可用时）包括布局，传了非空 `after` 时，帧未变化或应用正在转屏都回 204，保留上一帧。未开机回 409，共享内存不可用时报错。 |
 | GET | `/api/instances/{i}/screenshot?format=thumbnail` | Windows 实例卡片使用，`edge` 为目标长边像素数（1–1024），可选 `after` 同上 | PNG 保持原比例和当前方向，长边上限向上取整到 128 的倍数，小图保持原尺寸。帧标识包含尺寸档位，帧和档位均未变化时回 204。 |
 | POST | `/api/instances/{i}/screenshot` | `{}` | `{file}`：把当前画面按原尺寸存成 PNG，放进当前用户的「图片」文件夹，`file` 是文件名，形如 `主号 2026-12-23 21-04-05.png`；重名时加序号，不覆盖。文件夹和文件名都不由页面给。没开机 409 `busy`，找不到「图片」文件夹 404 `not_found`，写不进去 500 `internal` |
 | POST | `/api/instances/{i}/window` | `{}` | `{}`：把这台实例的模拟器窗口显示出来并放到最前。新引擎的实例在后台运行时，会先给它打开窗口，不用重启（同 `modavd window <i> show`）。没开机 409 `busy`，窗口没能出现（包括在后台运行的安卓 14 实例）422 `not_ready`，平台不支持 422 `unsupported` |
@@ -272,7 +275,9 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
  "result":null,"error":null,"warnings":[]}
 ```
 
-- `kind`：`start` / `stop` / `install` / `create` / `components` / `collect-info` / `disk-compact` / `disk-reclaim` / `clone` / `app-root` / `playstore-install` / `playstore-uninstall` / `playstore-import` / `bridge-restore` / `gles32-on` / `gles32-off` / `update`（0.3.0 起没有重启，也没有显示 / 隐藏窗口）。
+实例导入、导出只在 `RootInfo.instance_archive_supported` 为真时显示（Windows 打包版新引擎）。请求只传本机完整路径，不上传文件。两个任务都可以取消；成功的 `result` 都是 `{path, instance}`，`path` 是备份路径，`instance` 是源实例或导入后的新实例。备份可能包含登录状态，勿公开分享。
+
+- `kind`：`start` / `stop` / `install` / `create` / `components` / `collect-info` / `disk-compact` / `disk-reclaim` / `clone` / `export-instance` / `import-instance` / `app-root` / `playstore-install` / `playstore-uninstall` / `playstore-import` / `bridge-restore` / `gles32-on` / `gles32-off` / `update`（0.3.0 起没有重启，也没有显示 / 隐藏窗口）。
 - `state`：`running` / `done` / `failed` / `canceled`。
 - `target`：任务处理的是哪一个，用来分清「同一件事重试」和「另一件事」；只有这几种任务有：`install` 是上传的文件名，`import-game` 是来源、各应用的包名和勾选的文件夹（如 `mumu-0 com.example.game+files`；请求带了 `installation` 时来源写成 `mumu-0@<installation>`），`ksu-module-install` 是各模块的文件名；几个之间用空格隔开，按名称排序，`ksu-module-remove` 是模块 ID。其他任务没有这个字段。
 - 新建期间，任务的 `progress.create_eta` 和实例的 `create_eta` 提供预计结束时间 `end_ms`（Unix 毫秒）和预计总时长 `total_ms`（毫秒）。`progress.remaining` 是事件发生时的预计剩余秒数，超时后省略。页面倒计时到期后只显示「新建中」，进度保持在 95% 直到完成。
@@ -397,13 +402,14 @@ data: {}                    每 15 秒
 | `POST /r/instances/{i}/stop` | 正常关机，3 秒内可以取消。202。没有强制关机 |
 | `POST /r/instances/{i}/cancel` | 取消正在等的关机，或正在开的机。202 |
 | `GET /r/instances/{i}/thumb?edge=480` | 一张 JPEG，每台实例每秒最多重取一次，每台手机每秒最多要 20 张 |
-| `GET /r/instances/{i}/screen?edge=1280&fps=12&q=75[&take=1]` | 画面流，每台手机每秒最多开 5 次。上限：边长 1600、每秒 20 帧、质量 85。同一台只给一部手机看，409 `taken`，`take=1` 接管；同时最多两部手机，429 `too_many` |
-| `POST /r/instances/{i}/input` | `{"type":"tap","x","y"}`、`{"type":"swipe","x","y","to_x","to_y","ms"}`、`{"type":"key","key":"back\|home\|recents"}`、`{"type":"text","text"}`（最多 2000 字）。坐标是画面上的比例（0–1）。每台手机每秒最多 20 次 |
+| `GET /r/instances/{i}/screen?edge=1280&fps=12&q=75[&take=1][&layout=1]` | 画面流，每台手机每秒最多开 5 次。边长最多 1600，每秒最多 20 帧，质量最高 85。同一台只给一部手机看，409 `taken`，`take=1` 接管。同时最多两部手机，429 `too_many` |
+| `POST /r/instances/{i}/input` | `{"type":"tap","x","y","layout"}`、`{"type":"swipe","x","y","to_x","to_y","ms","layout"}`、`{"type":"key","key":"back\|home\|recents"}`、`{"type":"text","text"}`（最多 2000 字）。坐标是画面上的比例（0–1）。每台手机每秒最多 20 次 |
 
 - `start`、`stop`、`cancel`、`input` 和 `take=1` 要「可操作」，否则 403 `view_only`。前三个没有选项，请求体可以不带。
 - `state`：`on`、`off`、`boot`、`grace`（3 秒后关机）、`stop`、`create`、`fail`、`half`（新建未完成）、`blocked`（要到电脑上处理）。`progress` 是 `{"step","share","left_s"}`，不知道的省略；`step` 是 `boot1`–`boot3`、`new1`–`new4`。
 - `no_text`：运行中的实例不能打字时才有，值就是打字会得到的错误码：`ime_window`（在电脑上开着窗口）或 `ime_unavailable`（安卓 14）。没有它不保证能打：宿主输入法有没有响应，要到打字时才知道。
 - 画面流是 `application/octet-stream`，一条接一条：4 字节大端长度（只算内容）、1 字节种类、内容。种类 `1` 是 `{"w","h"}`，`2` 是一帧 JPEG，`3` 是 `{"why":"taken\|off\|removed\|lost"}`（之后断开），`0` 是保活。画面没变就不发。
+- 手机要点击或滑动，请以 `layout=1` 打开画面流。种类 `1` 会多带一个 `layout` 字符串，布局变了即使宽高相同也会重发。收到后暂停触摸，等对应 JPEG 画完再用该标识。方向待确认时标识为空。应用启动期间临时转屏时，已有画面的流会等到转屏结束再更新。普通换帧沿用标识，转屏、重连或接管后旧标识失效。点击和滑动缺少有效标识时回 409 `stale_screen`，不要重放。旧页面需刷新，旧服务端仍可看画面。
 - 打字走宿主输入法，先核对对面真是它才发。实例在电脑上开着窗口时输入法被窗口占着，回 409 `ime_window`。没有点中输入框是 409 `no_field`。用不了宿主输入法是 409 `ime_unavailable`。
 - 其他错误码：400 `bad_request`，403 `forbidden`，404 `not_found`，409 `off`（实例没在运行）、`busy`、`blocked`，429 `slow_down`，500 `internal`。
 - 手机的名字和地址只写进这台电脑的日志，问题包里会去掉。码、钥匙、画面和打的字都不记。

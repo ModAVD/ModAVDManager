@@ -5,6 +5,21 @@
   document.documentElement.classList.add('wails-window');
 
   const post = (message) => webview.postMessage(message);
+  let archivePick;
+  // The native file picker gives us a path, not a File blob. Edge falls back to pasting a path in the form.
+  window.modavdChooseInstanceArchive = (mode) => {
+    if (archivePick || (mode !== 'open' && mode !== 'save')) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      archivePick = resolve;
+      try { post(`modavd:instance-archive:${mode}`); }
+      catch { archivePick = null; resolve({ failed: true }); }
+    });
+  };
+  addEventListener('modavd-instance-archive-path', (e) => {
+    const resolve = archivePick;
+    archivePick = null;
+    resolve?.(e.detail);
+  });
   const controls = () => document.getElementById('windowControls');
   const regionFor = (element, kind, scale) => {
     const rect = element.getBoundingClientRect();

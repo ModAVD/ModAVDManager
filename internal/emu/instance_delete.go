@@ -12,6 +12,7 @@ import (
 	"modavd/internal/appicons"
 	"modavd/internal/avd"
 	"modavd/internal/diagnostics"
+	"modavd/internal/emu/instancearchive"
 	"modavd/internal/emu/provision"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -109,6 +110,10 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 			strings.Join(leftovers, "、"))
 	}
 	if err := m.prepareDiagnosticDelete(ctx, i); err != nil {
+		unlock()
+		return nil, err
+	}
+	if err := instancearchive.ClearInterrupted(avd.Dir(m.Root, i)); err != nil {
 		unlock()
 		return nil, err
 	}
@@ -223,7 +228,11 @@ func (m *Manager) removeInstanceFile(i int, path string) {
 	}
 	// Linux permits unlinking an open lock, splitting a waiting writer and a new
 	// caller onto two inodes. Keep these fixed per-index lock files for reuse.
-	if root.CurrentPlatform().Linux() && strings.HasSuffix(path, ".lock") {
+	// Apple Silicon uses flock too: its queued create may own the create lock
+	// before Delete's cleanup runs, so keep that fixed lock identity as well.
+	p := root.CurrentPlatform()
+	if strings.HasSuffix(path, ".lock") &&
+		(p.Linux() || p.AppleSilicon() && filepath.Base(path) == m.instanceAuxPrefix(i)+"create.lock") {
 		return
 	}
 	os.Remove(path)

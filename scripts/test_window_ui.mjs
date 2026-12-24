@@ -100,3 +100,23 @@ test('nothing is installed without the WebView2 bridge', async () => {
   assert.deepEqual(messages, []);
   assert.deepEqual(Object.keys(listeners), []);
 });
+
+test('instance archive picker keeps one native request active and returns only a selected path', async () => {
+  const { context, listeners, messages } = await loadWindowUI();
+  const choose = context.window.modavdChooseInstanceArchive;
+  const reply = listeners['window:modavd-instance-archive-path'];
+  const n = messages.length;
+  assert.equal(await choose('invalid'), null);
+  assert.equal(messages.length, n);
+  const open = choose('open');
+  assert.equal(messages.at(-1), 'modavd:instance-archive:open');
+  assert.equal(await choose('save'), null);
+  assert.equal(messages.length, n + 1);
+  reply({ detail: { path: '', failed: false } });
+  assert.equal((await open).path, '', 'cancelling the Windows dialog returns no path');
+  const save = choose('save');
+  assert.equal(messages.at(-1), 'modavd:instance-archive:save');
+  const path = 'C:\\fixture\\实例.modavd';
+  reply({ detail: { path, failed: false } });
+  assert.equal((await save).path, path);
+});

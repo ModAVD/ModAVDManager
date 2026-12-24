@@ -1,4 +1,11 @@
 {
+  "仅支持 Windows 打包版的新引擎。先正常关机，指定尚不存在的文件；不会覆盖已有文件。备份包含游戏和客体数据，可能含登录状态，请勿公开分享。": "Windows bundled Next engine only. Shut down the instance normally and choose a new file. Existing files are never overwritten. The archive contains games and guest data and may include login sessions. Keep it private.",
+  "仅支持 Windows 打包版的新引擎，目标根目录需要相同的原版系统镜像。用空闲编号导入，保持关机，不会覆盖现有实例。只导入可信来源的备份。": "Windows bundled Next engine only. The target root needs the same original system image. The import takes a free index, stays shut down and never replaces an existing instance. Only import trusted archives.",
+  "备份路径": "archive path",
+  "已导入为%s\n": "Imported as %s\n",
+  "已导出%s：%s\n": "Exported %s: %s\n",
+  "把已关机的新引擎实例导出为 .modavd 文件": "Export a shut-down Next-engine instance to a .modavd file",
+  "用 .modavd 备份导入一台新引擎实例": "Import a .modavd archive as a new Next-engine instance",
   "需要先绑定 NextDisplay 独立窗口": "Requires a configured NextDisplay window",
   "当前仅可无头启动。绑定本机窗口程序并通过签名校验后才能使用此命令。": "Only headless startup is available. This command requires a local display app with a verified signature.",
   "modavd start <i> [--window | --headless] [--timeout 300] [--launch 包名[/Activity]]": "modavd start <i> [--window | --headless] [--timeout 300] [--launch package[/Activity]]",

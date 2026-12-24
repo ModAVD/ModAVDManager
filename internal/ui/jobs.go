@@ -35,6 +35,9 @@ const (
 	kindLaunch     = "launch"
 	rootJobIndex   = -1
 
+	kindInstanceExport = "export-instance"
+	kindInstanceImport = "import-instance"
+
 	kindDiskCompact = "disk-compact"
 	kindDiskReclaim = "disk-reclaim"
 	kindAppRoot     = "app-root"
@@ -88,6 +91,10 @@ func kindLabel(kind string) string {
 		return "删除"
 	case kindClone:
 		return "复制实例"
+	case kindInstanceExport:
+		return "导出实例"
+	case kindInstanceImport:
+		return "导入实例"
 	case kindInput:
 		return "发送操作"
 	case kindWindow:
@@ -177,14 +184,15 @@ type jobView struct {
 
 // job: view is guarded by jobTable.mu; cancel and done never change.
 type job struct {
-	view          jobView
-	cancel        context.CancelCauseFunc
-	done          chan struct{} // closed when the job function returned
-	progressAt    time.Time
-	progressStage string
-	progressName  string
-	updatePhase   updateAdmission // guarded by jobTable.mu
-	createBatch   *createBatch    // set before publishing the job
+	view              jobView
+	cancel            context.CancelCauseFunc
+	done              chan struct{} // closed when the job function returned
+	progressAt        time.Time
+	progressStage     string
+	progressName      string
+	updatePhase       updateAdmission        // guarded by jobTable.mu
+	createBatch       *createBatch           // set before publishing the job
+	createReservation *emu.CreateReservation // held while queued, transferred to worker under jobs.mu
 }
 
 type updateAdmission uint8
@@ -270,6 +278,9 @@ func (t *jobTable) busyWith(kind string, i int) *job {
 }
 
 func busyError(o *job) error {
+	if o.view.Index == rootJobIndex {
+		return errs.Newf(errs.Busy, "%s还没做完（任务 %s），等它做完再试", kindLabel(o.view.Kind), o.view.ID)
+	}
 	return errs.Newf(errs.Busy, "实例 %d 正在%s（任务 %s），等它做完再试", o.view.Index, kindLabel(o.view.Kind), o.view.ID)
 }
 

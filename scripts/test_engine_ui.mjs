@@ -293,10 +293,11 @@ const UNKNOWN_CAPS = { known: false, clone: false, boot: false, resume: false, b
   guest_lib_patches: false, app_proxy: false, app_keepalive: false, diagnostics: false, gles32: false,
   disk: { info: false, compact: false, trim: false, download_disk: false, grow: false }, keymap: false };
 
-async function menu(inst, { preview = true, caps, get } = {}) {
+async function menu(inst, { preview = true, caps, get, archive = false } = {}) {
   const m = await card(inst, { preview, caps, get });
   m.S.components = { kernelsu: { install_supported: true, ready: true } };
   m.S.list.keymap_supported = true;
+  m.S.list.instance_archive_supported = archive;
   const items = m.entries();
   const labels = items.map((x) => x.label);
   return { ...m, items, labels, named: (label) => items.find((x) => x.label === label) };
@@ -845,4 +846,49 @@ test('a host with no creatable Next engine never claims the reminder even if it 
     assert.equal(migration.seen, undefined, 'the account-wide marker is not used up');
     assert.equal(m.dialogs.length, 0);
   }
+});
+
+test('only a supported Windows Next instance can export and it must be shut down', async () => {
+  const action = '导出实例';
+  assert.equal((await menu({ engine: 'next' }, { caps: NEXT_CAPS })).named(action), undefined);
+  assert.equal((await menu({ engine: 'classic' }, { archive: true })).named(action), undefined);
+  assert.equal((await menu({ engine: 'next', status: 'online', running: true }, { archive: true, caps: NEXT_CAPS })).named(action).disabled, true);
+  assert.equal((await menu({ engine: 'next', status: 'create_failed', initialized: false }, { archive: true, caps: NEXT_CAPS })).named(action).disabled, true);
+  assert.equal((await menu({ engine: 'next' }, { archive: true, caps: NEXT_CAPS })).named(action).disabled, false);
+});
+
+test('the instance restore form does not upload files or start a job until confirmed', async () => {
+  const posts = [], picked = [];
+  let ctl;
+  let selected = '';
+  const m = await load('instance-archive.js', {
+    'api.js': { api: { post: async (path, body) => {
+      posts.push([path, plain(body)]);
+      return { id: 'j1', state: 'running', index: -1, kind: 'import-instance' };
+    } } },
+    'dom.js': dom,
+    'ui.js': { openDialog: (options) => (ctl = { options, close: () => { ctl.closed = true; } }), toast: noop, toastError: noop },
+    'zoom.js': zoomStub(),
+    'panels.js': { openActivity: noop, runCheck: noop },
+  }, { window: { modavdChooseInstanceArchive: async (mode) => { picked.push(mode); return { path: selected }; } } });
+  m.S.info = { root: { instance_archive_supported: true } };
+  m.mod.openInstanceArchive();
+  const path = ctl.options.body.querySelector('#archive-path');
+  const title = ctl.options.body.querySelector('#archive-title');
+  const choice = all(ctl.options.body).find((x) => x.tagName === 'BUTTON' && x.textContent === '选择备份文件…');
+  await choice.dispatch('click');
+  assert.equal(path.value, '');
+  assert.deepEqual(posts, []);
+  await ctl.options.onSubmit();
+  assert.deepEqual(posts, []);
+  selected = 'C:\\fixture\\备份.MODAVD';
+  await choice.dispatch('click');
+  assert.equal(path.value, selected);
+  assert.deepEqual(picked, ['open', 'open']);
+  assert.deepEqual(posts, []);
+  path.value = '"' + path.value + '"'; // Explorer Copy as path
+  title.value = '测试副本';
+  await ctl.options.onSubmit();
+  assert.deepEqual(posts, [['/api/instances/import', { path: selected, title: '测试副本' }]]);
+  assert.equal(ctl.closed, true);
 });

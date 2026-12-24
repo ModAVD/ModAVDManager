@@ -34,7 +34,7 @@ async function readFrame(res, room) {
   return room;
 }
 
-// livePicture(i, changed): {el, state, run(on), retry(), tap(e), close()}. changed() is called when state is another one:
+// livePicture(i, changed): {el, state, run(on), retry(), press(e), tap(e), close()}. changed() is called when state is another one:
 // {drawn: a picture of now is in el, fails: how often in a row it could not be read, error: why, width, height: the
 // screen's, in its own pixels}. Turned off, el is hidden and keeps the last picture.
 export function livePicture(i, changed) {
@@ -46,6 +46,8 @@ export function livePicture(i, changed) {
   let timer = 0;
   let pending = null;
   let frame = ''; // what the server called the last one: it answers 204 while it is still that
+  let layout = ''; // belongs to the picture already painted
+  let pressed = null;
   // When the current poll was meant to start. Pacing from it rather than from when the frame finished keeps the rate even
   // when the system rounds each timer up to its tick.
   let due = 0;
@@ -107,6 +109,7 @@ export function livePicture(i, changed) {
       if (res.status !== 204) {
         size = await show(res, signal);
         frame = res.headers.get('X-Shot-Frame') || '';
+        layout = res.headers.get('X-Shot-Layout') || '';
       }
       signal.throwIfAborted();
       const now = performance.now();
@@ -117,6 +120,8 @@ export function livePicture(i, changed) {
     } catch (e) {
       if (mine.signal.aborted) return; // turned off, or the window is hidden
       frame = '';
+      layout = '';
+      pressed = null;
       due = 0;
       if (e.status === 409) { // it has just gone down: the list will say so
         wait = 500;
@@ -135,6 +140,8 @@ export function livePicture(i, changed) {
   }
 
   const stop = () => {
+    frame = layout = '';
+    pressed = null;
     clearTimeout(timer);
     pending?.abort();
     pending = null;
@@ -171,7 +178,21 @@ export function livePicture(i, changed) {
     },
     // where in the screen's own pixels a click was, as POST input takes it; null beside the picture. The size is that of
     // the frame: the configuration may describe the next boot already.
-    tap: (e) => (state.drawn ? displayTap(el.getBoundingClientRect(), state.width, state.height, e.clientX, e.clientY) : null),
+    press(e) {
+      pressed = null;
+      if (!raw || !layout || !state.drawn || e.button !== 0) return;
+      const box = el.getBoundingClientRect();
+      if (displayTap(box, state.width, state.height, e.clientX, e.clientY)) pressed = { layout, box };
+    },
+    tap(e) {
+      const down = pressed;
+      pressed = null;
+      if (!state.drawn || (raw && (!down || down.layout !== layout))) return null;
+      const box = el.getBoundingClientRect();
+      if (raw && ['left', 'top', 'width', 'height'].some((key) => box[key] !== down.box[key])) return null;
+      const tap = displayTap(box, state.width, state.height, e.clientX, e.clientY);
+      return tap && raw ? { ...tap, layout } : tap;
+    },
     close() {
       this.run(false);
       el.remove();
