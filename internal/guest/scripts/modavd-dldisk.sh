@@ -72,7 +72,9 @@ TICK=3
 MAX_FAILS=3
 OLD_DISK_BUSY="the old disk is still busy, downloads stay in the plain folder"
 
-say() { echo "$TAG: $*"; /system/bin/log -t $TAG "$*" 2>/dev/null; }
+# In a subshell: a shell may keep a message that it could not write (nobody reads any more, see the trap below) and put
+# it into the output of the next $(...).
+say() { (echo "$TAG: $*"); /system/bin/log -t $TAG "$*" 2>/dev/null; }
 
 # note <package> <text>: say it when it changes; status prints the latest
 note() {
