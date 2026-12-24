@@ -159,8 +159,43 @@ func planOf(v *jsonord.Value) rootPlan {
 	return rootPlan{strList(o.Get("replace")), strList(o.Get("delete")), strList(o.Get("created"))}
 }
 
+// communityComponents are the manifest components of the community managers that packages used to register. Newer
+// packages no longer do (ModAVD/ModAVD#781), and an update must not remove the ones already in the root.
+var communityComponents = []string{"community_nuxtui", "community_flutter"}
+
+// communityFiles is every file the old manifest's community manager components registered, lower-cased for the
+// case-insensitive path comparison planRootFiles already uses. An entry counts only when it matches the manifest's
+// own files entry (size and SHA-256), as the packaging check requires. A missing or malformed component adds
+// nothing: such a manifest plans exactly as before.
+func communityFiles(m *jsonord.Obj, files map[string]fileSpec) map[string]bool {
+	kept := map[string]bool{}
+	components := m.Get("components")
+	if components.Kind() != jsonord.Object {
+		return kept
+	}
+	listed := map[string]fileSpec{}
+	for rel, spec := range files {
+		listed[strings.ToLower(rel)] = spec
+	}
+	for _, name := range communityComponents {
+		registered, err := manifestFiles(components.Obj().Get(name).Obj())
+		if err != nil {
+			continue
+		}
+		for rel, spec := range registered {
+			key := strings.ToLower(rel)
+			if own, ok := listed[key]; ok && own == spec {
+				kept[key] = true
+			}
+		}
+	}
+	return kept
+}
+
 // planRootFiles is AUTO-MAS plan_root_files: replace = every file left in pkg\; delete = files of the current root
 // manifest (but sdk\emulator) that the new package lacks; created = replaced files the root does not have yet.
+// Files registered by a community manager component are not deleted when the new package lacks them:
+// packages stopped carrying those managers, and someone may be using the one in this root (ModAVD/ModAVD#781). A path the new package has is still replaced like any other.
 func (l layout) planRootFiles() (rootPlan, error) {
 	var p rootPlan
 	if err := walkFiles(l.pkg(), func(rel string, _ os.FileInfo) { p.replace = append(p.replace, rel) }); err != nil && !os.IsNotExist(err) {
@@ -176,6 +211,7 @@ func (l layout) planRootFiles() (rootPlan, error) {
 	}
 	if m, ok := readManifest(filepath.Join(l.root, manifestName)); ok {
 		if files, err := manifestFiles(m); err == nil {
+			community := communityFiles(m, files)
 			old := []string{manifestName}
 			for rel := range files {
 				if !strings.HasPrefix(strings.ToLower(rel), "sdk/emulator/") {
@@ -183,7 +219,7 @@ func (l layout) planRootFiles() (rootPlan, error) {
 				}
 			}
 			for _, rel := range old {
-				if !newKeys[strings.ToLower(rel)] && isFile(l.at(rel)) {
+				if !newKeys[strings.ToLower(rel)] && !community[strings.ToLower(rel)] && isFile(l.at(rel)) {
 					p.delete = append(p.delete, rel)
 				}
 			}

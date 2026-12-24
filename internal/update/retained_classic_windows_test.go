@@ -415,6 +415,9 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	previousIDs := copiedRetentionIDs(t, source.l, l)
+	if copied.ReportVersionText() != "0.37.0" || read(t, copied, emulatorPrefix+retainedClassicFile) != string(previousReceipt) {
+		t.Fatal("reading the package version for feedback changed a copied receipt")
+	}
 
 	// The production update lock and phase both independently bar writes.
 	lock, ok, err := host.TryLock(root.UpdateLockPath(dest))
@@ -1003,5 +1006,34 @@ func TestClassicRetentionFirstNonCoreDamageIsDetectedAtInstall(t *testing.T) {
 	}
 	if err := u.l.checkStaged(u.l.readState()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRetainClassicWithMovedNextRegistration(t *testing.T) {
+	u := e33Updater(t)
+	const i = 6
+	nextInstance(t, u.Root, i)
+	path := avd.IniPath(u.Root, i)
+	oldDir := filepath.Join(t.TempDir(), "old", root.AvdDir, "mas_6.avd")
+	reg, err := avd.ReadIni(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.Set("path", oldDir)
+	if err := avd.WriteIni(path, reg); err != nil {
+		t.Fatal(err)
+	}
+	if u.needsRetainedClassic() {
+		t.Fatal("an unambiguously relocated Next instance must not require Classic")
+	}
+	reg, err = avd.ReadIni(path)
+	if err != nil || reg.Value("path") != oldDir {
+		t.Fatalf("retention check must not rewrite a registration: %+v %v", reg, err)
+	}
+	if err := os.MkdirAll(oldDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if !u.needsRetainedClassic() {
+		t.Fatal("an existing old path is ambiguous: preserve Classic")
 	}
 }

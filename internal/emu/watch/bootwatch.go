@@ -28,7 +28,7 @@ import (
 // BootWatchArg is the hidden subcommand both executables route to RunBootWatch.
 const BootWatchArg = "__bootwatch"
 
-// OverlayOnlyArg restricts the boot watch to overlay mark recovery for Next instances.
+// OverlayOnlyArg skips guest and ADB monitoring for the packaged launcher.
 const OverlayOnlyArg = "--overlay-only"
 
 // Interval controls how often the boot watch checks guest boot_id; tests replace it.
@@ -126,12 +126,15 @@ var Argv = func(rootDir string, i int, q host.Process) ([]string, error) {
 
 // StartBootWatch spawns the detached boot watch for qemu q unless one already holds the watch lock.
 func (s *Service) StartBootWatch(i int, q host.Process, kind engine.Kind) {
-	if s.lockHeld(i, "watch") {
+	// The detached helper reopens a portable root by path. It cannot
+	// authenticate or retain a native workspace's leased program binding.
+	if s.Root.WorkspaceID() != "" || s.lockHeld(i, "watch") {
 		return
 	}
+	overlayOnly := kind.Runtime().Setup == engine.SetupModules
 	argv, err := Argv(s.Root.Dir, i, q)
 	if err == nil {
-		if kind == engine.Next {
+		if overlayOnly {
 			argv = append(argv, OverlayOnlyArg)
 		}
 		logPath := filepath.Join(s.Root.LogsDir(), LogName)
@@ -142,7 +145,7 @@ func (s *Service) StartBootWatch(i int, q host.Process, kind engine.Kind) {
 			return
 		}
 	}
-	if kind == engine.Next {
+	if overlayOnly {
 		s.log().Warnf("实例 %d 遮罩恢复守护没起来，开机遮罩不会禁用窗口: %v", i, err)
 		return
 	}

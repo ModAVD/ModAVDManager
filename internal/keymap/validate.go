@@ -17,7 +17,7 @@ var (
 )
 
 func (d Document) validate() error {
-	if d.SchemaVersion != SchemaVersion {
+	if d.SchemaVersion != SchemaVersion && d.SchemaVersion != MacroVersion {
 		return invalid("schemaVersion", "不支持此按键映射格式版本")
 	}
 	if d.Revision < 0 || d.Revision > MaxRevision {
@@ -29,6 +29,12 @@ func (d Document) validate() error {
 	if err := validateProfiles(d.Profiles, true); err != nil {
 		return err
 	}
+	if n := d.V1BackupRevision; n != nil && (d.SchemaVersion != MacroVersion || *n < 0 || *n >= d.Revision) {
+		return invalid("v1BackupRevision", "升级前的方案版本无效")
+	}
+	if err := validateLibrary(d.SchemaVersion, d.Macros, d.Profiles, true); err != nil {
+		return err
+	}
 	if backup := d.ReplacementBackup; backup != nil {
 		if backup.ReplacedRevision <= 0 || backup.ReplacedRevision != d.Revision ||
 			findProfile(d.Profiles, backup.Profile.ID) < 0 {
@@ -38,7 +44,17 @@ func (d Document) validate() error {
 			d.ActiveProfileID != "" || backup.Enabled == nil) {
 			return invalid("replacementBackup", "备份的原选中方案不匹配")
 		}
-		if err := validateProfiles([]Profile{backup.Profile}, false); err != nil {
+		keep := len(d.Macros) - len(backup.AddedMacroIDs)
+		if keep < 0 || d.SchemaVersion == SchemaVersion && backup.AddedMacroIDs != nil {
+			return invalid("replacementBackup", "备份方案无效")
+		}
+		for i, id := range backup.AddedMacroIDs {
+			if d.Macros[keep+i].ID != id {
+				return invalid("replacementBackup", "备份方案无效")
+			}
+		}
+		if err := validateProfiles([]Profile{backup.Profile}, false); err != nil ||
+			validateReferences([]Profile{backup.Profile}, d.Macros[:keep]) != nil {
 			return invalid("replacementBackup", "备份方案无效")
 		}
 	}
@@ -152,6 +168,9 @@ const (
 )
 
 func (a Action) validate(field string, v Viewport) error {
+	if a.Type != "macroRef" && a.MacroID != "" {
+		return invalid(field+".macroId", "只有宏绑定可以指定宏")
+	}
 	if a.Type != "sequence" && a.Steps != nil {
 		return invalid(field+".steps", "只有连续点按支持步骤")
 	}
@@ -159,6 +178,11 @@ func (a Action) validate(field string, v Viewport) error {
 		return invalid(field+".mode", "只有客体键动作能指定按松方式")
 	}
 	switch a.Type {
+	case "macroRef":
+		if !idPattern.MatchString(a.MacroID) || a.Point != nil || a.From != nil || a.To != nil || a.Center != nil ||
+			a.Radius != 0 || a.DurationMS != 0 || a.Key != "" {
+			return invalid(field, "宏绑定只能指定有效的宏标识")
+		}
 	case "guestKey":
 		if a.Key != guestKeyEscape || (a.Mode != "hold" && a.Mode != "pulse") || a.Point != nil || a.Center != nil || a.From != nil || a.To != nil || a.Radius != 0 || a.DurationMS != 0 {
 			return invalid(field, "客体键只支持 ESCAPE 标识及按住或短按模式")
@@ -271,6 +295,9 @@ func reserved(code string, mods int) bool {
 }
 
 func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
+	if action == "macroRef" && t.Type != "button" {
+		return nil, invalid(field, "宏需要按键或鼠标按钮触发")
+	}
 	if action == "guestKey" && (t.Type != "button" || t.Device != "keyboard" || len(t.Modifiers) != 0 || !(t.Code == "Space" || strings.HasPrefix(t.Code, "Key") || strings.HasPrefix(t.Code, "Digit"))) {
 		return nil, invalid(field, "客体键需要普通字母、数字或空格单键")
 	}
@@ -353,6 +380,8 @@ func (a *Action) UnmarshalJSON(data []byte) error {
 	}
 	fields := []string{}
 	switch a.Type {
+	case "macroRef":
+		fields = []string{"macroId"}
 	case "tap":
 		fields = []string{"point", "durationMs"}
 	case "hold":

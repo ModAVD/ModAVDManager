@@ -103,3 +103,27 @@ func TestLinuxBrowserRequiresPrivateLocalState(t *testing.T) {
 		t.Fatal("accepted a non-loopback login")
 	}
 }
+
+func TestLinuxWindowModes(t *testing.T) {
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "wayland-test")
+	for _, tc := range []struct {
+		args    []string
+		desktop bool
+	}{
+		{nil, newDesktop != nil},
+		{[]string{"--browser"}, false},
+		{[]string{"--no-window"}, false},
+		{[]string{"--browser", "--no-window"}, false},
+	} {
+		var out reported
+		a, _, ok := parseArgs(tc.args, out.report)
+		if !ok || useDesktop(a.noWindow, a.browser) != tc.desktop {
+			t.Errorf("mode %v, parsed %+v, reports %v", tc.args, a, out.msgs)
+		}
+	}
+	t.Setenv("WAYLAND_DISPLAY", "")
+	if useDesktop(false, false) {
+		t.Fatal("headless manager requested a desktop window")
+	}
+}

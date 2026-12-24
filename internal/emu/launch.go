@@ -7,6 +7,7 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/ksu"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,6 +54,9 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	if err := m.prepareBridgeBackings(ctx, inst); err != nil {
+		if errs.CodeOf(err) == errs.PrecheckFailed && errs.BootResultOf(err) == "" {
+			return nil, errs.WithBootResult(err, errs.BootResultPrecheckDiskBacking)
+		}
 		return nil, err
 	}
 	if missing := precheck.MissingFor(m.Root, k); len(missing) > 0 {
@@ -70,6 +74,16 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return m.launchDiskItem(inst, spec)
 	}); err != nil {
 		return nil, err
+	}
+	if k == engine.Next {
+		if err := m.prepareNextKeyDisk(ctx, inst, spec, false); err != nil {
+			return nil, err
+		}
+	}
+	if repaired, err := avd.RepairMovedRegistration(m.Root, i); err != nil {
+		return nil, errs.Wrap(errs.CodeOf(err), err, fmt.Sprintf("无法检查或更新实例 %d 的登记路径：%v", i, err))
+	} else if repaired {
+		m.Log.Infof("根目录已移动，实例 %d 的登记路径已更新为 %s", i, inst.Dir)
 	}
 	// Classic grows its own image at launch. Next only reads the size on first creation;
 	// an existing disk needs a checked offline rewrite before handing it to the launcher.
@@ -97,7 +111,40 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
-	return m.launchPlanFor(ctx, inst, settings, memoryMB, window, kernelSURamdisk...)
+	plan, err := m.launchPlanFor(ctx, inst, settings, memoryMB, window, kernelSURamdisk...)
+	if err != nil {
+		return nil, err
+	}
+	if k == engine.Next {
+		plan, err = m.applyDataEncryptionSystemImage(ctx, inst, plan)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return plan, nil
+}
+
+// applyDataEncryptionSystemImage is the guarded launch boundary for the
+// plaintext mode. A preparation error must abort the launch; never fall back
+// to the stock image, which would silently re-enable encryption.
+func (m *Manager) applyDataEncryptionSystemImage(ctx context.Context, inst *avd.Instance, plan *launchPlan) (*launchPlan, error) {
+	systemImage, err := m.dataEncryptionSystemImage(ctx, inst)
+	if err != nil {
+		return nil, err
+	}
+	if systemImage != "" {
+		// The Next launcher consumes a raw full system image. This is inserted
+		// only for dataEncryption=none; encrypted instances use the stock image.
+		plan.args = dataEncryptionLauncherArgs(plan.args, systemImage)
+	}
+	return plan, nil
+}
+
+func dataEncryptionLauncherArgs(args []string, systemImage string) []string {
+	if systemImage == "" {
+		return args
+	}
+	return insertLauncherArgs(args, "-system", systemImage)
 }
 
 // launchPlanFor is the rest of prepareLaunch, once the checks passed: the instance's ports in the root's plan (free?),
@@ -120,7 +167,8 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	var ramdisk, serviceID string
 	var nextServices *nextServiceExpect
-	if inst.NextPlay() {
+	modules := spec.Setup == engine.SetupModules && inst.NextPlay()
+	if modules {
 		profile, err := m.readNextServices(i)
 		if err != nil {
 			return nil, err
@@ -134,7 +182,24 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
-	if inst.NextPlay() && settings.NextKernelSU != "off" {
+	linker := launchWithLinker(inst, settings)
+	if settings.NextLinkerAlias && !linker && spec.Process == engine.LinuxNextProcess {
+		m.Log.Warnf("实例 %d 已跳过 linker64 符号别名，需要 API 37 x86_64 Play 镜像并明确设置 next_kernelsu = \"on\"", i)
+	}
+	translator := translatorPlanOf(ctx)
+	if translator != nil && translator.err != nil {
+		return nil, translator.err
+	}
+	digitalis := launchWithDigitalis(inst, settings)
+	if !digitalis && settings.NextTranslator == "digitalis" && spec.Process == engine.LinuxNextProcess {
+		m.Log.Warnf("实例 %d 未启用 Digitalis，请使用 Google Play 镜像并在 modavd.toml 中显式开启 KernelSU", i)
+	}
+	if digitalis {
+		if err := ksu.CheckDigitalis(m.Root.EngineEmulatorDir()); err != nil {
+			return nil, errs.Wrap(errs.NotReady, err, "Digitalis 组件校验失败："+err.Error()).WithAdvice(digitalisAdvice)
+		}
+	}
+	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) || digitalis || linker {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
 			return nil, err
@@ -168,6 +233,14 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o := presentation.ArgsOptions
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
+	o.NextDeviceProfile = inst.DeviceProfile()
+	o.NextLinkerAlias = linker
+	if digitalis {
+		o.NextDigitalis = ksu.DigitalisDigest
+	} else if translator != nil && translator.component != nil {
+		o.NextDigitalis = translator.component.Digest
+	}
+	o.NextHostComposerOff = settings.NextHostComposer == "off"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
 	o.NextBalloon = m.nextBalloonEnabled(settings, ramdisk)
 	if o.NextBalloon {
@@ -175,6 +248,8 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	} else {
 		span.End("omitted")
 	}
+	o.NextMinitouch = m.nextMinitouchEnabled(modules, settings, ramdisk)
+	o.NextWiFi = m.nextWiFiEnabled(modules, settings, ramdisk)
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
 		return nil, err
@@ -210,6 +285,17 @@ func (m *Manager) nextBalloonEnabled(settings instsettings.Settings, ramdisk str
 	return ramdisk != "" && settings.NextBalloon == "on" && m.Root.NextBalloonSupported()
 }
 
+// Only the Play KernelSU modavd module loads the scoped touch SELinux policy
+// and relabels the primary touchscreen node during post-fs-data.
+func (m *Manager) nextMinitouchEnabled(modules bool, settings instsettings.Settings, ramdisk string) bool {
+	return modules && ramdisk != "" && settings.NextKernelSU != "off" && settings.NextMinitouch == "on"
+}
+
+// Only the Play KernelSU modavd module makes wlan0 from the second NIC.
+func (m *Manager) nextWiFiEnabled(modules bool, settings instsettings.Settings, ramdisk string) bool {
+	return modules && ramdisk != "" && settings.NextKernelSU != "off" && settings.NextWiFi == "on"
+}
+
 func insertLauncherArgs(args []string, extra ...string) []string {
 	if at := slices.Index(args, "-qemu"); at >= 0 {
 		return slices.Insert(args, at, extra...)
@@ -228,7 +314,7 @@ func (m *Manager) qemuPassthroughArgs(k engine.Kind, inst *avd.Instance, setting
 }
 
 // launchArgsFor is the per-engine dispatcher: the classic branch calls
-// hostlaunch.ClassicArgs unchanged, the new engine builds its list in launch_next.go.
+// hostlaunch.SDKArgs for SDK runtimes and hostlaunch.NextArgs for bundled Next.
 // k comes from strictEngine; opsFor still keeps its nil check for the day a
 // known engine has no ops yet.
 func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {
@@ -245,6 +331,9 @@ func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o h
 // startEmulator binds the private ADB environment and existing runner to this launch.
 func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, newStop func() bool,
 	spawn func(string, []string, host.StartOptions) (host.Process, error)) (host.Process, error) {
+	if plan.engine.Runtime().Process == engine.DarwinNextProcess {
+		spawn = m.macNextSpawn(ctx, i, m.admitMacNext, spawn)
+	}
 	return hostlaunch.Spawn(ctx, m.Root, i, hostlaunch.SpawnPlan{
 		Engine: plan.engine, Args: plan.args, Env: plan.env, LogPath: plan.logPath,
 	}, hostlaunch.SpawnEffects{

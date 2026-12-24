@@ -118,6 +118,11 @@ func TestCapabilitySourceAfterSDKChange(t *testing.T) {
 
 func TestDraftRechecksSourceAndWindow(t *testing.T) {
 	r := keymapRoot(t)
+	// Exercise the offline SDK in this fixture even when a live emulator
+	// outside it makes process ownership ambiguous.
+	previous := snapshotForKeymap
+	t.Cleanup(func() { snapshotForKeymap = previous })
+	snapshotForKeymap = func(*root.Root, int) keymapSnapshot { return keymapSnapshot{} }
 	qemu := filepath.Join(r.RuntimeSDK(), "emulator", "qemu", "windows-x86_64", "qemu-system-x86_64.exe")
 	if err := os.MkdirAll(filepath.Dir(qemu), 0700); err != nil {
 		t.Fatal(err)
@@ -520,7 +525,7 @@ func TestKeymapCapabilitiesThroughEngine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	snapshot.windowProtocol = func(pid uint32) bool { return pid == window.PID }
+	snapshot.windowProtocol = func(pid, epoch uint32) bool { return pid == window.PID && epoch == 0 }
 	snapshot.findProcess = func(pid uint32) (host.Process, bool) { return window, pid == window.PID }
 	for _, tc := range []struct {
 		name, field             string
@@ -543,7 +548,7 @@ func TestKeymapCapabilitiesThroughEngine(t *testing.T) {
 			})
 			s := snapshot
 			if !tc.property {
-				s.windowProtocol = func(uint32) bool { return false }
+				s.windowProtocol = func(uint32, uint32) bool { return false }
 			}
 			p, caps := capabilitiesForSnapshot(r, 1, s)
 			wantSource := "unknown"
@@ -606,6 +611,72 @@ func TestKeymapCapabilitiesThroughEngine(t *testing.T) {
 	}
 }
 
+func TestNextVendorPreviewKeepsEscapeOutOfDirectImport(t *testing.T) {
+	r := keymapRoot(t)
+	if err := os.WriteFile(r.MetadataPath(), []byte(`{"instances":{"1":{"engine":"next"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	previous := snapshotForKeymap
+	t.Cleanup(func() { snapshotForKeymap = previous })
+	input := escapeFixture(t, escapeCurve, escapeMacro)
+	preview := func(data []byte, reviewed string) (VendorPreview, error) {
+		return (VendorSelection{}).PreviewForInstance(bytes.NewReader(data), draftOptions(), r, 1, reviewed != "", reviewed)
+	}
+	openKeymapWindow(t, r, 10, false)
+	unverified, err := preview(input, "")
+	if err != nil || len(unverified.Rows) != 11 || unverified.Rows[10].Reason != VendorRuntimeCapabilityRequired ||
+		unverified.Rows[10].Rewrite != nil || unverified.DraftHash != "" {
+		t.Fatalf("unverified target: %+v, %v", unverified, err)
+	}
+	openKeymapWindow(t, r, 11, true)
+	p, err := preview(input, "")
+	if err != nil || len(p.Rows) != 11 || p.Candidate == nil || p.CandidateHash == "" {
+		t.Fatalf("targeted preview: %+v, %v", p, err)
+	}
+	pulse := p.Rows[10]
+	if pulse.Supported || pulse.Reason != "incompatible_key_output" || pulse.Rewrite == nil ||
+		pulse.Rewrite.Mode != "pulse" || p.Rows[9].Rewrite == nil || p.Rows[9].Rewrite.Mode != "hold" {
+		t.Fatalf("Next translates Esc to Back: raw=%+v, pulse=%+v", p.Rows[9], pulse)
+	}
+	if _, err := p.DraftExchange(p.DraftHash, []int{11}, false); err == nil {
+		t.Fatal("omitted rows accepted without confirmation")
+	}
+	modified, err := p.DraftExchange(p.DraftHash, []int{11}, true)
+	if err != nil || len(modified.Profiles[0].Bindings) != 4 || modified.Profiles[0].Bindings[3].Action.Mode != "pulse" {
+		t.Fatalf("explicit rewrite: %+v, %v", modified, err)
+	}
+	for _, stale := range []struct {
+		source []byte
+		hash   string
+	}{
+		{input, unverified.CandidateHash},
+		{bytes.Replace(input, []byte("300 140"), []byte("301 140"), 1), p.CandidateHash},
+	} {
+		if _, err := preview(stale.source, stale.hash); errs.CodeOf(err) != errs.Busy {
+			t.Fatalf("stale review accepted: %v", err)
+		}
+	}
+	final, err := preview(input, p.CandidateHash)
+	if err != nil || final.Rows[10].Supported || final.Rows[10].Rewrite != nil {
+		t.Fatalf("recheck: %+v, %v", final, err)
+	}
+	direct, err := final.Importable(true)
+	if err != nil || len(direct.Profiles[0].Bindings) != 3 || requiresGuestKey(direct.Profiles[0]) {
+		t.Fatalf("direct import: %+v, %v", direct, err)
+	}
+	if _, err := Import(t.Context(), r, 1, 0, direct); err != nil {
+		t.Fatal(err)
+	}
+	openKeymapWindow(t, r, 12, true)
+	if _, err := preview(input, p.CandidateHash); errs.CodeOf(err) != errs.Busy {
+		t.Fatalf("new window accepted stale preview: %v", err)
+	}
+	reopened, err := preview(input, "")
+	if err != nil || reopened.DraftHash == "" || reopened.DraftHash == p.DraftHash {
+		t.Fatalf("new window did not invalidate draft: %v", err)
+	}
+}
+
 func TestNextEscapeLaunchRequiresNextEvidence(t *testing.T) {
 	r := keymapRoot(t)
 	const index = 1
@@ -633,16 +704,15 @@ func TestNextEscapeLaunchRequiresNextEvidence(t *testing.T) {
 		name   string
 		doc    Document
 		attach bool
-		code   string
 	}{
-		{"empty scheme allows handshake", emptyDocument(), true, ""},
+		{"empty scheme allows handshake", emptyDocument(), true},
 		{"ordinary tap allows handshake", func() Document {
 			d := escapeDocument()
 			d.Profiles[0].Bindings[0].Action = Action{Type: "tap", Point: []float64{0.25, 0.75}, DurationMS: 60}
 			return d
-		}(), true, ""},
-		{"disabled Esc selection omitted", func() Document { d := escapeDocument(); d.Enabled = false; return d }(), false, ""},
-		{"enabled Esc not assumed", escapeDocument(), false, errs.NotReady},
+		}(), true},
+		{"disabled Esc selection omitted", func() Document { d := escapeDocument(); d.Enabled = false; return d }(), false},
+		{"enabled Esc requires pairing", escapeDocument(), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := Path(r, index)
@@ -654,8 +724,8 @@ func TestNextEscapeLaunchRequiresNextEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			attach, err := CheckNextLaunch(r, index)
-			if attach != tc.attach || (tc.code == "" && err != nil) || (tc.code != "" && errs.CodeOf(err) != tc.code) {
-				t.Fatalf("Next attach=%t err=%v, want attach=%t code=%q", attach, err, tc.attach, tc.code)
+			if attach != tc.attach || err != nil {
+				t.Fatalf("Next attach=%t err=%v, want legacy attach=%t", attach, err, tc.attach)
 			}
 			after, err := os.ReadFile(path)
 			if err != nil || !bytes.Equal(before, after) {

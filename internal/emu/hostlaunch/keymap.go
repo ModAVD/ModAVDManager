@@ -1,6 +1,7 @@
 package hostlaunch
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"os"
 	"strconv"
@@ -8,6 +9,28 @@ import (
 	"modavd/internal/keymap"
 	"modavd/internal/root"
 )
+
+// NextKeymapEnv is separate from the legacy variables. Older Fishtank
+// versions must not see a selected guest key in MODAVD_KEYMAP_DOCUMENT.
+func NextKeymapEnv(r *root.Root, index int, legacy bool) ([]string, string) {
+	env := KeymapEnv(r, index, legacy)
+	exe, err := os.Executable()
+	if err != nil || !root.CurrentPlatform().Windows() {
+		return env, ""
+	}
+	session := rand.Text()
+	context, _ := json.Marshal(struct {
+		Protocol         int      `json:"protocol"`
+		Session          string   `json:"session"`
+		Root             string   `json:"root"`
+		Instance         int      `json:"instance"`
+		Document         string   `json:"document"`
+		CLI              string   `json:"cli"`
+		MaxSchemaVersion int      `json:"maxSchemaVersion"`
+		Features         []string `json:"features"`
+	}{1, session, r.Dir, index, keymap.Path(r, index), exe, keymap.MacroVersion, []string{keymap.PressReleaseFeature}})
+	return append(env, "MODAVD_KEYMAP_NEXT="+string(context)), session
+}
 
 // KeymapEnv binds a verified managed window to its instance's keymap.
 func KeymapEnv(r *root.Root, index int, attach bool) []string {

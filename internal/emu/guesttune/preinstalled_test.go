@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"modavd/internal/adb"
@@ -101,6 +102,80 @@ func TestNextDebloatMissing(t *testing.T) {
 	if got := nextDebloatMissing(targets, map[string]bool{"a": true, "b": true, "c": true}); len(got) != 0 {
 		t.Errorf("nothing missing: %q", got)
 	}
+}
+
+func TestNextDebloatUsesOnlyRemainingListInterval(t *testing.T) {
+	for _, work := range []time.Duration{0, time.Second, 3 * time.Second} {
+		t.Run(work.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				policy := DefaultDebloatPolicy()
+				policy.MinLines = 1
+				reads := 0
+				svc := Service{Log: logx.Nop(), Shell: func(_ context.Context, _ int, cmd string, _ time.Duration) adb.Result {
+					if cmd != listPackages {
+						t.Fatalf("unexpected command: %q", cmd)
+					}
+					reads++
+					return adb.Result{Out: "package:" + SettingsPackage}
+				}}
+				start := time.Now()
+				finish, cancel := svc.BeginNextDebloat(t.Context(), 0, policy)
+				defer cancel()
+				if reads != 1 {
+					t.Fatalf("initial reads = %d", reads)
+				}
+				time.Sleep(work) // Bluetooth setup
+				if fail := finish(); fail != "" {
+					t.Fatal(fail)
+				}
+				if got, want := time.Since(start), max(work, policy.ListInterval); reads != 2 || got != want {
+					t.Fatalf("got %d reads in %v, want 2 in %v", reads, got, want)
+				}
+			})
+		})
+	}
+}
+
+func TestNextDebloatBatchTimeoutRetriesOnlyMissing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const first, second = "com.google.android.youtube", "com.google.android.gm"
+		const disable = "pm disable-user --user 0 "
+		const verify = "pm list packages -d --user 0"
+		var calls []string
+		var disabled string
+		svc := Service{Log: logx.Nop(), Shell: func(ctx context.Context, _ int, cmd string, timeout time.Duration) adb.Result {
+			calls = append(calls, cmd)
+			switch cmd {
+			case verify:
+				return adb.Result{Out: disabled}
+			case disable + first + " ; " + disable + second:
+				disabled = "package:" + first
+				if timeout == 0 {
+					timeout = 30 * time.Second // Manager.shell default
+				}
+				select {
+				case <-time.After(timeout):
+				case <-ctx.Done():
+				}
+				return adb.Result{Code: -1, Out: "timeout"}
+			case disable + second:
+				disabled += "\npackage:" + second
+			default:
+				t.Fatalf("unexpected command: %q", cmd)
+			}
+			return adb.Result{}
+		}}
+		policy := DefaultDebloatPolicy()
+		ctx, cancel := context.WithTimeout(t.Context(), policy.Timeout)
+		defer cancel()
+		if fail := svc.disableNextPreinstalled(ctx, 0, policy, map[string]bool{first: true, second: true}); fail != "" {
+			t.Fatal(fail)
+		}
+		want := []string{verify, disable + first + " ; " + disable + second, verify, disable + second, verify}
+		if !slices.Equal(calls, want) {
+			t.Fatalf("calls = %q, want %q", calls, want)
+		}
+	})
 }
 
 func TestClassicPreinstalledPackageSet(t *testing.T) {

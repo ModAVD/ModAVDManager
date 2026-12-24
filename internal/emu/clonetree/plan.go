@@ -79,6 +79,9 @@ func (m Copier) Skips(rel string, dir bool) bool {
 	if strings.EqualFold(filepath.Ext(base), ".lock") {
 		return true
 	}
+	if strings.HasPrefix(strings.ToLower(base), disk.KeyBackupPrefix) && strings.EqualFold(filepath.Ext(base), ".bak") {
+		return true
+	}
 	if strings.Contains(strings.ToLower(base), ".modavd-") && strings.EqualFold(filepath.Ext(base), ".tmp") {
 		return true // a WriteIni temp of a writer that died
 	}

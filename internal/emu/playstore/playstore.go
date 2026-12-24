@@ -183,7 +183,7 @@ func (s *Service) Ready() error {
 		return nil
 	}
 	e := errs.Newf(errs.NotReady, "这个根目录还没有 Google Play 商店的五个文件，或者文件不全、已损坏（%s）", dir).
-		WithAdvice("先在管理器的「组件」里用「使用我自己的文件」导入；命令行是 modavd components import-playstore <文件>（不再提供下载）")
+		WithAdvice("先在管理器的「组件」里点「选择文件…」导入；命令行是 modavd components import-playstore <文件>（不再提供下载）")
 	return errs.WithDetail(e, errs.Reason, ReasonFiles)
 }
 

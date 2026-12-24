@@ -29,7 +29,8 @@ type GameImportResult struct {
 	APKBytes      int64  `json:"apk_bytes"`
 	ResourceBytes int64  `json:"resource_bytes"`
 	// The fields below are set by an import from a ModAVD instance; the
-	// external-emulator import leaves them empty.
+	// external-emulator import leaves them empty, except Incomplete and Error
+	// of the app a cancel stopped.
 	Name string `json:"name,omitempty"`
 	// APKHash: "match" (installed and the source and target hashes agree),
 	// "mismatch" (they do not) or "reused" (the same APKs were already there).
@@ -174,7 +175,20 @@ func importSize(ctx context.Context, d importDevice, files []string) (int64, err
 	for _, f := range files {
 		args = append(args, importQuote(f))
 	}
-	out, err := d.shell(ctx, "find "+strings.Join(args, " ")+" -type f -exec stat -c %s {} +")
+	// Older Android find can exceed the guest's exec argument limit with -exec {} +.
+	// Read NUL-delimited names and bound each stat invocation to 16 KiB of path bytes.
+	out, err := d.shell(ctx, "export LC_ALL=C; set -o pipefail; find "+strings.Join(args, " ")+` -type f -print0 | {
+		set --; used=0
+		while IFS= read -r -d '' p; do
+			size=$((${#p} + 1))
+			if [ "$#" -gt 0 ] && [ $((used + size)) -gt 16384 ]; then
+				stat -c %s "$@" || exit 1
+				set --; used=0
+			fi
+			set -- "$@" "$p"; used=$((used + size))
+		done
+		if [ "$#" -gt 0 ]; then stat -c %s "$@"; fi
+	}`)
 	if err != nil {
 		return 0, err // Even a failed find may have written some sizes.
 	}
@@ -395,6 +409,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 	p.attach(ctx, !reuse)
 	p.update()
 	if !reuse {
+		result.Incomplete = true // from here on the target can have a part of it
 		if err := copyAPKs(ctx, src, dst, g.Package, apks, exists, result.APKBytes, &p); err != nil {
 			return result, err
 		}
@@ -421,6 +436,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		if err := checkGuestSpace(ctx, dst, f, sizes[f]); err != nil {
 			return result, err
 		}
+		result.Incomplete = true
 		if err := copyResource(ctx, src, dst, f, sizes[f], skipped[f].n, skipped[f].example, g.Overwrite, &p); err != nil {
 			return result, errs.Newf(errs.CodeOf(err), "导入 %s 失败：%v", f, err)
 		}
@@ -429,6 +445,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		return result, errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
 	}
 	p.update()
+	result.Incomplete = false
 	return result, nil
 }
 
@@ -550,14 +567,31 @@ func (m *Service) importEach(ctx context.Context, src, dst importDevice, games [
 			}
 		}
 		r, err := importGameFunc(ctx, src, dst, g, progress)
+		if err == nil { // also when a cancel came just after it
+			m.log().Infof("已导入 %s", g.Package)
+			results = append(results, r)
+		}
 		if e := contract.CtxErr(ctx); e != nil {
-			return results, e
+			if err != nil && r.Incomplete {
+				r.Error = e.Error()
+				results = append(results, r)
+			}
+			return results, m.canceledImport(results, e)
 		}
 		if err != nil {
 			return results, err
 		}
-		m.log().Infof("已导入 %s", g.Package)
-		results = append(results, r)
 	}
 	return results, nil
+}
+
+// canceledImport is the error of a canceled import: it names the app that was only partly moved, if there is one.
+func (m *Service) canceledImport(results []GameImportResult, err error) error {
+	for _, r := range results {
+		if r.Incomplete {
+			m.log().Warnf("导入已取消：%s 没有搬完，目标实例里可能留下了它的一部分", r.Package)
+			return errs.Wrap(errs.Canceled, err, fmt.Sprintf("已取消，%s 没有搬完（目标实例里可能留下了它的一部分）", r.Package))
+		}
+	}
+	return err
 }

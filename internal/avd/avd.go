@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -68,6 +69,11 @@ const (
 	DataDiskModeKey = "dataDiskMode"
 	DataDiskAuto    = "auto"
 	DataDiskManual  = "manual"
+	// DataEncryptionKey is instances.<i>.dataEncryption. Missing means the
+	// legacy/default encrypted userdata path; the only opt-out is "none".
+	DataEncryptionKey       = "dataEncryption"
+	DataEncryptionEncrypted = "encrypted"
+	DataEncryptionNone      = "none"
 	// SoundKey is instances.<i>.sound in mas-avd.json: the instance's sound mode (SoundMode, ModAVD/ModAVD#373),
 	// "always", "window" or "off". Before #373 it was a boolean (ModAVD/ModAVD#226): true reads as "always", false
 	// as "off"; absent (every instance before #226) is "off", the default. The boot reads only this key (SoundModeMeta)
@@ -163,6 +169,9 @@ var nextConfigOverrides = [][2]string{
 func (in *Instance) nextImageTag() string {
 	if in == nil || in.Engine != engine.Next || in.Config == nil {
 		return ""
+	}
+	if in.Engine.Runtime().Process == engine.DarwinNextProcess && imageDirectory(in.Config.Value("image.sysdir.1")) == root.MacOSNextImageDir {
+		return "google_apis_playstore"
 	}
 	return nextImageTag(in.Config)
 }
@@ -450,6 +459,31 @@ func (in *Instance) DataPartitionGB() (int, bool) {
 func DataDiskAutoMeta(meta *jsonord.Obj) bool {
 	s, _ := meta.Get(DataDiskModeKey).Str()
 	return s != DataDiskManual
+}
+
+// DataEncryptionMeta returns the persisted mode. Missing or malformed values
+// deliberately mean encrypted so older instances keep their old behavior.
+func DataEncryptionMeta(meta *jsonord.Obj) string {
+	if meta != nil {
+		if s, ok := meta.Get(DataEncryptionKey).Str(); ok && s == DataEncryptionNone {
+			return DataEncryptionNone
+		}
+	}
+	return DataEncryptionEncrypted
+}
+
+// NormalizeDataEncryption accepts the shared HTTP/MCP/CLI spellings. An empty
+// result means the historical encrypted default; only none is persisted.
+func NormalizeDataEncryption(value string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(value))
+	switch v {
+	case "", DataEncryptionEncrypted:
+		return "", nil
+	case DataEncryptionNone:
+		return DataEncryptionNone, nil
+	default:
+		return "", errs.Newf(errs.InvalidArgument, "%s 只能是 %q 或 %q", DataEncryptionKey, DataEncryptionEncrypted, DataEncryptionNone)
+	}
 }
 
 // AutoDataTarget is the configured target for auto, which never lowers a
@@ -954,17 +988,32 @@ const StockInstallerKey = "stockInstaller"
 // another Android 14 instance (create, clone) or download its image.
 const ClassicCreationRetired = "不再支持新建安卓 14 实例，已有的安卓 14 实例照常能用"
 
-// NewInstanceSpec checks an engine choice for a NEW instance. On Windows only
-// the new engine (Android 17) is accepted, and "" means it too: Android 14 is
-// retired for new instances there, while its existing instances keep working
-// through EngineSpec. Other hosts cannot run the new engine and keep the
-// classic one as before.
+// NewInstanceSpec applies the host default only to new instances.
 func NewInstanceSpec(k engine.Kind) (engine.Spec, error) {
-	if k == "" {
-		k = engine.DefaultForHost()
+	spec, reason := engine.HostPolicy().Select(k)
+	return checkedEngineSpec(k, spec, reason)
+}
+
+const LinuxNextOnly = "Linux 仅支持 Android 17（API 37）Google Play x86_64 实例"
+
+// VisibleOnHost applies the same image policy to the list, lookup and boot.
+// A Next-only host must not claim a foreign package or a legacy image.
+func (in *Instance) VisibleOnHost() bool {
+	if !engine.NextOnlyHost() {
+		return true
 	}
-	if k == engine.Classic && root.CurrentPlatform().Windows() {
-		return engine.Spec{}, errs.New(errs.Usage, ClassicCreationRetired)
+	p := root.CurrentPlatform()
+	return in != nil && in.Engine == engine.Next && in.Config != nil &&
+		in.Config.Value("target") == p.TargetAPI &&
+		filepath.Clean(in.Config.Value("image.sysdir.1")) == p.SystemImageDir &&
+		in.Config.Value("trampoline.force_version") == ""
+}
+
+// CreateSpec resolves low-level SDK creation. CLI, GUI and MCP apply
+// NewInstanceSpec first, including the Windows policy for new instances.
+func CreateSpec(k engine.Kind) (engine.Spec, error) {
+	if k == "" {
+		k = engine.Kind(root.CurrentPlatform().SDKEngine())
 	}
 	return EngineSpec(k)
 }
@@ -974,19 +1023,26 @@ func NewInstanceSpec(k engine.Kind) (engine.Spec, error) {
 // in this version) and runnable on this host. It returns the engine's
 // description so callers write the same values.
 func EngineSpec(k engine.Kind) (engine.Spec, error) {
-	kind, ok := engine.Parse(string(k))
-	if !ok {
+	spec, reason := engine.HostPolicy().Check(k)
+	return checkedEngineSpec(k, spec, reason)
+}
+
+func checkedEngineSpec(k engine.Kind, spec engine.Spec, reason engine.Refusal) (engine.Spec, error) {
+	switch reason {
+	case engine.Allowed:
+		return spec, nil
+	case engine.CreationRetired:
+		return engine.Spec{}, errs.New(errs.Usage, ClassicCreationRetired)
+	case engine.UnknownEngine:
 		return engine.Spec{}, errs.Newf(errs.InvalidArgument, "未知引擎 %q（只能是 classic 或 next）", k)
-	}
-	spec, hostOK := engine.For(kind)
-	if !engine.Offered(spec) {
+	case engine.PreviewDisabled:
 		return spec, errs.New(errs.Unsupported, "这个引擎还是预览功能，还没有打开").
 			WithAdvice("设置环境变量 " + engine.PreviewEnv + "=1 后再试")
 	}
-	if !hostOK {
-		return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
+	if engine.NextOnlyHost() {
+		return spec, errs.New(errs.Unsupported, NextOnlyAdvice())
 	}
-	return spec, nil
+	return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
 }
 
 // requireNextParts refuses a create whose new engine or system image is not
@@ -1026,37 +1082,35 @@ type CreateOptions struct {
 	// DataDiskManual: DataPartitionGB is a size the user chose (dataDiskMode manual); otherwise the data disk grows by
 	// itself (dataDiskMode auto; the caller passes AutoDataPartitionGB).
 	DataDiskManual bool
+	// DataEncryption is empty for the default encrypted userdata, or "none"
+	// for a new Windows Next Play instance with plaintext /data.
+	DataEncryption string
+	// DataEncryptionAuto: the caller did not choose. A supported combination (see ValidateDataEncryption) then
+	// gets "none"; any other keeps encrypted without an error. Ignored when DataEncryption is "none"; an explicit
+	// "encrypted" is DataEncryption "" with Auto false.
+	DataEncryptionAuto bool
 	// Creating also sets instances.<i>.creationState = "creating" (emu's create setup), in the same write as the other
 	// keys: the instance is never listed without it.
 	Creating bool
 }
 
-// Create writes mas_<i>.ini and mas_<i>.avd\config.ini exactly like AUTO-MAS create_instance_files (template +
-// avd.id, avd.name, avd.ini.displayname, disk.dataPartition.size=<n>G, hw.cpu.ncore, hw.ramSize=<n>M (the new engine: a plain
-// <n>), hw.lcd.width,
-// hw.lcd.height, hw.lcd.density, hw.lcd.vsync, image.sysdir.1 appended in that order; the .ini holds
-// avd.ini.encoding, path=<absolute dir>, path.rel=avd\mas_<i>.avd, target) and sets instances.<i> = memoryMb,
-// initialized=false, createdAt (local ISO seconds). Options must already be validated. errs.InvalidArgument for a
-// bad index, errs.AlreadyExists when the .ini or the directory exists.
-//
-// "Appended" is a dict update: hw.lcd.vsync is already in the template, so it keeps its place there. The options are
-// checked again anyway (same rules as ValidateOptions / ValidateFPS; zero values fail). Before writing anything
-// mas-avd.json must be readable, and when it cannot be updated (or the .ini written after it fails) the new files
-// are removed again, so a failed Create leaves nothing behind (AUTO-MAS would keep the files, or overwrite an
-// unreadable mas-avd.json).
-func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
-	if !root.ValidIndex(i) {
-		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
-	}
-	spec, err := EngineSpec(opt.Engine)
-	if err != nil {
-		return nil, err
-	}
+// ConfigForArchivedInstance builds a host-local configuration, accepting an existing Next
+// refresh rate that is valid for boot even if it is no longer offered for new instances.
+func ConfigForArchivedInstance(i int, spec engine.Spec, opt CreateOptions) (*Ini, error) {
+	return configForNewInstance(i, spec, &opt, true)
+}
+
+func configForNewInstance(i int, spec engine.Spec, opt *CreateOptions, saved bool) (*Ini, error) {
 	memory, cpu, dataGB, err := ValidateOptionsFor(spec.Kind, &opt.MemoryMB, &opt.CPU, &opt.DataPartitionGB)
 	if err != nil {
 		return nil, err
 	}
-	fps, _, err := ValidateFPSFor(spec.Kind, &opt.FPS)
+	var fps int
+	if saved && spec.Kind == engine.Next {
+		fps, err = nextFPSSetting(strconv.Itoa(opt.FPS))
+	} else {
+		fps, _, err = ValidateFPSFor(spec.Kind, &opt.FPS)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1080,35 +1134,14 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		return nil, err
 	}
 	name := root.AvdName(i)
-	dir, iniPath := Dir(r, i), IniPath(r, i)
-	if pathExists(iniPath) || pathExists(dir) {
-		return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", name)
-	}
-	if _, err := r.ReadMetadata(); err != nil {
-		return nil, err
-	}
-	if spec.Kind == engine.Next {
-		if err := requireNextParts(r, spec); err != nil {
-			return nil, err
-		}
-	}
-
 	title := opt.Title
 	if title == "" {
 		title = name
 	}
-	cfg := NewIni()
-	for _, kv := range ConfigTemplate {
-		cfg.Set(kv[0], kv[1])
+	cfg := baseCreateConfig(spec)
+	if opt.DataEncryption, err = resolveDataEncryption(spec.Kind, cfg, opt.DataEncryption, opt.DataEncryptionAuto, root.CurrentPlatform().Windows()); err != nil {
+		return nil, err
 	}
-	if spec.Kind == engine.Next {
-		for _, kv := range nextConfigOverrides {
-			cfg.Set(kv[0], kv[1])
-		}
-	}
-	cfg.Set("abi.type", spec.GuestABI)
-	cfg.Set("hw.cpu.arch", spec.GuestArch)
-	cfg.Set("target", spec.TargetAPI)
 	// in the template's place (landscape there): the emulator turns its window when this and the size disagree
 	cfg.Set(display[4][0], display[4][1])
 	if len(spec.ConfigKeys) > 0 {
@@ -1122,7 +1155,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		}
 	}
 	ramSize := strconv.Itoa(memory)
-	if spec.Kind == engine.Classic {
+	if spec.Launch == engine.LaunchSDK {
 		ramSize += "M" // the new engine reads a plain number (ENGINE-DESIGN §2.1)
 	}
 	for _, kv := range [][2]string{
@@ -1140,6 +1173,53 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	} {
 		cfg.Set(kv[0], kv[1])
 	}
+	return cfg, nil
+}
+
+// Create writes mas_<i>.ini and mas_<i>.avd\config.ini exactly like AUTO-MAS create_instance_files (template +
+// avd.id, avd.name, avd.ini.displayname, disk.dataPartition.size=<n>G, hw.cpu.ncore, hw.ramSize=<n>M (the new engine: a plain
+// <n>), hw.lcd.width,
+// hw.lcd.height, hw.lcd.density, hw.lcd.vsync, image.sysdir.1 appended in that order; the .ini holds
+// avd.ini.encoding, path=<absolute dir>, path.rel=avd\mas_<i>.avd, target) and sets instances.<i> = memoryMb,
+// initialized=false, createdAt (local ISO seconds). Options must already be validated. errs.InvalidArgument for a
+// bad index, errs.AlreadyExists when the .ini or the directory exists.
+//
+// "Appended" is a dict update: hw.lcd.vsync is already in the template, so it keeps its place there. The options are
+// checked again anyway (same rules as ValidateOptions / ValidateFPS; zero values fail). Before writing anything
+// mas-avd.json must be readable, and when it cannot be updated (or the .ini written after it fails) the new files
+// are removed again, so a failed Create leaves nothing behind (AUTO-MAS would keep the files, or overwrite an
+// unreadable mas-avd.json).
+func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
+	if !root.ValidIndex(i) {
+		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
+	}
+	spec, err := CreateSpec(opt.Engine)
+	if err != nil {
+		return nil, err
+	}
+	if opt.DataEncryption, err = NormalizeDataEncryption(opt.DataEncryption); err != nil {
+		return nil, err
+	}
+	cfg, err := configForNewInstance(i, spec, &opt, false)
+	if err != nil {
+		return nil, err
+	}
+	memory, _ := (&Instance{Config: cfg}).MemoryMB()
+	title := cfg.Value("avd.ini.displayname")
+	name := root.AvdName(i)
+	dir, iniPath := Dir(r, i), IniPath(r, i)
+	if pathExists(iniPath) || pathExists(dir) {
+		return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", name)
+	}
+	if _, err := r.ReadMetadata(); err != nil {
+		return nil, err
+	}
+	if spec.Setup == engine.SetupModules {
+		if err := requireNextParts(r, spec); err != nil {
+			return nil, err
+		}
+	}
+
 	ini := NewIni()
 	ini.Set("avd.ini.encoding", "UTF-8")
 	ini.Set("path", dir)
@@ -1166,7 +1246,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", dir, err))
 	}
 	rollback := func() {
-		os.RemoveAll(dir)
+		RemoveTree(dir)
 		os.Remove(iniPath)
 	}
 	if err := WriteIni(filepath.Join(dir, "config.ini"), cfg); err != nil {
@@ -1187,10 +1267,13 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 			opt.Regional.Set(meta)
 		}
 		mode := DataDiskAuto
-		if opt.DataDiskManual || spec.Kind == engine.Next && nextImageTag(cfg) != "google_apis_playstore" {
+		if opt.DataDiskManual || spec.Kind == engine.Next && (!spec.Disk.Grow || nextImageTag(cfg) != "google_apis_playstore") {
 			mode = DataDiskManual
 		}
 		meta.Set(DataDiskModeKey, jsonord.NewString(mode))
+		if opt.DataEncryption == DataEncryptionNone {
+			meta.Set(DataEncryptionKey, jsonord.NewString(DataEncryptionNone))
+		}
 		if opt.DPI != 0 {
 			meta.Set(DPIKey, jsonord.NewInt(int64(opt.DPI)))
 		}
@@ -1219,6 +1302,77 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 
 // ValidateTitle refuses a title Create and Update would refuse (line breaks).
 func ValidateTitle(title string) error { return validateTitle(title) }
+
+// ValidateDataEncryption accepts the opt-out only for the supported Windows
+// Next Android 17 Google Play image. An empty value preserves the historical
+// encrypted userdata behavior for every engine and existing caller.
+func ValidateDataEncryption(kind engine.Kind, cfg *Ini, value string) error {
+	return validateDataEncryption(kind, cfg, value, root.CurrentPlatform().Windows())
+}
+
+func validateDataEncryption(kind engine.Kind, cfg *Ini, value string, windows bool) error {
+	normalized, err := NormalizeDataEncryption(value)
+	if err != nil {
+		return err
+	}
+	if normalized == "" {
+		return nil
+	}
+	if !windows || kind != engine.Next || cfg == nil ||
+		cfg.Value("target") != "android-37.0" || cfg.Value("tag.id") != "google_apis_playstore" ||
+		!strings.EqualFold(cfg.Value("PlayStore.enabled"), "yes") ||
+		!strings.EqualFold(cfg.Value("abi.type"), "x86_64") || !strings.EqualFold(cfg.Value("hw.cpu.arch"), "x86_64") {
+		return errs.New(errs.Unsupported, "只有 Windows 新引擎 Android 17 Google Play 新建实例支持 dataEncryption=none")
+	}
+	return nil
+}
+
+// baseCreateConfig is the config.ini a new instance of the engine starts from, before the per-instance values.
+func baseCreateConfig(spec engine.Spec) *Ini {
+	cfg := NewIni()
+	for _, kv := range ConfigTemplate {
+		cfg.Set(kv[0], kv[1])
+	}
+	if spec.Launch == engine.LaunchPackage {
+		for _, kv := range nextConfigOverrides {
+			cfg.Set(kv[0], kv[1])
+		}
+	}
+	cfg.Set("abi.type", spec.GuestABI)
+	cfg.Set("hw.cpu.arch", spec.GuestArch)
+	cfg.Set("target", spec.TargetAPI)
+	return cfg
+}
+
+// DataEncryptionConfigurable: a new instance of the engine can have plaintext /data on this host, i.e. the create
+// form may offer the encryption switch (and an omitted choice means plaintext).
+func DataEncryptionConfigurable(kind engine.Kind) bool {
+	spec, err := CreateSpec(kind)
+	if err != nil {
+		return false
+	}
+	return ValidateDataEncryption(spec.Kind, baseCreateConfig(spec), DataEncryptionNone) == nil
+}
+
+// resolveDataEncryption returns the mode Create persists: "none" or "" (encrypted). An explicit "none" must be
+// supported (error otherwise); with auto and no explicit "none" the new default applies: "none" where supported,
+// encrypted elsewhere.
+func resolveDataEncryption(kind engine.Kind, cfg *Ini, value string, auto, windows bool) (string, error) {
+	normalized, err := NormalizeDataEncryption(value)
+	if err != nil {
+		return "", err
+	}
+	if normalized == "" && auto {
+		if validateDataEncryption(kind, cfg, DataEncryptionNone, windows) == nil {
+			return DataEncryptionNone, nil
+		}
+		return "", nil
+	}
+	if err := validateDataEncryption(kind, cfg, normalized, windows); err != nil {
+		return "", err
+	}
+	return normalized, nil
+}
 
 // registerCopySpec describes the engine a copy is registered as. A variable so a
 // test can exercise the capability check with an engine that cannot copy.
@@ -1380,11 +1534,12 @@ func FreeIndex(plan root.PortPlan, existing map[int]bool, busy func(ports []int)
 }
 
 type UpdateOptions struct {
-	Title      *string
-	MemoryMB   *int
-	CPU        *int
-	FPS        *int
-	Resolution *int
+	DeviceProfile *string
+	Title         *string
+	MemoryMB      *int
+	CPU           *int
+	FPS           *int
+	Resolution    *int
 	// DPI sets the density (DPIKey; 0 = the resolution's own again); Orientation turns the display ("landscape" /
 	// "portrait": hw.initialOrientation on the wide canvas, see displayChanges). Both are written into config.ini with
 	// the resolution's size, and again before every boot (ApplyDisplay).
@@ -1449,11 +1604,19 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 			return nil, errs.New(errs.Unsupported, "这个系统镜像不支持改数据盘大小或磁盘模式")
 		}
 	}
+	if opt.DeviceProfile != nil {
+		if in.Engine != engine.Next {
+			return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
+		}
+		if _, ok := LookupDeviceProfile(*opt.DeviceProfile); *opt.DeviceProfile != DefaultDeviceProfile && !ok {
+			return nil, errs.New(errs.InvalidArgument, "请选择内置机型，或恢复系统默认机型")
+		}
+	}
 	if opt.Sound != nil && !opt.Sound.Valid() {
 		return nil, soundModeInvalid()
 	}
 	// Sound alone also works with an old out-of-range data disk.
-	if opt.Sound != nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
+	if opt.Sound != nil && opt.DeviceProfile == nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
 		opt.Resolution == nil && opt.DPI == nil && opt.Orientation == nil && opt.DataPartitionGB == nil && !opt.DataDiskAuto {
 		if _, err := r.ReadMetadata(); err != nil {
 			return nil, err
@@ -1552,6 +1715,9 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 
 	var changes [][2]string
+	if opt.DeviceProfile != nil {
+		changes = append(changes, [2]string{deviceProfileKey, *opt.DeviceProfile})
+	}
 	if opt.MemoryMB != nil {
 		ram := strconv.Itoa(memory)
 		if in.Engine == engine.Classic {
@@ -1620,6 +1786,9 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		}
 	}
 	applied := map[string]any{}
+	if opt.DeviceProfile != nil {
+		applied["device_profile"] = *opt.DeviceProfile
+	}
 	if opt.Title != nil {
 		applied["title"] = title
 	}
@@ -1746,6 +1915,19 @@ func Delete(r *root.Root, i int) error {
 	return err
 }
 
+// RemoveTree deletes dir and what is in it. Windows does not delete a file that somebody has open, and one of an instance may
+// be open for a moment: the list of instances is read all the time, and virus scanners look at what has just changed. So it is
+// tried again for a good second before that is an error; what is gone by then stays gone.
+func RemoveTree(dir string) error {
+	for wait := 20 * time.Millisecond; ; wait *= 2 {
+		err := os.RemoveAll(dir)
+		if err == nil || wait > 700*time.Millisecond {
+			return err
+		}
+		time.Sleep(wait)
+	}
+}
+
 func deleteInstanceFiles(r *root.Root, i int) error {
 	dir := Dir(r, i)
 	if fi, err := os.Lstat(dir); err == nil {
@@ -1753,7 +1935,7 @@ func deleteInstanceFiles(r *root.Root, i int) error {
 			return errs.Newf(errs.Unsupported, "实例目录 %s 是链接，不能跟着它删除", dir).
 				WithAdvice("请手动删除这个链接和它指向的数据")
 		}
-		if err := os.RemoveAll(dir); err != nil {
+		if err := RemoveTree(dir); err != nil {
 			return errs.Wrap(errs.Internal, err, fmt.Sprintf("删除 %s 失败：%v", dir, err)).
 				WithAdvice("可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试")
 		}

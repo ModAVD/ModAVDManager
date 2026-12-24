@@ -11,7 +11,7 @@ import (
 )
 
 // TestNewInstanceSpec: on Windows new instances are Android 17 only, and
-// classic is refused with the shared message; other hosts keep classic. ""
+// classic is refused with the shared message; Linux accepts only Next. ""
 // means the host's default engine.
 func TestNewInstanceSpec(t *testing.T) {
 	if root.CurrentPlatform().Windows() {
@@ -22,6 +22,10 @@ func TestNewInstanceSpec(t *testing.T) {
 		// A previously created instance uses EngineSpec, not the creation policy.
 		if spec, err := EngineSpec(engine.Classic); err != nil || spec.Kind != engine.Classic || filepath.Clean(spec.ImageSysdir) != filepath.Clean(root.SystemImageDir) {
 			t.Fatalf("existing Windows Classic instance: %+v %v", spec, err)
+		}
+	} else if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
+		if _, err := NewInstanceSpec(engine.Classic); errs.CodeOf(err) != errs.Unsupported {
+			t.Fatal(err)
 		}
 	} else if spec, err := NewInstanceSpec(engine.Classic); err != nil || spec.Kind != engine.Classic {
 		t.Fatalf("classic off Windows: %+v %v", spec, err)

@@ -49,9 +49,8 @@ func IsQemu(name string) bool {
 // start then fails on its busy ports).
 // Ordinary snapshot/command-line failures remain best effort; unsupported must reach the caller.
 //
-// The engine of each instance decides how it is claimed: the classic engine by its command line and then
-// adb.QemuBelongsTo, the new engine by its runtime file alone (adb.QemuBelongsToNext, ENGINE-DESIGN §7.5). The
-// command line is only read for instances whose engine needs it.
+// SDK launchers use the command line and the AVD lock. Packaged launchers
+// use registration files. Resolve this once per instance before scanning.
 func Scan(roots []*root.Root, indexes []int, list func() ([]host.Process, error)) (map[int]host.Process, error) {
 	found := map[int]host.Process{}
 	if len(indexes) == 0 || len(roots) == 0 {
@@ -68,13 +67,12 @@ func Scan(roots []*root.Root, indexes []int, list func() ([]host.Process, error)
 		return nil, errs.New(errs.Unsupported, "当前平台尚不支持模拟器进程归属核验")
 	}
 	plans := make([]root.PortPlan, len(roots))
-	engines := make([]map[int]engine.Kind, len(roots))
-	known := make([]map[int]bool, len(roots))
+	launchers := make([]map[int]engine.LaunchMode, len(roots))
 	for k, r := range roots {
 		plans[k] = r.Ports()
-		engines[k], known[k] = map[int]engine.Kind{}, map[int]bool{}
+		launchers[k] = make(map[int]engine.LaunchMode, len(indexes))
 		for _, i := range indexes {
-			engines[k][i], known[k][i] = engine.Of(r.InstanceMeta(i))
+			launchers[k][i] = engine.InstanceLauncher(r.InstanceMeta(i))
 		}
 	}
 	for _, p := range procs {
@@ -93,10 +91,11 @@ func Scan(roots []*root.Root, indexes []int, list func() ([]host.Process, error)
 		}
 		for _, i := range indexes {
 			for k, r := range roots {
-				if !known[k][i] {
-					continue // unknown engine: never claimed
+				launch := launchers[k][i]
+				if launch == engine.NoLauncher {
+					continue
 				}
-				if engines[k][i] == engine.Next {
+				if launch == engine.LaunchPackage {
 					if adb.QemuBelongsToNext(r, p, i) {
 						found[i] = p
 						break

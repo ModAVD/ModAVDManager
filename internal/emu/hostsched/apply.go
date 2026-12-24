@@ -88,7 +88,7 @@ func Apply(p host.Process, cores int, settings instsettings.Settings, others fun
 		notes = append(notes, "优先级高于正常")
 	}
 	notes = append(notes, QoSBoostNote(settings.QoSBoost, settings.Origin(instsettings.KeyQoSBoost),
-		func() error { return host.DisableExecutionThrottling(p) }))
+		func() error { return host.DisableExecutionThrottling(p) }, func() error { return host.ReleaseExecutionThrottling(p) }))
 	groups := host.L3Groups()
 	if HasHeterogeneousL3(groups) {
 		lock, ok, err := host.Lock(affinityLockPath(), affinityLockWait)
@@ -118,8 +118,9 @@ func Apply(p host.Process, cores int, settings instsettings.Settings, others fun
 }
 
 // otherQemus reads (never changes) every qemu process on the host except self: this root's, another root's,
-// production's. vCPUs: hw.cpu.ncore of this root's instance it runs, else "-cores N" on its command line, else cores
-// (the vCPU count is in the AVD config, not on a modavd or AUTO-MAS command line).
+// production's. vCPUs: hw.cpu.ncore of this root's instance it runs, else "-cores N" or the new engine's "-smp N" on
+// its command line, else cores (a classic qemu's vCPU count is in the AVD config, not on a modavd or AUTO-MAS command
+// line; the new engine's launcher writes it on qemu's).
 func OtherProcesses(r *root.Root, self host.Process, cores int, isQemuName func(string) bool, cmdlineMatches func([]string, string, int) bool) []OtherQemu {
 	procs, err := host.ListProcesses()
 	if err != nil {
@@ -160,7 +161,7 @@ func qemuCores(r *root.Root, q host.Process, cmdline []string, insts []*avd.Inst
 		}
 	}
 	for k := 0; k+1 < len(cmdline); k++ {
-		if cmdline[k] == "-cores" {
+		if cmdline[k] == "-cores" || cmdline[k] == "-smp" {
 			if n, err := strconv.Atoi(cmdline[k+1]); err == nil && n > 0 {
 				return n
 			}

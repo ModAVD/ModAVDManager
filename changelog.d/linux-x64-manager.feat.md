@@ -1,2 +1,2 @@
-Linux x64 可用命令行和原有浏览器管理器管理经典引擎实例（实验性）。
-Experimental Linux x64 support for managing classic instances from the CLI and existing browser UI.
+Linux x64 仅支持 Android 17 新引擎，使用官方 SDK，支持硬件与软件渲染。
+Linux x64 supports Android 17 Next only, with the official Google Play SDK image and hardware or software rendering.

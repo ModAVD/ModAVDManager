@@ -37,13 +37,16 @@ const (
 // the marker its build script writes there. The executables are laid out as the
 // real package has them: the launcher at the top, qemu under bin\.
 const (
-	NextEngineDir      = "engine-next"
-	EngineMarkerFile   = "modavd-engine.json"
-	EngineProps        = "source.properties"
-	NextEngineLauncher = "emulator.exe"
-	NextEngineCheck    = "emulator-check.exe"
-	NextEngineQemuDir  = "bin"
-	NextEngineQemu     = "qemu-system-x86_64.exe"
+	StockPreviewVersion = "37.1.11"
+	StockPreviewBuild   = "17204250"
+	StockPreviewPackage = "emulators;" + StockPreviewBuild
+	NextEngineDir       = "engine-next"
+	EngineMarkerFile    = "modavd-engine.json"
+	EngineProps         = "source.properties"
+	NextEngineLauncher  = "emulator.exe"
+	NextEngineCheck     = "emulator-check.exe"
+	NextEngineQemuDir   = "bin"
+	NextEngineQemu      = "qemu-system-x86_64.exe"
 	// NextEngineQemuRel is qemu relative to the engine directory, "/"-separated
 	// as marker keys are.
 	NextEngineQemuRel = NextEngineQemuDir + "/" + NextEngineQemu
@@ -65,10 +68,9 @@ func NextSystemImageTarget() string {
 // size the maintainers counted, and per-file pins.
 //
 // Complete runs on every fetch, including its "already installed" check, so
-// KeyHashes holds only the two small files. system.img, vendor.img and
-// source.properties are pinned in UnpackedHashes instead, which only install
-// checks right after a download is unpacked: status and pre-boot checks ask
-// Present (the key files exist) and must never hash the big files.
+// KeyHashes holds only the two small files. Install checks UnpackedHashes
+// after extraction. A moved Next instance also checks the encryptionkey.img
+// pin before reconnecting its overlay. Status never hashes the big files.
 //
 // Version is 7, what the r08 archive's source.properties says. With KeyHashes
 // pinned, Complete also requires exactly one Pkg.Revision line equal to it;
@@ -92,8 +94,9 @@ func NextSystemImageComponent() SDKComponent {
 		// All entries of the r08 archive unpack to this; counted by the maintainers, not estimated.
 		ExtractedBytes: 2841942515,
 		Properties:     "Pkg.Revision=7\n",
-		// Checked once after unpacking (components.install), never by Complete.
+		// Checked after unpacking (components.install), never by Complete.
 		UnpackedHashes: map[string]string{
+			"encryptionkey.img": "522bd0b6a2c92e37de465059bb9487bb9597a9aae032b469a8ebe0b38146d8c3",
 			"system.img":        "11efb3b1510ec16445a41366d539541ac830c14ba3e7f7d44926370e3c02ec62",
 			"vendor.img":        "c48efbd2497b0915563f651da0dbe71df8932eea4810f84a207d2678c0c173a8",
 			"kernel-ranchu":     "b044f78db74915d62f87d70824538e6061c923883c808af88b905af41cee12be",
@@ -136,6 +139,9 @@ func (r *Root) EngineComponents(kind string) []ComponentStatus {
 	case "", ClassicEngineName:
 		return r.Components()
 	case NextEngineName:
+		if CurrentPlatform().SDKEngine() == NextEngineName {
+			return r.Components()
+		}
 		return r.nextComponents()
 	}
 	return nil
@@ -172,10 +178,7 @@ func (r *Root) nextComponents() []ComponentStatus {
 		b, _ := r.EmulatorBuildFor(NextEngineName)
 		emulator.Installed = b.AtLeast(MinEmulatorBuild)
 	}
-	launcher := ComponentStatus{ID: "launcher", Name: LauncherName, Version: LauncherVersion, Optional: true}
-	if fi, err := os.Stat(r.LauncherAPK()); err == nil && fi.Size() == LauncherAPKSize {
-		launcher.Installed = true
-	}
+	launcher := r.launcherStatus()
 	out := []ComponentStatus{
 		sdkItem("platform-tools"),
 		emulator,
@@ -212,7 +215,7 @@ func (r *Root) MissingFor(kind string) []string {
 // from components fetch --engine next (§7.16); the engine itself only from the
 // package.
 const (
-	NextFetchComponentsAdvice = "在管理器里点「补全组件」并选择新引擎，或运行 tools\\modavd.exe components fetch --engine next；" +
+	NextFetchComponentsAdvice = "在管理器的「组件」里点「下载组件」，或运行 tools\\modavd.exe components fetch --engine next；" +
 		"它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 Android 37.0 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次"
 	NextPackageAdvice = "新引擎随 ModAVD 发布包一起提供，不单独下载：请从 https://github.com/ModAVD/ModAVD/releases 重新下载并完整解压发布包，" +
 		"或更新到带新引擎的版本"
@@ -231,6 +234,9 @@ const ClassicImageDownloadRetired = "安卓 14 镜像和商店组件已不再提
 // exactly MissingError(), except that a missing Android 14 image says the image
 // is no longer downloaded instead of offering a fetch.
 func (r *Root) MissingErrorFor(kind string, missing []string) *errs.Error {
+	if CurrentPlatform().SDKEngine() == NextEngineName {
+		return r.MissingError(missing)
+	}
 	if kind != NextEngineName {
 		if len(missing) == 0 {
 			missing = r.MissingFor(kind)
@@ -313,9 +319,9 @@ func containsFunc(list []string, f func(string) bool) bool {
 
 // ---- the new engine's files and versions --------------------------------------------------------------
 
-// EngineEmulatorDir is <sdk>\emulator\<NextEngineDir>.
+// EngineEmulatorDir keeps the two sealed Mac program trees as siblings.
 func (r *Root) EngineEmulatorDir() string {
-	return filepath.Join(r.RuntimeSDK(), "emulator", NextEngineDir)
+	return filepath.Join(r.nextParentDir(), NextEngineDir)
 }
 
 // EmulatorLauncherPresent reports whether sdk has either engine's launcher:
@@ -358,6 +364,16 @@ func (r *Root) NextEngineFiles() []NextEngineFile {
 	return out
 }
 
+// LinuxPreviewReady checks the dedicated preview package. The SDK's
+// emulator is a dependency and must never be used as the Next launcher.
+func (r *Root) LinuxPreviewReady() bool {
+	if !CurrentPlatform().Linux() || !r.EmulatorPresentFor(NextEngineName) {
+		return false
+	}
+	props := readProperties(filepath.Join(r.EngineEmulatorDir(), EngineProps))
+	return props["Pkg.Path"] == StockPreviewPackage && props["Pkg.Revision"] == StockPreviewVersion
+}
+
 // EmulatorPresentFor is EmulatorPresent for one engine. For the classic engine
 // it is exactly EmulatorPresent().
 func (r *Root) EmulatorPresentFor(kind string) bool {
@@ -366,6 +382,14 @@ func (r *Root) EmulatorPresentFor(kind string) bool {
 	}
 	if kind != NextEngineName {
 		return false
+	}
+	if p := CurrentPlatform(); p.SDKEngine() == NextEngineName {
+		for _, rel := range []string{p.Emulator, "emulator-check", filepath.Join(NextEngineQemuDir, p.QEMU)} {
+			if !executableFile(filepath.Join(r.EngineEmulatorDir(), rel)) {
+				return false
+			}
+		}
+		return true
 	}
 	return allFiles(r.EngineEmulatorDir(), nextKeyFiles())
 }

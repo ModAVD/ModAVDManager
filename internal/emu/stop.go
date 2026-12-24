@@ -97,6 +97,16 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 	if err != nil {
 		return nil, err
 	}
+	if in.Engine.Runtime().Process == engine.DarwinNextProcess {
+		if opt.Force {
+			return nil, errs.New(errs.Unsupported, "macOS Next 只允许核验身份并同步数据后正常关机")
+		}
+		snapshot, err := m.Root.SnapshotRuntime()
+		if err != nil {
+			return nil, err
+		}
+		m = m.withRuntime(snapshot)
+	}
 	m.RecoverOverlay(i) // a boot screen that is gone must not leave the windows disabled (overlay.go)
 	c := &logx.Collector{}
 	mm := m.withLog(c.Sink())
@@ -153,7 +163,7 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 			return stopOpsOf(mm, ctx, i, p)
 		},
 	}
-	if in.Engine == engine.Next {
+	if in.Engine.Runtime().Window == engine.WindowManager {
 		fx.SettleWindow = func(p host.Process, wait time.Duration, verified func()) {
 			mm.settleWindowProgram(i, p, wait, verified)
 		}

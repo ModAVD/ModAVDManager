@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"modavd/internal/engine"
 )
 
 // The new engine's argument lists, recorded at the commit this test was added.
@@ -14,13 +16,13 @@ import (
 // one (no -qemu, no snapshot switch). -share-vid is the new engine's own: its console cannot start the screenshot shared memory on demand.
 var (
 	nextGoldenDefault = []string{"-avd", "mas_3", "-no-snapshot", "-gpu", "host", "-ports", "20030,20031",
-		"-grpc", "20032", "-grpc-use-token",
+		"-grpc", "20032", "-grpc-use-token", "-append", "tsc=nowatchdog",
 		"-memory", "6144", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window", "-show-kernel", "-share-vid",
 		"-feature", "-QuickbootFileBacked", "-feature", "VulkanBatchedDescriptorSetUpdate",
 		"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures}
 	nextGoldenLowRAMNoSound = []string{"-avd", "mas_0", "-no-snapshot", "-gpu", "host", "-ports", "20000,20001",
-		"-grpc", "20002", "-grpc-use-token",
+		"-grpc", "20002", "-grpc-use-token", "-append", "tsc=nowatchdog",
 		"-no-audio", "-memory", "3072", "-lowram", "-no-boot-anim", "-no-metrics", "-no-netsim", "-no-window", "-show-kernel", "-share-vid",
 		"-feature", "-QuickbootFileBacked", "-feature", "VulkanBatchedDescriptorSetUpdate",
 		"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb",
@@ -56,6 +58,41 @@ func TestNextLaunchArgsGolden(t *testing.T) {
 				t.Errorf("changed:\n got %q\nwant %q", got, c.want)
 			}
 		})
+	}
+}
+
+// TestNextLaunchArgsTSC: every Windows boot tells the guest kernel to leave the TSC alone, on a Play image after its other
+// boot parameters and in the same value (ModAVD/ModAVD#821). Linux gets tsc=reliable from the launcher and the Mac
+// guest is arm64: neither gets it from us.
+func TestNextLaunchArgsTSC(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		process engine.ProcessModel
+		o       ArgsOptions
+		want    []string // the -append values
+	}{
+		{"Windows", engine.WindowsNextProcess, ArgsOptions{GPUMode: "host"}, []string{"tsc=nowatchdog"}},
+		{"Windows Play", engine.WindowsNextProcess, ArgsOptions{GPUMode: "host", NextPlay: true},
+			[]string{"sysctl.vm.dirty_expire_centisecs=200 sysctl.vm.dirty_writeback_centisecs=100 tsc=nowatchdog"}},
+		{"Linux", engine.LinuxNextProcess, ArgsOptions{GPUMode: "host"}, nil},
+		{"Linux Play", engine.LinuxNextProcess, ArgsOptions{GPUMode: "host", NextPlay: true},
+			[]string{"sysctl.vm.dirty_expire_centisecs=200 sysctl.vm.dirty_writeback_centisecs=100"}},
+		{"Mac", engine.DarwinNextProcess, ArgsOptions{GPUMode: "host"}, nil},
+	} {
+		args, err := nextArgsFor(c.process, "mas_3", 20030, 6144, c.o)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		var got []string
+		for k, a := range args {
+			if a == "-append" {
+				got = append(got, args[k+1])
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: -append %q, want %q", c.name, got, c.want)
+		}
 	}
 }
 
@@ -154,5 +191,16 @@ func TestNextGPU(t *testing.T) {
 		if !strings.Contains(err.Error(), "只支持硬件渲染") || !strings.Contains(err.Error(), "软件渲染") {
 			t.Errorf("NextGPU(%q): %v", c.mode, err)
 		}
+	}
+}
+
+func TestNextHostComposerOffSharesQemuValue(t *testing.T) {
+	o := ArgsOptions{GPUMode: "host", NextHostComposerOff: true, NextPlay: true, NextRamdisk: "ramdisk", NextBalloon: true}
+	args, err := NextArgs("mas_3", 20030, 6144, o)
+	q := slices.Index(args, "-qemu")
+	if err != nil || q != len(args)-2 || q < 0 ||
+		args[q+1] != "-device "+balloonDevice+",ioeventfd=off -set device.gpu0.x-gfxstream-composer=off" ||
+		slices.Contains(args[:q], "-qemu") {
+		t.Fatalf("expected one combined Next QEMU value: %v %q", err, args)
 	}
 }

@@ -5,18 +5,19 @@ export const S = {
   list: null, // ListResult; null until the first load
   loadError: null, // ApiError when the first load failed
   jobs: new Map(), // id -> Job
+  createBatches: new Map(), // id -> the create jobs and aggregate cancel request for that batch
   watch: new Set(), // job ids started from this window (toast when they finish)
   logs: [], // {time, level, msg, job_id}
   check: null, // CheckResult
   checking: false,
   checkError: null,
-  checkedAt: 0,
   update: null, // GET /api/update and the "update" event
   components: null, // GET /api/components
   componentsError: null,
   conn: 'connecting', // connecting | open | lost | auth
   lostAt: 0, // when the event stream went down (0 while it is up)
   pending: {}, // index -> kind while the POST is in flight
+  phone: null, // PhoneView: 手机访问 (phone.js)
   proxyMarks: {}, // index -> {index, tone, text}: the split-arrow mark of a running instance (the proxy event)
 };
 
@@ -74,6 +75,11 @@ export function rootBlocked() {
 export function ksuOffered() {
   const k = S.components && S.components.kernelsu;
   return !!(k && k.install_supported && (k.ready || k.download_available));
+}
+
+// No archive UI is offered until the back end advertises support for this host.
+export function instanceArchiveOffered() {
+  return !!((S.info?.root || S.list)?.instance_archive_supported);
 }
 
 // The engine entry points in the page need an engine beyond classic to offer

@@ -157,6 +157,10 @@ func (g *hookGroup) wait(timeout time.Duration) bool {
 // ServerLogPath (also for a server an adb client starts by itself, such as the emulator's own adb commands at the end
 // of boot) and root.NoLocalScanEnv. Keys are replaced using the host's environment-key rules.
 func (c *Client) Env() []string {
+	return c.serverEnv(c.Root.AdbServerPort())
+}
+
+func (c *Client) serverEnv(port int) []string {
 	sdk := c.Root.RuntimeSDK()
 	set := map[string]string{
 		"ANDROID_SDK_ROOT":        sdk,
@@ -165,10 +169,21 @@ func (c *Client) Env() []string {
 		"ANDROID_ADB_SERVER_PORT": strconv.Itoa(c.Root.AdbServerPort()),
 		"ANDROID_ADB_LOG_PATH":    ServerLogPath(c.Root),
 	}
+	// Only the pinned local emulator may join this workspace. Disabling
+	// auto-connect alone leaves the mDNS discovery driver running.
+	if c.Root.WorkspaceID() != "" {
+		set["ADB_MDNS"] = "0"
+		set["ADB_USB"] = "0"
+		set["ADB_MDNS_AUTO_CONNECT"] = "0"
+	}
 	for k, v := range root.NoLocalScanEnv {
 		set[k] = v
 	}
-	return mergeEnv(serverBaseEnv(os.Environ()), set)
+	env := mergeEnv(serverBaseEnv(os.Environ()), set)
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		return c.Root.NextEnvironment(env, port)
+	}
+	return env
 }
 
 // mergeEnv returns base with the keys of set replaced in place (case-insensitively on Windows; later
@@ -407,7 +422,7 @@ func (c *Client) ensure(ctx context.Context, k serverKind, port int, timeout tim
 	// the server is not harmless: the emulator registers with it only once, at boot. Without a configured orphan
 	// helper (unit tests) StartOrphan is StartDetached. Output goes nowhere, like AUTO-MAS (stdout=DEVNULL).
 	client, err := host.StartOrphan(c.Root.AdbExe(), []string{"-P", strconv.Itoa(port), "start-server"},
-		host.StartOptions{Env: c.Env()})
+		host.StartOptions{Env: c.serverEnv(port)})
 	if err != nil {
 		return false, errs.Wrap(errs.Internal, err, fmt.Sprintf("启动 ModAVD %s adb server（端口 %d）失败: %s",
 			k.label, port, errs.As(err).Message))
@@ -549,6 +564,8 @@ type RunOptions struct {
 	// Stdout, when set, gets stdout as it arrives instead of the Result (Out is then the stderr text): what came before
 	// a timeout or a failure stays there (logcat -d of a guest that hangs).
 	Stdout io.Writer
+	// Set only by BootStatus, for its fixed read-only command.
+	tryBootStatus bool
 }
 
 // Run is `adb -P <port> [-s serial] args...` with stdin NUL, no console window, Env(); the process is killed at the
@@ -600,6 +617,15 @@ func (c *Client) runOnce(ctx context.Context, opt RunOptions, args []string) Res
 	if opt.TotalTimeout {
 		limit -= time.Since(started)
 	}
+	if opt.tryBootStatus && directBootStatus && c.Exec == nil {
+		if _, ok := consolePortOf(c.Root.Ports(), opt.Serial); ok {
+			before := time.Now()
+			if value, ok := readBootStatus(ctx, port, opt.Serial, limit); ok {
+				return Result{Out: value}
+			}
+			limit -= time.Since(before)
+		}
+	}
 	cmdArgs := []string{"-P", strconv.Itoa(port)}
 	if opt.Serial != "" {
 		cmdArgs = append(cmdArgs, "-s", opt.Serial)
@@ -626,7 +652,11 @@ func (c *Client) execAdb(ctx context.Context, raw bool, out io.Writer, limit, ti
 		return c.execHook(ctx, tctx, raw, out, args, cmdArgs, timedOut)
 	}
 	cmd := exec.CommandContext(tctx, c.Root.AdbExe(), cmdArgs...)
-	cmd.Env = c.Env()
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess && len(cmdArgs) >= 2 && cmdArgs[0] == "-P" && cmdArgs[1] == strconv.Itoa(c.Root.ScriptAdbServerPort()) {
+		cmd.Dir, cmd.Env = c.Root.NextHome(), c.serverEnv(c.Root.ScriptAdbServerPort())
+	} else {
+		cmd.Env = c.Env()
+	}
 	host.HideConsoleCmd(cmd)
 	cmd.WaitDelay = pipeWaitDelay
 	// Cancel runs only when the deadline (or ctx) ends adb while it still runs, not when merely the pipe wait after a
@@ -1076,6 +1106,15 @@ func (c *Client) registerForClose(ctx context.Context, console int, started time
 // qemuOnAdbPort is QemuOnAdbPort; tests put a stand-in here (a qemu of our own would need a real instance port).
 var qemuOnAdbPort = QemuOnAdbPort
 
+// identityProcess is the single host lookup used by both the listener
+// and emulator checks. PID alone never establishes ownership.
+func identityProcess(pid uint32) (host.Process, bool) {
+	if pid == 0 {
+		return host.Process{}, false
+	}
+	return host.FindProcess(pid)
+}
+
 // QemuOnAdbPort is the process listening on console+1 when it is qemu-system* with "-ports <console>,<console+1>"
 // and "-avd mas_<i>" (i from the console port, in r's port plan) on its command line, and QemuBelongsTo says it is
 // instance i of r.
@@ -1095,13 +1134,15 @@ func QemuOnAdbPort(r *root.Root, console int) (host.Process, bool) {
 	if err != nil || !up || pid == 0 {
 		return host.Process{}, false
 	}
-	p, ok := host.FindProcess(pid)
+	p, ok := identityProcess(pid)
 	if !ok || !isQemuProcessName(p.Name) {
 		return host.Process{}, false
 	}
-	// The new engine is matched by its runtime file, which also names its ports; its qemu
-	// command line is not something this version relies on (ENGINE-DESIGN §3.4, §7.5).
-	if kind, known := engine.Of(r.InstanceMeta(i)); known && kind == engine.Next {
+	// A package registration names the ports. Only SDK launchers use QEMU arguments.
+	switch engine.InstanceLauncher(r.InstanceMeta(i)) {
+	case engine.NoLauncher:
+		return host.Process{}, false
+	case engine.LaunchPackage:
 		rt, ok := NextRuntimeOf(r, p, i)
 		if !ok || (rt.Console != 0 && rt.Console != console) || (rt.Adb != 0 && rt.Adb != console+1) {
 			return host.Process{}, false

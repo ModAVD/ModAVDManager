@@ -66,6 +66,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		}
 	}()
 	var sr *StartResult
+	var verified bool
 	returnInfo := func(ctx context.Context) error {
 		var err error
 		info, err = m.Info(ctx, i)
@@ -76,16 +77,16 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		Index: i, Resume: req.Resume, Timeout: req.Timeout, Progress: req.Progress, LogToInstance: req.LogToInstance,
 	}, provision.SetupEffects{
 		Plan: func() provision.SetupPlan {
-			runtime := provision.SetupPlan{Bridge: m.bridgeWanted(i, cfg), Initialized: m.initialized(i), Linux: root.CurrentPlatform().Linux()}
-			runtime.Engine, _ = instanceEngine(m.Root, i)
-			if runtime.Engine == engine.Next {
-				runtime.NextPlay = (&avd.Instance{Config: cfg, Engine: runtime.Engine}).NextPlay()
-				if runtime.NextPlay {
+			plan := provision.SetupPlan{Bridge: m.bridgeWanted(i, cfg), Initialized: m.initialized(i)}
+			plan.Engine, _ = instanceEngine(m.Root, i)
+			if plan.Engine.Runtime().Setup == engine.SetupModules {
+				plan.NextPlay = (&avd.Instance{Config: cfg, Engine: plan.Engine}).NextPlay()
+				if plan.NextPlay {
 					settings, _ := instsettings.Load(avd.Dir(m.Root, i), os.Getenv)
-					runtime.ExtendedNextSetup = settings.NextKernelSU != "off"
+					plan.ExtendedNextSetup = settings.NextKernelSU != "off"
 				}
 			}
-			return runtime
+			return plan
 		},
 		StopLeftover: func(ctx context.Context) error { return m.stopCreateLeftover(ctx, i) },
 		Boot: func(ctx context.Context, noBridge bool, timeout time.Duration, progress func(Progress)) (string, error) {
@@ -98,13 +99,27 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		},
 		Verify: func(ctx context.Context, bridge bool) error {
 			err := createCheck(m, ctx, i, bridge, sr)
+			verified = err == nil
 			if err == nil && bridge && sr.Launched && root.CurrentPlatform().Windows() {
 				m.trimAfterBridge(ctx, i)
 			}
 			return err
 		},
 		Stop: func(ctx context.Context) error {
-			return createStop(m, context.WithValue(ctx, stopOriginKey{}, "create-final"), i)
+			if err := createStop(m, context.WithValue(ctx, stopOriginKey{}, "create-final"), i); err != nil {
+				return err
+			}
+			// The create lock still excludes other starts. If preparation fails,
+			// the original remains usable and a later move can repair it at boot.
+			if verified && engine.Next.Runtime().Setup == engine.SetupModules {
+				if in, err := m.instance(i); err == nil && in.NextPlay() {
+					spec, _ := engine.For(engine.Next)
+					if err := m.prepareNextKeyDisk(ctx, in, spec, true); err != nil {
+						m.Log.Warnf("实例 %d 没能预先改用相对磁盘路径：%v", i, err)
+					}
+				}
+			}
+			return nil
 		},
 		KeepRunningOnError: installerXNeedsRecovery,
 		CurrentBootLog: func() string {
@@ -219,6 +234,9 @@ func (m *Manager) stopAndWait(ctx context.Context, i int) error {
 			return err
 		}
 		if !running {
+			if engine.Next.Runtime().Process == engine.DarwinNextProcess && m.nextLeasePresent(i) {
+				return m.nextVacant(i)
+			}
 			return nil
 		}
 	}
@@ -276,7 +294,7 @@ func (m *Manager) createPercent(i int) (int, CreateETA)   { return m.createProgr
 // nextCreateNeedsADB limits the first-boot probe to fresh rooted Play
 // create launches, not normal starts, adoption or the post-install reboot.
 func nextCreateNeedsADB(opt StartOptions, mode bootSetup, inst *avd.Instance, kernelSU string) bool {
-	return opt.creating && !opt.nextRestarted && mode == setupLaunched && inst.NextPlay() && kernelSU != "off"
+	return opt.creating && !opt.nextRestarted && mode == setupLaunched && inst.Engine.Runtime().Setup == engine.SetupModules && inst.NextPlay() && kernelSU != "off"
 }
 
 // Keep the instance boot lock and pinned QEMU in Manager during the readiness hint.
@@ -290,7 +308,9 @@ func (m *Manager) waitNextCreateADB(parent context.Context, i int, q host.Proces
 				return errBootStopped
 			}
 			if q.PID == 0 || q.Created == 0 || !q.Alive() {
-				return errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, q.PID)
+				return errs.WithBootResult(
+					errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, q.PID),
+					errs.BootResultEmulatorExitedBeforeBoot)
 			}
 			return nil
 		},

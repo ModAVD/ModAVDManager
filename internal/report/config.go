@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/buildinfo"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
@@ -64,8 +65,28 @@ type ConfigOptions struct {
 	clipboard func(string) error // tests: instead of the system clipboard
 }
 
+// VersionInfo distinguishes the selected installation from the running program.
+// The raw package version stays empty when no installation can be identified.
+type VersionInfo struct {
+	PackageVersion string `json:"package_version"`
+	ManagerVersion string `json:"manager_version"`
+}
+
+func reportVersions(packageVersion string) VersionInfo {
+	return VersionInfo{PackageVersion: packageVersion, ManagerVersion: buildinfo.Version}
+}
+
+func (v VersionInfo) lines() []string {
+	b := v.PackageVersion
+	if b == "" {
+		b = "未知"
+	}
+	return []string{fmt.Sprintf("ModAVD 整包：%s", b), fmt.Sprintf("管理器：%s", v.ManagerVersion)}
+}
+
 // ConfigResult is the report. Text is what the script prints and copies; the other fields are its parts.
 type ConfigResult struct {
+	VersionInfo
 	Text  string   `json:"text"`  // the lines joined with CRLF, as copied to the clipboard
 	Lines []string `json:"lines"` // the same lines
 	// System, Memory, Emulator and Acceleration are their lines without the label; CPUs and GPUs one per line.
@@ -174,7 +195,7 @@ var (
 // buildConfig builds the lines in the script's order.
 func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 	rootDir = longPath(rootDir)
-	res := &ConfigResult{CPUs: []string{}, GPUs: []string{}, Instances: []ConfigInstance{}}
+	res := &ConfigResult{VersionInfo: reportVersions((&root.Root{Dir: rootDir}).ReportVersionText()), CPUs: []string{}, GPUs: []string{}, Instances: []ConfigInstance{}}
 	var lines []string
 	L := func(s string) { lines = append(lines, s) }
 
@@ -201,6 +222,7 @@ func buildConfig(ctx context.Context, rootDir string, h Host) *ConfigResult {
 
 	// ---- computer
 	L(configTitle)
+	lines = append(lines, res.VersionInfo.lines()...)
 	osInfo, osErr := h.OS(ctx)
 	ver := ""
 	if cv, err := h.CurrentVersion(); err == nil {

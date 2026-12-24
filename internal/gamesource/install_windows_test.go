@@ -26,6 +26,7 @@ func TestMuMuRegistryDiscovery(t *testing.T) {
 		{"MuMuPlayer-15.0", "nx_main", "", syscall.KEY_WOW64_32KEY, false},
 		{"MuMuPlayerGlobal-12.0", "shell", "", syscall.KEY_WOW64_64KEY, true},
 		{"MuMuPlayerGlobal-15.0", "nx_main", `%s /S`, syscall.KEY_WOW64_32KEY, false},
+		{"MuMuPlayerGlobal", "nx_main", "", syscall.KEY_WOW64_64KEY, false},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "MuMu install")

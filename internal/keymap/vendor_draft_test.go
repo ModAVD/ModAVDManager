@@ -71,6 +71,45 @@ func TestLDPlayerDraftKeepsCompatibleImportSeparate(t *testing.T) {
 	}
 }
 
+func TestLDPlayerStandaloneMacroDraft(t *testing.T) {
+	p, err := PreviewVendor(bytes.NewReader(escapeFixture(t, escapeCurve, escapeMacro)), draftOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.DraftHash = "reviewed"
+	if _, err := p.DraftMacros(p.DraftHash, []int{4}, true); err == nil {
+		t.Fatal("missing v2 capability")
+	}
+	p.MacroDraft = true
+	for _, bad := range [][]int{nil, {1}, {4, 4}, {4, 10}} {
+		if _, err := p.DraftMacros(p.DraftHash, bad, true); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+	if _, err := p.DraftMacros(p.DraftHash, []int{4}, false); err == nil {
+		t.Fatal("missing omission confirmation")
+	}
+	if _, err := p.DraftMacros("stale", []int{4}, true); err == nil {
+		t.Fatal("accepted stale draft")
+	}
+	x, err := p.DraftMacros(p.DraftHash, []int{6, 4}, true)
+	if err != nil || x.Format != MacroFormat || x.Profiles != nil || len(x.Macros) != 2 || x.Macros[0].ID != "ldplayer-4" {
+		t.Fatalf("draft: %+v %v", x, err)
+	}
+	for i, n := range []int{4, 6} {
+		for j, step := range x.Macros[i].OnPress {
+			v1 := p.Rows[n-1].Rewrite.Steps[j]
+			if step.Op != v1.Type || *step.DurationMS != v1.DurationMS || !slices.Equal(step.Point, v1.Point) {
+				t.Fatalf("changed step %v vs %v", step, v1)
+			}
+		}
+	}
+	b, _ := json.Marshal(x)
+	if _, err := DecodeExchange(bytes.NewReader(b)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLDPlayerDraftRequirements(t *testing.T) {
 	input := escapeFixture(t, escapeCurve, escapeMacro)
 	for _, test := range []struct{ from, to string }{

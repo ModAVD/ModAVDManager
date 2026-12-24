@@ -27,6 +27,12 @@ func TestEnvironmentOwnsInheritedFieldsAndRuntimePaths(t *testing.T) {
 		t.Fatalf("borrowed base changed: %v", base)
 	}
 	l, a := NextRuntimeDirs(r)
+	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
+		if l != "" || a != "" || strings.Contains(strings.Join(after, " "), "LOCALAPPDATA=") {
+			t.Fatalf("Windows runtime paths in a stock environment: %v", after)
+		}
+		return
+	}
 	for key, p := range map[string]string{"LOCALAPPDATA": l, "ANDROID_TMP": a} {
 		if st, e := os.Stat(p); e != nil || !st.IsDir() || !slices.Contains(after, key+"="+p) {
 			t.Fatalf("%s directory %q not used: %v", key, p, e)

@@ -194,7 +194,7 @@ func NewRunner(s *Service, i int, log *logx.Logger, watch host.Process, round st
 	r.DesktopForeground = win.DesktopForeground
 	r.StillForeground = win.StillForeground
 	r.coverWindows, r.coverToolbar = r.ops.Windows, r.ops.IsToolbar
-	if s.IsNextEngine != nil && s.IsNextEngine(i) {
+	if s.ManagedWindow != nil && s.ManagedWindow(i) {
 		r.coverProgram = func(q host.Process) (host.Process, bool) {
 			return s.WindowProgramOf(i, &q)
 		}

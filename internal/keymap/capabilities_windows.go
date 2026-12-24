@@ -29,7 +29,7 @@ func systemKeymapSnapshot(r *root.Root, index int) keymapSnapshot {
 		image:          host.Process.ImagePath,
 		nextQemu:       func(p host.Process) (bool, bool) { return adb.QemuNextOwnership(r, p, index) },
 		classicQemu:    func(p host.Process) (bool, bool) { return adb.QemuInstanceOwnership(r, p, index) },
-		windowProtocol: win.EmulatorWindowKeymapProtocol,
+		windowProtocol: win.EmulatorWindowKeymapEpoch,
 		findProcess:    host.FindProcess,
 	}
 }

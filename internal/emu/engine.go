@@ -3,6 +3,7 @@ package emu
 import (
 	"fmt"
 	"modavd/internal/emu/hostlaunch"
+	"os"
 	"path/filepath"
 	"strconv"
 
@@ -24,6 +25,9 @@ import (
 // overlay or state.
 func strictEngine(in *avd.Instance) (engine.Spec, error) {
 	spec, hostOK := engine.For(in.Engine)
+	if !hostOK && engine.NextOnlyHost() && (in.Engine == "" || in.Engine == engine.Classic) {
+		return spec, errs.New(errs.Unsupported, avd.NextOnlyAdvice())
+	}
 	if spec.Kind == "" {
 		return engine.Spec{}, unknownEngine(in)
 	}
@@ -104,6 +108,18 @@ func requireBootableEngine(in *avd.Instance) error {
 	if err != nil {
 		return err
 	}
+	if !in.VisibleOnHost() {
+		return errs.New(errs.Unsupported, avd.NextOnlyAdvice())
+	}
+	// Preview uses userdata.img. Opening an SDK AVD as Next would
+	// silently create a second data disk next to the user's original.
+	if spec.Setup == engine.SetupStock && in.Dir != "" {
+		for _, name := range []string{userdataBacking, userdataOverlay} {
+			if _, err := os.Lstat(filepath.Join(in.Dir, name)); !os.IsNotExist(err) {
+				return errs.New(errs.Unsupported, "此实例使用旧版 Linux 模拟器数据盘，请保留原文件并新建 Next 实例")
+			}
+		}
+	}
 	if in.LegacyNext() {
 		return errs.Newf(errs.Unsupported, "实例 %d 是用 0.51 预览版新引擎创建的，当前版本不再支持这个 Android 17 Google APIs 镜像", in.Index).
 			WithAdvice("请先备份需要保留的数据，再删除这个实例并新建一个实例。公告见 https://github.com/ModAVD/ModAVD/issues/614")
@@ -152,9 +168,8 @@ func engineCaps(k engine.Kind) EngineCaps {
 			DownloadDisk: spec.Disk.DownloadDisk,
 			Grow:         spec.Disk.Grow,
 		},
-		// The key mapping of this version targets the emulator's own window; an
-		// engine whose window the manager brings is not offered it yet.
-		Keymap:          spec.Window == engine.WindowEmulator && !root.CurrentPlatform().Linux(),
+		Keymap:          spec.Features.Keymap,
+		KeymapManage:    hostOK && root.CurrentPlatform().Windows() && (spec.Features.Keymap || k == engine.Next),
 		MemoryChoices:   spec.MemoryChoices,
 		DefaultMemoryMB: spec.DefaultMemoryMB,
 	}
@@ -210,17 +225,22 @@ type engineOps interface {
 // exactly Root.EmulatorExe().
 func launcherExe(r *root.Root, k engine.Kind) string {
 	spec, _ := engine.For(k)
-	return filepath.Join(r.RuntimeSDK(), "emulator", spec.Dir, spec.Launcher)
+	if spec.Launch == engine.LaunchPackage {
+		return filepath.Join(r.EngineEmulatorDir(), spec.Launcher)
+	}
+	return filepath.Join(r.CoreDir(), spec.Launcher)
 }
 
-// opsFor is the behavior of an engine kind. Unknown kinds get none: an
-// instance with an engine this version does not know is refused before it is
-// launched (engine.For), never run as classic.
+// Resolve the engine once through the registry. Process ownership and launch
+// must agree on the runtime, including the Linux Preview launcher.
 func opsFor(k engine.Kind) engineOps {
-	switch k {
-	case "", engine.Classic:
-		return classicOps{}
-	case engine.Next:
+	switch k.Runtime().Launch {
+	case engine.LaunchSDK:
+		if k == "" {
+			k = engine.Classic
+		}
+		return sdkOps{kind: k}
+	case engine.LaunchPackage:
 		return nextOps{}
 	}
 	return nil
@@ -245,30 +265,29 @@ func claimProcess(r *root.Root, i int, p host.Process) bool {
 	return ops != nil && ops.ClaimProcess(r, p, i)
 }
 
-// discoveryDirFor is where an engine's processes of root r write their runtime files:
-// the user's shared directory for the classic engine (unchanged), the root's own for
-// the new one.
+// Windows Next uses per-root registrations. Linux Preview and the other
+// SDK launchers use the host discovery directory.
 func discoveryDirFor(r *root.Root, k engine.Kind) string {
-	if k == engine.Next {
+	switch k.Runtime().Process {
+	case engine.WindowsNextProcess, engine.DarwinNextProcess:
 		return adb.NextDiscoveryDir(r)
 	}
 	return adb.EmulatorDiscoveryDir()
 }
 
-// classicOps keeps the classic path on the existing functions: nothing moved,
-// the dispatcher only calls them.
-type classicOps struct{}
+// sdkOps launches the SDK emulator using its own QEMU window and run lock.
+type sdkOps struct{ kind engine.Kind }
 
-func (classicOps) Spec() engine.Spec {
-	s, _ := engine.For(engine.Classic)
+func (o sdkOps) Spec() engine.Spec {
+	s, _ := engine.For(o.kind)
 	return s
 }
 
-func (classicOps) LaunchArgs(avdName string, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {
-	return hostlaunch.ClassicArgs(avdName, console, memoryMB, o, qemuExtra...), nil
+func (sdkOps) LaunchArgs(avdName string, console, memoryMB int, o hostlaunch.ArgsOptions, qemuExtra ...string) ([]string, error) {
+	return hostlaunch.SDKArgs(avdName, console, memoryMB, o, qemuExtra...), nil
 }
 
-func (classicOps) ClaimProcess(r *root.Root, p host.Process, i int) bool {
+func (sdkOps) ClaimProcess(r *root.Root, p host.Process, i int) bool {
 	return adb.QemuBelongsTo(r, p, i)
 }
 
@@ -293,8 +312,7 @@ func requireLifecycle() error {
 	return errs.New(errs.Unsupported, "当前平台暂不支持实例管理")
 }
 
-// nextOps is the new engine on the emu side: its launch arguments (B4). Process
-// claiming is B5 and is not implemented here.
+// nextOps uses the packaged launcher and its per-root process registrations.
 type nextOps struct{}
 
 func (nextOps) Spec() engine.Spec {

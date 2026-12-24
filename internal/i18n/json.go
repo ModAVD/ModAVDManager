@@ -9,7 +9,7 @@ import (
 
 // textKeys hold text for people wherever they appear in a result.
 var textKeys = map[string]bool{
-	"message": true, "advice": true, "msg": true, "warnings": true, "notes": true, "notices": true, "text": true,
+	"message": true, "advice": true, "manual_sdk_advice": true, "msg": true, "warnings": true, "notes": true, "notices": true, "text": true,
 	"summary": true, "problems": true, "instructions": true, "errors": true, "description": true, "help": true,
 	"caption": true, "label": true, "hint": true, "privacy_note": true, "not_updatable_reason": true, "error": true,
 }

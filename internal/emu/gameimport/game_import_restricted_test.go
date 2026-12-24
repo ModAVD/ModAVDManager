@@ -68,7 +68,7 @@ func fixtureResourceSize(script, full string) (lineEnding string, ok bool) {
 	switch {
 	case strings.Contains(script, find+" -type f -printf '%s\\n' | awk "):
 		return "", true // awk prints one sum without a line ending.
-	case strings.Contains(script, find+" -type f -exec stat -c %s {} +"):
+	case strings.Contains(script, find+" -type f -print0 |"):
 		return "\n", true // stat prints one line per file; the fixture has one.
 	default:
 		return "", false

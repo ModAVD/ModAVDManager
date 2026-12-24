@@ -1,240 +1,232 @@
-import { api } from './api.js';
-import { h, btn, showError } from './dom.js';
-import { t } from './i18n.js';
-import { instance } from './store.js';
-import { quoted } from './format.js';
-import { openDialog, toastError } from './ui.js';
+// The key mapping of an instance: one document on the server, with a revision (internal/keymap/README.md), and what the
+// emulator's window can do with it (capabilities). The pages 按键映射, 从其他模拟器导入 and 宏 (pane-keymap*.js) read it from here
+// and change it through here, so they all show the same.
+//
+// Every change is saved at once. It is a function of the document, not a finished document: when somebody else has saved in
+// between (the emulator's window has an editor too), the document is read again and the change is made to that one, unless
+// what it is about is not the same any more.
 
-function reference(config = {}) {
+import { api, ApiError } from './api.js';
+import { h, btn } from './dom.js';
+import { T } from './copy.js';
+import { S, instance, subscribe, update } from './store.js';
+import { openDialog } from './ui.js';
+
+export const MOST = 128; // schemes, and macros, of an instance
+export const MAX_FILE = 8 * 1024 * 1024;
+
+// ---- schemes
+export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export const byId = (list = [], id) => list.find((x) => x.id === id);
+export const inUse = (doc) => (doc?.enabled && byId(doc.profiles, doc.activeProfileId)) || null;
+export const usesBack = (profile) => !!profile?.bindings.some((b) => b.action.type === 'guestKey' && b.action.key === 'ESCAPE');
+export const usesMacros = (profile) => !!profile?.bindings.some((b) => b.action.type === 'macroRef');
+export const usersOf = (doc, macro) => doc.profiles.filter((p) => p.bindings.some((b) => b.action.macroId === macro.id));
+
+// the picture the positions of a new scheme are measured on: the screen of the instance as it starts
+export function reference(config = {}) {
   const { width, height, orientation } = config;
   const portrait = orientation === 'portrait';
-  const naturalPortrait = height > width;
-  if (portrait === naturalPortrait) return { width, height, rotation: 0 };
+  if (portrait === height > width) return { width, height, rotation: 0 };
   return { width: height, height: width, rotation: portrait ? 90 : 270 };
 }
 
-function copyName(name, profiles) {
-  const names = new Set(profiles.map(p => p.name.toLowerCase()));
+// the scheme was made for a screen of another shape
+export function misfit(profile, config) {
+  const v = profile?.viewport;
+  const screen = reference(config);
+  return !!v && !!screen.width && !!screen.height && (v.rotation !== screen.rotation ||
+    Math.abs(v.width * screen.height - v.height * screen.width) > Math.max(v.width, v.height));
+}
+
+// a name nothing in the list has yet: 基建, 基建 2, 基建 3
+export function freeName(name, list = []) {
+  const taken = new Set(list.map((x) => x.name.toLowerCase()));
+  if (!taken.has(name.toLowerCase())) return name;
   for (let n = 2; ; n++) {
-    const suffix = ' (' + n + ')';
-    const candidate = [...name].slice(0, 128 - suffix.length).join('') + suffix;
-    if (!names.has(candidate.toLowerCase())) return candidate;
+    const tail = ' ' + n;
+    const next = [...name].slice(0, 128 - tail.length).join('') + tail;
+    if (!taken.has(next.toLowerCase())) return next;
   }
 }
 
-function confirmChange(title, action) {
-  return new Promise(resolve => {
+// the same keys at the same places doing the same, whatever it is called
+const content = (profile, macros) => JSON.stringify([profile.viewport, profile.bindings.map(({ trigger, action }) => {
+  const macro = action.type === 'macroRef' && byId(macros, action.macroId);
+  return [trigger, macro ? { ...macro, id: '', name: '' } : action];
+})]);
+export const isThere = (doc, profile, macros) => profile.bindings.length > 0 && doc.profiles.some((p) => content(p, doc.macros) === content(profile, macros));
+
+// ---- changes, and the ones that take them back
+export const useScheme = (id, next = false) => (doc) => {
+  if (id && !byId(doc.profiles, id)) return null;
+  // Android 17: a selection that is off but has 返回 in it keeps an older window from reading the document
+  const keep = next && usesBack(byId(doc.profiles, doc.activeProfileId)) ? '' : doc.activeProfileId;
+  return { ...doc, enabled: !!id, activeProfileId: id || keep };
+};
+// back to the selection of before, while the one that was made stands
+export const useAgain = (before, after) => (doc) => (doc.enabled !== after.enabled || doc.activeProfileId !== after.activeProfileId ? null
+  : { ...doc, enabled: before.enabled, activeProfileId: before.activeProfileId });
+
+// what an import has added, and the change that removes it while nothing of it was touched
+export const addedTo = (before, after) => ({ profiles: after.profiles.filter((p) => !byId(before.profiles, p.id)), macros: (after.macros || []).filter((m) => !byId(before.macros, m.id)) });
+export const without = ({ profiles, macros }) => (doc) => {
+  if (!profiles.every((p) => same(byId(doc.profiles, p.id), p)) || !macros.every((m) => same(byId(doc.macros, m.id), m))) return null;
+  if (byId(profiles, doc.activeProfileId)) return null; // in use by now
+  const rest = { ...doc, profiles: doc.profiles.filter((p) => !byId(profiles, p.id)) };
+  if (doc.macros) rest.macros = doc.macros.filter((m) => !byId(macros, m.id));
+  return rest;
+};
+
+// swap: one scheme or macro (kind) as it was shown becomes another; swap back is its undo
+export const swap = (kind, from, to) => (doc) => {
+  const at = (doc[kind] || []).findIndex((x) => x.id === from.id);
+  if (at < 0 || !same(doc[kind][at], from)) return null;
+  return { ...doc, [kind]: doc[kind].with(at, to) };
+};
+
+// trade: swap it now; the answer is the undo. What the server has made of it counts, it may write the same differently
+export async function trade(k, kind, from, to) {
+  const { after } = await k.write(swap(kind, from, to));
+  return () => k.write(swap(kind, byId(after[kind], from.id), from));
+}
+
+// ---- the document
+const known = new Map(); // index -> what is known; it is there at once when a page is opened again
+const conflict = (e) => e?.details?.reason === 'revision_conflict';
+
+// with the instance its document goes: another one may get the number
+subscribe(() => { for (const k of known.keys()) if (S.list && !instance(k)) known.delete(k); });
+
+export function keymapOf(i) {
+  if (!known.has(i)) known.set(i, make(i));
+  return known.get(i);
+}
+
+function make(i) {
+  const path = `/api/instances/${i}/keymap`;
+  const k = { i, path, doc: null, caps: null, error: null, busy: 0 };
+  let asked = 0; // an answer that was asked for before a change is not the news any more
+  let line = Promise.resolve();
+
+  const next = () => instance(i)?.engine === 'next';
+  const has = (...features) => k.caps?.protocol === 1 && (!next() || k.caps.source === 'live') && features.every((f) => k.caps.execute?.includes(f) && k.caps.edit?.includes(f));
+  k.canBack = () => has('guestKey.v1') && !!k.caps.guestKeys?.includes('ESCAPE');
+  // release: there is a macro that goes on when the key is let go
+  k.canMacro = (release = !!k.doc?.macros?.some((m) => m.onRelease)) => next() && !!k.caps?.runtime && has('keymap.v2', 'macro.once.v2', ...(release ? ['macro.pressRelease.v2'] : []));
+  // a scheme that can be neither chosen nor put back now: the server takes it only while the window says that it can do it
+  k.locked = (profile) => (usesBack(profile) && !k.canBack()) || (usesMacros(profile) && !k.canMacro());
+
+  k.look = async (signal) => {
+    const caps = await api.get(path + '/capabilities', { signal }).catch(() => null);
+    if (signal?.aborted) return;
+    k.caps = caps;
+    update();
+  };
+
+  k.read = async (signal) => {
+    const mine = ++asked;
+    const [doc, caps] = await Promise.allSettled([api.get(path, { signal }), api.get(path + '/capabilities', { signal })]);
+    if (mine !== asked || signal?.aborted) return;
+    k.error = doc.reason || null;
+    if (doc.value?.profiles) k.doc = doc.value;
+    k.caps = caps.value ?? null;
+    update();
+  };
+
+  // The window takes a while to notice a new document: ask it a few times.
+  async function follow() {
+    const mine = asked;
+    for (const wait of [0, 700, 1500, 3000]) {
+      if (wait) await new Promise((done) => { setTimeout(done, wait); });
+      if (mine !== asked) return;
+      await k.look();
+      if (!k.caps?.runtime || applied(k)) return;
+    }
+  }
+
+  // adopt: the document the server has answered to a change
+  k.adopt = (doc) => {
+    k.doc = doc;
+    asked++;
+    void follow();
+    update();
+  };
+
+  // one after the other; send() makes the request from the document as it is then. The answer is that document (before) and
+  // what the server has made of it (after): an undo compares these two, so that what was done elsewhere in between stays
+  function turn(send, again = true) {
+    const mine = line.then(async () => {
+      k.busy++;
+      update();
+      try {
+        let before = k.doc;
+        let after;
+        try { after = await send(); } catch (e) {
+          if (!again || !conflict(e)) throw e;
+          await k.read();
+          before = k.doc;
+          after = await send();
+        }
+        k.adopt(after);
+        return { before, after };
+      } finally {
+        k.busy--;
+        update();
+      }
+    });
+    line = mine.catch(() => {});
+    return mine;
+  }
+  const stop = () => { throw new ApiError(409, 'moved', T.keymap.moved); };
+  // the revision is the one of the document that is sent: a draft of an older one is a conflict, with what to do about it
+  const put = (doc, upgrade) => api.put(`${path}?revision=${doc.revision}${upgrade ? '&upgrade=2' : ''}`, doc);
+
+  // write(change): change answers the document as it is to be, or null when that cannot be done to it any more
+  k.write = (change, { upgrade = false } = {}) => turn(async () => {
+    const doc = change(k.doc) || stop();
+    return put({ ...doc, revision: k.doc.revision }, upgrade);
+  });
+  // save(doc): a finished document of this revision (the macro editor): a conflict is its own business
+  k.save = (doc, upgrade = false) => turn(() => put(doc, upgrade), false);
+  // post(action, …): a change the server makes. still(doc): whether it can still be made
+  k.post = (action, { params = {}, body = new Blob([]), still = null } = {}) => turn(() => {
+    if (still && !still(k.doc)) stop();
+    return api.post(`${path}/${action}?${new URLSearchParams({ ...params, revision: k.doc.revision })}`, body);
+  });
+  // exported(what): the file of a scheme or a macro as it is saved
+  k.exported = async (what) => {
+    const get = () => api.get(`${path}/export?${new URLSearchParams({ ...what, revision: k.doc.revision })}`, { raw: true });
+    try { return await get(); } catch (e) {
+      if (e.status !== 409) throw e;
+      await k.read();
+      return get();
+    }
+  };
+  return k;
+}
+
+// applied: the window says that it uses what is saved
+export function applied({ doc, caps }) {
+  const run = caps?.source === 'live' && caps.runtime;
+  if (!run || !doc) return false;
+  if (!doc.enabled) return run.state !== 'active';
+  return run.state === 'active' && run.appliedRevision === doc.revision && run.activeProfileId === doc.activeProfileId;
+}
+
+// ---- files, and the question of the dialogs that are still there
+export async function download(response, filename) {
+  const url = URL.createObjectURL(response.blob ? await response.blob() : response);
+  h('a', { href: url, download: filename }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+export const fileName = (name, kind) => `${name.replace(/[<>:"/\\|?*\p{Cc}]/gu, '_').slice(0, 80)}.modavd-${kind}.json`;
+
+export function confirmChange(title, action) {
+  return new Promise((resolve) => {
     let accepted = false;
     const ok = btn('btn btn-danger', action, () => { accepted = true; dialog.close(); });
     const dialog = openDialog({ title, alert: true, focus: '.btn-ghost', actions: { ok } });
     dialog.onClose.push(() => resolve(accepted));
   });
-}
-
-export async function openKeymap(i) {
-  const path = '/api/instances/' + i + '/keymap';
-  let saved;
-  try { saved = await api.get(path); } catch (e) { toastError(e); return; }
-  let draft = structuredClone(saved);
-  let editingId = draft.activeProfileId;
-  let conflict = false;
-  const list = h('select', { class: 'input' });
-  const active = h('select', { class: 'input' });
-  const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
-  const status = h('p', { class: 'dlg-sub', role: 'status' });
-  const vendorWarning = h('p', { class: 'dlg-sub', role: 'status', hidden: true });
-  const file = h('input', { type: 'file', accept: '.modavd-keymap.json,.json', hidden: true });
-  const add = btn('btn btn-secondary', t('新建方案…'), () => editProfile('new'));
-  const duplicate = btn('btn btn-secondary', t('复制方案…'), () => editProfile('duplicate'));
-  const rename = btn('btn btn-secondary', t('重命名方案…'), () => editProfile('rename'));
-  const remove = btn('btn btn-danger-ghost', t('删除方案…'), async () => {
-    const profile = selected();
-    if (!profile || !await confirmChange(t('从草稿中删除方案“{name}”？', { name: profile.name }), t('删除方案'))) return;
-    draft.profiles = draft.profiles.filter(p => p.id !== profile.id);
-    if (draft.activeProfileId === profile.id) {
-      draft.activeProfileId = '';
-      draft.enabled = false;
-    }
-    render();
-  });
-  const importBtn = btn('btn btn-secondary', t('导入方案'), () => file.click());
-  const importVendor = btn('btn btn-secondary', t('导入厂商方案…'), async () => {
-    const { openVendorKeymapImport } = await import('./keymap-vendor.js');
-    openVendorKeymapImport(path, saved.revision, doc => {
-      saved = doc;
-      draft = structuredClone(saved);
-      conflict = false;
-      render(t('已导入方案副本。'));
-    }, download, instance(i)?.engine === 'next');
-  });
-  const exportBtn = btn('btn btn-secondary', t('导出所选方案'), () => run(async () => {
-    const res = await api.get(path + '/export?profile=' + encodeURIComponent(editingId), { raw: true });
-    await download(res, 'profile.modavd-keymap.json');
-  }));
-  const exportDraft = btn('btn btn-secondary', t('导出草稿'), () => run(async () => {
-    const res = await api.post('/api/keymap/draft-export', draft, { raw: true });
-    await download(res, 'draft.modavd-keymap.json');
-    status.textContent = t('已导出草稿。重新加载后可导入为副本。');
-  }));
-  const save = btn('btn btn-primary', t('保存'), () => run(async () => {
-    saved = await api.put(path + '?revision=' + saved.revision, draft);
-    draft = structuredClone(saved);
-    conflict = false;
-    render(t('已保存'));
-  }));
-  const reload = btn('btn btn-secondary', t('重新加载'), async () => {
-    if (!await canDiscard()) return;
-    return run(async () => {
-      saved = await api.get(path);
-      draft = structuredClone(saved);
-      conflict = false;
-      render();
-    });
-  });
-  const controls = h('fieldset', { class: 'keymap-profiles', 'aria-label': t('方案') },
-    h('label', null, t('编辑方案'), list),
-    h('div', { class: 'keymap-actions' }, add, duplicate, rename, remove),
-    h('label', null, t('启用的方案'), active),
-    vendorWarning, file,
-    h('div', { class: 'keymap-actions' }, importBtn, importVendor, exportBtn, exportDraft, reload));
-  const ctl = openDialog({ title: t('按键映射'), sub: quoted(instance(i), i),
-    beforeClose: () => !ctl.busy && canDiscard(),
-    body: h('div', { class: 'dlg-body' }, controls, status, error),
-    actions: { cancel: false, ok: save } });
-
-  async function download(response, filename) {
-    const url = URL.createObjectURL(await response.blob());
-    h('a', { href: url, download: filename }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-  }
-  function selected() {
-    return draft.profiles.find(p => p.id === editingId);
-  }
-  function dirty() {
-    return JSON.stringify(draft) !== JSON.stringify(saved);
-  }
-  function canDiscard() {
-    return !dirty() || confirmChange(t('放弃未保存的方案修改？'), t('放弃修改'));
-  }
-  async function run(action) {
-    if (ctl.busy) return;
-    save.disabled = controls.disabled = ctl.busy = true;
-    error.hidden = true;
-    status.textContent = '';
-    try { await action(); } catch (e) {
-      if (e.details?.reason === 'revision_conflict') {
-        conflict = true;
-        updateButtons();
-      }
-      showError(error, e);
-    } finally {
-      controls.disabled = ctl.busy = false;
-      save.disabled = !dirty();
-    }
-  }
-  function render(message) {
-    const options = () => draft.profiles.map(p => h('option', { value: p.id, text: p.name }));
-    list.replaceChildren(...options());
-    if (!selected()) editingId = draft.activeProfileId || draft.profiles[0]?.id || '';
-    list.value = editingId;
-    list.disabled = active.disabled = !draft.profiles.length;
-    active.replaceChildren(h('option', { value: '', text: t('不启用') }), ...options());
-    active.value = draft.enabled ? draft.activeProfileId : '';
-    error.hidden = true;
-    updateButtons(message);
-  }
-  function updateButtons(message) {
-    const hasSelection = !!editingId;
-    const changed = dirty();
-    add.disabled = draft.profiles.length >= 128;
-    duplicate.disabled = !hasSelection || add.disabled;
-    rename.disabled = remove.disabled = !hasSelection;
-    importBtn.disabled = importVendor.disabled = changed;
-    const profile = selected();
-    const omitted = profile?.vendorOrigin?.omitted.length || 0;
-    vendorWarning.hidden = !omitted;
-    if (omitted) vendorWarning.textContent = t('厂商导入省略了 {count} 项操作。', { count: omitted });
-    exportBtn.disabled = !profile || !saved.profiles.some(p => p.id === profile.id && JSON.stringify(p) === JSON.stringify(profile));
-    save.disabled = !changed;
-    exportDraft.hidden = !conflict || !draft.profiles.length;
-    status.textContent = message || (changed ? t('有未保存的方案修改。') : '');
-  }
-  function editProfile(mode) {
-    const original = selected();
-    if (mode !== 'new' && !original) return;
-    const title = mode === 'new' ? t('新建方案') : mode === 'duplicate' ? t('复制方案') : t('重命名方案');
-    const name = h('input', { class: 'input', type: 'text', required: true,
-      value: mode === 'new' ? '' : mode === 'rename' ? original.name : copyName(original.name, draft.profiles) });
-    const inputError = h('div', { class: 'form-error', role: 'alert', hidden: true });
-    const viewport = reference(instance(i)?.config);
-    const dimension = value => h('input', { class: 'input', type: 'number', min: 1, max: 16384, required: true,
-      value: Number.isInteger(value) ? value : '' });
-    const width = dimension(viewport.width);
-    const height = dimension(viewport.height);
-    const rotation = h('select', { class: 'input' },
-      ...[0, 90, 180, 270].map(deg => h('option', { value: deg, text: deg + '°' })));
-    rotation.value = String(viewport.rotation);
-    const form = openDialog({ title, form: true,
-      body: h('div', { class: 'dlg-body keymap-profiles' },
-        h('label', null, t('方案名称'), name),
-        mode === 'new' && h('div', { class: 'keymap-view' },
-          h('label', null, t('参考宽度'), width), h('label', null, t('参考高度'), height),
-          h('label', null, t('参考旋转角度'), rotation)),
-        inputError),
-      actions: { ok: h('button', { class: 'btn btn-primary', type: 'submit', text: t('确定') }) },
-      onSubmit() {
-        const value = name.value.trim();
-        if (!value || [...value].length > 128 || /\p{Cc}/u.test(value)) {
-          showError(inputError, { message: t('方案名称需要 1 至 128 个字符，且不能包含控制字符。') });
-          name.focus();
-          return;
-        }
-        if (draft.profiles.some(p => (mode !== 'rename' || p.id !== original.id) && p.name.toLowerCase() === value.toLowerCase())) {
-          showError(inputError, { message: t('方案名称重复') });
-          name.focus();
-          return;
-        }
-        if (mode === 'rename') {
-          original.name = value;
-        } else {
-          if (mode === 'new' && (!width.validity.valid || !height.validity.valid)) {
-            showError(inputError, { message: t('参考宽高需要是 1 至 16384 的整数。') });
-            (!width.validity.valid ? width : height).focus();
-            return;
-          }
-          const profile = mode === 'new'
-            ? { viewport: { displayId: 0, width: +width.value, height: +height.value, rotation: +rotation.value }, bindings: [] }
-            : { ...structuredClone(original), bindings: original.bindings.map(b => ({ ...b, id: crypto.randomUUID() })) };
-          profile.id = crypto.randomUUID();
-          profile.name = value;
-          draft.profiles.push(profile);
-          editingId = profile.id;
-        }
-        render();
-        form.close();
-      } });
-  }
-  file.onchange = () => {
-    const source = file.files[0];
-    file.value = '';
-    if (source && !dirty()) return run(async () => {
-      if (source.size > 8 * 1024 * 1024) throw new Error(t('方案文件超过 8 MiB'));
-      saved = await api.post(path + '/import?revision=' + saved.revision, source);
-      draft = structuredClone(saved);
-      conflict = false;
-      render(t('已导入方案副本。'));
-    });
-  };
-  list.onchange = () => {
-    editingId = list.value;
-    error.hidden = true;
-    updateButtons();
-  };
-  active.onchange = () => {
-    draft.enabled = !!active.value;
-    if (draft.enabled) draft.activeProfileId = active.value;
-    error.hidden = true;
-    updateButtons();
-  };
-  render();
 }

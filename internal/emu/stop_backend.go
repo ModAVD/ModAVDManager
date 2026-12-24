@@ -19,12 +19,17 @@ import (
 
 // stopOpsFor are the real side effects on qemu process p of instance i.
 func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) shutdown.Ops {
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		return shutdown.Ops{VerifiedStop: func(force bool, deadline time.Time) (string, bool, error) {
+			return m.stopMacNext(ctx, i, p, force, deadline)
+		}}
+	}
 	kind, _ := engine.Of(m.Root.InstanceMeta(i))
-	next := kind == engine.Next
+	packaged := kind.Runtime().Launch == engine.LaunchPackage
 	ports := m.Root.Ports()
 	console, serial := ports.Console(i), ports.Serial(i)
 	homeScript := guestHomeScript
-	if next {
+	if packaged {
 		// The running engine names its ports in its runtime file; the plan may have changed since.
 		if rt, ok := adb.NextRuntimeOf(m.Root, p, i); ok && rt.Console > 0 {
 			console, serial = rt.Console, fmt.Sprintf("emulator-%d", rt.Console)
@@ -80,7 +85,7 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) shutdow
 		ConsoleKill: func(timeout time.Duration) error {
 			started := time.Now()
 			if _, err := adb.Console(ctx, console, "kill", min(consoleKillTimeout, timeout)); err != nil {
-				if !next {
+				if !packaged {
 					return err
 				}
 				// The new engine can reply "KO: Deadline Exceeded" while exiting normally.
@@ -101,7 +106,7 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) shutdow
 			}.run(ctx, m.Log, i, p.PID, wait)
 		},
 	}
-	if !next {
+	if !packaged {
 		ops.BeforeShutdown = func(budget time.Duration) {
 			m.recordBeforeShutdown(i, budget, func(command string, timeout time.Duration) adb.Result {
 				return closeRun(timeout, "shell", command)

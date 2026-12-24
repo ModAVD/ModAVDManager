@@ -70,7 +70,7 @@ func TestCaptivePortalHTTPSURLSettingsArePrivate(t *testing.T) {
 				t.Errorf("pinned = %t with value %q", pinned, tc.want)
 			}
 			diagnostics := strings.Join(append(settings.Fixed(), settings.Origin(KeyCaptivePortalHTTPSURL),
-				settings.Describe(KeyCaptivePortalHTTPSURL), strings.Join(warns, "\n"), strings.Join(Summary(dir, nil), "\n")), "\n")
+				settings.Describe(KeyCaptivePortalHTTPSURL), strings.Join(warns, "\n"), strings.Join(Summary(dir, engine.Classic, nil), "\n")), "\n")
 			for _, value := range []string{hostname, path, "private-token"} {
 				if strings.Contains(diagnostics, value) {
 					t.Errorf("diagnostics expose %q: %s", value, diagnostics)

@@ -66,12 +66,20 @@ func TestGameSourceRequired(t *testing.T) {
 	}
 	var j jobView
 	expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"mumu","source":0,"games":[{"package":"example.game","data":["files/resources"]}]}`), 202, &j)
-	if j.Index != 3 || j.Kind != kindGameImport {
+	if j.Index != 3 || j.Kind != kindGameImport || j.Target != "mumu-0 example.game+files/resources" {
 		t.Fatal(j)
 	}
 	h.waitJob(j.ID, stateIs(stateDone))
 	expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"modavd","source":2,"games":[{"package":"example.game"}]}`), 202, &j)
 	h.waitJob(j.ID, stateIs(stateDone))
+	// Two installations of an emulator number their instances alike: each is a source of its own.
+	for _, install := range []string{"aaaa", "bbbb"} {
+		expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"ldplayer","source":0,"installation":"`+install+`","games":[{"package":"example.game"}]}`), 202, &j)
+		if j.Target != "ldplayer-0@"+install+" example.game" {
+			t.Fatal(j.Target)
+		}
+		h.waitJob(j.ID, stateIs(stateDone))
+	}
 	// A local instance source moves whole directories: a subdirectory list is refused before any job, so the
 	// back end (and with it any boot or write) is never reached.
 	h.f.mu.Lock()
@@ -91,6 +99,13 @@ func (b fakeBackend) SourcePlayers(_ context.Context, target int) ([]gamesource.
 	b.f.sourceCalls = append(b.f.sourceCalls, fmt.Sprintf("players %d", target))
 	b.f.mu.Unlock()
 	return []gamesource.Player{{Source: gamesource.Source{Kind: "mumu", Index: 0}, Name: "MuMu"}}, nil
+}
+
+func (b fakeBackend) BrowseSourceApps(ctx context.Context, source gamesource.Source, target int) ([]emu.ImportApp, error) {
+	if source.Kind == "modavd" {
+		return b.SourceApps(ctx, source, target)
+	}
+	return []emu.ImportApp{{Package: "example.game", Name: "示例游戏"}, {Package: "example.unnamed"}}, nil
 }
 
 func (fakeBackend) SourcePackages(context.Context, gamesource.Source) ([]string, error) {

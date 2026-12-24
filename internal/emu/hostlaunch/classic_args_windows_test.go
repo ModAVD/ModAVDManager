@@ -32,7 +32,7 @@ var (
 		"-global", "virtio-blk-pci.ioeventfd=off", "-acpitable", `file=..\..\avd\mas_0.avd\modavd-cst.aml`}
 )
 
-// TestClassicLaunchArgsGolden: ClassicArgs keeps the classic engine's exact output.
+// TestClassicLaunchArgsGolden: SDKArgs keeps the classic engine's exact output.
 func TestClassicLaunchArgsGolden(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -51,7 +51,7 @@ func TestClassicLaunchArgsGolden(t *testing.T) {
 			classicGoldenExtra},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := ClassicArgs(c.avdName, c.console, c.memory, c.o, c.extra...); !reflect.DeepEqual(got, c.want) {
+			if got := SDKArgs(c.avdName, c.console, c.memory, c.o, c.extra...); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("changed:\n got %q\nwant %q", got, c.want)
 			}
 		})

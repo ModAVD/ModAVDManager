@@ -73,6 +73,11 @@ func fakeAdbServer() int {
 	if err != nil {
 		return 1
 	}
+	// Let this server's start-server client exit even if the test immediately stops the listener.
+	if _, err := os.Stdout.Write([]byte{1}); err != nil {
+		return 1
+	}
+	os.Stdout.Close()
 	state := os.Getenv(fakeAdbStateEnv)
 	go func() { // never outlive the test by much
 		time.Sleep(2 * time.Minute)
@@ -130,6 +135,16 @@ func fakeAdbClient(args []string) int {
 		return 1
 	}
 	switch args[0] {
+	case "shell":
+		if !slices.Equal(args, []string{"shell", "getprop", "sys.boot_completed"}) {
+			return 1
+		}
+		if fakeDeviceState(serial) != "device" {
+			fmt.Fprintf(os.Stderr, "error: device '%s' not found\n", serial)
+			return 1
+		}
+		fmt.Println("1")
+		return 0
 	case "start-server":
 		exe, err := os.Executable()
 		if err != nil {
@@ -137,18 +152,24 @@ func fakeAdbClient(args []string) int {
 		}
 		cmd := exec.Command(exe)
 		cmd.Env = append(os.Environ(), fakeAdbModeEnv+"=server", fakeAdbPortEnv+"="+port)
+		ready, err := cmd.StdoutPipe()
+		if err != nil {
+			return 1
+		}
+		defer ready.Close()
 		if err := cmd.Start(); err != nil {
 			return 1
 		}
-		cmd.Process.Release()
-		// like adb: return once the server accepts
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-			if c, err := net.Dial("tcp", "127.0.0.1:"+port); err == nil {
-				c.Close()
-				return 0
-			}
+		defer cmd.Process.Release()
+		// The listener can be gone before a TCP poll, leaving this client holding adb.exe through cleanup.
+		// A byte or EOF belongs to the child we started, not whoever happens to own this port now.
+		timer := time.AfterFunc(5*time.Second, func() { ready.Close() })
+		defer timer.Stop()
+		var ack [1]byte
+		if _, err := io.ReadFull(ready, ack[:]); err != nil || ack[0] != 1 {
+			return 1
 		}
-		return 1
+		return 0
 	case "get-state":
 		appendState(os.Getenv(fakeAdbStateEnv), "asked:"+serial) // lets a test wait for polls after a registration
 		switch fakeDeviceState(serial) {
@@ -328,6 +349,25 @@ func stubQemu(t *testing.T, p win.Process, ok bool) *[]int {
 	}
 	t.Cleanup(func() { qemuOnAdbPort = QemuOnAdbPort })
 	return &calls
+}
+
+// The fake server never answers host:transport. A bounded direct query must
+// fall back to adb.exe, including its normal check for a missing device.
+func TestBootStatusCommandFallback(t *testing.T) {
+	f := newFakeAdb(t)
+	serial := f.c.Root.Ports().Serial(0)
+	calls := stubQemu(t, win.Process{}, false)
+	f.reset(t, "device:"+serial)
+	if booted, answered := f.c.BootStatus(t.Context(), serial, 5*time.Second); !booted || !answered {
+		t.Fatal("lost the command result after a silent shell-v2 service")
+	}
+	f.reset(t)
+	if booted, answered := f.c.BootStatus(t.Context(), serial, 5*time.Second); booted || answered {
+		t.Fatal("missing guest appeared online")
+	}
+	if !slices.Equal(*calls, []int{f.c.Root.Ports().Console(0)}) || len(f.registered()) != 0 {
+		t.Fatalf("unexpected ownership checks %v or registrations %v", *calls, f.registered())
+	}
 }
 
 func TestPrepareForCloseFakeAdb(t *testing.T) {
@@ -800,10 +840,12 @@ func TestRunThroughExec(t *testing.T) {
 		t.Fatalf("fake server did not start: %v %v", ok, err)
 	}
 	var got [][]string
+	onHang := func() {}
 	f.c.Exec = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		got = append(got, args)
 		switch args[len(args)-1] {
 		case "hang":
+			onHang()
 			<-ctx.Done()
 			return -1
 		case "both":
@@ -835,13 +877,27 @@ func TestRunThroughExec(t *testing.T) {
 		t.Errorf("timeout: %+v", res)
 	}
 	cctx, cancel := context.WithCancel(ctx)
-	time.AfterFunc(100*time.Millisecond, cancel)
+	defer cancel()
+	onHang = cancel // while it runs, however long Run took to get there
 	if res := f.c.Run(cctx, RunOptions{Timeout: time.Minute}, "hang"); res.Code != -1 || res.Out != "adb hang 已取消" {
 		t.Errorf("cancel: %+v", res)
 	}
 	got = nil
 	if res := f.c.Derive(logx.Nop(), nil).Run(ctx, RunOptions{}, "get-state"); res.Code != 0 || len(got) != 1 {
 		t.Errorf("derived client: %+v, %d calls", res, len(got))
+	}
+}
+
+// An unrelated listener must not make a failed bind look like a successful fake server start.
+func TestFakeAdbStartWaitsForItsOwnServer(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	if code := fakeAdbClient([]string{"-P", port, "start-server"}); code != 1 {
+		t.Fatalf("start-server on an occupied port returned %d, want 1", code)
 	}
 }
 

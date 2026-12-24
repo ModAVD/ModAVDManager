@@ -25,6 +25,45 @@ func envSet() bool {
 	return false
 }
 
+// Mode is the proxy source used by the manager's own HTTP requests. A static system proxy wins over a PAC.
+type Mode uint8
+
+const (
+	ModeNone Mode = iota
+	ModeEnv
+	ModeSystem
+	ModePAC
+)
+
+// CurrentMode reports the selected proxy type without exposing any address, port or credentials.
+func CurrentMode() Mode {
+	if envSet() {
+		return ModeEnv
+	}
+	s := system()
+	if s.enabled {
+		return ModeSystem
+	}
+	if s.autoConfig {
+		return ModePAC
+	}
+	return ModeNone
+}
+
+// Label describes the mode for logs and problem reports.
+func (m Mode) Label() string {
+	switch m {
+	case ModeEnv:
+		return "环境变量"
+	case ModeSystem:
+		return "系统代理"
+	case ModePAC:
+		return "只有 PAC（不支持）"
+	default:
+		return "没有设置"
+	}
+}
+
 // ForRequest is an http.Transport Proxy.
 func ForRequest(req *http.Request) (*url.URL, error) {
 	if envSet() {

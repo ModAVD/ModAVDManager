@@ -1,4 +1,6 @@
 {
+  "Linux 仅支持 Android 17（API 37）Google Play x86_64 实例": "Linux supports only Android 17 (API 37) Google Play x86_64 instances.",
+  "请选择内置机型，或恢复系统默认机型": "Select a built-in device profile or restore the image default.",
   "%s 读不出：%s": "Cannot read %s: %s",
   "DPI 只能选 %s，或 0（跟随分辨率）": "DPI must be one of %s, or 0 (follow the resolution)",
   "ModAVD 实例 %d 不存在": "ModAVD instance %d does not exist",
@@ -17,9 +19,11 @@
   "可能正被别的程序独占；关掉占用它的程序后再试": "It may be locked by another program; close the program using it and try again",
   "复制实例": "Copy instance",
   "实例 %d 的引擎 %q 这一版不认识，不能修改设置": "This version does not know the engine %q of instance %d, so its settings cannot be changed",
+  "实例 %d 的登记路径指向其他目录，请核对 %s 中的 path": "Instance %d points to another folder. Check the path entry in %s.",
   "实例 %s 已存在": "Instance %s already exists",
   "实例 %s 的配置读不出": "Cannot read the configuration of instance %s",
   "实例标题不能包含换行": "The instance title cannot contain line breaks",
+  "macOS 仅支持 Android 17（API 37）Google Play arm64-v8a 无头实例": "macOS only supports headless Android 17 (API 37) Google Play arm64-v8a instances",
   "实例的引擎这一版不认识，不能复制": "This version does not know the instance's engine, so it cannot be copied",
   "实例目录 %s 不存在": "The instance folder %s does not exist",
   "实例目录 %s 是链接，不能跟着它删除": "Instance folder %s is a link; it will not be deleted through the link",
@@ -50,5 +54,8 @@
   "CPU 核数只能是 %d–%d 之间的整数": "CPU cores must be an integer from %d to %d",
   "内存只能是 %d–%d MB 之间的整数": "Memory must be an integer from %d to %d MB",
   "请选择支持的刷新率（Hz）：%v": "Choose a supported refresh rate (Hz): %v",
-  "帧率只能是 %d–%d 之间的整数": "Refresh rate must be an integer from %d to %d Hz"
+  "帧率只能是 %d–%d 之间的整数": "Refresh rate must be an integer from %d to %d Hz",
+  "机型预设仅适用于新引擎": "Device profiles are only supported on Next.",
+  "只有 Windows 新引擎 Android 17 Google Play 新建实例支持 dataEncryption=none": "dataEncryption=none is supported only for new Windows Next Android 17 Google Play instances",
+  "%s 只能是 %q 或 %q": "%s must be %q or %q"
 }

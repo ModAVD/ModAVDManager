@@ -2,5 +2,7 @@
   "信息": "Info",
   "警告": "Warning",
   "调试": "Debug",
-  "错误": "Error"
+  "错误": "Error",
+  "〔仅本机〕": null,
+  "〔仅本机：": null
 }

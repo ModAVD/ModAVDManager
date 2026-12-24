@@ -20,6 +20,9 @@ func TestListReadsEngine(t *testing.T) {
 	if _, err := Create(r, 3, CreateOptions{MemoryMB: 6144, CPU: 6, DataPartitionGB: AutoDataPartitionGB, FPS: 60}); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.EditInstanceMeta(3, func(meta *jsonord.Obj) error { meta.Delete(root.InstanceEngineKey); return nil }); err != nil {
+		t.Fatal(err)
+	}
 	list, err := List(r)
 	if err != nil {
 		t.Fatal(err)

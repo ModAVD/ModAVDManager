@@ -18,6 +18,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/guestpatch"
+	"modavd/internal/root"
 	"slices"
 	"strings"
 	"testing"
@@ -52,7 +53,7 @@ func TestNextCreateADBScope(t *testing.T) {
 			if tc.play {
 				in.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64")
 			}
-			if got := nextCreateNeedsADB(tc.opt, tc.mode, in, tc.ksu); got != tc.want {
+			if got := nextCreateNeedsADB(tc.opt, tc.mode, in, tc.ksu); got != (tc.want && root.CurrentPlatform().SDKEngine() == root.ClassicEngineName) {
 				t.Fatalf("should probe = %t, want %t", got, tc.want)
 			}
 		})
@@ -143,12 +144,18 @@ func TestE25Archive(t *testing.T) {
 			t.Fatal("wrong sum", f.Name)
 		}
 	}
-	if len(files) != 7 || files[nextProxyFile] != "test guest binary" || files[nextProxyConfig] != string(profile.proxy) ||
+	if len(files) != 8 || files[nextProxyFile] != "test guest binary" || files[nextProxyConfig] != string(profile.proxy) ||
+		files[nextSEPolicyFile] != nextSEPolicyRule ||
 		!strings.Contains(files[guest.AppKeepalive], "wm_pause_activity") || !strings.Contains(files["module.prop"], fmt.Sprintf("versionCode=%d", nextModuleVersion)) {
 		t.Fatal("incomplete or unexpected module")
 	}
 	hook := files["boot-completed.sh"]
-	for _, want := range []string{contract.NextServiceBootArg + profile.id(), "/proc/cmdline", nextPrintkWrite, "su 2000", "id -u", "-s watch modavd-app-keepalive", "cleanup.lock",
+	postFS := files["post-fs-data.sh"]
+	if !strings.Contains(hook, "/proc/cmdline") || !strings.Contains(postFS, "/proc/cmdline") ||
+		strings.Contains(hook, "modavd.model=") || !strings.Contains(postFS, "modavd.model=") {
+		t.Fatal("device selector belongs to post-fs-data; service selector belongs to boot-completed")
+	}
+	for _, want := range []string{contract.NextServiceBootArg + profile.id(), nextPrintkWrite, "su 2000", "id -u", "-s watch modavd-app-keepalive", "cleanup.lock",
 		nextProxyFile + " start", payload.sums[nextProxyConfig], payload.sums[nextProxyFile], payload.sums[guest.AppKeepalive], "record_service proxy ready", "record_service cleanup ready"} {
 		if !strings.Contains(hook, want) || strings.Contains(files["post-fs-data.sh"], want) {
 			t.Errorf("wrong phase or missing: %s", want)
@@ -173,7 +180,7 @@ func TestE25PendingProfile(t *testing.T) {
 	}
 	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("stock")), FixSHA256: guestpatch.SHA256Hex([]byte("alias"))}
 	probe := func(p nextServicePayload) string {
-		out := fmt.Sprintf("versionCode=%d\noriginal=%s\nalias=%s\n%s  linker64.alias\n", nextModuleVersion, rec.OrigSHA256, rec.FixSHA256, rec.FixSHA256)
+		out := fmt.Sprintf("versionCode=%d\noriginal=%s\nalias=%s\n%s  linker64.alias\n%s  %s\n", nextModuleVersion, rec.OrigSHA256, rec.FixSHA256, rec.FixSHA256, nextSEPolicySHA256, nextSEPolicyFile)
 		for name, sum := range p.sums {
 			if !strings.Contains(nextProbe, name) {
 				t.Fatal("unprobed file", name)
@@ -185,26 +192,26 @@ func TestE25PendingProfile(t *testing.T) {
 	state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
 		return adb.Result{Out: "installed\n" + probe(on) + nextPendingMarker + "\n" + probe(off)}
 	}})
-	if err != nil || !state.hasServices(on) || !state.nextBootMatches(rec, nil, off, nil, supportsBalloon) || state.nextBootMatches(rec, nil, on, nil, supportsBalloon) {
+	if err != nil || !state.hasServices(on) || !state.nextBootMatches(rec, nil, off, nil, supportsBalloon, true) || state.nextBootMatches(rec, nil, on, nil, supportsBalloon, true) {
 		t.Fatal(state, err)
 	}
 	state.pending.services[guest.AppKeepalive] = on.sums[guest.AppKeepalive]
-	if state.nextBootMatches(rec, nil, off, nil, supportsBalloon) {
+	if state.nextBootMatches(rec, nil, off, nil, supportsBalloon, true) {
 		t.Error("accepted a stale pending worker")
 	}
 	state.pending.services = maps.Clone(on.sums)
-	if !state.nextBootMatches(rec, nil, on, nil, supportsBalloon) {
+	if !state.nextBootMatches(rec, nil, on, nil, supportsBalloon, true) {
 		t.Error("staged a matching replacement again")
 	}
 	state.pending.services["boot-completed.sh"] = "stale"
-	if state.nextBootMatches(rec, nil, on, nil, supportsBalloon) {
+	if state.nextBootMatches(rec, nil, on, nil, supportsBalloon, true) {
 		t.Fatal("accepted suspect hook")
 	}
 }
 
 func TestE25ABIAndLaunch(t *testing.T) {
 	inst := &avd.Instance{Engine: engine.Next, Config: avd.NewIni(), Name: "mas_3"}
-	if proxyABI(inst) != "x86_64" {
+	if spec, _ := engine.For(engine.Next); proxyABI(inst) != spec.GuestABI {
 		t.Fatal("missing ABI fallback")
 	}
 	inst.Config.Set("abi.type", "arm64-v8a")
@@ -213,6 +220,12 @@ func TestE25ABIAndLaunch(t *testing.T) {
 	}
 	if err := requireNextServices(inst, true); errs.CodeOf(err) != errs.Unsupported || requireNextServices(inst, false) != nil {
 		t.Fatal("unsupported image")
+	}
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		if _, err := hostlaunch.NextArgs(inst.Name, 20030, 4096, hostlaunch.ArgsOptions{GPUMode: "host", NextPlay: true, NextRamdisk: "rd"}); errs.CodeOf(err) != errs.Unsupported {
+			t.Fatal("Mac accepted a custom ramdisk")
+		}
+		return
 	}
 	inst.Config.Set("abi.type", "x86_64")
 	inst.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
@@ -223,7 +236,7 @@ func TestE25ABIAndLaunch(t *testing.T) {
 	}{
 		{"rd", profile.id(), true}, {"rd", "bad arg", false}, {"", profile.id(), false}, {"rd", "", false},
 	} {
-		args, err := launchArgsFor(engine.Next, inst, 20030, 6144, hostlaunch.ArgsOptions{GPUMode: "host", NextRamdisk: tc.ramdisk, NextServiceID: tc.id})
+		args, err := hostlaunch.NextArgs(inst.Name, 20030, 6144, hostlaunch.ArgsOptions{GPUMode: "host", NextPlay: true, NextRamdisk: tc.ramdisk, NextServiceID: tc.id})
 		cmd := strings.Join(args, " ")
 		if err != nil || slices.Index(args, "-append") < 0 || strings.Count(cmd, "-append") != 1 || strings.Contains(cmd, "sensitive") ||
 			strings.Contains(cmd, contract.NextServiceBootArg) != tc.want || (tc.want && !strings.Contains(cmd, contract.NextServiceBootArg+profile.id())) {

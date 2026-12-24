@@ -40,7 +40,7 @@ func openKeymapWindow(t *testing.T, r *root.Root, pid uint32, publish bool) {
 			},
 			classicQemu:    func(p host.Process) (bool, bool) { return p.PID == pid, false },
 			image:          func(host.Process) (string, error) { return exe, nil },
-			windowProtocol: func(id uint32) bool { return id == pid },
+			windowProtocol: func(id, epoch uint32) bool { return id == pid && epoch == 0 },
 			findProcess:    func(id uint32) (host.Process, bool) { return window, id == pid },
 		}
 	}

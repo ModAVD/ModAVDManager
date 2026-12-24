@@ -13,9 +13,11 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/contract"
 	"modavd/internal/emu/guesthome"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/hostsched"
 	"modavd/internal/emu/precheck"
 	emuwatch "modavd/internal/emu/watch"
 	emuwindow "modavd/internal/emu/window"
@@ -156,6 +158,17 @@ func TestStartSerialSendsTheSameCommands(t *testing.T) {
 func startCommands(t *testing.T, parallel bool) ([]string, *StartResult) {
 	withVar(t, &afterBootParallel, parallel)
 	s := newStartRun(t)
+	// Give this guest the whole CPU budget. A fake qemu starting or stopping in
+	// another process must not change idlepoll's spare capacity between runs.
+	path := avd.ConfigPath(s.m.Root, s.i)
+	cfg, err := avd.ReadIni(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Set("hw.cpu.ncore", strconv.Itoa(hostsched.CPUCount(host.L3Groups())))
+	if err := avd.WriteIni(path, cfg); err != nil {
+		t.Fatal(err)
+	}
 	setCap(t, time.Hour)
 	res, err := s.start(context.Background(), nil)
 	if err != nil {
@@ -617,6 +630,12 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 		{"push", "1", fix, "/modavd.zip", true},
 		{"balloon", "8", fix, "/modavd.zip", true},
 		{"balloon off", "8", fix, "", false},
+		{"minitouch", "11", fix, "/modavd.zip", true},
+		{"minitouch on v8", "8", fix, "/modavd.zip", true},
+		{"wifi on v8", "8", fix, "/modavd.zip", true},
+		{"profile v11 defer", "11", fix, "/modavd.zip", true},
+		{"profile v11 stage", "11", fix, "", false},
+		{"profile v8 upgrades", "8", fix, "", false},
 		{"cancel", "1", fix, "/modavd.zip", false},
 		{"no module", "", "", "/modavd.zip", false},
 		{"invalid version", "bad", fix, "/modavd.zip", false},
@@ -635,10 +654,14 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				}
 			}))
 			in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			if tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
+				in.Config.Set("modavd.deviceProfile", "xiaomi-18")
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			f := &nextBootFake{}
-			if tc.name == "balloon" || tc.name == "balloon off" {
+			if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" || tc.name == "wifi on v8" ||
+				tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 				markNextBalloonSupported(t, m)
 			}
 			if tc.fail != "" {
@@ -649,7 +672,8 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
 					fmt.Fprintln(out, "installed\nprintk=7")
-					if tc.name == "balloon" || tc.name == "balloon off" {
+					if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" || tc.name == "wifi on v8" ||
+						tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 						fakeModuleProbe(out, orig, fix, tc.version)
 					} else if tc.version != "" {
 						fmt.Fprintf(out, "versionCode=%s\noriginal=%s\nalias=%s\n%s  linker64.alias\n", tc.version, orig, fix, tc.actual)
@@ -668,16 +692,39 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				return f.exec(ctx, args, out, stderr)
 			}
 			settings := instsettings.Defaults()
-			if tc.name == "balloon off" {
+			if tc.name == "balloon off" || tc.name == "profile v8 upgrades" {
 				settings.NextBalloon = "off"
+				settings.NextMinitouch, settings.NextWiFi = "off", "off"
+			} else if tc.name == "minitouch on v8" {
+				settings.NextBalloon = "off"
+				settings.NextMinitouch, settings.NextWiFi = "on", "off"
+			} else if tc.name == "wifi on v8" {
+				settings.NextBalloon, settings.NextMinitouch = "off", "off"
 			}
 			got, err := m.afterBoot(ctx, in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 			if tc.name == "balloon off" {
 				// A supported QEMU alone must not replace a healthy v8 module when
-				// this boot carries no balloon device: nothing is sent, so nothing
-				// is left to fail the boot.
+				// balloon, minitouch and device-profile hooks are all off/unused:
+				// nothing is sent, so nothing is left to fail the boot.
 				if err != nil || got.nextRestart || warnings != 0 || f.count("/modavd.zip") != 0 || f.count("ksud module install") != 0 {
 					t.Fatalf("balloon off still upgraded the module: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
+				}
+				return
+			}
+			if tc.name == "profile v11 stage" {
+				// Live v11 already has the device-profile hook, so staging v12 for
+				// minitouch must not trigger an extra device-profile cold restart.
+				if err != nil || got.nextRestart || warnings != 0 || f.count("ksud module install") != 1 {
+					t.Fatalf("profile v11 stage: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
+				}
+				return
+			}
+			if tc.name == "profile v8 upgrades" {
+				// Live v8 lacks the device-profile hook, so even with balloon and
+				// minitouch off it must stage v12 before requesting the cold restart.
+				if err != nil || !got.nextRestart || got.bootTraceReason != "next-device-profile-module" ||
+					warnings != 0 || f.count("ksud module install") != 1 {
+					t.Fatalf("profile v8 upgrades: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
 				}
 				return
 			}
@@ -761,7 +808,11 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 	if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
 		t.Fatal(err)
 	}
+	prefetch := f.count("modavd-prefetch.sh")
 	run(t.Context())
+	if f.count("modavd-prefetch.sh") != prefetch {
+		t.Fatal("create started the app prefetch watcher")
+	}
 	if f.count(nextDiscardProbe) != 1 || f.count("sm idle-maint run") != 1 {
 		t.Fatalf("create attempted another trim: %q", f.cmds)
 	}
@@ -1321,26 +1372,32 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 			fmt.Fprintln(stdout, "package:"+pkg)
 		}
 	case strings.HasPrefix(cmd, "pm disable-user --user 0 "):
-		pkg := strings.TrimPrefix(cmd, "pm disable-user --user 0 ")
 		if f.attempts == nil {
 			f.attempts = map[string]int{}
 		}
-		f.attempts[pkg]++
-		ok, effect, out := true, true, ""
-		if f.disableAttempt != nil {
-			ok, effect, out = f.disableAttempt(pkg, f.attempts[pkg])
+		code := 0
+		for part := range strings.SplitSeq(cmd, " ; ") {
+			pkg := strings.TrimPrefix(part, "pm disable-user --user 0 ")
+			f.attempts[pkg]++
+			ok, effect, out := true, true, ""
+			if f.disableAttempt != nil {
+				ok, effect, out = f.disableAttempt(pkg, f.attempts[pkg])
+			}
+			if !ok {
+				fmt.Fprintln(stdout, out)
+				code = 1
+				continue
+			}
+			code = 0
+			if effect && !slices.Contains(f.disabled, pkg) {
+				f.disabled = append(f.disabled, pkg)
+			}
+			fmt.Fprintf(stdout, "Package: %s new state: disabled-user\n", pkg)
 		}
-		if !ok {
-			fmt.Fprintln(stdout, out)
-			return 1
-		}
-		if effect && !slices.Contains(f.disabled, pkg) {
-			f.disabled = append(f.disabled, pkg)
-		}
-		fmt.Fprintf(stdout, "Package: %s new state: disabled-user\n", pkg)
+		return code
 	case strings.Contains(cmd, "pm list packages"):
 		if strings.Contains(cmd, "--show-versioncode") {
-			fmt.Fprintf(stdout, "package:%s versionCode:%d\n", guesthome.Package, root.LauncherVersionCode)
+			fmt.Fprintf(stdout, "package:%s versionCode:%d\n", guesthome.Package, testutil.LauncherFixtureCode)
 			break
 		}
 		listed := f.packages
@@ -1408,6 +1465,9 @@ func fakeInstalledPlayModule(t *testing.T, m *Manager, inst *avd.Instance) {
 
 func fakeModuleProbe(out io.Writer, orig, fix, version string) {
 	fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%s\n%s  linker64.alias\n", orig, fix, version, fix)
+	if version == strconv.Itoa(nextModuleVersion) {
+		fmt.Fprintln(out, nextSEPolicySHA256+"  "+nextSEPolicyFile)
+	}
 	fmt.Fprintln(out, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 }
 
@@ -1439,12 +1499,7 @@ func nextBootInstance(t *testing.T, m *Manager, req CreateRequest) *avd.Instance
 // writeNextLauncherAPK puts the list launcher's APK where the setup expects it.
 func writeNextLauncherAPK(t *testing.T, m *Manager) {
 	t.Helper()
-	if err := os.MkdirAll(m.Root.ComponentsDir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(m.Root.LauncherAPK(), []byte("apk"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteLauncherFixture(t, m.Root.Dir, []byte("apk"))
 }
 
 // writeRegionalReceipts writes the launch receipts the after-boot regional steps consume.
@@ -2172,6 +2227,12 @@ func TestAfterBootNextDebloatWaitsForFullList(t *testing.T) {
 			t.Errorf("%s was disabled %d times, want 1: %q", pkg, n, f.cmds)
 		}
 	}
+	if n := f.count("pm disable-user"); n != 1 {
+		t.Errorf("first pass used %d adb shell calls, want 1", n)
+	}
+	if first, bt := f.index("pm list packages --user 0"), f.index("svc bluetooth disable"); first < 0 || first >= bt || bt >= f.index("pm disable-user") {
+		t.Errorf("Bluetooth setup did not overlap the package list wait: %q", f.cmds)
+	}
 	if v, _ := meta.Get(guesttune.PreinstalledVersionKey).Int(); v != guesttune.PreinstalledVersion {
 		t.Errorf("%s = %d, want %d", guesttune.PreinstalledVersionKey, v, guesttune.PreinstalledVersion)
 	}
@@ -2470,7 +2531,7 @@ func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
 		commands = append(commands, strings.Join(args, " "))
 		return 0
 	}
-	m.firstBootInit(context.Background(), i)
+	m.firstBootInit(context.Background(), i, "")
 	joined := strings.Join(commands, "\n")
 	for _, pkg := range []string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"} {
 		if strings.Contains(joined, pkg) {
@@ -2604,8 +2665,7 @@ func TestLaunchPlanNextSavedFPS(t *testing.T) {
 // ==================== afterboot_test.go ====================
 func TestSetupOrientationPolicy(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	for _, tc := range []struct {
 		orientation, rotation, fixed string
@@ -4285,7 +4345,16 @@ func TestStartInterruptedByStop(t *testing.T) {
 		withVar(t, &stopOpsOf, func(*Manager, context.Context, int, win.Process) stopOps {
 			f := &stopFake{syncOK: true}
 			ops := f.ops()
-			ops.ForceKill = func(time.Duration) error { return s.q.Kill() }
+			// Like the real one, it returns once the process is gone: until then the start sees a qemu that still runs.
+			ops.ForceKill = func(time.Duration) error {
+				if err := s.q.Kill(); err != nil {
+					return err
+				}
+				if !s.q.Wait(30 * time.Second) {
+					return errors.New("the test qemu still runs after it was killed")
+				}
+				return nil
+			}
 			return ops
 		})
 		withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
@@ -5302,12 +5371,23 @@ func TestRunBootWatch(t *testing.T) {
 
 	done := make(chan int, 1)
 	go func() { done <- RunBootWatch(args(q), io.Discard) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for !m.lockHeld(3, "watch") {
-		if time.Now().After(deadline) {
-			t.Fatal("the watch never took its lock")
+	// Wait for what the watch writes once it holds the lock, not by probing the lock: a probe takes a shared lock for
+	// a moment, and the watch, which tries only once, would take it for another watch and end.
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if w, ok := m.readWatchInfo(3); ok && w.QemuPID == q.PID && w.QemuCreated == q.Created {
+			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case code := <-done:
+			t.Fatalf("watch ended before it wrote who it is: %d", code)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the watch never wrote who it is")
+		}
+	}
+	if !m.lockHeld(3, "watch") {
+		t.Fatal("the watch runs without its lock")
 	}
 	select {
 	case code := <-done:
@@ -6399,6 +6479,53 @@ func TestNextBalloonLaunchArgs(t *testing.T) {
 	}
 }
 
+func TestNextMinitouchLaunchArgs(t *testing.T) {
+	for _, c := range []struct {
+		name                            string
+		modules, play, ksu, hasRd, want bool
+		value                           string
+	}{
+		{"auto", true, true, true, true, true, "auto"},
+		{"on", true, true, true, true, true, "on"},
+		{"off", true, true, true, true, false, "off"},
+		{"KernelSU off", true, true, false, false, false, "on"},
+		{"stock profile ramdisk", false, true, true, true, false, "on"},
+		{"not Play", false, false, true, true, false, "on"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := New(managerTestRoot(t), nil)
+			dir := t.TempDir()
+			ksuVal := "on"
+			if !c.ksu {
+				ksuVal = "off"
+			}
+			writeTestFile(t, instsettings.Path(dir), "[guest]\nnext_kernelsu = \""+ksuVal+"\"\nnext_minitouch = \""+c.value+"\"\n")
+			settings, warnings := instsettings.Load(dir, func(string) string { return "" })
+			if len(warnings) != 0 {
+				t.Fatal(warnings)
+			}
+			o := hostlaunch.ArgsOptions{GPUMode: "host", NextPlay: c.play}
+			if c.hasRd {
+				o.NextRamdisk = "rd.img"
+			}
+			o.NextMinitouch = m.nextMinitouchEnabled(c.modules, settings, o.NextRamdisk)
+			got, err := hostlaunch.NextArgs("mas_3", 20030, 6144, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			appendIdx := slices.Index(got, "-append")
+			var appendVal string
+			if appendIdx >= 0 && appendIdx+1 < len(got) {
+				appendVal = got[appendIdx+1]
+			}
+			has := strings.Contains(" "+appendVal+" ", " "+contract.NextMinitouchBootArg+" ")
+			if has != c.want {
+				t.Fatalf("has %q = %t, want %t (args=%q)", contract.NextMinitouchBootArg, has, c.want, got)
+			}
+		})
+	}
+}
+
 // TestNextLaunchArgsRules: the individual rules behind the golden lists.
 func TestNextEmulatorEnv(t *testing.T) {
 	dir := testutil.TempDir(t)
@@ -6441,7 +6568,7 @@ func TestNextEmulatorEnv(t *testing.T) {
 
 	next := mustEmulatorEnv(t, m, engine.Next, 3, cache)
 	for key, want := range map[string]string{"LOCALAPPDATA": local, "ANDROID_TMP": tmp, "TEMP": userTemp, "TMP": userTemp,
-		"ANDROID_EMU_ENABLE_CRASH_REPORTING": "0"} {
+		"ANDROID_EMU_ENABLE_CRASH_REPORTING": "1", "ANDROID_EMU_CRASH_REPORTING_DATABASE": "", "AEMU_UPLOAD_CONSENT": "never"} {
 		if got, ok := lastEnv(next, key); !ok || got != want {
 			t.Errorf("next %s = %q (%v), want %q", key, got, ok, want)
 		}
@@ -6473,7 +6600,11 @@ func TestNextPlayLaunchArgs(t *testing.T) {
 	for _, path := range []string{"", `C:\test folder\rd.img`} {
 		o.NextRamdisk = path
 		got, err := launchArgsFor(engine.Next, inst, 20030, 6144, o)
-		want := slices.Insert(slices.Clone(baseline), 10, "-append", "sysctl.vm.dirty_expire_centisecs=200 sysctl.vm.dirty_writeback_centisecs=100")
+		want := slices.Clone(baseline)
+		if want[10] != "-append" {
+			t.Fatalf("baseline: %q", want)
+		}
+		want[11] = "sysctl.vm.dirty_expire_centisecs=200 sysctl.vm.dirty_writeback_centisecs=100 " + want[11]
 		if path != "" {
 			want = slices.Insert(want, 12, "-ramdisk", path)
 		}
@@ -6506,14 +6637,14 @@ var (
 )
 
 func TestBuildLaunchArgs(t *testing.T) {
-	if got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true}); !reflect.DeepEqual(got, masArgsHeadless) {
+	if got := hostlaunch.SDKArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true}); !reflect.DeepEqual(got, masArgsHeadless) {
 		t.Errorf("headless:\n got %q\nwant %q", got, masArgsHeadless)
 	}
-	if got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{}); !reflect.DeepEqual(got, masArgsWindow) {
+	if got := hostlaunch.SDKArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{}); !reflect.DeepEqual(got, masArgsWindow) {
 		t.Errorf("window:\n got %q\nwant %q", got, masArgsWindow)
 	}
 	// another instance: only the name, ports and memory move
-	got := hostlaunch.ClassicArgs("mas_0", 20000, 6144, hostlaunch.ArgsOptions{Headless: true})
+	got := hostlaunch.SDKArgs("mas_0", 20000, 6144, hostlaunch.ArgsOptions{Headless: true})
 	if got[1] != "mas_0" || got[6] != "20000,20001" || got[8] != "20002" || got[13] != "6144" {
 		t.Errorf("mas_0: %q", got)
 	}
@@ -6545,7 +6676,7 @@ func TestBuildLaunchArgsSound(t *testing.T) {
 		{"headless", hostlaunch.ArgsOptions{Headless: true, Sound: true}, masArgsHeadless},
 		{"window", hostlaunch.ArgsOptions{Sound: true}, masArgsWindow},
 	} {
-		got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, c.o)
+		got := hostlaunch.SDKArgs("mas_3", 20030, 4096, c.o)
 		if want := without(c.base, soundless...); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s with sound:\n got %q\nwant %q", c.name, got, want)
 		}
@@ -6560,12 +6691,12 @@ func TestBuildLaunchArgsSound(t *testing.T) {
 // TestBuildLaunchArgsSavePath: -save-path <dir> right after -memory (ModAVD/ModAVD#231); nothing when "".
 func TestBuildLaunchArgsSavePath(t *testing.T) {
 	dir := `X:\Pictures\ModAVD`
-	got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true, SavePath: dir})
+	got := hostlaunch.SDKArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true, SavePath: dir})
 	want := append(append(append([]string(nil), masArgsHeadless[:14]...), "-save-path", dir), masArgsHeadless[14:]...)
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("save path:\n got %q\nwant %q", got, want)
 	}
-	got = hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Sound: true, SavePath: dir})
+	got = hostlaunch.SDKArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Sound: true, SavePath: dir})
 	if k := slices.Index(got, "-save-path"); k < 0 || got[k+1] != dir {
 		t.Errorf("save path with sound: %q", got)
 	}
@@ -7750,6 +7881,7 @@ func TestNextWindowProgramKeymapGate(t *testing.T) {
 	t.Setenv("MODAVD_KEYMAP_DOCUMENT", "unrelated-inherited-document")
 	t.Setenv("MODAVD_KEYMAP_MANAGER_PROTOCOL", "9")
 	t.Setenv("MODAVD_KEYMAP_CAPABILITY_REPORT", "unrelated-inherited-report")
+	t.Setenv("MODAVD_KEYMAP_NEXT", "unrelated-inherited-context")
 	for _, tc := range []struct {
 		name, action    string
 		enabled, attach bool
@@ -7765,9 +7897,21 @@ func TestNextWindowProgramKeymapGate(t *testing.T) {
 			if err := os.WriteFile(path, []byte(doc), 0600); err != nil {
 				t.Fatal(err)
 			}
-			env, err := m.windowProgramEnv(i)
+			env, session, err := m.windowProcess().Environment(i)
 			if err != nil {
 				t.Fatal(err)
+			}
+			var next struct {
+				Protocol, Instance           int
+				Session, Document, Root, CLI string
+				MaxSchemaVersion             int
+				Features                     []string
+			}
+			raw, ok := lastEnv(env, "MODAVD_KEYMAP_NEXT")
+			if !ok || json.Unmarshal([]byte(raw), &next) != nil || next.Protocol != 1 || session == "" ||
+				next.MaxSchemaVersion != keymap.MacroVersion || !slices.Contains(next.Features, keymap.PressReleaseFeature) ||
+				next.Session != session || next.Document != path || next.Root != m.Root.Dir || next.Instance != i || !filepath.IsAbs(next.CLI) {
+				t.Fatalf("missing or mismatched managed window context: %+v", next)
 			}
 			for k, want := range map[string]string{
 				"MODAVD_KEYMAP_DOCUMENT":          path,
@@ -7855,10 +7999,49 @@ func (m *Manager) readWindowRecord(i int) (windowRecord, bool) { return m.window
 func (m *Manager) writeWindowRecord(i int, r windowRecord) error {
 	return m.windowProcess().Write(i, r)
 }
-func (m *Manager) windowLogPath(i int) string               { return m.windowProcess().LogPath(i) }
-func (m *Manager) windowProgramEnv(i int) ([]string, error) { return m.windowProcess().Environment(i) }
+func (m *Manager) windowLogPath(i int) string { return m.windowProcess().LogPath(i) }
+func (m *Manager) windowProgramEnv(i int) ([]string, error) {
+	env, _, err := m.windowProcess().Environment(i)
+	return env, err
+}
 
 // ==================== window_test.go ====================
+// TestRaiseWindow: the window that was shown is brought to the front, by the process it belongs to; there is nothing to
+// raise without one, and a window that cannot be raised is still shown.
+func TestRaiseWindow(t *testing.T) {
+	m := New(managerTestRoot(t, 1), nil)
+	logs := &logx.Collector{}
+	m.Log = logx.New(logs.Sink())
+	scan, set, raise := qemuScan, setEmulatorWindowsVisible, raiseWindow
+	t.Cleanup(func() { qemuScan, setEmulatorWindowsVisible, raiseWindow = scan, set, raise })
+	qemuScan = func([]int) map[int]win.Process { return map[int]win.Process{1: {PID: 4242}} }
+	windows := 2
+	setEmulatorWindowsVisible = func(uint32, bool) (int, error) { return windows, nil }
+	var raised []uint32
+	var raiseErr error
+	raiseWindow = func(pid uint32, program bool) (bool, error) {
+		if program {
+			t.Error("a classic instance has no window program")
+		}
+		raised = append(raised, pid)
+		return raiseErr == nil, raiseErr
+	}
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 2 || !slices.Equal(raised, []uint32{4242}) {
+		t.Fatalf("%+v %v, raised %v", res, err, raised)
+	}
+	raiseErr = errors.New("test raise failed")
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 2 || len(logs.Messages()) == 0 {
+		t.Fatalf("%+v %v, log %q", res, err, logs.Messages())
+	}
+	windows, raised = 0, nil
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 0 || len(raised) != 0 {
+		t.Fatalf("headless: %+v %v, raised %v", res, err, raised)
+	}
+	if _, err := m.RaiseWindow(context.Background(), 11); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("index 11: %v", err)
+	}
+}
+
 // An instance whose qemu does not run has no window to show or hide: zero windows, no error, no warning (scripts call
 // this every round); the running check is the Manager's own process scan.
 func TestSetWindowVisibleNotRunning(t *testing.T) {

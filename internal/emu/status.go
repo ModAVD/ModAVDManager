@@ -11,6 +11,7 @@ import (
 	emubridge "modavd/internal/emu/bridge"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/guesttune"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -20,13 +21,12 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
-	"modavd/internal/root"
 )
 
 // statusBooted is the getprop of instanceInfo; a test replaces it. answered: adb reached the guest at all (the
 // getprop ran, whatever it printed); false when the device is offline or unknown to the server.
 var statusBooted = func(m *Manager, ctx context.Context, i int) (booted, answered bool) {
-	return m.bootProbe(ctx, i, statusAdbTimeout, true)
+	return m.ADB.BootStatus(ctx, m.Root.Ports().Serial(i), statusAdbTimeout)
 }
 
 // closingItself: a running, not booted instance that no modavd is starting, stopping or bridging is going down by
@@ -55,6 +55,7 @@ func (m *Manager) List(ctx context.Context) (*ListResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	insts = slices.DeleteFunc(insts, func(in *avd.Instance) bool { return !in.VisibleOnHost() })
 	indexes := make([]int, len(insts))
 	for k, in := range insts {
 		indexes[k] = in.Index
@@ -106,18 +107,18 @@ func (m *Manager) Info(ctx context.Context, i int) (*InstanceInfo, error) {
 // instanceInfo builds the InstanceInfo of in. p is its qemu process when running. booted, when not nil, is the
 // already known boot state (skips the getprop).
 func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool) InstanceInfo {
-	return m.instanceInfoSnapshot(ctx, in, p, booted, false)
+	return m.instanceInfoSnapshot(ctx, in, p, booted, false, nil)
 }
 
 // instanceInfoAfterStart snapshots committed metadata after setup, while this
 // Start still owns its lock. An ordinary List/Info must keep treating that
 // lock as busy until Start releases it.
-func (m *Manager) instanceInfoAfterStart(ctx context.Context, in *avd.Instance, p *host.Process) InstanceInfo {
+func (m *Manager) instanceInfoAfterStart(ctx context.Context, in *avd.Instance, p, display *host.Process) InstanceInfo {
 	if fresh, err := m.instance(in.Index); err == nil {
 		in = fresh
 	}
 	booted := true
-	info := m.instanceInfoSnapshot(ctx, in, p, &booted, true)
+	info := m.instanceInfoSnapshot(ctx, in, p, &booted, true, display)
 	if info.Busy == "starting" {
 		// Preserve the existing Classic Start result behavior.
 		info.Busy = ""
@@ -125,7 +126,7 @@ func (m *Manager) instanceInfoAfterStart(ctx context.Context, in *avd.Instance, 
 	return info
 }
 
-func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool, startComplete bool) InstanceInfo {
+func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool, startComplete bool, display *host.Process) InstanceInfo {
 	i := in.Index
 	ports := m.Root.Ports()
 	info := InstanceInfo{
@@ -138,14 +139,15 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		Screencap:  Screencap{Shm: emudiag.ScreenshotShmName(ports.Console(i))},
 		Path:       in.Dir,
 	}
+	if windowsTranslator(in) {
+		info.Translator = LastTranslatorStatus(in.Dir)
+	}
+	runtimeMode := in.Engine.Runtime()
+	// Classic omits these fields for wire compatibility.
 	if in.Engine != engine.Classic {
 		info.Engine = string(in.Engine)
-	}
-	// Existing hosts omit classic capabilities. Linux uses an unpatched
-	// SDK emulator and must not inherit the page's full-feature defaults.
-	if in.Engine != engine.Classic || root.CurrentPlatform().Linux() {
 		caps := engineCaps(in.Engine)
-		if in.Engine == engine.Next {
+		if runtimeMode.Setup == engine.SetupModules {
 			caps.PlayStore = false
 			caps.Disk.Grow = caps.Disk.Grow && in.NextPlay()
 			caps.SmartMemoryOptimization = smartMemorySupported(in)
@@ -172,16 +174,19 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	if p != nil {
 		info.Running = true
 		m.RecoverOverlay(i) // layer 4 of overlay.go: windows left disabled by an overlay that is gone
-		pid, windowed, _ := m.windowTargetOf(i, *p)
-		info.Window = windowed
-		if in.Engine == engine.Next && windowed {
-			// The new engine's window belongs to the window program, not to qemu.
-			info.WindowPID = int(pid)
+		if display != nil {
+			info.Window, info.WindowPID = true, int(display.PID)
+		} else {
+			pid, windowed, _ := m.windowTargetOf(i, *p)
+			info.Window = windowed
+			if runtimeMode.Window != engine.WindowEmulator && windowed {
+				info.WindowPID = int(pid)
+			}
 		}
 		info.PID = int(p.PID)
 		// The new engine's ports are the ones its runtime file names (it is the only
 		// ownership evidence there is; ENGINE-DESIGN §7.5). Without one the plan's stay.
-		if in.Engine == engine.Next {
+		if runtimeMode.Launch == engine.LaunchPackage {
 			if rt, ok := adb.NextRuntimeOf(m.Root, *p, i); ok {
 				if rt.Console > 0 {
 					info.Ports.Console = rt.Console
@@ -210,7 +215,9 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		closing = !info.Booted && m.closingItself(i, *p, answered, time.Now())
 		// Only for a running instance: the name is per console port, not per root, so an offline instance would
 		// report another root's mapping on the same port.
-		info.Screencap.ShmReady = host.SharedMemoryExists(info.Screencap.Shm)
+		if runtimeMode.Process != engine.DarwinNextProcess {
+			info.Screencap.ShmReady = host.SharedMemoryExists(info.Screencap.Shm)
+		}
 	}
 	startHeld := m.lockHeld(i, "start")
 	view := emuboot.Project(emuboot.Observation{
@@ -221,7 +228,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		Ready: func() (bootSetupState, bool) {
 			guestBootID := sync.OnceValue(m.guestBootIDOf(ctx, i))
 			setup := m.readiness().State(i, *p, startHeld, time.Now(), guestBootID, "")
-			return setup, in.NextPlay() && m.nextBootProxyPending(i, *p, guestBootID)
+			return setup, runtimeMode.Setup == engine.SetupModules && in.NextPlay() && m.nextBootProxyPending(i, *p, guestBootID)
 		},
 		Locks:    func() (bool, bool) { return m.stopping(i), m.lockHeld(i, "bridge") },
 		Bridge:   func() (bridgeBootState, bool) { return m.readBridgeBoot(i) },
@@ -230,6 +237,15 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	info.Status, info.Busy, info.ClosingItself = Status(view.Status), view.Busy, view.ClosingItself
 	info.SetupStep, info.SetupProgress, info.SetupUnfinished = view.SetupStep, view.SetupProgress, view.SetupUnfinished
 	info.BootProgress = view.BootProgress
+	if runtimeMode.Process == engine.DarwinNextProcess {
+		info.Screencap = Screencap{}
+		if p == nil && info.Status == StatusOffline && m.nextLeasePresent(i) {
+			info.Status, info.Busy = StatusStarting, "starting"
+			if lease, err := m.Root.ReadNextLease(i); err == nil && lease.Phase == "draining" {
+				info.Busy = "stopping"
+			}
+		}
+	}
 
 	cfg, meta := m.instanceConfig(in)
 	info.Config = cfg
@@ -259,14 +275,17 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		info.PlayStore, info.PlayStorePartial = store == playStoreInstalled, store == playStorePartial
 		ramdisk := kernelSURamdiskPath(m.Root, i)
 		info.KernelSU = kernelSURecord(meta) && regularFile(ramdisk) && regularFile(ramdisk+".json")
-		info.KernelSUPartial = !info.KernelSU && (kernelSURecord(meta) || kernelSUHasGuestData(meta) || regularFile(ramdisk))
+		info.KernelSUData = kernelSUHasGuestData(meta)
+		info.KernelSUPartial = !info.KernelSU && (kernelSURecord(meta) || info.KernelSUData || regularFile(ramdisk))
 		info.GLES32 = gles32Record(meta)
 	}
 	if in.NextPlay() {
 		info.PlayStore, info.PlayStorePartial = true, false
 		// List and Info are polled every few seconds. Keep package queries
 		// on demand via app-root status, even for an enabled instance.
-		info.NextAppRoot = m.appRootStatus(ctx, in, p, false)
+		if runtimeMode.Setup == engine.SetupModules {
+			info.NextAppRoot = m.appRootStatus(ctx, in, p, false)
+		}
 	}
 	info.BossKey = m.bossKeyOf(i)
 	hostFree := int64(-1)
@@ -285,7 +304,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		if nextBridgeSupported(in) && in.NextBridge != "" {
 			info.EngineCaps.Bridge = true
 			info.Bridge = bridgeStatePending
-			info.BridgeRecovery = in.NextBridge != nextBridgeID() && info.Busy == ""
+			info.BridgeRecovery = in.NextBridge != m.nextBridgeID() && info.Busy == ""
 			if !info.BridgeRecovery {
 				info.Bridge = bridgeStateUnknown
 				if info.Booted && m.guestBridgeWithin(ctx, i, statusAdbTimeout) == bridgeProp {

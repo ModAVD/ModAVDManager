@@ -1,4 +1,5 @@
 {
+  "请先退出所有实例和管理器，从 ModAVD 发布页下载 %s 版 macOS ARM64 整包（https://github.com/ModAVD/ModAVD/releases/tag/%s），按该版本的说明手动升级后重试。独立管理器 ZIP 不能用作整包更新。": "Quit all instances and the manager first. Download the full macOS ARM64 %s package from the ModAVD release page (https://github.com/ModAVD/ModAVD/releases/tag/%s), follow its manual upgrade instructions, then try again. The standalone manager ZIP is not a full package update.",
   "请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟，再删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。": "Download the full %s ZIP from the ModAVD release page (https://github.com/ModAVD/ModAVD/releases/tag/%s). Shut down all instances, exit the manager from the system tray, and wait 30 seconds. Delete sdk\\emulator from the existing root folder, then extract the ZIP into that same folder, overwriting files with the same names. Reopen the manager and update to the latest version.",
   "请从 ModAVD 发布页下载 %s 版整包 ZIP（https://github.com/ModAVD/ModAVD/releases/tag/%s）。关掉所有实例，从托盘菜单退出管理器，等半分钟。这个根目录里还有安卓 14 实例：要覆盖的这一版整包必须带经典引擎（发布说明会写明），只带新引擎的整包会让这些实例开不了机。然后删除原根目录中的 sdk\\emulator。把 ZIP 解压到原根目录并覆盖同名文件，重开管理器后再更新到最新版。": "Download the full %s ZIP from the ModAVD release page (https://github.com/ModAVD/ModAVD/releases/tag/%s). Shut down all instances, exit the manager from the system tray, and wait 30 seconds. This root still has Android 14 instances. The full ZIP you use must include the Classic engine (check the release notes). A ZIP with only the new engine will prevent these instances from starting. Then delete sdk\\emulator from the existing root folder, then extract the ZIP into that same folder, overwriting files with the same names. Reopen the manager and update to the latest version.",
   "有新版本 %s，但须先升级到 %s": "Version %s is available, but first update to %s",
@@ -315,8 +316,6 @@
   "这个根目录正在更新": "This root folder is being updated",
   "这个根目录里没有 sdk\\emulator，请先放好 ModAVD": "This root folder has no sdk\\emulator; put ModAVD in place first",
   "这是 %s 平台的包，本机要的是 %s，不装": "This is a %s package, but this machine needs %s; not installing",
-  "连不上 GitHub（%s）": "Cannot connect to GitHub (%s)",
-  "连不上 Mirror 酱（%v）": "Cannot connect to MirrorChyan (%v)",
   "链接内容不符: %s": "Link content mismatch: %s",
   "链接目标太长: %s": "Link target is too long: %s",
   "链接穿过普通文件: %s": "Link passes through a regular file: %s",
@@ -352,5 +351,14 @@
   "经典引擎文件大小或类型不符：%s": "The Classic engine file has an unexpected size or type: %s",
   "经典引擎文件无法读取：%s: %w": "Could not read the Classic engine file %s: %w",
   "经典引擎文件校验失败：%s": "Classic engine file verification failed: %s",
-  "经典引擎没有可核验的保留记录；未更改原安装": "The Classic engine has no verifiable retention record. The existing installation was not changed"
+  "经典引擎没有可核验的保留记录；未更改原安装": "The Classic engine has no verifiable retention record. The existing installation was not changed",
+  "连接中断，请检查网络或代理": "The connection was interrupted. Check your network or proxy.",
+  "连接超时，请检查网络或代理": "The connection timed out. Check your network or proxy.",
+  "解析不了服务器的域名，请检查网络或代理": "Could not resolve the server's domain name. Check your network or proxy.",
+  "服务器证书校验没通过，请检查系统时间或代理": "Could not verify the server's certificate. Check the system clock or proxy.",
+  "GitHub 的响应超过 %d MiB": "The GitHub response exceeds %d MiB.",
+  "Mirror 酱的响应超过 %d MiB": "The MirrorChyan response exceeds %d MiB.",
+  "查询 %s 最新版本第 %d/%d 次失败：HTTP 状态码 %d，Content-Type：%s，已读 %d 字节；原因：%s": "Checking %s for the latest version failed on attempt %d/%d: HTTP status %d, Content-Type: %s, %d bytes read; reason: %s.",
+  "查询 %s 最新版本失败，%s 后重试（第 %d/%d 次尝试）": "Checking %s for the latest version failed; retrying in %s (attempt %d/%d).",
+  "查询 %s 最新版本（代理类型：%s）": "Checking %s for the latest version (proxy type: %s)."
 }

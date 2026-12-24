@@ -134,7 +134,9 @@ func Execute(ctx context.Context, log *logx.Logger, req StopRequest, fx StopEffe
 	}
 	var method string
 	var synced bool
-	if launching {
+	if ops.VerifiedStop != nil {
+		method, synced, err = ops.VerifiedStop(req.Force, started.Add(Budget))
+	} else if launching {
 		method, synced, err = RunLaunching(ctx, log, i, LaunchingKillTimeout(time.Since(started)), ops)
 	} else {
 		method, synced, err = req.Policy.Run(ctx, log, i, req.Force, started, ops)

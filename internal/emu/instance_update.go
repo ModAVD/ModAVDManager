@@ -15,6 +15,7 @@ import (
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/windowfps"
 )
 
 // Update changes title / memory / cpu / fps / data partition size / sound (next boot), the data partition's automatic
@@ -30,6 +31,11 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	if err := m.creationAttempt().RequireReady(i, "不能修改"); err != nil {
 		return nil, err
 	}
+	if in.Engine.Runtime().Process == engine.DarwinNextProcess && m.nextLeasePresent(i) {
+		if _, running, err := m.qemuOf(i); err != nil || !running {
+			return nil, nextLeaseBusy(i)
+		}
+	}
 	// The switches the configured engine cannot apply are refused
 	// here, before any of this request is written (it may carry others too).
 	// The engine comes from a strict read: the list shows unreadable metadata
@@ -38,12 +44,29 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
 	serviceChange := req.AppKeepalive != nil || req.Diagnostics != nil
 	var growSpec engine.Spec
-	if serviceChange || diskChange || req.SmartMemoryOptimization != nil {
+	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.NextTranslator != nil {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
 		}
 		entryEngine = spec.Kind
+		if req.NextTranslator != nil {
+			if !windowsTranslator(in) {
+				return nil, errs.New(errs.Unsupported, "转译层设置仅适用于 Windows 新引擎的 Google Play 实例")
+			}
+			if !instsettings.ValidNextTranslator(*req.NextTranslator) {
+				return nil, errs.New(errs.InvalidArgument, "转译层只能是 auto、google 或 digitalis")
+			}
+		}
+		if req.ShowWindowFPS != nil && spec.Kind != engine.Next {
+			return nil, errs.New(errs.Unsupported, "Android 帧率显示仅适用于新引擎")
+		}
+		if req.DeviceProfile != nil && (spec.Kind != engine.Next || spec.Kind != in.Engine) {
+			return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
+		}
+		if req.DeviceProfile != nil && *req.DeviceProfile != avd.DefaultDeviceProfile && !m.deviceProfilesAvailable(in) {
+			return nil, errs.New(errs.Unsupported, "机型预设需要 Google Play 镜像和 KernelSU")
+		}
 		if req.SmartMemoryOptimization != nil && *req.SmartMemoryOptimization && (spec.Kind != engine.Next || !smartMemorySupported(in)) {
 			return nil, errs.New(errs.Unsupported, "智能优化内存需要 Windows 新引擎、Google Play 镜像和 KernelSU")
 		}
@@ -88,12 +111,18 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			return nil, err
 		}
 	}
+	// First of the writes: a modavd.toml that cannot be edited leaves the rest of the request unwritten too.
+	if req.NextTranslator != nil {
+		if err := m.setNextTranslator(in, *req.NextTranslator); err != nil {
+			return nil, err
+		}
+	}
 	if req.Title != nil || req.MemoryMB != nil || req.CPU != nil || req.FPS != nil || req.Resolution != nil || req.DPI != nil ||
-		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil {
+		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil || req.DeviceProfile != nil {
 		options := avd.UpdateOptions{
 			Title: req.Title, MemoryMB: req.MemoryMB, CPU: req.CPU, FPS: req.FPS, Resolution: req.Resolution,
 			DPI: req.DPI, Orientation: req.Orientation, DataPartitionGB: req.DataPartitionGB,
-			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound,
+			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound, DeviceProfile: req.DeviceProfile,
 		}
 		if growSpec.Kind == engine.Next {
 			applied, err = m.updateNextGrowth(ctx, i, growSpec, options)
@@ -106,6 +135,9 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	}
 	if applied == nil {
 		applied = map[string]any{}
+	}
+	if req.NextTranslator != nil {
+		applied["next_translator"] = *req.NextTranslator
 	}
 	if language != nil || zone != nil {
 		if err := m.saveRegional(i, language, zone, localeRequest); err != nil {
@@ -141,6 +173,23 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		applied["app_keepalive"] = *req.AppKeepalive
 	}
 	nextBoot := len(applied) > 0
+	// Read when the window program starts, not at boot: not a next-boot change.
+	if req.ShowWindowFPS != nil {
+		if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+			spec, err := strictEngineMeta(i, meta)
+			if err != nil {
+				return err
+			}
+			if spec.Kind != engine.Next {
+				return errs.New(errs.NotReady, "实例引擎已变更，请重试")
+			}
+			meta.Set(windowfps.MetaKey, jsonord.NewBool(*req.ShowWindowFPS))
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		applied["show_window_fps"] = *req.ShowWindowFPS
+	}
 	if req.SmartMemoryOptimization != nil {
 		err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 			if *req.SmartMemoryOptimization {
@@ -230,11 +279,18 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	i := in.Index
 	fps, fpsInvalid := in.FPSSetting()
 	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: fps, FPSInvalid: fpsInvalid, Resolution: in.Resolution()}
+	if in.Engine == engine.Next {
+		cfg.DeviceProfile = in.DeviceProfile()
+	}
 	if n, ok := in.CPU(); ok {
 		cfg.CPU = n
 	}
 	if n, ok := in.DataPartitionGB(); ok {
 		cfg.DataPartitionGB = n
+	}
+	if windowsTranslator(in) {
+		settings, _ := instsettings.Load(in.Dir, nil)
+		cfg.NextTranslator = translatorSetting(settings)
 	}
 	meta := m.Root.InstanceMeta(i)
 	cfg.DPISetting = avd.DPIMeta(meta)
@@ -245,8 +301,12 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 		cfg.DataDiskMode = avd.DataDiskAuto
 	}
 	cfg.Sound = avd.SoundModeMeta(meta)
+	cfg.ShowWindowFPS = in.Engine == engine.Next && windowfps.Enabled(meta)
 	cfg.SmartMemoryOptimization = smartMemoryEnabled(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
+	if avd.DataEncryptionMeta(meta) == avd.DataEncryptionNone {
+		cfg.DataEncryption = avd.DataEncryptionNone
+	}
 	if in.NextPlay() {
 		cfg.AppKeepalive = nextKeepBackgroundApps(meta)
 	}

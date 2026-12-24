@@ -40,10 +40,10 @@ func Initialized(r *root.Root, i int) bool {
 	return meta != nil && contract.JSONTruthy(meta.Get("initialized"))
 }
 
-// InitializeClassic is the persistent setup after the first boot (AUTO-MAS _first_boot_init), recorded in mas-avd.json:
+// InitializeSDK is the persistent setup after the first boot (AUTO-MAS _first_boot_init), recorded in mas-avd.json:
 // Bluetooth off, no immersive-mode hint, phone apps disabled, the light launcher, the renderer. A failed item leaves
 // initialized=false and the next boot tries again.
-func InitializeClassic(ctx context.Context, r *root.Root, i int, log *logx.Logger, ops ClassicInitialization) {
+func InitializeSDK(ctx context.Context, r *root.Root, i int, gpuMode string, log *logx.Logger, ops ClassicInitialization) {
 	log.Infof("ModAVD 实例 %d 首次开机，正在初始化", i)
 	var failures []string
 
@@ -57,15 +57,14 @@ func InitializeClassic(ctx context.Context, r *root.Root, i int, log *logx.Logge
 
 	launcher := ops.Launcher()
 
-	// The classic engine never reads config.ini's hw.gpu.mode (only the new one does), so the detection is recorded
-	// without a render setting: "" keeps the record as it was.
-	renderer, software, _ := ops.Renderer("")
+	// Only SDK Next launches use a configurable GPU mode.
+	renderer, software, _ := ops.Renderer(gpuMode)
 	if ctx.Err() != nil {
 		// the commands above were cut short: do not record a half run, the next boot does it again
 		return
 	}
 
-	if err := RecordInitialization(r, i, len(failures) == 0, launcher, renderer, software, "", failures); err != nil {
+	if err := RecordInitialization(r, i, len(failures) == 0, launcher, renderer, software, gpuMode, failures); err != nil {
 		log.Warnf("ModAVD 实例 %d 初始化结果没写进 mas-avd.json，下次开机重做: %v", i, err)
 	}
 	if len(failures) > 0 {
@@ -198,7 +197,9 @@ func RecordInitialization(r *root.Root, i int, ok bool, launcher, renderer strin
 		}
 		meta.Set("initErrors", jsonord.NewArray(errsList...))
 		if launcher == guesthome.Package {
-			meta.Set("launcherVersionCode", jsonord.NewInt(root.LauncherVersionCode))
+			if l, err := r.PackagedLauncher(); err == nil {
+				meta.Set("launcherVersionCode", jsonord.NewInt(l.VersionCode))
+			}
 		}
 		return nil
 	})

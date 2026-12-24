@@ -42,10 +42,10 @@ const (
 // Plan is the stages of a setup: one boot (boot is its wait; with the first-boot setup unless the instance is
 // initialized), the bridge rounds of a new instance when the bridge is installed, the shutdown. An instance whose
 // first remount is done (a resume) needs one round fewer: the shutdown passes over the rest.
-func Plan(boot float64, firstBoot, bridge, linux bool) []Stage {
-	// afterBoot on stock Linux only runs firstBoot and orientation. Orientation
+func Plan(boot float64, firstBoot, bridge, stock bool) []Stage {
+	// On stock Linux, display setup (orientation and refresh rate)
 	// has no separate event and is timed with the preceding stage.
-	if linux {
+	if stock {
 		plan := []Stage{{"create", StagePrepare}, {"launch", boot}}
 		if firstBoot {
 			plan = append(plan, Stage{"first_boot", StageFirstBoot})
@@ -224,9 +224,6 @@ func NewProgress(i int, plan []Stage, bootLog func() string) *Progress {
 }
 func (p *Progress) OnEvent(fn func(contract.Progress)) { p.fn = fn }
 func (p *Progress) Position() int                      { return p.pos }
-
-// PausedAt reports a failed stage's cleanup without claiming forward progress.
-func (p *Progress) PausedAt(step, message string) { p.send(step, message, false) }
 
 // NextPlan describes ordinary Next initialization and its optional extra boot.
 func NextPlan(boot float64, extended bool) []Stage {

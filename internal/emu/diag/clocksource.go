@@ -1,12 +1,15 @@
 package diag
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,20 +22,31 @@ import (
 )
 
 const (
-	ClocksourceScript = "su 0 sh -c 'cat /sys/devices/system/clocksource/clocksource0/current_clocksource; echo ---; " +
-		"cat /sys/devices/system/clocksource/clocksource0/available_clocksource; echo ---; uname -m'"
+	clocksourceRead = "cat /sys/devices/system/clocksource/clocksource0/current_clocksource; echo ---; " +
+		"cat /sys/devices/system/clocksource/clocksource0/available_clocksource; echo ---; uname -m"
+	// ClocksourceScript reads as root: the files are world readable, but SELinux keeps the shell user out of them (seen
+	// on the Android 14 image).
+	ClocksourceScript = "su 0 sh -c '" + clocksourceRead + "'"
+	// NextClocksourceScript is ClocksourceScript for a guest without su (a Play image started without KernelSU). Where
+	// SELinux denies the files it still tells the architecture.
+	NextClocksourceScript    = clocksourceRead
 	ClocksourceTimeout       = 10 * time.Second
 	ClocksourceKernelCommand = "su 0 logcat -b kernel -d"
-	ClocksourceKernelTimeout = 20 * time.Second
-	ClocksourceKernelMax     = 4 << 20
-	ClocksourceMatchMax      = 256 << 10
-	ClocksourceKernelKeep    = 5
-	ClocksourceSuffix        = "-clocksource.txt"
+	// NextClocksourceKernelCommand: logd keeps no kernel buffer on a user build, which the Play images are.
+	NextClocksourceKernelCommand = "su 0 dmesg"
+	ClocksourceKernelTimeout     = 20 * time.Second
+	ClocksourceKernelMax         = 4 << 20
+	ClocksourceMatchMax          = 256 << 10
+	ClocksourceKernelKeep        = 5
+	ClocksourceSuffix            = "-clocksource.txt"
 )
 
 var clocksourceLine = regexp.MustCompile(`(?i)clocksource|tsc|watchdog|hpet`)
 var clocksourceReason = regexp.MustCompile(`(?i)unstable|warp|skew|read-back delay`)
 var clocksourceName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// clocksourceSwitch is what the guest kernel prints whenever it changes its clock source.
+var clocksourceSwitch = regexp.MustCompile(`clocksource: Switched to clocksource ([A-Za-z0-9_.-]+)`)
 
 // ClocksourceRecord is the content of .mas_<i>.clocksource.json.
 type ClocksourceRecord struct {
@@ -43,6 +57,8 @@ type ClocksourceRecord struct {
 	X86         bool   `json:"x86"`
 	KernelLog   string `json:"kernel_log,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// Console: the guest did not tell; Clocksource is what its kernel console in the emulator log says.
+	Console bool `json:"console,omitempty"`
 }
 
 // Fallback reports whether an x86 guest fell back from tsc to another clocksource.
@@ -102,24 +118,86 @@ func (s *Service) RecordClocksource(ctx context.Context, inst *avd.Instance) {
 	}, time.Now())
 }
 
+// RecordNextClocksource is RecordClocksource for the new engine (ModAVD/ModAVD#821). rooted says whether this boot has
+// su; emulatorLog is its emulator log, where the guest's kernel console goes (-show-kernel).
+func (s *Service) RecordNextClocksource(ctx context.Context, inst *avd.Instance, rooted bool, emulatorLog string) {
+	i := inst.Index
+	s.CheckNextClocksource(i, inst.Config, rooted, emulatorLog, func(command string, timeout time.Duration) adb.Result {
+		return s.Shell(ctx, i, command, timeout)
+	}, time.Now())
+}
+
 // CheckClocksource reads the clocksource via run, logs it, saves kernel logs on fallback, and writes the record.
 func (s *Service) CheckClocksource(i int, cfg *avd.Ini, run func(command string, timeout time.Duration) adb.Result,
 	now time.Time) ClocksourceRecord {
+	return s.checkClocksource(i, cfg, run(ClocksourceScript, ClocksourceTimeout), "", now,
+		func(rec ClocksourceRecord) (string, []string, error) {
+			return s.SaveClocksourceKernelLog(i, rec, run, now)
+		})
+}
+
+// CheckNextClocksource is CheckClocksource for the new engine. What the guest does not tell (no su and SELinux in the
+// way) is taken from its kernel console in emulatorLog.
+func (s *Service) CheckNextClocksource(i int, cfg *avd.Ini, rooted bool, emulatorLog string,
+	run func(command string, timeout time.Duration) adb.Result, now time.Time) ClocksourceRecord {
+	script := NextClocksourceScript
+	if rooted {
+		script = ClocksourceScript
+	}
+	return s.checkClocksource(i, cfg, run(script, ClocksourceTimeout), emulatorLog, now,
+		func(rec ClocksourceRecord) (string, []string, error) {
+			if rooted {
+				res := run(NextClocksourceKernelCommand, ClocksourceKernelTimeout)
+				if res.Code == 0 && strings.TrimSpace(res.Out) != "" {
+					source, lines := "adb shell "+NextClocksourceKernelCommand, contract.OutputLines(res.Out)
+					if !slices.ContainsFunc(lines, isClocksourceReason) {
+						// The kernel gives a clock up in its first second, and the guest keeps printing: the ring
+						// buffer may have lost that line, the emulator log has it. Without it the emulator log
+						// would only repeat the lines, unless the ring buffer has lost them all.
+						_, early := ConsoleClocksource(emulatorLog)
+						if slices.ContainsFunc(early, isClocksourceReason) || len(early) > 0 && !slices.ContainsFunc(lines, clocksourceLine.MatchString) {
+							source += "，" + filepath.Base(emulatorLog)
+							lines = append(early, lines...)
+						}
+					}
+					return s.writeClocksourceKernelLog(i, rec, source, lines, res.Out, now)
+				}
+			}
+			_, lines := ConsoleClocksource(emulatorLog)
+			if len(lines) == 0 {
+				return "", nil, errors.New("客体里读不到内核日志，模拟器日志里也没有和时钟有关的内核输出")
+			}
+			return s.writeClocksourceKernelLog(i, rec, filepath.Base(emulatorLog), lines, "", now)
+		})
+}
+
+// checkClocksource judges what the guest answered in res; with an emulatorLog, the guest's kernel console there answers
+// for a guest that did not. save stores the guest's kernel log when an x86 guest is not on tsc.
+func (s *Service) checkClocksource(i int, cfg *avd.Ini, res adb.Result, emulatorLog string, now time.Time,
+	save func(ClocksourceRecord) (path string, reasons []string, err error)) ClocksourceRecord {
 	rec := ClocksourceRecord{At: now.Format(time.RFC3339)}
-	res := run(ClocksourceScript, ClocksourceTimeout)
 	current, available, arch, ok := ParseClocksource(res.Out)
 	rec.Available, rec.Arch, rec.X86 = available, arch, X86Guest(arch, cfg)
+	if !ok && emulatorLog != "" {
+		if current, _ = ConsoleClocksource(emulatorLog); current != "" {
+			ok, rec.Console = true, true
+			available, rec.Available = "", "" // cat's error at most
+		}
+	}
 	switch {
 	case !ok:
 		rec.Available = ""
 		rec.Error = contract.OrText(contract.Tail(strings.Join(strings.Fields(res.Out), " "), 200), fmt.Sprintf("退出码 %d", res.Code))
 		s.log().Warnf("实例 %d 读不到客体时钟源（%s），这次开机不判断", i, rec.Error)
+	case (!rec.X86 || current == "tsc") && rec.Console:
+		rec.Clocksource = current
+		s.log().Infof("实例 %d 客体时钟源: %s（客体里读不到，取自模拟器日志里的内核输出）", i, current)
 	case !rec.X86 || current == "tsc":
 		rec.Clocksource = current
 		s.log().Infof("实例 %d 客体时钟源: %s（可选 %s，客体 %s）", i, current, contract.OrText(available, "?"), contract.OrText(arch, "?"))
 	default:
 		rec.Clocksource = current
-		path, reasons, err := s.SaveClocksourceKernelLog(i, rec, run, now)
+		path, reasons, err := save(rec)
 		msg := fmt.Sprintf("实例 %d 客体时钟源是 %s，不是 tsc（可选 %s，客体 %s）：这次开机读时钟都要退出到模拟器，"+
 			"整体会慢，关机再开才恢复", i, current, contract.OrText(available, "?"), contract.OrText(arch, "?"))
 		if err != nil {
@@ -138,6 +216,42 @@ func (s *Service) CheckClocksource(i int, cfg *avd.Ini, run func(command string,
 	}
 	s.WriteClocksourceRecord(i, rec)
 	return rec
+}
+
+// ConsoleClocksource reads the emulator log of a new engine's boot, where the guest's kernel console goes: lines are its
+// kernel lines about the clock, current the last clock source the kernel switched to ("" when it says none, or only
+// the provisional tsc-early of the first second or two). Only the newest guest boot in the log counts.
+func ConsoleClocksource(emulatorLog string) (current string, lines []string) {
+	f, err := os.Open(emulatorLog)
+	if err != nil {
+		return "", nil
+	}
+	defer f.Close()
+	size := 0
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		if !kernelConsoleLine.Match(sc.Bytes()) {
+			continue
+		}
+		line := strings.TrimSpace(sc.Text())
+		if strings.Contains(line, "] Linux version ") { // the guest booted (again)
+			current, lines, size = "", nil, 0
+		}
+		if !clocksourceLine.MatchString(line) {
+			continue
+		}
+		if m := clocksourceSwitch.FindStringSubmatch(line); m != nil {
+			current = m[1]
+		}
+		if size += len(line) + 1; size <= ClocksourceKernelMax {
+			lines = append(lines, line)
+		}
+	}
+	if current == "tsc-early" {
+		current = ""
+	}
+	return current, lines
 }
 
 // WriteClocksourceRecord replaces .mas_<i>.clocksource.json; failures are debug-logged.
@@ -161,20 +275,32 @@ func (s *Service) SaveClocksourceKernelLog(i int, rec ClocksourceRecord, run fun
 	if res.Code != 0 || strings.TrimSpace(res.Out) == "" {
 		return "", nil, fmt.Errorf("logcat -b kernel -d: %s", contract.OrText(contract.Tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 	}
+	return s.writeClocksourceKernelLog(i, rec, "adb shell "+ClocksourceKernelCommand, contract.OutputLines(res.Out), res.Out, now)
+}
+
+// isClocksourceReason: a kernel line that says why a clock was given up.
+func isClocksourceReason(line string) bool {
+	return clocksourceLine.MatchString(line) && clocksourceReason.MatchString(line)
+}
+
+// writeClocksourceKernelLog saves the lines about the clock of a guest kernel log, then all of it (none when full is
+// empty). source says where it was read.
+func (s *Service) writeClocksourceKernelLog(i int, rec ClocksourceRecord, source string, lines []string, full string,
+	now time.Time) (path string, reasons []string, err error) {
 	var matched []string
-	for _, line := range contract.OutputLines(res.Out) {
+	for _, line := range lines {
 		if !clocksourceLine.MatchString(line) {
 			continue
 		}
 		matched = append(matched, line)
-		if len(reasons) < 3 && clocksourceReason.MatchString(line) {
+		if len(reasons) < 3 && isClocksourceReason(line) {
 			reasons = append(reasons, contract.Tail(line, 300))
 		}
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "# 实例 %d 客体时钟源 %s（可选 %s，客体 %s），读于 %s\n", i, rec.Clocksource, contract.OrText(rec.Available, "?"),
 		contract.OrText(rec.Arch, "?"), rec.At)
-	fmt.Fprintf(&b, "# 来源: adb shell %s；见 ModAVD/ModAVD#110\n\n", ClocksourceKernelCommand)
+	fmt.Fprintf(&b, "# 来源: %s；见 ModAVD/ModAVD#110\n\n", source)
 	fmt.Fprintf(&b, "=== 和时钟有关的行（clocksource|tsc|watchdog|hpet，不分大小写），共 %d 行 ===\n", len(matched))
 	written := 0
 	for k, line := range matched {
@@ -186,19 +312,22 @@ func (s *Service) SaveClocksourceKernelLog(i int, rec ClocksourceRecord, run fun
 		b.WriteByte('\n')
 		written += len(line) + 1
 	}
-	full := strings.ReplaceAll(res.Out, "\r\n", "\n")
-	head := fmt.Sprintf("\n=== %s 全文（%d 字节）===\n", ClocksourceKernelCommand, len(full))
-	room := ClocksourceKernelMax - b.Len() - len(head) - 128
-	b.WriteString(head)
-	if len(full) > room {
-		cut := max(room, 0)
-		for cut > 0 && (full[cut]&0xC0) == 0x80 {
-			cut--
+	if full != "" {
+		full = strings.ReplaceAll(full, "\r\n", "\n")
+		command, _, _ := strings.Cut(strings.TrimPrefix(source, "adb shell "), "，") // the other source has no full text
+		head := fmt.Sprintf("\n=== %s 全文（%d 字节）===\n", command, len(full))
+		room := ClocksourceKernelMax - b.Len() - len(head) - 128
+		b.WriteString(head)
+		if len(full) > room {
+			cut := max(room, 0)
+			for cut > 0 && (full[cut]&0xC0) == 0x80 {
+				cut--
+			}
+			b.WriteString(full[:cut])
+			fmt.Fprintf(&b, "\n……（超过 %d MB，后面 %d 字节没写）\n", ClocksourceKernelMax>>20, len(full)-cut)
+		} else {
+			b.WriteString(full)
 		}
-		b.WriteString(full[:cut])
-		fmt.Fprintf(&b, "\n……（超过 %d MB，后面 %d 字节没写）\n", ClocksourceKernelMax>>20, len(full)-cut)
-	} else {
-		b.WriteString(full)
 	}
 	dir := s.Root.LogsDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {

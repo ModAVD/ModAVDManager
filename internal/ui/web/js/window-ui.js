@@ -5,6 +5,21 @@
   document.documentElement.classList.add('wails-window');
 
   const post = (message) => webview.postMessage(message);
+  let archivePick;
+  // The native file picker gives us a path, not a File blob. Edge falls back to pasting a path in the form.
+  window.modavdChooseInstanceArchive = (mode) => {
+    if (archivePick || (mode !== 'open' && mode !== 'save')) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      archivePick = resolve;
+      try { post(`modavd:instance-archive:${mode}`); }
+      catch { archivePick = null; resolve({ failed: true }); }
+    });
+  };
+  addEventListener('modavd-instance-archive-path', (e) => {
+    const resolve = archivePick;
+    archivePick = null;
+    resolve?.(e.detail);
+  });
   const controls = () => document.getElementById('windowControls');
   const regionFor = (element, kind, scale) => {
     const rect = element.getBoundingClientRect();
@@ -31,8 +46,7 @@
     const label = maximized ? labels.restore : labels.maximize;
     button.title = label;
     button.setAttribute('aria-label', label);
-    const icon = button.firstElementChild;
-    if (icon) icon.textContent = maximized ? '\uE923' : '\uE922';
+    button.classList.toggle('is-max', maximized); // index.html has both drawings, app.css shows one
   };
 
   window.modavdWindowTheme = (preference) => {
@@ -73,6 +87,11 @@
     if (box && window.ResizeObserver) new ResizeObserver(updateRegions).observe(box);
     updateRegions();
     window.modavdWindowTheme(document.documentElement.dataset.theme || 'system');
+    // What the window has to say to the page waits until the page is ready (Wails: ExecJS). That is said by the Wails runtime,
+    // which this page does not have; the window then calls one function of it.
+    const runtime = window._wails || (window._wails = {});
+    runtime.setResizable ||= () => {};
+    post('wails:runtime:ready');
     post('modavd:window:state');
   });
 })();

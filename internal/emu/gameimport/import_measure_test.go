@@ -47,7 +47,7 @@ func newCountingSource() *countingSource {
 			return "package:/data/app/~~x/a.game-1/base.apk\n", nil
 		case strings.Contains(script, "-mindepth 1 -maxdepth 1"):
 			return c.obb, nil
-		case strings.Contains(script, "-exec stat -c %s {} +"):
+		case strings.Contains(script, "-type f -print0 |"):
 			if c.failSize {
 				return "", errors.New("adb: device offline")
 			}
@@ -69,7 +69,7 @@ func (c *countingSource) sizeCommands() int {
 	defer c.mu.Unlock()
 	n := 0
 	for _, s := range c.scripts {
-		if strings.Contains(s, "-exec stat -c %s {} +") {
+		if strings.Contains(s, "-type f -print0 |") {
 			n++
 		}
 	}

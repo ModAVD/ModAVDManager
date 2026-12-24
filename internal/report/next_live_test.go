@@ -18,12 +18,11 @@ func nextQemuCommand(rootDir string) string {
 		`-drive file=` + filepath.Join(rootDir, root.AvdDir, "mas_7.avd", "userdata.img")
 }
 
-// needNextEngine skips a test where there is no new engine (it exists on Windows x64 only for now): its
-// registration directory is not looked at on such a platform, so nothing here can be found.
+// The pid registration fixtures exercise the Windows launcher.
 func needNextEngine(t *testing.T) {
 	t.Helper()
-	if _, ok := engine.For(engine.Next); !ok {
-		t.Skip("no new engine on this platform")
+	if !root.CurrentPlatform().Windows() {
+		t.Skip("Windows registration directory")
 	}
 }
 

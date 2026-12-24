@@ -156,13 +156,6 @@ func (u *Updater) nativeUpdate(ctx context.Context, install bool) (*Status, erro
 			return u.finish(st), err
 		}
 	}
-	if !install {
-		out := u.finish(st)
-		if out.PreparedVersion != "" {
-			out.Message = displayVersion(out.PreparedVersion) + " 已核对文件与签名，可以离线安装"
-		}
-		return out, nil
-	}
 	if !u.hasNativeTransaction() || phaseOf(u.l.readState()) != phaseStaged {
 		return u.finish(st), nil
 	}
@@ -171,13 +164,20 @@ func (u *Updater) nativeUpdate(ctx context.Context, install bool) (*Status, erro
 		return u.finish(st), err
 	}
 	v, _ := ParseVersion(ns.Target.Version)
-	if cur, ok := LocalVersion(u.Root); ok && !cur.Less(v) {
+	if cur, ok := LocalVersion(u.Root); install && ok && !cur.Less(v) {
 		return u.finish(st), packageError("更新包 %s 不比本地 %s 新", v.Display(), cur.Display())
 	}
 	// A staged package is not asked about again; its release note may have changed since (min_updater). Same
 	// recheck as the other platforms: this run's note if it fetched one, else what the last check saw.
-	if err := u.recheckMinUpdater(st, v); err != nil {
+	if err := u.recheckNativeMinimum(st, v); err != nil {
 		return u.finish(st), err
+	}
+	if !install {
+		out := u.finish(st)
+		if out.PreparedVersion != "" {
+			out.Message = displayVersion(out.PreparedVersion) + " 已核对文件与签名，可以离线安装"
+		}
+		return out, nil
 	}
 	m, err := u.checkedNativeStage(ctx, ns)
 	if err != nil {
@@ -189,6 +189,11 @@ func (u *Updater) nativeUpdate(ctx context.Context, install bool) (*Status, erro
 	}
 	defer unlock()
 	if err := u.checkSpace(); err != nil {
+		return u.finish(st), err
+	}
+	// Recheck the local prerequisite after verification and locking, before
+	// changing any installation unit. Do not trust the earlier package identity.
+	if err := u.recheckNativeMinimum(st, v); err != nil {
 		return u.finish(st), err
 	}
 	if err := u.validateNativeDestinations(m); err != nil {
@@ -225,6 +230,55 @@ func (u *Updater) nativeUpdate(ctx context.Context, install bool) (*Status, erro
 	out.Updated = true
 	out.Message = "已更新到 " + v.Display()
 	return out, nil
+}
+
+// Preserve the prerequisite this particular stage passed even after Check sees a
+// different release. This is a local cache outside the signed payload; neither
+// the transaction journal nor the package schema changes. Old stages lack it.
+func (u *Updater) nativeMinimumPath(v Version) string {
+	return filepath.Join(u.l.stage(), "package-minimum-"+v.String())
+}
+
+func (u *Updater) rememberNativeMinimum(v Version, minimum string) error {
+	want, valid := ParseVersion(minimum)
+	if !valid {
+		return nil
+	}
+	f, err := os.CreateTemp(u.l.stage(), ".package-minimum-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.WriteString(want.String()); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), u.nativeMinimumPath(v))
+}
+
+func (u *Updater) recheckNativeMinimum(st *Status, v Version) error {
+	if err := u.recheckMinUpdater(st, v); err != nil {
+		return err
+	}
+	path := u.nativeMinimumPath(v)
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	data, err := nativeReadFile(path, 128)
+	if err != nil {
+		return err
+	}
+	if _, ok := ParseVersion(string(data)); !ok {
+		return packageError("暂存版本不一致")
+	}
+	return u.minUpdaterCheck(&release{version: v, minUpdater: string(data)})
 }
 
 func (u *Updater) prepareNative(ctx context.Context, st *Status) (err error) {
@@ -332,6 +386,10 @@ func (u *Updater) prepareNative(ctx context.Context, st *Status) (err error) {
 	if cur, ok := LocalVersion(u.Root); ok && !cur.Less(v) {
 		return packageError("更新包 %s 不比本地 %s 新", v.Display(), cur.Display())
 	}
+	minimum := u.matchingMinimum(st, v)
+	if err := u.minUpdaterCheck(&release{version: v, minUpdater: minimum}); err != nil {
+		return err
+	}
 	u.step("verifying", "正在核对 ARM64 文件、应用签名与清单")
 	if err := verifyDarwinPackageContext(ctx, u.nativePayload(), m, v); err != nil {
 		return err
@@ -341,6 +399,9 @@ func (u *Updater) prepareNative(ctx context.Context, st *Status) (err error) {
 	}
 	ns.ManifestSHA256, err = nativeHashFile(filepath.Join(u.nativePayload(), nativeManifestName))
 	if err != nil {
+		return err
+	}
+	if err := u.rememberNativeMinimum(v, minimum); err != nil {
 		return err
 	}
 	ns.Target.Version = v.String()

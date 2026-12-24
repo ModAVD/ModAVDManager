@@ -88,7 +88,7 @@ func (u *Updater) needsRetainedClassic() bool {
 		relPath, absolutePath := reg.Value("path.rel"), reg.Value("path")
 		if relPath == "" && absolutePath == "" ||
 			(relPath != "" && !strings.EqualFold(filepath.Clean(filepath.FromSlash(relPath)), want)) ||
-			(absolutePath != "" && !strings.EqualFold(filepath.Clean(filepath.FromSlash(absolutePath)), in.Dir)) {
+			(absolutePath != "" && !strings.EqualFold(filepath.Clean(filepath.FromSlash(absolutePath)), in.Dir) && avd.MovedRoot(u.Root, in.Index, reg) == "") {
 			return true
 		}
 		confirmed[in.Name+".ini"], confirmed[in.Name+".avd"] = true, true

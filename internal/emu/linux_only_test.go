@@ -12,13 +12,17 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"modavd/internal/avd"
+	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/precheck"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -350,7 +354,7 @@ func purgeGuestSnapshot(t *testing.T, root string) map[string]string {
 }
 
 // ==================== platform_linux_test.go ====================
-func TestLinuxClassicPreflight(t *testing.T) {
+func TestLinuxSDKPreflight(t *testing.T) {
 	if _, failed := precheck.FirstBlockingFailure([]CheckItem{{ID: "disk", Blocking: true}}); !failed {
 		t.Fatal("unknown free space permitted a boot")
 	}
@@ -401,4 +405,59 @@ func TestLinuxStopRequiresProcessView(t *testing.T) {
 			t.Fatalf("offline stop --all: %v, %v", targets, err)
 		}
 	})
+}
+
+func TestLinuxNextSettings(t *testing.T) {
+	m := bootTestManager(t)
+	if got := m.RootInfo().ManualSDKAdvice; got != root.LinuxSDKAdvice {
+		t.Fatalf("SDK advice: %q", got)
+	}
+	i := 1
+	if _, err := m.Create(t.Context(), CreateRequest{Index: &i, filesOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	opts, err := m.DeviceOptions(t.Context(), i)
+	if err != nil || opts.ProfileAvailable {
+		t.Fatalf("device options: %+v %v", opts, err)
+	}
+	id := avd.DeviceProfiles()[0].ID
+	if _, err := m.Update(t.Context(), i, UpdateRequest{DeviceProfile: &id}); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("set profile: %v", err)
+	}
+	in, err := m.instance(i)
+	if err != nil || in.DeviceProfile() != avd.DefaultDeviceProfile {
+		t.Fatalf("profile changed after rejection: %v", err)
+	}
+	// A profile saved elsewhere may still be reset.
+	in.Config.Set("modavd.deviceProfile", id)
+	if err := avd.WriteIni(avd.ConfigPath(m.Root, i), in.Config); err != nil {
+		t.Fatal(err)
+	}
+	reset := avd.DefaultDeviceProfile
+	if _, err := m.Update(t.Context(), i, UpdateRequest{DeviceProfile: &reset}); err != nil {
+		t.Fatal(err)
+	}
+	in, err = m.instance(i)
+	if err != nil || in.DeviceProfile() != reset {
+		t.Fatalf("reset did not persist: %v", err)
+	}
+}
+
+func TestLinuxNextGPU(t *testing.T) {
+	in := &avd.Instance{Name: "mas_1", Engine: engine.Next, Config: avd.NewIni()}
+	for _, headless := range []bool{true, false} {
+		for _, mode := range []string{"host", "software", "auto", ""} {
+			args, err := launchArgsFor(engine.Next, in, 20010, 4096, hostlaunch.ArgsOptions{GPUMode: mode, Headless: headless})
+			if mode == "" || mode == "auto" {
+				if errs.CodeOf(err) != errs.Unsupported || args != nil {
+					t.Fatalf("invalid GPU %q: %v %v", mode, args, err)
+				}
+				continue
+			}
+			idx := slices.Index(args, "-gpu")
+			if err != nil || idx < 0 || idx+1 >= len(args) || args[idx+1] != mode || !slices.Contains(args, "-no-window") {
+				t.Fatalf("gpu=%s headless=%v: %v %v", mode, headless, args, err)
+			}
+		}
+	}
 }

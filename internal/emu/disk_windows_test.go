@@ -3651,7 +3651,7 @@ func TestSyncIOQemuArgs(t *testing.T) {
 		t.Errorf("table for the instance's 4 CPUs: %d bytes, err %v", len(b), err)
 	}
 	// they end up after the manager's other QEMU arguments
-	args := hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true}, hostlaunch.SyncIOArgs(m.Root, m.Log, inst, envSettings(inst).SyncIO)...)
+	args := hostlaunch.SDKArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true}, hostlaunch.SyncIOArgs(m.Root, m.Log, inst, envSettings(inst).SyncIO)...)
 	if n := len(masArgsHeadless); !reflect.DeepEqual(args[:n], masArgsHeadless) || !reflect.DeepEqual(args[n:], want) {
 		t.Errorf("launch arguments: %q", args)
 	}
@@ -3690,7 +3690,7 @@ func TestSyncIOOff(t *testing.T) {
 		if got := hostlaunch.SyncIOArgs(m.Root, m.Log, inst, envSettings(inst).SyncIO); got != nil {
 			t.Errorf("%s=%q: got %q", hostlaunch.SyncIOEnv, v, got)
 		}
-		if got := hostlaunch.ClassicArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true}, hostlaunch.SyncIOArgs(m.Root, m.Log, inst, envSettings(inst).SyncIO)...); !reflect.DeepEqual(got, masArgsHeadless) {
+		if got := hostlaunch.SDKArgs("mas_3", 20030, 4096, hostlaunch.ArgsOptions{Headless: true}, hostlaunch.SyncIOArgs(m.Root, m.Log, inst, envSettings(inst).SyncIO)...); !reflect.DeepEqual(got, masArgsHeadless) {
 			t.Errorf("%s=%q: launch arguments %q", hostlaunch.SyncIOEnv, v, got)
 		}
 	}

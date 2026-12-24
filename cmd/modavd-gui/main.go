@@ -1,6 +1,6 @@
 // ModAVD is the desktop manager of one root. It runs ui's local server and opens
 // an Edge app window on Windows or the default browser on macOS (optionally Chrome
-// app mode). On Linux x64 it opens the same page via a private login file. On Windows
+// app mode). On Linux x64 it uses GTK or a private browser login file. On Windows
 // it also puts an icon in the tray and registers the instances' boss keys; closing
 // the page leaves it there until 退出 in the icon's menu. Elsewhere
 // closing the page ends it after running jobs finish. A second launch on the same
@@ -46,6 +46,7 @@ import (
 	"syscall"
 	"time"
 
+	"modavd/internal/bootcount"
 	"modavd/internal/buildinfo"
 	"modavd/internal/cli"
 	"modavd/internal/emu"
@@ -87,12 +88,20 @@ func main() {
 	if exe, err := os.Executable(); err == nil {
 		host.SetOrphanHelper(exe)
 	}
+	bootcount.Activate()
 	os.Exit(run(os.Args[1:]))
+}
+
+// Only the GTK build registers a desktop host. Portable builds keep the browser path.
+var newDesktop func(fallback func()) ui.Desktop
+
+func useDesktop(noWindow, browser bool) bool {
+	return newDesktop != nil && !noWindow && !browser && !ui.HeadlessHost()
 }
 
 var usage = func() string {
 	if browserFile {
-		return "用法：modavd-gui [--root 根目录] [--port 端口] [--no-window] [--dev] [--start 实例编号 [--launch 包名[/Activity]]]"
+		return "用法：modavd-gui [--root 根目录] [--port 端口] [--browser] [--no-window] [--dev] [--start 实例编号 [--launch 包名[/Activity]]]"
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
 		return "用法：ModAVD [--root 根目录] [--port 端口] [--no-window] [--chrome-window] [--dev] [--start 实例编号 [--launch 包名[/Activity]]]"
@@ -196,18 +205,20 @@ func run(args []string) (code int) {
 		return 1
 	}
 	if inst == nil {
-		return reopen(r, a.noWindow, a.chromeWindow, log, a.handoffID, a.start)
+		return reopen(r, a.noWindow, a.chromeWindow || a.browser, log, a.handoffID, a.start)
 	}
 	defer inst.release()
+	keepCrashes(r.LogsDir(), inst.left, log)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var readyErr error
+	native := useDesktop(a.noWindow, a.browser)
 	opt := ui.Options{
 		Root:         r,
 		Log:          log,
 		Addr:         fmt.Sprintf("127.0.0.1:%d", a.port),
-		OpenWindow:   !a.noWindow && !browserFile,
+		OpenWindow:   native || (!a.noWindow && !browserFile),
 		ChromeWindow: a.chromeWindow,
 		Dev:          a.dev,
 		HandoffID:    a.handoffID,
@@ -220,10 +231,13 @@ func run(args []string) (code int) {
 					readyErr = err
 					stop()
 				}
-			} else if browserFile {
+			} else if browserFile && !native {
 				showBrowserFile(loginPath(inst.path), a.noWindow)
 			}
 		},
+	}
+	if newDesktop != nil && !ui.HeadlessHost() {
+		opt.Desktop = newDesktop(func() { showBrowserFile(loginPath(inst.path), false) })
 	}
 	if a.dev {
 		opt.IdleExit = -1
@@ -256,6 +270,7 @@ type guiArgs struct {
 	root         string
 	port         int
 	noWindow     bool
+	browser      bool // Linux: explicitly request the default browser
 	chromeWindow bool // only an option on macOS arm64
 	dev          bool
 	handoffID    update.HandoffID
@@ -271,7 +286,10 @@ func parseArgs(args []string, report func(msg string, isErr bool)) (a guiArgs, e
 	rootFlag := fs.String("root", "", "ModAVD 根目录")
 	port := fs.Int("port", 0, "监听端口（0 = 随机）")
 	noWindow := fs.Bool("no-window", false, "不打开窗口")
-	var chromeWindow bool
+	var chromeWindow, browser bool
+	if browserFile {
+		fs.BoolVar(&browser, "browser", false, "用系统浏览器打开管理器")
+	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
 		fs.BoolVar(&chromeWindow, "chrome-window", false, "用独立 Chrome 应用窗口打开（默认使用系统浏览器）")
 	}
@@ -311,7 +329,7 @@ func parseArgs(args []string, report func(msg string, isErr bool)) (a guiArgs, e
 		report(err.Error()+"\n\n"+usage, true)
 		return guiArgs{}, 2, false
 	}
-	return guiArgs{root: *rootFlag, port: *port, noWindow: *noWindow, chromeWindow: chromeWindow, dev: *dev,
+	return guiArgs{root: *rootFlag, port: *port, noWindow: *noWindow, chromeWindow: chromeWindow, browser: browser, dev: *dev,
 		handoffID: handoffID, start: start}, 0, true
 }
 
@@ -365,7 +383,7 @@ func reopenArgs(r *root.Root, port int, noWindow, dev bool, log *logx.Logger) *u
 }
 
 // reopen is the second launch on a root: the running manager gets a new window.
-func reopen(r *root.Root, noWindow, chromeWindow bool, log *logx.Logger, id update.HandoffID, start *ui.StartRequest) int {
+func reopen(r *root.Root, noWindow, alternateWindow bool, log *logx.Logger, id update.HandoffID, start *ui.StartRequest) int {
 	if id != "" {
 		// A failed delivery must not leave this result for a later launch.
 		defer update.TakeHandoff(r, id, time.Now())
@@ -395,6 +413,12 @@ func reopen(r *root.Root, noWindow, chromeWindow bool, log *logx.Logger, id upda
 		log.Infof("已请管理器开实例 %d", start.Index)
 	}
 	if browserFile {
+		if useDesktop(noWindow, alternateWindow) {
+			status, _, err := postManager(st, "api/window", struct{}{})
+			if err == nil && status == http.StatusNoContent {
+				return 0
+			}
+		}
 		showBrowserFile(loginPath(statePath(r)), noWindow)
 		return 0
 	}
@@ -402,7 +426,7 @@ func reopen(r *root.Root, noWindow, chromeWindow bool, log *logx.Logger, id upda
 		return 0
 	}
 	log.Infof("管理器已在运行（%s），重新打开窗口", st.URL)
-	if runtime.GOOS == "windows" && !chromeWindow {
+	if runtime.GOOS == "windows" && !alternateWindow {
 		status, _, postErr := postManager(st, "api/window", struct{}{})
 		if postErr == nil && status >= http.StatusOK && status < http.StatusMultipleChoices {
 			return 0
@@ -414,7 +438,7 @@ func reopen(r *root.Root, noWindow, chromeWindow bool, log *logx.Logger, id upda
 		}
 	}
 	launch := func(url string) (*ui.Window, error) { return ui.LaunchWindowLogged(r.Dir, url, log) }
-	if chromeWindow {
+	if alternateWindow {
 		launch = ui.LaunchChromeWindow
 	}
 	if _, err := launch(st.URL + "?t=" + st.Token); err != nil {

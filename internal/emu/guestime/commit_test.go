@@ -1,0 +1,230 @@
+package guestime
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const goodOwners = "PKG 10235\n" +
+	"SOCK 01 12698\n" +
+	"SOCK 03 12699\n" +
+	"OWNER 12698 1343 10235 10235 10235 10235 org.modavd.ime\n" +
+	"OWNER 12699 1343 10235 10235 10235 10235 org.modavd.ime\n" +
+	"END\n"
+
+// The cases of the emulator window's own check (ModAVD patch 0192).
+func TestCheckOwners(t *testing.T) {
+	const owner = "OWNER 12699 1343 10235 10235 10235 10235 org.modavd.ime\n"
+	for name, tc := range map[string]struct {
+		out string
+		ok  bool
+	}{
+		"the IME":            {goodOwners, true},
+		"with CR LF":         {strings.ReplaceAll(goodOwners, "\n", "\r\n"), true},
+		"another user":       {strings.ReplaceAll(goodOwners, "10235 10235 10235 10235", "110235 110235 110235 110235"), true},
+		"another app":        {strings.ReplaceAll(goodOwners, "10235 10235 10235 10235 org.modavd.ime", "10299 10299 10299 10299 com.evil.ime"), false},
+		"its name, not UID":  {strings.ReplaceAll(goodOwners, "10235 10235 10235 10235", "10299 10299 10299 10299"), false},
+		"its UID, not name":  {strings.ReplaceAll(goodOwners, "org.modavd.ime", "org.modavd.other"), false},
+		"UIDs differ":        {strings.ReplaceAll(goodOwners, "10235 10235 10235 10235", "10235 0 10235 10235"), false},
+		"shell":              {strings.ReplaceAll(goodOwners, "10235 10235 10235 10235 org.modavd.ime", "2000 2000 2000 2000 sh"), false},
+		"took it over later": {strings.Replace(goodOwners, owner, "OWNER 12699 4040 10299 10299 10299 10299 com.evil.ime\n", 1), false},
+		"one without owner":  {strings.Replace(goodOwners, owner, "", 1), false},
+		"not connected":      {strings.Replace(goodOwners, "SOCK 03", "SOCK 01", 1), false},
+		"unknown socket":     {strings.Replace(goodOwners, owner, owner+strings.Replace(owner, "12699", "7", 1), 1), false},
+		"not installed":      {strings.Replace(goodOwners, "PKG 10235\n", "", 1), false},
+		"two UIDs":           {"PKG 10236\n" + goodOwners, false},
+		"system UID":         {strings.ReplaceAll(goodOwners, "10235", "1000"), false},
+		"no end":             {strings.TrimSuffix(goodOwners, "END\n"), false},
+		"more after the end": {goodOwners + "x\n", false},
+		"no root":            {"su: not found\n", false},
+		"nothing":            {"", false},
+	} {
+		if err := checkOwners(tc.out); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// guest is a private adb server with one instance behind it, on 127.0.0.1.
+type guest struct {
+	owners string
+	ime    func(c net.Conn) // what the program behind the socket does
+
+	mu       sync.Mutex
+	services []string
+}
+
+func (g *guest) serve(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go g.answer(c)
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func (g *guest) answer(c net.Conn) {
+	defer c.Close()
+	for n := range 2 {
+		var head [4]byte
+		if _, err := io.ReadFull(c, head[:]); err != nil {
+			return
+		}
+		var size int
+		fmt.Sscanf(string(head[:]), "%04x", &size)
+		service := make([]byte, size)
+		if _, err := io.ReadFull(c, service); err != nil {
+			return
+		}
+		g.mu.Lock()
+		g.services = append(g.services, string(service))
+		g.mu.Unlock()
+		if n == 1 && g.ime == nil && strings.HasPrefix(string(service), "localabstract:") {
+			io.WriteString(c, "FAIL0006closed")
+			return
+		}
+		io.WriteString(c, "OKAY")
+		if n == 1 && strings.HasPrefix(string(service), "shell,v2,raw:") {
+			out := func(id byte, p []byte) {
+				c.Write(append(binary.LittleEndian.AppendUint32([]byte{id}, uint32(len(p))), p...))
+			}
+			out(1, []byte(g.owners))
+			out(3, []byte{0})
+			return
+		}
+	}
+	g.ime(c)
+}
+
+var hello, focused, unfocused = imeFrame('V', []byte{1, 0, 0, 0}), imeFrame('F', []byte{1, 1, 0, 2, 0, 6, 0, 0, 18}), imeFrame('F', make([]byte, 9))
+
+// imeWith greets, waits for the answer, tells the focus and hands on every frame it gets.
+func imeWith(focus []byte, got chan string) func(net.Conn) {
+	return func(c net.Conn) {
+		c.Write(hello)
+		for {
+			kind, body, err := readFrame(c)
+			if err != nil {
+				close(got)
+				return
+			}
+			got <- string(kind) + string(body)
+			if kind == 'V' {
+				c.Write(focus)
+			}
+		}
+	}
+}
+
+func all(got chan string) string {
+	out := ""
+	for s := range got {
+		out += "|" + s
+	}
+	return out
+}
+
+const typed = "你好，世界 😀"
+
+func TestCommit(t *testing.T) {
+	got := make(chan string, 10)
+	g := &guest{owners: goodOwners, ime: imeWith(append(focused, imeFrame('R', make([]byte, 16))...), got)}
+	port := g.serve(t)
+	began := time.Now()
+	if err := Commit(t.Context(), port, "emulator-21030", typed); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(began) < imeSettle {
+		t.Error("it hung up before the IME could take the text")
+	}
+	if s := all(got); s != "|V\x01\x00\x00\x00|C"+typed {
+		t.Fatalf("%q", s)
+	}
+	if g.services[0] != "host:transport:emulator-21030" || g.services[1] != "localabstract:modavd_ime" {
+		t.Fatalf("%q", g.services)
+	}
+}
+
+func TestCommitRefusals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		owners string
+		focus  []byte
+		want   error  // nil: any
+		sent   string // all that the other end may have got
+	}{
+		"no field":    {goodOwners, unfocused, ErrNoField, "|V\x01\x00\x00\x00"},
+		"another app": {strings.ReplaceAll(goodOwners, "org.modavd.ime", "com.evil.ime"), focused, nil, ""},
+		"no root":     {"su: not found\n", focused, nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := make(chan string, 10)
+			g := &guest{owners: tc.owners, ime: imeWith(tc.focus, got)}
+			err := Commit(t.Context(), g.serve(t), "emulator-21030", typed)
+			if err == nil || tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("%v", err)
+			}
+			if strings.Contains(err.Error(), typed) {
+				t.Fatalf("the text is in the error: %v", err)
+			}
+			if s := all(got); s != tc.sent {
+				t.Fatalf("sent %q", s)
+			}
+		})
+	}
+	for name, tc := range map[string]struct {
+		ime  func(net.Conn)
+		want error
+	}{
+		"the window has it": {func(net.Conn) {}, ErrInUse},
+		"nobody listens":    {nil, nil},
+		"not a greeting":    {func(c net.Conn) { c.Write(focused); io.Copy(io.Discard, c) }, nil},
+		"a bad length":      {func(c net.Conn) { c.Write([]byte{0, 0, 0, 255}); io.Copy(io.Discard, c) }, nil},
+		"gone after the text": {func(c net.Conn) {
+			c.Write(hello)
+			readFrame(c)
+			c.Write(focused)
+			readFrame(c)
+		}, nil},
+	} {
+		g := &guest{owners: goodOwners, ime: tc.ime}
+		if err := Commit(t.Context(), g.serve(t), "emulator-21030", typed); err == nil || tc.want != nil && !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, bad := range []string{"", strings.Repeat("x", maxPayload)} {
+		if err := Commit(t.Context(), 1, "emulator-21030", bad); err == nil {
+			t.Errorf("%d bytes accepted", len(bad))
+		}
+	}
+	if err := Commit(t.Context(), 5037, "emulator-21030", "x"); err == nil {
+		t.Error("the default adb server was asked")
+	}
+}
+
+func TestCommitGivesUp(t *testing.T) {
+	g := &guest{owners: goodOwners, ime: func(c net.Conn) { io.Copy(io.Discard, c) }}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	if err := Commit(ctx, g.serve(t), "emulator-21030", typed); err == nil || time.Since(began) > 3*time.Second {
+		t.Fatalf("%v after %v", err, time.Since(began))
+	}
+}

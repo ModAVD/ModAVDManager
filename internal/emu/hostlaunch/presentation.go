@@ -66,7 +66,11 @@ func ApplyPresentation(r *root.Root, inst *avd.Instance, k engine.Kind, window b
 	if _, err := avd.ApplySound(r, i, sound); err != nil {
 		log.Warnf("实例 %d 的声音设置没能写进 config.ini，这次照样按开机参数开机: %v", i, err)
 	}
-	o := ArgsOptions{Headless: headless, Sound: sound, SavePath: ScreenshotSavePath(log, pictures),
+	var savePath string
+	if k.Runtime().Window != engine.WindowNone {
+		savePath = ScreenshotSavePath(log, pictures)
+	}
+	o := ArgsOptions{Headless: headless, Sound: sound, SavePath: savePath,
 		GPUMode: inst.Config.Value("hw.gpu.mode")}
 	return Presentation{ArgsOptions: o, soundMode: soundMode}, nil
 }
@@ -96,14 +100,15 @@ func (presentation Presentation) LogAndEnvironment(inst *avd.Instance, k engine.
 	// whpx_kernel_irqchip of modavd.toml (ModAVD/ModAVD#487, #491); ANDROID_EMU_WHPX_KERNEL_IRQCHIP set in modavd's own
 	// environment is inherited as it is and adds nothing here. It is a classic qemu setting.
 	var settingsEnv []string
-	if k != engine.Next {
+	packaged := k.Runtime().Launch == engine.LaunchPackage
+	if !packaged {
 		settingsEnv = settings.EmulatorEnv(root.CurrentPlatform().Windows())
 	}
 	extra := ""
 	if added := append(slices.Clone(regionalEnv), settingsEnv...); len(added) > 0 {
 		extra = "，" + strings.Join(added, "，")
 	}
-	if k == engine.Next {
+	if packaged {
 		// The new engine gets none of the classic sound/display switches
 		// (it always runs without a window; the manager opens its own).
 		audio := "带声卡"

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -24,11 +25,14 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/appproxy"
+	"modavd/internal/avd"
 	"modavd/internal/bosskey"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
+	"modavd/internal/host"
 	"modavd/internal/logx"
+	"modavd/internal/pagestate"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
@@ -37,6 +41,7 @@ const testToken = "test-token-0123456789"
 
 // fake is the emu side of the tests: instances in memory, calls recorded, Start / Stop optionally held at a gate.
 type fake struct {
+	rootDir    string // the harness's root: Delete forgets what the page kept of an instance
 	mu         sync.Mutex
 	instances  map[int]emu.InstanceInfo
 	infoErr    map[int]error
@@ -46,6 +51,9 @@ type fake struct {
 	updated    []emu.UpdateRequest
 	deleted    []int
 	starts     []emu.StartOptions
+	launches   []string      // "3 com.example.app/.Main" of each LaunchApp
+	launchGate chan struct{} // LaunchApp waits here when set
+	launchErr  error         // LaunchApp fails with it when set
 	stops      []emu.StopOptions
 	// imports: the sources of the import requests that reached the back end
 	imports []gamesource.Source
@@ -65,11 +73,15 @@ type fake struct {
 	shellCode   int
 	shellOut    string
 	shellErr    error
-	installs    []fakeInstall
-	disk        []string               // "info 3", "trim 3", "compact 3" in call order
-	diskErr     error                  // returned by every disk call when set
-	diskGate    chan struct{}          // DiskCompact waits here when set
-	reclaim     *emu.DiskReclaimResult // DiskReclaim's answer when set
+	typed       []string // "3 text"
+	typeErr     error
+	// onShell, when set, answers Shell instead (called without the lock, so it may wait)
+	onShell  func(command string) (*emu.ShellResult, error)
+	installs []fakeInstall
+	disk     []string               // "info 3", "trim 3", "compact 3" in call order
+	diskErr  error                  // returned by every disk call when set
+	diskGate chan struct{}          // DiskCompact waits here when set
+	reclaim  *emu.DiskReclaimResult // DiskReclaim's answer when set
 
 	// the per-app proxy: AppProxy answers proxy[i] (a fresh unset one when missing); SetAppProxy records the change,
 	// applies it to proxy[i] and answers with proxyApplied ("next_boot" when "")
@@ -93,6 +105,11 @@ type fake struct {
 	bossErr     error
 	toggles     []string
 	showHidden  int
+
+	// RaiseWindow answers windows and raiseErr
+	raised   []int
+	windows  int
+	raiseErr error
 
 	listCalls atomic.Int32
 	checks    atomic.Int32
@@ -224,6 +241,7 @@ func (b fakeBackend) FreeIndex() (int, error) {
 	for i := range b.f.instances {
 		used[i] = true
 	}
+	b.markReservedIndexes(used)
 	return freeIndexIn(used)
 }
 
@@ -235,6 +253,7 @@ func (b fakeBackend) FreeIndexes(n int) ([]int, error) {
 	for i := range b.f.instances {
 		used[i] = true
 	}
+	b.markReservedIndexes(used)
 	var out []int
 	for len(out) < n {
 		i, err := freeIndexIn(used)
@@ -245,6 +264,34 @@ func (b fakeBackend) FreeIndexes(n int) ([]int, error) {
 		out = append(out, i)
 	}
 	return out, nil
+}
+
+func (b fakeBackend) ReserveCreateIndexes(ctx context.Context, indexes []int) ([]*emu.CreateReservation, error) {
+	r, err := root.New(b.f.rootDir)
+	if err != nil {
+		return nil, err
+	}
+	return emu.New(r, b.log).ReserveCreateIndexes(ctx, indexes)
+}
+
+func (b fakeBackend) markReservedIndexes(used map[int]bool) {
+	if b.f.rootDir == "" {
+		return
+	}
+	r, err := root.New(b.f.rootDir)
+	if err != nil {
+		return
+	}
+	for i := 0; i <= root.MaxIndex; i++ {
+		path := filepath.Join(r.AvdHome(), "."+root.AvdName(i)+".create.lock")
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		held, _ := host.ExclusiveLockHeld(path)
+		if held {
+			used[i] = true
+		}
+	}
 }
 
 // CreateSpaceError answers spaceErr(): nil unless a test sets it.
@@ -258,6 +305,13 @@ func (b fakeBackend) CreateSpaceError() error {
 	return nil
 }
 
+func (b fakeBackend) DeviceOptions(_ context.Context, i int) (*emu.DeviceOptions, error) {
+	if _, ok := b.f.get(i); !ok {
+		return nil, errs.New(errs.NotFound, "找不到实例")
+	}
+	return &emu.DeviceOptions{DeviceProfiles: avd.DeviceProfiles(), ProfileAvailable: true}, nil
+}
+
 func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (*emu.UpdateResult, error) {
 	b.f.mu.Lock()
 	b.f.updated = append(b.f.updated, req)
@@ -267,6 +321,18 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 		return nil, errs.Newf(errs.NotFound, "ModAVD 实例 %d 不存在", i)
 	}
 	applied := map[string]any{}
+	if req.ShowWindowFPS != nil {
+		in.Config.ShowWindowFPS = *req.ShowWindowFPS
+		applied["show_window_fps"] = *req.ShowWindowFPS
+	}
+	if req.NextTranslator != nil {
+		in.Config.NextTranslator = *req.NextTranslator
+		applied["next_translator"] = *req.NextTranslator
+	}
+	if req.DeviceProfile != nil {
+		in.Config.DeviceProfile = *req.DeviceProfile
+		applied["device_profile"] = *req.DeviceProfile
+	}
 	if req.SmartMemoryOptimization != nil {
 		in.Config.SmartMemoryOptimization = *req.SmartMemoryOptimization
 		applied["smart_memory_optimization"] = *req.SmartMemoryOptimization
@@ -308,6 +374,13 @@ func (b fakeBackend) ToggleBossKey(ctx context.Context, key string) (*emu.BossKe
 
 func (b fakeBackend) ArrangeWindows(context.Context) (int, error) { return 2, nil }
 
+func (b fakeBackend) RaiseWindow(_ context.Context, i int) (*emu.WindowResult, error) {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	b.f.raised = append(b.f.raised, i)
+	return &emu.WindowResult{Index: i, Visible: true, Windows: b.f.windows}, b.f.raiseErr
+}
+
 func (b fakeBackend) ShowHiddenWindows(ctx context.Context) ([]int, error) {
 	b.f.mu.Lock()
 	defer b.f.mu.Unlock()
@@ -330,6 +403,9 @@ func (b fakeBackend) Delete(ctx context.Context, i int) (*emu.DeleteResult, erro
 	}
 	delete(b.f.instances, i)
 	b.f.deleted = append(b.f.deleted, i)
+	if b.f.rootDir != "" {
+		_ = pagestate.Forget(b.f.rootDir, i) // as emu.Manager.Delete does (TestAppListFollowsCloneAndDelete)
+	}
 	return &emu.DeleteResult{Index: i, Name: root.AvdName(i)}, nil
 }
 
@@ -381,6 +457,34 @@ func (b fakeBackend) Start(ctx context.Context, i int, opt emu.StartOptions) (*e
 	return &emu.StartResult{Instance: in, Launched: true, Warnings: []string{}}, nil
 }
 
+func (b fakeBackend) LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error) {
+	b.f.mu.Lock()
+	b.f.launches = append(b.f.launches, fmt.Sprintf("%d %s", i, t))
+	gate, err := b.f.launchGate, b.f.launchErr
+	b.f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, canceledErr(ctx)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	in, ok := b.f.get(i)
+	if !ok {
+		return nil, errs.Newf(errs.NotFound, "ModAVD 实例 %d 不存在", i)
+	}
+	if !in.Running {
+		return nil, errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
+	}
+	if t.Package == "com.example.missing" {
+		return &emu.LaunchResult{Instance: i, App: &emu.AppLaunch{Package: t.Package, Code: errs.AppNotInstalled, Message: "实例里没有安装应用"}}, nil
+	}
+	return &emu.LaunchResult{Instance: i, App: &emu.AppLaunch{Package: t.Package, Component: t.Package + "/.Main", OK: true, State: emu.AppLaunched}}, nil
+}
+
 func (b fakeBackend) CheckBridgeRestart(int) error { return nil }
 
 func (b fakeBackend) Stop(ctx context.Context, i int, opt emu.StopOptions) (*emu.StopResult, error) {
@@ -427,12 +531,23 @@ func (b fakeBackend) Check(ctx context.Context, opt emu.CheckOptions) (*emu.Chec
 
 func (b fakeBackend) Shell(ctx context.Context, i int, command string, timeout time.Duration) (*emu.ShellResult, error) {
 	b.f.mu.Lock()
-	defer b.f.mu.Unlock()
 	b.f.shells = append(b.f.shells, command)
+	if answer := b.f.onShell; answer != nil {
+		b.f.mu.Unlock()
+		return answer(command)
+	}
+	defer b.f.mu.Unlock()
 	if b.f.shellErr != nil {
 		return nil, b.f.shellErr
 	}
 	return &emu.ShellResult{ExitCode: b.f.shellCode, Output: b.f.shellOut}, nil
+}
+
+func (b fakeBackend) TypeText(_ context.Context, i int, text string) error {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	b.f.typed = append(b.f.typed, fmt.Sprintf("%d %s", i, text))
+	return b.f.typeErr
 }
 
 func (b fakeBackend) AppProxy(ctx context.Context, i int) (*emu.AppProxyResult, error) {
@@ -579,6 +694,14 @@ func (fakeBackend) AdbRun(context.Context, adb.RunOptions, ...string) adb.Result
 
 func (b fakeBackend) RootInfo() emu.RootInfo { return fakeRoot }
 
+func (fakeBackend) ExportInstance(context.Context, int, string, func(emu.Progress)) (*emu.InstanceArchiveResult, error) {
+	return nil, errs.New(errs.Unsupported, "unused by this test backend")
+}
+
+func (fakeBackend) ImportInstance(context.Context, string, string, func(emu.Progress)) (*emu.InstanceArchiveResult, error) {
+	return nil, errs.New(errs.Unsupported, "unused by this test backend")
+}
+
 func (b fakeBackend) Serial(i int) string { return fakePorts.Serial(i) }
 
 // ---- harness -----------------------------------------------------------------------------------------------------
@@ -601,6 +724,7 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 		t.Fatal(err)
 	}
 	h := &harness{t: t, f: newFake()}
+	h.f.rootDir = r.Dir
 	opt := Options{
 		Root:       r,
 		token:      testToken,
@@ -625,6 +749,9 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 	// the rotation watcher would dial the temporary root's adb server port, which defaults to the production one
 	// (20050); a test that needs rotations sets its own
 	s.readDisplayRotation = func(context.Context, int, string, func(displayRotation)) {}
+	s.picturesDir = func() (string, string) { return "", "not in tests" } // never the user's own
+	s.downloadsDir = s.picturesDir
+	s.firewall = func() error { return opt.openPath("firewall") }
 	h.s = s
 	h.ts = httptest.NewUnstartedServer(s)
 	s.port = h.ts.Listener.Addr().(*net.TCPAddr).Port
@@ -644,6 +771,7 @@ func newHarness(t *testing.T, mod func(*Options)) *harness {
 		s.jobCancel()
 		h.ts.Close()
 		s.jobs.waitIdle(5 * time.Second)
+		s.apps.wg.Wait() // readings of apps still write under the temporary root
 	})
 	return h
 }

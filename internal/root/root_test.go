@@ -4,6 +4,7 @@ package root
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -311,6 +312,11 @@ func TestQemuImgExe(t *testing.T) {
 func TestPaths(t *testing.T) {
 	r := newRoot(t)
 	d := r.Dir
+	launcherPath := testutil.WriteLauncherFixture(t, d, []byte("valid fixture"))
+	launcher, err := r.PackagedLauncher()
+	if err != nil || launcher.Path != launcherPath {
+		t.Fatalf("launcher: %+v %v", launcher, err)
+	}
 	for _, c := range [][2]string{
 		{r.SDK(), d + `\sdk`},
 		{r.RuntimeSDK(), d + `\sdk`},
@@ -323,7 +329,7 @@ func TestPaths(t *testing.T) {
 		{r.GuestPatchDir(), d + `\guest-patches`},
 		{r.ComponentsDir(), d + `\components`},
 		{r.MetadataPath(), d + `\mas-avd.json`},
-		{r.LauncherAPK(), d + `\components\com.modavd.applist_3.apk`},
+
 		{r.ImeAPK(), d + `\components\modavd-ime.apk`},
 		{r.InstallerAPK(), d + `\components\installerx-revived.apk`},
 		{r.ManifestPath(), d + `\modavd-manifest.json`},
@@ -521,6 +527,32 @@ func TestMetadataLock(t *testing.T) {
 	held.unlock()
 	if err := r.UpdateMetadata(func(o *jsonord.Obj) error { return nil }); err != nil {
 		t.Fatalf("after unlock: %v", err)
+	}
+}
+
+// lateContext is a context whose timer runs late: Deadline has passed for a while before Done closes.
+type lateContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c lateContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+// A wait for the metadata lock that the caller's deadline cuts short ends with the caller's own error, however late
+// its timer runs, and never with Busy, which is for the full metadataLockWait.
+func TestMetadataLockEndsAtTheCallersDeadline(t *testing.T) {
+	r := newRoot(t)
+	held, ok, err := lockFile(r.MetadataPath()+".lock", time.Second)
+	if err != nil || !ok {
+		t.Fatalf("lock: %v %v", ok, err)
+	}
+	defer held.unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	l, err := r.lockMetadata(lateContext{ctx, time.Now().Add(50 * time.Millisecond)})
+	if l != nil || err != context.DeadlineExceeded {
+		l.unlock()
+		t.Fatalf("lock past the caller's deadline: held %v, error %v", l != nil, err)
 	}
 }
 
@@ -811,7 +843,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 	}
 
 	fakeSDK(t, r.SDK(), "mas-35", true)
-	writeFile(t, r.LauncherAPK(), make([]byte, LauncherAPKSize))
+	launcherPath := testutil.WriteLauncherFixture(t, r.Dir, []byte("valid fixture"))
 	writeFile(t, r.ImeAPK(), []byte("PK"))
 	writeFile(t, r.InstallerAPK(), []byte("PK"))
 	if m := r.Missing(); len(m) != 0 {
@@ -822,7 +854,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 		{ID: "platform-tools", Name: PlatformToolsName, Version: "37.0.1", Installed: true},
 		{ID: "emulator", Name: EmulatorName, Version: "37.2.10", Build: "0.35.0", Installed: true},
 		{ID: "system-image", Name: SystemImageName, Version: "14", Installed: true},
-		{ID: "launcher", Name: LauncherName, Version: LauncherVersion, Installed: true, Optional: true},
+		{ID: "launcher", Name: LauncherName, Version: testutil.LauncherFixtureVersion, Installed: true, Optional: true},
 		{ID: "ime", Name: ImeName, Installed: true, Optional: true},
 		{ID: "installer", Name: InstallerName, Installed: true, Optional: true},
 	}
@@ -838,7 +870,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 	}
 	data := string(readFile(t, r.MetadataPath()))
 	prefix := "{\r\n  \"components\": {\r\n    \"platform-tools\": \"37.0.1\",\r\n    \"emulator\": \"37.2.10\",\r\n" +
-		"    \"system-image\": \"14\",\r\n    \"launcher\": \"" + LauncherVersion + "\"\r\n  },\r\n  \"addedAt\": \""
+		"    \"system-image\": \"14\",\r\n    \"launcher\": \"" + testutil.LauncherFixtureVersion + "\"\r\n  },\r\n  \"addedAt\": \""
 	if !strings.HasPrefix(data, prefix) || !strings.HasSuffix(data, "\"\r\n}") || len(data) != len(prefix)+19+4 {
 		t.Fatalf("EnsureMetadata wrote %q", data)
 	}
@@ -850,7 +882,7 @@ func TestComponentsAndEnsureMetadata(t *testing.T) {
 	}
 
 	// Launcher with the wrong size, emulator too old, not ours, unknown build.
-	writeFile(t, r.LauncherAPK(), []byte("short"))
+	writeFile(t, launcherPath, []byte("short"))
 	if r.Components()[3].Installed {
 		t.Error("short launcher counted")
 	}

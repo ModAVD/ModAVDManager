@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"fmt"
+	"modavd/internal/engine"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,6 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
-	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -56,7 +56,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 	}
 	input := emuboot.Request{Index: i, Timeout: timeout, Tick: tick, Report: bootReportInterval, Poll: bootPollInterval, ReportPoll: bootReportPoll,
 		RegisterEvery: bootRegisterEvery, AdbAfterBoot: adbAfterBootWait, Emulator: emulator, Adopted: adopted,
-		LogPath: logPath, LogsDir: m.Root.LogsDir(), Next: ok && k == engine.Next}
+		LogPath: logPath, LogsDir: m.Root.LogsDir(), PackagedLauncher: ok && k.Runtime().Launch == engine.LaunchPackage}
 	processes := emuboot.Processes{
 		Find:     func() (host.Process, bool, error) { return waitBootFindQemu(m, i) },
 		Stopped:  func(p host.Process) bool { return m.bootStopped(i, p) },
@@ -72,6 +72,11 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		Authorized: func() { unauthorized.since = time.Time{} },
 		Recover:    func(ctx context.Context) (bool, error) { return m.recoverUnauthorized(ctx, i, &unauthorized) },
 		Unusable:   func(booted time.Time) error { return m.adbUnusableAfterBoot(i, booted) },
+	}
+	if emulator != nil && adopted == nil && input.PackagedLauncher && bootRegistrationHint {
+		watch, cancel := context.WithCancel(ctx)
+		defer cancel()
+		device.Registration = m.ADB.RegistrationHint(watch, m.Root.Ports().Serial(i))
 	}
 	updates := emuboot.Reporting{
 		ClassicReported:   func(p host.Process) bool { return emulatorReportedBoot(m.Root, i, p) },

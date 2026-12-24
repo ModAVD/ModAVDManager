@@ -22,10 +22,7 @@ env:
   GOTOOLCHAIN: local
 
 jobs:
-  # Decides whether a pull request only touches documentation. Anything else (and every other event: merge queue,
-  # release branches, manual runs) is a full run. Jobs use this in job- or step-level `if`, never in workflow-level
-  # `paths`: a required check that is never reported would block the merge queue forever. If this job itself fails,
-  # docs_only is empty and everything runs.
+  # Keep reporting required checks. Only narrow a verified PR diff, and run everything on missing outputs.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -37,31 +34,9 @@ jobs:
           persist-credentials: false
           # refs/pull/N/merge is a merge commit: its first parent is the base branch, its second the PR head
           fetch-depth: 2
-      - name: Only documentation changed?
+      - name: Select PR checks
         id: scope
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -u
-          docs_only=false
-          if [ "$EVENT" = pull_request ] && [ "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3 ]; then
-            count=0
-            other=0
-            while IFS= read -r -d '' f; do
-              count=$((count + 1))
-              case "$f" in
-                # embedded into the binary (go:embed web, go:embed proxyd) and checked by tests: not documentation
-                internal/ui/web/* | internal/guest/proxyd/*) other=$((other + 1)) ;;
-                *.md | changelog.d/*) ;;
-                *) other=$((other + 1)) ;;
-              esac
-            done < <(git diff --name-only --no-renames -z HEAD^1 HEAD)
-            if [ "$count" -gt 0 ] && [ "$other" -eq 0 ]; then docs_only=true; fi
-            echo "$count changed files, $other of them are not documentation"
-          fi
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "docs_only=$docs_only"
+        run: python3 -B -I scripts/ci_scope.py
 
   checks:
     needs: changes
@@ -78,6 +53,8 @@ jobs:
       # The cheap repository checks first: they take a second or two and fail early.
       - name: privacy scan
         run: python -B -I -X utf8 scripts/privacy.py . --allowlist scripts/privacy-allowlist.json
+      - name: offline component release tests
+        run: python -B -I -X utf8 scripts/test_component_release.py
       - name: trim measurement tests
         run: python -B -I -X utf8 scripts/test_measure_trim.py
       # go.mod's go line is "go 1.26", which setup-go resolves to the newest 1.26.x; build.ps1 wants the exact
@@ -106,10 +83,13 @@ jobs:
         run: node --test scripts/test_display_tap.mjs
       - name: disk UI tests
         if: env.FULL == 'true'
-        run: node --test scripts/test_compact_format.mjs scripts/test_card_cfg.mjs scripts/test_disk_reclaim.mjs
+        run: node --test scripts/test_compact_format.mjs scripts/test_card_cfg.mjs
       - name: theme UI tests
         if: env.FULL == 'true'
         run: node --test scripts/test_theme_ui.mjs
+      - name: look and text tests
+        if: env.FULL == 'true'
+        run: node --test scripts/test_palette.mjs scripts/test_cardlook.mjs scripts/test_copy.mjs scripts/test_notices.mjs scripts/test_statusline.mjs scripts/test_grid.mjs scripts/test_pagestate.mjs scripts/test_layout_ui.mjs scripts/test_pane_ui.mjs scripts/test_live.mjs scripts/test_apps_ui.mjs scripts/test_phone_copy.mjs scripts/test_phone_page.mjs scripts/test_phone_logic.mjs scripts/test_phone_ui.mjs scripts/test_phone_iphone.mjs scripts/test_phone_full.mjs scripts/test_pane_pages.mjs scripts/test_create_ui.mjs scripts/test_pane_system.mjs scripts/test_keymap_pages.mjs scripts/test_pane_apps.mjs scripts/test_pane_manager.mjs scripts/test_pane_phone.mjs
       - name: window UI tests
         if: env.FULL == 'true'
         run: node --test scripts/test_window_ui.mjs
@@ -120,20 +100,14 @@ jobs:
         if: env.FULL == 'true'
         # these load the real page modules with vm.SourceTextModule
         run: >-
-          node --experimental-vm-modules --test scripts/test_bootscreen.mjs scripts/test_gles32_ui.mjs
-          scripts/test_kernelsu_ui.mjs scripts/test_playstore_ui.mjs scripts/test_regional_ui.mjs
-          scripts/test_topbar_ui.mjs scripts/test_update_handoff.mjs
+          node --experimental-vm-modules --test scripts/test_gles32_ui.mjs
+          scripts/test_kernelsu_ui.mjs scripts/test_playstore_ui.mjs scripts/test_topbar_ui.mjs
       - name: gofmt
         if: env.FULL == 'true'
         shell: pwsh
         run: |
           $bad = gofmt -l .
           if ($bad) { $bad; throw 'gofmt required' }
-      # These two packages most often break because of the PR itself (a missing translation, a stale .syso). Run them
-      # on their own so that the 4 minute full run is not needed to find out; the full run repeats them for a few seconds.
-      - name: i18n and syso tests
-        if: env.FULL == 'true'
-        run: go test ./internal/i18n ./cmd/modavd-gui
       - name: go vet
         if: env.FULL == 'true'
         run: go vet ./...
@@ -144,7 +118,7 @@ jobs:
       - name: go test
         if: env.FULL == 'true'
         shell: pwsh
-        run: scripts/ci-gotest.ps1
+        run: scripts/ci-gotest.ps1 -ParallelEmu -Timeout 10m
       - name: go test json (timings)
         if: ${{ !cancelled() && env.FULL == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -229,42 +203,35 @@ jobs:
         env:
           GOOS: darwin
           GOARCH: arm64
+          CGO_ENABLED: '0'
         run: go vet ./...
+      - name: Linux and Windows dependency checks and Darwin builds without cgo
+        run: go test -count=1 -v -tags=archcheck ./scripts/archcheck -args -targets=linux,windows,darwin-nocgo
+      - name: Install tools for archive round trips
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils
+          # The test looks for qemu-io alongside qemu-img. Missing either must fail this job, not skip the fixture.
+          test -x /usr/bin/qemu-img && test -x /usr/bin/qemu-io
       - name: go test
-        # Linux must run the InstallerX guest script tests, not skip them for a missing tool.
+        # Linux owns the archive round trips and the InstallerX guest script tests.
         env:
+          MODAVD_TEST_QEMU_IMG: /usr/bin/qemu-img
           MODAVD_REQUIRE_INSTALLERX_SH: '1'
         run: go test ./...
 
-  # macOS runners are scarce: the job waited the full 15 minutes for a runner and was cancelled 52 times in a month, 13
-  # of them in the merge queue, which kicked the PR out. It still runs on pull requests and release branches.
+  # PRs run these checks in release.yml so the preview can reuse the same runner.
   portable-macos:
     name: portable (macos-15)
-    needs: changes
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.changes.outputs.docs_only != 'true' }}
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 12
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: go version
-        id: go
-        shell: bash
-        run: |
-          v=$(sed -nE 's/^toolchain[[:space:]]+go//p' go.mod | head -n 1)
-          test -n "$v"
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: ${{ steps.go.outputs.version }}
-          cache: false
-      - name: go vet
-        run: go vet ./...
-      - name: go test
-        run: go test ./...
+      - uses: $/.github/actions/portable-macos
 
   # A required check, so the name stays. It is only a Node test: no Windows runner needed.
   create-cancel:
@@ -282,7 +249,7 @@ jobs:
           # nothing is installed with a package manager; zizmor flags the default cache on release branches
           package-manager-cache: false
       - name: create cancellation menu tests
-        run: node --experimental-vm-modules --test scripts/test_create_cancel.mjs
+        run: node --experimental-vm-modules --test scripts/test_create_cancel.mjs scripts/test_create_batch_ui.mjs
 
   zizmor:
     name: Workflow security (zizmor)

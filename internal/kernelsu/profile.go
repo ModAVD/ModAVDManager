@@ -20,7 +20,7 @@ const (
 	// The official KernelSU LKM attached to the ModAVDKernelSU release below (its CI built it twice, byte-identical).
 	OfficialLKMSize        = 259360
 	OfficialLKMSHA256      = "c7d4b83f60cb7b0b873ab3b56624de45777620af9a1c66fe64fdbb18be7090f4"
-	OfficialLKMDownloadURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v0.52.0/a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"
+	OfficialLKMDownloadURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v1.0.0/a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"
 )
 
 // File describes one file in a KernelSU profile.
@@ -33,7 +33,7 @@ type File struct {
 	SHA256      string   // pinned lowercase SHA-256 hex, or "" for kernel-matched LKM
 	IsLKM       bool     // true for kernelsu.ko
 	IsManager   bool     // optional manager app, never a boot dependency
-	DownloadURL string   // official upstream download URL when available
+	DownloadURL string   // official download URL; upstream files may be mirrored unchanged by ModAVD
 }
 
 // Profile is the KernelSU component manifest for one host/guest target.
@@ -66,21 +66,21 @@ var WindowsX64API34Profile = Profile{
 			Aliases:     []string{"ksuinit", "ksuinit-x86_64"},
 			Size:        658968,
 			SHA256:      "07df433255389dcf015dcec023aabee3d61df82055fa7eb4f66240f5d2c4a9c5",
-			DownloadURL: "https://github.com/tiann/KernelSU/releases/download/v3.3.1/ksuinit-x86_64",
+			DownloadURL: "https://github.com/ModAVD/ModAVDKernelSU/releases/download/upstream-v3.3.1/ksuinit-x86_64",
 		},
 		{
 			Name:        "ksud",
 			Aliases:     []string{"ksud", "ksud-x86_64-linux-android"},
 			Size:        5804528,
 			SHA256:      "5324a1e8f2f3c74dc69624c4cd973fb9bc1d5da3614a2f2e694583f73bd13cbd",
-			DownloadURL: "https://github.com/tiann/KernelSU/releases/download/v3.3.1/ksud-x86_64-linux-android",
+			DownloadURL: "https://github.com/ModAVD/ModAVDKernelSU/releases/download/upstream-v3.3.1/ksud-x86_64-linux-android",
 		},
 		{
 			Name:        "KernelSU.apk",
 			Aliases:     []string{"KernelSU.apk", "KernelSU_v3.3.1_32680-release.apk"},
 			Size:        13637206,
 			SHA256:      "b4a059ace71de2fa65cc7f12b1c58d55fc23ab25e057ee4230ce779742abe450",
-			DownloadURL: "https://github.com/tiann/KernelSU/releases/download/v3.3.1/KernelSU_v3.3.1_32680-release.apk",
+			DownloadURL: "https://github.com/ModAVD/ModAVDKernelSU/releases/download/upstream-v3.3.1/KernelSU_v3.3.1_32680-release.apk",
 		},
 		{
 			Name:        "meta-overlayfs.zip",
@@ -132,11 +132,13 @@ func NextProfile(release string) (Profile, error) {
 // not the Android 14 module's KernelVersionCode.
 const NextManagerVersionCode = 32767
 
-const nextURL = "https://github.com/tiann/KernelSU/releases/download/v3.3.2/"
+// nextURL preserves the upstream v3.3.2 filenames and digest pins in the organization mirror.
+// Classic uses its separate v3.3.1 mirror; its pins remain distinct.
+const nextURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/upstream-v3.3.2/"
 
 var WindowsX64API37Profile = Profile{Version: "3.3.2", KMI: "android16-6.12", Files: []File{
 	{Name: "ksuinit", Size: 664344, SHA256: "4a5256b5207893dbc88be26fca0f53a41e7c19f029a636b791a049b65e24c764", DownloadURL: nextURL + "ksuinit-x86_64"},
-	{Name: "kernelsu.ko", IsLKM: true, Size: 412752, SHA256: "5b2d2d3fe24ae8e197029721ed75fc74bea59db92e1e8e0555ae785b48cbb9e0", DownloadURL: "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v0.52.0/a17-api37-6.12_kernelsu-v3.3.2_kernelsu.ko"},
+	{Name: "kernelsu.ko", IsLKM: true, Size: 412752, SHA256: "5b2d2d3fe24ae8e197029721ed75fc74bea59db92e1e8e0555ae785b48cbb9e0", DownloadURL: "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v1.0.0/a17-api37-6.12_kernelsu-v3.3.2_kernelsu.ko"},
 	{Name: "ksud", Size: 6260232, SHA256: "efe250dcf0bd2db4b49dcc376bfed343f1a0116d047a8ec621ee782f5a5651c1", DownloadURL: nextURL + "ksud-x86_64-linux-android"},
 	{Name: "manager.apk", IsManager: true, Size: 14877611, SHA256: "6ec8cf9be90b88328e9298702b43be42c1d12f8843c34dddf8de6bee38115790", DownloadURL: nextURL + "KernelSU_v3.3.2_32767-release.apk"},
 }}

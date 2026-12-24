@@ -37,10 +37,10 @@ type EngineCaps struct {
 	GLES32 bool `json:"gles32"`
 	// Disk says which data disk tools the engine supports.
 	Disk EngineDiskCaps `json:"disk"`
-	// Keymap exposes the manager's keymap menu for Classic. Next edits in
-	// Fishtank; CLI/API capability checks use its verified live receipt
-	// independently of this menu flag.
-	Keymap bool `json:"keymap"`
+	// Keymap is the menu flag used by older managers. KeymapManage covers
+	// local profiles, independent of what a running window can execute.
+	Keymap       bool `json:"keymap"`
+	KeymapManage bool `json:"keymap_manage"`
 	// Resource ranges are inclusive; choices are optional suggestions.
 	MinCPU          int   `json:"min_cpu,omitempty"`
 	MaxCPU          int   `json:"max_cpu,omitempty"`
@@ -69,16 +69,25 @@ type EngineDiskCaps struct {
 // the page's create form offers it and its options.
 type EngineOption struct {
 	Kind string `json:"kind"`
+	// DataEncryptionOption: a new instance of this engine can have plaintext /data (the default), so the create
+	// form shows the 数据盘加密 switch. True only on Windows Next Android 17 Google Play.
+	DataEncryptionOption bool `json:"data_encryption_option,omitempty"`
 	EngineCaps
 }
 
 // RootInfo describes the root a command worked on.
 type RootInfo struct {
+	// ManualSDKAdvice replaces package repair and downloads on SDK-only hosts.
+	ManualSDKAdvice string `json:"manual_sdk_advice,omitempty"`
+
 	KeymapSupported         bool `json:"keymap_supported,omitempty"`
 	RegionalSupported       bool `json:"regional_supported,omitempty"`
 	GameImportSupported     bool `json:"game_import_supported,omitempty"`
 	HomepageSupported       bool `json:"homepage_supported,omitempty"`
 	ArrangeWindowsSupported bool `json:"arrange_windows_supported,omitempty"`
+
+	// InstanceArchiveSupported describes the Windows bundled Next archive implementation, not whether a particular archive is usable.
+	InstanceArchiveSupported bool `json:"instance_archive_supported,omitempty"`
 	// PreviewEngines: the page has an engine beyond the classic one to show
 	// (RootInfo.Engines; the preview mechanism can still hold one back). Omitted
 	// when none, so the classic-only host's output does not change.

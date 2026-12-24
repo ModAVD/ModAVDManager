@@ -137,7 +137,8 @@ func TestRange(t *testing.T) {
 func TestStallAndCancellation(t *testing.T) {
 	for _, cancelNow := range []bool{false, true} {
 		t.Run(fmt.Sprint(cancelNow), func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			// Only a hang guard: once it is over, the answer is a cancellation, whatever else happened.
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			closed := make(chan struct{})
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +149,8 @@ func TestStallAndCancellation(t *testing.T) {
 				close(closed)
 			}))
 			defer srv.Close()
-			d := Client{HTTP: NewHTTPClient(0), StallTimeout: 50 * time.Millisecond}
+			// Long enough for the first bytes to arrive on a slow machine.
+			d := Client{HTTP: NewHTTPClient(0), StallTimeout: 500 * time.Millisecond}
 			p := filepath.Join(testutil.TempDir(t), "part")
 			err := d.File(ctx, FileOptions{URL: srv.URL, Path: p, Size: 6, Progress: func(int64) {
 				if cancelNow {
@@ -167,7 +169,7 @@ func TestStallAndCancellation(t *testing.T) {
 			}
 			select {
 			case <-closed:
-			case <-time.After(time.Second):
+			case <-time.After(30 * time.Second):
 				t.Fatal("response was not canceled")
 			}
 			if got, _ := os.ReadFile(p); string(got) != "abc" {

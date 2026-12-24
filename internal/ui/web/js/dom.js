@@ -1,4 +1,4 @@
-// DOM helpers and the icon set. Icons: 24px grid, stroke 1.75 (set in CSS), round caps and joins.
+// DOM helpers and the icon set. Icons: 24px grid, the stroke set in CSS, round caps and joins.
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -42,7 +42,8 @@ export function keyed(parent, rows, items, key, make, upd) {
     let r = rows.get(k);
     if (!r) rows.set(k, (r = make(it)));
     const want = prev ? prev.el.nextSibling : parent.firstChild;
-    if (want !== r.el) parent.insertBefore(r.el, want);
+    // a row that only changes its place keeps its focus and its running transitions where the browser can (moveBefore)
+    if (want !== r.el) parent[parent.moveBefore && r.el.parentNode === parent ? 'moveBefore' : 'insertBefore'](r.el, want);
     upd(r, it);
     seen.add(k);
     prev = r;
@@ -66,10 +67,45 @@ export function setText(el, t) {
   if (el.textContent !== t) el.textContent = t;
 }
 
+// A write of the value it has already still counts as a change for the browser: what is updated all the time asks first.
+export function hide(el, off) {
+  off = !!off;
+  if (el.hidden !== off) el.hidden = off;
+}
+
 export function attr(el, k, v) {
   if (v == null || v === false) { if (el.hasAttribute(k)) el.removeAttribute(k); return; }
   v = String(v); // true -> "true" (aria-* attributes want the word)
   if (el.getAttribute(k) !== v) el.setAttribute(k, v);
+}
+
+// morph(el, nodes): the children of el become the given ones, changing only what differs. A button is not swapped under the
+// pointer; hover, focus and running animations go on. A node with a data-key is that thing: it is not made into another one,
+// and it stays the element it is when something comes or goes before it. Handlers do not come along: what is morphed is
+// handled by one listener on its parent.
+export function morph(el, nodes) {
+  const want = nodes.flat().filter((n) => n != null && n !== false && n !== '');
+  const keys = new Set(want.map((n) => n.dataset?.key).filter(Boolean)); // still to be placed
+  for (const old of [...el.childNodes]) if (old.dataset?.key && !keys.has(old.dataset.key)) old.remove();
+  want.forEach((next, i) => {
+    if (typeof next === 'string') next = document.createTextNode(next);
+    const old = el.childNodes[i];
+    const key = next.dataset?.key;
+    if (!old) el.append(next);
+    else if (old.nodeType !== next.nodeType || old.nodeName !== next.nodeName || old.dataset?.key !== key) {
+      if (old.dataset?.key && old.dataset.key !== key && keys.has(old.dataset.key)) el.insertBefore(next, old); // its place is further on
+      else old.replaceWith(next);
+    } else if (next.nodeType === 3) {
+      if (old.data !== next.data) old.data = next.data;
+    } else {
+      for (const { name } of [...old.attributes]) if (name !== 'style' && !next.hasAttribute(name)) old.removeAttribute(name);
+      for (const { name, value } of next.attributes) if (name !== 'style' && old.getAttribute(name) !== value) old.setAttribute(name, value);
+      if (old.style.cssText !== next.style.cssText) old.style.cssText = next.style.cssText; // the attribute itself is blocked by the CSP
+      morph(old, [...next.childNodes]);
+    }
+    keys.delete(key);
+  });
+  for (const old of [...el.childNodes].slice(want.length)) old.remove();
 }
 
 const dot = (x) => `<circle cx="${x}" cy="12" r="1.5" fill="currentColor" stroke="none"/>`;
@@ -77,6 +113,8 @@ const dot = (x) => `<circle cx="${x}" cy="12" r="1.5" fill="currentColor" stroke
 const I = {
   power: '<path d="M12 3.75v7.5"/><path d="M7.1 6.6a7.25 7.25 0 1 0 9.8 0"/>',
   plus: '<path d="M12 5.5v13M5.5 12h13"/>',
+  minus: '<path d="M5.5 12h13"/>',
+  undo: '<path d="M8.5 5.5L4.75 9.25l3.75 3.75"/><path d="M4.75 9.25h9a5 5 0 0 1 0 10H9.5"/>',
   more: dot(5.5) + dot(12) + dot(18.5),
   copy: '<rect x="8.75" y="8.75" width="11" height="11" rx="2.5"/><path d="M15.25 8.75V7A2.25 2.25 0 0 0 13 4.75H7A2.25 2.25 0 0 0 4.75 7v6A2.25 2.25 0 0 0 7 15.25h1.75"/>',
   x: '<path d="M6.75 6.75l10.5 10.5M17.25 6.75L6.75 17.25"/>',
@@ -115,7 +153,25 @@ const I = {
   auto: '<circle cx="12" cy="12" r="8.25"/><path d="M12 3.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor" stroke="none"/>',
   bulb: '<path d="M9.5 17.5h5M10.25 20.25h3.5"/><path d="M12 3.75a5.75 5.75 0 0 0-3.4 10.4c.55.4.9 1.05.9 1.75v.1h5v-.1c0-.7.35-1.35.9-1.75A5.75 5.75 0 0 0 12 3.75z"/>',
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/>',
-  cards: '<rect x="4.25" y="4.75" width="6.5" height="6.25" rx="1.75"/><rect x="13.25" y="4.75" width="6.5" height="6.25" rx="1.75"/><rect x="4.25" y="13" width="6.5" height="6.25" rx="1.75"/><rect x="13.25" y="13" width="6.5" height="6.25" rx="1.75"/>',
+  expand: '<path d="M14 4.75h5.25V10M10 19.25H4.75V14M19.25 4.75l-6 6M4.75 19.25l6-6"/>',
+  shrink: '<path d="M19.25 10H14V4.75M4.75 14H10v5.25M14 10l5.5-5.5M10 14l-5.5 5.5"/>',
+  camera: '<path d="M4 8.75A2.25 2.25 0 0 1 6.25 6.5h1.6l1.3-2h5.7l1.3 2h1.6A2.25 2.25 0 0 1 20 8.75v7.5a2.25 2.25 0 0 1-2.25 2.25H6.25A2.25 2.25 0 0 1 4 16.25z"/><circle cx="12" cy="12.4" r="3.2"/>',
+  right: '<path d="M9.75 6.5l5.5 5.5-5.5 5.5"/>',
+  left: '<path d="M14.25 6.5L8.75 12l5.5 5.5"/>',
+  apk: '<path d="M12 3.75l7.25 3.9v8.7L12 20.25l-7.25-3.9v-8.7z"/><path d="M4.9 7.75L12 11.6l7.1-3.85M12 11.6v8.4"/>',
+  import: '<path d="M12 3.75v9.5M8.25 9.75L12 13.5l3.75-3.75"/><path d="M4.75 13.5v3.75A2.5 2.5 0 0 0 7.25 19.75h9.5a2.5 2.5 0 0 0 2.5-2.5V13.5"/>',
+  keymap: '<rect x="3.75" y="8" width="7" height="7" rx="1.8"/><rect x="13.25" y="8" width="7" height="7" rx="1.8"/><path d="M7.25 10.25v2.5M6 11.5h2.5M16.75 10.4v2.2"/>',
+  phone: '<rect x="7" y="3.25" width="10" height="17.5" rx="2.5"/><path d="M10.75 17.75h2.5"/>',
+  lock: '<rect x="5.25" y="10.5" width="13.5" height="9" rx="2.25"/><path d="M8.25 10.5V8a3.75 3.75 0 0 1 7.5 0v2.5"/>',
+  swap: '<path d="M4.75 8.75h13M14.5 5.25l3.5 3.5-3.5 3.5M19.25 15.75h-13M9.5 12.25L6 15.75l3.5 3.5"/>',
+  bag: '<path d="M6.25 8.75h11.5l.9 8.9a2 2 0 0 1-2 2.2H7.35a2 2 0 0 1-2-2.2z"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5"/>',
+  pin: '<path d="M9 4.75h6M10 4.75v5.1L7.25 13v1.5h9.5V13L14 9.85v-5.1M12 14.5v5"/>',
+  pen: '<path d="M5 19l.9-3.9L15.8 5.2a1.6 1.6 0 0 1 2.3 0l.7.7a1.6 1.6 0 0 1 0 2.3L8.9 18.1z"/><path d="M14 7l3 3"/>',
+  check: '<path d="M5.5 12.6l4.2 4.2 8.8-9.3"/>',
+  drop: '<path d="M13.4 6.1l4.5 4.5M15.1 4.4a2.1 2.1 0 0 1 3 0l1.5 1.5a2.1 2.1 0 0 1 0 3L17 11.5 12.5 7zM13.8 8.3l-8 8V19h2.7l8-8"/>',
+  windows: '<rect x="3.75" y="7.75" width="12.5" height="11" rx="2"/><path d="M8.25 7.75V6.5a1.75 1.75 0 0 1 1.75-1.75h8.5a1.75 1.75 0 0 1 1.75 1.75v7a1.75 1.75 0 0 1-1.75 1.75h-2.25"/><path d="M3.75 11h12.5"/>',
+  layout: '<rect x="3.75" y="4.25" width="10" height="9.5" rx="2"/><rect x="16.25" y="4.25" width="4" height="9.5" rx="1.6"/><rect x="3.75" y="16.25" width="4" height="3.75" rx="1.4"/><rect x="10.25" y="16.25" width="10" height="3.75" rx="1.4"/>',
+  select: '<path d="M4 8.25V6.5A2.5 2.5 0 0 1 6.5 4h1.75M15.75 4h1.75A2.5 2.5 0 0 1 20 6.5v1.75M20 15.75v1.75a2.5 2.5 0 0 1-2.5 2.5h-1.75M8.25 20H6.5A2.5 2.5 0 0 1 4 17.5v-1.75"/><path d="M8.6 12.2l2.4 2.4 4.5-4.8"/>',
   rows: '<path d="M9.75 6.75h9.5M9.75 12h9.5M9.75 17.25h9.5"/><circle cx="5.5" cy="6.75" r="1.25" fill="currentColor" stroke="none"/><circle cx="5.5" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="5.5" cy="17.25" r="1.25" fill="currentColor" stroke="none"/>',
 };
 
@@ -127,6 +183,16 @@ export function icon(name, cls) {
   s.setAttribute('focusable', 'false');
   s.innerHTML = I[name] || '';
   return s;
+}
+
+// Put the words into index.html: data-copy names a text (section.key), data-copy-label a title and aria-label.
+export function fillCopy(root, texts) {
+  const at = (path) => path.split('.').reduce((o, key) => o[key], texts);
+  for (const el of root.querySelectorAll('[data-copy]')) el.textContent = at(el.dataset.copy);
+  for (const el of root.querySelectorAll('[data-copy-label]')) {
+    el.title = at(el.dataset.copyLabel);
+    el.setAttribute('aria-label', el.title);
+  }
 }
 
 // Replace every <span data-icon="name"> in root with the icon.

@@ -14,19 +14,26 @@ import (
 // container. The standalone component does not look in that container's
 // classic runtime for its executable or libraries.
 const (
-	WindowProgramName   = "fishtank.exe"
-	StandaloneWindowDir = "window"
-	StandaloneWindowExe = StandaloneWindowDir + "/" + WindowProgramName
-	WindowComponentName = "窗口程序"
+	LinuxWindowProgramName = "fishtank"
+	WindowProgramName      = "fishtank.exe"
+	StandaloneWindowDir    = "window"
+	StandaloneWindowExe    = StandaloneWindowDir + "/" + WindowProgramName
+	WindowComponentName    = "窗口程序"
 )
 
 // WindowLayout is the resolved location of the installed window program.
 type WindowLayout struct {
 	Dir        string
 	Standalone bool
+	Linux      bool
 }
 
-func (w WindowLayout) Exe() string { return filepath.Join(w.Dir, WindowProgramName) }
+func (w WindowLayout) Exe() string {
+	if w.Linux {
+		return filepath.Join(w.Dir, LinuxWindowProgramName)
+	}
+	return filepath.Join(w.Dir, WindowProgramName)
+}
 
 // The legacy check looks for the direct imports, exactly as before. The
 // standalone build puts the same DLLs alongside the executable.
@@ -85,6 +92,10 @@ var standaloneWindowExtraFiles = []string{
 // RequiredFiles returns a fresh list of paths relative to Dir, with the
 // executable first. It is shared by the updater and the lightweight checks.
 func (w WindowLayout) RequiredFiles() []string {
+	if w.Linux {
+		return []string{LinuxWindowProgramName, "lib64/libandroid-emu-protos.so",
+			"lib64/qt/lib/libQt6WidgetsAndroidEmu.so.6", "lib64/qt/plugins/platforms/libqxcbAndroidEmu.so"}
+	}
 	out := append([]string(nil), legacyWindowFiles...)
 	if w.Standalone {
 		for i, rel := range out {
@@ -100,7 +111,12 @@ func (w WindowLayout) RequiredFiles() []string {
 func (w WindowLayout) MissingFiles() []string {
 	var missing []string
 	for _, rel := range w.RequiredFiles() {
-		if !isFile(filepath.Join(w.Dir, filepath.FromSlash(rel))) {
+		path := filepath.Join(w.Dir, filepath.FromSlash(rel))
+		if w.Linux && rel == LinuxWindowProgramName {
+			if !executableFile(path) {
+				missing = append(missing, rel)
+			}
+		} else if !isFile(path) {
 			missing = append(missing, filepath.FromSlash(rel))
 		}
 	}
@@ -128,6 +144,10 @@ func (r *Root) readInstalledWindowManifest(m any) bool {
 // keeps the choice when the whole directory is missing. A developer SDK's
 // own directory wins over the installed package's manifest.
 func (r *Root) WindowProgramLayout() WindowLayout {
+	// Google's SDK supplies the engine only. Linux never looks there for a window.
+	if CurrentPlatform().Linux() {
+		return WindowLayout{Dir: filepath.Join(r.Dir, "ui", "fishtank"), Linux: true}
+	}
 	dir := filepath.Join(r.RuntimeSDK(), "emulator")
 	if CurrentPlatform().Windows() {
 		standalone := filepath.Join(dir, StandaloneWindowDir)
@@ -182,7 +202,7 @@ func (r *Root) nextOnlyManifest() (installedWindowManifest, bool) {
 
 // versionFromNextPackage selects the Next package version without treating
 // an ordinary manual overlay of Next onto Classic as a finished update.
-func (r *Root) versionFromNextPackage(classic EmuBuild, haveClassic bool) (v EmuBuild, handled, valid bool) {
+func (r *Root) versionFromNextPackage(classic EmuBuild, haveClassic, refreshIDs bool) (v EmuBuild, handled, valid bool) {
 	var sdk string
 	var proof retainedProof
 	if haveClassic {
@@ -201,7 +221,7 @@ func (r *Root) versionFromNextPackage(classic EmuBuild, haveClassic bool) (v Emu
 		return EmuBuild{}, false, false
 	}
 	v, valid = r.installedNextVersion(m)
-	if valid && proof.refreshIDs {
+	if valid && refreshIDs && proof.refreshIDs {
 		r.refreshRetainedIDs(sdk, proof)
 	}
 	return v, true, valid
@@ -230,5 +250,5 @@ func (r *Root) installedNextVersion(m installedWindowManifest) (EmuBuild, bool) 
 // nextWindowStatus is optional because the new engine can run headless.
 func (r *Root) nextWindowStatus(w WindowLayout) ComponentStatus {
 	return ComponentStatus{ID: "window", Name: WindowComponentName, Optional: true,
-		Installed: len(w.MissingFiles()) == 0, LocalSDK: r.LocalSDKRoot() != ""}
+		Installed: len(w.MissingFiles()) == 0, LocalSDK: !w.Linux && r.LocalSDKRoot() != ""}
 }

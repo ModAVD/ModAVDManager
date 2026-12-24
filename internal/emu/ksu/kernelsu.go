@@ -201,7 +201,7 @@ func (s Service) kernelSUReady(in *avd.Instance) error {
 	kernel := filepath.Join(s.KernelSUImageDir(in), "kernel-ranchu")
 	if err := s.FilesReady(s.KernelSUDir(), kernel); err != nil {
 		e := errs.Newf(errs.NotReady, "这个根目录还没有齐全的 KernelSU 组件文件（%s）：%v", s.KernelSUDir(), err).
-			WithAdvice("先在管理器的「补全组件」里导入 KernelSU 组件文件，或运行 modavd components import-ksu <文件或文件夹>")
+			WithAdvice("先在管理器的「组件」里导入 KernelSU 组件文件，或运行 modavd components import-ksu <文件或文件夹>")
 		return errs.WithDetail(e, errs.Reason, KernelSUReasonFiles)
 	}
 	return nil
@@ -396,6 +396,10 @@ func (s Service) KernelSU(ctx context.Context, i int, action string, purge bool)
 				}
 			} else {
 				res.Stopped = true
+			}
+			// the manager says "put back" only with this; a ramdisk rollback that failed before is not put back
+			if errs.DetailsOf(startErr)["kernelsu_recovery_error"] == "" {
+				startErr = errs.WithDetail(startErr, "kernelsu_restored", "true")
 			}
 			return res, startErr
 		}

@@ -3,6 +3,8 @@ package guesthome
 
 import (
 	"context"
+	_ "embed"
+	"encoding/base64"
 	"fmt"
 	"modavd/internal/adb"
 	"modavd/internal/avd"
@@ -82,8 +84,8 @@ func isDefaultHome(g IO, pkg string) bool {
 	return res.Code == 0 && ok
 }
 
-func (m Service) installListAPK(i int, g IO) bool {
-	res := g.ADB(installTimeout, "install", "-r", m.Root.LauncherAPK())
+func (m Service) installListAPK(i int, g IO, path string) bool {
+	res := g.ADB(installTimeout, "install", "-r", path)
 	if res.Code != 0 || !strings.Contains(res.Out, "Success") {
 		m.Log.Warnf("实例 %d 安装轻量桌面失败: %s", i, res.Out)
 		return false
@@ -110,9 +112,17 @@ func (m Service) showListHome(i int, g IO) {
 // image.
 // installLauncherPackage is installLauncher for an image whose stock launcher is stock (stockPackage).
 func (m Service) Install(ctx context.Context, i int, k engine.Kind, rooted bool) string {
+	launcher, err := m.Root.PackagedLauncher()
+	if err == nil {
+		err = launcher.Verify()
+	}
+	if err != nil {
+		m.Log.Warnf("实例 %d 的应用列表桌面文件缺失或校验失败，请检查整包：%v", i, err)
+		return "pixel"
+	}
 	stock := stockPackage(k)
 	g := m.GuestAt(ctx, i)
-	if !contract.RegularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
+	if !m.installListAPK(i, g, launcher.Path) || !m.setListHome(i, g) {
 		return "pixel"
 	}
 
@@ -123,7 +133,7 @@ func (m Service) Install(ctx context.Context, i int, k engine.Kind, rooted bool)
 	// is waited for until it is on disk (pixelLauncherRemoveScript); one that fails is retried at the next boot
 	// (ensurePixelLauncherRemoved), the light launcher is home all the same.
 	if rooted {
-		ok, saved, out := m.removeLauncherPackage(ctx, i, stock)
+		ok, saved, out := m.removeLauncherPackage(ctx, i, stock, k == engine.Next)
 		if r := pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out); r.warn {
 			m.logReport(r)
 		}
@@ -134,7 +144,7 @@ func (m Service) Install(ctx context.Context, i int, k engine.Kind, rooted bool)
 
 // Older managers did not record the version. Upgrade in place only while our launcher is still HOME.
 // A newer or unreadable version, or a signer mismatch, must never lead to an uninstall.
-func (m Service) updateListLauncher(i int, g IO) bool {
+func (m Service) updateListLauncher(i int, g IO, launcher root.PackagedLauncher) bool {
 	res := g.Shell("pm list packages --show-versioncode --user 0 "+Package, 0)
 	if res.Code != 0 {
 		return false
@@ -144,25 +154,25 @@ func (m Service) updateListLauncher(i int, g IO) bool {
 		if !ok {
 			continue
 		}
-		code, err := strconv.ParseUint(v, 10, 64)
-		if err != nil || code == 0 || code > root.LauncherVersionCode {
+		code, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || code <= 0 || code > launcher.VersionCode {
 			return false
 		}
-		return code == root.LauncherVersionCode || (isDefaultHome(g, Package) && m.installListAPK(i, g))
+		return code == launcher.VersionCode || (isDefaultHome(g, Package) && m.installListAPK(i, g, launcher.Path))
 	}
 	return false
 }
 
 // migrateListHome can lose adb or the final metadata write after Android has changed HOME. Save the
 // intent first so a later cold boot can finish our switch without claiming a user's manual selection.
-func (m Service) migrateListHome(i int, g IO, previous, pending string) bool {
+func (m Service) migrateListHome(i int, g IO, launcher root.PackagedLauncher, previous, pending string) bool {
 	res := g.Shell(ResolveHomeCommand, 0)
 	if res.Code != 0 {
 		return false
 	}
 	_, oldHome := appctl.ParseLauncherComponent(previous, res.Out)
 	if oldHome {
-		if !m.installListAPK(i, g) {
+		if !m.installListAPK(i, g, launcher.Path) {
 			return false
 		}
 		if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{
@@ -179,7 +189,7 @@ func (m Service) migrateListHome(i int, g IO, previous, pending string) bool {
 		if pending != previous || (home != HomeComponent && home != Package+"/"+Package+".MainActivity") {
 			return false
 		}
-		if !m.updateListLauncher(i, g) {
+		if !m.updateListLauncher(i, g, launcher) {
 			return false
 		}
 	}
@@ -209,7 +219,11 @@ func (m Service) migrateListHome(i int, g IO, previous, pending string) bool {
 // ensureListLauncher only migrates an initialized instance on a fresh launch. The previous start may have
 // been interrupted while the emulator kept running, so even setupOwed can have a user app in front.
 func (m Service) EnsureClassic(i int, launched bool, g IO) {
-	if !launched || !contract.RegularFile(m.Root.LauncherAPK()) {
+	if !launched {
+		return
+	}
+	launcher, err := m.Root.PackagedLauncher()
+	if err != nil || launcher.Verify() != nil {
 		return
 	}
 	meta := m.Root.InstanceMeta(i)
@@ -220,7 +234,7 @@ func (m Service) EnsureClassic(i int, launched bool, g IO) {
 	previous, _ := meta.Get("launcher").Str()
 	switch previous {
 	case Package:
-		if code, _ := meta.Get("launcherVersionCode").Int(); code >= root.LauncherVersionCode || !m.updateListLauncher(i, g) {
+		if code, _ := meta.Get("launcherVersionCode").Int(); code >= launcher.VersionCode || !m.updateListLauncher(i, g, launcher) {
 			return
 		}
 	case LegacyPackage, "pixel":
@@ -228,7 +242,7 @@ func (m Service) EnsureClassic(i int, launched bool, g IO) {
 			previous = ClassicStockPackage
 		}
 		pending, _ := meta.Get("launcherMigrationFrom").Str()
-		if !m.migrateListHome(i, g, previous, pending) {
+		if !m.migrateListHome(i, g, launcher, previous, pending) {
 			return
 		}
 	default:
@@ -236,7 +250,7 @@ func (m Service) EnsureClassic(i int, launched bool, g IO) {
 	}
 	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		meta.Set("launcher", jsonord.NewString(Package))
-		meta.Set("launcherVersionCode", jsonord.NewInt(root.LauncherVersionCode))
+		meta.Set("launcherVersionCode", jsonord.NewInt(launcher.VersionCode))
 		meta.Delete("launcherMigrationFrom")
 		return nil
 	}); err != nil {
@@ -259,6 +273,11 @@ func (m Service) EnsureNext(ctx context.Context, inst *avd.Instance, launched, r
 	if !launched {
 		return
 	}
+	launcher, err := m.Root.PackagedLauncher()
+	if err != nil || launcher.Verify() != nil {
+		// A bundle without a valid replacement cannot change the active HOME.
+		return
+	}
 	i := inst.Index
 	meta := m.Root.InstanceMeta(i)
 	if meta == nil {
@@ -268,9 +287,9 @@ func (m Service) EnsureNext(ctx context.Context, inst *avd.Instance, launched, r
 	previous, _ := meta.Get("launcher").Str()
 	switch previous {
 	case Package:
-		if code, _ := meta.Get("launcherVersionCode").Int(); contract.RegularFile(m.Root.LauncherAPK()) && code < root.LauncherVersionCode {
-			if m.updateListLauncher(i, g) {
-				m.recordNextLauncher(i)
+		if code, _ := meta.Get("launcherVersionCode").Int(); code < launcher.VersionCode {
+			if m.updateListLauncher(i, g, launcher) {
+				m.recordNextLauncher(i, launcher.VersionCode)
 			}
 		}
 	case "", "pixel", LegacyPackage:
@@ -283,15 +302,15 @@ func (m Service) EnsureNext(ctx context.Context, inst *avd.Instance, launched, r
 		if (previous == "" || previous == "pixel") && !isDefaultHome(g, stockPackage(inst.Engine)) {
 			return
 		}
-		if !contract.RegularFile(m.Root.LauncherAPK()) || !m.installListAPK(i, g) || !m.setListHome(i, g) {
+		if !m.installListAPK(i, g, launcher.Path) || !m.setListHome(i, g) {
 			return
 		}
 		if rooted {
-			ok, saved, out := m.removeLauncherPackage(ctx, i, stockPackage(inst.Engine))
+			ok, saved, out := m.removeLauncherPackage(ctx, i, stockPackage(inst.Engine), false)
 			m.logReport(pixelLauncherRemoveReport(i, "卸载原生 Pixel 桌面", ok, saved, out))
 		}
 		m.showListHome(i, g)
-		m.recordNextLauncher(i)
+		m.recordNextLauncher(i, launcher.VersionCode)
 		m.Log.Infof("实例 %d 桌面已换成应用列表", i)
 	default:
 		return
@@ -303,14 +322,27 @@ func (m Service) EnsureNext(ctx context.Context, inst *avd.Instance, launched, r
 
 // recordNextLauncher writes what the launcher step installed, so the next boot
 // checks it instead of installing it again.
-func (m Service) recordNextLauncher(i int) {
+func (m Service) recordNextLauncher(i int, versionCode int64) {
 	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		meta.Set("launcher", jsonord.NewString(Package))
-		meta.Set("launcherVersionCode", jsonord.NewInt(root.LauncherVersionCode))
+		meta.Set("launcherVersionCode", jsonord.NewInt(versionCode))
 		return nil
 	}); err != nil {
 		m.Log.Warnf("实例 %d 已切换应用列表桌面，但初始化记录没更新: %v", i, err)
 	}
+}
+
+//go:embed flush/classes.dex
+var flushDex []byte
+
+// Run only during Next initialization, in the existing root shell. Use a private
+// directory under root-owned /data/local, not the shell-writable adb staging area.
+// A failed or unavailable helper must leave the normal write check in charge.
+func requestPackageWrite() string {
+	return `( umask 077; d=$(mktemp -d /data/local/modavd-home.XXXXXXXX) || exit 1; ` +
+		`trap "rm -f $d/flush.dex; rmdir $d" 0; ` +
+		`printf %s ` + base64.StdEncoding.EncodeToString(flushDex) + ` | base64 -d > "$d/flush.dex" && ` +
+		`chmod 400 "$d/flush.dex" && CLASSPATH="$d/flush.dex" timeout -k 1 3 app_process / org.modavd.home.FlushRestrictions ) >/dev/null 2>&1; `
 }
 
 // pixelLauncherRemoveScript removes the stock launcher for user 0 (run as root) and waits until the package manager
@@ -320,15 +352,20 @@ func (m Service) recordNextLauncher(i int) {
 // launcher, which draws its taskbar over every home app once the display counts as a tablet (1080p, 280 dpi).
 // Prints SAVED once the file's modification time changed, UNSAVED after 20 s without; exits 1 when pm fails. The time
 // is taken after pm returns: a write that starts later has the removal in it, one that ran during pm may not have.
-func pixelLauncherRemoveScriptFor(pkg string) string {
+func pixelLauncherRemoveScriptFor(pkg string, flush bool) string {
+	request := ""
+	if flush {
+		request = requestPackageWrite()
+	}
 	return `f=/data/system/users/0/package-restrictions.xml; ` +
-		`pm uninstall --user 0 ` + pkg + ` || exit 1; b=$(stat -c %y $f 2>/dev/null); n=0; ` +
-		`while [ $n -lt 40 ]; do sleep 0.5; [ "$(stat -c %y $f 2>/dev/null)" != "$b" ] && { echo SAVED; exit 0; }; ` +
-		`n=$((n+1)); done; echo UNSAVED`
+		`pm uninstall --user 0 ` + pkg + ` || exit 1; b=$(stat -c %y $f 2>/dev/null); ` + request +
+		`n=0; while :; do a=$(stat -c %y $f 2>/dev/null); ` +
+		`[ -n "$b" ] && [ -n "$a" ] && [ "$a" != "$b" ] && { echo SAVED; exit 0; }; ` +
+		`[ $n -lt 40 ] || break; sleep 0.5; n=$((n+1)); done; echo UNSAVED`
 }
 
 // pixelLauncherRemoveScript is the classic image's removal script (early_test reads it).
-var pixelLauncherRemoveScript = pixelLauncherRemoveScriptFor(ClassicStockPackage)
+var pixelLauncherRemoveScript = pixelLauncherRemoveScriptFor(ClassicStockPackage, false)
 
 // pixelLauncherRemoveTimeout covers the script's 20 s wait and pm itself.
 const pixelLauncherRemoveTimeout = 45 * time.Second
@@ -349,8 +386,8 @@ func pixelLauncherListedFor(out, pkg string) bool {
 }
 
 // removeLauncherPackage is removePixelLauncher for an image whose stock launcher is pkg.
-func (m Service) removeLauncherPackage(ctx context.Context, i int, pkg string) (ok, saved bool, out string) {
-	res := m.Su(ctx, i, pixelLauncherRemoveScriptFor(pkg), pixelLauncherRemoveTimeout)
+func (m Service) removeLauncherPackage(ctx context.Context, i int, pkg string, flush bool) (ok, saved bool, out string) {
+	res := m.Su(ctx, i, pixelLauncherRemoveScriptFor(pkg, flush), pixelLauncherRemoveTimeout)
 	ok, saved = pixelLauncherRemoveResult(res)
 	return ok, saved, res.Out
 }
@@ -398,6 +435,6 @@ func (m Service) ensureStockLauncherRemoved(ctx context.Context, i int, pkg stri
 	if !pixelLauncherListedFor(res.Out, pkg) || !isDefaultHome(m.GuestAt(ctx, i), Package) {
 		return
 	}
-	ok, saved, out := m.removeLauncherPackage(ctx, i, pkg)
+	ok, saved, out := m.removeLauncherPackage(ctx, i, pkg, false)
 	m.logReport(pixelLauncherRemoveReport(i, "原生 Pixel 桌面又出现了（之前的卸载没写进磁盘），重新卸载", ok, saved, out))
 }

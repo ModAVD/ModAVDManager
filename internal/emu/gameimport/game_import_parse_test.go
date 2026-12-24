@@ -278,6 +278,54 @@ func TestImportSizeSumsLogicalBytes(t *testing.T) {
 	}
 }
 
+func TestImportSizeBoundsBatchesAndRejectsPartialResults(t *testing.T) {
+	testutil.SkipGuestShellOnWindows(t)
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no compatible guest shell")
+	}
+	// A fake find/stat keep this test independent of the host's pathname and argv limits.
+	const mock = `seen=0; name="长文件名 ' spaces
+and a newline"; find() {
+    [ "$empty" = yes ] && return 0
+    for ((i=0;i<900;i++)); do printf '%s\0' "$name$i"; done
+    return "$findrc"
+}
+stat() {
+    [ "$1" = -c ] && [ "$2" = %s ] || return 1
+    shift 2; [ "$#" -gt 0 ] || return 1
+    local bytes=0 p; batch=$((batch + 1))
+    [ "$batch" != "$badbatch" ] || return 1
+    for p; do
+        [ "$p" = "$name$seen" ] || return 1
+        seen=$((seen + 1)); bytes=$((bytes + ${#p} + 1)); printf '%d\n' "$seen"
+    done
+    [ "$bytes" -le 16384 ]
+}
+`
+	for _, tc := range []struct {
+		name, setup string
+		want        int64
+		fail        bool
+	}{
+		{"multiple batches", "findrc=0", 900 * 901 / 2, false},
+		{"empty", "empty=yes; findrc=0", 0, false},
+		{"later stat fails", "findrc=0; badbatch=2", 0, true},
+		{"find fails after output", "findrc=1", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &scriptedGuest{reply: func(script string) (string, error) {
+				out, err := exec.Command(bash, "-c", mock+tc.setup+"\n"+script).Output()
+				return string(out), err
+			}}
+			n, err := importSize(context.Background(), g.device(), []string{"/storage/test"})
+			if n != tc.want || (err != nil) != tc.fail || len(g.scripts) != 1 {
+				t.Fatalf("size=%d, error=%v, guest calls=%d", n, err, len(g.scripts))
+			}
+		})
+	}
+}
+
 func TestKernelSUProbeResult(t *testing.T) {
 	for _, tc := range []struct {
 		name, help string

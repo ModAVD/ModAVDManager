@@ -39,6 +39,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -223,6 +224,7 @@ func b6Manager(t *testing.T) (*Manager, int) {
 		t.Fatal("unexpected boot")
 		return nil, nil
 	}
+	writeBridgeComponentFixture(t, m.Root, false)
 	return m, i
 }
 
@@ -239,17 +241,17 @@ func TestB6ControlDefaultsAndRecovery(t *testing.T) {
 	if err != nil || opt.nextBridgeWanted || opt.bridgeMarker || boot.NextBridge != "" {
 		t.Fatal("legacy preference opted in")
 	}
-	if _, err := m.Bridge(ctx, i, "install"); errs.CodeOf(err) != errs.Unsupported {
-		t.Fatal("missing bundle accepted", err)
+	if _, err := m.Bridge(ctx, i, "install"); errs.CodeOf(err) != errs.NotReady {
+		t.Fatal("declared but missing bundle accepted", err)
 	}
-	if err := m.setNextBridge(ctx, i, "", nextBridgeID()); err != nil {
+	if err := m.setNextBridge(ctx, i, "", m.nextBridgeID()); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.setNextBridge(ctx, i, "", ""); err == nil {
 		t.Fatal("old writer overwrote a new setting")
 	}
 	in, err = m.instance(i)
-	if err != nil || in.NextBridge != nextBridgeID() {
+	if err != nil || in.NextBridge != m.nextBridgeID() {
 		t.Fatal("missing pinned state", err)
 	}
 	opt = StartOptions{}
@@ -296,7 +298,7 @@ func TestB6ControlDefaultsAndRecovery(t *testing.T) {
 func TestB6HeadlessTrialNeedsProcessIdentity(t *testing.T) {
 	m, i := b6Manager(t)
 	ctx := context.Background()
-	if err := m.setNextBridge(ctx, i, "", nextBridgeID()); err != nil {
+	if err := m.setNextBridge(ctx, i, "", m.nextBridgeID()); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []host.Process{{}, {PID: 1}, {Created: 1}} {
@@ -325,9 +327,13 @@ func TestB6HeadlessTrialNeedsProcessIdentity(t *testing.T) {
 }
 
 func TestB6CloneStartsWithoutBridgeConsent(t *testing.T) {
-	for _, state := range []string{nextBridgeID(), nextBridgeRecovery} {
-		t.Run(state[:7], func(t *testing.T) {
+	for _, state := range []string{"pinned", nextBridgeRecovery} {
+		t.Run(state, func(t *testing.T) {
 			m, _, i, _, _ := nextCloneSetup(t)
+			writeBridgeComponentFixture(t, m.Root, false)
+			if state == "pinned" {
+				state = m.nextBridgeID()
+			}
 			ctx := context.Background()
 			if err := m.setNextBridge(ctx, i, "", state); err != nil {
 				t.Fatal(err)
@@ -399,22 +405,12 @@ func TestB6SettingsAndProof(t *testing.T) {
 	}
 }
 
-// Optional local proof against the frozen production inputs. Only copy and
-// hash the two files; no guest, emulator, network or native library loading.
+// A manifest-backed synthetic pair exercises the end-to-end admission and
+// invalid-bundle checks without loading a DLL or starting an emulator.
 func TestB6PinnedPair(t *testing.T) {
-	dir := os.Getenv("MODAVD_TEST_NEXT_BRIDGE")
-	if dir == "" {
-		t.Skip("no frozen Next bridge fixtures supplied")
-	}
 	m, i := b6Manager(t)
 	ctx := context.Background()
-	for _, file := range nextBridgeProfile().Files {
-		b, err := os.ReadFile(filepath.Join(dir, file.Name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		putNextBridgeFixture(t, filepath.Join(m.Root.EngineEmulatorDir(), "bridge-next"), file.Name, b)
-	}
+	writeBridgeComponentFixture(t, m.Root, true)
 	in, err := m.instance(i)
 	if err != nil {
 		t.Fatal(err)
@@ -431,7 +427,7 @@ func TestB6PinnedPair(t *testing.T) {
 		settings := nextBridgeTestSettings(t, "", nil)
 		snapshot, err := m.prepareNextBridge(in, &opt, settings)
 		install := opt.nextBridgeAction == "install"
-		if err != nil || opt.nextBridgeWanted != install || (snapshot.NextBridge == nextBridgeID()) != install || opt.bridgeMarker {
+		if err != nil || opt.nextBridgeWanted != install || (snapshot.NextBridge == m.nextBridgeID()) != install || opt.bridgeMarker {
 			t.Fatal("unexpected launch selection", err)
 		}
 		plan := launchPlan{engine: engine.Next, args: []string{"-ramdisk", "test.img"}}
@@ -446,13 +442,13 @@ func TestB6PinnedPair(t *testing.T) {
 		t.Fatal("install", err)
 	}
 	in, err = m.instance(i)
-	if err != nil || in.NextBridge != nextBridgeID() {
+	if err != nil || in.NextBridge != m.nextBridgeID() {
 		t.Fatal("missing consent", err)
 	}
 	for _, op := range []StartOptions{{}, {NoBridge: true}, {watchQemu: &host.Process{}}} {
 		copy, err := m.prepareNextBridge(in, &op, nextBridgeTestSettings(t, "", nil))
 		if err != nil || op.bridgeMarker || op.nextBridgeWanted != (!op.NoBridge && op.watchQemu == nil) ||
-			copy.NextBridge != nextBridgeID() {
+			copy.NextBridge != m.nextBridgeID() {
 			t.Fatal("wrong opt-out", err)
 		}
 	}
@@ -488,9 +484,10 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 			m := New(r, nil)
 			noQemuProcesses(t)
 			created := nextBootInstance(t, m, CreateRequest{})
+			writeBridgeComponentFixture(t, m.Root, false)
 			i := created.Index
 			ctx := t.Context()
-			if err := m.setNextBridge(ctx, i, "", nextBridgeID()); err != nil {
+			if err := m.setNextBridge(ctx, i, "", m.nextBridgeID()); err != nil {
 				t.Fatal(err)
 			}
 			in, err := m.instance(i)
@@ -499,7 +496,7 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 			}
 			col := &logx.Collector{}
 			m = m.withLog(col.Sink())
-			fallback, _ := nextBridgeFallbackScript(b5ID, false)
+			fallback, _ := m.nextBridgeFallbackScript(b5ID, false)
 			m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
 				switch args[len(args)-1] {
 				case fallback:
@@ -513,7 +510,7 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 				case guestBootScript:
 					fmt.Fprintln(out, "1\n"+b5ID)
 					return 0
-				case nextListsProbe():
+				case m.nextListsProbe():
 					if tc.mode == setupLaunched {
 						t.Fatal("cold boot must not send lists via the live path")
 					}
@@ -524,7 +521,7 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 			}
 			m.setupNextBridgeLists(ctx, in, nextBridgeTestSettings(t, "", nil), tc.mode, StartOptions{nextBridgeWanted: true}, b5ID)
 			state, _ := m.Root.InstanceMeta(i).Get(avd.NextBridgeKey).Str()
-			want := nextBridgeID()
+			want := m.nextBridgeID()
 			if tc.recovery {
 				want = nextBridgeRecovery
 			}
@@ -545,7 +542,7 @@ func TestB6InterruptedStartRecoveryRecord(t *testing.T) {
 					t.Fatal(err)
 				}
 				// Pass the original pre-write instance, just as start does.
-				started := StartResult{Instance: m.instanceInfoAfterStart(ctx, in, &q)}
+				started := StartResult{Instance: m.instanceInfoAfterStart(ctx, in, &q, nil)}
 				l.Unlock()
 				list, err := m.List(ctx)
 				if err != nil || len(list.Instances) != 1 {
@@ -582,8 +579,9 @@ func TestB6NestedNextTrialFailureCleanup(t *testing.T) {
 			m := New(r, nil)
 			noQemuProcesses(t)
 			in := nextBootInstance(t, m, CreateRequest{})
+			writeBridgeComponentFixture(t, m.Root, false)
 			ctx, i := t.Context(), in.Index
-			if err := m.setNextBridge(ctx, i, "", nextBridgeID()); err != nil {
+			if err := m.setNextBridge(ctx, i, "", m.nextBridgeID()); err != nil {
 				t.Fatal(err)
 			}
 			oldStep, oldScan, oldStop := startInstanceStep, qemuScan, stopOpsOf
@@ -674,6 +672,7 @@ func TestB6InstallClearsTrialOnceAndReverifies(t *testing.T) {
 	m := New(r, nil)
 	noQemuProcesses(t)
 	in := nextBootInstance(t, m, CreateRequest{})
+	writeBridgeComponentFixture(t, m.Root, false)
 	ctx, i := t.Context(), in.Index
 	if err := m.setNextBridge(ctx, i, "", nextBridgeRecovery); err != nil {
 		t.Fatal(err)
@@ -703,7 +702,7 @@ func TestB6InstallClearsTrialOnceAndReverifies(t *testing.T) {
 		return (&stopFake{syncOK: true, onGraceful: func() { current = host.Process{} }}).ops()
 	}
 	firstID, secondID := b5ID, "11111111-2222-3333-4444-555555555555"
-	cleanupScript, receipt := nextBridgeFallbackScript(firstID, true)
+	cleanupScript, receipt := m.nextBridgeFallbackScript(firstID, true)
 	m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
 		switch args[len(args)-1] {
 		case cleanupScript:
@@ -712,7 +711,7 @@ func TestB6InstallClearsTrialOnceAndReverifies(t *testing.T) {
 			}
 			clears++
 			fmt.Fprintln(out, receipt)
-		case nextListsProbe():
+		case m.nextListsProbe():
 			if boots != 2 || stops != 1 || clears != 1 || current != second {
 				t.Fatal("verification must use the restarted guest")
 			}
@@ -958,8 +957,7 @@ func bridgeUpdateFixture(t *testing.T, m *Manager, i int) *StartResult {
 
 func bridgeUpdateHomeScreen(t *testing.T, m *Manager) {
 	t.Helper()
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
 	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
@@ -1252,7 +1250,7 @@ func TestBridgeUpdateAdviceTranslation(t *testing.T) {
 		for _, log := range []string{"", "bridge.log"} {
 			e := emubridge.RecoveryError(3, errs.New(errs.LaunchFailed, "failed").WithAdvice(advice), log)
 			en := i18n.Translate(i18n.English, e.Advice)
-			if i18n.HasHan(en) || !strings.Contains(en, "Restore the previous execution bridge") || !strings.Contains(en, "modavd bridge 3 restore") || !strings.Contains(en, log) {
+			if i18n.HasHan(en) || !strings.Contains(en, "click Execution bridge to restore the previous one") || !strings.Contains(en, "modavd bridge 3 restore") || !strings.Contains(en, log) {
 				t.Fatalf("untranslated: %q", en)
 			}
 			e = emubridge.RetryError(3, errs.New(errs.LaunchFailed, "failed").WithAdvice(advice), log)
@@ -1269,7 +1267,7 @@ func TestBridgeUpdateRecoveryKeepsBootError(t *testing.T) {
 		cause := errs.WithDetail(errs.New(errs.LaunchFailed, "boot").WithAdvice("check the port"), errs.Reason, reason)
 		err := emubridge.RecoveryError(3, cause, "")
 		if errs.DetailsOf(err)[errs.Reason] != reason || errs.DetailsOf(err)[errs.BridgeRecovery] != "true" ||
-			!strings.Contains(err.Advice, cause.Advice) || !strings.Contains(err.Advice, "更多操作") {
+			!strings.Contains(err.Advice, cause.Advice) || !strings.Contains(err.Advice, "「执行桥」") {
 			t.Fatal(err)
 		}
 	}
@@ -2117,8 +2115,7 @@ func TestStopDuringBridgeTaskBeforeRestart(t *testing.T) {
 // Fake adb, fake hooks, temporary root.
 func TestBridgeRestartsGiveUpAfterAStop(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
 	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
@@ -4038,7 +4035,7 @@ func TestE25ModuleLifecycle(t *testing.T) {
 		case strings.HasSuffix(cmd, nextProbe):
 			orig, fix := guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData))
 			write := func(p nextServicePayload) {
-				fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+				fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n%s  %s\n", orig, fix, nextModuleVersion, fix, nextSEPolicySHA256, nextSEPolicyFile)
 				for name, sum := range p.sums {
 					fmt.Fprintf(out, "%s  %s\n", sum, name)
 				}
@@ -4064,7 +4061,7 @@ func TestE25ModuleLifecycle(t *testing.T) {
 	}
 	run := func(mode bootSetup, restart bool, n int) {
 		t.Helper()
-		got, err := m.ensureNextKernelSU(t.Context(), inst, mode, &progressor{}, guestpatch.Options{}, true)
+		got, err := m.ensureNextKernelSU(t.Context(), inst, mode, &progressor{}, guestpatch.Options{}, true, true)
 		// Finishing module installation is not itself a receipt check. A
 		// normal launch carries the expected services to the final boot step.
 		if !restart && got.services.Cleanup {
@@ -4193,8 +4190,8 @@ func TestE25R2ReceiptAtEndOfSetup(t *testing.T) {
 				cmd := strings.Join(args, " ")
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
-					fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n",
-						guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)), nextModuleVersion, guestpatch.SHA256Hex([]byte(fakeAliasData)))
+					fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n%s  %s\n",
+						guestpatch.SHA256Hex([]byte("stock")), guestpatch.SHA256Hex([]byte(fakeAliasData)), nextModuleVersion, guestpatch.SHA256Hex([]byte(fakeAliasData)), nextSEPolicySHA256, nextSEPolicyFile)
 					for name, sum := range payload.sums {
 						fmt.Fprintf(out, "%s  %s\n", sum, name)
 					}
@@ -4441,6 +4438,7 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 		youtube  = "com.google.android.youtube"
 		gmail    = "com.google.android.gm"
 		already  = "com.google.android.apps.bard"
+		batch    = "pm disable-user --user 0 " + youtube + " ; pm disable-user --user 0 " + gmail
 		budget   = 250 * time.Millisecond
 	)
 	for _, tc := range []struct {
@@ -4452,9 +4450,9 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 		wantChecks  int
 	}{
 		{"second list read", list, 2, false, 0, 0},
-		{"first disable", "pm disable-user --user 0 " + youtube, 1, false, 1, 1},
-		{"verification", disabled, 2, false, 2, 2},
-		{"catch-up", "pm disable-user --user 0 " + youtube, 1, true, 1, 1},
+		{"first disable", batch, 1, false, 1, 1},
+		{"verification", disabled, 2, false, 1, 2},
+		{"catch-up", batch, 1, true, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)
@@ -4481,38 +4479,41 @@ func TestAfterBootNextDebloatTimeout(t *testing.T) {
 			}
 			f := &nextBootFake{packages: []string{youtube, gmail, already}, disabled: []string{already}}
 			blocked := false
-			m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
-				cmd := args[len(args)-1]
-				if cmd == list && f.listCalls == 0 {
-					deadline, _ = ctx.Deadline()
-				}
-				if cmd == tc.block && f.countExact(cmd)+1 == tc.blockAt {
-					blocked = true
-					f.cmds = append(f.cmds, cmd)
-					if d, ok := ctx.Deadline(); !ok || !d.Equal(deadline) || time.Until(d) > budget {
-						t.Fatalf("deadline for %q = %v, want the first list read's deadline %v within %v", cmd, d, deadline, budget)
+			// Keep fixture startup on the real clock, but isolate the simulated boot deadline from host scheduling.
+			synctest.Test(t, func(t *testing.T) {
+				m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+					cmd := args[len(args)-1]
+					if cmd == list && f.listCalls == 0 {
+						deadline, _ = ctx.Deadline()
 					}
-					<-ctx.Done()
-					return 1
+					if cmd == tc.block && f.countExact(cmd)+1 == tc.blockAt {
+						blocked = true
+						f.cmds = append(f.cmds, cmd)
+						if d, ok := ctx.Deadline(); !ok || !d.Equal(deadline) || time.Until(d) > budget {
+							t.Fatalf("deadline for %q = %v, want the first list read's deadline %v within %v", cmd, d, deadline, budget)
+						}
+						<-ctx.Done()
+						return 1
+					}
+					// For initial setup the orientation command follows the
+					// debloat step. Catch-up reports its own warning above.
+					// Do not charge later boot work, such as E12's /data probe,
+					// to the debloat deadline.
+					if !tc.catchUp && blocked && strings.Contains(cmd, "wm user-rotation lock") && afterDebloat.IsZero() {
+						afterDebloat = time.Now()
+					}
+					return f.exec(ctx, args, out, stderr)
 				}
-				// For initial setup the orientation command follows the
-				// debloat step. Catch-up reports its own warning above.
-				// Do not charge later boot work, such as E12's /data probe,
-				// to the debloat deadline.
-				if !tc.catchUp && blocked && strings.Contains(cmd, "wm user-rotation lock") && afterDebloat.IsZero() {
-					afterDebloat = time.Now()
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
+					time.Time{}, "", "", &progressor{}); err != nil {
+					t.Fatal(err)
 				}
-				return f.exec(ctx, args, out, stderr)
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, avd.OrientationLandscape,
-				time.Time{}, "", "", &progressor{}); err != nil {
-				t.Fatal(err)
-			}
-			if !blocked || ctx.Err() != nil || afterDebloat.IsZero() || afterDebloat.Sub(deadline) > time.Second {
-				t.Fatalf("blocked=%v, boot error=%v, next boot step at %v (debloat deadline %v)", blocked, ctx.Err(), afterDebloat, deadline)
-			}
+				if !blocked || ctx.Err() != nil || afterDebloat.IsZero() || afterDebloat.Sub(deadline) > time.Second {
+					t.Fatalf("blocked=%v, boot error=%v, next boot step at %v (debloat deadline %v)", blocked, ctx.Err(), afterDebloat, deadline)
+				}
+			})
 			if f.countExact(list) != 2 || f.count("pm disable-user") != tc.wantDisable || f.countExact(disabled) != tc.wantChecks {
 				t.Fatalf("unexpected commands around the timeout: %q", f.cmds)
 			}

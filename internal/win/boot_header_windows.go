@@ -18,6 +18,8 @@ type bootHeaderSource struct {
 	owner                uintptr
 	pid                  uint32
 	width, height, strip int
+	over                 int // of strip, what hangs over the screen's edge: a maximized window's frame
+	dpi                  int
 }
 
 type bootHeaderFrame struct {
@@ -39,7 +41,12 @@ func (b *bootHeader) remember(owner uintptr, clientInset int32) {
 	g := GeometryOf(owner)
 	source := bootHeaderSource{
 		owner: owner, pid: WindowProcessID(owner), width: g.Frame.Width(), height: g.Frame.Height(),
-		strip: int(g.Client.Top - g.Frame.Top + clientInset),
+		strip: int(g.Client.Top - g.Frame.Top + clientInset), dpi: windowDPI(owner),
+	}
+	if g.Maximized {
+		if work, ok := arrangeMonitorWorkArea(owner); ok {
+			source.over = max(int(work.Top-g.Frame.Top), 0)
+		}
 	}
 	if !g.Visible || g.Minimized || source.pid == 0 || source.width < 1 || source.width > 16384 ||
 		source.strip < 1 || source.strip >= source.height || source.strip > 512 {
@@ -115,11 +122,26 @@ func (b *bootHeader) paintWithHeader(dc uintptr, c *cover, paint func(*Canvas, b
 	return true
 }
 
-// headerLayout places a drawn title bar of height strip like the emulator's lean title bar (lean-title-bar.cpp: 32 px
-// high, a 10 px margin, the 16 px icon and 8 px before the title, Qt's 9 pt = 12 px font), scaled to strip: where the
-// title starts and how high its letters are.
-func headerLayout(strip int) (textLeft, textPx int) {
-	return (strip*34 + 16) / 32, max((strip*12+16)/32, 6)
+// windowDPI is the DPI window hwnd is drawn at, 96 when Windows does not say.
+func windowDPI(hwnd uintptr) int {
+	if procGetDpiForWindow.Find() == nil {
+		if dpi, _, _ := procGetDpiForWindow.Call(hwnd); dpi != 0 {
+			return int(dpi)
+		}
+	}
+	return 96
+}
+
+// headerLayout places a drawn title bar of height strip, of which over hangs over the screen's edge, like the emulator's
+// own: where the title starts, how high its letters are and whether they are bold. The classic engine's
+// (lean-title-bar.cpp) is 32 px high at 96 DPI, with a 10 px margin, the 16 px icon and 8 px before the title in Qt's
+// 9 pt = 12 px font. The new engine's (next-title-bar.cpp) is 40 px high; its first tab starts at 8 px, with 10 px before
+// the 18 px icon and 8 px after it, and a bold 14 px title.
+func headerLayout(strip, over, dpi int) (textLeft, textPx int, bold bool) {
+	if (strip-over)*96 >= 36*dpi {
+		return (44*dpi + 48) / 96, (14*dpi + 48) / 96, true
+	}
+	return (strip*34 + 16) / 32, max((strip*12+16)/32, 6), false
 }
 
 func (b *bootHeader) paintDrawnHeader(dc uintptr, c *cover, paint func(*Canvas, bool), palette func() theme.Palette) bool {
@@ -135,8 +157,8 @@ func (b *bootHeader) paintDrawnHeader(dc uintptr, c *cover, paint func(*Canvas, 
 	c.canvas.blit(dc, 0, strip)
 	p := palette()
 	b.bar.Fill(p.Background)
-	left, px := headerLayout(strip)
-	b.bar.TextAligned(b.title, Rect{Left: int32(left), Right: int32(max(w-left, left)), Bottom: int32(strip)}, px, p.Text, false, true)
+	left, px, bold := headerLayout(strip, b.source.over, b.source.dpi)
+	b.bar.TextAligned(b.title, Rect{Left: int32(left), Right: int32(max(w-left, left)), Bottom: int32(strip)}, px, p.Text, bold, true)
 	b.bar.blit(dc, 0, 0)
 	return true
 }

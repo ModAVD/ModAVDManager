@@ -503,6 +503,9 @@ func (m *Manager) recordBeforeShutdown(i int, budget time.Duration, run func(com
 func (m *Manager) recordClocksource(ctx context.Context, inst *avd.Instance) {
 	m.diagService().RecordClocksource(ctx, inst)
 }
+func (m *Manager) recordNextClocksource(ctx context.Context, inst *avd.Instance, rooted bool, emulatorLog string) {
+	m.diagService().RecordNextClocksource(ctx, inst, rooted, emulatorLog)
+}
 func (m *Manager) clocksourcePath(i int) string { return m.diagService().ClocksourcePath(i) }
 
 func logTail(path string, n int) string { return emudiag.LogTail(path, n) }
@@ -841,6 +844,10 @@ func (m *Manager) SourceApps(ctx context.Context, source gamesource.Source, targ
 	return m.gameImporter().SourceApps(ctx, source, target)
 }
 
+func (m *Manager) BrowseSourceApps(ctx context.Context, source gamesource.Source, target int) ([]ImportApp, error) {
+	return m.gameImporter().BrowseSourceApps(ctx, source, target)
+}
+
 func (m *Manager) SourceFiles(ctx context.Context, source gamesource.Source, pkg, sub string, target int) ([]ResourceEntry, error) {
 	return m.gameImporter().SourceFiles(ctx, source, pkg, sub, target)
 }
@@ -1029,10 +1036,7 @@ func (m *Manager) overlayBaseService() *emuoverlay.Service {
 			return id
 		},
 		WindowProgramOf: m.windowProgramOf,
-		IsNextEngine: func(i int) bool {
-			kind, ok := instanceEngine(m.Root, i)
-			return ok && kind == engine.Next
-		},
+		ManagedWindow:   m.managedWindow,
 		WindowTitle: func(i int) string {
 			if in, err := m.instance(i); err == nil {
 				return orText(in.Title, in.Name)
@@ -1310,7 +1314,11 @@ func (m *Manager) creationAttempt() provision.Attempt {
 	}
 }
 func (m *Manager) allocator() provision.Allocator {
-	return provision.Allocator{Root: m.Root, DiskFree: hostDiskFree}
+	return provision.Allocator{Root: m.Root, DiskFree: hostDiskFree, CreateLockHeld: func(i int) bool {
+		// The Windows probe can create its lock file. Do not materialize locks
+		// for unused slots merely by looking for an available index.
+		return fileOrDirExists(m.lockPath(i, "create")) && m.creationAttempt().Held(i)
+	}}
 }
 func (m *Manager) FreeIndex() (int, error)          { return m.allocator().FreeIndex() }
 func (m *Manager) FreeIndexes(n int) ([]int, error) { return m.allocator().FreeIndexes(n) }
@@ -1643,6 +1651,16 @@ func init() {
 	}
 }
 
+// HostMemory is the physical memory of this computer in bytes and how much of it is available now; zeros where the system
+// does not say (read on Windows only).
+func HostMemory() (total, available uint64) {
+	m, err := systemMemory()
+	if err != nil {
+		return 0, 0
+	}
+	return m.TotalPhys, m.AvailPhys
+}
+
 // Hooks set in init so watchService does not statically reference Start/overlay (avoids init cycles).
 var (
 	watchStartHook   func(m *Manager, ctx context.Context, i int, q host.Process) (float64, int, error)
@@ -1831,6 +1849,8 @@ const (
 	nextCPUInfoSHA          = ksu.NextCPUInfoSHA
 	nextCPUInfo             = ksu.NextCPUInfo
 	nextBalloon             = ksu.NextBalloon
+	nextSEPolicyFile        = ksu.NextSEPolicyFile
+	nextSEPolicyRule        = ksu.NextSEPolicyRule
 	nextPrintkWrite         = ksu.NextPrintkWrite
 	nextConsoleProbe        = ksu.NextConsoleProbe
 	nextPendingMarker       = ksu.NextPendingMarker
@@ -1847,7 +1867,10 @@ const (
 	nextBridgeBootCompleted = ksu.NextBridgeBootCompleted
 )
 
-var nextBridgePostFS = ksu.NextBridgePostFS
+var (
+	nextBridgePostFS   = ksu.NextBridgePostFS
+	nextSEPolicySHA256 = ksu.NextSEPolicySHA256
+)
 
 // The released build carries the ELF; tests substitute inert bytes.
 var nextDaemonBytes = guest.ProxyDaemonForABI
@@ -2033,9 +2056,10 @@ func (m *Manager) ksuService() ksu.Service {
 		},
 		LinkerStateScript:   linkerStateScript,
 		NextBridgeSupported: nextBridgeSupported,
-		NextBridgeID:        nextBridgeID,
+		NextBridgeID:        m.nextBridgeID,
 		NextBridgePair: func() (*ksu.NextBridgePair, error) {
-			return ksu.ReadNextBridge(filepath.Join(m.Root.EngineEmulatorDir(), "bridge-next"), nextBridgeProfile())
+			pair, err := m.nextBridgePair()
+			return toKSUBridgePair(pair), err
 		},
 		ReadServices: func(i int, inst *avd.Instance) (ksu.ServicePayload, error) {
 			profile, err := m.readNextServices(i)
@@ -2156,9 +2180,9 @@ type nextModuleBoot struct {
 }
 
 type nextModuleFiles struct {
-	version, original, alias, actual string
-	libraries, services              map[string]string
-	bridgeFiles                      map[string]string
+	version, original, alias, actual, sepolicy string
+	libraries, services                        map[string]string
+	bridgeFiles                                map[string]string
 }
 
 type nextModuleState struct {
@@ -2202,6 +2226,7 @@ func toKSUFiles(s nextModuleFiles) ksu.ModuleFiles {
 		Original:    s.original,
 		Alias:       s.alias,
 		Actual:      s.actual,
+		SEPolicy:    s.sepolicy,
 		Libraries:   cloneStringMap(s.libraries),
 		Services:    cloneStringMap(s.services),
 		BridgeFiles: cloneStringMap(s.bridgeFiles),
@@ -2214,6 +2239,7 @@ func fromKSUFiles(s ksu.ModuleFiles) nextModuleFiles {
 		original:    s.Original,
 		alias:       s.Alias,
 		actual:      s.Actual,
+		sepolicy:    s.SEPolicy,
 		libraries:   cloneStringMap(s.Libraries),
 		services:    cloneStringMap(s.Services),
 		bridgeFiles: cloneStringMap(s.BridgeFiles),
@@ -2294,8 +2320,8 @@ func (s nextModuleFiles) hasLibraries(libs []nextLibrary) bool {
 	return toKSUFiles(s).HasLibraries(toKSURootLibraries(libs))
 }
 
-func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload, bridge *nextBridgePair, supportsBalloon func() bool) bool {
-	return toKSUState(s).NextBootMatches(toKSURecord(r), toKSURootLibraries(libs), toKSUServicePayload(services), toKSUBridgePair(bridge), supportsBalloon)
+func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload, bridge *nextBridgePair, supportsBalloon func() bool, wantMinitouch bool) bool {
+	return toKSUState(s).NextBootMatches(toKSURecord(r), toKSURootLibraries(libs), toKSUServicePayload(services), toKSUBridgePair(bridge), supportsBalloon, wantMinitouch)
 }
 
 func (s nextModuleState) pendingBridgeSwitch(mode bootSetup, rec linkerAliasRecord, libs []nextLibrary, bridge *nextBridgePair, services nextServicePayload) bool {
@@ -2427,12 +2453,12 @@ func (m *Manager) nextRamdisk() (string, error) {
 	return m.ksuService().NextRamdisk()
 }
 
-func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options, balloon bool) (nextModuleBoot, error) {
+func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options, balloon, minitouch bool) (nextModuleBoot, error) {
 	ksuMode := ksu.SetupAdopted
 	if mode == setupLaunched {
 		ksuMode = ksu.SetupLaunched
 	}
-	boot, err := m.ksuService().EnsureNextKernelSU(ctx, inst, ksuMode, opts, balloon, rootKSUProgress{prog})
+	boot, err := m.ksuService().EnsureNextKernelSU(ctx, inst, ksuMode, opts, balloon, minitouch, rootKSUProgress{prog})
 	return nextModuleBoot{
 		restart:         boot.Restart,
 		consoleQuiet:    boot.ConsoleQuiet,
@@ -3175,8 +3201,6 @@ func (m *Manager) nextBootProxyPending(i int, q host.Process, guestBootID func()
 // Thin facade forwarding Next execution-bridge list rules to
 // internal/emu/nextbridge.
 
-func nextBridgeProfile() kernelsu.Profile { return ksu.NextBridgeProfile() }
-
 const (
 	nextBridgeBootPrefix  = nextbridge.BootPrefix
 	defaultNextBridgeGame = nextbridge.DefaultGame
@@ -3231,7 +3255,7 @@ func (m *Manager) setupNextBridgeLists(ctx context.Context, inst *avd.Instance, 
 		if opt.nextBridgeAction == "" {
 			switch m.nextBridgeFallback(ctx, inst.Index, bootID, false) {
 			case nextBridgeTrialMarked:
-				if err := m.setNextBridge(ctx, inst.Index, nextBridgeID(), nextBridgeRecovery); err != nil {
+				if err := m.setNextBridge(ctx, inst.Index, inst.NextBridge, nextBridgeRecovery); err != nil {
 					m.Log.Warnf("实例 %d 无法记录执行桥待恢复状态：%v", inst.Index, err)
 				}
 				m.Log.Warnf("实例 %d 本次未加载执行桥，请正常关机后停用执行桥或重新安装", inst.Index)
@@ -3242,7 +3266,7 @@ func (m *Manager) setupNextBridgeLists(ctx context.Context, inst *avd.Instance, 
 		}
 		return
 	}
-	ok := syncNextLists(s, bootID, func(script string) adb.Result {
+	ok := m.syncNextLists(s, bootID, func(script string) adb.Result {
 		return m.shell(ctx, inst.Index, script, 0)
 	})
 	if !ok && m.nextBridgeFallback(ctx, inst.Index, bootID, false) != nextBridgeTrialMarked {
@@ -3252,8 +3276,16 @@ func (m *Manager) setupNextBridgeLists(ctx context.Context, inst *avd.Instance, 
 	}
 }
 
-func nextBridgePinnedPair() nextbridge.PinnedPair {
-	files := nextBridgeProfile().Files
+func (m *Manager) nextBridgePinnedPair() (nextbridge.PinnedPair, bool) {
+	p, err := ksu.NextBridgeProfile(m.Root)
+	if err != nil {
+		return nextbridge.PinnedPair{}, false
+	}
+	return pinnedNextBridgeFiles(p), true
+}
+
+func pinnedNextBridgeFiles(p kernelsu.Profile) nextbridge.PinnedPair {
+	files := p.Files
 	return nextbridge.PinnedPair{
 		Shim: nextbridge.PinnedFile{Name: files[0].Name, SHA256: files[0].SHA256},
 		Gate: nextbridge.PinnedFile{Name: files[1].Name, SHA256: files[1].SHA256},
@@ -3262,8 +3294,12 @@ func nextBridgePinnedPair() nextbridge.PinnedPair {
 
 // Probe only the pinned reader pair and a complete boot request. Properties
 // use the existing r08 debug_prop label, never su, resetprop or persist.*.
-func nextListsProbe() string {
-	return nextbridge.ProbeScript(nextBridgePinnedPair())
+func (m *Manager) nextListsProbe() string {
+	pair, ok := m.nextBridgePinnedPair()
+	if !ok {
+		return ""
+	}
+	return nextbridge.ProbeScript(pair)
 }
 
 func validNextCSV(value string) bool {
@@ -3274,8 +3310,9 @@ func validNextMarker(s string) bool {
 	return nextbridge.ValidMarker(s)
 }
 
-func syncNextLists(settings *instsettings.Settings, bootID string, run func(string) adb.Result) bool {
-	return nextbridge.SyncLists(settings, bootID, run, nextBridgePinnedPair())
+func (m *Manager) syncNextLists(settings *instsettings.Settings, bootID string, run func(string) adb.Result) bool {
+	pair, ok := m.nextBridgePinnedPair()
+	return ok && nextbridge.SyncLists(settings, bootID, run, pair)
 }
 
 // ==================== guestsetup.go ====================
@@ -3335,9 +3372,9 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 	})
 }
 
-// firstBootInit binds the Classic initialization to the already selected guest.
-func (m *Manager) firstBootInit(ctx context.Context, i int) {
-	emuboot.InitializeClassic(ctx, m.Root, i, m.Log, emuboot.ClassicInitialization{
+// firstBootInit binds the SDK initialization to the already selected guest.
+func (m *Manager) firstBootInit(ctx context.Context, i int, gpuMode string) {
+	emuboot.InitializeSDK(ctx, m.Root, i, gpuMode, m.Log, emuboot.ClassicInitialization{
 		Basic: func() adb.Result {
 			return m.shell(ctx, i, "svc bluetooth disable ; settings put secure immersive_mode_confirmations confirmed", 0)
 		},
@@ -3408,6 +3445,9 @@ type (
 )
 
 func ParseAppTarget(s string) (AppTarget, error) { return appctl.ParseAppTarget(s) }
+
+// FormatAppTarget preserves the optional activity when forwarding to the CLI.
+func FormatAppTarget(t AppTarget) string { return t.String() }
 
 // appGuestOf is how openApp reaches the guest; tests replace it with a fake guest.
 var appGuestOf = (*Manager).appGuest

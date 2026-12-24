@@ -3,7 +3,10 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 
 	"modavd/internal/emu"
 	"modavd/internal/errs"
@@ -64,6 +67,7 @@ func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
 		browseTarget
 		Package string `json:"package"`
 		Path    string `json:"path"`
+		Names   bool   `json:"names"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -75,7 +79,9 @@ func (s *server) handleGameBrowse(w http.ResponseWriter, r *http.Request) {
 	}
 	var rows any
 	var err error
-	if b.Package == "" && source.Kind == "modavd" {
+	if b.Package == "" && b.Names {
+		rows, err = s.mgr.BrowseSourceApps(r.Context(), source, b.index())
+	} else if b.Package == "" && source.Kind == "modavd" {
 		rows, err = s.mgr.SourceApps(r.Context(), source, b.index())
 	} else if b.Package == "" {
 		rows, err = s.mgr.SourcePackages(r.Context(), source)
@@ -127,6 +133,20 @@ func (s *server) handleGameBrowseEnd(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct{}{})
 }
 
+// importTarget names an import: from where, which games and which of their folders. Another choice is another import.
+func importTarget(source gamesource.Source, games []emu.ImportGame) string {
+	names := make([]string, len(games))
+	for k, g := range games {
+		names[k] = strings.Join(append([]string{g.Package}, slices.Sorted(slices.Values(g.Data))...), "+")
+	}
+	slices.Sort(names)
+	from := fmt.Sprintf("%s-%d", source.Kind, source.Index)
+	if source.Install != "" {
+		from += "@" + source.Install // the same index in another installation is another instance
+	}
+	return from + " " + strings.Join(names, " ")
+}
+
 func (s *server) handleGameImport(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {
@@ -150,7 +170,11 @@ func (s *server) handleGameImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	s.respondJob(w)(s.startJob(kindGameImport, i, func(ctx context.Context, j *job, m backend) (any, error) {
-		return m.ImportGames(ctx, i, source, b.Games, s.progressFn(j))
+	s.respondJob(w)(s.startJobFor(kindGameImport, i, importTarget(source, b.Games), func(ctx context.Context, j *job, m backend) (any, error) {
+		res, err := m.ImportGames(ctx, i, source, b.Games, s.progressFn(j))
+		if err == nil || len(res) > 0 { // a partial import added apps too
+			s.refreshApps(i)
+		}
+		return res, err
 	}))
 }

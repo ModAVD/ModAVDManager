@@ -331,7 +331,7 @@ const bridgeGuestHashTimeout = 15 * time.Second
 // bridgePayloadDir is the payload of the SDK the instance runs on (the script's default is <root>\sdk, the same in a
 // package root).
 func (m *Manager) bridgePayloadDir() string {
-	return filepath.Join(m.Root.RuntimeSDK(), "emulator", "resources", "modavd")
+	return filepath.Join(m.Root.CoreDir(), "resources", "modavd")
 }
 
 // bridgeGuestHashScript prints, for each of targets, "<sha256> <target>", "- <target>" when it is not there and

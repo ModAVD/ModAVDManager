@@ -78,6 +78,27 @@ func TestCollectManagerLogsAdbAndPorts(t *testing.T) {
 	}
 }
 
+// The record of a crash goes along; the empty file of a manager that is well does not.
+func TestCollectManagerCrash(t *testing.T) {
+	useGoldenZone(t, "full")
+	f := newFixture(t, "full", testTempDir(t), "")
+	guardDials(t, f.adbPort)
+	logs := filepath.Join(f.root, "logs")
+	for name, text := range map[string]string{CrashLogName: "", CrashLogName + ".1": "panic: x\n"} {
+		if err := os.WriteFile(filepath.Join(logs, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, files := runCollect(t, f)
+	if _, there := files["logs/"+CrashLogName]; there || string(files["logs/"+CrashLogName+".1"]) != "panic: x\n" {
+		t.Errorf("empty record in the package: %v; the last crash: %q", there, files["logs/"+CrashLogName+".1"])
+	}
+	if s := summaryOf(t, files); !strings.Contains(s, "管理器崩溃记录（上一份）（"+CrashLogName+".1）：9 B\r\n") ||
+		strings.Contains(s, "管理器崩溃记录（"+CrashLogName) {
+		t.Errorf("summary:\n%s", s)
+	}
+}
+
 // Only the end of a long log is taken, and the summary says how much of how much.
 func TestCollectManagerLogTail(t *testing.T) {
 	useGoldenZone(t, "full")

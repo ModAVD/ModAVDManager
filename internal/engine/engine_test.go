@@ -45,13 +45,27 @@ func TestOf(t *testing.T) {
 	}
 }
 
-// TestForClassicMatchesPlatform: the classic spec is the current Platform's
-// engine-side values, so moving them out later cannot change them silently.
-func TestForClassicMatchesPlatform(t *testing.T) {
+func TestSDKMatchesPlatform(t *testing.T) {
 	p := root.CurrentPlatform()
-	s, ok := engine.For(engine.Classic)
+	k := engine.Classic
+	if p.SDKEngine() == root.NextEngineName {
+		s, ok := engine.For(engine.Next)
+		window := engine.WindowManager
+		if p.MirrorOS == "macos" {
+			window = engine.WindowNone
+		}
+		if !ok || s.Launch != engine.LaunchPackage || s.Window != window || s.Setup != engine.SetupStock ||
+			s.Dir != root.NextEngineDir || s.Launcher != p.Emulator || s.Qemu != p.QEMU || s.QemuDir != "bin" ||
+			s.QemuHeadless != "" || s.AccelCheck.Exe != "emulator-check" || !s.AccelCheck.Code ||
+			!slices.Equal(s.AccelCheck.Args, []string{"accel"}) || s.ImageSysdir != p.SystemImageDir+"/" ||
+			s.Disk != (engine.DiskOps{}) || s.Features != (engine.Features{}) {
+			t.Fatalf("stock Preview spec: %+v", s)
+		}
+		return
+	}
+	s, ok := engine.For(k)
 	if !ok {
-		t.Fatal("For(Classic) not ok")
+		t.Fatal(k)
 	}
 	for _, c := range []struct {
 		name      string
@@ -72,7 +86,7 @@ func TestForClassicMatchesPlatform(t *testing.T) {
 			t.Errorf("%s = %q, want %q", c.name, c.got, c.want)
 		}
 	}
-	if s.Kind != engine.Classic || s.Dir != "" || s.RunLockDir == "" || len(s.DataDisk) == 0 {
+	if s.Kind != k || s.Dir != "" || s.RunLockDir == "" || len(s.DataDisk) == 0 {
 		t.Errorf("classic spec incomplete: %+v", s)
 	}
 	if !slices.Equal(s.AccelCheck.Args, []string{"-accel-check"}) || s.AccelCheck.Code {
@@ -81,18 +95,12 @@ func TestForClassicMatchesPlatform(t *testing.T) {
 	if s.Window != engine.WindowEmulator || s.Screenshot != engine.ScreenshotSharedMemory {
 		t.Errorf("classic window/screenshot = %q/%q", s.Window, s.Screenshot)
 	}
-	if p.Linux() {
-		if s.Disk != (engine.DiskOps{}) || s.Features != (engine.Features{}) {
-			t.Errorf("stock Linux emulator advertised unsupported features: %+v", s)
-		}
-	} else {
-		if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow || !d.Prefetch {
-			t.Errorf("classic disk ops = %+v", d)
-		}
-		if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.Clone || !f.GuestLibPatches || !f.AppProxy ||
-			!f.AppKeepalive || !f.Diagnostics || !f.GLES32 || f.PreviewOnly {
-			t.Errorf("classic features = %+v", f)
-		}
+	if d := s.Disk; !d.Info || !d.Compact || !d.Trim || !d.DownloadDisk || !d.Grow || !d.Prefetch {
+		t.Errorf("classic disk ops = %+v", d)
+	}
+	if f := s.Features; !f.Bridge || !f.PlayStore || !f.KernelSU || !f.Clone || !f.GuestLibPatches || !f.AppProxy ||
+		!f.AppKeepalive || !f.Diagnostics || !f.GLES32 || f.PreviewOnly {
+		t.Errorf("classic features = %+v", f)
 	}
 	if len(s.SharedOverlays) != 2 || s.SharedOverlays[0].Name != "system.img.qcow2" ||
 		s.SharedOverlays[1].Name != "vendor.img.qcow2" || s.SharedOverlays[0].CheckBacking || s.SharedOverlays[1].CheckBacking {
@@ -103,6 +111,13 @@ func TestForClassicMatchesPlatform(t *testing.T) {
 // TestClassicSpecMatchesAvdOptions: the spec's memory options are the ones avd
 // validates against (engine cannot import avd, so the values are repeated).
 func TestClassicSpecMatchesAvdOptions(t *testing.T) {
+	if engine.NextOnlyHost() {
+		s, ok := engine.For(engine.Next)
+		if !ok || !slices.Equal(s.MemoryChoices, []int{1024, 1536, 2048, 3072, 4096, 6144}) || s.DefaultMemoryMB != avd.DefaultMemoryMB || s.ConfigKeys["PlayStore.enabled"] != "yes" || s.ConfigKeys["trampoline.force_version"] != "" {
+			t.Fatalf("stock Next: %+v", s)
+		}
+		return
+	}
 	s, ok := engine.For(engine.Classic)
 	if !ok {
 		t.Fatal("For(Classic) not ok")
@@ -116,11 +131,10 @@ func TestClassicSpecMatchesAvdOptions(t *testing.T) {
 }
 
 func TestForKinds(t *testing.T) {
-	if _, ok := engine.For(""); !ok {
-		t.Error(`For("") not ok: the zero Kind is classic`)
-	}
-	if _, ok := engine.For(engine.Classic); !ok {
-		t.Error("For(Classic) not ok")
+	for _, k := range []engine.Kind{"", engine.Classic} {
+		if _, ok := engine.For(k); ok == engine.NextOnlyHost() {
+			t.Errorf("For(%q) = %t", k, ok)
+		}
 	}
 	if _, ok := engine.For("bogus"); ok {
 		t.Error(`For("bogus") ok, want false`)
@@ -128,8 +142,14 @@ func TestForKinds(t *testing.T) {
 	if _, ok := engine.For(engine.Unknown); ok {
 		t.Error("For(Unknown) ok, want false: it is not an engine")
 	}
-	// The new engine is Windows-only: described everywhere, runnable only there.
+
 	s, ok := engine.For(engine.Next)
+	if engine.NextOnlyHost() {
+		if !ok || engine.DefaultForHost() != engine.Next || s.Setup != engine.SetupStock || s.Kind != engine.Next {
+			t.Errorf("stock Next = %+v", s)
+		}
+		return
+	}
 	if ok != root.CurrentPlatform().Windows() {
 		t.Errorf("For(Next) ok = %v on %s/%s", ok, runtime.GOOS, runtime.GOARCH)
 	}

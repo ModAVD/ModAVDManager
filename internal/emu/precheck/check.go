@@ -98,9 +98,10 @@ func (c *Checker) engineOptions() []contract.EngineOption {
 func (c *Checker) Check(ctx context.Context, opt CheckOptions) (*CheckResult, error) {
 	// The check panel reflects requirements for new Next instances and any existing Classic instances.
 	// Keep the separate per-engine boot checks, especially when only one engine is ready.
-	showEngines := len(c.engineOptions()) > 0
+	nextOnly := engine.NextOnlyHost()
+	showEngines := nextOnly || len(c.engineOptions()) > 0
 	needClassic, hasNext, knownMixed := false, false, false
-	if showEngines {
+	if showEngines && !nextOnly {
 		needClassic, hasNext, knownMixed = c.instanceEngines()
 	}
 	// A single-engine folder checks its own requirements (or Next for the
@@ -120,7 +121,9 @@ func (c *Checker) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 	// for the other.
 	var accel, nextAccel, vulkan CheckItem
 	var wg sync.WaitGroup
-	wg.Go(func() { accel = c.accelerationCheckItem(ctx, !opt.Refresh, engine.Classic, mixed) })
+	if !nextOnly {
+		wg.Go(func() { accel = c.accelerationCheckItem(ctx, !opt.Refresh, engine.Classic, mixed) })
+	}
 	if showEngines {
 		wg.Go(func() { nextAccel = c.accelerationCheckItem(ctx, !opt.Refresh, engine.Next, mixed || classicOnly) })
 	}
@@ -190,7 +193,7 @@ func (c *Checker) Check(ctx context.Context, opt CheckOptions) (*CheckResult, er
 			items = append(items, hint)
 		}
 	}
-	items = append(items, c.platformCheckItems()...)
+	items = append(items, c.platformCheckItems(false)...)
 	if it, ok := portsItem(c.Root.Ports(), c.Root.CheckPorts()); ok {
 		items = append(items[:1], append([]CheckItem{it}, items[1:]...)...)
 	}
@@ -329,6 +332,9 @@ func (c *Checker) EngineChecks(items []CheckItem, accel map[engine.Kind]CheckIte
 	}
 	var out []EngineCheck
 	for _, k := range []engine.Kind{engine.Classic, engine.Next} {
+		if k == engine.Classic && engine.NextOnlyHost() {
+			continue
+		}
 		comps := ComponentsFor(c.Root, k)
 		own := make([]CheckItem, 0, len(common)+1)
 		own = append(own, common...)
@@ -384,7 +390,7 @@ func (c *Checker) BeforeLaunch(ctx context.Context, k engine.Kind, launchDisk fu
 		return err
 	}
 	items = append(items, launchDisk())
-	items = append(items, c.platformCheckItems()...)
+	items = append(items, c.platformCheckItems(true)...)
 	if err := contract.CtxErr(ctx); err != nil {
 		return err
 	}
@@ -448,7 +454,16 @@ func precheckError(it CheckItem, missingErr func() error) error {
 	case "emulator":
 		return errs.New(errs.NotReady, it.Reason).WithAdvice(it.Advice)
 	default:
-		return errs.New(errs.PrecheckFailed, it.Reason).WithAdvice(it.Advice)
+		err := errs.New(errs.PrecheckFailed, it.Reason).WithAdvice(it.Advice)
+		switch it.ID {
+		case "path":
+			return errs.WithBootResult(err, errs.BootResultPrecheckPath)
+		case "acceleration":
+			return errs.WithBootResult(err, errs.BootResultPrecheckAcceleration)
+		case "disk":
+			return errs.WithBootResult(err, errs.BootResultPrecheckDisk)
+		}
+		return err
 	}
 }
 
@@ -608,7 +623,10 @@ type EmulatorFacts struct {
 // EmulatorFactsFor is EmulatorFacts for one engine: the classic engine reads
 // sdk\emulator exactly as before, the new engine its own directory and marker.
 func (c *Checker) EmulatorFactsFor(k engine.Kind) EmulatorFacts {
-	if k == engine.Next {
+	if k.Runtime().Setup == engine.SetupStock {
+		return EmulatorFacts{Next: true, Present: c.Root.StockPreviewReady(), Version: c.Root.EmulatorVersionFor(root.NextEngineName)}
+	}
+	if k.Runtime().Launch == engine.LaunchPackage {
 		f := EmulatorFacts{
 			Next:    true,
 			Present: c.Root.EmulatorPresentFor(root.NextEngineName),
@@ -633,14 +651,23 @@ func (c *Checker) emulatorFacts() EmulatorFacts {
 	return f
 }
 
-// PlatformEmulatorItem keeps the Windows package contract unchanged. Other
-// supported hosts each pin one official SDK emulator for the classic engine.
+// PlatformEmulatorItem selects the engine check for the host process model.
 func PlatformEmulatorItem(f EmulatorFacts) CheckItem {
 	return platformEmulatorItem(f)
 }
 
 func platformEmulatorItem(f EmulatorFacts) CheckItem {
-	if root.CurrentPlatform().Linux() && f.Present && !f.SelfBuilt && !f.Next {
+	process := engine.Next.Runtime().Process
+	if process == engine.LinuxNextProcess && f.Next {
+		item := CheckItem{ID: "emulator", Title: "模拟器版本", Blocking: true, OK: checkOK(f.Present),
+			Reason: "Android Emulator Preview " + f.Version}
+		if !f.Present {
+			item.Reason = "缺少可用的 Linux 新引擎（sdk/emulator/engine-next）"
+			item.Advice = root.LinuxSDKAdvice
+		}
+		return item
+	}
+	if process == engine.LinuxNextProcess && f.Present && !f.SelfBuilt && !f.Next {
 		item := CheckItem{ID: "emulator", Title: "模拟器版本", Blocking: true, OK: checkOK(root.OfficialEmulatorVersionSupported(f.Version)),
 			Reason: fmt.Sprintf("官方 Linux x64 Emulator %s（实验性支持）", f.Version)}
 		if !*item.OK {
@@ -649,13 +676,19 @@ func platformEmulatorItem(f EmulatorFacts) CheckItem {
 		}
 		return item
 	}
-	if root.CurrentPlatform().MirrorOS == "macos" && f.Present && !f.SelfBuilt {
+	if process == engine.DarwinNextProcess {
+		if f.Next {
+			return macPreviewItem(f)
+		}
+		if !f.Present || f.SelfBuilt {
+			return emulatorItem(f)
+		}
 		ok := root.OfficialEmulatorVersionSupported(f.Version)
 		item := CheckItem{ID: "emulator", Title: "模拟器版本", OK: checkOK(ok), Blocking: true,
 			Reason: fmt.Sprintf("官方 ARM64 Emulator %s", f.Version)}
 		if !ok {
 			item.Reason = "当前官方 Emulator 版本尚未验证：" + f.Version
-			item.Advice = "macOS 当前支持官方 ARM64 Emulator 37.2.13 与 API35 arm64-v8a 镜像"
+			item.Advice = root.MacOSSDKToolsAdvice
 		}
 		return item
 	}
@@ -835,15 +868,26 @@ func (c *Checker) accelerationCheckItem(ctx context.Context, useCache bool, k en
 			// A probe that is its own program (the new engine's
 			// emulator-check.exe) missing is an incomplete package, not a
 			// hardware virtualization problem.
+			advice := root.NextPackageAdvice
+			if root.CurrentPlatform().Linux() {
+				advice = root.LinuxSDKAdvice
+			} else if spec.Window == engine.WindowNone {
+				advice = root.MacOSNextProgramAdvice
+			}
 			return CheckItem{
 				ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true,
 				Reason: fmt.Sprintf("%s目录里没有 %s，包不完整", spec.Name, spec.AccelCheck.Exe),
-				Advice: root.NextPackageAdvice,
+				Advice: advice,
 			}
 		}
 		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: nil, Blocking: true, Reason: "模拟器组件还没装好，装好后再检查"}
 	}
-	res := c.checkAcceleration(ctx, useCache, k)
+	res, err := c.checkAcceleration(ctx, useCache, k)
+	if err != nil {
+		// The probe could not start. A workspace error says nothing
+		// about the availability of the hypervisor.
+		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true, Reason: err.Error()}
+	}
 	summary := accelSummary(res.Detail)
 	c.log().Debugf("-accel-check 输出: %s", summary)
 	if engineScoped {
@@ -854,7 +898,10 @@ func (c *Checker) accelerationCheckItem(ctx context.Context, useCache bool, k en
 
 // AccelCheckExe is spec's probe program: <sdk>\emulator\<Dir>\<Exe>.
 func (c *Checker) AccelCheckExe(spec engine.Spec) string {
-	return filepath.Join(c.Root.RuntimeSDK(), "emulator", spec.Dir, spec.AccelCheck.Exe)
+	if spec.Launch == engine.LaunchPackage {
+		return filepath.Join(c.Root.EngineEmulatorDir(), spec.AccelCheck.Exe)
+	}
+	return filepath.Join(c.Root.CoreDir(), spec.AccelCheck.Exe)
 }
 
 // AccelItem builds the host acceleration check item from a parsed probe result.
@@ -875,12 +922,12 @@ func accelItemForEngine(res AccelResult, summary string, engineScoped bool) Chec
 		summary = "无输出"
 	}
 	backend, advice := "Windows 虚拟机监控程序平台", accelAdvice
-	if root.CurrentPlatform().Linux() {
+	switch engine.Next.Runtime().Process {
+	case engine.LinuxNextProcess:
 		backend, advice = "KVM", "请确认已启用 KVM 且当前用户可以读写 /dev/kvm，再运行 emulator -accel-check"
-	}
-	if runtime.GOOS == "darwin" {
+	case engine.DarwinNextProcess:
 		backend = "Hypervisor.framework"
-		advice = "请在 Apple Silicon Mac 本机运行 macos-arm64 版 ModAVD，确认模拟器带 com.apple.security.hypervisor 签名权限；用 emulator -accel-check 检查 HVF"
+		advice = "请在 Apple Silicon Mac 本机运行 macos-arm64 版 ModAVD，确认模拟器带 com.apple.security.hypervisor 签名权限；用 engine-next/emulator-check accel 检查 HVF"
 	}
 	reason := fmt.Sprintf("硬件虚拟化（%s）不可用，ModAVD 无法启动（检查结果：%s）", backend, summary)
 	if engineScoped {
@@ -888,7 +935,7 @@ func accelItemForEngine(res AccelResult, summary string, engineScoped bool) Chec
 	}
 	return CheckItem{
 		ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true,
-		Reason: reason, Advice: advice,
+		Reason: reason, Advice: advice, Cause: CauseNoVirtualization,
 	}
 }
 
@@ -899,23 +946,34 @@ var accelCommandContext = exec.CommandContext
 // checkAcceleration is the engine's acceleration probe (the classic launcher's -accel-check, AUTO-MAS
 // check_acceleration; the new engine's emulator-check.exe accel), cached per root and engine for 120 s: it runs before
 // every boot, but several boots within seconds need not start it again.
-func (c *Checker) checkAcceleration(ctx context.Context, useCache bool, k engine.Kind) AccelResult {
+func (c *Checker) checkAcceleration(ctx context.Context, useCache bool, k engine.Kind) (AccelResult, error) {
 	key := accelCacheKey(c.Root.Dir, k)
 	if useCache {
 		accelCache.Lock()
 		e, ok := accelCache.m[key]
 		accelCache.Unlock()
 		if ok && time.Since(e.at) < accelCacheFor {
-			return e.res
+			return e.res, nil
 		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, accelCheckTimeout)
 	defer cancel()
 	spec, _ := engine.For(k)
 	exe := c.AccelCheckExe(spec)
+	if spec.Process == engine.DarwinNextProcess {
+		if !c.Root.StockPreviewReady() {
+			return AccelResult{}, errors.New(root.MacOSNextProgramAdvice)
+		}
+		if err := c.Root.PrepareNextHome(); err != nil {
+			return AccelResult{}, err
+		}
+	}
 	cmd := accelCommandContext(cctx, exe, spec.AccelCheck.Args...)
 	if c.Env != nil {
 		cmd.Env = c.Env()
+	}
+	if spec.Process == engine.DarwinNextProcess {
+		cmd.Env = c.Root.NextEnvironment(cmd.Env, c.Root.AdbServerPort())
 	}
 	// Like the boot itself (launch.go): our working directory may be anywhere, the emulator's own is always there.
 	cmd.Dir = filepath.Dir(exe)
@@ -932,7 +990,7 @@ func (c *Checker) checkAcceleration(ctx context.Context, useCache bool, k engine
 		res = parseAccelProbe(0, text, spec.AccelCheck.Code)
 	case ctx.Err() != nil:
 		// The caller gave up: not a result, not cached.
-		return AccelResult{OK: false, Detail: "已取消"}
+		return AccelResult{OK: false, Detail: "已取消"}, nil
 	case cctx.Err() != nil:
 		res = AccelResult{OK: false, Detail: fmt.Sprintf("-accel-check 超时（%.0f 秒）", accelCheckTimeout.Seconds())}
 	case errors.As(err, &exitErr):
@@ -943,7 +1001,7 @@ func (c *Checker) checkAcceleration(ctx context.Context, useCache bool, k engine
 	accelCache.Lock()
 	accelCache.m[key] = accelCacheEntry{at: time.Now(), res: res}
 	accelCache.Unlock()
-	return res
+	return res, nil
 }
 
 // ProbeHVF prints an OS version rather than "usable". Accept its known success
@@ -1101,11 +1159,11 @@ func accelOKText(summary string) string {
 }
 
 func platformPackageAdvice() string {
-	if root.CurrentPlatform().Linux() {
+	switch engine.Next.Runtime().Process {
+	case engine.LinuxNextProcess:
 		return root.LinuxSDKAdvice
-	}
-	if runtime.GOOS == "darwin" {
-		return "请把 ModAVD 的 macos-arm64 内测包解压到这个目录（解压后应有 sdk/emulator）"
+	case engine.DarwinNextProcess:
+		return root.MacOSSDKToolsAdvice
 	}
 	return testPackageAdvice
 }

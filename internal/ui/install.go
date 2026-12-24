@@ -49,7 +49,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := filepath.Base(path)
-	v, err := s.startJob(kindInstall, i, func(ctx context.Context, j *job, b backend) (any, error) {
+	v, err := s.startJobFor(kindInstall, i, name, func(ctx context.Context, j *job, b backend) (any, error) {
 		defer os.RemoveAll(dir)
 		s.setProgress(j, jobProgress{Step: "install", Message: fmt.Sprintf("实例 %d 正在安装 %s", i, name), Total: progressTotal})
 		res, err := b.InstallAPK(ctx, i, path)
@@ -58,6 +58,7 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		}
 		// InstallResult.APK would name our temporary copy; the page shows the file the user picked
 		res.APK = name
+		s.refreshApps(i)
 		s.setProgress(j, jobProgress{Step: "done", Message: fmt.Sprintf("实例 %d 已安装 %s", i, name), Done: progressTotal, Total: progressTotal})
 		return res, nil
 	})

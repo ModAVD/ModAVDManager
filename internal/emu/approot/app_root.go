@@ -27,6 +27,7 @@ type Status struct {
 	Setting          string `json:"setting"`
 	Enabled          bool   `json:"enabled"`
 	Blocked          bool   `json:"blocked"`
+	BootBlocked      bool   `json:"boot_blocked"` // the running boot has no KernelSU: nothing is taken back before the next one
 	ManagerInstalled *bool  `json:"manager_installed"`
 	CleanupPending   bool   `json:"cleanup_pending"`
 	Unreadable       bool   `json:"unreadable"`
@@ -107,6 +108,7 @@ func (s *Service) blocked(cfg instsettings.Settings, i int, p *host.Process) boo
 func (s *Service) StatusOf(ctx context.Context, in *avd.Instance, p *host.Process, probeManager bool) *Status {
 	cfg, _ := instsettings.Load(in.Dir, nil)
 	a := &Status{Index: in.Index, Setting: "auto", Enabled: cfg.NextAppRoot, Blocked: s.blocked(cfg, in.Index, p)}
+	a.BootBlocked = s.BootRecordRootOff != nil && s.BootRecordRootOff(in.Index, p)
 	if cfg.Source(instsettings.KeyNextAppRoot) == instsettings.File {
 		a.Setting = map[bool]string{true: "on", false: "off"}[cfg.NextAppRoot]
 	}
@@ -144,25 +146,37 @@ func identityComplete(id string) bool {
 	return ok && pid != "" && pid != "0" && created != "" && created != "0"
 }
 
+// SettleCleared confirms a completed revocation after a different QEMU boots,
+// even if that boot has no KernelSU. It does not change any guest grants.
+func (s *Service) SettleCleared(in *avd.Instance, p host.Process) (string, error) {
+	state, err := Read(in)
+	if err != nil {
+		return state, err
+	}
+	now := identity(p)
+	rec, ok := strings.CutPrefix(state, StateCleared)
+	if !ok || now == "" || !identityComplete(rec) || rec == now {
+		return state, nil
+	}
+	if err = os.Remove(Path(in)); err != nil {
+		return state, err
+	}
+	s.log().Infof("实例 %d 已重启，应用 root 授权已撤销", in.Index)
+	return "", nil
+}
+
 // Sync brings the app root state in line with the switch.
 func (s *Service) Sync(ctx context.Context, in *avd.Instance, p host.Process, on, mayRestart bool) (bool, error) {
-	state, err := Read(in)
+	state, err := s.SettleCleared(in, p)
 	if err != nil {
 		return false, err
 	}
 	now := identity(p)
 	if rec, ok := strings.CutPrefix(state, StateCleared); ok {
-		if now == "" || !identityComplete(rec) || rec == now {
-			if on {
-				s.log().Warnf("实例 %d 的应用 root 授权已清除，重启后再打开", in.Index)
-			}
-			return now != "" && rec == now && mayRestart && !on, nil
+		if on {
+			s.log().Warnf("实例 %d 的应用 root 授权已清除，重启后再打开", in.Index)
 		}
-		if err = os.Remove(Path(in)); err != nil {
-			return false, err
-		}
-		s.log().Infof("实例 %d 已重启，应用 root 授权已撤销", in.Index)
-		state = ""
+		return now != "" && rec == now && mayRestart && !on, nil
 	}
 	g := s.GuestIOOf(ctx, in.Index)
 	if state != "" && (!on || state != StateActive) {

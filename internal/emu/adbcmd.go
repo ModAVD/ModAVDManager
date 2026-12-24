@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/emu/guestime"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/host"
@@ -40,6 +41,35 @@ func (m *Manager) Shell(ctx context.Context, i int, command string, timeout time
 		return nil, err
 	}
 	return &ShellResult{ExitCode: res.Code, Output: res.Out}, nil
+}
+
+// The details[Reason] of TypeText's error.
+const (
+	TypeNoField = "no_field"   // no text field in Android has the focus
+	TypeInUse   = "ime_in_use" // the instance's window has the host IME
+)
+
+// TypeText puts text, in any language, into the field that has the focus, through the host IME of a new engine's
+// instance that runs without a window. The text is in no log and no error.
+func (m *Manager) TypeText(ctx context.Context, i int, text string) error {
+	if _, err := m.instance(i); err != nil {
+		return err
+	}
+	if _, ok, err := m.qemuOf(i); err != nil {
+		return err
+	} else if !ok {
+		return errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
+	}
+	err := guestime.Commit(ctx, m.Root.AdbServerPort(), m.Root.Ports().Serial(i), text)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, guestime.ErrNoField):
+		return errs.WithDetail(errs.New(errs.Busy, "安卓里没有点中输入框"), errs.Reason, TypeNoField)
+	case errors.Is(err, guestime.ErrInUse):
+		return errs.WithDetail(errs.New(errs.Busy, "宿主输入法正被实例的窗口使用"), errs.Reason, TypeInUse)
+	}
+	return errs.Wrap(errs.Unsupported, err, "用不了宿主输入法: "+err.Error())
 }
 
 // AdbPassthrough runs `adb -P <private port> -s <serial> args...` with the given stdio and returns adb's exit code

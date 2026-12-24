@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"modavd/internal/avd"
-	"modavd/internal/buildinfo"
 	"modavd/internal/download"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -84,6 +83,7 @@ type Updater struct {
 	// test hooks
 	githubAPI, mirrorAPI string
 	httpClient           *http.Client
+	apiWait              func(context.Context, time.Duration) error
 	stallTimeout         time.Duration
 	scan                 func(programs bool) ([]processUse, error)
 	localOperation       bool // offline updates do not open saved credentials
@@ -146,6 +146,7 @@ type Status struct {
 	CheckError             string   `json:"check_error"`
 	LatestVersion          string   `json:"latest_version"` // vX.Y.Z of the latest release, "" when not asked
 	LatestSource           string   `json:"latest_source"`
+	LatestSize             int64    `json:"latest_size"` // bytes of the latest release's package, 0 when not known
 	UpdateAvailable        bool     `json:"update_available"`
 	RequiredAutoMAS        string   `json:"required_automas"` // the latest release's min_automas, "" when none
 	UpdaterUpgradeRequired bool     `json:"updater_upgrade_required,omitempty"`
@@ -164,6 +165,9 @@ type Status struct {
 
 // notUpdatable is why this root cannot be updated ("" when it can).
 func (u *Updater) notUpdatable() string {
+	if err := unsupportedUpdatePlatform(); err != nil {
+		return errs.As(err).Message
+	}
 	if err := u.checkMetadata(); err != nil {
 		return errs.As(err).Message
 	}
@@ -218,6 +222,10 @@ func (u *Updater) Status() *Status { return u.status() }
 // that fails or is the choice).
 func (u *Updater) Check(ctx context.Context) (*Status, error) {
 	st := u.status()
+	if err := unsupportedUpdatePlatform(); err != nil {
+		st.CheckError = errs.As(err).Message
+		return st, err
+	}
 	r, err := u.latest(ctx, st)
 	if err != nil {
 		st.CheckError = errs.As(err).Message
@@ -234,8 +242,8 @@ func (u *Updater) Check(ctx context.Context) (*Status, error) {
 }
 
 func (u *Updater) fillLatest(st *Status, r *release) {
-	st.Checked, st.LatestVersion, st.LatestSource, st.RequiredAutoMAS, st.ReleaseURL =
-		true, r.version.String(), r.source, r.minAutoMAS, r.pageURL
+	st.Checked, st.LatestVersion, st.LatestSource, st.LatestSize, st.RequiredAutoMAS, st.ReleaseURL =
+		true, r.version.String(), r.source, r.size, r.minAutoMAS, r.pageURL
 	st.RequiredUpdater, st.NextOnly = r.minUpdater, r.nextOnly
 	u.saveLatestNotes(r)
 	local, ok := LocalVersion(u.Root)
@@ -263,6 +271,9 @@ func (u *Updater) latest(ctx context.Context, st *Status) (*release, error) {
 		r, err := u.mirrorLatest(ctx, "", base)
 		if err == nil {
 			return r, nil
+		}
+		if cause := ctx.Err(); cause != nil {
+			return nil, errs.Wrap(errs.Canceled, cause, "已取消")
 		}
 		mirrorErr = err
 	}
@@ -446,6 +457,9 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 			base = &local
 		}
 		r, err := u.mirrorLatest(ctx, set.CDK(), base)
+		if cause := ctx.Err(); err != nil && cause != nil {
+			return nil, errs.Wrap(errs.Canceled, cause, "已取消")
+		}
 		var me *mirrorError
 		switch {
 		case err == nil && r.url != "" && newer(r):
@@ -532,8 +546,8 @@ func (u *Updater) autoMASCheck(r *release) error {
 	return nil
 }
 
-// Prefer the installed package version. If the root is damaged, use the running
-// updater's version. If neither is known we cannot prove the minimum is met.
+// The requirement refers to the installed ModAVD package, not the running manager.
+// A missing package identity cannot satisfy a valid prerequisite.
 func (u *Updater) minUpdaterCheck(r *release) error {
 	if r.minUpdater == "" {
 		return nil
@@ -554,9 +568,6 @@ func (u *Updater) RefreshUpdaterRequirement(st *Status) Version {
 		return Version{}
 	}
 	local, known := ParseVersion(st.CurrentVersion)
-	if !known {
-		local, known = ParseVersion(buildinfo.Version)
-	}
 	want, blocked := minUpdaterBlocked(local, known, st.RequiredUpdater)
 	st.UpdaterUpgradeRequired = blocked
 	if blocked {
@@ -566,6 +577,9 @@ func (u *Updater) RefreshUpdaterRequirement(st *Status) Version {
 }
 
 func (u *Updater) minimumUpdaterAdvice(want Version) string {
+	if u.nativeUpdates() {
+		return fmt.Sprintf("请先退出所有实例和管理器，从 ModAVD 发布页下载 %s 版 macOS ARM64 整包（https://github.com/ModAVD/ModAVD/releases/tag/%s），按该版本的说明手动升级后重试。独立管理器 ZIP 不能用作整包更新。", want.Display(), want.String())
+	}
 	if u.needsRetainedClassic() {
 		if root.CurrentPlatform().Windows() && u.Root.NextOnlyPackage() {
 			if classic, exists := u.Root.EmulatorBuild(); exists && !root.VerifyRetainedClassic(u.l.emulator(), u.Root.ManifestPath(), classic) {
@@ -580,9 +594,6 @@ func (u *Updater) minimumUpdaterAdvice(want Version) string {
 
 func (u *Updater) minimumUpdater(min string) (Version, bool) {
 	local, ok := LocalVersion(u.Root)
-	if !ok {
-		local, ok = ParseVersion(buildinfo.Version)
-	}
 	return minUpdaterBlocked(local, ok, min)
 }
 
@@ -626,13 +637,15 @@ func versionLess(a, b string) bool {
 	return false
 }
 
+var diskFree = host.DiskFree // tests replace it
+
 func (u *Updater) checkSpace() error { return u.checkSpaceExtra(0) }
 
 func (u *Updater) checkSpaceExtra(extra int64) error {
 	if u.nativeUpdates() {
 		return u.nativeCheckSpace()
 	}
-	free, err := host.DiskFree(u.Root.Dir)
+	free, err := diskFree(u.Root.Dir)
 	if err != nil || free >= uint64(minFreeBytes+extra) {
 		return nil
 	}
@@ -644,7 +657,7 @@ func (u *Updater) checkSpaceExtra(extra int64) error {
 }
 
 func (u *Updater) checkCopyDiskSpace(extra int64) error {
-	free, err := host.DiskFree(u.Root.Dir)
+	free, err := diskFree(u.Root.Dir)
 	if err == nil && free < uint64(extra+(8<<20)) {
 		return errs.Newf(errs.PrecheckFailed, "%s 剩余空间不足，保留经典引擎还需约 %.0f MB，请先清理", filepath.VolumeName(u.Root.Dir), float64(extra)/(1<<20))
 	}
@@ -822,10 +835,9 @@ func (u *Updater) finish(st *Status) *Status {
 	out.Checked, out.CheckError, out.LatestVersion, out.LatestSource = st.Checked, st.CheckError, st.LatestVersion, st.LatestSource
 	out.RequiredAutoMAS, out.ReleaseURL, out.Recovered, out.Notices = st.RequiredAutoMAS, st.ReleaseURL, st.Recovered, st.Notices
 	out.RequiredUpdater, out.NextOnly = st.RequiredUpdater, st.NextOnly
-	if local, known := ParseVersion(out.CurrentVersion); known {
-		if latest, ok := ParseVersion(out.LatestVersion); ok {
-			out.UpdateAvailable = local.Less(latest)
-		}
+	if latest, ok := ParseVersion(out.LatestVersion); ok {
+		local, known := ParseVersion(out.CurrentVersion)
+		out.UpdateAvailable = !known || local.Less(latest)
 	}
 	u.RefreshUpdaterRequirement(out)
 	out.Message = st.Message

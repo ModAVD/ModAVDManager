@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -20,6 +19,9 @@ var importPlayStore = components.ImportPlayStore
 // runImportPlayStore is `components import-playstore <file or folder>...`: the Google Play Store's files from what the
 // user has (components.ImportPlayStore), no license and no download.
 func runImportPlayStore(c *cmdCtx) (any, error) {
+	if err := components.CheckSeparatePlayStore(); err != nil {
+		return nil, err
+	}
 	var given []string
 	for _, f := range fetchFlags {
 		if c.inv.isSet(f.name) {
@@ -32,7 +34,7 @@ func runImportPlayStore(c *cmdCtx) (any, error) {
 	}
 	paths := c.inv.pos[1:]
 	if len(paths) == 0 {
-		return nil, errs.New(errs.Usage, "components import-playstore 要给文件或文件夹：Google Play 版镜像的压缩包 "+filepath.Base(playstore.CurrentProfile().ImageURL)+"，或者商店的五个文件").
+		return nil, errs.New(errs.Usage, "components import-playstore 要给文件或文件夹：Google Play 版镜像的压缩包 "+filepath.Base(playstore.WindowsProfile().ImageURL)+"，或者商店的五个文件").
 			WithAdvice(findCommand("components").usageAdvice())
 	}
 	files, err := components.PlayStoreImportFiles(paths)
@@ -99,18 +101,11 @@ func formatImportPlayStore(w io.Writer, r *components.PlayStoreImportResult) {
 	if r.SetAside != "" {
 		fmt.Fprintf(w, "  原来不完整的目录改名为 %s，确认没用后可以自己删掉\n", r.SetAside)
 	}
-	if runtime.GOOS == "darwin" {
-		fmt.Fprintln(w, "ARM64 商店文件已准备；当前 macOS 版本尚未开放实例内安装与移除")
-	} else {
-		fmt.Fprintln(w, "给实例装上：modavd playstore <实例编号> install")
-	}
+	fmt.Fprintln(w, "给实例装上：modavd playstore <实例编号> install")
 }
 
 func playStoreFetchHelp() string {
 	if !root.CurrentPlatform().Windows() {
-		if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-			return "也准备可选的 Google Play 商店：下载 API35 ARM64 r9 镜像（约 1.8 GB），校验后只保留五个文件；实例内装卸尚未开放"
-		}
 		return "也补全可选的 Google Play 商店：下载约 1.5 GB，保留五个文件"
 	}
 	return "不再提供下载：安卓 14 镜像和商店组件已不再下载；已有的商店组件照常能用，也可以用 components import-playstore 导入自己的文件"

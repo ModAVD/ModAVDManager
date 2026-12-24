@@ -2,10 +2,10 @@ package emu
 
 import (
 	"context"
-	emuwindow "modavd/internal/emu/window"
 	"time"
 
 	emuboot "modavd/internal/emu/boot"
+	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -62,6 +62,9 @@ func (m *Manager) waitLauncherQemu(ctx context.Context, b startedBoot, stop func
 			return nil
 		}
 		if time.Now().After(deadline) {
+			if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+				return nextLeaseBusy(b.index)
+			}
 			return bootKillTree(b.launcher)
 		}
 		select {
@@ -87,7 +90,7 @@ func (m *Manager) watchBootProcess(ctx context.Context, i int, q host.Process, c
 			// The classic window's close event is cheap to poll here. The new engine's window
 			// program is checked by the boot wait (once a second) and after qemu exits, not
 			// four times a second.
-			if k, ok := instanceEngine(m.Root, i); !ok || k != engine.Next {
+			if !m.managedWindow(i) {
 				if emuwindow.BootWindowClosing(q) {
 					cancel(errBootClosing)
 					return

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/emu/contract"
 	"modavd/internal/jsonord"
 )
@@ -81,33 +82,52 @@ func waitDebloat(ctx context.Context, d time.Duration) bool {
 // ClassicPreinstalled gives a copy of the original Classic first-boot list.
 func ClassicPreinstalled() []string { return slices.Clone(debloatPackages) }
 
-// DisableClassicPreinstalled preserves the Classic combined shell operation and exit-code handling.
-func (m Service) DisableClassicPreinstalled(ctx context.Context, i int) string {
-	disable := make([]string, len(debloatPackages))
-	for k, p := range debloatPackages {
+// Only package names from the built-in manifests go into this command.
+func disableCommand(packages []string) string {
+	disable := make([]string, len(packages))
+	for k, p := range packages {
 		disable[k] = "pm disable-user --user 0 " + p
 	}
-	if res := m.Shell(ctx, i, strings.Join(disable, " ; "), 120*time.Second); res.Code != 0 {
+	return strings.Join(disable, " ; ")
+}
+
+// DisableClassicPreinstalled preserves the Classic combined shell operation and exit-code handling.
+func (m Service) DisableClassicPreinstalled(ctx context.Context, i int) string {
+	if res := m.Shell(ctx, i, disableCommand(debloatPackages), 120*time.Second); res.Code != 0 {
 		return "禁用预装应用: " + contract.Tail(res.Out, 200)
 	}
 	return ""
 }
 
-// disableNextDebloat disables the preinstalled apps of nextDebloatPackages that this image actually has (a package
-// the list has but the image does not is skipped, not an error). One `pm disable-user` command per package: a
-// chained command's exit code is only the last one's, so a failure earlier in the chain went unreported. The
+// BeginNextDebloat reads the first sample now. The caller can disable Bluetooth
+// during the required gap between reads. Only finish changes packages, after
+// another matching sample. Both deadlines include that gap.
+func (m Service) BeginNextDebloat(ctx context.Context, i int, policy DebloatPolicy) (finish func() string, cancel context.CancelFunc) {
+	ctx, stop := context.WithTimeout(ctx, policy.Timeout)
+	listCtx, stopList := context.WithTimeout(ctx, policy.ListTimeout)
+	first := m.Shell(listCtx, i, listPackages, 0)
+	next := time.Now().Add(policy.ListInterval)
+	finish = func() string {
+		installed, fail := m.waitNextDebloatList(listCtx, i, policy, first, next)
+		stopList()
+		if fail != "" {
+			return fail
+		}
+		return m.disableNextPreinstalled(ctx, i, policy, installed)
+	}
+	return finish, func() {
+		stopList()
+		stop()
+	}
+}
+
+// disableNextPreinstalled disables the apps of nextDebloatPackages that this image actually has. The
 // installed list is waited for until complete (waitNextDebloatList); a short read is never taken as "nothing to
 // disable". After the passes, a verification read of the disabled list decides what is still enabled: what is
 // missing is retried on its own for up to policy.Rounds rounds, and what is left is returned as a failure
 // (initErrors on the first boot, a warning on the catch-up) with the packages' names and the contract.Tail of their last
 // command output. "" means every package the image has is disabled.
-func (m Service) DisableNextPreinstalled(ctx context.Context, i int, policy DebloatPolicy) string {
-	ctx, cancel := context.WithTimeout(ctx, policy.Timeout)
-	defer cancel()
-	installed, fail := m.waitNextDebloatList(ctx, i, policy)
-	if fail != "" {
-		return fail
-	}
+func (m Service) disableNextPreinstalled(ctx context.Context, i int, policy DebloatPolicy, installed map[string]bool) string {
 	var targets []string
 	for _, pkg := range nextDebloatPackages {
 		if installed[pkg] {
@@ -131,12 +151,24 @@ func (m Service) DisableNextPreinstalled(ctx context.Context, i int, policy Debl
 	already := len(targets) - len(pending)
 	lastOut := map[string]string{}
 	for round := 1; round <= policy.Rounds && len(pending) > 0; round++ {
-		for _, pkg := range pending {
-			res := m.Shell(ctx, i, "pm disable-user --user 0 "+pkg, 0)
+		// Avoid starting adb.exe for every package on the first pass. The
+		// combined exit code says nothing about earlier packages. Verify the
+		// whole set below and keep individual output on all retries.
+		if round == 1 && policy.Rounds > 1 && len(pending) > 1 {
+			// Keep the normal per-command timeout so a stalled batch leaves
+			// time for verification and individual retries.
+			m.Shell(ctx, i, disableCommand(pending), 0)
 			if ctx.Err() != nil {
 				return nextDebloatInterrupted(ctx, pending)
 			}
-			lastOut[pkg] = res.Out
+		} else {
+			for _, pkg := range pending {
+				res := m.Shell(ctx, i, "pm disable-user --user 0 "+pkg, 0)
+				if ctx.Err() != nil {
+					return nextDebloatInterrupted(ctx, pending)
+				}
+				lastOut[pkg] = res.Out
+			}
 		}
 		// The verification read is what decides, not the command's own answer: a command can exit 0 and print
 		// disabled-user without the package being off.
@@ -166,21 +198,16 @@ func nextDebloatInterrupted(ctx context.Context, pending []string) string {
 	return "停用预装应用超时，尚未确认停用的包: " + strings.Join(pending, ", ")
 }
 
+const listPackages = "pm list packages --user 0"
+
 // waitNextDebloatList reads `pm list packages --user 0` until the list is ready: a read counts when it exits 0,
 // lists at least nextDebloatListMinLines packages, has the Settings package and matches the previous read's set
 // (two reads policy.ListInterval apart, at most policy.ListTimeout in total). Right after boot pm can
 // answer with a short or empty list while exiting 0, so a list that never gets there is a failure, never "nothing
 // to disable".
-func (m Service) waitNextDebloatList(ctx context.Context, i int, policy DebloatPolicy) (map[string]bool, string) {
-	ctx, cancel := context.WithTimeout(ctx, policy.ListTimeout)
-	defer cancel()
+func (m Service) waitNextDebloatList(ctx context.Context, i int, policy DebloatPolicy, res adb.Result, next time.Time) (map[string]bool, string) {
 	var prev map[string]bool
-	var last string
 	for ctx.Err() == nil {
-		res := m.Shell(ctx, i, "pm list packages --user 0", 0)
-		if ctx.Err() != nil {
-			break
-		}
 		if res.Code == 0 {
 			set := nextDebloatPackageSet(res.Out)
 			if nextDebloatListReady(set, prev, policy.MinLines) {
@@ -188,15 +215,16 @@ func (m Service) waitNextDebloatList(ctx context.Context, i int, policy DebloatP
 			}
 			prev = set
 		}
-		last = res.Out
-		if !waitDebloat(ctx, policy.ListInterval) {
+		if !waitDebloat(ctx, time.Until(next)) || ctx.Err() != nil {
 			break
 		}
+		res = m.Shell(ctx, i, listPackages, 0)
+		next = time.Now().Add(policy.ListInterval)
 	}
 	if ctx.Err() == context.Canceled {
 		return nil, "已取消"
 	}
-	return nil, "预装应用列表没就绪（读取超时）: " + contract.OrText(contract.Tail(last, 200), "无输出")
+	return nil, "预装应用列表没就绪（读取超时）: " + contract.OrText(contract.Tail(res.Out, 200), "无输出")
 }
 
 // nextDebloatPackageSet parses `pm list packages` output into the set of its "package:<name>" lines.
@@ -271,7 +299,9 @@ func (m Service) CatchUpPreinstalled(ctx context.Context, i int, policy DebloatP
 	if v, ok := meta.Get(PreinstalledVersionKey).Int(); ok && v >= PreinstalledVersion {
 		return
 	}
-	if f := m.DisableNextPreinstalled(ctx, i, policy); f != "" {
+	finish, cancel := m.BeginNextDebloat(ctx, i, policy)
+	defer cancel()
+	if f := finish(); f != "" {
 		m.Log.Warnf("实例 %d 预装应用停用补做没做完，下次开机再试: %s", i, f)
 		return
 	}
