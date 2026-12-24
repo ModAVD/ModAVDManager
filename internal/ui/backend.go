@@ -31,6 +31,7 @@ type backend interface {
 	FreeIndex() (int, error)
 	// FreeIndexes are the indexes a batch create takes; CreateSpaceError its disk check before each instance.
 	FreeIndexes(n int) ([]int, error)
+	ReserveCreateIndexes(context.Context, []int) ([]*emu.CreateReservation, error)
 	CreateSpaceError() error
 	DeviceOptions(ctx context.Context, i int) (*emu.DeviceOptions, error)
 	Update(ctx context.Context, i int, req emu.UpdateRequest) (*emu.UpdateResult, error)

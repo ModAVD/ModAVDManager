@@ -223,7 +223,11 @@ func (m *Manager) removeInstanceFile(i int, path string) {
 	}
 	// Linux permits unlinking an open lock, splitting a waiting writer and a new
 	// caller onto two inodes. Keep these fixed per-index lock files for reuse.
-	if root.CurrentPlatform().Linux() && strings.HasSuffix(path, ".lock") {
+	// Apple Silicon uses flock too: its queued create may own the create lock
+	// before Delete's cleanup runs, so keep that fixed lock identity as well.
+	p := root.CurrentPlatform()
+	if strings.HasSuffix(path, ".lock") &&
+		(p.Linux() || p.AppleSilicon() && filepath.Base(path) == m.instanceAuxPrefix(i)+"create.lock") {
 		return
 	}
 	os.Remove(path)

@@ -53,6 +53,11 @@ func (s *server) startCreateBatch(w http.ResponseWriter, req emu.CreateRequest, 
 		writeError(w, err)
 		return
 	}
+	reservations, err := s.mgr.ReserveCreateIndexes(s.jobCtx, indexes)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	b := &createBatch{id: "b" + rand.Text(), remaining: len(indexes)}
 	queue := make([]queuedCreate, 0, len(indexes))
 	s.jobs.mu.Lock()
@@ -61,6 +66,9 @@ func (s *server) startCreateBatch(w http.ResponseWriter, req emu.CreateRequest, 
 	for _, i := range indexes {
 		if err := s.admissionError(kindCreate, i); err != nil {
 			s.jobs.mu.Unlock()
+			for _, r := range reservations {
+				r.Release()
+			}
 			writeError(w, err)
 			return
 		}
@@ -73,6 +81,7 @@ func (s *server) startCreateBatch(w http.ResponseWriter, req emu.CreateRequest, 
 		}
 		j, ctx := s.registerJobLocked(jobView{Kind: kindCreate, Index: i})
 		j.createBatch = b
+		j.createReservation = reservations[k]
 		j.view.BatchID, j.view.BatchStage = b.id, batchQueued
 		if k > 0 {
 			j.view.Progress = &jobProgress{Step: batchQueued, Message: fmt.Sprintf("排队：等实例 %d 新建完", indexes[k-1]), Total: progressTotal}
@@ -109,6 +118,8 @@ func (s *server) runCreateBatch(queue []queuedCreate) {
 			continue
 		}
 		j.view.BatchStage = batchActive
+		q.req.Reservation = j.createReservation
+		j.createReservation = nil
 		j.view.Progress = nil // no longer waiting for the previous instance
 		v := j.snapshot()
 		s.publishJob(v, true)
@@ -117,6 +128,7 @@ func (s *server) runCreateBatch(queue []queuedCreate) {
 		s.logJobStart(v)
 		b := s.newBackend(logx.New(s.jobLogSink(j)))
 		s.runJob(q.ctx, j, b, func(ctx context.Context, j *job, b backend) (any, error) {
+			defer q.req.Reservation.Release()
 			if err := ctx.Err(); err != nil {
 				return nil, errs.Wrap(errs.Canceled, err, "已取消")
 			}
@@ -140,6 +152,8 @@ func (s *server) skipQueuedCreateLocked(j *job) {
 	j.view.Progress = nil
 	j.view.Error = newErrorBody(errs.New(errs.Canceled, "已取消"))
 	j.createBatch.remaining--
+	j.createReservation.Release()
+	j.createReservation = nil
 	j.cancel(nil)
 	close(j.done)
 }

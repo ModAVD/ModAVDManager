@@ -177,14 +177,15 @@ type jobView struct {
 
 // job: view is guarded by jobTable.mu; cancel and done never change.
 type job struct {
-	view          jobView
-	cancel        context.CancelCauseFunc
-	done          chan struct{} // closed when the job function returned
-	progressAt    time.Time
-	progressStage string
-	progressName  string
-	updatePhase   updateAdmission // guarded by jobTable.mu
-	createBatch   *createBatch    // set before publishing the job
+	view              jobView
+	cancel            context.CancelCauseFunc
+	done              chan struct{} // closed when the job function returned
+	progressAt        time.Time
+	progressStage     string
+	progressName      string
+	updatePhase       updateAdmission        // guarded by jobTable.mu
+	createBatch       *createBatch           // set before publishing the job
+	createReservation *emu.CreateReservation // held while queued, transferred to worker under jobs.mu
 }
 
 type updateAdmission uint8

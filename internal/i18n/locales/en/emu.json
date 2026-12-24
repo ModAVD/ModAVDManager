@@ -1188,6 +1188,7 @@
   "整理磁盘大约需要 %s 可用空间，%s 所在磁盘只剩 %s，请先腾出约 %s 再整理": "Compacting the disk needs about %s of free space, but the drive of %s has only %s; free up about %s first, then compact",
   "整理磁盘至少要 %s 可用空间，%s 所在磁盘只剩 %s，请先腾出空间再整理": "Compacting the disk needs at least %s of free space, but the drive with %s has only %s left. Free up space first",
   "断开与 %s 的 adb 连接失败：%v": "Could not disconnect adb from %s: %v",
+  "新建任务的实例编号预约已失效": "The create job's instance number reservation is no longer valid",
   "新建初始化已取消，但关机未确认：%s": "Create initial setup was cancelled, but the shutdown is unconfirmed: %s",
   "新建初始化已取消，已关机": "Create initial setup cancelled; shut down",
   "新建初始化已被关机打断": "Create initial setup was interrupted by a shutdown",
