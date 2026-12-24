@@ -191,13 +191,7 @@ func (m *Service) importFromInstance(ctx context.Context, target int, source gam
 	defer lock.Unlock()
 	results = m.importInstanceEach(ctx, src, *dst, plans, progress)
 	if err := contract.CtxErr(ctx); err != nil {
-		for _, r := range results {
-			if r.Incomplete {
-				m.Log.Warnf("导入已取消：%s 没有搬完，目标实例里可能留下了它的一部分", r.Package)
-				return results, errs.Wrap(errs.Canceled, err, fmt.Sprintf("已取消，%s 没有搬完（目标实例里可能留下了它的一部分）", r.Package))
-			}
-		}
-		return results, err
+		return results, m.canceledImport(results, err)
 	}
 	failed := 0
 	for _, r := range results {

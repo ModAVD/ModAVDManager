@@ -94,6 +94,27 @@ func TestAppRootStatusProbesOnlyWhenRelevant(t *testing.T) {
 	}
 }
 
+// blocked covers modavd.toml and the boot that runs; boot_blocked tells them apart: only a boot without KernelSU is
+// not restarted to take grants back.
+func TestAppRootStatusBootBlocked(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	in := nextBootInstance(t, m, CreateRequest{})
+	p := &host.Process{PID: 10, Created: 20}
+	writeTestFile(t, instsettings.Path(in.Dir), "[guest]\nnext_kernelsu = \"off\"\n")
+	if a := m.appRootStatus(t.Context(), in, p, false); !a.Blocked || a.BootBlocked {
+		t.Fatalf("modavd.toml alone: %+v", a)
+	}
+	writeTestFile(t, instsettings.Path(in.Dir), "[guest]\n")
+	m.writeBootRecord(in.Index, bootRecord{QemuPID: p.PID, QemuCreated: p.Created, NextRootOff: true})
+	if a := m.appRootStatus(t.Context(), in, p, false); !a.Blocked || !a.BootBlocked {
+		t.Fatalf("this boot is without KernelSU: %+v", a)
+	}
+	if a := m.appRootStatus(t.Context(), in, nil, false); a.Blocked || a.BootBlocked {
+		t.Fatalf("off: %+v", a)
+	}
+}
+
 // A manual status query asks the guest even when the switch is off and no
 // state is recorded, unlike the periodic poll above. With adb answering
 // normally that gives true or false; a shut-down instance stays unknown.

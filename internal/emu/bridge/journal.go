@@ -63,7 +63,7 @@ func (s *Snapshot) Save(dir string) error {
 }
 
 func UpdateAdvice(i int, logFile string) string {
-	s := fmt.Sprintf("若实例仍在运行，请先正常关机。然后在管理器中打开实例 %d 的「更多操作」，选择「恢复更新前的执行桥」，或运行 modavd bridge %d restore。", i, i)
+	s := fmt.Sprintf("若实例仍在运行，请先正常关机。然后在管理器中打开实例 %d 的设置，点击「执行桥」，恢复更新前的执行桥，或运行 modavd bridge %d restore。", i, i)
 	return bridgeLogAdvice(s, logFile)
 }
 

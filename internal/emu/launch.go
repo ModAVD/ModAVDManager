@@ -182,6 +182,14 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
+	linker := launchWithLinker(inst, settings)
+	if settings.NextLinkerAlias && !linker && spec.Process == engine.LinuxNextProcess {
+		m.Log.Warnf("实例 %d 已跳过 linker64 符号别名，需要 API 37 x86_64 Play 镜像并明确设置 next_kernelsu = \"on\"", i)
+	}
+	translator := translatorPlanOf(ctx)
+	if translator != nil && translator.err != nil {
+		return nil, translator.err
+	}
 	digitalis := launchWithDigitalis(inst, settings)
 	if !digitalis && settings.NextTranslator == "digitalis" && spec.Process == engine.LinuxNextProcess {
 		m.Log.Warnf("实例 %d 未启用 Digitalis，请使用 Google Play 镜像并在 modavd.toml 中显式开启 KernelSU", i)
@@ -191,7 +199,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			return nil, errs.Wrap(errs.NotReady, err, "Digitalis 组件校验失败："+err.Error()).WithAdvice(digitalisAdvice)
 		}
 	}
-	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) || digitalis {
+	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) || digitalis || linker {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
 			return nil, err
@@ -226,8 +234,11 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
 	o.NextDeviceProfile = inst.DeviceProfile()
+	o.NextLinkerAlias = linker
 	if digitalis {
 		o.NextDigitalis = ksu.DigitalisDigest
+	} else if translator != nil && translator.component != nil {
+		o.NextDigitalis = translator.component.Digest
 	}
 	o.NextHostComposerOff = settings.NextHostComposer == "off"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
@@ -238,6 +249,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		span.End("omitted")
 	}
 	o.NextMinitouch = m.nextMinitouchEnabled(modules, settings, ramdisk)
+	o.NextWiFi = m.nextWiFiEnabled(modules, settings, ramdisk)
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
 		return nil, err
@@ -277,6 +289,11 @@ func (m *Manager) nextBalloonEnabled(settings instsettings.Settings, ramdisk str
 // and relabels the primary touchscreen node during post-fs-data.
 func (m *Manager) nextMinitouchEnabled(modules bool, settings instsettings.Settings, ramdisk string) bool {
 	return modules && ramdisk != "" && settings.NextKernelSU != "off" && settings.NextMinitouch == "on"
+}
+
+// Only the Play KernelSU modavd module makes wlan0 from the second NIC.
+func (m *Manager) nextWiFiEnabled(modules bool, settings instsettings.Settings, ramdisk string) bool {
+	return modules && ramdisk != "" && settings.NextKernelSU != "off" && settings.NextWiFi == "on"
 }
 
 func insertLauncherArgs(args []string, extra ...string) []string {

@@ -4,8 +4,8 @@
 // One server manages one root. Every request must carry our own Host (127.0.0.1 or localhost with our port), so a
 // DNS-rebound name never reaches the API; /api/* also needs the login cookie and, unless GET, our own Origin. Long
 // operations (create, start, stop, install, disk-compact) run as jobs and report through the event stream (/api/events). The manager
-// boots instances with their window only and has no restart: headless boots, and switching between the two, are not
-// its to do (the CLI boots headless; a running instance is never switched).
+// boots instances with their window, or without one when the request says so (headless), and has no restart; how a
+// running instance runs is never switched, except that one running in the background can get its window (zoom.go).
 //
 // Lifetime: the server exits once its window is gone (the browser app process it started exited, or no event stream has
 // been connected for IdleExit) and the running jobs are done. With the tray icon (Options.Tray, bosskey.go) it stays
@@ -30,10 +30,10 @@ import (
 	"syscall"
 	"time"
 
-	"modavd/internal/bootscreen"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/phone"
 	"modavd/internal/root"
 	"modavd/internal/update"
 )
@@ -110,6 +110,7 @@ type Options struct {
 	launch         func(url string) (*Window, error)
 	removeOld      func(log *logx.Logger) // removeOldEdgeProfiles on AppDataDir
 	proxyEvery     time.Duration
+	phone          func(*phone.Options)
 }
 
 const (
@@ -142,12 +143,15 @@ type server struct {
 	dev        bool
 	files      map[string]*staticFile
 	openPath   func(path string) error
+	firewall   func() error // opens the settings of Windows Firewall
 	frame      func(rootDir, serial string, format uint32, reuse func(sharedFrame) bool) (sharedFrame, error)
 	launch     func(url string) (*Window, error)
 	removeOld  func(log *logx.Logger)
 	mux        *http.ServeMux
 
 	readDisplayRotation func(context.Context, int, string, func(displayRotation))
+	picturesDir         func() (dir, why string) // the user's Pictures folder; "" and why when there is none
+	downloadsDir        func() (dir, why string) // the user's Downloads folder, the same way
 
 	pollEvery, pingEvery, exitEvery, idleExit, closeGrace, stopWait, proxyEvery time.Duration
 
@@ -166,6 +170,17 @@ type server struct {
 	check checkCache
 	upd   *updatePanel // update.go
 	marks *proxyMarks  // proxy.go
+	apps  appReads     // apps.go
+
+	// the phone port (phone.go, internal/phone)
+	phone       *phone.Server
+	phoneThumbs phoneThumbs
+	phoneList   sync.Mutex // one listing for the phones at a time
+	phoneLogs   phoneLogs
+	phoneSent   struct {
+		sync.Mutex
+		view []byte // the last phone event
+	}
 
 	// 设置 → 更新 (update_apply.go): how we come back, the steps, and the exit the hand-off asks for
 	reopen        *Reopen
@@ -235,14 +250,7 @@ func newServer(opt Options) (*server, error) {
 	if err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "读不出打包的页面文件")
 	}
-	// the boot screen's pictures are the Go package's own files, served beside the page's assets (js/bootview.js)
-	art, err := loadStatic(bootscreen.ArtFS())
-	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "读不出打包的开机画面美术")
-	}
-	for name, f := range art {
-		files["assets/boot/"+name] = f
-	}
+
 	idle := opt.IdleExit
 	if idle == 0 {
 		idle = defaultIdleExit
@@ -258,6 +266,7 @@ func newServer(opt Options) (*server, error) {
 		dev:        opt.Dev,
 		files:      files,
 		openPath:   opt.openPath,
+		firewall:   openFirewall,
 		launch:     opt.launch,
 		removeOld:  opt.removeOld,
 		pollEvery:  pollInterval,
@@ -274,6 +283,8 @@ func newServer(opt Options) (*server, error) {
 		managerWindows:      func(toggle bool) (bool, error) { return changeManagerWindows(opt.Root.Dir, toggle) },
 		closeWindow:         func() error { return closeManagerWindows(opt.Root.Dir) },
 		readDisplayRotation: watchDisplayRotation,
+		picturesDir:         emu.PicturesDir,
+		downloadsDir:        emu.DownloadsDir,
 	}
 	if s.openPath == nil {
 		s.openPath = shellOpen
@@ -343,6 +354,9 @@ func newServer(opt Options) (*server, error) {
 	s.mgr = newBackend(lg.Tee(s.eventLogSink("")))
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.jobCtx, s.jobCancel = context.WithCancel(context.Background())
+	if s.phone, err = newPhone(s, opt.phone); err != nil {
+		return nil, errs.Wrap(errs.Internal, err, "读不出打包的手机页面")
+	}
 	s.routes()
 	return s, nil
 }
@@ -356,6 +370,7 @@ func Run(ctx context.Context, opt Options) error {
 	}
 	defer s.cancel()
 	defer s.jobCancel()
+	defer s.phone.Close()
 
 	addr := opt.Addr
 	if addr == "" {
@@ -394,6 +409,7 @@ func Run(ctx context.Context, opt Options) error {
 	}()
 	go s.pollLoop()
 	go s.proxyLoop()
+	s.phone.Start()
 	cleanUploads(s.log)
 
 	base := s.base
@@ -407,7 +423,7 @@ func Run(ctx context.Context, opt Options) error {
 		if opt.Start.Launch != "" {
 			launch = &opt.Start.Launch
 		}
-		if _, err := s.startInstanceJob(opt.Start.Index, launch, false); err != nil {
+		if _, err := s.startInstanceJob(opt.Start.Index, launch, false, false); err != nil {
 			s.log.Errorf("按命令行要求开实例 %d，管理器没有受理: %v", opt.Start.Index, err)
 			startErr = &StartRefusedError{Index: opt.Start.Index, Err: err}
 		}
@@ -434,6 +450,7 @@ func Run(ctx context.Context, opt Options) error {
 	if startErr == nil {
 		s.waitForExit(ctx, w)
 	}
+	s.phone.Close()
 	s.closeManagerWindowForExit()
 	s.stopTray()
 
@@ -520,7 +537,8 @@ func (s *server) closeManagerWindowForExit() {
 // idleExit. A page that connects again while jobs finish keeps the manager running.
 //
 // With the tray icon (bosskey.go) a gone window does not end the manager: it stays in the tray until 退出 in the
-// icon's menu, which then ends it once no job runs, whether or not a page is still open.
+// icon's menu, which then ends it once no job runs, whether or not a page is still open. While 手机访问 is on a gone window
+// does not end it either.
 func (s *server) waitForExit(ctx context.Context, w *Window) {
 	var edgeDone <-chan struct{}
 	if w != nil && (w.Edge || w.Wails) {
@@ -572,7 +590,8 @@ func (s *server) waitForExit(ctx context.Context, w *Window) {
 		case <-tick.C:
 		}
 		if !exitAsked {
-			if resident {
+			// while phones may connect there is nothing to be idle about, also without the tray icon
+			if resident || s.phone.On() {
 				continue
 			}
 			clients, idle := s.hub.idle()

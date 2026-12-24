@@ -199,7 +199,7 @@ func (r *Result) add(byIndex map[int]*Instance, path string, n uint64, isDataDis
 	case root.ComponentsDir, root.GuestPatchDir, "tools", "modavd.exe", "modavd.app", "modavd":
 		r.ComponentsBytes += n
 		return
-	case root.ShaderCacheDir, "downloads", ".update":
+	case root.ShaderCacheDir, root.AppIconsDir, "downloads", ".update":
 		r.CacheBytes += n
 		return
 	case root.LogsDir:

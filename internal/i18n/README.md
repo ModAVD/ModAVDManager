@@ -38,7 +38,7 @@ go test ./internal/i18n -run TestCatalog -update -prune   # 同时删掉源码�
 | 根目录 | root folder |
 | 管理器 | manager |
 | 命令行 | command line, CLI |
-| 组件 / 补全组件 | components / Fetch components |
+| 组件 / 下载组件（管理器的按钮） / 补全组件（命令行） | components / Download (the manager's button) / fetch components (command line) |
 | 数据盘 / 自动扩盘 | data disk / automatic size |
 | 无头 | headless |
 | 老板键 | boss key |
@@ -50,7 +50,7 @@ go test ./internal/i18n -run TestCatalog -update -prune   # 同时删掉源码�
 | Mirror 酱 | MirrorChyan |
 | 客体 / 宿主 | guest / host |
 | 首次初始化 | initial setup |
-| 更多操作 | More actions |
+| 更多 | More |
 | 设置 | Settings |
 | 检查更新 / 更新 | Check for updates / Update |
 | 打开管理器 / 退出 | Open manager / Exit |

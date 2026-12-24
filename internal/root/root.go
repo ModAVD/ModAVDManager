@@ -12,7 +12,7 @@
 //	  sdk\system-images\android-34\google_apis\x86_64\
 //	  avd\mas_<i>.ini, avd\mas_<i>.avd\config.ini
 //	  components\                      optional APKs installed into the guest (light launcher, host IME)
-//	  logs\  shader-cache\  guest-patches\
+//	  logs\  shader-cache\  guest-patches\  app-icons\
 //	  mas-avd.json                     metadata: components, per-instance options, ports, sdkRoot
 //	  tools\modavd.exe                 this program
 //
@@ -227,6 +227,7 @@ const (
 	LogsDir             = "logs"
 	ShaderCacheDir      = "shader-cache"
 	GuestPatchDir       = "guest-patches"
+	AppIconsDir         = "app-icons" // the apps of the instances, with their icons (package appicons); a cache
 	ManifestFile        = "modavd-manifest.json"
 	SystemImageDir      = `system-images\android-34\google_apis\x86_64`
 	MacOSSystemImageDir = "system-images/android-35/google_apis/arm64-v8a"
@@ -384,6 +385,7 @@ func (r *Root) LogsDir() string        { return filepath.Join(r.Dir, LogsDir) }
 func (r *Root) ShaderCacheDir() string { return filepath.Join(r.Dir, ShaderCacheDir) }
 func (r *Root) GuestPatchDir() string  { return filepath.Join(r.Dir, GuestPatchDir) }
 func (r *Root) ComponentsDir() string  { return filepath.Join(r.Dir, ComponentsDir) }
+func (r *Root) AppIconsDir() string    { return filepath.Join(r.Dir, AppIconsDir) }
 func (r *Root) MetadataPath() string   { return filepath.Join(r.Dir, MetadataFile) }
 func (r *Root) ImeAPK() string         { return filepath.Join(r.ComponentsDir(), ImeAPKName) }
 func (r *Root) InstallerAPK() string   { return filepath.Join(r.ComponentsDir(), InstallerAPKName) }
@@ -788,6 +790,21 @@ func (r *Root) LockInstanceConfig(i int) (*InstanceLock, error) {
 	return &InstanceLock{l: l}, nil
 }
 
+// LockAppIcons serializes, between modavd processes and goroutines, every change of <root>\app-icons: a picture
+// is written before the list that names it, so whoever removes unnamed pictures must not run in between. The folder
+// must exist. errs.Busy when another holder keeps it for configLockWait; unlock is nil then.
+func (r *Root) LockAppIcons() (unlock func(), err error) {
+	path := filepath.Join(r.AppIconsDir(), ".lock")
+	l, ok, err := lockFile(path, configLockWait)
+	if err != nil {
+		return nil, errs.Wrap(errs.Internal, err, "应用图标的锁文件打不开: "+path)
+	}
+	if !ok {
+		return nil, errs.New(errs.Busy, "应用图标正被另一个 modavd 改写")
+	}
+	return l.unlock, nil
+}
+
 // AdbServerPort is mas-avd.json adbServerPort when valid (an integer 1024-65535, not 5037, not an instance port),
 // else DefaultAdbServerPort. Same rule as AUTO-MAS adb_server_port.
 func (r *Root) AdbServerPort() int {
@@ -917,11 +934,11 @@ var OwnPackages = []string{LauncherPackage, LegacyLauncherPackage, HostImePackag
 // Advice for missing components (AUTO-MAS FETCH_COMPONENTS_ADVICE / PACKAGE_ADVICE; "回来点「检查」" is AUTO-MAS's
 // button, here it is the check command).
 const (
-	FetchComponentsAdvice = "在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
+	FetchComponentsAdvice = "在管理器的「组件」里点「下载组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
 		"从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次"
 	// WindowsFetchComponentsAdvice is the same advice on Windows, where components fetch only brings adb and the
 	// Android 17 image (the Android 14 image is no longer downloaded).
-	WindowsFetchComponentsAdvice = "在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
+	WindowsFetchComponentsAdvice = "在管理器的「组件」里点「下载组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
 		"从官方渠道下载 adb 和 Android 17 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次"
 	PackageAdvice = "模拟器要用 ModAVD 的发布包：从 https://github.com/ModAVD/ModAVD/releases 下载 " +
 		"ModAVD-<版本>-win-x64.zip，整个解压到这个目录"

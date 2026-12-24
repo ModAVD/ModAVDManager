@@ -18,6 +18,7 @@ func TestQemuCoresCommandLine(t *testing.T) {
 		{[]string{"qemu.exe", "-cores", "x"}, 6},
 		{[]string{"qemu.exe", "-cores", "0"}, 6},
 		{[]string{"qemu.exe", "-cores"}, 6},
+		{[]string{"qemu-system-x86_64.exe", "-name", "mas_3,debug-threads=on", "-smp", "8", "-cpu", "SandyBridge"}, 8},
 	} {
 		if got := qemuCores(nil, host.Process{}, c.cmdline, nil, root.PortPlan{}, 6, nil); got != c.want {
 			t.Errorf("%v: %d, want %d", c.cmdline, got, c.want)

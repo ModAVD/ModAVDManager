@@ -632,6 +632,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 		{"balloon off", "8", fix, "", false},
 		{"minitouch", "11", fix, "/modavd.zip", true},
 		{"minitouch on v8", "8", fix, "/modavd.zip", true},
+		{"wifi on v8", "8", fix, "/modavd.zip", true},
 		{"profile v11 defer", "11", fix, "/modavd.zip", true},
 		{"profile v11 stage", "11", fix, "", false},
 		{"profile v8 upgrades", "8", fix, "", false},
@@ -659,7 +660,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			f := &nextBootFake{}
-			if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" ||
+			if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" || tc.name == "wifi on v8" ||
 				tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 				markNextBalloonSupported(t, m)
 			}
@@ -671,7 +672,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
 					fmt.Fprintln(out, "installed\nprintk=7")
-					if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" ||
+					if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" || tc.name == "wifi on v8" ||
 						tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 						fakeModuleProbe(out, orig, fix, tc.version)
 					} else if tc.version != "" {
@@ -693,10 +694,12 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 			settings := instsettings.Defaults()
 			if tc.name == "balloon off" || tc.name == "profile v8 upgrades" {
 				settings.NextBalloon = "off"
-				settings.NextMinitouch = "off"
+				settings.NextMinitouch, settings.NextWiFi = "off", "off"
 			} else if tc.name == "minitouch on v8" {
 				settings.NextBalloon = "off"
-				settings.NextMinitouch = "on"
+				settings.NextMinitouch, settings.NextWiFi = "on", "off"
+			} else if tc.name == "wifi on v8" {
+				settings.NextBalloon, settings.NextMinitouch = "off", "off"
 			}
 			got, err := m.afterBoot(ctx, in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 			if tc.name == "balloon off" {
@@ -6597,7 +6600,11 @@ func TestNextPlayLaunchArgs(t *testing.T) {
 	for _, path := range []string{"", `C:\test folder\rd.img`} {
 		o.NextRamdisk = path
 		got, err := launchArgsFor(engine.Next, inst, 20030, 6144, o)
-		want := slices.Insert(slices.Clone(baseline), 10, "-append", "sysctl.vm.dirty_expire_centisecs=200 sysctl.vm.dirty_writeback_centisecs=100")
+		want := slices.Clone(baseline)
+		if want[10] != "-append" {
+			t.Fatalf("baseline: %q", want)
+		}
+		want[11] = "sysctl.vm.dirty_expire_centisecs=200 sysctl.vm.dirty_writeback_centisecs=100 " + want[11]
 		if path != "" {
 			want = slices.Insert(want, 12, "-ramdisk", path)
 		}
@@ -7999,6 +8006,42 @@ func (m *Manager) windowProgramEnv(i int) ([]string, error) {
 }
 
 // ==================== window_test.go ====================
+// TestRaiseWindow: the window that was shown is brought to the front, by the process it belongs to; there is nothing to
+// raise without one, and a window that cannot be raised is still shown.
+func TestRaiseWindow(t *testing.T) {
+	m := New(managerTestRoot(t, 1), nil)
+	logs := &logx.Collector{}
+	m.Log = logx.New(logs.Sink())
+	scan, set, raise := qemuScan, setEmulatorWindowsVisible, raiseWindow
+	t.Cleanup(func() { qemuScan, setEmulatorWindowsVisible, raiseWindow = scan, set, raise })
+	qemuScan = func([]int) map[int]win.Process { return map[int]win.Process{1: {PID: 4242}} }
+	windows := 2
+	setEmulatorWindowsVisible = func(uint32, bool) (int, error) { return windows, nil }
+	var raised []uint32
+	var raiseErr error
+	raiseWindow = func(pid uint32, program bool) (bool, error) {
+		if program {
+			t.Error("a classic instance has no window program")
+		}
+		raised = append(raised, pid)
+		return raiseErr == nil, raiseErr
+	}
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 2 || !slices.Equal(raised, []uint32{4242}) {
+		t.Fatalf("%+v %v, raised %v", res, err, raised)
+	}
+	raiseErr = errors.New("test raise failed")
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 2 || len(logs.Messages()) == 0 {
+		t.Fatalf("%+v %v, log %q", res, err, logs.Messages())
+	}
+	windows, raised = 0, nil
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 0 || len(raised) != 0 {
+		t.Fatalf("headless: %+v %v, raised %v", res, err, raised)
+	}
+	if _, err := m.RaiseWindow(context.Background(), 11); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("index 11: %v", err)
+	}
+}
+
 // An instance whose qemu does not run has no window to show or hide: zero windows, no error, no warning (scripts call
 // this every round); the running check is the Manager's own process scan.
 func TestSetWindowVisibleNotRunning(t *testing.T) {

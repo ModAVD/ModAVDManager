@@ -1,0 +1,160 @@
+/* The colours of the phone page: the same values as the desktop page's internal/ui/web/tokens.css, copied because the
+   phone's port serves nothing of the desktop page. scripts/test_phone_page.mjs keeps the two the same: change them there
+   first, then here.
+
+   Dark follows the phone. data-theme="dark" on a part of the page (the buttons beside a picture, on black) makes only that
+   part dark. */
+:root {
+  color-scheme: light;
+  --font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --font-num: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+
+  --ease: cubic-bezier(.22, .8, .24, 1);
+  --t: .16s;
+  --move: .32s;
+
+  /* the ground, what lies on it, and what is pressed into that */
+  --desk: #EAE4DF;
+  --tile: #FFFFFF;
+  --panel: #FCFAF8;
+  --well: #F3EEEA;
+  --well-2: #E9E1DB;
+  --seg-on: #FFFFFF;
+  --press: rgba(62, 34, 24, .11);
+  --line: rgba(62, 34, 24, .11);
+  --line-2: rgba(62, 34, 24, .2);
+  --ink: #2A1B16;
+  --ink-2: #66524A;
+  --ink-3: #76625A;
+  --dock: #40261E;
+  --dock-on: #FFF6F0;
+
+  --coral: #D6412D;
+  --coral-hover: #C03622;
+  --on-coral: #FFFFFF;
+  --coral-tint: #FCE9E4;
+  --coral-tint-2: #F9D9D1;
+  --coral-ink: #AE321F;
+  --glow: #FF6B55;
+
+  --alarm: #B5102E;
+  --on-alarm: #FFFFFF;
+  --ok-dot: #35A169;
+  --warn-dot: #D9962A;
+
+  /* the picture of an instance that is not running: the mountains of the app icon (js/land.js) */
+  --sky-1: #F6F1ED;
+  --sky-2: #E8DDD5;
+  --ridge-1: #DDD0C7;
+  --ridge-2: #CFBFB4;
+  --peak: #BCAA9E;
+  --peak-2: #AD998C;
+  --sun: #FFFFFF;
+  --sun-ink: #66524A;
+  --lit-1: #F2644F;
+  --lit-2: #D94A37;
+  --lit-sky: #FFE3D6;
+
+  --screen: #120D0B;
+  --shadow-1: 0 1px 2px rgba(60, 32, 22, .07), 0 6px 18px -10px rgba(60, 32, 22, .22);
+  --shadow-2: 0 2px 6px rgba(60, 32, 22, .08), 0 18px 40px -16px rgba(60, 32, 22, .34);
+  --shadow-3: 0 6px 20px rgba(60, 32, 22, .14), 0 30px 70px -20px rgba(60, 32, 22, .42);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --desk: #15110F;
+    --tile: #231C19;
+    --panel: #1D1715;
+    --well: #2C2420;
+    --well-2: #372D28;
+    --seg-on: #4A3D36;
+    --press: rgba(255, 233, 219, .12);
+    --line: rgba(255, 233, 219, .1);
+    --line-2: rgba(255, 233, 219, .2);
+    --ink: #F7EEE8;
+    --ink-2: #CDBCB1;
+    --ink-3: #A39187;
+    --dock: #3A2E29;
+    --dock-on: #F7EEE8;
+
+    --coral: #FF7C69;
+    --coral-hover: #FF9282;
+    --on-coral: #2B0F09;
+    --coral-tint: rgba(255, 124, 105, .15);
+    --coral-tint-2: rgba(255, 124, 105, .25);
+    --coral-ink: #FF9D8E;
+    --glow: #FF7C69;
+
+    --alarm: #FF6C86;
+    --on-alarm: #2D0710;
+    --ok-dot: #4FB883;
+    --warn-dot: #E0A33F;
+
+    --sky-1: #2B2220;
+    --sky-2: #1F1816;
+    --ridge-1: #352A26;
+    --ridge-2: #40332E;
+    --peak: #524239;
+    --peak-2: #46382F;
+    --sun: #3B302B;
+    --sun-ink: #E9DAD0;
+    --lit-1: #FF7461;
+    --lit-2: #D14A38;
+    --lit-sky: #4A2A22;
+
+    --screen: #0B0807;
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, .4), inset 0 0 0 1px rgba(255, 233, 219, .05);
+    --shadow-2: 0 2px 8px rgba(0, 0, 0, .4), 0 20px 44px -14px rgba(0, 0, 0, .7), inset 0 0 0 1px rgba(255, 233, 219, .08);
+    --shadow-3: 0 8px 26px rgba(0, 0, 0, .5), 0 34px 80px -18px rgba(0, 0, 0, .8), inset 0 0 0 1px rgba(255, 233, 219, .09);
+  }
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --desk: #15110F;
+  --tile: #231C19;
+  --panel: #1D1715;
+  --well: #2C2420;
+  --well-2: #372D28;
+  --seg-on: #4A3D36;
+  --press: rgba(255, 233, 219, .12);
+  --line: rgba(255, 233, 219, .1);
+  --line-2: rgba(255, 233, 219, .2);
+  --ink: #F7EEE8;
+  --ink-2: #CDBCB1;
+  --ink-3: #A39187;
+  --dock: #3A2E29;
+  --dock-on: #F7EEE8;
+
+  --coral: #FF7C69;
+  --coral-hover: #FF9282;
+  --on-coral: #2B0F09;
+  --coral-tint: rgba(255, 124, 105, .15);
+  --coral-tint-2: rgba(255, 124, 105, .25);
+  --coral-ink: #FF9D8E;
+  --glow: #FF7C69;
+
+  --alarm: #FF6C86;
+  --on-alarm: #2D0710;
+  --ok-dot: #4FB883;
+  --warn-dot: #E0A33F;
+
+  --sky-1: #2B2220;
+  --sky-2: #1F1816;
+  --ridge-1: #352A26;
+  --ridge-2: #40332E;
+  --peak: #524239;
+  --peak-2: #46382F;
+  --sun: #3B302B;
+  --sun-ink: #E9DAD0;
+  --lit-1: #FF7461;
+  --lit-2: #D14A38;
+  --lit-sky: #4A2A22;
+
+  --screen: #0B0807;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .4), inset 0 0 0 1px rgba(255, 233, 219, .05);
+  --shadow-2: 0 2px 8px rgba(0, 0, 0, .4), 0 20px 44px -14px rgba(0, 0, 0, .7), inset 0 0 0 1px rgba(255, 233, 219, .08);
+  --shadow-3: 0 8px 26px rgba(0, 0, 0, .5), 0 34px 80px -18px rgba(0, 0, 0, .8), inset 0 0 0 1px rgba(255, 233, 219, .09);
+}

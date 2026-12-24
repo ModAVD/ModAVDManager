@@ -46,30 +46,30 @@ func TestMarkOf(t *testing.T) {
 		probed bool
 	}{
 		{"working", on(ok), true, nil, "ok", "已生效：2 个应用（1 个还没装）→ socks5://10.0.2.2:7890", false},
-		{"no UDP", on(with(func(s *appproxy.Status) { s.Server.UDP = "unsupported" })), true, nil, "ok", "（UDP 不通）", false},
+		{"no UDP", on(with(func(s *appproxy.Status) { s.Server.UDP = "unsupported" })), true, nil, "ok", "（不支持 UDP）", false},
 		{"not running", on(nil), false, nil, "", "", false},
 		{"off", on(ok, func(r *emu.AppProxyResult) { r.Enabled = false }), true, nil, "", "", false},
 		{"empty list", on(nil, func(r *emu.AppProxyResult) { r.Apps = []string{} }), true, nil, "", "", false},
 		{"booting", on(nil, func(r *emu.AppProxyResult) { r.Applied = "booting" }), true, nil, "", "", false},
 		{"apply failed", on(nil, func(r *emu.AppProxyResult) { r.Applied, r.Error = "failed", "没有 su" }), true, nil, "err",
-			"没生效：没有 su", false},
+			"设置未生效：没有 su", false},
 		{"no daemon", on(nil, func(r *emu.AppProxyResult) { r.Notes = []string{"实例 3 里的程序不一样"} }), true, nil, "err",
-			"名单里的应用现在直连（实例 3 里的程序不一样）", false},
+			"未运行，名单中的应用正在直接联网（实例 3 里的程序不一样）", false},
 		{"guest not answering", on(nil, func(r *emu.AppProxyResult) { r.GuestError = "客体程序没有正常回答" }), true, nil, "warn",
-			"问不到客体里的状态：客体程序没有正常回答", false},
+			"无法读取状态：客体程序没有正常回答", false},
 		{"stopped, rules left", on(with(func(s *appproxy.Status) { s.Running, s.Rules = false, appproxy.RulesPartial })), true,
-			nil, "err", "规则还在：名单里的应用现在断网", false},
+			nil, "err", "已意外停止，名单中的应用无法联网", false},
 		{"stopped", on(with(func(s *appproxy.Status) { s.Running, s.Rules, s.Error = false, appproxy.RulesOff, "端口被占" })),
-			true, nil, "err", "没在运行：名单里的应用现在直连（端口被占）", false},
+			true, nil, "err", "未运行，名单中的应用正在直接联网（端口被占）", false},
 		{"rules failed", on(with(func(s *appproxy.Status) { s.Rules, s.RulesError = appproxy.RulesFailed, "没有 iptables" })),
-			true, nil, "err", "规则挂不上：没有 iptables", false},
-		{"rules partial", on(with(func(s *appproxy.Status) { s.Rules = appproxy.RulesPartial })), true, nil, "warn", "正在补上",
+			true, nil, "err", "规则添加失败，名单中的应用正在直接联网：没有 iptables", false},
+		{"rules partial", on(with(func(s *appproxy.Status) { s.Rules = appproxy.RulesPartial })), true, nil, "warn", "部分规则缺失，正在恢复",
 			false},
 		{"last connection failed, the proxy answers",
 			on(with(func(s *appproxy.Status) { s.Server.TCP, s.Server.LastError = "failed", "超时" })), true, nil, "warn",
-			"最近一次经代理的连接没成功：超时", true},
+			"最近一次通过代理的连接失败：超时", true},
 		{"the proxy is down", on(with(func(s *appproxy.Status) { s.Server.TCP = "failed" })), true, down, "err",
-			"代理连不上（名单里的应用现在断网）：连不上 127.0.0.1:7890", true},
+			"无法连接代理，名单中的应用无法联网：连不上 127.0.0.1:7890", true},
 	} {
 		probed := false
 		m := markOf(c.res, c.online, func() error { probed = true; return c.probe })
@@ -81,6 +81,8 @@ func TestMarkOf(t *testing.T) {
 			t.Errorf("%s: no mark", c.name)
 		case m.Tone != c.tone || !strings.Contains(m.Text, c.text) || m.Index != 3:
 			t.Errorf("%s: %+v, want %s %q", c.name, m, c.tone, c.text)
+		case m.Unreachable != (c.probe != nil):
+			t.Errorf("%s: unreachable %v", c.name, m.Unreachable)
 		}
 		if probed != c.probed {
 			t.Errorf("%s: probed %v", c.name, probed)
@@ -455,7 +457,7 @@ func TestE25R2PendingMarkEvenWhenSavedOff(t *testing.T) {
 			t.Fatal("stopped observing a saved Next proxy")
 		}
 		m := markOf(res, true, func() error { t.Fatal("should not probe"); return nil })
-		if m == nil || m.Tone != "info" || !strings.Contains(m.Text, "下次冷启动") || markOf(res, false, nil) != nil {
+		if m == nil || m.Tone != "info" || !strings.Contains(m.Text, "下次开机") || markOf(res, false, nil) != nil {
 			t.Fatalf("mark %+v", m)
 		}
 	}

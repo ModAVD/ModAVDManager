@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/host"
+	"modavd/internal/logx"
 	"modavd/internal/root"
 )
 
@@ -101,17 +103,49 @@ func (c *collector) managerLogFiles() error {
 			}
 			continue
 		}
+		if strings.HasPrefix(f.name, "modavd-ui.log") {
+			c.copyTailBy(copyWithoutPrivate, f.what+"（"+f.name+"）", src, dst, managerLogTailBytes)
+			continue
+		}
 		c.copyTail(f.what+"（"+f.name+"）", src, dst, managerLogTailBytes)
 	}
 	return nil
 }
 
+// copyWithoutPrivate is copyShared for the manager's log without what stays on this computer: the names and addresses
+// of the phones that connected (logx.Private). The report's folder never holds the uncleaned text.
+func copyWithoutPrivate(src, dst string, tail int64) (int64, error) {
+	in, err := root.OpenShared(src)
+	if err != nil {
+		return 0, err
+	}
+	defer in.Close()
+	fi, err := in.Stat()
+	if err != nil {
+		return 0, err
+	}
+	start := max(0, fi.Size()-tail)
+	data, err := io.ReadAll(io.NewSectionReader(in, start, fi.Size()-start))
+	if err != nil {
+		return 0, err
+	}
+	data = logx.StripPrivate(data, start > 0)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return 0, err
+	}
+	return int64(len(data)), os.WriteFile(dst, data, 0o600)
+}
+
 // copyTail copies the last tail bytes of src to dst and says how much in one line.
 func (c *collector) copyTail(label, src, dst string, tail int64) {
+	c.copyTailBy(copyShared, label, src, dst, tail)
+}
+
+func (c *collector) copyTailBy(copy func(src, dst string, tail int64) (int64, error), label, src, dst string, tail int64) {
 	n, err := trueLength(src)
 	var got int64
 	if err == nil {
-		got, err = copyShared(src, dst, tail)
+		got, err = copy(src, dst, tail)
 	}
 	switch {
 	case err != nil:

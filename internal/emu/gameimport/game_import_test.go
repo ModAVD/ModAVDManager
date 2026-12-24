@@ -457,3 +457,24 @@ func TestImportEachChecksBeforeEveryLaterGame(t *testing.T) {
 		})
 	}
 }
+
+// A cancel that comes when a game has just been imported does not take it out of the results.
+func TestImportEachKeepsAGameDoneBeforeTheCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	saved := importGameFunc
+	t.Cleanup(func() { importGameFunc = saved })
+	importGameFunc = func(_ context.Context, _, _ importDevice, g ImportGame, _ func(Progress)) (GameImportResult, error) {
+		cancel()
+		return GameImportResult{Package: g.Package}, nil
+	}
+	guest := &scriptedGuest{reply: func(string) (string, error) { return "NAME\ninit\nexit:0\n", nil }}
+	m := &Service{Log: logx.Nop()}
+	results, err := m.importEach(ctx, guest.device(), guest.device(), []ImportGame{{Package: "example.one"}, {Package: "example.two"}}, nil)
+	if errs.CodeOf(err) != errs.Canceled || strings.Contains(err.Error(), "没有搬完") {
+		t.Fatalf("err %v", err)
+	}
+	if len(results) != 1 || results[0].Package != "example.one" || results[0].Incomplete || results[0].Error != "" {
+		t.Fatalf("results %+v", results)
+	}
+}

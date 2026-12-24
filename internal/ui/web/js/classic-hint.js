@@ -38,8 +38,8 @@ function openMigrationImport(openGameImport) {
   if (!online.length) {
     openDialog({
       title: t('导入游戏'),
-      sub: next.length ? t('请先开机一台安卓 17 实例，再从它的「更多操作」里导入游戏。')
-        : t('请先新建并开机一台安卓 17 实例，再从它的「更多操作」里导入游戏。'),
+      sub: next.length ? t('请先开机一台安卓 17 实例，再从它的设置中导入游戏。')
+        : t('请先新建并开机一台安卓 17 实例，再从它的设置中导入游戏。'),
     });
     return;
   }

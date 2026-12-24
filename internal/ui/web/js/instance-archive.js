@@ -16,7 +16,7 @@ export function openInstanceArchive(i = null) {
   const error = h('div', { class: 'form-error', hidden: true, role: 'alert' });
   const submit = btn('btn btn-primary', exporting ? t('导出实例') : t('导入实例'), null, { type: 'submit' });
   const choose = window.modavdChooseInstanceArchive;
-  const pick = choose && btn('btn btn-secondary', exporting ? t('另存为…') : t('选择文件…'), async () => {
+  const pick = choose && btn('btn btn-secondary', exporting ? t('另存为…') : t('选择备份文件…'), async () => {
     pick.disabled = true;
     error.hidden = true;
     try {

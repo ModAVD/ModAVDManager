@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -111,7 +112,7 @@ func TestSuggestAppProxy(t *testing.T) {
 	noHostProxy(t)
 	t.Setenv("ALL_PROXY", fmt.Sprintf("socks5://user:pw@127.0.0.1:%d", socks.Addr().Port()))
 	r, err := SuggestAppProxy(ctx)
-	if err != nil || r.Server != fmt.Sprintf("socks5://10.0.2.2:%d", socks.Addr().Port()) || len(r.Notes) != 2 ||
+	if err != nil || r.Server != fmt.Sprintf("socks5://10.0.2.2:%d", socks.Addr().Port()) || len(r.Notes) != 2 || !r.AuthDropped ||
 		!strings.Contains(r.Notes[0], "ALL_PROXY") || !strings.Contains(r.Notes[0], "账号密码") || !strings.Contains(r.Notes[1], "10.0.2.2") {
 		t.Fatalf("ALL_PROXY: %+v %v", r, err)
 	}
@@ -119,8 +120,43 @@ func TestSuggestAppProxy(t *testing.T) {
 	dead := deadPort(t)
 	t.Setenv("HTTP_PROXY", fmt.Sprintf("http://127.0.0.1:%d", dead))
 	r, err = SuggestAppProxy(ctx)
-	if err != nil || r.Server != fmt.Sprintf("http://10.0.2.2:%d", dead) || !strings.Contains(r.Notes[0], "现在连不上") {
+	if err != nil || r.Server != fmt.Sprintf("http://10.0.2.2:%d", dead) || r.AuthDropped || !strings.Contains(r.Notes[0], "现在连不上") {
 		t.Fatalf("HTTP_PROXY down: %+v %v", r, err)
+	}
+}
+
+// A SOCKS5 proxy that asks for a password is told from one that is not there.
+func TestProxyAuthReason(t *testing.T) {
+	ctx := context.Background()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			var hello [3]byte
+			if _, err := io.ReadFull(c, hello[:]); err == nil {
+				c.Write([]byte{5, 0xff}) // none of the offered methods
+			}
+			c.Close()
+		}
+	}()
+	address := l.Addr().String()
+	reason := func(err error) string { return errs.CodeOf(err) + " " + errs.DetailsOf(err)[errs.Reason] }
+	want := errs.ProxyUnavailable + " proxy_auth"
+	if _, err := ProbeAppProxy(ctx, "socks5://"+address, true); reason(err) != want {
+		t.Errorf("probe: %v (%s)", err, reason(err))
+	}
+	if _, err := withKind(ctx, address); reason(err) != want {
+		t.Errorf("saved without a kind: %v (%s)", err, reason(err))
+	}
+	if _, err := ProbeAppProxy(ctx, fmt.Sprintf("127.0.0.1:%d", deadPort(t)), false); reason(err) != errs.ProxyUnavailable+" " {
+		t.Errorf("nothing there: %v (%s)", err, reason(err))
 	}
 }
 

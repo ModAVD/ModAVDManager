@@ -1060,7 +1060,7 @@ func TestCheckClassicImageOnlyWithAClassicInstance(t *testing.T) {
 		if it.Advice != root.ClassicImageMissing {
 			t.Errorf("advice = %q, want %q", it.Advice, root.ClassicImageMissing)
 		}
-		if strings.Contains(it.Advice, "components fetch") || strings.Contains(it.Advice, "补全组件") {
+		if strings.Contains(it.Advice, "components fetch") || strings.Contains(it.Advice, "下载组件") {
 			t.Errorf("the retired image still offers a download: %q", it.Advice)
 		}
 		si := got.res.SystemImage
@@ -2201,6 +2201,63 @@ func TestCloneRollsBack(t *testing.T) {
 
 }
 
+// A canceled copy whose files somebody has open: for a moment, and it is gone as well; for longer, and the error does not
+// say it was deleted but how to do that, which then works.
+func TestCloneCanceledWhileAFileIsOpen(t *testing.T) {
+	m, _, _ := cloneTestSetup(t)
+	cancelHolding := func(hold func(*os.File)) error {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		held := false
+		_, err := m.Clone(ctx, 0, CloneRequest{Progress: func(p Progress) {
+			if p.Done != 1000 || held {
+				return
+			}
+			f, err := os.Open(filepath.Join(avd.Dir(m.Root, 1), "userdata-qemu.img.qcow2"))
+			if err != nil {
+				t.Error(err)
+			} else {
+				held = true
+				hold(f)
+			}
+			cancel()
+		}})
+		if !held || errs.CodeOf(err) != errs.Canceled {
+			t.Fatalf("held %v: %v", held, err)
+		}
+		return err
+	}
+
+	closed := make(chan struct{})
+	err := cancelHolding(func(f *os.File) {
+		go func() {
+			defer close(closed)
+			time.Sleep(150 * time.Millisecond)
+			f.Close()
+		}()
+	})
+	<-closed
+	nothingOf1(t, m, "open for a moment")
+	if strings.Contains(err.Error(), "没有删掉") {
+		t.Errorf("open for a moment: %v", err)
+	}
+
+	var open *os.File
+	err = cancelHolding(func(f *os.File) { open = f })
+	open.Close()
+	e := errs.As(err)
+	if !strings.Contains(e.Message, "实例 1 的部分文件没有删掉") || !strings.Contains(e.Advice, "modavd delete 1 --yes") {
+		t.Errorf("open all the time: %q, advice %q", e.Message, e.Advice)
+	}
+	if len(provision.Leftovers(m.Root, 1)) == 0 {
+		t.Error("open all the time: nothing left, the case tests nothing")
+	}
+	if _, err := m.Delete(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	nothingOf1(t, m, "deleted afterwards")
+}
 func TestCloneBackings(t *testing.T) {
 	m, fake, src := cloneTestSetup(t)
 	outside := filepath.Join(t.TempDir(), "base.img")
@@ -6494,8 +6551,8 @@ func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !m.instanceInfo(ctx, in, nil, nil).KernelSU {
-		t.Fatal("InstanceInfo.KernelSU should be true after install")
+	if info := m.instanceInfo(ctx, in, nil, nil); !info.KernelSU || !info.KernelSUData {
+		t.Fatal("InstanceInfo.KernelSU and KernelSUData should be true after install")
 	}
 
 	// Uninstall removes ramdisk and clears metadata.
@@ -6507,8 +6564,9 @@ func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
 	if len(kernelSUTestLaunchArgs(t, m, i)) != 0 {
 		t.Fatal("expected no -ramdisk after uninstall")
 	}
-	if m.instanceInfo(ctx, in, nil, nil).KernelSU {
-		t.Fatal("InstanceInfo.KernelSU should be false after uninstall")
+	// what it put into the guest stays without --purge
+	if info := m.instanceInfo(ctx, in, nil, nil); info.KernelSU || !info.KernelSUPartial || !info.KernelSUData {
+		t.Fatal("InstanceInfo after uninstall should have only KernelSU's data")
 	}
 }
 
@@ -6623,12 +6681,20 @@ func TestKernelSURestoresEarlierBootAndPreservesSourceOnFailure(t *testing.T) {
 		}
 		return &StartResult{}, nil
 	}
-	if _, err := m.KernelSU(context.Background(), i, "install", false); errs.CodeOf(err) != errs.LaunchFailed {
-		t.Fatalf("install returned %v", err)
+	_, installErr := m.KernelSU(context.Background(), i, "install", false)
+	if errs.CodeOf(installErr) != errs.LaunchFailed || errs.DetailsOf(installErr)["kernelsu_restored"] != "true" {
+		t.Fatalf("install returned %v %v", installErr, errs.DetailsOf(installErr))
 	}
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != "old" || len(overrides) != 3 || overrides[0] == "" || overrides[0] != overrides[1] || overrides[2] != "" {
 		t.Fatalf("rollback: ramdisk %q, err %v, trial launches %v", got, err, overrides)
+	}
+	// a busy instance ends the install where it is: nothing was put back, and nothing may say so
+	ksuStart = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		return nil, errs.New(errs.Busy, "busy")
+	}
+	if _, err := m.KernelSU(context.Background(), i, "install", false); errs.CodeOf(err) != errs.Busy || errs.DetailsOf(err)["kernelsu_restored"] != "" {
+		t.Fatalf("busy install returned %v %v", err, errs.DetailsOf(err))
 	}
 }
 

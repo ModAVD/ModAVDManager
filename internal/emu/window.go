@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/emu/hostlaunch"
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -34,6 +35,9 @@ func (m *Manager) qemuWindowedOf(i int, p host.Process) (windowed, known bool) {
 
 // setEmulatorWindowsVisible is host.SetEmulatorWindowsVisible; a test replaces it.
 var setEmulatorWindowsVisible = host.SetEmulatorWindowsVisible
+
+// raiseWindow is host.RaiseWindow; a test replaces it.
+var raiseWindow = host.RaiseWindow
 
 // SetWindowVisible shows / hides the window of an instance booted with one (AUTO-MAS setVisible): the main window
 // and the side toolbar get SW_SHOW / SW_HIDE. Hiding does not stop rendering or the screenshot channel (10-04: the
@@ -125,6 +129,34 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 		m.Log.Infof("ModAVD 实例 %d 是无头开机的，没有窗口可显示；要窗口请关机后带窗口重新启动", i)
 	}
 	return res, nil
+}
+
+// RaiseWindow is SetWindowVisible(true) for a user who asks for the window: it also comes to the front. Windows 0 when
+// the instance has none and cannot get one (a headless classic instance) or it has not come up in time.
+func (m *Manager) RaiseWindow(ctx context.Context, i int) (*WindowResult, error) {
+	res, err := m.SetWindowVisible(ctx, i, true)
+	if err != nil || res.Windows == 0 || engine.Next.Runtime().UsesDisplaySession() { // that one has come to the front
+		return res, err
+	}
+	p, ok, err := m.qemuOf(i)
+	if err != nil || !ok {
+		return res, err
+	}
+	pid, _, _ := m.windowTargetOf(i, p)
+	if _, err := raiseWindow(pid, m.managedWindow(i)); err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口没能放到最前: %v", i, err)
+	}
+	return res, nil
+}
+
+// PicturesDir is the current user's Pictures folder, "" and why when there is none. SavePicture writes a new file there.
+func PicturesDir() (dir, why string) { return hostlaunch.PicturesDir() }
+
+// DownloadsDir is the current user's Downloads folder, "" and why when there is none.
+func DownloadsDir() (dir, why string) { return hostlaunch.DownloadsDir() }
+
+func SavePicture(dir, name string, data []byte) (file string, err error) {
+	return hostlaunch.SavePicture(dir, name, data)
 }
 
 // Detach closes only the independent display, leaving its guest online.

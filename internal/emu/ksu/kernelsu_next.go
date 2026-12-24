@@ -48,7 +48,7 @@ func (s Service) NextRamdisk() (string, error) {
 	}
 	advice := NextPackageAdvice
 	if root.CurrentPlatform().Linux() {
-		advice = "请检查 sdk/emulator/engine-next/kernelsu 下的机型组件，或恢复系统默认机型后冷启动"
+		advice = "请检查 sdk/emulator/engine-next/kernelsu 下的组件，或将 next_kernelsu 设为 off 后冷启动"
 	}
 	return "", errs.Wrap(errs.NotReady, err, "准备新引擎 KernelSU 启动镜像失败："+err.Error()).WithAdvice(advice)
 }
@@ -57,9 +57,10 @@ const (
 	NextModuleID = "modavd"
 	// One schema revision for the plain and bridge layouts. A bridge is
 	// distinguished by its pinned partial set and hook hashes, not versionCode.
-	// 11 added the built-in device-profile selector hook; 12 adds the scoped
-	// primary-touchscreen SELinux rule for minitouch.
-	NextModuleVersion        = 12
+	// 11 added the built-in device-profile selector hook; 12 the scoped
+	// primary-touchscreen SELinux rule for minitouch; 13 leaves the Google table
+	// patch unmounted on a Digitalis boot; 14 makes Wi-Fi from the second NIC.
+	NextModuleVersion        = 14
 	nextDeviceProfileVersion = 11
 	NextModuleDir            = "/data/adb/modules/" + NextModuleID
 	NextUpdateDir            = "/data/adb/modules_update/" + NextModuleID
@@ -68,8 +69,9 @@ const (
 
 // Each section returns independently. Check the underlying image as well as
 // the copy: after an image change the host must see the new original.
-const NextPostFS = `#!/system/bin/sh
-MODDIR=${0%/*}
+const NextPostFS = "#!/system/bin/sh\n" + nextLinkerPostFS + NextCPUInfo
+
+const nextLinkerPostFS = `MODDIR=${0%/*}
 
 # linker64
 bind_linker() {
@@ -90,7 +92,7 @@ bind_linker() {
   fi
 }
 bind_linker
-` + NextCPUInfo
+`
 
 // The API 37 Play image (r08) ships two identical records, numbered 0 and 1,
 // at the path libndk_translation.so uses. Classic's template and path differ.
@@ -188,6 +190,7 @@ func NextModuleScripts(rec LinkerAliasRecord, libs []Library, bridge *NextBridge
 	script += strings.ReplaceAll(NextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
 	script += nextDeviceProfileScript()
 	script += NextPrimaryTouch
+	script += NextWiFi
 	if bridge != nil {
 		script += bridge.PostFS()
 	}
@@ -414,7 +417,7 @@ func (s ModuleState) NextBootMatches(r LinkerAliasRecord, libs []Library, servic
 		return false
 	}
 	// Keep the pre-balloon plain-module compatibility for a verified live v8 only
-	// when neither balloon nor a newer module feature (minitouch, device profile)
+	// when neither balloon nor a newer module feature (minitouch, Wi-Fi, device profile)
 	// requires replacing it.
 	if s.Pending == nil && s.Version == "8" {
 		return !supportsBalloon() && !wantMinitouch
@@ -571,7 +574,8 @@ func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mod
 		}
 		return boot, nil
 	}
-	// When next_balloon = "off" and next_minitouch = "off" and no device profile
+	// minitouch also stands for next_wifi, the other hook without a condition of its own.
+	// When next_balloon, next_minitouch and next_wifi are "off" and no device profile
 	// needs a newer hook, keep a healthy v8 module instead of replacing it.
 	wantBalloon := func() bool { return balloon && s.Root.NextBalloonSupported() }
 	wantUpgrade := minitouch || profileUpgrade

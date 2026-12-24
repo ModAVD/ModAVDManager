@@ -33,6 +33,18 @@ func (s Settings) CDK() string { return s.cdk }
 // HasCDK: a CDK is set.
 func (s Settings) HasCDK() bool { return s.cdk != "" }
 
+// Tails are the last four characters of the saved credentials, by which the user tells them apart ("" when there is
+// none, or when it is so short that four characters would give much of it away).
+func (s Settings) Tails() (cdk, githubToken string) { return tail(s.cdk), tail(s.githubToken) }
+
+func tail(secret string) string {
+	r := []rune(secret)
+	if len(r) < 12 {
+		return ""
+	}
+	return string(r[len(r)-4:])
+}
+
 type settingsFile struct {
 	Source      string `json:"source"`
 	CDK         string `json:"cdk,omitempty"` // base64 of the platform-protected blob

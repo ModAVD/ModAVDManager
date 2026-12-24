@@ -1,11 +1,8 @@
 package theme
 
 import (
-	"math"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -141,59 +138,48 @@ func TestFollow(t *testing.T) {
 	}
 }
 
-// The palette is the manager's top bar (app.css): --bg, --text, --line-2, and --hover / --press laid over --bg.
-func TestPaletteMatchesAppCSS(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "ui", "web", "app.css"))
-	if err != nil {
+// The interface colour is kept beside the theme; saving one keeps the other.
+func TestColor(t *testing.T) {
+	dir := usePrefDir(t)
+	if Color() != "" {
+		t.Fatalf("nothing saved: %q", Color())
+	}
+	for _, c := range []string{"sea", "210-180", "#2F6FDE", "", "pine"} {
+		if err := SaveColor(c); err != nil || Color() != c {
+			t.Fatalf("saved %q, read %q, %v", c, Color(), err)
+		}
+	}
+	if p, ok := Saved(); p != System || ok {
+		t.Fatalf("a colour alone is no choice of theme: %q %v", p, ok)
+	}
+	if err := SavePreference(Dark); err != nil || Color() != "pine" || Preference() != Dark {
+		t.Fatalf("theme saved over the colour: %q %q %v", Color(), Preference(), err)
+	}
+	if err := SaveColor("sea"); err != nil || Color() != "sea" || Preference() != Dark {
+		t.Fatalf("colour saved over the theme: %q %q %v", Color(), Preference(), err)
+	}
+	// it goes into the page's <html> tag: nothing that could leave the attribute
+	for _, bad := range []string{"Sea", "deep sea", `sea" onload="x`, "#2f6fde", "#FFF", "1234-5", "-", strings.Repeat("a", 17)} {
+		if SaveColor(bad) == nil {
+			t.Errorf("%q saved", bad)
+		}
+	}
+	path := filepath.Join(dir, "ModAVD", "theme.json")
+	if err := os.WriteFile(path, []byte(`{"theme":"light","color":"\"><script>"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	css := string(b)
-	block := func(selector string) string {
-		at := strings.Index(css, selector+" {")
-		if at < 0 {
-			t.Fatalf("no %s in app.css", selector)
-		}
-		end := strings.Index(css[at:], "}")
-		return css[at : at+end]
+	if Color() != "" || Preference() != Light {
+		t.Fatalf("a file with something else in it: %q %q", Color(), Preference())
 	}
-	vars := func(body string) map[string]string {
-		out := map[string]string{}
-		for _, m := range regexp.MustCompile(`--([\w-]+):\s*([^;]+);`).FindAllStringSubmatch(body, -1) {
-			out[m[1]] = strings.TrimSpace(m[2])
-		}
-		return out
+}
+
+// The emulator's title bar has these colours in its own source (lean-title-bar-logic.cpp palette()), which this repository
+// cannot read: a change here has to come with a change there.
+func TestPaletteIsTheEmulatorsTitleBar(t *testing.T) {
+	if want := (Palette{Background: 0xF6F1EB, Text: 0x34221D, Hover: 0xEDE6E0, Pressed: 0xE7DFD9, Divider: 0xDCCDBF}); LightPalette != want {
+		t.Errorf("light: %06X", LightPalette)
 	}
-	hex := func(s string) uint32 {
-		v, err := strconv.ParseUint(strings.TrimPrefix(s, "#"), 16, 32)
-		if err != nil || len(s) != 7 {
-			t.Fatalf("not #RRGGBB: %q", s)
-		}
-		return uint32(v)
-	}
-	over := func(rgba string, bg uint32) uint32 {
-		m := regexp.MustCompile(`rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)`).FindStringSubmatch(rgba)
-		if m == nil {
-			t.Fatalf("not rgba(): %q", rgba)
-		}
-		a, _ := strconv.ParseFloat(m[4], 64)
-		var out uint32
-		for k := 0; k < 3; k++ {
-			c, _ := strconv.ParseFloat(m[k+1], 64)
-			under := float64(bg >> (16 - 8*k) & 0xFF)
-			out |= uint32(math.Round(c*a+under*(1-a))) << (16 - 8*k)
-		}
-		return out
-	}
-	for _, c := range []struct {
-		selector string
-		pal      Palette
-	}{{":root", LightPalette}, {`:root[data-theme="dark"]`, DarkPalette}} {
-		v := vars(block(c.selector))
-		bg := hex(v["bg"])
-		want := Palette{Background: bg, Text: hex(v["text"]), Hover: over(v["hover"], bg), Pressed: over(v["press"], bg),
-			Divider: hex(v["line-2"])}
-		if c.pal != want {
-			t.Errorf("%s: palette %06X, app.css gives %06X", c.selector, c.pal, want)
-		}
+	if want := (Palette{Background: 0x16110F, Text: 0xF7EADB, Hover: 0x241E1B, Pressed: 0x2D2724, Divider: 0x43362E}); DarkPalette != want {
+		t.Errorf("dark: %06X", DarkPalette)
 	}
 }

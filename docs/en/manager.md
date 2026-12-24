@@ -1,0 +1,198 @@
+# Graphical manager
+
+[简体中文](../zh/manager.md) | **English** · [Back to README](../../README.en.md) · [Documentation](README.md)
+
+The graphical manager runs a local server bound to `127.0.0.1` with all HTML, CSS and JS embedded in the binary. Opening the interface requires no network connection. Phones in the same network can connect only after you turn on [phone access](#phone-access).
+
+## Windows
+
+Double-click `ModAVD.exe` in the package root. The window opens with the following fallback chain:
+
+1. **Wails native window** (preferred; requires WebView2 runtime ≥ `131.0.2903.40`).
+2. **Edge app window** (`msedge --app`, using an isolated profile per root folder).
+3. **Default browser** (if neither option above is available).
+
+> [!TIP]
+> Set `MODAVD_UI_WINDOW=edge` before launching `ModAVD.exe` to skip Wails and open an Edge app window directly.
+
+### Key features
+
+- **Instance cards and actions**: Live screen thumbnails when online, status, and the current step, percentage and time left of creations, boots and other tasks. Android 14 instances are marked “14” after the name. Create, start and shut down instances (**Start** shows the emulator window; no restart). Extra large cards, and large ones with room for it, have a row of apps at the bottom: a click opens one in that instance, starting it first when it is off. The apps you installed are shown until you choose others under **Add**.
+- **Creating an instance**: Click **Create instance** and an empty card appears among the others: enter a name, choose memory and processor, and create it. **All options** opens the rest on the right side of the window: number, frame rate, resolution, orientation, storage size and data encryption. A storage limit can only be raised afterwards, and encryption cannot be changed. Several instances are created one after another, with a number after the name. While components are missing or virtualization is off, the button says **Download** or **Get help** instead.
+- **Instance settings**: Click **⋯** on a card. The settings open on the right side of the window and the cards make room. Click **⋯** again, the close icon at the top right, or press `Esc` to close them; **⋯** of another instance switches to it. What an instance does not support is not shown.
+  - At the top: **Apps**, **Import games**, logs and the folder. Click the name in the title to rename the instance.
+  - **Apps**: install an APK, open installed and system apps, or open one by package name (or `package/Activity`); the pin chooses whether an app is shown on the card. If the instance is off, opening an app starts it first.
+  - **App proxy**: select the apps that use a proxy; the system proxy can be used directly, and the connection tested. Android 17 instances take saved changes at the next start, Android 14 instances at once while running.
+  - Changes to performance, display, sound and running apps take effect after **Save**; one that needs a restart is marked next to its name. Unsaved changes are kept when you switch to another instance or close the settings, and are lost when the manager window closes. Diagnostics mode and the card size change at once.
+  - **More** and **System** have key mapping, app proxy, storage (limit, free up space), boss key, device profile, copying, root access for apps or KernelSU, Play Store, OpenGL ES version, execution bridge and instance info. A storage limit or device that is not saved yet is marked with a dot on its row and is saved together with the other changes. The storage limit of an Android 17 instance can only be changed while it is off; saving while it runs saves the other changes and keeps the limit until you save again after shutting it down.
+  - **Key mapping** (Windows only) manages key mapping profiles: switch, turn off, create, rename, copy, replace, export and delete them, or import one from a file, LDPlayer or another instance (MuMu profiles can only be viewed). Changes are saved at once and can be undone. Key positions are set in the emulator window: **Set keys in the window** switches to it. Android 17 instances also have macros: set the trigger key and add or remove steps under **Macros**; step positions, preview and timeline are in the **Macro editor**. Changing macros needs the emulator window to be open.
+  - **Free up space**: Starts at once while the instance is off. While it runs you are asked first; it is shut down and started again the same way afterwards. The progress, canceling and the result are on the same page, also when you leave it and come back.
+  - **Copy instance**: The instance has to be off; the page has a button to shut it down. Enter a name for the new instance and click **Copy**. It cannot be copied when the drive has too little space or there are 9 instances already.
+  - **Logs**: The end of the newest emulator log or logcat. With **Auto-scroll** on, new lines are read every 3 seconds; scrolling up pauses that and returning to the end resumes it. Lines of logcat show the time, level, tag and message only; the full lines are in the log folder.
+  - **System pages**: Root access for apps, KernelSU, Play Store, OpenGL ES version and the execution bridge each have a page. What needs a restart asks first; its progress, or the reason it failed, is on the same page, and leaving the page does not stop it.
+  - At the bottom: **Start hidden** while the instance is off (no emulator window, like `start --headless` on the CLI) or **Force stop** while it runs, and **Delete**, which needs the instance to be shut down and deletes it once confirmed.
+- **Layout**: **Layout** in the title row switches between automatic, custom and list, or gives all cards one size. Cards are small, medium, large or extra large: drag the lower right corner to resize one, drag its name to move it; with the focus on a card, `+` and `-` resize it too. Saved per Windows user and root folder in `%LOCALAPPDATA%\ModAVD\page-state.json`.
+- **Selecting several**: click **Select**, then the cards, and start, start hidden, shut down or delete them together from the bar at the bottom. Instances that are not shut down or are busy with another task are skipped and never deleted. **Batch settings** changes performance, display, sound and running apps for all selected instances at once and saves only what you changed; with both Android versions selected, only the values both support are offered. Running instances use the changes after their next start, or click **Restart now** after saving; smart memory optimization applies as soon as it is saved. Keep the manager window open until they have restarted: the window shuts them down and starts them again, so if it is closed in between an instance may stay off and has to be started by hand.
+- **Status line**: what is going on, right after the title **Instances**. In this order: a task that failed or an instance that cannot start, something to look after (such as a drive that is nearly full), a shutdown that can still be canceled, what has just finished, and what is in progress; with nothing going on, how many instances run and the memory in use. Hover or click to open it: the reason, the steps, everything else, and the buttons for each. A failure stays until a retry succeeds, its details were viewed or **Got it** is clicked; installing another package or viewing another failure does not remove it.
+- **Canceling a shutdown**: **Shut down** can be canceled for 3 seconds. The manager's service keeps the time, so closing the window meanwhile does not stop the shutdown; **Force stop** and the CLI do not wait.
+- **Headless indicator**: Instances started hidden, or headless via the CLI, have a background icon after the name (“Running in the background without a window” on hover) and can be shut down from the manager. Hiding a windowed instance does not make it headless.
+- **View screen**: Click a card's picture or **View screen** to make that instance large in place; the others become small pictures beside it, and a click on one switches to it. **Close** or `Esc` brings the layout back. A click on the large picture taps in Android; below it are Back, Home, Recents, Screenshot and Open window. Screenshots are saved at full size to the current user's Pictures folder. **Open window** brings the emulator window to the front; an Android 17 instance running in the background gets its window first, without a restart (not available for Android 14 instances, where the icon is hidden; Windows only).
+- **Components**: **Components** in the top bar opens on the right side of the window, and another click closes it (the same goes for **Problem reports** and **Settings**). The first line says whether instances can start: missing required components can be downloaded there, and when hardware virtualization is off the steps to turn it on are listed. Below are the results of the checks, the required and optional components, and leftover files of the early preview that can be removed. The entry flashes red when instances cannot start. Before a download, choose the source and read the full license agreement served by it; nothing is downloaded until you click **Agree and download**. The progress is shown on the same page, and an interrupted download can be continued.
+- **Problem reports**: **Export logs** saves the logs to the desktop; they are not uploaded. Choose which instances to include and whether to add the full system report. **History** lists what is running, done and failed. A failure says why and what to do next, with buttons to start again, resume or delete the instance; unfold a line for details. Opening the page clears the failures it lists from the status line; later ones still show there, and **View details** opens the page at the failure.
+- **Utilities and appearance**: Install APKs, inspect logs, open instance or root folders, and switch between light, dark and system themes. **Settings** in the top bar checks for and installs updates and chooses the update source (of a saved MirrorChyan CDK or GitHub token only the last four characters are shown); changes the interface color (presets, more colors, a color code, or a color picked from the screen, saved per Windows user; emulator title bars follow light and dark only, not this color); switches the language (Chinese or English); opens the installation folder; turns usage statistics on or off; and shows how much disk space instances, components, caches and logs take.
+
+### Boss keys and the system tray
+
+#### Boss keys (Windows only)
+
+Each instance can have a global shortcut to hide its emulator window and press again to restore it.
+
+- **Configuration**: In an instance's settings, click **Boss key**, click the shortcut on the page and press the new combination. It must include at least one of `Ctrl`, `Alt` or `Shift`; `Win` combinations are rejected. Click **Clear** to disable it, which can be undone. Changes are saved and apply immediately without restarting the instance.
+- **Defaults and storage**: When unset, indices 0–9 default to `Ctrl+Alt+Shift+<digit>` (main digit row); indices above 9 have none. Stored as `instances.<i>.bossKey` in `mas-avd.json` (empty string means disabled), and editable via [`set <i> --boss-key`](cli.md#set).
+- **Shared keys**: Assigning the same shortcut to multiple instances is allowed. Pressing it hides all bound windows if any is currently visible, and shows them all if all are hidden. It checks current visibility, so windows hidden by AUTO-MAS or `modavd window hide` are restored as well.
+- **Scope and behavior**: Applies only to windowed instances. Hidden windows keep rendering, keep the screenshot channel working and leave no taskbar button; they reappear at the same position and size.
+- **Registration and conflicts**: Registered by the manager (remains active while the manager is in the tray), only while a windowed instance using that key is running. If another program holds the key, the **Boss key** page asks for another one; it is saved all the same and works once that program exits.
+
+#### System tray (Windows only)
+
+Closing the manager window leaves it in the tray (if the tray icon cannot be created, the manager exits after running jobs finish):
+
+- **Single left click**: After the double-click interval, show the manager or open a new manager window. Use the corresponding boss key to restore hidden instance windows.
+- **Double click**: Hides or shows this root's manager windows while preserving page state, or opens one if none exists. When running in the default browser, double-clicking only opens the manager.
+- **Right click → Open manager**: Restores existing manager windows first.
+- **Right click → Exit**: Waits for running jobs to finish, closes this root's manager windows, and restores hidden instance windows.
+
+### Phone access
+
+Windows only, off by default, and for use within the same LAN only. Once it is on, a phone in the same LAN can view and control the instances, type, start them and shut them down in its browser, with no app to install. It cannot create, delete or update instances, or change settings.
+
+- **Connecting a phone**: open **Phone access** in the title bar, turn it on and scan the QR code, or enter the address in the phone's browser and then the 6-digit pairing code. When the computer is on several networks, choose the one the phone is on above the QR code. The QR code and the pairing code change every 2 minutes and work once; after 5 wrong tries they stop working until you click **New code**. No phone can be paired after the page is closed.
+- **A phone that asks**: when a phone opens the address, the status line on the computer shows **A phone wants to connect** and the pairing code; the **Phone access** page need not be open. Click **Decline** if the phone is not yours: no new request appears for 5 minutes.
+- **Paired phones**: up to 20, each **View** or **Control**. Changing that or removing a phone takes effect at once; a removal can be undone on the status line. A phone not used for 30 days has to be paired again.
+- **A phone in use**: while a phone watches an instance, the status line shows **In use by a phone** and the name of the instance. Unfold it to disconnect the phone, which stays paired.
+- **Networks**: the LAN addresses of physical network cards (also one given to an external Hyper-V virtual switch). No other virtual adapter is used. The phone and the computer have to be on the same network; connections from elsewhere are not accepted.
+- **Public networks**: while Windows has the current network as **Public**, no connection is accepted, so that nothing stays open when you take the computer to a public place. If it is your home network, change it to **Private** in the network settings of Windows, or click **Allow this network** in **Phone access** and confirm. That holds for this one network; in another one you have to choose again. **Stop allowing** takes it back. A network without a router cannot be allowed by itself.
+- **No usable network**: without the Windows service “Network List Service” the kind of a network is not known and the LAN cannot be used. With a network bridge, a team of network cards, or a Hyper-V virtual switch whose MAC address differs from the network card's, it is not certain which network the virtual adapter is in, and it cannot be used either. Connect the network card directly.
+- **Port**: `20080` by default. When another program has it, the page offers a free one: click **Use this port**.
+- **The phone cannot open the page**: check that the phone and the computer are on the same network and turn off mobile data on the phone. Then unfold **The phone cannot open the page**, click **Open** to get to the list of apps allowed through Windows Firewall, and tick **ModAVD manager**.
+- **First page**: One card per instance; running ones show their picture. Hold a card, or tap **Layout**, to move and resize the cards. This is kept in the browser of that phone only and does not change the layout on the computer.
+- **Controlling an instance**: Tap, hold or swipe on the picture; a gesture is sent once, when the finger is lifted. Gestures with several fingers and dragging while holding are not supported. The buttons are in the black bars beside the picture when the phone lies on its side, and below the picture when it is upright. The picture quality can be Auto, Smooth, Standard or Sharp. There is no sound.
+- **Full screen**: An Android browser goes full screen by itself while the phone is held sideways, and leaves it when the phone is upright again; or tap **Full screen**. After you leave it sideways, it does not come back by itself until the phone has been upright. Browsers on the iPhone have no full screen for web pages: add the page to the Home Screen and open it from there.
+- **Starting and shutting down**: a start from a phone shows no emulator window. A shutdown waits 3 seconds and can be canceled meanwhile; phones cannot force one.
+- **Typing**: text goes through the host input method, in any language. It works for new-engine instances without an open window, after tapping a text field. When it cannot be used, **Keyboard** on the phone is grey and tapping it says why.
+- **At the same time**: two phones can watch a screen at once, and each instance is given to one phone at a time.
+- **In the background**: while phone access is on, closing the manager's window does not end the program.
+
+> [!WARNING]
+> The phone and the computer talk over unencrypted HTTP. Do not turn this on in a public Wi-Fi: others in the network may see the screen, what you type and the pairing credentials. A phone that can control an instance can use every account signed in there.
+
+The settings and the paired phones are kept per Windows user and root folder in `%LOCALAPPDATA%\ModAVD\phone-<hash of the root folder>.json`, with only a hash of each phone's key and of each public network you allowed. The names and addresses of phones are written only to the log on this computer and are left out of exported logs; pairing codes, pictures and typed text are never logged.
+
+## macOS
+
+On Apple Silicon macOS, run the `ModAVD` manager:
+
+- Placing `ModAVD.app` in the package root locates that root automatically; `--root` overrides it.
+- Opens in the default browser by default. Pass `--chrome-window` to use a separate Chrome app window, falling back to the default browser if Chrome is unavailable.
+- State and the Chrome profile live under `~/Library/Application Support/ModAVD`. Folder buttons open Finder.
+- Launching again for the same root reopens the page. Closing the page exits once running jobs finish. Instance features remain subject to platform support limits.
+- Only Android 17 ARM64 Next is supported. Instances start headless by default. Bind a signature-verified NextDisplay app before using `--window` or `play`. Closing the separate window does not shut down the instance.
+
+## Linux
+
+Linux x64 provides separate GTK desktop and browser-only builds. See the [Linux x64 guide](linux.md) for dependencies, build commands, launch options and headless usage.
+
+## Local server and launch options
+
+### Security and isolation
+
+- Each launch generates a random token exchanged for a port-scoped HttpOnly cookie so managers for multiple roots never overwrite each other's session.
+- Validates `Host` (preventing DNS rebinding) and `Origin`, with a strict CSP.
+- One server runs per root folder; relaunching focuses or reopens the window. On Windows, state lives in `%LOCALAPPDATA%\ModAVD\` and logs are written to `<root>\logs\modavd-ui.log`.
+
+### Command-line options
+
+Use `ModAVD.exe` on Windows, `ModAVD` on macOS, or `modavd-gui` on Linux.
+
+| Flag | Platform | Description |
+| --- | --- | --- |
+| `--root <dir>` | All | Set the ModAVD root folder. |
+| `--port <port>` | All | Set the local listening port (`0` for random). |
+| `--no-window` | All | Start only the local server without opening a window or browser. |
+| `--dev` | All | Expose the mock backend under `/dev/` for UI styling. |
+| `--start <index>` | All | Start instance `index` with a window once ready (useful for desktop shortcuts). |
+| `--launch <pkg[/Activity]>` | All | Used with `--start` to open an app once the instance is ready. |
+| `--chrome-window` | macOS (arm64) | Open a separate Chrome app window, falling back to the default browser. |
+| `--browser` | Linux x64 | Skip the GTK desktop window and open in the default browser. |
+
+**`--start` behavior**:
+
+- If a manager for the same root is already running, no second server is started; the request is forwarded to the running instance.
+- Invalid instance indices or package names exit with code `2` without booting.
+- Refusals from the manager (such as a busy instance) exit with code `1`.
+- If the instance starts but the app is not installed or fails to launch, the failure appears only in the start job result (`app` field) and is not reflected in the exit code.
+- The HTTP endpoint `POST /api/instances/{i}/start` also accepts an optional `launch` field.
+
+**Windows output and exit codes**:
+
+`--help` exits `0`; invalid arguments exit `2`. Redirected stdout/stderr receive usage and error text directly; interactive terminal launches write to the terminal; double-clicks and shortcuts show a dialog. Because PowerShell does not wait for GUI binaries, redirect output with `Start-Process`:
+
+```powershell
+(Start-Process .\ModAVD.exe '--help' -Wait -PassThru -RedirectStandardOutput help.txt).ExitCode
+```
+
+For the HTTP API specification see [internal/ui/API.en.md](../../internal/ui/API.en.md). Web assets live in `internal/ui/web/`; icon licensing is described in [internal/ui/web/assets/README.md](../../internal/ui/web/assets/README.md) and [NOTICE](../../NOTICE).
+
+## Importing games
+
+Click **⋯** on the card and then **Import games** (the instance has to be running), choose where to import from, and tick the games. A source that is off is started to read its apps. You can leave the page during the import; progress is also shown at the top of the window.
+
+- **Supported sources**: Local MuMu (`mumu`) and LDPlayer (`ldplayer`) emulators; when importing into a Windows Next engine instance, local Classic ModAVD instances (`modavd`) are also supported. When both LDPlayer 14 and 9 are installed, the list labels each instance with its version.
+- **What is copied**: Selecting a game copies its base APK, split APKs and public OBB files. Under **Data to import** you can tick specific files or folders of `Android/data` to copy verbatim (resources are usually under `files/`, and some games store saves there; that folder is ticked by default when there is one). Importing from a local Classic ModAVD instance transfers whole directories and does not take `--data` subpaths.
+- **What is not copied**: Login sessions and saves or settings stored in private app storage cannot be transferred; sign in again on the target.
+- **Preparation**: Exit the game on both instances during import. You can shut down the source afterward.
+
+**Conflict and overwrite rules**:
+
+- By default, identical APKs are reused, and the importer stops if APKs differ or a target resource file has different content.
+- To apply a game update, turn on **Overwrite installed games** (CLI `--overwrite`). Android verifies signatures and versions before updating in place. Matching OBB and selected resource files are replaced (including saves inside selected folders); files existing only on the target are kept.
+- Retry with the same selection after cancellation or failure; when some games failed, **Retry** imports only those. Cancellation cleans up temporary files, though sudden power loss may leave `.modavd-import.*` staging folders on the target.
+
+CLI example (copying official Arknights resources from LDPlayer instance 1 to running ModAVD instance 2):
+
+```powershell
+.\tools\modavd.exe game-sources
+.\tools\modavd.exe import-game ldplayer 1 2 com.hypergryph.arknights --data files/Bundles
+```
+
+Use `index@installation` from `game-sources` to target a specific installation when multiple versions exist (with only a number, LDPlayer defaults to version 14). Keymap `--source-install` uses the same installation ID.
+
+## Diagnostic mode
+
+Diagnostic mode is available on supported platforms (Windows Classic and Next engines; not yet available on macOS). Toggle it in instance settings or via CLI:
+
+```powershell
+.\tools\modavd.exe set 0 --diagnostics on
+```
+
+> [!WARNING]
+> Diagnostic logs, crash dumps and failed-boot screenshots may contain account or device details. Everything stays local and is never uploaded automatically; inspect files before sharing.
+
+### While enabled
+
+- **Retention**: Emulator output, logcat and archived crash dumps are kept for 30 days, along with the latest 20 failed-boot snapshots, under a separate 4 GiB per-instance history limit (independent of the ordinary shared 1 GiB pool). Bridge logs are retained during diagnostics. Active files are excluded from deletion and limits; logcat still rotates at a newline after 256 MiB.
+- **Disk safety**: When free space drops below 20 GiB, cleanup falls back to ordinary rules and warns once, resuming when space recovers. Unreadable configuration skips deletion with a warning.
+- **Guest buffers and capture**: `main`, `system` and `kernel` buffers grow to 32 MiB each; others stay at 16 MiB (at most 48 MiB extra guest memory). Host capture adds `kernel` and `dmesg`. Running instances switch immediately; stopped instances apply it at next boot.
+- **External capture coexistence**: If AUTO-MAS or another tool already captures logcat for the same port and serial, the manager neither starts a duplicate capture nor kills the external process.
+- **Crash dump archiving**: Before each start, a background task copies new ModAVD crash dumps into `logs\mas_<i>-crashdumps\` without blocking startup. Because the shared crashpad database cannot attribute dumps precisely to one instance, archives may include dumps from other instances.
+- **Problem report scope**: `collect-info` collects up to 30 emulator logs and logcats per diagnostic instance (sharing a separate 1 GiB budget with archived dumps) plus up to 300 MiB of failed-boot snapshots. Running diagnostic instances also include all logcat buffers, `dmesg`, `meminfo` and `activity processes`. See [Checks and diagnostics](cli.md#checks-and-diagnostics).
+
+### Disabling diagnostic mode
+
+Running `modavd set <i> --diagnostics off` or turning it off in settings:
+
+- Immediately trims closed emulator logs, logcats and bridge logs to the latest 10 each, keeps 3 failed-boot snapshots and deletes the instance's dump archive.
+- Returns remaining files to the root's shared 1 GiB pool (which may evict older logs from other ordinary instances if over budget).
+- Restores guest buffers and host capture to ordinary settings. The CLI reports deleted item counts and bytes; rerun if interrupted. The manager previews cleanup counts and asks for confirmation first. On Windows, both Classic and Next keep collecting regular logs.
+
+The switch and first-enabled timestamp are stored in `mas-avd.json` under `instances.<i>.diagnostics` and `diagnosticsSince` (reenabling keeps the original timestamp).

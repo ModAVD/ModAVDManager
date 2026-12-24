@@ -1250,7 +1250,7 @@ func TestBridgeUpdateAdviceTranslation(t *testing.T) {
 		for _, log := range []string{"", "bridge.log"} {
 			e := emubridge.RecoveryError(3, errs.New(errs.LaunchFailed, "failed").WithAdvice(advice), log)
 			en := i18n.Translate(i18n.English, e.Advice)
-			if i18n.HasHan(en) || !strings.Contains(en, "Restore the previous execution bridge") || !strings.Contains(en, "modavd bridge 3 restore") || !strings.Contains(en, log) {
+			if i18n.HasHan(en) || !strings.Contains(en, "click Execution bridge to restore the previous one") || !strings.Contains(en, "modavd bridge 3 restore") || !strings.Contains(en, log) {
 				t.Fatalf("untranslated: %q", en)
 			}
 			e = emubridge.RetryError(3, errs.New(errs.LaunchFailed, "failed").WithAdvice(advice), log)
@@ -1267,7 +1267,7 @@ func TestBridgeUpdateRecoveryKeepsBootError(t *testing.T) {
 		cause := errs.WithDetail(errs.New(errs.LaunchFailed, "boot").WithAdvice("check the port"), errs.Reason, reason)
 		err := emubridge.RecoveryError(3, cause, "")
 		if errs.DetailsOf(err)[errs.Reason] != reason || errs.DetailsOf(err)[errs.BridgeRecovery] != "true" ||
-			!strings.Contains(err.Advice, cause.Advice) || !strings.Contains(err.Advice, "更多操作") {
+			!strings.Contains(err.Advice, cause.Advice) || !strings.Contains(err.Advice, "「执行桥」") {
 			t.Fatal(err)
 		}
 	}

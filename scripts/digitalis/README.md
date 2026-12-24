@@ -35,12 +35,12 @@ Android 候选版还应用 [lite-fp32.patch](lite-fp32.patch)。它让轻量 JIT
 
 ## 在原版 Google Play 实例上试用
 
-按[管理器的 Linux 说明](../../README.md#linux-x64实验性)准备专用根目录和 Google Play 实例，关机后安装与内核匹配的三个 KernelSU 文件。以下命令假设 `MODAVD_TEST_ROOT` 指向该根目录，SDK 位于其 `sdk/` 下。若单独配置了 SDK，请改用实际路径。先确认 `engine-next/digitalis` 不存在。不想自己构建，可以下载 [ModAVDDigitalis 1.0.1](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.0.1)，内容相同。
+按[管理器的 Linux 说明](../../README.md#linux-x64实验性)准备专用根目录和 Google Play 实例，关机后安装与内核匹配的三个 KernelSU 文件。以下命令假设 `MODAVD_TEST_ROOT` 指向该根目录，SDK 位于其 `sdk/` 下。若单独配置了 SDK，请改用实际路径。先确认 `engine-next/digitalis` 不存在。不想自己构建，可以下载 [ModAVDDigitalis 1.0.2](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.0.2)，内容相同。
 
 ```sh
 engine="$MODAVD_TEST_ROOT/sdk/emulator/engine-next"
-bundle="$candidate/bundle/digitalis-prebuilts"  # 或者 ModAVDDigitalis 1.0.1 解开的目录
-echo "ed9785151f248905ae7f5fe8e169f4f489e144ff30cb92f809340cbdb168ce2f  $bundle/SHA256SUMS" | sha256sum -c -
+bundle="$candidate/bundle/digitalis-prebuilts"  # 或者 ModAVDDigitalis 1.0.2 解开的目录
+echo "e2cea45087198144b8b0d3bdd60a2c29dbb7dc4f7729ac72a2c35320daa72fc4  $bundle/SHA256SUMS" | sha256sum -c -
 (cd "$bundle" && sha256sum -c SHA256SUMS)
 mkdir "$engine/digitalis"
 cp -a "$bundle/." "$engine/digitalis/"

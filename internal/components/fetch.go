@@ -455,7 +455,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 			WithAdvice(advice)
 	}
 	if !isRoot {
-		advice := "请把 Release 压缩包完整解压后，在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch"
+		advice := "请把 Release 压缩包完整解压后，在管理器的「组件」里点「下载组件」，或运行 tools\\modavd.exe components fetch"
 		if f.darwin() {
 			advice = "请完整解压 Apple Silicon 发行包，再在包根目录运行 modavd components fetch"
 		}
@@ -884,7 +884,7 @@ func (f *fetcher) checkAgreedLicense(text string) error {
 		if got := LicenseSHA256(text); !strings.EqualFold(want, got) {
 			f.note("管理器里同意的许可协议 SHA-256 " + want + "，这次取到的是 " + got)
 			return errs.New(errs.ComponentsRejected, "下载源这次给的许可协议和你在管理器里同意的那份不一样，什么也没有下载").
-				WithAdvice("请重新点「补全组件」，看过新的许可协议后再决定")
+				WithAdvice("请重新点「下载组件」，看过新的许可协议后再决定")
 		}
 	}
 	return nil

@@ -18,6 +18,7 @@ import (
 	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/shutdown"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -630,7 +631,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 	want += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
 	profileHook, hadOldPrefix := strings.CutPrefix(afterLinker, want)
 	if !ok || !hadOldPrefix || !strings.Contains(profileHook, "case \" $(cat /proc/cmdline) \" in") ||
-		!strings.HasSuffix(profileHook, "\nesac\n") || !strings.Contains(profileHook, "modavd.model=pixel-11-pro") ||
+		!strings.HasSuffix(profileHook, "\nesac\n"+ksu.NextWiFi) || !strings.Contains(profileHook, "modavd.model=pixel-11-pro") ||
 		!strings.Contains(profileHook, "label_primary_touch") ||
 		!strings.Contains(afterLinker, "\nload_balloon\n") ||
 		strings.Contains(script, "@ORDER@") || strings.Contains(script, nextPrintkWrite) ||
@@ -909,9 +910,9 @@ mount() {
 }
 umount() { [ "$1" = target ] && echo rollback > bound; }
 `
-	script := strings.NewReplacer("/system/bin/ls", "labelof", "/proc/self/mountinfo", "mountinfo", "/dev/kmsg", "kmsg").Replace(nextBindLibrary)
+	script := strings.NewReplacer("/system/bin/ls", "labelof", "/proc/self/mountinfo", "mountinfo", "/proc/cmdline", "cmdline", "/dev/kmsg", "kmsg").Replace(nextBindLibrary)
 	script += "bind_library copy.so target orig fixed || echo skipped > kmsg\n"
-	for _, name := range []string{"ok", "missing", "no-original", "changed", "corrupt", "mounted", "unreadable", "empty", "nolabel", "label", "stale", "mount", "badview"} {
+	for _, name := range []string{"ok", "missing", "no-original", "changed", "corrupt", "mounted", "unreadable", "empty", "nolabel", "label", "stale", "mount", "badview", "digitalis"} {
 		t.Run(name, func(t *testing.T) {
 			dir := testutil.TempDir(t)
 			write := func(f, contents string) {
@@ -935,7 +936,13 @@ umount() { [ "$1" = target ] && echo rollback > bound; }
 			default:
 				write("mountinfo", "1 2 3:4 / target.other ro - ext4 /dev/test ro\n")
 			}
-			cmd := exec.Command(sh, "-c", fake+script)
+			run := script
+			write("cmdline", "quiet "+contract.NextDigitalisBootArg+"abc\n") // only the Google translator steps aside
+			if name == "digitalis" {
+				write("libndk_translation.so", "copy")
+				run = strings.Replace(script, "bind_library copy.so", "bind_library libndk_translation.so", 1)
+			}
+			cmd := exec.Command(sh, "-c", fake+run)
 			cmd.Dir = dir
 			cmd.Env = append(os.Environ(), "scenario="+name)
 			if out, err := cmd.CombinedOutput(); err != nil {
@@ -949,6 +956,9 @@ umount() { [ "$1" = target ] && echo rollback > bound; }
 			kmsg, _ := os.ReadFile(filepath.Join(dir, "kmsg"))
 			if (name == "ok") != strings.Contains(string(kmsg), "bind ok") {
 				t.Fatalf("unexpected result: %q", kmsg)
+			}
+			if name == "digitalis" && len(kmsg) != 0 {
+				t.Fatalf("a Digitalis boot is not a failed patch: %q", kmsg)
 			}
 		})
 	}
