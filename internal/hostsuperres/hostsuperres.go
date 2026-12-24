@@ -17,6 +17,8 @@ import (
 )
 
 const MetaKey = "hostSuperResolution"
+const BackendMetaKey = "hostSuperResolutionBackend"
+const BackendEnvKey = "MODAVD_HOST_SUPER_RESOLUTION_BACKEND"
 const MarkerName = "host-super-resolution.json"
 const Off = "off"
 const EnvKey = "MODAVD_HOST_SUPER_RESOLUTION"
@@ -32,6 +34,17 @@ func Requested(meta *jsonord.Obj) string {
 		}
 	}
 	return Off
+}
+
+// RequestedBackend preserves an explicit stored provider; absence uses the
+// legacy window default. Unsupported values must not silently select FSR1.
+func RequestedBackend(meta *jsonord.Obj) string {
+	if meta != nil {
+		if value, ok := meta.Get(BackendMetaKey).Str(); ok {
+			return value
+		}
+	}
+	return ""
 }
 
 // Strip removes inherited window-only values (including case variants and
@@ -50,11 +63,12 @@ func Strip(env []string) []string {
 }
 
 type marker struct {
-	Schema  int      `json:"schema"`
-	Feature string   `json:"feature"`
-	Backend string   `json:"backend"`
-	SHA256  string   `json:"sha256"`
-	Targets []string `json:"targets"`
+	Schema   int      `json:"schema"`
+	Feature  string   `json:"feature"`
+	Backend  string   `json:"backend"`
+	Backends []string `json:"backends,omitempty"`
+	SHA256   string   `json:"sha256"`
+	Targets  []string `json:"targets"`
 }
 
 func readMarker(exe string) (marker, bool) {
@@ -155,6 +169,12 @@ func Targets(exe string) []string {
 // WindowEnvironment applies an explicit verified preference only to the
 // chosen native Windows Next window. Never auto-enable or substitute a target.
 func WindowEnvironment(env []string, target string, windowsNext bool, exe string) []string {
+	return WindowEnvironmentForBackend(env, target, "", windowsNext, exe)
+}
+
+// WindowEnvironmentForBackend passes the verified stored selection to the
+// native window, whose signed SDK checks still decide runtime availability.
+func WindowEnvironmentForBackend(env []string, target, backend string, windowsNext bool, exe string) []string {
 	out := Strip(env)
 	if !windowsNext || target == Off || !Valid(target) {
 		return out
@@ -167,5 +187,20 @@ func WindowEnvironment(env []string, target string, windowsNext bool, exe string
 	if err != nil || !verify(exe, m.SHA256, info) {
 		return out
 	}
-	return append(out, EnvKey+"="+target)
+	switch backend {
+	case "":
+		// Legacy configuration did not select a provider.
+		return append(out, EnvKey+"="+target)
+	case "fsr1":
+		if m.Backend != backend {
+			return out
+		}
+	case "dlss":
+		if !slices.Contains(m.Backends, backend) {
+			return out
+		}
+	default:
+		return out
+	}
+	return append(out, EnvKey+"="+target, BackendEnvKey+"="+backend)
 }

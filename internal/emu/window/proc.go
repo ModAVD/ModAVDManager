@@ -300,7 +300,7 @@ func (m *ProcService) Environment(i int) ([]string, string, error) {
 	layout := m.Root.WindowProgramLayout()
 	env = windowfps.Environment(env, windowfps.Enabled(meta))
 	env = hostframegen.WindowEnvironmentForMultiplier(env, hostframegen.Requested(meta), hostframegen.RequestedMultiplier(meta), hostframegen.NativeSupported && !layout.Linux, layout.Exe())
-	env = hostsuperres.WindowEnvironment(env, hostsuperres.Requested(meta), hostframegen.NativeSupported && !layout.Linux, layout.Exe())
+	env = hostsuperres.WindowEnvironmentForBackend(env, hostsuperres.Requested(meta), hostsuperres.RequestedBackend(meta), hostframegen.NativeSupported && !layout.Linux, layout.Exe())
 	if layout.Linux {
 		return linuxPlayerEnv(m.Root, layout.Dir, i, env), "", nil
 	}

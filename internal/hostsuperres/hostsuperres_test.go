@@ -17,7 +17,7 @@ func TestVerifiedTargetAndWindowEnvironment(t *testing.T) {
 	if err := os.WriteFile(exe, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	m := marker{1, "host-super-resolution", "fsr1", fmt.Sprintf("%x", sha256.Sum256(data)), []string{"2160p", "1080p"}}
+	m := marker{Schema: 1, Feature: "host-super-resolution", Backend: "fsr1", SHA256: fmt.Sprintf("%x", sha256.Sum256(data)), Targets: []string{"2160p", "1080p"}}
 	write := func(m marker) {
 		t.Helper()
 		b, err := json.Marshal(m)
@@ -46,6 +46,14 @@ func TestVerifiedTargetAndWindowEnvironment(t *testing.T) {
 		if got := WindowEnvironment(base, tc.want, tc.next, exe); !slices.Equal(got, tc.env) {
 			t.Fatalf("%+v: %v", tc, got)
 		}
+	}
+	if got := WindowEnvironmentForBackend(base, "1080p", "dlss", true, exe); !slices.Equal(got, []string{"OTHER=x"}) {
+		t.Fatalf("undeclared DLSS selection fell back: %v", got)
+	}
+	m.Backends = []string{"fsr1", "nvidia-vsr", "dlss"}
+	write(m)
+	if got := WindowEnvironmentForBackend(append(base, BackendEnvKey+"=fsr1"), "1080p", "dlss", true, exe); !slices.Equal(got, []string{"OTHER=x", EnvKey + "=1080p", BackendEnvKey + "=dlss"}) {
+		t.Fatalf("stored DLSS selection lost: %v", got)
 	}
 	m.Targets = []string{"1080p", "1080p"}
 	write(m)
