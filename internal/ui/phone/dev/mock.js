@@ -139,6 +139,7 @@ async function answer(method, url, init) {
   await sleep(30);
   if (path === '/r/hello') return { closed: no(403, 'closed'), slow: no(429, 'slow_down') }[q.get('pair')] || json({ wait_s: 120 });
   if (path === '/r/pair') {
+    if (q.get('pair') === 'far') return json({ confirm: { number: '47', ticket: 't', wait_s: 120 } }, 202);
     const how = { closed: no(403, 'pair_closed'), refused: no(403, 'refused'), over: no(403, 'pair_over'), full: no(403, 'pair_full'), slow: no(429, 'slow_down') }[q.get('pair')];
     if (how) return how;
     if (body.secret ? body.secret === 'stale-stale-stale' : body.code !== '482716') { left--; return left > 0 ? no(403, 'pair_wrong', { left }) : no(403, 'pair_over'); }

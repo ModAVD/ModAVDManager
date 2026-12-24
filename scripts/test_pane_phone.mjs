@@ -510,13 +510,13 @@ test('a phone that came through the module can only view: there is nothing to ch
   assert.equal(all('.radios').length, 0);
 });
 
-test('a phone from elsewhere asks: the number both show, 拒绝 first, and its time', () => {
+test('a phone from elsewhere asks: the number both show, 允许查看 beside it, and its time', () => {
   S.phone = { ...view, enabled: true, confirm: { id: 'c1', number: '07', name: 'Pixel', via: 'public', expires_at: at(60000) }, devices: [] };
   const said = [];
   const [x] = collect({ answerFar: (...a) => said.push(a) });
-  assert.deepEqual([x.level, x.k, x.title, x.word, x.brief, x.acts.map((a) => a.text)], [LEVEL.now, 'ask', '有手机请求通过公网连接', '07', '核对数字 07', ['拒绝', '允许查看']]);
+  assert.deepEqual([x.level, x.k, x.title, x.word, x.brief, x.acts.map((a) => a.text)], [LEVEL.now, 'ask', '有手机请求通过公网连接', '07', '核对数字 07', ['允许查看', '拒绝']]);
   for (const a of x.acts) a.run();
-  assert.deepEqual(said, [['c1', false], ['c1', true]]);
+  assert.deepEqual(said, [['c1', true], ['c1', false]]);
   now += 60000;
   assert.deepEqual(collect({}), []);
 });
