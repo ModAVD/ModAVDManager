@@ -34,7 +34,7 @@ async function readFrame(res, room) {
   return room;
 }
 
-// livePicture(i, changed): {el, state, run(on), retry(), press(e), tap(e), close()}. changed() is called when state is another one:
+// livePicture(i, changed): {el, state, run(on), retry(), press(e), tap(e, waiting), close()}. changed() is called when state is another one:
 // {drawn: a picture of now is in el, fails: how often in a row it could not be read, error: why, width, height: the
 // screen's, in its own pixels}. Turned off, el is hidden and keeps the last picture.
 export function livePicture(i, changed) {
@@ -180,17 +180,21 @@ export function livePicture(i, changed) {
     // the frame: the configuration may describe the next boot already.
     press(e) {
       pressed = null;
-      if (!raw || !layout || !state.drawn || e.button !== 0) return;
+      if (!raw || !state.drawn || e.button !== 0) return;
       const box = el.getBoundingClientRect();
       if (displayTap(box, state.width, state.height, e.clientX, e.clientY)) pressed = { layout, box };
     },
-    tap(e) {
+    tap(e, waiting) {
       const down = pressed;
       pressed = null;
       if (!state.drawn || (raw && (!down || down.layout !== layout))) return null;
       const box = el.getBoundingClientRect();
       if (raw && ['left', 'top', 'width', 'height'].some((key) => box[key] !== down.box[key])) return null;
       const tap = displayTap(box, state.width, state.height, e.clientX, e.clientY);
+      if (tap && raw && !layout) {
+        waiting?.();
+        return null;
+      }
       return tap && raw ? { ...tap, layout } : tap;
     },
     close() {

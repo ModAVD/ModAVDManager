@@ -18,7 +18,7 @@ const readRefresh = "settings --user 0 get system peak_refresh_rate && settings 
 
 var refreshPair = regexp.MustCompile(`^(null|[0-9]{1,6}(\.[0-9]+)?):(null|[0-9]{1,6}(\.[0-9]+)?)$`)
 
-// SyncRefresh runs after boot on Linux Preview. hw.lcd.vsync
+// SyncRefresh runs after managed boot on stock/Next Play guests. hw.lcd.vsync
 // controls the display mode, but Android can still render at a divisor of
 // that rate unless its minimum render rate is raised too.
 func (m Service) SyncRefresh(ctx context.Context, inst *avd.Instance, launched bool) bool {
@@ -26,17 +26,44 @@ func (m Service) SyncRefresh(ctx context.Context, inst *avd.Instance, launched b
 	if !launched {
 		// Resuming setup: config.ini may already describe the
 		// next cold boot. Only use the running engine's hardware snapshot.
-		hw, err := avd.ReadIni(filepath.Join(inst.Dir, "hardware-qemu.ini"))
-		if err != nil || hw.Value("hw.lcd.vsync") == "" {
-			return false
-		}
-		running := avd.Instance{Engine: inst.Engine, Config: hw}
-		var invalid bool
-		if hz, invalid = running.FPSSetting(); invalid {
+		var ok bool
+		if hz, ok = runningHz(inst); !ok {
 			return false
 		}
 	}
-	return m.syncRefresh(ctx, inst.Index, hz)
+	if !m.syncRefresh(ctx, inst.Index, hz) {
+		return false
+	}
+	// Next Play has a fixed virtual hardware mode. At high targets the
+	// ordinary Android vote still permits app render-rate divisors.
+	if inst.NextPlay() && hz > 60 {
+		return m.pinRenderMode(ctx, inst.Index)
+	}
+	return true
+}
+
+// RestoreRenderMode reapplies the runtime-only policy after Android restarted
+// under the same QEMU. The refresh settings persist, so they stay as they are.
+func (m Service) RestoreRenderMode(ctx context.Context, inst *avd.Instance) bool {
+	if !inst.NextPlay() {
+		return true
+	}
+	hz, ok := runningHz(inst)
+	if !ok {
+		return false
+	}
+	return hz <= 60 || m.pinRenderMode(ctx, inst.Index)
+}
+
+// runningHz reads the display mode of the running engine, not of the next boot.
+func runningHz(inst *avd.Instance) (int, bool) {
+	hw, err := avd.ReadIni(filepath.Join(inst.Dir, "hardware-qemu.ini"))
+	if err != nil || hw.Value("hw.lcd.vsync") == "" {
+		return 0, false
+	}
+	running := avd.Instance{Engine: inst.Engine, Config: hw}
+	hz, invalid := running.FPSSetting()
+	return hz, !invalid
 }
 
 func (m Service) syncRefresh(ctx context.Context, i, hz int) bool {

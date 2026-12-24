@@ -48,6 +48,30 @@ func TestInstanceArchiveRestoreMode(t *testing.T) {
 	}
 }
 
+func TestInstanceArchiveDefaultTitle(t *testing.T) {
+	m, _ := opsTestManager(t)
+	for i, title := range []string{"Alpha", "Alpha (6)", "", "mas_1", "emu-7"} {
+		writeTestFile(t, avd.IniPath(m.Root, i), "")
+		writeTestFile(t, avd.ConfigPath(m.Root, i), "avd.ini.displayname="+title+"\n")
+	}
+	for _, tc := range []struct {
+		saved string
+		dst   int
+		want  string
+	}{
+		{"Other", 6, "Other"},
+		{"mas_1", 6, "mas_1 (6)"},
+		{"Alpha", 6, "Alpha (7)"},
+		{"mas_2", 6, ""},
+		{"emu-2", 6, "emu-2 (6)"},
+		{"", 7, "emu-7 (7)"},
+	} {
+		if got, err := m.defaultArchiveTitle(tc.saved, tc.dst); err != nil || got != tc.want {
+			t.Errorf("saved %q: got %q, %v, want %q", tc.saved, got, err, tc.want)
+		}
+	}
+}
+
 func TestInstanceArchiveSkipsLeftoverSlots(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	if err := os.MkdirAll(avd.Dir(r, 0), 0700); err != nil {

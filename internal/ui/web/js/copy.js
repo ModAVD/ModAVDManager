@@ -983,6 +983,7 @@ export const T = {
   // one instance watched large (zoom.js); 返回 and 打开窗口 are under act
   stage: {
     home: t('主页'),
+    waitingRotation: t('正在确认屏幕方向，请稍后再试'),
     recents: t('最近任务'),
     shot: t('截图'),
     picture: (name) => t('「{name}」的画面', { name }),
@@ -1015,6 +1016,7 @@ export const T = {
     copy: t('复制游戏数据'),
     install: t('安装应用'),
     data: t('复制数据'),
+    rebuild: t('重建磁盘'),
     trim: t('回收空间'),
     pack: t('压缩存储文件'),
     last: t('最后处理'),
@@ -1027,6 +1029,7 @@ export const T = {
   // the name of a task: the status line, and the list of what was done
   archive: {
     off: t('关机后可用'),
+    cancel: t('取消导入'),
     exported: (who) => t('{who}已导出', { who }),
     path: (path) => t('备份文件：{path}', { path }),
     imported: (name) => t('已导入为{copy}', { copy: i18n.quote(name) }),

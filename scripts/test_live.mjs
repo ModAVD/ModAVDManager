@@ -217,8 +217,14 @@ test('an unknown orientation can show a placeholder, but cannot send a click', a
   unknown.headers.delete('X-Shot-Layout');
   await next(unknown);
   assert.ok(live.state.drawn);
+  let notices = 0;
+  const waiting = () => notices++;
+  live.press({ button: 0, clientX: 5, clientY: 4 });
+  assert.equal(live.tap({ clientX: 5, clientY: 4 }, waiting), null);
+  assert.equal(notices, 0);
   live.press({ button: 0, clientX: 260, clientY: 140 });
-  assert.equal(live.tap({ clientX: 260, clientY: 140 }), null);
+  assert.equal(live.tap({ clientX: 260, clientY: 140 }, waiting), null);
+  assert.equal(notices, 1);
   await next(frame('observed'));
   live.press({ button: 0, clientX: 260, clientY: 140 });
   assert.equal(live.tap({ clientX: 260, clientY: 140 }).layout, 'current');

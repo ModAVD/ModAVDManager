@@ -495,7 +495,7 @@ test('late desktop frames cannot display, hold or delay the next session', async
 
 // ---- the page itself: index.html, app.js, app.css, dom.js
 
-test('home shows only B, first from the list then from /api/info; an unknown B hides the label', async () => {
+test('home shows only B and offers Cancel import while the archive job runs', async () => {
   const elements = new Map(), S = { list: null, info: null, pending: {}, conn: 'open', createBatches: new Map(), jobs: new Map(), watch: new Set() };
   const get = id => {
     if (!elements.has(id)) {
@@ -507,6 +507,7 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
   };
   const mocks = keys => Object.fromEntries(keys.split(' ').map(k => [k, noop]));
   let render = noop, events, answerInfo;
+  const canceled = [];
   const info = new Promise(resolve => { answerInfo = resolve; });
   const routes = [];
   const title = new Element('h1'), close = new Element('button');
@@ -517,7 +518,8 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
   await load('app.js', {
     'dom.js': { ...dom, fillCopy },
     'paint.js': mocks('paint'),
-    'store.js': { S, lastJob: noop, instanceArchiveOffered: () => !!S.list?.instance_archive_supported, subscribe: fn => { render = fn; }, update: () => render(), newestFirst: noop },
+    'store.js': { S, lastJob: (i) => [...S.jobs.values()].find((j) => j.index === i && j.state === 'running'),
+      instanceArchiveOffered: () => !!S.list?.instance_archive_supported, subscribe: fn => { render = fn; }, update: () => render(), newestFirst: noop },
     'ui.js': { initUI: noop, toast: noop, radioRow: (_row, pick) => pick },
     'statusline.js': { mountStatusLine: () => ({ update: noop }) }, 'notices.js': { isStale: () => false },
     'api.js': { api: { get: route => {
@@ -533,7 +535,8 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
     'drop.js': mocks('initDrop'), 'panels.js': mocks('runCheck openFeedback openComponents openComponentFetch openActivity openManagerSettings renderComponentsChip'),
     'zoom.js': zoomStub(), 'update.js': mocks('loadUpdate onUpdate renderUpdatePill'),
     'theme.js': {normalTheme: v => v || 'system', syncTheme: async () => null},
-    'actions.js': mocks('setOnStartQueued loadInstances reloadComponents onJob readCreateBatches refreshCreateBatchReads cancelCreateBatch loadCreateBatch'),
+    'actions.js': { ...mocks('setOnStartQueued loadInstances reloadComponents onJob readCreateBatches refreshCreateBatchReads cancelCreateBatch loadCreateBatch'),
+      cancelJob: (id) => canceled.push(id) },
   }, { location: {search: ''}, window: {}, addEventListener: noop, setTimeout: noop,
     document: {getElementById: get, querySelector: get, querySelectorAll: (q) => (q === '[data-copy]' ? [title] : q === '[data-copy-label]' ? [close] : []), documentElement: get('html'), body: get('body')} });
   assert.equal(get('html').dataset.theme, 'dark', 'the theme the page came with stays');
@@ -549,7 +552,27 @@ test('home shows only B, first from the list then from /api/info; an unknown B h
   S.pending[-1] = 'import-instance';
   render();
   assert.equal(get('importInstanceBtn').disabled, true);
+  assert.equal(get('cancelImportBtn').hidden, true);
   delete S.pending[-1];
+  const job = { id: 'j12', index: -1, kind: 'import-instance', state: 'running' };
+  S.jobs.set(job.id, job);
+  events.instances({...root, instances: []});
+  assert.equal(get('cancelImportBtn').hidden, true);
+  events.instances({...root, instance_archive_supported: true, instances: []});
+  assert.equal(get('importInstanceBtn').hidden, true);
+  assert.equal(get('cancelImportBtn').hidden, false);
+  get('cancelImportBtn').onclick();
+  assert.deepEqual(canceled, ['j12']);
+  job.state = 'canceled';
+  render();
+  assert.equal(get('cancelImportBtn').hidden, true);
+  assert.equal(get('importInstanceBtn').disabled, false);
+  assert.equal(get('importInstanceBtn').hidden, false);
+  S.jobs.set('other', { id: 'other', index: -1, kind: 'components', state: 'running' });
+  render();
+  assert.equal(get('cancelImportBtn').hidden, true);
+  assert.equal(get('importInstanceBtn').disabled, true);
+  S.jobs.clear();
   assert.deepEqual(shown(), [false, '0.56.1']);
   answerInfo({version: '1.0.0', root});
   await turns();

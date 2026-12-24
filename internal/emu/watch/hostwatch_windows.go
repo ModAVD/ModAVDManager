@@ -20,6 +20,17 @@ import (
 	"modavd/internal/root"
 )
 
+// recordMemory writes the memory line at once and every MemorySampleInterval (LogMemory decides which are kept).
+func (w *BootWatch) recordMemory(ctx context.Context) {
+	defer w.Probe.Close()
+	if ctx.Err() == nil {
+		w.LogMemory(time.Now())
+	}
+	ticker := time.NewTicker(MemorySampleInterval)
+	defer ticker.Stop()
+	w.WatchMemory(ctx, ticker.C)
+}
+
 // WatchHost follows the qemu log and coordinates root-wide Windows host sampling.
 func (w *BootWatch) WatchHost(ctx context.Context) {
 	if release, err := w.Q.HoldExitCode(); err == nil {

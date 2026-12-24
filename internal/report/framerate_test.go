@@ -61,7 +61,7 @@ func TestSummarizeFrameRateEmpty(t *testing.T) {
 }
 
 func TestFrameRateCommandStopsRecording(t *testing.T) {
-	cmd := frameRateCommand(10 * time.Second)
+	cmd := frameRateCommand(10*time.Second, false)
 	if len(cmd) != 1 {
 		t.Fatalf("want one shell argument, got %d", len(cmd))
 	}
@@ -72,18 +72,7 @@ func TestFrameRateCommandStopsRecording(t *testing.T) {
 	if strings.Contains(s, "grep -m") {
 		t.Error("grep -m quits early and gives dumpsys a broken pipe")
 	}
-}
-
-func TestHistPercentiles(t *testing.T) {
-	if _, _, ok := histPercentiles(map[int]int{}); ok {
-		t.Error("empty histogram gave percentiles")
-	}
-	med, p95, _ := histPercentiles(map[int]int{16: 90, 33: 5, 50: 5})
-	if med != 16 || p95 != 33 {
-		t.Errorf("med %d p95 %d, want 16 33", med, p95)
-	}
-	med, p95, _ = histPercentiles(map[int]int{16: 90, 33: 4, 50: 6})
-	if med != 16 || p95 != 50 {
-		t.Errorf("med %d p95 %d, want 16 50", med, p95)
+	if s := frameRateCommand(10*time.Second, true)[0]; !strings.HasSuffix(s, "-dump -maxlayers 5; dumpsys SurfaceFlinger --timestats -clear -enable >/dev/null 2>&1") {
+		t.Errorf("the capture helper's recording does not go on: %s", s)
 	}
 }

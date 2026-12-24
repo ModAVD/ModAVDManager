@@ -192,7 +192,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/disk-compact` | `{}` | 202 `Job`（`kind` 是 `disk-compact`）：整理已关机实例的数据盘文件；预估收益不足时跳过重写；实例没关机时任务失败，code 是 `busy`；结果是 `DiskCompactResult` |
 | POST | `/api/instances/{i}/disk-reclaim` | `{yes?: bool}` | 202 `Job`（`kind` 是 `disk-reclaim`）：一次做完手动整理。实例关着就后台无头开机、回收并等客体回收做完、正常关机、整理，保持关机；实例开着时要 `yes: true` 才关机，做完按原来的方式（带窗口或无头）开回来，不带就任务失败，code 是 `busy`。整理失败或不被支持时也会先开回来，任务仍以失败结束。引擎不支持回收时任务以 `unsupported` 失败，不开机。等回收最多 5 分钟，到点照常整理，结果里标没确认完成。开机没有 root 时（新引擎 Play 实例关了 KernelSU）不回收：关着的直接整理，开着的不回收、关机整理后再开回来，结果的 `reclaim_skipped` 和 `reclaim_message` 写明原因。结果是 `DiskReclaimResult` |
 | POST | `/api/instances/{i}/export` | `{path: string}` | 202 `Job`（`export-instance`，任务挂在源实例上）：导出已关机的实例，路径是本机新的 `.modavd` 文件，不覆盖已有文件。 |
-| POST | `/api/instances/import` | `{path: string, title?: string}` | 202 `Job`（`import-instance`，`index: -1`）：从本机备份导入为一台新实例，不接管或覆盖已有实例。 |
+| POST | `/api/instances/import` | `{path: string, title?: string}` | 202 `Job`（`import-instance`，`index: -1`）：从本机备份导入为一台新实例，不接管或覆盖已有实例。`title` 留空且重名时自动加上数字。复制数据和重建磁盘时的 `progress.step` 分别为 `archive` 和 `archive_rebuild`。 |
 | POST | `/api/instances/{i}/clone` | `{title?: string}` | 202 `Job`（`kind` 是 `clone`，任务挂在源实例上）：把已关机的实例整份复制成一台新实例（同 `modavd clone <i>`）；源实例没关机时任务失败，code 是 `busy`；可用空间不够是 `precheck_failed`；取消任务会删掉复制到一半的实例；结果是 `CloneResult`（`source`、`instance`、`copied_bytes`） |
 | POST | `/api/instances/{i}/resume` | `{}` | 202 `Job`（`kind` 是 `create`）：重做新建失败的那台的初始化 |
 | GET | `/api/instances/{i}/app-root` | | 按需返回 `AppRootStatus`；不启动实例，不修改设置。无法确认管理应用是否安装时 `manager_installed` 为 `null`。 |

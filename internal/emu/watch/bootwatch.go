@@ -9,9 +9,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"modavd/internal/adb"
@@ -28,7 +28,8 @@ import (
 // BootWatchArg is the hidden subcommand both executables route to RunBootWatch.
 const BootWatchArg = "__bootwatch"
 
-// OverlayOnlyArg skips guest and ADB monitoring for the packaged launcher.
+// OverlayOnlyArg is the watch of a new engine instance: it gives the windows back after a lost boot screen, runs the smart
+// memory option and records what the computer was doing (watchComputer). No guest or ADB monitoring.
 const OverlayOnlyArg = "--overlay-only"
 
 // Interval controls how often the boot watch checks guest boot_id; tests replace it.
@@ -146,7 +147,7 @@ func (s *Service) StartBootWatch(i int, q host.Process, kind engine.Kind) {
 		}
 	}
 	if overlayOnly {
-		s.log().Warnf("实例 %d 遮罩恢复守护没起来，开机遮罩不会禁用窗口: %v", i, err)
+		s.log().Warnf("实例 %d 开机守护没起来（开机遮罩不会禁用窗口，也不记录电脑的 CPU 和内存占用）: %v", i, err)
 		return
 	}
 	s.log().Warnf("实例 %d 开机守护没起来（客体自己重启后不会自动补做开机调优，要再 start 一次）: %v", i, err)
@@ -203,6 +204,8 @@ func RunBootWatch(args []string, w io.Writer, newSvc func(*root.Root, *logx.Logg
 		cancel()
 	}()
 	if overlayOnly {
+		watch.NoWindow = true
+		waitComputer := watch.watchComputer(ctx)
 		smartDone := make(chan struct{})
 		go func() {
 			defer close(smartDone)
@@ -213,32 +216,14 @@ func RunBootWatch(args []string, w io.Writer, newSvc func(*root.Root, *logx.Logg
 		watch.WatchOverlayMarks(ctx, emuoverlay.WatchRecoverEvery)
 		cancel()
 		<-smartDone
+		waitComputer()
 		return 0
 	}
 	if exe, err := os.Executable(); err == nil {
 		host.SetOrphanHelper(exe)
 	}
 	log.Infof("实例 %d 开机守护已起（qemu pid %d）：客体自己重启后补做开机后调优", i, q.PID)
-	watch.Probe = &HostProbe{}
-	hostDone := make(chan struct{})
-	go func() {
-		defer close(hostDone)
-		watch.WatchHost(ctx)
-	}()
-	memoryDone := make(chan struct{})
-	go func() {
-		defer close(memoryDone)
-		if runtime.GOOS != "windows" {
-			return
-		}
-		defer watch.Probe.Close()
-		if ctx.Err() == nil {
-			watch.LogMemory(time.Now())
-		}
-		ticker := time.NewTicker(MemorySampleInterval)
-		defer ticker.Stop()
-		watch.WatchMemory(ctx, ticker.C)
-	}()
+	waitComputer := watch.watchComputer(ctx)
 	shareDone := make(chan struct{})
 	go func() {
 		defer close(shareDone)
@@ -265,13 +250,23 @@ func RunBootWatch(args []string, w io.Writer, newSvc func(*root.Root, *logx.Logg
 	<-shareDone
 	<-scriptDone
 	<-overlayDone
-	<-hostDone
-	<-memoryDone
+	waitComputer()
 	if s.Wait != nil {
 		s.Wait(10 * time.Second)
 	}
 	log.Infof("实例 %d 的模拟器（qemu pid %d）已退出，开机守护结束", i, q.PID)
 	return 0
+}
+
+// watchComputer records what the computer was doing while the emulator ran, until ctx ends: the host samples (WatchHost)
+// and a line a minute with the memory and the busiest programs (recordMemory); Windows only, both of them. wait returns
+// when they have written their last record.
+func (w *BootWatch) watchComputer(ctx context.Context) (wait func()) {
+	w.Probe = &HostProbe{}
+	var running sync.WaitGroup
+	running.Go(func() { w.WatchHost(ctx) })
+	running.Go(func() { w.recordMemory(ctx) })
+	return running.Wait
 }
 
 // BootWatch holds the runtime state of one boot watch helper for instance I and qemu Q.
@@ -285,6 +280,7 @@ type BootWatch struct {
 	Memory       MemoryState
 	shareFailing bool
 	Probe        PressureProbe
+	NoWindow     bool // the emulator's window belongs to another program: its state is not recorded
 }
 
 // MemorySample holds one sampled process memory reading.

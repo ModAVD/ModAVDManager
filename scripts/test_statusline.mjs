@@ -128,6 +128,19 @@ test('nothing going on: how many run and the memory in use; opened, every instan
   assert.equal(line.querySelector('b').textContent, '全部已关机');
 });
 
+test('instance import shows the current step even with no cards and no new percentage', () => {
+  const job = { id: 'import', index: -1, kind: 'import-instance', state: 'running', progress: { step: 'archive', done: 84, total: 100 } };
+  S.jobs.set(job.id, job);
+  show();
+  assert.equal(face(), '导入实例复制数据84%');
+  job.progress = { step: 'archive_rebuild', done: 85, total: 100 };
+  status.update();
+  assert.equal(face(), '导入实例重建磁盘85%');
+  click(line.querySelector('button'));
+  click(button('取消', body));
+  assert.deepEqual(asked, [['cancelJob', job.id]]);
+});
+
 test('one thing on the line, its button right there, the rest as a number', () => {
   show(inst(1, '主号'), starting(2, '小号', 420), online(3, '日常'));
   assert.match(face(), /^小号启动安卓系统42%$/);

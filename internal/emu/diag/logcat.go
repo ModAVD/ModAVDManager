@@ -196,6 +196,15 @@ func RunLogcatCaptureWithLimit(args []string, stderr io.Writer, limit int64, new
 		}
 		cancel()
 	}()
+	fpsDone := make(chan struct{})
+	go func() {
+		defer close(fpsDone)
+		s.recordFrameRate(ctx, i, q)
+	}()
+	defer func() {
+		cancel()
+		<-fpsDone
+	}()
 	for ctx.Err() == nil {
 		if err := s.LogcatStartGuard(i); err != nil {
 			s.log().Warnf("实例 %d 不起重复采集: %v", i, err)

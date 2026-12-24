@@ -10,6 +10,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"modavd/internal/framerate"
+	"modavd/internal/host"
+	"modavd/internal/root"
 )
 
 // The frame rate each running instance actually shows: SurfaceFlinger's refresh rate and a short timestats sample of
@@ -22,18 +26,25 @@ const sectionFrameRate = "实际帧率（SurfaceFlinger 采样）"
 // frameRateSample is how long timestats records; the instances are sampled at the same time.
 var frameRateSample = 10 * time.Second
 
+// frameRateLockWait: the capture helper holds the lock for one adb command.
+var frameRateLockWait = nativeTimeout
+
 type liveSerial struct{ name, serial string }
 
 // frameRateCommand: the display's refresh rate and vsync period, then a timestats sample of frameRateSample seconds
-// (cleared first, disabled and cleared afterwards so nothing keeps recording). One argument: adbLive joins a shell
-// command's arguments as they are. grep reads to the end, so dumpsys gets no broken pipe.
-func frameRateCommand(sample time.Duration) []string {
+// (cleared first; afterwards the recording is stopped, or started afresh when recorded says that the capture helper
+// keeps one). One argument: adbLive joins a shell command's arguments as they are. grep reads to the end, so dumpsys
+// gets no broken pipe.
+func frameRateCommand(sample time.Duration, recorded bool) []string {
+	after := framerate.StopCommand
+	if recorded {
+		after = framerate.StartCommand + " 2>&1"
+	}
 	ts := "dumpsys SurfaceFlinger --timestats "
 	return []string{"dumpsys SurfaceFlinger 2>/dev/null | grep -E 'refresh-rate|VSYNC period'; " +
 		ts + "-disable -clear >/dev/null 2>&1; " +
 		ts + "-enable >/dev/null 2>&1 && sleep " + strconv.Itoa(int(sample.Seconds())) + " && " +
-		ts + "-dump -maxlayers 5; " +
-		ts + "-disable -clear >/dev/null 2>&1"}
+		ts + "-dump -maxlayers 5; " + after}
 }
 
 func (c *collector) frameRate() error {
@@ -49,15 +60,25 @@ func (c *collector) frameRate() error {
 	c.progress(fmt.Sprintf("正在采样实际帧率（%d 秒）", int(frameRateSample.Seconds())))
 	results := make([]adbResult, len(c.liveSerials))
 	skipped := make([]bool, len(c.liveSerials))
+	busy := make([]bool, len(c.liveSerials))
 	var wg sync.WaitGroup
 	for i, t := range c.liveSerials {
 		wg.Add(1)
 		go func(i int, t liveSerial) {
 			defer wg.Done()
+			// Whoever clears the statistics holds the lock; without it this sample would cut another one short.
+			if l, free, err := host.Lock(framerate.LockPath(filepath.Join(c.root, root.LogsDir), t.name), frameRateLockWait); err == nil {
+				if !free {
+					busy[i] = true
+					return
+				}
+				defer l.Unlock()
+			}
+			recorded := c.frameRateRecorded(t.name)
 			// The identity is rechecked when the sample really starts, not when it was queued:
 			// liveAdb passes the gate first, and a stopped instance is not read.
 			res, err := c.liveAdb(t.name, t.serial, frameRateSample+nativeTimeout, nil, "shell",
-				frameRateCommand(frameRateSample)...)
+				frameRateCommand(frameRateSample, recorded)...)
 			if err != nil {
 				skipped[i] = true
 				return
@@ -67,6 +88,10 @@ func (c *collector) frameRate() error {
 	}
 	wg.Wait()
 	for i, t := range c.liveSerials {
+		if busy[i] {
+			c.L(t.name + "：另一次帧率采样还没结束，跳过")
+			continue
+		}
 		if skipped[i] {
 			continue
 		}
@@ -87,18 +112,13 @@ func (c *collector) frameRate() error {
 	return nil
 }
 
-var (
-	refreshRateLine = regexp.MustCompile(`refresh-rate\s*:\s*([0-9.]+)\s*Hz`)
-	tsField         = regexp.MustCompile(`^\s*(\w+) = (.*)$`)
-	histBucket      = regexp.MustCompile(`([0-9]+)ms=([0-9]+)`)
-)
-
-type tsLayer struct {
-	name        string
-	totalFrames int
-	averageFPS  float64
-	p2p         map[int]int // present-to-present interval, ms bucket → frames
+// frameRateRecorded: the capture helper is keeping the frame rate of the instance name (sectionFrameHistory).
+func (c *collector) frameRateRecorded(name string) bool {
+	st, err := os.Stat(filepath.Join(c.root, root.LogsDir, framerate.LogName(name)))
+	return err == nil && framerate.Recording(st.ModTime(), time.Now())
 }
+
+var refreshRateLine = regexp.MustCompile(`refresh-rate\s*:\s*([0-9.]+)\s*Hz`)
 
 // summarizeFrameRate turns the command's output into one line: the refresh rate, then the busiest layers with their
 // average frame rate and how even the intervals were (median and 95th percentile of present-to-present).
@@ -109,16 +129,16 @@ func summarizeFrameRate(out string, sample time.Duration, exit int) string {
 	} else {
 		parts = append(parts, "读不到屏幕刷新率")
 	}
-	layers := parseTimestats(out)
-	sort.SliceStable(layers, func(i, j int) bool { return layers[i].totalFrames > layers[j].totalFrames })
+	layers := framerate.ParseTimestats(out)
+	sort.SliceStable(layers, func(i, j int) bool { return layers[i].Frames > layers[j].Frames })
 	shown := 0
 	for _, l := range layers {
-		if l.totalFrames == 0 || shown == 2 {
+		if l.Frames == 0 || shown == 2 {
 			continue
 		}
 		shown++
-		s := fmt.Sprintf("%s %d 秒 %d 帧，平均 %.1f 帧/秒", l.name, int(sample.Seconds()), l.totalFrames, l.averageFPS)
-		if med, p95, ok := histPercentiles(l.p2p); ok {
+		s := fmt.Sprintf("%s %d 秒 %d 帧，平均 %.1f 帧/秒", l.Name, int(sample.Seconds()), l.Frames, l.AverageFPS)
+		if med, p95, ok := framerate.Percentiles(l.Intervals); ok {
 			s += fmt.Sprintf("，帧间隔中位 %d ms、95%% %d ms", med, p95)
 		}
 		parts = append(parts, s)
@@ -131,74 +151,6 @@ func summarizeFrameRate(out string, sample time.Duration, exit int) string {
 		}
 	}
 	return strings.Join(parts, "；")
-}
-
-// parseTimestats reads the per-layer blocks of `dumpsys SurfaceFlinger --timestats -dump`: each starts with
-// "layerName = …"; the global block before the first one is skipped.
-func parseTimestats(out string) []tsLayer {
-	var layers []tsLayer
-	var cur *tsLayer
-	nextHist := false
-	for _, line := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
-		if nextHist {
-			nextHist = false
-			if cur != nil {
-				for _, m := range histBucket.FindAllStringSubmatch(line, -1) {
-					ms, _ := strconv.Atoi(m[1])
-					n, _ := strconv.Atoi(m[2])
-					if n > 0 {
-						cur.p2p[ms] += n
-					}
-				}
-			}
-			continue
-		}
-		if strings.HasPrefix(strings.TrimSpace(line), "present2present histogram") {
-			nextHist = true
-			continue
-		}
-		m := tsField.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		key, val := m[1], strings.TrimSpace(m[2])
-		switch {
-		case key == "layerName":
-			layers = append(layers, tsLayer{name: val, p2p: map[int]int{}})
-			cur = &layers[len(layers)-1]
-		case cur == nil:
-		case key == "totalFrames":
-			cur.totalFrames, _ = strconv.Atoi(val)
-		case key == "averageFPS":
-			cur.averageFPS, _ = strconv.ParseFloat(val, 64)
-		}
-	}
-	return layers
-}
-
-// histPercentiles: the buckets holding the median and the 95th percentile frame.
-func histPercentiles(h map[int]int) (med, p95 int, ok bool) {
-	total := 0
-	keys := make([]int, 0, len(h))
-	for k, n := range h {
-		total += n
-		keys = append(keys, k)
-	}
-	if total == 0 {
-		return 0, 0, false
-	}
-	sort.Ints(keys)
-	at := func(q float64) int {
-		need := int(q*float64(total) + 0.999999)
-		seen := 0
-		for _, k := range keys {
-			if seen += h[k]; seen >= need {
-				return k
-			}
-		}
-		return keys[len(keys)-1]
-	}
-	return at(0.5), at(0.95), true
 }
 
 func trimFloat(s string) string {

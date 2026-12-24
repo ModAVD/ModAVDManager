@@ -2,7 +2,7 @@ package guesttune
 
 // The system's own mobile data warning and data limit turned off (ModAVD/ModAVD#359): eth0 counts as mobile data, so
 // a game download soon passes the 2 GiB warning, and a limit would cut eth0. Apps' notifications are not touched. What
-// the guest does and why is in the script (modavd-quietnotifs.sh).
+// the guest does and why is in modavd-quietnotifs.sh (Classic) and dataalerts/DataAlerts.java (Next Play).
 //
 // Once per instance, with its marker dataAlertsQuiet in mas-avd.json, like notificationSoundMuted (notifysound.go).
 // An instance set up before this existed gets it at its next boot, and what the user changes afterwards (the user can
@@ -15,6 +15,8 @@ package guesttune
 
 import (
 	"context"
+	_ "embed"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -98,6 +100,21 @@ func (m *Service) SetupQuietNotifications(ctx context.Context, i int) {
 	})
 }
 
+//go:embed dataalerts/classes.dex
+var dataAlertsDex []byte
+
+// SetupNextDataAlerts uses Android's policy service. The Play user build rejects
+// cmd phone cc even as root. Keep the helper in a private, root-owned directory.
+func (m Service) SetupNextDataAlerts(ctx context.Context, i int) {
+	m.quietSystemNotifications(ctx, i, func(ctx context.Context, _ []string) adb.Result {
+		script := `umask 077; d=$(mktemp -d /data/local/modavd-net.XXXXXXXX) || exit 1; ` +
+			`trap "rm -f $d/policy.dex; rmdir $d" 0; ` +
+			`printf %s ` + base64.StdEncoding.EncodeToString(dataAlertsDex) + ` | base64 -d > "$d/policy.dex" && ` +
+			`chmod 400 "$d/policy.dex" && CLASSPATH="$d/policy.dex" timeout -k 1 5 app_process / org.modavd.net.DataAlerts`
+		return m.Su(ctx, i, script, 10*time.Second)
+	})
+}
+
 // quietSystemNotifications bounds the whole step, including adb cleanup and metadata I/O.
 func (m *Service) quietSystemNotifications(ctx context.Context, i int, run func(context.Context, []string) adb.Result) {
 	ctx, cancel := context.WithTimeout(ctx, quietNotificationsTimeout)
@@ -113,7 +130,7 @@ func (m *Service) quietSystemNotifications(ctx context.Context, i int, run func(
 			case res.wait.rounds > 0:
 				m.Log.Infof("实例 %d 已关掉系统流量提醒和流量上限（应用通知照常；运营商配置第 %d 轮读回，等了 %d 秒）", i, res.wait.rounds, res.wait.seconds)
 			default:
-				m.Log.Infof("实例 %d 已关掉系统流量提醒和流量上限（应用通知照常）", i)
+				m.Log.Infof("实例 %d 已处理系统默认流量提醒和上限（保留手动设置和应用通知）", i)
 			}
 		}
 		switch {
@@ -146,15 +163,12 @@ func (m *Service) tryQuietSystemNotifications(ctx context.Context, i int, run fu
 		out.err = err
 		return out
 	}
-	out.data = quietPartDone(res.Out, quietPartData)
-	out.wait = parseQuietWait(res.Out)
-	if res.Code != 0 || !systemNotificationsQuieted(res.Out) {
+	if res.Code != 0 || !systemNotificationsQuieted(res.Out) || !quietPartDone(res.Out, quietPartData) {
 		out.err = errors.New(contract.OrText(contract.Tail(strings.Join(strings.Fields(res.Out), " "), 300), fmt.Sprintf("退出码 %d", res.Code)))
-	}
-	if !out.data {
-		// not done: no marker, the next boot tries again
 		return out
 	}
+	out.data = true
+	out.wait = parseQuietWait(res.Out)
 	if err := m.Root.EditInstanceMetaContext(ctx, i, func(meta *jsonord.Obj) error {
 		meta.Set(dataAlertsQuietKey, jsonord.NewBool(true))
 		return nil

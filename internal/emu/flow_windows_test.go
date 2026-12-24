@@ -2771,7 +2771,12 @@ func TestBootTimingNextStart(t *testing.T) {
 				}
 				return &launchPlan{engine: engine.Next, args: []string{"-no-window"}, logPath: filepath.Join(m.Root.LogsDir(), "offline-launch.log")}, nil
 			})
-			withVar(t, &spawnBootProcess, func(exe string, _ []string, _ host.StartOptions) (host.Process, error) {
+			watched := map[string]bool{} // by the PID of the emulator
+			withVar(t, &spawnBootProcess, func(exe string, args []string, _ host.StartOptions) (host.Process, error) {
+				if len(args) == 6 && args[0] == BootWatchArg {
+					watched[args[3]] = true
+					return host.Process{}, nil
+				}
 				if exe != launcherExe(m.Root, engine.Next) || spawns >= len(standins) {
 					t.Fatal("unexpected boot process")
 				}
@@ -2810,6 +2815,11 @@ func TestBootTimingNextStart(t *testing.T) {
 			}
 			if spawns != wantSpawns || stopped != tc.rounds-1 {
 				t.Fatalf("runtime behavior differs: spawns %d stops %d", spawns, stopped)
+			}
+			for _, q := range standins[:wantSpawns] {
+				if !watched[strconv.FormatUint(uint64(q.PID), 10)] {
+					t.Errorf("no watch for emulator %d: %v", q.PID, watched)
+				}
 			}
 			logPath := filepath.Join(m.Root.LogsDir(), root.AvdName(i)+"-boot-timing.log")
 			data, err := os.ReadFile(logPath)

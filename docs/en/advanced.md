@@ -41,7 +41,7 @@ Unless noted otherwise, these optimizations target Windows. Priority, EcoQoS and
 | Process priority | Windows | Sets qemu priority to Above Normal. | — |
 | L3 cache pinning | Windows | Active only on asymmetric L3 CPUs (e.g. 7950X3D, Ryzen AI 300). Picks the CCD with the highest free share able to fit the instance's vCPUs (counting all running qemu processes host-wide). | — |
 | Sync small-write I/O (`sync_io`) | Windows Classic | Passes `-global virtio-blk-pci.ioeventfd=off` and a per-CPU-count ACPI idle table `modavd-cst.aml` (busy-waits up to 200 µs for disk I/O) without changing durability semantics. Falls back to `mas-idlepoll.sh` bounded by spare logical cores. | `sync_io = false` / `MODAVD_SYNC_IO=0` |
-| Download disk (`download_disk`) | Windows | Mounts Arknights (official/Bilibili, latter untested) and Arknights: Endfield download folders onto `/data/local/tmp/modavd-dldisk/<short>/dl.img` (16 GB max sparse image), committing every 3 s so fsync-heavy downloads jump from ~`8–11 MiB/s` to ~`73–95 MiB/s` (up to ~6 GB peak overhead; skipped when <2 GB free). Crashes lose at most 3 s of download progress. | `download_disk = false` / `MODAVD_DL_DISK=0` |
+| Download disk (`download_disk`) | Windows | Mounts Arknights (official/Bilibili, latter untested) and Arknights: Endfield download folders onto `/data/local/tmp/modavd-dldisk/<short>/dl.img` (16 GB max sparse image), committing every 3 s so fsync-heavy downloads jump from ~`8–11 MiB/s` to ~`73–95 MiB/s` (up to ~6 GB peak overhead; skipped when <2 GB free). Crashes lose at most 3 s of download progress. Unfinished downloads in the plain folder are copied to the disk first and resume there at the next launch, with the originals kept as a fallback. If the copy would leave less than 2 GB free, the game stays in the plain folder. Turning the disk off moves its progress back, unless the plain folder has separate, newer progress, in which case both are kept. | `download_disk = false` / `MODAVD_DL_DISK=0` |
 | Resource watch (`resource_watch`) | Windows | Read-only watcher for `*.idx`, `hot_update_list.json` and `persistent_res_list.json` in Arknights' `Bundles`, logging changes and load errors to the guest log. | `resource_watch = false` / `MODAVD_RES_WATCH=0` |
 | Launch prefetch (`launch_prefetch`) | Windows | Records up to 400 MiB of startup file ranges after 2 min of foreground play (stored in `/data/local/modavd-prefetch/`), replayed at low priority after boot (`start --launch` prefetches only the target app). On guests <3.5 GiB reserves 512 MiB and caps at 200 MiB; skips under high memory pressure or zram ≥ 90%. | `launch_prefetch = false` / `MODAVD_LAUNCH_PREFETCH=0` |
 | Star Rail Vulkan preset | Windows | Pre-writes `vulkancaps.bin` and `customvulkancaps.bin` for Honkai: Star Rail (official/Bilibili, latter untested) when no display mode is chosen yet, preventing OpenGL ES startup crashes. Never modifies running games or user choices. | — |
@@ -83,6 +83,12 @@ Each instance folder contains `<root>\avd\mas_<i>.avd\modavd.toml` for advanced 
 
 > [!NOTE]
 > Boolean `MODAVD_*` env vars accept `1/0`, `on/off`, `true/false`, `yes/no` (case-insensitive) and `auto`. List env vars accept comma-separated package names, or `0` for an empty list.
+
+### Mobile data warnings and limits
+
+On Windows, the manager turns off Android's default mobile data warning and limit when a new-engine Google Play instance starts with KernelSU. Existing instances get the same one-time setup on their next boot. The manager leaves your own warnings and limits and all app notifications alone.
+
+Turning off KernelSU does not undo the change. You can turn the warning back on in Android's **Data usage** settings. The manager will leave it on.
 
 ### Game lists and guest library patches
 

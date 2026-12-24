@@ -381,6 +381,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	c.extra(sectionDiskEvents, c.diskEvents)
 	c.step("现场截图与状态", c.live)
 	c.extra(sectionFrameRate, c.frameRate)
+	c.extra(sectionFrameHistory, c.frameRateHistory)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1875,6 +1876,7 @@ func (c *collector) emulatorLogs() error {
 	c.hostSamples(logDir, all)
 	c.shutdownTimingLogs(logDir, all)
 	c.bootTimingLogs(logDir, all)
+	c.frameRateLogs(logDir, all)
 	c.clocksourceLogs(logDir, all)
 	c.kernelLogs(logDir, all, names)
 

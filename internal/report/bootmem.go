@@ -121,7 +121,7 @@ func (c *collector) bootMemory() error {
 // bootMemoryText is the section's lines for boots (newest first).
 func bootMemoryText(boots []*bootMemoryBoot) []string {
 	if len(boots) == 0 {
-		return []string{"开机守护日志里没有内存记录（这一版以前的开机守护不记这些）"}
+		return []string{"开机守护日志里没有内存记录（以前的版本不记新引擎实例的；装上新版后重新开机才有）"}
 	}
 	var out []string
 	for k, b := range boots {

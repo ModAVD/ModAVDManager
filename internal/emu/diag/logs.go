@@ -113,11 +113,12 @@ func DirSize(dir string) int64 {
 	return n
 }
 
-var timingSidecarPattern = regexp.MustCompile(`^mas_\d+-(?:boot|shutdown)-timing\.log(?:\.1)?$`)
+// sidecarPattern: the logs an instance has one of. They rotate by themselves and are not emulator logs.
+var sidecarPattern = regexp.MustCompile(`^mas_\d+-(?:(?:boot|shutdown)-timing|fps)\.log(?:\.1)?$`)
 
 // IsManagedLog reports whether name matches a managed log file pattern.
 func IsManagedLog(name string) bool {
-	if timingSidecarPattern.MatchString(name) {
+	if sidecarPattern.MatchString(name) {
 		return false
 	}
 	for _, p := range ManagedLogPatterns {

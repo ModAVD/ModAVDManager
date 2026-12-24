@@ -378,7 +378,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	var earlyMounted []string // the fixes earlyGuestFixes mounted during the boot
 	// Own the window cover, watchdog and progress for exactly this round.
 	bootRound := m.beginBootRound(i, inst.Engine, opt.bridgeBoot, prog)
-	bootRound.smartWatch = smartMemorySupported(inst) && smartMemoryEnabled(m.Root.InstanceMeta(i))
+	bootRound.keepWatch = rt.Process == engine.WindowsNextProcess
 	defer bootRound.close()
 	prog.bootExpect = m.bootProgressStore().Estimate(i)
 	if opt.creating {
@@ -924,7 +924,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if bootID != "" {
 				m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID, NextRootOff: moduleSetup && inst.NextPlay() && settings.NextKernelSU == "off"})
 			}
-			if opt.watchQemu == nil && (!moduleSetup || (smartMemorySupported(inst) && smartMemoryEnabled(m.Root.InstanceMeta(i)))) {
+			if opt.watchQemu == nil && (!moduleSetup || rt.Process == engine.WindowsNextProcess) {
 				m.startBootWatch(i, qemu, inst.Engine)
 			}
 		},

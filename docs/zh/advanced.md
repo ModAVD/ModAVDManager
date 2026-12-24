@@ -41,7 +41,7 @@
 | 进程优先级 | Windows | 将 qemu 设为「高于正常」优先级。 | — |
 | L3 绑核 | Windows | 仅在异构 L3 处理器（如 7950X3D、Ryzen AI 300）上启用，选择空闲比例最高且放得下 vCPU 的核组（扣减本机所有 qemu，含其他根目录与 AUTO-MAS）。 | — |
 | 同步小块写加速（`sync_io`） | Windows 经典引擎 | 附加 `-global virtio-blk-pci.ioeventfd=off` 与按核数生成的 ACPI 空闲表 `modavd-cst.aml`（等 I/O 时最多忙等 200 µs）；不改变落盘语义。不可用时退回 `mas-idlepoll.sh`（循环数受限于宿主剩余逻辑核）。 | `sync_io = false` / `MODAVD_SYNC_IO=0` |
-| 游戏下载盘（`download_disk`） | Windows | 将《明日方舟》（官服/B 服，B 服未单独实测）与《明日方舟：终末地》的下载目录挂载到 `/data/local/tmp/modavd-dldisk/<短名>/dl.img`（最大 16 GB 稀疏盘），每 3 秒提交一次，使 `fsync` 密集下载从约 `8–11 MiB/s` 提至约 `73–95 MiB/s`（下载高峰多占约 6 GB，剩余不足 2 GB 不建盘）。异常断电最多丢失最后 3 秒下载进度。 | `download_disk = false` / `MODAVD_DL_DISK=0` |
+| 游戏下载盘（`download_disk`） | Windows | 将《明日方舟》（官服/B 服，B 服未单独实测）与《明日方舟：终末地》的下载目录挂载到 `/data/local/tmp/modavd-dldisk/<短名>/dl.img`（最大 16 GB 稀疏盘），每 3 秒提交一次，使 `fsync` 密集下载从约 `8–11 MiB/s` 提至约 `73–95 MiB/s`（下载高峰多占约 6 GB，剩余不足 2 GB 不建盘）。异常断电最多丢失最后 3 秒下载进度。普通目录里没下完的资源会先复制到盘上，下次打开游戏接着下，原件留作后备；复制后剩余不足 2 GB 时继续用普通目录。关闭后，盘里的进度搬回普通目录；普通目录另有新进度时两边都保留。 | `download_disk = false` / `MODAVD_DL_DISK=0` |
 | 资源文件监视（`resource_watch`） | Windows | 只读监视《明日方舟》（官服/B 服）`Bundles` 中的 `*.idx`、`hot_update_list.json` 和 `persistent_res_list.json`，变更或加载失败时记录状态到客体日志。 | `resource_watch = false` / `MODAVD_RES_WATCH=0` |
 | 启动预读（`launch_prefetch`） | Windows | 游戏前台运行 2 分钟且无清单时记录最多 400 MiB 启动文件区间（存于 `/data/local/modavd-prefetch/`），下次开机后台低优先级预读（`start --launch` 仅预读目标应用）。客体内存不足 3.5 GiB 时预留 512 MiB 最多读 200 MiB，高内存压力或 zram ≥ 90% 时跳过。 | `launch_prefetch = false` / `MODAVD_LAUNCH_PREFETCH=0` |
 | 星铁 Vulkan 预设 | Windows | 为《崩坏：星穹铁道》（官服/B 服，B 服未单独实测）在未选过显示模式时写入 `vulkancaps.bin`、`customvulkancaps.bin`，避免首次启动选 OpenGL ES 导致闪退。不改动已手动配置或运行中的游戏。 | — |
@@ -83,6 +83,12 @@
 
 > [!NOTE]
 > 布尔型 `MODAVD_*` 环境变量支持 `1/0`、`on/off`、`true/false`、`yes/no`（不区分大小写）及 `auto`（视作未设）。名单类环境变量使用英文逗号分隔包名，`0` 表示空名单。
+
+### 移动数据提醒和上限
+
+Windows 新引擎的 Google Play 实例启用 KernelSU 后，管理器会在开机时关闭安卓默认的移动数据提醒和上限。已有实例在下次开机时补做一次。手动设置的提醒和上限、应用通知都不受影响。
+
+关闭 KernelSU 不会撤销已生效的设置。需要提醒时，可以在安卓的「流量使用情况」中重新开启，管理器不会再次关闭它。
 
 ### 游戏名单与客体库补丁
 

@@ -18,6 +18,7 @@ const PLANS = {
   install: { steps: [{ text: T.step.send, at: 0.5 }, { text: T.step.setup, at: 1 }], names: { install: 1, done: 1 }, other: 1 },
   // several games are copied and installed in turn, so there is one segment and only its words change
   'import-game': { steps: [{ text: '', at: 1 }], texts: { precheck: T.step.prep, start: T.step.prep, estimate: T.step.prep, copy: T.step.copy, install: T.step.install } },
+  'import-instance': { steps: [{ text: '', at: 1 }], texts: { archive: T.step.data, archive_rebuild: T.step.rebuild } },
   components: { steps: [{ text: T.step.get, at: 0.9 }, { text: T.step.verify, at: 0.97 }, { text: T.step.unzip, at: 1 }], names: { downloading: 0, verifying: 1, extracting: 2, done: 2 }, other: 0 },
   update: { steps: [{ text: T.step.get, at: 0.8 }, { text: T.step.unzip, at: 0.92 }, { text: T.step.replace, at: 1 }], names: { downloading: 0, extracting: 1, installing: 2, stopping: 2, handoff: 2, done: 2 }, other: 0 },
   'disk-reclaim': {

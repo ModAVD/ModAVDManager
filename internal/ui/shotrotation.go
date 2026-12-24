@@ -117,7 +117,9 @@ func (s *server) expireShotRotation(i int, e *shotEntry, r *shotRotation) {
 	if s.shots.by[i] != e || e.rotation != r || r.ctx.Err() != nil {
 		return
 	}
-	if remaining := time.Until(r.lastUsed.Add(shotRotationIdle)); r.known && remaining > 0 {
+	// A pending launch is a live observation. Keep the reader that will
+	// announce the settled orientation, even across the startup deadline.
+	if remaining := time.Until(r.lastUsed.Add(shotRotationIdle)); (r.known || r.angle == rotationPending) && remaining > 0 {
 		r.expiry.Reset(remaining)
 		return
 	}
@@ -173,7 +175,9 @@ func (e *shotEntry) invalidateShotRotation() {
 // viewport, and a fixed-rotation launch can run in the old viewport for
 // an entire animation before either changes. Check the primary display on
 // activity resume. Poll only while that transform is in progress, including
-// cancellation (which need not generate a rotation event).
+// cancellation (which need not generate a rotation event). Android's mksh
+// reads logcat as a coprocess so the shell that adbd hangs up can stop its
+// own reader without waiting for the next foreground event.
 const shotRotationCommand = `
 since=$(date +%s.%N) || exit 1
 snapshot() {
@@ -193,8 +197,10 @@ snapshot() {
 snapshot
 logcat -b system -b events --uid=1000 -v tag -T "$since" \
     -e '^Override config changes=.* for displayId=0$|^\[[0-9]+,' \
-    WindowManager:I wm_set_resumed_activity:I '*:S' |
-while IFS= read -r line; do
+    WindowManager:I wm_set_resumed_activity:I '*:S' |&
+watcher=$!
+trap 'kill "$watcher" 2>/dev/null; exit' HUP INT TERM PIPE
+while IFS= read -rp line; do
     case "$line" in
         I/wm_set_resumed_activity:*) snapshot ;;
         I/WindowManager:\ Override*) printf '%s\n' "${line#*: }" || exit 1 ;;
