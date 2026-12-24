@@ -1,4 +1,11 @@
 {
+  "新引擎：机型预设 ID": "Next device profile ID",
+  "新引擎：SoC 厂商名称": "Next engine: SoC manufacturer",
+  "新引擎：SoC 型号": "Next engine: SoC model",
+  "新引擎：OpenGL ES 厂商名称": "Next engine: OpenGL ES vendor",
+  "新引擎：OpenGL ES 渲染器名称": "Next engine: OpenGL ES renderer",
+  "查看实例可用的设备机型预设": "Show device profiles for an instance",
+  "机型预设可用：%s\n": "Device profiles available: %s\n",
   "仅支持 Windows 打包版的新引擎。先正常关机，指定尚不存在的文件；不会覆盖已有文件。备份包含游戏和客体数据，可能含登录状态，请勿公开分享。": "Windows bundled Next engine only. Shut down the instance normally and choose a new file. Existing files are never overwritten. The archive contains games and guest data and may include login sessions. Keep it private.",
   "仅支持 Windows 打包版的新引擎，目标根目录需要相同的原版系统镜像。用空闲编号导入，保持关机，不会覆盖现有实例。只导入可信来源的备份。": "Windows bundled Next engine only. The target root needs the same original system image. The import takes a free index, stays shut down and never replaces an existing instance. Only import trusted archives.",
   "备份路径": "archive path",
@@ -727,8 +734,8 @@
   "Android 已重启，游戏启动已中断": "Android restarted while the game was opening.",
   "查看或补全 adb 和 Android 17 Google Play 系统镜像": "Check or install adb and the Android 17 Google Play system image",
   "status、source 或 fetch": "status, source or fetch",
-  "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key 组合|none]": "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|language] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key combo|none]",
-  "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--boss-key 中的一个": "Nothing to change: give at least one of --title, --memory, --cpu, --fps, --resolution, --dpi, --orientation, --data-gb, --language, --timezone, --diagnostics, --sound, --app-keepalive, --next-translator, --boss-key",
+  "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key 组合|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]": "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|language] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key combo|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]",
+  "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--boss-key、--device-profile、--soc-manufacturer、--soc-model、--gl-vendor、--gl-renderer 中的一个": "Nothing to change: give at least one of --title, --memory, --cpu, --fps, --resolution, --dpi, --orientation, --data-gb, --language, --timezone, --diagnostics, --sound, --app-keepalive, --next-translator, --boss-key, --device-profile, --soc-manufacturer, --soc-model, --gl-vendor, --gl-renderer",
   "ARM64 转译层（冷启动后生效）": "ARM64 translator (takes effect after a cold boot)",
   "转译层只能是 auto、google 或 digitalis": "The translator must be auto, google or digitalis",
   "ARM64 转译层": "ARM64 translator"

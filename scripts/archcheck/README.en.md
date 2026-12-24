@@ -2,7 +2,7 @@
 
 [Simplified Chinese](README.md) | **English**
 
-Run from the repository root. The first command runs isolated fixtures. The second also inspects production builds for three targets and requires a native Apple Silicon Mac.
+Run from the repository root. The first command runs isolated fixtures and a layout check. The second also inspects production builds for three targets and requires a native Apple Silicon Mac.
 
 ```sh
 go test -count=1 ./scripts/archcheck
@@ -15,6 +15,7 @@ The default run also builds exports for all packages including tests with `GOOS=
 
 ## Acceptance criteria
 
+- `TestEmuLayout` compares the [emu root file index](../../internal/emu/ROOT_FILES.md) with Go files for all platforms, including tests. The [package index](../../internal/emu/README.md) should link the README of each immediate Go subpackage. Run it separately with `go test ./scripts/archcheck -run TestEmuLayout`.
 - Darwin checks report `uname -m`, the Go host and target, cgo, toolchain and SDK. Setting GOOS for cross-compilation cannot qualify. Cross builds verify GOOS, GOARCH and CGO_ENABLED for each target. Check the original source sets for `macos`, `posix/generation`, `posix` and `adb`, including `proc_darwin.go` in `CgoFiles` and `readonly_darwin.go` in `GoFiles`.
 - Decode each object from `go list -deps -export -json ./...`. Read compiler exports from the same build. Missing imports, incomplete packages and production sources without exports fail the check, except for the built-in unsafe package. Follow only `Imports` and count test imports separately. Check executable dependency closures and `go.mod` for gRPC and protobuf. For a transitive external dependency, report the local import that introduced it and the full path.
 - CLI, UI and MCP must go through `emu` for engine operations. Check direct and transitive reverse dependencies. Use target export data to resolve symbols and methods from packages that expose both data and operations. Parse only original `GoFiles` and `CgoFiles` of the main module. Checks for host probes and preview reads cover aliases, dot imports, initializers and function values. Dynamic environment keys and forwarded readers require individual review.

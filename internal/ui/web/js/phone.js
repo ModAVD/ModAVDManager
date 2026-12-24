@@ -29,6 +29,17 @@ const orGone = (e) => (e.code === 'not_found' ? loadPhone() : toastError(e));
 export const cutPhone = (id) => api.post(device(id) + '/disconnect').then(onPhone).catch(orGone);
 export const refusePhone = (id) => api.post(`/api/phone/request/${encodeURIComponent(id)}/refuse`).then(onPhone).catch(orGone);
 
+export const answerFar = (id, allow) => api.post('/api/phone/confirm/' + encodeURIComponent(id), { allow }).then(onPhone).catch(orGone);
+
+// the remote access module (S.phone.remote): there is none until the user has imported a file
+export const importModule = (file) => {
+  const form = new FormData();
+  form.append('file', file, file.name);
+  return api.post('/api/phone/remote', form).then(onPhone);
+};
+export const setModule = (body) => api.patch('/api/phone/remote', body).then(onPhone);
+export const removeModule = () => api.del('/api/phone/remote').then(onPhone);
+
 // 482 716
 export const spaced = (code) => code.slice(0, 3) + ' ' + code.slice(3);
 // ms until something runs out, by the clock of this computer, which is the server's too

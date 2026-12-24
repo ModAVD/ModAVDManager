@@ -28,7 +28,7 @@ import { normalTheme, syncTheme } from './theme.js';
 import { paint } from './paint.js';
 import * as A from './actions.js';
 import { appsChanged } from './apps.js';
-import { onPhone, loadPhone, phoneSupported, refusePhone, cutPhone } from './phone.js';
+import { onPhone, loadPhone, phoneSupported, refusePhone, cutPhone, answerFar } from './phone.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -149,6 +149,7 @@ const status = mountStatusLine(head, {
     detail: openActivity,
     usage: () => openManagerSettings('usage'),
     refusePhone,
+    answerFar,
     cutPhone,
   },
   bounds: () => {
@@ -200,8 +201,14 @@ function render() {
     attr($('createBtn'), 'aria-disabled', full || null);
     $('createBtn').title = full ? T.top.full : '';
   }
-  $('importInstanceBtn').hidden = !list || !instanceArchiveOffered();
-  $('importInstanceBtn').disabled = !!S.pending[-1] || !!lastJob(-1, true);
+  // An import has no card with a Cancel button, and another notice can take the status line.
+  const rootJob = lastJob(-1, true);
+  const canImport = !!list && instanceArchiveOffered();
+  const importing = canImport && rootJob?.kind === 'import-instance';
+  $('importInstanceBtn').hidden = !canImport || importing;
+  $('importInstanceBtn').disabled = !!S.pending[-1] || !!rootJob;
+  $('cancelImportBtn').hidden = !importing;
+  $('cancelImportBtn').onclick = importing ? () => A.cancelJob(rootJob.id) : null;
   $('createBtn').hidden = none || !!failed;
   const cards = !!list && !none;
   $('layoutBtn').hidden = $('pickBtn').hidden = !cards;

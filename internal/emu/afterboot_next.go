@@ -13,6 +13,7 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostsched"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
@@ -121,21 +122,29 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		if err != nil {
 			return r, err
 		}
-		if translator.restart && !restart {
-			restart, r.bootTraceReason = true, translator.traceReason
+		if translator.Restart && !restart {
+			restart, r.bootTraceReason = true, translator.TraceReason
 		}
-		r.translatorFallback = translator.fallback
+		r.translatorFallback = translator.Fallback
 		if restart {
 			r.nextRestart = true
 			return r, nil
 		}
 		needConsoleFallback = !boot.consoleQuiet
 		if mode == setupLaunched {
-			m.checkBootModel(ctx, inst)
+			ksuService := m.ksuService()
+			ksuService.CheckBootModel(ctx, inst)
+			ksuService.CheckBootNames(ctx, inst)
 		}
 		r.nextServices = boot.services
-		if inst.Engine.Runtime().Process == engine.WindowsNextProcess && settings.NextWiFi != "off" {
-			trace.Run("wifi", func() { m.guestTune().SetupNextWiFi(ctx, i) })
+		if inst.Engine.Runtime().Process == engine.WindowsNextProcess {
+			if settings.NextWiFi != "off" {
+				trace.Run("wifi", func() { m.guestTune().SetupNextWiFi(ctx, i) })
+			}
+			// Mobile data remains available as a fallback even with Wi-Fi enabled.
+			if mode == setupLaunched || mode == setupNextRebooted {
+				trace.Run("data-alerts", func() { m.guestTune().SetupNextDataAlerts(ctx, i) })
+			}
 		}
 	}
 	// Before the setup, which then runs at the raised priority too.
@@ -177,7 +186,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			Basic:               func() adb.Result { return m.shell(ctx, i, "svc bluetooth disable", 0) },
 			DisablePreinstalled: disable,
 			Launcher:            func() string { return m.guestHome().Install(ctx, i, inst.Engine, rooted) },
-			Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, i, mode) },
+			Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, inst, mode) },
 		},
 		Check: func() error {
 			if err := ctxErr(ctx); err != nil {
@@ -342,3 +351,16 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 
 // Tests shorten the same policy used by the real first-boot and catch-up calls.
 var nextPreinstalledPolicy = guesttune.DefaultDebloatPolicy()
+
+var translatorProbeRetry = 2 * time.Second
+
+// A plain adoption leaves the guest alone. An unfinished setup may verify
+// the guest, but only a boot we launched can install a module or restart.
+func (m *Manager) setupTranslator(ctx context.Context, in *avd.Instance, mode bootSetup, restarting bool, prog *progressor) (ksu.TranslatorBoot, error) {
+	if mode == setupAdopted {
+		return ksu.TranslatorBoot{}, nil
+	}
+	return m.ksuService().SetupTranslator(ctx, in, translatorPlanOf(ctx), ksu.TranslatorSetup{
+		Launched: mode == setupLaunched, Restarting: restarting, ProbeRetry: translatorProbeRetry,
+	}, rootKSUProgress{prog})
+}

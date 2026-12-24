@@ -657,6 +657,18 @@ export const T = {
 
   // importing games: from where, which, and how it went (pane-import.js)
   imp: {
+    chooseFolder: t('选择文件夹'),
+    manual: t('手动查找模拟器'),
+    folderNote: t('仅支持 MuMu 和雷电。请选择可信的安装文件夹，管理器将运行其中的控制程序。无法直接导入游戏文件夹或备份。'),
+    adb: t('通过 ADB 连接'),
+    port: t('设备调试端口'),
+    connect: t('连接设备'),
+    connecting: t('正在连接'),
+    portHelp: t('先启动源设备并开启 ADB 调试，再输入本机调试端口。仅支持安卓主用户的应用。'),
+    adbData: t('游戏数据按原样复制。格式不兼容时，游戏可能无法读取存档或需要重新下载资源。覆盖前请先备份存档。'),
+    portRange: t('请输入 1 到 65535 之间的设备端口，不能使用 5037'),
+    connectFailed: t('无法连接源设备'),
+    checkFailed: t('无法读取游戏数据，请检查源设备的读取权限'),
     from: t('导入来源'),
     refresh: t('刷新'),
     on: t('运行中'),
@@ -665,7 +677,7 @@ export const T = {
     own: t('ModAVD 实例'),
     ld: t('雷电模拟器'),
     reading: t('正在读取导入来源'),
-    noFrom: t('暂无导入来源。可以从此电脑上的 MuMu、雷电模拟器或其他 ModAVD 实例导入游戏。'),
+    noFrom: t('未自动找到导入来源。可以通过 ADB 连接已开机的源设备。'),
     badFrom: t('无法读取导入来源'),
     games: t('游戏'),
     noGame: t('此来源中暂无可导入的游戏'),
@@ -799,6 +811,34 @@ export const T = {
     used: t('手机正在使用'),
     usedWhy: t('手机和电脑操作的是同一台实例'),
     cut: t('断开连接'),
+    // the remote access module: all of this is seen only after one was imported
+    away: t('远程访问'),
+    awaySw: t('使用远程访问模块'),
+    awayNote: t('手机与电脑不在同一网络时也可以连接，仅可查看'),
+    via: { mesh: t('私有网络'), public: t('公网') },
+    awayHow: t('用手机扫描二维码，然后在电脑上核对数字并允许'),
+    awayWait: t('正在连接'),
+    awayBad: t('无法使用远程访问'),
+    awayWhy: {
+      '': t('模块未能正常运行，将自动重试。技术原因见日志。'),
+      setup: t('模块尚未完成设置，请按模块的说明操作'),
+      expired: t('模块的登录已失效，请按模块的说明重新设置'),
+      offline: t('模块无法连接网络，连接后会自动恢复'),
+      in_use: t('模块已在其他位置运行，请先关闭'),
+      no_public: t('无法开启公网访问，请按模块的说明检查设置'),
+    },
+    awayChanged: t('模块文件已更改，已停用'),
+    awayAgain: t('请在「组件」中重新导入'),
+    openSw: t('允许从公网连接'),
+    openNote: t('任何人都可以打开此电脑的配对页'),
+    openAsk: t('开启后，互联网上的任何人都可以访问配对页。已配对的手机丢失时，他人可能看到实例画面。发现异常时，请立即在此处关闭。'),
+    openYes: t('允许公网连接'),
+    openIdle: t('连续 7 天无手机从公网连接，已自动关闭'),
+    awayTip: t('通过远程访问连接的手机仅可查看，30 天后需要重新扫描二维码'),
+    farAsk: { mesh: t('有手机请求通过私有网络连接'), public: t('有手机请求通过公网连接') },
+    farWhy: (name) => t('手机：{name}。请核对手机上显示的数字。与此处不同，或不是本人操作时，应选择「拒绝」。', { name }),
+    farNo: (n) => t('核对数字 {n}', { n }),
+    farYes: t('允许查看'),
   },
 
   boss: {
@@ -816,6 +856,16 @@ export const T = {
   },
 
   model: {
+    fields: {
+      soc_manufacturer: t('SoC 厂商'),
+      soc_model: t('CPU 型号（SoC）'),
+      gl_vendor: t('GPU 厂商'),
+      gl_renderer: t('GPU 名称（OpenGL ES）'),
+    },
+    original: t('沿用镜像值'),
+    fill: t('填入所选机型的名称'),
+    clear: t('清空名称'),
+    namesNote: t('只更改应用读取的名称。留空恢复镜像值，冷启动后生效。不会改变频率、温控或 Vulkan 设备。'),
     sys: t('系统默认'),
     find: t('搜索机型'),
     miss: t('未找到匹配的机型'),
@@ -988,6 +1038,7 @@ export const T = {
     copy: t('复制游戏数据'),
     install: t('安装应用'),
     data: t('复制数据'),
+    rebuild: t('重建磁盘'),
     trim: t('回收空间'),
     pack: t('压缩存储文件'),
     last: t('最后处理'),
@@ -1000,6 +1051,7 @@ export const T = {
   // the name of a task: the status line, and the list of what was done
   archive: {
     off: t('关机后可用'),
+    cancel: t('取消导入'),
     exported: (who) => t('{who}已导出', { who }),
     path: (path) => t('备份文件：{path}', { path }),
     imported: (name) => t('已导入为{copy}', { copy: i18n.quote(name) }),
@@ -1229,6 +1281,17 @@ export const T = {
     cleaned: (size) => t('已清理，释放 {size}', { size }),
     uncleaned: t('部分文件未能清理'),
     again: t('重新检查'),
+    // the module a user has built (pane-comp.js)
+    mod: t('远程访问模块'),
+    modNote: t('需要自行构建'),
+    modSrc: t('查看源码'),
+    modAsk: t('此文件将以当前 Windows 用户的权限运行。请只导入自行构建的文件。'),
+    modYes: t('导入'),
+    modIn: t('已导入远程访问模块'),
+    modNow: t('可以在「手机访问」中开启'),
+    modAskOut: t('将删除此模块，并移除所有通过它配对的手机'),
+    modOut: t('移除'),
+    modGone: t('已移除远程访问模块'),
   },
 
   // the license of the Android SDK, read before anything is downloaded

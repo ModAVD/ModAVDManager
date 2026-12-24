@@ -1,8 +1,8 @@
 // Copyright 2026 jinghero. SPDX-License-Identifier: AGPL-3.0-or-later
-// 导入游戏: games of a MuMu or LDPlayer instance, or of an Android 14 instance of this root, into this one. A page of the panel
+// 导入游戏: games from a vendor instance, local ADB port or Android 14 instance of this root. A page of the panel
 // (pane.js): from where, which games and which of their folders, then how far it is and how it went.
 //
-// Reading what a source has starts it when it is off, so none is chosen by itself, and the back end is told when the page is
+// Browsing a discovered source may start it. None is chosen automatically, and the back end is told when the page is
 // done with it (browse/end): it shuts down again what it has started for that.
 
 import { colon, enumComma } from './i18n.js';
@@ -27,11 +27,20 @@ const sent = new Map(); // job id -> {name, source, games}
 const over = new Set(); // ids of the imports whose end the user has seen
 
 const keyOf = (p) => [p.kind, p.installation, p.index].join('|');
-const makerOf = (p) => p.edition || (p.kind === 'mumu' ? 'MuMu' : T.imp.ld);
+const makerOf = (p) => p.kind === 'adb' ? 'ADB' : p.edition || (p.kind === 'mumu' ? 'MuMu' : T.imp.ld);
 // MuMu 12 · 主号; of a ModAVD instance its name. The number only where two would read the same
 function namesOf(list) {
   const plain = list.map((p) => (p.kind === 'modavd' ? label(instance(p.index) || { index: p.index, title: p.name }) : [makerOf(p), p.index >= 0 && p.name].filter(Boolean).join(' · ')));
-  return plain.map((name, k) => (plain.indexOf(name) !== plain.lastIndexOf(name) ? `${name} (${list[k].index})` : name));
+  const numbered = plain.map((name, k) => (plain.indexOf(name) !== plain.lastIndexOf(name) ? `${name} (${list[k].index})` : name));
+  // Instance numbers are local to each installation. A refresh can change their order.
+  return numbered.map((name, k) => {
+    const id = list[k].installation;
+    if (!id || numbered.indexOf(name) === numbered.lastIndexOf(name)) return name;
+    const others = list.filter((p, j) => numbered[j] === name && p.installation !== id);
+    let short = id.slice(0, 8);
+    while (short.length < id.length && others.some((p) => p.installation?.startsWith(short))) short = id.slice(0, short.length + 1);
+    return `${name} · #${short}`;
+  });
 }
 const under = (path, set) => [...set].some((x) => path.startsWith(x + '/'));
 const dataOf = (g) => [...g.paths].sort().filter((x) => !under(x, g.paths)); // a folder covers what is in it
@@ -45,6 +54,8 @@ export const importing = {
     const { id: i, signal } = ctx;
     const now = () => update();
     let list = null; // the sources; null until they are read
+    let direct = null; // selected explicitly, never returned by automatic discovery
+    let connecting = false, portError = null;
     let names = [];
     let reading = false;
     let badFrom = null;
@@ -90,8 +101,24 @@ export const importing = {
     const tabs = roving(radios);
     const noFrom = tip('is-lead');
     const wrongFrom = notice();
-    const sources = section(T.imp.from, wait.el, radios, noFrom.el, wrongFrom.el);
+    const folder = btn('btn btn-secondary btn-mini', T.imp.chooseFolder, () => void chooseFolder());
+    const manual = line(T.imp.manual, folder, { note: T.imp.folderNote });
+    const sources = section(T.imp.from, wait.el, radios, noFrom.el, wrongFrom.el, manual.el);
     sources.firstChild.append(refresh);
+
+    const port = h('input', { class: 'input', inputmode: 'numeric', autocomplete: 'off', 'aria-label': T.imp.port,
+      placeholder: T.imp.port, oninput: () => {
+        portError = null;
+        clearDirect();
+        now();
+      } });
+    const connect = btn('btn btn-secondary', T.imp.connect, () => void connectPort());
+    const portNotice = notice();
+    const directBox = section(T.imp.adb, h('p', { class: 'tip', text: T.imp.portHelp }),
+      h('div', { class: 'import-port' }, port, connect), portNotice.el);
+    port.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); void connectPort(); }
+    });
 
     // ---- which games
     const waitGames = meter();
@@ -101,7 +128,8 @@ export const importing = {
     const wrongGames = notice();
     const which = section(T.imp.games, waitGames.el, gameList, noGame.el, wrongGames.el);
     const flip = toggle(T.imp.over, (on) => { overwrite = on; now(); });
-    const opts = section('', line(T.imp.over, flip.el, { note: T.imp.overNote }).el, h('p', { class: 'tip', text: T.imp.tip }));
+    const adbData = h('p', { class: 'tip', text: T.imp.adbData });
+    const opts = section('', adbData, line(T.imp.over, flip.el, { note: T.imp.overNote }).el, h('p', { class: 'tip', text: T.imp.tip }));
 
     // ---- how much, how long, and off it goes
     const lack = notice();
@@ -118,22 +146,82 @@ export const importing = {
     const chosen = () => list?.find((p) => keyOf(p) === from);
     const origin = () => { const { kind, index, installation } = chosen(); return { player: kind, source: index, installation }; };
 
+    async function chooseFolder() {
+      if (reading) return;
+      reading = true;
+      now();
+      try {
+        const added = await request('POST', '/api/game-sources/pick', {}, { signal });
+        if (signal.aborted || !added.length) return;
+        // A scan can change the list of instances. Never start one automatically.
+        leaveSource();
+        list = [...added, ...(list || []).filter((p) => p.installation !== added[0].installation)];
+        names = namesOf(list);
+        badFrom = null;
+      } catch (e) {
+        if (!signal.aborted) badFrom = e;
+      } finally {
+        reading = false;
+        if (!signal.aborted) now();
+      }
+    }
+
+    function clearDirect() {
+      if (!direct) return;
+      if (chosen() === direct) leaveSource();
+      list = list.filter((p) => p !== direct);
+      direct = null;
+      names = namesOf(list);
+    }
+
+    async function connectPort() {
+      if (connecting) return;
+      const raw = port.value.trim();
+      const n = Number(raw);
+      if (!/^\d{1,5}$/.test(raw) || !n || n > 65535 || n === 5037) {
+        portError = T.imp.portRange;
+        port.focus();
+        now();
+        return;
+      }
+      leaveSource();
+      clearDirect();
+      portError = null;
+      connecting = true;
+      now();
+      try {
+        const p = await request('POST', '/api/game-sources/adb', { port: n }, { signal });
+        if (signal.aborted) return;
+        direct = p;
+        list = [direct, ...(list || [])];
+        names = namesOf(list);
+        choose(keyOf(direct));
+      } catch (e) {
+        if (!signal.aborted) portError = e.message;
+      } finally {
+        connecting = false;
+        if (!signal.aborted) now();
+      }
+    }
+
     async function readSources() {
       if (reading) return;
       reading = true;
       badFrom = null;
       now();
       try {
-        list = await api.get('/api/game-sources?target=' + i, { signal });
-        names = namesOf(list);
+        const found = await api.get('/api/game-sources?target=' + i, { signal });
+        list = Array.isArray(found) ? found : [];
       } catch (e) {
         if (signal.aborted) return;
         badFrom = e;
         list = [];
       }
+      if (direct) list = [direct, ...list];
+      names = namesOf(list);
       reading = false;
       if (from && !chosen()) leaveSource();
-      else if (from && badGames) void readGames();
+      else if (from && badGames && chosen()?.kind !== 'adb') void readGames();
       now();
     }
 
@@ -143,6 +231,7 @@ export const importing = {
       sumAC?.abort();
       if (browsing) request('POST', '/api/game-sources/browse/end', browsing).catch(() => {});
       browsing = null;
+      overwrite = false;
       from = '';
       games = badGames = sum = null;
     }
@@ -205,13 +294,13 @@ export const importing = {
             for (const item of items) box.append(entry(path ? path + '/' + item.name : item.name, item));
             sync();
             return items;
-          } catch {
+          } catch (e) {
             asked = null; // asked again, it is read again
-            if (!mine.aborted) say.set(T.imp.badDir);
+            if (!mine.aborted) say.set(source.player === 'adb' ? e.message || T.imp.checkFailed : T.imp.badDir);
             return null;
           }
         })());
-        return { box, load };
+        return { box, load, error: () => say.el.textContent };
       };
       const entry = (path, { name, directory }) => {
         const x = pick('checkbox', (on) => {
@@ -243,7 +332,7 @@ export const importing = {
         tree.fold.set('');
         const items = await top.load();
         if (mine.aborted || tree.of.ready) return;
-        if (!items) return void tree.fold.set(T.imp.badDir);
+        if (!items) return void tree.fold.set(source.player === 'adb' ? top.error() || T.imp.checkFailed : T.imp.badDir);
         if (items.some((x) => x.name === 'files' && x.directory)) tree.of.paths.add('files');
         tree.of.ready = true;
         sync();
@@ -327,10 +416,10 @@ export const importing = {
     const noteOf = (g) => [(!g.whole || games.some((x) => x !== g && x.name === g.name)) && g.name !== g.pkg && g.pkg,
       g.whole && T.imp.sizeOf(shortBytes((g.item.apk_bytes || 0) + (g.item.resource_bytes || 0)))].filter(Boolean).join(' · ');
     const drive = () => /^([a-z]):/i.exec(S.list?.root || '')?.[1].toUpperCase() || '';
-    const sourceNote = (p) => (p.kind === 'modavd' ? T.imp.own : p.error_code ? T.imp.no : p.running ? T.imp.on : T.imp.off);
+    const sourceNote = (p) => (p.kind === 'adb' ? T.imp.adb : p.kind === 'modavd' ? T.imp.own : p.error_code ? T.imp.no : p.running ? T.imp.on : T.imp.off);
 
     return {
-      body: [gated, busy, done, sources, which, opts],
+      body: [gated, busy, done, sources, directBox, which, opts],
       foot,
       update(inst) {
         const v = viewState(inst);
@@ -360,18 +449,24 @@ export const importing = {
         const form = !closed && !doing && !end && !starting;
         if (form && !list && !reading) void readSources();
         showIn(sources, form);
+        showIn(directBox, form);
+        port.disabled = connecting;
+        attr(connect, 'aria-disabled', connecting ? 'true' : null);
+        setText(connect, connecting ? T.imp.connecting : T.imp.connect);
+        portNotice.set(portError && { tone: 'err', title: T.imp.connectFailed, text: portError });
         attr(refresh, 'aria-disabled', reading ? 'true' : null);
+        attr(folder, 'aria-disabled', reading ? 'true' : null);
         showIn(wait.el, reading);
         if (reading) wait.set({ ...progressOf(''), text: T.imp.reading });
-        const shown = reading ? [] : list || [];
+        const shown = reading ? (direct ? [direct] : []) : list || [];
         keyed(radios, rows, shown, keyOf, (p) => pick('radio', () => choose(keyOf(p))), (x, p) => {
-          x.set({ name: names[list.indexOf(p)], note: sourceNote(p), on: keyOf(p) === from, off: p.index < 0 || !!p.error_code, title: p.error });
+          x.set({ name: names[list.indexOf(p)], note: sourceNote(p), on: keyOf(p) === from, off: connecting || p.index < 0 || !!p.error_code, title: p.error });
         });
         tabs();
         noFrom.set(!reading && !badFrom && list && !list.length ? T.imp.noFrom : '');
         wrongFrom.set(badFrom && { tone: 'err', title: T.imp.badFrom, text: [badFrom.message, badFrom.advice].filter(Boolean).join('\n') });
 
-        const has = form && !reading && !!from;
+        const has = form && (!reading || chosen()?.kind === 'adb') && !!from;
         showIn(which, has);
         showIn(waitGames.el, has && !games && !badGames);
         if (has && !games && !badGames) waitGames.set({ ...progressOf(''), text: T.app.reading });
@@ -388,6 +483,7 @@ export const importing = {
         }, ({ x }, g) => x.set({ name: g.name, on: g.on, lead: x.lead.hidden && appIcon({ name: g.name, package: g.pkg }),
           note: noteOf(g) }));
         showIn(opts, has && !!games?.length);
+        showIn(adbData, chosen()?.kind === 'adb');
         flip.set(overwrite);
 
         showIn(foot, has && !!games?.length);

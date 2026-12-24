@@ -44,6 +44,8 @@ func (s *server) routes() {
 	m.HandleFunc("POST /api/instances/{i}/start", s.handleStart)
 	m.HandleFunc("POST /api/instances/{i}/stop", s.handleStop)
 	m.HandleFunc("GET /api/game-sources", s.handleGameList)
+	m.HandleFunc("POST /api/game-sources/pick", s.handleGamePick)
+	m.HandleFunc("POST /api/game-sources/adb", s.handleADBSource)
 	m.HandleFunc("POST /api/game-sources/browse", s.handleGameBrowse)
 	m.HandleFunc("POST /api/game-sources/browse/end", s.handleGameBrowseEnd)
 	m.HandleFunc("POST /api/game-sources/estimate", s.handleGameEstimate)
@@ -142,6 +144,10 @@ func (s *server) routes() {
 	m.HandleFunc("DELETE /api/phone/devices/{id}", s.handlePhoneRemove)
 	m.HandleFunc("POST /api/phone/devices/{id}/disconnect", s.handlePhoneDisconnect)
 	m.HandleFunc("POST /api/phone/devices/{id}/restore", s.handlePhoneRestore)
+	m.HandleFunc("POST /api/phone/remote", s.handleRemoteImport)
+	m.HandleFunc("PATCH /api/phone/remote", s.handleRemoteSet)
+	m.HandleFunc("DELETE /api/phone/remote", s.handleRemoteRemove)
+	m.HandleFunc("POST /api/phone/confirm/{id}", s.handlePhoneConfirm)
 	s.mux = m
 }
 

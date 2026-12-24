@@ -26,6 +26,8 @@ This guide is for ModAVDManager contributors. For usage instructions, see the [d
 | Network & maintenance | `download`, `components`, `update`, `report` | Resumable downloader, Google/Store/KernelSU components, full-package updates and handoff, config summaries and problem reports. |
 | Interfaces & tooling | `cli`, `mcp`, `ui`, `i18n`, `tools`, `testutil` | CLI dispatch, dual-protocol MCP server, HTTP API and embedded web UI (`internal/ui/web/`), translations, packaging helpers (`mkzip`). |
 
+For `internal/emu`, start with the [package index](../../internal/emu/README.md) and [root entry points](../../internal/emu/ROOT_FILES.md). Keep independently testable behavior and tests in the owning package. Manager selects instances, holds locks and coordinates calls across packages. After adding or moving files, check the indexes and dependencies with the [layout workflow](../../.AGENT/skills/maintain-emu-layout/SKILL.en.md).
+
 ## Building
 
 ### Windows x64 (`build.ps1`)

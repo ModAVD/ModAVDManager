@@ -97,6 +97,15 @@ func (s *Server) handle(p *port, w http.ResponseWriter, r *http.Request) {
 		answer(w, refuse(403, "forbidden"))
 		return
 	}
+	r = withPort(r, p)
+	if p.via != "" {
+		leave, ok := s.enter(r)
+		if !ok {
+			answer(w, refuse(429, "slow_down"))
+			return
+		}
+		defer leave()
+	}
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -222,7 +231,7 @@ func (s *Server) deviceOf(r *http.Request) (device, bool) {
 	defer s.mu.Unlock()
 	now := s.now()
 	for _, c := range cookies[:min(len(cookies), 4)] {
-		if d := s.set.deviceByKey(c.Value); d != nil && now.Sub(d.Seen) < deviceIdle {
+		if d := s.set.deviceByKey(c.Value); d != nil && !d.over(now) && d.Via == portOf(r).via {
 			d.Seen = now
 			if own, ok := r.Context().Value(connKey{}).(*conn); ok {
 				if old := s.conns.claim(own, d.ID); old != nil {
@@ -272,6 +281,10 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &struct{}{}) {
 		return
 	}
+	if portOf(r).via != "" {
+		answer(w, refuse(403, "scan")) // nobody outside makes a window pop up on the computer
+		return
+	}
 	s.mu.Lock()
 	before := s.pair.req
 	wait, no := s.pair.ask(s.now())
@@ -295,18 +308,26 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 type deviceState struct {
 	Name    string `json:"name"`
 	Control bool   `json:"control"`
+	Via     string `json:"via,omitempty"` // mesh or public: it can only view, whatever is set on the computer
 }
+
+func (d device) state() deviceState { return deviceState{d.Name, d.Control, d.Via} }
 
 // pairUp trades the codes for a key. A phone that has a key already gets a new one for it: it is the same phone.
 func (s *Server) pairUp(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Secret string `json:"secret"`
 		Code   string `json:"code"`
+		Ticket string `json:"ticket"`
 	}
 	if !read(w, r, &body) {
 		return
 	}
-	if (body.Secret == "") == (body.Code == "") {
+	if p := portOf(r); p.via != "" {
+		s.pairRemote(w, r, p, body.Secret, body.Code, body.Ticket)
+		return
+	}
+	if body.Ticket != "" || (body.Secret == "") == (body.Code == "") {
 		answer(w, refuse(400, "bad_request"))
 		return
 	}
@@ -316,10 +337,10 @@ func (s *Server) pairUp(w http.ResponseWriter, r *http.Request) {
 		answer(w, no)
 		return
 	}
-	s.setCookie(w, key)
+	s.setCookie(w, r, key, d)
 	reply(w, 200, struct {
 		Device deviceState `json:"device"`
-	}{deviceState{d.Name, d.Control}})
+	}{d.state()})
 }
 
 func (s *Server) admit(r *http.Request, secret, code string) (device, string, *Refusal) {
@@ -336,40 +357,53 @@ func (s *Server) admit(r *http.Request, secret, code string) (device, string, *R
 		}
 		return device{}, "", no
 	}
-	before := s.set.Devices
-	if known {
-		s.set.drop(old.ID)
-	}
-	if len(s.set.Devices) >= maxDevices { // the codes stay good: remove one on the computer and try again
-		s.set.Devices = before
+	d, key, no := s.addDevice(r, nameOf(r.UserAgent()), "", old.ID, known)
+	if no != nil && no.Code == "pair_full" { // the codes stay good: remove one on the computer and try again
 		s.logSome("full", logx.Warn, "手机访问：已经配对了最多的手机，没有再加"+who)
-		return device{}, "", refuse(403, "pair_full")
+		return device{}, "", no
 	}
 	s.pair.take()
+	return d, key, no
+}
+
+// addDevice gives a phone a key; replaces: it is the phone old, which gets a new one. The lock is held.
+func (s *Server) addDevice(r *http.Request, name, via, old string, replaces bool) (device, string, *Refusal) {
+	now, before := s.now(), s.set.Devices
+	if replaces {
+		s.set.drop(old)
+	}
+	if len(s.set.Devices) >= maxDevices {
+		s.set.Devices = before
+		return device{}, "", refuse(403, "pair_full")
+	}
 	key, hash := newKey()
-	d := device{ID: randomHex(8), Name: s.set.freeName(nameOf(r.UserAgent())), Hash: hash, Paired: now, Seen: now, Control: true}
+	d := device{ID: randomHex(8), Name: s.set.freeName(name), Hash: hash, Paired: now, Seen: now, Control: via == "", Via: via}
 	s.set.Devices = append(s.set.Devices[:len(s.set.Devices):len(s.set.Devices)], d)
 	if err := s.save(); err != nil {
 		s.set.Devices = before
 		return device{}, "", refuse(500, "internal")
 	}
-	if known {
-		s.cut(old.ID, "removed")
+	if replaces {
+		s.cut(old, "removed")
 	}
 	s.log.Infof("手机访问：配对成功%s", logx.Private(d.Name+"，"+peerOf(r)))
 	return d, key, nil
 }
 
-func (s *Server) setCookie(w http.ResponseWriter, key string) {
-	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: key, Path: "/", MaxAge: int(deviceIdle / time.Second),
-		HttpOnly: true, SameSite: http.SameSiteStrictMode})
+func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, key string, d device) {
+	life := deviceIdle
+	if d.Via != "" {
+		life = max(time.Second, d.Paired.Add(remoteLife).Sub(s.now()))
+	}
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: key, Path: "/", MaxAge: int(life / time.Second),
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: strings.HasPrefix(portOf(r).origin, "https:")})
 }
 
 // renewCookie: the key was used, so it is good for another 30 days.
 func (s *Server) renewCookie(w http.ResponseWriter, r *http.Request, d device) {
 	for _, c := range r.CookiesNamed(s.cookieName()) {
 		if hashKey(c.Value) == d.Hash {
-			s.setCookie(w, c.Value)
+			s.setCookie(w, r, c.Value, d)
 			return
 		}
 	}
@@ -389,7 +423,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request, d device) {
 		return
 	}
 	s.renewCookie(w, r, d)
-	reply(w, 200, stateBody{deviceState{d.Name, d.Control}, some(list)})
+	reply(w, 200, stateBody{d.state(), some(list)})
 }
 
 func some(list []Instance) []Instance {

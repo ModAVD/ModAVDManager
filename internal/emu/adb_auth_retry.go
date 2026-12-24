@@ -12,8 +12,9 @@ import (
 )
 
 // errADBAuthExpired marks the boot wait's timeout after the private adb server
-// was restarted once and Android kept answering unauthorized. It is the cause
-// of the error returned by adbUnauthorizedError, not an error Code of its own.
+// was restarted once and Android kept answering unauthorized, or when another
+// online instance ruled that restart out. It is the cause of the errors of
+// adbUnauthorizedError and adbUnauthorizedOtherInstanceError, not a Code of its own.
 var errADBAuthExpired = errors.New("adb authorization expired")
 
 // errADBAuthExpiredAfterRetry marks the final error after the one automatic
@@ -109,12 +110,24 @@ func (m *Manager) retryADBAuthAfterBoot(ctx context.Context, i int, opt StartOpt
 			announce()
 		}
 	}, func() (*StartResult, error) {
+		opt.adbAuthRestart = true
 		return m.coldRestart(ctx, i, opt, &candidate.process)
 	})
 	if handled && retried != nil {
 		retried.Warnings = append([]string{warning}, retried.Warnings...)
 	}
 	return handled, retried, err
+}
+
+// adbAuthRestartOptions are the options of the boot that repeats opt's: the refused one never got to its setup, so
+// nothing it was asked for (the execution bridge, headless, a trial ramdisk) may be left out. The app and the game
+// session are the outer Start's, which goes on with this boot.
+func adbAuthRestartOptions(opt StartOptions) StartOptions {
+	opt.adbAuthRestart = false
+	opt.Launch, opt.Game, opt.WaitGame = nil, false, false
+	opt.bridgeLocked = opt.bridgeLocked || opt.nextBridgeAction != ""
+	opt.bootTraceReason, opt.stopTraceOrigin = "adb-auth-restart", ""
+	return opt
 }
 
 // withADBAuthRetryProgress emits the retry's progress once, then maps the

@@ -1665,7 +1665,7 @@ func TestAfterBootNextAllowInstallSources(t *testing.T) {
 			if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
 				t.Fatal(err)
 			}
-			if n := f.countExact(allowInstallSourcesScript); n != 1 {
+			if n := f.countExact(guesttune.AllowInstallSourcesScript); n != 1 {
 				t.Errorf("the install-sources script ran %d times, want 1: %q", n, f.cmds)
 			}
 		})
@@ -1693,7 +1693,7 @@ func TestAfterBootNextAllowInstallSourcesFailure(t *testing.T) {
 	if _, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
 		t.Fatalf("a failed install-sources step ended the boot: %v", err)
 	}
-	if n := f.countExact(allowInstallSourcesScript); n != 1 {
+	if n := f.countExact(guesttune.AllowInstallSourcesScript); n != 1 {
 		t.Fatalf("the install-sources script ran %d times, want 1: %q", n, f.cmds)
 	}
 	found := false
@@ -2531,7 +2531,11 @@ func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
 		commands = append(commands, strings.Join(args, " "))
 		return 0
 	}
-	m.firstBootInit(context.Background(), i, "")
+	inst, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.firstBootInit(context.Background(), inst, "")
 	joined := strings.Join(commands, "\n")
 	for _, pkg := range []string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"} {
 		if strings.Contains(joined, pkg) {
@@ -4676,7 +4680,10 @@ func TestWaitBootNextUnauthorizedOtherInstanceOnline(t *testing.T) {
 	if errs.CodeOf(err) != errs.Timeout {
 		t.Fatalf("err %v", err)
 	}
-	for _, want := range []string{"别的实例在线", "没有尝试重启"} {
+	if !errors.Is(err, errADBAuthExpired) {
+		t.Errorf("with another instance online an expired authorization must still qualify for the one automatic restart: %v", err)
+	}
+	for _, want := range []string{"授权已过期", "别的实例在线", "没有重启"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
@@ -6479,7 +6486,7 @@ func TestNextBalloonLaunchArgs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got = insertLauncherArgs(got, "-timezone", "Asia/Shanghai")
+			got = hostlaunch.InsertLauncherArgs(got, "-timezone", "Asia/Shanghai")
 			tail := []string{"-timezone", "Asia/Shanghai"}
 			if c.want {
 				tail = append(tail, "-qemu", "-device virtio-balloon-pci,free-page-reporting=on,ioeventfd=off")

@@ -270,3 +270,54 @@ test('the phone is held sideways: the keyboard is one tap away, and the buttons 
   await pass(1000);
   assert.deepEqual([mode(), typing()], ['side', false]);
 });
+
+// ---- through the remote access module
+const far = { number: '47', ticket: 'only-for-this-phone', wait_s: 120 };
+const outside = () => [...$('.m-check').childNodes].filter((x) => !x.hidden).map((x) => x.textContent);
+async function scan(secret) { location.hash = '#p=' + secret; win.hear({ type: 'hashchange' }); location.hash = ''; await settled(); }
+
+test('from another network: only the QR code gets in, and the page says so at once', async () => {
+  await removed();
+  pc.answer.hello = no(403, 'scan');
+  $('.m-cells input').focus();
+  await pass(100);
+  assert.deepEqual([$('.m-check').hidden, $('.m-cells').parentNode?.hidden, outside()], [false, true, [T.pair.scan, T.pair.where]]);
+  pc.answer.pair = no(403, 'pair_over');
+  await scan('an-old-secret');
+  await pass(100);
+  assert.deepEqual(outside(), [T.pair.old]);
+});
+
+test('scanned from another network: the number to compare until the computer has decided', async () => {
+  for (const [end, want] of [[no(403, 'refused'), T.pair.denied], [no(403, 'pair_over'), T.pair.late], [no(403, 'pair_full'), T.pair.full]]) {
+    await removed();
+    pc.answer.pair = [202, { confirm: far }];
+    await scan('a-new-secret-1');
+    assert.deepEqual(outside(), ['47', T.pair.check, T.pair.checkNote]);
+    await pass(5000);
+    assert.deepEqual([outside()[0], pc.count('/r/pair')], ['47', 4]);
+    pc.answer.pair = end;
+    await pass(2000);
+    assert.deepEqual([outside(), pc.count('/r/hello')], [[want], 0]);
+    const n = pc.count('/r/pair');
+    await pass(10000);
+    assert.equal(pc.count('/r/pair'), n, 'it asks no more');
+    pc.paired = true;
+    win.hear({ type: 'online' });
+    await pass(100);
+  }
+});
+
+test('allowed on the computer: it is in, can only view, and is told that this stays so', async () => {
+  await removed();
+  pc.answer.pair = [202, { confirm: far }];
+  await scan('a-new-secret-2');
+  await pass(2000);
+  pc.answer.pair = [200, { device: { name: 'Pixel', control: false, via: 'public' } }];
+  pc.paired = true;
+  pc.answer.state = [200, { ...LIST, device: { name: 'Pixel', control: false, via: 'public' } }];
+  await pass(3000);
+  assert.equal(view(), 'home');
+  await open();
+  assert.ok($('.m-ro').textContent.includes(T.control.viewOnlyFar));
+});

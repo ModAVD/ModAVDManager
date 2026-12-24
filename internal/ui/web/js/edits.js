@@ -30,6 +30,7 @@ export function saved(inst, key) {
     case 'sound': return SOUNDS.includes(cfg.sound) ? cfg.sound : 'off';
     case 'next_translator': return cfg.next_translator;
     case 'device_profile': return cfg.device_profile || 'default';
+    case 'soc_manufacturer': case 'soc_model': case 'gl_vendor': case 'gl_renderer': return cfg[key] || '';
     case 'data_limit': return cfg.data_disk_mode === 'manual' ? cfg.data_partition_gb || 16 : 'auto'; // auto, or GB
     default: return cfg[key] === true; // the switches
   }

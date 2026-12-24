@@ -653,6 +653,7 @@ func (m *Manager) diskService() *emudisk.Service {
 			_, running, err := m.qemuOf(i)
 			return running, err
 		},
+		Initialized:     m.initialized,
 		BootCompleted:   m.bootCompleted,
 		Shell:           m.shell,
 		Su:              m.su,
@@ -834,6 +835,10 @@ func (m *Manager) gameImporter() *gameimport.Service {
 
 func (m *Manager) SourcePlayers(ctx context.Context, target int) ([]gamesource.Player, error) {
 	return m.gameImporter().SourcePlayers(ctx, target)
+}
+
+func (m *Manager) ADBSource(ctx context.Context, port int) (gamesource.Player, error) {
+	return m.gameImporter().ADBSource(ctx, port)
 }
 
 func (m *Manager) SourcePackages(ctx context.Context, source gamesource.Source) ([]string, error) {
@@ -3373,14 +3378,15 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 }
 
 // firstBootInit binds the SDK initialization to the already selected guest.
-func (m *Manager) firstBootInit(ctx context.Context, i int, gpuMode string) {
+func (m *Manager) firstBootInit(ctx context.Context, inst *avd.Instance, gpuMode string) {
+	i := inst.Index
 	emuboot.InitializeSDK(ctx, m.Root, i, gpuMode, m.Log, emuboot.ClassicInitialization{
 		Basic: func() adb.Result {
 			return m.shell(ctx, i, "svc bluetooth disable ; settings put secure immersive_mode_confirmations confirmed", 0)
 		},
 		DisablePreinstalled: func() string { return m.guestTune().DisableClassicPreinstalled(ctx, i) },
 		Launcher:            func() string { return m.guestHome().Install(ctx, i, engine.Classic, true) },
-		Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, i, mode) },
+		Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, inst, mode) },
 	})
 }
 

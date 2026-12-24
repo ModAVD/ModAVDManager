@@ -94,12 +94,14 @@ modavd create --resume 2
 **语法**：
 
 ```text
+modavd device-options <i>
 modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720]
                [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N]
                [--language host|preserve|语言] [--timezone host|preserve|IANA]
                [--diagnostics on|off] [--sound always|window|off]
                [--app-keepalive on|off] [--boss-key 组合|none]
-               [--next-translator auto|google|digitalis]
+               [--next-translator auto|google|digitalis] [--device-profile ID]
+               [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]
 ```
 
 | 参数 | 说明 |
@@ -110,6 +112,10 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--diagnostics` | 仅 Windows：`on` 或 `off`（立即生效，关闭会立即清理日志）。详见[诊断模式](manager.md#诊断模式)。 |
 | `--boss-key` | 仅 Windows：全局快捷键（如 `Ctrl+Alt+Shift+1`）或 `none`（立即生效）。详见[老板键](manager.md#老板键和托盘)。 |
 | `--next-translator` | Windows 和 Linux 新引擎的 ARM64 转译层，下次冷启动生效。默认值和要求见[高级设置](advanced.md#modavdtoml)。 |
+| `--device-profile` | 新引擎机型 ID；`default` 恢复系统机型。 |
+| `--soc-manufacturer`、`--soc-model`、`--gl-vendor`、`--gl-renderer` | Windows 和 [Linux](linux.md#机型和-arm64-转译) 新引擎的 SoC 厂商、型号和 OpenGL ES 厂商、渲染器名称。需要 Google Play 镜像和 KernelSU。省略保留，空串清除，冷启动生效。 |
+
+`modavd --json device-options 2` 查看实例 2 的机型、可用状态和建议名称。例：`modavd set 2 --device-profile oneplus-15 --soc-manufacturer QTI --soc-model SM8850 --gl-vendor Qualcomm --gl-renderer "Adreno (TM) 840"`。`modavd set 2 --gl-renderer=` 只清除渲染器名称。
 
 ### `clone` 与 `delete`
 
@@ -117,7 +123,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | --- | --- | --- |
 | `clone` | `modavd clone <i> [--title T]` | 复制已关机实例（含游戏、登录态与设置）到新编号与新端口。要求足够磁盘空间；**两台实例共享相同的 Android ID 与 GSF ID**。macOS 和 Linux 暂不支持。 |
 | `export` | `modavd export <i> <file.modavd>` | 导出已关机的实例（Windows 打包版新引擎 Android 17 Google Play x86_64）。备份含游戏、客体数据和基础实例设置，可能含登录状态；不覆盖已有文件，请勿公开分享。 |
-| `import` | `modavd import <file.modavd> [--title T]` | 从可信的备份导入一台新实例。目标根目录需有相同的原版系统镜像，且镜像和实例目录在同一磁盘。导入保留数据盘的加密设置。加密实例沿用第 1 版归档，未加密实例使用第 2 版归档，只认第 1 版的管理器会拒绝导入。管理器自动分配新编号、保持关机，不覆盖原有实例。保留客体数据和基础硬件设置，不带宿主路径、代理、快捷键和外部绑定；带额外 SD 卡的实例暂不支持备份。空洞和未改动的后备数据不会重复写入归档；导入、以及导出含压缩磁盘的实例时，需要额外空间存放临时磁盘。管理器上方点「导入实例」，源实例的设置页「更多」里有「导出实例」。 |
+| `import` | `modavd import <file.modavd> [--title T]` | 从可信的备份导入一台新实例。目标根目录需有相同的原版系统镜像，且镜像和实例目录在同一磁盘。导入保留数据盘的加密设置。加密实例沿用第 1 版归档，未加密实例使用第 2 版归档，只认第 1 版的管理器会拒绝导入。管理器自动分配新编号、保持关机，不覆盖原有实例。不指定 `--title` 时，重名的实例会自动加上数字，未命名的实例使用新编号的默认名称。保留客体数据和基础硬件设置，不带宿主路径、代理、快捷键和外部绑定；带额外 SD 卡的实例暂不支持备份。空洞和未改动的后备数据不会重复写入归档；导入、以及导出含压缩磁盘的实例时，需要额外空间存放临时磁盘。管理器上方点「导入实例」，源实例的设置页「更多」里有「导出实例」。 |
 | `delete` | `modavd delete <i> [<j> …] --yes` | 永久删除已关机实例及数据盘。批量删除时跳过运行中或忙的实例，退出码取首个失败项。 |
 
 ## 开关机和启动应用

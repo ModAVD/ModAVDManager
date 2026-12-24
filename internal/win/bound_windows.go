@@ -177,6 +177,38 @@ func waitBound(ctx context.Context, p *os.Process, job syscall.Handle) (state *o
 	return state, err
 }
 
+// Bound is a child in a job of its own: it ends with this process, whatever way that ends, and so does what it has started.
+type Bound struct {
+	p    *os.Process
+	kill context.CancelFunc
+	ctx  context.Context
+	job  syscall.Handle
+}
+
+// StartBound starts exe with these three standard handles and nothing else of this process, without a console window. Wait has
+// to be called once.
+func StartBound(exe string, args []string, files [3]*os.File) (*Bound, error) {
+	p, job, err := startBound(exe, args, files)
+	if err != nil {
+		return nil, err
+	}
+	b := &Bound{p: p, job: job}
+	b.ctx, b.kill = context.WithCancel(context.Background())
+	return b, nil
+}
+
+// Wait waits for the end of the child, and ends what it has left running.
+func (b *Bound) Wait() (*os.ProcessState, error) {
+	defer b.kill()
+	return waitBound(b.ctx, b.p, b.job)
+}
+
+// Kill ends the child and everything it has started.
+func (b *Bound) Kill() { b.kill() }
+
+// Pid of the child.
+func (b *Bound) Pid() int { return b.p.Pid }
+
 // RunBound captures a short-lived helper's output and waits for it. Its job dies
 // with the calling process, even on TerminateProcess or a console-window close.
 // Cancellation terminates only this invocation's job and waits for the child to exit.

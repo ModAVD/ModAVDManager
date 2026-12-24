@@ -9,6 +9,8 @@
 // cards, never on 127.0.0.1, on all addresses or on a virtual adapter, and answers only neighbours in the same network:
 // nothing that came through a tunnel or a port mapping on this computer, nothing from the internet. In a LAN that Windows
 // has as a public network it listens only when the user has chosen that network.
+//
+// The one exception is a program that is not part of ModAVD, which the user has built and imported: remote.go.
 package phone
 
 import (
@@ -30,6 +32,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/remotemodule"
 )
 
 // Instance is what a phone gets to know of one instance.
@@ -107,6 +110,8 @@ type Options struct {
 	Adapters func() ([]Adapter, error)
 	Listen   func(addr netip.AddrPort) (net.Listener, error)
 	Every    time.Duration
+	// StartModule runs the imported module of a folder, if it has this sum.
+	StartModule func(dir, sum string, public bool) (*remotemodule.Process, error)
 }
 
 const (
@@ -132,6 +137,8 @@ type Server struct {
 	// looking is held over a look at the network and what follows from it, so that an older look never comes after a newer
 	// one. It is taken before mu, which nobody holds during a look: Windows may take its time to answer.
 	looking sync.Mutex
+	// modules is held over an import, a removal and a switch of the module; before mu.
+	modules sync.Mutex
 
 	mu       sync.Mutex
 	set      settings
@@ -150,6 +157,10 @@ type Server struct {
 	sure     []Adapter            // what the last look that could read both has found
 	saved    map[string]time.Time // the last use of a phone as the file has it
 	loggedAt map[string]time.Time
+	remote   remote
+	unread   bool // load has failed with errUnread; set once in New
+
+	httpLog httpLog
 }
 
 type undo struct {
@@ -165,9 +176,10 @@ type limit struct {
 	waiting int
 }
 
-// port is one address the server listens on.
+// port is one address the server listens on, or one way of the module.
 type port struct {
 	addr   Address
+	via    string // remotemodule.WayMesh or WayPublic; "": the LAN
 	number int
 	host   string // what Host has to be
 	origin string
@@ -187,6 +199,9 @@ func New(opt Options) (*Server, error) {
 	if opt.Listen == nil {
 		opt.Listen = func(a netip.AddrPort) (net.Listener, error) { return net.Listen("tcp4", a.String()) }
 	}
+	if opt.StartModule == nil {
+		opt.StartModule = remotemodule.Start
+	}
 	if opt.Every == 0 {
 		opt.Every = checkEvery
 	}
@@ -205,10 +220,13 @@ func New(opt Options) (*Server, error) {
 		stop: make(chan struct{}), done: make(chan struct{}),
 		removed: map[string]undo{}, limits: map[string]*limit{}, streams: map[*stream]bool{},
 		saved: map[string]time.Time{}, loggedAt: map[string]time.Time{},
+		httpLog: httpLog{log: opt.Log, now: opt.Now},
+		remote:  remote{strangers: map[string]int{}, phones: map[string]int{}, wake: make(chan struct{}, 1), over: make(chan struct{})},
 	}
 	s.set = defaults()
 	if opt.Supported {
 		if s.set, err = load(opt.Path, s.now()); err != nil {
+			s.unread = errors.Is(err, errUnread)
 			s.log.Warnf("手机访问的设置读不出，按没开启、没有配对过的手机处理: %v", err)
 		}
 	}
@@ -226,7 +244,11 @@ func (s *Server) Start() {
 	}
 	s.mu.Lock()
 	s.begun = true
+	if s.set.Remote != nil { // before the module starts with a way from the internet that may have run out meanwhile
+		s.checkRemote(s.now())
+	}
 	s.mu.Unlock()
+	go s.runRemote()
 	go func() {
 		defer close(s.done)
 		s.check() // here, so that the manager's window does not wait for it
@@ -269,6 +291,7 @@ func (s *Server) Close() {
 	gone()
 	if begun {
 		<-s.done
+		<-s.remote.over
 	}
 }
 
@@ -452,7 +475,7 @@ func (s *Server) serve(a Address, ln net.Listener) {
 		WriteTimeout:                 30 * time.Second, // a whole answer; the streams set their own for every message
 		MaxHeaderBytes:               16 << 10,
 		DisableGeneralOptionsHandler: true,
-		ErrorLog:                     log.New(httpLog{s}, "", 0),
+		ErrorLog:                     log.New(&s.httpLog, "", 0),
 		ConnContext:                  func(ctx context.Context, c net.Conn) context.Context { return context.WithValue(ctx, connKey{}, c) },
 	}
 	s.ports = append(s.ports, p)
@@ -502,6 +525,27 @@ func (s *Server) silence(ports []*port) func() {
 			st.end("off")
 		}
 	}
+	wait := s.waitFor(ports)
+	return func() {
+		wait()
+		for _, p := range ports {
+			p.srv.Close()
+		}
+	}
+}
+
+// hush is silence for ways of the module, whose server they share with others.
+func (s *Server) hush(ways []*port) func() {
+	for st := range s.streams {
+		if slices.Contains(ways, st.port) {
+			st.end("off")
+		}
+	}
+	return s.waitFor(ways)
+}
+
+// waitFor waits a moment until no stream on these ports is left.
+func (s *Server) waitFor(ports []*port) func() {
 	return func() {
 		for deadline := time.Now().Add(goodbye); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 			s.mu.Lock()
@@ -513,9 +557,6 @@ func (s *Server) silence(ports []*port) func() {
 			if !left {
 				break
 			}
-		}
-		for _, p := range ports {
-			p.srv.Close()
 		}
 	}
 }
@@ -543,15 +584,21 @@ func (s *Server) check() {
 		}
 	}
 	for _, d := range slices.Clone(s.set.Devices) {
-		if now.Sub(d.Seen) >= deviceIdle {
+		if d.over(now) {
 			s.set.drop(d.ID)
 			s.cut(d.ID, "expired")
+			if d.Via != "" {
+				s.log.Infof("手机访问：一台通过远程访问模块连接的手机已满 30 天，配对已失效%s", logx.Private(d.Name))
+				changed, s.dirty = true, true
+				continue
+			}
 			s.log.Infof("手机访问：一台手机 30 天没有使用，配对已失效%s", logx.Private(d.Name))
 			changed, s.dirty = true, true
 		} else if d.Seen.Sub(s.saved[d.ID]) >= seenEvery {
 			s.dirty = true
 		}
 	}
+	changed = s.checkRemote(now) || changed
 	if s.dirty {
 		s.save()
 	}
@@ -604,17 +651,26 @@ func (s *Server) logSome(key string, level logx.Level, msg string) {
 	s.log.Log(level, msg)
 }
 
-// httpLog is net/http's own error log: it names addresses, so all of it stays on this computer.
-type httpLog struct{ s *Server }
+// httpLog is net/http's own error log: it names addresses, so all of it stays on this computer. It has a lock of its own:
+// with HTTP/2 it is written by what others wait for while they hold the server's.
+type httpLog struct {
+	log *logx.Logger
+	now func() time.Time
+	mu  sync.Mutex
+	at  time.Time
+}
 
-func (h httpLog) Write(p []byte) (int, error) {
+func (h *httpLog) Write(p []byte) (int, error) {
 	line, _, _ := strings.Cut(strings.TrimSpace(string(p)), "\n")
 	if len(line) > 300 {
 		line = line[:300]
 	}
-	h.s.mu.Lock()
-	defer h.s.mu.Unlock()
-	h.s.logSome("http", logx.Warn, "手机访问的 HTTP 服务报错"+logx.Private(strings.ToValidUTF8(line, "?")))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if now := h.now(); h.at.IsZero() || now.Sub(h.at) >= time.Minute || now.Before(h.at) {
+		h.at = now
+		h.log.Warnf("手机访问的 HTTP 服务报错%s", logx.Private(strings.ToValidUTF8(line, "?")))
+	}
 	return len(p), nil
 }
 
@@ -634,11 +690,15 @@ type View struct {
 	Pairing     *PairingView  `json:"pairing,omitempty"`
 	Request     *RequestView  `json:"request,omitempty"`
 	Devices     []DeviceView  `json:"devices"`
+	// Remote and Confirm are only there with an imported module.
+	Remote  *RemoteView  `json:"remote,omitempty"`
+	Confirm *ConfirmView `json:"confirm,omitempty"`
 }
 
 type AddressView struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
+	Via  string `json:"via,omitempty"` // mesh or public: through the module
 }
 
 type PairingView struct {
@@ -659,6 +719,7 @@ type DeviceView struct {
 	LastSeen time.Time `json:"last_seen"`
 	Control  bool      `json:"control"`
 	Using    *int      `json:"using,omitempty"`
+	Via      string    `json:"via,omitempty"` // mesh or public: it came through the module and can only view
 }
 
 func (s *Server) View() View {
@@ -674,6 +735,7 @@ func (s *Server) View() View {
 	for _, p := range s.ports {
 		v.Addresses = append(v.Addresses, AddressView{Name: p.addr.Name, URL: p.origin})
 	}
+	s.remoteView(&v, now)
 	s.pair.expire(now)
 	if c := s.pair.set; s.set.Enabled && c.valid(now) {
 		if s.pair.isOpen(now) {
@@ -684,7 +746,7 @@ func (s *Server) View() View {
 		}
 	}
 	for _, d := range s.set.Devices {
-		view := DeviceView{ID: d.ID, Name: d.Name, LastSeen: stamp(d.Seen), Control: d.Control}
+		view := DeviceView{ID: d.ID, Name: d.Name, LastSeen: stamp(d.Seen), Control: d.Control, Via: d.Via}
 		for st := range s.streams {
 			if st.device == d.ID && st.index >= 0 {
 				view.Using = &st.index
@@ -752,6 +814,7 @@ func (s *Server) Set(enabled *bool, port *int) error {
 	}
 	s.listen(found, lookErr)
 	s.mu.Unlock()
+	s.wakeRemote()
 	s.opt.Changed()
 	return err
 }
@@ -882,6 +945,10 @@ func (s *Server) SetControl(id string, control bool) error {
 	if d == nil {
 		s.mu.Unlock()
 		return noDevice()
+	}
+	if d.Via != "" && control {
+		s.mu.Unlock()
+		return errs.New(errs.Unsupported, "通过远程访问模块连接的手机只能查看")
 	}
 	before := d.Control
 	d.Control = control

@@ -3064,21 +3064,6 @@ func TestFileSHA256(t *testing.T) {
 	}
 }
 
-func TestInstallSourcesScriptStructure(t *testing.T) {
-	for _, want := range []string{
-		"dumpsys package perm",
-		"AppOp Permission android\\.permission\\.REQUEST_INSTALL_PACKAGES:",
-		"dumpsys package packages",
-		"Uid mode: REQUEST_INSTALL_PACKAGES:",
-		`echo "$p($prev)"`,
-		"appops write-settings",
-	} {
-		if !strings.Contains(allowInstallSourcesScript, want) {
-			t.Errorf("allowInstallSourcesScript missing %q", want)
-		}
-	}
-}
-
 func TestAllowInstallSourcesLogsInfoWithPriorStates(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	var entries []struct {

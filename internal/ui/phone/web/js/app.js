@@ -20,7 +20,7 @@ const remembered = () => { try { return localStorage.getItem(PAIRED) === '1'; } 
 const scanned = secretOf(location.hash);
 if (location.hash) history.replaceState(history.state, '', location.pathname);
 
-const S = { view: '', known: false, control: false, instances: [] };
+const S = { view: '', known: false, control: false, away: false, instances: [] };
 const hoped = new Map(); // index -> {from, state}: what a button was pressed for, shown until the computer says more
 
 const app = {
@@ -89,6 +89,7 @@ function got(v) {
   if (!v || S.view === 'pair') return;
   S.known = true;
   S.control = !!v.device?.control;
+  S.away = !!v.device?.via; // not from the computer's own network
   S.instances = (v.instances || []).filter((c) => Number.isInteger(c?.index)).map((c) => ({ ...c, title: String(c.title || c.index) }));
   for (const c of S.instances) if (hoped.has(c.index) && hoped.get(c.index).from !== c.state) hoped.delete(c.index);
   render();
@@ -105,7 +106,7 @@ function unpaired(why = 'gone', ask = false) {
   if (S.view === 'control') control.leave();
   remember(false);
   show('pair');
-  pair.open({ why, ask });
+  pair.open({ why, ask: ask || S.away }); // from outside no window comes up on the computer
   if (!ask) for (const s of UNDO) setTimeout(known, s * 1000);
 }
 // known: the pairing page is open, and this phone is paired after all. The computer can undo a removal for ten seconds.

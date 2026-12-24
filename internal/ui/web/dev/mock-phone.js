@@ -2,8 +2,8 @@
 // ?phone=off (the default) | on | nets (two network cards) | port (the port is taken) | offline | none (a system without it) |
 // using (a phone looks at the first instance) | public (Windows has the network as a public one) | public-nets (the same, with a
 // second network card that is used) | public-fixed (one that cannot be allowed) | unknown (its kind is not known) | virtual
-// (behind a virtual adapter) | starting.
-// window.__phone plays the phone: ask() for a code, pair() with the one on the screen, wrong() five times.
+// (behind a virtual adapter) | starting | module (the remote access module was imported and runs) | module-setup (it is not set up).
+// window.__phone plays the phone: far() asks through the module, ask() for a code, pair() with the one on the screen, wrong() five times.
 
 const LIFE = 120000;
 const LAN = { name: 'Wi-Fi', host: '192.168.1.20' };
@@ -15,6 +15,10 @@ export function mockPhone(mode, emit) {
     devices: [{ id: 'a1', name: '小米 14', last_seen: at(Date.now() - 26 * 3600000), control: true }, { id: 'b2', name: 'iPhone', last_seen: at(Date.now() - 3 * 60000), control: false }] };
   if (mode === 'using') s.devices[0].using = 0;
   if (mode === 'new') s.devices = [];
+  if (mode.startsWith('module')) {
+    s.remote = { version: '0.1.0', enabled: true, state: mode === 'module' ? 'ready' : 'failed', ...(mode !== 'module' && { reason: 'setup' }), public: false, can_public: mode === 'module', public_idle: false };
+    s.devices.push({ id: 'c3', name: 'Pixel 9', last_seen: at(Date.now() - 5 * 60000), control: false, via: 'mesh' });
+  }
   const nets = { nets: [LAN, WIRE], port: [], offline: [], virtual: [], starting: [], 'public-nets': [WIRE] }[mode] || (/^(public|unknown)/.test(mode) ? [] : [LAN]);
   const place = mode.startsWith('public') ? { id: mode === 'public-fixed' ? '' : '00c0ffee00c0ffee', name: mode === 'public-fixed' ? '未识别的网络' : 'Home-5G', adapter: 'Wi-Fi', state: 'public' }
     : mode.startsWith('unknown') ? { id: '', name: '', adapter: 'Wi-Fi', state: 'unknown' } : null;
@@ -26,10 +30,13 @@ export function mockPhone(mode, emit) {
   function view() {
     if (mode === 'none') return { enabled: false, port: 20080, listening: false, error: 'unsupported', suggest_port: 0, addresses: [], networks: [], devices: [] };
     if (s.request && Date.now() >= s.request.expires) s.request = null;
+    if (s.confirm && Date.now() >= s.confirm.expires) s.confirm = null;
     const taken = mode === 'port' && s.port === 20080;
+    const far = s.enabled && s.remote?.enabled && s.remote.state === 'ready' ? [{ name: 'mesh', url: 'http://100.101.102.103:20080', via: 'mesh' }, ...(s.remote.public ? [{ name: 'public', url: 'https://modavd.example.net', via: 'public' }] : [])] : [];
     const here = !s.enabled ? [] : mode === 'port' && !taken ? [LAN] : place?.state === 'allowed' ? [LAN, ...nets] : nets;
     return { enabled: s.enabled, port: s.port, listening: here.length > 0, error: !s.enabled ? '' : taken ? 'port_in_use' : here.length ? '' : place ? { public: 'public_network', unknown: 'network_unknown' }[place.state] : { offline: 'offline', virtual: 'virtual_adapter' }[mode] || '',
-      suggest_port: s.enabled && taken ? 20081 : 0, addresses: here.map(({ host, ...x }) => ({ ...x, url: `http://${host}:${s.port}` })), networks: s.enabled && place ? [{ ...place }] : [],
+      suggest_port: s.enabled && taken ? 20081 : 0, addresses: [...here.map(({ host, ...x }) => ({ ...x, url: `http://${host}:${s.port}` })), ...far],
+      ...(s.remote && { remote: { ...s.remote } }), ...(s.confirm && { confirm: { ...s.confirm, expires_at: at(s.confirm.expires) } }), networks: s.enabled && place ? [{ ...place }] : [],
       ...(s.enabled && valid() && isOpen() && { pairing: { code: s.codes.code, secret: s.codes.secret, expires_at: at(s.codes.expires) } }),
       ...(s.enabled && valid() && s.request && { request: { id: s.request.id, code: s.codes.code, expires_at: at(s.request.expires) } }),
       devices: s.devices.map((x) => ({ ...x })) };
@@ -43,6 +50,7 @@ export function mockPhone(mode, emit) {
       s.codes.expires = s.request.expires;
       tell();
     },
+    far() { s.confirm = { id: 'f' + Date.now(), number: '47', name: 'Pixel 9', via: 'mesh', expires: Date.now() + LIFE }; tell(); },
     pair() { s.codes = s.request = null; s.devices.push({ id: 'n' + Date.now(), name: 'Pixel 9', last_seen: at(Date.now()), control: true }); tell(); },
     wrong() { if (s.codes) s.codes.left = 0; s.request = null; tell(); },
     soon() { if (s.codes) s.codes.expires = Date.now() + 4000; tell(); },
@@ -62,6 +70,16 @@ export function mockPhone(mode, emit) {
         s.until = 0;
         for (const x of s.devices) delete x.using;
       }
+    } else if (path === '/api/phone/remote') {
+      if (method === 'POST') s.remote = { version: '0.1.0', enabled: false, state: 'off', public: false, can_public: false, public_idle: false };
+      else if (!s.remote) return [404, 'not_found', '未导入远程访问模块'];
+      else if (method === 'DELETE') { delete s.remote; s.devices = s.devices.filter((x) => !x.via); } else {
+        Object.assign(s.remote, body);
+        Object.assign(s.remote, { state: s.remote.enabled ? 'ready' : 'off', reason: '', public: s.remote.public && s.remote.enabled, can_public: s.remote.enabled });
+      }
+    } else if (path.startsWith('/api/phone/confirm/')) {
+      if (body.allow) s.devices.push({ id: 'n' + Date.now(), name: s.confirm.name, last_seen: at(Date.now()), control: false, via: s.confirm.via });
+      s.confirm = null;
     } else if (path === '/api/phone/network') {
       if (body.id !== place?.id || !place.id) return [404, 'not_found', '电脑已不在这个网络中'];
       place.state = body.allow ? 'allowed' : 'public';

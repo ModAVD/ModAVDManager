@@ -1108,3 +1108,51 @@ test('存储空间 is counted when it is asked for, each instance by its name; l
   await settle();
   assert.equal(text('.task-line'), '正在统计');
 });
+
+// ---- the remote access module: a file the user has built
+const PHONE = { enabled: false, port: 20080, listening: false, error: '', suggest_port: 0, addresses: [], networks: [], devices: [] };
+const module = async (remote, error = '') => { S.phone = { ...PHONE, error, ...(remote && { remote }) }; notify(); await settle(); };
+const fileRows = () => all('.file-row').filter((x) => one('.line-name', x)?.children[0].textContent === T.comp.mod);
+const choose = async (f) => { const [input] = fileRows()[0].querySelectorAll('input'); input.files = [f]; fire(input, 'change'); await settle(); };
+
+test('the remote access module: only a file of the user, asked about before it is taken; no way to download one', async () => {
+  await show(next(0));
+  await module(null, 'unsupported');
+  openComponents();
+  await settle();
+  assert.equal(fileRows().length, 0);
+  await module(null);
+  const [mine] = fileRows();
+  assert.deepEqual(all('button', one('.line', mine)).map((x) => bare(x.textContent)), [T.comp.modSrc, T.comp.file]);
+  assert.doesNotMatch(mine.textContent, /下载|公网|Tailscale|组网/);
+  await click(button(T.comp.modSrc, mine));
+  assert.deepEqual(posts().pop(), ['/api/open', { what: 'module-source' }]);
+  server.sent.length = 0;
+  server.answer['POST /api/phone/remote'] = () => ({ ...PHONE, remote: { version: '0.1.0', enabled: false, state: 'off' } });
+  await choose(file('modavd-remote.exe'));
+  assert.deepEqual([posts().length, text('p', one('.ask', mine))], [0, T.comp.modAsk]);
+  await click(button(T.act.cancel, mine));
+  assert.deepEqual([posts().length, all('.ask', mine).length], [0, 0]);
+  await choose(file('modavd-remote.exe'));
+  await click(button(T.comp.modYes, mine));
+  assert.equal(posts().at(-1)[0], '/api/phone/remote');
+  assert.deepEqual([text('.line-value', mine), all('button', one('.line', mine)).map((x) => x.textContent)], ['0.1.0', [T.comp.modOut]]);
+});
+
+test('the remote access module: a refusal is said, one that has changed is imported again, and it can be removed', async () => {
+  await show(next(0));
+  await module({ version: '0.1.0', enabled: false, state: 'changed' });
+  openComponents();
+  await settle();
+  const [mine] = fileRows();
+  assert.deepEqual([all('button', one('.line', mine)).map((x) => bare(x.textContent)), text('b', one('.notice', mine))], [[T.comp.modSrc, T.comp.file, T.comp.modOut], T.phone.awayChanged]);
+  server.refuse['POST /api/phone/remote'] = '所选文件不是远程访问模块';
+  await choose(file('other.exe'));
+  await click(button(T.comp.modYes, mine));
+  assert.match(one('.notice', mine).textContent, /所选文件不是远程访问模块/);
+  server.answer['DELETE /api/phone/remote'] = () => ({ ...PHONE });
+  await click(button(T.comp.modOut, one('.line', mine)));
+  assert.equal(text('p', one('.ask', mine)), T.comp.modAskOut);
+  await click(button(T.comp.modOut, one('.ask', mine)));
+  assert.deepEqual([S.phone.remote, all('button', one('.line', mine)).map((x) => bare(x.textContent))], [undefined, [T.comp.modSrc, T.comp.file]]);
+});

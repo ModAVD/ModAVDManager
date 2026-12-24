@@ -354,6 +354,32 @@ test('the device: found by its name, chosen by mouse or arrows, saved with the b
   assert.deepEqual(patches(), [[0, { device_profile: 'galaxy-a08' }]]);
 });
 
+test('device names are filled explicitly, kept across model changes and saved independently', async () => {
+  const preset = { soc_manufacturer: 'QTI', soc_model: 'SM8850', gl_vendor: 'Qualcomm', gl_renderer: 'Adreno (TM) 840' };
+  await show(next(0, { config: { device_profile: 'pixel-8', soc_model: 'Custom CPU' } }));
+  server.answer['GET /api/instances/0/device-options'] = { ...DEVICES, hardware_presets: { 'pixel-8': preset } };
+  await open('model');
+  const inputs = all('input').slice(1);
+  assert.equal(inputs[1].value, 'Custom CPU');
+  await click(button(T.model.fill));
+  assert.deepEqual(inputs.map((input) => input.value), Object.values(preset));
+  await type(inputs[3], 'Custom GPU');
+  await click(all('.pick')[0]);
+  assert.equal(inputs[3].value, 'Custom GPU');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { ...preset, gl_renderer: 'Custom GPU', device_profile: 'default' }]]);
+});
+
+test('device names can be cleared even when profiles are no longer available', async () => {
+  await show(next(0, { config: { device_profile: 'default', soc_model: 'Custom CPU' } }));
+  server.answer['GET /api/instances/0/device-options'] = { ...DEVICES, profile_available: false, hardware_presets: {} };
+  await open('model');
+  assert.equal(button(T.model.fill).disabled, true);
+  await click(button(T.model.clear));
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { soc_model: '' }]]);
+});
+
 test('the device: only what the image can do; what cannot be read can be tried again', async () => {
   await show(next(0, { config: { device_profile: 'pixel-8' } }), next(1));
   const none = { ...DEVICES, profile_available: false };

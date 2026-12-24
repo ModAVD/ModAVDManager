@@ -84,6 +84,12 @@ Each instance folder contains `<root>\avd\mas_<i>.avd\modavd.toml` for advanced 
 > [!NOTE]
 > Boolean `MODAVD_*` env vars accept `1/0`, `on/off`, `true/false`, `yes/no` (case-insensitive) and `auto`. List env vars accept comma-separated package names, or `0` for an empty list.
 
+### Mobile data warnings and limits
+
+On Windows, the manager turns off Android's default mobile data warning and limit when a new-engine Google Play instance starts with KernelSU. Existing instances get the same one-time setup on their next boot. The manager leaves your own warnings and limits and all app notifications alone.
+
+Turning off KernelSU does not undo the change. You can turn the warning back on in Android's **Data usage** settings. The manager will leave it on.
+
 ### Game lists and guest library patches
 
 A custom list **completely replaces** the recommended list—include defaults you still want active. Package names allow letters, digits, underscores and dots (at least two segments, each starting with a letter, max 127 bytes); one invalid entry ignores the whole line.

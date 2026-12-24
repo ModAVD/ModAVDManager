@@ -239,3 +239,47 @@ func TestStartADBAuthRetryDoesNotRestartTwice(t *testing.T) {
 		t.Fatalf("final error still asserts the outdated key mismatch cause: %v", err)
 	}
 }
+
+// The refused boot never reached its setup, so the boot that repeats it keeps the execution bridge, headless and the
+// other choices; only what belongs to the outer Start (the app, the game session) stays out.
+func TestADBAuthRetryRepeatsTheSameBoot(t *testing.T) {
+	m, i := newADBAuthRetryManager(t)
+	first := fakeProcessAt(5201, time.Now().Add(-time.Minute))
+	oldStart, oldBridge := startInstanceStep, bridgeStart
+	t.Cleanup(func() { startInstanceStep, bridgeStart = oldStart, oldBridge })
+	startInstanceStep = func(_ *Manager, ctx context.Context, _ *avd.Instance, _ StartOptions, _ time.Time) (*StartResult, error) {
+		res := &StartResult{Launched: true, qemu: first}
+		return res, newADBAuthRetryCandidate(ctx, errADBAuthExpired, res, emuboot.Attempt{Waited: true, Process: first})
+	}
+	var got []StartOptions
+	bridgeStart = func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
+		got = append(got, opt)
+		return &StartResult{Launched: true}, nil
+	}
+	for name, opt := range map[string]StartOptions{
+		"headless trial":      {Headless: true, Timeout: time.Minute, kernelSURamdisk: "trial.img", noAutoTrim: true},
+		"window, no bridge":   {Window: true, NoBridge: true, prefetchPackage: "org.example"},
+		"after a module boot": {Headless: true, nextRestarted: true, translatorGoogle: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got = nil
+			fakeADBAuthRetryProcess(t, i, first)
+			if _, err := m.startBooted(withADBAuthRetryBudget(t.Context()), i, opt); err != nil || len(got) != 1 {
+				t.Fatalf("%d boots, %v", len(got), err)
+			}
+			next := got[0]
+			if next.Window != opt.Window || next.Headless != opt.Headless || next.NoBridge != opt.NoBridge || next.Timeout != opt.Timeout ||
+				next.kernelSURamdisk != opt.kernelSURamdisk || next.noAutoTrim != opt.noAutoTrim || next.prefetchPackage != opt.prefetchPackage ||
+				next.nextRestarted != opt.nextRestarted || next.translatorGoogle != opt.translatorGoogle {
+				t.Errorf("the repeated boot lost a choice: got %+v, want %+v", next, opt)
+			}
+			if next.adbAuthRestart || next.bootTraceReason != "adb-auth-restart" {
+				t.Errorf("internal markers of the repeated boot: %+v", next)
+			}
+		})
+	}
+	outer := adbAuthRestartOptions(StartOptions{Window: true, Launch: &AppTarget{Package: "org.example"}, Game: true, WaitGame: true})
+	if outer.Launch != nil || outer.Game || outer.WaitGame || !outer.Window {
+		t.Errorf("the app and the game session belong to the outer Start: %+v", outer)
+	}
+}

@@ -7,7 +7,33 @@ import (
 	"strings"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
+
+// Expand 8.3 names without resolving junctions or changing the path used for I/O.
+// The default vms directory may not exist yet, so try its parent as well.
+func longInstallPath(path string) string {
+	if !strings.Contains(path, "~") {
+		return path
+	}
+	buf := make([]uint16, 32768)
+	for _, dir := range []string{path, filepath.Dir(path)} {
+		p, err := windows.UTF16PtrFromString(dir)
+		if err != nil {
+			return path
+		}
+		n, err := windows.GetLongPathName(p, &buf[0], uint32(len(buf)))
+		if err == nil && n > 0 && int(n) < len(buf) {
+			long := windows.UTF16ToString(buf[:n])
+			if dir != path {
+				return filepath.Join(long, filepath.Base(path))
+			}
+			return long
+		}
+	}
+	return path
+}
 
 func regString(hive syscall.Handle, key, value string, view uint32) string {
 	sub, _ := syscall.UTF16PtrFromString(key)
@@ -104,4 +130,31 @@ func ldInstallations() []installation {
 		})
 	}
 	return ldInstallationsOf(records, os.Getenv("SystemDrive"))
+}
+
+// A custom installation folder need not contain the version in its name.
+// Keep the LDPlayer 14 NAT checks restricted to that edition.
+func ldFolderEdition(exe string) string {
+	var handle windows.Handle
+	if size, err := windows.GetFileVersionInfoSize(exe, &handle); err == nil && size > 0 && size <= 1<<20 {
+		buf := make([]byte, size)
+		ptr := unsafe.Pointer(&buf[0])
+		var info *windows.VS_FIXEDFILEINFO
+		var n uint32
+		if windows.GetFileVersionInfo(exe, 0, size, ptr) == nil &&
+			windows.VerQueryValue(ptr, `\`, unsafe.Pointer(&info), &n) == nil && info != nil && uintptr(n) >= unsafe.Sizeof(*info) {
+			switch info.ProductVersionMS >> 16 {
+			case 14:
+				return ldPlayer14Edition
+			case 9:
+				return "LDPlayer 9"
+			}
+		}
+	}
+	for _, version := range []string{"14", "9"} {
+		if strings.EqualFold(filepath.Base(filepath.Dir(exe)), "LDPlayer"+version) {
+			return "LDPlayer " + version
+		}
+	}
+	return "LDPlayer"
 }

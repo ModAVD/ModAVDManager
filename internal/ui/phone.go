@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"mime"
 	"net/http"
+	"os"
 	"strconv"
 	"sync"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/phone"
+	"modavd/internal/remotemodule"
 	"modavd/internal/root"
 	phonepage "modavd/internal/ui/phone"
 )
@@ -129,6 +132,50 @@ func (s *server) handlePhoneRestore(w http.ResponseWriter, r *http.Request) {
 	if decode(w, r, &struct{}{}) {
 		s.phoneDone(w, s.phone.Restore(r.PathValue("id")))
 	}
+}
+
+// The remote access module (internal/remotemodule): a file the user has built, one at a time.
+func (s *server) handleRemoteImport(w http.ResponseWriter, r *http.Request) {
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "multipart/form-data" {
+		writeError(w, errs.New(errs.Usage, "导入要用 multipart/form-data 上传，文件字段名 file（每个文件一个）"))
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, remotemodule.MaxFile+1<<20)
+	dir, files, err := receiveBoundedImport(r, 1, remotemodule.MaxFile)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer os.RemoveAll(dir)
+	s.phoneDone(w, s.phone.ImportModule(files[0].Path))
+}
+
+func (s *server) handleRemoteSet(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled *bool `json:"enabled"`
+		Public  *bool `json:"public"`
+	}
+	if decode(w, r, &body) {
+		s.phoneDone(w, s.phone.SetRemote(body.Enabled, body.Public))
+	}
+}
+
+func (s *server) handleRemoteRemove(w http.ResponseWriter, _ *http.Request) {
+	s.phoneDone(w, s.phone.RemoveModule())
+}
+
+func (s *server) handlePhoneConfirm(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Allow *bool `json:"allow"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if body.Allow == nil {
+		writeError(w, errs.New(errs.Usage, "缺少 allow"))
+		return
+	}
+	s.phoneDone(w, s.phone.Confirm(r.PathValue("id"), *body.Allow))
 }
 
 // ---- what a phone can do -----------------------------------------------------------------------------------------

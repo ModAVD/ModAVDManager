@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"modavd/internal/logx"
+	"modavd/internal/remotemodule"
 )
 
 // The tests never open a port: the server listens in a network of its own, in memory, where a connection may come from
@@ -208,6 +209,7 @@ type fixture struct {
 	clock *clock
 	back  *fakeBackend
 	path  string
+	mod   *fakeModules // remote_test.go
 
 	mu       sync.Mutex
 	adapters []Adapter
@@ -231,6 +233,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, path: filepath.Join(t.TempDir(), "phone-test.json"), adapters: home(),
 		net:   &memNet{open: map[netip.AddrPort]*memListener{}, busy: map[int]bool{}},
+		mod:   &fakeModules{},
 		clock: &clock{at: time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)},
 		back: &fakeBackend{list: []Instance{{Index: 0, Title: "one", State: "on"}, {Index: 3, Title: "two", State: "off"}},
 			frame: Frame{JPEG: []byte("picture 1"), Width: 1280, Height: 720, ID: "1"}}}
@@ -251,7 +254,7 @@ func (f *fixture) open() {
 			f.mu.Unlock()
 		}),
 		Changed: func() { f.mu.Lock(); f.changes++; f.mu.Unlock() },
-		Now:     func() time.Time { asked.Add(1); return f.clock.now() }, Listen: f.net.listen, Every: time.Hour,
+		Now:     func() time.Time { asked.Add(1); return f.clock.now() }, Listen: f.net.listen, Every: time.Hour, StartModule: f.mod.start,
 		Adapters: func() ([]Adapter, error) { f.mu.Lock(); defer f.mu.Unlock(); return slices.Clone(f.adapters), nil }})
 	if err != nil {
 		f.t.Fatal(err)
@@ -311,6 +314,7 @@ type handset struct {
 	host   string
 	client *http.Client
 	cookie string
+	way    string // through the module (remote_test.go)
 }
 
 func (f *fixture) phone(from string) *handset {
@@ -354,6 +358,14 @@ func (h *handset) send(method, path, body string, changes ...change) (*http.Resp
 	r.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 14; 23127PN0CC Build/UKQ1) AppleWebKit/537.36")
 	if h.cookie != "" {
 		r.Header.Set("Cookie", h.cookie)
+	}
+	if h.way != "" {
+		r.Host, r.URL.Host = h.host, "manager" // one connection for both ways
+		r.Header.Set(remotemodule.WayHeader, h.way)
+		r.Header.Set(remotemodule.PeerHeader, "100.64.0.9:40000")
+		if h.way == "public" && r.Header.Get("Origin") != "" {
+			r.Header.Set("Origin", "https://"+h.host)
+		}
 	}
 	for _, c := range changes {
 		c(r)

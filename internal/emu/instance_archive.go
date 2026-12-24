@@ -12,6 +12,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/disk"
+	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/instancearchive"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -136,7 +137,7 @@ func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progre
 		if !known || k != engine.Next || in.Config.Value("abi.type") != spec.GuestABI || !in.NextPlay() || in.Config.Value("target") != spec.TargetAPI || !strings.EqualFold(filepath.Clean(in.Config.Value("image.sysdir.1")), filepath.Clean(spec.ImageSysdir)) {
 			return nil, empty, errs.New(errs.Unsupported, "只支持导出使用原版 Google Play 镜像的新引擎实例")
 		}
-		mode, e := dataEncryptionMode(meta)
+		mode, e := hostlaunch.DataEncryptionMode(meta)
 		if e != nil {
 			return nil, empty, e
 		}
@@ -238,6 +239,12 @@ func (m *Manager) ImportInstance(ctx context.Context, file, title string, progre
 	if e != nil {
 		return nil, e
 	}
+	if title == "" {
+		opt.Title, e = m.defaultArchiveTitle(opt.Title, dst)
+		if e != nil {
+			return nil, e
+		}
+	}
 	lock, e := m.creationAttempt().Begin(ctx, dst)
 	if e != nil {
 		return nil, e
@@ -261,7 +268,7 @@ func (m *Manager) ImportInstance(ctx context.Context, file, title string, progre
 	e = instancearchive.Install(ctx, dir, func(stage string) error {
 		return codec.Restore(ctx, a, stage, archiveProgress(progress, 84), func() {
 			if progress != nil {
-				progress(Progress{Step: "archive", Message: "正在重建本机磁盘后备链", Done: 85, Total: 100})
+				progress(Progress{Step: "archive_rebuild", Message: "正在重建本机磁盘后备链", Done: 85, Total: 100})
 			}
 		})
 	}, func() error {
@@ -273,6 +280,43 @@ func (m *Manager) ImportInstance(ctx context.Context, file, title string, progre
 		return nil, archiveError(e)
 	}
 	return &InstanceArchiveResult{Path: path, Instance: m.instanceInfo(ctx, in, nil, nil)}, nil
+}
+
+// Compare the names on the cards, including the emu-N default. Start any
+// suffix at the slot the allocator picked, which the UI cannot predict.
+func (m *Manager) defaultArchiveTitle(saved string, dst int) (string, error) {
+	instances, err := avd.List(m.Root)
+	if err != nil {
+		return "", err
+	}
+	used := make(map[string]bool, len(instances))
+	for _, in := range instances {
+		name := strings.TrimSpace(in.Title)
+		if name == "" || name == in.Name {
+			name = fmt.Sprintf("emu-%d", in.Index)
+		}
+		used[name] = true
+	}
+	saved = strings.TrimSpace(saved)
+	// Old archives store the AVD name as the title of an untitled instance.
+	// A title actually shown on a card was explicitly chosen, even if it looks like mas_N.
+	for i := 0; i <= root.MaxIndex; i++ {
+		if saved == root.AvdName(i) && !used[saved] {
+			saved = ""
+			break
+		}
+	}
+	if saved == "" {
+		saved = fmt.Sprintf("emu-%d", dst)
+		if !used[saved] {
+			return "", nil // RegisterCopy supplies the new slot's default.
+		}
+	}
+	name := saved
+	for n := dst; used[name]; n++ {
+		name = fmt.Sprintf("%s (%d)", saved, n)
+	}
+	return name, nil
 }
 
 // The allocator also excludes leftover .ini files and .avd directories on disk.

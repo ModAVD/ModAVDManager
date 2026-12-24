@@ -118,11 +118,13 @@ Linux Next 默认使用系统机型。实验性的机型选择仅在 Google Play
 
 请先备份实例，在该实例的 `modavd.toml` 的 `[guest]` 下明确设置 `next_kernelsu = "on"`，再从机型列表选择内置预设。机型只影响 Android 报告的制造商、品牌和型号，不会改变实际硬件或保证游戏开放高帧率。
 
+也可以只设置 CPU 和 GPU 名称，不选机型。在「机型」里手填四项，或点「填入所选机型的名称」再修改。切换机型不会覆盖手填值，留空并冷启动可恢复镜像值。名称影响整个实例的 Android Build SoC 字段和 ANGLE 的 OpenGL ES 查询，不改变频率、温控或 Vulkan 设备。应用可能改变画质或出现渲染问题。名称会出现在配置和启动参数中，请勿填写隐私信息。使用自定义 GPU 厂商或名称时暂停记录渲染器，清空后冷启动再检测变更的渲染设置。
+
 Google Play 实例默认使用 Google 的 ARM64 转译器。要试用 [Digitalis](../../scripts/digitalis/README.md)，请在关机后安装校验通过的转译组件，并在同一节设置 `next_kernelsu = "on"` 和 `next_translator = "digitalis"`。改回 `"google"` 或 `"auto"` 后冷启动即可恢复 Google 转译器。无需更换系统镜像。
 
 在 Linux Next 的 Android 17 x86_64 Play 实例上，如果明日方舟停在启动画面，日志显示 `pool-3-thread-1` 在 `linker64` 的 `solist_get_head` 处发生段错误，可在同一节设置 `next_kernelsu = "on"` 和 `next_linker_alias = true`。符号别名默认关闭，使用上面的 KernelSU 组件，无需选择机型或安装 Digitalis。冷启动时仅为该实例挂载带兼容符号别名的 `linker64` 副本，共享系统镜像和游戏文件保持不变。设回 `next_linker_alias = false` 后冷启动即可恢复原版 `linker64`，机型预设和 Digitalis 可以继续使用。
 
-机型预设、Digitalis 和符号别名首次一起安装时，只会自动多重启一次。启用其中任一项都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。三项都恢复默认后，冷启动使用原始启动镜像，已安装的客体文件会保留。
+机型预设、自定义名称、Digitalis 和符号别名首次一起安装时，只会自动多重启一次。启用其中任一项都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。全部恢复默认后，冷启动使用原始启动镜像，已安装的客体文件会保留。
 
 ## 已知限制
 

@@ -28,9 +28,8 @@ type GameImportResult struct {
 	Package       string `json:"package"`
 	APKBytes      int64  `json:"apk_bytes"`
 	ResourceBytes int64  `json:"resource_bytes"`
-	// The fields below are set by an import from a ModAVD instance; the
-	// external-emulator import leaves them empty, except Incomplete and Error
-	// of the app a cancel stopped.
+	// Local imports populate the fields below. External imports set Incomplete
+	// and Error on cancellation. Direct ADB also reports SkippedFiles.
 	Name string `json:"name,omitempty"`
 	// APKHash: "match" (installed and the source and target hashes agree),
 	// "mismatch" (they do not) or "reused" (the same APKs were already there).
@@ -440,6 +439,9 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		if err := copyResource(ctx, src, dst, f, sizes[f], skipped[f].n, skipped[f].example, g.Overwrite, &p); err != nil {
 			return result, errs.Newf(errs.CodeOf(err), "导入 %s 失败：%v", f, err)
 		}
+		if src.direct {
+			result.SkippedFiles += skipped[f].n + p.skipped
+		}
 	}
 	if p.done != p.total {
 		return result, errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
@@ -502,6 +504,9 @@ func (m *Service) ImportGames(ctx context.Context, target int, source gamesource
 	}
 	// The source emulator stays as it was (its own start is not undone); only our connection to it is dropped.
 	defer src.disconnect()
+	if source.Kind == "adb" && src.bootID == dst.bootID {
+		return nil, errs.New(errs.InvalidArgument, "来源和目标是同一台设备，请更换 ADB 端口")
+	}
 	pkgs, err := packageList(ctx, src, "-3")
 	if err != nil {
 		return nil, err

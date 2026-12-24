@@ -446,6 +446,81 @@ test('only the same network: no way in from elsewhere is offered', async () => {
   assert.deepEqual(Object.keys(p.PAGES).filter((x) => x.startsWith('phone')), ['phone']);
 });
 
+// ---- the remote access module: what is there once the user has imported one
+const AWAY = { version: '0.1.0', enabled: true, state: 'ready', public: false, can_public: false, public_idle: false };
+const MESH = { name: 'mesh', url: 'http://100.101.102.103:20080', via: 'mesh' };
+const NET = { name: 'public', url: 'https://pc.example.net', via: 'public' };
+const switches = () => all('.switch').map((x) => [x.getAttribute('aria-label'), x.getAttribute('aria-checked')]);
+const flip = (name) => click(all('.switch').find((x) => x.getAttribute('aria-label') === name));
+const patches = () => server.sent.filter(([method, path]) => method === 'PATCH' && path === '/api/phone/remote').map(([, , body]) => body);
+const notes = () => all('.notice').map((x) => x.querySelector('.notice-text').children.filter((c) => !c.hidden && c.className !== 'notice-acts').map((c) => c.textContent));
+
+test('a module that was imported: its switch, and gone with it', async () => {
+  server.answer['PATCH /api/phone/remote'] = (body) => { Object.assign(view.remote, body, body.enabled && { state: 'starting' }); return answer(); };
+  await on({ remote: { ...AWAY, enabled: false, state: 'off' } });
+  assert.deepEqual(switches(), [[T.phone.sw, 'true'], [T.phone.awaySw, 'false']]);
+  await flip(T.phone.awaySw);
+  assert.deepEqual([patches(), notes()], [[{ enabled: true }], [[T.phone.awayWait]]]);
+  for (const [state, want] of [[{ state: 'failed', reason: 'setup' }, [T.phone.awayBad, T.phone.awayWhy.setup]], [{ state: 'failed', reason: 'new' }, [T.phone.awayBad, T.phone.awayWhy['']]],
+    [{ state: 'ready', reason: 'no_public' }, [T.phone.awayWhy.no_public]], [{ state: 'changed', enabled: false }, [T.phone.awayChanged, T.phone.awayAgain]]]) {
+    await tell({ remote: { ...AWAY, ...state } });
+    assert.deepEqual(notes(), [want]);
+  }
+  delete view.remote;
+  await tell();
+  assert.doesNotMatch(host.textContent, /远程|公网/);
+});
+
+test('the internet: offered when the module allows it, and only after a question', async () => {
+  server.answer['PATCH /api/phone/remote'] = (body) => { Object.assign(view.remote, body); return answer(); };
+  await on({ remote: { ...AWAY } });
+  assert.equal(switches().length, 2);
+  await tell({ remote: { ...AWAY, can_public: true } });
+  await flip(T.phone.openSw);
+  assert.deepEqual([patches(), text('p', one('.ask'))], [[], T.phone.openAsk]);
+  p.pass?.(1000);
+  await click(button(T.act.cancel));
+  assert.deepEqual([patches(), switches().at(-1)], [[], [T.phone.openSw, 'false']]);
+  await flip(T.phone.openSw);
+  p.pass?.(1000);
+  await click(button(T.phone.openYes));
+  assert.deepEqual([patches(), switches().at(-1)], [[{ public: true }], [T.phone.openSw, 'true']]);
+  await flip(T.phone.openSw); // off without a question
+  assert.deepEqual(patches().at(-1), { public: false });
+  await tell({ remote: { ...AWAY, can_public: true, public_idle: true } });
+  assert.match(host.textContent, new RegExp(T.phone.openIdle));
+});
+
+test('the QR code of a way through the module: no digits, and no advice about the same network', async () => {
+  await on({ addresses: [LAN, MESH, NET], remote: { ...AWAY, public: true, can_public: true } });
+  assert.deepEqual([digits(), all('.is-fold').length], ['482 711', 1]);
+  const before = picture();
+  const list = one('.choice');
+  list.value = NET.url;
+  list.onchange?.();
+  p.fire(list, 'change');
+  await settle();
+  assert.deepEqual([text('.qr-address'), all('.qr-digits').length, all('.is-fold').length, text('dt'), picture() === before], ['pc.example.net', 0, 0, T.phone.awayHow, false]);
+  assert.doesNotMatch(all('.tip').map((x) => x.textContent).join(), /同一网络中/);
+});
+
+test('a phone that came through the module can only view: there is nothing to choose', async () => {
+  await on({ remote: { ...AWAY }, devices: [{ id: 'f', name: 'Pixel', last_seen: at(-60000), control: false, via: 'public' }] });
+  assert.match(text('small', one('.device')), /^公网 · /);
+  assert.equal(all('.radios').length, 0);
+});
+
+test('a phone from elsewhere asks: the number both show, 允许查看 beside it, and its time', () => {
+  S.phone = { ...view, enabled: true, confirm: { id: 'c1', number: '07', name: 'Pixel', via: 'public', expires_at: at(60000) }, devices: [] };
+  const said = [];
+  const [x] = collect({ answerFar: (...a) => said.push(a) });
+  assert.deepEqual([x.level, x.k, x.title, x.word, x.brief, x.acts.map((a) => a.text)], [LEVEL.now, 'ask', '有手机请求通过公网连接', '07', '核对数字 07', ['允许查看', '拒绝']]);
+  for (const a of x.acts) a.run();
+  assert.deepEqual(said, [['c1', true], ['c1', false]]);
+  now += 60000;
+  assert.deepEqual(collect({}), []);
+});
+
 // ---- the status line
 test('a phone that asks: the digits and 拒绝, before everything but what is wrong; it ends with its time', () => {
   S.phone = { ...view, enabled: true, request: { id: 'r1', code: '482716', expires_at: at(60000) }, devices: [] };

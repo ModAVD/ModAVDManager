@@ -118,11 +118,13 @@ Linux Next uses the system model by default. Experimental device profiles requir
 
 Back up the instance and explicitly set `next_kernelsu = "on"` under `[guest]` in its `modavd.toml`, then choose a preset. A preset changes the reported Android manufacturer, brand and model. It cannot change hardware or guarantee higher frame rates.
 
+You can set CPU and GPU names without choosing a device. Enter them in the device panel or fill in the selected model’s suggested names and edit them. Switching models keeps your edits. Clear a field and cold boot to restore the image default. These names affect Android Build SoC fields and ANGLE OpenGL ES queries across the instance, not clocks, thermal controls or Vulkan devices. Apps may change graphics quality or render incorrectly. Avoid private information: names appear in the configuration and launch arguments. A custom GPU vendor or renderer pauses renderer detection. Clear both and cold boot to recheck changed graphics settings.
+
 Google Play instances use the Google ARM64 translator by default. To try [Digitalis](../../scripts/digitalis/README.en.md), stop the instance, install the verified translator files and set both `next_kernelsu = "on"` and `next_translator = "digitalis"` in the same section. Set the translator back to `"google"` or `"auto"` and cold boot to restore the Google translator. The system image stays intact.
 
 On Linux Next with an Android 17 x86_64 Play image, Arknights may freeze at the splash screen. If the log shows a segmentation fault in `solist_get_head` in `linker64` on `pool-3-thread-1`, try setting `next_kernelsu = "on"` and `next_linker_alias = true` in the same section. Symbol aliases are off by default and use the KernelSU files above. You can use them without a device preset or Digitalis. On cold boot, the instance mounts its own copy of `linker64` with legacy symbol aliases. The shared system image and game files stay unchanged. Set `next_linker_alias = false` and cold boot to restore the stock `linker64` while keeping the device preset and Digitalis active.
 
-Installing a device preset, Digitalis and symbol aliases together for the first time takes just one extra automatic cold boot. Any of these features gives root access to the guest ADB shell. Apps have no grant by default. Games may restrict this environment. Returning all three features to their defaults and cold booting restores the original boot image and leaves installed guest files in place.
+Installing a device preset, custom names, Digitalis and symbol aliases together for the first time takes just one extra automatic cold boot. Any of these features gives root access to the guest ADB shell. Apps have no grant by default. Games may restrict this environment. Returning all four features to their defaults and cold booting restores the original boot image and leaves installed guest files in place.
 
 ## Limitations
 

@@ -165,6 +165,7 @@ type manager interface {
 	EndSourceBrowse(context.Context, gamesource.Source)
 	ImportGames(context.Context, int, gamesource.Source, []emu.ImportGame, func(emu.Progress)) ([]emu.GameImportResult, error)
 	List(ctx context.Context) (*emu.ListResult, error)
+	DeviceOptions(ctx context.Context, i int) (*emu.DeviceOptions, error)
 	Info(ctx context.Context, i int) (*emu.InstanceInfo, error)
 	Regional(ctx context.Context, i int) (*emu.RegionalResult, error)
 	Create(ctx context.Context, req emu.CreateRequest) (*emu.InstanceInfo, error)

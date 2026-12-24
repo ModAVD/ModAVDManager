@@ -1266,3 +1266,10 @@ const helpTail = `
 
 运行 modavd help <命令> 查看某个命令的说明和选项。
 `
+
+func formatDeviceOptions(w io.Writer, r *emu.DeviceOptions) {
+	fmt.Fprintf(w, "机型预设可用：%s\n", yesNo(r.ProfileAvailable))
+	for _, p := range r.DeviceProfiles {
+		fmt.Fprintf(w, "  %s\t%s (%s)\n", p.ID, p.Name, p.Model)
+	}
+}

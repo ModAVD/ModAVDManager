@@ -1,4 +1,6 @@
 {
+  "CPU 和 GPU 名称设置仅适用于 Windows 和 Linux 新引擎": "CPU and GPU names are only available on Windows and Linux Next.",
+  "CPU 或 GPU 名称须以英文字母或数字开头，最多 63 个字符，可含内部空格和 . _ ( ) + / -": "CPU and GPU names must start with a letter or digit. Use up to 63 ASCII letters, digits, internal spaces or . _ ( ) + / -.",
   "Linux 仅支持 Android 17（API 37）Google Play x86_64 实例": "Linux supports only Android 17 (API 37) Google Play x86_64 instances.",
   "请选择内置机型，或恢复系统默认机型": "Select a built-in device profile or restore the image default.",
   "%s 读不出：%s": "Cannot read %s: %s",

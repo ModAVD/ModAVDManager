@@ -59,8 +59,9 @@ const (
 	// distinguished by its pinned partial set and hook hashes, not versionCode.
 	// 11 added the built-in device-profile selector hook; 12 the scoped
 	// primary-touchscreen SELinux rule for minitouch; 13 leaves the Google table
-	// patch unmounted on a Digitalis boot; 14 makes Wi-Fi from the second NIC.
-	NextModuleVersion        = 14
+	// patch unmounted on a Digitalis boot; 14 makes Wi-Fi from the second NIC;
+	// 15 takes CPU and GPU names from the command line.
+	NextModuleVersion        = 15
 	nextDeviceProfileVersion = 11
 	NextModuleDir            = "/data/adb/modules/" + NextModuleID
 	NextUpdateDir            = "/data/adb/modules_update/" + NextModuleID
@@ -189,6 +190,7 @@ func NextModuleScripts(rec LinkerAliasRecord, libs []Library, bridge *NextBridge
 	}
 	script += strings.ReplaceAll(NextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
 	script += nextDeviceProfileScript()
+	script += nextDeviceNamesScript
 	script += NextPrimaryTouch
 	script += NextWiFi
 	if bridge != nil {

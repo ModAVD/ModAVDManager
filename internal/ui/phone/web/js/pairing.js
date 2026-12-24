@@ -15,6 +15,15 @@ export function typedOver(before, text, bad) {
   return (digits.startsWith(before) ? digits.slice(before.length) : digits).slice(0, 6);
 }
 
+// away: what POST /r/pair and /r/hello say to a phone that is not in the computer's network, where only the QR code counts and
+// somebody at the computer has to allow it. ticket: the QR code was good, and the computer was asked. A text of T.pair, or ''
+// when this phone is in the network, or the answer says neither.
+export function away(e, ticket = false) {
+  if (e.code === 'scan') return 'scan';
+  if (!ticket) return '';
+  return { refused: 'denied', pair_over: 'late', pair_full: 'full' }[e.code] || '';
+}
+
 // verdict: e, the Refused of POST /r/pair; scanned, it was the QR code's string; left, how many tries there were before
 // this one (0: not known); asked, the computer had shown a code for this phone. {say: a text of T.pair, n, top (it stands above the title), again (the computer has to show a
 // new code, so ask it to)}, or {offline: true}.

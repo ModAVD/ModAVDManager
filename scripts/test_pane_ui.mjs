@@ -1004,6 +1004,26 @@ test('后台开机 is off where the card could not start it, and says why', asyn
   assert.deepEqual(at(next(0)), [false, true, T.menu.taken]);
 });
 
+test('an export or copy holds boot locks but a stopped instance never offers 强制关机', async () => {
+  await show(next(0));
+  openPane({ id: 0 });
+  await settle();
+  for (const kind of ['export-instance', 'clone', 'disk-compact']) {
+    job(0, kind);
+    await change(0, { busy: 'bridging' });
+    assert.ok(!button('强制关机'));
+    assert.ok(isOff(button('后台开机')));
+    await click(button('后台开机'));
+    assert.equal(ask(), undefined);
+    assert.deepEqual(posts(), []);
+  }
+  S.jobs.clear();
+  await change(0, { busy: 'bridging' }); // the lock outlives the job in the last status snapshot
+  assert.ok(isOff(button('后台开机')));
+  await change(0, { busy: '' });
+  assert.ok(!isOff(button('后台开机')));
+});
+
 // ModAVD/ModAVD#352: an instance that reads 正在关机 only because its guest stopped answering and nobody stops it
 // (closing_itself) may stay so for as long as its emulator hangs; 强制关机 stays open there. A stop that is running (ours,
 // the command line's: no closing_itself) keeps it grey.

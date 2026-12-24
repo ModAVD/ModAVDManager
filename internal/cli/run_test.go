@@ -1401,3 +1401,8 @@ func TestReclaimBarCLI(t *testing.T) {
 		t.Fatalf("json: %s", r.stdout)
 	}
 }
+
+func (f *fakeManager) DeviceOptions(_ context.Context, i int) (*emu.DeviceOptions, error) {
+	f.record("device-options " + itoa(i))
+	return &emu.DeviceOptions{DeviceProfiles: avd.DeviceProfiles(), ProfileAvailable: true}, nil
+}

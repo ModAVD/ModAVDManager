@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"modavd/internal/host"
+	"modavd/internal/remotemodule"
 )
 
 const (
@@ -45,6 +46,13 @@ type device struct {
 	Paired  time.Time `json:"paired"`
 	Seen    time.Time `json:"seen"`
 	Control bool      `json:"control"`
+	// Via is remotemodule.WayMesh or WayPublic for a phone that came through the module; its key is good there only.
+	Via string `json:"via,omitempty"`
+}
+
+// over: the phone has to be paired again.
+func (d device) over(now time.Time) bool {
+	return now.Sub(d.Seen) >= deviceIdle || d.Via != "" && now.Sub(d.Paired) >= remoteLife
 }
 
 // settings is the file: one per Windows user and installation.
@@ -56,6 +64,8 @@ type settings struct {
 	Devices []device `json:"devices"`
 	// Networks are the public ones the user has chosen (placeOf), the latest last.
 	Networks []string `json:"networks"`
+	// Remote is the module the user has imported; nil, as it is for everybody else: none.
+	Remote *remoteSet `json:"remote,omitempty"`
 }
 
 // SettingsPath is the file of the ModAVD installation in rootDir, next to the Windows user's other settings.
@@ -78,6 +88,9 @@ func defaults() settings {
 	return settings{Version: fileVersion, Port: DefaultPort, Cookie: randomHex(4), Devices: []device{}}
 }
 
+// errUnread: the file is there, but could not be read just now. Nothing is known of what it says.
+var errUnread = errors.New("unread")
+
 // load reads the settings. Anything that is not exactly what save writes gives the defaults, which are off and without
 // phones, and the reason; there is no half of a file to be trusted.
 func load(path string, now time.Time) (settings, error) {
@@ -85,12 +98,12 @@ func load(path string, now time.Time) (settings, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return defaults(), nil
 	} else if err != nil {
-		return defaults(), err
+		return defaults(), errors.Join(errUnread, err)
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxFile+1))
 	if err != nil {
-		return defaults(), err
+		return defaults(), errors.Join(errUnread, err)
 	}
 	if len(data) > maxFile {
 		return defaults(), errors.New("too large")
@@ -109,7 +122,10 @@ func load(path string, now time.Time) (settings, error) {
 		if d.Seen.After(now) { // the clock was wrong when it was written: it must not live on for years
 			d.Seen = now
 		}
-		if now.Sub(d.Seen) < deviceIdle {
+		if d.Via != "" && (s.Remote == nil || d.Paired.After(now)) {
+			continue
+		}
+		if !d.over(now) {
 			kept = append(kept, d)
 		}
 	}
@@ -126,6 +142,9 @@ func (s settings) check() error {
 		if !idForm.MatchString(d.ID) || !hashForm.MatchString(d.Hash) || ids[d.ID] || keys[d.Hash] || d.Name != cleanName(d.Name) {
 			return fmt.Errorf("bad phone entry")
 		}
+		if d.Via != "" && (d.Control || d.Via != remotemodule.WayMesh && d.Via != remotemodule.WayPublic) {
+			return fmt.Errorf("bad phone entry")
+		}
 		ids[d.ID], keys[d.Hash] = true, true
 	}
 	for _, n := range s.Networks {
@@ -133,7 +152,7 @@ func (s settings) check() error {
 			return fmt.Errorf("bad network entry")
 		}
 	}
-	return nil
+	return s.Remote.check()
 }
 
 // save writes the whole file next to the old one and swaps them.

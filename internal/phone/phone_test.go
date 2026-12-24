@@ -115,7 +115,7 @@ func TestOffUntilSwitchedOn(t *testing.T) {
 		t.Fatalf("listens on %v, want %v", got, want)
 	}
 	v := f.s.View()
-	want := []AddressView{{"Ethernet", "http://" + lanHost}}
+	want := []AddressView{{Name: "Ethernet", URL: "http://" + lanHost}}
 	if !v.Listening || v.Error != "" || !slices.Equal(v.Addresses, want) {
 		t.Fatalf("%+v", v)
 	}

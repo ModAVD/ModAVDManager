@@ -1214,7 +1214,7 @@ async function handle(url, init) {
       const cj = db.jobs.find((j) => j.id === body.job);
       return cj && cj.kind === 'collect-info' && cj.state === 'done' ? json({}) : errResp('not_found', `任务 ${body.job} 不是做完了的收集问题信息`);
     }
-    if (!['root', 'logs', 'instance', 'pictures', 'downloads', 'homepage', 'uncertified', 'windows-features', 'firewall'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage、uncertified、windows-features 或 firewall（给的是 "${body.what}"）`);
+    if (!['root', 'logs', 'instance', 'pictures', 'downloads', 'homepage', 'uncertified', 'windows-features', 'firewall', 'module-source'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage、uncertified、windows-features、firewall 或 module-source（给的是 "${body.what}"）`);
     return json({});
   }
   if (p === '/api/components' && method === 'GET') {

@@ -73,7 +73,12 @@ func TestMuMuRegistryDiscovery(t *testing.T) {
 // Game import and keymap discovery give one installation the same ID, and two installations that both have
 // instance 0 can each be selected.
 func TestMuMuInstallationIDsMatchAcrossImportAndKeymaps(t *testing.T) {
-	pf, other := t.TempDir(), filepath.Join(t.TempDir(), "Ark")
+	// Check the original ID format on long paths. TestManualShortPaths covers 8.3 aliases.
+	pf, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(pf, "Ark")
 	t.Setenv("ProgramFiles", pf)
 	fallback := filepath.Join(pf, "NetEase", "MuMu Player 12")
 	for _, exe := range []string{filepath.Join(fallback, "nx_main", "MuMuManager.exe"), filepath.Join(other, "shell", "MuMuManager.exe")} {

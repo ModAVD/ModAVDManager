@@ -14,6 +14,7 @@ import (
 // logger carries the job's messages), plus one for plain requests and one for the instance poller.
 type backend interface {
 	SourcePlayers(context.Context, int) ([]gamesource.Player, error)
+	ADBSource(context.Context, int) (gamesource.Player, error)
 	BrowseSourceApps(context.Context, gamesource.Source, int) ([]emu.ImportApp, error)
 	SourcePackages(context.Context, gamesource.Source) ([]string, error)
 	SourceApps(context.Context, gamesource.Source, int) ([]emu.ImportApp, error)

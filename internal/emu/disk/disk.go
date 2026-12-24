@@ -149,6 +149,7 @@ type Service struct {
 	CompactBusy           func(i int) error
 	TryOperationLock      func(i int, kind string) (*host.FileLock, bool, error)
 	QemuRunning           func(i int) (bool, error)
+	Initialized           func(i int) bool
 	BootCompleted         func(ctx context.Context, i int, timeout time.Duration, reregister bool) bool
 	Shell                 func(ctx context.Context, i int, cmd string, timeout time.Duration) adb.Result
 	Su                    func(ctx context.Context, i int, cmd string, timeout time.Duration) adb.Result

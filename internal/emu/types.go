@@ -7,12 +7,18 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/game"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 )
 
 // The result types below are the machine-readable contract (CLI --json "data", MCP structuredContent). Field names
 // are snake_case. Add fields freely; renaming or removing one needs buildinfo.Protocol bumped.
+
+// TranslatorStatus keeps the public result and its methods on the emu boundary.
+type TranslatorStatus ksu.TranslatorStatus
+
+func (s TranslatorStatus) Text() string { return ksu.TranslatorStatus(s).Text() }
 
 type Status string
 
@@ -37,6 +43,7 @@ type Screencap struct {
 }
 
 type InstanceConfig struct {
+	avd.DeviceNames
 	// NextTranslator is the ARM64 translator chosen in modavd.toml (auto, google or digitalis), Windows Next Play only.
 	NextTranslator  string `json:"next_translator,omitempty"`
 	ShowWindowFPS   bool   `json:"show_window_fps"`
@@ -255,6 +262,7 @@ type CreateRequest struct {
 }
 
 type UpdateRequest struct {
+	avd.DeviceNames
 	NextTranslator *string // auto, google or digitalis, from the next cold boot
 	ShowWindowFPS  *bool
 	DeviceProfile  *string
@@ -330,10 +338,12 @@ type StartOptions struct {
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
 	nextRestarted   bool // one cold restart for Play setup or app root revocation
-	// translatorGoogle: this cold restart leaves a Digitalis boot that did not check out (translator.go)
+	// translatorGoogle: this cold restart leaves a Digitalis boot that did not check out (ksu/translator.go)
 	translatorGoogle bool
-	bootTraceReason  string // diagnostic reason only for this immediate launch
-	stopTraceOrigin  string // label only the immediate cold restart, not subsequent boots
+	// adbAuthRestart: this cold restart repeats the boot that adb refused (adb_auth_retry.go), with all of its choices.
+	adbAuthRestart  bool
+	bootTraceReason string // diagnostic reason only for this immediate launch
+	stopTraceOrigin string // label only the immediate cold restart, not subsequent boots
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
 	creating bool
 	// noAutoTrim: the caller trims itself after this boot (disk reclaim, reclaim.go), so the boot's

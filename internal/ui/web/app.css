@@ -1325,6 +1325,8 @@ html.kbd .is-pick:focus-visible { outline-offset: 2px; border-radius: 6px; }
 .is-unfold[aria-expanded="true"] .ic { transform: none; }
 .branch > .is-pick { width: calc(100% - 26px); margin-left: 26px; }
 .import-foot > .notice { margin: 12px 14px 0; }
+.import-port { display: flex; gap: 8px; }
+.import-port .input { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
 
 .hint { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 10px 10px 13px; border-radius: 12px; background: var(--warn-tint); color: var(--warn); font-size: 12.5px; }
 .hint span { flex: 1; min-width: 0; }

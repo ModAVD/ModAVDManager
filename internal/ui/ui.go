@@ -172,6 +172,8 @@ type server struct {
 	marks *proxyMarks  // proxy.go
 	apps  appReads     // apps.go
 
+	folders gameFolders // game_import.go
+
 	// the phone port (phone.go, internal/phone)
 	phone       *phone.Server
 	phoneThumbs phoneThumbs

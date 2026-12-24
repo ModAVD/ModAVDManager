@@ -94,12 +94,14 @@ modavd create --resume 2
 **Syntax**:
 
 ```text
+modavd device-options <i>
 modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720]
                [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N]
                [--language host|preserve|tag] [--timezone host|preserve|IANA]
                [--diagnostics on|off] [--sound always|window|off]
                [--app-keepalive on|off] [--boss-key combo|none]
-               [--next-translator auto|google|digitalis]
+               [--next-translator auto|google|digitalis] [--device-profile ID]
+               [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]
 ```
 
 | Option | Description |
@@ -110,6 +112,10 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--diagnostics` | Windows only: `on` or `off` (immediate; `off` trims logs right away). See [Diagnostic mode](manager.md#diagnostic-mode). |
 | `--boss-key` | Windows only: global shortcut (e.g. `Ctrl+Alt+Shift+1`) or `none` (immediate). See [Boss keys](manager.md#boss-keys-and-the-system-tray). |
 | `--next-translator` | ARM64 translator for Next on Windows and Linux. Takes effect on the next cold boot. See [advanced settings](advanced.md#modavdtoml) for defaults and requirements. |
+| `--device-profile` | Next device profile ID; `default` restores the system model. |
+| `--soc-manufacturer`, `--soc-model`, `--gl-vendor`, `--gl-renderer` | SoC manufacturer and model, OpenGL ES vendor and renderer on Windows and [Linux](linux.md#device-profiles-and-arm64-translation) Next. Requires a Google Play image with KernelSU. Omit to keep, pass an empty string to clear. Cold boot to apply. |
+
+`modavd --json device-options 2` lists profiles, availability and suggested names for instance 2. Example: `modavd set 2 --device-profile oneplus-15 --soc-manufacturer QTI --soc-model SM8850 --gl-vendor Qualcomm --gl-renderer "Adreno (TM) 840"`. Use `modavd set 2 --gl-renderer=` to clear just the renderer name.
 
 ### `clone` and `delete`
 
@@ -117,7 +123,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | --- | --- | --- |
 | `clone` | `modavd clone <i> [--title T]` | Copies a stopped instance (games, logins, settings) to a new index and ports. Needs sufficient free space; **both instances share identical Android ID and GSF ID**. Unsupported on macOS and Linux. |
 | `export` | `modavd export <i> <file.modavd>` | Export a stopped instance (Windows bundled Next engine, Android 17 Google Play x86_64). The archive contains games, guest data and basic instance settings; it may contain login sessions, so keep it private. An existing file is never overwritten. |
-| `import` | `modavd import <file.modavd> [--title T]` | Import a trusted archive as a new instance. The target root needs the same original system image on the same drive as its instance directory. Import preserves the data disk encryption setting. Encrypted instances use archive version 1. Unencrypted instances use version 2 so older readers reject them. The restored instance takes a new index, remains shut down and never replaces an existing instance. The archive preserves guest data and basic hardware settings, not host paths, proxies, hotkeys or external bindings. Instances with a separate SD card cannot be archived yet. The archive skips holes and does not duplicate inherited disk data; restore and export of compressed instance disks need extra space for temporary disks. In the manager, use Import instance at the top and Export instance under More in the source instance's settings. |
+| `import` | `modavd import <file.modavd> [--title T]` | Import a trusted archive as a new instance. The target root needs the same original system image on the same drive as its instance directory. Import preserves the data disk encryption setting. Encrypted instances use archive version 1. Unencrypted instances use version 2 so older readers reject them. The restored instance takes a new index, remains shut down and never replaces an existing instance. Without `--title`, the manager adds a number if the name is already in use. An unnamed instance gets its new default name. The archive preserves guest data and basic hardware settings, not host paths, proxies, hotkeys or external bindings. Instances with a separate SD card cannot be archived yet. The archive skips holes and does not duplicate inherited disk data; restore and export of compressed instance disks need extra space for temporary disks. In the manager, use Import instance at the top and Export instance under More in the source instance's settings. |
 | `delete` | `modavd delete <i> [<j> …] --yes` | Permanently deletes stopped instances and their data disks. Batch mode skips running/busy instances and exits with the first failure code. |
 
 ## Starting, stopping and launching apps

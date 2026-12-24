@@ -91,6 +91,13 @@ const zh = {
     gone: '此手机的配对已失效，请重新配对',
     refused: '连接请求已被拒绝',
     stale: '二维码已失效，请重新扫描，或输入配对码',
+    // not in the computer's network
+    scan: '请扫描电脑上的二维码',
+    check: '请在电脑上确认',
+    checkNote: '请核对电脑上的数字，与此处相同时，在电脑上选择「允许查看」',
+    late: '连接已过期，请重新扫描电脑上的二维码',
+    denied: '电脑已拒绝连接，请重新扫描电脑上的二维码',
+    old: '二维码已失效，请重新扫描电脑上的二维码',
   },
 
   link: {
@@ -114,6 +121,7 @@ const zh = {
   control: {
     viewOnly: '此手机仅可查看',
     viewOnlyNote: '要操作实例，请在电脑的「手机访问」中将权限改为「可操作」',
+    viewOnlyFar: '以当前方式连接时，无法操作实例',
     shot: '截图已保存到此手机',
     input: '输入文字',
     noField: '请先在画面中点击要输入文字的位置',
@@ -218,6 +226,12 @@ const en = {
     gone: 'This phone is no longer paired. Pair it again',
     refused: 'The request was declined',
     stale: 'This QR code has expired. Scan it again, or enter the code',
+    scan: 'Scan the QR code on the computer',
+    check: 'Confirm on the computer',
+    checkNote: 'Compare the number on the computer. If it is the same as here, choose Allow viewing there',
+    late: 'The request has expired. Scan the QR code on the computer again',
+    denied: 'The request was declined. To connect, scan the QR code on the computer again',
+    old: 'This QR code has expired. Scan the one on the computer again',
   },
 
   link: {
@@ -241,6 +255,7 @@ const en = {
   control: {
     viewOnly: 'This phone can only view',
     viewOnlyNote: 'To control the instance, change the permission of this phone to Control in Phone access on the computer',
+    viewOnlyFar: 'Connected this way, a phone cannot control instances',
     shot: 'Screenshot saved to this phone',
     input: 'Enter text',
     noField: 'First tap the place in the picture to type in',

@@ -3,17 +3,17 @@ package emu
 import (
 	"context"
 	"fmt"
-
-	emuboot "modavd/internal/emu/boot"
-	"modavd/internal/emu/contract"
-	"modavd/internal/emu/hostlaunch"
-	"modavd/internal/emu/ksu"
-	"slices"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/contract"
+	emudisk "modavd/internal/emu/disk"
+	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -24,6 +24,13 @@ import (
 
 // adbServerStartTimeout is how long a launch waits for the private server (AUTO-MAS ensure_adb_server default).
 const adbServerStartTimeout = 20 * time.Second
+
+type translatorPlanKey struct{}
+
+func translatorPlanOf(ctx context.Context) *ksu.TranslatorPlan {
+	t, _ := ctx.Value(translatorPlanKey{}).(*ksu.TranslatorPlan)
+	return t
+}
 
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
@@ -116,35 +123,13 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	if k == engine.Next {
-		plan, err = m.applyDataEncryptionSystemImage(ctx, inst, plan)
+		images := hostlaunch.SystemImages{Root: m.Root, Log: m.Log}
+		plan.args, err = images.ApplyDataEncryptionSystemImage(ctx, inst, plan.args)
 		if err != nil {
 			return nil, err
 		}
 	}
 	return plan, nil
-}
-
-// applyDataEncryptionSystemImage is the guarded launch boundary for the
-// plaintext mode. A preparation error must abort the launch; never fall back
-// to the stock image, which would silently re-enable encryption.
-func (m *Manager) applyDataEncryptionSystemImage(ctx context.Context, inst *avd.Instance, plan *launchPlan) (*launchPlan, error) {
-	systemImage, err := m.dataEncryptionSystemImage(ctx, inst)
-	if err != nil {
-		return nil, err
-	}
-	if systemImage != "" {
-		// The Next launcher consumes a raw full system image. This is inserted
-		// only for dataEncryption=none; encrypted instances use the stock image.
-		plan.args = dataEncryptionLauncherArgs(plan.args, systemImage)
-	}
-	return plan, nil
-}
-
-func dataEncryptionLauncherArgs(args []string, systemImage string) []string {
-	if systemImage == "" {
-		return args
-	}
-	return insertLauncherArgs(args, "-system", systemImage)
 }
 
 // launchPlanFor is the rest of prepareLaunch, once the checks passed: the instance's ports in the root's plan (free?),
@@ -182,24 +167,23 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
-	linker := launchWithLinker(inst, settings)
-	if settings.NextLinkerAlias && !linker && spec.Process == engine.LinuxNextProcess {
+	stock := ksu.SelectStockModules(inst, settings)
+	if settings.NextLinkerAlias && !stock.Linker && spec.Process == engine.LinuxNextProcess {
 		m.Log.Warnf("实例 %d 已跳过 linker64 符号别名，需要 API 37 x86_64 Play 镜像并明确设置 next_kernelsu = \"on\"", i)
 	}
 	translator := translatorPlanOf(ctx)
-	if translator != nil && translator.err != nil {
-		return nil, translator.err
+	if translator != nil && translator.Err != nil {
+		return nil, translator.Err
 	}
-	digitalis := launchWithDigitalis(inst, settings)
-	if !digitalis && settings.NextTranslator == "digitalis" && spec.Process == engine.LinuxNextProcess {
+	if !stock.Digitalis && settings.NextTranslator == "digitalis" && spec.Process == engine.LinuxNextProcess {
 		m.Log.Warnf("实例 %d 未启用 Digitalis，请使用 Google Play 镜像并在 modavd.toml 中显式开启 KernelSU", i)
 	}
-	if digitalis {
+	if stock.Digitalis {
 		if err := ksu.CheckDigitalis(m.Root.EngineEmulatorDir()); err != nil {
-			return nil, errs.Wrap(errs.NotReady, err, "Digitalis 组件校验失败："+err.Error()).WithAdvice(digitalisAdvice)
+			return nil, errs.Wrap(errs.NotReady, err, "Digitalis 组件校验失败："+err.Error()).WithAdvice(ksu.DigitalisAdvice)
 		}
 	}
-	if (modules && settings.NextKernelSU != "off") || launchWithProfile(inst, settings) || digitalis || linker {
+	if (modules && settings.NextKernelSU != "off") || stock.Any() {
 		ramdisk, err = m.nextRamdisk()
 		if err != nil {
 			return nil, err
@@ -234,11 +218,17 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
 	o.NextDeviceProfile = inst.DeviceProfile()
-	o.NextLinkerAlias = linker
-	if digitalis {
+	if spec.Process == engine.WindowsNextProcess || stock.Profile {
+		o.NextDeviceNames = inst.DeviceNames()
+		if err := o.NextDeviceNames.Validate(); err != nil {
+			return nil, err
+		}
+	}
+	o.NextLinkerAlias = stock.Linker
+	if stock.Digitalis {
 		o.NextDigitalis = ksu.DigitalisDigest
-	} else if translator != nil && translator.component != nil {
-		o.NextDigitalis = translator.component.Digest
+	} else if digest := translator.Digest(); digest != "" {
+		o.NextDigitalis = digest
 	}
 	o.NextHostComposerOff = settings.NextHostComposer == "off"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
@@ -261,12 +251,12 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	if err != nil {
 		return nil, err
 	}
-	args = insertLauncherArgs(args, regionalArgs...)
+	args = hostlaunch.InsertLauncherArgs(args, regionalArgs...)
 	if k != engine.Next {
 		if len(kernelSURamdisk) > 0 && kernelSURamdisk[0] != "" {
-			args = insertLauncherArgs(args, "-ramdisk", kernelSURamdisk[0])
+			args = hostlaunch.InsertLauncherArgs(args, "-ramdisk", kernelSURamdisk[0])
 		} else if ksuArgs := m.kernelSULaunchArgsFor(inst); len(ksuArgs) > 0 {
-			args = insertLauncherArgs(args, ksuArgs...)
+			args = hostlaunch.InsertLauncherArgs(args, ksuArgs...)
 		}
 	}
 	m.pruneLogs(i)
@@ -294,13 +284,6 @@ func (m *Manager) nextMinitouchEnabled(modules bool, settings instsettings.Setti
 // Only the Play KernelSU modavd module makes wlan0 from the second NIC.
 func (m *Manager) nextWiFiEnabled(modules bool, settings instsettings.Settings, ramdisk string) bool {
 	return modules && ramdisk != "" && settings.NextKernelSU != "off" && settings.NextWiFi == "on"
-}
-
-func insertLauncherArgs(args []string, extra ...string) []string {
-	if at := slices.Index(args, "-qemu"); at >= 0 {
-		return slices.Insert(args, at, extra...)
-	}
-	return append(args, extra...)
 }
 
 // qemuPassthroughArgs keeps the classic engine's synchronous-I/O globals
@@ -332,7 +315,7 @@ func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o h
 func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, newStop func() bool,
 	spawn func(string, []string, host.StartOptions) (host.Process, error)) (host.Process, error) {
 	if plan.engine.Runtime().Process == engine.DarwinNextProcess {
-		spawn = m.macNextSpawn(ctx, i, m.admitMacNext, spawn)
+		spawn = emuboot.WithNextLease(ctx, m.Root, i, m.admitMacNext, spawn)
 	}
 	return hostlaunch.Spawn(ctx, m.Root, i, hostlaunch.SpawnPlan{
 		Engine: plan.engine, Args: plan.args, Env: plan.env, LogPath: plan.logPath,
@@ -384,3 +367,33 @@ func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ..
 
 // Tests supply a temporary Pictures directory without touching the real one.
 var picturesDir = hostlaunch.PicturesDir
+
+// Next may replace the key overlay when its recorded backing is missing.
+// Check it before clearing boot markers or changing the AVD registration.
+func (m *Manager) prepareNextKeyDisk(ctx context.Context, in *avd.Instance, spec engine.Spec, afterCreate bool) error {
+	for _, layer := range spec.SharedOverlays {
+		if !layer.CheckBacking {
+			continue
+		}
+		name := strings.TrimSuffix(layer.Name, ".qcow2")
+		key := emudisk.KeyOverlay{
+			Path:   filepath.Join(in.Dir, layer.Name),
+			Base:   filepath.Join(m.Root.RuntimeSDK(), in.Config.Value("image.sysdir.1"), name),
+			SHA256: root.NextSystemImageComponent().UnpackedHashes[name],
+			Run:    m.runQemuImg,
+		}
+		if err := m.diskService().PrepareKeyOverlay(ctx, in, spec, key, afterCreate); err != nil {
+			if ctx.Err() != nil {
+				return ctxErr(ctx)
+			}
+			if afterCreate {
+				return err
+			}
+			return errs.WithBootResult(
+				errs.Wrap(errs.PrecheckFailed, err, fmt.Sprintf("实例 %d 的磁盘检查未通过，已停止开机以保留原文件：%v", in.Index, err)).
+					WithAdvice("请确认整个 ModAVD 文件夹和原系统镜像都已移到新位置。不要删除实例磁盘，缺少原盘时请从完整备份恢复"),
+				errs.BootResultPrecheckDiskBacking)
+		}
+	}
+	return nil
+}

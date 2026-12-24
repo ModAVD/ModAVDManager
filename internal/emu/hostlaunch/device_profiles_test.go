@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
 	"modavd/internal/engine"
 )
@@ -26,6 +27,25 @@ func TestNextDeviceProfileBootArgs(t *testing.T) {
 	}
 }
 
+func TestDeviceNameArgumentsRequirePlayRamdisk(t *testing.T) {
+	names := avd.DeviceNamePresets()["oneplus-15"]
+	for _, host := range []engine.ProcessModel{engine.LinuxNextProcess, engine.WindowsNextProcess} {
+		for _, play := range []bool{false, true} {
+			for _, disk := range []string{"", "test.img"} {
+				args, err := nextArgsFor(host, "mas_1", 23010, 4096, ArgsOptions{NextPlay: play, NextRamdisk: disk, GPUMode: "host", NextDeviceNames: names})
+				if err != nil {
+					t.Fatal(err)
+				}
+				line := strings.Join(args, " ")
+				want := play && disk != ""
+				if strings.Contains(line, "modavd.gl_renderer=") != want || strings.Contains(line, "Adreno") || strings.Contains(line, "modavd.model=") {
+					t.Errorf("unexpected device arguments: %s", line)
+				}
+			}
+		}
+	}
+}
+
 func TestNextLinkerBootArgs(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	for _, enabled := range []bool{false, true} {
@@ -34,6 +54,7 @@ func TestNextLinkerBootArgs(t *testing.T) {
 				args, err := nextArgsFor(engine.LinuxNextProcess, "mas_1", 23010, 4096, ArgsOptions{
 					GPUMode: "host", NextPlay: play, NextRamdisk: disk,
 					NextLinkerAlias: enabled, NextDeviceProfile: "xiaomi-14", NextDigitalis: digest,
+					NextDeviceNames: avd.DeviceNamePresets()["oneplus-15"],
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -48,6 +69,7 @@ func TestNextLinkerBootArgs(t *testing.T) {
 				ksu := play && disk != ""
 				if !slices.Contains(args, "-grpc-use-token") ||
 					slices.Contains(boot, contract.NextLinkerBootArg) != (ksu && enabled) ||
+					slices.ContainsFunc(boot, func(arg string) bool { return strings.HasPrefix(arg, "modavd.gl_renderer=") }) != ksu ||
 					slices.Contains(boot, "modavd.model=xiaomi-14") != ksu ||
 					slices.Contains(boot, contract.NextDigitalisBootArg+digest) != ksu {
 					t.Fatalf("play=%v disk=%q enabled=%v args=%q", play, disk, enabled, args)

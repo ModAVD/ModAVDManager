@@ -6,7 +6,7 @@ import { h, attr, setText, button } from './dom.js';
 import { landscape } from './land.js';
 import { roam } from './steps.js';
 import { call } from './net.js';
-import { typedOver, verdict } from './pairing.js';
+import { away, typedOver, verdict } from './pairing.js';
 
 const ICON = '/p/img/icon.png';
 
@@ -20,11 +20,20 @@ export function makePair({ done, known }) {
   const below = h('p', { role: 'status' });
   const code = h('div', { class: 'm-ask' }, above, h('h2', { text: T.pair.title }), h('label', { class: 'm-cells' }, input, cells), below);
   const wait = h('div', { class: 'm-ask m-wait' }, roam());
+  // not in the computer's network: the two digits to compare with the computer's, or that the QR code has to be scanned
+  const number = h('h2', { class: 'm-number' });
+  const checkTitle = h('h2', { role: 'status' });
+  const checkNote = h('p');
+  const check = h('div', { class: 'm-ask m-check' }, number, checkTitle, checkNote);
   const lost = h('div', { class: 'm-ask m-lost' }, h('h2', { text: T.link.lost }), h('p', { text: T.link.lostNote }), button('m-main', 'relink', '', T.act.relink));
   const el = h('section', { class: 'm-pair', 'aria-label': T.aria.pair, tabindex: '-1' },
-    h('div', { class: 'm-hero' }, land.el, h('img', { src: ICON, alt: 'ModAVD' })), code, wait, lost);
+    h('div', { class: 'm-hero' }, land.el, h('img', { src: ICON, alt: 'ModAVD' })), code, wait, check, lost);
 
-  let mode = 'code'; // code | wait (the QR code's string is on its way) | lost
+  let mode = 'code'; // code | wait (the QR code's string is on its way) | check (see above) | lost
+  let far = ''; // what check says: a text of T.pair
+  let digits2 = ''; // the number, while the computer is asked
+  let round = 0; // of asking with a ticket: a newer one ends the older
+  let turn = 0; // of send, for the same reason
   let bad = null; // the verdict shown, until the next digit
   let note = ''; // what stands above the title: a text of T.pair
   let secret = '';
@@ -36,7 +45,7 @@ export function makePair({ done, known }) {
   let before = ''; // the digits in the field
 
   function render() {
-    for (const [name, part] of Object.entries({ code, wait, lost })) part.hidden = mode !== name;
+    for (const [name, part] of Object.entries({ code, wait, check, lost })) part.hidden = mode !== name;
     const digits = input.value;
     attr(el, 'data-bad', !!bad && !bad.top);
     attr(el, 'data-ok', ok);
@@ -47,7 +56,12 @@ export function makePair({ done, known }) {
     setText(above, note ? T.pair[note] : '');
     const words = bad && !bad.top ? T.pair[bad.say] : T.pair.where;
     setText(below, typeof words === 'function' ? words(bad.n) : words);
-    land.light(bad ? 0 : ok || mode === 'wait' ? 1 : digits.length / 6);
+    setText(number, digits2);
+    number.hidden = !digits2;
+    setText(checkTitle, digits2 ? T.pair.check : far ? T.pair[far] : '');
+    setText(checkNote, digits2 ? T.pair.checkNote : far === 'scan' ? T.pair.where : '');
+    checkNote.hidden = !digits2 && far !== 'scan';
+    land.light(bad ? 0 : ok || mode === 'wait' || digits2 ? 1 : digits.length / 6);
   }
 
   // hello: the computer shows that a phone wants to connect, and the code. When it does not take the request (nothing is
@@ -62,17 +76,53 @@ export function makePair({ done, known }) {
       if (mode === 'lost') { mode = 'code'; render(); }
     } catch (e) {
       if (e.code === 'offline') mode = 'lost';
+      else if (away(e)) outside(note === 'stale' ? 'old' : away(e));
       else if (mode === 'lost') mode = 'code';
       if (bad?.say === 'expired') bad = { ...bad, say: 'closed' }; // there is no new code to be read
       render();
     }
   }
 
+  // outside: this phone is not in the computer's network; what: a text of T.pair
+  function outside(what) {
+    mode = 'check';
+    far = what;
+    digits2 = secret = '';
+  }
+
+  // allowed: the answer once somebody at the computer has decided, about the number both show
+  async function allowed({ number: n, ticket, wait_s: s }) {
+    const mine = ++round;
+    const until = performance.now() + (s || 120) * 1000;
+    mode = 'check';
+    digits2 = String(n);
+    render();
+    for (let miss = 0; ;) {
+      await new Promise((r) => { setTimeout(r, 1500); });
+      if (mine !== round) return null;
+      try {
+        const answer = await call('POST', '/r/pair', { body: { ticket } });
+        if (mine !== round) return null;
+        if (!answer?.confirm) return answer;
+        miss = 0;
+      } catch (e) {
+        if (mine !== round) return null;
+        if (away(e, true) || performance.now() > until || (e.code === 'offline' && ++miss > 5)) throw Object.assign(e, { ticket: true });
+      }
+    }
+  }
+
   async function send(body) {
     if (busy) return;
     busy = true;
+    const mine = ++turn;
     try {
-      const answer = await call('POST', '/r/pair', { body });
+      let answer = await call('POST', '/r/pair', { body });
+      if (answer?.confirm) {
+        answer = await allowed(answer.confirm);
+        if (!answer) return; // a new QR code was scanned
+        digits2 = '';
+      }
       ok = true;
       bad = null;
       note = '';
@@ -81,7 +131,8 @@ export function makePair({ done, known }) {
       setTimeout(() => { ok = false; input.value = ''; input.blur(); done(answer?.device); }, body.secret ? 0 : 620);
     } catch (e) {
       const v = verdict(e, { scanned: !!body.secret, left, asked });
-      if (v.offline) mode = 'lost'; // the string and the digits are kept for the next try
+      if (e.ticket || away(e)) outside(away(e, !!e.ticket) || 'late');
+      else if (v.offline) mode = 'lost'; // the string and the digits are kept for the next try
       else {
         mode = 'code';
         secret = '';
@@ -92,7 +143,7 @@ export function makePair({ done, known }) {
         if (v.again) hello();
       }
       render();
-    } finally { busy = false; }
+    } finally { if (mine === turn) busy = false; }
   }
 
   input.addEventListener('input', () => {
@@ -120,6 +171,8 @@ export function makePair({ done, known }) {
     // open: scanned, the QR code's string; why, a text above the title (gone); ask: the computer is asked for a code now,
     // otherwise when the field is touched
     open({ scanned = '', why = '', ask = true } = {}) {
+      round++;
+      far = digits2 = '';
       secret = scanned;
       note = why;
       bad = null;

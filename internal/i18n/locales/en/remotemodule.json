@@ -1,0 +1,10 @@
+{
+  "当前平台暂不支持远程访问模块": "The remote access module is not supported on this platform",
+  "所选文件不是远程访问模块": "The selected file is not a remote access module",
+  "无法保存远程访问模块: %v": "Cannot save the remote access module: %v",
+  "无法删除远程访问模块: %v": "Cannot delete the remote access module: %v",
+  "无法读取所选文件: %v": "Cannot read the selected file: %v",
+  "此模块不适用于 64 位（x64）Windows": "This module is not for 64-bit (x64) Windows",
+  "此模块的接口版本是 %d，当前管理器需要 %d": "This module has interface version %d, this manager needs %d",
+  "请使用适用于当前管理器的源码重新构建": "Build it again from the source for this manager"
+}

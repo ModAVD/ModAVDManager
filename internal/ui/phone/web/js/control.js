@@ -27,7 +27,7 @@ export function makeControl(app) {
   const nav = (k) => button('m-n', 'key:' + k, k, '', T.act[k]);
   const key = (cls, act, name, label) => button(cls, act, name, label);
   const full = (cls) => (canFull || (PHONE && !standalone) ? key(cls, 'full', 'full', T.act.full) : null);
-  const viewOnly = () => h('p', { class: 'm-ro' }, h('b', { text: T.control.viewOnly }), h('span', { text: T.control.viewOnlyNote }));
+  const viewOnly = () => h('p', { class: 'm-ro' }, h('b', { text: T.control.viewOnly }), h('span'));
 
   const land = h('div', { class: 'm-land' });
   const live = h('canvas', { class: 'm-live' });
@@ -312,6 +312,7 @@ export function makeControl(app) {
     attr(el, 'data-theme', G.land ? 'dark' : null);
     attr(el, 'data-land', G.land);
     attr(el, 'data-ro', !app.S.control);
+    for (const why of rotor.querySelectorAll('.m-ro span')) setText(why, app.S.away ? T.control.viewOnlyFar : T.control.viewOnlyNote);
     attr(el, 'data-draw', drawn);
     rotor.dataset.mode = G.mode;
     for (const [k, v] of Object.entries({ land: G.land, flip: G.flip, tall: G.tall, typing })) attr(rotor, 'data-' + k, v);

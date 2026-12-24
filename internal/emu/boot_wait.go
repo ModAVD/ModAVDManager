@@ -3,7 +3,6 @@ package emu
 import (
 	"context"
 	"fmt"
-	"modavd/internal/engine"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -73,7 +73,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		Recover:    func(ctx context.Context) (bool, error) { return m.recoverUnauthorized(ctx, i, &unauthorized) },
 		Unusable:   func(booted time.Time) error { return m.adbUnusableAfterBoot(i, booted) },
 	}
-	if emulator != nil && adopted == nil && input.PackagedLauncher && bootRegistrationHint {
+	if input.UseRegistrationHint() {
 		watch, cancel := context.WithCancel(ctx)
 		defer cancel()
 		device.Registration = m.ADB.RegistrationHint(watch, m.Root.Ports().Serial(i))
@@ -263,12 +263,12 @@ func (m *Manager) adbUnauthorizedError(i int, seen time.Duration) error {
 }
 
 // adbUnauthorizedOtherInstanceError is the boot wait's error when adb refuses instance i while another instance of
-// the same private server is online: a restart would interrupt that one, so the restart is skipped and the user is
-// asked to retry once the others are idle and shut down.
+// the same private server is online: a restart of the server would interrupt that one, so it is skipped. An expired
+// authorization only needs this instance to boot again, which leaves the others alone: it wraps errADBAuthExpired too.
 func (m *Manager) adbUnauthorizedOtherInstanceError(i int) error {
-	msg := fmt.Sprintf("ModAVD 实例 %d 的 adb 拒绝了私有 adb server（unauthorized）。同一个 adb server 下还有别的实例在线，"+
-		"为避免中断它们，这次没有尝试重启 adb server；请等它们空闲并正常关机后再重试开机", i)
-	return errs.New(errs.Timeout, msg+"。日志见 "+m.Root.LogsDir())
+	msg := fmt.Sprintf("ModAVD 实例 %d 的 adb 拒绝了私有 adb server（unauthorized）。可能是安卓的 adb 授权已过期（默认 7 天）；请先把这台正常关机，再重新开机。"+
+		"同一个 adb server 下还有别的实例在线，为避免中断它们，这次没有重启 adb server；重新开机后仍被拒绝时，请等它们空闲并正常关机后再试", i)
+	return errs.Wrap(errs.Timeout, errADBAuthExpired, msg+"。日志见 "+m.Root.LogsDir())
 }
 
 // adbUnusableAfterBoot is the boot wait's error when Android has booted but adb never answered: says so, with the

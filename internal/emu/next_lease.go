@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"time"
 
-	"modavd/internal/adb"
 	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/shutdown"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -36,47 +36,9 @@ func macNextConfig(in *avd.Instance) bool {
 		in.Config.Value("hw.cpu.arch") == "arm64" && in.Config.Value("tag.id") == "google_apis_playstore"
 }
 
-func nextLeaseBusy(i int) error {
-	return errs.Newf(errs.Busy, "实例 %d 的新引擎仍在交接或身份不明，已保留启动租约", i).WithAdvice("请检查此根目录的 pid_*.ini 注册记录、端口和实例锁。其他实例的注册记录不完整也会阻止操作。确认全部进程已退出后才可隔离残留记录，请勿直接删除租约。")
-}
-
-func nextProcess(p host.Process) root.NextProcess {
-	return root.NextProcess{PID: p.PID, Created: p.Created}
-}
-
 func (m *Manager) nextLeasePresent(i int) bool {
 	_, err := os.Lstat(m.Root.NextLeasePath(i))
 	return !errors.Is(err, os.ErrNotExist)
-}
-
-func nextLeaseLock(r *root.Root, i int) (*host.FileLock, error) {
-	lock, ok, err := host.Lock(r.NextLeasePath(i)+".lock", 2*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, nextLeaseBusy(i)
-	}
-	return lock, nil
-}
-
-// A missing process alone is insufficient. An interrupted launch without
-// a bound QEMU must be reconciled with a live, verified successor first.
-func nextReleased(r *root.Root, l root.NextLease) bool {
-	for _, p := range []root.NextProcess{l.Launcher, l.QEMU} {
-		if p.PID == 0 || p.Created == 0 || (host.Process{PID: p.PID, Created: p.Created}).Alive() {
-			return false
-		}
-	}
-	return adb.NextRegistrationClear(r, l.Instance) && nextPortsAndLockFree(l.AVD, l.Console)
-}
-
-func nextPortsAndLockFree(avd string, port int) bool {
-	if _, err := os.Lstat(filepath.Join(avd, "hardware-qemu.ini.lock")); !errors.Is(err, os.ErrNotExist) {
-		return false
-	}
-	busy, err := host.BusyPorts([]int{port, port + 1, port + 2})
-	return err == nil && len(busy) == 0
 }
 
 // Start has already dropped its stop lock. Creation cleanup can race with
@@ -88,49 +50,15 @@ func (m *Manager) nextVacant(i int) error {
 		return err
 	}
 	if !ok {
-		return nextLeaseBusy(i)
+		return emuboot.NextLeaseBusy(i)
 	}
 	defer stop.Unlock()
-	return nextVacantUnderStop(m.Root, i)
+	return emuboot.NextVacantUnderStop(m.Root, i)
 }
-
-// Stop and Delete already hold the stop lock. Recheck under the lease lock
-// before retiring a fully released boot, including an abandoned drain.
-func nextVacantUnderStop(r *root.Root, i int) error {
-	l, err := r.ReadNextLease(i)
-	if errors.Is(err, os.ErrNotExist) {
-		if !adb.NextRegistrationClear(r, i) || !nextPortsAndLockFree(filepath.Join(r.AvdHome(), root.AvdName(i)+".avd"), r.Ports().Console(i)) {
-			return nextLeaseBusy(i)
-		}
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !nextReleased(r, l) {
-		return nextLeaseBusy(i)
-	}
-	lock, err := nextLeaseLock(r, i)
-	if err != nil {
-		return err
-	}
-	defer lock.Unlock()
-	current, err := r.ReadNextLease(i)
-	if err != nil || current != l || !nextReleased(r, current) {
-		return nextLeaseBusy(i)
-	}
-	return r.ReleaseNextLease(i)
-}
-
-type nextSpawn func(string, []string, host.StartOptions) (host.Process, error)
-
-type nextAdmission func(context.Context, root.NextLease, string) error
 
 func (m *Manager) admitMacNext(ctx context.Context, l root.NextLease, exe string) error {
-	r, i := m.Root, l.Instance
-	if !r.StockPreviewReady() || exe != filepath.Join(l.Program, "emulator") ||
-		!adb.NextRegistrationClear(r, i) || !nextPortsAndLockFree(l.AVD, l.Console) {
-		return nextLeaseBusy(i)
+	if err := emuboot.CheckNextLaunch(m.Root, l, exe); err != nil {
+		return err
 	}
 	for _, ensure := range []func(context.Context, time.Duration) (bool, error){m.ADB.EnsureServer, m.ADB.EnsureScriptServer} {
 		up, err := ensure(ctx, adbServerStartTimeout)
@@ -144,104 +72,9 @@ func (m *Manager) admitMacNext(ctx context.Context, l root.NextLease, exe string
 	return nil
 }
 
-// The isolated package has no automatic program garbage collection. The
-// reservation pins the complete program tree and frozen SDK/port selection.
-func (m *Manager) macNextSpawn(ctx context.Context, i int, admit nextAdmission, spawn nextSpawn) nextSpawn {
-	return func(exe string, args []string, opt host.StartOptions) (host.Process, error) {
-		r := m.Root
-		var none host.Process
-		lock, err := nextLeaseLock(r, i)
-		if err != nil {
-			return none, err
-		}
-		defer lock.Unlock()
-		if _, err := r.ReadNextLease(i); !errors.Is(err, os.ErrNotExist) {
-			return none, nextLeaseBusy(i)
-		}
-		l, err := r.NewNextLease(i)
-		if err != nil {
-			return none, err
-		}
-		if err := admit(ctx, l, exe); err != nil {
-			return none, err
-		}
-		if err := ctx.Err(); err != nil {
-			return none, err
-		}
-		if err := r.WriteNextLease(l); err != nil {
-			return none, err
-		}
-		opt.Env = append(opt.Env, root.LaunchIDEnv+"="+l.LaunchID)
-		p, err := spawn(exe, args, opt)
-		if err != nil {
-			return none, rollbackUnstarted(r, l, err)
-		}
-		l.Launcher, l.Phase = nextProcess(p), "launching"
-		if err := r.WriteNextLease(l); err != nil {
-			return p, err
-		}
-		return p, nil
-	}
-}
-
-// Called under nextLeaseLock. Never remove a replacement reservation or
-// infer a failed exec from a timeout, missing PID or malformed helper reply.
-func rollbackUnstarted(r *root.Root, l root.NextLease, cause error) error {
-	if !errs.DidNotStart(cause) || l.Phase != "intent" {
-		return cause
-	}
-	current, err := r.ReadNextLease(l.Instance)
-	if err != nil {
-		return errors.Join(cause, err)
-	}
-	if current != l {
-		return errors.Join(cause, nextLeaseBusy(l.Instance))
-	}
-	return errors.Join(cause, r.ReleaseNextLease(l.Instance))
-}
-
-// An intent surviving a crash is recoverable only through a launcher
-// carrying its exact launch ID and all independent registration checks.
-func bindNext(r *root.Root, i int, q host.Process, bootID string) error {
-	lock, err := nextLeaseLock(r, i)
-	if err != nil {
-		return err
-	}
-	defer lock.Unlock()
-	l, err := r.ReadNextLease(i)
-	if err != nil || l.Phase == "draining" {
-		return nextLeaseBusy(i)
-	}
-	if _, ok := adb.NextRuntimeOf(r, q, i); !ok {
-		return nextLeaseBusy(i)
-	}
-	current, ok := host.FindProcess(q.PID)
-	if !ok || current.Created != q.Created {
-		return nextLeaseBusy(i)
-	}
-	p, ok := host.FindProcess(current.PPID)
-	if !ok || p.Created == 0 || l.Launcher.PID != 0 && l.Launcher != nextProcess(p) {
-		return nextLeaseBusy(i)
-	}
-	if l.QEMU.PID != 0 && l.QEMU != nextProcess(q) {
-		return nextLeaseBusy(i)
-	}
-	if bootID == "" && l.Phase == "ready" {
-		return nil
-	}
-	l.Launcher, l.QEMU, l.Phase = nextProcess(p), nextProcess(q), "bound"
-	if bootID != "" {
-		if !contract.IsBootID(bootID) {
-			return nextLeaseBusy(i)
-		}
-		l.BootID, l.Phase = bootID, "ready"
-	}
-	return r.WriteNextLease(l)
-}
-
 func (m *Manager) readyMacNext(ctx context.Context, i int, q host.Process, bootID string) error {
 	if !contract.IsBootID(bootID) {
-		return nextLeaseBusy(i)
+		return emuboot.NextLeaseBusy(i)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -252,10 +85,79 @@ func (m *Manager) readyMacNext(ctx context.Context, i int, q host.Process, bootI
 	for {
 		id, err := session.GuestID(ctx)
 		if err == nil && id == bootID && session.Ready(ctx, id) {
-			return bindNext(m.Root, i, q, id)
+			return emuboot.BindNext(m.Root, i, q, id)
 		}
 		if !sleepOrDone(ctx, 250*time.Millisecond) {
-			return nextLeaseBusy(i)
+			return emuboot.NextLeaseBusy(i)
 		}
 	}
+}
+
+func (m *Manager) stopMacNext(ctx context.Context, i int, q host.Process, force bool, deadline time.Time) (string, bool, error) {
+	if force {
+		return "", false, errs.New(errs.Unsupported, "macOS Next 只允许核验身份并同步数据后正常关机")
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	r := m.Root
+	l, err := r.ReadNextLease(i)
+	if err != nil {
+		return "", false, emuboot.NextLeaseBusy(i)
+	}
+	if l.QEMU.PID == 0 {
+		if err := emuboot.BindNext(r, i, q, ""); err != nil {
+			return "", false, err
+		}
+	}
+	lock, err := emuboot.LockNextLease(r, i)
+	if err != nil {
+		return "", false, err
+	}
+	defer lock.Unlock()
+	pinned, err := r.ReadNextLease(i)
+	if err != nil || l.LaunchID != pinned.LaunchID || pinned.QEMU != emuboot.NextProcess(q) {
+		return "", false, emuboot.NextLeaseBusy(i)
+	}
+	session, err := m.ADB.NextSession(ctx, i, q)
+	if err != nil {
+		return "", false, err
+	}
+	m.revokeNextDisplay(ctx, pinned)
+	synced, err := shutdown.DrainNext(ctx, i, session, pinned.BootID, func(id string) error {
+		now, err := r.ReadNextLease(i)
+		if err != nil || now != pinned {
+			return emuboot.NextLeaseBusy(i)
+		}
+		pinned.BootID, pinned.Phase = id, "draining"
+		return r.WriteNextLease(pinned)
+	})
+	if err != nil {
+		return "", synced, err
+	}
+	// Stop keeps the operation lock while waiting. The draining lease blocks
+	// spawn and bind, and only the stop lock owner can retire the lease.
+	lock.Unlock()
+	return m.waitNextExit(ctx, pinned)
+}
+
+func (m *Manager) waitNextExit(ctx context.Context, pinned root.NextLease) (string, bool, error) {
+	r, i := m.Root, pinned.Instance
+	for !emuboot.NextReleased(r, pinned) {
+		if !sleepOrDone(ctx, 150*time.Millisecond) {
+			return "", true, errs.Newf(errs.Timeout, "实例 %d 的 QEMU、启动器、运行记录、锁或端口尚未全部释放，已保留启动租约", i)
+		}
+	}
+	final, err := emuboot.LockNextLease(r, i)
+	if err != nil {
+		return "", true, err
+	}
+	defer final.Unlock()
+	if now, err := r.ReadNextLease(i); err != nil || now != pinned || !emuboot.NextReleased(r, pinned) {
+		return "", true, emuboot.NextLeaseBusy(i)
+	}
+	m.retireExitedDisplay(ctx, pinned)
+	if err := r.ReleaseNextLease(i); err != nil {
+		return "", true, err
+	}
+	return "emu_kill", true, nil
 }

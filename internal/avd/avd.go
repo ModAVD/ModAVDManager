@@ -1534,6 +1534,7 @@ func FreeIndex(plan root.PortPlan, existing map[int]bool, busy func(ports []int)
 }
 
 type UpdateOptions struct {
+	DeviceNames
 	DeviceProfile *string
 	Title         *string
 	MemoryMB      *int
@@ -1604,6 +1605,14 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 			return nil, errs.New(errs.Unsupported, "这个系统镜像不支持改数据盘大小或磁盘模式")
 		}
 	}
+	if opt.DeviceNames.Changed() {
+		if in.Engine != engine.Next || !DeviceNamesSupported(in.Engine.Runtime().Process) {
+			return nil, errs.New(errs.Unsupported, "CPU 和 GPU 名称设置仅适用于 Windows 和 Linux 新引擎")
+		}
+		if err := opt.DeviceNames.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	if opt.DeviceProfile != nil {
 		if in.Engine != engine.Next {
 			return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
@@ -1616,7 +1625,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, soundModeInvalid()
 	}
 	// Sound alone also works with an old out-of-range data disk.
-	if opt.Sound != nil && opt.DeviceProfile == nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
+	if opt.Sound != nil && !opt.DeviceNames.Changed() && opt.DeviceProfile == nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
 		opt.Resolution == nil && opt.DPI == nil && opt.Orientation == nil && opt.DataPartitionGB == nil && !opt.DataDiskAuto {
 		if _, err := r.ReadMetadata(); err != nil {
 			return nil, err
@@ -1715,6 +1724,11 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	}
 
 	var changes [][2]string
+	for _, f := range opt.DeviceNames.Fields() {
+		if f.Value != nil {
+			changes = append(changes, [2]string{"modavd." + f.Key, *f.Value})
+		}
+	}
 	if opt.DeviceProfile != nil {
 		changes = append(changes, [2]string{deviceProfileKey, *opt.DeviceProfile})
 	}
@@ -1786,6 +1800,11 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		}
 	}
 	applied := map[string]any{}
+	for _, f := range opt.DeviceNames.Fields() {
+		if f.Value != nil {
+			applied[f.Key] = *f.Value
+		}
+	}
 	if opt.DeviceProfile != nil {
 		applied["device_profile"] = *opt.DeviceProfile
 	}

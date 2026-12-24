@@ -63,7 +63,7 @@ func (m *Manager) waitLauncherQemu(ctx context.Context, b startedBoot, stop func
 		}
 		if time.Now().After(deadline) {
 			if engine.Next.Runtime().Process == engine.DarwinNextProcess {
-				return nextLeaseBusy(b.index)
+				return emuboot.NextLeaseBusy(b.index)
 			}
 			return bootKillTree(b.launcher)
 		}

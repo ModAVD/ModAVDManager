@@ -15,8 +15,9 @@ import (
 type ctx = context.Context
 
 const (
-	maxViewers = 2 // phones that see a moving picture at the same time
-	maxEvents  = 6 // event streams of one phone: its open tabs, and connections that broke unnoticed
+	maxViewers       = 2 // phones that see a moving picture at the same time
+	maxRemoteViewers = 1 // the same for those that come through the module: they take no place of the LAN's
+	maxEvents        = 6 // event streams of one phone: its open tabs, and connections that broke unnoticed
 
 	aliveEvery = 10 * time.Second
 	pingEvery  = 15 * time.Second
@@ -119,7 +120,16 @@ func (st *stream) write(w http.ResponseWriter, data []byte, last bool) error {
 	if _, err := w.Write(data); err != nil {
 		return err
 	}
-	return st.rc.Flush()
+	if err := st.rc.Flush(); err != nil {
+		return err
+	}
+	// It was for this message only. With HTTP/2 a time that has come ends the stream, also when there is nothing to write.
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.ended {
+		st.rc.SetWriteDeadline(time.Time{})
+	}
+	return nil
 }
 
 func (st *stream) reason() (string, bool) {
@@ -131,10 +141,8 @@ func (st *stream) reason() (string, bool) {
 func (s *Server) newStream(w http.ResponseWriter, r *http.Request, d device, index int) *stream {
 	st := &stream{device: d.ID, index: index, seq: time.Now(), kick: make(chan struct{}, 1), over: make(chan struct{}),
 		rc: http.NewResponseController(w)}
-	for _, p := range s.ports {
-		if p.host == r.Host {
-			st.port = p
-		}
+	if p := portOf(r); slices.Contains(s.ports, p) || slices.Contains(s.remote.ports, p) {
+		st.port = p
 	}
 	return st
 }
@@ -188,7 +196,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, d device) {
 	s.renewCookie(w, r, d)
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
-	h.Set("Connection", "close")
+	lastAnswer(h, r)
 	w.WriteHeader(http.StatusOK)
 	if st.write(w, []byte("retry: 1500\n\n"), false) != nil {
 		return
@@ -222,6 +230,14 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, d device) {
 	}
 }
 
+// lastAnswer: the connection is over after this answer. Not the one to the module, which all its phones share (HTTP/2 takes
+// this header as the end of the whole connection).
+func lastAnswer(h http.Header, r *http.Request) {
+	if portOf(r).via == "" {
+		h.Set("Connection", "close")
+	}
+}
+
 // bye says why the events end, when there is a reason to tell.
 func (s *Server) bye(w http.ResponseWriter, st *stream) {
 	if why, ended := st.reason(); ended && why != "" {
@@ -241,7 +257,7 @@ func (s *Server) stateFor(ctx ctx, id string) (string, error) {
 		s.mu.Unlock()
 		return "", errors.New("gone")
 	}
-	body := stateBody{deviceState{d.Name, d.Control}, some(list)}
+	body := stateBody{d.state(), some(list)}
 	s.mu.Unlock()
 	data, err := json.Marshal(body)
 	return string(data), err
@@ -283,7 +299,8 @@ func (s *Server) holder(i int, device string) *stream {
 	return nil
 }
 
-// watch gives the phone the picture of instance i: one phone per instance, two phones in all, one instance per phone.
+// watch gives the phone the picture of instance i: one phone per instance, two phones in all (and one through the module), one
+// instance per phone.
 func (s *Server) watch(w http.ResponseWriter, r *http.Request, d device, i int, take bool) (*stream, *Refusal) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -298,13 +315,16 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request, d device, i int, 
 	if other != nil && !take {
 		return nil, refuse(409, "taken")
 	}
-	phones := map[string]bool{}
+	phones, most := map[string]bool{}, maxViewers
+	if d.Via != "" {
+		most = maxRemoteViewers
+	}
 	for o := range s.streams {
-		if _, ended := o.reason(); o.index >= 0 && o.device != d.ID && o != other && !ended {
+		if _, ended := o.reason(); o.index >= 0 && o.device != d.ID && o != other && !ended && (o.port.via != "") == (d.Via != "") {
 			phones[o.device] = true
 		}
 	}
-	if len(phones) >= maxViewers {
+	if len(phones) >= most {
 		return nil, refuse(429, "too_many")
 	}
 	st := s.newStream(w, r, d, i)
@@ -364,7 +384,7 @@ func (s *Server) screen(w http.ResponseWriter, r *http.Request, d device) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
-	h.Set("Connection", "close")
+	lastAnswer(h, r)
 	w.WriteHeader(http.StatusOK)
 
 	end := func(why string) {

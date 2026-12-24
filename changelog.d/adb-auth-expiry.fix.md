@@ -1,2 +1,2 @@
-修复 adb 授权过期导致开机失败，并提示关机再开 (ModAVD/ModAVD#866)
-Fix boot failure when adb authorization expires; recommend shutting down and booting again (ModAVD/ModAVD#866)
+新引擎实例满 7 天后不再开不了机，已过期的会自动重开一次 (ModAVD/ModAVD#866)
+New-engine instances no longer fail to boot when adb authorization expires after 7 days

@@ -267,6 +267,11 @@ export function collect(does, now = Date.now()) {
     add('now', 'ask', { key: 'phone' + ask.id, icon: 'phone', title: T.phone.ask, word: spaced(ask.code), brief: T.phone.askCode(spaced(ask.code)), text: T.phone.askWhy,
       acts: [act('deny' + ask.id, T.phone.deny, () => does.refusePhone(ask.id))] });
   }
+  const far = S.phone?.confirm; // one that is not in this network: somebody has to look at both screens
+  if (far && leftOf(far.expires_at)) {
+    add('now', 'ask', { key: 'far' + far.id, icon: 'phone', title: T.phone.farAsk[far.via], word: far.number, brief: T.phone.farNo(far.number), text: T.phone.farWhy(far.name),
+      acts: [act('farYes' + far.id, T.phone.farYes, () => does.answerFar(far.id, true)), act('farNo' + far.id, T.phone.deny, () => does.answerFar(far.id, false))] });
+  }
   for (const x of S.phone?.devices || []) {
     if (x.using == null) continue;
     add('link', 'info', { key: 'used' + x.id, icon: 'phone', title: T.phone.used, word: label(instance(x.using) || { index: x.using }), text: T.phone.usedWhy, acts: [act('cut' + x.id, T.phone.cut, () => does.cutPhone(x.id))] });
