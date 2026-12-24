@@ -96,50 +96,53 @@ func dataGBOpt(inv *invocation) (gb *int, auto bool, err error) {
 }
 
 var (
-	optIndex           = flagSpec{"index", kindString, "N", "实例编号（不给就取最大编号之后的第一个空编号，后面没有了才用前面的空位；端口也要空着）"}
-	optImportTarget    = flagSpec{"target", kindString, "N", "要导入到的新引擎实例；本机 ModAVD 源必须给，目标不是新引擎实例就不会启动源"}
-	optNextTranslator  = flagSpec{"next-translator", kindString, "auto|google|digitalis", "ARM64 转译层（冷启动后生效）"}
-	optTitle           = flagSpec{"title", kindString, "T", "显示名称"}
-	optMemory          = flagSpec{"memory", kindString, "M", "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"}
-	optCreateEngine    = flagSpec{"engine", kindString, "next", "新建只支持 Android 17 新引擎（Windows）"}
-	optCreateEngineOld = flagSpec{"engine", kindString, "classic|next", "引擎：classic 经典（默认），next 新引擎（预览，只支持 Windows）"}
-	optEngine          = flagSpec{"engine", kindString, "classic|next", "引擎：status 可看 classic 经典或 next Android 17 新引擎；fetch 只补全 next（只支持 Windows）"}
-	optCPU             = flagSpec{"cpu", kindInt, "N", "核数：2 / 4 / 6"}
-	optDataGB          = flagSpec{"data-gb", kindString, "auto|N", "数据盘：auto 自动扩盘（默认），或指定大小 16–512 GB"}
-	optDataEncryption  = flagSpec{"data-encryption", kindString, "encrypted|none", "新建实例：Windows 新引擎 Android 17 Google Play 默认不加密 /data；写 encrypted 改回加密，none 在其他实例上会报错"}
-	optResolution      = flagSpec{"resolution", kindInt, "", "分辨率：1080 / 720，DPI 随档位切换；新建默认 1080"}
-	optDPI             = flagSpec{"dpi", kindString, "auto|N", "DPI：auto 跟随分辨率（720p 240、1080p 280，默认），或 160 / 240 / 280 / 320 / 400 / 480"}
-	optOrientation     = flagSpec{"orientation", kindString, "landscape|portrait", "方向：landscape 横屏（默认），portrait 竖屏（MAA 等自动化任务要横屏）"}
-	optFPS             = flagSpec{"fps", kindInt, "F", "帧率：15、30 或 60，默认 60；别的值落到往下最近的一档（1–14 取 15，高于 60 取 60）"}
-	optLanguage        = flagSpec{"language", kindString, "host|preserve|语言", "Windows：host 按宿主界面语言设置一次，preserve 保持安卓语言，或指定 zh-CN、en-US 等语言"}
-	optTimeZone        = flagSpec{"timezone", kindString, "host|preserve|IANA", "Windows：只设一次，在新建后第一次开机（set 改了就在下次开机），之后保留安卓里的修改（旧版模拟器每次开机仍会重设）。host 按宿主时区；preserve 管理器不传时区，由模拟器自己判断（Windows 上模拟器认不出宿主时区，安卓会用 GMT）；或指定 Asia/Shanghai、Etc/UTC 等 IANA 时区"}
-	optDiagnostics     = flagSpec{"diagnostics", kindString, "on|off", "诊断模式：即时增加日志保留；off 立即删回平常规则"}
-	optAppKeepalive    = flagSpec{"app-keepalive", kindString, "on|off", "应用保活：默认 off，第三方应用连续在后台满 60 秒后结束；on 保留后台应用。下次开机生效。"}
-	optSound           = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡），off 不开启（默认）；下次开机生效，有声卡时会多占一些 CPU"}
-	optBossKey         = flagSpec{"boss-key", kindString, "组合", "老板键，比如 Ctrl+Alt+Shift+1（Ctrl、Alt、Shift 至少带一个，不收 Win）；none 是不要（只有 Windows）"}
-	optYes             = flagSpec{"yes", kindBool, "", "确认删除（连同游戏数据）"}
-	optDiskYes         = flagSpec{"yes", kindBool, "", "实例开着时确认关机：回收并整理会先关机，做完按原来的方式开回来"}
-	optLegacyYes       = flagSpec{"yes", kindBool, "", "确认删除 0.51 预览版留下的 Android 17 调试版镜像和商店组件"}
-	optWindow          = flagSpec{"window", kindBool, "", "带窗口开机（默认无头）；新引擎的窗口由窗口程序提供，运行中的无头新引擎实例会直接接上窗口；经典引擎的实例已经无头运行时报错，不接管"}
-	optHeadless        = flagSpec{"headless", kindBool, "", "无头开机（不带 --window 时本来就是无头）；实例已经带窗口运行时报错，不接管（关窗口就是安全关机，要无头请先 stop）"}
-	optTimeout         = flagSpec{"timeout", kindInt, "秒", "最多等 Android 开机多少秒（默认 300；到点只是不再等，模拟器不会被结束）"}
-	optCreateTimeout   = flagSpec{"timeout", kindInt, "秒", "新建后的初始化最多做多少秒（默认 1200；到点先正常关机，记为新建失败）"}
-	optResume          = flagSpec{"resume", kindInt, "N", "重做编号 N 的新建初始化（上次失败或被打断的，它开的模拟器还开着就先正常关机；其他选项不用）"}
-	optCount           = flagSpec{"count", kindInt, "N", "一次新建 N 台（1–9），按空闲编号的顺序一台做完再建下一台；不能和 --index、--resume 一起用"}
-	optForce           = flagSpec{"force", kindBool, "", "跳过 Android 正常关机：先 sync，再直接结束"}
-	optCancelCreate    = flagSpec{"cancel-create", kindBool, "", "允许打断新建中的初始化，之后用 create --resume N 重做"}
-	optAll             = flagSpec{"all", kindBool, "", "同时关掉所有在运行的实例"}
-	optShellTO         = flagSpec{"timeout", kindInt, "秒", "命令最多执行多少秒（不给用默认值）"}
-	optCheckMB         = flagSpec{"memory", kindString, "M", "不再起作用，留着兼容以前的调用（开机前不查内存）"}
-	optNoBridge        = flagSpec{"no-bridge", kindBool, "", "不装 arm64 执行桥，以后开机也不装（默认 modavd / 管理器开机时自动装上）"}
-	optKeepStock       = flagSpec{"stock-installer", kindBool, "", "保留原版应用安装器，仍可安装 arm64 执行桥"}
-	optAutoMAS         = flagSpec{"automas-version", kindString, "V", "调用方 AUTO-MAS 的版本（新版要求更高的 AUTO-MAS 时不装）"}
-	optAfterPID        = flagSpec{"after-pid", kindInt, "PID", "管理器用：先等这个进程退出（最多 60 秒）再装，只和 install 一起用"}
-	optReopen          = flagSpec{"reopen", kindString, "程序", "管理器用：装完（成不成都）保存本次交接结果，再启动这个程序（完整路径），只和 install 一起用"}
-	optReopenArg       = flagSpec{"reopen-arg", kindStrings, "参数", "管理器用：启动 --reopen 的程序时带的参数，按顺序，可以给多次"}
-	optHandoffID       = flagSpec{"handoff-id", kindString, "ID", "管理器用：本次交接的关联 ID，只和 --reopen 一起用；不给就生成"}
-	optUpdateSource    = flagSpec{"source", kindString, "github|mirrorchyan", "这次用的更新源，盖过「设置」里的，不保存；recover 不用"}
-	optCDKDPAPI        = flagSpec{"cdk-dpapi", kindString, "BASE64",
+	optIndex                         = flagSpec{"index", kindString, "N", "实例编号（不给就取最大编号之后的第一个空编号，后面没有了才用前面的空位；端口也要空着）"}
+	optImportTarget                  = flagSpec{"target", kindString, "N", "要导入到的新引擎实例；本机 ModAVD 源必须给，目标不是新引擎实例就不会启动源"}
+	optNextTranslator                = flagSpec{"next-translator", kindString, "auto|google|digitalis", "ARM64 转译层（冷启动后生效）"}
+	optTitle                         = flagSpec{"title", kindString, "T", "显示名称"}
+	optMemory                        = flagSpec{"memory", kindString, "M", "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"}
+	optCreateEngine                  = flagSpec{"engine", kindString, "next", "新建只支持 Android 17 新引擎（Windows）"}
+	optCreateEngineOld               = flagSpec{"engine", kindString, "classic|next", "引擎：classic 经典（默认），next 新引擎（预览，只支持 Windows）"}
+	optEngine                        = flagSpec{"engine", kindString, "classic|next", "引擎：status 可看 classic 经典或 next Android 17 新引擎；fetch 只补全 next（只支持 Windows）"}
+	optCPU                           = flagSpec{"cpu", kindInt, "N", "核数：2 / 4 / 6"}
+	optDataGB                        = flagSpec{"data-gb", kindString, "auto|N", "数据盘：auto 自动扩盘（默认），或指定大小 16–512 GB"}
+	optDataEncryption                = flagSpec{"data-encryption", kindString, "encrypted|none", "新建实例：Windows 新引擎 Android 17 Google Play 默认不加密 /data；写 encrypted 改回加密，none 在其他实例上会报错"}
+	optResolution                    = flagSpec{"resolution", kindInt, "", "分辨率：1080 / 720，DPI 随档位切换；新建默认 1080"}
+	optDPI                           = flagSpec{"dpi", kindString, "auto|N", "DPI：auto 跟随分辨率（720p 240、1080p 280，默认），或 160 / 240 / 280 / 320 / 400 / 480"}
+	optOrientation                   = flagSpec{"orientation", kindString, "landscape|portrait", "方向：landscape 横屏（默认），portrait 竖屏（MAA 等自动化任务要横屏）"}
+	optFPS                           = flagSpec{"fps", kindInt, "F", "帧率：15、30 或 60，默认 60；别的值落到往下最近的一档（1–14 取 15，高于 60 取 60）"}
+	optLanguage                      = flagSpec{"language", kindString, "host|preserve|语言", "Windows：host 按宿主界面语言设置一次，preserve 保持安卓语言，或指定 zh-CN、en-US 等语言"}
+	optTimeZone                      = flagSpec{"timezone", kindString, "host|preserve|IANA", "Windows：只设一次，在新建后第一次开机（set 改了就在下次开机），之后保留安卓里的修改（旧版模拟器每次开机仍会重设）。host 按宿主时区；preserve 管理器不传时区，由模拟器自己判断（Windows 上模拟器认不出宿主时区，安卓会用 GMT）；或指定 Asia/Shanghai、Etc/UTC 等 IANA 时区"}
+	optDiagnostics                   = flagSpec{"diagnostics", kindString, "on|off", "诊断模式：即时增加日志保留；off 立即删回平常规则"}
+	optAppKeepalive                  = flagSpec{"app-keepalive", kindString, "on|off", "应用保活：默认 off，第三方应用连续在后台满 60 秒后结束；on 保留后台应用。下次开机生效。"}
+	optSound                         = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡），off 不开启（默认）；下次开机生效，有声卡时会多占一些 CPU"}
+	optBossKey                       = flagSpec{"boss-key", kindString, "组合", "老板键，比如 Ctrl+Alt+Shift+1（Ctrl、Alt、Shift 至少带一个，不收 Win）；none 是不要（只有 Windows）"}
+	optYes                           = flagSpec{"yes", kindBool, "", "确认删除（连同游戏数据）"}
+	optDiskYes                       = flagSpec{"yes", kindBool, "", "实例开着时确认关机：回收并整理会先关机，做完按原来的方式开回来"}
+	optLegacyYes                     = flagSpec{"yes", kindBool, "", "确认删除 0.51 预览版留下的 Android 17 调试版镜像和商店组件"}
+	optWindow                        = flagSpec{"window", kindBool, "", "带窗口开机（默认无头）；新引擎的窗口由窗口程序提供，运行中的无头新引擎实例会直接接上窗口；经典引擎的实例已经无头运行时报错，不接管"}
+	optHeadless                      = flagSpec{"headless", kindBool, "", "无头开机（不带 --window 时本来就是无头）；实例已经带窗口运行时报错，不接管（关窗口就是安全关机，要无头请先 stop）"}
+	optTimeout                       = flagSpec{"timeout", kindInt, "秒", "最多等 Android 开机多少秒（默认 300；到点只是不再等，模拟器不会被结束）"}
+	optCreateTimeout                 = flagSpec{"timeout", kindInt, "秒", "新建后的初始化最多做多少秒（默认 1200；到点先正常关机，记为新建失败）"}
+	optResume                        = flagSpec{"resume", kindInt, "N", "重做编号 N 的新建初始化（上次失败或被打断的，它开的模拟器还开着就先正常关机；其他选项不用）"}
+	optCount                         = flagSpec{"count", kindInt, "N", "一次新建 N 台（1–9），按空闲编号的顺序一台做完再建下一台；不能和 --index、--resume 一起用"}
+	optForce                         = flagSpec{"force", kindBool, "", "跳过 Android 正常关机：先 sync，再直接结束"}
+	optCancelCreate                  = flagSpec{"cancel-create", kindBool, "", "允许打断新建中的初始化，之后用 create --resume N 重做"}
+	optAll                           = flagSpec{"all", kindBool, "", "同时关掉所有在运行的实例"}
+	optShellTO                       = flagSpec{"timeout", kindInt, "秒", "命令最多执行多少秒（不给用默认值）"}
+	optCheckMB                       = flagSpec{"memory", kindString, "M", "不再起作用，留着兼容以前的调用（开机前不查内存）"}
+	optNoBridge                      = flagSpec{"no-bridge", kindBool, "", "不装 arm64 执行桥，以后开机也不装（默认 modavd / 管理器开机时自动装上）"}
+	optKeepStock                     = flagSpec{"stock-installer", kindBool, "", "保留原版应用安装器，仍可安装 arm64 执行桥"}
+	optAutoMAS                       = flagSpec{"automas-version", kindString, "V", "调用方 AUTO-MAS 的版本（新版要求更高的 AUTO-MAS 时不装）"}
+	optAfterPID                      = flagSpec{"after-pid", kindInt, "PID", "管理器用：先等这个进程退出（最多 60 秒）再装，只和 install 一起用"}
+	optReopen                        = flagSpec{"reopen", kindString, "程序", "管理器用：装完（成不成都）保存本次交接结果，再启动这个程序（完整路径），只和 install 一起用"}
+	optReopenArg                     = flagSpec{"reopen-arg", kindStrings, "参数", "管理器用：启动 --reopen 的程序时带的参数，按顺序，可以给多次"}
+	optHandoffID                     = flagSpec{"handoff-id", kindString, "ID", "管理器用：本次交接的关联 ID，只和 --reopen 一起用；不给就生成"}
+	optUpdateSource                  = flagSpec{"source", kindString, "github|mirrorchyan", "这次用的更新源，盖过「设置」里的，不保存；recover 不用"}
+	optHostSuperResolution           = flagSpec{"host-super-resolution", kindString, "off|1080p|1440p|2160p", "宿主超分辨率：下次打开窗口生效，不修改 Android 分辨率。"}
+	optHostFrameGenerationMultiplier = flagSpec{"host-frame-generation-multiplier", kindInt, "2-6", "宿主补帧倍率：2-6 倍，取决于所选后端和 GPU 支持。"}
+	optHostFrameGeneration           = flagSpec{"host-frame-generation", kindString, "on|off|fsr|xess|dlss", "宿主补帧：默认 off，下次打开窗口生效，仅支持兼容 Windows 新引擎窗口组件。"}
+	optCDKDPAPI                      = flagSpec{"cdk-dpapi", kindString, "BASE64",
 		"这次用的 Mirror 酱 CDK，不保存：调用方用 Windows DPAPI（CryptProtectData，不带 entropy）加密 UTF-8 的 CDK 后的 base64；" +
 			"空串（或只有空白）表示这次不用 CDK；只在 Windows 上可用，recover 不用"}
 	optBootNoBridge = flagSpec{"no-bridge", kindBool, "",
@@ -318,14 +321,14 @@ func init() {
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
 		{
-			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key 组合|none]",
+			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key 组合|none] [--host-frame-generation on|off|fsr|xess|dlss] [--host-super-resolution off|1080p|1440p|2160p] [--host-frame-generation-multiplier 2-6]",
 			summary: "修改实例设置、诊断模式和老板键",
-			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
+			details: "至少给一个选项。诊断模式和老板键立即生效；宿主补帧下次打开窗口生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +
 				"--sound 设这台的声音，下次开机起生效：always（老的 on 也是它）一直开启，带窗口和无头都有声音；window 只在带窗口时开启，无头开机（AUTO-MAS、脚本）不带声卡；默认 off 不开启。有声卡时会多占一些 CPU。" +
 				"--boss-key 是这台的老板键：管理器开着时（窗口关了、留在托盘也算），按一下藏起这台带窗口运行的模拟器窗口，再按一下叫回来；" +
 				"几台设成同一个键就一起藏、一起显示。没设过时编号 0–9 默认 Ctrl+Alt+Shift+编号，超过 9 没有；none 是不要。立即生效，只有 Windows。",
-			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optNextTranslator, optBossKey},
+			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optNextTranslator, optBossKey, optHostFrameGeneration, optHostSuperResolution, optHostFrameGenerationMultiplier},
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			final: true,
 			run:   runSet, human: humanOf(formatUpdate),
@@ -928,13 +931,38 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		on := value == "on"
 		req.AppKeepalive = &on
 	}
+	if inv.isSet("host-frame-generation") {
+		value := strings.ToLower(inv.strOpt("host-frame-generation"))
+		if value != "on" && !emu.ValidHostFrameGenerationBackend(value) {
+			return req, errs.New(errs.InvalidArgument, "--host-frame-generation 只能是 on、off、fsr、xess 或 dlss")
+		}
+		on := value != "off"
+		req.HostFrameGeneration = &on
+		if emu.ValidHostFrameGenerationBackend(value) {
+			req.HostFrameGenerationBackend = &value
+		}
+	}
+	if inv.isSet("host-super-resolution") {
+		value := strings.ToLower(strings.TrimSpace(inv.strOpt("host-super-resolution")))
+		if !emu.ValidHostSuperResolution(value) {
+			return req, errs.New(errs.InvalidArgument, "--host-super-resolution 只能是 off、1080p、1440p 或 2160p")
+		}
+		req.HostSuperResolution = &value
+	}
+	if inv.isSet("host-frame-generation-multiplier") {
+		req.HostFrameGenerationMultiplier = intPtrOpt(inv, "host-frame-generation-multiplier")
+		if req.HostFrameGenerationMultiplier != nil && !emu.ValidHostFrameGenerationMultiplier(*req.HostFrameGenerationMultiplier) {
+			return req, errs.New(errs.Unsupported, "host frame generation multiplier is outside the supported range")
+		}
+	}
 	if inv.isSet("boss-key") {
 		k := inv.strOpt("boss-key")
 		req.BossKey = &k
 	}
 	if req.Title == nil && req.MemoryMB == nil && req.CPU == nil && req.FPS == nil && req.Resolution == nil && req.DPI == nil && req.Orientation == nil && req.DataPartitionGB == nil &&
-		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.NextTranslator == nil && req.Language == nil && req.TimeZone == nil {
-		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--boss-key 中的一个").
+		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.NextTranslator == nil &&
+		req.HostFrameGeneration == nil && req.HostFrameGenerationMultiplier == nil && req.HostSuperResolution == nil && req.Language == nil && req.TimeZone == nil {
+		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--boss-key、--host-frame-generation、--host-frame-generation-multiplier、--host-super-resolution 中的一个").
 			WithAdvice(findCommand("set").usageAdvice())
 	}
 	return req, nil

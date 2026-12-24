@@ -100,6 +100,8 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
                [--diagnostics on|off] [--sound always|window|off]
                [--app-keepalive on|off] [--boss-key combo|none]
                [--next-translator auto|google|digitalis]
+               [--host-frame-generation on|off|fsr|xess|dlss]
+               [--host-frame-generation-multiplier 2-6] [--host-super-resolution off|1080p|1440p|2160p]
 ```
 
 | Option | Description |
@@ -110,6 +112,10 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--diagnostics` | Windows only: `on` or `off` (immediate; `off` trims logs right away). See [Diagnostic mode](manager.md#diagnostic-mode). |
 | `--boss-key` | Windows only: global shortcut (e.g. `Ctrl+Alt+Shift+1`) or `none` (immediate). See [Boss keys](manager.md#boss-keys-and-the-system-tray). |
 | `--next-translator` | ARM64 translator for Next on Windows and Linux. Takes effect on the next cold boot. See [advanced settings](advanced.md#modavdtoml) for defaults and requirements. |
+| `--host-frame-generation` | Windows Next: `off` (default), `fsr`, `xess`, `dlss` or `on` (enable the existing selection); requires a compatible window component and applies when opening the window again. |
+| `--host-frame-generation-multiplier` | 2–6, with actual values limited by the current GPU and backend; not the Android frame rate or refresh rate. |
+| `--host-super-resolution` | `off` (default), `1080p`, `1440p`, `2160p`; independent host super resolution, leaving the Android resolution unchanged. Applies when opening the window again. |
+
 
 ### `clone` and `delete`
 

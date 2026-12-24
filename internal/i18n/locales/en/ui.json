@@ -329,7 +329,6 @@
   "保存迁移提示设置失败": "Could not save the migration reminder preference",
   "当前环境不支持带窗口启动游戏": "This environment cannot start a game in a window",
   "游戏会话需要带窗口启动并指定应用": "A game session requires a window and an app to start",
-  "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、next_translator 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization, device_profile, show_window_fps or next_translator",
   "没有批量新建任务 %s": "No creation batch %s",
   "what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage、uncertified、windows-features 或 firewall（给的是 %q）": "what must be root, logs, instance, pictures, downloads, collect-info, homepage, uncertified, windows-features or firewall (got %q)",
   "不认识的颜色 %q": "Unknown color %q",
@@ -375,5 +374,6 @@
   "请稍后重试；如果仍然无法打开，请关机后重新开机": "Try again later. If it still does not open, shut the instance down and start it again",
   "读不出打包的手机页面": "Could not read the built-in phone page",
   "部分规则缺失，正在恢复": "Some rules are missing and are being restored",
-  "（不支持 UDP）": " (no UDP support)"
+  "（不支持 UDP）": " (no UDP support)",
+  "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、next_translator、host_frame_generation、host_frame_generation_backend、host_frame_generation_multiplier、host_super_resolution 中的一项": "Specify at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization, device_profile, show_window_fps, next_translator, host_frame_generation, host_frame_generation_backend, host_frame_generation_multiplier, host_super_resolution"
 }

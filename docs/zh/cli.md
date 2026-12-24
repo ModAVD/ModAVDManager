@@ -100,6 +100,8 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
                [--diagnostics on|off] [--sound always|window|off]
                [--app-keepalive on|off] [--boss-key 组合|none]
                [--next-translator auto|google|digitalis]
+               [--host-frame-generation on|off|fsr|xess|dlss]
+               [--host-frame-generation-multiplier 2-6] [--host-super-resolution off|1080p|1440p|2160p]
 ```
 
 | 参数 | 说明 |
@@ -110,6 +112,10 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--diagnostics` | 仅 Windows：`on` 或 `off`（立即生效，关闭会立即清理日志）。详见[诊断模式](manager.md#诊断模式)。 |
 | `--boss-key` | 仅 Windows：全局快捷键（如 `Ctrl+Alt+Shift+1`）或 `none`（立即生效）。详见[老板键](manager.md#老板键和托盘)。 |
 | `--next-translator` | Windows 和 Linux 新引擎的 ARM64 转译层，下次冷启动生效。默认值和要求见[高级设置](advanced.md#modavdtoml)。 |
+| `--host-frame-generation` | Windows Next：`off`（默认）、`fsr`、`xess`、`dlss` 或 `on`（按既有选择启用）；仅兼容窗口组件，重新打开窗口生效。 |
+| `--host-frame-generation-multiplier` | 2–6 倍，实际选项由当前 GPU 和后端决定；不是 Android 帧率或刷新率。 |
+| `--host-super-resolution` | `off`（默认）、`1080p`、`1440p`、`2160p`；独立宿主超分辨率，不改变 Android 分辨率。重新打开窗口生效。 |
+
 
 ### `clone` 与 `delete`
 

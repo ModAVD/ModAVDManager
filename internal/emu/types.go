@@ -38,15 +38,26 @@ type Screencap struct {
 
 type InstanceConfig struct {
 	// NextTranslator is the ARM64 translator chosen in modavd.toml (auto, google or digitalis), Windows Next Play only.
-	NextTranslator  string `json:"next_translator,omitempty"`
-	ShowWindowFPS   bool   `json:"show_window_fps"`
-	DeviceProfile   string `json:"device_profile,omitempty"`
-	MemoryMB        int    `json:"memory_mb"` // what the next boot passes as -memory
-	CPU             int    `json:"cpu"`
-	FPS             int    `json:"fps"`
-	FPSInvalid      bool   `json:"fps_invalid,omitempty"` // a saved Next value must be repaired before boot
-	Resolution      int    `json:"resolution"`
-	DataPartitionGB int    `json:"data_partition_gb"`
+	NextTranslator                          string           `json:"next_translator,omitempty"`
+	ShowWindowFPS                           bool             `json:"show_window_fps"`
+	HostFrameGeneration                     bool             `json:"host_frame_generation"`
+	HostFrameGenerationAvailable            bool             `json:"host_frame_generation_available"`
+	HostFrameGenerationPending              bool             `json:"host_frame_generation_pending,omitempty"`
+	HostFrameGenerationBackend              string           `json:"host_frame_generation_backend"`
+	HostFrameGenerationBackends             []string         `json:"host_frame_generation_backends"`
+	HostFrameGenerationMultiplier           int              `json:"host_frame_generation_multiplier"`
+	HostFrameGenerationMultipliersByBackend map[string][]int `json:"host_frame_generation_multipliers_by_backend"`
+	HostFrameGenerationMultipliers          []int            `json:"host_frame_generation_multipliers"`
+	HostSuperResolution                     string           `json:"host_super_resolution"`
+	HostSuperResolutionAvailable            bool             `json:"host_super_resolution_available"`
+	HostSuperResolutionTargets              []string         `json:"host_super_resolution_targets"`
+	DeviceProfile                           string           `json:"device_profile,omitempty"`
+	MemoryMB                                int              `json:"memory_mb"` // what the next boot passes as -memory
+	CPU                                     int              `json:"cpu"`
+	FPS                                     int              `json:"fps"`
+	FPSInvalid                              bool             `json:"fps_invalid,omitempty"` // a saved Next value must be repaired before boot
+	Resolution                              int              `json:"resolution"`
+	DataPartitionGB                         int              `json:"data_partition_gb"`
 	// DataEncryption is "none" for a newly created plaintext Next userdata instance, otherwise "encrypted" (including legacy missing metadata).
 	DataEncryption string `json:"data_encryption,omitempty"`
 	// DataDiskMode: "auto" (自动扩盘: the data partition is avd.AutoDataPartitionGB and the host pays only for what is
@@ -255,12 +266,16 @@ type CreateRequest struct {
 }
 
 type UpdateRequest struct {
-	NextTranslator *string // auto, google or digitalis, from the next cold boot
-	ShowWindowFPS  *bool
-	DeviceProfile  *string
-	Language       *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
-	TimeZone       *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
-	Diagnostics    *bool
+	NextTranslator                *string // auto, google or digitalis, from the next cold boot
+	ShowWindowFPS                 *bool
+	HostFrameGeneration           *bool
+	HostFrameGenerationBackend    *string
+	HostFrameGenerationMultiplier *int
+	HostSuperResolution           *string
+	DeviceProfile                 *string
+	Language                      *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
+	TimeZone                      *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
+	Diagnostics                   *bool
 	// BossKey: the instance's boss key ("Ctrl+Alt+Shift+1"; "" or "none" = no boss key). Takes effect at once in a
 	// running manager. Windows only.
 	BossKey    *string

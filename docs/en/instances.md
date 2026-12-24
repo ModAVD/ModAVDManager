@@ -26,6 +26,10 @@ Available ranges depend on the engine (see [CLI: Engine resource limits](cli.md#
 - **Classic**: Memory `3 / 4 / 5 / 6 / 8 GB`, CPU cores `2 / 4 / 6`, frame rate `15 / 30 / 60` (default `60`; `30` gives the most even pacing for 30 fps-capped games; `15` is for idling only). Other frame rates are rounded down to the nearest step (above 60 becomes 60).
 - **Next (Android 17)**: Memory `1024–6144 MB` (any integer), CPU cores `1–6`, refresh-rate presets `15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz` (defaults: `6` cores, `6144 MB`, `60 Hz`). Existing exact values in `1–1000 Hz` stay intact until changed. For frame-capped games, pick a multiple of the cap for smoother pacing.
 
+## Frame generation and super resolution
+
+Windows Next supports host display frame generation (AMD FSR, Intel XeSS and NVIDIA DLSS) and independent super resolution through a compatible window component. Both are off by default; supported choices depend on the GPU and runtime capability probe. The first probe runs in the background; while the result is pending, capabilities are unknown and the stored provider and multiplier are not changed. The 2–6 multiplier does not raise Android’s source frame rate, and the super resolution target does not change the Android canvas resolution. Reopen the emulator window to apply changes; headless starts do not use these host display features. See [CLI settings](cli.md#instance-lifecycle).
+
 ## Data disk
 
 Choose `--data-gb auto|N` when creating an instance. Growing an existing disk and offline compaction below apply to Windows. Growing preserves game data; shrinking is not supported.

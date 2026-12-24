@@ -280,6 +280,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		switch args[0] {
 		case emu.SaveUserOrientationArg:
 			return emu.RunSaveUserOrientation(args[1:], stderr)
+		case emu.WarmHostFrameGenerationArg:
+			return emu.RunWarmHostFrameGeneration(args[1:])
 		case host.SpawnHelperArg:
 			f, ok := stdout.(*os.File)
 			if !ok {

@@ -321,6 +321,28 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 		return nil, errs.Newf(errs.NotFound, "ModAVD 实例 %d 不存在", i)
 	}
 	applied := map[string]any{}
+	if req.HostSuperResolution != nil {
+		in.Config.HostSuperResolution = *req.HostSuperResolution
+		in.Config.HostSuperResolutionTargets = []string{"1080p", "1440p", "2160p"}
+		in.Config.HostSuperResolutionAvailable = true
+		applied["host_super_resolution"] = *req.HostSuperResolution
+	}
+	if req.HostFrameGenerationMultiplier != nil {
+		in.Config.HostFrameGenerationMultiplier = *req.HostFrameGenerationMultiplier
+		in.Config.HostFrameGenerationMultipliers = []int{2}
+		applied["host_frame_generation_multiplier"] = *req.HostFrameGenerationMultiplier
+	}
+	if req.HostFrameGenerationBackend != nil {
+		in.Config.HostFrameGenerationBackend = *req.HostFrameGenerationBackend
+		in.Config.HostFrameGeneration = *req.HostFrameGenerationBackend != "off"
+		in.Config.HostFrameGenerationBackends = []string{"fsr", "xess"}
+		applied["host_frame_generation_backend"] = *req.HostFrameGenerationBackend
+		applied["host_frame_generation"] = in.Config.HostFrameGeneration
+	}
+	if req.HostFrameGeneration != nil {
+		in.Config.HostFrameGeneration = *req.HostFrameGeneration
+		applied["host_frame_generation"] = *req.HostFrameGeneration
+	}
 	if req.ShowWindowFPS != nil {
 		in.Config.ShowWindowFPS = *req.ShowWindowFPS
 		applied["show_window_fps"] = *req.ShowWindowFPS

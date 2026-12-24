@@ -71,6 +71,8 @@ func main() {
 		switch os.Args[1] {
 		case emu.SaveUserOrientationArg:
 			os.Exit(emu.RunSaveUserOrientation(os.Args[2:], os.Stderr))
+		case emu.WarmHostFrameGenerationArg:
+			os.Exit(emu.RunWarmHostFrameGeneration(os.Args[2:]))
 		case host.SpawnHelperArg:
 			os.Exit(host.SpawnHelperMain(os.Args[2:], os.Stdout))
 		case emu.VulkanProbeArg:
