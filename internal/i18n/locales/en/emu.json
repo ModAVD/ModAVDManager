@@ -569,7 +569,7 @@
   "实例 %d 密集读写加速没起来: %s": "Instance %d: intensive I/O acceleration did not start: %s",
   "实例 %d 已从覆盖层删掉写进去的 %s，下次开机起用镜像原版": "Instance %d: deleted %s written into the overlay; from the next start the image's own is used",
   "实例 %d 已保存 HTTPS 联网探测地址，请在安卓重连网络后验证": "Instance %d: saved the HTTPS connectivity probe URL; reconnect Android to check it",
-  "实例 %d 已关掉系统流量提醒和流量上限（应用通知照常）": "Instance %d: the system's data warning and data limit turned off (app notifications still show)",
+  "实例 %d 已处理系统默认流量提醒和上限（保留手动设置和应用通知）": "Instance %d: checked the default data warning and limit, preserving manual settings and app notifications",
   "实例 %d 已关掉系统流量提醒和流量上限（应用通知照常；SIM 状态一直是 %s，按运营商配置读回判的，等了 %d 秒）": "Instance %d: the system's data warning and data limit turned off (app notifications still show; the SIM state stayed %s, judged by the carrier config read-back, after %d s)",
   "实例 %d 已关掉系统流量提醒和流量上限（应用通知照常；运营商配置第 %d 轮读回，等了 %d 秒）": "Instance %d: the system's data warning and data limit turned off (app notifications still show; carrier config read back in round %d, after %d s)",
   "实例 %d 已关掉通知提示音（通知照常显示）": "Instance %d: notification sound turned off (notifications still show)",

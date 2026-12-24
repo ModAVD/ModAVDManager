@@ -348,7 +348,8 @@ func opsFor(k engine.Kind) engineOps
 | 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 做 | API 37 镜像的桌面就是 Pixel Launcher，包名和 API 34 相同（上机读到），装列表桌面、设默认、卸 Pixel 的命令照经典；预装应用表只停用镜像里确实有的包。 |
 | 宿主输入法（`setupNextHostIme`） | 做 | 必要设置之后检查，也用于接管已启动实例。 |
 | 语言/时区（`applyRegional`、`applyZoneOnce`） | 做 | 语言经 `updatePersistentConfiguration` 写入，时区在启动时经 `-timezone` 设一次；API 37 上 `persist.sys.locale` 为空、语言在 `ro.product.locale`（上机事实），读语言已有这个回退。 |
-| 通知音、静默通知（`setupNotificationSound`、`setupQuietNotifications`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
+| 通知音（`setupNotificationSound`） | 不做 | 没在新引擎上验证。 |
+| 流量提醒和上限（`SetupNextDataAlerts`） | Windows 上的 Google Play + KernelSU | Android 17 的 user 镜像不允许用经典的 `cmd phone cc`。通过系统网络策略服务，只把系统推断的移动数据策略改成显式关闭提醒和上限，保留用户设置。读回确认后记 `dataAlertsQuiet`，失败下次开机重试。 |
 | 按应用代理 | Google Play + KernelSU，冷启动生效 | 按实例镜像 ABI 选 `modavd-proxyd`，模块在 `boot-completed.sh` 启动，设置及状态在模块私有目录。 |
 | 直通链、Vulkan 模式（`setDirectChain`、`reportDirectChain`、`setupVulkanMode`） | 不做（等上机验证） | 经典调优，依赖客体里的东西。 |
 | 资源监视（`setupResWatch`） | 做 | E26：和下载盘同一条路（客体脚本、`su 0`），排在下载盘之后。脚本只读 /data/media 和 FUSE 视图，用的是 AOSP 一直提供的路径和 toybox 命令；FUSE 视图、logcat 和 su 的权限还要上机看。 |

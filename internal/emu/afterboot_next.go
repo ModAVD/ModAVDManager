@@ -134,8 +134,14 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			m.checkBootModel(ctx, inst)
 		}
 		r.nextServices = boot.services
-		if inst.Engine.Runtime().Process == engine.WindowsNextProcess && settings.NextWiFi != "off" {
-			trace.Run("wifi", func() { m.guestTune().SetupNextWiFi(ctx, i) })
+		if inst.Engine.Runtime().Process == engine.WindowsNextProcess {
+			if settings.NextWiFi != "off" {
+				trace.Run("wifi", func() { m.guestTune().SetupNextWiFi(ctx, i) })
+			}
+			// Mobile data remains available as a fallback even with Wi-Fi enabled.
+			if mode == setupLaunched || mode == setupNextRebooted {
+				trace.Run("data-alerts", func() { m.guestTune().SetupNextDataAlerts(ctx, i) })
+			}
 		}
 	}
 	// Before the setup, which then runs at the raised priority too.
