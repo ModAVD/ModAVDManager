@@ -108,7 +108,7 @@ Linux x64 provides separate GTK desktop and browser-only builds. See the [Linux 
 
 - Each launch generates a random token exchanged for a port-scoped HttpOnly cookie so managers for multiple roots never overwrite each other's session.
 - Validates `Host` (preventing DNS rebinding) and `Origin`, with a strict CSP.
-- One server runs per root folder; relaunching focuses or reopens the window. On Windows, state lives in `%LOCALAPPDATA%\ModAVD\` and logs are written to `<root>\logs\modavd-ui.log`.
+- One server runs per root folder; relaunching focuses or reopens the window. On Windows, state lives in `%LOCALAPPDATA%\ModAVD\` and logs are written to `<root>\logs\modavd-ui.log`; what the Go runtime reports when the manager crashes goes to `modavd-crash.log` beside it.
 
 ### Command-line options
 

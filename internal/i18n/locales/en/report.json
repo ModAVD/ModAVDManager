@@ -499,6 +499,8 @@
   "端口 %d（%s）  pid %d  %s": null,
   "端口段：%d–%d（mas-avd.json 的 portBase；实例 i 的控制台端口是 %d + 10 × i）": null,
   "端口段：%d（%s；看状态时按 %d 算，modavd 不让开机）": null,
+  "管理器崩溃记录": null,
+  "管理器崩溃记录（上一份）": null,
   "管理器已启动: ": null,
   "管理器日志": "Manager logs",
   "管理器日志（上一份）": null,

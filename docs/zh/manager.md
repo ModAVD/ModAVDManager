@@ -108,7 +108,7 @@ Linux x64 提供独立的 GTK 桌面版与纯浏览器版，依赖、构建命�
 
 - 每次启动生成随机令牌，交换为按端口命名的 HttpOnly Cookie，同一台电脑同时管理多个根目录时互不覆盖。
 - 校验 `Host`（防止 DNS 重绑定）和 `Origin`，并启用严格 CSP。
-- 每个根目录只运行一个管理器服务，重复启动只会重新打开窗口或转发请求。Windows 状态文件位于 `%LOCALAPPDATA%\ModAVD\`，日志位于 `<根>\logs\modavd-ui.log`。
+- 每个根目录只运行一个管理器服务，重复启动只会重新打开窗口或转发请求。Windows 状态文件位于 `%LOCALAPPDATA%\ModAVD\`，日志位于 `<根>\logs\modavd-ui.log`，崩溃记录位于同一目录的 `modavd-crash.log`。
 
 ### 命令行选项
 

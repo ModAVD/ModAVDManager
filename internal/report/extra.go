@@ -39,6 +39,9 @@ var (
 
 const netshTimeout = 15 * time.Second
 
+// CrashLogName is the manager's file in logs\ for what the Go runtime says when it ends the process (cmd/modavd-gui).
+const CrashLogName = "modavd-crash.log"
+
 // managerLogs are the manager's own logs in logs\, with the private adb servers' log (modavd before 0.7 had none); a
 // missing quiet one is not mentioned.
 var managerLogs = []struct {
@@ -47,6 +50,8 @@ var managerLogs = []struct {
 }{
 	{"modavd-ui.log", "管理器日志", false},
 	{"modavd-ui.log.1", "管理器日志（上一份）", true},
+	{CrashLogName, "管理器崩溃记录", true},
+	{CrashLogName + ".1", "管理器崩溃记录（上一份）", true},
 	{"modavd-bootwatch.log", "开机守护日志", false},
 	{"modavd-bootwatch.log.1", "开机守护日志（上一份）", true},
 	{"adb-server.log", "私有 adb server 日志", true},
@@ -86,6 +91,9 @@ func (c *collector) managerLogFiles() error {
 				c.L(f.what + "（" + f.name + "）：没有")
 			}
 			continue
+		}
+		if st, err := os.Stat(src); err == nil && st.Size() == 0 && f.name == CrashLogName {
+			continue // open and empty: the manager has not crashed
 		}
 		dst := filepath.Join(c.stage, root.LogsDir, f.name)
 		if c.opt.Instances != nil {

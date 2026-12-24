@@ -208,6 +208,7 @@ func run(args []string) (code int) {
 		return reopen(r, a.noWindow, a.chromeWindow || a.browser, log, a.handoffID, a.start)
 	}
 	defer inst.release()
+	keepCrashes(r.LogsDir(), inst.left, log)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
