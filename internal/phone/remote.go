@@ -177,7 +177,7 @@ func (s *Server) sleep(d time.Duration) bool {
 }
 
 // checkModule looks once, when the manager starts, whether the imported file is still the same. Without settings for one that
-// lies there (they could not be read), it goes: nothing could remove it any more.
+// lies there (they are broken or gone), it goes: nothing could remove it any more. Not when they only could not be read now.
 func (s *Server) checkModule() {
 	s.modules.Lock()
 	defer s.modules.Unlock()
@@ -188,6 +188,9 @@ func (s *Server) checkModule() {
 		return
 	}
 	if r == nil {
+		if s.unread {
+			return
+		}
 		if err := remotemodule.Remove(s.moduleDir()); err != nil {
 			s.log.Warnf("手机访问：无法清理远程访问模块的文件: %v", err)
 		}

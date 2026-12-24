@@ -153,6 +153,7 @@ type Server struct {
 	saved    map[string]time.Time // the last use of a phone as the file has it
 	loggedAt map[string]time.Time
 	remote   remote
+	unread   bool // load has failed with errUnread; set once in New
 
 	httpLog httpLog
 }
@@ -220,6 +221,7 @@ func New(opt Options) (*Server, error) {
 	s.set = defaults()
 	if opt.Supported {
 		if s.set, err = load(opt.Path, s.now()); err != nil {
+			s.unread = errors.Is(err, errUnread)
 			s.log.Warnf("手机访问的设置读不出，按没开启、没有配对过的手机处理: %v", err)
 		}
 	}

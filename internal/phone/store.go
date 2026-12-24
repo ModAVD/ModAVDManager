@@ -88,6 +88,9 @@ func defaults() settings {
 	return settings{Version: fileVersion, Port: DefaultPort, Cookie: randomHex(4), Devices: []device{}}
 }
 
+// errUnread: the file is there, but could not be read just now. Nothing is known of what it says.
+var errUnread = errors.New("unread")
+
 // load reads the settings. Anything that is not exactly what save writes gives the defaults, which are off and without
 // phones, and the reason; there is no half of a file to be trusted.
 func load(path string, now time.Time) (settings, error) {
@@ -95,12 +98,12 @@ func load(path string, now time.Time) (settings, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return defaults(), nil
 	} else if err != nil {
-		return defaults(), err
+		return defaults(), errors.Join(errUnread, err)
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxFile+1))
 	if err != nil {
-		return defaults(), err
+		return defaults(), errors.Join(errUnread, err)
 	}
 	if len(data) > maxFile {
 		return defaults(), errors.New("too large")

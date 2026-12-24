@@ -476,6 +476,16 @@ func TestModuleLeftOver(t *testing.T) {
 	if f.s.View().Remote != nil {
 		t.Error("there is a module")
 	}
+
+	// a folder in the place of the file: it is there, and cannot be read now
+	f = newFixture(t).remote()
+	f.s.Close()
+	must(t, errors.Join(os.Remove(f.path), os.Mkdir(f.path, 0o700)))
+	f.open()
+	f.s.Close() // after it has looked
+	if _, err := os.Stat(remotemodule.Path(f.s.moduleDir())); err != nil {
+		t.Errorf("the module was deleted: %v", err)
+	}
 }
 
 func TestRemoteRunsOut(t *testing.T) {
