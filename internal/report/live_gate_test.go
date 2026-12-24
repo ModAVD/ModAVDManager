@@ -240,7 +240,7 @@ func TestLiveIdentityHoldsReadsInOrder(t *testing.T) {
 	wantExtra := []string{
 		"host-serial:emulator-20010:features",
 		"host:transport:emulator-20010",
-		"emulator-20010 shell,v2,raw:" + frameRateCommand(frameRateSample)[0],
+		"emulator-20010 shell,v2,raw:" + frameRateCommand(frameRateSample, false)[0],
 	}
 	if extra := reqs[len(want):]; !slices.Equal(extra, wantExtra) {
 		t.Errorf("frame rate requests changed:\ngot  %q\nwant %q", extra, wantExtra)

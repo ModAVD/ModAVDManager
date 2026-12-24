@@ -7,6 +7,7 @@
 - [boot_trace.go](boot_trace.go) / [stop_trace.go](stop_trace.go) / [stop_record.go](stop_record.go)：记录开关机各阶段耗时时间线与关机前状态（含内核日志与下载服务检查）。
 - [bootdiag.go](bootdiag.go) / [launch_failures.go](launch_failures.go) / [screenshot_shm.go](screenshot_shm.go)：启动失败分类归因，以及启动前遗留共享内存（`SHM_videmulator*`）告警。
 - [logs.go](logs.go) / [logcat.go](logcat.go) / [clocksource.go](clocksource.go)：向模拟器日志追加内容、按实例/时间筛选日志、分段采集 `logcat`，以及客体时钟源采样（新引擎读不到时取模拟器日志里的客体内核输出）。
+- [framerate.go](framerate.go)：`logcat` 采集进程顺带每分钟记一条实际帧率到 `logs\mas_<编号>-fps.log`（格式在 [internal/framerate](../../framerate/)），问题包据此汇总以前的帧率。
 - [diagnostics.go](diagnostics.go) / [capture_policy.go](capture_policy.go) / [capture_runtime.go](capture_runtime.go) / [crash_archive.go](crash_archive.go)：诊断模式开关、采集运行时管理与崩溃转储归档。
 - [retention.go](retention.go) / [retention_windows.go](retention_windows.go) / [retention_darwin.go](retention_darwin.go) / [retention_other.go](retention_other.go)：诊断历史空间配额与按平台清理策略。
 
