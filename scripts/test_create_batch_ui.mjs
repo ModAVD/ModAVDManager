@@ -28,14 +28,15 @@ class Element {
 }
 const noop = () => {};
 // what a harness with app.js has as it is
-const REAL = new Set(['actions.js', 'store.js', 'notices.js', 'copy.js', 'i18n.js', 'dom.js']);
+const REAL = new Set(['actions.js', 'store.js', 'notices.js', 'copy.js', 'i18n.js', 'dom.js', 'batch.js', 'edits.js', 'levels.js', 'carry.js']);
 async function harness({ get = () => Promise.reject(new Error('no fixture GET')),
-  post = () => Promise.reject(new Error('no fixture POST')), withApp = false } = {}) {
+  post = () => Promise.reject(new Error('no fixture POST')),
+  patch = () => Promise.reject(new Error('no fixture PATCH')), withApp = false } = {}) {
   const errors = [];
   const toasts = [];
   const stubs = {
     // the list of instances is always answered: the page renders nothing sensible without it
-    'api.js': { api: { get: path => (path === '/api/instances' ? Promise.resolve({ root: 'X:\\ModAVD', instances: [] }) : get(path)), post } },
+    'api.js': { api: { get: path => (path === '/api/instances' ? Promise.resolve({ root: 'X:\\ModAVD', instances: [] }) : get(path)), post, patch } },
     'ui.js': { toast: r => toasts.push(r), toastError: e => errors.push(e), copyText: noop, inDialog: () => false },
     'panels.js': { openActivity: noop, runCheck: noop },
     'viewer.js': { openViewer: noop },
@@ -94,7 +95,7 @@ async function harness({ get = () => Promise.reject(new Error('no fixture GET'))
     return made;
   };
   const root = new vm.SourceTextModule([withApp && "import './app.js';", "export * as actions from './actions.js';",
-    "export * as notices from './notices.js';", "export * as store from './store.js';", "export { viewState } from './cardlook.js';"].filter(Boolean).join('\n'), { context });
+    "export * as batch from './batch.js';", "export * as notices from './notices.js';", "export * as store from './store.js';", "export { viewState } from './cardlook.js';"].filter(Boolean).join('\n'), { context });
   await root.link(spec => make(spec.replace(/^\.\//, '')));
   await root.evaluate();
   const actions = root.namespace.actions;
@@ -103,7 +104,7 @@ async function harness({ get = () => Promise.reject(new Error('no fixture GET'))
   const does = { cancelBatch: actions.cancelCreateBatch, readBatch: id => actions.loadCreateBatch(id, true), cancelJob: noop, cancelCreate: noop };
   const items = () => root.namespace.notices.collect(does);
   return {
-    errors, toasts, actions, state, card: root.namespace.viewState, get events() { return events; }, items,
+    errors, toasts, actions, state, batch: root.namespace.batch, card: root.namespace.viewState, get events() { return events; }, items,
     item: key => items().find(x => x.key === key),
     // what a render does: the page itself (app.js) where it is loaded, else the one call of it that reads
     render: () => { if (withApp) for (const f of frames.splice(0)) f(); else actions.readCreateBatches(); },
@@ -663,4 +664,99 @@ test('actual terminal cancel response is accepted despite absence and unknown ne
   assert.equal(h.state.jobs.get(old.id).state,'canceled');
   assert.equal(h.state.watch.has(old.id),false);
   assert.equal(h.state.jobs.get(fresh.id),fresh);
+});
+
+
+// Exercise the actual "save → Restart now → confirm" callback, without
+// starting an emulator. Only the API, transport callbacks and rendering are fixtures.
+async function restartHarness({headless = false} = {}) {
+  const admission = pending(), reads = [], posts = [], patches = [];
+  const h = await harness({
+    withApp: true,
+    get: path => {
+      if (path !== '/api/jobs') return Promise.resolve({});
+      const read = pending(); reads.push(read); return read.promise;
+    },
+    post: (path, body) => {
+      posts.push([path, here(body)]);
+      if (path === '/api/instances/3/stop') return admission.promise;
+      if (path === '/api/instances/3/start') return Promise.resolve(lifecycleRow('j52', 'start', 'running'));
+      throw new Error('unexpected POST ' + path);
+    },
+    patch: (path, body) => {
+      patches.push([path, here(body)]);
+      return Promise.resolve({applies_next_boot: true});
+    },
+  });
+  const finish = async jobs => { assert.ok(reads.length); reads.shift().resolve({jobs}); await turn(); };
+  const reconnect = () => { h.events.lost(false); h.events.open(); };
+  await finish([]);
+  h.events.instances({root:'X:\\ModAVD',instances:[{index:3,name:'mas_3',title:'fixture3',status:'online',running:true,window:!headless,config:{cpu:4}}]});
+  h.batch.picks.numbers.add(3);
+  h.batch.setAll('cpu', 2);
+  assert.equal(await h.batch.saveAll(), true);
+  assert.deepEqual(patches, [['/api/instances/3',{cpu:2}]]);
+  const receipt = h.toasts.find(t => t.slot === 'batch');
+  assert.equal(receipt.acts.length, 1);
+  receipt.acts[0].run();
+  h.item('ask').acts[0].run();
+  await turn();
+  assert.deepEqual(posts, [['/api/instances/3/stop',{force:false}]]);
+  return {h, admission, reads, posts, reconnect, finish};
+}
+const unknownRestart = h => h.toasts.filter(t => t.tone === 'warn' &&
+  t.title === '无法确认「fixture3」的关机结果' &&
+  t.text === '未自动开机。请查看实例状态，已关机时手动开机。');
+
+for (const admissionFirst of [true, false]) test('batch restart explains an expired shutdown result (' + (admissionFirst ? 'already waiting' : 'delayed admission') + ')', async () => {
+  const {h, admission, posts, reconnect, finish} = await restartHarness();
+  const old = lifecycleRow('j1','stop','running');
+  h.events.job(old);
+  if (admissionFirst) { admission.resolve({...old}); await turn(); }
+  reconnect(); await finish(retainedAfter(2));
+  if (!admissionFirst) { admission.resolve({...old}); await turn(); }
+  assert.equal(h.state.jobs.has(old.id), false);
+  assert.equal(h.state.watch.has(old.id), false);
+  assert.equal(h.state.pending[3], undefined);
+  assert.equal(posts.length, 1, 'unknown result must not start the instance');
+  assert.equal(unknownRestart(h).length, 1, admissionFirst ? 'already waiting' : 'admission delayed');
+  reconnect(); await finish(retainedAfter(2));
+  assert.equal(unknownRestart(h).length, 1, 'a second reconnect must not repeat the warning');
+  h.events.job({...old,state:'done',warnings:['late real warning']});
+  await turn();
+  assert.equal(posts.length, 1, 'a late completion cannot restart after reporting unknown');
+  assert.deepEqual(h.state.jobs.get(old.id).warnings,['late real warning']);
+});
+
+test('batch restart waits if a read fails or the active job remains, then starts in its original mode only on done', async () => {
+  for (const headless of [false,true]) {
+    const {h, admission, posts, reads, reconnect, finish} = await restartHarness({headless});
+    const old = lifecycleRow('j1','stop','running');
+    admission.resolve(old); await turn();
+    reconnect(); reads.shift().reject(new Error('read interrupted')); await turn();
+    assert.equal(posts.length, 1);
+    assert.equal(unknownRestart(h).length, 0);
+    reconnect(); await finish([old]);
+    assert.equal(posts.length, 1);
+    assert.equal(unknownRestart(h).length, 0);
+    await turn();
+    h.events.job({...old,state:'done'}); await turn();
+    assert.deepEqual(posts[1], ['/api/instances/3/start', headless ? {headless:true} : {}]);
+    assert.equal(unknownRestart(h).length, 0);
+  }
+});
+
+test('batch restart with an actual failed or canceled shutdown never guesses an expired result', async () => {
+  for (const state of ['failed','canceled']) {
+    const {h, admission, posts, reconnect, finish} = await restartHarness();
+    const old = lifecycleRow('j1','stop','running');
+    h.events.job(old);
+    const terminal = {...old, state, error:{message:'actual failure'}};
+    h.events.job(terminal); // the result can precede its admission response
+    admission.resolve({...old}); await turn();
+    reconnect(); await finish(retainedAfter(2));
+    assert.equal(posts.length, 1);
+    assert.equal(unknownRestart(h).length, 0);
+    assert.equal(h.state.jobs.get(old.id).state, state, 'real terminal result is not replaced by unknown');
+  }
 });
