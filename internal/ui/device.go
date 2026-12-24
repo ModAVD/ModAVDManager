@@ -154,6 +154,7 @@ func (s *server) handleRawScreenshot(w http.ResponseWriter, r *http.Request, i i
 	s.shots.mu.Unlock()
 	ctx := r.Context()
 	frame, rotation, id, err := s.readSharedFrame(i, e, mxFmtRGBA, func(id string) bool { return id == after })
+	defer frame.releasePixels() // Write may still be using the pixels until the handler returns.
 	if ctx.Err() != nil {
 		return
 	}

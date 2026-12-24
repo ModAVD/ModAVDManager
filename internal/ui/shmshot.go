@@ -30,9 +30,8 @@ func (p *shotEncoderPool) Put(b *png.EncoderBuffer) { p.buffers.Put(b) }
 
 var shotEncoder = png.Encoder{CompressionLevel: png.BestSpeed, BufferPool: &shotEncoderPool{}}
 
-// Only the temporary BGRA copy for PNG encoding may be reused. Raw RGBA
-// responses keep their own bytes, including row padding. Leave unusually
-// large frames to the GC instead of retaining them for the next capture.
+// Reuse native pixels only after the PNG encoder or raw HTTP writer has
+// finished reading them. Leave unusually large frames to the GC.
 const maxShotScratch = 8 << 20
 
 // A single weak slot across all instances. A pool per worker can keep
@@ -43,7 +42,7 @@ var shotScratch struct {
 }
 
 func frameBuffer(format uint32, size int) ([]byte, *[]byte) {
-	if format != mxFmtBGRA || size > maxShotScratch {
+	if (format != mxFmtBGRA && format != mxFmtRGBA) || size > maxShotScratch {
 		return make([]byte, size), nil
 	}
 	shotScratch.Lock()
