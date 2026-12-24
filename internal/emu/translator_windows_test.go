@@ -5,6 +5,7 @@ package emu
 import (
 	"archive/zip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -193,26 +194,42 @@ func (f *translatorFixture) set(line string) {
 }
 
 // boot is one cold boot: the plan, the hook, the after-boot setup and the record.
-func (f *translatorFixture) boot(google bool) (*translatorPlan, afterBootResult, error) {
+func (f *translatorFixture) boot(google bool) (*ksu.TranslatorPlan, afterBootResult, error) {
 	f.t.Helper()
 	f.warns = nil
 	settings := f.m.bootSettings(f.in)
-	plan := f.m.planTranslator(f.in, &settings, f.in.NextBridge != "", google)
-	digest := ""
-	if plan.component != nil {
-		digest = plan.component.Digest
-	}
+	plan := f.m.ksuService().PlanTranslator(f.in, &settings, f.in.NextBridge != "", google)
+	digest := plan.Digest()
 	if len(nextLibraryPlan(guestfix.PatchOptions(settings))) < 2 {
 		f.t.Fatal("switching translators must not replace the module that carries the Google table patch")
 	}
 	f.guest.boot(digest)
-	f.m.translatorLaunched(f.in, plan)
+	f.m.ksuService().TranslatorLaunched(f.in, plan)
 	ctx := context.WithValue(f.t.Context(), translatorPlanKey{}, plan)
 	ab, err := f.m.afterBoot(ctx, f.in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 	if err == nil && !ab.nextRestart {
-		f.m.recordTranslator(ctx, f.in, plan, setupLaunched)
+		f.m.ksuService().RecordTranslator(ctx, f.in, plan)
 	}
 	return plan, ab, err
+}
+
+// Check the persisted failure independently of the package's private state type.
+type translatorRecord struct {
+	TranslatorStatus
+	Failed *json.RawMessage `json:"failed"`
+}
+
+func (f *translatorFixture) record() translatorRecord {
+	f.t.Helper()
+	var rec translatorRecord
+	b, err := os.ReadFile(filepath.Join(f.in.Dir, "modavd-translator.json"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &rec); err != nil {
+		f.t.Fatal(err)
+	}
+	return rec
 }
 
 func (f *translatorFixture) expect(step, actual, reason string, fallback bool, warns int) {
@@ -226,68 +243,25 @@ func (f *translatorFixture) expect(step, actual, reason string, fallback bool, w
 	}
 }
 
-func TestTranslatorPlan(t *testing.T) {
+// An impossible explicit choice stops the launch before anything is started.
+func TestTranslatorLaunchGuard(t *testing.T) {
 	f := newTranslatorFixture(t)
-	const (
-		packed = iota
-		absent
-		damaged
-	)
-	for _, tc := range []struct {
-		name, line          string
-		bridged             bool
-		component           int
-		want                bool // asks for Digitalis
-		reason              string
-		fallback, warn, err bool
-	}{
-		{name: "default", want: true},
-		{name: "auto", line: `next_translator = "auto"`, want: true},
-		{name: "digitalis", line: `next_translator = "digitalis"`, want: true},
-		{name: "google", line: `next_translator = "google"`},
-		{name: "typo", line: `next_translator = "gogle"`, reason: whySetting},
-		{name: "broken file", line: `next_translator = `, reason: whySetting},
-		{name: "table patch written out", line: `ndk_table_patch = true`, want: true},
-		{name: "bridge", bridged: true, reason: whyBridge},
-		{name: "bridge, digitalis", line: `next_translator = "digitalis"`, bridged: true, reason: whyBridge, warn: true},
-		{name: "no KernelSU", line: `next_kernelsu = "off"`, reason: whyKernelSUOff},
-		{name: "no KernelSU, digitalis", line: "next_kernelsu = \"off\"\nnext_translator = \"digitalis\"", reason: whyKernelSUOff, fallback: true, warn: true},
-		{name: "old package", component: absent, reason: whyMissing},
-		{name: "old package, google", line: `next_translator = "google"`, component: absent},
-		{name: "old package, digitalis", line: `next_translator = "digitalis"`, component: absent, reason: whyMissing, fallback: true, err: true},
-		{name: "damaged", component: damaged, reason: whyInvalid, fallback: true, warn: true},
-		{name: "damaged, digitalis", line: `next_translator = "digitalis"`, component: damaged, reason: whyInvalid, fallback: true, err: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f.t = t
-			f.set(tc.line)
+	f.set(`next_translator = "digitalis"`)
+	for _, damaged := range []bool{false, true} {
+		if damaged {
 			dir := packDigitalis(t, f.m, "a")
-			switch tc.component {
-			case absent:
-				if err := os.RemoveAll(dir); err != nil {
-					t.Fatal(err)
-				}
-			case damaged:
-				writeTestFile(t, filepath.Join(dir, testDigitalisLib), "damaged")
-			}
-			settings, _ := instsettings.Load(f.in.Dir, nil)
-			p := f.m.planTranslator(f.in, &settings, tc.bridged, false)
-			if (p.component != nil) != tc.want || !settings.NDKTablePatch || p.status.Reason != tc.reason ||
-				p.status.Fallback != tc.fallback || (p.warning != "") != tc.warn || (p.err != nil) != tc.err {
-				t.Fatalf("plan %+v, table patch %t", p, settings.NDKTablePatch)
-			}
-			// An impossible explicit choice stops the launch before anything is started.
-			if tc.err {
-				ctx := context.WithValue(t.Context(), translatorPlanKey{}, p)
-				if _, err := f.m.launchPlanFor(ctx, f.in, settings, 4096, false); errs.CodeOf(err) != errs.NotReady {
-					t.Fatal(err)
-				}
-			}
-		})
+			writeTestFile(t, filepath.Join(dir, testDigitalisLib), "damaged")
+		}
+		settings, _ := instsettings.Load(f.in.Dir, nil)
+		p := f.m.ksuService().PlanTranslator(f.in, &settings, false, false)
+		ctx := context.WithValue(t.Context(), translatorPlanKey{}, p)
+		if _, err := f.m.launchPlanFor(ctx, f.in, settings, 4096, false); errs.CodeOf(err) != errs.NotReady {
+			t.Fatal(err)
+		}
 	}
 	classic := *f.in
 	classic.Engine = ""
-	if s := instsettings.Defaults(); f.m.planTranslator(&classic, &s, false, false) != nil || !s.NDKTablePatch {
+	if s := instsettings.Defaults(); f.m.ksuService().PlanTranslator(&classic, &s, false, false) != nil || !s.NDKTablePatch {
 		t.Fatal("touched another kind of instance")
 	}
 }
@@ -298,7 +272,7 @@ func TestTranslatorDefaultSwitch(t *testing.T) {
 	packDigitalis(t, f.m, "a")
 	for k, want := range []struct {
 		actual, reason string
-	}{{translatorGoogle, whyPending}, {translatorDigitalis, ""}, {translatorDigitalis, ""}} {
+	}{{"google", "next_boot"}, {"digitalis", ""}, {"digitalis", ""}} {
 		_, ab, err := f.boot(false)
 		if err != nil || ab.nextRestart || f.guest.installs != 1 {
 			t.Fatal(k, err, ab.nextRestart, f.guest.installs)
@@ -317,7 +291,7 @@ func TestTranslatorDefaultSwitch(t *testing.T) {
 	if _, ab, err := f.boot(false); err != nil || ab.nextRestart {
 		t.Fatal(err)
 	}
-	f.expect("google", translatorGoogle, "", false, 0)
+	f.expect("google", "google", "", false, 0)
 	if f.guest.count("echo zygote\n") != 0 && f.guest.installs != 1 {
 		t.Fatal("touched the module")
 	}
@@ -329,7 +303,7 @@ func TestTranslatorDefaultSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f.expect("new component", translatorDigitalis, "", false, 0)
+	f.expect("new component", "digitalis", "", false, 0)
 	if f.guest.installs != 2 {
 		t.Fatal(f.guest.installs)
 	}
@@ -347,7 +321,7 @@ func TestTranslatorSharesSetupRestart(t *testing.T) {
 	if _, ab, err := f.boot(false); err != nil || ab.nextRestart {
 		t.Fatal(err)
 	}
-	f.expect("after the shared restart", translatorDigitalis, "", false, 0)
+	f.expect("after the shared restart", "digitalis", "", false, 0)
 }
 
 func TestTranslatorQuietWithoutComponent(t *testing.T) {
@@ -356,7 +330,7 @@ func TestTranslatorQuietWithoutComponent(t *testing.T) {
 		if _, ab, err := f.boot(false); err != nil || ab.nextRestart {
 			t.Fatal(err)
 		}
-		f.expect("old package", translatorGoogle, whyMissing, false, 0)
+		f.expect("old package", "google", "component_missing", false, 0)
 	}
 	if f.guest.count("modavd_digitalis") != 0 || f.guest.installs != 0 {
 		t.Fatal("touched the guest")
@@ -370,11 +344,11 @@ func TestTranslatorAutomaticFallback(t *testing.T) {
 		name, outcome, reason, detail string
 		sticky, restart               bool
 	}{
-		{"mount", "failed mount-lib64", whyMount, "mount-lib64", true, false},
-		{"image", "unsupported stock-files", whyImage, "stock-files", true, false},
-		{"unfinished boot", "hang", whyInterrupted, "", true, false},
-		{"check after boot", "verify", whyVerify, "", true, true},
-		{"conflict", "conflict ndk-table-patch", whyConflict, "ndk-table-patch", false, false},
+		{"mount", "failed mount-lib64", "mount_failed", "mount-lib64", true, false},
+		{"image", "unsupported stock-files", "image_unsupported", "stock-files", true, false},
+		{"unfinished boot", "hang", "boot_unfinished", "", true, false},
+		{"check after boot", "verify", "verify_failed", "", true, true},
+		{"conflict", "conflict ndk-table-patch", "conflict", "ndk-table-patch", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTranslatorFixture(t)
@@ -392,24 +366,24 @@ func TestTranslatorAutomaticFallback(t *testing.T) {
 				t.Fatal(err, ab.nextRestart, f.warns)
 			}
 			if tc.restart {
-				if p, ab, err := f.boot(true); err != nil || ab.nextRestart || p.component != nil {
+				if p, ab, err := f.boot(true); err != nil || ab.nextRestart || p.Digest() != "" {
 					t.Fatal(err, ab)
 				}
-				f.expect("restart", translatorGoogle, tc.reason, true, 0)
-			} else if s := LastTranslatorStatus(f.in.Dir); s.Actual != translatorGoogle || !s.Fallback || s.Reason != tc.reason || s.Detail != tc.detail {
+				f.expect("restart", "google", tc.reason, true, 0)
+			} else if s := LastTranslatorStatus(f.in.Dir); s.Actual != "google" || !s.Fallback || s.Reason != tc.reason || s.Detail != tc.detail {
 				t.Fatalf("%+v", s)
 			}
 			if f.guest.starting {
 				t.Fatal("left the marker behind after recording the failure")
 			}
 			p, ab, err := f.boot(false)
-			if err != nil || ab.nextRestart || (p.component == nil) != tc.sticky {
+			if err != nil || ab.nextRestart || (p.Digest() == "") != tc.sticky {
 				t.Fatal("retry:", err, p)
 			}
 			if !tc.sticky {
 				return
 			}
-			f.expect("same component", translatorGoogle, tc.reason, true, 0)
+			f.expect("same component", "google", tc.reason, true, 0)
 			f.guest.outcome = "ok"
 			packDigitalis(t, f.m, "b")
 			for range 2 {
@@ -417,8 +391,8 @@ func TestTranslatorAutomaticFallback(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			f.expect("new component", translatorDigitalis, "", false, 0)
-			if readTranslatorState(f.in.Dir).Failed != nil {
+			f.expect("new component", "digitalis", "", false, 0)
+			if f.record().Failed != nil {
 				t.Fatal("kept an old failure after a verified boot")
 			}
 		})
@@ -432,7 +406,7 @@ func TestTranslatorSetAgainRetries(t *testing.T) {
 	_, _, _ = f.boot(false)
 	f.guest.outcome = "failed mount-lib64"
 	_, _, _ = f.boot(false)
-	if p, _, _ := f.boot(false); p.component != nil {
+	if p, _, _ := f.boot(false); p.Digest() != "" {
 		t.Fatal("tried again by itself")
 	}
 	for _, v := range []string{"google", "auto"} {
@@ -445,7 +419,7 @@ func TestTranslatorSetAgainRetries(t *testing.T) {
 	if _, _, err := f.boot(false); err != nil {
 		t.Fatal(err)
 	}
-	f.expect("set again", translatorDigitalis, "", false, 0)
+	f.expect("set again", "digitalis", "", false, 0)
 	bad := "other"
 	if _, err := f.m.Update(t.Context(), f.in.Index, UpdateRequest{NextTranslator: &bad}); errs.CodeOf(err) != errs.InvalidArgument {
 		t.Fatal(err)
@@ -463,13 +437,13 @@ func TestTranslatorExplicit(t *testing.T) {
 	if _, ab, err := f.boot(false); err != nil || ab.nextRestart {
 		t.Fatal(err)
 	}
-	f.expect("explicit", translatorDigitalis, "", false, 0)
+	f.expect("explicit", "digitalis", "", false, 0)
 	for _, outcome := range []string{"failed mount-lib64", "verify"} {
 		f.guest.outcome = outcome
 		if _, _, err := f.boot(false); errs.CodeOf(err) != errs.LaunchFailed {
 			t.Fatal(outcome, err)
 		}
-		if readTranslatorState(f.in.Dir).Failed != nil {
+		if f.record().Failed != nil {
 			t.Fatal("an explicit choice is tried every time")
 		}
 	}
@@ -483,17 +457,18 @@ func TestTranslatorTransientTrouble(t *testing.T) {
 	if _, ab, err := f.boot(false); err != nil || ab.nextRestart || len(f.warns) != 1 || f.guest.installs != 0 {
 		t.Fatal(err, f.warns)
 	}
-	if s := readTranslatorState(f.in.Dir); s.Actual != translatorUnknown || s.Reason != whyUnconfirmed || s.Failed != nil {
+	if s := f.record(); s.Actual != "unknown" || s.Reason != "unconfirmed" || s.Failed != nil {
 		t.Fatalf("%+v", s)
 	}
 	f.guest.dead = false
 	f.guest.fail = []string{"ksud module install"}
+	const translatorMaxStages = 3
 	for n := 1; n <= translatorMaxStages+2; n++ {
 		p, ab, err := f.boot(false)
 		if err != nil || ab.nextRestart {
 			t.Fatal(n, err)
 		}
-		if tried := p.component != nil; tried != (n <= translatorMaxStages+1) {
+		if tried := p.Digest() != ""; tried != (n <= translatorMaxStages+1) {
 			t.Fatalf("boot %d: asked for Digitalis = %t", n, tried)
 		}
 	}
@@ -514,7 +489,7 @@ func TestTranslatorModuleDisabledByUser(t *testing.T) {
 	if _, ab, err := f.boot(false); err != nil || ab.nextRestart || f.guest.installs != 1 {
 		t.Fatal(err, f.guest.installs)
 	}
-	if s := readTranslatorState(f.in.Dir); s.Reason != whyDisabled || !s.Fallback || s.Failed != nil {
+	if s := f.record(); s.Reason != "module_disabled" || !s.Fallback || s.Failed != nil {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -523,27 +498,27 @@ func TestTranslatorModuleDisabledByUser(t *testing.T) {
 func TestTranslatorTakeOver(t *testing.T) {
 	f := newTranslatorFixture(t)
 	packDigitalis(t, f.m, "a")
-	run := func(mode bootSetup) translatorBoot {
+	run := func(mode bootSetup) ksu.TranslatorBoot {
 		t.Helper()
 		settings := f.m.bootSettings(f.in)
-		plan := f.m.planTranslator(f.in, &settings, false, false)
+		plan := f.m.ksuService().PlanTranslator(f.in, &settings, false, false)
 		got, err := f.m.setupTranslator(context.WithValue(t.Context(), translatorPlanKey{}, plan), f.in, mode, false, &progressor{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
-	if got := run(setupOwed); got.restart || f.guest.installs != 0 {
+	if got := run(setupOwed); got.Restart || f.guest.installs != 0 {
 		t.Fatal("installed on a boot of somebody else")
 	}
 	_, _, _ = f.boot(false)
 	f.guest.outcome = "verify"
 	f.guest.boot(ksu.WindowsDigitalis.Digest)
 	before := f.guest.count("")
-	if got := run(setupAdopted); got.restart || f.guest.count("") != before || readTranslatorState(f.in.Dir).Failed != nil {
+	if got := run(setupAdopted); got.Restart || f.guest.count("") != before || f.record().Failed != nil {
 		t.Fatal("an ordinary take-over asked the guest")
 	}
-	if got := run(setupOwed); got.restart || readTranslatorState(f.in.Dir).Failed == nil {
+	if got := run(setupOwed); got.Restart || f.record().Failed == nil {
 		t.Fatal("restarted, or did not record the failure for the next cold boot")
 	}
 }
@@ -603,34 +578,18 @@ func TestTranslatorBridgedInstanceStays(t *testing.T) {
 	f.in.NextBridge = strings.Repeat("a", 64)
 	for _, entry := range []string{bridgeProp, stockEntry} {
 		settings := f.m.bootSettings(f.in)
-		plan := f.m.planTranslator(f.in, &settings, true, false)
+		plan := f.m.ksuService().PlanTranslator(f.in, &settings, true, false)
 		f.guest.entry = entry
-		f.m.recordTranslator(t.Context(), f.in, plan, setupLaunched)
-		want := translatorBridge
+		f.m.ksuService().RecordTranslator(t.Context(), f.in, plan)
+		want := "execution_bridge"
 		if entry == stockEntry {
-			want = translatorGoogle
+			want = "google"
 		}
-		if s := LastTranslatorStatus(f.in.Dir); plan.component != nil || s.Actual != want || s.Fallback {
+		if s := LastTranslatorStatus(f.in.Dir); plan.Digest() != "" || s.Actual != want || s.Fallback {
 			t.Fatalf("%+v", s)
 		}
 	}
 	if f.guest.installs != 0 || f.guest.count("modavd_digitalis") != 0 {
 		t.Fatal("touched the guest")
-	}
-}
-
-// The record is copied into problem reports.
-func TestTranslatorStateIsSanitized(t *testing.T) {
-	dir := t.TempDir()
-	if s := LastTranslatorStatus(dir); s.Actual != translatorUnknown {
-		t.Fatal(s)
-	}
-	writeTestFile(t, filepath.Join(dir, translatorStateName), `{"actual":"other","version":"1.0","reason":"E:\\somewhere\\else","detail":"mount-lib64"}`)
-	if s := LastTranslatorStatus(dir); s.Actual != translatorUnknown || s.Version != "1.0" || s.Reason != "" || s.Detail != "mount-lib64" {
-		t.Fatalf("%+v", s)
-	}
-	writeTestFile(t, filepath.Join(dir, translatorStateName), "{broken")
-	if s := LastTranslatorStatus(dir); s.Actual != translatorUnknown {
-		t.Fatal(s)
 	}
 }

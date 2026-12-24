@@ -21,6 +21,11 @@ type Request struct {
 	PackagedLauncher                                                     bool
 }
 
+// UseRegistrationHint limits the private ADB notification to a new packaged launch.
+func (r Request) UseRegistrationHint() bool {
+	return bootRegistrationHint && r.Emulator != nil && r.Adopted == nil && r.PackagedLauncher
+}
+
 type Processes struct {
 	Find             func() (host.Process, bool, error)
 	Stopped, Closing func(host.Process) bool

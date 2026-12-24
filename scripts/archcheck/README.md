@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-在仓库根目录执行。第一条命令只运行隔离反例，第二条同时采集三个目标的生产依赖，需在原生 Apple Silicon Mac 上运行。
+在仓库根目录执行。第一条命令运行隔离反例和目录检查，第二条同时采集三个目标的生产依赖，需在原生 Apple Silicon Mac 上运行。
 
 ```sh
 go test -count=1 ./scripts/archcheck
@@ -15,6 +15,7 @@ CGO_ENABLED=1 go test -count=1 -v -tags=archcheck ./scripts/archcheck
 
 ## 通过条件
 
+- `TestEmuLayout` 比对所有平台的 [emu 根包文件索引](../../internal/emu/ROOT_FILES.md)和实际 Go 文件，包括测试。每个直属 Go 子包的 README 也应列入[功能包索引](../../internal/emu/README.md)。可单独运行 `go test ./scripts/archcheck -run TestEmuLayout`。
 - Darwin 检查核对 `uname -m`、Go 宿主与目标、cgo、工具链和 SDK。交叉设置 GOOS 不算原生验证。交叉构建逐项核对 GOOS、GOARCH 和 CGO_ENABLED。检查 `macos`、`posix/generation`、`posix`、`adb` 的原始文件归属，包括必须进入 `CgoFiles` 的 `proc_darwin.go` 和进入 `GoFiles` 的 `readonly_darwin.go`。
 - 逐个解析 `go list -deps -export -json ./...` 的对象。只从这次构建取导出文件。导入缺边、包不完整或生产源码缺少导出文件均失败，内建的 unsafe 除外。生产图只走 `Imports`，测试导入单独统计。检查生产入口依赖闭包和 `go.mod` 中的 gRPC、protobuf。外部传递依赖的报告会定位引入它的本地 import，并显示完整路径。
 - 从 CLI、UI、MCP 到引擎操作须经过 `emu`。检查直接和间接反向依赖。针对同时导出数据和操作的包，用目标平台导出信息解析具体符号和方法。只解析主模块的原始 `GoFiles` 和 `CgoFiles`。宿主判断和预览环境读取包含别名、点导入、包级初始化与函数值。动态环境键或传递读取函数需要逐处核对。

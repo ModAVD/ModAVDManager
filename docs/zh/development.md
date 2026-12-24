@@ -26,6 +26,8 @@
 | 网络与维护 | `download`、`components`、`update`、`report` | 分片/断点续传下载器、Google 组件与商店/KernelSU 管理、ModAVD 整包更新与交接、配置摘要与问题包收集。 |
 | 接口与工具 | `cli`、`mcp`、`ui`、`i18n`、`tools`、`testutil` | CLI 调度、MCP 双协议服务、HTTP API 与嵌入式前端（`internal/ui/web/`）、国际化翻译表、打包工具（`mkzip`）。 |
 
+维护 `internal/emu` 时，先查[功能包索引](../../internal/emu/README.md)和[根包入口](../../internal/emu/ROOT_FILES.md)。可独立验证的行为和测试放在对应功能包，Manager 负责实例、锁和跨包调用。新增或移动文件后按[目录维护流程](../../.AGENT/skills/maintain-emu-layout/SKILL.md)核对索引和依赖。
+
 ## 构建
 
 ### Windows x64（`build.ps1`）

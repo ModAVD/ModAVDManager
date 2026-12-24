@@ -9,44 +9,13 @@ import (
 	"time"
 
 	"modavd/internal/adb"
-	"modavd/internal/displayproto"
-	"modavd/internal/engine"
-	"modavd/internal/errs"
+	emuboot "modavd/internal/emu/boot"
+	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/host"
 	"modavd/internal/macos"
 	"modavd/internal/root"
 	"modavd/internal/windowrec"
 )
-
-func windowReason(err error) string {
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return errs.Timeout
-	case errors.Is(err, context.Canceled):
-		return errs.Canceled
-	}
-	for _, e := range []error{macos.ErrDisplayBinding, macos.ErrDisplayPeer, macos.ErrDisplayPath, macos.ErrDisplayLength, macos.ErrStaleSession} {
-		if errors.Is(err, e) {
-			return e.Error()
-		}
-	}
-	return macos.ErrDisplayControl.Error()
-}
-
-func windowFailure(err error) error {
-	reason := windowReason(err)
-	switch reason {
-	case errs.Timeout:
-		return errs.Wrap(errs.Timeout, err, "等待 macOS 独立窗口响应超时")
-	case errs.Canceled:
-		return errs.Wrap(errs.Canceled, err, "已取消")
-	}
-	return errs.WithDetail(errs.New(errs.LaunchFailed, "未能确认 macOS 独立窗口，请检查窗口程序和本地签名配置"), errs.Reason, reason)
-}
-
-func displayUnavailable() error {
-	return errs.WithDetail(errs.New(errs.Unsupported, "未绑定 NextDisplay.app 或签名校验失败，请检查窗口程序和本地签名配置"), errs.Reason, macos.ErrDisplayBinding.Error())
-}
 
 func (m *Manager) readNextDisplay(i int) (windowRecord, bool) {
 	data, err := macos.ReadWindowRecord(windowrec.Path(m.Root, i))
@@ -58,14 +27,6 @@ func (m *Manager) readNextDisplay(i int) (windowRecord, bool) {
 
 func displayProcess(rec windowRecord) host.Process {
 	return host.Process{PID: rec.PID, Created: rec.Created}
-}
-
-func displayMatches(rec windowRecord, l root.NextLease) bool {
-	return rec.Protocol == displayproto.Version && rec.Engine == string(engine.Next) &&
-		rec.LaunchID == l.LaunchID && rec.BootID == l.BootID && isUUID(rec.BootID) &&
-		rec.QemuPID == l.QEMU.PID && rec.QemuCreated == l.QEMU.Created &&
-		rec.PID != 0 && rec.Created != 0 && rec.GrantRequestID != "" && rec.WindowSessionID != "" &&
-		(rec.State == "pending" || rec.State == "granted" || rec.State == "active")
 }
 
 func displayCommand(ctx context.Context, d macos.Display, rec windowRecord, command string, offer *macos.DisplayOffer) (string, error) {
@@ -81,77 +42,9 @@ func displayCommand(ctx context.Context, d macos.Display, rec windowRecord, comm
 	return state, err
 }
 
-// A lost reply is not a failed transaction. Ask the same holder, even
-// across CLI restarts. Only the original caller can send Attach. Commit
-// is repeatable with its recorded grant request, never new credentials.
-type displayGrant struct {
-	call    func(string) (string, error)
-	publish func(string) error
-}
-
-func (g displayGrant) run(ctx context.Context, fresh bool, phase, reveal string) error {
-	cmd := "Status"
-	if fresh {
-		cmd = "Attach"
-	}
-	commits, failures := 0, 0
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		state, err := g.call(cmd)
-		if done := ctx.Err(); done != nil {
-			return done
-		}
-		if err != nil {
-			failures++
-			if errors.Is(err, macos.ErrStaleSession) || errors.Is(err, macos.ErrDisplayPeer) || failures >= 3 {
-				return err
-			}
-		} else {
-			failures = 0
-			switch state {
-			case "Active":
-				if phase == "pending" {
-					return macos.ErrStaleSession
-				}
-				if !fresh && commits == 0 {
-					active, err := g.call(reveal)
-					if err != nil {
-						return err
-					}
-					if active != "Active" {
-						return macos.ErrDisplayControl
-					}
-				}
-				return g.publish("active")
-			case "Ready":
-				if phase == "active" || commits >= 2 {
-					return macos.ErrDisplayControl
-				}
-				if err := g.publish("granted"); err != nil {
-					return err
-				}
-				phase, cmd = "granted", "Commit"
-				commits++
-				continue
-			case "Preparing":
-				// Healthy preparation uses the operation deadline, not a
-				// retry count. A lost receipt always reconciles via Status.
-			default:
-				return macos.ErrDisplayControl
-			}
-		}
-		cmd = "Status"
-		if !sleepOrDone(ctx, 100*time.Millisecond) {
-			return ctx.Err()
-		}
-	}
-}
-
 func (m *Manager) displayLease(i int, q host.Process) (root.NextLease, bool) {
 	l, err := m.Root.ReadNextLease(i)
-	return l, err == nil && l.Phase == "ready" && isUUID(l.BootID) && l.QEMU == nextProcess(q)
+	return l, err == nil && l.Phase == "ready" && isUUID(l.BootID) && l.QEMU == emuboot.NextProcess(q)
 }
 
 // The caller holds the start lock throughout the handoff. The window lock
@@ -164,7 +57,7 @@ func (m *Manager) displayHolder(l root.NextLease) (windowRecord, error) {
 	}
 	if rec, ok := m.readNextDisplay(i); ok {
 		if displayProcess(rec).Alive() {
-			if !displayMatches(rec, l) {
+			if !emuwindow.DisplayMatches(rec, l) {
 				return windowRecord{}, macos.ErrStaleSession
 			}
 			return rec, nil
@@ -192,7 +85,7 @@ type launchDisplay func(context.Context, string) (host.Process, func(bool), erro
 
 // Only a matching lease identifies the files of a dead window.
 func retireDisplay(rec windowRecord, l root.NextLease) {
-	if displayMatches(rec, l) {
+	if emuwindow.DisplayMatches(rec, l) {
 		macos.RetireDisplay(displayProcess(rec), host.Process{PID: l.QEMU.PID, Created: l.QEMU.Created}, rec.Rendezvous)
 	}
 }
@@ -207,7 +100,7 @@ func (m *Manager) reserveDisplay(ctx context.Context, l root.NextLease, session 
 		return r, err
 	}
 	if id, err := guest.GuestID(ctx); err != nil || id != l.BootID {
-		return r, nextLeaseBusy(l.Instance)
+		return r, emuboot.NextLeaseBusy(l.Instance)
 	}
 	stream, err := guest.Heartbeat(ctx, l.BootID)
 	if err != nil {
@@ -236,9 +129,7 @@ func (m *Manager) reserveDisplay(ctx context.Context, l root.NextLease, session 
 	if m.stopping(l.Instance) {
 		return r, macos.ErrStaleSession
 	}
-	r.rec = windowRecord{Engine: string(engine.Next), Protocol: displayproto.Version,
-		QemuPID: l.QEMU.PID, QemuCreated: l.QEMU.Created, LaunchID: l.LaunchID, BootID: l.BootID,
-		Rendezvous: macos.DisplayID()[:16], WindowSessionID: macos.DisplayID(), GrantRequestID: macos.DisplayID(), State: "pending"}
+	r.rec = emuwindow.PendingDisplay(l)
 	var p host.Process
 	p, r.release, err = launch(ctx, r.rec.Rendezvous)
 	if err != nil {
@@ -313,10 +204,10 @@ func (m *Manager) openNextDisplay(ctx context.Context, i int, q host.Process, d 
 	var none host.Process
 	l, ok := m.displayLease(i, q)
 	if !ok {
-		return none, nextLeaseBusy(i)
+		return none, emuboot.NextLeaseBusy(i)
 	}
 	if _, verified := adb.NextRuntimeOf(m.Root, q, i); !verified {
-		return none, nextLeaseBusy(i)
+		return none, emuboot.NextLeaseBusy(i)
 	}
 
 	r, err := m.reserveDisplay(ctx, l, func() (displayGuest, error) {
@@ -324,25 +215,25 @@ func (m *Manager) openNextDisplay(ctx context.Context, i int, q host.Process, d 
 	}, d.Launch)
 	if err != nil {
 		if ctx.Err() != nil {
-			return none, windowFailure(ctx.Err())
+			return none, emuwindow.DisplayFailure(ctx.Err())
 		}
 		if reveal == "Reveal" && errors.Is(err, macos.ErrDisplayBinding) {
-			return none, displayUnavailable()
+			return none, emuwindow.DisplayUnavailable()
 		}
 		if r.offer == nil && !errors.Is(err, macos.ErrStaleSession) {
 			return none, err
 		}
-		return none, windowFailure(err)
+		return none, emuwindow.DisplayFailure(err)
 	}
 	defer m.releaseDisplay(i, r)
 	// A new window was checked at launch. For show on a live holder
 	// verify the same binding here, before sending any command.
 	if reveal == "Reveal" && r.offer == nil && !d.Valid() {
-		return none, displayUnavailable()
+		return none, emuwindow.DisplayUnavailable()
 	}
 	rec := r.rec
-	grant := displayGrant{
-		call: func(cmd string) (string, error) {
+	grant := emuwindow.DisplayGrant{
+		Call: func(cmd string) (string, error) {
 			if !m.currentDisplay(l, rec) {
 				return "", macos.ErrStaleSession
 			}
@@ -351,7 +242,7 @@ func (m *Manager) openNextDisplay(ctx context.Context, i int, q host.Process, d 
 			}
 			return displayCommand(ctx, d, rec, cmd, nil)
 		},
-		publish: func(state string) error {
+		Publish: func(state string) error {
 			lock, err := m.lock(ctx, i, "window", 2*time.Second, "正在打开窗口")
 			if err != nil {
 				return err
@@ -375,8 +266,8 @@ func (m *Manager) openNextDisplay(ctx context.Context, i int, q host.Process, d 
 			return nil
 		},
 	}
-	if err = grant.run(ctx, r.offer != nil, rec.State, reveal); err != nil {
-		return none, windowFailure(err)
+	if err = grant.Run(ctx, r.offer != nil, rec.State, reveal); err != nil {
+		return none, emuwindow.DisplayFailure(err)
 	}
 	return displayProcess(rec), nil
 }
@@ -387,7 +278,7 @@ func (m *Manager) nextDisplayTarget(i int, q host.Process) (host.Process, bool, 
 		return host.Process{}, false, true
 	}
 	l, ok := m.displayLease(i, q)
-	if !ok || !displayMatches(rec, l) || rec.State == "pending" {
+	if !ok || !emuwindow.DisplayMatches(rec, l) || rec.State == "pending" {
 		return host.Process{}, false, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -403,7 +294,7 @@ func (m *Manager) nextDisplayTarget(i int, q host.Process) (host.Process, bool, 
 // A missing or unreachable display must never bypass guest sync.
 func (m *Manager) revokeNextDisplay(ctx context.Context, l root.NextLease) {
 	if _, err := m.endNextDisplay(ctx, l, "Revoke", nil); err != nil {
-		m.Log.Warnf("实例 %d 未能确认独立窗口撤权（%s），将继续核验并同步客体数据", l.Instance, windowReason(err))
+		m.Log.Warnf("实例 %d 未能确认独立窗口撤权（%s），将继续核验并同步客体数据", l.Instance, emuwindow.DisplayReason(err))
 	}
 }
 
@@ -413,7 +304,7 @@ func (m *Manager) revokeNextDisplay(ctx context.Context, l root.NextLease) {
 // Use only the remaining time to reacquire it for cleanup.
 func (m *Manager) retireExitedDisplay(ctx context.Context, l root.NextLease) {
 	rec, ok := m.readNextDisplay(l.Instance)
-	if !ok || !displayMatches(rec, l) {
+	if !ok || !emuwindow.DisplayMatches(rec, l) {
 		return
 	}
 	wait, cancel := context.WithTimeout(ctx, time.Second)
@@ -457,7 +348,7 @@ func (m *Manager) endNextDisplay(ctx context.Context, l root.NextLease, cmd stri
 	}
 	defer lock.Unlock()
 	rec, ok := m.readNextDisplay(i)
-	if !ok || !displayMatches(rec, l) {
+	if !ok || !emuwindow.DisplayMatches(rec, l) {
 		return false, nil
 	}
 	if current, err := m.Root.ReadNextLease(i); err != nil || current != l {
@@ -504,7 +395,7 @@ func (m *Manager) endNextDisplay(ctx context.Context, l root.NextLease, cmd stri
 func (m *Manager) nextDisplayVisible(ctx context.Context, i int, cmd string) (*WindowResult, error) {
 	d, err := macos.DisplayBinding()
 	if err != nil || cmd != "Reveal" && !d.Valid() {
-		return nil, displayUnavailable()
+		return nil, emuwindow.DisplayUnavailable()
 	}
 	if _, err := m.instance(i); err != nil {
 		return nil, err
@@ -518,7 +409,7 @@ func (m *Manager) nextDisplayVisible(ctx context.Context, i int, cmd string) (*W
 	q, ok, err := m.qemuOf(i)
 	if err != nil || !ok {
 		if err == nil && res.Visible && !d.Valid() {
-			return nil, displayUnavailable()
+			return nil, emuwindow.DisplayUnavailable()
 		}
 		return res, err
 	}
@@ -527,7 +418,7 @@ func (m *Manager) nextDisplayVisible(ctx context.Context, i int, cmd string) (*W
 		// remains independent and can revoke even a pending attachment.
 		lock, err := m.lock(ctx, i, "start", startLockWait, "正在打开窗口")
 		if err != nil {
-			return nil, windowFailure(err)
+			return nil, emuwindow.DisplayFailure(err)
 		}
 		defer lock.Unlock()
 		if _, err = m.openNextDisplay(ctx, i, q, d, cmd); err != nil {
@@ -537,11 +428,11 @@ func (m *Manager) nextDisplayVisible(ctx context.Context, i int, cmd string) (*W
 	} else {
 		l, ok := m.displayLease(i, q)
 		if !ok {
-			return nil, nextLeaseBusy(i)
+			return nil, emuboot.NextLeaseBusy(i)
 		}
 		had, err := m.endNextDisplay(ctx, l, cmd, &d)
 		if err != nil {
-			return nil, windowFailure(err)
+			return nil, emuwindow.DisplayFailure(err)
 		}
 		if had {
 			res.Detached = cmd == "Detach"

@@ -1,0 +1,525 @@
+package ksu
+
+// The ARM64 translator of a Windows Next Google Play instance: Digitalis by
+// default, Google's own whenever Digitalis cannot be used.
+//
+// The host decides before each launch (PlanTranslator) and asks for Digitalis
+// with a kernel argument naming the component. The guest module does nothing
+// without it, so going back needs no change in the guest. After the boot,
+// SetupTranslator checks what zygote really runs, stages the module when it is
+// not there yet and records why a boot fell back.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"modavd/internal/avd"
+	"modavd/internal/emu/contract"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
+	"modavd/internal/instsettings"
+	"modavd/internal/kernelsu"
+)
+
+const (
+	translatorGoogle    = "google"
+	translatorDigitalis = "digitalis"
+	translatorBridge    = "execution_bridge"
+	translatorUnknown   = "unknown"
+)
+
+// Reasons in TranslatorStatus.Reason and in the failure record.
+const (
+	whyMissing     = "component_missing" // this package has no Digitalis at all
+	whyInvalid     = "component_invalid"
+	whyKernelSUOff = "kernelsu_off"
+	whySetting     = "setting_invalid"
+	whyBridge      = "execution_bridge"
+	whyPending     = "next_boot" // staged, takes effect on the next cold boot
+	whyInstall     = "install_failed"
+	whyInterrupted = "boot_unfinished"
+	whyMount       = "mount_failed"
+	whyImage       = "image_unsupported"
+	whyVerify      = "verify_failed"
+	whyConflict    = "conflict"
+	whyDisabled    = "module_disabled"
+	whyUnconfirmed = "unconfirmed"
+)
+
+func translatorReasonText(reason string) string {
+	switch reason {
+	case whyMissing:
+		return "整包没有带 Digitalis 组件"
+	case whyInvalid:
+		return "Digitalis 组件缺文件或校验不对"
+	case whyKernelSUOff:
+		return "next_kernelsu 已关闭"
+	case whySetting:
+		return "modavd.toml 里的 next_translator 读不出"
+	case whyBridge:
+		return "实例装了执行桥"
+	case whyPending:
+		return "下次冷启动换成 Digitalis"
+	case whyInstall:
+		return "Digitalis 模块没装上"
+	case whyInterrupted:
+		return "上次用 Digitalis 没有开完机"
+	case whyMount:
+		return "Digitalis 没挂上"
+	case whyImage:
+		return "Digitalis 不支持当前系统镜像"
+	case whyVerify:
+		return "开机后没核对到 Digitalis"
+	case whyConflict:
+		return "Digitalis 和其它模块冲突"
+	case whyDisabled:
+		return "Digitalis 模块被停用"
+	case whyUnconfirmed:
+		return "没能核对转译层"
+	}
+	return "原因未知"
+}
+
+// TranslatorStatus is what the last cold boot ran ARM64 code with.
+type TranslatorStatus struct {
+	Actual   string `json:"actual"` // google, digitalis, execution_bridge or unknown
+	Version  string `json:"version,omitempty"`
+	Fallback bool   `json:"fallback"`         // Digitalis was wanted and Google ran
+	Reason   string `json:"reason,omitempty"` // why it is not (or not yet) Digitalis
+	Detail   string `json:"detail,omitempty"` // the guest hook's own words for the step that failed
+}
+
+// Text is the status in one line for people.
+func (s TranslatorStatus) Text() string {
+	name := map[string]string{translatorGoogle: "Google", translatorDigitalis: "Digitalis", translatorBridge: "执行桥"}[s.Actual]
+	if name == "" {
+		name = "未知"
+	}
+	if s.Version != "" {
+		name += " " + s.Version
+	}
+	switch {
+	case s.Reason == "" || s.Actual == translatorBridge:
+		return name
+	case s.Fallback:
+		return fmt.Sprintf("%s（已退回：%s）", name, s.why())
+	}
+	return fmt.Sprintf("%s（%s）", name, s.why())
+}
+
+func (s TranslatorStatus) why() string {
+	text := translatorReasonText(s.Reason)
+	if s.Detail != "" {
+		text += " [" + s.Detail + "]"
+	}
+	return text
+}
+
+// translatorFailure keeps one component from being tried again on every boot.
+// Another component, or setting the translator again, ends it.
+type translatorFailure struct {
+	Component string `json:"component"`
+	Reason    string `json:"reason"`
+	Detail    string `json:"detail,omitempty"`
+	At        string `json:"at,omitempty"`
+}
+
+// translatorState is kept beside the data disk: a clone carries the guest
+// module and this record together.
+type translatorState struct {
+	TranslatorStatus
+	Failed *translatorFailure `json:"failed,omitempty"`
+	// Module and Stages count the cold boots that staged the same module without it ever becoming active.
+	Module string `json:"module,omitempty"`
+	Stages int    `json:"stages,omitempty"`
+}
+
+const (
+	translatorStateName = "modavd-translator.json"
+	translatorMaxStages = 3
+)
+
+var errTranslatorStages = errors.New("the Digitalis module was staged repeatedly without becoming active")
+
+func WindowsTranslator(in *avd.Instance) bool {
+	rt := in.Engine.Runtime()
+	return rt.Process == engine.WindowsNextProcess && rt.Setup == engine.SetupModules && in.NextPlay()
+}
+
+func readTranslatorState(dir string) translatorState {
+	none := translatorState{TranslatorStatus: TranslatorStatus{Actual: translatorUnknown}}
+	f, err := os.Open(filepath.Join(dir, translatorStateName))
+	if err != nil {
+		return none
+	}
+	defer f.Close()
+	var s translatorState
+	data, err := io.ReadAll(io.LimitReader(f, 8<<10))
+	if err != nil || json.Unmarshal(data, &s) != nil {
+		return none
+	}
+	switch s.Actual {
+	case translatorGoogle, translatorDigitalis, translatorBridge:
+	default:
+		s.Actual = translatorUnknown
+	}
+	// These go into problem reports: nothing but our own short words.
+	s.Version, s.Reason, s.Detail = translatorWord(s.Version), translatorWord(s.Reason), translatorWord(s.Detail)
+	return s
+}
+
+func translatorWord(s string) string {
+	if len(s) > 80 || strings.ContainsFunc(s, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune(" ._-/", c))
+	}) {
+		return ""
+	}
+	return s
+}
+
+// LastTranslatorStatus is the status recorded in instance directory dir.
+func LastTranslatorStatus(dir string) *TranslatorStatus {
+	s := readTranslatorState(dir).TranslatorStatus
+	return &s
+}
+
+func (m Service) editTranslatorState(in *avd.Instance, edit func(*translatorState)) error {
+	s := readTranslatorState(in.Dir)
+	edit(&s)
+	data, err := json.Marshal(s)
+	if err == nil {
+		err = contract.WriteFileReplace(filepath.Join(in.Dir, translatorStateName), append(data, '\n'), fmt.Sprint(os.Getpid()))
+	}
+	if err != nil {
+		m.Log.Warnf("实例 %d 的转译层记录写不进去：%v", in.Index, err)
+	}
+	return err
+}
+
+func (m Service) saveTranslatorStatus(in *avd.Instance, status TranslatorStatus) {
+	_ = m.editTranslatorState(in, func(s *translatorState) { s.TranslatorStatus = status })
+}
+
+// TranslatorSetting is the choice written in modavd.toml.
+func TranslatorSetting(s instsettings.Settings) string {
+	if s.Source(instsettings.KeyNextTranslator) == instsettings.Auto {
+		return instsettings.AutoValue
+	}
+	return s.NextTranslator
+}
+
+// SetNextTranslator requires the start lock. It edits modavd.toml in place. Choosing again, auto included,
+// also gives a component that failed on this instance another try.
+func (m Service) SetNextTranslator(in *avd.Instance, value string) error {
+	path := instsettings.Path(in.Dir)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		data = instsettings.Template(in.Engine)
+	} else if err != nil {
+		return err
+	}
+	updated, err := instsettings.WithNextTranslator(data, value)
+	if err != nil {
+		return errs.Wrap(errs.InvalidArgument, err, err.Error())
+	}
+	if err := contract.WriteFileReplace(path, updated, fmt.Sprint(os.Getpid())); err != nil {
+		return err
+	}
+	if s := readTranslatorState(in.Dir); s.Failed != nil || s.Stages != 0 {
+		return m.editTranslatorState(in, func(s *translatorState) { s.Failed, s.Module, s.Stages = nil, "", 0 })
+	}
+	return nil
+}
+
+// TranslatorPlan is this start's choice, made before the launch.
+type TranslatorPlan struct {
+	component *PlayDigitalis   // non-nil: this boot asks for Digitalis
+	explicit  bool             // next_translator = "digitalis" is written out
+	status    TranslatorStatus // without a component: why it is Google
+	warning   string           // said once the instance is up
+	Err       error            // an explicit choice that cannot be met; stops a launch, never an adoption
+}
+
+// Digest is the boot argument for Digitalis, empty when the guest should keep its current translator.
+func (t *TranslatorPlan) Digest() string {
+	if t == nil || t.component == nil {
+		return ""
+	}
+	return t.component.Digest
+}
+
+const translatorAdvice = "把转译层改成 google 后冷启动，或重新完整解压 ModAVD 发布包"
+
+// PlanTranslator chooses for this start; nil when the instance has no choice.
+// bridged: the execution bridge is installed, being changed or waiting for
+// recovery, which all keep the instance as it is. google: a restart away from
+// a Digitalis boot that did not check out. The plan leaves the Google table
+// patch intact in case the guest falls back.
+func (m Service) PlanTranslator(in *avd.Instance, s *instsettings.Settings, bridged, google bool) *TranslatorPlan {
+	if !WindowsTranslator(in) {
+		return nil
+	}
+	return m.planPlayTranslator(in, s, bridged, google)
+}
+
+func (m Service) planPlayTranslator(in *avd.Instance, s *instsettings.Settings, bridged, google bool) *TranslatorPlan {
+	i := in.Index
+	t := &TranslatorPlan{status: TranslatorStatus{Actual: translatorGoogle}}
+	pinned := s.Source(instsettings.KeyNextTranslator) != instsettings.Auto
+	if pinned && s.NextTranslator == translatorGoogle {
+		return t
+	}
+	t.explicit = pinned
+	back := func(reason, detail string, fallback bool) *TranslatorPlan {
+		t.status.Reason, t.status.Detail, t.status.Fallback = reason, detail, fallback
+		return t
+	}
+	switch {
+	case bridged:
+		if t.explicit {
+			t.warning = fmt.Sprintf("实例 %d 装了执行桥，继续用执行桥；卸载执行桥后才会用 Digitalis", i)
+		}
+		return back(whyBridge, "", false)
+	case s.Unreadable() || s.Invalid(instsettings.KeyNextTranslator):
+		// Perhaps a mistyped "google": never switch somebody who tried to choose.
+		return back(whySetting, "", false)
+	case s.NextKernelSU == "off":
+		if t.explicit {
+			t.warning = fmt.Sprintf("实例 %d 本次使用 Google 转译：Digitalis 需要 KernelSU，请将 next_kernelsu 改为 on 或 auto", i)
+		}
+		return back(whyKernelSUOff, "", t.explicit)
+	}
+	component, err := LoadPlayDigitalis(PlayDigitalisDir(m.Root.EngineEmulatorDir()), WindowsDigitalis)
+	if err != nil {
+		reason := whyInvalid
+		if errors.Is(err, ErrNoDigitalis) {
+			reason = whyMissing
+		}
+		if t.explicit {
+			t.Err = errs.Wrap(errs.NotReady, err, fmt.Sprintf("实例 %d 不能使用 Digitalis：%s", i, translatorReasonText(reason))).
+				WithAdvice(translatorAdvice)
+		} else if reason == whyInvalid {
+			t.warning = fmt.Sprintf("实例 %d 本次使用 Google 转译：%s（%v）", i, translatorReasonText(reason), err)
+		}
+		return back(reason, "", t.explicit || reason == whyInvalid)
+	}
+	failed := readTranslatorState(in.Dir).Failed
+	known := failed != nil && failed.Component == component.Digest
+	switch {
+	case google && !known:
+		return back(whyVerify, "", true)
+	case google || known && !t.explicit:
+		return back(translatorWord(failed.Reason), translatorWord(failed.Detail), true)
+	}
+	t.component = component
+	return t
+}
+
+// TranslatorLaunched drops the previous boot's answer: until this one is
+// checked nobody knows what it runs.
+func (m Service) TranslatorLaunched(in *avd.Instance, t *TranslatorPlan) {
+	if t != nil {
+		m.saveTranslatorStatus(in, TranslatorStatus{Actual: translatorUnknown})
+	}
+}
+
+// TranslatorBoot tells the start operation whether a cold restart is needed.
+type TranslatorBoot struct {
+	Restart, Fallback bool // Fallback switches back to Google on restart.
+	TraceReason       string
+}
+
+type TranslatorSetup struct {
+	Launched, Restarting bool
+	ProbeRetry           time.Duration
+}
+
+// SetupTranslator checks a boot that asked for Digitalis. restarting: the
+// KernelSU setup restarts anyway, so a freshly staged module costs no boot of
+// its own. On the default path it never fails the start.
+func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *TranslatorPlan, setup TranslatorSetup, prog ProgressSink) (TranslatorBoot, error) {
+	var boot TranslatorBoot
+	if t == nil || t.component == nil {
+		return boot, nil
+	}
+	i, d := in.Index, t.component
+	trace := m.traceOf(ctx)
+	g := m.linkerIO(ctx, in).GuestIO
+	check := traceBegin(trace, "translator-check")
+	state, err := d.Probe(g)
+	if err != nil || state.Selected() && !state.Active {
+		// adb may have hiccuped, or zygote was not up yet: look again before judging the component.
+		select {
+		case <-ctx.Done():
+		case <-time.After(setup.ProbeRetry):
+		}
+		state, err = d.Probe(g)
+	}
+	check.Finish(err)
+	if cerr := contract.CtxErr(ctx); cerr != nil {
+		return boot, cerr
+	}
+	if err != nil {
+		m.saveTranslatorStatus(in, TranslatorStatus{Actual: translatorUnknown, Reason: whyUnconfirmed})
+		m.Log.Warnf("实例 %d 没能核对转译层，下次开机再核对：%v", i, err)
+		return boot, nil
+	}
+	launched := setup.Launched
+	status := TranslatorStatus{Actual: translatorGoogle}
+	if state.Selected() {
+		status.Actual, status.Version = translatorDigitalis, d.Version
+	}
+
+	// fail ends this boot's attempt. sticky: this component is not tried again by itself.
+	fail := func(reason, detail string, sticky bool) (TranslatorBoot, error) {
+		status.Reason, status.Detail, status.Fallback = reason, translatorWord(detail), status.Actual == translatorGoogle
+		// Going back needs a cold boot only when Digitalis is what runs.
+		leave := state.Selected() && launched && !t.explicit
+		recorded := m.editTranslatorState(in, func(s *translatorState) {
+			s.TranslatorStatus = status
+			if sticky && !t.explicit {
+				s.Failed = &translatorFailure{Component: d.Digest, Reason: reason, Detail: status.Detail, At: time.Now().Format(time.RFC3339)}
+			}
+		}) == nil
+		// The guest's own marker is the only guard left when the record could not be written.
+		if state.Starting && (recorded || t.explicit) {
+			ClearStarting(g)
+		}
+		if t.explicit {
+			return boot, errs.Newf(errs.LaunchFailed, "实例 %d 未能使用 Digitalis：%s", i, status.why()).WithAdvice(translatorAdvice)
+		}
+		switch {
+		case leave:
+			boot = TranslatorBoot{Restart: true, Fallback: true, TraceReason: "translator-fallback"}
+			m.Log.Warnf("实例 %d：%s，重启后改用 Google 转译；这份组件不再自动重试", i, status.why())
+		case state.Selected():
+			m.Log.Warnf("实例 %d：%s，下次冷启动改用 Google 转译；这份组件不再自动重试", i, status.why())
+		case sticky:
+			m.Log.Warnf("实例 %d 改用 Google 转译：%s；这份组件不再自动重试", i, status.why())
+		default:
+			m.Log.Warnf("实例 %d 本次使用 Google 转译：%s", i, status.why())
+		}
+		return boot, nil
+	}
+
+	// stage puts the module in place for the next cold boot, a few times at most when it never gets there.
+	stage := func() error {
+		if state.Staged || !launched {
+			return nil
+		}
+		id := d.ID()
+		before := readTranslatorState(in.Dir)
+		if before.Module != id {
+			before.Stages = 0
+		}
+		if before.Stages >= translatorMaxStages {
+			return errTranslatorStages
+		}
+		_ = m.editTranslatorState(in, func(s *translatorState) { s.Module, s.Stages = id, before.Stages+1 })
+		prog.NeedReady()
+		prog.Emit("ksu-install", fmt.Sprintf("实例 %d：安装 Digitalis 转译层", i), 620)
+		var daemon []byte
+		var err error
+		if !state.Root {
+			// The first boot of a new instance may not have KernelSU's own su yet.
+			var profile kernelsu.Profile
+			var dir string
+			if profile, dir, err = m.NextKernelSU(); err == nil {
+				daemon, err = profile.ReadVerified(dir, "ksud")
+			}
+		}
+		if err == nil {
+			err = d.Install(g, daemon, trace)
+		}
+		if cerr := contract.CtxErr(ctx); cerr != nil {
+			return cerr
+		}
+		if err != nil {
+			m.Log.Warnf("实例 %d 安装 Digitalis 转译层失败：%v", i, err)
+		}
+		return err
+	}
+	word, detail, _ := strings.Cut(state.Result, " ")
+	switch {
+	case state.Disabled:
+		return fail(whyDisabled, "", false)
+	case state.Active:
+		// A manager update may bring new scripts for the same component.
+		if !state.Current {
+			_ = stage() // said there; this boot is fine as it is
+			if err := contract.CtxErr(ctx); err != nil {
+				return boot, err
+			}
+		} else if state.Starting {
+			ClearStarting(g)
+		}
+		_ = m.editTranslatorState(in, func(s *translatorState) {
+			s.TranslatorStatus, s.Failed = status, nil
+			if state.Current {
+				s.Module, s.Stages = "", 0
+			}
+		})
+		m.Log.Infof("实例 %d 的转译层：%s", i, status.Text())
+		return boot, nil
+	case state.Selected():
+		return fail(whyVerify, "", true)
+	case !state.Current:
+		if err := stage(); err != nil {
+			if cerr := contract.CtxErr(ctx); cerr != nil {
+				return boot, cerr
+			}
+			return fail(whyInstall, "", err == errTranslatorStages)
+		}
+		status.Reason = whyPending
+		m.saveTranslatorStatus(in, status)
+		if t.explicit && launched && !setup.Restarting {
+			boot = TranslatorBoot{Restart: true, TraceReason: "translator-switch"}
+		}
+		m.Log.Infof("实例 %d 的转译层：%s", i, status.Text())
+		return boot, nil
+	case word == "interrupted":
+		return fail(whyInterrupted, "", true)
+	case word == "conflict":
+		return fail(whyConflict, detail, false)
+	case word == "unsupported":
+		return fail(whyImage, detail, true)
+	}
+	if detail == "" && !state.Requested {
+		detail = "not requested"
+	}
+	return fail(whyMount, detail, true)
+}
+
+// RecordTranslator writes down a boot that did not ask for Digitalis, from
+// what the guest itself reports. SetupTranslator has done the others.
+func (m Service) RecordTranslator(ctx context.Context, in *avd.Instance, t *TranslatorPlan) {
+	if t == nil || t.component != nil || ctx.Err() != nil {
+		return
+	}
+	status := t.status
+	r := m.Shell(ctx, in.Index, "getprop ro.dalvik.vm.native.bridge; getprop ro.berberis.version", contract.StatusAdbTimeout)
+	entry, version, _ := strings.Cut(strings.TrimSpace(strings.ReplaceAll(r.Out, "\r\n", "\n")), "\n")
+	switch {
+	case r.Code == 0 && entry == NextShimName:
+		status = TranslatorStatus{Actual: translatorBridge}
+		if id := m.NextBridgeID(); len(id) >= 12 {
+			status.Version = id[:12]
+		}
+	case r.Code == 0 && entry == "libndk_translation.so":
+		status.Version = translatorWord(version)
+	default:
+		status = TranslatorStatus{Actual: translatorUnknown, Reason: whyUnconfirmed}
+	}
+	m.saveTranslatorStatus(in, status)
+	if t.warning != "" {
+		m.Log.Warnf("%s", t.warning)
+	}
+	m.Log.Infof("实例 %d 的转译层：%s", in.Index, status.Text())
+}

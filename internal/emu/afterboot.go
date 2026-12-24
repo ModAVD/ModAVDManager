@@ -7,15 +7,15 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/adb"
+	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostsched"
-
-	"modavd/internal/adb"
-	"modavd/internal/avd"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/guest"
 	"modavd/internal/host"
@@ -23,61 +23,10 @@ import (
 	"modavd/internal/root"
 )
 
-// allowInstallSourcesScript lets every app that asks for REQUEST_INSTALL_PACKAGES install APKs while that app op is
-// still in its default mode (`android` itself excluded), printing each package allowed this time along with its prior
-// state (`<package>(unset)` or `<package>(default)`). Modes set otherwise (toggled by the user, set on the UID, or
-// allowed at an earlier boot) are left alone; an app whose mode cannot be read or parsed is not written and counts as
-// failed. Enumeration prefers `dumpsys package perm`'s `AppOp Permissions` index (Android 17 omitted `requested
-// permissions:` from bulk `dumpsys package packages`) and falls back to `dumpsys package packages` when `AppOp
-// Permissions:` is absent. Enumeration failure exits 2; a failed app prints "failed: <package>", the rest go on, and
-// the exit code is 1. dumpsys also exits 0 when the service is missing, so finding neither permission nor package
-// headers counts as an enumeration failure.
-//
-// After a change the modes are written to /data/system/appops.xml at once (`appops write-settings`, a failure prints
-// "write-settings failed" and exits 1): system_server only writes them about 30 minutes later, and the guest Vulkan
-// fix (step 11) restarts system_server seconds after this step, so a new instance never kept them and the system
-// installer, finding the mode back at default, set it to deny on the first APK install (11-15).
-const allowInstallSourcesScript = `set -o pipefail; ` +
-	`list=$(dumpsys package perm 2>/dev/null` +
-	` | awk '/^Permissions:/ || /^  Permission \[/ { ok = 1 }` +
-	` /^AppOp Permissions:/ { appop = 1 }` +
-	` /^  AppOp Permission android\.permission\.REQUEST_INSTALL_PACKAGES:/ { req = 1; appop = 1; next }` +
-	` req && /^    [^ ]/ { if ($1 != "" && $1 != "android") print $1; next }` +
-	` req { req = 0 }` +
-	` END { if (!ok && !appop) exit 3; if (!appop) exit 4 }'` +
-	` | sort -u); rc=$?; ` +
-	`if [ $rc = 4 ]; then` +
-	` list=$(dumpsys package packages 2>/dev/null` +
-	` | awk '/^  Package \[/ { n++; p = substr($2, 2, length($2) - 2) }` +
-	` /android\.permission\.REQUEST_INSTALL_PACKAGES/ { if (p != "" && p != "android") print p }` +
-	` END { if (n == 0) exit 3 }'` +
-	` | sort -u); rc=$?;` +
-	` fi; ` +
-	`if [ $rc != 0 ]; then echo "dumpsys package failed"; exit 2; fi; ` +
-	`fail=0; changed=0; ` +
-	`for p in $list; do` +
-	` m=$(appops get "$p" REQUEST_INSTALL_PACKAGES 2>&1)` +
-	` || { echo "failed: $p"; fail=1; continue; };` +
-	` uid_def=0;` +
-	` case "$m" in` +
-	` *"Uid mode: REQUEST_INSTALL_PACKAGES: default"*) uid_def=1 ;;` +
-	` *"Uid mode: REQUEST_INSTALL_PACKAGES: "*) continue ;; esac;` +
-	` pm=$(printf '%s\n' "$m" | grep -v '^Uid mode:' | grep -v '^Default mode:' || true);` +
-	` case "$pm" in` +
-	` *"REQUEST_INSTALL_PACKAGES: default"*) prev=default ;;` +
-	` *"REQUEST_INSTALL_PACKAGES: "*) continue ;;` +
-	` *"No operations."*) prev=unset ;;` +
-	` *) if [ $uid_def = 1 ] && [ -z "$pm" ]; then prev=default; else echo "failed: $p"; fail=1; continue; fi ;; esac;` +
-	` if appops set "$p" REQUEST_INSTALL_PACKAGES allow; then echo "$p($prev)"; changed=1;` +
-	` else echo "failed: $p"; fail=1; fi;` +
-	` done; ` +
-	`if [ $changed = 1 ] && ! appops write-settings >/dev/null 2>&1; then echo "write-settings failed"; fail=1; fi; ` +
-	`exit $fail`
-
 type afterBootResult struct {
 	nextRestart     bool
 	bootTraceReason string
-	// translatorFallback: the restart goes back to the Google translator (translator.go)
+	// translatorFallback: the restart goes back to the Google translator (ksu/translator.go)
 	translatorFallback bool
 	nextServices       nextServiceExpect
 	FirstBoot          bool
@@ -277,11 +226,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 
 	// Install only on a cold boot we launched with explicit settings. Never
 	// restart an adopted VM because its settings changed while it was running.
-	if mode == setupLaunched && (launchWithProfile(inst, settings) || launchWithDigitalis(inst, settings) || launchWithLinker(inst, settings)) {
+	if stock := ksu.SelectStockModules(inst, settings); mode == setupLaunched && stock.Any() {
 		if !running || m.bootStopped(i, p) {
 			return r, errBootStopped
 		}
-		reason, err := m.prepareStockModules(ctx, inst, settings)
+		reason, err := m.ksuService().PrepareStockModules(ctx, inst, stock)
 		if err != nil {
 			return r, err
 		}
@@ -592,12 +541,12 @@ var afterBootFindQemu = (*Manager).findQemu
 var afterBootParallel = true
 
 // allowInstallSources is step 7c, on every boot of both engines: it lets every app that asks for
-// REQUEST_INSTALL_PACKAGES install APKs while its app op is still in the default mode (allowInstallSourcesScript;
+// REQUEST_INSTALL_PACKAGES install APKs while its app op is still in the default mode (guesttune.AllowInstallSourcesScript;
 // toggles the user changed stay, and every install still asks in the system installer). An emulator is no phone.
 // A failure is only a warning, as before: a slow or dropped adb shell right after boot must not fail the boot.
 func (m *Manager) allowInstallSources(ctx context.Context, i int) {
 	span := bootTiming(ctx).Begin("appops-install-sources")
-	res := m.shell(ctx, i, allowInstallSourcesScript, 0)
+	res := m.shell(ctx, i, guesttune.AllowInstallSourcesScript, 0)
 	if res.Code != 0 {
 		span.End("error")
 		m.Log.Warnf("实例 %d 放开「安装未知应用」没做完（这些来源装 APK 仍会被拦）: %s",

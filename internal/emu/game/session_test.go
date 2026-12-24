@@ -9,6 +9,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/emu/appctl"
+	"modavd/internal/errs"
 )
 
 const testBoot = "2b4af07d-7489-4087-8159-231d46caa2ac"
@@ -43,6 +44,44 @@ func TestGameWindowRequiresOneDrawnVisibleAppWindow(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := drawnWindow(tc.windows, "com.example.game"); got != tc.want {
 				t.Fatalf("drawn = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPresentInterruptsForegroundPoll(t *testing.T) {
+	for _, end := range []string{"rebooted", "stopped", "canceled"} {
+		t.Run(end, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			alive := true
+			g := Session{BootID: testBoot, Alive: func() bool { return alive }}
+			g.Shell = func(context.Context, string, time.Duration) adb.Result {
+				switch end {
+				case "stopped":
+					alive = false
+				case "rebooted":
+					cancel() // The reboot evidence must take precedence.
+					return adb.Result{Code: 75, Out: bootChanged + " ce8c4edd-1732-48fb-8084-530125ba44d8"}
+				case "canceled":
+					cancel()
+				}
+				return adb.Result{}
+			}
+			target := appctl.AppTarget{Package: "com.example.game"}
+			app, result := g.Present(ctx, target, func(launch context.Context, shell Shell) *appctl.AppLaunch {
+				shell(launch, "pm path "+target.Package, time.Second)
+				if launch.Err() == nil {
+					t.Fatal("foreground poll still running")
+				}
+				return &appctl.AppLaunch{OK: true, State: appctl.AppAlreadyRunning}
+			})
+			want := errs.LaunchFailed
+			if end == "canceled" {
+				want = errs.Canceled
+			}
+			if app.OK || app.Code != want || app.State != "" || result == nil || !result.Interrupted || result.End != end || result.Window != "unavailable" {
+				t.Fatalf("app %+v, session %+v", app, result)
 			}
 		})
 	}

@@ -12,6 +12,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/disk"
+	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/instancearchive"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -136,7 +137,7 @@ func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progre
 		if !known || k != engine.Next || in.Config.Value("abi.type") != spec.GuestABI || !in.NextPlay() || in.Config.Value("target") != spec.TargetAPI || !strings.EqualFold(filepath.Clean(in.Config.Value("image.sysdir.1")), filepath.Clean(spec.ImageSysdir)) {
 			return nil, empty, errs.New(errs.Unsupported, "只支持导出使用原版 Google Play 镜像的新引擎实例")
 		}
-		mode, e := dataEncryptionMode(meta)
+		mode, e := hostlaunch.DataEncryptionMode(meta)
 		if e != nil {
 			return nil, empty, e
 		}

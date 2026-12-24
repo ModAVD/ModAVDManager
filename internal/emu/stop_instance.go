@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -64,7 +65,7 @@ func (m *Manager) unregisteredLauncherOf(i int) (host.Process, bool) {
 func (m *Manager) unregisteredLauncher(i int) error {
 	p, ok := m.unregisteredLauncherOf(i)
 	if !ok && engine.Next.Runtime().Process == engine.DarwinNextProcess {
-		return nextVacantUnderStop(m.Root, i)
+		return emuboot.NextVacantUnderStop(m.Root, i)
 	}
 	if !ok {
 		return nil

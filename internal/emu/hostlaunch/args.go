@@ -2,6 +2,10 @@ package hostlaunch
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
 	"modavd/internal/avd"
 	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/contract"
@@ -9,9 +13,15 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
-	"strconv"
-	"strings"
 )
+
+// InsertLauncherArgs keeps emulator flags ahead of the QEMU argument boundary.
+func InsertLauncherArgs(args []string, extra ...string) []string {
+	if at := slices.Index(args, "-qemu"); at >= 0 {
+		return slices.Insert(args, at, extra...)
+	}
+	return append(args, extra...)
+}
 
 const balloonDevice = "virtio-balloon-pci,free-page-reporting=on"
 

@@ -41,14 +41,14 @@ internal/root/root.go	Root.installedClassicVersion	root.CurrentPlatform	1	1	1
 internal/root/root.go	resolve	root.CurrentPlatform	1	1	1
 
 [N2] Existing host-specific disk, overlay and file handling.
-internal/emu/data_encryption.go	var.dataEncryptionPlatformWindows	root.CurrentPlatform	1	1	1
+internal/emu/hostlaunch/data_encryption.go	var.dataEncryptionPlatformWindows	root.CurrentPlatform	1	1	1
 internal/emu/disk/autotrim.go	Service.TryAutoTrim	root.CurrentPlatform	1	1	1
 internal/emu/disk/disk.go	RequireCompactFS	root.CurrentPlatform	1	1	1
 internal/emu/disk/disk.go	Service.rewriteDataDisk	root.CurrentPlatform	1	1	1
 internal/emu/disk/dldisk.go	Service.SetupDownloadDisk	root.CurrentPlatform	1	1	1
 internal/emu/instance_delete.go	Manager.Delete	root.CurrentPlatform	1	1	1
 internal/emu/instance_delete.go	Manager.removeInstanceFile	root.CurrentPlatform	1	1	1
-internal/emu/launch_backing.go	Manager.prepareKeyOverlay	root.CurrentPlatform	1	1	1
+internal/emu/disk/launch_backing.go	Service.PrepareKeyOverlay	root.CurrentPlatform	1	1	1
 
 [N2] Existing upload handlers own temporary import files and cleanup.
 internal/ui/install.go	cleanUploads	os.RemoveAll	1	1	1
@@ -197,7 +197,7 @@ internal/emu/regional/regional.go	Service.ApplyZoneOnce	root.CurrentPlatform	1	1
 internal/emu/regional/regional.go	Service.Launch	root.CurrentPlatform	1	1	1
 internal/emu/regional/regional.go	Service.NewSettings	root.CurrentPlatform	1	1	1
 internal/emu/regional/regional.go	Service.Read	root.CurrentPlatform	1	1	1
-internal/emu/stock_profile.go	Manager.deviceProfilesAvailable	os.Getenv(dynamic)	1	1	1
+internal/emu/instance_update.go	Manager.deviceProfilesAvailable	os.Getenv(dynamic)	1	1	1
 
 [N3] Instance file transactions update and remove metadata under the existing root lock.
 internal/avd/avd.go	Create	root.Root.EditInstanceMeta	1	1	1

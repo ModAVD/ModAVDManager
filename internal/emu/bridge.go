@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	emuboot "modavd/internal/emu/boot"
-	emubridge "modavd/internal/emu/bridge"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,7 +12,10 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
+	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -335,9 +336,8 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 	if err := m.waitQemuGone(ctx, i); err != nil {
 		return nil, err
 	}
-	switch opt.bootTraceReason {
-	case profileRestartReason, digitalisRestartReason, linkerRestartReason:
-		if err := waitProfilePorts(ctx, m.Root.Ports().Console(i), host.BusyPorts); err != nil {
+	if ksu.IsStockRestart(opt.bootTraceReason) {
+		if err := ksu.WaitStockRestartPorts(ctx, m.Root.Ports().Console(i), host.BusyPorts); err != nil {
 			return nil, err
 		}
 	}

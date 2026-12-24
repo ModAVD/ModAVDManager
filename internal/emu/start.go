@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	emuboot "modavd/internal/emu/boot"
-	emubridge "modavd/internal/emu/bridge"
-	emudiag "modavd/internal/emu/diag"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
+	emubridge "modavd/internal/emu/bridge"
+	emudiag "modavd/internal/emu/diag"
+	"modavd/internal/emu/game"
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -79,11 +81,7 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 		opt.display = configuredNextDisplay()
 	}
 	if opt.Game {
-		supported := opt.display != nil
-		if !independent {
-			supported = GameSessionsSupported()
-		}
-		if !supported {
+		if !game.Supported(opt.display != nil) {
 			return nil, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
 		}
 		return m.startGame(ctx, i, opt)
@@ -359,7 +357,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if bridgeErr != nil {
 		return nil, bridgeErr
 	}
-	translator := m.planTranslator(inst, &settings, bridged, opt.translatorGoogle)
+	modules := m.ksuService()
+	translator := modules.PlanTranslator(inst, &settings, bridged, opt.translatorGoogle)
 	ctx = context.WithValue(ctx, translatorPlanKey{}, translator)
 	newStop := func() bool {
 		stop := m.readStoppedQemu(i)
@@ -546,7 +545,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			emulator = &p
 			res.Launched = true
 			res.launcher = p
-			m.translatorLaunched(inst, translator)
+			modules.TranslatorLaunched(inst, translator)
 			res.launchWindow = launchWindow
 			mode = setupLaunched
 			res.LogFile = plan.logPath
@@ -580,7 +579,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 					res.qemu = q
 				}
 				if changed && rt.Process == engine.DarwinNextProcess {
-					_ = bindNext(m.Root, i, q, "")
+					_ = emuboot.BindNext(m.Root, i, q, "")
 				}
 				if changed && opt.bridgeRecovery {
 					opt.bridgeBoot.keepCloseEvent(q)
@@ -615,7 +614,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			},
 			AfterBoot: func(waitCtx context.Context, q host.Process) error {
 				if rt.Process == engine.DarwinNextProcess {
-					return bindNext(m.Root, i, q, "")
+					return emuboot.BindNext(m.Root, i, q, "")
 				}
 				if !nextCreateNeedsADB(opt, mode, inst, settings.NextKernelSU) {
 					return nil
@@ -845,7 +844,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		}
 	}
 	trace.Run("next-bridge-lists", func() { m.setupNextBridgeLists(ctx, inst, &settings, mode, opt, bootID) })
-	m.recordTranslator(ctx, inst, translator, mode)
+	if mode != setupAdopted {
+		modules.RecordTranslator(ctx, inst, translator)
+	}
 	res.FirstBoot = ab.FirstBoot
 	res.ZygoteRestarted = ab.ZygoteRestarted || earlyRestarted
 	// what this boot mounted, the early pass and the setup pass together, a name at most once (the pass that did not
@@ -986,4 +987,48 @@ func launchedResult(res *StartResult) *StartResult {
 		return res
 	}
 	return nil
+}
+
+func GameSessionsSupported() bool { return game.Supported(configuredNextDisplay() != nil) }
+
+// Keep the ordinary start and install locks scoped to their own operations.
+// Two play requests must not race to foreground different apps on one guest.
+// After presentation the optional watcher is read-only.
+func (m *Manager) startGame(ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+	lock, ok, err := m.tryOperationLock(i, "game")
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errs.Newf(errs.Busy, "实例 %d 正在启动另一个游戏", i)
+	}
+	release := sync.OnceFunc(lock.Unlock)
+	defer release()
+
+	res, err := m.bootAndCount(ctx, i, opt)
+	if err != nil || res == nil {
+		return res, err
+	}
+	if !res.gameWindowReady {
+		return res, gameWindowError()
+	}
+	q := res.qemu
+	if q.PID == 0 || q.Created == 0 || !q.Alive() || !isUUID(res.gameBootID) {
+		return nil, errs.Newf(errs.LaunchFailed, "无法确认实例 %d 仍是这次启动的模拟器", i)
+	}
+	guest := appGuestOf(m, i)
+	g := game.Session{BootID: res.gameBootID, Alive: q.Alive, Shell: guest.Shell}
+	res.App, res.Game = g.Present(ctx, *opt.Launch, func(ctx context.Context, shell game.Shell) *AppLaunch {
+		guest.Shell = shell
+		launcher := m.appLauncher()
+		launcher.GuestOf = func(int) appGuest { return guest }
+		return launcher.OpenApp(ctx, i, *opt.Launch)
+	})
+	if res.App.OK {
+		release()
+		if opt.WaitGame && res.Game.End == "" {
+			res.Game.End = g.WaitExit(ctx, *opt.Launch)
+		}
+	}
+	return res, nil
 }

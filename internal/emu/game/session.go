@@ -9,6 +9,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/emu/appctl"
 	"modavd/internal/emu/contract"
+	"modavd/internal/errs"
 )
 
 // Result separates presentation interruptions from later watch events. A drawn
@@ -19,12 +20,14 @@ type Result struct {
 	Interrupted bool   `json:"interrupted,omitempty"`
 }
 
+type Shell = func(context.Context, string, time.Duration) adb.Result
+
 // Session binds one app launch and its observations to one guest boot. It has no way to stop a
 // process or an instance, including one borrowed from another client.
 type Session struct {
 	BootID string
 	Alive  func() bool
-	Shell  func(context.Context, string, time.Duration) adb.Result
+	Shell  Shell
 }
 
 type gameTracker struct {
@@ -93,6 +96,49 @@ func (g Session) LaunchEnd(r adb.Result) string {
 		return "rebooted"
 	}
 	return ""
+}
+
+// Present launches the app on this boot and waits for its first visible window.
+// A failed app launch has no window result unless the session was interrupted.
+func (g Session) Present(ctx context.Context, target appctl.AppTarget, open func(context.Context, Shell) *appctl.AppLaunch) (*appctl.AppLaunch, *Result) {
+	// OpenApp polls the foreground under a child context. Stop that poll
+	// immediately on a lost boot, preserving the reason across cancellation.
+	launchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	end := ""
+	shell := func(c context.Context, cmd string, timeout time.Duration) adb.Result {
+		r := g.LaunchShell(c, cmd, timeout)
+		if end == "" {
+			end = g.LaunchEnd(r)
+			if end != "" {
+				cancel()
+			}
+		}
+		return r
+	}
+	app := open(launchCtx, shell)
+	cancel()
+	if end == "" && ctx.Err() != nil {
+		end = "canceled"
+	}
+	if end != "" {
+		result := &Result{Window: "unavailable", End: end, Interrupted: true}
+		app.OK, app.Advice, app.State = false, "", ""
+		switch end {
+		case "rebooted":
+			app.Code, app.Message = errs.LaunchFailed, "Android 已重启，游戏启动已中断"
+		case "stopped":
+			app.Code, app.Message = errs.LaunchFailed, "模拟器已退出，游戏启动已中断"
+		case "canceled":
+			app.Code, app.Message = errs.Canceled, "已取消"
+		}
+		return app, result
+	}
+	if !app.OK {
+		return app, nil
+	}
+	result := g.AwaitWindow(ctx, target)
+	return app, &result
 }
 
 // AwaitWindow waits briefly for a drawn window after appctl confirms the

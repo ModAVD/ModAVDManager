@@ -7,10 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	emuboot "modavd/internal/emu/boot"
-	emubridge "modavd/internal/emu/bridge"
-	emudiag "modavd/internal/emu/diag"
-	"modavd/internal/emu/guesttune"
 	"slices"
 	"strconv"
 	"sync"
@@ -18,10 +14,20 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
+	emubridge "modavd/internal/emu/bridge"
+	emudiag "modavd/internal/emu/diag"
+	"modavd/internal/emu/guesttune"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 )
+
+// LastTranslatorStatus is the status recorded in instance directory dir.
+func LastTranslatorStatus(dir string) *TranslatorStatus {
+	return (*TranslatorStatus)(ksu.LastTranslatorStatus(dir))
+}
 
 // statusBooted is the getprop of instanceInfo; a test replaces it. answered: adb reached the guest at all (the
 // getprop ran, whatever it printed); false when the device is offline or unknown to the server.
@@ -139,7 +145,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		Screencap:  Screencap{Shm: emudiag.ScreenshotShmName(ports.Console(i))},
 		Path:       in.Dir,
 	}
-	if windowsTranslator(in) {
+	if ksu.WindowsTranslator(in) {
 		info.Translator = LastTranslatorStatus(in.Dir)
 	}
 	runtimeMode := in.Engine.Runtime()

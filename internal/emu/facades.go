@@ -653,6 +653,7 @@ func (m *Manager) diskService() *emudisk.Service {
 			_, running, err := m.qemuOf(i)
 			return running, err
 		},
+		Initialized:     m.initialized,
 		BootCompleted:   m.bootCompleted,
 		Shell:           m.shell,
 		Su:              m.su,

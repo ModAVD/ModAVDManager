@@ -1,6 +1,6 @@
 //go:build linux
 
-// 合并自：kernelsu_purge_linux_test.go、platform_linux_test.go
+// 合并自：kernelsu_purge_linux_test.go、platform_linux_test.go、stock_profile_linux_test.go
 
 package emu
 
@@ -17,6 +17,7 @@ import (
 	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/instsettings"
 	"modavd/internal/root"
 	"os"
 	"os/exec"
@@ -458,6 +459,97 @@ func TestLinuxNextGPU(t *testing.T) {
 			if err != nil || idx < 0 || idx+1 >= len(args) || args[idx+1] != mode || !slices.Contains(args, "-no-window") {
 				t.Fatalf("gpu=%s headless=%v: %v %v", mode, headless, args, err)
 			}
+		}
+	}
+}
+
+// ==================== stock_profile_linux_test.go ====================
+func TestStockProfileUnavailableWithoutVerifiedFiles(t *testing.T) {
+	m := bootTestManager(t)
+	i := 1
+	if _, err := m.Create(t.Context(), CreateRequest{Index: &i, filesOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	in, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(path string, data []byte) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(instsettings.Path(in.Dir), []byte("[guest]\nnext_kernelsu = \"on\"\n"))
+	check := func() {
+		t.Helper()
+		opts, err := m.DeviceOptions(t.Context(), i)
+		if err != nil || opts.ProfileAvailable {
+			t.Fatalf("incomplete package: options=%+v err=%v", opts, err)
+		}
+		id := "xiaomi-14"
+		if _, err := m.Update(t.Context(), i, UpdateRequest{DeviceProfile: &id}); errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("set profile with incomplete package: %v", err)
+		}
+	}
+	check() // No kernel.
+	kernel := filepath.Join(m.Root.SDK(), root.NextSystemImageTarget(), "kernel-ranchu")
+	write(kernel, []byte("bad header"))
+	check()
+	header := make([]byte, 0x300)
+	copy(header[0x202:], "HdrS")
+	binary.LittleEndian.PutUint16(header[0x20e:], 0x40)
+	copy(header[0x240:], "6.12.1-android16-test")
+	write(kernel, header)
+	p, dir, err := m.nextKernelSU()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check() // The kernel matches, but its files are missing.
+	for _, file := range p.Files {
+		if !file.IsManager {
+			write(filepath.Join(dir, file.Name), []byte("invalid"))
+		}
+	}
+	check() // Presence alone does not make a package valid.
+	got, err := m.instance(i)
+	if err != nil || got.DeviceProfile() != avd.DefaultDeviceProfile {
+		t.Fatalf("profile changed despite rejection: %v", err)
+	}
+}
+
+// TestStockProfileBootArguments covers the Manager's per-engine dispatcher.
+func TestStockProfileBootArguments(t *testing.T) {
+	const play = "system-images/android-37.0/google_apis_playstore/x86_64/"
+	const model = "xiaomi-14"
+	for _, tc := range []struct {
+		image, profile string
+		ramdisk, want  bool
+	}{
+		{play, model, true, true},
+		{play, model, false, false},
+		{play, avd.DefaultDeviceProfile, false, false},
+		{"system-images/android-37.0/google_apis/x86_64/", model, true, false},
+	} {
+		in := &avd.Instance{Name: "mas_1", Engine: engine.Next, Config: avd.NewIni()}
+		in.Config.Set("image.sysdir.1", tc.image)
+		in.Config.Set("modavd.deviceProfile", tc.profile)
+		options := hostlaunch.ArgsOptions{GPUMode: "host", NextDeviceProfile: in.DeviceProfile()}
+		if tc.ramdisk {
+			options.NextRamdisk = "fixture.img"
+		}
+		args, err := launchArgsFor(in.Engine, in, 23010, 4096, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		line := strings.Join(args, " ")
+		if slices.Contains(args, "-ramdisk") != tc.want ||
+			strings.Contains(line, avd.DeviceProfileBootArg) != tc.want ||
+			(tc.want && !strings.Contains(line, avd.DeviceProfileBootArg+model)) {
+			t.Fatalf("unexpected launch arguments for %+v: %v", tc, args)
 		}
 	}
 }

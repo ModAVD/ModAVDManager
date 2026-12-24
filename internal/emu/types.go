@@ -7,12 +7,18 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/game"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 )
 
 // The result types below are the machine-readable contract (CLI --json "data", MCP structuredContent). Field names
 // are snake_case. Add fields freely; renaming or removing one needs buildinfo.Protocol bumped.
+
+// TranslatorStatus keeps the public result and its methods on the emu boundary.
+type TranslatorStatus ksu.TranslatorStatus
+
+func (s TranslatorStatus) Text() string { return ksu.TranslatorStatus(s).Text() }
 
 type Status string
 
@@ -332,7 +338,7 @@ type StartOptions struct {
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
 	nextRestarted   bool // one cold restart for Play setup or app root revocation
-	// translatorGoogle: this cold restart leaves a Digitalis boot that did not check out (translator.go)
+	// translatorGoogle: this cold restart leaves a Digitalis boot that did not check out (ksu/translator.go)
 	translatorGoogle bool
 	bootTraceReason  string // diagnostic reason only for this immediate launch
 	stopTraceOrigin  string // label only the immediate cold restart, not subsequent boots

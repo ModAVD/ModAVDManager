@@ -1,6 +1,6 @@
 # 模拟器管理模块
 
-`modavd/internal/emu` 是 CLI、UI 和 MCP 使用的入口。这里的 Manager 负责选定根目录和实例、取得跨进程锁、核验宿主进程，然后调用领域包。没有二级 manager 包，也不需要通过一份别名清单找实现。[根包文件索引](ROOT_FILES.md) 列出各入口仍需负责的部分。
+`modavd/internal/emu` 是 CLI、UI 和 MCP 使用的入口。这里的 Manager 负责选定根目录和实例、取得跨进程锁、核验宿主进程，然后调用领域包。[根包文件索引](ROOT_FILES.md) 列出各入口和集成测试。新增或移动文件时按[目录维护流程](../../.AGENT/skills/maintain-emu-layout/SKILL.md)选择归属。
 
 ## 从要改的行为进入
 
@@ -20,26 +20,29 @@
 | Next 服务配置、回执与执行桥列表 | [nextbridge](nextbridge/) | [facades.go](facades.go)、[bridge_next_control.go](bridge_next_control.go) 绑定本轮启停与状态 |
 | 新引擎窗口进程、关窗事件、普通窗口排列与老板键 | [window](window/) | [window.go](window.go) 核对窗口所属的启动轮次，[facades.go](facades.go) 绑定排列与老板键 |
 | 安装 APK 与启动客体应用 | [appctl](appctl/) | [facades.go](facades.go) 绑定实例状态检查与客体连接 |
+| 游戏启动与退出观察 | [game](game/) | [start.go](start.go) 取得游戏启动锁、绑定本轮进程和应用启动器 |
+| Next 机型与转译层 | [ksu](ksu/) | [instance_update.go](instance_update.go) 提交设置，[launch.go](launch.go) 应用本轮选择，[afterboot_next.go](afterboot_next.go) 协调重启 |
+| macOS Next 的启动租约、窗口授权和同步关机 | [boot](boot/)、[window](window/)、[shutdown](shutdown/) | [next_lease.go](next_lease.go)、[display_darwin.go](display_darwin.go) 绑定实例锁、进程和客体会话 |
 | 开机读到哪份 modavd.toml | [instsettings](../instsettings/) | [launch.go](launch.go)、[facades.go](facades.go) 绑定当前实例 |
 
-## 功能包索引（30 个）
+## 功能包索引
 
 ### 创建与存储
 
 - [provision/](provision/README.md)：创建事务、实例编号与新建进度。
 - [clonetree/](clonetree/README.md)：实例文件树克隆。
+- [disk/](disk/README.md)：实例磁盘维护、后备镜像检查、扩容与整理策略。
 - [instancearchive/](instancearchive/README.md)：已关机 Next 实例的归档格式、磁盘重建与分阶段导入。
-- [disk/](disk/README.md)：实例磁盘维护、扩容与整理策略。
 - [reclaim/](reclaim/README.md)：客体空间回收。
 - [prefetch/](prefetch/README.md)：实例数据预读。
 
 ### 启动、关机与监控
 
 - [boot/](boot/README.md)：宿主进程归属、开机等待、进度换算、首启与后置设置、就绪判定与状态投影。
-- [hostlaunch/](hostlaunch/README.md)：经典/Next 启动参数、环境与截图路径。
+- [hostlaunch/](hostlaunch/README.md)：经典/Next 启动参数、环境、系统镜像与截图路径。
 - [hostsched/](hostsched/README.md)：宿主 CPU 调度计划。
 - [shutdown/](shutdown/README.md)：关机目标核验、回执、顺序和时间预算。
-- [watch/](watch/README.md)：实例守护与资源监视。
+- [watch/](watch/README.md)：实例守护、资源监视与智能内存优化。
 - [diag/](diag/README.md)：诊断与日志。
 - [precheck/](precheck/README.md)：宿主与组件预检查。
 
@@ -54,6 +57,7 @@
 - [installerx/](installerx/README.md)：系统安装器部署、校验与恢复状态机。
 - [ksu/](ksu/README.md)：KernelSU 启用、ramdisk 证明与 Next 模块。
 - [appctl/](appctl/README.md)：APK 安装与启动客体应用。
+- [game/](game/README.md) 跟踪同一轮开机中的游戏启动、窗口就绪和退出。
 - [gameimport/](gameimport/README.md)：游戏导入。
 - [regional/](regional/README.md)：语言、区域和时区。
 - [appproxy/](appproxy/README.md)：应用网络代理。
@@ -71,4 +75,4 @@
 - 功能包不导入 `modavd/internal/emu`，只接收实际需要的路径、已选进程、锁或小型回调。多个功能确实共用的数据协议才进入 contract。
 - 在功能目录写能单独运行的测试；使用真实 Manager 拼接多个服务、验证生命周期锁和平台后端的测试留在根包。调试一个包用 `go test ./internal/emu/<包名>`，改过接线再执行 `go test ./...` 和 `go vet ./...`。
 - 根包仍管理能够同时触及启动、关机和客体的公共入口与跨阶段锁；真正的等待、初始化和提交顺序在功能包。当操作跨多个功能时，传入同一实例已经选定的进程或轮次，不再引入并行的入口。
-- 根包对各功能包的门面与接线集中在 [facades.go](facades.go)（平台相关部分在 [facades_windows.go](facades_windows.go)）；根包测试按领域与构建平台合并成 12 个文件，每个合并段开头注明原文件。
+- 已有服务的公共接线主要在 [facades.go](facades.go) 和 [facades_windows.go](facades_windows.go)。用 `go test ./scripts/archcheck -run TestEmuLayout` 核对本页的功能包列表和[根包文件索引](ROOT_FILES.md)。

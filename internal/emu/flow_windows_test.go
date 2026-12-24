@@ -1665,7 +1665,7 @@ func TestAfterBootNextAllowInstallSources(t *testing.T) {
 			if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
 				t.Fatal(err)
 			}
-			if n := f.countExact(allowInstallSourcesScript); n != 1 {
+			if n := f.countExact(guesttune.AllowInstallSourcesScript); n != 1 {
 				t.Errorf("the install-sources script ran %d times, want 1: %q", n, f.cmds)
 			}
 		})
@@ -1693,7 +1693,7 @@ func TestAfterBootNextAllowInstallSourcesFailure(t *testing.T) {
 	if _, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
 		t.Fatalf("a failed install-sources step ended the boot: %v", err)
 	}
-	if n := f.countExact(allowInstallSourcesScript); n != 1 {
+	if n := f.countExact(guesttune.AllowInstallSourcesScript); n != 1 {
 		t.Fatalf("the install-sources script ran %d times, want 1: %q", n, f.cmds)
 	}
 	found := false
@@ -6476,7 +6476,7 @@ func TestNextBalloonLaunchArgs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got = insertLauncherArgs(got, "-timezone", "Asia/Shanghai")
+			got = hostlaunch.InsertLauncherArgs(got, "-timezone", "Asia/Shanghai")
 			tail := []string{"-timezone", "Asia/Shanghai"}
 			if c.want {
 				tail = append(tail, "-qemu", "-device virtio-balloon-pci,free-page-reporting=on,ioeventfd=off")
