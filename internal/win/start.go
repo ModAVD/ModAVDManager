@@ -143,7 +143,11 @@ func startProcess(exe string, args []string, opt StartOptions) (Process, syscall
 		Dir:   dir,
 		Env:   childEnv(opt.Env),
 		Files: []uintptr{stdin.Fd(), out.Fd(), out.Fd()},
-		Sys:   &syscall.SysProcAttr{CreationFlags: detachedFlags},
+		Sys:   &syscall.SysProcAttr{CreationFlags: detachedFlags,
+			AdditionalInheritedHandles: opt.PresentPipeHandles},
+	}
+	if err := checkPresentPipeHandles(opt.PresentPipeHandles); err != nil {
+		return fail(err)
 	}
 	argv := append([]string{exe}, args...)
 	var pid int
@@ -222,6 +226,7 @@ type spawnRequest struct {
 	// Parent receives a duplicate of the child's handle, so it can read the child's exit code even when the child
 	// exits before the parent could open it.
 	Parent uint32 `json:"parent,omitempty"`
+	PresentPipeHandles []syscall.Handle `json:"present_pipe_handles,omitempty"`
 }
 
 // spawnReply is the helper's one stdout line.
@@ -258,7 +263,8 @@ func StartOrphan(exe string, args []string, opt StartOptions) (Process, error) {
 		return fail(err)
 	}
 	name = filepath.Base(abs)
-	req := spawnRequest{Exe: abs, Args: args, Dir: opt.Dir, OutputPath: opt.OutputPath, Parent: uint32(os.Getpid())}
+	req := spawnRequest{Exe: abs, Args: args, Dir: opt.Dir, OutputPath: opt.OutputPath, Parent: uint32(os.Getpid()),
+		PresentPipeHandles: opt.PresentPipeHandles}
 	// The helper runs in its own directory: make the paths absolute against ours.
 	if req.Dir == "" {
 		req.Dir = filepath.Dir(abs)
@@ -285,7 +291,8 @@ func StartOrphan(exe string, args []string, opt StartOptions) (Process, error) {
 	defer r.Close()
 	// NoErrorDialogs goes to the helper: it runs with the mode and its own child inherits it.
 	helper, hh, err := startProcess(OrphanHelper, []string{SpawnHelperArg, string(arg)},
-		StartOptions{Env: opt.Env, Output: w, NoErrorDialogs: opt.NoErrorDialogs})
+		StartOptions{Env: opt.Env, Output: w, NoErrorDialogs: opt.NoErrorDialogs,
+			PresentPipeHandles: opt.PresentPipeHandles})
 	w.Close() // the helper holds the only write end now: its exit ends our read
 	if err != nil {
 		return Process{}, err
@@ -386,7 +393,7 @@ func SpawnHelperMain(args []string, stdout *os.File) int {
 		return reply(spawnReply{Error: "中转进程的参数里没有要启动的程序"})
 	}
 	// Env nil: the child gets the helper's environment, which is the caller's opt.Env.
-	p, h, err := startProcess(req.Exe, req.Args, StartOptions{Dir: req.Dir, OutputPath: req.OutputPath})
+	p, h, err := startProcess(req.Exe, req.Args, StartOptions{Dir: req.Dir, OutputPath: req.OutputPath, PresentPipeHandles: req.PresentPipeHandles})
 	if err != nil {
 		return reply(spawnReply{Error: errs.As(err).Message})
 	}

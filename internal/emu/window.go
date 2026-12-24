@@ -201,8 +201,9 @@ func (m *Manager) windowProgramOf(i int, q *host.Process) (host.Process, bool) {
 func (m *Manager) windowProgramCheck(i int, q *host.Process) (host.Process, windowRecord, error) {
 	return m.windowProcess().Check(i, q)
 }
-func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q host.Process) (host.Process, bool) {
-	return m.windowProcess().Start(ctx, in, q)
+func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q host.Process,
+	present ...*hostlaunch.PresentPipePair) (host.Process, bool) {
+	return m.windowProcess().Start(ctx, in, q, present...)
 }
 func (m *Manager) settleWindowProgram(i int, q host.Process, d time.Duration, verified func()) {
 	m.windowProcess().Settle(i, q, d, verified)

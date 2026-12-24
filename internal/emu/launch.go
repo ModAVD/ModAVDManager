@@ -33,6 +33,7 @@ type launchPlan struct {
 	logPath      string
 	memoryMB     int
 	nextServices *nextServiceExpect // snapshot of the rooted Next launch, not its later settings
+	presentPipe *hostlaunch.PresentPipePair
 }
 
 // prepareLaunch is AUTO-MAS _launch up to the Popen: the root's ports, components, another root's instance on our
@@ -335,7 +336,7 @@ func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, ne
 		spawn = m.macNextSpawn(ctx, i, m.admitMacNext, spawn)
 	}
 	return hostlaunch.Spawn(ctx, m.Root, i, hostlaunch.SpawnPlan{
-		Engine: plan.engine, Args: plan.args, Env: plan.env, LogPath: plan.logPath,
+		Engine: plan.engine, Args: plan.args, Env: plan.env, LogPath: plan.logPath, PresentPipe: plan.presentPipe,
 	}, hostlaunch.SpawnEffects{
 		Executable: launcherExe,
 		Environment: func(r *root.Root, selected bool, k engine.Kind, index int, cache string, env ...string) ([]string, error) {

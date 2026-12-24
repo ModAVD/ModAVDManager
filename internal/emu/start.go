@@ -7,6 +7,7 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	emubridge "modavd/internal/emu/bridge"
 	emudiag "modavd/internal/emu/diag"
+	"modavd/internal/emu/hostlaunch"
 	"path/filepath"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/hostframegen"
+	"modavd/internal/hostsuperres"
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -534,9 +537,23 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if !opt.skipWarmPrefetch(settings) {
 				endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
 			}
+			// A private GPU frame channel belongs only to this paired cold boot.
+			// A headless boot or later adopted window keeps the ordinary RGB path.
+			meta := m.Root.InstanceMeta(i)
+			explicitRendererSelected := hostframegen.Requested(meta) == hostframegen.DLSS ||
+				(hostsuperres.Requested(meta) != hostsuperres.Off && hostsuperres.RequestedBackend(meta) == hostframegen.DLSS)
+			if launchWindow && rt.Window == engine.WindowManager && plan.engine == engine.Next && explicitRendererSelected {
+				plan.presentPipe = hostlaunch.NewPresentPipePair(launcherExe(m.Root, engine.Next), emuwindow.Exe(m.Root))
+				if plan.presentPipe != nil {
+					defer plan.presentPipe.Close()
+				}
+			}
 			spawn := trace.Begin("launch")
 			p, err := m.startEmulator(ctx, i, plan, newStop, spawnBootProcess)
 			spawn.Finish(err)
+			if plan.presentPipe != nil {
+				plan.presentPipe.CloseEngine()
+			}
 			if err != nil && (rt.Process != engine.DarwinNextProcess || p.PID == 0 || p.Created == 0) {
 				bootLock.Unlock()
 				return emuboot.Attempt{}, err
@@ -568,7 +585,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if launchWindow && rt.Window == engine.WindowManager && !root.CurrentPlatform().Linux() {
 				// The engine is headless; the window is the manager's own program. Not waited
 				// for: the boot goes on whether it starts or not (a failure is only a warning).
-				m.startWindowProgram(ctx, inst, p)
+				m.startWindowProgram(ctx, inst, p, plan.presentPipe)
+				if plan.presentPipe != nil {
+					plan.presentPipe.Close()
+				}
 			}
 			prog.emit("launch", fmt.Sprintf("实例 %d 的模拟器已拉起（pid %d），等安卓开机", i, p.PID), progressLaunch)
 		}

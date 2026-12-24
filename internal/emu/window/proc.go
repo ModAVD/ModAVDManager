@@ -377,7 +377,8 @@ func prependPath(env []string, dirs ...string) []string {
 // Start starts instance i's window program after its engine process q (launched or
 // adopted). It returns the running window program; an existing one is never started twice. A
 // failure only warns: the instance stays up headless.
-func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Process) (host.Process, bool) {
+func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Process,
+	present ...*hostlaunch.PresentPipePair) (host.Process, bool) {
 	i := in.Index
 	if p, ok := m.Find(i, &q); ok {
 		return p, true
@@ -413,8 +414,15 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 	args := Args(in.Name, console, m.Root.AdbServerPort())
 	env = bindWindowEngine(env, q, console)
 	// NoErrorDialogs: a DLL the check above cannot see (an indirect one) must not pop up Windows' own box.
-	p, err := m.process.Spawn(exe, args, host.StartOptions{Dir: Dir(m.Root), Env: env,
-		OutputPath: logPath, NoErrorDialogs: true})
+	options := host.StartOptions{Dir: Dir(m.Root), Env: hostlaunch.StripPresentPipeEnv(env),
+		OutputPath: logPath, NoErrorDialogs: true}
+	if len(present) == 1 && present[0] != nil {
+		present[0].Window(&options)
+	}
+	p, err := m.process.Spawn(exe, args, options)
+	if len(present) == 1 && present[0] != nil {
+		present[0].Close()
+	}
 	if err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
 		return host.Process{}, false
