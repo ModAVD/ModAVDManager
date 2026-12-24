@@ -42,8 +42,9 @@ func TestADBAuthRetryBudgetIsPerTopLevelStart(t *testing.T) {
 func adbAuthRetryFacts(t *testing.T) (*StartResult, emuboot.Attempt, error) {
 	t.Helper()
 	process := host.Process{PID: 77, PPID: 1, Name: "qemu-test", Created: 88}
-	return &StartResult{Launched: true},
-		emuboot.Attempt{Process: process, Waited: true},
+	// as a refused wait leaves them: the observed qemu is in the result, attempt.Process is empty
+	return &StartResult{Launched: true, qemu: process},
+		emuboot.Attempt{Waited: true},
 		errs.Wrap(errs.Timeout, errADBAuthExpired, "adb still unauthorized after its server restart")
 }
 
@@ -74,12 +75,12 @@ func TestADBAuthRetryCandidateRequiresThisLaunchAndAUsableBudget(t *testing.T) {
 		}},
 		{"missing process identity", false, func(t *testing.T) (context.Context, *StartResult, emuboot.Attempt, error) {
 			res, attempt, err := adbAuthRetryFacts(t)
-			attempt.Process.Created = 0
+			res.qemu.Created = 0
 			return withADBAuthRetryBudget(t.Context()), res, attempt, err
 		}},
 		{"missing process pid", false, func(t *testing.T) (context.Context, *StartResult, emuboot.Attempt, error) {
 			res, attempt, err := adbAuthRetryFacts(t)
-			attempt.Process.PID = 0
+			res.qemu.PID = 0
 			return withADBAuthRetryBudget(t.Context()), res, attempt, err
 		}},
 		{"no budget", false, func(t *testing.T) (context.Context, *StartResult, emuboot.Attempt, error) {
@@ -115,10 +116,32 @@ func TestADBAuthRetryCandidateRequiresThisLaunchAndAUsableBudget(t *testing.T) {
 			if (got != nil) != tc.want {
 				t.Fatalf("candidate = %v, want eligible=%v (err %v)", got, tc.want, err)
 			}
-			if got != nil && got.process != attempt.Process {
-				t.Fatalf("candidate process = %+v, want observed %+v", got.process, attempt.Process)
+			if got != nil && got.process != res.qemu {
+				t.Fatalf("candidate process = %+v, want observed %+v", got.process, res.qemu)
 			}
 		})
+	}
+}
+
+// The real boot wait ends a refused boot with an empty process; the qemu it saw before that must be enough.
+func TestADBAuthRetryCandidateFromARefusedWait(t *testing.T) {
+	ctx := withADBAuthRetryBudget(t.Context())
+	q := host.Process{PID: 77, PPID: 1, Name: "qemu-test", Created: 88}
+	res := &StartResult{Launched: true}
+	attempt, err := emuboot.WaitPinned(ctx, emuboot.WaitEffects{
+		Observe: func(q host.Process, _ bool) error { res.qemu = q; return nil },
+		Watch:   func(context.Context, host.Process, context.CancelCauseFunc) {},
+		Wait: func(_ context.Context, observe func(host.Process), _ *bool) (host.Process, error) {
+			observe(q)
+			return host.Process{}, errs.Wrap(errs.Timeout, errADBAuthExpired, "unauthorized")
+		},
+		AfterBoot: func(context.Context, host.Process) error { return nil },
+		Closing:   func(host.Process) bool { return false },
+		Stopped:   func() bool { return false },
+		Release:   func() {},
+	})
+	if got := newADBAuthRetryCandidate(ctx, err, res, attempt); got == nil || got.process != q {
+		t.Fatalf("candidate = %+v after %v, want the observed qemu %+v", got, err, q)
 	}
 }
 
@@ -137,8 +160,8 @@ func TestADBAuthRetryUsesItsBudgetOnceAndReturnsTheNewResult(t *testing.T) {
 	if !handled || got != finished || gotErr != nil {
 		t.Fatalf("retry = %v, %p, %v; want handled and the second result", handled, got, gotErr)
 	}
-	if restarts != 1 || announcements != 1 || trustedProcess != attempt.Process {
-		t.Fatalf("restarts=%d announcements=%d process=%+v, want one and %+v", restarts, announcements, trustedProcess, attempt.Process)
+	if restarts != 1 || announcements != 1 || trustedProcess != res.qemu {
+		t.Fatalf("restarts=%d announcements=%d process=%+v, want one and %+v", restarts, announcements, trustedProcess, res.qemu)
 	}
 	if !adbAuthRetryWasUsed(ctx) {
 		t.Fatal("the successful retry did not consume the budget")

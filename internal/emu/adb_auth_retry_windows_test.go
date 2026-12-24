@@ -103,7 +103,7 @@ func TestStartADBAuthRetryColdRestartsOwnedProcessOnce(t *testing.T) {
 		}
 		mm.Log.Warnf("first boot warning")
 		res := &StartResult{Launched: true, qemu: first}
-		candidate := newADBAuthRetryCandidate(ctx, errADBAuthExpired, res, emuboot.Attempt{Waited: true, Process: first})
+		candidate := newADBAuthRetryCandidate(ctx, errADBAuthExpired, res, emuboot.Attempt{Waited: true})
 		if candidate == nil {
 			t.Fatal("the freshly launched instance did not qualify for one retry")
 		}
@@ -171,7 +171,7 @@ func TestADBAuthRetryWithoutProgressLogsAndReportsWarning(t *testing.T) {
 	}
 	ctx := withADBAuthRetryBudget(t.Context())
 	res := &StartResult{Launched: true, qemu: first}
-	candidate := newADBAuthRetryCandidate(ctx, errADBAuthExpired, res, emuboot.Attempt{Waited: true, Process: first})
+	candidate := newADBAuthRetryCandidate(ctx, errADBAuthExpired, res, emuboot.Attempt{Waited: true})
 	if candidate == nil {
 		t.Fatal("the freshly launched instance did not qualify for one retry")
 	}
@@ -210,7 +210,7 @@ func TestStartADBAuthRetryDoesNotRestartTwice(t *testing.T) {
 	bridgeCalls := 0
 	startInstanceStep = func(_ *Manager, ctx context.Context, _ *avd.Instance, _ StartOptions, _ time.Time) (*StartResult, error) {
 		res := &StartResult{Launched: true, qemu: first}
-		candidate := newADBAuthRetryCandidate(ctx, errADBAuthExpired, res, emuboot.Attempt{Waited: true, Process: first})
+		candidate := newADBAuthRetryCandidate(ctx, errADBAuthExpired, res, emuboot.Attempt{Waited: true})
 		if candidate == nil {
 			t.Fatal("the first launch did not qualify")
 		}
@@ -249,7 +249,7 @@ func TestADBAuthRetryRepeatsTheSameBoot(t *testing.T) {
 	t.Cleanup(func() { startInstanceStep, bridgeStart = oldStart, oldBridge })
 	startInstanceStep = func(_ *Manager, ctx context.Context, _ *avd.Instance, _ StartOptions, _ time.Time) (*StartResult, error) {
 		res := &StartResult{Launched: true, qemu: first}
-		return res, newADBAuthRetryCandidate(ctx, errADBAuthExpired, res, emuboot.Attempt{Waited: true, Process: first})
+		return res, newADBAuthRetryCandidate(ctx, errADBAuthExpired, res, emuboot.Attempt{Waited: true})
 	}
 	var got []StartOptions
 	bridgeStart = func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {

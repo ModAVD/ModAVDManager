@@ -67,17 +67,19 @@ func (c *adbAuthRetryCandidate) Unwrap() error { return c.err }
 // newADBAuthRetryCandidate checks only facts observed by this launch. An already
 // running instance has res.Launched == false; an unfinished boot wait has
 // attempt.Waited == false. Neither a different error nor a canceled ctx qualifies.
+// The process is the qemu the wait observed (res.qemu): a wait that ends with an
+// error leaves attempt.Process empty.
 func newADBAuthRetryCandidate(ctx context.Context, err error, res *StartResult, attempt emuboot.Attempt) *adbAuthRetryCandidate {
 	if !errors.Is(err, errADBAuthExpired) || ctx.Err() != nil ||
 		res == nil || !res.Launched || !attempt.Waited ||
-		attempt.Process.PID == 0 || attempt.Process.Created == 0 {
+		res.qemu.PID == 0 || res.qemu.Created == 0 {
 		return nil
 	}
 	budget := adbAuthRetryBudgetFrom(ctx)
 	if budget == nil || budget.used.Load() {
 		return nil
 	}
-	return &adbAuthRetryCandidate{err: err, process: attempt.Process}
+	return &adbAuthRetryCandidate{err: err, process: res.qemu}
 }
 
 // tryADBAuthRetry consumes the budget before the shutdown starts. A failed or
