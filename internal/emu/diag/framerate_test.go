@@ -93,14 +93,16 @@ func TestRecordFrameRateSharesTimestats(t *testing.T) {
 		st, err := os.Stat(path)
 		return err == nil && framerate.Recording(st.ModTime(), time.Now())
 	}
-	// record runs a recording of a guest that never answers for the given ticks; between is called before the last one.
-	record := func(ticks int, between func()) (commands int) {
+	// record runs a recording of a guest that never answers for the given ticks; beforeLast, if any, is called before the
+	// last one, when every command until then has run.
+	record := func(ticks int, beforeLast func()) (commands int) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		ch, done := make(chan time.Time), make(chan struct{})
+		ch, ran, done := make(chan time.Time), make(chan struct{}, ticks+1), make(chan struct{})
 		go func() {
 			defer close(done)
 			s.RecordFrameRate(ctx, 3, host.Process{PID: 42}, func(_ context.Context, command string) (string, error) {
+				defer func() { ran <- struct{}{} }()
 				commands++
 				if !recording() {
 					t.Errorf("%q ran while the log did not say that a recording runs", command)
@@ -109,8 +111,11 @@ func TestRecordFrameRateSharesTimestats(t *testing.T) {
 			}, ch)
 		}()
 		for k := range ticks {
-			if k == ticks-1 {
-				between()
+			if k == ticks-1 && beforeLast != nil {
+				for range ticks { // the start and the ticks so far
+					<-ran
+				}
+				beforeLast()
 			}
 			ch <- time.Now()
 		}
@@ -133,7 +138,7 @@ func TestRecordFrameRateSharesTimestats(t *testing.T) {
 		t.Fatalf("lock: free=%t err=%v", free, err)
 	}
 	defer lock.Unlock()
-	if n := record(2, func() {}); n != 0 {
+	if n := record(2, nil); n != 0 {
 		t.Errorf("%d commands while the problem report held the statistics", n)
 	}
 }
