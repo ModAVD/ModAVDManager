@@ -49,16 +49,18 @@ func (c *collector) frameRateHistory() error {
 			names = append(names, m[1])
 		}
 	}
-	if len(names) == 0 {
-		c.L("没有记录（以前的版本不记；装上新版后重新开机才有）")
+	var lines []string
+	for _, name := range names {
+		path := filepath.Join(dir, framerate.LogName(name))
+		lines = append(lines, frameHistoryText(name, readFrameHistory(path+".1", path))...)
+	}
+	if len(lines) == 0 { // a recording in its first minute has an empty log
+		c.L("没有记录（开机一分钟后才有；以前的版本不记，装上新版后要重新开机）")
 		return nil
 	}
 	c.L("画面不动时帧数也会低，不代表卡；逐条记录在 logs 文件夹的 mas_<编号>-fps.log")
-	for _, name := range names {
-		path := filepath.Join(dir, framerate.LogName(name))
-		for _, l := range frameHistoryText(name, readFrameHistory(path+".1", path)) {
-			c.L(l)
-		}
+	for _, l := range lines {
+		c.L(l)
 	}
 	return nil
 }
@@ -199,7 +201,7 @@ func frameHistoryApp(minutes []frameHistoryMinute) string {
 	s := fmt.Sprintf("%d 条，每分钟平均帧率的中位数 %.1f，最低 %.1f（%s）", len(minutes),
 		byFPS[len(byFPS)/2].FPS, byFPS[0].FPS, byFPS[0].at.Local().Format("15:04"))
 	if len(p95) > 0 {
-		s += fmt.Sprintf("；帧间隔 95%% %d ms", p95[len(p95)/2])
+		s += fmt.Sprintf("；每分钟帧间隔 P95 的中位数 %d ms", p95[len(p95)/2])
 	}
 	if none > 0 {
 		s += fmt.Sprintf("；有 %d 条一帧都没有", none)

@@ -19,7 +19,8 @@ import (
 const frameRateDump = "statsStart = 100\nstatsEnd = 160\nlayerName = SurfaceView[com.example.game/.Main](BLAST)#7\n" +
 	"totalFrames = 1800\npresent2present histogram is as below:\n33ms=1790 120ms=2\n"
 
-// frameRateRun feeds RecordFrameRate one tick per answer and returns the commands it sent and the lines it wrote.
+// frameRateRun feeds RecordFrameRate one tick per answer and returns the commands it sent and the lines it wrote. The
+// channel is unbuffered, and a tick that was taken is dealt with before RecordFrameRate looks at ctx again.
 func frameRateRun(t *testing.T, s *Service, answers []func() (string, error)) (commands []string, lines []framerate.Sample) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -41,19 +42,8 @@ func frameRateRun(t *testing.T, s *Service, answers []func() (string, error)) (c
 	for k := range len(answers) {
 		ticks <- start.Add(time.Duration(k+1) * time.Minute)
 	}
-	// The channel is unbuffered: one more accepted tick means that the last answer has been dealt with.
-	lock, free, err := host.TryLock(framerate.LockPath(s.Root.LogsDir(), root.AvdName(3)))
-	for deadline := time.Now().Add(5 * time.Second); err == nil && !free && time.Now().Before(deadline); {
-		time.Sleep(5 * time.Millisecond)
-		lock, free, err = host.TryLock(framerate.LockPath(s.Root.LogsDir(), root.AvdName(3)))
-	}
-	if err != nil || !free {
-		t.Fatalf("lock: free=%t err=%v", free, err)
-	}
-	ticks <- start.Add(time.Hour)
 	cancel()
 	<-done
-	lock.Unlock()
 	b, err := os.ReadFile(filepath.Join(s.Root.LogsDir(), "mas_3-fps.log"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
@@ -80,7 +70,6 @@ func TestRecordFrameRate(t *testing.T) {
 		func() (string, error) { return "Can't find service: SurfaceFlinger\n", nil },
 		dump,
 	})
-	// Four ticks; the fifth (frameRateRun's own) finds the lock taken and does not touch the guest's statistics.
 	want := []string{framerate.StartCommand, framerate.RecordCommand, framerate.RecordCommand, framerate.RecordCommand, framerate.RecordCommand}
 	if strings.Join(commands, "\n") != strings.Join(want, "\n") {
 		t.Errorf("commands %q", commands)
@@ -94,6 +83,60 @@ func TestRecordFrameRate(t *testing.T) {
 	}
 }
 
+// The problem report must see the recording before its first line, a minute after the boot, and while the guest does not
+// answer; and neither side clears the statistics while the other one uses them.
+func TestRecordFrameRateSharesTimestats(t *testing.T) {
+	s := &Service{Root: &root.Root{Dir: testutil.TempDir(t)}}
+	dir := s.Root.LogsDir()
+	path := filepath.Join(dir, "mas_3-fps.log")
+	recording := func() bool {
+		st, err := os.Stat(path)
+		return err == nil && framerate.Recording(st.ModTime(), time.Now())
+	}
+	// record runs a recording of a guest that never answers for the given ticks; between is called before the last one.
+	record := func(ticks int, between func()) (commands int) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		ch, done := make(chan time.Time), make(chan struct{})
+		go func() {
+			defer close(done)
+			s.RecordFrameRate(ctx, 3, host.Process{PID: 42}, func(_ context.Context, command string) (string, error) {
+				commands++
+				if !recording() {
+					t.Errorf("%q ran while the log did not say that a recording runs", command)
+				}
+				return "", errors.New("device offline")
+			}, ch)
+		}()
+		for k := range ticks {
+			if k == ticks-1 {
+				between()
+			}
+			ch <- time.Now()
+		}
+		cancel()
+		<-done
+		return commands
+	}
+
+	if n := record(3, func() {
+		old := time.Now().Add(-time.Hour) // as if the guest had been silent for long
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Error(err)
+		}
+	}); n != 4 || !recording() {
+		t.Errorf("%d commands, want the start and three ticks; recording=%t", n, recording())
+	}
+
+	lock, free, err := host.TryLock(framerate.LockPath(dir, "mas_3"))
+	if err != nil || !free {
+		t.Fatalf("lock: free=%t err=%v", free, err)
+	}
+	defer lock.Unlock()
+	if n := record(2, func() {}); n != 0 {
+		t.Errorf("%d commands while the problem report held the statistics", n)
+	}
+}
 func TestFrameRateLogRotates(t *testing.T) {
 	path := filepath.Join(testutil.TempDir(t), "mas_3-fps.log")
 	if err := os.WriteFile(path, make([]byte, FrameRateLogMax), 0o600); err != nil {

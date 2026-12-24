@@ -26,6 +26,9 @@ const sectionFrameRate = "实际帧率（SurfaceFlinger 采样）"
 // frameRateSample is how long timestats records; the instances are sampled at the same time.
 var frameRateSample = 10 * time.Second
 
+// frameRateLockWait: the capture helper holds the lock for one adb command.
+var frameRateLockWait = nativeTimeout
+
 type liveSerial struct{ name, serial string }
 
 // frameRateCommand: the display's refresh rate and vsync period, then a timestats sample of frameRateSample seconds
@@ -57,17 +60,21 @@ func (c *collector) frameRate() error {
 	c.progress(fmt.Sprintf("正在采样实际帧率（%d 秒）", int(frameRateSample.Seconds())))
 	results := make([]adbResult, len(c.liveSerials))
 	skipped := make([]bool, len(c.liveSerials))
+	busy := make([]bool, len(c.liveSerials))
 	var wg sync.WaitGroup
 	for i, t := range c.liveSerials {
 		wg.Add(1)
 		go func(i int, t liveSerial) {
 			defer wg.Done()
-			recorded := c.frameRateRecorded(t.name)
-			if recorded {
-				if l, free, err := host.Lock(framerate.LockPath(filepath.Join(c.root, root.LogsDir), t.name), nativeTimeout); err == nil && free {
-					defer l.Unlock()
+			// Whoever clears the statistics holds the lock; without it this sample would cut another one short.
+			if l, free, err := host.Lock(framerate.LockPath(filepath.Join(c.root, root.LogsDir), t.name), frameRateLockWait); err == nil {
+				if !free {
+					busy[i] = true
+					return
 				}
+				defer l.Unlock()
 			}
+			recorded := c.frameRateRecorded(t.name)
 			// The identity is rechecked when the sample really starts, not when it was queued:
 			// liveAdb passes the gate first, and a stopped instance is not read.
 			res, err := c.liveAdb(t.name, t.serial, frameRateSample+nativeTimeout, nil, "shell",
@@ -81,6 +88,10 @@ func (c *collector) frameRate() error {
 	}
 	wg.Wait()
 	for i, t := range c.liveSerials {
+		if busy[i] {
+			c.L(t.name + "：另一次帧率采样还没结束，跳过")
+			continue
+		}
 		if skipped[i] {
 			continue
 		}

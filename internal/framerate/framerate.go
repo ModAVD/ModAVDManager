@@ -31,7 +31,7 @@ const SlowMS = 100
 // sampleApps is how many apps a sample keeps, the busiest first.
 const sampleApps = 3
 
-// recordingFresh: a log written this recently has a recorder behind it (it writes every minute, a skipped one apart).
+// recordingFresh: a log touched this recently has a recorder behind it (it does so when it starts and every minute).
 const recordingFresh = 3 * time.Minute
 
 // LogName is the log of an instance (avd is its name, mas_<i>).
@@ -41,7 +41,8 @@ func LogName(avd string) string { return avd + "-fps.log" }
 // report's own sample short.
 func LockPath(logsDir, avd string) string { return filepath.Join(logsDir, "."+LogName(avd)+".lock") }
 
-// Recording reports whether a log last written at mtime is still being written.
+// Recording reports whether the recorder of a log with this mtime is running, also before its first line and while the
+// guest does not answer.
 func Recording(mtime, now time.Time) bool { return now.Sub(mtime) < recordingFresh }
 
 // Sample is one line of the log.

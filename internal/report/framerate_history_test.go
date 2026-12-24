@@ -55,7 +55,7 @@ func TestFrameRateHistory(t *testing.T) {
 	want := []string{
 		"mas_0 2026-12-24 17:10 至 17:15，5 条：",
 		// 59.8 is the middle of the whole minutes 12.3, 59.8 and 60; the first and the last count only for the hitches
-		"  com.example.game：5 条，每分钟平均帧率的中位数 59.8，最低 12.3（17:12）；帧间隔 95% 17 ms；停顿 100 ms 以上的 41 次，最长约 1000 ms",
+		"  com.example.game：5 条，每分钟平均帧率的中位数 59.8，最低 12.3（17:12）；每分钟帧间隔 P95 的中位数 17 ms；停顿 100 ms 以上的 41 次，最长约 1000 ms",
 		"mas_0 2026-12-24 17:00 至 17:01，1 条：",
 		"  画面没有更新",
 	}
@@ -75,8 +75,8 @@ func TestFrameHistoryHang(t *testing.T) {
 	}
 	got := strings.Join(frameHistoryText("mas_0", samples)[1:], "\n")
 	// 13:03 and 13:04 count as the hang; 13:05 was another app's, 13:00 and 13:08 are before and after the game.
-	want := "  com.example.game：6 条，每分钟平均帧率的中位数 30.0，最低 0.0（13:03）；帧间隔 95% 34 ms；有 2 条一帧都没有\n" +
-		"  com.example.other：1 条，每分钟平均帧率的中位数 10.0，最低 10.0（13:05）；帧间隔 95% 100 ms"
+	want := "  com.example.game：6 条，每分钟平均帧率的中位数 30.0，最低 0.0（13:03）；每分钟帧间隔 P95 的中位数 34 ms；有 2 条一帧都没有\n" +
+		"  com.example.other：1 条，每分钟平均帧率的中位数 10.0，最低 10.0（13:05）；每分钟帧间隔 P95 的中位数 100 ms"
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
@@ -84,6 +84,7 @@ func TestFrameHistoryHang(t *testing.T) {
 
 func TestFrameRateHistoryNone(t *testing.T) {
 	c := &collector{ctx: t.Context(), stage: t.TempDir()}
+	putDiagnosticFile(t, filepath.Join(c.stage, "logs", "mas_0-fps.log"), "") // a recording in its first minute
 	if err := c.frameRateHistory(); err != nil {
 		t.Fatal(err)
 	}
