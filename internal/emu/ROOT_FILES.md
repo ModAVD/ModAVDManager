@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Manager 和对外结果 | [manager.go](manager.go)、[types.go](types.go)、[engine.go](engine.go) | 绑定根目录与 ADB、核对引擎能力，维持 CLI、UI 和 MCP 使用的类型与方法 |
 | 操作锁和错误状态 | [operation_locks.go](operation_locks.go)、[error_details.go](error_details.go) | 共享实例锁，给错误附上观察到的状态 |
-| 启动、接管和游戏会话 | [start.go](start.go)、[process_lifecycle.go](process_lifecycle.go) | 选择进程、持启动锁、协调取消与重启。[game](game/) 确认窗口就绪后释放游戏启动锁，再按需等待退出 |
+| 启动、接管和游戏会话 | [start.go](start.go)、[process_lifecycle.go](process_lifecycle.go)、[adb_auth_retry.go](adb_auth_retry.go) | 选择进程、持启动锁、协调取消与重启，adb 授权过期时自动重开一次。[game](game/) 确认窗口就绪后释放游戏启动锁，再按需等待退出 |
 | 进度、就绪和状态 | [boot_state.go](boot_state.go)、[boot_wait.go](boot_wait.go)、[start_progress.go](start_progress.go)、[status.go](status.go) | 将同一轮的进程、开机标识、ADB 通知和进度交给 [boot](boot/)，汇总状态与计数 |
 | 宿主启动与镜像 | [launch.go](launch.go) | 在修改启动标记前调用 [disk](disk/) 核对后备镜像，交给 [hostlaunch](hostlaunch/) 准备参数、环境和系统镜像 |
 | 窗口与旋转 | [window.go](window.go)、[window_orientation.go](window_orientation.go) | 核验窗口归属，绑定标题栏旋转回调。窗口进程、关窗事件、排列与老板键在 [window](window/) |
@@ -26,8 +26,8 @@
 
 | 范围 | 集成测试 |
 | --- | --- |
-| 跨平台 | [core_logic_test.go](core_logic_test.go)、[bridge_logic_test.go](bridge_logic_test.go)、[guest_logic_test.go](guest_logic_test.go)、[next_logic_test.go](next_logic_test.go)、[next_wifi_test.go](next_wifi_test.go) |
-| Windows 核心与生命周期 | [core_windows_test.go](core_windows_test.go)、[flow_windows_test.go](flow_windows_test.go)、[next_windows_test.go](next_windows_test.go) |
+| 跨平台 | [core_logic_test.go](core_logic_test.go)、[bridge_logic_test.go](bridge_logic_test.go)、[guest_logic_test.go](guest_logic_test.go)、[next_logic_test.go](next_logic_test.go)、[adb_auth_retry_test.go](adb_auth_retry_test.go)、[next_wifi_test.go](next_wifi_test.go) |
+| Windows 核心与生命周期 | [core_windows_test.go](core_windows_test.go)、[flow_windows_test.go](flow_windows_test.go)、[next_windows_test.go](next_windows_test.go)、[adb_auth_retry_windows_test.go](adb_auth_retry_windows_test.go) |
 | Windows 专项 | [guest_windows_test.go](guest_windows_test.go)、[disk_windows_test.go](disk_windows_test.go)、[bridge_next_windows_test.go](bridge_next_windows_test.go)、[translator_windows_test.go](translator_windows_test.go)、[refresh_afterboot_windows_test.go](refresh_afterboot_windows_test.go)、[app_root_noroot_windows_test.go](app_root_noroot_windows_test.go)、[app_icons_windows_test.go](app_icons_windows_test.go) |
 | Windows 外部测试包 | [create_report_windows_test.go](create_report_windows_test.go) |
 | Windows 创建、复制与归档 | [create_reservation_windows_test.go](create_reservation_windows_test.go)、[create_copy_collision_windows_test.go](create_copy_collision_windows_test.go)、[instance_archive_windows_test.go](instance_archive_windows_test.go)、[archive_export_mode_windows_test.go](archive_export_mode_windows_test.go) |

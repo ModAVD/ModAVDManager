@@ -259,7 +259,8 @@ func (m *Manager) quietNextKernelConsole(ctx context.Context, i int) {
 // afterBootNextHostIme runs the steps every completed boot needs, a take-over
 // included, as on classic: the persistent settings (7 and 7b,
 // setupPersistentSettings, which adb shell may write without root), the
-// install-sources app op (7c, allowInstallSources) and the host IME check. All
+// next engine's permanent adb authorization setting, the install-sources app
+// op (7c, allowInstallSources) and the host IME check. All
 // are optional, so they run after the required
 // setup and checks: a slow install can never use up a create's time budget
 // before the first-boot record is written. The IME result describes the default
@@ -274,11 +275,34 @@ func (m *Manager) afterBootNextHostIme(ctx context.Context, i int, prog *progres
 		trace.Run("kernel-console-fallback", func() { m.quietNextKernelConsole(ctx, i) })
 	}
 	trace.Run("persistent-settings", func() { m.setupPersistentSettings(ctx, i) })
+	trace.Run("next-adb-auth", func() { m.disableNextADBAuthExpiry(ctx, i) })
 	m.allowInstallSources(ctx, i)
 	trace.Run("host-ime", func() { r.HostIME = m.setupNextHostIme(ctx, i, prog) })
 	prog.readyStep(readyStepTune)
 	return r, ctxErr(ctx)
 }
+
+// disableNextADBAuthExpiry turns off Android's default seven-day expiry of an
+// adb authorization. The key stays in the guest's adb_keys across boots, but
+// Android only refreshes authorization when it is granted, not on later
+// connections. Writing this global setting makes future boots keep it. It is
+// an optional setting: a failure is logged with the exit code and bounded
+// output, then retried on the next boot, without failing a boot that is up.
+func (m *Manager) disableNextADBAuthExpiry(ctx context.Context, i int) {
+	if ctx.Err() != nil {
+		return
+	}
+	res := m.shell(ctx, i, nextADBAuthExpiryCommand, 0)
+	if ctx.Err() != nil {
+		return
+	}
+	if res.Code != 0 {
+		m.Log.Warnf("实例 %d 设置 adb 授权不过期失败（settings put global adb_allowed_connection_time 0，退出码 %d）：%s；下次开机会继续尝试",
+			i, res.Code, orText(tail(res.Out, 200), "无输出"))
+	}
+}
+
+const nextADBAuthExpiryCommand = "settings put global adb_allowed_connection_time 0"
 
 // afterBootNextChecks runs on every boot of an initialized next instance. The
 // launcher check is how an instance initialized before the new engine had a

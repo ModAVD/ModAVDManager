@@ -340,8 +340,10 @@ type StartOptions struct {
 	nextRestarted   bool // one cold restart for Play setup or app root revocation
 	// translatorGoogle: this cold restart leaves a Digitalis boot that did not check out (ksu/translator.go)
 	translatorGoogle bool
-	bootTraceReason  string // diagnostic reason only for this immediate launch
-	stopTraceOrigin  string // label only the immediate cold restart, not subsequent boots
+	// adbAuthRestart: this cold restart repeats the boot that adb refused (adb_auth_retry.go), with all of its choices.
+	adbAuthRestart  bool
+	bootTraceReason string // diagnostic reason only for this immediate launch
+	stopTraceOrigin string // label only the immediate cold restart, not subsequent boots
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
 	creating bool
 	// noAutoTrim: the caller trims itself after this boot (disk reclaim, reclaim.go), so the boot's

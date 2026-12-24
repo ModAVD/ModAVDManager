@@ -4501,8 +4501,8 @@ func newUnauthFakes(t *testing.T, q win.Process) *unauthFakes {
 }
 
 // A new-engine instance whose adb answers "unauthorized" (a private server started by another program with another
-// key): after adbUnauthorizedFor the server is restarted once, the instance is registered with the new one, and the
-// boot wait goes on and succeeds (ModAVD/ModAVD#662).
+// key, or an authorization that needs renewing): after adbUnauthorizedFor the server is restarted once, the instance
+// is registered with the new one, and the boot wait goes on and succeeds (ModAVD/ModAVD#662).
 func TestWaitBootNextRestartsAdbOnUnauthorized(t *testing.T) {
 	m, logs := opsTestManager(t)
 	i := nextInstance(t, m)
@@ -4526,7 +4526,7 @@ func TestWaitBootNextRestartsAdbOnUnauthorized(t *testing.T) {
 }
 
 // Still unauthorized after the one restart: the wait ends with the explanation, long before the boot timeout, and the
-// server was restarted once only. The environment variables that move the emulator's adbkey are named.
+// server was restarted once only. Authorization expiry comes first; the environment variables are a later check.
 func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 	m, _ := opsTestManager(t)
 	i := nextInstance(t, m)
@@ -4539,10 +4539,17 @@ func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 	if errs.CodeOf(err) != errs.Timeout {
 		t.Fatalf("err %v", err)
 	}
-	for _, want := range []string{"安卓已经开好了", "（unauthorized）", "ANDROID_EMULATOR_HOME=Z:\\elsewhere\\emu", "日志见 "} {
+	for _, want := range []string{"安卓已经开好了", "（unauthorized）", "授权已过期（默认 7 天）", "请先正常关机，再重新开机",
+		"会自动关闭授权过期", "私有 adb server；这台电脑上设了：", "ANDROID_EMULATOR_HOME=Z:\\elsewhere\\emu", "日志见 "} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
+	}
+	if strings.Contains(err.Error(), "。。") || strings.Contains(err.Error(), "。；") {
+		t.Errorf("error has doubled or mixed punctuation at its join: %v", err)
+	}
+	if !errors.Is(err, errADBAuthExpired) || strings.Contains(err.Error(), "多半是环境变量") {
+		t.Errorf("error must carry the expiry cause without claiming the environment is the likely culprit: %v", err)
 	}
 	if strings.Contains(err.Error(), "ANDROID_PREFS_ROOT=") {
 		t.Errorf("names a variable that is not set: %v", err)
@@ -4673,7 +4680,10 @@ func TestWaitBootNextUnauthorizedOtherInstanceOnline(t *testing.T) {
 	if errs.CodeOf(err) != errs.Timeout {
 		t.Fatalf("err %v", err)
 	}
-	for _, want := range []string{"别的实例在线", "没有尝试重启"} {
+	if !errors.Is(err, errADBAuthExpired) {
+		t.Errorf("with another instance online an expired authorization must still qualify for the one automatic restart: %v", err)
+	}
+	for _, want := range []string{"授权已过期", "别的实例在线", "没有重启"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}

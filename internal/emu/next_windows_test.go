@@ -115,6 +115,11 @@ func TestAfterBootNextEveryBoot(t *testing.T) {
 			if n := f.countExact(persistentSettingsCommand); n != 1 {
 				t.Errorf("persistent settings written %d times, want 1: %q", n, f.cmds)
 			}
+			if n := f.countExact(nextADBAuthExpiryCommand); n != 1 {
+				t.Errorf("adb authorization expiry disabled %d times, want 1: %q", n, f.cmds)
+			} else if after, before := f.index(nextADBAuthExpiryCommand), f.index(persistentSettingsCommand); before < 0 || after <= before {
+				t.Errorf("adb authorization expiry must be disabled after persistent settings: settings %d, auth %d", before, after)
+			}
 			if n := f.countExact(clock); n != 1 {
 				t.Errorf("clock source read %d times, want 1: %q", n, f.cmds)
 			}
@@ -169,6 +174,72 @@ func TestAfterBootNextPersistentSettingsFailure(t *testing.T) {
 	}
 	if !slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, "关闭 NetworkWatchlistService 失败") }) {
 		t.Errorf("no warning: %q", warnings)
+	}
+}
+
+// Expiry of the adb authorization is optional boot work: the boot continues and the next boot tries again.
+func TestAfterBootNextADBAuthSettingFailure(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warnings []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warnings = append(warnings, msg)
+		}
+	}))
+	noQemuProcesses(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	fastDebloatWait(t)
+	fakeNextQemu(t)
+	recordNextTune(t)
+	f := &nextBootFake{fail: []string{"adb_allowed_connection_time"}}
+	m.ADB.Exec = f.exec
+	if _, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatalf("a failed adb authorization setting ended the boot: %v", err)
+	}
+	if f.countExact(nextADBAuthExpiryCommand) != 1 || f.countExact(persistentSettingsCommand) != 1 {
+		t.Errorf("after a failed optional setting the boot did not try each setting once: %q", f.cmds)
+	}
+	want := fmt.Sprintf("实例 %d 设置 adb 授权不过期失败（settings put global adb_allowed_connection_time 0，退出码 1）：无输出；下次开机会继续尝试", inst.Index)
+	if !slices.Contains(warnings, want) {
+		t.Errorf("warnings = %q, want %q", warnings, want)
+	}
+	if after := f.index("settings --user 0 get secure modavd_refresh_rate_backup"); after < 0 || after <= f.index(nextADBAuthExpiryCommand) {
+		t.Errorf("later boot tuning did not run after the failed optional setting: index %d, commands %q", after, f.cmds)
+	}
+}
+
+// Cancellation after the guest call is not a failed optional setting: no
+// misleading warning may be emitted, and a later call with that ctx is a no-op.
+func TestAfterBootNextADBAuthSettingCancellationDoesNotWarn(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var warnings []string
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		if level == logx.Warn {
+			warnings = append(warnings, msg)
+		}
+	}))
+	noQemuProcesses(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	f := &nextBootFake{fail: []string{"adb_allowed_connection_time"}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	m.ADB.Exec = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+		calls++
+		code := f.exec(ctx, args, stdout, stderr)
+		cancel()
+		return code
+	}
+	m.disableNextADBAuthExpiry(ctx, inst.Index)
+	if calls != 1 || f.countExact(nextADBAuthExpiryCommand) != 1 || ctx.Err() == nil {
+		t.Fatalf("first call = %d Execs, %d expiry commands, ctx err %v; want the one command canceled", calls, f.countExact(nextADBAuthExpiryCommand), ctx.Err())
+	}
+	if slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, "设置 adb 授权不过期失败") }) {
+		t.Fatalf("cancellation emitted a misleading setting failure warning: %q", warnings)
+	}
+	m.disableNextADBAuthExpiry(ctx, inst.Index)
+	if calls != 1 {
+		t.Fatalf("an already canceled call still executed the guest setting: %d Execs", calls)
 	}
 }
 
