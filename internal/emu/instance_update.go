@@ -458,6 +458,14 @@ func (m *Manager) hostFrameGenerationAvailable() bool {
 	return hostframegen.NativeSupported && !layout.Linux && hostframegen.Available(layout.Exe())
 }
 
+// WarmHostFrameGenerationArg dispatches the private bounded probe through the
+// emulator service, keeping CLI and UI entry points out of process management.
+const WarmHostFrameGenerationArg = hostframegen.WarmProbeArg
+
+func RunWarmHostFrameGeneration(args []string) int {
+	return hostframegen.RunWarmProbe(args)
+}
+
 // WarmHostFrameGeneration refreshes the root-local host GPU capability
 // outside HTTP requests. No guest is started and no instance config changes.
 func WarmHostFrameGeneration(ctx context.Context, r *root.Root) {

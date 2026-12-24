@@ -52,7 +52,6 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/host"
-	"modavd/internal/hostframegen"
 	"modavd/internal/i18n"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -72,8 +71,8 @@ func main() {
 		switch os.Args[1] {
 		case emu.SaveUserOrientationArg:
 			os.Exit(emu.RunSaveUserOrientation(os.Args[2:], os.Stderr))
-		case hostframegen.WarmProbeArg:
-			os.Exit(hostframegen.RunWarmProbe(os.Args[2:]))
+		case emu.WarmHostFrameGenerationArg:
+			os.Exit(emu.RunWarmHostFrameGeneration(os.Args[2:]))
 		case host.SpawnHelperArg:
 			os.Exit(host.SpawnHelperMain(os.Args[2:], os.Stdout))
 		case emu.VulkanProbeArg:

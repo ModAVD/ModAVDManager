@@ -147,7 +147,6 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/host"
-	"modavd/internal/hostframegen"
 	"modavd/internal/i18n"
 	"modavd/internal/logx"
 	"modavd/internal/mcp"
@@ -281,8 +280,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		switch args[0] {
 		case emu.SaveUserOrientationArg:
 			return emu.RunSaveUserOrientation(args[1:], stderr)
-		case hostframegen.WarmProbeArg:
-			return hostframegen.RunWarmProbe(args[1:])
+		case emu.WarmHostFrameGenerationArg:
+			return emu.RunWarmHostFrameGeneration(args[1:])
 		case host.SpawnHelperArg:
 			f, ok := stdout.(*os.File)
 			if !ok {
