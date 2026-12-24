@@ -56,7 +56,12 @@ type Frame struct {
 	JPEG          []byte
 	Width, Height int
 	ID            string
+	Layout        string // source layout, independent of JPEG size, empty if unknown
 }
+
+// ScreenCheck verifies that the phone is still watching the current layout.
+// Call inside the instance's input action, just before mapping coordinates.
+type ScreenCheck func(layout string) bool
 
 // Backend is all a phone can reach. Errors other than a *Refusal are logged by it and reach the phone as "internal".
 type Backend interface {
@@ -66,8 +71,8 @@ type Backend interface {
 	Cancel(ctx context.Context, i int) error
 	Thumb(ctx context.Context, i, edge int) (Frame, error)
 	Frame(ctx context.Context, i, edge, quality int, after string) (Frame, error)
-	Tap(ctx context.Context, i int, x, y float64) error
-	Swipe(ctx context.Context, i int, x, y, toX, toY float64, ms int) error
+	Tap(ctx context.Context, i int, x, y float64, matches ScreenCheck) error
+	Swipe(ctx context.Context, i int, x, y, toX, toY float64, ms int, matches ScreenCheck) error
 	Key(ctx context.Context, i int, key string) error
 	Text(ctx context.Context, i int, text string) error
 }

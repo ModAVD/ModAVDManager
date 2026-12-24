@@ -8,7 +8,7 @@ import { decode, drawInto } from './thumbs.js';
 const FIRST = 10000; // ms until the first bytes
 const SILENCE = 25000; // the computer says something every 10 s, so after this the line is dead
 
-// openScreen starts the stream and returns a function that ends it. on: {size({w, h}), up() (it works), picture(bytes) (a
+// openScreen starts the stream and returns a function that ends it. on: {pending(), size({w, h, layout}), up(), picture(bytes) (a
 // picture is on the canvas; its JPEG), chunk(waiting) (for the quality), end(why) (nothing more comes: taken, off,
 // removed, lost, or the code of a refusal)}. end is called once, and not after the function was.
 export function openScreen({ index, level, take, canvas, on }) {
@@ -16,6 +16,7 @@ export function openScreen({ index, level, take, canvas, on }) {
   let over = false;
   let dog = 0;
   let next = null;
+  let incoming = null;
   let drawing = false;
 
   const end = (why) => {
@@ -31,11 +32,17 @@ export function openScreen({ index, level, take, canvas, on }) {
     if (drawing) return;
     drawing = true;
     while (next && !over) {
-      const bytes = next;
+      const { bytes, size } = next;
       next = null;
       try {
         const picture = await decode(new Blob([bytes], { type: 'image/jpeg' }));
-        if (!over) { drawInto(canvas, picture); on.picture(bytes); }
+        // A size packet can overtake a JPEG still decoding, even without a
+        // change of aspect ratio. Commit the pixels and the mapping together.
+        if (!over && size === incoming) {
+          drawInto(canvas, picture);
+          on.size(size);
+          on.picture(bytes);
+        }
         picture.close?.();
       } catch { /* a broken picture: the next one comes */ }
     }
@@ -46,16 +53,19 @@ export function openScreen({ index, level, take, canvas, on }) {
     if (over) return;
     if (kind === KIND.END) { end(jsonOf(body).why || 'lost'); return; }
     if (kind === KIND.SIZE) {
-      const { w, h } = jsonOf(body);
-      if (w > 0 && h > 0) on.size({ w, h });
-    } else if (kind === KIND.FRAME) { next = body; draw(); }
+      const { w, h, layout } = jsonOf(body);
+      if (!(w > 0 && h > 0)) { end('lost'); return; }
+      incoming = { w, h, layout: typeof layout === 'string' ? layout : null };
+      next = null;
+      on.pending();
+    } else if (kind === KIND.FRAME && incoming) { next = { bytes: body, size: incoming }; draw(); }
     on.up();
   });
 
   (async () => {
     watch(FIRST);
     const { edge, fps, q } = level;
-    const res = await fetch(`/r/instances/${index}/screen?edge=${edge}&fps=${fps}&q=${q}${take ? '&take=1' : ''}`, {
+    const res = await fetch(`/r/instances/${index}/screen?edge=${edge}&fps=${fps}&q=${q}&layout=1${take ? '&take=1' : ''}`, {
       signal: stop.signal, cache: 'no-store', credentials: 'same-origin', headers: { 'X-ModAVD': '1' }, // no page of another origin can send it
     });
     if (!res.ok) { const e = await refusal(res); end(e.status === 401 ? 'unpaired' : e.code === 'too_many' ? 'full' : e.code); return; }

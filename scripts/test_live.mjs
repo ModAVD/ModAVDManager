@@ -48,7 +48,7 @@ const pieces = (...list) => new ReadableStream({ type: 'bytes', pull(c) {
 } });
 // a 2 x 1 frame with one padded row, as the emulator's shared memory has it
 const frame = (id, turn = 0, body = pieces([1, 2, 3, 0, 4], [5, 6, 0, 9, 9, 9, 9])) => ({ ok: true, status: 200, body,
-  headers: new Headers({ 'Content-Length': '12', 'X-Shot-Frame': id, 'X-Shot-Width': '2', 'X-Shot-Height': '1', 'X-Shot-Stride': '12', 'X-Shot-Rotation': String(turn) }) });
+  headers: new Headers({ 'Content-Length': '12', 'X-Shot-Frame': id, 'X-Shot-Layout': 'current', 'X-Shot-Width': '2', 'X-Shot-Height': '1', 'X-Shot-Stride': '12', 'X-Shot-Rotation': String(turn) }) });
 const same = { ok: true, status: 204, headers: new Headers() };
 const refused = (status) => ({ ok: false, status, headers: new Headers(), json: async () => ({ error: { code: 'x', message: '取不到画面', advice: '检查组件' } }) });
 // the one timer runs out; it is answered took ms later
@@ -195,16 +195,49 @@ test('nothing is asked for while the window is hidden, a dialog covers it, or it
 
 test('a tap: the pixel of the screen it was on, whatever size the picture has; beside it there is none', async () => {
   const live = open();
-  const at = (clientX, clientY) => live.tap({ clientX, clientY });
+  const at = (clientX, clientY) => {
+    live.press({ button: 0, clientX, clientY });
+    return live.tap({ clientX, clientY });
+  };
   assert.equal(at(260, 140), null, 'no picture yet');
   live.run(true);
   await next(frame('f1'));
   Object.assign(live.state, { width: 1920, height: 1080 });
-  assert.deepEqual(at(260, 140), { type: 'tap', x: 960, y: 540 });
-  assert.deepEqual(at(420, 230), { type: 'tap', x: 1919, y: 1079 });
+  assert.deepEqual(at(260, 140), { type: 'tap', x: 960, y: 540, layout: 'current' });
+  assert.deepEqual(at(420, 230), { type: 'tap', x: 1919, y: 1079, layout: 'current' });
   Object.assign(live.state, { width: 720, height: 1280 }); // 101 wide in the middle of 320
-  assert.deepEqual(at(260, 140), { type: 'tap', x: 360, y: 640 });
+  assert.deepEqual(at(260, 140), { type: 'tap', x: 360, y: 640, layout: 'current' });
   assert.equal(at(150, 140), null);
+});
+
+test('an unknown orientation can show a placeholder, but cannot send a click', async () => {
+  const live = open();
+  live.run(true);
+  const unknown = frame('pending');
+  unknown.headers.delete('X-Shot-Layout');
+  await next(unknown);
+  assert.ok(live.state.drawn);
+  live.press({ button: 0, clientX: 260, clientY: 140 });
+  assert.equal(live.tap({ clientX: 260, clientY: 140 }), null);
+  await next(frame('observed'));
+  live.press({ button: 0, clientX: 260, clientY: 140 });
+  assert.equal(live.tap({ clientX: 260, clientY: 140 }).layout, 'current');
+});
+
+test('a turn or a resize between pointerdown and click cancels the tap', async () => {
+  const live = open();
+  live.run(true);
+  await next(frame('first'));
+  const point = { button: 0, clientX: 260, clientY: 140 };
+  live.press(point);
+  const other = frame('second', 180);
+  other.headers.set('X-Shot-Layout', 'after-turn');
+  await next(other);
+  assert.equal(live.tap(point), null);
+  live.press(point);
+  const box = live.el.getBoundingClientRect();
+  live.el.getBoundingClientRect = () => ({ ...box, left: box.left + 5 });
+  assert.equal(live.tap(point), null);
 });
 
 test('where there is no shared memory: PNGs, twice a second, each released when the next is there', async () => {

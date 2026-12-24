@@ -517,26 +517,28 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request, d device) {
 		return
 	}
 	var body struct {
-		Type string   `json:"type"`
-		X    *float64 `json:"x"`
-		Y    *float64 `json:"y"`
-		ToX  *float64 `json:"to_x"`
-		ToY  *float64 `json:"to_y"`
-		MS   int      `json:"ms"`
-		Key  string   `json:"key"`
-		Text string   `json:"text"`
+		Type   string   `json:"type"`
+		X      *float64 `json:"x"`
+		Y      *float64 `json:"y"`
+		ToX    *float64 `json:"to_x"`
+		ToY    *float64 `json:"to_y"`
+		Layout string   `json:"layout"`
+		MS     int      `json:"ms"`
+		Key    string   `json:"key"`
+		Text   string   `json:"text"`
 	}
 	if !read(w, r, &body) {
 		return
 	}
 	var do func() error
 	back, ctx := s.opt.Backend, r.Context()
+	matches := s.checkScreen(d.ID, i, body.Layout)
 	switch {
 	case body.Type == "tap" && inside(body.X, body.Y):
-		do = func() error { return back.Tap(ctx, i, *body.X, *body.Y) }
+		do = func() error { return back.Tap(ctx, i, *body.X, *body.Y, matches) }
 	case body.Type == "swipe" && inside(body.X, body.Y, body.ToX, body.ToY) && body.MS >= 1:
 		do = func() error {
-			return back.Swipe(ctx, i, *body.X, *body.Y, *body.ToX, *body.ToY, min(body.MS, maxSwipeMS))
+			return back.Swipe(ctx, i, *body.X, *body.Y, *body.ToX, *body.ToY, min(body.MS, maxSwipeMS), matches)
 		}
 	case body.Type == "key" && (body.Key == "back" || body.Key == "home" || body.Key == "recents"):
 		do = func() error { return back.Key(ctx, i, body.Key) }

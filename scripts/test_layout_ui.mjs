@@ -879,7 +879,7 @@ const five = () => [on(0), on(1), inst(2), on(3), inst(4)];
 const picture = async (width = 4, height = 2) => {
   document.visibilityState = 'visible';
   store.shot = () => new Response(new Uint8Array(width * height * 4), {
-    headers: { 'Content-Length': width * height * 4, 'X-Shot-Width': width, 'X-Shot-Height': height, 'X-Shot-Stride': width * 4, 'X-Shot-Rotation': 0 } });
+    headers: { 'Content-Length': width * height * 4, 'X-Shot-Width': width, 'X-Shot-Height': height, 'X-Shot-Stride': width * 4, 'X-Shot-Rotation': 0, 'X-Shot-Layout': 'preview' } });
   globalThis.ImageData = class {};
   fire(doc, 'visibilitychange');
   pass();
@@ -1064,12 +1064,13 @@ test('a tap and the icons: what is sent, and what is said', async () => {
   assert.deepEqual(posts(), [], 'there is no picture yet');
   await picture(1280, 512);
   store.sent.length = 0;
+  fire(card(0).screen, 'pointerdown', { button: 0, clientX: 740, clientY: 66 });
   fire(card(0).screen, 'click', { clientX: 740, clientY: 66 });
   const ripple = card(0).screen.querySelector('.ripple');
   assert.deepEqual([ripple.style.left, ripple.style.top], ['40px', '16px']);
   fire(card(0).screen, 'keydown', { key: 'Enter' });
   fire(key(0, '主页'), 'click');
-  assert.deepEqual(posts(), [['POST', '0/input', { type: 'tap', x: 640, y: 256 }], ['POST', '0/input', { type: 'key', key: 'home' }]]);
+  assert.deepEqual(posts(), [['POST', '0/input', { type: 'tap', x: 640, y: 256, layout: 'preview' }], ['POST', '0/input', { type: 'key', key: 'home' }]]);
   store.sent.length = 0;
   fire(key(0, '截图'), 'click');
   fire(key(0, '截图'), 'click');

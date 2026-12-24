@@ -358,31 +358,26 @@ func (b phoneBackend) Frame(ctx context.Context, i, edge, quality int, after str
 		}
 		return phone.Frame{}, err
 	}
-	if same(id) {
-		return phone.Frame{ID: id}, nil
+	if same(id) || (after != "" && frame.turning) {
+		return phone.Frame{ID: after}, nil
 	}
 	data, size, err := frame.jpeg(angle, edge, quality)
 	if err != nil {
 		return phone.Frame{}, err
 	}
-	return phone.Frame{JPEG: data, Width: size.X, Height: size.Y, ID: id}, nil
+	return phone.Frame{JPEG: data, Width: size.X, Height: size.Y, ID: id, Layout: frame.layout}, nil
 }
 
 // onScreen turns places given as shares of the picture into the guest's pixels.
-func (b phoneBackend) onScreen(i int, at ...float64) ([]int, error) {
-	s := b.s
-	s.shots.mu.Lock()
-	e := s.shots.entry(i)
-	s.shots.mu.Unlock()
-	frame, angle, _, err := s.readSharedFrame(i, e, mxFmtBGRA, func(string) bool { return true }) // only its size
-	frame.releasePixels()
+func (b phoneBackend) onScreen(i int, matches phone.ScreenCheck, at ...float64) ([]int, error) {
+	w, h, layout, err := b.s.inputLayout(i)
 	if err != nil {
 		return nil, err
 	}
-	size := [2]int{frame.width, frame.height}
-	if angle == rotation90 || angle == rotation270 {
-		size[0], size[1] = size[1], size[0]
+	if layout == "" || matches == nil || !matches(layout) {
+		return nil, phone.Refuse(http.StatusConflict, "stale_screen")
 	}
+	size := [2]int{w, h}
 	out := make([]int, len(at))
 	for k, v := range at {
 		most := size[k%2]
@@ -401,9 +396,9 @@ func (b phoneBackend) send(ctx context.Context, i int, command func() (string, e
 	return b.refusal("操作", i, b.s.sendInput(ctx, i, command))
 }
 
-func (b phoneBackend) Tap(ctx context.Context, i int, x, y float64) error {
+func (b phoneBackend) Tap(ctx context.Context, i int, x, y float64, matches phone.ScreenCheck) error {
 	return b.send(ctx, i, func() (string, error) {
-		at, err := b.onScreen(i, x, y)
+		at, err := b.onScreen(i, matches, x, y)
 		if err != nil {
 			return "", err
 		}
@@ -411,9 +406,9 @@ func (b phoneBackend) Tap(ctx context.Context, i int, x, y float64) error {
 	})
 }
 
-func (b phoneBackend) Swipe(ctx context.Context, i int, x, y, toX, toY float64, ms int) error {
+func (b phoneBackend) Swipe(ctx context.Context, i int, x, y, toX, toY float64, ms int, matches phone.ScreenCheck) error {
 	return b.send(ctx, i, func() (string, error) {
-		at, err := b.onScreen(i, x, y, toX, toY)
+		at, err := b.onScreen(i, matches, x, y, toX, toY)
 		if err != nil {
 			return "", err
 		}

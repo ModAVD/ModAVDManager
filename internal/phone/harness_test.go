@@ -180,10 +180,10 @@ func (b *fakeBackend) Frame(_ context.Context, i, edge, quality int, after strin
 	}
 	return b.frame, nil
 }
-func (b *fakeBackend) Tap(_ context.Context, i int, x, y float64) error {
+func (b *fakeBackend) Tap(_ context.Context, i int, x, y float64, _ ScreenCheck) error {
 	return b.call("tap %d %g %g", i, x, y)
 }
-func (b *fakeBackend) Swipe(_ context.Context, i int, x, y, toX, toY float64, ms int) error {
+func (b *fakeBackend) Swipe(_ context.Context, i int, x, y, toX, toY float64, ms int, _ ScreenCheck) error {
 	return b.call("swipe %d %g %g %g %g %d", i, x, y, toX, toY, ms)
 }
 func (b *fakeBackend) Key(_ context.Context, i int, key string) error {

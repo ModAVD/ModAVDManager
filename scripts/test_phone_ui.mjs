@@ -159,6 +159,47 @@ test('the keyboard is up and a finger comes: it goes when the finger is lifted, 
   assert.equal(pc.count('/r/instances/0/input'), 1);
 });
 
+test('only the displayed layout accepts a touch, even on a half turn and delayed decode', async () => {
+  await open();
+  const screen = pc.streams.at(-1);
+  const point = (type) => $('.m-stage').fire(type, { pointerId: 7, button: 0, buttons: 1, clientX: 100, clientY: 160, timeStamp: 10 });
+  const tap = async () => { point('pointerdown'); point('pointerup'); await settled(); };
+  await tap();
+  assert.equal(pc.inputs[0].layout, 'test-screen');
+  point('pointerdown');
+  screen.size('turned');
+  await settled();
+  point('pointerup');
+  await tap();
+  assert.equal(pc.inputs.length, 1, 'neither an old drag nor a tap before the JPEG can leave');
+
+  const decode = globalThis.createImageBitmap;
+  const waiting = [];
+  globalThis.createImageBitmap = () => new Promise((resolve) => waiting.push(resolve));
+  try {
+    screen.frame();
+    await settled();
+    screen.size('back');
+    screen.frame();
+    await settled();
+    waiting.shift()({ width: 1280, height: 720 });
+    await settled();
+    await tap();
+    assert.equal(pc.inputs.length, 1, 'a late decode did not restore an obsolete mapping');
+    waiting.shift()({ width: 1280, height: 720 });
+    await settled();
+    await tap();
+    assert.deepEqual(pc.inputs.map((input) => input.layout), ['test-screen', 'back']);
+  } finally {
+    globalThis.createImageBitmap = decode;
+  }
+  screen.size(undefined); // connected to an old manager: view only
+  screen.frame();
+  await settled();
+  await tap();
+  assert.equal(pc.inputs.length, 2);
+});
+
 // ---- the keyboard
 
 const mode = () => $('.m-rotor').dataset.mode;

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -43,9 +44,45 @@ type stream struct {
 	over   chan struct{} // closed by end
 	rc     *http.ResponseController
 
-	mu    sync.Mutex
-	ended bool
-	why   string
+	mu     sync.Mutex
+	ended  bool
+	why    string
+	layout string
+	tag    string
+}
+
+// Bind each new layout to this particular stream. A reconnect or takeover
+// retires the tag even when Android is still showing exactly the same frame.
+func (st *stream) publishLayout(layout string) string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.layout, st.tag = layout, ""
+	if layout != "" {
+		st.tag = strconv.FormatInt(st.seq.UnixNano(), 36) + "." + layout
+	}
+	return st.tag
+}
+
+func (s *Server) checkScreen(device string, index int, tag string) ScreenCheck {
+	return func(layout string) bool {
+		if tag == "" || layout == "" {
+			return false
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for st := range s.streams {
+			if st.device != device || st.index != index {
+				continue
+			}
+			st.mu.Lock()
+			match := !st.ended && st.tag == tag && st.layout == layout
+			st.mu.Unlock()
+			if match {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 func (st *stream) wake() {
@@ -300,6 +337,7 @@ func (s *Server) screen(w http.ResponseWriter, r *http.Request, d device) {
 	fps, ok2 := number(r, "fps", 12, 1, maxFPS)
 	quality, ok3 := number(r, "q", 75, 10, maxQuality)
 	take := r.URL.Query().Get("take")
+	versioned := r.URL.Query().Get("layout") == "1"
 	if !ok1 || !ok2 || !ok3 || take != "" && take != "1" {
 		answer(w, refuse(400, "bad_request"))
 		return
@@ -338,7 +376,7 @@ func (s *Server) screen(w http.ResponseWriter, r *http.Request, d device) {
 		}
 		st.write(w, message(kindEnd, []byte(`{"why":"`+why+`"}`)), true)
 	}
-	var id string
+	var id, layout string
 	var width, height int
 	sent, good := time.Now(), time.Now()
 	for {
@@ -357,9 +395,14 @@ func (s *Server) screen(w http.ResponseWriter, r *http.Request, d device) {
 		case frame.JPEG != nil:
 			good = began
 			var out []byte
-			if frame.Width != width || frame.Height != height {
+			if frame.Width != width || frame.Height != height || (versioned && layout != frame.Layout) {
 				width, height = frame.Width, frame.Height
-				size, _ := json.Marshal(map[string]int{"w": width, "h": height})
+				meta := map[string]any{"w": width, "h": height}
+				if versioned {
+					layout = frame.Layout
+					meta["layout"] = st.publishLayout(layout)
+				}
+				size, _ := json.Marshal(meta)
 				out = message(kindSize, size)
 			}
 			// the phone has taken this one, or the connection's buffer has, before the next is made

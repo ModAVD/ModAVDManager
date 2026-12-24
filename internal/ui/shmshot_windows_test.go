@@ -410,7 +410,8 @@ func TestRawScreenshotCopiedUnchangedReturnsBorrowedBuffer(t *testing.T) {
 		token = f.scratch
 		return f, nil
 	}
-	unchanged := sharedFrame{number: number}
+	unchanged := sharedFrame{number: number, width: 1, height: 1}
+	unchanged.setLayout(shotRotationSample{})
 	rec := httptest.NewRecorder()
 	h.s.handleRawScreenshot(rec, httptest.NewRequest(http.MethodGet, "/", nil), 3, unchanged.id(rotation0))
 	shotScratch.Lock()

@@ -164,7 +164,7 @@ func (s *server) handleRawScreenshot(w http.ResponseWriter, r *http.Request, i i
 	}
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
-	if id != "" && id == after {
+	if after != "" && (frame.turning || id == after) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -174,6 +174,7 @@ func (s *server) handleRawScreenshot(w http.ResponseWriter, r *http.Request, i i
 	h.Set("X-Shot-Height", strconv.Itoa(frame.height))
 	h.Set("X-Shot-Stride", strconv.Itoa(frame.stride))
 	h.Set("X-Shot-Rotation", strconv.Itoa(int(rotation)*90))
+	h.Set("X-Shot-Layout", frame.layout)
 	if id != "" {
 		h.Set("X-Shot-Frame", id)
 	}
@@ -293,7 +294,9 @@ func (s *server) readSharedFrame(i int, e *shotEntry, format uint32, reusable fu
 		if attempt == 0 {
 			skipPixels = func(frame sharedFrame) bool {
 				angle := before.angle
-				if !knownBefore {
+				if knownBefore {
+					frame.setLayout(before)
+				} else {
 					angle = s.fallbackShotRotation(i, frame)
 				}
 				id := frame.id(angle)
@@ -305,12 +308,20 @@ func (s *server) readSharedFrame(i int, e *shotEntry, format uint32, reusable fu
 			return frame, rotation0, "", err
 		}
 		rotation, known := s.shotRotationFor(i, e)
-		if known && (!knownBefore || before != rotation) && attempt == 0 {
-			frame.releasePixels()
-			continue
+		if knownBefore != known || before != rotation {
+			if attempt == 0 {
+				frame.releasePixels()
+				continue
+			}
+			// A second turn overtook even the retry. A placeholder is fine,
+			// but never authorize coordinates on pixels we cannot place.
+			known = false
 		}
 		angle := rotation.angle
-		if !known {
+		frame.turning = angle == rotationPending
+		if known {
+			frame.setLayout(rotation)
+		} else {
 			angle = s.fallbackShotRotation(i, frame)
 		}
 		id := frame.id(angle)
@@ -359,6 +370,20 @@ func (s *server) instanceNow(ctx context.Context, i int) (emu.InstanceInfo, erro
 	return *in, nil
 }
 
+// Re-read the live layout inside sendInput, after acquiring the instance.
+// The shared memory header suffices, no PNG or JPEG needs to be encoded.
+func (s *server) inputLayout(i int) (width, height int, layout string, err error) {
+	s.shots.mu.Lock()
+	e := s.shots.entry(i)
+	s.shots.mu.Unlock()
+	f, angle, _, err := s.readSharedFrame(i, e, mxFmtBGRA, func(string) bool { return true })
+	defer f.releasePixels()
+	if angle == rotation90 || angle == rotation270 {
+		return f.height, f.width, f.layout, err
+	}
+	return f.width, f.height, f.layout, err
+}
+
 // handleInput is POST /api/instances/{i}/input: a tap in display pixels, or back / home / recents.
 func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
@@ -366,10 +391,11 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Type string   `json:"type"`
-		X    *float64 `json:"x"`
-		Y    *float64 `json:"y"`
-		Key  string   `json:"key"`
+		Type   string   `json:"type"`
+		X      *float64 `json:"x"`
+		Y      *float64 `json:"y"`
+		Key    string   `json:"key"`
+		Layout *string  `json:"layout"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -399,15 +425,28 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 		}
 		// Config describes the next boot. A running guest may still use the previous
 		// preset, so validate against the current screenshot dimensions.
-		data, _, err := s.screenshot(r.Context(), i, false, 0)
-		if err != nil {
-			return "", err
+		var wd, ht int
+		if body.Layout != nil {
+			w, h, current, err := s.inputLayout(i)
+			if err != nil {
+				return "", err
+			}
+			if current == "" || current != *body.Layout {
+				return "", errs.New(errs.Busy, "画面已变化，请在新画面上重试")
+			}
+			wd, ht = w, h
+		} else {
+			// Keep the existing pixel API for non-stream clients.
+			data, _, err := s.screenshot(r.Context(), i, false, 0)
+			if err != nil {
+				return "", err
+			}
+			display, err := png.DecodeConfig(bytes.NewReader(data))
+			if err != nil {
+				return "", errs.New(errs.Internal, "截图的显示尺寸读不出")
+			}
+			wd, ht = display.Width, display.Height
 		}
-		display, err := png.DecodeConfig(bytes.NewReader(data))
-		if err != nil {
-			return "", errs.New(errs.Internal, "截图的显示尺寸读不出")
-		}
-		wd, ht := display.Width, display.Height
 		x, y := *body.X, *body.Y
 		if math.IsNaN(x) || math.IsNaN(y) || x < 0 || y < 0 || x >= float64(wd) || y >= float64(ht) {
 			return "", errs.Newf(errs.InvalidArgument, "点击位置 (%g, %g) 不在 %d×%d 的画面里", x, y, wd, ht)

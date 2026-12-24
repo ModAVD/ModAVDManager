@@ -140,6 +140,7 @@ export function dress(c) {
   const win = key('window', T.act.win, once(A.showWindow));
   const keys = h('div', { class: 'card-keys' }, needs, win);
   c.screen.insertBefore(live.el, c.sun);
+  c.screen.addEventListener('pointerdown', live.press);
   c.foot.insertBefore(keys, c.power.parentNode);
   c.live = live;
   on = { c, live, keys, needs, win };
@@ -150,6 +151,7 @@ export function undress() {
   if (!on) return;
   const { c, live, keys } = on;
   const { drawn } = live.state;
+  c.screen.removeEventListener('pointerdown', live.press);
   live.run(false);
   keys.remove();
   on = c.live = null;

@@ -68,6 +68,8 @@ type sharedFrame struct {
 	width, height, stride int
 	number                uint32
 	timestamp             uint64
+	layout                string // stable across ordinary frames, empty while the rotation is unknown
+	turning               bool   // a launching app is transformed inside the old display
 }
 
 func (f *sharedFrame) releasePixels() {
@@ -83,7 +85,15 @@ func (f sharedFrame) id(angle displayRotation) string {
 	if f.timestamp == 0 && f.number == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%x-%x-%x", f.timestamp, f.number, angle)
+	id := fmt.Sprintf("%x-%x-%x", f.timestamp, f.number, angle)
+	if f.layout != "" {
+		id += "-" + f.layout
+	}
+	return id
+}
+
+func (f *sharedFrame) setLayout(rotation shotRotationSample) {
+	f.layout = fmt.Sprintf("%x-%x-%x", rotation.revision, f.width, f.height)
 }
 
 // upright is the picture turned the way the guest shows it, not larger than edge (0: as large as it is). It is done with
