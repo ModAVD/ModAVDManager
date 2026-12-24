@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -260,23 +259,13 @@ func RunBootWatch(args []string, w io.Writer, newSvc func(*root.Root, *logx.Logg
 }
 
 // watchComputer records what the computer was doing while the emulator ran, until ctx ends: the host samples (WatchHost)
-// and, on Windows, a line a minute with the memory and the busiest programs (WatchMemory). wait returns when both have
-// written their last record.
+// and a line a minute with the memory and the busiest programs (recordMemory); Windows only, both of them. wait returns
+// when they have written their last record.
 func (w *BootWatch) watchComputer(ctx context.Context) (wait func()) {
 	w.Probe = &HostProbe{}
 	var running sync.WaitGroup
 	running.Go(func() { w.WatchHost(ctx) })
-	if runtime.GOOS == "windows" {
-		running.Go(func() {
-			defer w.Probe.Close()
-			if ctx.Err() == nil {
-				w.LogMemory(time.Now())
-			}
-			ticker := time.NewTicker(MemorySampleInterval)
-			defer ticker.Stop()
-			w.WatchMemory(ctx, ticker.C)
-		})
-	}
+	running.Go(func() { w.recordMemory(ctx) })
 	return running.Wait
 }
 

@@ -169,7 +169,6 @@ internal/emu/smart_memory.go	smartMemorySupported	root.CurrentPlatform	1	1	1
 internal/emu/start.go	Manager.start	root.CurrentPlatform	2	2	2
 internal/emu/start.go	Manager.startBooted	root.CurrentPlatform	1	1	1
 internal/emu/stop_backend.go	Manager.stopOpsFor	root.CurrentPlatform	1	1	1
-internal/emu/watch/bootwatch.go	RunBootWatch	runtime.GOOS	1	1	1
 internal/emu/watch/reswatch.go	Service.SetupResWatch	root.CurrentPlatform	1	1	1
 
 [N3] Existing log rotation and atomic writes still live with the shared boot formats.
