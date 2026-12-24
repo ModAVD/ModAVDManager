@@ -22,12 +22,13 @@
 | 安装 APK 与启动客体应用 | [appctl](appctl/) | [facades.go](facades.go) 绑定实例状态检查与客体连接 |
 | 开机读到哪份 modavd.toml | [instsettings](../instsettings/) | [launch.go](launch.go)、[facades.go](facades.go) 绑定当前实例 |
 
-## 功能包索引（29 个）
+## 功能包索引（30 个）
 
 ### 创建与存储
 
 - [provision/](provision/README.md)：创建事务、实例编号与新建进度。
 - [clonetree/](clonetree/README.md)：实例文件树克隆。
+- [instancearchive/](instancearchive/README.md)：已关机 Next 实例的归档格式、磁盘重建与分阶段导入。
 - [disk/](disk/README.md)：实例磁盘维护、扩容与整理策略。
 - [reclaim/](reclaim/README.md)：客体空间回收。
 - [prefetch/](prefetch/README.md)：实例数据预读。

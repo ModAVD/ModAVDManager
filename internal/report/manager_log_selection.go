@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 
+	"modavd/internal/logx"
 	"modavd/internal/root"
 )
 
@@ -98,5 +99,5 @@ func (c *collector) copyManagerLog(src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return err
 	}
-	return os.WriteFile(dst, out.Bytes(), 0600)
+	return os.WriteFile(dst, logx.StripPrivate(out.Bytes(), false), 0600)
 }

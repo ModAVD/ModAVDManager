@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"weak"
 )
 
 func TestFrameBufferOwnership(t *testing.T) {
@@ -24,10 +25,16 @@ func TestFrameBufferOwnership(t *testing.T) {
 	}
 	frame.releasePixels()
 
-	raw, token := frameBuffer(mxFmtRGBA, 64)
-	if token != nil || len(raw) != 64 || !bytes.Equal(raw, make([]byte, 64)) {
-		t.Fatal("raw pixels must be independent")
+	var raw sharedFrame
+	raw.pixels, raw.scratch = frameBuffer(mxFmtRGBA, 64)
+	if raw.scratch != held || !bytes.Equal(raw.pixels, make([]byte, 64)) {
+		t.Fatal("raw capture did not reuse a cleared buffer")
 	}
+	peer, peerToken := frameBuffer(mxFmtBGRA, 64)
+	if peerToken == raw.scratch || &peer[0] == &raw.pixels[0] {
+		t.Fatal("thumbnail and live raw capture share storage")
+	}
+	raw.releasePixels()
 	next, token := frameBuffer(mxFmtBGRA, 128)
 	if token != held || len(next) != 128 || !bytes.Equal(next, make([]byte, 128)) {
 		t.Fatal("smaller capture did not reuse a cleared buffer")
@@ -93,4 +100,31 @@ func BenchmarkThumbnailCopyAndEncode(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+//go:noinline
+func releaseRawFrameForGC(t *testing.T) {
+	f := sharedFrame{}
+	f.pixels, f.scratch = frameBuffer(mxFmtRGBA, 64<<10)
+	if f.scratch == nil {
+		t.Fatal("missing raw slot")
+	}
+	f.releasePixels()
+}
+
+func TestIdleRawFrameBufferCollectible(t *testing.T) {
+	shotScratch.Lock()
+	shotScratch.spare = weak.Pointer[[]byte]{}
+	shotScratch.Unlock()
+	releaseRawFrameForGC(t)
+	for i := 0; i < 5; i++ {
+		runtime.GC()
+		shotScratch.Lock()
+		empty := shotScratch.spare.Value() == nil
+		shotScratch.Unlock()
+		if empty {
+			return
+		}
+	}
+	t.Fatal("idle weak slot retained pixels")
 }

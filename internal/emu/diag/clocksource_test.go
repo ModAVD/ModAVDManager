@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -276,5 +277,156 @@ func TestParseClocksourceDenied(t *testing.T) {
 		"cat: /sys/devices/system/clocksource/clocksource0/available_clocksource: Permission denied\n---\nx86_64\n"
 	if current, _, arch, ok := ParseClocksource(out); ok || current != "" || arch != "x86_64" {
 		t.Fatalf("denied read parsed as current=%q arch=%q ok=%v", current, arch, ok)
+	}
+}
+
+// nextConsole is the emulator log of a new engine's boot: the engine's own lines between the guest's kernel console.
+const nextConsole = "INFO         | Android emulator version 37\r\n" +
+	"[    0.000000][    T0] Linux version 6.12.23-android16-5 (build@host) #1 SMP PREEMPT\r\n" +
+	"[    0.000000][    T0] tsc: Fast TSC calibration using PIT\r\n" +
+	"[    0.412000][    T1] clocksource: Switched to clocksource tsc-early\r\n" +
+	"INFO         | tsc is only a word in the engine's own line\r\n" +
+	"[    1.500000][   T11] random: crng init done\r\n"
+
+func consoleFile(t *testing.T, text string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "mas_1-20261220-100000.log")
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestConsoleClocksource(t *testing.T) {
+	const (
+		tsc  = "[    1.611000][   T12] clocksource: Switched to clocksource tsc\r\n"
+		hpet = "[50000.100000][   T12] clocksource: timekeeping watchdog on CPU3: hpet read-back delay of 412000ns, attempt 4, marking unstable\r\n" +
+			"[50000.200000][   T12] clocksource: Switched to clocksource hpet\r\n"
+	)
+	for _, c := range []struct {
+		name, text, current string
+		lines               int
+	}{
+		{"tsc", nextConsole + tsc, "tsc", 3},
+		{"provisional only", nextConsole, "", 2},
+		{"fell back later", nextConsole + tsc + hpet, "hpet", 5},
+		{"guest rebooted after a fallback", nextConsole + tsc + hpet + nextConsole + tsc, "tsc", 3},
+		{"guest rebooted, not switched yet", nextConsole + tsc + nextConsole, "", 2},
+		{"no kernel console", "INFO | clocksource: Switched to clocksource tsc\n", "", 0},
+		{"empty", "", "", 0},
+	} {
+		current, lines := ConsoleClocksource(consoleFile(t, c.text))
+		if current != c.current || len(lines) != c.lines {
+			t.Errorf("%s: %q, %q; want %q and %d lines", c.name, current, lines, c.current, c.lines)
+		}
+	}
+	for _, path := range []string{"", filepath.Join(t.TempDir(), "missing.log")} {
+		if current, lines := ConsoleClocksource(path); current != "" || lines != nil {
+			t.Errorf("%q: %q, %q", path, current, lines)
+		}
+	}
+}
+
+// The new engine's guest (ModAVD/ModAVD#821): read as root where the boot has root, without su on a Play image started
+// without KernelSU, and from the kernel console in the emulator log when the guest does not tell. Its kernel log comes
+// from dmesg: logd has no kernel buffer on a user build.
+func TestCheckNextClocksource(t *testing.T) {
+	const (
+		rootTSC  = "tsc\n---\ntsc hpet acpi_pm\n---\nx86_64\n"
+		rootHPET = "hpet\n---\ntsc hpet acpi_pm\n---\nx86_64\n"
+		denied   = "cat: /sys/devices/system/clocksource/clocksource0/current_clocksource: Permission denied\n---\n" +
+			"cat: /sys/devices/system/clocksource/clocksource0/available_clocksource: Permission denied\n---\nx86_64\n"
+		switched = "[    1.611000][   T12] clocksource: Switched to clocksource "
+		unstable = "[    9.000000][   T12] tsc: Marking TSC unstable due to clocksource watchdog\n"
+	)
+	for _, c := range []struct {
+		name        string
+		rooted      bool
+		answer      adb.Result
+		dmesg       adb.Result
+		console     string
+		ran         []string
+		clocksource string
+		fromConsole bool
+		level       logx.Level
+		says        []string
+		saved       string // what the saved kernel log holds; "" when none is saved
+	}{
+		{name: "root", rooted: true, answer: adb.Result{Out: rootTSC}, console: nextConsole + switched + "hpet\n",
+			ran: []string{ClocksourceScript}, clocksource: "tsc", level: logx.Info, says: []string{"客体时钟源: tsc（可选 tsc hpet acpi_pm"}},
+		{name: "no root, readable", answer: adb.Result{Out: rootTSC}, ran: []string{NextClocksourceScript}, clocksource: "tsc",
+			level: logx.Info, says: []string{"客体时钟源: tsc（可选"}},
+		{name: "no root, denied", answer: adb.Result{Code: 1, Out: denied}, console: nextConsole + switched + "tsc\n",
+			ran: []string{NextClocksourceScript}, clocksource: "tsc", fromConsole: true, level: logx.Info,
+			says: []string{"客体时钟源: tsc（客体里读不到，取自模拟器日志里的内核输出）"}},
+		{name: "su missing after all", rooted: true, answer: adb.Result{Code: 127, Out: "/system/bin/sh: su: inaccessible or not found"},
+			console: nextConsole + switched + "tsc\n", ran: []string{ClocksourceScript}, clocksource: "tsc", fromConsole: true,
+			level: logx.Info, says: []string{"取自模拟器日志"}},
+		{name: "nothing tells", answer: adb.Result{Code: 1, Out: denied}, console: nextConsole, ran: []string{NextClocksourceScript},
+			level: logx.Warn, says: []string{"读不到客体时钟源", "Permission denied"}},
+		{name: "fallback, root", rooted: true, answer: adb.Result{Out: rootHPET}, dmesg: adb.Result{Out: unstable + "[   10.0] other\n"},
+			ran: []string{ClocksourceScript, NextClocksourceKernelCommand}, clocksource: "hpet", level: logx.Warn,
+			says: []string{"客体时钟源是 hpet，不是 tsc", "原因行", "Marking TSC unstable"}, saved: "=== su 0 dmesg 全文"},
+		{name: "fallback, dmesg lost the reason", rooted: true, answer: adb.Result{Out: rootHPET},
+			dmesg:   adb.Result{Out: "[   12.3] init: something\n[   12.4] clocksource: hpet: mask\n"},
+			console: nextConsole + unstable + switched + "hpet\n", ran: []string{ClocksourceScript, NextClocksourceKernelCommand},
+			clocksource: "hpet", level: logx.Warn, says: []string{"原因行", "Marking TSC unstable"},
+			saved: "# 来源: adb shell su 0 dmesg，mas_1-20261220-100000.log；"},
+		{name: "fallback, no reason anywhere", rooted: true, answer: adb.Result{Out: rootHPET}, dmesg: adb.Result{Out: switched + "hpet\n"},
+			console: nextConsole + switched + "hpet\n", ran: []string{ClocksourceScript, NextClocksourceKernelCommand},
+			clocksource: "hpet", level: logx.Warn, says: []string{"没找到停用 tsc 的原因行"}, saved: "# 来源: adb shell su 0 dmesg；"},
+		{name: "fallback, dmesg lost every line", rooted: true, answer: adb.Result{Out: rootHPET}, dmesg: adb.Result{Out: "[   99.0] other\n"},
+			console: nextConsole + switched + "hpet\n", ran: []string{ClocksourceScript, NextClocksourceKernelCommand},
+			clocksource: "hpet", level: logx.Warn, says: []string{"没找到停用 tsc 的原因行"}, saved: "Switched to clocksource hpet"},
+		{name: "fallback, dmesg refused", rooted: true, answer: adb.Result{Out: rootHPET}, dmesg: adb.Result{Code: 1, Out: "denied"},
+			console: nextConsole + unstable + switched + "hpet\n", ran: []string{ClocksourceScript, NextClocksourceKernelCommand},
+			clocksource: "hpet", level: logx.Warn, says: []string{"Marking TSC unstable"}, saved: "# 来源: mas_1-20261220-100000.log；"},
+		{name: "fallback, no root", answer: adb.Result{Code: 1, Out: denied}, console: nextConsole + unstable + switched + "acpi_pm\n",
+			ran: []string{NextClocksourceScript}, clocksource: "acpi_pm", fromConsole: true, level: logx.Warn,
+			says: []string{"客体时钟源是 acpi_pm，不是 tsc（可选 ?，客体 x86_64）", "Marking TSC unstable"}, saved: "Switched to clocksource acpi_pm"},
+		{name: "fallback, no kernel log", rooted: true, answer: adb.Result{Out: rootHPET}, dmesg: adb.Result{Code: 1},
+			ran: []string{ClocksourceScript, NextClocksourceKernelCommand}, clocksource: "hpet", level: logx.Warn,
+			says: []string{"客体内核日志没存下"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, lines := clockService(t)
+			var ran []string
+			run := func(command string, _ time.Duration) adb.Result {
+				ran = append(ran, command)
+				if command == NextClocksourceKernelCommand {
+					return c.dmesg
+				}
+				return c.answer
+			}
+			rec := s.CheckNextClocksource(1, nil, c.rooted, consoleFile(t, c.console), run, clockNow)
+			if !slices.Equal(ran, c.ran) {
+				t.Errorf("ran %q, want %q", ran, c.ran)
+			}
+			if rec.Clocksource != c.clocksource || rec.Console != c.fromConsole || !rec.X86 || readClockRecord(t, s, 1) != rec {
+				t.Errorf("record = %+v", rec)
+			}
+			if len(*lines) != 1 || (*lines)[0].level != c.level {
+				t.Fatalf("log = %+v", *lines)
+			}
+			for _, part := range c.says {
+				if !strings.Contains((*lines)[0].msg, part) {
+					t.Errorf("log lacks %q: %s", part, (*lines)[0].msg)
+				}
+			}
+			names := clockLogs(t, s)
+			if c.saved == "" {
+				if len(names) != 0 || rec.KernelLog != "" {
+					t.Errorf("saved %q, record %+v", names, rec)
+				}
+				return
+			}
+			if len(names) != 1 || rec.KernelLog != names[0] {
+				t.Fatalf("saved %q, record %+v", names, rec)
+			}
+			b, err := os.ReadFile(filepath.Join(s.Root.LogsDir(), names[0]))
+			if err != nil || !strings.Contains(string(b), c.saved) || strings.Contains(string(b), "engine's own line") {
+				t.Errorf("saved file (%v):\n%s", err, b)
+			}
+		})
 	}
 }

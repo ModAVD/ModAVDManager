@@ -70,6 +70,7 @@ func (m *Manager) stopMacNext(ctx context.Context, i int, q host.Process, force 
 	if err != nil {
 		return "", false, err
 	}
+	m.revokeNextDisplay(ctx, pinned)
 	synced, err := drainNext(ctx, i, session, pinned.BootID, func(id string) error {
 		now, err := r.ReadNextLease(i)
 		if err != nil || now != pinned {
@@ -102,6 +103,7 @@ func (m *Manager) waitNextExit(ctx context.Context, pinned root.NextLease) (stri
 	if now, err := r.ReadNextLease(i); err != nil || now != pinned || !nextReleased(r, pinned) {
 		return "", true, nextLeaseBusy(i)
 	}
+	m.retireExitedDisplay(ctx, pinned)
 	if err := r.ReleaseNextLease(i); err != nil {
 		return "", true, err
 	}

@@ -308,7 +308,9 @@ func (m *Manager) waitNextCreateADB(parent context.Context, i int, q host.Proces
 				return errBootStopped
 			}
 			if q.PID == 0 || q.Created == 0 || !q.Alive() {
-				return errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, q.PID)
+				return errs.WithBootResult(
+					errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, q.PID),
+					errs.BootResultEmulatorExitedBeforeBoot)
 			}
 			return nil
 		},

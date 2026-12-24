@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"modavd/internal/diagnostics"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -195,13 +196,22 @@ func (s *Service) WaitDiagnosticCapture(ctx context.Context, i int, timeout time
 
 // WaitDiagnosticCaptureRuntime polls capture ownership under a snapshotted runtime config.
 func (s *Service) WaitDiagnosticCaptureRuntime(ctx context.Context, i int, timeout time.Duration) error {
-	inst, _ := s.Instance(i)
-	diagnosticOnly := inst.NextPlay()
+	inst, _ := s.instanceOf(i)
 	for deadline := time.Now().Add(timeout); ; {
-		policy, policyErr := s.ReadDiagnosticPolicy(i)
-		if diagnosticOnly && policyErr == nil && !policy.Enabled && !s.LockHeld(i, "logcat") {
-			return nil
+		var (
+			qp       *host.Process
+			qChecked bool
+			qRunning bool
+			qErr     error
+		)
+		if inst != nil && inst.Engine == engine.Next {
+			q, ok, err := s.qemuOf(i)
+			qChecked, qRunning, qErr = true, ok, err
+			if err == nil && ok {
+				qp = &q
+			}
 		}
+		policy, policyErr := s.EffectiveDiagnosticPolicy(i, inst, qp)
 		state, err := s.ReadCaptureState(i)
 		server := s.serverProcess()
 		serverMatches := server.PID == 0 || server.Created == 0 || state.ServerPID == 0 || state.ServerCreated == 0 ||
@@ -236,8 +246,11 @@ func (s *Service) WaitDiagnosticCaptureRuntime(ctx context.Context, i int, timeo
 				}
 			}
 		}
-		if _, running, qerr := s.QemuOf(i); qerr != nil || !running {
-			return qerr
+		if !qChecked {
+			_, qRunning, qErr = s.qemuOf(i)
+		}
+		if qErr != nil || !qRunning {
+			return qErr
 		}
 		if ctx.Err() != nil {
 			return errs.Wrap(errs.Canceled, ctx.Err(), "诊断设置已保存，等待日志采集切换时取消")
@@ -245,7 +258,7 @@ func (s *Service) WaitDiagnosticCaptureRuntime(ctx context.Context, i int, timeo
 		if time.Now().After(deadline) {
 			return errs.New(errs.Timeout, "诊断设置已保存，但宿主日志采集尚未完成切换").WithAdvice("重试相同的诊断开关命令")
 		}
-		if (!diagnosticOnly || (policyErr == nil && policy.Enabled)) && !s.LockHeld(i, "logcat") {
+		if !s.LockHeld(i, "logcat") {
 			s.EnsureLogcat(ctx, i)
 		}
 		time.Sleep(100 * time.Millisecond)

@@ -85,6 +85,9 @@ type RootInfo struct {
 	GameImportSupported     bool `json:"game_import_supported,omitempty"`
 	HomepageSupported       bool `json:"homepage_supported,omitempty"`
 	ArrangeWindowsSupported bool `json:"arrange_windows_supported,omitempty"`
+
+	// InstanceArchiveSupported describes the Windows bundled Next archive implementation, not whether a particular archive is usable.
+	InstanceArchiveSupported bool `json:"instance_archive_supported,omitempty"`
 	// PreviewEngines: the page has an engine beyond the classic one to show
 	// (RootInfo.Engines; the preview mechanism can still hold one back). Omitted
 	// when none, so the classic-only host's output does not change.

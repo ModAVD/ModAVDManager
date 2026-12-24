@@ -5,13 +5,17 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/host"
+	"modavd/internal/logx"
 	"modavd/internal/root"
+	"modavd/internal/testutil"
 )
 
 // TestCreateCount: create --count N takes N free indexes up front and creates them one after another with the same
@@ -56,7 +60,7 @@ func TestCreateCount(t *testing.T) {
 	}
 	for k, req := range got {
 		want := []int{0, 3, 4}[k]
-		if req.Index == nil || *req.Index != want || req.Title != "挂机 "+itoa(k+1) || req.MemoryMB == nil || *req.MemoryMB != 4096 {
+		if req.Reservation == nil || req.Index == nil || *req.Index != want || req.Title != "挂机 "+itoa(k+1) || req.MemoryMB == nil || *req.MemoryMB != 4096 {
 			t.Errorf("create %d: %+v", k, req)
 		}
 	}
@@ -71,7 +75,7 @@ func TestCreateCount(t *testing.T) {
 	if !strings.Contains(r.stderr, "[2/3] 新建中 2%：后台无头开机") {
 		t.Errorf("progress: %s", r.stderr)
 	}
-	if calls := h.fake.callList(); !slices.Equal(calls, []string{"free-indexes 3", "space", "create", "space", "create", "space", "create"}) {
+	if calls := h.fake.callList(); !slices.Equal(calls, []string{"free-indexes 3", "reserve-indexes 3", "space", "create", "space", "create", "space", "create"}) {
 		t.Errorf("calls = %q", calls)
 	}
 
@@ -135,6 +139,123 @@ func TestCreateCountRefused(t *testing.T) {
 	h = newHarness()
 	if r := h.run(t, nil, "create", "--count", "1", "--index", "6", "--json"); r.code != 0 || !strings.Contains(r.stdout, `"data":{"index":1`) {
 		t.Errorf("count 1: exit %d %s", r.code, r.stdout)
+	}
+}
+
+// If another process claimed a slot since FreeIndexes, do not begin a partial batch.
+func TestCreateCountReserveRefused(t *testing.T) {
+	h := newHarness()
+	h.fake.reserveIndexes = func(_ context.Context, indexes []int) ([]*emu.CreateReservation, error) {
+		if !slices.Equal(indexes, []int{1, 2, 3}) {
+			t.Fatalf("indexes: %v", indexes)
+		}
+		return nil, errs.New(errs.Busy, "fixture occupied")
+	}
+	r := h.run(t, nil, "create", "--count", "3", "--json")
+	if r.code != 5 || !strings.Contains(r.stdout, "fixture occupied") {
+		t.Fatalf("exit %d stdout %s", r.code, r.stdout)
+	}
+	if calls := h.fake.callList(); !slices.Equal(calls, []string{"free-indexes 3", "reserve-indexes 3"}) {
+		t.Fatalf("calls %q", calls)
+	}
+}
+
+func TestCreateCountCancelBeforeReservation(t *testing.T) {
+	h := newHarness()
+	h.fake.reserveIndexes = func(ctx context.Context, _ []int) ([]*emu.CreateReservation, error) {
+		return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := h.run(t, ctx, "create", "--count", "3", "--json")
+	var env struct {
+		OK   bool              `json:"ok"`
+		Data CreateBatchResult `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &env); err != nil {
+		t.Fatal(err)
+	}
+	if r.code != 8 || !env.OK || len(env.Data.Results) != 0 || len(env.Data.Failed) != 3 {
+		t.Fatalf("exit %d data %+v", r.code, env.Data)
+	}
+	for i, f := range env.Data.Failed {
+		if f.Index != i+1 || f.Error.Code != errs.Canceled {
+			t.Fatalf("failure %+v", f)
+		}
+	}
+	if calls := h.fake.callList(); !slices.Equal(calls, []string{"free-indexes 3", "reserve-indexes 3"}) {
+		t.Fatalf("calls %q", calls)
+	}
+}
+
+// Use the real host locks for CLI ownership; the fake Create substitutes
+// initial setup and does not consume a reservation, so it exercises the CLI's
+// release path as well as the queued members it never reaches.
+func TestCreateCountReleasesReservations(t *testing.T) {
+	for _, mode := range []string{"preflight-failure", "low-disk", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newHarness()
+			r, err := root.New(testutil.TempDir(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := emu.New(r, logx.Nop())
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			h.fake.reserveIndexes = m.ReserveCreateIndexes
+			held := func(i int) bool {
+				path := filepath.Join(r.AvdHome(), "."+root.AvdName(i)+".create.lock")
+				found, err := host.ExclusiveLockHeld(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return found
+			}
+			if mode == "low-disk" {
+				calls := 0
+				h.fake.space = func() error {
+					calls++
+					if calls == 2 {
+						return errs.New(errs.PrecheckFailed, "fixture low disk")
+					}
+					return nil
+				}
+			}
+			creates := 0
+			h.fake.create = func(req emu.CreateRequest) (*emu.InstanceInfo, error) {
+				creates++
+				i := *req.Index
+				for n := 1; n <= 3; n++ {
+					if held(n) != (n >= i) {
+						t.Errorf("at create %d, wrong lock state for %d", i, n)
+					}
+				}
+				if mode == "preflight-failure" && i == 1 {
+					return nil, errs.New(errs.InvalidArgument, "fixture preflight")
+				}
+				in := sampleInstance(i)
+				if mode == "cancel" {
+					cancel()
+				}
+				return &in, nil
+			}
+			got := h.run(t, ctx, "create", "--count", "3", "--json")
+			wantCode, wantCreates := 2, 3
+			if mode == "low-disk" {
+				wantCode, wantCreates = 4, 1
+			}
+			if mode == "cancel" {
+				wantCode, wantCreates = 8, 1
+			}
+			if got.code != wantCode || creates != wantCreates {
+				t.Fatalf("exit=%d creates=%d output=%s", got.code, creates, got.stdout)
+			}
+			for i := 1; i <= 3; i++ {
+				if held(i) {
+					t.Errorf("terminal CLI retained reservation %d", i)
+				}
+			}
+		})
 	}
 }
 

@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/host"
+	"modavd/internal/logx"
 	"modavd/internal/root"
 )
 
@@ -37,6 +39,9 @@ var (
 
 const netshTimeout = 15 * time.Second
 
+// CrashLogName is the manager's file in logs\ for what the Go runtime says when it ends the process (cmd/modavd-gui).
+const CrashLogName = "modavd-crash.log"
+
 // managerLogs are the manager's own logs in logs\, with the private adb servers' log (modavd before 0.7 had none); a
 // missing quiet one is not mentioned.
 var managerLogs = []struct {
@@ -45,6 +50,8 @@ var managerLogs = []struct {
 }{
 	{"modavd-ui.log", "管理器日志", false},
 	{"modavd-ui.log.1", "管理器日志（上一份）", true},
+	{CrashLogName, "管理器崩溃记录", true},
+	{CrashLogName + ".1", "管理器崩溃记录（上一份）", true},
 	{"modavd-bootwatch.log", "开机守护日志", false},
 	{"modavd-bootwatch.log.1", "开机守护日志（上一份）", true},
 	{"adb-server.log", "私有 adb server 日志", true},
@@ -85,6 +92,9 @@ func (c *collector) managerLogFiles() error {
 			}
 			continue
 		}
+		if st, err := os.Stat(src); err == nil && st.Size() == 0 && f.name == CrashLogName {
+			continue // open and empty: the manager has not crashed
+		}
 		dst := filepath.Join(c.stage, root.LogsDir, f.name)
 		if c.opt.Instances != nil {
 			var err error
@@ -101,17 +111,49 @@ func (c *collector) managerLogFiles() error {
 			}
 			continue
 		}
+		if strings.HasPrefix(f.name, "modavd-ui.log") {
+			c.copyTailBy(copyWithoutPrivate, f.what+"（"+f.name+"）", src, dst, managerLogTailBytes)
+			continue
+		}
 		c.copyTail(f.what+"（"+f.name+"）", src, dst, managerLogTailBytes)
 	}
 	return nil
 }
 
+// copyWithoutPrivate is copyShared for the manager's log without what stays on this computer: the names and addresses
+// of the phones that connected (logx.Private). The report's folder never holds the uncleaned text.
+func copyWithoutPrivate(src, dst string, tail int64) (int64, error) {
+	in, err := root.OpenShared(src)
+	if err != nil {
+		return 0, err
+	}
+	defer in.Close()
+	fi, err := in.Stat()
+	if err != nil {
+		return 0, err
+	}
+	start := max(0, fi.Size()-tail)
+	data, err := io.ReadAll(io.NewSectionReader(in, start, fi.Size()-start))
+	if err != nil {
+		return 0, err
+	}
+	data = logx.StripPrivate(data, start > 0)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return 0, err
+	}
+	return int64(len(data)), os.WriteFile(dst, data, 0o600)
+}
+
 // copyTail copies the last tail bytes of src to dst and says how much in one line.
 func (c *collector) copyTail(label, src, dst string, tail int64) {
+	c.copyTailBy(copyShared, label, src, dst, tail)
+}
+
+func (c *collector) copyTailBy(copy func(src, dst string, tail int64) (int64, error), label, src, dst string, tail int64) {
 	n, err := trueLength(src)
 	var got int64
 	if err == nil {
-		got, err = copyShared(src, dst, tail)
+		got, err = copy(src, dst, tail)
 	}
 	switch {
 	case err != nil:

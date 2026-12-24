@@ -9,11 +9,7 @@ package macos
 #include <sys/proc.h>
 #include <sys/sysctl.h>
 
-static int bsd_info(int pid, struct proc_bsdinfo *info) {
-    errno = 0;
-    int n = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, info, sizeof(*info));
-    return n == sizeof(*info) ? 0 : (errno ? errno : EIO);
-}
+#include "proc_darwin.h"
 
 static int task_time(int pid, uint64_t *ns) {
     struct proc_taskinfo info;
@@ -79,7 +75,7 @@ func processFromInfo(info C.struct_proc_bsdinfo) Process {
 	}
 	return Process{
 		PID: uint32(info.pbi_pid), PPID: uint32(info.pbi_ppid), Name: name,
-		Created: uint64(info.pbi_start_tvsec)*1_000_000 + uint64(info.pbi_start_tvusec),
+		Created: uint64(C.process_birth(&info)),
 	}
 }
 

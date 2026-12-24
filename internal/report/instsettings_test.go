@@ -94,3 +94,27 @@ func TestCollectInstanceSettingsFile(t *testing.T) {
 		t.Errorf("an instance with only modavd.toml is not called broken: %q", c.lines)
 	}
 }
+
+// The report speaks of the instance's own engine: a switch the new one does not read is marked (ModAVD/ModAVD#821).
+func TestCollectNewEngineSettingsFile(t *testing.T) {
+	dir, _, _ := instanceFixture(t, `"next"`, map[string]string{
+		"config.ini":          "hw.ramSize=4096\n",
+		instsettings.FileName: "[emulator]\nsync_io = false\n",
+	})
+	c := &collector{root: dir, stage: testutil.TempDir(t), opt: CollectOptions{Instances: []int{1}}}
+	if err := c.instanceFiles(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(c.stage, root.AvdDir, "mas_1.avd", instsettings.EffectiveFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"emulator.sync_io = 固定为 false（modavd.toml 第 2 行），新引擎不用这个开关",
+		"emulator.whpx_kernel_irqchip = 新引擎不用这个开关",
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the tidied file lacks %q:\n%s", want, b)
+		}
+	}
+}

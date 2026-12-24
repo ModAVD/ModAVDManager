@@ -344,7 +344,7 @@ func TestPruneLogDirPreservesTimingSidecars(t *testing.T) {
 		originals = append(originals, mkLog(t, dir, fmt.Sprintf("mas_0-20261028-1200%02d.log", k), 10, k))
 	}
 	var sidecars []string
-	for _, suffix := range []string{"boot-timing.log", "shutdown-timing.log"} {
+	for _, suffix := range []string{"boot-timing.log", "shutdown-timing.log", "fps.log"} {
 		sidecars = append(sidecars, mkLog(t, dir, "mas_0-"+suffix, 1024, 20))
 		sidecars = append(sidecars, mkLog(t, dir, "mas_0-"+suffix+".1", 1024, -20))
 	}

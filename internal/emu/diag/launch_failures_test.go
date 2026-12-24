@@ -98,12 +98,15 @@ func TestEmulatorExitedError(t *testing.T) {
 		}
 	}
 	other := write("other.log", "INFO    | Android emulator version 36.1.9.0\nERROR   | Unknown AVD name [mas_3]\n")
-	if e := errs.As(EmulatorExitedError(3, "未知", other)); e.Code != errs.LaunchFailed || e.Advice != "" ||
-		e.Message != "ModAVD 实例 3 启动失败（emulator.exe 退出码 未知）：INFO    | Android emulator version 36.1.9.0 | ERROR   | Unknown AVD name [mas_3]" {
-		t.Errorf("other exit -> %s %q %q", e.Code, e.Message, e.Advice)
+	if err := EmulatorExitedError(3, "未知", other); errs.As(err).Code != errs.LaunchFailed || errs.As(err).Advice != "" ||
+		errs.DetailsOf(err) != nil || errs.BootResultOf(err) != errs.BootResultEmulatorExitedBeforeBoot ||
+		errs.As(err).Message != "ModAVD 实例 3 启动失败（emulator.exe 退出码 未知）：INFO    | Android emulator version 36.1.9.0 | ERROR   | Unknown AVD name [mas_3]" {
+		e := errs.As(err)
+		t.Errorf("other exit -> %s %q %q bootResult=%q details=%v", e.Code, e.Message, e.Advice, errs.BootResultOf(err), errs.DetailsOf(err))
 	}
-	if e := errs.As(EmulatorExitedError(3, "1", filepath.Join(dir, "missing.log"))); e.Code != errs.LaunchFailed {
-		t.Errorf("no log -> %s", e.Code)
+	if err := EmulatorExitedError(3, "1", filepath.Join(dir, "missing.log")); errs.CodeOf(err) != errs.LaunchFailed ||
+		errs.BootResultOf(err) != errs.BootResultEmulatorExitedBeforeBoot {
+		t.Errorf("no log -> %s bootResult=%q", errs.CodeOf(err), errs.BootResultOf(err))
 	}
 }
 

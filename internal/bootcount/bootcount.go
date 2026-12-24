@@ -59,15 +59,53 @@ const (
 var failures = []string{errs.PrecheckFailed, errs.NotReady, errs.PortConflict, errs.Timeout, errs.LaunchFailed,
 	errs.InsufficientMemory, errs.Internal}
 
+// failureSubResults lists the fixed boot-count sub-codes allowed to refine each failure code (ModAVD/ModAVD#798).
+var failureSubResults = map[string][]string{
+	errs.LaunchFailed: {
+		errs.HypervisorAccessDenied,
+		errs.BootResultLaunchSpawnFailed,
+		errs.BootResultEmulatorExitedBeforeBoot,
+		errs.BootResultEmulatorExitedDuringSetup,
+		errs.BootResultKernelSUSetupFailed,
+	},
+	errs.PrecheckFailed: {
+		errs.BootResultPrecheckPath,
+		errs.BootResultPrecheckAcceleration,
+		errs.BootResultPrecheckDisk,
+		errs.BootResultPrecheckDataEncryption,
+		errs.BootResultPrecheckDiskBacking,
+	},
+}
+
 // Result is what to report for a boot that ended with err; "" means it is not counted.
 func Result(err error) string {
 	if err == nil {
 		return OK
 	}
-	if code := errs.CodeOf(err); slices.Contains(failures, code) {
-		return code
+	code := errs.CodeOf(err)
+	if !slices.Contains(failures, code) {
+		return ""
 	}
-	return ""
+	if (code == errs.LaunchFailed || code == errs.Timeout) &&
+		errs.DetailsOf(err)[errs.Reason] == errs.HypervisorAccessDenied {
+		return errs.HypervisorAccessDenied
+	}
+	if sub := errs.BootResultOf(err); sub != "" && slices.Contains(failureSubResults[code], sub) {
+		return sub
+	}
+	return code
+}
+
+func validResult(r string) bool {
+	if r == OK || slices.Contains(failures, r) {
+		return true
+	}
+	for _, subs := range failureSubResults {
+		if slices.Contains(subs, r) {
+			return true
+		}
+	}
+	return false
 }
 
 // Boot is everything that is reported, besides System and Arch.
@@ -175,7 +213,7 @@ func Wait() {
 var versionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 func report(b Boot) {
-	if b.Result == "" || (b.Android != "14" && b.Android != "17") {
+	if !validResult(b.Result) || (b.Android != "14" && b.Android != "17") {
 		return
 	}
 	if !versionRe.MatchString(b.Version) {

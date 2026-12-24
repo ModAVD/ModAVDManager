@@ -97,11 +97,12 @@ func Run(args []string) int {
 
 func validTheme(theme string) bool { return theme == "light" || theme == "dark" }
 
+// background is what the window shows before the page is there: --desk of internal/ui/web/tokens.css.
 func background(theme string) application.RGBA {
 	if theme == "dark" {
-		return application.NewRGB(22, 17, 15)
+		return application.NewRGB(21, 17, 15)
 	}
-	return application.NewRGB(246, 241, 235)
+	return application.NewRGB(234, 228, 223)
 }
 
 func windowTheme(theme string) application.Theme {
@@ -161,6 +162,8 @@ func handleMessage(app *application.App, window *application.WebviewWindow, mess
 		// state instead of relying on having heard the event.
 		window.ExecJS(fmt.Sprintf("window.dispatchEvent(new CustomEvent('modavd-window-maximized',{detail:{maximized:%v}}))",
 			window.IsMaximised()))
+	case message == "modavd:instance-archive:open" || message == "modavd:instance-archive:save":
+		go pickInstanceArchive(app, window, expected, message == "modavd:instance-archive:save")
 	case strings.HasPrefix(message, "modavd:theme:"):
 		theme := strings.TrimPrefix(message, "modavd:theme:")
 		if validTheme(theme) {

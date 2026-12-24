@@ -15,6 +15,8 @@ import (
 
 	"modavd/internal/diagnostics"
 	"modavd/internal/engine"
+	"modavd/internal/framerate"
+	"modavd/internal/host"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
@@ -190,6 +192,51 @@ func TestLiveIdentityLostBeforeFrameRateSkipsSample(t *testing.T) {
 	}
 }
 
+// The live sample and the capture helper's recording use the same statistics: the sample leaves a recording running, one
+// that has not written its first line included, and does not start while someone else holds them.
+func TestFrameRateSharesRecording(t *testing.T) {
+	adb := startFakeAdb(t, liveAdbData("emulator-20010\tdevice\n", "emulator-20010"))
+	guardDials(t, adb.port())
+	la := testutil.TempDir(t)
+	h := newFlipProcessHost(42, adb.port(), []Process{
+		{PID: 7841, Name: "qemu-system-x86_64.exe", Started: pastStart(), CommandLine: `qemu -avd mas_1 -ports 20010,20011`},
+	})
+	c := liveOwnershipCollectorWithHost(t, adb, h, []string{"mas_1"}, map[string]string{"LOCALAPPDATA": la}, testutil.TempDir(t))
+	writeRegistration(t, la, 7841, filepath.Join(c.root, root.AvdDir, "mas_1.avd"), 20010)
+	if err := c.runningAndAdb(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.live(); err != nil {
+		t.Fatal(err)
+	}
+	logs := filepath.Join(c.root, root.LogsDir)
+	putDiagnosticFile(t, filepath.Join(logs, "mas_1-fps.log"), "")
+	sample := func() string {
+		_, before := adb.seen()
+		if err := c.frameRate(); err != nil {
+			t.Fatal(err)
+		}
+		_, after := adb.seen()
+		return strings.Join(after[len(before):], "\n")
+	}
+	if got := sample(); !strings.HasSuffix(got, frameRateCommand(frameRateSample, true)[0]) {
+		t.Errorf("the recording in its first minute was not left running: %q", got)
+	}
+	lock, free, err := host.TryLock(framerate.LockPath(logs, "mas_1"))
+	if err != nil || !free {
+		t.Fatalf("the sample kept the lock: free=%t err=%v", free, err)
+	}
+	defer lock.Unlock()
+	defer func(d time.Duration) { frameRateLockWait = d }(frameRateLockWait)
+	frameRateLockWait = 50 * time.Millisecond
+	if got := sample(); got != "" {
+		t.Errorf("sampled while the statistics were in use: %q", got)
+	}
+	if out := strings.Join(c.lines, "\n"); !strings.Contains(out, "mas_1：另一次帧率采样还没结束，跳过") {
+		t.Errorf("the summary does not say so:\n%s", out)
+	}
+}
+
 // With the identity holding, the reads are the same as before the gate: the same requests in the same order, then
 // the frame rate sample's three.
 func TestLiveIdentityHoldsReadsInOrder(t *testing.T) {
@@ -240,7 +287,7 @@ func TestLiveIdentityHoldsReadsInOrder(t *testing.T) {
 	wantExtra := []string{
 		"host-serial:emulator-20010:features",
 		"host:transport:emulator-20010",
-		"emulator-20010 shell,v2,raw:" + frameRateCommand(frameRateSample)[0],
+		"emulator-20010 shell,v2,raw:" + frameRateCommand(frameRateSample, false)[0],
 	}
 	if extra := reqs[len(want):]; !slices.Equal(extra, wantExtra) {
 		t.Errorf("frame rate requests changed:\ngot  %q\nwant %q", extra, wantExtra)

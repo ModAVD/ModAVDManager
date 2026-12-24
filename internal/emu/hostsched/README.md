@@ -11,7 +11,8 @@
 ## 边界
 
 - 计算逻辑不枚举或终止进程；其他进程仅用于估算负载，不接管也不修改。
-- 客体内的忙等预算归 [guesttune](../guesttune/)；调用时机由根包 [afterboot.go](../afterboot.go) 和 [facades.go](../facades.go) 绑定。
+- 客体内的忙等预算归 [guesttune](../guesttune/)；调用时机由根包 [afterboot.go](../afterboot.go)、[afterboot_next.go](../afterboot_next.go) 和 [facades.go](../facades.go) 绑定。
+- 两种引擎共用。新引擎调的是它的 `qemu-system` 进程，不是启动程序；它不起客体忙等循环，不用计划里的余量。
 
 ## 验证
 

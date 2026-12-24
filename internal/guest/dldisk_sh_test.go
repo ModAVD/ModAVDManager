@@ -87,11 +87,15 @@ case "$2" in
 %u) cut -d: -f1 "$3.owner" 2>/dev/null || echo 0 ;;
 %u:%g) cat "$3.owner" 2>/dev/null || echo 0:0 ;;
 %a) cat "$3.mode" 2>/dev/null || echo 755 ;;
+# Portable stand-in for a list of file identities/timestamps (BSD stat differs).
+'%i %s %y %z %n') shift 2; cksum "$@" ;;
 *) echo "stat: unexpected $*" >&2; exit 1 ;;
 esac`)
 	stub("chown", `printf '%s\n' "$1" > "$2.owner"`)
 	stub("chmod", `printf '%s\n' "$1" > "$2.mode"`)
-	stub("chcon", `printf '%s\n' "$1" > "$2.label"`)
+	stub("chcon", `[ "$1" != -R ] || shift
+printf '%s\n' "$1" > "$2.label"`)
+	stub("sync", `exit 0`)
 	stub("ls", `[ "$1" = -Zd ] || { echo "ls: unexpected $*" >&2; exit 1; }
 [ -e "$2" ] || exit 1
 echo "$(cat "$2.label" 2>/dev/null || echo u:object_r:unlabeled:s0) $2"`)
@@ -541,32 +545,472 @@ func TestDownloadDiskNeverUnderARunningGame(t *testing.T) {
 	g.wantOnDisk("game exited")
 }
 
-// A download that began in the plain folder stays there; a disk left from before is stale by then and goes.
-func TestDownloadDiskLeavesAPlainDownloadAlone(t *testing.T) {
+const ddPart = "/file_1/download/a.downloading"
+
+func TestDownloadDiskAdoptsPlainDownload(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write(ddLower+ddPart, "first")
+	g.write(ddLower+"/.state", "resume")
+	g.write(ddLower+"/index.json", `{"offset":5}`)
+	g.write("/running", ddUID+"\n")
+	g.run("once")
+	g.wantNoDisk("game still running")
+	g.remove("/running")
+	g.run("once")
+	g.wantOnDisk("plain download in flight")
+	const upper = ddInner + "/upper"
+	if g.read(upper+ddPart) != "first" || g.read(upper+"/.state") != "resume" ||
+		g.read(upper+"/index.json") != `{"offset":5}` {
+		t.Fatal("the game cannot resume from its files and index on the disk")
+	}
+	// The fake overlay stores the game's writes directly in upper.
+	g.write(upper+ddPart, g.read(upper+ddPart)+" half")
+	g.write(upper+"/index.json", `{"offset":10}`)
+	g.remove(upper + "/.state")
+	if g.read(ddLower+ddPart) != "first" {
+		t.Fatal("writes changed the plain snapshot")
+	}
+	if out, err := g.runResult("off"); err != nil {
+		t.Fatalf("off: %v: %s", err, out)
+	}
+	g.wantNoDisk("off")
+	if g.read(ddLower+ddPart) != "first half" || g.read(ddLower+"/index.json") != `{"offset":10}` ||
+		g.exists(ddLower+"/.state") {
+		t.Fatal("off lost progress or restored a deleted file from the original tree")
+	}
+}
+
+func TestDownloadDiskAdoptedAfterRelease(t *testing.T) {
 	g := newDDGuest(t)
 	g.install()
 	g.launched()
 	g.run("once")
 	g.wantOnDisk("first pass")
-	// next boot (nothing mounted), and the plain folder has a package in flight
+	// The game downloaded without the disk after an index-only image was left behind.
+	g.write(ddInner+"/upper/index.json", "obsolete")
 	g.write("/proc/self/mountinfo", "22 1 253:0 / / ro,relatime - ext4 /dev/root ro\n")
 	g.write("/loops", "")
-	g.write(ddLower+"/file_1/download/a.downloading", "partial")
-	out := g.run("once")
-	g.wantNoDisk("plain download under way")
-	if !strings.Contains(out, "a download is under way in the plain folder") {
-		t.Errorf("output %q", out)
-	}
-	if g.read(ddLower+"/file_1/download/a.downloading") != "partial" {
-		t.Error("the plain download was touched")
-	}
-	// done and cleaned up by the game: only the index is left
-	g.remove(ddLower + "/file_1")
+	g.write(ddLower+ddPart, "prefix")
 	g.run("once")
-	g.wantOnDisk("plain download finished")
-	if g.calls("mke2fs.log") != 2 {
-		t.Errorf("%d images made, want a new one after the stale one went", g.calls("mke2fs.log"))
+	g.wantOnDisk("plain progress with an index-only image")
+	const part = ddInner + "/upper" + ddPart
+	if g.read(part) != "prefix" || g.read(ddInner+"/upper/index.json") != "{}" {
+		t.Fatal("plain progress was hidden")
 	}
+	g.write(part, "prefix and more")
+	for i := range 2 {
+		if out, err := g.runResult("release"); err != nil {
+			t.Fatalf("release: %v: %s", err, out)
+		}
+		if g.read(ddLower+ddPart) != "prefix" || g.read(part) != "prefix and more" {
+			t.Fatal("release changed the plain download or the disk")
+		}
+		if i == 0 {
+			g.write("/proc/sys/kernel/random/boot_id", "boot2\n")
+			g.run("daemon")
+			g.wantOnDisk("next boot")
+			if g.calls("mke2fs.log") != 1 || g.read(part) != "prefix and more" {
+				t.Fatal("the original plain files overwrote newer disk progress")
+			}
+		}
+	}
+	// Off after release must recognize the old plain files even without a mount.
+	if out, err := g.runResult("off"); err != nil {
+		t.Fatalf("off after release: %v: %s", err, out)
+	}
+	g.wantNoDisk("off after release")
+	if g.read(ddLower+ddPart) != "prefix and more" {
+		t.Fatal("the stale partial blocked handback")
+	}
+}
+
+func TestDownloadDiskAdoptedPlainChanged(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write(ddLower+ddPart, "older")
+	g.run("once")
+	g.wantOnDisk("adopted")
+	const part = ddInner + "/upper" + ddPart
+	g.write(part, "disk progress")
+	g.write("/proc/self/mountinfo", "22 1 253:0 / / ro,relatime - ext4 /dev/root ro\n")
+	g.write("/loops", "")
+	g.write(ddLower+ddPart, "newer") // a separate, same-size write without the disk
+	for _, action := range []string{"once", "off"} {
+		out, err := g.runResult(action)
+		if action == "off" && err == nil {
+			t.Fatal("off reported success with a conflict")
+		}
+		if g.mountedOn(ddOver) || g.read(part) != "disk progress" || g.read(ddLower+ddPart) != "newer" {
+			t.Fatalf("%s mixed or hid independent downloads: %s", action, out)
+		}
+	}
+}
+
+func TestDownloadDiskAdoptInterruptedHandback(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write(ddLower+ddPart, "old")
+	g.run("once")
+	g.wantOnDisk("adopted")
+	// The game finished and removed all packages, including the old index.
+	g.remove(ddInner + "/upper/file_1")
+	g.remove(ddInner + "/upper/index.json")
+	if out, err := g.runResult("release"); err != nil {
+		t.Fatalf("release: %v: %s", err, out)
+	}
+	// A stop after staging and moving aside the plain snapshot must not
+	// look like the player cleared application data.
+	stage := filepath.ToSlash(filepath.Dir(ddLower)) + "/.modavd.abcdefgh"
+	g.mkdir(stage)
+	g.write(ddDisk+"/returning", g.root+stage+"\n")
+	if err := os.Rename(g.path(ddLower), g.path(stage+"/old")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := g.runResult("off"); err != nil {
+		t.Fatalf("off: %v: %s", err, out)
+	}
+	g.wantNoDisk("retried handback")
+	if !g.exists(ddLower) || g.exists(ddLower+ddPart) || g.exists(ddLower+"/index.json") {
+		t.Fatal("handback lost the folder or resurrected completed downloads")
+	}
+}
+
+// The returned files are in the plain folder, but the image does not unmount. The next off only has the disk to delete:
+// it must neither take the returned files for another download nor copy the disk over what the game did with them.
+func TestDownloadDiskOffRetriesAfterHandback(t *testing.T) {
+	for _, adopted := range []bool{true, false} {
+		for _, again := range []string{"off", "once"} {
+			t.Run(map[bool]string{true: "adopted ", false: "plain "}[adopted]+again, func(t *testing.T) {
+				g := newDDGuest(t)
+				g.install()
+				g.launched()
+				if adopted {
+					g.write(ddLower+ddPart, "half")
+				}
+				g.run("once")
+				g.wantOnDisk("first pass")
+				g.write(ddInner+"/upper"+ddPart, "more")
+				g.write("/umount.fail", "/inner")
+				for range 2 {
+					out, err := g.runResult("off")
+					if err == nil || !strings.Contains(out, "could not remove its disk") {
+						t.Fatalf("the busy disk is not reported: %v: %s", err, out)
+					}
+					if g.read(ddLower+ddPart) != "more" || !g.exists(ddDisk+"/dl.img") {
+						t.Fatalf("handback: %s", out)
+					}
+					if out = g.run("status"); !strings.Contains(out, ddPkg+": the old disk is still busy") {
+						t.Fatalf("status: %s", out)
+					}
+				}
+				// Still busy with the disk turned on again: the game stays in its plain folder.
+				if again == "once" {
+					g.run("once")
+					if g.mountedOn(ddOver) {
+						t.Fatal("the old disk was put over the returned files")
+					}
+				}
+				g.write(ddLower+ddPart, "more in the plain folder")
+				g.remove("/umount.fail")
+				if out, err := g.runResult(again); err != nil {
+					t.Fatalf("%s: %v: %s", again, err, out)
+				}
+				if again == "off" {
+					g.wantNoDisk("retried off")
+				} else {
+					g.wantOnDisk("turned on again")
+					if g.calls("mke2fs.log") != 2 || g.read(ddInner+"/upper"+ddPart) != "more in the plain folder" {
+						t.Fatal("the new disk did not start from the plain folder")
+					}
+				}
+				if g.read(ddLower+ddPart) != "more in the plain folder" {
+					t.Fatal("the old disk was copied over newer progress")
+				}
+			})
+		}
+	}
+}
+
+// Stopped after the returned tree was renamed into place but before that was recorded.
+func TestDownloadDiskOffAfterPublishedHandback(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write(ddLower+ddPart, "old")
+	g.run("once")
+	g.wantOnDisk("adopted")
+	g.write(ddInner+"/upper"+ddPart, "whole")
+	if out, err := g.runResult("release"); err != nil {
+		t.Fatalf("release: %v: %s", err, out)
+	}
+	stage := filepath.ToSlash(filepath.Dir(ddLower)) + "/.modavd.abcdefgh"
+	g.mkdir(stage)
+	g.write(ddDisk+"/returning", g.root+stage+"\n")
+	if err := os.Rename(g.path(ddLower), g.path(stage+"/old")); err != nil {
+		t.Fatal(err)
+	}
+	g.write(ddLower+ddPart, "whole and more")
+	if out, err := g.runResult("off"); err != nil {
+		t.Fatalf("off: %v: %s", err, out)
+	}
+	g.wantNoDisk("published handback")
+	if g.read(ddLower+ddPart) != "whole and more" || g.exists(stage) {
+		t.Fatal("off replaced the returned download or left its staging copy")
+	}
+}
+
+// Both trees stay when something else made the plain folder between the two renames.
+func TestDownloadDiskHandbackKeepsForeignFolder(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write(ddLower+ddPart, "old")
+	g.run("once")
+	g.write(ddInner+"/upper"+ddPart, "whole")
+	if out, err := g.runResult("release"); err != nil {
+		t.Fatalf("release: %v: %s", err, out)
+	}
+	stage := filepath.ToSlash(filepath.Dir(ddLower)) + "/.modavd.abcdefgh"
+	g.write(stage+"/new"+ddPart, "whole")
+	g.write(ddDisk+"/returning", g.root+stage+"\n")
+	if err := os.Rename(g.path(ddLower), g.path(stage+"/old")); err != nil {
+		t.Fatal(err)
+	}
+	g.write(ddLower+ddPart, "separate")
+	if out, err := g.runResult("off"); err == nil {
+		t.Fatalf("off reported success with a conflict: %s", out)
+	}
+	if g.read(ddLower+ddPart) != "separate" || g.read(stage+"/old"+ddPart) != "old" ||
+		g.read(ddInner+"/upper"+ddPart) != "whole" {
+		t.Fatal("a download was deleted or replaced")
+	}
+}
+
+// An import stopped before its copy was published: the game only ever used the plain folder.
+func TestDownloadDiskUnpublishedImport(t *testing.T) {
+	for _, baseline := range []bool{true, false} {
+		for _, action := range []string{"off", "once"} {
+			t.Run(map[bool]string{true: "baseline ", false: "no baseline "}[baseline]+action, func(t *testing.T) {
+				g := newDDGuest(t)
+				g.install()
+				g.launched()
+				g.write(ddLower+ddPart, "half")
+				g.run("once")
+				g.wantOnDisk("adopted")
+				if out, err := g.runResult("release"); err != nil {
+					t.Fatalf("release: %v: %s", err, out)
+				}
+				// back to the moment between the two renames of the import
+				if err := os.Rename(g.path(ddInner+"/upper"), g.path(ddInner+"/.incoming")); err != nil {
+					t.Fatal(err)
+				}
+				g.write(ddInner+"/.prior/index.json", "obsolete")
+				if !baseline {
+					g.remove(ddDisk + "/adopted")
+				}
+				g.write(ddLower+ddPart, "half and more") // the game went on without the disk
+				g.write("/proc/sys/kernel/random/boot_id", "boot2\n")
+				out, err := g.runResult(action)
+				if err != nil {
+					t.Fatalf("%s: %v: %s", action, err, out)
+				}
+				if g.read(ddLower+ddPart) != "half and more" {
+					t.Fatal("the plain download was changed")
+				}
+				if action == "off" {
+					g.wantNoDisk("off")
+					return
+				}
+				g.wantOnDisk("imported again")
+				if g.read(ddInner+"/upper"+ddPart) != "half and more" {
+					t.Fatal("the unpublished copy hid newer progress")
+				}
+			})
+		}
+	}
+}
+
+// Killed while it copies the disk back: neither tree is touched, and the staged copy, which can be as large as the
+// download, does not stay beside the game's folder for ever.
+func TestDownloadDiskHandbackKilledDuringCopy(t *testing.T) {
+	for _, name := range []string{"off", "once", "once, still mounted"} {
+		t.Run(name, func(t *testing.T) {
+			next, _, mounted := strings.Cut(name, ",")
+			g := newDDGuest(t)
+			g.install()
+			g.launched()
+			g.write(ddLower+ddPart, "half")
+			g.run("once")
+			g.wantOnDisk("adopted")
+			g.write(ddInner+"/upper"+ddPart, "whole")
+			if !mounted {
+				if out, err := g.runResult("release"); err != nil {
+					t.Fatalf("release: %v: %s", err, out)
+				}
+			}
+			binCP := filepath.Join(filepath.Dir(g.root), "bin", "cp")
+			if err := os.WriteFile(binCP, []byte(`#!/bin/sh
+case "$1 $3" in "-a "*/.modavd.*/new)
+	mkdir -p "$3" && echo incomplete > "$3/index.json"
+	kill -9 $PPID
+	exit 1 ;;
+esac
+exec /bin/cp "$@"
+`), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := g.runResult("off"); err == nil {
+				t.Fatalf("off survived the kill: %s", out)
+			}
+			staged := func() []string {
+				found, err := filepath.Glob(g.path(filepath.ToSlash(filepath.Dir(ddLower)) + "/.modavd.*"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return found
+			}
+			if len(staged()) != 1 || g.read(ddLower+ddPart) != "half" || g.read(ddInner+"/upper"+ddPart) != "whole" {
+				t.Fatalf("not stopped during the copy: %v", staged())
+			}
+			if err := os.Remove(binCP); err != nil {
+				t.Fatal(err)
+			}
+			if !mounted {
+				g.write("/proc/sys/kernel/random/boot_id", "boot2\n")
+			}
+			if out, err := g.runResult(next); err != nil {
+				t.Fatalf("%s: %v: %s", next, err, out)
+			}
+			if left := staged(); len(left) != 0 {
+				t.Errorf("the staged copy stays: %v", left)
+			}
+			if next == "once" {
+				g.wantOnDisk("turned on again")
+				if g.read(ddLower+ddPart) != "half" || g.read(ddInner+"/upper"+ddPart) != "whole" {
+					t.Fatal("a download was changed")
+				}
+				return
+			}
+			g.wantNoDisk("off again")
+			if g.read(ddLower+ddPart) != "whole" {
+				t.Fatal("the progress on the disk was not handed back")
+			}
+		})
+	}
+}
+
+// The manager gave up waiting: nobody reads the messages any more. The other games still get their turn, and the lock
+// is let go.
+func TestDownloadDiskOffWithoutReader(t *testing.T) {
+	g := newDDGuest(t)
+	list := ddList(t)
+	for n, e := range list {
+		uid := "1019" + string(rune('4'+n))
+		g.mkdir("/data/data/" + e.pkg)
+		g.write("/data/data/"+e.pkg+".owner", uid+":"+uid)
+	}
+	g.run("once")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	defer w.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, g.sh, "-c", stubbedSh, "sh", filepath.ToSlash(g.path("/data/local/tmp/modavd-dldisk.sh")), "off")
+	cmd.Env, cmd.Stdout, cmd.Stderr = g.env, w, w
+	if err := cmd.Run(); err != nil {
+		t.Errorf("off: %v", err)
+	}
+	for _, e := range list {
+		if g.exists(ddBase + "/" + e.short) {
+			t.Errorf("%s: its disk was not looked at", e.pkg)
+		}
+	}
+	if g.exists(ddBase + "/.lock") {
+		t.Error("the lock stays")
+	}
+}
+func TestDownloadDiskAdoptMountFailure(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write(ddLower+ddPart, "old")
+	g.run("once")
+	g.wantOnDisk("adopted")
+	g.write(ddInner+"/upper"+ddPart, "new")
+	g.write("/proc/self/mountinfo", "22 1 253:0 / / ro,relatime - ext4 /dev/root ro\n")
+	g.write("/loops", "")
+	g.write("/mount.fail", "ext4")
+	g.run("once")
+	if g.mountedOn(ddOver) || g.read(ddLower+ddPart) != "old" || g.read(ddInner+"/upper"+ddPart) != "new" {
+		t.Fatal("a temporary mount failure lost progress")
+	}
+	g.remove("/mount.fail")
+	g.run("once")
+	g.wantOnDisk("retry")
+	if g.read(ddInner+"/upper"+ddPart) != "new" {
+		t.Fatal("a retry replaced the disk with the old partial")
+	}
+}
+
+func TestDownloadDiskAdoptCopyFailure(t *testing.T) {
+	g := newDDGuest(t)
+	g.install()
+	g.launched()
+	g.write(ddLower+ddPart, "half")
+	// Simulate a full destination after some files were copied.
+	binCP := filepath.Join(filepath.Dir(g.root), "bin", "cp")
+	if err := os.WriteFile(binCP, []byte(`#!/bin/sh
+if [ "$1" = -a ]; then
+    if [ -f "$MODAVD_DLDISK_ROOT/copy.fail" ]; then
+        mkdir -p "$3" && echo incomplete > "$3/index.json"
+        exit 1
+    fi
+    if [ -f "$MODAVD_DLDISK_ROOT/start.game" ]; then
+        cat "$MODAVD_DLDISK_ROOT/start.game" > "$MODAVD_DLDISK_ROOT/running"
+    fi
+fi
+exec /bin/cp "$@"
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g.write("/copy.fail", "")
+	g.run("once")
+	if g.mountedOn(ddOver) || g.exists(ddDisk+"/adopted") || g.exists(ddInner+"/.incoming") ||
+		g.read(ddLower+ddPart) != "half" {
+		t.Fatal("published an incomplete copy or damaged the original")
+	}
+	g.remove("/copy.fail")
+	g.run("once")
+	g.wantOnDisk("retry")
+	if g.read(ddInner+"/upper"+ddPart) != "half" || g.read(ddInner+"/upper/index.json") != "{}" {
+		t.Fatal("retry reused an incomplete copy")
+	}
+	g.write(ddInner+"/upper"+ddPart, "whole")
+	g.write("/copy.fail", "")
+	if out, err := g.runResult("off"); err == nil || g.read(ddLower+ddPart) != "half" ||
+		g.read(ddInner+"/upper"+ddPart) != "whole" {
+		t.Fatalf("failed handback damaged a copy: %v: %s", err, out)
+	}
+	g.remove("/copy.fail")
+	g.wantOnDisk("copy failure")
+	g.write("/start.game", ddUID+"\n")
+	if out, err := g.runResult("off"); err == nil || g.read(ddLower+ddPart) != "half" {
+		t.Fatalf("the game started during handback: %v: %s", err, out)
+	}
+	g.wantOnDisk("game started during handback")
+	g.remove("/start.game")
+	g.remove("/running")
+	if out, err := g.runResult("off"); err != nil || g.read(ddLower+ddPart) != "whole" {
+		t.Fatalf("retrying handback: %v: %s", err, out)
+	}
+	g.wantNoDisk("successful retry")
 }
 
 // After a stop of any kind the image is attached again as it is (the kernel replays its journal at mount), and the
@@ -922,10 +1366,10 @@ func TestDownloadDiskOff(t *testing.T) {
 
 	// the same from an image that is not mounted (off at the boot after it was in use)
 	g.run("once")
-	g.wantNoDisk("a download now sits in the plain folder")
-	g.remove(ddLower + "/file_1")
-	g.run("once")
-	g.wantOnDisk("on again")
+	g.wantOnDisk("on again with the returned download")
+	if g.read(ddInner+"/upper"+ddPart) != "in flight" {
+		t.Fatal("a returned partial cannot resume on re-enable")
+	}
 	g.write(ddInner+"/upper/file_2/download/b.downloading", "second")
 	g.write("/proc/self/mountinfo", "22 1 253:0 / / ro,relatime - ext4 /dev/root ro\n")
 	g.write("/loops", "")
@@ -1114,6 +1558,9 @@ func TestDownloadDiskReleaseRacingPass(t *testing.T) {
 	g.install()
 	g.run("once")
 	g.mkdir(ddBase + "/.lock")
+	if out, err := g.runResult("off"); err == nil || !g.exists(ddBase+"/.lock") || !strings.Contains(out, "setup still busy") {
+		t.Fatalf("off interrupted a pass in progress: %v, %s", err, out)
+	}
 	if out, err := g.runResult("release"); err == nil || !g.exists(ddBase+"/.lock") || !strings.Contains(out, "setup still busy") {
 		t.Fatalf("did not respect a pass in progress: %v, %s", err, out)
 	}

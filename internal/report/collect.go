@@ -381,6 +381,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	c.extra(sectionDiskEvents, c.diskEvents)
 	c.step("现场截图与状态", c.live)
 	c.extra(sectionFrameRate, c.frameRate)
+	c.extra(sectionFrameHistory, c.frameRateHistory)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -919,6 +920,9 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 			image := avd.NewIni()
 			image.Set("image.sysdir.1", prop(cfg, "image.sysdir.1"))
 			c.nextPlay[i] = (&avd.Instance{Engine: kind, Config: image}).NextPlay()
+			if c.nextPlay[i] && kind.Runtime().Process == engine.WindowsNextProcess {
+				c.L(fmt.Sprintf("%s：上次冷启动的 ARM64 转译层：%s", name, emu.LastTranslatorStatus(dir).Text()))
+			}
 		}
 		c.L(fmt.Sprintf("%s：hw.ramSize=%s  hw.cpu.ncore=%s  hw.lcd=%sx%s density=%s  image.sysdir.1=%s", name,
 			prop(cfg, "hw.ramSize"), prop(cfg, "hw.cpu.ncore"), prop(cfg, "hw.lcd.width"), prop(cfg, "hw.lcd.height"),
@@ -950,7 +954,7 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 	// report gets the tidied version (each known switch's value and where it came from, plus the warnings). Not in
 	// avdFiles, which also decide whether the instance is broken
 	if isFile(filepath.Join(dir, instsettings.FileName)) {
-		if err := writeLinesBOM(filepath.Join(outDir, instsettings.EffectiveFileName), instsettings.Summary(dir, os.Getenv)); err != nil {
+		if err := writeLinesBOM(filepath.Join(outDir, instsettings.EffectiveFileName), instsettings.Summary(dir, kind, os.Getenv)); err != nil {
 			c.L("  写 " + instsettings.EffectiveFileName + " 失败：" + errText(err))
 		}
 	}
@@ -995,6 +999,7 @@ func clocksourceLine(avdDir, name string) string {
 		X86         bool   `json:"x86"`
 		KernelLog   string `json:"kernel_log"`
 		Error       string `json:"error"`
+		Console     bool   `json:"console"`
 	}
 	if json.Unmarshal(b, &rec) != nil || rec.At == "" {
 		return ""
@@ -1004,6 +1009,9 @@ func clocksourceLine(avdDir, name string) string {
 		at = t.Local().Format("2006-01-02 15:04:05")
 	}
 	line := fmt.Sprintf("时钟源（最近一次开机，%s 读）：", at)
+	if rec.Console { // a new-engine guest that did not tell (no root): see emu/diag/clocksource.go
+		line = fmt.Sprintf("时钟源（最近一次开机，%s 取自模拟器日志里的内核输出）：", at)
+	}
 	switch {
 	case rec.Clocksource == "":
 		return line + "读不到"
@@ -1868,6 +1876,7 @@ func (c *collector) emulatorLogs() error {
 	c.hostSamples(logDir, all)
 	c.shutdownTimingLogs(logDir, all)
 	c.bootTimingLogs(logDir, all)
+	c.frameRateLogs(logDir, all)
 	c.clocksourceLogs(logDir, all)
 	c.kernelLogs(logDir, all, names)
 
@@ -2481,11 +2490,11 @@ var (
 var liveLogcatArgs = []string{"-d", "-v", "threadtime", "-b", "main,system,crash,events"}
 
 // captureLiveLogcats stages a fresh logcat of each selected running Next instance before arknightsLaunches reads them.
-// The resource watch writes its records into the guest's main buffer; a boot that started no host capture (the
-// next engine's log step is still pending on-device verification, ENGINE-DESIGN §3.3c) or whose capture file is
-// not copied yet would leave the package without the watch record of a failure that just happened. Only an
-// instance whose live permit still holds is read, through liveAdb (the identity gate of the live section), and
-// the snapshot is named like a logs\logcat file: the summary and the raw text then come from the same ZIP.
+// The resource watch writes its records into the guest's main buffer; a boot whose host capture did not run (for
+// example, skipped because of an external capture or a failure) or whose capture file has not been copied yet would
+// leave the package without the watch record of a failure that just happened. Only an instance whose live permit
+// still holds is read, through liveAdb (the identity gate of the live section), and the snapshot is named like a
+// logs\logcat file: the summary and the raw text then come from the same ZIP.
 func (c *collector) captureLiveLogcats() {
 	if len(c.running) == 0 || c.adbPort == 5037 {
 		return

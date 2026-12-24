@@ -28,11 +28,12 @@ type Processes struct {
 }
 
 type Device struct {
-	Probe      func(context.Context, bool) (bool, bool)
-	Register   func(context.Context) bool
-	Authorized func()
-	Recover    func(context.Context) (bool, error)
-	Unusable   func(time.Time) error
+	Registration <-chan struct{}
+	Probe        func(context.Context, bool) (bool, bool)
+	Register     func(context.Context) bool
+	Authorized   func()
+	Recover      func(context.Context) (bool, error)
+	Unusable     func(time.Time) error
 }
 
 type Reporting struct {
@@ -47,13 +48,20 @@ var ErrStopped = errs.WithDetail(errs.New(errs.Canceled, "开机被关机打断"
 
 var ErrAdoptedGone = errors.New("adopted qemu exited before boot completed")
 
+const registrationProbeInterval = 5 * time.Second
+
 // Wait does not acquire instance locks or change which boot the caller owns.
 func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, onQemu func(host.Process), stopSeen *bool, early func() bool) (host.Process, error) {
 	started := time.Now()
 	deadline := started.Add(in.Timeout)
+	probeUntil := deadline
+	if parentDeadline, ok := ctx.Deadline(); ok && parentDeadline.Before(probeUntil) {
+		probeUntil = parentDeadline
+	}
 	nextTick, nextReport := started.Add(in.Tick), started.Add(in.Report)
 	// booted: when the emulator was first seen to report Android booted; lastRegister: the last RegisterBooted try
 	var booted, lastRegister time.Time
+	var lastProbe time.Time
 	sawADB := false
 	wokeOnReport := false // the wait was cut short by bootcompleted.ini (see the sleep below)
 	for {
@@ -84,7 +92,15 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 				return host.Process{}, ErrClosing
 			}
 			var done bool
-			done, answered = d.Probe(ctx, in.Emulator == nil)
+			// Thin out only getprop before registration. Keep the first probe,
+			// a periodic fallback and full polling near either deadline.
+			if d.Registration == nil || time.Since(lastProbe) >= registrationProbeInterval || time.Until(probeUntil) <= registrationProbeInterval {
+				lastProbe = time.Now()
+				done, answered = d.Probe(ctx, in.Emulator == nil)
+				if answered {
+					d.Registration = nil
+				}
+			}
 			if b.FirstAnswer != nil && !sawADB && (done || answered) {
 				sawADB = true
 				b.FirstAnswer()
@@ -108,6 +124,7 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 					return host.Process{}, err
 				}
 				if again {
+					d.Registration = nil
 					continue
 				}
 			}
@@ -139,8 +156,9 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 			*stopSeen = true
 		}
 		if in.Adopted != nil && (replaced || !found && !in.Adopted.Alive()) {
-			return host.Process{}, errs.Wrap(errs.LaunchFailed, ErrAdoptedGone,
-				fmt.Sprintf("ModAVD 实例 %d 的模拟器（pid %d）在等安卓开机时退出了", in.Index, in.Adopted.PID))
+			return host.Process{}, errs.WithBootResult(errs.Wrap(errs.LaunchFailed, ErrAdoptedGone,
+				fmt.Sprintf("ModAVD 实例 %d 的模拟器（pid %d）在等安卓开机时退出了", in.Index, in.Adopted.PID)),
+				errs.BootResultEmulatorExitedBeforeBoot)
 		}
 		if !time.Now().Before(deadline) {
 			if !booted.IsZero() {
@@ -161,6 +179,16 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 				nextReport = now.Add(in.Report)
 			}
 			nextTick = now.Add(in.Tick)
+		}
+		if d.Registration != nil {
+			select {
+			case <-ctx.Done():
+				return host.Process{}, contextError(ctx)
+			case <-d.Registration:
+				d.Registration = nil
+			case <-time.After(in.Poll):
+			}
+			continue
 		}
 		// the emulator writes bootcompleted.ini when the guest reports the boot done: asked again at once then, not up to
 		// a poll later (half a second of every boot on average)

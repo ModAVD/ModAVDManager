@@ -1,0 +1,307 @@
+package emu
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"modavd/internal/avd"
+	"modavd/internal/emu/contract"
+	"modavd/internal/emu/disk"
+	"modavd/internal/emu/instancearchive"
+	"modavd/internal/engine"
+	"modavd/internal/errs"
+	"modavd/internal/jsonord"
+	"modavd/internal/root"
+)
+
+type InstanceArchiveResult struct {
+	Path     string       `json:"path"`
+	Instance InstanceInfo `json:"instance"`
+}
+
+func InstanceArchiveSupported() bool {
+	s, e := avd.NewInstanceSpec(engine.Next)
+	return e == nil && s.Launch == engine.LaunchPackage && s.Features.Clone
+}
+func archiveSpec() (engine.Spec, error) {
+	if e := requireLifecycle(); e != nil {
+		return engine.Spec{}, e
+	}
+	s, e := avd.NewInstanceSpec(engine.Next)
+	if e != nil {
+		return s, e
+	}
+	if s.Launch != engine.LaunchPackage || !s.Features.Clone {
+		return s, errs.New(errs.Unsupported, "实例归档只支持 Windows 打包版的新引擎")
+	}
+	return s, nil
+}
+func (m *Manager) archiveCodec(spec engine.Spec) (instancearchive.Codec, error) {
+	img := root.NextSystemImageComponent()
+	if !m.Root.EmulatorPresentFor(root.NextEngineName) {
+		return instancearchive.Codec{}, errs.New(errs.PrecheckFailed, "请先补全新引擎和原版 Google Play 系统镜像")
+	}
+	if bad := img.UnpackedHashMismatch(filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir), ""); bad != "" {
+		return instancearchive.Codec{}, errs.Newf(errs.PrecheckFailed, "本机原版系统镜像校验未通过：%s", bad)
+	}
+	return instancearchive.Codec{Tool: m.runQemuImg, KeyBase: filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir, "encryptionkey.img"), KeyPin: img.UnpackedHashes["encryptionkey.img"], ImageID: img.SHA256}, nil
+}
+func archiveLocalPath(file string) (string, error) {
+	reject := errs.New(errs.InvalidArgument, "请选择本地磁盘上的 .modavd 文件")
+	if file == "" || !strings.EqualFold(filepath.Ext(file), ".modavd") || strings.HasPrefix(file, `\\`) || strings.HasPrefix(file, "//") {
+		return "", reject
+	}
+	p, e := filepath.Abs(file)
+	if e != nil {
+		return "", e
+	}
+	if !instancearchive.LocalArchiveDir(p) {
+		return "", reject
+	}
+	return p, nil
+}
+
+// Show progress per whole percent instead of refreshing the window for every mapped disk extent.
+func archiveProgress(progress func(Progress), limit int) instancearchive.Progress {
+	last := -1
+	return func(done, total int64) {
+		if progress == nil || total <= 0 {
+			return
+		}
+		pct := int(done * int64(limit) / total)
+		if pct != last {
+			last = pct
+			progress(Progress{Step: "archive", Message: "正在传输实例数据", Done: pct, Total: 100})
+		}
+	}
+}
+func archiveError(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return errs.Wrap(errs.Canceled, err, "实例归档已取消")
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return errs.Wrap(errs.AlreadyExists, err, "目标已存在，没有覆盖")
+	}
+	return errs.Wrap(errs.PrecheckFailed, err, fmt.Sprintf("实例归档失败：%v", err))
+}
+func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progress func(Progress)) (*InstanceArchiveResult, error) {
+	spec, e := archiveSpec()
+	if e != nil {
+		return nil, e
+	}
+	p, e := archiveLocalPath(file)
+	if e != nil {
+		return nil, e
+	}
+	if !root.ValidIndex(i) {
+		return nil, errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
+	}
+	unlock, e := m.lockInstanceForClone(i)
+	if e != nil {
+		return nil, e
+	}
+	defer unlock()
+	if e = m.creationAttempt().RequireReady(i, "不能导出"); e != nil {
+		return nil, e
+	}
+	if e = m.overlayPendingError(i); e != nil {
+		return nil, e
+	}
+	if _, running, e := m.qemuOf(i); e != nil {
+		return nil, e
+	} else if running {
+		return nil, errs.Newf(errs.Busy, "请先关闭实例 %d，再导出", i)
+	}
+	cfgLock, e := m.Root.LockInstanceConfig(i)
+	if e != nil {
+		return nil, e
+	}
+	in, settings, e := func() (*avd.Instance, instancearchive.Settings, error) {
+		defer cfgLock.Unlock()
+		var empty instancearchive.Settings
+		in, e := m.instance(i)
+		if e != nil {
+			return nil, empty, e
+		}
+		meta, e := m.Root.ReadInstanceMeta(i)
+		if e != nil {
+			return nil, empty, e
+		}
+		k, known := engine.Of(meta)
+		if !known || k != engine.Next || in.Config.Value("abi.type") != spec.GuestABI || !in.NextPlay() || in.Config.Value("target") != spec.TargetAPI || !strings.EqualFold(filepath.Clean(in.Config.Value("image.sysdir.1")), filepath.Clean(spec.ImageSysdir)) {
+			return nil, empty, errs.New(errs.Unsupported, "只支持导出使用原版 Google Play 镜像的新引擎实例")
+		}
+		mode, e := dataEncryptionMode(meta)
+		if e != nil {
+			return nil, empty, e
+		}
+		reg, e := avd.ReadIni(avd.IniPath(m.Root, i))
+		if e != nil {
+			return nil, empty, e
+		}
+		if !strings.EqualFold(filepath.Clean(reg.Value("path")), filepath.Clean(in.Dir)) {
+			return nil, empty, errs.New(errs.PrecheckFailed, "实例登记路径与本机目录不一致，没有导出")
+		}
+		if !disk.TrustedNextGrowthDir(in.Dir, avd.Dir(m.Root, i)) {
+			return nil, empty, errs.New(errs.PrecheckFailed, "实例目录不是普通目录")
+		}
+		for _, name := range []string{spec.DataDiskBacking(), spec.DataDiskOverlay(), "encryptionkey.img.qcow2"} {
+			p := filepath.Join(in.Dir, name)
+			st, e := os.Lstat(p)
+			if e != nil {
+				return nil, empty, e
+			}
+			if e = disk.CheckCompactOverlayLinks(p, st); e != nil {
+				return nil, empty, e
+			}
+		}
+		if strings.EqualFold(in.Config.Value("hw.sdCard"), "yes") || in.Config.Value("sdcard.path") != "" {
+			return nil, empty, errs.New(errs.Unsupported, "此实例挂有额外的 SD 卡，不能按单数据盘导出")
+		}
+		mem, _ := in.MemoryMB()
+		cpu, _ := in.CPU()
+		size, _ := in.DataPartitionGB()
+		settings := instancearchive.Settings{
+			Title: in.Title, MemoryMB: mem, CPU: cpu, FPS: in.FPS(),
+			Resolution: in.Resolution(), DPI: avd.DPIMeta(meta), Orientation: in.Orientation(),
+			DataGB: size, Manual: !avd.DataDiskAutoMeta(meta), DataEncryption: mode,
+			Initialized: contract.JSONTruthy(meta.Get("initialized")),
+		}
+		_, e = avd.ConfigForArchivedInstance(i, spec, archiveOptions(settings))
+		return in, settings, e
+	}()
+	if e != nil {
+		return nil, e
+	}
+	codec, e := m.archiveCodec(spec)
+	if e != nil {
+		return nil, e
+	}
+	if e = codec.Write(ctx, in.Dir, p, settings, archiveProgress(progress, 99)); e != nil {
+		return nil, archiveError(e)
+	}
+	return &InstanceArchiveResult{Path: p, Instance: m.instanceInfo(ctx, in, nil, nil)}, nil
+}
+
+func archiveOptions(s instancearchive.Settings) avd.CreateOptions {
+	return avd.CreateOptions{
+		Engine: engine.Next, Title: s.Title, MemoryMB: s.MemoryMB, CPU: s.CPU, FPS: s.FPS,
+		Resolution: s.Resolution, DPI: s.DPI, Orientation: s.Orientation,
+		DataPartitionGB: s.DataGB, DataDiskManual: s.Manual, DataEncryption: s.DataEncryption,
+	}
+}
+
+func (m *Manager) ImportInstance(ctx context.Context, file, title string, progress func(Progress)) (*InstanceArchiveResult, error) {
+	spec, e := archiveSpec()
+	if e != nil {
+		return nil, e
+	}
+	path, e := archiveLocalPath(file)
+	if e != nil {
+		return nil, e
+	}
+	codec, e := m.archiveCodec(spec)
+	if e != nil {
+		return nil, e
+	}
+	if _, e = filepath.Rel(m.Root.AvdHome(), codec.KeyBase); e != nil {
+		return nil, errs.New(errs.Unsupported, "还原要求实例目录和原版系统镜像在同一磁盘")
+	}
+	a, e := codec.Open(path)
+	if e != nil {
+		return nil, archiveError(e)
+	}
+	defer a.Close()
+	opt := archiveOptions(a.Manifest.Settings)
+	if title != "" {
+		opt.Title = title
+	}
+	cfg, e := avd.ConfigForArchivedInstance(0, spec, opt)
+	if e != nil {
+		return nil, e
+	}
+	if _, e = m.Root.EnsureMetadata(); e != nil {
+		return nil, e
+	}
+	if _, e = m.Root.ReadMetadata(); e != nil {
+		return nil, e
+	}
+	if e = os.MkdirAll(m.Root.AvdHome(), 0755); e != nil {
+		return nil, e
+	}
+	dst, e := m.nextArchiveIndex()
+	if e != nil {
+		return nil, e
+	}
+	lock, e := m.creationAttempt().Begin(ctx, dst)
+	if e != nil {
+		return nil, e
+	}
+	defer lock.Unlock()
+	if m.Root.HasInstanceMeta(dst) {
+		return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", root.AvdName(dst))
+	}
+	if _, e = os.Lstat(avd.IniPath(m.Root, dst)); !errors.Is(e, os.ErrNotExist) {
+		if e == nil {
+			e = os.ErrExist
+		}
+		return nil, archiveError(e)
+	}
+	dir := avd.Dir(m.Root, dst)
+	meta := archiveMetadata(opt, a.Manifest.Settings.Initialized)
+	if e = ctx.Err(); e != nil {
+		return nil, archiveError(e)
+	}
+	var in *avd.Instance
+	e = instancearchive.Install(ctx, dir, func(stage string) error {
+		return codec.Restore(ctx, a, stage, archiveProgress(progress, 84), func() {
+			if progress != nil {
+				progress(Progress{Step: "archive", Message: "正在重建本机磁盘后备链", Done: 85, Total: 100})
+			}
+		})
+	}, func() error {
+		var regErr error
+		in, regErr = avd.RegisterCopy(m.Root, dst, cfg, opt.Title, meta)
+		return regErr
+	})
+	if e != nil {
+		return nil, archiveError(e)
+	}
+	return &InstanceArchiveResult{Path: path, Instance: m.instanceInfo(ctx, in, nil, nil)}, nil
+}
+
+// The allocator also excludes leftover .ini files and .avd directories on disk.
+func (m *Manager) nextArchiveIndex() (int, error) {
+	occupied := map[int]bool{}
+	for i := 0; i <= root.MaxIndex; i++ {
+		if m.Root.HasInstanceMeta(i) || instancearchive.StageOccupied(avd.Dir(m.Root, i)) {
+			occupied[i] = true
+		}
+	}
+	return m.allocator().NextIndex(occupied)
+}
+
+func archiveMetadata(opt avd.CreateOptions, initialized bool) *jsonord.Obj {
+	meta := jsonord.NewObject().Obj()
+	meta.Set(root.InstanceEngineKey, jsonord.NewString(string(engine.Next)))
+	meta.Set("initialized", jsonord.NewBool(initialized))
+	meta.Set("createdAt", jsonord.NewString(root.NowISO()))
+	meta.Set("memoryMb", jsonord.NewInt(int64(opt.MemoryMB)))
+	if opt.DPI != 0 {
+		meta.Set(avd.DPIKey, jsonord.NewInt(int64(opt.DPI)))
+	}
+	if opt.DataDiskManual {
+		meta.Set(avd.DataDiskModeKey, jsonord.NewString(avd.DataDiskManual))
+	} else {
+		meta.Set(avd.DataDiskModeKey, jsonord.NewString(avd.DataDiskAuto))
+	}
+	if opt.DataEncryption == avd.DataEncryptionNone {
+		meta.Set(avd.DataEncryptionKey, jsonord.NewString(avd.DataEncryptionNone))
+	}
+	return meta
+}

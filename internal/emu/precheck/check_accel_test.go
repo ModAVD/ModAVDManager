@@ -71,6 +71,9 @@ func TestAccelRealOutputs(t *testing.T) {
 			t.Fatalf("%s: exit 1 counted as OK", name)
 		}
 		it := accelItem(res, accelSummary(res.Detail))
+		if it.Cause != CauseNoVirtualization {
+			t.Errorf("%s: cause = %q", name, it.Cause)
+		}
 		if strings.Contains(it.Reason, "Welcome to goldfish") || strings.Contains(it.Reason, "DISCLAIMER") {
 			t.Errorf("%s: the banner is still in the reason: %q", name, it.Reason)
 		}

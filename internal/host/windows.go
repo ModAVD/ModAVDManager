@@ -162,6 +162,9 @@ func SetWindowProgramWindowsVisible(pid uint32, visible bool) (int, error) {
 	return win.SetWindowProgramWindowsVisible(pid, visible)
 }
 
+// RaiseWindow brings the main window of process pid (program: the manager's window program) in front of the others.
+func RaiseWindow(pid uint32, program bool) (bool, error) { return win.RaiseWindow(pid, program) }
+
 // WindowProgramWindowsShown tells whether a main window of the manager's window program process pid is shown.
 func WindowProgramWindowsShown(pid uint32) (bool, int, error) {
 	return win.WindowProgramWindowsShown(pid)
@@ -178,6 +181,9 @@ func CoreClasses() []CoreClass { return win.CoreClasses() }
 
 // DisableExecutionThrottling turns EcoQoS off for p; errs.Unsupported on a Windows without the switch.
 func DisableExecutionThrottling(p Process) error { return win.DisableExecutionThrottling(p) }
+
+// ReleaseExecutionThrottling leaves EcoQoS for p to Windows again; errs.Unsupported on a Windows without the switch.
+func ReleaseExecutionThrottling(p Process) error { return win.ReleaseExecutionThrottling(p) }
 
 // InfoBox displays an informational message with the Windows backend.
 func InfoBox(message string) error { return win.InfoBox(message) }

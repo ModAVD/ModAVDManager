@@ -61,6 +61,9 @@ func CoreClasses() []CoreClass { return nil }
 // DisableExecutionThrottling calls SetProcessInformation(ProcessPowerThrottling) on Windows.
 func DisableExecutionThrottling(Process) error { return errUnsupported }
 
+// ReleaseExecutionThrottling calls SetProcessInformation(ProcessPowerThrottling) on Windows.
+func ReleaseExecutionThrottling(Process) error { return errUnsupported }
+
 // SharedMemoryExists calls OpenFileMappingW for the Windows named mapping.
 func SharedMemoryExists(string) bool { return false }
 
@@ -81,6 +84,9 @@ func EmulatorWindowsShown(uint32) (bool, int, error) { return false, 0, errUnsup
 
 // SetWindowProgramWindowsVisible finds the window program's windows and calls ShowWindow on Windows.
 func SetWindowProgramWindowsVisible(uint32, bool) (int, error) { return 0, errUnsupported }
+
+// RaiseWindow brings the emulator window in front of the others on Windows.
+func RaiseWindow(uint32, bool) (bool, error) { return false, errUnsupported }
 
 // WindowProgramWindowsShown tells whether the window program's window is shown on Windows.
 func WindowProgramWindowsShown(uint32) (bool, int, error) { return false, 0, errUnsupported }

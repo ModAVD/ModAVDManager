@@ -9,6 +9,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/instsettings"
 	"modavd/internal/root"
 )
@@ -106,13 +107,6 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 			}
 			return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", root.AvdName(i))
 		}
-		// Leftovers of a delete or create that stopped half-way: not listed, but avd.Create refuses the index. Say
-		// what is there and how to clear it (Delete takes such leftovers) rather than a bare "already exists".
-		if left := provision.FilesOnDisk(m.Root, i); len(left) > 0 {
-			return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在，但不完整（只剩：%s），可能是上次删除或新建到一半",
-				root.AvdName(i), strings.Join(left, "、")).
-				WithAdvice(fmt.Sprintf("先用 modavd delete %d --yes 清掉这些残留再新建，或换一个编号", i))
-		}
 	} else if i, err = m.allocator().NextIndex(existing); err != nil {
 		return nil, err
 	}
@@ -120,9 +114,32 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 
 	// Held from before the files exist until the setup is done: nobody else starts, changes or deletes the instance
 	// meanwhile, and status tells "creating" from a create that was killed (createinit.go).
-	lock, err := m.creationAttempt().Begin(ctx, i)
+	var lock *host.FileLock
+	if req.Reservation != nil {
+		lock, err = req.Reservation.take(m.lockPath(i, "create"))
+	} else {
+		lock, err = m.creationAttempt().Begin(ctx, i)
+	}
 	if err != nil {
 		return nil, err
+	}
+	defer func() {
+		if lock != nil {
+			lock.Unlock()
+		}
+	}()
+	if req.Index != nil {
+		// Another creator may have finished after List. Never describe its
+		// still-active copy/restore as leftovers: acquiring its create lock
+		// above refuses that race, and Get recognizes a completed copy.
+		if left := provision.FilesOnDisk(m.Root, i); len(left) > 0 {
+			if _, err := avd.Get(m.Root, i); err == nil {
+				return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", root.AvdName(i))
+			}
+			return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在，但不完整（只剩：%s），可能是上次删除或新建到一半",
+				root.AvdName(i), strings.Join(left, "、")).
+				WithAdvice(fmt.Sprintf("先用 modavd delete %d --yes 清掉这些残留再新建，或换一个编号", i))
+		}
 	}
 	// not given (nil or empty) lets avd.Create pick: none where supported, encrypted elsewhere; an explicit
 	// "encrypted" or "none" is taken as written
@@ -140,7 +157,6 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 		Regional: regionalSettings,
 	})
 	if err != nil {
-		lock.Unlock()
 		return nil, err
 	}
 	disk := "自动扩盘"
@@ -175,10 +191,13 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	}
 	if req.filesOnly {
 		lock.Unlock()
+		lock = nil
 		info := m.instanceInfo(ctx, in, nil, nil)
 		return &info, nil
 	}
-	return m.setupNew(ctx, i, in.Config, req, lock)
+	setupLock := lock
+	lock = nil // setupNew owns the create lock from here
+	return m.setupNew(ctx, i, in.Config, req, setupLock)
 }
 
 // resumeCreate runs the setup again on an instance whose setup failed (or was killed), shutting down normally the

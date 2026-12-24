@@ -6,8 +6,8 @@ import (
 	"modavd/internal/kernelsu"
 )
 
-// Keep this subset separate from the full ModAVD package. The stock host
-// needs only the existing Build profile hook, never the linker or GPU fixes.
+// A device profile is independent of the optional linker module. It only
+// needs the existing Build profile hook.
 const profileSuffix = "_profile"
 const profileModuleID = NextModuleID + profileSuffix
 const profileVersion = "1"

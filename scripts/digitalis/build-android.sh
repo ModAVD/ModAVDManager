@@ -30,7 +30,7 @@ top="$work/aosp"
 tools="$work/packaging/scripts"
 mkdir -p "$top" "$work/packaging" "$work/home"
 if [[ $mode == candidate ]]; then
-    cp "$here/lite-fp32.patch" "$work/"
+    cp "$here/lite-fp32.patch" "$here/vk-layer-enumeration.patch" "$work/"
 fi
 # Extract only the pinned tools, including when the provided checkout is dirty.
 git -C "$1" archive "$packaging" | tar -xf - -C "$work/packaging"
@@ -71,8 +71,9 @@ for directory, libs, arch, dest in ((framework, FRAMEWORK_LIBS, 62, 'framework')
         inputs[f'{dest}/{name}'] = hashlib.sha256(data).hexdigest()
 manifest['modavd'] = dict(mode=mode, packaging=tools, libraries=inputs)
 if mode == 'candidate':
-    patch = work / 'lite-fp32.patch'
-    manifest['modavd']['lite_fp32_patch_sha256'] = hashlib.sha256(patch.read_bytes()).hexdigest()
+    for name in ('lite-fp32', 'vk-layer-enumeration'):
+        key = name.replace('-', '_') + '_patch_sha256'
+        manifest['modavd'][key] = hashlib.sha256((work / f'{name}.patch').read_bytes()).hexdigest()
 (work / 'sources.json').write_text(json.dumps(manifest, indent=2) + '\n')
 PY
 
@@ -86,7 +87,9 @@ if [[ -d "$work/override" ]]; then
     mv "$work/override/frameworks/libs/binary_translation" "$translation"
 fi
 if [[ $mode == candidate ]]; then
-    patch --batch --forward --fuzz=0 -d "$translation" -p1 < "$work/lite-fp32.patch"
+    for name in lite-fp32 vk-layer-enumeration; do
+        patch --batch --forward --fuzz=0 -d "$translation" -p1 < "$work/$name.patch"
+    done
 fi
 
 # Isolate Soong from any parent go.mod. Limit build parallelism on large hosts.

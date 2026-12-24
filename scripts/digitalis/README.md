@@ -31,16 +31,16 @@ candidate=$(echo "$work"/digitalis-candidate.*)
 
 两次构建复用同一份精简 AOSP 源码。优化版通过上游下载工具单独拉取固定版本的转译器，只替换工作目录中的副本。每次构建都执行上游宿主测试，然后将 74 项产物打包到 `bundle/` 并校验。包内的 `SOURCES.json` 记录了转译器提交号、打包工具版本和输入库的哈希。脚本不会刷机或改写现有镜像。
 
-Android 候选版还应用 [lite-fp32.patch](lite-fp32.patch)。它让轻量 JIT 在支持 FMA3 的宿主上也使用 Digitalis 已有的单精度融合乘加实现，处理舍入、下溢和异常标志。补丁仅影响轻量 JIT 的四处指令选择。高级优化器和 glibc 构建保持上游行为。打包时在 `SOURCES.json` 记录补丁哈希。
+Android 候选版还应用 [lite-fp32.patch](lite-fp32.patch)。它让轻量 JIT 在支持 FMA3 的宿主上也使用 Digitalis 已有的单精度融合乘加实现，处理舍入、下溢和异常标志。补丁仅影响轻量 JIT 的四处指令选择。高级优化器和 glibc 构建保持上游行为。[vk-layer-enumeration.patch](vk-layer-enumeration.patch) 修复自带 Vulkan 插件的应用启动黑屏。打包时在 `SOURCES.json` 记录补丁哈希。
 
 ## 在原版 Google Play 实例上试用
 
-按[管理器的 Linux 说明](../../README.md#linux-x64实验性)准备专用根目录和 Google Play 实例，关机后安装与内核匹配的三个 KernelSU 文件。以下命令假设 `MODAVD_TEST_ROOT` 指向该根目录，SDK 位于其 `sdk/` 下。若单独配置了 SDK，请改用实际路径。先确认 `engine-next/digitalis` 不存在。
+按[管理器的 Linux 说明](../../README.md#linux-x64实验性)准备专用根目录和 Google Play 实例，关机后安装与内核匹配的三个 KernelSU 文件。以下命令假设 `MODAVD_TEST_ROOT` 指向该根目录，SDK 位于其 `sdk/` 下。若单独配置了 SDK，请改用实际路径。先确认 `engine-next/digitalis` 不存在。管理器只接受 [ModAVDDigitalis 1.1.0](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.1.0) 的发布包，请下载后解开。上面脚本编出的候选版没有 1.1.0 的改动，过不了这里的校验。
 
 ```sh
 engine="$MODAVD_TEST_ROOT/sdk/emulator/engine-next"
-bundle="$candidate/bundle/digitalis-prebuilts"
-echo "39caef3285e822be6681b736c2ad24470e4b8516ba85f14e48a82364254f344c  $bundle/SHA256SUMS" | sha256sum -c -
+bundle=/path/to/digitalis  # ModAVDDigitalis 1.1.0 解开的目录
+echo "454f27b7eb42aac7f044e9f9f42a80c00867497ec7a5d0fc8d6f191626427523  $bundle/SHA256SUMS" | sha256sum -c -
 (cd "$bundle" && sha256sum -c SHA256SUMS)
 mkdir "$engine/digitalis"
 cp -a "$bundle/." "$engine/digitalis/"
@@ -63,7 +63,7 @@ next_translator = "digitalis"
 同一实例、同一镜像，保持 CPU、内存、分辨率和 GPU 设置不变。先用 Google 冷启动。将 `PRIVATE_ADB_PORT` 设为专用 ADB 服务端口，`SERIAL` 设为该服务实际列出的模拟器序列号或本地回环地址。脚本拒绝默认端口 5037。
 
 ```sh
-bridge=bundle/digitalis-prebuilts/system/lib64/libberberis_arm64.so
+bridge="$bundle/system/lib64/libberberis_arm64.so"
 python3 -I "$d/workloads/android.py" --bin-dir "$work/cpu" --processes 7 \
     -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator google --output "$work/base.json"
 ```
@@ -72,7 +72,7 @@ python3 -I "$d/workloads/android.py" --bin-dir "$work/cpu" --processes 7 \
 
 ```sh
 python3 -I "$d/workloads/android.py" --bin-dir "$work/cpu" --processes 7 \
-    -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator digitalis --bridge "$candidate/$bridge" \
+    -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator digitalis --bridge "$bridge" \
     --baseline "$work/base.json" --output "$work/candidate.json"
 python3 -B -I "$d/workloads/test_android.py"
 ```
@@ -94,7 +94,7 @@ python3 -I "$d/workloads/android.py" --merge "$work"/candidate-[0-9]*.json \
 
 ```sh
 QEMU_AARCH64=qemu-aarch64-static ADB=adb \
-    "$d/workloads/check-fma.sh" "$candidate/aosp" "$candidate/$bridge" \
+    "$d/workloads/check-fma.sh" "$candidate/aosp" "$bridge" \
     "$PRIVATE_ADB_PORT" "$SERIAL"
 ```
 

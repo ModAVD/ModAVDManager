@@ -1,0 +1,157 @@
+# Instance settings
+
+[简体中文](../zh/instances.md) | **English** · [Back to README](../../README.en.md) · [Documentation](README.md)
+
+Configure common instance options in the graphical manager or via [`create` and `set`](cli.md#instance-lifecycle). For manual switches in `modavd.toml`, see [Advanced settings](advanced.md#modavdtoml).
+
+## Resolution and DPI
+
+Two display presets are supported. New instances default to `1080p` (`720p` uses fewer resources):
+
+| Preset | Dimensions | Default DPI | Notes |
+| --- | --- | --- | --- |
+| `1080` | `1920×1080` | `280` | Default for new instances |
+| `720` | `1280×720` | `240` | Lower resource usage |
+
+- **Existing instances**: Landscape or portrait `1920×1080` stays `1080p`; all other configurations (including missing dimensions) stay `720p`.
+- **How changes apply**: Switching presets updates width, height and default DPI together while preserving orientation, taking effect at the next cold boot (no runtime `wm size` or `wm density` is used).
+- **DPI options**: Choose `160`, `240`, `280`, `320`, `400`, `480`, or `--dpi auto` (follows the resolution). Changing the preset in the manager resets DPI to that preset's default; CLI `--dpi` and MCP `dpi` preserve the current DPI when only the resolution changes.
+- **Orientation**: Defaults to `landscape`. With `--orientation portrait`, the canvas remains wide, `hw.initialOrientation` in `config.ini` is set to `portrait`, and Android rotates after boot. Automation tools such as MAA require landscape.
+- **AUTO-MAS compatibility**: AUTO-MAS prefers the packaged CLI, which preserves the chosen preset. Older roots without a usable CLI fall back to the Python launch path fixed at `720p`.
+
+## CPU, memory and frame rate
+
+Available ranges depend on the engine (see [CLI: Engine resource limits](cli.md#engine-resource-limits)):
+
+- **Classic**: Memory `3 / 4 / 5 / 6 / 8 GB`, CPU cores `2 / 4 / 6`, frame rate `15 / 30 / 60` (default `60`; `30` gives the most even pacing for 30 fps-capped games; `15` is for idling only). Other frame rates are rounded down to the nearest step (above 60 becomes 60).
+- **Next (Android 17)**: Memory `1024–6144 MB` (any integer), CPU cores `1–6`, refresh-rate presets `15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz` (defaults: `6` cores, `6144 MB`, `60 Hz`). Existing exact values in `1–1000 Hz` stay intact until changed. For frame-capped games, pick a multiple of the cap for smoother pacing.
+
+## Data disk
+
+Choose `--data-gb auto|N` when creating an instance. Growing an existing disk and offline compaction below apply to Windows. Growing preserves game data; shrinking is not supported.
+
+| Mode | Virtual size | Host usage & warnings | Storage key |
+| --- | --- | --- | --- |
+| Automatic (`auto`, default) | `256 GB` from creation | Sparse image grows only with written data (about 1 GB extra filesystem overhead vs 64 GB). Warns in `status`, `info` and manager hover text when host free space drops below `20 GB`. | `dataDiskMode: "auto"` in `mas-avd.json` |
+| Fixed size (`16–512 GB`) | As specified | Never grows automatically. Warns once per boot when guest free space is below `5 GB` or `10%`, suggesting resize commands. | `dataDiskMode: "manual"`, `disk.dataPartition.size` in `config.ini` |
+
+- Older Classic instances without `dataDiskMode` default to `auto` and grow to 256 GB before their next boot. Some disks originally created at 16 GB or smaller stop around `30.375 GB` during online growth (not a universal cap); once detected, the manager stops retrying resize on every boot. Retry offline via `set <i> --data-gb N` or `set <i> --data-gb auto`.
+- **Next engine on Windows (Android 17)**: Keep KernelSU enabled and shut down before changing size or mode. Expansion requires NTFS or ReFS and space for a temporary overlay; checks run both when saving and on next boot. If expansion fails while the original disk remains intact, the instance starts at its old size and reports the pending target and reason (you can lower the target back to the actual size without shrinking). Existing fixed-size disks stay fixed.
+- **Apple Silicon macOS and Linux x64**: Next does not support `disk info`, `compact`, `trim` or `reclaim`.
+
+See [CLI: Disk management](cli.md#disk-management) for usage, trim and compaction.
+
+## Sound
+
+Set with `set <i> --sound always|window|off`, effective at the next boot (enabling a sound card adds some CPU overhead):
+
+- `off` (default): No sound card.
+- `window`: Enabled only for windowed starts; headless starts (AUTO-MAS, scripts) omit the sound card.
+- `always` (legacy alias `on`): Enabled for both windowed and headless starts.
+
+Stored in `mas-avd.json` under `instances.<i>.sound` (legacy booleans `true`/`false` read as `always`/`off`).
+
+## Background app keepalive
+
+Configure via instance settings, CLI `--app-keepalive on|off`, or MCP `app_keepalive` (next boot):
+
+- `off` (default): ModAVD stops third-party apps after `60` continuous seconds away from the foreground (returning cancels the timer). Launcher, active keyboard, system apps and Google services are exempt.
+- `on`: Leaves background apps running.
+
+Stored in `mas-avd.json` as `instances.<i>.appKeepalive` (defaults to `off` when absent).
+
+## Per-app proxy
+
+A guest-side root daemon (`modavd-proxyd`, embedded in the host binary) routes traffic for the listed package names through a proxy using UID policy routing and a transparent proxy. All other apps connect directly, and no VPN is exposed to apps or Android.
+
+```powershell
+modavd proxy 0                                   # inspect config and guest state
+modavd proxy 0 on --server auto                  # enable using host proxy detection
+modavd proxy 0 --add com.example.game            # add package
+modavd proxy 0 --remove com.example.game         # remove package
+modavd proxy 0 --apps com.a,com.b                # replace list ("" clears it)
+modavd proxy 0 --clear                           # clear address and disable (keep list)
+modavd proxy 0 off                               # disable (keep address and list)
+modavd proxy 0 test                              # probe current proxy from host
+```
+
+- **Address format**: `socks5://IP:port` or `http://IP:port` (IPv4 and `localhost` only). `127.0.0.1` and `localhost` are stored as `10.0.2.2` for the guest; omitting the scheme probes the port from the host.
+- **`auto` detection**: Checks `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, then manual Windows "Internet Options" proxy settings (`socks=` preferred). The first `on` without an address uses `auto`.
+- **Protocol behavior**: Mixed proxy ports (e.g. Clash `7890` / `7897`) are typically detected as SOCKS5 and carry TCP, UDP and DNS. HTTP proxies carry TCP and DNS only; UDP for listed apps will not work.
+- **Fail-closed & DNS**: **When the proxy is unreachable, listed apps lose connectivity** rather than falling back to direct. DNS uses TCP to `1.1.1.1` through the proxy, and IPv6 is blocked for listed apps.
+- **Limits & Google sign-in**: Up to `64` package names. For overseas games using Google sign-in, include `com.google.android.gms`.
+- **When changes apply**: Immediate when running (`applied: "now"`), or at next boot through `modavd`, MCP or the manager (`applied: "next_boot"`). Guest reboots are restored by the boot guardian. Instances launched directly without `modavd` do not get proxy rules automatically.
+- **Storage & diagnostics**: Saved under `instances.<i>.appProxy` in `mas-avd.json` (removed on instance deletion). `collect-info` grabs daemon state and the last 200 log lines for running configured instances. On PowerShell, prefer `--clear` to avoid dropped empty-string arguments.
+
+## Language and time zone (Windows)
+
+New instances copy the current Windows user's UI language and Windows time zone **once** during initial boot. Afterward Android manages both (changes inside Android settings persist across boots; time-zone persistence requires an emulator with the matching patch).
+
+Neither option is shown in the GUI; use the CLI to specify or reapply them once on the next cold boot:
+
+```powershell
+modavd create --language host --timezone host
+modavd set 0 --language en-US --timezone Asia/Shanghai
+modavd set 0 --language host --timezone host
+modavd regional 0 --json
+```
+
+| Flag | Values |
+| --- | --- |
+| `--language` | `host` (current host UI language), `preserve` (keep Android language and cancel pending request), or tags such as `zh-CN`, `en-US`. |
+| `--timezone` | `host` (host time zone at next boot), `preserve` (pass no time zone; the emulator falls back to GMT on Windows), or an IANA zone (`UTC` maps to `Etc/UTC`). |
+
+- **Legacy instances**: Instances without `instances.<i>.regional` are treated as already configured and keep their current time zone after upgrades. Changing time zones can affect game daily resets.
+- **How mapping works**: Reads the stable key from `GetDynamicTimeZoneInformation` and maps it using [CLDR 49 world defaults](https://github.com/unicode-org/cldr/blob/release-49/common/supplemental/windowsZones.xml). Unknown host zones emit a warning and pass nothing; failing to read the host UI language on create or explicit `host` aborts before writing the instance.
+- **Inspection**: `modavd regional <i>` separates configured values, last requested language, pending values and live guest values; offline/unreachable guests never masquerade config values as live observations.
+
+## arm64 execution bridge
+
+The execution bridge applies only to listed games (other apps use the default translation layer); see [`bridge_games` in `modavd.toml`](advanced.md#game-lists-and-guest-library-patches).
+
+- **Classic engine (Windows)**: Installed automatically into the instance's system/vendor overlay (requires emulator 0.36+). Running `modavd bridge <i> uninstall` sets `instances.<i>.bridge` to `false` permanently; `start --no-bridge` skips only that run.
+- **Next engine (Windows, Android 17)**: Google Play instances do not use the classic bridge. When dual libraries and KernelSU are available in the package, you can explicitly manage the module bridge offline via `modavd bridge <i> install|uninstall` (`verify` checks online, `restore` reverts to the stock translator entry).
+- **macOS / Linux**: Not supported.
+
+### Automatic install, updates and backups (Classic)
+
+- Whenever `modavd`, MCP or the manager **starts** the emulator (not when adopting a running instance), it checks whether the bridge is missing or outdated. Installs/updates run after boot setup when no app is in the foreground and no APK install is active, performing cold restarts (usually 1 for updates, 1–2 for initial installs).
+- Before checking an older instance or applying a new payload, the manager backs up the system overlays (deferring if disk space is low). If an install script aborts with uncertain state, the next normal boot restores the backup and retries once.
+- **Moving a root folder**: Cold-start each bridged instance once at the original path with the updated manager or `modavd start`, then shut down and move the entire root including `modavd-bridge-backings.json`.
+- **Status values**: `bridge` in `info`/`list`/`status` reports `off`, `pending`, `installed` or `unknown`; during install/update, `busy` is `bridging`.
+
+### Recovery
+
+- **Interrupted cold boot**: After files are installed, if a port conflict or WHPX access denial interrupts the cold boot, fix the issue and run `modavd start <i>` to verify the new version without reinstalling.
+- **Restore previous overlays**: Shut down normally and open **Execution bridge** in the instance settings and click **Restore**, or run `modavd bridge <i> restore`. App data, Play Store and GLES settings are kept. Automatic updates pause for that payload until it changes.
+- **Missing or corrupt backup**: Back up the instance yourself first. To keep the current overlays, shut down and run `modavd bridge <i> keep-current`. It boots windowed and clears recovery metadata only if the bridge matches a complete old or new version.
+
+### Recovering the package installer
+
+- When an error carries `error.details.reason=installer_unsafe`:
+  - **Instance still running**: Leave it running and run `modavd bridge <i> recover-installer` for in-place recovery preserving the bridge and other overlay edits. For a failed creation, continue with `modavd create --resume <i>`.
+  - **Guest rebooted or unreachable over ADB**: Run `modavd stop <i>`, then run `modavd bridge <i> recover-installer`. It moves `system.img.qcow2`, `vendor.img.qcow2` and `modavd-writable-system` into `modavd-installerx-backups` (keeping the data disk), boots stock to verify the installer, and shuts down.
+- After recovery, review and reinstall the execution bridge, Play Store or GLES 3.2 as needed. Remove the backup directory once verified (deleting the instance also removes it).
+- To keep the stock installer permanently on an existing instance, shut down, back up overlays, and run `modavd bridge <i> keep-stock-installer`.
+
+## Reporting GLES 3.2
+
+Experimental (Classic engine instances with the execution bridge):
+
+- Some games declare GLES 3.2 in their manifest and are hidden by the Play Store when ModAVD reports `3.1`. Running `modavd gles32 <i> on` updates `ro.opengles.version` to `196610` (3.2) inside `/vendor/build.prop` in the writable overlay.
+- **Limitation**: Only the reported version changes; rendering remains OpenGL ES `3.1`. Vulkan-based games work, while apps requiring real GLES 3.2 rendering install but fail to run.
+- **Requirements**: Without the execution bridge it fails with `not_ready` (`reason: gles32_no_bridge`). You cannot run `bridge <i> uninstall` until `gles32 <i> off`. `on` / `off` perform one cold boot and verify the reported value.
+- **Play Store cache**: Clear Google Play Store storage inside Android (**Settings → Apps → Google Play Store → Storage**; your account stays signed in) so the store re-evaluates compatibility.
+
+Recorded as `instances.<i>.gles32`; in the manager, open **OpenGL ES version** in the instance settings to change it.
+
+## App Root (Next engine)
+
+Windows Next engine (Android 17 Google Play) loads KernelSU by default so `adb shell` has root, while keeping app root disabled.
+
+- Manage via `modavd app-root <i> on|off|auto|status` (`auto` currently means `off`), or set `next_app_root = true|false` under `[guest]` in `modavd.toml`.
+- `on` installs the official KernelSU Manager app so you can grant root per app; `off` removes the Manager, clears grants and restarts. While the instance is off, changes apply at the next boot.
+- Or open **Root access for apps** in the instance settings of the manager; while the instance runs it also shows whether the KernelSU app is installed.
+
+> [!WARNING]
+> Apps granted root can read and write all instance data, and some games may detect the KernelSU Manager and refuse to run or penalize the account.

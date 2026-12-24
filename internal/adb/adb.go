@@ -564,6 +564,8 @@ type RunOptions struct {
 	// Stdout, when set, gets stdout as it arrives instead of the Result (Out is then the stderr text): what came before
 	// a timeout or a failure stays there (logcat -d of a guest that hangs).
 	Stdout io.Writer
+	// Set only by BootStatus, for its fixed read-only command.
+	tryBootStatus bool
 }
 
 // Run is `adb -P <port> [-s serial] args...` with stdin NUL, no console window, Env(); the process is killed at the
@@ -614,6 +616,15 @@ func (c *Client) runOnce(ctx context.Context, opt RunOptions, args []string) Res
 	limit := timeout
 	if opt.TotalTimeout {
 		limit -= time.Since(started)
+	}
+	if opt.tryBootStatus && directBootStatus && c.Exec == nil {
+		if _, ok := consolePortOf(c.Root.Ports(), opt.Serial); ok {
+			before := time.Now()
+			if value, ok := readBootStatus(ctx, port, opt.Serial, limit); ok {
+				return Result{Out: value}
+			}
+			limit -= time.Since(before)
+		}
 	}
 	cmdArgs := []string{"-P", strconv.Itoa(port)}
 	if opt.Serial != "" {

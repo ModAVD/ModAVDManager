@@ -80,6 +80,40 @@ func TestAPIDocClassifiesEveryRoute(t *testing.T) {
 	}
 }
 
+// TestAPIDocListsThePhonePort: the section about phone access names every endpoint of the phone port, and no other.
+func TestAPIDocListsThePhonePort(t *testing.T) {
+	src, err := os.ReadFile("../phone/routes.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routes []string
+	for _, m := range regexp.MustCompile(`HandleFunc\("([A-Z]+ /[^"]+)"`).FindAllStringSubmatch(string(src), -1) {
+		routes = append(routes, strings.TrimSuffix(m[1], "{$}"))
+	}
+	slices.Sort(routes)
+	if len(routes) < 10 {
+		t.Fatalf("%q", routes)
+	}
+	for file, heads := range map[string][2]string{"API.md": {"\n### 手机访问 ", "\n### 按应用走代理 "}, "API.en.md": {"\n### Phone access ", "\n### Per-app proxy "}} {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, section, _ := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), heads[0])
+		section, _, _ = strings.Cut(section, heads[1])
+		var listed []string
+		for _, m := range regexp.MustCompile("`(GET /|GET /p/<[^`]*|[A-Z]+ /r/[^`]*)`").FindAllStringSubmatch(section, -1) {
+			route, _, _ := strings.Cut(m[1], "?")
+			route, _, _ = strings.Cut(route, "<")
+			listed = append(listed, route)
+		}
+		slices.Sort(listed)
+		if listed = slices.Compact(listed); !slices.Equal(listed, routes) {
+			t.Errorf("%s: %q\nroutes.go: %q", file, listed, routes)
+		}
+	}
+}
+
 // without returns the elements of a left after taking each element of b out once.
 func without(a, b []string) []string {
 	left := slices.Clone(a)

@@ -1,22 +1,34 @@
 // Entry: theme, the optional mock backend (?mock=…), first load, the event stream and the top-level render.
 
-import { t, translateStatic } from './i18n.js'; // first: it loads the locale (and installs ?mock= before that) before the others run
-import { h, icon, btn, setText, attr, hydrateIcons } from './dom.js';
-import { S, update, subscribe } from './store.js';
+import { T } from './copy.js'; // first: it loads the locale (and installs ?mock= before that) before the others run
+import { setText, attr, fillCopy, hydrateIcons } from './dom.js';
+import { S, update, subscribe, lastJob, instanceArchiveOffered } from './store.js';
 import { api, connectEvents } from './api.js';
 import { initUI, toast, radioRow } from './ui.js';
-import { initGrid, renderGrid, summaryParts, setView } from './cards.js';
-import { setBootGateOpeners } from './bootgate.js';
+import { initGrid, renderGrid, act, moreOf } from './cards.js';
+import { desk, adopt } from './desk.js';
+import { loadPageState } from './pagestate.js';
+import { initArrange, openLayout } from './arrange.js';
+import { initDrop } from './drop.js';
+import { initMulti, updateMulti, isPicking, leavePicking, batchButton } from './multi.js';
+import { mountStatusLine } from './statusline.js';
+import { isStale } from './notices.js';
+import { bootGate, bootGateFetch, bootGateHint, setBootGateOpeners } from './bootgate.js';
 import { maybeShowClassicHint } from './classic-hint.js';
-import { openCreate, openSettings, openDelete, openDeleteMany } from './forms.js';
-import { openComponentFetch } from './diagnostics.js';
-import { openProxy } from './proxy.js';
-import { runCheck, openFeedback, openComponents, openActivity, renderComponentsChip, renderFeedbackChip } from './panels.js';
-import { openViewer, openLogs } from './viewer.js';
-import { loadUpdate, onUpdate, renderUpdateChip } from './update.js';
-import { openManagerSettings } from './settings-page.js';
+import { draft } from './draft.js';
+import { initDraft, openDraft, allOptions, tend } from './draft-card.js';
+import { initBlank } from './blank.js';
+import { openDelete } from './delete.js';
+import { initPane, openPane, closePane, updatePane, paneAt } from './pane.js';
+import { PAGES } from './pages.js';
+import { runCheck, openFeedback, openComponents, openComponentFetch, openActivity, openManagerSettings, renderComponentsChip } from './panels.js';
+import { zoomIn, zoomed } from './zoom.js';
+import { loadUpdate, onUpdate, renderUpdatePill } from './update.js';
 import { normalTheme, syncTheme } from './theme.js';
+import { paint } from './paint.js';
 import * as A from './actions.js';
+import { appsChanged } from './apps.js';
+import { onPhone, loadPhone, phoneSupported, refusePhone, cutPhone } from './phone.js';
 
 const params = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
@@ -25,17 +37,21 @@ const bootAt = Date.now();
 const load = (k) => { try { return localStorage.getItem(k); } catch { return null; } }; // storage blocked: defaults
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage blocked: not remembered */ } };
 
-// ---- theme: 系统 / 浅色 / 深色, saved by the back end for this Windows user (the emulators' title bars follow it from
-// their next start; theme.js), copied in this browser profile to show it at once (?theme= for screenshots, not saved)
+// ---- the words of index.html
 hydrateIcons(document.body);
-translateStatic(document); // the locale is loaded by i18n.js before this module runs
-window.modavdWindowLabels = { maximize: t('最大化'), restore: t('还原') };
+fillCopy(document, T);
+window.modavdWindowLabels = { maximize: T.top.max, restore: T.top.restore };
+
+// ---- theme: 跟随系统 / 浅色 / 深色, saved by the back end for this Windows user (the emulators' title bars follow it from
+// their next start; theme.js), copied in this browser profile to show it at once (?theme= for screenshots, not saved).
+// The interface colour is saved with it and is on the page before this module runs (paint.js; ?color= for screenshots).
 let themePicked = false;
 const setTheme = radioRow($('themeSeg'), (theme, remember) => {
   theme = normalTheme(theme);
   if (theme === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
   window.modavdWindowTheme?.(theme);
+  paint(); // the same colour in the other theme
   if (remember) {
     themePicked = true;
     save('modavd.theme', theme);
@@ -43,8 +59,10 @@ const setTheme = radioRow($('themeSeg'), (theme, remember) => {
   }
   return theme;
 });
+if (params.get('color')) paint(params.get('color'));
 const themeParam = params.get('theme');
-setTheme(themeParam || load('modavd.theme'), false);
+// what the back end wrote into the page is the choice itself; the copy is for a page it did not write (the mock)
+setTheme(themeParam || document.documentElement.dataset.theme || load('modavd.theme'), false);
 if (!themeParam) {
   syncTheme({ get: () => api.get('/api/theme'), put: (p) => api.put('/api/theme', { preference: p }), local: load('modavd.theme'),
     picked: () => themePicked })
@@ -67,24 +85,37 @@ addEventListener('pointerdown', () => document.documentElement.classList.remove(
 
 initUI();
 A.setOnStartQueued((inst) => {
-  void maybeShowClassicHint(inst, async (i) => (await import('./game-import.js')).openGameImport(i));
+  void maybeShowClassicHint(inst, (i) => openPane({ id: i, page: 'import' }));
 });
 // a blocked 开机's way out (bootgate.js): the 组件 page, the new engine's download, or a toast
 setBootGateOpeners({ openComponents, openComponentFetch, toast });
 initGrid($('grid'));
-// ---- 卡片 / 列表 (?view= for screenshots, not remembered)
-radioRow($('viewSeg'), (v, remember) => {
-  v = v === 'list' ? 'list' : 'card';
-  setView(v);
-  if (remember) save('modavd.view', v);
-  return v;
-})(params.get('view') || load('modavd.view'), false);
-$('compChip').onclick = () => openComponents();
-$('feedbackChip').onclick = () => openFeedback();
-$('updChip').onclick = () => openManagerSettings();
-const openCreateInstance = () => openCreate({ fetch: openComponentFetch });
+initArrange($('grid'), () => isPicking() || zoomed() != null);
+initDrop($('grid'));
+// The entries of the top bar, each a page of the panel by its kind: a click opens it (byKey: with the keyboard), one more
+// closes it.
+const CHIPS = {
+  phone: { chip: $('phoneChip'), open: (byKey) => openPane({ kind: 'phone' }, byKey) },
+  comp: { chip: $('compChip'), open: (byKey) => openComponents('', byKey) },
+  feed: { chip: $('feedbackChip'), open: (byKey) => openFeedback(byKey) },
+  set: { chip: $('updChip'), open: (byKey) => openManagerSettings('', byKey) },
+};
+for (const [kind, { chip, open }] of Object.entries(CHIPS)) {
+  chip.onclick = (e) => { if (paneAt()?.kind === kind) closePane(); else open(e.detail === 0); };
+}
+const renderChips = () => {
+  for (const [kind, { chip }] of Object.entries(CHIPS)) attr(chip, 'aria-expanded', String(paneAt()?.kind === kind));
+};
+$('layoutBtn').onclick = () => openLayout($('layoutBtn'));
+// How the user has his cards is known before the first one is drawn (?view=auto | free | list for screenshots, not saved)
+let arranged = false;
+const byParam = () => { const view = params.get('view'); if (view) desk.mode = ['free', 'list'].includes(view) ? view : 'auto'; };
+loadPageState((saved) => { adopt(saved); byParam(); update(); }).then(() => { byParam(); arranged = true; update(); });
+$('updPill').onclick = () => openManagerSettings('update');
+const showBlank = initBlank({ box: $('emptyBox'), none: $('emptyState'), failed: $('failState'), retry: A.loadInstances });
+const openCreateInstance = () => leavePicking(openDraft);
 $('createBtn').onclick = $('emptyCreate').onclick = openCreateInstance;
-$('deleteManyBtn').onclick = () => openDeleteMany();
+$('importInstanceBtn').onclick = async () => (await import('./instance-archive.js')).openInstanceArchive();
 $('arrangeBtn').onclick = async () => {
   const button = $('arrangeBtn');
   button.disabled = true;
@@ -92,9 +123,48 @@ $('arrangeBtn').onclick = async () => {
   finally { button.disabled = false; }
 };
 
-const failBox = $('failState');
-const sigs = {};
-const changed = (k, v) => (sigs[k] === v ? false : ((sigs[k] = v), true));
+// ---- the status line: what is going on, and what its buttons do
+const head = document.querySelector('.head');
+// 新建实例: the button in the title row, or the large one where there is no instance yet
+const createButton = () => ($('createBtn').hidden ? $('emptyCreate') : $('createBtn'));
+const status = mountStatusLine(head, {
+  before: $('ops'),
+  does: {
+    relink: () => reconnect(),
+    components: (missing) => (missing ? openComponentFetch() : openComponents()),
+    gate: (inst) => { const g = bootGate(inst); return g && { fetch: bootGateFetch(g), why: bootGateHint(g) }; },
+    power: (inst, name) => act(inst.index, name),
+    start: (i) => act(i, 'start'),
+    stop: A.stop,
+    force: (i) => A.stop(i, true),
+    resume: A.resumeCreate,
+    create: () => openCreateInstance(),
+    remove: (i) => act(i, 'delete'),
+    folder: (i) => act(i, 'folder'),
+    cancelCreate: (i) => act(i, 'cancel-create'),
+    cancelJob: A.cancelJob,
+    cancelBatch: A.cancelCreateBatch,
+    readBatch: (id) => A.loadCreateBatch(id, true),
+    log: A.exportLogs,
+    detail: openActivity,
+    usage: () => openManagerSettings('usage'),
+    refusePhone,
+    cutPhone,
+  },
+  bounds: () => {
+    const from = head.getBoundingClientRect().left;
+    return { left: $('instCount').getBoundingClientRect().right - from + 14, right: $('ops').getBoundingClientRect().left - from };
+  },
+});
+addEventListener('resize', status.update);
+// In this order Escape closes them: the status line, the panel, 多选, and last the card that is watched large (zoom.js).
+// The panel on the right: when it closes the focus goes back to what opened it: the entry of the top bar, its card, or where that is gone to the first ⋯
+initPane($('pane'), PAGES, ({ kind, id }) => CHIPS[kind]?.chip || (kind === 'batch' ? batchButton() : kind === 'new' ? allOptions() || createButton() : moreOf(id) || document.querySelector('.act-more') || $('emptyCreate')));
+initDraft({ fetch: () => openComponentFetch({ engine: 'next' }), help: () => openComponents() }, createButton);
+initMulti($('pickBtn'), document.querySelector('.app'), $('grid'));
+// the time left counts down between two reports, and a notice that has had its time goes
+setInterval(() => { if (document.visibilityState === 'visible') status.update(); }, 1000);
+
 let opened = false;
 
 // ---- render
@@ -110,64 +180,53 @@ function render() {
     const canOpen = !!root.homepage_supported;
     if (link.disabled === canOpen) {
       link.disabled = !canOpen;
-      link.title = canOpen ? t('在浏览器里打开 GitHub 页') : '';
+      link.title = canOpen ? T.top.home : '';
       link.onclick = canOpen ? () => A.openHomepage() : null;
     }
   }
 
-  // 组件: red and glowing while the root cannot boot (no banner on the main page); 问题反馈: red and glowing while a
-  // failure has not been seen (no failure box under the cards). The red of the chip is the whole signal: neither has a
-  // dot, and 问题反馈 has no count of the running tasks (the maintainer on 12-02: 「不要数字和红点」)
+  // 组件: red and glowing while the root cannot boot. No dot and no number (the maintainer on 12-02: 「不要数字和红点」).
+  // Everything else that went wrong is in the status line.
   renderComponentsChip($('compChip'));
-  renderFeedbackChip($('feedbackChip'));
-  renderUpdateChip($('updChip'), $('updBadge'));
+  $('phoneChip').hidden = !phoneSupported();
+  renderChips();
+  renderUpdatePill($('updPill'));
 
   const none = !!list && !list.instances.length;
   const failed = !list && S.loadError;
   if (list) {
-    setText($('instCount'), t('{n} 台', { n: list.instances.length }));
-    const parts = summaryParts(list);
-    if (changed('sum', parts.join('|'))) $('summary').replaceChildren(...parts.map(([tone, k, label]) => h('span', { class: 'sum-item tone-' + tone, text: `${k} ${label}` })));
+    setText($('instCount'), T.unit.sets(list.instances.length));
     const full = list.instances.length >= 9;
     attr($('createBtn'), 'aria-disabled', full || null);
-    $('createBtn').title = full ? t('最多 9 台实例（编号 0–9，5 除外）') : '';
+    $('createBtn').title = full ? T.top.full : '';
   }
+  $('importInstanceBtn').hidden = !list || !instanceArchiveOffered();
+  $('importInstanceBtn').disabled = !!S.pending[-1] || !!lastJob(-1, true);
   $('createBtn').hidden = none || !!failed;
-  $('deleteManyBtn').hidden = none || !!failed || !list || list.instances.length < 2;
-  $('arrangeBtn').hidden = !!failed || !root?.arrange_windows_supported || !list || list.instances.length < 2;
-  $('viewSeg').hidden = none || !!failed;
-  $('summary').hidden = none;
-  $('grid').hidden = !!failed || none;
-  renderGrid();
-  if (failed && failBox.err !== S.loadError) {
-    failBox.err = S.loadError;
-    failBox.replaceChildren(h('span', { class: 'banner-ic' }, icon('alert')), h('h2', { text: S.loadError.message }),
-      S.loadError.advice && h('p', { text: S.loadError.advice }), btn('btn btn-secondary', [icon('refresh'), t('重试')], A.loadInstances));
-  }
-  $('emptyState').hidden = !none;
-  failBox.hidden = !failed;
-  $('emptyBox').hidden = !none && !failed;
+  const cards = !!list && !none;
+  $('layoutBtn').hidden = $('pickBtn').hidden = !cards;
+  $('arrangeBtn').hidden = !cards || !root?.arrange_windows_supported;
+  const blank = failed ? 'failed' : none && !draft() ? 'none' : '';
+  $('grid').hidden = !!blank;
+  showBlank(blank, S.loadError);
+  tend();
+  A.readCreateBatches();
+  renderGrid(arranged);
+  updateMulti();
+  updatePane();
 
-  // the stream is down: a quiet bar first; after 10 s say that what is shown may be old, dim it, offer a retry
-  const lost = S.conn === 'lost' || S.conn === 'auth' || (S.conn === 'connecting' && Date.now() - bootAt > 4000);
-  const since = S.lostAt || bootAt;
-  const stale = lost && S.conn !== 'auth' && Date.now() - since > 10000;
-  $('reconnect').hidden = !lost;
-  $('reconnect').classList.toggle('auth', S.conn === 'auth');
-  $('reconnect').classList.toggle('stale', stale);
-  setText($('reconnectText'), S.conn === 'auth' ? t('和后台的连接已失效，请关掉窗口后重新打开 ModAVD')
-    : stale ? t('后台没有回应，显示的可能不是最新状态') : t('正在重新连接…'));
-  $('reconnectBtn').hidden = !stale;
-  $('grid').classList.toggle('stale', stale && !!list);
+  // the event stream is down for a while: what is shown may be old
+  $('grid').classList.toggle('stale', isStale() && !!list);
+  status.update();
 
-  // ?open=create | components | check (the old name of components) | feedback | activity | update | settings:<i> | delete:<i> | proxy:<i> |
-  // viewer:<i> | logs:<i>  (deep links, screenshots)
+  // ?open=create | components | check (the old name of components) | feedback | phone | activity | update | settings:<i> (&field=memory_mb:
+  // at that setting, &page=ksu: that page of it) | delete:<i> | keymap:<i> | apps:<i> | import:<i> | proxy:<i> | viewer:<i> | logs:<i>  (deep links, screenshots)
   if (!opened && list) {
     opened = true;
     const [k, a] = (params.get('open') || '').split(':');
     const i = Number(a);
-    const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), settings: () => openSettings(i), delete: () => openDelete(i),
-      proxy: () => openProxy(i), viewer: () => openViewer(i), logs: () => openLogs(i, params.get('kind')) }[k];
+    const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), phone: () => phoneRead.then(() => phoneSupported() && openPane({ kind: 'phone' })), settings: () => (params.get('page') && openPane({ id: i, page: params.get('page') })) || openPane({ id: i, field: params.get('field') || '' }), delete: () => openPane({ id: i, field: 'delete' }) || openDelete(i),
+      keymap: () => openPane({ id: i, page: 'keymap' }), apps: () => openPane({ id: i, page: 'apps' }), import: () => openPane({ id: i, page: 'import' }), proxy: () => openPane({ id: i, page: 'proxy' }), viewer: () => zoomIn(i), logs: () => openPane({ id: i, page: 'log', field: params.get('kind') || '' }) }[k];
     if (fn) setTimeout(fn, 30);
   }
 }
@@ -177,22 +236,72 @@ update();
 setTimeout(update, 4100);
 
 // ---- data
-const loadJobs = () => api.get('/api/jobs').then((r) => { for (const j of r.jobs || []) A.onJob(j); }).catch(() => {});
+// A job created between the initial HTTP read and the first SSE subscription emits no event to this page.
+let jobRead = 0;
+let appliedJobRead = 0;
+const readingJobs = new Set();
+const lifecycleJob = j => j.kind === 'start' || j.kind === 'stop';
+// HTTP snapshots can overlap at the first subscription or on another reconnect. Keep their provenance separate
+// from a job we heard about from the stream or an action response, whose object replaces the earlier view.
+const jobSnapshotRead = new WeakMap();
+const loadJobs = () => {
+  const read = ++jobRead;
+  const lifecycle = new Map([...S.jobs.values()].filter(lifecycleJob).map(j => [j.id, j]));
+  const streamed = new Set();
+  readingJobs.add(streamed);
+  return api.get('/api/jobs').then((r) => {
+    if (read < appliedJobRead) return;
+    appliedJobRead = read;
+    // The server retains running jobs. Only the latest complete read can forget a missing known lifecycle job,
+    // including a row introduced by an older overlapping read. A job event or an unknown new admission stays.
+    if (read === jobRead && Array.isArray(r.jobs)) {
+      const present = new Set(r.jobs.map(j => j.id));
+      let changed = false;
+      for (const j of S.jobs.values()) {
+        if (j.state !== 'running' || !lifecycleJob(j) || present.has(j.id) || streamed.has(j.id)) continue;
+        if (!lifecycle.has(j.id) && !(jobSnapshotRead.get(j) < read)) continue;
+        A.forgetLifecycleJob(j);
+        changed = true;
+      }
+      if (changed) update();
+    }
+    for (const j of r.jobs || []) {
+      const life = lifecycleJob(j);
+      const current = life ? S.jobs.get(j.id) : null;
+      if (streamed.has(j.id) && (!life || j.state === 'running' || current?.state !== 'running')) continue;
+      if (life) {
+        // A known terminal result may advance a running view. Otherwise a read must not replace a newer
+        // stream/action view (a completed job can still receive warnings).
+        if (current && lifecycle.get(j.id) !== current && !(jobSnapshotRead.get(current) < read) &&
+            (j.state === 'running' || current.state !== 'running')) continue;
+        jobSnapshotRead.set(j, read);
+      }
+      A.onJob(j);
+    }
+    A.refreshCreateBatchReads();
+  }).catch(() => {}).finally(() => readingJobs.delete(streamed));
+};
 api.get('/api/info').then((info) => { S.info = info; update(); }).catch(() => {});
 A.loadInstances();
 loadJobs();
 loadUpdate();
+const phoneRead = loadPhone();
 runCheck(false);
 A.reloadComponents();
 
 const probe = () => api.get('/api/info').then((info) => { S.info = info; }).catch((e) => { if (e.status === 401) { S.conn = 'auth'; update(); } });
 let staleTimer = 0;
+let silent = false; // 重新连接 was clicked: say when it worked, however soon
 const events = connectEvents({
   open() {
-    if (S.conn === 'lost' || S.conn === 'auth') { loadJobs(); loadUpdate(); } // changes while the stream was down
+    loadJobs(); // changes before the first subscription or while the stream was down
+    const back = silent || isStale();
+    silent = false;
+    if (S.conn === 'lost' || S.conn === 'auth') { loadUpdate(); loadPhone(); appsChanged(); }
     S.conn = 'open';
     S.lostAt = 0;
     clearTimeout(staleTimer);
+    if (back) toast({ title: T.done.linked });
     update();
   },
   lost(closed) {
@@ -211,12 +320,17 @@ const events = connectEvents({
     S.loadError = null;
     update();
   },
-  job: A.onJob,
+  job(j) {
+    if ((j.kind === 'create' && j.batch_id) || lifecycleJob(j)) for (const read of readingJobs) read.add(j.id);
+    A.onJob(j, true);
+  },
   update: onUpdate,
   proxy(d) {
     S.proxyMarks = Object.fromEntries((d.marks || []).map((m) => [m.index, m]));
     update();
   },
+  apps: (d) => appsChanged(d.index),
+  phone: onPhone,
   log(l) {
     S.logs.push(l);
     if (S.logs.length > 600) S.logs.splice(0, 100);
@@ -224,13 +338,14 @@ const events = connectEvents({
   },
 });
 
-// 重新连接: ask the server once and open a new stream right away; the 10 s grace starts over
-$('reconnectBtn').onclick = () => {
+// 重新连接: ask the server once and open a new stream right away; the ten seconds of grace start over
+function reconnect() {
   if (S.conn === 'auth') return;
+  silent = true;
   S.lostAt = Date.now();
   clearTimeout(staleTimer);
   staleTimer = setTimeout(update, 10100);
   update();
   probe();
   events.reconnect();
-};
+}

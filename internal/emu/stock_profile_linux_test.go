@@ -50,7 +50,7 @@ func TestStockProfileOptIn(t *testing.T) {
 			// The shared settings resolver also returns "on" for auto. Only
 			// a valid per-instance choice is consent to load the extra files.
 			settings, _ := instsettings.Load(in.Dir, func(string) string { return "" })
-			if got := stockProfileOptIn(in, settings); got != tc.optIn {
+			if got := stockKernelSUOptIn(in, settings); got != tc.optIn {
 				t.Fatalf("opt-in = %t, want %t", got, tc.optIn)
 			}
 			launch := launchWithProfile(in, settings)
@@ -151,5 +151,39 @@ func TestStockProfileRestartPortHandoff(t *testing.T) {
 	cancel()
 	if err := waitProfilePorts(ctx, 23010, probe); err == nil || calls != 2 {
 		t.Fatalf("cancellation ignored, calls=%d error=%v", calls, err)
+	}
+}
+
+func TestStockLinkerOptIn(t *testing.T) {
+	const play = "system-images/android-37.0/google_apis_playstore/x86_64/"
+	const on = "next_kernelsu = \"on\"\n"
+	const alias = "next_linker_alias = true\n"
+	for _, tc := range []struct {
+		name, settings, image, abi string
+		want                       bool
+	}{
+		{"enabled", on + alias, play, "x86_64", true},
+		{"default", "", play, "x86_64", false},
+		{"kernel only", on, play, "x86_64", false},
+		{"no kernel", alias, play, "x86_64", false},
+		{"kernel auto", "next_kernelsu = \"auto\"\n" + alias, play, "x86_64", false},
+		{"kernel off", "next_kernelsu = \"off\"\n" + alias, play, "x86_64", false},
+		{"invalid", on + alias + "[broken\n", play, "x86_64", false},
+		{"non Play", on + alias, "system-images/android-37.0/google_apis/x86_64/", "x86_64", false},
+		{"other ABI", on + alias, play, "arm64-v8a", false},
+		{"other API", on + alias, strings.Replace(play, "37.0", "36.0", 1), "x86_64", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := &avd.Instance{Dir: t.TempDir(), Engine: engine.Next, Config: avd.NewIni()}
+			in.Config.Set("image.sysdir.1", tc.image)
+			in.Config.Set("abi.type", tc.abi)
+			if err := os.WriteFile(instsettings.Path(in.Dir), []byte("[guest]\n"+tc.settings), 0600); err != nil {
+				t.Fatal(err)
+			}
+			s, _ := instsettings.Load(in.Dir, func(string) string { return "" })
+			if got := launchWithLinker(in, s); got != tc.want {
+				t.Fatalf("launchWithLinker = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

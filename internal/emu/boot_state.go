@@ -107,15 +107,15 @@ func (m *Manager) guestBootIDOf(ctx context.Context, i int) func() string {
 // It is not the owner of the start/stop locks. A bridge task owns its own
 // overlay across child boots and is the only party that releases that handle.
 type bootRound struct {
-	m          *Manager
-	i          int
-	kind       engine.Kind
-	task       *bridgeBoot
-	id         string
-	overlay    *overlayHandle
-	published  bool
-	watched    bool
-	smartWatch bool
+	m         *Manager
+	i         int
+	kind      engine.Kind
+	task      *bridgeBoot
+	id        string
+	overlay   *overlayHandle
+	published bool
+	watched   bool
+	keepWatch bool // start the watch with the emulator, also without a boot screen (the new engine on Windows)
 }
 
 func (m *Manager) beginBootRound(i int, k engine.Kind, task *bridgeBoot, progress *progressor) *bootRound {
@@ -143,7 +143,7 @@ func (r *bootRound) confirm() {
 }
 
 func (r *bootRound) watch(q host.Process) {
-	if (r.overlay != nil || r.smartWatch) && !r.watched && q.PID != 0 && q.Created != 0 {
+	if (r.overlay != nil || r.keepWatch) && !r.watched && q.PID != 0 && q.Created != 0 {
 		r.watched = true
 		r.m.startBootWatch(r.i, q, r.kind)
 	}

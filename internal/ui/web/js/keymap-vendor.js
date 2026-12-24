@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { h, btn, showError } from './dom.js';
 import { enumComma, t } from './i18n.js';
 import { openDialog } from './ui.js';
+import { T } from './copy.js';
 import { inspectBindings } from './keymap-bindings.js';
 
 // Keep reports independent of file names, input text, key codes, coordinates
@@ -20,7 +21,8 @@ export function conversionReport(result, decisions) {
     sourceVersion: result.sourceVersion, counts, rows };
 }
 
-export function openVendorKeymapImport(path, revision, onImport, download, next = false) {
+// start: what the page 从其他模拟器导入 has chosen: {vendor, install, index, scheme, upload: {name, data}, qwerty}
+export function openVendorKeymapImport(path, revision, onImport, download, next = false, start = null) {
   const vendor = h('select', { class: 'input' },
     h('option', { value: 'ldplayer', text: t('雷电') }),
     h('option', { value: 'mumu', text: t('MuMu（仅预览）') }));
@@ -35,7 +37,8 @@ export function openVendorKeymapImport(path, revision, onImport, download, next 
   const fileName = h('span', { role: 'status' });
   const fileField = h('div', { class: 'keymap-actions' }, file,
     btn('btn btn-secondary', t('选择方案文件…'), () => file.click()), fileName);
-  file.addEventListener('change', () => { fileName.textContent = file.files[0]?.name || ''; });
+  let upload = null;
+  file.addEventListener('change', () => { upload = null; fileName.textContent = file.files[0]?.name || ''; });
   const install = h('select', { class: 'input' });
   const instance = h('select', { class: 'input' });
   const scheme = h('select', { class: 'input' });
@@ -83,7 +86,7 @@ export function openVendorKeymapImport(path, revision, onImport, download, next 
   const sourceDisplay = h('p', { class: 'dlg-sub' });
   let reviewed;
 
-  const preview = btn('btn btn-secondary', t('预览转换'), () => run(async () => {
+  const showPreviewNow = () => run(async () => {
     invalidate();
     if (mode.value === 'macro') {
       const result = await api.post('/api/keymap/ldplayer-macro-preview', new Blob([macro.value]));
@@ -91,7 +94,7 @@ export function openVendorKeymapImport(path, revision, onImport, download, next 
       return;
     }
     const fromInstall = mode.value === 'installed';
-    const selectedFile = fromInstall ? null : file.files[0];
+    const selectedFile = fromInstall ? null : upload?.data || file.files[0];
     const sourceHasSize = vendor.value === 'ldplayer';
     if (fromInstall ? !scheme.value : !selectedFile) throw new Error(t('请选择源方案。'));
     if (!sourceHasSize && (!rotation.value || !width.validity.valid || !height.validity.valid)) {
@@ -115,7 +118,8 @@ export function openVendorKeymapImport(path, revision, onImport, download, next 
     }
     const result = await api.post(path + '/vendor-preview?' + params, source);
     showPreview({ source, params, result });
-  }));
+  });
+  const preview = btn('btn btn-secondary', t('预览转换'), showPreviewNow);
 
   function showMacro(row) {
     macro.scrollTop = 0;
@@ -215,7 +219,7 @@ export function openVendorKeymapImport(path, revision, onImport, download, next 
       for (const n of selected) params.append('rewrite', n);
       const res = await api.post(path + '/vendor-draft?' + params, reviewed.source, { raw: true });
       await download(res, onlyMacros.checked ? 'ldplayer-modified.modavd-macro.json' : 'ldplayer-modified.modavd-keymap.json');
-      status.textContent = onlyMacros.checked ? t('已请求下载。保存后可在宏库中导入。') : t('已请求下载。保存后可通过「导入方案」另行导入。');
+      status.textContent = onlyMacros.checked ? t('已请求下载。保存后可在「宏」页面中从文件导入。') : t('已请求下载。保存后可在「按键映射」页面中从文件导入。');
       return;
     }
     if (!reviewed.result.candidate) return;
@@ -230,7 +234,7 @@ export function openVendorKeymapImport(path, revision, onImport, download, next 
     h('div', { class: 'keymap-view' }, h('label', null, t('厂商方案来源'), vendor), h('label', null, t('读取方式'), mode)),
     fileField, installedFields, next && macro, display, keyboardLayout, sourceDisplay, next && macroReport, next && filters,
     report, partial, next && macroScope);
-  const ctl = openDialog({ title: t('导入厂商方案'), cls: 'dlg-vendor-keymap', beforeClose: () => !ctl.busy,
+  const ctl = openDialog({ title: T.vendor.detail, cls: 'dlg-vendor-keymap', beforeClose: () => !ctl.busy,
     body: h('div', { class: 'dlg-body' }, fields, status, error),
     actions: { left: preview, ok: apply } });
   let closeAfterImport = false;
@@ -243,39 +247,65 @@ export function openVendorKeymapImport(path, revision, onImport, download, next 
     source.addEventListener('change', () => { qwerty.checked = false; });
   }
   for (const source of [vendor, mode]) {
-    source.addEventListener('change', () => {
-      macroOption.hidden = vendor.value !== 'ldplayer';
-      if (macroOption.hidden && mode.value === 'macro') mode.value = 'file';
-      macro.hidden = mode.value !== 'macro';
-      preview.textContent = macro.hidden ? t('预览转换') : t('检查宏');
-      fileField.hidden = !macro.hidden || mode.value === 'installed';
-      installedFields.hidden = mode.value !== 'installed';
-      keyboardLayout.hidden = !macro.hidden || vendor.value !== 'ldplayer';
-      updateApply();
-      if (!installedFields.hidden) return loadInstalls();
-    });
+    source.addEventListener('change', showFields);
+  }
+  function showFields() {
+    macroOption.hidden = vendor.value !== 'ldplayer';
+    if (macroOption.hidden && mode.value === 'macro') mode.value = 'file';
+    macro.hidden = mode.value !== 'macro';
+    preview.textContent = macro.hidden ? t('预览转换') : t('检查宏');
+    fileField.hidden = !macro.hidden || mode.value === 'installed';
+    installedFields.hidden = mode.value !== 'installed';
+    keyboardLayout.hidden = !macro.hidden || vendor.value !== 'ldplayer';
+    updateApply();
+    if (!installedFields.hidden) return loadInstalls();
   }
   install.addEventListener('change', () => {
     setOptions(instance, t('选择实例'));
     setOptions(scheme, t('选择方案'));
     if (install.value) return run(async () => {
-      const result = await list({ sourceInstall: install.value });
-      setOptions(instance, t('选择实例'), result.map(row => [row.index, row.name ? `${row.index} · ${row.name}` : row.index]));
-      if (!result.length) noSources();
+      setInstances(await list({ sourceInstall: install.value }));
     });
   });
   instance.addEventListener('change', () => {
     setOptions(scheme, t('选择方案'));
     if (instance.value) return run(async () => {
-      const result = await list({ sourceInstall: install.value, sourceIndex: instance.value });
-      setOptions(scheme, t('选择方案'), result.map(row => [row.id, row.name]));
-      if (!result.length) noSources();
+      setSchemes(await list({ sourceInstall: install.value, sourceIndex: instance.value }));
     });
   });
   consent.addEventListener('change', updateApply);
   vendor.addEventListener('change', updateVendorFields);
   updateVendorFields();
   invalidate();
+  if (start) void begin();
+
+  async function begin() {
+    vendor.value = start.vendor;
+    if (start.install) mode.value = 'installed';
+    updateVendorFields();
+    await showFields();
+    qwerty.checked = !!start.qwerty;
+    if (start.upload) {
+      upload = start.upload;
+      fileName.textContent = upload.name;
+    }
+    if (start.install) {
+      install.value = start.install;
+      await run(async () => { setInstances(await list({ sourceInstall: install.value })); });
+      instance.value = String(start.index);
+      await run(async () => { setSchemes(await list({ sourceInstall: install.value, sourceIndex: instance.value })); });
+      if (start.scheme) scheme.value = start.scheme;
+    }
+    if (vendor.value === 'ldplayer' && (upload || scheme.value) && !ctl.closed) await showPreviewNow();
+  }
+  function setInstances(result) {
+    setOptions(instance, t('选择实例'), result.map(row => [row.index, row.name ? `${row.index} · ${row.name}` : row.index]));
+    if (!result.length) noSources();
+  }
+  function setSchemes(result) {
+    setOptions(scheme, t('选择方案'), result.map(row => [row.id, row.name]));
+    if (!result.length) noSources();
+  }
 
   function updateVendorFields() {
     const ldplayer = vendor.value === 'ldplayer';
@@ -479,7 +509,7 @@ function macroTimeline(steps) {
   return details;
 }
 
-function controlName(kind) {
+export function controlName(kind) {
   switch (kind) {
     case 'ClassKeyboardPoint': return t('固定点');
     case 'ClassKeyboardCurve': return t('普通按键');
@@ -511,7 +541,7 @@ function featureName(feature) {
   }
 }
 
-function keyName(code) {
+export function keyName(code) {
   switch (code) {
     case 'Space': return t('空格');
     case 'BracketLeft': return '[';
@@ -525,7 +555,7 @@ function keyName(code) {
   }
 }
 
-function macroDiagnostic(code) {
+export function macroDiagnostic(code) {
   switch (code) {
     case 'unknown_instruction': return t('指令未获支持');
     case 'invalid_arguments': return t('指令参数无效');
@@ -556,7 +586,7 @@ function macroDiagnostic(code) {
   }
 }
 
-function rowDecision(row, next) {
+export function rowDecision(row, next) {
   switch (row.reason) {
     case 'unsupported_trigger': return t('按键格式不受支持');
     case 'unsupported_options': return t('附加设置不受支持');

@@ -154,7 +154,7 @@ func (m *Manager) RootInfo() RootInfo {
 		RegionalSupported:       root.CurrentPlatform().Windows(),
 		GameImportSupported:     root.CurrentPlatform().Windows(),
 		KeymapSupported:         root.CurrentPlatform().Windows(),
-		HomepageSupported:       root.CurrentPlatform().Windows(),
+		HomepageSupported:       root.CurrentPlatform().HomepageSupported(),
 		ArrangeWindowsSupported: root.CurrentPlatform().Windows(),
 		Root:                    m.Root.Dir,
 		SDK:                     m.Root.RuntimeSDK(),
@@ -166,6 +166,7 @@ func (m *Manager) RootInfo() RootInfo {
 		Version:                 m.Root.VersionText(),
 	}
 	info.ManualSDKAdvice = root.CurrentPlatform().ManualSDKAdvice()
+	info.InstanceArchiveSupported = InstanceArchiveSupported()
 	// The engines the create form may offer: the new engine is open, so this is
 	// every engine this host can run (none on macOS).
 	info.Engines = m.engineOptions()

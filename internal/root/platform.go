@@ -1,6 +1,8 @@
 package root
 
 import (
+	"os"
+	"os/exec"
 	"runtime"
 )
 
@@ -53,6 +55,23 @@ func (p Platform) Windows() bool { return p.MirrorOS == "win" }
 
 // Linux reports whether the supported Linux x64 row is selected.
 func (p Platform) Linux() bool { return p.MirrorOS == "linux" }
+
+// Headless reports whether the Linux host has neither an X11 nor a Wayland display.
+func (p Platform) Headless() bool {
+	return p.Linux() && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
+}
+
+// HomepageSupported is shared by RootInfo and the manager's desktop opener.
+func (p Platform) HomepageSupported() bool {
+	if !p.Linux() {
+		return p.Windows()
+	}
+	if p.Headless() {
+		return false
+	}
+	_, err := exec.LookPath("xdg-open")
+	return err == nil
+}
 
 // AppleSilicon identifies the supported ARM64 macOS SDK, independent of cgo.
 func (p Platform) AppleSilicon() bool { return p.MirrorOS == "macos" && p.MirrorArch == "arm64" }

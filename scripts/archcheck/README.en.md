@@ -22,7 +22,7 @@ The default run also builds exports for all packages including tests with `GOOS=
 
 The check leaves the checkout intact and never starts an emulator. Run native vet, tests and race detection on affected packages separately. Report hosted Mac coverage independently.
 
-For pull requests and the merge queue, Ubuntu checks the Linux and Windows graphs, vets Darwin without cgo and compiles that target including tests. The macos-15 job checks only native Darwin with cgo and skips the merge queue. The workflow still skips documentation-only changes.
+For pull requests and the merge queue, Ubuntu checks the Linux and Windows graphs, vets Darwin without cgo and compiles that target including tests. The macos-15 job checks only native Darwin with cgo and skips the merge queue. It is also skipped for documentation-only changes and for PRs whose only code changes are `_windows.go` / `_linux.go` files (tests included) or `scripts/test_*.py` / `scripts/test_*.mjs` (see `scripts/ci_scope.py`).
 
 ```sh
 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...

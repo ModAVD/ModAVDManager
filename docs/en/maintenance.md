@@ -1,0 +1,141 @@
+# Downloads, updates and components
+
+[简体中文](../zh/maintenance.md) | **English** · [Back to README](../../README.en.md) · [Documentation](README.md)
+
+## Standalone download and hashes
+
+- Check the [manager Release](https://github.com/ModAVD/ModAVDManager/releases) for available assets. Windows x64 is required; macOS ARM64 and experimental Linux x64 are built independently and only ship when verified. A manager ZIP is not a full emulator package.
+- On Windows choose `ModAVDManager-<M>-win-x64.zip`. Compare `Get-FileHash <ZIP-path> -Algorithm SHA256` with `SHA256SUMS.txt` from that release. After extraction, `modavd-manager.json` identifies manager version M and the file hashes; the executables are `ModAVD.exe` and `tools\modavd.exe`.
+- Extract the standalone download into its own folder. Select an existing root with `--root` or `MODAVD_ROOT`; do not overwrite the package files. The macOS component is ad-hoc signed for integrity, without Developer ID signing or notarization.
+- A manager release does not change an installed root. On supported hosts, updates install only full packages from the main project. Replacing just the manager cannot satisfy a minimum package prerequisite. Windows and Mac configuration and problem reports identify both the installed package and the running manager.
+- See [manager component releases](../component-release.en.md) to reproduce and verify the platform assets from a tag. The source baseline is a development default, not proof of a release. Release builds inject the tag version into disposable source snapshots and regenerate Windows resources there.
+
+- **Updates**: Standalone packages do not update themselves; download and replace them manually. Bundled copies update alongside [ModAVD updates](#updating-modavd).
+
+## Updating ModAVD
+
+`modavd update` updates the full ModAVD package in a root folder (emulator, components, scripts, `ModAVD.exe` and `tools\modavd.exe`). It shares `<root>\.update\` and state files with AUTO-MAS's one-click updater, so an interrupted update on either side can be resumed or rolled back by the other.
+
+> [!IMPORTANT]
+> Updates execute only the requested step—nothing fetches online or runs in the background automatically. Only package files are replaced: `avd\`, `sdk\platform-tools`, `sdk\system-images` and `logs\` are untouched; `mas-avd.json` updates only `components.emulator` and appends `updateHistory`. Roots with `sdkRoot` configured in `mas-avd.json` are not updated.
+
+### Standard workflow
+
+```powershell
+modavd update status    # inspect local state only (default)
+modavd update check     # check latest remote release
+modavd update prepare   # download, verify against modavd-manifest.json, and stage (instances may run)
+modavd update install   # prepare if needed, then swap files (all instances & manager must be closed)
+modavd update recover   # finish or roll back an interrupted swap (also runs before every step)
+```
+
+- `install` stops any `modavd mcp` server running on this root automatically (the next AI call starts the new version). If another program holds files open, nothing is modified (exit code `5`) and the staged package stays ready for retry.
+- In the manager (**Settings → Update**), once preparation completes, new instance operations are refused. Running instances are shut down cleanly, and installation is handed off to `tools\modavd.exe update install --after-pid … --reopen …` as the manager exits. The manager reopens afterward whether installation succeeded or failed (log: `logs\modavd-update.log`; one-time result stored in `.update\manager-results\<ID>.json`).
+
+### Sources and credentials
+
+- **GitHub**: Uses the latest `ModAVD/ModAVD` release with HTTP Range delta downloads. Falls back to the full package (explaining why in `notices`) when ranges are unsupported, changes exceed 40% or 3,000 files, or verification fails. Accepts an optional GitHub token.
+- **MirrorChyan**: Requires a CDK and can deliver delta packages; falls back to GitHub on errors (noted in `notices`).
+- **Secret storage**:
+  - **Windows**: CDK and GitHub token are encrypted with Windows DPAPI in `%LOCALAPPDATA%\ModAVD\update-settings.json`.
+  - **macOS**: Encrypted with AES-GCM in `~/Library/Application Support/ModAVD/update-settings.json`, with the wrapping key kept in the user's Keychain (fails if locked/unauthorized rather than storing plaintext).
+- **Per-run overrides**: `status`, `check`, `prepare` and `install` accept `--source github|mirrorchyan` and `--cdk-dpapi <base64>` (never saved, logged or returned; `""` disables any saved CDK for this run). `--automas-version <V>` enforces minimum AUTO-MAS compatibility.
+
+### Progress output (`--json`)
+
+With `--json`, stderr progress events add a `progress` object:
+
+```json
+{"time":"…","level":"info","msg":"…","progress":{"stage":"downloading","percent":12.3,"done_bytes":123,"total_bytes":1000}}
+```
+
+`stage` is `checking` (`check` only), `downloading`, `extracting`, `verifying` or `installing`. `downloading` emits real progress immediately (~every 2 s, guaranteed final line); other stages emit one starting line with `percent: -1`. `--quiet` suppresses info-level progress.
+
+### macOS offline updates
+
+Native Apple Silicon builds have no compatible remote release asset yet (remote checks return `update_unavailable`), but support local signed package transactions:
+
+```sh
+./modavd update prepare --package /path/update.zip --sha256 <64-char-digest-from-trusted-source>
+./modavd update install
+./modavd update recover
+```
+
+Packages must satisfy the [macOS update contract](../../internal/update/MACOS.en.md), checking ARM64 Mach-O, code signature integrity, modes and symlinks with at least `20 GiB` free space kept. Signature checks do not prove publisher identity; obtain the SHA-256 independently.
+
+## Fetching the Google components
+
+Google's `adb` (`platform-tools 37.0.1`) and system images are covered by the Android SDK License Agreement and are not redistributed with ModAVD. Fetch them with `modavd components fetch` or **Components → Download**.
+
+| Platform | `components fetch` | What is fetched |
+| --- | --- | --- |
+| Windows x64 | Supported | `adb` and Android 17 Google Play system image (~`2.2 GB`). Android 14 and Classic Store downloads are retired; existing files keep working. |
+| Apple Silicon macOS (cgo build) | Supported | `adb` and the Android 17 Google Play `arm64-v8a` image (~`2.2 GB`). Does not download the engine. |
+| Linux x64 | Unsupported | Prepare the SDK manually per the [Linux x64 guide](linux.md#preparing-the-root-folder-and-sdk). |
+
+### License and mirrors
+
+- First fetches and prints the full license text from `repository2-3.xml` (and `sys-img2-3.xml` on macOS), continuing only after you type `y`.
+- Pass `--accept-license` for unattended runs (still fetches and prints the full license). With `--json`, `--accept-license` is **mandatory** or the command returns `usage` (exit code `2`).
+- Default mirror order: `googledownloads.cn` → Tencent Cloud mirror → `dl.google.com`. Save a default with `components source [auto|googledownloads_cn|tencent|google]`, or override once with `--mirror ID` or `--mirror-url URL`.
+
+### Resumption, verification and safety
+
+- Shares the downloader with `update`: writes `.part` files, resumes with HTTP Range, sends `Accept-Encoding: identity` (rejects compressed replies), allows up to 10 redirects and identifies as `ModAVDManager/<version>`.
+- HTTP 4xx, size mismatches, compressed bodies or timeouts switch immediately to the next mirror; other errors retry up to 3 times per mirror (3 s apart).
+- Default timeouts: `--connect-timeout 20`, `--stall-timeout 30`, `--manifest-timeout 40` seconds (`update` has no timeout flags yet).
+- Proxy order: `HTTPS_PROXY` / `HTTP_PROXY` env vars → manual Windows "Internet Options" proxy (`NO_PROXY` applies to both; PAC is unsupported).
+- Extracts into `sdk\.staging\`, verifies key files, versions and pinned hashes, then moves into place. Incomplete old directories are renamed to `<dir>.incomplete-<time>` and preserved. Zips are deleted after install unless `--keep-downloads` is passed.
+- Refuses upfront on non-ASCII paths, non-ModAVD roots, `sdkRoot` overrides or insufficient disk space (download + unpacked + `500 MB` spare).
+- Writes only to `downloads\`, `logs\fetch-components.log` (plus `.lock`), `sdk\.staging\` and component directories. Touches neither the adb server nor the registry and needs no administrator rights.
+
+### `status`, `check` and `prune-legacy`
+
+- `components status` and `check` use AUTO-MAS's lighter presence check (key files exist); `fetch` performs stricter verification (non-empty, pinned hashes and versions), so `fetch` may occasionally reinstall a component that `status` marks present.
+- On Windows, `check`'s `ready` reflects whether **existing** instances can start: if only Classic instances exist with complete Android 14 components, `ready` is true (missing Android 17 is only a new-instance hint). Empty roots or roots with Next instances require Android 17.
+- `modavd components prune-legacy [--yes]` lists or removes leftover Android 17 debug preview images and Store files from version `0.51`.
+
+## Google Play Store
+
+- **Next engine on Windows (Android 17)**: Play Store is built in. `modavd playstore <i> status` returns `built-in` even when stopped; `install` / `uninstall` are unsupported.
+- **Apple Silicon macOS**: `modavd components fetch --engine next` installs the Android 17 image with the Store built in. No separate Store download or import is needed.
+
+### Classic engine on Windows (Android 14)
+
+The Classic Google APIs image omits the Play Store. Five files (Store, Google-signed Play services, GSF, Partner Setup, and the Store's fs-verity certificate) are placed into the execution bridge's writable overlay:
+
+1. **Prepare the five files** (`sdk\playstore\`; optional, never required by `check`):
+   - **Import your own files**: Windows no longer offers Android 14 Store downloads. Run `modavd components import-playstore <file or folder>…` (or **Components → Optional components → Choose files…** in the manager, shown while an Android 14 instance exists) with the official `x86_64-34_r14.zip` (1,510,752,654 bytes) or the five files directly. Read-only, no download, no license prompt; any mismatch or missing file fails with exit code `9`.
+2. **Install / uninstall**:
+   - `modavd playstore <i> install`: Requires the execution bridge and the five files. Replaces test-signed components, hides `LicenseChecker`, and cold-boots once.
+   - `modavd playstore <i> uninstall`: Disables the Store, removes updates and added files, cold-boots, and restores the placeholder. Uninstall the Store before uninstalling the execution bridge.
+   - If installation fails partway and cannot roll back completely, status becomes `partial`; rerun `install` to finish or `uninstall` to remove.
+3. **Uncertified device registration**:
+   - If signing in reports an uncertified device, run `modavd playstore <i> gsfid` online to obtain decimal/hex IDs, then register at <https://www.google.com/android/uncertified/>. Or open **Play Store** in the instance settings of the manager and follow the steps at the bottom, which copy the ID and open the registration page. If `no_gsf_id` is returned, wait 1–2 minutes online and retry.
+   - Games enforcing Play Integrity usually fail because the image is a `userdebug` build with test keys.
+
+## KernelSU (experimental)
+
+> [!CAUTION]
+> Third-party KernelSU modules run with **root privileges** inside the guest—use trusted sources only. Enabling KernelSU leaves existing root indicators and adds the KernelSU Manager app and kernel module, which some games detect and penalize.
+
+- **Windows Classic engine (Android 14, API 34)**:
+  1. Prepare the five assets (`kernelsu.ko`, `ksuinit`, `ksud`, KernelSU Manager APK, `meta-overlayfs.zip`): download via **Components → Optional components** (shown while an Android 14 instance exists) or run `modavd components fetch --kernelsu` on its own (official LKM from [ModAVDKernelSU](https://github.com/ModAVD/ModAVDKernelSU/releases), checked against pinned size and SHA-256; it **cannot** be combined with `--engine`, `--accept-license`, `--mirror` or any other `fetch` option, or it exits with `usage` / code `2`). For locally built modules, run `modavd components import-ksu <file or folder>… --lkm-sha256 <SHA256>` (must match the exact kernel release).
+  2. Enable and manage modules per instance:
+
+     ```powershell
+     modavd ksu 0 install
+     modavd ksu 0 status
+     modavd ksu 0 modules
+     modavd ksu 0 module install <module.zip>… [--no-reboot]
+     modavd ksu 0 module remove <id> [--no-reboot]
+     ```
+  3. Recover or remove: Run `modavd ksu 0 uninstall` to restore stock boot (keeps guest apps and data by default). Pass `--purge --yes` to remove managed KernelSU data and the Manager app while preserving the shared module directory.
+
+  All of this is also under **KernelSU** in the instance settings of the manager: enable it, list, install or uninstall modules, and turn it off. Once it is off, the KernelSU app and grants that were kept can still be deleted there.
+- **Windows Next engine (Android 17)**: KernelSU is bundled with the full package and enabled by default to give `adb shell` root access. See [App Root](instances.md#app-root-next-engine) and `next_kernelsu` in `modavd.toml`.
+- **Linux Next**: The [Linux guide](linux.md#device-profiles-and-arm64-translation) lists the files and requirements for optional features.
+
+Classic and Next use the organization mirrors for upstream KernelSU 3.3.1 and 3.3.2 respectively, with filenames, sizes, and hashes unchanged. The Classic meta-overlayfs download still comes from its own upstream project.
+
+**Known issue**: System calls are roughly `12–25%` slower with KernelSU enabled (frame-rate impact is unmeasured; see [ModAVD/ModAVD#311](https://github.com/ModAVD/ModAVD/issues/311)). Use a non-KernelSU instance for benchmarks.

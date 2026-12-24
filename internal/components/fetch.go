@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -455,7 +456,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 			WithAdvice(advice)
 	}
 	if !isRoot {
-		advice := "请把 Release 压缩包完整解压后，在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch"
+		advice := "请把 Release 压缩包完整解压后，在管理器的「组件」里点「下载组件」，或运行 tools\\modavd.exe components fetch"
 		if f.darwin() {
 			advice = "请完整解压 Apple Silicon 发行包，再在包根目录运行 modavd components fetch"
 		}
@@ -556,8 +557,14 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 		if err != nil {
 			return nil, err
 		}
+		if ctx.Err() != nil {
+			return nil, canceled(ctx)
+		}
 		if c.Target == root.NextSystemImageTarget() {
 			if err := invalidatePlaintextSystemImageCache(ctx, r); err != nil {
+				if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+					return nil, canceled(ctx)
+				}
 				return nil, errs.Wrap(errs.Internal, err, "无法清理旧的明文 system.img 副本")
 			}
 		}
@@ -631,6 +638,10 @@ func invalidatePlaintextSystemImageCache(ctx context.Context, r *root.Root) erro
 			return errs.New(errs.Busy, "等待明文 system.img 缓存锁超时")
 		}
 		defer lock.Unlock()
+		// A cancellation while waiting for this lock must not invalidate the existing cache.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	for _, name := range []string{"system-img-data-none.img", "system-img-data-none.json"} {
 		path := filepath.Join(r.GuestPatchDir(), name)
@@ -884,7 +895,7 @@ func (f *fetcher) checkAgreedLicense(text string) error {
 		if got := LicenseSHA256(text); !strings.EqualFold(want, got) {
 			f.note("管理器里同意的许可协议 SHA-256 " + want + "，这次取到的是 " + got)
 			return errs.New(errs.ComponentsRejected, "下载源这次给的许可协议和你在管理器里同意的那份不一样，什么也没有下载").
-				WithAdvice("请重新点「补全组件」，看过新的许可协议后再决定")
+				WithAdvice("请重新点「下载组件」，看过新的许可协议后再决定")
 		}
 	}
 	return nil

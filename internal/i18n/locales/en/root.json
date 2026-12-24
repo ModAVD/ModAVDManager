@@ -21,9 +21,6 @@
   "写 %s 失败：%v": "Failed to write %s: %v",
   "可能正被别的程序独占；关掉占用它的程序后再试": "It may be locked by another program; close the program using it and try again",
   "在 mas-avd.json 里把 adbServerPort 和 scriptAdbServerPort 都设成别的端口：不是 %d、%d，也不在 %d–%d 的实例端口上": "In mas-avd.json set both adbServerPort and scriptAdbServerPort to other ports: not %d or %d, and not on the instance ports %d-%d",
-  "在管理器里点「补全组件」并选择新引擎，或运行 tools\\modavd.exe components fetch --engine next；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 Android 37.0 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次": "Choose Fetch components and select the next engine, or run tools\\modavd.exe components fetch --engine next. Accept the Android SDK License Agreement with y to download the Android 37.0 Google Play image (about 2.2 GB). Repeat to resume an interrupted download, then check again",
-  "在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和 Android 17 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次": "In the manager, click Fetch components, or run tools\\modavd.exe components fetch. It shows the Android SDK License Agreement first; enter y to accept and download adb and the Android 17 Google Play system image (about 2.2 GB; run it again to resume) from the official source, then check again.",
-  "在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次": "Click Fetch components in the manager, or run tools\\modavd.exe components fetch. It first shows the Android Software Development Kit License Agreement; enter y to accept, then it downloads adb and the system image from the official source (about 1.5 GB; run it again after an interruption to resume), and checks once more when done",
   "安卓 14 镜像和商店组件已不再提供下载": "The Android 14 image and Store files are no longer available for download",
   "安卓 14 镜像缺失，已不再提供下载": "The Android 14 image is missing and is no longer available for download",
   "实例 %s 的锁文件打不开: %s（%v）": "Cannot open the lock file of instance %s: %s (%v)",
@@ -73,5 +70,10 @@
   "Android 私有目录不能是链接或与其他用户共享": "Private Android directories must be real directories with private permissions",
   "实例 %d 的启动租约不完整或与当前工作区不符，已保留占用": "The launch lease for instance %d is incomplete or belongs to another workspace. Its reservation was retained",
   "无法创建当前根目录的私有 Android 目录": "Failed to create private Android directories for this root",
-  "无法确认新引擎的启动阶段": "Could not verify the Next engine launch phase"
+  "无法确认新引擎的启动阶段": "Could not verify the Next engine launch phase",
+  "在管理器的「组件」里点「下载组件」，或运行 tools\\modavd.exe components fetch --engine next；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 Android 37.0 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次": "In the manager, click Download under Components, or run tools\\modavd.exe components fetch --engine next. Accept the Android SDK License Agreement with y to download the Android 37.0 Google Play image (about 2.2 GB). Repeat to resume an interrupted download, then check again",
+  "在管理器的「组件」里点「下载组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和 Android 17 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次": "In the manager, click Download under Components, or run tools\\modavd.exe components fetch. It shows the Android SDK License Agreement first; enter y to accept and download adb and the Android 17 Google Play system image (about 2.2 GB; run it again to resume) from the official source, then check again.",
+  "在管理器的「组件」里点「下载组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次": "In the manager, click Download under Components, or run tools\\modavd.exe components fetch. It first shows the Android Software Development Kit License Agreement; enter y to accept, then it downloads adb and the system image from the official source (about 1.5 GB; run it again after an interruption to resume), and checks once more when done",
+  "应用图标正被另一个 modavd 改写": "Another modavd is writing the app icons",
+  "应用图标的锁文件打不开: %v": "The app icon lock file cannot be opened: %v"
 }

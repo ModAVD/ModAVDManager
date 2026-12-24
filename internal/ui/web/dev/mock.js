@@ -4,14 +4,29 @@
 // (component status request or fetch fails), store=download|import (the root has the Google Play Store's five files,
 // fetched or imported), storefail=1 (an instance's 补全 Google Play 商店 fails in the guest and leaves it partial),
 // nogsf=1 (复制 GSF ID finds no ID yet), ksu=none|ready|download (KernelSU's files: a build without the official
-// module and nothing imported; imported; downloadable, the default), check=notready|missing|warn|accel (the check of notready:
+// module and nothing imported; imported; downloadable, the default), sys=bridge|bridgenext|retry|off|half|fail (instance 0: an
+// update of its execution bridge failed, on Android 14 or 17, or can be tried again; the bridge is turned off; the store and
+// KernelSU are there in part; what is done to its system fails), check=notready|missing|warn|accel (the check of notready:
 // components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
 // and a hint, the components there) with the scenario's instances, createfail=1 (one more instance left 新建失败 with no
-// task behind it, as if created from the command line),
+// task behind it, as if created from the command line), junk=1 (what the 0.51 preview left can be deleted), update=new|min|bad|fail
+// (what a check of the update source finds; without it a new version),
+// nolist=1 (the instances cannot be read; with offline=1 it stays so), nocreate=1 (a creation is refused), nopatch=2 (so is a change of the settings of instance 2),
+// next=all or next=0,2 (these instances have the new engine, Android 17, and what it can do; game=1: apps can be opened from
+// the manager),
+// view=auto|free|list (the saved arrangement of the cards), with sizes=0:L,1:S, order=2,0,1 and base=300,
+// keywindow=old|other|paused|incompatible|… (what the emulator's window says about the key mapping), keysources=none (no
+// other emulator on this computer),
+// n=2 (only the first two instances of the scenario), portrait=0,2 (these stand upright),
+// apps=many|none|unread (how many apps every instance has; otherwise it differs from one to the next), inside=1 (one more was installed
+// in Android: it is there once the list is asked for with fresh=1),
 // locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English; the instances are still the
 // mock's). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
 // Screens are drawn on a canvas: abstract shapes only, no real game content.
+
+import { keymapMock } from './mock-keymap.js';
+import { mockPhone } from './mock-phone.js'; // ?phone=…
 
 const ROOT = 'X:\\ModAVD';
 const INDEXES = [0, 1, 2, 3, 4, 6, 7, 8, 9];
@@ -39,7 +54,22 @@ function rootInfo() {
     root: ROOT, sdk: ROOT + '\\sdk', local_sdk: false, adb_exe: ROOT + '\\sdk\\platform-tools\\adb.exe',
     adb_server_port: 20050, script_adb_server_port: 20049, game_import_supported: true, homepage_supported: true, arrange_windows_supported: true,
     version: db.ready ? '0.35.0' : '', build: db.ready ? 35 : 0, ...(db.ready ? { build_id: 'mas-35' } : {}),
+    keymap_supported: true, ...(db.next ? { preview_engines: true, engines: [{ kind: 'next', ...NEXT_CAPS }] } : {}),
   };
+}
+
+// what the new engine can do (InstanceInfo.engine_caps)
+const NEXT_CAPS = { known: true, clone: true, boot: true, resume: true, bridge: true, play_store: false, kernelsu: false, guest_lib_patches: false,
+  app_proxy: true, proxy_next_boot: true, app_keepalive: true, smart_memory_optimization: true, diagnostics: true, gles32: false,
+  disk: { info: true, compact: true, trim: true, download_disk: true, grow: true }, data_encryption_option: true, keymap: true, keymap_manage: true,
+  min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [2, 4, 6], fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500],
+  min_fps: 15, max_fps: 500, default_fps: 60, min_memory_mb: 1024, max_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144], default_memory_mb: 6144 };
+const DEVICES = [{ id: 'xiaomi-18', name: 'Xiaomi 18', manufacturer: 'Xiaomi', brand: 'Xiaomi', model: 'M261DB' },
+  { id: 'galaxy-a08', name: 'Samsung Galaxy A08', manufacturer: 'samsung', brand: 'samsung', model: 'SM-A085F' }, { id: 'pixel-8', name: 'Google Pixel 8', manufacturer: 'Google', brand: 'google', model: 'Pixel 8' },
+  { id: 'pixel-9-pro', name: 'Google Pixel 9 Pro', manufacturer: 'Google', brand: 'google', model: 'Pixel 9 Pro' }];
+function makeNext(inst) {
+  Object.assign(inst, { engine: 'next', engine_caps: NEXT_CAPS, bridge: 'off', play_store: true, next_app_root: { index: inst.index, setting: 'auto', enabled: false, manager_installed: null } });
+  Object.assign(inst.config, { next_translator: 'auto', show_window_fps: false, device_profile: 'default', data_encryption: 'none' });
 }
 
 const GPU = 'Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 3060/PCIe/SSE2), OpenGL ES 3.0 (4.5.0 NVIDIA 566.36)';
@@ -62,9 +92,10 @@ function mk(i, title, o = {}) {
     initialized, launcher: initialized ? 'µLauncher' : '',
     renderer: initialized ? (o.sw ? SWIFT : GPU) : '', software_renderer: !!o.sw, gpu_mode: o.gpu || 'host', renderer_stale: !!o.stale,
     path: `${ROOT}\\avd\\mas_${i}.avd`,
+    boss_key: 'Ctrl+Alt+Shift+' + i,
     app_proxy: null,
     // the execution bridge (off | pending | installed | unknown) and the Google Play Store's record
-    bridge: o.bridge || (initialized ? 'installed' : 'pending'), kernelsu: !!o.ksu, play_store: !!o.store, play_store_partial: false, gles32: false,
+    bridge: o.bridge || (initialized ? 'installed' : 'pending'), kernelsu: !!o.ksu, ...(o.ksu && { kernelsu_data: true }), play_store: !!o.store, play_store_partial: false, gles32: false,
     // the data disk on the host and /data after the last boot (API.md 数据盘); o.ds overrides
     data_space: { free_bytes: initialized ? 200 * 2 ** 30 : 0, total_bytes: initialized ? (o.disk || 256) * 2 ** 30 : 0,
       checked_at: initialized ? iso(now() - 3600000) : '', low: false, host_bytes: initialized ? 23 * 2 ** 30 : 2 ** 30, host_free_bytes: 400 * 2 ** 30,
@@ -85,6 +116,46 @@ const PKGS = [
   { package: 'com.google.android.gms', name: 'Google Play 服务', uid: 10120, system: true },
 ];
 
+// ---- the apps of an instance and their icons: a plain ground with a simple shape. The third has a picture that cannot be
+// loaded, the fourth none, the fifth no name either.
+const GAMES = ['示例游戏', '示例策略', '示例冒险', '示例音乐', '', '示例社区', 'Example Adventure With A Very Long Name', '示例影音', '示例跑酷', '示例拼图', '示例赛车', '示例农场', '示例棋牌', '示例阅读', '示例天气', '示例地图', '示例笔记', '示例相机'];
+const SYSTEM = ['设置', '文件', '浏览器'];
+const pkgOf = (k) => 'com.example.app' + k;
+const drawn = new Map(); // the hash of a picture -> the picture
+
+function iconOf(k) {
+  const hash = String(k).padStart(64, '0');
+  if (!drawn.has(hash)) {
+    const c = Object.assign(document.createElement('canvas'), { width: 144, height: 144 });
+    const g = c.getContext('2d');
+    g.fillStyle = `hsl(${(k * 67) % 360} 42% 52%)`;
+    g.fillRect(0, 0, 144, 144);
+    g.fillStyle = 'rgba(255,255,255,.86)';
+    g.beginPath();
+    if (k % 3 === 0) g.arc(72, 72, 34, 0, 7);
+    else if (k % 3 === 1) g.roundRect(42, 42, 60, 60, 14);
+    else { g.moveTo(72, 36); g.lineTo(108, 100); g.lineTo(36, 100); g.closePath(); }
+    g.fill();
+    drawn.set(hash, c.toDataURL());
+  }
+  return hash;
+}
+
+function appsOf(inst) {
+  const n = db.apps === 'many' ? GAMES.length : db.apps === 'none' ? 0 : [5, 2, 9, 1, 7, 3, 0, 4][inst.index % 8];
+  const app = (name, k, system) => ({ package: pkgOf(k), name: name || pkgOf(k), system, ...(![3, 4].includes(k) && { icon: k === 2 ? 'f'.repeat(64) : iconOf(k) }) });
+  return [...GAMES.slice(0, n).map((name, k) => app(name, k, false)), ...(inst._.added || []), ...SYSTEM.map((name, k) => app(name, 40 + k, true))];
+}
+
+// An <img> does not go through fetch: the address of a drawn icon becomes the picture itself.
+function serveIcons() {
+  const set = Element.prototype.setAttribute;
+  HTMLImageElement.prototype.setAttribute = function (key, value) {
+    const [, hash] = /^\/api\/app-icons\/(\w+)$/.exec(key === 'src' ? value : '') || [];
+    set.call(this, key, drawn.get(hash) || value);
+  };
+}
+
 function setProxy(inst, s) {
   inst._.proxy = s;
   inst.app_proxy = { enabled: s.enabled, server: s.server, apps: s.apps.length };
@@ -98,7 +169,8 @@ function proxyActive(inst) {
 function proxyMark(inst) {
   if (!proxyActive(inst) || inst.status !== 'online' || inst.busy) return null;
   const s = inst._.proxy;
-  if ((db.proxyfail && inst.index === 0) || inst._.proxyErr) return { index: inst.index, tone: 'err', text: '代理连不上（名单里的应用现在断网）：127.0.0.1:7890 上没有程序在听' };
+  if ((db.proxyfail && inst.index === 0) || inst._.proxyErr) return { index: inst.index, tone: 'err', text: '无法连接代理，名单中的应用无法联网：127.0.0.1:7890 上没有程序在听', unreachable: true };
+  if (inst._.proxyNext) return { index: inst.index, tone: 'info', text: '更改将在下次开机时生效' };
   const missing = s.apps.filter((p) => !PKGS.some((k) => k.package === p)).length;
   return { index: inst.index, tone: 'ok', text: `已生效：${s.apps.length} 个应用${missing ? `（${missing} 个还没装）→ ` : ' → '}${s.server}` };
 }
@@ -201,7 +273,7 @@ function setup(sc) {
     mk(10, '新建失败 · 有任务', { status: 'offline', initialized: false });
     Object.assign(db.insts.get(10), { status: 'create_failed', running: false, window: false, pid: 0, started_at: '', booted: false, busy: '',
       creation_error: '新建时开机超时（1200 秒）' });
-    oldJob('create', 10, 'failed', 300, 1200, { error: { code: 'timeout', message: '新建时开机超时（1200 秒）', advice: '点「重试初始化」再做一次' } });
+    oldJob('create', 10, 'failed', 300, 1200, { error: { code: 'timeout', message: '新建时开机超时（1200 秒）', advice: '可以继续新建，或删除此实例' } });
     mk(11, '日常 · 已关机', { status: 'offline' });
     oldJob('stop', 11, 'done', 3600, 9, { result: { index: 11, name: 'mas_11', method: 'graceful', synced: true, seconds: 8.6, warnings: [] } });
     return;
@@ -282,7 +354,7 @@ function longStart(i, elapsed, quiet) {
 }
 
 function pub(inst) { return clone(inst); }
-function list() { return { ...rootInfo(), instances: [...db.insts.values()].sort((a, b) => a.index - b.index).map(pub) }; }
+function list() { return { ...rootInfo(), host_memory: { total_bytes: 32 * 2 ** 30, available_bytes: (26 - 5 * [...db.insts.values()].filter((x) => x.running).length / 2) * 2 ** 30 }, instances: [...db.insts.values()].sort((a, b) => a.index - b.index).map(pub) }; }
 
 // ---- check -----------------------------------------------------------------------------------------------------------
 
@@ -296,16 +368,17 @@ function checkResult() {
     it('vulkan', '显卡 Vulkan', true, false, '可用显卡：NVIDIA GeForce RTX 3060'),
     it('disk', '磁盘', true, true, '实例所在盘 E:\\ 剩余 412.6 GB'),
   ];
+  const image = db.next ? 'Android 37.0 Google Play x86_64' : 'Android 14 Google APIs x86_64';
   const comps = [
     { id: 'platform-tools', name: '平台工具（adb）', version: '36.0.0', build: '', installed: true, optional: false, local_sdk: false },
     { id: 'emulator', name: 'Android 模拟器', version: '37.2.10', build: 'mas-35', installed: true, optional: false, local_sdk: false },
-    { id: 'system-image', name: '系统镜像 Android 14 Google APIs x86_64', version: '14', build: 'r07', installed: true, optional: false, local_sdk: false },
+    { id: 'system-image', name: '系统镜像 ' + image, version: db.next ? '37' : '14', build: 'r07', installed: true, optional: false, local_sdk: false },
     { id: 'launcher', name: '轻量桌面 µLauncher', version: '0.6.1', build: '', installed: true, optional: true, local_sdk: false },
     { id: 'ime', name: '宿主输入法', version: '1.2.0', build: '', installed: true, optional: true, local_sdk: false },
   ];
   // accel: another blocking item failed (no hardware virtualization) with a hint beside it, the components all there
   if (db.check === 'accel') {
-    Object.assign(items[3], { ok: false, reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
+    Object.assign(items[3], { ok: false, cause: 'no_virtualization', reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
   }
   if (db.check === 'warn' || db.check === 'accel') {
     Object.assign(items[4], { ok: false, reason: '没有找到能用 Vulkan 的显卡（只有 Microsoft Basic Render Driver）', advice: '安装或更新显卡驱动（NVIDIA / AMD / Intel 官网驱动自带 Vulkan）。没有可用的显卡时模拟器只能软件渲染，游戏会占满 CPU，性能会很差' });
@@ -313,7 +386,7 @@ function checkResult() {
   const missing = (db.check === 'notready' || db.check === 'missing') && !db.componentsReady;
   if (missing) Object.assign(items[1], { ok: false, reason: '这个目录里缺少：平台工具（adb）、系统镜像 Android 14 Google APIs x86_64', advice: '在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次' });
   if (db.check === 'notready') {
-    Object.assign(items[3], { ok: false, reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
+    Object.assign(items[3], { ok: false, cause: 'no_virtualization', reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
     Object.assign(items[4], { ok: null, reason: '查不了 Vulkan：探测程序 8 秒内没有结束' });
     Object.assign(items[2], { reason: '内测包 0.35.0（37.2.10）' });
     // the host IME is optional and stays missing, also after a fetch (it is not a downloaded component)
@@ -324,7 +397,9 @@ function checkResult() {
     comps[2].installed = false; comps[2].version = ''; comps[2].build = '';
   }
   const ready = !items.some((x) => x.blocking && x.ok === false);
-  return { ...rootInfo(), ready, items, components: comps };
+  const gone = comps.filter((c) => !c.optional && !c.installed).map((c) => c.id);
+  return { ...rootInfo(), ready, items, components: comps, ...(db.next && { system_image: { choice: false, satisfied_by: missing ? [] : ['next'], images: [] },
+    engine_checks: ['next', 'classic'].map((kind) => ({ kind, ready, ...(gone.length && { missing: gone }) })) }) }; // a host with one engine has neither
 }
 
 // ---- the Google Play Store: the root's five files (GET /api/components play_store) -------------------------------------
@@ -474,6 +549,28 @@ function runPlayStore(inst, j, action) {
   run(j, steps);
 }
 
+// 应用 root 权限, KernelSU and its modules, and putting the execution bridge back: steps (a list of 'off' and 'on') is how the
+// instance goes through it; one that was off ends off. ?sys=fail: it fails after the first of them.
+function runSystem(inst, j, message, steps, done) {
+  const was = inst.running;
+  const set = (o) => { Object.assign(inst, o); emit('instances', list()); };
+  const down = [[500, () => set({ busy: 'stopping' })], [1200, () => { set({ status: 'offline', running: false, booted: false, busy: '', pid: 0, started_at: '' }); inst.screencap.shm_ready = false; }]];
+  const up = [[500, () => set({ status: 'starting', running: true, busy: 'starting', pid: 10000 + Math.floor(Math.random() * 9000), started_at: iso() })],
+    [1800, () => { set({ status: 'online', booted: true, busy: '' }); inst.screencap.shm_ready = true; }]];
+  j.progress = { step: j.kind, message, done: 0, total: 1000 };
+  emit('job', j);
+  log('info', message, j.id);
+  const fail = db.sys === 'fail' && inst.index === 0;
+  const all = steps.map((x) => (x === 'on' ? up : down));
+  const back = was === (steps.at(-1) === 'on') || !steps.length ? [] : [was ? up : down];
+  run(j, [...(fail ? [...all.slice(0, 1), ...(steps[0] === 'off' && was ? [up] : [])] : [...all, ...back]).flat(), [700, () => {
+    if (fail) return failJob(j, 'launch_failed', `实例 ${inst.index} 重启后安卓系统未能启动（mock）`, '请重试；如果仍然失败，可以导出日志并反馈问题');
+    const result = done();
+    emit('instances', list());
+    finishJob(j, result);
+  }]]);
+}
+
 // ---- jobs ------------------------------------------------------------------------------------------------------------
 
 function newJob(kind, i) {
@@ -589,7 +686,14 @@ function runDiag(j, kind = j.kind, store = false) {
   }, 500);
 }
 
-function startSeq(inst, j, window) {
+// the answer about an app that is to be opened
+function openIn(inst, target) {
+  const pkg = target.split('/')[0];
+  const ok = appsOf(inst).some((x) => x.package === pkg);
+  return { package: pkg, ok, ...(ok ? { state: 'launched' } : { code: 'app_not_installed', message: '实例里没有安装应用 ' + pkg, advice: '' }) };
+}
+
+function startSeq(inst, j, window, launch) {
   const i = inst.index;
   if (!db.ready) {
     setTimeout(() => failJob(j, 'not_ready', '这个目录里缺少：平台工具（adb）、系统镜像 Android 14 Google APIs x86_64', '在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；完成后再检查一次'), 600);
@@ -601,6 +705,7 @@ function startSeq(inst, j, window) {
   }
   const first = !inst.initialized;
   const boot = 15 + Math.random() * 6;
+  const app = launch && openIn(inst, launch);
   const steps = [
     [500, () => {
       Object.assign(inst, { status: 'starting', running: true, busy: 'starting', pid: 10000 + Math.floor(Math.random() * 9000), started_at: iso() });
@@ -629,7 +734,7 @@ function startSeq(inst, j, window) {
   }
   steps.push([800, () => {
     inst.busy = '';
-    finishJob(j, startResult(inst, boot, boot + (first ? 14 : 4.2), first));
+    finishJob(j, { ...startResult(inst, boot, boot + (first ? 14 : 4.2), first), ...(app && { app }) });
   }]);
   run(j, steps);
 }
@@ -898,8 +1003,11 @@ function shade(hex, amt) {
 }
 
 async function screenshot(inst, format) {
-  if (!canvas) { canvas = document.createElement('canvas'); canvas.width = 1280; canvas.height = 720; }
+  canvas ||= document.createElement('canvas');
+  const upright = inst.config.height > inst.config.width;
+  Object.assign(canvas, upright ? { width: 720, height: 1280 } : { width: 1280, height: 720 });
   const g = canvas.getContext('2d');
+  if (upright) g.setTransform(1280 / 720, 0, 0, 1280 / 720, -640, 0); // the middle of the scene
   const t = now() / 1000;
   const mode = inst._.mode;
   if (mode === 'home') sceneHome(g);
@@ -912,6 +1020,7 @@ async function screenshot(inst, format) {
     }
   }
   const tap = inst._.tap;
+  g.resetTransform(); // a tap is in the pixels of the screen
   if (tap && now() - tap.t < 1200) {
     g.strokeStyle = 'rgba(253,239,220,.9)'; g.lineWidth = 4;
     g.beginPath(); g.arc(tap.x, tap.y, 26 + (now() - tap.t) / 30, 0, 7); g.stroke();
@@ -953,9 +1062,10 @@ function probeAt(server) {
 }
 const errResp = (code, message, advice) => fail(STATUS_OF[code] || 500, code, message, advice);
 
-function validate(b, create) {
-  if (b.memory_mb != null && !MEM.includes(b.memory_mb)) return ['invalid_argument', `内存只能选 3、4、5、6、8 GB（收到 ${b.memory_mb} MB）`, ''];
-  if (b.cpu != null && ![2, 4, 6].includes(b.cpu)) return ['invalid_argument', `CPU 核数只能是 2、4 或 6（收到 ${b.cpu}）`, ''];
+function validate(b, create, inst = null) {
+  const next = create ? b.engine === 'next' : inst?.engine === 'next';
+  if (b.memory_mb != null && !(next ? b.memory_mb >= 1024 && b.memory_mb <= 6144 : MEM.includes(b.memory_mb))) return ['invalid_argument', `内存只能选 3、4、5、6、8 GB（收到 ${b.memory_mb} MB）`, ''];
+  if (b.cpu != null && !(Number.isInteger(b.cpu) && b.cpu >= 1 && b.cpu <= 6)) return ['invalid_argument', `CPU 核数只能是 2、4 或 6（收到 ${b.cpu}）`, ''];
   if (b.resolution != null && ![1080, 720].includes(b.resolution)) return ['invalid_argument', '分辨率只能是 1080 或 720', ''];
   if (b.dpi != null && ![0, 160, 240, 280, 320, 400, 480].includes(b.dpi)) return ['invalid_argument', 'DPI 只能选 160 / 240 / 280 / 320 / 400 / 480，或 0（跟随分辨率）', ''];
   if (b.orientation != null && !['landscape', 'portrait'].includes(b.orientation)) return ['invalid_argument', '方向只能选 landscape（横屏）或 portrait（竖屏）', ''];
@@ -965,6 +1075,22 @@ function validate(b, create) {
   }
   if (b.title != null && b.title.length > 40) return ['invalid_argument', '名称太长了（最多 40 个字）', ''];
   return null;
+}
+
+async function runCreates(jobs, body) {
+  for (const [k, j] of jobs.entries()) {
+    if (j.state !== 'running') continue;
+    const inst = mk(j.index, body.title && jobs.length > 1 ? `${body.title} ${k + 1}` : body.title, { mem: body.memory_mb, cpu: body.cpu, fps: body.fps, resolution: body.resolution || 1080, dpi: body.dpi, orientation: body.orientation, disk: body.data_partition_gb, initialized: false, scene: j.index });
+    if (body.engine === 'next') makeNext(inst);
+    Object.assign(inst, { status: 'creating', running: true });
+    for (const [name, done] of [['create', 20], ['launch', 120], ['boot', 400], ['boot', 700], ['first_boot', 820], ['create_stop', 930]]) {
+      step(j, name, '', done);
+      await sleep(1500);
+      if (j.state !== 'running') break;
+    }
+    Object.assign(inst, { status: 'offline', running: false, initialized: true });
+    finishJob(j, pub(inst));
+  }
 }
 
 const runningJobOf = (i) => db.jobs.find((j) => j.index === i && j.state === 'running');
@@ -988,10 +1114,23 @@ async function handle(url, init) {
   }
   if (p === '/api/theme') { // the saved theme: none until the first PUT (the page then moves its own copy over)
     if (method === 'PUT') {
-      if (!['system', 'light', 'dark'].includes(body.preference)) return errResp('invalid_argument', `不认识的主题 ${JSON.stringify(body.preference)}`);
-      db.theme = body.preference;
+      if ('preference' in body && !['system', 'light', 'dark'].includes(body.preference)) return errResp('invalid_argument', `不认识的主题 ${JSON.stringify(body.preference)}`);
+      if ('preference' in body) db.theme = body.preference;
+      if ('color' in body) db.color = body.color;
     }
-    return json({ preference: db.theme || 'system', saved: !!db.theme });
+    return json({ preference: db.theme || 'system', saved: !!db.theme, color: db.color || '' });
+  }
+  if (p === '/api/page-state') { // kept while the page is open
+    if (method === 'PUT') {
+      const { layout, see = [], unsee = [], apps } = body;
+      if (!layout && !body.see && !body.unsee && !apps) return errResp('usage', '缺少 layout、see、unsee 或 apps');
+      if ([see, unsee].some((keys) => keys.length > 200 || keys.some((x) => !x || [...x].length > 300))) return errResp('invalid_argument', '看过的提醒超出限制');
+      if (apps && Object.values(apps).some((list) => list.length > 200 || list.some((x) => !PKG.test(x)))) return errResp('invalid_argument', '卡片应用超出限制');
+      if (layout) db.page.layout = layout;
+      db.page.seen = [...db.page.seen.filter((x) => !unsee.includes(x) && !see.includes(x)), ...see].slice(-200);
+      if (apps) db.page.apps = apps;
+    }
+    return json(clone(db.page));
   }
   if (p === '/api/boot-count') {
     if (method === 'PUT') db.bootCountOff = !body.enabled;
@@ -1013,18 +1152,26 @@ async function handle(url, init) {
       total_bytes: instances_bytes + components_bytes + cache_bytes + logs_bytes, free_bytes: 400 * 2 ** 30,
       unreadable: 0, skipped_links: 0 });
   }
-  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: true });
+  if (p.startsWith('/api/phone')) {
+    const r = db.phone(p, method, body);
+    return Array.isArray(r) ? fail(r[0], r[1], r[2]) : json(r);
+  }
+  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: true, ...(db.game ? { game_sessions: true } : {}) });
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {
     await sleep(400);
-    Object.assign(updateView, { checked: true, latest_version: 'v0.46.0', update_available: true });
+    const mode = db.update;
+    if (mode === 'bad') { Object.assign(updateView, { error: { code: 'update_unavailable', message: '连不上更新源（mock）', advice: '检查网络' } }); return json(updateView); }
+    Object.assign(updateView, { checked: true, error: null, latest_version: mode === 'new' ? updateView.current_version : 'v0.46.0', update_available: mode !== 'new', latest_size: 338 * 2 ** 20,
+      ...(mode === 'min' && { updater_upgrade_required: true, required_updater: 'v0.45.0', advice: '请从 ModAVD 发布页下载 0.45.0 版整包 ZIP（mock）。' }),
+      ...(mode === 'fail' && { last_update_failure: { code: 'update_rejected', message: '下载的文件大小不对（mock）', advice: '重试' } }) });
     return json(updateView);
   }
   if (p === '/api/update/settings' && method === 'POST') {
     if (body.cdk && /[\s&?#=]/.test(body.cdk)) return errResp('invalid_argument', 'CDK 的格式不对');
     if (body.github_token && /[^a-zA-Z0-9_]/.test(body.github_token)) return errResp('invalid_argument', 'GitHub token 的格式不对');
-    if ('cdk' in body) updateView.cdk_set = !!body.cdk;
-    if ('github_token' in body) updateView.github_token_set = !!body.github_token;
+    if ('cdk' in body) Object.assign(updateView, { cdk_set: !!body.cdk, cdk_tail: body.cdk.length < 12 ? '' : body.cdk.slice(-4) });
+    if ('github_token' in body) Object.assign(updateView, { github_token_set: !!body.github_token, github_token_tail: body.github_token.length < 12 ? '' : body.github_token.slice(-4) });
     if ('source' in body) updateView.source = body.source;
     return json(updateView);
   }
@@ -1042,33 +1189,45 @@ async function handle(url, init) {
     })();
     return json(j, 202);
   }
-  if (p === '/api/instances' && method === 'GET') return json(list());
+  if (p.startsWith('/api/keymap/') || /^\/api\/instances\/\d+\/keymap/.test(p)) {
+    const of = db.insts.get(Number(p.split('/')[3]));
+    const r = db.keymap.handle(method, url, init.body && (typeof init.body === 'string' ? init.body : await init.body.text()), of);
+    return json(r.json, r.status);
+  }
+  if (p === '/api/instances' && method === 'GET') return db.nolist ? errResp('internal', '无法读取实例文件夹', '请确认磁盘已连接，然后重试') : json(list());
   if (p === '/api/instances' && method === 'POST') {
-    if ('play_store' in body) return errResp('usage', '新建不带 Google Play 商店（没有 play_store 字段）', '建好后在实例的「更多操作」里补全');
+    if ('play_store' in body) return errResp('usage', '新建不带 Google Play 商店（没有 play_store 字段）', '建好后在实例的设置中安装');
     const bad = validate(body, true);
     if (bad) return errResp(...bad);
-    let i = body.index;
-    if (i == null) i = INDEXES.find((k) => !db.insts.has(k));
-    if (i == null) return errResp('invalid_argument', '没有空闲的实例编号了（最多 9 台）');
-    if (!INDEXES.includes(i)) return errResp('invalid_argument', `实例编号 ${i} 不可用（只能是 0–9，5 除外）`);
-    if (db.insts.has(i)) return errResp('already_exists', `实例 mas_${i} 已存在`);
+    const top = Math.max(-1, ...db.insts.keys());
+    const free = INDEXES.filter((k) => !db.insts.has(k)).sort((x, y) => (x < top) - (y < top) || x - y);
+    const n = body.count || 1;
+    if (free.length < n) return errResp('busy', '没有空闲的实例编号了（最多 9 台）');
     await sleep(500);
-    const inst = mk(i, body.title, { mem: body.memory_mb, cpu: body.cpu, fps: body.fps && snapFPS(body.fps), resolution: body.resolution || 1080, dpi: body.dpi, orientation: body.orientation, disk: body.data_partition_gb, initialized: false, scene: i });
-    log('info', `已新建 ModAVD 实例 ${i}（内存 ${inst.config.memory_mb} MB / ${inst.config.cpu} 核 / 数据盘 ${body.data_partition_gb ? inst.config.data_partition_gb + ' GB' : '自动扩盘'} / 帧率 ${inst.config.fps}）`);
-    emit('instances', list());
-    return json(pub(inst), 201);
+    if (db.createfail) return errResp('internal', '无法写入实例配置', '请确认磁盘有剩余空间，然后重试');
+    const jobs = free.slice(0, n).map((i) => { const j = newJob('create', i); j.progress = { step: 'queued', message: '', done: 0, total: 1000 }; return j; });
+    runCreates(jobs, body);
+    return json(n > 1 ? { jobs: clone(jobs) } : clone(jobs[0]), 202);
   }
   if (p === '/api/open') {
     if (body.what === 'collect-info') {
       const cj = db.jobs.find((j) => j.id === body.job);
       return cj && cj.kind === 'collect-info' && cj.state === 'done' ? json({}) : errResp('not_found', `任务 ${body.job} 不是做完了的收集问题信息`);
     }
-    if (!['root', 'logs', 'instance', 'homepage'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、collect-info 或 homepage（给的是 "${body.what}"）`);
+    if (!['root', 'logs', 'instance', 'pictures', 'downloads', 'homepage', 'uncertified', 'windows-features', 'firewall'].includes(body.what)) return errResp('invalid_argument', `what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage、uncertified、windows-features 或 firewall（给的是 "${body.what}"）`);
     return json({});
   }
   if (p === '/api/components' && method === 'GET') {
     if (db.diagMode === 'components-error') return errResp('internal', '组件状态暂不可用', '稍后重试');
     return json({ root: ROOT, components: componentList(), play_store: storeStatus(), kernelsu: ksuStatus() });
+  }
+  if (p === '/api/components/legacy' && method === 'GET') {
+    const items = db.junk ? [{ id: 'system-image', name: 'Android 17 调试版系统镜像', path: 'x', bytes: 3.4 * 2 ** 30 }, { id: 'play-store', name: '商店组件 play-store-next', path: 'y', bytes: 0.2 * 2 ** 30 }] : [];
+    return json({ root: ROOT, blocked: false, instances: [], items, bytes: items.reduce((n, x) => n + x.bytes, 0) });
+  }
+  if (p === '/api/components/prune-legacy' && method === 'POST') {
+    db.junk = false;
+    return json({ root: ROOT, removed: body.ids, removed_bytes: 3.6 * 2 ** 30 });
   }
   if (p === '/api/components/import-playstore' && method === 'POST') {
     if (!(init.body instanceof FormData)) return errResp('usage', '导入要用 multipart/form-data 上传，文件字段名 file（每个文件一个）');
@@ -1125,6 +1284,29 @@ async function handle(url, init) {
   // boss keys: Ctrl+Alt+Shift+3 stands for a key another program holds
   if (p === '/api/boss-keys') return json({ supported: true, taken: ['Ctrl+Alt+Shift+3'] });
   if (p === '/api/boss-keys/check' && method === 'POST') return json({ key: body.key === 'none' ? '' : body.key, taken: body.key === 'Ctrl+Alt+Shift+3' });
+  if (p === '/api/game-sources') {
+    await sleep(500);
+    if (db.sources === 'none') return json([]);
+    return json([{ kind: 'mumu', index: 0, installation: 'm12', edition: 'MuMu 12', name: '主号', running: true, ready: true },
+      { kind: 'mumu', index: 1, installation: 'm12', edition: 'MuMu 12', name: '小号', running: false, ready: false },
+      { kind: 'ldplayer', index: 0, installation: 'ld9', edition: '雷电模拟器 9', name: '雷电模拟器', running: false, ready: false, error_code: 5 },
+      ...(db.insts.get(Number(url.searchParams.get('target')))?.engine === 'next' ? [...db.insts.values()].filter((x) => !x.engine).map((x) => ({ kind: 'modavd', index: x.index, name: x.title, running: x.running, ready: x.booted })) : [])]);
+  }
+  if (p === '/api/game-sources/browse/end') return json({});
+  if (p === '/api/game-sources/browse' && method === 'POST') {
+    await sleep(body.package ? 400 : 1200);
+    if (body.package) {
+      return json({ '': ['files/', 'cache/', 'il2cpp/'], files: ['AssetBundles/', 'Persistent/', 'version.txt'], 'files/AssetBundles': ['a.bundle', 'b.bundle'] }[body.path || '']
+        ?.map((x) => ({ name: x.replace('/', ''), directory: x.endsWith('/') })) || []);
+    }
+    if (body.player === 'mumu' && body.source === 1) return json([]);
+    return json([[0, 1.9, 3.9], [1, 2.4, 6.8], [4, 0.1, 0]].map(([k, apk, res]) => ({ package: pkgOf(k), name: GAMES[k], ...(body.player === 'modavd' && { apk_bytes: apk * 2 ** 30, resource_bytes: res * 2 ** 30 }) })));
+  }
+  if (p === '/api/game-sources/estimate') {
+    await sleep(900);
+    const bytes = body.games.reduce((n, g) => n + (g.apk_bytes ? g.apk_bytes + g.resource_bytes : (1.9 + (g.data?.length || 0) * 3.6) * 2 ** 30), 0);
+    return json({ seconds: Math.round(bytes / (40 * 2 ** 20)) + 30 * body.games.length, bytes, speed: 41943040, speed_from: 'default' });
+  }
   if (p === '/api/proxy/suggest') {
     await sleep(200);
     return json({ server: 'socks5://10.0.2.2:7890', notes: ['代理地址取自Windows 代理设置：127.0.0.1:7890', '实例里连宿主要用 10.0.2.2，代理地址记成 socks5://10.0.2.2:7890'] });
@@ -1139,7 +1321,7 @@ async function handle(url, init) {
     const j = db.jobs.find((x) => x.id === decodeURIComponent(m[1]));
     if (!j) return errResp('not_found', `没有任务 ${m[1]}`);
     if (m[2] && method === 'POST') {
-      if (j.state === 'running' && (j.kind === 'start' || j.kind === 'components' || j.kind === 'collect-info' || j.kind === 'playstore-import')) {
+      if (j.state === 'running' && (j.kind === 'start' || j.kind === 'components' || j.kind === 'collect-info' || j.kind === 'playstore-import' || j.kind === 'clone' || j.kind === 'import-game' || j.kind === 'disk-reclaim' || j.progress?.step === 'grace')) {
         j.state = 'canceled';
         j.finished_at = iso();
         j.error = { code: 'canceled', message: j.kind === 'start' ? '已停止等待，模拟器继续开机' : '已取消后台任务', advice: '' };
@@ -1149,7 +1331,7 @@ async function handle(url, init) {
     }
     return json(clone(j));
   }
-  m = /^\/api\/instances\/(\d+)(?:\/([a-z-]+))?$/.exec(p);
+  m = /^\/api\/instances\/(\d+)(?:\/([a-z\d-]+(?:\/(?:install|remove))?)(?:\/preview)?)?$/.exec(p);
   if (!m) return errResp('not_found', '没有这个接口：' + p);
   const i = Number(m[1]);
   const inst = db.insts.get(i);
@@ -1160,8 +1342,9 @@ async function handle(url, init) {
   if (!act) {
     if (method === 'GET') return json(pub(inst));
     if (method === 'PATCH') {
-      const bad = validate(body, false);
+      const bad = validate(body, false, inst);
       if (bad) return errResp(...bad);
+      if (db.patchfail === String(i)) return errResp('busy', `ModAVD 实例 ${i} 正在做别的事`, '等它做完再试');
       const applied = {};
       if (body.title != null) { inst.title = body.title || inst.name; applied.title = body.title; }
       if (body.resolution != null) {
@@ -1179,7 +1362,9 @@ async function handle(url, init) {
         Object.assign(inst.config, { orientation: body.orientation, width: w, height: inst.config.resolution });
         applied.orientation = body.orientation;
       }
-      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive']) if (body[k] != null) { inst.config[k] = k === 'fps' ? snapFPS(body[k]) : body[k]; applied[k] = inst.config[k]; }
+      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'next_translator', 'device_profile']) {
+        if (body[k] != null) { inst.config[k] = k === 'fps' && inst.engine !== 'next' ? snapFPS(body[k]) : body[k]; applied[k] = inst.config[k]; }
+      }
       if (body.sound != null) {
         inst.config.sound = applied.sound = body.sound === true ? 'always' : body.sound === false ? 'off' : body.sound;
       }
@@ -1196,22 +1381,68 @@ async function handle(url, init) {
         Object.assign(applied, { data_partition_gb: body.data_partition_gb, data_disk_mode: 'manual' });
       }
       const out = {};
+      if (body.diagnostics != null) {
+        inst.diagnostics = applied.diagnostics = body.diagnostics;
+        if (!body.diagnostics) out.diagnostics_cleanup = { files: 12, bytes: 186 * 2 ** 20 };
+      }
       if (body.boss_key != null) { inst.boss_key = applied.boss_key = body.boss_key; out.boss_key_taken = body.boss_key === 'Ctrl+Alt+Shift+3'; }
       emit('instances', list());
-      return json({ instance: pub(inst), applied, applies_next_boot: inst.running && Object.keys(applied).some((k) => k !== 'boss_key'), ...out });
+      return json({ instance: pub(inst), applied, applies_next_boot: inst.running && Object.keys(applied).some((k) => !['boss_key', 'title', 'diagnostics', 'smart_memory_optimization', 'show_window_fps'].includes(k)), ...out });
     }
     if (method === 'DELETE') {
       if (url.searchParams.get('confirm') !== '1') return errResp('usage', '删除要带 confirm=1');
       if (inst.running || busyJob) return errResp('busy', `ModAVD 实例 ${i} 未关闭，无法删除`, '先关机再删除');
       await sleep(700);
       db.insts.delete(i);
+      delete db.page.apps[i];
       emit('instances', list());
       return json({ index: i, name: inst.name, path: inst.path });
     }
   }
+  if (act === 'device-options') return json({ profile_available: true, device_profiles: DEVICES });
+  if (act === 'disk') return json({ index: i, overlay: inst.path + '\\userdata-qemu.img.qcow2', logical_bytes: 256 * 2 ** 30, on_disk_bytes: 22 * 2 ** 30, sparse: true, backing: { logical_bytes: 256 * 2 ** 30, on_disk_bytes: 2 ** 30, sparse: true } });
+  if (act === 'app-root' && method === 'GET') return json({ ...inst.next_app_root, manager_installed: inst.status === 'online' ? inst.next_app_root.enabled : null });
+  if (['app-root', 'bridge-restore', 'ksu-install', 'ksu-uninstall', 'ksu-modules/install', 'ksu-modules/remove'].includes(act)) {
+    if (busyJob || inst.status === 'creating') return errResp('busy', `ModAVD 实例 ${i} 正在做别的事`, '等它做完再试');
+    const j = newJob({ 'ksu-modules/install': 'ksu-module-install', 'ksu-modules/remove': 'ksu-module-remove' }[act] || act, i);
+    const mods = (inst._.mods ||= [{ id: 'meta-overlayfs', name: 'meta-overlayfs', version: '1.3.1', author: 'KernelSU', enabled: true }, { id: 'rezygisk', name: 'ReZygisk', version: 'v1.0.0', author: 'PerformanC', enabled: true }]);
+    if (act === 'app-root') {
+      const on = body.enabled === true;
+      const was = inst.running;
+      runSystem(inst, j, '正在修改应用 root 设置', !on && was ? ['off', 'on'] : [], () => (inst.next_app_root = { index: i, setting: on ? 'on' : 'off', enabled: on, cleanup_pending: !on && !was, manager_installed: was ? on : null }));
+    } else if (act === 'bridge-restore') {
+      if (inst.running) { db.jobs = db.jobs.filter((x) => x !== j); return errResp('busy', `请先正常关闭实例 ${i}`, ''); }
+      const next = inst.engine === 'next';
+      inst.bridge_recovery = false;
+      runSystem(inst, j, '正在恢复执行桥…', [], () => { Object.assign(inst, { bridge: next ? 'off' : 'installed', bridge_retry: false }); return { next_bridge_restored: next }; });
+    } else if (act === 'ksu-install') {
+      runSystem(inst, j, '正在启用 KernelSU（会冷启动两次以激活模块系统）', inst.running ? ['off', 'on', 'off', 'on'] : ['on', 'off', 'on'], () => {
+        Object.assign(inst, { kernelsu: true, kernelsu_partial: false, kernelsu_data: true });
+        return { state: 'installed', installed: true, version: '3.3.1', modules: mods, warnings: [] };
+      });
+    } else if (act === 'ksu-uninstall') {
+      runSystem(inst, j, '正在移除 KernelSU', inst.running ? ['off', 'on'] : body.purge ? ['on'] : [], () => {
+        Object.assign(inst, { kernelsu: false, kernelsu_partial: !body.purge && !!inst.kernelsu_data, kernelsu_data: !body.purge && !!inst.kernelsu_data });
+        return { state: 'absent', installed: false, warnings: [] };
+      });
+    } else {
+      const names = act === 'ksu-modules/install' ? init.body.getAll('file').map((f) => f.name.replace(/\.zip$/i, '')) : [];
+      runSystem(inst, j, names.length ? `正在刷入 ${names.length} 个 KernelSU 模块` : '正在移除模块', inst.running ? ['off', 'on'] : ['on', 'off', 'on'], () => {
+        inst._.mods = names.length ? [...mods, ...names.map((n) => ({ id: n, name: n, version: 'v1', author: '', enabled: true }))] : mods.filter((m) => m.id !== body.id);
+        return { installed: names.map((id) => ({ id })), modules: inst._.mods, id: body.id };
+      });
+    }
+    return json(j, 202);
+  }
+  if (act === 'ksu-modules') {
+    if (inst.status !== 'online') return errResp('busy', `实例 ${i} 没有开机`, '开机后才能查看已安装的 KernelSU 模块');
+    await sleep(500);
+    return json({ index: i, modules: inst._.mods ||= [{ id: 'meta-overlayfs', name: 'meta-overlayfs', version: '1.3.1', author: 'KernelSU', enabled: true }, { id: 'rezygisk', name: 'ReZygisk', version: 'v1.0.0', author: 'PerformanC', enabled: true }] });
+  }
+  if (p.endsWith('/diagnostics/preview')) return json({ index: i, files: 12, bytes: 186 * 2 ** 20 });
   if (act === 'start') {
     if (busyJob) return errResp('busy', `ModAVD 实例 ${i} ${busyJob.kind === 'stop' ? '正在关机' : '正在开机或做开机后设置'}`, '等它做完再试');
-    // the manager boots with the window only; one running headless is not adopted (no switch while it runs)
+    // one running headless is not adopted (no switch while it runs)
     if (inst.running && !inst._.win) return errResp('busy', `ModAVD 实例 ${i} 正以无头方式运行，运行中不能换成带窗口`, `先关机再换：modavd stop ${i}，再 modavd start ${i} --window`);
     if (inst.status === 'online') {
       const j = newJob('start', i);
@@ -1220,7 +1451,7 @@ async function handle(url, init) {
       return json(j, 202);
     }
     const j = newJob(act, i);
-    startSeq(inst, j, true);
+    startSeq(inst, j, !body.headless, body.launch);
     return json(j, 202);
   }
   if (act === 'stop') {
@@ -1228,6 +1459,9 @@ async function handle(url, init) {
     const j = newJob('stop', i);
     if (!inst.running) {
       setTimeout(() => finishJob(j, { index: i, name: inst.name, method: 'already_offline', synced: false, seconds: 0.1, warnings: [] }), 300);
+    } else if (body.grace) {
+      j.progress = { step: 'grace', message: `实例 ${i} 将在 3 秒后关机`, done: 0, total: 1000 };
+      setTimeout(() => { if (j.state === 'running') { step(j, 'stop', `实例 ${i} 正在关机`, 0); stopSeq(inst, j, false); } }, 3000);
     } else stopSeq(inst, j, !!body.force);
     return json(j, 202);
   }
@@ -1236,9 +1470,23 @@ async function handle(url, init) {
     if (busyJob) return errResp('busy', `ModAVD 实例 ${i} 正在做别的事`, '等它做完再试');
     const f = init.body instanceof FormData ? init.body.get('apk') : null;
     if (!f) return errResp('usage', '没有收到 APK 文件');
+    await sleep(700); // the file is on its way
     const j = newJob('install', i);
+    j.target = f.name;
+    j.progress = { step: 'install', message: `实例 ${i} 正在安装 ${f.name}`, done: 0, total: 1000 };
+    if (/bad/i.test(f.name)) { // what Android answers when it was signed by someone else
+      setTimeout(() => failJob(j, 'internal', `安装 ${f.name} 失败：Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]`), 1500);
+      return json(j, 202);
+    }
     log('info', `实例 ${i} 开始安装 ${f.name}（${(f.size / 1048576).toFixed(1)} MB）`, j.id);
-    setTimeout(() => finishJob(j, { index: i, apk: f.name, package: 'com.example.' + f.name.replace(/\.apk$/i, '').replace(/\W+/g, '').toLowerCase(), output: 'Success' }), 3000);
+    setTimeout(() => {
+      const pkg = 'com.example.' + (f.name.replace(/\.apk$/i, '').replace(/\W+/g, '').toLowerCase() || 'app');
+      finishJob(j, { index: i, apk: f.name, package: pkg, output: 'Success' });
+      setTimeout(() => { // the back end reads the apps after an installation
+        inst._.added = [...(inst._.added || []).filter((x) => x.package !== pkg), { package: pkg, name: f.name.replace(/\.apk$/i, ''), system: false, icon: iconOf(50 + f.name.length) }];
+        emit('apps', { index: i });
+      }, 1200);
+    }, 3000);
     return json(j, 202);
   }
   if (act === 'playstore-install' || act === 'playstore-uninstall') {
@@ -1298,13 +1546,33 @@ async function handle(url, init) {
     const d = (inst._.disk ||= { logical: 64 * GB, onDisk: 12 * GB, alloc: 9.6 * GB });
     const j = newJob(act, i);
     step(j, 'reclaim_trim', `实例 ${i} 正在回收磁盘空间`, 0);
+    for (const [ms, name, share] of [[900, 'reclaim_wait', 200], [2000, 'reclaim_stop', 400], [3000, 'reclaim_compact', 620], [4400, 'reclaim_restart', 920]]) setTimeout(() => { if (j.state === 'running') step(j, name, '', share); }, ms);
     setTimeout(() => {
+      if (j.state !== 'running') return;
       const before = d.onDisk;
       d.onDisk = Math.min(before, d.alloc + 0.1 * GB);
       finishJob(j, { index: i, was_running: wasRunning, restarted: wasRunning, stopped: !wasRunning, trim_confirmed: true,
         discard_max_bytes: 4 * GB,
         compact: { index: i, overlay: `${inst.path}\\userdata-qemu.img.qcow2`, before_on_disk_bytes: Math.round(before), after_on_disk_bytes: Math.round(d.onDisk), freed_bytes: Math.round(before - d.onDisk), on_disk_delta_bytes: Math.round(d.onDisk - before), skipped: false, reclaim_threshold_bytes: 16 * GB / 1024 } });
     }, 5000);
+    return json(j, 202);
+  }
+  if (act === 'clone') {
+    if (busyJob) return errResp('busy', `实例 ${i} 正在做别的事`, '等它做完再试');
+    const j = newJob(act, i);
+    let share = 0;
+    const timer = setInterval(() => {
+      if (j.state !== 'running') return void clearInterval(timer);
+      share = Math.min(1000, share + 60);
+      step(j, 'copy', `正在复制实例 ${i}`, share);
+      if (share < 1000) return;
+      clearInterval(timer);
+      const at = INDEXES.concat(5).find((k) => !db.insts.has(k));
+      const made = mk(at, body.title || '');
+      if (inst.engine === 'next') makeNext(made);
+      emit('instances', list());
+      finishJob(j, { source: i, instance: pub(made), copied_bytes: 23 * 2 ** 30 });
+    }, 400);
     return json(j, 202);
   }
   if (act === 'input') {
@@ -1321,7 +1589,30 @@ async function handle(url, init) {
     window.__mockShots[i] = (window.__mockShots[i] || 0) + 1;
     if (inst.status !== 'online') return errResp('busy', `ModAVD 实例 ${i} 没有开机`);
     if (db.shotfail || !inst.screencap.shm_ready) return errResp('internal', '取不到画面', '');
+    if (method === 'POST') return json({ file: `${inst.title} 2026-01-02 03-04-05.png` });
     return screenshot(inst, url.searchParams.get('format'));
+  }
+  if (act === 'window' && method === 'POST') {
+    if (inst.status !== 'online') return errResp('busy', `ModAVD 实例 ${i} 没有开机`);
+    if (!inst.window) await sleep(900);
+    inst.window = true;
+    emit('instances', list());
+    return json({});
+  }
+  if (act === 'import-game') {
+    if (inst.status !== 'online') return errResp('not_ready', '请先启动目标 ModAVD 实例');
+    if (busyJob) return errResp('busy', `实例 ${i} 正在做别的事`, '等它做完再试');
+    const j = newJob('import-game', i);
+    j.target = `${body.player}-${body.source} ${body.games.map((g) => [g.package, ...(g.data || [])].join('+')).join(' ')}`;
+    const at = (name, done, remaining) => () => { if (j.state === 'running') { j.progress = { step: name, message: '正在导入', done, total: 1000, remaining }; emit('job', j); } };
+    // importfail=1: the last game differs from the one that is there, unless it may be replaced
+    const wrong = db.importfail && !body.games.at(-1).overwrite;
+    const good = (wrong ? body.games.slice(0, -1) : body.games).map((g) => ({ package: g.package, apk_bytes: 1, resource_bytes: 1 }));
+    run(j, [[300, at('precheck', 0)], [900, at('copy', 120, 42)], [1500, at('copy', 430, 27)], [1500, at('copy', 760, 12)], [1500, at('install', 900)], [1200, () => {
+      if (j.state !== 'running') return;
+      if (wrong) { j.result = good; failJob(j, 'already_exists', '目标已有不同的安装包，请启用覆盖导入或另选实例'); } else finishJob(j, good);
+    }]]);
+    return json(j, 202);
   }
   if (act === 'proxy' && method === 'GET') return json(proxyView(inst));
   if (act === 'proxy' && method === 'PUT') {
@@ -1353,9 +1644,22 @@ async function handle(url, init) {
     setProxy(inst, s);
     emit('instances', list());
     emit('proxy', marks());
-    const applied = inst.status === 'online' ? (proxyActive(inst) ? 'now' : 'off') : inst.running ? 'booting' : proxyActive(inst) ? 'next_boot' : 'off';
+    inst._.proxyNext = inst.engine === 'next' && inst.running; // it takes the change at its next start
+    const applied = inst.engine === 'next' ? 'next_boot' : inst.status === 'online' ? (proxyActive(inst) ? 'now' : 'off') : inst.running ? 'booting' : proxyActive(inst) ? 'next_boot' : 'off';
     log('info', `已写入实例 ${i} 的按应用走代理：${s.enabled ? '开' : '关'}，${s.server || '没有地址'}，${s.apps.length} 个应用`);
     return json(proxyView(inst, applied, notes));
+  }
+  if (act === 'apps') {
+    if (db.inside && !inst._.added && inst.status === 'online' && url.searchParams.get('fresh') === '1') {
+      setTimeout(() => { inst._.added = [{ package: 'com.example.inside', name: '示例商店应用', system: false, icon: iconOf(60) }]; emit('apps', { index: i }); }, 900);
+    }
+    return json(db.apps === 'unread' ? { apps: [], at: '' } : { apps: appsOf(inst), at: iso() });
+  }
+  if (act === 'launch' && method === 'POST') {
+    if (inst.status !== 'online') return errResp('unsupported', `ModAVD 实例 ${i} 没有在运行`);
+    if (busyJob) return errResp('busy', `实例 ${i} 正在做别的事（任务 ${busyJob.id}），等它做完再试`);
+    await sleep(900);
+    return json({ instance: i, app: openIn(inst, String(body.app || '')) });
   }
   if (act === 'packages') {
     if (inst.status !== 'online') return errResp('busy', `实例 ${i} 没有开机`, '开机后才能列出装了哪些应用；没开机时可以手填包名');
@@ -1440,11 +1744,45 @@ export function install(scenario, params) {
   db.diagMode = params.get('diag') || (scenario === 'components-fail' ? 'components-fail' : scenario === 'diag-fail' ? 'diag-fail' : '');
   if (['download', 'import'].includes(params.get('store'))) db.store = { ready: true, source: params.get('store') };
   if (['none', 'ready', 'download'].includes(params.get('ksu'))) db.ksu = params.get('ksu');
+  db.sys = params.get('sys') || '';
+  db.junk = params.get('junk') === '1';
+  db.update = params.get('update') || '';
   db.storefail = params.get('storefail') === '1';
+  db.nolist = params.get('nolist') === '1';
+  db.createfail = params.get('nocreate') === '1';
+  db.patchfail = params.get('nopatch');
   db.nogsf = params.get('nogsf') === '1';
+  db.keymap = keymapMock({ window: params.get('keywindow') || '', sources: params.get('keysources') !== 'none' });
   db.realLocale = params.get('locale') === 'real';
+  db.apps = params.get('apps') || '';
+  db.sources = params.get('sources') || '';
+  db.importfail = params.get('importfail') === '1';
+  db.inside = params.get('inside') === '1';
+  db.phone = mockPhone(params.get('phone') || 'off', emit);
+  serveIcons();
+  const view = params.get('view');
+  db.page = { layout: { mode: ['free', 'list'].includes(view) ? view : 'auto', base: Number(params.get('base')) || 285,
+    sizes: Object.fromEntries((params.get('sizes') || '').split(',').filter(Boolean).map((x) => x.split(':'))),
+    order: (params.get('order') || '').split(',').filter(Boolean).map(Number) }, seen: [], apps: {} };
   window.__mockShots = {};
+  const next = params.get('next');
+  db.next = !!next;
+  db.game = params.get('game') === '1';
   setup(scenario);
+  for (const inst of db.insts.values()) if (next === 'all' || next?.split(',').includes(String(inst.index))) makeNext(inst);
+  // sys=: what the pages of the system have to say about instance 0
+  const first = db.insts.get(0);
+  if (first) {
+    if (['bridge', 'bridgenext', 'retry'].includes(db.sys)) Object.assign(first, { bridge: 'unknown', bridge_recovery: true, bridge_retry: db.sys === 'retry' });
+    if (db.sys === 'off') first.bridge = 'off';
+    if (db.sys === 'half') Object.assign(first, { play_store_partial: true, play_store: false, kernelsu_partial: true, kernelsu_data: true, kernelsu: false });
+  }
+  if (params.get('n')) for (const i of [...db.insts.keys()].slice(Number(params.get('n')))) db.insts.delete(i);
+  for (const i of (params.get('portrait') || '').split(',').filter(Boolean)) {
+    const { config } = db.insts.get(Number(i)) || {};
+    if (config) Object.assign(config, { orientation: 'portrait', width: config.height, height: config.width });
+  }
+  db.jobs = db.jobs.filter((j) => j.index < 0 || db.insts.has(j.index));
   // createfail=1: one more instance left 新建失败 with no task of this manager behind it (created from the command line)
   if (params.get('createfail') === '1') {
     const i = INDEXES.find((x) => !db.insts.has(x));

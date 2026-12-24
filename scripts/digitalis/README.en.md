@@ -31,16 +31,16 @@ candidate=$(echo "$work"/digitalis-candidate.*)
 
 Both builds reuse one reduced AOSP source tree. The candidate uses the upstream fetcher to download only the pinned translator and replace its private copy. Each build runs the upstream host tests, then packages and verifies 74 artifacts under `bundle/`. The bundled `SOURCES.json` records the translator commit, packaging revision and input library hashes. The scripts neither flash a device nor replace files in an existing image.
 
-The Android candidate also applies [lite-fp32.patch](lite-fp32.patch). It selects the existing Digitalis single-precision fused multiply-add implementation on FMA3 hosts to handle rounding, underflow and exception flags. The patch changes four instruction choices in the lite JIT. The heavy optimizer and the glibc build retain upstream behavior. Packaging records the patch hash in `SOURCES.json`.
+The Android candidate also applies [lite-fp32.patch](lite-fp32.patch). It selects the existing Digitalis single-precision fused multiply-add implementation on FMA3 hosts to handle rounding, underflow and exception flags. The patch changes four instruction choices in the lite JIT. The heavy optimizer and the glibc build retain upstream behavior. [vk-layer-enumeration.patch](vk-layer-enumeration.patch) fixes a black screen at startup in apps that bundle a Vulkan layer. Packaging records the patch hashes in `SOURCES.json`.
 
 ## Try Digitalis on a stock Google Play instance
 
-Follow the [Linux setup instructions](../../README.en.md) to prepare a dedicated root and a Google Play instance. Shut it down and install the three KernelSU files matching its kernel. Set `MODAVD_TEST_ROOT` to this root. Adjust the SDK path if it lives outside `sdk/`. Start with no existing `engine-next/digitalis` directory.
+Follow the [Linux setup instructions](../../README.en.md) to prepare a dedicated root and a Google Play instance. Shut it down and install the three KernelSU files matching its kernel. Set `MODAVD_TEST_ROOT` to this root. Adjust the SDK path if it lives outside `sdk/`. Start with no existing `engine-next/digitalis` directory. The manager accepts only the [ModAVDDigitalis 1.1.0](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.1.0) release package, so download and unpack it. The candidate built by the scripts above lacks the 1.1.0 changes and fails this check.
 
 ```sh
 engine="$MODAVD_TEST_ROOT/sdk/emulator/engine-next"
-bundle="$candidate/bundle/digitalis-prebuilts"
-echo "39caef3285e822be6681b736c2ad24470e4b8516ba85f14e48a82364254f344c  $bundle/SHA256SUMS" | sha256sum -c -
+bundle=/path/to/digitalis  # the unpacked ModAVDDigitalis 1.1.0
+echo "454f27b7eb42aac7f044e9f9f42a80c00867497ec7a5d0fc8d6f191626427523  $bundle/SHA256SUMS" | sha256sum -c -
 (cd "$bundle" && sha256sum -c SHA256SUMS)
 mkdir "$engine/digitalis"
 cp -a "$bundle/." "$engine/digitalis/"
@@ -63,7 +63,7 @@ If verification fails, check the build and component directory. Leave disabled, 
 Use the same instance, image, CPU, memory, resolution and GPU settings for both runs. Cold boot with Google first. Set `PRIVATE_ADB_PORT` to the private ADB server port and `SERIAL` to the emulator serial or loopback address listed by that server. The script rejects port 5037.
 
 ```sh
-bridge=bundle/digitalis-prebuilts/system/lib64/libberberis_arm64.so
+bridge="$bundle/system/lib64/libberberis_arm64.so"
 python3 -I "$d/workloads/android.py" --bin-dir "$work/cpu" --processes 7 \
     -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator google --output "$work/base.json"
 ```
@@ -72,7 +72,7 @@ Switch to Digitalis and cold boot. The runner checks the translator and test bin
 
 ```sh
 python3 -I "$d/workloads/android.py" --bin-dir "$work/cpu" --processes 7 \
-    -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator digitalis --bridge "$candidate/$bridge" \
+    -P "$PRIVATE_ADB_PORT" -s "$SERIAL" --translator digitalis --bridge "$bridge" \
     --baseline "$work/base.json" --output "$work/candidate.json"
 python3 -B -I "$d/workloads/test_android.py"
 ```
@@ -94,7 +94,7 @@ Install a static AArch64 user-mode QEMU and adb on Linux. Use the same candidate
 
 ```sh
 QEMU_AARCH64=qemu-aarch64-static ADB=adb \
-    "$d/workloads/check-fma.sh" "$candidate/aosp" "$candidate/$bridge" \
+    "$d/workloads/check-fma.sh" "$candidate/aosp" "$bridge" \
     "$PRIVATE_ADB_PORT" "$SERIAL"
 ```
 
