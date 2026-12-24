@@ -25,10 +25,8 @@ TestOverlayRunPlacesTheReplacementAfterItTurns               # same kind as #403
 TestOverlayRunPlacesTheReplacementAgain                      # same kind as #403, last seen 12-08
 TestOverlayRunLeavesTheReplacementOfAMinimizedWindow         # #403, last seen 12-05
 TestKeeperDoesNotWaitForAWindowThatDoesNotAnswer             # #403, last seen 12-05
-TestSetEnabledCheckedLooksRightBeforeTheCall                 # once, 12-04
 TestDiagnosticCaptureSwitchAndReregisterPreserveOtherClients # not in #403, last seen 11-28
 TestCaptureWaitIgnoresUnreadablePolicy                       # not in #403, last seen 11-28
-TestInstallHoldsAllStartLocksThroughCommit                   # once, 11-14
 
 # Wall-clock limits
 TestRetryDelayAndCancel                                      # #475, last seen 12-08

@@ -19,14 +19,6 @@ on:
         default: true
         type: boolean
   pull_request:
-    paths:
-      - '.github/workflows/release.yml'
-      - 'build.*'
-      - 'go.*'
-      - '**/*.go'
-      - 'scripts/**'
-      - 'cmd/**'
-      - 'internal/**'
 
 permissions:
   contents: read
@@ -47,7 +39,8 @@ jobs:
       contents: read
       actions: read # only to identify previous runs on a manual retry
     outputs:
-      tests_only: ${{ steps.scope.outputs.tests_only }}
+      skip_preview: ${{ steps.scope.outputs.skip_preview }}
+      skip_portable: ${{ steps.scope.outputs.skip_portable }}
       skip_macos: ${{ steps.scope.outputs.skip_macos }}
       tag: ${{ steps.id.outputs.tag }}
       version: ${{ steps.id.outputs.version }}
@@ -82,7 +75,7 @@ jobs:
         id: scope
         run: python3 -B -I scripts/ci_scope.py --preview
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.scope.outputs.tests_only != 'true'
+        if: steps.scope.outputs.skip_preview != 'true'
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || (github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag)) || github.sha }}
           fetch-depth: 0
@@ -96,7 +89,7 @@ jobs:
           test "$(git rev-parse "refs/tags/$REQUESTED^{commit}")" = "$(git rev-parse HEAD)"
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
       - id: id
-        if: steps.scope.outputs.tests_only != 'true'
+        if: steps.scope.outputs.skip_preview != 'true'
         name: Resolve tag, release baseline, commit, go.mod toolchain and builder
         env:
           GH_TOKEN: ${{ github.token }}
@@ -115,7 +108,7 @@ jobs:
 
   windows:
     needs: validate
-    if: github.event_name != 'pull_request' || needs.validate.outputs.tests_only != 'true'
+    if: github.event_name != 'pull_request' || needs.validate.outputs.skip_preview != 'true'
     runs-on: windows-2025
     timeout-minutes: 45
     outputs:
@@ -148,7 +141,7 @@ jobs:
     needs: validate
     if: >-
       (github.event_name != 'workflow_dispatch' || inputs.build_linux) &&
-      (github.event_name != 'pull_request' || needs.validate.outputs.tests_only != 'true')
+      (github.event_name != 'pull_request' || needs.validate.outputs.skip_preview != 'true')
     continue-on-error: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -215,14 +208,29 @@ jobs:
           if [[ "$NATIVE" == success ]]; then result=success; else result=failure; fi
           echo "result=$result" >> "$GITHUB_OUTPUT"
 
+  # Run separately only when there is no preview runner (including failed identification).
+  portable-macos:
+    name: portable (macos-15)
+    needs: validate
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' && needs.validate.outputs.skip_portable != 'true' &&
+      (needs.validate.result != 'success' || needs.validate.outputs.skip_preview == 'true' || needs.validate.outputs.skip_macos == 'true')
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/portable-macos
+
   macos:
     needs: validate
     if: >-
       (github.event_name != 'workflow_dispatch' || inputs.build_macos) &&
-      (github.event_name != 'pull_request' || (needs.validate.outputs.tests_only != 'true' && needs.validate.outputs.skip_macos != 'true'))
+      (github.event_name != 'pull_request' || (needs.validate.outputs.skip_preview != 'true' && needs.validate.outputs.skip_macos != 'true'))
     continue-on-error: ${{ github.event_name != 'pull_request' }}
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 57 || 45 }}
     outputs:
       started: ${{ steps.runner_start.outputs.started }}
       acceptance: ${{ steps.result.outputs.result }}
@@ -335,6 +343,23 @@ jobs:
           if [[ "$NATIVE" == success ]]; then result=success; else result=failure; fi
           echo "result=$result" >> "$GITHUB_OUTPUT"
 
+      # Test the merge commit even if the raw-head preview failed. Keep its
+      # files, Go version and test environment separate from the signed ZIP.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: merge_checkout
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.validate.outputs.skip_portable != 'true' }}
+        with:
+          ref: ${{ github.sha }}
+          path: portable
+          persist-credentials: false
+      - name: portable (macos-15)
+        if: ${{ !cancelled() && steps.merge_checkout.outcome == 'success' }}
+        uses: $/.github/actions/portable-macos
+        with:
+          directory: portable
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ''
+
   assemble:
     needs: [validate, windows, macos, linux]
     if: always() && !cancelled() && needs.validate.result == 'success' && needs.windows.result == 'success'
@@ -352,16 +377,26 @@ jobs:
       LINUX_SHA: ${{ needs.linux.outputs.sha256 }}
     steps:
       # A queued job with no runner can be "abandoned" in needs even when the Jobs API shows "cancelled".
-      - name: Report cancelled macOS validation before collecting artifacts
-        if: needs.macos.result == 'cancelled' || needs.macos.result == 'abandoned'
+      - name: Diagnose incomplete macOS validation before collecting artifacts
+        if: >-
+          needs.macos.result == 'cancelled' || needs.macos.result == 'abandoned' ||
+          (github.event_name == 'pull_request' && needs.macos.result == 'failure')
         env:
           STARTED: ${{ needs.macos.outputs.started }}
+          STATUS: ${{ needs.macos.result }}
+          ACCEPTANCE: ${{ needs.macos.outputs.acceptance }}
         run: |
-          if [[ "$STARTED" == true ]]; then
-            echo "::error::macOS validation ended after starting ($MAC_RESULT)."
+          if [[ "$STARTED" != true ]]; then
+            message="No macos-15 start recorded. Check runner availability and job annotations before retrying."
+          elif [[ "$STATUS" != failure ]]; then
+            message="macOS validation was interrupted after the runner started."
+          elif [[ "$ACCEPTANCE" == success ]]; then
+            message="The native ZIP build passed. Check artifact handling, preview proofs and portable tests."
           else
-            echo "::error::macOS validation ended without a recorded start ($MAC_RESULT). Check runner availability and the job annotations."
+            message="macOS setup or native build failed. Check the first failing step in the macos job."
           fi
+          echo "::error title=macOS validation ($STATUS)::$message"
+          echo "### macOS validation ($STATUS) — $message" >> "$GITHUB_STEP_SUMMARY"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

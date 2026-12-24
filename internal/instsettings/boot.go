@@ -26,6 +26,7 @@ func BootSettings(i int, dir string, k engine.Kind, log *logx.Logger) Settings {
 		log.Infof("实例 %d 的设置文件 %s 补上了 %d 个新开关的说明（都是 auto）: %s", i, Path(dir), len(added), strings.Join(added, "、"))
 	}
 	s, warnings := Load(dir, os.Getenv)
+	s.engine = k
 	for _, w := range warnings {
 		log.Warnf("实例 %d 的设置: %s", i, w)
 	}

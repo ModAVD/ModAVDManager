@@ -761,7 +761,7 @@ func TestNextBridgeModule(t *testing.T) {
 	probe := func(files map[string][]byte) string {
 		var out strings.Builder
 		out.Write(files["module.prop"])
-		for _, name := range strings.Fields("linker64.alias vulkan.ranchu.so libndk_translation.so " + nextServiceFiles) {
+		for _, name := range strings.Fields("linker64.alias vulkan.ranchu.so libndk_translation.so " + nextSEPolicyFile + " " + nextServiceFiles) {
 			if data, ok := files[name]; ok {
 				out.WriteString(guestpatch.SHA256Hex(data) + "  " + name + "\n")
 			}
@@ -783,7 +783,7 @@ func TestNextBridgeModule(t *testing.T) {
 			out += nextPendingMarker + "\n" + pending
 		}
 		s, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result { return adb.Result{Out: out} }})
-		if err != nil || s.nextBootMatches(r, libs, nextBridgeTestPayload(t, want), want, func() bool { return true }) != ok {
+		if err != nil || s.nextBootMatches(r, libs, nextBridgeTestPayload(t, want), want, func() bool { return true }, true) != ok {
 			t.Fatalf("unexpected match for bridge=%t, want=%t: %v", want != nil, ok, err)
 		}
 	}
@@ -801,9 +801,9 @@ func TestNextBridgeModule(t *testing.T) {
 	previous := strings.Replace(on, guestpatch.SHA256Hex([]byte(post)), guestpatch.SHA256Hex([]byte("previous hook")), 1)
 	check(previous, "", pair, false)
 	check(previous, on, pair, true)
-	oldV9 := strings.Replace(on, "version=11\nversionCode=11", "version=9\nversionCode=9", 1)
+	oldV9 := strings.Replace(on, fmt.Sprintf("version=%d\nversionCode=%d", nextModuleVersion, nextModuleVersion), "version=9\nversionCode=9", 1)
 	check(oldV9, "", pair, false)
-	for _, name := range []string{"module.prop", "post-fs-data.sh", "boot-completed.sh", nextShimPath, nextGatePath, "vulkan.ranchu.so", "libndk_translation.so"} {
+	for _, name := range []string{"module.prop", "post-fs-data.sh", "boot-completed.sh", nextSEPolicyFile, nextShimPath, nextGatePath, "vulkan.ranchu.so", "libndk_translation.so"} {
 		broken := strings.Replace(on, guestpatch.SHA256Hex(full[name])+"  "+name, "stale  "+name, 1)
 		check(broken, "", pair, false)
 		check(on, broken, pair, false)
@@ -855,7 +855,7 @@ func TestNextBridgeProbe(t *testing.T) {
 	out := "installed\n" + runNextBridgeSH(t, dir, probe)
 	s, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result { return adb.Result{Out: out} }})
 	if err != nil || s.pending == nil || s.bridgeFiles == nil || len(s.bridgeFiles) != 0 ||
-		!s.nextBootMatches(r, nil, nextBridgeTestPayload(t, pair), pair, func() bool { return true }) {
+		!s.nextBootMatches(r, nil, nextBridgeTestPayload(t, pair), pair, func() bool { return true }, true) {
 		t.Fatalf("mixed pending/active bytes: %v: %s", err, out)
 	}
 }

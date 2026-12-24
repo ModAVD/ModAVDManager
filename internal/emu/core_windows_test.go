@@ -1031,7 +1031,7 @@ func TestCheckClassicImageOnlyWithAClassicInstance(t *testing.T) {
 		if it.Advice != root.ClassicImageMissing {
 			t.Errorf("advice = %q, want %q", it.Advice, root.ClassicImageMissing)
 		}
-		if strings.Contains(it.Advice, "components fetch") || strings.Contains(it.Advice, "补全组件") {
+		if strings.Contains(it.Advice, "components fetch") || strings.Contains(it.Advice, "下载组件") {
 			t.Errorf("the retired image still offers a download: %q", it.Advice)
 		}
 		si := got.res.SystemImage
@@ -2172,6 +2172,63 @@ func TestCloneRollsBack(t *testing.T) {
 
 }
 
+// A canceled copy whose files somebody has open: for a moment, and it is gone as well; for longer, and the error does not
+// say it was deleted but how to do that, which then works.
+func TestCloneCanceledWhileAFileIsOpen(t *testing.T) {
+	m, _, _ := cloneTestSetup(t)
+	cancelHolding := func(hold func(*os.File)) error {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		held := false
+		_, err := m.Clone(ctx, 0, CloneRequest{Progress: func(p Progress) {
+			if p.Done != 1000 || held {
+				return
+			}
+			f, err := os.Open(filepath.Join(avd.Dir(m.Root, 1), "userdata-qemu.img.qcow2"))
+			if err != nil {
+				t.Error(err)
+			} else {
+				held = true
+				hold(f)
+			}
+			cancel()
+		}})
+		if !held || errs.CodeOf(err) != errs.Canceled {
+			t.Fatalf("held %v: %v", held, err)
+		}
+		return err
+	}
+
+	closed := make(chan struct{})
+	err := cancelHolding(func(f *os.File) {
+		go func() {
+			defer close(closed)
+			time.Sleep(150 * time.Millisecond)
+			f.Close()
+		}()
+	})
+	<-closed
+	nothingOf1(t, m, "open for a moment")
+	if strings.Contains(err.Error(), "没有删掉") {
+		t.Errorf("open for a moment: %v", err)
+	}
+
+	var open *os.File
+	err = cancelHolding(func(f *os.File) { open = f })
+	open.Close()
+	e := errs.As(err)
+	if !strings.Contains(e.Message, "实例 1 的部分文件没有删掉") || !strings.Contains(e.Advice, "modavd delete 1 --yes") {
+		t.Errorf("open all the time: %q, advice %q", e.Message, e.Advice)
+	}
+	if len(provision.Leftovers(m.Root, 1)) == 0 {
+		t.Error("open all the time: nothing left, the case tests nothing")
+	}
+	if _, err := m.Delete(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	nothingOf1(t, m, "deleted afterwards")
+}
 func TestCloneBackings(t *testing.T) {
 	m, fake, src := cloneTestSetup(t)
 	outside := filepath.Join(t.TempDir(), "base.img")
@@ -5853,7 +5910,7 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	if err != nil || len(z.File) != 4 {
+	if err != nil || len(z.File) != 5 {
 		t.Fatal("unexpected zip", err)
 	}
 	read := func(name string) string {
@@ -5870,6 +5927,9 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 	}
 	if read("linker64.alias") != "alias" {
 		t.Fatal("bad copy")
+	}
+	if read(nextSEPolicyFile) != nextSEPolicyRule {
+		t.Fatal("bad sepolicy.rule")
 	}
 	script := read("post-fs-data.sh")
 	_, afterLinker, found := strings.Cut(script, "\nbind_linker\n")
@@ -5906,12 +5966,12 @@ func TestNextModuleArchiveAndVersion(t *testing.T) {
 		t.Fatal("old installations would miss the module update")
 	}
 	state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
-		return adb.Result{Out: "installed\n" + prop + rec.FixSHA256 + "  linker64.alias"}
+		return adb.Result{Out: "installed\n" + prop + rec.FixSHA256 + "  linker64.alias\n" + nextSEPolicySHA256 + "  " + nextSEPolicyFile}
 	}})
 	if err != nil || !state.matches(rec) {
 		t.Fatal(state, err)
 	}
-	for _, field := range []*string{&state.version, &state.original, &state.alias, &state.actual} {
+	for _, field := range []*string{&state.version, &state.original, &state.alias, &state.actual, &state.sepolicy} {
 		old := *field
 		*field = "stale"
 		if state.matches(rec) {
@@ -6080,7 +6140,7 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 	}
 	run := func(restart bool, count int) {
 		t.Helper()
-		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true)
+		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true, true)
 		if err != nil || got.restart != restart || installs != count {
 			t.Fatal(got, err, installs, f.cmds)
 		}
@@ -6141,7 +6201,7 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 				fakeModuleProbe(out, orig, fix, fmt.Sprint(nextModuleVersion))
 			}
 			fmt.Fprintln(out, nextPendingMarker)
-			fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n", orig, fix, nextModuleVersion, fix)
+			fmt.Fprintf(out, "original=%s\nalias=%s\nversionCode=%d\n%s  linker64.alias\n%s  %s\n", orig, fix, nextModuleVersion, fix, nextSEPolicySHA256, nextSEPolicyFile)
 			fmt.Fprintln(out, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 			if pendingNDK {
 				fmt.Fprintln(out, guestpatch.SHA256Hex([]byte("old"))+"  libndk_translation.so")
@@ -6156,7 +6216,7 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 		return 0
 	}
 	adopt := func() (nextModuleBoot, error) {
-		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, guestpatch.Options{NDKTable: false}, true)
+		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, guestpatch.Options{NDKTable: false}, true, true)
 	}
 	// Even a healthy old module cannot stand in for a pending change
 	// that would contradict the setting on the next boot.
@@ -6204,28 +6264,31 @@ func TestNextModuleBalloonUpgrade(t *testing.T) {
 	services := noServices(t)
 	live := nextModuleFiles{version: "8", original: rec.OrigSHA256, alias: rec.FixSHA256, actual: rec.FixSHA256, services: services.sums}
 	state := nextModuleState{installed: true, nextModuleFiles: live}
-	check := func(step string, match bool) {
+	check := func(step string, wantMinitouch, match bool) {
 		t.Helper()
-		if state.nextBootMatches(rec, nil, services, nil, m.Root.NextBalloonSupported) != match {
+		if state.nextBootMatches(rec, nil, services, nil, m.Root.NextBalloonSupported, wantMinitouch) != match {
 			t.Fatalf("%s: expected match=%t, got %+v", step, match, state)
 		}
 	}
-	check("old engine", true)
+	check("old engine without minitouch", false, true)
+	check("old engine with minitouch", true, false)
 	state.actual = rec.OrigSHA256
-	check("damaged alias", false)
+	check("damaged alias", false, false)
 	state.nextModuleFiles = live
 	state.services = nil
-	check("missing boot hook", false)
+	check("missing boot hook", false, false)
 	state.nextModuleFiles = live
 	state.pending = &live
-	check("queued v8", false)
+	check("queued v8", false, false)
 	state.pending = nil
 	markNextBalloonSupported(t, m)
-	check("new engine", false)
+	check("new engine", false, false)
 	state.version = "9"
-	check("previous plain version", false)
+	check("previous plain version", false, false)
 	state.version = strconv.Itoa(nextModuleVersion)
-	check("shared version", true)
+	check("missing sepolicy", true, false)
+	state.sepolicy = nextSEPolicySHA256
+	check("shared version", true, true)
 }
 
 func TestNextPlayOff(t *testing.T) {
@@ -6459,8 +6522,8 @@ func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !m.instanceInfo(ctx, in, nil, nil).KernelSU {
-		t.Fatal("InstanceInfo.KernelSU should be true after install")
+	if info := m.instanceInfo(ctx, in, nil, nil); !info.KernelSU || !info.KernelSUData {
+		t.Fatal("InstanceInfo.KernelSU and KernelSUData should be true after install")
 	}
 
 	// Uninstall removes ramdisk and clears metadata.
@@ -6472,8 +6535,9 @@ func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
 	if len(kernelSUTestLaunchArgs(t, m, i)) != 0 {
 		t.Fatal("expected no -ramdisk after uninstall")
 	}
-	if m.instanceInfo(ctx, in, nil, nil).KernelSU {
-		t.Fatal("InstanceInfo.KernelSU should be false after uninstall")
+	// what it put into the guest stays without --purge
+	if info := m.instanceInfo(ctx, in, nil, nil); info.KernelSU || !info.KernelSUPartial || !info.KernelSUData {
+		t.Fatal("InstanceInfo after uninstall should have only KernelSU's data")
 	}
 }
 
@@ -6588,12 +6652,20 @@ func TestKernelSURestoresEarlierBootAndPreservesSourceOnFailure(t *testing.T) {
 		}
 		return &StartResult{}, nil
 	}
-	if _, err := m.KernelSU(context.Background(), i, "install", false); errs.CodeOf(err) != errs.LaunchFailed {
-		t.Fatalf("install returned %v", err)
+	_, installErr := m.KernelSU(context.Background(), i, "install", false)
+	if errs.CodeOf(installErr) != errs.LaunchFailed || errs.DetailsOf(installErr)["kernelsu_restored"] != "true" {
+		t.Fatalf("install returned %v %v", installErr, errs.DetailsOf(installErr))
 	}
 	got, err := os.ReadFile(path)
 	if err != nil || string(got) != "old" || len(overrides) != 3 || overrides[0] == "" || overrides[0] != overrides[1] || overrides[2] != "" {
 		t.Fatalf("rollback: ramdisk %q, err %v, trial launches %v", got, err, overrides)
+	}
+	// a busy instance ends the install where it is: nothing was put back, and nothing may say so
+	ksuStart = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		return nil, errs.New(errs.Busy, "busy")
+	}
+	if _, err := m.KernelSU(context.Background(), i, "install", false); errs.CodeOf(err) != errs.Busy || errs.DetailsOf(err)["kernelsu_restored"] != "" {
+		t.Fatalf("busy install returned %v %v", err, errs.DetailsOf(err))
 	}
 }
 
@@ -9602,6 +9674,13 @@ func TestSetEnabledCheckedLooksRightBeforeTheCall(t *testing.T) {
 	if ok, timedOut, skipped := setEnabledChecked(ops, w, false, time.Second); !ok || skipped || ops.Enabled(391) {
 		t.Fatalf("its own window: ok %v timedOut %v skipped %v enabled %v calls %d", ok, timedOut, skipped, ops.Enabled(391), ops.setCallsOf(391))
 	}
+	// An answered call is over: the next one for the same window is never taken for a call still in flight.
+	for n := range 500 {
+		on := n%2 == 0
+		if ok, timedOut, skipped := setEnabledChecked(ops, w, on, 10*time.Second); !ok || timedOut || skipped || ops.Enabled(391) != on {
+			t.Fatalf("call %d right after an answer: ok %v timedOut %v skipped %v enabled %v", n, ok, timedOut, skipped, ops.Enabled(391))
+		}
+	}
 }
 
 // Nothing is disabled before the boot watch of this qemu is running; after overlayGuardianWait without it the keeper gives
@@ -10079,7 +10158,20 @@ const (
 func startPrivateAdb(t *testing.T, exe string) int {
 	t.Helper()
 	copyTestExe(t, exe)
-	p := startFake(t, exe, "server", 0)
+	for {
+		if port := fakeServerPort(t, startFake(t, exe, "server", 0)); !onLegacyPlan(port) {
+			return port
+		}
+		// That fake keeps its port until the test ends, so the next one gets another.
+	}
+}
+
+// onLegacyPlan: port is an instance port of the port plan 49100, which some tests switch a root to. That plan lies in
+// the range :0 hands out ports from, and a root ignores an adb server port on one of its own instances' ports.
+func onLegacyPlan(port int) bool { return root.PortPlan{Base: 49100}.InstancePorts()[port] }
+
+func fakeServerPort(t *testing.T, p win.Process) int {
+	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
 		listeners, err := win.Listeners()
 		if err != nil {
@@ -10118,12 +10210,15 @@ func portPlanRoot(t *testing.T) (*root.Root, string) {
 	adbExe := filepath.Join(dir, "dev-sdk", "platform-tools", "adb.exe")
 	server := startPrivateAdb(t, adbExe)
 	// The script port is metadata only. No process rebinds it.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	script := 0
+	for script == 0 || onLegacyPlan(script) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close() // held until then, so another try gets another port
+		script = ln.Addr().(*net.TCPAddr).Port
 	}
-	defer ln.Close()
-	script := ln.Addr().(*net.TCPAddr).Port
 	sdk, _ := json.Marshal(filepath.Dir(filepath.Dir(adbExe)))
 	meta := fmt.Sprintf(`{"portBase": 21000, "adbServerPort": %d, "scriptAdbServerPort": %d, "sdkRoot": %s}`,
 		server, script, sdk)
@@ -12154,6 +12249,7 @@ func TestRunStopBeforeShutdownHangs(t *testing.T) {
 func TestStopOpsBeforeShutdownCommands(t *testing.T) {
 	r, log := portPlanRoot(t)
 	m := New(r, logx.Nop())
+	m.ADB.Exec = fakeAdbInProcess // as in TestStopOpsShutdownCommands: both commands share 3 s
 	six := 6
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
 		t.Fatal(err)
@@ -12519,6 +12615,7 @@ func TestGracefulBudget(t *testing.T) {
 func TestStopOpsShutdownCommands(t *testing.T) {
 	r, log := portPlanRoot(t)
 	m := New(r, logx.Nop())
+	m.ADB.Exec = fakeAdbInProcess // HOME and sync have 2 s each, which starting a process can use up on a busy machine
 	six := 6
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
 		t.Fatal(err)
@@ -12542,7 +12639,7 @@ func TestStopOpsShutdownCommands(t *testing.T) {
 		return code
 	}
 	ops.ReleaseDownloadDisk(downloadDiskReleaseTimeout)
-	m.ADB.Exec = nil
+	m.ADB.Exec = fakeAdbInProcess
 	if ok, out := ops.Sync(shutdownSyncTimeout); !ok {
 		t.Fatalf("sync: %s", out)
 	}
@@ -12577,6 +12674,7 @@ func TestStopOpsShutdownCommands(t *testing.T) {
 func TestStopOpsShutdownCommandsNext(t *testing.T) {
 	r, log := portPlanRoot(t)
 	m := New(r, logx.Nop())
+	m.ADB.Exec = fakeAdbInProcess // as in TestStopOpsShutdownCommands
 	six := 6
 	if _, err := m.Create(context.Background(), CreateRequest{filesOnly: true, Index: &six}); err != nil {
 		t.Fatal(err)
@@ -12602,7 +12700,7 @@ func TestStopOpsShutdownCommandsNext(t *testing.T) {
 		return code
 	}
 	ops.ReleaseDownloadDisk(downloadDiskReleaseTimeout)
-	m.ADB.Exec = nil
+	m.ADB.Exec = fakeAdbInProcess
 	if ok, out := ops.Sync(shutdownSyncTimeout); !ok {
 		t.Fatalf("sync: %s", out)
 	}

@@ -136,7 +136,7 @@ internal/emu/diag/screenshot_shm.go	WarnStaleScreenshotShm	root.CurrentPlatform	
 
 [N3] Existing backend ADB, proxy metadata and stop coordination.
 internal/ui/backend.go	managerBackend.AdbRun	adb.Client.Run	1	1	1
-internal/ui/handlers.go	server.handleStop	runtime.GOOS	2	2	2
+internal/ui/handlers.go	server.stopInstanceJob	runtime.GOOS	2	2	2
 internal/ui/jobs.go	server.stopStarts	runtime.GOOS	1	1	1
 internal/ui/proxy.go	server.persistProxyPackages	root.Root.EditInstanceMetaContext	1	1	1
 internal/ui/shotrotation.go	watchDisplayRotation	adb.BinaryShell.Close	1	1	1
@@ -413,6 +413,11 @@ internal/update/updater.go	unsupportedUpdatePlatform	root.CurrentPlatform	2	2	2
 internal/macos/generation_darwin.go	OpenGenerationStore	posix/generation.OpenStore	1	0	0
 internal/macos/generation_darwin.go	import	modavd/internal/posix/generation	1	0	0
 
+[adapter] The Linux desktop opens manager-selected folders and the fixed project URL.
+internal/ui/open_linux.go	shellOpen	os/exec.Cmd.Start	0	1	0
+internal/ui/open_linux.go	shellOpen	os/exec.Cmd.Wait	0	1	0
+internal/ui/open_linux.go	shellOpen	os/exec.Command	0	1	0
+
 [adapter] Guest-side Linux proxy starts its daemon and applies routing rules.
 internal/appproxy/daemon_linux.go	cmdStart	os/exec.Cmd.Start	0	1	0
 internal/appproxy/daemon_linux.go	cmdStart	os/exec.Command	0	1	0
@@ -459,6 +464,7 @@ internal/host/windows.go	MoveFileReplaceThrough	win.MoveFileReplaceThrough	0	0	1
 internal/host/windows.go	ReplaceFileDurable	win.MoveFileReplaceThrough	0	0	1
 internal/host/windows.go	RunBound	win.RunBound	0	0	1
 internal/host/windows.go	SetEmulatorWindowsVisible	win.SetEmulatorWindowsVisible	0	0	1
+internal/host/windows.go	RaiseWindow	win.RaiseWindow	0	0	1
 internal/host/windows.go	SetWindowProgramWindowsVisible	win.SetWindowProgramWindowsVisible	0	0	1
 internal/host/windows.go	SpawnHelperMain	win.SpawnHelperMain	0	0	1
 internal/host/windows.go	StartDetached	win.StartDetached	0	0	1

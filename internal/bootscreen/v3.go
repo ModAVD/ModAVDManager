@@ -28,7 +28,7 @@ import (
 //go:embed art/*.png art/rig.json
 var artFS embed.FS
 
-// ArtFS is the artwork's files (rig.json and the pngs it names); the manager's page serves the same files.
+// ArtFS is the artwork's files (rig.json and the pngs it names).
 func ArtFS() fs.FS {
 	sub, err := fs.Sub(artFS, "art")
 	if err != nil {

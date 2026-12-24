@@ -144,7 +144,8 @@ func TestE25Archive(t *testing.T) {
 			t.Fatal("wrong sum", f.Name)
 		}
 	}
-	if len(files) != 7 || files[nextProxyFile] != "test guest binary" || files[nextProxyConfig] != string(profile.proxy) ||
+	if len(files) != 8 || files[nextProxyFile] != "test guest binary" || files[nextProxyConfig] != string(profile.proxy) ||
+		files[nextSEPolicyFile] != nextSEPolicyRule ||
 		!strings.Contains(files[guest.AppKeepalive], "wm_pause_activity") || !strings.Contains(files["module.prop"], fmt.Sprintf("versionCode=%d", nextModuleVersion)) {
 		t.Fatal("incomplete or unexpected module")
 	}
@@ -179,7 +180,7 @@ func TestE25PendingProfile(t *testing.T) {
 	}
 	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("stock")), FixSHA256: guestpatch.SHA256Hex([]byte("alias"))}
 	probe := func(p nextServicePayload) string {
-		out := fmt.Sprintf("versionCode=%d\noriginal=%s\nalias=%s\n%s  linker64.alias\n", nextModuleVersion, rec.OrigSHA256, rec.FixSHA256, rec.FixSHA256)
+		out := fmt.Sprintf("versionCode=%d\noriginal=%s\nalias=%s\n%s  linker64.alias\n%s  %s\n", nextModuleVersion, rec.OrigSHA256, rec.FixSHA256, rec.FixSHA256, nextSEPolicySHA256, nextSEPolicyFile)
 		for name, sum := range p.sums {
 			if !strings.Contains(nextProbe, name) {
 				t.Fatal("unprobed file", name)
@@ -191,19 +192,19 @@ func TestE25PendingProfile(t *testing.T) {
 	state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result {
 		return adb.Result{Out: "installed\n" + probe(on) + nextPendingMarker + "\n" + probe(off)}
 	}})
-	if err != nil || !state.hasServices(on) || !state.nextBootMatches(rec, nil, off, nil, supportsBalloon) || state.nextBootMatches(rec, nil, on, nil, supportsBalloon) {
+	if err != nil || !state.hasServices(on) || !state.nextBootMatches(rec, nil, off, nil, supportsBalloon, true) || state.nextBootMatches(rec, nil, on, nil, supportsBalloon, true) {
 		t.Fatal(state, err)
 	}
 	state.pending.services[guest.AppKeepalive] = on.sums[guest.AppKeepalive]
-	if state.nextBootMatches(rec, nil, off, nil, supportsBalloon) {
+	if state.nextBootMatches(rec, nil, off, nil, supportsBalloon, true) {
 		t.Error("accepted a stale pending worker")
 	}
 	state.pending.services = maps.Clone(on.sums)
-	if !state.nextBootMatches(rec, nil, on, nil, supportsBalloon) {
+	if !state.nextBootMatches(rec, nil, on, nil, supportsBalloon, true) {
 		t.Error("staged a matching replacement again")
 	}
 	state.pending.services["boot-completed.sh"] = "stale"
-	if state.nextBootMatches(rec, nil, on, nil, supportsBalloon) {
+	if state.nextBootMatches(rec, nil, on, nil, supportsBalloon, true) {
 		t.Fatal("accepted suspect hook")
 	}
 }

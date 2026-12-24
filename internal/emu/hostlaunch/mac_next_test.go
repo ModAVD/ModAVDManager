@@ -2,6 +2,7 @@ package hostlaunch
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"modavd/internal/engine"
@@ -31,6 +32,7 @@ func TestMacNextArgs(t *testing.T) {
 		"modules":  func(o *ArgsOptions) { o.NextServiceID = "unexpected" },
 		"balloon":  func(o *ArgsOptions) { o.NextBalloon = true },
 		"composer": func(o *ArgsOptions) { o.NextHostComposerOff = true },
+		"linker":   func(o *ArgsOptions) { o.NextLinkerAlias = true },
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := ArgsOptions{GPUMode: "host", NextPlay: true, Headless: true}
@@ -45,8 +47,9 @@ func TestMacNextArgs(t *testing.T) {
 
 func TestNextProcessArgumentsStaySeparate(t *testing.T) {
 	for _, p := range []engine.ProcessModel{engine.LinuxNextProcess, engine.WindowsNextProcess} {
-		args, err := nextArgsFor(p, "mas_0", 21200, 4096, ArgsOptions{GPUMode: "host", Headless: true, NextPlay: true, NextBalloon: true, NextRamdisk: "boot.img"})
+		args, err := nextArgsFor(p, "mas_0", 21200, 4096, ArgsOptions{GPUMode: "host", Headless: true, NextPlay: true, NextBalloon: true, NextRamdisk: "boot.img", NextLinkerAlias: true})
 		if err != nil || !slices.Contains(args, "-share-vid") || !slices.Contains(args, "-ramdisk") ||
+			strings.Contains(strings.Join(args, " "), "modavd.linker_alias=1") != (p == engine.LinuxNextProcess) ||
 			slices.Contains(args, "-no-qt") != (p == engine.LinuxNextProcess) || slices.Contains(args, "-qemu") != (p == engine.WindowsNextProcess) {
 			t.Fatalf("process %v: %q, %v", p, args, err)
 		}

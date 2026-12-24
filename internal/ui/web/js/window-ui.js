@@ -31,8 +31,7 @@
     const label = maximized ? labels.restore : labels.maximize;
     button.title = label;
     button.setAttribute('aria-label', label);
-    const icon = button.firstElementChild;
-    if (icon) icon.textContent = maximized ? '\uE923' : '\uE922';
+    button.classList.toggle('is-max', maximized); // index.html has both drawings, app.css shows one
   };
 
   window.modavdWindowTheme = (preference) => {
@@ -73,6 +72,11 @@
     if (box && window.ResizeObserver) new ResizeObserver(updateRegions).observe(box);
     updateRegions();
     window.modavdWindowTheme(document.documentElement.dataset.theme || 'system');
+    // What the window has to say to the page waits until the page is ready (Wails: ExecJS). That is said by the Wails runtime,
+    // which this page does not have; the window then calls one function of it.
+    const runtime = window._wails || (window._wails = {});
+    runtime.setResizable ||= () => {};
+    post('wails:runtime:ready');
     post('modavd:window:state');
   });
 })();

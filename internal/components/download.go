@@ -192,6 +192,9 @@ func (f *fetcher) zipPath(c root.SDKComponent) string {
 // size and SHA-1 are right. Otherwise each mirror in turn, up to downloadAttempts tries each, into <zip>.part, which is
 // checked for SHA-1 and then renamed. The .part survives a failed try and a change of mirror: the next one resumes it.
 func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, error) {
+	if ctx.Err() != nil {
+		return "", canceled(ctx)
+	}
 	if f.darwin() {
 		if err := f.platformPaths(); err != nil {
 			return "", err
@@ -206,9 +209,18 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 	if st, err := os.Stat(zipFile); err == nil {
 		f.where = "校验上次下好的 " + name
 		f.say(fmt.Sprintf("  发现上次下好的 %s，校验中…", name))
-		if sha, err := fileSHA1(zipFile); err == nil && st.Size() == c.Size && sha == c.SHA1 && archiveSHA256Matches(zipFile, c.SHA256) {
-			f.say("  校验通过，直接用")
-			return zipFile, nil
+		if ctx.Err() != nil {
+			return "", canceled(ctx)
+		}
+		if st.Size() == c.Size {
+			sha, sha256Matches, err := componentArchiveHashes(ctx, zipFile, c.SHA256)
+			if errs.CodeOf(err) == errs.Canceled {
+				return "", err
+			}
+			if err == nil && sha == c.SHA1 && sha256Matches {
+				f.say("  校验通过，直接用")
+				return zipFile, nil
+			}
 		}
 		f.warn("  校验不通过，重新下载")
 		if err := os.Remove(zipFile); err != nil {
@@ -217,11 +229,14 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 	}
 	// Validate an already complete local part before attributing any failure to a mirror.
 	if st, err := os.Stat(part); err == nil && st.Size() == c.Size {
-		sha, err := fileSHA1(part)
+		sha, sha256Matches, err := componentArchiveHashes(ctx, part, c.SHA256)
 		if err != nil {
+			if errs.CodeOf(err) == errs.Canceled {
+				return "", err
+			}
 			return "", errs.Wrap(errs.Internal, err, "读不了 "+part+"："+err.Error())
 		}
-		if sha == c.SHA1 && archiveSHA256Matches(part, c.SHA256) {
+		if sha == c.SHA1 && sha256Matches {
 			f.say("  校验通过，直接用")
 			if err := os.Rename(part, zipFile); err != nil {
 				return "", err
@@ -280,8 +295,11 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 		}
 		f.where = "校验从「" + m.Name + "」下载的 " + c.URL
 		f.say("  校验 SHA-1…")
-		sha, err := fileSHA1(part)
+		sha, sha256Matches, err := componentArchiveHashes(ctx, part, c.SHA256)
 		if err != nil {
+			if errs.CodeOf(err) == errs.Canceled {
+				return "", err
+			}
 			return "", errs.Wrap(errs.Internal, err, "读不了 "+part+"："+err.Error())
 		}
 		if sha != c.SHA1 {
@@ -291,7 +309,7 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 			os.Remove(part)
 			continue
 		}
-		if !archiveSHA256Matches(part, c.SHA256) {
+		if !sha256Matches {
 			f.warn("  SHA-256 不对或文件不可读；丢弃，换下一个镜像")
 			reasons = append(reasons, m.Name+" 校验：SHA-256 与固定归档不符")
 			only416 = false
@@ -348,18 +366,29 @@ func (f *fetcher) downloadOne(ctx context.Context, rawURL, part string, c root.S
 	return err
 }
 
-// fileSHA1 is the SHA-1 of a file in lower hex.
-func fileSHA1(p string) (string, error) {
+// componentArchiveHashes checks both pinned digests in a single cancellable read.
+// A cancelled validation must leave the archive available for the next fetch.
+func componentArchiveHashes(ctx context.Context, p, wantSHA256 string) (string, bool, error) {
+	if ctx.Err() != nil {
+		return "", false, canceled(ctx)
+	}
 	fh, err := os.Open(p)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer fh.Close()
-	h := sha1.New()
-	if _, err := io.CopyBuffer(h, fh, make([]byte, 1<<20)); err != nil {
-		return "", err
+	h1, h256 := sha1.New(), sha256.New()
+	var w io.Writer = h1
+	if wantSHA256 != "" {
+		w = io.MultiWriter(h1, h256)
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	if _, err := io.CopyBuffer(w, sdkFileReader{ctx, fh}, make([]byte, 1<<20)); err != nil {
+		return "", false, err
+	}
+	if ctx.Err() != nil {
+		return "", false, canceled(ctx)
+	}
+	return hex.EncodeToString(h1.Sum(nil)), wantSHA256 == "" || hex.EncodeToString(h256.Sum(nil)) == wantSHA256, nil
 }
 
 func archiveSHA256Matches(path, want string) bool {

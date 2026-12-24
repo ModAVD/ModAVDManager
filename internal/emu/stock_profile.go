@@ -13,14 +13,21 @@ import (
 )
 
 // Auto means stock on Linux, even when the optional files have been installed.
-func stockProfileOptIn(in *avd.Instance, settings instsettings.Settings) bool {
-	return in.NextPlay() && in.Engine.Runtime().Setup == engine.SetupStock &&
+// A preset, Digitalis or linker aliases must also be selected to load the ramdisk.
+func stockKernelSUOptIn(in *avd.Instance, settings instsettings.Settings) bool {
+	return in.NextPlay() && in.Engine.Runtime().Process == engine.LinuxNextProcess &&
 		!settings.Unreadable() && !settings.Invalid(instsettings.KeyNextKernelSU) &&
 		settings.Source(instsettings.KeyNextKernelSU) == instsettings.File && settings.NextKernelSU == "on"
 }
 
+func launchWithLinker(in *avd.Instance, settings instsettings.Settings) bool {
+	return settings.NextLinkerAlias && !settings.Invalid(instsettings.KeyNextLinkerAlias) &&
+		settings.Source(instsettings.KeyNextLinkerAlias) == instsettings.File &&
+		stockKernelSUOptIn(in, settings) && linkerAliasApplies(in)
+}
+
 func launchWithProfile(in *avd.Instance, settings instsettings.Settings) bool {
-	if !stockProfileOptIn(in, settings) {
+	if !stockKernelSUOptIn(in, settings) {
 		return false
 	}
 	_, known := avd.LookupDeviceProfile(in.DeviceProfile())
@@ -32,7 +39,7 @@ func (m *Manager) deviceProfilesAvailable(in *avd.Instance) bool {
 		return nextServicesAvailable(in)
 	}
 	settings, _ := instsettings.Load(in.Dir, os.Getenv)
-	if !stockProfileOptIn(in, settings) {
+	if !stockKernelSUOptIn(in, settings) {
 		return false
 	}
 	p, dir, err := m.nextKernelSU()
@@ -52,48 +59,71 @@ func (m *Manager) deviceProfilesAvailable(in *avd.Instance) bool {
 const digitalisAdvice = "请检查 engine-next/digitalis 下的组件，或将 next_translator 改为 google 后冷启动"
 
 func launchWithDigitalis(in *avd.Instance, settings instsettings.Settings) bool {
-	return stockProfileOptIn(in, settings) && in.Engine.Runtime().Process == engine.LinuxNextProcess &&
+	return stockKernelSUOptIn(in, settings) &&
 		!settings.Invalid(instsettings.KeyNextTranslator) && settings.Source(instsettings.KeyNextTranslator) == instsettings.File &&
 		settings.NextTranslator == "digitalis"
 }
 
-func (m *Manager) prepareStockModules(ctx context.Context, in *avd.Instance, settings instsettings.Settings) (bool, error) {
+// Stage every selected module before the single allowed cold restart.
+// Report the first module that requested it, or an empty reason when ready.
+func (m *Manager) prepareStockModules(ctx context.Context, in *avd.Instance, settings instsettings.Settings) (string, error) {
 	profile, dir, err := m.nextKernelSU()
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	g := m.guestIO(ctx, in.Index)
 	guest := ksu.GuestIO{Shell: g.shell, ADB: g.adb}
 	trace := ksuTraceOf(bootTiming(ctx))
-	var restart bool
+	var reason string
 	if launchWithDigitalis(in, settings) {
-		restart, err = ksu.EnsureDigitalis(guest, profile, dir, trace, m.Root.EngineEmulatorDir())
+		restart, err := ksu.EnsureDigitalis(guest, profile, dir, trace, m.Root.EngineEmulatorDir())
 		if err != nil {
-			return false, errs.Wrap(errs.LaunchFailed, err, "Digitalis 未就绪："+err.Error()).WithAdvice(digitalisAdvice)
+			return "", errs.Wrap(errs.LaunchFailed, err, "Digitalis 未就绪："+err.Error()).WithAdvice(digitalisAdvice)
+		}
+		if restart {
+			reason = digitalisRestartReason
+		}
+	}
+	if launchWithLinker(in, settings) {
+		restart, err := m.ksuService().EnsureStockLinker(ctx, in)
+		if err != nil {
+			return "", errs.WithBootResult(
+				errs.Wrap(errs.LaunchFailed, err, "新引擎 linker64 符号别名初始化失败："+err.Error()).
+					WithAdvice("请将 next_linker_alias 设为 false 后冷启动"),
+				errs.BootResultKernelSUSetupFailed)
+		}
+		if !restart {
+			m.Log.Infof("实例 %d 已在 zygote64 中验证 linker64 符号别名", in.Index)
+		} else if reason == "" {
+			reason = linkerRestartReason
 		}
 	}
 	if !launchWithProfile(in, settings) {
-		return restart, nil
+		return reason, nil
 	}
 	profileRestart, err := ksu.EnsureStockProfile(guest, profile, dir, trace)
 	if err != nil {
-		return false, errs.WithBootResult(
+		return "", errs.WithBootResult(
 			errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error()),
 			errs.BootResultKernelSUSetupFailed)
 	}
 	if profileRestart {
-		return true, nil
+		if reason == "" {
+			reason = profileRestartReason
+		}
+		return reason, nil
 	}
 	selected, ok := avd.LookupDeviceProfile(in.DeviceProfile())
 	if !ok || !m.bootModelMatches(ctx, in, selected) {
-		return false, errs.WithBootResult(
+		return "", errs.WithBootResult(
 			errs.Newf(errs.LaunchFailed, "实例 %d：Android 未应用所选机型 %s，请检查 KernelSU 或恢复默认后冷启动", in.Index, in.DeviceProfile()),
 			errs.BootResultKernelSUSetupFailed)
 	}
-	return restart, nil
+	return reason, nil
 }
 
 const profileRestartReason = "linux-device-profile"
+const linkerRestartReason = "linux-linker-alias"
 const digitalisRestartReason = "linux-digitalis"
 
 // The Preview launcher may still own the console briefly after QEMU exits.

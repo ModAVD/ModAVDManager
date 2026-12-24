@@ -77,7 +77,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
 	serviceChange := req.AppKeepalive != nil || req.Diagnostics != nil
 	var growSpec engine.Spec
-	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.HostFrameGeneration != nil || req.HostSuperResolution != nil || req.HostFrameGenerationMultiplier != nil {
+	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.NextTranslator != nil || req.HostFrameGeneration != nil || req.HostSuperResolution != nil || req.HostFrameGenerationMultiplier != nil {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
@@ -101,6 +101,14 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			}
 			if spec.Kind != engine.Next || !slices.Contains(m.hostFrameGenerationMultipliers(backend), *req.HostFrameGenerationMultiplier) {
 				return nil, errs.New(errs.Unsupported, "requested host frame generation multiplier is not supported by the selected backend and GPU")
+			}
+		}
+		if req.NextTranslator != nil {
+			if !windowsTranslator(in) {
+				return nil, errs.New(errs.Unsupported, "转译层设置仅适用于 Windows 新引擎的 Google Play 实例")
+			}
+			if !instsettings.ValidNextTranslator(*req.NextTranslator) {
+				return nil, errs.New(errs.InvalidArgument, "转译层只能是 auto、google 或 digitalis")
 			}
 		}
 		if req.ShowWindowFPS != nil && spec.Kind != engine.Next {
@@ -156,6 +164,12 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			return nil, err
 		}
 	}
+	// First of the writes: a modavd.toml that cannot be edited leaves the rest of the request unwritten too.
+	if req.NextTranslator != nil {
+		if err := m.setNextTranslator(in, *req.NextTranslator); err != nil {
+			return nil, err
+		}
+	}
 	if req.Title != nil || req.MemoryMB != nil || req.CPU != nil || req.FPS != nil || req.Resolution != nil || req.DPI != nil ||
 		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil || req.DeviceProfile != nil {
 		options := avd.UpdateOptions{
@@ -174,6 +188,9 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	}
 	if applied == nil {
 		applied = map[string]any{}
+	}
+	if req.NextTranslator != nil {
+		applied["next_translator"] = *req.NextTranslator
 	}
 	if language != nil || zone != nil {
 		if err := m.saveRegional(i, language, zone, localeRequest); err != nil {
@@ -389,6 +406,10 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	}
 	if n, ok := in.DataPartitionGB(); ok {
 		cfg.DataPartitionGB = n
+	}
+	if windowsTranslator(in) {
+		settings, _ := instsettings.Load(in.Dir, nil)
+		cfg.NextTranslator = translatorSetting(settings)
 	}
 	meta := m.Root.InstanceMeta(i)
 	cfg.DPISetting = avd.DPIMeta(meta)

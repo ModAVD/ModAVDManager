@@ -5,12 +5,9 @@ import "time"
 // Palette is the emulator title bar's colours in one theme, 0xRRGGBB. The boot cover paints the title bar in them while the
 // emulator's own is not there to show (ModAVD/ModAVD#327, #330), so the bar does not change colour when the cover goes.
 //
-// Keep these three in step, they are the same colours: the manager's top bar in internal/ui/web/app.css, the emulator's
-// lean title bar (external/qemu lean-title-bar-logic.cpp palette(), the patch of ModAVD/ModAVD#386), and this file.
-//   - Background: --bg (the top bar's --top-bg is --bg at 0.86 over --bg, so the same colour)
-//   - Text: --text (the instance name)
-//   - Hover, Pressed: --hover, --press laid over --bg (the title bar's buttons)
-//   - Divider: --line-2
+// Keep these in step with the emulator's lean title bar (external/qemu lean-title-bar-logic.cpp palette(), the patch of
+// ModAVD/ModAVD#386): the ground, the instance name, a button under the pointer and pressed, the divider. The manager's page
+// has colours of its own (internal/ui/web/tokens.css), which the user can change; the emulators do not follow them.
 type Palette struct {
 	Background, Text, Hover, Pressed, Divider uint32
 }

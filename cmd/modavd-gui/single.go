@@ -40,6 +40,7 @@ type instance struct {
 	r    *root.Root
 	lock *host.FileLock
 	path string // keep the same identity even if the root is moved before release
+	left bool   // an earlier manager's state file was still there: it did not get to release
 }
 
 // lockInstance takes the root's manager lock; nil (and no error) when another manager holds it.
@@ -57,6 +58,8 @@ func lockInstance(r *root.Root) (*instance, error) {
 	}
 	// a state file left by a manager that was killed must not send a second launch to a dead port meanwhile
 	in := &instance{r: r, lock: l, path: strings.TrimSuffix(lockName, ".lock") + ".json"}
+	_, err = os.Lstat(in.path)
+	in.left = err == nil
 	in.clearState()
 	return in, nil
 }

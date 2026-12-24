@@ -67,3 +67,21 @@ func TestHostFrameGenerationBackendCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestHostGraphicsAndTranslatorSingleRequest(t *testing.T) {
+	inv, e := parseArgs([]string{"set", "3", "--next-translator", "digitalis",
+		"--host-frame-generation", "dlss", "--host-frame-generation-multiplier", "6",
+		"--host-super-resolution", "1440p"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	req, err := buildUpdateRequest(inv)
+	if err != nil || req.NextTranslator == nil || *req.NextTranslator != "digitalis" ||
+		req.HostFrameGeneration == nil || !*req.HostFrameGeneration ||
+		req.HostFrameGenerationBackend == nil || *req.HostFrameGenerationBackend != "dlss" ||
+		req.HostFrameGenerationMultiplier == nil || *req.HostFrameGenerationMultiplier != 6 ||
+		req.HostSuperResolution == nil || *req.HostSuperResolution != "1440p" ||
+		req.FPS != nil || req.Resolution != nil {
+		t.Fatalf("combined request = %+v, %v", req, err)
+	}
+}

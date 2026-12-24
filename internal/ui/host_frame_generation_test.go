@@ -31,3 +31,20 @@ func TestHostFrameGenerationBackendHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestHostGraphicsAndTranslatorSingleHTTPUpdate(t *testing.T) {
+	h := newHarness(t, nil)
+	var r emu.UpdateResult
+	expect(t, h.do("PATCH", "/api/instances/3", map[string]any{
+		"next_translator":                  "digitalis",
+		"host_frame_generation_backend":    "dlss",
+		"host_frame_generation_multiplier": 6,
+		"host_super_resolution":            "1440p",
+	}), http.StatusOK, &r)
+	cfg := r.Instance.Config
+	if cfg.NextTranslator != "digitalis" || !cfg.HostFrameGeneration ||
+		cfg.HostFrameGenerationBackend != "dlss" || cfg.HostFrameGenerationMultiplier != 6 ||
+		cfg.HostSuperResolution != "1440p" {
+		t.Fatalf("combined response: %+v", r)
+	}
+}

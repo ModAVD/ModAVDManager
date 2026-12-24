@@ -45,6 +45,7 @@ func mumuRegistryRecords(value func(key, name string, view uint32) string) []mum
 		"MuMuPlayerGlobal-15.0",
 		"MuMuPlayerGlobal-12.0",
 		"YXArkNights-12.0",
+		"MuMuPlayerGlobal",
 	} {
 		key := uninstallKey + entry
 		// The product name of the installation, or the name of its registry key.

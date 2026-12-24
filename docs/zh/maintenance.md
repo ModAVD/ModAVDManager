@@ -1,0 +1,141 @@
+# 下载、更新和组件
+
+**简体中文** | [English](../en/maintenance.md) · [返回首页](../../README.md) · [文档目录](README.md)
+
+## 单独下载与哈希
+
+- 在[管理器 Releases](https://github.com/ModAVD/ModAVDManager/releases) 查实际附件。Windows x64 为必发平台；macOS ARM64 和实验性的 Linux x64 各自单独构建，只有验收通过的平台才提供 ZIP。管理器 ZIP 不包含模拟器整包。
+- 例如 Windows 选 `ModAVDManager-<M>-win-x64.zip`。用 `Get-FileHash <ZIP路径> -Algorithm SHA256` 对照同一 Release 的 `SHA256SUMS.txt`。解压后的 `modavd-manager.json` 标明管理器版本 M 和各文件摘要；Windows 程序为 `ModAVD.exe` 和 `tools\modavd.exe`。
+- 单独下载时请解压到自己的文件夹，用 `--root` 或 `MODAVD_ROOT` 选择已有根目录，不覆盖整包中的文件。macOS 组件仅做 ad-hoc 完整性签名，不带 Developer ID 签名或公证。
+- 管理器单独发布不会改动已安装根目录。支持更新的平台只安装主仓整包；要求先升级到某一整包版本时，不能通过只换管理器跳过。Windows 和 Mac 的配置及问题反馈会分别标出整包版本和运行中的管理器版本。
+- 从指定 tag 构建和核对三端附件，见[管理器组件发版](../component-release.md)。源码里的开发默认版本不是已发版的证明；正式构建只在临时源码副本里写入 tag 版本，Windows 也在副本中重新生成版本资源。
+
+- **更新方式**：独立下载的管理器不会自动更新，需手动下载替换；整包内的管理器随 [ModAVD 更新](#更新-modavd) 一并更新。
+
+## 更新 ModAVD
+
+`modavd update` 用于更新根目录里的完整 ModAVD 包（模拟器、组件、脚本以及 `ModAVD.exe`、`tools\modavd.exe`）。它与 AUTO-MAS 的一键更新共用 `<根>\.update\` 目录和状态文件，任意一侧中断均可由另一侧继续完成或回退。
+
+> [!IMPORTANT]
+> 更新只会执行你明确指定的步骤，不会自动联网或在后台下载。且仅替换包内文件：`avd\`、`sdk\platform-tools`、`sdk\system-images`、`logs\` 不会被修改，`mas-avd.json` 仅更新 `components.emulator` 并追加 `updateHistory`（若 `mas-avd.json` 设置了 `sdkRoot` 则拒绝更新）。
+
+### 常规步骤
+
+```powershell
+modavd update status    # 仅查看本地状态（默认）
+modavd update check     # 检查远端最新版本
+modavd update prepare   # 下载、按 modavd-manifest.json 核对并暂存（实例可保持运行）
+modavd update install   # 必要时先 prepare，然后替换文件（须先关掉全部实例与管理器）
+modavd update recover   # 补完或回退上次中断的更新（其他步骤开始前也会自动执行）
+```
+
+- `install` 会自动关闭本根目录正在运行的 `modavd mcp` 服务（AI 助手下次调用时将启用新版）。若有其他程序占用文件，则不作任何修改（退出码 `5`），并保留暂存包供下次重试。
+- 管理器「设置 → 更新」会在准备完成后阻止新的实例操作，待任务空闲且安全关机后，将安装任务交接给 `tools\modavd.exe update install --after-pid … --reopen …` 并退出；更新无论成功与否都会重新打开管理器（日志位于 `logs\modavd-update.log`，结果保存在 `.update\manager-results\<ID>.json` 仅提示一次）。
+
+### 更新源与凭据
+
+- **GitHub**：拉取 `ModAVD/ModAVD` 最新 Release，优先通过 HTTP Range 按文件增量下载；若服务器不支持 Range、变动超过 40% 或 3000 个文件、或校验失败，则自动回退整包下载并在 `notices` 中说明。可配置可选 GitHub Token。
+- **Mirror 酱（MirrorChyan）**：需填写 CDK（支持增量包）；出错时自动回退 GitHub 并在 `notices` 中说明。
+- **凭据加密**：
+  - **Windows**：CDK 与 GitHub Token 使用 Windows DPAPI 加密存于 `%LOCALAPPDATA%\ModAVD\update-settings.json`。
+  - **macOS**：使用 AES-GCM 加密存于 `~/Library/Application Support/ModAVD/update-settings.json`，包装密钥存于当前用户的 Keychain（钥匙串锁定或未授权时直接保存失败，不会降级为明文）。
+- **调用方单次覆盖**：`status`、`check`、`prepare`、`install` 支持 `--source github|mirrorchyan` 和 `--cdk-dpapi <base64>`（仅覆盖本次，不保存、不写入日志或返回；传空串 `""` 表示本次禁用 CDK）；`--automas-version <V>` 可校验新版最低要求的 AUTO-MAS 版本。
+
+### 进度输出（`--json`）
+
+stderr 中每条进度日志包含额外字段 `progress`：
+
+```json
+{"time":"…","level":"info","msg":"…","progress":{"stage":"downloading","percent":12.3,"done_bytes":123,"total_bytes":1000}}
+```
+
+`stage` 可为 `checking`（仅 `check`）、`downloading`、`extracting`、`verifying`、`installing`。`downloading` 首行即带真实进度（约每 2 秒一条，结束必出一行）；其余阶段开始时输出一行 `percent: -1`。`--quiet` 会隐藏 info 级进度。
+
+### macOS 离线更新
+
+Apple Silicon 原生构建暂未接入远端发布资产（远端检查返回 `update_unavailable`），但支持本地签名包离线事务：
+
+```sh
+./modavd update prepare --package /path/update.zip --sha256 <独立可信渠道取得的64位摘要>
+./modavd update install
+./modavd update recover
+```
+
+更新包须符合 [macOS 更新包协议](../../internal/update/MACOS.md)，校验 ARM64 Mach-O、代码签名完整性、文件权限与符号链接，并保留至少 `20 GiB` 可用空间。签名校验不代表发布者身份可信，SHA-256 必须从独立渠道取得。
+
+## 补全 Google 组件
+
+Google 的 `adb`（`platform-tools 37.0.1`）和系统镜像受《Android SDK 许可协议》约束，不随 ModAVD 分发，需通过 `modavd components fetch` 或管理器「组件 → 下载组件」下载。
+
+| 平台 | `components fetch` 支持情况 | 补全内容 |
+| --- | --- | --- |
+| Windows x64 | 支持 | `adb` 和 Android 17 Google Play 系统镜像（约 `2.2 GB`）。Android 14 镜像与经典商店文件不再提供下载，既有文件照常可用。 |
+| Apple Silicon macOS（cgo 构建） | 支持 | `adb` 和 Android 17 Google Play `arm64-v8a` 镜像（约 `2.2 GB`）。不下载引擎。 |
+| Linux x64 | 不支持 | 请按 [Linux x64 指南](linux.md#准备根目录和-sdk) 手动准备 SDK。 |
+
+### 许可协议与下载源
+
+- 首次运行会从镜像获取 `repository2-3.xml`（及 macOS 的 `sys-img2-3.xml`）中的许可协议全文，输入 `y` 后才会下载。
+- 自动化使用 `--accept-license` 跳过交互询问（仍会拉取并打印协议全文）；`--json` 模式下**必须**显式传入 `--accept-license`，否则一律报 `usage`（退出码 `2`）。
+- 默认镜像顺序：`googledownloads.cn` → 腾讯云镜像 → `dl.google.com`。可通过 `components source [auto|googledownloads_cn|tencent|google]` 记住选择，或用 `--mirror ID` / `--mirror-url URL` 单次覆盖。
+
+### 断点续传、校验与安全限制
+
+- 与 `update` 共用下载引擎：写入 `.part` 文件并用 HTTP Range 续传，携带 `Accept-Encoding: identity`（拒绝压缩响应），最多 10 次重定向，User-Agent 为 `ModAVDManager/<版本>`。
+- 遇到 HTTP 4xx、大小不符、压缩内容或超时立即切换下一镜像；其余错误在同一镜像最多重试 3 次（间隔 3 秒）。
+- 默认超时：连接 `--connect-timeout 20` 秒、停顿 `--stall-timeout 30` 秒、清单 `--manifest-timeout 40` 秒（`update` 暂无对应参数）。
+- 代理优先级：`HTTPS_PROXY` / `HTTP_PROXY` 环境变量 → Windows「Internet 选项」手动代理（`NO_PROXY` 对两者生效；不支持 PAC）。
+- 先解压至 `sdk\.staging\` 并完成文件、版本与哈希校验后再原子移入目标目录；旧的不完整目录会改名为 `<目录>.incomplete-<时间>` 保留（避免丢失）。默认装好后删除压缩包（`--keep-downloads` 保留）。
+- 前置拒绝条件：路径含非 ASCII 字符、非 ModAVD 根目录、`mas-avd.json` 设有 `sdkRoot`、磁盘空间不足（下载 + 解压 + `500 MB` 余量）。
+- 仅写入 `downloads\`、`logs\fetch-components.log`（及同目录 `.lock`）、`sdk\.staging\` 与对应组件目录；不碰 adb server、不写注册表、无需管理员权限。
+
+### `status`、`check` 与 `prune-legacy`
+
+- `components status` 与 `check` 遵循较宽松的关键文件存在检查（与 AUTO-MAS 一致）；`components fetch` 检查更严格（非空且核对钉住的哈希与版本），因此可能出现 `status` 显示已装但 `fetch` 仍重装并备份旧目录的情况。
+- Windows 上 `check` 的 `ready` 仅判断**已有实例**能否开机：只有经典实例且 Android 14 组件齐全时仍为 `ready`（缺 Android 17 镜像仅作「新建实例」提示）；空根目录或存在新引擎实例时 Android 17 镜像为必需项。
+- `modavd components prune-legacy [--yes]` 用于查看或清理 `0.51` 预览版遗留的 Android 17 调试版镜像和商店组件。
+
+## Google Play 商店
+
+- **Windows 新引擎（Android 17）**：新建实例自带 Play 商店，`modavd playstore <i> status` 在关机时也返回 `built-in`，不支持 `install` / `uninstall`。
+- **Apple Silicon macOS**：用 `modavd components fetch --engine next` 准备自带商店的 Android 17 镜像，无需另行下载或导入商店文件。
+
+### Windows 经典引擎（Android 14）
+
+经典引擎镜像自带 Play 服务但无商店，需通过五个文件（商店、Google 签名 Play 服务、GSF、合作伙伴设置、商店 fs-verity 证书）写入执行桥的可写系统覆盖层：
+
+1. **准备五个文件**（保存在 `sdk\playstore\`，不计入必需组件）：
+   - **导入自有文件**：Windows 上已不再提供 Android 14 商店下载。使用 `modavd components import-playstore <文件或文件夹>…`（或在管理器「组件 → 可选组件」中点击「选择文件…」，存在安卓 14 实例时显示），传入官方 `x86_64-34_r14.zip`（1,510,752,654 字节）或五个独立文件本身。文件仅读取、不下载、不问许可，任何不匹配或缺失都会拒收（退出码 `9`）。
+2. **安装 / 卸载**：
+   - `modavd playstore <i> install`：要求实例具备执行桥且根目录已有五个文件。安装会替换测试签名组件、隐藏镜像占位应用 `LicenseChecker` 并冷启动一次。
+   - `modavd playstore <i> uninstall`：停用商店、移除更新与文件、冷启动后恢复占位应用。安装商店后须先卸载商店才能卸载执行桥。
+   - 若安装中途失败且无法完全回滚，状态会标记为 `partial`，可再执行 `install` 补全或 `uninstall` 移除。
+3. **未认证设备处理**：
+   - 实例未通过 Play 保护认证时，在线执行 `modavd playstore <i> gsfid`获取十进制 / 十六进制 ID，然后前往 <https://www.google.com/android/uncertified/> 登记。也可以在管理器的实例设置中打开「Play 商店」，按页面下方的步骤复制编号并打开登记页面。若提示 `no_gsf_id`，请保持联网等待 1–2 分钟重试。
+   - 依赖 Play Integrity 的游戏多半无法通过校验（镜像为 userdebug 测试密钥）。
+
+## KernelSU（实验）
+
+> [!CAUTION]
+> 第三方 KernelSU 模块在客体内以 **root 权限**运行，请仅使用可信来源。启用后客体原有 root 痕迹仍在，并会新增 KernelSU 管理应用与内核模块等特征，部分游戏可能拒绝运行或处罚账号。
+
+- **Windows 经典引擎（Android 14，API 34）**：
+  1. 准备组件（5 个文件：`kernelsu.ko`、`ksuinit`、`ksud`、KernelSU Manager APK、`meta-overlayfs.zip`）：在管理器「组件 → 可选组件」下载（存在安卓 14 实例时显示），或单独运行 `modavd components fetch --kernelsu`（官方 LKM 来自 [ModAVDKernelSU](https://github.com/ModAVD/ModAVDKernelSU/releases) 并核对大小与 SHA-256；**不可**与 `--engine`、`--accept-license`、`--mirror` 等其他 `fetch` 选项组合，否则返回 `usage`、退出码 `2`）。自编模块可通过 `modavd components import-ksu <文件或文件夹>… --lkm-sha256 <SHA256>` 导入，须匹配完整内核版本。
+  2. 为单台实例启用与管理模块：
+
+     ```powershell
+     modavd ksu 0 install
+     modavd ksu 0 status
+     modavd ksu 0 modules
+     modavd ksu 0 module install <模块.zip>… [--no-reboot]
+     modavd ksu 0 module remove <id> [--no-reboot]
+     ```
+  3. 异常恢复与卸载：运行 `modavd ksu 0 uninstall` 恢复原版启动（默认保留客体应用和数据）；加 `--purge --yes` 可同时清理受管理的 KernelSU 专用数据与管理应用（保留共享模块目录）。
+
+  以上操作也可以在管理器的实例设置中打开「KernelSU」完成：启用、查看和安装或卸载模块、停用。停用后仍可在此页面删除保留的 KernelSU 应用和授权记录。
+- **Windows 新引擎（Android 17）**：KernelSU 随整包提供，默认用于向 `adb shell` 提供 root。应用 Root 与关闭选项见[实例设置：应用 Root](instances.md#应用-root新引擎) 及 `modavd.toml` 的 `next_kernelsu`。
+- **Linux Next**：可选功能的组件目录与启用条件见 [Linux 指南](linux.md#机型和-arm64-转译)。
+
+经典和新引擎的上游 KernelSU 文件分别使用组织的 3.3.1、3.3.2 原样镜像，文件名、大小和校验值不变；经典所需的 meta-overlayfs 仍从自己的上游项目下载。
+
+**已知问题**：启用 KernelSU 后，每次系统调用约慢 `12–25%`（对游戏帧率的影响尚未量化，详见 [ModAVD/ModAVD#311](https://github.com/ModAVD/ModAVD/issues/311)）。进行性能测试或跑分时请使用未启用 KernelSU 的实例。

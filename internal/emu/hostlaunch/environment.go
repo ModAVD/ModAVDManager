@@ -13,6 +13,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/hostframegen"
 	"modavd/internal/hostsuperres"
+	"modavd/internal/i18n"
 	"modavd/internal/root"
 	"modavd/internal/theme"
 )
@@ -68,6 +69,8 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 		}
 	}
 	env = append(env, extra...)
+	// Its window speaks the manager's language, not Windows'.
+	env = append(env, i18n.EnvVar+"="+i18n.Current())
 	// Enable local minidumps only. The packaged launcher enforces Consent::NEVER.
 	// Clear any inherited database override so Crashpad uses this root's ANDROID_TMP.
 	// LOGNAME and HOSTNAME: the engine appends " <user>@<host>" to the adb public key it writes into the guest's

@@ -59,6 +59,21 @@ def scope(paths, patterns):
     return dict(docs_only=not code, skip_macos=no_mac, tests_only=tests)
 
 
+def preview_flags(merged, head, merge_patterns, head_patterns):
+    # release.yml also handles portable-only PRs. Keep its former preview path
+    # filter here, using the merge diff for routing and the raw head for builds.
+    inputs = ("scripts/", "cmd/", "internal/")
+    relevant = not merged or any(
+        p == ".github/workflows/release.yml" or p.startswith(inputs) or p.endswith(".go")
+        or ("/" not in p and p.startswith(("build.", "go.")))
+        for p in merged
+    )
+    flags = scope(head, head_patterns)
+    flags["skip_portable"] = scope(merged, merge_patterns)["skip_macos"]
+    flags["skip_preview"] = not relevant or flags["tests_only"]
+    return flags
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preview", action="store_true")
@@ -68,8 +83,12 @@ if __name__ == "__main__":
         try:
             event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
             paths = changed_paths(event["pull_request"], args.preview)
-            if paths:
-                flags = scope(paths, embed_patterns("HEAD^2" if args.preview else "HEAD"))
+            if args.preview:
+                merged = changed_paths(event["pull_request"], False)
+                flags = preview_flags(merged, paths, embed_patterns("HEAD") if merged else [],
+                                      embed_patterns("HEAD^2") if paths else [])
+            elif paths:
+                flags = scope(paths, embed_patterns("HEAD"))
         except (KeyError, OSError, ValueError, subprocess.CalledProcessError):
             print("Could not establish the PR diff or embedded resources, running all checks.")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:

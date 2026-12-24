@@ -54,7 +54,6 @@ export function t(key, vars) {
 // is chosen here, by language, instead of through t().
 const en = () => lang() === 'en';
 export const comma = () => (en() ? ', ' : '，');
-export const semi = () => (en() ? '; ' : '；');
 export const stop = () => (en() ? '.' : '。');
 export const enumComma = () => (en() ? ', ' : '、');
 export const colon = () => (en() ? ': ' : '：');
@@ -62,7 +61,6 @@ export const colon = () => (en() ? ': ' : '：');
 export const cap = (s) => (en() && s ? s.trim().charAt(0).toUpperCase() + s.trim().slice(1) : s);
 export const gap = () => (en() ? ' ' : ''); // between two sentences
 export const quote = (s) => (en() ? `“${s}”` : `「${s}」`);
-export const paren = (s) => (en() ? ` (${s})` : `（${s}）`);
 
 // tNode(text, nodes): text is an already translated string (t('… {who} …')) whose {name} placeholders are replaced by
 // DOM nodes (or strings): the array to pass as an element's children, so a name can be bold inside a sentence.
@@ -87,22 +85,6 @@ export function lang() {
 
 export function localeView() {
   return view;
-}
-
-// translateStatic translates index.html: the text of elements marked data-t, and the title / placeholder / aria-label /
-// alt attributes that hold Chinese.
-export function translateStatic(root = document) {
-  if (lang() === 'zh-CN') return;
-  for (const el of root.querySelectorAll('[data-t]')) {
-    const key = el.textContent.trim();
-    if (key) el.textContent = t(key);
-  }
-  for (const a of ['title', 'placeholder', 'aria-label', 'alt']) {
-    for (const el of root.querySelectorAll(`[${a}]`)) {
-      const v = el.getAttribute(a);
-      if (/[一-鿿]/.test(v)) el.setAttribute(a, t(v));
-    }
-  }
 }
 
 // ---- dev only: ?mock=… installs the fake back end before the locale is read (app.js used to do it after the imports)

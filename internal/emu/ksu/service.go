@@ -42,9 +42,9 @@ type ServicePayload struct {
 
 // ModuleFiles is what a guest probe parsed for one module directory.
 type ModuleFiles struct {
-	Version, Original, Alias, Actual string
-	Libraries, Services              map[string]string
-	BridgeFiles                      map[string]string
+	Version, Original, Alias, Actual, SEPolicy string
+	Libraries, Services                        map[string]string
+	BridgeFiles                                map[string]string
 }
 
 // ModuleState is the live and pending Next module state read from the guest.

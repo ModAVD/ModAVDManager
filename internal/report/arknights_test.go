@@ -916,3 +916,53 @@ func TestArknightsTwoStopRequests(t *testing.T) {
 		}
 	}
 }
+
+// #780: made-up threadtime lines using only the public issue's timestamps and
+// stack marker. No game files, manifest, or user account data are needed.
+const arkInitialChecked = "HotUpdateViewController+InitialCheckResNode+<OnCheckPassed>"
+
+func arkInitialCheckAndReload() string {
+	var l fakeLogcat
+	l.day = "12-21"
+	l.procStart("13:43:29.000", 3001, arkPkg, arkPkg)
+	l.updateResult("13:43:43.000", 3001)
+	l.add("13:44:05.000", 3001, 3051, "E", "Unity", "Failed to deserialize manifest at path : fixture.idx")
+	l.add("13:44:05.000", 3001, 3051, "E", "Unity", "System.IndexOutOfRangeException: Index was outside the bounds of the array.")
+	l.add("13:44:05.000", 3001, 3051, "E", "Unity", "  at System.Collections.Concurrent.ConcurrentDictionary.GrowTable ()")
+	l.initFailed("13:44:05.000", 3001, arkInitDeep, arkInitialChecked)
+
+	// Contrast the existing login-controller OnCheckPassed frame. Both spell
+	// OnCheckPassed; only the first belongs to the initial hot-update screen.
+	l.procStart("13:50:00.000", 3101, arkPkg, arkPkg)
+	l.login("13:50:01.000", 3101)
+	l.initFailed("13:50:05.000", 3101, arkInitDeep, arkChecked)
+	return l.text()
+}
+
+func assertArkInitialCheckAndReload(t *testing.T, got string) {
+	t.Helper()
+	for _, line := range strings.Split(got, "\n") {
+		if strings.Contains(line, "pid 3001：") || strings.Contains(line, "pid 3101：") || strings.Contains(line, "mas_1 合计：") {
+			t.Log(strings.TrimSpace(line))
+		}
+	}
+	for _, want := range []string{
+		"mas_1 12-21 13:43:29.000 pid 3001：启动时初始化失败；Init failed 13:44:05.000 A2（热更新页资源初始化）",
+		"mas_1 12-21 13:50:00.000 pid 3101：重载失败；Init failed 13:50:05.000 B2（检查更新后的重载）",
+		"mas_1 合计：正常 0、重载失败 1、启动时初始化失败 1、长下载 0、没到登录 0",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("summary lacks %q", want)
+		}
+	}
+}
+
+func TestArknightsInitialCheckIsNotReload(t *testing.T) {
+	dir := testutil.TempDir(t)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{writeArk(t, dir, "logcat-mas_1-20261221-134315.txt", arkInitialCheckAndReload())}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	assertArkInitialCheckAndReload(t, strings.Join(c.lines, "\n"))
+}

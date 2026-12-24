@@ -18,7 +18,13 @@ type CheckItem struct {
 	Blocking bool   `json:"blocking"`
 	Reason   string `json:"reason"`
 	Advice   string `json:"advice"`
+	// Cause says which of several things failed where the page explains what to do in steps: CauseNoVirtualization.
+	Cause string `json:"cause,omitempty"`
 }
+
+// CauseNoVirtualization: the probe ran and hardware virtualization is off or not there. The same item also fails when the
+// package has no probe or the probe cannot be started, which turning virtualization on would not help.
+const CauseNoVirtualization = "no_virtualization"
 
 type CheckOptions struct {
 	// MemoryMB is not used: host memory is not checked (check --memory and MCP memory_mb are still accepted).

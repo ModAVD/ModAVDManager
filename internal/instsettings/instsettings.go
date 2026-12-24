@@ -71,8 +71,11 @@ const (
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
 	KeyNextKernelSU      = "guest.next_kernelsu"
+	KeyNextLinkerAlias   = "guest.next_linker_alias"
 	KeyNextTranslator    = "guest.next_translator"
 	KeyNextBalloon       = "guest.next_balloon"
+	KeyNextMinitouch     = "guest.next_minitouch"
+	KeyNextWiFi          = "guest.next_wifi"
 	KeyNextAppRoot       = "guest.next_app_root"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
@@ -156,8 +159,11 @@ type Settings struct {
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch   bool
 	NextKernelSU     string
+	NextLinkerAlias  bool
 	NextTranslator   string
 	NextBalloon      string
+	NextMinitouch    string
+	NextWiFi         string
 	NextHostComposer string
 	NextAppRoot      bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
@@ -166,6 +172,7 @@ type Settings struct {
 	// setting stays, and a Windows new-engine Play guest without one switches only when the stock probe fails.
 	CaptivePortalHTTPSURL string
 
+	engine     engine.Kind       // whose switches Fixed, Describe and Summary speak of (BootSettings, Summary)
 	origins    map[string]origin // by key; a key that is not there is auto
 	invalid    map[string]int    // by key: line of a value that was written but not understood
 	unreadable bool              // the file exists but could not be read or parsed as a whole: every value is the default
@@ -223,7 +230,22 @@ type option struct {
 	// true / false, yes / no; any case, spaces around), a list's package names, auto is as if unset, and any other
 	// value is not used.
 	passThrough bool
+	// classicOnly: the new engine does not read it. Its template leaves the switch out, and the start's log and the
+	// problem report say that a written value has no effect there.
+	classicOnly bool
 	field       func(s *Settings) any // *bool, *string or *[]string
+}
+
+// translatorAuto is what next_translator's auto stands for on this host.
+var translatorAuto = translatorAutoFor(engine.Next.Runtime().Process)
+
+type translatorChoice struct{ value, name string }
+
+func translatorAutoFor(p engine.ProcessModel) translatorChoice {
+	if p == engine.WindowsNextProcess {
+		return translatorChoice{"digitalis", "Digitalis"}
+	}
+	return translatorChoice{"google", "Google"}
 }
 
 var options = []option{
@@ -237,6 +259,8 @@ var options = []option{
 			"Set off if the instance does not start, hangs or a game misbehaves.",
 		// the variable reaches the emulator as is: what it means is the emulator's business, auto here means "not ours"
 		passThrough: true,
+		// The new QEMU does not read the variable, and its launcher does not pass it on.
+		classicOnly: true,
 		field:       func(s *Settings) any { return &s.WHPXKernelIRQChip },
 	},
 	{
@@ -246,7 +270,11 @@ var options = []option{
 		en: "Starts with two disk I/O arguments (-global virtio-blk-pci.ioeventfd=off and the idle state table), which make " +
 			"small synchronous writes such as game downloads much faster (Windows only). Set false only to look into a " +
 			"disk problem or to compare.",
-		field: func(s *Settings) any { return &s.SyncIO },
+		// The new engine's launcher sets ioeventfd=off itself on every Windows start (goldfish launch_qemu.cc,
+		// VirtioIoeventfdConfig), and NextArgs passes no QEMU arguments of ours, so no idle state table: what the table
+		// is worth there has not been measured (ModAVD/ModAVD#821).
+		classicOnly: true,
+		field:       func(s *Settings) any { return &s.SyncIO },
 	},
 	{
 		key: KeyQoSBoost, env: "MODAVD_QOS_BOOST", auto: "true",
@@ -330,7 +358,9 @@ var options = []option{
 		en: "Patches the guest graphics library so that GL / Vulkan processes run without its watchdog thread (it only " +
 			"writes logs); games use 1–5 % of a core less (x86_64 instances only). Set false to get its \"graphics call " +
 			"waited over 5 s for the host\" lines in the guest log back, or if the patch may cause a problem.",
-		field: func(s *Settings) any { return &s.GfxWatchdogPatch },
+		// No patched graphics library for the API 37 image (guestpatch.ForImage, PlayLibraries).
+		classicOnly: true,
+		field:       func(s *Settings) any { return &s.GfxWatchdogPatch },
 	},
 	{
 		key: KeyNDKTablePatch, env: "MODAVD_NDK_TABLE_PATCH", auto: "true",
@@ -354,9 +384,19 @@ var options = []option{
 		field: func(s *Settings) any { return &s.NextKernelSU },
 	},
 	{
-		key: KeyNextTranslator, values: []string{AutoValue, "google", "digitalis"}, auto: "google", autoZh: "Google", autoEn: "Google",
-		zh:    "Linux 新引擎的 Google Play 实例默认使用 Google ARM64 转译器。试用 Digitalis 还需安装组件并显式设置 next_kernelsu = \"on\"，这会允许 adb shell 使用 root。改回 google 后冷启动即可恢复。",
-		en:    "Linux Next Google Play instances use the Google ARM64 translator by default. To try Digitalis, install its files and explicitly set next_kernelsu = \"on\". This gives adb shell root access. Set google and cold boot to restore the default.",
+		key: KeyNextLinkerAlias, auto: "false",
+		zh:    `仅用于 Linux 新引擎的 Google Play 实例（API 37 x86_64）。设为 true 可为 linker64 添加兼容旧版的符号别名。还需显式设置 next_kernelsu = "on"，允许 adb shell 使用 root 权限。下次冷启动生效。`,
+		en:    `Only for Google Play instances on the Linux Next engine (API 37 x86_64). Set true to add legacy symbol aliases to linker64. You must also explicitly set next_kernelsu = "on" to allow root access from adb shell. Changes take effect on the next cold boot.`,
+		field: func(s *Settings) any { return &s.NextLinkerAlias },
+	},
+	{
+		key: KeyNextTranslator, values: []string{AutoValue, "google", "digitalis"},
+		auto: translatorAuto.value, autoZh: translatorAuto.name, autoEn: translatorAuto.name,
+		zh: "新引擎 Google Play 实例的 ARM64 转译层，冷启动后生效。Windows 上 Digitalis 用不了时自动改用 Google，装了执行桥的实例继续用执行桥。" +
+			"Linux 上用 Digitalis 还需安装组件并显式设置 next_kernelsu = \"on\"，这会允许 adb shell 使用 root。",
+		en: "The ARM64 translator of the next engine's Google Play instances. Takes effect on the next cold boot. On Windows, " +
+			"Google is used when Digitalis is unavailable, and an instance with the execution bridge keeps the bridge. On Linux, " +
+			"Digitalis also needs its files installed and next_kernelsu = \"on\" set explicitly, which gives adb shell root access.",
 		field: func(s *Settings) any { return &s.NextTranslator },
 	},
 	{
@@ -364,6 +404,18 @@ var options = []option{
 		zh:    "Windows 新引擎的 Google Play 实例空闲时把用不着的内存还给电脑。需要 KernelSU 和支持空闲页上报的 QEMU。改成 off 可单独关闭气球设备，下次冷启动生效。",
 		en:    "An idle Google Play instance on the new Windows engine returns unused memory to your PC. Requires KernelSU and a QEMU build with free page reporting. Set this to off to disable only the balloon device at the next cold boot.",
 		field: func(s *Settings) any { return &s.NextBalloon },
+	},
+	{
+		key: KeyNextMinitouch, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "Windows 新引擎的 Google Play 实例允许 adb shell 写入主屏触控设备，使 minitouch 触控正常工作。需要 KernelSU；SELinux 保持 Enforcing，普通应用及键盘、非主屏触控设备不受影响。改成 off 可恢复原版策略，下次冷启动生效。",
+		en:    "Allow adb shell to write only the primary touchscreen device on Windows new-engine Google Play instances so minitouch works. Requires KernelSU; SELinux stays enforcing, and apps, keyboards and secondary virtual touch devices remain unchanged. Set off to keep the stock policy at the next cold boot.",
+		field: func(s *Settings) any { return &s.NextMinitouch },
+	},
+	{
+		key: KeyNextWiFi, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "Windows 新引擎的 Google Play 实例在安卓里显示已连接 Wi-Fi，网速和移动数据一样，移动数据留作备用。需要 KernelSU。改成 off 后只有移动数据，下次冷启动生效。",
+		en:    "Google Play instances on the Windows new engine show a connected Wi-Fi network, as fast as mobile data, which stays as a fallback. Requires KernelSU. Set off for mobile data only at the next cold boot.",
+		field: func(s *Settings) any { return &s.NextWiFi },
 	},
 	{
 		key: KeyNextAppRoot, auto: "false",
@@ -388,7 +440,9 @@ var options = []option{
 			"instance's own system overlay, so that later starts need neither the mount nor a zygote restart and finish " +
 			"about 3 s sooner (x86_64 instances only). Set false if it may cause a problem: the next start deletes the " +
 			"written files, and the starts after it mount the patches as before.",
-		field: func(s *Settings) any { return &s.BakeLibPatches },
+		// The new engine's guest library patches go through its own service, not into the system image.
+		classicOnly: true,
+		field:       func(s *Settings) any { return &s.BakeLibPatches },
 	},
 	{
 		key:    KeyCaptivePortalHTTPSURL,
@@ -705,6 +759,15 @@ func (s Settings) Describe(key string) string {
 // value is Describe of o, and whether o is pinned.
 func (s Settings) value(o option) (string, bool) {
 	org := s.origins[o.key]
+	if o.classicOnly && s.engine == engine.Next {
+		if org.source == Auto {
+			return "新引擎不用这个开关", false
+		}
+		written := s
+		written.engine = engine.Classic
+		text, _ := written.value(o)
+		return text + "，新引擎不用这个开关", true
+	}
 	switch {
 	case org.source == Env && o.passThrough:
 		// the variable is the emulator's own: what it makes of it is the emulator's business
@@ -717,12 +780,13 @@ func (s Settings) value(o option) (string, bool) {
 	return fmt.Sprintf("auto（%s）", o.autoText()), false
 }
 
-// Summary is what the problem report carries in place of the file itself (ModAVD/ModAVD#491): a hand-edited file can
+// Summary is, for an instance of engine k, what the problem report carries in place of the file itself (ModAVD/ModAVD#491): a hand-edited file can
 // hold anything (notes, names, paths), so it is never copied. One line per known switch: auto and what it is now, or
 // pinned to which value where (the file's line, or the environment variable's name, not its value), then this read's
 // warnings. Only our own words and the person's choice of a known switch's value appear in it; a private URL is hidden.
-func Summary(dir string, getenv func(string) string) []string {
+func Summary(dir string, k engine.Kind, getenv func(string) string) []string {
 	s, warnings := Load(dir, getenv)
+	s.engine = k
 	out := []string{
 		"modavd.toml 整理后的内容：每个已识别的开关的有效值和来源，再加上这次读文件的警告。",
 		"auto 是跟随这一版 ModAVD 的推荐，括号里是它现在是什么；固定为 … 是用户写死的值。",
@@ -1057,12 +1121,21 @@ func Template(k engine.Kind) []byte {
 	return []byte(b.String())
 }
 
-// Only the new engine's template lists its KernelSU, balloon and app root switches.
+// Filter the template by engine and host. Only Linux Next has a separate linker64 alias switch.
 func inTemplate(o option, k engine.Kind) bool {
-	if o.key == KeyNextTranslator {
-		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
+	if o.classicOnly && k == engine.Next {
+		return false
 	}
-	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextAppRoot && o.key != KeyNextHostComposer) || k == engine.Next
+	switch o.key {
+	case KeyNextLinkerAlias:
+		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
+	case KeyNextTranslator:
+		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
+	case KeyNextKernelSU, KeyNextBalloon, KeyNextMinitouch, KeyNextWiFi, KeyNextAppRoot, KeyNextHostComposer:
+		return k == engine.Next
+	default:
+		return true
+	}
 }
 
 // writeOption writes one switch as the template does: its comment in both languages, what auto is now and how to pin

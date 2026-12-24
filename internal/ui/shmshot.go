@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"sync"
 	"weak"
@@ -29,9 +30,8 @@ func (p *shotEncoderPool) Put(b *png.EncoderBuffer) { p.buffers.Put(b) }
 
 var shotEncoder = png.Encoder{CompressionLevel: png.BestSpeed, BufferPool: &shotEncoderPool{}}
 
-// Only the temporary BGRA copy for PNG encoding may be reused. Raw RGBA
-// responses keep their own bytes, including row padding. Leave unusually
-// large frames to the GC instead of retaining them for the next capture.
+// Reuse native pixels only after the PNG encoder or raw HTTP writer has
+// finished reading them. Leave unusually large frames to the GC.
 const maxShotScratch = 8 << 20
 
 // A single weak slot across all instances. A pool per worker can keep
@@ -42,7 +42,7 @@ var shotScratch struct {
 }
 
 func frameBuffer(format uint32, size int) ([]byte, *[]byte) {
-	if format != mxFmtBGRA || size > maxShotScratch {
+	if (format != mxFmtBGRA && format != mxFmtRGBA) || size > maxShotScratch {
 		return make([]byte, size), nil
 	}
 	shotScratch.Lock()
@@ -86,7 +86,9 @@ func (f sharedFrame) id(angle displayRotation) string {
 	return fmt.Sprintf("%x-%x-%x", f.timestamp, f.number, angle)
 }
 
-func (f *sharedFrame) png(rotation displayRotation, edge int) ([]byte, error) {
+// upright is the picture turned the way the guest shows it, not larger than edge (0: as large as it is). It is done with
+// the frame's pixels.
+func (f *sharedFrame) upright(rotation displayRotation, edge int) (*image.RGBA, error) {
 	if f.width <= 0 || f.height <= 0 || f.stride/4 < f.width || len(f.pixels)/f.stride < f.height {
 		return nil, errors.New("shared frame has a bad size")
 	}
@@ -131,8 +133,16 @@ func (f *sharedFrame) png(rotation displayRotation, edge int) ([]byte, error) {
 	// Scaling and rotation have finished reading the native copy. Other
 	// captures can use it while the independent RGBA image is compressed.
 	f.releasePixels()
+	return img, nil
+}
+
+func (f *sharedFrame) png(rotation displayRotation, edge int) ([]byte, error) {
+	img, err := f.upright(rotation, edge)
+	if err != nil {
+		return nil, err
+	}
 	var b bytes.Buffer
-	err := shotEncoder.Encode(&b, img)
+	err = shotEncoder.Encode(&b, img)
 	data := b.Bytes()
 	// The pooled encoder may still reference its last image and writer.
 	img.Pix = nil
@@ -141,4 +151,15 @@ func (f *sharedFrame) png(rotation displayRotation, edge int) ([]byte, error) {
 		return nil, err
 	}
 	return data, nil
+}
+
+// jpeg is the picture for a phone, and its size.
+func (f *sharedFrame) jpeg(rotation displayRotation, edge, quality int) ([]byte, image.Point, error) {
+	img, err := f.upright(rotation, edge)
+	if err != nil {
+		return nil, image.Point{}, err
+	}
+	var b bytes.Buffer
+	err = jpeg.Encode(&b, img, &jpeg.Options{Quality: quality})
+	return b.Bytes(), img.Rect.Size(), err
 }

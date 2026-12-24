@@ -263,8 +263,8 @@ func (p *arkProc) longDownload() bool {
 	return false
 }
 
-// verdict: a reload failure (B: after START or after the update check) makes the game download everything again; any
-// other Init failed is at start-up and goes away on a restart.
+// verdict: a reload failure (B: after START or after the login update check) makes the game download everything again;
+// other Init faileds are categorized as startup initialization failures, not as reloads.
 func (p *arkProc) verdict() string {
 	var other bool
 	for _, f := range p.initFailed {
@@ -643,6 +643,9 @@ func arkStackKind(line string) (kind string, done bool) {
 	switch {
 	case strings.Contains(line, "DoReloadAllMainAssets"):
 		return "B（点开始后的重载）", true
+	// #780: InitialCheckResNode also has an OnCheckPassed callback, but runs on the initial hot-update screen.
+	case strings.Contains(line, "HotUpdateViewController+InitialCheckResNode+<OnCheckPassed>"):
+		return "A2（热更新页资源初始化）", true
 	case strings.Contains(line, "OnCheckPassed"):
 		return "B2（检查更新后的重载）", true
 	case strings.Contains(line, "SysInit"), strings.Contains(line, "GetAndroidSOCOrModelName"):

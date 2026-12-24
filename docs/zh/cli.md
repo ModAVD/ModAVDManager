@@ -1,0 +1,365 @@
+# 命令行参考
+
+**简体中文** | [English](../en/cli.md) · [返回首页](../../README.md) · [文档目录](README.md)
+
+```text
+modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
+```
+
+文中 `modavd` 在 Windows 整包中指 `.\tools\modavd.exe`，在 Linux 构建目录中指 `./modavd`。运行 `modavd help <命令>` 可查看当前构建与平台支持的参数。
+
+快速跳转：[查询与帮助](#查询与帮助) · [实例生命周期](#实例生命周期) · [开关机和启动应用](#开关机和启动应用) · [应用与客体工具](#应用与客体工具) · [磁盘管理](#磁盘管理) · [检查与诊断](#检查与诊断) · [组件与更新](#组件与更新) · [机读输出与状态契约](#机读输出与状态契约) · [退出码与错误码](#退出码与错误码)
+
+## 全局约定
+
+| 全局选项 | 说明 |
+| --- | --- |
+| `--root <目录>` | ModAVD 根目录。未指定时依次取环境变量 `MODAVD_ROOT`、可执行文件所在目录或其上一级。 |
+| `--json` | stdout 仅输出一行 JSON 契约信封；日志与进度以 NDJSON 写入 stderr。 |
+| `--quiet` | 仅输出警告与错误日志（`Warn` 及以上）。 |
+| `--verbose` | 输出调试日志（`Debug`）及错误原因。 |
+
+- 全局选项可写在命令前或命令后，但 `adb`、`shell` 的透传参数须写在命令自身选项之后。
+- 实例编号 `<i>` 支持 `3` 或 `mas_3`（范围 `0–9`，保留编号 `5` 除外）。
+- 内存格式支持 `6144`、`6144M` 或 `6G`。
+- 通过 `MODAVD_LANG=en` 或 `zh-CN` 可覆盖单次进程的人读输出语言（`--json`、`adb`、`mcp` 及 `shell` 客体输出不受影响）。
+
+## 查询与帮助
+
+| 命令 | 语法 | 用途与说明 |
+| --- | --- | --- |
+| `list` | `modavd list` | 列出全部实例及其状态、ADB 地址、端口与配置。 |
+| `info` | `modavd info <i>` | 查看单台实例的详细信息（端口、共享内存、配置、路径等）。 |
+| `status` | `modavd status <i>` | 查看单台实例当前运行状态、启动步骤与新建进度。 |
+| `usage` | `modavd usage` | 按实际占用统计根目录内的实例、组件、缓存、日志与其他文件，以及磁盘剩余空间。跳过符号链接与重解析点。 |
+| `servers` | `modavd servers` | 确保私有 ADB 服务与脚本专用 ADB 服务正在运行。 |
+| `version` | `modavd version` | 输出正在运行的管理器版本、协议版本和 Go 版本，不是整包版本（无需根目录）。 |
+| `mcp` | `modavd mcp` | 通过 stdio 启动 [MCP 服务](mcp.md)。 |
+| `help` | `modavd help [命令]` | 显示全部命令或单个命令的帮助说明。 |
+
+## 实例生命周期
+
+### 引擎资源限制
+
+| 参数 | 经典引擎（`classic`） | 新引擎（`next`，Android 17） |
+| --- | --- | --- |
+| 内存 | `3072 / 4096 / 5120 / 6144 / 8192 MB`（默认 `6144`） | `1024–6144 MB` 任意整数（默认 `6144`） |
+| CPU 核数 | `2 / 4 / 6`（默认 `6`） | `1–6` 任意整数（默认 `6`） |
+| 帧率 / 刷新率 | `15 / 30 / 60 Hz`（默认 `60`；其他值向下取档，高于 60 取 60） | `15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz`（默认 `60`；旧 `1–1000 Hz` 保持不变） |
+
+### `create`
+
+**用途**：创建一台或多台实例，并在后台无头开机完成初始化与正常关机（参见[新建进度](#新建进度)）。
+
+**语法**：
+
+```text
+modavd create [--index N | --count N] [--title T] [--memory 6G] [--cpu N]
+              [--data-gb auto|N] [--data-encryption encrypted|none] [--fps F] [--resolution 1080|720] [--dpi auto|N]
+              [--orientation landscape|portrait] [--language host|preserve|语言]
+              [--timezone host|preserve|IANA]
+              [--engine next] [--timeout 1200]
+modavd create --resume N
+```
+
+| 参数 | 默认值与说明 |
+| --- | --- |
+| `--index N` | 指定实例编号；省略时优先取最大编号后的第一个空位（无空位再向前找）。 |
+| `--count N` | 批量新建 `1–9` 台（与 `--index`、`--resume` 互斥）；先预留全部编号，单台失败不中断后续。 |
+| `--title T` | 显示名称（批量创建时自动追加 ` 1`、` 2`…）。 |
+| `--memory M` / `--cpu N` / `--fps F` | 见上方[引擎资源限制](#引擎资源限制)。 |
+| `--data-gb auto\|N` | `auto`（默认，256 GB 稀疏盘）或 `16–512` GB 固定大小。详见[数据盘](instances.md#数据盘)。 |
+| `--data-encryption` | Windows 新引擎 Google Play 实例默认不加密 `/data`（`none`）；新建时可指定 `encrypted`。其他平台请省略。 |
+| `--resolution 1080\|720` | 默认 `1080`（`1920×1080 / DPI 280`）；`720` 为 `1280×720 / DPI 240`。 |
+| `--dpi auto\|N` | `auto`（默认跟随分辨率）或 `160 / 240 / 280 / 320 / 400 / 480`。 |
+| `--orientation` | `landscape`（默认）或 `portrait`。 |
+| `--language` / `--timezone` | 仅 Windows，首次开机设置一次，见[语言和时区](instances.md#语言和时区windows)。 |
+| `--engine` | 新建仅支持 `next`（默认，Android 17 Google Play）。Windows 已有的经典实例仍可使用，macOS 和 Linux 只支持 Next。 |
+| `--no-bridge` | 仅 Windows 为旧脚本保留，对新建的 Next 实例无效。 |
+| `--timeout 秒` | 初始化总超时，默认 `1200` 秒（超时先正常关机并记为 `create_failed`）。 |
+| `--resume N` | 重做创建失败实例的初始化（不与其他选项同用）。 |
+
+**示例**：
+
+```powershell
+modavd create --title "Arknights" --cpu 4 --memory 4096 --fps 60 --resolution 1080
+modavd create --count 2 --title "Worker" --resolution 720
+modavd create --resume 2
+```
+
+### `set`
+
+**用途**：修改实例设置（至少指定一项）。诊断模式与老板键立即生效，其余设置下次开机生效。
+
+**语法**：
+
+```text
+modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720]
+               [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N]
+               [--language host|preserve|语言] [--timezone host|preserve|IANA]
+               [--diagnostics on|off] [--sound always|window|off]
+               [--app-keepalive on|off] [--boss-key 组合|none]
+               [--next-translator auto|google|digitalis]
+               [--host-frame-generation on|off|fsr|xess|dlss]
+               [--host-frame-generation-multiplier 2-6] [--host-super-resolution off|1080p|1440p|2160p]
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `--data-gb auto\|N` | 仅支持扩容，不缩盘，保留游戏数据。新引擎需关机且开启 KernelSU。详见[数据盘](instances.md#数据盘)。 |
+| `--sound` | `off`（默认）、`window`（仅带窗口开启）或 `always`（兼容旧值 `on`）。 |
+| `--app-keepalive` | `off`（默认，后台 60 秒结束第三方应用）或 `on`。 |
+| `--diagnostics` | 仅 Windows：`on` 或 `off`（立即生效，关闭会立即清理日志）。详见[诊断模式](manager.md#诊断模式)。 |
+| `--boss-key` | 仅 Windows：全局快捷键（如 `Ctrl+Alt+Shift+1`）或 `none`（立即生效）。详见[老板键](manager.md#老板键和托盘)。 |
+| `--next-translator` | Windows 和 Linux 新引擎的 ARM64 转译层，下次冷启动生效。默认值和要求见[高级设置](advanced.md#modavdtoml)。 |
+| `--host-frame-generation` | Windows Next：`off`（默认）、`fsr`、`xess`、`dlss` 或 `on`（按既有选择启用）；仅兼容窗口组件，重新打开窗口生效。 |
+| `--host-frame-generation-multiplier` | 2–6 倍，实际选项由当前 GPU 和后端决定；不是 Android 帧率或刷新率。 |
+| `--host-super-resolution` | `off`（默认）、`1080p`、`1440p`、`2160p`；独立宿主超分辨率，不改变 Android 分辨率。重新打开窗口生效。 |
+
+
+### `clone` 与 `delete`
+
+| 命令 | 语法 | 说明与限制 |
+| --- | --- | --- |
+| `clone` | `modavd clone <i> [--title T]` | 复制已关机实例（含游戏、登录态与设置）到新编号与新端口。要求足够磁盘空间；**两台实例共享相同的 Android ID 与 GSF ID**。macOS 和 Linux 暂不支持。 |
+| `delete` | `modavd delete <i> [<j> …] --yes` | 永久删除已关机实例及数据盘。批量删除时跳过运行中或忙的实例，退出码取首个失败项。 |
+
+## 开关机和启动应用
+
+> [!NOTE]
+> 自 `0.3.0` 起已移除 `restart` 命令（调用会报退出码 `2`）。请先执行 `stop`，再执行 `start`。
+>
+> macOS 默认仅支持无头运行。绑定 NextDisplay 并通过签名校验后可用 `--window`、`window` 和 `play`。macOS 不支持 `stop --force`。
+
+### `start`
+
+**用途**：启动实例，等待 Android 启动及开机后设置完成，并在返回前确认 `/sdcard` 可写（最多再等 60 秒，超时仅告警）。
+
+**语法**：
+
+```text
+modavd start <i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]
+```
+
+| 参数 | 默认值与说明 |
+| --- | --- |
+| `--window` / `--headless` | 冷启动默认无头。运行中未指定模式时按原方式接管；带窗口切无头（或经典引擎无头切带窗口）返回 `busy`（退出码 `5`）。新引擎无头运行中可用 `--window` 接上窗口程序。 |
+| `--timeout 秒` | 等待 Android 启动上限，默认 `300`。超时或 Ctrl+C 仅停止等待，模拟器继续运行；再次执行 `start` 可接管补完设置。 |
+| `--no-bridge` | 仅本次开机跳过自动安装执行桥。 |
+| `--launch <目标>` | 就绪后打开指定包名或 `包名/Activity`（仅限字母、数字、下划线和点，不支持 `$` 内部类），并等待其进入前台（最多 30 秒）。 |
+
+**返回与退出码注意**：
+
+- 若实例正在关机，会先等待最多 `30` 秒再启动。
+- 经典引擎需装/更执行桥时，准备阶段以无头方式完成冷启动，最后一次才按 `--window` 打开窗口。
+- `--launch` 打开应用失败不算开机失败（实例保持运行，JSON 信封 `ok` 仍为 `true`），结果位于 `data.app`（`state`：`launched` / `resumed` / `already-running`），退出码按应用错误返回：`app_not_installed`（`3`）、`timeout`（`6`）、`app_launch_failed`（`7`）。
+
+**示例**：
+
+```powershell
+modavd start 0 --window
+modavd start 0 --headless --launch com.hypergryph.arknights
+```
+
+### `play`
+
+`modavd play <i> <包名[/Activity]> [--timeout 秒] [--wait]` 带窗口启动游戏。Linux x64 需要 Fishtank 和 X11 或 XWayland。`--wait` 等待游戏退出；取消观察不会关闭游戏或模拟器。详见[游戏会话](../posix-game-sessions.md)。
+
+### `launch`
+
+**用途**：在**已运行**的实例上打开指定应用，**绝不开机**（适合自动化脚本避免误重启）。
+
+**语法**：`modavd launch <i> <包名[/Activity]>`
+
+- 实例未运行返回 `unsupported`（退出码 `4`）；正在开关机或设置中返回 `busy`（退出码 `5`）。
+- JSON `data` 为 `{instance, app}`，`app` 结构及应用失败退出码与 `start --launch` 一致。
+
+### `stop`
+
+**用途**：安全关机。前台有应用时先按 HOME 等待 2 秒保存，再执行 sync 与 Android 正常关机；失败时退回 sync + kill。
+
+**语法**：
+
+```text
+modavd stop <i> [--force] [--cancel-create]
+modavd stop --all [--force]
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `--force` | 跳过正常关机，直接执行 sync 后强杀（Linux 需要 `pidfd_open` / `pidfd_send_signal`）。 |
+| `--cancel-create` | 允许中断正在创建的实例（默认拒绝，`--force` 也不能绕过）。 |
+| `--all` | 关闭全部运行中与新建中的实例（自动标记 `interrupted_create: true`）。部分失败时 JSON 信封仍为 `ok: true` 并附带 `results` 与 `failed`，退出码取首个失败项。 |
+
+结果中的 `adb_state` 会报告关机前私有 ADB server 中该实例的状态（`device`、`registered`、`recovered`、`offline`、`unknown`、`not_found`、`server_down`）。
+
+## 应用与客体工具
+
+### 基础交互
+
+| 命令 | 语法 | 说明 |
+| --- | --- | --- |
+| `window` | `modavd window <i> show\|hide` | 显示或隐藏带窗口运行实例的窗口（无头经典实例无窗口；新引擎 `show` 会按需拉起窗口程序）。 |
+| `install` | `modavd install <i> <apk>` | 执行 `adb install -r` 安装或覆盖更新 APK（最长等待 `900` 秒）。 |
+| `shell` | `modavd shell <i> [--timeout 秒] <命令...>` | 经私有 ADB 执行客体命令。命令以 `-` 开头时先写 `--`；不带 `--json` 时退出码透传客体命令。 |
+| `adb` | `modavd adb <i> [--] <adb 参数...>` | 直接透传 `adb -P <私有端口> -s <序列号>`，不输出 JSON 信封，stdin/stdout/stderr 与退出码均为 adb 自身。 |
+
+### 代理、执行桥、商店、KernelSU 与区域
+
+| 命令 | 语法 | 平台 / 引擎与说明 |
+| --- | --- | --- |
+| `proxy` | `modavd proxy <i> [on\|off\|test] [--server URL\|auto \| --clear] [--add P] [--remove P] [--apps P]` | 按应用走代理，详见[按应用走代理](instances.md#按应用走代理)。代理不可达时 `test` 返回退出码 `9`。 |
+| `bridge` | `modavd bridge <i> install\|uninstall\|verify\|restore\|keep-current\|recover-installer\|keep-stock-installer` | 仅 Windows。经典引擎用于管理执行桥与安装器恢复；新引擎（整包带双库且启用 KernelSU 时）支持 `install\|uninstall\|verify\|restore`。详见[arm64 执行桥](instances.md#arm64-执行桥)。 |
+| `playstore` | `modavd playstore <i> install\|uninstall\|status\|gsfid` | 新引擎自带商店（`status` 关机也返回 `built-in`，不支持装卸）。经典引擎操作见 [Google Play 商店](maintenance.md#google-play-商店)。 |
+| `gles32` | `modavd gles32 <i> on\|off\|status` | 仅经典引擎（需执行桥）：实验性修改报告的 GLES 版本为 3.2。详见[报告 GLES 3.2](instances.md#报告-gles-32)。 |
+| `ksu` | `modavd ksu <i> install\|uninstall [--purge --yes]\|status\|modules\|module install <zip>… [--no-reboot]\|module remove <id> [--no-reboot]` | 仅 Windows 经典引擎（API 34）。详见 [KernelSU](maintenance.md#kernelsu实验)。 |
+| `app-root` | `modavd app-root <i> on\|off\|auto\|status` | 仅 Windows 新引擎：管理是否允许向应用授予 root（`auto` 当前等同 `off`）。详见[应用 Root](instances.md#应用-root新引擎)。 |
+| `regional` | `modavd regional <i>` | 仅 Windows：分开显示配置值、宿主值与客体当前语言/时区。 |
+
+### 按键方案（`keymap`）
+
+```text
+modavd keymap version
+modavd keymap validate [--exchange]
+modavd keymap capabilities <i>
+modavd keymap get <i>
+modavd keymap save <i> --expect-revision N
+modavd keymap import <i> --expect-revision N [--vendor mumu|ldplayer ...] [--allow-partial]
+modavd keymap replace <i> --expect-revision N --profile ID
+modavd keymap undo-replace <i> --expect-revision N
+modavd keymap export <i> [--profile ID]
+modavd keymap sources [--vendor ID [--source-install ID [--source-index N]]]
+modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]
+```
+
+所有子命令输出 UTF-8 JSON；写入类操作从标准输入读取 JSON 并须配合 `--expect-revision` 防止并发覆盖。导入厂商方案还支持 `--source-install`、`--source-index`、`--source-file`、`--source-hash`、`--candidate-hash` 与 `--allow-partial`。
+
+### 从模拟器导入游戏
+
+| 命令 | 语法 | 说明 |
+| --- | --- | --- |
+| `game-sources` | `modavd game-sources [--target N]` | 列出本机 `mumu`、`ldplayer` 实例；指定新引擎目标实例 `--target N` 时一并列出本机经典 `modavd` 实例。 |
+| `game-apps` | `modavd game-apps <mumu\|ldplayer\|modavd> <source> [--target N]` | 按需启动源实例并列出第三方应用。 |
+| `game-files` | `modavd game-files <mumu\|ldplayer\|modavd> <source> <package> [path] [--target N]` | 浏览游戏公开数据目录。 |
+| `import-game` | `modavd import-game <mumu\|ldplayer\|modavd> <source> <target> <package> [--data PATH] [--overwrite]` | 导入 APK、OBB 及所选资源到已开机的目标实例。`--data` 仅用于 `mumu`/`ldplayer`（可重复）；`modavd` 源迁移整个目录。详见[导入游戏](manager.md#导入游戏)。 |
+
+## 磁盘管理
+
+> [!NOTE]
+> 以下磁盘命令仅适用于 Windows 实例。Apple Silicon macOS 和 Linux x64 的 Next 引擎未开放这些操作。
+
+| 命令 | 语法 | 说明 |
+| --- | --- | --- |
+| `disk info` | `modavd disk <i> info` | 查看逻辑大小与宿主占用。仅在关机且持有启动锁时运行只读 qcow2 检查，附带已分配与预计可回收空间；不修复镜像。 |
+| `disk trim` | `modavd disk <i> trim` | 在线触发一次 `FITRIM`。**成功仅表示请求已返回，不等待或确认客体完成回收**；旧模拟器不支持时返回退出码 `4`。 |
+| `disk compact` | `modavd disk <i> compact` | 整理已关机、无快照实例的数据盘。收益不足时跳过重写；校验通过后原子替换，原盘在替换成功前不动。支持 Windows NTFS/ReFS。契约见 [internal/emu/COMPACT.md](../../internal/emu/COMPACT.md)。 |
+| `disk reclaim` | `modavd disk <i> reclaim [--yes]` | 一键回收并整理。关机实例会先无头开机、回收、关机整理后保持关机；在线实例须加 `--yes` 允许关机并在完成后按原模式恢复。无 root 时仅执行整理。 |
+
+## 检查与诊断
+
+| 命令 | 语法 | 平台与说明 |
+| --- | --- | --- |
+| `check` | `modavd check [--memory M]` | 开机前检查（路径、组件、模拟器版本、硬件加速、Vulkan、磁盘）。不检查物理内存（`--memory` 仅保留兼容）；未通过也返回 `0`，请看 `ready`。Linux 将 Vulkan 标为未探测（非阻塞）。 |
+| `report-config` | `modavd report-config [--no-clipboard]` | 只读输出电脑配置与在线实例已装游戏并复制到剪贴板。支持 Windows 与 Apple Silicon macOS（Linux 暂不支持）。 |
+| `collect-info` | `modavd collect-info [--instance N]… [--out-dir D] [--stage-dir D] [--keep-stage] [--no-explorer] [--bugreport]` | 只读收集日志与配置并打包为 zip。支持 Windows 与 Apple Silicon macOS（`--bugreport` 仅限 Windows；Linux 暂不支持）。 |
+
+**`collect-info` 平台差异**：
+
+- **Windows**：默认输出到桌面并用资源管理器选中。收集模拟器、管理器、开机守护及私有 ADB 日志（末尾各 5 MB）、`%TEMP%\adb.log`（末尾 2 MB）、`netsh` 保留 TCP 端口、在线实例近 3 天 dropbox 崩溃/ANR（免 root，每台最多 40 条 / 2 MB / 30 秒）；`--bugreport` 另跑完整系统报告（慢，每台最多 5 分钟）。诊断实例的扩展预算见[诊断模式](manager.md#诊断模式)。
+- **Apple Silicon macOS**：收集硬件、macOS、HVF、Metal 和组件版本、白名单配置及最多 8 份模拟器日志（单份 ≤ 2 MiB、总文本 ≤ 20 MiB），自动脱敏常见凭据、路径与设备标识；不收集截图、系统转储或其他应用日志。
+- 中断取消（Ctrl+C）会删除未完成的 ZIP 并清理暂存目录（`--keep-stage` 会保留暂存目录）。
+
+## 组件与更新
+
+### `components`
+
+```text
+modavd components [status [--engine classic|next]]
+modavd components source [auto|googledownloads_cn|tencent|google]
+modavd components fetch [--engine next] [--accept-license]
+                        [--mirror ID] [--mirror-url URL] [--keep-downloads]
+                        [--connect-timeout S] [--stall-timeout S] [--manifest-timeout S]
+modavd components fetch --kernelsu
+modavd components import-playstore <文件或文件夹>…
+modavd components import-ksu <文件或文件夹>… [--lkm-sha256 SHA256]
+modavd components prune-legacy [--yes]
+```
+
+- **普通 Google 组件下载**：Windows 和 Apple Silicon macOS 原生构建使用 `fetch` 或 `fetch --engine next` 下载 adb 和 Android 17 Google Play 镜像。Linux 仅提供 `components status` 检查，需要[手动准备 SDK](linux.md#准备根目录和-sdk)。`import-playstore`、`import-ksu` 和 `prune-legacy` 仅用于 Windows。
+- **KernelSU 组件下载（`fetch --kernelsu`）**：仅用于 **Windows x64 Android 14（API 34）经典引擎**，**必须独立使用**，不能与 `--engine`、`--accept-license`、`--mirror`、`--mirror-url`、`--keep-downloads`、`--play-store` 等任何其他 `fetch` 选项组合（否则返回 `usage`，退出码 `2`）。Android 17（API 37）新引擎的 KernelSU 随 ModAVD 整包提供，不通过该命令下载。
+
+说明、平台差异、镜像规则与退出码见[补全 Google 组件](maintenance.md#补全-google-组件)、[Google Play 商店](maintenance.md#google-play-商店)与 [KernelSU](maintenance.md#kernelsu实验)。
+
+### `update`
+
+```text
+modavd update [status|check|prepare|install|recover]
+              [--source github|mirrorchyan] [--cdk-dpapi BASE64] [--automas-version V]
+              [--package ZIP --sha256 HEX]
+```
+
+`--after-pid`、`--reopen`、`--reopen-arg`、`--handoff-id` 仅供管理器内部交接 `install` 使用。详见[更新 ModAVD](maintenance.md#更新-modavd)。
+
+## 机读输出与状态契约
+
+### `--json` 信封与日志流
+
+- **stdout**：有且仅有一行 JSON：
+  - 成功：`{"ok":true,"data":…}`
+  - 失败：`{"ok":false,"error":{"code","message","advice","details"}}`（`advice` / `details` / `data` 为空时省略）
+- **stderr**：NDJSON 日志流，每行一个 `{"time","level","msg"}` 对象（`update`、`import-game` 等可能附带 `progress` 字段）。调用方须容忍未知键，切勿将 stderr 并入 stdout。
+- **协议版本**：`modavd version --json` 返回的 `protocol` 当前为 `2`（仅在删除命令/字段或改变含义时递增）。
+- **端口字段**：请直接读取 `list` / `check` 的 `port_base` 以及 `status` / `info` / `list` 的 `serial`、`adb_address`、`ports`，不要自行按 `20000 + 10 × i` 计算。
+
+### `error.details` 常见键
+
+`details` 为可选字符串映射（`map[string]string`），管理器 HTTP 响应和失败任务保留同一结构，MCP `isError` 文本末尾会追加一行 `error.details: {…}`。
+
+| 键 | 常见值与含义 |
+| --- | --- |
+| `reason` | 细分 `busy`：`running`、`locked`、`starting`、`stopping`、`window_mismatch`、`port_in_use`、`port_other_root`；细分 `start`/`create` 失败：`hypervisor_access_denied`（WHPX `hr=80070005`，通常由反作弊或安全软件阻止）；其他如 `installer_unsafe`、`gles32_no_bridge`、`no_bridge`、`playstore_files_missing`、`no_gsf_id`、`unknown_file`、`mismatch`、`incomplete`。 |
+| `lock` | 当 `reason=locked` 时指明锁类别：`start`、`stop`、`boot`、`bridge`、`create`、`guest`、`disk`、`metadata`、`config`。 |
+| `instance_status` / `qemu_running` | `start` 或 `create` 失败时的状态快照（`qemu_running` 为 `"true"` / `"false"` / `"unknown"`）。 |
+| `instance_exists` | `create` 失败后该编号是否存在残留文件或元数据（不代表归属本次创建，不可仅凭此自动删除）。 |
+| `boot_diag_dir` | 开机失败时保存客体现场的目录（`logs\mas_<i>-<时间>-bootfail\`，每台保留最新 3 个，限时 30 秒收集）。 |
+| `overlay_backup_dir` | 应用安装器离线恢复备份系统覆盖层的目录。 |
+
+### 开机状态（`online`）
+
+- 仅当 Android 启动完成**且**本次开机后设置（补丁、调优、输入法、首次初始化、`/sdcard` 可写检查）全部完成后，`status` 才变为 `online`；中间过程保持 `starting`，通过 `setup_step`（`boot`、`vulkan_fix`、`tune`、`ime`、`first_boot`、`sdcard`、`bridge`、`bridge-restart`）和 `setup_progress`（`0–100`）报告进度。
+- 等待开机后设置最长 `60` 秒：到期后状态转为 `online` 并继续后台完成，同时在 `setup_unfinished` 中标注未完成步骤。
+- 非 `modavd` 启动或启动命令被中途结束的模拟器，Android 开完即视为 `online`。
+- 执行桥重启阶段（`bridge-restart`）内，来自其他调用方的 `stop`（含 `--force`）返回 `busy`（`reason: starting`）。
+- Windows 带窗口开机时会通过内部子进程（`__bootoverlay`）在模拟器窗口上覆盖开机进度画面，直到达到 `online` 或超过 60 秒上限后自动恢复窗口交互。
+
+### 新建进度
+
+- `create` 在初始化期间将 `status` 与 `busy` 均置为 `creating`，`creation_progress` 为 `0–100`（按完成步骤计算）。此时常规 `start`/`set`/`delete`/`stop` 均报忙（退出码 `5`），需显式 `stop <i> --cancel-create` 中断。
+- 失败或中断后 `status` 为 `create_failed`，`creation_error` 与 `creation_log` 记录原因与日志；可通过 `create --resume N` 重试或 `delete N --yes` 删除。
+- `creation` 字段取值：`""`、`creating`、`failed`。
+
+## 退出码与错误码
+
+### 退出码
+
+| 退出码 | 含义 | 常见错误码（`error.code`） |
+| --- | --- | --- |
+| `0` | 成功 | — |
+| `1` | 内部错误 | `internal`、`metadata_unreadable`、`not_implemented` |
+| `2` | 用法或参数错误 / 未同意许可协议 | `usage`、`invalid_argument`、`license_declined` |
+| `3` | 实例不存在 / 应用未安装 | `not_found`、`app_not_installed` |
+| `4` | 根目录未就绪 / 检查未通过 / 不支持 | `not_ready`、`precheck_failed`、`unsupported` |
+| `5` | 实例忙 / 已存在 / 端口被占 | `busy`、`already_exists`、`port_conflict` |
+| `6` | 超时 | `timeout` |
+| `7` | 启动失败 / 应用启动失败 | `launch_failed`、`app_launch_failed` |
+| `8` | 已取消（Ctrl+C 或 MCP 取消） | `canceled` |
+| `9` | 下载/更新不可用、校验失败或代理不可达 | `update_unavailable`、`update_rejected`、`components_unavailable`、`components_rejected`、`proxy_unavailable` |
+| `10` | 宿主机内存不足 | `insufficient_memory` |
+
+**特殊退出码规则**：
+
+- `shell` 不带 `--json` 时返回客体命令自身的退出码。
+- `adb` 直接返回 `adb` 自身的退出码。
+- `start --launch` 与 `launch` 在应用未打开时信封仍为 `ok: true`，退出码为 `3` / `6` / `7`。
+- `bridge`、`playstore`、`gles32` 不带 `--json` 且最终状态与请求不符时返回 `1`。
+- `stop --all` 或批量 `create` / `delete` 部分失败时，退出码为首个失败项的退出码。

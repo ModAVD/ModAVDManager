@@ -24,6 +24,9 @@ func TestMain(m *testing.M) {
 		switch os.Args[1] {
 		case SpawnHelperArg:
 			os.Exit(SpawnHelperMain(os.Args[2:], os.Stdout))
+		case "__identity":
+			fmt.Println("ready")
+			fallthrough
 		case "__hold":
 			time.Sleep(15 * time.Second)
 			os.Exit(0)
@@ -89,10 +92,26 @@ func TestLinuxProcessIdentity(t *testing.T) {
 	if err := os.WriteFile(exe, b, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"__hold", "a b", "", "-avd", "mas_0", ""}
+	// The exec error pipe can close before /proc exposes the new image
+	// and argv. Wait for this fixture to enter its own TestMain before
+	// reading either. Keep all identity checks single-shot.
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	args := []string{"__identity", "a b", "", "-avd", "mas_0", ""}
 	start := time.Now()
-	p, err := StartDetached(exe, args, StartOptions{Env: []string{"ANDROID_AVD_HOME=one", "ANDROID_AVD_HOME=two", "UNRELATED=ignored"}})
+	p, err := StartDetached(exe, args, StartOptions{Output: writer, Env: []string{"ANDROID_AVD_HOME=one", "ANDROID_AVD_HOME=two", "UNRELATED=ignored"}})
+	writer.Close()
 	linuxFixture(t, p, err)
+	if err := reader.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var ready string
+	if _, err := fmt.Fscanln(reader, &ready); err != nil || ready != "ready" {
+		t.Fatalf("identity fixture did not start: %q, %v", ready, err)
+	}
 	if p.PPID != uint32(os.Getpid()) || p.Created == 0 || p.StartedAt().Before(start.Add(-2*time.Second)) || p.StartedAt().After(time.Now()) {
 		t.Fatalf("bad identity %+v", p)
 	}

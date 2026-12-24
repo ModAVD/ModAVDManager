@@ -166,8 +166,9 @@ type manager interface {
 	Info(ctx context.Context, i int) (*emu.InstanceInfo, error)
 	Regional(ctx context.Context, i int) (*emu.RegionalResult, error)
 	Create(ctx context.Context, req emu.CreateRequest) (*emu.InstanceInfo, error)
-	// FreeIndexes and CreateSpaceError are what create --count takes up front and checks before each instance.
+	// FreeIndexes and ReserveCreateIndexes select and reserve a batch up front; CreateSpaceError checks each member.
 	FreeIndexes(n int) ([]int, error)
+	ReserveCreateIndexes(context.Context, []int) ([]*emu.CreateReservation, error)
 	CreateSpaceError() error
 	Update(ctx context.Context, i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
 	Delete(ctx context.Context, i int) (*emu.DeleteResult, error)
@@ -175,6 +176,7 @@ type manager interface {
 	Start(ctx context.Context, i int, opt emu.StartOptions) (*emu.StartResult, error)
 	Stop(ctx context.Context, i int, opt emu.StopOptions) (*emu.StopResult, error)
 	Check(ctx context.Context, opt emu.CheckOptions) (*emu.CheckResult, error)
+	Detach(ctx context.Context, i int) (*emu.WindowResult, error)
 	SetWindowVisible(ctx context.Context, i int, visible bool) (*emu.WindowResult, error)
 	Shell(ctx context.Context, i int, command string, timeout time.Duration) (*emu.ShellResult, error)
 	AdbPassthrough(ctx context.Context, i int, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error)

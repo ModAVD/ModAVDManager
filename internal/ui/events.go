@@ -120,9 +120,31 @@ func (h *hub) requestRefresh() {
 	}
 }
 
+// hostMemory is the memory of this computer, for the page's status line; only where the system says it (Windows).
+type hostMemory struct {
+	Total     uint64 `json:"total_bytes"`
+	Available uint64 `json:"available_bytes"`
+}
+
+// instanceList is what the page gets: the list and the computer's memory at that moment.
+type instanceList struct {
+	*emu.ListResult
+	HostMemory *hostMemory `json:"host_memory,omitempty"`
+}
+
+var readHostMemory = emu.HostMemory // a variable for tests
+
+func withMemory(res *emu.ListResult) instanceList {
+	list := instanceList{ListResult: res}
+	if total, available := readHostMemory(); total > 0 {
+		list.HostMemory = &hostMemory{Total: total, Available: available}
+	}
+	return list
+}
+
 // storeList caches a fresh list and returns its JSON.
 func (h *hub) storeList(res *emu.ListResult) []byte {
-	data, err := json.Marshal(res)
+	data, err := json.Marshal(withMemory(res))
 	if err != nil {
 		return nil
 	}
@@ -147,6 +169,16 @@ func (h *hub) cachedListJSON(maxAge time.Duration) ([]byte, bool) {
 		return nil, false
 	}
 	return h.listRaw, true
+}
+
+// listWithin is the cached list when younger than maxAge, else nil.
+func (h *hub) listWithin(maxAge time.Duration) *emu.ListResult {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.list == nil || time.Since(h.listAt) > maxAge {
+		return nil
+	}
+	return h.list
 }
 
 // cachedInstance is instance i from a list younger than maxAge.
@@ -182,8 +214,8 @@ func (h *hub) pollErr(msg string) bool {
 	return true
 }
 
-// pollLoop lists the instances every pollEvery and on request, but only while some event stream is connected: a
-// list costs one adb call per running instance.
+// pollLoop lists the instances every pollEvery and on request, but only while some event stream is connected (the
+// page's, or a phone's): a list costs one adb call per running instance.
 func (s *server) pollLoop() {
 	t := time.NewTicker(s.pollEvery)
 	defer t.Stop()
@@ -194,7 +226,7 @@ func (s *server) pollLoop() {
 		case <-t.C:
 		case <-s.hub.refresh:
 		}
-		if s.hub.count() == 0 {
+		if s.hub.count() == 0 && !s.phone.Watching() {
 			continue
 		}
 		s.refreshInstances()
@@ -218,6 +250,7 @@ func (s *server) refreshInstances() {
 	}
 	if data := s.hub.storeList(res); data != nil {
 		s.hub.send("instances", data)
+		s.phone.Notify()
 	}
 	s.marks.kick()
 }

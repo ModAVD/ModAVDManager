@@ -12,9 +12,10 @@
 # What it does (measured 12-18 on the Android 37 Play image, new engine):
 #   - nothing when captive_portal_https_url is already set (the user's, or one
 #     an earlier boot saved);
-#   - waits for Android's first verdict on its internet network; validated
-#     means the stock probe works and nothing changes;
-#   - otherwise saves URL and reconnects that network once. NetworkMonitor reads
+#   - waits for Android's first verdict on its internet network, the Wi-Fi one
+#     when the guest has both that and mobile data; validated means the stock
+#     probe works and nothing changes;
+#   - otherwise saves URL and reconnects its networks once. NetworkMonitor reads
 #     the probe URL only when a network is created, so without the reconnect
 #     the stock URL keeps failing until the next boot;
 #   - when the network does not validate with URL either (no internet at all),
@@ -56,9 +57,20 @@ url=$2
 case $url in https://*) ;; *) exit 2 ;; esac
 WAIT=$(number_or "$MODAVD_NETPROBE_WAIT" 90)
 
+transport=
 current() { settings get global "$key" 2>/dev/null | tr -d '\r'; }
 
-agent() { dumpsys connectivity 2>/dev/null | tr -d '\r' | grep 'NetworkAgentInfo{' | grep 'INTERNET' | head -1; }
+agents() { dumpsys connectivity 2>/dev/null | tr -d '\r' | grep 'NetworkAgentInfo{' | grep 'INTERNET'; }
+
+# The network to judge. Wi-Fi is Android's default over mobile data. Once Wi-Fi was judged ($transport), mobile data
+# never stands in for it: it is still up while Wi-Fi reconnects.
+agent() {
+	all=$(agents)
+	case $all in
+	*Transports:\ WIFI*) echo "$all" | grep 'Transports: WIFI' | head -1 ;;
+	*) [ "$transport" = wifi ] || echo "$all" | head -1 ;;
+	esac
+}
 
 # The internet network: validated, failed (evaluated, not validated) or pending
 # (not up or not evaluated yet).
@@ -88,16 +100,17 @@ wait_verdict() {
 	echo "$s"
 }
 
+# Every network that is up, the one to judge last: the others keep failing the stock probe otherwise.
 reconnect() {
-	case $(agent) in
+	all=$(agents)
+	case $all in
 	*Transports:\ WIFI*) transport=wifi ;;
 	*) transport=cellular ;;
 	esac
-	if [ "$transport" = wifi ]; then
-		svc wifi disable && sleep 1 && svc wifi enable
-	else
-		svc data disable && sleep 1 && svc data enable
-	fi
+	case $transport$all in
+	cellular* | *Transports:\ CELLULAR*) svc data disable && sleep 1 && svc data enable || return 1 ;;
+	esac
+	[ "$transport" = cellular ] || { svc wifi disable && sleep 1 && svc wifi enable; }
 }
 
 [ "$(current)" = null ] || { say "unchanged: the guest has a probe URL"; exit 0; }

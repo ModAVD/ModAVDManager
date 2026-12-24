@@ -59,22 +59,32 @@ func GetPriorityClass(p Process) (uint32, error) {
 // errs.Unsupported error when this Windows has no such switch (no SetProcessInformation before Windows 8, the
 // information class rejected before Windows 10 1709).
 func DisableExecutionThrottling(p Process) error {
+	return setExecutionThrottling(p, processPowerThrottlingExecutionSpeed)
+}
+
+// ReleaseExecutionThrottling hands the execution speed of p back to Windows: an empty control mask, the state of a
+// process that never set it. It undoes DisableExecutionThrottling, also when p called it for itself, as the new
+// engine's qemu does at its start. Errors as there.
+func ReleaseExecutionThrottling(p Process) error { return setExecutionThrottling(p, 0) }
+
+// setExecutionThrottling writes p's PROCESS_POWER_THROTTLING_STATE with control as the control mask and an empty state
+// mask (never throttled where control says p decides).
+func setExecutionThrottling(p Process, control uint32) error {
 	if procSetProcessInformation.Find() != nil {
 		return errs.New(errs.Unsupported, "这个 Windows 版本没有 SetProcessInformation")
 	}
-	h, err := p.openRunning(processSetInformation, "关闭进程节流")
+	h, err := p.openRunning(processSetInformation, "设置进程节流")
 	if err != nil {
 		return err
 	}
 	defer syscall.CloseHandle(h)
-	st := powerThrottlingState{Version: processPowerThrottlingCurrentVersion,
-		ControlMask: processPowerThrottlingExecutionSpeed, StateMask: 0}
+	st := powerThrottlingState{Version: processPowerThrottlingCurrentVersion, ControlMask: control, StateMask: 0}
 	if r, err := call(procSetProcessInformation, uintptr(h), processPowerThrottling, uintptr(unsafe.Pointer(&st)),
 		unsafe.Sizeof(st)); r == 0 {
 		if throttlingUnsupported(err) {
-			return errs.Wrap(errs.Unsupported, err, "这个 Windows 版本不支持关闭进程节流: "+err.Error())
+			return errs.Wrap(errs.Unsupported, err, "这个 Windows 版本不支持设置进程节流: "+err.Error())
 		}
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("关闭%s的进程节流失败: %v", p.label(), err))
+		return errs.Wrap(errs.Internal, err, fmt.Sprintf("设置%s的进程节流失败: %v", p.label(), err))
 	}
 	return nil
 }

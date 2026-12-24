@@ -31,6 +31,7 @@ type backend interface {
 	FreeIndex() (int, error)
 	// FreeIndexes are the indexes a batch create takes; CreateSpaceError its disk check before each instance.
 	FreeIndexes(n int) ([]int, error)
+	ReserveCreateIndexes(context.Context, []int) ([]*emu.CreateReservation, error)
 	CreateSpaceError() error
 	DeviceOptions(ctx context.Context, i int) (*emu.DeviceOptions, error)
 	Update(ctx context.Context, i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
@@ -39,6 +40,8 @@ type backend interface {
 	// Clone copies a stopped instance into a new one (modavd clone): minutes for a large data disk, so a job.
 	Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error)
 	Start(ctx context.Context, i int, opt emu.StartOptions) (*emu.StartResult, error)
+	// LaunchApp opens an app on an instance that runs (`modavd launch`) and changes nothing else about it.
+	LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error)
 	RestoreBridge(ctx context.Context, i int) (*emu.StartResult, error)
 	Stop(ctx context.Context, i int, opt emu.StopOptions) (*emu.StopResult, error)
 	CheckBridgeRestart(i int) error
@@ -46,6 +49,9 @@ type backend interface {
 	StopTargets(ctx context.Context) ([]int, error)
 	Check(ctx context.Context, opt emu.CheckOptions) (*emu.CheckResult, error)
 	Shell(ctx context.Context, i int, command string, timeout time.Duration) (*emu.ShellResult, error)
+	// TypeText puts text into the focused field of a new engine's instance without a window (for a phone); the error's
+	// details[Reason] is emu.TypeNoField or emu.TypeInUse when that is why it could not.
+	TypeText(ctx context.Context, i int, text string) error
 	InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error)
 	// DiskDetails reports the data disk's sizes and sparse attribute of one instance (the overlay and the new
 	// engine's backing), read on demand by the instance page; the list poll never calls it. It reads only the qcow2
@@ -90,6 +96,8 @@ type backend interface {
 	ToggleBossKey(ctx context.Context, key string) (*emu.BossKeyToggle, error)
 	ShowHiddenWindows(ctx context.Context) ([]int, error)
 	ArrangeWindows(ctx context.Context) (int, error)
+	// RaiseWindow brings an instance's emulator window to the front; a running headless instance of the new engine gets one.
+	RaiseWindow(ctx context.Context, i int) (*emu.WindowResult, error)
 }
 
 // managerBackend adapts *emu.Manager.

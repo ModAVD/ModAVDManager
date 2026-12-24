@@ -146,6 +146,7 @@ type Status struct {
 	CheckError             string   `json:"check_error"`
 	LatestVersion          string   `json:"latest_version"` // vX.Y.Z of the latest release, "" when not asked
 	LatestSource           string   `json:"latest_source"`
+	LatestSize             int64    `json:"latest_size"` // bytes of the latest release's package, 0 when not known
 	UpdateAvailable        bool     `json:"update_available"`
 	RequiredAutoMAS        string   `json:"required_automas"` // the latest release's min_automas, "" when none
 	UpdaterUpgradeRequired bool     `json:"updater_upgrade_required,omitempty"`
@@ -241,8 +242,8 @@ func (u *Updater) Check(ctx context.Context) (*Status, error) {
 }
 
 func (u *Updater) fillLatest(st *Status, r *release) {
-	st.Checked, st.LatestVersion, st.LatestSource, st.RequiredAutoMAS, st.ReleaseURL =
-		true, r.version.String(), r.source, r.minAutoMAS, r.pageURL
+	st.Checked, st.LatestVersion, st.LatestSource, st.LatestSize, st.RequiredAutoMAS, st.ReleaseURL =
+		true, r.version.String(), r.source, r.size, r.minAutoMAS, r.pageURL
 	st.RequiredUpdater, st.NextOnly = r.minUpdater, r.nextOnly
 	u.saveLatestNotes(r)
 	local, ok := LocalVersion(u.Root)
@@ -636,13 +637,15 @@ func versionLess(a, b string) bool {
 	return false
 }
 
+var diskFree = host.DiskFree // tests replace it
+
 func (u *Updater) checkSpace() error { return u.checkSpaceExtra(0) }
 
 func (u *Updater) checkSpaceExtra(extra int64) error {
 	if u.nativeUpdates() {
 		return u.nativeCheckSpace()
 	}
-	free, err := host.DiskFree(u.Root.Dir)
+	free, err := diskFree(u.Root.Dir)
 	if err != nil || free >= uint64(minFreeBytes+extra) {
 		return nil
 	}
@@ -654,7 +657,7 @@ func (u *Updater) checkSpaceExtra(extra int64) error {
 }
 
 func (u *Updater) checkCopyDiskSpace(extra int64) error {
-	free, err := host.DiskFree(u.Root.Dir)
+	free, err := diskFree(u.Root.Dir)
 	if err == nil && free < uint64(extra+(8<<20)) {
 		return errs.Newf(errs.PrecheckFailed, "%s 剩余空间不足，保留经典引擎还需约 %.0f MB，请先清理", filepath.VolumeName(u.Root.Dir), float64(extra)/(1<<20))
 	}
