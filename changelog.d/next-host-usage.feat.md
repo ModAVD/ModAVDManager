@@ -1,2 +1,2 @@
-Android 17 实例的问题包能看出当时是哪些程序在占用电脑的 CPU 和内存
-Problem reports for Android 17 instances now show which programs were using the computer's CPU and memory
+Android 17 实例的问题包能看出当时电脑内存够不够、哪些程序占 CPU 最多
+Problem reports for Android 17 instances now show host memory pressure and the top CPU users
