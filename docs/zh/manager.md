@@ -192,6 +192,8 @@ Windows 使用 `ModAVD.exe`，macOS 使用 `ModAVD`，Linux 使用 `modavd-gui`�
 - **崩溃转储归档**：每次开机前在后台把上次扫描以来的 ModAVD 崩溃转储复制到 `logs\mas_<i>-crashdumps\`，不阻塞开机。由于共享 crashpad 库无法精确区分实例归属，归档可能包含其他实例的新转储。
 - **问题包收集范围**：`collect-info` 对每台诊断实例收取最新 30 份模拟器日志和 logcat（连同归档转储共用独立 1 GiB 预算），失败现场另限 300 MiB；在线诊断实例还会额外收集全部 logcat 缓冲区、`dmesg`、`meminfo` 和 `activity processes`。详见[检查与诊断](cli.md#检查与诊断)。
 
+如果随包 Digitalis 组件的清单含版本号和补丁数，问题包的 `summary.txt` 会在「模拟器版本」中列出这两项。要看某台 Windows 新引擎 Play 实例上次冷启动实际使用的转译层，请查该实例的记录。
+
 ### 关闭诊断模式
 
 执行 `modavd set <i> --diagnostics off` 或在设置中关闭时：
