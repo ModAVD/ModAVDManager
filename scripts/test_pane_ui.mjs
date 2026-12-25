@@ -355,11 +355,46 @@ test('Android 17: its rows, in this order', async () => {
   await show(next(0));
   openPane({ id: 0 });
   await settle();
-  assert.deepEqual(host.querySelector('.quick').children.map((x) => x.textContent), ['应用', '导入游戏', '日志', '打开文件夹']);
+  assert.deepEqual(host.querySelector('.quick').children.map((x) => x.textContent), ['应用', '导入游戏', '日志', '文件夹']);
   assert.deepEqual(groups(), ['卡片大小', '性能', '显示', '声音', '运行', '更多', '系统']);
   assert.deepEqual(names(), [...PERF, '保持应用运行', '智能优化内存', '显示帧率', '诊断模式', '按键映射', '应用代理', '存储空间', '老板键', '机型', '复制实例', 'ARM64 转译层', '应用 root 权限', '实例信息']);
   const value = (name) => line(name).querySelector('.line-value').textContent;
   assert.deepEqual(['按键映射', '应用代理', '存储空间', '老板键', '机型', '复制实例', '应用 root 权限', '实例信息'].map(value), ['基建', '已关闭', '已占用 23 GB', 'Ctrl+Alt+Shift+0', '系统默认', '', '已关闭', '']);
+});
+
+test('后台运行 and 打开窗口: the window of an Android 17 instance goes and comes back while it runs', async () => {
+  await show(next(0), inst(1, ON));
+  S.list.arrange_windows_supported = true;
+  const row = () => quickRows(S.list.instances[0]).find((x) => x.key === 'window');
+  assert.equal(row(), undefined, 'it is off');
+  await change(0, ON);
+  openPane({ id: 0 });
+  await settle();
+  server.sent.length = 0;
+  assert.equal(button('后台运行').title, T.stage.winOffWhy);
+  fire(button('后台运行'), 'click');
+  fire(button('后台运行'), 'click');
+  await settle();
+  assert.deepEqual(server.sent.map(([method, path]) => [method, path]), [['DELETE', '/api/instances/0/window']], 'a double click is one');
+  assert.equal(isOff(button('后台运行')), true, 'and takes none for a moment');
+  for (const x of timers.filter((x) => x.ms === 800)) x.fn();
+  await settle();
+  await change(0, { window: false });
+  assert.deepEqual([button('后台运行'), button('打开窗口').title], [undefined, T.stage.winOnWhy]);
+  await click(button('打开窗口'));
+  assert.deepEqual(server.sent.at(-1).slice(0, 2), ['POST', '/api/instances/0/window']);
+  job(0, 'clone');
+  assert.deepEqual([row().disabled, row().title], [true, T.menu.taken]);
+  S.jobs.clear();
+  for (const x of timers.filter((x) => x.ms === 800)) x.fn();
+  await settle();
+  assert.equal(row().disabled, false);
+  await change(0, { busy: 'stopping' }); // shut down from the command line: no task here
+  assert.deepEqual([row().disabled, row().title], [true, T.menu.taken]);
+  await change(0, { busy: '' });
+  assert.ok(!quickRows(S.list.instances[1]).some((x) => x.key === 'window'), 'Android 14 cannot');
+  S.list.arrange_windows_supported = false;
+  assert.equal(row(), undefined, 'only on Windows');
 });
 
 test('Android 14: KernelSU, Play Store and OpenGL ES instead of what only the new one has', async () => {

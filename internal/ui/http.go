@@ -77,6 +77,7 @@ func (s *server) routes() {
 	m.HandleFunc("GET /api/instances/{i}/screenshot", s.handleScreenshot)
 	m.HandleFunc("POST /api/instances/{i}/screenshot", s.handleSaveScreenshot)
 	m.HandleFunc("POST /api/instances/{i}/window", s.handleRaiseWindow)
+	m.HandleFunc("DELETE /api/instances/{i}/window", s.handleDetachWindow)
 	m.HandleFunc("GET /api/instances/{i}/log", s.handleLog)
 	m.HandleFunc("GET /api/instances/{i}/proxy", s.handleProxyGet)
 	m.HandleFunc("GET /api/instances/{i}/keymap", s.handleKeymapGet)

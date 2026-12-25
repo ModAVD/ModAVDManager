@@ -1599,6 +1599,12 @@ async function handle(url, init) {
     emit('instances', list());
     return json({});
   }
+  if (act === 'window' && method === 'DELETE') {
+    if (inst.status !== 'online') return errResp('busy', `ModAVD 实例 ${i} 没有开机`);
+    inst.window = false;
+    emit('instances', list());
+    return json({});
+  }
   if (act === 'import-game') {
     if (inst.status !== 'online') return errResp('not_ready', '请先启动目标 ModAVD 实例');
     if (busyJob) return errResp('busy', `实例 ${i} 正在做别的事`, '等它做完再试');
