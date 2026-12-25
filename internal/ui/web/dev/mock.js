@@ -1577,12 +1577,12 @@ async function handle(url, init) {
   }
   if (act === 'input') {
     if (inst.status !== 'online') return errResp('busy', `ModAVD 实例 ${i} 没有开机`);
-    if (body.type === 'tap') {
-      inst._.tap = { x: body.x, y: body.y, t: now() };
+    if (body.type === 'tap' || body.type === 'swipe') {
+      inst._.tap = { x: body.type === 'swipe' ? body.to_x : body.x, y: body.type === 'swipe' ? body.to_y : body.y, t: now() };
       if (inst._.mode !== 'game') inst._.mode = 'game';
     } else if (body.type === 'key') {
       inst._.mode = body.key === 'home' ? 'home' : body.key === 'recents' ? 'recents' : 'game';
-    } else return errResp('usage', 'type 只能是 tap 或 key');
+    } else return errResp('usage', 'type 只能是 tap、swipe 或 key');
     return json({});
   }
   if (act === 'screenshot') {

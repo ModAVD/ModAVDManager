@@ -12,6 +12,7 @@ import { S } from './store.js';
 import { displayTap, paintFrame } from './display.js';
 
 const FPS = 15;
+const SLOP = 10; // a move of this many CSS pixels is a swipe, as on the phone
 const FPS_ASIDE = 5; // the window is not the one being used
 const TIMEOUT_MS = 8000;
 
@@ -34,7 +35,7 @@ async function readFrame(res, room) {
   return room;
 }
 
-// livePicture(i, changed): {el, state, run(on), retry(), press(e), tap(e, waiting), close()}. changed() is called when state is another one:
+// livePicture(i, changed): {el, state, run(on), retry(), press(e), move(e), release(e, waiting), cancel(e), close()}. changed() is called when state is another one:
 // {drawn: a picture of now is in el, fails: how often in a row it could not be read, error: why, width, height: the
 // screen's, in its own pixels}. Turned off, el is hidden and keeps the last picture.
 export function livePicture(i, changed) {
@@ -176,27 +177,36 @@ export function livePicture(i, changed) {
       set({ fails: 0, error: null });
       schedule(0);
     },
-    // where in the screen's own pixels a click was, as POST input takes it; null beside the picture. The size is that of
-    // the frame: the configuration may describe the next boot already.
+    // Keep both ends in the pixels of the picture the user touched, not the next-boot configuration.
     press(e) {
+      if (e.button !== 0 || e.isPrimary === false) return false;
       pressed = null;
-      if (!raw || !state.drawn || e.button !== 0) return;
+      if (!state.drawn) return false;
       const box = el.getBoundingClientRect();
-      if (displayTap(box, state.width, state.height, e.clientX, e.clientY)) pressed = { layout, box };
+      const { width, height } = state;
+      const from = displayTap(box, width, height, e.clientX, e.clientY);
+      if (!from) return false;
+      pressed = { id: e.pointerId, layout, box, width, height, from, x: e.clientX, y: e.clientY, at: e.timeStamp, moved: 0 };
+      return true;
     },
-    tap(e, waiting) {
+    move(e) {
+      if (pressed && pressed.id === e.pointerId) pressed.moved = Math.max(pressed.moved, Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y));
+    },
+    release(e, waiting) {
       const down = pressed;
+      if (!down || down.id !== e.pointerId) return null;
       pressed = null;
-      if (!state.drawn || (raw && (!down || down.layout !== layout))) return null;
+      if (!state.drawn || (raw && down.layout !== layout) || state.width !== down.width || state.height !== down.height) return null;
       const box = el.getBoundingClientRect();
-      if (raw && ['left', 'top', 'width', 'height'].some((key) => box[key] !== down.box[key])) return null;
-      const tap = displayTap(box, state.width, state.height, e.clientX, e.clientY);
-      if (tap && raw && !layout) {
-        waiting?.();
-        return null;
-      }
-      return tap && raw ? { ...tap, layout } : tap;
+      if (['left', 'top', 'width', 'height'].some((key) => box[key] !== down.box[key])) return null;
+      const swipe = Math.max(down.moved, Math.hypot(e.clientX - down.x, e.clientY - down.y)) >= SLOP;
+      const to = displayTap(box, down.width, down.height, e.clientX, e.clientY, swipe);
+      if (!to) return null;
+      if (raw && !layout) { waiting?.(); return null; }
+      const point = swipe ? { ...down.from, type: 'swipe', to_x: to.x, to_y: to.y, ms: Math.round(Math.max(60, Math.min(3000, e.timeStamp - down.at))) } : to;
+      return raw ? { ...point, layout } : point;
     },
+    cancel(e) { if (pressed?.id === e.pointerId) pressed = null; },
     close() {
       this.run(false);
       el.remove();

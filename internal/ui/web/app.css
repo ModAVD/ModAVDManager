@@ -637,7 +637,7 @@ html.kbd .deck-app:focus-visible { outline: 2px solid var(--coral); outline-offs
 [data-size="F"] { z-index: 1; box-shadow: var(--shadow-2); transition: left .25s var(--ease), top .25s var(--ease), width .25s var(--ease), height .25s var(--ease), box-shadow var(--t); }
 .live { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; background: var(--screen); -webkit-user-drag: none; }
 :is([data-size="F"], [data-size="T"]) .peek { display: none; }
-[data-size="F"] .screen[role="group"] { cursor: crosshair; }
+[data-size="F"] .screen[role="group"] { cursor: crosshair; touch-action: none; }
 [data-size="F"] .card-meta { min-width: 0; }
 .ripple {
   position: absolute; z-index: 2; width: 40px; height: 40px; margin: -20px 0 0 -20px; border: 2px solid rgba(253, 239, 220, .95); border-radius: 50%;

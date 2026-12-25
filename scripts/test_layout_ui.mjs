@@ -1063,9 +1063,11 @@ test('a tap and the icons: what is sent, and what is said', async () => {
   fire(card(0).screen, 'click', { clientX: 740, clientY: 66 });
   assert.deepEqual(posts(), [], 'there is no picture yet');
   await picture(1280, 512);
+  later();
   store.sent.length = 0;
-  fire(card(0).screen, 'pointerdown', { button: 0, clientX: 740, clientY: 66 });
-  fire(card(0).screen, 'click', { clientX: 740, clientY: 66 });
+  fire(card(0).screen, 'pointerdown', { button: 0, clientX: 740, clientY: 66, timeStamp: 100 });
+  fire(card(0).screen, 'pointerup', { clientX: 740, clientY: 66, timeStamp: 150 });
+  fire(card(0).screen, 'click', { clientX: 740, clientY: 66, detail: 1 });
   const ripple = card(0).screen.querySelector('.ripple');
   assert.deepEqual([ripple.style.left, ripple.style.top], ['40px', '16px']);
   fire(card(0).screen, 'keydown', { key: 'Enter' });
@@ -1132,4 +1134,47 @@ test('the settings of an instance are opened and the cards make room: its card i
   beside = 0;
   resized();
   assert.equal(desk.scrollTop, 0);
+});
+
+test('a drag on the enlarged live preview sends one swipe, not a tap at the release point', async () => {
+  show(on(0));
+  zoomIn(0);
+  await picture(1280, 512);
+  later(); // a real gesture after the zoom transition
+  store.sent.length = 0;
+  const screen = card(0).screen;
+  fire(screen, 'pointerdown', { clientX: 720, clientY: 58, timeStamp: 100 });
+  fire(screen, 'pointermove', { clientX: 740, clientY: 66, timeStamp: 190, buttons: 1 });
+  fire(screen, 'pointerup', { clientX: 760, clientY: 74, timeStamp: 280 });
+  fire(screen, 'click', { clientX: 760, clientY: 74, detail: 1 });
+  assert.deepEqual(posts(), [['POST', '0/input', { type: 'swipe', x: 320, y: 128, to_x: 959, to_y: 383, ms: 180, layout: 'preview' }]]);
+});
+
+
+test('cancellation and a card that stops during a preview gesture do not turn it into a click', async () => {
+  show(on(0));
+  zoomIn(0);
+  await picture(1280, 512);
+  const screen = card(0).screen;
+  const start = () => fire(screen, 'pointerdown', { clientX: 720, clientY: 58, timeStamp: 100 });
+  const end = () => {
+    fire(screen, 'pointerup', { clientX: 760, clientY: 74, timeStamp: 280 });
+    fire(screen, 'click', { clientX: 760, clientY: 74, detail: 1 });
+  };
+  store.sent.length = 0;
+  start(); end(); // the zoom transition is still quiet
+  assert.deepEqual(posts(), []);
+  later();
+  start();
+  fire(screen, 'pointercancel');
+  end();
+  assert.deepEqual(posts(), []);
+  start();
+  assert.equal(screen.captured, 1);
+  show(inst(0)); // the very same screen control is now a start button
+  end();
+  assert.deepEqual(posts(), []);
+  start();
+  fire(screen, 'click', { detail: 1 }); // an actual later click on the offline card still starts it
+  assert.equal(posts().at(-1)[1], '0/start');
 });

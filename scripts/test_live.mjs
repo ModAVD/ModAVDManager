@@ -197,7 +197,7 @@ test('a tap: the pixel of the screen it was on, whatever size the picture has; b
   const live = open();
   const at = (clientX, clientY) => {
     live.press({ button: 0, clientX, clientY });
-    return live.tap({ clientX, clientY });
+    return live.release({ clientX, clientY });
   };
   assert.equal(at(260, 140), null, 'no picture yet');
   live.run(true);
@@ -220,17 +220,17 @@ test('an unknown orientation can show a placeholder, but cannot send a click', a
   let notices = 0;
   const waiting = () => notices++;
   live.press({ button: 0, clientX: 5, clientY: 4 });
-  assert.equal(live.tap({ clientX: 5, clientY: 4 }, waiting), null);
+  assert.equal(live.release({ clientX: 5, clientY: 4 }, waiting), null);
   assert.equal(notices, 0);
   live.press({ button: 0, clientX: 260, clientY: 140 });
-  assert.equal(live.tap({ clientX: 260, clientY: 140 }, waiting), null);
+  assert.equal(live.release({ clientX: 260, clientY: 140 }, waiting), null);
   assert.equal(notices, 1);
   await next(frame('observed'));
   live.press({ button: 0, clientX: 260, clientY: 140 });
-  assert.equal(live.tap({ clientX: 260, clientY: 140 }).layout, 'current');
+  assert.equal(live.release({ clientX: 260, clientY: 140 }).layout, 'current');
 });
 
-test('a turn or a resize between pointerdown and click cancels the tap', async () => {
+test('a turn or a resize between pointerdown and release cancels the gesture', async () => {
   const live = open();
   live.run(true);
   await next(frame('first'));
@@ -239,11 +239,11 @@ test('a turn or a resize between pointerdown and click cancels the tap', async (
   const other = frame('second', 180);
   other.headers.set('X-Shot-Layout', 'after-turn');
   await next(other);
-  assert.equal(live.tap(point), null);
+  assert.equal(live.release(point), null);
   live.press(point);
   const box = live.el.getBoundingClientRect();
   live.el.getBoundingClientRect = () => ({ ...box, left: box.left + 5 });
-  assert.equal(live.tap(point), null);
+  assert.equal(live.release(point), null);
 });
 
 test('where there is no shared memory: PNGs, twice a second, each released when the next is there', async () => {
@@ -260,4 +260,40 @@ test('where there is no shared memory: PNGs, twice a second, each released when 
   live.close();
   assert.deepEqual(urls, ['+a', '+b', '-blob:a', '+bad', '-blob:bad', '-blob:b']);
   assert.equal(live.el.gone, true);
+});
+
+
+test('a swipe uses the contained portrait picture, clamps its end to the edge and follows only its pointer', async () => {
+  const live = open(); live.run(true); await next(frame('portrait'));
+  Object.assign(live.state, { width: 720, height: 1280 });
+  const point = (x, y, timeStamp = 0, pointerId = 1) => ({ button: 0, isPrimary: true, pointerId, clientX: x, clientY: y, timeStamp });
+  assert.equal(live.press(point(100, 140)), false, 'cannot start in the letterbox');
+  assert.equal(live.press(point(260, 95, 100)), true);
+  live.move(point(260, 180, 180, 2));
+  assert.equal(live.release(point(260, 180, 200, 2)), null, 'another pointer cannot finish this gesture');
+  live.move(point(260, 180, 200));
+  assert.deepEqual(live.release(point(260, 260, 300)), { type: 'swipe', x: 360, y: 320, to_x: 360, to_y: 1279, ms: 200, layout: 'current' });
+  assert.equal(live.release(point(260, 260, 301)), null, 'one gesture sends once');
+  live.press(point(260, 140, 300));
+  live.move(point(310, 200, 350));
+  live.cancel(point(310, 200, 351));
+  assert.equal(live.release(point(310, 200, 400)), null);
+  live.press(point(260, 140, 500));
+  live.move(point(260, 180, 550));
+  const turned = frame('turn', 180); turned.headers.set('X-Shot-Layout', 'new-layout');
+  await next(turned);
+  assert.equal(live.release(point(260, 190, 600)), null, 'no stale-layout swipe');
+});
+
+test('the PNG preview can also swipe without a raw layout token', async () => {
+  S.info = { live_screenshots: false };
+  const live = open(); live.run(true);
+  await next({ ok: true, status: 200, headers: new Headers(), blob: async () => 'preview' });
+  const start = { button: 0, pointerId: 1, clientX: 260, clientY: 95, timeStamp: 100 };
+  const end = { ...start, clientY: 185, timeStamp: 200 };
+  assert.equal(live.press(start), true);
+  assert.deepEqual(live.release(end), { type: 'swipe', x: 360, y: 320, to_x: 360, to_y: 959, ms: 100 });
+  live.press(start);
+  assert.deepEqual(live.release({ ...start, timeStamp: 150 }), { type: 'tap', x: 360, y: 320 });
+  live.close();
 });

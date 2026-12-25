@@ -754,18 +754,21 @@ func TestLivePreviewRejectsOldLayout(t *testing.T) {
 		t.Fatal("no layout")
 	}
 	body := fmt.Sprintf(`{"type":"tap","x":2,"y":3,"layout":%q}`, layout)
+	swipe := fmt.Sprintf(`{"type":"swipe","x":2,"y":3,"to_x":3,"to_y":1,"ms":180,"layout":%q}`, layout)
 	number.Add(1)
 	same, newID := snap(id)
 	if same != layout || newID == id {
 		t.Fatalf("ordinary frame changed layout or reused id: %s %s", same, newID)
 	}
 	expect(t, h.do("POST", "/api/instances/3/input", body), 200, nil)
+	expect(t, h.do("POST", "/api/instances/3/input", swipe), 200, nil)
 	h.s.shots.mu.Lock()
 	e.rotation.angle, e.rotation.known = rotationPending, false
 	e.invalidateShotRotation()
 	h.s.shots.mu.Unlock()
 	expect(t, h.do("GET", "/api/instances/3/screenshot?format=rgba&after="+newID, nil), 204, nil)
 	expectError(t, h.do("POST", "/api/instances/3/input", body), 409, errs.Busy)
+	expectError(t, h.do("POST", "/api/instances/3/input", swipe), 409, errs.Busy)
 	h.s.shots.mu.Lock()
 	e.rotation.known = true
 	e.rotation.angle = rotation180
@@ -774,14 +777,15 @@ func TestLivePreviewRejectsOldLayout(t *testing.T) {
 	e.invalidateShotRotation()
 	h.s.shots.mu.Unlock()
 	expectError(t, h.do("POST", "/api/instances/3/input", body), 409, errs.Busy)
+	expectError(t, h.do("POST", "/api/instances/3/input", swipe), 409, errs.Busy)
 	newLayout, after := snap(newID)
 	if newLayout == layout || after == newID {
 		t.Fatal("an old picture survived the round trip")
 	}
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
-	if !slices.Equal(h.f.shells, []string{"input tap 2 3"}) {
-		t.Fatalf("stale tap escaped: %v", h.f.shells)
+	if !slices.Equal(h.f.shells, []string{"input tap 2 3", "input swipe 2 3 3 1 180"}) {
+		t.Fatalf("stale gesture escaped: %v", h.f.shells)
 	}
 }
 

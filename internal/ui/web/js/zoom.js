@@ -15,7 +15,7 @@ const QUIET_MS = 400;
 
 let host = null;
 let at = null; // the number of the large one
-let on = null; // what its card has besides: {c, live, keys, needs (the icons that need a picture), win}
+let on = null; // what its card has besides: {c, live, keys, needs (the icons that need a picture), win, listeners}
 let first = null; // the one that was made large first
 let top = 0; // where the desk was scrolled to then
 let quiet = 0;
@@ -141,18 +141,34 @@ export function dress(c) {
   const win = key('window', T.act.win, once(A.showWindow));
   const keys = h('div', { class: 'card-keys' }, needs, win);
   c.screen.insertBefore(live.el, c.sun);
-  c.screen.addEventListener('pointerdown', live.press);
+  const listeners = {
+    pointerdown(e) {
+      if (c.acts.screen !== 'tap' || performance.now() < quiet || !live.press(e)) return;
+      c.previewPress = true; // its click must not become a card action if the screen state changes during the gesture
+      c.screen.setPointerCapture(e.pointerId);
+    },
+    pointermove: live.move,
+    pointerup(e) {
+      const point = live.release(e, () => toast({ tone: 'info', title: T.stage.waitingRotation }));
+      if (!point || c.acts.screen !== 'tap') return;
+      if (point.type === 'tap') ripple(c.screen, e);
+      A.input(c.i, point);
+    },
+    pointercancel: live.cancel,
+    lostpointercapture: live.cancel,
+  };
+  for (const [type, fn] of Object.entries(listeners)) c.screen.addEventListener(type, fn);
   c.foot.insertBefore(keys, c.power.parentNode);
   c.live = live;
-  on = { c, live, keys, needs, win };
+  on = { c, live, keys, needs, win, listeners };
 }
 
 // undress: the last picture stays until the card has one of its own again (dropStill)
 export function undress() {
   if (!on) return;
-  const { c, live, keys } = on;
+  const { c, live, keys, listeners } = on;
   const { drawn } = live.state;
-  c.screen.removeEventListener('pointerdown', live.press);
+  for (const [type, fn] of Object.entries(listeners)) c.screen.removeEventListener(type, fn);
   live.run(false);
   keys.remove();
   on = c.live = null;
@@ -180,16 +196,12 @@ export function refresh(inst, showing) {
   win.hidden = !S.list?.arrange_windows_supported || (inst.window === false && inst.engine !== 'next');
 }
 
-// a click on its picture
-export function tap(e) {
-  const point = on?.live.tap(e, () => toast({ tone: 'info', title: T.stage.waitingRotation }));
-  if (!point) return;
-  const { screen } = on.c;
+// feedback for a tap on its picture; a swipe is sent once when the pointer is lifted.
+function ripple(screen, e) {
   const box = screen.getBoundingClientRect();
   const ripple = h('span', { class: 'ripple', 'aria-hidden': 'true' });
   ripple.style.left = e.clientX - box.left + 'px';
   ripple.style.top = e.clientY - box.top + 'px';
   screen.append(ripple);
   setTimeout(() => ripple.remove(), 600);
-  A.input(on.c.i, point);
 }

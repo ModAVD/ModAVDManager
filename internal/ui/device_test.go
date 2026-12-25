@@ -429,3 +429,31 @@ func TestInputUsesLiveDisplayAfterPresetChange(t *testing.T) {
 		})
 	}
 }
+
+func TestPreviewSwipe(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.put(3, emu.StatusOnline)
+	setFrameSize(h.s, 1280, 720)
+	const path = "/api/instances/3/input"
+	for _, body := range []string{
+		`{"type":"swipe","x":320,"y":180,"to_x":960,"to_y":540,"ms":180}`,
+		`{"type":"swipe","x":0,"y":0,"to_x":1279.6,"to_y":719.2,"ms":999999}`,
+	} {
+		expect(t, h.do("POST", path, body), 200, nil)
+	}
+	for _, body := range []string{
+		`{"type":"swipe","x":320,"y":180,"to_x":960,"ms":180}`,
+		`{"type":"swipe","x":320,"y":180,"to_x":960,"to_y":540,"ms":0}`,
+		`{"type":"swipe","x":1280,"y":0,"to_x":960,"to_y":540,"ms":180}`,
+		`{"type":"swipe","x":0,"y":0,"to_x":-1,"to_y":540,"ms":180}`,
+		`{"type":"swipe","x":0,"y":0,"to_x":960,"to_y":720,"ms":180}`,
+	} {
+		expectError(t, h.do("POST", path, body), 400, errs.InvalidArgument)
+	}
+	expectError(t, h.do("POST", "/api/instances/4/input", `{"type":"swipe","x":0,"y":0,"to_x":1,"to_y":1,"ms":100}`), 409, errs.Busy)
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if len(h.f.shells) != 2 || h.f.shells[0] != "input swipe 320 180 960 540 180" || h.f.shells[1] != "input swipe 0 0 1279 719 5000" {
+		t.Fatalf("swipe commands=%v", h.f.shells)
+	}
+}

@@ -21,8 +21,9 @@ const (
 	thumbnailStep    = 128
 	thumbnailMaxEdge = 1024
 	// statusMaxAge: how old a polled instance list may be to decide "not booted" without asking adb.
-	statusMaxAge = 10 * time.Second
-	inputTimeout = 10 * time.Second
+	statusMaxAge    = 10 * time.Second
+	inputTimeout    = 10 * time.Second
+	maxInputSwipeMS = 5000 // same upper bound as phone input, below inputTimeout
 )
 
 // shotCache holds at most one capture in flight per instance and its last result.
@@ -384,7 +385,7 @@ func (s *server) inputLayout(i int) (width, height int, layout string, err error
 	return f.width, f.height, f.layout, err
 }
 
-// handleInput is POST /api/instances/{i}/input: a tap in display pixels, or back / home / recents.
+// handleInput is POST /api/instances/{i}/input: a tap or swipe in display pixels, or back / home / recents.
 func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {
@@ -394,6 +395,9 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 		Type   string   `json:"type"`
 		X      *float64 `json:"x"`
 		Y      *float64 `json:"y"`
+		ToX    *float64 `json:"to_x"`
+		ToY    *float64 `json:"to_y"`
+		MS     int      `json:"ms"`
 		Key    string   `json:"key"`
 		Layout *string  `json:"layout"`
 	}
@@ -407,6 +411,11 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 			writeError(w, errs.New(errs.Usage, "点击要给 x 和 y"))
 			return
 		}
+	case "swipe":
+		if body.X == nil || body.Y == nil || body.ToX == nil || body.ToY == nil || body.MS < 1 {
+			writeError(w, errs.New(errs.InvalidArgument, "滑动需要 x、y、to_x、to_y 和正数 ms"))
+			return
+		}
 	case "key":
 		code, ok := keyCodes[body.Key]
 		if !ok {
@@ -415,12 +424,12 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 		}
 		command = "input keyevent " + code
 	default:
-		writeError(w, errs.Newf(errs.InvalidArgument, "type 只能是 tap 或 key（给的是 %q）", body.Type))
+		writeError(w, errs.Newf(errs.InvalidArgument, "type 只能是 tap、swipe 或 key（给的是 %q）", body.Type))
 		return
 	}
 
 	err := s.sendInput(r.Context(), i, func() (string, error) {
-		if body.Type != "tap" {
+		if body.Type == "key" {
 			return command, nil
 		}
 		// Config describes the next boot. A running guest may still use the previous
@@ -450,6 +459,13 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 		x, y := *body.X, *body.Y
 		if math.IsNaN(x) || math.IsNaN(y) || x < 0 || y < 0 || x >= float64(wd) || y >= float64(ht) {
 			return "", errs.Newf(errs.InvalidArgument, "点击位置 (%g, %g) 不在 %d×%d 的画面里", x, y, wd, ht)
+		}
+		if body.Type == "swipe" {
+			toX, toY := *body.ToX, *body.ToY
+			if math.IsNaN(toX) || math.IsNaN(toY) || toX < 0 || toY < 0 || toX >= float64(wd) || toY >= float64(ht) {
+				return "", errs.Newf(errs.InvalidArgument, "滑动结束位置 (%g, %g) 不在 %d×%d 的画面里", toX, toY, wd, ht)
+			}
+			return fmt.Sprintf("input swipe %d %d %d %d %d", int(x), int(y), int(toX), int(toY), min(body.MS, maxInputSwipeMS)), nil
 		}
 		return fmt.Sprintf("input tap %d %d", int(x), int(y)), nil
 	})
