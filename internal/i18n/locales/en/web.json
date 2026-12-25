@@ -1412,7 +1412,7 @@
   "重新导出": "Export again",
   "重新开机": "Start again",
   "重新打开窗口后生效": "After the window reopens",
-  "重试时请选择「覆盖导入」，实例中已有不同的安装包": "to try again, choose to overwrite: the instance has another package",
+  "重试前请开启「覆盖已安装的游戏」，实例中已有不同的安装包": "to try again, turn on \"Overwrite installed games\": the instance has another package",
   "雷电模拟器": "LDPlayer",
   "需要 {need}，{drive} 盘仅剩 {left}。请清理 {drive} 盘后重试。": "{need} needed, only {left} left on drive {drive}. Free up space on drive {drive} and try again.",
   "需要 {need}，磁盘仅剩 {left}。请清理磁盘后重试。": "{need} needed, only {left} left on the disk. Free up space and try again.",

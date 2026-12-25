@@ -350,7 +350,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 		} else {
 			compare = instanceAPKDifferent
 			if !plan.Overwrite {
-				return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请启用覆盖导入或另选实例", plan.Package)
+				return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请开启「覆盖已安装的游戏」（命令行加 --overwrite）或另选实例", plan.Package)
 			}
 		}
 	}

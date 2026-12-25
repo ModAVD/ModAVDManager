@@ -50,10 +50,10 @@ var notGames = root.OwnPackages
 var configTail = []string{"怎么用的（自己玩 / AUTO-MAS 及版本 / MAA、M9A 等脚本）：", "效果（能跑 / 有问题，问题是…）："}
 
 const (
-	configTitle    = "【ModAVD 试用配置】"
+	configTitle    = "【ModAVD 配置信息】"
 	configNotOpen  = "游戏包：没有实例开着，读不到。开着实例时再生成一次，就会列出来"
 	emuCheckWait   = 20 * time.Second
-	clipboardOK    = "已复制到剪贴板：粘贴到群里，再把最后两行补上就行。"
+	clipboardOK    = "已复制到剪贴板：在 GitHub 新开 issue 时，贴到「配置信息」一栏，最后两行不用补。"
 	clipboardError = "复制到剪贴板失败（%s），请手动选中上面的文字复制。"
 )
 

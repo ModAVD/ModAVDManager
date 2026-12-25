@@ -44,7 +44,8 @@ const (
 		"「Windows 虚拟机监控程序平台」，然后重启"
 	vulkanAdvice = "安装或更新显卡驱动（NVIDIA / AMD / Intel 官网驱动自带 Vulkan）。没有可用的显卡时模拟器只能" +
 		"软件渲染，游戏会占满 CPU，性能会很差"
-	testPackageAdvice = `请把 ModAVD 内测包解压到这个目录（解压后目录里应有 sdk\emulator）`
+	classicPackageAdvice = "安卓 14 实例要用经典引擎，0.56.1 起的整包不带它：先按 " +
+		"https://modavd.github.io/guide/upgrade#manual 手动换成 0.56.0 整包，再在管理器里更新"
 
 	accelCheckTimeout  = 60 * time.Second
 	vulkanProbeTimeout = 30 * time.Second
@@ -716,7 +717,7 @@ func emulatorItem(f EmulatorFacts) CheckItem {
 		}
 		return CheckItem{
 			ID: "emulator", Title: title, OK: checkOK(false), Blocking: true,
-			Reason: "这个目录里还没有 ModAVD 内测包", Advice: platformPackageAdvice(),
+			Reason: "这个目录里没有安卓 14 实例要用的经典引擎", Advice: platformPackageAdvice(),
 		}
 	}
 	version := f.Version
@@ -725,11 +726,11 @@ func emulatorItem(f EmulatorFacts) CheckItem {
 	}
 	if !f.SelfBuilt {
 		if f.Next {
-			reason := fmt.Sprintf("这里的模拟器（%s）不是 ModAVD 内测包里的版本", version)
+			reason := fmt.Sprintf("这里的模拟器（%s）不是 ModAVD 整包里的版本", version)
 			if f.NotSelfBlt != "" {
 				reason += "（" + f.NotSelfBlt + "）"
 			}
-			reason += "，只支持内测包"
+			reason += "，只支持整包自带的模拟器"
 			return CheckItem{
 				ID: "emulator", Title: title, OK: checkOK(false), Blocking: true,
 				Reason: reason, Advice: root.NextPackageAdvice,
@@ -737,7 +738,7 @@ func emulatorItem(f EmulatorFacts) CheckItem {
 		}
 		return CheckItem{
 			ID: "emulator", Title: title, OK: checkOK(false), Blocking: true,
-			Reason: fmt.Sprintf("这里的模拟器（%s）不是 ModAVD 内测包里的版本，只支持内测包", version),
+			Reason: fmt.Sprintf("这里的模拟器（%s）不是 ModAVD 整包里的版本，只支持整包自带的模拟器", version),
 			Advice: platformPackageAdvice(),
 		}
 	}
@@ -750,14 +751,14 @@ func emulatorItem(f EmulatorFacts) CheckItem {
 		}
 		return CheckItem{
 			ID: "emulator", Title: title, OK: checkOK(true), Blocking: true,
-			Reason: fmt.Sprintf("内测包 %s（%s）", f.Shown, version),
+			Reason: fmt.Sprintf("经典引擎 %s（%s）", f.Shown, version),
 		}
 	}
 	shown := f.Shown
 	if shown == "" {
 		shown = "未标版本号"
 	}
-	name := "内测包"
+	name := "经典引擎"
 	if f.Next {
 		name = "新引擎"
 	}
@@ -1173,7 +1174,7 @@ func platformPackageAdvice() string {
 	case engine.DarwinNextProcess:
 		return root.MacOSSDKToolsAdvice
 	}
-	return testPackageAdvice
+	return classicPackageAdvice
 }
 
 func fileOrDirExists(path string) bool {

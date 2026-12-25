@@ -2960,7 +2960,7 @@ func TestSetupHostImeSkips(t *testing.T) {
 	writeBuild("mas-34")
 	lines = nil
 	if m.setupHostIme(t.Context(), 0, false, "", nil) || len(lines) != 1 || lines[0].level != logx.Debug ||
-		lines[0].msg != "实例 0 宿主输入法跳过: 内测包 0.34.0 低于 0.35.0" {
+		lines[0].msg != "实例 0 宿主输入法跳过: 模拟器版本 0.34.0 低于 0.35.0" {
 		t.Errorf("old emulator: %v", lines)
 	}
 	// channel known (build): an unreadable APK is a warning

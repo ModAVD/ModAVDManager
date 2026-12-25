@@ -63,9 +63,9 @@ func (s Service) HostChannel(launched bool, logPath string) (ok bool, why string
 		return false, "当前开机日志没有 modavd_ime 通道注册记录"
 	}
 	if known {
-		return false, fmt.Sprintf("内测包 %s 低于 %s", build.VersionText(), HostMinBuild.VersionText())
+		return false, fmt.Sprintf("模拟器版本 %s 低于 %s", build.VersionText(), HostMinBuild.VersionText())
 	}
-	return false, fmt.Sprintf("读不到内测包编号（要 %s 起），模拟器日志里也没有 modavd_ime 通道", HostMinBuild.VersionText())
+	return false, fmt.Sprintf("读不到模拟器版本（要 %s 起），模拟器日志里也没有 modavd_ime 通道", HostMinBuild.VersionText())
 }
 
 // SetupHost installs the host IME when missing, upgrades it when older, installs it again when the version is the

@@ -162,11 +162,11 @@ func TestEngineCheck(t *testing.T) {
 
 func TestEmulatorItem(t *testing.T) {
 	it := emulatorItem(EmulatorFacts{})
-	if it.OK == nil || *it.OK || it.Reason != "这个目录里还没有 ModAVD 内测包" || it.Advice != testPackageAdvice {
+	if it.OK == nil || *it.OK || it.Reason != "这个目录里没有安卓 14 实例要用的经典引擎" || it.Advice != classicPackageAdvice {
 		t.Fatalf("absent = %+v", it)
 	}
 	it = emulatorItem(EmulatorFacts{Present: true, Version: "37.1.11"})
-	if it.OK == nil || *it.OK || it.Reason != "这里的模拟器（37.1.11）不是 ModAVD 内测包里的版本，只支持内测包" {
+	if it.OK == nil || *it.OK || it.Reason != "这里的模拟器（37.1.11）不是 ModAVD 整包里的版本，只支持整包自带的模拟器" {
 		t.Fatalf("google build = %+v", it)
 	}
 	it = emulatorItem(EmulatorFacts{Present: true})
@@ -174,11 +174,11 @@ func TestEmulatorItem(t *testing.T) {
 		t.Fatalf("unknown version = %+v", it)
 	}
 	it = emulatorItem(EmulatorFacts{Present: true, SelfBuilt: true, Version: "37.2.10", Shown: "0.35.0", Build: root.LegacyEmuBuild(35)})
-	if it.OK == nil || !*it.OK || it.Reason != "内测包 0.35.0（37.2.10）" {
+	if it.OK == nil || !*it.OK || it.Reason != "经典引擎 0.35.0（37.2.10）" {
 		t.Fatalf("ok = %+v", it)
 	}
 	it = emulatorItem(EmulatorFacts{Present: true, SelfBuilt: true, Version: "37.2.10", Shown: "0.24.0", Build: root.LegacyEmuBuild(24)})
-	if it.OK == nil || *it.OK || it.Reason != "内测包版本过旧（0.24.0）" || !strings.Contains(it.Advice, "0.25.0") {
+	if it.OK == nil || *it.OK || it.Reason != "经典引擎版本过旧（0.24.0）" || !strings.Contains(it.Advice, "0.25.0") {
 		t.Fatalf("too old = %+v", it)
 	}
 	// The version form (from 0.42 on) is judged by the same minimum, 0.25.0.
@@ -199,7 +199,7 @@ func TestEmulatorItem(t *testing.T) {
 		t.Fatalf("advice must not point at AUTO-MAS buttons: %q", it.Advice)
 	}
 	it = emulatorItem(EmulatorFacts{Present: true, SelfBuilt: true, Version: "37.2.10"})
-	if it.OK == nil || *it.OK || it.Reason != "内测包版本过旧（未标版本号）" {
+	if it.OK == nil || *it.OK || it.Reason != "经典引擎版本过旧（未标版本号）" {
 		t.Fatalf("no build id = %+v", it)
 	}
 }
