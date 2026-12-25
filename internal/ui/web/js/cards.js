@@ -17,7 +17,7 @@ import * as ui from './ui.js';
 import { bootGate, bootGateFetch, bootGateHint, openBootGate } from './bootgate.js';
 import { openDelete } from './delete.js';
 import { markOf } from './proxy.js';
-import { zoomed, zoomIn, zoomOut, initZoom, dress, undress, dropStill, refresh, ratioOf, tap } from './zoom.js';
+import { zoomed, zoomIn, zoomOut, initZoom, dress, undress, dropStill, refresh, ratioOf } from './zoom.js';
 import * as panels from './panels.js';
 import { desk, arrange, sorted, DRAFT } from './desk.js';
 import { autoLayout, focusLayout, GAP } from './grid.js';
@@ -292,8 +292,11 @@ function makeCard(i) {
   c.prog = h('div', { class: 'prog', id: `card-p-${i}`, hidden: true }, h('div', { class: 'prog-row' }, c.progText, c.progLeft, c.progPercent, c.progMore), c.steps.el);
   // the picture is one button; what lies on it is decoration (a nested button would act twice)
   c.peek = h('span', { class: 'peek', 'aria-hidden': 'true' }, icon('expand'));
-  const onScreen = (e) => (c.acts.screen === 'tap' ? e && tap(e) : does('screen')()); // a key taps nowhere
-  c.screen = h('div', { class: 'screen', role: 'button', onclick: onScreen, onkeydown: onKeys(onScreen) }, c.land.el, c.img, c.sun, c.prog, c.peek);
+  const onScreen = (e) => {
+    if (e && c.previewPress) { c.previewPress = false; return; }
+    if (c.acts.screen !== 'tap') does('screen')(); // a key taps nowhere
+  };
+  c.screen = h('div', { class: 'screen', role: 'button', onpointerdown: () => { c.previewPress = false; }, onclick: onScreen, onkeydown: onKeys(onScreen) }, c.land.el, c.img, c.sun, c.prog, c.peek);
 
   c.title = h('h2', { class: 'card-title', id: `card-t-${i}` });
   c.pmark = markButton(icon('cat'), () => openPane({ id: i, page: 'proxy' }));
