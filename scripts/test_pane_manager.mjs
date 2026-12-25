@@ -213,6 +213,9 @@ test('hints: an instance can start, and what to know is there in full', async ()
   openComponents();
   await settle();
   assert.deepEqual(boxes(), [['ok', '组件已就绪，可以开机', ''], ['warn', '显卡', '没有 Vulkan\n更新驱动'], ['idle', '磁盘', '无法读取']]);
+  S.check = check({ items: { more: [item('clock', false, { blocking: false, reason: '实例可能变慢', advice: '重启电脑' })] } });
+  updatePane();
+  assert.deepEqual(boxes(), [['ok', '组件已就绪，可以开机', ''], ['warn', '系统时钟', '实例可能变慢\n重启电脑']]);
 });
 
 test('only Android 14 instances: what is missing is for new ones', async () => {

@@ -453,7 +453,8 @@ func TestCollectMatchesScript(t *testing.T) {
 
 // goOnlySections are the summary sections collect-info.ps1 does not have (extra.go).
 var goOnlySections = map[string]bool{sectionManagerLogs: true, sectionAdbProcesses: true, sectionPortExcluded: true,
-	sectionFrameRate: true, sectionFrameHistory: true, sectionCoreClasses: true, sectionBootMemory: true, sectionArknights: true}
+	sectionFrameRate: true, sectionFrameHistory: true, sectionCoreClasses: true, sectionBootMemory: true, sectionArknights: true,
+	sectionBootOptions: true, sectionGuestCPU: true}
 
 // goOnlyLiveTag is the live command every running instance gets that collect-info.ps1 ran only for diagnostics
 // (ModAVD/ModAVD#89): its line in the live section and its live/<instance>-dmesg.txt are modavd's own.

@@ -66,6 +66,9 @@ type Checker struct {
 	DiskFree      func(string) (uint64, error)
 }
 
+// hostBootOptions reads what Windows was started with (a variable so tests can give their own).
+var hostBootOptions = host.ReadBootOptions
+
 func (c *Checker) log() *logx.Logger {
 	if c.Log != nil {
 		return c.Log
@@ -373,7 +376,7 @@ func missingComponentIDs(comps []root.ComponentStatus) []string {
 }
 
 // BeforeLaunch runs the blocking checks before a boot (path, components, emulator, acceleration, disk),
-// returning errs.PrecheckFailed / errs.NotReady for the first failing one; vulkan only warns. Order and messages as
+// returning errs.PrecheckFailed / errs.NotReady for the first failing one; vulkan and clock only warn. Order and messages as
 // AUTO-MAS check_before_launch. Host memory is not checked: the page file makes up for physical memory, so only the
 // emulator knows whether it gets the instance's memory, and a boot that does not is reported as such (bootOutOfMemory).
 //
@@ -411,6 +414,11 @@ func (c *Checker) BeforeLaunch(ctx context.Context, k engine.Kind, launchDisk fu
 	}
 	if vulkan.OK != nil && !*vulkan.OK {
 		c.log().Warnf("ModAVD 开机前检查：%s", itemMessage(vulkan))
+	}
+	for _, it := range items {
+		if it.ID == "clock" {
+			c.log().Warnf("ModAVD 开机前检查：%s", itemMessage(it))
+		}
 	}
 	items = append(items, vulkan)
 	c.log().Infof("%s", precheckSummary(items))

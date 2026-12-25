@@ -5,10 +5,24 @@ package precheck
 import (
 	"context"
 
+	"modavd/internal/host"
 	"modavd/internal/root"
 )
 
-func (c *Checker) platformCheckItems(_ bool) []CheckItem { return nil }
+// platformCheckItems has the clock item only on a computer where something is wrong with it.
+func (c *Checker) platformCheckItems(_ bool) []CheckItem {
+	if o, err := hostBootOptions(); err == nil && o.PlatformClock() {
+		return []CheckItem{clockItem()}
+	}
+	return nil
+}
+
+// clockItem: Windows runs with useplatformclock (ModAVD/ModAVD#888). Instances start all the same, only slower.
+func clockItem() CheckItem {
+	return CheckItem{ID: "clock", Title: "系统时钟", OK: checkOK(false),
+		Reason: "Windows 启动选项 useplatformclock 已打开，实例可能变慢，CPU 占用也会变高",
+		Advice: "用管理员身份打开终端，运行 " + host.PlatformClockFix + "，然后重启电脑"}
+}
 
 func (c *Checker) graphicsItem(ctx context.Context, useCache bool) CheckItem {
 	// Only Windows implements the child probe. A missing Linux probe

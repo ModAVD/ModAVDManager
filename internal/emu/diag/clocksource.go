@@ -18,6 +18,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
+	"modavd/internal/host"
 	"modavd/internal/root"
 )
 
@@ -47,6 +48,25 @@ var clocksourceName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 // clocksourceSwitch is what the guest kernel prints whenever it changes its clock source.
 var clocksourceSwitch = regexp.MustCompile(`clocksource: Switched to clocksource ([A-Za-z0-9_.-]+)`)
+
+// clocksourceWarp: the vCPUs' TSCs were apart when the guest brought them up.
+var clocksourceWarp = regexp.MustCompile(`cycles TSC warp|check_tsc_sync_source failed`)
+
+// hostBootOptions reads what Windows was started with (a variable so tests can give their own).
+var hostBootOptions = host.ReadBootOptions
+
+// clocksourceAdvice says whether another start helps. Every start of an instance fails alike where Windows runs with
+// useplatformclock (ModAVD/ModAVD#888).
+func clocksourceAdvice(reasons []string) string {
+	if o, err := hostBootOptions(); err == nil && o.PlatformClock() {
+		return "Windows 启动选项里打开了 useplatformclock，很可能就是原因，重开实例没有用；用管理员身份运行 " +
+			host.PlatformClockFix + "，再重启 Windows"
+	}
+	if slices.ContainsFunc(reasons, clocksourceWarp.MatchString) {
+		return "开机时各核的 TSC 没对齐，重开实例不一定能恢复"
+	}
+	return "关机再开才恢复"
+}
 
 // ClocksourceRecord is the content of .mas_<i>.clocksource.json.
 type ClocksourceRecord struct {
@@ -199,7 +219,7 @@ func (s *Service) checkClocksource(i int, cfg *avd.Ini, res adb.Result, emulator
 		rec.Clocksource = current
 		path, reasons, err := save(rec)
 		msg := fmt.Sprintf("实例 %d 客体时钟源是 %s，不是 tsc（可选 %s，客体 %s）：这次开机读时钟都要退出到模拟器，"+
-			"整体会慢，关机再开才恢复", i, current, contract.OrText(available, "?"), contract.OrText(arch, "?"))
+			"整体会慢；%s", i, current, contract.OrText(available, "?"), contract.OrText(arch, "?"), clocksourceAdvice(reasons))
 		if err != nil {
 			rec.Error = err.Error()
 			msg += fmt.Sprintf("；客体内核日志没存下: %v", err)

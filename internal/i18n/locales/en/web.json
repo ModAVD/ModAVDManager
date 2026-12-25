@@ -1,4 +1,5 @@
 {
+  "系统时钟": "System clock",
   "选择文件夹": "Choose folder",
   "手动查找模拟器": "Find an emulator manually",
   "仅支持 MuMu 和雷电。请选择可信的安装文件夹，管理器将运行其中的控制程序。无法直接导入游戏文件夹或备份。": "Only MuMu and LDPlayer are supported. Choose a trusted installation folder. The manager runs its control program. Game folders and backups cannot be imported directly.",
