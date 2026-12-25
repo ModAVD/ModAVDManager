@@ -68,8 +68,7 @@ export function quickRows(inst) {
   return [
     { key: 'apps', icon: 'apk', label: T.page.apps, page: 'apps' },
     !!S.list?.game_import_supported && { key: 'import', icon: 'import', label: T.page.import, page: 'import' },
-    { key: 'log', icon: 'file', label: T.page.log, page: 'log' },
-    { key: 'folder', icon: 'folder', label: T.act.folderShort, title: T.act.folder, run: () => A.openFolder('instance', i) },
+    { key: 'folder', icon: 'folder', label: T.act.folder, run: () => A.openFolder('instance', i) },
     windowRow(inst),
   ].filter(Boolean);
 }

@@ -6,7 +6,6 @@ import { boss } from './pane-boss.js';
 import { model } from './pane-model.js';
 import { clone } from './pane-clone.js';
 import { info } from './pane-info.js';
-import { log } from './pane-log.js';
 import { create } from './pane-create.js';
 import { batch } from './pane-batch.js';
 import { root } from './pane-root.js';
@@ -37,7 +36,6 @@ export const PAGES = {
   'inst.model': model,
   'inst.clone': clone,
   'inst.info': info,
-  'inst.log': log,
   new: create,
   batch,
   'inst.root': root,

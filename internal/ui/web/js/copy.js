@@ -60,7 +60,6 @@ export const T = {
     discard: t('不保存'),
     back: t('返回'),
     fold: t('收起'),
-    folderShort: t('文件夹'), // where 打开文件夹 does not fit
     win: t('打开窗口'),
     winOff: t('后台运行'),
     add: t('添加'),
@@ -114,7 +113,6 @@ export const T = {
     batch: t('批量设置'),
     apps: t('应用'),
     import: t('导入游戏'),
-    log: t('日志'),
     keymap: t('按键映射'),
     proxy: t('应用代理'),
     disk: t('存储空间'),
@@ -897,19 +895,6 @@ export const T = {
     tidyYes: t('关机并释放空间'),
     freed: (size) => t('已释放 {size}', { size }),
     freedNone: t('暂无可释放的空间'),
-  },
-
-  // the logs of an instance
-  log: {
-    kind: t('日志类型'),
-    emu: t('模拟器'),
-    len: t('显示行数'),
-    last: (n) => t('最近 {n} 行', { n }),
-    follow: t('自动滚动'),
-    again: t('刷新'),
-    dir: t('打开日志文件夹'),
-    none: t('暂无日志'),
-    noneDo: t('实例开机后会生成日志'),
   },
 
   // what an instance is, to read and to copy
