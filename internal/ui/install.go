@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/emu"
 	"modavd/internal/errs"
-	"modavd/internal/host"
 	"modavd/internal/i18n"
 	"modavd/internal/logx"
 )
@@ -35,7 +35,7 @@ func uploadRoot() string { return filepath.Join(os.TempDir(), "modavd-ui") }
 func (s *server) apkRoot() string { return filepath.Join(s.root.Dir, "downloads") }
 
 // uploadDiskFree is replaced by tests.
-var uploadDiskFree = host.DiskFree
+var uploadDiskFree = emu.DiskFree
 
 // handleInstallPick is POST /api/instances/{i}/install/pick: the user chooses the APK in a dialog of Windows, and it is
 // installed from where it is, without a copy. The page only asks for the dialog; it cannot name a path. The answer is
@@ -274,22 +274,15 @@ func safeFileName(name string) string {
 // cleanUploads removes upload folders a previous manager left behind (crash, power cut).
 func cleanUploads(log *logx.Logger, dirs ...string) {
 	for _, dir := range dirs {
-		cleanUploadsIn(log, dir)
-	}
-}
-
-func cleanUploadsIn(log *logx.Logger, dir string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), "upload-") {
-			continue
-		}
-		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > uploadMaxAge {
-			if os.RemoveAll(filepath.Join(dir, e.Name())) == nil {
-				log.Debugf("删除了遗留的上传文件夹 %s", e.Name())
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if !e.IsDir() || !strings.HasPrefix(e.Name(), "upload-") {
+				continue
+			}
+			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > uploadMaxAge {
+				if os.RemoveAll(filepath.Join(dir, e.Name())) == nil {
+					log.Debugf("删除了遗留的上传文件夹 %s", e.Name())
+				}
 			}
 		}
 	}

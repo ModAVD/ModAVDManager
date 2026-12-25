@@ -54,7 +54,7 @@ internal/emu/disk/launch_backing.go	Service.PrepareKeyOverlay	root.CurrentPlatfo
 internal/ui/install.go	cleanUploads	os.RemoveAll	1	1	1
 internal/ui/install.go	receiveAPK	os.RemoveAll	2	2	2
 internal/ui/install.go	saveTo	os.OpenFile	1	1	1
-internal/ui/install.go	server.handleInstall	os.RemoveAll	2	2	2
+internal/ui/install.go	server.handleInstall	os.RemoveAll	1	1	1
 internal/ui/kernelsu.go	receiveBoundedImport	os.RemoveAll	1	1	1
 internal/ui/kernelsu.go	server.handleImportKernelSU	os.RemoveAll	2	2	2
 internal/ui/kernelsu.go	server.handleKernelSUModuleInstall	os.RemoveAll	2	2	2

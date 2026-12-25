@@ -152,6 +152,9 @@ func (m *Manager) RaiseWindow(ctx context.Context, i int) (*WindowResult, error)
 // PicturesDir is the current user's Pictures folder, "" and why when there is none. SavePicture writes a new file there.
 func PicturesDir() (dir, why string) { return hostlaunch.PicturesDir() }
 
+// DiskFree is how many bytes can still be written to the drive of path.
+func DiskFree(path string) (uint64, error) { return hostDiskFree(path) }
+
 // DownloadsDir is the current user's Downloads folder, "" and why when there is none.
 func DownloadsDir() (dir, why string) { return hostlaunch.DownloadsDir() }
 
