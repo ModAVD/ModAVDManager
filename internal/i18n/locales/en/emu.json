@@ -1785,6 +1785,8 @@
   "实例 %d 的转译层记录写不进去：%v": "Could not save the translator record of instance %d: %v",
   "把转译层改成 google 后冷启动，或重新完整解压 ModAVD 发布包": "Set the translator to google and cold boot, or extract the whole ModAVD package again",
   "实例 %d 装了执行桥，继续用执行桥；卸载执行桥后才会用 Digitalis": "Instance %d has the execution bridge and keeps using it; Digitalis is used only after the bridge is uninstalled",
+  "实例 %d 用的不是随包的 Digitalis": "Instance %d is using a custom Digitalis build",
+  "Digitalis 与整包清单不一致或清单不可用": "Digitalis does not match the package manifest or the manifest is unavailable",
   "实例 %d 本次使用 Google 转译：Digitalis 需要 KernelSU，请将 next_kernelsu 改为 on 或 auto": "Instance %d uses the Google translator this time: Digitalis needs KernelSU. Set next_kernelsu to on or auto",
   "实例 %d 不能使用 Digitalis：%s": "Instance %d cannot use Digitalis: %s",
   "实例 %d 本次使用 Google 转译：%s（%v）": "Instance %d uses the Google translator this time: %s (%v)",

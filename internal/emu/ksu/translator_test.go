@@ -13,11 +13,16 @@ import (
 	"modavd/internal/root"
 )
 
+func writeTranslatorManifest(t *testing.T, r *root.Root, digest string) {
+	t.Helper()
+	data := fmt.Sprintf(`{"components":{"digitalis":{"version":"2.3.4","files":{"sdk/emulator/engine-next/digitalis/SHA256SUMS":{"size":1,"sha256":"%s"}}}}}`, digest)
+	if err := os.WriteFile(r.ManifestPath(), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTranslatorPlan(t *testing.T) {
-	old := WindowsDigitalis
-	t.Cleanup(func() { WindowsDigitalis = old })
-	source, release, _ := playTestComponent(t)
-	WindowsDigitalis = release
+	_, source, component := playTestComponent(t)
 	const (
 		packed = iota
 		absent
@@ -58,6 +63,7 @@ func TestTranslatorPlan(t *testing.T) {
 			if err := os.CopyFS(dir, os.DirFS(source)); err != nil {
 				t.Fatal(err)
 			}
+			writeTranslatorManifest(t, svc.Root, component.Digest)
 			switch tc.component {
 			case absent:
 				if err := os.RemoveAll(dir); err != nil {
@@ -106,10 +112,8 @@ func TestTranslatorStateIsSanitized(t *testing.T) {
 func TestTranslatorLegacyUpgrade(t *testing.T) {
 	in := &avd.Instance{Dir: t.TempDir()}
 	svc := Service{Root: &root.Root{Dir: t.TempDir()}}
-	source, release, _ := playTestComponent(t)
-	old := WindowsDigitalis
-	t.Cleanup(func() { WindowsDigitalis = old })
-	WindowsDigitalis = release
+	_, source, release := playTestComponent(t)
+	writeTranslatorManifest(t, svc.Root, release.Digest)
 	if err := os.CopyFS(PlayDigitalisDir(svc.Root.EngineEmulatorDir()), os.DirFS(source)); err != nil {
 		t.Fatal(err)
 	}

@@ -35,13 +35,14 @@ Android 候选版还应用 [lite-fp32.patch](lite-fp32.patch)。它让轻量 JIT
 
 ## 在原版 Google Play 实例上试用
 
-按[管理器的 Linux 说明](../../README.md#linux-x64实验性)准备专用根目录和 Google Play 实例，关机后安装与内核匹配的三个 KernelSU 文件。以下命令假设 `MODAVD_TEST_ROOT` 指向该根目录，SDK 位于其 `sdk/` 下。若单独配置了 SDK，请改用实际路径。先确认 `engine-next/digitalis` 不存在。管理器只接受 [ModAVDDigitalis 1.1.0](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.1.0) 的发布包，请下载后解开。上面脚本编出的候选版没有 1.1.0 的改动，过不了这里的校验。
+按[管理器的 Linux 说明](../../docs/zh/linux.md)准备专用根目录和 Google Play 实例，关机后安装与内核匹配的三个 KernelSU 文件。以下命令假设 `MODAVD_TEST_ROOT` 指向该根目录，SDK 位于其 `sdk/` 下。若单独配置了 SDK，请改用实际路径。先确认 `engine-next/digitalis` 不存在。从同一次 [ModAVDDigitalis 发布](https://github.com/ModAVD/ModAVDDigitalis/releases)的附件中下载 ZIP 和 `SHA256SUMS.txt` 到空目录。在该目录中先核对 ZIP，验证通过后再解压。
 
 ```sh
 engine="$MODAVD_TEST_ROOT/sdk/emulator/engine-next"
-bundle=/path/to/digitalis  # ModAVDDigitalis 1.1.0 解开的目录
-echo "454f27b7eb42aac7f044e9f9f42a80c00867497ec7a5d0fc8d6f191626427523  $bundle/SHA256SUMS" | sha256sum -c -
-(cd "$bundle" && sha256sum -c SHA256SUMS)
+sha256sum --ignore-missing -c SHA256SUMS.txt || exit 1
+unzip ./*.zip
+bundle=/path/to/digitalis  # 解压后含有 SHA256SUMS 的目录
+(cd "$bundle" && sha256sum -c SHA256SUMS) || exit 1
 mkdir "$engine/digitalis"
 cp -a "$bundle/." "$engine/digitalis/"
 ```
@@ -54,7 +55,7 @@ next_kernelsu = "on"
 next_translator = "digitalis"
 ```
 
-用管理器冷启动实例。首次加载前会检查固定的 `SHA256SUMS` 和 74 个文件，仅将清单内的文件打入 `modavd_digitalis` 模块。首次安装会自动再冷启动一次。每次启用都要验证开机参数和客体文件，挂载只读的库、ARM64 链接器配置和程序加载器。管理器核对 `zygote64` 加载的库和程序加载器的哈希。Linux 的这一模式不安装执行桥或 Google 转译器补丁。
+用管理器冷启动实例。管理器计算 `SHA256SUMS` 本身的 SHA-256，逐项核对所列文件，仅将清单内的文件打入 `modavd_digitalis` 模块。显式选择 Digitalis 后，如果整包清单不可用、缺少组件记录或摘要不符，管理器仍会逐项核验文件，核验通过后标为 `custom` 并在启动时警告。首次安装或更换组件时会自动再冷启动一次。每次启用都要验证开机参数和客体文件，挂载只读的库、ARM64 链接器配置和程序加载器。管理器核对 `zygote64` 加载的库和程序加载器的哈希。Linux 的这一模式不安装执行桥或 Google 转译器补丁。
 
 如果校验失败，请检查构建和组件目录。不要覆盖已禁用、待删除或版本不匹配的模块。改回 `next_translator = "google"` 或 `"auto"` 并冷启动即可恢复 Google。即使因机型预设继续加载 KernelSU，Digitalis 也不会生效。要恢复原始启动镜像，另将机型改回默认并将 `next_kernelsu` 设为 `"off"`。保留的客体模块不会修改系统镜像。
 

@@ -15,10 +15,12 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/emu/contract"
 	"modavd/internal/kernelsu"
+	"modavd/internal/root"
 )
 
 func TestDigitalisArchive(t *testing.T) {
-	dir := t.TempDir()
+	r := &root.Root{Dir: t.TempDir()}
+	dir := PlayDigitalisDir(r.EngineEmulatorDir())
 	write := func(name, value string) {
 		t.Helper()
 		path := filepath.Join(dir, name)
@@ -38,18 +40,21 @@ func TestDigitalisArchive(t *testing.T) {
 	write("SHA256SUMS", manifest)
 	write("system/bin/extra", "not listed")
 	write("post-fs-data.sh", "untrusted")
-	if _, err := loadDigitalis(dir, DigitalisDigest); err == nil {
-		t.Fatal("accepted an unknown manifest")
+	stock := StockModules{Digitalis: true}
+	got, err := stock.CheckDigitalis(r)
+	if err != nil || got != digest {
+		t.Fatalf("digest %q, err %v", got, err)
 	}
-	bundle, err := loadDigitalis(dir, digest)
-	if err != nil {
-		t.Fatal(err)
+	write("SHA256SUMS", manifest+"broken line\n")
+	if _, err := loadDigitalis(r, dir); err == nil {
+		t.Fatal("accepted malformed manifest")
 	}
+	write("SHA256SUMS", manifest)
 	write(digitalisLibrary, "modified")
-	if _, err := loadDigitalis(dir, digest); err == nil {
+	if _, err := loadDigitalis(r, dir); err == nil {
 		t.Fatal("accepted a changed file")
 	}
-	data, err := bundle.archive()
+	data, err := stock.bundle.archive()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +63,7 @@ func TestDigitalisArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"module.prop": digitalisProperties, "post-fs-data.sh": digitalisPostFS,
+		"module.prop": digitalisProperties("custom"), "post-fs-data.sh": digitalisPostFS(digest),
 		"boot-completed.sh": digitalisCompleted, "payload/SHA256SUMS": manifest,
 		"payload/" + digitalisLibrary: digitalisLibrary, "payload/" + digitalisRunner: digitalisRunner,
 	}
@@ -71,7 +76,7 @@ func TestDigitalisArchive(t *testing.T) {
 			t.Errorf("unexpected content of %s: %v", path, err)
 		}
 	}
-	if !strings.Contains(digitalisPostFS, contract.NextDigitalisBootArg+DigitalisDigest) {
+	if !strings.Contains(digitalisPostFS(digest), contract.NextDigitalisBootArg+got) || !strings.Contains(digitalisPostFS(digest), got+"  SHA256SUMS") {
 		t.Fatal("missing boot selection")
 	}
 }
@@ -96,7 +101,7 @@ func TestDigitalisProbe(t *testing.T) {
 			}
 			return adb.Result{Code: tc.code, Out: tc.output}
 		}}
-		restart, err := ensureStockModule(guest, kernelsu.Profile{}, "", nil, probe, digitalisVersion, func() ([]byte, error) {
+		restart, err := ensureStockModule(guest, kernelsu.Profile{}, "", nil, probe, digitalisVersion, "", func() ([]byte, error) {
 			t.Fatal("unexpected module replacement")
 			return nil, nil
 		})
@@ -128,5 +133,78 @@ func TestDigitalisVerifiesBothPaths(t *testing.T) {
 		if err := bundle.verify(guest); (err == nil) != tc.valid {
 			t.Fatalf("verification of %q returned %v", tc.output, err)
 		}
+	}
+}
+
+func TestDigitalisManifestFormat(t *testing.T) {
+	hash := strings.Repeat("a", 64)
+	line := func(name string) string { return hash + "  " + name + "\n" }
+	valid := line("system/A_b-1@+.so")
+	if !validDigitalisManifest(valid + line("system/lib/file")) {
+		t.Fatal("valid manifest rejected")
+	}
+	for _, tc := range []struct{ name, data string }{
+		{"empty", ""}, {"missing LF", strings.TrimSuffix(valid, "\n")}, {"CRLF", strings.TrimSuffix(valid, "\n") + "\r\n"}, {"blank line", valid + "\n"},
+		{"short hash", valid[1:]}, {"long hash", "a" + valid}, {"uppercase", "A" + valid[1:]}, {"nonhex", "g" + valid[1:]},
+		{"one space", hash + " system/a\n"}, {"three spaces", hash + "   system/a\n"}, {"tab", hash + "\t system/a\n"},
+		{"prefix", line("vendor/a")}, {"absolute", line("/system/a")}, {"backslash", line("system/a\\b")}, {"space", line("system/a b")}, {"symbol", line("system/a$")}, {"unicode", line("system/é")},
+		{"empty segment", line("system/a//b")}, {"trailing slash", line("system/a/")}, {"dot", line("system/./a")}, {"parent", line("system/a/../b")},
+		{"duplicate", valid + valid}, {"folded", valid + strings.ToLower(valid)}, {"file first", line("system/A") + line("system/a/b/c")}, {"directory first", line("system/A/b/c") + line("system/a")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if validDigitalisManifest(tc.data) {
+				t.Fatal("accepted invalid manifest")
+			}
+		})
+	}
+}
+
+func TestDigitalisStockReplacement(t *testing.T) {
+	_, _, d := playTestComponent(t)
+	module := func(sum string) string { return "versionCode=1\n" + sum + "  payload/SHA256SUMS\n" }
+	current, old := module(d.Digest), module(strings.Repeat("0", 64))
+	pending := NextPendingMarker + "\n"
+	for _, tc := range []struct {
+		name, output    string
+		installs        int
+		restart, failed bool
+	}{
+		{"same", current, 0, false, false},
+		{"changed", old, 1, true, false},
+		{"pending old", current + pending + old, 1, true, false},
+		{"pending current", old + pending + current, 0, true, false},
+		{"disabled", old + "disabled", 0, false, true},
+		{"removed", old + "removed", 0, false, true},
+		{"partial", "versionCode=1", 0, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installs := 0
+			guest := GuestIO{
+				ADB: func(_ time.Duration, args ...string) adb.Result {
+					if args[0] != "push" {
+						t.Fatal(args)
+					}
+					return adb.Result{}
+				},
+				Shell: func(cmd string, _ time.Duration) adb.Result {
+					switch {
+					case cmd == stockModuleProbe(digitalisSuffix):
+						if !strings.Contains(cmd, "sha256sum payload/SHA256SUMS") {
+							t.Fatal(cmd)
+						}
+						return adb.Result{Out: "installed\n" + tc.output}
+					case cmd == digitalisCheck:
+						return adb.Result{Out: d.library + "  lib\n" + d.runner + "  bin"}
+					case strings.Contains(cmd, "ksud module install"):
+						installs++
+						return adb.Result{Out: "MODAVD_MODULE_INSTALLED"}
+					}
+					return adb.Result{}
+				}}
+			restart, err := d.ensureDigitalis(guest, kernelsu.Profile{}, "", nil)
+			if restart != tc.restart || (err != nil) != tc.failed || installs != tc.installs {
+				t.Fatalf("restart=%t installs=%d err=%v", restart, installs, err)
+			}
+		})
 	}
 }

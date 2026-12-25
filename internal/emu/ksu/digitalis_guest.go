@@ -9,12 +9,13 @@ import (
 
 const stockRunner = "/system/bin/ndk_translation_program_runner_binfmt_misc_arm64"
 
-const digitalisPostFS = `#!/system/bin/sh
+func digitalisPostFS(digest string) string {
+	return `#!/system/bin/sh
 set -eu
 cd "${0%/*}"
 module=$(pwd)
 case " $(cat /proc/cmdline) " in
-  *" ` + contract.NextDigitalisBootArg + DigitalisDigest + ` "*) ;;
+  *" ` + contract.NextDigitalisBootArg + digest + ` "*) ;;
   *) exit 0 ;;
 esac
 [ ! -e "$module/booting" ] || exit 0
@@ -51,7 +52,7 @@ mounted="$stage"
 (
   cd "$stage"
   "$bb" cp "$module/payload/SHA256SUMS" .
-  echo "` + DigitalisDigest + `  SHA256SUMS" | "$bb" sha256sum -c -s -
+  echo "` + digest + `  SHA256SUMS" | "$bb" sha256sum -c -s -
   while read -r hash name; do
     "$bb" mkdir -p "${name%/*}"
     "$bb" cp "$module/payload/$name" "$name"
@@ -78,6 +79,7 @@ done
 [ "$(getprop "$property")" = libberberis_arm64.so ]
 trap - EXIT
 `
+}
 
 const digitalisCompleted = `#!/system/bin/sh
 if [ -f "${0%/*}/booting" ]; then

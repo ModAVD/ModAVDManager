@@ -41,5 +41,5 @@ func namesZip() ([]byte, error) {
 }
 
 func EnsureDeviceNames(g GuestIO, p kernelsu.Profile, dir string, trace Trace) (bool, error) {
-	return ensureStockModule(g, p, dir, trace, stockModuleProbe(namesSuffix), namesVersion, namesZip)
+	return ensureStockModule(g, p, dir, trace, stockModuleProbe(namesSuffix), namesVersion, "", namesZip)
 }

@@ -363,6 +363,8 @@ func readModule(g GuestIO, probe string) (ModuleState, error) {
 				name := strings.TrimPrefix(f[1], "*")
 				if files.BridgeFiles != nil {
 					files.BridgeFiles[name] = f[0]
+				} else if name == "payload/SHA256SUMS" {
+					files.PayloadDigest = f[0]
 				} else if name == "linker64.alias" {
 					files.Actual = f[0]
 				} else if name == NextSEPolicyFile {
