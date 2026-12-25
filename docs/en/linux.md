@@ -120,11 +120,36 @@ Back up the instance and explicitly set `next_kernelsu = "on"` under `[guest]` i
 
 You can set CPU and GPU names without choosing a device. Enter them in the device panel or fill in the selected model’s suggested names and edit them. Switching models keeps your edits. Clear a field and cold boot to restore the image default. These names affect Android Build SoC fields and ANGLE OpenGL ES queries across the instance, not clocks, thermal controls or Vulkan devices. Apps may change graphics quality or render incorrectly. Avoid private information: names appear in the configuration and launch arguments. A custom GPU vendor or renderer pauses renderer detection. Clear both and cold boot to recheck changed graphics settings.
 
-Google Play instances use the Google ARM64 translator by default. To try [Digitalis](../../scripts/digitalis/README.en.md), stop the instance, install the verified translator files and set both `next_kernelsu = "on"` and `next_translator = "digitalis"` in the same section. With Digitalis explicitly selected, an unavailable package manifest, missing entry or digest mismatch still requires every listed file to pass verification. The manager then labels the build `custom` and logs a warning at startup. After a component change, the manager stages the replacement and cold boots once more. Set the translator back to `"google"` or `"auto"` and cold boot to restore the Google translator. The system image stays intact.
+Google Play instances use the Google ARM64 translator by default. You can also [try Digitalis](#trying-digitalis).
 
 On Linux Next with an Android 17 x86_64 Play image, Arknights may freeze at the splash screen. If the log shows a segmentation fault in `solist_get_head` in `linker64` on `pool-3-thread-1`, try setting `next_kernelsu = "on"` and `next_linker_alias = true` in the same section. Symbol aliases are off by default and use the KernelSU files above. You can use them without a device preset or Digitalis. On cold boot, the instance mounts its own copy of `linker64` with legacy symbol aliases. The shared system image and game files stay unchanged. Set `next_linker_alias = false` and cold boot to restore the stock `linker64` while keeping the device preset and Digitalis active.
 
 Installing a device preset, custom names, Digitalis and symbol aliases together for the first time takes just one extra automatic cold boot. Any of these features gives root access to the guest ADB shell. Apps have no grant by default. Games may restrict this environment. Returning all four features to their defaults and cold booting restores the original boot image and leaves installed guest files in place.
+
+### Trying Digitalis
+
+[Digitalis](https://github.com/ModAVD/ModAVDDigitalis) is another ARM64 translator, for Google Play instances only. Switching to it needs neither a different system image nor a device preset.
+
+1. Shut down the instance, back it up and put the KernelSU files in place as described above.
+2. Download the ZIP and `SHA256SUMS.txt` of the same version from the [ModAVDDigitalis releases](https://github.com/ModAVD/ModAVDDigitalis/releases) into an empty directory. Verify and unpack them there. `ROOT` is your actual root. If the SDK is not in its `sdk/` directory, use the actual path. When changing versions, delete the old `digitalis` directory first.
+
+   ```sh
+   component="$ROOT/sdk/emulator/engine-next/digitalis"
+   sha256sum -c SHA256SUMS.txt &&
+     unzip modavd-digitalis-*.zip -d "$component" &&
+     (cd "$component" && sha256sum -c SHA256SUMS)
+   ```
+
+3. Set both options under `[guest]` in the instance's `modavd.toml`:
+
+   ```toml
+   next_kernelsu = "on"
+   next_translator = "digitalis"
+   ```
+
+4. Cold boot. The manager verifies every file of the component. After a first install or a component change it cold boots once more by itself, then checks that `zygote64` has loaded this translator. If verification fails or Digitalis did not take effect, the start reports an error.
+
+A manually prepared root has no package manifest, so each start says that this Digitalis is not the bundled one. You can keep using it. Set the translator back to `"google"` or `"auto"` and cold boot to restore the Google translator.
 
 ## Limitations
 
