@@ -790,7 +790,7 @@ test('an import: a line for every game, also of one that failed, with what a ret
   const [, a, b, c] = one('.say-text', recs()[0]).textContent.split('\n').slice(-4);
   assert.equal(a, '甲：已导入 1.0 GB，已跳过无法读取的文件夹：files/locked');
   assert.equal(b, 'b.game：导入失败：磁盘错误，已导入的数据：files，未导入的数据：obb，可以直接重试，已导入的安装包会保留');
-  assert.match(c, /^c\.game：导入未完成，安装包与来源不一致，.*覆盖导入/);
+  assert.match(c, /^c\.game：导入未完成，安装包与来源不一致，.*「覆盖已安装的游戏」/);
   assert.doesNotMatch(b, /覆盖/);
 });
 

@@ -318,7 +318,7 @@ func failed(i int, action string, run ScriptRun) error {
 		e := errs.New(errs.NotReady, msg).WithAdvice(fmt.Sprintf("实例的系统镜像不可写：先运行 modavd bridge %d install，再试一次", i))
 		return errs.WithDetail(e, errs.Reason, ReasonNoBridge)
 	case action == "install" && run.Result == ResultPartial:
-		return errs.New(errs.LaunchFailed, msg).WithAdvice(fmt.Sprintf("放进去的文件没能全部撤回：运行 modavd playstore %d uninstall 移除（管理器里是「移除 Google Play 商店」），"+
+		return errs.New(errs.LaunchFailed, msg).WithAdvice(fmt.Sprintf("放进去的文件没能全部撤回：运行 modavd playstore %d uninstall 卸载（管理器里是实例设置「Play 商店」页的「卸载」），"+
 			"或者解决问题后再补全一次", i))
 	case action == "install" && run.Result == ResultFailure:
 		return errs.New(errs.LaunchFailed, msg).WithAdvice("这次放进去的文件已经撤回，解决问题后可以再补全一次")

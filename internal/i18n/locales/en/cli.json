@@ -50,7 +50,7 @@
   "  建议：%s\n": "  Suggestion: %s\n",
   "  未完成的资源：%s\n": "  Resources not finished: %s\n",
   "  自编标记：%v %v": "  Self-built marker: %v %v",
-  "  重试请勾选「覆盖导入」：目标里已有不同的安装包，不会卸载它": "  Enable \"Overwrite import\" to retry: the target has different APKs; it is not uninstalled",
+  "  重试时加上 --overwrite：目标里已有不同的安装包，不会卸载它": "  Add --overwrite to retry: the target has different APKs; it is not uninstalled",
   " 不全，source.properties 不对": " incomplete, source.properties is wrong",
   " 不全，缺 %v": " incomplete, missing %v",
   " 未安装": " not installed",
