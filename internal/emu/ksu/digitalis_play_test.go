@@ -18,14 +18,16 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/emu/contract"
 	"modavd/internal/guestpatch"
+	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
 
 const playTestBoot = "0a1b2c3d-0000-4000-8000-000000000001"
 
-func playTestComponent(t *testing.T) (string, DigitalisRelease, *PlayDigitalis) {
+func playTestComponent(t *testing.T) (*root.Root, string, *PlayDigitalis) {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "digitalis")
+	r := &root.Root{Dir: t.TempDir()}
+	dir := PlayDigitalisDir(r.EngineEmulatorDir())
 	write := func(name, value string) {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -42,37 +44,89 @@ func playTestComponent(t *testing.T) (string, DigitalisRelease, *PlayDigitalis) 
 		manifest += fmt.Sprintf("%x  %s\n", sha256.Sum256([]byte("new "+name)), name)
 	}
 	write("SHA256SUMS", manifest)
-	release := DigitalisRelease{Digest: guestpatch.SHA256Hex([]byte(manifest)), Version: "test-1"}
-	d, err := LoadPlayDigitalis(dir, release)
+	d, err := LoadPlayDigitalis(r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dir, release, d
+	if d.Version != "custom" || d.Digest != guestpatch.SHA256Hex([]byte(manifest)) {
+		t.Fatal(d.Version, d.Digest)
+	}
+	return r, dir, d
 }
 
 func TestLoadPlayDigitalis(t *testing.T) {
-	dir, release, _ := playTestComponent(t)
-	if _, err := LoadPlayDigitalis(dir+"-none", release); !errors.Is(err, ErrNoDigitalis) {
+	empty := &root.Root{Dir: t.TempDir()}
+	if _, err := LoadPlayDigitalis(empty); !errors.Is(err, ErrNoDigitalis) {
 		t.Fatal("a package without the component must be told apart from a broken one:", err)
 	}
-	if _, err := LoadPlayDigitalis(filepath.Join(dir, "SHA256SUMS"), release); err == nil || errors.Is(err, ErrNoDigitalis) {
+	if err := os.MkdirAll(empty.EngineEmulatorDir(), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadPlayDigitalis(dir, DigitalisRelease{Digest: strings.Repeat("0", 64)}); err == nil {
-		t.Fatal("accepted another manifest")
+	if err := os.WriteFile(PlayDigitalisDir(empty.EngineEmulatorDir()), []byte("file"), 0600); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := LoadPlayDigitalis(empty); err == nil || errors.Is(err, ErrNoDigitalis) {
+		t.Fatal(err)
+	}
+	r, dir, _ := playTestComponent(t)
 	path := filepath.Join(dir, digitalisRunner)
 	if err := os.WriteFile(path, []byte("changed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadPlayDigitalis(dir, release); err == nil || errors.Is(err, ErrNoDigitalis) {
+	if _, err := LoadPlayDigitalis(r); err == nil || errors.Is(err, ErrNoDigitalis) {
 		t.Fatal("accepted a changed file:", err)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadPlayDigitalis(dir, release); err == nil || errors.Is(err, ErrNoDigitalis) {
+	if _, err := LoadPlayDigitalis(r); err == nil || errors.Is(err, ErrNoDigitalis) {
 		t.Fatal("a missing file is a broken component:", err)
+	}
+}
+
+func TestPlayDigitalisPackageVersion(t *testing.T) {
+	r, dir, original := playTestComponent(t)
+	const metadata = `{"components":{"digitalis":{"version":"2.3.4","files":{"sdk/emulator/engine-next/digitalis/SHA256SUMS":{"size":1,"sha256":"%s"}}}}}`
+	for _, tc := range []struct{ name, data, want string }{
+		{"missing", "", "custom"},
+		{"invalid", "{", "custom"},
+		{"absent", `{"components":{}}`, "custom"},
+		{"different", fmt.Sprintf(metadata, strings.Repeat("0", 64)), "custom"},
+		{"matching", fmt.Sprintf(metadata, original.Digest), "2.3.4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.data != "" {
+				if err := os.WriteFile(r.ManifestPath(), []byte(tc.data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d, err := LoadPlayDigitalis(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Version != tc.want || d.Digest != original.Digest {
+				t.Fatalf("version %q digest %s", d.Version, d.Digest)
+			}
+		})
+	}
+	// Replace just the component, leaving the package manifest unchanged.
+	var sums string
+	for _, name := range []string{digitalisLibrary, digitalisRunner} {
+		data := []byte("replacement " + name)
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		sums += guestpatch.SHA256Hex(data) + "  " + name + "\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sums), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := LoadPlayDigitalis(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Digest == original.Digest || d.Digest != guestpatch.SHA256Hex([]byte(sums)) || d.Version != "custom" {
+		t.Fatal(d.Digest, d.Version)
 	}
 }
 
@@ -108,7 +162,7 @@ func TestPlayDigitalisModule(t *testing.T) {
 			t.Errorf("%s: the probe expects other bytes than the module has", name)
 		}
 	}
-	if len(z.File) != 9 || sums["payload/"+digitalisLibrary] != d.bundle.library {
+	if len(z.File) != 9 || sums["payload/"+digitalisLibrary] != d.library {
 		t.Fatal("unexpected module contents:", sums)
 	}
 	if strings.Contains(strings.ReplaceAll(post, `"$@"`, ""), "@") {
@@ -135,7 +189,7 @@ func playTestProbe(d *PlayDigitalis, edit func(string) string) string {
 		b.WriteString(sum + "  " + name + "\n")
 	}
 	b.WriteString("zygote\nrequested\nboot=" + playTestBoot + "\nentry=" + playDigitalisEntry + "\nresult=" + playTestBoot + " selected\n")
-	b.WriteString("mapped=digitalis\n" + d.bundle.library + "  " + digitalisLibrary + "\n" + d.bundle.runner + "  ." + stockRunner + "\nend\n")
+	b.WriteString("mapped=digitalis\n" + d.library + "  " + digitalisLibrary + "\n" + d.runner + "  ." + stockRunner + "\nend\n")
 	return edit(b.String())
 }
 
@@ -162,7 +216,7 @@ func TestPlayDigitalisProbe(t *testing.T) {
 		{"no ksud", func(string) string { return "missing\n" }, 0, true, PlayDigitalisState{}},
 		{"adb failed", same, 1, false, PlayDigitalisState{}},
 		{"cut short", swap("end\n", ""), 0, false, PlayDigitalisState{}},
-		{"wrong library", swap(d.bundle.library+"  "+digitalisLibrary, "00  "+digitalisLibrary), 0, true,
+		{"wrong library", swap(d.library+"  "+digitalisLibrary, "00  "+digitalisLibrary), 0, true,
 			PlayDigitalisState{Root: true, Current: true, Requested: true, Entry: playDigitalisEntry, Result: "selected"}},
 		{"both mapped", swap("mapped=digitalis\n", "mapped=digitalis\nmapped=google\n"), 0, true,
 			PlayDigitalisState{Root: true, Current: true, Requested: true, Entry: playDigitalisEntry, Result: "selected"}},
@@ -295,7 +349,7 @@ umount() {
 					t.Fatal(err)
 				}
 			}
-			for _, f := range d.bundle.files {
+			for _, f := range d.files {
 				write("mod/"+f.Name, string(f.Data), 0o644)
 			}
 			write("system/lib64/libndk_translation.so", "stock lib", 0o644)

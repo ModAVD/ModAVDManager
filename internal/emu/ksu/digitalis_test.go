@@ -15,10 +15,12 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/emu/contract"
 	"modavd/internal/kernelsu"
+	"modavd/internal/root"
 )
 
 func TestDigitalisArchive(t *testing.T) {
-	dir := t.TempDir()
+	r := &root.Root{Dir: t.TempDir()}
+	dir := PlayDigitalisDir(r.EngineEmulatorDir())
 	write := func(name, value string) {
 		t.Helper()
 		path := filepath.Join(dir, name)
@@ -38,18 +40,21 @@ func TestDigitalisArchive(t *testing.T) {
 	write("SHA256SUMS", manifest)
 	write("system/bin/extra", "not listed")
 	write("post-fs-data.sh", "untrusted")
-	if _, err := loadDigitalis(dir, DigitalisDigest); err == nil {
-		t.Fatal("accepted an unknown manifest")
+	stock := StockModules{Digitalis: true}
+	got, err := stock.CheckDigitalis(r)
+	if err != nil || got != digest {
+		t.Fatalf("digest %q, err %v", got, err)
 	}
-	bundle, err := loadDigitalis(dir, digest)
-	if err != nil {
-		t.Fatal(err)
+	write("SHA256SUMS", manifest+"broken line\n")
+	if _, err := loadDigitalis(r, dir); err == nil {
+		t.Fatal("accepted malformed manifest")
 	}
+	write("SHA256SUMS", manifest)
 	write(digitalisLibrary, "modified")
-	if _, err := loadDigitalis(dir, digest); err == nil {
+	if _, err := loadDigitalis(r, dir); err == nil {
 		t.Fatal("accepted a changed file")
 	}
-	data, err := bundle.archive()
+	data, err := stock.bundle.archive()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +63,7 @@ func TestDigitalisArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"module.prop": digitalisProperties, "post-fs-data.sh": digitalisPostFS,
+		"module.prop": digitalisProperties("custom"), "post-fs-data.sh": digitalisPostFS(digest),
 		"boot-completed.sh": digitalisCompleted, "payload/SHA256SUMS": manifest,
 		"payload/" + digitalisLibrary: digitalisLibrary, "payload/" + digitalisRunner: digitalisRunner,
 	}
@@ -71,7 +76,7 @@ func TestDigitalisArchive(t *testing.T) {
 			t.Errorf("unexpected content of %s: %v", path, err)
 		}
 	}
-	if !strings.Contains(digitalisPostFS, contract.NextDigitalisBootArg+DigitalisDigest) {
+	if !strings.Contains(digitalisPostFS(digest), contract.NextDigitalisBootArg+got) || !strings.Contains(digitalisPostFS(digest), got+"  SHA256SUMS") {
 		t.Fatal("missing boot selection")
 	}
 }

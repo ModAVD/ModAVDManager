@@ -11,17 +11,8 @@ import (
 
 	"modavd/internal/emu/contract"
 	"modavd/internal/guestpatch"
+	"modavd/internal/root"
 )
-
-// DigitalisRelease pins one component build by the hash of its SHA256SUMS.
-type DigitalisRelease struct {
-	Digest, Version string
-}
-
-// WindowsDigitalis is the build in engine-next\digitalis of the Windows
-// package, the same one as on Linux. A different digest is also what makes an
-// instance that fell back to Google try again.
-var WindowsDigitalis = DigitalisRelease{Digest: DigitalisDigest, Version: "1.1.0"}
 
 // ErrNoDigitalis: this package carries no component at all (not a broken one).
 var ErrNoDigitalis = errors.New("Digitalis is not part of this package")
@@ -53,15 +44,15 @@ exit 0
 
 // PlayDigitalis is a verified component for the Windows Play module.
 type PlayDigitalis struct {
-	DigitalisRelease
-	bundle digitalisBundle
+	digitalisBundle
 }
 
 // PlayDigitalisDir is where the package keeps the component.
 func PlayDigitalisDir(engineDir string) string { return filepath.Join(engineDir, "digitalis") }
 
-// LoadPlayDigitalis verifies every listed file in dir against release.
-func LoadPlayDigitalis(dir string, release DigitalisRelease) (*PlayDigitalis, error) {
+// LoadPlayDigitalis verifies every listed file against the bundled SHA256SUMS.
+func LoadPlayDigitalis(r *root.Root) (*PlayDigitalis, error) {
+	dir := PlayDigitalisDir(r.EngineEmulatorDir())
 	info, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNoDigitalis
@@ -72,11 +63,11 @@ func LoadPlayDigitalis(dir string, release DigitalisRelease) (*PlayDigitalis, er
 	if !info.IsDir() {
 		return nil, fmt.Errorf("the Digitalis component is not a directory")
 	}
-	bundle, err := loadDigitalis(dir, release.Digest)
+	bundle, err := loadDigitalis(r, dir)
 	if err != nil {
 		return nil, err
 	}
-	return &PlayDigitalis{release, bundle}, nil
+	return &PlayDigitalis{bundle}, nil
 }
 
 func (d *PlayDigitalis) moduleFiles() []ModuleFile {
@@ -85,7 +76,7 @@ func (d *PlayDigitalis) moduleFiles() []ModuleFile {
 	script := strings.NewReplacer(
 		"@DIGEST@", d.Digest, "@BOOTARG@", contract.NextDigitalisBootArg,
 		"@RUNNERFILE@", digitalisRunner, "@RUNNER@", stockRunner,
-		"@LIBRARY_SHA@", d.bundle.library, "@RUNNER_SHA@", d.bundle.runner,
+		"@LIBRARY_SHA@", d.library, "@RUNNER_SHA@", d.runner,
 		"@STARTING@", playDigitalisStarting, "@RESULT@", playDigitalisResult,
 	).Replace(playDigitalisPostFS)
 	return []ModuleFile{
@@ -96,7 +87,7 @@ func (d *PlayDigitalis) moduleFiles() []ModuleFile {
 }
 
 func (d *PlayDigitalis) archive() ([]byte, error) {
-	return zipNextFiles(append(d.moduleFiles(), d.bundle.files...))
+	return zipNextFiles(append(d.moduleFiles(), d.files...))
 }
 
 // ID names this component together with this version of the module scripts.
@@ -225,7 +216,7 @@ func (d *PlayDigitalis) Probe(g GuestIO, previous *verifiedDigitalis) (PlayDigit
 	if id, words, ok := strings.Cut(result, " "); ok && id == boot {
 		s.Result = words
 	}
-	library, runner := d.bundle.library, d.bundle.runner
+	library, runner := d.library, d.runner
 	if previous != nil && files[playDigitalisLive]["payload/SHA256SUMS"] == previous.Digest {
 		s.Previous = true
 		library, runner = previous.Library, previous.Runner

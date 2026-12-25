@@ -26,6 +26,7 @@ import (
 const adbServerStartTimeout = 20 * time.Second
 
 type translatorPlanKey struct{}
+type stockModulesKey struct{}
 
 func translatorPlanOf(ctx context.Context) *ksu.TranslatorPlan {
 	t, _ := ctx.Value(translatorPlanKey{}).(*ksu.TranslatorPlan)
@@ -34,6 +35,7 @@ func translatorPlanOf(ctx context.Context) *ksu.TranslatorPlan {
 
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
+	stock        ksu.StockModules
 	engine       engine.Kind
 	args         []string
 	env          []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch), modavd.toml's (EmulatorEnv), the keymap's
@@ -178,8 +180,10 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	if !stock.Digitalis && settings.NextTranslator == "digitalis" && spec.Process == engine.LinuxNextProcess {
 		m.Log.Warnf("实例 %d 未启用 Digitalis，请使用 Google Play 镜像并在 modavd.toml 中显式开启 KernelSU", i)
 	}
+	var stockDigest string
 	if stock.Digitalis {
-		if err := ksu.CheckDigitalis(m.Root.EngineEmulatorDir()); err != nil {
+		stockDigest, err = stock.CheckDigitalis(m.Root)
+		if err != nil {
 			return nil, errs.Wrap(errs.NotReady, err, "Digitalis 组件校验失败："+err.Error()).WithAdvice(ksu.DigitalisAdvice)
 		}
 	}
@@ -226,7 +230,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	o.NextLinkerAlias = stock.Linker
 	if stock.Digitalis {
-		o.NextDigitalis = ksu.DigitalisDigest
+		o.NextDigitalis = stockDigest
 	} else if digest := translator.Digest(); digest != "" {
 		o.NextDigitalis = digest
 		o.PreviousDigitalis = translator.PreviousDigest()
@@ -267,7 +271,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 
 	env := presentation.LogAndEnvironment(inst, k, memoryMB, settings, regionalEnv, args, m.Log)
-	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB, nextServices: nextServices}, nil
+	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB, nextServices: nextServices, stock: stock}, nil
 }
 
 // Only the Play KernelSU module can load the guest driver. Even a

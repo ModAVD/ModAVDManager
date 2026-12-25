@@ -30,7 +30,7 @@ const (
 	testStockRunner     = "./system/bin/ndk_translation_program_runner_binfmt_misc_arm64"
 )
 
-// packDigitalis puts a synthetic component into the package and pins it.
+// packDigitalis puts a synthetic component into the package and records it in the package manifest.
 func packDigitalis(t *testing.T, m *Manager, build string) string {
 	t.Helper()
 	dir := ksu.PlayDigitalisDir(m.Root.EngineEmulatorDir())
@@ -40,8 +40,9 @@ func packDigitalis(t *testing.T, m *Manager, build string) string {
 		manifest += guestpatch.SHA256Hex([]byte(build+name)) + "  " + name + "\n"
 	}
 	writeTestFile(t, filepath.Join(dir, "SHA256SUMS"), manifest)
-	withVar(t, &ksu.WindowsDigitalis, ksu.DigitalisRelease{Digest: guestpatch.SHA256Hex([]byte(manifest)), Version: build})
-	return dir
+	digest := guestpatch.SHA256Hex([]byte(manifest))
+	writeTestFile(t, m.Root.ManifestPath(), fmt.Sprintf(`{"components":{"digitalis":{"version":"%s","files":{"sdk/emulator/engine-next/digitalis/SHA256SUMS":{"size":%d,"sha256":"%s"}}}}}`, build, len(manifest), digest))
+	return digest
 }
 
 // translatorGuest is a guest that keeps its modules over cold boots and acts
@@ -245,7 +246,8 @@ func TestTranslatorLaunchGuard(t *testing.T) {
 	f.set(`next_translator = "digitalis"`)
 	for _, damaged := range []bool{false, true} {
 		if damaged {
-			dir := packDigitalis(t, f.m, "a")
+			packDigitalis(t, f.m, "2.0.0")
+			dir := ksu.PlayDigitalisDir(f.m.Root.EngineEmulatorDir())
 			writeTestFile(t, filepath.Join(dir, testDigitalisLib), "damaged")
 		}
 		settings, _ := instsettings.Load(f.in.Dir, nil)
@@ -265,7 +267,7 @@ func TestTranslatorLaunchGuard(t *testing.T) {
 // The ordinary way in: staged on one boot, used from the next, no boot of its own.
 func TestTranslatorDefaultSwitch(t *testing.T) {
 	f := newTranslatorFixture(t)
-	packDigitalis(t, f.m, "a")
+	old := packDigitalis(t, f.m, "2.0.0")
 	for k, want := range []struct {
 		actual, reason string
 	}{{"google", "next_boot"}, {"digitalis", ""}, {"digitalis", ""}} {
@@ -293,9 +295,8 @@ func TestTranslatorDefaultSwitch(t *testing.T) {
 	}
 	// A temporary switch to Google did not discard the verified component.
 	f.set(`next_translator = "auto"`)
-	old := ksu.WindowsDigitalis.Digest
-	packDigitalis(t, f.m, "b")
-	for k, version := range []string{"a", "b", "b"} {
+	packDigitalis(t, f.m, "2.1.0")
+	for k, version := range []string{"2.0.0", "2.1.0", "2.1.0"} {
 		p, ab, err := f.boot(false)
 		if err != nil || ab.nextRestart || f.guest.installs != 2 || (p.PreviousDigest() == old) != (k < 2) {
 			t.Fatal(k, err, ab, f.guest.installs, p.PreviousDigest())
@@ -311,13 +312,12 @@ func TestTranslatorUpgrade(t *testing.T) {
 	for _, scenario := range []string{"interrupted launch", "explicit", "stage failed", "bad library", "bad runner", "previously failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newTranslatorFixture(t)
-			packDigitalis(t, f.m, "old")
+			old := packDigitalis(t, f.m, "2.0.0")
 			for range 2 {
 				if _, _, err := f.boot(false); err != nil {
 					t.Fatal(err)
 				}
 			}
-			old := ksu.WindowsDigitalis.Digest
 			if scenario == "previously failed" {
 				f.guest.outcome = "failed mount-lib64"
 				if _, _, err := f.boot(false); err != nil || f.record().Failed == nil {
@@ -325,7 +325,7 @@ func TestTranslatorUpgrade(t *testing.T) {
 				}
 				f.guest.outcome = "ok"
 			}
-			packDigitalis(t, f.m, "new")
+			next := packDigitalis(t, f.m, "2.1.0")
 			switch scenario {
 			case "interrupted launch":
 				svc := f.m.ksuService()
@@ -354,7 +354,7 @@ func TestTranslatorUpgrade(t *testing.T) {
 					t.Fatal("retried failed component", p, s)
 				}
 			case "bad library", "bad runner":
-				if !ab.translatorFallback || s.Reason != "verify_failed" || s.Version != "old" ||
+				if !ab.translatorFallback || s.Reason != "verify_failed" || s.Version != "2.0.0" ||
 					s.Failed == nil || !strings.Contains(string(*s.Failed), old) {
 					t.Fatalf("wrong failure record: %+v", s)
 				}
@@ -362,7 +362,7 @@ func TestTranslatorUpgrade(t *testing.T) {
 					t.Fatal(err)
 				}
 			default:
-				if p.PreviousDigest() != old || ab.nextRestart || s.Version != "old" || s.Failed != nil {
+				if p.PreviousDigest() != old || ab.nextRestart || s.Version != "2.0.0" || s.Failed != nil {
 					t.Fatalf("first upgrade boot: %+v", s)
 				}
 				if scenario == "stage failed" {
@@ -378,7 +378,7 @@ func TestTranslatorUpgrade(t *testing.T) {
 				}
 			}
 			p, ab, err = f.boot(false)
-			if err != nil || ab.nextRestart || p.Digest() != ksu.WindowsDigitalis.Digest || f.record().Version != "new" || f.record().Failed != nil {
+			if err != nil || ab.nextRestart || p.Digest() != next || f.record().Version != "2.1.0" || f.record().Failed != nil {
 				t.Fatal("replacement was not activated", p, ab, err, f.record())
 			}
 			f.expect("new component", "digitalis", "", false, 0)
@@ -389,7 +389,7 @@ func TestTranslatorUpgrade(t *testing.T) {
 // A new instance restarts once for KernelSU anyway: the module goes along.
 func TestTranslatorSharesSetupRestart(t *testing.T) {
 	f := newTranslatorFixture(t)
-	packDigitalis(t, f.m, "a")
+	packDigitalis(t, f.m, "2.0.0")
 	f.guest.ksuRestart = true
 	if _, ab, err := f.boot(false); err != nil || !ab.nextRestart || ab.translatorFallback || f.guest.installs != 1 {
 		t.Fatal(err, ab, f.guest.installs)
@@ -429,14 +429,14 @@ func TestTranslatorAutomaticFallback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTranslatorFixture(t)
-			packDigitalis(t, f.m, "a")
+			digest := packDigitalis(t, f.m, "2.0.0")
 			if _, _, err := f.boot(false); err != nil {
 				t.Fatal(err)
 			}
 			f.guest.outcome = tc.outcome
 			if tc.outcome == "hang" {
 				// Android never came up; the user started the instance again.
-				f.guest.boot(ksu.WindowsDigitalis.Digest, "")
+				f.guest.boot(digest, "")
 			}
 			_, ab, err := f.boot(false)
 			if err != nil || ab.nextRestart != tc.restart || ab.translatorFallback != tc.restart || len(f.warns) != 1 {
@@ -462,7 +462,7 @@ func TestTranslatorAutomaticFallback(t *testing.T) {
 			}
 			f.expect("same component", "google", tc.reason, true, 0)
 			f.guest.outcome = "ok"
-			packDigitalis(t, f.m, "b")
+			packDigitalis(t, f.m, "2.1.0")
 			for range 2 {
 				if _, _, err := f.boot(false); err != nil {
 					t.Fatal(err)
@@ -479,7 +479,7 @@ func TestTranslatorAutomaticFallback(t *testing.T) {
 // Choosing again is the way to retry the same files.
 func TestTranslatorSetAgainRetries(t *testing.T) {
 	f := newTranslatorFixture(t)
-	packDigitalis(t, f.m, "a")
+	packDigitalis(t, f.m, "2.0.0")
 	_, _, _ = f.boot(false)
 	f.guest.outcome = "failed mount-lib64"
 	_, _, _ = f.boot(false)
@@ -506,7 +506,7 @@ func TestTranslatorSetAgainRetries(t *testing.T) {
 // Written out, digitalis restarts to take effect and reports what is wrong.
 func TestTranslatorExplicit(t *testing.T) {
 	f := newTranslatorFixture(t)
-	packDigitalis(t, f.m, "a")
+	packDigitalis(t, f.m, "2.0.0")
 	f.set(`next_translator = "digitalis"`)
 	if _, ab, err := f.boot(false); err != nil || !ab.nextRestart || ab.translatorFallback {
 		t.Fatal(err, ab)
@@ -529,7 +529,7 @@ func TestTranslatorExplicit(t *testing.T) {
 // Trouble reaching the guest or installing says nothing about the component.
 func TestTranslatorTransientTrouble(t *testing.T) {
 	f := newTranslatorFixture(t)
-	packDigitalis(t, f.m, "a")
+	packDigitalis(t, f.m, "2.0.0")
 	f.guest.dead = true
 	if _, ab, err := f.boot(false); err != nil || ab.nextRestart || len(f.warns) != 1 || f.guest.installs != 0 {
 		t.Fatal(err, f.warns)
@@ -551,7 +551,7 @@ func TestTranslatorTransientTrouble(t *testing.T) {
 	}
 	f.guest.fail = nil
 	f.guest.disabled = true
-	packDigitalis(t, f.m, "b")
+	packDigitalis(t, f.m, "2.1.0")
 	if _, ab, err := f.boot(false); err != nil || ab.nextRestart {
 		t.Fatal(err)
 	}
@@ -559,7 +559,7 @@ func TestTranslatorTransientTrouble(t *testing.T) {
 
 func TestTranslatorModuleDisabledByUser(t *testing.T) {
 	f := newTranslatorFixture(t)
-	packDigitalis(t, f.m, "a")
+	packDigitalis(t, f.m, "2.0.0")
 	_, _, _ = f.boot(false)
 	_, _, _ = f.boot(false)
 	f.guest.disabled = true
@@ -574,7 +574,7 @@ func TestTranslatorModuleDisabledByUser(t *testing.T) {
 // An instance somebody may be using is checked, never restarted or changed.
 func TestTranslatorTakeOver(t *testing.T) {
 	f := newTranslatorFixture(t)
-	packDigitalis(t, f.m, "a")
+	digest := packDigitalis(t, f.m, "2.0.0")
 	run := func(mode bootSetup) ksu.TranslatorBoot {
 		t.Helper()
 		settings := f.m.bootSettings(f.in)
@@ -590,7 +590,7 @@ func TestTranslatorTakeOver(t *testing.T) {
 	}
 	_, _, _ = f.boot(false)
 	f.guest.outcome = "verify"
-	f.guest.boot(ksu.WindowsDigitalis.Digest, "")
+	f.guest.boot(digest, "")
 	before := f.guest.count("")
 	if got := run(setupAdopted); got.Restart || f.guest.count("") != before || f.record().Failed != nil {
 		t.Fatal("an ordinary take-over asked the guest")
@@ -651,7 +651,7 @@ func TestTranslatorRestartBound(t *testing.T) {
 
 func TestTranslatorBridgedInstanceStays(t *testing.T) {
 	f := newTranslatorFixture(t)
-	packDigitalis(t, f.m, "a")
+	packDigitalis(t, f.m, "2.0.0")
 	f.in.NextBridge = strings.Repeat("a", 64)
 	for _, entry := range []string{bridgeProp, stockEntry} {
 		settings := f.m.bootSettings(f.in)

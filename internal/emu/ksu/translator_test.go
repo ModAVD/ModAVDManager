@@ -14,10 +14,7 @@ import (
 )
 
 func TestTranslatorPlan(t *testing.T) {
-	old := WindowsDigitalis
-	t.Cleanup(func() { WindowsDigitalis = old })
-	source, release, _ := playTestComponent(t)
-	WindowsDigitalis = release
+	_, source, _ := playTestComponent(t)
 	const (
 		packed = iota
 		absent
@@ -106,10 +103,7 @@ func TestTranslatorStateIsSanitized(t *testing.T) {
 func TestTranslatorLegacyUpgrade(t *testing.T) {
 	in := &avd.Instance{Dir: t.TempDir()}
 	svc := Service{Root: &root.Root{Dir: t.TempDir()}}
-	source, release, _ := playTestComponent(t)
-	old := WindowsDigitalis
-	t.Cleanup(func() { WindowsDigitalis = old })
-	WindowsDigitalis = release
+	_, source, release := playTestComponent(t)
 	if err := os.CopyFS(PlayDigitalisDir(svc.Root.EngineEmulatorDir()), os.DirFS(source)); err != nil {
 		t.Fatal(err)
 	}

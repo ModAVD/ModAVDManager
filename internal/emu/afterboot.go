@@ -225,7 +225,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 
 	// Install only on a cold boot we launched with explicit settings. Never
 	// restart an adopted VM because its settings changed while it was running.
-	if stock := ksu.SelectStockModules(inst, settings); mode == setupLaunched && stock.Any() {
+	if stock, _ := ctx.Value(stockModulesKey{}).(ksu.StockModules); mode == setupLaunched && stock.Any() {
 		if !running || m.bootStopped(i, p) {
 			return r, errBootStopped
 		}

@@ -343,7 +343,7 @@ func (m Service) planPlayTranslator(in *avd.Instance, s *instsettings.Settings, 
 		}
 		return back(whyKernelSUOff, "", t.explicit)
 	}
-	component, err := LoadPlayDigitalis(PlayDigitalisDir(m.Root.EngineEmulatorDir()), WindowsDigitalis)
+	component, err := LoadPlayDigitalis(m.Root)
 	if err != nil {
 		reason := whyInvalid
 		if errors.Is(err, ErrNoDigitalis) {
@@ -424,7 +424,7 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 	}
 	launched := setup.Launched
 	status := TranslatorStatus{Actual: translatorGoogle}
-	running := &verifiedDigitalis{Digest: d.Digest, Version: d.Version, Library: d.bundle.library, Runner: d.bundle.runner}
+	running := &verifiedDigitalis{Digest: d.Digest, Version: d.Version, Library: d.library, Runner: d.runner}
 	if state.Previous {
 		running = t.previous
 	}

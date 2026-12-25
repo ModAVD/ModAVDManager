@@ -35,13 +35,14 @@ The Android candidate also applies [lite-fp32.patch](lite-fp32.patch). It select
 
 ## Try Digitalis on a stock Google Play instance
 
-Follow the [Linux setup instructions](../../README.en.md) to prepare a dedicated root and a Google Play instance. Shut it down and install the three KernelSU files matching its kernel. Set `MODAVD_TEST_ROOT` to this root. Adjust the SDK path if it lives outside `sdk/`. Start with no existing `engine-next/digitalis` directory. The manager accepts only the [ModAVDDigitalis 1.1.0](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.1.0) release package, so download and unpack it. The candidate built by the scripts above lacks the 1.1.0 changes and fails this check.
+Follow the [Linux setup instructions](../../docs/en/linux.md) to prepare a dedicated root and a Google Play instance. Shut it down and install the three KernelSU files matching its kernel. Set `MODAVD_TEST_ROOT` to this root. Adjust the SDK path if it lives outside `sdk/`. Start with no existing `engine-next/digitalis` directory. Download the ZIP and `SHA256SUMS.txt` from the same [ModAVDDigitalis release](https://github.com/ModAVD/ModAVDDigitalis/releases) into an empty directory. In that directory, verify the ZIP before extracting it.
 
 ```sh
 engine="$MODAVD_TEST_ROOT/sdk/emulator/engine-next"
-bundle=/path/to/digitalis  # the unpacked ModAVDDigitalis 1.1.0
-echo "454f27b7eb42aac7f044e9f9f42a80c00867497ec7a5d0fc8d6f191626427523  $bundle/SHA256SUMS" | sha256sum -c -
-(cd "$bundle" && sha256sum -c SHA256SUMS)
+sha256sum --ignore-missing -c SHA256SUMS.txt || exit 1
+unzip ./*.zip
+bundle=/path/to/digitalis  # extracted directory containing SHA256SUMS
+(cd "$bundle" && sha256sum -c SHA256SUMS) || exit 1
 mkdir "$engine/digitalis"
 cp -a "$bundle/." "$engine/digitalis/"
 ```
@@ -54,7 +55,7 @@ next_kernelsu = "on"
 next_translator = "digitalis"
 ```
 
-Cold boot through the manager. It checks the pinned `SHA256SUMS` and all 74 files and packages only listed files in the `modavd_digitalis` module. First installation triggers one extra cold boot. Each activation checks the boot argument and guest files before mounting read-only libraries, ARM64 linker configuration and the program runner. The manager checks the library loaded by `zygote64` and the runner against the expected hashes. This Linux mode omits the execution bridge and Google translator patches.
+Cold boot through the manager. It computes the SHA-256 of `SHA256SUMS`, verifies each listed file and packages only listed files in the `modavd_digitalis` module. First installation triggers one extra cold boot. Each activation checks the boot argument and guest files before mounting read-only libraries, ARM64 linker configuration and the program runner. The manager checks the library loaded by `zygote64` and the runner against the expected hashes. This Linux mode omits the execution bridge and Google translator patches.
 
 If verification fails, check the build and component directory. Leave disabled, pending-removal or mismatched modules intact. Set `next_translator = "google"` or `"auto"` and cold boot to restore Google, even if a device profile still requires KernelSU. To restore the stock boot image, also select the default device profile and set `next_kernelsu = "off"`. The retained guest module leaves the system image intact.
 

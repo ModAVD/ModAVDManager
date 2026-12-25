@@ -23,6 +23,7 @@ func stockKernelSUOptIn(in *avd.Instance, settings instsettings.Settings) bool {
 
 // StockModules is the set of optional modules selected for a Linux Next boot.
 type StockModules struct {
+	bundle                     *digitalisBundle
 	Profile, Digitalis, Linker bool // Profile: the device model, the CPU and GPU names or both
 }
 
@@ -56,7 +57,7 @@ func (s Service) PrepareStockModules(ctx context.Context, in *avd.Instance, modu
 	trace := s.traceOf(ctx)
 	var reason string
 	if modules.Digitalis {
-		restart, err := EnsureDigitalis(guest, profile, dir, trace, s.Root.EngineEmulatorDir())
+		restart, err := modules.bundle.ensureDigitalis(guest, profile, dir, trace)
 		if err != nil {
 			return "", errs.Wrap(errs.LaunchFailed, err, "Digitalis 未就绪："+err.Error()).WithAdvice(DigitalisAdvice)
 		}

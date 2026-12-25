@@ -13,6 +13,7 @@ import (
 	emubridge "modavd/internal/emu/bridge"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/game"
+	"modavd/internal/emu/ksu"
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -417,6 +418,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	endDataPrefetch := func() {}
 	defer func() { endDataPrefetch() }()
 	var nextIntent *nextServiceExpect
+	var stock ksu.StockModules
 	attempt, err := emuboot.StartRounds(opt.bootTraceReason, shutdownExitWait, func(reason string) (emuboot.Attempt, error) {
 		trace.EnterRound()
 		nextIntent = nil
@@ -566,6 +568,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			mode = setupLaunched
 			res.LogFile = plan.logPath
 			nextIntent = plan.nextServices
+			stock = plan.stock
 			// written before qemu shows up (a cancel may come first): until then it names qemu by its parent
 			// emulator.exe, and the deadline counts from the launch (qemu starts right after it; onQemu moves it to
 			// qemu's own start). Before the overlay: the round is published first.
@@ -824,7 +827,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		ctx = withoutAutoTrim(ctx)
 	}
 	setupTiming := trace.Begin("after-boot")
-	ab, err := m.afterBoot(ctx, inst, settings, mode, orientation, owedUntil, res.LogFile, opt.prefetchPackage, prog)
+	setupCtx := context.WithValue(ctx, stockModulesKey{}, stock)
+	ab, err := m.afterBoot(setupCtx, inst, settings, mode, orientation, owedUntil, res.LogFile, opt.prefetchPackage, prog)
 	switch {
 	case err != nil:
 		setupTiming.End("error")

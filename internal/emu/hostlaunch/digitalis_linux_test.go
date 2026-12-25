@@ -5,17 +5,17 @@ import (
 	"testing"
 
 	"modavd/internal/emu/contract"
-	"modavd/internal/emu/ksu"
 )
 
 func TestDigitalisBootArgument(t *testing.T) {
+	digest := strings.Repeat("a", 64)
 	for _, tc := range []struct {
 		digest, ramdisk string
 		play, want      bool
 	}{
-		{ksu.DigitalisDigest, "ksu.img", true, true},
-		{ksu.DigitalisDigest, "", true, false},
-		{ksu.DigitalisDigest, "ksu.img", false, false},
+		{digest, "ksu.img", true, true},
+		{digest, "", true, false},
+		{digest, "ksu.img", false, false},
 		{"wrong arg", "ksu.img", true, false},
 		{"", "ksu.img", true, false},
 	} {
