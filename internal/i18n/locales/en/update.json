@@ -36,6 +36,7 @@
   "FAT/exFAT 等文件系统不能按文件身份安全锁定程序。请将整个根目录复制到支持的 NTFS 卷，再使用管理器内更新。": "File systems such as FAT and exFAT cannot safely lock programs by file identity. Copy the entire root to a supported NTFS volume, then update from within Manager.",
   "GitHub 上的最新版本是 %s，不比装着的 %s 新": "The latest version on GitHub is %s, not newer than the installed %s",
   "GitHub 返回 HTTP %d%s": "GitHub returned HTTP %d%s",
+  "GitHub 已发布 %s，Mirror 酱尚未同步": "%s is out on GitHub but not on MirrorChyan yet",
   "GitHub 最近的发布里没有本机（%s）能用的整包": "Recent GitHub releases have no package for this machine (%s)",
   "GitHub 返回的内容不是 JSON": "GitHub returned something that is not JSON",
   "GitHub 返回的附件信息不完整: %s": "GitHub returned incomplete attachment information: %s",

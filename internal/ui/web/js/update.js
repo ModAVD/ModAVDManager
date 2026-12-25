@@ -98,12 +98,12 @@ export function sourceNow() {
 //   min     another version has to come first: min, advice
 //   has     there is a new one: latest, size, can (it can be installed from here), why (not)
 //   new     there is none; done: the version that was just installed; why
-// cur: the version that is installed. warning: what the last task had to say
+// cur: the version that is installed. ahead: a higher version that only GitHub has yet. warning: what the last task had to say
 export function updateNow() {
   const v = S.update;
   const job = activeJob('update');
   const last = latestJob('update');
-  const now = { cur: ver(v?.current_version), latest: ver(v?.latest_version || (v?.prepared_update && v.prepared_version)), warning: (job || last)?.warnings?.at(-1) || '' };
+  const now = { cur: ver(v?.current_version), latest: ver(v?.latest_version || (v?.prepared_update && v.prepared_version)), ahead: ver(v?.github_newer), warning: (job || last)?.warnings?.at(-1) || '' };
   if (job) return { ...now, is: job.progress?.step === 'handoff' ? 'leave' : 'run', job };
   if (leaving()) return { ...now, is: 'leave' };
   if (pending?.kind === 'install') return { ...now, is: 'start' };

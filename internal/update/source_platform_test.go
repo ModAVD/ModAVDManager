@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"modavd/internal/errs"
 	"modavd/internal/root"
@@ -32,7 +34,7 @@ func listedRelease(tag string, more map[string]any, assets ...string) map[string
 type platformSources struct {
 	releases            []any
 	mirror              string
-	github, mirrorAsked int
+	github, mirrorAsked atomic.Int32
 }
 
 func (s *platformSources) updater(t *testing.T) *Updater {
@@ -41,14 +43,14 @@ func (s *platformSources) updater(t *testing.T) *Updater {
 	u.httpClient = &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
 		resp := &http.Response{StatusCode: 200, Header: make(http.Header), Request: req}
 		if req.URL.Hostname() == "mirrorchyan.com" {
-			s.mirrorAsked++
+			s.mirrorAsked.Add(1)
 			if req.URL.Query().Has("cdk") {
 				t.Error("the version check sent the CDK")
 			}
 			resp.Body = io.NopCloser(strings.NewReader(s.mirror))
 			return resp, nil
 		}
-		s.github++
+		s.github.Add(1)
 		if req.URL.String() != githubAPI || req.Header.Get("Accept-Encoding") != "gzip" {
 			t.Errorf("unexpected GitHub request %s (%s)", req.URL, req.Header.Get("Accept-Encoding"))
 		}
@@ -93,44 +95,76 @@ func TestGitHubLatestLooksBackForThisPlatform(t *testing.T) {
 	}
 }
 
-// Whatever source is saved, a check asks MirrorChyan first, without the CDK, and GitHub only when that fails.
-func TestLatestAsksMirrorFirst(t *testing.T) {
+// Whatever source is saved, a check asks both sources, without the CDK. MirrorChyan's answer counts, GitHub's when it
+// has none; a higher version on GitHub comes back separately.
+func TestLatestAsksBothSources(t *testing.T) {
 	isolateRetrySettings(t)
 	cdk := "cdk-secret-1"
-	for _, tc := range []struct {
-		name, saved, mirror, want string
-		github                    int
-	}{
-		{"GitHub saved", SourceGitHub, retryMirrorOKBody, SourceMirrorChyan, 0},
-		{"MirrorChyan saved", SourceMirrorChyan, retryMirrorOKBody, SourceMirrorChyan, 0},
-		{"no package there", SourceGitHub, `{"code":8001,"msg":"resource not found"}`, SourceGitHub, 1},
-		{"unusable reply", SourceGitHub, `oops`, SourceGitHub, 1},
+	for _, tc := range []struct{ name, saved, mirror, github, want, ahead string }{
+		{"same", SourceGitHub, retryMirrorOKBody, "0.37.0", SourceMirrorChyan, ""},
+		{"GitHub is ahead", SourceGitHub, retryMirrorOKBody, "0.38.0", SourceMirrorChyan, "v0.38.0"},
+		{"GitHub is ahead, MirrorChyan saved", SourceMirrorChyan, retryMirrorOKBody, "0.38.0", SourceMirrorChyan, "v0.38.0"},
+		{"GitHub is behind", SourceGitHub, retryMirrorOKBody, "0.36.0", SourceMirrorChyan, ""},
+		{"GitHub has nothing", SourceGitHub, retryMirrorOKBody, "", SourceMirrorChyan, ""},
+		{"no package on MirrorChyan", SourceGitHub, `{"code":8001,"msg":"resource not found"}`, "0.37.0", SourceGitHub, ""},
+		{"unusable MirrorChyan reply", SourceMirrorChyan, `oops`, "0.37.0", SourceGitHub, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &platformSources{mirror: tc.mirror, releases: []any{listedRelease("v0.37.0", nil, "ModAVD-0.37.0-"+platform+".zip")}}
+			s := &platformSources{mirror: tc.mirror}
+			if tc.github != "" {
+				s.releases = []any{listedRelease("v"+tc.github, nil, "ModAVD-"+tc.github+"-"+platform+".zip")}
+			}
 			u := s.updater(t)
 			u.Opt.CDK = &cdk
-			r, err := u.latest(t.Context(), &Status{Source: tc.saved})
-			if err != nil || r.source != tc.want || r.tag != "v0.37.0" || s.mirrorAsked != 1 || s.github != tc.github {
-				t.Fatalf("release = %+v, err = %v, MirrorChyan %d, GitHub %d", r, err, s.mirrorAsked, s.github)
+			r, ahead, err := u.latest(t.Context(), &Status{Source: tc.saved})
+			if err != nil || r.source != tc.want || r.tag != "v0.37.0" || s.mirrorAsked.Load() != 1 || s.github.Load() != 1 {
+				t.Fatalf("release = %+v, err = %v, MirrorChyan %d, GitHub %d", r, err, s.mirrorAsked.Load(), s.github.Load())
+			}
+			if got := ahead; (got == nil) != (tc.ahead == "") || got != nil && got.tag != tc.ahead {
+				t.Fatalf("ahead = %+v, want %q", got, tc.ahead)
 			}
 		})
 	}
 	// --source github asks only GitHub.
-	only := &platformSources{mirror: retryMirrorOKBody, releases: []any{listedRelease("v0.37.0", nil, "ModAVD-0.37.0-"+platform+".zip")}}
+	only := &platformSources{mirror: retryMirrorOKBody, releases: []any{listedRelease("v0.38.0", nil, "ModAVD-0.38.0-"+platform+".zip")}}
 	u := only.updater(t)
 	u.Opt.Source = SourceGitHub
-	if r, err := u.latest(t.Context(), &Status{Source: SourceGitHub}); err != nil || r.source != SourceGitHub || only.mirrorAsked != 0 || only.github != 1 {
-		t.Fatalf("--source github: %+v, %v, MirrorChyan %d, GitHub %d", r, err, only.mirrorAsked, only.github)
+	if r, ahead, err := u.latest(t.Context(), &Status{Source: SourceGitHub}); err != nil || r.tag != "v0.38.0" || ahead != nil ||
+		only.mirrorAsked.Load() != 0 || only.github.Load() != 1 {
+		t.Fatalf("--source github: %+v, %+v, %v", r, ahead, err)
 	}
 	// Both fail: the message leads with the saved source's error.
 	s := &platformSources{mirror: `oops`}
-	if _, err := s.updater(t).latest(t.Context(), &Status{Source: SourceGitHub}); err == nil || strings.Contains(err.Error(), "mirrorchyan") {
+	if _, _, err := s.updater(t).latest(t.Context(), &Status{Source: SourceGitHub}); err == nil || strings.Contains(err.Error(), "mirrorchyan") {
 		t.Fatalf("GitHub saved: %v", err)
 	}
-	if _, err := s.updater(t).latest(t.Context(), &Status{Source: SourceMirrorChyan}); err == nil || !strings.HasPrefix(errs.As(err).Message, "mirrorchyan: ") {
+	if _, _, err := s.updater(t).latest(t.Context(), &Status{Source: SourceMirrorChyan}); err == nil || !strings.HasPrefix(errs.As(err).Message, "mirrorchyan: ") {
 		t.Fatalf("MirrorChyan saved: %v", err)
 	}
+}
+
+// Someone who cannot reach GitHub gets MirrorChyan's answer after a short wait, and the GitHub request ends.
+func TestLatestDoesNotWaitLongForGitHub(t *testing.T) {
+	isolateRetrySettings(t)
+	saved := githubGrace
+	githubGrace = 20 * time.Millisecond
+	t.Cleanup(func() { githubGrace = saved })
+	ended := make(chan struct{})
+	u := New(&root.Root{Dir: t.TempDir()}, nil, Options{})
+	u.httpClient = &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Hostname() == "mirrorchyan.com" {
+			return retryTextResponse(req, 200, retryMirrorOKBody, "application/json"), nil
+		}
+		<-req.Context().Done()
+		close(ended)
+		return nil, req.Context().Err()
+	})}
+	begun := time.Now()
+	r, ahead, err := u.latest(t.Context(), &Status{Source: SourceGitHub})
+	if err != nil || r.source != SourceMirrorChyan || ahead != nil || time.Since(begun) > 5*time.Second {
+		t.Fatalf("release = %+v, %+v, err = %v after %v", r, ahead, err, time.Since(begun))
+	}
+	<-ended
 }
 
 // The size limit counts the unpacked reply, and a package without an address or size is never offered.
@@ -138,8 +172,8 @@ func TestGitHubListRejectsHugeAndIncompleteReplies(t *testing.T) {
 	isolateRetrySettings(t)
 	name := "ModAVD-0.60.0-" + platform + ".zip"
 	huge := &platformSources{releases: []any{listedRelease("v0.60.0", map[string]any{"body": strings.Repeat(" ", maxAPIBytes)}, name)}}
-	if _, err := huge.updater(t).githubLatest(t.Context()); err == nil || !strings.Contains(err.Error(), "GitHub 的响应超过") || huge.github != 1 {
-		t.Fatalf("huge reply: %v after %d requests", err, huge.github)
+	if _, err := huge.updater(t).githubLatest(t.Context()); err == nil || !strings.Contains(err.Error(), "GitHub 的响应超过") || huge.github.Load() != 1 {
+		t.Fatalf("huge reply: %v after %d requests", err, huge.github.Load())
 	}
 	for _, broken := range []map[string]any{
 		{"name": name, "size": 0, "browser_download_url": "https://example.invalid/a.zip"},

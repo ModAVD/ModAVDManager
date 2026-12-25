@@ -682,3 +682,24 @@ func TestPrepareKeepsItsOwnCheck(t *testing.T) {
 		t.Fatalf("prepare: %+v %v", st, err)
 	}
 }
+
+// TestCheckMentionsNewerGitHub: MirrorChyan's version is the one offered; a higher one on GitHub is only mentioned, and
+// not when it is what is installed.
+func TestCheckMentionsNewerGitHub(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	for _, tc := range []struct {
+		installed int
+		available bool
+		newer     string
+	}{{36, true, "v0.38.0"}, {37, false, "v0.38.0"}, {38, false, ""}} {
+		f := newSources(t, 38, []byte("not downloaded by Check"))
+		f.mirror = func(map[string]string) (int, any) {
+			return 0, map[string]any{"version_name": "v0.37.0", "release_note": ""}
+		}
+		st, err := f.updater(writeRoot(t, tc.installed, nil)).Check(t.Context())
+		if err != nil || st.LatestVersion != "v0.37.0" || st.UpdateAvailable != tc.available || st.GitHubNewer != tc.newer ||
+			(len(st.Notices) == 1 && strings.Contains(st.Notices[0], "GitHub 已发布 0.38.0")) != (tc.newer != "") {
+			t.Fatalf("installed 0.%d.0: %+v %v", tc.installed, st, err)
+		}
+	}
+}

@@ -107,9 +107,12 @@ func TestSavedGitHubToken(t *testing.T) {
 	}
 	u := New(writeRoot(t, 36, nil), nil, Options{})
 	seen := map[string]int{}
+	var mu sync.Mutex // a check asks both sources at once
 	u.httpClient = &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
 		host := req.URL.Hostname()
+		mu.Lock()
 		seen[host]++
+		mu.Unlock()
 		resp := &http.Response{StatusCode: 200, Header: make(http.Header), Request: req}
 		body := ""
 		auth := req.Header.Get("Authorization")
@@ -160,10 +163,10 @@ func TestSavedGitHubToken(t *testing.T) {
 		t.Fatalf("GitHub selection: %v", err)
 	}
 	part := filepath.Join(t.TempDir(), "asset.part")
-	if err := u.fetch(t.Context(), r, part, "test"); err != nil || seen["api.github.com"] != 2 || seen["release-assets.githubusercontent.com"] != 1 {
+	if err := u.fetch(t.Context(), r, part, "test"); err != nil || seen["api.github.com"] != 3 || seen["release-assets.githubusercontent.com"] != 1 {
 		t.Fatalf("GitHub authenticated download: %v, requests %v", err, seen)
 	}
-	if b, err := u.rangeRead(t.Context(), r, 0, 2, "test"); err != nil || string(b) != "zi" || seen["api.github.com"] != 3 {
+	if b, err := u.rangeRead(t.Context(), r, 0, 2, "test"); err != nil || string(b) != "zi" || seen["api.github.com"] != 4 {
 		t.Fatalf("GitHub authenticated range download failed: %v", err)
 	}
 	if s, err := SaveCredentials("", nil, new(string)); err != nil || s.githubToken != "" || s.CDK() != cdk {

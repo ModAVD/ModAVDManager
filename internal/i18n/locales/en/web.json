@@ -432,6 +432,7 @@
   "ADB 服务端口": "ADB server port",
   "GitHub token（可选）": "GitHub token (optional)",
   "GitHub 主页": "GitHub",
+  "GitHub 已发布 {version}，Mirror 酱尚未同步": "{version} is out on GitHub but not on MirrorChyan yet",
   "Google 中国": "Google China",
   "KernelSU 已启用": "KernelSU is enabled",
   "KernelSU 应用": "KernelSU app",

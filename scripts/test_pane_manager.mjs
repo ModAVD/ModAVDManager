@@ -854,6 +854,14 @@ test('a new version: at once with nothing running, else after a question about t
   assert.deepEqual(posts().at(-1), ['/api/update/apply', { confirmed: [0, 1] }]);
 });
 
+test('a version that only GitHub has yet is mentioned, next to an update and without one', async () => {
+  await openSettings({ ...NEWER, github_newer: 'v0.58.1' });
+  assert.deepEqual(boxes(), [['ok', '可更新到 0.58.0', '当前版本 0.57.0，更新包大小 338 MB\nGitHub 已发布 0.58.1，Mirror 酱尚未同步']]);
+  await openSettings({ latest_version: 'v0.57.0', update_available: false });
+  assert.deepEqual([boxes(), acts()], [[['ok', '已是最新版本', '0.57.0\nGitHub 已发布 0.58.1，Mirror 酱尚未同步']], ['检查更新']]);
+  S.update.github_newer = '';
+});
+
 test('the update did not go through: why, that nothing changed, and 重试', async () => {
   await show(next(0));
   await openSettings(NEWER);

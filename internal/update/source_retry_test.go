@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -35,11 +37,14 @@ type retryLogEntry struct {
 }
 
 type retryLogCapture struct {
+	mu      sync.Mutex // a check asks both sources at once
 	entries []retryLogEntry
 	waits   []time.Duration
 }
 
 func (c *retryLogCapture) sink(level logx.Level, msg string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.entries = append(c.entries, retryLogEntry{level: level, msg: msg})
 }
 
@@ -791,21 +796,25 @@ func TestAPINamesNetworkFailureKind(t *testing.T) {
 	}
 }
 
-// Canceling the MirrorChyan query must not go on to GitHub, for a check or for an update.
+// Canceling the MirrorChyan query must not go on to GitHub for an update. A check asks both at once: neither may retry.
 func TestCancelDuringMirrorDoesNotFallBackToGitHub(t *testing.T) {
 	for _, c := range []struct {
 		name  string
+		most  int32
 		query func(*Updater, context.Context, *Status) (*release, error)
 	}{
-		{"check", (*Updater).latest},
-		{"update", (*Updater).pick},
+		{"check", 2, func(u *Updater, ctx context.Context, st *Status) (*release, error) {
+			r, _, err := u.latest(ctx, st)
+			return r, err
+		}},
+		{"update", 1, (*Updater).pick},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			attempts := 0
+			var attempts atomic.Int32
 			u, capture := newRetryUpdater(t, sourceTransport(func(*http.Request) (*http.Response, error) {
-				attempts++
+				attempts.Add(1)
 				cancel()
 				return nil, errors.New("canceled")
 			}))
@@ -817,8 +826,8 @@ func TestCancelDuringMirrorDoesNotFallBackToGitHub(t *testing.T) {
 			if errs.CodeOf(err) != errs.Canceled {
 				t.Errorf("error = %v, want canceled", err)
 			}
-			if attempts != 1 || len(st.Notices) != 0 || strings.Contains(capture.text(), "查询 "+apiSourceGitHub) {
-				t.Errorf("attempts = %d, notices = %v, logs:\n%s", attempts, st.Notices, capture.text())
+			if n := attempts.Load(); n < 1 || n > c.most || len(st.Notices) != 0 || c.most == 1 && strings.Contains(capture.text(), "查询 "+apiSourceGitHub) {
+				t.Errorf("attempts = %d, notices = %v, logs:\n%s", n, st.Notices, capture.text())
 			}
 		})
 	}
