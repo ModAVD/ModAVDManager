@@ -78,3 +78,28 @@ func TestNextLinkerBootArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsDigitalisUpgradeArgs(t *testing.T) {
+	current, previous := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		host              engine.ProcessModel
+		current, previous string
+		count             int
+	}{
+		{engine.WindowsNextProcess, current, previous, 2},
+		{engine.WindowsNextProcess, current, current, 1},
+		{engine.WindowsNextProcess, current, previous + " x=1", 1},
+		{engine.WindowsNextProcess, "", previous, 0},
+		{engine.LinuxNextProcess, current, previous, 1},
+	} {
+		args, err := nextArgsFor(tc.host, "mas_1", 23010, 4096, ArgsOptions{
+			GPUMode: "host", NextPlay: true, NextRamdisk: "mod.img",
+			NextDigitalis: tc.current, PreviousDigitalis: tc.previous,
+		})
+		line := strings.Join(args, " ")
+		if err != nil || strings.Count(line, contract.NextDigitalisBootArg) != tc.count ||
+			strings.Contains(line, contract.NextDigitalisBootArg+previous) != (tc.count == 2) {
+			t.Fatalf("%+v: %q, %v", tc, line, err)
+		}
+	}
+}

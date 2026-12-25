@@ -51,9 +51,6 @@ func (m *Manager) nextBridgePair() (*nextBridgePair, error) {
 	return pair, err
 }
 
-// A bridge built for a different translator cannot share the table patch.
-// Prefer the stock translation library for auto only. Never change TOML or
-// override an explicit request for the patch or an opt-out from KernelSU.
 func nextBridgeSettings(s *instsettings.Settings) error {
 	return nextbridge.Settings(s)
 }

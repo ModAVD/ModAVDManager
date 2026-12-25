@@ -630,6 +630,7 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 		{"push", "1", fix, "/modavd.zip", true},
 		{"balloon", "8", fix, "/modavd.zip", true},
 		{"balloon off", "8", fix, "", false},
+		{"retire Google patch", "15", fix, "/modavd.zip", true},
 		{"minitouch", "11", fix, "/modavd.zip", true},
 		{"minitouch on v8", "8", fix, "/modavd.zip", true},
 		{"wifi on v8", "8", fix, "/modavd.zip", true},
@@ -672,7 +673,10 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
 					fmt.Fprintln(out, "installed\nprintk=7")
-					if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" || tc.name == "wifi on v8" ||
+					if tc.name == "retire Google patch" {
+						fakeModuleProbe(out, orig, fix, tc.version)
+						fmt.Fprintln(out, oldGoogleTableSHA+"  libndk_translation.so")
+					} else if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" || tc.name == "wifi on v8" ||
 						tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 						fakeModuleProbe(out, orig, fix, tc.version)
 					} else if tc.version != "" {

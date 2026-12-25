@@ -540,6 +540,7 @@ func (c *collector) rootAndVersions() error {
 		} else {
 			c.L("新引擎标记：" + state.Problem())
 		}
+		c.digitalisManifest(nextDir)
 	}
 	pt, err := readProps(filepath.Join(c.sdk(), "platform-tools", "source.properties"))
 	if err != nil {
@@ -566,6 +567,31 @@ func (c *collector) rootAndVersions() error {
 			prop(sp, "AndroidVersion.ApiLevel"), prop(sp, "SystemImage.Abi"), prop(sp, "SystemImage.TagId"), prop(sp, "Pkg.Desc")))
 	}
 	return nil
+}
+
+// Only these two fields from the package belong in the report. The translator
+// actually used on the last cold boot is recorded separately for each instance.
+var digitalisFields = regexp.MustCompile(`(?m)^modavd-version:[ \t]+([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})\r?\nmodavd-patch-count:[ \t]+([0-9]{1,6})\r?$`)
+
+func (c *collector) digitalisManifest(nextDir string) {
+	const limit = 16 << 10
+	path := filepath.Join(nextDir, "digitalis", "MANIFEST.txt")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return
+	}
+	f, err := openBoundedSource(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		return
+	}
+	if fields := digitalisFields.FindSubmatch(data); fields != nil {
+		c.L(fmt.Sprintf("随包 Digitalis 组件：version=%s patches=%s", fields[1], fields[2]))
+	}
 }
 
 func hasNonASCII(s string) bool {

@@ -192,6 +192,8 @@ Diagnostic mode is available on supported platforms (Windows Classic and Next en
 - **Crash dump archiving**: Before each start, a background task copies new ModAVD crash dumps into `logs\mas_<i>-crashdumps\` without blocking startup. Because the shared crashpad database cannot attribute dumps precisely to one instance, archives may include dumps from other instances.
 - **Problem report scope**: `collect-info` collects up to 30 emulator logs and logcats per diagnostic instance (sharing a separate 1 GiB budget with archived dumps) plus up to 300 MiB of failed-boot snapshots. Running diagnostic instances also include all logcat buffers, `dmesg`, `meminfo` and `activity processes`. See [Checks and diagnostics](cli.md#checks-and-diagnostics).
 
+When the bundled Digitalis manifest includes a version and patch count, the emulator version section of `summary.txt` lists both. Check the individual Windows Next Play instance's entry for the translator it used on its last cold boot.
+
 ### Disabling diagnostic mode
 
 Running `modavd set <i> --diagnostics off` or turning it off in settings:

@@ -373,14 +373,13 @@ func TestB6PendingSwitchOnlyRestartsAnOwnedColdBoot(t *testing.T) {
 }
 
 func TestB6SettingsAndProof(t *testing.T) {
-	settings := nextBridgeTestSettings(t, "", nil)
-	if !settings.NDKTablePatch || nextBridgeSettings(settings) != nil || settings.NDKTablePatch {
-		t.Fatal("auto did not preserve the stock translation library")
-	}
-	for _, cfg := range []string{"ndk_table_patch = true", "next_kernelsu = \"off\""} {
-		if nextBridgeSettings(nextBridgeTestSettings(t, cfg, nil)) == nil {
-			t.Fatalf("overrode %s", cfg)
+	for _, cfg := range []string{"", "ndk_table_patch = true", "ndk_table_patch = false"} {
+		if err := nextBridgeSettings(nextBridgeTestSettings(t, cfg, nil)); err != nil {
+			t.Fatalf("%q: %v", cfg, err)
 		}
+	}
+	if nextBridgeSettings(nextBridgeTestSettings(t, "next_kernelsu = \"off\"", nil)) == nil {
+		t.Fatal("overrode KernelSU opt-out")
 	}
 	expected := nextBridgeLists{"org.example", "0", "0"}
 	out := b5ID + "\norg.example\n0\n0\n\nok"
@@ -4061,7 +4060,7 @@ func TestE25ModuleLifecycle(t *testing.T) {
 	}
 	run := func(mode bootSetup, restart bool, n int) {
 		t.Helper()
-		got, err := m.ensureNextKernelSU(t.Context(), inst, mode, &progressor{}, guestpatch.Options{}, true, true)
+		got, err := m.ensureNextKernelSU(t.Context(), inst, mode, &progressor{}, true, true)
 		// Finishing module installation is not itself a receipt check. A
 		// normal launch carries the expected services to the final boot step.
 		if !restart && got.services.Cleanup {

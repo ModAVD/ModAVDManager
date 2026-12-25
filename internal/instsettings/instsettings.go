@@ -364,12 +364,11 @@ var options = []option{
 	},
 	{
 		key: KeyNDKTablePatch, env: "MODAVD_NDK_TABLE_PATCH", auto: "true",
-		zh: "把 x86_64 实例的 ARM 二级翻译表缩到四分之一。经典引擎每个游戏进程实测少占约 90–230 MB；" +
-			"新引擎需要 KernelSU，更新模块后下次冷启动生效。游戏崩溃、卡住或算错时可改成 false。",
-		en: "Shrinks the ARM second-level translation tables to a quarter on x86_64. Classic saved about 90–230 MB " +
-			"per game process in tests. The new engine requires KernelSU and applies changes on the next cold boot " +
-			"after the module update. Set false if games crash, hang or misbehave.",
-		field: func(s *Settings) any { return &s.NDKTablePatch },
+		zh: "把经典引擎 x86_64 实例的 ARM 二级翻译表缩到四分之一，每个游戏进程实测少占约 90–230 MB。游戏崩溃、卡住或算错时可改成 false。",
+		en: "Shrinks ARM second-level translation tables to a quarter on classic x86_64 instances, saving about 90–230 MB " +
+			"per game process in tests. Set false if games crash, hang or misbehave.",
+		classicOnly: true,
+		field:       func(s *Settings) any { return &s.NDKTablePatch },
 	},
 	{
 		key: KeyNextHostComposer, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",

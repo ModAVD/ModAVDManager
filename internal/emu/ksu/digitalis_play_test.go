@@ -185,7 +185,7 @@ func TestPlayDigitalisProbe(t *testing.T) {
 				}
 				return adb.Result{Code: tc.code, Out: playTestProbe(d, tc.edit)}
 			}}
-			got, err := d.Probe(g)
+			got, err := d.Probe(g, nil)
 			if (err == nil) != tc.ok || tc.ok && got != tc.want {
 				t.Fatalf("got %+v, %v; want %+v", got, err, tc.want)
 			}
@@ -272,7 +272,7 @@ umount() {
 		{"ok", "selected", []string{"sync 1", "mount ./system/lib64", "mount ./system/bin/arm64", "mount ." + stockRunner, "entry libberberis_arm64.so"}, true, true},
 		{"unfinished", "interrupted", nil, false, true},
 		{"bridge", "conflict execution-bridge", nil, false, false},
-		{"table", "selected", []string{"mount ./system/lib64", "entry libberberis_arm64.so"}, true, true},
+		{"upgrade", "selected", []string{"mount ./system/lib64", "entry libberberis_arm64.so"}, true, true},
 		{"foreign", "conflict mount ./system/lib64", nil, false, false},
 		{"image", "unsupported image", nil, false, false},
 		{"stock", "unsupported stock-files", nil, false, false},
@@ -319,8 +319,8 @@ umount() {
 				cmdline = "quiet " + contract.NextDigitalisBootArg + strings.Repeat("0", 64) + "\n"
 			case "unfinished":
 				write("mod/"+playDigitalisStarting+"/x", "", 0o644)
-			case "table":
-				write("modavd/libndk_translation.so", "patched", 0o644)
+			case "upgrade":
+				cmdline = contract.NextDigitalisBootArg + strings.Repeat("0", 64) + " " + cmdline
 			case "foreign":
 				write("mounts", "1 1 0:1 / ./system/lib64/other.so ro - ext4 root ro\n", 0o644)
 			case "stock":

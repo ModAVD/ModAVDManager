@@ -1876,6 +1876,7 @@ func TestClassicOnlySwitches(t *testing.T) {
 		{KeyWHPXKernelIRQChip, "", `"off"`, "交给虚拟化层，Windows 10、11 都交"},
 		{KeySyncIO, "MODAVD_SYNC_IO", "false", "开"},
 		{KeyGfxWatchdogPatch, "MODAVD_GFX_WD_PATCH", "false", "开"},
+		{KeyNDKTablePatch, "MODAVD_NDK_TABLE_PATCH", "false", "开"},
 		{KeyBakeLibPatches, "MODAVD_BAKE_LIB_PATCHES", "false", "开"},
 	} {
 		section, name, _ := strings.Cut(sw.key, ".")

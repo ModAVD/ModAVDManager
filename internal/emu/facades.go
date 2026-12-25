@@ -2395,8 +2395,8 @@ func fromKSUBridgePair(b *ksu.NextBridgePair) *nextBridgePair {
 	return &nextBridgePair{shim: b.Shim, gate: b.Gate, shimSHA: b.ShimSHA, gateSHA: b.GateSHA}
 }
 
-func nextLibraryPlan(opts guestpatch.Options) []nextLibrary {
-	return fromKSURootLibraries(ksu.NextLibraryPlan(opts))
+func nextLibraryPlan() []nextLibrary {
+	return fromKSURootLibraries(ksu.NextLibraryPlan())
 }
 
 func buildNextLibrary(img string, lib guestpatch.PlayLibrary) ([]byte, error) {
@@ -2458,12 +2458,12 @@ func (m *Manager) nextRamdisk() (string, error) {
 	return m.ksuService().NextRamdisk()
 }
 
-func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options, balloon, minitouch bool) (nextModuleBoot, error) {
+func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, balloon, minitouch bool) (nextModuleBoot, error) {
 	ksuMode := ksu.SetupAdopted
 	if mode == setupLaunched {
 		ksuMode = ksu.SetupLaunched
 	}
-	boot, err := m.ksuService().EnsureNextKernelSU(ctx, inst, ksuMode, opts, balloon, minitouch, rootKSUProgress{prog})
+	boot, err := m.ksuService().EnsureNextKernelSU(ctx, inst, ksuMode, balloon, minitouch, rootKSUProgress{prog})
 	return nextModuleBoot{
 		restart:         boot.Restart,
 		consoleQuiet:    boot.ConsoleQuiet,

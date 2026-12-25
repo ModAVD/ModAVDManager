@@ -1,8 +1,10 @@
 package ksu
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"modavd/internal/avd"
@@ -98,5 +100,40 @@ func TestTranslatorStateIsSanitized(t *testing.T) {
 	write("{broken")
 	if s := LastTranslatorStatus(dir); s.Actual != translatorUnknown {
 		t.Fatal(s)
+	}
+}
+
+func TestTranslatorLegacyUpgrade(t *testing.T) {
+	in := &avd.Instance{Dir: t.TempDir()}
+	svc := Service{Root: &root.Root{Dir: t.TempDir()}}
+	source, release, _ := playTestComponent(t)
+	old := WindowsDigitalis
+	t.Cleanup(func() { WindowsDigitalis = old })
+	WindowsDigitalis = release
+	if err := os.CopyFS(PlayDigitalisDir(svc.Root.EngineEmulatorDir()), os.DirFS(source)); err != nil {
+		t.Fatal(err)
+	}
+	settings := instsettings.Defaults()
+	for _, tc := range []struct {
+		record, digest string
+	}{
+		{`{"actual":"digitalis","version":"1.0.2"}`, "e2cea45087198144b8b0d3bdd60a2c29dbb7dc4f7729ac72a2c35320daa72fc4"},
+		{`{"actual":"digitalis","version":"1.1.0"}`, "454f27b7eb42aac7f044e9f9f42a80c00867497ec7a5d0fc8d6f191626427523"},
+		{`{"actual":"google","version":"1.1.0"}`, ""},
+		{`{"actual":"digitalis","version":"1.0.2","reason":"verify_failed"}`, ""},
+		{`{"actual":"digitalis","version":"9.9.9"}`, ""},
+		{fmt.Sprintf(`{"actual":"unknown","verified":{"digest":"%s extra","version":"old","library":"%s","runner":"%s"}}`,
+			strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)), ""},
+	} {
+		if err := os.WriteFile(filepath.Join(in.Dir, translatorStateName), []byte(tc.record), 0600); err != nil {
+			t.Fatal(err)
+		}
+		plan := svc.planPlayTranslator(in, &settings, false, false)
+		svc.TranslatorLaunched(in, plan)
+		for _, p := range []*TranslatorPlan{plan, svc.planPlayTranslator(in, &settings, false, false)} {
+			if p.PreviousDigest() != tc.digest || p.Digest() != release.Digest {
+				t.Fatalf("record %s: %q, %q", tc.record, p.PreviousDigest(), p.Digest())
+			}
+		}
 	}
 }

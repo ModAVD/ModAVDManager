@@ -12,7 +12,6 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	emudiag "modavd/internal/emu/diag"
-	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostsched"
 	"modavd/internal/emu/ksu"
@@ -85,7 +84,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
 		trace := bootTiming(ctx)
 		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
-		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, guestfix.PatchOptions(settings), settings)
+		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, settings)
 		if err != nil {
 			return r, err
 		}

@@ -229,6 +229,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		o.NextDigitalis = ksu.DigitalisDigest
 	} else if digest := translator.Digest(); digest != "" {
 		o.NextDigitalis = digest
+		o.PreviousDigitalis = translator.PreviousDigest()
 	}
 	o.NextHostComposerOff = settings.NextHostComposer == "off"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")

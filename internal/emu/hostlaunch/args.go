@@ -120,6 +120,7 @@ type ArgsOptions struct {
 	NextDeviceProfile   string
 	NextLinkerAlias     bool
 	NextDigitalis       string
+	PreviousDigitalis   string
 	NextHostComposerOff bool   // opt out of gfxstream composition on this Next boot
 	NextBalloon         bool   // enable free page reporting on this Next boot
 	NextMinitouch       bool   // allow adb shell to write only the primary touchscreen on this Next boot
@@ -202,6 +203,9 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 			}
 			if emubridge.IsDigest(o.NextDigitalis) {
 				boot = append(boot, contract.NextDigitalisBootArg+o.NextDigitalis)
+				if process == engine.WindowsNextProcess && o.PreviousDigitalis != o.NextDigitalis && emubridge.IsDigest(o.PreviousDigitalis) {
+					boot = append(boot, contract.NextDigitalisBootArg+o.PreviousDigitalis)
+				}
 			}
 			if o.NextMinitouch {
 				boot = append(boot, contract.NextMinitouchBootArg)
