@@ -61,6 +61,7 @@ Each instance folder contains `<root>\avd\mas_<i>.avd\modavd.toml` for advanced 
 | --- | --- | --- | --- | --- |
 | `[emulator] whpx_kernel_irqchip` | Classic | Hand off to hypervisor (Win 10/11) | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | Windows only. `auto`/`on` sets `2` (WHPX); `off` sets `0` (QEMU fallback). |
 | `[emulator] next_host_composer` | New | `"on"` | — | Windows and Linux. The host composes the picture. To look into display corruption, set `"off"` to compose in Android. Takes effect at the next cold boot. |
+| `[emulator] next_system_gpu_memory` | New | `"on"` on Windows, `"off"` on Linux | — | AMD graphics only. Lets games use more system memory once graphics memory is full, which helps most on integrated graphics. Off on Linux because KVM may fail to map this memory. If the picture breaks or games crash, set `"off"` to compare. Takes effect at the next cold boot. |
 | `[emulator] sync_io` | Classic | `true` | `MODAVD_SYNC_IO` | Windows only. See [sync I/O](#host-scheduling-and-game-optimizations). |
 | `[host] qos_boost` | Both | `true` | `MODAVD_QOS_BOOST` | Windows only. Prevents Windows EcoQoS throttling of qemu. |
 | `[host] data_prefetch` | Both | `true` | `MODAVD_DATA_PREFETCH` | Reads the first 2 GB of the data disk into the Windows file cache at startup. The immediate restart during creation skips this by default. Set true to keep it. Skipped below 4 GB of available memory. |

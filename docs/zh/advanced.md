@@ -61,6 +61,7 @@
 | --- | --- | --- | --- | --- |
 | `[emulator] whpx_kernel_irqchip` | 经典 | 交给虚拟化层（Win10/11） | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 仅 Windows。`auto`/`on` 设为 `2`（交给 WHPX），`off` 设为 `0`（留在 QEMU，启动异常时的回退项）。 |
 | `[emulator] next_host_composer` | 新 | `"on"` | — | Windows 和 Linux。由宿主拼合画面。排查花屏时设为 `"off"`，改由安卓合成，下次冷启动生效。 |
+| `[emulator] next_system_gpu_memory` | 新 | Windows 为 `"on"`，Linux 为 `"off"` | — | 只影响 AMD 显卡。显存用满后，让游戏继续借用电脑内存，核显上最有用。Linux 上 KVM 可能映射不了这部分内存，所以默认关。出现花屏或闪退时可设为 `"off"` 对比，下次冷启动生效。 |
 | `[emulator] sync_io` | 经典 | `true` | `MODAVD_SYNC_IO` | 仅 Windows。见上方[同步小块写加速](#宿主调度和游戏优化)。 |
 | `[host] qos_boost` | 两种 | `true` | `MODAVD_QOS_BOOST` | 仅 Windows。阻止 Windows 对 qemu 应用 EcoQoS 降频或调度到能效核。 |
 | `[host] data_prefetch` | 两种 | `true` | `MODAVD_DATA_PREFETCH` | 开机时在后台把数据盘文件的前 2 GB 读进 Windows 的文件缓存。新建过程中的立即重启默认跳过，设为 true 可保留。可用内存不到 4 GB 时不读。 |
