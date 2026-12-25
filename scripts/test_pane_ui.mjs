@@ -385,6 +385,13 @@ test('后台运行 and 打开窗口: the window of an Android 17 instance goes a
   assert.deepEqual(server.sent.at(-1).slice(0, 2), ['POST', '/api/instances/0/window']);
   job(0, 'clone');
   assert.deepEqual([row().disabled, row().title], [true, T.menu.taken]);
+  S.jobs.clear();
+  for (const x of timers.filter((x) => x.ms === 800)) x.fn();
+  await settle();
+  assert.equal(row().disabled, false);
+  await change(0, { busy: 'stopping' }); // shut down from the command line: no task here
+  assert.deepEqual([row().disabled, row().title], [true, T.menu.taken]);
+  await change(0, { busy: '' });
   assert.ok(!quickRows(S.list.instances[1]).some((x) => x.key === 'window'), 'Android 14 cannot');
   S.list.arrange_windows_supported = false;
   assert.equal(row(), undefined, 'only on Windows');

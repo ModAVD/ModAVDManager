@@ -166,6 +166,7 @@
   "on、off 或 status": "on, off or status",
   "on、off 或 test": "on, off or test",
   "on、off、auto 或 status": "on, off, auto or status",
+  "show 或 hide": "show or hide",
   "show、hide 或 detach": "show, hide or detach",
   "status、check、prepare、install 或 recover": "status, check, prepare, install or recover",
   "status、source、fetch、prune-legacy、import-playstore 或 import-ksu": "status, source, fetch, prune-legacy, import-playstore or import-ksu",

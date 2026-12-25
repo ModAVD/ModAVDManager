@@ -78,9 +78,10 @@ export function quickRows(inst) {
 function windowRow(inst) {
   if (!S.list?.arrange_windows_supported || inst.engine !== 'next' || inst.status !== 'online') return null;
   const bare = inst.window === false;
-  const { taken } = stateOf(inst);
-  return { key: 'window', icon: bare ? 'window' : 'monitorOff', label: bare ? T.act.win : T.act.winOff, disabled: taken || A.isSwitching(inst.index),
-    title: taken ? T.menu.taken : bare ? T.stage.winOnWhy : T.stage.winOffWhy, run: () => A.switchWindow(inst.index) };
+  const { v, taken } = stateOf(inst);
+  const busy = taken || v.key !== 'online'; // also while something else than this page shuts it down
+  return { key: 'window', icon: bare ? 'window' : 'monitorOff', label: bare ? T.act.win : T.act.winOff, disabled: busy || A.isSwitching(inst.index),
+    title: busy ? T.menu.taken : bare ? T.stage.winOnWhy : T.stage.winOffWhy, run: () => A.switchWindow(inst.index) };
 }
 
 // the storage of it can be given another limit

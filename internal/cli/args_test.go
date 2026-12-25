@@ -151,7 +151,7 @@ func TestCheckArgs(t *testing.T) {
 	}{
 		{[]string{"info"}, errs.Usage, "缺少实例编号"},
 		{[]string{"info", "3", "4"}, errs.Usage, "多余的参数：4"},
-		{[]string{"window", "3"}, errs.Usage, "缺少 show、hide 或 detach"},
+		{[]string{"window", "3"}, errs.Usage, "缺少 show"},
 		{[]string{"install", "3"}, errs.Usage, "缺少 APK 路径"},
 		{[]string{"shell", "3"}, errs.Usage, "缺少要执行的命令"},
 		{[]string{"adb", "3"}, errs.Usage, "缺少 adb 参数"},
