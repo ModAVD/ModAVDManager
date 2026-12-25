@@ -61,12 +61,13 @@ type translatorGuest struct {
 
 const stockEntry = "libndk_translation.so"
 
-func (g *translatorGuest) boot(digest string) {
+func (g *translatorGuest) boot(digest, previous string) {
 	if g.pending != nil {
 		g.live, g.pending, g.starting = g.pending, nil, false
 	}
 	g.entry, g.result, g.requested = stockEntry, "", digest
-	if digest == "" || g.disabled || g.live["payload/SHA256SUMS"] != digest {
+	live := g.live["payload/SHA256SUMS"]
+	if digest == "" || g.disabled || live == "" || live != digest && live != previous {
 		return
 	}
 	switch {
@@ -198,8 +199,7 @@ func (f *translatorFixture) boot(google bool) (*ksu.TranslatorPlan, afterBootRes
 	f.warns = nil
 	settings := f.m.bootSettings(f.in)
 	plan := f.m.ksuService().PlanTranslator(f.in, &settings, f.in.NextBridge != "", google)
-	digest := plan.Digest()
-	f.guest.boot(digest)
+	f.guest.boot(plan.Digest(), plan.PreviousDigest())
 	f.m.ksuService().TranslatorLaunched(f.in, plan)
 	ctx := context.WithValue(f.t.Context(), translatorPlanKey{}, plan)
 	ab, err := f.m.afterBoot(ctx, f.in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
@@ -291,17 +291,98 @@ func TestTranslatorDefaultSwitch(t *testing.T) {
 	if f.guest.count("echo zygote\n") != 0 && f.guest.installs != 1 {
 		t.Fatal("touched the module")
 	}
-	// A new component is staged over the old one.
+	// A temporary switch to Google did not discard the verified component.
 	f.set(`next_translator = "auto"`)
+	old := ksu.WindowsDigitalis.Digest
 	packDigitalis(t, f.m, "b")
-	for range 2 {
-		if _, ab, err := f.boot(false); err != nil || ab.nextRestart {
-			t.Fatal(err)
+	for k, version := range []string{"a", "b", "b"} {
+		p, ab, err := f.boot(false)
+		if err != nil || ab.nextRestart || f.guest.installs != 2 || (p.PreviousDigest() == old) != (k < 2) {
+			t.Fatal(k, err, ab, f.guest.installs, p.PreviousDigest())
+		}
+		s := f.record()
+		if s.Actual != "digitalis" || s.Version != version || s.Fallback || s.Failed != nil || (s.Reason == "next_boot") != (k == 0) {
+			t.Fatalf("upgrade boot %d: %+v", k, s)
 		}
 	}
-	f.expect("new component", "digitalis", "", false, 0)
-	if f.guest.installs != 2 {
-		t.Fatal(f.guest.installs)
+}
+
+func TestTranslatorUpgrade(t *testing.T) {
+	for _, scenario := range []string{"interrupted launch", "explicit", "stage failed", "bad library", "bad runner", "previously failed"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newTranslatorFixture(t)
+			packDigitalis(t, f.m, "old")
+			for range 2 {
+				if _, _, err := f.boot(false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			old := ksu.WindowsDigitalis.Digest
+			if scenario == "previously failed" {
+				f.guest.outcome = "failed mount-lib64"
+				if _, _, err := f.boot(false); err != nil || f.record().Failed == nil {
+					t.Fatal(err)
+				}
+				f.guest.outcome = "ok"
+			}
+			packDigitalis(t, f.m, "new")
+			switch scenario {
+			case "interrupted launch":
+				svc := f.m.ksuService()
+				settings := f.m.bootSettings(f.in)
+				svc.TranslatorLaunched(f.in, svc.PlanTranslator(f.in, &settings, false, false))
+				if f.record().Actual != "unknown" {
+					t.Fatal("reported the previous boot as current")
+				}
+			case "explicit":
+				f.set(`next_translator = "digitalis"`)
+			case "stage failed":
+				f.guest.fail = []string{"ksud module install"}
+			case "bad library":
+				f.guest.live["payload/"+testDigitalisLib] = "bad"
+			case "bad runner":
+				f.guest.live["payload/"+testDigitalisRunner] = "bad"
+			}
+			p, ab, err := f.boot(false)
+			s := f.record()
+			if err != nil || p.Digest() == "" {
+				t.Fatal(p, ab, err)
+			}
+			switch scenario {
+			case "previously failed":
+				if p.PreviousDigest() != "" || s.Actual != "google" || ab.nextRestart {
+					t.Fatal("retried failed component", p, s)
+				}
+			case "bad library", "bad runner":
+				if !ab.translatorFallback || s.Reason != "verify_failed" || s.Version != "old" ||
+					s.Failed == nil || !strings.Contains(string(*s.Failed), old) {
+					t.Fatalf("wrong failure record: %+v", s)
+				}
+				if _, _, err := f.boot(true); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if p.PreviousDigest() != old || ab.nextRestart || s.Version != "old" || s.Failed != nil {
+					t.Fatalf("first upgrade boot: %+v", s)
+				}
+				if scenario == "stage failed" {
+					f.expect("stage failed", "digitalis", "install_failed", false, 1)
+					f.guest.fail = nil
+					if _, ab, err := f.boot(false); err != nil || ab.nextRestart {
+						t.Fatal(ab, err)
+					}
+				}
+				f.expect("first upgrade boot", "digitalis", "next_boot", false, 0)
+				if !strings.Contains(f.record().Text(), "新版 Digitalis") {
+					t.Fatal(f.record().Text())
+				}
+			}
+			p, ab, err = f.boot(false)
+			if err != nil || ab.nextRestart || p.Digest() != ksu.WindowsDigitalis.Digest || f.record().Version != "new" || f.record().Failed != nil {
+				t.Fatal("replacement was not activated", p, ab, err, f.record())
+			}
+			f.expect("new component", "digitalis", "", false, 0)
+		})
 	}
 }
 
@@ -355,7 +436,7 @@ func TestTranslatorAutomaticFallback(t *testing.T) {
 			f.guest.outcome = tc.outcome
 			if tc.outcome == "hang" {
 				// Android never came up; the user started the instance again.
-				f.guest.boot(ksu.WindowsDigitalis.Digest)
+				f.guest.boot(ksu.WindowsDigitalis.Digest, "")
 			}
 			_, ab, err := f.boot(false)
 			if err != nil || ab.nextRestart != tc.restart || ab.translatorFallback != tc.restart || len(f.warns) != 1 {
@@ -509,7 +590,7 @@ func TestTranslatorTakeOver(t *testing.T) {
 	}
 	_, _, _ = f.boot(false)
 	f.guest.outcome = "verify"
-	f.guest.boot(ksu.WindowsDigitalis.Digest)
+	f.guest.boot(ksu.WindowsDigitalis.Digest, "")
 	before := f.guest.count("")
 	if got := run(setupAdopted); got.Restart || f.guest.count("") != before || f.record().Failed != nil {
 		t.Fatal("an ordinary take-over asked the guest")

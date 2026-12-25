@@ -1803,6 +1803,7 @@
   "modavd.toml 里的 next_translator 读不出": "next_translator in modavd.toml cannot be read",
   "实例装了执行桥": "the instance has the execution bridge",
   "下次冷启动换成 Digitalis": "Digitalis from the next cold boot",
+  "下次冷启动换成新版 Digitalis": "Digitalis will update on the next cold boot",
   "Digitalis 模块没装上": "the Digitalis module could not be installed",
   "上次用 Digitalis 没有开完机": "the last boot with Digitalis never finished",
   "Digitalis 没挂上": "Digitalis could not be mounted",

@@ -150,6 +150,7 @@ type PlayDigitalisState struct {
 	Root      bool   // KernelSU answers
 	Disabled  bool   // the user turned the live module off or removed it
 	Current   bool   // the live module is this component
+	Previous  bool   // the live payload is the previously verified component
 	Staged    bool   // the queued replacement is this component
 	Requested bool   // this boot carried this component's boot argument
 	Entry     string // the native bridge property
@@ -161,9 +162,9 @@ type PlayDigitalisState struct {
 // Selected: the boot picked Digitalis, whether or not it checked out.
 func (s PlayDigitalisState) Selected() bool { return s.Entry == playDigitalisEntry }
 
-// Probe reads the module and this boot's translator. An error means the guest
-// did not answer completely, never that something is missing.
-func (d *PlayDigitalis) Probe(g GuestIO) (PlayDigitalisState, error) {
+// Probe checks the live component against its own library and runner hashes.
+// An error means an incomplete reply, never that a file is missing.
+func (d *PlayDigitalis) Probe(g GuestIO, previous *verifiedDigitalis) (PlayDigitalisState, error) {
 	var s PlayDigitalisState
 	res := g.shell(d.probe(), 0)
 	if res.Code == 127 || res.Code == 0 && strings.TrimSpace(res.Out) == "missing" {
@@ -224,8 +225,13 @@ func (d *PlayDigitalis) Probe(g GuestIO) (PlayDigitalisState, error) {
 	if id, words, ok := strings.Cut(result, " "); ok && id == boot {
 		s.Result = words
 	}
+	library, runner := d.bundle.library, d.bundle.runner
+	if previous != nil && files[playDigitalisLive]["payload/SHA256SUMS"] == previous.Digest {
+		s.Previous = true
+		library, runner = previous.Library, previous.Runner
+	}
 	s.Active = s.Selected() && len(mapped) == 1 && mapped[0] == "digitalis" &&
-		files[zygote][digitalisLibrary] == d.bundle.library && files[zygote]["."+stockRunner] == d.bundle.runner
+		files[zygote][digitalisLibrary] == library && files[zygote]["."+stockRunner] == runner
 	return s, nil
 }
 

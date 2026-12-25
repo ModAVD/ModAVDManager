@@ -116,6 +116,9 @@ func (s TranslatorStatus) Text() string {
 
 func (s TranslatorStatus) why() string {
 	text := translatorReasonText(s.Reason)
+	if s.Reason == whyPending && s.Actual == translatorDigitalis {
+		text = "下次冷启动换成新版 Digitalis"
+	}
 	if s.Detail != "" {
 		text += " [" + s.Detail + "]"
 	}
@@ -131,11 +134,39 @@ type translatorFailure struct {
 	At        string `json:"at,omitempty"`
 }
 
+// verifiedDigitalis is the last component whose library and runner the
+// manager verified in zygote. It survives an interrupted start and is never
+// a substitute for the status of the current boot.
+type verifiedDigitalis struct {
+	Digest  string `json:"digest"`
+	Version string `json:"version"`
+	Library string `json:"library"`
+	Runner  string `json:"runner"`
+}
+
+// ModAVD 0.57.0–0.58.1 recorded just the version. These are the corresponding
+// SHA256SUMS digests and entries from the two shipped Windows components.
+func legacyDigitalis(version string) *verifiedDigitalis {
+	const runner = "f9d47b73c516b6d671132a8c6f37c8c2c83b012aedb9ea149295ea6baa4b1ac2"
+	switch version {
+	case "1.0.2":
+		return &verifiedDigitalis{Version: version, Runner: runner,
+			Digest:  "e2cea45087198144b8b0d3bdd60a2c29dbb7dc4f7729ac72a2c35320daa72fc4",
+			Library: "fe54536b5401654f4abb2ad779c67774794be45d8b222b6a461d9920a543c001"}
+	case "1.1.0":
+		return &verifiedDigitalis{Version: version, Runner: runner,
+			Digest:  "454f27b7eb42aac7f044e9f9f42a80c00867497ec7a5d0fc8d6f191626427523",
+			Library: "8e057e2f7babe22cc95b258b5b72075b796334406117e323d7a4946af648207c"}
+	}
+	return nil
+}
+
 // translatorState is kept beside the data disk: a clone carries the guest
 // module and this record together.
 type translatorState struct {
 	TranslatorStatus
-	Failed *translatorFailure `json:"failed,omitempty"`
+	Verified *verifiedDigitalis `json:"verified,omitempty"`
+	Failed   *translatorFailure `json:"failed,omitempty"`
 	// Module and Stages count the cold boots that staged the same module without it ever becoming active.
 	Module string `json:"module,omitempty"`
 	Stages int    `json:"stages,omitempty"`
@@ -169,6 +200,14 @@ func readTranslatorState(dir string) translatorState {
 	case translatorGoogle, translatorDigitalis, translatorBridge:
 	default:
 		s.Actual = translatorUnknown
+	}
+	if v := s.Verified; v != nil {
+		if !contract.IsSHA256Hex(v.Digest) || !contract.IsSHA256Hex(v.Library) ||
+			!contract.IsSHA256Hex(v.Runner) || translatorWord(v.Version) == "" {
+			s.Verified = nil
+		}
+	} else if s.Actual == translatorDigitalis && s.Reason == "" && !s.Fallback {
+		s.Verified = legacyDigitalis(s.Version)
 	}
 	// These go into problem reports: nothing but our own short words.
 	s.Version, s.Reason, s.Detail = translatorWord(s.Version), translatorWord(s.Reason), translatorWord(s.Detail)
@@ -240,11 +279,12 @@ func (m Service) SetNextTranslator(in *avd.Instance, value string) error {
 
 // TranslatorPlan is this start's choice, made before the launch.
 type TranslatorPlan struct {
-	component *PlayDigitalis   // non-nil: this boot asks for Digitalis
-	explicit  bool             // next_translator = "digitalis" is written out
-	status    TranslatorStatus // without a component: why it is Google
-	warning   string           // said once the instance is up
-	Err       error            // an explicit choice that cannot be met; stops a launch, never an adoption
+	component *PlayDigitalis     // non-nil: this boot asks for Digitalis
+	previous  *verifiedDigitalis // allow this installed component while staging its replacement
+	explicit  bool               // next_translator = "digitalis" is written out
+	status    TranslatorStatus   // without a component: why it is Google
+	warning   string             // said once the instance is up
+	Err       error              // an explicit choice that cannot be met; stops a launch, never an adoption
 }
 
 // Digest is the boot argument for Digitalis, empty when the guest should keep its current translator.
@@ -253,6 +293,14 @@ func (t *TranslatorPlan) Digest() string {
 		return ""
 	}
 	return t.component.Digest
+}
+
+// PreviousDigest lets an installed module recognize its own boot argument.
+func (t *TranslatorPlan) PreviousDigest() string {
+	if t == nil || t.previous == nil {
+		return ""
+	}
+	return t.previous.Digest
 }
 
 const translatorAdvice = "把转译层改成 google 后冷启动，或重新完整解压 ModAVD 发布包"
@@ -309,7 +357,8 @@ func (m Service) planPlayTranslator(in *avd.Instance, s *instsettings.Settings, 
 		}
 		return back(reason, "", t.explicit || reason == whyInvalid)
 	}
-	failed := readTranslatorState(in.Dir).Failed
+	record := readTranslatorState(in.Dir)
+	failed := record.Failed
 	known := failed != nil && failed.Component == component.Digest
 	switch {
 	case google && !known:
@@ -318,6 +367,9 @@ func (m Service) planPlayTranslator(in *avd.Instance, s *instsettings.Settings, 
 		return back(translatorWord(failed.Reason), translatorWord(failed.Detail), true)
 	}
 	t.component = component
+	if v := record.Verified; v != nil && v.Digest != component.Digest && (failed == nil || failed.Component != v.Digest) {
+		t.previous = v
+	}
 	return t
 }
 
@@ -352,14 +404,14 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 	trace := m.traceOf(ctx)
 	g := m.linkerIO(ctx, in).GuestIO
 	check := traceBegin(trace, "translator-check")
-	state, err := d.Probe(g)
+	state, err := d.Probe(g, t.previous)
 	if err != nil || state.Selected() && !state.Active {
 		// adb may have hiccuped, or zygote was not up yet: look again before judging the component.
 		select {
 		case <-ctx.Done():
 		case <-time.After(setup.ProbeRetry):
 		}
-		state, err = d.Probe(g)
+		state, err = d.Probe(g, t.previous)
 	}
 	check.Finish(err)
 	if cerr := contract.CtxErr(ctx); cerr != nil {
@@ -372,8 +424,12 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 	}
 	launched := setup.Launched
 	status := TranslatorStatus{Actual: translatorGoogle}
+	running := &verifiedDigitalis{Digest: d.Digest, Version: d.Version, Library: d.bundle.library, Runner: d.bundle.runner}
+	if state.Previous {
+		running = t.previous
+	}
 	if state.Selected() {
-		status.Actual, status.Version = translatorDigitalis, d.Version
+		status.Actual, status.Version = translatorDigitalis, running.Version
 	}
 
 	// fail ends this boot's attempt. sticky: this component is not tried again by itself.
@@ -383,8 +439,8 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		leave := state.Selected() && launched && !t.explicit
 		recorded := m.editTranslatorState(in, func(s *translatorState) {
 			s.TranslatorStatus = status
-			if sticky && !t.explicit {
-				s.Failed = &translatorFailure{Component: d.Digest, Reason: reason, Detail: status.Detail, At: time.Now().Format(time.RFC3339)}
+			if sticky && (!t.explicit || state.Previous) {
+				s.Failed = &translatorFailure{Component: running.Digest, Reason: reason, Detail: status.Detail, At: time.Now().Format(time.RFC3339)}
 			}
 		}) == nil
 		// The guest's own marker is the only guard left when the record could not be written.
@@ -445,22 +501,33 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		}
 		return err
 	}
+	if state.Disabled {
+		return fail(whyDisabled, "", false)
+	}
+	// Stage a replacement even if the old component failed. A working
+	// translator can keep running for this boot if staging fails.
+	var stageErr error
+	if !state.Current && (!state.Selected() || state.Active || state.Previous) {
+		stageErr = stage()
+		if cerr := contract.CtxErr(ctx); cerr != nil {
+			return boot, cerr
+		}
+	}
 	word, detail, _ := strings.Cut(state.Result, " ")
 	switch {
-	case state.Disabled:
-		return fail(whyDisabled, "", false)
 	case state.Active:
-		// A manager update may bring new scripts for the same component.
-		if !state.Current {
-			_ = stage() // said there; this boot is fine as it is
-			if err := contract.CtxErr(ctx); err != nil {
-				return boot, err
-			}
-		} else if state.Starting {
+		if state.Starting {
 			ClearStarting(g)
 		}
+		if state.Previous {
+			if stageErr != nil {
+				status.Reason = whyInstall
+			} else if launched || state.Staged {
+				status.Reason = whyPending
+			}
+		}
 		_ = m.editTranslatorState(in, func(s *translatorState) {
-			s.TranslatorStatus, s.Failed = status, nil
+			s.TranslatorStatus, s.Verified, s.Failed = status, running, nil
 			if state.Current {
 				s.Module, s.Stages = "", 0
 			}
@@ -469,12 +536,9 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		return boot, nil
 	case state.Selected():
 		return fail(whyVerify, "", true)
-	case !state.Current:
-		if err := stage(); err != nil {
-			if cerr := contract.CtxErr(ctx); cerr != nil {
-				return boot, cerr
-			}
-			return fail(whyInstall, "", err == errTranslatorStages)
+	case !state.Current && !state.Previous:
+		if stageErr != nil {
+			return fail(whyInstall, "", stageErr == errTranslatorStages)
 		}
 		status.Reason = whyPending
 		m.saveTranslatorStatus(in, status)
