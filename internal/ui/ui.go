@@ -412,7 +412,7 @@ func Run(ctx context.Context, opt Options) error {
 	go s.pollLoop()
 	go s.proxyLoop()
 	s.phone.Start()
-	cleanUploads(s.log)
+	cleanUploads(s.log, uploadRoot(), s.apkRoot())
 
 	base := s.base
 	s.log.Infof("管理器已启动: %s（根目录 %s）", base, s.root.Dir)

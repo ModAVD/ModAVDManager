@@ -32,7 +32,7 @@ Stable; you can rely on them.
 | Create, change, delete | `POST /api/instances`, `PATCH /api/instances/{i}`, `DELETE /api/instances/{i}` |
 | Resume a failed create, clone | `POST /api/instances/{i}/resume`, `POST /api/instances/{i}/clone` |
 | Start, stop | `POST /api/instances/{i}/start`, `POST /api/instances/{i}/stop` |
-| Install, list and open apps | `POST /api/instances/{i}/install`, `POST /api/instances/{i}/launch`, `GET /api/instances/{i}/packages`, `GET /api/instances/{i}/apps`, `GET /api/app-icons/{hash}` |
+| Install, list and open apps | `POST /api/instances/{i}/install`, `POST /api/instances/{i}/install/pick`, `POST /api/instances/{i}/launch`, `GET /api/instances/{i}/packages`, `GET /api/instances/{i}/apps`, `GET /api/app-icons/{hash}` |
 | Screenshots, taps and keys | `GET /api/instances/{i}/screenshot`, `POST /api/instances/{i}/screenshot`, `POST /api/instances/{i}/input` |
 | Logs | `GET /api/instances/{i}/log` |
 | Data disk | `GET /api/instances/{i}/disk`, `POST /api/instances/{i}/disk-compact`, `POST /api/instances/{i}/disk-reclaim` |
