@@ -282,7 +282,7 @@ modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation
 
 **`collect-info` 平台差异**：
 
-- **Windows**：默认输出到桌面并用资源管理器选中。收集模拟器、管理器、开机守护及私有 ADB 日志（末尾各 5 MB）、`%TEMP%\adb.log`（末尾 2 MB）、`netsh` 保留 TCP 端口、在线实例近 3 天 dropbox 崩溃/ANR（免 root，每台最多 40 条 / 2 MB / 30 秒）；`--bugreport` 另跑完整系统报告（慢，每台最多 5 分钟）。诊断实例的扩展预算见[诊断模式](manager.md#诊断模式)。`summary.txt` 还会列出与时钟和虚拟化有关的 Windows 启动选项、客体时钟源退回的原因，以及每台实例最近几次的安卓 CPU 占用（取自最新一份 logcat）。发现启用了 `useplatformclock` 时，会附上关闭它的命令。「显存」一节列出每块显卡的专用显存、共享显存和已用量，以及驱动给 Vulkan 程序的内存上限。
+- **Windows**：默认输出到桌面并用资源管理器选中。收集模拟器、管理器、开机守护及私有 ADB 日志（末尾各 5 MB）、`%TEMP%\adb.log`（末尾 2 MB）、`netsh` 保留 TCP 端口、在线实例近 3 天 dropbox 崩溃/ANR（免 root，每台最多 40 条 / 2 MB / 30 秒）；`--bugreport` 另跑完整系统报告（慢，每台最多 5 分钟）。诊断实例的扩展预算见[诊断模式](manager.md#诊断模式)。`summary.txt` 还会列出与时钟和虚拟化有关的 Windows 启动选项、客体时钟源退回的原因，以及每台实例最近几次的安卓 CPU 占用（取自最新一份 logcat）。发现启用了 `useplatformclock` 时，会附上关闭它的命令。「显存」一节列出每块显卡的专用显存、共享显存和已用量，以及驱动报告的 Vulkan 内存堆大小。
 - **Apple Silicon macOS**：收集硬件、macOS、HVF、Metal 和组件版本、白名单配置及最多 8 份模拟器日志（单份 ≤ 2 MiB、总文本 ≤ 20 MiB），自动脱敏常见凭据、路径与设备标识；不收集截图、系统转储或其他应用日志。
 - 中断取消（Ctrl+C）会删除未完成的 ZIP 并清理暂存目录（`--keep-stage` 会保留暂存目录）。
 
