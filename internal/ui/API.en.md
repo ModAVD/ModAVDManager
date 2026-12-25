@@ -243,7 +243,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` lists installations. Add `sourc
 | POST | `/api/create-batches/{id}/cancel` | | 200 `CreateBatch`, cancel unfinished jobs in this batch |
 | GET | `/api/events` | | `text/event-stream`, see below |
 | GET | `/api/update` | | `UpdateView`, see below (does not use the network) |
-| POST | `/api/update/check` | `{}` | `UpdateView`: looks up the latest version from the configured update source (without a CDK); 409 `busy` while a check is in progress |
+| POST | `/api/update/check` | `{}` | `UpdateView`: looks up the latest version: asks MirrorChyan first (without a CDK), then GitHub when that fails; 409 `busy` while a check is in progress |
 | POST | `/api/update/settings` | `{source?: "github"\|"mirrorchyan", cdk?: string, github_token?: string}` | `UpdateView`; an empty string clears that credential. The CDK and token are encrypted; only whether they are saved and their last four characters are returned |
 | POST | `/api/update/handoff/take` | `{id}` | 200 this handoff's `HandoffResult`, claimed once across all windows; `null` if already claimed or the ID does not match |
 | POST | `/api/update/handoff/receive` | `{id}` | 200 `{received}`, used by a restarted launcher to deliver this handoff to an already running manager |

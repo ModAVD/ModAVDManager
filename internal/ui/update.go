@@ -2,7 +2,7 @@ package ui
 
 // The update part of the manager's settings (API.md "更新"): the root's ModAVD package version and update state, the
 // update source (GitHub / MirrorChyan) and the MirrorChyan CDK, a check on request, and 更新 (update_apply.go). The
-// source and credentials are also used by `modavd update`. Opening the settings page checks the chosen source.
+// source and credentials are also used by `modavd update`. Opening the settings page checks once.
 
 import (
 	"context"

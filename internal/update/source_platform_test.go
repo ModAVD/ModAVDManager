@@ -132,3 +132,25 @@ func TestLatestAsksMirrorFirst(t *testing.T) {
 		t.Fatalf("MirrorChyan saved: %v", err)
 	}
 }
+
+// The size limit counts the unpacked reply, and a package without an address or size is never offered.
+func TestGitHubListRejectsHugeAndIncompleteReplies(t *testing.T) {
+	isolateRetrySettings(t)
+	name := "ModAVD-0.60.0-" + platform + ".zip"
+	huge := &platformSources{releases: []any{listedRelease("v0.60.0", map[string]any{"body": strings.Repeat(" ", maxAPIBytes)}, name)}}
+	if _, err := huge.updater(t).githubLatest(t.Context()); err == nil || !strings.Contains(err.Error(), "GitHub 的响应超过") || huge.github != 1 {
+		t.Fatalf("huge reply: %v after %d requests", err, huge.github)
+	}
+	for _, broken := range []map[string]any{
+		{"name": name, "size": 0, "browser_download_url": "https://example.invalid/a.zip"},
+		{"name": name, "size": 10, "browser_download_url": ""},
+	} {
+		s := &platformSources{releases: []any{
+			listedRelease("v0.60.0", map[string]any{"assets": []any{broken}}),
+			listedRelease("v0.59.0", nil, "ModAVD-0.59.0-"+platform+".zip"),
+		}}
+		if r, err := s.updater(t).githubLatest(t.Context()); err == nil || !strings.Contains(err.Error(), "附件信息不完整") {
+			t.Fatalf("incomplete asset: %+v, %v", r, err)
+		}
+	}
+}

@@ -243,7 +243,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/create-batches/{id}/cancel` | | 200 `CreateBatch`，取消该批未完成的任务 |
 | GET | `/api/events` | | `text/event-stream`，见下 |
 | GET | `/api/update` | | `UpdateView`，见下（不联网） |
-| POST | `/api/update/check` | `{}` | `UpdateView`：按设置的更新源查最新版本（不带 CDK）；检查进行中回 409 `busy` |
+| POST | `/api/update/check` | `{}` | `UpdateView`：查最新版本：先问 Mirror 酱（不带 CDK），查不到再问 GitHub；检查进行中回 409 `busy` |
 | POST | `/api/update/settings` | `{source?: "github"\|"mirrorchyan", cdk?: string, github_token?: string}` | `UpdateView`；凭据为空字符串时清除。CDK 和 token 加密保存，返回值只包含是否已保存和末四位 |
 | POST | `/api/update/handoff/take` | `{id}` | 200 本次交接的 `HandoffResult`，全管理器只领取一次；已领走或 ID 不匹配是 `null` |
 | POST | `/api/update/handoff/receive` | `{id}` | 200 `{received}`，供重开启动把本次交接结果转交给已运行的管理器 |

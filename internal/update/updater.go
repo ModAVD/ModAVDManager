@@ -4,8 +4,8 @@
 // update/handoff.go) run it as `modavd update`; one with settings of its own passes them for one run
 // (Options.Source / CDK: `modavd update --source`, `--cdk-dpapi`), and they are never saved.
 //
-// Nothing here runs on its own: no check at start-up, no background download. Each step is asked for: check (ask the
-// chosen source), prepare (download, unpack, verify, stage — instances may run), install (prepare if needed, then
+// Nothing here runs on its own: no check at start-up, no background download. Each step is asked for: check (ask
+// MirrorChyan, then GitHub), prepare (download, unpack, verify, stage — instances may run), install (prepare if needed, then
 // swap sdk\emulator and the package's other files; every instance must be off), recover (finish or undo a swap that
 // was cut off). Each step first recovers.
 package update
@@ -378,13 +378,15 @@ func (u *Updater) Prepare(ctx context.Context) (*Status, error) {
 		return st, err
 	}
 	defer lock.Unlock()
-	err = u.prepare(ctx, st)
-	rec, notices := st.Recovered, st.Notices
-	*st = *u.status()
-	st.Recovered, st.Notices = rec, notices
-	if err != nil {
+	if err := u.prepare(ctx, st); err != nil {
+		rec, notices := st.Recovered, st.Notices
+		*st = *u.status()
+		st.Recovered, st.Notices = rec, notices
 		return st, err
 	}
+	// Keep what the source answered: it can be older than what an earlier check was told by the other source, and the
+	// manager would go on offering a version that cannot be had.
+	*st = *u.finish(st)
 	if st.PreparedVersion != "" {
 		st.Message = displayVersion(st.PreparedVersion) + " 已下载并核对好，可以安装"
 	}
@@ -833,6 +835,7 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 func (u *Updater) finish(st *Status) *Status {
 	out := u.status()
 	out.Checked, out.CheckError, out.LatestVersion, out.LatestSource = st.Checked, st.CheckError, st.LatestVersion, st.LatestSource
+	out.LatestSize = st.LatestSize
 	out.RequiredAutoMAS, out.ReleaseURL, out.Recovered, out.Notices = st.RequiredAutoMAS, st.ReleaseURL, st.Recovered, st.Notices
 	out.RequiredUpdater, out.NextOnly = st.RequiredUpdater, st.NextOnly
 	if latest, ok := ParseVersion(out.LatestVersion); ok {

@@ -663,3 +663,22 @@ func TestSettings(t *testing.T) {
 }
 
 var zipTime = time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC)
+
+// TestPrepareKeepsItsOwnCheck: MirrorChyan already names a version that GitHub, the download source, does not have.
+// Prepare stages nothing and reports GitHub's answer, so that the manager stops offering the other one.
+func TestPrepareKeepsItsOwnCheck(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	f := newSources(t, 36, zipOf(t, 36, pkgFiles(36, nil), false))
+	f.mirror = func(map[string]string) (int, any) {
+		return 0, map[string]any{"version_name": "v0.38.0", "release_note": ""}
+	}
+	u := f.updater(writeRoot(t, 36, nil))
+	if st, err := u.Check(t.Context()); err != nil || !st.UpdateAvailable || st.LatestVersion != "v0.38.0" {
+		t.Fatalf("check: %+v %v", st, err)
+	}
+	st, err := u.Prepare(t.Context())
+	if err != nil || !st.Checked || st.UpdateAvailable || st.LatestVersion != "v0.36.0" || st.LatestSource != SourceGitHub ||
+		st.LatestSize != int64(len(f.zip)) || st.PreparedVersion != "" {
+		t.Fatalf("prepare: %+v %v", st, err)
+	}
+}
