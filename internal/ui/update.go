@@ -2,7 +2,7 @@ package ui
 
 // The update part of the manager's settings (API.md "更新"): the root's ModAVD package version and update state, the
 // update source (GitHub / MirrorChyan) and the MirrorChyan CDK, a check on request, and 更新 (update_apply.go). The
-// source and credentials are also used by `modavd update`. Opening the settings page checks the chosen source.
+// source and credentials are also used by `modavd update`. Opening the settings page checks once.
 
 import (
 	"context"
@@ -64,7 +64,7 @@ func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 	if c := p.checked; c != nil {
 		st.Checked, st.LatestVersion, st.LatestSource, st.LatestSize, st.RequiredAutoMAS, st.ReleaseURL =
 			true, c.LatestVersion, c.LatestSource, c.LatestSize, c.RequiredAutoMAS, c.ReleaseURL
-		st.RequiredUpdater, st.NextOnly = c.RequiredUpdater, c.NextOnly
+		st.RequiredUpdater, st.NextOnly, st.GitHubNewer = c.RequiredUpdater, c.NextOnly, c.GitHubNewer
 		if latest, ok := update.ParseVersion(c.LatestVersion); ok {
 			cur, known := update.ParseVersion(st.CurrentVersion)
 			st.UpdateAvailable = !known || cur.Less(latest)

@@ -1,10 +1,12 @@
 package update
 
-// Where a new ModAVD comes from: GitHub's latest release of ModAVD/ModAVD, or MirrorChyan (RID ModAVD, win / x64).
+// Where a new ModAVD comes from: the highest release of ModAVD/ModAVD on GitHub that has this platform's package (a
+// release may carry the package of only some platforms), or MirrorChyan (RID ModAVD, which answers per platform).
 // AUTO-MAS update_source.py, with the same messages; the CDK goes only into MirrorChyan's query and never into an
 // error, a log line or state.json.
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -34,7 +36,7 @@ import (
 
 const (
 	githubReleases = "https://api.github.com/repos/ModAVD/ModAVD/releases"
-	githubAPI      = githubReleases + "/latest"
+	githubAPI      = githubReleases + "?per_page=30"
 	mirrorAPI      = "https://mirrorchyan.com/api/resources"
 	mirrorRID      = "ModAVD"
 	apiTimeout     = 15 * time.Second
@@ -207,7 +209,7 @@ func (u *Updater) apiGet(ctx context.Context, source string, client *http.Client
 			}
 			continue
 		}
-		b, readErr := io.ReadAll(io.LimitReader(resp.Body, maxAPIBytes+1))
+		b, readErr := readAPIBody(resp)
 		_ = resp.Body.Close()
 		failed = &apiFailure{status: resp.StatusCode, attempts: attempt, bytesRead: len(b), contentType: apiContentTypeName(resp.Header)}
 		if len(b) > maxAPIBytes {
@@ -227,6 +229,19 @@ func (u *Updater) apiGet(ctx context.Context, source string, client *http.Client
 		return &apiReply{status: resp.StatusCode, attempts: attempt, bytesRead: len(b), contentType: failed.contentType, body: b}, nil
 	}
 	return nil, failed
+}
+
+// readAPIBody reads at most maxAPIBytes+1 bytes of the reply, counted after decompression.
+func readAPIBody(resp *http.Response) ([]byte, error) {
+	body := io.Reader(resp.Body)
+	if strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
+		zr, err := gzip.NewReader(resp.Body)
+		if err != nil {
+			return nil, err
+		}
+		body = zr
+	}
+	return io.ReadAll(io.LimitReader(body, maxAPIBytes+1))
 }
 
 func apiStatusOK(status int) bool { return status >= 200 && status <= 299 }
@@ -428,6 +443,8 @@ func githubStatusError(status int) *errs.Error {
 	return sourceError("GitHub 返回 HTTP %d%s", status, hint)
 }
 
+// githubLatest is the highest version among the recent releases that has this platform's package. GitHub's own
+// "latest" is not used: it can be a release for other platforms only.
 func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	api := u.githubAPI
 	if api == "" {
@@ -443,7 +460,7 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 		}
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("User-Agent", download.UserAgent())
-		req.Header.Set("Accept-Encoding", "identity")
+		req.Header.Set("Accept-Encoding", "gzip") // the list is about five times smaller; readAPIBody unpacks it
 		return req, nil
 	})
 	if rejected.Load() {
@@ -465,52 +482,60 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 		u.warnAPIReply(apiSourceGitHub, reply, "unexpected HTTP status")
 		return nil, githubStatusError(reply.status)
 	}
-	var body struct {
-		TagName string `json:"tag_name"`
-		Body    string `json:"body"`
-		HTMLURL string `json:"html_url"`
-		Assets  []struct {
-			ID     int64  `json:"id"`
-			Name   string `json:"name"`
-			URL    string `json:"browser_download_url"`
-			Size   int64  `json:"size"`
-			Digest string `json:"digest"`
-		} `json:"assets"`
+	type githubAsset struct {
+		ID     int64  `json:"id"`
+		Name   string `json:"name"`
+		URL    string `json:"browser_download_url"`
+		Size   int64  `json:"size"`
+		Digest string `json:"digest"`
 	}
-	if err := json.Unmarshal(reply.body, &body); err != nil {
+	type githubRelease struct {
+		TagName    string        `json:"tag_name"`
+		Body       string        `json:"body"`
+		HTMLURL    string        `json:"html_url"`
+		Draft      bool          `json:"draft"`
+		Prerelease bool          `json:"prerelease"`
+		Assets     []githubAsset `json:"assets"`
+	}
+	var list []githubRelease
+	if err := json.Unmarshal(reply.body, &list); err != nil {
 		u.warnAPIReply(apiSourceGitHub, reply, jsonErrorSummary(err))
 		return nil, sourceError("GitHub 返回的内容不是 JSON")
 	}
-	v, ok := ParseVersion(body.TagName)
-	if !ok {
-		u.warnAPIReply(apiSourceGitHub, reply, "invalid release tag")
-		return nil, sourceError("认不出最新版本的 tag: %q", body.TagName)
-	}
-	ver := strings.TrimPrefix(strings.TrimSpace(body.TagName), "v")
-	name, top := "ModAVD-"+ver+"-"+platform+".zip", ""
-	if !requiresManifest(body.TagName) {
-		name, top = "ModAVD-"+ver+".zip", "ModAVD-"+ver
-	}
-	mi := parseMachineLine(body.Body, u.Log)
-	r := &release{source: SourceGitHub, tag: strings.TrimSpace(body.TagName), version: v,
-		minAutoMAS: mi.minAutoMAS, minUpdater: mi.minUpdater, nextOnly: mi.nextOnly, topDir: top, pageURL: body.HTMLURL}
-	for _, a := range body.Assets {
-		if a.Name != name {
+	var best *githubRelease
+	var asset githubAsset
+	var version Version
+	for i := range list {
+		item := &list[i]
+		v, ok := ParseVersion(item.TagName)
+		// Legacy v37.2.10-masN packages do not name their platform.
+		if !ok || !requiresManifest(item.TagName) || item.Draft || item.Prerelease || best != nil && !version.Less(v) {
 			continue
 		}
-		if a.URL == "" || a.Size <= 0 {
-			u.warnAPIReply(apiSourceGitHub, reply, "incomplete release asset")
-			return nil, sourceError("GitHub 返回的附件信息不完整: %s", a.Name)
+		name := "ModAVD-" + v.Display() + "-" + platform + ".zip"
+		for _, a := range item.Assets {
+			if a.Name == name {
+				best, asset, version = item, a, v
+				break
+			}
 		}
-		r.assetName, r.url, r.size = a.Name, a.URL, a.Size
-		r.githubAssetID, r.githubToken = a.ID, token
-		if m := digestRe.FindStringSubmatch(a.Digest); m != nil {
-			r.sha256 = strings.ToLower(m[1])
-		}
-		return r, nil
 	}
-	u.warnAPIReply(apiSourceGitHub, reply, "release has no matching asset")
-	return nil, sourceError("%s 里没有本机（%s）能用的包 %s", r.tag, platform, name)
+	if best == nil {
+		u.warnAPIReply(apiSourceGitHub, reply, "no release has a matching asset")
+		return nil, sourceError("GitHub 最近的发布里没有本机（%s）能用的整包", platform)
+	}
+	if asset.URL == "" || asset.Size <= 0 {
+		u.warnAPIReply(apiSourceGitHub, reply, "incomplete release asset")
+		return nil, sourceError("GitHub 返回的附件信息不完整: %s", asset.Name)
+	}
+	mi := parseMachineLine(best.Body, u.Log)
+	r := &release{source: SourceGitHub, tag: strings.TrimSpace(best.TagName), version: version,
+		minAutoMAS: mi.minAutoMAS, minUpdater: mi.minUpdater, nextOnly: mi.nextOnly, pageURL: best.HTMLURL,
+		assetName: asset.Name, url: asset.URL, size: asset.Size, githubAssetID: asset.ID, githubToken: token}
+	if m := digestRe.FindStringSubmatch(asset.Digest); m != nil {
+		r.sha256 = strings.ToLower(m[1])
+	}
+	return r, nil
 }
 
 var digestRe = regexp.MustCompile(`^sha256:([0-9a-fA-F]{64})$`)

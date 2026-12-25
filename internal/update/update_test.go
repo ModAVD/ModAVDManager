@@ -106,7 +106,7 @@ func zipOf(t *testing.T, n int, files map[string]string, noManifest bool) []byte
 	return buf.Bytes()
 }
 
-// fakeSources serves GitHub's latest release (tag v0.<n>.0 with the zip) and MirrorChyan.
+// fakeSources serves GitHub's release list (one release, tag v0.<n>.0 with the zip) and MirrorChyan.
 type fakeSources struct {
 	srv      *httptest.Server
 	gh       int
@@ -130,11 +130,11 @@ func newSources(t *testing.T, n int, zipBytes []byte) *fakeSources {
 		if note == "" {
 			note = `<!-- modavd: {"version":"v0.` + fmt.Sprint(f.gh) + `.0","min_automas":"5.8.0"} -->` + "\n正文"
 		}
-		json.NewEncoder(w).Encode(map[string]any{"tag_name": fmt.Sprintf("v0.%d.0", f.gh),
+		json.NewEncoder(w).Encode([]any{map[string]any{"tag_name": fmt.Sprintf("v0.%d.0", f.gh),
 			"body":     note,
 			"html_url": "https://github.com/ModAVD/ModAVD/releases/tag/v0." + fmt.Sprint(f.gh) + ".0",
 			"assets": []any{map[string]any{"name": name, "browser_download_url": f.srv.URL + "/dl/" + name,
-				"size": len(f.zip), "digest": f.digest}}})
+				"size": len(f.zip), "digest": f.digest}}}})
 	})
 	mux.HandleFunc("/dl/", func(w http.ResponseWriter, r *http.Request) {
 		f.requests.Add(1)
@@ -663,3 +663,43 @@ func TestSettings(t *testing.T) {
 }
 
 var zipTime = time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC)
+
+// TestPrepareKeepsItsOwnCheck: MirrorChyan already names a version that GitHub, the download source, does not have.
+// Prepare stages nothing and reports GitHub's answer, so that the manager stops offering the other one.
+func TestPrepareKeepsItsOwnCheck(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	f := newSources(t, 36, zipOf(t, 36, pkgFiles(36, nil), false))
+	f.mirror = func(map[string]string) (int, any) {
+		return 0, map[string]any{"version_name": "v0.38.0", "release_note": ""}
+	}
+	u := f.updater(writeRoot(t, 36, nil))
+	if st, err := u.Check(t.Context()); err != nil || !st.UpdateAvailable || st.LatestVersion != "v0.38.0" {
+		t.Fatalf("check: %+v %v", st, err)
+	}
+	st, err := u.Prepare(t.Context())
+	if err != nil || !st.Checked || st.UpdateAvailable || st.LatestVersion != "v0.36.0" || st.LatestSource != SourceGitHub ||
+		st.LatestSize != int64(len(f.zip)) || st.PreparedVersion != "" {
+		t.Fatalf("prepare: %+v %v", st, err)
+	}
+}
+
+// TestCheckMentionsNewerGitHub: MirrorChyan's version is the one offered; a higher one on GitHub is only mentioned, and
+// not when it is what is installed.
+func TestCheckMentionsNewerGitHub(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	for _, tc := range []struct {
+		installed int
+		available bool
+		newer     string
+	}{{36, true, "v0.38.0"}, {37, false, "v0.38.0"}, {38, false, ""}} {
+		f := newSources(t, 38, []byte("not downloaded by Check"))
+		f.mirror = func(map[string]string) (int, any) {
+			return 0, map[string]any{"version_name": "v0.37.0", "release_note": ""}
+		}
+		st, err := f.updater(writeRoot(t, tc.installed, nil)).Check(t.Context())
+		if err != nil || st.LatestVersion != "v0.37.0" || st.UpdateAvailable != tc.available || st.GitHubNewer != tc.newer ||
+			(len(st.Notices) == 1 && strings.Contains(st.Notices[0], "GitHub 已发布 0.38.0")) != (tc.newer != "") {
+			t.Fatalf("installed 0.%d.0: %+v %v", tc.installed, st, err)
+		}
+	}
+}

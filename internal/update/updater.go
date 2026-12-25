@@ -4,8 +4,8 @@
 // update/handoff.go) run it as `modavd update`; one with settings of its own passes them for one run
 // (Options.Source / CDK: `modavd update --source`, `--cdk-dpapi`), and they are never saved.
 //
-// Nothing here runs on its own: no check at start-up, no background download. Each step is asked for: check (ask the
-// chosen source), prepare (download, unpack, verify, stage — instances may run), install (prepare if needed, then
+// Nothing here runs on its own: no check at start-up, no background download. Each step is asked for: check (ask
+// MirrorChyan and GitHub), prepare (download, unpack, verify, stage — instances may run), install (prepare if needed, then
 // swap sdk\emulator and the package's other files; every instance must be off), recover (finish or undo a swap that
 // was cut off). Each step first recovers.
 package update
@@ -146,7 +146,8 @@ type Status struct {
 	CheckError             string   `json:"check_error"`
 	LatestVersion          string   `json:"latest_version"` // vX.Y.Z of the latest release, "" when not asked
 	LatestSource           string   `json:"latest_source"`
-	LatestSize             int64    `json:"latest_size"` // bytes of the latest release's package, 0 when not known
+	LatestSize             int64    `json:"latest_size"`  // bytes of the latest release's package, 0 when not known
+	GitHubNewer            string   `json:"github_newer"` // vX.Y.Z GitHub already has when that is higher than latest_version, else ""
 	UpdateAvailable        bool     `json:"update_available"`
 	RequiredAutoMAS        string   `json:"required_automas"` // the latest release's min_automas, "" when none
 	UpdaterUpgradeRequired bool     `json:"updater_upgrade_required,omitempty"`
@@ -218,20 +219,24 @@ func (u *Updater) status() *Status {
 // Status is the update state without asking any source.
 func (u *Updater) Status() *Status { return u.status() }
 
-// Check asks the chosen source for the latest version (MirrorChyan without the CDK, which costs nothing; GitHub when
-// that fails or is the choice).
+// Check asks for this platform's latest version. Whatever the saved source is, MirrorChyan's answer (without the CDK,
+// which costs nothing) counts, and GitHub's when it has none; a higher version on GitHub is only mentioned.
 func (u *Updater) Check(ctx context.Context) (*Status, error) {
 	st := u.status()
 	if err := unsupportedUpdatePlatform(); err != nil {
 		st.CheckError = errs.As(err).Message
 		return st, err
 	}
-	r, err := u.latest(ctx, st)
+	r, ahead, err := u.latest(ctx, st)
 	if err != nil {
 		st.CheckError = errs.As(err).Message
 		return st, err
 	}
 	u.fillLatest(st, r)
+	if local, ok := LocalVersion(u.Root); ahead != nil && (!ok || local.Less(ahead.version)) {
+		st.GitHubNewer = ahead.version.String()
+		st.Notices = append(st.Notices, fmt.Sprintf("GitHub 已发布 %s，Mirror 酱尚未同步", ahead.version.Display()))
+	}
 	if st.Updatable && st.UpdateAvailable && !st.UpdaterUpgradeRequired && r.nextOnly {
 		if _, err := u.checkKnownClassicSource(ctx, retainedCore); err != nil {
 			st.CheckError = errs.As(err).Message
@@ -259,31 +264,58 @@ func (u *Updater) fillLatest(st *Status, r *release) {
 	}
 }
 
-// latest is the latest release for a check.
-func (u *Updater) latest(ctx context.Context, st *Status) (*release, error) {
+// githubGrace is how long a check still waits for GitHub once MirrorChyan has answered.
+var githubGrace = 3 * time.Second
+
+// latest is the latest release for a check. Both sources are asked at once and MirrorChyan's answer counts; GitHub's
+// is used when MirrorChyan has none. ahead is GitHub's release when it is higher than the one MirrorChyan gave, nil
+// otherwise. --source github asks only GitHub.
+func (u *Updater) latest(ctx context.Context, st *Status) (r, ahead *release, err error) {
 	u.step("checking", "查最新版本")
-	var mirrorErr error
-	if st.Source == SourceMirrorChyan {
-		var base *Version
-		if v, ok := LocalVersion(u.Root); ok {
-			base = &v
-		}
-		r, err := u.mirrorLatest(ctx, "", base)
-		if err == nil {
-			return r, nil
-		}
-		if cause := ctx.Err(); cause != nil {
-			return nil, errs.Wrap(errs.Canceled, cause, "已取消")
-		}
-		mirrorErr = err
+	if u.Opt.Source == SourceGitHub {
+		r, err = u.githubLatest(ctx)
+		return r, nil, err
 	}
-	r, err := u.githubLatest(ctx)
-	if err != nil && mirrorErr != nil {
+	type answer struct {
+		r   *release
+		err error
+	}
+	githubCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	github := make(chan answer, 1)
+	go func() {
+		r, err := u.githubLatest(githubCtx)
+		github <- answer{r, err}
+	}()
+	var base *Version
+	if v, ok := LocalVersion(u.Root); ok {
+		base = &v
+	}
+	r, mirrorErr := u.mirrorLatest(ctx, "", base)
+	if mirrorErr == nil {
+		grace := time.NewTimer(githubGrace)
+		defer grace.Stop()
+		select {
+		case gh := <-github:
+			if gh.err == nil && r.version.Less(gh.r.version) {
+				ahead = gh.r
+			}
+		case <-grace.C:
+			stop()
+			<-github
+		}
+		return r, ahead, nil
+	}
+	gh := <-github
+	if cause := ctx.Err(); cause != nil {
+		return nil, nil, errs.Wrap(errs.Canceled, cause, "已取消")
+	}
+	if gh.err != nil && st.Source == SourceMirrorChyan {
 		// MirrorChyan is the chosen source: its error leads, and a bad token only explains the GitHub half.
-		return nil, sourceError("mirrorchyan: %v；github: %v", mirrorErr, errs.As(err).Message).
-			WithAdvice(errs.As(err).Advice)
+		return nil, nil, sourceError("mirrorchyan: %v；github: %v", mirrorErr, errs.As(gh.err).Message).
+			WithAdvice(errs.As(gh.err).Advice)
 	}
-	return r, err
+	return gh.r, nil, gh.err
 }
 
 const windowsUpdateLockWait = 2 * time.Second
@@ -378,13 +410,15 @@ func (u *Updater) Prepare(ctx context.Context) (*Status, error) {
 		return st, err
 	}
 	defer lock.Unlock()
-	err = u.prepare(ctx, st)
-	rec, notices := st.Recovered, st.Notices
-	*st = *u.status()
-	st.Recovered, st.Notices = rec, notices
-	if err != nil {
+	if err := u.prepare(ctx, st); err != nil {
+		rec, notices := st.Recovered, st.Notices
+		*st = *u.status()
+		st.Recovered, st.Notices = rec, notices
 		return st, err
 	}
+	// Keep what the source answered: it can be older than what an earlier check was told by the other source, and the
+	// manager would go on offering a version that cannot be had.
+	*st = *u.finish(st)
 	if st.PreparedVersion != "" {
 		st.Message = displayVersion(st.PreparedVersion) + " 已下载并核对好，可以安装"
 	}
@@ -505,7 +539,7 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 	return r, nil
 }
 
-// githubNewer is GitHub's latest release, which must be newer than the root's.
+// githubNewer is githubLatest, which must be newer than the root's.
 func (u *Updater) githubNewer(ctx context.Context) (*release, error) {
 	r, err := u.githubLatest(ctx)
 	if err != nil {
@@ -833,6 +867,7 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 func (u *Updater) finish(st *Status) *Status {
 	out := u.status()
 	out.Checked, out.CheckError, out.LatestVersion, out.LatestSource = st.Checked, st.CheckError, st.LatestVersion, st.LatestSource
+	out.LatestSize = st.LatestSize
 	out.RequiredAutoMAS, out.ReleaseURL, out.Recovered, out.Notices = st.RequiredAutoMAS, st.ReleaseURL, st.Recovered, st.Notices
 	out.RequiredUpdater, out.NextOnly = st.RequiredUpdater, st.NextOnly
 	if latest, ok := ParseVersion(out.LatestVersion); ok {
