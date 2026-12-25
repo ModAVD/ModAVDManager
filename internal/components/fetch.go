@@ -626,17 +626,11 @@ func invalidatePlaintextSystemImageCache(ctx context.Context, r *root.Root) erro
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var lock *host.FileLock
-	if root.CurrentPlatform().Windows() {
-		var ok bool
-		var err error
-		lock, ok, err = host.Lock(filepath.Join(r.GuestPatchDir(), ".system-img-data-encryption.lock"), 10*time.Minute)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return errs.New(errs.Busy, "等待明文 system.img 缓存锁超时")
-		}
+	lock, err := waitPlaintextCacheLock(ctx, filepath.Join(r.GuestPatchDir(), ".system-img-data-encryption.lock"), 10*time.Minute)
+	if err != nil {
+		return err
+	}
+	if lock != nil {
 		defer lock.Unlock()
 		// A cancellation while waiting for this lock must not invalidate the existing cache.
 		if err := ctx.Err(); err != nil {

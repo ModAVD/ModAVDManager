@@ -98,7 +98,6 @@ internal/avd/registration.go	ManagedPathEqual	root.CurrentPlatform	1	1	1
 
 [N2] SDK installation, host ownership, image profiles and component repair.
 internal/components/fetch.go	fetcher.run	root.CurrentPlatform	1	1	1
-internal/components/fetch.go	invalidatePlaintextSystemImageCache	root.CurrentPlatform	1	1	1
 internal/components/fetch.go	var.fetchGOOS	runtime.GOOS	1	1	1
 internal/components/install.go	within	runtime.GOOS	1	1	1
 internal/components/kernelsu.go	KernelSUStateForSDK	root.CurrentPlatform	2	2	2

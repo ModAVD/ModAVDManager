@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -207,15 +208,148 @@ func TestPlaintextInvalidationCancelWhileWaiting(t *testing.T) {
 	case <-time.After(150 * time.Millisecond):
 	}
 	cancel()
-	held.Unlock()
+	before := time.Now()
 	select {
 	case err := <-done:
 		preserved := exists(cache)
-		t.Logf("cancel while holding real lock returned=%v cachePreserved=%v", err, preserved)
+		t.Logf("cancellation returned before lock release in %v: %v cachePreserved=%v", time.Since(before), err, preserved)
 		if !errors.Is(err, context.Canceled) || !preserved {
 			t.Fatalf("canceled invalidation changed cache: %v preserved=%v", err, preserved)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("isolated lock wait did not return after release")
+	case <-time.After(time.Second):
+		// Release our fixture lock before failing, so the old waiter can exit.
+		held.Unlock()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
+		t.Fatal("canceled invalidation waited for the generation lock to be released")
 	}
+	if l, ok, err := host.TryLock(filepath.Join(r.GuestPatchDir(), ".system-img-data-encryption.lock")); err != nil || ok {
+		if ok {
+			l.Unlock()
+		}
+		t.Fatalf("canceled waiter changed the generation holder: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestNextArchiveCancelDuringPlaintextLock(t *testing.T) {
+	c, zip := verificationArchive(t)
+	setup(t, c)
+	m := newMirror(t, map[string][]byte{path.Base(c.URL): zip})
+	r := tempRoot(t)
+	putNextEngine(t, r, "ok")
+	final := filepath.Join(downloadsDir(r), c.ZipName)
+	writeVerificationFile(t, final, zip)
+	cache := filepath.Join(r.GuestPatchDir(), "system-img-data-none.img")
+	writeVerificationFile(t, cache, []byte("owned old cache"))
+	heldPath := filepath.Join(r.GuestPatchDir(), ".system-img-data-encryption.lock")
+	held, ok, e := host.TryLock(heldPath)
+	if e != nil || !ok {
+		t.Fatalf("generation lock ok=%v err=%v", ok, e)
+	}
+	defer held.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	verified := make(chan struct{})
+	var once sync.Once
+	o := opts(m)
+	o.KeepDownloads = true
+	o.Log = logx.New(func(_ logx.Level, msg string) {
+		if strings.Contains(msg, "校验通过，直接用") {
+			once.Do(func() { close(verified) })
+		}
+	})
+	done := make(chan error, 1)
+	go func() { _, e := Fetch(ctx, r, o); done <- e }()
+	select {
+	case <-verified:
+	case e := <-done:
+		t.Fatalf("fetch failed before archive validation: %v", e)
+	case <-time.After(4 * time.Second):
+		t.Fatal("owned archive not validated")
+	}
+	select {
+	case e := <-done:
+		t.Fatalf("fetch did not wait on held generation lock: %v", e)
+	case <-time.After(200 * time.Millisecond):
+	}
+	before := time.Now()
+	cancel()
+	select {
+	case e := <-done:
+		t.Logf("Fetch canceled before generation lock release: elapsed=%v code=%v", time.Since(before), errs.CodeOf(e))
+		if errs.CodeOf(e) != errs.Canceled {
+			t.Fatalf("cancel code=%v err=%v", errs.CodeOf(e), e)
+		}
+	case <-time.After(900 * time.Millisecond):
+		held.Unlock()
+		select {
+		case e := <-done:
+			t.Fatalf("Fetch canceled only after releasing generation lock: elapsed>900ms code=%v err=%v", errs.CodeOf(e), e)
+		case <-time.After(3 * time.Second):
+			t.Fatal("fetch did not return even after own lock release")
+		}
+	}
+	second, ok, e := host.TryLock(heldPath)
+	if ok {
+		second.Unlock()
+	}
+	if e != nil || ok {
+		t.Fatalf("existing generation holder changed: ok=%v err=%v", ok, e)
+	}
+	cached, e := os.ReadFile(cache)
+	if e != nil || string(cached) != "owned old cache" {
+		t.Fatalf("canceled fetch changed image cache: %v", e)
+	}
+	bytes, e := os.ReadFile(final)
+	if e != nil || string(bytes) != string(zip) || c.Complete(c.Dir(r.SDK())) || len(m.zipReqs()) != 0 {
+		t.Fatalf("canceled fetch changed archive, installed image or redownloaded: err=%v installed=%v requests=%d", e, c.Complete(c.Dir(r.SDK())), len(m.zipReqs()))
+	}
+	held.Unlock()
+	again := opts(m)
+	again.KeepDownloads = true
+	if _, e := Fetch(context.Background(), r, again); e != nil || !c.Complete(c.Dir(r.SDK())) || exists(cache) || len(m.zipReqs()) != 0 {
+		t.Fatalf("retry failed to reuse verified archive normally: %v requests=%d", e, len(m.zipReqs()))
+	}
+	t.Log("existing holder preserved, verified archive reused without GET, retry installed and invalidated cache normally")
+}
+
+func TestPlaintextCacheLockBusyTimeout(t *testing.T) {
+	r, err := root.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(r.GuestPatchDir(), "system-img-data-none.img")
+	writeVerificationFile(t, cache, []byte("owned cache"))
+	path := filepath.Join(r.GuestPatchDir(), ".system-img-data-encryption.lock")
+	held, ok, err := host.TryLock(path)
+	if err != nil || !ok {
+		t.Fatalf("lock setup: ok=%v err=%v", ok, err)
+	}
+	defer held.Unlock()
+	const timeout = 180 * time.Millisecond
+	before := time.Now()
+	l, err := waitPlaintextCacheLock(context.Background(), path, timeout)
+	elapsed := time.Since(before)
+	if l != nil {
+		l.Unlock()
+	}
+	if l != nil || errs.CodeOf(err) != errs.Busy || !strings.Contains(err.Error(), "等待明文 system.img 缓存锁超时") ||
+		elapsed < timeout-20*time.Millisecond || elapsed > timeout+2*time.Second || !exists(cache) {
+		t.Fatalf("expected same busy timeout without deleting cache: elapsed=%v err=%v", elapsed, err)
+	}
+	if second, ok, e := host.TryLock(path); e != nil || ok {
+		if ok {
+			second.Unlock()
+		}
+		t.Fatalf("timed-out waiter changed the existing generation holder: ok=%v err=%v", ok, e)
+	}
+	t.Logf("real held lock timed out as busy at %v, cache intact", elapsed)
+	held.Unlock()
+	l, err = waitPlaintextCacheLock(context.Background(), path, timeout)
+	if err != nil || l == nil {
+		t.Fatalf("lock reacquisition failed: %v", err)
+	}
+	l.Unlock()
 }
