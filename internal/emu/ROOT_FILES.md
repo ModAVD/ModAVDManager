@@ -5,7 +5,7 @@
 | 要改的职责 | 根包入口 | 根包保留的工作 |
 | --- | --- | --- |
 | Manager 和对外结果 | [manager.go](manager.go)、[types.go](types.go)、[engine.go](engine.go) | 绑定根目录与 ADB、核对引擎能力，维持 CLI、UI 和 MCP 使用的类型与方法 |
-| 操作锁和错误状态 | [operation_locks.go](operation_locks.go)、[error_details.go](error_details.go) | 共享实例锁，给错误附上观察到的状态 |
+| 操作锁和错误状态 | [operation_locks.go](operation_locks.go)、[error_details.go](error_details.go) | 共享实例锁和管理器端口锁，给错误附上观察到的状态 |
 | 启动、接管和游戏会话 | [start.go](start.go)、[process_lifecycle.go](process_lifecycle.go)、[adb_auth_retry.go](adb_auth_retry.go) | 选择进程、持启动锁、协调取消与重启，adb 授权过期时自动重开一次。[game](game/) 确认窗口就绪后释放游戏启动锁，再按需等待退出 |
 | 进度、就绪和状态 | [boot_state.go](boot_state.go)、[boot_wait.go](boot_wait.go)、[start_progress.go](start_progress.go)、[status.go](status.go) | 将同一轮的进程、开机标识、ADB 通知和进度交给 [boot](boot/)，汇总状态与计数 |
 | 宿主启动与镜像 | [launch.go](launch.go) | 在修改启动标记前调用 [disk](disk/) 核对后备镜像，交给 [hostlaunch](hostlaunch/) 准备参数、环境和系统镜像 |

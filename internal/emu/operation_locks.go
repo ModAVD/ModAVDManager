@@ -3,12 +3,25 @@ package emu
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
 )
+
+// LockManagerPort marks the GUI's TCP port for already running and future
+// instances. As with the other lifecycle locks, the empty file stays so that
+// a new listener and all probes refer to the same file even during restart.
+func LockManagerPort(r *root.Root, port int) (release func(), ok bool, err error) {
+	path := filepath.Join(host.ManagerPortDir(r.Dir), strconv.Itoa(port))
+	lock, ok, err := host.Lock(path, 100*time.Millisecond)
+	if !ok || err != nil {
+		return nil, ok, err
+	}
+	return lock.Unlock, true, nil
+}
 
 // compactBusy probes a kernel lock, never the existence of its persistent file.
 // Compact takes disk before all lifecycle locks and releases it last. Its other

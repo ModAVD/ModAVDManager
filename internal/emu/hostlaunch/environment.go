@@ -2,6 +2,7 @@ package hostlaunch
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,10 +12,32 @@ import (
 	"modavd/internal/emu/regional"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/i18n"
 	"modavd/internal/root"
 	"modavd/internal/theme"
 )
+
+const (
+	denyHostPorts  = "ANDROID_EMU_SLIRP_DENY_HOST_PORTS"
+	managerPortDir = "ANDROID_EMU_SLIRP_MANAGER_PORT_DIR"
+)
+
+// Include every slot, even ones started later, and the standard install
+// alongside a development root. Keep the gaps free for local services.
+func controlPorts(r *root.Root) string {
+	ports := r.Ports().InstancePorts()
+	maps.Copy(ports, root.PortPlan{Base: root.DefaultPortBase}.InstancePorts())
+	for _, port := range []int{5037, root.DefaultAdbServerPort, root.DefaultScriptAdbServerPort,
+		r.AdbServerPort(), r.ScriptAdbServerPort()} {
+		ports[port] = true
+	}
+	var values []string
+	for _, port := range slices.Sorted(maps.Keys(ports)) {
+		values = append(values, strconv.Itoa(port))
+	}
+	return strings.Join(values, ",")
+}
 
 // Environment is the private adb environment plus the emulator-only variables (AUTO-MAS launch_emulator):
 //   - the host GPU driver's shader cache in <root>\shader-cache, apart from the user's other programs, so it can be
@@ -45,15 +68,23 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 	// AUTO-MAS through the CLI); it is read when the emulator starts (ModAVD/ModAVD#386).
 	env = append(env, "MODAVD_CLI="+exe,
 		root.EnvRoot+"="+r.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i), theme.Env())
+	env = append(env, extra...)
+	if k == engine.Next {
+		env = slices.DeleteFunc(env, func(kv string) bool {
+			key, _, _ := strings.Cut(kv, "=")
+			return strings.EqualFold(key, denyHostPorts) || strings.EqualFold(key, managerPortDir)
+		})
+		env = append(env, denyHostPorts+"="+controlPorts(r), managerPortDir+"="+host.ManagerPortDir(r.Dir))
+	}
 	if k.Runtime().Process == engine.DarwinNextProcess {
 		if err := r.PrepareNextHome(); err != nil {
 			return nil, err
 		}
-		return r.NextEnvironment(append(env, extra...), r.AdbServerPort()), nil
+		return r.NextEnvironment(env, r.AdbServerPort()), nil
 	}
 	if k.Runtime().Process != engine.WindowsNextProcess {
 		// Only the Windows package needs private LOCALAPPDATA and ANDROID_TMP.
-		return append(env, extra...), nil
+		return env, nil
 	}
 	// The new engine wipes the shared discovery directory of other instances when
 	// it exits, so each root gets its own LOCALAPPDATA; its launcher also checks
@@ -64,7 +95,6 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 			return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建新引擎的进程目录 %s 失败: %v", dir, err))
 		}
 	}
-	env = append(env, extra...)
 	// Its window speaks the manager's language, not Windows'.
 	env = append(env, i18n.EnvVar+"="+i18n.Current())
 	// Enable local minidumps only. The packaged launcher enforces Consent::NEVER.
