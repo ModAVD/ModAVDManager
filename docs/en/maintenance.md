@@ -31,7 +31,8 @@ modavd update recover   # finish or roll back an interrupted swap (also runs bef
 
 ### Sources and credentials
 
-- **GitHub**: Uses the latest `ModAVD/ModAVD` release with HTTP Range delta downloads. Falls back to the full package (explaining why in `notices`) when ranges are unsupported, changes exceed 40% or 3,000 files, or verification fails. Accepts an optional GitHub token.
+- **Checking**: Asks MirrorChyan first (without the CDK) whichever source is chosen, and GitHub when that fails or has no package for this platform. `--source github` asks only GitHub. Downloads still use the chosen source.
+- **GitHub**: Uses the highest version with this platform's package among the latest 30 final `ModAVD/ModAVD` releases, with HTTP Range delta downloads. Falls back to the full package (explaining why in `notices`) when ranges are unsupported, changes exceed 40% or 3,000 files, or verification fails. Accepts an optional GitHub token.
 - **MirrorChyan**: Requires a CDK and can deliver delta packages; falls back to GitHub on errors (noted in `notices`).
 - **Secret storage**:
   - **Windows**: CDK and GitHub token are encrypted with Windows DPAPI in `%LOCALAPPDATA%\ModAVD\update-settings.json`.

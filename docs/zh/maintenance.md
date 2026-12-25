@@ -31,7 +31,8 @@ modavd update recover   # 补完或回退上次中断的更新（其他步骤开
 
 ### 更新源与凭据
 
-- **GitHub**：拉取 `ModAVD/ModAVD` 最新 Release，优先通过 HTTP Range 按文件增量下载；若服务器不支持 Range、变动超过 40% 或 3000 个文件、或校验失败，则自动回退整包下载并在 `notices` 中说明。可配置可选 GitHub Token。
+- **查新版本**：不论选哪个更新源，都先问 Mirror 酱（不带 CDK）；查询失败或那里没有本平台的整包时，再查 GitHub。`--source github` 只查 GitHub。下载仍按所选的更新源。
+- **GitHub**：在 `ModAVD/ModAVD` 最近 30 个正式 Release 里取带本平台整包的最高版本，优先通过 HTTP Range 按文件增量下载；若服务器不支持 Range、变动超过 40% 或 3000 个文件、或校验失败，则自动回退整包下载并在 `notices` 中说明。可配置可选 GitHub Token。
 - **Mirror 酱（MirrorChyan）**：需填写 CDK（支持增量包）；出错时自动回退 GitHub 并在 `notices` 中说明。
 - **凭据加密**：
   - **Windows**：CDK 与 GitHub Token 使用 Windows DPAPI 加密存于 `%LOCALAPPDATA%\ModAVD\update-settings.json`。

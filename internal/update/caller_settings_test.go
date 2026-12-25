@@ -124,7 +124,7 @@ func TestSavedGitHubToken(t *testing.T) {
 				t.Error("GitHub request missing the saved token")
 			}
 			if req.URL.String() == githubAPI {
-				body = `{"tag_name":"v0.37.0","assets":[{"id":99,"name":"ModAVD-0.37.0-` + platform + `.zip","browser_download_url":"https://github.com/test.zip","size":3}]}`
+				body = `[{"tag_name":"v0.37.0","assets":[{"id":99,"name":"ModAVD-0.37.0-` + platform + `.zip","browser_download_url":"https://github.com/test.zip","size":3}]}]`
 			} else {
 				if !strings.HasSuffix(req.URL.Path, "/assets/99") || req.Header.Get("Accept") != "application/octet-stream" {
 					t.Error("expected the binary asset endpoint")

@@ -218,8 +218,8 @@ func (u *Updater) status() *Status {
 // Status is the update state without asking any source.
 func (u *Updater) Status() *Status { return u.status() }
 
-// Check asks the chosen source for the latest version (MirrorChyan without the CDK, which costs nothing; GitHub when
-// that fails or is the choice).
+// Check asks for this platform's latest version: MirrorChyan without the CDK, whatever the saved source is (a small
+// reply that costs nothing), and GitHub when that fails or the caller asked for GitHub (--source github).
 func (u *Updater) Check(ctx context.Context) (*Status, error) {
 	st := u.status()
 	if err := unsupportedUpdatePlatform(); err != nil {
@@ -263,7 +263,7 @@ func (u *Updater) fillLatest(st *Status, r *release) {
 func (u *Updater) latest(ctx context.Context, st *Status) (*release, error) {
 	u.step("checking", "查最新版本")
 	var mirrorErr error
-	if st.Source == SourceMirrorChyan {
+	if u.Opt.Source != SourceGitHub {
 		var base *Version
 		if v, ok := LocalVersion(u.Root); ok {
 			base = &v
@@ -278,7 +278,7 @@ func (u *Updater) latest(ctx context.Context, st *Status) (*release, error) {
 		mirrorErr = err
 	}
 	r, err := u.githubLatest(ctx)
-	if err != nil && mirrorErr != nil {
+	if err != nil && mirrorErr != nil && st.Source == SourceMirrorChyan {
 		// MirrorChyan is the chosen source: its error leads, and a bad token only explains the GitHub half.
 		return nil, sourceError("mirrorchyan: %v；github: %v", mirrorErr, errs.As(err).Message).
 			WithAdvice(errs.As(err).Advice)
@@ -505,7 +505,7 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 	return r, nil
 }
 
-// githubNewer is GitHub's latest release, which must be newer than the root's.
+// githubNewer is githubLatest, which must be newer than the root's.
 func (u *Updater) githubNewer(ctx context.Context) (*release, error) {
 	r, err := u.githubLatest(ctx)
 	if err != nil {

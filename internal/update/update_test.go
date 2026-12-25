@@ -106,7 +106,7 @@ func zipOf(t *testing.T, n int, files map[string]string, noManifest bool) []byte
 	return buf.Bytes()
 }
 
-// fakeSources serves GitHub's latest release (tag v0.<n>.0 with the zip) and MirrorChyan.
+// fakeSources serves GitHub's release list (one release, tag v0.<n>.0 with the zip) and MirrorChyan.
 type fakeSources struct {
 	srv      *httptest.Server
 	gh       int
@@ -130,11 +130,11 @@ func newSources(t *testing.T, n int, zipBytes []byte) *fakeSources {
 		if note == "" {
 			note = `<!-- modavd: {"version":"v0.` + fmt.Sprint(f.gh) + `.0","min_automas":"5.8.0"} -->` + "\n正文"
 		}
-		json.NewEncoder(w).Encode(map[string]any{"tag_name": fmt.Sprintf("v0.%d.0", f.gh),
+		json.NewEncoder(w).Encode([]any{map[string]any{"tag_name": fmt.Sprintf("v0.%d.0", f.gh),
 			"body":     note,
 			"html_url": "https://github.com/ModAVD/ModAVD/releases/tag/v0." + fmt.Sprint(f.gh) + ".0",
 			"assets": []any{map[string]any{"name": name, "browser_download_url": f.srv.URL + "/dl/" + name,
-				"size": len(f.zip), "digest": f.digest}}})
+				"size": len(f.zip), "digest": f.digest}}}})
 	})
 	mux.HandleFunc("/dl/", func(w http.ResponseWriter, r *http.Request) {
 		f.requests.Add(1)

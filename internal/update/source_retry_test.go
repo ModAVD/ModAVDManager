@@ -109,7 +109,7 @@ func newRetryUpdater(t *testing.T, transport http.RoundTripper) (*Updater, *retr
 }
 
 func retryGitHubOKBody() string {
-	return fmt.Sprintf("{\"tag_name\":\"v0.37.0\",\"assets\":[{\"id\":1,\"name\":\"ModAVD-0.37.0-%s.zip\",\"browser_download_url\":\"https://example.invalid/a.zip\",\"size\":1}]}", platform)
+	return fmt.Sprintf("[{\"tag_name\":\"v0.37.0\",\"assets\":[{\"id\":1,\"name\":\"ModAVD-0.37.0-%s.zip\",\"browser_download_url\":\"https://example.invalid/a.zip\",\"size\":1}]}]", platform)
 }
 
 const retryMirrorOKBody = "{\"code\":0,\"data\":{\"version_name\":\"v0.37.0\",\"release_note\":\"\"}}"
@@ -551,13 +551,13 @@ func TestAPIJSONFailuresUseSafeDiagnostics(t *testing.T) {
 	}{
 		{
 			name:             "GitHub syntax error",
-			body:             "{\"tag_name\":" + retryBodyCanary + "}",
+			body:             "[{\"tag_name\":" + retryBodyCanary + "}]",
 			wantMessage:      "GitHub 返回的内容不是 JSON",
 			wantReasonPrefix: "json.SyntaxError offset=",
 		},
 		{
 			name:             "GitHub field type error",
-			body:             "{\"tag_name\":[\"" + retryBodyCanary + "\"],\"assets\":[]}",
+			body:             "[{\"tag_name\":[\"" + retryBodyCanary + "\"],\"assets\":[]}]",
 			wantMessage:      "GitHub 返回的内容不是 JSON",
 			wantReasonPrefix: "json.UnmarshalTypeError field=tag_name type=string offset=",
 		},
