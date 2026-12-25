@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"modavd/internal/emu/contract"
 	"modavd/internal/guestpatch"
 	"modavd/internal/playstore"
 	"modavd/internal/root"
@@ -18,9 +17,9 @@ type Library struct {
 	Data []byte
 }
 
-func NextLibraryPlan(opts guestpatch.Options) []Library {
+func NextLibraryPlan() []Library {
 	var plan []Library
-	for _, p := range guestpatch.PlayLibraries(opts) {
+	for _, p := range guestpatch.PlayLibraries() {
 		plan = append(plan, Library{PlayLibrary: p})
 	}
 	return plan
@@ -83,11 +82,6 @@ const NextBindLibrary = `
 bind_library() {
   copy=$MODDIR/$1
   dst=$2
-  # A boot that asked for Digitalis needs the unpatched original at this path.
-  # The copy stays in the module, so switching translators never replaces it.
-  case "$1 $(cat /proc/cmdline)" in
-    libndk_translation.so*" ` + contract.NextDigitalisBootArg + `"*) return 0 ;;
-  esac
   [ -f "$copy" ] && [ ! -L "$copy" ] && [ -f "$dst" ] && [ ! -L "$dst" ] || return 1
   # Only an unmounted, known original may be covered. Fail closed even
   # on an empty or unreadable mountinfo, not just a matching entry.

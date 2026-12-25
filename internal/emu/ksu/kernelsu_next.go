@@ -286,6 +286,7 @@ const NextConsoleProbe = `if read -r level rest 2>/dev/null < /proc/sys/kernel/p
 // KernelSU stages a replacement in modules_update and can copy its
 // module.prop into the live directory before reboot. Hash both payloads
 // separately: the properties alone cannot distinguish their libraries.
+// Keep probing libndk_translation.so to retire copies in existing modules.
 const NextPendingMarker = "MODAVD_PENDING_MODULE"
 const NextModuleProbe = `probe_module() (
   cd "$1" 2>/dev/null || exit 0
@@ -439,16 +440,28 @@ func (s ModuleState) PendingBridgeSwitch(mode SetupMode, rec LinkerAliasRecord, 
 	return !s.HasLibraries(libs) || !s.MatchesBridge(rec, libs, bridge, services)
 }
 
-// Only an older, intact module can keep serving this boot if staging fails.
-// Missing or malformed versions are not evidence of a working installation.
+// A live module can keep serving this boot if staging a replacement failed.
+// Never defer a queued change or a bridge switch.
 func (s ModuleState) CanDeferUpgrade(r LinkerAliasRecord, libs []Library) bool {
-	// A stale queued replacement still has to be superseded; do not
-	// report success for a setting the next boot would silently ignore.
-	if !s.Installed || s.Pending != nil || s.BridgeFiles != nil || (len(s.Libraries) > 0 && !s.HasLibraries(libs)) {
+	if !s.Installed || s.Pending != nil || s.BridgeFiles != nil || !s.VerifiedLinker(r) {
 		return false
 	}
 	v, err := strconv.Atoi(s.Version)
-	return err == nil && v > 0 && v < NextModuleVersion && s.Version == strconv.Itoa(v) && s.VerifiedLinker(r)
+	if err != nil || v <= 0 || v > NextModuleVersion || s.Version != strconv.Itoa(v) {
+		return false
+	}
+	// Through v15 the same module version could also carry the Google
+	// table patch. Only that exact extra file may differ during removal.
+	const oldTable = "fb465e611d17b41f4335a51a1f624a77b9eba10f1f3da4f4c26447e24504cb35"
+	if v <= 15 && s.Libraries["libndk_translation.so"] == oldTable {
+		if v == NextModuleVersion && s.SEPolicy != NextSEPolicySHA256 {
+			return false
+		}
+		s.Libraries = maps.Clone(s.Libraries)
+		delete(s.Libraries, "libndk_translation.so")
+		return s.HasLibraries(libs)
+	}
+	return v < NextModuleVersion && (len(s.Libraries) == 0 || s.HasLibraries(libs))
 }
 
 // The APEX path may already be the module's bind. Never patch that copy.
@@ -510,7 +523,7 @@ func (s Service) PlayAlias(i int, fx *LinkerIO, st ModuleState) (LinkerAliasReco
 	return rec, data, WriteLinkerAliasRecord(fx.Record, rec)
 }
 
-func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mode SetupMode, opts guestpatch.Options, balloon, minitouch bool, prog ProgressSink) (NextModuleBoot, error) {
+func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mode SetupMode, balloon, minitouch bool, prog ProgressSink) (NextModuleBoot, error) {
 	var boot NextModuleBoot
 	trace := s.traceOf(ctx)
 	fx := s.linkerIO(ctx, inst)
@@ -541,7 +554,7 @@ func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mod
 		return boot, err
 	}
 	var bridge *NextBridgePair
-	if inst.NextBridge != "" && inst.NextBridge == s.NextBridgeID() && s.NextBridgeSupported(inst) && !opts.NDKTable {
+	if inst.NextBridge != "" && inst.NextBridge == s.NextBridgeID() && s.NextBridgeSupported(inst) {
 		bridge, err = s.NextBridgePair()
 		if err != nil || bridge == nil {
 			return boot, errs.New(errs.NotReady, "新引擎执行桥文件缺失或校验失败，请检查整包")
@@ -581,7 +594,7 @@ func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mod
 	// needs a newer hook, keep a healthy v8 module instead of replacing it.
 	wantBalloon := func() bool { return balloon && s.Root.NextBalloonSupported() }
 	wantUpgrade := minitouch || profileUpgrade
-	plan := NextLibraryPlan(opts)
+	plan := NextLibraryPlan()
 	if state.NextBootMatches(rec, plan, services, bridge, wantBalloon, wantUpgrade) {
 		return finish(state.PendingBridgeSwitch(mode, rec, plan, bridge, services))
 	}

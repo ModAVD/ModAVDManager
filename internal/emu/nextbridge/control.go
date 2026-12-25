@@ -32,22 +32,13 @@ func Supported(in *avd.Instance) bool {
 	return ok && spec.Features.ModuleBridge && engine.Offered(spec)
 }
 
-// Settings validates the opt-in for the Next execution bridge and disables the table patch in s.
-// A bridge built for a different translator cannot share the table patch.
-// Prefer the stock translation library for auto only. Never change TOML or
-// override an explicit request for the patch or an opt-out from KernelSU.
+// Settings validates the opt-in for the Next execution bridge.
 func Settings(s *instsettings.Settings) error {
 	if s.NextKernelSU == "off" {
 		return errs.New(errs.NotReady, "新引擎执行桥需要启用 KernelSU")
 	}
-	if s.NDKTablePatch && s.Source(instsettings.KeyNDKTablePatch) != instsettings.Auto {
-		return errs.New(errs.NotReady, "新引擎执行桥需要原厂转译库，请将 guest.ndk_table_patch 设为 false 或 auto")
-	}
-	if _, err := EncodeLists(s); err != nil {
-		return err
-	}
-	s.NDKTablePatch = false
-	return nil
+	_, err := EncodeLists(s)
+	return err
 }
 
 // FallbackScript checks the active, pinned module on this completed boot, not the queued replacement.

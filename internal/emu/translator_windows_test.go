@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"modavd/internal/avd"
-	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
@@ -200,9 +199,6 @@ func (f *translatorFixture) boot(google bool) (*ksu.TranslatorPlan, afterBootRes
 	settings := f.m.bootSettings(f.in)
 	plan := f.m.ksuService().PlanTranslator(f.in, &settings, f.in.NextBridge != "", google)
 	digest := plan.Digest()
-	if len(nextLibraryPlan(guestfix.PatchOptions(settings))) < 2 {
-		f.t.Fatal("switching translators must not replace the module that carries the Google table patch")
-	}
 	f.guest.boot(digest)
 	f.m.ksuService().TranslatorLaunched(f.in, plan)
 	ctx := context.WithValue(f.t.Context(), translatorPlanKey{}, plan)

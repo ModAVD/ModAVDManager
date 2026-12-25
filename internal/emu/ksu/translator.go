@@ -260,8 +260,7 @@ const translatorAdvice = "把转译层改成 google 后冷启动，或重新完�
 // PlanTranslator chooses for this start; nil when the instance has no choice.
 // bridged: the execution bridge is installed, being changed or waiting for
 // recovery, which all keep the instance as it is. google: a restart away from
-// a Digitalis boot that did not check out. The plan leaves the Google table
-// patch intact in case the guest falls back.
+// a Digitalis boot that did not check out.
 func (m Service) PlanTranslator(in *avd.Instance, s *instsettings.Settings, bridged, google bool) *TranslatorPlan {
 	if !WindowsTranslator(in) {
 		return nil

@@ -719,7 +719,7 @@ func TestNextBridgeModule(t *testing.T) {
 	pair := syntheticNextBridge(t)
 	alias := []byte("alias")
 	r := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("stock")), FixSHA256: guestpatch.SHA256Hex(alias)}
-	libs := nextLibraryPlan(guestpatch.Options{NDKTable: true})
+	libs := nextLibraryPlan()
 	for i := range libs {
 		lib := &libs[i]
 		lib.data = []byte("fixture " + lib.Source.Name)
@@ -806,7 +806,7 @@ func TestNextBridgeModule(t *testing.T) {
 	check(previous, on, pair, true)
 	oldV9 := strings.Replace(on, fmt.Sprintf("version=%d\nversionCode=%d", nextModuleVersion, nextModuleVersion), "version=9\nversionCode=9", 1)
 	check(oldV9, "", pair, false)
-	for _, name := range []string{"module.prop", "post-fs-data.sh", "boot-completed.sh", nextSEPolicyFile, nextShimPath, nextGatePath, "vulkan.ranchu.so", "libndk_translation.so"} {
+	for _, name := range []string{"module.prop", "post-fs-data.sh", "boot-completed.sh", nextSEPolicyFile, nextShimPath, nextGatePath, "vulkan.ranchu.so"} {
 		broken := strings.Replace(on, guestpatch.SHA256Hex(full[name])+"  "+name, "stale  "+name, 1)
 		check(broken, "", pair, false)
 		check(on, broken, pair, false)

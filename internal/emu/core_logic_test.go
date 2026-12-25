@@ -18,7 +18,6 @@ import (
 	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/diag"
-	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/ksu"
@@ -665,33 +664,41 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 	return script
 }
 
-func TestNextLibrarySwitch(t *testing.T) {
-	settings := instsettings.Defaults()
-	on := nextLibraryPlan(guestfix.PatchOptions(settings))
-	settings.NDKTablePatch = false
-	off := nextLibraryPlan(guestfix.PatchOptions(settings))
-	if len(on) != 2 || len(off) != 1 || off[0].GuestPath != "/vendor/lib64/hw/vulkan.ranchu.so" ||
-		on[1].GuestPath != "/system/lib64/libndk_translation.so" {
-		t.Fatal("the switch must only affect the translator")
+func TestNextLibraryRetiresGooglePatch(t *testing.T) {
+	libs := nextLibraryPlan()
+	if len(libs) != 1 || libs[0].GuestPath != "/vendor/lib64/hw/vulkan.ranchu.so" {
+		t.Fatalf("unexpected Play libraries: %v", libs)
 	}
-	s := nextModuleFiles{libraries: map[string]string{off[0].Source.Name: off[0].FixSHA256}}
-	if !s.hasLibraries(off) || s.hasLibraries(on) {
-		t.Fatal("enabling the patch must refresh the module")
+	rec := linkerAliasRecord{OrigSHA256: "original", FixSHA256: "alias"}
+	files := nextModuleFiles{version: "15", original: "original", alias: "alias", actual: "alias", sepolicy: nextSEPolicySHA256,
+		libraries: map[string]string{libs[0].Source.Name: libs[0].FixSHA256, "libndk_translation.so": oldGoogleTableSHA}}
+	s := nextModuleState{installed: true, nextModuleFiles: files}
+	if !s.canDeferUpgrade(rec, libs) || s.hasLibraries(libs) {
+		t.Fatal("staging may wait, but the old copy still needs removing")
 	}
-	s.libraries[on[1].Source.Name] = on[1].FixSHA256
-	if s.hasLibraries(off) || !s.hasLibraries(on) {
-		t.Fatal("disabling the patch must remove its bind on the next boot")
+	s.pending = &files
+	if s.canDeferUpgrade(rec, libs) {
+		t.Fatal("deferred a stale pending update")
+	}
+	s.pending = nil
+	for name, hash := range files.libraries {
+		files.libraries[name] = "corrupt"
+		if s.canDeferUpgrade(rec, libs) {
+			t.Fatalf("accepted corrupt %s", name)
+		}
+		files.libraries[name] = hash
 	}
 }
+
+const oldGoogleTableSHA = "fb465e611d17b41f4335a51a1f624a77b9eba10f1f3da4f4c26447e24504cb35"
 
 // ksud may have already changed the live module.prop when the live files
 // still reflect the last boot. A second adoption must consider the update
 // directory, not just the active files or the version.
 func TestNextLibraryPendingSwitch(t *testing.T) {
 	rec := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("original")), FixSHA256: guestpatch.SHA256Hex([]byte("alias"))}
-	off := nextLibraryPlan(guestpatch.Options{})
-	on := nextLibraryPlan(guestpatch.Options{NDKTable: true})
-	files := func(libs []nextLibrary) string {
+	libs := nextLibraryPlan()
+	files := func() string {
 		var b strings.Builder
 		fmt.Fprintf(&b, "versionCode=%d\noriginal=%s\nalias=%s\n%s  linker64.alias\n%s  %s\n", nextModuleVersion, rec.OrigSHA256, rec.FixSHA256, rec.FixSHA256, nextSEPolicySHA256, nextSEPolicyFile)
 		fmt.Fprintln(&b, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
@@ -700,37 +707,36 @@ func TestNextLibraryPendingSwitch(t *testing.T) {
 		}
 		return b.String()
 	}
-	live, pending := files(off), ""
-	check := func(step string, desired []nextLibrary, wantWrite bool) {
+	live, pending := files()+oldGoogleTableSHA+"  libndk_translation.so\n", ""
+	check := func(step string, wantWrite bool) {
 		t.Helper()
 		probe := "installed\nprintk=3\n" + live
 		if pending != "" {
 			probe += nextPendingMarker + "\nprintk=7\n" + strings.ReplaceAll(pending, "  ", " *")
 		}
 		state, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result { return adb.Result{Out: probe} }})
-		if err != nil || !state.consoleQuiet || !state.hasLibraries(off) {
+		if err != nil || !state.consoleQuiet || state.hasLibraries(libs) == strings.Contains(live, "libndk_translation.so") {
 			t.Fatalf("%s: lost live module state: %+v, %v", step, state, err)
 		}
-		if write := !state.nextBootMatches(rec, desired, noServices(t), nil, func() bool { return true }, true); write != wantWrite {
+		if write := !state.nextBootMatches(rec, libs, noServices(t), nil, func() bool { return true }, true); write != wantWrite {
 			t.Fatalf("%s: got write=%t, want %t", step, write, wantWrite)
 		}
 		if wantWrite {
-			pending = files(desired)
+			pending = files()
 		}
 	}
-	check("initial", off, false)
-	check("enable", on, true)
-	check("adopt with same setting", on, false)
-	check("disable before reboot", off, true)
-	check("adopt after withdrawing update", off, false)
+	check("retire old copy", true)
+	check("adopt with replacement pending", false)
 	live, pending = pending, ""
-	check("cold boot", off, false)
-	pending = strings.Replace(files(off), rec.FixSHA256+"  linker64.alias", "stale  linker64.alias", 1)
-	check("repair corrupt pending alias", off, true)
+	check("cold boot", false)
+	pending = files() + oldGoogleTableSHA + "  libndk_translation.so\n"
+	check("repair stale pending update", true)
+	pending = strings.Replace(files(), rec.FixSHA256+"  linker64.alias", "stale  linker64.alias", 1)
+	check("repair corrupt pending alias", true)
 	pending = "versionCode=1\n"
-	check("repair incomplete pending update", off, true)
+	check("repair incomplete pending update", true)
 	live = strings.Replace(live, rec.FixSHA256+"  linker64.alias", "stale  linker64.alias", 1)
-	check("repair corrupt live alias even with matching update", off, true)
+	check("repair corrupt live alias even with matching update", true)
 }
 
 // Check the real probe against separate synthetic directories, without
@@ -784,10 +790,7 @@ func TestNextLibraryPendingProbe(t *testing.T) {
 }
 
 func TestNextLibraryArchive(t *testing.T) {
-	libs := nextLibraryPlan(guestpatch.Options{NDKTable: true})
-	if nextModuleVersion < 6 || len(libs) != 2 {
-		t.Fatal("module must upgrade")
-	}
+	libs := nextLibraryPlan()
 	for i := range libs {
 		lib := &libs[i]
 		lib.data = []byte("synthetic " + lib.Source.Name)
@@ -796,8 +799,9 @@ func TestNextLibraryArchive(t *testing.T) {
 	}
 	script := checkNextLibraryArchive(t, libs)
 	t.Run("independent sections", func(t *testing.T) { checkNextBootFailures(t, script) })
-	checkNextLibraryArchive(t, libs[:1])
-	checkNextLibraryArchive(t, libs[1:])
+	if strings.Contains(script, "libndk_translation.so") || strings.Contains(script, contract.NextDigitalisBootArg) {
+		t.Fatal("Play module still contains the Google patch")
+	}
 	libs[0].data[0] ^= 1
 	alias := []byte("alias")
 	digest := guestpatch.SHA256Hex(alias)
@@ -854,7 +858,7 @@ chown() { exit 89; }
 		t.Fatal(err)
 	}
 	for _, message := range []string{"linker64 alias missing", "cpuinfo image changed",
-		"vulkan.ranchu.so skipped", "libndk_translation.so skipped", "virtio_balloon insmod failed",
+		"vulkan.ranchu.so skipped", "virtio_balloon insmod failed",
 		"primary touch device not found"} {
 		if !bytes.Contains(log, []byte(message)) {
 			t.Fatalf("missing %q: %s", message, log)
@@ -869,7 +873,7 @@ func TestNextLibraryPlayImage(t *testing.T) {
 	if img == "" {
 		t.Skip("set MODAVD_TEST_PLAY37_IMAGE to the local Play r08 system.img")
 	}
-	libs := nextLibraryPlan(guestpatch.Options{NDKTable: true})
+	libs := nextLibraryPlan()
 	for i := range libs {
 		lib := &libs[i]
 		data, err := buildNextLibrary(img, lib.PlayLibrary)
@@ -913,9 +917,9 @@ mount() {
 }
 umount() { [ "$1" = target ] && echo rollback > bound; }
 `
-	script := strings.NewReplacer("/system/bin/ls", "labelof", "/proc/self/mountinfo", "mountinfo", "/proc/cmdline", "cmdline", "/dev/kmsg", "kmsg").Replace(nextBindLibrary)
+	script := strings.NewReplacer("/system/bin/ls", "labelof", "/proc/self/mountinfo", "mountinfo", "/dev/kmsg", "kmsg").Replace(nextBindLibrary)
 	script += "bind_library copy.so target orig fixed || echo skipped > kmsg\n"
-	for _, name := range []string{"ok", "missing", "no-original", "changed", "corrupt", "mounted", "unreadable", "empty", "nolabel", "label", "stale", "mount", "badview", "digitalis"} {
+	for _, name := range []string{"ok", "missing", "no-original", "changed", "corrupt", "mounted", "unreadable", "empty", "nolabel", "label", "stale", "mount", "badview"} {
 		t.Run(name, func(t *testing.T) {
 			dir := testutil.TempDir(t)
 			write := func(f, contents string) {
@@ -939,13 +943,7 @@ umount() { [ "$1" = target ] && echo rollback > bound; }
 			default:
 				write("mountinfo", "1 2 3:4 / target.other ro - ext4 /dev/test ro\n")
 			}
-			run := script
-			write("cmdline", "quiet "+contract.NextDigitalisBootArg+"abc\n") // only the Google translator steps aside
-			if name == "digitalis" {
-				write("libndk_translation.so", "copy")
-				run = strings.Replace(script, "bind_library copy.so", "bind_library libndk_translation.so", 1)
-			}
-			cmd := exec.Command(sh, "-c", fake+run)
+			cmd := exec.Command(sh, "-c", fake+script)
 			cmd.Dir = dir
 			cmd.Env = append(os.Environ(), "scenario="+name)
 			if out, err := cmd.CombinedOutput(); err != nil {
@@ -959,9 +957,6 @@ umount() { [ "$1" = target ] && echo rollback > bound; }
 			kmsg, _ := os.ReadFile(filepath.Join(dir, "kmsg"))
 			if (name == "ok") != strings.Contains(string(kmsg), "bind ok") {
 				t.Fatalf("unexpected result: %q", kmsg)
-			}
-			if name == "digitalis" && len(kmsg) != 0 {
-				t.Fatalf("a Digitalis boot is not a failed patch: %q", kmsg)
 			}
 		})
 	}

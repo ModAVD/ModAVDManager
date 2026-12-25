@@ -70,8 +70,7 @@ if [ -e "$starting" ] || [ -L "$starting" ]; then
   skip interrupted
 fi
 
-# Never share a boot with the execution bridge. The modavd module leaves its
-# Google table patch unmounted on this boot; an older one shows up below.
+# Never share a boot with the execution bridge or an existing mount.
 [ -z "$(getprop ro.boot.modavd.bridge.games)" ] || skip conflict execution-bridge
 for info in /proc/self/mountinfo /proc/1/mountinfo; do
   for point in /system/lib64 /system/bin/arm64 "$runner"; do

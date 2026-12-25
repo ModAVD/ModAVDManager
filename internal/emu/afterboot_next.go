@@ -16,7 +16,6 @@ import (
 	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
-	"modavd/internal/guestpatch"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
 )
@@ -32,7 +31,7 @@ import (
 // orientation policy, finish a pending language/time zone and catch up the
 // preinstalled-app manifest (nextDebloatCatchUp). The caller handles
 // launch prefetch and automatic trim after this setup succeeds.
-func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool, opts guestpatch.Options, settings instsettings.Settings) (afterBootResult, error) {
+func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool, settings instsettings.Settings) (afterBootResult, error) {
 	var r afterBootResult
 	trace := bootTiming(ctx)
 	i := inst.Index
@@ -69,7 +68,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		m.Log.Infof("实例 %d 没带 root 底座，跳过 linker64 别名、语言设置、原生桌面移除、内核日志调节和应用启动预读", i)
 	} else if inst.NextPlay() {
 		ksu := trace.Begin("kernel-su")
-		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, opts, settings.NextBalloon != "off", settings.NextMinitouch != "off" || settings.NextWiFi != "off")
+		boot, err := m.ensureNextKernelSU(ctx, inst, mode, prog, settings.NextBalloon != "off", settings.NextMinitouch != "off" || settings.NextWiFi != "off")
 		ksu.Finish(err)
 		if err != nil {
 			if ctx.Err() != nil {

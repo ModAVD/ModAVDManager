@@ -26,7 +26,6 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/clonetree"
 	emudiag "modavd/internal/emu/diag"
-	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/hostsched"
@@ -6170,7 +6169,7 @@ func TestNextPlayBootAndAlias(t *testing.T) {
 	}
 	run := func(restart bool, count int) {
 		t.Helper()
-		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true, true)
+		got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, true, true)
 		if err != nil || got.restart != restart || installs != count {
 			t.Fatal(got, err, installs, f.cmds)
 		}
@@ -6246,7 +6245,7 @@ func TestNextLibraryPendingAdopt(t *testing.T) {
 		return 0
 	}
 	adopt := func() (nextModuleBoot, error) {
-		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, guestpatch.Options{NDKTable: false}, true, true)
+		return m.ensureNextKernelSU(t.Context(), in, setupAdopted, &progressor{}, true, true)
 	}
 	// Even a healthy old module cannot stand in for a pending change
 	// that would contradict the setting on the next boot.
