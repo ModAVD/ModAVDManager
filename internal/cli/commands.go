@@ -461,9 +461,9 @@ func init() {
 			run:   runComponents, human: formatComponents,
 		},
 		{
-			name: "window", args: "<i> show|hide", summary: "显示或隐藏实例的窗口",
-			details:  "只对带窗口的实例有效；无头开机的实例没有窗口。新引擎的窗口属于窗口程序：运行中还没有窗口时，show 会先把它起起来（已经有就不重复起）。藏起来以后照旧渲染、照旧能截图，任务栏上没有它的按钮；也可以用老板键（set --boss-key）藏起、叫回。",
-			posNames: []string{"实例编号", "show 或 hide"}, minPos: 2, maxPos: 2,
+			name: "window", args: windowArgs(), summary: "显示、隐藏或关闭实例的窗口",
+			details:  "只对带窗口的实例有效；无头开机的实例没有窗口。新引擎的窗口属于窗口程序：运行中还没有窗口时，show 会先把它起起来（已经有就不重复起）。藏起来以后照旧渲染、照旧能截图，任务栏上没有它的按钮；也可以用老板键（set --boss-key）藏起、叫回。detach 关闭新引擎实例的窗口，实例不关机，继续无头运行，要窗口时再 show；经典引擎不支持。",
+			posNames: []string{"实例编号", "show、hide 或 detach"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runWindow, human: humanOf(formatWindow),
 		},
@@ -1985,8 +1985,16 @@ func askComponentSource(c *cmdCtx, input io.Reader) (components.SourceSettings, 
 	return components.SaveSourceSettings(mirror, nil)
 }
 
+// windowArgs: detach is listed where it works; macOS has its own help (macDisplayHelp).
+func windowArgs() string {
+	if root.CurrentPlatform().Windows() {
+		return "<i> show|hide|detach"
+	}
+	return "<i> show|hide"
+}
+
 func hasWindowDetach() bool {
-	return engine.Next.Runtime().UsesDisplaySession() && emu.GameSessionsSupported()
+	return root.CurrentPlatform().Windows() || engine.Next.Runtime().UsesDisplaySession() && emu.GameSessionsSupported()
 }
 
 func runWindow(c *cmdCtx) (any, error) {
@@ -1994,8 +2002,8 @@ func runWindow(c *cmdCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	independent := engine.Next.Runtime().UsesDisplaySession()
-	if independent && strings.EqualFold(c.inv.pos[1], "detach") {
+	canDetach := root.CurrentPlatform().Windows() || engine.Next.Runtime().UsesDisplaySession()
+	if canDetach && strings.EqualFold(c.inv.pos[1], "detach") {
 		m, err := c.mgr()
 		if err != nil {
 			return nil, err

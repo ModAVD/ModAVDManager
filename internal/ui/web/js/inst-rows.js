@@ -69,8 +69,18 @@ export function quickRows(inst) {
     { key: 'apps', icon: 'apk', label: T.page.apps, page: 'apps' },
     !!S.list?.game_import_supported && { key: 'import', icon: 'import', label: T.page.import, page: 'import' },
     { key: 'log', icon: 'file', label: T.page.log, page: 'log' },
-    { key: 'folder', icon: 'folder', label: T.act.folder, run: () => A.openFolder('instance', i) },
+    { key: 'folder', icon: 'folder', label: T.act.folderShort, title: T.act.folder, run: () => A.openFolder('instance', i) },
+    windowRow(inst),
   ].filter(Boolean);
+}
+
+// The window of an instance that runs, on and off without a restart. Android 14 draws its window in the emulator itself.
+function windowRow(inst) {
+  if (!S.list?.arrange_windows_supported || inst.engine !== 'next' || inst.status !== 'online') return null;
+  const bare = inst.window === false;
+  const { taken } = stateOf(inst);
+  return { key: 'window', icon: bare ? 'window' : 'monitorOff', label: bare ? T.act.win : T.act.winOff, disabled: taken || A.isSwitching(inst.index),
+    title: taken ? T.menu.taken : bare ? T.stage.winOnWhy : T.stage.winOffWhy, run: () => A.switchWindow(inst.index) };
 }
 
 // the storage of it can be given another limit

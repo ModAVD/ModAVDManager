@@ -60,7 +60,9 @@ export const T = {
     discard: t('不保存'),
     back: t('返回'),
     fold: t('收起'),
+    folderShort: t('文件夹'), // where 打开文件夹 does not fit
     win: t('打开窗口'),
+    winOff: t('后台运行'),
     add: t('添加'),
     open: t('打开'),
     rename: t('重命名'),
@@ -1014,6 +1016,9 @@ export const T = {
     picture: (name) => t('「{name}」的画面', { name }),
     winTo: (name) => t('已切换到「{name}」的窗口', { name }),
     winOpen: (name) => t('已打开「{name}」的窗口', { name }),
+    winOff: (name) => t('「{name}」已转为后台运行', { name }),
+    winOffWhy: t('关闭模拟器窗口，实例继续运行'),
+    winOnWhy: t('显示模拟器窗口，无需重新开机'),
     shotOk: t('截图已保存到「图片」文件夹'),
   },
 

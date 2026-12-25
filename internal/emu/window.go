@@ -162,9 +162,30 @@ func SavePicture(dir, name string, data []byte) (file string, err error) {
 	return hostlaunch.SavePicture(dir, name, data)
 }
 
-// Detach closes only the independent display, leaving its guest online.
+// Detach closes only the window and leaves the guest running headless; showing the window again brings it back. Only the
+// new engine can: the classic one draws its window itself. Without a window there is nothing to do (Detached false).
 func (m *Manager) Detach(ctx context.Context, i int) (*WindowResult, error) {
-	return m.nextDisplayVisible(ctx, i, "Detach")
+	if engine.Next.Runtime().UsesDisplaySession() {
+		return m.nextDisplayVisible(ctx, i, "Detach")
+	}
+	if err := requireWindows(); err != nil {
+		return nil, err
+	}
+	in, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	if in.Engine.Runtime().Window != engine.WindowManager {
+		return nil, errs.Newf(errs.Unsupported, "实例 %d 是安卓 14，运行中不能转为后台运行", i).WithAdvice("请关机后再后台开机")
+	}
+	res := &WindowResult{Index: i}
+	q, ok, err := m.qemuOf(i)
+	if err != nil || !ok {
+		return res, err
+	}
+	m.RecoverOverlay(i)
+	res.Detached, err = m.windowProcess().Detach(ctx, i, q)
+	return res, err
 }
 
 const (

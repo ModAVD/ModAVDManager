@@ -128,3 +128,20 @@ func TestRaiseWindow(t *testing.T) {
 		t.Errorf("raised %v", h.f.raised)
 	}
 }
+
+func TestDetachWindow(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.put(3, emu.StatusOnline)
+	const path = "/api/instances/3/window"
+	expect(t, h.do("DELETE", path, "{}"), http.StatusOK, nil)
+	h.f.mu.Lock()
+	h.f.raiseErr = errs.New(errs.Unsupported, "test")
+	h.f.mu.Unlock()
+	expectError(t, h.do("DELETE", path, "{}"), http.StatusUnprocessableEntity, errs.Unsupported)
+	expectError(t, h.do("DELETE", "/api/instances/4/window", "{}"), http.StatusConflict, errs.Busy)
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if !slices.Equal(h.f.detached, []int{3, 3}) || len(h.f.raised) != 0 {
+		t.Errorf("detached %v, raised %v", h.f.detached, h.f.raised)
+	}
+}

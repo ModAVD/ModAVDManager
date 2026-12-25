@@ -216,7 +216,7 @@ modavd stop --all [--force]
 
 | 命令 | 语法 | 说明 |
 | --- | --- | --- |
-| `window` | `modavd window <i> show\|hide` | 显示或隐藏带窗口运行实例的窗口（无头经典实例无窗口；新引擎 `show` 会按需拉起窗口程序）。 |
+| `window` | `modavd window <i> show\|hide\|detach` | 显示或隐藏带窗口运行实例的窗口（无头经典实例无窗口；新引擎 `show` 会按需拉起窗口程序）。`detach` 关闭新引擎实例的窗口，实例不关机，继续无头运行。 |
 | `install` | `modavd install <i> <apk>` | 执行 `adb install -r` 安装或覆盖更新 APK（最长等待 `900` 秒）。 |
 | `shell` | `modavd shell <i> [--timeout 秒] <命令...>` | 经私有 ADB 执行客体命令。命令以 `-` 开头时先写 `--`；不带 `--json` 时退出码透传客体命令。 |
 | `adb` | `modavd adb <i> [--] <adb 参数...>` | 直接透传 `adb -P <私有端口> -s <序列号>`，不输出 JSON 信封，stdin/stdout/stderr 与退出码均为 adb 自身。 |

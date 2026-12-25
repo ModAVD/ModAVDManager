@@ -353,7 +353,7 @@ test('an engine this version does not know offers nothing that would change it',
   for (const gone of ['老板键', '应用代理', '复制实例', '安装 Play 商店', '启用 KernelSU', '存储空间']) {
     assert.equal(m.labels.includes(gone), false, gone);
   }
-  for (const kept of ['日志', '打开文件夹', '实例信息']) assert.ok(m.labels.includes(kept), kept);
+  for (const kept of ['日志', '文件夹', '实例信息']) assert.ok(m.labels.includes(kept), kept);
   assert.equal(m.rows.removal(m.inst).ok, true, 'it can be deleted');
   assert.equal(m.rows.powerRow({ ...m.inst, status: 'online', running: true }).disabled, false, 'and shut down');
 });
