@@ -4,17 +4,19 @@
 
 Documentation is organized by task. If you are new to ModAVDManager, start with the [README](../../README.en.md).
 
+The references for the CLI, MCP, the HTTP API and `modavd.toml`, and the build and test instructions, live in this repository and are updated in the same pull request as the code. Step-by-step instructions for the graphical interface are on the [ModAVD docs site](https://modavd.github.io/en/guide/manager).
+
 ## Getting started
 
 - **Windows**: After extracting the full package, see [Graphical manager (Windows)](manager.md#windows) and [Fetching the Google components](maintenance.md#fetching-the-google-components).
-- **macOS (Apple Silicon)**: See [Graphical manager (macOS)](manager.md#macos) and [offline updates](maintenance.md#macos-offline-updates).
+- **macOS (Apple Silicon, in development)**: There is no package to download. [Prepare the root folder](macos.md#preparing-the-root-folder) yourself with the [macOS guide](macos.md).
 - **Linux x64 (experimental)**: [Download the manager](linux.md) or [build from source](linux.md#building), then [prepare Next and the SDK](linux.md#preparing-the-root-folder-and-sdk).
 - **Trying a standalone build**: Verify checksums via [standalone download and hashes](maintenance.md#standalone-download-and-hashes), then point `--root` or `MODAVD_ROOT` at the package root.
 
 ## Managing instances
 
 - **Create, start and migrate**:
-  - [CLI: instance lifecycle](cli.md#instance-lifecycle) · [Start, stop and launch apps](cli.md#starting-stopping-and-launching-apps)
+  - [CLI: instance lifecycle](cli.md#instance-lifecycle) · [Start, stop and launch apps](cli.md#starting-stopping-and-launching-apps) · [Start a game and wait for it to exit](cli.md#play)
   - [Import games from emulators or classic instances](manager.md#importing-games)
 - **Configure instances**:
   - [Display: resolution, DPI and orientation](instances.md#resolution-and-dpi) · [Resource limits (Classic vs Next)](instances.md#cpu-memory-and-frame-rate)
@@ -43,4 +45,4 @@ Documentation is organized by task. If you are new to ModAVDManager, start with 
 
 - [Code layout](development.md#code-layout) · [Building](development.md#building) · [Testing](development.md#testing) · [Internationalization](development.md#internationalization) · [Contributing](development.md#contributing)
 - Internal specifications: [Disk compaction contract](../../internal/emu/COMPACT.md) · [macOS update package contract](../../internal/update/MACOS.en.md) · [Translation guide](../../internal/i18n/README.md)
-- [Linux game sessions](../posix-game-sessions.en.md) · [Manager component releases](../component-release.en.md)
+- [Manager component releases](../component-release.en.md)

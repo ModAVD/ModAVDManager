@@ -16,15 +16,17 @@ This guide is for ModAVDManager contributors. For usage instructions, see the [d
 
 ### Internal packages (`internal/`)
 
-| Layer | Packages | Responsibilities |
+| Layer | Start here | Responsibilities |
 | --- | --- | --- |
-| Root & instance model | `root`, `avd`, `engine`, `jsonord` | Root layout, `mas-avd.json`, port and platform tables, engine specs (`classic`/`next`), instance files and order-preserving JSON (byte-compatible with AUTO-MAS). |
-| Runtime & control | `emu`, `adb`, `errs`, `buildinfo`, `logx` | Lifecycle, state machine, tuning, execution bridge, disk ops, error/exit codes, hidden helper routing, version and protocol (`Protocol = 2`). |
-| Platform abstraction | `win`, `macos`, `linux`, `host`, `posix`, `uiwindow` | Processes, ports, locks, detached spawning, tray, Wails/GTK window subprocesses, DPAPI/Keychain encryption. |
-| Guest patches & scripts | `guest`, `vkfix`, `ndkfix`, `hmfix`, `guestpatch`, `apk`, `regional` | Guest scripts (`internal/guest/scripts/*.sh` kept in sync with AUTO-MAS `res/avd/guest/`), Vulkan/ARM/graphics patches, IME and regional helper. |
-| Features & extensions | `appproxy`, `bosskey`, `bootscreen`, `diagnostics`, `gamesource`, `instsettings`, `kernelsu`, `keymap`, `playstore`, `theme`, `usage`, `windowrec` | Per-app proxy, boss keys, boot overlay, diagnostics retention, game import, `modavd.toml`, KernelSU, keymaps, Play Store, themes, disk usage. |
-| Network & maintenance | `download`, `components`, `update`, `report` | Resumable downloader, Google/Store/KernelSU components, full-package updates and handoff, config summaries and problem reports. |
-| Interfaces & tooling | `cli`, `mcp`, `ui`, `i18n`, `tools`, `testutil` | CLI dispatch, dual-protocol MCP server, HTTP API and embedded web UI (`internal/ui/web/`), translations, packaging helpers (`mkzip`). |
+| Root & instance model | `root`, `avd`, `engine` | Root layout, `mas-avd.json`, port and platform tables, engine specs (`classic`/`next`) and instance files (byte-compatible with AUTO-MAS). |
+| Runtime & control | `emu`, `adb`, `errs` | Lifecycle, state machine, tuning, disk operations, error and exit codes. The version and protocol number are in `buildinfo`. |
+| Platform abstraction | `host`, `uiwindow` | Processes, ports, file locks, detached spawning, encryption. The platform implementations are in `win`, `macos`, `linux` and `posix`; `uiwindow` is the Wails window subprocess. |
+| Guest patches & scripts | `guest`, `guestpatch` | Guest scripts (`internal/guest/scripts/*.sh` kept in sync with AUTO-MAS `res/avd/guest/`) and guest library patches. |
+| Features & extensions | `instsettings`, `keymap`, `gamesource`, `phone` | `modavd.toml`, key mapping profiles, game import sources, phone access. Other features have a package of the same name. |
+| Network & maintenance | `download`, `components`, `update`, `report` | Resumable downloads, Google components, full-package updates and handoff, config summaries and problem reports. |
+| Interfaces | `cli`, `mcp`, `ui`, `i18n` | CLI dispatch, MCP server, HTTP API and embedded web UI (`internal/ui/web/`), translations. |
+
+For the other packages, read the package comment with `go doc ./internal/<package>`.
 
 For `internal/emu`, start with the [package index](../../internal/emu/README.md) and [root entry points](../../internal/emu/ROOT_FILES.md). Keep independently testable behavior and tests in the owning package. Manager selects instances, holds locks and coordinates calls across packages. After adding or moving files, check the indexes and dependencies with the [layout workflow](../../.AGENT/skills/maintain-emu-layout/SKILL.en.md).
 
@@ -45,7 +47,7 @@ pwsh -NoProfile -File build.ps1 -Out <dir> -Go <path-to-go1.26.5>
 - **Symbols & version info**: Host executables omit `-s -w` to reduce antivirus false positives. Icons, manifests and version metadata come from committed `rsrc_windows_amd64.syso` files (root and `cmd/modavd-gui/`). After changing `internal/buildinfo`, icons or manifests, rerun `go generate ./cmd/modavd-gui` and commit both `.syso` files.
 - **Line endings**: `.gitattributes` enforces LF on text files so `go:embed` bytes stay identical.
 - **Dependencies**: `github.com/pelletier/go-toml/v2`, `github.com/wailsapp/wails/v3`, `golang.org/x/sys` (see `go.mod` / `go.sum`). Upgrade Wails v3 separately from routine monthly Go module updates.
-- **Manager releases**: The development version is not a published release. The release build writes the tag version and regenerates Windows resources in a temporary copy only. See [manager component releases](../component-release.en.md).
+- **Manager releases**: The release build writes the tag version and regenerates Windows resources in a temporary copy only. See [manager component releases](../component-release.en.md).
 
 ### Linux x64 (`build.sh`)
 
@@ -80,8 +82,7 @@ GOOS=linux GOARCH=amd64 go vet ./...
 When modifying scripts under `internal/ui/web/` or of the phone page, `internal/ui/phone/web/`, run the corresponding Node tests locally:
 
 ```sh
-node --test scripts/test_*.mjs
-# Module-based tests require --experimental-vm-modules
+node --experimental-vm-modules --test scripts/test_*.mjs
 ```
 
 ### Optional test environment variables
@@ -93,18 +94,36 @@ Always use temporary root folders in tests—never read or touch production root
 | `MODAVD_TEST_TMP` | Overrides the temp directory (per-package subfolders). |
 | `MODAVD_TEST_PYTHON` | Python 3 binary for AUTO-MAS byte-for-byte comparison tests. |
 | `MODAVD_TEST_IME_APK_DIR` | Directory containing `modavd-ime.apk` and `modavd-ime-testapp.apk`. |
+| `MODAVD_TEST_QEMU_IMG` | `qemu-img` for the instance archive round-trip tests, with `qemu-io` in the same folder (defaults to `PATH`). |
 | `MODAVD_TEST_LIVE` | Set to `1` only for tests touching live emulators/ADB (leave unset normally). |
 | `MODAVD_TEST_METADATA` / `MODAVD_TEST_SDK` | Alternate `mas-avd.json` / SDK directory for fixture tests. |
 | `MODAVD_TEST_VKLIBS` / `MODAVD_TEST_NDKLIBS` / `MODAVD_TEST_HMLIBS` | Directories holding original and patched libraries for byte-level patch tests. |
 
-### CI pipeline
+### CI
 
-[.github/workflows/ci.yml](../../.github/workflows/ci.yml) runs on PRs, merge queue, `release/**` pushes and manual dispatches (PRs touching only `*.md` and `changelog.d/` skip Go/Node steps while keeping repository checks):
+Besides the local checks above, run this before you submit:
 
-- **`windows-2025`**: `scripts/privacy.py`, `scripts/test_measure_trim.py`, Node UI tests, `gofmt`, `go test ./internal/i18n ./cmd/modavd-gui`, `go vet`, `scripts/ci-gotest.ps1` (retries allowed only for `scripts/ci-retry-allowlist.txt`), and `build.ps1`.
-- **`ubuntu-24.04`**: `go vet` (plus cross-vet for `GOOS=darwin GOARCH=arm64`) and `go test` with `MODAVD_REQUIRE_INSTALLERX_SH=1`.
-- **`macos-15`**: Native `go vet` and `go test`. PRs share a runner with the preview in [release.yml](../../.github/workflows/release.yml). Branch pushes and manual runs use `ci.yml`. The merge queue skips these checks.
-- **Standalone jobs**: `shared-scripts` (checks `changelog.d` fragments and byte equality of `scripts/privacy.py` with upstream `ModAVD/ModAVD`), `create-cancel`, and `zizmor`.
+```sh
+python -B -I -X utf8 scripts/privacy.py .
+```
+
+If you change which packages import each other, run `archcheck` as described in [Engine dependency checks](../../scripts/archcheck/README.en.md). The full CI steps are in [ci.yml](../../.github/workflows/ci.yml). The native macOS tests of a pull request and the packaging previews for all three platforms are in [release.yml](../../.github/workflows/release.yml). Pull requests that change only `*.md` and `changelog.d/` skip the Go and Node tests.
+
+### Checks after a Wails upgrade
+
+Upgrade Wails v3 in a pull request of its own. Afterwards run the built `ModAVD.exe` on Windows and go through this list:
+
+- **WebView2 version**: If the new Wails needs a newer runtime, change `minimumWebView2Version` in `internal/ui/window.go`. With an older runtime, or with `MODAVD_UI_WINDOW=edge` set, an Edge app window opens instead, or the default browser if there is no Edge.
+- **Window class**: The manager finds its own window by the class `WailsWebviewWindow`. If Wails changes its default class, change `wailsWindowClass` too, and check that the tray can hide and bring back the window.
+- **Title bar**: Dragging, minimizing, maximizing, restoring and closing work, and the maximize icon follows the state. After switching between light, dark and system, the window background before the page loads has the matching color.
+- **Scaling**: Move the window between displays at 100% and 150%. Text stays sharp and clicks land on the buttons.
+- **Files and links**: The file dialogs for importing and exporting instances open, and external links on the page open in the default browser.
+- **Tray**: Closing the window leaves the program in the tray. A left click shows the window, a double click shows or hides it, and **Open manager** and **Exit** in the context menu work.
+- **Boss keys**: They hide and restore instance windows. After exiting from the tray, hidden instance windows are shown again.
+- **Update handoff**: After updating the full package from **Settings**, the old window closes and the new manager opens by itself.
+- **Exit**: After the main manager process ends, the window closes too and leaves no WebView2 process behind.
+
+The GTK window on Linux uses Wails as well. The `linux` job of `release.yml` opens it under Xvfb.
 
 ### Guest checks and helper rebuilds
 

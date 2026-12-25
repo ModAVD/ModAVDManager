@@ -25,10 +25,12 @@ Double-click `ModAVD.exe` in the package root. The window opens with the followi
   - **Apps**: install an APK, open installed and system apps, or open one by package name (or `package/Activity`); the pin chooses whether an app is shown on the card. If the instance is off, opening an app starts it first.
   - **App proxy**: select the apps that use a proxy; the system proxy can be used directly, and the connection tested. Android 17 instances take saved changes at the next start, Android 14 instances at once while running.
   - Changes to performance, display, sound and running apps take effect after **Save**; one that needs a restart is marked next to its name. Unsaved changes are kept when you switch to another instance or close the settings, and are lost when the manager window closes. Diagnostics mode and the card size change at once.
+  - **Smart memory optimization**: Turn it on under **Running apps**; it is off by default. It clears Android's file cache once at boot. Later, while the instance is idle and its window is not in the foreground, it clears the cache and returns QEMU memory that is not in use to Windows. Memory use drops, but games may stutter. It applies as soon as it is saved and is available for Windows new-engine Google Play instances with KernelSU.
+  - **ARM64 translator**: Choose **Auto**, **Google** or **Digitalis** under **System**. It takes effect at the next cold boot. On Windows, **Auto** uses Digitalis and falls back to Google when Digitalis is unavailable. On Linux it uses Google. See `next_translator` in [Advanced settings](advanced.md#switch-reference) for the rules.
   - **More** and **System** have key mapping, app proxy, storage (limit, free up space), boss key, device profile, copying, root access for apps or KernelSU, Play Store, OpenGL ES version, execution bridge and instance info. **Device profile** can also set the CPU and GPU names that apps read (Windows and Linux Next with KernelSU). Fill in the names of the selected model and edit them, or leave them empty for the image's own. They apply after a cold boot and change neither performance nor Vulkan devices. A storage limit or device that is not saved yet is marked with a dot on its row and is saved together with the other changes. The storage limit of an Android 17 instance can only be changed while it is off; saving while it runs saves the other changes and keeps the limit until you save again after shutting it down.
   - **Key mapping** (Windows only) manages key mapping profiles: switch, turn off, create, rename, copy, replace, export and delete them, or import one from a file, LDPlayer or another instance (MuMu profiles can only be viewed). Changes are saved at once and can be undone. Key positions are set in the emulator window: **Set keys in the window** switches to it. Android 17 instances also have macros: set the trigger key and add or remove steps under **Macros**; step positions, preview and timeline are in the **Macro editor**. Changing macros needs the emulator window to be open.
   - **Free up space**: Starts at once while the instance is off. While it runs you are asked first; it is shut down and started again the same way afterwards. The progress, canceling and the result are on the same page, also when you leave it and come back.
-  - **Copy instance**: The instance has to be off; the page has a button to shut it down. Enter a name for the new instance and click **Copy**. It cannot be copied when the drive has too little space or there are 9 instances already.
+  - **Copy instance**: The instance has to be off; the page has a button to shut it down. Enter a name for the new instance and click **Copy**. It cannot be copied when the drive has too little space or there are 9 instances already. Android 14 instances do not have this entry.
   - **Logs**: The end of the newest emulator log or logcat. With **Auto-scroll** on, new lines are read every 3 seconds; scrolling up pauses that and returning to the end resumes it. Lines of logcat show the time, level, tag and message only; the full lines are in the log folder.
   - **System pages**: Root access for apps, KernelSU, Play Store, OpenGL ES version and the execution bridge each have a page. What needs a restart asks first; its progress, or the reason it failed, is on the same page, and leaving the page does not stop it.
   - At the bottom: **Start hidden** while the instance is off (no emulator window, like `start --headless` on the CLI) or **Force stop** while it runs, and **Delete**, which needs the instance to be shut down and deletes it once confirmed.
@@ -91,13 +93,7 @@ The settings and the paired phones are kept per Windows user and root folder in 
 
 ## macOS
 
-On Apple Silicon macOS, run the `ModAVD` manager:
-
-- Placing `ModAVD.app` in the package root locates that root automatically; `--root` overrides it.
-- Opens in the default browser by default. Pass `--chrome-window` to use a separate Chrome app window, falling back to the default browser if Chrome is unavailable.
-- State and the Chrome profile live under `~/Library/Application Support/ModAVD`. Folder buttons open Finder.
-- Launching again for the same root reopens the page. Closing the page exits once running jobs finish. Instance features remain subject to platform support limits.
-- Only Android 17 ARM64 Next is supported. Instances start headless by default. Bind a signature-verified NextDisplay app before using `--window` or `play`. Closing the separate window does not shut down the instance.
+The macOS version is in development. See the [macOS guide](macos.md) for preparing a root folder, opening the manager and binding the standalone window.
 
 ## Linux
 
@@ -146,22 +142,23 @@ For the HTTP API specification see [internal/ui/API.en.md](../../internal/ui/API
 
 ## Importing games
 
-Click **⋯** on the card and then **Import games** (the instance has to be running), choose where to import from, and tick the games. Selecting an automatically detected source starts it if needed to read its apps. You can leave the page during the import; progress is also shown at the top of the window.
+Copies games from MuMu, LDPlayer, a local Android 14 instance or another Android device into a ModAVD instance. Windows only. Start the target instance, then click **⋯** on its card and **Import games**.
 
-- **Automatically detected sources**: Local MuMu (`mumu`) and LDPlayer (`ldplayer`) emulators; when importing into a Windows Next engine instance, local Classic ModAVD instances (`modavd`) are also supported. When both LDPlayer 14 and 9 are installed, the list labels each instance with its version.
-- **Choosing an installation folder**. If the Windows manager misses MuMu or LDPlayer, click **Choose folder** and select a trusted installation. The manager runs MuMu’s `nx_main/MuMuManager.exe` or `shell/MuMuManager.exe`, or LDPlayer’s `ldconsole.exe`, to list instances. If two installations have instances with the same name and number, a short ID such as `#9b43e2f1` at the end of each name tells them apart. Manual discovery requires no registry entries or environment variables. The folder is remembered until the manager exits. If LDPlayer stores `vms` elsewhere, select that data folder when prompted. Skipping it may prevent connections to some instances. Only these two emulators are supported through this option. It cannot read game folders, backups or virtual disks directly.
-- **Connect via ADB**. On Windows, start the source and enable ADB debugging. Under **Import games**, enter the local device debugging port and click **Connect**. For example, enter only `58526` for `127.0.0.1:58526`. Approve debugging on the source if prompted. The manager needs no installation folder and never starts the device. This option cannot read emulator backups, virtual disks or game folders on the PC. Only `127.0.0.1` is supported. ADB server ports such as `5037` and reserved ModAVD ports are unavailable. Reconnect after a reboot or port change.
-- **Compatibility**. Direct ADB import reads third-party apps for the primary Android user (user 0). It needs access to the boot ID, APKs and selected resources, plus file measurement and transfer commands. A successful connection does not guarantee that every game can be imported. The manager does not read work profiles or perform wireless pairing. A single APK may have a different filename. Split installations must include `base.apk`. Automatic OBB copying includes only `.obb` files directly under `Android/obb/<package>/`. Resources in custom locations may be missed. The manager warns after a transfer if it skipped unreadable files, symbolic links or special files.
-- **Data formats**. The manager copies public files as is, without parsing or converting saves or resources. Formats may differ across game versions, distribution channels or devices. Even after import succeeds, the game may be unable to load saves or may need to download resources again. Back up saves on the target before overwriting. Keep the source until you verify that the game can read the data.
-- **What is copied**: Selecting a game copies its base APK, split APKs and public OBB files. Under **Data to import** you can tick specific files or folders of `Android/data` to copy verbatim (resources are usually under `files/`, and some games store saves there; that folder is ticked by default when there is one). Importing from a local Classic ModAVD instance transfers whole directories and does not take `--data` subpaths.
-- **What is not copied**: Login sessions and saves or settings stored in private app storage cannot be transferred; sign in again on the target.
-- **Preparation**: Exit the game on both instances during import. You can shut down the source afterward.
+1. **Choose the source.**
+   - Local MuMu and LDPlayer instances are listed automatically. When the target runs Android 17, local Android 14 instances are listed too. Choosing a source that is off starts it.
+   - If MuMu or LDPlayer is not listed, click **Choose folder** and select its installation folder. The manager runs `MuMuManager.exe` or `ldconsole.exe` from it to list the instances, so choose only a folder you trust. If LDPlayer keeps `vms` outside its installation folder, select the data folder as well when asked.
+   - For any other running Android device, use **Connect via ADB**: enable ADB debugging on the source and enter its local device debugging port, for example `58526` when the source shows `127.0.0.1:58526`. If the source asks to allow USB debugging, accept it there. `5037` and the ports reserved by ModAVD cannot be used. Only apps of the primary Android user can be imported. Reconnect after the source restarts or its port changes.
+2. **Tick the games and data.** After ticking a game, expand **Data to import** to choose folders of `Android/data`. `files` is ticked by default; it usually holds the game resources and some saves. From an Android 14 instance the whole folder is transferred.
+3. **Import.** Exit the game on the source and the target, then click **Import**. You can leave the page meanwhile; progress is also shown at the top of the window. Sign in again on the new instance afterwards. After a cancellation or failure, retry with the same selection; when some games failed, **Retry** imports only those.
 
-**Conflict and overwrite rules**:
+Good to know:
 
-- By default, identical APKs are reused, and the importer stops if APKs differ or a target resource file has different content.
-- To apply a game update, turn on **Overwrite installed games** (CLI `--overwrite`). Android verifies signatures and versions before updating in place. Matching OBB and selected resource files are replaced (including saves inside selected folders); files existing only on the target are kept.
-- Retry with the same selection after cancellation or failure; when some games failed, **Retry** imports only those. Cancellation cleans up temporary files, though sudden power loss may leave `.modavd-import.*` staging folders on the target.
+- Only the installation packages, the `.obb` files under `Android/obb/<package>/` and the public files you ticked are copied, as they are. If unreadable files were skipped, you are told at the end.
+- Logins, and saves and settings in the app's private storage, are not transferred.
+- By default the import stops at a different installation package or at a file with the same name but different content. With **Overwrite installed games** on (CLI `--overwrite`), Android checks the signature and version and updates the package. Files with the same name in the selected range are replaced, and files that exist only on the target are kept.
+- Back up the saves on the target before overwriting. Replaced files cannot be recovered.
+
+If the computer loses power during an import, `.modavd-import.*` temporary folders may be left on the target.
 
 CLI example (copying official Arknights resources from LDPlayer instance 1 to running ModAVD instance 2):
 

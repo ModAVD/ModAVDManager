@@ -121,7 +121,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 
 | Command | Syntax | Description & limits |
 | --- | --- | --- |
-| `clone` | `modavd clone <i> [--title T]` | Copies a stopped instance (games, logins, settings) to a new index and ports. Needs sufficient free space; **both instances share identical Android ID and GSF ID**. Unsupported on macOS and Linux. |
+| `clone` | `modavd clone <i> [--title T]` | Copies a stopped Android 17 instance (games, logins, settings) to a new index and ports. Android 14 instances cannot be copied (exit code `2`). Needs sufficient free space; **both instances share identical Android ID and GSF ID**. Unsupported on macOS and Linux. |
 | `export` | `modavd export <i> <file.modavd>` | Export a stopped instance (Windows bundled Next engine, Android 17 Google Play x86_64). The archive contains games, guest data and basic instance settings; it may contain login sessions, so keep it private. An existing file is never overwritten. |
 | `import` | `modavd import <file.modavd> [--title T]` | Import a trusted archive as a new instance. The target root needs the same original system image on the same drive as its instance directory. Import preserves the data disk encryption setting. Encrypted instances use archive version 1. Unencrypted instances use version 2 so older readers reject them. The restored instance takes a new index, remains shut down and never replaces an existing instance. Without `--title`, the manager adds a number if the name is already in use. An unnamed instance gets its new default name. The archive preserves guest data and basic hardware settings, not host paths, proxies, hotkeys or external bindings. Instances with a separate SD card cannot be archived yet. The archive skips holes and does not duplicate inherited disk data; restore and export of compressed instance disks need extra space for temporary disks. In the manager, use Import instance at the top and Export instance under More in the source instance's settings. |
 | `delete` | `modavd delete <i> [<j> …] --yes` | Permanently deletes stopped instances and their data disks. Batch mode skips running/busy instances and exits with the first failure code. |
@@ -129,9 +129,9 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 ## Starting, stopping and launching apps
 
 > [!NOTE]
-> `restart` was removed in `0.3.0` (exits with code `2`). Run `stop`, then `start`.
+> There is no `restart` command. Run `stop`, then `start`.
 >
-> macOS defaults to headless operation. `--window`, `window` and `play` require a bound, signature-verified NextDisplay app. `stop --force` is not available on macOS.
+> macOS defaults to headless operation. `--window`, `window` and `play` require a [bound](macos.md#standalone-window), signature-verified NextDisplay app. `stop --force` is not available on macOS.
 
 ### `start`
 
@@ -165,7 +165,22 @@ modavd start 0 --headless --launch com.hypergryph.arknights
 
 ### `play`
 
-`modavd play <i> <package[/Activity]> [--timeout seconds] [--wait]` starts a game in a window. Linux x64 requires Fishtank and X11 or XWayland. `--wait` waits for the game to exit. Canceling observation leaves the game and emulator running. See [game sessions](../posix-game-sessions.en.md).
+**Purpose**: Start a game in a window and optionally wait until it exits. Available on Linux x64 and Apple Silicon macOS.
+
+**Syntax**: `modavd play <i> <PKG[/ACTIVITY]> [--timeout seconds] [--wait]`
+
+- **Window**: Boots the instance if it is off, or opens or reuses the window of a running one. If the emulator window cannot be confirmed, the app is not opened, and an instance that was just booted keeps running.
+  - Linux x64 needs Fishtank and X11 or XWayland. See the [Linux x64 guide](linux.md#instance-windows-and-graphics).
+  - On macOS, [bind NextDisplay](macos.md#standalone-window) first.
+- **Launch result**: Once the app is in the foreground, waits up to 5 seconds for the game window to be drawn. The result is in `data.game.window`: `drawn`, `timeout` or `unavailable`. With `drawn`, the game may still be loading.
+- **`--wait`**: The game counts as exited after 12 continuous seconds out of the foreground with its main process gone. A login screen keeps the wait active while the main process runs. Ctrl+C only stops watching; the game and emulator keep running.
+- **End reason**: `data.game.end` is `exited`, `stopped`, `rebooted`, `disconnected` or `canceled`. The exit code is `7` if the emulator exits or reboots during launch, `6` if the connection is lost and `8` if canceled. If the app fails to open, it is the same as for `start --launch`.
+
+**Example**:
+
+```sh
+./modavd play 3 com.example.game/.Main --wait
+```
 
 ### `launch`
 
@@ -300,7 +315,7 @@ modavd update [status|check|prepare|install|recover]
               [--package ZIP --sha256 HEX]
 ```
 
-`--after-pid`, `--reopen`, `--reopen-arg` and `--handoff-id` are internal flags used by the manager handoff for `install`. See [Updating ModAVD](maintenance.md#updating-modavd).
+`--package` and `--sha256` are only for the macOS [local update package](../../internal/update/MACOS.en.md). `--after-pid`, `--reopen`, `--reopen-arg` and `--handoff-id` are internal flags used by the manager handoff for `install`. See [Updating ModAVD](maintenance.md#updating-modavd).
 
 ## Machine-readable output and contracts
 
@@ -322,7 +337,7 @@ modavd update [status|check|prepare|install|recover]
 | `reason` | Refines `busy`: `running`, `locked`, `starting`, `stopping`, `window_mismatch`, `port_in_use`, `port_other_root`. Refines `start`/`create` failures: `hypervisor_access_denied` (WHPX `hr=80070005`, often anti-cheat or security software). Also `installer_unsafe`, `gles32_no_bridge`, `no_bridge`, `playstore_files_missing`, `no_gsf_id`, `unknown_file`, `mismatch`, `incomplete`. |
 | `lock` | Lock category when `reason=locked`: `start`, `stop`, `boot`, `bridge`, `create`, `guest`, `disk`, `metadata`, `config`. |
 | `instance_status` / `qemu_running` | Snapshot recorded on `start` or `create` failure (`qemu_running`: `"true"` / `"false"` / `"unknown"`). |
-| `instance_exists` | Whether files or metadata occupy the index after a failed `create` (does **not** imply ownership—never delete based on this alone). |
+| `instance_exists` | Whether files or metadata occupy the index after a failed `create` (they may come from another creation; do not delete them on this basis). |
 | `boot_diag_dir` | Directory holding failed-boot guest diagnostics (`logs\mas_<i>-<time>-bootfail\`, newest 3 kept, 30 s budget). |
 | `overlay_backup_dir` | Backup directory created during offline package-installer recovery. |
 

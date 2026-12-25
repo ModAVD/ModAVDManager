@@ -68,7 +68,7 @@ Linux 示例：
 
 | 工具 | 性质 | 参数 | 说明 |
 | --- | --- | --- | --- |
-| `create_instance` | 变更 | `title`、`index`、`engine`、`memory_mb`、`cpu`、`data_partition_gb`、`fps`、`resolution`、`dpi`、`orientation` | 新建并完成初始化后关机（支持进度通知）。新建仅支持 `next`（默认）。详见[实例设置](instances.md)。 |
+| `create_instance` | 变更 | `title`、`index`、`engine`、`memory_mb`、`cpu`、`data_partition_gb`、`data_encryption`（`encrypted` 或 `none`）、`fps`、`resolution`、`dpi`、`orientation` | 新建并完成初始化后关机（支持进度通知）。新建仅支持 `next`（默认）。Windows 新引擎的 Google Play 实例默认不加密 `/data`，要加密就在新建时设 `data_encryption: "encrypted"`，新建后不能改。详见[实例设置](instances.md)。 |
 | `update_instance` | 变更（破坏性） | `index`（必填）及 `title`、`memory_mb`、`cpu`、`fps`、`resolution`、`dpi`、`orientation`、`data_partition_gb`、`data_disk_auto`、`sound`、`app_keepalive`（至少一项） | 修改实例配置，下次开机生效。`data_disk_auto` 与 `data_partition_gb` 互斥。不提供诊断开关。 |
 | `delete_instance` | 破坏性 | `index`（必填）、`confirm: true`（必填） | 永久删除已关机实例及数据盘。附带 `anthropic/requiresUserInteraction: true` 标记。 |
 | `start_instance` | 变更 | `index`（必填）、`window`（bool）、`timeout_s`（1–3600，默认 300）、`launch`（包名或 `包名/Activity`） | 开机并等待就绪（含进度通知）。省略 `window` 时冷启动默认无头、已运行则按原模式接管。`launch` 打开应用失败不视为工具错误，结果在 `app` 字段。 |
@@ -106,12 +106,3 @@ Linux 示例：
 - **诊断开关不可经 MCP 修改**：因关闭诊断模式会删除日志，仅限图形管理器或 CLI 执行。
 - **进度通知**：客户端传入 `progressToken` 时，`create_instance` 与 `start_instance` 会发送递增的 `notifications/progress` 通知。
 - **更新联动**：执行 `modavd update install` 时，会自动停止本根目录运行的 `modavd mcp` 进程，以便下次调用使用新版本。
-
-## 兼容性验证记录
-
-以下为历史实测摘要（Claude Code 2.1.317，`-p --strict-mcp-config` 模式）：
-
-| 测试日期与版本 | 协议 | 验证内容 | 结果 |
-| --- | --- | --- | --- |
-| 2026-11-03（modavd 0.3.0） | `2025-11-25` / `2026-07-28` | 连续调用 `list_instances`、`get_instance`、`create_instance`、`update_instance`、`start_instance`、`stop_instance`、`delete_instance`；客户端退出/超时/强杀场景 | 前 6 项成功；`delete_instance` 按预期被 `-p` 拦截；客户端退出或被杀后模拟器继续独立运行。 |
-| 2026-11-21（modavd 0.42.0） | `2026-07-28`（默认）与 `2025-11-25`（`MCP_PROTOCOL_NEGOTIATION=legacy`） | 抓包验证 7 项工具（含 `check_host`、`shell`）与 `progressToken` 通知 | 均符合预期：`create_instance` 收到 32–33 条、`start_instance` 收到 9 条严格递增进度通知（终点 1000/1000）。`install_apk`、`set_window_visible` 尚未在该抓包轮次调用。 |

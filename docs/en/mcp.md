@@ -68,7 +68,7 @@ All tools reject unknown arguments (`additionalProperties: false`). Tools marked
 
 | Tool | Safety | Arguments | Description |
 | --- | --- | --- | --- |
-| `create_instance` | Mutating | `title`, `index`, `engine`, `memory_mb`, `cpu`, `data_partition_gb`, `fps`, `resolution`, `dpi`, `orientation` | Creates, initializes and shuts down a new instance (sends progress notifications). Only `next` (default) is available for new instances. See [Instance settings](instances.md). |
+| `create_instance` | Mutating | `title`, `index`, `engine`, `memory_mb`, `cpu`, `data_partition_gb`, `data_encryption` (`encrypted` or `none`), `fps`, `resolution`, `dpi`, `orientation` | Creates, initializes and shuts down a new instance (sends progress notifications). Only `next` (default) is available for new instances. Windows new-engine Google Play instances leave `/data` unencrypted by default. Set `data_encryption: "encrypted"` at creation to encrypt it; this cannot be changed later. See [Instance settings](instances.md). |
 | `update_instance` | Destructive | `index` (required) plus at least one of `title`, `memory_mb`, `cpu`, `fps`, `resolution`, `dpi`, `orientation`, `data_partition_gb`, `data_disk_auto`, `sound`, `app_keepalive` | Updates settings for the next boot. `data_disk_auto` and `data_partition_gb` are mutually exclusive. No diagnostic switch. |
 | `delete_instance` | Destructive | `index` (required), `confirm: true` (required) | Permanently deletes a stopped instance and its data disk. Marked `anthropic/requiresUserInteraction: true`. |
 | `start_instance` | Mutating | `index` (required), `window` (bool), `timeout_s` (1–3600, default 300), `launch` (package or `package/Activity`) | Boots and waits until ready (sends progress notifications). Omitting `window` boots headless or adopts a running instance as-is. App launch failure is reported in `app`, not as a tool error. |
@@ -106,12 +106,3 @@ All tools reject unknown arguments (`additionalProperties: false`). Tools marked
 - **Diagnostics toggle excluded**: Disabling diagnostic mode deletes logs, so toggling is restricted to the graphical manager and CLI.
 - **Progress notifications**: With a `progressToken`, `create_instance` and `start_instance` emit strictly increasing `notifications/progress` events.
 - **Updates**: `modavd update install` stops any `modavd mcp` process serving the same root so the next call launches the updated binary.
-
-## Compatibility verification notes
-
-Summary of prior tests with Claude Code 2.1.317 (`-p --strict-mcp-config`):
-
-| Date & version | Protocol | Scope | Result |
-| --- | --- | --- | --- |
-| 2026-11-03 (modavd 0.3.0) | `2025-11-25` / `2026-07-28` | Sequential `list_instances`, `get_instance`, `create_instance`, `update_instance`, `start_instance`, `stop_instance`, `delete_instance`; client exit, timeout and kill | First six succeeded; `delete_instance` blocked under `-p` as intended; emulator stayed alive independently. |
-| 2026-11-21 (modavd 0.42.0) | `2026-07-28` (default) & `2025-11-25` (`MCP_PROTOCOL_NEGOTIATION=legacy`) | Pass-through capture of 7 tools (including `check_host`, `shell`) and `progressToken` streams | All behaved as designed: 32–33 progress events for create and 9 for start, ending at 1000/1000. `install_apk` and `set_window_visible` were not invoked in that capture run. |

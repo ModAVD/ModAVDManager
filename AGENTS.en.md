@@ -11,12 +11,12 @@ The general rules for contributing, branches, commits, privacy and releases are 
 - `main.go` at the top is the entry point of the CLI and MCP server `modavd.exe`, `cmd/modavd-gui/` that of the GUI manager `ModAVD.exe`, and `cmd/modavd-proxyd/` is the per-app proxy installed into instances (the guest half, Linux). `internal/` holds their implementation.
 - When adding, moving or reviewing `internal/emu` code or tests, follow the [emulator layout workflow](.AGENT/skills/maintain-emu-layout/SKILL.en.md) to choose a package and check root responsibilities, indexes and dependencies.
 - `build.ps1` builds (output `out\tools\modavd.exe`, `out\ModAVD.exe`), `release/` keeps historical release notes and checksums (CI generates them for new releases), `changelog.d/` keeps the release note lines (see `changelog.d/README.md`), and `scripts/` holds the Node tests of the page scripts, the repository checks and the measurement scripts.
-- Upgrade Wails v3 separately from the monthly Go module dependency update, then rerun the Windows window checklist.
+- Upgrade Wails v3 separately from the monthly Go module dependency update, then go through [Checks after a Wails upgrade](docs/en/development.md#checks-after-a-wails-upgrade).
 
 ## Tests
 
 - For Go changes run at least `go vet ./...` and `go test ./...`, and `gofmt -l .` must print nothing. Then run `go vet ./...` with `GOOS=darwin GOARCH=arm64` and with `GOOS=linux GOARCH=amd64`; with `GOOS` set, run only `go vet`, not `go test`.
-- On Windows, CI (`.github/workflows/ci.yml`) also runs some of the Node tests in `scripts/`, `build.ps1`, the privacy scan and the Python script tests; on macOS and Ubuntu it runs `go vet` and `go test`. If you change page scripts in `internal/ui/web/`, run the matching `node --test scripts/test_*.mjs` locally.
+- On Windows, CI (`.github/workflows/ci.yml`) also runs some of the Node tests in `scripts/`, `build.ps1`, the privacy scan and the Python script tests; on macOS and Ubuntu it runs `go vet` and `go test`. If you change page scripts in `internal/ui/web/`, run the matching `node --experimental-vm-modules --test scripts/test_*.mjs` locally.
 - For changes to the Windows GUI, updates, signing and problem reports, say in the PR which checks you actually ran.
 
 ## Working

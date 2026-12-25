@@ -7,10 +7,7 @@
 - 在[管理器 Releases](https://github.com/ModAVD/ModAVDManager/releases) 查实际附件。Windows x64 为必发平台；macOS ARM64 和实验性的 Linux x64 各自单独构建，只有验收通过的平台才提供 ZIP。管理器 ZIP 不包含模拟器整包。
 - 例如 Windows 选 `ModAVDManager-<M>-win-x64.zip`。用 `Get-FileHash <ZIP路径> -Algorithm SHA256` 对照同一 Release 的 `SHA256SUMS.txt`。解压后的 `modavd-manager.json` 标明管理器版本 M 和各文件摘要；Windows 程序为 `ModAVD.exe` 和 `tools\modavd.exe`。
 - 单独下载时请解压到自己的文件夹，用 `--root` 或 `MODAVD_ROOT` 选择已有根目录，不覆盖整包中的文件。macOS 组件仅做 ad-hoc 完整性签名，不带 Developer ID 签名或公证。
-- 管理器单独发布不会改动已安装根目录。支持更新的平台只安装主仓整包；要求先升级到某一整包版本时，不能通过只换管理器跳过。Windows 和 Mac 的配置及问题反馈会分别标出整包版本和运行中的管理器版本。
-- 从指定 tag 构建和核对三端附件，见[管理器组件发版](../component-release.md)。源码里的开发默认版本不是已发版的证明；正式构建只在临时源码副本里写入 tag 版本，Windows 也在副本中重新生成版本资源。
-
-- **更新方式**：独立下载的管理器不会自动更新，需手动下载替换；整包内的管理器随 [ModAVD 更新](#更新-modavd) 一并更新。
+- 独立包用来试用，不会改动已有根目录，也不会自动更新，换版本时手动下载替换。整包[更新](#更新-modavd)时会带上配套的管理器。
 
 ## 更新 ModAVD
 
@@ -51,17 +48,9 @@ stderr 中每条进度日志包含额外字段 `progress`：
 
 `stage` 可为 `checking`（仅 `check`）、`downloading`、`extracting`、`verifying`、`installing`。`downloading` 首行即带真实进度（约每 2 秒一条，结束必出一行）；其余阶段开始时输出一行 `percent: -1`。`--quiet` 会隐藏 info 级进度。
 
-### macOS 离线更新
+### macOS
 
-Apple Silicon 原生构建暂未接入远端发布资产（远端检查返回 `update_unavailable`），但支持本地签名包离线事务：
-
-```sh
-./modavd update prepare --package /path/update.zip --sha256 <独立可信渠道取得的64位摘要>
-./modavd update install
-./modavd update recover
-```
-
-更新包须符合 [macOS 更新包协议](../../internal/update/MACOS.md)，校验 ARM64 Mach-O、代码签名完整性、文件权限与符号链接，并保留至少 `20 GiB` 可用空间。签名校验不代表发布者身份可信，SHA-256 必须从独立渠道取得。
+macOS 没有整包可更新，见 [macOS 指南](macos.md#更新)。
 
 ## 补全 Google 组件
 
