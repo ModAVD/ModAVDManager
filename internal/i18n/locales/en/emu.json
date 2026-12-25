@@ -1,4 +1,8 @@
 {
+  "Windows 启动选项里打开了 useplatformclock，很可能就是原因，重开实例没有用；用管理员身份运行 %v，再重启 Windows": "Windows was started with useplatformclock, which is the likely cause; starting the instance again does not help. Run %v as administrator, then restart Windows",
+  "关机再开才恢复": "it stays that way until you shut down and start again",
+  "实例 %d 客体时钟源是 %s，不是 tsc（可选 %s，客体 %s）：这次开机读时钟都要退出到模拟器，整体会慢；%s": "Instance %d: the guest clock source is %s, not tsc (available %s, guest %s): every clock read in this boot has to exit to the emulator, so everything is slower; %s",
+  "开机时各核的 TSC 没对齐，重开实例不一定能恢复": "the TSCs of the vCPUs were apart at boot; starting the instance again may not help",
   "无法读取 Android/%s，请检查源设备的存储权限": "Cannot read Android/%s. Check storage permissions on the source device.",
   "从模拟器导入游戏需要 Windows": "Importing games from an emulator requires Windows",
   "请输入 1 到 65535 之间的设备端口": "Enter a device port from 1 to 65535.",
@@ -571,7 +575,6 @@
   "实例 %d 客体时钟源: %s（可选 %s，客体 %s）": "Instance %d guest clock source: %s (available %s, guest %s)",
   "实例 %d 客体时钟源: %s（客体里读不到，取自模拟器日志里的内核输出）": "Instance %d guest clock source: %s (the guest did not tell; taken from the kernel output in the emulator log)",
   "客体里读不到内核日志，模拟器日志里也没有和时钟有关的内核输出": "the guest's kernel log cannot be read, and the emulator log has no kernel output about the clock",
-  "实例 %d 客体时钟源是 %s，不是 tsc（可选 %s，客体 %s）：这次开机读时钟都要退出到模拟器，整体会慢，关机再开才恢复": "Instance %d: the guest clock source is %s, not tsc (available %s, guest %s): every clock read in this boot has to exit to the emulator, so everything is slower until you shut down and start again",
   "实例 %d 客体重启后的开机后调优已补做（%.1f 秒，%d 条警告）": "Instance %d: post-boot tuning was redone after the guest restarted (%.1f s, %d warnings)",
   "实例 %d 宿主处理器核: %s": "Instance %d host processor cores: %s",
   "实例 %d 宿主调度: %s": "Instance %d host scheduling: %s",

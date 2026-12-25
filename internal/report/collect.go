@@ -359,6 +359,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	c.step("ModAVD 目录与版本", c.rootAndVersions)
 	c.step("Windows / CPU / 内存 / 显卡", c.computer)
 	c.extra(sectionCoreClasses, c.coreClasses)
+	c.extra(sectionBootOptions, c.bootOptions)
 	c.step("虚拟化功能", c.features)
 	c.step("加速检查（emulator -accel-check）", c.accelCheck)
 	c.step("杀毒软件", c.antivirus)
@@ -370,6 +371,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	c.extra(sectionArknights, c.arknightsLaunches)
 	c.extra(sectionManagerLogs, c.managerLogFiles)
 	c.extra(sectionBootMemory, c.bootMemory)
+	c.extra(sectionGuestCPU, c.guestCPU)
 	c.step("模拟器崩溃转储", c.crashDumps)
 	if err := c.diagnosticDumps(); err != nil {
 		msg := "诊断崩溃转储：" + errText(err)
@@ -973,8 +975,12 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 			c.L(line)
 		}
 	}
-	if line := clocksourceLine(avdDir, name); line != "" {
+	line, kernelLog := clocksourceLine(avdDir, name)
+	if line != "" {
 		c.L("  " + line)
+	}
+	if detail := clocksourceDetail(c.root, kernelLog); detail != "" {
+		c.L("    " + detail)
 	}
 	// the instance's settings file (ModAVD/ModAVD#491) is hand-edited and may hold anything, so it is not copied: the
 	// report gets the tidied version (each known switch's value and where it came from, plus the warnings). Not in
@@ -1011,11 +1017,12 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 
 // clocksourceLine is the summary line of the instance's latest boot's clock source, from avd\.<name>.clocksource.json
 // (written by modavd at the end of each start, see emu/clocksource.go; ModAVD/ModAVD#110). "" when there is no
-// readable record (instances not started since, older modavd): no line then.
-func clocksourceLine(avdDir, name string) string {
+// readable record (instances not started since, older modavd): no line then. kernelLog is the name of the kernel log
+// saved in logs\ when the guest is not on tsc.
+func clocksourceLine(avdDir, name string) (line, kernelLog string) {
 	b, err := root.ReadFileShared(filepath.Join(avdDir, "."+name+".clocksource.json"))
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	var rec struct {
 		At          string `json:"at"`
@@ -1028,27 +1035,27 @@ func clocksourceLine(avdDir, name string) string {
 		Console     bool   `json:"console"`
 	}
 	if json.Unmarshal(b, &rec) != nil || rec.At == "" {
-		return ""
+		return "", ""
 	}
 	at := rec.At
 	if t, err := time.Parse(time.RFC3339, rec.At); err == nil {
 		at = t.Local().Format("2006-01-02 15:04:05")
 	}
-	line := fmt.Sprintf("时钟源（最近一次开机，%s 读）：", at)
+	line = fmt.Sprintf("时钟源（最近一次开机，%s 读）：", at)
 	if rec.Console { // a new-engine guest that did not tell (no root): see emu/diag/clocksource.go
 		line = fmt.Sprintf("时钟源（最近一次开机，%s 取自模拟器日志里的内核输出）：", at)
 	}
 	switch {
 	case rec.Clocksource == "":
-		return line + "读不到"
+		return line + "读不到", ""
 	case !rec.X86 || rec.Clocksource == "tsc":
-		return line + rec.Clocksource
+		return line + rec.Clocksource, ""
 	}
 	line += rec.Clocksource + "，不是 tsc（可选 " + orDash(rec.Available) + "）"
 	if rec.KernelLog != "" {
-		return line + `，内核日志 logs\` + rec.KernelLog
+		return line + `，内核日志 logs\` + rec.KernelLog, rec.KernelLog
 	}
-	return line + "，内核日志没存下"
+	return line + "，内核日志没存下", ""
 }
 
 func orDash(s string) string {

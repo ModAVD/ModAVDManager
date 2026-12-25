@@ -12,6 +12,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/avd"
+	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 )
@@ -428,5 +429,31 @@ func TestCheckNextClocksource(t *testing.T) {
 				t.Errorf("saved file (%v):\n%s", err, b)
 			}
 		})
+	}
+}
+
+// Another start does not help where Windows runs with useplatformclock, and need not where the TSCs were apart
+// (ModAVD/ModAVD#888).
+func TestClocksourceAdvice(t *testing.T) {
+	old := hostBootOptions
+	t.Cleanup(func() { hostBootOptions = old })
+	warp := []string{"[    0.351855] Measured 3556374 cycles TSC warp between CPUs, turning off TSC clock."}
+	watchdog := []string{"tsc: Marking TSC unstable due to clocksource watchdog"}
+	cases := []struct {
+		name, options string
+		err           error
+		reasons       []string
+		want          string
+	}{
+		{"platform clock", "HYPERVISORLAUNCHTYPE=AUTO  USEPLATFORMCLOCK", nil, warp, "bcdedit /deletevalue useplatformclock"},
+		{"warp", "HYPERVISORLAUNCHTYPE=AUTO", nil, warp, "重开实例不一定能恢复"},
+		{"watchdog", "", nil, watchdog, "关机再开才恢复"},
+		{"options unreadable", "USEPLATFORMCLOCK", os.ErrPermission, nil, "关机再开才恢复"},
+	}
+	for _, c := range cases {
+		hostBootOptions = func() (host.BootOptions, error) { return host.ParseBootOptions(c.options), c.err }
+		if got := clocksourceAdvice(c.reasons); !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q does not say %q", c.name, got, c.want)
+		}
 	}
 }
