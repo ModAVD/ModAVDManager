@@ -130,7 +130,15 @@ export function dress(c) {
     const b = btn('key', icon(name), () => { if (b.getAttribute('aria-disabled') !== 'true') run(b); }, { title: text, 'aria-label': text });
     return b;
   };
-  const press = (name, text) => key(name, text, () => A.input(c.i, { type: 'key', key: name }));
+  // As on the phone, a tap or key must not overtake a swipe that is still being sent to Android.
+  let inputs = Promise.resolve();
+  const send = (body) => {
+    const current = live.inputGuard();
+    inputs = inputs.then(() => {
+      if (on?.live === live && c.acts.screen === 'tap' && current()) return A.input(c.i, body);
+    }).catch(() => {});
+  };
+  const press = (name, text) => key(name, text, () => send({ type: 'key', key: name }));
   // while it runs a second click asks for nothing new
   const once = (run) => async (b) => {
     if (b.getAttribute('aria-busy')) return;
@@ -152,7 +160,7 @@ export function dress(c) {
       const point = live.release(e, () => toast({ tone: 'info', title: T.stage.waitingRotation }));
       if (!point || c.acts.screen !== 'tap') return;
       if (point.type === 'tap') ripple(c.screen, e);
-      A.input(c.i, point);
+      send(point);
     },
     pointercancel: live.cancel,
     lostpointercapture: live.cancel,
