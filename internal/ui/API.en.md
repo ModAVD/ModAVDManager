@@ -16,8 +16,9 @@ The official pages and third-party front ends use the same API. `api_version` in
 - Decide by the error's `code` and `details`. `message`, `advice` and progress texts change with the language and the version.
 - The format of the events `instances`, `job`, `update`, `proxy`, `apps` and `ping` is covered; of `log`, only the outer fields. The contents of log files are not.
 - After an update has been swapped in, the manager restarts with a new address and token.
+- The response fields, events, job kinds and states are listed in [testdata/api-v1.txt](testdata/api-v1.txt), and CI checks them against it: it fails when one is missing or has another type. A field with `?` may be absent, one with `|null` may be `null`.
 
-How a third-party front end starts the manager and gets its address and token is not settled yet, see ModAVD/ModAVD#808.
+How a third-party front end starts the manager and gets its address and token: see "Connecting a third-party front end".
 
 ### Core
 
@@ -91,6 +92,37 @@ For the official manager only; third-party front ends must not call them.
 - Non-GET requests: `Origin` must be the server's own address (browsers send it, other clients have to add it), otherwise 403. The request body is JSON (`Content-Type: application/json`), except for uploading an APK and importing Google Play store files.
 - Static files `/`, `/app.css`, `/js/*`, `/assets/*` do not need the cookie (the page has to load before it can send one), but the Host check still applies.
 - Phones use another port with its own endpoints and keys, see "Phone access". The endpoints, the token and the cookie of this one are worth nothing there, and the other way round.
+
+## Connecting a third-party front end
+
+A front end does not have to bring its own copy of the manager's back end: it starts the manager in the user's root folder and connects to its API. The start options and the place and fields of the state file described here are covered by `api_version`, like the core endpoints.
+
+1. **Start the manager.** Run the manager in the root folder with `--root` and `--no-window`, for example `D:\ModAVD\ModAVD.exe --root D:\ModAVD --no-window`.
+   - There is no need to check whether it is running: when a manager already runs for this root, or an update is under way, the new one opens no window and exits with code 0.
+   - A manager that started keeps running, so do not wait for it to exit. Only an exit code other than 0 means that it failed to start.
+2. **Read the state file.** Once the manager can be reached, it writes `ui-<16 hex digits>.json`:
+
+   | System | Folder |
+   | --- | --- |
+   | Windows | `%LOCALAPPDATA%\ModAVD` |
+   | macOS | `~/Library/Application Support/ModAVD` |
+   | Linux | `$XDG_CACHE_HOME/ModAVD`, or `~/.cache/ModAVD` when the variable is not set |
+
+   ```json
+   {"pid":12345,"url":"http://127.0.0.1:51234/","port":51234,"token":"…","root":"D:\\ModAVD","started_at":"2026-12-25T20:00:00+01:00"}
+   ```
+
+   - There is one per root folder. Do not work out the digits in the name: read each `ui-*.json` and take the one whose `root` is this root folder (ignore case when comparing on Windows).
+   - Right after the start the file may not be there yet; try again after a moment until it is. It is written in full before it is put in place, so it is never read half-written.
+   - The manager deletes it when it exits normally. One that was killed leaves its file behind until the next start, so a file does not mean that the manager is still there; being able to connect does.
+3. **Connect.** Send `Cookie: modavd_ui_<port>=<token>` with every request, and `Origin: http://127.0.0.1:<port>` with every request that is not a GET. First ask `GET /api/info` and check that you support its `api_version` and that `root.root` is the root folder you want, then connect to `GET /api/events` and stay connected while the front end is open.
+4. **Reconnect after a drop.** When the event stream ends, the connection fails or the answer is 401, go back to step 2: read the state file again and use the new address and token. The same goes for an update: the manager exits, the package is swapped, and the manager opens again with its original options (`--no-window` included). There is no state file in between, so look every second or two. If there is still none after a few minutes, ask the user before starting again from step 1: they may have exited the manager themselves.
+
+Also note:
+
+- The token gives full control of this root folder. Do not put it into command-line arguments, environment variables, logs or problem reports.
+- On Windows the manager has a tray icon and keeps running after the front end is closed, until the user chooses "Exit" in the tray menu. On macOS and Linux, and when the tray icon cannot be placed, the manager exits after 60 seconds without an event stream, once the running jobs are done.
+- Front ends that are web pages are outside the scope of this version: a request that is not a GET is accepted only with the manager's own address as `Origin`, and the manager does not host third-party pages. Such a front end needs its own back end to serve its pages.
 
 ## Errors
 

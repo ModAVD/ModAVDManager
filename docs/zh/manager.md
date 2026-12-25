@@ -138,7 +138,7 @@ Windows 使用 `ModAVD.exe`，macOS 使用 `ModAVD`，Linux 使用 `modavd-gui`�
 (Start-Process .\ModAVD.exe '--help' -Wait -PassThru -RedirectStandardOutput help.txt).ExitCode
 ```
 
-前后端接口规范见 [internal/ui/API.md](../../internal/ui/API.md)，页面资源位于 `internal/ui/web/`，手机页面位于 `internal/ui/phone/web/`（图标许可说明见 [internal/ui/web/assets/README.md](../../internal/ui/web/assets/README.md) 与 [NOTICE](../../NOTICE)）。
+前后端接口规范见 [internal/ui/API.md](../../internal/ui/API.md)（自己做界面的，看其中的[第三方界面怎么连接](../../internal/ui/API.md#第三方界面怎么连接)），页面资源位于 `internal/ui/web/`，手机页面位于 `internal/ui/phone/web/`（图标许可说明见 [internal/ui/web/assets/README.md](../../internal/ui/web/assets/README.md) 与 [NOTICE](../../NOTICE)）。
 
 ## 导入游戏
 

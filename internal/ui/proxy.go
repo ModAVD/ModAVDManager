@@ -44,6 +44,11 @@ type proxyMark struct {
 	Unreachable bool `json:"unreachable,omitempty"`
 }
 
+// proxyMarkList is the proxy event.
+type proxyMarkList struct {
+	Marks []proxyMark `json:"marks"`
+}
+
 // proxyView is GET and PUT /api/instances/{i}/proxy: AppProxyResult with the mark while the guest has it on.
 type proxyView struct {
 	*emu.AppProxyResult
@@ -209,9 +214,7 @@ func (p *proxyMarks) event() ([]byte, bool) {
 		}
 	}
 	sort.Slice(marks, func(a, b int) bool { return marks[a].Index < marks[b].Index })
-	data, err := json.Marshal(struct {
-		Marks []proxyMark `json:"marks"`
-	}{marks})
+	data, err := json.Marshal(proxyMarkList{marks})
 	if err != nil || string(data) == string(p.raw) {
 		return data, false
 	}
