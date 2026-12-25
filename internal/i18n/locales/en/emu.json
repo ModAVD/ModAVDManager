@@ -871,6 +871,7 @@
   "实例 %d 系统流量提醒和流量上限已关，但结果没写进 mas-avd.json，下次开机再做一次: %v": "Instance %d: the system's data warning and data limit are off, but the result was not written to mas-avd.json; doing it once more at the next boot: %v",
   "实例 %d 网络: WiFi 开，fastpath 守护已起（pid %s），规则在 eth0 就绪后由守护补上": "Instance %d network: WiFi on, fastpath daemon started (pid %s); the daemon adds the rules once eth0 is ready",
   "实例 %d 网络: WiFi 开，fastpath 生效（%s）": "Instance %d network: WiFi on, fastpath active (%s)",
+  "实例 %d 网络: 安卓之前因为联网检测不通停用了 Wi-Fi，已恢复自动连接": "Instance %d network: Android had stopped joining Wi-Fi after a failed connectivity check; auto-connect is back on",
   "实例 %d 网络: 已存好 Wi-Fi，安卓会自动连接": "Instance %d network: Wi-Fi saved; Android connects to it by itself",
   "实例 %d 网络: 没存上 Wi-Fi，走移动数据: %s": "Instance %d network: could not save the Wi-Fi network, using mobile data: %s",
   "实例 %d 网络: 这次开机没有 Wi-Fi，走移动数据；模块刚更新的实例下次冷启动就有": "Instance %d network: no Wi-Fi this time, using mobile data; an instance whose module was just updated has it from the next cold boot",
