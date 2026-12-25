@@ -183,6 +183,29 @@ func CachedGPUVendorID() uint32 {
 	return gpuVendorID(vulkanCache.res.Devices)
 }
 
+// CachedAMDIntegratedOnly tells whether the last probe of this process found AMD integrated graphics and no other
+// hardware; false when there was no probe. It never starts a probe.
+func CachedAMDIntegratedOnly() bool {
+	vulkanCache.Lock()
+	defer vulkanCache.Unlock()
+	return amdIntegratedOnly(vulkanCache.res.Devices)
+}
+
+func amdIntegratedOnly(devices []vkProbeDevice) bool {
+	const integrated, amd = 1, 0x1002 // VkPhysicalDeviceType, PCI vendor
+	found := false
+	for _, d := range devices {
+		if d.Type != nil && *d.Type == vkDeviceTypeCPU {
+			continue
+		}
+		if d.Type == nil || *d.Type != integrated || d.VendorID != amd {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
 func gpuVendorID(devices []vkProbeDevice) uint32 {
 	const discrete = 2 // VkPhysicalDeviceType
 	var id uint32

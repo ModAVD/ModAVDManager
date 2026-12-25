@@ -204,3 +204,14 @@ func TestNextHostComposerOffSharesQemuValue(t *testing.T) {
 		t.Fatalf("expected one combined Next QEMU value: %v %q", err, args)
 	}
 }
+
+func TestNextSystemGPUMemory(t *testing.T) {
+	const off = "-VulkanAllocateDeviceMemoryOnly"
+	for _, on := range []bool{false, true} {
+		args, err := NextArgs("mas_3", 20030, 6144, ArgsOptions{GPUMode: "host", NextSystemGPUMemory: on})
+		i := slices.Index(args, off)
+		if err != nil || (i > 0) != on || on && args[i-1] != "-feature" {
+			t.Fatalf("on=%v: %v %q", on, err, args)
+		}
+	}
+}
