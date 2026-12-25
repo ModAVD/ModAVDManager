@@ -45,13 +45,26 @@ svc() {
 	enable) verdict > "./net-$1" ;;
 	esac
 }
+cmd() {
+	case $2 in
+	list-networks) echo '1  VirtWifi  open' ;;
+	add-network) echo "add $3 $4" >> ./svc ;;
+	esac
+}
 dumpsys() {
+	[ "$1" = wifi ] && { cat ./wifi; return; }
 	[ -f ./net-data ] && echo "  NetworkAgentInfo{ni{MOBILE} Score($(cat ./net-data)) nc{[ Transports: CELLULAR Capabilities: INTERNET]}}"
 	[ -f ./net-wifi ] && echo "  NetworkAgentInfo{ni{WIFI} Score($(cat ./net-wifi)) nc{[ Transports: WIFI Capabilities: NOT_METERED&INTERNET]}}"
 	return 0
 }
 `
 	const both = "data disable\ndata enable\nwifi disable\nwifi enable\n"
+	// what dumpsys wifi says of a saved network
+	saved := func(ssid, reason, auto string) string {
+		return "- DSBLE ID: 1 SSID: \"" + ssid + "\" PROVIDER-NAME: null\n NetworkSelectionStatus X\n mNetworkSelectionDisableReason " + reason +
+			"\n cname=android.uid.system:1000 allowAutojoin=" + auto + " mostRecentlyConnected=true\n"
+	}
+	const gone = "NETWORK_SELECTION_DISABLED_NO_INTERNET_PERMANENT"
 	for _, c := range []struct {
 		name string
 		up   []string
@@ -59,16 +72,27 @@ dumpsys() {
 		svc  string
 		out  string
 		url  bool
+		wifi string // dumpsys wifi
 	}{
-		{"both, stock probe works", []string{"data", "wifi"}, "works", "", "result: unchanged: the stock probe validated", false},
+		{"both, stock probe works", []string{"data", "wifi"}, "works", "", "result: unchanged: the stock probe validated", false, ""},
 		{"both, stock probe fails", []string{"data", "wifi"}, "", both,
-			"result: switched: the stock probe failed, validated with the fallback probe after reconnecting wifi", true},
+			"result: switched: the stock probe failed, validated with the fallback probe after reconnecting wifi", true, ""},
 		{"both, no internet", []string{"data", "wifi"}, "offline", both,
-			"result: failed: not validated with the fallback probe either (failed), setting removed", false},
+			"result: failed: not validated with the fallback probe either (failed), setting removed", false, ""},
 		{"Wi-Fi only", []string{"wifi"}, "", "wifi disable\nwifi enable\n",
-			"result: switched: the stock probe failed, validated with the fallback probe after reconnecting wifi", true},
+			"result: switched: the stock probe failed, validated with the fallback probe after reconnecting wifi", true, ""},
 		{"mobile data only", []string{"data"}, "", "data disable\ndata enable\n",
-			"result: switched: the stock probe failed, validated with the fallback probe after reconnecting cellular", true},
+			"result: switched: the stock probe failed, validated with the fallback probe after reconnecting cellular", true, ""},
+		// Android gives a network up for good when its first check fails (ModAVD/ModAVD#897)
+		{"Wi-Fi given up", []string{"wifi"}, "", "wifi disable\nadd VirtWifi open\nwifi enable\n",
+			"result: switched: the stock probe failed, validated with the fallback probe after reconnecting wifi", true,
+			saved("AndroidWifi", "NETWORK_SELECTION_ENABLE", "true") + saved("VirtWifi", gone, "true")},
+		{"another network given up", []string{"wifi"}, "", "wifi disable\nwifi enable\n",
+			"result: switched: the stock probe failed, validated with the fallback probe after reconnecting wifi", true,
+			saved("VirtWifi", "NETWORK_SELECTION_ENABLE", "true") + saved("AndroidWifi", gone, "true")},
+		{"Wi-Fi given up, auto-connect off", []string{"wifi"}, "", "wifi disable\nwifi enable\n",
+			"result: switched: the stock probe failed, validated with the fallback probe after reconnecting wifi", true,
+			saved("VirtWifi", gone, "false")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -78,6 +102,7 @@ dumpsys() {
 					t.Fatal(err)
 				}
 			}
+			write("wifi", c.wifi)
 			verdict := "EVER_EVALUATED"
 			if c.flag == "works" {
 				verdict += "&IS_VALIDATED"

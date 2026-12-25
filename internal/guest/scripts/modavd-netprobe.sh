@@ -18,6 +18,8 @@
 #   - otherwise saves URL and reconnects its networks once. NetworkMonitor reads
 #     the probe URL only when a network is created, so without the reconnect
 #     the stock URL keeps failing until the next boot;
+#   - saves the Wi-Fi network again before it comes back: Android stops joining
+#     a network for good when its first check fails (ModAVD/ModAVD#897);
 #   - when the network does not validate with URL either (no internet at all),
 #     it deletes the setting again, so a later boot starts from the stock probe.
 # The saved URL persists, so later boots validate at once with no reconnect.
@@ -100,6 +102,13 @@ wait_verdict() {
 	echo "$s"
 }
 
+# Android gave the saved network up for lack of internet, and the user did not turn its auto-connect off. The test is
+# the one of nextWiFiCommand (internal/emu/guesttune/wifi.go).
+given_up() {
+	dumpsys wifi 2>/dev/null | awk '/ID: [0-9]+ SSID: /{v=/SSID: "VirtWifi"/}
+		v&&/DisableReason NETWORK_SELECTION_DISABLED_NO_INTERNET_PERMANENT/{s=1} v&&/allowAutojoin=false/{o=1} END{exit !(s&&!o)}'
+}
+
 # Every network that is up, the one to judge last: the others keep failing the stock probe otherwise.
 reconnect() {
 	all=$(agents)
@@ -110,7 +119,10 @@ reconnect() {
 	case $transport$all in
 	cellular* | *Transports:\ CELLULAR*) svc data disable && sleep 1 && svc data enable || return 1 ;;
 	esac
-	[ "$transport" = cellular ] || { svc wifi disable && sleep 1 && svc wifi enable; }
+	[ "$transport" = cellular ] && return 0
+	svc wifi disable && sleep 1 || return 1
+	if given_up; then cmd wifi add-network VirtWifi open >/dev/null 2>&1; fi
+	svc wifi enable
 }
 
 [ "$(current)" = null ] || { say "unchanged: the guest has a probe URL"; exit 0; }
