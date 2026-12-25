@@ -89,7 +89,13 @@ func probeVulkanDevices() vkProbeOutput {
 	for _, dev := range handles[:min(int(count), len(handles))] {
 		clear(buf)
 		syscall.SyscallN(procs["vkGetPhysicalDeviceProperties"], dev, uintptr(unsafe.Pointer(&buf[0])))
-		out.Devices = append(out.Devices, vkParseProperties(raw))
+		d := vkParseProperties(raw)
+		if memory, err := syscall.GetProcAddress(lib, "vkGetPhysicalDeviceMemoryProperties"); err == nil {
+			clear(buf)
+			syscall.SyscallN(memory, dev, uintptr(unsafe.Pointer(&buf[0])))
+			d.Heaps = vkParseHeaps(raw[:vkMemoryPropertiesBytes])
+		}
+		out.Devices = append(out.Devices, d)
 	}
 	runtime.KeepAlive(buf)
 	return out
