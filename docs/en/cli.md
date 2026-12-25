@@ -261,7 +261,7 @@ Outputs UTF-8 JSON. Write operations read JSON from stdin and require `--expect-
 
 | Command | Syntax | Platform & notes |
 | --- | --- | --- |
-| `check` | `modavd check [--memory M]` | Pre-boot checks (path, components, emulator build, acceleration, Vulkan, disk). Memory is not checked (`--memory` kept for compatibility). Exits `0` even when not ready—check `ready`. Linux marks Vulkan untested (non-blocking). |
+| `check` | `modavd check [--memory M]` | Pre-boot checks (path, components, emulator build, acceleration, Vulkan, disk). Adds a non-blocking `clock` warning when Windows runs with `useplatformclock`. Memory is not checked (`--memory` kept for compatibility). Exits `0` even when not ready—check `ready`. Linux marks Vulkan untested (non-blocking). |
 | `report-config` | `modavd report-config [--no-clipboard]` | Read-only system specs and installed games from running instances, copied to clipboard. Windows and Apple Silicon macOS (unsupported on Linux). |
 | `collect-info` | `modavd collect-info [--instance N]… [--out-dir D] [--stage-dir D] [--keep-stage] [--no-explorer] [--bugreport]` | Read-only diagnostic zip bundle. Windows and Apple Silicon macOS (`--bugreport` is Windows-only; unsupported on Linux). |
 

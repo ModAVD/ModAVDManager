@@ -261,7 +261,7 @@ modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation
 
 | 命令 | 语法 | 平台与说明 |
 | --- | --- | --- |
-| `check` | `modavd check [--memory M]` | 开机前检查（路径、组件、模拟器版本、硬件加速、Vulkan、磁盘）。不检查物理内存（`--memory` 仅保留兼容）；未通过也返回 `0`，请看 `ready`。Linux 将 Vulkan 标为未探测（非阻塞）。 |
+| `check` | `modavd check [--memory M]` | 开机前检查（路径、组件、模拟器版本、硬件加速、Vulkan、磁盘）。Windows 启用了 `useplatformclock` 时多一项 `clock` 提示，不影响开机。不检查物理内存（`--memory` 仅保留兼容）；未通过也返回 `0`，请看 `ready`。Linux 将 Vulkan 标为未探测（非阻塞）。 |
 | `report-config` | `modavd report-config [--no-clipboard]` | 只读输出电脑配置与在线实例已装游戏并复制到剪贴板。支持 Windows 与 Apple Silicon macOS（Linux 暂不支持）。 |
 | `collect-info` | `modavd collect-info [--instance N]… [--out-dir D] [--stage-dir D] [--keep-stage] [--no-explorer] [--bugreport]` | 只读收集日志与配置并打包为 zip。支持 Windows 与 Apple Silicon macOS（`--bugreport` 仅限 Windows；Linux 暂不支持）。 |
 

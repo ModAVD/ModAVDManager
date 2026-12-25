@@ -30,7 +30,7 @@ func TestCollectGuestCPU(t *testing.T) {
 		"12-25 20:08:34.002" + pre + "[9000,2000,sleep,0,0,0]\r\n" +
 		"12-25 20:08:34.003  1582  1616 I am_kill : [0,1,x]\r\n" +
 		"12-25 20:13:33.742" + pre + "[3647,10240,libili.azurlane,300000,30000,90000]\r\n" +
-		// not listed before: its figures are since the boot, and do not make the record a ten minute one
+		// not listed before: its figures are since the boot. How much falls into these five minutes is not known
 		"12-25 20:13:33.742" + pre + "[77,1000,surfaceflinger,600000,0,60000]\r\n" +
 		"12-25 20:13:33.743" + pre + "[78,1000,adbd,300001,0,3000]" // cut without a line end
 	dir := testutil.TempDir(t)
@@ -46,7 +46,7 @@ func TestCollectGuestCPU(t *testing.T) {
 		"名字是安卓截短过的；核数是平均值，1 核是一个虚拟核一直在忙",
 		"mas_0（logcat-mas_0-20261225-200348.txt）：",
 		"  到 12-25 20:08 为止的 5 分钟：共 1.10 核，内核态 55 %；libili.azurlane 1.00 核（内核态 50 %）；a,b 0.10 核（内核态 100 %）",
-		"  到 12-25 20:13 为止的 5 分钟：共 0.51 核，内核态 80 %；libili.azurlane 0.40 核（内核态 75 %）；surfaceflinger 0.10 核（内核态 100 %）；adbd 0.01 核（内核态 100 %）",
+		"  到 12-25 20:13 为止的 5 分钟：共 0.41 核，内核态 76 %；libili.azurlane 0.40 核（内核态 75 %）；adbd 0.01 核（内核态 100 %）。没算进去的（统计时间更长）：surfaceflinger（10 分钟）平均 0.10 核",
 		"mas_1：logcat-mas_1-20261225-200000.txt 里没有（开机不到 5 分钟，或系统没有记）"}, "\n")
 	if got := strings.Join(c.lines, "\n"); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)

@@ -25,6 +25,8 @@ const (
 	guestCPUMinWindow = time.Minute
 	guestCPUBatches   = 3
 	guestCPUTop       = 5
+	// guestCPUOlderMin: smaller averages over a longer time are not worth a mention.
+	guestCPUOlderMin = 0.005
 	// guestCPUGap: the lines of one record are written within milliseconds.
 	guestCPUGap = 2 * time.Second
 )
@@ -57,12 +59,9 @@ func (b guestCPUBatch) window() int64 {
 	return best * 1000
 }
 
-// cores are the user and kernel time per time a process used in a record whose window is window. One that started
-// within it is spread over all of it.
-func (p guestCPUProc) cores(window int64) (user, system float64) {
-	d := float64(max(p.window, window))
-	return float64(p.user) / d, float64(p.system) / d
-}
+// older: the figures reach back beyond the record's window. How much of them falls into the window is not known, so they
+// count neither in its total nor in its ranking. A shorter one started within the window: all of it counts.
+func (p guestCPUProc) older(window int64) bool { return p.window > window+1000 }
 
 // readGuestCPU returns the newest records of a logcat that cover at least guestCPUMinWindow, oldest first.
 func readGuestCPU(ctx context.Context, path string) ([]guestCPUBatch, error) {
@@ -137,9 +136,16 @@ func (b guestCPUBatch) text() string {
 	}
 	window := b.window()
 	var total load
-	var loads []load
+	var loads, older []load
 	for _, p := range b.procs {
-		user, system := p.cores(window)
+		if p.older(window) {
+			if l := (load{fmt.Sprintf("%s（%.0f 分钟）", p.name, (time.Duration(p.window) * time.Millisecond).Minutes()),
+				float64(p.user+p.system) / float64(p.window), 0}); l.all >= guestCPUOlderMin {
+				older = append(older, l)
+			}
+			continue
+		}
+		user, system := float64(p.user)/float64(window), float64(p.system)/float64(window)
 		total.all, total.system = total.all+user+system, total.system+system
 		if user+system > 0 {
 			loads = append(loads, load{p.name, user + system, system})
@@ -150,8 +156,17 @@ func (b guestCPUBatch) text() string {
 	for _, l := range loads[:min(guestCPUTop, len(loads))] {
 		top = append(top, fmt.Sprintf("%s %.2f 核（内核态 %.0f %%）", l.name, l.all, percent(l.system, l.all)))
 	}
-	return fmt.Sprintf("到 %s 为止的 %.0f 分钟：共 %.2f 核，内核态 %.0f %%；%s", b.first.Format("01-02 15:04"),
+	out := fmt.Sprintf("到 %s 为止的 %.0f 分钟：共 %.2f 核，内核态 %.0f %%；%s", b.first.Format("01-02 15:04"),
 		(time.Duration(window) * time.Millisecond).Minutes(), total.all, percent(total.system, total.all), strings.Join(top, "；"))
+	if len(older) == 0 {
+		return out
+	}
+	sort.SliceStable(older, func(i, j int) bool { return older[i].all > older[j].all })
+	var rest []string
+	for _, l := range older[:min(guestCPUTop, len(older))] {
+		rest = append(rest, fmt.Sprintf("%s平均 %.2f 核", l.name, l.all))
+	}
+	return out + "。没算进去的（统计时间更长）：" + strings.Join(rest, "；")
 }
 
 // guestCPU lists the last records of each instance's newest logcat.

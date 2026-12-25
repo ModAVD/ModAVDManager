@@ -9,7 +9,7 @@ import (
 const MinFreeDiskGBToBoot = 8
 
 // CheckItem is one host check (AUTO-MAS precheck.PrecheckItem). ID: path / components / emulator / acceleration /
-// vulkan / disk. Root checks can add scoped host checks for the other engine
+// vulkan / disk, and clock where Windows runs with useplatformclock. Root checks can add scoped host checks for the other engine
 // and a new-instance hint. Ports is only for a root with portBase set.
 type CheckItem struct {
 	ID       string `json:"id"`

@@ -1247,7 +1247,7 @@ export const T = {
     pass: (n) => t('{n} 项检查全部通过', { n }),
     rest: (n) => t('其余 {n} 项检查已通过', { n }),
     // the checks, by their id: the name, and what is said when one passed
-    item: { path: t('安装位置'), components: t('组件'), emulator: t('模拟器'), acceleration: t('硬件虚拟化'), vulkan: t('显卡'), disk: t('磁盘') },
+    item: { path: t('安装位置'), components: t('组件'), emulator: t('模拟器'), acceleration: t('硬件虚拟化'), vulkan: t('显卡'), disk: t('磁盘'), clock: t('系统时钟') },
     can: t('可用'),
     full: t('完整'),
     left: (drive, n) => t('{drive} 盘剩余 {n} GB', { drive, n }),

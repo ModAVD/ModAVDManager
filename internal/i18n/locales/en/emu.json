@@ -1,10 +1,13 @@
 {
+  "Windows 启动选项 useplatformclock 已打开，实例可能变慢，CPU 占用也会变高": "The Windows boot option useplatformclock is on. Instances may run slower and use more CPU",
   "Windows 启动选项里打开了 useplatformclock，很可能就是原因，重开实例没有用；用管理员身份运行 %v，再重启 Windows": "Windows was started with useplatformclock, which is the likely cause; starting the instance again does not help. Run %v as administrator, then restart Windows",
   "关机再开才恢复": "it stays that way until you shut down and start again",
   "实例 %d 客体时钟源是 %s，不是 tsc（可选 %s，客体 %s）：这次开机读时钟都要退出到模拟器，整体会慢；%s": "Instance %d: the guest clock source is %s, not tsc (available %s, guest %s): every clock read in this boot has to exit to the emulator, so everything is slower; %s",
   "开机时各核的 TSC 没对齐，重开实例不一定能恢复": "the TSCs of the vCPUs were apart at boot; starting the instance again may not help",
   "无法读取 Android/%s，请检查源设备的存储权限": "Cannot read Android/%s. Check storage permissions on the source device.",
   "从模拟器导入游戏需要 Windows": "Importing games from an emulator requires Windows",
+  "用管理员身份打开终端，运行 %v，然后重启电脑": "Open a terminal as administrator, run %v, then restart the computer",
+  "系统时钟": "System clock",
   "请输入 1 到 65535 之间的设备端口": "Enter a device port from 1 to 65535.",
   "端口 %d 已保留，请填写源设备的 ADB 调试端口": "Port %d is reserved. Enter the ADB debugging port of the source device.",
   "无法确认本机 ADB 设备，请检查调试端口并在源设备上允许调试": "Could not verify the local ADB device. Check the port and allow debugging on the source device.",
