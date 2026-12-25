@@ -1,6 +1,6 @@
 // Package pagestate is what the manager's page remembers between runs (ModAVD/ModAVD#827): the layout of the instance
-// cards, the apps on them and the reminders already seen. The manager listens on a new port every start, so the page's own
-// storage does not last. Saved for the Windows user in page-state.json next to theme.json, one entry per installation (root).
+// cards, the apps on them, the enlarged preview rate and the reminders already seen. The manager listens on a new port
+// every start, so the page's own storage does not last. Saved in page-state.json next to theme.json for this user, one entry per root.
 package pagestate
 
 import (
@@ -29,9 +29,10 @@ const (
 )
 
 const (
-	MinBase     = 250 // the base column width of the free arrangement
-	MaxBase     = 320
-	DefaultBase = 285
+	MinBase           = 250 // the base column width of the free arrangement
+	MaxBase           = 320
+	DefaultBase       = 285
+	DefaultPreviewFPS = 15 // foreground target for the enlarged desktop raw preview
 
 	MaxSeen       = 200 // reminders kept for an installation
 	MaxSeenLength = 300 // characters of one of them
@@ -59,15 +60,17 @@ type State struct {
 	Seen   []string `json:"seen"` // keys the page makes up for the reminders it has shown, the newest last
 	// Apps: instance number -> the packages the user chose for its card, in their order. An instance that is not in it
 	// has no choice made; an empty list is a choice too.
-	Apps map[string][]string `json:"apps"`
+	Apps       map[string][]string `json:"apps"`
+	PreviewFPS int                 `json:"preview_fps,omitempty"`
 }
 
 // Change is what to save. The reminders come one by one, so that two pages do not write over what the other has seen.
 type Change struct {
-	Layout *Layout             // replaces the saved one as a whole; nil keeps it
-	See    []string            // seen now: they become the newest, and the oldest go when there are more than MaxSeen
-	Unsee  []string            // news again the next time
-	Apps   map[string][]string // replaces the saved ones as a whole; nil keeps them
+	Layout     *Layout             // replaces the saved one as a whole; nil keeps it
+	See        []string            // seen now: they become the newest, and the oldest go when there are more than MaxSeen
+	Unsee      []string            // news again the next time
+	Apps       map[string][]string // replaces the saved ones as a whole; nil keeps them
+	PreviewFPS *int                // nil keeps the separate preview preference
 }
 
 type entry struct {
@@ -101,6 +104,9 @@ func Load(rootDir string) (State, error) {
 // Save makes the change and returns what is saved now. Nothing is written when a part of it is not valid
 // (errs.InvalidArgument).
 func Save(rootDir string, c Change) (State, error) {
+	if c.PreviewFPS != nil && !validPreviewFPS(*c.PreviewFPS) {
+		return State{}, errs.New(errs.InvalidArgument, "预览帧率上限只能选择 15、30 或 60 帧")
+	}
 	if c.Layout != nil {
 		if err := checkLayout(*c.Layout); err != nil {
 			return State{}, err
@@ -130,6 +136,9 @@ func Save(rootDir string, c Change) (State, error) {
 		if c.Apps != nil {
 			s.Apps = c.Apps
 		}
+		if c.PreviewFPS != nil {
+			s.PreviewFPS = *c.PreviewFPS
+		}
 		return true
 	})
 }
@@ -153,6 +162,8 @@ func Forget(rootDir string, i int) error {
 	})
 	return err
 }
+
+func validPreviewFPS(n int) bool { return n == DefaultPreviewFPS || n == 30 || n == 60 }
 
 func checkLayout(l Layout) error {
 	if l.Mode != ModeAuto && l.Mode != ModeFree && l.Mode != ModeList {
@@ -221,6 +232,9 @@ func checkApps(apps map[string][]string) error {
 // clean is s with the defaults in place of a part that is missing or not valid (a file edited by hand), and with no
 // null in it.
 func (s State) clean() State {
+	if !validPreviewFPS(s.PreviewFPS) {
+		s.PreviewFPS = DefaultPreviewFPS
+	}
 	if checkLayout(s.Layout) != nil {
 		s.Layout = Layout{Mode: ModeAuto, Base: DefaultBase}
 	}

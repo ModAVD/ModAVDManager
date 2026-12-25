@@ -645,6 +645,7 @@ html.kbd .deck-app:focus-visible { outline: 2px solid var(--coral); outline-offs
 }
 
 .card-keys { display: flex; flex: none; align-items: center; gap: 2px; margin-right: 10px; }
+.card-keys .preview-rate { flex: none; height: 30px; padding-left: 8px; }
 .key {
   display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--r-ctl); background: none; color: var(--ink-2);
   cursor: pointer; transition: background-color var(--t), color var(--t);

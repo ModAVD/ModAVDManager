@@ -297,3 +297,34 @@ test('the PNG preview can also swipe without a raw layout token', async () => {
   assert.deepEqual(live.release({ ...start, timeStamp: 150 }), { type: 'tap', x: 360, y: 320 });
   live.close();
 });
+
+
+test('the foreground preview target can change without starting another request or invalidating its picture', async () => {
+  const live = open(); live.run(true);
+  await next(frame('first'), 1);
+  const guard = live.inputGuard();
+  const pending = await next();
+  live.setFPS(60);
+  assert.equal(timers.length, 0, 'keep one request in flight');
+  pending.answer(frame('second')); await turns();
+  near(timers[0].ms, 1000 / 60);
+  assert.equal(guard(), true, 'a rate change leaves the displayed layout valid');
+  live.setFPS(30);
+  assert.equal(timers.length, 1); assert.equal(timers[0].ms, 0, 'a new foreground target takes effect now');
+  await next(frame('third'), 1);
+  near(timers[0].ms, 1000 / 30 - 1);
+  focused = false;
+  live.setFPS(60);
+  await next(frame('fourth'), 1);
+  near(timers[0].ms, 1000 / 5 - 1);
+  focused = true;
+  await next(frame('fifth'), 1);
+  near(timers[0].ms, 1000 / 60 - 1);
+});
+test('the PNG preview still uses its original rate despite a preview FPS selection', async () => {
+  S.info={live_screenshots:false};
+  const live=open(); live.run(true);live.setFPS(60);
+  const png={ok:true,status:200,headers:new Headers(),blob:async()=>'preview'};
+  await next(png,2);near(timers[0].ms,498);
+  focused=false;live.setFPS(30);await next(png,2);near(timers[0].ms,1998);
+});

@@ -1,7 +1,7 @@
 // The picture of a running instance as it moves, and a tap on it. What is around it, and when it is on, is up to the page
 // that shows it (zoom.js).
 //
-// Where the server reads the emulator's shared memory (live_screenshots) raw frames are drawn on a canvas, 15 a second;
+// Where the server reads the emulator's shared memory (live_screenshots) raw frames are drawn on a canvas, up to the selected foreground rate (15 by default);
 // elsewhere it is a PNG every half second. While another window is being used the picture is only looked at, and it can stay
 // open for hours: it comes less often then.
 
@@ -35,7 +35,7 @@ async function readFrame(res, room) {
   return room;
 }
 
-// livePicture(i, changed): {el, state, run(on), retry(), inputGuard(), press(e), move(e), release(e, waiting), cancel(e), close()}. changed() is called when state is another one:
+// livePicture(i, changed): {el, state, run(on), setFPS(n), retry(), inputGuard(), press(e), move(e), release(e, waiting), cancel(e), close()}. changed() is called when state is another one:
 // {drawn: a picture of now is in el, fails: how often in a row it could not be read, error: why, width, height: the
 // screen's, in its own pixels}. Turned off, el is hidden and keeps the last picture.
 export function livePicture(i, changed) {
@@ -44,6 +44,7 @@ export function livePicture(i, changed) {
   const unrotated = raw && h('canvas');
   const state = { drawn: false, fails: 0, error: null, width: 0, height: 0 };
   let on = false;
+  let fps = FPS;
   let timer = 0;
   let pending = null;
   let frame = ''; // what the server called the last one: it answers 204 while it is still that
@@ -118,7 +119,7 @@ export function livePicture(i, changed) {
       signal.throwIfAborted();
       const now = performance.now();
       // a poll that ran past its slot starts the next one now instead of catching up in a burst
-      due = Math.max((due || t0) + 1000 / (document.hasFocus() ? FPS : FPS_ASIDE), now);
+      due = Math.max((due || t0) + 1000 / (document.hasFocus() ? fps : FPS_ASIDE), now);
       wait = raw ? due - now : (document.hasFocus() ? 500 : 2000) - (now - t0);
       set({ drawn: true, fails: 0, error: null, width: size[0], height: size[1] });
     } catch (e) {
@@ -175,6 +176,11 @@ export function livePicture(i, changed) {
         document.removeEventListener('visibilitychange', onVisibility);
         stop();
       }
+    },
+    setFPS(next) {
+      if (!raw || fps === next) return;
+      fps = next;
+      if (document.hasFocus()) { due = 0; schedule(0); }
     },
     retry() {
       if (!on) return;

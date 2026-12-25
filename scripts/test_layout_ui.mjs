@@ -1281,3 +1281,21 @@ test('a failed frame read invalidates waiting coordinates even when the preview 
   tapPreview(0); await settle(); assert.deepEqual(inputPosts(), both);
   await release(waiting);
 });
+
+
+test('the preview rate is chosen only on the enlarged raw picture and follows the next enlarged card', async () => {
+  show(on(0), on(1)); zoomIn(0); await visiblePicture(1280,512);
+  const choice = i => card(i).el.querySelector('.preview-rate');
+  const rate = choice(0);
+  assert.equal(rate.value, '15');
+  assert.deepEqual(rate.querySelectorAll('option').map(x => x.value), ['15','30','60']);
+  rate.value = '60'; fire(rate,'change'); await settle(); pass(); await settle();
+  assert.equal(choice(0).value,'60');
+  zoomIn(1); await visiblePicture(1280,512);
+  assert.equal(choice(0),null); assert.equal(choice(1).value,'60');
+  choice(1).value='15';fire(choice(1),'change');await settle();
+  zoomOut();
+  S.info={live_screenshots:false};
+  try {zoomIn(0); assert.equal(choice(0),null,'PNG preview does not offer raw FPS targets');}
+  finally {zoomOut();S.info=null;}
+});

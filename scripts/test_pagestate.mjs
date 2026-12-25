@@ -19,6 +19,7 @@ async function page() {
         answer(p.refuse ? { error: { code: 'internal', message: 'x' } } : {}, p.refuse ? 500 : 200);
       }
     }),
+    requestAnimationFrame: (fn) => fn(0),
     addEventListener: (type, fn) => { p.listeners[type] = fn; },
     setTimeout: (fn, ms) => { const t = { fn, ms }; p.timers.push(t); return t; },
     clearTimeout: (t) => { p.timers = p.timers.filter((x) => x !== t); },
@@ -189,4 +190,26 @@ test('a host with its own cards asks nothing and saves nothing', async () => {
   p.unsee(['x']);
   p.see(['x']);
   assert.deepEqual([p.timers, p.sent, p.isSeen('x')], [[], [], true]);
+});
+
+
+test('preview FPS is a separate remembered setting with default 15', async () => {
+  const p=await page();assert.equal(p.previewFPS(),15);p.load();
+  p.answer({...SAVED,preview_fps:60});await p.promise;
+  assert.equal(p.previewFPS(),60);
+  p.choosePreviewFPS(30);await p.pass(300);
+  assert.deepEqual(p.bodies(),[{preview_fps:30}]);
+  p.see(['drive']);await p.pass(300);
+  assert.deepEqual(p.bodies().at(-1),{see:['drive']});
+  p.choosePreviewFPS(15);p.listeners.pagehide();
+  assert.deepEqual(p.sent.at(-1),['/api/page-state',{preview_fps:15},true]);
+});
+test('the saved preview rate arriving late cannot undo an explicit selection', async () => {
+  const p=await page();p.load();await p.pass(1000);
+  p.choosePreviewFPS(30);await p.pass(300);
+  p.answer({...SAVED,preview_fps:60});await settle();
+  assert.equal(p.previewFPS(),30);assert.deepEqual(p.bodies(),[{preview_fps:30}]);
+  p.refuse=true;p.choosePreviewFPS(15);await p.pass(300);
+  p.refuse=false;p.choosePreviewFPS(60);await p.pass(300);
+  assert.deepEqual(p.bodies().at(-1),{preview_fps:60});
 });

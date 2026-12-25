@@ -393,7 +393,7 @@
   "点击位置不在画面里": "The position is not on the screen",
   "缺少 allow": "allow is missing",
   "缺少 control": "control is missing",
-  "缺少 layout、see、unsee 或 apps": "Missing layout, see, unsee or apps",
+  "缺少 layout、see、unsee、apps 或 preview_fps": "Missing layout, see, unsee, apps or preview_fps",
   "缺少 preference 或 color": "preference or color is missing",
   "规则未生效，名单中的应用正在直接联网": "The rules are not in effect; the listed apps connect directly",
   "规则添加失败，名单中的应用正在直接联网：%v": "The rules could not be added; the listed apps connect directly: %v",

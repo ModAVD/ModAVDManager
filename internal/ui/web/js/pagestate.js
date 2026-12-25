@@ -4,17 +4,22 @@
 // page goes by its defaults.
 
 import { api } from './api.js';
+import { update } from './store.js';
 
 const PATH = '/api/page-state';
 const SEEN_MAX = 200; // the server's limits: how many keys, and how long one is
 const KEY_MAX = 300;
 const APPS_MAX = 200; // for one instance
 const SAVE_MS = 300;
+const PREVIEW_FPS = [15, 30, 60];
 
 let asked = false;
 let known = true; // false while the page waits for the answer: a second at most
 let layout = null; // a change that is not saved yet
 let touched = false; // the layout was changed on this page: an answer that comes later does not undo that
+let fps = PREVIEW_FPS[0];
+let fpsChange = null;
+let fpsTouched = false;
 let seen = new Set(); // oldest first
 let added = new Set(); // the changes of it that are not saved yet
 let dropped = new Set();
@@ -36,6 +41,10 @@ export function loadPageState(take, wait = 1000) {
     chosen = { ...state.apps, ...chosen };
     answered = true;
     if (chosenChanged) later();
+    if (!fpsTouched && PREVIEW_FPS.includes(state.preview_fps) && fps !== state.preview_fps) {
+      fps = state.preview_fps;
+      update();
+    }
     if (state.layout && !touched) take(state.layout);
   }).catch(() => {});
   addEventListener('pagehide', () => save(true));
@@ -48,6 +57,17 @@ export function saveLayout(now) {
   touched = true;
   later();
 }
+
+// The target is for the enlarged desktop preview only, not the emulator's own frame rate.
+export const previewFPS = () => fps;
+export function choosePreviewFPS(value) {
+  fps = value;
+  fpsTouched = true;
+  fpsChange = value;
+  if (asked) later();
+  update();
+}
+export const previewFPSChoices = PREVIEW_FPS;
 
 // isSeen: also while it is not known, so that nothing is shown that goes away again at once
 export const isSeen = (key) => !known || seen.has(cut(key));
@@ -98,18 +118,20 @@ function later() {
 function save(leaving = false) {
   clearTimeout(timer);
   const put = () => {
-    const now = { layout, see: [...added].slice(-SEEN_MAX), unsee: [...dropped].slice(-SEEN_MAX) };
+    const now = { layout, see: [...added].slice(-SEEN_MAX), unsee: [...dropped].slice(-SEEN_MAX), preview_fps: fpsChange };
     // saved as a whole, so not before it is known what was chosen earlier
     if (chosenChanged && answered) now.apps = chosen;
     const body = Object.fromEntries(Object.entries(now).filter(([, v]) => (Array.isArray(v) ? v.length : v)));
     if (!Object.keys(body).length) return undefined;
     if (now.apps) chosenChanged = false;
     layout = null;
+    fpsChange = null;
     added = new Set();
     dropped = new Set();
     // not saved: it goes along with the next change
     return api.put(PATH, body, { keepalive: leaving }).catch(() => {
       layout ||= now.layout;
+      fpsChange ??= now.preview_fps;
       chosenChanged ||= !!now.apps;
       added = new Set([...now.see.filter((key) => !dropped.has(key)), ...added]);
       dropped = new Set([...now.unsee.filter((key) => !added.has(key)), ...dropped]);
