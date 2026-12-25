@@ -121,7 +121,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 
 | 命令 | 语法 | 说明与限制 |
 | --- | --- | --- |
-| `clone` | `modavd clone <i> [--title T]` | 复制已关机实例（含游戏、登录态与设置）到新编号与新端口。要求足够磁盘空间；**两台实例共享相同的 Android ID 与 GSF ID**。macOS 和 Linux 暂不支持。 |
+| `clone` | `modavd clone <i> [--title T]` | 复制已关机的 Android 17 实例（含游戏、登录态与设置）到新编号与新端口。安卓 14 实例不能复制（退出码 `2`）。要求足够磁盘空间；**两台实例共享相同的 Android ID 与 GSF ID**。macOS 和 Linux 暂不支持。 |
 | `export` | `modavd export <i> <file.modavd>` | 导出已关机的实例（Windows 打包版新引擎 Android 17 Google Play x86_64）。备份含游戏、客体数据和基础实例设置，可能含登录状态；不覆盖已有文件，请勿公开分享。 |
 | `import` | `modavd import <file.modavd> [--title T]` | 从可信的备份导入一台新实例。目标根目录需有相同的原版系统镜像，且镜像和实例目录在同一磁盘。导入保留数据盘的加密设置。加密实例沿用第 1 版归档，未加密实例使用第 2 版归档，只认第 1 版的管理器会拒绝导入。管理器自动分配新编号、保持关机，不覆盖原有实例。不指定 `--title` 时，重名的实例会自动加上数字，未命名的实例使用新编号的默认名称。保留客体数据和基础硬件设置，不带宿主路径、代理、快捷键和外部绑定；带额外 SD 卡的实例暂不支持备份。空洞和未改动的后备数据不会重复写入归档；导入、以及导出含压缩磁盘的实例时，需要额外空间存放临时磁盘。管理器上方点「导入实例」，源实例的设置页「更多」里有「导出实例」。 |
 | `delete` | `modavd delete <i> [<j> …] --yes` | 永久删除已关机实例及数据盘。批量删除时跳过运行中或忙的实例，退出码取首个失败项。 |
@@ -129,9 +129,9 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 ## 开关机和启动应用
 
 > [!NOTE]
-> 自 `0.3.0` 起已移除 `restart` 命令（调用会报退出码 `2`）。请先执行 `stop`，再执行 `start`。
+> 没有 `restart` 命令，重启时先执行 `stop`，再执行 `start`。
 >
-> macOS 默认仅支持无头运行。绑定 NextDisplay 并通过签名校验后可用 `--window`、`window` 和 `play`。macOS 不支持 `stop --force`。
+> macOS 默认仅支持无头运行。[绑定 NextDisplay](macos.md#独立窗口) 并通过签名校验后可用 `--window`、`window` 和 `play`。macOS 不支持 `stop --force`。
 
 ### `start`
 
@@ -165,7 +165,22 @@ modavd start 0 --headless --launch com.hypergryph.arknights
 
 ### `play`
 
-`modavd play <i> <包名[/Activity]> [--timeout 秒] [--wait]` 带窗口启动游戏。Linux x64 需要 Fishtank 和 X11 或 XWayland。`--wait` 等待游戏退出；取消观察不会关闭游戏或模拟器。详见[游戏会话](../posix-game-sessions.md)。
+**用途**：带窗口启动游戏，可以一直等到游戏退出。支持 Linux x64 和 Apple Silicon macOS。
+
+**语法**：`modavd play <i> <包名[/Activity]> [--timeout 秒] [--wait]`
+
+- **窗口**：实例未开机时先开机，已在运行时打开或复用它的窗口。确认不了模拟器窗口时不启动应用，刚开机的实例会继续运行。
+  - Linux x64 需要 Fishtank，以及 X11 或 XWayland，见 [Linux x64 指南](linux.md#实例窗口和图形设置)。
+  - macOS 须先[绑定 NextDisplay](macos.md#独立窗口)。
+- **启动结果**：应用到前台后，最多再等 5 秒检查游戏窗口是否已绘制。结果在 `data.game.window`，值为 `drawn`、`timeout` 或 `unavailable`。`drawn` 时游戏可能还在加载。
+- **`--wait`**：游戏连续 12 秒不在前台、主进程也不在时，才算退出。切到登录页但主进程仍在时会继续等待。按 Ctrl+C 只停止观察，游戏和模拟器继续运行。
+- **结束原因**：`data.game.end` 为 `exited`、`stopped`、`rebooted`、`disconnected` 或 `canceled`。启动期间模拟器退出或重启时退出码为 `7`，失去连接为 `6`，取消为 `8`。应用启动失败时与 `start --launch` 相同。
+
+**示例**：
+
+```sh
+./modavd play 3 com.example.game/.Main --wait
+```
 
 ### `launch`
 
@@ -300,7 +315,7 @@ modavd update [status|check|prepare|install|recover]
               [--package ZIP --sha256 HEX]
 ```
 
-`--after-pid`、`--reopen`、`--reopen-arg`、`--handoff-id` 仅供管理器内部交接 `install` 使用。详见[更新 ModAVD](maintenance.md#更新-modavd)。
+`--package` 和 `--sha256` 只用于 macOS 的[本地更新包](../../internal/update/MACOS.md)。`--after-pid`、`--reopen`、`--reopen-arg`、`--handoff-id` 仅供管理器内部交接 `install` 使用。详见[更新 ModAVD](maintenance.md#更新-modavd)。
 
 ## 机读输出与状态契约
 
@@ -322,7 +337,7 @@ modavd update [status|check|prepare|install|recover]
 | `reason` | 细分 `busy`：`running`、`locked`、`starting`、`stopping`、`window_mismatch`、`port_in_use`、`port_other_root`；细分 `start`/`create` 失败：`hypervisor_access_denied`（WHPX `hr=80070005`，通常由反作弊或安全软件阻止）；其他如 `installer_unsafe`、`gles32_no_bridge`、`no_bridge`、`playstore_files_missing`、`no_gsf_id`、`unknown_file`、`mismatch`、`incomplete`。 |
 | `lock` | 当 `reason=locked` 时指明锁类别：`start`、`stop`、`boot`、`bridge`、`create`、`guest`、`disk`、`metadata`、`config`。 |
 | `instance_status` / `qemu_running` | `start` 或 `create` 失败时的状态快照（`qemu_running` 为 `"true"` / `"false"` / `"unknown"`）。 |
-| `instance_exists` | `create` 失败后该编号是否存在残留文件或元数据（不代表归属本次创建，不可仅凭此自动删除）。 |
+| `instance_exists` | `create` 失败后该编号是否存在残留文件或元数据（可能来自别的创建，不要据此自动删除）。 |
 | `boot_diag_dir` | 开机失败时保存客体现场的目录（`logs\mas_<i>-<时间>-bootfail\`，每台保留最新 3 个，限时 30 秒收集）。 |
 | `overlay_backup_dir` | 应用安装器离线恢复备份系统覆盖层的目录。 |
 

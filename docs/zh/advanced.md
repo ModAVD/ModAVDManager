@@ -41,7 +41,7 @@
 | 进程优先级 | Windows | 将 qemu 设为「高于正常」优先级。 | — |
 | L3 绑核 | Windows | 仅在异构 L3 处理器（如 7950X3D、Ryzen AI 300）上启用，选择空闲比例最高且放得下 vCPU 的核组（扣减本机所有 qemu，含其他根目录与 AUTO-MAS）。 | — |
 | 同步小块写加速（`sync_io`） | Windows 经典引擎 | 附加 `-global virtio-blk-pci.ioeventfd=off` 与按核数生成的 ACPI 空闲表 `modavd-cst.aml`（等 I/O 时最多忙等 200 µs）；不改变落盘语义。不可用时退回 `mas-idlepoll.sh`（循环数受限于宿主剩余逻辑核）。 | `sync_io = false` / `MODAVD_SYNC_IO=0` |
-| 游戏下载盘（`download_disk`） | Windows | 将《明日方舟》（官服/B 服，B 服未单独实测）与《明日方舟：终末地》的下载目录挂载到 `/data/local/tmp/modavd-dldisk/<短名>/dl.img`（最大 16 GB 稀疏盘），每 3 秒提交一次，使 `fsync` 密集下载从约 `8–11 MiB/s` 提至约 `73–95 MiB/s`（下载高峰多占约 6 GB，剩余不足 2 GB 不建盘）。异常断电最多丢失最后 3 秒下载进度。普通目录里没下完的资源会先复制到盘上，下次打开游戏接着下，原件留作后备；复制后剩余不足 2 GB 时继续用普通目录。关闭后，盘里的进度搬回普通目录；普通目录另有新进度时两边都保留。 | `download_disk = false` / `MODAVD_DL_DISK=0` |
+| 游戏下载盘（`download_disk`） | Windows | 将《明日方舟》（官服/B 服，B 服未单独实测）与《明日方舟：终末地》的下载目录挂载到 `/data/local/tmp/modavd-dldisk/<短名>/dl.img`（最大 16 GB 稀疏盘），每 3 秒提交一次，使 `fsync` 密集下载从约 `8–11 MiB/s` 提至约 `73–95 MiB/s`（下载高峰多占约 6 GB，剩余不足 2 GB 不建盘）。强制结束模拟器最多丢失最后 3 秒下载进度。普通目录里没下完的资源会先复制到盘上，下次打开游戏接着下，原件留作后备；复制后剩余不足 2 GB 时继续用普通目录。关闭后，盘里的进度搬回普通目录；普通目录另有新进度时两边都保留。 | `download_disk = false` / `MODAVD_DL_DISK=0` |
 | 资源文件监视（`resource_watch`） | Windows | 只读监视《明日方舟》（官服/B 服）`Bundles` 中的 `*.idx`、`hot_update_list.json` 和 `persistent_res_list.json`，变更或加载失败时记录状态到客体日志。 | `resource_watch = false` / `MODAVD_RES_WATCH=0` |
 | 启动预读（`launch_prefetch`） | Windows | 游戏前台运行 2 分钟且无清单时记录最多 400 MiB 启动文件区间（存于 `/data/local/modavd-prefetch/`），下次开机后台低优先级预读（`start --launch` 仅预读目标应用）。客体内存不足 3.5 GiB 时预留 512 MiB 最多读 200 MiB，高内存压力或 zram ≥ 90% 时跳过。 | `launch_prefetch = false` / `MODAVD_LAUNCH_PREFETCH=0` |
 | 星铁 Vulkan 预设 | Windows | 为《崩坏：星穹铁道》（官服/B 服，B 服未单独实测）在未选过显示模式时写入 `vulkancaps.bin`、`customvulkancaps.bin`，避免首次启动选 OpenGL ES 导致闪退。不改动已手动配置或运行中的游戏。 | — |
@@ -57,29 +57,30 @@
 
 ### 完整开关表
 
-| 段与开关 | `auto` 当前值 | 环境变量 | 平台 / 引擎与作用 |
-| --- | --- | --- | --- |
-| `[emulator] whpx_kernel_irqchip` | 交给虚拟化层（Win10/11） | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 仅 Windows。`auto`/`on` 设为 `2`（交给 WHPX），`off` 设为 `0`（留在 QEMU，启动异常时的回退项）。 |
-| `[emulator] sync_io` | `true` | `MODAVD_SYNC_IO` | 仅 Windows 经典引擎。见上方[同步小块写加速](#宿主调度和游戏优化)。 |
-| `[host] qos_boost` | `true` | `MODAVD_QOS_BOOST` | 仅 Windows。阻止 Windows 对 qemu 应用 EcoQoS 降频或调度到能效核。 |
-| `[host] data_prefetch` | `true` | `MODAVD_DATA_PREFETCH` | 开机时在后台把数据盘文件的前 2 GB 读进 Windows 的文件缓存。新建过程中的立即重启默认跳过，设为 true 可保留。可用内存不到 4 GB 时不读。 |
-| `[guest] download_disk` | `true` | `MODAVD_DL_DISK` | 仅 Windows。见上方[下载盘](#宿主调度和游戏优化)。 |
-| `[guest] resource_watch` | `true` | `MODAVD_RES_WATCH` | 仅 Windows。见上方[资源文件监视](#宿主调度和游戏优化)。 |
-| `[guest] launch_prefetch` | `true` | `MODAVD_LAUNCH_PREFETCH` | 仅 Windows。见上方[启动预读](#宿主调度和游戏优化)。 |
-| `[guest] bridge_games` | 阴阳师 7 渠道包、如鸢国服 | `MODAVD_BRIDGE_GAMES` | 执行桥生效名单，见下节。 |
-| `[guest] ndk_fast_sigsegv` | 明日方舟官服、B 服 | `MODAVD_NDK_FAST_SIGSEGV` | 对名单游戏关闭 `accurate-sigsegv`，见下节。 |
-| `[guest] ndk_direct_chain` | 明日方舟官服、B 服 | `MODAVD_NDK_DIRECT_CHAIN` | 对名单游戏启用转译块直接链接，见下节。 |
-| `[guest] gfx_watchdog_patch` | `true` | `MODAVD_GFX_WD_PATCH` | 仅 x86_64 经典引擎。补丁 `/vendor/lib64/libandroidemu.so`，移除 gfxstream 看门狗线程（省 1–5% 单核）。 |
-| `[guest] ndk_table_patch` | `true` | `MODAVD_NDK_TABLE_PATCH` | 仅经典引擎的 x86_64 实例。将 ARM 二级翻译表从 128 MiB 缩到 32 MiB。跳往未对齐地址的代码可能崩溃，异常时设 `false`。 |
-| `[guest] bake_lib_patches` | `true` | `MODAVD_BAKE_LIB_PATCHES` | 仅 x86_64 经典引擎（带执行桥）。将客体库补丁固化进实例系统覆盖层，跳过挂载与 zygote 重启（开机快约 3 秒）。 |
-| `[guest] next_kernelsu` | Windows 默认开启；Linux 需显式启用 | — | Windows Next Google Play 实例设为 `"off"` 使用原版启动镜像。Linux 可选功能要求显式设为 `"on"`。启用后客体 `adb shell` 获得 root，默认不给应用授权。 |
-| `[guest] next_linker_alias` | 关 | — | 仅用于 Linux Next 的 API 37 x86_64 Google Play 实例。设置 `next_linker_alias = true` 和 `next_kernelsu = "on"` 后，冷启动时为该实例挂载带兼容符号别名的 `linker64` 副本。KernelSU 会让客体 ADB shell 获得 root 权限。 |
-| `[guest] next_translator` | Windows 是 Digitalis，Linux 是 Google | — | 新引擎 Google Play 实例的 ARM64 转译层，写 `"google"` 或 `"digitalis"` 固定，冷启动后生效，也能在实例设置里或用 `modavd set <编号> --next-translator` 改。Windows 自动模式只使用与整包清单匹配的 Digitalis。清单不可用、缺少组件记录或摘要不同会退回 Google 并说明原因，不记为组件运行失败。显式选择 `"digitalis"` 才能使用通过逐项校验的自定义组件，版本显示为 `custom`，启动时会警告。Windows 上更新组件后，首次冷启动沿用实例中核对通过的旧版，安装成功后下次冷启动换新版。组件不对、没挂上、上次没开完机或开机后没核对到，都改用 Google 照常开机并给出原因；没挂上、没开完机、没核对到的那份组件不再自动重试，换了新组件或重新设置一次才再试。写死 `"digitalis"` 时用不了会报错。装了执行桥的实例继续用执行桥。使用 Google 转译时保留原版转译库。`modavd info <编号> --json` 的 `translator` 是上次冷启动实际用的转译层 |
-| `[guest] next_balloon` | `"on"` | — | 仅 Windows 新引擎（需 KernelSU 及支持空闲页上报的 QEMU）。空闲时回收未用内存；设 `"off"` 单独关闭气球设备。 |
-| `[guest] next_app_root` | `false` | — | 仅 Windows 新引擎（需 KernelSU）。是否允许向应用授予 root，对应 `modavd app-root`。 |
-| `[guest] next_minitouch` | 开 | — | Windows 新引擎的 Google Play 实例允许 `adb shell` 写入主屏触控设备（`virtio_input_multi_touch_1`），使 MAA / MaaFramework 的 `minitouch` 触控正常工作（ModAVD/ModAVD#333）。需要 KernelSU；通过专用 SELinux 类型（`modavd_touch_device`）仅放开主屏触控节点，SELinux 保持 Enforcing，普通应用、键盘、电源键及非主屏虚拟触控设备不受影响。在 `[guest]` 下写 `next_minitouch = "off"` 可恢复原版策略，KernelSU 照常运行；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。 |
-| `[guest] next_wifi` | 开 | — | Windows 新引擎的 Google Play 实例在安卓里显示已连接 Wi-Fi（网络名 `VirtWifi`），不算计费流量，网速和移动数据一样；移动数据留作备用，关掉 Wi-Fi 就走它。安卓按 Wi-Fi 对待后，Google Play 会在后台自动更新应用；电脑用的是按流量计费的网络时，可以关掉这个开关。需要 KernelSU。在 `[guest]` 下写 `next_wifi = "off"` 后只有移动数据；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。没建起来时照常走移动数据。 |
-| `[guest] captive_portal_https_url` | 安卓已有地址就不改；Windows 新引擎 Google Play 实例只在默认检测不通时改用小米的 | — | 安卓的 HTTPS 联网检测地址，详见下文。 |
+| 段与开关 | 引擎 | `auto` 当前值 | 环境变量 | 平台与作用 |
+| --- | --- | --- | --- | --- |
+| `[emulator] whpx_kernel_irqchip` | 经典 | 交给虚拟化层（Win10/11） | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 仅 Windows。`auto`/`on` 设为 `2`（交给 WHPX），`off` 设为 `0`（留在 QEMU，启动异常时的回退项）。 |
+| `[emulator] next_host_composer` | 新 | `"on"` | — | Windows 和 Linux。由宿主拼合画面。排查花屏时设为 `"off"`，改由安卓合成，下次冷启动生效。 |
+| `[emulator] sync_io` | 经典 | `true` | `MODAVD_SYNC_IO` | 仅 Windows。见上方[同步小块写加速](#宿主调度和游戏优化)。 |
+| `[host] qos_boost` | 两种 | `true` | `MODAVD_QOS_BOOST` | 仅 Windows。阻止 Windows 对 qemu 应用 EcoQoS 降频或调度到能效核。 |
+| `[host] data_prefetch` | 两种 | `true` | `MODAVD_DATA_PREFETCH` | 开机时在后台把数据盘文件的前 2 GB 读进 Windows 的文件缓存。新建过程中的立即重启默认跳过，设为 true 可保留。可用内存不到 4 GB 时不读。 |
+| `[guest] download_disk` | 两种 | `true` | `MODAVD_DL_DISK` | 仅 Windows。见上方[下载盘](#宿主调度和游戏优化)。 |
+| `[guest] resource_watch` | 两种 | `true` | `MODAVD_RES_WATCH` | 仅 Windows。见上方[资源文件监视](#宿主调度和游戏优化)。 |
+| `[guest] launch_prefetch` | 两种 | `true` | `MODAVD_LAUNCH_PREFETCH` | 仅 Windows。见上方[启动预读](#宿主调度和游戏优化)。 |
+| `[guest] bridge_games` | 两种 | 经典：阴阳师 7 渠道包、如鸢国服；新：明日方舟官服 | `MODAVD_BRIDGE_GAMES` | 执行桥生效名单，见下节。 |
+| `[guest] ndk_fast_sigsegv` | 两种 | 经典：明日方舟官服、B 服；新：空 | `MODAVD_NDK_FAST_SIGSEGV` | 对名单游戏关闭 `accurate-sigsegv`，见下节。 |
+| `[guest] ndk_direct_chain` | 两种 | 经典：明日方舟官服、B 服；新：空 | `MODAVD_NDK_DIRECT_CHAIN` | 对名单游戏启用转译块直接链接，见下节。 |
+| `[guest] gfx_watchdog_patch` | 经典 | `true` | `MODAVD_GFX_WD_PATCH` | 仅 x86_64 实例。补丁 `/vendor/lib64/libandroidemu.so`，移除 gfxstream 看门狗线程（省 1–5% 单核）。 |
+| `[guest] ndk_table_patch` | 经典 | `true` | `MODAVD_NDK_TABLE_PATCH` | 仅 x86_64 实例。将 ARM 二级翻译表从 128 MiB 缩到 32 MiB。跳往未对齐地址的代码可能崩溃，异常时设 `false`。 |
+| `[guest] bake_lib_patches` | 经典 | `true` | `MODAVD_BAKE_LIB_PATCHES` | 仅带执行桥的 x86_64 实例。将客体库补丁固化进实例系统覆盖层，跳过挂载与 zygote 重启（开机快约 3 秒）。 |
+| `[guest] next_kernelsu` | 新 | Windows 默认开启；Linux 需显式启用 | — | Windows Next Google Play 实例设为 `"off"` 使用原版启动镜像。Linux 可选功能要求显式设为 `"on"`。启用后客体 `adb shell` 获得 root，默认不给应用授权。 |
+| `[guest] next_linker_alias` | 新 | 关 | — | 仅用于 Linux Next 的 API 37 x86_64 Google Play 实例。设置 `next_linker_alias = true` 和 `next_kernelsu = "on"` 后，冷启动时为该实例挂载带兼容符号别名的 `linker64` 副本。KernelSU 会让客体 ADB shell 获得 root 权限。 |
+| `[guest] next_translator` | 新 | Windows 是 Digitalis，Linux 是 Google | — | 新引擎 Google Play 实例的 ARM64 转译层，写 `"google"` 或 `"digitalis"` 固定，冷启动后生效，也能在实例设置里或用 `modavd set <编号> --next-translator` 改。Windows 自动模式只使用与整包清单匹配的 Digitalis。清单不可用、缺少组件记录或摘要不同会退回 Google 并说明原因，不记为组件运行失败。显式选择 `"digitalis"` 才能使用通过逐项校验的自定义组件，版本显示为 `custom`，启动时会警告。Windows 上更新组件后，首次冷启动沿用实例中核对通过的旧版，安装成功后下次冷启动换新版。组件不对、没挂上、上次没开完机或开机后没核对到，都改用 Google 照常开机并给出原因；没挂上、没开完机、没核对到的那份组件不再自动重试，换了新组件或重新设置一次才再试。写死 `"digitalis"` 时用不了会报错。装了执行桥的实例继续用执行桥。使用 Google 转译时保留原版转译库。`modavd info <编号> --json` 的 `translator` 是上次冷启动实际用的转译层 |
+| `[guest] next_balloon` | 新 | `"on"` | — | 仅 Windows，需 KernelSU 及支持空闲页上报的 QEMU。空闲时回收未用内存；设 `"off"` 单独关闭气球设备。 |
+| `[guest] next_app_root` | 新 | `false` | — | 仅 Windows，需 KernelSU。是否允许向应用授予 root，对应 `modavd app-root`。 |
+| `[guest] next_minitouch` | 新 | 开 | — | Windows 新引擎的 Google Play 实例允许 `adb shell` 写入主屏触控设备（`virtio_input_multi_touch_1`），使 MAA / MaaFramework 的 `minitouch` 触控正常工作（ModAVD/ModAVD#333）。需要 KernelSU；通过专用 SELinux 类型（`modavd_touch_device`）仅放开主屏触控节点，SELinux 保持 Enforcing，普通应用、键盘、电源键及非主屏虚拟触控设备不受影响。在 `[guest]` 下写 `next_minitouch = "off"` 可恢复原版策略，KernelSU 照常运行；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。 |
+| `[guest] next_wifi` | 新 | 开 | — | Windows 新引擎的 Google Play 实例在安卓里显示已连接 Wi-Fi（网络名 `VirtWifi`），不算计费流量，网速和移动数据一样；移动数据留作备用，关掉 Wi-Fi 就走它。安卓按 Wi-Fi 对待后，Google Play 会在后台自动更新应用；电脑用的是按流量计费的网络时，可以关掉这个开关。需要 KernelSU。在 `[guest]` 下写 `next_wifi = "off"` 后只有移动数据；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。没建起来时照常走移动数据。 |
+| `[guest] captive_portal_https_url` | 两种 | 安卓已有地址就不改；Windows 新引擎 Google Play 实例只在默认检测不通时改用小米的 | — | 安卓的 HTTPS 联网检测地址，详见下文。 |
 
 > [!NOTE]
 > 布尔型 `MODAVD_*` 环境变量支持 `1/0`、`on/off`、`true/false`、`yes/no`（不区分大小写）及 `auto`（视作未设）。名单类环境变量使用英文逗号分隔包名，`0` 表示空名单。
@@ -92,11 +93,13 @@ Windows 新引擎的 Google Play 实例启用 KernelSU 后，管理器会在开�
 
 ### 游戏名单与客体库补丁
 
-编写自定义名单会**整体替换**当前版本的推荐名单（要保留的默认游戏须一并写出）。包名仅限字母、数字、下划线和点（至少两段、每段字母开头，最长 127 字节）；任一项格式错误将导致整行忽略。
+下面三份名单只对装了[执行桥](https://modavd.github.io/archive/bridge)的实例有用。编写自定义名单会**整体替换**当前版本的推荐名单（要保留的默认游戏须一并写出）。包名仅限字母、数字、下划线和点（至少两段、每段字母开头，最长 127 字节）；任一项格式错误将导致整行忽略。
 
-- **`bridge_games`**：默认含阴阳师 7 个渠道包（`com.netease.onmyoji`、`com.netease.onmyoji.wyzymnqsd_cps`、`com.netease.onmyoji.bili`、`com.netease.onmyoji.huawei`、`com.netease.onmyoji.nearme.gamecenter`、`com.netease.onmyoji.vivo`、`com.tencent.tmgp.yys.zqb`）和如鸢国服 `com.lingxigames.yuan.cn`。**移除这些游戏会导致其无法启动**。开机时通过 `modavd.gate.on.<包名>=1` 与 `modavd.gate.managed=1` 下发至执行桥。
-- **`ndk_fast_sigsegv`**：默认含 `com.hypergryph.arknights` 与 `com.hypergryph.arknights.bilibili`（B 服未单独实测）。关闭 `accurate-sigsegv` 可显著提升 NEON/浮点密集代码性能（实测明日方舟主页加载快约 8%、游戏 CPU 降约 15%），但依赖 SIGSEGV 恢复执行的程序会卡死。通过 `modavd.ndk.nosigsegv.<包名>=1` 下发。
-- **`ndk_direct_chain`**：默认含 `com.hypergryph.arknights` 与 `com.hypergryph.arknights.bilibili`。让 `ndk_translation 0.2.3` 优化块间直接跳转以降低每帧 CPU（明日方舟主界面约降 11–12%）。通过 `modavd.chain=1`、`modavd.chain.stage=3`、`modavd.chain.target=<逗号名单>` 下发（单个属性值上限 91 字节；总开关在 zygote 启动时读取）。
+- **`bridge_games`**：新引擎默认只有明日方舟官服 `com.hypergryph.arknights`。经典引擎默认含阴阳师 7 个渠道包（`com.netease.onmyoji`、`com.netease.onmyoji.wyzymnqsd_cps`、`com.netease.onmyoji.bili`、`com.netease.onmyoji.huawei`、`com.netease.onmyoji.nearme.gamecenter`、`com.netease.onmyoji.vivo`、`com.tencent.tmgp.yys.zqb`）和如鸢国服 `com.lingxigames.yuan.cn`。**在经典引擎上移除这些游戏会导致其无法启动**。经典引擎开机时通过 `modavd.gate.on.<包名>=1` 与 `modavd.gate.managed=1` 下发至执行桥。
+- **`ndk_fast_sigsegv`**：新引擎默认为空，经典引擎默认含 `com.hypergryph.arknights` 与 `com.hypergryph.arknights.bilibili`（B 服未单独实测）。关闭 `accurate-sigsegv` 可显著提升 NEON/浮点密集代码性能（实测明日方舟主页加载快约 8%、游戏 CPU 降约 15%），但依赖 SIGSEGV 恢复执行的程序会卡死。经典引擎通过 `modavd.ndk.nosigsegv.<包名>=1` 下发。
+- **`ndk_direct_chain`**：新引擎默认为空，经典引擎默认含 `com.hypergryph.arknights` 与 `com.hypergryph.arknights.bilibili`。让 `ndk_translation 0.2.3` 优化块间直接跳转以降低每帧 CPU（明日方舟主界面约降 11–12%）。经典引擎通过 `modavd.chain=1`、`modavd.chain.stage=3`、`modavd.chain.target=<逗号名单>` 下发（单个属性值上限 91 字节；总开关在 zygote 启动时读取）。
+
+新引擎把三份名单写进启动参数 `androidboot.modavd.bridge.*`，每份最长 1024 字节。
 
 ### HTTPS 联网探测地址（`captive_portal_https_url`）
 

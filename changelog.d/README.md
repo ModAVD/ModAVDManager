@@ -1,6 +1,6 @@
 # 更新说明 / Release note lines
 
-用户看得见的改动，在同一个 PR 里往这个文件夹加一个文件，写两行给用户看的话：第一行中文，第二行英文。ModAVD 发版时，工具把这个仓库上一版以后新加的文件汇总进 ModAVD 的发版公告：中文进分隔行以上的「更新内容」（同步到 Mirror 酱、在 AUTO-MAS 里显示），英文进分隔行以下、只在 GitHub 上显示的「What's new」，并在行尾补上这个 PR 的编号。不加文件的 PR 不会出现在公告里。
+用户看得见的改动，在同一个 PR 里往这个文件夹加一个文件，写两行给用户看的话：第一行中文，第二行英文。ModAVD 发版时，工具把这个仓库上一版以后新加的文件汇总进 ModAVD 的发版公告：中文进分隔行以上的「组件更新」（同步到 Mirror 酱、在 AUTO-MAS 里显示），英文进分隔行以下、只在 GitHub 上显示的「Component updates」，并在行尾补上这个 PR 的编号。不加文件的 PR 不会出现在公告里。
 
 - **文件名**：`<名字>.<类型>.md`。名字用小写字母、数字、`-`、`_`，起一个不会和别的改动重复的（比如 issue 号加几个词：`210-resize-crash.fix.md`）。
 - **类型**：`feat` 新增，`fix` 修复，`change` 变更，`remove` 移除。
@@ -19,11 +19,11 @@
 Starting no longer hangs after raising the resolution
 ```
 
-这个仓库的 CI 不查这个文件夹，发版汇总时才查；格式不对会在那时一次全报出来。汇总的工具和完整的说明在 ModAVD 仓库：[changelog.d/README.md](https://github.com/ModAVD/ModAVD/blob/main/changelog.d/README.md)、[tools/pubrel/README.md](https://github.com/ModAVD/ModAVD/blob/main/tools/pubrel/README.md)。
+CI 的 `shared-scripts` 作业在每个 PR 里检查这个文件夹，格式不对会直接报错。汇总的工具和完整的说明在 ModAVD 仓库：[changelog.d/README.md](https://github.com/ModAVD/ModAVD/blob/main/changelog.d/README.md)、[tools/pubrel/README.md](https://github.com/ModAVD/ModAVD/blob/main/tools/pubrel/README.md)。
 
 ---
 
-A change that users can see adds one file here, in the same pull request, with two lines written for users: Chinese first, then English. When ModAVD is released, its tools collect the files this repository gained since the previous release into the ModAVD release notes: the Chinese lines go into 更新内容 above the separator line (synced to MirrorChyan and shown in AUTO-MAS), the English lines into "What's new" below it, which only GitHub shows; the pull request number is appended to each. A pull request without a file is not announced.
+A change that users can see adds one file here, in the same pull request, with two lines written for users: Chinese first, then English. When ModAVD is released, its tools collect the files this repository gained since the previous release into the ModAVD release notes: the Chinese lines go into 组件更新 above the separator line (synced to MirrorChyan and shown in AUTO-MAS), the English lines into "Component updates" below it, which only GitHub shows; the pull request number is appended to each. A pull request without a file is not announced.
 
 - **Name**: `<name>.<type>.md`, the name in lowercase letters, digits, `-`, `_`, and unique (for example the issue number and a few words: `210-resize-crash.fix.md`).
 - **Type**: `feat` (新增), `fix` (修复), `change` (变更), `remove` (移除).
@@ -42,4 +42,4 @@ Example `210-resize-crash.fix.md`:
 Starting no longer hangs after raising the resolution
 ```
 
-The CI of this repository does not check this folder; the files are checked when they are collected at release time, and every problem is reported then. The collecting tools and the full description are in the ModAVD repository: [changelog.d/README.md](https://github.com/ModAVD/ModAVD/blob/main/changelog.d/README.md), [tools/pubrel/README.en.md](https://github.com/ModAVD/ModAVD/blob/main/tools/pubrel/README.en.md).
+The `shared-scripts` CI job checks this folder in every pull request and fails on a wrong format. The collecting tools and the full description are in the ModAVD repository: [changelog.d/README.md](https://github.com/ModAVD/ModAVD/blob/main/changelog.d/README.md), [tools/pubrel/README.en.md](https://github.com/ModAVD/ModAVD/blob/main/tools/pubrel/README.en.md).

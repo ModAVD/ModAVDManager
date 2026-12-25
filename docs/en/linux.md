@@ -110,7 +110,7 @@ A target above 60 Hz, such as `set 0 --fps 144`, sets both the minimum and peak 
 
 With the instance off, set `hw.gpu.mode=host` (default) or `hw.gpu.mode=software` in its `config.ini`. Both windowed and headless launches use this setting. Run `info 0` after a cold boot to check the detected renderer.
 
-See [game sessions](../posix-game-sessions.en.md) for launching a game and waiting for it to exit with `modavd play`.
+See the [CLI reference](cli.md#play) for launching a game and waiting for it to exit with `modavd play`.
 
 ## Device profiles and ARM64 translation
 

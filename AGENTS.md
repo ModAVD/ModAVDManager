@@ -11,12 +11,12 @@
 - 根目录的 `main.go` 是命令行和 MCP 服务 `modavd.exe` 的入口，`cmd/modavd-gui/` 是图形管理器 `ModAVD.exe` 的入口，`cmd/modavd-proxyd/` 是装进实例里的按应用代理（客体一侧，Linux）。`internal/` 是它们的实现。
 - 新增、移动或审查 `internal/emu` 代码和测试时，按[模拟器目录维护流程](.AGENT/skills/maintain-emu-layout/SKILL.md)选择功能包，核对根包职责、索引与依赖。
 - `build.ps1` 负责构建（输出 `out\tools\modavd.exe`、`out\ModAVD.exe`），`release/` 保留旧版的发布说明和校验和（新版本由 CI 生成），`changelog.d/` 保存发版条目（见 `changelog.d/README.md`），`scripts/` 放页面脚本的 Node 测试、仓库检查和测量脚本。
-- Wails v3 单独升级，不并入每月的 Go 模块依赖更新；升级后按 Windows 窗口核对清单重新验证。
+- Wails v3 单独升级，不并入每月的 Go 模块依赖更新；升级后按[升级 Wails 后核对](docs/zh/development.md#升级-wails-后核对)重新验证。
 
 ## 测试
 
 - 改 Go 代码至少运行 `go vet ./...` 和 `go test ./...`，`gofmt -l .` 不能有输出。再分别设 `GOOS=darwin GOARCH=arm64`、`GOOS=linux GOARCH=amd64` 跑 `go vet ./...`；设了 `GOOS` 只跑 `go vet`，不跑 `go test`。
-- CI（`.github/workflows/ci.yml`）在 Windows 上还会跑 `scripts/` 里的一部分 Node 测试、`build.ps1`、隐私扫描和 Python 脚本测试，在 macOS、Ubuntu 上跑 `go vet`、`go test`。改了 `internal/ui/web/` 的页面脚本，就在本地跑对应的 `node --test scripts/test_*.mjs`。
+- CI（`.github/workflows/ci.yml`）在 Windows 上还会跑 `scripts/` 里的一部分 Node 测试、`build.ps1`、隐私扫描和 Python 脚本测试，在 macOS、Ubuntu 上跑 `go vet`、`go test`。改了 `internal/ui/web/` 的页面脚本，就在本地跑对应的 `node --experimental-vm-modules --test scripts/test_*.mjs`。
 - Windows GUI、更新、签名和问题包路径的改动要在 PR 里写清实际运行过的检查。
 
 ## 做事

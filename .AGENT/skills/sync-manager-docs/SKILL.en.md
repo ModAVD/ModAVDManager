@@ -21,7 +21,8 @@ Find the relevant topics in the [Chinese index](../../../docs/zh/README.md) and 
 | Windows, menus, imports, diagnostics | `manager.md` |
 | Instance settings, defaults, when changes take effect | `instances.md`; manual `modavd.toml` settings, environment variables, ports and tuning belong in `advanced.md` |
 | Downloads, verification, components, updates and recovery | `maintenance.md`; check `docs/component-release.en.md` for release procedures |
-| Linux setup, dependencies, display and runtime limits | `linux.md`; also check `docs/posix-game-sessions.en.md` for game sessions |
+| Linux setup, dependencies, display and runtime limits | `linux.md`; also check `play` in `cli.md` for game sessions |
+| macOS workspace, local startup and the separate window | `macos.md` |
 | Code layout, builds, tests and CI | `development.md` |
 
 - Keep matching files in `docs/zh/` and `docs/en/` aligned section by section. Maintain existing `X.md` / `X.en.md` pairs at the root and elsewhere. When adding or moving pages, update both indexes, language switches, back links and incoming references.

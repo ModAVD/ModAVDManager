@@ -7,10 +7,7 @@
 - Check the [manager Release](https://github.com/ModAVD/ModAVDManager/releases) for available assets. Windows x64 is required; macOS ARM64 and experimental Linux x64 are built independently and only ship when verified. A manager ZIP is not a full emulator package.
 - On Windows choose `ModAVDManager-<M>-win-x64.zip`. Compare `Get-FileHash <ZIP-path> -Algorithm SHA256` with `SHA256SUMS.txt` from that release. After extraction, `modavd-manager.json` identifies manager version M and the file hashes; the executables are `ModAVD.exe` and `tools\modavd.exe`.
 - Extract the standalone download into its own folder. Select an existing root with `--root` or `MODAVD_ROOT`; do not overwrite the package files. The macOS component is ad-hoc signed for integrity, without Developer ID signing or notarization.
-- A manager release does not change an installed root. On supported hosts, updates install only full packages from the main project. Replacing just the manager cannot satisfy a minimum package prerequisite. Windows and Mac configuration and problem reports identify both the installed package and the running manager.
-- See [manager component releases](../component-release.en.md) to reproduce and verify the platform assets from a tag. The source baseline is a development default, not proof of a release. Release builds inject the tag version into disposable source snapshots and regenerate Windows resources there.
-
-- **Updates**: Standalone packages do not update themselves; download and replace them manually. Bundled copies update alongside [ModAVD updates](#updating-modavd).
+- The standalone package is for trying a version. It does not change an existing root folder and does not update itself; download a new version and replace it by hand. A full package [update](#updating-modavd) brings its own matching manager.
 
 ## Updating ModAVD
 
@@ -51,17 +48,9 @@ With `--json`, stderr progress events add a `progress` object:
 
 `stage` is `checking` (`check` only), `downloading`, `extracting`, `verifying` or `installing`. `downloading` emits real progress immediately (~every 2 s, guaranteed final line); other stages emit one starting line with `percent: -1`. `--quiet` suppresses info-level progress.
 
-### macOS offline updates
+### macOS
 
-Native Apple Silicon builds have no compatible remote release asset yet (remote checks return `update_unavailable`), but support local signed package transactions:
-
-```sh
-./modavd update prepare --package /path/update.zip --sha256 <64-char-digest-from-trusted-source>
-./modavd update install
-./modavd update recover
-```
-
-Packages must satisfy the [macOS update contract](../../internal/update/MACOS.en.md), checking ARM64 Mach-O, code signature integrity, modes and symlinks with at least `20 GiB` free space kept. Signature checks do not prove publisher identity; obtain the SHA-256 independently.
+There is no full macOS package to update. See the [macOS guide](macos.md#updates).
 
 ## Fetching the Google components
 

@@ -16,15 +16,17 @@
 
 ### 主要内部包（`internal/`）
 
-| 分层 | 包 | 职责 |
+| 分层 | 从这里看起 | 职责 |
 | --- | --- | --- |
-| 根目录与实例模型 | `root`、`avd`、`engine`、`jsonord` | 根目录布局、`mas-avd.json`、端口与平台定义、引擎规格（`classic`/`next`）、实例文件增删改与保序 JSON 读写（逐字节兼容 AUTO-MAS）。 |
-| 运行时与控制 | `emu`、`adb`、`errs`、`buildinfo`、`logx` | 开关机、状态机、调优、执行桥、磁盘管理、错误码与退出码、隐藏子命令路由、版本与协议号（当前 `Protocol = 2`）。 |
-| 平台抽象 | `win`、`macos`、`linux`、`host`、`posix`、`uiwindow` | 进程、端口、文件锁、脱离进程树启动、托盘、Wails/GTK 原生窗口子进程、DPAPI/Keychain 加密等平台实现。 |
-| 客体补丁与脚本 | `guest`、`vkfix`、`ndkfix`、`hmfix`、`guestpatch`、`apk`、`regional` | 客体脚本（`internal/guest/scripts/*.sh` 须与 AUTO-MAS `res/avd/guest/` 同步）、Vulkan/ARM/图形库补丁、输入法与区域助手。 |
-| 功能与扩展 | `appproxy`、`bosskey`、`bootscreen`、`diagnostics`、`gamesource`、`instsettings`、`kernelsu`、`keymap`、`playstore`、`theme`、`usage`、`windowrec` | 按应用代理、老板键、开机遮罩、诊断保留规则、模拟器导入、`modavd.toml` 解析、KernelSU、按键方案、Play 商店、主题、用量统计。 |
-| 网络与维护 | `download`、`components`、`update`、`report` | 分片/断点续传下载器、Google 组件与商店/KernelSU 管理、ModAVD 整包更新与交接、配置摘要与问题包收集。 |
-| 接口与工具 | `cli`、`mcp`、`ui`、`i18n`、`tools`、`testutil` | CLI 调度、MCP 双协议服务、HTTP API 与嵌入式前端（`internal/ui/web/`）、国际化翻译表、打包工具（`mkzip`）。 |
+| 根目录与实例模型 | `root`、`avd`、`engine` | 根目录布局、`mas-avd.json`、端口与平台定义、引擎规格（`classic`/`next`）、实例文件增删改（逐字节兼容 AUTO-MAS）。 |
+| 运行时与控制 | `emu`、`adb`、`errs` | 开关机、状态机、调优、磁盘管理、错误码与退出码。版本与协议号在 `buildinfo`。 |
+| 平台抽象 | `host`、`uiwindow` | 进程、端口、文件锁、脱离进程树启动、加密等。各平台的实现在 `win`、`macos`、`linux`、`posix`；`uiwindow` 是 Wails 窗口子进程。 |
+| 客体补丁与脚本 | `guest`、`guestpatch` | 客体脚本（`internal/guest/scripts/*.sh` 须与 AUTO-MAS `res/avd/guest/` 同步）和客体库补丁。 |
+| 功能与扩展 | `instsettings`、`keymap`、`gamesource`、`phone` | `modavd.toml` 解析、按键方案、模拟器导入来源、手机访问。其他功能各有一个同名的包。 |
+| 网络与维护 | `download`、`components`、`update`、`report` | 分片/断点续传下载、Google 组件、整包更新与交接、配置摘要与问题包。 |
+| 接口 | `cli`、`mcp`、`ui`、`i18n` | CLI 调度、MCP 服务、HTTP API 与嵌入式前端（`internal/ui/web/`）、翻译表。 |
+
+其余的包用 `go doc ./internal/<包名>` 看包注释。
 
 维护 `internal/emu` 时，先查[功能包索引](../../internal/emu/README.md)和[根包入口](../../internal/emu/ROOT_FILES.md)。可独立验证的行为和测试放在对应功能包，Manager 负责实例、锁和跨包调用。新增或移动文件后按[目录维护流程](../../.AGENT/skills/maintain-emu-layout/SKILL.md)核对索引和依赖。
 
@@ -45,7 +47,7 @@ pwsh -NoProfile -File build.ps1 -Out <目录> -Go <go1.26.5 的 go.exe>
 - **符号与版本资源**：宿主 exe 不加 `-s -w`（降低杀毒误报），图标、清单与版本信息来自已提交的 `rsrc_windows_amd64.syso`（根目录与 `cmd/modavd-gui/` 各一份）。修改 `internal/buildinfo` 版本号、图标或清单后，须执行 `go generate ./cmd/modavd-gui` 并提交两份 `.syso`。
 - **行尾规范**：`.gitattributes` 强制文本文件使用 LF，确保 `go:embed` 字节一致。
 - **核心依赖**：`github.com/pelletier/go-toml/v2`、`github.com/wailsapp/wails/v3`、`golang.org/x/sys`（见 `go.mod` / `go.sum`）。Wails v3 单独升级，不并入月度常规依赖更新。
-- **管理器发版**：开发基线不是正式发布版本。发版时只在临时副本写入 tag 版本并重建 Windows 资源，见[管理器组件发版](../component-release.md)。
+- **管理器发版**：发版时只在临时副本写入 tag 版本并重建 Windows 资源，见[管理器组件发版](../component-release.md)。
 
 ### Linux x64（`build.sh`）
 
@@ -80,8 +82,7 @@ GOOS=linux GOARCH=amd64 go vet ./...
 修改 `internal/ui/web/` 或手机页面 `internal/ui/phone/web/` 的脚本后，请在本地运行对应的 Node 测试：
 
 ```sh
-node --test scripts/test_*.mjs
-# 使用 ES 模块加载器的测试需加 --experimental-vm-modules
+node --experimental-vm-modules --test scripts/test_*.mjs
 ```
 
 ### 可选测试环境变量
@@ -93,18 +94,36 @@ node --test scripts/test_*.mjs
 | `MODAVD_TEST_TMP` | 指定测试临时目录（按包分子目录）。 |
 | `MODAVD_TEST_PYTHON` | 用于 AUTO-MAS 逐字节对照测试的 Python 3（默认取 `PATH`）。 |
 | `MODAVD_TEST_IME_APK_DIR` | 包含 `modavd-ime.apk`、`modavd-ime-testapp.apk` 的目录。 |
+| `MODAVD_TEST_QEMU_IMG` | 实例备份往返测试使用的 `qemu-img`，同目录下须有 `qemu-io`（默认取 `PATH`）。 |
 | `MODAVD_TEST_LIVE` | 设 `1` 才运行接触本机运行中模拟器/ADB 的测试（日常勿设）。 |
 | `MODAVD_TEST_METADATA` / `MODAVD_TEST_SDK` | 指向测试用 `mas-avd.json` / 含 `adb` 的 SDK 目录。 |
 | `MODAVD_TEST_VKLIBS` / `MODAVD_TEST_NDKLIBS` / `MODAVD_TEST_HMLIBS` | 分别用于 Vulkan、ARM 转译层、图形库补丁的逐字节对照测试。 |
 
-### CI 流水线
+### CI
 
-[.github/workflows/ci.yml](../../.github/workflows/ci.yml) 在 PR、合并队列、`release/**` 推送及手动触发时运行（仅改 `*.md` 与 `changelog.d/` 时跳过 Go/Node 步骤，但保留仓库检查）：
+除了上面的基础检查，提交前再跑：
 
-- **`windows-2025`**：`scripts/privacy.py` 隐私扫描、`scripts/test_measure_trim.py`、Node 前端测试、`gofmt`、`go test ./internal/i18n ./cmd/modavd-gui`、`go vet`、`scripts/ci-gotest.ps1`（仅 `scripts/ci-retry-allowlist.txt` 内失败可重跑放行）、`build.ps1`。
-- **`ubuntu-24.04`**：`go vet`（含 `GOOS=darwin GOARCH=arm64` 交叉检查）、`go test`（`MODAVD_REQUIRE_INSTALLERX_SH=1`）。
-- **`macos-15`**：原生 `go vet` 和 `go test`。PR 在 [release.yml](../../.github/workflows/release.yml) 中与预演共用 runner；分支推送和手动触发由 `ci.yml` 执行，合并队列跳过。
-- **其他独立任务**：`shared-scripts`（校验 `changelog.d` 片段及 `scripts/privacy.py` 与主仓库逐字节一致）、`create-cancel`、`zizmor`（Workflow 安全审计）。
+```sh
+python -B -I -X utf8 scripts/privacy.py .
+```
+
+改动包之间的引用时，按[引擎依赖检查](../../scripts/archcheck/README.md)跑 `archcheck`。CI 的完整步骤见 [ci.yml](../../.github/workflows/ci.yml)，PR 的 macOS 原生测试和三个平台的打包预演在 [release.yml](../../.github/workflows/release.yml)。只改 `*.md` 和 `changelog.d/` 的 PR 不跑 Go 和 Node 测试。
+
+### 升级 Wails 后核对
+
+Wails v3 单独开 PR 升级。升级后在 Windows 上运行构建出的 `ModAVD.exe`，逐项核对：
+
+- **WebView2 版本**：新版 Wails 要求的最低运行时版本变了，就改 `internal/ui/window.go` 的 `minimumWebView2Version`。运行时版本不够或设置了 `MODAVD_UI_WINDOW=edge` 时打开 Edge 应用窗口，没有 Edge 时打开默认浏览器。
+- **窗口类名**：管理器按 `WailsWebviewWindow` 查找自己的窗口。Wails 改了默认类名时，同步改 `wailsWindowClass`，并确认托盘能隐藏和唤回窗口。
+- **标题栏**：拖动、最小化、最大化、还原和关闭正常，最大化按钮的图标随状态变化。浅色、深色和跟随系统切换后，页面加载前的窗口背景也是对应的颜色。
+- **缩放**：在 100% 和 150% 缩放的屏幕之间移动窗口，文字清晰，按钮的点击位置准确。
+- **文件和链接**：导入和导出实例的文件选择框能打开，页面里的外部链接用默认浏览器打开。
+- **托盘**：关闭窗口后程序留在托盘。左键单击显示窗口，双击切换显示和隐藏，右键菜单的「打开管理器」和「退出」可用。
+- **老板键**：能隐藏和恢复实例窗口。从托盘退出后，被隐藏的实例窗口恢复显示。
+- **更新交接**：从「设置」更新整包后，旧窗口关闭，新管理器自动打开。
+- **退出**：结束管理器主进程后，窗口随之关闭，不残留 WebView2 进程。
+
+Linux 的 GTK 窗口也使用 Wails，`release.yml` 的 `linux` 作业会在 Xvfb 里打开它。
 
 ### 客体验收与助手重建
 
