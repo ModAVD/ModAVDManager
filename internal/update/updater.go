@@ -134,6 +134,7 @@ func (u *Updater) settings() Settings {
 // Status is the result of every update command (`modavd update --json`, the manager's settings). All fields are
 // always present.
 type Status struct {
+	linuxAsset             *release // validated Linux desktop download, never accepted from the UI
 	Root                   string   `json:"root"`
 	Updatable              bool     `json:"updatable"`
 	NotUpdatableReason     string   `json:"not_updatable_reason"`

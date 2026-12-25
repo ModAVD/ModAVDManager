@@ -4,7 +4,13 @@
 
 Linux x64 supports only the Android 17 Next engine (`next`). You can build and run the CLI (including MCP) and the desktop manager independently.
 
-Choose a [manager release](https://github.com/ModAVD/ModAVDManager/releases) with a `linux-x64.zip` attachment, verify it against the same release's `SHA256SUMS.txt` and unpack it. Start with `./modavd-gui --root <existing-root>`, or check the setup with `./modavd --root <existing-root> check`. The desktop executable also accepts `--browser`, but both modes need the GTK 3 and WebKitGTK 4.1 runtime libraries. Use the CLI if they are missing. The ZIP does not include the SDK, engine, image or Fishtank. A manual SDK has no package version: the home page does not substitute the SDK or Preview engine build, and Linux does not check for or install package updates.
+Choose a [manager release](https://github.com/ModAVD/ModAVDManager/releases) with a `linux-x64.zip` attachment, verify it against the same release's `SHA256SUMS.txt` and unpack it. Start with `./modavd-gui --root <existing-root>`, or check the setup with `./modavd --root <existing-root> check`. The desktop executable also accepts `--browser`, but both modes need the GTK 3 and WebKitGTK 4.1 runtime libraries. Use the CLI if they are missing. The ZIP does not include the SDK, engine, image or Fishtank. A manual SDK has no package version: the home page does not substitute the SDK or Preview engine build. A standalone manager can check GitHub for desktop bundles but cannot install them in place.
+
+## Updating the Linux desktop bundle
+
+Only `./modavd-gui` launched from a Linux x64 desktop bundle with a compatible manifest and `update.py` can update in place. Run as the non-root owner of the installation folder. Verify that `/usr/bin/python3` is Python 3.11 or newer and back up important data first.
+
+Open Settings to check GitHub for the latest stable bundle. Review the version, save your progress, select Update and confirm the instances to shut down. Only after downloading and verifying the package does the manager shut down the approved instances and exit. The installer replaces the programs, preserves the SDK, instances, logs and settings, and reopens the manager. If rollback fails, do not restart or retry. Keep `.modavd-update-*` and look for `RECOVERY-*.txt` in the installation folder.
 
 > [!WARNING]
 > **Keep existing instances when upgrading.** Shut them down with the previous manager and back up their data. Preview uses `userdata.img` and cannot directly boot older instances with `userdata-qemu.img` or its overlay. Create a new Next instance. The manager leaves old disks in place without converting or deleting them.

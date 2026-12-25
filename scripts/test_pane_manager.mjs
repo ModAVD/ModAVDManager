@@ -854,6 +854,28 @@ test('a new version: at once with nothing running, else after a question about t
   assert.deepEqual(posts().at(-1), ['/api/update/apply', { confirmed: [0, 1] }]);
 });
 
+test('Linux desktop only offers GitHub and confirms the displayed release', async () => {
+  await show(next(0, ON));
+  await openSettings({ ...NEWER, linux_desktop: true });
+  assert.equal(all('.radios button').length, 0);
+  assert.equal(one('input[type="password"]'), null);
+  await click(button('更新'));
+  S.update.latest_version = 'v0.59.0';
+  updatePane();
+  assert.equal(button('关机并更新'), undefined);
+  await click(button('更新'));
+  await click(button('关机并更新'));
+  assert.deepEqual(posts().at(-1), ['/api/update/apply', { confirmed: [0], version: 'v0.59.0' }]);
+});
+
+test('Linux without a desktop release does not claim the installed version is current', async () => {
+  await show(next(0));
+  await openSettings({ linux_desktop: true, current_version: '', can_install: false, updatable: false,
+    message: '暂无 Linux x64 整包发布', not_updatable_reason: '需要完整桌面包' });
+  assert.deepEqual(boxes(), [['idle', '暂无 Linux x64 整包发布', '当前版本 未知\n需要完整桌面包']]);
+  assert.equal(button('更新'), undefined);
+});
+
 test('the update did not go through: why, that nothing changed, and 重试', async () => {
   await show(next(0));
   await openSettings(NEWER);

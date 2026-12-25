@@ -14,6 +14,8 @@
 
 ## 更新 ModAVD
 
+Linux x64 桌面整包通过管理器更新，见 [Linux 更新说明](linux.md#更新-linux-桌面整包)。以下 `modavd update` 命令不适用于 Linux。
+
 `modavd update` 用于更新根目录里的完整 ModAVD 包（模拟器、组件、脚本以及 `ModAVD.exe`、`tools\modavd.exe`）。它与 AUTO-MAS 的一键更新共用 `<根>\.update\` 目录和状态文件，任意一侧中断均可由另一侧继续完成或回退。
 
 > [!IMPORTANT]

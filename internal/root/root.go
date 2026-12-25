@@ -1251,6 +1251,13 @@ func (r *Root) installedClassicVersion(build EmuBuild, haveBuild bool) (major, m
 			return 0, 0, 0, false // a copied package for another host does not identify a Linux distribution
 		}
 	}
+	// Linux desktop bundles update independently from the separately installed SDK.
+	if format, _ := o.Get("format").Str(); platform.Linux() && format == "modavd-linux-desktop-v1" {
+		if name, _ := o.Get("platform").Str(); name != platform.PackageSuffix {
+			return 0, 0, 0, false
+		}
+		build = EmuBuild{}
+	}
 	if major, minor, patch, ok := MatchingManifestVersion(o, build); ok {
 		return major, minor, patch, true
 	}

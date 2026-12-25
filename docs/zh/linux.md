@@ -4,7 +4,13 @@
 
 Linux x64 仅支持 Android 17 新引擎（`next`）。命令行（含 MCP 服务）和桌面管理器可以分别构建和运行。
 
-在[管理器 Releases](https://github.com/ModAVD/ModAVDManager/releases) 选择提供 `linux-x64.zip` 的版本，按同一 Release 的 `SHA256SUMS.txt` 核对后解压。用 `./modavd-gui --root <已有根目录>` 启动，或用 `./modavd --root <已有根目录> check` 检查环境。GTK 桌面版也接受 `--browser` 参数，但两种方式都需要 GTK 3 和 WebKitGTK 4.1 运行库；没有这些库可直接用 CLI。ZIP 不带 SDK、引擎、镜像或 Fishtank。手工准备的 SDK 没有整包版本，主页不会把 SDK 或 Preview 引擎号当作整包号，Linux 不检查或安装整包更新。
+在[管理器 Releases](https://github.com/ModAVD/ModAVDManager/releases) 选择提供 `linux-x64.zip` 的版本，按同一 Release 的 `SHA256SUMS.txt` 核对后解压。用 `./modavd-gui --root <已有根目录>` 启动，或用 `./modavd --root <已有根目录> check` 检查环境。GTK 桌面版也接受 `--browser` 参数，但两种方式都需要 GTK 3 和 WebKitGTK 4.1 运行库；没有这些库可直接用 CLI。ZIP 不带 SDK、引擎、镜像或 Fishtank。手工准备的 SDK 没有整包版本，主页不会把 SDK 或 Preview 引擎号当作整包号。独立管理器只能检查 GitHub 上的整包版本，不能原地安装。
+
+## 更新 Linux 桌面整包
+
+只有从带兼容清单和 `update.py` 的 Linux x64 桌面整包运行 `./modavd-gui` 才能原地更新。请用拥有安装目录的普通用户，确认 `/usr/bin/python3` 是 Python 3.11 或更高版本，先备份重要数据。
+
+打开「设置」查看 GitHub 上的最新正式整包。核对版本，保存实例中的进度后再点「更新」，确认需要关机的实例。下载和校验通过后，管理器才会关闭已确认的实例并退出。安装程序替换程序文件，保留 SDK、实例、日志和配置，然后重新打开管理器。若回滚未完成，请勿重启或再次更新，保留 `.modavd-update-*`，查看安装目录中的 `RECOVERY-*.txt`。
 
 > [!WARNING]
 > **升级前请保留旧实例。** 先用旧版管理器关机并备份。预览版使用 `userdata.img`，无法直接启动带 `userdata-qemu.img` 或其覆盖层的旧实例。请给 Next 新建实例，原有文件不会自动转换或删除。

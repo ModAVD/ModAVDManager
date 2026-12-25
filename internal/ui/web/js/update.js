@@ -69,7 +69,11 @@ async function run(request, action) {
 export const checkUpdate = () => run({ kind: 'check' }, () => api.post('/api/update/check').then(onUpdate));
 // confirmed: the running instances the user agreed to have shut down. One that was started since is not among them: the server
 // shuts down nothing then
-export const installUpdate = (confirmed) => (installable(S.update) ? run({ kind: 'install' }, () => startJob(api.post('/api/update/apply', { confirmed }))) : false);
+export function installUpdate(confirmed, version) {
+  if (!installable(S.update) || (S.update.linux_desktop && version !== S.update.latest_version)) return false;
+  const body = S.update.linux_desktop ? { confirmed, version } : { confirmed };
+  return run({ kind: 'install' }, () => startJob(api.post('/api/update/apply', body)));
+}
 // what the source before, or without this credential, has answered says nothing any more: it is asked again
 async function save(body, source) {
   const done = await run({ kind: 'settings', source }, () => api.post('/api/update/settings', body).then(onUpdate));
@@ -80,7 +84,8 @@ export const setSource = (source) => save({ source }, source);
 // the credential of the source that is chosen; empty: cleared
 export const setKey = (value) => save({ [sourceNow().mirror ? 'cdk' : 'github_token']: value });
 
-const installable = (v) => !!(v?.can_install && v.updatable && !v.updater_upgrade_required && (v.update_available || v.prepared_update));
+const installable = (v) => !!(v?.can_install && v.updatable && !v.updater_upgrade_required && (v.update_available || v.prepared_update)
+  && (!v.linux_desktop || v.latest_version));
 
 // ---- what the page shows
 // the source: {source, mirror, set: a credential is saved, tail: its last four characters, error: saving was refused}
@@ -114,7 +119,8 @@ export function updateNow() {
   const failed = refused?.kind === 'install' ? refused.error : last?.error || handoff;
   if (failed) return { ...now, is: 'fail', error: failed, can: installable(v) };
   if (v.updater_upgrade_required) return { ...now, is: 'min', min: ver(v.required_updater), advice: v.advice || '' };
-  const why = !v.can_install ? T.upd.cannot : v.not_updatable_reason || '';
+  const why = !v.can_install && !v.linux_desktop ? T.upd.cannot : v.not_updatable_reason || '';
+  if (v.linux_desktop && v.checked && !v.latest_version) return { ...now, is: 'empty', message: v.message, why };
   if (now.latest && (v.update_available || v.prepared_update)) return { ...now, is: 'has', size: v.latest_size || 0, can: installable(v), why };
   return { ...now, is: 'new', checked: !!v.checked, done: handoffResult?.ok && handoffResult.updated ? ver(handoffResult.version) : '', why };
 }

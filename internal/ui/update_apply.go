@@ -91,8 +91,12 @@ func (s *server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	// whatever runs when the download is done is stopped, as before.
 	var body struct {
 		Confirmed *[]int `json:"confirmed"`
+		Version   string `json:"version"`
 	}
 	if !decode(w, r, &body) {
+		return
+	}
+	if s.applyLinuxDesktop(w, body.Confirmed, body.Version) {
 		return
 	}
 	if err := s.applyReady(); err != nil {

@@ -13,6 +13,8 @@
   "缺少 enabled": "enabled is missing",
   "保存使用统计设置失败: %v": "Could not save the usage count setting: %v",
   "使用统计: %t": null,
+  "请等其他任务完成，重新确认要关的实例后再下载更新": "Wait for other tasks to finish, then confirm which instances to shut down and download the update again",
+  "请重新检查 Linux 更新并确认要安装的版本": "Check for Linux updates again and confirm the version to install",
   "来源实例的方案已变化，请重新选择": "The source profiles have changed. Select the profile again.",
   "请重新确认导出范围": "Confirm the export selection again",
   "修改应用 root 设置": "Change root access for apps",

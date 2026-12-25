@@ -244,6 +244,9 @@ func run(args []string) (code int) {
 	}
 	opt.Start = a.start
 	opt.Reopen = reopenArgs(r, a.port, a.noWindow, a.dev, log)
+	if opt.Reopen != nil && a.browser && browserFile {
+		opt.Reopen.Args = append(opt.Reopen.Args, "--browser")
+	}
 	err = ui.Run(ctx, opt)
 	if readyErr != nil {
 		err = readyErr

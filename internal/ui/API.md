@@ -243,11 +243,11 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/create-batches/{id}/cancel` | | 200 `CreateBatch`，取消该批未完成的任务 |
 | GET | `/api/events` | | `text/event-stream`，见下 |
 | GET | `/api/update` | | `UpdateView`，见下（不联网） |
-| POST | `/api/update/check` | `{}` | `UpdateView`：按设置的更新源查最新版本（不带 CDK）；检查进行中回 409 `busy` |
-| POST | `/api/update/settings` | `{source?: "github"\|"mirrorchyan", cdk?: string, github_token?: string}` | `UpdateView`；凭据为空字符串时清除。CDK 和 token 加密保存，返回值只包含是否已保存和末四位 |
+| POST | `/api/update/check` | `{}` | `UpdateView`，按设置的更新源查最新版本（不带 CDK），Linux x64 固定用 GitHub。检查进行中回 409 `busy` |
+| POST | `/api/update/settings` | `{source?: "github"\|"mirrorchyan", cdk?: string, github_token?: string}` | `UpdateView`；凭据为空字符串时清除。CDK 和 token 加密保存，返回值只包含是否已保存和末四位。Linux x64 返回 422 `unsupported` |
 | POST | `/api/update/handoff/take` | `{id}` | 200 本次交接的 `HandoffResult`，全管理器只领取一次；已领走或 ID 不匹配是 `null` |
 | POST | `/api/update/handoff/receive` | `{id}` | 200 `{received}`，供重开启动把本次交接结果转交给已运行的管理器 |
-| POST | `/api/update/apply` | `{confirmed?}` | 202 `Job`（`kind` 是 `update`，根任务，`index` 为 `-1`）：更新这个根目录，见下「更新」；结果是 `{handoff, version, stopped, message}` |
+| POST | `/api/update/apply` | Linux x64 用 `{confirmed, version}`，Windows 用 `{confirmed?}` | 202 `Job`（`kind` 是 `update`，根任务，`index` 为 `-1`），见下「更新」。结果是 `{handoff, version, stopped, message}` |
 
 本机 `modavd` 浏览或导入结果可能带 `skipped_dirs`：源端 ADB 无权读取的资源目录，路径相对于 `/sdcard/Android`。浏览时这是普通权限读不了的目录，不计入 `resource_bytes`；导入时会改用游戏自己的身份再读一次，仍读不了的才不复制。导入结果里的 `skipped_dirs` 才是实际跳过的目录；其余内容搬完时显示部分导入，并列出这些目录，不算导入失败。
 
@@ -490,7 +490,16 @@ Apple Silicon macOS 的 Android 17 Google Play ARM64 镜像已含商店。`PlayS
 
 ### 更新 `UpdateView`
 
-`update.Status` 的全部字段（和 `modavd update --json` 的 `data` 相同：`root`、`updatable`、`not_updatable_reason`、`current_version`、`current_build`、`source`、`cdk_set`、`github_token_set`、`checked`、`check_error`、`latest_version`、`latest_source`、`latest_size`（最新版整包的字节数，不知道时为 0）、`update_available`、`required_automas`、`required_updater`、`updater_upgrade_required`（可选，存在新版但必须先升级更新器；不改变 update_available 的含义）、`next_only`、`release_url`、`phase`、`prepared_version`、`last_result`、`recovered`、`updated`、`message`、`advice`（可选，更新器需先升级时的操作说明）、`notices`），加上 `cdk_tail`、`github_token_tail`（已保存凭据的末四位，供用户辨认；没有或不足 12 个字符时为 `""`，命令行不输出）、`checking`、`checked_at`（RFC 3339，本次启动后没查过是 `""`）、`error`（上次检查的错误对象，没有是 `null`）、`can_install`（可以试 `POST /api/update/apply`：管理器知道怎么重新打开自己）、`prepared_update`（已有比当前版本新的暂存包）、`install_by_cli`（`can_install` 的反面：只能用命令行装）、`handoff`（上次点「更新」交给命令行以后命令行留下的结果 `{id, at, ok, updated, version, message, error: {code, message, advice} | null}`；没有收到本次交接 ID、结果已被任一窗口领取、或者结果超过 30 分钟，是 `null`）。
+`update.Status` 的全部字段（`root`、`updatable`、`not_updatable_reason`、`current_version`、`current_build`、`source`、`cdk_set`、`github_token_set`、`checked`、`check_error`、`latest_version`、`latest_source`、`latest_size`（最新版整包的字节数，不知道时为 0）、`update_available`、`required_automas`、`required_updater`、`updater_upgrade_required`（可选，存在新版但必须先升级更新器；不改变 update_available 的含义）、`next_only`、`release_url`、`phase`、`prepared_version`、`last_result`、`recovered`、`updated`、`message`、`advice`（可选，更新器需先升级时的操作说明）、`notices`），加上 `cdk_tail`、`github_token_tail`（已保存凭据的末四位，供用户辨认；没有或不足 12 个字符时为 `""`，命令行不输出）、`checking`、`checked_at`（RFC 3339，本次启动后没查过是 `""`）、`error`（上次检查的错误对象，没有是 `null`）、`can_install`（可以试 `POST /api/update/apply`：管理器知道怎么重新打开自己）、`prepared_update`（已有比当前版本新的暂存包）、`install_by_cli`（提示用户通过 CLI 安装）、`linux_desktop`（仅 Linux x64 返回 `true`，其他平台省略）、`handoff`（安装程序在管理器重启时传回的结果 `{id, at, ok, updated, version, message, error: {code, message, advice} | null}`；没有收到本次交接 ID、结果已被任一窗口领取、或者结果超过 30 分钟，是 `null`）。
+
+#### Linux x64
+
+- `linux_desktop: true` 也可能来自独立的管理器。`current_version` 是本地整包版本，未知时为 `""`。只有从完整桌面包根目录启动 `modavd-gui`、清单和 `update.py` 校验通过、运行用户为拥有该目录的普通用户且 `/usr/bin/python3` 为 Python 3.11 或更高版本时，`updatable` 和 `can_install` 才为 `true`。否则界面显示 `not_updatable_reason`，仍可检查更新。`install_by_cli` 和 `prepared_update` 均为 `false`。
+- `POST /api/update/check` 从 `ModAVD/ModAVD` 最近 30 条 GitHub 发布记录中查找带 `ModAVD-X.Y.Z-linux-x64.tar.gz` 的最高正式版本 `vX.Y.Z`，排除草稿和预发布。没有匹配项时 `checked: true`，`latest_version` 为空。检查失败会清除上次候选版本，错误见 `error`。本机版本未知时也可能有 `update_available: true`，安装入口还需检查 `can_install`。
+- `POST /api/update/apply` 必须同时提交用户确认关机的实例编号数组和所见的 `latest_version`，例如 `{"confirmed":[0,2],"version":"v1.2.3"}`。无运行实例时传 `"confirmed":[]`。若缺少字段、正在检查、没有可安装的新版或版本已变化，返回 422 `not_ready`，需重新检查和确认。
+- 更新任务下载并核对大小、SHA-256 和包内文件，再检查任务和运行中的实例。若有用户未确认的实例在运行，任务中止，一台也不关。`handoff: true` 表示安装程序已接手，最终结果在管理器退出并重新打开后可用。安装程序将结果写入 `.update/manager-results/<id>.json`。客户端看到 `handoff.id` 时先用 `POST /api/update/handoff/take` 领取，只有收到非 `null` 结果的窗口才显示通知。
+
+#### Windows 和 macOS
 
 - `last_update_failure` 为管理器发起的更新最近一次失败的详情 `{code, message, advice}`，重新打开管理器仍可查询。成功交接、已安装版本变化或有更新的 `last_result` 后返回 `null`。
 - 打开设置页时检查一次更新；更改更新源，保存或清除 CDK、token 以后页面再检查一次；也可手动点「检查更新」。GitHub token 用于 GitHub 的版本查询和附件下载。

@@ -14,6 +14,8 @@
 
 ## Updating ModAVD
 
+Linux x64 desktop bundles update through the manager. See [Linux desktop updates](linux.md#updating-the-linux-desktop-bundle). The `modavd update` commands below do not apply to Linux.
+
 `modavd update` updates the full ModAVD package in a root folder (emulator, components, scripts, `ModAVD.exe` and `tools\modavd.exe`). It shares `<root>\.update\` and state files with AUTO-MAS's one-click updater, so an interrupted update on either side can be resumed or rolled back by the other.
 
 > [!IMPORTANT]

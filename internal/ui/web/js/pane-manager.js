@@ -45,9 +45,9 @@ function updatePart() {
   const task = taskRow();
   const go = btn('btn btn-primary is-wide is-lead', [icon('download'), T.upd.title], () => start());
   const ask = question(() => leave(), () => {
-    const list = asked;
+    const { list, version } = asked;
     leave();
-    void installUpdate(list);
+    void installUpdate(list, version);
   });
   const warning = h('p', { class: 'tip', hidden: true });
 
@@ -65,15 +65,18 @@ function updatePart() {
   const keyName = h('span');
   const kept = h('div', { class: 'line' }, h('span', { class: 'line-name' }, keyName), tail, clear);
   const bad = h('p', { class: 'tip is-bad', role: 'alert', hidden: true });
-  const el = section(T.upd.title, state.el, task.el, go, ask.el, warning, line(T.upd.src, source.el).el, kept, typing, bad);
+  const choice = line(T.upd.src, source.el).el;
+  const github = line(T.upd.src, h('span', { text: 'GitHub' })).el;
+  const el = section(T.upd.title, state.el, task.el, go, ask.el, warning, choice, github, kept, typing, bad);
   let now = {};
   let was = '';
 
   function start() {
     if (updateBusy()) return;
     const running = (S.list?.instances || []).filter((x) => x.running).map((x) => x.index);
-    if (!running.length) return void installUpdate(running);
-    asked = running;
+    const version = S.update.linux_desktop ? S.update.latest_version : null;
+    if (!running.length) return void installUpdate(running, version);
+    asked = { list: running, version };
     update();
   }
   function leave() {
@@ -105,9 +108,10 @@ function updatePart() {
     },
     set() {
       now = updateNow();
-      if (asked && !now.can) asked = null;
+      const linux = S.update?.linux_desktop === true;
+      if (asked && (!now.can || asked.version !== (linux ? S.update.latest_version : null))) asked = null;
       const src = sourceNow();
-      const cur = now.cur ? T.upd.cur(now.cur) : '';
+      const cur = now.cur || linux ? T.upd.cur(now.cur || T.info.unknown) : '';
       const text = (...x) => x.filter(Boolean).join('\n');
       const box = {
         check: () => ({ tone: 'idle', title: T.upd.checking, text: cur }),
@@ -116,14 +120,15 @@ function updatePart() {
         bad: () => ({ tone: 'err', title: T.upd.bad, text: src.set && now.error.advice ? text(now.error.message, now.error.advice) : src.mirror ? T.upd.badMir : T.upd.badGh, acts: [{ text: T.act.retry, run: () => void checkUpdate() }] }),
         fail: () => ({ tone: 'err', title: T.upd.fail, text: text(now.error.message, now.error.advice, now.cur && T.upd.failNote(now.cur)), acts: [{ text: T.act.retry, run: () => (now.can ? start() : void checkUpdate()) }] }),
         min: () => ({ tone: 'warn', title: T.upd.min(now.min), text: text(T.upd.minNote(now.latest), now.advice), acts: [{ text: T.upd.page, run: () => link('', `${HOME}/releases/tag/v${now.min}`).click() }] }),
-        has: () => ({ tone: 'ok', title: T.upd.has(now.latest), text: text(now.size ? T.upd.curSize(now.cur, shortBytes(now.size)) : cur, now.why) }),
+        empty: () => ({ tone: 'idle', title: now.message, text: text(cur, now.why), acts: [again] }),
+        has: () => ({ tone: 'ok', title: T.upd.has(now.latest), text: text(now.size && now.cur ? T.upd.curSize(now.cur, shortBytes(now.size)) : cur, now.why) }),
         new: () => ({ tone: now.done || now.checked ? 'ok' : 'idle', title: now.done ? T.upd.done(now.done) : now.checked ? T.upd.latest : cur, text: text(!now.done && now.checked && now.cur, now.why), acts: [again] }),
       }[now.is];
       state.set(box && !asked ? box() : null);
       task.set(now.job && now.is === 'run' ? rootTask(now.job, now.latest ? T.upd.to(now.latest) : T.job.update) : now.is === 'start' ? { title: now.latest ? T.upd.to(now.latest) : T.job.update, progress: roaming() } : null);
       // what was downloaded before can be installed without the source
       showIn(go, (now.is === 'has' || now.is === 'bad') && now.can && !asked);
-      ask.set(asked ? { text: T.upd.ask(asked.length), yes: T.upd.yes } : null);
+      ask.set(asked ? { text: T.upd.ask(asked.list.length), yes: T.upd.yes } : null);
       setText(warning, now.warning);
       warning.hidden = !now.warning;
 
@@ -134,8 +139,10 @@ function updatePart() {
         if (was) key.value = '';
         was = src.source;
       }
-      showIn(kept, src.set);
-      showIn(typing, !src.set);
+      showIn(choice, !linux);
+      showIn(github, linux);
+      showIn(kept, !linux && src.set);
+      showIn(typing, !linux && !src.set);
       setText(keyName, src.mirror ? 'CDK' : 'GitHub token');
       setText(tail, '•••• ' + src.tail);
       attr(key, 'aria-label', src.mirror ? T.upd.cdk : 'GitHub token');

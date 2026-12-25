@@ -412,6 +412,12 @@ internal/update/updater.go	unsupportedUpdatePlatform	root.CurrentPlatform	2	2	2
 internal/macos/generation_darwin.go	OpenGenerationStore	posix/generation.OpenStore	1	0	0
 internal/macos/generation_darwin.go	import	modavd/internal/posix/generation	1	0	0
 
+[adapter] The Linux desktop updater checks the local Python runtime and hands off to the verified bundle installer.
+internal/update/desktop_linux_amd64.go	var.linuxPythonReady	os/exec.CommandContext	0	1	0
+internal/update/desktop_linux_amd64.go	var.linuxPythonReady	os/exec.Cmd.Run	0	1	0
+internal/update/desktop_linux_amd64.go	Updater.prepareLinuxInstall	os/exec.Command	0	1	0
+internal/update/desktop_linux_amd64.go	Updater.prepareLinuxInstall	os/exec.Cmd.Start	0	1	0
+
 [adapter] The Linux desktop opens manager-selected folders and the fixed project URL.
 internal/ui/open_linux.go	shellOpen	os/exec.Cmd.Start	0	1	0
 internal/ui/open_linux.go	shellOpen	os/exec.Cmd.Wait	0	1	0
