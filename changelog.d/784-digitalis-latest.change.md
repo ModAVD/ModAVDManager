@@ -1,2 +1,2 @@
-更新随包的 Digitalis 组件后，无需同时更新管理器
-Updating the bundled Digitalis component no longer requires a manager update
+管理器默认只使用与整包清单一致的 Digitalis，手动指定后可用自定义版本
+By default, Digitalis must match the package manifest. Select Digitalis explicitly to use a custom build

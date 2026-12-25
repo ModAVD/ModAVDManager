@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"modavd/internal/guestpatch"
@@ -54,6 +55,46 @@ type digitalisBundle struct {
 	library, runner string
 }
 
+var digitalisLine = regexp.MustCompile(`^[0-9a-f]{64}  system/[A-Za-z0-9_@.+/-]+\n$`)
+
+// Check the entire list before opening payload files. Both hosts must agree
+// on names even when the underlying filesystem folds case.
+func validDigitalisManifest(manifest string) bool {
+	files := make(map[string]bool)
+	dirs := make(map[string]bool)
+	for line := range strings.Lines(manifest) {
+		if !digitalisLine.MatchString(line) {
+			return false
+		}
+		_, path, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "  ")
+		name := strings.ToLower(path)
+		if !filepath.IsLocal(name) || files[name] || dirs[name] {
+			return false
+		}
+		for _, part := range strings.Split(name, "/") {
+			if part == "" || part == "." || part == ".." {
+				return false
+			}
+		}
+		for i := range name {
+			if name[i] == '/' {
+				if files[name[:i]] {
+					return false
+				}
+				dirs[name[:i]] = true
+			}
+		}
+		files[name] = true
+	}
+	return len(files) > 0
+}
+
+func (s Service) warnCustomDigitalis(index int, bundle *digitalisBundle) {
+	if bundle != nil && bundle.Version == "custom" {
+		s.Log.Warnf("实例 %d 用的不是随包的 Digitalis", index)
+	}
+}
+
 func loadDigitalis(r *root.Root, dir string) (digitalisBundle, error) {
 	var bundle digitalisBundle
 	root, err := os.OpenRoot(dir)
@@ -65,8 +106,12 @@ func loadDigitalis(r *root.Root, dir string) (digitalisBundle, error) {
 	if err != nil {
 		return bundle, err
 	}
-	// The updater verifies the package files. Anyone who can replace this
-	// directory can also replace modavd.exe, so a compiled-in hash adds no protection.
+	list := string(manifest)
+	if !validDigitalisManifest(list) {
+		return bundle, fmt.Errorf("invalid Digitalis manifest")
+	}
+	// The updater verifies package files. Use the package manifest instead of
+	// a compiled-in hash for automatic selection. Only explicit opt-in permits custom builds.
 	bundle.Digest = guestpatch.SHA256Hex(manifest)
 	bundle.Version = "custom"
 	const sumsPath = "sdk/emulator/engine-next/digitalis/SHA256SUMS"
@@ -75,11 +120,8 @@ func loadDigitalis(r *root.Root, dir string) (digitalisBundle, error) {
 	}
 	bundle.files = append(bundle.files, ModuleFile{"payload/SHA256SUMS", manifest})
 	remaining := int64(32 << 20)
-	for line := range strings.Lines(string(manifest)) {
-		hash, name, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "  ")
-		if !ok || !strings.HasPrefix(name, "system/") || !filepath.IsLocal(name) {
-			return bundle, fmt.Errorf("invalid Digitalis manifest")
-		}
+	for line := range strings.Lines(list) {
+		hash, name, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "  ")
 		data, err := readDigitalisFile(root, name, remaining)
 		if err != nil {
 			return bundle, err
@@ -124,7 +166,7 @@ func (bundle *digitalisBundle) ensureDigitalis(guest GuestIO, profile kernelsu.P
 	if bundle == nil {
 		return false, fmt.Errorf("missing Digitalis launch bundle")
 	}
-	restart, err := ensureStockModule(guest, profile, dir, trace, stockModuleProbe(digitalisSuffix), digitalisVersion, bundle.archive)
+	restart, err := ensureStockModule(guest, profile, dir, trace, stockModuleProbe(digitalisSuffix), digitalisVersion, bundle.Digest, bundle.archive)
 	if err != nil || restart {
 		return restart, err
 	}

@@ -42,6 +42,7 @@ type ServicePayload struct {
 
 // ModuleFiles is what a guest probe parsed for one module directory.
 type ModuleFiles struct {
+	PayloadDigest                              string
 	Version, Original, Alias, Actual, SEPolicy string
 	Libraries, Services                        map[string]string
 	BridgeFiles                                map[string]string

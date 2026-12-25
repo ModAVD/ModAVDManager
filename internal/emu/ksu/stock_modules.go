@@ -57,6 +57,7 @@ func (s Service) PrepareStockModules(ctx context.Context, in *avd.Instance, modu
 	trace := s.traceOf(ctx)
 	var reason string
 	if modules.Digitalis {
+		s.warnCustomDigitalis(in.Index, modules.bundle)
 		restart, err := modules.bundle.ensureDigitalis(guest, profile, dir, trace)
 		if err != nil {
 			return "", errs.Wrap(errs.LaunchFailed, err, "Digitalis 未就绪："+err.Error()).WithAdvice(DigitalisAdvice)

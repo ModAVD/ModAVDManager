@@ -26,6 +26,11 @@ func profileZip() ([]byte, error) {
 // Only read the selected module's metadata. Treat a partial installation
 // as an error, so a damaged or disabled module is never silently replaced.
 func stockModuleProbe(suffix string) string {
+	var payload string
+	if suffix == digitalisSuffix {
+		payload = `  (cd "$dir" && sha256sum payload/SHA256SUMS) || exit 1
+`
+	}
 	return `su 0 sh -c '
 live=` + NextModuleDir + suffix + `
 pending=` + NextUpdateDir + suffix + `
@@ -40,16 +45,16 @@ for dir in "$live" "$pending"; do
   test ! -e "$dir/disable" && test ! -e "$dir/remove" || exit 1
   test "$dir" != "$pending" || echo ` + NextPendingMarker + `
   grep -E "^versionCode=[0-9]+$" "$dir/module.prop" || exit 1
-done'`
+` + payload + `done'`
 }
 
 // Stage once, then let Start handle the single, bounded cold restart.
 // A failed probe must not overwrite an installation or a user's disable flag.
 func EnsureStockProfile(g GuestIO, p kernelsu.Profile, dir string, trace Trace) (bool, error) {
-	return ensureStockModule(g, p, dir, trace, stockModuleProbe(profileSuffix), profileVersion, profileZip)
+	return ensureStockModule(g, p, dir, trace, stockModuleProbe(profileSuffix), profileVersion, "", profileZip)
 }
 
-func ensureStockModule(g GuestIO, p kernelsu.Profile, dir string, trace Trace, probe, version string, archive func() ([]byte, error)) (bool, error) {
+func ensureStockModule(g GuestIO, p kernelsu.Profile, dir string, trace Trace, probe, version, digest string, archive func() ([]byte, error)) (bool, error) {
 	st, err := readModule(g, probe)
 	if err != nil {
 		return false, err
@@ -57,18 +62,25 @@ func ensureStockModule(g GuestIO, p kernelsu.Profile, dir string, trace Trace, p
 	if st.Disabled || st.Removed {
 		return false, fmt.Errorf("KernelSU module is disabled or removed")
 	}
+	target := &st.ModuleFiles
 	if st.Pending != nil {
-		if st.Pending.Version == version {
-			return true, nil
+		target = st.Pending
+		if target.Version != version {
+			return false, fmt.Errorf("unexpected pending KernelSU module version")
 		}
-		return false, fmt.Errorf("unexpected pending KernelSU module version")
-	}
-	if st.Version == version {
-		return false, nil
-	}
-	if st.Version != "" {
+	} else if target.Version != "" && target.Version != version {
 		return false, fmt.Errorf("unsupported KernelSU module version")
 	}
+	if target.Version == version {
+		if digest == "" || target.PayloadDigest == digest {
+			return st.Pending != nil, nil
+		}
+		if target.PayloadDigest == "" {
+			return false, fmt.Errorf("missing Digitalis payload digest")
+		}
+	}
+	// A stale pending payload takes priority over the live one. Replace it
+	// before requesting the same single cold restart used for first install.
 	var daemon []byte
 	if !st.Installed {
 		daemon, err = p.ReadVerified(dir, "ksud")

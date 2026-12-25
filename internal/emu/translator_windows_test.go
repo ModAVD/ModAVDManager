@@ -670,3 +670,45 @@ func TestTranslatorBridgedInstanceStays(t *testing.T) {
 		t.Fatal("touched the guest")
 	}
 }
+
+func TestTranslatorCustomComponent(t *testing.T) {
+	for _, tc := range []struct{ name, manifest string }{
+		{"missing", ""}, {"invalid", "{"}, {"absent", `{"components":{}}`}, {"mismatch", "mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTranslatorFixture(t)
+			digest := packDigitalis(t, f.m, "2.0.0")
+			path := f.m.Root.ManifestPath()
+			switch tc.manifest {
+			case "":
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			case "mismatch":
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeTestFile(t, path, strings.Replace(string(data), digest, strings.Repeat("0", 64), 1))
+			default:
+				writeTestFile(t, path, tc.manifest)
+			}
+			f.set(`next_translator = "auto"`)
+			p, ab, err := f.boot(false)
+			if err != nil || ab.nextRestart || p.Digest() != "" || f.record().Failed != nil || f.guest.installs != 0 {
+				t.Fatal(err, p, f.record())
+			}
+			f.expect("unverified", "google", "component_invalid", true, 1)
+			f.set(`next_translator = "digitalis"`)
+			for range 2 {
+				p, _, err = f.boot(false)
+				if err != nil || p.Digest() != digest || len(f.warns) != 1 || !strings.Contains(f.warns[0], "用的不是随包的 Digitalis") {
+					t.Fatal(err, p, f.warns)
+				}
+			}
+			if s := f.record(); s.Actual != "digitalis" || s.Version != "custom" || s.Failed != nil {
+				t.Fatal(s)
+			}
+		})
+	}
+}

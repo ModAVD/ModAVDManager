@@ -323,7 +323,7 @@ func (m Service) planPlayTranslator(in *avd.Instance, s *instsettings.Settings, 
 	if pinned && s.NextTranslator == translatorGoogle {
 		return t
 	}
-	t.explicit = pinned
+	t.explicit = pinned && s.NextTranslator == translatorDigitalis
 	back := func(reason, detail string, fallback bool) *TranslatorPlan {
 		t.status.Reason, t.status.Detail, t.status.Fallback = reason, detail, fallback
 		return t
@@ -344,6 +344,9 @@ func (m Service) planPlayTranslator(in *avd.Instance, s *instsettings.Settings, 
 		return back(whyKernelSUOff, "", t.explicit)
 	}
 	component, err := LoadPlayDigitalis(m.Root)
+	if err == nil && !t.explicit && component.Version == "custom" {
+		err = errors.New("Digitalis 与整包清单不一致或清单不可用")
+	}
 	if err != nil {
 		reason := whyInvalid
 		if errors.Is(err, ErrNoDigitalis) {
@@ -377,6 +380,9 @@ func (m Service) planPlayTranslator(in *avd.Instance, s *instsettings.Settings, 
 // checked nobody knows what it runs.
 func (m Service) TranslatorLaunched(in *avd.Instance, t *TranslatorPlan) {
 	if t != nil {
+		if t.component != nil {
+			m.warnCustomDigitalis(in.Index, &t.component.digitalisBundle)
+		}
 		m.saveTranslatorStatus(in, TranslatorStatus{Actual: translatorUnknown})
 	}
 }
