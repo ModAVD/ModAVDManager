@@ -2,7 +2,7 @@
 
 [简体中文](../zh/macos.md) | **English** · [Back to README](../../README.en.md) · [Documentation](README.md)
 
-The macOS version is in development. There is no package to download, so you assemble one yourself. It runs on Apple Silicon only, with the Android 17 new engine (`next`, `arm64-v8a`).
+The macOS version is in development. There is no full ModAVD package to download yet, so you assemble one yourself. It runs on Apple Silicon only, with the Android 17 new engine (`next`, `arm64-v8a`).
 
 ## Preparing the root folder
 

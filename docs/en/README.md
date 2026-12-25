@@ -9,7 +9,7 @@ The references for the CLI, MCP, the HTTP API and `modavd.toml`, and the build a
 ## Getting started
 
 - **Windows**: After extracting the full package, see [Graphical manager (Windows)](manager.md#windows) and [Fetching the Google components](maintenance.md#fetching-the-google-components).
-- **macOS (Apple Silicon, in development)**: There is no package to download. [Prepare the root folder](macos.md#preparing-the-root-folder) yourself with the [macOS guide](macos.md).
+- **macOS (Apple Silicon, in development)**: There is no full ModAVD package to download yet. [Prepare the root folder](macos.md#preparing-the-root-folder) yourself with the [macOS guide](macos.md).
 - **Linux x64 (experimental)**: [Download the manager](linux.md) or [build from source](linux.md#building), then [prepare Next and the SDK](linux.md#preparing-the-root-folder-and-sdk).
 - **Trying a standalone build**: Verify checksums via [standalone download and hashes](maintenance.md#standalone-download-and-hashes), then point `--root` or `MODAVD_ROOT` at the package root.
 

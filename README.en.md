@@ -21,7 +21,7 @@ ModAVDManager is the manager repository for the [ModAVD](https://github.com/ModA
 | Platform | Status | Manager window | Entry point & notes |
 | --- | --- | --- | --- |
 | Windows x64 | Primary | Wails native window → Edge app window → default browser | Extract the [full ModAVD package](https://github.com/ModAVD/ModAVD/releases) and double-click `ModAVD.exe`. Creates Android 17 instances. Existing [Android 14 instances](https://modavd.github.io/en/archive/) keep working. |
-| Apple Silicon macOS | In development | Default browser (optional `--chrome-window`) | No package to download. Assemble one yourself with ModAVD's [assembly instructions](https://github.com/ModAVD/ModAVD/blob/main/docs/macos/NextHeadless.en.md). Android 17 Next (`arm64-v8a`) only. See the [macOS guide](docs/en/macos.md). |
+| Apple Silicon macOS | In development | Default browser (optional `--chrome-window`) | No full ModAVD package to download yet. Assemble one yourself with ModAVD's [assembly instructions](https://github.com/ModAVD/ModAVD/blob/main/docs/macos/NextHeadless.en.md). Android 17 Next (`arm64-v8a`) only. See the [macOS guide](docs/en/macos.md). |
 | Linux x64 | Experimental | GTK desktop window or browser | Android 17 Next only. See the [Linux x64 guide](docs/en/linux.md) for the SDK, KVM and optional instance window. |
 
 ## Quick start
