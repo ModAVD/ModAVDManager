@@ -120,11 +120,36 @@ Linux Next 默认使用系统机型。实验性的机型选择仅在 Google Play
 
 也可以只设置 CPU 和 GPU 名称，不选机型。在「机型」里手填四项，或点「填入所选机型的名称」再修改。切换机型不会覆盖手填值，留空并冷启动可恢复镜像值。名称影响整个实例的 Android Build SoC 字段和 ANGLE 的 OpenGL ES 查询，不改变频率、温控或 Vulkan 设备。应用可能改变画质或出现渲染问题。名称会出现在配置和启动参数中，请勿填写隐私信息。使用自定义 GPU 厂商或名称时暂停记录渲染器，清空后冷启动再检测变更的渲染设置。
 
-Google Play 实例默认使用 Google 的 ARM64 转译器。要试用 [Digitalis](../../scripts/digitalis/README.md)，请在关机后安装校验通过的转译组件，并在同一节设置 `next_kernelsu = "on"` 和 `next_translator = "digitalis"`。显式选择 Digitalis 后，如果整包清单不可用、缺少组件记录或摘要不符，管理器仍会逐项核验文件，核验通过后标为 `custom` 并在启动时警告。更换组件后，管理器会重新暂存模块并自动冷启动一次。改回 `"google"` 或 `"auto"` 后冷启动即可恢复 Google 转译器。无需更换系统镜像。
+Google Play 实例默认使用 Google 的 ARM64 转译器，也可以[试用 Digitalis](#试用-digitalis)。
 
 在 Linux Next 的 Android 17 x86_64 Play 实例上，如果明日方舟停在启动画面，日志显示 `pool-3-thread-1` 在 `linker64` 的 `solist_get_head` 处发生段错误，可在同一节设置 `next_kernelsu = "on"` 和 `next_linker_alias = true`。符号别名默认关闭，使用上面的 KernelSU 组件，无需选择机型或安装 Digitalis。冷启动时仅为该实例挂载带兼容符号别名的 `linker64` 副本，共享系统镜像和游戏文件保持不变。设回 `next_linker_alias = false` 后冷启动即可恢复原版 `linker64`，机型预设和 Digitalis 可以继续使用。
 
 机型预设、自定义名称、Digitalis 和符号别名首次一起安装时，只会自动多重启一次。启用其中任一项都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。全部恢复默认后，冷启动使用原始启动镜像，已安装的客体文件会保留。
+
+### 试用 Digitalis
+
+[Digitalis](https://github.com/ModAVD/ModAVDDigitalis) 是另一套 ARM64 转译层，只用于 Google Play 实例。换用它不用更换系统镜像，也不用选择机型。
+
+1. 关闭并备份实例，按上文放好 KernelSU 组件。
+2. 从 [ModAVDDigitalis 的 Releases](https://github.com/ModAVD/ModAVDDigitalis/releases) 把同一版本的 ZIP 和 `SHA256SUMS.txt` 下载到一个空目录，在其中核对并解压。`ROOT` 是实际根目录，SDK 不在它的 `sdk/` 下时改用实际路径。更换版本时先删除旧的 `digitalis` 目录。
+
+   ```sh
+   component="$ROOT/sdk/emulator/engine-next/digitalis"
+   sha256sum -c SHA256SUMS.txt &&
+     unzip modavd-digitalis-*.zip -d "$component" &&
+     (cd "$component" && sha256sum -c SHA256SUMS)
+   ```
+
+3. 在该实例 `modavd.toml` 的 `[guest]` 下设置两项：
+
+   ```toml
+   next_kernelsu = "on"
+   next_translator = "digitalis"
+   ```
+
+4. 冷启动。管理器逐项核对组件文件，首次安装或更换组件后自动多冷启动一次，再确认 `zygote64` 加载的是这份转译库。核对不通过或没有生效时，启动会报错。
+
+手工准备的根目录没有整包清单，启动时会提示用的不是随包的 Digitalis，可以继续使用。改回 `"google"` 或 `"auto"` 后冷启动即可恢复 Google 转译器。
 
 ## 已知限制
 
