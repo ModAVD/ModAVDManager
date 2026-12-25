@@ -350,7 +350,7 @@ func TestInstallUpload(t *testing.T) {
 	inst := h.f.installs[0]
 	h.f.mu.Unlock()
 	if inst.content != "PK\x03\x04 fake apk" || filepath.Base(inst.path) != "游戏 1.2.apk" ||
-		!strings.HasPrefix(inst.path, filepath.Join(tmp, "modavd-ui")+`\`) {
+		!strings.HasPrefix(inst.path, filepath.Join(h.s.root.Dir, "downloads", "upload-")) {
 		t.Fatalf("installed %+v", inst)
 	}
 	if _, err := os.Stat(filepath.Dir(inst.path)); !errors.Is(err, fs.ErrNotExist) {
@@ -364,7 +364,7 @@ func TestInstallUpload(t *testing.T) {
 	body, ct = multipartBody(t, "apk", "empty.apk", "")
 	expectError(t, h.do("POST", "/api/instances/3/install", body, withHeader("Content-Type", ct)), 400, errs.InvalidArgument)
 	expectError(t, h.do("POST", "/api/instances/3/install", `{"apk":"C:\\x.apk"}`), 400, errs.Usage)
-	entries, _ := os.ReadDir(filepath.Join(tmp, "modavd-ui"))
+	entries, _ := os.ReadDir(filepath.Join(h.s.root.Dir, "downloads"))
 	if len(entries) != 0 {
 		t.Fatalf("refused uploads left %d entries", len(entries))
 	}

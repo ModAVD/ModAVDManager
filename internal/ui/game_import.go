@@ -20,6 +20,7 @@ import (
 type gameFolders struct {
 	picker sync.Mutex
 	pick   func(string) (string, error)
+	apk    func(string) (string, error) // install.go; the picker lock is for both, one dialog at a time
 	mu     sync.Mutex
 	items  []*gamesource.ManualInstall
 }

@@ -36,7 +36,8 @@ func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 		LiveScreenshots    bool         `json:"live_screenshots"`
 		BugReportSupported bool         `json:"bug_report_supported"`
 		GameSessions       bool         `json:"game_sessions,omitempty"`
-	}{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported() && !HeadlessHost()})
+		APKDialog          bool         `json:"apk_dialog,omitempty"` // POST …/install/pick works here
+	}{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported() && !HeadlessHost(), apkDialog})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {

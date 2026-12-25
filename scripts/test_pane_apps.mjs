@@ -162,6 +162,27 @@ test('installing: the file on its way can be stopped, then the step, then why it
   assert.equal(notice(), null);
 });
 
+test('where Windows can ask for the file, it does; the task begins when one was chosen', async () => {
+  S.info = { apk_dialog: true };
+  await show(next(0, ON));
+  await has(0, APPS);
+  await go(0, 'apps');
+  server.sent.length = 0;
+  let choose;
+  server.answer['POST /api/instances/0/install/pick'] = () => new Promise((yes) => { choose = yes; });
+  await click(button('安装 APK…'));
+  await click(button('安装 APK…'));
+  assert.deepEqual([posts(), text('.task')], [[['/api/instances/0/install/pick', {}]], undefined], 'one dialog, and nothing to wait for yet');
+  choose({});
+  await settle();
+  assert.deepEqual([text('.task'), said()], [undefined, ''], 'canceled');
+  await click(button('安装 APK…'));
+  choose({ id: 'j900', index: 0, kind: 'install', target: 'game.apk', state: 'running', created_at: '2026-01-01T00:00:00Z', progress: { step: 'install', done: 0, total: 1000 } });
+  await settle();
+  assert.deepEqual([text('.task-head b'), text('.task-line')], ['正在安装「game.apk」', '安装']);
+  assert.deepEqual(files, []);
+});
+
 // ---- an APK dropped on a card
 const drag = (files, types = ['Files']) => ({ types, items: files.map((f) => ({ kind: 'file', type: f.type })), files, dropEffect: '' });
 const over = (type, target, dataTransfer) => p.fire(target, type, { dataTransfer });

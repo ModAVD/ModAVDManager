@@ -295,6 +295,29 @@ export async function install(i, file) {
   }
 }
 
+// the file is chosen in a dialog of Windows (S.info.apk_dialog): the server has its path then and copies nothing. Nobody waits
+// for the dialog on the card; the task begins once a file was chosen.
+let picking = false;
+export async function pickInstall(i) {
+  if (picking) return;
+  picking = true;
+  try {
+    const job = await api.post(`/api/instances/${i}/install/pick`);
+    if (!job.id) return; // canceled
+    const seen = S.jobs.get(job.id);
+    if (seen && seen.state !== 'running') notify(seen); // the stream was faster than the response
+    else {
+      S.watch.add(job.id);
+      onJob(job);
+    }
+  } catch (e) {
+    toastError(e);
+  } finally {
+    picking = false;
+    update();
+  }
+}
+
 // 释放空间 is the whole manual reclaim (boot if needed, trim and wait, shut down, compact, back the same way); the page asks
 // first when the instance is running (pane-disk.js).
 export const diskReclaim = (i, yes, onErr) => run(i, 'disk-reclaim', { yes }, onErr);

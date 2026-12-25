@@ -41,6 +41,7 @@ export function apkItem(inst, v) {
 }
 
 export function pickApk(i) {
+  if (S.info?.apk_dialog) return void A.pickInstall(i);
   $apk().dataset.index = String(i);
   $apk().click();
 }

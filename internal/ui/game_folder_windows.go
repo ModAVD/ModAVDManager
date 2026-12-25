@@ -13,10 +13,32 @@ import (
 	"modavd/internal/errs"
 )
 
+// Options of a file dialog (FILEOPENDIALOGOPTIONS).
+const (
+	pickFolders     = 0x20
+	fileSystemOnly  = 0x40
+	pathMustExist   = 0x800
+	fileMustExist   = 0x1000
+	dontAddToRecent = 0x2000000
+)
+
 // Use the same Windows folder picker for Wails and the browser fallback.
 // The page must never be able to name a directory to run a program from.
 func pickGameFolder(title string) (string, error) {
-	failed := errs.New(errs.Internal, "无法打开模拟器目录选择窗口")
+	return openFileDialog(title, pickFolders|fileSystemOnly|pathMustExist|dontAddToRecent, "", errs.New(errs.Internal, "无法打开模拟器目录选择窗口"))
+}
+
+// apkDialog: the page cannot know where a file it is handed is stored, the dialog of Windows does (ModAVD/ModAVD#899).
+const apkDialog = true
+
+// pickAPKFile asks for an APK; the path is empty when the user canceled.
+func pickAPKFile(title string) (string, error) {
+	return openFileDialog(title, fileSystemOnly|pathMustExist|fileMustExist|dontAddToRecent, "*.apk", errs.New(errs.Internal, "无法打开安装包选择窗口"))
+}
+
+// openFileDialog shows the dialog of Windows and returns the path that was chosen, "" after a cancel. pattern, when
+// there is one, is the only kind of file offered.
+func openFileDialog(title string, flags uintptr, pattern string, failed error) (string, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	hr, _, _ := procCoInitializeEx.Call(0, coinitApartmentOle1)
@@ -44,10 +66,20 @@ func pickGameFolder(title string) (string, error) {
 	}
 	p := uintptr(unsafe.Pointer(d))
 	defer syscall.SyscallN(d.vt.release, p)
-	const flags = 0x20 | 0x40 | 0x800 | 0x2000000 // PICKFOLDERS, FORCEFILESYSTEM, PATHMUSTEXIST, DONTADDTORECENT
 	hr, _, _ = syscall.SyscallN(d.vt.setOptions, p, flags)
 	if int32(hr) < 0 {
 		return "", failed
+	}
+	if pattern != "" {
+		spec, err := windows.UTF16PtrFromString(pattern)
+		if err != nil {
+			return "", failed
+		}
+		kind := struct{ name, spec *uint16 }{spec, spec} // COMDLG_FILTERSPEC
+		hr, _, _ = syscall.SyscallN(d.vt.fileTypes, p, 1, uintptr(unsafe.Pointer(&kind)))
+		if int32(hr) < 0 {
+			return "", failed
+		}
 	}
 	label, err := windows.UTF16PtrFromString(title)
 	if err != nil {
