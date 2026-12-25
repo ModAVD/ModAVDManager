@@ -1493,5 +1493,8 @@
   "新实例保持关机，启动后可检查游戏和登录状态": "The new instance is shut down. Start it to check your games and sign-in status.",
   "正在导出实例": "Exporting instance",
   "正在导入实例": "Importing instance",
-  "关机后可用": "Available after shutdown"
+  "关机后可用": "Available after shutdown",
+  "预览帧率上限": "Preview frame rate cap",
+  "预览帧率上限，实际帧率受分辨率、画面和电脑性能限制，后台仍为 5 帧": "Preview frame rate cap; actual FPS depends on resolution, on-screen content and computer performance. 5 fps when unfocused.",
+  "上限 {n} 帧": "Cap {n} fps"
 }

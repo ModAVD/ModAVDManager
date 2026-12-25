@@ -7,6 +7,7 @@ import { T } from './copy.js';
 import { h, icon, btn, attr } from './dom.js';
 import { S, instance, update } from './store.js';
 import { livePicture } from './live.js';
+import { previewFPS, previewFPSChoices, choosePreviewFPS } from './pagestate.js';
 import { toast } from './ui.js';
 import * as A from './actions.js';
 
@@ -147,7 +148,11 @@ export function dress(c) {
   };
   const needs = [press('back', T.act.back), press('home', T.stage.home), press('recents', T.stage.recents), key('camera', T.stage.shot, once(A.saveShot))];
   const win = key('window', T.act.win, once(A.showWindow));
-  const keys = h('div', { class: 'card-keys' }, needs, win);
+  const rate = S.info?.live_screenshots === false ? null : h('select', { class: 'choice preview-rate', title: T.stage.previewFPSNote,
+    'aria-label': T.stage.previewFPS, onchange: () => choosePreviewFPS(Number(rate.value)) },
+    previewFPSChoices.map((n) => h('option', { value: String(n), text: T.stage.fpsCap(n) })));
+  if (rate) rate.value = String(previewFPS());
+  const keys = h('div', { class: 'card-keys' }, needs, win, rate);
   c.screen.insertBefore(live.el, c.sun);
   const listeners = {
     pointerdown(e) {
@@ -168,7 +173,7 @@ export function dress(c) {
   for (const [type, fn] of Object.entries(listeners)) c.screen.addEventListener(type, fn);
   c.foot.insertBefore(keys, c.power.parentNode);
   c.live = live;
-  on = { c, live, keys, needs, win, listeners };
+  on = { c, live, keys, needs, win, rate, listeners };
 }
 
 // undress: the last picture stays until the card has one of its own again (dropStill)
@@ -193,7 +198,11 @@ export function dropStill(c) {
 
 // refresh, after the large card was drawn: showing, there is a picture to be had
 export function refresh(inst, showing) {
-  const { c, live, keys, needs, win } = on;
+  const { c, live, keys, needs, win, rate } = on;
+  if (rate) {
+    if (rate.value !== String(previewFPS())) rate.value = String(previewFPS());
+    live.setFPS(previewFPS());
+  }
   live.run(showing);
   if (aim) c.screen.focus({ preventScroll: true });
   aim = false;

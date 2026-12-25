@@ -1004,6 +1004,9 @@ export const T = {
 
   // one instance watched large (zoom.js); 返回 and 打开窗口 are under act
   stage: {
+    previewFPS: t('预览帧率上限'),
+    previewFPSNote: t('预览帧率上限，实际帧率受分辨率、画面和电脑性能限制，后台仍为 5 帧'),
+    fpsCap: (n) => t('上限 {n} 帧', { n }),
     home: t('主页'),
     waitingRotation: t('正在确认屏幕方向，请稍后再试'),
     recents: t('最近任务'),

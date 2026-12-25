@@ -8,7 +8,7 @@ import (
 )
 
 // What the page remembers between runs (ModAVD/ModAVD#827): the layout of the instance cards, the apps on them and the
-// reminders already seen, kept by internal/pagestate for the Windows user and this installation.
+// preview rate and reminders already seen, kept by internal/pagestate for this user and installation.
 
 // handlePageState is GET /api/page-state.
 func (s *server) handlePageState(w http.ResponseWriter, r *http.Request) {
@@ -20,23 +20,24 @@ func (s *server) handlePageState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, state)
 }
 
-// handleSetPageState is PUT /api/page-state {"layout":{…}, "see":[…], "unsee":[…], "apps":{…}}, at least one of them: the layout
+// handleSetPageState is PUT /api/page-state {"layout":{…}, "see":[…], "unsee":[…], "apps":{…}, "preview_fps":60}, at least one of them: the layout
 // and the apps replace the saved ones as a whole, the keys are put into what was seen and taken out of it.
 func (s *server) handleSetPageState(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Layout *pagestate.Layout   `json:"layout"`
-		See    []string            `json:"see"`
-		Unsee  []string            `json:"unsee"`
-		Apps   map[string][]string `json:"apps"`
+		Layout     *pagestate.Layout   `json:"layout"`
+		See        []string            `json:"see"`
+		Unsee      []string            `json:"unsee"`
+		Apps       map[string][]string `json:"apps"`
+		PreviewFPS *int                `json:"preview_fps"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	if req.Layout == nil && req.See == nil && req.Unsee == nil && req.Apps == nil {
-		writeError(w, errs.New(errs.Usage, "缺少 layout、see、unsee 或 apps"))
+	if req.Layout == nil && req.See == nil && req.Unsee == nil && req.Apps == nil && req.PreviewFPS == nil {
+		writeError(w, errs.New(errs.Usage, "缺少 layout、see、unsee、apps 或 preview_fps"))
 		return
 	}
-	state, err := pagestate.Save(s.root.Dir, pagestate.Change{Layout: req.Layout, See: req.See, Unsee: req.Unsee, Apps: req.Apps})
+	state, err := pagestate.Save(s.root.Dir, pagestate.Change{Layout: req.Layout, See: req.See, Unsee: req.Unsee, Apps: req.Apps, PreviewFPS: req.PreviewFPS})
 	if err != nil {
 		writeError(w, err)
 		return

@@ -1,6 +1,7 @@
 package pagestate
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/testutil"
 )
 
@@ -26,7 +28,7 @@ func useTempFile(t *testing.T) string {
 }
 
 func defaults() State {
-	return State{Layout: Layout{Mode: ModeAuto, Base: DefaultBase, Sizes: map[string]string{}, Order: []int{}}, Seen: []string{}, Apps: map[string][]string{}}
+	return State{Layout: Layout{Mode: ModeAuto, Base: DefaultBase, Sizes: map[string]string{}, Order: []int{}}, Seen: []string{}, Apps: map[string][]string{}, PreviewFPS: DefaultPreviewFPS}
 }
 
 func someLayout() Layout {
@@ -177,7 +179,7 @@ func TestRefused(t *testing.T) {
 		full[k] = strings.Repeat("长", MaxSeenLength-3) + fmt.Sprintf("%03d", k)
 	}
 	l := Layout{Mode: ModeAuto, Base: MaxBase, Sizes: map[string]string{"9": "X", "0": "M"}, Order: []int{9, 8, 7, 6, 4, 3, 2, 1, 0}}
-	is(t, save(t, dir, Change{Layout: &l, See: full}), State{Layout: l, Seen: full, Apps: map[string][]string{}})
+	is(t, save(t, dir, Change{Layout: &l, See: full}), State{Layout: l, Seen: full, Apps: map[string][]string{}, PreviewFPS: DefaultPreviewFPS})
 }
 
 func TestInstallationsAreKeptApart(t *testing.T) {
@@ -286,7 +288,7 @@ func TestForget(t *testing.T) {
 	if err := Forget(dir, 3); err != nil {
 		t.Fatal(err)
 	}
-	want := State{Layout: Layout{Mode: ModeFree, Base: 300, Sizes: map[string]string{"0": "L"}, Order: []int{0, 1}}, Seen: seen, Apps: map[string][]string{}}
+	want := State{Layout: Layout{Mode: ModeFree, Base: 300, Sizes: map[string]string{"0": "L"}, Order: []int{0, 1}}, Seen: seen, Apps: map[string][]string{}, PreviewFPS: DefaultPreviewFPS}
 	is(t, load(t, dir), want)
 	// in the order only, then among the reminders only
 	if err := Forget(dir, 1); err != nil {
@@ -365,5 +367,74 @@ func TestApps(t *testing.T) {
 	}
 	if got := load(t, dir); len(got.Apps) != 0 || got.Layout.Mode != ModeFree {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestPreviewFPSFromExistingFile(t *testing.T) {
+	path := useTempFile(t)
+	dir := testutil.TempDir(t)
+	layout := someLayout()
+	want := save(t, dir, Change{Layout: &layout, See: []string{"drive"}, Apps: map[string][]string{"3": {"com.x"}}})
+	var raw map[string]map[string]map[string]any
+	if err := json.Unmarshal([]byte(contents(t, path)), &raw); err != nil {
+		t.Fatal(err)
+	}
+	write := func() {
+		b, err := json.Marshal(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		is(t, load(t, dir), want)
+		if got := contents(t, path); got != string(b) {
+			t.Fatal("loading an old value rewrote the file")
+		}
+	}
+	for _, entry := range raw["roots"] {
+		delete(entry, "preview_fps")
+	}
+	write()
+	for _, entry := range raw["roots"] {
+		entry["preview_fps"] = float64(24)
+	}
+	write()
+}
+
+func TestPreviewFPSDoesNotRewriteOtherLegacyRoot(t *testing.T) {
+	path := useTempFile(t)
+	first, other := testutil.TempDir(t), testutil.TempDir(t)
+	save(t, first, Change{See: []string{"first"}})
+	save(t, other, Change{See: []string{"other"}, Apps: map[string][]string{"3": {"com.other"}}})
+	var disk map[string]map[string]map[string]any
+	if err := json.Unmarshal([]byte(contents(t, path)), &disk); err != nil {
+		t.Fatal(err)
+	}
+	otherKey := host.ManagerRootKey(other)
+	if disk["roots"][otherKey] == nil {
+		t.Fatal("other installation missing")
+	}
+	for _, e := range disk["roots"] {
+		delete(e, "preview_fps")
+	} // an actual legacy file had no preference
+	raw, err := json.Marshal(disk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sixty := 60
+	save(t, first, Change{PreviewFPS: &sixty})
+	var after map[string]map[string]map[string]any
+	if err = json.Unmarshal([]byte(contents(t, path)), &after); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(after["roots"][otherKey], disk["roots"][otherKey]) {
+		t.Fatalf("unrelated legacy installation was rewritten: %#v", after["roots"][otherKey])
+	}
+	if s := load(t, other); s.PreviewFPS != DefaultPreviewFPS {
+		t.Fatalf("legacy default %d", s.PreviewFPS)
 	}
 }
