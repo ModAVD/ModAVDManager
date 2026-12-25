@@ -1233,6 +1233,11 @@ const VulkanProbeArg = precheck.VulkanProbeArg
 
 func RunVulkanProbe(w io.Writer) int { return precheck.RunVulkanProbe(w) }
 
+// VulkanMemory returns the hardware graphics cards with their Vulkan memory heaps.
+func VulkanMemory(ctx context.Context) ([]precheck.VulkanDevice, error) {
+	return precheck.VulkanMemory(ctx)
+}
+
 func AccelerationProbeOK(code int, output string, checkCode bool) bool {
 	return precheck.AccelerationProbeOK(code, output, checkCode)
 }

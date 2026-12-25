@@ -358,6 +358,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	}
 	c.step("ModAVD 目录与版本", c.rootAndVersions)
 	c.step("Windows / CPU / 内存 / 显卡", c.computer)
+	c.extra(sectionGPUMemory, c.gpuMemory)
 	c.extra(sectionCoreClasses, c.coreClasses)
 	c.extra(sectionBootOptions, c.bootOptions)
 	c.step("虚拟化功能", c.features)

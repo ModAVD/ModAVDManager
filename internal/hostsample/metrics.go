@@ -34,6 +34,7 @@ type Memory struct {
 type GPU struct {
 	Status    string             `json:"status"`
 	Dedicated *uint64            `json:"dedicated_bytes,omitempty"`
+	Shared    *uint64            `json:"shared_bytes,omitempty"`
 	Busiest   map[string]float64 `json:"busiest_engine_pct_by_type,omitempty"`
 }
 

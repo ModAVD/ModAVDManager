@@ -1,4 +1,5 @@
 {
+  "显卡驱动没有回应": "the graphics driver did not respond",
   "当前平台暂不支持此操作": "This operation is not supported on this platform yet",
   "当前平台暂不支持消息框": "Message boxes are not supported on this platform yet",
   "有大小核（效率等级越高越快）：%v": "hybrid cores (a higher efficiency class is faster): %v",

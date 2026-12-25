@@ -10,7 +10,7 @@ import (
 	"unsafe"
 )
 
-type GPUQuery struct{ query, engines, dedicated uintptr }
+type GPUQuery struct{ query, engines, dedicated, shared uintptr }
 
 var pdhArray = modpdh.NewProc("PdhGetFormattedCounterArrayW")
 
@@ -28,6 +28,7 @@ func (q *GPUQuery) open() bool {
 	for path, h := range map[string]*uintptr{
 		`\GPU Engine(*)\Utilization Percentage`:  &q.engines,
 		`\GPU Adapter Memory(*)\Dedicated Usage`: &q.dedicated,
+		`\GPU Adapter Memory(*)\Shared Usage`:    &q.shared,
 	} {
 		p, _ := syscall.UTF16PtrFromString(path)
 		procPdhAddEnglishCounterW.Call(q.query, uintptr(unsafe.Pointer(p)), 0, uintptr(unsafe.Pointer(h)))
@@ -35,18 +36,18 @@ func (q *GPUQuery) open() bool {
 	return true
 }
 
-// Read returns dedicated memory summed across adapters and the busiest physical engine of each type.
+// Read returns dedicated and shared memory summed across adapters and the busiest physical engine of each type.
+// Shared memory counts only for an adapter with dedicated memory in use: the software renderer has shared memory only.
 // Windows reports engine utilization per process; add those shares before comparing engines.
-func (q *GPUQuery) Read() (*uint64, map[string]float64) {
+func (q *GPUQuery) Read() (dedicated, shared *uint64, busiest map[string]float64) {
 	if q.query == 0 && !q.open() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if rc, _, _ := procPdhCollectQueryData.Call(q.query); rc != 0 {
 		q.Close()
-		return nil, nil
+		return nil, nil, nil
 	}
-	var memory uint64
-	haveMemory := walkGPUCounter(q.dedicated, func(name string, v float64) { memory += uint64(v) })
+	dedicated, shared = sumGPUMemory(q.memoryByAdapter())
 	engines := map[string]float64{}
 	walkGPUCounter(q.engines, func(name string, v float64) {
 		_, key, ok := strings.Cut(strings.ToLower(name), "_luid_")
@@ -54,7 +55,7 @@ func (q *GPUQuery) Read() (*uint64, map[string]float64) {
 			engines[key] += v
 		}
 	})
-	busiest := map[string]float64{}
+	busiest = map[string]float64{}
 	for engine, v := range engines {
 		_, kind, ok := strings.Cut(engine, "_engtype_")
 		if !ok {
@@ -67,10 +68,26 @@ func (q *GPUQuery) Read() (*uint64, map[string]float64) {
 		}
 		busiest[kind] = min(100, max(busiest[kind], v))
 	}
-	if !haveMemory {
-		return nil, busiest
+	return dedicated, shared, busiest
+}
+
+func sumGPUMemory(adapters map[string][2]*uint64) (dedicated, shared *uint64) {
+	add := func(total **uint64, v *uint64) {
+		if v == nil {
+			return
+		}
+		if *total == nil {
+			*total = new(uint64)
+		}
+		**total += *v
 	}
-	return &memory, busiest
+	for _, used := range adapters {
+		add(&dedicated, used[0])
+		if used[0] != nil && *used[0] > 0 {
+			add(&shared, used[1])
+		}
+	}
+	return dedicated, shared
 }
 
 func walkGPUCounter(h uintptr, visit func(string, float64)) bool {
