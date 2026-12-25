@@ -35,7 +35,7 @@ async function readFrame(res, room) {
   return room;
 }
 
-// livePicture(i, changed): {el, state, run(on), retry(), press(e), move(e), release(e, waiting), cancel(e), close()}. changed() is called when state is another one:
+// livePicture(i, changed): {el, state, run(on), retry(), inputGuard(), press(e), move(e), release(e, waiting), cancel(e), close()}. changed() is called when state is another one:
 // {drawn: a picture of now is in el, fails: how often in a row it could not be read, error: why, width, height: the
 // screen's, in its own pixels}. Turned off, el is hidden and keeps the last picture.
 export function livePicture(i, changed) {
@@ -48,6 +48,7 @@ export function livePicture(i, changed) {
   let pending = null;
   let frame = ''; // what the server called the last one: it answers 204 while it is still that
   let layout = ''; // belongs to the picture already painted
+  let inputEpoch = 0; // a queued input belongs to this uninterrupted screen layout
   let pressed = null;
   // When the current poll was meant to start. Pacing from it rather than from when the frame finished keeps the rate even
   // when the system rounds each timer up to its tick.
@@ -110,7 +111,9 @@ export function livePicture(i, changed) {
       if (res.status !== 204) {
         size = await show(res, signal);
         frame = res.headers.get('X-Shot-Frame') || '';
-        layout = res.headers.get('X-Shot-Layout') || '';
+        const nextLayout = res.headers.get('X-Shot-Layout') || '';
+        if (layout !== nextLayout || size[0] !== state.width || size[1] !== state.height) inputEpoch++;
+        layout = nextLayout;
       }
       signal.throwIfAborted();
       const now = performance.now();
@@ -122,6 +125,7 @@ export function livePicture(i, changed) {
       if (mine.signal.aborted) return; // turned off, or the window is hidden
       frame = '';
       layout = '';
+      inputEpoch++;
       pressed = null;
       due = 0;
       if (e.status === 409) { // it has just gone down: the list will say so
@@ -141,6 +145,7 @@ export function livePicture(i, changed) {
   }
 
   const stop = () => {
+    inputEpoch++;
     frame = layout = '';
     pressed = null;
     clearTimeout(timer);
@@ -176,6 +181,10 @@ export function livePicture(i, changed) {
       stop();
       set({ fails: 0, error: null });
       schedule(0);
+    },
+    inputGuard() {
+      const epoch = inputEpoch;
+      return () => epoch === inputEpoch && on && state.drawn && document.visibilityState === 'visible';
     },
     // Keep both ends in the pixels of the picture the user touched, not the next-boot configuration.
     press(e) {

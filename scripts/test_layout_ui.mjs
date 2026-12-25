@@ -115,6 +115,7 @@ Object.assign(globalThis, {
     if (init.method !== 'GET') store.sent.push([init.method, path, body]);
     const i = Number(/instances\/(\d+)/.exec(path)?.[1] ?? -1);
     if (path.includes('/screenshot?')) return store.shot(path);
+    if (path.endsWith('/input') && store.input) return store.input(i, body);
     const bad = init.method === 'DELETE' && store.refuse[i];
     const answer = bad ? { error: { code: 'busy', message: bad } } : init.method === 'POST' ? { id: 'j' + store.sent.length, index: i, kind: path.split('/').at(-1), state: 'running', created_at: '2026-01-01T00:00:00Z', progress: body?.grace ? { step: 'grace' } : null } : {};
     return { ok: !bad, status: bad ? 409 : 200, headers: { get: () => 'application/json' }, json: async () => answer };
@@ -203,7 +204,7 @@ beforeEach(() => {
   document.visibilityState = 'hidden';
   for (let x; (x = receipt()); ) dropReceipt(Number(x.key.slice(4)));
   Object.assign(S, { jobs: new Map(), pending: {}, check: null, conn: 'open' }); // still connecting after 4 s is all there would be to say
-  Object.assign(store, { sent: [], refuse: {} });
+  Object.assign(store, { sent: [], refuse: {}, input: null });
   timers = [];
   desk.scrollTop = 0;
   document.activeElement = app;
@@ -876,10 +877,10 @@ const key = (i, text) => keys(i).find((b) => b.title === text);
 const escape = (el = app, more) => fire(el, 'keydown', { key: 'Escape', ...more });
 const five = () => [on(0), on(1), inst(2), on(3), inst(4)];
 // the picture of the large one is there; [width, height] of the screen
-const picture = async (width = 4, height = 2) => {
+const picture = async (width = 4, height = 2, layout = 'preview') => {
   document.visibilityState = 'visible';
   store.shot = () => new Response(new Uint8Array(width * height * 4), {
-    headers: { 'Content-Length': width * height * 4, 'X-Shot-Width': width, 'X-Shot-Height': height, 'X-Shot-Stride': width * 4, 'X-Shot-Rotation': 0, 'X-Shot-Layout': 'preview' } });
+    headers: { 'Content-Length': width * height * 4, 'X-Shot-Width': width, 'X-Shot-Height': height, 'X-Shot-Stride': width * 4, 'X-Shot-Rotation': 0, 'X-Shot-Layout': layout } });
   globalThis.ImageData = class {};
   fire(doc, 'visibilitychange');
   pass();
@@ -1063,6 +1064,7 @@ test('a tap and the icons: what is sent, and what is said', async () => {
   fire(card(0).screen, 'click', { clientX: 740, clientY: 66 });
   assert.deepEqual(posts(), [], 'there is no picture yet');
   await picture(1280, 512);
+  document.visibilityState = 'visible';
   later();
   store.sent.length = 0;
   fire(card(0).screen, 'pointerdown', { button: 0, clientX: 740, clientY: 66, timeStamp: 100 });
@@ -1072,6 +1074,7 @@ test('a tap and the icons: what is sent, and what is said', async () => {
   assert.deepEqual([ripple.style.left, ripple.style.top], ['40px', '16px']);
   fire(card(0).screen, 'keydown', { key: 'Enter' });
   fire(key(0, '主页'), 'click');
+  await settle();
   assert.deepEqual(posts(), [['POST', '0/input', { type: 'tap', x: 640, y: 256, layout: 'preview' }], ['POST', '0/input', { type: 'key', key: 'home' }]]);
   store.sent.length = 0;
   fire(key(0, '截图'), 'click');
@@ -1140,6 +1143,7 @@ test('a drag on the enlarged live preview sends one swipe, not a tap at the rele
   show(on(0));
   zoomIn(0);
   await picture(1280, 512);
+  document.visibilityState = 'visible';
   later(); // a real gesture after the zoom transition
   store.sent.length = 0;
   const screen = card(0).screen;
@@ -1147,6 +1151,7 @@ test('a drag on the enlarged live preview sends one swipe, not a tap at the rele
   fire(screen, 'pointermove', { clientX: 740, clientY: 66, timeStamp: 190, buttons: 1 });
   fire(screen, 'pointerup', { clientX: 760, clientY: 74, timeStamp: 280 });
   fire(screen, 'click', { clientX: 760, clientY: 74, detail: 1 });
+  await settle();
   assert.deepEqual(posts(), [['POST', '0/input', { type: 'swipe', x: 320, y: 128, to_x: 959, to_y: 383, ms: 180, layout: 'preview' }]]);
 });
 
@@ -1177,4 +1182,102 @@ test('cancellation and a card that stops during a preview gesture do not turn it
   start();
   fire(screen, 'click', { detail: 1 }); // an actual later click on the offline card still starts it
   assert.equal(posts().at(-1)[1], '0/start');
+});
+
+
+// Delay the actual input route so this exercises HTTP submission order, not merely invocation order.
+const inputPosts = () => posts().filter(([, path]) => path.endsWith('/input')).map(([, path, body]) => [path, body.type]);
+const deferInputs = () => {
+  const waiting = [];
+  store.input = (i, body) => new Promise((resolve) => waiting.push({ i, body, answer(ok = true) {
+    resolve({ ok, status: ok ? 200 : 409, headers: { get: () => 'application/json' },
+      json: async () => ok ? {} : { error: { code: 'busy', message: 'input failed' } } });
+  } }));
+  return waiting;
+};
+const dragPreview = (i) => {
+  const screen = card(i).screen;
+  fire(screen, 'pointerdown', { clientX: 720, clientY: 58, timeStamp: 100 });
+  fire(screen, 'pointerup', { clientX: 760, clientY: 74, timeStamp: 2500 });
+};
+const tapPreview = (i) => {
+  const screen = card(i).screen;
+  fire(screen, 'pointerdown', { clientX: 740, clientY: 66, timeStamp: 3000 });
+  fire(screen, 'pointerup', { clientX: 740, clientY: 66, timeStamp: 3050 });
+};
+const visiblePicture = async (...size) => { await picture(...size); document.visibilityState = 'visible'; };
+const startPair = async (instances = [on(0)]) => {
+  show(...instances); zoomIn(0); await visiblePicture(1280, 512); later(); store.sent.length = 0;
+  const waiting = deferInputs();
+  dragPreview(0); tapPreview(0); await settle();
+  assert.deepEqual(inputPosts(), [['0/input', 'swipe']], 'tap cannot overtake the swipe');
+  return waiting;
+};
+const release = async (waiting, ok = true) => { waiting.shift().answer(ok); await settle(); };
+const first = [['0/input', 'swipe']];
+const both = [...first, ['0/input', 'tap']];
+
+test('preview input is sent in order while a real swipe request is awaiting its response', async () => {
+  const waiting = await startPair();
+  fire(keys(0)[1], 'click'); await settle();
+  assert.deepEqual(inputPosts(), first, 'home cannot overtake the swipe');
+  await visiblePicture(1280, 512); // new frame of the same layout
+  await release(waiting); assert.deepEqual(inputPosts(), both);
+  await release(waiting); assert.deepEqual(inputPosts(), [...both, ['0/input', 'key']]);
+  await release(waiting);
+});
+
+test('an input error still allows the next queued input to be sent', async () => {
+  const waiting = await startPair();
+  await release(waiting, false); assert.deepEqual(inputPosts(), both);
+  await release(waiting);
+});
+
+test('returning to the same visible preview does not send a queued gesture from before it was hidden', async () => {
+  const waiting = await startPair();
+  document.visibilityState = 'hidden'; fire(doc, 'visibilitychange');
+  await visiblePicture(1280, 512); // same layout token and screen size after restore
+  await release(waiting); assert.deepEqual(inputPosts(), first);
+  tapPreview(0); await settle(); assert.deepEqual(inputPosts(), both);
+  await release(waiting);
+});
+
+test('a different displayed instance can receive its own input; the old preview sends no queued tap', async () => {
+  const waiting = await startPair([on(0), on(1)]);
+  zoomIn(1); await visiblePicture(1280, 512); later();
+  tapPreview(1); await settle();
+  const expected = [...first, ['1/input', 'tap']];
+  assert.deepEqual(inputPosts(), expected);
+  await release(waiting); assert.deepEqual(inputPosts(), expected);
+  await release(waiting);
+});
+
+test('a turned screen invalidates already queued coordinates, even if its original layout returns', async () => {
+  const waiting = await startPair();
+  // A 180-degree turn can keep the pixel dimensions and still change the layout token.
+  await visiblePicture(1280, 512, 'turned'); await visiblePicture(1280, 512, 'preview');
+  await release(waiting); assert.deepEqual(inputPosts(), first);
+  tapPreview(0); await settle(); assert.deepEqual(inputPosts(), both);
+  await release(waiting);
+});
+
+test('a stopped instance cannot receive an already queued preview gesture after it comes back', async () => {
+  const waiting = await startPair();
+  show(inst(0)); show(on(0)); await visiblePicture(1280, 512);
+  await release(waiting); assert.deepEqual(inputPosts(), first);
+  tapPreview(0); await settle(); assert.deepEqual(inputPosts(), both);
+  await release(waiting);
+});
+
+
+test('a failed frame read invalidates waiting coordinates even when the preview recovers in the same orientation', async () => {
+  const waiting = await startPair();
+  store.shot = () => ({ ok: false, status: 500, headers: { get: () => '' },
+    json: async () => ({ error: { message: 'screenshot failed' } }) });
+  pass(); await settle();
+  assert.equal(card(0).live.state.fails, 1);
+  await visiblePicture(1280, 512);
+  await release(waiting); assert.deepEqual(inputPosts(), first);
+  tapPreview(0); await settle(); assert.deepEqual(inputPosts(), both);
+  await release(waiting);
 });
