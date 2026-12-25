@@ -92,6 +92,12 @@ On Windows, the manager turns off Android's default mobile data warning and limi
 
 Turning off KernelSU does not undo the change. You can turn the warning back on in Android's **Data usage** settings. The manager will leave it on.
 
+### UWB
+
+On Windows, Google Play instances on the new engine have no UWB hardware. The manager turns UWB off when creating an instance or on the first boot after an upgrade. This works with KernelSU off. Once Android saves the setting, it stops looking for the UWB service every second starting with the next cold boot.
+
+If you shut down before Android saves the setting, the manager tries again on the next boot. Once it confirms the setting was saved, it leaves any later changes you make alone.
+
 ### Game lists and guest library patches
 
 The three lists below only matter for instances with the [execution bridge](https://modavd.github.io/en/archive/bridge). A custom list **completely replaces** the recommended list—include defaults you still want active. Package names allow letters, digits, underscores and dots (at least two segments, each starting with a letter, max 127 bytes); one invalid entry ignores the whole line.

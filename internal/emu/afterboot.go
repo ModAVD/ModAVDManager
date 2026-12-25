@@ -92,6 +92,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			return r, err
 		}
 		if !r.nextRestart {
+			if inst.NextPlay() && (mode == setupLaunched || mode == setupNextRebooted) {
+				trace.Run("next-uwb", func() { m.guestTune().SetupNextUWB(ctx, i) })
+			}
 			// Windows Next Play advertises the virtual display mode through QEMU,
 			// but Android can still select its default 60 Hz render vote.
 			if inst.NextPlay() && (mode != setupAdopted || r.FirstBoot) {
