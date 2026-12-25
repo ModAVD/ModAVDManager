@@ -227,13 +227,13 @@ function render() {
   status.update();
 
   // ?open=create | components | check (the old name of components) | feedback | phone | activity | update | settings:<i> (&field=memory_mb:
-  // at that setting, &page=ksu: that page of it) | delete:<i> | keymap:<i> | apps:<i> | import:<i> | proxy:<i> | viewer:<i> | logs:<i>  (deep links, screenshots)
+  // at that setting, &page=ksu: that page of it) | delete:<i> | keymap:<i> | apps:<i> | import:<i> | proxy:<i> | viewer:<i>  (deep links, screenshots)
   if (!opened && list) {
     opened = true;
     const [k, a] = (params.get('open') || '').split(':');
     const i = Number(a);
     const fn = { create: openCreateInstance, components: () => openComponents(), check: () => openComponents(), activity: () => openActivity(), update: () => openManagerSettings('update'), feedback: () => openFeedback(), phone: () => phoneRead.then(() => phoneSupported() && openPane({ kind: 'phone' })), settings: () => (params.get('page') && openPane({ id: i, page: params.get('page') })) || openPane({ id: i, field: params.get('field') || '' }), delete: () => openPane({ id: i, field: 'delete' }) || openDelete(i),
-      keymap: () => openPane({ id: i, page: 'keymap' }), apps: () => openPane({ id: i, page: 'apps' }), import: () => openPane({ id: i, page: 'import' }), proxy: () => openPane({ id: i, page: 'proxy' }), viewer: () => zoomIn(i), logs: () => openPane({ id: i, page: 'log', field: params.get('kind') || '' }) }[k];
+      keymap: () => openPane({ id: i, page: 'keymap' }), apps: () => openPane({ id: i, page: 'apps' }), import: () => openPane({ id: i, page: 'import' }), proxy: () => openPane({ id: i, page: 'proxy' }), viewer: () => zoomIn(i) }[k];
     if (fn) setTimeout(fn, 30);
   }
 }
