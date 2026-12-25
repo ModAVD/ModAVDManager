@@ -60,6 +60,7 @@ const EffectiveFileName = FileName + ".effective.txt"
 const (
 	KeyWHPXKernelIRQChip = "emulator.whpx_kernel_irqchip"
 	KeyNextHostComposer  = "emulator.next_host_composer"
+	KeyNextSystemGPUMem  = "emulator.next_system_gpu_memory"
 	KeySyncIO            = "emulator.sync_io"
 	KeyQoSBoost          = "host.qos_boost"
 	KeyDataPrefetch      = "host.data_prefetch"
@@ -165,7 +166,9 @@ type Settings struct {
 	NextMinitouch    string
 	NextWiFi         string
 	NextHostComposer string
-	NextAppRoot      bool
+	// NextSystemGPUMemory lets the guest take graphics memory from ordinary system memory too: on | off
+	NextSystemGPUMemory string
+	NextAppRoot         bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
 	// CaptivePortalHTTPSURL is an explicitly pinned URL; "" (auto) leaves the probe to the manager: the guest's own
@@ -236,16 +239,27 @@ type option struct {
 	field       func(s *Settings) any // *bool, *string or *[]string
 }
 
+// systemGPUMemoryAuto is what next_system_gpu_memory's auto stands for on this host.
+var systemGPUMemoryAuto = systemGPUMemoryAutoFor(engine.Next.Runtime().Process)
+
+// The launcher hides this memory from the guest on AMD because KVM may fail to map it.
+func systemGPUMemoryAutoFor(p engine.ProcessModel) platformAuto {
+	if p == engine.WindowsNextProcess {
+		return platformAuto{"on", "开"}
+	}
+	return platformAuto{"off", "关"}
+}
+
 // translatorAuto is what next_translator's auto stands for on this host.
 var translatorAuto = translatorAutoFor(engine.Next.Runtime().Process)
 
-type translatorChoice struct{ value, name string }
+type platformAuto struct{ value, name string }
 
-func translatorAutoFor(p engine.ProcessModel) translatorChoice {
+func translatorAutoFor(p engine.ProcessModel) platformAuto {
 	if p == engine.WindowsNextProcess {
-		return translatorChoice{"digitalis", "Digitalis"}
+		return platformAuto{"digitalis", "Digitalis"}
 	}
-	return translatorChoice{"google", "Google"}
+	return platformAuto{"google", "Google"}
 }
 
 var options = []option{
@@ -375,6 +389,16 @@ var options = []option{
 		zh:    "新引擎默认由宿主拼合画面。排查花屏时可设为 off，让客体完成合成；下次冷启动生效。",
 		en:    "The next engine uses host composition by default. To investigate display corruption, set off to compose in Android. Takes effect on the next cold boot.",
 		field: func(s *Settings) any { return &s.NextHostComposer },
+	},
+	{
+		key: KeyNextSystemGPUMem, values: []string{AutoValue, "on", "off"},
+		auto: systemGPUMemoryAuto.value, autoZh: systemGPUMemoryAuto.name, autoEn: systemGPUMemoryAuto.value,
+		zh: "显存用满后，让游戏继续借用电脑内存（只影响 AMD 显卡，核显上最有用）。Windows 上默认开，Linux 上默认关，因为 KVM 可能映射不了这部分内存。" +
+			"出现花屏或闪退时可改成 off 对比；下次冷启动生效。",
+		en: "Let games use more system memory once graphics memory is full (AMD graphics only, most useful on integrated ones). " +
+			"On by default on Windows. Off on Linux, where KVM may fail to map this memory. If the picture breaks or games crash, " +
+			"set off to compare. Takes effect on the next cold boot.",
+		field: func(s *Settings) any { return &s.NextSystemGPUMemory },
 	},
 	{
 		key: KeyNextKernelSU, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
@@ -1128,7 +1152,7 @@ func inTemplate(o option, k engine.Kind) bool {
 	switch o.key {
 	case KeyNextLinkerAlias:
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
-	case KeyNextTranslator:
+	case KeyNextTranslator, KeyNextSystemGPUMem:
 		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
 	case KeyNextKernelSU, KeyNextBalloon, KeyNextMinitouch, KeyNextWiFi, KeyNextAppRoot, KeyNextHostComposer:
 		return k == engine.Next

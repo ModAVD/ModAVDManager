@@ -236,7 +236,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		o.PreviousDigitalis = translator.PreviousDigest()
 	}
 	o.NextHostComposerOff = settings.NextHostComposer == "off"
-	o.NextSystemGPUMemory = precheck.CachedAMDIntegratedOnly()
+	o.NextSystemGPUMemory = settings.NextSystemGPUMemory == "on"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
 	o.NextBalloon = m.nextBalloonEnabled(settings, ramdisk)
 	if o.NextBalloon {

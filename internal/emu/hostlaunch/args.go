@@ -252,10 +252,9 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 		"-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures,
 	)
-	if o.NextSystemGPUMemory && process == engine.WindowsNextProcess {
-		// The launcher turns this on for every AMD GPU, a workaround for KVM. It hides the memory types that are not
-		// device local, a third of what an integrated GPU can use, and a game that needs them runs out of memory
-		// (ModAVD/ModAVD#904).
+	if o.NextSystemGPUMemory {
+		// The launcher turns this on for AMD GPUs. KVM needs it, WHPX does not. It hides the memory types that are not
+		// device local, so a game that has used up the others runs out of memory (ModAVD/ModAVD#904).
 		args = append(args, "-feature", "-VulkanAllocateDeviceMemoryOnly")
 	}
 	wifi := o.NextWiFi && o.NextPlay && o.NextRamdisk != "" && process == engine.WindowsNextProcess
