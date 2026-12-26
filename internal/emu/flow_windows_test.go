@@ -2551,6 +2551,43 @@ func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
 	}
 }
 
+func TestNextLaunchKeepsControlPortsWithArguments(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	in := nextBootInstance(t, m, CreateRequest{})
+	settings := instsettings.Defaults()
+	settings.NextKernelSU = "off"
+	ports, private, script := r.Ports(), r.AdbServerPort(), r.ScriptAdbServerPort()
+	plan, err := m.launchPlanFor(t.Context(), in, settings, 3072, false)
+	if errs.CodeOf(err) == errs.Busy {
+		t.Skipf("test ports in use: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, r.MetadataPath(), "{")
+	_, err = m.startEmulator(t.Context(), in.Index, plan, nil, func(_ string, args []string, options host.StartOptions) (host.Process, error) {
+		pair := fmt.Sprintf("%d,%d", ports.Console(in.Index), ports.Adb(in.Index))
+		adbPort, _ := lastEnv(options.Env, "ANDROID_ADB_SERVER_PORT")
+		if !slices.Contains(args, pair) || adbPort != strconv.Itoa(private) {
+			t.Fatalf("arguments %v, private ADB port %s", args, adbPort)
+		}
+		policy, _ := lastEnv(options.Env, "ANDROID_EMU_SLIRP_DENY_HOST_PORTS")
+		for _, port := range []int{ports.Console(in.Index), ports.Adb(in.Index), ports.Grpc(in.Index), ports.Grpc(9), private, script} {
+			if !slices.Contains(strings.Split(policy, ","), strconv.Itoa(port)) {
+				t.Errorf("missing control port %d in %s", port, policy)
+			}
+		}
+		return host.Process{PID: 42}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.launchPlanFor(t.Context(), in, settings, 3072, false); errs.CodeOf(err) != errs.MetadataUnreadable {
+		t.Fatalf("new plan accepted unreadable metadata: %v", err)
+	}
+}
+
 // TestRegionalLaunchPlanNext: a next launch carries -timezone and writes the language/time-zone
 // receipts the after-boot steps consume; after the zone was applied, later launches keep the
 // guest's zone (KeepGuestTimeZoneEnv).

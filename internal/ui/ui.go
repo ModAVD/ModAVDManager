@@ -388,7 +388,7 @@ func Run(ctx context.Context, opt Options) error {
 	}
 	ln, releasePort, err := listenManager(s.root, int(port))
 	if err != nil {
-		return listenError(addr, err)
+		return err
 	}
 	defer releasePort()
 	s.port = ln.Addr().(*net.TCPAddr).Port
@@ -630,16 +630,17 @@ func (s *server) waitForExit(ctx context.Context, w *Window) {
 // the OS pick a candidate, then retry if another program took it meanwhile.
 // The lock must outlive the listener, including during HTTP shutdown.
 func listenManager(r *root.Root, port int) (net.Listener, func(), error) {
+	requested := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	for range 8 {
 		target := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}
 		if port == 0 {
 			probe, err := net.ListenTCP("tcp4", target)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, listenError(requested, err)
 			}
 			target = probe.Addr().(*net.TCPAddr)
 			if err := probe.Close(); err != nil {
-				return nil, nil, err
+				return nil, nil, listenError(requested, err)
 			}
 		}
 		release, ok, err := emu.LockManagerPort(r, target.Port)
@@ -650,7 +651,7 @@ func listenManager(r *root.Root, port int) (net.Listener, func(), error) {
 			if port == 0 {
 				continue
 			}
-			return nil, nil, syscall.EADDRINUSE
+			return nil, nil, listenError(requested, syscall.EADDRINUSE)
 		}
 		ln, err := net.ListenTCP("tcp4", target)
 		if err == nil {
@@ -658,10 +659,10 @@ func listenManager(r *root.Root, port int) (net.Listener, func(), error) {
 		}
 		release()
 		if port != 0 || !portConflict(err) {
-			return nil, nil, err
+			return nil, nil, listenError(requested, err)
 		}
 	}
-	return nil, nil, syscall.EADDRINUSE
+	return nil, nil, listenError(requested, syscall.EADDRINUSE)
 }
 
 func portConflict(err error) bool {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -46,6 +47,27 @@ func TestManagerPortConflictDoesNotProtectUnrelatedListener(t *testing.T) {
 	}
 	if held, err := host.ExclusiveLockHeld(filepath.Join(host.ManagerPortDir(dir), strconv.Itoa(port))); held || err != nil {
 		t.Fatalf("protected a different service: %v", err)
+	}
+}
+
+func TestManagerPortLockFailurePreservesCause(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LOCALAPPDATA", dir)
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(host.UserSettingsDir(), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ln, release, err := listenManager(r, 0)
+	if err == nil {
+		ln.Close()
+		release()
+		t.Fatal("listening without a port lock")
+	}
+	if errs.CodeOf(err) != errs.Internal || !strings.Contains(err.Error(), "manager-ports") {
+		t.Fatalf("lost the lock error: %v", err)
 	}
 }
 
