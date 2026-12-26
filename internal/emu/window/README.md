@@ -5,6 +5,7 @@
 ## 入口与文件
 
 - [proc.go](proc.go)：`ProcService` 负责窗口进程的启动/复用（`Start`）、记录与进程核验（`Check`）、关闭检测（`Closing`）、只关窗口不关机（`Detach`）与引擎退出后的清理（`Settle`）。
+- [registration_windows.go](registration_windows.go) 在外部实例启动窗口时临时提供与实例目录同级的登记文件。窗口程序从引擎发现记录中的 `avd.dir` 推算登记位置。清理按文件身份核对，不能覆盖或删除同名的其他文件。
 - [display_darwin.go](display_darwin.go) 核对 macOS Next 窗口记录与启动租约。授权时先写入记录再提交，回执丢失后向原窗口查询进度。
 - [mode.go](mode.go)：`ClassicWindowed` 与 `AdoptionConflict` 判定经典引擎是否有窗口以及接管模式是否冲突。
 - [closing_windows.go](closing_windows.go) / [closing_other.go](closing_other.go)：`RetainBootCloseEvent` 与 `BootWindowClosing` 探测 Windows 经典引擎 QEMU 的关窗命名事件。

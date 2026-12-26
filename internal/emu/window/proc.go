@@ -402,6 +402,20 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 		m.Log.Infof("%s", errs.LogText(err))
 		return host.Process{}, false
 	}
+	release, err := prepareWindowRegistration(m.Root, in)
+	if err != nil {
+		m.Log.Warnf("实例 %d 的窗口无法读取外部实例登记，请检查存放位置中的同名 INI 文件", i)
+		m.Log.Infof("%s", errs.LogText(err))
+		return host.Process{}, false
+	}
+	if release != nil {
+		defer func() {
+			if err := release(); err != nil {
+				m.Log.Warnf("实例 %d 的窗口临时登记未清理，请检查存放位置中的同名 INI 文件", i)
+				m.Log.Infof("%s", errs.LogText(err))
+			}
+		}()
+	}
 	logPath := m.LogPath(i)
 	contract.RotateLog(logPath, watch.LogMax)
 	// What the file holds before this launch: the start's own output starts at
@@ -431,6 +445,11 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 		m.Log.Infof("window exit %s: %s", code, tail)
 		return host.Process{}, false
 	}
+	if release != nil {
+		// Fishtank may spend 15 seconds waiting for engine discovery before
+		// reading its INI. An early-exit probe alone is not a readiness signal.
+		m.waitWindowRegistration(ctx, p)
+	}
 	boot := m.BootIdentity(i, q)
 	rec := windowrec.Record{PID: p.PID, Created: p.Created, Engine: string(engine.Next),
 		KeymapSession: session,
@@ -442,6 +461,25 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 	}
 	m.Log.Infof("ModAVD 实例 %d 的窗口程序已启动（pid %d）", i, p.PID)
 	return p, true
+}
+
+func (m *ProcService) waitWindowRegistration(ctx context.Context, p host.Process) {
+	deadline := time.NewTimer(DefaultWindowGrace + ShowWait)
+	defer deadline.Stop()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for m.process.Alive(p) {
+		if _, n, err := m.process.Shown(p.PID); err == nil && n > 0 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // Detach ends the window program of instance i and leaves its engine q running. It is ended, not closed: a close asks

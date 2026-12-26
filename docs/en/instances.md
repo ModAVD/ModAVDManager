@@ -32,6 +32,8 @@ When creating or cloning a Windows Next instance, enter the absolute path of an 
 
 **The current Windows emulator window cannot use or edit key mappings for external instances.** Keep the default location if you need key mapping.
 
+When opening the emulator window, the manager temporarily creates `mas_<index>.ini` beside the external `mas_<index>.avd` folder and removes it after the window starts. If a file with that name already exists, the manager leaves it alone and the instance can still run headless. If the window fails to open after an interrupted launch, check the file and its origin first.
+
 The system check shows free space on the bundle’s default drive. If low space on that drive is the only blocker, you can still create or start an instance on another drive. The external drive must have at least 8 GiB available. Creation and startup also stop if ModAVD cannot check its free space.
 
 For instances with automatic disk growth, the manager shows one low-space warning per drive. Dismissing a warning on one drive leaves warnings for other drives visible.
