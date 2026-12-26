@@ -140,7 +140,7 @@ User-facing text in Go source is written in Chinese and serves directly as the t
 go test ./internal/i18n -run TestCatalog -update
 ```
 
-Fill in new empty entries in `internal/i18n/locales/en/`. `TestCatalog` verifies completeness, stale keys, format-verb parity and unwrapped Chinese in web pages. Machine-readable output (`--json`, MCP, error codes) and logs/reports remain Chinese. See [internal/i18n/README.md](../../internal/i18n/README.md) for guidelines and glossary.
+Fill in new empty entries in `internal/i18n/locales/en/`. `TestCatalog` verifies completeness, stale keys, format-verb parity and unwrapped Chinese in web pages. Machine-readable output (`--json`, MCP, error codes) and logs/reports remain Chinese. See the [translation guide](../i18n.md) and [table of terms](../i18n.md#terms).
 
 ## Contributing
 
