@@ -18,6 +18,34 @@ import (
 	"modavd/internal/root"
 )
 
+func TestMacNativeManifestPermissions(t *testing.T) {
+	file := nativeFile{Type: "file", Mode: 0644, SHA256: digestBytes(nil)}
+	m := nativeManifest{
+		Schema: 1, Format: nativeFormat, Version: "v1.0.0", Build: root.EmuBuild{Major: 1},
+		Platform: root.CurrentPlatform().PackageSuffix,
+		Units:    []string{"sdk/emulator", "ModAVD.app", "tools", manifestName},
+		Files: map[string]nativeFile{
+			"sdk/emulator/emulator": file, "ModAVD.app/Contents/Info.plist": file, manifestName: file,
+			"tools/alias": {Type: "symlink", Target: "modavd", SHA256: digestBytes([]byte("modavd"))},
+		},
+	}
+	for _, mode := range []uint32{0600, 0644, 0700, 0755, 0555} {
+		file.Mode = mode
+		m.Files["tools/modavd"] = file
+		if _, err := validateNativeManifest(&m); err != nil {
+			t.Errorf("mode %#o: %v", mode, err)
+		}
+	}
+	for _, mode := range []uint32{0664, 0646, 0775, 0757, 0777, 04755} {
+		file.Mode = mode
+		m.Files["tools/modavd"] = file
+		_, err := validateNativeManifest(&m)
+		if errs.CodeOf(err) != errs.UpdateRejected || !strings.Contains(err.Error(), "tools/modavd") {
+			t.Errorf("mode %#o: expected rejection for tools/modavd, got %v", mode, err)
+		}
+	}
+}
+
 // Only the main distribution asset and its native transaction manifest are eligible.
 func TestMacManagerZIPIsNotADistribution(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
