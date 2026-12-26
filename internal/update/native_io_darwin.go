@@ -79,13 +79,17 @@ func nativeOpenRegular(p string) (*os.File, error) {
 }
 
 func nativeHashFile(p string) (string, error) {
+	return nativeHashFileContext(context.Background(), p)
+}
+
+func nativeHashFileContext(ctx context.Context, p string) (string, error) {
 	f, err := nativeOpenRegular(p)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, retainedCopyReader{ctx: ctx, r: f}); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
