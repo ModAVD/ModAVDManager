@@ -59,8 +59,13 @@ func within(path, dir string) bool {
 	return len(p) > len(d) && strings.EqualFold(p[:len(d)], d)
 }
 
-func rejected(format string, args ...any) error {
+func rejected(format string, args ...any) *errs.Error {
 	return errs.Newf(errs.ComponentsRejected, format, args...)
+}
+
+// badComponentArchive reports an invalid component download, not a local file or permissions problem.
+func badComponentArchive(message string) *errs.Error {
+	return errs.New(errs.ComponentsRejected, message).WithAdvice("请从官方来源重新下载完整的组件包")
 }
 
 // install unpacks zipPath into sdk\.staging\<id>, checks it and moves it into place (the script's Install-Component).
@@ -76,7 +81,7 @@ func (f *fetcher) install(ctx context.Context, c root.SDKComponent, zipPath stri
 	f.where = "解压 " + filepath.Base(zipPath) + " 到 " + staging
 	f.removeStaging(staging)
 	if err := os.MkdirAll(staging, 0o755); err != nil {
-		return "", errs.Wrap(errs.Internal, err, "建不了 "+staging+"："+err.Error())
+		return "", errs.Wrap(errs.Internal, err, "无法创建组件安装所需的临时文件夹").WithOutput("建不了 " + staging + "：" + err.Error())
 	}
 	defer f.removeStaging(staging)
 	if err := f.extract(ctx, c, zipPath, staging); err != nil {
@@ -130,7 +135,7 @@ func (f *fetcher) playStoreStaging(c root.SDKComponent) (staging, out string, er
 	f.removeStaging(staging)
 	out = c.Dir(staging)
 	if err := os.MkdirAll(out, 0o755); err != nil {
-		return "", "", errs.Wrap(errs.Internal, err, "建不了 "+out+"："+err.Error())
+		return "", "", errs.Wrap(errs.Internal, err, "无法创建组件安装所需的临时文件夹").WithOutput("建不了 " + out + "：" + err.Error())
 	}
 	return staging, out, nil
 }
@@ -149,11 +154,11 @@ func (f *fetcher) playStoreFromZip(ctx context.Context, c root.SDKComponent, zip
 		f.where = "从 system.img 取出 Google Play 商店的文件"
 		f.say("  从系统镜像里取出商店、Play 服务、GSF、合作伙伴设置…")
 		if xerr := playStoreExtract(img, files, out); xerr != nil {
-			err = rejected("从 Google Play 版系统镜像里取商店的文件失败：%v", xerr)
+			err = errs.WrapCause(errs.ComponentsRejected, xerr, "无法从系统镜像提取 Google Play 商店文件：%s")
 		}
 	}
 	if rerr := os.Remove(img); err == nil && rerr != nil {
-		return errs.Wrap(errs.Internal, rerr, "删不掉临时解出的 "+img+"："+rerr.Error())
+		return errs.Wrap(errs.Internal, rerr, "无法清理临时解出的系统镜像").WithOutput("删不掉临时解出的 " + img + "：" + rerr.Error())
 	}
 	return err
 }
@@ -168,7 +173,7 @@ func (f *fetcher) finishPlayStore(ctx context.Context, c root.SDKComponent, out,
 	}
 	props := c.Properties + playStoreSourceKey + "=" + source + "\n"
 	if err := os.WriteFile(filepath.Join(out, "source.properties"), []byte(props), 0o644); err != nil {
-		return "", errs.Wrap(errs.Internal, err, "写不了 source.properties："+err.Error())
+		return "", errs.Wrap(errs.Internal, err, "无法保存组件的版本信息").WithOutput("写不了 source.properties：" + err.Error())
 	}
 	if !c.Complete(out) {
 		return "", rejected("%s 的文件校验失败", c.FetchName)
@@ -193,7 +198,7 @@ func (f *fetcher) extractMember(ctx context.Context, c root.SDKComponent, zipPat
 	name := profile.ImageMember
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
-		return rejected("压缩包打不开：%v", err)
+		return badComponentArchive("组件压缩包无法打开").WithOutput(fmt.Sprintf("压缩包打不开：%v", err))
 	}
 	defer zr.Close()
 	if f.darwin() && len(zr.File) > 20000 {
@@ -205,7 +210,7 @@ func (f *fetcher) extractMember(ctx context.Context, c root.SDKComponent, zipPat
 			continue
 		}
 		if member != nil {
-			return rejected("压缩包里的 %s 出现了两次", name)
+			return badComponentArchive("组件包内含有重名文件，不能安装").WithOutput(fmt.Sprintf("压缩包里的 %s 出现了两次", name))
 		}
 		member = e
 		if !f.darwin() {
@@ -213,19 +218,19 @@ func (f *fetcher) extractMember(ctx context.Context, c root.SDKComponent, zipPat
 		}
 	}
 	if member == nil {
-		return rejected("压缩包里没有 %s", name)
+		return badComponentArchive("组件包缺少必需的文件或文件夹").WithOutput(fmt.Sprintf("压缩包里没有 %s", name))
 	}
 	if f.darwin() {
 		if member.Name != name || !member.Mode().IsRegular() ||
 			member.UncompressedSize64 != uint64(profile.ImageMemberSize) {
-			return rejected("压缩包里的 %s 类型、路径或大小与组件清单不符", name)
+			return badComponentArchive("组件文件与官方清单不一致，不能安装").WithOutput(fmt.Sprintf("压缩包里的 %s 类型、路径或大小与组件清单不符", name))
 		}
 	}
 	if member.Flags&1 != 0 {
-		return rejected("压缩包里的 %s 是加密的", name)
+		return badComponentArchive("组件包内含加密文件，无法安装").WithOutput(fmt.Sprintf("压缩包里的 %s 是加密的", name))
 	}
 	if member.Method != zip.Store && member.Method != zip.Deflate {
-		return rejected("压缩包里 %s 用了不支持的压缩方式 %d", name, member.Method)
+		return badComponentArchive("此组件包使用了不支持的压缩方式").WithOutput(fmt.Sprintf("压缩包里 %s 用了不支持的压缩方式 %d", name, member.Method))
 	}
 	m := newMeter(f.o.Progress, "extracting", c.FetchName, max(int64(member.UncompressedSize64), 1), 0)
 	n, err := f.extractFile(ctx, member, dest, make([]byte, 1<<20), 0, m)
@@ -233,7 +238,7 @@ func (f *fetcher) extractMember(ctx context.Context, c root.SDKComponent, zipPat
 		return err
 	}
 	if n != int64(member.UncompressedSize64) {
-		return rejected("解压出的 %s 大小不对", name)
+		return badComponentArchive("解压后的组件文件大小与清单不符").WithOutput(fmt.Sprintf("解压出的 %s 大小不对", name))
 	}
 	m.finish(n)
 	return nil
@@ -247,10 +252,10 @@ func (f *fetcher) place(c root.SDKComponent, extracted string) (setAside string,
 	if _, err := os.Lstat(target); err == nil {
 		setAside, err = asideName(target, time.Now())
 		if err != nil {
-			return "", errs.Wrap(errs.Internal, err, "选不了旧目录迁移位置："+err.Error())
+			return "", errs.Wrap(errs.Internal, err, "无法为原有组件准备备份位置").WithOutput("选不了旧目录迁移位置：" + err.Error())
 		}
 		if err := moveComponent(target, setAside); err != nil {
-			return "", errs.Wrap(errs.Internal, err, `挪不开原有的 sdk\`+c.Target+"："+err.Error())
+			return "", errs.Wrap(errs.Internal, err, "无法移开原有组件文件夹").WithOutput(`挪不开原有的 sdk\` + c.Target + "：" + err.Error())
 		}
 		f.warn(fmt.Sprintf(`  原有的 sdk\%s 不完整，已改名为 %s，确认没用后可以自己删掉`, c.Target, filepath.Base(setAside)))
 	}
@@ -263,10 +268,10 @@ func (f *fetcher) place(c root.SDKComponent, extracted string) (setAside string,
 			f.warn(fmt.Sprintf(`  新的挪不进去，已把 %s 改回 sdk\%s`, filepath.Base(setAside), c.Target))
 			setAside = ""
 		}
-		return setAside, errs.Wrap(errs.Internal, moveErr, `挪不进 sdk\`+c.Target+"："+moveErr.Error())
+		return setAside, errs.Wrap(errs.Internal, moveErr, "无法将新组件移到安装位置").WithOutput(`挪不进 sdk\` + c.Target + "：" + moveErr.Error())
 	}
 	if !c.Complete(target) {
-		return setAside, rejected(`装完后 sdk\%s 仍缺关键文件`, c.Target)
+		return setAside, rejected("安装后组件仍缺少必需文件").WithOutput(fmt.Sprintf(`装完后 sdk\%s 仍缺关键文件`, c.Target))
 	}
 	return setAside, nil
 }
@@ -296,18 +301,18 @@ func (f *fetcher) checkStaged(c root.SDKComponent, staging string) error {
 	prefix := strings.TrimRight(c.ArchiveRoot, "/") + "/"
 	extracted := filepath.Join(staging, filepath.FromSlash(c.ArchiveRoot))
 	if !isDir(extracted) {
-		return rejected("压缩包结构不对：没有 %s 目录", prefix)
+		return badComponentArchive("组件包缺少必需的文件或文件夹").WithOutput(fmt.Sprintf("压缩包结构不对：没有 %s 目录", prefix))
 	}
 	for _, k := range c.KeyFiles {
 		if fi, err := os.Stat(filepath.Join(extracted, k)); err != nil || !fi.Mode().IsRegular() {
-			return rejected("压缩包里缺少 %s", k)
+			return badComponentArchive("组件包缺少必需的文件或文件夹").WithOutput(fmt.Sprintf("压缩包里缺少 %s", k))
 		}
 	}
 	props := filepath.Join(extracted, "source.properties")
 	wroteProps := false
 	if _, err := os.Lstat(props); errors.Is(err, os.ErrNotExist) {
 		if err := os.WriteFile(props, []byte(c.Properties), 0o644); err != nil {
-			return errs.Wrap(errs.Internal, err, "写不了 "+props+"："+err.Error())
+			return errs.Wrap(errs.Internal, err, "无法保存组件的版本信息").WithOutput("写不了 " + props + "：" + err.Error())
 		}
 		f.say("  压缩包里没有 source.properties，已补写")
 		wroteProps = true
@@ -323,7 +328,7 @@ func (f *fetcher) checkStaged(c root.SDKComponent, staging string) error {
 		skip = "source.properties"
 	}
 	if bad := c.UnpackedHashMismatch(extracted, skip); bad != "" {
-		return rejected("解压后的 %s 和钉住的 SHA-256 不一致：%s", c.FetchName, bad)
+		return badComponentArchive("组件文件与官方清单不一致，不能安装").WithOutput(fmt.Sprintf("解压后的 %s 和钉住的 SHA-256 不一致：%s", c.FetchName, bad))
 	}
 	return nil
 }
@@ -335,12 +340,12 @@ func (f *fetcher) checkStaged(c root.SDKComponent, staging string) error {
 func (f *fetcher) extract(ctx context.Context, c root.SDKComponent, zipPath, staging string) error {
 	file, err := os.Open(zipPath)
 	if err != nil {
-		return rejected("压缩包打不开：%v", err)
+		return badComponentArchive("组件压缩包无法打开").WithOutput(fmt.Sprintf("压缩包打不开：%v", err))
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return rejected("压缩包打不开：%v", err)
+		return badComponentArchive("组件压缩包无法打开").WithOutput(fmt.Sprintf("压缩包打不开：%v", err))
 	}
 	if f.darwin() {
 		if err := verifySDKArchive(ctx, c, file, info); err != nil {
@@ -349,7 +354,7 @@ func (f *fetcher) extract(ctx context.Context, c root.SDKComponent, zipPath, sta
 	}
 	zr, err := zip.NewReader(file, info.Size())
 	if err != nil {
-		return rejected("压缩包打不开：%v", err)
+		return badComponentArchive("组件压缩包无法打开").WithOutput(fmt.Sprintf("压缩包打不开：%v", err))
 	}
 	prefix := strings.TrimRight(c.ArchiveRoot, "/") + "/"
 	total := int64(0)
@@ -365,11 +370,11 @@ func (f *fetcher) extract(ctx context.Context, c root.SDKComponent, zipPath, sta
 			if name == "" || strings.Contains(e.Name, `\`) || path.Clean(name) != name ||
 				strings.HasPrefix(name, "/") || strings.Contains(name, "\x00") ||
 				(mode.Type() != 0 && !mode.IsDir()) || mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
-				return rejected("压缩包里有非法路径或文件类型：%s", e.Name)
+				return badComponentArchive("组件包内含不安全的文件位置或类型，不能安装").WithOutput(fmt.Sprintf("压缩包里有非法路径或文件类型：%s", e.Name))
 			}
 			key := strings.ToLower(name)
 			if seen[key] {
-				return rejected("压缩包里有重复或大小写冲突的路径：%s", e.Name)
+				return badComponentArchive("组件包包含会互相覆盖的文件或文件夹").WithOutput(fmt.Sprintf("压缩包里有重复或大小写冲突的路径：%s", e.Name))
 			}
 			seen[key] = true
 			parts := strings.Split(name, "/")
@@ -377,7 +382,7 @@ func (f *fetcher) extract(ctx context.Context, c root.SDKComponent, zipPath, sta
 				prefix := strings.Join(parts[:n+1], "/")
 				folded := strings.ToLower(prefix)
 				if previous, ok := spellings[folded]; ok && previous != prefix {
-					return rejected("压缩包目录有大小写冲突：%s", e.Name)
+					return badComponentArchive("组件包包含会互相覆盖的文件或文件夹").WithOutput(fmt.Sprintf("压缩包目录有大小写冲突：%s", e.Name))
 				}
 				spellings[folded] = prefix
 			}
@@ -399,26 +404,26 @@ func (f *fetcher) extract(ctx context.Context, c root.SDKComponent, zipPath, sta
 		}
 		name := strings.ReplaceAll(e.Name, `\`, "/")
 		if !strings.HasPrefix(name, prefix) {
-			return rejected("压缩包结构不对：有不在 %s 下的条目 %s", prefix, e.Name)
+			return badComponentArchive("组件包内含不安全的文件位置或类型，不能安装").WithOutput(fmt.Sprintf("压缩包结构不对：有不在 %s 下的条目 %s", prefix, e.Name))
 		}
 		dest := filepath.Join(staging, filepath.FromSlash(name))
 		if !within(dest, staging) {
-			return rejected("压缩包里有非法路径：%s", e.Name)
+			return badComponentArchive("组件包内含不安全的文件位置或类型，不能安装").WithOutput(fmt.Sprintf("压缩包里有非法路径：%s", e.Name))
 		}
 		if strings.HasSuffix(name, "/") {
 			if err := os.MkdirAll(dest, 0o755); err != nil {
-				return errs.Wrap(errs.Internal, err, "建不了 "+dest+"："+err.Error())
+				return errs.Wrap(errs.Internal, err, "无法创建组件文件夹").WithOutput("建不了 " + dest + "：" + err.Error())
 			}
 			continue
 		}
 		if e.Flags&1 != 0 {
-			return rejected("压缩包里的 %s 是加密的", e.Name)
+			return badComponentArchive("组件包内含加密文件，无法安装").WithOutput(fmt.Sprintf("压缩包里的 %s 是加密的", e.Name))
 		}
 		if e.Method != zip.Store && e.Method != zip.Deflate {
-			return rejected("压缩包里 %s 用了不支持的压缩方式 %d", e.Name, e.Method)
+			return badComponentArchive("此组件包使用了不支持的压缩方式").WithOutput(fmt.Sprintf("压缩包里 %s 用了不支持的压缩方式 %d", e.Name, e.Method))
 		}
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			return errs.Wrap(errs.Internal, err, "建不了 "+filepath.Dir(dest)+"："+err.Error())
+			return errs.Wrap(errs.Internal, err, "无法创建组件文件夹").WithOutput("建不了 " + filepath.Dir(dest) + "：" + err.Error())
 		}
 		n, err := f.extractFile(ctx, e, dest, buf, done, m)
 		done += n
@@ -426,7 +431,7 @@ func (f *fetcher) extract(ctx context.Context, c root.SDKComponent, zipPath, sta
 			return err
 		}
 		if n != int64(e.UncompressedSize64) {
-			return rejected("解压出的 %s 大小不对", e.Name)
+			return badComponentArchive("解压后的组件文件大小与清单不符").WithOutput(fmt.Sprintf("解压出的 %s 大小不对", e.Name))
 		}
 		if when, ok := dosTime(e.ModifiedDate, e.ModifiedTime); ok {
 			os.Chtimes(dest, time.Time{}, when)
@@ -435,7 +440,7 @@ func (f *fetcher) extract(ctx context.Context, c root.SDKComponent, zipPath, sta
 	if f.darwin() {
 		after, err := file.Stat()
 		if err != nil || !sameSDKFile(info, after) {
-			return rejected("解压期间 SDK 归档发生变化：%s", c.ID)
+			return rejected("组件包在解压期间发生变化，不能继续安装").WithOutput(fmt.Sprintf("解压期间 SDK 归档发生变化：%s", c.ID))
 		}
 	}
 	m.finish(done)
@@ -446,16 +451,16 @@ func (f *fetcher) extract(ctx context.Context, c root.SDKComponent, zipPath, sta
 func (f *fetcher) extractFile(ctx context.Context, e *zip.File, dest string, buf []byte, before int64, m *meter) (int64, error) {
 	in, err := e.Open()
 	if err != nil {
-		return 0, rejected("压缩包里的 %s 解不开：%v", e.Name, err)
+		return 0, badComponentArchive("无法解压组件文件").WithOutput(fmt.Sprintf("压缩包里的 %s 解不开：%v", e.Name, err))
 	}
 	defer in.Close()
 	// CreateNew, like the script: a second entry of the same name fails instead of replacing the first.
 	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return 0, rejected("压缩包里的 %s 出现了两次", e.Name)
+			return 0, badComponentArchive("组件包内含有重名文件，不能安装").WithOutput(fmt.Sprintf("压缩包里的 %s 出现了两次", e.Name))
 		}
-		return 0, errs.Wrap(errs.Internal, err, "写不了 "+dest+"："+err.Error())
+		return 0, errs.Wrap(errs.Internal, err, "无法写入组件文件").WithOutput("写不了 " + dest + "：" + err.Error())
 	}
 	written := int64(0)
 	for {
@@ -467,11 +472,11 @@ func (f *fetcher) extractFile(ctx context.Context, e *zip.File, dest string, buf
 		if n > 0 {
 			if f.darwin() && written+int64(n) > int64(e.UncompressedSize64) {
 				out.Close()
-				return written, rejected("解压出的 %s 超过声明大小", e.Name)
+				return written, badComponentArchive("解压后的组件文件大小与清单不符").WithOutput(fmt.Sprintf("解压出的 %s 超过声明大小", e.Name))
 			}
 			if _, err := out.Write(buf[:n]); err != nil {
 				out.Close()
-				return written, errs.Wrap(errs.Internal, err, "写不了 "+dest+"："+err.Error())
+				return written, errs.Wrap(errs.Internal, err, "无法写入组件文件").WithOutput("写不了 " + dest + "：" + err.Error())
 			}
 			written += int64(n)
 			m.add(before + written)
@@ -481,11 +486,11 @@ func (f *fetcher) extractFile(ctx context.Context, e *zip.File, dest string, buf
 		}
 		if rerr != nil {
 			out.Close()
-			return written, rejected("压缩包里的 %s 解不开：%v", e.Name, rerr)
+			return written, badComponentArchive("无法解压组件文件").WithOutput(fmt.Sprintf("压缩包里的 %s 解不开：%v", e.Name, rerr))
 		}
 	}
 	if err := out.Close(); err != nil {
-		return written, errs.Wrap(errs.Internal, err, "写不了 "+dest+"："+err.Error())
+		return written, errs.Wrap(errs.Internal, err, "无法写入组件文件").WithOutput("写不了 " + dest + "：" + err.Error())
 	}
 	if f.darwin() {
 		mode := os.FileMode(0o644)
@@ -493,7 +498,7 @@ func (f *fetcher) extractFile(ctx context.Context, e *zip.File, dest string, buf
 			mode = 0o755
 		}
 		if err := os.Chmod(dest, mode); err != nil {
-			return written, errs.Wrap(errs.Internal, err, "恢复文件权限失败："+dest)
+			return written, errs.Wrap(errs.Internal, err, "无法恢复组件文件的访问权限").WithOutput(fmt.Sprintf("%s: %v", dest, err))
 		}
 	}
 	return written, nil

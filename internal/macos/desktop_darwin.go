@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"modavd/internal/errs"
 )
 
 // ManagerWindow describes only the browser process started for the manager.
@@ -62,7 +64,7 @@ func LaunchManagerWindow(url string, chrome bool) (*ManagerWindow, error) {
 		}
 	}
 	if err := OpenDesktop(url); err != nil {
-		return nil, fmt.Errorf("打不开默认浏览器: %w", err)
+		return nil, errs.Wrap(errs.Internal, err, "无法打开默认浏览器").WithOutput(err.Error())
 	}
 	return &ManagerWindow{Started: time.Now()}, nil
 }

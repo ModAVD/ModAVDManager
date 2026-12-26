@@ -155,10 +155,10 @@ func TestWaitUntilUnused(t *testing.T) {
 			if errs.CodeOf(err) != c.wantCode || clock.Sub(start) != c.wantWait {
 				t.Fatalf("wait = %v, err = %v; want wait %v, code %q", clock.Sub(start), err, c.wantWait, c.wantCode)
 			}
-			if c.wantPID != "" && !strings.Contains(err.Error(), "pid "+c.wantPID) {
+			if c.wantPID != "" && !strings.Contains(errs.OutputOf(err), "pid "+c.wantPID) {
 				t.Fatalf("remaining occupant missing from %v", err)
 			}
-			if c.wantPID == "222" && strings.Contains(err.Error(), "pid 111") {
+			if c.wantPID == "222" && strings.Contains(errs.OutputOf(err), "pid 111") {
 				t.Fatalf("reported exited process: %v", err)
 			}
 		})

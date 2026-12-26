@@ -95,7 +95,7 @@ func Legacy(r *root.Root) (*LegacyStatus, error) {
 			path := filepath.Join(root.SDKDir, t.Dir)
 			dir, err := parent.OpenRoot(name)
 			if err != nil {
-				return errs.Wrap(errs.Internal, err, "看不了旧组件目录："+path)
+				return errs.Wrap(errs.Internal, err, "无法读取旧组件文件夹").WithOutput(err.Error())
 			}
 			defer dir.Close()
 			info, err := dir.Stat(".")
@@ -104,7 +104,7 @@ func Legacy(r *root.Root) (*LegacyStatus, error) {
 			}
 			n, err := legacyDirSize(dir)
 			if err != nil {
-				return errs.Wrap(errs.Internal, err, "算不了旧组件目录的大小："+path)
+				return errs.Wrap(errs.Internal, err, "无法计算旧组件占用的磁盘空间").WithOutput(err.Error())
 			}
 			res.Items = append(res.Items, LegacyItem{ID: t.ID, Name: t.Name, Path: path, Bytes: n, info: info})
 			res.Bytes += n
@@ -200,7 +200,7 @@ func removeLegacyItem(r *root.Root, rel string, item LegacyItem) (bool, error) {
 			return errs.Newf(errs.NotReady, "旧组件路径存在链接、目录联接或已变化，不能清理：%s", item.Path)
 		}
 		if err := parent.RemoveAll(name); err != nil {
-			return errs.Wrap(errs.Internal, err, "删不掉旧组件目录："+item.Path)
+			return errs.Wrap(errs.Internal, err, "无法删除旧组件文件夹").WithOutput(err.Error())
 		}
 		removed = true
 		return nil
@@ -225,7 +225,7 @@ func withLegacyTarget(r *root.Root, rel string, visit func(*os.Root, string, fs.
 		return errs.Newf(errs.NotReady, "旧组件路径存在链接、目录联接或已变化，不能清理：%s", rel)
 	}
 	failed := func(err error) error {
-		return errs.Wrap(errs.Internal, err, "看不了旧组件目录："+rel)
+		return errs.Wrap(errs.Internal, err, "无法读取旧组件文件夹").WithOutput(err.Error())
 	}
 	before, err := os.Lstat(r.Dir)
 	if err != nil {

@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/win"
@@ -981,7 +982,7 @@ func TestRestartServerOldServerStays(t *testing.T) {
 	if err == nil || ok {
 		t.Fatalf("RestartServer = %v, %v, want an error for a server that stays", ok, err)
 	}
-	if !strings.Contains(err.Error(), "kill-server") || !strings.Contains(err.Error(), "没有重启") {
+	if !strings.Contains(errs.OutputOf(err), "kill-server") || !strings.Contains(err.Error(), "未重新启动") {
 		t.Errorf("err = %v", err)
 	}
 }

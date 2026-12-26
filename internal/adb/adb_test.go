@@ -336,7 +336,7 @@ func TestRegisterFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("Register to a closed port succeeded")
 	}
-	if errs.CodeOf(err) != errs.Internal || !strings.Contains(err.Error(), "127.0.0.1:"+strconv.Itoa(port)) {
+	if errs.CodeOf(err) != errs.Internal || strings.Contains(err.Error(), "127.0.0.1:") || !strings.Contains(errs.OutputOf(err), "127.0.0.1:"+strconv.Itoa(port)) {
 		t.Errorf("Register error = %v (%s)", err, errs.CodeOf(err))
 	}
 
@@ -354,12 +354,12 @@ func TestPortConflictMessage(t *testing.T) {
 	want := "ModAVD 的私有 adb 端口 20050 被 foo.exe（PID 1234）占用，它不是 adb。请在 " + c.Root.MetadataPath() +
 		" 里把 adbServerPort 改成一个没被占用的端口（不能用 5037 和各实例的控制台 / adb / gRPC 端口，也不能和 " +
 		"scriptAdbServerPort 相同），或者先关掉占用它的程序"
-	if e.Code != errs.PortConflict || e.Error() != want {
+	if e.Code != errs.PortConflict || e.Message != "模拟器的私有连接端口 20050 被 foo.exe 占用" || e.Output != want || !strings.Contains(e.Advice, "其他空闲端口") {
 		t.Errorf("private conflict:\n got %s %q\nwant %q", e.Code, e.Error(), want)
 	}
 	e = c.portConflict(scriptServer, 20049, 1, "x.exe")
-	if !strings.HasPrefix(e.Message, "ModAVD 的脚本专用 adb 端口 20049 被 x.exe（PID 1）占用") ||
-		!strings.Contains(e.Message, "里把 scriptAdbServerPort 改成") || !strings.Contains(e.Message, "也不能和 adbServerPort 相同") {
+	if e.Message != "模拟器的脚本专用连接端口 20049 被 x.exe 占用" || !strings.HasPrefix(e.Output, "ModAVD 的脚本专用 adb 端口 20049 被 x.exe（PID 1）占用") ||
+		!strings.Contains(e.Output, "里把 scriptAdbServerPort 改成") || !strings.Contains(e.Output, "也不能和 adbServerPort 相同") {
 		t.Errorf("script conflict: %q", e.Message)
 	}
 }

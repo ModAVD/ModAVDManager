@@ -107,7 +107,7 @@ func openOutput(path string) (*os.File, error) {
 func startProcess(exe string, args []string, opt StartOptions) (Process, syscall.Handle, error) {
 	name := filepath.Base(exe)
 	fail := func(err error) (Process, syscall.Handle, error) {
-		return Process{}, 0, errs.Wrap(errs.LaunchFailed, err, fmt.Sprintf("启动 %s 失败: %v", name, err))
+		return Process{}, 0, errs.Wrap(errs.LaunchFailed, err, "无法启动所需的程序").WithOutput(fmt.Sprintf("启动 %s 失败: %v", name, err))
 	}
 	exe, err := resolveExe(exe)
 	if err != nil {
@@ -251,7 +251,7 @@ func StartOrphan(exe string, args []string, opt StartOptions) (Process, error) {
 	}
 	name := filepath.Base(exe)
 	fail := func(err error) (Process, error) {
-		return Process{}, errs.Wrap(errs.LaunchFailed, err, fmt.Sprintf("启动 %s 失败: %v", name, err))
+		return Process{}, errs.Wrap(errs.LaunchFailed, err, "无法启动所需的程序").WithOutput(fmt.Sprintf("启动 %s 失败: %v", name, err))
 	}
 	abs, err := resolveExe(exe)
 	if err != nil {
@@ -305,8 +305,7 @@ func StartOrphan(exe string, args []string, opt StartOptions) (Process, error) {
 	case line = <-lines:
 	case <-timer.C:
 		syscall.TerminateProcess(hh, 1)
-		return Process{}, errs.Newf(errs.LaunchFailed, "启动 %s 失败：中转进程 %.0f 秒内没有回报", name,
-			orphanHelperTimeout.Seconds())
+		return Process{}, errs.Newf(errs.LaunchFailed, "后台程序在 %.0f 秒内未确认启动结果", orphanHelperTimeout.Seconds()).WithOutput(fmt.Sprintf("启动 %s 失败：中转进程 %.0f 秒内没有回报", name, orphanHelperTimeout.Seconds()))
 	}
 	if ev, _ := syscall.WaitForSingleObject(hh, waitMillis(time.Until(deadline))); ev != waitObject0 {
 		// Reported but hangs: end it, the child is already on its own.
@@ -317,11 +316,10 @@ func StartOrphan(exe string, args []string, opt StartOptions) (Process, error) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &rep); err != nil || (rep.Error == "" && rep.PID == 0) {
 		var code uint32
 		syscall.GetExitCodeProcess(hh, &code)
-		return Process{}, errs.Newf(errs.LaunchFailed, "启动 %s 失败：中转进程没有正常回报（退出码 %d）: %s", name, code,
-			strings.TrimSpace(line))
+		return Process{}, errs.New(errs.LaunchFailed, "后台程序未能确认启动结果").WithOutput(fmt.Sprintf("启动 %s 失败：中转进程没有正常回报（退出码 %d）: %s", name, code, strings.TrimSpace(line)))
 	}
 	if rep.Error != "" {
-		return Process{}, errs.New(errs.LaunchFailed, rep.Error)
+		return Process{}, errs.New(errs.LaunchFailed, "后台程序报告启动失败").WithOutput(rep.Error)
 	}
 	p := Process{PID: rep.PID, PPID: helper.PID, Name: name, Created: rep.Created}
 	if !adoptHandle(rep, p) {
@@ -388,7 +386,7 @@ func SpawnHelperMain(args []string, stdout *os.File) int {
 	// Env nil: the child gets the helper's environment, which is the caller's opt.Env.
 	p, h, err := startProcess(req.Exe, req.Args, StartOptions{Dir: req.Dir, OutputPath: req.OutputPath})
 	if err != nil {
-		return reply(spawnReply{Error: errs.As(err).Message})
+		return reply(spawnReply{Error: errs.LogText(err)})
 	}
 	defer syscall.CloseHandle(h)
 	rep := spawnReply{PID: p.PID, Created: p.Created}

@@ -335,7 +335,7 @@ func TestPlaintextCacheLockBusyTimeout(t *testing.T) {
 	if l != nil {
 		l.Unlock()
 	}
-	if l != nil || errs.CodeOf(err) != errs.Busy || !strings.Contains(err.Error(), "等待明文 system.img 缓存锁超时") ||
+	if l != nil || errs.CodeOf(err) != errs.Busy || !strings.Contains(err.Error(), "等待系统镜像缓存空闲超时") ||
 		elapsed < timeout-20*time.Millisecond || elapsed > timeout+2*time.Second || !exists(cache) {
 		t.Fatalf("expected same busy timeout without deleting cache: elapsed=%v err=%v", elapsed, err)
 	}

@@ -2,6 +2,7 @@ package update
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,7 +36,7 @@ func (l layout) checkPackageEmulator(m *jsonord.Obj, files map[string]fileSpec, 
 	}
 	schema, _ := m.Get("schema").Int()
 	if !declared || schema != 1 {
-		return packageError("包里的独立窗口必须在清单里声明：%s", root.StandaloneWindowExe)
+		return badUpdateArchive("更新包的文件清单未登记独立窗口程序").WithOutput(fmt.Sprintf("包里的独立窗口必须在清单里声明：%s", root.StandaloneWindowExe))
 	}
 	if files == nil {
 		// verifyPackage has already checked the complete file tree. When
@@ -50,7 +51,7 @@ func (l layout) checkPackageEmulator(m *jsonord.Obj, files map[string]fileSpec, 
 	for rel, spec := range files {
 		key := strings.ToLower(rel)
 		if _, dup := entries[key]; dup {
-			return packageError("清单里有写错的条目: %q", rel)
+			return badUpdateArchive("更新包的文件清单中有无效条目").WithOutput(fmt.Sprintf("清单里有写错的条目: %q", rel))
 		}
 		entries[key] = spec
 		classic = classic || root.WindowsClassicEmulatorFile(rel)
@@ -124,7 +125,7 @@ func (l layout) requireEmulatorEntry(entries map[string]fileSpec, name string) e
 			return nil
 		}
 	}
-	return packageError("包里的 sdk/emulator/%s 不存在或不是普通文件", name)
+	return badUpdateArchive("更新包缺少必需的模拟器文件").WithOutput(fmt.Sprintf("包里的 sdk/emulator/%s 不存在或不是普通文件", name))
 }
 
 // packageNextOnly is root.NextOnlyPackage's rule applied to a package manifest: the package
@@ -182,7 +183,7 @@ func (u *Updater) packageRetention(declaredNext bool, releaseMin string) (bool, 
 	if val := m.Get("next_only"); val != nil && val.Kind() != jsonord.Null {
 		flag, ok := val.BoolVal()
 		if !ok || flag != next {
-			return false, false, nil, packageError("包的 next_only 声明和文件列表不一致")
+			return false, false, nil, badUpdateArchive("标注的引擎类型与更新包里的文件不一致").WithOutput("包的 next_only 声明和文件列表不一致")
 		}
 	}
 	explicit, _ := m.Get("next_only").BoolVal()
@@ -190,23 +191,23 @@ func (u *Updater) packageRetention(declaredNext bool, releaseMin string) (bool, 
 		for rel := range files {
 			key := strings.ToLower(rel)
 			if root.RetainableClassicPath(key) && !classicShared[strings.TrimPrefix(key, emulatorPrefix)] && !(explicit && classicDiskRuntime(key)) {
-				return false, false, nil, packageError("只带新引擎的包夹带经典引擎文件：%s", rel)
+				return false, false, nil, badUpdateArchive("仅含新引擎的更新包中出现了经典引擎文件").WithOutput(fmt.Sprintf("只带新引擎的包夹带经典引擎文件：%s", rel))
 			}
 		}
 	}
 	if declaredNext && !next {
-		return false, false, nil, packageError("发布说明的 next_only 声明和文件列表不一致")
+		return false, false, nil, badUpdateArchive("标注的引擎类型与更新包里的文件不一致").WithOutput("发布说明的 next_only 声明和文件列表不一致")
 	}
 	if val := m.Get("min_updater"); val != nil && val.Kind() != jsonord.Null {
 		min, ok := val.Str()
 		if _, valid := ParseVersion(min); !ok || !valid {
-			return false, false, nil, packageError("包的 min_updater 不是有效版本")
+			return false, false, nil, badUpdateArchive("更新包标注的最低更新版本无效").WithOutput("包的 min_updater 不是有效版本")
 		}
 		if releaseMin != "" {
 			a, aOK := ParseVersion(releaseMin)
 			b, _ := ParseVersion(min)
 			if !aOK || a != b {
-				return false, false, nil, packageError("包和发布说明的 min_updater 不一致")
+				return false, false, nil, badUpdateArchive("更新包与发布说明标注的最低更新版本不同").WithOutput("包和发布说明的 min_updater 不一致")
 			}
 		}
 		if err := u.minUpdaterCheck(&release{minUpdater: min}); err != nil {

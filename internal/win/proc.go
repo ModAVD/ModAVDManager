@@ -142,16 +142,16 @@ func (p Process) openRunning(access uint32, what string) (syscall.Handle, error)
 // openErr turns an open failure into the error callers return.
 func (p Process) openErr(err error, what string) error {
 	if err == errGone {
-		return errs.Newf(errs.Internal, "%s已经退出，无法%s", p.label(), what)
+		return errs.Newf(errs.Internal, "程序已经退出，无法%s", what).WithOutput(p.label())
 	}
-	return errs.Wrap(errs.Internal, err, fmt.Sprintf("打不开%s，无法%s: %v", p.label(), what, err))
+	return errs.Wrap(errs.Internal, err, fmt.Sprintf("无法访问程序，不能%s", what)).WithOutput(fmt.Sprintf("打不开%s，无法%s: %v", p.label(), what, err))
 }
 
 // snapshot is the toolhelp process list without creation times.
 func snapshot() ([]Process, error) {
 	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "读不到进程列表: "+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, "无法读取正在运行的程序列表").WithOutput(err.Error())
 	}
 	defer syscall.CloseHandle(snap)
 	var e syscall.ProcessEntry32
@@ -161,7 +161,7 @@ func snapshot() ([]Process, error) {
 		procs = append(procs, Process{PID: e.ProcessID, PPID: e.ParentProcessID, Name: syscall.UTF16ToString(e.ExeFile[:])})
 	}
 	if err != syscall.ERROR_NO_MORE_FILES {
-		return nil, errs.Wrap(errs.Internal, err, "读不到进程列表: "+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, "无法读取正在运行的程序列表").WithOutput(err.Error())
 	}
 	return procs, nil
 }
@@ -304,11 +304,11 @@ func (p Process) CommandLine() ([]string, error) {
 		if _, exited := exitCode(h); exited {
 			return nil, p.openErr(errGone, "读命令行")
 		}
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不到%s的命令行: %v", p.label(), err))
+		return nil, errs.Wrap(errs.Internal, err, "无法读取程序的启动参数").WithOutput(fmt.Sprintf("读不到%s的命令行: %v", p.label(), err))
 	}
 	args, err := splitCommandLine(line)
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("解析不了%s的命令行: %v", p.label(), err))
+		return nil, errs.Wrap(errs.Internal, err, "无法识别程序的启动参数").WithOutput(fmt.Sprintf("解析不了%s的命令行: %v", p.label(), err))
 	}
 	return args, nil
 }
@@ -329,7 +329,7 @@ func (p Process) ImagePath() (string, error) {
 			return syscall.UTF16ToString(buf[:n]), nil
 		}
 		if e != syscall.ERROR_INSUFFICIENT_BUFFER {
-			return "", errs.Wrap(errs.Internal, e, fmt.Sprintf("读不到%s的程序路径: %v", p.label(), e))
+			return "", errs.Wrap(errs.Internal, e, "无法读取程序的位置").WithOutput(fmt.Sprintf("读不到%s的程序路径: %v", p.label(), e))
 		}
 		buf = make([]uint16, len(buf)*4)
 	}
@@ -458,7 +458,7 @@ func (p Process) Kill() error {
 		if !running(h) {
 			return nil
 		}
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("结束%s失败: %v", p.label(), err))
+		return errs.Wrap(errs.Internal, err, "无法结束指定程序").WithOutput(fmt.Sprintf("结束%s失败: %v", p.label(), err))
 	}
 	return nil
 }

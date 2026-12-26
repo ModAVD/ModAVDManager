@@ -271,12 +271,12 @@ func TestResolve(t *testing.T) {
 
 	_, err := resolve(filepath.Join(base, "missing"), "", "")
 	wantCode(t, err, errs.NotFound)
-	if !strings.Contains(err.Error(), "--root 指定的 ModAVD 根目录不存在") {
+	if !strings.Contains(err.Error(), "选中的 ModAVD 安装文件夹不存在") || !strings.Contains(errs.OutputOf(err), "--root") || !strings.Contains(errs.OutputOf(err), filepath.Join(base, "missing")) {
 		t.Fatalf("message: %v", err)
 	}
 	_, err = resolve("", filepath.Join(base, "missing"), "")
 	wantCode(t, err, errs.NotFound)
-	if !strings.Contains(err.Error(), "MODAVD_ROOT") {
+	if !strings.Contains(errs.OutputOf(err), "MODAVD_ROOT") {
 		t.Fatalf("message: %v", err)
 	}
 	_, err = resolve(filepath.Join(other, MetadataFile), "", "")
@@ -373,8 +373,8 @@ func TestReadMetadata(t *testing.T) {
 		writeFile(t, r.MetadataPath(), []byte(bad))
 		_, err := r.ReadMetadata()
 		wantCode(t, err, errs.MetadataUnreadable)
-		if !strings.Contains(err.Error(), r.MetadataPath()) {
-			t.Errorf("message lacks path: %v", err)
+		if strings.Contains(err.Error(), r.MetadataPath()) || !strings.Contains(errs.OutputOf(err), r.MetadataPath()) {
+			t.Errorf("path must appear only in diagnostics: message=%q output=%q", err, errs.OutputOf(err))
 		}
 		if r.MetadataLoose().Obj().Len() != 0 {
 			t.Error("loose read not empty")

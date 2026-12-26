@@ -185,7 +185,7 @@ func darwinTCPTable() ([]darwinTCPListener, error) {
 	var count C.size_t
 	if code := C.modavd_tcp_table(&rows, &count); code != 0 {
 		err := syscall.Errno(code)
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不到完整的系统 TCP 监听表: %v", err))
+		return nil, errs.Wrap(errs.Internal, err, "无法读取本机端口的使用情况").WithOutput(fmt.Sprintf("读不到完整的系统 TCP 监听表: %v", err))
 	}
 	defer C.free(unsafe.Pointer(rows))
 	result := make([]darwinTCPListener, 0, int(count))
@@ -220,7 +220,7 @@ func visitTCPDescriptors(pid uint32, visit func(darwinTCPListener)) error {
 	var count C.size_t
 	if code := C.modavd_tcp_process(C.int(pid), &found, &count); code != 0 {
 		if code == C.ENOMEM {
-			return errs.Wrap(errs.Internal, syscall.ENOMEM, fmt.Sprintf("读不到进程 %d 的 TCP 监听端口: %v", pid, syscall.ENOMEM))
+			return errs.Wrap(errs.Internal, syscall.ENOMEM, "无法读取程序正在使用的网络端口").WithOutput(fmt.Sprintf("读不到进程 %d 的 TCP 监听端口: %v", pid, syscall.ENOMEM))
 		}
 		return nil
 	}
@@ -332,11 +332,11 @@ func (owners tcpOwners) listenerPID(port int) (pid uint32, ok bool, err error) {
 			continue
 		}
 		if len(owners[row]) != 1 {
-			return 0, true, errs.Newf(errs.Internal, "TCP 端口 %d 已被占用，但无法确认唯一的所属进程", port)
+			return 0, true, errs.Newf(errs.Internal, "端口 %d 正在使用，无法确认是哪个程序占用的", port)
 		}
 		for owner := range owners[row] {
 			if pid != 0 && pid != owner {
-				return 0, true, errs.Newf(errs.Internal, "TCP 端口 %d 由多个进程监听，无法确认唯一的所属进程", port)
+				return 0, true, errs.Newf(errs.Internal, "有多个程序在使用端口 %d，无法确定应连接哪一个", port)
 			}
 			pid = owner
 		}

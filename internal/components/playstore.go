@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"modavd/internal/download"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/playstore"
@@ -433,8 +434,8 @@ func classifyImport(files []ImportFile, c root.SDKComponent) ([]importItem, erro
 		}
 		if !it.zip && it.slot < 0 {
 			return nil, importRejected(ImportReasonUnknown,
-				"%s（%d 字节）不是 Google Play 版镜像的压缩包 %s，也不是商店的五个文件（%s）之一",
-				in.name(), fi.Size(), filepath.Base(c.URL), strings.Join(playStoreNames(), "、"))
+				"%s（%s）不是 Google Play 版镜像的压缩包 %s，也不是商店的五个文件（%s）之一",
+				in.name(), download.DisplaySize(fi.Size()), filepath.Base(c.URL), strings.Join(playStoreNames(), "、"))
 		}
 		items = append(items, it)
 	}
@@ -452,7 +453,7 @@ func (f *fetcher) importSpace(need int64) error {
 	f.where = "查 " + drive + " 的剩余空间"
 	freeBytes, err := diskFree(spacePath)
 	if err != nil {
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("查不了 %s 的剩余空间：%s", drive, errs.As(err).Message))
+		return errs.WrapCause(errs.Internal, err, "无法查看组件所在磁盘的剩余空间：%s")
 	}
 	free := int64(min(freeBytes, 1<<62))
 	if mb := f.o.TestFreeSpaceMB; mb != nil {
@@ -469,12 +470,12 @@ func (f *fetcher) importSpace(need int64) error {
 func (f *fetcher) readHashed(ctx context.Context, p string, h hash.Hash, w io.Writer, name string, expected int64) (string, error) {
 	in, err := os.Open(p)
 	if err != nil {
-		return "", errs.Wrap(errs.Internal, err, "读不了 "+name+"："+err.Error())
+		return "", errs.Wrap(errs.Internal, err, "无法读取所选组件文件").WithOutput("读不了 " + name + "：" + err.Error())
 	}
 	defer in.Close()
 	st, err := in.Stat()
 	if err != nil {
-		return "", errs.Wrap(errs.Internal, err, "读不了 "+name+"："+err.Error())
+		return "", errs.Wrap(errs.Internal, err, "无法读取所选组件文件").WithOutput("读不了 " + name + "：" + err.Error())
 	}
 	if f.darwin() && (!st.Mode().IsRegular() || st.Size() != expected) {
 		return "", importRejected(ImportReasonMismatch, "%s 在导入时已变化，类型或大小与组件清单不符", name)
@@ -496,7 +497,7 @@ func (f *fetcher) readHashed(ctx context.Context, p string, h hash.Hash, w io.Wr
 				return "", importRejected(ImportReasonMismatch, "%s 在导入时超过组件清单的大小", name)
 			}
 			if _, err := dst.Write(buf[:n]); err != nil {
-				return "", errs.Wrap(errs.Internal, err, "写不了 "+name+" 的副本："+err.Error())
+				return "", errs.Wrap(errs.Internal, err, "无法写入组件文件").WithOutput("写不了 " + name + " 的副本：" + err.Error())
 			}
 			done += int64(n)
 			m.add(done)
@@ -505,7 +506,7 @@ func (f *fetcher) readHashed(ctx context.Context, p string, h hash.Hash, w io.Wr
 			break
 		}
 		if rerr != nil {
-			return "", errs.Wrap(errs.Internal, rerr, "读不了 "+name+"："+rerr.Error())
+			return "", errs.Wrap(errs.Internal, rerr, "无法读取所选组件文件").WithOutput("读不了 " + name + "：" + rerr.Error())
 		}
 	}
 	if f.darwin() && done != expected {
@@ -520,11 +521,11 @@ func (f *fetcher) readHashed(ctx context.Context, p string, h hash.Hash, w io.Wr
 func (f *fetcher) copyHashed(ctx context.Context, src, dst, name string, expected int64) (string, error) {
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return "", errs.Wrap(errs.Internal, err, "写不了 "+dst+"："+err.Error())
+		return "", errs.Wrap(errs.Internal, err, "无法写入组件文件").WithOutput("写不了 " + dst + "：" + err.Error())
 	}
 	sum, err := f.readHashed(ctx, src, sha256.New(), out, name, expected)
 	if cerr := out.Close(); err == nil && cerr != nil {
-		err = errs.Wrap(errs.Internal, cerr, "写不了 "+dst+"："+cerr.Error())
+		err = errs.Wrap(errs.Internal, cerr, "无法写入组件文件").WithOutput("写不了 " + dst + "：" + cerr.Error())
 	}
 	return sum, err
 }

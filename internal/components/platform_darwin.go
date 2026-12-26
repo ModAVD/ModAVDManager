@@ -4,6 +4,7 @@ package components
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,7 +44,7 @@ func (f *fetcher) platformPaths() error {
 				break
 			}
 			if err != nil {
-				return errs.Wrap(errs.Internal, err, "读不了组件目录："+current)
+				return errs.Wrap(errs.Internal, err, "无法读取组件文件夹").WithOutput(fmt.Sprintf("%s: %v", current, err))
 			}
 			if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 				return rejected("组件目录必须是真实目录，不能是链接或文件：%s", current)
@@ -56,7 +57,7 @@ func (f *fetcher) platformPaths() error {
 			continue
 		}
 		if err != nil {
-			return errs.Wrap(errs.Internal, err, "读不了组件文件："+p)
+			return errs.Wrap(errs.Internal, err, "无法读取组件文件").WithOutput(fmt.Sprintf("%s: %v", p, err))
 		}
 		if !st.Mode().IsRegular() {
 			return rejected("组件文件必须是普通文件，不能是链接或目录：%s", p)
@@ -91,8 +92,8 @@ func (f *fetcher) platformIdle() error {
 			}
 			name := filepath.Base(p.Name)
 			if name == platform.ADB || name == platform.Emulator || name == platform.QEMU || name == platform.QEMUHeadless || name == "netsimd" {
-				return errs.Newf(errs.Busy, "无法确认 %s（PID %d）是否正在使用本包 SDK，暂不补全组件", name, p.PID).
-					WithAdvice("请先自行关闭模拟器和私有 adb server，再重试")
+				return errs.New(errs.Busy, "无法确认组件是否正在使用，暂不能补全").WithOutput(fmt.Sprintf("无法确认 %s（PID %d）是否正在使用本包 SDK，暂不补全组件", name, p.PID)).
+					WithAdvice("请先正常关闭使用此安装的模拟器和安卓调试服务，再重试")
 			}
 			continue
 		}
@@ -109,12 +110,12 @@ func (f *fetcher) platformIdle() error {
 			if !p.Alive() {
 				continue
 			}
-			return errs.Wrap(errs.Busy, err, "无法确认 SDK 是否正在被 "+p.Name+" 使用，暂不补全组件").
-				WithAdvice("请先自行关闭模拟器和私有 adb server，再重试")
+			return errs.Wrap(errs.Busy, err, "无法确认组件是否正在使用，暂不能补全").WithOutput("无法确认 SDK 是否正在被 " + p.Name + " 使用，暂不补全组件").
+				WithAdvice("请先正常关闭使用此安装的模拟器和安卓调试服务，再重试")
 		}
 		if inside && p.Alive() {
-			return errs.Newf(errs.Busy, "SDK 正在被 %s（PID %d）使用，暂不补全组件", p.Name, p.PID).
-				WithAdvice("请先自行关闭模拟器和私有 adb server，再重试")
+			return errs.New(errs.Busy, "组件正在被其他程序使用，暂不能补全").WithOutput(fmt.Sprintf("SDK 正在被 %s（PID %d）使用，暂不补全组件", p.Name, p.PID)).
+				WithAdvice("请先正常关闭使用此安装的模拟器和安卓调试服务，再重试")
 		}
 	}
 	return nil

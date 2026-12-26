@@ -118,7 +118,7 @@ func unprotectSetting(value string, entropy []byte) string {
 func checkCDK(cdk string) (string, error) {
 	v := strings.TrimSpace(cdk)
 	if len(v) > 256 || strings.ContainsAny(v, "\r\n\t &?#=") {
-		return "", errs.New(errs.InvalidArgument, "CDK 的格式不对")
+		return "", errs.New(errs.InvalidArgument, "兑换码格式不正确")
 	}
 	return v, nil
 }
@@ -200,11 +200,11 @@ func SaveCredentials(source string, cdk, token *string) (Settings, error) {
 		dirMode = 0o700
 	}
 	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
-		return s, errs.Wrap(errs.Internal, err, "保存更新设置失败: "+err.Error())
+		return s, errs.Wrap(errs.Internal, err, "无法保存更新设置").WithOutput(err.Error())
 	}
 	lock, ok, err := host.TryLock(path + ".lock")
 	if err != nil {
-		return s, errs.Wrap(errs.Internal, err, "保存更新设置失败: "+err.Error())
+		return s, errs.Wrap(errs.Internal, err, "无法保存更新设置").WithOutput(err.Error())
 	}
 	if !ok {
 		return s, errs.New(errs.Busy, "正在保存更新设置，请稍后再试")
@@ -235,7 +235,7 @@ func SaveCredentials(source string, cdk, token *string) (Settings, error) {
 		if len(v) > 256 || strings.ContainsFunc(v, func(r rune) bool {
 			return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_')
 		}) {
-			return s, errs.New(errs.InvalidArgument, "GitHub token 的格式不对")
+			return s, errs.New(errs.InvalidArgument, "GitHub 访问令牌格式不正确")
 		}
 		s.githubToken = v
 		f.GitHubToken = ""
@@ -244,14 +244,14 @@ func SaveCredentials(source string, cdk, token *string) (Settings, error) {
 	if cdk != nil && s.cdk != "" {
 		blob, err := host.Protect([]byte(s.cdk), cdkEntropy)
 		if err != nil {
-			return s, errs.Wrap(errs.Internal, err, "加密 CDK 失败: "+err.Error())
+			return s, errs.Wrap(errs.Internal, err, "无法安全保存兑换码")
 		}
 		f.CDK = base64.StdEncoding.EncodeToString(blob)
 	}
 	if token != nil && s.githubToken != "" {
 		blob, err := host.Protect([]byte(s.githubToken), githubTokenEntropy)
 		if err != nil {
-			return s, errs.Wrap(errs.Internal, err, "加密 GitHub token 失败")
+			return s, errs.Wrap(errs.Internal, err, "无法安全保存 GitHub 访问令牌")
 		}
 		f.GitHubToken = base64.StdEncoding.EncodeToString(blob)
 	}
@@ -261,11 +261,11 @@ func SaveCredentials(source string, cdk, token *string) (Settings, error) {
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return s, errs.Wrap(errs.Internal, err, "保存更新设置失败: "+err.Error())
+		return s, errs.Wrap(errs.Internal, err, "无法保存更新设置").WithOutput(err.Error())
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		os.Remove(tmp)
-		return s, errs.Wrap(errs.Internal, err, "保存更新设置失败: "+err.Error())
+		return s, errs.Wrap(errs.Internal, err, "无法保存更新设置").WithOutput(err.Error())
 	}
 	return s, nil
 }

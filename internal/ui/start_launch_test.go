@@ -66,7 +66,7 @@ func TestManagerPortLockFailurePreservesCause(t *testing.T) {
 		release()
 		t.Fatal("listening without a port lock")
 	}
-	if errs.CodeOf(err) != errs.Internal || !strings.Contains(err.Error(), "manager-ports") {
+	if errs.CodeOf(err) != errs.Internal || !strings.Contains(errs.OutputOf(err), "manager-ports") {
 		t.Fatalf("lost the lock error: %v", err)
 	}
 }

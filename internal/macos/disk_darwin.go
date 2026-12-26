@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"modavd/internal/errs"
 	"modavd/internal/posix"
 )
 
@@ -62,7 +63,7 @@ func AllocatedFileBytes(path string) (uint64, error) {
 		return 0, err
 	}
 	if stat.Blocks < 0 || uint64(stat.Blocks) > math.MaxUint64/512 {
-		return 0, fmt.Errorf("文件分配块数无效: %s", path)
+		return 0, errs.New(errs.Internal, "无法确定文件的实际占用空间").WithOutput(fmt.Sprintf("%s: blocks=%d", path, stat.Blocks))
 	}
 	return uint64(stat.Blocks) * 512, nil
 }
@@ -86,7 +87,7 @@ func CheckCompactFile(path string, expected os.FileInfo) error {
 		return err
 	}
 	if !plainSingleFile(info) || !os.SameFile(expected, info) {
-		return fmt.Errorf("数据盘必须是独立普通文件，不能是符号链接、硬链接或已替换的文件: %s", path)
+		return errs.New(errs.Internal, "数据盘不是独立文件或已被替换，未进行整理").WithAdvice("请先备份实例，再把这个文件换成它的完整副本").WithOutput(path)
 	}
 	return nil
 }
@@ -109,7 +110,7 @@ func ReplaceFileDurable(src, dst string) error {
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !plainSingleFile(info) {
-		return fmt.Errorf("整理副本不是独立普通文件: %s", src)
+		return errs.New(errs.Internal, "无法确认整理后的数据盘是独立文件，原数据盘未替换").WithOutput(fmt.Sprintf("%s: %v", src, err))
 	}
 	old, err := dailyOpenAt(dir, filepath.Base(dst), syscall.O_RDONLY)
 	if err != nil {
@@ -118,10 +119,10 @@ func ReplaceFileDurable(src, dst string) error {
 	defer old.Close()
 	oldInfo, err := old.Stat()
 	if err != nil || !plainSingleFile(oldInfo) {
-		return fmt.Errorf("原数据盘不是独立普通文件: %s", dst)
+		return errs.New(errs.Internal, "无法确认原数据盘是独立文件，原数据盘未替换").WithOutput(fmt.Sprintf("%s: %v", dst, err))
 	}
 	if err := posix.SyncFile(f); err != nil {
-		return fmt.Errorf("刷新整理副本失败: %w", err)
+		return errs.Wrap(errs.Internal, err, "未能将整理后的数据盘写入磁盘，原数据盘未替换").WithOutput(err.Error())
 	}
 	a, b := C.CString(filepath.Base(src)), C.CString(filepath.Base(dst))
 	defer C.free(unsafe.Pointer(a))
@@ -130,7 +131,7 @@ func ReplaceFileDurable(src, dst string) error {
 		return syscall.Errno(code)
 	}
 	if err := dir.Sync(); err != nil {
-		return fmt.Errorf("数据盘已原子替换，但目录刷新失败: %w", err)
+		return errs.Wrap(errs.Internal, err, "数据盘已替换，但无法确认此次替换已保存到磁盘").WithOutput(err.Error())
 	}
 	return nil
 }

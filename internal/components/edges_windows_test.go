@@ -87,7 +87,7 @@ func TestDuplicateZipEntry(t *testing.T) {
 	m := newMirror(t, map[string][]byte{"pt.zip": pt})
 	r := tempRoot(t)
 	out := fetch(t, nil, r, opts(m))
-	if errs.CodeOf(out.err) != errs.ComponentsRejected || !strings.Contains(out.err.Error(), "出现了两次") {
+	if errs.CodeOf(out.err) != errs.ComponentsRejected || !strings.Contains(errs.OutputOf(out.err), "出现了两次") {
 		t.Fatal(out.err)
 	}
 	if _, err := os.Stat(filepath.Join(r.SDK(), "platform-tools")); !os.IsNotExist(err) {

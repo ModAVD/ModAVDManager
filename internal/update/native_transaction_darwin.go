@@ -59,7 +59,7 @@ func (u *Updater) writeNativeState(st *nativeState) error {
 		return err
 	}
 	if len(b) > 1<<20 {
-		return packageError("更新事务元数据太大")
+		return packageError("更新记录过大，无法保存")
 	}
 	v, err := jsonord.Parse(b)
 	if err != nil {
@@ -67,7 +67,7 @@ func (u *Updater) writeNativeState(st *nativeState) error {
 	}
 	v.Obj().Set("updatedAt", jsonord.NewString(root.NowISO()))
 	if len(v.MarshalPython()) > 1<<20 {
-		return packageError("更新事务元数据太大")
+		return packageError("更新记录过大，无法保存")
 	}
 	return u.l.writeState(v.Obj())
 }
@@ -81,45 +81,45 @@ func (u *Updater) readNativeState() (*nativeState, error) {
 		return nil, err
 	}
 	if st.Format != nativeFormat || len(st.Units) > len(nativeAllowedUnits) {
-		return nil, packageError("更新事务格式错误")
+		return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput("更新事务格式错误")
 	}
 	if st.Metadata != nil {
 		id, err := hex.DecodeString(st.Metadata.ID)
 		if err != nil || len(id) != 16 || len(st.Metadata.Components) == 0 || len(st.Metadata.History) == 0 {
-			return nil, packageError("更新事务元数据恢复记录错误")
+			return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput("更新事务元数据恢复记录错误")
 		}
 	}
 	seen := map[string]bool{}
 	for _, unit := range st.Units {
 		if !nativeAllowedUnits[unit.Path] || seen[unit.Path] {
-			return nil, packageError("更新事务单元不安全: %s", unit.Path)
+			return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput(fmt.Sprintf("更新事务单元不安全: %s", unit.Path))
 		}
 		seen[unit.Path] = true
 		switch unit.Step {
 		case "pending", "old_moved", "new_moved", "restoring", "restored":
 		default:
-			return nil, packageError("更新事务步骤不正确")
+			return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput("更新事务步骤不正确")
 		}
 		if st.Phase != "rolling_back" && (unit.Step == "restored" || unit.Step == "restoring") {
-			return nil, packageError("交换状态含回退步骤")
+			return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput("交换状态含回退步骤")
 		}
 	}
 	if _, ok := ParseVersion(st.Target.Version); !ok {
-		return nil, packageError("更新事务版本错误")
+		return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput("更新事务版本错误")
 	}
 	if st.Phase != phasePreparing && st.Phase != phaseStaged && st.Phase != phaseSwapping && st.Phase != "rolling_back" {
-		return nil, packageError("更新事务状态错误")
+		return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput("更新事务状态错误")
 	}
 	if st.Phase != phasePreparing && !sha256Hex.MatchString(st.ManifestSHA256) {
-		return nil, packageError("更新事务清单摘要错误")
+		return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput("更新事务清单摘要错误")
 	}
 	if (st.Phase == phaseSwapping || st.Phase == "rolling_back") && len(st.Units) == 0 {
-		return nil, packageError("更新事务缺少交换单元")
+		return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput("更新事务缺少交换单元")
 	}
 	if st.Phase == phaseSwapping || st.Phase == "rolling_back" {
 		for _, unit := range []string{"sdk/emulator", "ModAVD.app", "tools", manifestName} {
 			if !seen[unit] {
-				return nil, packageError("更新事务缺少必需单元: %s", unit)
+				return nil, packageError("上次更新的记录不完整或不一致，无法继续").WithOutput(fmt.Sprintf("更新事务缺少必需单元: %s", unit))
 			}
 		}
 	}
@@ -221,9 +221,12 @@ func (u *Updater) nativeUpdate(ctx context.Context, install bool) (*Status, erro
 		unlock() // recovery acquires the same start locks itself
 		msg, rerr := u.recoverNative()
 		if rerr != nil {
-			return u.finish(st), fmt.Errorf("%w; recovery: %v", err, rerr)
+			return u.finish(st), errs.Wrap(errs.CodeOf(err), err, fmt.Sprintf("更新中断且恢复失败，当前安装状态不确定：%s", errs.WrapCause(errs.Internal, rerr, "%s").Message)).WithOutput(errs.LogText(err) + "\n" + errs.LogText(rerr)).WithAdvice("请再次运行更新，程序会按已有记录恢复，完成前不要启动实例")
 		}
 		st.Recovered = msg
+		if msg != "" {
+			return u.finish(st), errs.WrapCause(errs.CodeOf(err), err, "更新中断；%s。中断原因：%s", msg)
+		}
 		return u.finish(st), err
 	}
 	out := u.finish(st)
@@ -456,11 +459,11 @@ func (u *Updater) validateNativeDestinations(m *nativeManifest) error {
 
 func (u *Updater) completeNativeSwap(st *nativeState, m *nativeManifest) error {
 	if len(st.Units) != len(m.Units) {
-		return packageError("交换计划与签名包单元不一致")
+		return packageError("上次更新的记录不完整或不一致，无法继续").WithOutput("交换计划与签名包单元不一致")
 	}
 	for i, unit := range st.Units {
 		if unit.Path != m.Units[i] {
-			return packageError("交换计划与签名包单元顺序不一致")
+			return packageError("上次更新的记录不完整或不一致，无法继续").WithOutput("交换计划与签名包单元顺序不一致")
 		}
 	}
 	if err := u.validateNativeDestinations(m); err != nil {
@@ -590,7 +593,7 @@ func (u *Updater) recoverNative() (string, error) {
 	case "rolling_back":
 		return u.rollbackNative(st)
 	default:
-		return "", packageError("未知 macOS 更新事务状态")
+		return "", packageError("上次更新的记录不完整或不一致，无法继续").WithOutput("未知 macOS 更新事务状态")
 	}
 }
 
@@ -632,7 +635,7 @@ func (u *Updater) rollbackNative(st *nativeState) (string, error) {
 		}
 		if unit.Step == "restored" {
 			if lexists(u.l.at(unit.Path)) != unit.HadOld {
-				return "", fmt.Errorf("restored update unit missing or unexpectedly present: %s", unit.Path)
+				return "", errs.New(errs.Internal, "恢复后的文件与原版记录不符").WithOutput(fmt.Sprintf("restored update unit missing or unexpectedly present: %s", unit.Path))
 			}
 			continue
 		}
@@ -657,7 +660,7 @@ func (u *Updater) rollbackNative(st *nativeState) (string, error) {
 				return "", err
 			}
 		} else if unit.HadOld && !(unit.Step == "pending" && lexists(dst)) && !(unit.Step == "restoring" && lexists(dst)) {
-			return "", fmt.Errorf("cannot restore missing backup: %s", unit.Path)
+			return "", errs.New(errs.Internal, "找不到原版文件的备份，无法恢复").WithOutput(fmt.Sprintf("cannot restore missing backup: %s", unit.Path))
 		}
 		unit.Step = "restored"
 		if err := u.writeNativeState(st); err != nil {
@@ -676,5 +679,5 @@ func (u *Updater) rollbackNative(st *nativeState) (string, error) {
 	}
 	u.l.tidyUp(u.l.previous(), u.l.stage(), u.l.pkg())
 	u.l.purgeTrash()
-	return "上次 macOS 更新未完成，已恢复原单元", nil
+	return "上次 macOS 更新未完成，已恢复原版", nil
 }

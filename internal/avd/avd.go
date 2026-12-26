@@ -306,14 +306,14 @@ func WriteIni(path string, c *Ini) error {
 	if err := writeFileSync(tmp, data); err != nil {
 		os.Remove(tmp)
 		if errors.Is(err, fs.ErrNotExist) {
-			return errs.Wrap(errs.NotFound, err, fmt.Sprintf("写不了 %s：目录 %s 不存在（实例可能刚被删除）", path,
+			return errs.Wrap(errs.NotFound, err, "实例文件夹不存在，无法保存设置").WithOutput(fmt.Sprintf("写不了 %s：目录 %s 不存在（实例可能刚被删除）", path,
 				filepath.Dir(path)))
 		}
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("写 %s 失败：%v", tmp, err))
+		return errs.Wrap(errs.Internal, err, "无法保存新的实例设置").WithOutput(fmt.Sprintf("写 %s 失败：%v", tmp, err))
 	}
 	if err := root.ReplaceWithRetry(tmp, path); err != nil {
 		os.Remove(tmp)
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("替换 %s 失败：%v", path, err)).
+		return errs.Wrap(errs.Internal, err, "无法替换原来的实例设置").WithOutput(fmt.Sprintf("替换 %s 失败：%v", path, err)).
 			WithAdvice("可能正被别的程序独占；关掉占用它的程序后再试")
 	}
 	return nil
@@ -600,7 +600,7 @@ func List(r *root.Root) ([]*Instance, error) {
 	}
 	entries, err := os.ReadDir(home)
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不了实例目录 %s：%v", home, err))
+		return nil, errs.Wrap(errs.Internal, err, "无法读取实例文件夹").WithOutput(fmt.Sprintf("读不了实例目录 %s：%v", home, err))
 	}
 	// One metadata snapshot for the whole list: an unreadable mas-avd.json reads
 	// as no metadata (every instance classic), and it never hides an instance.
@@ -665,7 +665,7 @@ func LegacyImageUsers(r *root.Root) ([]int, error) {
 		}
 		entries, err = os.ReadDir(home)
 		if err != nil {
-			return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不了实例目录 %s：%v", home, err))
+			return nil, errs.Wrap(errs.Internal, err, "无法读取实例文件夹").WithOutput(fmt.Sprintf("读不了实例目录 %s：%v", home, err))
 		}
 	}
 	indices := map[int]bool{}
@@ -1227,7 +1227,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	ini.Set("target", spec.TargetAPI)
 
 	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", r.AvdHome(), err))
+		return nil, errs.Wrap(errs.Internal, err, "无法创建用于存放实例的文件夹").WithOutput(fmt.Sprintf("建不了目录 %s：%v", r.AvdHome(), err))
 	}
 	// Held until instances.<i> is written: an update or delete of the same index waits for the whole instance.
 	l, err := r.LockInstanceConfig(i)
@@ -1243,7 +1243,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		if errors.Is(err, fs.ErrExist) {
 			return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", name)
 		}
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", dir, err))
+		return nil, errs.Wrap(errs.Internal, err, "无法创建此实例的文件夹").WithOutput(fmt.Sprintf("建不了目录 %s：%v", dir, err))
 	}
 	rollback := func() {
 		RemoveTree(dir)
@@ -1951,16 +1951,16 @@ func deleteInstanceFiles(r *root.Root, i int) error {
 	dir := Dir(r, i)
 	if fi, err := os.Lstat(dir); err == nil {
 		if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-			return errs.Newf(errs.Unsupported, "实例目录 %s 是链接，不能跟着它删除", dir).
-				WithAdvice("请手动删除这个链接和它指向的数据")
+			return errs.New(errs.Unsupported, "实例文件夹是链接，不能通过它删除数据").WithOutput(dir).
+				WithAdvice("请先核对链接实际指向的文件夹")
 		}
 		if err := RemoveTree(dir); err != nil {
-			return errs.Wrap(errs.Internal, err, fmt.Sprintf("删除 %s 失败：%v", dir, err)).
+			return errs.Wrap(errs.Internal, err, "无法删除实例的数据文件夹").WithOutput(fmt.Sprintf("删除 %s 失败：%v", dir, err)).
 				WithAdvice("可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试")
 		}
 	}
 	if err := os.Remove(IniPath(r, i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("删除 %s 失败：%v", IniPath(r, i), err))
+		return errs.Wrap(errs.Internal, err, "无法删除实例的登记文件").WithOutput(fmt.Sprintf("删除 %s 失败：%v", IniPath(r, i), err))
 	}
 	return r.RemoveInstanceMeta(i)
 }

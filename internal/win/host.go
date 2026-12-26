@@ -44,11 +44,11 @@ func GetPriorityClass(p Process) (uint32, error) {
 	}
 	defer syscall.CloseHandle(h)
 	if procGetPriorityClassAPI.Find() != nil {
-		return 0, errs.New(errs.Unsupported, "这个 Windows 版本没有 GetPriorityClass")
+		return 0, errs.New(errs.Unsupported, "此 Windows 版本不支持读取程序优先级")
 	}
 	class, _, callErr := procGetPriorityClassAPI.Call(uintptr(h))
 	if class == 0 {
-		return 0, errs.Wrap(errs.Internal, callErr, fmt.Sprintf("读取%s的优先级失败: %v", p.label(), callErr))
+		return 0, errs.Wrap(errs.Internal, callErr, "无法读取程序优先级").WithOutput(fmt.Sprintf("读取%s的优先级失败: %v", p.label(), callErr))
 	}
 	return uint32(class), nil
 }
@@ -71,7 +71,7 @@ func ReleaseExecutionThrottling(p Process) error { return setExecutionThrottling
 // mask (never throttled where control says p decides).
 func setExecutionThrottling(p Process, control uint32) error {
 	if procSetProcessInformation.Find() != nil {
-		return errs.New(errs.Unsupported, "这个 Windows 版本没有 SetProcessInformation")
+		return errs.New(errs.Unsupported, "此 Windows 版本不支持调整程序的节能设置")
 	}
 	h, err := p.openRunning(processSetInformation, "设置进程节流")
 	if err != nil {
@@ -82,9 +82,9 @@ func setExecutionThrottling(p Process, control uint32) error {
 	if r, err := call(procSetProcessInformation, uintptr(h), processPowerThrottling, uintptr(unsafe.Pointer(&st)),
 		unsafe.Sizeof(st)); r == 0 {
 		if throttlingUnsupported(err) {
-			return errs.Wrap(errs.Unsupported, err, "这个 Windows 版本不支持设置进程节流: "+err.Error())
+			return errs.Wrap(errs.Unsupported, err, "此 Windows 版本不支持调整程序的节能设置").WithOutput(err.Error())
 		}
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("设置%s的进程节流失败: %v", p.label(), err))
+		return errs.Wrap(errs.Internal, err, "无法修改程序的节能设置").WithOutput(fmt.Sprintf("设置%s的进程节流失败: %v", p.label(), err))
 	}
 	return nil
 }
@@ -107,7 +107,7 @@ func throttlingUnsupported(err error) bool {
 // means Windows decides (the default).
 func ExecutionThrottling(p Process) (controlled, throttled bool, err error) {
 	if procGetProcessInformation.Find() != nil {
-		return false, false, errs.New(errs.Unsupported, "这个 Windows 版本没有 GetProcessInformation")
+		return false, false, errs.New(errs.Unsupported, "此 Windows 版本不支持读取程序的节能设置")
 	}
 	h, err := p.openRunning(processQueryLimitedInformation, "读取进程节流")
 	if err != nil {
@@ -121,7 +121,7 @@ func ExecutionThrottling(p Process) (controlled, throttled bool, err error) {
 		if throttlingUnsupported(err) {
 			code = errs.Unsupported
 		}
-		return false, false, errs.Wrap(code, err, fmt.Sprintf("读取%s的进程节流失败: %v", p.label(), err))
+		return false, false, errs.Wrap(code, err, "无法读取程序的节能设置").WithOutput(fmt.Sprintf("读取%s的进程节流失败: %v", p.label(), err))
 	}
 	return st.ControlMask&processPowerThrottlingExecutionSpeed != 0,
 		st.StateMask&processPowerThrottlingExecutionSpeed != 0, nil
@@ -186,7 +186,7 @@ func SetAboveNormalPriority(p Process) error {
 	}
 	defer syscall.CloseHandle(h)
 	if r, err := call(procSetPriorityClass, uintptr(h), aboveNormalPriorityClass); r == 0 {
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("调整%s的优先级失败: %v", p.label(), err))
+		return errs.Wrap(errs.Internal, err, "无法调整程序优先级").WithOutput(fmt.Sprintf("调整%s的优先级失败: %v", p.label(), err))
 	}
 	return nil
 }
@@ -202,7 +202,7 @@ func SetAffinity(p Process, mask uint64) error {
 	}
 	defer syscall.CloseHandle(h)
 	if r, err := call(procSetProcessAffinityMask, uintptr(h), uintptr(mask)); r == 0 {
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("给%s绑核（掩码 0x%x）失败: %v", p.label(), mask, err))
+		return errs.Wrap(errs.Internal, err, "无法设置程序使用的处理器核心").WithOutput(fmt.Sprintf("给%s绑核（掩码 0x%x）失败: %v", p.label(), mask, err))
 	}
 	return nil
 }
@@ -216,7 +216,7 @@ func GetAffinity(p Process) (uint64, error) {
 	defer syscall.CloseHandle(h)
 	var proc, sys uintptr
 	if r, err := call(procGetProcessAffinityMask, uintptr(h), uintptr(unsafe.Pointer(&proc)), uintptr(unsafe.Pointer(&sys))); r == 0 {
-		return 0, errs.Wrap(errs.Internal, err, fmt.Sprintf("读取%s的绑核失败: %v", p.label(), err))
+		return 0, errs.Wrap(errs.Internal, err, "无法读取程序使用的处理器核心").WithOutput(fmt.Sprintf("读取%s的绑核失败: %v", p.label(), err))
 	}
 	return uint64(proc), nil
 }
@@ -308,7 +308,7 @@ func SharedMemoryExists(name string) bool {
 func DiskFree(path string) (uint64, error) {
 	dir, err := filepath.Abs(path)
 	if err != nil {
-		return 0, errs.Wrap(errs.Internal, err, fmt.Sprintf("路径 %s 不可用: %v", path, err))
+		return 0, errs.Wrap(errs.Internal, err, "无法访问指定位置").WithOutput(fmt.Sprintf("路径 %s 不可用: %v", path, err))
 	}
 	for {
 		fi, err := os.Stat(dir)
@@ -320,7 +320,7 @@ func DiskFree(path string) (uint64, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return 0, errs.Newf(errs.Internal, "找不到 %s 所在的磁盘", path)
+			return 0, errs.New(errs.Internal, "找不到指定位置所在的磁盘").WithOutput(path)
 		}
 		dir = parent
 	}
@@ -330,12 +330,12 @@ func DiskFree(path string) (uint64, error) {
 	}
 	p, err := syscall.UTF16PtrFromString(dir)
 	if err != nil {
-		return 0, errs.Wrap(errs.Internal, err, fmt.Sprintf("路径 %s 不可用: %v", path, err))
+		return 0, errs.Wrap(errs.Internal, err, "无法访问指定位置").WithOutput(fmt.Sprintf("路径 %s 不可用: %v", path, err))
 	}
 	var free, total, totalFree uint64
 	if r, err := call(procGetDiskFreeSpaceExW, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&free)),
 		uintptr(unsafe.Pointer(&total)), uintptr(unsafe.Pointer(&totalFree))); r == 0 {
-		return 0, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不到 %s 所在磁盘的剩余空间: %v", dir, err))
+		return 0, errs.Wrap(errs.Internal, err, "无法查看磁盘剩余空间").WithOutput(fmt.Sprintf("读不到 %s 所在磁盘的剩余空间: %v", dir, err))
 	}
 	return free, nil
 }
@@ -346,26 +346,26 @@ func DiskFree(path string) (uint64, error) {
 func VolumeFileSystem(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return "", errs.Wrap(errs.Internal, err, fmt.Sprintf("路径 %s 不可用: %v", path, err))
+		return "", errs.Wrap(errs.Internal, err, "无法访问指定位置").WithOutput(fmt.Sprintf("路径 %s 不可用: %v", path, err))
 	}
 	p, err := syscall.UTF16PtrFromString(abs)
 	if err != nil {
-		return "", errs.Wrap(errs.Internal, err, fmt.Sprintf("路径 %s 不可用: %v", path, err))
+		return "", errs.Wrap(errs.Internal, err, "无法访问指定位置").WithOutput(fmt.Sprintf("路径 %s 不可用: %v", path, err))
 	}
 	mount := make([]uint16, syscall.MAX_PATH+1)
 	if r, e := call(procGetVolumePathNameW, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&mount[0])),
 		uintptr(len(mount))); r == 0 {
-		return "", errs.Wrap(errs.Internal, e, fmt.Sprintf("找不到 %s 所在的卷: %v", path, e))
+		return "", errs.Wrap(errs.Internal, e, "找不到指定位置所在的磁盘").WithOutput(fmt.Sprintf("找不到 %s 所在的卷: %v", path, e))
 	}
 	fsName := make([]uint16, 64)
 	if r, e := call(procGetVolumeInformationW, uintptr(unsafe.Pointer(&mount[0])), 0, 0, 0, 0, 0,
 		uintptr(unsafe.Pointer(&fsName[0])), uintptr(len(fsName))); r == 0 {
-		return "", errs.Wrap(errs.Internal, e, fmt.Sprintf("读不到 %s 所在卷的文件系统: %v", path, e))
+		return "", errs.Wrap(errs.Internal, e, "无法确认磁盘使用的文件系统").WithOutput(fmt.Sprintf("读不到 %s 所在卷的文件系统: %v", path, e))
 	}
 	name := syscall.UTF16ToString(fsName)
 	if name == "" {
 		// seen once on a CI runner (ModAVD/ModAVD#142): success without a name would read "数据盘所在卷是 ，"
-		return "", errs.Newf(errs.Internal, "读不到 %s 所在卷的文件系统：系统没给出名字", path)
+		return "", errs.New(errs.Internal, "系统未报告磁盘使用的文件系统").WithOutput(path)
 	}
 	return name, nil
 }
@@ -376,10 +376,10 @@ func VolumeFileSystem(path string) (string, error) {
 func GetCompressedFileSize(path string) (uint64, error) {
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
-		return 0, errs.Wrap(errs.Internal, err, fmt.Sprintf("路径 %s 不可用: %v", path, err))
+		return 0, errs.Wrap(errs.Internal, err, "无法访问指定位置").WithOutput(fmt.Sprintf("路径 %s 不可用: %v", path, err))
 	}
 	if err := procGetCompressedFileSizeW.Find(); err != nil {
-		return 0, errs.Wrap(errs.Internal, err, "读不到文件占用的磁盘空间: "+err.Error())
+		return 0, errs.Wrap(errs.Internal, err, "无法确定文件占用的磁盘空间").WithOutput(err.Error())
 	}
 	const invalidFileSize = 0xFFFFFFFF
 	var high uint32
@@ -390,7 +390,7 @@ func GetCompressedFileSize(path string) (uint64, error) {
 			if en == syscall.ERROR_FILE_NOT_FOUND || en == syscall.ERROR_PATH_NOT_FOUND {
 				return 0, errs.Wrap(errs.NotFound, e, "找不到文件: "+path)
 			}
-			return 0, errs.Wrap(errs.Internal, e, fmt.Sprintf("读不到 %s 占用的磁盘空间: %v", path, e))
+			return 0, errs.Wrap(errs.Internal, e, "无法确定文件占用的磁盘空间").WithOutput(fmt.Sprintf("读不到 %s 占用的磁盘空间: %v", path, e))
 		}
 	}
 	return uint64(high)<<32 | uint64(uint32(low)), nil
@@ -405,11 +405,11 @@ const fileAttributeSparseFile = 0x00000200
 func IsSparseFile(path string) (bool, error) {
 	p, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
-		return false, errs.Wrap(errs.Internal, err, fmt.Sprintf("路径 %s 不可用: %v", path, err))
+		return false, errs.Wrap(errs.Internal, err, "无法访问指定位置").WithOutput(fmt.Sprintf("路径 %s 不可用: %v", path, err))
 	}
 	attrs, err := syscall.GetFileAttributes(p)
 	if err != nil {
-		return false, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不到 %s 的文件属性: %v", path, err))
+		return false, errs.Wrap(errs.Internal, err, "无法读取文件属性").WithOutput(fmt.Sprintf("读不到 %s 的文件属性: %v", path, err))
 	}
 	return attrs&fileAttributeSparseFile != 0, nil
 }
@@ -432,7 +432,7 @@ func MoveFileReplaceThrough(src, dst string) error {
 	r, e := call(procMoveFileExW, uintptr(unsafe.Pointer(s)), uintptr(unsafe.Pointer(d)),
 		moveReplaceExisting|moveWriteThrough)
 	if r == 0 {
-		return errs.Wrap(errs.Internal, e, fmt.Sprintf("换文件失败（%s → %s）: %v", src, dst, e))
+		return errs.Wrap(errs.Internal, e, "无法替换目标文件").WithOutput(fmt.Sprintf("换文件失败（%s → %s）: %v", src, dst, e))
 	}
 	return nil
 }

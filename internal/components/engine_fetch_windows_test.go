@@ -128,7 +128,7 @@ func TestFetchNextSystemImageVerifiesUnpacked(t *testing.T) {
 	if out.err == nil {
 		t.Fatal("a substituted system.img was installed")
 	}
-	if !strings.Contains(out.err.Error(), "system.img") {
+	if !strings.Contains(errs.OutputOf(out.err), "system.img") {
 		t.Errorf("error does not name the file: %v", out.err)
 	}
 	if exists(c.Dir(r.SDK())) {

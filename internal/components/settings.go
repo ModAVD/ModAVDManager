@@ -86,15 +86,15 @@ func SaveSourceSettings(mirror string, urls []string) (SourceSettings, error) {
 		dirMode = 0o700
 	}
 	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
-		return SourceSettings{}, errs.Wrap(errs.Internal, err, "保存组件下载源失败: "+err.Error())
+		return SourceSettings{}, errs.Wrap(errs.Internal, err, "无法保存组件下载源设置").WithOutput(err.Error())
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return SourceSettings{}, errs.Wrap(errs.Internal, err, "保存组件下载源失败: "+err.Error())
+		return SourceSettings{}, errs.Wrap(errs.Internal, err, "无法保存组件下载源设置").WithOutput(err.Error())
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
-		return SourceSettings{}, errs.Wrap(errs.Internal, err, "保存组件下载源失败: "+err.Error())
+		return SourceSettings{}, errs.Wrap(errs.Internal, err, "无法保存组件下载源设置").WithOutput(err.Error())
 	}
 	return s, nil
 }

@@ -407,7 +407,7 @@ func TestRegisterCopySameEngineOnly(t *testing.T) {
 		return spec, err
 	}
 	_, err = RegisterCopy(r, 4, src, "", meta)
-	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎第一版不支持复制实例") {
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "新引擎目前不支持复制实例") {
 		t.Fatalf("incapable engine copy: %v", err)
 	}
 	if pathExists(IniPath(r, 4)) || r.HasInstanceMeta(4) {

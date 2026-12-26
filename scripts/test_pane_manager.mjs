@@ -958,10 +958,10 @@ test('the update source; a CDK or token is sent, never shown: only its end, unti
   assert.deepEqual([text('.line-value', row('CDK')), host.textContent.includes('secret')], ['•••• 7F2A', false]);
   await click(button('清除'));
   assert.deepEqual([saved(), field().value, row('CDK'), checks()], [{ cdk: '' }, '', undefined, 4]);
-  server.refuse['POST /api/update/settings'] = { status: 400, message: 'CDK 的格式不对', advice: '' };
+  server.refuse['POST /api/update/settings'] = { status: 400, message: '兑换码格式不正确', advice: '' };
   await type(field(), 'bad key');
   await click(button('保存'));
-  assert.deepEqual([text('.tip.is-bad'), field().value], ['CDK 的格式不对', 'bad key'], 'what was typed stays');
+  assert.deepEqual([text('.tip.is-bad'), field().value], ['兑换码格式不正确', 'bad key'], 'what was typed stays');
   assert.equal(checks(), 4, 'nothing was changed');
   server.refuse = {};
   await click(all('.radios button')[0]);

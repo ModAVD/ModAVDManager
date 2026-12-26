@@ -159,7 +159,7 @@ func TestInstallRejectsStartAfterOccupancyCheck(t *testing.T) {
 		t.Fatalf("new occupant did not stop the swap: scans=%d status=%+v err=%v", scans, st, err)
 	}
 	p, found := win.FindProcess(uint32(child.Process.Pid))
-	if !found || !p.Alive() || !strings.Contains(err.Error(), "qemu-system-x86_64.exe") || read(t, r, "sdk/emulator/emulator.exe") != "emulator mas-36" {
+	if !found || !p.Alive() || !strings.Contains(errs.OutputOf(err), "qemu-system-x86_64.exe") || read(t, r, "sdk/emulator/emulator.exe") != "emulator mas-36" {
 		t.Fatalf("old package or running child changed: found=%v err=%v", found, err)
 	}
 	assertStartLocks(t, r, false)
@@ -339,7 +339,7 @@ func TestRecoveryUsesStartGateWithoutRelocking(t *testing.T) {
 	}
 	defer unlock()
 	err = u.recoverAfter(errors.New("injected swap failure"))
-	if errs.CodeOf(err) != errs.Internal || strings.Contains(err.Error(), "当场恢复也失败") || phaseOf(u.l.readState()) != phaseIdle || read(t, r, "sdk/emulator/emulator.exe") != "emulator mas-37" {
+	if errs.CodeOf(err) != errs.Internal || !strings.Contains(err.Error(), "补完了") || strings.Contains(err.Error(), "injected swap failure") || !strings.Contains(errs.OutputOf(err), "injected swap failure") || phaseOf(u.l.readState()) != phaseIdle || read(t, r, "sdk/emulator/emulator.exe") != "emulator mas-37" {
 		t.Fatalf("immediate recovery relocked or failed: %v", err)
 	}
 	assertStartLocks(t, r, true)

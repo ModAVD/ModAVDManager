@@ -24,10 +24,10 @@ func readUpdateStateFile(path string) ([]byte, error) { return nativeReadFile(pa
 func (u *Updater) nativeCheckSpace() error {
 	free, err := host.DiskFree(u.l.root)
 	if err != nil {
-		return errs.Wrap(errs.PrecheckFailed, err, "无法确认更新剩余空间，已停止写入")
+		return errs.WrapCause(errs.PrecheckFailed, err, "无法确认可用磁盘空间，已停止写入：%s")
 	}
 	if free < nativeMinFreeBytes {
-		return errs.Newf(errs.PrecheckFailed, "更新需保留至少 20 GiB 可用空间（当前 %.1f GiB），请先清理", float64(free)/(1<<30))
+		return errs.Newf(errs.PrecheckFailed, "更新需保留至少 %.2f GB 可用空间（当前 %.2f GB），请先清理", float64(nativeMinFreeBytes)/(1<<30), float64(free)/(1<<30))
 	}
 	return nil
 }
@@ -254,15 +254,15 @@ func decodeNativeJSON(b []byte, out any) error {
 		return err
 	}
 	if err := walk(0); err != nil {
-		return packageError("更新 JSON 无效: %v", err)
+		return packageError("更新记录格式无法识别").WithOutput(fmt.Sprintf("更新 JSON 无效: %v", err))
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return packageError("更新 JSON 有多余内容")
+		return packageError("更新记录格式无法识别").WithOutput("更新 JSON 有多余内容")
 	}
 	dec = json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
-		return packageError("更新 JSON 字段无效: %v", err)
+		return packageError("更新记录格式无法识别").WithOutput(fmt.Sprintf("更新 JSON 字段无效: %v", err))
 	}
 	return nil
 }

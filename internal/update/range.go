@@ -244,7 +244,7 @@ func (u *Updater) planRange(ctx context.Context, r *release) (*rangePlan, error)
 	remote := &remoteZip{size: r.size, probed: -1}
 	remote.fill = func(off, n int64) ([]byte, error) {
 		if n > rangeMaxDirectory {
-			return nil, unavailable("包的目录大得不正常（%d 字节）", n)
+			return nil, unavailable("更新包的文件清单过大（%s）", download.DisplaySize(n))
 		}
 		return u.rangeRead(ctx, r, off, n, "包的目录")
 	}

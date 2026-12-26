@@ -101,7 +101,7 @@ func OddListenerState(port int) (uint32, bool) {
 func Listeners() ([]Listener, error) {
 	buf, err := tcpTable(afInet)
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不到系统的 TCP 监听表: %v", err))
+		return nil, errs.Wrap(errs.Internal, err, "无法读取本机端口的使用情况").WithOutput(fmt.Sprintf("读不到系统的 TCP 监听表: %v", err))
 	}
 	out := parseTCPTable(buf, tcp4RowSize, tcp4State, tcp4Port, tcp4PID)
 	buf, err = tcpTable(afInet6)
@@ -110,7 +110,7 @@ func Listeners() ([]Listener, error) {
 		if err == syscall.Errno(errorNotSupported) || err == errorInvalidParameter {
 			return out, nil
 		}
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不到系统的 TCP（IPv6）监听表: %v", err))
+		return nil, errs.Wrap(errs.Internal, err, "无法读取本机端口的使用情况").WithOutput(fmt.Sprintf("读不到系统的 TCP（IPv6）监听表: %v", err))
 	}
 	return append(out, parseTCPTable(buf, tcp6RowSize, tcp6State, tcp6Port, tcp6PID)...), nil
 }

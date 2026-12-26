@@ -378,7 +378,7 @@ func TestComponentsFetchQuestion(t *testing.T) {
 	}
 	h.stdin = "y\n"
 	res = h.run(t, nil, "components", "fetch", "--mirror-url", srv.URL, "--test-free-space-mb", "100000")
-	if res.code != 9 || !strings.Contains(res.stderr, "所有镜像都没下成") || !strings.Contains(res.stderr, "HTTP 404") {
+	if res.code != 9 || !strings.Contains(res.stderr, "所有下载源都未能提供可用的组件包") || !strings.Contains(res.stderr, "HTTP 404") {
 		t.Fatalf("y: exit %d %q", res.code, res.stderr)
 	}
 	if _, err := os.Stat(filepath.Join(r.Dir, "downloads", "android-sdk-license.txt")); err != nil {

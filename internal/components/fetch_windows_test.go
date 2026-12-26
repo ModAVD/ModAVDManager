@@ -616,7 +616,7 @@ func TestFetch416KeepsPart(t *testing.T) {
 		t.Fatal(out.err)
 	}
 	mu.Lock()
-	if len(ranges) != 1 || ranges[0] != "bytes=10-" || !out.warned("HTTP 416") {
+	if len(ranges) != 1 || ranges[0] != "bytes=10-" || !out.said("HTTP 416") || out.warned("HTTP 416") {
 		t.Fatalf("ranges %q, warnings %q", ranges, out.warns)
 	}
 	ranges = nil
@@ -635,7 +635,7 @@ func TestFetch416KeepsPart(t *testing.T) {
 	out = fetch(t, nil, r, Options{EngineNext: true, AcceptLicense: true, MirrorURLs: []string{short}})
 	time.Sleep(200 * time.Millisecond)
 	wantCode(t, out.err, errs.ComponentsUnavailable)
-	if e := errs.As(out.err); !strings.Contains(e.Message, "HTTP 416") || !strings.Contains(e.Advice, "删掉 "+part) {
+	if e := errs.As(out.err); strings.Contains(e.Message, "HTTP 416") || !strings.Contains(errs.OutputOf(out.err), "HTTP 416") || !strings.Contains(e.Advice, "删除下载文件夹里的 "+filepath.Base(part)) || strings.Contains(e.Advice, filepath.Dir(part)) {
 		t.Fatalf("error %q, advice %q", e.Message, e.Advice)
 	}
 	if got := readText(t, part); got != string(pt[:10]) {
@@ -719,7 +719,7 @@ func TestFetchSHA1Fallback(t *testing.T) {
 	}
 	out = fetch(t, nil, tempRoot(t), opts(a))
 	wantCode(t, out.err, errs.ComponentsRejected)
-	if errs.ExitCode(out.err) != 9 || !strings.Contains(out.err.Error(), "校验：SHA-1 为") {
+	if errs.ExitCode(out.err) != 9 || !strings.Contains(errs.OutputOf(out.err), "校验：SHA-1 为") {
 		t.Fatal(out.err)
 	}
 }
@@ -742,7 +742,7 @@ func TestFetchRefusesCompressedContent(t *testing.T) {
 	if out.err != nil {
 		t.Fatal(out.err)
 	}
-	if len(a.zipReqs()) != 1 || len(b.zipReqs()) != 1 || !out.warned("压缩过的内容（Content-Encoding: gzip）") {
+	if len(a.zipReqs()) != 1 || len(b.zipReqs()) != 1 || !out.said("Content-Encoding: gzip") || out.warned("Content-Encoding: gzip") {
 		t.Fatalf("requests %d %d, warnings %q", len(a.zipReqs()), len(b.zipReqs()), out.warns)
 	}
 }
@@ -928,7 +928,7 @@ func TestFetchManifestLimits(t *testing.T) {
 	started := time.Now()
 	out := fetch(t, nil, tempRoot(t), o)
 	wantCode(t, out.err, errs.ComponentsUnavailable)
-	if !strings.Contains(out.err.Error(), "整个过程超过") || time.Since(started) > 10*time.Second || len(slow.zipReqs()) != 0 {
+	if !strings.Contains(errs.OutputOf(out.err), "整个过程超过") || time.Since(started) > 10*time.Second || len(slow.zipReqs()) != 0 {
 		t.Fatalf("after %v: %v, %d zip requests", time.Since(started), out.err, len(slow.zipReqs()))
 	}
 
@@ -943,7 +943,7 @@ func TestFetchManifestLimits(t *testing.T) {
 	big.serveManifest = padded(maxManifestBytes + 1)
 	out = fetch(t, nil, tempRoot(t), opts(big))
 	wantCode(t, out.err, errs.ComponentsUnavailable)
-	if !strings.Contains(out.err.Error(), fmt.Sprintf("大得不正常（超过 %d MB）", maxManifestBytes>>20)) || len(big.zipReqs()) != 0 {
+	if !strings.Contains(errs.OutputOf(out.err), fmt.Sprintf("大得不正常（超过 %d MB）", maxManifestBytes>>20)) || len(big.zipReqs()) != 0 {
 		t.Fatalf("%v, %d zip requests", out.err, len(big.zipReqs()))
 	}
 
@@ -1054,7 +1054,7 @@ func TestFetchPutsOldDirBack(t *testing.T) {
 		t.Fatal("the staged adb.exe was not there to hold")
 	}
 	wantCode(t, out.err, errs.Internal)
-	if !strings.Contains(out.err.Error(), `挪不进 sdk\platform-tools`) || !out.warned(`已把 platform-tools.incomplete-`) {
+	if !strings.Contains(errs.OutputOf(out.err), `挪不进 sdk\platform-tools`) || !out.warned(`已把 platform-tools.incomplete-`) {
 		t.Fatalf("%v, warnings %q", out.err, out.warns)
 	}
 	if readText(t, filepath.Join(dir, "my-notes.txt")) != "keep me" || exists(filepath.Join(dir, "adb.exe")) {
@@ -1125,7 +1125,7 @@ func TestFetchChecksStagedFiles(t *testing.T) {
 			putFile(t, filepath.Join(dir, "my-notes.txt"), "keep me")
 			out := fetch(t, nil, r, opts(m))
 			wantCode(t, out.err, errs.ComponentsRejected)
-			if !strings.Contains(out.err.Error(), c.msg) {
+			if !strings.Contains(errs.OutputOf(out.err), c.msg) {
 				t.Fatal(out.err)
 			}
 			entries, _ := os.ReadDir(r.SDK())
@@ -1148,7 +1148,7 @@ func TestFetchRefusesZipSlip(t *testing.T) {
 		r := tempRoot(t)
 		out := fetch(t, nil, r, opts(m))
 		wantCode(t, out.err, errs.ComponentsRejected)
-		if !strings.Contains(out.err.Error(), "压缩包里有非法路径") {
+		if !strings.Contains(errs.OutputOf(out.err), "压缩包里有非法路径") {
 			t.Fatalf("%s: %v", name, out.err)
 		}
 		for _, p := range []string{filepath.Join(r.Dir, "evil.txt"), filepath.Join(r.SDK(), "evil.txt"),
@@ -1288,7 +1288,7 @@ func TestFetchRetryRules(t *testing.T) {
 		}
 		b := newMirror(t, map[string][]byte{"pt.zip": pt})
 		out := fetch(t, nil, tempRoot(t), opts(a, b))
-		if out.err != nil || len(a.zipReqs()) != tries || len(b.zipReqs()) != 1 || !out.warned(fmt.Sprintf("HTTP %d", status)) {
+		if out.err != nil || len(a.zipReqs()) != tries || len(b.zipReqs()) != 1 || !out.said(fmt.Sprintf("HTTP %d", status)) || out.warned(fmt.Sprintf("HTTP %d", status)) {
 			t.Errorf("HTTP %d: %v, %d tries", status, out.err, len(a.zipReqs()))
 		}
 		if status == 500 && !out.said("3 秒后重试") {
@@ -1309,17 +1309,17 @@ func TestFetchChecksAnswerBeforePart(t *testing.T) {
 		tries int
 		msg   string
 	}{
-		{"portal", func(w http.ResponseWriter) { io.WriteString(w, "<html>captive portal</html>") }, 1, "文件大小和预期不符（服务器给 27 字节"},
+		{"portal", func(w http.ResponseWriter) { io.WriteString(w, "<html>captive portal</html>") }, 1, "actual=27 bytes; expected="},
 		{"wrong start", func(w http.ResponseWriter) {
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes 5-%d/%d", len(pt)-1, len(pt)))
 			w.WriteHeader(http.StatusPartialContent)
 			w.Write(pt[5:])
-		}, 3, "断点续传的回应不对（HTTP 206"},
+		}, 3, "HTTP 206; Content-Range:"},
 		{"wrong total", func(w http.ResponseWriter) {
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", half, len(pt), len(pt)+1))
 			w.WriteHeader(http.StatusPartialContent)
 			w.Write(pt[half:])
-		}, 1, "文件大小和预期不符（Content-Range:"},
+		}, 1, "Content-Range:"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a := newMirror(t, map[string][]byte{"pt.zip": pt})
@@ -1332,7 +1332,7 @@ func TestFetchChecksAnswerBeforePart(t *testing.T) {
 				t.Fatal(out.err)
 			}
 			z := b.zipReqs()
-			if len(a.zipReqs()) != c.tries || len(z) != 1 || z[0].rng != fmt.Sprintf("bytes=%d-", half) || !out.warned(c.msg) {
+			if len(a.zipReqs()) != c.tries || len(z) != 1 || z[0].rng != fmt.Sprintf("bytes=%d-", half) || !out.said(c.msg) {
 				t.Fatalf("%d tries, next mirror %+v, warnings %q", len(a.zipReqs()), z, out.warns)
 			}
 		})
@@ -1366,7 +1366,7 @@ func TestFetchStallTimeout(t *testing.T) {
 	}
 	z := b.zipReqs()
 	if len(a.zipReqs()) != 1 || len(z) != 1 || z[0].rng != fmt.Sprintf("bytes=%d-", half) ||
-		!out.warned("（收数据，已下 ") || !out.warned("0.2 秒内没有进展") || time.Since(start) > 5*time.Second {
+		!out.said("（收数据，已下 ") || !out.said("0.2 秒内没有进展") || time.Since(start) > 5*time.Second {
 		t.Fatalf("%d tries, %+v, %q, %v", len(a.zipReqs()), z, out.warns, time.Since(start))
 	}
 }
@@ -1398,7 +1398,7 @@ func TestFetchConnectTimeout(t *testing.T) {
 		ConnectTimeout: 300 * time.Millisecond}
 	start := time.Now()
 	out := fetch(t, nil, tempRoot(t), o)
-	if out.err != nil || !out.warned("取许可协议清单 repository2-3.xml（等服务器回应），0.3 秒内没有进展") ||
+	if out.err != nil || !out.said("取许可协议清单 repository2-3.xml（等服务器回应），0.3 秒内没有进展") ||
 		!out.said("排到最后") || time.Since(start) > 2500*time.Millisecond {
 		t.Fatalf("tls: %v %q %v", out.err, out.warns, time.Since(start))
 	}
@@ -1415,7 +1415,7 @@ func TestFetchConnectTimeout(t *testing.T) {
 	o = Options{EngineNext: true, AcceptLicense: true, MirrorURLs: []string{slow, b2.url()}, ConnectTimeout: 300 * time.Millisecond}
 	start = time.Now()
 	out = fetch(t, nil, tempRoot(t), o)
-	if out.err != nil || !out.warned("下载 平台工具（adb）（等服务器回应），0.3 秒内没有进展") || len(b2.zipReqs()) != 1 ||
+	if out.err != nil || !out.said("下载 平台工具（adb）（等服务器回应），0.3 秒内没有进展") || len(b2.zipReqs()) != 1 ||
 		time.Since(start) > 2500*time.Millisecond {
 		t.Fatalf("zip: %v %q %v", out.err, out.warns, time.Since(start))
 	}
@@ -1433,13 +1433,18 @@ func TestFetchLicenseUnavailable(t *testing.T) {
 	r := tempRoot(t)
 	out := fetch(t, nil, r, opts(a, b))
 	wantCode(t, out.err, errs.ComponentsUnavailable)
-	msg := out.err.Error()
-	if errs.ExitCode(out.err) != 9 || !strings.Contains(msg, "HTTP 404") || !strings.Contains(msg, "清单里没有许可协议") ||
-		len(a.zipReqs())+len(b.zipReqs()) != 0 || exists(downloadsDir(r)) || !out.warned("取许可协议失败") {
+	msg := errs.OutputOf(out.err)
+	body := errs.As(out.err).Message
+	if !strings.Contains(body, a.url()+"）：下载服务器拒绝了请求") || !strings.Contains(body, b.url()+"）：下载源缺少所需的许可协议") ||
+		strings.Contains(body, "HTTP 404") || strings.Contains(body, "没能识别原因") {
+		t.Fatalf("public reasons per source = %q", body)
+	}
+	if errs.ExitCode(out.err) != 9 || !strings.Contains(msg, "HTTP 404") || !strings.Contains(msg, "下载源缺少所需的许可协议") ||
+		len(a.zipReqs())+len(b.zipReqs()) != 0 || exists(downloadsDir(r)) || !out.warned("获取许可协议失败") {
 		t.Fatal(msg)
 	}
 	logged := logText(t, r)
-	if !strings.Contains(logged, "原因：取不到《Android SDK 许可协议》全文") || !strings.Contains(logged, "退出码 9") {
+	if !strings.Contains(logged, "原因：未取得《Android SDK 许可协议》") || !strings.Contains(logged, "退出码 9") {
 		t.Fatalf("log:\n%s", logged)
 	}
 }
@@ -1539,7 +1544,7 @@ func TestFetchRedirectLimit(t *testing.T) {
 	}
 	b := newMirror(t, map[string][]byte{"pt.zip": pt})
 	out := fetch(t, nil, tempRoot(t), opts(a, b))
-	if out.err != nil || len(a.zipReqs()) > 3*(maxRedirects+1) || !out.warned("重定向超过 10 次") {
+	if out.err != nil || len(a.zipReqs()) > 3*(maxRedirects+1) || !out.said("重定向超过 10 次") || out.warned("重定向超过 10 次") {
 		t.Fatalf("%v: %d requests", out.err, len(a.zipReqs()))
 	}
 }

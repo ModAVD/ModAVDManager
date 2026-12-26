@@ -416,14 +416,14 @@ func TestReadManifestRejects(t *testing.T) {
 			UncompressedSize64: uint64(len(good))}, data: good}),
 	}
 	wantMsg := map[string]string{
-		"missing":       "APK 文件不存在",
-		"text":          "不是 APK（不是 zip 文件）",
-		"directory":     map[bool]string{true: "不是 APK", false: "打不开 APK 文件"}[runtime.GOOS == "windows"],
-		"no manifest":   "不是 APK（里面没有 AndroidManifest.xml）",
-		"nested name":   "不是 APK（里面没有 AndroidManifest.xml）",
-		"text manifest": "的包名和版本号: 不是二进制 XML",
-		"bad crc":       "里的 AndroidManifest.xml",
-		"too big":       "太大",
+		"missing":       "找不到所选安卓安装包",
+		"text":          "不是有效的安卓安装包",
+		"directory":     map[bool]string{true: "不是有效的安卓安装包", false: "无法打开所选安卓安装包"}[runtime.GOOS == "windows"],
+		"no manifest":   "安装包中缺少应用信息",
+		"nested name":   "安装包中缺少应用信息",
+		"text manifest": "无法识别安装包对应的应用和版本",
+		"bad crc":       "无法读取安装包中的应用信息",
+		"too big":       "应用信息过大",
 	}
 	for name, path := range cases {
 		m, err := ReadManifest(path)
@@ -435,8 +435,8 @@ func TestReadManifestRejects(t *testing.T) {
 			continue
 		}
 		t.Logf("%s: %v", name, err)
-		if !strings.Contains(err.Error(), path) {
-			t.Errorf("%s: message %q does not name the file", name, err.Error())
+		if strings.Contains(err.Error(), path) || !strings.Contains(errs.OutputOf(err), path) {
+			t.Errorf("%s: file path must appear only in diagnostics: message=%q output=%q", name, err.Error(), errs.OutputOf(err))
 		}
 	}
 }

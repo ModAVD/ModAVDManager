@@ -217,7 +217,7 @@ func RequireFeature(spec Spec, have bool, feature string) error {
 	if have {
 		return nil
 	}
-	return errs.Newf(errs.Unsupported, "%s第一版不支持%s", spec.Name, feature)
+	return errs.Newf(errs.Unsupported, "%s目前不支持%s", spec.Name, feature)
 }
 
 // Runtime is the part of a Spec used by hot paths such as process polling.

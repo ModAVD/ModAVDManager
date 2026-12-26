@@ -120,7 +120,7 @@ func sameSDKFile(before, after fs.FileInfo) bool {
 // bytes can lead to an installed SDK receipt, even when the ZIP came from cache.
 func verifySDKArchive(ctx context.Context, c root.SDKComponent, file *os.File, info fs.FileInfo) error {
 	if !info.Mode().IsRegular() || info.Size() != c.Size {
-		return rejected("SDK 归档大小或类型与目录不符：%s", c.ID)
+		return rejected("组件包与官方清单不一致").WithOutput(fmt.Sprintf("SDK 归档大小或类型与目录不符：%s", c.ID))
 	}
 	h1, h256 := sha1.New(), sha256.New()
 	count, err := io.Copy(io.MultiWriter(h1, h256), sdkFileReader{ctx, file})
@@ -128,7 +128,7 @@ func verifySDKArchive(ctx context.Context, c root.SDKComponent, file *os.File, i
 		return err
 	}
 	if count != c.Size || hex.EncodeToString(h1.Sum(nil)) != c.SHA1 || hex.EncodeToString(h256.Sum(nil)) != c.SHA256 {
-		return rejected("SDK 归档摘要与目录不符：%s", c.ID)
+		return rejected("组件包与官方清单不一致").WithOutput(fmt.Sprintf("SDK 归档摘要与目录不符：%s", c.ID))
 	}
 	return nil
 }
@@ -176,7 +176,7 @@ func hashSDKFile(ctx context.Context, path string, before fs.FileInfo) (string, 
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !sameSDKFile(before, opened) {
-		return "", rejected("SDK 文件在校验期间发生变化：%s", path)
+		return "", rejected("组件文件在检查期间发生变化").WithOutput(fmt.Sprintf("SDK 文件在校验期间发生变化：%s", path))
 	}
 	hash := sha256.New()
 	if _, err := io.Copy(hash, sdkFileReader{ctx, file}); err != nil {
@@ -184,7 +184,7 @@ func hashSDKFile(ctx context.Context, path string, before fs.FileInfo) (string, 
 	}
 	after, err := os.Lstat(path)
 	if err != nil || !sameSDKFile(before, after) {
-		return "", rejected("SDK 文件在校验期间发生变化：%s", path)
+		return "", rejected("组件文件在检查期间发生变化").WithOutput(fmt.Sprintf("SDK 文件在校验期间发生变化：%s", path))
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
@@ -195,7 +195,7 @@ func (l sdkLicenseReceipt) matches(c root.SDKComponent) bool {
 
 func writeSDKReceipt(ctx context.Context, c root.SDKComponent, dir string, license sdkLicenseReceipt) error {
 	if !license.matches(c) {
-		return rejected("SDK 组件没有本次运行的许可接受记录：%s", c.ID)
+		return rejected("找不到此次安装接受组件许可协议的记录").WithOutput(fmt.Sprintf("SDK 组件没有本次运行的许可接受记录：%s", c.ID))
 	}
 	files, err := sdkFiles(ctx, dir)
 	if err != nil {

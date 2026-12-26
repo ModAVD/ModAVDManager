@@ -55,7 +55,7 @@ func (s *NextSession) valid() bool {
 }
 
 func nextIdentityError() error {
-	return errs.New(errs.NotReady, "无法核实当前工作区的新引擎、私有 adb 服务和客体身份")
+	return errs.New(errs.NotReady, "无法确认实例和连接服务都属于当前安装")
 }
 
 // NextSession re-registers only an already identified instance. A failure

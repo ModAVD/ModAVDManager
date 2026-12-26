@@ -186,6 +186,20 @@ func TestImportPlayStoreZip(t *testing.T) {
 	}
 }
 
+// The import entry point keeps extractor diagnostics and structured details out of its public message.
+func TestImportPlayStoreKeepsExtractorOutput(t *testing.T) {
+	setup(t)
+	store := storeZip(t)
+	raw := "fixture: ext4 inode 123"
+	inner := errs.WithDetail(errs.New(errs.InvalidArgument, "fixture read failure").WithOutput(raw), "fixture", "extract")
+	storeHooks(t, storeSpec(store), inner)
+	_, err := doImport(t, tempRoot(t), userFiles(t, [2]string{"play.zip", string(store)}))
+	if errs.CodeOf(err) != errs.ComponentsRejected || errs.DetailsOf(err)["fixture"] != "extract" ||
+		!strings.Contains(err.Error(), "fixture read failure") || strings.Contains(err.Error(), raw) || strings.Count(errs.OutputOf(err), raw) != 1 {
+		t.Fatalf("public=%v details=%v output=%q", err, errs.DetailsOf(err), errs.OutputOf(err))
+	}
+}
+
 // TestImportPlayStoreRefuses: a file that is neither the zip nor one of the files (by size), one whose SHA-256 or
 // SHA-1 does not match, and a set that misses one are refused with their reasons; nothing is extracted and
 // sdk\playstore stays as it was (absent, or complete with the right files).

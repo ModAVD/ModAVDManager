@@ -44,7 +44,7 @@ func TestMacNativeManifestPermissions(t *testing.T) {
 		file.Mode = mode
 		m.Files["tools/modavd"] = file
 		_, err := validateNativeManifest(&m)
-		if errs.CodeOf(err) != errs.UpdateRejected || !strings.Contains(err.Error(), "tools/modavd") {
+		if errs.CodeOf(err) != errs.UpdateRejected || !strings.Contains(errs.OutputOf(err), "tools/modavd") {
 			t.Errorf("mode %#o: expected rejection for tools/modavd, got %v", mode, err)
 		}
 	}
@@ -294,7 +294,7 @@ func TestQEMUSlicePermissions(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-			} else if err == nil || errs.CodeOf(err) != errs.UpdateRejected || !strings.Contains(err.Error(), tc.guest+" "+tc.want) {
+			} else if err == nil || errs.CodeOf(err) != errs.UpdateRejected || !strings.Contains(errs.LogText(err), tc.guest+" "+tc.want) {
 				t.Fatalf("want %s %s, got %v", tc.guest, tc.want, err)
 			}
 		})

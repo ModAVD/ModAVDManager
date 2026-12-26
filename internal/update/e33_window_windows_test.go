@@ -279,7 +279,7 @@ func TestE33WindowRejectsIncompletePackage(t *testing.T) {
 				tc.tamper(payload)
 			}
 			err := e33Stage(t, u, 37, payload, false, tag)
-			if errs.CodeOf(err) != errs.UpdateRejected || !strings.Contains(err.Error(), tc.diagnostic) ||
+			if errs.CodeOf(err) != errs.UpdateRejected || !strings.Contains(errs.LogText(err), tc.diagnostic) ||
 				phaseOf(u.l.readState()) != phaseIdle || !isFile(u.Root.EmulatorExe()) {
 				t.Fatalf("must reject the bad package without swapping: %v", err)
 			}

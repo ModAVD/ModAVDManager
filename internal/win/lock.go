@@ -26,11 +26,11 @@ const (
 // of the same name).
 func openLockFile(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了锁文件目录 %s: %v", filepath.Dir(path), err))
+		return nil, errs.Wrap(errs.Internal, err, "无法创建用于保护文件的目录").WithOutput(fmt.Sprintf("建不了锁文件目录 %s: %v", filepath.Dir(path), err))
 	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("打不开锁文件 %s: %v", path, err))
+		return nil, errs.Wrap(errs.Internal, err, "无法打开文件的占用记录").WithOutput(fmt.Sprintf("打不开锁文件 %s: %v", path, err))
 	}
 	return f, nil
 }
@@ -48,7 +48,7 @@ func lockFile(f *os.File) (bool, error) {
 	if err == errorLockViolation {
 		return false, nil
 	}
-	return false, errs.Wrap(errs.Internal, err, fmt.Sprintf("锁文件 %s 加锁失败: %v", f.Name(), err))
+	return false, errs.Wrap(errs.Internal, err, "无法锁定文件以防止同时修改").WithOutput(fmt.Sprintf("锁文件 %s 加锁失败: %v", f.Name(), err))
 }
 
 // TryLock takes the lock now or returns ok=false when someone else holds it (creating the file and its directory).

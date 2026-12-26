@@ -787,7 +787,8 @@ func (u *Updater) downloadChecked(ctx context.Context, r *release, verify func(s
 		if ctx.Err() != nil {
 			return "", errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
 		}
-		u.Log.Warnf("%s 第 %d 次没下完: %v", label, attempt, lastErr)
+		u.Log.Warnf("%s 第 %d 次下载未完成：%s", label, attempt, download.PublicReason(lastErr))
+		u.Log.Infof("%s", errs.LogText(lastErr))
 		if attempt < downloadAttempts {
 			select {
 			case <-time.After(time.Duration(attempt) * time.Second):
@@ -799,9 +800,9 @@ func (u *Updater) downloadChecked(ctx context.Context, r *release, verify func(s
 	if lastErr != nil {
 		if mirror {
 			os.Remove(part)
-			return "", sourceError("下载中断，再更新一次会重新下载（从 Mirror 酱下载 %d 次都没成：%v）", downloadAttempts, lastErr)
+			return "", errs.Newf(errs.UpdateUnavailable, "从 Mirror 酱下载 %d 次仍未完成，再次更新时将重新下载：%s", downloadAttempts, download.PublicReason(lastErr)).WithOutput(errs.LogText(lastErr))
 		}
-		return "", sourceError("下载 %s 失败: %v", r.assetName, lastErr).WithAdvice(hostproxy.Advice())
+		return "", errs.Newf(errs.UpdateUnavailable, "未能从 GitHub 下载更新包：%s", download.PublicReason(lastErr)).WithOutput(errs.LogText(lastErr)).WithAdvice(hostproxy.Advice())
 	}
 	st, err := os.Stat(part)
 	if err != nil || st.Size() != r.size {
@@ -809,7 +810,7 @@ func (u *Updater) downloadChecked(ctx context.Context, r *release, verify func(s
 		if err == nil {
 			got = st.Size()
 		}
-		return "", sourceError("下载的 %s 大小不对（%d / %d 字节）", r.assetName, got, r.size)
+		return "", sourceError("更新包大小不符：已下载 %s，应为 %s", download.DisplaySize(got), download.DisplaySize(r.size)).WithOutput(fmt.Sprintf("%s: %d / %d bytes", r.assetName, got, r.size))
 	}
 	if ok, err := verify(part); err != nil {
 		return "", err

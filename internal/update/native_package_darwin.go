@@ -9,6 +9,7 @@ import (
 	"debug/macho"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -90,13 +91,13 @@ func validateNativeManifest(m *nativeManifest) (Version, error) {
 	units := map[string]bool{}
 	for _, u := range m.Units {
 		if !nativeAllowedUnits[u] || units[u] {
-			return Version{}, packageError("更新包含不允许的单元: %s", u)
+			return Version{}, badUpdateArchive("更新包缺少必需组件或包含无效组件").WithOutput(fmt.Sprintf("更新包含不允许的单元: %s", u))
 		}
 		units[u] = true
 	}
 	for _, u := range []string{"sdk/emulator", "ModAVD.app", "tools", manifestName} {
 		if !units[u] {
-			return Version{}, packageError("更新缺少单元: %s", u)
+			return Version{}, badUpdateArchive("更新包缺少必需组件或包含无效组件").WithOutput(fmt.Sprintf("更新缺少单元: %s", u))
 		}
 	}
 	graph := map[string]string{}
@@ -104,11 +105,11 @@ func validateNativeManifest(m *nativeManifest) (Version, error) {
 	add := func(p, kind string) error {
 		key := strings.ToLower(p)
 		if old, ok := fold[key]; ok && old != p {
-			return packageError("更新存在大小写路径冲突: %s / %s", old, p)
+			return badUpdateArchive("更新包包含会互相覆盖的文件或文件夹").WithOutput(fmt.Sprintf("更新存在大小写路径冲突: %s / %s", old, p))
 		}
 		fold[key] = p
 		if old, ok := graph[p]; ok && old != kind {
-			return packageError("更新路径类型冲突: %s", p)
+			return badUpdateArchive("更新包包含会互相覆盖的文件或文件夹").WithOutput(fmt.Sprintf("更新路径类型冲突: %s", p))
 		}
 		graph[p] = kind
 		return nil
@@ -126,19 +127,19 @@ func validateNativeManifest(m *nativeManifest) (Version, error) {
 			return Version{}, packageError("签名扩展属性总量太大")
 		}
 		if !nativeCleanPath(p) || m.unit(p) == "" || !sha256Hex.MatchString(s.SHA256) || s.Mode & ^uint32(0755) != 0 {
-			return Version{}, packageError("清单路径或属性不安全: %s", p)
+			return Version{}, badUpdateArchive("更新包内含不安全的文件位置或类型").WithOutput(fmt.Sprintf("清单路径或属性不安全: %s", p))
 		}
 		if s.Type != "file" && s.Type != "symlink" {
-			return Version{}, packageError("不支持的文件类型: %s", p)
+			return Version{}, badUpdateArchive("更新包内含不安全的文件位置或类型").WithOutput(fmt.Sprintf("不支持的文件类型: %s", p))
 		}
 		if s.Type == "file" && (s.Size < 0 || s.Target != "" || s.Size > maxUnpackedBytes || unpacked > maxUnpackedBytes-s.Size) {
-			return Version{}, packageError("文件记录不正确: %s", p)
+			return Version{}, badUpdateArchive("更新包内含不安全的文件位置或类型").WithOutput(fmt.Sprintf("文件记录不正确: %s", p))
 		}
 		if s.Type == "file" {
 			unpacked += s.Size
 		}
 		if s.Type == "symlink" && (s.Size != 0 || s.Mode != 0 || len(s.Target) > 4096 || len(s.Xattrs) != 0 || s.Target == "" || path.IsAbs(s.Target) || strings.ContainsAny(s.Target, "\\\x00\r\n") || digestBytes([]byte(s.Target)) != s.SHA256) {
-			return Version{}, packageError("符号链接不安全: %s", p)
+			return Version{}, badUpdateArchive("更新包内含不安全的文件位置或类型").WithOutput(fmt.Sprintf("符号链接不安全: %s", p))
 		}
 		if err := add(p, s.Type); err != nil {
 			return Version{}, err
@@ -155,7 +156,7 @@ func validateNativeManifest(m *nativeManifest) (Version, error) {
 			want = "dir"
 		}
 		if graph[u] != want {
-			return Version{}, packageError("更新单元为空或类型不正确: %s", u)
+			return Version{}, badUpdateArchive("更新包缺少必需组件或包含无效组件").WithOutput(fmt.Sprintf("更新单元为空或类型不正确: %s", u))
 		}
 	}
 	for p, spec := range m.Files {
@@ -175,7 +176,7 @@ func validateNativeManifest(m *nativeManifest) (Version, error) {
 			}
 			if part == ".." {
 				if len(stack) <= floor {
-					return Version{}, packageError("链接越过更新单元: %s", p)
+					return Version{}, badUpdateArchive("更新包内含不安全的文件位置或类型").WithOutput(fmt.Sprintf("链接越过更新单元: %s", p))
 				}
 				stack = stack[:len(stack)-1]
 				continue
@@ -183,18 +184,18 @@ func validateNativeManifest(m *nativeManifest) (Version, error) {
 			prefix := strings.Join(append(append([]string{}, stack...), part), "/")
 			kind, ok := graph[prefix]
 			if !ok {
-				return Version{}, packageError("悬空符号链接: %s", p)
+				return Version{}, badUpdateArchive("更新包内含不安全的文件位置或类型").WithOutput(fmt.Sprintf("悬空符号链接: %s", p))
 			}
 			if kind == "symlink" {
 				expansions++
 				if expansions > 64 {
-					return Version{}, packageError("符号链接循环: %s", p)
+					return Version{}, badUpdateArchive("更新包内含不安全的文件位置或类型").WithOutput(fmt.Sprintf("符号链接循环: %s", p))
 				}
 				todo = append(strings.Split(m.Files[prefix].Target, "/"), todo...)
 				continue
 			}
 			if len(todo) > 0 && kind != "dir" {
-				return Version{}, packageError("链接穿过普通文件: %s", p)
+				return Version{}, badUpdateArchive("更新包内含不安全的文件位置或类型").WithOutput(fmt.Sprintf("链接穿过普通文件: %s", p))
 			}
 			stack = append(stack, part)
 		}
@@ -212,7 +213,7 @@ func readNativeManifest(p string) (*nativeManifest, error) {
 	}
 	var m nativeManifest
 	if err := decodeNativeJSON(b, &m); err != nil {
-		return nil, packageError("更新清单读不懂: %v", err)
+		return nil, packageError("更新包的文件清单无法读取").WithOutput(fmt.Sprintf("更新清单读不懂: %v", err))
 	}
 	if _, err := validateNativeManifest(&m); err != nil {
 		return nil, err
@@ -223,7 +224,7 @@ func readNativeManifest(p string) (*nativeManifest, error) {
 func extractNativePackage(archive *nativeArchive, dst, topDir string, check func() error) (*nativeManifest, error) {
 	zr, err := zip.NewReader(archive, archive.Size())
 	if err != nil {
-		return nil, packageError("下载的包不是有效的 zip: %v", err)
+		return nil, badUpdateArchive("下载的更新包不是有效的压缩包").WithOutput(fmt.Sprintf("下载的包不是有效的 zip: %v", err))
 	}
 	if len(zr.File) > maxEntries {
 		return nil, packageError("更新包条目太多")
@@ -248,14 +249,14 @@ func extractNativePackage(archive *nativeArchive, dst, topDir string, check func
 		}
 		name = strings.TrimSuffix(name, "/")
 		if !nativeCleanPath(name) || fold[strings.ToLower(name)] {
-			return nil, packageError("更新包路径不安全或重复: %s", name)
+			return nil, badUpdateArchive("更新包内含不安全的文件位置或类型").WithOutput(fmt.Sprintf("更新包路径不安全或重复: %s", name))
 		}
 		fold[strings.ToLower(name)] = true
 		if f.Mode().IsDir() {
 			continue
 		}
 		if !f.Mode().IsRegular() && f.Mode()&os.ModeSymlink == 0 {
-			return nil, packageError("更新包含特殊文件: %s", name)
+			return nil, badUpdateArchive("更新包内含不安全的文件位置或类型").WithOutput(fmt.Sprintf("更新包含特殊文件: %s", name))
 		}
 		if f.UncompressedSize64 > maxUnpackedBytes || total > maxUnpackedBytes-f.UncompressedSize64 {
 			return nil, packageError("更新包解开后太大")
@@ -278,7 +279,7 @@ func extractNativePackage(archive *nativeArchive, dst, topDir string, check func
 	}
 	var m nativeManifest
 	if err := decodeNativeJSON(b, &m); err != nil {
-		return nil, packageError("更新清单读不懂: %v", err)
+		return nil, packageError("更新包的文件清单无法读取").WithOutput(fmt.Sprintf("更新清单读不懂: %v", err))
 	}
 	if _, err := validateNativeManifest(&m); err != nil {
 		return nil, err
@@ -289,13 +290,13 @@ func extractNativePackage(archive *nativeArchive, dst, topDir string, check func
 	for p, s := range m.Files {
 		f := entries[p]
 		if f == nil {
-			return nil, packageError("更新包缺少 %s", p)
+			return nil, badUpdateArchive("更新包中的文件与清单不一致").WithOutput(fmt.Sprintf("更新包缺少 %s", p))
 		}
 		if (f.Mode()&os.ModeSymlink != 0) != (s.Type == "symlink") {
-			return nil, packageError("文件类型不符: %s", p)
+			return nil, badUpdateArchive("更新包中的文件与清单不一致").WithOutput(fmt.Sprintf("文件类型不符: %s", p))
 		}
 		if s.Type == "file" && (uint64(s.Size) != f.UncompressedSize64 || uint32(f.Mode().Perm()) != s.Mode) {
-			return nil, packageError("文件属性不符: %s", p)
+			return nil, badUpdateArchive("更新包中的文件与清单不一致").WithOutput(fmt.Sprintf("文件属性不符: %s", p))
 		}
 	}
 	if err := removeTree(dst); err != nil {
@@ -338,7 +339,7 @@ func extractNativePackage(archive *nativeArchive, dst, topDir string, check func
 		b, err := io.ReadAll(io.LimitReader(rc, 4097))
 		rc.Close()
 		if err != nil || string(b) != s.Target {
-			return nil, packageError("链接内容不符: %s", p)
+			return nil, badUpdateArchive("更新包中的文件与清单不一致").WithOutput(fmt.Sprintf("链接内容不符: %s", p))
 		}
 		dstPath := filepath.Join(dst, filepath.FromSlash(p))
 		if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
@@ -390,7 +391,7 @@ func verifyNativeTreeAt(ctx context.Context, m *nativeManifest, at func(string) 
 			}
 			s, ok := m.Files[rel]
 			if !ok {
-				return packageError("清单未列出的文件: %s", rel)
+				return badUpdateArchive("更新包中的文件与清单不一致").WithOutput(fmt.Sprintf("清单未列出的文件: %s", rel))
 			}
 			seen[rel] = true
 			info, err := d.Info()
@@ -399,23 +400,23 @@ func verifyNativeTreeAt(ctx context.Context, m *nativeManifest, at func(string) 
 			}
 			if s.Type == "symlink" {
 				if info.Mode()&os.ModeSymlink == 0 {
-					return packageError("链接被替换: %s", rel)
+					return badUpdateArchive("更新包中的文件与清单不一致").WithOutput(fmt.Sprintf("链接被替换: %s", rel))
 				}
 				target, err := os.Readlink(p)
 				if err != nil || target != s.Target {
-					return packageError("链接内容不符: %s", rel)
+					return badUpdateArchive("更新包中的文件与清单不一致").WithOutput(fmt.Sprintf("链接内容不符: %s", rel))
 				}
 				return nil
 			}
 			if !info.Mode().IsRegular() || info.Size() != s.Size || uint32(info.Mode().Perm()) != s.Mode {
-				return packageError("文件属性不符: %s", rel)
+				return badUpdateArchive("更新包中的文件与清单不一致").WithOutput(fmt.Sprintf("文件属性不符: %s", rel))
 			}
 			sum, err := nativeHashFileContext(ctx, p)
 			if canceled := ctx.Err(); canceled != nil {
 				return errs.Wrap(errs.Canceled, canceled, "更新已取消")
 			}
 			if err != nil || sum != s.SHA256 {
-				return packageError("文件内容不符: %s", rel)
+				return badUpdateArchive("更新包中的文件与清单不一致").WithOutput(fmt.Sprintf("文件内容不符: %s", rel))
 			}
 			attrs, err := nativeXattrs(p)
 			if err != nil || len(attrs) != len(s.Xattrs) {
@@ -457,9 +458,9 @@ func arm64Slices(ctx context.Context, p string) ([]macho.FatArchHeader, error) {
 	m := binary.BigEndian.Uint32(magic[:])
 	switch m {
 	case macho.Magic32, 0xcefaedfe:
-		return nil, packageError("不支持 32 位 Mach-O: %s", p)
+		return nil, badUpdateArchive("更新包中的程序格式不受支持").WithOutput(fmt.Sprintf("不支持 32 位 Mach-O: %s", p))
 	case 0xcafebabf, 0xbfbafeca, 0xbebafeca:
-		return nil, packageError("不支持此 fat Mach-O 格式: %s", p)
+		return nil, badUpdateArchive("更新包中的程序格式不受支持").WithOutput(fmt.Sprintf("不支持此 fat Mach-O 格式: %s", p))
 	case macho.MagicFat:
 		fat, err := macho.OpenFat(p)
 		if err == nil {
@@ -473,7 +474,7 @@ func arm64Slices(ctx context.Context, p string) ([]macho.FatArchHeader, error) {
 			if len(slices) > 0 {
 				return slices, nil
 			}
-			return nil, packageError("Mach-O 缺少 ARM64: %s", p)
+			return nil, badUpdateArchive("更新包缺少适用于 Apple 芯片的程序").WithOutput(fmt.Sprintf("Mach-O 缺少 ARM64: %s", p))
 		}
 		if filepath.Ext(p) == ".class" {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -483,18 +484,18 @@ func arm64Slices(ctx context.Context, p string) ([]macho.FatArchHeader, error) {
 				return nil, nil
 			}
 		}
-		return nil, packageError("fat Mach-O 损坏: %s", p)
+		return nil, badUpdateArchive("更新包中的程序文件已损坏").WithOutput(fmt.Sprintf("fat Mach-O 损坏: %s", p))
 	case macho.Magic64, 0xcffaedfe:
 	default:
 		return nil, nil
 	}
 	thin, err := macho.Open(p)
 	if err != nil {
-		return nil, packageError("Mach-O 损坏: %s", p)
+		return nil, badUpdateArchive("更新包中的程序文件已损坏").WithOutput(fmt.Sprintf("Mach-O 损坏: %s", p))
 	}
 	defer thin.Close()
 	if thin.Cpu != macho.CpuArm64 {
-		return nil, packageError("Mach-O 不是 ARM64: %s", p)
+		return nil, badUpdateArchive("更新包缺少适用于 Apple 芯片的程序").WithOutput(fmt.Sprintf("Mach-O 不是 ARM64: %s", p))
 	}
 	return []macho.FatArchHeader{{Cpu: thin.Cpu, SubCpu: thin.SubCpu}}, nil
 }
@@ -517,14 +518,14 @@ func checkQEMU(path string, slices []macho.FatArchHeader) error {
 		}
 		enabled, err := macos.HypervisorEntitledAt(path, slice.Offset)
 		if err != nil {
-			return packageError("读不到模拟器 %s 的 %s 签名权限: %v", name, arch, err)
+			return packageError("无法读取模拟器签名中的权限").WithOutput(fmt.Sprintf("读不到模拟器 %s 的 %s 签名权限: %v", name, arch, err))
 		}
 		if !enabled {
-			return packageError("模拟器 %s 的 %s 签名缺少虚拟化权限", name, arch)
+			return badUpdateArchive("更新包里的模拟器没有运行虚拟机的权限").WithOutput(fmt.Sprintf("模拟器 %s 的 %s 签名缺少虚拟化权限", name, arch))
 		}
 	}
 	if !hasARM64 {
-		return packageError("模拟器 %s 缺少必需的 arm64 切片", name)
+		return badUpdateArchive("更新包缺少适用于 Apple 芯片的程序").WithOutput(fmt.Sprintf("模拟器 %s 缺少必需的 arm64 切片", name))
 	}
 	return nil
 }
@@ -572,7 +573,7 @@ func verifyDarwinPackageAtContext(ctx context.Context, m *nativeManifest, target
 		if len(slices) > 0 {
 			machos[p] = true
 			if out, err := nativeCommandOutput(ctx, "/usr/bin/codesign", "--verify", "--strict", full); err != nil {
-				return packageError("原生文件签名核对失败 %s: %s", p, strings.TrimSpace(string(out)))
+				return badUpdateArchive("更新包中的程序未通过签名校验").WithOutput(fmt.Sprintf("原生文件签名核对失败 %s: %s", p, strings.TrimSpace(string(out))))
 			}
 			if p == windowed || p == headless {
 				if err := checkQEMU(full, slices); err != nil {
@@ -583,18 +584,18 @@ func verifyDarwinPackageAtContext(ctx context.Context, m *nativeManifest, target
 	}
 	for _, p := range required {
 		if !machos[p] || m.Files[p].Mode&0o111 == 0 {
-			return packageError("必需文件不是真实 ARM64 Mach-O: %s", p)
+			return badUpdateArchive("更新包缺少适用于 Apple 芯片的程序").WithOutput(fmt.Sprintf("必需文件不是真实 ARM64 Mach-O: %s", p))
 		}
 	}
 	info := at("ModAVD.app/Contents/Info.plist")
 	out, err := nativeCommandOutput(ctx, "/usr/libexec/PlistBuddy", "-c", "Print :CFBundleExecutable", info)
 	if err != nil || strings.TrimSpace(string(out)) != "ModAVD" {
-		return packageError("应用包 CFBundleExecutable 不正确")
+		return badUpdateArchive("更新包未正确指定要启动的应用").WithOutput("应用包 CFBundleExecutable 不正确")
 	}
 	for _, p := range []string{"ModAVD.app", "sdk/emulator"} {
 		out, err := nativeCommandOutput(ctx, "/usr/bin/codesign", "--verify", "--deep", "--strict", at(p))
 		if err != nil {
-			return packageError("签名完整性核对失败 %s: %s", p, strings.TrimSpace(string(out)))
+			return badUpdateArchive("更新包中的程序未通过签名校验").WithOutput(fmt.Sprintf("签名完整性核对失败 %s: %s", p, strings.TrimSpace(string(out))))
 		}
 	}
 	installed, ok := manifestVersion(filepath.Dir(at(manifestName)))

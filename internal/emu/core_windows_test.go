@@ -5114,7 +5114,7 @@ func TestNextUnsupportedEntriesRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	glesErr := m.GLES32Check(i, "on")
-	check("gles32", glesErr, "新引擎第一版不支持报告 GLES 3.2")
+	check("gles32", glesErr, "新引擎目前不支持报告 GLES 3.2")
 	if strings.Contains(glesErr.Error(), "执行桥") {
 		t.Errorf("gles32 names the bridge, not the engine: %v", glesErr)
 	}

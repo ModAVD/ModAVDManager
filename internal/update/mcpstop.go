@@ -117,11 +117,11 @@ func (u *Updater) stopMCPServers(servers []processUse, now func() time.Time, sle
 	dir := u.l.mcpExitDir()
 	defer os.RemoveAll(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return errs.Wrap(errs.Internal, err, "通知 MCP 服务退出失败，什么都没动: "+err.Error())
+		return errs.Wrap(errs.Internal, err, "未能通知管理器的自动化服务退出，未更改安装").WithOutput(err.Error())
 	}
 	for _, p := range servers {
 		if err := os.WriteFile(mcpExitPath(u.l.root, p.PID), []byte(startStamp(p.proc.StartedAt())), 0o644); err != nil {
-			return errs.Wrap(errs.Internal, err, "通知 MCP 服务退出失败，什么都没动: "+err.Error())
+			return errs.Wrap(errs.Internal, err, "未能通知管理器的自动化服务退出，未更改安装").WithOutput(err.Error())
 		}
 	}
 	deadline := now().Add(mcpStopWait)
