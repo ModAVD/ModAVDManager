@@ -238,6 +238,7 @@ GamePlayer.index number
 GamePlayer.installation? string
 GamePlayer.kind string
 GamePlayer.name string
+GamePlayer.output? string
 GamePlayer.ready bool
 GamePlayer.running bool
 ImportApp.apk_bytes number

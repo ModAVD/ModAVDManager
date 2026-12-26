@@ -527,7 +527,7 @@ test('no state puts a box under the card', async () => {
 test('software rendering and a nearly full disk are lines on the name hover text', async () => {
   const h = await pageHarness({ diagnostics: false });
   const name = inst => tip(h.makeCard(inst).title);
-  const driver = '当前实例未使用显卡加速，游戏可能卡顿。请检查实例的图形设置。';
+  const driver = '无法使用显卡加速，游戏可能卡顿。请更新显卡驱动，然后重启此实例。';
   assert.equal(name({ ...h.inst }), null);
   assert.equal(name({ ...h.inst, software_renderer: true }), driver);
   assert.equal(name({ ...h.inst, gpu_mode: 'software', software_renderer: true }), driver);
