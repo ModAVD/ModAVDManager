@@ -24,3 +24,13 @@ func UserSettingsDir() string {
 	}
 	return filepath.Join(base, "ModAVD")
 }
+
+// ManagerPortDir contains only empty files named after the manager's TCP
+// ports. A running engine checks the lock, never the GUI's login state.
+func ManagerPortDir(rootDir string) string {
+	base := UserSettingsDir()
+	if !filepath.IsAbs(base) {
+		base = filepath.Join(rootDir, "runtime")
+	}
+	return filepath.Join(base, "manager-ports")
+}

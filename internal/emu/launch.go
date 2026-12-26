@@ -35,6 +35,7 @@ func translatorPlanOf(ctx context.Context) *ksu.TranslatorPlan {
 
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
+	nextRuntime  *root.Root // one SDK and port selection for the arguments, ADB and slirp
 	stock        ksu.StockModules
 	engine       engine.Kind
 	args         []string
@@ -147,10 +148,21 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	k := spec.Kind
+	var nextRuntime *root.Root
 	if k == engine.Next {
 		if err := inst.CheckNextResources(memoryMB); err != nil {
 			return nil, err
 		}
+		// Keep legacy port defaults, but never guess a plan from a read
+		// failure. Metadata may change before the launcher process starts.
+		nextRuntime, err = m.Root.PreviewLaunchRuntime()
+		if err != nil {
+			return nil, err
+		}
+		if err := nextRuntime.CheckPorts(); err != nil {
+			return nil, err
+		}
+		m = m.withRuntime(nextRuntime)
 	}
 	var ramdisk, serviceID string
 	var nextServices *nextServiceExpect
@@ -272,7 +284,8 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 
 	env := presentation.LogAndEnvironment(inst, k, memoryMB, settings, regionalEnv, args, m.Log)
-	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB, nextServices: nextServices, stock: stock}, nil
+	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB,
+		nextRuntime: nextRuntime, nextServices: nextServices, stock: stock}, nil
 }
 
 // Only the Play KernelSU module can load the guest driver. Even a
@@ -320,6 +333,9 @@ func launchArgsFor(k engine.Kind, inst *avd.Instance, console, memoryMB int, o h
 // startEmulator binds the private ADB environment and existing runner to this launch.
 func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, newStop func() bool,
 	spawn func(string, []string, host.StartOptions) (host.Process, error)) (host.Process, error) {
+	if plan.nextRuntime != nil && plan.nextRuntime != m.Root {
+		m = m.withRuntime(plan.nextRuntime)
+	}
 	if plan.engine.Runtime().Process == engine.DarwinNextProcess {
 		spawn = emuboot.WithNextLease(ctx, m.Root, i, m.admitMacNext, spawn)
 	}
