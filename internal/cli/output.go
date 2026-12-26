@@ -43,11 +43,11 @@ func (o *output) fail(err error, data ...any) int {
 	}
 	switch {
 	case o.raw && o.json:
-		o.log.Errorf("%s", e.Error())
+		o.log.Errorf("%s", errs.LogText(err))
 	case o.json:
-		writeJSONLine(o.stdout, errEnvelope{OK: false, Error: errorInfo(e), Data: partial})
+		writeJSONLine(o.stdout, errEnvelope{OK: false, Error: errorInfo(err), Data: partial})
 	default:
-		writeHumanError(o.stderr, e)
+		writeHumanError(o.stderr, err)
 	}
 	return errs.ExitCode(e)
 }
@@ -100,7 +100,8 @@ func encodeLine(v any) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func writeHumanError(w io.Writer, e *errs.Error) {
+func writeHumanError(w io.Writer, err error) {
+	e := errs.As(err)
 	msg := e.Message
 	if msg == "" {
 		msg = e.Code
@@ -114,5 +115,13 @@ func writeHumanError(w io.Writer, e *errs.Error) {
 	}
 	if dir := errs.DetailsOf(e)[errs.InstallerOverlayBackupDir]; dir != "" {
 		fmt.Fprintf(w, "系统覆盖层备份目录：%s\n", dir)
+	}
+	writeOutput(w, errs.OutputOf(err))
+}
+
+func writeOutput(w io.Writer, out string) {
+	if out != "" {
+		fmt.Fprintln(w, "\n详细信息：")
+		fmt.Fprintln(i18n.Untranslated(w), out)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 )
 
 const (
@@ -98,6 +99,7 @@ type Error struct {
 	Code    string
 	Message string
 	Advice  string
+	Output  string // Raw diagnostics, excluded from Error().
 	// Details are machine-readable facts besides the message (BootDiagDir ...): --json's error.details, the manager
 	// API's, MCP's error text. Read them with DetailsOf, which also finds those of the errors this one wraps.
 	Details map[string]string
@@ -132,6 +134,36 @@ func Wrap(code string, err error, message string) *Error {
 func (e *Error) WithAdvice(advice string) *Error {
 	e.Advice = advice
 	return e
+}
+
+// WithOutput attaches diagnostics to this error before wrapping.
+func (e *Error) WithOutput(output string) *Error {
+	e.Output = output
+	return e
+}
+
+// OutputOf joins non-empty outputs with newlines, outermost first,
+// visiting errors.Join branches from left to right like DetailsOf.
+func OutputOf(err error) string {
+	var parts []string
+	walk(err, func(e *Error) {
+		if e.Output != "" {
+			parts = append(parts, e.Output)
+		}
+	})
+	return strings.Join(parts, "\n")
+}
+
+// LogText includes raw output for diagnostic sinks only.
+func LogText(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := As(err).Error()
+	if out := OutputOf(err); out != "" {
+		text += "\n" + out
+	}
+	return text
 }
 
 // WithDetail is a copy of As(err) with the detail key set (err itself is left as it is).
@@ -183,32 +215,35 @@ func BootResultOf(err error) string {
 // errors.Join. An outer detail wins, then the first branch that sets it.
 func DetailsOf(err error) map[string]string {
 	var out map[string]string
-	var visit func(error)
-	visit = func(err error) {
-		for ; err != nil; err = errors.Unwrap(err) {
-			if joined, ok := err.(interface{ Unwrap() []error }); ok {
-				for _, child := range joined.Unwrap() {
-					visit(child)
-				}
-				return
-			}
-			e, ok := err.(*Error)
-			if !ok || e == nil {
+	walk(err, func(e *Error) {
+		for k, v := range e.Details {
+			if _, set := out[k]; set {
 				continue
 			}
-			for k, v := range e.Details {
-				if _, set := out[k]; set {
-					continue
-				}
-				if out == nil {
-					out = make(map[string]string)
-				}
-				out[k] = v
+			if out == nil {
+				out = make(map[string]string)
 			}
+			out[k] = v
+		}
+	})
+	return out
+}
+
+func walk(err error, visit func(*Error)) {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, child := range joined.Unwrap() {
+				walk(child, visit)
+			}
+			return
+		}
+		if e, ok := err.(*Error); ok {
+			if e == nil {
+				return
+			}
+			visit(e)
 		}
 	}
-	visit(err)
-	return out
 }
 
 // CodeOf returns the code of the first *Error in err's chain, Internal for any other non-nil error, "" for nil.

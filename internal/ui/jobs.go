@@ -559,8 +559,11 @@ func (s *server) finishJob(ctx context.Context, j *job, res any, err error) {
 		s.log.Infof("[%s] %s%s完成", view.ID, kindLabel(view.Kind), jobTarget(view.Index))
 	case stateCanceled:
 		s.log.Infof("[%s] %s%s已取消", view.ID, kindLabel(view.Kind), jobTarget(view.Index))
+		if view.Error != nil && view.Error.Output != "" {
+			s.log.Infof("[%s] %s", view.ID, view.Error.Output)
+		}
 	default:
-		s.log.Warnf("[%s] %s%s失败: %s", view.ID, kindLabel(view.Kind), jobTarget(view.Index), errs.As(err).Error())
+		s.log.Warnf("[%s] %s%s失败: %s", view.ID, kindLabel(view.Kind), jobTarget(view.Index), errs.LogText(err))
 	}
 	if j.createBatch == nil {
 		s.publishJob(view, true)

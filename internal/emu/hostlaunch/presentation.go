@@ -32,7 +32,7 @@ func ApplyPresentation(r *root.Root, inst *avd.Instance, k engine.Kind, window b
 		if errors.As(err, &e) {
 			return Presentation{}, e
 		}
-		return Presentation{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("实例 %d 写显示设置（config.ini）失败: %v", i, err))
+		return Presentation{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("实例 %d 无法保存显示设置", i)).WithOutput(err.Error())
 	}
 	if wrote {
 		// Display normalizes the config read before the write the same way ApplyDisplay did

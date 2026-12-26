@@ -3491,12 +3491,15 @@ func TestCreateFailureKeepsAdviceOfCause(t *testing.T) {
 	m, _ := opsTestManager(t)
 	h := &createHooks{}
 	h.start = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
-		return nil, errs.WithDetail(errs.New(errs.LaunchFailed, "显卡驱动太旧").WithAdvice("请更新显卡驱动"), errs.Reason, errs.GraphicsDriverTooOld)
+		return nil, errs.WithDetail(errs.New(errs.LaunchFailed, "显卡驱动太旧").WithAdvice("请更新显卡驱动").WithOutput("raw log"), errs.Reason, errs.GraphicsDriverTooOld)
 	}
 	h.install(t)
 	i := 6
 	_, err := m.Create(context.Background(), CreateRequest{Index: &i})
 	e := errs.As(err)
+	if got := metaText(m.Root.InstanceMeta(i).Get("creationError")); got != "显卡驱动太旧" || errs.OutputOf(err) != "raw log" || strings.Contains(err.Error(), "raw log") {
+		t.Fatalf("creation_error=%v, output=%q", got, errs.OutputOf(err))
+	}
 	if e.Code != errs.LaunchFailed || !strings.HasPrefix(e.Advice, "请更新显卡驱动。用 modavd create --resume 6 ") ||
 		errs.DetailsOf(err)[errs.Reason] != errs.GraphicsDriverTooOld {
 		t.Fatalf("%s %q %v", e.Code, e.Advice, errs.DetailsOf(err))
@@ -3522,7 +3525,7 @@ func TestCreateCanceledCleanupTimeoutReportsUnconfirmedShutdown(t *testing.T) {
 		t.Fatalf("create: %v; shutdown calls %d", err, h.stopped)
 	}
 	e := errs.As(err)
-	if !strings.Contains(e.Message, "关机未确认") || !strings.Contains(e.Message, "关机状态不确定") {
+	if !strings.Contains(e.Message, "关机未确认") || strings.Contains(e.Message, "pid") || !strings.Contains(errs.OutputOf(err), "关机状态不确定") {
 		t.Errorf("message must keep the unconfirmed shutdown: %q", e.Message)
 	}
 	if !strings.Contains(e.Advice, "modavd stop") || strings.Contains(e.Advice, "--resume") {

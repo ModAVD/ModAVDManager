@@ -610,13 +610,17 @@ const unseen = () => unseenProblems().map((x) => x.job || 'inst ' + x.inst);
 test('a click on 问题反馈 lands on the newest failure, with why and what to do; all that is listed is seen then', async () => {
   await show(next(0, { title: '主号' }), next(1));
   await task('j11', 'stop', 1, 'failed', { error: { message: '关机超时', advice: '重试' } });
-  await task('j12', 'start', 0, 'failed', { error: MEM });
+  await task('j12', 'start', 0, 'failed', { error: { ...MEM, output: 'raw line 1\nraw line 2' } });
   await task('j13', 'clone', 1, 'done');
   assert.deepEqual(unseen(), ['j12', 'j11']);
   openFeedback();
   await settle();
   assert.deepEqual([marked(), p.focused() === rec('主号：开机')], [['主号：开机'], true]);
   const box = one('.notice', rec('主号：开机'));
+  const details = rec('主号：开机').querySelector('.under');
+  assert.equal(details.hidden, true);
+  assert.match(details.textContent, /raw line 1\nraw line 2/);
+  assert.doesNotMatch(box.textContent, /raw line/);
   assert.deepEqual([text('b', box), all('span', box)[0].textContent], ['电脑可用内存不足，此实例无法开机', '请关闭其他程序后重新开机，或在此实例的设置中减少内存']);
   assert.deepEqual(acts(rec('主号：开机')), ['重新开机', '减少内存']);
   assert.deepEqual(unseen(), []);

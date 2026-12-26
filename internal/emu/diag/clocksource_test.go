@@ -242,7 +242,7 @@ func TestCheckClocksourceFailures(t *testing.T) {
 		kernel: adb.Result{Code: 1, Out: "su: not found"}}
 	rec = s.CheckClocksource(1, nil, g.run, clockNow)
 	if len(*lines) != 1 || (*lines)[0].level != logx.Warn ||
-		!strings.Contains((*lines)[0].msg, "客体内核日志没存下: logcat -b kernel -d: su: not found") ||
+		!strings.Contains((*lines)[0].msg, "客体内核日志没存下: 无法读取安卓内核日志\nlogcat -b kernel -d: su: not found") ||
 		rec.KernelLog != "" || rec.Clocksource != "hpet" || len(clockLogs(t, s)) != 0 {
 		t.Fatalf("log %+v, record %+v", *lines, rec)
 	}

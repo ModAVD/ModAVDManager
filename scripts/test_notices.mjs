@@ -156,8 +156,8 @@ test('why a start failed: what is known in words, the emulator that quit without
   const denied = { code: 'launch_failed', message: 'ModAVD 实例 1 启动失败：Windows 拒绝了创建虚拟机（emulator.exe 退出码 1）', advice: '先退出带反作弊的游戏', details: { reason: 'hypervisor_access_denied' } };
   assert.match(why(denied), /^Windows 拒绝启动虚拟机/);
   assert.match(why({ ...denied, code: 'timeout' }, { status: 'starting', running: true }), /^Windows 拒绝启动虚拟机/);
-  assert.match(why({ code: 'launch_failed', message: 'ModAVD 实例 1 启动失败（emulator.exe 退出码 1）：a | b' }), /^模拟器启动后意外退出/);
-  assert.match(why({ code: 'launch_failed', message: '实例 1 的模拟器（pid 4321）已不在运行' }), /^模拟器启动后意外退出/);
+  assert.match(why({ code: 'launch_failed', message: 'ModAVD 实例 1 的模拟器启动后意外退出，没能识别原因', output: 'emulator.exe 退出码 1\na | b' }), /^模拟器启动后意外退出/);
+  assert.match(why({ code: 'launch_failed', message: '实例 1 的模拟器已不在运行', output: 'pid 4321' }), /^模拟器启动后意外退出/);
   assert.equal(why({ code: 'launch_failed', message: 'Digitalis 未就绪：x', advice: '改用 Google 转译' }), 'Digitalis 未就绪：x\n改用 Google 转译');
   assert.equal(why({ code: 'launch_failed', message: 'KernelSU 初始化失败' }), 'KernelSU 初始化失败');
 });
@@ -272,7 +272,7 @@ test('why a creation failed: a cause the server names, an emulator that quit wit
   assert.match(why(driver), /^显卡驱动过旧（当前 526\.47），需要更新到 553\.35 或以上。.*GTX 750 Ti/);
   assert.match(why({ ...driver, details: { ...driver.details, driver_current: '', driver_required: 'Adrenalin 22.2.1' } }), /^显卡驱动过旧，需要更新到 Adrenalin 22\.2\.1 或以上。/);
   assert.match(why({ ...driver, details: { reason: 'graphics_card_too_old', graphics_card: 'Intel(R) UHD Graphics 630' } }), /^显卡 Intel\(R\) UHD Graphics 630 过旧，更新驱动也达不到要求。/);
-  const quit = why({ code: 'launch_failed', message: 'ModAVD 实例 3 新建失败：ModAVD 实例 3 启动失败（emulator.exe 退出码 1）：a | b', advice: '用 modavd create --resume 3 重新初始化' });
+  const quit = why({ code: 'launch_failed', message: 'ModAVD 实例 3 新建失败：ModAVD 实例 3 的模拟器启动后意外退出，没能识别原因', output: 'emulator.exe 退出码 1\na | b', advice: '用 modavd create --resume 3 重新初始化' });
   assert.match(quit, /^模拟器启动后意外退出。请继续新建/);
   assert.doesNotMatch(quit, /a \| b|modavd create/);
   assert.match(why({ code: 'internal', message: 'x' }), /可以继续新建/);

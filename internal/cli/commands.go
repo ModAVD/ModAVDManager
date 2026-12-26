@@ -700,6 +700,7 @@ type ErrorInfo struct {
 	Code    string            `json:"code"`
 	Message string            `json:"message"`
 	Advice  string            `json:"advice,omitempty"`
+	Output  string            `json:"output,omitempty"`
 	Details map[string]string `json:"details,omitempty"` // errs.DetailsOf: boot_diag_dir ...
 }
 
@@ -709,7 +710,7 @@ func errorInfo(err error) ErrorInfo {
 	if msg == "" {
 		msg = e.Code
 	}
-	return ErrorInfo{Code: e.Code, Message: msg, Advice: e.Advice, Details: errs.DetailsOf(e)}
+	return ErrorInfo{Code: e.Code, Message: msg, Advice: e.Advice, Details: errs.DetailsOf(e), Output: errs.OutputOf(err)}
 }
 
 // StopFailure is one instance stop --all could not stop.

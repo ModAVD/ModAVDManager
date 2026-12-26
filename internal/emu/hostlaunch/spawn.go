@@ -35,11 +35,10 @@ func Spawn(ctx context.Context, runtime *root.Root, i int, plan SpawnPlan, fx Sp
 	selected := false
 	cache := runtime.ShaderCacheDir()
 	if err := os.MkdirAll(cache, 0o755); err != nil {
-		return host.Process{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("建着色器缓存目录 %s 失败: %v", cache, err))
+		return host.Process{}, errs.Wrap(errs.Internal, err, "无法创建图形缓存文件夹").WithOutput(err.Error())
 	}
 	if err := os.MkdirAll(filepath.Dir(plan.LogPath), 0o755); err != nil {
-		return host.Process{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("建日志目录 %s 失败: %v",
-			filepath.Dir(plan.LogPath), err))
+		return host.Process{}, errs.Wrap(errs.Internal, err, "无法创建日志文件夹").WithOutput(err.Error())
 	}
 	env := plan.Env
 	if root.CurrentPlatform().Windows() && !slices.Contains(plan.Args, "-no-window") {
@@ -87,7 +86,7 @@ func Spawn(ctx context.Context, runtime *root.Root, i int, plan SpawnPlan, fx Sp
 			return p, err
 		}
 		return host.Process{}, errs.WithBootResult(errs.Wrap(errs.LaunchFailed, err,
-			fmt.Sprintf("ModAVD 实例 %d 启动失败（%s 没能运行）: %v", i, filepath.Base(exe), err)),
+			fmt.Sprintf("ModAVD 实例 %d 无法启动模拟器，没能识别原因", i)).WithOutput(filepath.Base(exe)+": "+err.Error()),
 			errs.BootResultLaunchSpawnFailed)
 	}
 	return p, nil

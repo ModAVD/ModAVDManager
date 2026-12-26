@@ -143,6 +143,19 @@ go test ./internal/i18n -run TestCatalog -update
 
 然后补充 `internal/i18n/locales/en/` 中新增的空翻译（`TestCatalog` 会检查漏译、过期键、占位符匹配及未包入 `t()` 的页面中文）。机读输出（`--json`、MCP、错误码）与日志/问题包保持中文不变。详见[翻译指南](../i18n.md)和[术语对照表](../i18n.md#terms)。
 
+## 报错怎么写
+
+用一句中性、书面的表述说明出了什么事，保留关键数值。例如「显卡驱动过旧（当前 526.47），需要更新到 553.35 或以上」。原因不明就写「没能识别原因」，不要猜测。面向普通用户，正文避开 qemu-img、WHPX、adb、stderr、退出码、pid、overlay 等术语。必须提到 Windows 功能时，照抄系统显示的名称。
+
+建议只写用户能做的一步，说明点哪里。无法解决时直说限制，再给可行的绕行方法。不要写「请联系管理员」等空话，不道歉，不用感叹号。
+
+```go
+return errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 的模拟器启动后意外退出，没能识别原因", i).
+    WithOutput(output)
+```
+
+日志、命令输出和退出码放入 `WithOutput`，建议用 `WithAdvice`。用 `errs.Wrap(code, err, message)` 保留原因，不要再复制输出。`errs.OutputOf(err)` 按外层到内层、并列从左到右取非空输出，用换行连接。`Error()` 不带原文，写诊断日志用 `errs.LogText(err)`。迁移后同步缩减 `internal/errs/output_guard_test.go` 的名单。
+
 ## 贡献规范
 
 - **Issue 与 PR**：问题和建议统一提交至 [ModAVD Issues](https://github.com/ModAVD/ModAVD/issues)（选「管理器和命令行」）；本仓库仅接收 PR。改动前请先开 issue 讨论。

@@ -323,14 +323,16 @@ modavd update [status|check|prepare|install|recover]
 
 - **stdout**：有且仅有一行 JSON：
   - 成功：`{"ok":true,"data":…}`
-  - 失败：`{"ok":false,"error":{"code","message","advice","details"}}`（`advice` / `details` / `data` 为空时省略）
+  - 失败：`{"ok":false,"error":{"code","message","advice","details","output"}}`（`advice` / `details` / `output` / `data` 为空时省略）
 - **stderr**：NDJSON 日志流，每行一个 `{"time","level","msg"}` 对象（`update`、`import-game` 等可能附带 `progress` 字段）。调用方须容忍未知键，切勿将 stderr 并入 stdout。
 - **协议版本**：`modavd version --json` 返回的 `protocol` 当前为 `2`（仅在删除命令/字段或改变含义时递增）。
 - **端口字段**：请直接读取 `list` / `check` 的 `port_base` 以及 `status` / `info` / `list` 的 `serial`、`adb_address`、`ports`，不要自行按 `20000 + 10 × i` 计算。
 
+`error.output` 是原始日志或命令输出字符串。普通文本模式把它另起一段列在「详细信息」下。
+
 ### `error.details` 常见键
 
-`details` 为可选字符串映射（`map[string]string`），管理器 HTTP 响应和失败任务保留同一结构，MCP `isError` 文本末尾会追加一行 `error.details: {…}`。
+`details` 为可选字符串映射（`map[string]string`），管理器 HTTP 响应和失败任务保留同一结构，MCP `isError` 文本会包含一行 `error.details: {…}`。
 
 | 键 | 常见值与含义 |
 | --- | --- |

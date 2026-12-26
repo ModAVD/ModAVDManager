@@ -93,7 +93,7 @@ func (m Allocator) NextIndex(existing map[int]bool) (int, error) {
 	})
 	if err != nil {
 		if busyErr != nil {
-			return 0, errs.Wrap(errs.Internal, busyErr, "读不了端口占用情况: "+busyErr.Error())
+			return 0, errs.Wrap(errs.Internal, busyErr, "无法检查实例的连接端口是否可用").WithOutput(busyErr.Error())
 		}
 		return 0, err
 	}

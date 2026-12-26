@@ -647,6 +647,7 @@ func formatFailureAdvice(w io.Writer, f InstanceFailure) {
 	if f.Error.Advice != "" {
 		fmt.Fprintf(w, "  建议：%s\n", f.Error.Advice)
 	}
+	writeOutput(w, f.Error.Output)
 }
 
 func formatStart(w io.Writer, r *emu.StartResult) {
@@ -798,6 +799,7 @@ func formatStopAll(w io.Writer, r *StopAllResult) {
 		if f.Error.Advice != "" {
 			fmt.Fprintf(w, "  建议：%s\n", f.Error.Advice)
 		}
+		writeOutput(w, f.Error.Output)
 	}
 }
 

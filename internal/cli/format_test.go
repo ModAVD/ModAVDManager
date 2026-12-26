@@ -483,6 +483,11 @@ func TestFormatUpdateAndOthers(t *testing.T) {
 
 func TestErrorOutput(t *testing.T) {
 	var buf bytes.Buffer
+	writeHumanError(&buf, errs.Wrap(errs.Busy, errs.New(errs.Busy, "inner").WithOutput("log"), "忙").WithAdvice("稍后重试"))
+	if buf.String() != "错误：忙\n建议：稍后重试\n\n详细信息：\nlog\n" {
+		t.Fatal(buf.String())
+	}
+	buf.Reset()
 	writeHumanError(&buf, errs.New(errs.Busy, "实例 3 正在运行").WithAdvice("先关机"))
 	if buf.String() != "错误：实例 3 正在运行\n建议：先关机\n" {
 		t.Errorf("human: %q", buf.String())

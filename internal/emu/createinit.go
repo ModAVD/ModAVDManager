@@ -195,10 +195,11 @@ func (m *Manager) checkCreated(ctx context.Context, i int, bridge bool, sr *Star
 		}
 		return nil
 	}
-	var missing []string
+	var missing, output []string
 	if root.CurrentPlatform().Windows() {
 		if _, err := m.readRegional(i); err != nil {
-			missing = append(missing, "语言/时区配置: "+err.Error())
+			missing = append(missing, "语言和时区设置")
+			output = append(output, errs.LogText(err))
 		}
 	}
 	if meta := m.Root.InstanceMeta(i); meta == nil || !metaTruthy(meta.Get("initialized")) {
@@ -211,14 +212,13 @@ func (m *Manager) checkCreated(ctx context.Context, i int, bridge bool, sr *Star
 		}
 	}
 	if bridge && m.guestBridgeWithin(ctx, i, statusAdbTimeout) != bridgeProp {
-		missing = append(missing, fmt.Sprintf("arm64 执行桥（日志见 logs 里的 modavd-bridge-%d-*.log）", i))
+		missing = append(missing, "应用兼容性设置")
+		output = append(output, fmt.Sprintf("logs/modavd-bridge-%d-*.log", i))
 	}
 	if len(missing) > 0 {
 		msg := "没做完：" + strings.Join(missing, "、")
-		if len(sr.Warnings) > 0 {
-			msg += "；" + strings.Join(sr.Warnings, "；")
-		}
-		return errs.New(errs.NotReady, msg)
+		output = append(output, sr.Warnings...)
+		return errs.New(errs.NotReady, msg).WithOutput(strings.Join(output, "\n"))
 	}
 	return nil
 }
@@ -271,7 +271,7 @@ func (m *Manager) waitLaunchRegistration(ctx context.Context, i int) (registered
 		}
 		if time.Now().After(deadline) {
 			return false, errs.Newf(errs.Timeout,
-				"实例 %d 的启动器（pid %d）还在运行，但 qemu 一直没登记，关机状态不确定", i, mk.EmulatorPID).
+				"实例 %d 的模拟器仍在启动，关机状态不确定", i).WithOutput(fmt.Sprintf("pid %d", mk.EmulatorPID)).
 				WithAdvice(fmt.Sprintf("稍后用 modavd stop %d 确认", i))
 		}
 		select {
@@ -309,7 +309,7 @@ func (m *Manager) waitNextCreateADB(parent context.Context, i int, q host.Proces
 			}
 			if q.PID == 0 || q.Created == 0 || !q.Alive() {
 				return errs.WithBootResult(
-					errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, q.PID),
+					errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器已不在运行", i).WithOutput(fmt.Sprintf("pid %d", q.PID)),
 					errs.BootResultEmulatorExitedBeforeBoot)
 			}
 			return nil

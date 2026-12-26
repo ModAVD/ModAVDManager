@@ -108,3 +108,12 @@ func TestBootResult(t *testing.T) {
 		t.Fatal("nil or plain error should have no boot result")
 	}
 }
+
+func TestOutputOf(t *testing.T) {
+	inner := New(Internal, "inner").WithOutput("one")
+	err := Wrap(Internal, errors.Join(fmt.Errorf("wrapped: %w", inner), New(Internal, "other").WithOutput("two")), "message").WithAdvice("advice").WithOutput("outer")
+	if err.Error() != "message。advice" || OutputOf(WithDetail(err, Reason, "test")) != "outer\none\ntwo" ||
+		LogText(err) != "message。advice\nouter\none\ntwo" || OutputOf(nil) != "" {
+		t.Fatal(LogText(err))
+	}
+}

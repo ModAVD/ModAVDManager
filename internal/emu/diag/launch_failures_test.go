@@ -93,14 +93,14 @@ func TestEmulatorExitedError(t *testing.T) {
 		err := EmulatorExitedError(3, "1", path)
 		e := errs.As(err)
 		if e.Code != errs.InsufficientMemory || errs.ExitCode(err) != 10 || !strings.Contains(e.Message, "电脑内存不足") ||
-			!strings.Contains(e.Message, "emulator.exe 退出码 1") || !strings.Contains(e.Advice, "页面文件") {
+			strings.Contains(e.Message, "退出码") || !strings.Contains(e.Output, "emulator.exe 退出码 1") || !strings.Contains(e.Advice, "关闭") {
 			t.Errorf("%q -> %s %q %q", line, e.Code, e.Message, e.Advice)
 		}
 	}
 	other := write("other.log", "INFO    | Android emulator version 36.1.9.0\nERROR   | Unknown AVD name [mas_3]\n")
 	if err := EmulatorExitedError(3, "未知", other); errs.As(err).Code != errs.LaunchFailed || errs.As(err).Advice != "" ||
 		errs.DetailsOf(err) != nil || errs.BootResultOf(err) != errs.BootResultEmulatorExitedBeforeBoot ||
-		errs.As(err).Message != "ModAVD 实例 3 启动失败（emulator.exe 退出码 未知）：INFO    | Android emulator version 36.1.9.0 | ERROR   | Unknown AVD name [mas_3]" {
+		errs.As(err).Message != "ModAVD 实例 3 的模拟器启动后意外退出，没能识别原因" || errs.OutputOf(err) != "emulator.exe 退出码 未知\nINFO    | Android emulator version 36.1.9.0 | ERROR   | Unknown AVD name [mas_3]" {
 		e := errs.As(err)
 		t.Errorf("other exit -> %s %q %q bootResult=%q details=%v", e.Code, e.Message, e.Advice, errs.BootResultOf(err), errs.DetailsOf(err))
 	}
@@ -135,17 +135,16 @@ func TestHypervisorDenied(t *testing.T) {
 		err := EmulatorExitedError(3, "1", path)
 		e := errs.As(err)
 		if e.Code != errs.LaunchFailed || errs.ExitCode(err) != 7 || errs.DetailsOf(err)[errs.Reason] != errs.HypervisorAccessDenied ||
-			!strings.Contains(e.Message, "ModAVD 实例 3 启动失败：Windows 拒绝了创建虚拟机（WHPX 返回拒绝访问，hr=80070005）") ||
-			!strings.Contains(e.Message, "反作弊") || !strings.Contains(e.Message, "emulator.exe 退出码 1") ||
-			!strings.Contains(strings.ToLower(e.Message), "failed to") || e.Advice != hypervisorDeniedAdvice ||
-			!strings.Contains(e.Advice, "先退出带反作弊的游戏") || !strings.Contains(e.Advice, "不用重启电脑") {
+			e.Message != "ModAVD 实例 3 启动失败：Windows 拒绝了创建虚拟机" ||
+			!strings.Contains(e.Output, "emulator.exe 退出码 1") || !strings.Contains(e.Output, strings.TrimSpace(strings.Split(line, "\n")[0])) ||
+			e.Advice != hypervisorDeniedAdvice || !strings.Contains(e.Advice, "请退出带反作弊的游戏") {
 			t.Errorf("%q -> %s %q %q %v", line, e.Code, e.Message, e.Advice, errs.DetailsOf(err))
 		}
 		to := BootTimeoutError(3, 300*time.Second, `C:\r\logs`, path)
 		te := errs.As(to)
 		if te.Code != errs.Timeout || errs.ExitCode(to) != 6 || errs.DetailsOf(to)[errs.Reason] != errs.HypervisorAccessDenied ||
-			!strings.Contains(te.Message, "ModAVD 实例 3 启动超时（300 秒内安卓没有启动完成）：模拟器日志里 Windows 拒绝了创建虚拟机") ||
-			!strings.HasSuffix(te.Message, `日志见 C:\r\logs`) || te.Advice != hypervisorDeniedAdvice {
+			!strings.Contains(te.Message, "ModAVD 实例 3 启动超时（300 秒）：Windows 拒绝了创建虚拟机") ||
+			!strings.Contains(te.Output, `C:\r\logs`) || te.Advice != hypervisorDeniedAdvice {
 			t.Errorf("timeout %q -> %s %q %q %v", line, te.Code, te.Message, te.Advice, errs.DetailsOf(to))
 		}
 	}

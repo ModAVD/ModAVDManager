@@ -143,6 +143,19 @@ go test ./internal/i18n -run TestCatalog -update
 
 Fill in new empty entries in `internal/i18n/locales/en/`. `TestCatalog` verifies completeness, stale keys, format-verb parity and unwrapped Chinese in web pages. Machine-readable output (`--json`, MCP, error codes) and logs/reports remain Chinese. See the [translation guide](../i18n.md) and [table of terms](../i18n.md#terms).
 
+## Writing error messages
+
+Use one neutral, matter-of-fact sentence with the key numbers. For example, “The graphics driver is too old (currently 526.47) and needs to be updated to 553.35 or later.” If the cause is unknown, say “The cause could not be identified” without guessing. Avoid jargon such as qemu-img, WHPX, adb, stderr, exit code, pid and overlay. Use the exact name shown by Windows for any feature you must mention.
+
+Give one action the user can take and say where to click. If there is no fix, explain the limitation and offer a workaround. Avoid vague advice like “Contact your administrator”, apologies and exclamation marks.
+
+```go
+return errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 的模拟器启动后意外退出，没能识别原因", i).
+    WithOutput(output)
+```
+
+Put logs, command output and exit codes in `WithOutput` and advice in `WithAdvice`. Preserve the cause with `errs.Wrap(code, err, message)` without copying output. `errs.OutputOf(err)` joins nonempty outputs with newlines, outermost first and left to right across joined errors. `Error()` omits raw output. Use `errs.LogText(err)` for diagnostic logs. Reduce the list in `internal/errs/output_guard_test.go` as you migrate calls.
+
 ## Contributing
 
 - **Issues and PRs**: File bugs and requests in [ModAVD Issues](https://github.com/ModAVD/ModAVD/issues) under "Manager and CLI"; this repository accepts PRs only. Discuss large changes in an issue first.

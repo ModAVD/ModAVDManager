@@ -13,6 +13,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/emu/contract"
+	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 )
@@ -80,7 +81,7 @@ func (s *Service) RecordBeforeShutdown(i int, budget time.Duration, run func(com
 	res := run(ClocksourceKernelCommand, left)
 	path, err := s.SaveShutdownKernelLog(i, res, now())
 	if err != nil {
-		s.log().Debugf("ModAVD 实例 %d 关机前的客体内核日志没存下: %v", i, err)
+		s.log().Debugf("ModAVD 实例 %d 关机前的客体内核日志没存下: %v", i, errs.LogText(err))
 		return
 	}
 	s.log().Debugf("ModAVD 实例 %d 关机前的客体内核日志已存到 %s", i, path)
@@ -196,7 +197,7 @@ func CutRunes(s string, n int) string {
 // SaveShutdownKernelLog writes the bounded guest kernel log to logs/mas_<i>-<now>-kernel.txt.
 func (s *Service) SaveShutdownKernelLog(i int, res adb.Result, now time.Time) (string, error) {
 	if res.Code != 0 || strings.TrimSpace(res.Out) == "" {
-		return "", fmt.Errorf("logcat -b kernel -d: %s", contract.OrText(contract.Tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+		return "", kernelLogError(res)
 	}
 	b := ShutdownKernelLogContent(i, res.Out, now, ShutdownKernelLogMax)
 	dir := s.Root.LogsDir()

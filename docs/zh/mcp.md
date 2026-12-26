@@ -102,7 +102,7 @@ Linux 示例：
 - **模拟器生命周期解耦**：MCP 启动的模拟器脱离进程树，AI 客户端正常退出或进程被终止时，模拟器不会被带走。
 - **超时与取消**：`start_instance` 达到 `timeout_s` 或被取消仅停止等待，模拟器会继续启动；后续再次调用 `start_instance` 可接管并补完设置。新建中途断开会导致创建失败，需使用命令行 `modavd create --resume N` 恢复。
 - **无人值守删除限制**：`delete_instance` 携带 `anthropic/requiresUserInteraction` 标记，在 Claude Code 非交互模式（`-p`）下会被客户端拦截；自动化脚本应改用命令行 `modavd delete <i> --yes`。
-- **错误详情格式**：工具返回 `isError` 时，会在原有错误文本后追加一行 `error.details: {…}`（JSON 字符串），与 CLI `--json` 中的 `error.details` 一致。
+- **错误详情格式**：工具返回 `isError` 时，会在原有错误文本后追加一行 `error.details: {…}`（JSON 字符串），与 CLI `--json` 中的 `error.details` 一致。有原始输出时，最后另起一段显示「详细信息」和原文。
 - **诊断开关不可经 MCP 修改**：因关闭诊断模式会删除日志，仅限图形管理器或 CLI 执行。
 - **进度通知**：客户端传入 `progressToken` 时，`create_instance` 与 `start_instance` 会发送递增的 `notifications/progress` 通知。
 - **更新联动**：执行 `modavd update install` 时，会自动停止本根目录运行的 `modavd mcp` 进程，以便下次调用使用新版本。

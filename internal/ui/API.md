@@ -126,7 +126,9 @@
 
 ## 错误
 
-HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","details":{…}}}`。`code` 是 `internal/errs` 的错误码。`details` 只在有额外的机读信息时出现，例如开机失败时的客体现场目录 `boot_diag_dir`，应用安装器离线恢复已备份覆盖层时的 `overlay_backup_dir`，或新引擎的新建 / 开机缺组件时的 `missing_components`（逗号分开的组件 ID，如 `system-image`、`emulator`：前者可以下载，后者只能换整包）。任务（jobs）的 `error` 使用相同结构；任务中途因为磁盘写满而失败、又没有别的 `reason` 时，`details.reason` 是 `disk_full`，`details.volume` 是写满的盘（如 `C:`，不一定是根目录所在的盘；说不出时为空串）。命令行 `bridge <i> recover-installer --json` 成功且有备份时，`BridgeResult` 也包含可选的 `overlay_backup_dir`。状态码：
+HTTP 和任务的 `error.output` 是可选字符串，保存日志、命令输出和退出码等原文，无内容时省略。页面只在「问题反馈」的「详细信息」中显示。
+
+HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","details":{…},"output":"…"}}`。`code` 是 `internal/errs` 的错误码。`details` 只在有额外的机读信息时出现，例如开机失败时的客体现场目录 `boot_diag_dir`，应用安装器离线恢复已备份覆盖层时的 `overlay_backup_dir`，或新引擎的新建 / 开机缺组件时的 `missing_components`（逗号分开的组件 ID，如 `system-image`、`emulator`：前者可以下载，后者只能换整包）。任务（jobs）的 `error` 使用相同结构；任务中途因为磁盘写满而失败、又没有别的 `reason` 时，`details.reason` 是 `disk_full`，`details.volume` 是写满的盘（如 `C:`，不一定是根目录所在的盘；说不出时为空串）。命令行 `bridge <i> recover-installer --json` 成功且有备份时，`BridgeResult` 也包含可选的 `overlay_backup_dir`。状态码：
 
 | code | HTTP |
 | --- | --- |

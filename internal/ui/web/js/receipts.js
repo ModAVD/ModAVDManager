@@ -25,22 +25,25 @@ function knownCause({ details: d } = {}) {
   return '';
 }
 
+// The emulator quit and only its log, in error.output, says more.
+const quitUnknown = (e) => e.code === 'launch_failed' && /emulator\.exe|\bpid \d/.test(e.output || '');
+
 // Why the first start of a creation failed, '' when only the log says. The server's advice is for the command line.
 export function whyHalf(error) {
   const e = error || {};
   if (e.code === 'timeout') return knownCause(e) || T.strip.halfSlow;
-  return knownCause(e) || (e.code === 'launch_failed' && /emulator\.exe|\bpid \d/.test(e.message || '') ? T.strip.halfQuit : '');
+  return knownCause(e) || (quitUnknown(e) ? T.strip.halfQuit : '');
 }
 
-// Why a start failed, for people: the server's message about an emulator that quit carries its exit code and the end of its
-// log, which are in 问题反馈. up: the emulator is still running.
+// Why a start failed, for people: of an emulator that quit only its exit code and the end of its log are known, which are in
+// 问题反馈. up: the emulator is still running.
 export function whyFailed(error, up = false) {
   const e = error || {};
   const known = knownCause(e);
   if (known) return known;
   if (e.code === 'insufficient_memory') return T.strip.memWhy;
   if (e.code === 'timeout') return up ? T.strip.slowUp : T.strip.slow;
-  if (!up && e.code === 'launch_failed' && !e.advice && /emulator\.exe|\bpid \d/.test(e.message || '')) return T.strip.quit;
+  if (!up && !e.advice && quitUnknown(e)) return T.strip.quit;
   return [e.message, e.advice].filter(Boolean).join('\n') || T.strip.unknown;
 }
 

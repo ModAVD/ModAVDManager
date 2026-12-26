@@ -236,6 +236,7 @@ type errorBody struct {
 	Code    string            `json:"code"`
 	Message string            `json:"message"`
 	Advice  string            `json:"advice"`
+	Output  string            `json:"output,omitempty"`
 	Details map[string]string `json:"details,omitempty"` // errs.DetailsOf
 }
 
@@ -244,7 +245,7 @@ func newErrorBody(err error) *errorBody {
 		return nil
 	}
 	e := errs.As(err)
-	return &errorBody{Code: e.Code, Message: e.Message, Advice: e.Advice, Details: errs.DetailsOf(e)}
+	return &errorBody{Code: e.Code, Message: e.Message, Advice: e.Advice, Details: errs.DetailsOf(e), Output: errs.OutputOf(err)}
 }
 
 // httpStatus is the status table of API.md.

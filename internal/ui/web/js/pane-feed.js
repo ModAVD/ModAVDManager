@@ -293,7 +293,7 @@ function recordRow(id) {
         facts.replaceChildren(...(r.facts || []).map(([dt, dd]) => h('div', null, h('dt', { text: dt }), h('dd', { text: dd }))));
       }
       facts.hidden = !r.facts?.length;
-      setText(extra, (r.lines || []).filter(Boolean).join('\n'));
+      setText(extra, [...(r.lines || []), r.output].filter(Boolean).join('\n'));
       extra.hidden = !extra.textContent;
       unwait.hidden = !r.unwait;
       const any = !!r.facts?.length || !extra.hidden || !!r.unwait || S.logs.some((l) => l.job_id === id);
@@ -338,7 +338,7 @@ function ofJob(job, row) {
   const root = job.index < 0;
   const inst = root ? null : instance(job.index);
   const what = T.feed.kind[job.kind] || T.job[job.kind === 'bridge-restore' && inst?.engine === 'next' ? 'bridgeOff' : job.kind] || job.kind;
-  const r = { title: root ? what : T.job.of(inst ? label(inst) : defaultName(job.index), what), time: when(job.finished_at || job.created_at), stamp: clock(job.finished_at || job.created_at) };
+  const r = { output: job.error?.output, title: root ? what : T.job.of(inst ? label(inst) : defaultName(job.index), what), time: when(job.finished_at || job.created_at), stamp: clock(job.finished_at || job.created_at) };
   if (job.state === 'running') return { ...r, state: 'run', ...running(job, inst) };
   const warns = [...new Set([...(job.warnings || []), ...(job.result?.warnings || [])])];
   if (job.state === 'failed' || (job.state === 'canceled' && isMake(job) && inst?.status === 'create_failed')) return { ...r, warns, ...failure(job, inst, row) };

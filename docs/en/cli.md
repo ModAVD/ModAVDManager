@@ -323,10 +323,12 @@ modavd update [status|check|prepare|install|recover]
 
 - **stdout**: Exactly one line of JSON:
   - Success: `{"ok":true,"data":…}`
-  - Failure: `{"ok":false,"error":{"code","message","advice","details"}}` (`advice`, `details` and `data` omitted when empty)
+  - Failure: `{"ok":false,"error":{"code","message","advice","details","output"}}` (`advice`, `details`, `output` and `data` omitted when empty)
 - **stderr**: NDJSON logs, one `{"time","level","msg"}` object per line (commands such as `update` and `import-game` add a `progress` field). Callers must tolerate unknown keys and must not merge stderr into stdout.
 - **Protocol version**: `protocol` in `modavd version --json` is `2` (incremented only on breaking changes or removals).
 - **Port fields**: Read `port_base` from `list`/`check` and `serial`, `adb_address`, `ports` from `status`/`info`/`list` rather than computing `20000 + 10 × i`.
+
+`error.output` contains raw logs or command output as a string. Human-readable output shows it in a separate Details section.
 
 ### Common `error.details` keys
 

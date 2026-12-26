@@ -428,3 +428,11 @@ func readBody(t *testing.T, resp *http.Response) string {
 	}
 	return string(b)
 }
+
+func TestErrorOutput(t *testing.T) {
+	err := errs.Wrap(errs.Internal, errs.New(errs.Internal, "inner").WithOutput("raw\nlog"), "outside")
+	e := localizeError(*newErrorBody(err))
+	if e.Message != "outside" || e.Output != "raw\nlog" {
+		t.Fatalf("%+v", e)
+	}
+}
