@@ -4,6 +4,7 @@ package update
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -229,6 +230,41 @@ func TestDamagedEngineMirrorBehind(t *testing.T) {
 			}
 			if st, err = u.Install(t.Context()); err != nil || !st.Updated || st.CurrentVersion != "v0.38.0" {
 				t.Fatalf("install: %+v %v", st, err)
+			}
+		})
+	}
+}
+
+// TestRetryAfterFailedRollback: neither the new version nor the old one could be renamed into place, which leaves no
+// sdk\emulator. Updating again, as the error advises, recovers first and then installs.
+func TestRetryAfterFailedRollback(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	for name, install := range map[string]func(*Updater, context.Context) (*Status, error){
+		"install": (*Updater).Install, "handoff": (*Updater).InstallHandoff,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := nextOnlyRoot(t, 37).Root
+			u := repairSource(t, 38).updater(r)
+			saved := swapSDKRename
+			t.Cleanup(func() { swapSDKRename = saved })
+			swapSDKRename = func(from, to string) error {
+				if to == u.l.emulator() {
+					return errors.New("held by another program")
+				}
+				return saved(from, to)
+			}
+			if st, err := install(u, t.Context()); err == nil || st.Updated || !strings.Contains(errs.As(err).Advice, "再次运行更新") {
+				t.Fatalf("both renames failed: %+v %v", st, err)
+			}
+			if lexists(u.l.emulator()) {
+				t.Fatal("sdk\\emulator is still there")
+			}
+			swapSDKRename = saved
+			if st, err := install(u, t.Context()); err != nil || !st.Updated || st.CurrentVersion != "v0.38.0" || st.Phase != phaseIdle {
+				t.Fatalf("updating again: %+v %v", st, err)
+			}
+			if read(t, r, "avd/mas_6.avd/userdata-qemu.img") != "game data" {
+				t.Fatal("instance data changed")
 			}
 		})
 	}
