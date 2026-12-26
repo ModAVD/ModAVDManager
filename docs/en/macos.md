@@ -33,13 +33,16 @@ See [command-line options](manager.md#command-line-options) for the other launch
 
 ## Starting and shutting down
 
+Run this in an isolated test root with index `0` free. Without `--index`, the manager may assign a different number. If you choose another free index, use it for every instance command here and in the window example below.
+
 ```sh
-./tools/modavd create
-./tools/modavd start 0
-./tools/modavd status 0
+./tools/modavd create --index 0 &&
+./tools/modavd start 0 &&
+./tools/modavd status 0 &&
 ./tools/modavd stop 0
 ```
 
+- `&&` stops the sequence on error. If the index is taken, creation fails without starting or stopping the existing instance.
 - `create` initializes the guest headlessly, syncs its data and shuts it down.
 - `start` is headless by default. `--window` needs a [bound standalone window](#standalone-window). The command succeeds only once Android and the package manager are ready. After a timeout, run `start` again to adopt the same boot.
 - Native workspaces have no boot watcher. If the guest reboots on its own, run `start` again.
@@ -61,7 +64,7 @@ Without a binding, a window program or a valid signature, instances still start 
 
 ### Pairing manifest for local development
 
-Ad-hoc sign both products in a trusted, isolated root folder. Then run this from the folder that contains both:
+Check that the test instance above was created successfully. Ad-hoc sign both products in the same trusted, isolated root folder. Then run this from the folder that contains both:
 
 ```sh
 umask 077
@@ -80,9 +83,9 @@ with (root / ("mv.peer." + label)).open("xb") as f:
     f.write(pair)
 print(label)
 PYTHON
-) && export MODAVD_NEXT_PEER_MANIFEST="$label"
-./modavd --json help start
-./modavd --json start 0 --window
+) && export MODAVD_NEXT_PEER_MANIFEST="$label" &&
+./modavd --json help start &&
+./modavd --json start 0 --window &&
 ./modavd --json status 0
 ```
 
@@ -105,7 +108,9 @@ Later commands need the same manifest. Once all windows are closed, delete it an
 
 There is no full macOS package, so `modavd update check` returns `update_unavailable`.
 
-The [local update package](../../internal/update/MACOS.en.md) read by `update prepare --package` contains `sdk/emulator` but cannot carry `sdk/engine-next`, so it cannot update the root folder described above yet.
+The [local update package](../../internal/update/MACOS.en.md) contains `sdk/emulator` but cannot carry `sdk/engine-next`, so it cannot update the root folder described above yet.
+
+In a compatible root folder, pass `--package ZIP --sha256 HEX` together when specifying a signed local full package for `update prepare` or `update install`. `ZIP` is the file path. `HEX` is the 64-character hexadecimal SHA-256 digest obtained from an independent, trusted source.
 
 ## Not supported yet
 
