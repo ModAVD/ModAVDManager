@@ -149,6 +149,7 @@ type Service struct {
 	CompactBusy           func(i int) error
 	TryOperationLock      func(i int, kind string) (*host.FileLock, bool, error)
 	QemuRunning           func(i int) (bool, error)
+	Initialized           func(i int) bool
 	BootCompleted         func(ctx context.Context, i int, timeout time.Duration, reregister bool) bool
 	Shell                 func(ctx context.Context, i int, cmd string, timeout time.Duration) adb.Result
 	Su                    func(ctx context.Context, i int, cmd string, timeout time.Duration) adb.Result
@@ -968,8 +969,10 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	}
 	if free < uint64(need) {
 		if growing {
-			return nil, errs.Newf(errs.PrecheckFailed, "扩容数据盘需要约 %s 宿主空间，只剩 %s，请先腾出约 %s",
-				GiB(need), GiB(int64(free)), GiB(need-int64(free)))
+			return nil, errs.WithBootResult(
+				errs.Newf(errs.PrecheckFailed, "扩容数据盘需要约 %s 宿主空间，只剩 %s，请先腾出约 %s",
+					GiB(need), GiB(int64(free)), GiB(need-int64(free))),
+				errs.BootResultPrecheckDisk)
 		}
 		return nil, errs.Newf(errs.Unsupported,
 			"整理磁盘大约需要 %s 可用空间，%s 所在磁盘只剩 %s，请先腾出约 %s 再整理",

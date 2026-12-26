@@ -2,6 +2,10 @@ package hostlaunch
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
 	"modavd/internal/avd"
 	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/contract"
@@ -9,9 +13,15 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
-	"strconv"
-	"strings"
 )
+
+// InsertLauncherArgs keeps emulator flags ahead of the QEMU argument boundary.
+func InsertLauncherArgs(args []string, extra ...string) []string {
+	if at := slices.Index(args, "-qemu"); at >= 0 {
+		return slices.Insert(args, at, extra...)
+	}
+	return append(args, extra...)
+}
 
 const balloonDevice = "virtio-balloon-pci,free-page-reporting=on"
 
@@ -106,9 +116,16 @@ type ArgsOptions struct {
 	NextPlay            bool
 	NextRamdisk         string
 	NextServiceID       string
+	NextDeviceNames     avd.DeviceNames
 	NextDeviceProfile   string
+	NextLinkerAlias     bool
+	NextDigitalis       string
+	PreviousDigitalis   string
 	NextHostComposerOff bool   // opt out of gfxstream composition on this Next boot
 	NextBalloon         bool   // enable free page reporting on this Next boot
+	NextMinitouch       bool   // allow adb shell to write only the primary touchscreen on this Next boot
+	NextSystemGPUMemory bool   // let the guest allocate graphics memory from every heap, not only the device-local ones
+	NextWiFi            bool   // give this Next boot a second NIC that the guest module turns into Wi-Fi
 	Headless            bool   // no window
 	Sound               bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
 	SavePath            string // -save-path; "" leaves it out
@@ -124,7 +141,12 @@ type ArgsOptions struct {
 // boot. tsc=nowatchdog only takes the TSC out of the watchdog; the boot-time TSC synchronization check still runs, so
 // vCPUs whose TSCs really differ are still caught (unlike tsc=reliable, which skips that check too). "-append" after
 // -qemu is merged into the kernel command line by the emulator, not passed on to QEMU as a replacement.
-var tscNoWatchdogArgs = []string{"-append", "tsc=nowatchdog"}
+//
+// The new engine's guest runs under the same WHPX with the same emulated HPET, and its launcher adds tsc=reliable for
+// KVM only, so its kernel command line gets the parameter too (nextArgsFor, ModAVD/ModAVD#821).
+const tscNoWatchdog = "tsc=nowatchdog"
+
+var tscNoWatchdogArgs = []string{"-append", tscNoWatchdog}
 
 // nextRendererFeatures is the new engine's -renderer-features value. It is one
 // argument: the features are separated by ';' inside it.
@@ -143,9 +165,16 @@ const nextRendererFeatures = "VulkanAllocateUncachedHostVisibleAsCached:enabled;
 // Ignore arbitrary qemuExtra. Only the verified Win32 balloon goes after
 // -qemu, and only on a boot that carries the guest module loader.
 func NextArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ...string) ([]string, error) {
+	return nextArgsFor(engine.Next.Runtime().Process, avdName, console, memoryMB, o)
+}
+
+func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB int, o ArgsOptions) ([]string, error) {
 	gpu, err := NextGPU(o.GPUMode)
 	if err != nil {
 		return nil, err
+	}
+	if process == engine.DarwinNextProcess {
+		return macNextArgs(avdName, console, memoryMB, gpu, o)
 	}
 	args := []string{
 		"-avd", avdName,
@@ -155,17 +184,43 @@ func NextArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ..
 		"-grpc", strconv.Itoa(console + 2),
 		"-grpc-use-token",
 	}
+	// The launcher puts each -append value on the guest kernel command line as it is (launch_qemu/kernel_device.cc);
+	// one value holds all of ours.
+	var boot []string
 	if o.NextPlay {
-		args = append(args, "-append", fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guesttune.DirtyExpireCs, guesttune.DirtyWritebackCs))
+		boot = append(boot, fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guesttune.DirtyExpireCs, guesttune.DirtyWritebackCs))
 		if o.NextRamdisk != "" {
+			if avd.DeviceNamesSupported(process) {
+				boot = append(boot, strings.Fields(o.NextDeviceNames.BootArgs())...)
+			}
 			if profile, ok := avd.LookupDeviceProfile(o.NextDeviceProfile); ok {
-				args[len(args)-1] += " " + avd.DeviceProfileBootArg + profile.ID
+				boot = append(boot, avd.DeviceProfileBootArg+profile.ID)
+			}
+			if o.NextLinkerAlias && process == engine.LinuxNextProcess {
+				boot = append(boot, contract.NextLinkerBootArg)
 			}
 			if emubridge.IsDigest(o.NextServiceID) {
-				args[len(args)-1] += " " + contract.NextServiceBootArg + o.NextServiceID
+				boot = append(boot, contract.NextServiceBootArg+o.NextServiceID)
 			}
-			args = append(args, "-ramdisk", o.NextRamdisk)
+			if emubridge.IsDigest(o.NextDigitalis) {
+				boot = append(boot, contract.NextDigitalisBootArg+o.NextDigitalis)
+				if process == engine.WindowsNextProcess && o.PreviousDigitalis != o.NextDigitalis && emubridge.IsDigest(o.PreviousDigitalis) {
+					boot = append(boot, contract.NextDigitalisBootArg+o.PreviousDigitalis)
+				}
+			}
+			if o.NextMinitouch {
+				boot = append(boot, contract.NextMinitouchBootArg)
+			}
 		}
+	}
+	if process == engine.WindowsNextProcess {
+		boot = append(boot, tscNoWatchdog)
+	}
+	if len(boot) > 0 {
+		args = append(args, "-append", strings.Join(boot, " "))
+	}
+	if o.NextPlay && o.NextRamdisk != "" {
+		args = append(args, "-ramdisk", o.NextRamdisk)
 	}
 	if !o.Sound {
 		// -no-audio, not -audio none: the new launcher still turns the mixer on
@@ -197,17 +252,33 @@ func NextArgs(avdName string, console, memoryMB int, o ArgsOptions, qemuExtra ..
 		"-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures,
 	)
-	if root.CurrentPlatform().Linux() {
+	if o.NextSystemGPUMemory {
+		// The launcher turns this on for AMD GPUs. KVM needs it, WHPX does not. It hides the memory types that are not
+		// device local, so a game that has used up the others runs out of memory (ModAVD/ModAVD#904).
+		args = append(args, "-feature", "-VulkanAllocateDeviceMemoryOnly")
+	}
+	wifi := o.NextWiFi && o.NextPlay && o.NextRamdisk != "" && process == engine.WindowsNextProcess
+	if wifi {
+		// Without netsim there is no access point behind the image's own wlan0. This keeps the image from creating it.
+		args = append(args, "-feature", "-VirtioWifi")
+	}
+	if process == engine.LinuxNextProcess {
 		args = append(args, "-no-qt")
 	}
 	var qemu []string
-	if o.NextBalloon && o.NextPlay && o.NextRamdisk != "" && root.CurrentPlatform().Windows() {
+	if o.NextBalloon && o.NextPlay && o.NextRamdisk != "" && process == engine.WindowsNextProcess {
 		qemu = append(qemu, "-device", balloonDevice+",ioeventfd=off")
 	}
 	if o.NextHostComposerOff {
 		// The launcher creates gpu0 with the composer enabled. -set replaces
 		// that device option before QEMU realizes it, without disabling Vulkan.
 		qemu = append(qemu, "-set", "device.gpu0.x-gfxstream-composer=off")
+	}
+	if wifi {
+		// The NIC ksu.NextWiFi makes wlan0 from (ModAVD/ModAVD#834). Its address differs from the one of the mobile
+		// data next to it. No IPv6: the host may have no route for it, and the guest would try it (ModAVD/ModAVD#717).
+		qemu = append(qemu, "-netdev", "user,id=modavdwifi,ipv6=off,dhcpstart=10.0.2.16",
+			"-device", "virtio-net-pci,netdev=modavdwifi,addr=0x"+contract.NextWiFiSlot)
 	}
 	if len(qemu) > 0 {
 		// Unlike Classic, the Next launcher consumes one -qemu value and splits it on spaces.

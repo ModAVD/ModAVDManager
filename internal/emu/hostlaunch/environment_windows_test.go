@@ -5,6 +5,7 @@ package hostlaunch
 import (
 	"modavd/internal/adb"
 	"modavd/internal/engine"
+	"modavd/internal/i18n"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
@@ -111,6 +112,27 @@ func TestEmulatorEnvNextKeyLabel(t *testing.T) {
 	for _, key := range []string{"LOGNAME", "HOSTNAME"} {
 		if got, _ := lastEnv(classic, key); got == nextKeyLabel {
 			t.Errorf("classic %s = %q: the classic environment must stay as it was", key, got)
+		}
+	}
+}
+
+// The new engine's window shows the manager's language, not the one inherited; the classic environment stays as it was.
+func TestEmulatorEnvNextLanguage(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(i18n.EnvVar, "fr")
+	base := adb.New(r, logx.Nop()).Env()
+	before := i18n.Current()
+	t.Cleanup(func() { i18n.Set(before) })
+	for _, lang := range []string{i18n.English, i18n.Chinese} {
+		i18n.Set(lang)
+		if got, ok := lastEnv(mustEnv(t, r, base, engine.Next, 2, r.ShaderCacheDir()), i18n.EnvVar); !ok || got != lang {
+			t.Errorf("next %s = %q (%v), want %q", i18n.EnvVar, got, ok, lang)
+		}
+		if got, _ := lastEnv(mustEnv(t, r, base, engine.Classic, 2, r.ShaderCacheDir()), i18n.EnvVar); got != "fr" {
+			t.Errorf("classic %s = %q, want it untouched", i18n.EnvVar, got)
 		}
 	}
 }

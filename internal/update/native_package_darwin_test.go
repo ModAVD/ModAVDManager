@@ -24,11 +24,11 @@ func TestMacManagerZIPIsNotADistribution(t *testing.T) {
 	r := &root.Root{Dir: t.TempDir()}
 	u := New(r, nil, Options{})
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		io.WriteString(w, `{"tag_name":"v1.0.0","assets":[{"name":"ModAVDManager-1.0.0-macos-arm64.zip","size":10,"browser_download_url":"unused"}]}`)
+		io.WriteString(w, `[{"tag_name":"v1.0.0","assets":[{"name":"ModAVDManager-1.0.0-macos-arm64.zip","size":10,"browser_download_url":"unused"}]}]`)
 	}))
 	t.Cleanup(source.Close)
 	u.githubAPI = source.URL
-	if _, err := u.githubLatest(t.Context()); err == nil || !strings.Contains(err.Error(), "ModAVD-1.0.0-macos-arm64.zip") {
+	if _, err := u.githubLatest(t.Context()); err == nil || !strings.Contains(err.Error(), "没有本机（macos-arm64）能用的整包") {
 		t.Fatalf("wrong asset selection: %v", err)
 	}
 	archive := filepath.Join(t.TempDir(), "ModAVDManager-1.0.0-macos-arm64.zip")

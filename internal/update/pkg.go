@@ -34,7 +34,7 @@ const (
 // protectedTop are the root's own top-level names a package must never contain (instances, downloads, logs, the
 // updater's own directory, caches); besides those, mas-avd.json and anything under sdk\ but sdk\emulator.
 var protectedTop = map[string]bool{"avd": true, "downloads": true, "logs": true, ".update": true,
-	"shader-cache": true, "guest-patches": true}
+	"shader-cache": true, "guest-patches": true, "app-icons": true}
 
 var reservedNames = map[string]bool{"con": true, "prn": true, "aux": true, "nul": true}
 

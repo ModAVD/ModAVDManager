@@ -2,18 +2,23 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	emuboot "modavd/internal/emu/boot"
-	emubridge "modavd/internal/emu/bridge"
-	emudiag "modavd/internal/emu/diag"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
+	emubridge "modavd/internal/emu/bridge"
+	emudiag "modavd/internal/emu/diag"
+	"modavd/internal/emu/game"
+	"modavd/internal/emu/ksu"
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 )
@@ -25,6 +30,13 @@ var startFindQemu = (*Manager).findQemu
 // Tests stand in for the host checks, launcher and detached watch on a cold start.
 var startPrepareLaunch = (*Manager).prepareLaunch
 var spawnBootProcess = host.StartOrphan
+
+// The immediate second boot of a Play create has just written and synced
+// this overlay. Don't reread its first 2 GiB by default. A normal start or
+// the first boot of a resumed create can still encounter a cold disk.
+func (opt StartOptions) skipWarmPrefetch(settings instsettings.Settings) bool {
+	return opt.creating && opt.nextRestarted && settings.Source(instsettings.KeyDataPrefetch) == instsettings.Auto
+}
 
 // Start boots instance i (or adopts it when already running), runs the per-boot setup and, once, the first-boot
 // setup, and returns when the instance is online. See StartOptions / StartResult.
@@ -54,6 +66,7 @@ var spawnBootProcess = host.StartOrphan
 // With opt.Launch, the app is opened once all of that is done (appctl.go). The name is checked first, so a bad one
 // boots nothing; an app that cannot be opened leaves the instance up and is reported in StartResult.App.
 func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+	ctx = withADBAuthRetryBudget(ctx)
 	if opt.Launch != nil {
 		target := *opt.Launch
 		if err := target.Validate(); err != nil {
@@ -62,12 +75,40 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 		opt.Launch = &target
 		opt.prefetchPackage = target.Package
 	}
-	res, err := startBootedStep(m, ctx, i, opt)
+	if opt.WaitGame && !opt.Game || opt.Game && (!opt.Window || opt.Headless || opt.Launch == nil) {
+		return nil, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
+	}
+	independent := opt.Window && engine.Next.Runtime().UsesDisplaySession()
+	if independent {
+		opt.display = configuredNextDisplay()
+	}
+	if opt.Game {
+		if !game.Supported(opt.display != nil) {
+			return nil, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
+		}
+		return m.startGame(ctx, i, opt)
+	}
+	res, err := m.bootAndCount(ctx, i, opt)
 	if err != nil || opt.Launch == nil || res == nil {
 		return res, err
 	}
 	res.App = m.openApp(ctx, i, *opt.Launch)
 	return res, nil
+}
+
+// Failure to present a window says nothing about whether Android booted.
+// Keep the public launch_failed code without reporting a failed boot.
+var errGameWindow = errors.New("game window unavailable")
+
+func gameWindowError() error {
+	return errs.Wrap(errs.LaunchFailed, errGameWindow, "未能确认模拟器窗口，未启动游戏")
+}
+
+// Count before opening an app or waiting for its exit on either path.
+func (m *Manager) bootAndCount(ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+	res, err := startBootedStep(m, ctx, i, opt)
+	m.countBoot(i, res, err)
+	return res, err
 }
 
 // startBootedStep is the boot part of Start; a test replaces it.
@@ -96,6 +137,19 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	// Require the Linux window before either starting QEMU or attaching
 	// to a running instance. Headless boots (including create) need no Qt.
 	rt := inst.Engine.Runtime()
+	if rt.Process == engine.DarwinNextProcess {
+		snapshot, err := m.Root.SnapshotRuntime()
+		if err != nil {
+			return nil, err
+		}
+		m = m.withRuntime(snapshot)
+	}
+	if rt.Process == engine.DarwinNextProcess && !macNextConfig(inst) {
+		return nil, errs.New(errs.Unsupported, "macOS Next 需要 Android 17 Google Play arm64-v8a 实例配置")
+	}
+	if opt.Window && rt.Window == engine.WindowNone && opt.display == nil {
+		return nil, errs.New(errs.Unsupported, "macOS Next 当前只支持无头启动，请移除窗口选项")
+	}
 	if opt.Window && rt.Window == engine.WindowManager && root.CurrentPlatform().Linux() {
 		if err := emuwindow.Problem(m.Root); err != nil {
 			return nil, err
@@ -187,6 +241,21 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	// The reason was for this start only, never for a later bridge restart.
 	opt.bootTraceReason = ""
 	if err != nil {
+		var authRetry *adbAuthRetryCandidate
+		if errors.As(err, &authRetry) {
+			// start has returned and released its start lock. Stop and the nested
+			// Start need that lock, so the automatic restart belongs here, not
+			// inside start. Its ctx is this Start's, including its one-use budget.
+			handled, retried, retryErr := m.retryADBAuthAfterBoot(ctx, i, opt, authRetry)
+			if handled {
+				if retried != nil {
+					retried.TotalSeconds = time.Since(t0).Seconds()
+					retried.Warnings = append(col.Messages(), retried.Warnings...)
+				}
+				return retried, retryErr
+			}
+			return launchedResult(res), m.startFailure(ctx, i, authRetry.err, string(StatusStarting))
+		}
 		if opt.retrySnapshot != nil {
 			return launchedResult(res), emubridge.RecoveryError(i, err, "")
 		}
@@ -203,13 +272,17 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 	}
 	res.Warnings = col.Messages()
 	if res.nextRestart {
-		if opt.nextRestarted {
-			return res, errs.New(errs.LaunchFailed, "重启后 KernelSU 设置仍未完成，请检查启动日志")
+		// Going back to the Google translator is allowed once on top of the setup's own restart.
+		if opt.nextRestarted && (!res.translatorFallback || opt.translatorGoogle) {
+			return res, errs.WithBootResult(
+				errs.New(errs.LaunchFailed, "重启后 KernelSU 设置仍未完成，请检查启动日志"),
+				errs.BootResultKernelSUSetupFailed)
 		}
 		if m.bootStopped(i, res.qemu) {
 			return nil, errBootStopped
 		}
 		opt.nextRestarted = true
+		opt.translatorGoogle = opt.translatorGoogle || res.translatorFallback
 		if forward := opt.Progress; forward != nil && !opt.creating {
 			last := progressIme
 			opt.Progress = func(ev Progress) {
@@ -295,11 +368,15 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	// the instance's modavd.toml, once for this start: the launch and the after-boot setup go by it
 	settings := m.bootSettings(inst)
+	bridged := inst.NextBridge != "" || opt.nextBridgeAction != ""
 	var bridgeErr error
 	inst, bridgeErr = m.prepareNextBridge(inst, &opt, &settings)
 	if bridgeErr != nil {
 		return nil, bridgeErr
 	}
+	modules := m.ksuService()
+	translator := modules.PlanTranslator(inst, &settings, bridged, opt.translatorGoogle)
+	ctx = context.WithValue(ctx, translatorPlanKey{}, translator)
 	newStop := func() bool {
 		stop := m.readStoppedQemu(i)
 		// Use the recorded process even before this start has observed QEMU.
@@ -317,7 +394,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	var earlyMounted []string // the fixes earlyGuestFixes mounted during the boot
 	// Own the window cover, watchdog and progress for exactly this round.
 	bootRound := m.beginBootRound(i, inst.Engine, opt.bridgeBoot, prog)
-	bootRound.smartWatch = smartMemorySupported(inst) && smartMemoryEnabled(m.Root.InstanceMeta(i))
+	bootRound.keepWatch = rt.Process == engine.WindowsNextProcess
 	defer bootRound.close()
 	prog.bootExpect = m.bootProgressStore().Estimate(i)
 	if opt.creating {
@@ -327,6 +404,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	owed := func(err error) error {
 		if marker == nil {
 			return err
+		}
+		if rt.Process == engine.DarwinNextProcess {
+			return emuboot.WithAdvice(err, "启动可能仍在进行，请稍后用 status 核对，再运行 start 接管同一实例")
 		}
 		return emuboot.WithAdvice(err, emuboot.Advice(marker.Until(), time.Now()))
 	}
@@ -338,6 +418,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	endDataPrefetch := func() {}
 	defer func() { endDataPrefetch() }()
 	var nextIntent *nextServiceExpect
+	var stock ksu.StockModules
 	attempt, err := emuboot.StartRounds(opt.bootTraceReason, shutdownExitWait, func(reason string) (emuboot.Attempt, error) {
 		trace.EnterRound()
 		nextIntent = nil
@@ -362,16 +443,20 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			only = opt.bridgeBoot.confirmQemu
 		}
 		if only != nil && (!running || p.PID != only.PID || p.Created != only.Created) {
-			return emuboot.Attempt{}, errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, only.PID)
+			return emuboot.Attempt{}, errs.WithBootResult(
+				errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, only.PID),
+				errs.BootResultEmulatorExitedBeforeBoot)
 		}
 		// no switch between window and headless while it runs (StartOptions.Window); when that cannot be told, it is
 		// adopted as it runs
-		if running && opt.watchQemu == nil {
+		if running && opt.watchQemu == nil && rt.Window != engine.WindowNone {
 			if windowed, known := m.qemuWindowedOf(i, p); known {
 				if rt.Window == engine.WindowManager && opt.Window && !windowed {
 					// The new engine's window is a separate program: it can be added to a
 					// running headless instance, no restart needed.
-					m.attachWindow(ctx, inst, p)
+					if _, ok := m.attachWindow(ctx, inst, p); opt.Game && !ok {
+						return emuboot.Attempt{}, gameWindowError()
+					}
 				} else if err := emuwindow.AdoptionConflict(i, emuwindow.ModeRequest{Window: opt.Window, Headless: opt.Headless}, windowed); err != nil {
 					return emuboot.Attempt{}, err
 				}
@@ -400,6 +485,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if newStop() {
 				return emuboot.Attempt{}, errBootStopped
 			}
+			if rt.Process == engine.DarwinNextProcess {
+				if err := m.nextVacant(i); err != nil {
+					return emuboot.Attempt{}, err
+				}
+			}
 			if opt.installerXStockRecovery && !m.installerXStockRecoveryReady(i) ||
 				!opt.installerXStockRecovery && m.installerXPending(i) {
 				return emuboot.Attempt{}, installerXRecoveryError(i, "false", errInstallerXUnsafe)
@@ -411,8 +501,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 					m.Log.Warnf("实例 %d 没放上执行桥的开机标记: %v", i, err)
 				}
 			}
-			launchWindow := opt.Window && !opt.launchHeadless
-			if !launchWindow {
+			// NextDisplay may only attach to a ready, leased boot. The Mac
+			// launch itself always uses the existing headless setup.
+			launchWindow := opt.Window && !opt.launchHeadless && rt.Window != engine.WindowNone
+			if !launchWindow && rt.Window != engine.WindowNone {
 				// No engine is running here, so a window record on disk is the last boot's. The
 				// window program can finish the shutdown itself, without the manager's cleanup,
 				// and a headless boot writes no new record: the boot poll would take the old one
@@ -422,7 +514,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if opt.launchHeadless {
 				m.Log.Infof("ModAVD 实例 %d 开机后要装 arm64 执行桥（要冷启动一到两次）：准备阶段无头开机，装好后再带窗口开机", i)
 			}
-			emudiag.WarnStaleScreenshotShm(m.Log, i, m.Root.Ports().Console(i))
+			if rt.Process != engine.DarwinNextProcess {
+				emudiag.WarnStaleScreenshotShm(m.Log, i, m.Root.Ports().Console(i))
+			}
 			prepare := trace.Begin("launch-prepare")
 			plan, err := startPrepareLaunch(m, ctx, inst, settings, launchWindow, opt.kernelSURamdisk)
 			prepare.Finish(err)
@@ -454,11 +548,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			m.startDiagnosticArchive(i)
 			// the data disk's start into the host's file cache while qemu starts (dataprefetch.go): not waited for
 			endDataPrefetch()
-			endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
+			if !opt.skipWarmPrefetch(settings) {
+				endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
+			}
 			spawn := trace.Begin("launch")
 			p, err := m.startEmulator(ctx, i, plan, newStop, spawnBootProcess)
 			spawn.Finish(err)
-			if err != nil {
+			if err != nil && (rt.Process != engine.DarwinNextProcess || p.PID == 0 || p.Created == 0) {
 				bootLock.Unlock()
 				return emuboot.Attempt{}, err
 			}
@@ -467,10 +563,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			emulator = &p
 			res.Launched = true
 			res.launcher = p
+			modules.TranslatorLaunched(inst, translator)
 			res.launchWindow = launchWindow
 			mode = setupLaunched
 			res.LogFile = plan.logPath
 			nextIntent = plan.nextServices
+			stock = plan.stock
 			// written before qemu shows up (a cancel may come first): until then it names qemu by its parent
 			// emulator.exe, and the deadline counts from the launch (qemu starts right after it; onQemu moves it to
 			// qemu's own start). Before the overlay: the round is published first.
@@ -478,6 +576,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				Orientation: inst.Orientation(), ValidUntil: launchedAt.Add(window).Unix(), AliveMS: readyClockMS(), Round: bootRound.id,
 				NextServices: (*emuboot.ServiceExpectation)(nextIntent)}
 			bootRound.published = m.writeSetupMarker(i, *marker) == nil
+			if err != nil {
+				// The launcher exists even when its lease transition failed.
+				// Leave the launch ID and marker for verified adoption.
+				bootLock.Unlock()
+				return emuboot.Attempt{}, err
+			}
 			bootRound.cover(launchWindow, host.Process{})
 			if launchWindow && rt.Window == engine.WindowManager && !root.CurrentPlatform().Linux() {
 				// The engine is headless; the window is the manager's own program. Not waited
@@ -489,9 +593,12 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 
 		// Preserve the outer boot lock and the optional live USB probe during this wait.
 		outcome, err := emuboot.WaitPinned(ctx, emuboot.WaitEffects{
-			Observe: func(q host.Process, changed bool) {
+			Observe: func(q host.Process, changed bool) error {
 				if q.PID != 0 && q.Created != 0 {
 					res.qemu = q
+				}
+				if changed && rt.Process == engine.DarwinNextProcess {
+					_ = emuboot.BindNext(m.Root, i, q, "")
 				}
 				if changed && opt.bridgeRecovery {
 					opt.bridgeBoot.keepCloseEvent(q)
@@ -500,8 +607,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				// The Linux launcher owns the console. Only its QEMU child
 				// publishes gRPC, and Fishtank must track that exact process.
 				if changed && res.launchWindow && rt.Window == engine.WindowManager && root.CurrentPlatform().Linux() {
-					m.startWindowProgram(ctx, inst, q)
+					if _, ok := m.startWindowProgram(ctx, inst, q); opt.Game && !ok {
+						return gameWindowError()
+					}
 				}
+				return nil
 			},
 			Watch: func(ctx context.Context, q host.Process, cancel context.CancelCauseFunc) {
 				m.watchBootProcess(ctx, i, q, cancel, false)
@@ -522,6 +632,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				return q, err
 			},
 			AfterBoot: func(waitCtx context.Context, q host.Process) error {
+				if rt.Process == engine.DarwinNextProcess {
+					return emuboot.BindNext(m.Root, i, q, "")
+				}
 				if !nextCreateNeedsADB(opt, mode, inst, settings.NextKernelSU) {
 					return nil
 				}
@@ -541,8 +654,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			i, adopted.PID)
 	})
 	if err != nil {
-		if !attempt.Waited {
-			return nil, err
+		if !attempt.Waited || errors.Is(err, errGameWindow) {
+			// The guest can continue booting. Keep its setup marker for adoption.
+			return launchedResult(res), err
 		}
 		switch err {
 		case errBootStopped:
@@ -551,6 +665,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			m.removeSetupMarker(i)
 			return launchedResult(res), errBootClosing
 		default:
+			if retry := newADBAuthRetryCandidate(ctx, err, res, attempt); retry != nil {
+				retry.err = owed(err)
+				return launchedResult(res), retry
+			}
+			err = adbAuthErrorAfterRetry(ctx, i, err, m.Root.LogsDir())
 			return launchedResult(res), m.startFailure(ctx, i, owed(err), string(StatusStarting))
 		}
 	}
@@ -576,8 +695,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	m.watchBootProcess(ctx, i, waitedQemu, cancelSetup, true)
 	exited := func() error {
 		m.removeSetupMarker(i)
-		return errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 在开机后设置期间退出了（模拟器 pid %d）：%s", i,
-			qemu.PID, orText(logTail(res.LogFile, 8), "日志见 "+m.Root.LogsDir()))
+		return errs.WithBootResult(
+			errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 在开机后设置期间退出了（模拟器 pid %d）：%s", i,
+				qemu.PID, orText(logTail(res.LogFile, 8), "日志见 "+m.Root.LogsDir())),
+			errs.BootResultEmulatorExitedDuringSetup)
 	}
 	setupStopped := func() error {
 		if context.Cause(ctx) == errBootStopped || newStop() {
@@ -601,7 +722,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	bootIdentity := trace.Begin("guest-boot-identity")
 	_, bootID, _ := m.guestBoot(ctx, i, true)
-	if moduleSetup && inst.NextPlay() && !isUUID(bootID) && ctx.Err() == nil {
+	if (rt.Process == engine.DarwinNextProcess || moduleSetup && inst.NextPlay()) && !isUUID(bootID) && ctx.Err() == nil {
 		// A transport switch can briefly lose the first read. Retry
 		// once, never substitute a saved ID for the live kernel.
 		_, bootID, _ = m.guestBoot(ctx, i, true)
@@ -706,7 +827,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		ctx = withoutAutoTrim(ctx)
 	}
 	setupTiming := trace.Begin("after-boot")
-	ab, err := m.afterBoot(ctx, inst, settings, mode, orientation, owedUntil, res.LogFile, opt.prefetchPackage, prog)
+	setupCtx := context.WithValue(ctx, stockModulesKey{}, stock)
+	ab, err := m.afterBoot(setupCtx, inst, settings, mode, orientation, owedUntil, res.LogFile, opt.prefetchPackage, prog)
 	switch {
 	case err != nil:
 		setupTiming.End("error")
@@ -725,6 +847,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	if ab.nextRestart {
 		res.nextRestart = true
+		res.translatorFallback = ab.translatorFallback
 		res.bootTraceReason = ab.bootTraceReason
 		prog.emit("ksu-restart", fmt.Sprintf("实例 %d：正在关机再开机以应用 KernelSU 更改", i), progressIme)
 		return res, nil
@@ -746,6 +869,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		}
 	}
 	trace.Run("next-bridge-lists", func() { m.setupNextBridgeLists(ctx, inst, &settings, mode, opt, bootID) })
+	if mode != setupAdopted {
+		modules.RecordTranslator(ctx, inst, translator)
+	}
 	res.FirstBoot = ab.FirstBoot
 	res.ZygoteRestarted = ab.ZygoteRestarted || earlyRestarted
 	// what this boot mounted, the early pass and the setup pass together, a name at most once (the pass that did not
@@ -804,6 +930,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			return nil
 		},
 		VerifyServices: func() error {
+			if rt.Process == engine.DarwinNextProcess {
+				return m.readyMacNext(ctx, i, qemu, bootID)
+			}
 			if trackedServices != nil && trackedServices.Expect.Proxy {
 				trackedServices.Verified = true
 				if err := m.writeNextServiceBoot(i, *trackedServices); err != nil {
@@ -821,7 +950,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if bootID != "" {
 				m.writeBootRecord(i, bootRecord{QemuPID: qemu.PID, QemuCreated: qemu.Created, BootID: bootID, NextRootOff: moduleSetup && inst.NextPlay() && settings.NextKernelSU == "off"})
 			}
-			if opt.watchQemu == nil && (!moduleSetup || (smartMemorySupported(inst) && smartMemoryEnabled(m.Root.InstanceMeta(i)))) {
+			if opt.watchQemu == nil && (!moduleSetup || rt.Process == engine.WindowsNextProcess) {
 				m.startBootWatch(i, qemu, inst.Engine)
 			}
 		},
@@ -840,7 +969,29 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	if opt.bridgeRecovery {
 		startCtx = ctx
 	}
-	res.Instance = m.instanceInfoAfterStart(startCtx, inst, &qemu)
+	var display *host.Process
+	if opt.display != nil && opt.Window {
+		holder, err := m.openNextDisplay(startCtx, i, qemu, *opt.display, "Activate")
+		if err != nil {
+			return launchedResult(res), err
+		}
+		// This authenticated Active receipt is the result of this operation.
+		// A second Status query cannot make the grant more authoritative.
+		display = &holder
+		res.launchWindow = res.Launched
+	}
+	res.Instance = m.instanceInfoAfterStart(startCtx, inst, &qemu, display)
+	if opt.Game {
+		if isUUID(bootID) {
+			res.gameBootID = bootID
+		}
+		if display != nil {
+			res.gameWindowReady = true
+		} else {
+			// Recheck the recorded Fishtank against this exact QEMU after setup.
+			_, res.gameWindowReady = m.windowProgramOf(i, &qemu)
+		}
+	}
 	res.TotalSeconds = time.Since(t0).Seconds()
 	res.qemu = qemu
 	if opt.bridgeRecovery {
@@ -861,4 +1012,48 @@ func launchedResult(res *StartResult) *StartResult {
 		return res
 	}
 	return nil
+}
+
+func GameSessionsSupported() bool { return game.Supported(configuredNextDisplay() != nil) }
+
+// Keep the ordinary start and install locks scoped to their own operations.
+// Two play requests must not race to foreground different apps on one guest.
+// After presentation the optional watcher is read-only.
+func (m *Manager) startGame(ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+	lock, ok, err := m.tryOperationLock(i, "game")
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errs.Newf(errs.Busy, "实例 %d 正在启动另一个游戏", i)
+	}
+	release := sync.OnceFunc(lock.Unlock)
+	defer release()
+
+	res, err := m.bootAndCount(ctx, i, opt)
+	if err != nil || res == nil {
+		return res, err
+	}
+	if !res.gameWindowReady {
+		return res, gameWindowError()
+	}
+	q := res.qemu
+	if q.PID == 0 || q.Created == 0 || !q.Alive() || !isUUID(res.gameBootID) {
+		return nil, errs.Newf(errs.LaunchFailed, "无法确认实例 %d 仍是这次启动的模拟器", i)
+	}
+	guest := appGuestOf(m, i)
+	g := game.Session{BootID: res.gameBootID, Alive: q.Alive, Shell: guest.Shell}
+	res.App, res.Game = g.Present(ctx, *opt.Launch, func(ctx context.Context, shell game.Shell) *AppLaunch {
+		guest.Shell = shell
+		launcher := m.appLauncher()
+		launcher.GuestOf = func(int) appGuest { return guest }
+		return launcher.OpenApp(ctx, i, *opt.Launch)
+	})
+	if res.App.OK {
+		release()
+		if opt.WaitGame && res.Game.End == "" {
+			res.Game.End = g.WaitExit(ctx, *opt.Launch)
+		}
+	}
+	return res, nil
 }

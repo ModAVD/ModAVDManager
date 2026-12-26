@@ -157,7 +157,9 @@ func (w *BootWatch) PressureSample(now time.Time, pm host.ProcessMemory, sys *ho
 	}
 	st.prev = &cur
 
-	if ws, err := w.Probe.Window(w.Q.PID); err != nil {
+	if w.NoWindow {
+		// qemu has no window of its own, which would read as headless
+	} else if ws, err := w.Probe.Window(w.Q.PID); err != nil {
 		parts = append(parts, "窗口状态读不到")
 	} else {
 		s.Window = WindowStateOf(ws)

@@ -6,7 +6,6 @@
 package engine
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -32,31 +31,9 @@ const (
 	Unknown Kind = "unknown"
 )
 
-// PreviewEnv turns the entry points of engines marked PreviewOnly on when it is
-// set to anything but empty, "0", "false", "off" or "no" (ENGINE-DESIGN §7.8).
-// The server checks it on every entry (CLI, HTTP, MCP), not only the UI. No
-// engine is behind it in this version (the new engine is open); it stays for
-// the ones that will be.
-const PreviewEnv = "MODAVD_PREVIEW_ENGINES"
-
-// PreviewEnabled reports whether the preview switch is on.
-func PreviewEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(PreviewEnv))) {
-	case "", "0", "false", "off", "no":
-		return false
-	}
-	return true
-}
-
-// Offered reports whether an engine's entry points are open: every engine
-// except one still marked PreviewOnly, whose entry points need the preview
-// switch. The host check (For's ok) is separate.
-func Offered(spec Spec) bool {
-	return !spec.Features.PreviewOnly || PreviewEnabled()
-}
-
 // Parse reads an engine name from a user (a command-line flag, an HTTP body or
-// an MCP argument). "" is the classic engine, the default.
+// an MCP argument). An explicit empty string means Classic. Creation handles
+// an omitted argument separately, before parsing.
 func Parse(s string) (Kind, bool) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", string(Classic):
@@ -65,20 +42,6 @@ func Parse(s string) (Kind, bool) {
 		return Next, true
 	}
 	return "", false
-}
-
-// DefaultForHost chooses an engine for an entry point when the caller did
-// not specify one. It does not interpret missing instance metadata (Of) or
-// choose a different engine when its components are missing.
-func DefaultForHost() Kind {
-	return defaultForHost(For(Next))
-}
-
-func defaultForHost(next Spec, supported bool) Kind {
-	if supported && Offered(next) {
-		return Next
-	}
-	return Classic
 }
 
 // Of reads an instance's engine kind from its mas-avd.json entry (nil is an
@@ -260,9 +223,10 @@ func RequireFeature(spec Spec, have bool, feature string) error {
 // Runtime is the part of a Spec used by hot paths such as process polling.
 // It has no maps or slices, so callers can read it without constructing a Spec.
 type Runtime struct {
-	Launch LaunchMode
-	Window WindowMode
-	Setup  SetupMode
+	Launch  LaunchMode
+	Window  WindowMode
+	Setup   SetupMode
+	Process ProcessModel
 }
 
 type LaunchMode uint8
@@ -288,49 +252,22 @@ type definition struct {
 }
 
 // definitionFor is the single dispatch table shared by For and Runtime.
-// Keep the packaged Next description available to offline tools on macOS.
 func definitionFor(p root.Platform, k Kind) definition {
 	switch k {
 	case "", Classic:
 		if p.SDKEngine() == root.ClassicEngineName {
-			return definition{Runtime{LaunchSDK, WindowEmulator, SetupClassic}, classic, true}
+			return definition{Runtime{LaunchSDK, WindowEmulator, SetupClassic, SDKProcess}, classic, true}
 		}
 	case Next:
-		if p.SDKEngine() == root.NextEngineName {
-			return definition{Runtime{LaunchPackage, WindowManager, SetupStock}, linuxNext, true}
+		if p.AppleSilicon() && p.Supported() {
+			return definition{Runtime{LaunchPackage, WindowNone, SetupStock, DarwinNextProcess}, darwinNext, true}
 		}
-		return definition{Runtime{LaunchPackage, WindowManager, SetupModules}, next, p.Windows()}
+		if p.Linux() {
+			return definition{Runtime{LaunchPackage, WindowManager, SetupStock, LinuxNextProcess}, linuxNext, true}
+		}
+		return definition{Runtime{LaunchPackage, WindowManager, SetupModules, WindowsNextProcess}, next, p.Windows()}
 	}
 	return definition{}
-}
-
-// All platform fields are build constants. Keep path construction out of the polling loop.
-var hostPlatform = root.CurrentPlatform()
-
-func (k Kind) Runtime() Runtime { return definitionFor(hostPlatform, k).Runtime }
-
-// InstanceLauncher returns no launcher for an unknown engine or one this
-// host cannot run. Neither case may fall through to SDK process matching.
-func InstanceLauncher(meta *jsonord.Obj) LaunchMode {
-	k, known := Of(meta)
-	if !known {
-		return NoLauncher
-	}
-	d := definitionFor(hostPlatform, k)
-	if !d.supported {
-		return NoLauncher
-	}
-	return d.Launch
-}
-
-// NextOnlyHost distinguishes host support from the content of an installed package.
-func NextOnlyHost() bool {
-	return definitionFor(hostPlatform, Next).supported && !definitionFor(hostPlatform, Classic).supported
-}
-
-// For returns the description and whether this host can launch the engine.
-func For(k Kind) (Spec, bool) {
-	return specFor(hostPlatform, k)
 }
 
 func specFor(p root.Platform, k Kind) (Spec, bool) {

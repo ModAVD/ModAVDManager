@@ -92,6 +92,7 @@ var (
 	procUnhookWinEvent      = moduser32.NewProc("UnhookWinEvent")
 	procSetProcessDPICtx    = moduser32.NewProc("SetProcessDpiAwarenessContext")
 	procSetProcessDPIAware  = moduser32.NewProc("SetProcessDPIAware")
+	procGetDpiForWindow     = moduser32.NewProc("GetDpiForWindow")
 	procPrintWindow         = moduser32.NewProc("PrintWindow")
 	procSetLastError        = modkernel32.NewProc("SetLastError")
 	procGetGuiResources     = moduser32.NewProc("GetGuiResources")

@@ -11,6 +11,23 @@ import time
 from urllib.parse import unquote, urlsplit
 
 
+def stop_session(proc):
+    # GTK and WebKit helpers can outlive the parent and keep writing in HOME.
+    # Signal only the process group created for this smoke run.
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            proc.poll()
+            os.killpg(proc.pid, 0)
+            time.sleep(0.05)
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    finally:
+        proc.wait(timeout=3)
+
+
 def smoke(exe, work, screenshot=None):
     work.mkdir()
     home, root = work / "home", work / "root"
@@ -21,9 +38,11 @@ def smoke(exe, work, screenshot=None):
     # Record only the OS handoff to a private local file, not its contents or a login token.
     xdg.write_text('#!/bin/sh\nprintf "%s\\n" "$1" > "$COMPONENT_OPENED"\n')
     xdg.chmod(0o755)
+    # Mesa may still write shader files as WebKit helpers exit. The disposable
+    # Xvfb home is removed immediately after the smoke test.
     env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(home / "cache"), XDG_CONFIG_HOME=str(home / "config"),
                COMPONENT_OPENED=str(marker), PATH=str(work) + os.pathsep + os.environ["PATH"],
-               GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1")
+               GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
     env.pop("WAYLAND_DISPLAY", None)
     if screenshot is not None:
         # The photographed session has no personal browser/profile, credentials or network proxy.
@@ -35,7 +54,8 @@ def smoke(exe, work, screenshot=None):
                    HTTP_PROXY=local_proxy, HTTPS_PROXY=local_proxy, ALL_PROXY=local_proxy,
                    NO_PROXY="localhost,127.0.0.1,::1", WEBKIT_DISABLE_DMABUF_RENDERER="1")
     for browser in (False, True):
-        proc = subprocess.Popen([str(exe), "--root", str(root), *(["--browser"] if browser else [])], cwd=work, env=env)
+        proc = subprocess.Popen([str(exe), "--root", str(root), *(["--browser"] if browser else [])],
+                                cwd=work, env=env, start_new_session=True)
         try:
             until = time.monotonic() + 35
             while time.monotonic() < until:
@@ -72,9 +92,7 @@ def smoke(exe, work, screenshot=None):
             else:
                 raise RuntimeError("did not observe the selected manager mode")
         finally:
-            if proc.poll() is None:
-                proc.send_signal(signal.SIGTERM)
-                proc.wait(timeout=12)
+            stop_session(proc)
     if screenshot is not None:
         # No package metadata/SDK in this synthetic root. Check the shipped CLI, without printing settings or paths.
         check_args = [str(exe.with_name("modavd")), "--root", str(root), "update"]

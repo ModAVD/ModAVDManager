@@ -149,7 +149,7 @@ func (s *Service) Run(ctx context.Context, i int, opt Options) (*Result, error) 
 		if !opt.Yes {
 			return nil, errs.WithDetails(errs.Newf(errs.Busy,
 				"ModAVD 实例 %d 正开着，回收并整理要先关机，做完再按原来的方式开回来", i).
-				WithAdvice("实例开着时确认要关机：命令行加 --yes，管理器里在确认框点「关机并整理」"),
+				WithAdvice("实例开着时要先确认关机：命令行加 --yes，管理器里打开实例的「存储空间」，点「释放空间」，再点「关机并释放空间」"),
 				map[string]string{errs.Reason: "running"})
 		}
 		owned = p

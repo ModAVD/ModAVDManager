@@ -12,65 +12,165 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/i18n"
 	"modavd/internal/logx"
 )
 
 const (
 	// maxUpload: game packages are 1-3 GB; anything far beyond that is a wrong file, and it would fill %TEMP%.
 	maxUpload = 8 << 30
+	// uploadSpare: what has to stay free on the drive besides the package itself.
+	uploadSpare = 256 << 20
 	// uploadMaxAge: upload folders older than this are leftovers of a manager that did not get to delete them.
 	uploadMaxAge = 24 * time.Hour
 )
 
-// uploadRoot is %TEMP%\modavd-ui.
+// uploadRoot is %TEMP%\modavd-ui, for the small files that are imported.
 func uploadRoot() string { return filepath.Join(os.TempDir(), "modavd-ui") }
 
-// handleInstall is POST /api/instances/{i}/install: the multipart field "apk" is streamed to a file under
-// %TEMP%\modavd-ui\ (never held in memory), installed by a job, and deleted when the job ends.
-func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
+// apkRoot is where an uploaded APK waits for its installation: next to the other large downloads of this root. The
+// system drive, where %TEMP% usually is, need not have room for a copy of a game (ModAVD/ModAVD#899).
+func (s *server) apkRoot() string { return filepath.Join(s.root.Dir, "downloads") }
+
+// uploadDiskFree is replaced by tests.
+var uploadDiskFree = emu.DiskFree
+
+// handleInstallPick is POST /api/instances/{i}/install/pick: the user chooses the APK in a dialog of Windows, and it is
+// installed from where it is, without a copy. The page only asks for the dialog; it cannot name a path. The answer is
+// the job, or {} when nothing was chosen.
+func (s *server) handleInstallPick(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
-	if !ok {
+	if !ok || !decode(w, r, &struct{}{}) {
 		return
 	}
-	// refuse before the upload: a 2 GB transfer only to hear "busy" is the worst outcome
 	if err := s.checkFree(kindInstall, i); err != nil {
 		writeError(w, err)
 		return
 	}
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "multipart/form-data" {
-		writeError(w, errs.New(errs.Usage, "安装 APK 要用 multipart/form-data 上传，文件字段名 apk"))
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
-	dir, path, err := receiveAPK(r)
+	path, err := s.pickAPK()
 	if err != nil {
 		writeError(w, err)
 		return
 	}
+	if path == "" || r.Context().Err() != nil {
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
+	}
 	name := filepath.Base(path)
-	v, err := s.startJob(kindInstall, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		defer os.RemoveAll(dir)
+	if err := checkAPKName(name); err != nil {
+		writeError(w, err)
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		writeError(w, errs.Wrap(errs.InvalidArgument, err, "无法读取 "+name+": "+err.Error()))
+		return
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		writeError(w, errs.Newf(errs.InvalidArgument, "%s 是空文件或不是普通文件", name))
+		return
+	}
+	s.startInstall(w, i, path, func() {})
+}
+
+func (s *server) pickAPK() (string, error) {
+	if !s.folders.picker.TryLock() {
+		return "", errs.New(errs.Busy, "已经打开了一个选择窗口，请先完成选择")
+	}
+	defer s.folders.picker.Unlock()
+	pick := s.folders.apk
+	if pick == nil {
+		pick = pickAPKFile
+	}
+	return pick(i18n.T("选择要安装的 APK 文件"))
+}
+
+func checkAPKName(name string) error {
+	if !strings.EqualFold(filepath.Ext(name), ".apk") {
+		return errs.Newf(errs.InvalidArgument, "%s 不是 .apk 安装包（.xapk、拆分安装包暂不支持）", name)
+	}
+	return nil
+}
+
+// startInstall begins the job that installs path and answers the request. done runs when path is no longer needed.
+func (s *server) startInstall(w http.ResponseWriter, i int, path string, done func()) {
+	name := filepath.Base(path)
+	v, err := s.startJobFor(kindInstall, i, name, func(ctx context.Context, j *job, b backend) (any, error) {
+		defer done()
 		s.setProgress(j, jobProgress{Step: "install", Message: fmt.Sprintf("实例 %d 正在安装 %s", i, name), Total: progressTotal})
 		res, err := b.InstallAPK(ctx, i, path)
 		if err != nil {
 			return nil, err
 		}
-		// InstallResult.APK would name our temporary copy; the page shows the file the user picked
+		// the page shows the file the user picked, not where it is
 		res.APK = name
+		s.refreshApps(i)
 		s.setProgress(j, jobProgress{Step: "done", Message: fmt.Sprintf("实例 %d 已安装 %s", i, name), Done: progressTotal, Total: progressTotal})
 		return res, nil
 	})
 	if err != nil {
-		os.RemoveAll(dir)
+		done()
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, v)
 }
 
-// receiveAPK streams the "apk" part into a new folder under uploadRoot and returns the folder and the file.
-func receiveAPK(r *http.Request) (dir, path string, err error) {
+// refuseUpload answers an upload that goes no further. What the page is still sending is read first: with the answer
+// before that, the connection breaks under the page and it only learns that the server is unreachable.
+func refuseUpload(w http.ResponseWriter, r *http.Request, err error) {
+	_, _ = io.Copy(io.Discard, r.Body)
+	writeError(w, err)
+}
+
+type countedBody struct {
+	io.ReadCloser
+	n int64
+}
+
+func (c *countedBody) Read(p []byte) (int, error) {
+	n, err := c.ReadCloser.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// handleInstall is POST /api/instances/{i}/install: the multipart field "apk" is streamed to a file under apkRoot
+// (never held in memory), installed by a job, and deleted when the job ends.
+func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
+	i, ok := pathIndex(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
+	if err := s.checkFree(kindInstall, i); err != nil {
+		refuseUpload(w, r, err)
+		return
+	}
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "multipart/form-data" {
+		writeError(w, errs.New(errs.Usage, "安装 APK 要用 multipart/form-data 上传，文件字段名 apk"))
+		return
+	}
+	body := &countedBody{ReadCloser: r.Body}
+	r.Body = body
+	s.log.Infof("实例 %d 开始接收安装包，共 %.1f MB", i, float64(max(r.ContentLength, 0))/(1<<20))
+	dir, path, err := receiveAPK(r, s.apkRoot())
+	if err != nil {
+		got := float64(body.n) / (1 << 20)
+		if r.Context().Err() != nil {
+			s.log.Infof("实例 %d 的安装包没有传完，页面已取消或断开，收到 %.1f MB", i, got)
+		} else {
+			s.log.Warnf("实例 %d 接收安装包失败，收到 %.1f MB: %v", i, got, err)
+		}
+		refuseUpload(w, r, err)
+		return
+	}
+	s.startInstall(w, i, path, func() { os.RemoveAll(dir) })
+}
+
+// receiveAPK streams the "apk" part into a new folder under parent and returns the folder and the file.
+func receiveAPK(r *http.Request, parent string) (dir, path string, err error) {
 	mr, err := r.MultipartReader()
 	if err != nil {
 		return "", "", errs.Wrap(errs.Usage, err, "上传的内容不是有效的 multipart/form-data")
@@ -88,14 +188,17 @@ func receiveAPK(r *http.Request) (dir, path string, err error) {
 			continue
 		}
 		name := safeFileName(part.FileName())
-		if !strings.EqualFold(filepath.Ext(name), ".apk") {
+		if err := checkAPKName(name); err != nil {
 			part.Close()
-			return "", "", errs.Newf(errs.InvalidArgument, "%s 不是 .apk 安装包（.xapk、拆分安装包暂不支持）", name)
+			return "", "", err
 		}
-		if err := os.MkdirAll(uploadRoot(), 0o755); err != nil {
-			return "", "", errs.Wrap(errs.Internal, err, "建不了临时文件夹 "+uploadRoot()+": "+err.Error())
+		if err := os.MkdirAll(parent, 0o755); err != nil {
+			return "", "", errs.Wrap(errs.Internal, err, "建不了临时文件夹 "+parent+": "+err.Error())
 		}
-		dir, err := os.MkdirTemp(uploadRoot(), "upload-")
+		if err := checkUploadSpace(parent, r.ContentLength); err != nil {
+			return "", "", err
+		}
+		dir, err := os.MkdirTemp(parent, "upload-")
 		if err != nil {
 			return "", "", errs.Wrap(errs.Internal, err, "建不了临时文件夹: "+err.Error())
 		}
@@ -111,6 +214,18 @@ func receiveAPK(r *http.Request) (dir, path string, err error) {
 		}
 		return dir, path, nil
 	}
+}
+
+// checkUploadSpace: size is that of the whole request, the package and a few lines around it; -1 when it is not known.
+// A drive that does not tell how much is free is not in the way.
+func checkUploadSpace(dir string, size int64) error {
+	free, err := uploadDiskFree(dir)
+	if err != nil || size <= 0 || free >= uint64(size)+uploadSpare {
+		return nil
+	}
+	const gb = 1 << 30
+	return errs.Newf(errs.PrecheckFailed, "磁盘空间不足：传输安装包需要 %.1f GB，%s 所在的磁盘只剩 %.1f GB",
+		float64(uint64(size)+uploadSpare)/gb, dir, float64(free)/gb).WithAdvice("清理磁盘后重试")
 }
 
 func saveTo(path string, src io.Reader) (int64, error) {
@@ -133,6 +248,9 @@ func uploadError(err error) error {
 	if errors.As(err, &tooBig) {
 		return errs.Newf(errs.InvalidArgument, "上传的文件超过 %d GB，不像是 APK", maxUpload>>30)
 	}
+	if diskFull(err) {
+		return errs.Wrap(errs.PrecheckFailed, err, "磁盘空间不足，安装包没有传完: "+err.Error()).WithAdvice("清理磁盘后重试")
+	}
 	return errs.Wrap(errs.Usage, err, "上传没有传完: "+err.Error())
 }
 
@@ -154,18 +272,17 @@ func safeFileName(name string) string {
 }
 
 // cleanUploads removes upload folders a previous manager left behind (crash, power cut).
-func cleanUploads(log *logx.Logger) {
-	entries, err := os.ReadDir(uploadRoot())
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if !e.IsDir() || !strings.HasPrefix(e.Name(), "upload-") {
-			continue
-		}
-		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > uploadMaxAge {
-			if os.RemoveAll(filepath.Join(uploadRoot(), e.Name())) == nil {
-				log.Debugf("删除了遗留的上传文件夹 %s", e.Name())
+func cleanUploads(log *logx.Logger, dirs ...string) {
+	for _, dir := range dirs {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if !e.IsDir() || !strings.HasPrefix(e.Name(), "upload-") {
+				continue
+			}
+			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > uploadMaxAge {
+				if os.RemoveAll(filepath.Join(dir, e.Name())) == nil {
+					log.Debugf("删除了遗留的上传文件夹 %s", e.Name())
+				}
 			}
 		}
 	}

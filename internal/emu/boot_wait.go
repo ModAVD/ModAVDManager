@@ -3,7 +3,6 @@ package emu
 import (
 	"context"
 	"fmt"
-	"modavd/internal/engine"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
@@ -72,6 +72,11 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		Authorized: func() { unauthorized.since = time.Time{} },
 		Recover:    func(ctx context.Context) (bool, error) { return m.recoverUnauthorized(ctx, i, &unauthorized) },
 		Unusable:   func(booted time.Time) error { return m.adbUnusableAfterBoot(i, booted) },
+	}
+	if input.UseRegistrationHint() {
+		watch, cancel := context.WithCancel(ctx)
+		defer cancel()
+		device.Registration = m.ADB.RegistrationHint(watch, m.Root.Ports().Serial(i))
 	}
 	updates := emuboot.Reporting{
 		ClassicReported:   func(p host.Process) bool { return emulatorReportedBoot(m.Root, i, p) },
@@ -169,8 +174,8 @@ var otherInstanceOnline = func(ctx context.Context, m *Manager, i int) bool {
 }
 
 // unauthorizedWatch is what a new-engine boot wait knows about adb answering "unauthorized" (ModAVD/ModAVD#662): a
-// user-build image's adbd trusts the key the emulator put into a new instance at its first boot, and a private adb server that another
-// program started (another account, or elevated) loads another key and stays unauthorized for good.
+// private adb server may use another key, and Android also drops an authorization that has expired (ModAVD/ModAVD#866).
+// A restart of the private server is tried once; the boot wait's final error explains both causes.
 type unauthorizedWatch struct {
 	checked      time.Time // the last ask
 	since        time.Time // unauthorized has been the answer without a break since then; zero when it is not
@@ -216,8 +221,7 @@ func (m *Manager) recoverUnauthorized(ctx context.Context, i int, w *unauthorize
 	}
 	w.restarted = true
 	w.since = time.Time{}
-	m.Log.Warnf("实例 %d 的 adb 拒绝了私有 adb server（unauthorized）：这个 adb server 用的密钥和模拟器交给实例的不一样，"+
-		"多半是别的程序以别的账户或管理员身份启动的。重启一次私有 adb server（端口 %d）。%s",
+	m.Log.Warnf("实例 %d 的 adb 拒绝了私有 adb server（unauthorized）；先重启一次私有 adb server（端口 %d），看能否重新取得授权。%s",
 		i, m.Root.AdbServerPort(), adbKeyEnvNote())
 	up, rerr := restartPrivateAdb(ctx, m)
 	if rerr == nil && !up {
@@ -247,25 +251,24 @@ func adbKeyEnvNote() string {
 }
 
 // adbUnauthorizedError is the boot wait's error when the private adb server still refuses the instance after it
-// was restarted: Android is up, only the keys do not fit.
+// was restarted. Android is up; the authorization may have expired, or the adbkey may differ. The error tells the
+// user to shut down and boot again first, and wraps errADBAuthExpired for Start's one automatic retry.
 func (m *Manager) adbUnauthorizedError(i int, seen time.Duration) error {
-	msg := fmt.Sprintf("ModAVD 实例 %d 的安卓已经开好了，但重启私有 adb（端口 %d）一次之后，实例仍然连续 %.0f 秒拒绝它（unauthorized）。"+
-		"多半是环境变量 ANDROID_EMULATOR_HOME / ANDROID_PREFS_ROOT / ANDROID_SDK_HOME 让模拟器用了另一份 adbkey，"+
-		"和 adb 用的 %%USERPROFILE%%\\.android\\adbkey 不是同一份，或者别的程序又以别的账户重启了 adb server",
+	msg := fmt.Sprintf("ModAVD 实例 %d 的安卓已经开好了，但重启私有 adb（端口 %d）一次后，实例仍然连续 %.0f 秒拒绝它（unauthorized）。可能是安卓的 adb 授权已过期（默认 7 天）；请先正常关机，再重新开机。正常开机并连上 adb 后会自动关闭授权过期。若刚关机重新开机仍被拒绝，再检查 ANDROID_EMULATOR_HOME / ANDROID_PREFS_ROOT / ANDROID_SDK_HOME 是否让模拟器和 adb 使用了不同的 adbkey，或是否有别的程序重启了私有 adb server",
 		i, m.Root.AdbServerPort(), seen.Seconds())
 	if note := adbKeyEnvNote(); note != "" {
 		msg += "；" + note
 	}
-	return errs.New(errs.Timeout, msg+"。日志见 "+m.Root.LogsDir())
+	return errs.Wrap(errs.Timeout, errADBAuthExpired, msg+"。日志见 "+m.Root.LogsDir())
 }
 
 // adbUnauthorizedOtherInstanceError is the boot wait's error when adb refuses instance i while another instance of
-// the same private server is online: a restart would interrupt that one, so the restart is skipped and the user is
-// asked to retry once the others are idle and shut down.
+// the same private server is online: a restart of the server would interrupt that one, so it is skipped. An expired
+// authorization only needs this instance to boot again, which leaves the others alone: it wraps errADBAuthExpired too.
 func (m *Manager) adbUnauthorizedOtherInstanceError(i int) error {
-	msg := fmt.Sprintf("ModAVD 实例 %d 的 adb 拒绝了私有 adb server（unauthorized）。同一个 adb server 下还有别的实例在线，"+
-		"为避免中断它们，这次没有尝试重启 adb server；请等它们空闲并正常关机后再重试开机", i)
-	return errs.New(errs.Timeout, msg+"。日志见 "+m.Root.LogsDir())
+	msg := fmt.Sprintf("ModAVD 实例 %d 的 adb 拒绝了私有 adb server（unauthorized）。可能是安卓的 adb 授权已过期（默认 7 天）；请先把这台正常关机，再重新开机。"+
+		"同一个 adb server 下还有别的实例在线，为避免中断它们，这次没有重启 adb server；重新开机后仍被拒绝时，请等它们空闲并正常关机后再试", i)
+	return errs.Wrap(errs.Timeout, errADBAuthExpired, msg+"。日志见 "+m.Root.LogsDir())
 }
 
 // adbUnusableAfterBoot is the boot wait's error when Android has booted but adb never answered: says so, with the

@@ -94,6 +94,27 @@ func TestAppRootStatusProbesOnlyWhenRelevant(t *testing.T) {
 	}
 }
 
+// blocked covers modavd.toml and the boot that runs; boot_blocked tells them apart: only a boot without KernelSU is
+// not restarted to take grants back.
+func TestAppRootStatusBootBlocked(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	in := nextBootInstance(t, m, CreateRequest{})
+	p := &host.Process{PID: 10, Created: 20}
+	writeTestFile(t, instsettings.Path(in.Dir), "[guest]\nnext_kernelsu = \"off\"\n")
+	if a := m.appRootStatus(t.Context(), in, p, false); !a.Blocked || a.BootBlocked {
+		t.Fatalf("modavd.toml alone: %+v", a)
+	}
+	writeTestFile(t, instsettings.Path(in.Dir), "[guest]\n")
+	m.writeBootRecord(in.Index, bootRecord{QemuPID: p.PID, QemuCreated: p.Created, NextRootOff: true})
+	if a := m.appRootStatus(t.Context(), in, p, false); !a.Blocked || !a.BootBlocked {
+		t.Fatalf("this boot is without KernelSU: %+v", a)
+	}
+	if a := m.appRootStatus(t.Context(), in, nil, false); a.Blocked || a.BootBlocked {
+		t.Fatalf("off: %+v", a)
+	}
+}
+
 // A manual status query asks the guest even when the switch is off and no
 // state is recorded, unlike the periodic poll above. With adb answering
 // normally that gives true or false; a shut-down instance stays unknown.
@@ -426,7 +447,7 @@ func TestAppRootRestoresModule(t *testing.T) {
 		}
 		return boot.exec(ctx, args, out, stderr)
 	}
-	got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, guestfix.PatchOptions(instsettings.Defaults()), true)
+	got, err := m.ensureNextKernelSU(t.Context(), in, setupLaunched, &progressor{}, true, true)
 	if err != nil || got.restart || len(warnings) != 1 || !slices.Equal(commands, []string{"su 0 /data/adb/ksud module undo-uninstall modavd", "su 0 /data/adb/ksud module enable modavd"}) {
 		t.Fatal(got, err, commands, warnings)
 	}
@@ -2939,7 +2960,7 @@ func TestSetupHostImeSkips(t *testing.T) {
 	writeBuild("mas-34")
 	lines = nil
 	if m.setupHostIme(t.Context(), 0, false, "", nil) || len(lines) != 1 || lines[0].level != logx.Debug ||
-		lines[0].msg != "实例 0 宿主输入法跳过: 内测包 0.34.0 低于 0.35.0" {
+		lines[0].msg != "实例 0 宿主输入法跳过: 模拟器版本 0.34.0 低于 0.35.0" {
 		t.Errorf("old emulator: %v", lines)
 	}
 	// channel known (build): an unreadable APK is a warning
@@ -3043,17 +3064,50 @@ func TestFileSHA256(t *testing.T) {
 	}
 }
 
-func TestInstallSourcesScriptUnchanged(t *testing.T) {
-	if c := ([2]string{allowInstallSourcesScript, `set -o pipefail; list=$(dumpsys package packages 2>/dev/null | awk '/^  Package \[/ { n++; p = substr($2, 2, length($2) - 2) } /android.permission.REQUEST_INSTALL_PACKAGES/ { if (p != "" && p != "android") print p } END { if (n == 0) exit 3 }' | sort -u) || { echo "dumpsys package failed"; exit 2; }; fail=0; changed=0; for p in $list; do m=$(appops get "$p" REQUEST_INSTALL_PACKAGES 2>&1) || { echo "failed: $p"; fail=1; continue; }; case "$m" in *"REQUEST_INSTALL_PACKAGES: default"*) ;; *"REQUEST_INSTALL_PACKAGES: "*) continue ;; esac; if appops set "$p" REQUEST_INSTALL_PACKAGES allow; then echo "$p"; changed=1; else echo "failed: $p"; fail=1; fi; done; if [ $changed = 1 ] && ! appops write-settings >/dev/null 2>&1; then echo "write-settings failed"; fail=1; fi; exit $fail`}); c[0] != c[1] {
-		t.Fatal("first-boot script changed")
+func TestAllowInstallSourcesLogsInfoWithPriorStates(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var entries []struct {
+		level logx.Level
+		msg   string
+	}
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		entries = append(entries, struct {
+			level logx.Level
+			msg   string
+		}{level, msg})
+	}))
+	m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
+		_, _ = io.WriteString(out, "com.android.chrome(unset)\ncom.example.store(default)\n")
+		return 0
+	}
+
+	m.allowInstallSources(context.Background(), 2)
+	if len(entries) != 1 {
+		t.Fatalf("got %d log entries, want 1: %+v", len(entries), entries)
+	}
+	if entries[0].level != logx.Info {
+		t.Fatalf("log level = %v, want Info (%q)", entries[0].level, entries[0].msg)
+	}
+	if want := "实例 2 本次允许安装未知应用: com.android.chrome(unset) com.example.store(default)"; entries[0].msg != want {
+		t.Fatalf("log msg = %q, want %q", entries[0].msg, want)
+	}
+}
+
+func TestAllowInstallSourcesNoChangesIsQuiet(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var count int
+	m := New(r, logx.New(func(logx.Level, string) { count++ }))
+	m.ADB.Exec = func(context.Context, []string, io.Writer, io.Writer) int { return 0 }
+	m.allowInstallSources(context.Background(), 1)
+	if count != 0 {
+		t.Fatalf("expected no log lines when nothing changed, got %d", count)
 	}
 }
 
 // ==================== installerx_windows_test.go ====================
 func TestSetupGuestInstallerRunsThroughSu(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	logPath := filepath.Join(testutil.TempDir(t), "adb.log")
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, logPath)
@@ -3113,8 +3167,7 @@ func TestInstallerXStockInstallerCreationKeepsTheBridge(t *testing.T) {
 
 func TestUpdateBridgeWithInstallerX(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
 	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
@@ -3198,8 +3251,7 @@ func TestUpdateBridgeWithInstallerX(t *testing.T) {
 
 func TestInstallAndUpdateBridgeSkipRestartOnInstallerXUnsafe(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
 	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")

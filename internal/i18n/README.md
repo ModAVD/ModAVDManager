@@ -35,22 +35,31 @@ go test ./internal/i18n -run TestCatalog -update -prune   # 同时删掉源码�
 | 新建 | create |
 | 开机 / 启动 | start (the instance); boot (Android booting) |
 | 关机 / 强制关机 | shut down / force stop |
+| 冷启动 | cold boot |
 | 根目录 | root folder |
+| 整包 | full package |
+| 新引擎 / 经典引擎 | new engine / classic engine |
 | 管理器 | manager |
 | 命令行 | command line, CLI |
-| 组件 / 补全组件 | components / Fetch components |
+| 组件 / 下载组件（管理器的按钮） / 补全组件（命令行） | components / Download (the manager's button) / fetch components (command line) |
 | 数据盘 / 自动扩盘 | data disk / automatic size |
+| 数据加密 | data encryption; Encrypt data (the switch) |
 | 无头 | headless |
 | 老板键 | boss key |
 | 托盘 | tray |
+| 手机访问 | phone access |
+| 按键映射 / 宏 | key mapping / macro |
+| 机型 | device profile |
+| 应用代理 | app proxy |
 | 执行桥 | execution bridge |
+| ARM64 转译层 | ARM64 translator |
 | 问题包 | problem report |
 | 电脑检查 | System check |
 | 更新源 | update source |
 | Mirror 酱 | MirrorChyan |
 | 客体 / 宿主 | guest / host |
 | 首次初始化 | initial setup |
-| 更多操作 | More actions |
+| 更多 | More |
 | 设置 | Settings |
 | 检查更新 / 更新 | Check for updates / Update |
 | 打开管理器 / 退出 | Open manager / Exit |

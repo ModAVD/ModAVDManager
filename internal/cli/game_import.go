@@ -182,7 +182,7 @@ func humanGameImport(w io.Writer, data any) {
 			case "safe":
 				fmt.Fprintln(w, "  可以直接重试：已装的安装包和源相同会留用")
 			case "overwrite":
-				fmt.Fprintln(w, "  重试请勾选「覆盖导入」：目标里已有不同的安装包，不会卸载它")
+				fmt.Fprintln(w, "  重试时加上 --overwrite：目标里已有不同的安装包，不会卸载它")
 			}
 			if g.Notice != "" {
 				fmt.Fprintln(w, g.Notice)

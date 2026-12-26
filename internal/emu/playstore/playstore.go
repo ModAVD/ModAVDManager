@@ -183,7 +183,7 @@ func (s *Service) Ready() error {
 		return nil
 	}
 	e := errs.Newf(errs.NotReady, "这个根目录还没有 Google Play 商店的五个文件，或者文件不全、已损坏（%s）", dir).
-		WithAdvice("先在管理器的「组件」里用「使用我自己的文件」导入；命令行是 modavd components import-playstore <文件>（不再提供下载）")
+		WithAdvice("先在管理器的「组件」里点「选择文件…」导入；命令行是 modavd components import-playstore <文件>（不再提供下载）")
 	return errs.WithDetail(e, errs.Reason, ReasonFiles)
 }
 
@@ -318,7 +318,7 @@ func failed(i int, action string, run ScriptRun) error {
 		e := errs.New(errs.NotReady, msg).WithAdvice(fmt.Sprintf("实例的系统镜像不可写：先运行 modavd bridge %d install，再试一次", i))
 		return errs.WithDetail(e, errs.Reason, ReasonNoBridge)
 	case action == "install" && run.Result == ResultPartial:
-		return errs.New(errs.LaunchFailed, msg).WithAdvice(fmt.Sprintf("放进去的文件没能全部撤回：运行 modavd playstore %d uninstall 移除（管理器里是「移除 Google Play 商店」），"+
+		return errs.New(errs.LaunchFailed, msg).WithAdvice(fmt.Sprintf("放进去的文件没能全部撤回：运行 modavd playstore %d uninstall 卸载（管理器里是实例设置「Play 商店」页的「卸载」），"+
 			"或者解决问题后再补全一次", i))
 	case action == "install" && run.Result == ResultFailure:
 		return errs.New(errs.LaunchFailed, msg).WithAdvice("这次放进去的文件已经撤回，解决问题后可以再补全一次")

@@ -62,7 +62,7 @@ func measureResources(ctx context.Context, src importDevice, resources []string)
 
 // measureGameSizes counts what an import of g moves: its APKs and the resources it selects.
 func measureGameSizes(ctx context.Context, src importDevice, g ImportGame, resources []string) (gameSizes, error) {
-	apks, err := apkPaths(ctx, src, g.Package)
+	apks, err := sourceAPKs(ctx, src, g.Package)
 	if err != nil {
 		return gameSizes{}, err
 	}
@@ -144,6 +144,11 @@ func storeSizes(key string, gs gameSizes) {
 func (m *Service) gameSizesFor(ctx context.Context, src importDevice, source gamesource.Source, g ImportGame, keep bool) (gameSizes, error) {
 	if !validPackageName(g.Package) {
 		return gameSizes{}, errs.New(errs.InvalidArgument, "请选择第三方应用")
+	}
+	if src.direct && len(g.Data) > 0 {
+		if err := checkPublicFolder(ctx, src, "data/"+g.Package); err != nil {
+			return gameSizes{}, err
+		}
 	}
 	resources, err := resourcePaths(ctx, src, g)
 	if err != nil {
@@ -236,7 +241,7 @@ var connectEstimateSource = func(m *Service, ctx context.Context, source gamesou
 	return m.gameSourceConnected(ctx, source, noImportTarget)
 }
 
-// estimateExternal is EstimateImportGames for MuMu and LDPlayer. It does what browsing the source does and no more:
+// estimateExternal is EstimateImportGames for external sources. It does what browsing the source does and no more:
 // it connects to the emulator that is running (the dialog listed its apps from it) and reads sizes with the same
 // commands the import uses; a source that is not running is refused, not started, and one that goes offline while
 // the sizes are counted ends the estimate refused the same way. It ends within two minutes.
@@ -251,7 +256,29 @@ func (m *Service) estimateExternal(ctx context.Context, source gamesource.Source
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	players, err := listExternalSources(ctx)
+	if source.Kind == "adb" {
+		// A direct source has no vendor listing. Revalidate the selected boot.
+		src, err := connectEstimateSource(m, ctx, source)
+		if err != nil {
+			return ImportEstimate{}, err
+		}
+		defer src.disconnect()
+		pkgs, err := packageList(ctx, src, "-3")
+		if err != nil {
+			return ImportEstimate{}, err
+		}
+		for _, g := range games {
+			if !slices.Contains(pkgs, g.Package) {
+				return ImportEstimate{}, errs.New(errs.InvalidArgument, "请选择第三方应用")
+			}
+		}
+		return m.estimateExternalOn(ctx, src, source, games)
+	}
+	list := listExternalSources
+	if source.Manual != nil {
+		list = source.Manual.List
+	}
+	players, err := list(ctx)
 	if err != nil {
 		return ImportEstimate{}, err
 	}
@@ -267,7 +294,7 @@ func (m *Service) estimateExternal(ctx context.Context, source gamesource.Source
 	if err != nil {
 		// The source can close while the sizes are counted. Then it cannot be estimated now; the check again only
 		// reads the list, and starting it to count again is not the estimate's to do.
-		if players, lerr := listExternalSources(ctx); lerr == nil && !sourceReadyPlayer(players, source) {
+		if players, lerr := list(ctx); lerr == nil && !sourceReadyPlayer(players, source) {
 			return ImportEstimate{}, errs.New(errs.NotReady, "源模拟器没有在运行，没法估算")
 		}
 		return ImportEstimate{}, err

@@ -66,7 +66,11 @@ func ApplyPresentation(r *root.Root, inst *avd.Instance, k engine.Kind, window b
 	if _, err := avd.ApplySound(r, i, sound); err != nil {
 		log.Warnf("实例 %d 的声音设置没能写进 config.ini，这次照样按开机参数开机: %v", i, err)
 	}
-	o := ArgsOptions{Headless: headless, Sound: sound, SavePath: ScreenshotSavePath(log, pictures),
+	var savePath string
+	if k.Runtime().Window != engine.WindowNone {
+		savePath = ScreenshotSavePath(log, pictures)
+	}
+	o := ArgsOptions{Headless: headless, Sound: sound, SavePath: savePath,
 		GPUMode: inst.Config.Value("hw.gpu.mode")}
 	return Presentation{ArgsOptions: o, soundMode: soundMode}, nil
 }

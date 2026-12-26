@@ -29,6 +29,20 @@ func (s *server) handleKeymapGet(w http.ResponseWriter, r *http.Request) {
 	writeKeymap(w, doc, err)
 }
 
+func (s *server) handleKeymapMacroBackups(w http.ResponseWriter, r *http.Request) {
+	i, ok := pathIndex(w, r)
+	if !ok {
+		return
+	}
+	if revision := r.PathValue("revision"); revision != "" {
+		x, err := keymap.ExportBackupMacros(s.root, i, revision, "")
+		writeKeymap(w, x, err)
+		return
+	}
+	revisions, err := keymap.MacroBackups(s.root, i)
+	writeKeymap(w, revisions, err)
+}
+
 func (s *server) handleKeymapExport(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {

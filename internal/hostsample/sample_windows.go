@@ -60,7 +60,7 @@ func (w *gpuWorker) sample(timeout time.Duration) GPU {
 func NewSampler() *Sampler {
 	q := new(win.GPUQuery)
 	return &Sampler{gpu: startGPU(func() GPU {
-		dedicated, engines := q.Read()
+		dedicated, shared, engines := q.Read()
 		status := "ok"
 		if dedicated == nil || len(engines) == 0 {
 			status = "partial"
@@ -68,7 +68,7 @@ func NewSampler() *Sampler {
 		if dedicated == nil && len(engines) == 0 {
 			status = "unavailable"
 		}
-		return GPU{Status: status, Dedicated: dedicated, Busiest: engines}
+		return GPU{Status: status, Dedicated: dedicated, Shared: shared, Busiest: engines}
 	}, q.Close)}
 }
 

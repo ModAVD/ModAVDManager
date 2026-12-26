@@ -1,0 +1,152 @@
+# Development guide
+
+[简体中文](../zh/development.md) | **English** · [Back to README](../../README.en.md) · [Documentation](README.md)
+
+This guide is for ModAVDManager contributors. For usage instructions, see the [documentation index](README.md). Repository rules are summarized in [AGENTS.en.md](../../AGENTS.en.md).
+
+## Code layout
+
+### Entry points
+
+| Output | Source | Role |
+| --- | --- | --- |
+| `modavd.exe` / `modavd` | `main.go`, `internal/cli` | CLI and stdio MCP server (no GUI dependencies). |
+| `ModAVD.exe` / `modavd-gui` | `cmd/modavd-gui`, `internal/ui` | Graphical manager (local HTTP server and platform window hosts). |
+| `modavd-proxyd` (guest) | `cmd/modavd-proxyd` | Guest-side Linux daemon for per-app proxying, embedded at build time. |
+
+### Internal packages (`internal/`)
+
+| Layer | Start here | Responsibilities |
+| --- | --- | --- |
+| Root & instance model | `root`, `avd`, `engine` | Root layout, `mas-avd.json`, port and platform tables, engine specs (`classic`/`next`) and instance files (byte-compatible with AUTO-MAS). |
+| Runtime & control | `emu`, `adb`, `errs` | Lifecycle, state machine, tuning, disk operations, error and exit codes. The version and protocol number are in `buildinfo`. |
+| Platform abstraction | `host`, `uiwindow` | Processes, ports, file locks, detached spawning, encryption. The platform implementations are in `win`, `macos`, `linux` and `posix`; `uiwindow` is the Wails window subprocess. |
+| Guest patches & scripts | `guest`, `guestpatch` | Guest scripts (`internal/guest/scripts/*.sh` kept in sync with AUTO-MAS `res/avd/guest/`) and guest library patches. |
+| Features & extensions | `instsettings`, `keymap`, `gamesource`, `phone` | `modavd.toml`, key mapping profiles, game import sources, phone access. Other features have a package of the same name. |
+| Network & maintenance | `download`, `components`, `update`, `report` | Resumable downloads, Google components, full-package updates and handoff, config summaries and problem reports. |
+| Interfaces | `cli`, `mcp`, `ui`, `i18n` | CLI dispatch, MCP server, HTTP API and embedded web UI (`internal/ui/web/`), translations. |
+
+For the other packages, read the package comment with `go doc ./internal/<package>`.
+
+For `internal/emu`, start with the [package index](../../internal/emu/README.md) and [root entry points](../../internal/emu/ROOT_FILES.md). Keep independently testable behavior and tests in the owning package. Manager selects instances, holds locks and coordinates calls across packages. After adding or moving files, check the indexes and dependencies with the [layout workflow](../../.AGENT/skills/maintain-emu-layout/SKILL.en.md).
+
+## Building
+
+### Windows x64 (`build.ps1`)
+
+Requires Go `1.26.5` (exact match with `toolchain` in `go.mod`) and PowerShell 7 (`pwsh`):
+
+```powershell
+pwsh -NoProfile -File build.ps1          # -> out\ModAVD.exe, out\tools\modavd.exe
+pwsh -NoProfile -File build.ps1 -Test    # run go vet and go test first
+pwsh -NoProfile -File build.ps1 -Out <dir> -Go <path-to-go1.26.5>
+```
+
+- **Toolchain check**: Uses `-Go`, then `MODAVD_GO`, then `go` on `PATH`; exits on version mismatch.
+- **Reproducible builds**: Uses `-trimpath -buildvcs=false` with no `-ldflags -X` version stamps (`internal/buildinfo/buildinfo.go` holds the version). Runs `go mod download && go mod verify`, then builds with `GOPROXY=off`.
+- **Symbols & version info**: Host executables omit `-s -w` to reduce antivirus false positives. Icons, manifests and version metadata come from committed `rsrc_windows_amd64.syso` files (root and `cmd/modavd-gui/`). After changing `internal/buildinfo`, icons or manifests, rerun `go generate ./cmd/modavd-gui` and commit both `.syso` files.
+- **Line endings**: `.gitattributes` enforces LF on text files so `go:embed` bytes stay identical.
+- **Dependencies**: `github.com/pelletier/go-toml/v2`, `github.com/wailsapp/wails/v3`, `golang.org/x/sys` (see `go.mod` / `go.sum`). Upgrade Wails v3 separately from routine monthly Go module updates.
+- **Manager releases**: The release build writes the tag version and regenerates Windows resources in a temporary copy only. See [manager component releases](../component-release.en.md).
+
+### Linux x64 (`build.sh`)
+
+Build the CLI, GTK desktop manager or browser-only edition independently (outputs to `out/linux-x64/`, override with `OUT_DIR`):
+
+```sh
+./build.sh          # build cli and gui
+./build.sh cli      # out/linux-x64/modavd (CGO_ENABLED=0)
+./build.sh gui      # out/linux-x64/modavd-gui (CGO_ENABLED=1 -tags gtk3)
+./build.sh browser  # out/linux-x64/modavd-gui-browser (CGO_ENABLED=0)
+```
+
+See [Linux x64 guide](linux.md#requirements) for GTK/WebKitGTK build dependencies.
+
+## Testing
+
+### Local checks
+
+```sh
+gofmt -l .
+go vet ./...
+go test ./...
+```
+
+Cross-platform checks (run `go vet` only when `GOOS` is set):
+
+```sh
+GOOS=darwin GOARCH=arm64 go vet ./...
+GOOS=linux GOARCH=amd64 go vet ./...
+```
+
+When modifying scripts under `internal/ui/web/` or of the phone page, `internal/ui/phone/web/`, run the corresponding Node tests locally:
+
+```sh
+node --experimental-vm-modules --test scripts/test_*.mjs
+```
+
+### Optional test environment variables
+
+Always use temporary root folders in tests—never read or touch production roots or real user data.
+
+| Variable | Purpose |
+| --- | --- |
+| `MODAVD_TEST_TMP` | Overrides the temp directory (per-package subfolders). |
+| `MODAVD_TEST_PYTHON` | Python 3 binary for AUTO-MAS byte-for-byte comparison tests. |
+| `MODAVD_TEST_IME_APK_DIR` | Directory containing `modavd-ime.apk` and `modavd-ime-testapp.apk`. |
+| `MODAVD_TEST_QEMU_IMG` | `qemu-img` for the instance archive round-trip tests, with `qemu-io` in the same folder (defaults to `PATH`). |
+| `MODAVD_TEST_LIVE` | Set to `1` only for tests touching live emulators/ADB (leave unset normally). |
+| `MODAVD_TEST_METADATA` / `MODAVD_TEST_SDK` | Alternate `mas-avd.json` / SDK directory for fixture tests. |
+| `MODAVD_TEST_VKLIBS` / `MODAVD_TEST_NDKLIBS` / `MODAVD_TEST_HMLIBS` | Directories holding original and patched libraries for byte-level patch tests. |
+
+### CI
+
+Besides the local checks above, run this before you submit:
+
+```sh
+python -B -I -X utf8 scripts/privacy.py .
+```
+
+If you change which packages import each other, run `archcheck` as described in [Engine dependency checks](../../scripts/archcheck/README.en.md). The full CI steps are in [ci.yml](../../.github/workflows/ci.yml). The native macOS tests of a pull request and the packaging previews for all three platforms are in [release.yml](../../.github/workflows/release.yml). Pull requests that change only `*.md` and `changelog.d/` skip the Go and Node tests.
+
+### Checks after a Wails upgrade
+
+Upgrade Wails v3 in a pull request of its own. Afterwards run the built `ModAVD.exe` on Windows and go through this list:
+
+- **WebView2 version**: If the new Wails needs a newer runtime, change `minimumWebView2Version` in `internal/ui/window.go`. With an older runtime, or with `MODAVD_UI_WINDOW=edge` set, an Edge app window opens instead, or the default browser if there is no Edge.
+- **Window class**: The manager finds its own window by the class `WailsWebviewWindow`. If Wails changes its default class, change `wailsWindowClass` too, and check that the tray can hide and bring back the window.
+- **Title bar**: Dragging, minimizing, maximizing, restoring and closing work, and the maximize icon follows the state. After switching between light, dark and system, the window background before the page loads has the matching color.
+- **Scaling**: Move the window between displays at 100% and 150%. Text stays sharp and clicks land on the buttons.
+- **Files and links**: The file dialogs for importing and exporting instances open, and external links on the page open in the default browser.
+- **Tray**: Closing the window leaves the program in the tray. A left click shows the window, a double click shows or hides it, and **Open manager** and **Exit** in the context menu work.
+- **Boss keys**: They hide and restore instance windows. After exiting from the tray, hidden instance windows are shown again.
+- **Update handoff**: After updating the full package from **Settings**, the old window closes and the new manager opens by itself.
+- **Exit**: After the main manager process ends, the window closes too and leaves no WebView2 process behind.
+
+The GTK window on Linux uses Wails as well. The `linux` job of `release.yml` opens it under Xvfb.
+
+### Guest checks and helper rebuilds
+
+- **Regional guest acceptance**: `python scripts/test_regional_guest.py --root <fresh-test-root> --legacy-cli <old-cli> --lock <lock-file>` (requires `portBase: 34100`, `adbServerPort: 34198`, `scriptAdbServerPort: 34199`, `shareDefaultAdbServer: false`).
+- **Keepalive guest check**: Push `scripts/test_app_keepalive_guest.sh` to an Android 14 test instance and run `sh test_app_keepalive_guest.sh /data/local/tmp/modavd-app-keepalive.sh` (~70 s).
+- **Regional helper DEX**: Prebuilt DEX is committed; regular builds need no Java or Android SDK. After editing `internal/guest/regional/Regional.java`, run `python internal/guest/regional/generate.py --r8 <r8-8.3.37.jar> --check`.
+- **CLDR table**: Regenerate with `python internal/regional/generate.py <windowsZones.xml>`.
+
+## Internationalization
+
+User-facing text in Go source is written in Chinese and serves directly as the translation key. After adding or editing strings:
+
+```sh
+go test ./internal/i18n -run TestCatalog -update
+```
+
+Fill in new empty entries in `internal/i18n/locales/en/`. `TestCatalog` verifies completeness, stale keys, format-verb parity and unwrapped Chinese in web pages. Machine-readable output (`--json`, MCP, error codes) and logs/reports remain Chinese. See [internal/i18n/README.md](../../internal/i18n/README.md) for guidelines and glossary.
+
+## Contributing
+
+- **Issues and PRs**: File bugs and requests in [ModAVD Issues](https://github.com/ModAVD/ModAVD/issues) under "Manager and CLI"; this repository accepts PRs only. Discuss large changes in an issue first.
+- **Changelog fragments**: User-visible changes add `changelog.d/<name>.<feat|fix|change|remove>.md` in the same PR with two lines: Chinese, then English.
+- **Bilingual docs**: Keep `README.md` / `README.en.md` and matching files under `docs/zh/` and `docs/en/` synchronized section by section.
+- **Contracts**: `--json`, exit codes and MCP schemas are public contracts; add fields freely, and bump `Protocol` in `internal/buildinfo` when changing meanings or removing items.
+- **Privacy scanner**: `scripts/privacy.py` must stay byte-identical to `ModAVD/ModAVD` (edit upstream first); only `scripts/privacy-allowlist.json` belongs to this repository.
+- **Commits & guidelines**: Use your GitHub noreply email when possible. General conventions match [ModAVD CONTRIBUTING.en.md](https://github.com/ModAVD/ModAVD/blob/main/CONTRIBUTING.en.md) and [Development: the manager and the CLI](https://modavd.github.io/en/develop/manager).

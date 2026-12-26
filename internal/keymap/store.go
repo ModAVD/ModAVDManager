@@ -193,6 +193,9 @@ func Export(doc Document, profileID string) (Exchange, error) {
 		return Exchange{}, errs.New(errs.NotFound, "没有可以导出的按键方案")
 	}
 	x := Exchange{Format: ExchangeFormat, SchemaVersion: SchemaVersion, Profiles: profiles}
+	if len(doc.Macros) == 0 {
+		return x, nil
+	}
 	if profileID == "" {
 		x.Macros = doc.Macros
 	} else {

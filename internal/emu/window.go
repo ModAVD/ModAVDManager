@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	"modavd/internal/emu/hostlaunch"
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -35,6 +36,9 @@ func (m *Manager) qemuWindowedOf(i int, p host.Process) (windowed, known bool) {
 // setEmulatorWindowsVisible is host.SetEmulatorWindowsVisible; a test replaces it.
 var setEmulatorWindowsVisible = host.SetEmulatorWindowsVisible
 
+// raiseWindow is host.RaiseWindow; a test replaces it.
+var raiseWindow = host.RaiseWindow
+
 // SetWindowVisible shows / hides the window of an instance booted with one (AUTO-MAS setVisible): the main window
 // and the side toolbar get SW_SHOW / SW_HIDE. Hiding does not stop rendering or the screenshot channel (10-04: the
 // shared-memory frame counter kept going at ~51 fps while hidden). A headless classic instance has no window and
@@ -46,6 +50,12 @@ var setEmulatorWindowsVisible = host.SetEmulatorWindowsVisible
 // target (qemu for the classic engine, the window program for the new one), not looked up by title: the title is
 // going to change (ModAVD/ModAVD#58).
 func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*WindowResult, error) {
+	if engine.Next.Runtime().UsesDisplaySession() {
+		if visible {
+			return m.nextDisplayVisible(ctx, i, "Reveal")
+		}
+		return m.nextDisplayVisible(ctx, i, "Hide")
+	}
 	if err := requireWindows(); err != nil {
 		return nil, err
 	}
@@ -121,6 +131,63 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 	return res, nil
 }
 
+// RaiseWindow is SetWindowVisible(true) for a user who asks for the window: it also comes to the front. Windows 0 when
+// the instance has none and cannot get one (a headless classic instance) or it has not come up in time.
+func (m *Manager) RaiseWindow(ctx context.Context, i int) (*WindowResult, error) {
+	res, err := m.SetWindowVisible(ctx, i, true)
+	if err != nil || res.Windows == 0 || engine.Next.Runtime().UsesDisplaySession() { // that one has come to the front
+		return res, err
+	}
+	p, ok, err := m.qemuOf(i)
+	if err != nil || !ok {
+		return res, err
+	}
+	pid, _, _ := m.windowTargetOf(i, p)
+	if _, err := raiseWindow(pid, m.managedWindow(i)); err != nil {
+		m.Log.Warnf("ModAVD 实例 %d 的窗口没能放到最前: %v", i, err)
+	}
+	return res, nil
+}
+
+// PicturesDir is the current user's Pictures folder, "" and why when there is none. SavePicture writes a new file there.
+func PicturesDir() (dir, why string) { return hostlaunch.PicturesDir() }
+
+// DiskFree is how many bytes can still be written to the drive of path.
+func DiskFree(path string) (uint64, error) { return hostDiskFree(path) }
+
+// DownloadsDir is the current user's Downloads folder, "" and why when there is none.
+func DownloadsDir() (dir, why string) { return hostlaunch.DownloadsDir() }
+
+func SavePicture(dir, name string, data []byte) (file string, err error) {
+	return hostlaunch.SavePicture(dir, name, data)
+}
+
+// Detach closes only the window and leaves the guest running headless; showing the window again brings it back. Only the
+// new engine can: the classic one draws its window itself. Without a window there is nothing to do (Detached false).
+func (m *Manager) Detach(ctx context.Context, i int) (*WindowResult, error) {
+	if engine.Next.Runtime().UsesDisplaySession() {
+		return m.nextDisplayVisible(ctx, i, "Detach")
+	}
+	if err := requireWindows(); err != nil {
+		return nil, err
+	}
+	in, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	if in.Engine.Runtime().Window != engine.WindowManager {
+		return nil, errs.Newf(errs.Unsupported, "实例 %d 是安卓 14，运行中不能转为后台运行", i).WithAdvice("请关机后再后台开机")
+	}
+	res := &WindowResult{Index: i}
+	q, ok, err := m.qemuOf(i)
+	if err != nil || !ok {
+		return res, err
+	}
+	m.RecoverOverlay(i)
+	res.Detached, err = m.windowProcess().Detach(ctx, i, q)
+	return res, err
+}
+
 const (
 	windowProgramName     = windowrec.ProgramName
 	windowProgramExitWait = emuwindow.ExitWait
@@ -146,6 +213,13 @@ func (m *Manager) windowProcess() *emuwindow.ProcService {
 func (m *Manager) windowRecordPath(i int) string { return windowrec.Path(m.Root, i) }
 func (m *Manager) removeWindowRecord(i int)      { m.windowProcess().Remove(i) }
 func (m *Manager) windowProgramOf(i int, q *host.Process) (host.Process, bool) {
+	if engine.Next.Runtime().UsesDisplaySession() {
+		if q != nil {
+			p, active, _ := m.nextDisplayTarget(i, *q)
+			return p, active
+		}
+		return host.Process{}, false
+	}
 	return m.windowProcess().Find(i, q)
 }
 func (m *Manager) windowProgramCheck(i int, q *host.Process) (host.Process, windowRecord, error) {
@@ -206,6 +280,9 @@ func (m *Manager) managedWindow(i int) bool {
 
 // A managed window has a separate close event from the QEMU process.
 func (m *Manager) bootWindowClosingFor(i int, q host.Process) bool {
+	if engine.Next.Runtime().UsesDisplaySession() {
+		return false
+	}
 	if m.managedWindow(i) {
 		return m.windowProgramWindowClosing(i, q)
 	}
@@ -226,6 +303,11 @@ func (m *Manager) attachWindow(ctx context.Context, in *avd.Instance, q host.Pro
 // the classic engine, the window program for the new one. windowed: it has a window now. known=false
 // when that cannot be told.
 func (m *Manager) windowTargetOf(i int, p host.Process) (pid uint32, windowed, known bool) {
+	// The child of a headless Mac launcher has no -no-window argument.
+	if engine.Next.Runtime().UsesDisplaySession() {
+		target, active, known := m.nextDisplayTarget(i, p)
+		return target.PID, active, known
+	}
 	if m.managedWindow(i) {
 		wp, ok := m.windowProgramOf(i, &p)
 		return wp.PID, ok, true

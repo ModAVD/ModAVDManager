@@ -44,6 +44,19 @@ func TestStartWithLaunch(t *testing.T) {
 	}
 }
 
+func TestPlayRefusesInvalidOrUnavailableSessionBeforeQueue(t *testing.T) {
+	h := newHarness(t, nil)
+	const path = "/api/instances/3/start"
+	expectError(t, h.do("POST", path, `{"game":true}`), http.StatusBadRequest, errs.InvalidArgument)
+	expectError(t, h.do("POST", path, `{"game":true,"launch":"bad;exit"}`), http.StatusBadRequest, errs.InvalidArgument)
+	expectError(t, h.do("POST", path, `{"game":true,"launch":"com.example.app"}`), http.StatusUnprocessableEntity, errs.Unsupported)
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if len(h.f.starts) != 0 {
+		t.Fatal("queued an unavailable game session")
+	}
+}
+
 // ModAVD.exe --start: Options.Start is the same job as the request, begun once the server listens.
 func TestRunStartsTheRequestedInstance(t *testing.T) {
 	r, err := root.New(testutil.TempDir(t))

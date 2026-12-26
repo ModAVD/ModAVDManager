@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,10 +31,13 @@ func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Version            string       `json:"version"`
 		Protocol           int          `json:"protocol"`
+		APIVersion         int          `json:"api_version"`
 		Root               emu.RootInfo `json:"root"`
 		LiveScreenshots    bool         `json:"live_screenshots"`
 		BugReportSupported bool         `json:"bug_report_supported"`
-	}{buildinfo.Version, buildinfo.Protocol, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil})
+		GameSessions       bool         `json:"game_sessions,omitempty"`
+		APKDialog          bool         `json:"apk_dialog,omitempty"` // POST …/install/pick works here
+	}{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported() && !HeadlessHost(), apkDialog})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -43,7 +47,7 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.storeList(res)
-	writeJSON(w, http.StatusOK, res)
+	writeJSON(w, http.StatusOK, withMemory(res))
 }
 
 func (s *server) handleGet(w http.ResponseWriter, r *http.Request) {
@@ -155,65 +159,6 @@ func (s *server) create(ctx context.Context, j *job, b backend, req emu.CreateRe
 	return res, err
 }
 
-// startCreateBatch creates count instances (ModAVD/ModAVD#240): the free indexes are taken now, each as FreeIndex
-// picks it (after the highest, then the gaps; none when fewer are free), and each gets its create job at once, so
-// the activity list shows the queue and each can be cancelled. A job waits for the one before it to end: one at a
-// time, as each create boots its instance for the setup. Before creating it checks the disk holding the instances;
-// a failed or cancelled one does not stop the next. The title, if any, is numbered ("T 1", "T 2" …). 202 with
-// {"jobs": [...]}.
-func (s *server) startCreateBatch(w http.ResponseWriter, req emu.CreateRequest, count int) {
-	indexes, err := s.mgr.FreeIndexes(count)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	for _, i := range indexes {
-		if err := s.checkFree(kindCreate, i); err != nil {
-			writeError(w, err)
-			return
-		}
-	}
-	views := make([]jobView, 0, len(indexes))
-	var prev chan struct{}
-	for k, i := range indexes {
-		r := req
-		r.Index = &i
-		if req.Title != "" {
-			r.Title = fmt.Sprintf("%s %d", req.Title, k+1)
-		}
-		wait, done := prev, make(chan struct{})
-		v, err := s.startJob(kindCreate, i, func(ctx context.Context, j *job, b backend) (any, error) {
-			defer close(done)
-			if wait != nil {
-				s.setProgress(j, jobProgress{Step: "queued", Message: fmt.Sprintf("排队：等实例 %d 新建完", indexes[k-1]), Total: progressTotal})
-				select {
-				case <-wait:
-				case <-ctx.Done():
-					return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
-				}
-			}
-			if err := b.CreateSpaceError(); err != nil {
-				return nil, err
-			}
-			return s.create(ctx, j, b, r)
-		})
-		if err != nil {
-			// a job started on one of the indexes since the check above: the jobs already started still run
-			s.log.Warnf("批量新建只开始了 %d 台，实例 %d 没开始: %s", len(views), i, errs.As(err).Error())
-			if len(views) == 0 {
-				writeError(w, err)
-				return
-			}
-			break
-		}
-		views = append(views, v)
-		prev = done
-	}
-	writeJSON(w, http.StatusAccepted, struct {
-		Jobs []jobView `json:"jobs"`
-	}{views})
-}
-
 func (s *server) handleDeviceOptions(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {
@@ -233,21 +178,23 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Language                *string         `json:"language"`
-		TimeZone                *string         `json:"time_zone"`
-		Title                   *string         `json:"title"`
-		Diagnostics             *bool           `json:"diagnostics"`
-		MemoryMB                *int            `json:"memory_mb"`
-		CPU                     *int            `json:"cpu"`
-		FPS                     *int            `json:"fps"`
-		Resolution              *int            `json:"resolution"`
-		DPI                     *int            `json:"dpi"`
-		Orientation             *string         `json:"orientation"`
-		DataPartitionGB         *int            `json:"data_partition_gb"`
-		DataDiskAuto            bool            `json:"data_disk_auto"`
-		BossKey                 *string         `json:"boss_key"`
-		AppKeepalive            *bool           `json:"app_keepalive"`
-		ShowWindowFPS           *bool           `json:"show_window_fps"`
+		Language        *string `json:"language"`
+		TimeZone        *string `json:"time_zone"`
+		Title           *string `json:"title"`
+		Diagnostics     *bool   `json:"diagnostics"`
+		MemoryMB        *int    `json:"memory_mb"`
+		CPU             *int    `json:"cpu"`
+		FPS             *int    `json:"fps"`
+		Resolution      *int    `json:"resolution"`
+		DPI             *int    `json:"dpi"`
+		Orientation     *string `json:"orientation"`
+		DataPartitionGB *int    `json:"data_partition_gb"`
+		DataDiskAuto    bool    `json:"data_disk_auto"`
+		BossKey         *string `json:"boss_key"`
+		AppKeepalive    *bool   `json:"app_keepalive"`
+		ShowWindowFPS   *bool   `json:"show_window_fps"`
+		NextTranslator  *string `json:"next_translator"`
+		avd.DeviceNames
 		DeviceProfile           *string         `json:"device_profile"`
 		SmartMemoryOptimization *bool           `json:"smart_memory_optimization"`
 		Sound                   json.RawMessage `json:"sound"` // a mode (always / window / off) or the boolean of older callers
@@ -261,8 +208,8 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Title == nil && body.MemoryMB == nil && body.CPU == nil && body.FPS == nil && body.Resolution == nil && body.DPI == nil && body.Orientation == nil &&
-		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.SmartMemoryOptimization == nil && body.DeviceProfile == nil && body.ShowWindowFPS == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
-		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps 中的一项"))
+		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.SmartMemoryOptimization == nil && !body.DeviceNames.Changed() && body.DeviceProfile == nil && body.ShowWindowFPS == nil && body.NextTranslator == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
+		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、next_translator 中的一项"))
 		return
 	}
 	release, err := s.beginInstanceAction(kindSettings, i)
@@ -275,7 +222,7 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		Language: body.Language, TimeZone: body.TimeZone,
 		FPS: body.FPS, Resolution: body.Resolution, DPI: body.DPI, Orientation: body.Orientation,
 		DataPartitionGB: body.DataPartitionGB, DataDiskAuto: body.DataDiskAuto,
-		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive, SmartMemoryOptimization: body.SmartMemoryOptimization, DeviceProfile: body.DeviceProfile, ShowWindowFPS: body.ShowWindowFPS})
+		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive, SmartMemoryOptimization: body.SmartMemoryOptimization, DeviceProfile: body.DeviceProfile, DeviceNames: body.DeviceNames, ShowWindowFPS: body.ShowWindowFPS, NextTranslator: body.NextTranslator})
 	if err != nil {
 		writeError(w, err)
 		return
@@ -368,8 +315,8 @@ func (s *server) handleClone(w http.ResponseWriter, r *http.Request) {
 	}))
 }
 
-// handleStart boots an instance with its window: the manager starts no headless ones (only the CLI does). One already
-// running headless is not adopted (emu: no switch while it runs).
+// handleStart boots an instance, with its window unless {"headless": true} asks for none. One that runs already keeps the
+// way it runs (emu: no switch while it runs).
 //
 // {"launch": "<package>[/<activity>]"} also opens that app once the instance is up (emu.StartOptions.Launch); a bad
 // name is 400 before any job, an app that cannot be opened is in the result's app, the job still done.
@@ -379,37 +326,55 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Launch *string `json:"launch"`
+		Launch   *string `json:"launch"`
+		Game     bool    `json:"game"`
+		Headless bool    `json:"headless"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	s.respondJob(w)(s.startInstanceJob(i, body.Launch))
+	s.respondJob(w)(s.startInstanceJob(i, body.Launch, body.Game, body.Headless))
 }
 
 // HeadlessHost reports whether the Linux manager has no display for either
 // the browser or the emulator. --no-window only suppresses the manager window.
 func HeadlessHost() bool {
-	return root.CurrentPlatform().Linux() && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
+	return root.CurrentPlatform().Headless()
 }
 
-// startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
-// an empty name is a bad name like any other, not "none").
-func (s *server) startInstanceJob(i int, launch *string) (jobView, error) {
+func startOptions(launch *string, game, supported, headless bool) (emu.StartOptions, error) {
 	var target *emu.AppTarget
 	if launch != nil {
 		t, err := emu.ParseAppTarget(*launch)
 		if err != nil {
-			return jobView{}, err
+			return emu.StartOptions{}, err
 		}
 		target = &t
 	}
+	if game && target == nil {
+		return emu.StartOptions{}, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
+	}
+	if game && (!supported || headless) {
+		return emu.StartOptions{}, errs.New(errs.Unsupported, "当前环境不支持带窗口启动游戏")
+	}
+	return emu.StartOptions{Window: !headless, Headless: headless, Launch: target, Game: game}, nil
+}
+
+// startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
+// an empty name is a bad name like any other, not "none").
+func (s *server) startInstanceJob(i int, launch *string, game, headless bool) (jobView, error) {
+	opt, err := startOptions(launch, game, emu.GameSessionsSupported(), headless || HeadlessHost())
+	if err != nil {
+		return jobView{}, err
+	}
 	return s.startJob(kindStart, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		headless := HeadlessHost()
-		res, err := b.Start(ctx, i, emu.StartOptions{Window: !headless, Headless: headless, Progress: s.progressFn(j), Launch: target})
-		if err == nil {
-			// The boot's after-boot work has completed. Refresh the package snapshot without extending the start job.
+		opt.Progress = s.progressFn(j)
+		res, err := startWithSession(ctx, b, i, opt)
+		if err == nil && res != nil && (res.Game == nil || !res.Game.Interrupted) {
+			// An interrupted game launch may have lost this boot's identity.
+			// Refresh only after setup is complete on the intended guest.
 			s.saveProxyPackagesAsync(b, i, packagesWait)
+			s.refreshApps(i)
 		}
 		return res, err
 	})
@@ -426,6 +391,9 @@ func (s *server) handleRestoreBridge(w http.ResponseWriter, r *http.Request) {
 	}))
 }
 
+// stopGrace is how long 关机 can be taken back; the page draws its countdown for the same three seconds (app.css .drain).
+var stopGrace = 3 * time.Second // shortened by tests
+
 func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 	i, ok := pathIndex(w, r)
 	if !ok {
@@ -434,22 +402,40 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Force        bool `json:"force"`
 		CancelCreate bool `json:"cancel_create"`
+		Grace        bool `json:"grace"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
+	s.respondJob(w)(s.stopInstanceJob(i, body.Force, body.CancelCreate, body.Grace))
+}
+
+// stopInstanceJob is the stop job of instance i.
+func (s *server) stopInstanceJob(i int, force, cancelCreate, grace bool) (jobView, error) {
 	if runtime.GOOS == "windows" {
 		if err := s.mgr.CheckBridgeRestart(i); err != nil {
-			writeError(w, err)
-			return
+			return jobView{}, err
 		}
 	}
-	s.respondJob(w)(s.startJob(kindStop, i, func(ctx context.Context, j *job, b backend) (any, error) {
-		opt := emu.StopOptions{Force: body.Force, CancelCreate: body.CancelCreate}
+	var first *jobProgress
+	if grace {
+		first = &jobProgress{Step: "grace", Message: fmt.Sprintf("实例 %d 将在 %d 秒后关机", i, int(stopGrace.Seconds())), Total: progressTotal}
+	}
+	return s.startJobAt(kindStop, i, first, func(ctx context.Context, j *job, b backend) (any, error) {
+		if first != nil {
+			// 关机 in the page can be taken back for a moment, by canceling this job. The wait is here, not in the page:
+			// closing the window right after the click must not lose the shutdown.
+			select {
+			case <-ctx.Done():
+				return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
+			case <-time.After(stopGrace):
+			}
+		}
+		opt := emu.StopOptions{Force: force, CancelCreate: cancelCreate}
 		prepare := func() {
 			s.stopStarts(ctx, j, i)
 			s.setProgress(j, jobProgress{Step: "stop", Message: fmt.Sprintf("实例 %d 正在关机", i), Total: progressTotal})
-			if !body.Force {
+			if !force {
 				// Android is still reachable here. A short snapshot attempt must never hold up normal shutdown.
 				s.saveProxyPackages(ctx, b, i, packagesSaveWait)
 			}
@@ -468,7 +454,7 @@ func (s *server) handleStop(w http.ResponseWriter, r *http.Request) {
 		}
 		s.setProgress(j, jobProgress{Step: "done", Message: stopMessage(res), Done: progressTotal, Total: progressTotal})
 		return res, nil
-	}))
+	})
 }
 
 func stopMessage(res *emu.StopResult) string {
@@ -492,10 +478,24 @@ func (s *server) respondJob(w http.ResponseWriter) func(jobView, error) {
 // homepageURL is the project page the title bar opens in the default browser.
 const homepageURL = "https://github.com/ModAVD/ModAVD"
 
+// moduleSourceURL is where the source of the remote access module is. There is nothing to download: users build it themselves.
+const moduleSourceURL = "https://github.com/ModAVD/ModAVDRemote"
+
+// windowsFeatures is the program behind 「启用或关闭 Windows 功能」, in the folder of Windows itself.
+func windowsFeatures() string {
+	return filepath.Join(os.Getenv("SystemRoot"), "System32", "OptionalFeatures.exe")
+}
+
 func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	platform := root.CurrentPlatform()
-	if !platform.Windows() && platform.MirrorOS != "macos" {
-		writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持打开目录"))
+	homepage := platform.HomepageSupported()
+	// macOS can open folders only. On Linux the same desktop helper handles both.
+	if !homepage && platform.MirrorOS != "macos" {
+		message := "当前平台暂不支持打开目录"
+		if platform.Linux() {
+			message = "在 Linux 上打开目录或主页需要桌面环境和 xdg-open"
+		}
+		writeError(w, errs.New(errs.Unsupported, message))
 		return
 	}
 	var body struct {
@@ -508,14 +508,54 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	}
 	var dir string
 	switch body.What {
-	case "homepage":
-		// a fixed address, never one the page names; only Windows has a default-browser opener wired up
-		if !platform.Windows() {
-			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持在浏览器里打开主页"))
+	case "homepage", "uncertified":
+		// a fixed address, never one the page names
+		url := homepageURL
+		if body.What == "uncertified" {
+			url = emu.PlayStoreUncertifiedURL // where a GSF ID is registered
+		}
+		if !homepage {
+			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持在浏览器里打开网页"))
 			return
 		}
-		if err := s.openPath(homepageURL); err != nil {
-			writeError(w, errs.Wrap(errs.Internal, err, "在默认浏览器里打开 "+homepageURL+" 失败: "+err.Error()))
+		if err := s.openPath(url); err != nil {
+			writeError(w, errs.Wrap(errs.Internal, err, "在默认浏览器里打开 "+url+" 失败: "+err.Error()))
+			return
+		}
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
+	case "windows-features":
+		// 组件 leads here while hardware virtualization is off; a fixed program of Windows, which asks for the rights itself
+		if !platform.Windows() {
+			writeError(w, errs.New(errs.Unsupported, "只有 Windows 有「启用或关闭 Windows 功能」"))
+			return
+		}
+		if err := s.openPath(windowsFeatures()); err != nil {
+			writeError(w, errs.Wrap(errs.Internal, err, "打开「启用或关闭 Windows 功能」失败: "+err.Error()))
+			return
+		}
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
+	case "module-source":
+		// for the remote access module, which runs on Windows only
+		if !platform.Windows() {
+			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持远程访问模块"))
+			return
+		}
+		if err := s.openPath(moduleSourceURL); err != nil {
+			writeError(w, errs.Wrap(errs.Internal, err, "在默认浏览器里打开 "+moduleSourceURL+" 失败: "+err.Error()))
+			return
+		}
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
+	case "firewall":
+		// for a phone that cannot reach this computer (手机访问)
+		if !platform.Windows() {
+			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持打开防火墙设置"))
+			return
+		}
+		if err := s.firewall(); err != nil {
+			writeError(w, errs.Wrap(errs.Internal, err, "打开 Windows 防火墙设置失败: "+err.Error()))
 			return
 		}
 		writeJSON(w, http.StatusOK, struct{}{})
@@ -543,6 +583,22 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 			writeError(w, errs.Newf(errs.NotFound, "实例 %d 的文件夹不存在: %s", *body.Index, dir))
 			return
 		}
+	case "pictures":
+		// where a screenshot was saved (zoom.go)
+		d, why := s.picturesDir()
+		if d == "" {
+			writeError(w, noPictures(why))
+			return
+		}
+		dir = d
+	case "downloads":
+		// where the window saves what the page exports (a key mapping, a macro)
+		d, why := s.downloadsDir()
+		if d == "" {
+			writeError(w, errs.New(errs.NotFound, "找不到「下载」文件夹: "+why))
+			return
+		}
+		dir = d
 	case "collect-info":
 		// only the folder of a problem package this manager made: the page names the job, never a path
 		zip, err := s.collectZip(body.Job)
@@ -552,13 +608,15 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		dir = filepath.Dir(zip)
 	default:
-		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、collect-info 或 homepage（给的是 %q）", body.What))
+		writeError(w, errs.Newf(errs.InvalidArgument, "what 只能是 root、logs、instance、pictures、downloads、collect-info、homepage、uncertified、windows-features、firewall 或 module-source（给的是 %q）", body.What))
 		return
 	}
 	if err := s.openPath(dir); err != nil {
 		message := "在资源管理器里打开 "
 		if platform.MirrorOS == "macos" {
 			message = "在 Finder 里打开 "
+		} else if platform.Linux() {
+			message = "在文件管理器里打开 "
 		}
 		writeError(w, errs.Wrap(errs.Internal, err, message+dir+" 失败: "+err.Error()))
 		return
@@ -897,4 +955,29 @@ func (s *server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+// A CLI-backed job must use play. Passing Game to an older Start adapter
+// would silently turn it into a plain start --launch.
+func startWithSession(ctx context.Context, b backend, i int, opt emu.StartOptions) (*emu.StartResult, error) {
+	if cli, ok := b.(interface {
+		runCLIJSON(context.Context, []string, func(emu.Progress), any) error
+	}); ok && opt.Game {
+		if opt.Launch == nil || !opt.Window || opt.Headless {
+			return nil, errs.New(errs.InvalidArgument, "游戏会话需要带窗口启动并指定应用")
+		}
+		args := []string{"play", strconv.Itoa(i), emu.FormatAppTarget(*opt.Launch)}
+		if opt.WaitGame {
+			args = append(args, "--wait")
+		}
+		if opt.Timeout > 0 {
+			args = append(args, "--timeout="+strconv.Itoa(int((opt.Timeout-1)/time.Second)+1))
+		}
+		var result emu.StartResult
+		if err := cli.runCLIJSON(ctx, args, opt.Progress, &result); err != nil {
+			return nil, err
+		}
+		return &result, nil
+	}
+	return b.Start(ctx, i, opt)
 }

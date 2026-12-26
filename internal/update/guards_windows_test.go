@@ -372,7 +372,7 @@ func TestCheckMinUpdaterPreservesAvailable(t *testing.T) {
 		}
 		st, err := f.updater(r).Check(t.Context())
 		if err != nil || !st.UpdateAvailable || st.UpdaterUpgradeRequired != tc.blocked ||
-			st.RequiredUpdater != tc.min || strings.Contains(st.Message, "须先升级") != tc.blocked || f.requests.Load() != 1 {
+			st.RequiredUpdater != tc.min || strings.Contains(st.Message, "须先升级") != tc.blocked || f.requests.Load() != 2 { // MirrorChyan, then GitHub
 			t.Fatalf("check min %q: %+v %v", tc.min, st, err)
 		}
 	}
@@ -468,7 +468,7 @@ func TestMinUpdaterCustomSDKRootSuppressesAdvice(t *testing.T) {
 	st, err := u.Check(t.Context())
 	if err != nil || st.Updatable || !st.UpdateAvailable || st.CurrentVersion != "v0.36.0" ||
 		st.RequiredUpdater != "v0.37.0" || !st.NextOnly || !strings.Contains(st.NotUpdatableReason, "sdkRoot") ||
-		st.UpdaterUpgradeRequired || st.Advice != "" || strings.Contains(st.Message, "须先升级") || f.requests.Load() != 1 {
+		st.UpdaterUpgradeRequired || st.Advice != "" || strings.Contains(st.Message, "须先升级") || f.requests.Load() != 2 { // MirrorChyan, then GitHub
 		t.Fatalf("custom SDK root check: %+v %v", st, err)
 	}
 	st.UpdaterUpgradeRequired, st.Advice = true, "stale overlay advice"

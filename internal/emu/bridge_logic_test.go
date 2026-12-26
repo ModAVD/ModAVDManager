@@ -1,4 +1,4 @@
-// 合并自：bridge_backing_test.go、bridge_guest_test.go、bridge_next_lists_test.go、bridge_sh_test.go、kernelsu_next_bridge_test.go
+// 合并自：bridge_backing_test.go、bridge_guest_test.go、bridge_next_lists_test.go、bridge_sh_test.go、kernelsu_next_bridge_test.go、bridge_manifest_test.go
 
 package emu
 
@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -15,12 +16,14 @@ import (
 	"modavd/internal/avd"
 	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/nextbridge"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
+	"modavd/internal/kernelsu"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 	"os"
@@ -116,7 +119,7 @@ func TestStartBridgeUsesInstanceSnapshot(t *testing.T) {
 		{"unknown engine", `{"instances":{"3":{"engine":"future"}}}`, "{}", false},
 		{"unreadable at discovery", "{", "{}", false},
 		{"classic opt-out", classicOff, "{}", false},
-		{"classic default", "{}", classicOff, !root.CurrentPlatform().Linux()},
+		{"classic default", "{}", classicOff, root.CurrentPlatform().SDKEngine() == root.ClassicEngineName},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			write(r.MetadataPath(), tc.before)
@@ -165,6 +168,13 @@ func TestNextBridgeLaunchArgs(t *testing.T) {
 	play := &avd.Instance{Engine: engine.Next, Name: "mas_3", Config: avd.NewIni()}
 	play.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
 	base, err := hostlaunch.NextArgs(play.Name, 20030, 6144, hostlaunch.ArgsOptions{GPUMode: "host", NextPlay: true, NextRamdisk: "rd.img"})
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		if errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("unexpected Mac ramdisk result: %v, %v", base, err)
+		}
+		// Continue exercising insertion with a module-capable launcher fixture.
+		base, err = []string{"-avd", play.Name, "-ramdisk", "rd.img"}, nil
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,7 +719,7 @@ func TestNextBridgeModule(t *testing.T) {
 	pair := syntheticNextBridge(t)
 	alias := []byte("alias")
 	r := linkerAliasRecord{OrigSHA256: guestpatch.SHA256Hex([]byte("stock")), FixSHA256: guestpatch.SHA256Hex(alias)}
-	libs := nextLibraryPlan(guestpatch.Options{NDKTable: true})
+	libs := nextLibraryPlan()
 	for i := range libs {
 		lib := &libs[i]
 		lib.data = []byte("fixture " + lib.Source.Name)
@@ -754,7 +764,7 @@ func TestNextBridgeModule(t *testing.T) {
 	probe := func(files map[string][]byte) string {
 		var out strings.Builder
 		out.Write(files["module.prop"])
-		for _, name := range strings.Fields("linker64.alias vulkan.ranchu.so libndk_translation.so " + nextServiceFiles) {
+		for _, name := range strings.Fields("linker64.alias vulkan.ranchu.so libndk_translation.so " + nextSEPolicyFile + " " + nextServiceFiles) {
 			if data, ok := files[name]; ok {
 				out.WriteString(guestpatch.SHA256Hex(data) + "  " + name + "\n")
 			}
@@ -776,7 +786,7 @@ func TestNextBridgeModule(t *testing.T) {
 			out += nextPendingMarker + "\n" + pending
 		}
 		s, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result { return adb.Result{Out: out} }})
-		if err != nil || s.nextBootMatches(r, libs, nextBridgeTestPayload(t, want), want, func() bool { return true }) != ok {
+		if err != nil || s.nextBootMatches(r, libs, nextBridgeTestPayload(t, want), want, func() bool { return true }, true) != ok {
 			t.Fatalf("unexpected match for bridge=%t, want=%t: %v", want != nil, ok, err)
 		}
 	}
@@ -794,9 +804,9 @@ func TestNextBridgeModule(t *testing.T) {
 	previous := strings.Replace(on, guestpatch.SHA256Hex([]byte(post)), guestpatch.SHA256Hex([]byte("previous hook")), 1)
 	check(previous, "", pair, false)
 	check(previous, on, pair, true)
-	oldV9 := strings.Replace(on, "version=11\nversionCode=11", "version=9\nversionCode=9", 1)
+	oldV9 := strings.Replace(on, fmt.Sprintf("version=%d\nversionCode=%d", nextModuleVersion, nextModuleVersion), "version=9\nversionCode=9", 1)
 	check(oldV9, "", pair, false)
-	for _, name := range []string{"module.prop", "post-fs-data.sh", "boot-completed.sh", nextShimPath, nextGatePath, "vulkan.ranchu.so", "libndk_translation.so"} {
+	for _, name := range []string{"module.prop", "post-fs-data.sh", "boot-completed.sh", nextSEPolicyFile, nextShimPath, nextGatePath, "vulkan.ranchu.so"} {
 		broken := strings.Replace(on, guestpatch.SHA256Hex(full[name])+"  "+name, "stale  "+name, 1)
 		check(broken, "", pair, false)
 		check(on, broken, pair, false)
@@ -848,7 +858,7 @@ func TestNextBridgeProbe(t *testing.T) {
 	out := "installed\n" + runNextBridgeSH(t, dir, probe)
 	s, err := readNextModule(guestIO{shell: func(string, time.Duration) adb.Result { return adb.Result{Out: out} }})
 	if err != nil || s.pending == nil || s.bridgeFiles == nil || len(s.bridgeFiles) != 0 ||
-		!s.nextBootMatches(r, nil, nextBridgeTestPayload(t, pair), pair, func() bool { return true }) {
+		!s.nextBootMatches(r, nil, nextBridgeTestPayload(t, pair), pair, func() bool { return true }, true) {
 		t.Fatalf("mixed pending/active bytes: %v: %s", err, out)
 	}
 }
@@ -1018,6 +1028,9 @@ fixture_prop() {
 		dropped  = "unstage\n"
 		rollback = "rollback\n" + dropped
 	)
+	// Every scenario has a private directory and shell. Bound the number of
+	// simultaneous shell process trees even on high-core development machines.
+	slots := make(chan struct{}, 4)
 	for _, tc := range []struct{ name, events string }{
 		{"forward", selected}, {"absent", ""}, {"partial", ""}, {"late", ""}, {"other_entry", ""},
 		{"failed_boot", ""}, {"bad_runner", ""}, {"changed_image", ""}, {"wrong_gate", ""}, {"extra", ""},
@@ -1033,6 +1046,10 @@ fixture_prop() {
 		{"write_error", selected + "libndk_translation.so\n" + rollback}, {"restore_error", selected + "libndk_translation.so\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+
 			dir := t.TempDir()
 			entry := "libndk_translation.so"
 			files := map[string][]byte{
@@ -1061,7 +1078,7 @@ fixture_prop() {
 			case "extra":
 				files["mod/bridge/.unexpected"] = nil
 			case "nested":
-				files["self.mounts"] = append(mounts, []byte("2 1 0:3 / ./lib/libndk_translation.so ro\n")...)
+				files["self.mounts"] = slices.Concat(mounts, []byte("2 1 0:3 / ./lib/libndk_translation.so ro\n"))
 			}
 			files["entry"] = []byte(entry + "\n")
 			for name, data := range files {
@@ -1113,5 +1130,73 @@ func TestNextBridgeServicePlanFailsClosed(t *testing.T) {
 	plain.sums["boot-completed.sh"] = "stale"
 	if _, err := plain.withBridge(); err == nil {
 		t.Fatal("accepted a service hook with a stale hash")
+	}
+}
+
+// ==================== bridge_manifest_test.go ====================
+func nextBridgeFixtureBytes(name string) []byte { return []byte("fixture " + name) }
+
+func fixtureNextBridgeProfile() kernelsu.Profile {
+	var p kernelsu.Profile
+	for _, name := range []string{nextShimName, nextGateName} {
+		data := nextBridgeFixtureBytes(name)
+		p.Files = append(p.Files, kernelsu.File{Name: name, Size: int64(len(data)), SHA256: guestpatch.SHA256Hex(data)})
+	}
+	return p
+}
+
+func writeBridgeComponentFixture(t *testing.T, r *root.Root, install bool) {
+	t.Helper()
+	p := fixtureNextBridgeProfile()
+	dir := filepath.Join("sdk", "emulator", root.NextEngineDir, "bridge-next")
+	files := map[string]root.ComponentManifestFile{}
+	// A similarly named classic shim is intentionally present under a different package path.
+	files["sdk/emulator/resources/modavd/"+nextShimName] = root.ComponentManifestFile{
+		Size: 1, SHA256: guestpatch.SHA256Hex([]byte("C")),
+	}
+	for _, f := range p.Files {
+		files[filepath.ToSlash(filepath.Join(dir, f.Name))] = root.ComponentManifestFile{Size: f.Size, SHA256: f.SHA256}
+		if install {
+			putNextBridgeFixture(t, r.EngineEmulatorDir(), filepath.Join("bridge-next", f.Name), nextBridgeFixtureBytes(f.Name))
+		}
+	}
+	// Lower-case keys are the on-disk contract, not Go field names.
+	metadata := make(map[string]any)
+	for name, f := range files {
+		metadata[name] = map[string]any{"size": f.Size, "sha256": f.SHA256}
+	}
+	raw, err := json.Marshal(map[string]any{"components": map[string]any{"bridge": map[string]any{"version": "1.0.0", "files": metadata}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.ManifestPath(), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNextBridgeProfileFromManifest(t *testing.T) {
+	r := &root.Root{Dir: t.TempDir()}
+	if _, err := ksu.NextBridgeProfile(r); err == nil {
+		t.Fatal("missing component manifest accepted")
+	}
+	writeBridgeComponentFixture(t, r, true)
+	m := &Manager{Root: r}
+	if b, err := m.nextBridgePair(); err != nil || b == nil || !b.valid() {
+		t.Fatalf("valid package was refused: %v", err)
+	}
+	dir := filepath.Join(r.EngineEmulatorDir(), "bridge-next")
+	data := nextBridgeFixtureBytes(nextGateName)
+	data[0] ^= 1
+	putNextBridgeFixture(t, dir, nextGateName, data)
+	if b, err := m.nextBridgePair(); b != nil || err == nil {
+		t.Fatal("same-size altered library was accepted")
+	}
+	putNextBridgeFixture(t, dir, nextGateName, nextBridgeFixtureBytes(nextGateName))
+	if err := os.WriteFile(r.ManifestPath(), []byte(`{"components":{"bridge":{"version":"1.0.0","files":{"sdk/emulator/resources/modavd/libmodavd_bridge.so":{"size":1,"sha256":"`+
+		guestpatch.SHA256Hex([]byte("C"))+`"}}}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := m.nextBridgePair(); b != nil || err == nil || m.nextBridgeID() != "" || m.nextListsProbe() != "" {
+		t.Fatal("Classic declaration admitted a Next pair or generated a probe")
 	}
 }

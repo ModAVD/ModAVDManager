@@ -14,7 +14,14 @@ import (
 // classic engine, lavapipe on the new one): the picture is right, but the title screen alone takes 6.6 cores. Record
 // it and say so instead of putting up with it silently. mode is the render setting this boot runs with (config.ini
 // hw.gpu.mode, "" where none is recorded): a boot that chose software itself is not told to update its driver.
-func (m Service) RendererState(ctx context.Context, i int, mode string) (renderer string, software, ok bool) {
+func (m Service) RendererState(ctx context.Context, inst *avd.Instance, mode string) (renderer string, software, ok bool) {
+	if avd.DeviceNamesSupported(inst.Engine.Runtime().Process) {
+		names := inst.DeviceNames()
+		if names.GLVendor != nil || names.GLRenderer != nil {
+			return "", false, false
+		}
+	}
+	i := inst.Index
 	res := m.Shell(ctx, i, "dumpsys SurfaceFlinger | grep GLES", 0)
 	if res.Code == 0 {
 		renderer = glesRenderer(res.Out)
@@ -74,7 +81,7 @@ func (m Service) RecheckRenderer(ctx context.Context, inst *avd.Instance) {
 			return
 		}
 	}
-	renderer, software, ok := m.RendererState(ctx, i, mode)
+	renderer, software, ok := m.RendererState(ctx, inst, mode)
 	if !ok {
 		return
 	}

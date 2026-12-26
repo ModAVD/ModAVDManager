@@ -58,6 +58,10 @@ func (s *Service) SetupDownloadDisk(ctx context.Context, i int, settings instset
 		res := s.Shell(ctx, i, "su 0 sh "+remote+" off", downloadDiskTimeout)
 		notes := DownloadDiskNotes(res.Out)
 		if res.Code != 0 {
+			// No word from the script: adb's own says why, a timeout for one (the script goes on in the guest).
+			if why := strings.TrimSpace(res.Out); notes == "" && why != "" {
+				notes = "（" + contract.Tail(why, 200) + "）"
+			}
 			s.log().Warnf("实例 %d 下载盘: 按 %s 关闭没做完%s", i, settings.Origin(instsettings.KeyDownloadDisk), notes)
 		} else {
 			s.log().Infof("实例 %d 下载盘: 已按 %s 关闭%s", i, settings.Origin(instsettings.KeyDownloadDisk), notes)
@@ -101,8 +105,10 @@ func DownloadDiskState(state string) string {
 		return "下载目录已在下载盘上"
 	case state == "nothing done yet":
 		return "游戏开着，等它退出后再挂"
-	case strings.HasPrefix(state, "a download is under way"):
-		return "有一轮下载是在普通目录里开始的，等它下完再挂"
+	case state == "cannot adopt the plain download":
+		return "没能把已有的下载进度带到下载盘上，保留普通目录和下载盘"
+	case state == "the old disk is still busy, downloads stay in the plain folder":
+		return "旧下载盘还没卸掉，先在普通目录里下载"
 	case strings.HasPrefix(state, "less than 2 GB free"):
 		return "数据盘剩余不到 2 GB，没挂"
 	case strings.HasPrefix(state, "the disk failed 3 times"):

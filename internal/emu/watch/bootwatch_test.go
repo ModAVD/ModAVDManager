@@ -40,7 +40,7 @@ func TestStartBootWatchMode(t *testing.T) {
 			warning := "开机守护没起来"
 			if kind == engine.Next && root.CurrentPlatform().Windows() {
 				want = append(want, OverlayOnlyArg)
-				warning = "遮罩恢复守护没起来"
+				warning = "也不记录电脑的 CPU 和内存占用"
 			}
 			if !slices.Equal(args, want) {
 				t.Errorf("watch args = %q, want %q", args, want)

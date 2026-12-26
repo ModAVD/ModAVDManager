@@ -9,11 +9,17 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/appicons"
 	"modavd/internal/avd"
 	"modavd/internal/diagnostics"
+	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/instancearchive"
 	"modavd/internal/emu/provision"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/pagestate"
 	"modavd/internal/root"
 )
 
@@ -93,6 +99,12 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 			return nil, errs.WithDetails(errs.Newf(errs.Busy, "无法确认实例 %d 的模拟器运行锁已释放，暂不能删除", i), map[string]string{errs.Reason: "run_lock"})
 		}
 	}
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		if err := emuboot.NextVacantUnderStop(m.Root, i); err != nil {
+			unlock()
+			return nil, err
+		}
+	}
 	// qemu is off; a window program it left behind is ended here, by its recorded PID only.
 	m.settleWindowProgram(i, host.Process{}, 2*time.Second, nil)
 	if len(leftovers) > 0 {
@@ -100,6 +112,10 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 			strings.Join(leftovers, "、"))
 	}
 	if err := m.prepareDiagnosticDelete(ctx, i); err != nil {
+		unlock()
+		return nil, err
+	}
+	if err := instancearchive.ClearInterrupted(avd.Dir(m.Root, i)); err != nil {
 		unlock()
 		return nil, err
 	}
@@ -113,7 +129,15 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		return nil, errs.Newf(errs.Internal, "ModAVD 实例 %d 没有删干净，还剩：%s", i, strings.Join(left, "、")).
 			WithAdvice(fmt.Sprintf("关掉占用这些文件的程序后再运行一次 modavd delete %d --yes，会接着删", i))
 	}
-	_ = cleanupDataEncryptionImageIfUnused(m.Root)
+	_ = hostlaunch.CleanupDataEncryptionImageIfUnused(m.Root)
+	if err := appicons.Remove(m.Root, i); err != nil {
+		// A cache: a list left behind is not shown for another instance of this index (appicons.Owner).
+		m.Log.Infof("实例 %d 的应用图标缓存没删掉: %v", i, err)
+	}
+	// the next instance made gets this number: it must not come with the deleted one's card size, place and apps
+	if err := pagestate.Forget(m.Root.Dir, i); err != nil {
+		m.Log.Warnf("删掉实例 %d 的卡片大小和顺序失败: %v", i, err)
+	}
 	// Clear the task state while its lock still excludes another start.
 	m.clearBridgeBoot(i)
 	// The lock files can only go once nobody holds them (an open file cannot be deleted).
@@ -206,7 +230,11 @@ func (m *Manager) removeInstanceFile(i int, path string) {
 	}
 	// Linux permits unlinking an open lock, splitting a waiting writer and a new
 	// caller onto two inodes. Keep these fixed per-index lock files for reuse.
-	if root.CurrentPlatform().Linux() && strings.HasSuffix(path, ".lock") {
+	// Apple Silicon uses flock too: its queued create may own the create lock
+	// before Delete's cleanup runs, so keep that fixed lock identity as well.
+	p := root.CurrentPlatform()
+	if strings.HasSuffix(path, ".lock") &&
+		(p.Linux() || p.AppleSilicon() && filepath.Base(path) == m.instanceAuxPrefix(i)+"create.lock") {
 		return
 	}
 	os.Remove(path)

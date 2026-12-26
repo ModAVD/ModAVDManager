@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -319,6 +321,34 @@ func TestSourceReadyPlayer(t *testing.T) {
 	}
 	if sourceReadyPlayer(nil, gamesource.Source{Kind: "mumu"}) {
 		t.Error("no players: ready")
+	}
+}
+
+func TestManualEstimateDoesNotRediscoverInstallations(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "shell"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(root, "shell", "MuMuManager.exe")
+	if err := os.WriteFile(exe, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	manual, err := gamesource.FromFolder(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An unavailable manual source stays unavailable even when other installations exist.
+	if err := os.Remove(exe); err != nil {
+		t.Fatal(err)
+	}
+	setTestVar(t, &listExternalSources, func(context.Context) ([]gamesource.Player, error) {
+		t.Fatal("scanned automatic sources during a manual estimate")
+		return nil, nil
+	})
+	s := gamesource.Source{Kind: "mumu", Install: manual.ID(), Manual: manual}
+	games := []ImportEstimateGame{{ImportApp: ImportApp{Package: "example.game"}}}
+	if _, err := (&Service{}).estimateExternal(t.Context(), s, games); errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("unavailable source: %v", err)
 	}
 }
 

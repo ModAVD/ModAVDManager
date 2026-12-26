@@ -28,10 +28,14 @@ type importDevice struct {
 	serial   string
 	bootID   string
 	identity suIdentity
+	direct   bool                                                      // require explicit checks of the public storage layout for unknown ADB sources
 	exec     func(ctx context.Context, args ...string) (string, error) // replaces adb in tests
 	// fresh: this import made the connection to serial. One that was already on the script adb server belongs to
 	// whoever made it and is not ours to drop.
 	fresh bool
+	// unauthorized: the device asks its user whether to allow debugging. The server keeps the transport meanwhile.
+	unauthorized bool
+	release      func() // share the transport across overlapping direct requests
 }
 
 func (d importDevice) command(ctx context.Context, args ...string) *exec.Cmd {
@@ -125,7 +129,7 @@ func (m *Service) connectImportDevice(ctx context.Context, port int) (importDevi
 		return d, err
 	}
 	d.serial = serial
-	d.fresh = connectIsNew(msg)
+	d.fresh, d.unauthorized = connectIsNew(msg), connectUnauthorized(msg)
 	id, err := d.shell(ctx, "cat /proc/sys/kernel/random/boot_id")
 	if err != nil {
 		return d, errs.Newf(errs.NotReady, "连不上 %s：%s", serial, strings.TrimSpace(msg)+" "+err.Error())
@@ -151,10 +155,19 @@ func connectIsNew(reply string) bool {
 	return strings.HasPrefix(strings.TrimSpace(reply), "connected to ")
 }
 
+// connectUnauthorized: the transport was made, but the device has yet to accept this computer's key.
+func connectUnauthorized(reply string) bool {
+	return strings.HasPrefix(strings.TrimSpace(reply), "failed to authenticate to ")
+}
+
 // disconnect drops the transport this import created from the script adb server, which every script on the machine
 // shares; a connection that was there already is left alone. Failing only leaves the connection where it was, so it
 // is logged.
 func (d importDevice) disconnect() {
+	if d.release != nil {
+		d.release()
+		return
+	}
 	if d.serial == "" || !d.fresh {
 		return
 	}
@@ -183,6 +196,12 @@ func (m *Service) gameSourceConnected(ctx context.Context, source gamesource.Sou
 // when it is off (browsing and the import do); without it, one that is off is refused, never started. A failure
 // drops the connection it made.
 func (m *Service) gameSourceStarting(ctx context.Context, source gamesource.Source, target int, start bool) (_ importDevice, failure error) {
+	if source.Kind == "adb" {
+		if !source.DirectADB() {
+			return importDevice{}, errs.New(errs.InvalidArgument, "请重新连接 ADB 设备")
+		}
+		return m.directDevice(ctx, source.Index, source.Install)
+	}
 	// A ModAVD instance of this root uses the root's own port; selecting it
 	// starts it when it is off, like a vendor emulator. target is the instance the
 	// import would go into (noImportTarget: none); only a local source looks at it.
@@ -337,6 +356,9 @@ func (m *Service) SourcePackages(ctx context.Context, source gamesource.Source) 
 	if err != nil {
 		return nil, err
 	}
+	if d.direct {
+		defer d.disconnect()
+	}
 	return packageList(ctx, d, "-3")
 }
 
@@ -365,6 +387,11 @@ func listResourceDir(ctx context.Context, d importDevice, base, rel string) ([]R
 			return nil, errs.New(errs.InvalidArgument, "请选择包内的资源路径")
 		}
 		dir = path.Join(base, rel)
+	}
+	if d.direct && rel == "" {
+		if err := checkPublicFolder(ctx, d, base); err != nil {
+			return nil, err
+		}
 	}
 	// Only offer ordinary files and directories under the resolved public path.
 	// find -printf isn't available on Android 9. An empty NUL record separates
@@ -398,12 +425,23 @@ func (m *Service) SourceFiles(ctx context.Context, source gamesource.Source, pkg
 	if err != nil {
 		return nil, err
 	}
+	if d.direct {
+		defer d.disconnect()
+	}
 	pkgs, err := packageList(ctx, d, "-3")
 	if err != nil {
 		return nil, err
 	}
 	if !slices.Contains(pkgs, pkg) {
 		return nil, errs.New(errs.InvalidArgument, "请选择第三方应用")
+	}
+	if d.direct && rel == "" {
+		if _, err := sourceAPKs(ctx, d, pkg); err != nil {
+			return nil, err
+		}
+		if err := checkPublicFolder(ctx, d, "obb/"+pkg); err != nil {
+			return nil, err
+		}
 	}
 	return listResourceDir(ctx, d, "data/"+pkg, rel)
 }

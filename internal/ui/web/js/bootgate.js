@@ -1,14 +1,13 @@
 // The one boot gate of an instance, by its engine: whether 开机 may be sent, and where a blocked one leads.
 // CheckResult.ready is a root summary. Use CheckResult.engine_checks to avoid blocking one engine on the other's
 // components or allowing a boot on an unready engine. This is a module of its
-// own because the card, the list row, the retry after a failed boot and the viewer all use it (cards.js imports
-// viewer.js, so the viewer cannot import cards.js).
+// own because the card, the list row and the retry after a failed boot all use it.
 //
 // It reads the state and the texts only. What a blocked boot opens (a panel, a dialog, a toast) is wired in by
 // app.js through setBootGateOpeners, so importing this module never pulls panels.js or diagnostics.js into a
 // module graph (scripts/test_create_cancel.mjs loads cards.js with those modules as small stand-ins).
 
-import { t } from './i18n.js';
+import { T } from './copy.js';
 import { S, previewEngines, rootBlocked } from './store.js';
 
 let openers = {};
@@ -41,11 +40,15 @@ export function bootGateHint(gate) {
   if (!gate) return '';
   const missing = gate.missing || [];
   if (missing.length && S.list?.manual_sdk_advice) return S.list.manual_sdk_advice;
-  if (classicImageGone(gate)) return t('安卓 14 镜像缺失，已不再提供下载');
-  if (gate.kind !== 'next' || !missing.length) return t('这个目录现在还不能开机，先在顶栏「组件」里处理');
-  return missing.includes('emulator')
-    ? t('新引擎不完整：请重新安装或更新 ModAVD 整包')
-    : t('新引擎的组件不全：点这里下载');
+  if (classicImageGone(gate)) return T.gate.image;
+  if (gate.kind === 'next' && missing.includes('emulator')) return T.gate.engine;
+  return bootGateFetch(gate) ? T.gate.get : T.gate.any;
+}
+
+// bootGateFetch: what is missing can be downloaded here, so the button may say 下载组件.
+export function bootGateFetch(gate) {
+  const missing = gate.missing || [];
+  return missing.length > 0 && !S.list?.manual_sdk_advice && !classicImageGone(gate) && !missing.includes('emulator');
 }
 
 // openBootGate is where a blocked boot leads, by engine: the classic 组件 page (its reasons are the check's),
@@ -56,9 +59,9 @@ export function openBootGate(inst) {
   if (!gate) return false;
   const missing = gate.missing || [];
   if (missing.length && S.list?.manual_sdk_advice) {
-    openers.toast?.({ tone: 'err', title: t('新引擎不完整'), text: S.list.manual_sdk_advice });
+    openers.toast?.({ tone: 'err', title: T.gate.engineT, text: S.list.manual_sdk_advice });
   } else if (classicImageGone(gate) || gate.kind !== 'next' || !missing.length) openers.openComponents?.();
-  else if (missing.includes('emulator')) openers.toast?.({ tone: 'err', title: t('新引擎不完整'), text: t('新引擎不完整，或者不是这一版自带的：请重新安装或更新 ModAVD 整包，不能只下载组件。') });
+  else if (missing.includes('emulator')) openers.toast?.({ tone: 'err', title: T.gate.engineT, text: T.gate.engineX });
   else openers.openComponentFetch?.({ engine: 'next' });
   return true;
 }

@@ -125,6 +125,21 @@ func TestVkParseProperties(t *testing.T) {
 	}
 }
 
+func TestVkParseHeaps(t *testing.T) {
+	b := make([]byte, vkMemoryPropertiesBytes)
+	binary.LittleEndian.PutUint32(b[260:], 2)
+	binary.LittleEndian.PutUint64(b[264:], 34<<30)
+	binary.LittleEndian.PutUint64(b[280:], 68<<30)
+	binary.LittleEndian.PutUint32(b[288:], 3)
+	if got := vkParseHeaps(b); len(got) != 2 || got[0] != (VulkanHeap{Size: 34 << 30}) || got[1] != (VulkanHeap{Size: 68 << 30, DeviceLocal: true}) {
+		t.Fatalf("heaps = %+v", got)
+	}
+	binary.LittleEndian.PutUint32(b[260:], 99) // a broken driver must not read past the struct
+	if got := vkParseHeaps(b); len(got) != 16 {
+		t.Fatalf("%d heaps", len(got))
+	}
+}
+
 // hostHasVulkan: the probe tests below need a Vulkan driver with a device (the dev machine has an NVIDIA GPU; CI
 // runners have no GPU and vkCreateInstance fails). Only a well-formed "no driver / no device" answer counts as
 // absent; anything unparsable returns true so the test runs and reports it.

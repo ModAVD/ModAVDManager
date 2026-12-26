@@ -17,7 +17,7 @@ func TestProfileProbeOnDisk(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ksud"), []byte{}, 0700); err != nil {
 		t.Fatal(err)
 	}
-	body := strings.TrimSuffix(strings.TrimPrefix(stockProfileProbe, "su 0 sh -c '"), "'")
+	body := strings.TrimSuffix(strings.TrimPrefix(stockModuleProbe(profileSuffix), "su 0 sh -c '"), "'")
 	body = strings.ReplaceAll(body, "/data/adb/", "./")
 	run := func(want string, ok bool) {
 		t.Helper()

@@ -12,7 +12,7 @@
 //	  sdk\system-images\android-34\google_apis\x86_64\
 //	  avd\mas_<i>.ini, avd\mas_<i>.avd\config.ini
 //	  components\                      optional APKs installed into the guest (light launcher, host IME)
-//	  logs\  shader-cache\  guest-patches\
+//	  logs\  shader-cache\  guest-patches\  app-icons\
 //	  mas-avd.json                     metadata: components, per-instance options, ports, sdkRoot
 //	  tools\modavd.exe                 this program
 //
@@ -227,6 +227,7 @@ const (
 	LogsDir             = "logs"
 	ShaderCacheDir      = "shader-cache"
 	GuestPatchDir       = "guest-patches"
+	AppIconsDir         = "app-icons" // the apps of the instances, with their icons (package appicons); a cache
 	ManifestFile        = "modavd-manifest.json"
 	SystemImageDir      = `system-images\android-34\google_apis\x86_64`
 	MacOSSystemImageDir = "system-images/android-35/google_apis/arm64-v8a"
@@ -246,8 +247,11 @@ const EnvRoot = "MODAVD_ROOT"
 
 // Root is one ModAVD root. Dir is absolute and cleaned.
 type Root struct {
-	Dir     string
-	runtime *jsonord.Obj // immutable SDK/port keys only; metadata and instance state remain live
+	// Native workspace routing is process-local. Portable metadata cannot
+	// redirect or persist the program selected by the verified launcher.
+	workspaceID, coreID, coreDir string
+	Dir                          string
+	runtime                      *jsonord.Obj // immutable SDK/port keys only; metadata and instance state remain live
 }
 
 // Resolve picks the root: the --root flag when given, else env MODAVD_ROOT, else the directory this executable
@@ -339,24 +343,36 @@ func (r *Root) RuntimeSDK() string {
 	return r.SDK()
 }
 
+func (r *Root) WorkspaceID() string { return r.workspaceID }
+func (r *Root) CoreID() string      { return r.coreID }
+
+// CoreDir locates the emulator binaries and their resources. The SDK remains
+// the source of adb and system images even when the core is stored separately.
+func (r *Root) CoreDir() string {
+	if r.coreDir != "" {
+		return filepath.Join(r.coreDir, "emulator")
+	}
+	return filepath.Join(r.RuntimeSDK(), "emulator")
+}
+
 func (r *Root) EmulatorExe() string {
-	return filepath.Join(r.RuntimeSDK(), "emulator", CurrentPlatform().Emulator)
+	return filepath.Join(r.CoreDir(), CurrentPlatform().Emulator)
 }
 func (r *Root) AdbExe() string {
 	return filepath.Join(r.RuntimeSDK(), "platform-tools", CurrentPlatform().ADB)
 }
 func (r *Root) QemuHeadlessExe() string {
 	p := CurrentPlatform()
-	return filepath.Join(r.RuntimeSDK(), "emulator", "qemu", p.QemuDir, p.QEMUHeadless)
+	return filepath.Join(r.CoreDir(), "qemu", p.QemuDir, p.QEMUHeadless)
 }
 
-// QemuImgExe is the SDK's qemu-img (disk info / compact), errs.NotReady when it is not installed.
+// QemuImgExe is the core's qemu-img (disk info / compact), errs.NotReady when it is not installed.
 func (r *Root) QemuImgExe() (string, error) {
 	name := "qemu-img"
 	if CurrentPlatform().Windows() {
 		name += ".exe"
 	}
-	exe := filepath.Join(r.RuntimeSDK(), "emulator", name)
+	exe := filepath.Join(r.CoreDir(), name)
 	if fi, err := os.Stat(exe); err != nil || fi.IsDir() {
 		return exe, errs.Newf(errs.NotReady, "找不到 qemu-img: %s", exe).
 			WithAdvice("ModAVD 的模拟器组件不完整，请更新组件后再试")
@@ -369,6 +385,7 @@ func (r *Root) LogsDir() string        { return filepath.Join(r.Dir, LogsDir) }
 func (r *Root) ShaderCacheDir() string { return filepath.Join(r.Dir, ShaderCacheDir) }
 func (r *Root) GuestPatchDir() string  { return filepath.Join(r.Dir, GuestPatchDir) }
 func (r *Root) ComponentsDir() string  { return filepath.Join(r.Dir, ComponentsDir) }
+func (r *Root) AppIconsDir() string    { return filepath.Join(r.Dir, AppIconsDir) }
 func (r *Root) MetadataPath() string   { return filepath.Join(r.Dir, MetadataFile) }
 func (r *Root) ImeAPK() string         { return filepath.Join(r.ComponentsDir(), ImeAPKName) }
 func (r *Root) InstallerAPK() string   { return filepath.Join(r.ComponentsDir(), InstallerAPKName) }
@@ -477,12 +494,19 @@ func (r *Root) lockMetadata(ctx context.Context) (*fileLock, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	wait := metadataLockWait
+	wait, untilDeadline := metadataLockWait, false
 	if deadline, ok := ctx.Deadline(); ok {
-		wait = min(wait, time.Until(deadline))
+		if left := time.Until(deadline); left < wait {
+			wait, untilDeadline = left, true
+		}
 	}
 	path := r.MetadataPath() + ".lock"
 	l, ok, err := lockFile(path, wait)
+	if untilDeadline && !ok && err == nil {
+		// The caller's deadline ended the wait, but ctx's own timer may run a moment later than ours. Without this
+		// the caller would get Busy, naming a wait of metadataLockWait that never happened.
+		<-ctx.Done()
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		l.unlock()
 		return nil, ctxErr
@@ -766,6 +790,21 @@ func (r *Root) LockInstanceConfig(i int) (*InstanceLock, error) {
 	return &InstanceLock{l: l}, nil
 }
 
+// LockAppIcons serializes, between modavd processes and goroutines, every change of <root>\app-icons: a picture
+// is written before the list that names it, so whoever removes unnamed pictures must not run in between. The folder
+// must exist. errs.Busy when another holder keeps it for configLockWait; unlock is nil then.
+func (r *Root) LockAppIcons() (unlock func(), err error) {
+	path := filepath.Join(r.AppIconsDir(), ".lock")
+	l, ok, err := lockFile(path, configLockWait)
+	if err != nil {
+		return nil, errs.Wrap(errs.Internal, err, "应用图标的锁文件打不开: "+path)
+	}
+	if !ok {
+		return nil, errs.New(errs.Busy, "应用图标正被另一个 modavd 改写")
+	}
+	return l.unlock, nil
+}
+
 // AdbServerPort is mas-avd.json adbServerPort when valid (an integer 1024-65535, not 5037, not an instance port),
 // else DefaultAdbServerPort. Same rule as AUTO-MAS adb_server_port.
 func (r *Root) AdbServerPort() int {
@@ -782,11 +821,16 @@ func (r *Root) ScriptAdbServerPort() int {
 // tools that look there (`adb devices`) find them (ModAVD/ModAVD#196). On unless mas-avd.json has
 // "shareDefaultAdbServer": false.
 func (r *Root) ShareDefaultAdbServer() bool {
+	// Native workspace isolation also applies to frozen runtime snapshots.
+	p := CurrentPlatform()
+	if r.WorkspaceID() != "" || p.MirrorOS == "macos" {
+		return false
+	}
 	v := r.runtimeMetadata().Get("shareDefaultAdbServer")
 	if v.Kind() != jsonord.Bool {
 		// The experimental Linux host uses the root's private servers unless
 		// the user explicitly opted into discovery by external tools.
-		return !CurrentPlatform().Linux()
+		return !p.Linux()
 	}
 	b, _ := v.BoolVal()
 	return b
@@ -890,11 +934,11 @@ var OwnPackages = []string{LauncherPackage, LegacyLauncherPackage, HostImePackag
 // Advice for missing components (AUTO-MAS FETCH_COMPONENTS_ADVICE / PACKAGE_ADVICE; "回来点「检查」" is AUTO-MAS's
 // button, here it is the check command).
 const (
-	FetchComponentsAdvice = "在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
+	FetchComponentsAdvice = "在管理器的「组件」里点「下载组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
 		"从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次"
 	// WindowsFetchComponentsAdvice is the same advice on Windows, where components fetch only brings adb and the
 	// Android 17 image (the Android 14 image is no longer downloaded).
-	WindowsFetchComponentsAdvice = "在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
+	WindowsFetchComponentsAdvice = "在管理器的「组件」里点「下载组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后" +
 		"从官方渠道下载 adb 和 Android 17 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次"
 	PackageAdvice = "模拟器要用 ModAVD 的发布包：从 https://github.com/ModAVD/ModAVD/releases 下载 " +
 		"ModAVD-<版本>-win-x64.zip，整个解压到这个目录"
@@ -967,13 +1011,18 @@ func (r *Root) Components() []ComponentStatus {
 		emulator.Installed = true
 	}
 	var extra []ComponentStatus
-	if CurrentPlatform().Linux() {
+	if p := CurrentPlatform(); p.SDKEngine() == NextEngineName {
 		// Preview is the only launchable engine. Keep the SDK dependency
 		// and optional standalone window visible in components status.
 		emulator.ID, emulator.Name = "emulator-sdk", "Android Emulator SDK 37.3.10"
-		extra = []ComponentStatus{emulator, r.nextWindowStatus(r.WindowProgramLayout())}
-		emulator = ComponentStatus{ID: "emulator", Name: "Android Emulator Preview " + LinuxPreviewVersion,
-			LocalSDK: local, Version: r.EmulatorVersionFor(NextEngineName), Installed: r.LinuxPreviewReady()}
+		extra = []ComponentStatus{emulator}
+		if p.Linux() {
+			extra = append(extra, r.nextWindowStatus(r.WindowProgramLayout()))
+		} else {
+			extra[0].Installed = extra[0].Installed && darwinSDKTools(r.CoreDir())
+		}
+		emulator = ComponentStatus{ID: "emulator", Name: "Android Emulator Preview " + StockPreviewVersion,
+			LocalSDK: local, Version: r.EmulatorVersionFor(NextEngineName), Installed: r.StockPreviewReady()}
 	}
 	launcher := r.launcherStatus()
 	rows := []ComponentStatus{
@@ -1004,8 +1053,10 @@ const LinuxSDKAdvice = "请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator 3
 
 // FetchAdvice is the component-download advice for this host: Windows downloads adb and the Android 17 image only.
 func FetchAdvice() string {
-	if CurrentPlatform().Windows() {
+	if p := CurrentPlatform(); p.Windows() {
 		return WindowsFetchComponentsAdvice
+	} else if p.MirrorOS == "macos" {
+		return macOSFetchAdvice
 	}
 	return FetchComponentsAdvice
 }
@@ -1022,6 +1073,9 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 	if advice := CurrentPlatform().ManualSDKAdvice(); advice != "" {
 		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(advice)
 	}
+	if advice := platformComponentAdvice(missing); advice != "" {
+		return errs.New(errs.NotReady, "这个目录里缺少："+strings.Join(missing, "、")).WithAdvice(advice)
+	}
 	var advice []string
 	if slices.Contains(missing, EmulatorName) {
 		advice = append(advice, PackageAdvice)
@@ -1034,8 +1088,8 @@ func (r *Root) MissingError(missing []string) *errs.Error {
 }
 
 func (r *Root) EmulatorPresent() bool {
-	dir := filepath.Join(r.RuntimeSDK(), "emulator")
-	if CurrentPlatform().Linux() && !executableFile(filepath.Join(dir, "qemu-img")) {
+	dir := r.CoreDir()
+	if CurrentPlatform().SDKEngine() == NextEngineName && !executableFile(filepath.Join(dir, "qemu-img")) {
 		return false
 	}
 	return allFiles(dir, keyFiles["emulator"])
@@ -1045,9 +1099,7 @@ func (r *Root) EmulatorPresent() bool {
 // support is experimental. Windows still requires the ModAVD build.
 func OfficialEmulatorVersionSupported(version string) bool {
 	switch CurrentPlatform().MirrorOS {
-	case "macos":
-		return version == "37.2.13" || version == "37.2.13.0"
-	case "linux":
+	case "macos", "linux":
 		return version == "37.3.10" || version == "37.3.10.0"
 	}
 	return false
@@ -1055,7 +1107,7 @@ func OfficialEmulatorVersionSupported(version string) bool {
 
 // EmulatorSelfBuilt: present and qemu-system-x86_64-headless.exe contains SelfBuiltMark.
 func (r *Root) EmulatorSelfBuilt() bool {
-	return !CurrentPlatform().Linux() && r.EmulatorPresent() && HasSelfBuiltMark(r.QemuHeadlessExe())
+	return CurrentPlatform().SDKEngine() == ClassicEngineName && r.EmulatorPresent() && HasSelfBuiltMark(r.QemuHeadlessExe())
 }
 
 // selfBuiltChunk is the read size of the mark scan (a variable so tests can exercise chunk borders).
@@ -1118,7 +1170,7 @@ var (
 )
 
 func (r *Root) emulatorProps() map[string]string {
-	return readProperties(filepath.Join(r.RuntimeSDK(), "emulator", "source.properties"))
+	return readProperties(filepath.Join(r.CoreDir(), "source.properties"))
 }
 
 // EmulatorBuild is sdk\emulator\source.properties Pkg.BuildId: legacy mas-N or the version "X.Y.Z" (EmuBuild);
@@ -1127,7 +1179,7 @@ func (r *Root) EmulatorBuild() (EmuBuild, bool) {
 	return ParseEmuBuild(r.emulatorProps()["Pkg.BuildId"])
 }
 
-// EmulatorVersion is sdk\emulator\source.properties Pkg.Revision ("37.2.10"), "" when unreadable.
+// EmulatorVersion is the core's source.properties Pkg.Revision ("37.2.10"), "" when unreadable.
 func (r *Root) EmulatorVersion() string { return r.emulatorProps()["Pkg.Revision"] }
 
 // ParseVersion reads a ModAVD version: "v0.32.1" / "0.33.0" -> (0, 32, 1); the legacy tag "v37.2.10-mas32" ->

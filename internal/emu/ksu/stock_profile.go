@@ -6,8 +6,8 @@ import (
 	"modavd/internal/kernelsu"
 )
 
-// Keep this subset separate from the full ModAVD package. The stock host
-// needs only the existing Build profile hook, never the linker or GPU fixes.
+// A device profile is independent of the optional linker module. It only
+// needs the existing Build profile hook.
 const profileSuffix = "_profile"
 const profileModuleID = NextModuleID + profileSuffix
 const profileVersion = "1"
@@ -23,11 +23,17 @@ func profileZip() ([]byte, error) {
 	})
 }
 
-// Only read the profile module's metadata. Treat a partial installation
+// Only read the selected module's metadata. Treat a partial installation
 // as an error, so a damaged or disabled module is never silently replaced.
-const stockProfileProbe = `su 0 sh -c '
-live=` + NextModuleDir + profileSuffix + `
-pending=` + NextUpdateDir + profileSuffix + `
+func stockModuleProbe(suffix string) string {
+	var payload string
+	if suffix == digitalisSuffix {
+		payload = `  (cd "$dir" && sha256sum payload/SHA256SUMS) || exit 1
+`
+	}
+	return `su 0 sh -c '
+live=` + NextModuleDir + suffix + `
+pending=` + NextUpdateDir + suffix + `
 if ! test -x /data/adb/ksud; then
   test ! -e "$live" && test ! -e "$pending" || exit 1
   echo missing
@@ -39,30 +45,42 @@ for dir in "$live" "$pending"; do
   test ! -e "$dir/disable" && test ! -e "$dir/remove" || exit 1
   test "$dir" != "$pending" || echo ` + NextPendingMarker + `
   grep -E "^versionCode=[0-9]+$" "$dir/module.prop" || exit 1
-done'`
+` + payload + `done'`
+}
 
 // Stage once, then let Start handle the single, bounded cold restart.
 // A failed probe must not overwrite an installation or a user's disable flag.
 func EnsureStockProfile(g GuestIO, p kernelsu.Profile, dir string, trace Trace) (bool, error) {
-	st, err := readModule(g, stockProfileProbe)
+	return ensureStockModule(g, p, dir, trace, stockModuleProbe(profileSuffix), profileVersion, "", profileZip)
+}
+
+func ensureStockModule(g GuestIO, p kernelsu.Profile, dir string, trace Trace, probe, version, digest string, archive func() ([]byte, error)) (bool, error) {
+	st, err := readModule(g, probe)
 	if err != nil {
 		return false, err
 	}
 	if st.Disabled || st.Removed {
-		return false, fmt.Errorf("ModAVD device profile module is disabled or removed")
+		return false, fmt.Errorf("KernelSU module is disabled or removed")
 	}
+	target := &st.ModuleFiles
 	if st.Pending != nil {
-		if st.Pending.Version == profileVersion {
-			return true, nil
+		target = st.Pending
+		if target.Version != version {
+			return false, fmt.Errorf("unexpected pending KernelSU module version")
 		}
-		return false, fmt.Errorf("unexpected pending device profile module")
+	} else if target.Version != "" && target.Version != version {
+		return false, fmt.Errorf("unsupported KernelSU module version")
 	}
-	if st.Version == profileVersion {
-		return false, nil
+	if target.Version == version {
+		if digest == "" || target.PayloadDigest == digest {
+			return st.Pending != nil, nil
+		}
+		if target.PayloadDigest == "" {
+			return false, fmt.Errorf("missing Digitalis payload digest")
+		}
 	}
-	if st.Version != "" {
-		return false, fmt.Errorf("unsupported device profile module version")
-	}
+	// A stale pending payload takes priority over the live one. Replace it
+	// before requesting the same single cold restart used for first install.
 	var daemon []byte
 	if !st.Installed {
 		daemon, err = p.ReadVerified(dir, "ksud")
@@ -70,7 +88,7 @@ func EnsureStockProfile(g GuestIO, p kernelsu.Profile, dir string, trace Trace) 
 			return false, err
 		}
 	}
-	data, err := profileZip()
+	data, err := archive()
 	if err != nil {
 		return false, err
 	}

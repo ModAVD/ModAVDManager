@@ -17,6 +17,9 @@ const serverConflictReason = "无法确认它是这个根目录的 adb"
 // Existing listeners are checked before this function, so a foreign server
 // cannot cause a directory to be created or another server to be started.
 func prepareServerRoot(r *root.Root) error {
+	if err := preparePlatformHome(r); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
 		return errs.Wrap(errs.Internal, err, "创建私有 adb 的 AVD 目录失败: "+r.AvdHome())
 	}
@@ -42,7 +45,7 @@ func serverBelongsTo(r *root.Root, port int, pid uint32, name string) bool {
 	if r == nil || !isAdbName(name) {
 		return false
 	}
-	p, ok := host.FindProcess(pid)
+	p, ok := identityProcess(pid)
 	if !ok || !isAdbName(p.Name) {
 		return false
 	}
@@ -51,7 +54,7 @@ func serverBelongsTo(r *root.Root, port int, pid uint32, name string) bool {
 		return false
 	}
 	env, ok := processEnvironment(p)
-	if !ok || !samePath(env["ANDROID_AVD_HOME"], r.AvdHome()) ||
+	if !ok || !matchesPlatformServer(r, port, env) || !samePath(env["ANDROID_AVD_HOME"], r.AvdHome()) ||
 		!samePath(env["ANDROID_SDK_ROOT"], r.RuntimeSDK()) {
 		return false
 	}

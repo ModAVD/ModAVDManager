@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"modavd/internal/errs"
 )
 
 func macroFile(t *testing.T) Exchange {
@@ -25,6 +28,91 @@ func readMacroFile(t *testing.T, name string) Exchange {
 		t.Fatal(err)
 	}
 	return x
+}
+
+func TestExportEmptyLibraryAsV1(t *testing.T) {
+	_, basic := fixture(t)
+	doc := Document{SchemaVersion: MacroVersion, Profiles: basic.Profiles, Macros: []Macro{}}
+	for _, id := range []string{"", doc.Profiles[0].ID} {
+		x, err := Export(doc, id)
+		if err != nil || x.SchemaVersion != SchemaVersion || x.Macros != nil {
+			t.Fatalf("export %q: %+v, %v", id, x, err)
+		}
+		data, err := json.Marshal(x)
+		if err != nil || bytes.Contains(data, []byte(`"macros"`)) {
+			t.Fatalf("v1 output contains a macro library: %s, %v", data, err)
+		}
+		got, err := DecodeExchange(bytes.NewReader(data))
+		if err != nil || !reflect.DeepEqual(got.Profiles, basic.Profiles) {
+			t.Fatalf("round trip: %+v, %v", got, err)
+		}
+	}
+	if doc.Macros == nil || doc.SchemaVersion != MacroVersion {
+		t.Fatal("export changed the stored format")
+	}
+	doc.Macros = macroFile(t).Macros
+	if x, err := Export(doc, ""); err != nil || x.SchemaVersion != MacroVersion || !reflect.DeepEqual(x.Macros, doc.Macros) {
+		t.Fatalf("lost unbound macros: %+v, %v", x, err)
+	}
+}
+
+func TestBackupMacroSelection(t *testing.T) {
+	r := keymapRoot(t)
+	path := Path(r, 1)
+	macros := macroFile(t).Macros
+	old := Document{SchemaVersion: 2, Profiles: []Profile{macroProfile(macros[0])}, Macros: macros}
+	for _, n := range []int64{2, 10} {
+		old.Revision = n
+		if err := saveMigrationBackup(t.Context(), path, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{".v1-r1.json", ".v2-r0.json", ".v2-r03.json", ".v2-r9.json.tmp", ".v2-r9007199254740992.json"} {
+		if err := os.WriteFile(path+name, []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(path+".v2-r11.json", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := MacroBackups(r, 1); err != nil || !slices.Equal(got, []int64{10, 2}) {
+		t.Fatalf("revisions: %v, %v", got, err)
+	}
+	if got, err := MacroBackups(r, 2); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("other instance: %v, %v", got, err)
+	}
+	for _, revision := range []string{"", "0", "-1", "+2", "02", "9007199254740992", "../2"} {
+		if _, err := ExportBackupMacros(r, 1, revision, ""); errs.CodeOf(err) != errs.InvalidArgument {
+			t.Fatalf("accepted revision %q: %v", revision, err)
+		}
+	}
+	for _, id := range []string{"", macros[0].ID} {
+		x, err := ExportBackupMacros(r, 1, "2", id)
+		if err != nil || x.Format != MacroFormat || x.Profiles != nil || !reflect.DeepEqual(x.Macros, macros) {
+			t.Fatalf("retrieved %+v, %v", x, err)
+		}
+	}
+	if _, err := ExportBackupMacros(r, 1, "10", "missing"); errs.CodeOf(err) != errs.NotFound {
+		t.Fatalf("unknown macro: %v", err)
+	}
+	if _, err := ExportBackupMacros(r, 2, "2", ""); errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("other instance: %v", err)
+	}
+	wrongRevision, _ := json.Marshal(old)
+	v1 := emptyDocument()
+	v1.Revision = 2
+	wrongSchema, _ := json.Marshal(v1)
+	for _, data := range [][]byte{wrongRevision, wrongSchema, []byte("{"), bytes.Repeat([]byte(" "), MaxBytes+1)} {
+		if err := os.WriteFile(path+".v2-r2.json", data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ExportBackupMacros(r, 1, "2", ""); errs.CodeOf(err) != errs.NotReady {
+			t.Fatalf("bad backup: %v", err)
+		}
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("browsing backups created a keymap")
+	}
 }
 
 func TestMacroExchange(t *testing.T) {

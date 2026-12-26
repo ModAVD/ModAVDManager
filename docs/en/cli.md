@@ -1,0 +1,382 @@
+# Command-line reference
+
+[简体中文](../zh/cli.md) | **English** · [Back to README](../../README.en.md) · [Documentation](README.md)
+
+```text
+modavd [--root <dir>] [--json] [--quiet] [--verbose] <command> [args]
+```
+
+`modavd` refers to `.\tools\modavd.exe` in the Windows package or `./modavd` in the Linux build directory. Run `modavd help <command>` to see the options available for your build and platform.
+
+Jump to: [Queries and help](#queries-and-help) · [Instance lifecycle](#instance-lifecycle) · [Start, stop and launch](#starting-stopping-and-launching-apps) · [Apps and guest tools](#apps-and-guest-tools) · [Disk management](#disk-management) · [Checks and diagnostics](#checks-and-diagnostics) · [Components and updates](#components-and-updates) · [Machine-readable output](#machine-readable-output-and-contracts) · [Exit and error codes](#exit-codes-and-error-codes)
+
+## Global conventions
+
+| Global flag | Description |
+| --- | --- |
+| `--root <dir>` | ModAVD root folder. Falls back to `MODAVD_ROOT`, then the executable's directory or its parent. |
+| `--json` | Writes exactly one JSON envelope line to stdout and NDJSON logs/progress to stderr. |
+| `--quiet` | Logs warnings and errors only (`Warn` and above). |
+| `--verbose` | Logs debug messages (`Debug`) and underlying error causes. |
+
+- Global flags work before or after a command, except that passthrough arguments for `adb` and `shell` must follow the command's own flags.
+- Instance indices `<i>` accept `3` or `mas_3` (`0–9`, excluding reserved index `5`).
+- Memory sizes accept `6144`, `6144M` or `6G`.
+- Set `MODAVD_LANG=en` or `zh-CN` to override human-readable output language for one run (`--json`, `adb`, `mcp` and `shell` guest output are unaffected).
+
+## Queries and help
+
+| Command | Syntax | Description |
+| --- | --- | --- |
+| `list` | `modavd list` | Lists all instances with status, ADB address, ports and settings. |
+| `info` | `modavd info <i>` | Full details for one instance (ports, shared memory, config, paths). |
+| `status` | `modavd status <i>` | Current runtime status, startup step and creation progress. |
+| `usage` | `modavd usage` | Reports allocated space for instances, components, caches, logs, other files and free disk space. Skips symlinks and reparse points. |
+| `servers` | `modavd servers` | Ensures both the private and script ADB servers are running. |
+| `version` | `modavd version` | Shows the running manager version, protocol version and Go version, not the package version. No root required. |
+| `mcp` | `modavd mcp` | Starts the stdio [MCP server](mcp.md). |
+| `help` | `modavd help [command]` | Prints help for all commands or a single command. |
+
+## Instance lifecycle
+
+### Engine resource limits
+
+| Setting | Classic engine (`classic`) | Next engine (`next`, Android 17) |
+| --- | --- | --- |
+| Memory | `3072 / 4096 / 5120 / 6144 / 8192 MB` (default `6144`) | Any integer `1024–6144 MB` (default `6144`) |
+| CPU cores | `2 / 4 / 6` (default `6`) | Any integer `1–6` (default `6`) |
+| Frame / refresh rate | `15 / 30 / 60 Hz` (default `60`; other values round down, >60 becomes 60) | `15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz` (default `60`; legacy `1–1000 Hz` kept until changed) |
+
+### `create`
+
+**Purpose**: Create one or more instances, boot headless once to finish initialization, and shut down cleanly (see [Creation progress](#creation-progress)).
+
+**Syntax**:
+
+```text
+modavd create [--index N | --count N] [--title T] [--memory 6G] [--cpu N]
+              [--data-gb auto|N] [--data-encryption encrypted|none] [--fps F] [--resolution 1080|720] [--dpi auto|N]
+              [--orientation landscape|portrait] [--language host|preserve|tag]
+              [--timezone host|preserve|IANA]
+              [--engine next] [--timeout 1200]
+modavd create --resume N
+```
+
+| Option | Default & notes |
+| --- | --- |
+| `--index N` | Explicit index; omitted picks the first free slot after the highest index (then earlier gaps). |
+| `--count N` | Batch-create `1–9` instances (mutually exclusive with `--index` and `--resume`); reserves slots upfront, and one failure does not stop the rest. |
+| `--title T` | Display name (batch mode appends ` 1`, ` 2`, …). |
+| `--memory M` / `--cpu N` / `--fps F` | See [Engine resource limits](#engine-resource-limits) above. |
+| `--data-gb auto\|N` | `auto` (default, 256 GB sparse) or fixed `16–512` GB. See [Data disk](instances.md#data-disk). |
+| `--data-encryption` | Windows Next Play instances default to unencrypted `/data` (`none`). Use `encrypted` at creation to opt in to encryption. Omit on other platforms. |
+| `--resolution 1080\|720` | Default `1080` (`1920×1080 / DPI 280`); `720` is `1280×720 / DPI 240`. |
+| `--dpi auto\|N` | `auto` (follows resolution) or `160 / 240 / 280 / 320 / 400 / 480`. |
+| `--orientation` | `landscape` (default) or `portrait`. |
+| `--language` / `--timezone` | Windows only; applied once at first boot. See [Language and time zone](instances.md#language-and-time-zone-windows). |
+| `--engine` | New instances use `next` only (default, Android 17 Google Play). Windows still runs existing Classic instances. macOS and Linux support Next only. |
+| `--no-bridge` | Accepted for old Windows scripts only. Has no effect when creating a Next instance. |
+| `--timeout seconds` | Total initialization timeout, default `1200` (shuts down cleanly and marks `create_failed`). |
+| `--resume N` | Redo initialization for a failed creation (cannot be combined with other options). |
+
+**Examples**:
+
+```powershell
+modavd create --title "Arknights" --cpu 4 --memory 4096 --fps 60 --resolution 1080
+modavd create --count 2 --title "Worker" --resolution 720
+modavd create --resume 2
+```
+
+### `set`
+
+**Purpose**: Modify instance settings (at least one flag required). Diagnostics and boss key apply immediately; all other changes take effect on the next boot.
+
+**Syntax**:
+
+```text
+modavd device-options <i>
+modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720]
+               [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N]
+               [--language host|preserve|tag] [--timezone host|preserve|IANA]
+               [--diagnostics on|off] [--sound always|window|off]
+               [--app-keepalive on|off] [--boss-key combo|none]
+               [--next-translator auto|google|digitalis] [--device-profile ID]
+               [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]
+```
+
+| Option | Description |
+| --- | --- |
+| `--data-gb auto\|N` | Grow-only; preserves game data. Next requires shutdown and KernelSU enabled. See [Data disk](instances.md#data-disk). |
+| `--sound` | `off` (default), `window` (windowed starts only) or `always` (alias `on`). |
+| `--app-keepalive` | `off` (default; kills background third-party apps after 60 s) or `on`. |
+| `--diagnostics` | Windows only: `on` or `off` (immediate; `off` trims logs right away). See [Diagnostic mode](manager.md#diagnostic-mode). |
+| `--boss-key` | Windows only: global shortcut (e.g. `Ctrl+Alt+Shift+1`) or `none` (immediate). See [Boss keys](manager.md#boss-keys-and-the-system-tray). |
+| `--next-translator` | ARM64 translator for Next on Windows and Linux. Takes effect on the next cold boot. See [advanced settings](advanced.md#modavdtoml) for defaults and requirements. |
+| `--device-profile` | Next device profile ID; `default` restores the system model. |
+| `--soc-manufacturer`, `--soc-model`, `--gl-vendor`, `--gl-renderer` | SoC manufacturer and model, OpenGL ES vendor and renderer on Windows and [Linux](linux.md#device-profiles-and-arm64-translation) Next. Requires a Google Play image with KernelSU. Omit to keep, pass an empty string to clear. Cold boot to apply. |
+
+`modavd --json device-options 2` lists profiles, availability and suggested names for instance 2. Example: `modavd set 2 --device-profile oneplus-15 --soc-manufacturer QTI --soc-model SM8850 --gl-vendor Qualcomm --gl-renderer "Adreno (TM) 840"`. Use `modavd set 2 --gl-renderer=` to clear just the renderer name.
+
+### `clone` and `delete`
+
+| Command | Syntax | Description & limits |
+| --- | --- | --- |
+| `clone` | `modavd clone <i> [--title T]` | Copies a stopped Android 17 instance (games, logins, settings) to a new index and ports. Android 14 instances cannot be copied (exit code `2`). Needs sufficient free space; **both instances share identical Android ID and GSF ID**. Unsupported on macOS and Linux. |
+| `export` | `modavd export <i> <file.modavd>` | Export a stopped instance (Windows bundled Next engine, Android 17 Google Play x86_64). The archive contains games, guest data and basic instance settings; it may contain login sessions, so keep it private. An existing file is never overwritten. |
+| `import` | `modavd import <file.modavd> [--title T]` | Import a trusted archive as a new instance. The target root needs the same original system image on the same drive as its instance directory. Import preserves the data disk encryption setting. Encrypted instances use archive version 1. Unencrypted instances use version 2 so older readers reject them. The restored instance takes a new index, remains shut down and never replaces an existing instance. Without `--title`, the manager adds a number if the name is already in use. An unnamed instance gets its new default name. The archive preserves guest data and basic hardware settings, not host paths, proxies, hotkeys or external bindings. Instances with a separate SD card cannot be archived yet. The archive skips holes and does not duplicate inherited disk data; restore and export of compressed instance disks need extra space for temporary disks. In the manager, use Import instance at the top and Export instance under More in the source instance's settings. |
+| `delete` | `modavd delete <i> [<j> …] --yes` | Permanently deletes stopped instances and their data disks. Batch mode skips running/busy instances and exits with the first failure code. |
+
+## Starting, stopping and launching apps
+
+> [!NOTE]
+> There is no `restart` command. Run `stop`, then `start`.
+>
+> macOS defaults to headless operation. `--window`, `window` and `play` require a [bound](macos.md#standalone-window), signature-verified NextDisplay app. `stop --force` is not available on macOS.
+
+### `start`
+
+**Purpose**: Start an instance, wait for Android boot and post-boot setup, and verify `/sdcard` is writable before returning (up to 60 s wait; warns on timeout).
+
+**Syntax**:
+
+```text
+modavd start <i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch PKG[/ACTIVITY]]
+```
+
+| Option | Default & notes |
+| --- | --- |
+| `--window` / `--headless` | Cold boots default to headless. Omitting both adopts a running instance as-is. Switching windowed→headless (or Classic headless→windowed) returns `busy` (exit `5`). Next can attach a window to a running headless instance with `--window`. |
+| `--timeout seconds` | Boot wait limit, default `300`. Timeout or Ctrl+C only stops waiting; rerun `start` to adopt and finish setup. |
+| `--no-bridge` | Skips automatic execution bridge installation for this run only. |
+| `--launch target` | Opens a package or `package/Activity` (letters, digits, underscores and dots only; no `$` inner classes) and waits up to 30 s for foreground. |
+
+**Notes on behavior and exit codes**:
+
+- If the instance is shutting down, `start` waits up to `30` seconds before booting.
+- When Classic installs or updates the bridge, preparatory cold boots run headless even if `--window` is passed.
+- An app launch failure under `--launch` leaves the instance running with JSON `ok: true`, reports details in `data.app` (`state`: `launched` / `resumed` / `already-running`), and exits `3` (`app_not_installed`), `6` (`timeout`) or `7` (`app_launch_failed`).
+
+**Examples**:
+
+```powershell
+modavd start 0 --window
+modavd start 0 --headless --launch com.hypergryph.arknights
+```
+
+### `play`
+
+**Purpose**: Start a game in a window and optionally wait until it exits. Available on Linux x64 and Apple Silicon macOS.
+
+**Syntax**: `modavd play <i> <PKG[/ACTIVITY]> [--timeout seconds] [--wait]`
+
+- **Window**: Boots the instance if it is off, or opens or reuses the window of a running one. If the emulator window cannot be confirmed, the app is not opened, and an instance that was just booted keeps running.
+  - Linux x64 needs Fishtank and X11 or XWayland. See the [Linux x64 guide](linux.md#instance-windows-and-graphics).
+  - On macOS, [bind NextDisplay](macos.md#standalone-window) first.
+- **Launch result**: Once the app is in the foreground, waits up to 5 seconds for the game window to be drawn. The result is in `data.game.window`: `drawn`, `timeout` or `unavailable`. With `drawn`, the game may still be loading.
+- **`--wait`**: The game counts as exited after 12 continuous seconds out of the foreground with its main process gone. A login screen keeps the wait active while the main process runs. Ctrl+C only stops watching; the game and emulator keep running.
+- **End reason**: `data.game.end` is `exited`, `stopped`, `rebooted`, `disconnected` or `canceled`. The exit code is `7` if the emulator exits or reboots during launch, `6` if the connection is lost and `8` if canceled. If the app fails to open, it is the same as for `start --launch`.
+
+**Example**:
+
+```sh
+./modavd play 3 com.example.game/.Main --wait
+```
+
+### `launch`
+
+**Purpose**: Open an app on an **already running** instance without **ever** booting it.
+
+**Syntax**: `modavd launch <i> <PKG[/ACTIVITY]>`
+
+- Offline instances return `unsupported` (exit `4`); starting/stopping instances return `busy` (exit `5`).
+- JSON `data` is `{instance, app}` with the same `app` fields and exit codes (`3` / `6` / `7`) as `start --launch`.
+
+### `stop`
+
+**Purpose**: Shut down safely. Sends HOME and waits 2 s if an app is foreground, then syncs and performs a clean Android shutdown, falling back to sync + kill.
+
+**Syntax**:
+
+```text
+modavd stop <i> [--force] [--cancel-create]
+modavd stop --all [--force]
+```
+
+| Option | Description |
+| --- | --- |
+| `--force` | Skips clean Android shutdown and runs sync + force kill (Linux requires `pidfd_open` / `pidfd_send_signal`). |
+| `--cancel-create` | Allows interrupting a creating instance (refused by default even with `--force`). |
+| `--all` | Stops all running and creating instances (marking `interrupted_create: true`). Envelope stays `ok: true` with `results` and `failed`; exits with the first failure code. |
+
+`adb_state` reports the instance's private ADB state prior to shutdown (`device`, `registered`, `recovered`, `offline`, `unknown`, `not_found`, `server_down`).
+
+## Apps and guest tools
+
+### Core interaction
+
+| Command | Syntax | Description |
+| --- | --- | --- |
+| `window` | `modavd window <i> show\|hide\|detach` | Shows or hides the window of a windowed instance (Classic headless has none; Next starts the window program on `show`). `detach` closes the window of a Next instance, which keeps running headless. |
+| `install` | `modavd install <i> <apk>` | Runs `adb install -r` (up to `900` s timeout). |
+| `shell` | `modavd shell <i> [--timeout seconds] <cmd...>` | Runs a guest command over private ADB. Prefix commands starting with `-` using `--`. Without `--json`, returns the guest exit code. |
+| `adb` | `modavd adb <i> [--] <adb args...>` | Passthrough to `adb -P <private> -s <serial>` with raw stdio and exit code (no JSON envelope). |
+
+### Proxy, bridge, Store, KernelSU and region
+
+| Command | Syntax | Platform / engine & notes |
+| --- | --- | --- |
+| `proxy` | `modavd proxy <i> [on\|off\|test] [--server URL\|auto \| --clear] [--add P] [--remove P] [--apps P]` | Per-app proxy; see [Per-app proxy](instances.md#per-app-proxy). `test` exits `9` if unreachable. |
+| `bridge` | `modavd bridge <i> install\|uninstall\|verify\|restore\|keep-current\|recover-installer\|keep-stock-installer` | Windows only. Classic manages execution bridge and installer recovery; Next (with dual libs and KernelSU) supports `install\|uninstall\|verify\|restore`. See [arm64 execution bridge](instances.md#arm64-execution-bridge). |
+| `playstore` | `modavd playstore <i> install\|uninstall\|status\|gsfid` | Next has built-in Play Store (`status` returns `built-in` even when stopped; install/uninstall unsupported). See [Google Play Store](maintenance.md#google-play-store). |
+| `gles32` | `modavd gles32 <i> on\|off\|status` | Classic with bridge only: experimentally reports GLES 3.2. See [Reporting GLES 3.2](instances.md#reporting-gles-32). |
+| `ksu` | `modavd ksu <i> install\|uninstall [--purge --yes]\|status\|modules\|module install <zip>… [--no-reboot]\|module remove <id> [--no-reboot]` | Windows Classic (API 34) only. See [KernelSU](maintenance.md#kernelsu-experimental). |
+| `app-root` | `modavd app-root <i> on\|off\|auto\|status` | Windows Next only: controls root access for apps (`auto` currently equals `off`). See [App Root](instances.md#app-root-next-engine). |
+| `regional` | `modavd regional <i>` | Windows only: separates configured, host and live guest language/time zone. |
+
+### Keymaps (`keymap`)
+
+```text
+modavd keymap version
+modavd keymap validate [--exchange]
+modavd keymap capabilities <i>
+modavd keymap get <i>
+modavd keymap save <i> --expect-revision N
+modavd keymap import <i> --expect-revision N [--vendor mumu|ldplayer ...] [--allow-partial]
+modavd keymap replace <i> --expect-revision N --profile ID
+modavd keymap undo-replace <i> --expect-revision N
+modavd keymap export <i> [--profile ID]
+modavd keymap sources [--vendor ID [--source-install ID [--source-index N]]]
+modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]
+```
+
+Outputs UTF-8 JSON. Write operations read JSON from stdin and require `--expect-revision`. Vendor imports also accept `--source-install`, `--source-index`, `--source-file`, `--source-hash`, `--candidate-hash` and `--allow-partial`.
+
+### Game import
+
+| Command | Syntax | Description |
+| --- | --- | --- |
+| `game-sources` | `modavd game-sources [--target N]` | Lists local `mumu` and `ldplayer` instances; adding a Next target `--target N` also lists local Classic `modavd` instances. |
+| `game-apps` | `modavd game-apps <mumu\|ldplayer\|modavd> <source> [--target N]` | Starts the source if needed and lists third-party apps. |
+| `game-files` | `modavd game-files <mumu\|ldplayer\|modavd> <source> <package> [path] [--target N]` | Lists public resource files for a game. |
+| `import-game` | `modavd import-game <mumu\|ldplayer\|modavd> <source> <target> <package> [--data PATH] [--overwrite]` | Copies APK, OBB and selected resources to a running target. `--data` applies only to `mumu`/`ldplayer` (repeatable); `modavd` transfers whole directories. See [Importing games](manager.md#importing-games). |
+
+## Disk management
+
+> [!NOTE]
+> These disk commands are for Windows instances. Next on Apple Silicon macOS and Linux x64 does not expose these operations.
+
+| Command | Syntax | Description |
+| --- | --- | --- |
+| `disk info` | `modavd disk <i> info` | Shows logical size and host usage. Runs read-only qcow2 inspection for allocated and reclaimable estimates only when stopped and locked; never repairs images. |
+| `disk trim` | `modavd disk <i> trim` | Issues `FITRIM` on a running instance. **Success only means the request returned**, not that guest maintenance finished. Exits `4` if unsupported by emulator. |
+| `disk compact` | `modavd disk <i> compact` | Compacts a stopped, snapshot-free data disk. Skips rewriting when savings are too small; verifies before atomic swap. Supports Windows NTFS/ReFS. See [internal/emu/COMPACT.md](../../internal/emu/COMPACT.md). |
+| `disk reclaim` | `modavd disk <i> reclaim [--yes]` | Trims and compacts in one step. Stopped instances boot headless, trim, compact and stay off. Running instances require `--yes` to shut down and restart in their original mode. Without root, only compaction runs. |
+
+## Checks and diagnostics
+
+| Command | Syntax | Platform & notes |
+| --- | --- | --- |
+| `check` | `modavd check [--memory M]` | Pre-boot checks (path, components, emulator build, acceleration, Vulkan, disk). Adds a non-blocking `clock` warning when Windows runs with `useplatformclock`. Memory is not checked (`--memory` kept for compatibility). Exits `0` even when not ready—check `ready`. Linux marks Vulkan untested (non-blocking). |
+| `report-config` | `modavd report-config [--no-clipboard]` | Read-only system specs and installed games from running instances, copied to clipboard. Windows and Apple Silicon macOS (unsupported on Linux). |
+| `collect-info` | `modavd collect-info [--instance N]… [--out-dir D] [--stage-dir D] [--keep-stage] [--no-explorer] [--bugreport]` | Read-only diagnostic zip bundle. Windows and Apple Silicon macOS (`--bugreport` is Windows-only; unsupported on Linux). |
+
+**`collect-info` platform scope**:
+
+- **Windows**: Defaults to the Desktop and highlights the zip in Explorer. Collects emulator, manager, boot-watch and private ADB logs (last 5 MB each), `%TEMP%\adb.log` (last 2 MB), `netsh` reserved TCP ports, and last 3 days of dropbox crashes/ANRs per running instance (no root; up to 40 entries, 2 MB, 30 s). `--bugreport` adds full system bugreports (slow, up to 5 min each). See [Diagnostic mode](manager.md#diagnostic-mode) for extended retention and budgets. `summary.txt` also lists the Windows boot options about clocks and virtualization, why a guest left its normal clock source, and the latest CPU use inside Android per instance (from its newest logcat). If `useplatformclock` is on, it gives the command that turns it off. The graphics memory section lists dedicated and shared memory with current use for each graphics card, and how much memory the driver lets a Vulkan program allocate.
+- **Apple Silicon macOS**: Collects hardware, macOS, HVF, Metal and component versions, allowlisted instance settings and up to 8 emulator logs (≤ 2 MiB each, ≤ 20 MiB total text), filtering credentials, paths and device IDs. Omits screenshots, system dumps and other apps' logs.
+- Canceling with Ctrl+C removes the unfinished zip and staging folder (unless `--keep-stage` is given).
+
+## Components and updates
+
+### `components`
+
+```text
+modavd components [status [--engine classic|next]]
+modavd components source [auto|googledownloads_cn|tencent|google]
+modavd components fetch [--engine next] [--accept-license]
+                        [--mirror ID] [--mirror-url URL] [--keep-downloads]
+                        [--connect-timeout S] [--stall-timeout S] [--manifest-timeout S]
+modavd components fetch --kernelsu
+modavd components import-playstore <file or folder>…
+modavd components import-ksu <file or folder>… [--lkm-sha256 SHA256]
+modavd components prune-legacy [--yes]
+```
+
+- **Google components**: On Windows and native Apple Silicon macOS builds, use `fetch` or `fetch --engine next` for adb and the Android 17 Google Play image. Linux offers `components status` only; [prepare the SDK manually](linux.md#preparing-the-root-folder-and-sdk). `import-playstore`, `import-ksu` and `prune-legacy` are Windows-only.
+- **KernelSU fetch (`fetch --kernelsu`)**: Applies only to **Windows x64 Android 14 (API 34) Classic**. It **must be used alone** and cannot be combined with `--engine`, `--accept-license`, `--mirror`, `--mirror-url`, `--keep-downloads`, `--play-store` or any other `fetch` option (doing so returns `usage`, exit code `2`). KernelSU for the Android 17 (API 37) Next engine ships with the full ModAVD package and is not downloaded with this command.
+
+See [Fetching the Google components](maintenance.md#fetching-the-google-components), [Google Play Store](maintenance.md#google-play-store) and [KernelSU](maintenance.md#kernelsu-experimental).
+
+### `update`
+
+```text
+modavd update [status|check|prepare|install|recover]
+              [--source github|mirrorchyan] [--cdk-dpapi BASE64] [--automas-version V]
+              [--package ZIP --sha256 HEX]
+```
+
+`--package` and `--sha256` are only for the macOS [local update package](../../internal/update/MACOS.en.md). `--after-pid`, `--reopen`, `--reopen-arg` and `--handoff-id` are internal flags used by the manager handoff for `install`. See [Updating ModAVD](maintenance.md#updating-modavd).
+
+## Machine-readable output and contracts
+
+### `--json` envelope and log stream
+
+- **stdout**: Exactly one line of JSON:
+  - Success: `{"ok":true,"data":…}`
+  - Failure: `{"ok":false,"error":{"code","message","advice","details"}}` (`advice`, `details` and `data` omitted when empty)
+- **stderr**: NDJSON logs, one `{"time","level","msg"}` object per line (commands such as `update` and `import-game` add a `progress` field). Callers must tolerate unknown keys and must not merge stderr into stdout.
+- **Protocol version**: `protocol` in `modavd version --json` is `2` (incremented only on breaking changes or removals).
+- **Port fields**: Read `port_base` from `list`/`check` and `serial`, `adb_address`, `ports` from `status`/`info`/`list` rather than computing `20000 + 10 × i`.
+
+### Common `error.details` keys
+
+`details` is an optional string map (`map[string]string`), shared by CLI `--json`, manager HTTP responses and MCP `isError` text (appended as `error.details: {…}`).
+
+| Key | Common values and meaning |
+| --- | --- |
+| `reason` | Refines `busy`: `running`, `locked`, `starting`, `stopping`, `window_mismatch`, `port_in_use`, `port_other_root`. Refines `start`/`create` failures: `hypervisor_access_denied` (WHPX `hr=80070005`, often anti-cheat or security software). Also `installer_unsafe`, `gles32_no_bridge`, `no_bridge`, `playstore_files_missing`, `no_gsf_id`, `unknown_file`, `mismatch`, `incomplete`. |
+| `lock` | Lock category when `reason=locked`: `start`, `stop`, `boot`, `bridge`, `create`, `guest`, `disk`, `metadata`, `config`. |
+| `instance_status` / `qemu_running` | Snapshot recorded on `start` or `create` failure (`qemu_running`: `"true"` / `"false"` / `"unknown"`). |
+| `instance_exists` | Whether files or metadata occupy the index after a failed `create` (they may come from another creation; do not delete them on this basis). |
+| `boot_diag_dir` | Directory holding failed-boot guest diagnostics (`logs\mas_<i>-<time>-bootfail\`, newest 3 kept, 30 s budget). |
+| `overlay_backup_dir` | Backup directory created during offline package-installer recovery. |
+
+### Startup status (`online`)
+
+- `status` transitions to `online` only after Android boots **and** post-boot setup (patches, tuning, IME, first-boot setup, `/sdcard` write check) completes. Meanwhile `status` stays `starting`, reporting `setup_step` (`boot`, `vulkan_fix`, `tune`, `ime`, `first_boot`, `sdcard`, `bridge`, `bridge-restart`) and `setup_progress` (`0–100`).
+- Post-boot waiting caps at `60` s: afterward `status` becomes `online` while setup continues, with `setup_unfinished` naming the pending step.
+- Emulators started outside `modavd` (or whose `start` exited early) become `online` as soon as Android finishes booting.
+- During `bridge-restart`, `stop` (including `--force`) from another caller returns `busy` (`reason: starting`).
+- Windows windowed starts display a progress overlay (`__bootoverlay`) until `online` or the 60 s cap, then restore window input cleanly.
+
+### Creation progress
+
+- During `create`, both `status` and `busy` equal `creating`, and `creation_progress` tracks `0–100` by completed steps. Normal `start`/`set`/`delete`/`stop` fail with `busy` (exit `5`); cancel via `stop <i> --cancel-create`.
+- Failures or cancellations leave `status: "create_failed"` with `creation_error` and `creation_log`; retry with `create --resume N` or delete with `delete N --yes`.
+- `creation` values: `""`, `creating`, `failed`.
+
+## Exit codes and error codes
+
+### Exit codes
+
+| Code | Meaning | Common `error.code` values |
+| --- | --- | --- |
+| `0` | Success | — |
+| `1` | Internal error | `internal`, `metadata_unreadable`, `not_implemented` |
+| `2` | Bad usage/arguments or license declined | `usage`, `invalid_argument`, `license_declined` |
+| `3` | Instance not found or app not installed | `not_found`, `app_not_installed` |
+| `4` | Root not ready, check failed, or unsupported | `not_ready`, `precheck_failed`, `unsupported` |
+| `5` | Busy, already exists, or port conflict | `busy`, `already_exists`, `port_conflict` |
+| `6` | Timeout | `timeout` |
+| `7` | Start or app launch failed | `launch_failed`, `app_launch_failed` |
+| `8` | Canceled (Ctrl+C or MCP cancel) | `canceled` |
+| `9` | Download/update unavailable or rejected, or proxy unreachable | `update_unavailable`, `update_rejected`, `components_unavailable`, `components_rejected`, `proxy_unavailable` |
+| `10` | Insufficient host memory | `insufficient_memory` |
+
+**Special exit code rules**:
+
+- `shell` without `--json` returns the guest command's exit code.
+- `adb` returns `adb`'s own exit code.
+- `start --launch` and `launch` keep JSON `ok: true` on app-launch failures while exiting `3`, `6` or `7`.
+- `bridge`, `playstore` and `gles32` without `--json` exit `1` if the resulting state does not match the request.
+- `stop --all` and batch `create` / `delete` return the first failure's exit code on partial failure.

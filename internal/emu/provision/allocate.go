@@ -10,8 +10,9 @@ import (
 
 // Allocator selects usable instance slots; DiskFree probes the target volume.
 type Allocator struct {
-	Root     *root.Root
-	DiskFree func(string) (uint64, error)
+	Root           *root.Root
+	DiskFree       func(string) (uint64, error)
+	CreateLockHeld func(int) bool
 }
 
 // FreeIndex is the index Create picks when none is given (the manager names its create job after it).
@@ -77,7 +78,7 @@ func (m Allocator) NextIndex(existing map[int]bool) (int, error) {
 	// Leftovers of a half-deleted instance (an .ini or a directory without the other) do not count as instances, but
 	// avd.Create refuses their index: skip them here instead of failing with "already exists" (Delete clears them).
 	for k := 0; k <= root.MaxIndex; k++ {
-		if len(FilesOnDisk(m.Root, k)) > 0 {
+		if len(FilesOnDisk(m.Root, k)) > 0 || root.ValidIndex(k) && m.CreateLockHeld(k) {
 			existing[k] = true
 		}
 	}

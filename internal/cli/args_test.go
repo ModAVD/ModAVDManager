@@ -151,7 +151,7 @@ func TestCheckArgs(t *testing.T) {
 	}{
 		{[]string{"info"}, errs.Usage, "缺少实例编号"},
 		{[]string{"info", "3", "4"}, errs.Usage, "多余的参数：4"},
-		{[]string{"window", "3"}, errs.Usage, "缺少 show 或 hide"},
+		{[]string{"window", "3"}, errs.Usage, "缺少 show"},
 		{[]string{"install", "3"}, errs.Usage, "缺少 APK 路径"},
 		{[]string{"shell", "3"}, errs.Usage, "缺少要执行的命令"},
 		{[]string{"adb", "3"}, errs.Usage, "缺少 adb 参数"},
@@ -263,6 +263,25 @@ func TestBuildCreateRequestDefaultEngine(t *testing.T) {
 		t.Errorf("classic: %v", err)
 	}
 }
+
+// not given stays nil (the back end picks plaintext where supported); an explicit encrypted must survive as a value.
+func TestBuildCreateRequestDataEncryption(t *testing.T) {
+	withFakeMemory(t)
+	req, err := buildCreateRequest(mustParse(t, "create"))
+	if err != nil || req.DataEncryption != nil {
+		t.Fatalf("not given: %v %v", req.DataEncryption, err)
+	}
+	for _, v := range []string{"encrypted", "none"} {
+		req, err = buildCreateRequest(mustParse(t, "create", "--data-encryption", v))
+		if err != nil || req.DataEncryption == nil || *req.DataEncryption != v {
+			t.Fatalf("%s: %v %v", v, req.DataEncryption, err)
+		}
+	}
+	if _, err = buildCreateRequest(mustParse(t, "create", "--data-encryption", "x")); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("bogus: %v", err)
+	}
+}
+
 func TestBuildCreateRequest(t *testing.T) {
 	withFakeMemory(t)
 	req, err := buildCreateRequest(mustParse(t, "create"))

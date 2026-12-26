@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"modavd/internal/components"
 	"modavd/internal/errs"
@@ -143,11 +145,12 @@ func (s *server) handleKernelSUModuleInstall(w http.ResponseWriter, r *http.Requ
 		writeError(w, err)
 		return
 	}
-	paths := make([]string, len(files))
+	paths, names := make([]string, len(files)), make([]string, len(files))
 	for k, f := range files {
-		paths[k] = f.Path
+		paths[k], names[k] = f.Path, f.Name
 	}
-	v, err := s.startJob(kindKernelSUModuleInstall, i, func(ctx context.Context, j *job, b backend) (any, error) {
+	slices.Sort(names)
+	v, err := s.startJobFor(kindKernelSUModuleInstall, i, strings.Join(names, " "), func(ctx context.Context, j *job, b backend) (any, error) {
 		defer os.RemoveAll(dir)
 		s.setProgress(j, jobProgress{Step: kindKernelSUModuleInstall, Message: fmt.Sprintf("实例 %d 正在刷入 %d 个 KernelSU 模块（会冷启动一次）", i, len(paths)), Total: progressTotal})
 		res, err := b.KernelSUInstallModules(ctx, i, paths, true)
@@ -187,7 +190,7 @@ func (s *server) handleKernelSUModuleRemove(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	id := req.ID
-	s.respondJob(w)(s.startJob(kindKernelSUModuleRemove, i, func(ctx context.Context, j *job, b backend) (any, error) {
+	s.respondJob(w)(s.startJobFor(kindKernelSUModuleRemove, i, id, func(ctx context.Context, j *job, b backend) (any, error) {
 		s.setProgress(j, jobProgress{Step: kindKernelSUModuleRemove, Message: fmt.Sprintf("实例 %d 正在移除模块 %s（会冷启动一次）", i, id), Total: progressTotal})
 		res, err := b.KernelSURemoveModule(ctx, i, id, true)
 		if err != nil {

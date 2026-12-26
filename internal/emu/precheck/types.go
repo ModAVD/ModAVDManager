@@ -9,7 +9,7 @@ import (
 const MinFreeDiskGBToBoot = 8
 
 // CheckItem is one host check (AUTO-MAS precheck.PrecheckItem). ID: path / components / emulator / acceleration /
-// vulkan / disk. Root checks can add scoped host checks for the other engine
+// vulkan / disk, and clock where Windows runs with useplatformclock. Root checks can add scoped host checks for the other engine
 // and a new-instance hint. Ports is only for a root with portBase set.
 type CheckItem struct {
 	ID       string `json:"id"`
@@ -18,7 +18,13 @@ type CheckItem struct {
 	Blocking bool   `json:"blocking"`
 	Reason   string `json:"reason"`
 	Advice   string `json:"advice"`
+	// Cause says which of several things failed where the page explains what to do in steps: CauseNoVirtualization.
+	Cause string `json:"cause,omitempty"`
 }
+
+// CauseNoVirtualization: the probe ran and hardware virtualization is off or not there. The same item also fails when the
+// package has no probe or the probe cannot be started, which turning virtualization on would not help.
+const CauseNoVirtualization = "no_virtualization"
 
 type CheckOptions struct {
 	// MemoryMB is not used: host memory is not checked (check --memory and MCP memory_mb are still accepted).

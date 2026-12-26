@@ -279,9 +279,15 @@ func TestOpenFolders(t *testing.T) {
 	// the project page: a fixed address, never one the page names
 	expectError(t, h.do("POST", "/api/open", `{"what":"homepage","url":"https://example.invalid/"}`), 400, errs.Usage)
 	expect(t, h.do("POST", "/api/open", `{"what":"homepage"}`), 200, nil)
+	expect(t, h.do("POST", "/api/open", `{"what":"uncertified"}`), 200, nil)
+	expect(t, h.do("POST", "/api/open", `{"what":"windows-features"}`), 200, nil)
+	expect(t, h.do("POST", "/api/open", `{"what":"firewall"}`), 200, nil)
+	expectError(t, h.do("POST", "/api/open", `{"what":"module-source","url":"https://example.invalid/"}`), 400, errs.Usage)
+	expect(t, h.do("POST", "/api/open", `{"what":"module-source"}`), 200, nil)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	want := []string{r.Dir, r.LogsDir(), inst, "https://github.com/ModAVD/ModAVD"}
+	want := []string{r.Dir, r.LogsDir(), inst, "https://github.com/ModAVD/ModAVD", "https://www.google.com/android/uncertified/",
+		filepath.Join(os.Getenv("SystemRoot"), "System32", "OptionalFeatures.exe"), "firewall", "https://github.com/ModAVD/ModAVDRemote"}
 	if strings.Join(h.opened, "|") != strings.Join(want, "|") {
 		t.Fatalf("opened %v, want %v", h.opened, want)
 	}
@@ -328,7 +334,7 @@ func TestInstallUpload(t *testing.T) {
 	body, ct := multipartBody(t, "apk", "游戏 1.2.apk", "PK\x03\x04 fake apk")
 	var j jobView
 	expect(t, h.do("POST", "/api/instances/3/install", body, withHeader("Content-Type", ct)), http.StatusAccepted, &j)
-	if j.Kind != kindInstall || j.Index != 3 {
+	if j.Kind != kindInstall || j.Index != 3 || j.Target != "游戏 1.2.apk" {
 		t.Fatalf("install job %+v", j)
 	}
 	var done struct {
@@ -344,7 +350,7 @@ func TestInstallUpload(t *testing.T) {
 	inst := h.f.installs[0]
 	h.f.mu.Unlock()
 	if inst.content != "PK\x03\x04 fake apk" || filepath.Base(inst.path) != "游戏 1.2.apk" ||
-		!strings.HasPrefix(inst.path, filepath.Join(tmp, "modavd-ui")+`\`) {
+		!strings.HasPrefix(inst.path, filepath.Join(h.s.root.Dir, "downloads", "upload-")) {
 		t.Fatalf("installed %+v", inst)
 	}
 	if _, err := os.Stat(filepath.Dir(inst.path)); !errors.Is(err, fs.ErrNotExist) {
@@ -358,7 +364,7 @@ func TestInstallUpload(t *testing.T) {
 	body, ct = multipartBody(t, "apk", "empty.apk", "")
 	expectError(t, h.do("POST", "/api/instances/3/install", body, withHeader("Content-Type", ct)), 400, errs.InvalidArgument)
 	expectError(t, h.do("POST", "/api/instances/3/install", `{"apk":"C:\\x.apk"}`), 400, errs.Usage)
-	entries, _ := os.ReadDir(filepath.Join(tmp, "modavd-ui"))
+	entries, _ := os.ReadDir(filepath.Join(h.s.root.Dir, "downloads"))
 	if len(entries) != 0 {
 		t.Fatalf("refused uploads left %d entries", len(entries))
 	}
@@ -421,5 +427,33 @@ func TestInputUsesLiveDisplayAfterPresetChange(t *testing.T) {
 			}
 			expectError(t, h.do("POST", "/api/instances/3/input", fmt.Sprintf(`{"type":"tap","x":%d,"y":0}`, dimensions[0])), 400, errs.InvalidArgument)
 		})
+	}
+}
+
+func TestPreviewSwipe(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.put(3, emu.StatusOnline)
+	setFrameSize(h.s, 1280, 720)
+	const path = "/api/instances/3/input"
+	for _, body := range []string{
+		`{"type":"swipe","x":320,"y":180,"to_x":960,"to_y":540,"ms":180}`,
+		`{"type":"swipe","x":0,"y":0,"to_x":1279.6,"to_y":719.2,"ms":999999}`,
+	} {
+		expect(t, h.do("POST", path, body), 200, nil)
+	}
+	for _, body := range []string{
+		`{"type":"swipe","x":320,"y":180,"to_x":960,"ms":180}`,
+		`{"type":"swipe","x":320,"y":180,"to_x":960,"to_y":540,"ms":0}`,
+		`{"type":"swipe","x":1280,"y":0,"to_x":960,"to_y":540,"ms":180}`,
+		`{"type":"swipe","x":0,"y":0,"to_x":-1,"to_y":540,"ms":180}`,
+		`{"type":"swipe","x":0,"y":0,"to_x":960,"to_y":720,"ms":180}`,
+	} {
+		expectError(t, h.do("POST", path, body), 400, errs.InvalidArgument)
+	}
+	expectError(t, h.do("POST", "/api/instances/4/input", `{"type":"swipe","x":0,"y":0,"to_x":1,"to_y":1,"ms":100}`), 409, errs.Busy)
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if len(h.f.shells) != 2 || h.f.shells[0] != "input swipe 320 180 960 540 180" || h.f.shells[1] != "input swipe 0 0 1279 719 5000" {
+		t.Fatalf("swipe commands=%v", h.f.shells)
 	}
 }

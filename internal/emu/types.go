@@ -6,12 +6,19 @@ import (
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/game"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 )
 
 // The result types below are the machine-readable contract (CLI --json "data", MCP structuredContent). Field names
 // are snake_case. Add fields freely; renaming or removing one needs buildinfo.Protocol bumped.
+
+// TranslatorStatus keeps the public result and its methods on the emu boundary.
+type TranslatorStatus ksu.TranslatorStatus
+
+func (s TranslatorStatus) Text() string { return ksu.TranslatorStatus(s).Text() }
 
 type Status string
 
@@ -36,6 +43,9 @@ type Screencap struct {
 }
 
 type InstanceConfig struct {
+	avd.DeviceNames
+	// NextTranslator is the ARM64 translator chosen in modavd.toml (auto, google or digitalis), Windows Next Play only.
+	NextTranslator  string `json:"next_translator,omitempty"`
 	ShowWindowFPS   bool   `json:"show_window_fps"`
 	DeviceProfile   string `json:"device_profile,omitempty"`
 	MemoryMB        int    `json:"memory_mb"` // what the next boot passes as -memory
@@ -66,10 +76,12 @@ type InstanceConfig struct {
 }
 
 type InstanceInfo struct {
-	Regional *RegionalConfig `json:"regional,omitempty"`
-	Index    int             `json:"index"`
-	Name     string          `json:"name"`  // mas_<i>
-	Title    string          `json:"title"` // display name (avd.ini.displayname)
+	// Translator is what the last cold boot ran ARM64 code with, Windows Next Play only.
+	Translator *TranslatorStatus `json:"translator,omitempty"`
+	Regional   *RegionalConfig   `json:"regional,omitempty"`
+	Index      int               `json:"index"`
+	Name       string            `json:"name"`  // mas_<i>
+	Title      string            `json:"title"` // display name (avd.ini.displayname)
 	// Engine: "next" for a new-engine instance; omitted for the classic engine, so
 	// classic JSON output stays byte for byte the same. An unknown value is shown
 	// as it is in mas-avd.json; a value that is there but not a string is
@@ -118,6 +130,9 @@ type InstanceInfo struct {
 	// cleared by uninstall; kernelsu.go). Read from that record only; `ksu <i> status` asks the guest.
 	KernelSU        bool `json:"kernelsu"`
 	KernelSUPartial bool `json:"kernelsu_partial,omitempty"`
+	// KernelSUData: the guest has files that enabling KernelSU put there and uninstall --purge can delete; they stay when
+	// KernelSU is turned off without it.
+	KernelSUData bool `json:"kernelsu_data,omitempty"`
 	// GLES32: the guest is told to report OpenGL ES 3.2 (instances.<i>.gles32, set by `gles32 <i> on`; guesttune.go).
 	// Read from that record only; `gles32 <i> status` asks the guest.
 	GLES32 bool `json:"gles32"`
@@ -219,8 +234,9 @@ type CreateRequest struct {
 	// DataPartitionGB is a data partition size the user chose (manual); nil: the engine's default
 	// (自动扩盘 on the classic engine, the fixed avd.AutoDataPartitionGB on the new one).
 	DataPartitionGB *int
-	// DataEncryption is the new-instance-only userdata mode. nil or empty keeps
-	// the historical encrypted default; "none" is Windows Next Play plaintext /data.
+	// DataEncryption is the new-instance-only userdata mode. nil or empty = not given: plaintext
+	// /data on Windows Next Play, encrypted on anything else (no error). "encrypted" is an explicit
+	// choice; "none" errors on an unsupported combination.
 	DataEncryption *string
 	FPS            *int
 	Resolution     *int
@@ -239,16 +255,20 @@ type CreateRequest struct {
 	LogToInstance bool `json:"-"`
 	// Resume runs the setup again on instance *Index, whose setup failed; the other options are not used.
 	Resume bool
+	// Reservation holds the slot selected when the manager admitted a batch. Not a wire option.
+	Reservation *CreateReservation `json:"-"`
 	// filesOnly: only the files, no setup (the first start sets the instance up, as before 0.2.0). Tests.
 	filesOnly bool
 }
 
 type UpdateRequest struct {
-	ShowWindowFPS *bool
-	DeviceProfile *string
-	Language      *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
-	TimeZone      *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
-	Diagnostics   *bool
+	avd.DeviceNames
+	NextTranslator *string // auto, google or digitalis, from the next cold boot
+	ShowWindowFPS  *bool
+	DeviceProfile  *string
+	Language       *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
+	TimeZone       *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
+	Diagnostics    *bool
 	// BossKey: the instance's boss key ("Ctrl+Alt+Shift+1"; "" or "none" = no boss key). Takes effect at once in a
 	// running manager. Windows only.
 	BossKey    *string
@@ -317,7 +337,11 @@ type StartOptions struct {
 	installerXStockRecovery bool
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
-	nextRestarted   bool   // one cold restart for Play setup or app root revocation
+	nextRestarted   bool // one cold restart for Play setup or app root revocation
+	// translatorGoogle: this cold restart leaves a Digitalis boot that did not check out (ksu/translator.go)
+	translatorGoogle bool
+	// adbAuthRestart: this cold restart repeats the boot that adb refused (adb_auth_retry.go), with all of its choices.
+	adbAuthRestart  bool
 	bootTraceReason string // diagnostic reason only for this immediate launch
 	stopTraceOrigin string // label only the immediate cold restart, not subsequent boots
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
@@ -338,9 +362,15 @@ type StartOptions struct {
 	bridgeBoot *bridgeBoot
 	// launchHeadless: set by Start for start: a launch is headless whatever Window says (a bridge prep boot).
 	launchHeadless bool
+	// A verified, operation-scoped binding. The Mac engine itself stays headless.
+	display *nextDisplay
 	// Launch: open this app once the instance is booted and set up, and report it in StartResult.App (the instance
 	// stays up when the app cannot be opened). nil: open nothing.
 	Launch *AppTarget
+	// Game requests a windowed session for Launch. WaitGame keeps the
+	// caller attached to the target after revealing the window.
+	Game, WaitGame bool
+
 	// prefetchPackage carries the validated package through the bridge's internal cold boots. They must not
 	// inherit Launch itself: only the outer Start opens the app, after the last boot has been checked.
 	prefetchPackage string
@@ -373,18 +403,23 @@ type StartResult struct {
 	HostIME      bool     `json:"host_ime"`
 	// App is the outcome of StartOptions.Launch; absent without it. A failure to open the app is not a failure of the
 	// start: the instance is up, and the exit code of `modavd start` (not the envelope) says so.
-	App *AppLaunch `json:"app,omitempty"`
+	App             *AppLaunch   `json:"app,omitempty"`
+	Game            *game.Result `json:"game,omitempty"`
+	gameBootID      string
+	gameWindowReady bool
 
 	// launchWindow: the qemu this call launched has the emulator window (false for a headless launch, and when it
 	// launched nothing). A start asked for a window launches headless while the execution bridge is still to be
 	// installed (bridgePrepLaunch); its last boot gets the window.
-	launchWindow      bool
-	bridgeSnapshot    *bridgeSnapshot
-	nextRestart       bool
-	bootTraceReason   string
-	nextBridgeChecked bool
-	qemu              host.Process // the boot this result belongs to, including across a bridge restart
-	launcher          host.Process // the emulator.exe this call started, named until qemu registers
+	launchWindow   bool
+	bridgeSnapshot *bridgeSnapshot
+	nextRestart    bool
+	// translatorFallback: nextRestart goes back to the Google translator
+	translatorFallback bool
+	bootTraceReason    string
+	nextBridgeChecked  bool
+	qemu               host.Process // the boot this result belongs to, including across a bridge restart
+	launcher           host.Process // the emulator.exe this call started, named until qemu registers
 }
 
 type StopOptions struct {
@@ -453,7 +488,8 @@ type ServersResult struct {
 }
 
 type WindowResult struct {
-	Index   int  `json:"index"`
-	Visible bool `json:"visible"`
-	Windows int  `json:"windows"` // windows shown / hidden; 0 for a headless instance
+	Detached bool `json:"detached,omitempty"`
+	Index    int  `json:"index"`
+	Visible  bool `json:"visible"`
+	Windows  int  `json:"windows"` // windows shown / hidden; 0 for a headless instance
 }

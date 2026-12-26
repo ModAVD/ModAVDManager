@@ -36,7 +36,7 @@ func TestBreakdown(t *testing.T) {
 		"AVD/MAS_12.AVD/cache.img", "avd/mas_1.avd.old/data", "avd/mas_1.ini.old", "extra.txt",
 		"sdk/emulator/emulator.exe", "sdk/system-images/system.img", "components/ime.apk", "guest-patches/x", "tools/modavd.exe", "ModAVD.exe",
 		"ModAVD.app/Contents/MacOS/ModAVD", "modavd", "sdk/.staging/platform-tools/adb.exe",
-		"logs/session", "ModAVD-问题信息-2026.zip", "downloads/file.part", ".update/download/item", "shader-cache/a",
+		"logs/session", "ModAVD-问题信息-2026.zip", "downloads/file.part", ".update/download/item", "shader-cache/a", "app-icons/a",
 		"MoDaVd-问题信息-new.ZIP", "ModAVD-问题信息-dir.zip/file", "avd/mas_2.avd/missing",
 	} {
 		fixture(t, dir, rel)
@@ -51,8 +51,8 @@ func TestBreakdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.TotalBytes != 26 || got.InstancesBytes != 7 || got.OtherBytes != 4 || got.ComponentsBytes != 8 ||
-		got.CacheBytes != 4 || got.LogsBytes != 3 || got.FreeBytes != nil || got.Unreadable != 1 || got.SkippedLinks != 0 {
+	if got.TotalBytes != 27 || got.InstancesBytes != 7 || got.OtherBytes != 4 || got.ComponentsBytes != 8 ||
+		got.CacheBytes != 5 || got.LogsBytes != 3 || got.FreeBytes != nil || got.Unreadable != 1 || got.SkippedLinks != 0 {
 		t.Fatalf("usage %+v", got)
 	}
 	want := Instance{Index: 2, TotalBytes: 6, DataBytes: 2, OverlayBytes: 2, OtherBytes: 2}
@@ -92,7 +92,7 @@ func TestDataDiskPerEngine(t *testing.T) {
 		byIndex[in.Index] = *in
 	}
 	// The .ini and the other engine's file are other bytes; the two own files are the data disk.
-	if x := byIndex[2]; !root.CurrentPlatform().Linux() && (x.DataBytes != 2 || x.OtherBytes != 2 || x.TotalBytes != 4) {
+	if x := byIndex[2]; root.CurrentPlatform().SDKEngine() == root.ClassicEngineName && (x.DataBytes != 2 || x.OtherBytes != 2 || x.TotalBytes != 4) {
 		t.Errorf("classic instance: %+v", x)
 	}
 	if x := byIndex[4]; x.DataBytes != 2 || x.OtherBytes != 2 || x.TotalBytes != 4 {

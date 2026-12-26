@@ -9,15 +9,16 @@ The general rules for contributing, branches, commits, privacy and releases are 
 ## Layout
 
 - `main.go` at the top is the entry point of the CLI and MCP server `modavd.exe`, `cmd/modavd-gui/` that of the GUI manager `ModAVD.exe`, and `cmd/modavd-proxyd/` is the per-app proxy installed into instances (the guest half, Linux). `internal/` holds their implementation.
-- `build.ps1` builds (output `out\tools\modavd.exe`, `out\ModAVD.exe`), `release/` keeps historical release notes and checksums (CI generates them for new releases), `changelog.d/` keeps the release note lines (see `changelog.d/README.md`), and `scripts/` holds the Node tests of the page scripts, the repository checks and the measurement scripts.
-- Upgrade Wails v3 separately from the monthly Go module dependency update, then rerun the Windows window checklist.
+- When adding, moving or reviewing `internal/emu` code or tests, follow the [emulator layout workflow](.AGENT/skills/maintain-emu-layout/SKILL.en.md) to choose a package and check root responsibilities, indexes and dependencies.
+- `build.ps1` builds (output `out\tools\modavd.exe`, `out\ModAVD.exe`), `changelog.d/` keeps the release note lines (see `changelog.d/README.md`), and `scripts/` holds the Node tests of the page scripts, the repository checks and the measurement scripts.
+- Upgrade Wails v3 separately from the monthly Go module dependency update, then go through [Checks after a Wails upgrade](docs/en/development.md#checks-after-a-wails-upgrade).
 
 ## Tests
 
 Shared skills live in `.AGENT/skills/<name>/SKILL.md`. When preparing a manager change, use the [pre-submission checks](.AGENT/skills/check-manager-change/SKILL.en.md) to select tests for the affected code and report the results.
 
 - For Go changes run at least `go vet ./...` and `go test ./...`, and `gofmt -l .` must print nothing. Then run `go vet ./...` with `GOOS=darwin GOARCH=arm64` and with `GOOS=linux GOARCH=amd64`; with `GOOS` set, run only `go vet`, not `go test`.
-- On Windows, CI (`.github/workflows/ci.yml`) also runs some of the Node tests in `scripts/`, `build.ps1`, the privacy scan and the Python script tests; on macOS and Ubuntu it runs `go vet` and `go test`. If you change page scripts in `internal/ui/web/`, run the matching `node --test scripts/test_*.mjs` locally.
+- On Windows, CI (`.github/workflows/ci.yml`) also runs some of the Node tests in `scripts/`, `build.ps1`, the privacy scan and the Python script tests; on macOS and Ubuntu it runs `go vet` and `go test`. If you change page scripts in `internal/ui/web/`, run the matching `node --experimental-vm-modules --test scripts/test_*.mjs` locally.
 - For changes to the Windows GUI, updates, signing and problem reports, say in the PR which checks you actually ran.
 
 ## Working
@@ -25,7 +26,9 @@ Shared skills live in `.AGENT/skills/<name>/SKILL.md`. When preparing a manager 
 - Scripts and tests use a temporary root folder; they never read a production root folder or real user data.
 - A manager change that users can see adds `changelog.d/<name>.<feat|fix|change|remove>.md` in the same PR, with two lines: Chinese, then English.
 - The Chinese text the manager and the CLI show is the translation key: when you add or change a Chinese string, add its English translation as described in `internal/i18n/README.md` (`TestCatalog` checks this).
-- Change both files of a Chinese / English document pair (`X.md`, `X.en.md`) together.
+- The page's texts are in one file, `internal/ui/web/js/copy.js`, written as `docs/ui-text.md` says (what a rule can check, `scripts/test_copy.mjs` checks); its colours are only in `internal/ui/web/tokens.css`. Dialogs that have not been rebuilt yet still carry their texts themselves: move them over when you rebuild one.
+- After changing code, configuration or build steps, follow the [documentation sync workflow](.AGENT/skills/sync-manager-docs/SKILL.en.md) before handoff. Check and update affected instructions without waiting for a separate request. If no docs need updating, explain why.
+- Change both files of a Chinese / English document pair (`X.md` and `X.en.md`, or matching pages under `docs/zh/` and `docs/en/`) together.
 - `scripts/privacy.py` is byte for byte the same as in the ModAVD main repository (CI checks this): change them in ModAVD first. Only `scripts/privacy-allowlist.json` belongs to this repository.
 
 ## Manager releases

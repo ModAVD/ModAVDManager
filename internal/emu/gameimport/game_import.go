@@ -28,8 +28,8 @@ type GameImportResult struct {
 	Package       string `json:"package"`
 	APKBytes      int64  `json:"apk_bytes"`
 	ResourceBytes int64  `json:"resource_bytes"`
-	// The fields below are set by an import from a ModAVD instance; the
-	// external-emulator import leaves them empty.
+	// Local imports populate the fields below. External imports set Incomplete
+	// and Error on cancellation. Direct ADB also reports SkippedFiles.
 	Name string `json:"name,omitempty"`
 	// APKHash: "match" (installed and the source and target hashes agree),
 	// "mismatch" (they do not) or "reused" (the same APKs were already there).
@@ -359,7 +359,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		}
 		reuse = slices.Equal(a, b)
 		if !reuse && !g.Overwrite {
-			return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请启用覆盖导入或另选实例", g.Package)
+			return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请开启「覆盖已安装的游戏」（命令行加 --overwrite）或另选实例", g.Package)
 		}
 	}
 	// The sizes were counted before the import started (ImportGames counts every game first, import_measure.go);
@@ -408,6 +408,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 	p.attach(ctx, !reuse)
 	p.update()
 	if !reuse {
+		result.Incomplete = true // from here on the target can have a part of it
 		if err := copyAPKs(ctx, src, dst, g.Package, apks, exists, result.APKBytes, &p); err != nil {
 			return result, err
 		}
@@ -434,14 +435,19 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		if err := checkGuestSpace(ctx, dst, f, sizes[f]); err != nil {
 			return result, err
 		}
+		result.Incomplete = true
 		if err := copyResource(ctx, src, dst, f, sizes[f], skipped[f].n, skipped[f].example, g.Overwrite, &p); err != nil {
 			return result, errs.Newf(errs.CodeOf(err), "导入 %s 失败：%v", f, err)
+		}
+		if src.direct {
+			result.SkippedFiles += skipped[f].n + p.skipped
 		}
 	}
 	if p.done != p.total {
 		return result, errs.New(errs.Internal, "源文件大小在导入期间发生变化，请退出游戏后重试")
 	}
 	p.update()
+	result.Incomplete = false
 	return result, nil
 }
 
@@ -498,6 +504,9 @@ func (m *Service) ImportGames(ctx context.Context, target int, source gamesource
 	}
 	// The source emulator stays as it was (its own start is not undone); only our connection to it is dropped.
 	defer src.disconnect()
+	if source.Kind == "adb" && src.bootID == dst.bootID {
+		return nil, errs.New(errs.InvalidArgument, "来源和目标是同一台设备，请更换 ADB 端口")
+	}
 	pkgs, err := packageList(ctx, src, "-3")
 	if err != nil {
 		return nil, err
@@ -563,14 +572,31 @@ func (m *Service) importEach(ctx context.Context, src, dst importDevice, games [
 			}
 		}
 		r, err := importGameFunc(ctx, src, dst, g, progress)
+		if err == nil { // also when a cancel came just after it
+			m.log().Infof("已导入 %s", g.Package)
+			results = append(results, r)
+		}
 		if e := contract.CtxErr(ctx); e != nil {
-			return results, e
+			if err != nil && r.Incomplete {
+				r.Error = e.Error()
+				results = append(results, r)
+			}
+			return results, m.canceledImport(results, e)
 		}
 		if err != nil {
 			return results, err
 		}
-		m.log().Infof("已导入 %s", g.Package)
-		results = append(results, r)
 	}
 	return results, nil
+}
+
+// canceledImport is the error of a canceled import: it names the app that was only partly moved, if there is one.
+func (m *Service) canceledImport(results []GameImportResult, err error) error {
+	for _, r := range results {
+		if r.Incomplete {
+			m.log().Warnf("导入已取消：%s 没有搬完，目标实例里可能留下了它的一部分", r.Package)
+			return errs.Wrap(errs.Canceled, err, fmt.Sprintf("已取消，%s 没有搬完（目标实例里可能留下了它的一部分）", r.Package))
+		}
+	}
+	return err
 }

@@ -1,4 +1,7 @@
 {
+  "模拟器控制程序已变更，请重新选择安装目录": "The emulator control program has changed. Select the installation folder again.",
+  "请选择包含 nx_main、shell 或 ldconsole.exe 的模拟器安装目录": "Choose the emulator installation folder containing nx_main, shell, or ldconsole.exe.",
+  "请选择雷电的实例数据目录": "Choose the LDPlayer instance data folder.",
   "%s 命令超时": "The %s command timed out",
   "ModAVD 实例由管理器自己连接": "The manager connects ModAVD instances itself",
   "MuMu info：输出里没有可读的实例信息：%s": "MuMu info: no readable instance information in the output: %s",

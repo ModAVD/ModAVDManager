@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +17,93 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 )
+
+func TestManualGameFolderSession(t *testing.T) {
+	h := newHarness(t, nil)
+	const pick = "/api/game-sources/pick"
+	var dir string
+	calls := 0
+	h.s.folders.pick = func(string) (string, error) { calls++; return dir, nil }
+	expectError(t, h.do("POST", pick, `{"path":"untrusted"}`), 400, errs.Usage)
+	if calls != 0 {
+		t.Fatal("a supplied path opened the picker")
+	}
+	var rows []gamesource.Player
+	expect(t, h.do("POST", pick, "{}"), 200, &rows)
+	if rows == nil || len(rows) != 0 {
+		t.Fatalf("cancel = %+v", rows)
+	}
+	dir = t.TempDir()
+	expectError(t, h.do("POST", pick, "{}"), 404, errs.NotFound)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "nx_main"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "nx_main", "MuMuManager.exe"), data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		expect(t, h.do("POST", pick, "{}"), 200, &rows)
+		if len(rows) != 1 || rows[0].Name != "Manual" || rows[0].Install == "" || rows[0].Manual != nil {
+			t.Fatalf("manual list = %+v", rows)
+		}
+	}
+	id := rows[0].Install
+	expect(t, h.do("GET", "/api/game-sources?target=3", ""), 200, &rows)
+	if len(rows) != 2 || rows[0].Name != "MuMu" || rows[1].Install != id {
+		t.Fatalf("merged list = %+v", rows)
+	}
+	body := fmt.Sprintf(`{"player":"mumu","source":0,"installation":%q,"games":[{"package":"example.game"}]}`, id)
+	var j jobView
+	expect(t, h.do("POST", "/api/instances/3/import-game", body), 202, &j)
+	h.waitJob(j.ID, stateIs(stateDone))
+	h.f.mu.Lock()
+	source := h.f.imports[0]
+	h.f.mu.Unlock()
+	if source.Manual == nil || source.Manual.ID() != id {
+		t.Fatal("job lost the manual source")
+	}
+	if p, err := gamesource.Connect(t.Context(), source); err != nil || p.Port != 16384 || p.Install != id {
+		t.Fatalf("connect = %+v, %v", p, err)
+	}
+	other := newHarness(t, nil)
+	expect(t, other.do("GET", "/api/game-sources", ""), 200, &rows)
+	if len(rows) != 1 || rows[0].Name != "MuMu" {
+		t.Fatalf("folder survived the session: %+v", rows)
+	}
+}
+
+func (b fakeBackend) ADBSource(_ context.Context, port int) (gamesource.Player, error) {
+	return gamesource.Player{Source: gamesource.Source{Kind: "adb", Index: port, Install: strings.Repeat("a", 64)}, Port: port}, nil
+}
+
+func TestDirectADBInput(t *testing.T) {
+	h := newHarness(t, nil)
+	const endpoint = "/api/game-sources/adb"
+	expectError(t, h.do("POST", endpoint, `{"port":58526,"host":"elsewhere"}`), 400, errs.Usage)
+	var p gamesource.Player
+	expect(t, h.do("POST", endpoint, `{"port":58526}`), 200, &p)
+	if !p.DirectADB() || p.Port != 58526 {
+		t.Fatal(p)
+	}
+	expectError(t, h.do("POST", "/api/game-sources/browse", `{"player":"adb","source":58526}`), 400, errs.InvalidArgument)
+	body := fmt.Sprintf(`{"player":"adb","source":58526,"installation":%q,"games":[{"package":"a.game"}]}`, p.Install)
+	var j jobView
+	expect(t, h.do("POST", "/api/instances/3/import-game", body), 202, &j)
+	h.waitJob(j.ID, stateIs(stateDone))
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if len(h.f.imports) != 1 || h.f.imports[0] != p.Source {
+		t.Fatalf("changed source: %+v", h.f.imports)
+	}
+}
 
 // The source list and a local source's browse carry the import's target (the instance the dialog is for), so the back
 // end can leave out and refuse a source the import could not use; a bad target is refused before the back end.
@@ -66,12 +155,20 @@ func TestGameSourceRequired(t *testing.T) {
 	}
 	var j jobView
 	expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"mumu","source":0,"games":[{"package":"example.game","data":["files/resources"]}]}`), 202, &j)
-	if j.Index != 3 || j.Kind != kindGameImport {
+	if j.Index != 3 || j.Kind != kindGameImport || j.Target != "mumu-0 example.game+files/resources" {
 		t.Fatal(j)
 	}
 	h.waitJob(j.ID, stateIs(stateDone))
 	expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"modavd","source":2,"games":[{"package":"example.game"}]}`), 202, &j)
 	h.waitJob(j.ID, stateIs(stateDone))
+	// Two installations of an emulator number their instances alike: each is a source of its own.
+	for _, install := range []string{"aaaa", "bbbb"} {
+		expect(t, h.do("POST", "/api/instances/3/import-game", `{"player":"ldplayer","source":0,"installation":"`+install+`","games":[{"package":"example.game"}]}`), 202, &j)
+		if j.Target != "ldplayer-0@"+install+" example.game" {
+			t.Fatal(j.Target)
+		}
+		h.waitJob(j.ID, stateIs(stateDone))
+	}
 	// A local instance source moves whole directories: a subdirectory list is refused before any job, so the
 	// back end (and with it any boot or write) is never reached.
 	h.f.mu.Lock()

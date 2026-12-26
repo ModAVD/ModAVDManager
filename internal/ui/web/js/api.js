@@ -13,7 +13,7 @@ export class ApiError extends Error {
 
 import { t } from './i18n.js';
 
-const RELOGIN = t('关掉这个窗口，再双击 ModAVD 重新打开');
+const RELOGIN = t('请关闭窗口并重新打开 ModAVD');
 
 export async function request(method, path, body, opt = {}) {
   const init = { method, credentials: 'same-origin', cache: 'no-store', headers: {} };
@@ -23,13 +23,14 @@ export async function request(method, path, body, opt = {}) {
     init.body = JSON.stringify(body);
   }
   if (opt.signal) init.signal = opt.signal;
+  if (opt.keepalive) init.keepalive = true; // it is still sent when the page goes
   let res;
   try {
     res = await fetch(path, init);
   } catch (e) {
     // a caller's own abort or AbortSignal.timeout(): not "the server is gone"
     if (e && (e.name === 'AbortError' || e.name === 'TimeoutError')) throw e;
-    throw new ApiError(0, 'network', t('连不上 ModAVD 的后台服务'), t('后台可能已经退出。关掉这个窗口，再双击 ModAVD 重新打开'));
+    throw new ApiError(0, 'network', t('无法连接 ModAVD 后台程序'), RELOGIN);
   }
   if (!res.ok) throw await toError(res);
   if (opt.raw) return res;
@@ -39,18 +40,18 @@ export async function request(method, path, body, opt = {}) {
 }
 
 async function toError(res) {
-  if (res.status === 401) return new ApiError(401, 'unauthorized', t('和后台的连接已失效'), RELOGIN);
+  if (res.status === 401) return new ApiError(401, 'unauthorized', t('与 ModAVD 后台程序的连接已断开'), RELOGIN);
   let e = null;
   try { e = (await res.json()).error; } catch { /* not JSON */ }
   return new ApiError(res.status, (e && e.code) || 'http_' + res.status,
-    (e && e.message) || t('请求没有成功（HTTP {status}）', { status: res.status }), e && e.advice, e && e.details);
+    (e && e.message) || t('操作失败（HTTP {status}）', { status: res.status }), e && e.advice, e && e.details);
 }
 
 export const api = {
   get: (p, o) => request('GET', p, undefined, o),
   post: (p, b = {}, o) => request('POST', p, b, o),
   patch: (p, b) => request('PATCH', p, b),
-  put: (p, b) => request('PUT', p, b),
+  put: (p, b, o) => request('PUT', p, b, o),
   del: (p) => request('DELETE', p, {}), // non-GET bodies are JSON (API.md), even an empty one
 };
 
@@ -72,7 +73,7 @@ export function connectEvents(on) {
         on.lost(true);
       } else on.lost(false);
     };
-    for (const type of ['instances', 'job', 'log', 'update', 'proxy']) {
+    for (const type of ['instances', 'job', 'log', 'update', 'proxy', 'apps', 'phone']) {
       me.addEventListener(type, (ev) => {
         if (me !== es) return;
         let d;

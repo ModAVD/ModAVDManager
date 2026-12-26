@@ -37,8 +37,9 @@ const (
 // the marker its build script writes there. The executables are laid out as the
 // real package has them: the launcher at the top, qemu under bin\.
 const (
-	LinuxPreviewVersion = "37.1.11"
-	LinuxPreviewPackage = "emulators;17204250"
+	StockPreviewVersion = "37.1.11"
+	StockPreviewBuild   = "17204250"
+	StockPreviewPackage = "emulators;" + StockPreviewBuild
 	NextEngineDir       = "engine-next"
 	EngineMarkerFile    = "modavd-engine.json"
 	EngineProps         = "source.properties"
@@ -214,7 +215,7 @@ func (r *Root) MissingFor(kind string) []string {
 // from components fetch --engine next (§7.16); the engine itself only from the
 // package.
 const (
-	NextFetchComponentsAdvice = "在管理器里点「补全组件」并选择新引擎，或运行 tools\\modavd.exe components fetch --engine next；" +
+	NextFetchComponentsAdvice = "在管理器的「组件」里点「下载组件」，或运行 tools\\modavd.exe components fetch --engine next；" +
 		"它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 Android 37.0 Google Play 系统镜像（约 2.2 GB，中断了再运行会接着下），完成后再检查一次"
 	NextPackageAdvice = "新引擎随 ModAVD 发布包一起提供，不单独下载：请从 https://github.com/ModAVD/ModAVD/releases 重新下载并完整解压发布包，" +
 		"或更新到带新引擎的版本"
@@ -318,9 +319,9 @@ func containsFunc(list []string, f func(string) bool) bool {
 
 // ---- the new engine's files and versions --------------------------------------------------------------
 
-// EngineEmulatorDir is <sdk>\emulator\<NextEngineDir>.
+// EngineEmulatorDir keeps the two sealed Mac program trees as siblings.
 func (r *Root) EngineEmulatorDir() string {
-	return filepath.Join(r.RuntimeSDK(), "emulator", NextEngineDir)
+	return filepath.Join(r.nextParentDir(), NextEngineDir)
 }
 
 // EmulatorLauncherPresent reports whether sdk has either engine's launcher:
@@ -370,7 +371,7 @@ func (r *Root) LinuxPreviewReady() bool {
 		return false
 	}
 	props := readProperties(filepath.Join(r.EngineEmulatorDir(), EngineProps))
-	return props["Pkg.Path"] == LinuxPreviewPackage && props["Pkg.Revision"] == LinuxPreviewVersion
+	return props["Pkg.Path"] == StockPreviewPackage && props["Pkg.Revision"] == StockPreviewVersion
 }
 
 // EmulatorPresentFor is EmulatorPresent for one engine. For the classic engine
@@ -382,7 +383,7 @@ func (r *Root) EmulatorPresentFor(kind string) bool {
 	if kind != NextEngineName {
 		return false
 	}
-	if p := CurrentPlatform(); p.Linux() {
+	if p := CurrentPlatform(); p.SDKEngine() == NextEngineName {
 		for _, rel := range []string{p.Emulator, "emulator-check", filepath.Join(NextEngineQemuDir, p.QEMU)} {
 			if !executableFile(filepath.Join(r.EngineEmulatorDir(), rel)) {
 				return false

@@ -23,27 +23,23 @@ export function reservedShortcut(code, modifiers) {
     (alt && (code === 'Tab' || code === 'Space'));
 }
 
+// The binding of the profile that has the trigger already.
+export const takenBy = (profile, trigger) => profile.bindings.find(({ trigger: tr }) => {
+  if (tr.type === 'directional') return !trigger.modifiers.length && [tr.up, tr.down, tr.left, tr.right].includes(trigger.code);
+  if (tr.type === 'modifier') return tr.mode === 'immediateHold' && trigger.modifiers.includes(tr.key);
+  return tr.code === trigger.code && [...(tr.modifiers || [])].sort().join() === [...trigger.modifiers].sort().join();
+});
+
 // Capture only while this button has focus. Use the physical code and the
 // modifiers at key-down, then wait for that same key's release to commit.
-export function captureKey(select, mods, error) {
+// on(listening), hold(key that is down), wrong(it is one of Windows' own), done({code, modifiers})
+export function keyEar(record, { on, hold, wrong, done }) {
   let listening = false, pending;
-  const label = h('span', { class: 'dlg-sub', role: 'status', hidden: true });
-  const record = btn('btn btn-secondary', t('录入按键'), () => {
-    if (listening) { cancel(); return; }
-    record.focus();
-    listening = true;
-    error.hidden = true;
-    record.textContent = t('取消录入');
-    record.setAttribute('aria-pressed', 'true');
-    label.hidden = false;
-    label.textContent = t('按下再松开一个键，可同时按 Ctrl、Shift 或 Alt。');
-  });
   function cancel() {
+    if (!listening) return;
     listening = false;
     pending = null;
-    label.hidden = true;
-    record.textContent = t('录入按键');
-    record.setAttribute('aria-pressed', 'false');
+    on(false);
   }
   record.onblur = cancel;
   record.onkeydown = e => {
@@ -54,27 +50,55 @@ export function captureKey(select, mods, error) {
     const code = e.code;
     if (e.isComposing || e.key === 'Process' || e.metaKey || e.getModifierState('AltGraph') ||
         !keys().some(([k]) => k === code && !k.startsWith('Mouse'))) {
-      showError(error, { message: t('请选择列表中的键盘按键。') });
+      wrong(false);
       return;
     }
-    const modifiers = mods.map(m => m.value).filter(key => e.getModifierState(key));
+    const modifiers = ['Control', 'Shift', 'Alt'].filter(key => e.getModifierState(key));
     if (reservedShortcut(code, modifiers)) {
-      showError(error, { message: t('该组合键由 Windows 保留') });
+      wrong(true);
       return;
     }
-    error.hidden = true;
     pending = { code, modifiers };
-    label.textContent = t('松开 {key} 完成录入。', { key: keyLabel(pending) });
+    hold(pending);
   };
   record.onkeyup = e => {
     if (!listening) return;
     e.preventDefault();
     e.stopPropagation();
     if (!pending || e.code !== pending.code) return;
-    select.value = pending.code;
-    for (const m of mods) m.checked = pending.modifiers.includes(m.value);
+    const key = pending;
     cancel();
+    done(key);
   };
+  return { cancel, toggle() {
+    if (listening) { cancel(); return; }
+    record.focus();
+    listening = true;
+    on(true);
+  } };
+}
+
+export function captureKey(select, mods, error) {
+  const label = h('span', { class: 'dlg-sub', role: 'status', hidden: true });
+  const record = btn('btn btn-secondary', t('录入按键'), () => ear.toggle());
+  const ear = keyEar(record, {
+    on(listening) {
+      if (listening) error.hidden = true;
+      record.textContent = listening ? t('取消录入') : t('录入按键');
+      record.setAttribute('aria-pressed', String(listening));
+      label.hidden = !listening;
+      label.textContent = listening ? t('按下再松开一个键，可同时按 Ctrl、Shift 或 Alt。') : '';
+    },
+    hold(key) {
+      error.hidden = true;
+      label.textContent = t('松开 {key} 完成录入。', { key: keyLabel(key) });
+    },
+    wrong: reserved => showError(error, { message: reserved ? t('该组合键由 Windows 保留') : t('请选择列表中的键盘按键。') }),
+    done({ code, modifiers }) {
+      select.value = code;
+      for (const m of mods) m.checked = modifiers.includes(m.value);
+    },
+  });
   return { record, label };
 }
 
@@ -148,7 +172,7 @@ export function inspectBindings(profile, macros = []) {
     }
     g.stroke();
     if (!points.length) return;
-    g.fillStyle = color('--text-3');
+    g.fillStyle = color('--ink-3');
     entries.forEach((e, i) => {
       if (index === i || !e.points.length) return;
       g.beginPath();
@@ -157,7 +181,7 @@ export function inspectBindings(profile, macros = []) {
     });
     if (radius || swipe) {
       g.beginPath();
-      g.strokeStyle = color('--accent-text');
+      g.strokeStyle = color('--coral-ink');
       g.lineWidth = 4;
       if (radius) g.arc(...path(points[0]), radius * Math.min(w, height), 0, 2 * Math.PI);
       else { g.moveTo(...path(points[0])); g.lineTo(...path(points[1])); }
@@ -169,10 +193,10 @@ export function inspectBindings(profile, macros = []) {
     points.forEach((pt, i) => {
       const xy = path(pt);
       g.beginPath();
-      g.fillStyle = color('--accent-text');
+      g.fillStyle = color('--coral-ink');
       g.arc(...xy, 21, 0, 2 * Math.PI);
       g.fill();
-      g.fillStyle = color('--surface');
+      g.fillStyle = color('--tile');
       g.fillText(i + 1, ...xy);
     });
   }

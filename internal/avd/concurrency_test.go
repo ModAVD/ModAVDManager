@@ -163,6 +163,32 @@ func TestDeleteLeftovers(t *testing.T) {
 	}
 }
 
+// A file that somebody reads for a moment does not make the deletion fail, on Windows neither.
+func TestDeleteWhileAFileIsRead(t *testing.T) {
+	r := newRoot(t)
+	mustCreate(t, r, 0, defaultOpts)
+	p := filepath.Join(Dir(r, 0), "modavd.toml")
+	writeFile(t, p, []byte("# settings\n"))
+	reader, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		time.Sleep(150 * time.Millisecond)
+		reader.Close()
+	}()
+	err = Delete(r, 0)
+	<-closed
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(Dir(r, 0)); !os.IsNotExist(err) || r.HasInstanceMeta(0) {
+		t.Fatalf("something is left: %v", err)
+	}
+}
+
 // ReadIni shares delete: it never stands in the way of AUTO-MAS deleting the instance.
 func TestReadIniSharesDelete(t *testing.T) {
 	r := newRoot(t)
