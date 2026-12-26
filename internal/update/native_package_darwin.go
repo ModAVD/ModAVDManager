@@ -79,6 +79,7 @@ func (m *nativeManifest) unit(p string) string {
 func digestBytes(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
 // validateNativeManifest validates the complete graph before any archive path is written.
+// Only the owner may have write permission. Symlinks carry no manifest mode.
 // Symlinks may contain '..', but every resolution step stays inside its move unit.
 func validateNativeManifest(m *nativeManifest) (Version, error) {
 	v, ok := ParseVersion(m.Version)
@@ -123,7 +124,7 @@ func validateNativeManifest(m *nativeManifest) (Version, error) {
 		if signatureBytes > 12<<20 {
 			return Version{}, packageError("签名扩展属性总量太大")
 		}
-		if !nativeCleanPath(p) || m.unit(p) == "" || !sha256Hex.MatchString(s.SHA256) || s.Mode & ^uint32(0777) != 0 {
+		if !nativeCleanPath(p) || m.unit(p) == "" || !sha256Hex.MatchString(s.SHA256) || s.Mode & ^uint32(0755) != 0 {
 			return Version{}, packageError("清单路径或属性不安全: %s", p)
 		}
 		if s.Type != "file" && s.Type != "symlink" {
