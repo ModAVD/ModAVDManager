@@ -8,6 +8,7 @@ import (
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/diag"
 	"modavd/internal/emu/guesthome"
+	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -150,6 +151,9 @@ func InitializeNext(rootDir *root.Root, i int, log *logx.Logger, trace *diag.Boo
 		if err := ops.Language(); err != nil {
 			regional.End("error")
 			failures = append(failures, fmt.Sprintf("实例 %d 语言设置未完成，下次继续: %v", i, err))
+			if errs.OutputOf(err) != "" {
+				log.Infof("%s", errs.LogText(err))
+			}
 		} else {
 			regional.End("returned")
 		}

@@ -318,7 +318,8 @@ func appRunning(ctx context.Context, d importDevice, pkg string) (bool, error) {
 		}
 	}
 	if n := len(names); n < 2 || names[n-1] != "exit:0" {
-		return false, fmt.Errorf("ps: %q", contract.Tail(out, 200))
+		return false, errs.Newf(errs.Internal, "导入前无法确认游戏 %s 是否已退出，没能识别原因", pkg).
+			WithOutput(contract.Tail(out, 200)).WithAdvice("退出两边的游戏后再导入")
 	}
 	for _, name := range names {
 		if name == pkg || strings.HasPrefix(name, pkg+":") {

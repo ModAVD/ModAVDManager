@@ -21,6 +21,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/emu/disk"
+	"modavd/internal/errs"
 	"modavd/internal/host"
 )
 
@@ -99,7 +100,7 @@ func (c Codec) cmd(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("qemu-img %s (%d): %s", args[0], code, disk.QemuImgFail(out, se))
+		return nil, errs.New(errs.Internal, "处理归档中的实例磁盘时出错，没能识别原因").WithOutput(fmt.Sprintf("qemu-img %s (exit %d): %s", args[0], code, disk.QemuImgFail(out, se)))
 	}
 	return out, nil
 }

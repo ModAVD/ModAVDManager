@@ -636,10 +636,10 @@ test('when it is there: at once on Android 14 while it runs, at the next start o
     await click(button('保存'));
     assert.equal(said(), after);
   }
-  server.answer['PUT /api/instances/0/proxy'] = (b) => ({ ...VIEW, ...b, applied: 'failed', error: '没有 su' });
+  server.answer['PUT /api/instances/0/proxy'] = (b) => ({ ...VIEW, ...b, applied: 'failed', error: '安卓系统无法授予按应用代理所需的权限' });
   await click(row('示例二'));
   await click(button('保存'));
-  assert.match(said(), /已保存，但未生效｜没有 su/);
+  assert.match(said(), /已保存，但未生效｜安卓系统无法授予按应用代理所需的权限/);
 });
 
 test('the address: tested, taken from the system, wrong or not there', async () => {

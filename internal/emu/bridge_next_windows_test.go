@@ -3529,6 +3529,7 @@ func nextCompactChild(fault string, args []string) int {
 }
 
 func TestNextCompact(t *testing.T) {
+	const wrongBase = "整理后的副本是否使用了正确的基础磁盘"
 	for _, tc := range []struct {
 		name, want string
 	}{
@@ -3536,13 +3537,13 @@ func TestNextCompact(t *testing.T) {
 		{"running", "未关闭"}, {"busy", "正在启动"}, {"exfat", "NTFS"},
 		{"hardlink", "硬链接"}, {"symlink", "重解析点"},
 		{"noBacking", "没有 backing"}, {"noFormat", "读不到数据盘 backing"},
-		{"missing", "同目录"}, {"wrongPath", "同目录"}, {"wrongFormat", "同目录"},
+		{"missing", "正确的基础磁盘，不能整理"}, {"wrongPath", "正确的基础磁盘，不能整理"}, {"wrongFormat", "正确的基础磁盘，不能整理"},
 		{"internal", "内部快照"}, {"memory", "内存快照"}, {"space", "可用空间"},
 		{"damaged", "先修复"}, {"sourceErrors", "先修复"}, {"exit2", "退出码 2"},
-		{"convert", "convert 失败"}, {"corrupt", "放弃替换"}, {"checkErrors", "放弃替换"}, {"exit3", "退出码 3"},
-		{"chainError", "info 失败"}, {"shortChain", "后备链"}, {"longChain", "后备链"}, {"badJSON", "后备链"}, {"absolute", "后备链"},
-		{"layer", "后备链"}, {"declared", "后备链"}, {"resolved", "后备链"},
-		{"different", "内容对不上"}, {"compareError", "compare 没跑完"},
+		{"convert", "数据盘副本未能创建完成"}, {"corrupt", "放弃替换"}, {"checkErrors", "放弃替换"}, {"exit3", "退出码 3"},
+		{"chainError", "无法检查数据盘副本"}, {"shortChain", wrongBase}, {"longChain", wrongBase}, {"badJSON", wrongBase}, {"absolute", wrongBase},
+		{"layer", wrongBase}, {"declared", wrongBase}, {"resolved", wrongBase},
+		{"different", "内容对不上"}, {"compareError", "无法核对原盘与副本的内容"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, i, log := nextDiskManager(t)
@@ -3617,6 +3618,11 @@ func TestNextCompact(t *testing.T) {
 				}
 				if err == nil || res != nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("want %q, got %+v %v", tc.want, res, err)
+				}
+				if cmd := map[string]string{"convert": "convert", "chainError": "info", "compareError": "compare"}[tc.name]; cmd != "" {
+					if strings.Contains(err.Error(), "qemu-img") || !strings.Contains(errs.OutputOf(err), "qemu-img "+cmd) {
+						t.Fatalf("compact: %v, output %q", err, errs.OutputOf(err))
+					}
 				}
 			} else if err != nil || res == nil || res.Overlay != overlay || res.Skipped != (tc.name == "skip") {
 				t.Fatalf("compact: %+v %v", res, err)

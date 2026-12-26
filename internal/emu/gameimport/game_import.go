@@ -135,7 +135,7 @@ func copyAPKs(ctx context.Context, src, dst importDevice, pkg string, files []st
 		return err
 	}
 	if strings.TrimSpace(out) != "Success" {
-		return fmt.Errorf("pm install: %s", contract.Tail(out, 400))
+		return installRefused(pkg, out).WithOutput(contract.Tail(out, 400))
 	}
 	return nil
 }
@@ -599,4 +599,25 @@ func (m *Service) canceledImport(results []GameImportResult, err error) error {
 		}
 	}
 	return err
+}
+
+// installRefused says why Android did not install an imported game, from the reason in pm install's output.
+func installRefused(pkg, out string) *errs.Error {
+	has := func(reasons ...string) bool {
+		return slices.ContainsFunc(reasons, func(r string) bool { return strings.Contains(out, "INSTALL_FAILED_"+r) })
+	}
+	switch {
+	case has("INSUFFICIENT_STORAGE"):
+		return errs.Newf(errs.Internal, "目标实例的存储容量不足，未能安装游戏 %s", pkg).
+			WithAdvice("请在目标实例里删除不用的应用，或调高它的存储容量上限后再导入")
+	case has("UPDATE_INCOMPATIBLE", "SHARED_USER_INCOMPATIBLE"):
+		return errs.Newf(errs.Internal, "目标实例里已有来源不同的游戏 %s，不能覆盖安装", pkg).
+			WithAdvice("请换一个没有安装这个游戏的实例再导入")
+	case has("VERSION_DOWNGRADE"):
+		return errs.Newf(errs.Internal, "目标实例里的游戏 %s 版本更高，不能换成旧版本", pkg).
+			WithAdvice("请先把来源里的游戏更新到最新版本再导入")
+	case has("OLDER_SDK", "NEWER_SDK", "DEPRECATED_SDK_VERSION", "NO_MATCHING_ABIS", "CPU_ABI_INCOMPATIBLE"):
+		return errs.Newf(errs.Internal, "游戏 %s 不支持目标实例的安卓版本", pkg)
+	}
+	return errs.Newf(errs.Internal, "目标实例未能安装游戏 %s，没能识别原因", pkg)
 }

@@ -15,6 +15,7 @@ import (
 	"modavd/internal/emu/hostsched"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
+	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
@@ -221,6 +222,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			}
 			if err := m.applyRegional(ctx, i, mode); err != nil {
 				m.Log.Warnf("实例 %d 语言设置未完成，下次继续: %v", i, err)
+				if errs.OutputOf(err) != "" {
+					m.Log.Infof("%s", errs.LogText(err))
+				}
 				r.LanguagePending = true
 			}
 		},

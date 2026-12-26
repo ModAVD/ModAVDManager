@@ -113,6 +113,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			revoke, err := m.syncAppRoot(ctx, inst, p, appRoot, mayRestart)
 			appRootTiming.Finish(err)
 			if err != nil {
+				if errs.OutputOf(err) != "" {
+					m.Log.Infof("%s", errs.LogText(err))
+				}
 				m.Log.Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
 				// Even an enabled switch may have a pending revocation.
 				var installErr *appRootInstallError
@@ -341,7 +344,10 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 		rotate := trace.Begin("orientation")
 		if err := m.setupOrientation(ctx, inst, orientation); err != nil {
 			rotate.End("error")
-			m.Log.Warnf("%s", err.Error())
+			m.Log.Warnf("%s", err)
+			if errs.OutputOf(err) != "" {
+				m.Log.Infof("%s", errs.LogText(err))
+			}
 		} else {
 			rotate.End("returned")
 		}
@@ -358,6 +364,9 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 		if err := m.applyRegional(ctx, i, mode); err != nil {
 			regional.End("error")
 			m.Log.Warnf("实例 %d 语言设置未完成，下次继续: %v", i, err)
+			if errs.OutputOf(err) != "" {
+				m.Log.Infof("%s", errs.LogText(err))
+			}
 		} else {
 			regional.End("returned")
 		}

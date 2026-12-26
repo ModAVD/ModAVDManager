@@ -154,7 +154,7 @@ return errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 的模拟器启动后意�
     WithOutput(output)
 ```
 
-Put logs, command output and exit codes in `WithOutput` and advice in `WithAdvice`. Preserve the cause with `errs.Wrap(code, err, message)` without copying output. `errs.OutputOf(err)` joins nonempty outputs with newlines, outermost first and left to right across joined errors. `Error()` omits raw output. Use `errs.LogText(err)` for diagnostic logs. Reduce the list in `internal/errs/output_guard_test.go` as you migrate calls.
+Put logs, command output and exit codes in `WithOutput` and advice in `WithAdvice`. Preserve the cause with `errs.Wrap(code, err, message)` without copying output. `errs.OutputOf(err)` joins nonempty outputs with newlines, outermost first and left to right across joined errors. `Error()` omits raw output. Use `errs.LogText(err)` for diagnostic logs. The check in `internal/errs/output_guard_test.go` flags raw output inserted directly into messages. All calls must pass.
 
 ## Contributing
 

@@ -2175,7 +2175,7 @@ func TestCloneRollsBack(t *testing.T) {
 	fake.backing["userdata-qemu.img.qcow2"] = filepath.Join(src.Dir, "userdata-qemu.img")
 	fake.rebaseCode = 1
 	_, err := m.Clone(context.Background(), 0, CloneRequest{})
-	if err == nil || !strings.Contains(err.Error(), "rebase") {
+	if err == nil || !strings.Contains(err.Error(), "无法更新副本引用的磁盘位置") || strings.Contains(err.Error(), "rebase") || !strings.Contains(errs.OutputOf(err), "qemu-img rebase") {
 		t.Fatalf("rebase failure: %v", err)
 	}
 	nothingOf1(t, m, "rebase failed")
@@ -6646,6 +6646,12 @@ func TestParseKernelSUModuleList(t *testing.T) {
 	}
 	if len(mods) != 2 || mods[0].ID != "meta-overlayfs" || !mods[0].Enabled || !mods[0].Metamodule || mods[1].ID != "zygisk_vector" || !mods[1].Enabled {
 		t.Fatalf("unexpected modules: %+v", mods)
+	}
+	for _, reply := range []string{"device offline", "[invalid]"} {
+		_, err := parseKernelSUModuleList(reply)
+		if err == nil || strings.Contains(err.Error(), reply) || errs.OutputOf(err) != reply {
+			t.Fatalf("unexpected module list error: %v, output: %q", err, errs.OutputOf(err))
+		}
 	}
 	var _ = kernelsu.ComponentVersion
 }

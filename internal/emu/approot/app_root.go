@@ -50,7 +50,6 @@ const (
 
 	statusAdbTimeout   = 5 * time.Second
 	nextInstallTimeout = 2 * time.Minute
-	nextPackageAdvice  = "请重新完整解压 ModAVD 发布包，恢复 sdk\\emulator\\engine-next\\kernelsu 里的文件"
 )
 
 // InstallError wraps an optional manager APK installation failure during boot.
@@ -296,6 +295,9 @@ func (s *Service) Run(ctx context.Context, i int, action string) (*Status, error
 	}
 	restart, err := s.Sync(ctx, in, p, on, true)
 	if err != nil {
+		if errs.OutputOf(err) != "" {
+			s.log().Infof("%s", errs.LogText(err))
+		}
 		s.log().Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
 		return nil, err
 	}

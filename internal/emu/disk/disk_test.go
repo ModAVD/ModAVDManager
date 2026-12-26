@@ -2,7 +2,10 @@ package disk
 
 import (
 	"encoding/binary"
+	"strings"
 	"testing"
+
+	"modavd/internal/errs"
 )
 
 func TestParseDiscardMaxBytes(t *testing.T) {
@@ -84,6 +87,10 @@ func TestParseQemuImgCheck(t *testing.T) {
 	} {
 		if _, err := ParseQemuImgCheck([]byte(in)); err == nil {
 			t.Errorf("%s: no error", name)
+		} else if errs.CodeOf(err) != errs.Internal || errs.OutputOf(err) == "" || strings.Contains(err.Error(), "qemu-img") || strings.Contains(err.Error(), "allocated-clusters") {
+			t.Errorf("%s: %v, output %q", name, err, errs.OutputOf(err))
+		} else if name == "no json" && !strings.Contains(errs.OutputOf(err), in) {
+			t.Errorf("%s: missing diagnostic %q", name, in)
 		}
 	}
 }

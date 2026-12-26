@@ -388,7 +388,8 @@ func readModule(g GuestIO, probe string) (ModuleState, error) {
 		}
 	}
 	if res.Code != 0 || !s.Installed {
-		return s, fmt.Errorf("无法确认 KernelSU 安装状态：%s", contract.Tail(res.Out, 200))
+		return s, errs.New(errs.Internal, "无法确认 KernelSU 是否已安装").
+			WithOutput(fmt.Sprintf("exit %d\n%s", res.Code, res.Out))
 	}
 	return s, nil
 }
@@ -504,7 +505,8 @@ func (s Service) PlayAlias(i int, fx *LinkerIO, st ModuleState) (LinkerAliasReco
 		defer os.RemoveAll(tmp)
 		path := filepath.Join(tmp, linkerAliasCacheName)
 		if r := fx.adb(linkerAliasTimeout, "pull", linkerImagePath, path); r.Code != 0 {
-			return rec, nil, fmt.Errorf("读取已挂载的 linker64 别名失败：%s", contract.Tail(r.Out, 200))
+			return rec, nil, errs.Newf(errs.Internal, "无法读取实例 %d 正在使用的应用兼容性文件", i).
+				WithOutput(fmt.Sprintf("%s: exit %d\n%s", linkerImagePath, r.Code, r.Out))
 		}
 		data, err = os.ReadFile(path)
 		if err != nil || guestpatch.SHA256Hex(data) != visible {
@@ -636,6 +638,9 @@ func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mod
 	if err != nil {
 		if !changed && !profileUpgrade && !started && ctx.Err() == nil && bridge == nil && state.CanDeferUpgrade(rec, libs) {
 			s.Log.Warnf("实例 %d：ModAVD 模块更新暂存失败，继续使用已核验的旧模块，下次启动重试：%v", inst.Index, err)
+			if errs.OutputOf(err) != "" {
+				s.Log.Infof("%s", errs.LogText(err))
+			}
 			return boot, nil
 		}
 		return boot, err
@@ -655,7 +660,8 @@ func (s Service) restoreNextModule(i int, g GuestIO, st ModuleState) error {
 		}
 		r := g.shell("su 0 /data/adb/ksud module "+step.action+" "+NextModuleID, 0)
 		if r.Code != 0 {
-			return fmt.Errorf("恢复 modavd 模块失败：%s", contract.Tail(r.Out, 200))
+			return errs.Newf(errs.Internal, "实例 %d 未能恢复 ModAVD 模块", i).
+				WithOutput(fmt.Sprintf("%s: exit %d\n%s", step.action, r.Code, r.Out))
 		}
 	}
 	s.Log.Warnf("实例 %d 的 modavd 模块被禁用或标记为删除，已恢复", i)
@@ -669,24 +675,26 @@ func InstallNextModule(g GuestIO, daemon, module []byte, trace Trace) (started b
 	defer func() { staging.Finish(err) }()
 	dir, err := os.MkdirTemp("", "modavd-ksu-")
 	if err != nil {
-		return false, err
+		return false, errs.Wrap(errs.Internal, err, "无法在电脑上暂存 KernelSU 模块安装文件").WithOutput(err.Error()).WithAdvice("检查电脑的剩余磁盘空间后再试")
 	}
 	defer os.RemoveAll(dir)
 	remote := "/data/local/tmp/" + filepath.Base(dir)
 	if r := g.shell("mkdir -m 700 "+remote, 0); r.Code != 0 {
-		return false, fmt.Errorf("创建 KernelSU 临时目录失败：%s", contract.Tail(r.Out, 200))
+		return false, errs.New(errs.Internal, "无法创建安装 KernelSU 模块所需的临时文件夹").
+			WithOutput(fmt.Sprintf("%s: exit %d\n%s", remote, r.Code, r.Out))
 	}
 	defer g.shell("rm -rf "+remote, 0)
 	push := func(path, name string) error {
 		if r := g.adb(NextInstallTimeout, "push", path, remote+"/"+name); r.Code != 0 {
-			return fmt.Errorf("推送 %s 失败：%s", name, contract.Tail(r.Out, 200))
+			return errs.New(errs.Internal, "无法将 KernelSU 模块安装文件复制到实例中").
+				WithOutput(fmt.Sprintf("%s: exit %d\n%s", name, r.Code, r.Out))
 		}
 		return nil
 	}
 	if len(daemon) != 0 {
 		local := filepath.Join(dir, "ksud")
 		if err = os.WriteFile(local, daemon, 0600); err != nil {
-			return false, err
+			return false, errs.Wrap(errs.Internal, err, "无法在电脑上暂存 KernelSU 模块安装文件").WithOutput(err.Error()).WithAdvice("检查电脑的剩余磁盘空间后再试")
 		}
 		if err = push(local, "ksud"); err != nil {
 			return false, err
@@ -694,7 +702,7 @@ func InstallNextModule(g GuestIO, daemon, module []byte, trace Trace) (started b
 	}
 	path := filepath.Join(dir, "modavd.zip")
 	if err = os.WriteFile(path, module, 0o600); err != nil {
-		return false, err
+		return false, errs.Wrap(errs.Internal, err, "无法在电脑上暂存 KernelSU 模块安装文件").WithOutput(err.Error()).WithAdvice("检查电脑的剩余磁盘空间后再试")
 	}
 	if err = push(path, "modavd.zip"); err != nil {
 		return false, err
@@ -714,7 +722,8 @@ func InstallNextModule(g GuestIO, daemon, module []byte, trace Trace) (started b
 	r := g.shell(cmd, NextInstallTimeout)
 	if r.Code != 0 || !strings.HasSuffix(strings.TrimSpace(r.Out), done) {
 		installing.End("error")
-		return true, fmt.Errorf("安装 KernelSU 模块失败：%s", contract.Tail(r.Out, 300))
+		return true, errs.New(errs.Internal, "无法确认 KernelSU 模块是否安装成功").
+			WithOutput(fmt.Sprintf("exit %d\n%s", r.Code, r.Out))
 	}
 	installing.End("ok")
 	return true, nil

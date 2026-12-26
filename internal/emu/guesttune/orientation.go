@@ -48,7 +48,10 @@ func (m Service) SetupOrientation(ctx context.Context, inst *avd.Instance, orien
 		}
 	}
 	if err != nil {
-		m.Log.Warnf("%s", err.Error())
+		m.Log.Warnf("%s", err)
+		if errs.OutputOf(err) != "" {
+			m.Log.Infof("%s", errs.LogText(err))
+		}
 		return err
 	}
 	rotation := m.Shell(ctx, i, "dumpsys window displays | grep -m1 -oE mDisplayRotation=ROTATION_[0-9]+", 0)
@@ -91,7 +94,8 @@ func (m Service) ApplyUserRotation(ctx context.Context, i int, orientation strin
 	}
 	cmd := fmt.Sprintf("wm user-rotation lock %d && wm fixed-to-user-rotation %s", rot, fixed)
 	if res := m.Shell(ctx, i, cmd, timeout); res.Code != 0 {
-		return "", errs.Newf(errs.NotReady, "实例 %d 方向没设好: %s", i, "设置方向: "+contract.Tail(res.Out, 200))
+		return "", errs.Newf(errs.NotReady, "实例 %d 未能切换屏幕方向", i).
+			WithOutput(fmt.Sprintf("%s (exit %d): %s", cmd, res.Code, contract.Tail(res.Out, 200))).WithAdvice("重新启动实例后再试")
 	}
 	return fixed, nil
 }

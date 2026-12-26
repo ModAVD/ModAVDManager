@@ -257,7 +257,8 @@ func (s *Service) RunScript(ctx context.Context, i int, action string) (ScriptRu
 	serial := s.Root.Ports().Serial(i)
 	sh := func(cmd string, timeout time.Duration) adb.Result { return s.Shell(ctx, i, cmd, timeout) }
 	if res := sh("su 0 rm -rf "+guestDir+" && mkdir -p "+guestDir, 0); res.Code != 0 {
-		return ScriptRun{}, errs.Newf(errs.LaunchFailed, "实例 %d 里建不了 %s：%s", i, guestDir, contract.Tail(res.Out, 300))
+		return ScriptRun{}, errs.Newf(errs.LaunchFailed, "实例 %d 无法创建 Google Play 商店所需的临时文件夹", i).
+			WithOutput(fmt.Sprintf("%s (exit %d): %s", guestDir, res.Code, contract.Tail(res.Out, 300))).WithAdvice("重新启动实例后再试")
 	}
 	defer sh("su 0 rm -rf "+guestDir, 0)
 
@@ -273,7 +274,8 @@ func (s *Service) RunScript(ctx context.Context, i int, action string) (ScriptRu
 	}
 	script, err := guest.LocalFile(filepath.Join(os.TempDir(), "modavd-guest"), name)
 	if err != nil {
-		return ScriptRun{}, errs.Wrap(errs.Internal, err, "写不了客体脚本 "+name)
+		return ScriptRun{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("电脑无法为实例 %d 准备 Google Play 商店所需的文件", i)).
+			WithOutput(name + ": " + err.Error()).WithAdvice("检查电脑的剩余存储空间后再试")
 	}
 	pushes := []string{script, list}
 	if action == "install" {
@@ -285,14 +287,25 @@ func (s *Service) RunScript(ctx context.Context, i int, action string) (ScriptRu
 		res := s.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: pushTimeout, Reregister: true},
 			"push", local, guestDir+"/"+filepath.Base(local))
 		if res.Code != 0 {
-			return ScriptRun{}, errs.Newf(errs.LaunchFailed, "实例 %d 推送 %s 失败：%s", i, filepath.Base(local), contract.Tail(res.Out, 300))
+			return ScriptRun{}, errs.Newf(errs.LaunchFailed, "无法将 Google Play 商店所需的文件传到实例 %d", i).
+				WithOutput(fmt.Sprintf("%s (exit %d): %s", filepath.Base(local), res.Code, contract.Tail(res.Out, 300))).WithAdvice("重新启动实例后再试")
 		}
 	}
 	res := sh(fmt.Sprintf("su 0 sh %s/%s %s %s", guestDir, name, action, guestDir), scriptTimeout)
 	run := ParseRun(res.Out)
 	run.Ran = true
 	if run.Result == "" {
-		return run, errs.Newf(errs.LaunchFailed, "实例 %d 的 Google Play 商店脚本（%s）没有跑完：%s", i, action, contract.Tail(res.Out, 300))
+		msg := fmt.Sprintf("实例 %d 无法确认 Google Play 商店的安装状态，没能识别原因", i)
+		switch action {
+		case "install":
+			msg = fmt.Sprintf("实例 %d 未能完成 Google Play 商店的安装，没能识别原因", i)
+		case "uninstall":
+			msg = fmt.Sprintf("实例 %d 未能完成 Google Play 商店的卸载，没能识别原因", i)
+		case "gsfid":
+			msg = fmt.Sprintf("实例 %d 未能获取 Google 服务框架 ID，没能识别原因", i)
+		}
+		return run, errs.New(errs.LaunchFailed, msg).
+			WithOutput(fmt.Sprintf("%s (exit %d): %s", action, res.Code, contract.Tail(res.Out, 300))).WithAdvice("重新启动实例后再试")
 	}
 	return run, nil
 }

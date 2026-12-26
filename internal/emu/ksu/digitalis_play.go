@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"modavd/internal/emu/contract"
+	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
 	"modavd/internal/root"
 )
@@ -201,7 +202,8 @@ func (d *PlayDigitalis) Probe(g GuestIO, previous *verifiedDigitalis) (PlayDigit
 		}
 	}
 	if res.Code != 0 || !s.Root || !ended || boot == "" || s.Entry == "" {
-		return s, fmt.Errorf("cannot read the Digitalis state: %s", contract.Tail(res.Out, 200))
+		return s, errs.New(errs.Internal, "无法确认 Digitalis 是否已启用").
+			WithOutput(fmt.Sprintf("exit %d\n%s", res.Code, res.Out))
 	}
 	want := d.sums()
 	same := func(dir string) bool {

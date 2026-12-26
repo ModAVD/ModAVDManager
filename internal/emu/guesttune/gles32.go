@@ -170,23 +170,34 @@ func (s *GLES32Service) RunScript(ctx context.Context, i int, action string) (GL
 	serial := s.Root.Ports().Serial(i)
 	sh := func(cmd string, timeout time.Duration) adb.Result { return s.Shell(ctx, i, cmd, timeout) }
 	if res := sh("su 0 rm -rf "+guestDir+" && mkdir -p "+guestDir, 0); res.Code != 0 {
-		return GLES32ScriptRun{}, errs.Newf(errs.LaunchFailed, "实例 %d 里建不了 %s：%s", i, guestDir, contract.Tail(res.Out, 300))
+		return GLES32ScriptRun{}, errs.Newf(errs.LaunchFailed, "实例 %d 无法创建 GLES 3.2 所需的临时文件夹", i).
+			WithOutput(fmt.Sprintf("%s (exit %d): %s", guestDir, res.Code, contract.Tail(res.Out, 300))).WithAdvice("重新启动实例后再试")
 	}
 	defer sh("su 0 rm -rf "+guestDir, 0)
 	script, err := guest.LocalFile(filepath.Join(os.TempDir(), "modavd-guest"), guest.GLES32)
 	if err != nil {
-		return GLES32ScriptRun{}, errs.Wrap(errs.Internal, err, "写不了客体脚本 "+guest.GLES32)
+		return GLES32ScriptRun{}, errs.Wrap(errs.Internal, err, fmt.Sprintf("电脑无法为实例 %d 准备 GLES 3.2 所需的文件", i)).
+			WithOutput(guest.GLES32 + ": " + err.Error()).WithAdvice("检查电脑的剩余存储空间后再试")
 	}
 	res := s.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: pushTimeout, Reregister: true},
 		"push", script, guestDir+"/"+guest.GLES32)
 	if res.Code != 0 {
-		return GLES32ScriptRun{}, errs.Newf(errs.LaunchFailed, "实例 %d 推送 %s 失败：%s", i, guest.GLES32, contract.Tail(res.Out, 300))
+		return GLES32ScriptRun{}, errs.Newf(errs.LaunchFailed, "无法将 GLES 3.2 所需的文件传到实例 %d", i).
+			WithOutput(fmt.Sprintf("%s (exit %d): %s", guest.GLES32, res.Code, contract.Tail(res.Out, 300))).WithAdvice("重新启动实例后再试")
 	}
 	res = sh(fmt.Sprintf("su 0 sh %s/%s %s", guestDir, guest.GLES32, action), scriptTimeout)
 	run := s.ParseRun(res.Out)
 	run.Ran = true
 	if run.Result == "" {
-		return run, errs.Newf(errs.LaunchFailed, "实例 %d 的 GLES 3.2 脚本（%s）没有跑完：%s", i, action, contract.Tail(res.Out, 300))
+		msg := fmt.Sprintf("实例 %d 无法读取 GLES 3.2 设置，没能识别原因", i)
+		switch action {
+		case "on":
+			msg = fmt.Sprintf("实例 %d 未能开启 GLES 3.2，没能识别原因", i)
+		case "off":
+			msg = fmt.Sprintf("实例 %d 未能关闭 GLES 3.2，没能识别原因", i)
+		}
+		return run, errs.New(errs.LaunchFailed, msg).
+			WithOutput(fmt.Sprintf("%s (exit %d): %s", action, res.Code, contract.Tail(res.Out, 300))).WithAdvice("重新启动实例后再试")
 	}
 	return run, nil
 }

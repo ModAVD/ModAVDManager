@@ -10,6 +10,7 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/emu/contract"
+	"modavd/internal/errs"
 	"modavd/internal/guest"
 )
 
@@ -29,7 +30,8 @@ func (s Service) Install(ctx context.Context, i int) (_ bool, retErr error) {
 	}
 	serial := s.Root.Ports().Serial(i)
 	if res := s.Shell(ctx, i, "su 0 rm -rf "+GuestDir+" && mkdir -p "+GuestDir, 0); res.Code != 0 {
-		return false, fmt.Errorf("建不了 %s: %s", GuestDir, contract.OrText(contract.Tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+		return false, errs.Newf(errs.Internal, "实例 %d 无法创建应用安装器所需的文件夹", i).
+			WithOutput(fmt.Sprintf("%s (exit %d): %s", GuestDir, res.Code, contract.Tail(res.Out, 200))).WithAdvice("重新启动实例后再试")
 	}
 	defer func() {
 		// A disconnected shell can still be using the staged files. Recovery uses a separate script path.
@@ -40,22 +42,26 @@ func (s Service) Install(ctx context.Context, i int) (_ bool, retErr error) {
 
 	tmpDir, err := os.MkdirTemp("", "modavd-installerx-*")
 	if err != nil {
-		return false, err
+		return false, errs.Wrap(errs.Internal, err, "无法在电脑上准备应用安装器所需的文件").
+			WithOutput(err.Error()).WithAdvice("检查电脑的剩余磁盘空间后再试")
 	}
 	defer os.RemoveAll(tmpDir)
 	operation := filepath.Base(tmpDir)
 
 	scriptPath, err := guest.LocalFile(filepath.Join(tmpDir, "script"), guest.InstallerX)
 	if err != nil {
-		return false, err
+		return false, errs.Wrap(errs.Internal, err, "无法在电脑上准备应用安装器所需的文件").
+			WithOutput(err.Error()).WithAdvice("检查电脑的剩余磁盘空间后再试")
 	}
 	xmlPath := filepath.Join(tmpDir, "privapp-permissions.xml")
 	if err := os.WriteFile(xmlPath, []byte(PermissionsXML), 0o644); err != nil {
-		return false, err
+		return false, errs.Wrap(errs.Internal, err, "无法在电脑上准备应用安装器所需的文件").
+			WithOutput(err.Error()).WithAdvice("检查电脑的剩余磁盘空间后再试")
 	}
 	wantPath := filepath.Join(tmpDir, "want.txt")
 	if err := os.WriteFile(wantPath, []byte(want.APKSHA+" "+want.XMLSHA+" "+operation+"\n"), 0o644); err != nil {
-		return false, err
+		return false, errs.Wrap(errs.Internal, err, "无法在电脑上准备应用安装器所需的文件").
+			WithOutput(err.Error()).WithAdvice("检查电脑的剩余磁盘空间后再试")
 	}
 
 	pushes := []struct{ local, remote string }{
@@ -68,7 +74,8 @@ func (s Service) Install(ctx context.Context, i int) (_ bool, retErr error) {
 		res := s.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: PushTimeout, Reregister: true},
 			"push", p.local, p.remote)
 		if res.Code != 0 {
-			return false, fmt.Errorf("推送 %s 失败: %s", filepath.Base(p.remote), contract.OrText(contract.Tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+			return false, errs.Newf(errs.Internal, "应用安装器的文件未能全部复制到实例 %d，没能识别原因", i).
+				WithOutput(fmt.Sprintf("%s (exit %d): %s", filepath.Base(p.remote), res.Code, contract.Tail(res.Out, 200))).WithAdvice("重新启动实例后再试")
 		}
 	}
 

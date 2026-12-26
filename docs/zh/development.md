@@ -154,7 +154,7 @@ return errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 的模拟器启动后意�
     WithOutput(output)
 ```
 
-日志、命令输出和退出码放入 `WithOutput`，建议用 `WithAdvice`。用 `errs.Wrap(code, err, message)` 保留原因，不要再复制输出。`errs.OutputOf(err)` 按外层到内层、并列从左到右取非空输出，用换行连接。`Error()` 不带原文，写诊断日志用 `errs.LogText(err)`。迁移后同步缩减 `internal/errs/output_guard_test.go` 的名单。
+日志、命令输出和退出码放入 `WithOutput`，建议用 `WithAdvice`。用 `errs.Wrap(code, err, message)` 保留原因，不要再复制输出。`errs.OutputOf(err)` 按外层到内层、并列从左到右取非空输出，用换行连接。`Error()` 不带原文，写诊断日志用 `errs.LogText(err)`。`internal/errs/output_guard_test.go` 会检查报错正文中是否直接拼入了原始输出，所有调用都要通过检查。
 
 ## 贡献规范
 

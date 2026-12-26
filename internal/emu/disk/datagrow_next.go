@@ -413,6 +413,9 @@ func (s *Service) PrepareNextDataDisk(ctx context.Context, i int, spec engine.Sp
 		}
 		s.recordNextGrowth(i, gb, hdr.VirtualSize, "pending", errs.As(err).Message)
 		s.log().Warnf("实例 %d 数据盘扩容未完成，按原容量 %s 开机: %v", i, GiB(hdr.VirtualSize), err)
+		if errs.OutputOf(err) != "" {
+			s.log().Infof("%s", errs.LogText(err))
+		}
 		return nil
 	}
 	s.recordNextGrowth(i, gb, want, GuestPending, "")
@@ -438,7 +441,7 @@ func (s *Service) prepareNextCopy(ctx context.Context, tmp string, original, gro
 		return err
 	}
 	if code != 0 {
-		return errs.Newf(errs.Internal, "qemu-img resize 失败（退出码 %d）: %s", code, qemuImgFail(so, se))
+		return errs.Newf(errs.Internal, "数据盘未能从 %s 扩容到 %s，原盘未动，没能识别原因", GiB(original), GiB(growTo)).WithOutput(fmt.Sprintf("qemu-img resize (exit %d): %s", code, qemuImgFail(so, se))).WithAdvice("可先按原容量使用实例")
 	}
 	return checkSize(growTo)
 }

@@ -80,9 +80,9 @@ func TestFormatAppProxy(t *testing.T) {
 		}
 	}
 	b.Reset()
-	formatAppProxy(&b, &emu.AppProxyResult{Index: 2, Apps: []string{}, Applied: "failed", Error: "没有 su",
+	formatAppProxy(&b, &emu.AppProxyResult{Index: 2, Apps: []string{}, Applied: "failed", Error: "安卓系统无法授予按应用代理所需的权限",
 		Guest: &appproxy.Status{Rules: appproxy.RulesPartial}})
-	for _, want := range []string{"：关", "名单：空", "没生效：没有 su", "规则还在（名单里的应用现在断网）"} {
+	for _, want := range []string{"：关", "名单：空", "没生效：安卓系统无法授予按应用代理所需的权限", "规则还在（名单里的应用现在断网）"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("missing %q in\n%s", want, b.String())
 		}
@@ -90,8 +90,8 @@ func TestFormatAppProxy(t *testing.T) {
 
 	// the guest did not answer
 	b.Reset()
-	formatAppProxy(&b, &emu.AppProxyResult{Index: 2, Apps: []string{}, GuestError: "客体程序没有正常回答"})
-	if !strings.Contains(b.String(), "客体：问不到状态（客体程序没有正常回答）") {
+	formatAppProxy(&b, &emu.AppProxyResult{Index: 2, Apps: []string{}, GuestError: "代理服务未正常响应，没能识别原因"})
+	if !strings.Contains(b.String(), "客体：问不到状态（代理服务未正常响应，没能识别原因）") {
 		t.Errorf("guest error:\n%s", b.String())
 	}
 

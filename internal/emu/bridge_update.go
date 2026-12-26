@@ -147,6 +147,9 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 				mm.Log.Warnf("实例 %d 应用安装器部署未能确认安全: %v", i, ierr)
 				return res, installerXRecoveryError(i, "true", ierr)
 			}
+			if errs.OutputOf(ierr) != "" {
+				mm.Log.Infof("%s", errs.LogText(ierr))
+			}
 			mm.Log.Warnf("实例 %d 没装上应用安装器 InstallerX-Revived，下次开机再试: %v", i, ierr)
 		} else if changed {
 			mm.Log.Infof("实例 %d 已写入应用安装器 InstallerX-Revived，随本次冷启动生效", i)

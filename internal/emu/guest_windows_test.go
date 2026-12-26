@@ -717,8 +717,11 @@ func TestAppRootBootFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)
-			var warnings []string
+			var warnings, diagnostics []string
 			m := New(r, logx.New(func(level logx.Level, msg string) {
+				if level == logx.Info {
+					diagnostics = append(diagnostics, msg)
+				}
 				if level == logx.Warn && strings.Contains(msg, "应用 root 设置尚未生效") {
 					warnings = append(warnings, msg)
 				}
@@ -790,7 +793,7 @@ func TestAppRootBootFailures(t *testing.T) {
 				return m.afterBoot(t.Context(), in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 			}
 			result, err := afterBoot()
-			if attempts != 1 || len(warnings) != 1 || !strings.Contains(warnings[0], tc.fail) {
+			if attempts != 1 || len(warnings) != 1 || strings.Contains(warnings[0], tc.fail) || !strings.Contains(strings.Join(diagnostics, "\n"), tc.fail) {
 				t.Fatal(attempts, warnings)
 			}
 			state, readErr := readAppRoot(in)
@@ -798,7 +801,7 @@ func TestAppRootBootFailures(t *testing.T) {
 				t.Fatal(result, readErr)
 			}
 			if tc.pending {
-				if err == nil || !strings.Contains(err.Error(), tc.fail) || state != appRootPending || m.initialized(in.Index) {
+				if err == nil || strings.Contains(err.Error(), tc.fail) || !strings.Contains(errs.OutputOf(err), tc.fail) || state != appRootPending || m.initialized(in.Index) {
 					t.Fatal(state, err)
 				}
 				return
@@ -1063,7 +1066,7 @@ func TestPutAppProxyGuest(t *testing.T) {
 	g.reset()
 	g.set("sum", g.daemon.Sum)
 	g.set("rules", appproxy.RulesFailed)
-	if _, _, err := m.applyAppProxy(ctx, six); errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "规则") {
+	if _, _, err := m.applyAppProxy(ctx, six); errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "没有生效") {
 		t.Errorf("rules failed: %v", err)
 	}
 	os.Remove(filepath.Join(g.dir, "rules"))
@@ -1111,7 +1114,7 @@ func TestPutAppProxyGuest(t *testing.T) {
 	g.set("sum", g.daemon.Sum)
 	g.set("mute", "1")
 	notes = nil
-	if st, why := m.guestStatus(ctx, six, &notes); st != nil || !strings.Contains(why, "没有正常回答") || len(notes) != 0 {
+	if st, why := m.guestStatus(ctx, six, &notes); st != nil || !strings.Contains(why, "代理服务未正常响应") || strings.Contains(why, "exit ") || len(notes) != 0 {
 		t.Errorf("a guest that does not answer: %+v %q %q", st, why, notes)
 	}
 	os.Remove(filepath.Join(g.dir, "mute"))
@@ -5372,6 +5375,8 @@ func TestRegionalFailedLanguageDoesNotBlockCreation(t *testing.T) {
 		}
 		if err := m.applyRegional(ctx, i, setupLaunched); err == nil {
 			t.Fatal("expected guest language failure")
+		} else if strings.Contains(err.Error(), "app_process") || !strings.Contains(errs.OutputOf(err), "app_process unavailable") {
+			t.Fatalf("language failure: %v, output %q", err, errs.OutputOf(err))
 		}
 		if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 			meta.Set("initialized", jsonord.NewBool(true))

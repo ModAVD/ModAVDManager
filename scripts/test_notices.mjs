@@ -166,6 +166,9 @@ test('why another task failed, and the button for it', () => {
   S.list = { root: 'E:\\ModAVD', instances: [inst(1, '主号', { engine: 'next' })] };
   const got = (kind, error) => { S.jobs.clear(); failed(kind, 1, error); const [x] = all(); return [x.title, x.word, x.text.slice(0, 12), x.acts.map((a) => a.text)]; };
   const apk = (code) => got('install', { message: `安装 a.apk 失败：Failure [${code}: x]` });
+  assert.equal(got('install', { message: '安装失败', output: 'Failure [INSTALL_FAILED_VERSION_DOWNGRADE]' })[2], '已安装更高的版本，无法安');
+  got('install', { message: '安装失败', output: 'Failure [INSTALL_FAILED_OTHER]' });
+  assert.doesNotMatch(all()[0].text, /INSTALL_FAILED_OTHER/);
   assert.deepEqual(apk('INSTALL_FAILED_UPDATE_INCOMPATIBLE'), ['主号：安装 APK', '安装失败', '安装包与已安装的版本来源', ['查看详情']]);
   assert.equal(apk('INSTALL_FAILED_VERSION_DOWNGRADE')[2], '已安装更高的版本，无法安');
   assert.equal(apk('INSTALL_PARSE_FAILED_NOT_APK')[2], '安装包不完整或已损坏。请');

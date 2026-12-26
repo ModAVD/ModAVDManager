@@ -116,6 +116,9 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 					spec, _ := engine.For(engine.Next)
 					if err := m.prepareNextKeyDisk(ctx, in, spec, true); err != nil {
 						m.Log.Warnf("实例 %d 没能预先改用相对磁盘路径：%v", i, err)
+						if errs.OutputOf(err) != "" {
+							m.Log.Infof("%s", errs.LogText(err))
+						}
 					}
 				}
 			}

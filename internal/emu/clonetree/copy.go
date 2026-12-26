@@ -40,7 +40,7 @@ func (m Copier) Copy(ctx context.Context, src int, srcDir, dstDir string, files 
 		from, to := filepath.Join(srcDir, f.rel), filepath.Join(dstDir, f.rel)
 		if f.isDir {
 			if err := os.Mkdir(to, 0o755); err != nil {
-				return done, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", to, err))
+				return done, errs.Wrap(errs.Internal, err, fmt.Sprintf("实例 %d 复制失败，无法创建副本文件夹", src)).WithOutput(fmt.Sprintf("%s: %v", to, err)).WithAdvice("请确认可以在实例所在的文件夹中新建文件夹")
 			}
 			continue
 		}
@@ -50,10 +50,10 @@ func (m Copier) Copy(ctx context.Context, src int, srcDir, dstDir string, files 
 				return done, err
 			}
 			if code != 0 {
-				return done, errs.Newf(errs.Internal, "qemu-img convert 失败（退出码 %d）: %s", code, disk.QemuImgFail(so, se))
+				return done, errs.Newf(errs.Internal, "实例 %d 复制失败，磁盘没有复制完整，没能识别原因", src).WithOutput(fmt.Sprintf("qemu-img convert (exit %d): %s", code, disk.QemuImgFail(so, se)))
 			}
 			if err := disk.SyncFile(to); err != nil {
-				return done, errs.Wrap(errs.Internal, err, "刷新复制的磁盘失败: "+to)
+				return done, errs.Wrap(errs.Internal, err, fmt.Sprintf("实例 %d 复制失败，无法保存磁盘副本", src)).WithOutput(fmt.Sprintf("%s: %v", to, err))
 			}
 			done += f.alloc
 			report(false)
@@ -72,7 +72,7 @@ func (m Copier) Copy(ctx context.Context, src int, srcDir, dstDir string, files 
 				return done, err
 			}
 			if code != 0 {
-				return done, errs.Newf(errs.Internal, "qemu-img rebase 失败（退出码 %d）: %s", code, disk.QemuImgFail(so, se))
+				return done, errs.Newf(errs.Internal, "实例 %d 复制失败，无法更新副本引用的磁盘位置，没能识别原因", src).WithOutput(fmt.Sprintf("qemu-img rebase (exit %d): %s", code, disk.QemuImgFail(so, se)))
 			}
 		}
 	}

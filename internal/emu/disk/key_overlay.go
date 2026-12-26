@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -31,7 +32,7 @@ func (k KeyOverlay) run(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, err
 	}
 	if code != 0 {
-		return nil, errs.Newf(errs.PrecheckFailed, "qemu-img %s 失败（退出码 %d）：%s", args[0], code, QemuImgFail(out, stderr))
+		return nil, errs.New(errs.PrecheckFailed, "无法为开机准备实例磁盘，没能识别原因").WithOutput(fmt.Sprintf("qemu-img %s (exit %d): %s", args[0], code, QemuImgFail(out, stderr)))
 	}
 	return out, nil
 }

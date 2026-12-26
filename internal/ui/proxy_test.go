@@ -51,12 +51,14 @@ func TestMarkOf(t *testing.T) {
 		{"off", on(ok, func(r *emu.AppProxyResult) { r.Enabled = false }), true, nil, "", "", false},
 		{"empty list", on(nil, func(r *emu.AppProxyResult) { r.Apps = []string{} }), true, nil, "", "", false},
 		{"booting", on(nil, func(r *emu.AppProxyResult) { r.Applied = "booting" }), true, nil, "", "", false},
-		{"apply failed", on(nil, func(r *emu.AppProxyResult) { r.Applied, r.Error = "failed", "没有 su" }), true, nil, "err",
-			"设置未生效：没有 su", false},
+		{"apply failed", on(nil, func(r *emu.AppProxyResult) {
+			r.Applied, r.Error = "failed", "安卓系统无法授予按应用代理所需的权限"
+		}), true, nil, "err",
+			"设置未生效：安卓系统无法授予按应用代理所需的权限", false},
 		{"no daemon", on(nil, func(r *emu.AppProxyResult) { r.Notes = []string{"实例 3 里的程序不一样"} }), true, nil, "err",
 			"未运行，名单中的应用正在直接联网（实例 3 里的程序不一样）", false},
-		{"guest not answering", on(nil, func(r *emu.AppProxyResult) { r.GuestError = "客体程序没有正常回答" }), true, nil, "warn",
-			"无法读取状态：客体程序没有正常回答", false},
+		{"guest not answering", on(nil, func(r *emu.AppProxyResult) { r.GuestError = "代理服务未正常响应，没能识别原因" }), true, nil, "warn",
+			"无法读取状态：代理服务未正常响应，没能识别原因", false},
 		{"stopped, rules left", on(with(func(s *appproxy.Status) { s.Running, s.Rules = false, appproxy.RulesPartial })), true,
 			nil, "err", "已意外停止，名单中的应用无法联网", false},
 		{"stopped", on(with(func(s *appproxy.Status) { s.Running, s.Rules, s.Error = false, appproxy.RulesOff, "端口被占" })),

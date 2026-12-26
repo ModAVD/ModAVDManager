@@ -303,6 +303,9 @@ func TestAppRunningReadsProcessNames(t *testing.T) {
 			if running != tc.running || (err != nil) != tc.fail {
 				t.Fatalf("running=%v err=%v", running, err)
 			}
+			if tc.fail && (errs.CodeOf(err) != errs.Internal || errs.OutputOf(err) != strings.TrimSpace(tc.out) || strings.Contains(err.Error(), "exit:")) {
+				t.Fatalf("process check = %v, output = %q", err, errs.OutputOf(err))
+			}
 			if len(g.scripts) != 1 || !strings.Contains(g.scripts[0], "ps -A -o NAME") {
 				t.Fatalf("scripts=%q", g.scripts)
 			}

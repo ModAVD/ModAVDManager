@@ -2,6 +2,7 @@ package clonetree
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -247,7 +248,7 @@ func (m Copier) cloneQemuImgInfo(ctx context.Context, image string) (*disk.QemuI
 		return nil, err
 	}
 	if code != 0 {
-		return nil, errs.Newf(errs.Internal, "qemu-img info 失败（退出码 %d）: %s", code, disk.QemuImgFail(so, se))
+		return nil, errs.New(errs.Internal, "无法复制实例，读取原实例的磁盘信息时出错，没能识别原因").WithOutput(fmt.Sprintf("qemu-img info (exit %d): %s", code, disk.QemuImgFail(so, se)))
 	}
 	return disk.DecodeQemuImgInfo(so)
 }
