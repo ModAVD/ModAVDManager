@@ -151,8 +151,7 @@ var (
 // waitBootUnauthorized: `adb get-state` of instance i fails with "unauthorized" (a variable for the tests). waitBootProbe
 // drops the output of its getprop, and every other failure looks the same there.
 var waitBootUnauthorized = func(ctx context.Context, m *Manager, i int) bool {
-	res := m.ADB.Run(ctx, adb.RunOptions{Serial: m.Root.Ports().Serial(i), Timeout: statusAdbTimeout}, "get-state")
-	return res.Code != 0 && strings.Contains(strings.ToLower(res.Out), "unauthorized")
+	return m.ADB.BootUnauthorized(ctx, m.Root.Ports().Serial(i), statusAdbTimeout)
 }
 
 // restartPrivateAdb restarts the root's private adb server (a variable for the tests).
