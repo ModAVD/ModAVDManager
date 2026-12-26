@@ -1383,6 +1383,7 @@ export const T = {
     cur: (version) => t('当前版本 {version}', { version }),
     ahead: (version) => t('GitHub 已发布 {version}，Mirror 酱尚未同步', { version }),
     curSize: (version, size) => t('当前版本 {version}，更新包大小 {size}', { version, size }),
+    size: (size) => t('更新包大小 {size}', { size }),
     has: (version) => t('可更新到 {version}', { version }),
     to: (version) => t('更新到 {version}', { version }),
     latest: t('已是最新版本'),

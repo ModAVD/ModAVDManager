@@ -82,8 +82,7 @@ func (u *Updater) PrepareHandoff(ctx context.Context) (*Status, error) {
 		return u.finish(st), verr
 	}
 	staged, haveStage := ParseVersion(out.PreparedVersion)
-	local, haveLocal := ParseVersion(out.CurrentVersion)
-	if !haveStage || !haveLocal || !local.Less(staged) {
+	if !haveStage || !u.stagedUsable(staged) {
 		return out, err
 	}
 	if ctx.Err() != nil {

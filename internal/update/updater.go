@@ -11,6 +11,7 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -179,10 +180,11 @@ func (u *Updater) notUpdatable() string {
 	// engine package says where each is; the new engine is Windows-only, so a host that cannot run it must not
 	// accept its launcher as the root's emulator.
 	next, nextOK := engine.For(engine.Next)
-	classic := filepath.Join(u.l.emulator(), root.CurrentPlatform().Emulator)
+	platform := root.CurrentPlatform()
+	classic := filepath.Join(u.l.emulator(), platform.Emulator)
 	// A root whose package lists a launcher that is gone (an antivirus quarantined it) needs the update to get it back.
 	if !isFile(classic) && !(nextOK && isFile(filepath.Join(u.l.emulator(), next.Dir, next.Launcher))) &&
-		!u.Root.PackageListsEmulator() {
+		!(platform.Windows() && u.Root.PackageListsEmulator()) {
 		return `这个根目录里没有 sdk\emulator，请先放好 ModAVD`
 	}
 	return ""
@@ -264,8 +266,8 @@ func (u *Updater) fillLatest(st *Status, r *release) {
 		st.Message = fmt.Sprintf("有新版本 %s，但须先升级到 %s", r.version.Display(), want.Display())
 	case st.UpdateAvailable:
 		st.Message = "有新版本 " + r.version.Display()
-		if damaged, bad := damagedVersion(u.Root); bad && damaged == r.version {
-			st.Message = fmt.Sprintf("引擎文件不完整，重新安装 %s 可以补齐", r.version.Display())
+		if repair := u.RepairMessage(r.version); repair != "" {
+			st.Message = repair
 		}
 	case ok:
 		st.Message = "已经是最新版本（" + local.Display() + "）"
@@ -443,6 +445,9 @@ func (u *Updater) prepare(ctx context.Context, st *Status) error {
 		return err
 	}
 	if r == nil {
+		if _, damaged := damagedVersion(u.Root); damaged {
+			return errRepairUnavailable()
+		}
 		return nil
 	}
 	if v, ok := u.l.stagedVersion(); ok && v == r.version {
@@ -832,8 +837,7 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 	defer lock.Unlock()
 	var perr error
 	staged, haveStaged := u.l.stagedVersion()
-	local, haveLocal := LocalVersion(u.Root)
-	if handoff && u.Opt.AutoMASVersion == "" && haveStaged && haveLocal && local.Less(staged) {
+	if handoff && u.Opt.AutoMASVersion == "" && haveStaged && u.stagedUsable(staged) {
 		if err := u.l.checkStaged(u.l.readState()); err != nil {
 			return u.finish(st), err
 		}
@@ -851,9 +855,14 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 		}
 		return out, nil
 	}
-	if local, ok := LocalVersion(u.Root); ok && !local.Less(staged) {
+	if !u.Offers(staged) {
 		u.l.abortStaging("准备好的版本不比装着的新")
 		out := u.finish(st)
+		local, ok := LocalVersion(u.Root)
+		if !ok {
+			// A damaged root newer than the stage: the preparation above found nothing that repairs it.
+			return out, cmp.Or(perr, errRepairUnavailable())
+		}
 		out.Message = "已经是最新版本（" + local.Display() + "）"
 		return out, nil
 	}

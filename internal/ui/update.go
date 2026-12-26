@@ -76,10 +76,13 @@ func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 			st.UpdaterUpgradeRequired, st.Advice, st.Message = c.UpdaterUpgradeRequired, c.Advice, c.Message
 		} else {
 			u.RefreshUpdaterRequirement(st)
+			if latest, ok := update.ParseVersion(c.LatestVersion); ok && st.UpdateAvailable && !st.UpdaterUpgradeRequired {
+				st.Message = u.RepairMessage(latest)
+			}
 		}
 	}
 	can := s.canInstall()
-	v := updateView{Status: st, Checking: p.checking, Error: p.err, InstallByCLI: !can, CanInstall: can, PreparedUpdate: stagedNewer(st),
+	v := updateView{Status: st, Checking: p.checking, Error: p.err, InstallByCLI: !can, CanInstall: can, PreparedUpdate: stagedNewer(u, st),
 		Handoff: p.handoff, LastUpdateFailure: lastFailure}
 	v.CDKTail, v.GitHubTokenTail = update.LoadSettings().Tails()
 	if !p.at.IsZero() {

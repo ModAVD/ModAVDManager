@@ -125,7 +125,7 @@ func (s *server) updateJob(ctx context.Context, j *job, b backend, confirmed *[]
 	if err != nil {
 		return nil, err
 	}
-	if !stagedNewer(st) {
+	if !stagedNewer(s.updater(), st) {
 		msg := st.Message
 		if msg == "" || st.PreparedVersion != "" {
 			msg = "已经是最新版本"
@@ -203,13 +203,15 @@ func (s *server) updateJob(ctx context.Context, j *job, b backend, confirmed *[]
 
 // stagedNewer: a version is staged and it is newer than the one installed (a staged one may be older, when the
 // package was copied over by hand since).
-func stagedNewer(st *update.Status) bool {
+func stagedNewer(u *update.Updater, st *update.Status) bool {
 	staged, ok := update.ParseVersion(st.PreparedVersion)
 	if !ok {
 		return false
 	}
-	cur, ok := update.ParseVersion(st.CurrentVersion)
-	return !ok || cur.Less(staged)
+	if cur, ok := update.ParseVersion(st.CurrentVersion); ok {
+		return cur.Less(staged)
+	}
+	return u.Offers(staged) // a damaged engine: the same version again repairs it, an older one does not count
 }
 
 // beforeStopping refuses what would make the swap fail after the instances were stopped for nothing: another

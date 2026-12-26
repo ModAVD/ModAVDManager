@@ -861,6 +861,11 @@ test('a new version: at once with nothing running, else after a question about t
   assert.deepEqual(posts().at(-1), ['/api/update/apply', { confirmed: [0, 1] }]);
 });
 
+test('an engine that lost files: what the update does, and no empty version', async () => {
+  await openSettings({ ...NEWER, current_version: '', message: '引擎文件不完整，安装 0.58.0 可以补齐' });
+  assert.deepEqual(boxes(), [['ok', '可更新到 0.58.0', '引擎文件不完整，安装 0.58.0 可以补齐\n更新包大小 338 MB']]);
+});
+
 test('a version that only GitHub has yet is mentioned, next to an update and without one', async () => {
   await openSettings({ ...NEWER, github_newer: 'v0.58.1' });
   assert.deepEqual(boxes(), [['ok', '可更新到 0.58.0', '当前版本 0.57.0，更新包大小 338 MB\nGitHub 已发布 0.58.1，Mirror 酱尚未同步']]);

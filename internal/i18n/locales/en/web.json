@@ -942,6 +942,7 @@
   "当前浏览器不支持屏幕取色，请直接输入颜色代码": "This browser cannot pick colors from the screen. Enter a color code instead",
   "当前版本 {version}": "Version {version} installed",
   "当前版本 {version}，更新包大小 {size}": "Version {version} installed, download size {size}",
+  "更新包大小 {size}": "Download size {size}",
   "当前版本 {v}": "Current version {v}",
   "当前版本不支持此操作": "This version does not support this action",
   "当前窗口不支持更改宏。请更新 ModAVD，然后重新打开窗口。": "This window does not support changing macros. Update ModAVD, then reopen the window.",

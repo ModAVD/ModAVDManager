@@ -3,6 +3,8 @@
 package update
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,7 +70,7 @@ func TestUpdateRepairsDamagedEngine(t *testing.T) {
 				if err != nil || !st.Updatable || !st.UpdateAvailable || st.UpdaterUpgradeRequired {
 					t.Fatalf("check: %+v %v", st, err)
 				}
-				if same := strings.Contains(st.Message, "重新安装"); same != (latest == 37) {
+				if !strings.Contains(st.Message, "可以补齐") {
 					t.Errorf("message %q", st.Message)
 				}
 				st, err = u.Install(t.Context())
@@ -89,8 +91,8 @@ func TestUpdateRepairsDamagedEngine(t *testing.T) {
 	}
 }
 
-// TestDamagedEngineGuards: a repair never goes back to an older version, and an engine of another build, or a
-// minimum above the installed package, is refused as before.
+// TestDamagedEngineGuards: a repair never goes back to an older version, a minimum above the installed package is
+// refused as before, and an engine of another build does not count as a damaged one.
 func TestDamagedEngineGuards(t *testing.T) {
 	withSettings(t, SourceGitHub, "")
 	t.Run("older release", func(t *testing.T) {
@@ -102,7 +104,7 @@ func TestDamagedEngineGuards(t *testing.T) {
 		if st, err := u.Check(t.Context()); err != nil || st.UpdateAvailable {
 			t.Fatalf("check offers an older version: %+v %v", st, err)
 		}
-		if st, err := u.Install(t.Context()); err != nil || st.Updated || st.PreparedVersion != "" {
+		if st, err := u.Install(t.Context()); errs.CodeOf(err) != errs.UpdateUnavailable || st.Updated || st.PreparedVersion != "" {
 			t.Fatalf("install: %+v %v", st, err)
 		}
 	})
@@ -139,4 +141,88 @@ func TestDamagedEngineGuards(t *testing.T) {
 			t.Fatal("a manifest without an emulator counted as ModAVD")
 		}
 	})
+}
+
+// damagedWithStage is Next-only 0.installed.0 without its launcher, with an earlier preparation of 0.staged.0.
+func damagedWithStage(t *testing.T, installed, staged int) *root.Root {
+	t.Helper()
+	u := nextOnlyRoot(t, installed)
+	payload := e33Payload(t, staged, e33Files(t, staged, false, true), false, true, false)
+	if err := e33Stage(t, u, staged, payload, false, Version{0, staged, 0}.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(u.l.at(nextLauncherRel)); err != nil {
+		t.Fatal(err)
+	}
+	return u.Root
+}
+
+// TestDamagedEngineOldStage: an older version left prepared is dropped, never installed over a damaged newer one,
+// whether the source is unreachable or has nothing newer either.
+func TestDamagedEngineOldStage(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	for _, offline := range []bool{false, true} {
+		for name, install := range map[string]func(*Updater, context.Context) (*Status, error){
+			"install": (*Updater).Install, "handoff": (*Updater).InstallHandoff,
+		} {
+			t.Run(fmt.Sprintf("%s offline %v", name, offline), func(t *testing.T) {
+				r := damagedWithStage(t, 38, 37)
+				f := repairSource(t, 37)
+				u := f.updater(r)
+				if offline {
+					f.srv.Close()
+				}
+				st, err := install(u, t.Context())
+				if errs.CodeOf(err) != errs.UpdateUnavailable || st.Updated || st.PreparedVersion != "" {
+					t.Fatalf("%+v %v", st, err)
+				}
+				if v, ok := damagedVersion(r); !ok || v != (Version{0, 38, 0}) {
+					t.Fatalf("the installed package changed: %v %v", v, ok)
+				}
+			})
+		}
+	}
+}
+
+// TestDamagedEngineUsesStage: a prepared version that repairs the engine is installed without the source.
+func TestDamagedEngineUsesStage(t *testing.T) {
+	withSettings(t, SourceGitHub, "")
+	for _, staged := range []int{37, 38} {
+		r := damagedWithStage(t, 37, staged)
+		want := Version{0, staged, 0}.String()
+		f := repairSource(t, staged)
+		u := f.updater(r)
+		f.srv.Close()
+		if st, err := u.PrepareHandoff(t.Context()); err != nil || st.PreparedVersion != want {
+			t.Fatalf("prepare %s offline: %+v %v", want, st, err)
+		}
+		if st, err := u.InstallHandoff(t.Context()); err != nil || !st.Updated || st.CurrentVersion != want || st.Checked {
+			t.Fatalf("install %s offline: %+v %v", want, st, err)
+		}
+	}
+}
+
+// TestDamagedEngineMirrorBehind: MirrorChyan still has an older version; the repair comes from GitHub.
+func TestDamagedEngineMirrorBehind(t *testing.T) {
+	for _, cdk := range []string{"", "cdk"} {
+		t.Run("cdk "+cdk, func(t *testing.T) {
+			withSettings(t, SourceMirrorChyan, cdk)
+			r := nextOnlyRoot(t, 38).Root
+			f := repairSource(t, 38)
+			f.mirror = func(map[string]string) (int, any) {
+				return 0, map[string]any{"version_name": "v0.37.0", "release_note": "", "url": f.srv.URL + "/dl/old.zip"}
+			}
+			u := f.updater(r)
+			if err := os.Remove(u.l.at(nextLauncherRel)); err != nil {
+				t.Fatal(err)
+			}
+			st, err := u.Check(t.Context())
+			if err != nil || !st.UpdateAvailable || st.LatestVersion != "v0.38.0" {
+				t.Fatalf("check: %+v %v", st, err)
+			}
+			if st, err = u.Install(t.Context()); err != nil || !st.Updated || st.CurrentVersion != "v0.38.0" {
+				t.Fatalf("install: %+v %v", st, err)
+			}
+		})
+	}
 }

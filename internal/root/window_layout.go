@@ -270,15 +270,15 @@ func (r *Root) DamagedNextVersion() (major, minor, patch int, ok bool) {
 	return v.Major, v.Minor, v.Patch, ok
 }
 
-// PackageListsEmulator reports whether the installed package's manifest lists an engine launcher this Windows host
-// runs. It identifies a ModAVD root whose emulator files have since gone missing.
+// PackageListsEmulator reports whether the installed package's manifest lists either Windows engine launcher. It
+// identifies a ModAVD root whose emulator files have since gone missing; only a Windows host may act on it.
 func (r *Root) PackageListsEmulator() bool {
 	var m installedWindowManifest
-	if !CurrentPlatform().Windows() || !r.readInstalledWindowManifest(&m) || m.Schema != 1 {
+	if !r.readInstalledWindowManifest(&m) || m.Schema != 1 {
 		return false
 	}
 	for rel := range m.Files {
-		if strings.EqualFold(rel, "sdk/emulator/"+CurrentPlatform().Emulator) ||
+		if strings.EqualFold(rel, "sdk/emulator/emulator.exe") ||
 			strings.EqualFold(rel, "sdk/emulator/"+NextEngineDir+"/"+NextEngineLauncher) {
 			return true
 		}
@@ -287,11 +287,9 @@ func (r *Root) PackageListsEmulator() bool {
 }
 
 // MissingNextFiles are the new engine's programs that are gone from an installed engine, relative to its directory.
-// It is empty when the engine is complete, and when it was never installed here.
+// It is empty when the engine is complete, and when it was never installed here (always so on hosts other than
+// Windows, which have none of these programs and no Next-only package).
 func (r *Root) MissingNextFiles() []string {
-	if !CurrentPlatform().Windows() {
-		return nil
-	}
 	var missing []string
 	files := r.NextEngineFiles()
 	for _, f := range files {
