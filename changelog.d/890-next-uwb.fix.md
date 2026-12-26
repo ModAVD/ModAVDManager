@@ -1,2 +1,2 @@
-Windows 新引擎关闭 UWB 后，下次开机不再每秒查找缺失的硬件服务
-On Windows, the new engine turns off UWB so Android stops retrying the missing service on the next boot
+Windows 新引擎的实例默认关闭 UWB，安卓不再每秒查找缺失的硬件
+New-engine instances on Windows turn UWB off, so Android no longer looks for the missing UWB hardware every second
