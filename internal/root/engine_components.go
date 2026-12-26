@@ -221,6 +221,10 @@ const (
 		"或更新到带新引擎的版本"
 )
 
+// NextRepairAdvice is for an installed new engine that lost some of its files.
+const NextRepairAdvice = "文件可能被杀毒软件隔离了。请在管理器「设置」里更新 ModAVD，缺少的文件会一并补齐，已经是最新版也会重新安装；" +
+	"如果补齐后又消失，请查看杀毒软件的隔离记录"
+
 // ClassicImageMissing is what a root with a classic instance is told when its
 // Android 14 image is gone. The image is no longer downloaded, so there is no
 // fetch advice to add.
@@ -256,7 +260,11 @@ func (r *Root) MissingErrorFor(kind string, missing []string) *errs.Error {
 	var advice []string
 	reason := "这个目录里缺少：" + strings.Join(missing, "、")
 	if containsString(missing, EmulatorName) {
-		advice = append(advice, NextPackageAdvice)
+		if len(r.MissingNextFiles()) > 0 {
+			advice = append(advice, NextRepairAdvice)
+		} else {
+			advice = append(advice, NextPackageAdvice)
+		}
 		// A marker that is missing or bad is why the engine is not usable:
 		// say that, not "the emulator is missing" (it is there). With the
 		// engine's files gone, the missing emulator is the real problem.

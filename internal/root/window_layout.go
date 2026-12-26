@@ -247,6 +247,64 @@ func (r *Root) installedNextVersion(m installedWindowManifest) (EmuBuild, bool) 
 	return pkg, engineOK && pkgOK && engine.AtLeast(MinEmulatorBuild) && pkg.AtLeast(engine)
 }
 
+// DamagedNextVersion is the version a Next-only package's manifest declares when its engine no longer verifies:
+// programs or the marker are gone or altered (an antivirus quarantining emulator.exe). ok=false when the engine is
+// intact, or when its marker names another build - then someone put a different engine there, and the manifest does
+// not describe it. InstalledVersion stays unknown for such a root; only a repair by the updater may rely on this.
+func (r *Root) DamagedNextVersion() (major, minor, patch int, ok bool) {
+	build, haveBuild := r.EmulatorBuild()
+	if _, handled, valid := r.versionFromNextPackage(build, haveBuild, false); !handled || valid {
+		return 0, 0, 0, false
+	}
+	m, _ := r.nextOnlyManifest()
+	var version, baseCommit string
+	if json.Unmarshal(m.Version, &version) != nil || json.Unmarshal(m.EngineNext.BaseCommit, &baseCommit) != nil {
+		return 0, 0, 0, false
+	}
+	marker, state := ReadEngineMarker(r.EngineEmulatorDir())
+	if (state == EngineMarkerOK || state == EngineMarkerMismatch) &&
+		(marker.Version != m.EngineNext.Version || !strings.EqualFold(marker.BaseCommit, baseCommit)) {
+		return 0, 0, 0, false
+	}
+	v, ok := parseEmuBuildVersion(version)
+	return v.Major, v.Minor, v.Patch, ok
+}
+
+// PackageListsEmulator reports whether the installed package's manifest lists an engine launcher this Windows host
+// runs. It identifies a ModAVD root whose emulator files have since gone missing.
+func (r *Root) PackageListsEmulator() bool {
+	var m installedWindowManifest
+	if !CurrentPlatform().Windows() || !r.readInstalledWindowManifest(&m) || m.Schema != 1 {
+		return false
+	}
+	for rel := range m.Files {
+		if strings.EqualFold(rel, "sdk/emulator/"+CurrentPlatform().Emulator) ||
+			strings.EqualFold(rel, "sdk/emulator/"+NextEngineDir+"/"+NextEngineLauncher) {
+			return true
+		}
+	}
+	return false
+}
+
+// MissingNextFiles are the new engine's programs that are gone from an installed engine, relative to its directory.
+// It is empty when the engine is complete, and when it was never installed here.
+func (r *Root) MissingNextFiles() []string {
+	if !CurrentPlatform().Windows() {
+		return nil
+	}
+	var missing []string
+	files := r.NextEngineFiles()
+	for _, f := range files {
+		if !f.Present {
+			missing = append(missing, f.Name)
+		}
+	}
+	if len(missing) == len(files) && !r.NextOnlyPackage() {
+		return nil
+	}
+	return missing
+}
+
 // nextWindowStatus is optional because the new engine can run headless.
 func (r *Root) nextWindowStatus(w WindowLayout) ComponentStatus {
 	return ComponentStatus{ID: "window", Name: WindowComponentName, Optional: true,

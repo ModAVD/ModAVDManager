@@ -434,6 +434,14 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 		}
 		releaseClassic = release
 	}
+	// The whole sdk\emulator may be what is missing: the swap moves a directory aside, an empty one then.
+	if err := os.MkdirAll(l.emulator(), 0o755); err != nil {
+		resetClassic()
+		if cleanup := l.discardRetainedAttempt(st); cleanup != nil {
+			return "", errors.Join(err, cleanup)
+		}
+		return "", err
+	}
 	st.Set("phase", jsonord.NewString(phaseSwapping))
 	st.Set("plan", plan.value())
 	st.Set("swap", stepVal(stepBegin))

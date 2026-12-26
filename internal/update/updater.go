@@ -180,7 +180,9 @@ func (u *Updater) notUpdatable() string {
 	// accept its launcher as the root's emulator.
 	next, nextOK := engine.For(engine.Next)
 	classic := filepath.Join(u.l.emulator(), root.CurrentPlatform().Emulator)
-	if !isFile(classic) && !(nextOK && isFile(filepath.Join(u.l.emulator(), next.Dir, next.Launcher))) {
+	// A root whose package lists a launcher that is gone (an antivirus quarantined it) needs the update to get it back.
+	if !isFile(classic) && !(nextOK && isFile(filepath.Join(u.l.emulator(), next.Dir, next.Launcher))) &&
+		!u.Root.PackageListsEmulator() {
 		return `这个根目录里没有 sdk\emulator，请先放好 ModAVD`
 	}
 	return ""
@@ -232,6 +234,9 @@ func (u *Updater) Check(ctx context.Context) (*Status, error) {
 		st.CheckError = errs.As(err).Message
 		return st, err
 	}
+	if _, damaged := damagedVersion(u.Root); damaged && ahead != nil && !u.Offers(r.version) {
+		r, ahead = ahead, nil // only GitHub has a version that can repair this root
+	}
 	u.fillLatest(st, r)
 	if local, ok := LocalVersion(u.Root); ahead != nil && (!ok || local.Less(ahead.version)) {
 		st.GitHubNewer = ahead.version.String()
@@ -252,13 +257,16 @@ func (u *Updater) fillLatest(st *Status, r *release) {
 	st.RequiredUpdater, st.NextOnly = r.minUpdater, r.nextOnly
 	u.saveLatestNotes(r)
 	local, ok := LocalVersion(u.Root)
-	st.UpdateAvailable = !ok || local.Less(r.version)
+	st.UpdateAvailable = u.Offers(r.version)
 	want := u.RefreshUpdaterRequirement(st)
 	switch {
 	case st.UpdaterUpgradeRequired:
 		st.Message = fmt.Sprintf("有新版本 %s，但须先升级到 %s", r.version.Display(), want.Display())
 	case st.UpdateAvailable:
 		st.Message = "有新版本 " + r.version.Display()
+		if damaged, bad := damagedVersion(u.Root); bad && damaged == r.version {
+			st.Message = fmt.Sprintf("引擎文件不完整，重新安装 %s 可以补齐", r.version.Display())
+		}
 	case ok:
 		st.Message = "已经是最新版本（" + local.Display() + "）"
 	}
@@ -486,7 +494,8 @@ func (u *Updater) prepare(ctx context.Context, st *Status) error {
 func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 	set := u.settings()
 	local, haveLocal := LocalVersion(u.Root)
-	newer := func(r *release) bool { return !haveLocal || local.Less(r.version) }
+	_, damaged := damagedVersion(u.Root)
+	newer := func(r *release) bool { return u.Offers(r.version) }
 	if set.Source == SourceMirrorChyan && set.HasCDK() {
 		var base *Version
 		// Native updates need a full package. Asking for a download
@@ -506,7 +515,7 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 				return nil, err
 			}
 			return r, nil
-		case err == nil && !newer(r):
+		case err == nil && !newer(r) && !damaged: // a damaged root still asks GitHub, which may be ahead
 			u.fillLatest(st, r)
 			return nil, nil
 		case errors.As(err, &me) && me.Code != 8001:
@@ -549,7 +558,11 @@ func (u *Updater) githubNewer(ctx context.Context) (*release, error) {
 	if err != nil {
 		return nil, err
 	}
-	if local, ok := LocalVersion(u.Root); ok && !local.Less(r.version) {
+	if !u.Offers(r.version) {
+		local, ok := LocalVersion(u.Root)
+		if !ok {
+			local, _ = damagedVersion(u.Root)
+		}
 		return nil, sourceError("GitHub 上的最新版本是 %s，不比装着的 %s 新", r.version.Display(), local.Display())
 	}
 	return r, u.releaseChecks(ctx, r)
@@ -606,6 +619,9 @@ func (u *Updater) RefreshUpdaterRequirement(st *Status) Version {
 		return Version{}
 	}
 	local, known := ParseVersion(st.CurrentVersion)
+	if !known {
+		local, known = damagedVersion(u.Root)
+	}
 	want, blocked := minUpdaterBlocked(local, known, st.RequiredUpdater)
 	st.UpdaterUpgradeRequired = blocked
 	if blocked {
@@ -632,6 +648,10 @@ func (u *Updater) minimumUpdaterAdvice(want Version) string {
 
 func (u *Updater) minimumUpdater(min string) (Version, bool) {
 	local, ok := LocalVersion(u.Root)
+	if !ok {
+		// Damaged engine files do not change which package is installed.
+		local, ok = damagedVersion(u.Root)
+	}
 	return minUpdaterBlocked(local, ok, min)
 }
 
@@ -877,7 +897,7 @@ func (u *Updater) finish(st *Status) *Status {
 	out.RequiredUpdater, out.NextOnly = st.RequiredUpdater, st.NextOnly
 	if latest, ok := ParseVersion(out.LatestVersion); ok {
 		local, known := ParseVersion(out.CurrentVersion)
-		out.UpdateAvailable = !known || local.Less(latest)
+		out.UpdateAvailable = known && local.Less(latest) || !known && u.Offers(latest)
 	}
 	u.RefreshUpdaterRequirement(out)
 	out.Message = st.Message

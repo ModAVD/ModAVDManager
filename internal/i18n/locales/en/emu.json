@@ -398,6 +398,7 @@
   "未能开始硬件虚拟化检查": "The hardware virtualization check could not start",
   "硬件虚拟化检查超过 %.0f 秒仍未完成": "The hardware virtualization check did not finish within %.0f seconds",
   "-accel-check 超时（": "-accel-check timed out (",
+  "新引擎缺少文件：%s": "The new engine is missing files: %s",
   "这套 ModAVD 未安装新引擎": "The new engine is not installed in this copy of ModAVD",
   "请到显卡厂商官网下载并安装最新驱动，然后重启电脑": "Install the latest driver from the graphics card manufacturer's website, then restart the computer",
   "未能读取安卓系统镜像的架构信息": "Could not read the architecture of the Android system image",

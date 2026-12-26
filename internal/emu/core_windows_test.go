@@ -1332,7 +1332,7 @@ func TestCheckClassicOnlyMissingNextProbeIsAComponentHint(t *testing.T) {
 			}
 			hint, found := got.byID["new-instance"]
 			if !found || hint.Blocking || hint.OK == nil || *hint.OK || !strings.Contains(hint.Reason, root.EmulatorName) ||
-				!strings.Contains(hint.Advice, root.NextPackageAdvice) {
+				!strings.Contains(hint.Advice, map[bool]string{false: root.NextPackageAdvice, true: root.NextRepairAdvice}[tc.nextInstalled]) {
 				t.Errorf("expected only the incomplete package component hint: %+v", hint)
 			}
 			if tc.nextImage && strings.Contains(hint.Advice, "components fetch") {

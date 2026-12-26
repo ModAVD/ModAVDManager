@@ -626,6 +626,7 @@ type EmulatorFacts struct {
 	Build      root.EmuBuild // Pkg.BuildId (mas-N or X.Y.Z); zero when unknown
 	Next       bool          // the new engine's facts
 	NotSelfBlt string        // why not our build, for the new engine ("" for classic)
+	Missing    []string      // programs gone from an installed new engine; empty when it was never installed
 }
 
 // EmulatorFactsFor is EmulatorFacts for one engine: the classic engine reads
@@ -640,6 +641,9 @@ func (c *Checker) EmulatorFactsFor(k engine.Kind) EmulatorFacts {
 			Present: c.Root.EmulatorPresentFor(root.NextEngineName),
 			Version: c.Root.EmulatorVersionFor(root.NextEngineName),
 			Shown:   c.Root.VersionTextFor(root.NextEngineName),
+		}
+		if !f.Present {
+			f.Missing = c.Root.MissingNextFiles()
 		}
 		f.SelfBuilt, f.NotSelfBlt = c.Root.EmulatorSelfBuiltFor(root.NextEngineName)
 		f.Build, _ = c.Root.EmulatorBuildFor(root.NextEngineName)
@@ -708,6 +712,12 @@ func platformEmulatorItem(f EmulatorFacts) CheckItem {
 func emulatorItem(f EmulatorFacts) CheckItem {
 	const title = "模拟器版本"
 	if !f.Present {
+		if f.Next && len(f.Missing) > 0 {
+			return CheckItem{
+				ID: "emulator", Title: title, OK: checkOK(false), Blocking: true,
+				Reason: fmt.Sprintf("新引擎缺少文件：%s", strings.Join(f.Missing, "、")), Advice: root.NextRepairAdvice,
+			}
+		}
 		if f.Next {
 			return CheckItem{
 				ID: "emulator", Title: title, OK: checkOK(false), Blocking: true,

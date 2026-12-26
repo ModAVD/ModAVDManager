@@ -67,7 +67,7 @@ func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 		st.RequiredUpdater, st.NextOnly, st.GitHubNewer = c.RequiredUpdater, c.NextOnly, c.GitHubNewer
 		if latest, ok := update.ParseVersion(c.LatestVersion); ok {
 			cur, known := update.ParseVersion(st.CurrentVersion)
-			st.UpdateAvailable = !known || cur.Less(latest)
+			st.UpdateAvailable = known && cur.Less(latest) || !known && u.Offers(latest)
 		}
 		if c == fresh && st.Updatable && c.Updatable && st.CurrentVersion == c.CurrentVersion && st.UpdateAvailable == c.UpdateAvailable {
 			// This response and its event can use the scan from the check that

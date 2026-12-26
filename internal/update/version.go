@@ -72,6 +72,25 @@ func LocalVersion(r *root.Root) (Version, bool) {
 	return Version{major, minor, patch}, ok
 }
 
+// damagedVersion is the package version of a root whose engine lost files or no longer matches its marker;
+// LocalVersion is unknown there. ok=false for an intact root and for one that cannot be identified.
+func damagedVersion(r *root.Root) (Version, bool) {
+	major, minor, patch, ok := r.DamagedNextVersion()
+	return Version{major, minor, patch}, ok
+}
+
+// Offers reports whether v may be installed over what is there: a newer version or, to put back what a damaged
+// engine lost, the same one again. A damaged root is not taken back to an older version.
+func (u *Updater) Offers(v Version) bool {
+	if local, ok := LocalVersion(u.Root); ok {
+		return local.Less(v)
+	}
+	if damaged, ok := damagedVersion(u.Root); ok {
+		return !v.Less(damaged)
+	}
+	return true
+}
+
 func manifestVersion(dir string) (Version, bool) {
 	b, err := root.ReadFileShared(filepath.Join(dir, manifestName))
 	if err != nil {

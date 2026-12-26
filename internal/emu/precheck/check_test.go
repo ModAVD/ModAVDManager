@@ -288,3 +288,15 @@ func TestPrecheckSummary(t *testing.T) {
 		t.Fatal("itemMessage")
 	}
 }
+
+// TestEmulatorItemMissingNextFiles: an installed new engine that lost files names them and points at the update; one
+// that was never installed keeps the package advice.
+func TestEmulatorItemMissingNextFiles(t *testing.T) {
+	it := emulatorItem(EmulatorFacts{Next: true, Missing: []string{"emulator.exe"}})
+	if it.OK == nil || *it.OK || !it.Blocking || !strings.Contains(it.Reason, "emulator.exe") || it.Advice != root.NextRepairAdvice {
+		t.Errorf("damaged engine: %+v", it)
+	}
+	if it = emulatorItem(EmulatorFacts{Next: true}); it.Advice != root.NextPackageAdvice {
+		t.Errorf("engine never installed: %+v", it)
+	}
+}
