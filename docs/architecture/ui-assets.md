@@ -4,3 +4,5 @@
 the output of the icon work (`app-icon-*.png`, `modavd.ico`); the emulator's icon is the same image.
 
 These images are not covered by the licence of the ModAVD code; they ship with the manager as its icon only.
+
+The icon files are in [`internal/ui/web/assets/`](../../internal/ui/web/assets/). See [NOTICE](../../NOTICE) for the full terms.
