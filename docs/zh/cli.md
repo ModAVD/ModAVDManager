@@ -315,7 +315,7 @@ modavd update [status|check|prepare|install|recover]
               [--package ZIP --sha256 HEX]
 ```
 
-`--package` 和 `--sha256` 只用于 macOS 的[本地更新包](../../internal/update/MACOS.md)。`--after-pid`、`--reopen`、`--reopen-arg`、`--handoff-id` 仅供管理器内部交接 `install` 使用。详见[更新 ModAVD](maintenance.md#更新-modavd)。
+`--package` 和 `--sha256` 只用于 macOS 的[本地更新包](../macos/MACOS.md)。`--after-pid`、`--reopen`、`--reopen-arg`、`--handoff-id` 仅供管理器内部交接 `install` 使用。详见[更新 ModAVD](maintenance.md#更新-modavd)。
 
 ## 机读输出与状态契约
 
