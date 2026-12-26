@@ -71,6 +71,11 @@
 | `[emulator] whpx_kernel_irqchip` | 经典 | 交给虚拟化层（Win10/11） | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 仅 Windows。`auto`/`on` 设为 `2`（交给 WHPX），`off` 设为 `0`（留在 QEMU，启动异常时的回退项）。 |
 | `[emulator] next_host_composer` | 新 | `"on"` | — | Windows 和 Linux。由宿主拼合画面。排查花屏时设为 `"off"`，改由安卓合成，下次冷启动生效。 |
 | `[emulator] next_system_gpu_memory` | 新 | Windows 为 `"on"`，Linux 为 `"off"` | — | 只影响 AMD 显卡。显存用满后，让游戏继续借用电脑内存，核显上最有用。Linux 上 KVM 可能映射不了这部分内存，所以默认关。出现花屏或闪退时可设为 `"off"` 对比，下次冷启动生效。 |
+| `[emulator] next_gpu_check` | 新 | `"on"` | — | Windows 和 Linux。开机前由引擎检查显卡和驱动够不够新，不够就不开机。更新驱动也达不到要求的显卡（比如第 6–10 代 Intel 核显）想试显卡加速时可设为 `"off"` 跳过检查，画面可能花屏、游戏可能闪退。下次开机生效。 |
+| `[emulator] next_cpu_xsave` | 新 | `"on"` | — | 仅 Windows。Windows 10 加 AMD 处理器的电脑更新后开不了机时设为 `"off"`。下次开机生效。 |
+| `[emulator] next_cpu_invariant_tsc` | 新 | `"on"` | — | 仅 Windows。上一项设为 `"off"` 还是开不了机时，把这个也设为 `"off"`。关掉后安卓整体可能变慢，没用就改回来。下次开机生效。 |
+| `[emulator] next_gpu_low_latency` | 新 | `"on"` | — | 仅 Windows。让画面指令更快送到显卡，多用一点 CPU。部分游戏卡顿或画面不对时设为 `"off"` 对比。下次开机生效。 |
+| `[emulator] next_window_gpu` | 新 | `"on"` | — | 仅 Windows。用显卡显示窗口里的画面，少占 CPU。窗口闪烁、发黑或花屏但「截图」正常时设为 `"off"`。下次打开窗口生效。 |
 | `[emulator] sync_io` | 经典 | `true` | `MODAVD_SYNC_IO` | 仅 Windows。见上方[同步小块写加速](#宿主调度和游戏优化)。 |
 | `[host] qos_boost` | 两种 | `true` | `MODAVD_QOS_BOOST` | 仅 Windows。阻止 Windows 对 qemu 应用 EcoQoS 降频或调度到能效核。 |
 | `[host] data_prefetch` | 两种 | `true` | `MODAVD_DATA_PREFETCH` | 开机时在后台把数据盘文件的前 2 GB 读进 Windows 的文件缓存。新建过程中的立即重启默认跳过，设为 true 可保留。可用内存不到 4 GB 时不读。 |

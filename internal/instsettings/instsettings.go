@@ -62,6 +62,11 @@ const (
 	KeyWHPXKernelIRQChip = "emulator.whpx_kernel_irqchip"
 	KeyNextHostComposer  = "emulator.next_host_composer"
 	KeyNextSystemGPUMem  = "emulator.next_system_gpu_memory"
+	KeyNextGPUCheck      = "emulator.next_gpu_check"
+	KeyNextCPUXSave      = "emulator.next_cpu_xsave"
+	KeyNextCPUInvTSC     = "emulator.next_cpu_invariant_tsc"
+	KeyNextGPULowLat     = "emulator.next_gpu_low_latency"
+	KeyNextWindowGPU     = "emulator.next_window_gpu"
 	KeySyncIO            = "emulator.sync_io"
 	KeyQoSBoost          = "host.qos_boost"
 	KeyDataPrefetch      = "host.data_prefetch"
@@ -169,7 +174,11 @@ type Settings struct {
 	NextHostComposer string
 	// NextSystemGPUMemory lets the guest take graphics memory from ordinary system memory too: on | off
 	NextSystemGPUMemory string
-	NextAppRoot         bool
+	// NextGPUCheck keeps the new engine's own check of the graphics card and driver before a start: on | off
+	NextGPUCheck string
+	// on | off, passed to the engine or its window (nextEnv)
+	NextCPUXSave, NextCPUInvariantTSC, NextGPULowLatency, NextWindowGPU string
+	NextAppRoot                                                         bool
 	// BakeLibPatches writes the guest library patches into the overlay of an instance with a writable system image
 	BakeLibPatches bool
 	// CaptivePortalHTTPSURL is an explicitly pinned URL; "" (auto) leaves the probe to the manager: the guest's own
@@ -400,6 +409,40 @@ var options = []option{
 			"On by default on Windows. Off on Linux, where KVM may fail to map this memory. If the picture breaks or games crash, " +
 			"set off to compare. Takes effect on the next cold boot.",
 		field: func(s *Settings) any { return &s.NextSystemGPUMemory },
+	},
+	{
+		key: KeyNextGPUCheck, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh: "开机前检查显卡和驱动够不够新，不够就不开机。显卡更新驱动也达不到要求（比如第 6–10 代 Intel 核显）、又想试试显卡加速时，" +
+			"可改成 off 跳过检查；画面可能花屏，游戏可能闪退，不行就改回来。下次开机生效。",
+		en: "Checks before a start that the graphics card and its driver are new enough, and refuses to start otherwise. If even the " +
+			"latest driver of your card does not meet the requirement (for example Intel graphics of the 6th to 10th generation) and " +
+			"you want to try graphics acceleration anyway, set off to skip the check. The picture may break and games may crash; " +
+			"set it back if so. Takes effect at the next start.",
+		field: func(s *Settings) any { return &s.NextGPUCheck },
+	},
+	{
+		key: KeyNextCPUXSave, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "只影响 Windows 10 加 AMD 处理器的电脑。更新 ModAVD 后开不了机时，改成 off 再试。下次开机生效。",
+		en:    "Only matters on Windows 10 with an AMD processor. If instances stop starting after an update of ModAVD, set off and try again. Takes effect at the next start.",
+		field: func(s *Settings) any { return &s.NextCPUXSave },
+	},
+	{
+		key: KeyNextCPUInvTSC, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "Windows 10 加 AMD 处理器更新后开不了机，把 next_cpu_xsave 改成 off 还是不行时，把这个也改成 off。关掉后安卓整体可能变慢，没用就改回来。下次开机生效。",
+		en:    "If instances on Windows 10 with an AMD processor still do not start after next_cpu_xsave is off, set this off too. Android as a whole may get slower with it off, so set it back if it does not help. Takes effect at the next start.",
+		field: func(s *Settings) any { return &s.NextCPUInvariantTSC },
+	},
+	{
+		key: KeyNextGPULowLat, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "让画面指令更快送到显卡，多用一点 CPU。部分游戏卡顿或画面不对时，改成 off 对比。下次开机生效。",
+		en:    "Hands drawing commands to the graphics card sooner, for a little more CPU. If some games stutter or look wrong, set off to compare. Takes effect at the next start.",
+		field: func(s *Settings) any { return &s.NextGPULowLatency },
+	},
+	{
+		key: KeyNextWindowGPU, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "用显卡显示模拟器窗口里的画面，少占 CPU。窗口闪烁、发黑或花屏，但用标题栏「截图」存下来的图正常时，改成 off。下次打开窗口生效。",
+		en:    "Shows the picture in the emulator window with the graphics card, which takes less CPU. If the window flickers, goes black or looks corrupted but a picture saved with Screenshot in the title bar is fine, set off. Takes effect the next time the window opens.",
+		field: func(s *Settings) any { return &s.NextWindowGPU },
 	},
 	{
 		key: KeyNextKernelSU, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
@@ -1153,7 +1196,9 @@ func inTemplate(o option, k engine.Kind) bool {
 	switch o.key {
 	case KeyNextLinkerAlias:
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
-	case KeyNextTranslator, KeyNextSystemGPUMem:
+	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU:
+		return k == engine.Next && k.Runtime().Process == engine.WindowsNextProcess
+	case KeyNextTranslator, KeyNextSystemGPUMem, KeyNextGPUCheck:
 		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
 	case KeyNextKernelSU, KeyNextBalloon, KeyNextMinitouch, KeyNextWiFi, KeyNextAppRoot, KeyNextHostComposer:
 		return k == engine.Next

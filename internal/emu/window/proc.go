@@ -35,6 +35,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/instsettings"
 	"modavd/internal/keymap"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -303,6 +304,8 @@ func (m *ProcService) Environment(i int) ([]string, string, error) {
 	if !root.CurrentPlatform().Windows() {
 		return env, "", nil
 	}
+	settings, _ := instsettings.Load(avd.Dir(m.Root, i), nil)
+	env = append(env, settings.NextWindowEnv()...)
 	lock, err := m.Root.LockInstanceConfig(i)
 	if err != nil {
 		m.Log.Warnf("ModAVD 实例 %d 的按键映射没交给窗口程序（%v），窗口照常打开", i, err)

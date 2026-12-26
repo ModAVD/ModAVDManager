@@ -872,7 +872,7 @@
   "可用（HVF；macOS %s）": "usable (HVF; macOS %s)",
   "各组 L3 空余核数 %v 都不够 %d 个 vCPU，不绑核": "Free cores in every L3 group %v are fewer than the %d vCPUs needed; not pinning cores",
   "启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s": "Starting ModAVD instance %d (%s, %dp %d Hz, %d MB / %s cores, %s%s, ANDROID_EMU_VK_HIDE_REBAR=%s%s): emulator %s",
-  "启动 ModAVD 实例 %d（新引擎，无头（-no-window），%d MB / %s 核，%s，ANDROID_EMU_VK_HIDE_REBAR=%s）: emulator %s": "Starting ModAVD instance %d (new engine, headless (-no-window), %d MB / %s cores, %s, ANDROID_EMU_VK_HIDE_REBAR=%s): emulator %s",
+  "启动 ModAVD 实例 %d（新引擎，无头（-no-window），%d MB / %s 核，%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s": "Starting ModAVD instance %d (new engine, headless (-no-window), %d MB / %s cores, %s, ANDROID_EMU_VK_HIDE_REBAR=%s%s): emulator %s",
   "启动预读": "launch prefetch",
   "回收磁盘空间": "reclaiming disk space",
   "图形加速": "Graphics acceleration",

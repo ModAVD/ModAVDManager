@@ -28,6 +28,7 @@
 - 脚本和测试使用临时根目录，不读取生产根目录或真实用户数据。
 - 管理器的用户可见改动在同一个 PR 中补 `changelog.d/<名字>.<feat|fix|change|remove>.md`，两行：先中文、再英文。
 - 界面和命令行显示的中文就是翻译的键：新加或改了中文字符串，按[翻译指南](docs/i18n.md)补英文译文（`TestCatalog` 会查）。
+- 给人用的开关一律进实例的 `modavd.toml`，不新增要用户设的环境变量，文档、报错和 issue 回复里也不叫人去设。引擎或窗口只认环境变量的，由管理器读 `modavd.toml` 再传进去（`internal/instsettings/next_env.go`）。开关名用看得懂的词，注释写清什么时候改、改了会怎样；默认 `auto`。测试和构建自己用的、系统通用的（如 `HTTPS_PROXY`）不受这条限制。
 - 页面的文字集中在 `internal/ui/web/js/copy.js`，写法照 `docs/ui-text.md`（能用规则查的由 `scripts/test_copy.mjs` 查）；颜色只写在 `internal/ui/web/tokens.css`。还没改版的弹窗文字仍在各自的脚本里，改到哪个就把哪个搬过去。
 - 手机页的文字和颜色单独放：中英文字都写在 `internal/ui/phone/web/js/copy.js`，不进翻译表，中文写法同样照 `docs/ui-text.md`。颜色先改 `internal/ui/web/tokens.css`，再同步到 `internal/ui/phone/web/css/tokens.css`。由 `scripts/test_phone_copy.mjs` 和 `scripts/test_phone_page.mjs` 查。
 - 每次改完代码、配置或构建流程，交付前都要按[文档同步流程](.AGENT/skills/sync-manager-docs/SKILL.md)检查并更新受影响的说明，无需等用户提醒。无需修改时说明原因。
