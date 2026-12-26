@@ -227,6 +227,29 @@ func TestDiskItem(t *testing.T) {
 	}
 }
 
+func TestExternalDiskItemAdvice(t *testing.T) {
+	const dir = `E:\Instances`
+	free := uint64(8<<30 - 1)
+	var readErr error
+	c := Checker{DiskFree: func(path string) (uint64, error) {
+		if path != dir {
+			t.Fatalf("checked %q instead of %q", path, dir)
+		}
+		return free, readErr
+	}}
+	if it := c.ExternalDiskItem(dir); it.OK == nil || *it.OK || it.Advice != `请清理 E:\ 的空间后重试` {
+		t.Fatalf("short: %+v", it)
+	}
+	free++
+	if it := c.ExternalDiskItem(dir); it.OK == nil || !*it.OK || it.Advice != "" {
+		t.Fatalf("enough: %+v", it)
+	}
+	readErr = errors.New("denied")
+	if it := c.ExternalDiskItem(dir); it.OK == nil || *it.OK || it.Advice != "" {
+		t.Fatalf("unreadable: %+v", it)
+	}
+}
+
 func TestFirstBlockingFailureAndPrecheckError(t *testing.T) {
 	items := []CheckItem{
 		{ID: "path", OK: checkOK(true), Blocking: true},

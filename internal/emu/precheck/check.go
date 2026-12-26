@@ -798,9 +798,13 @@ func (c *Checker) DiskItemNow() CheckItem {
 // create and launch instead of falling back to another directory.
 func (c *Checker) ExternalDiskItem(dir string) CheckItem {
 	free, err := c.diskFree(dir)
-	it := DiskItem(DiskDrive(dir), free, err)
+	drive := DiskDrive(dir)
+	it := DiskItem(drive, free, err)
 	if err != nil {
 		it.OK = checkOK(false)
+	} else if it.OK != nil && !*it.OK {
+		// Moving the bundle does not move an external instance.
+		it.Advice = fmt.Sprintf("请清理 %s 的空间后重试", drive)
 	}
 	return it
 }

@@ -20,7 +20,7 @@ import { bootGateFetch, bootGateHint } from './bootgate.js';
 import { progressOf } from './steps.js';
 import { unseenProblems, markSeen } from './problems.js';
 import { isSeen, see, unsee } from './pagestate.js';
-import { failedWord, inRoot, isFull, taskName, whyFailed, whyHalf, whyTask } from './receipts.js';
+import { driveOf, failedWord, inRoot, isFull, taskName, whyFailed, whyHalf, whyTask } from './receipts.js';
 
 export const LEVEL = { wrong: 1, ask: 2, now: 3, done: 4, doing: 5, link: 6 };
 
@@ -93,7 +93,12 @@ function joinSoon(out, does) {
 const hush = (key, also = []) => { see([...also, key]); update(); };
 // a drive that gets fuller is said again below these, in GB
 const FULLER = [1, 5];
-const DRIVE = ['drive', ...FULLER.map((n) => 'drive:' + n)];
+// Keep existing acknowledgements on the bundle drive and on hosts without drive letters.
+function driveKey(inst) {
+  const drive = driveOf(inst.path);
+  return drive && drive !== driveOf(S.list?.root) ? 'drive:' + drive : 'drive';
+}
+const driveKeys = (key, below = 0) => [key, ...FULLER.filter((n) => n > below).map((n) => key + ':' + n)];
 
 // The creations of one batch (S.createBatches) are one thing: one 取消 ends the whole of it, with one request. The single
 // ones are its members (statusline.js lists them below it). With one left that one is itself again, unless the batch is
@@ -175,10 +180,11 @@ export function collect(does, now = Date.now()) {
   }
 
   const list = S.list?.instances || [];
-  let drive = false; // a full drive is one thing to say, not one per instance on it
   // there is room again, or the bridge is as it was: 知道了 was for that time only
   const spaces = list.filter((x) => x.data_space);
-  unsee([...(spaces.length && spaces.every((x) => x.data_space.state !== 'host_low') ? DRIVE : []), ...spaces.filter((x) => x.data_space.state !== 'low').map((x) => x.index + ':room'),
+  const lowDrives = new Set(spaces.filter((x) => x.data_space.state === 'host_low').map(driveKey));
+  const recovered = [...new Set(spaces.map(driveKey))].filter((key) => !lowDrives.has(key));
+  unsee([...recovered.flatMap((key) => driveKeys(key)), ...spaces.filter((x) => x.data_space.state !== 'low').map((x) => x.index + ':room'),
     ...list.filter((x) => !x.bridge_recovery).map((x) => x.index + ':bridge')]);
   for (const inst of list) {
     const { index } = inst;
@@ -208,10 +214,10 @@ export function collect(does, now = Date.now()) {
     }
     const low = spaceNote(inst);
     if (low?.own) once(index + ':room', { inst: index, title: label(inst), word: low.title, text: low.text });
-    else if (low && !drive) {
-      drive = true;
+    else if (low && lowDrives.delete(driveKey(inst))) { // one notice per drive
+      const key = driveKey(inst);
       const step = FULLER.find((n) => inst.data_space.host_free_bytes < n * 2 ** 30);
-      once(step ? 'drive:' + step : 'drive', { title: low.title, text: low.text, acts: [act('usage', T.strip.usage, does.usage)] }, 'ask', 'ask', step ? DRIVE.filter((x) => x === 'drive' || Number(x.slice(6)) > step) : []);
+      once(step ? key + ':' + step : key, { title: low.title, text: low.text, acts: [act('usage', T.strip.usage, does.usage)] }, 'ask', 'ask', step ? driveKeys(key, step) : []);
     }
     if (inst.status === 'online' && inst.software_renderer && !inst.renderer_stale && !softwareSetting(inst)) {
       const soft = `${index}:soft:${inst.started_at || ''}`;

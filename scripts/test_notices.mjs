@@ -321,6 +321,39 @@ test('a drive that gets fuller is said again, once below 5 GB and once below 1 G
   assert.deepEqual(said(), ['drive']);
 });
 
+test('low space is remembered by drive, across folders, letter case and changes on the other drive', () => {
+  const disk = (index, path, gb) => inst(index, '实例', { path, data_space: { state: gb < 20 ? 'host_low' : 'ok', host_free_bytes: gb * 2 ** 30 } });
+  const left = (x, d) => show(disk(1, 'x:/ModAVD/avd', x), disk(2, 'D:/games', d), disk(3, 'd:/more', d));
+  const said = () => all().map((x) => x.title);
+  left(4, 4);
+  assert.deepEqual(said(), ['X 盘仅剩 4 GB', 'D 盘仅剩 4 GB']);
+  assert.equal(all()[0].key, 'drive:5');
+  all()[0].got.run();
+  assert.deepEqual(said(), ['D 盘仅剩 4 GB']);
+  all()[0].got.run();
+  left(4, 0.5);
+  assert.deepEqual(said(), ['D 盘仅剩 0.5 GB']);
+  all()[0].got.run();
+  left(50, 4);
+  assert.deepEqual(said(), []);
+  left(4, 4);
+  assert.deepEqual(said(), ['X 盘仅剩 4 GB']);
+  all()[0].got.run();
+  left(4, 50);
+  assert.deepEqual(said(), []);
+  left(4, 4);
+  assert.deepEqual(said(), ['D 盘仅剩 4 GB']);
+  left(50, 50);
+  assert.deepEqual(said(), []);
+});
+
+test('paths without drive letters share the original disk warning', () => {
+  const data_space = { state: 'host_low', host_free_bytes: 3 * 2 ** 30 };
+  show(inst(1, '主号', { path: '/one', data_space }), inst(2, '小号', { path: '/two', data_space }));
+  S.list.root = '/bundle';
+  assert.deepEqual(all().map((x) => [x.key, x.title]), [['drive:5', '磁盘仅剩 3 GB']]);
+});
+
 test('a creation that got no instance, and creations waiting for their turn', () => {
   show(inst(1, '新的 1', { status: 'creating', creation: 'creating' }));
   job('create', 1, { progress: { step: 'boot', done: 400, total: 1000 } });
