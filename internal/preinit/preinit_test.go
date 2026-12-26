@@ -104,3 +104,24 @@ func TestNameSystemPartitionOtherImage(t *testing.T) {
 		t.Fatalf("named %q", s)
 	}
 }
+
+func TestNameSystemPartitionEndsWithTheSwitch(t *testing.T) {
+	g := start(t, time.Minute)
+	g.write("sys/block/dm-0/dm/name", "vendor\n")
+	time.Sleep(20 * time.Millisecond)
+	if err := os.Rename(filepath.Join(g.root, "sys"), filepath.Join(g.root, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	g.ended()
+}
+
+func TestNameSystemPartitionKeepsANameInUse(t *testing.T) {
+	g := start(t, 100*time.Millisecond)
+	g.write(byName+"/super", "")
+	g.write(device, "")
+	g.write("sys/block/dm-0/dm/name", "system\n")
+	g.ended() // the root has not been switched
+	if s := g.link(byName); s != "/dev/block/dm-0" {
+		t.Fatalf("the name is %q", s)
+	}
+}

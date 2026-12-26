@@ -17,46 +17,58 @@ import (
 var Next = []string{"init.ksu", "init.real"}
 
 const (
+	blocks = "sys/block"
 	device = "dev/block/dm-0" // first-stage init creates "system" first
 	byName = "dev/block/by-name"
 	step   = 2 * time.Millisecond
 	limit  = 30 * time.Second
 )
 
-// NameSystemPartition does the work below root ("/" in the guest) and returns when the name is gone again, or when the
-// partition has not turned up in time.
+// NameSystemPartition does the work below root ("/" in the guest) and returns when the root has been switched, or when
+// that takes too long. Switching the root moves /sys and /dev away from this process, which keeps the old root.
 func NameSystemPartition(root string) { nameSystemPartition(root, limit) }
 
 func nameSystemPartition(root string, limit time.Duration) {
-	path := func(name string) string { return filepath.Join(root, name) }
-	wait := func(done func() bool) bool {
-		for end := time.Now().Add(limit); !done(); time.Sleep(step) {
-			if time.Now().After(end) {
-				return false
-			}
-		}
-		return true
-	}
-	var dir *os.Root
-	if !wait(func() bool {
-		name, err := os.ReadFile(path("sys/block/dm-0/dm/name"))
-		if err != nil || string(name) != "system\n" {
-			return false
-		}
-		if _, err := os.Lstat(path(device)); err != nil {
-			return false
-		}
-		dir, err = os.OpenRoot(path(byName))
+	there := func(name string) bool {
+		_, err := os.Lstat(filepath.Join(root, name))
 		return err == nil
-	}) {
-		return
 	}
-	defer dir.Close()
+	end := time.Now().Add(limit)
+	names := openNames(root)
+	for mounted := false; names == nil; names = openNames(root) {
+		now := there(blocks)
+		if mounted && !now || time.Now().After(end) {
+			return // an image without this partition
+		}
+		mounted = now
+		time.Sleep(step)
+	}
+	defer names.Close()
 	// A partition that really has this name stays what it is.
-	if dir.Symlink("/"+device, "system") != nil {
+	if names.Symlink("/"+device, "system") != nil {
 		return
 	}
-	// Switching the root moves /dev away from this process, which keeps the old root. The open directory still leads to it.
-	wait(func() bool { _, err := os.Lstat(path(device)); return err != nil })
-	_ = dir.Remove("system")
+	for end := time.Now().Add(limit); there(device); time.Sleep(step) {
+		if time.Now().After(end) {
+			return // first-stage init may still need the name
+		}
+	}
+	// The open directory has moved along with /dev.
+	_ = names.Remove("system")
+}
+
+// openNames opens the directory of the partition names once the logical partition "system" exists.
+func openNames(root string) *os.Root {
+	name, err := os.ReadFile(filepath.Join(root, blocks, "dm-0/dm/name"))
+	if err != nil || string(name) != "system\n" {
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(root, device)); err != nil {
+		return nil
+	}
+	dir, err := os.OpenRoot(filepath.Join(root, byName))
+	if err != nil {
+		return nil
+	}
+	return dir
 }

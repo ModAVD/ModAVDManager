@@ -18,8 +18,9 @@ func main() {
 		preinit.NameSystemPartition("/")
 		return
 	}
-	// Without the helper the boot only takes longer.
-	_, _ = syscall.ForkExec("/init", []string{helper}, &syscall.ProcAttr{})
+	// Without the helper the boot only takes longer. It keeps files 0 to 2: a Go program that starts without them needs
+	// /dev/null, and the init that runs meanwhile is about to replace /dev.
+	_, _ = syscall.ForkExec("/init", []string{helper}, &syscall.ProcAttr{Files: []uintptr{0, 1, 2}})
 	for _, next := range preinit.Next {
 		_ = syscall.Exec("/"+next, os.Args, os.Environ())
 	}
