@@ -4,6 +4,8 @@
 
 Run this check after implementing a change and before handing it off. Even if the request did not mention docs, update affected pages as part of the task rather than leaving a to-do list. Paths below are relative to the repository root.
 
+See the [pre-submission checks](../check-manager-change/SKILL.en.md) to choose regression tests and report the results in your PR.
+
 ## Identify what would become inaccurate
 
 1. Inspect `git status --short`, `git diff` and `git diff --cached` for the task, including new files. Compare committed work with the task's starting revision or PR base. Leave unrelated changes in the working tree alone.
