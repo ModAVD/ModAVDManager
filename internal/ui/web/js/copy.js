@@ -297,6 +297,15 @@ export const T = {
   },
 
   // all that can be chosen for it (the panel)
+  storage: {
+    name: t('实例存放位置'),
+    placeholder: t('留空使用默认位置'),
+    tip: t('填写此电脑上已有文件夹的完整路径。文件夹需位于 ModAVD 安装位置之外，每台实例会使用单独的子文件夹。'),
+    off: t('无法访问实例文件夹'),
+    check: t('请检查磁盘并将实例文件夹恢复到原位置'),
+    total: t('已占用的空间包含安装位置以外的实例，剩余空间仅指安装位置所在的磁盘'),
+  },
+
   create: {
     cant: t('暂时无法新建'),
     image: t('下载系统镜像（2.2 GB）后才能新建'),

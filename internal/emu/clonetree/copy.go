@@ -62,6 +62,11 @@ func (m Copier) Copy(ctx context.Context, src int, srcDir, dstDir string, files 
 		if err := m.copyCloneFile(ctx, src, f, from, to, buf, func(n int64) { done += n; report(false) }); err != nil {
 			return done, err
 		}
+		// Sibling copies keep their relative reference. Another storage
+		// parent can be on a different volume from the shared SDK image.
+		if f.sharedBase != "" && filepath.Dir(srcDir) != filepath.Dir(dstDir) {
+			f.rebase, f.rebaseFmt = f.sharedBase, "raw"
+		}
 		if f.rebase != "" {
 			args := []string{"rebase", "-u", "-b", f.rebase}
 			if f.rebaseFmt != "" {

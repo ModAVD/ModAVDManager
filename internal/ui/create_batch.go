@@ -132,7 +132,7 @@ func (s *server) runCreateBatch(queue []queuedCreate) {
 			if err := ctx.Err(); err != nil {
 				return nil, errs.Wrap(errs.Canceled, err, "已取消")
 			}
-			if err := b.CreateSpaceError(); err != nil {
+			if err := b.CreateSpaceError(q.req.StorageDir); err != nil {
 				return nil, err
 			}
 			if err := ctx.Err(); err != nil {

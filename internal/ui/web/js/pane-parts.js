@@ -26,6 +26,16 @@ export function section(title, ...rows) {
   return h('section', { class: 'sec', ...(title && { role: 'group', 'aria-labelledby': id }) }, title && h('h3', { id, text: title }), rows);
 }
 
+// A parent folder shared by the creation and copy forms. The server creates the per-instance subfolder.
+export function storageField(onInput) {
+  const id = newId();
+  const note = h('p', { class: 'tip', id: newId(), text: T.storage.tip });
+  const input = h('input', { class: 'input', id, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': note.id,
+    placeholder: T.storage.placeholder, oninput: () => onInput(input.value) });
+  const el = section('', h('label', { class: 'field-name', for: id, text: T.storage.name }), input, note);
+  return { el, input };
+}
+
 // line(name, control, {note, even}): a row, the name on the left and what changes it on the right. even: the controls of the
 // group are all as wide. later(text): the mark behind the name, that the change is not there at once. say(text, bad): another note.
 export function line(name, control, { note = '', even = false } = {}) {

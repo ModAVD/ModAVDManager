@@ -793,6 +793,18 @@ func (c *Checker) DiskItemNow() CheckItem {
 	return DiskItem(drive, free, err)
 }
 
+// ExternalDiskItem checks the selected existing directory itself. Unlike the
+// default location it has no earlier check, so an unreadable volume must stop
+// create and launch instead of falling back to another directory.
+func (c *Checker) ExternalDiskItem(dir string) CheckItem {
+	free, err := c.diskFree(dir)
+	it := DiskItem(DiskDrive(dir), free, err)
+	if err != nil {
+		it.OK = checkOK(false)
+	}
+	return it
+}
+
 // DiskExistingAncestor is path or its nearest existing parent.
 func DiskExistingAncestor(path string) string {
 	cur := filepath.Clean(path)

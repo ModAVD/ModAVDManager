@@ -45,7 +45,7 @@ export function viewState(inst) {
 }
 
 // An instance that is being made, or whose creation was not finished, has nothing to set yet.
-export const hasSettings = (inst) => !['creating', 'createfail'].includes(viewState(inst).key);
+export const hasSettings = (inst) => !inst.storage_unavailable && !['creating', 'createfail'].includes(viewState(inst).key);
 
 // Jobs that have the instance to themselves: it cannot be started or shut down meanwhile. The ones that can be
 // canceled half way give it back.
@@ -76,7 +76,7 @@ export function spaceNote(inst) {
     return { own: true, title: T.low.own(gb(space.free_bytes)), text: mode === 'auto' && size < 256 ? T.low.soon : size < 512 ? T.low.more : T.low.full };
   }
   if (space.state !== 'host_low') return null;
-  const drive = /^([a-z]):/i.exec(S.list?.root || '')?.[1].toUpperCase();
+  const drive = /^([a-z]):/i.exec(inst.path || S.list?.root || '')?.[1].toUpperCase();
   return { own: false, title: drive ? T.low.drive(drive, gb(space.host_free_bytes)) : T.low.disk(gb(space.host_free_bytes)), text: drive ? T.low.driveWhy(drive) : T.low.diskWhy };
 }
 
@@ -130,7 +130,7 @@ function progressAt(inst, v, now, from) {
 // appsLook: what a click on one of its apps does: {act: 'open' | 'start' (it is off: started, and the app opened then) | '',
 // why (not)}. s is look's answer. null when there are none to show: the instance is not made yet, or cannot be used any more.
 export function appsLook(inst, v, s) {
-  if (v.key === 'creating' || v.key === 'createfail' || inst.legacy_next_image) return null;
+  if (v.key === 'creating' || v.key === 'createfail' || inst.storage_unavailable || inst.legacy_next_image) return null;
   const no = (why) => ({ act: '', why: why || '' });
   if (v.held || v.key === 'starting' || v.key === 'stopping') return no(T.menu.wait);
   if (v.kind || inst.busy) return no(s.show.why || T.doing[v.kind] || T.st.busy);
@@ -161,6 +161,11 @@ export function look(inst, v, { gate = null, shot = '', now = Date.now() } = {})
       progress: { ...progress, text: progress.text || label }, screenWhy: label, power, show: { ...noView, why: label } };
   };
 
+  if (inst.storage_unavailable) {
+    const why = T.storage.check;
+    return { st: 'warn', word: T.storage.off, sun: 'alert', note: { text: T.storage.off, more: '' }, screenWhy: why,
+      power: { act: '', text: T.act.boot, icon: 'power', off: true, why }, show: { ...noView, why } };
+  }
   if (v.held) {
     return { st: 'stop', word: T.st.grace, sun: 'power', progress: { ...progressOf(''), text: T.st.grace, roam: false, drain: true, fills: [1], grows: [1] },
       power: { act: 'cancel-job', text: T.act.cancel, icon: 'x', off: !v.job, why: v.job ? '' : T.st.grace }, show: { ...noView, why: T.st.grace } };

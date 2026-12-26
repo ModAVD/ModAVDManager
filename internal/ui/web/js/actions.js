@@ -322,7 +322,7 @@ export async function pickInstall(i) {
 export const diskReclaim = (i, yes, onErr) => run(i, 'disk-reclaim', { yes }, onErr);
 
 // 复制实例 (clone): copies the shut-down instance whole into a new one (minutes for a large data disk); the new one shows up when done
-export const clone = (i, title, onErr) => run(i, 'clone', { title }, onErr);
+export const clone = (i, title, onErr, storageDir) => run(i, 'clone', { title, ...(storageDir && { storage_dir: storageDir }) }, onErr);
 
 // 补全 / 移除 Google Play 商店 (action install | uninstall): a job that boots the instance cold once (pane-play.js asks first)
 export const playStore = (i, action, onErr) => run(i, 'playstore-' + action, {}, onErr);

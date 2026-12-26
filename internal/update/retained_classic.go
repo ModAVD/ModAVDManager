@@ -73,7 +73,7 @@ func (u *Updater) needsRetainedClassic() bool {
 		if in.Engine != engine.Next || !configNamesNext(in.Config) {
 			return true
 		}
-		if _, err := retainedPath(home, in.Name+".avd/config.ini", false); err != nil {
+		if _, err := retainedPath(in.Dir, "config.ini", false); err != nil {
 			return true
 		}
 		regPath, err := retainedPath(home, in.Name+".ini", false)

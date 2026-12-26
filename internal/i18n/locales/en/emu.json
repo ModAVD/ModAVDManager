@@ -1,4 +1,6 @@
 {
+  "只有 Windows 新引擎支持选择实例存放目录": "Only the Next engine on Windows supports choosing an instance folder",
+  "实例 %d 的密钥盘没有引用当前系统镜像": "The key disk for instance %d does not reference the current system image",
   "实例 %d 已关闭 UWB，但没能保存记录，下次开机重试: %v": "Instance %d turned off UWB but could not save the record. Will retry on the next boot: %v",
   "实例 %d 未能确认 UWB 已关闭，下次开机重试（退出码 %d）": "Instance %d could not confirm that UWB is off. Will retry on the next boot (exit code %d)",
   "实例 %d 没能读取 UWB 设置记录，下次开机重试: %v": "Instance %d could not read the UWB setup record. Will retry on the next boot: %v",
@@ -1701,6 +1703,7 @@
   "重新执行 modavd bridge %d keep-stock-installer 保存应用安装器选项": "Run modavd bridge %d keep-stock-installer again to save the package installer option",
   "重试关闭诊断模式，完成剩余清理": "Turn diagnostics mode off again to finish the remaining cleanup",
   "重试关闭诊断模式，继续完成清理": "Turn diagnostics mode off again to continue the cleanup",
+  "重试初始化时不能更改实例存放目录": "You cannot change the storage folder when retrying setup",
   "重试相同的诊断开关命令": "Retry the same diagnostics switch command",
   "重试相同的诊断开关命令；实例关着时，下次开机也会恢复这些设置": "Retry the same diagnostics switch command; if the instance is off, these settings are also restored at the next start",
   "错误码 %v %v": null,

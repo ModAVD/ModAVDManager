@@ -251,7 +251,11 @@ func checkImportSpace(ctx context.Context, dst importDevice, need int64) error {
 	if err := checkGuestSpace(ctx, dst, "/data", need); err != nil {
 		return err
 	}
-	free, err := host.DiskFree(dst.m.Root.AvdHome())
+	dir := dst.storageDir
+	if dir == "" {
+		dir = dst.m.Root.AvdHome()
+	}
+	free, err := host.DiskFree(dir)
 	if err != nil {
 		return err
 	}
@@ -484,6 +488,7 @@ func (m *Service) ImportGames(ctx context.Context, target int, source gamesource
 		return nil, errs.New(errs.NotReady, "请先启动目标 ModAVD 实例")
 	}
 	dst, err := m.connectImportDevice(ctx, m.Root.Ports().Adb(target))
+	dst.storageDir = m.Root.InstanceDir(target)
 	if err != nil {
 		return nil, err
 	}

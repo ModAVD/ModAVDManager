@@ -259,7 +259,15 @@ func (m *Manager) ImportInstance(ctx context.Context, file, title string, progre
 		}
 		return nil, archiveError(e)
 	}
-	dir := avd.Dir(m.Root, dst)
+	// Imports always restore to a new local slot. Never stage an archive
+	// beside a previously registered external directory.
+	if _, err := os.Lstat(m.Root.StorageRecord(dst)); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			err = os.ErrExist
+		}
+		return nil, archiveError(err)
+	}
+	dir := m.Root.DefaultInstanceDir(dst)
 	meta := archiveMetadata(opt, a.Manifest.Settings.Initialized)
 	if e = ctx.Err(); e != nil {
 		return nil, archiveError(e)
@@ -323,7 +331,7 @@ func (m *Manager) defaultArchiveTitle(saved string, dst int) (string, error) {
 func (m *Manager) nextArchiveIndex() (int, error) {
 	occupied := map[int]bool{}
 	for i := 0; i <= root.MaxIndex; i++ {
-		if m.Root.HasInstanceMeta(i) || instancearchive.StageOccupied(avd.Dir(m.Root, i)) {
+		if m.Root.HasInstanceMeta(i) || instancearchive.StageOccupied(m.Root.DefaultInstanceDir(i)) {
 			occupied[i] = true
 		}
 	}

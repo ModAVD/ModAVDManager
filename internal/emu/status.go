@@ -145,6 +145,14 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		Screencap:  Screencap{Shm: emudiag.ScreenshotShmName(ports.Console(i))},
 		Path:       in.Dir,
 	}
+	if in.StorageUnavailable {
+		info.Engine = string(in.Engine)
+		info.StorageUnavailable = true
+		info.Status = StatusOffline
+		info.EngineCaps = &EngineCaps{}
+		info.Path = ""
+		return info
+	}
 	if ksu.WindowsTranslator(in) {
 		info.Translator = LastTranslatorStatus(in.Dir)
 	}

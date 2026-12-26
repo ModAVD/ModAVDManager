@@ -292,6 +292,10 @@ func TestEngineCaps(t *testing.T) {
 		if got := engineCaps(kind).KeymapManage; got != want {
 			t.Errorf("engineCaps(%q).KeymapManage = %v, want %v", kind, got, want)
 		}
+		spec, ok := engine.For(kind)
+		if got := engineCaps(kind).StorageDir; got != (ok && spec.Features.StorageDir) {
+			t.Errorf("engineCaps(%q).StorageDir = %v, inconsistent with engine support", kind, got)
+		}
 	}
 	if root.CurrentPlatform().SDKEngine() == root.NextEngineName {
 		if classic.Known || classic.Boot || classic.Resume {

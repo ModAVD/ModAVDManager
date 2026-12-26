@@ -31,7 +31,7 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 | `list` | `modavd list` | 列出全部实例及其状态、ADB 地址、端口与配置。 |
 | `info` | `modavd info <i>` | 查看单台实例的详细信息（端口、共享内存、配置、路径等）。 |
 | `status` | `modavd status <i>` | 查看单台实例当前运行状态、启动步骤与新建进度。 |
-| `usage` | `modavd usage` | 按实际占用统计根目录内的实例、组件、缓存、日志与其他文件，以及磁盘剩余空间。跳过符号链接与重解析点。 |
+| `usage` | `modavd usage` | 按实际占用统计实例（含已核验的外部实例）、组件、缓存、日志与其他文件，另列整包所在盘的剩余空间。跳过符号链接与重解析点。 |
 | `servers` | `modavd servers` | 确保私有 ADB 服务与脚本专用 ADB 服务正在运行。 |
 | `version` | `modavd version` | 输出正在运行的管理器版本、协议版本和 Go 版本，不是整包版本（无需根目录）。 |
 | `mcp` | `modavd mcp` | 通过 stdio 启动 [MCP 服务](mcp.md)。 |
@@ -54,7 +54,7 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 **语法**：
 
 ```text
-modavd create [--index N | --count N] [--title T] [--memory 6G] [--cpu N]
+modavd create [--index N | --count N] [--title T] [--storage-dir DIR] [--memory 6G] [--cpu N]
               [--data-gb auto|N] [--data-encryption encrypted|none] [--fps F] [--resolution 1080|720] [--dpi auto|N]
               [--orientation landscape|portrait] [--language host|preserve|语言]
               [--timezone host|preserve|IANA]
@@ -67,6 +67,7 @@ modavd create --resume N
 | `--index N` | 指定实例编号；省略时优先取最大编号后的第一个空位（无空位再向前找）。 |
 | `--count N` | 批量新建 `1–9` 台（与 `--index`、`--resume` 互斥）；先预留全部编号，单台失败不中断后续。 |
 | `--title T` | 显示名称（批量创建时自动追加 ` 1`、` 2`…）。 |
+| `--storage-dir DIR` | Windows 新引擎新建或复制时，选择[实例存放位置](instances.md#实例存放位置)。留空使用整包的 `avd` 文件夹。 |
 | `--memory M` / `--cpu N` / `--fps F` | 见上方[引擎资源限制](#引擎资源限制)。 |
 | `--data-gb auto\|N` | `auto`（默认，256 GB 稀疏盘）或 `16–512` GB 固定大小。详见[数据盘](instances.md#数据盘)。 |
 | `--data-encryption` | Windows 新引擎 Google Play 实例默认不加密 `/data`（`none`）；新建时可指定 `encrypted`。其他平台请省略。 |
@@ -121,7 +122,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 
 | 命令 | 语法 | 说明与限制 |
 | --- | --- | --- |
-| `clone` | `modavd clone <i> [--title T]` | 复制已关机的 Android 17 实例（含游戏、登录态与设置）到新编号与新端口。安卓 14 实例不能复制（退出码 `2`）。要求足够磁盘空间；**两台实例共享相同的 Android ID 与 GSF ID**。macOS 和 Linux 暂不支持。 |
+| `clone` | `modavd clone <i> [--title T] [--storage-dir DIR]` | 复制已关机的 Android 17 实例（含游戏、登录态与设置）到新编号与新端口。安卓 14 实例不能复制（退出码 `2`）。要求足够磁盘空间；**两台实例共享相同的 Android ID 与 GSF ID**。macOS 和 Linux 暂不支持。 |
 | `export` | `modavd export <i> <file.modavd>` | 导出已关机的实例（Windows 打包版新引擎 Android 17 Google Play x86_64）。备份含游戏、客体数据和基础实例设置，可能含登录状态；不覆盖已有文件，请勿公开分享。 |
 | `import` | `modavd import <file.modavd> [--title T]` | 从可信的备份导入一台新实例。目标根目录需有相同的原版系统镜像，且镜像和实例目录在同一磁盘。导入保留数据盘的加密设置。加密实例沿用第 1 版归档，未加密实例使用第 2 版归档，只认第 1 版的管理器会拒绝导入。管理器自动分配新编号、保持关机，不覆盖原有实例。不指定 `--title` 时，重名的实例会自动加上数字，未命名的实例使用新编号的默认名称。保留客体数据和基础硬件设置，不带宿主路径、代理、快捷键和外部绑定；带额外 SD 卡的实例暂不支持备份。空洞和未改动的后备数据不会重复写入归档；导入、以及导出含压缩磁盘的实例时，需要额外空间存放临时磁盘。管理器上方点「导入实例」，源实例的设置页「更多」里有「导出实例」。 |
 | `delete` | `modavd delete <i> [<j> …] --yes` | 永久删除已关机实例及数据盘。批量删除时跳过运行中或忙的实例，退出码取首个失败项。 |

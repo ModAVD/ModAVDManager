@@ -43,7 +43,7 @@ func (b *batchTestBackend) ReserveCreateIndexes(ctx context.Context, indexes []i
 	return b.reservationManager.ReserveCreateIndexes(ctx, indexes)
 }
 
-func (b *batchTestBackend) CreateSpaceError() error {
+func (b *batchTestBackend) CreateSpaceError(string) error {
 	if b.space != nil {
 		return b.space()
 	}

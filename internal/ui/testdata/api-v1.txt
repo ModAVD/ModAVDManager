@@ -198,6 +198,7 @@ EngineOption.play_store bool
 EngineOption.proxy_next_boot? bool
 EngineOption.resume bool
 EngineOption.smart_memory_optimization? bool
+EngineOption.storage_dir? bool
 Error.advice string
 Error.code string
 Error.details? {string}
@@ -363,6 +364,7 @@ InstanceInfo.engine_caps.play_store bool
 InstanceInfo.engine_caps.proxy_next_boot? bool
 InstanceInfo.engine_caps.resume bool
 InstanceInfo.engine_caps.smart_memory_optimization? bool
+InstanceInfo.engine_caps.storage_dir? bool
 InstanceInfo.engine_caps? object
 InstanceInfo.gles32 bool
 InstanceInfo.gpu_mode string
@@ -409,6 +411,7 @@ InstanceInfo.status = offline
 InstanceInfo.status = online
 InstanceInfo.status = starting
 InstanceInfo.status string
+InstanceInfo.storage_unavailable? bool
 InstanceInfo.title string
 InstanceInfo.translator.actual string
 InstanceInfo.translator.detail? string
@@ -711,6 +714,7 @@ UpdateView.updated bool
 UpdateView.updater_upgrade_required? bool
 UsageResult.cache_bytes number
 UsageResult.components_bytes number
+UsageResult.external_instances? bool
 UsageResult.free_bytes number|null
 UsageResult.instances [object|null]
 UsageResult.instances[].data_bytes number

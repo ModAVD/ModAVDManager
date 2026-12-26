@@ -328,7 +328,7 @@ function usagePart({ signal }) {
         setText(r.note, T.usage.parts(fmtBytes(x.data_bytes), fmtBytes(x.overlay_bytes), fmtBytes(x.other_bytes)));
         setText(r.size, fmtBytes(x.total_bytes));
       });
-      setText(notes, [data.unreadable > 0 && T.usage.unread(data.unreadable), data.skipped_links > 0 && T.usage.links(data.skipped_links)].filter(Boolean).join('\n'));
+      setText(notes, [data.external_instances && T.storage.total, data.unreadable > 0 && T.usage.unread(data.unreadable), data.skipped_links > 0 && T.usage.links(data.skipped_links)].filter(Boolean).join('\n'));
       notes.hidden = !notes.textContent;
     },
   };

@@ -67,6 +67,16 @@ func (s *Service) PrepareKeyOverlay(ctx context.Context, in *avd.Instance, spec 
 		same = err == nil && os.SameFile(prev, base)
 	}
 	regPath := avd.IniPath(s.Root, in.Index)
+	if !avd.ManagedPathEqual(in.Dir, s.Root.DefaultInstanceDir(in.Index)) {
+		dir, err := s.Root.ResolveInstanceDir(in.Index)
+		if err != nil {
+			return err
+		}
+		if !same || dir != in.Dir || !avd.ManagedPathEqual(in.Config.Value("image.sysdir.1"), spec.ImageSysdir) {
+			return errs.Newf(errs.PrecheckFailed, "实例 %d 的密钥盘没有引用当前系统镜像", in.Index)
+		}
+		return key.CheckExternal(ctx, info)
+	}
 	if same && (!afterCreate || !absolute) {
 		if absolute || !in.NextPlay() {
 			return nil

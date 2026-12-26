@@ -31,7 +31,11 @@ func usageSize(n uint64) string {
 }
 
 func formatUsage(w io.Writer, r *usage.Result) {
-	fmt.Fprintf(w, "根目录总占用 %s\n", usageSize(r.TotalBytes))
+	if r.ExternalInstances {
+		fmt.Fprintf(w, "总占用（含外部实例） %s\n", usageSize(r.TotalBytes))
+	} else {
+		fmt.Fprintf(w, "根目录总占用 %s\n", usageSize(r.TotalBytes))
+	}
 	fmt.Fprintf(w, "全部实例 %s\n", usageSize(r.InstancesBytes))
 	for _, inst := range r.Instances {
 		fmt.Fprintf(w, "  实例 %d  %s（数据盘 %s，系统和 vendor 覆盖层 %s，其他 %s）\n",
@@ -45,7 +49,11 @@ func formatUsage(w io.Writer, r *usage.Result) {
 	if r.FreeBytes != nil {
 		free = usageSize(*r.FreeBytes)
 	}
-	fmt.Fprintf(w, "磁盘剩余空间 %s\n", free)
+	if r.ExternalInstances {
+		fmt.Fprintf(w, "根目录所在盘剩余空间 %s\n", free)
+	} else {
+		fmt.Fprintf(w, "磁盘剩余空间 %s\n", free)
+	}
 	if r.Unreadable > 0 {
 		fmt.Fprintf(w, "有 %d 项无法读取，合计仅含可读取的部分。\n", r.Unreadable)
 	}

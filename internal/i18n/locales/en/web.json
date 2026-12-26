@@ -1,4 +1,10 @@
 {
+  "实例存放位置": "Instance storage location",
+  "留空使用默认位置": "Leave blank for the default location",
+  "填写此电脑上已有文件夹的完整路径。文件夹需位于 ModAVD 安装位置之外，每台实例会使用单独的子文件夹。": "Enter the full path to an existing folder on this computer outside the ModAVD installation. Each instance gets its own subfolder.",
+  "无法访问实例文件夹": "Instance folder unavailable",
+  "请检查磁盘并将实例文件夹恢复到原位置": "Check the drive and restore the instance folder to its original location",
+  "已占用的空间包含安装位置以外的实例，剩余空间仅指安装位置所在的磁盘": "Space used includes instances outside the installation folder. Free space refers only to the drive where ModAVD is installed.",
   "系统时钟": "System clock",
   "选择文件夹": "Choose folder",
   "手动查找模拟器": "Find an emulator manually",

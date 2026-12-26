@@ -37,6 +37,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
 	"modavd/internal/emu/clonetree"
+	"modavd/internal/emu/provision"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -46,8 +47,9 @@ import (
 
 // CloneRequest is `modavd clone <i>`'s options.
 type CloneRequest struct {
-	Title    string // "" = the new AVD name, like create
-	Progress func(Progress)
+	StorageDir string
+	Title      string // "" = the new AVD name, like create
+	Progress   func(Progress)
 }
 
 // CloneResult is the new instance and where it came from.
@@ -176,13 +178,23 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	if err != nil {
 		return nil, err
 	}
-	free, err := cloneDiskFree(m.Root.AvdHome())
+	parent := m.Root.AvdHome()
+	if req.StorageDir != "" {
+		if !spec.Features.StorageDir {
+			return nil, errs.New(errs.Unsupported, "只有 Windows 新引擎支持选择实例存放目录")
+		}
+		parent, err = m.Root.StorageParent(req.StorageDir)
+		if err != nil {
+			return nil, err
+		}
+	}
+	free, err := cloneDiskFree(parent)
 	if err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "读不了剩余空间: "+err.Error())
 	}
 	if want := uint64(need) + cloneHeadroom; free < want {
 		return nil, errs.WithDetails(errs.Newf(errs.PrecheckFailed,
-			"复制实例 %d 要约 %s 可用空间，%s 所在磁盘只剩 %s", src, gib(int64(want)), m.Root.AvdHome(), gib(int64(free))).
+			"复制实例 %d 要约 %s 可用空间，%s 所在磁盘只剩 %s", src, gib(int64(want)), parent, gib(int64(free))).
 			WithAdvice(fmt.Sprintf("先腾出约 %s 再复制", gib(int64(want-free)))), map[string]string{errs.Reason: "disk_space"})
 	}
 
@@ -202,7 +214,11 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	if err != nil {
 		return nil, err
 	}
-	dstDir := avd.Dir(m.Root, dst)
+	dstDir := filepath.Join(parent, root.AvdName(dst)+".avd")
+	if len(provision.FilesOnDisk(m.Root, dst)) != 0 {
+		lock.Unlock()
+		return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", root.AvdName(dst))
+	}
 	// Mkdir: a create racing for the same index loses here (or we do) instead of sharing the directory.
 	if err := os.Mkdir(dstDir, 0o755); err != nil {
 		lock.Unlock()
@@ -211,9 +227,23 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		}
 		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", dstDir, err))
 	}
+	var undoStorage func() error
+	if req.StorageDir != "" {
+		undoStorage, err = m.registerStorage(dst, dstDir)
+		if err != nil {
+			os.Remove(dstDir)
+			lock.Unlock()
+			return nil, err
+		}
+	}
 	// What is left when a file stays open is not listed and its index is skipped; only Delete clears it.
 	rollback := func() error {
-		left := avd.RemoveTree(dstDir)
+		var left error
+		if undoStorage != nil {
+			left = undoStorage()
+		} else {
+			left = avd.RemoveTree(dstDir)
+		}
 		os.Remove(avd.IniPath(m.Root, dst))
 		m.Root.RemoveInstanceMeta(dst)
 		lock.Unlock()

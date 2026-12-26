@@ -157,7 +157,7 @@ func (f *fakeManager) ReserveCreateIndexes(ctx context.Context, indexes []int) (
 	return out, nil
 }
 
-func (f *fakeManager) CreateSpaceError() error {
+func (f *fakeManager) CreateSpaceError(storageDir string) error {
 	f.record("space")
 	if f.space != nil {
 		return f.space()

@@ -67,7 +67,7 @@ func qemuBelongsTo(r *root.Root, i int, avdDir string, argv0 func() string, runL
 
 // instanceDir is avd.Dir(r, i), <root>\avd\mas_<i>.avd (spelled out here: adb does not depend on package avd).
 func instanceDir(r *root.Root, i int) string {
-	return filepath.Join(r.AvdHome(), root.AvdName(i)+".avd")
+	return r.InstanceDir(i)
 }
 
 // NextRuntimeOf is p's runtime file when it is instance i of root r of the new engine:

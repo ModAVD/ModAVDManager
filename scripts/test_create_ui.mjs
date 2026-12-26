@@ -196,6 +196,34 @@ test('the default name has the number the server takes: after the highest, a gap
 });
 
 // ---- 全部选项
+const storageInput = () => all('input').find((x) => x.getAttribute('placeholder') === T.storage.placeholder);
+test('storage is offered only by a capable engine and a blank field uses the default', async () => {
+  await start(next(0));
+  await open();
+  await click(button('全部选项', card()));
+  assert.equal(notes().includes(T.storage.tip), false);
+  S.list.engines = [{ ...ENGINE, storage_dir: true }];
+  await redraw();
+  assert.equal(notes().includes(T.storage.tip), true);
+  await type(storageInput(), '   ');
+  server.answer[CREATE] = made(1);
+  await click(button('新建', foot()));
+  assert.equal('storage_dir' in sent()[0], false);
+});
+
+test('a storage choice follows the draft back to the card and into a batch', async () => {
+  await start(next(0));
+  S.list.engines = [{ ...ENGINE, storage_dir: true }];
+  await open();
+  await click(button('全部选项', card()));
+  await type(storageInput(), ' D:\\Games Folder ');
+  await click(button('增加 1 台'));
+  await click(host.querySelector('.pane-x'));
+  server.answer[CREATE] = { jobs: [made(1), made(2)] };
+  await click(main());
+  assert.deepEqual([sent()[0].count, sent()[0].storage_dir], [2, 'D:\\Games Folder']);
+});
+
 test('全部选项: the same form in the panel, and the card shows what it will be', async () => {
   await start(next(0));
   await open();
@@ -315,6 +343,28 @@ test('取消 in the panel drops it all and closes the panel', async () => {
 
 // ---- what is in the way
 const CHECK = (missing, items = []) => ({ ready: false, items, engine_checks: [{ kind: 'next', ready: false, missing }] });
+
+test('choosing another drive lets the server check its space without bypassing other create checks', async () => {
+  await start(next(0));
+  S.list.engines = [{ ...ENGINE, storage_dir: true }];
+  S.check = { ...CHECK([], [{ id: 'disk', ok: false, blocking: true, reason: '空间不足' }]), root: 'C:\\ModAVD' };
+  await open();
+  await click(button('全部选项', card()));
+  for (const path of ['   ', 'c:\\Games', 'D:relative']) {
+    await type(storageInput(), path);
+    assert.ok(why(), path);
+  }
+  await type(storageInput(), ' D:\\Games ');
+  assert.equal(why(), null);
+  S.check.items.push({ id: 'acceleration', blocking: true, ok: false });
+  await redraw();
+  assert.ok(why());
+  S.check.items.pop();
+  await redraw();
+  server.answer[CREATE] = made(1);
+  await click(button('新建', foot()));
+  assert.equal(sent()[0].storage_dir, 'D:\\Games');
+});
 
 test('components are missing: the button is the download, and the page says it; what was typed stays', async () => {
   await start(next(0));

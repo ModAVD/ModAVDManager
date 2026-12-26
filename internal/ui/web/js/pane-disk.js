@@ -88,7 +88,7 @@ export const disk = {
         top.hidden = !(bytes >= 0);
         setText(used, shortBytes(bytes));
         left.hidden = bar.hidden = !(free >= 0);
-        const drive = driveOf(S.list?.root);
+        const drive = driveOf(inst.path || S.list?.root);
         setText(left, drive ? T.disk.left(drive, shortBytes(free)) : T.disk.leftAny(shortBytes(free)));
         share.style.width = (free >= 0 ? (bytes / (bytes + free || 1)) * 100 : 0).toFixed(1) + '%';
 

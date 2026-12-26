@@ -40,11 +40,15 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 	}
 	in, err := m.instance(i)
 	var leftovers []string
-	if errs.CodeOf(err) == errs.NotFound {
+	if errs.CodeOf(err) == errs.NotFound || errs.CodeOf(err) == errs.NotReady {
+		dir, resolveErr := m.Root.ResolveDeleteDir(i)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
 		if leftovers = provision.Leftovers(m.Root, i); len(leftovers) == 0 {
 			return nil, err
 		}
-		in = &avd.Instance{Index: i, Name: root.AvdName(i), Dir: avd.Dir(m.Root, i)}
+		in = &avd.Instance{Index: i, Name: root.AvdName(i), Dir: dir}
 	} else if err != nil {
 		return nil, err
 	}
@@ -115,11 +119,11 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		unlock()
 		return nil, err
 	}
-	if err := instancearchive.ClearInterrupted(avd.Dir(m.Root, i)); err != nil {
+	if err := instancearchive.ClearInterrupted(m.Root.DefaultInstanceDir(i)); err != nil {
 		unlock()
 		return nil, err
 	}
-	if err := avd.Delete(m.Root, i); err != nil {
+	if err := avd.Delete(m.Root, i, m.Root.RemoveStorage); err != nil {
 		unlock()
 		return nil, err
 	}

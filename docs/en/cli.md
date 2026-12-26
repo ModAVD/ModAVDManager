@@ -31,7 +31,7 @@ Jump to: [Queries and help](#queries-and-help) · [Instance lifecycle](#instance
 | `list` | `modavd list` | Lists all instances with status, ADB address, ports and settings. |
 | `info` | `modavd info <i>` | Full details for one instance (ports, shared memory, config, paths). |
 | `status` | `modavd status <i>` | Current runtime status, startup step and creation progress. |
-| `usage` | `modavd usage` | Reports allocated space for instances, components, caches, logs, other files and free disk space. Skips symlinks and reparse points. |
+| `usage` | `modavd usage` | Reports allocated space for instances (including verified external instances), components, caches, logs and other files, plus free space on the drive containing the bundle. Skips symlinks and reparse points. |
 | `servers` | `modavd servers` | Ensures both the private and script ADB servers are running. |
 | `version` | `modavd version` | Shows the running manager version, protocol version and Go version, not the package version. No root required. |
 | `mcp` | `modavd mcp` | Starts the stdio [MCP server](mcp.md). |
@@ -54,7 +54,7 @@ Jump to: [Queries and help](#queries-and-help) · [Instance lifecycle](#instance
 **Syntax**:
 
 ```text
-modavd create [--index N | --count N] [--title T] [--memory 6G] [--cpu N]
+modavd create [--index N | --count N] [--title T] [--storage-dir DIR] [--memory 6G] [--cpu N]
               [--data-gb auto|N] [--data-encryption encrypted|none] [--fps F] [--resolution 1080|720] [--dpi auto|N]
               [--orientation landscape|portrait] [--language host|preserve|tag]
               [--timezone host|preserve|IANA]
@@ -67,6 +67,7 @@ modavd create --resume N
 | `--index N` | Explicit index; omitted picks the first free slot after the highest index (then earlier gaps). |
 | `--count N` | Batch-create `1–9` instances (mutually exclusive with `--index` and `--resume`); reserves slots upfront, and one failure does not stop the rest. |
 | `--title T` | Display name (batch mode appends ` 1`, ` 2`, …). |
+| `--storage-dir DIR` | Choose the [instance storage location](instances.md#instance-storage-location) when creating or cloning a Windows Next instance. Omit to use the `avd` folder in the bundle. |
 | `--memory M` / `--cpu N` / `--fps F` | See [Engine resource limits](#engine-resource-limits) above. |
 | `--data-gb auto\|N` | `auto` (default, 256 GB sparse) or fixed `16–512` GB. See [Data disk](instances.md#data-disk). |
 | `--data-encryption` | Windows Next Play instances default to unencrypted `/data` (`none`). Use `encrypted` at creation to opt in to encryption. Omit on other platforms. |
@@ -121,7 +122,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 
 | Command | Syntax | Description & limits |
 | --- | --- | --- |
-| `clone` | `modavd clone <i> [--title T]` | Copies a stopped Android 17 instance (games, logins, settings) to a new index and ports. Android 14 instances cannot be copied (exit code `2`). Needs sufficient free space; **both instances share identical Android ID and GSF ID**. Unsupported on macOS and Linux. |
+| `clone` | `modavd clone <i> [--title T] [--storage-dir DIR]` | Copies a stopped Android 17 instance (games, logins, settings) to a new index and ports. Android 14 instances cannot be copied (exit code `2`). Needs sufficient free space; **both instances share identical Android ID and GSF ID**. Unsupported on macOS and Linux. |
 | `export` | `modavd export <i> <file.modavd>` | Export a stopped instance (Windows bundled Next engine, Android 17 Google Play x86_64). The archive contains games, guest data and basic instance settings; it may contain login sessions, so keep it private. An existing file is never overwritten. |
 | `import` | `modavd import <file.modavd> [--title T]` | Import a trusted archive as a new instance. The target root needs the same original system image on the same drive as its instance directory. Import preserves the data disk encryption setting. Encrypted instances use archive version 1. Unencrypted instances use version 2 so older readers reject them. The restored instance takes a new index, remains shut down and never replaces an existing instance. Without `--title`, the manager adds a number if the name is already in use. An unnamed instance gets its new default name. The archive preserves guest data and basic hardware settings, not host paths, proxies, hotkeys or external bindings. Instances with a separate SD card cannot be archived yet. The archive skips holes and does not duplicate inherited disk data; restore and export of compressed instance disks need extra space for temporary disks. In the manager, use Import instance at the top and Export instance under More in the source instance's settings. |
 | `delete` | `modavd delete <i> [<j> …] --yes` | Permanently deletes stopped instances and their data disks. Batch mode skips running/busy instances and exits with the first failure code. |

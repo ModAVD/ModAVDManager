@@ -16,7 +16,7 @@ import { viewState } from './cardlook.js';
 import { appIcon, appName } from './apps.js';
 import { appsNow } from './inst-rows.js';
 import { markSeen, unseenProblems } from './problems.js';
-import { inRoot, isFull, whyTask } from './receipts.js';
+import { driveOf, inRoot, isFull, whyTask } from './receipts.js';
 import { progressOf } from './steps.js';
 import { gate, lastOf, line, meter, notice, section, showIn, showUsage, taskOf, taskRow, tip, toggle } from './pane-parts.js';
 import { pick, roving, unfold } from './pane-lists.js';
@@ -415,7 +415,6 @@ export const importing = {
     // two with the same name are told apart by their packages
     const noteOf = (g) => [(!g.whole || games.some((x) => x !== g && x.name === g.name)) && g.name !== g.pkg && g.pkg,
       g.whole && T.imp.sizeOf(shortBytes((g.item.apk_bytes || 0) + (g.item.resource_bytes || 0)))].filter(Boolean).join(' · ');
-    const drive = () => /^([a-z]):/i.exec(S.list?.root || '')?.[1].toUpperCase() || '';
     const sourceNote = (p) => (p.kind === 'adb' ? T.imp.adb : p.kind === 'modavd' ? T.imp.own : p.error_code ? T.imp.no : p.running ? T.imp.on : T.imp.off);
 
     return {
@@ -490,7 +489,7 @@ export const importing = {
         const counted = sum && sum !== 'ing' ? sum : null;
         const left = inst.data_space?.host_free_bytes || 0;
         const small = !!counted && left > 0 && counted.bytes > left;
-        lack.set(small ? { tone: 'err', title: T.imp.full, text: T.imp.need(shortBytes(counted.bytes), drive(), shortBytes(left)), acts: [showUsage] } : null);
+        lack.set(small ? { tone: 'err', title: T.imp.full, text: T.imp.need(shortBytes(counted.bytes), driveOf(inst.path || S.list?.root), shortBytes(left)), acts: [showUsage] } : null);
         setText(total, sum === 'ing' ? T.imp.counting : counted ? T.imp.foot(shortBytes(counted.bytes), counted.seconds) : '');
         const taken = !!(v.kind || inst.busy);
         attr(go, 'aria-disabled', !ticked().length || ticked().some((g) => !g.ready) || small || taken ? 'true' : null);

@@ -172,7 +172,7 @@ type manager interface {
 	// FreeIndexes and ReserveCreateIndexes select and reserve a batch up front; CreateSpaceError checks each member.
 	FreeIndexes(n int) ([]int, error)
 	ReserveCreateIndexes(context.Context, []int) ([]*emu.CreateReservation, error)
-	CreateSpaceError() error
+	CreateSpaceError(storageDir string) error
 	Update(ctx context.Context, i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
 	Delete(ctx context.Context, i int) (*emu.DeleteResult, error)
 	Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error)

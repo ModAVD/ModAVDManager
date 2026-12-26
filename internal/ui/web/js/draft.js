@@ -31,13 +31,14 @@ const next = () => S.list?.engines?.find((e) => e.kind === 'next') || null;
 // what it will be, for whoever asks what an instance can have
 export const likeInstance = () => (next() ? { engine: 'next', engine_caps: next() } : {});
 export const fixedDisk = () => !!next() && !next().disk?.grow; // its storage has a size from the start and keeps it
+export const canChooseStorage = () => !!next()?.storage_dir;
 export const canEncrypt = () => !!next()?.data_encryption_option;
 
 export function startDraft() {
   if (!S.list || d) return;
   const like = likeInstance();
   const usual = (key) => defaultOf(like, key);
-  d = { name: '', count: 1, memory_mb: usual('memory_mb'), cpu: usual('cpu'), fps: usual('fps'), resolution: 1080, dpi: DPI_OF.get(1080), orientation: 'landscape',
+  d = { name: '', storage: '', count: 1, memory_mb: usual('memory_mb'), cpu: usual('cpu'), fps: usual('fps'), resolution: 1080, dpi: DPI_OF.get(1080), orientation: 'landscape',
     disk: 'auto', gb: '64', encrypt: false, wrong: null, missing: null, busy: '', made: null };
   update();
 }
@@ -83,7 +84,7 @@ export function summary() {
 // download is what helps), help (组件 says what does). The judgment is that of 开机 (bootgate.js).
 export function obstacle() {
   if (!room().length) return { kind: 'full', title: T.top.full, text: T.create.full };
-  const gate = bootGate(likeInstance());
+  const gate = bootGate({ ...likeInstance(), path: d?.storage?.trim() });
   const off = (id) => (S.check?.items || []).find((x) => x.id === id && x.ok === false);
   const noVirt = !!(off('acceleration') || off('acceleration-next'));
   if (gate && bootGateFetch(gate)) return fetchFirst(gate.missing, noVirt);
@@ -136,6 +137,7 @@ export async function make() {
       memory_mb: mine.memory_mb, cpu: mine.cpu, fps: mine.fps, engine, title: name || undefined, resolution: mine.resolution, dpi: mine.dpi,
       orientation: mine.orientation === 'portrait' ? 'portrait' : undefined,
       data_partition_gb: sized() ? Number(mine.gb) : undefined, // no size: it grows by itself
+      storage_dir: canChooseStorage() ? mine.storage?.trim() || undefined : undefined,
       count: mine.count > 1 ? mine.count : undefined,
       data_encryption: mine.encrypt && canEncrypt() ? 'encrypted' : undefined,
     });

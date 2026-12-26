@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { S } from '../internal/ui/web/js/store.js';
-import { failureOf, look, viewState } from '../internal/ui/web/js/cardlook.js';
+import { failureOf, hasSettings, look, spaceNote, viewState } from '../internal/ui/web/js/cardlook.js';
 import { leftText, progressOf } from '../internal/ui/web/js/steps.js';
 
 let seq = 0;
@@ -18,6 +18,17 @@ const job = (kind, more = {}) => {
 };
 const see = (i, ctx) => look(i, viewState(i), ctx);
 const does = (s) => [s.power.off ? '' : s.power.act, s.show.off ? '' : s.show.act, s.screen || ''];
+
+test('a missing instance folder shows recovery advice and no boot action', () => {
+  const x = inst({ storage_unavailable: true, engine: 'next', engine_caps: {} });
+  const s = see(x);
+  assert.deepEqual([s.st, s.word, ...does(s)], ['warn', '无法访问实例文件夹', '', '', '']);
+  assert.match(s.screenWhy, /原位置/);
+  assert.equal(hasSettings(x), false);
+  S.list = { root: 'X:\\ModAVD' };
+  const low = inst({ path: 'D:\\Games\\mas_3.avd', data_space: { state: 'host_low', host_free_bytes: 6 * 2 ** 30 } });
+  assert.match(spaceNote(low).title, /D 盘/);
+});
 
 test('off, starting, running, shutting down', () => {
   let s = see(inst());

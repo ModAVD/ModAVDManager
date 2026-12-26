@@ -4,10 +4,10 @@
 import { T } from './copy.js';
 import { h, btn, ibtn, attr, setText } from './dom.js';
 import { S } from './store.js';
-import { section, line, toggle, radios, choice, tip, notice, meter, showIn } from './pane-parts.js';
+import { section, storageField, line, toggle, radios, choice, tip, notice, meter, showIn } from './pane-parts.js';
 import { groupsOf, densities, RESOLUTIONS, DIRECTIONS } from './levels.js';
 import { progressOf } from './steps.js';
-import { draft, dropDraft, canDrop, setDraft, room, countOf, badSize, obstacle, likeInstance, fixedDisk, canEncrypt, GB_MIN } from './draft.js';
+import { draft, dropDraft, canDrop, setDraft, room, countOf, badSize, obstacle, likeInstance, fixedDisk, canChooseStorage, canEncrypt, GB_MIN } from './draft.js';
 import { mainButton, showMain, pressMain } from './draft-card.js';
 
 // the download of the components, while it runs
@@ -28,6 +28,7 @@ export const create = {
 
     const name = h('input', { class: 'input', maxlength: '40', autocomplete: 'off', spellcheck: 'false', 'aria-label': T.set.name, placeholder: T.draft.name, oninput: () => setDraft('name', name.value) });
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!e.repeat) pressMain(main); } });
+    const storage = storageField((value) => setDraft('storage', value));
     const count = h('output');
     const step = (b, by) => { if (b.getAttribute('aria-disabled') !== 'true') setDraft('count', countOf() + by); };
     const less = ibtn('minus', T.create.less, () => step(less, -1), 'icon-btn');
@@ -52,7 +53,7 @@ export const create = {
     const enc = toggle(T.create.enc, (on) => setDraft('encrypt', on));
     const encRow = line(T.create.enc, enc.el, { note: T.create.encNote });
 
-    const form = h('div', { class: 'new-form' }, section('', name, number.el), section(T.set.perf, lists.map((x) => x.el)),
+    const form = h('div', { class: 'new-form' }, section('', name, number.el), storage.el, section(T.set.perf, lists.map((x) => x.el)),
       section(T.set.disp, line(T.set.res, res.el, { even: true }).el, line(T.set.dpi, dpi.el, { even: true }).el, line(T.set.dir, turn.el, { even: true }).el),
       section(T.disk.size, mode.el, autoTip.el, limit.el, encRow.el), h('p', { class: 'tip', text: T.create.tip }));
 
@@ -77,6 +78,8 @@ export const create = {
 
         form.inert = !!d.busy;
         if (name.value !== d.name) name.value = d.name;
+        storage.el.hidden = !canChooseStorage();
+        if (storage.input.value !== (d.storage ?? '')) storage.input.value = d.storage ?? '';
         const n = countOf();
         setText(count, n);
         attr(less, 'aria-disabled', n <= 1 ? 'true' : null);

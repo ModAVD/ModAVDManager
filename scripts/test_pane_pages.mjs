@@ -105,6 +105,8 @@ test('the storage: what it takes beside what is left; the row on the settings pa
   await click(row);
   assert.deepEqual([paneAt().page, text('.disk-now div'), text('.disk-now > span')], ['disk', '已占用 23 GB', 'X 盘剩余 400 GB']);
   assert.equal(one('.disk-bar').children[0].style.width, '5.4%');
+  await change(0, { path: 'D:\\Games\\mas_0.avd' });
+  assert.equal(text('.disk-now > span'), 'D 盘剩余 400 GB');
   assert.match(text('.pane-body'), /数据加密新建时设置，无法更改已关闭/);
   await change(0, { data_space: { host_bytes: 5 * GB, host_free_bytes: -1 }, config: { data_encryption: 'aes' } });
   assert.deepEqual([one('.disk-bar'), one('.disk-now > span')], [null, null], 'nothing is made up');
@@ -420,6 +422,23 @@ test('a copy: the instance has to be off, then its name and 复制', async () =>
   assert.deepEqual([text('.notice b'), one('input').value], ['已复制为「小号」', '主号 2']);
   await click(button('开机', one('.notice')));
   assert.deepEqual(posts().at(-1), ['/api/instances/2/start', {}]);
+});
+
+test('a copy: space on the source drive does not block a copy to another drive', async () => {
+  await show(next(0, { engine_caps: { ...p.NEXT, storage_dir: true }, path: 'D:\\Games\\mas_0.avd',
+    data_space: { host_bytes: 23 * GB, host_free_bytes: 3 * GB } }));
+  await open('clone');
+  assert.equal(isOff(button('复制')), false, 'an empty destination uses the installation drive');
+  const [name, storage] = all('input', copyForm());
+  await type(name, '小号');
+  await type(storage, 'd:\\Another');
+  assert.equal(isOff(button('复制')), true);
+  assert.match(text('.notice-text > span'), /D 盘仅剩 3 GB/);
+  await type(storage, ' E:\\Games Folder ');
+  assert.equal(isOff(button('复制')), false);
+  p.fire(copyForm(), 'submit');
+  await settle();
+  assert.deepEqual(posts(), [['/api/instances/0/clone', { title: '小号', storage_dir: 'E:\\Games Folder' }]]);
 });
 
 test('a copy: no room on the drive, nine already, refused, failed', async () => {

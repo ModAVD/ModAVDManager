@@ -13,12 +13,12 @@ import (
 // complete instance.
 func FilesOnDisk(r *root.Root, i int) []string {
 	var left []string
-	for _, p := range []string{avd.IniPath(r, i), avd.Dir(r, i)} {
+	for _, p := range []string{avd.IniPath(r, i), avd.Dir(r, i), r.StorageRecord(i)} {
 		if fileOrDirExists(p) {
 			left = append(left, p)
 		}
 	}
-	if stage := instancearchive.InterruptedStage(avd.Dir(r, i)); stage != "" {
+	if stage := instancearchive.InterruptedStage(r.DefaultInstanceDir(i)); stage != "" {
 		left = append(left, stage)
 	}
 	return left
@@ -37,10 +37,13 @@ func Leftovers(r *root.Root, i int) []string {
 		}
 		left = append(left, d)
 	}
+	if p := r.StorageRecord(i); fileOrDirExists(p) {
+		left = append(left, p)
+	}
 	if r.HasInstanceMeta(i) {
 		left = append(left, root.MetadataFile+" 里的 instances."+strconv.Itoa(i))
 	}
-	if stage := instancearchive.InterruptedStage(avd.Dir(r, i)); stage != "" {
+	if stage := instancearchive.InterruptedStage(r.DefaultInstanceDir(i)); stage != "" {
 		left = append(left, stage)
 	}
 	return left

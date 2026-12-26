@@ -198,6 +198,7 @@ type Features struct {
 	// Clone: an instance of this engine can be copied into a new one
 	// (ENGINE-DESIGN §7.13).
 	Clone           bool
+	StorageDir      bool // instance files may be created outside the bundle
 	GuestLibPatches bool
 	// AppProxy, AppKeepalive and Diagnostics: the per-app proxy, app
 	// keepalive and diagnostic logs, via the module on Next Play images.
@@ -382,6 +383,6 @@ func next(p root.Platform) Spec {
 		Screenshot:      ScreenshotSharedMemory,
 		// Next creates the sparse base. The manager grows the writable layer offline.
 		Disk:     DiskOps{Info: true, Compact: true, Trim: true, DownloadDisk: true, Grow: true, Prefetch: true},
-		Features: Features{Clone: true, PlayStore: true, AppProxy: true, AppKeepalive: true, Diagnostics: true, ModuleBridge: p.Windows()},
+		Features: Features{Clone: true, PlayStore: true, AppProxy: true, AppKeepalive: true, Diagnostics: true, ModuleBridge: p.Windows(), StorageDir: p.Windows()},
 	}
 }

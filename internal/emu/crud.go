@@ -14,6 +14,15 @@ import (
 	"modavd/internal/root"
 )
 
+// registerStorage gives create and clone the same rollback, bound to the
+// directory whose ownership was recorded, while their instance lock is held.
+func (m *Manager) registerStorage(i int, dir string) (func() error, error) {
+	if err := m.Root.RegisterStorage(i, dir); err != nil {
+		return nil, err
+	}
+	return func() error { return m.Root.RemoveStorage(i, dir) }, nil
+}
+
 // Create makes a new instance (validated options, free index and ports), sets it up with one headless boot
 // (createinit.go) and returns it, stopped. req.Resume runs that setup again on an instance whose setup failed.
 func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInfo, retErr error) {
@@ -28,6 +37,14 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	}()
 	if err := requireLifecycle(); err != nil {
 		return nil, err
+	}
+	if req.StorageDir != "" {
+		if req.Resume {
+			return nil, errs.New(errs.InvalidArgument, "重试初始化时不能更改实例存放目录")
+		}
+		if err := m.CreateSpaceError(req.StorageDir); err != nil {
+			return nil, err
+		}
 	}
 	if req.Resume {
 		if req.StockInstaller {
@@ -149,9 +166,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	}
 	dataEncryptionAuto := dataEncryption == ""
 	in, err := avd.Create(m.Root, i, avd.CreateOptions{
-		Engine:         spec.Kind,
-		StockInstaller: req.StockInstaller,
-		Title:          req.Title, MemoryMB: memory, CPU: cpu, DataPartitionGB: dataGB, DataDiskManual: manualDisk, FPS: fps, Resolution: resolution,
+		StorageDir:      req.StorageDir,
+		RegisterStorage: m.registerStorage,
+		Engine:          spec.Kind,
+		StockInstaller:  req.StockInstaller,
+		Title:           req.Title, MemoryMB: memory, CPU: cpu, DataPartitionGB: dataGB, DataDiskManual: manualDisk, FPS: fps, Resolution: resolution,
 		DPI: dpi, Orientation: orientation, DataEncryption: dataEncryption, DataEncryptionAuto: dataEncryptionAuto,
 		Creating: !req.filesOnly,
 		Regional: regionalSettings,

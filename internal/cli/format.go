@@ -211,6 +211,9 @@ func formatList(w io.Writer, r *emu.ListResult) {
 }
 
 func listNotes(in emu.InstanceInfo) []string {
+	if in.StorageUnavailable {
+		return []string{"实例存放位置不可用"}
+	}
 	var notes []string
 	if in.Diagnostics {
 		notes = append(notes, "诊断模式")

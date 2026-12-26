@@ -1096,6 +1096,14 @@ test('发送使用统计: the saved choice, a change, and back when it was refus
 
 const USAGE = { total_bytes: 10 * 2 ** 30, free_bytes: 400 * 2 ** 30, instances_bytes: 9 * 2 ** 30, components_bytes: 2 ** 30, cache_bytes: 0, logs_bytes: 0, other_bytes: 0, unreadable: 3, skipped_links: 1,
   instances: [{ index: 1, total_bytes: 2 ** 30, data_bytes: 2 ** 30, overlay_bytes: 0, other_bytes: 0 }, { index: 0, total_bytes: 8 * 2 ** 30, data_bytes: 7 * 2 ** 30, overlay_bytes: 2 ** 30, other_bytes: 0 }] };
+test('storage totals include external instances but free space is for the installation drive', async () => {
+  server.answer['GET /api/usage'] = { ...USAGE, external_instances: true };
+  await openSettings();
+  await click(button('查看占用'));
+  assert.ok(host.textContent.includes(T.storage.total));
+  assert.match(text('.use-total'), /X 盘剩余 400 GB/);
+});
+
 test('存储空间 is counted when it is asked for, each instance by its name; leaving the page ends the count', async () => {
   let answer;
   server.answer['GET /api/usage'] = () => new Promise((done) => { answer = done; });

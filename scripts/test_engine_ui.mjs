@@ -464,6 +464,34 @@ function CHECK({ classicReady = true, nextReady = true, commonReady = true, clas
 }
 const BOOT_CAPS = { ...NEXT_CAPS, boot: true };
 
+test('only a Next instance on another drive may defer a lone default disk failure to launch', async () => {
+  const check = { ...CHECK({ commonReady: false }), root: 'E:\\ModAVD' };
+  const caps = { ...BOOT_CAPS, storage_dir: true };
+  const inst = { engine: 'next', path: 'D:\\Games\\mas_3.avd' };
+  const n = await card(inst, { caps, check });
+  assert.equal(n.c.acts.power, 'start');
+  n.c.power.dispatch('click');
+  await turns();
+  assert.deepEqual(n.posts.map((p) => p.path), ['/api/instances/3/start']);
+  const gate = n.ns('bootgate.js').bootGate;
+  for (const overrides of [{ path: 'e:\\Elsewhere\\mas_3.avd' }, { path: '' }, { storage_unavailable: true }, { engine_caps: BOOT_CAPS }, { engine: 'classic' }]) {
+    assert.ok(gate({ ...n.inst, ...overrides }), JSON.stringify(overrides));
+  }
+  const next = check.engine_checks[1];
+  next.missing = ['system-image'];
+  assert.ok(gate(n.inst));
+  delete next.missing;
+  for (const id of ['ports', 'path', 'emulator', 'acceleration', 'emulator-next', 'acceleration-next']) {
+    check.items.push({ id, ok: false, blocking: !id.endsWith('-next') });
+    assert.ok(gate(n.inst), id);
+    check.items.pop();
+  }
+  check.items.push({ id: 'vulkan', ok: false, blocking: false });
+  assert.equal(gate(n.inst), null);
+  check.items = [];
+  assert.ok(gate(n.inst));
+});
+
 test('API 37 complete, API 34 missing: the new engine starts, the classic instance is told its image is gone', async () => {
   const check = CHECK({ classicReady: false, classicMissing: ['system-image'] });
   const n = await card({ engine: 'next' }, { caps: BOOT_CAPS, check });
