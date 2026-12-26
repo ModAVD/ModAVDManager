@@ -344,6 +344,28 @@ test('取消 in the panel drops it all and closes the panel', async () => {
 // ---- what is in the way
 const CHECK = (missing, items = []) => ({ ready: false, items, engine_checks: [{ kind: 'next', ready: false, missing }] });
 
+test('choosing another drive lets the server check its space without bypassing other create checks', async () => {
+  await start(next(0));
+  S.list.engines = [{ ...ENGINE, storage_dir: true }];
+  S.check = { ...CHECK([], [{ id: 'disk', ok: false, blocking: true, reason: '空间不足' }]), root: 'C:\\ModAVD' };
+  await open();
+  await click(button('全部选项', card()));
+  for (const path of ['   ', 'c:\\Games', 'D:relative']) {
+    await type(storageInput(), path);
+    assert.ok(why(), path);
+  }
+  await type(storageInput(), ' D:\\Games ');
+  assert.equal(why(), null);
+  S.check.items.push({ id: 'acceleration', blocking: true, ok: false });
+  await redraw();
+  assert.ok(why());
+  S.check.items.pop();
+  await redraw();
+  server.answer[CREATE] = made(1);
+  await click(button('新建', foot()));
+  assert.equal(sent()[0].storage_dir, 'D:\\Games');
+});
+
 test('components are missing: the button is the download, and the page says it; what was typed stays', async () => {
   await start(next(0));
   S.check = CHECK(['system-image']);

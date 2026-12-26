@@ -464,6 +464,8 @@ Apple Silicon macOS 的 Android 17 Google Play ARM64 镜像已含商店。`PlayS
 
 Windows 新引擎在 `engines` 和 `engine_caps` 中通过 `storage_dir: true` 表示新建和复制时支持指定存放位置。请求的 `storage_dir` 是整包外已有本地文件夹的绝对路径，省略或传空字符串使用默认位置。`path` 是实际实例路径。若 `storage_unavailable: true`，存放位置不可用或无法核对归属，`path` 为空，编号仍保留。
 
+`/api/check` 的 `disk` 项和 `engine_checks` 以默认存放位置为准。仅因默认盘空间不足而未通过时，页面仍可提交另一盘上的新建或开机请求。后端检查目标目录，剩余空间不足 8 GiB 或无法读取时拒绝操作。
+
 管理器的新建对话框不再提供引擎选择：Windows 上新建只剩 Android 17（新引擎），其他宿主不能运行新引擎，保留经典表单。不需要预览开关；缺组件仍走现有检查和补全流程。命令行和 HTTP 新建接口省略引擎时，在支持新引擎的宿主上默认 Android 17，其他宿主保留经典默认；Windows 上显式给 `classic` 回 400。此默认不影响已有实例。`RootInfo.engines` 是新建表单可以选的引擎（现在只有 `next`），`RootInfo.preview_engines` 在有额外引擎可选时为 `true`（预览机制还在，留给以后的引擎）。没有额外引擎时这两个字段都不出现，页面和经典实例的 JSON 与以前一样；在不支持新引擎的宿主上，显式请求 `next` 回 422 `unsupported`。
 
 - `RootInfo.engines`：新建表单可以选的引擎（现在只有 `next`），每项是 `{kind, known, boot, resume, bridge, play_store, kernelsu, guest_lib_patches, app_proxy, app_keepalive, diagnostics, gles32, disk:{info,compact,trim,download_disk,grow}, keymap, keymap_manage, memory_choices, default_memory_mb, min_memory_mb, max_memory_mb, cpu_choices, default_cpu, min_cpu, max_cpu, default_fps, min_fps, max_fps, fps_choices}`。新引擎的 CPU 核数和内存（MB）接受最小值与最大值之间的整数，含两端。新写入的目标刷新率只能选 `fps_choices`。以前保存的 1–1000 Hz 在读取和启动时保留；修改其他字段不应提交 `fps`。`cpu_choices`、`memory_choices` 只是推荐值。目标刷新率不保证实际帧率。没有范围字段的旧版本仍按原档位处理。

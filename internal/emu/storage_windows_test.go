@@ -9,9 +9,53 @@ import (
 	"golang.org/x/sys/windows"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
+
+func TestExternalStorageSpace(t *testing.T) {
+	m, _ := opsTestManager(t)
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "mas_1.avd")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	in := &avd.Instance{Index: 1, Dir: dir}
+	spec, _ := engine.For(engine.Next)
+	saved := hostDiskFree
+	t.Cleanup(func() { hostDiskFree = saved })
+	for _, tc := range []struct {
+		name string
+		free uint64
+		err  error
+		want bool
+	}{
+		{"enough", 8 << 30, nil, true},
+		{"low", 8<<30 - 1, nil, false},
+		{"unreadable", 0, os.ErrPermission, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hostDiskFree = func(path string) (uint64, error) {
+				switch path {
+				case dir, parent:
+					return tc.free, tc.err
+				default:
+					return 1 << 30, nil
+				}
+			}
+			if it := m.diskItemNow(); it.OK == nil || *it.OK {
+				t.Fatal("default disk must remain blocked")
+			}
+			if err := m.CreateSpaceError(parent); (err == nil) != tc.want || err != nil && errs.CodeOf(err) != errs.PrecheckFailed {
+				t.Fatalf("create: %v", err)
+			}
+			if it := m.launchDiskItem(in, spec); it.OK == nil || *it.OK != tc.want || !it.Blocking {
+				t.Fatalf("launch: %+v", it)
+			}
+		})
+	}
+}
 
 func TestExternalStorageClone(t *testing.T) {
 	m, fake, i, src, imageDir := nextCloneSetup(t)

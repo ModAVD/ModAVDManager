@@ -84,7 +84,7 @@ export function summary() {
 // download is what helps), help (组件 says what does). The judgment is that of 开机 (bootgate.js).
 export function obstacle() {
   if (!room().length) return { kind: 'full', title: T.top.full, text: T.create.full };
-  const gate = bootGate(likeInstance());
+  const gate = bootGate({ ...likeInstance(), path: d?.storage?.trim() });
   const off = (id) => (S.check?.items || []).find((x) => x.id === id && x.ok === false);
   const noVirt = !!(off('acceleration') || off('acceleration-next'));
   if (gate && bootGateFetch(gate)) return fetchFirst(gate.missing, noVirt);

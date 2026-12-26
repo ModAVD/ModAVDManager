@@ -30,6 +30,8 @@ Available ranges depend on the engine (see [CLI: Engine resource limits](cli.md#
 
 When creating or cloning a Windows Next instance, enter the absolute path of an existing folder outside the bundle under **Instance storage location**, or pass `--storage-dir DIR` to `create` or `clone`. Use a regular folder on a fixed local drive, with no symbolic links or junctions in the path. Prefer ASCII paths because some versions of the disk tool cannot open paths containing Chinese characters. Leave it blank to keep using the bundle’s `avd` folder. A batch shares one parent folder. Each instance gets a new `mas_<index>.avd` subfolder and existing folders are never overwritten.
 
+The system check shows free space on the bundle’s default drive. If low space on that drive is the only blocker, you can still create or start an instance on another drive. The external drive must have at least 8 GiB available. Creation and startup also stop if ModAVD cannot check its free space.
+
 The program, system image and instance registration stay in the bundle. Keep the original paths of the bundle, instance and registration files. If the folder is unavailable or ownership cannot be verified, the index stays reserved. Restore the original path and try again. Deleting an instance removes its own data folder, so back it up first. If an open file interrupted a previous deletion, close the program holding it and retry `modavd delete <index> --yes`.
 
 To move data to another drive, shut down the source and clone it to the new location. Check the copy before deciding whether to keep the original. The copy has a new index but shares device identifiers and login sessions with the source. Export omits the host storage path. Import creates a new instance in the bundle’s `avd` folder.

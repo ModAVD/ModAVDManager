@@ -1286,7 +1286,7 @@ func (m *Manager) launchDiskItem(in *avd.Instance, spec engine.Spec) CheckItem {
 		}
 	}
 	if in.Dir != m.Root.DefaultInstanceDir(in.Index) {
-		return m.prechecker().DiskItemAt(in.Dir)
+		return m.prechecker().ExternalDiskItem(in.Dir)
 	}
 	return m.diskItemNow()
 }

@@ -17,6 +17,19 @@ export function setBootGateOpeners(o) {
   openers = o || {};
 }
 
+// The check panel tests the bundle drive. Only an explicit destination on
+// another drive can defer this check to create or cold launch. In a Classic-only
+// bundle the Next launcher and acceleration failures are nonblocking hints.
+function checkTargetDisk(inst, gate) {
+  if (gate.kind !== 'next' || gate.missing?.length || !inst.engine_caps?.storage_dir || inst.storage_unavailable) return false;
+  const drive = (path) => /^([a-z]):[\\/]/i.exec(path || '')?.[1].toUpperCase();
+  const root = drive(S.check.root);
+  const target = drive(inst.path);
+  if (!root || !target || root === target) return false;
+  const failures = (S.check.items || []).filter((x) => x.ok === false && (x.blocking || x.id === 'emulator-next' || x.id === 'acceleration-next'));
+  return failures.length === 1 && failures[0].id === 'disk';
+}
+
 // bootGate: null when a boot may be sent, else this instance's entry of the check (kind, ready, missing).
 // Without the per-engine part (an older back end, or no engine beyond classic) the one check result is the
 // gate, exactly as before.
@@ -24,7 +37,7 @@ export function bootGate(inst) {
   const k = previewEngines() && inst.engine === 'next' ? 'next' : 'classic';
   const gates = S.check && S.check.engine_checks;
   const gate = Array.isArray(gates) ? gates.find((x) => x.kind === k) : null;
-  if (gate) return gate.ready ? null : gate;
+  if (gate) return gate.ready || checkTargetDisk(inst, gate) ? null : gate;
   return rootBlocked() ? { kind: 'classic', missing: [] } : null;
 }
 
