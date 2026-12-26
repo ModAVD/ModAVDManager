@@ -140,7 +140,7 @@ Linux 的 GTK 窗口也使用 Wails，`release.yml` 的 `linux` 作业会在 Xvf
 go test ./internal/i18n -run TestCatalog -update
 ```
 
-然后补充 `internal/i18n/locales/en/` 中新增的空翻译（`TestCatalog` 会检查漏译、过期键、占位符匹配及未包入 `t()` 的页面中文）。机读输出（`--json`、MCP、错误码）与日志/问题包保持中文不变。详细规范与术语表见 [internal/i18n/README.md](../../internal/i18n/README.md)。
+然后补充 `internal/i18n/locales/en/` 中新增的空翻译（`TestCatalog` 会检查漏译、过期键、占位符匹配及未包入 `t()` 的页面中文）。机读输出（`--json`、MCP、错误码）与日志/问题包保持中文不变。详见[翻译指南](../i18n.md)和[术语对照表](../i18n.md#terms)。
 
 ## 贡献规范
 

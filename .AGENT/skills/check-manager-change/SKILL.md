@@ -14,7 +14,7 @@ description: 在 ModAVDManager 提交前按改动范围选择检查，定位页�
 ## 从改动找到测试
 
 - **页面脚本**。例如改了新建实例的卡片，运行 `git grep -n -F draft-card.js -- 'scripts/test_*.mjs'`。看命中处怎么加载模块。`test_create_ui.mjs` 直接导入卡片，`test_topbar_ui.mjs` 用的是替身。要验证卡片交互，运行 `node --experimental-vm-modules --test scripts/test_create_ui.mjs`。
-- **界面或命令行文案**。运行 `go test ./internal/i18n -run '^TestCatalog$' -count=1`。按[翻译说明](../../../internal/i18n/README.md)处理缺失或过期的键，核对参数和页面的 `t()`，再跑一次。仅检查时不要带会改写词表的 `-update`。
+- **界面或命令行文案**。运行 `go test ./internal/i18n -run '^TestCatalog$' -count=1`。按[翻译说明](../../../docs/i18n.md)处理缺失或过期的键，核对参数和页面的 `t()`，再跑一次。仅检查时不要带会改写词表的 `-update`。
 - **跨平台 Go 代码**。在单独的子进程里设置交叉检查用的 `GOOS` 和 `GOARCH`，避免污染后续本机测试。记录每个目标平台的 `go vet` 结果，另列在本机实际执行的测试。
 
 ## 整理验证结果
