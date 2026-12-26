@@ -9,7 +9,7 @@
 - [wait.go](wait.go) / [attempt.go](attempt.go) / [usb.go](usb.go)：`Wait` 跟踪本轮开机直到系统就绪；`StartRounds` / `WaitPinned` 管理单轮等待与锁释放；`WaitUSB` 负责首启前 USB 稳定性有界等待。
 - [count.go](count.go) 根据本轮结果和实例元数据生成开机计数所需的字段。是否计入本次启动由 [boot_state.go](../boot_state.go) 判断。
 - [registration_windows.go](registration_windows.go) 和 [registration_posix.go](registration_posix.go) 选择是否使用登记通知。Windows 新引擎由管理器拉起时，[私有 ADB 设备通知](../../adb/registration.go) 只用来唤醒开机探测。登记前仍定期查询，通知中断就恢复常规轮询。仍须读到 Android 报告已开机，新建 Play 实例还要检查 USB 切换。
-- Windows 开机等待和状态刷新共用 [BootStatus](../../adb/boot_status.go)，优先通过私有 ADB 的 shell-v2 读取开机属性。新拉起时，私有服务明确报告目标设备尚未登记或离线，就按未应答继续等待。其他异常仍回退到原命令。接管已有进程时保留设备重新登记。
+- Windows 开机等待和状态刷新共用 [BootStatus](../../adb/boot_status.go)，优先通过私有 ADB 的 shell-v2 读取开机属性。新拉起时，私有服务明确报告目标设备尚未登记或离线，就按未应答继续等待。其他异常仍回退到原命令。接管已有进程时保留设备重新登记。检查授权时单独查询当前设备状态，仅当私有服务明确答复该实例尚未登记时省去一次 get-state 进程；离线、授权问题和异常应答仍由原命令确认。
 - [progress.go](progress.go)：`ProgressStore` 读写开机进度与历史耗时，`WaitDone` 换算进度条。
 - [setup_marker.go](setup_marker.go) / [setup_lanes.go](setup_lanes.go) / [setup_initialize.go](setup_initialize.go) / [setup_complete.go](setup_complete.go) / [setup_adoption.go](setup_adoption.go)：管理 `.setup` 标记、后置步骤串并行车道、经典/Next 首次初始化顺序、接管态核对与就绪提交。
 - [ready.go](ready.go) / [ready_tracker.go](ready_tracker.go)：`ReadyStore` / `Tracker` 综合进程身份、客体 `boot_id`、心跳与截止时间判定本轮是否在线可用。

@@ -564,8 +564,9 @@ type RunOptions struct {
 	// Stdout, when set, gets stdout as it arrives instead of the Result (Out is then the stderr text): what came before
 	// a timeout or a failure stays there (logcat -d of a guest that hangs).
 	Stdout io.Writer
-	// Set only by BootStatus, for its fixed read-only command.
+	// Only the fixed read-only boot queries opt in.
 	tryBootStatus bool
+	tryBootState  bool
 }
 
 // Run is `adb -P <port> [-s serial] args...` with stdin NUL, no console window, Env(); the process is killed at the
@@ -617,10 +618,14 @@ func (c *Client) runOnce(ctx context.Context, opt RunOptions, args []string) Res
 	if opt.TotalTimeout {
 		limit -= time.Since(started)
 	}
-	if opt.tryBootStatus && directBootStatus && c.Exec == nil {
+	if (opt.tryBootStatus || opt.tryBootState) && directBootStatus && c.Exec == nil {
 		if _, ok := consolePortOf(c.Root.Ports(), opt.Serial); ok {
 			before := time.Now()
-			if res, ok := readBootStatus(ctx, port, opt.Serial, limit, opt.Reregister); ok {
+			if opt.tryBootState {
+				if bootDeviceMissing(ctx, port, opt.Serial, limit) {
+					return Result{Code: 1, Out: "adb: device '" + opt.Serial + "' not found"}
+				}
+			} else if res, ok := readBootStatus(ctx, port, opt.Serial, limit, opt.Reregister); ok {
 				return res
 			}
 			limit -= time.Since(before)
