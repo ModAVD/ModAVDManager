@@ -499,6 +499,72 @@ func TestAfterBootNextInit(t *testing.T) {
 	}
 }
 
+// Both commands must be in flight on a fresh create. The package changes
+// still follow both, and a failed Bluetooth command is not silently retried.
+func TestCreateNextBluetoothAndAlerts(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	i := inst.Index
+	if err := m.creationAttempt().Set(i, creationCreating, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	f := &nextBootFake{packages: []string{"com.google.android.youtube"}}
+	const bluetooth = "svc bluetooth disable"
+	bt, alerts := make(chan struct{}), make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+		cmd := args[len(args)-1]
+		switch {
+		case cmd == bluetooth:
+			select {
+			case <-bt:
+				t.Error("repeated Bluetooth")
+				return 1
+			default:
+				close(bt)
+			}
+			select {
+			case <-alerts:
+			case <-ctx.Done():
+				t.Error("no alert setup alongside Bluetooth")
+			}
+			return 1
+		case strings.Contains(cmd, "org.modavd.net.DataAlerts"):
+			close(alerts)
+			select {
+			case <-bt:
+			case <-ctx.Done():
+				t.Error("no Bluetooth alongside alert setup")
+			}
+			fmt.Fprintln(out, "part data: ok\nresult: ok")
+			return 0
+		case strings.Contains(cmd, "pm disable-user"):
+			if !jsonTruthy(r.InstanceMeta(i).Get("dataAlertsQuiet")) {
+				t.Error("changed packages before recording data alerts")
+			}
+		}
+		return f.exec(ctx, args, out, stderr)
+	}
+	if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		t.Fatal(err)
+	}
+	meta := r.InstanceMeta(i)
+	if !jsonTruthy(meta.Get("dataAlertsQuiet")) || jsonTruthy(meta.Get("initialized")) || f.count("pm disable-user") != 1 {
+		t.Fatal("unexpected creation state after Bluetooth failure")
+	}
+	items := meta.Get("initErrors").Items()
+	if len(items) != 1 {
+		t.Fatalf("failures=%v", items)
+	}
+	if msg, _ := items[0].Str(); !strings.Contains(msg, "关闭蓝牙") {
+		t.Fatal(msg)
+	}
+}
+
 // Without the running process there is no identity to record an app root
 // revocation under: the pending record is kept and the boot goes on.
 func TestAfterBootNextNoProcessKeepsAppRoot(t *testing.T) {

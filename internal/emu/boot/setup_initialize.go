@@ -3,6 +3,7 @@ package boot
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"modavd/internal/adb"
 	"modavd/internal/emu/contract"
@@ -24,6 +25,8 @@ type ClassicInitialization struct {
 type NextInput struct {
 	Rooted, Launched, LinkerUnknown bool
 	LogPath                         string
+	// Non-nil if creation already attempted to disable Bluetooth.
+	BluetoothResult *adb.Result
 }
 
 type NextInitialization struct {
@@ -74,6 +77,28 @@ func InitializeSDK(ctx context.Context, r *root.Root, i int, gpuMode string, log
 	}
 }
 
+// DisableBluetoothWithDataAlerts overlaps two independent first-boot steps.
+// The alert policy handles its own warnings. Join both before checking the
+// package list, even on cancellation, and carry Bluetooth errors into setup.
+func DisableBluetoothWithDataAlerts(trace *diag.BootTrace, disable func() adb.Result, alerts func()) *adb.Result {
+	var wg sync.WaitGroup
+	wg.Go(func() { trace.Run("data-alerts", alerts) })
+	res := disableBluetooth(trace, disable)
+	wg.Wait()
+	return res
+}
+
+func disableBluetooth(trace *diag.BootTrace, disable func() adb.Result) *adb.Result {
+	span := trace.Begin("bluetooth-disable")
+	res := disable()
+	if res.Code != 0 {
+		span.End("error")
+	} else {
+		span.End("ok")
+	}
+	return &res
+}
+
 // InitializeNext runs the one-time setup once existing privilege and process
 // checks have completed. Check must confirm the attempt has not been interrupted.
 func InitializeNext(rootDir *root.Root, i int, log *logx.Logger, trace *diag.BootTrace, input NextInput, ops NextInitialization) error {
@@ -83,12 +108,12 @@ func InitializeNext(rootDir *root.Root, i int, log *logx.Logger, trace *diag.Boo
 		// Not written as a finished setup: the next start checks the mount again.
 		failures = append(failures, "linker64 符号名补丁挂没挂上不确定（再运行一次 start 核对）")
 	}
-	bluetooth := trace.Begin("bluetooth-disable")
-	if res := ops.Basic(); res.Code != 0 {
-		bluetooth.End("error")
+	res := input.BluetoothResult
+	if res == nil {
+		res = disableBluetooth(trace, ops.Basic)
+	}
+	if res.Code != 0 {
 		failures = append(failures, "关闭蓝牙: "+res.Out)
-	} else {
-		bluetooth.End("ok")
 	}
 	if err := ops.Check(); err != nil {
 		return err
