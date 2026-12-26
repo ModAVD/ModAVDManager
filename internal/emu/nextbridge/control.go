@@ -2,6 +2,7 @@ package nextbridge
 
 import (
 	"fmt"
+	"strings"
 
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
@@ -93,15 +94,18 @@ rmdir "$trial"
 // UnverifiedQemuError keeps the underlying start error and its code. An incomplete identity is never
 // permission to stop by PID; the user can request a normal stop by instance.
 func UnverifiedQemuError(i int, pid uint32, cause error) error {
-	message := fmt.Sprintf("无法核对实例 %d 的 QEMU（PID %d）创建时间，未自动关机", i, pid)
+	diagnostic := fmt.Sprintf("QEMU PID %d: creation time unverified", pid)
 	switch cause {
 	case nil:
 		cause = emuboot.ErrStopped
 	case emuboot.ErrStopped:
 		// The automatic stop was refused; the running guest did not shut down.
 	default:
-		message = fmt.Sprintf("无法核对实例 %d 的 QEMU（PID %d）创建时间，未自动关机：%s", i, pid, errs.As(cause).Message)
+		e := errs.WrapCause(errs.CodeOf(cause), cause, "无法确认仍在运行的是本次启动的实例 %d，未自动关机：%s", i)
+		e.Output = strings.TrimSpace(diagnostic + "\n" + e.Output)
+		// always this one: the guest may still be running, which the cause's own advice does not know
+		return e.WithAdvice(fmt.Sprintf("请确认实例 %d 仍在运行后，通过管理器正常关机，或在同一根目录运行 modavd stop %d", i, i))
 	}
-	return errs.Wrap(errs.CodeOf(cause), cause, message).
+	return errs.Wrap(errs.CodeOf(cause), cause, fmt.Sprintf("无法确认仍在运行的是本次启动的实例 %d，未自动关机", i)).WithOutput(diagnostic).
 		WithAdvice(fmt.Sprintf("请确认实例 %d 仍在运行后，通过管理器正常关机，或在同一根目录运行 modavd stop %d", i, i))
 }

@@ -94,7 +94,7 @@ func TestDataSpaceInfo(t *testing.T) {
 	}{
 		{"never read", `{}`, 256, 500 * gb, "", nil, nil},
 		{"automatic, plenty", `{` + fine256 + `}`, 256, 500 * gb, "", nil, nil},
-		{"automatic, host low", `{` + fine256 + `}`, 256, 19 * gb, DataStateHostLow, []string{"19.0 GB", "宿主盘"}, nil},
+		{"automatic, host low", `{` + fine256 + `}`, 256, 19 * gb, DataStateHostLow, []string{"19.0 GB", "电脑磁盘"}, nil},
 		{"automatic, host exactly at the line", `{` + fine256 + `}`, 256, HostLowBytes, "", nil, nil},
 		{"automatic, host unknown", `{` + fine256 + `}`, 256, -1, "", nil, nil},
 		{"manual, host low: not said", `{"dataDiskMode": "manual", "dataSpace": {"freeBytes": 32000000000, "totalBytes": 64000000000, "sizeGb": 64, "at": 1}}`,
@@ -107,9 +107,9 @@ func TestDataSpaceInfo(t *testing.T) {
 			[]string{"自动扩到 256 GB"}, nil},
 		{"manual at 512, low", `{"dataDiskMode": "manual", ` + low(512) + `}`, 512, 500 * gb, DataStateLow, []string{"已是最大"}, nil},
 		{"file system behind", `{"dataSpace": {"freeBytes": 1073741824, "totalBytes": 32212254720, "sizeGb": 256, "fsBehind": true, "at": 1}}`,
-			256, 500 * gb, DataStateLow, []string{"新建一台实例"}, nil},
+			256, 500 * gb, DataStateLow, []string{"新建实例"}, nil},
 		{"Next file system behind", "{\"engine\":\"next\",\"dataSpace\":{\"freeBytes\":1073741824,\"totalBytes\":31922909184,\"sizeGb\":32,\"fsBehind\":true}}",
-			32, 500 * gb, DataStateLow, []string{"实例状态", "数据盘扩容"}, []string{"resize2fs"}},
+			32, 500 * gb, DataStateLow, []string{"实例状态", "扩容提示"}, []string{"resize2fs"}},
 		{"low reading of another size (raised since)", `{"dataDiskMode": "manual", ` + low(48) + `}`, 96, 500 * gb, "", nil, nil},
 		{"low wins over host low", `{` + low(256) + `}`, 256, gb, DataStateLow, nil, nil},
 	}

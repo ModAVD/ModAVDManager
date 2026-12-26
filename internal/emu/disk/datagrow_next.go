@@ -185,7 +185,8 @@ func (s *Service) saveNextGrowth(i, gb int, actual int64, state, detail string, 
 		SetNextGrowth(meta, gb, actual, state, detail, guest)
 		return nil
 	}); err != nil {
-		s.log().Warnf("实例 %d 没能记录数据盘扩容状态: %v", i, err)
+		s.log().Warnf("实例 %d 的数据盘扩容状态未能保存", i)
+		s.log().Infof("%s", errs.LogText(err))
 	}
 }
 
@@ -193,7 +194,7 @@ func (s *Service) saveNextGrowth(i, gb int, actual int64, state, detail string, 
 func NextGrowthSource(in *avd.Instance, spec engine.Spec, overlay string, hdr Qcow2Header) error {
 	backingName := spec.DataDiskBacking()
 	backing := filepath.Join(in.Dir, backingName)
-	bad := errs.New(errs.Unsupported, "无法确认原数据盘的后备链，未动原盘")
+	bad := errs.New(errs.Unsupported, "无法确认原数据盘所依赖的基础磁盘，原盘未动")
 	raw, err := os.Lstat(backing)
 	if err != nil || !raw.Mode().IsRegular() || raw.Size() <= 0 || raw.Size() > hdr.VirtualSize {
 		return bad
@@ -412,10 +413,9 @@ func (s *Service) PrepareNextDataDisk(ctx context.Context, i int, spec engine.Sp
 			return errs.New(errs.Busy, "扩容期间原数据盘已变化，未继续开机")
 		}
 		s.recordNextGrowth(i, gb, hdr.VirtualSize, "pending", errs.As(err).Message)
-		s.log().Warnf("实例 %d 数据盘扩容未完成，按原容量 %s 开机: %v", i, GiB(hdr.VirtualSize), err)
-		if errs.OutputOf(err) != "" {
-			s.log().Infof("%s", errs.LogText(err))
-		}
+		warning := errs.WrapCause(errs.CodeOf(err), err, "实例 %d 数据盘扩容未完成，按原容量 %s 开机：%s", i, GiB(hdr.VirtualSize))
+		s.log().Warnf("%s", warning)
+		s.log().Infof("%s", errs.LogText(warning))
 		return nil
 	}
 	s.recordNextGrowth(i, gb, want, GuestPending, "")

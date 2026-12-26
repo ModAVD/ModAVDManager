@@ -27,6 +27,7 @@ package gameimport
 import (
 	"context"
 	"math"
+	"modavd/internal/errs"
 	"sync"
 	"time"
 
@@ -394,6 +395,7 @@ func (m *Service) recordImportSpeed(j *importJob) {
 		return true, nil
 	})
 	if err != nil {
-		m.Log.Warnf("没能记下这次导入的速度：%v", err)
+		m.Log.Warnf("本次导入速度未能保存")
+		m.Log.Infof("%s", errs.LogText(err))
 	}
 }

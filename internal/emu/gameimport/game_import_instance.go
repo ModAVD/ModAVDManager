@@ -183,7 +183,7 @@ func CheckLocalImportData(source gamesource.Source, games []ImportGame) error {
 	}
 	for _, g := range games {
 		if len(g.Data) > 0 {
-			return errs.New(errs.InvalidArgument, "本机来源整份搬，不能指定子目录")
+			return errs.New(errs.InvalidArgument, "从本机实例导入时会复制整个游戏，不能只选部分目录")
 		}
 	}
 	return nil
@@ -275,7 +275,7 @@ func (m *Service) EstimateImportGames(ctx context.Context, target int, source ga
 	apps := make([]ImportApp, len(games))
 	for k, g := range games {
 		if len(g.Data) > 0 {
-			return ImportEstimate{}, errs.New(errs.InvalidArgument, "本机来源整份搬，不能指定子目录")
+			return ImportEstimate{}, errs.New(errs.InvalidArgument, "从本机实例导入时会复制整个游戏，不能只选部分目录")
 		}
 		apps[k] = g.ImportApp
 	}
@@ -433,7 +433,7 @@ func appNames(ctx context.Context, d importDevice, pkgs []string) (map[string]st
 	var quoted []string
 	for _, pkg := range pkgs {
 		if !validPackageName(pkg) {
-			return nil, fmt.Errorf("package name: %q", pkg)
+			return nil, errs.New(errs.Internal, "源实例返回了无效的应用标识").WithOutput(fmt.Sprintf("package name: %q", pkg))
 		}
 		quoted = append(quoted, importQuote(pkg))
 	}
@@ -678,11 +678,11 @@ func dfAvailableKB(out string) (int64, error) {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	fields := strings.Fields(lines[len(lines)-1])
 	if len(fields) < 4 {
-		return 0, fmt.Errorf("df: %q", out)
+		return 0, errs.New(errs.Internal, "无法确认目标实例还有多少可用空间").WithOutput(fmt.Sprintf("df: %q", out))
 	}
 	kb, err := strconv.ParseInt(fields[3], 10, 64)
 	if err != nil || kb < 0 {
-		return 0, fmt.Errorf("df: %q", out)
+		return 0, errs.New(errs.Internal, "无法确认目标实例还有多少可用空间").WithOutput(fmt.Sprintf("df: %q", out))
 	}
 	return kb, nil
 }
@@ -743,7 +743,7 @@ func (m *Service) precheckImportDisk(ctx context.Context, in *avd.Instance, dev 
 	}
 	hostFree, err := m.diskFree(in.Dir)
 	if err != nil {
-		return errs.Wrap(errs.PrecheckFailed, err, "读不到宿主盘的剩余空间")
+		return errs.Wrap(errs.PrecheckFailed, err, "无法读取电脑磁盘的剩余空间")
 	}
 	hostFreeBytes := int64(min(hostFree, uint64(1)<<62))
 	if report != nil {

@@ -22,7 +22,7 @@ import (
 	"modavd/internal/root"
 )
 
-const NextPackageAdvice = "请重新完整解压 ModAVD 发布包，恢复 sdk\\emulator\\engine-next\\kernelsu 里的文件"
+const NextPackageAdvice = "请重新完整解压 ModAVD 发布包以恢复 KernelSU 组件"
 
 func (s Service) NextKernelSU() (kernelsu.Profile, string, error) {
 	release, _, err := kernelsu.ReadKernelRelease(filepath.Join(s.Root.RuntimeSDK(), root.NextSystemImageTarget(), "kernel-ranchu"))
@@ -52,9 +52,15 @@ func (s Service) NextRamdisk() (string, error) {
 	}
 	advice := NextPackageAdvice
 	if root.CurrentPlatform().Linux() {
-		advice = "请检查 sdk/emulator/engine-next/kernelsu 下的组件，或将 next_kernelsu 设为 off 后冷启动"
+		advice = "请检查新引擎随包的 KernelSU 组件是否齐全"
 	}
-	return "", errs.Wrap(errs.NotReady, err, "准备新引擎 KernelSU 启动镜像失败："+err.Error()).WithAdvice(advice)
+	e := errs.WrapCause(errs.NotReady, err, "未能准备新引擎的 KernelSU 启动文件：%s")
+	if e.Advice == "" {
+		e.Advice = advice
+	}
+	fallback := "或在 modavd.toml 里把 next_kernelsu 设为 off，再重新开机"
+	e.Advice += "；" + fallback
+	return "", e
 }
 
 const (
@@ -631,16 +637,15 @@ func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mod
 		daemon, err = profile.ReadVerified(dir, "ksud")
 		// A resumed start may have no launch-time check in this process.
 		if err != nil {
-			return boot, errs.New(errs.NotReady, "KernelSU 文件校验失败：ksud").WithAdvice(NextPackageAdvice)
+			return boot, errs.New(errs.NotReady, "随包的 KernelSU 组件未通过校验").WithOutput("ksud").WithAdvice(NextPackageAdvice)
 		}
 	}
 	started, err := InstallNextModule(fx.GuestIO, daemon, module, trace)
 	if err != nil {
 		if !changed && !profileUpgrade && !started && ctx.Err() == nil && bridge == nil && state.CanDeferUpgrade(rec, libs) {
-			s.Log.Warnf("实例 %d：ModAVD 模块更新暂存失败，继续使用已核验的旧模块，下次启动重试：%v", inst.Index, err)
-			if errs.OutputOf(err) != "" {
-				s.Log.Infof("%s", errs.LogText(err))
-			}
+			warning := errs.WrapCause(errs.CodeOf(err), err, "实例 %d：ModAVD 模块更新暂存失败，继续使用已核验的旧模块，下次启动重试：%s", inst.Index)
+			s.Log.Warnf("%s", warning)
+			s.Log.Infof("%s", errs.LogText(warning))
 			return boot, nil
 		}
 		return boot, err

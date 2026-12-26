@@ -360,7 +360,11 @@ func TestCheckGamesStopped(t *testing.T) {
 func TestImportDeviceDisconnect(t *testing.T) {
 	var calls [][]string
 	var logged []string
-	log := logx.New(func(_ logx.Level, msg string) { logged = append(logged, msg) })
+	var levels []logx.Level
+	log := logx.New(func(level logx.Level, msg string) {
+		levels = append(levels, level)
+		logged = append(logged, msg)
+	})
 	fail := false
 	d := importDevice{m: &Service{Log: log}, serial: "127.0.0.1:16384", fresh: true, exec: func(_ context.Context, args ...string) (string, error) {
 		calls = append(calls, args)
@@ -375,7 +379,7 @@ func TestImportDeviceDisconnect(t *testing.T) {
 	}
 	fail = true
 	d.disconnect()
-	if len(calls) != 2 || len(logged) != 1 || !strings.Contains(logged[0], "127.0.0.1:16384") || !strings.Contains(logged[0], "boom") {
+	if len(calls) != 2 || !slices.Equal(levels, []logx.Level{logx.Warn, logx.Info}) || strings.Contains(logged[0], "127.0.0.1:16384") || !strings.Contains(logged[1], "127.0.0.1:16384") || !strings.Contains(logged[1], "boom") {
 		t.Fatalf("calls=%q logged=%q", calls, logged)
 	}
 	// A device that never connected has nothing to drop.

@@ -132,7 +132,8 @@ func (s Service) KernelSULaunchArgsFor(in *avd.Instance) []string {
 	}
 	path := RamdiskPath(s.Root, i)
 	if err := s.checkKernelSUProof(in, path); err != nil {
-		s.Log.Warnf("实例 %d 的 KernelSU 启动文件已失效，改用原版 ramdisk：%v", i, err)
+		s.Log.Warnf("实例 %d 的 KernelSU 启动文件未通过校验，本次使用原版启动文件", i)
+		s.Log.Infof("%s", errs.LogText(err))
 		return nil
 	}
 	return []string{"-ramdisk", path}
@@ -200,7 +201,7 @@ func (s Service) setKernelSUCleanupState(i int, owned, metaPending bool) error {
 func (s Service) kernelSUReady(in *avd.Instance) error {
 	kernel := filepath.Join(s.KernelSUImageDir(in), "kernel-ranchu")
 	if err := s.FilesReady(s.KernelSUDir(), kernel); err != nil {
-		e := errs.Newf(errs.NotReady, "这个根目录还没有齐全的 KernelSU 组件文件（%s）：%v", s.KernelSUDir(), err).
+		e := errs.New(errs.NotReady, "KernelSU 组件缺失或未通过校验").WithOutput(fmt.Sprintf("%s: %v", s.KernelSUDir(), err)).
 			WithAdvice("先在管理器的「组件」里导入 KernelSU 组件文件，或运行 modavd components import-ksu <文件或文件夹>")
 		return errs.WithDetail(e, errs.Reason, KernelSUReasonFiles)
 	}
@@ -233,7 +234,7 @@ func (s Service) kernelSUCheck(i int, action string) (*avd.Instance, error) {
 		return nil, err
 	}
 	if !s.BridgeGuestSupported(in.Config) {
-		return nil, errs.WithDetail(errs.New(errs.Unsupported, "arm64 客体不支持 KernelSU"),
+		return nil, errs.WithDetail(errs.New(errs.Unsupported, "采用 ARM64 架构的安卓实例不支持 KernelSU"),
 			errs.Reason, KernelSUReasonUnsupported)
 	}
 	if action == "install" {
@@ -374,7 +375,7 @@ func (s Service) KernelSU(ctx context.Context, i int, action string, purge bool)
 			filepath.Join(staging, "ramdisk.img"),
 			filepath.Join(staging, "ksuinit"), filepath.Join(staging, "kernelsu.ko"), candidate,
 		); err != nil {
-			return res, errs.Wrap(errs.Internal, err, fmt.Sprintf("实例 %d 生成 KernelSU ramdisk 失败：%v", i, err))
+			return res, errs.WrapCause(errs.Internal, err, "未能为实例 %d 准备 KernelSU 启动文件：%s", i)
 		}
 		proof, err := kernelSUProofFor(staging, staging, candidate)
 		if err != nil {
@@ -484,7 +485,7 @@ func (s Service) KernelSU(ctx context.Context, i int, action string, purge bool)
 	meta := s.Root.InstanceMeta(i)
 	owned := OwnsData(meta)
 	if purge && !owned && !MetaPurgePending(meta) {
-		return res, errs.New(errs.NotReady, "没有这台实例的 KernelSU 数据归属记录，不能清理客体数据")
+		return res, errs.New(errs.NotReady, "无法确认这台实例中的 KernelSU 数据属于本管理器，不能清理")
 	}
 	if !res.RamdiskPatched && !Record(s.Root.InstanceMeta(i)) && !purge {
 		res.State = "absent"
@@ -501,7 +502,7 @@ func (s Service) KernelSU(ctx context.Context, i int, action string, purge bool)
 	}
 	for _, path := range []string{ramdisk, ramdisk + ".json"} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return res, errs.Wrap(errs.Internal, err, fmt.Sprintf("删不掉实例 %d 的 KernelSU 启动文件：%v", i, err))
+			return res, errs.Wrap(errs.Internal, err, fmt.Sprintf("无法移除实例 %d 的 KernelSU 启动文件", i)).WithOutput(err.Error())
 		}
 	}
 	res.RamdiskPatched = false
@@ -578,14 +579,14 @@ func (s Service) KernelSUInstallModules(ctx context.Context, i int, zipPaths []s
 	for _, zp := range zipPaths {
 		fi, err := os.Stat(zp)
 		if err != nil {
-			return nil, errs.Newf(errs.NotFound, "找不到模块压缩包 %s", zp)
+			return nil, errs.Newf(errs.NotFound, "找不到模块压缩包 %s", filepath.Base(zp)).WithOutput(zp)
 		}
 		if !fi.Mode().IsRegular() {
-			return nil, errs.Newf(errs.InvalidArgument, "%s 不是普通文件", zp)
+			return nil, errs.Newf(errs.InvalidArgument, "模块压缩包 %s 不是普通文件", filepath.Base(zp)).WithOutput(zp)
 		}
 		meta, err := kernelsu.InspectModuleZip(zp)
 		if err != nil {
-			return nil, errs.Newf(errs.InvalidArgument, "%s 无效：%v", filepath.Base(zp), err)
+			return nil, errs.WrapCause(errs.InvalidArgument, err, "模块压缩包 %s 无效：%s", filepath.Base(zp))
 		}
 		metas = append(metas, meta)
 	}

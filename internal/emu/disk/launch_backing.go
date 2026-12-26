@@ -26,13 +26,13 @@ func (s *Service) PrepareKeyOverlay(ctx context.Context, in *avd.Instance, spec 
 		if _, baseErr := os.Lstat(key.Base); !in.NextPlay() && errors.Is(baseErr, os.ErrNotExist) {
 			return nil // an older system image without a key disk
 		}
-		return errs.Newf(errs.PrecheckFailed, "缺少实例文件 %s", filepath.Base(key.Path))
+		return errs.New(errs.PrecheckFailed, "实例缺少开机所需的系统文件").WithOutput(key.Path)
 	}
 	if err != nil {
 		return err
 	}
 	if !file.Mode().IsRegular() {
-		return errs.Newf(errs.PrecheckFailed, "%s 不是普通文件", key.Path)
+		return errs.New(errs.PrecheckFailed, "实例的一个系统文件不是普通文件，不能开机").WithOutput(key.Path)
 	}
 	info, err := key.Info(ctx, key.Path)
 	if err != nil {
@@ -40,13 +40,13 @@ func (s *Service) PrepareKeyOverlay(ctx context.Context, in *avd.Instance, spec 
 	}
 	base, err := os.Stat(key.Base)
 	if errors.Is(err, os.ErrNotExist) {
-		return errs.Newf(errs.PrecheckFailed, "缺少后备镜像 %s", key.Base)
+		return errs.New(errs.PrecheckFailed, "缺少实例开机所需的原版系统文件").WithOutput(key.Base)
 	}
 	if err != nil {
 		return err
 	}
 	if !base.Mode().IsRegular() || info.BackingFilename == "" {
-		return errs.Newf(errs.PrecheckFailed, "%s 没有可用的后备镜像", key.Path)
+		return errs.New(errs.PrecheckFailed, "实例找不到可用的原版系统文件，不能开机").WithOutput(key.Path)
 	}
 	old := filepath.Clean(info.BackingFilename)
 	absolute := filepath.IsAbs(old)
@@ -60,7 +60,7 @@ func (s *Service) PrepareKeyOverlay(ctx context.Context, in *avd.Instance, spec 
 		// backing file. Stop before the AVD registration is rewritten.
 		if err != nil && root.CurrentPlatform().Linux() {
 			if errors.Is(err, os.ErrNotExist) {
-				return errs.Newf(errs.PrecheckFailed, "缺少后备镜像 %s", old)
+				return errs.New(errs.PrecheckFailed, "缺少实例开机所需的原版系统文件").WithOutput(old)
 			}
 			return err
 		}
@@ -81,7 +81,7 @@ func (s *Service) PrepareKeyOverlay(ctx context.Context, in *avd.Instance, spec 
 
 	// Only a matching pair of managed paths identifies the original package.
 	// Never rebind a custom disk, an existing second copy, or an external SDK.
-	bad := errs.Newf(errs.PrecheckFailed, "无法确认 %s 和 %s 来自同一整包", key.Path, key.Base)
+	bad := errs.New(errs.PrecheckFailed, "无法确认实例磁盘与原版系统镜像来自同一整包").WithOutput(key.Path + "\n" + key.Base)
 	if (!absolute && !same) || !in.NextPlay() || !s.Initialized(in.Index) ||
 		!avd.ManagedPathEqual(in.Config.Value("image.sysdir.1"), spec.ImageSysdir) ||
 		in.Config.Value("sdcard.path") != "" || !avd.ManagedPathEqual(s.Root.RuntimeSDK(), s.Root.SDK()) {
@@ -138,7 +138,7 @@ func (s *Service) PrepareKeyOverlay(ctx context.Context, in *avd.Instance, spec 
 		return err
 	}
 	if dataInfo.Format != "qcow2" || dataInfo.BackingFilenameFmt != "raw" || dataInfo.BackingFilename != spec.DataDiskBacking() {
-		return errs.Newf(errs.PrecheckFailed, "数据盘 %s 没有引用实例内的 %s", filepath.Base(data), spec.DataDiskBacking())
+		return errs.New(errs.PrecheckFailed, "无法确认数据盘正在使用这个实例自己的基础磁盘").WithOutput(data + "\n" + spec.DataDiskBacking())
 	}
 	backup, err := key.Prepare(ctx, info, !afterCreate)
 	if err != nil {
@@ -177,20 +177,20 @@ func lastBootRoot(r *root.Root, in *avd.Instance) string {
 func checkMoveFile(dir, path string) error {
 	rel, err := filepath.Rel(dir, path)
 	if err != nil || !filepath.IsLocal(rel) {
-		return errs.Newf(errs.PrecheckFailed, "%s 不在 ModAVD 根目录内", path)
+		return errs.New(errs.PrecheckFailed, "实例文件不在 ModAVD 文件夹内").WithOutput(path)
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	for i, name := range parts {
 		dir = filepath.Join(dir, name)
 		st, err := os.Lstat(dir)
 		if errors.Is(err, os.ErrNotExist) {
-			return errs.Newf(errs.PrecheckFailed, "缺少实例文件 %s", rel)
+			return errs.New(errs.PrecheckFailed, "缺少迁移实例所需的文件").WithOutput(rel)
 		}
 		if err != nil {
 			return err
 		}
 		if i+1 == len(parts) && !st.Mode().IsRegular() || i+1 < len(parts) && !st.IsDir() {
-			return errs.Newf(errs.PrecheckFailed, "%s 不是普通文件或目录", dir)
+			return errs.New(errs.PrecheckFailed, "迁移所需的实例文件或文件夹类型不符").WithOutput(dir)
 		}
 	}
 	return nil

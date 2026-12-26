@@ -55,7 +55,7 @@ func TestE12GuestGrowth(t *testing.T) {
 			d := status()
 			if d == nil || d.State != GuestLimited || d.GuestBytes != 32614907904 || d.GuestLimitBytes != d.GuestBytes ||
 				d.ActualBytes != actual || d.DeviceBytes != actual || d.TargetGB != target || !d.SkipGuestResize(after) ||
-				!strings.Contains(d.Message, "30.375 GiB") || !strings.Contains(d.Message, fmt.Sprintf("%d GiB", target)) || d.Advice == "" {
+				!strings.Contains(d.Message, "30.375 GB") || !strings.Contains(d.Message, fmt.Sprintf("%d GB", target)) || d.Advice == "" {
 				t.Fatalf("lost measured boundary: %+v", d)
 			}
 			b, err := json.Marshal(d)

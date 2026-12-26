@@ -314,7 +314,7 @@ func TestAppRootLifecycle(t *testing.T) {
 			}
 			path := instsettings.Path(in.Dir)
 			writeTestFile(t, path, "[guest]\nnext_kernelsu = \"off\"\n")
-			if _, err := m.AppRoot(ctx, i, "on"); errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "next_kernelsu") {
+			if _, err := m.AppRoot(ctx, i, "on"); errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "需要 KernelSU") {
 				t.Fatal(err)
 			}
 			writeTestFile(t, path, "[guest]\n# keep\n")
@@ -1107,7 +1107,7 @@ func TestPutAppProxyGuest(t *testing.T) {
 	g.reset()
 	g.set("sum", strings.Repeat("12", 32))
 	var notes []string
-	if st, why := m.guestStatus(ctx, six, &notes); st != nil || why != "" || len(notes) != 1 || !strings.Contains(notes[0], "不一样") {
+	if st, why := m.guestStatus(ctx, six, &notes); st != nil || why != "" || len(notes) != 1 || !strings.Contains(notes[0], "不匹配") {
 		t.Errorf("query of another daemon: %+v %q %q", st, why, notes)
 	}
 	// a guest that does not answer: no status, and why (which a guest without the daemon has none of)
@@ -1284,7 +1284,7 @@ func TestAppProxySetting(t *testing.T) {
 	// on with an address that does not answer: stored, with a warning
 	r, err = m.SetAppProxy(ctx, i, appproxy.Change{Enabled: ptr(true), Server: str("http://" + dead)})
 	if err != nil || r.Server != "http://10.0.2.2:"+strings.Split(dead, ":")[1] ||
-		!slices.ContainsFunc(r.Notes, func(n string) bool { return strings.Contains(n, "会断网") }) {
+		!slices.ContainsFunc(r.Notes, func(n string) bool { return strings.Contains(n, "可能无法联网") }) {
 		t.Fatalf("dead proxy: %+v %v", r, err)
 	}
 
@@ -1458,7 +1458,7 @@ func TestInstallAPKNotRunning(t *testing.T) {
 	}
 	asked := qemuScanRecorder(t)
 	_, err := m.InstallAPK(context.Background(), i, apk)
-	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "没有开机，请先开机再安装 APK") {
+	if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "尚未开机完成，不能安装应用") {
 		t.Fatalf("install: %v", err)
 	}
 	if len(*asked) != 1 || !slices.Equal((*asked)[0], []int{i}) {
@@ -1500,7 +1500,7 @@ func TestInstallAPKGuestLockBusy(t *testing.T) {
 	asked := qemuScanRecorder(t)
 	started := time.Now()
 	_, err = m.InstallAPK(context.Background(), i, apk)
-	if errs.CodeOf(err) != errs.Busy || !strings.HasPrefix(err.Error(), fmt.Sprintf("实例 %d 正在挂驱动补丁，稍后再装", i)) {
+	if errs.CodeOf(err) != errs.Busy || !strings.HasPrefix(err.Error(), fmt.Sprintf("实例 %d 正在更新系统组件，暂不能安装应用", i)) {
 		t.Fatalf("install: %v (%s)", err, errs.CodeOf(err))
 	}
 	wantErrorDetails(t, err, map[string]string{errs.Reason: "locked", errs.Lock: "guest"})
@@ -2260,7 +2260,7 @@ func TestGLES32FailureStopsAgain(t *testing.T) {
 		if err == nil || res == nil || !res.Stopped || !slices.Equal(h.calls, c.want) {
 			t.Errorf("%s: %+v %v, calls %v want %v", c.name, res, err, h.calls, c.want)
 		}
-		if c.name == "check disagrees" && (err == nil || !strings.Contains(err.Error(), "196609")) {
+		if c.name == "check disagrees" && (err == nil || !strings.Contains(errs.OutputOf(err), "196609")) {
 			t.Errorf("%s: the error does not name the version: %v", c.name, err)
 		}
 	}
@@ -4083,7 +4083,7 @@ func TestPlayStoreRefused(t *testing.T) {
 	for _, call := range both {
 		err := call()
 		if errs.CodeOf(err) != errs.NotReady || reason(err) != PlayStoreReasonFiles ||
-			!strings.Contains(errs.As(err).Advice, "components import-playstore") {
+			!strings.Contains(errs.As(err).Advice, "导入 Google Play 商店组件") {
 			t.Errorf("without the files: %v %v", err, errs.DetailsOf(err))
 		}
 	}
@@ -4119,7 +4119,7 @@ func TestPlayStoreRefused(t *testing.T) {
 	ps.ready = yes()
 	ps.results = map[string][]string{"install": {playStoreNotWritable}}
 	if _, err := m.PlayStore(ctx, i, "install"); errs.CodeOf(err) != errs.NotReady || reason(err) != PlayStoreReasonNoBridge ||
-		!strings.Contains(errs.As(err).Advice, "bridge") {
+		!strings.Contains(errs.As(err).Advice, "安装执行桥") {
 		t.Errorf("not writable: %v", err)
 	}
 	ps.results = map[string][]string{"install": {"bad-file"}}
@@ -4181,7 +4181,7 @@ func TestPlayStoreInstallFailed(t *testing.T) {
 
 	ps.results = map[string][]string{"install": {playStoreFailure}}
 	res, err := m.PlayStore(ctx, i, "install")
-	if errs.CodeOf(err) != errs.LaunchFailed || !strings.Contains(errs.As(err).Advice, "已经撤回") || res == nil || !res.Stopped || res.State != "" {
+	if errs.CodeOf(err) != errs.LaunchFailed || !strings.Contains(err.Error(), "已撤回") || res == nil || !res.Stopped || res.State != "" {
 		t.Fatalf("taken back: %+v %v", res, err)
 	}
 	if want := []string{"ready", "start", "script install", "stop"}; !slices.Equal(ps.calls, want) {
@@ -4203,7 +4203,7 @@ func TestPlayStoreInstallFailed(t *testing.T) {
 		if err == nil || res.State != playStorePartial || !res.Stopped {
 			t.Fatalf("%s: %+v %v", word, res, err)
 		}
-		if word == playStorePartial && !strings.Contains(errs.As(err).Advice, "playstore "+strconv.Itoa(i)+" uninstall") {
+		if word == playStorePartial && !strings.Contains(errs.As(err).Advice, "卸载实例中的 Google Play 商店组件") {
 			t.Errorf("partial's advice: %v", err)
 		}
 		if on, partial := playStoreRecorded(t, m, i); on || !partial || !m.playStoreWanted(i) {
@@ -4243,7 +4243,7 @@ func TestPlayStoreInstallFailed(t *testing.T) {
 	ps.running, ps.calls = true, nil
 	ps.lines = map[string][]string{"install": {"took back /product/a", playStoreUndoneAtBoot, "install failed: the store is partial after copying"}}
 	res, err = m.PlayStore(ctx, i, "install")
-	if err == nil || !strings.Contains(err.Error(), "install failed: the store is partial after copying") || res.Stopped ||
+	if err == nil || !strings.Contains(errs.OutputOf(err), "install failed: the store is partial after copying") || res.Stopped ||
 		len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "关机再开机") {
 		t.Errorf("running: %+v %v", res, err)
 	}
@@ -4310,10 +4310,10 @@ func TestPlayStoreGSFID(t *testing.T) {
 	}
 	for _, c := range []struct {
 		word, line, says string
-	}{{playStoreOK, "decimal 12a", "不是数字：12a"}, {"failed", "sqlite3: not found", "sqlite3: not found"}} {
+	}{{playStoreOK, "decimal 12a", "12a"}, {"failed", "sqlite3: not found", "sqlite3: not found"}} {
 		ps.results = map[string][]string{"gsfid": {c.word}}
 		ps.lines = map[string][]string{"gsfid": {c.line}}
-		if _, err := m.PlayStoreGSFID(ctx, i); errs.CodeOf(err) != errs.LaunchFailed || !strings.Contains(err.Error(), c.says) {
+		if _, err := m.PlayStoreGSFID(ctx, i); errs.CodeOf(err) != errs.LaunchFailed || strings.Contains(err.Error(), c.says) || !strings.Contains(errs.OutputOf(err), c.says) {
 			t.Errorf("%s %q: %v", c.word, c.line, err)
 		}
 	}

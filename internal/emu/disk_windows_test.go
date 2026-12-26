@@ -493,7 +493,7 @@ func TestE12HostGrowth(t *testing.T) {
 						t.Fatalf("pending grow status: %+v", state)
 					}
 					if fault == "internal" && !strings.Contains(state.Advice, "内部快照") ||
-						fault == "space" && !strings.Contains(state.Advice, "宿主空间") {
+						fault == "space" && !strings.Contains(state.Advice, "扩容需要电脑上约") {
 						t.Fatalf("wrong pending reason: %s", state.Advice)
 					}
 				}
@@ -2032,7 +2032,7 @@ func TestDiskTrimEngines(t *testing.T) {
 					t.Fatalf("early trim: %v %d %d", err, probes, trims)
 				}
 			case "noDiscard", "failedProbe":
-				if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "/data") || probes != 1 || trims != 0 {
+				if errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), "数据盘支持空间回收") || probes != 1 || trims != 0 {
 					t.Fatalf("discard gate: %v %d %d", err, probes, trims)
 				}
 				m.autoTrim(t.Context(), i, setupLaunched)
@@ -2331,13 +2331,13 @@ func TestDiskCompactLinkedOverlay(t *testing.T) {
 					}
 				}
 				linkTarget := target
-				want := "硬链接"
+				want := "个名称"
 				if strings.HasPrefix(kind, "hardlink") {
 					if err := os.Link(target, overlay); err != nil {
 						t.Fatal(err)
 					}
 				} else {
-					want = "重解析点"
+					want = "链接或重定向"
 					if kind == "dangling symlink" {
 						linkTarget = filepath.Join(r.Dir, "missing.qcow2")
 					}
@@ -2369,7 +2369,7 @@ func TestDiskCompactLinkedOverlay(t *testing.T) {
 				entries := compactLinkTree(t, r.Dir)
 				res, err := New(r, nil).DiskCompact(context.Background(), 2)
 				if res != nil || errs.CodeOf(err) != errs.Unsupported || !strings.Contains(err.Error(), want) ||
-					!strings.Contains(err.Error(), overlay) || errs.As(err).Advice == "" {
+					strings.Contains(err.Error(), overlay) || !strings.Contains(errs.OutputOf(err), overlay) || errs.As(err).Advice == "" {
 					t.Fatalf("DiskCompact = %+v, %v; want unsupported %s with path and advice", res, err, want)
 				}
 				t.Logf("refused before compact: %v", err)
@@ -2445,7 +2445,7 @@ func TestCompactOverlayLinkMetadata(t *testing.T) {
 		// Not all Windows reparse tags are reported as ModeSymlink by Go.
 		// Supply the raw attribute while retaining an ordinary file's Mode.
 		if err := checkCompactOverlayLinks(path, compactReparseInfo{st}); errs.CodeOf(err) != errs.Unsupported ||
-			!strings.Contains(err.Error(), "重解析点") {
+			!strings.Contains(err.Error(), "链接或重定向") {
 			t.Fatalf("non-symlink reparse attribute not refused: %v", err)
 		}
 	})
@@ -2455,7 +2455,7 @@ func TestCompactOverlayLinkMetadata(t *testing.T) {
 		}
 		// A stale Lstat must not allow compact to proceed if the handle query fails.
 		if err := checkCompactOverlayLinks(path, st); errs.CodeOf(err) != errs.Internal ||
-			!strings.Contains(err.Error(), path) {
+			!strings.Contains(errs.OutputOf(err), path) {
 			t.Fatalf("metadata failure not reported: %v", err)
 		}
 	})
@@ -2626,8 +2626,8 @@ func TestDiskInfoNextEngine(t *testing.T) {
 func TestDiskInfoNextEngineOwnFiles(t *testing.T) {
 	m, i, _ := nextDiskManager(t)
 	_, err := m.DiskInfo(context.Background(), i)
-	if errs.CodeOf(err) != errs.NotFound || !strings.Contains(err.Error(), "userdata.img.qcow2") ||
-		strings.Contains(err.Error(), "userdata-qemu.img.qcow2") {
+	if errs.CodeOf(err) != errs.NotFound || !strings.Contains(errs.OutputOf(err), "userdata.img.qcow2") ||
+		strings.Contains(errs.LogText(err), "userdata-qemu.img.qcow2") {
 		t.Fatalf("err = %v, want not found for userdata.img.qcow2", err)
 	}
 }
@@ -3957,7 +3957,7 @@ func TestNextKeyDiskMove(t *testing.T) {
 			if (err == nil) != success {
 				t.Fatalf("prepared=%t, err=%v", success, err)
 			}
-			if strings.Contains(mode, "missing data") && !strings.Contains(err.Error(), filepath.Base(dataBase)) {
+			if strings.Contains(mode, "missing data") && (strings.Contains(err.Error(), filepath.Base(dataBase)) || !strings.Contains(errs.LogText(err), filepath.Base(dataBase))) {
 				t.Fatalf("missing data file not identified: %v", err)
 			}
 			if fileHash(t, ini) != iniBefore || fileHash(t, data) != dataBefore {

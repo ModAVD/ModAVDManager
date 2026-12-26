@@ -8,6 +8,7 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/engine"
+	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
@@ -112,9 +113,19 @@ func (s *Service) ApplyAutoDisk(i int) {
 	raised, err := avd.GrowAutomaticDataDisk(s.Root, i)
 	if err != nil {
 		if in.Engine == engine.Next {
-			s.log().Warnf("实例 %d 数据盘自动扩盘已跳过（%d GB → %d GB）: %v；请先核对当前磁盘模式和配置能否读取", i, current, to, err)
+			warning := errs.WrapCause(errs.CodeOf(err), err, "实例 %d 数据盘自动扩盘已跳过（%d GB → %d GB）：%s", i, current, to)
+			if warning.Advice == "" {
+				warning.Advice = "请先核对当前磁盘模式和配置能否读取"
+			}
+			s.log().Warnf("%s", warning)
+			s.log().Infof("%s", errs.LogText(warning))
 		} else {
-			s.log().Warnf("实例 %d 数据盘没能改成自动扩盘（%d GB → %d GB）: %v；可以手动 modavd set %d --data-gb auto", i, current, to, err, i)
+			warning := errs.WrapCause(errs.CodeOf(err), err, "实例 %d 数据盘没能改成自动扩盘（%d GB → %d GB）：%s", i, current, to)
+			if warning.Advice == "" {
+				warning.Advice = fmt.Sprintf("可以手动运行 modavd set %d --data-gb auto", i)
+			}
+			s.log().Warnf("%s", warning)
+			s.log().Infof("%s", errs.LogText(warning))
 		}
 		return
 	}
@@ -209,9 +220,9 @@ func DataSpaceInfo(i int, meta *jsonord.Obj, current int, hostFree int64) DataSp
 		kind, _ := engine.Of(meta)
 		switch {
 		case space.FSBehind && kind == engine.Next:
-			d.Advice = "数据盘的文件系统没有扩满，请查看实例状态中的数据盘扩容提示"
+			d.Advice = "安卓内可用的容量尚未达到设置值，请查看实例状态里的扩容提示"
 		case space.FSBehind:
-			d.Advice = "这台的数据盘是 0.36 之前按 16 GB 及以下建的，文件系统扩不过去；要更大只能新建一台实例再搬游戏"
+			d.Advice = "这个数据盘由 0.36 以前的版本按 16 GB 或更小容量创建，无法继续扩容；需要更大容量时请新建实例并迁移游戏"
 		case current >= avd.MaxDataPartitionGB:
 			d.Advice = "已是最大的数据盘，清理不用的游戏或数据"
 		case auto && current >= avd.AutoDataPartitionGB:
@@ -224,8 +235,8 @@ func DataSpaceInfo(i int, meta *jsonord.Obj, current int, hostFree int64) DataSp
 		}
 	case auto && hostFree >= 0 && hostFree < HostLowBytes:
 		d.State = DataStateHostLow
-		d.Message = fmt.Sprintf("宿主盘只剩 %s：自动扩盘的数据盘随写入增长，宿主盘满了游戏会写不进去", GiB(hostFree))
-		d.Advice = "腾出宿主盘的空间"
+		d.Message = fmt.Sprintf("存放实例的电脑磁盘只剩 %s，写满后游戏将无法继续保存数据", GiB(hostFree))
+		d.Advice = "请清理这个磁盘上不需要的文件"
 	}
 	return d
 }

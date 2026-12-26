@@ -38,24 +38,24 @@ func (s BackingService) Prepare(ctx context.Context, in *avd.Instance) error {
 		return err
 	}
 	if !marker.Mode().IsRegular() {
-		return errs.Newf(errs.PrecheckFailed, "实例 %s 的执行桥开机标记不是普通文件", in.Dir)
+		return errs.New(errs.PrecheckFailed, "实例的开机记录无效，不能开机").WithOutput(in.Dir)
 	}
 	if st, err := os.Lstat(in.Dir); err != nil || !st.IsDir() {
-		return errs.Newf(errs.PrecheckFailed, "无法确认执行桥覆盖层的实例目录 %s", in.Dir)
+		return errs.New(errs.PrecheckFailed, "无法确认实例的系统文件位置，不能开机").WithOutput(in.Dir)
 	}
 	proofPath := filepath.Join(in.Dir, BackingFile)
 	proofs := map[string]Proof{}
 	record, err := os.Lstat(proofPath)
 	if err == nil {
 		if !record.Mode().IsRegular() || record.Size() > 1<<20 {
-			return errs.Newf(errs.PrecheckFailed, "执行桥后备镜像记录 %s 无效，请从该实例的备份恢复", proofPath)
+			return errs.New(errs.PrecheckFailed, "实例的系统文件记录无效，不能开机").WithOutput(proofPath).WithAdvice("请从这台实例自己的备份恢复")
 		}
 		data, err := os.ReadFile(proofPath)
 		if err != nil {
 			return err
 		}
 		if err = json.Unmarshal(data, &proofs); err != nil || proofs == nil {
-			return errs.Newf(errs.PrecheckFailed, "执行桥后备镜像记录 %s 损坏，请从该实例的备份恢复", proofPath)
+			return errs.New(errs.PrecheckFailed, "实例的系统文件记录损坏，不能开机").WithOutput(proofPath).WithAdvice("请从这台实例自己的备份恢复")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -84,7 +84,7 @@ func (s BackingService) Prepare(ctx context.Context, in *avd.Instance) error {
 		base, err := host.OpenStableRead(path)
 		if err != nil {
 			if disk.VirtualSize == 0 && errors.Is(err, os.ErrNotExist) {
-				return errs.Newf(errs.NotReady, "首次可写开机缺少系统镜像 %s", path).WithAdvice("请先补全系统镜像组件")
+				return errs.New(errs.NotReady, "缺少实例开机所需的原版系统文件").WithOutput(path).WithAdvice("请先补全系统镜像组件")
 			}
 			return backingError(disk.Overlay, disk.Old, disk.Target, err.Error())
 		}
@@ -138,11 +138,13 @@ func (s BackingService) Inspect(ctx context.Context, overlay, target string, sta
 		return nil, err
 	}
 	if !st.Mode().IsRegular() {
-		return nil, errs.Newf(errs.PrecheckFailed, "执行桥覆盖层 %s 不是普通文件，请检查实例目录", overlay)
+		return nil, errs.New(errs.PrecheckFailed, "实例的系统文件格式不受支持，不能开机").WithOutput(overlay)
 	}
 	info, err := s.QemuImgInfo(ctx, overlay)
 	if err != nil {
-		return nil, errs.Wrap(errs.CodeOf(err), err, fmt.Sprintf("读取覆盖层 %s 失败：%v", overlay, err))
+		e := errs.WrapCause(errs.CodeOf(err), err, "无法读取实例的系统文件，不能开机：%s")
+		e.Output = strings.TrimSpace(overlay + "\n" + e.Output)
+		return nil, e
 	}
 	if info.BackingFilename == "" { // self-contained
 		return nil, nil

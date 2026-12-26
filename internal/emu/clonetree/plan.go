@@ -108,7 +108,7 @@ func insideDir(dir, path string) bool {
 func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir string) (files []File, need int64, err error) {
 	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
-			return errs.Wrap(errs.Internal, werr, "读不了实例目录: "+werr.Error())
+			return errs.Wrap(errs.Internal, werr, "无法读取原实例的文件夹").WithOutput(werr.Error())
 		}
 		if path == src {
 			return nil
@@ -128,10 +128,10 @@ func (m Copier) Plan(ctx context.Context, src string, spec engine.Spec, imageDir
 		// file (a link to a directory, a device) is not something an instance has
 		fi, err := os.Stat(path)
 		if err != nil {
-			return errs.Wrap(errs.Internal, err, "读不了 "+path+": "+err.Error())
+			return errs.Wrap(errs.Internal, err, "无法读取原实例文件").WithOutput(path + ": " + err.Error())
 		}
 		if !fi.Mode().IsRegular() {
-			return errs.Newf(errs.Unsupported, "实例目录里有不是普通文件的 %s，不能复制", path)
+			return errs.New(errs.Unsupported, "实例文件夹里有不支持复制的文件").WithOutput(path)
 		}
 		f := File{rel: rel, size: fi.Size()}
 		f.alloc = Occupied(path, f.size)
@@ -167,7 +167,7 @@ func (m Copier) cloneBacking(ctx context.Context, src string, f *File) error {
 		return err
 	}
 	if len(info.Snapshots) > 0 {
-		return errs.Newf(errs.Unsupported, "%s 里有 %d 个内部快照，不能复制", path, len(info.Snapshots)).
+		return errs.Newf(errs.Unsupported, "实例磁盘内有 %d 个快照，不能复制", len(info.Snapshots)).WithOutput(path).
 			WithAdvice("先删掉快照再复制")
 	}
 	b := info.BackingFilename
@@ -181,7 +181,7 @@ func (m Copier) cloneBacking(ctx context.Context, src string, f *File) error {
 	} else if insideDir(src, filepath.Clean(b)) {
 		rel, err := filepath.Rel(filepath.Dir(path), filepath.Clean(b))
 		if err != nil {
-			return errs.Wrap(errs.Internal, err, "算不出 "+b+" 的相对路径")
+			return errs.Wrap(errs.Internal, err, "无法确定副本所需的磁盘文件位置").WithOutput(b + ": " + err.Error())
 		}
 		f.rebase, f.rebaseFmt = rel, info.BackingFilenameFmt
 		return nil
@@ -214,8 +214,8 @@ func (m Copier) cloneSharedBacking(ctx context.Context, src string, f *File, ima
 	want := filepath.Join(imageDir, strings.TrimSuffix(filepath.Base(f.rel), filepath.Ext(f.rel)))
 	b := info.BackingFilename
 	if b == "" {
-		return errs.Newf(errs.PrecheckFailed, "%s 没有后备镜像，复制出来的副本开不了机", path).
-			WithAdvice("先补全系统镜像组件，再开机一次让覆盖层接上后备镜像")
+		return errs.New(errs.PrecheckFailed, "原实例的磁盘没有引用基础镜像，副本无法开机").WithOutput(path).
+			WithAdvice("请先补全系统镜像组件，再启动原实例一次")
 	}
 	if !filepath.IsAbs(b) {
 		b = filepath.Join(filepath.Dir(path), b)
@@ -232,11 +232,11 @@ func (m Copier) cloneSharedBacking(ctx context.Context, src string, f *File, ima
 		}
 	}
 	if !same {
-		return errs.Newf(errs.PrecheckFailed, "%s 的后备镜像是 %s，不是这台实例镜像目录里的 %s，不能复制", path, b, want).
-			WithAdvice("这个覆盖层要保留指向系统镜像的后备，拍平后副本开不了机")
+		return errs.New(errs.PrecheckFailed, "原实例磁盘引用的系统镜像与这台实例不符，不能复制").WithOutput(fmt.Sprintf("%s: %s; expected %s", path, b, want)).
+			WithAdvice("请恢复原实例配套的系统镜像再复制")
 	}
 	if fi, err := os.Stat(want); err != nil || !fi.Mode().IsRegular() {
-		return errs.Newf(errs.PrecheckFailed, "%s 的后备镜像 %s 不存在，不能复制", path, want).
+		return errs.New(errs.PrecheckFailed, "缺少原实例磁盘依赖的系统镜像，不能复制").WithOutput(path + ": " + want).
 			WithAdvice("先补全系统镜像组件")
 	}
 	return nil

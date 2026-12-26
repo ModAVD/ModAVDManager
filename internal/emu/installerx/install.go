@@ -81,7 +81,7 @@ func (s Service) Install(ctx context.Context, i int) (_ bool, retErr error) {
 
 	_, bootID, _ := s.GuestBoot(ctx, i)
 	if !contract.IsBootID(bootID) {
-		return false, errors.New("读不到客体开机编号，无法安全部署应用安装器")
+		return false, errors.New("无法确认实例本次开机状态，未安装应用安装器")
 	}
 	if err := s.Begin(i, bootID); err != nil {
 		return false, err
@@ -105,7 +105,7 @@ func (s Service) FinishAttempt(i int, res adb.Result, check func() adb.Result) (
 		safe = installed || probe.Code == 0 && checked == "safe"
 	}
 	if !safe {
-		return false, fmt.Errorf("%w: %s", ErrUnsafe, resultDetail(res))
+		return false, errs.Wrap(errs.CodeOf(ErrUnsafe), ErrUnsafe, "应用安装器状态未通过核验，需先恢复").WithOutput(resultDetail(res))
 	}
 	if err := s.Finish(i, true); err != nil {
 		return false, err
@@ -116,7 +116,7 @@ func (s Service) FinishAttempt(i int, res adb.Result, check func() adb.Result) (
 	case res.Code == 0 && got == "unchanged":
 		return false, nil
 	default:
-		return false, fmt.Errorf("%s（%s）", contract.OrText(got, "failed"), resultDetail(res))
+		return false, errs.New(errs.Internal, "应用安装器未能完成安装，没能识别原因").WithOutput(resultDetail(res))
 	}
 }
 

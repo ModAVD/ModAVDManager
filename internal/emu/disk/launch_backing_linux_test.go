@@ -105,7 +105,7 @@ func TestLinuxNextKeyDiskCaseOnlyMove(t *testing.T) {
 	}
 	s := &disk.Service{Root: r, Initialized: func(i int) bool { return boot.Initialized(r, i) }}
 	check := func() error { return s.PrepareKeyOverlay(t.Context(), in, spec, key, false) }
-	if err := check(); errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(err.Error(), previous) {
+	if err := check(); errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(errs.OutputOf(err), previous) {
 		t.Fatalf("missing original backing path must stop launch and name the missing file: %v", err)
 	}
 	// Equal bytes in another installation do not prove file identity.
@@ -126,7 +126,7 @@ func TestLinuxNextKeyDiskCaseOnlyMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := check(); errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(err.Error(), "EncryptionKey.img") {
+	if err := check(); errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(errs.OutputOf(err), "EncryptionKey.img") {
 		t.Fatalf("accepted a relative backing with incorrect case: %v", err)
 	}
 	for p, want := range before {

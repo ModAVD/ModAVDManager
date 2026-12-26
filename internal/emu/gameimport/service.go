@@ -164,7 +164,7 @@ func (s *Service) lockGuestForInstall(ctx context.Context, i int) (*host.FileLoc
 		return nil, err
 	}
 	if !ok {
-		return nil, errs.Newf(errs.Busy, "实例 %d 正在挂驱动补丁，稍后再装", i)
+		return nil, errs.Newf(errs.Busy, "实例 %d 正在更新系统组件，暂不能安装应用", i)
 	}
 	return l, nil
 }
@@ -181,12 +181,11 @@ func (s *Service) readInstanceEngine(i int, action string) (engine.Kind, error) 
 	if !known {
 		if kind == engine.Unknown {
 			return "", errs.Newf(errs.Unsupported,
-				"实例 %d 的引擎不明：%s 里 instances.%d.engine 不是可识别的引擎名（只认识 classic 和 next）",
-				i, root.MetadataFile, i).
-				WithAdvice("把 engine 改成 classic 或 next，或者删掉这个键")
+				"无法确认实例 %d 的引擎类型", i).WithOutput(fmt.Sprintf("%s: instances.%d.engine", root.MetadataFile, i)).
+				WithAdvice("请从这台实例的备份恢复设置")
 		}
 		return "", errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q（这一版只认识 classic 和 next）", i, kind).
-			WithAdvice("升级 ModAVD，或者把 engine 改成 classic 或 next")
+			WithAdvice("请更新 ModAVD 后重试")
 	}
 	return kind, nil
 }
@@ -200,7 +199,7 @@ func (s *Service) requireBootableEngine(in *avd.Instance) error {
 		return errs.Newf(errs.Unsupported, "实例 %d 用的是未知引擎 %q（这一版只认识 classic 和 next）", in.Index, in.Engine)
 	}
 	if !hostOK {
-		return errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
+		return errs.Newf(errs.Unsupported, "当前系统不支持%s，不能在这里导入", spec.Name)
 	}
 	if in.LegacyNext() {
 		return errs.Newf(errs.Unsupported, "实例 %d 是用 0.51 预览版新引擎创建的，当前版本不再支持这个 Android 17 Google APIs 镜像", in.Index).

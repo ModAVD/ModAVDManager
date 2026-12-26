@@ -92,8 +92,8 @@ func TestMovedInstanceMessages(t *testing.T) {
 	for _, tc := range []struct{ level, in, want string }{
 		{"信息", "实例 1 已核对并修正密钥盘的后备路径，原盘副本保存在 " + backup,
 			"Verified and repaired the key disk backing path for instance 1. The original disk was backed up to " + backup},
-		{"警告", "实例 1 没能预先改用相对磁盘路径：密钥盘副本的后备路径验证失败",
-			"Could not set a relative disk path for instance 1: Could not verify the backing path of the key disk copy."},
+		{"警告", "实例 1 没能预先改用相对磁盘路径：实例的系统文件副本未通过校验，未替换原文件",
+			"Could not set a relative disk path for instance 1: The copied system files did not pass verification; the original files were not replaced"},
 		{"信息", "根目录已移动，实例 1 的登记路径已更新为 " + dir,
 			"The root folder moved. Updated the registered path of instance 1 to " + dir},
 	} {

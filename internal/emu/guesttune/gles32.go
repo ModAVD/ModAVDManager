@@ -210,15 +210,12 @@ func (s *GLES32Service) runScript(ctx context.Context, i int, action string) (GL
 }
 
 func failedErr(i int, action string, run GLES32ScriptRun) error {
-	msg := fmt.Sprintf("实例 %d 的 GLES 3.2 开关没做成（%s %s）", i, action, run.Result)
-	if len(run.Lines) > 0 {
-		msg += "：" + run.Lines[len(run.Lines)-1]
-	}
+	output := action + ": " + run.Result + "\n" + strings.Join(run.Lines, "\n")
 	if run.Result == ResultNotWriting {
-		e := errs.New(errs.NotReady, msg).WithAdvice(fmt.Sprintf("实例的系统镜像不可写：先运行 modavd bridge %d install，再试一次", i))
+		e := errs.Newf(errs.NotReady, "实例 %d 的系统文件不可修改，不能应用 GLES 3.2 设置", i).WithOutput(output).WithAdvice("请先给这个实例安装执行桥")
 		return errs.WithDetail(e, errs.Reason, GLES32ReasonNoBridge)
 	}
-	return errs.New(errs.LaunchFailed, msg)
+	return errs.Newf(errs.LaunchFailed, "实例 %d 未能完成 GLES 3.2 操作，没能识别原因", i).WithOutput(output)
 }
 
 func (s *GLES32Service) status(ctx context.Context, i int, res *GLES32Result) error {
@@ -349,8 +346,8 @@ func (s *GLES32Service) Run(ctx context.Context, i int, action string) (*GLES32R
 		return fail(err)
 	}
 	if res.State != want {
-		return fail(errs.Newf(errs.LaunchFailed, "实例 %d 冷启动后 ro.opengles.version 是「%s」（%s），和「%s」对不上", i, res.Prop, res.State, action).
-			WithAdvice(fmt.Sprintf("运行 modavd gles32 %d status 再看一次；还不对就把这条 %s 的输出发给维护者", i, action)))
+		return fail(errs.Newf(errs.LaunchFailed, "实例 %d 重启后 GLES 3.2 设置未达到预期", i).WithOutput(fmt.Sprintf("ro.opengles.version=%s; state=%s; requested=%s", res.Prop, res.State, action)).
+			WithAdvice("请重新检查实例的 GLES 3.2 状态"))
 	}
 	if s.PlayStoreWanted(i) {
 		res.Notes = append(res.Notes, GLES32PlayStoreNote)

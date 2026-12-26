@@ -309,7 +309,7 @@ func TestB6HeadlessTrialNeedsProcessIdentity(t *testing.T) {
 		if !errors.Is(err, errBootStopped) || result == nil || result.Stopped {
 			t.Fatal("unidentified boot treated as our own", err)
 		}
-		if q.PID != 0 && (!strings.Contains(err.Error(), fmt.Sprintf("PID %d", q.PID)) ||
+		if q.PID != 0 && (!strings.Contains(errs.OutputOf(err), fmt.Sprintf("PID %d", q.PID)) ||
 			!strings.Contains(err.Error(), fmt.Sprintf("modavd stop %d", i))) {
 			t.Fatal("missing PID and normal-shutdown instructions", err)
 		}
@@ -652,7 +652,7 @@ func TestB6NestedNextTrialFailureCleanup(t *testing.T) {
 				t.Fatalf("unsafe or missing cleanup: stopped=%+v current=%+v", stops, current)
 			}
 			msg := err.Error()
-			hasAdvice := strings.Contains(msg, fmt.Sprintf("PID %d", current.PID)) &&
+			hasAdvice := strings.Contains(errs.OutputOf(err), fmt.Sprintf("PID %d", current.PID)) &&
 				strings.Contains(msg, fmt.Sprintf("modavd stop %d", i))
 			if want := tc.firstMissing || tc.missing || tc.launchedUnknown; hasAdvice != want {
 				t.Fatalf("manual stop advice present = %t, want %t: %v", hasAdvice, want, err)
@@ -3325,7 +3325,7 @@ func TestCompactBudgetControlledTimeout(t *testing.T) {
 			if errs.CodeOf(err) != errs.Timeout || time.Since(start) > 5*time.Second {
 				t.Fatalf("timeout: %v", err)
 			}
-			if !strings.Contains(err.Error(), "3 秒没跑完") {
+			if !strings.Contains(err.Error(), "3 秒内未完成") {
 				t.Fatalf("timeout budget is unreadable: %v", err)
 			}
 			if b, _ := os.ReadFile(path + ".ready"); string(b) != stage {
@@ -3535,12 +3535,12 @@ func TestNextCompact(t *testing.T) {
 	}{
 		{"success", ""}, {"skip", ""},
 		{"running", "未关闭"}, {"busy", "正在启动"}, {"exfat", "NTFS"},
-		{"hardlink", "硬链接"}, {"symlink", "重解析点"},
-		{"noBacking", "没有 backing"}, {"noFormat", "读不到数据盘 backing"},
+		{"hardlink", "个名称"}, {"symlink", "链接或重定向"},
+		{"noBacking", "未引用基础磁盘"}, {"noFormat", "无法确定基础磁盘的格式"},
 		{"missing", "正确的基础磁盘，不能整理"}, {"wrongPath", "正确的基础磁盘，不能整理"}, {"wrongFormat", "正确的基础磁盘，不能整理"},
-		{"internal", "内部快照"}, {"memory", "内存快照"}, {"space", "可用空间"},
-		{"damaged", "先修复"}, {"sourceErrors", "先修复"}, {"exit2", "退出码 2"},
-		{"convert", "数据盘副本未能创建完成"}, {"corrupt", "放弃替换"}, {"checkErrors", "放弃替换"}, {"exit3", "退出码 3"},
+		{"internal", "内部快照"}, {"memory", "内存快照"}, {"space", "请再腾出"},
+		{"damaged", "先修复"}, {"sourceErrors", "先修复"}, {"exit2", "没有通过检查"},
+		{"convert", "数据盘副本未能创建完成"}, {"corrupt", "放弃替换"}, {"checkErrors", "放弃替换"}, {"exit3", "副本未通过检查"},
 		{"chainError", "无法检查数据盘副本"}, {"shortChain", wrongBase}, {"longChain", wrongBase}, {"badJSON", wrongBase}, {"absolute", wrongBase},
 		{"layer", wrongBase}, {"declared", wrongBase}, {"resolved", wrongBase},
 		{"different", "内容对不上"}, {"compareError", "无法核对原盘与副本的内容"},
@@ -3618,6 +3618,9 @@ func TestNextCompact(t *testing.T) {
 				}
 				if err == nil || res != nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("want %q, got %+v %v", tc.want, res, err)
+				}
+				if code := map[string]string{"exit2": "退出码 2", "exit3": "退出码 3"}[tc.name]; code != "" && !strings.Contains(errs.OutputOf(err), code) {
+					t.Fatalf("missing diagnostic %q: %s", code, errs.OutputOf(err))
 				}
 				if cmd := map[string]string{"convert": "convert", "chainError": "info", "compareError": "compare"}[tc.name]; cmd != "" {
 					if strings.Contains(err.Error(), "qemu-img") || !strings.Contains(errs.OutputOf(err), "qemu-img "+cmd) {

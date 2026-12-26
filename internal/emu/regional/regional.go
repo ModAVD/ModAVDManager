@@ -97,7 +97,7 @@ func ParseGuest(out string) (*Guest, string) {
 	}
 	language, ok := values["language"]
 	if _, hasZone := values["time_zone"]; !ok || !hasZone {
-		return nil, "客体语言/时区读回不完整"
+		return nil, "未能完整读取安卓的语言和时区设置"
 	}
 	language, _, _ = strings.Cut(language, ",")
 	if language = strings.TrimSpace(language); language == "" {
@@ -143,7 +143,7 @@ func (s *Service) ReadSettings(i int) (*reg.Settings, error) {
 	}
 	st, err := reg.Read(meta.Obj().Get("instances").Obj().Get(strconv.Itoa(i)).Obj())
 	if err != nil {
-		return nil, errs.Wrap(errs.MetadataUnreadable, err, fmt.Sprintf("实例 %d 的语言/时区设置无效: %v", i, err))
+		return nil, errs.WrapCause(errs.MetadataUnreadable, err, "实例 %d 的语言或时区设置无效：%s", i)
 	}
 	return st, nil
 }
@@ -176,7 +176,7 @@ func (s *Service) Choices(language, zone *string) (l, z *string, request *reg.Lo
 			if target == reg.Host {
 				target, err = s.HostLanguage()
 				if err != nil {
-					err = errs.Wrap(errs.NotReady, err, "读不出 Windows 界面语言: "+err.Error())
+					err = errs.Wrap(errs.NotReady, err, "无法读取 Windows 显示语言").WithOutput(err.Error())
 					return
 				}
 				target, err = reg.Language(target)
@@ -297,7 +297,8 @@ func (s *Service) Launch(i int) (args, env []string, err error) {
 			err = fmt.Errorf("宿主返回了无效时区 %q", zone)
 		}
 		if err != nil {
-			s.log().Warnf("实例 %d 读不出宿主 IANA 时区，这次不给模拟器传时区: %v", i, err)
+			s.log().Warnf("实例 %d 未能读取电脑时区，本次开机没有采用电脑时区", i)
+			s.log().Infof("%s", errs.LogText(err))
 			return nil, env, nil
 		}
 	}
@@ -334,7 +335,7 @@ func (s *Service) RunCommand(ctx context.Context, i int, request *reg.LocaleRequ
 	}
 	const remote = "/data/local/tmp/modavd-regional.dex"
 	if !s.Push(ctx, i, local, remote) {
-		return nil, fmt.Errorf("推送语言助手失败")
+		return nil, fmt.Errorf("未能将语言设置组件复制到实例")
 	}
 	command := "env CLASSPATH=" + remote + " app_process / org.modavd.regional.Regional"
 	if request != nil {
@@ -352,7 +353,7 @@ func (s *Service) RunCommand(ctx context.Context, i int, request *reg.LocaleRequ
 		}
 	}
 	if values["language"] == "" || values["time_zone"] == "" {
-		return nil, fmt.Errorf("客体语言/时区读回不完整")
+		return nil, fmt.Errorf("未能完整读取安卓的语言和时区设置")
 	}
 	return values, nil
 }
@@ -379,7 +380,7 @@ func (s *Service) Apply(ctx context.Context, i int, adopted bool) error {
 		return err
 	}
 	if values["applied"] != request.ID {
-		return fmt.Errorf("客体没有确认语言请求")
+		return fmt.Errorf("尚未确认安卓已应用所选语言")
 	}
 	return s.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		current, err := reg.Read(meta)

@@ -320,7 +320,7 @@ func TestLaunchAppNotInstalled(t *testing.T) {
 func TestLaunchAppPackageManagerUnreachable(t *testing.T) {
 	f := &fakeApp{t: t, pmPath: adb.Result{Code: 1, Out: "error: device offline"}}
 	r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app"})
-	if r.OK || r.Code != errs.AppLaunchFailed || !strings.Contains(r.Message, "device offline") || errs.ExitCode(r.Err()) != 7 {
+	if r.OK || r.Code != errs.AppLaunchFailed || strings.Contains(r.Message, "device offline") || !strings.Contains(errs.OutputOf(r.Err()), "device offline") || errs.ExitCode(r.Err()) != 7 {
 		t.Fatalf("%+v", r)
 	}
 }

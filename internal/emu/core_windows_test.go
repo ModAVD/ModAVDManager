@@ -1613,8 +1613,8 @@ func TestCloneNextRefusesKeydiskBackingOutside(t *testing.T) {
 		write   bool
 		want    string
 	}{
-		{"elsewhere", func(imageDir string) string { return filepath.Join(filepath.Dir(imageDir), "encryptionkey.img") }, true, "不是这台实例镜像目录里的"},
-		{"missing", func(imageDir string) string { return filepath.Join(imageDir, "encryptionkey.img") }, false, "不存在"},
+		{"elsewhere", func(imageDir string) string { return filepath.Join(filepath.Dir(imageDir), "encryptionkey.img") }, true, "系统镜像与这台实例不符"},
+		{"missing", func(imageDir string) string { return filepath.Join(imageDir, "encryptionkey.img") }, false, "缺少原实例磁盘依赖的系统镜像"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, fake, i, dir, imageDir := nextCloneSetup(t)
@@ -6424,7 +6424,7 @@ func TestNextMissingBundle(t *testing.T) {
 			writeTestFile(t, filepath.Join(kernelsu.WindowsX64API37Profile.NextDir(m.Root.EngineEmulatorDir()), "ksuinit"), "bad")
 		}
 		_, err := m.launchPlanFor(t.Context(), in, instsettings.Defaults(), 6144, false)
-		if errs.CodeOf(err) != errs.NotReady || !strings.Contains(errs.As(err).Advice, `sdk\emulator\engine-next\kernelsu`) || strings.Contains(errs.As(err).Advice, "fetch") {
+		if errs.CodeOf(err) != errs.NotReady || !strings.Contains(errs.As(err).Advice, "重新完整解压 ModAVD") || strings.Contains(errs.As(err).Advice, "fetch") {
 			t.Fatal(err)
 		}
 	}

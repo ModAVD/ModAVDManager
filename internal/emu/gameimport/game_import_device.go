@@ -62,7 +62,7 @@ func (d importDevice) output(ctx context.Context, args ...string) (string, error
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return "", errs.Newf(errs.Timeout, "adb %s 超时", args[0])
+			return "", errs.Newf(errs.Timeout, "等待游戏导入设备响应超过 %d 分钟", 15).WithOutput(args[0])
 		}
 		if e := contract.CtxErr(ctx); e != nil {
 			return "", e
@@ -72,7 +72,9 @@ func (d importDevice) output(ctx context.Context, args ...string) (string, error
 		if detail == "" {
 			detail = contract.Tail(string(out), 400)
 		}
-		return "", fmt.Errorf("adb %s: %w (%s)", args[0], err, detail)
+		e := errs.WrapCause(errs.CodeOf(err), err, "游戏导入设备未能完成请求：%s")
+		e.Output = strings.TrimSpace(fmt.Sprintf("adb %s: %s (%s)", args[0], e.Output, detail))
+		return "", e
 	}
 	return string(out), nil
 }
@@ -106,7 +108,7 @@ func (m *Service) connectImportDevice(ctx context.Context, port int) (importDevi
 		return d, err
 	}
 	if !up {
-		return d, errs.New(errs.NotReady, "脚本 adb server 未就绪")
+		return d, errs.New(errs.NotReady, "游戏导入所需的设备连接服务尚未就绪")
 	}
 	serial := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	// LDPlayer can leave its previous TCP transport offline across a reboot.
@@ -132,12 +134,14 @@ func (m *Service) connectImportDevice(ctx context.Context, port int) (importDevi
 	d.fresh, d.unauthorized = connectIsNew(msg), connectUnauthorized(msg)
 	id, err := d.shell(ctx, "cat /proc/sys/kernel/random/boot_id")
 	if err != nil {
-		return d, errs.Newf(errs.NotReady, "连不上 %s：%s", serial, strings.TrimSpace(msg)+" "+err.Error())
+		e := errs.WrapCause(errs.NotReady, err, "无法连接游戏导入设备：%s")
+		e.Output = strings.TrimSpace(serial + ": " + strings.TrimSpace(msg) + "\n" + e.Output)
+		return d, e
 	}
 	id = strings.TrimSpace(id)
 	decoded, err := hex.DecodeString(strings.ReplaceAll(id, "-", ""))
 	if err != nil || len(decoded) != 16 {
-		return d, errs.Newf(errs.NotReady, "无法确认设备 %s 的开机标识", serial)
+		return d, errs.Newf(errs.NotReady, "无法确认端口 %d 对应的设备是否已开机", port).WithOutput(serial + ": " + id)
 	}
 	d.bootID = id
 	return d, nil
@@ -176,7 +180,8 @@ func (d importDevice) disconnect() {
 	server := d
 	server.serial = ""
 	if _, err := server.output(ctx, "disconnect", d.serial); err != nil {
-		d.m.log().Warnf("断开与 %s 的 adb 连接失败：%v", d.serial, err)
+		d.m.log().Warnf("未能断开与游戏来源设备的连接")
+		d.m.log().Infof("%s: %s", d.serial, errs.LogText(err))
 	}
 }
 
@@ -198,7 +203,7 @@ func (m *Service) gameSourceConnected(ctx context.Context, source gamesource.Sou
 func (m *Service) gameSourceStarting(ctx context.Context, source gamesource.Source, target int, start bool) (_ importDevice, failure error) {
 	if source.Kind == "adb" {
 		if !source.DirectADB() {
-			return importDevice{}, errs.New(errs.InvalidArgument, "请重新连接 ADB 设备")
+			return importDevice{}, errs.New(errs.InvalidArgument, "请重新连接源设备")
 		}
 		return m.directDevice(ctx, source.Index, source.Install)
 	}
@@ -295,7 +300,7 @@ func packageList(ctx context.Context, d importDevice, flags string) ([]string, e
 	for _, line := range strings.Fields(out) {
 		p, ok := strings.CutPrefix(line, "package:")
 		if !ok || !validPackageName(p) {
-			return nil, fmt.Errorf("pm list packages: %q", line)
+			return nil, errs.New(errs.Internal, "无法识别源设备返回的应用列表").WithOutput(fmt.Sprintf("pm list packages: %q", line))
 		}
 		pkgs = append(pkgs, p)
 	}
@@ -385,7 +390,7 @@ func listResourceDir(ctx context.Context, d importDevice, base, rel string) ([]R
 	dir := base
 	if rel != "" {
 		if !resourcePath(rel) {
-			return nil, errs.New(errs.InvalidArgument, "请选择包内的资源路径")
+			return nil, errs.New(errs.InvalidArgument, "请选择这个游戏自己的资源目录")
 		}
 		dir = path.Join(base, rel)
 	}

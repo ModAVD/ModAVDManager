@@ -334,7 +334,7 @@ func TestUnstageKeepsTheListWhenARemovalFails(t *testing.T) {
 	if err := removeStaleImportDirs(context.Background(), dev, []string{parent}); err != nil {
 		t.Fatal(err)
 	}
-	if len(logged) != 1 {
+	if len(logged) != 2 { // the warning, and the raw error for the log
 		t.Fatalf("logged %q", logged)
 	}
 	if _, err := os.Stat(stuck + "/" + importMounts); err != nil {

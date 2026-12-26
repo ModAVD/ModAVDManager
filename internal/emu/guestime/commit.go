@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/errs"
 )
 
 // Typing without an emulator window: the host IME listens on a socket in the new engine's guest, and a C frame is text
@@ -22,9 +23,9 @@ import (
 
 var (
 	// ErrNoField: no text field in Android has the focus, the text would be lost.
-	ErrNoField = errors.New("no text field has the focus")
+	ErrNoField = errors.New("请先在实例中选中可以输入文字的位置")
 	// ErrInUse: the IME talks to somebody else, which is the instance's window.
-	ErrInUse = errors.New("the host IME already has a connection")
+	ErrInUse = errors.New("实例输入法已有连接正在使用")
 )
 
 const (
@@ -68,7 +69,9 @@ const ownerScript = `echo /proc/[0-9]*/fd/* | xargs ls -ld 2>/dev/null | ` +
 // checkOwners is nil when every socket of that name, and at least one that is connected, belongs to the host IME.
 func checkOwners(out string) error {
 	const minAppUID, perUser = 10000, 100000
-	bad := func(format string, args ...any) error { return fmt.Errorf("host IME socket: "+format, args...) }
+	bad := func(format string, args ...any) error {
+		return errs.New(errs.Internal, "无法确认实例输入法连接的归属，本次不发送文字").WithOutput(fmt.Sprintf("host IME socket: "+format, args...))
+	}
 	uid := uint64(0)
 	sockets := map[uint64]bool{} // inode -> connected
 	type owner struct {
@@ -166,7 +169,7 @@ func readFrame(r io.Reader) (byte, []byte, error) {
 	}
 	n := binary.LittleEndian.Uint32(head[:])
 	if n < 1 || n > maxPayload {
-		return 0, nil, fmt.Errorf("host IME: bad frame length %d", n)
+		return 0, nil, errs.New(errs.Internal, "实例输入法返回的数据长度无效").WithOutput(fmt.Sprintf("frame length %d", n))
 	}
 	body := make([]byte, n)
 	if _, err := io.ReadFull(r, body); err != nil {
@@ -179,7 +182,7 @@ func readFrame(r io.Reader) (byte, []byte, error) {
 // Nothing is sent before the other end is known to be the host IME, and no error contains the text.
 func Commit(ctx context.Context, port int, serial, text string) error {
 	if text == "" || len(text) >= maxPayload {
-		return errors.New("host IME: bad text length")
+		return fmt.Errorf("要输入的文字必须为 1 到 %d 字节", maxPayload-1)
 	}
 	c, err := adb.OpenLocalSocket(ctx, port, serial, socketName)
 	if err != nil {
@@ -194,7 +197,7 @@ func Commit(ctx context.Context, port int, serial, text string) error {
 	case err != nil:
 		return err
 	case kind != 'V' || len(body) < 4 || binary.LittleEndian.Uint32(body) == 0:
-		return errors.New("host IME: no greeting")
+		return errors.New("实例输入法未能建立连接")
 	}
 	owners, err := socketOwners(ctx, port, serial)
 	if err != nil {
@@ -250,7 +253,7 @@ func socketOwners(ctx context.Context, port int, serial string) (string, error) 
 		return "", err
 	}
 	if len(out) > maxOwners {
-		return "", errors.New("host IME: the owner check said too much")
+		return "", errors.New("实例输入法的连接检查结果过长，本次不发送文字")
 	}
 	return string(out), nil
 }

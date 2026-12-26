@@ -26,9 +26,9 @@ func (m Service) SetupOrientation(ctx context.Context, inst *avd.Instance, orien
 	i := inst.Index
 	var firstErr error
 	if res := m.Shell(ctx, i, "wm set-letterbox-style --isEducationEnabled false", 0); res.Code != 0 {
-		why := "关信箱引导: " + contract.Tail(res.Out, 200)
-		m.Log.Warnf("实例 %d 方向没设好: %s", i, why)
-		firstErr = fmt.Errorf("实例 %d 方向没设好: %s", i, why)
+		firstErr = errs.Newf(errs.Internal, "实例 %d 未能关闭屏幕比例提示", i).WithOutput(fmt.Sprintf("exit %d: %s", res.Code, contract.Tail(res.Out, 200)))
+		m.Log.Warnf("%s", firstErr)
+		m.Log.Infof("%s", errs.LogText(firstErr))
 	}
 	if orientation == "" {
 		return firstErr // Only the letterbox setting is lost on a guest-only reboot.

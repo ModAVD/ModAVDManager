@@ -65,14 +65,14 @@ func (k KeyOverlay) Prepare(ctx context.Context, before *QemuImgInfoResult, keep
 	}
 	if !fi.Mode().IsRegular() || fi.Size() <= 0 || fi.Size() != before.VirtualSize ||
 		before.Format != "qcow2" || before.BackingFilenameFmt != "raw" || len(before.Snapshots) != 0 {
-		return "", errs.New(errs.PrecheckFailed, "密钥盘格式、容量或快照不符合迁移条件")
+		return "", errs.New(errs.PrecheckFailed, "实例的系统文件格式、容量或快照不符合迁移条件")
 	}
 	hash := sha256.New()
 	if _, err := io.Copy(hash, base); err != nil {
 		return "", err
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != k.SHA256 {
-		return "", errs.New(errs.PrecheckFailed, "密钥盘的后备镜像与原版系统镜像不符")
+		return "", errs.New(errs.PrecheckFailed, "实例的系统文件与原版系统不匹配，不能迁移")
 	}
 	rel, err := filepath.Rel(filepath.Dir(k.Path), k.Base)
 	if err != nil {
@@ -80,7 +80,7 @@ func (k KeyOverlay) Prepare(ctx context.Context, before *QemuImgInfoResult, keep
 	}
 	if !filepath.IsAbs(before.BackingFilename) {
 		if !avd.ManagedPathEqual(before.BackingFilename, rel) {
-			return "", errs.New(errs.PrecheckFailed, "密钥盘的后备镜像与原版系统镜像不符")
+			return "", errs.New(errs.PrecheckFailed, "实例的系统文件与原版系统不匹配，不能迁移")
 		}
 		return "", nil
 	}
@@ -139,7 +139,7 @@ func (k KeyOverlay) replaceCopy(ctx context.Context, before *QemuImgInfoResult, 
 	}
 	if copied.Format != before.Format || copied.VirtualSize != before.VirtualSize || copied.BackingFilename != before.BackingFilename ||
 		copied.BackingFilenameFmt != before.BackingFilenameFmt || len(copied.Snapshots) != 0 {
-		return "", errs.New(errs.PrecheckFailed, "准备期间密钥盘发生变化，请重试")
+		return "", errs.New(errs.PrecheckFailed, "准备期间实例的系统文件发生变化，请重试")
 	}
 	if _, err := k.run(ctx, "rebase", "-u", "-f", "qcow2", "-F", "raw", "-b", rel, stage.Name()); err != nil {
 		return "", err
@@ -152,7 +152,7 @@ func (k KeyOverlay) replaceCopy(ctx context.Context, before *QemuImgInfoResult, 
 	if json.Unmarshal(data, &chain) != nil || len(chain) != 2 || chain[0].Format != "qcow2" ||
 		chain[0].BackingFilenameFmt != "raw" || chain[0].BackingFilename != rel ||
 		chain[0].VirtualSize != before.VirtualSize || chain[1].Format != "raw" || chain[1].VirtualSize != before.VirtualSize {
-		return "", errs.New(errs.PrecheckFailed, "密钥盘副本的后备路径验证失败")
+		return "", errs.New(errs.PrecheckFailed, "实例的系统文件副本未通过校验，未替换原文件")
 	}
 	if _, err := k.run(ctx, "check", "-f", "qcow2", stage.Name()); err != nil {
 		return "", err
@@ -168,7 +168,7 @@ func (k KeyOverlay) replaceCopy(ctx context.Context, before *QemuImgInfoResult, 
 	}
 	if current, err := os.Lstat(k.Path); err != nil || !os.SameFile(current, original) ||
 		current.Size() != original.Size() || !current.ModTime().Equal(original.ModTime()) {
-		return "", errs.New(errs.PrecheckFailed, "准备期间密钥盘发生变化，请重试")
+		return "", errs.New(errs.PrecheckFailed, "准备期间实例的系统文件发生变化，请重试")
 	}
 	if err := host.ReplaceFileDurable(stage.Name(), k.Path); err != nil {
 		return "", err

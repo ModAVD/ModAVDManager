@@ -229,8 +229,12 @@ func TestInstallerXPayloadValidation(t *testing.T) {
 	if _, ok := s.Payload(); ok {
 		t.Fatal("missing manifest with unpinned APK must be rejected")
 	}
-	if joined := strings.Join(col.Messages(), "\n"); !strings.Contains(joined, "内置固定哈希") {
-		t.Fatalf("expected warning mentioning pinned hash, got: %q", joined)
+	if joined := strings.Join(col.Messages(), "\n"); !strings.Contains(joined, "缺少整包清单") || strings.Contains(joined, apkSHA) {
+		t.Fatalf("expected a missing-manifest warning without hash details, got: %q", joined)
+	}
+
+	if err := s.VerifyManifest(int64(len(apkBytes)), apkSHA); !strings.Contains(errs.OutputOf(err), apkSHA) || !strings.Contains(errs.OutputOf(err), fallback) {
+		t.Fatalf("missing actual or expected checksum in diagnostic: %v", errs.OutputOf(err))
 	}
 
 	// Manifest exists without components/installerx-revived.apk entry and hash does not match pinned hash -> rejected.
@@ -241,7 +245,7 @@ func TestInstallerXPayloadValidation(t *testing.T) {
 	if _, ok := s.Payload(); ok {
 		t.Fatal("manifest missing installer entry with unpinned APK must be rejected")
 	}
-	if joined := strings.Join(col.Messages(), "\n"); !strings.Contains(joined, "缺少 components/installerx-revived.apk 条目") {
+	if joined := strings.Join(col.Messages(), "\n"); !strings.Contains(joined, "清单没有登记此安装器") || strings.Contains(joined, apkSHA) {
 		t.Fatalf("expected warning mentioning missing manifest entry, got: %q", joined)
 	}
 
@@ -287,7 +291,7 @@ func TestInstallerXPayloadValidation(t *testing.T) {
 		"components/" + root.InstallerAPKName: {Size: int64(len(apkBytes)), SHA256: apkSHA},
 	})
 	s, col = newSvc()
-	if info, ok = s.Payload(); ok || !strings.Contains(strings.Join(col.Messages(), "\n"), "特权权限白名单") {
+	if info, ok = s.Payload(); ok || !strings.Contains(strings.Join(col.Messages(), "\n"), "尚未与所需权限一起验证") {
 		t.Fatalf("unreviewed APK should be rejected despite the matching manifest: %+v ok=%v", info, ok)
 	}
 

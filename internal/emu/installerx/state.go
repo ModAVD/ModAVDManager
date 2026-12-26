@@ -99,17 +99,17 @@ func (s Service) ArchiveOverlays(ctx context.Context, i int) (string, error) {
 	backupRoot := filepath.Dir(ref)
 	backupRootInfo, err := os.Lstat(backupRoot)
 	if !errors.Is(err, fs.ErrNotExist) && (err != nil || !backupRootInfo.IsDir()) {
-		return "", errs.Wrap(errs.NotReady, err, "应用安装器的覆盖层备份目录不可用")
+		return "", errs.Wrap(errs.NotReady, err, "应用安装器的系统文件备份目录不可用")
 	}
 	var backup string
 	if saved, err := os.ReadFile(ref); err == nil {
 		id := string(saved)
 		if len(id) < 8 || len(id) > 32 || strings.Trim(id, "abcdefghijklmnopqrstuvwxyz0123456789") != "" {
-			return "", errs.New(errs.NotReady, "应用安装器的覆盖层备份记录无效")
+			return "", errs.New(errs.NotReady, "应用安装器的系统文件备份记录无效")
 		}
 		backup = filepath.Join(backupRoot, id)
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", errs.Wrap(errs.NotReady, err, "无法读取应用安装器的覆盖层备份记录")
+		return "", errs.Wrap(errs.NotReady, err, "无法读取应用安装器的系统文件备份记录")
 	}
 	var files []string
 	for _, name := range contract.SystemOverlayFiles() {
@@ -117,8 +117,11 @@ func (s Service) ArchiveOverlays(ctx context.Context, i int) (string, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err != nil || !info.Mode().IsRegular() {
-			return backup, errs.Wrap(errs.NotReady, err, fmt.Sprintf("无法备份系统覆盖层文件 %s", name))
+		if err != nil {
+			return backup, errs.Wrap(errs.NotReady, err, fmt.Sprintf("无法备份系统文件 %s", name)).WithOutput(err.Error())
+		}
+		if !info.Mode().IsRegular() {
+			return backup, errs.Newf(errs.NotReady, "无法备份系统文件 %s：它不是普通文件", name)
 		}
 		files = append(files, name)
 	}
@@ -131,40 +134,40 @@ func (s Service) ArchiveOverlays(ctx context.Context, i int) (string, error) {
 			return "", nil
 		}
 		if err != nil || !info.IsDir() {
-			return "", errs.Wrap(errs.NotReady, err, "应用安装器的覆盖层备份目录不可用")
+			return "", errs.Wrap(errs.NotReady, err, "应用安装器的系统文件备份目录不可用")
 		}
 		return backup, nil
 	}
 	if backup == "" {
 		if backupRootInfo == nil {
 			if err := os.Mkdir(backupRoot, 0o700); err != nil {
-				return "", errs.Wrap(errs.Internal, err, "无法创建应用安装器的覆盖层备份目录")
+				return "", errs.Wrap(errs.Internal, err, "无法创建应用安装器的系统文件备份目录")
 			}
 		}
 		id := overlay.NewRound()
 		if err := emudisk.WriteRecoveryRecord(ref, id); err != nil {
-			return "", errs.Wrap(errs.Internal, err, "无法记录应用安装器的覆盖层备份目录")
+			return "", errs.Wrap(errs.Internal, err, "无法记录应用安装器的系统文件备份目录")
 		}
 		backup = filepath.Join(backupRoot, id)
 	}
 	info, err := os.Lstat(backup)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err := os.Mkdir(backup, 0o700); err != nil {
-			return "", errs.Wrap(errs.Internal, err, "无法创建应用安装器的覆盖层备份目录")
+			return "", errs.Wrap(errs.Internal, err, "无法创建应用安装器的系统文件备份目录")
 		}
 	} else if err != nil || !info.IsDir() {
-		return "", errs.Wrap(errs.NotReady, err, "应用安装器的覆盖层备份目录不可用")
+		return "", errs.Wrap(errs.NotReady, err, "应用安装器的系统文件备份目录不可用")
 	}
 	for _, name := range files {
 		dst := filepath.Join(backup, name)
 		if _, err := os.Lstat(dst); !errors.Is(err, fs.ErrNotExist) {
-			return backup, errs.Wrap(errs.NotReady, err, fmt.Sprintf("覆盖层备份目标不可用 %s", dst))
+			return backup, errs.Wrap(errs.NotReady, err, "无法使用指定位置备份系统文件").WithOutput(dst)
 		}
 		if err := host.MoveFileReplaceThrough(filepath.Join(dir, name), dst); err != nil {
 			if os.Remove(backup) == nil { // Remove only when no overlay has been moved yet.
 				backup = ""
 			}
-			return backup, errs.Wrap(errs.Internal, err, fmt.Sprintf("无法备份系统覆盖层文件 %s", name))
+			return backup, errs.Wrap(errs.Internal, err, fmt.Sprintf("无法备份系统文件 %s", name)).WithOutput(err.Error())
 		}
 	}
 	return backup, nil

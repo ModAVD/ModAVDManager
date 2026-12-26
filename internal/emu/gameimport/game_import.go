@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"modavd/internal/emu/appctl"
 	"modavd/internal/emu/contract"
 	"path"
 	"slices"
@@ -65,14 +66,14 @@ func apkPaths(ctx context.Context, d importDevice, pkg string) ([]string, error)
 		f, ok := strings.CutPrefix(line, "package:")
 		name := path.Base(f)
 		if !ok || !strings.HasPrefix(f, "/") || !resourcePath(strings.TrimPrefix(f, "/")) || !strings.HasSuffix(name, ".apk") || names[name] {
-			return nil, fmt.Errorf("pm path: %q", line)
+			return nil, errs.New(errs.Internal, "无法识别源游戏的安装包位置").WithOutput(fmt.Sprintf("pm path: %q", line))
 		}
 		names[name] = true
 		files = append(files, f)
 	}
 	// MuMu installs some games as one /pcgame/game-app/<random>.apk with no base.apk. A single APK is the whole app.
 	if !names["base.apk"] && len(files) != 1 {
-		return nil, fmt.Errorf("pm path %s: base.apk", pkg)
+		return nil, errs.New(errs.Internal, "源游戏缺少主安装包，无法导入").WithOutput(fmt.Sprintf("pm path %s: base.apk", pkg))
 	}
 	sort.Slice(files, func(i, j int) bool { return path.Base(files[i]) < path.Base(files[j]) })
 	return files, nil
@@ -91,7 +92,7 @@ func apkHashes(ctx context.Context, d importDevice, files []string) ([]string, e
 	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		f := strings.Fields(line)
 		if len(f) < 2 || len(f[0]) != 64 {
-			return nil, fmt.Errorf("sha256sum: %q", line)
+			return nil, errs.New(errs.Internal, "无法读取游戏安装包的校验结果").WithOutput(fmt.Sprintf("sha256sum: %q", line))
 		}
 		sums = append(sums, f[0])
 	}
@@ -144,7 +145,7 @@ func resourcePaths(ctx context.Context, src importDevice, g ImportGame) ([]strin
 	var files []string
 	for i, s := range g.Data {
 		if !resourcePath(s) {
-			return nil, errs.New(errs.InvalidArgument, "请选择包内的资源路径")
+			return nil, errs.New(errs.InvalidArgument, "请选择这个游戏自己的资源目录")
 		}
 		for _, v := range g.Data[:i] {
 			if v == s || strings.HasPrefix(v, s+"/") || strings.HasPrefix(s, v+"/") {
@@ -195,7 +196,7 @@ func importSize(ctx context.Context, d importDevice, files []string) (int64, err
 	for line := range strings.Lines(out) {
 		n, err := strconv.ParseInt(strings.TrimRight(line, "\r\n"), 10, 64)
 		if err != nil || n < 0 || n > math.MaxInt64-total {
-			return 0, fmt.Errorf("invalid import size: %q", line)
+			return 0, errs.New(errs.Internal, "无法确认要导入的文件大小").WithOutput(fmt.Sprintf("invalid import size: %q", line))
 		}
 		total += n
 	}
@@ -217,7 +218,7 @@ func unreadableFiles(ctx context.Context, d importDevice, file string) (n int, b
 		size, p, ok := strings.Cut(line, "\t")
 		z, e := strconv.ParseInt(size, 10, 64)
 		if !ok || e != nil || z < 0 || p == "" {
-			return 0, 0, "", fmt.Errorf("unreadable files: %q", line)
+			return 0, 0, "", errs.New(errs.Internal, "无法统计源设备上未能读取的文件").WithOutput(fmt.Sprintf("unreadable files: %q", line))
 		}
 		if n++; n == 1 {
 			example = p
@@ -236,7 +237,7 @@ func checkGuestSpace(ctx context.Context, dst importDevice, target string, need 
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	fields := strings.Fields(lines[len(lines)-1])
 	if len(fields) < 6 {
-		return fmt.Errorf("df: %q", out)
+		return errs.New(errs.Internal, "无法确认目标实例还有多少可用空间").WithOutput(fmt.Sprintf("df: %q", out))
 	}
 	kb, err := strconv.ParseInt(fields[3], 10, 64)
 	if err != nil {
@@ -325,7 +326,7 @@ func appIdentity(ctx context.Context, dst importDevice, pkg string) (suIdentity,
 			}
 		}
 	}
-	return suIdentity{}, errs.Newf(errs.NotReady, "无法确认 %s 的应用 UID", pkg)
+	return suIdentity{}, errs.Newf(errs.NotReady, "无法确认游戏 %s 访问资源时使用的身份", pkg)
 }
 
 func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progress func(Progress)) (GameImportResult, error) {
@@ -437,7 +438,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		}
 		result.Incomplete = true
 		if err := copyResource(ctx, src, dst, f, sizes[f], skipped[f].n, skipped[f].example, g.Overwrite, &p); err != nil {
-			return result, errs.Newf(errs.CodeOf(err), "导入 %s 失败：%v", f, err)
+			return result, resourceImportError(f, err)
 		}
 		if src.direct {
 			result.SkippedFiles += skipped[f].n + p.skipped
@@ -505,7 +506,7 @@ func (m *Service) ImportGames(ctx context.Context, target int, source gamesource
 	// The source emulator stays as it was (its own start is not undone); only our connection to it is dropped.
 	defer src.disconnect()
 	if source.Kind == "adb" && src.bootID == dst.bootID {
-		return nil, errs.New(errs.InvalidArgument, "来源和目标是同一台设备，请更换 ADB 端口")
+		return nil, errs.New(errs.InvalidArgument, "来源和目标是同一台设备，请改用源设备的调试端口")
 	}
 	pkgs, err := packageList(ctx, src, "-3")
 	if err != nil {
@@ -601,23 +602,7 @@ func (m *Service) canceledImport(results []GameImportResult, err error) error {
 	return err
 }
 
-// installRefused says why Android did not install an imported game, from the reason in pm install's output.
+// installRefused reports the same package installer failures as the ordinary app install.
 func installRefused(pkg, out string) *errs.Error {
-	has := func(reasons ...string) bool {
-		return slices.ContainsFunc(reasons, func(r string) bool { return strings.Contains(out, "INSTALL_FAILED_"+r) })
-	}
-	switch {
-	case has("INSUFFICIENT_STORAGE"):
-		return errs.Newf(errs.Internal, "目标实例的存储容量不足，未能安装游戏 %s", pkg).
-			WithAdvice("请在目标实例里删除不用的应用，或调高它的存储容量上限后再导入")
-	case has("UPDATE_INCOMPATIBLE", "SHARED_USER_INCOMPATIBLE"):
-		return errs.Newf(errs.Internal, "目标实例里已有来源不同的游戏 %s，不能覆盖安装", pkg).
-			WithAdvice("请换一个没有安装这个游戏的实例再导入")
-	case has("VERSION_DOWNGRADE"):
-		return errs.Newf(errs.Internal, "目标实例里的游戏 %s 版本更高，不能换成旧版本", pkg).
-			WithAdvice("请先把来源里的游戏更新到最新版本再导入")
-	case has("OLDER_SDK", "NEWER_SDK", "DEPRECATED_SDK_VERSION", "NO_MATCHING_ABIS", "CPU_ABI_INCOMPATIBLE"):
-		return errs.Newf(errs.Internal, "游戏 %s 不支持目标实例的安卓版本", pkg)
-	}
-	return errs.Newf(errs.Internal, "目标实例未能安装游戏 %s，没能识别原因", pkg)
+	return appctl.InstallRefused(-1, pkg, out)
 }

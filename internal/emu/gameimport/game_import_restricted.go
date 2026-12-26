@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"modavd/internal/errs"
 	"os/exec"
 	"path"
 	"slices"
@@ -17,7 +18,7 @@ import (
 // not a reason to discard data.
 func resourcePermissionDenied(err error) bool {
 	var exit *exec.ExitError
-	return errors.As(err, &exit) && exit.ExitCode() == 1 && strings.Contains(err.Error(), "Permission denied")
+	return errors.As(err, &exit) && exit.ExitCode() == 1 && strings.Contains(errs.LogText(err), "Permission denied")
 }
 
 // All names here are relative to the selected resource's parent. Both planning
@@ -60,11 +61,11 @@ func deniedImportDirs(ctx context.Context, d importDevice, full string) ([]strin
 		return dirs, nil
 	}
 	if !strings.HasSuffix(out, "\x00") {
-		return nil, fmt.Errorf("import resource directory scan: missing delimiter")
+		return nil, errs.New(errs.Internal, "无法识别源游戏的资源目录清单").WithOutput("import resource directory scan: missing delimiter")
 	}
 	for p := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
 		if !importResourceNamedPath(name, p) || slices.Contains(dirs, p) {
-			return nil, fmt.Errorf("import resource directory scan: invalid path %q", p)
+			return nil, errs.New(errs.Internal, "源游戏的资源目录清单中有无效位置").WithOutput(fmt.Sprintf("import resource directory scan: invalid path %q", p))
 		}
 		dirs = append(dirs, p)
 	}
@@ -101,7 +102,7 @@ func planRestrictedResource(ctx context.Context, d importDevice, full string) (r
 	}
 	total, err := strconv.ParseInt(strings.TrimSpace(size), 10, 64)
 	if err != nil || total < 0 {
-		return res, nil, fmt.Errorf("invalid import resource size: %q", size)
+		return res, nil, errs.New(errs.Internal, "无法确认要导入的文件大小").WithOutput(fmt.Sprintf("invalid import resource size: %q", size))
 	}
 	out, err := d.shell(ctx, set+find+` -type f ! -readable -printf '%s\t%p\0'`)
 	if err != nil {
@@ -110,13 +111,13 @@ func planRestrictedResource(ctx context.Context, d importDevice, full string) (r
 	res = instanceResource{Path: full, Size: total, Excluded: slices.Clone(dirs)}
 	if out != "" {
 		if !strings.HasSuffix(out, "\x00") {
-			return instanceResource{}, nil, fmt.Errorf("import unreadable file scan: missing delimiter")
+			return instanceResource{}, nil, errs.New(errs.Internal, "无法统计源设备上未能读取的文件").WithOutput("import unreadable file scan: missing delimiter")
 		}
 		for record := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
 			n, p, ok := strings.Cut(record, "\t")
 			z, e := strconv.ParseInt(n, 10, 64)
 			if !ok || !importResourceNamedPath(name, p) || e != nil || z < 0 || z > res.Size {
-				return instanceResource{}, nil, fmt.Errorf("invalid unreadable import file record")
+				return instanceResource{}, nil, errs.New(errs.Internal, "无法统计源设备上未能读取的文件").WithOutput("invalid unreadable import file record")
 			}
 			res.Excluded = append(res.Excluded, p)
 			res.Unreadable++

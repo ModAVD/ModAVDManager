@@ -55,11 +55,11 @@ func EncodeLists(s *instsettings.Settings) (Lists, error) {
 			size := len(list.packages) - 1 // commas
 			for _, name := range list.packages {
 				if !instsettings.ValidPackage(name) {
-					return Lists{}, errs.Newf(errs.InvalidArgument, "执行桥开机名单 %s 里有无效的包名", list.key)
+					return Lists{}, errs.New(errs.InvalidArgument, "执行桥应用名单含有无效的应用包名").WithOutput(list.key)
 				}
 				size += len(name)
 				if size > ListBytes {
-					return Lists{}, errs.Newf(errs.InvalidArgument, "执行桥开机名单 %s 超过 %d 字节，请缩短名单", list.key, ListBytes)
+					return Lists{}, errs.Newf(errs.InvalidArgument, "执行桥应用名单超过 %d 字节，请缩短名单", ListBytes).WithOutput(list.key)
 				}
 			}
 			value = strings.Join(list.packages, ",")

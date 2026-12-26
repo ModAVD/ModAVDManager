@@ -2,6 +2,7 @@ package ksu
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"modavd/internal/avd"
@@ -60,7 +61,14 @@ func (s Service) PrepareStockModules(ctx context.Context, in *avd.Instance, modu
 		s.warnCustomDigitalis(in.Index, modules.bundle)
 		restart, err := modules.bundle.ensureDigitalis(guest, profile, dir, trace)
 		if err != nil {
-			return "", errs.Wrap(errs.LaunchFailed, err, "Digitalis 未就绪："+err.Error()).WithAdvice(DigitalisAdvice)
+			e := errs.WrapCause(errs.LaunchFailed, err, "Digitalis 转译组件未能就绪：%s")
+			if e.Advice == "" {
+				e.Advice = DigitalisAdvice
+			} else if !strings.Contains(e.Advice, "next_translator") {
+				fallback := "或将 next_translator 改为 google 后冷启动"
+				e.Advice += "；" + fallback
+			}
+			return "", e
 		}
 		if restart {
 			reason = digitalisRestartReason
@@ -69,10 +77,14 @@ func (s Service) PrepareStockModules(ctx context.Context, in *avd.Instance, modu
 	if modules.Linker {
 		restart, err := s.EnsureStockLinker(ctx, in)
 		if err != nil {
-			return "", errs.WithBootResult(
-				errs.Wrap(errs.LaunchFailed, err, "新引擎 linker64 符号别名初始化失败："+err.Error()).
-					WithAdvice("请将 next_linker_alias 设为 false 后冷启动"),
-				errs.BootResultKernelSUSetupFailed)
+			e := errs.WrapCause(errs.LaunchFailed, err, "新引擎未能应用所选的程序兼容性设置：%s")
+			if e.Advice == "" {
+				e.Advice = "请将 next_linker_alias 设为 false 后冷启动"
+			} else {
+				fallback := "或将 next_linker_alias 设为 false 后冷启动"
+				e.Advice += "；" + fallback
+			}
+			return "", errs.WithBootResult(e, errs.BootResultKernelSUSetupFailed)
 		}
 		if !restart {
 			s.Log.Infof("实例 %d 已在 zygote64 中验证 linker64 符号别名", in.Index)
@@ -95,7 +107,7 @@ func (s Service) PrepareStockModules(ctx context.Context, in *avd.Instance, modu
 		staged, err := module.ensure(guest, profile, dir, trace)
 		if err != nil {
 			return "", errs.WithBootResult(
-				errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error()),
+				errs.WrapCause(errs.LaunchFailed, err, "新引擎未能完成 KernelSU 初始化：%s"),
 				errs.BootResultKernelSUSetupFailed)
 		}
 		if staged && reason == "" {

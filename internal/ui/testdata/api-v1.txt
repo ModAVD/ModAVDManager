@@ -498,6 +498,7 @@ LaunchResult.app.code? string
 LaunchResult.app.component? string
 LaunchResult.app.message? string
 LaunchResult.app.ok bool
+LaunchResult.app.output? string
 LaunchResult.app.package string
 LaunchResult.app.seconds number
 LaunchResult.app.state? string
@@ -619,6 +620,7 @@ StartResult.app.code? string
 StartResult.app.component? string
 StartResult.app.message? string
 StartResult.app.ok bool
+StartResult.app.output? string
 StartResult.app.package string
 StartResult.app.seconds number
 StartResult.app.state? string

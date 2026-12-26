@@ -99,7 +99,7 @@ func TestEstimateImportGames(t *testing.T) {
 		{"no target", source, noImportTarget, apps, errs.InvalidArgument, "目标实例"},
 		{"no app", source, 2, nil, errs.InvalidArgument, "第三方应用"},
 		{"negative size", source, 2, []ImportEstimateGame{{ImportApp: ImportApp{Package: "a.game", ResourceBytes: -1}}}, errs.InvalidArgument, "负数"},
-		{"folders of a local source", source, 2, []ImportEstimateGame{{ImportApp: ImportApp{Package: "a.game"}, Data: []string{"files"}}}, errs.InvalidArgument, "整份搬"},
+		{"folders of a local source", source, 2, []ImportEstimateGame{{ImportApp: ImportApp{Package: "a.game"}, Data: []string{"files"}}}, errs.InvalidArgument, "整个游戏"},
 	} {
 		_, err := m.EstimateImportGames(ctx, tc.target, tc.source, tc.apps)
 		if errs.CodeOf(err) != tc.code || !strings.Contains(err.Error(), tc.substr) {

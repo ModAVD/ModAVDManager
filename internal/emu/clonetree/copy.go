@@ -104,10 +104,10 @@ func (m Copier) copyCloneFile(ctx context.Context, index int, f File, from, to s
 		// writes the whole length. Check the room again before writing it, instead of filling the disk.
 		free, err := m.DiskFree(filepath.Dir(to))
 		if err != nil {
-			return errs.Wrap(errs.Internal, err, "读不了剩余空间: "+err.Error())
+			return errs.Wrap(errs.Internal, err, "无法读取目标磁盘的剩余空间").WithOutput(err.Error())
 		}
 		if uint64(f.size) > free {
-			return errs.Newf(errs.PrecheckFailed, "复制 %s 要写 %s，但磁盘只剩 %s", f.rel, disk.GiB(f.size), disk.GiB(int64(free))).
+			return errs.Newf(errs.PrecheckFailed, "复制这个文件需要 %s 空间，但目标磁盘只剩 %s", disk.GiB(f.size), disk.GiB(int64(free))).WithOutput(f.rel).
 				WithAdvice("先腾出空间再复制")
 		}
 	}

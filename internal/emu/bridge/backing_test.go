@@ -54,7 +54,7 @@ func TestBridgeBackingProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = disk.Verify(t.Context(), base, proof)
-	if errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(err.Error(), "SHA-256") {
+	if errs.CodeOf(err) != errs.PrecheckFailed || strings.Contains(err.Error(), "SHA-256") || !strings.Contains(errs.OutputOf(err), "SHA-256") {
 		t.Fatalf("same-size substitute: %v", err)
 	}
 	disk.VirtualSize++

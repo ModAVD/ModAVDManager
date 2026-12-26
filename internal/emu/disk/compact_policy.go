@@ -67,7 +67,7 @@ func CompactBenefit(before int64, allocated *int64) (estimate *int64, threshold 
 // CheckedCompactAllocation validates external qemu-img counts before multiplication.
 func CheckedCompactAllocation(clusters, clusterBytes int64) (int64, error) {
 	if clusters < 0 || clusterBytes <= 0 || clusters > math.MaxInt64/clusterBytes {
-		return 0, errs.New(errs.Internal, "qemu-img check 的已分配大小不合理，无法整理")
+		return 0, errs.New(errs.Internal, "无法确定数据盘实际占用的空间，不能整理")
 	}
 	return clusters * clusterBytes, nil
 }
@@ -75,7 +75,7 @@ func CheckedCompactAllocation(clusters, clusterBytes int64) (int64, error) {
 // CompactRequiredSpace computes the minimum free host space needed for an overlay rewrite.
 func CompactRequiredSpace(allocated int64) (int64, error) {
 	if allocated > math.MaxInt64-allocated/20-CompactSpaceSlack {
-		return 0, errs.New(errs.Unsupported, "整理所需空间超出可表示范围，无法整理")
+		return 0, errs.New(errs.Unsupported, "无法计算整理数据盘需要的空间")
 	}
 	return allocated + allocated/20 + CompactSpaceSlack, nil
 }

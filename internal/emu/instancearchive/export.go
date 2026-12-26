@@ -102,7 +102,7 @@ func (c Codec) plan(ctx context.Context, path, format string, size int64) (diskP
 		}
 		if r.Offset == nil || r.Compressed {
 			if format == "raw" {
-				return p, errors.New("qemu-img 无法定位原始磁盘的数据")
+				return p, errors.New("无法定位原数据盘中需要导出的内容")
 			}
 			add(mappedRun{byteRange: byteRange{r.Start, r.Length}, offset: r.Start, convert: true})
 			continue
@@ -277,7 +277,7 @@ func (c Codec) Write(ctx context.Context, dir, path string, settings Settings, p
 		return e
 	}
 	if baseSize <= 0 || baseSize > n || k != keyLen {
-		return errors.New("实例磁盘容量与后备镜像不匹配")
+		return errors.New("实例磁盘与基础系统镜像的容量不一致")
 	}
 	if _, e = os.Lstat(path); !errors.Is(e, fs.ErrNotExist) {
 		if e == nil {

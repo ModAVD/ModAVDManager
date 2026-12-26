@@ -13,12 +13,12 @@ import (
 func CopyFileSync(ctx context.Context, from, to string, buf []byte, added func(int64)) error {
 	in, err := os.Open(from)
 	if err != nil {
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("读不了 %s：%v", from, err))
+		return errs.Wrap(errs.Internal, err, "无法读取原文件").WithOutput(fmt.Sprintf("%s: %v", from, err))
 	}
 	defer in.Close()
 	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("写不了 %s：%v", to, err))
+		return errs.Wrap(errs.Internal, err, "无法创建副本文件").WithOutput(fmt.Sprintf("%s: %v", to, err))
 	}
 	fail := func(err error) error {
 		out.Close()
@@ -31,7 +31,7 @@ func CopyFileSync(ctx context.Context, from, to string, buf []byte, added func(i
 		n, rerr := in.Read(buf)
 		if n > 0 {
 			if _, werr := out.Write(buf[:n]); werr != nil {
-				return fail(errs.Wrap(errs.Internal, werr, fmt.Sprintf("写 %s 失败：%v", to, werr)))
+				return fail(errs.Wrap(errs.Internal, werr, "未能完整写入副本文件").WithOutput(fmt.Sprintf("%s: %v", to, werr)))
 			}
 			added(int64(n))
 		}
@@ -39,14 +39,14 @@ func CopyFileSync(ctx context.Context, from, to string, buf []byte, added func(i
 			break
 		}
 		if rerr != nil {
-			return fail(errs.Wrap(errs.Internal, rerr, fmt.Sprintf("读 %s 失败：%v", from, rerr)))
+			return fail(errs.Wrap(errs.Internal, rerr, "未能完整读取原文件").WithOutput(fmt.Sprintf("%s: %v", from, rerr)))
 		}
 	}
 	if err := out.Sync(); err != nil {
-		return fail(errs.Wrap(errs.Internal, err, fmt.Sprintf("刷新 %s 失败：%v", to, err)))
+		return fail(errs.Wrap(errs.Internal, err, "无法确认副本文件已保存").WithOutput(fmt.Sprintf("%s: %v", to, err)))
 	}
 	if err := out.Close(); err != nil {
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("写 %s 失败：%v", to, err))
+		return errs.Wrap(errs.Internal, err, "未能完整写入副本文件").WithOutput(fmt.Sprintf("%s: %v", to, err))
 	}
 	return nil
 }

@@ -25,7 +25,7 @@ type ConfirmationEffects struct {
 // caller. An old or partially observed result must not clear the recovery record.
 func Confirm(ctx context.Context, i int, dir string, snap *Snapshot, ready, retry bool, fx ConfirmationEffects) error {
 	if !ready {
-		return RecoveryError(i, errs.New(errs.NotReady, "执行桥开机标记或系统覆盖层缺失，请从实例备份恢复"), "")
+		return RecoveryError(i, errs.New(errs.NotReady, "实例缺少开机记录或系统文件，请从实例备份恢复"), "")
 	}
 	if snap.Retry || snap.RetryBoot {
 		snap.Retry, snap.RetryBoot = false, false
