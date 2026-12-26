@@ -5,11 +5,14 @@ package update
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"modavd/internal/root"
 )
 
 const (
@@ -197,4 +200,37 @@ func renameRetainedFile(from, to string) error {
 		return &os.LinkError{Op: "rename", Old: from, New: to, Err: err}
 	}
 	return nil
+}
+
+// Windows can cache an EXE's activation context by path and modification time.
+// Keep the new copy's write time when the target includes the UTF-8 manifest,
+// even if an earlier updater already copied both files with their old times.
+// Only the package copy changes. The installed SDK remains intact for rollback,
+// and verifyPackage checks the copied bytes and manifest before staging.
+func (l layout) copyPackageFile(rel string, hasQemuManifest bool) error {
+	if !hasQemuManifest || !strings.EqualFold(rel, qemuImageExe) {
+		return copyFile(l.at(rel), l.pkgAt(rel))
+	}
+	// The selected root itself may be an alias. Reject redirects below it.
+	base := realOrSame(l.root)
+	src, err := retainedPath(base, rel, false)
+	if err != nil {
+		return err
+	}
+	dst, err := retainedPath(base, updateDirName+"/pkg/"+rel, true)
+	if err != nil {
+		return err
+	}
+	in, err := root.OpenShared(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	return writeRetainedExclusive(dst, 0o644, func(out *os.File) error {
+		_, err := out.ReadFrom(in)
+		return err
+	})
 }

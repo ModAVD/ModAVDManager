@@ -18,3 +18,7 @@ func resolvePath(path string) (string, error) { return filepath.EvalSymlinks(pat
 
 // Retaining Classic during the Windows whole-package swap is Windows-only.
 func renameRetainedFile(string, string) error { return errors.ErrUnsupported }
+
+func (l layout) copyPackageFile(rel string, _ bool) error {
+	return copyFile(l.at(rel), l.pkgAt(rel))
+}
