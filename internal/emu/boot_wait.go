@@ -127,7 +127,9 @@ var emulatorReportedBoot = func(r *root.Root, i int, qemu host.Process) bool {
 var waitBootFindQemu = func(m *Manager, i int) (host.Process, bool, error) { return m.findQemu(i) }
 
 // waitBootProbe is the boot wait's getprop (a variable for the tests).
-var waitBootProbe = (*Manager).bootProbe
+var waitBootProbe = func(m *Manager, ctx context.Context, i int, timeout time.Duration, reregister bool) (bool, bool) {
+	return m.ADB.BootStatus(ctx, m.Root.Ports().Serial(i), timeout, reregister)
+}
 
 // registerBooted is adb's RegisterBooted for instance i (a variable for the tests).
 var registerBooted = func(ctx context.Context, m *Manager, i int) bool {
@@ -146,7 +148,7 @@ var (
 	adbUnauthorizedEvery = 5 * time.Second
 )
 
-// waitBootUnauthorized: `adb get-state` of instance i fails with "unauthorized" (a variable for the tests). bootProbe
+// waitBootUnauthorized: `adb get-state` of instance i fails with "unauthorized" (a variable for the tests). waitBootProbe
 // drops the output of its getprop, and every other failure looks the same there.
 var waitBootUnauthorized = func(ctx context.Context, m *Manager, i int) bool {
 	res := m.ADB.Run(ctx, adb.RunOptions{Serial: m.Root.Ports().Serial(i), Timeout: statusAdbTimeout}, "get-state")

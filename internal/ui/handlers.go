@@ -27,17 +27,20 @@ import (
 // Mutations run on a context the browser cannot cancel: a closed tab must not leave half-written instance files.
 func detached(r *http.Request) context.Context { return context.WithoutCancel(r.Context()) }
 
+// infoView is GET /api/info.
+type infoView struct {
+	Version            string       `json:"version"`
+	Protocol           int          `json:"protocol"`
+	APIVersion         int          `json:"api_version"`
+	Root               emu.RootInfo `json:"root"`
+	LiveScreenshots    bool         `json:"live_screenshots"`
+	BugReportSupported bool         `json:"bug_report_supported"`
+	GameSessions       bool         `json:"game_sessions,omitempty"`
+	APKDialog          bool         `json:"apk_dialog,omitempty"` // POST …/install/pick works here
+}
+
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, struct {
-		Version            string       `json:"version"`
-		Protocol           int          `json:"protocol"`
-		APIVersion         int          `json:"api_version"`
-		Root               emu.RootInfo `json:"root"`
-		LiveScreenshots    bool         `json:"live_screenshots"`
-		BugReportSupported bool         `json:"bug_report_supported"`
-		GameSessions       bool         `json:"game_sessions,omitempty"`
-		APKDialog          bool         `json:"apk_dialog,omitempty"` // POST …/install/pick works here
-	}{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported() && !HeadlessHost(), apkDialog})
+	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported() && !HeadlessHost(), apkDialog})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -935,10 +938,13 @@ func (s *server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	writeResult(res)
 }
 
+// jobList is GET /api/jobs.
+type jobList struct {
+	Jobs []jobView `json:"jobs"`
+}
+
 func (s *server) handleJobs(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, struct {
-		Jobs []jobView `json:"jobs"`
-	}{s.listJobs()})
+	writeJSON(w, http.StatusOK, jobList{s.listJobs()})
 }
 
 func (s *server) handleJob(w http.ResponseWriter, r *http.Request) {

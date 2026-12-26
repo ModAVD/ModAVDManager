@@ -441,7 +441,7 @@ func TestAfterBootNextInit(t *testing.T) {
 	i := inst.Index
 	fakeNextQemu(t)
 	fastDebloatWait(t)
-	f := &nextBootFake{discard: 4096}
+	f := &nextBootFake{discard: 4096, uwbOn: true}
 	m.ADB.Exec = f.exec
 	mode := setupLaunched
 	run := func() {
@@ -457,12 +457,18 @@ func TestAfterBootNextInit(t *testing.T) {
 	if f.count("svc bluetooth disable") != 1 {
 		t.Fatalf("guest commands = %q, want the Bluetooth disable", f.cmds)
 	}
+	if f.uwbOn || r.InstanceMeta(i).Has("uwbDisabled") {
+		t.Fatalf("UWB was not configured during creation: %q", f.cmds)
+	}
 
 	// A later boot does not repeat Bluetooth setup (the linker step runs on every boot,
 	// covered by TestAfterBootNextLinkerAlias).
 	run()
 	if f.count("svc bluetooth disable") != 1 {
 		t.Errorf("the second boot ran the setup again: %q", f.cmds)
+	}
+	if !jsonTruthy(r.InstanceMeta(i).Get("uwbDisabled")) {
+		t.Errorf("a later boot did not confirm the saved UWB setting: %q", f.cmds)
 	}
 
 	if f.countExact("su 0 sh -c 'sm idle-maint run'") != 1 || !r.InstanceMeta(i).Has(diskTrimAtKey) {
@@ -611,6 +617,47 @@ func TestAfterBootNextConsole(t *testing.T) {
 				t.Fatalf("boot = %+v, error = %v, commands = %q", got, err, f.cmds)
 			}
 		})
+	}
+}
+
+// An existing instance gets the setting on a fresh boot. A guest already in
+// use is left alone, and a failed command must not fail or restart the boot.
+func TestAfterBootNextUWBUpgrade(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := writeInitMetaFixture(r, inst.Index, true, guesthome.Package, "", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	fakeNextQemu(t)
+	fastDebloatWait(t)
+	settings := instsettings.Defaults()
+	settings.NextKernelSU = "off"
+	for _, tc := range []struct {
+		mode      bootSetup
+		on, fail  bool
+		wantCalls int
+		wantOn    bool
+	}{
+		{setupAdopted, true, false, 0, true},
+		{setupOwed, true, false, 0, true},
+		{setupLaunched, true, true, 1, true},
+		{setupLaunched, true, false, 1, false},    // retry
+		{setupNextRebooted, true, false, 0, true}, // a guest-only reboot can be reported twice
+		{setupNextRebooted, false, false, 0, false},
+		{setupLaunched, true, false, 1, false},  // the last change never reached disk
+		{setupLaunched, false, false, 1, false}, // confirm
+		{setupLaunched, true, false, 0, true},   // user turned UWB back on
+	} {
+		f := &nextBootFake{uwbOn: tc.on}
+		if tc.fail {
+			f.fail = []string{"cmd uwb disable-uwb"}
+		}
+		m.ADB.Exec = f.exec
+		got, err := m.afterBoot(t.Context(), inst, settings, tc.mode, "", time.Time{}, "", "", &progressor{})
+		if err != nil || got.nextRestart || got.FirstBoot || f.count("dumpsys uwb") != tc.wantCalls || f.uwbOn != tc.wantOn || f.count("su 0") != 0 {
+			t.Fatalf("%+v: boot = %+v, err = %v, UWB on = %t, commands = %q", tc, got, err, f.uwbOn, f.cmds)
+		}
 	}
 }
 
@@ -1225,6 +1272,7 @@ func TestClassicBootNoLinkerAlias(t *testing.T) {
 // nextBootFake answers the guest commands of a new engine after-boot run and records them.
 type nextBootFake struct {
 	discard  int64 // advertised discard limit for /data
+	uwbOn    bool  // whether the saved UWB switch is on at boot
 	cmds     []string
 	packages []string // installed packages, for `pm list packages`
 	// disabled are the packages the guest reports as disabled, for `pm list packages -d`.
@@ -1315,6 +1363,13 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 		}
 	}
 	switch {
+	case strings.HasPrefix(cmd, "if dumpsys uwb | grep -qF settings_toggle=false;") && strings.Contains(cmd, "cmd uwb disable-uwb"):
+		if f.uwbOn {
+			f.uwbOn = false
+			fmt.Fprintln(stdout, "requested")
+		} else {
+			fmt.Fprintln(stdout, "saved")
+		}
 	case cmd == "su 0 sh -c '"+nextDiscardProbe+"'":
 		fmt.Fprintln(stdout, f.discard)
 	case cmd == "su 0 sh -c '"+nextDataMount+nextDataSizeRead+"'":
@@ -2548,6 +2603,43 @@ func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
 	}
 	if !strings.Contains(joined, "pm disable-user --user 0 com.google.android.youtube") {
 		t.Errorf("the classic first boot did not disable its own list: %q", commands)
+	}
+}
+
+func TestNextLaunchKeepsControlPortsWithArguments(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	in := nextBootInstance(t, m, CreateRequest{})
+	settings := instsettings.Defaults()
+	settings.NextKernelSU = "off"
+	ports, private, script := r.Ports(), r.AdbServerPort(), r.ScriptAdbServerPort()
+	plan, err := m.launchPlanFor(t.Context(), in, settings, 3072, false)
+	if errs.CodeOf(err) == errs.Busy {
+		t.Skipf("test ports in use: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, r.MetadataPath(), "{")
+	_, err = m.startEmulator(t.Context(), in.Index, plan, nil, func(_ string, args []string, options host.StartOptions) (host.Process, error) {
+		pair := fmt.Sprintf("%d,%d", ports.Console(in.Index), ports.Adb(in.Index))
+		adbPort, _ := lastEnv(options.Env, "ANDROID_ADB_SERVER_PORT")
+		if !slices.Contains(args, pair) || adbPort != strconv.Itoa(private) {
+			t.Fatalf("arguments %v, private ADB port %s", args, adbPort)
+		}
+		policy, _ := lastEnv(options.Env, "ANDROID_EMU_SLIRP_DENY_HOST_PORTS")
+		for _, port := range []int{ports.Console(in.Index), ports.Adb(in.Index), ports.Grpc(in.Index), ports.Grpc(9), private, script} {
+			if !slices.Contains(strings.Split(policy, ","), strconv.Itoa(port)) {
+				t.Errorf("missing control port %d in %s", port, policy)
+			}
+		}
+		return host.Process{PID: 42}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.launchPlanFor(t.Context(), in, settings, 3072, false); errs.CodeOf(err) != errs.MetadataUnreadable {
+		t.Fatalf("new plan accepted unreadable metadata: %v", err)
 	}
 }
 

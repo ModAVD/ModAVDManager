@@ -378,14 +378,19 @@ func Run(ctx context.Context, opt Options) error {
 	if addr == "" {
 		addr = defaultAddr
 	}
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil || host != "127.0.0.1" {
+	ip, rawPort, err := net.SplitHostPort(addr)
+	if err != nil || ip != "127.0.0.1" {
 		return errs.Newf(errs.Usage, "管理器只能监听 127.0.0.1（给的是 %s）", addr)
 	}
-	ln, err := net.Listen("tcp", addr)
+	port, err := strconv.ParseUint(rawPort, 10, 16)
 	if err != nil {
 		return listenError(addr, err)
 	}
+	ln, releasePort, err := listenManager(s.root, int(port))
+	if err != nil {
+		return err
+	}
+	defer releasePort()
 	s.port = ln.Addr().(*net.TCPAddr).Port
 	s.base = fmt.Sprintf("http://127.0.0.1:%d/", s.port)
 	if opt.Tray {
@@ -621,11 +626,54 @@ func (s *server) waitForExit(ctx context.Context, w *Window) {
 	}
 }
 
+// Mark the port before the real listener can queue connections. For :0 let
+// the OS pick a candidate, then retry if another program took it meanwhile.
+// The lock must outlive the listener, including during HTTP shutdown.
+func listenManager(r *root.Root, port int) (net.Listener, func(), error) {
+	requested := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	for range 8 {
+		target := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}
+		if port == 0 {
+			probe, err := net.ListenTCP("tcp4", target)
+			if err != nil {
+				return nil, nil, listenError(requested, err)
+			}
+			target = probe.Addr().(*net.TCPAddr)
+			if err := probe.Close(); err != nil {
+				return nil, nil, listenError(requested, err)
+			}
+		}
+		release, ok, err := emu.LockManagerPort(r, target.Port)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			if port == 0 {
+				continue
+			}
+			return nil, nil, listenError(requested, syscall.EADDRINUSE)
+		}
+		ln, err := net.ListenTCP("tcp4", target)
+		if err == nil {
+			return ln, release, nil
+		}
+		release()
+		if port != 0 || !portConflict(err) {
+			return nil, nil, listenError(requested, err)
+		}
+	}
+	return nil, nil, listenError(requested, syscall.EADDRINUSE)
+}
+
+func portConflict(err error) bool {
+	const wsaeacces, wsaeaddrinuse = syscall.Errno(10013), syscall.Errno(10048)
+	return errors.Is(err, wsaeaddrinuse) || errors.Is(err, wsaeacces) || errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES)
+}
+
 // listenError turns a bind failure into the message the launcher shows.
 func listenError(addr string, err error) error {
-	const wsaeacces, wsaeaddrinuse = syscall.Errno(10013), syscall.Errno(10048)
 	_, port, _ := net.SplitHostPort(addr)
-	if errors.Is(err, wsaeaddrinuse) || errors.Is(err, wsaeacces) || errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES) {
+	if portConflict(err) {
 		return errs.Wrap(errs.PortConflict, err, "管理器用不了端口 "+port+"（被别的程序占用，或被系统保留）").
 			WithAdvice("换一个端口（--port），或者不带 --port 让系统挑一个空闲端口")
 	}

@@ -3,18 +3,105 @@
 package ui
 
 import (
+	"context"
 	"errors"
+	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
+
+func TestManagerPortConflictDoesNotProtectUnrelatedListener(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LOCALAPPDATA", dir)
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := net.Listen("tcp4", defaultAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	port := service.Addr().(*net.TCPAddr).Port
+	ln, release, err := listenManager(r, port)
+	if err == nil {
+		ln.Close()
+		release()
+		t.Fatal("bound an occupied port")
+	}
+	if !portConflict(err) {
+		t.Fatal(err)
+	}
+	if held, err := host.ExclusiveLockHeld(filepath.Join(host.ManagerPortDir(dir), strconv.Itoa(port))); held || err != nil {
+		t.Fatalf("protected a different service: %v", err)
+	}
+}
+
+func TestManagerPortLockFailurePreservesCause(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LOCALAPPDATA", dir)
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(host.UserSettingsDir(), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ln, release, err := listenManager(r, 0)
+	if err == nil {
+		ln.Close()
+		release()
+		t.Fatal("listening without a port lock")
+	}
+	if errs.CodeOf(err) != errs.Internal || !strings.Contains(err.Error(), "manager-ports") {
+		t.Fatalf("lost the lock error: %v", err)
+	}
+}
+
+func TestRunProtectsManagerPortUntilExit(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LOCALAPPDATA", dir)
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var addr string
+	for i := 0; i < 2; i++ {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		path := ""
+		err := Run(ctx, Options{Root: r, Addr: addr, token: testToken,
+			newBackend: func(l *logx.Logger) backend { return fakeBackend{newFake(), l} },
+			Ready: func(base, _ string) {
+				addr = strings.TrimSuffix(strings.TrimPrefix(base, "http://"), "/")
+				port := strings.TrimPrefix(addr, "127.0.0.1:")
+				path = filepath.Join(dir, "ModAVD", "manager-ports", port)
+				if held, err := host.ExclusiveLockHeld(path); !held || err != nil {
+					t.Errorf("port %s is not protected: %v", port, err)
+				}
+				cancel()
+			}})
+		cancel()
+		if err != nil || path == "" {
+			t.Fatalf("manager did not start: %v", err)
+		}
+		if held, err := host.ExclusiveLockHeld(path); held || err != nil {
+			t.Fatalf("manager left a port reserved: %v", err)
+		}
+	}
+}
 
 // POST /api/instances/{i}/start with "launch" hands the app to emu; a name that is not one is refused before a job
 // exists, and a start without it opens nothing.

@@ -139,7 +139,7 @@ Use `ModAVD.exe` on Windows, `ModAVD` on macOS, or `modavd-gui` on Linux.
 (Start-Process .\ModAVD.exe '--help' -Wait -PassThru -RedirectStandardOutput help.txt).ExitCode
 ```
 
-For the HTTP API specification see [internal/ui/API.en.md](../../internal/ui/API.en.md). Web assets live in `internal/ui/web/`; icon licensing is described in [internal/ui/web/assets/README.md](../../internal/ui/web/assets/README.md) and [NOTICE](../../NOTICE).
+For the HTTP API specification see [internal/ui/API.en.md](../../internal/ui/API.en.md) (to build your own front end, start at [Connecting a third-party front end](../../internal/ui/API.en.md#connecting-a-third-party-front-end)). Web assets live in `internal/ui/web/`; icon licensing is described in [internal/ui/web/assets/README.md](../../internal/ui/web/assets/README.md) and [NOTICE](../../NOTICE).
 
 ## Importing games
 

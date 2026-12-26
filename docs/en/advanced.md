@@ -22,6 +22,15 @@ These conventions match AUTO-MAS. Linux does not register instances with port `5
   - Shut down all instances before changing `portBase`. Do not register a root with a custom `portBase` in AUTO-MAS.
   - Legacy configurations using `5500` or `49100–65400` still allow status checks and shutdown, but block new starts (`invalid_argument`).
 
+### Accessing local services from an instance
+
+After updating both the manager and the new engine, restart each instance. Direct connections through `10.0.2.2` or other loopback addresses will then be blocked for the following ports.
+
+- The private and script ADB servers configured at startup, plus the console, ADB and gRPC ports of all valid instance indices. The default port plan and `5037` are also protected, even when default ADB registration is off.
+- The local TCP port of any updated manager sharing the same user settings directory. This works if the manager starts later, restarts on a different port or uses `--port`. When it exits, local services can reuse ports outside the fixed list.
+
+Use other ports for per-app proxies and local services. The host can still use ADB, port forwarding and automation tools. Restart instances after changing the port configuration. This protection covers direct loopback connections from the new engine. It does not cover custom ADB or instance ports in other installations, LAN services, connections relayed by proxies or the classic engine.
+
 ## Processes and logs
 
 - **Detached process lifecycle**: The emulator, ADB servers and host logcat capture launch via an immediately exiting helper process. Stopping `modavd` (Ctrl+C or MCP disconnect) never terminates running emulators.
@@ -91,6 +100,12 @@ Each instance folder contains `<root>\avd\mas_<i>.avd\modavd.toml` for advanced 
 On Windows, the manager turns off Android's default mobile data warning and limit when a new-engine Google Play instance starts with KernelSU. Existing instances get the same one-time setup on their next boot. The manager leaves your own warnings and limits and all app notifications alone.
 
 Turning off KernelSU does not undo the change. You can turn the warning back on in Android's **Data usage** settings. The manager will leave it on.
+
+### UWB
+
+On Windows, Google Play instances on the new engine have no UWB hardware. The manager turns UWB off when creating an instance or on the first cold boot after an upgrade. This works with KernelSU off. Once Android saves the setting, it stops looking for the UWB service every second starting with the next cold boot.
+
+If you shut down before Android saves the setting, the manager tries again on the next cold boot. Restarting Android alone skips this step. Once the manager confirms the setting was saved, it leaves any later changes you make alone.
 
 ### Game lists and guest library patches
 

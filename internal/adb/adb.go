@@ -620,8 +620,8 @@ func (c *Client) runOnce(ctx context.Context, opt RunOptions, args []string) Res
 	if opt.tryBootStatus && directBootStatus && c.Exec == nil {
 		if _, ok := consolePortOf(c.Root.Ports(), opt.Serial); ok {
 			before := time.Now()
-			if value, ok := readBootStatus(ctx, port, opt.Serial, limit); ok {
-				return Result{Out: value}
+			if res, ok := readBootStatus(ctx, port, opt.Serial, limit, opt.Reregister); ok {
+				return res
 			}
 			limit -= time.Since(before)
 		}
