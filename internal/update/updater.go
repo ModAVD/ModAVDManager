@@ -487,9 +487,9 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 	newer := func(r *release) bool { return !haveLocal || local.Less(r.version) }
 	if set.Source == SourceMirrorChyan && set.HasCDK() {
 		var base *Version
-		// Only the Windows updater can apply patches. Asking for a download
+		// Native updates need a full package. Asking for a download
 		// URL already counts against the CDK, even if the package is unusable.
-		if haveLocal && root.CurrentPlatform().Windows() && patchBaseOK(u.Root, local) {
+		if haveLocal && !u.nativeUpdates() && patchBaseOK(u.Root, local) {
 			base = &local
 		}
 		r, err := u.mirrorLatest(ctx, set.CDK(), base)

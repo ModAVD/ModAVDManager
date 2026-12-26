@@ -71,6 +71,9 @@ func (s *platformSources) updater(t *testing.T) *Updater {
 
 // ModAVD/ModAVD#169: even with a usable patch base, the macOS updater needs a full package.
 func TestMirrorDownloadPackageForPlatform(t *testing.T) {
+	if err := unsupportedUpdatePlatform(); err != nil {
+		t.Skip(err)
+	}
 	isolateRetrySettings(t)
 	r := &root.Root{Dir: t.TempDir()}
 	manifest := `{"version":"0.60.0","files":{"README.md":{"size":0,"sha256":"` + strings.Repeat("0", 64) + `"}}}`
