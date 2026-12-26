@@ -522,7 +522,7 @@ func SpawnHelperMain(args []string, stdout *os.File) int {
 	}
 	p, err := StartDetached(req.Exe, req.Args, StartOptions{Dir: req.Dir, OutputPath: req.OutputPath})
 	if err != nil {
-		_ = reply.Encode(spawnReply{Error: errs.As(err).Message})
+		_ = reply.Encode(spawnReply{Error: errs.LogText(err)})
 		return 1
 	}
 	if err := reply.Encode(spawnReply{PID: p.PID, Created: p.Created}); err != nil {

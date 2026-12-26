@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"modavd/internal/errs"
@@ -58,5 +59,29 @@ func TestHelperInvalidRequestNeverExecuted(t *testing.T) {
 		if err != nil || status != 1 || reply.Error == "" || !reply.NotStarted || reply.PID != 0 || reply.Created != 0 {
 			t.Fatalf("args %q: %+v %v", args, reply, err)
 		}
+	}
+}
+
+// The caller only sees the helper's reply: it has to name the program and carry the system's error.
+func TestHelperReportsLaunchCause(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "not-a-program")
+	if err := os.WriteFile(exe, []byte{0x7f, 'E', 'L', 'F'}, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	request, err := json.Marshal(map[string]any{"exe": exe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := SpawnHelperMain([]string{string(request)}, w)
+	w.Close()
+	var reply darwinSpawnReply
+	err = json.NewDecoder(r).Decode(&reply)
+	r.Close()
+	if err != nil || status != 1 || !strings.Contains(reply.Error, "not-a-program") || !strings.Contains(reply.Error, "exec format error") {
+		t.Fatalf("status %d, %+v %v", status, reply, err)
 	}
 }

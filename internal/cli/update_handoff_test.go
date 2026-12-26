@@ -196,7 +196,7 @@ func TestUpdateHandoffErrorWithoutStatusKeepsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.updateInstall = func(context.Context, *update.Updater) (*update.Status, error) {
-		return nil, errs.New(errs.Busy, "现在不能换上").WithAdvice("关掉实例再装")
+		return nil, errs.New(errs.Busy, "现在不能换上").WithAdvice("关掉实例再装").WithOutput("rename a b: Access is denied.")
 	}
 	res := h.run(t, nil, "update", "install", "--after-pid", "7", "--handoff-id", string(cliHandoffID), "--reopen", `C:\ModAVD\ModAVD.exe`, "--json")
 	if res.code != 5 {
@@ -211,7 +211,7 @@ func TestUpdateHandoffErrorWithoutStatusKeepsFailure(t *testing.T) {
 	if st.CurrentVersion != "v0.39.0" {
 		t.Fatalf("installed version %q", st.CurrentVersion)
 	}
-	if failure := u.LastManagerFailure(st); failure == nil || failure.Message != "现在不能换上" || failure.Advice != "关掉实例再装" {
+	if failure := u.LastManagerFailure(st); failure == nil || failure.Message != "现在不能换上" || failure.Advice != "关掉实例再装" || failure.Output != "rename a b: Access is denied." {
 		t.Fatalf("saved failure: %+v", failure)
 	}
 }

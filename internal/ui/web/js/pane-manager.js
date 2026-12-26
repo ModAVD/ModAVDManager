@@ -114,7 +114,7 @@ function updatePart() {
         leave: () => ({ tone: 'idle', title: T.upd.leave }),
         // the words are for what usually is wrong; a credential the source refused is named by the server
         bad: () => ({ tone: 'err', title: T.upd.bad, text: src.set && now.error.advice ? text(now.error.message, now.error.advice) : src.mirror ? T.upd.badMir : T.upd.badGh, acts: [{ text: T.act.retry, run: () => void checkUpdate() }] }),
-        fail: () => ({ tone: 'err', title: T.upd.fail, text: text(now.error.message, now.error.advice, now.cur && T.upd.failNote(now.cur)), acts: [{ text: T.act.retry, run: () => (now.can ? start() : void checkUpdate()) }] }),
+        fail: () => ({ tone: 'err', title: T.upd.fail, text: text(now.error.message, now.error.advice, now.cur && T.upd.failNote(now.cur)), more: now.error.output, acts: [{ text: T.act.retry, run: () => (now.can ? start() : void checkUpdate()) }] }),
         min: () => ({ tone: 'warn', title: T.upd.min(now.min), text: text(T.upd.minNote(now.latest), now.advice), acts: [{ text: T.upd.page, run: () => link('', `${HOME}/releases/tag/v${now.min}`).click() }] }),
         has: () => ({ tone: 'ok', title: T.upd.has(now.latest), text: text(now.size ? T.upd.curSize(now.cur, shortBytes(now.size)) : cur, now.ahead && T.upd.ahead(now.ahead), now.why) }),
         new: () => ({ tone: now.done || now.checked ? 'ok' : 'idle', title: now.done ? T.upd.done(now.done) : now.checked ? T.upd.latest : cur, text: text(!now.done && now.checked && now.cur, now.ahead && T.upd.ahead(now.ahead), now.why), acts: [again] }),

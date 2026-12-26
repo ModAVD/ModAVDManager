@@ -138,7 +138,7 @@ func (u *Updater) nativeUpdate(ctx context.Context, install bool) (*Status, erro
 	}
 	st := u.status()
 	if !st.Updatable && !u.hasNativeTransaction() {
-		return st, errs.New(errs.NotReady, st.NotUpdatableReason)
+		return st, st.blocked
 	}
 	if (u.Opt.PackagePath == "") != (u.Opt.PackageSHA256 == "") {
 		return st, errs.New(errs.Usage, "本地更新必须同时指定 --package ZIP 和 --sha256 HEX")
@@ -148,8 +148,8 @@ func (u *Updater) nativeUpdate(ctx context.Context, install bool) (*Status, erro
 		return st, err
 	}
 	defer lock.Unlock()
-	if reason := u.notUpdatable(); reason != "" {
-		return u.finish(st), errs.New(errs.NotReady, reason)
+	if err := u.updateBlocked(); err != nil {
+		return u.finish(st), err
 	}
 	if u.Opt.PackagePath != "" || phaseOf(u.l.readState()) != phaseStaged || !u.hasNativeTransaction() {
 		if err := u.prepareNative(ctx, st); err != nil {

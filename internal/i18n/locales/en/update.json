@@ -46,7 +46,7 @@
   "请先关闭正在使用模拟器文件的程序；如果仍然失败，请检查文件权限": "Close applications using emulator files. If the problem persists, check file permissions.",
   "请从官方发布页面重新下载适用于此电脑的整包": "Download the full package for this computer again from the official release page",
   "更新包中的程序格式不受支持": "The update package contains an unsupported program format",
-  "请先恢复或修复实例清单，再运行更新": "Restore or repair the instance list before running the update again",
+  "请先恢复或修复实例清单（mas-avd.json），再运行更新": "Restore or repair the instance list (mas-avd.json) before running the update again",
   "请再次运行更新，程序会按已有记录重试恢复": "Run the update again to retry recovery using the saved record",
   "无法保存更新设置": "Cannot save the update settings.",
   "GitHub 访问令牌格式不正确": "The GitHub access token is not in the expected format.",

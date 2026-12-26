@@ -161,6 +161,22 @@ func TestNextOnlyBrokenMetadata(t *testing.T) {
 		strings.Contains(err.Error(), "删") || strings.Contains(u.notUpdatable(), "删") {
 		t.Fatalf("must request repair even without registered instances: %v", err)
 	}
+	// Every entry says where the file is broken and what to do, not only that it is.
+	want := errs.OutputOf(err)
+	if want == "" {
+		t.Fatal("no position in the metadata error")
+	}
+	for name, run := range map[string]func(context.Context) (*Status, error){
+		"prepare": u.Prepare, "install": u.Install, "handoff": u.InstallHandoff, "prepare handoff": u.PrepareHandoff,
+	} {
+		st, err := run(t.Context())
+		if errs.CodeOf(err) != errs.NotReady || errs.OutputOf(err) != want || !strings.Contains(errs.As(err).Advice, "mas-avd.json") {
+			t.Errorf("%s: %v, output %q", name, err, errs.OutputOf(err))
+		}
+		if st.Updatable || st.NotUpdatableReason == "" || !strings.Contains(st.Advice, "mas-avd.json") {
+			t.Errorf("%s status: %+v", name, st)
+		}
+	}
 }
 
 func TestNextOnlyInstallGuard(t *testing.T) {

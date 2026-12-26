@@ -927,6 +927,17 @@ test('another version has to come first: which one and how; it cannot be install
   assert.deepEqual(opened, ['https://github.com/ModAVD/ModAVD/releases/tag/v0.57.5']);
 });
 
+test('a failed update: the raw error is folded under the words, also after the manager was reopened', async () => {
+  const more = () => one('.notice-more');
+  await openSettings({ last_update_failure: { code: 'internal', message: '更新中断', advice: '请再次运行更新', output: 'rename a b: Access is denied.' } });
+  assert.deepEqual(boxes(), [['err', '更新失败', '更新中断\n请再次运行更新\n当前仍为版本 0.57.0，实例数据不受影响']]);
+  assert.deepEqual([more().hidden, more().textContent], [false, '详细信息rename a b: Access is denied.']);
+  await openSettings({ last_update_failure: { code: 'busy', message: '文件被占用', advice: '' } });
+  assert.equal(more(), null, 'nothing to unfold');
+  await openSettings({ last_update_failure: null, updatable: false, not_updatable_reason: '实例清单的内容无法识别', advice: '请先修复 mas-avd.json' });
+  assert.match(boxes()[0][2], /实例清单的内容无法识别\n请先修复 mas-avd\.json$/);
+});
+
 test('a manager that cannot update itself says so, and has no button for it', async () => {
   await openSettings({ ...NEWER, can_install: false });
   assert.deepEqual([button('更新'), boxes()[0][2]], [undefined, '当前版本 0.57.0，更新包大小 338 MB\n此管理器不支持自动更新，请通过命令行更新']);

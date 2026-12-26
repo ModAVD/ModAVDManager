@@ -112,6 +112,12 @@ type HandoffError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Advice  string `json:"advice"`
+	Output  string `json:"output,omitempty"` // raw diagnostics
+}
+
+func newHandoffError(err error) *HandoffError {
+	e := errs.As(err)
+	return &HandoffError{Code: e.Code, Message: e.Message, Advice: e.Advice, Output: errs.OutputOf(err)}
 }
 
 func handoffPath(r *root.Root, id HandoffID) string {
@@ -125,9 +131,8 @@ func NewHandoffResult(id HandoffID, st *Status, err error, now time.Time) *Hando
 		res.Updated, res.Version, res.Message = st.Updated, st.CurrentVersion, st.Message
 	}
 	if err != nil {
-		e := errs.As(err)
-		res.Error = &HandoffError{Code: e.Code, Message: e.Message, Advice: e.Advice}
-		res.Message = e.Message
+		res.Error = newHandoffError(err)
+		res.Message = res.Error.Message
 	}
 	return res
 }
@@ -178,8 +183,7 @@ type managerFailureRecord struct {
 
 // RecordManagerFailure saves a failed update job that ended before CLI handoff.
 func RecordManagerFailure(r *root.Root, err error) error {
-	e := errs.As(err)
-	return saveManagerFailure(r, "", HandoffError{Code: e.Code, Message: e.Message, Advice: e.Advice})
+	return saveManagerFailure(r, "", *newHandoffError(err))
 }
 
 func saveManagerFailure(r *root.Root, version string, failure HandoffError) error {

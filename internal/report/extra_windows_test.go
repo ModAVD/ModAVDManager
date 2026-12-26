@@ -32,7 +32,7 @@ func TestCollectManagerLogsAdbAndPorts(t *testing.T) {
 	f := newFixture(t, "full", testTempDir(t), "")
 	guardDials(t, f.adbPort)
 	logs := filepath.Join(f.root, "logs")
-	for name, text := range map[string]string{"modavd-ui.log.1": "older manager log\n", "adb-server.log": "private adb\n"} {
+	for name, text := range map[string]string{"modavd-ui.log.1": "older manager log\n", "adb-server.log": "private adb\n", "modavd-update.log": "update log\n"} {
 		if err := os.WriteFile(filepath.Join(logs, name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -41,13 +41,13 @@ func TestCollectManagerLogsAdbAndPorts(t *testing.T) {
 	s := summaryOf(t, files)
 
 	wantSection := "\r\n== 管理器日志 ==\r\n管理器日志（modavd-ui.log）：12 B\r\n管理器日志（上一份）（modavd-ui.log.1）：18 B\r\n" +
-		"开机守护日志（modavd-bootwatch.log）：15 B\r\n私有 adb server 日志（adb-server.log）：12 B\r\n\r\n"
+		"更新日志（modavd-update.log）：11 B\r\n开机守护日志（modavd-bootwatch.log）：15 B\r\n私有 adb server 日志（adb-server.log）：12 B\r\n\r\n"
 	if !strings.Contains(s, wantSection) {
 		t.Errorf("manager logs section:\n%s", s)
 	}
 	for name, want := range map[string]string{
 		"logs/modavd-ui.log": "manager log\n", "logs/modavd-ui.log.1": "older manager log\n",
-		"logs/modavd-bootwatch.log": "boot watch log\n", "logs/adb-server.log": "private adb\n",
+		"logs/modavd-bootwatch.log": "boot watch log\n", "logs/adb-server.log": "private adb\n", "logs/modavd-update.log": "update log\n",
 		"adb/adb.log": "--- adb starting (pid 4242) ---\n",
 	} {
 		if got, ok := files[name]; !ok || string(got) != want {

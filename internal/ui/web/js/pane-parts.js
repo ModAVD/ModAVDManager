@@ -341,10 +341,12 @@ export function failedTask(i, kinds) {
 export function notice() {
   const title = h('b');
   const text = h('span');
+  const raw = h('p');
+  const more = h('details', { class: 'notice-more', hidden: true }, h('summary', { text: T.feed.more }), raw); // the raw error, folded
   const acts = h('div', { class: 'notice-acts' });
   let now = null;
   const x = ibtn('x', T.part.close, () => now?.close?.());
-  const el = h('div', { class: 'notice', role: 'status', hidden: true }, h('div', { class: 'notice-text' }, title, text, acts), x);
+  const el = h('div', { class: 'notice', role: 'status', hidden: true }, h('div', { class: 'notice-text' }, title, text, more, acts), x);
   return { el, set(n) {
     now = n;
     showIn(el, !!n);
@@ -353,6 +355,8 @@ export function notice() {
     setText(title, n.title);
     setText(text, n.text);
     text.hidden = !n.text;
+    setText(raw, n.more);
+    more.hidden = !n.more;
     const words = (n.acts || []).map((a) => a.text);
     if ([...acts.children].map((b) => b.textContent).join('\n') !== words.join('\n')) {
       acts.replaceChildren(...words.map((word, k) => btn('btn btn-sm', word, () => now?.acts[k]?.run())));

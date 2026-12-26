@@ -160,8 +160,23 @@ type Status struct {
 	Recovered              string   `json:"recovered"`        // what recovery did before this command, "" when nothing
 	Updated                bool     `json:"updated"`          // install swapped a new version in
 	Message                string   `json:"message"`
-	Advice                 string   `json:"advice,omitempty"` // minimum-updater instructions, when applicable
+	Advice                 string   `json:"advice,omitempty"` // what to do about NotUpdatableReason, or the minimum-updater instructions
 	Notices                []string `json:"notices"`          // e.g. MirrorChyan failed and GitHub was used
+
+	blocked error // the whole of NotUpdatableReason, with its advice and output
+}
+
+// updateBlocked is notUpdatable as an error (nil when the root can be updated): with the advice and the output of
+// the error behind it, where there is one.
+func (u *Updater) updateBlocked() error {
+	reason := u.notUpdatable()
+	if reason == "" {
+		return nil
+	}
+	if err := u.checkMetadata(); err != nil && errs.As(err).Message == reason {
+		return err
+	}
+	return errs.New(errs.NotReady, reason)
 }
 
 // notUpdatable is why this root cannot be updated ("" when it can).
@@ -193,8 +208,11 @@ func (u *Updater) status() *Status {
 		set = u.settings()
 	}
 	st := &Status{Root: u.Root.Dir, Source: set.Source, CDKSet: set.HasCDK(), GitHubTokenSet: set.githubToken != "", Notices: []string{}}
-	st.NotUpdatableReason = u.notUpdatable()
-	st.Updatable = st.NotUpdatableReason == ""
+	if st.blocked = u.updateBlocked(); st.blocked != nil {
+		e := errs.As(st.blocked)
+		st.NotUpdatableReason, st.Advice = e.Message, e.Advice
+	}
+	st.Updatable = st.blocked == nil
 	if v, ok := LocalVersion(u.Root); ok {
 		st.CurrentVersion = v.String()
 	}
@@ -403,7 +421,7 @@ func (u *Updater) Prepare(ctx context.Context) (*Status, error) {
 	}
 	st := u.status()
 	if !st.Updatable {
-		return st, errs.New(errs.NotReady, st.NotUpdatableReason)
+		return st, st.blocked
 	}
 	lock, err := u.begin(ctx, st)
 	if err != nil {
@@ -600,9 +618,12 @@ func (u *Updater) minUpdaterCheck(r *release) error {
 // RefreshUpdaterRequirement recomputes the prerequisite for the current root,
 // including when the release metadata is carried forward from an earlier check.
 func (u *Updater) RefreshUpdaterRequirement(st *Status) Version {
-	st.Advice = ""
 	st.UpdaterUpgradeRequired = false
-	if !st.Updatable || !st.UpdateAvailable || st.RequiredUpdater == "" {
+	if !st.Updatable {
+		return Version{} // Advice says what to do about NotUpdatableReason
+	}
+	st.Advice = ""
+	if !st.UpdateAvailable || st.RequiredUpdater == "" {
 		return Version{}
 	}
 	local, known := ParseVersion(st.CurrentVersion)
@@ -650,7 +671,7 @@ func minUpdaterBlocked(local Version, known bool, min string) (Version, bool) {
 
 func (u *Updater) checkMetadata() error {
 	if _, err := u.Root.ReadMetadata(); err != nil {
-		return errs.WrapCause(errs.NotReady, err, "暂不能更新：%s").WithAdvice("请先恢复或修复实例清单，再运行更新")
+		return errs.WrapCause(errs.NotReady, err, "暂不能更新：%s").WithAdvice("请先恢复或修复实例清单（mas-avd.json），再运行更新")
 	}
 	return nil
 }
@@ -803,7 +824,7 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 	}
 	st := u.status()
 	if !st.Updatable {
-		return st, errs.New(errs.NotReady, st.NotUpdatableReason)
+		return st, st.blocked
 	}
 	lock, err := u.begin(ctx, st)
 	if err != nil {

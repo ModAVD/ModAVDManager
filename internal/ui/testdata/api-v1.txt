@@ -682,6 +682,7 @@ UpdateView.handoff.error object|null
 UpdateView.handoff.error.advice string
 UpdateView.handoff.error.code string
 UpdateView.handoff.error.message string
+UpdateView.handoff.error.output? string
 UpdateView.handoff.id string
 UpdateView.handoff.message string
 UpdateView.handoff.ok bool
@@ -693,6 +694,7 @@ UpdateView.last_update_failure object|null
 UpdateView.last_update_failure.advice string
 UpdateView.last_update_failure.code string
 UpdateView.last_update_failure.message string
+UpdateView.last_update_failure.output? string
 UpdateView.latest_size number
 UpdateView.latest_source string
 UpdateView.latest_version string

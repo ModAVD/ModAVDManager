@@ -52,6 +52,7 @@ var managerLogs = []struct {
 	{"modavd-ui.log.1", "管理器日志（上一份）", true},
 	{CrashLogName, "管理器崩溃记录", true},
 	{CrashLogName + ".1", "管理器崩溃记录（上一份）", true},
+	{"modavd-update.log", "更新日志", true},
 	{"modavd-bootwatch.log", "开机守护日志", false},
 	{"modavd-bootwatch.log.1", "开机守护日志（上一份）", true},
 	{"adb-server.log", "私有 adb server 日志", true},
@@ -78,7 +79,7 @@ func (c *collector) extra(name string, fn func() error) {
 	}
 }
 
-// managerLogFiles copies modavd-ui.log, modavd-bootwatch.log, adb-server.log and their .1 backups (the last
+// managerLogFiles copies modavd-ui.log, modavd-update.log, modavd-bootwatch.log, adb-server.log and their .1 backups (the last
 // managerLogTailBytes of each) into logs\ of the package.
 func (c *collector) managerLogFiles() error {
 	c.section(sectionManagerLogs)

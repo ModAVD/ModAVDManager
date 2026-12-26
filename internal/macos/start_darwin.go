@@ -402,7 +402,7 @@ func SpawnHelperMain(args []string, stdout *os.File) int {
 	}
 	p, err := StartDetached(req.Exe, req.Args, StartOptions{Dir: req.Dir, OutputPath: req.OutputPath})
 	if err != nil {
-		reply(darwinSpawnReply{Error: errs.As(err).Message, NotStarted: errs.DidNotStart(err)})
+		reply(darwinSpawnReply{Error: errs.LogText(err), NotStarted: errs.DidNotStart(err)})
 		return 1
 	}
 	if !reply(darwinSpawnReply{PID: p.PID, Created: p.Created}) {

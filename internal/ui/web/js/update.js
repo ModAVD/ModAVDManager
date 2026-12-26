@@ -114,7 +114,7 @@ export function updateNow() {
   const failed = refused?.kind === 'install' ? refused.error : last?.error || handoff;
   if (failed) return { ...now, is: 'fail', error: failed, can: installable(v) };
   if (v.updater_upgrade_required) return { ...now, is: 'min', min: ver(v.required_updater), advice: v.advice || '' };
-  const why = !v.can_install ? T.upd.cannot : v.not_updatable_reason || '';
+  const why = !v.can_install ? T.upd.cannot : v.not_updatable_reason ? [v.not_updatable_reason, v.advice].filter(Boolean).join('\n') : '';
   if (now.latest && (v.update_available || v.prepared_update)) return { ...now, is: 'has', size: v.latest_size || 0, can: installable(v), why };
   return { ...now, is: 'new', checked: !!v.checked, done: handoffResult?.ok && handoffResult.updated ? ver(handoffResult.version) : '', why };
 }
