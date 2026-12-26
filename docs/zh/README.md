@@ -44,5 +44,5 @@
 ## 参与开发
 
 - [代码结构](development.md#代码结构) · [构建](development.md#构建) · [测试](development.md#测试) · [国际化](development.md#国际化) · [贡献规范](development.md#贡献规范)
-- 专题技术契约：[磁盘整理契约](../../internal/emu/COMPACT.md) · [磁盘回收契约](../protocols/TRIM.md) · [macOS 更新包协议](../../internal/update/MACOS.md) · [翻译规范](../i18n.md)
+- 专题技术契约：[磁盘整理契约](../protocols/COMPACT.md) · [磁盘回收契约](../protocols/TRIM.md) · [macOS 更新包协议](../../internal/update/MACOS.md) · [翻译规范](../i18n.md)
 - [管理器组件发版](../component-release.md)
