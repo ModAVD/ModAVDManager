@@ -223,4 +223,5 @@ func TestConcurrentThumbnailAndPhoneEncoding(t *testing.T) {
 			}
 		})
 	}
+	wg.Wait()
 }
