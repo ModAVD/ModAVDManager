@@ -165,7 +165,7 @@ func TestPlayDigitalisModule(t *testing.T) {
 	if len(z.File) != 9 || sums["payload/"+digitalisLibrary] != d.library {
 		t.Fatal("unexpected module contents:", sums)
 	}
-	if strings.Contains(strings.ReplaceAll(post, `"$@"`, ""), "@") {
+	if strings.Contains(strings.NewReplacer(`"$@"`, "", "[!A-Za-z0-9_@.+/-]", "").Replace(post), "@") {
 		t.Fatal("unreplaced placeholder")
 	}
 	if strings.Contains(post, "\r") || !strings.Contains(post, contract.NextDigitalisBootArg+"$digest") || !strings.Contains(post, "digest="+d.Digest) {
@@ -288,7 +288,16 @@ fixture_reset() {
   echo "$3" > entry
   [ "$scenario" != entry ] || [ "$3" != libberberis_arm64.so ]
 }
-fixture_label() { shift; for l; do echo "u:object_r:system_lib_file:s0 $l"; done; }
+fixture_label() {
+  shift
+  for l; do
+    case "$scenario $l" in
+      "otherlabel "*/arm64/libc.so) echo "u:object_r:vendor_file:s0 $l" ;;
+      "nolabel "*/arm64/libc.so) ;;
+      *) echo "u:object_r:system_lib_file:s0 $l" ;;
+    esac
+  done
+}
 chcon() { [ "$scenario" != label ]; }
 chown() { :; }
 fsync() { echo "sync $(ls -A mod | grep -c starting)" >> events; }
@@ -331,6 +340,9 @@ umount() {
 		{"image", "unsupported image", nil, false, false},
 		{"stock", "unsupported stock-files", nil, false, false},
 		{"label", "failed label", []string{"umount ./stage"}, false, false},
+		{"otherlabel", "failed label", []string{"umount ./stage"}, false, false},
+		{"nolabel", "failed label", []string{"umount ./stage"}, false, false},
+		{"name", "failed payload", []string{"umount ./stage"}, false, false},
 		{"payload", "failed payload", []string{"umount ./stage"}, false, false},
 		{"lib64", "failed mount-lib64", []string{"umount ./stage"}, false, false},
 		{"arm64", "failed mount-arm64", []string{"umount ./system/lib64", "umount ./stage"}, false, false},
@@ -367,7 +379,7 @@ umount() {
 			write("boot", playTestBoot+"\n", 0o644)
 			write("events", "", 0o644)
 			write("mounts", "1 1 0:1 / / ro - ext4 root ro\n", 0o644)
-			cmdline := "quiet " + contract.NextDigitalisBootArg + d.Digest + " x=y\n"
+			cmdline, digest := "quiet "+contract.NextDigitalisBootArg+d.Digest+" x=y\n", d.Digest
 			switch tc.scenario {
 			case "off":
 				cmdline = "quiet " + contract.NextDigitalisBootArg + strings.Repeat("0", 64) + "\n"
@@ -381,8 +393,16 @@ umount() {
 				write(stockRunner, "another runner", 0o755)
 			case "payload":
 				write("mod/payload/"+digitalisLibrary, "damaged", 0o644)
+			case "name":
+				for _, f := range d.files {
+					if f.Name == "payload/SHA256SUMS" {
+						sums := string(f.Data) + strings.Repeat("0", 64) + "  system/lib64/two words.so\n"
+						write("mod/"+f.Name, sums, 0o644)
+						digest = sum(sums)
+					}
+				}
 			}
-			write("cmdline", cmdline, 0o644)
+			write("cmdline", strings.ReplaceAll(cmdline, d.Digest, digest), 0o644)
 			script := strings.NewReplacer(
 				"MODDIR=${0%/*}", "", "/proc/cmdline", "cmdline", "/proc/sys/kernel/random/boot_id", "boot", "/dev/kmsg", "messages",
 				NextModuleDir+"/", "modavd/", "/data/adb/ksu/bin/resetprop", "./resetprop", `"$rp" -n`, "fixture_reset -n",
@@ -394,7 +414,7 @@ umount() {
 				"f545b08f7d7ce29597f602c427dccc006a5a86e703aa8a24188253189a6f3568", sum("stock runner"),
 				"8b200e96e4f2fbf8f081ce363864f8eb8f882517b206c9e33bb6803c5fb69a4a", sum(exe),
 				"7279f4427ca4626f6fd6a8535827d94868b2882ec9963078e1b1a7a8eb20f0ca", sum(dyn),
-			).Replace(post)
+			).Replace(strings.ReplaceAll(post, d.Digest, digest))
 			for _, guest := range []string{"\"/system", " /system", "/data/", "/proc/"} {
 				if strings.Contains(strings.ReplaceAll(script, "/dev/null", ""), guest) {
 					t.Fatalf("unmapped guest path %q", guest)

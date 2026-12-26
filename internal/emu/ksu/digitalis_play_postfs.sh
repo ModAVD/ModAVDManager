@@ -145,13 +145,14 @@ sha "$MODDIR/payload/SHA256SUMS" "$digest" || bad payload
 # Starting a process takes about 1 ms here, and nine for each of about 70 files
 # held up the boot for half a second. So: one cp per directory, one chcon per
 # label and one sha256sum for all of them.
-libs= arms= bins= run= refs= plain= exec=
+libs= arms= bins= run= refs= plain= exec= odd=
 while read -r want name; do
   # Only these three places. The image keeps its own linker configuration,
   # init file and registration rules.
   src=$MODDIR/payload/$name
   case "$name" in
-    *[!A-Za-z0-9._/+-]*) bad payload ;;
+    # The names go into command lines. The manager takes the same ones.
+    *[!A-Za-z0-9_@.+/-]*) odd=1; break ;;
     system/lib64/arm64/*) file=$stage/${name#system/}; ref=/system/lib64/arm64/libc.so; arms="$arms $src"; plain="$plain $file" ;;
     system/lib64/*) file=$stage/${name#system/}; ref=/system/lib64/$stock; libs="$libs $src"; plain="$plain $file" ;;
     system/bin/arm64/*) file=$stage/${name#system/bin/}; ref=/system/bin/arm64/linker64; bins="$bins $src"; exec="$exec $file" ;;
@@ -163,7 +164,7 @@ while read -r want name; do
   echo "$file $ref" >&3
   echo "$want  $file" >&4
 done < "$MODDIR/payload/SHA256SUMS" 3> "$stage/files" 4> "$stage/sums"
-[ -n "$libs" ] && [ -n "$arms" ] && [ -n "$bins" ] && [ -n "$run" ] || bad payload
+[ -z "$odd" ] && [ -n "$libs" ] && [ -n "$arms" ] && [ -n "$bins" ] && [ -n "$run" ] || bad payload
 cp $libs "$stage/lib64/" && cp $arms "$stage/lib64/arm64/" && cp $bins "$stage/arm64/" && cp "$run" "$stage/runner" &&
   chown 0:0 $plain $exec && chmod 0644 $plain && chmod 0755 $exec || bad payload
 # Every file takes the label of the stock file it stands for.
