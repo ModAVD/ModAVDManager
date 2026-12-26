@@ -190,11 +190,11 @@ func TestLicenseText(t *testing.T) {
 		t.Fatalf("%q %v", got, err)
 	}
 	if _, err := licenseText([]byte(`<r><license id="x">a</license></r>`), "android-sdk-license"); err == nil ||
-		!strings.Contains(err.Error(), "清单里没有许可协议") {
+		!strings.Contains(err.Error(), "下载源缺少所需的许可协议") || !strings.Contains(errs.OutputOf(err), "android-sdk-license") {
 		t.Errorf("missing: %v", err)
 	}
 	if _, err := licenseText([]byte(`<r><license id="android-sdk-license">a</license><broken></r>`), "android-sdk-license"); err == nil ||
-		!strings.Contains(err.Error(), "不是有效的 XML") {
+		!strings.Contains(err.Error(), "许可清单已损坏") || !strings.Contains(errs.OutputOf(err), "XML") {
 		t.Errorf("broken document: %v", err)
 	}
 	if _, err := licenseText([]byte("<html>captive portal</html>"), "android-sdk-license"); err == nil {

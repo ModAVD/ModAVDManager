@@ -95,12 +95,12 @@ func lockUpdateImages(paths []imageTarget) (release func(), err error) {
 		if os.IsNotExist(err) {
 			continue
 		} else if err != nil {
-			return nil, swapBlocked("无法检查更新程序 %s（%v），什么都没动", dir, err)
+			return nil, swapBlocked("无法检查更新所需的程序文件，本次未更改安装").WithOutput(fmt.Sprintf("%s: %v", dir, err))
 		}
 		managerImage := target.rootProgram
 		resolved, err := resolvePath(dir)
 		if err != nil {
-			return nil, swapBlocked("无法确认模拟器目录 %s（%v），什么都没动", dir, err)
+			return nil, swapBlocked("无法确认模拟器安装位置，本次未更改安装").WithOutput(fmt.Sprintf("%s: %v", dir, err))
 		}
 		err = filepath.WalkDir(resolved, func(path string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -139,7 +139,7 @@ func lockUpdateImages(paths []imageTarget) (release func(), err error) {
 			}
 			id, err := imageFileID(syscall.Handle(f.Fd()))
 			if err != nil {
-				return errs.Newf(errs.NotReady, "文件系统不支持安全更新所需的程序身份查询: %s（%v）", path, err).WithAdvice(updateFileSystemAdvice)
+				return errs.New(errs.NotReady, "当前磁盘无法核实程序文件，不能安全更新").WithOutput(fmt.Sprintf("文件系统不支持安全更新所需的程序身份查询: %s（%v）", path, err)).WithAdvice(updateFileSystemAdvice)
 			}
 			if seen[id] {
 				return nil
@@ -170,7 +170,7 @@ func lockUpdateImages(paths []imageTarget) (release func(), err error) {
 			}
 			if syscall.Handle(h) == syscall.InvalidHandle {
 				if errors.Is(openErr, syscall.Errno(1)) || errors.Is(openErr, syscall.Errno(50)) || errors.Is(openErr, syscall.Errno(87)) {
-					return errs.Newf(errs.NotReady, "文件系统不支持按身份锁定模拟器程序，无法安全更新: %s（%v）", path, openErr).WithAdvice(updateFileSystemAdvice)
+					return errs.New(errs.NotReady, "当前磁盘无法保护模拟器文件，不能安全更新").WithOutput(fmt.Sprintf("文件系统不支持按身份锁定模拟器程序，无法安全更新: %s（%v）", path, openErr)).WithAdvice(updateFileSystemAdvice)
 				}
 				return fmt.Errorf("无法锁定程序 %s: %w", path, openErr)
 			}
@@ -183,14 +183,14 @@ func lockUpdateImages(paths []imageTarget) (release func(), err error) {
 			return nil
 		})
 		if errors.Is(err, errManagerOpen) {
-			return nil, swapBlocked("根目录的 ModAVD.exe 正被占用（多半是管理器还开着），什么都没动").
+			return nil, swapBlocked("管理器程序仍在使用，本次未更改安装").
 				WithAdvice(`关掉这个根目录的所有管理器窗口（托盘里的也退出），再运行 tools\modavd.exe update install；上次换到一半的，运行 tools\modavd.exe update recover`)
 		}
 		if err != nil {
 			if errs.CodeOf(err) == errs.NotReady {
 				return nil, err
 			}
-			return nil, swapBlocked("无法安全独占模拟器程序（%v），什么都没动，请关掉占用程序并检查文件权限", err)
+			return nil, swapBlocked("无法独占更新所需的模拟器文件，本次未更改安装").WithOutput(errs.LogText(err)).WithAdvice("请先关闭正在使用模拟器文件的程序；如果仍然失败，请检查文件权限")
 		}
 	}
 	return closeAll, nil

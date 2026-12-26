@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/download"
 	"modavd/internal/errs"
 	"modavd/internal/kernelsu"
 	"modavd/internal/logx"
@@ -181,7 +182,7 @@ func KernelSUComplete(dir, wantKernel string) error {
 		}
 		if f.IsLKM {
 			if fi.Size() > maxKernelSULKMBytes {
-				return fmt.Errorf("%s 体积异常（%d 字节）", f.Name, fi.Size())
+				return errs.Newf(errs.Internal, "KernelSU 组件文件过大（%s）", download.DisplaySize(fi.Size())).WithOutput(fmt.Sprintf("%s: %d bytes", f.Name, fi.Size()))
 			}
 			data, err := os.ReadFile(p)
 			if err != nil {
@@ -193,7 +194,7 @@ func KernelSUComplete(dir, wantKernel string) error {
 			continue
 		}
 		if fi.Size() != f.Size {
-			return fmt.Errorf("%s 大小不对（是 %d，应为 %d）", f.Name, fi.Size(), f.Size)
+			return errs.Newf(errs.Internal, "KernelSU 组件文件大小不符：实际 %s，应为 %s", download.DisplaySize(fi.Size()), download.DisplaySize(f.Size)).WithOutput(fmt.Sprintf("%s: %d / %d bytes", f.Name, fi.Size(), f.Size))
 		}
 		data, err := os.ReadFile(p)
 		if err != nil {
@@ -272,7 +273,7 @@ func KernelSUImportFiles(paths []string) ([]ImportFile, error) {
 		}
 		entries, err := os.ReadDir(p)
 		if err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "读不了文件夹 "+p)
+			return nil, errs.Wrap(errs.Internal, err, "无法读取所选组件文件夹").WithOutput(fmt.Sprintf("%s: %v", p, err))
 		}
 		before := len(out)
 		for _, e := range entries {
@@ -390,7 +391,7 @@ func installKernelSUComponents(ctx context.Context, r *root.Root, files []Import
 	f.removeStaging(staging)
 	out := filepath.Join(staging, root.KernelSUDir)
 	if err := os.MkdirAll(out, 0o755); err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "建不了 "+out+"："+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, "无法创建组件安装所需的临时文件夹").WithOutput("建不了 " + out + "：" + err.Error())
 	}
 	defer f.removeStaging(staging)
 
@@ -413,7 +414,7 @@ func installKernelSUComponents(ctx context.Context, r *root.Root, files []Import
 			importedLKMHash = hex.EncodeToString(sum[:])
 			vermagic = it.vermagic
 			if err := os.WriteFile(filepath.Join(out, want.Name), it.lkmBytes, 0o644); err != nil {
-				return nil, errs.Wrap(errs.Internal, err, "写不了 "+want.Name+"："+err.Error())
+				return nil, errs.Wrap(errs.Internal, err, "无法写入组件文件").WithOutput("写不了 " + want.Name + "：" + err.Error())
 			}
 			have[it.slot] = true
 		} else {
@@ -497,10 +498,10 @@ func installKernelSUComponents(ctx context.Context, r *root.Root, files []Import
 		profile.Version, kernelSULKMSourceKey, source,
 		kernelSUKernelVersionKey, wantKernel, kernelSULKMVerMagicKey, vermagic, kernelSULKMSHA256Key, importedLKMHash)
 	if err := os.WriteFile(filepath.Join(out, "source.properties"), []byte(props), 0o644); err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "写不了 source.properties："+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, "无法保存组件的版本信息").WithOutput("写不了 source.properties：" + err.Error())
 	}
 	if err := KernelSUComplete(out, wantKernel); err != nil {
-		return nil, rejected("KernelSU 文件校验失败：%v", err)
+		return nil, rejected("KernelSU 组件未通过安装校验").WithOutput(fmt.Sprintf("KernelSU 文件校验失败：%v", err))
 	}
 	if ctx.Err() != nil {
 		return nil, canceled(ctx)
@@ -521,10 +522,10 @@ func (f *fetcher) placeKernelSU(extracted, target, wantKernel string) (setAside 
 	if _, err := os.Lstat(target); err == nil {
 		setAside, err = asideName(target, time.Now())
 		if err != nil {
-			return "", errs.Wrap(errs.Internal, err, "选不了旧目录迁移位置："+err.Error())
+			return "", errs.Wrap(errs.Internal, err, "无法为原有组件准备备份位置").WithOutput("选不了旧目录迁移位置：" + err.Error())
 		}
 		if err := moveComponent(target, setAside); err != nil {
-			return "", errs.Wrap(errs.Internal, err, `挪不开原有的 sdk\`+root.KernelSUDir+"："+err.Error())
+			return "", errs.Wrap(errs.Internal, err, "无法移开原有组件文件夹").WithOutput(`挪不开原有的 sdk\` + root.KernelSUDir + "：" + err.Error())
 		}
 		f.warn(fmt.Sprintf(`  原有的 sdk\%s 已改名为 %s，确认没用后可以自己删掉`, root.KernelSUDir, filepath.Base(setAside)))
 	}
@@ -537,10 +538,10 @@ func (f *fetcher) placeKernelSU(extracted, target, wantKernel string) (setAside 
 			f.warn(fmt.Sprintf(`  新的挪不进去，已把 %s 改回 sdk\%s`, filepath.Base(setAside), root.KernelSUDir))
 			setAside = ""
 		}
-		return setAside, errs.Wrap(errs.Internal, moveErr, `挪不进 sdk\`+root.KernelSUDir+"："+moveErr.Error())
+		return setAside, errs.Wrap(errs.Internal, moveErr, "无法将新组件移到安装位置").WithOutput(`挪不进 sdk\` + root.KernelSUDir + "：" + moveErr.Error())
 	}
 	if err := KernelSUComplete(target, wantKernel); err != nil {
-		return setAside, rejected(`装完后 sdk\%s 校验未通过：%v`, root.KernelSUDir, err)
+		return setAside, rejected("KernelSU 组件未通过安装校验").WithOutput(fmt.Sprintf(`装完后 sdk\%s 校验未通过：%v`, root.KernelSUDir, err))
 	}
 	return setAside, nil
 }
@@ -588,7 +589,7 @@ func classifyKernelSUImport(files []ImportFile, profile kernelsu.Profile, wantKe
 			if isKoName || hasELFMagic(in.Path) {
 				data, rerr := os.ReadFile(in.Path)
 				if rerr != nil {
-					return nil, errs.Wrap(errs.Internal, rerr, "读不了 "+in.name()+"："+rerr.Error())
+					return nil, errs.Wrap(errs.Internal, rerr, "无法读取所选组件文件").WithOutput("读不了 " + in.name() + "：" + rerr.Error())
 				}
 				vm, verr := validateKernelSULKM(data, wantKernel, profile.Files[lkmSlot], trusted)
 				if verr != nil {
@@ -601,8 +602,8 @@ func classifyKernelSUImport(files []ImportFile, profile kernelsu.Profile, wantKe
 			}
 		}
 		if it.slot < 0 {
-			return nil, importRejected(ImportReasonUnknown, "%s（%d 字节）不是 KernelSU v%s 所需的组件文件之一（%s）",
-				in.name(), fi.Size(), profile.Version, strings.Join(kernelSUNames(profile), "、"))
+			return nil, importRejected(ImportReasonUnknown, "%s（%s）不是 KernelSU v%s 所需的组件文件之一（%s）",
+				in.name(), download.DisplaySize(fi.Size()), profile.Version, strings.Join(kernelSUNames(profile), "、"))
 		}
 		items = append(items, it)
 	}

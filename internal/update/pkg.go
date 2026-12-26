@@ -50,6 +50,11 @@ func packageError(format string, args ...any) *errs.Error {
 	return errs.Newf(errs.UpdateRejected, format, args...)
 }
 
+// badUpdateArchive is limited to downloaded package contents, not local staging or recovery state.
+func badUpdateArchive(message string) *errs.Error {
+	return errs.New(errs.UpdateRejected, message).WithAdvice("请从官方发布页面重新下载适用于此电脑的整包")
+}
+
 // packagePath is AUTO-MAS package_path: the "/"-joined relative path of a file entry, "" for a directory entry (and
 // the bare sdk/ entry), an error for anything unsafe or protected.
 func packagePath(name, topDir string) (string, error) {
@@ -60,23 +65,23 @@ func packagePath(name, topDir string) (string, error) {
 			return "", nil
 		}
 		if !strings.HasPrefix(raw, prefix) {
-			return "", packageError("包里的 %s 不在顶层目录 %s 下", name, topDir)
+			return "", badUpdateArchive("更新包内含不安全的文件位置或名称").WithOutput(fmt.Sprintf("包里的 %s 不在顶层目录 %s 下", name, topDir))
 		}
 		raw = raw[len(prefix):]
 	}
 	if strings.HasPrefix(raw, "/") || strings.Trim(raw, "/") == "" {
-		return "", packageError("包里有不安全的路径: %q", name)
+		return "", badUpdateArchive("更新包内含不安全的文件位置或名称").WithOutput(fmt.Sprintf("包里有不安全的路径: %q", name))
 	}
 	isDir := strings.HasSuffix(raw, "/")
 	parts := strings.Split(strings.TrimRight(raw, "/"), "/")
 	for _, part := range parts {
 		if part == "" || part == "." || part == ".." || part != strings.TrimRight(part, ". ") ||
 			strings.ContainsAny(part, `<>:"|?*`) || reservedNames[strings.ToLower(strings.Split(part, ".")[0])] {
-			return "", packageError("包里有不安全的路径: %q", name)
+			return "", badUpdateArchive("更新包内含不安全的文件位置或名称").WithOutput(fmt.Sprintf("包里有不安全的路径: %q", name))
 		}
 		for _, r := range part {
 			if r < 32 {
-				return "", packageError("包里有不安全的路径: %q", name)
+				return "", badUpdateArchive("更新包内含不安全的文件位置或名称").WithOutput(fmt.Sprintf("包里有不安全的路径: %q", name))
 			}
 		}
 	}
@@ -88,7 +93,7 @@ func packagePath(name, topDir string) (string, error) {
 		if isDir && first == "sdk" && len(parts) == 1 {
 			return "", nil
 		}
-		return "", packageError("包里有不该由更新覆盖的文件: %s", rel)
+		return "", badUpdateArchive("更新包试图替换不应由更新修改的文件").WithOutput(fmt.Sprintf("包里有不该由更新覆盖的文件: %s", rel))
 	}
 	if isDir {
 		return "", nil
@@ -108,12 +113,12 @@ func zipName(f *zip.File) (string, error) {
 	if f.NonUTF8 {
 		for k := 0; k < len(f.Name); k++ {
 			if f.Name[k] >= 0x80 {
-				return "", packageError("包里有不是 UTF-8 编码的文件名: %q", f.Name)
+				return "", badUpdateArchive("更新包内含不安全的文件位置或名称").WithOutput(fmt.Sprintf("包里有不是 UTF-8 编码的文件名: %q", f.Name))
 			}
 		}
 	}
 	if !utf8.ValidString(f.Name) {
-		return "", packageError("包里有不是 UTF-8 编码的文件名: %q", f.Name)
+		return "", badUpdateArchive("更新包内含不安全的文件位置或名称").WithOutput(fmt.Sprintf("包里有不是 UTF-8 编码的文件名: %q", f.Name))
 	}
 	return f.Name, nil
 }
@@ -139,7 +144,7 @@ func packageEntries(zr *zip.Reader, topDir string, whole bool) (map[string]zipEn
 			return nil, err
 		}
 		if f.Mode()&os.ModeSymlink != 0 {
-			return nil, packageError("包里有符号链接: %s", name)
+			return nil, badUpdateArchive("更新包内含不安全的文件位置或名称").WithOutput(fmt.Sprintf("包里有符号链接: %s", name))
 		}
 		rel, err := packagePath(name, topDir)
 		if err != nil {
@@ -150,7 +155,7 @@ func packageEntries(zr *zip.Reader, topDir string, whole bool) (map[string]zipEn
 		}
 		key := strings.ToLower(rel)
 		if _, dup := out[key]; dup {
-			return nil, packageError("包里有重名的文件: %s", rel)
+			return nil, badUpdateArchive("更新包内含有重名文件").WithOutput(fmt.Sprintf("包里有重名的文件: %s", rel))
 		}
 		out[key] = zipEntry{rel, f}
 		if strings.HasPrefix(key, "sdk/emulator/") {
@@ -158,7 +163,7 @@ func packageEntries(zr *zip.Reader, topDir string, whole bool) (map[string]zipEn
 		}
 	}
 	if whole && !emulator {
-		return nil, packageError(`包里没有 sdk\emulator`)
+		return nil, badUpdateArchive("更新包缺少必需的模拟器文件").WithOutput(`包里没有 sdk\emulator`)
 	}
 	return out, nil
 }
@@ -173,7 +178,7 @@ func extractEntry(e zipEntry, dst string) error {
 		if isDiskError(err) {
 			return err
 		}
-		return packageError("包里的 %s 打不开: %v", e.rel, err)
+		return packageError("无法读取更新包中的文件").WithOutput(fmt.Sprintf("包里的 %s 打不开: %v", e.rel, err))
 	}
 	defer rc.Close()
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
@@ -186,7 +191,7 @@ func extractEntry(e zipEntry, dst string) error {
 		if os.IsPermission(cerr) || isDiskError(cerr) {
 			return cerr
 		}
-		return packageError("包里的 %s 解不开（包可能坏了）: %v", e.rel, cerr)
+		return packageError("无法读取更新包中的文件").WithOutput(fmt.Sprintf("包里的 %s 解不开（包可能坏了）: %v", e.rel, cerr))
 	}
 	return nil
 }
@@ -261,7 +266,7 @@ func openZip(archive string) (*zip.Reader, io.Closer, error) {
 	zr, err := zip.NewReader(f, st.Size())
 	if err != nil {
 		f.Close()
-		return nil, nil, packageError("下载的包不是有效的 zip: %v", err)
+		return nil, nil, badUpdateArchive("下载的更新包不是有效的压缩包").WithOutput(fmt.Sprintf("下载的包不是有效的 zip: %v", err))
 	}
 	return zr, zipCloser{f}, nil
 }
@@ -277,20 +282,20 @@ func readPatchChanges(e zipEntry) (patchChanges, error) {
 	var pc patchChanges
 	rc, err := e.f.Open()
 	if err != nil {
-		return pc, packageError("增量包的 changes.json 读不懂")
+		return pc, badUpdateArchive("增量更新包的文件清单无法识别").WithOutput("增量包的 changes.json 读不懂")
 	}
 	b, err := io.ReadAll(io.LimitReader(rc, 64<<20))
 	rc.Close()
 	if err != nil {
-		return pc, packageError("增量包的 changes.json 读不懂")
+		return pc, badUpdateArchive("增量更新包的文件清单无法识别").WithOutput("增量包的 changes.json 读不懂")
 	}
 	var raw any
 	if json.Unmarshal(trimBOM(b), &raw) != nil {
-		return pc, packageError("增量包的 changes.json 读不懂")
+		return pc, badUpdateArchive("增量更新包的文件清单无法识别").WithOutput("增量包的 changes.json 读不懂")
 	}
 	obj, ok := raw.(map[string]any)
 	if !ok {
-		return pc, packageError("增量包的 changes.json 不是对象")
+		return pc, badUpdateArchive("增量更新包的文件清单无法识别").WithOutput("增量包的 changes.json 不是对象")
 	}
 	list := func(key string, files bool) ([]string, error) {
 		v, present := obj[key]
@@ -299,13 +304,13 @@ func readPatchChanges(e zipEntry) (patchChanges, error) {
 		}
 		items, ok := v.([]any)
 		if !ok {
-			return nil, packageError("增量包的 changes.json 里 %s 写错了", key)
+			return nil, badUpdateArchive("增量更新包的文件清单无法识别").WithOutput(fmt.Sprintf("增量包的 changes.json 里 %s 写错了", key))
 		}
 		var out []string
 		for _, it := range items {
 			s, ok := it.(string)
 			if !ok {
-				return nil, packageError("增量包的 changes.json 里 %s 写错了", key)
+				return nil, badUpdateArchive("增量更新包的文件清单无法识别").WithOutput(fmt.Sprintf("增量包的 changes.json 里 %s 写错了", key))
 			}
 			if !files {
 				if _, err := packagePath(strings.TrimRight(strings.ReplaceAll(s, `\`, "/"), "/")+"/", ""); err != nil {
@@ -318,7 +323,7 @@ func readPatchChanges(e zipEntry) (patchChanges, error) {
 				return nil, err
 			}
 			if rel == "" {
-				return nil, packageError("增量包的 changes.json 里 %s 有目录: %q", key, s)
+				return nil, badUpdateArchive("增量更新包的文件清单无法识别").WithOutput(fmt.Sprintf("增量包的 changes.json 里 %s 有目录: %q", key, s))
 			}
 			out = append(out, rel)
 		}
@@ -388,7 +393,7 @@ func (l layout) buildPatchedPackage(r *root.Root, archive string, base Version) 
 	}
 	ce, ok := entries["changes.json"]
 	if !ok {
-		return 0, packageError("增量包里没有 changes.json")
+		return 0, badUpdateArchive("增量更新包缺少文件清单").WithOutput("增量包里没有 changes.json")
 	}
 	delete(entries, "changes.json")
 	pc, err := readPatchChanges(ce)
@@ -408,7 +413,7 @@ func (l layout) buildPatchedPackage(r *root.Root, archive string, base Version) 
 			more = fmt.Sprintf(" 等 %d 个", len(missing))
 			missing = missing[:5]
 		}
-		return 0, packageError("增量包里缺 %s%s", strings.Join(missing, "、"), more)
+		return 0, badUpdateArchive("增量更新包缺少必需的文件").WithOutput(fmt.Sprintf("增量包里缺 %s%s", strings.Join(missing, "、"), more))
 	}
 	touched := map[string]bool{}
 	for _, rel := range append(append([]string{}, wanted...), pc.deleted...) {
@@ -499,10 +504,10 @@ func manifestFiles(m *jsonord.Obj) (map[string]fileSpec, error) {
 		sum, okSum := e.Obj().Get("sha256").Str()
 		sum = strings.ToLower(sum)
 		if e.Kind() != jsonord.Object || !okSize || size < 0 || !okSum || !sha256Hex.MatchString(sum) {
-			return nil, packageError("清单里有写错的条目: %q", rel)
+			return nil, badUpdateArchive("更新包的文件清单中有无效条目").WithOutput(fmt.Sprintf("清单里有写错的条目: %q", rel))
 		}
 		if clean, err := packagePath(rel, ""); err != nil || clean != rel {
-			return nil, packageError("清单里有写错的条目: %q", rel)
+			return nil, badUpdateArchive("更新包的文件清单中有无效条目").WithOutput(fmt.Sprintf("清单里有写错的条目: %q", rel))
 		}
 		out[rel] = fileSpec{size, sum}
 	}
@@ -629,7 +634,7 @@ func checkEmulator(emu string, want root.EmuBuild, target Version) error {
 			return err
 		}
 		if !regular {
-			return packageError("包里的 sdk/emulator/%s 不存在或不是普通文件", filepath.ToSlash(rel))
+			return badUpdateArchive("更新包缺少必需的模拟器文件").WithOutput(fmt.Sprintf("包里的 sdk/emulator/%s 不存在或不是普通文件", filepath.ToSlash(rel)))
 		}
 	}
 	build := "读不到"
@@ -678,7 +683,7 @@ func checkNextEngine(dir string) (root.EngineMarker, error) {
 			return root.EngineMarker{}, err
 		}
 		if !regular {
-			return root.EngineMarker{}, packageError("包里的 sdk/emulator/%s/%s 不存在或不是普通文件", root.NextEngineDir, filepath.ToSlash(rel))
+			return root.EngineMarker{}, badUpdateArchive("更新包缺少必需的模拟器文件").WithOutput(fmt.Sprintf("包里的 sdk/emulator/%s/%s 不存在或不是普通文件", root.NextEngineDir, filepath.ToSlash(rel)))
 		}
 	}
 	m, state := root.ReadEngineMarker(dir)
@@ -750,7 +755,7 @@ func (l layout) verifyPackage(target Version, tag string) (string, error) {
 				more = fmt.Sprintf(" 等 %d 项", len(problems))
 				problems = problems[:5]
 			}
-			return "", packageError("包里的文件和清单对不上：%s%s", strings.Join(problems, "；"), more)
+			return "", badUpdateArchive("更新包中的文件与清单不一致").WithOutput(fmt.Sprintf("包里的文件和清单对不上：%s%s", strings.Join(problems, "；"), more))
 		}
 		verified = "manifest"
 	}

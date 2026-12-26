@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -246,10 +247,12 @@ var (
 )
 
 func (c *Client) portConflict(k serverKind, port int, pid uint32, name string) *errs.Error {
-	return errs.Newf(errs.PortConflict,
-		"ModAVD 的%s adb 端口 %d 被 %s（PID %d）占用，"+serverConflictReason+"。请在 %s 里把 %s 改成一个没被占用的端口"+
-			"（不能用 5037 和各实例的控制台 / adb / gRPC 端口，也不能和 %s 相同），或者先关掉占用它的程序",
-		k.label, port, name, pid, c.Root.MetadataPath(), k.key, k.otherKey)
+	owner := filepath.Base(name)
+	if name == "" || name == "不认识的程序" {
+		owner = "未知程序"
+	}
+	return errs.Newf(errs.PortConflict, "模拟器的%s连接端口 %d 被 %s 占用", k.label, port, owner).WithOutput(fmt.Sprintf("ModAVD 的%s adb 端口 %d 被 %s（PID %d）占用，"+serverConflictReason+"。请在 %s 里把 %s 改成一个没被占用的端口"+
+		"（不能用 5037 和各实例的控制台 / adb / gRPC 端口，也不能和 %s 相同），或者先关掉占用它的程序", k.label, port, name, pid, c.Root.MetadataPath(), k.key, k.otherKey)).WithAdvice("请先关闭占用端口的程序；如果不能关闭，请改用其他空闲端口")
 }
 
 // Whether an adb server listens on one of the root's server ports is asked of the port itself first (adbProbe,
@@ -266,7 +269,7 @@ func (c *Client) portConflict(k serverKind, port int, pid uint32, name string) *
 func (c *Client) listener(port int) (up bool, pid uint32, name string, err error) {
 	pid, up, err = listenerPID(port)
 	if err != nil {
-		return false, 0, "", errs.Wrap(errs.Internal, err, "读不出系统的 TCP 监听表: "+err.Error())
+		return false, 0, "", errs.WrapCause(errs.Internal, err, "无法读取本机端口的使用情况：%s")
 	}
 	if !up {
 		return false, 0, "", nil
@@ -424,7 +427,7 @@ func (c *Client) ensure(ctx context.Context, k serverKind, port int, timeout tim
 	client, err := host.StartOrphan(c.Root.AdbExe(), []string{"-P", strconv.Itoa(port), "start-server"},
 		host.StartOptions{Env: c.serverEnv(port)})
 	if err != nil {
-		return false, errs.Wrap(errs.Internal, err, fmt.Sprintf("启动 ModAVD %s adb server（端口 %d）失败: %s",
+		return false, errs.Wrap(errs.Internal, err, fmt.Sprintf("未能启动模拟器的%s连接服务（端口 %d）", k.label, port)).WithOutput(fmt.Sprintf("启动 ModAVD %s adb server（端口 %d）失败: %s",
 			k.label, port, errs.As(err).Message))
 	}
 	up, err = c.waitListening(ctx, k, port, timeout, client)
@@ -502,8 +505,7 @@ func (c *Client) RestartServer(ctx context.Context) (bool, error) {
 			if err := ctx.Err(); err != nil {
 				return false, canceled(ctx)
 			}
-			return false, errs.Newf(errs.Internal,
-				"端口 %d 上的 adb server 在 kill-server 之后 %.0f 秒仍在监听，没有重启", port, serverStopWait.Seconds())
+			return false, errs.Newf(errs.Internal, "模拟器连接服务在 %.0f 秒后仍未退出，未重新启动", serverStopWait.Seconds()).WithOutput(fmt.Sprintf("端口 %d 上的 adb server 在 kill-server 之后 %.0f 秒仍在监听，没有重启", port, serverStopWait.Seconds()))
 		}
 	}
 	return c.EnsureServer(ctx, serverStartTimeout)
@@ -758,14 +760,14 @@ func Register(ctx context.Context, serverPort, emulatorAdbPort int, timeout time
 			return canceled(ctx)
 		}
 		if dctx.Err() != nil {
-			return errs.Wrap(errs.Internal, err, fmt.Sprintf("连接 %s 超时（%.0f 秒）", addr, timeout.Seconds()))
+			return errs.Wrap(errs.Internal, err, fmt.Sprintf("等待模拟器连接服务超过 %.0f 秒", timeout.Seconds())).WithOutput(fmt.Sprintf("%s: %v", addr, err))
 		}
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("连不上 %s: %v", addr, err))
+		return errs.Wrap(errs.Internal, err, "无法连接模拟器的本地服务").WithOutput(fmt.Sprintf("连不上 %s: %v", addr, err))
 	}
 	defer conn.Close()
 	conn.SetWriteDeadline(time.Now().Add(timeout))
 	if _, err := io.WriteString(conn, payload); err != nil {
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("向 %s 发送登记失败: %v", addr, err))
+		return errs.Wrap(errs.Internal, err, "未能将实例登记到本地连接服务").WithOutput(fmt.Sprintf("向 %s 发送登记失败: %v", addr, err))
 	}
 	if !sleepCtx(ctx, registerLinger) {
 		return canceled(ctx)

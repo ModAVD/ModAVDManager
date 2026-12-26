@@ -100,8 +100,8 @@ func TestInstallBlockedByLoadedDLL(t *testing.T) {
 	u.scan = func(bool) ([]processUse, error) { return nil, nil }
 	free := loadDLL(t, filepath.Join(r.Dir, filepath.FromSlash(shim)))
 	_, err := u.Install(context.Background())
-	if errs.CodeOf(err) != errs.Busy || !strings.Contains(err.Error(), `mumu-shim\shell\sdk\external_renderer_ipc.dll`) ||
-		!strings.Contains(err.Error(), "MAA") || !strings.Contains(err.Error(), "什么都没动") {
+	if errs.CodeOf(err) != errs.Busy || !strings.Contains(errs.OutputOf(err), `mumu-shim\shell\sdk\external_renderer_ipc.dll`) ||
+		!strings.Contains(err.Error(), "MAA") || !strings.Contains(err.Error(), "当前安装未改动") {
 		t.Fatalf("blocked: %v", err)
 	}
 	if st := u.Status(); st.Phase != phaseStaged || st.PreparedVersion != "v0.37.0" {

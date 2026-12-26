@@ -6,12 +6,13 @@
 package win
 
 import (
-	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
+
+	"modavd/internal/errs"
 )
 
 // EdgeWindow is a browser/app window of one identified Edge process. Helpers such as its message and GPU windows
@@ -27,7 +28,7 @@ func (w EdgeWindow) HWND() uintptr { return w.hwnd }
 func (w EdgeWindow) Close() error {
 	if w.valid() {
 		if r, err := call(procPostMessageW, w.hwnd, wmClose, 0, 0); r == 0 {
-			return fmt.Errorf("关闭 Edge 窗口失败: %w", err)
+			return errs.Wrap(errs.Internal, err, "无法关闭 Edge 窗口").WithOutput(err.Error())
 		}
 	}
 	return nil
@@ -70,7 +71,7 @@ func (w EdgeWindow) SetVisible(visible bool) error {
 		} // SW_RESTORE
 	}
 	if r, err := call(procShowWindowAsync, w.hwnd, cmd); r == 0 {
-		return fmt.Errorf("切换 Edge 窗口失败: %w", err)
+		return errs.Wrap(errs.Internal, err, "无法切换 Edge 窗口").WithOutput(err.Error())
 	}
 	return nil
 }

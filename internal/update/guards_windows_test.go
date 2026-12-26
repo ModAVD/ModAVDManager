@@ -157,7 +157,7 @@ func TestNextOnlyBrokenMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := u.checkMetadata()
-	if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "修好 mas-avd.json") ||
+	if errs.CodeOf(err) != errs.NotReady || !strings.Contains(errs.As(err).Advice, "恢复或修复实例清单") ||
 		strings.Contains(err.Error(), "删") || strings.Contains(u.notUpdatable(), "删") {
 		t.Fatalf("must request repair even without registered instances: %v", err)
 	}

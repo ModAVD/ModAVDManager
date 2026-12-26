@@ -255,7 +255,7 @@ func TestWaitUntilUnusedStopsMCP(t *testing.T) {
 			if c.stopErr != nil && err != c.stopErr {
 				t.Fatalf("stop error not returned: %v", err)
 			}
-			if c.wantPID != "" && !strings.Contains(err.Error(), "pid "+c.wantPID) {
+			if c.wantPID != "" && !strings.Contains(errs.OutputOf(err), "pid "+c.wantPID) {
 				t.Fatalf("remaining occupant missing from %v", err)
 			}
 		})
@@ -299,7 +299,7 @@ func TestProgramsInUseLeavesOutMCPServers(t *testing.T) {
 
 func TestProcessesBlockedNoLongerAsksForMCPClients(t *testing.T) {
 	err := processesBlocked("装", []processUse{{PID: 555, Name: "modavd.exe"}})
-	if errs.CodeOf(err) != errs.Busy || strings.Contains(err.Error(), "MCP") || !strings.Contains(err.Error(), "modavd.exe（pid 555）") {
+	if errs.CodeOf(err) != errs.Busy || strings.Contains(err.Error(), "MCP") || !strings.Contains(errs.OutputOf(err), "modavd.exe（pid 555）") {
 		t.Fatalf("message: %v", err)
 	}
 }

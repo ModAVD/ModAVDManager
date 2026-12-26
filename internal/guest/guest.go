@@ -39,7 +39,7 @@ func Preinit() []byte {
 const ProxyDaemonName = "modavd-proxyd"
 
 // ErrNoProxyDaemon: this modavd was built without build.ps1, so it carries no guest daemon.
-var ErrNoProxyDaemon = errors.New("这个 modavd 编的时候没带按应用走代理的客体程序（要用 build.ps1 编）")
+var ErrNoProxyDaemon = errors.New("当前安装缺少按应用代理所需的程序，请重新下载完整包")
 
 // ProxyDaemon is cmd/modavd-proxyd for linux/amd64, as build.ps1 embedded it. It is embedded as is, not compressed:
 // a large compressed blob inside an exe is what antivirus models take for a dropper's payload.
@@ -85,7 +85,7 @@ func ProxyDaemonForABI(abi string) ([]byte, error) {
 
 func (target ProxyDaemonTarget) Validate(b []byte) error {
 	if len(b) > 64<<20 {
-		return errors.New("客体代理程序过大")
+		return errors.New("按应用代理程序文件过大，无法使用")
 	}
 	exe, err := elf.NewFile(bytes.NewReader(b))
 	if err != nil {

@@ -33,5 +33,5 @@ func ExclusiveLockHeld(path string) (bool, error) {
 	if err == errorLockViolation {
 		return true, nil
 	}
-	return false, errs.Wrap(errs.Internal, err, fmt.Sprintf("锁文件 %s 查询失败: %v", path, err))
+	return false, errs.Wrap(errs.Internal, err, "无法确认文件是否正被其他程序使用").WithOutput(fmt.Sprintf("锁文件 %s 查询失败: %v", path, err))
 }

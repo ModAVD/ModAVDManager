@@ -671,6 +671,30 @@ func assertReceiptOnlyIDsChanged(t *testing.T, l layout, old, updated []byte, id
 	}
 }
 
+func TestSwapAndRollbackFailureReportsUncertainState(t *testing.T) {
+	u := e33Updater(t)
+	registerClassic(t, u.Root)
+	if err := nextRetentionStage(t, u, 37, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	saved := swapSDKRename
+	t.Cleanup(func() { swapSDKRename = saved })
+	swapSDKRename = func(from, to string) error {
+		if to == u.l.emulator() && (from == u.l.stageEmulator() || from == u.l.previousEmulator()) {
+			return os.ErrPermission
+		}
+		return saved(from, to)
+	}
+	st, err := u.InstallHandoff(t.Context())
+	if err == nil || st.Updated || !strings.Contains(err.Error(), "当前安装状态不确定") ||
+		strings.Contains(err.Error(), "已恢复原版") || !strings.Contains(errs.OutputOf(err), os.ErrPermission.Error()) {
+		t.Fatalf("failed swap and failed rollback: %+v, %v; output=%q", st, err, errs.OutputOf(err))
+	}
+	if isDir(u.l.emulator()) || !isDir(u.l.stageEmulator()) || !isDir(u.l.previousEmulator()) {
+		t.Fatal("injected failures must leave both the old backup and new stage, with no live SDK")
+	}
+}
+
 func TestClassicRetentionRetriesKeepPublisherStage(t *testing.T) {
 	for _, name := range []string{"old rename fails", "new rename fails", "new rename retries", "copy canceled", "copied image busy", "crash before old rename", "crash while prepared", "rollback crash after old rename"} {
 		t.Run(name, func(t *testing.T) {
@@ -756,6 +780,10 @@ func TestClassicRetentionRetriesKeepPublisherStage(t *testing.T) {
 				code := errs.Busy
 				if name == "copy canceled" {
 					code = errs.Canceled
+				}
+				if name == "old rename fails" && (err == nil || !strings.Contains(err.Error(), "当前安装未改动")) ||
+					name == "new rename fails" && (err == nil || !strings.Contains(err.Error(), "已恢复原版")) {
+					t.Fatalf("incorrect installation status for %s: %v", name, err)
 				}
 				if errs.CodeOf(err) != code || st.Updated {
 					t.Fatalf("injected attempt: %+v %v", st, err)

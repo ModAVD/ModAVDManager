@@ -54,7 +54,7 @@ func ReadManifest(path string) (*Manifest, error) {
 	}
 	m, err := parseManifest(data)
 	if err != nil {
-		return nil, errs.Wrap(errs.InvalidArgument, err, fmt.Sprintf("读不出 %s 的包名和版本号: %v", path, err))
+		return nil, errs.Wrap(errs.InvalidArgument, err, "无法识别安装包对应的应用和版本").WithOutput(fmt.Sprintf("读不出 %s 的包名和版本号: %v", path, err)).WithAdvice("请重新选择完整的安卓安装包")
 	}
 	return m, nil
 }
@@ -65,11 +65,11 @@ func readEntry(path string) ([]byte, error) {
 	if err != nil && !(errors.Is(err, zip.ErrInsecurePath) && zr != nil) {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			return nil, errs.Wrap(errs.InvalidArgument, err, "APK 文件不存在: "+path)
+			return nil, errs.Wrap(errs.InvalidArgument, err, "找不到所选安卓安装包").WithOutput(err.Error()).WithAdvice("请重新选择完整的安卓安装包")
 		case errors.Is(err, zip.ErrFormat):
-			return nil, errs.Wrap(errs.InvalidArgument, err, path+" 不是 APK（不是 zip 文件）")
+			return nil, errs.Wrap(errs.InvalidArgument, err, "所选文件不是有效的安卓安装包").WithOutput(fmt.Sprintf("%s: %v", path, err)).WithAdvice("请重新选择完整的安卓安装包")
 		}
-		return nil, errs.Wrap(errs.InvalidArgument, err, "打不开 APK 文件: "+path)
+		return nil, errs.Wrap(errs.InvalidArgument, err, "无法打开所选安卓安装包").WithOutput(err.Error()).WithAdvice("请重新选择完整的安卓安装包")
 	}
 	defer zr.Close()
 	// Python's zipfile (AUTO-MAS) takes the last entry of a duplicated name
@@ -80,15 +80,15 @@ func readEntry(path string) ([]byte, error) {
 		}
 	}
 	if entry == nil {
-		return nil, errs.New(errs.InvalidArgument, path+" 不是 APK（里面没有 AndroidManifest.xml）")
+		return nil, errs.New(errs.InvalidArgument, "安装包中缺少应用信息").WithOutput(path + " 不是 APK（里面没有 AndroidManifest.xml）").WithAdvice("请重新选择完整的安卓安装包")
 	}
 	if entry.UncompressedSize64 > maxManifestBytes {
-		return nil, errs.Newf(errs.InvalidArgument, "%s 里的 AndroidManifest.xml 太大（%d 字节）", path, entry.UncompressedSize64)
+		return nil, errs.Newf(errs.InvalidArgument, "安装包中的应用信息过大（%d 字节，上限 %d 字节）", entry.UncompressedSize64, maxManifestBytes).WithOutput(path).WithAdvice("请重新选择完整的安卓安装包")
 	}
 	// Bad compressed data, unknown methods, encrypted entries, CRC mismatches: all just "cannot read", never more.
 	// The zip error stays the cause (debug output); the message is the same for all of them.
 	unreadable := func(err error) error {
-		return errs.Wrap(errs.InvalidArgument, err, "读不出 "+path+" 里的 AndroidManifest.xml")
+		return errs.Wrap(errs.InvalidArgument, err, "无法读取安装包中的应用信息").WithOutput(fmt.Sprintf("%s: %v", path, err)).WithAdvice("请重新选择完整的安卓安装包")
 	}
 	rc, err := entry.Open()
 	if err != nil {
@@ -100,7 +100,7 @@ func readEntry(path string) ([]byte, error) {
 		return nil, unreadable(err)
 	}
 	if len(data) > maxManifestBytes {
-		return nil, errs.Newf(errs.InvalidArgument, "%s 里的 AndroidManifest.xml 太大", path)
+		return nil, errs.Newf(errs.InvalidArgument, "安装包中的应用信息超过 %d 字节上限", maxManifestBytes).WithOutput(path).WithAdvice("请重新选择完整的安卓安装包")
 	}
 	return data, nil
 }

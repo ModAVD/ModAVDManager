@@ -333,7 +333,7 @@ func (u *Updater) lock(ctx context.Context) (*host.FileLock, error) {
 		}
 	}
 	if err := os.MkdirAll(u.l.dir(), 0o755); err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "建不了 "+u.l.dir())
+		return nil, errs.Wrap(errs.Internal, err, "无法创建更新工作文件夹").WithOutput(err.Error())
 	}
 	l, ok, err := takeUpdateLock(ctx, u.l.lock())
 	if cause := ctx.Err(); cause != nil {
@@ -343,7 +343,7 @@ func (u *Updater) lock(ctx context.Context) (*host.FileLock, error) {
 		return nil, errs.Wrap(errs.Canceled, cause, "已取消")
 	}
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "更新锁文件打不开: "+u.l.lock())
+		return nil, errs.WrapCause(errs.Internal, err, "无法取得此安装的更新权限：%s")
 	}
 	if !ok {
 		return nil, errs.New(errs.Busy, "这个根目录正在更新").WithAdvice("等它做完")
@@ -363,7 +363,7 @@ func (u *Updater) begin(ctx context.Context, st *Status) (*host.FileLock, error)
 		if code := errs.CodeOf(err); code == errs.Busy || code == errs.NotReady {
 			return nil, err
 		}
-		return nil, errs.Wrap(errs.Internal, err, "收拾上次没做完的更新失败: "+err.Error())
+		return nil, errs.WrapCause(errs.Internal, err, "上一次更新尚未收尾，当前版本未确认：%s")
 	}
 	if msg != "" {
 		u.Log.Infof("%s", msg)
@@ -465,7 +465,9 @@ func (u *Updater) prepare(ctx context.Context, st *Status) error {
 		if r.incremental {
 			note = "Mirror 酱的增量包核对不过，改从 GitHub 下载"
 		}
-		u.Log.Warnf("%s: %v", note, err)
+		note = fmt.Sprintf("%s：%s", note, download.PublicReason(err))
+		u.Log.Warnf("%s", note)
+		u.Log.Infof("%s", errs.LogText(err))
 		st.Notices = append(st.Notices, note)
 		gh, gerr := u.githubNewer(ctx)
 		if gerr != nil {
@@ -529,7 +531,7 @@ func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 		if errors.Is(err, errGitHubToken) {
 			return nil, err
 		}
-		return nil, errs.Wrap(errs.As(err).Code, err, errs.As(err).Message+hint)
+		return nil, errs.Wrap(errs.As(err).Code, err, errs.As(err).Message+hint).WithAdvice(errs.As(err).Advice)
 	}
 	u.fillLatest(st, r)
 	if !newer(r) {
@@ -648,7 +650,7 @@ func minUpdaterBlocked(local Version, known bool, min string) (Version, bool) {
 
 func (u *Updater) checkMetadata() error {
 	if _, err := u.Root.ReadMetadata(); err != nil {
-		return errs.Newf(errs.NotReady, "%s，请先修好 mas-avd.json 再更新", errs.As(err).Message)
+		return errs.WrapCause(errs.NotReady, err, "暂不能更新：%s").WithAdvice("请先恢复或修复实例清单，再运行更新")
 	}
 	return nil
 }
@@ -688,8 +690,8 @@ func (u *Updater) checkSpaceExtra(extra int64) error {
 	if extra > 0 {
 		return errs.Newf(errs.PrecheckFailed, "%s 剩余空间 %.1f GB，整包更新和保留经典引擎约需 %.1f GB，请先清理", filepath.VolumeName(u.Root.Dir), float64(free)/(1<<30), float64(minFreeBytes+extra)/(1<<30))
 	}
-	return errs.Newf(errs.PrecheckFailed, "%s 剩余空间 %.1f GB，更新要临时占用约 1.7 GB，请先清理",
-		filepath.VolumeName(u.Root.Dir), float64(free)/(1<<30))
+	return errs.Newf(errs.PrecheckFailed, "%s 剩余空间 %.1f GB，更新需临时使用约 %.1f GB，请先清理",
+		filepath.VolumeName(u.Root.Dir), float64(free)/(1<<30), float64(minFreeBytes)/(1<<30))
 }
 
 func (u *Updater) checkCopyDiskSpace(extra int64) error {
@@ -710,7 +712,7 @@ func (u *Updater) stage(ctx context.Context, r *release, st *Status) (err error)
 	}
 	target := r.target()
 	if err := u.l.beginStaging(target); err != nil {
-		return errs.Wrap(errs.Internal, err, "准备暂存失败: "+err.Error())
+		return errs.Wrap(errs.Internal, err, "无法准备更新文件夹").WithOutput(err.Error())
 	}
 	archive := ""
 	defer func() {
@@ -774,7 +776,7 @@ func (u *Updater) stage(ctx context.Context, r *release, st *Status) (err error)
 		return err
 	}
 	if err := u.l.finishStaging(target, verified, files, mode); err != nil {
-		return errs.Wrap(errs.Internal, err, "记录暂存失败: "+err.Error())
+		return errs.Wrap(errs.Internal, err, "无法保存已准备好的更新记录").WithOutput(err.Error())
 	}
 	return nil
 }
@@ -841,7 +843,8 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 	}
 	if perr != nil {
 		// the check failed but an earlier preparation is there: install that one
-		u.Log.Warnf("查新版本没成（%s），装已经准备好的 %s", errs.As(perr).Message, staged.Display())
+		u.Log.Warnf("查新版本没成（%s），装已经准备好的 %s", download.PublicReason(perr), staged.Display())
+		u.Log.Infof("%s", errs.LogText(perr))
 	}
 	if err := ctx.Err(); err != nil {
 		return u.finish(st), errs.Wrap(errs.Canceled, err, "已取消")
@@ -852,7 +855,7 @@ func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
 	if err != nil {
 		if errs.CodeOf(err) == errs.Busy {
 			return out, errs.Newf(errs.Busy, "%s 已下载并核对好，但现在不能换上：%s。处理好后再装就直接换上，不用重新下载",
-				staged.Display(), errs.As(err).Message)
+				staged.Display(), errs.As(err).Message).WithOutput(errs.OutputOf(err)).WithAdvice(errs.As(err).Advice)
 		}
 		return out, err
 	}

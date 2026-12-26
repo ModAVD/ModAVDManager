@@ -55,7 +55,7 @@ func TestMacNativeVerificationDeadline(t *testing.T) {
 		signatureDelay time.Duration
 		want           string
 	}{
-		{"slow tree leaves signature time", 119 * time.Second, "必需文件不是真实 ARM64 Mach-O"},
+		{"slow tree leaves signature time", 119 * time.Second, "更新包缺少适用于 Apple 芯片的程序"},
 		{"signature limit still applies", 121 * time.Second, "签名校验已取消或超时"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

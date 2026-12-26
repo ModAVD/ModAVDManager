@@ -282,7 +282,7 @@ func validateMirrorURL(raw string) error {
 	}
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Opaque != "" || u.Hostname() == "" ||
 		strings.ContainsAny(raw, "?#") || strings.IndexFunc(raw, unicode.IsSpace) >= 0 {
-		return errs.Newf(errs.InvalidArgument, "自定义下载地址要写 http:// 或 https:// 开头、带主机名的目录地址，不能带 ? 或 # 后面的部分，也不能有空格，收到「%s」", raw)
+		return errs.New(errs.InvalidArgument, "自定义下载地址必须是以 http:// 或 https:// 开头的目录地址，不能包含空格、查询参数或片段")
 	}
 	return nil
 }
@@ -565,7 +565,7 @@ func (f *fetcher) run(ctx context.Context) (res *Result, err error) {
 				if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 					return nil, canceled(ctx)
 				}
-				return nil, errs.Wrap(errs.Internal, err, "无法清理旧的明文 system.img 副本")
+				return nil, errs.WrapCause(errs.Internal, err, "无法清理旧的未加密系统镜像副本：%s")
 			}
 		}
 		if f.darwin() {
@@ -719,10 +719,10 @@ func (f *fetcher) lock() (*host.FileLock, error) {
 	p := filepath.Join(f.r.LogsDir(), "fetch-components.lock")
 	l, ok, err := host.TryLock(p)
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "补全组件的锁文件打不开: "+p)
+		return nil, errs.Wrap(errs.Internal, err, "无法取得此安装的组件写入权限").WithOutput(fmt.Sprintf("%s: %v", p, err))
 	}
 	if !ok {
-		return nil, errs.New(errs.Busy, "这个文件夹正在补全组件").WithAdvice("另一个 modavd components fetch 还没做完，等它做完再运行")
+		return nil, errs.New(errs.Busy, "另一次组件安装尚未结束").WithAdvice("等正在进行的组件安装结束后再试")
 	}
 	return l, nil
 }
@@ -748,7 +748,7 @@ func (f *fetcher) checkSpace(todo []root.SDKComponent) error {
 	f.where = "查 " + drive + " 的剩余空间"
 	freeBytes, err := diskFree(f.r.Dir)
 	if err != nil {
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("查不了 %s 的剩余空间：%s", drive, errs.As(err).Message))
+		return errs.WrapCause(errs.Internal, err, "无法查看组件所在磁盘的剩余空间：%s")
 	}
 	free := int64(min(freeBytes, 1<<62))
 	if mb := f.o.TestFreeSpaceMB; mb != nil {
@@ -817,12 +817,12 @@ func (f *fetcher) consentLicense(text, from string, todo []root.SDKComponent, id
 	}
 	dir := filepath.Join(f.r.Dir, "downloads")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return errs.Wrap(errs.Internal, err, "建不了 downloads 目录："+err.Error())
+		return errs.Wrap(errs.Internal, err, "无法创建组件下载文件夹").WithOutput("建不了 downloads 目录：" + err.Error())
 	}
 	p := filepath.Join(dir, id+".txt")
 	copyText := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n") + "\r\n"
 	if err := os.WriteFile(p, append([]byte("\xef\xbb\xbf"), copyText...), 0o644); err != nil {
-		return errs.Wrap(errs.Internal, err, "保存许可协议失败："+err.Error())
+		return errs.Wrap(errs.Internal, err, "无法保存已接受的许可协议").WithOutput("保存许可协议失败：" + err.Error())
 	}
 	f.say("许可协议另存了一份在：" + p)
 	return nil
@@ -985,7 +985,7 @@ func (f *fetcher) failed(err error, locked bool) {
 	if f.where != "" {
 		f.note("失败：" + f.where)
 	}
-	f.note("原因：" + errs.As(err).Error())
+	f.note("原因：" + errs.LogText(err))
 	if locked {
 		if hasPartialDownloads(filepath.Join(f.r.Dir, "downloads")) {
 			f.say(`已下载的部分保存在 downloads\ 里，再次运行会接着下。sdk\ 里没有留下装到一半的目录。`)

@@ -107,7 +107,7 @@ func BeginHandoff(r *root.Root, id HandoffID) (*HandoffGuard, error) {
 	p, ok := host.FindProcess(uint32(os.Getpid()))
 	if !ok || p.Created == 0 {
 		lock.Unlock()
-		return nil, errs.New(errs.Internal, "查不了更新进程的身份，新版没有换上")
+		return nil, errs.New(errs.Internal, "无法确认正在运行的更新程序，新版未安装")
 	}
 	b, err := json.Marshal(handoffOwner{id, p.PID, p.Created, realOrSame(r.Dir)})
 	if err == nil {

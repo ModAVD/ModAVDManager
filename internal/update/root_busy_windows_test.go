@@ -194,7 +194,7 @@ func TestRootBusyInstallChecksBeforeBackup(t *testing.T) {
 				t.Fatal(err)
 			}
 			closeGuard := rootBusyBackupGuard(t, u.l.at("0-backup.txt"))
-			if _, err := u.Install(context.Background()); errs.CodeOf(err) != errs.Busy || !strings.Contains(err.Error(), filepath.FromSlash(target)) {
+			if _, err := u.Install(context.Background()); errs.CodeOf(err) != errs.Busy || !strings.Contains(errs.OutputOf(err), filepath.FromSlash(target)) || !strings.Contains(err.Error(), "当前安装未改动") {
 				t.Fatalf("backup ran before the busy check, or occupant missed: %v", err)
 			}
 			if st := u.Status(); st.Phase != phaseStaged || st.PreparedVersion != "v0.37.0" {

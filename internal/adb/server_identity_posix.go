@@ -21,7 +21,7 @@ func prepareServerRoot(r *root.Root) error {
 		return err
 	}
 	if err := os.MkdirAll(r.AvdHome(), 0o755); err != nil {
-		return errs.Wrap(errs.Internal, err, "创建私有 adb 的 AVD 目录失败: "+r.AvdHome())
+		return errs.Wrap(errs.Internal, err, "无法创建此安装的安卓连接文件夹").WithOutput(err.Error())
 	}
 	return nil
 }

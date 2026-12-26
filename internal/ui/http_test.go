@@ -269,13 +269,13 @@ func TestCreateUpdateDelete(t *testing.T) {
 func TestCloneUnsupported(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.mu.Lock()
-	h.f.cloneErr = errs.New(errs.Unsupported, "新引擎第一版不支持复制实例")
+	h.f.cloneErr = errs.New(errs.Unsupported, "新引擎目前不支持复制实例")
 	h.f.mu.Unlock()
 	var v jobView
 	expect(t, h.do("POST", "/api/instances/3/clone", "{}"), http.StatusAccepted, &v)
 	done := h.waitJob(v.ID, stateIs(stateFailed))
 	if done.Error == nil || done.Error.Code != errs.Unsupported ||
-		!strings.Contains(done.Error.Message, "新引擎第一版不支持复制实例") {
+		!strings.Contains(done.Error.Message, "新引擎目前不支持复制实例") {
 		t.Fatalf("failed clone job %+v", done)
 	}
 }

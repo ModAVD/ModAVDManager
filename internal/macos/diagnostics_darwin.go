@@ -37,6 +37,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"modavd/internal/errs"
 	"unsafe"
 )
 
@@ -150,7 +152,7 @@ func CopyClipboard(text string) error {
 	cmd.Env = append(os.Environ(), "LANG=en_US.UTF-8", "LC_CTYPE=UTF-8")
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("复制到剪贴板失败: %w", err)
+		return errs.Wrap(errs.Internal, err, "未能复制到剪贴板").WithOutput(err.Error())
 	}
 	return nil
 }

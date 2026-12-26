@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/errs"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
@@ -48,7 +49,7 @@ func TestCheckEmulatorNextEngine(t *testing.T) {
 		write(root.EngineMarkerFile, b)
 	}
 
-	if err := checkEmulator(emu, want, version); err == nil || !strings.Contains(err.Error(), root.EngineMarkerFile) {
+	if err := checkEmulator(emu, want, version); err == nil || !strings.Contains(errs.OutputOf(err), root.EngineMarkerFile) {
 		t.Fatalf("engine-next without a marker: %v", err)
 	}
 	marker(layout.LauncherHash)

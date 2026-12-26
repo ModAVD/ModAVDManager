@@ -1,5 +1,5 @@
 {
-  "找不到 %s 所在的磁盘: %w": "Cannot find the disk of %s: %w",
-  "读取 %s 所在磁盘的剩余空间: %w": "Failed to read the free space of the disk of %s: %w",
-  "读取磁盘路径 %s: %w": "Failed to read disk path %s: %w"
+  "无法确定安装位置所在的磁盘": "Could not identify the drive containing the installation",
+  "找不到所选位置的磁盘": "Could not find the drive containing the selected location",
+  "无法查看安装位置所在磁盘的可用空间": "Could not check the free space on the installation drive"
 }

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"modavd/internal/errs"
 )
 
 // AvailableBytes requires an existing path. Use the blocks available to
@@ -25,7 +27,7 @@ func AvailableBytes(path string) (uint64, error) {
 func DiskFreeForPath(path string) (uint64, error) {
 	dir, err := filepath.Abs(path)
 	if err != nil {
-		return 0, fmt.Errorf("读取磁盘路径 %s: %w", path, err)
+		return 0, errs.Wrap(errs.Internal, err, "无法确定安装位置所在的磁盘").WithOutput(fmt.Sprintf("%s: %v", path, err))
 	}
 	for {
 		info, err := os.Stat(dir)
@@ -40,13 +42,13 @@ func DiskFreeForPath(path string) (uint64, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return 0, fmt.Errorf("找不到 %s 所在的磁盘: %w", path, err)
+			return 0, errs.Wrap(errs.Internal, err, "找不到所选位置的磁盘").WithOutput(fmt.Sprintf("%s: %v", path, err))
 		}
 		dir = parent
 	}
 	free, err := AvailableBytes(dir)
 	if err != nil {
-		return 0, fmt.Errorf("读取 %s 所在磁盘的剩余空间: %w", dir, err)
+		return 0, errs.Wrap(errs.Internal, err, "无法查看安装位置所在磁盘的可用空间").WithOutput(fmt.Sprintf("%s: %v", dir, err))
 	}
 	return free, nil
 }

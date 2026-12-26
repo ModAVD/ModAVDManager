@@ -488,7 +488,7 @@ func TestStartOrphanErrors(t *testing.T) {
 		t.Error("Output accepted")
 	}
 	_, err := StartOrphan(filepath.Join(workDir(t), "no-such-program.exe"), nil, StartOptions{})
-	if errs.CodeOf(err) != errs.LaunchFailed || !strings.Contains(err.Error(), "no-such-program.exe") {
+	if errs.CodeOf(err) != errs.LaunchFailed || strings.Contains(err.Error(), "no-such-program.exe") || !strings.Contains(errs.OutputOf(err), "no-such-program.exe") {
 		t.Errorf("missing exe through the helper: %v", err)
 	} else {
 		t.Logf("missing exe through the helper: %v", err)

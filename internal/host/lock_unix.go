@@ -43,11 +43,11 @@ func TryLock(path string) (*FileLock, bool, error) { return Lock(path, 0) }
 // exclusive flock. A busy lock is not an error; other failures are reported.
 func Lock(path string, timeout time.Duration) (*FileLock, bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, false, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了锁文件目录 %s: %v", filepath.Dir(path), err))
+		return nil, false, errs.Wrap(errs.Internal, err, "无法创建用于保护文件的目录").WithOutput(fmt.Sprintf("建不了锁文件目录 %s: %v", filepath.Dir(path), err))
 	}
 	f, err := openLockFile(path, os.O_RDWR|os.O_CREATE)
 	if err != nil {
-		return nil, false, errs.Wrap(errs.Internal, err, fmt.Sprintf("打不开锁文件 %s: %v", path, err))
+		return nil, false, errs.Wrap(errs.Internal, err, "无法打开文件的占用记录").WithOutput(fmt.Sprintf("打不开锁文件 %s: %v", path, err))
 	}
 	deadline := time.Now().Add(timeout)
 	for {
@@ -57,7 +57,7 @@ func Lock(path string, timeout time.Duration) (*FileLock, bool, error) {
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
 			f.Close()
-			return nil, false, errs.Wrap(errs.Internal, err, fmt.Sprintf("锁文件 %s 加锁失败: %v", path, err))
+			return nil, false, errs.Wrap(errs.Internal, err, "无法锁定文件以防止同时修改").WithOutput(fmt.Sprintf("锁文件 %s 加锁失败: %v", path, err))
 		}
 		left := time.Until(deadline)
 		if left <= 0 {

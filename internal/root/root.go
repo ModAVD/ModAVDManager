@@ -301,14 +301,17 @@ func looksLikeRoot(dir string) bool {
 func openDir(dir, what string) (*Root, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
-		return nil, errs.Wrap(errs.Usage, err, fmt.Sprintf("%sModAVD 根目录写法不对: %s", what, dir))
+		return nil, errs.Wrap(errs.Usage, err, "ModAVD 安装文件夹的路径无效").WithOutput(fmt.Sprintf("%s%s: %v", what, dir, err))
 	}
 	fi, err := os.Stat(abs)
 	if err != nil {
-		return nil, errs.Wrap(errs.NotFound, err, fmt.Sprintf("%sModAVD 根目录不存在: %s", what, abs))
+		if os.IsNotExist(err) {
+			return nil, errs.Wrap(errs.NotFound, err, "选中的 ModAVD 安装文件夹不存在").WithAdvice("请重新选择安装文件夹").WithOutput(fmt.Sprintf("%s%s: %v", what, abs, err))
+		}
+		return nil, errs.Wrap(errs.NotFound, err, "无法打开选中的 ModAVD 安装文件夹").WithAdvice("请确认文件夹仍在，并且当前用户可以访问").WithOutput(fmt.Sprintf("%s%s: %v", what, abs, err))
 	}
 	if !fi.IsDir() {
-		return nil, errs.Newf(errs.NotFound, "%sModAVD 根目录不是文件夹: %s", what, abs)
+		return nil, errs.New(errs.NotFound, "选中的 ModAVD 安装位置不是文件夹").WithOutput(what + abs)
 	}
 	return &Root{Dir: abs}, nil
 }
@@ -374,7 +377,7 @@ func (r *Root) QemuImgExe() (string, error) {
 	}
 	exe := filepath.Join(r.CoreDir(), name)
 	if fi, err := os.Stat(exe); err != nil || fi.IsDir() {
-		return exe, errs.Newf(errs.NotReady, "找不到 qemu-img: %s", exe).
+		return exe, errs.New(errs.NotReady, "安装中缺少可用的数据盘工具").WithOutput(exe).
 			WithAdvice("ModAVD 的模拟器组件不完整，请更新组件后再试")
 	}
 	return exe, nil
@@ -436,16 +439,16 @@ func (r *Root) readMetadata() (*jsonord.Value, error) {
 		if errors.Is(err, fs.ErrPermission) {
 			reason = "拒绝访问（可能正被别的程序独占）"
 		}
-		return nil, errs.Wrap(errs.MetadataUnreadable, err, fmt.Sprintf("%s 读不出：%s", path, reason)).
+		return nil, errs.Wrap(errs.MetadataUnreadable, err, "无法读取实例清单").WithOutput(fmt.Sprintf("%s: %s (%v)", path, reason, err)).
 			WithAdvice(metadataAdvice)
 	}
 	v, err := jsonord.Parse(data)
 	if err != nil {
-		return nil, errs.Wrap(errs.MetadataUnreadable, err, fmt.Sprintf("%s 读不出：%s", path, errs.As(err).Message)).
+		return nil, errs.Wrap(errs.MetadataUnreadable, err, "实例清单的内容无法识别").WithOutput(fmt.Sprintf("%s: %v", path, err)).
 			WithAdvice(metadataAdvice)
 	}
 	if v.Kind() != jsonord.Object {
-		return nil, errs.Newf(errs.MetadataUnreadable, "%s 不是 JSON 对象", path).WithAdvice(metadataAdvice)
+		return nil, errs.New(errs.MetadataUnreadable, "实例清单的格式不正确").WithOutput(path).WithAdvice(metadataAdvice)
 	}
 	return v, nil
 }
@@ -519,10 +522,10 @@ func (r *Root) lockMetadata(ctx context.Context) (*fileLock, error) {
 		return nil, ctxErr
 	}
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "mas-avd.json 的锁文件打不开: "+path)
+		return nil, errs.Wrap(errs.Internal, err, "无法取得实例清单的写入权限").WithOutput(fmt.Sprintf("%s: %v", path, err))
 	}
 	if !ok {
-		return nil, errs.WithDetails(errs.Newf(errs.Busy, "mas-avd.json 正被另一个 modavd 改写，等了 %.0f 秒仍没改完",
+		return nil, errs.WithDetails(errs.Newf(errs.Busy, "另一个管理器正在更改实例清单，等待 %.0f 秒后仍未完成",
 			metadataLockWait.Seconds()), map[string]string{errs.Reason: "locked", errs.Lock: "metadata"})
 	}
 	return l, nil
@@ -541,16 +544,16 @@ func (r *Root) writeMetadata(ctx context.Context, v *jsonord.Value) error {
 	}
 	path := r.MetadataPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return errs.Wrap(errs.Internal, err, "建不了目录: "+filepath.Dir(path))
+		return errs.Wrap(errs.Internal, err, "无法创建保存实例清单的文件夹").WithOutput(err.Error())
 	}
 	tmp := fmt.Sprintf("%s.modavd-%d.tmp", path, os.Getpid())
 	if err := writeFileSync(tmp, metadataBytes(v)); err != nil {
 		os.Remove(tmp)
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("写 %s 失败：%v", tmp, err))
+		return errs.Wrap(errs.Internal, err, "无法保存新的实例清单").WithOutput(fmt.Sprintf("写 %s 失败：%v", tmp, err))
 	}
 	if err := ReplaceWithRetryContext(ctx, tmp, path); err != nil {
 		os.Remove(tmp)
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("替换 %s 失败：%v", path, err)).
+		return errs.Wrap(errs.Internal, err, "无法替换原来的实例清单").WithOutput(fmt.Sprintf("替换 %s 失败：%v", path, err)).
 			WithAdvice("可能正被别的程序独占；关掉占用它的程序后再试")
 	}
 	return nil
@@ -616,7 +619,7 @@ func (r *Root) EnsureMetadata() (bool, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return false, nil
 		}
-		return false, errs.Wrap(errs.MetadataUnreadable, err, fmt.Sprintf("%s 读不出：%v", r.MetadataPath(), err))
+		return false, errs.Wrap(errs.MetadataUnreadable, err, "无法读取实例清单").WithOutput(fmt.Sprintf("%s 读不出：%v", r.MetadataPath(), err))
 	}
 	if ok, err := exists(); ok || err != nil {
 		return false, err
@@ -788,7 +791,7 @@ func (r *Root) LockInstanceConfig(i int) (*InstanceLock, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, errs.Wrap(errs.NotFound, err, "实例目录不存在: "+r.AvdHome())
 		}
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("实例 %s 的锁文件打不开: %s（%v）", AvdName(i), path, err))
+		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("无法取得实例 %d 的设置写入权限", i)).WithOutput(fmt.Sprintf("实例 %s 的锁文件打不开: %s（%v）", AvdName(i), path, err))
 	}
 	if !ok {
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正被另一个 modavd 改动（新建、改设置或删除），等了 %.0f 秒仍没改完",
@@ -804,10 +807,10 @@ func (r *Root) LockAppIcons() (unlock func(), err error) {
 	path := filepath.Join(r.AppIconsDir(), ".lock")
 	l, ok, err := lockFile(path, configLockWait)
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "应用图标的锁文件打不开: "+path)
+		return nil, errs.Wrap(errs.Internal, err, "无法取得应用图标的写入权限").WithOutput(fmt.Sprintf("%s: %v", path, err))
 	}
 	if !ok {
-		return nil, errs.New(errs.Busy, "应用图标正被另一个 modavd 改写")
+		return nil, errs.New(errs.Busy, "另一个管理器正在更改应用图标，请稍后再试")
 	}
 	return l.unlock, nil
 }

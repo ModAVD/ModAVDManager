@@ -291,7 +291,7 @@ func TestInstallBlockedKeepsStage(t *testing.T) {
 		return []processUse{{PID: 4242, Name: "qemu-system-x86_64.exe"}}, nil
 	}
 	_, err := u.Install(context.Background())
-	if errs.CodeOf(err) != errs.Busy || !strings.Contains(err.Error(), "已下载并核对好") || !strings.Contains(err.Error(), "4242") {
+	if errs.CodeOf(err) != errs.Busy || !strings.Contains(err.Error(), "已下载并核对好") || !strings.Contains(err.Error(), "qemu-system-x86_64.exe") || strings.Contains(err.Error(), "4242") || !strings.Contains(errs.OutputOf(err), "4242") {
 		t.Fatalf("blocked: %v", err)
 	}
 	if st := u.Status(); st.Phase != phaseStaged || st.PreparedVersion != "v0.37.0" || read(t, r, "sdk/emulator/emulator.exe") != "emulator mas-36" {

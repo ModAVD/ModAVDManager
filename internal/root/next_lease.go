@@ -90,7 +90,7 @@ func (r *Root) NextLeasePath(i int) string {
 func (r *Root) ReadNextLease(i int) (NextLease, error) {
 	var l NextLease
 	path := r.NextLeasePath(i)
-	bad := errs.Newf(errs.Busy, "实例 %d 的启动租约不完整或与当前工作区不符，已保留占用", i)
+	bad := errs.Newf(errs.Busy, "实例 %d 的启动记录不完整或不属于此安装，仍保持占用", i)
 	st, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return l, os.ErrNotExist

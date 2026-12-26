@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,6 +20,29 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/testutil"
 )
+
+func TestPublicDownloadReasonAndUnits(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&Error{Kind: Timeout}, "超时"},
+		{&Error{Status: http.StatusForbidden}, "拒绝"},
+		{writeError(&os.PathError{Op: "write", Path: "/private/file", Err: syscall.ENOSPC}), "空间不足"},
+		{&Error{Message: "网络不可达，无法连接下载服务器"}, "网络不可达"},
+		{errors.New("https://example.invalid/?token=PRIVATE"), "没能识别原因"},
+	} {
+		got := PublicReason(tc.err)
+		if !strings.Contains(got, tc.want) || strings.Contains(got, "PRIVATE") || strings.Contains(got, "/private/") {
+			t.Errorf("public reason = %q; want %q and no diagnostics", got, tc.want)
+		}
+	}
+	for n, want := range map[int64]string{1: "<0.01 MB", 1 << 20: "1.00 MB", 1 << 30: "1.00 GB"} {
+		if got := DisplaySize(n); got != want {
+			t.Errorf("DisplaySize(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
 
 func TestFileProtocol(t *testing.T) {
 	for _, tc := range []struct {
@@ -187,7 +211,7 @@ func TestRedirectLimit(t *testing.T) {
 	defer cancel()
 	d := Client{HTTP: NewHTTPClient(0)}
 	err := d.File(ctx, FileOptions{URL: srv.URL, Path: filepath.Join(testutil.TempDir(t), "part"), Size: 1})
-	if err == nil || !strings.Contains(err.Error(), "重定向超过 10 次") || hits != 10 {
+	if err == nil || !strings.Contains(errs.OutputOf(err), "重定向超过 10 次") || strings.Contains(err.Error(), "重定向") || hits != 10 {
 		t.Fatalf("hits %d: %v", hits, err)
 	}
 }

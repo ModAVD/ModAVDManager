@@ -119,7 +119,7 @@ func matchingProcessWindows(pid uint32, match func(hwnd uintptr, class string, o
 	for _, p := range []*syscall.LazyProc{procEnumWindows, procGetWindowThreadProcessId, procGetClassNameW,
 		procGetWindowTextW, procGetWindow, procShowWindowAsync, procIsWindowVisible} {
 		if err := p.Find(); err != nil {
-			return nil, errs.Wrap(errs.Unsupported, err, fmt.Sprintf("这台电脑上用不了窗口操作: %v", err))
+			return nil, errs.Wrap(errs.Unsupported, err, "这台电脑暂时无法控制模拟器窗口").WithOutput(fmt.Sprintf("这台电脑上用不了窗口操作: %v", err))
 		}
 	}
 	cb := windowEnumCb()
@@ -131,7 +131,7 @@ func matchingProcessWindows(pid uint32, match func(hwnd uintptr, class string, o
 	windowMu.Unlock()
 	if r == 0 {
 		if en, ok := e.(syscall.Errno); ok && en != 0 {
-			return nil, errs.Wrap(errs.Internal, e, fmt.Sprintf("枚举窗口失败: %v", e))
+			return nil, errs.Wrap(errs.Internal, e, "无法读取已打开的窗口列表").WithOutput(fmt.Sprintf("枚举窗口失败: %v", e))
 		}
 	}
 	return found, nil
@@ -195,7 +195,7 @@ func windowStateOf(pid uint32, find func(uint32) ([]uintptr, error), toolbar fun
 	}
 	for _, p := range []*syscall.LazyProc{procIsIconic, procGetForegroundWindow} {
 		if err := p.Find(); err != nil {
-			return WindowState{}, errs.Wrap(errs.Unsupported, err, fmt.Sprintf("这台电脑上用不了窗口操作: %v", err))
+			return WindowState{}, errs.Wrap(errs.Unsupported, err, "这台电脑暂时无法控制模拟器窗口").WithOutput(fmt.Sprintf("这台电脑上用不了窗口操作: %v", err))
 		}
 	}
 	found, err := find(pid)

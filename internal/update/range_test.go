@@ -236,7 +236,7 @@ func TestRangeFallsBack(t *testing.T) {
 		notice string
 		setup  func(t *testing.T, c *rangeCase, f *fakeSources, log *dlLog, local map[string]string)
 	}{
-		{"server ignores Range", "没按区间回", func(t *testing.T, c *rangeCase, f *fakeSources, log *dlLog, _ map[string]string) {
+		{"server ignores Range", "下载源没有返回所需的文件部分", func(t *testing.T, c *rangeCase, f *fakeSources, log *dlLog, _ map[string]string) {
 			f.dl = func(w http.ResponseWriter, r *http.Request) {
 				log.mu.Lock()
 				log.ranges = append(log.ranges, r.Header.Get("Range"))

@@ -42,7 +42,7 @@ func preparePlatformHome(r *root.Root) error {
 		return err
 	}
 	if !locked {
-		return errs.New(errs.Busy, "当前根目录正在准备私有 adb 密钥")
+		return errs.New(errs.Busy, "此安装正在准备安卓连接凭据")
 	}
 	defer lock.Unlock()
 	path := filepath.Join(r.NextHome(), ".android", "adbkey")
@@ -56,11 +56,11 @@ func preparePlatformHome(r *root.Root) error {
 		args := []string{"keygen", path}
 		cmdArgs := append([]string{"-P", strconv.Itoa(port)}, args...)
 		if !c.execAdb(ctx, true, nil, 10*time.Second, 10*time.Second, args, cmdArgs).OK() {
-			return errs.New(errs.NotReady, "当前根目录的私有 adb 密钥生成失败")
+			return errs.New(errs.NotReady, "未能生成此安装的安卓连接凭据")
 		}
 	}
 	if !validKey(path, true) || !validKey(path+".pub", false) {
-		return errs.New(errs.NotReady, "当前根目录的私有 adb 密钥不完整或权限不安全")
+		return errs.New(errs.NotReady, "安卓连接凭据不完整或访问权限不安全")
 	}
 	return nil
 }

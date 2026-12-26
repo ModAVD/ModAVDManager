@@ -170,7 +170,7 @@ func darwinChildEnv(env []string) []string {
 }
 
 func darwinLaunchError(exe string, err error) error {
-	return errs.Wrap(errs.LaunchFailed, err, fmt.Sprintf("启动 %s 失败: %v", filepath.Base(exe), err))
+	return errs.Wrap(errs.LaunchFailed, err, "无法启动所需的程序").WithOutput(fmt.Sprintf("启动 %s 失败: %v", filepath.Base(exe), err))
 }
 
 // StartDetached creates a new session and process group, with only stdin (null),
@@ -339,7 +339,7 @@ func StartOrphan(exe string, args []string, opt StartOptions, helperPath string)
 	select {
 	case err := <-waited:
 		if reply.Error != "" {
-			failure := errs.New(errs.LaunchFailed, reply.Error)
+			failure := errs.New(errs.LaunchFailed, "后台程序报告启动失败").WithOutput(reply.Error)
 			// SpawnHelperMain exits 1 for a structured launch failure.
 			var exit *exec.ExitError
 			if reply.NotStarted && reply.PID == 0 && reply.Created == 0 && errors.As(err, &exit) && exit.ExitCode() == 1 {

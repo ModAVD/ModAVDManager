@@ -59,7 +59,7 @@ func (f *fetcher) license(ctx context.Context) (text, from string, err error) {
 }
 
 func (f *fetcher) licenseFor(ctx context.Context, manifest, id, digest string) (text, from string, err error) {
-	var reasons []string
+	var reasons, public []string
 	var failed []Mirror
 	for k, m := range f.mirrors {
 		f.where = "从「" + m.Name + "」获取许可协议清单 " + manifest
@@ -71,8 +71,11 @@ func (f *fetcher) licenseFor(ctx context.Context, manifest, id, digest string) (
 		if errs.CodeOf(err) == errs.Canceled {
 			return "", "", err
 		}
-		f.warn(fmt.Sprintf("从 %s 取许可协议失败：%s", m.Name, err.Error()))
-		reasons = append(reasons, m.Name+"："+err.Error())
+		summary := m.Name + "：" + download.PublicReason(err)
+		public = append(public, summary)
+		f.warn(fmt.Sprintf("获取许可协议失败：%s", summary))
+		f.say(errs.LogText(err))
+		reasons = append(reasons, m.Name+"："+errs.LogText(err))
 		failed = append(failed, m)
 		if k < len(f.mirrors)-1 {
 			f.say("  换下一个镜像")
@@ -80,8 +83,7 @@ func (f *fetcher) licenseFor(ctx context.Context, manifest, id, digest string) (
 	}
 	if text == "" {
 		f.where = "获取许可协议清单 " + manifest + "，试过的镜像都不行"
-		return "", "", errs.New(errs.ComponentsUnavailable, "取不到《Android SDK 许可协议》全文，什么也没有下载（各镜像的情况："+
-			strings.Join(reasons, "；")+"）").WithAdvice(netAdvice("请检查网络后重试"))
+		return "", "", errs.Newf(errs.ComponentsUnavailable, "未取得《Android SDK 许可协议》，尚未下载组件：%s", strings.Join(public, "；")).WithOutput(strings.Join(reasons, "；")).WithAdvice(netAdvice("请检查网络后重试"))
 	}
 	if len(failed) > 0 {
 		var names []string
@@ -122,7 +124,7 @@ func (f *fetcher) licenseFromSpec(ctx context.Context, m Mirror, manifest, id, d
 	if digest != "" {
 		sum := sha256.Sum256([]byte(text + "\n"))
 		if hex.EncodeToString(sum[:]) != digest {
-			return "", fmt.Errorf("许可协议 %s 与固定版本的 SHA-256 不符", id)
+			return "", errs.New(errs.Internal, "下载源的许可协议与所需版本不符").WithOutput("license SHA-256 mismatch: " + id)
 		}
 	}
 	return text, nil
@@ -144,7 +146,7 @@ func licenseText(data []byte, id string) (string, error) {
 			break
 		}
 		if err != nil {
-			return "", fmt.Errorf("清单不是有效的 XML：%v", err)
+			return "", errs.Wrap(errs.Internal, err, "下载源返回的许可清单已损坏").WithOutput(err.Error())
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -165,7 +167,7 @@ func licenseText(data []byte, id string) (string, error) {
 	}
 	s := strings.TrimSpace(text.String())
 	if s == "" {
-		return "", errors.New("清单里没有许可协议 " + id)
+		return "", errs.New(errs.Internal, "下载源缺少所需的许可协议").WithOutput(id)
 	}
 	return s, nil
 }
@@ -202,7 +204,7 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 	}
 	zipFile := f.zipPath(c)
 	if err := os.MkdirAll(filepath.Dir(zipFile), 0o755); err != nil {
-		return "", errs.Wrap(errs.Internal, err, "建不了 downloads 目录："+err.Error())
+		return "", errs.Wrap(errs.Internal, err, "无法创建组件下载文件夹").WithOutput("建不了 downloads 目录：" + err.Error())
 	}
 	part := zipFile + ".part"
 	name := filepath.Base(zipFile)
@@ -224,7 +226,7 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 		}
 		f.warn("  校验不通过，重新下载")
 		if err := os.Remove(zipFile); err != nil {
-			return "", errs.Wrap(errs.Internal, err, "删不掉 "+zipFile+"："+err.Error())
+			return "", errs.Wrap(errs.Internal, err, "无法清理之前下载的组件包").WithOutput("删不掉 " + zipFile + "：" + err.Error())
 		}
 	}
 	// Validate an already complete local part before attributing any failure to a mirror.
@@ -234,7 +236,7 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 			if errs.CodeOf(err) == errs.Canceled {
 				return "", err
 			}
-			return "", errs.Wrap(errs.Internal, err, "读不了 "+part+"："+err.Error())
+			return "", errs.Wrap(errs.Internal, err, "无法读取已下载的组件文件").WithOutput("读不了 " + part + "：" + err.Error())
 		}
 		if sha == c.SHA1 && sha256Matches {
 			f.say("  校验通过，直接用")
@@ -252,7 +254,7 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 			return "", err
 		}
 	}
-	var reasons []string
+	var reasons, public []string
 	rejected := true // every mirror delivered a whole file with the wrong SHA-1
 	only416 := true  // every try was refused with HTTP 416: no mirror can continue the part
 	for _, m := range f.mirrors {
@@ -260,6 +262,7 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 		f.say("  镜像：" + m.Name)
 		f.note("  URL " + target)
 		ok := false
+		var lastReason string
 		for attempt := 1; attempt <= downloadAttempts; attempt++ {
 			f.where = "从「" + m.Name + "」下载 " + c.URL
 			err := f.downloadOne(ctx, target, part, c)
@@ -270,8 +273,10 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 			if errs.CodeOf(err) == errs.Canceled {
 				return "", err
 			}
-			f.warn(fmt.Sprintf("  第 %d 次下载出错（%s）：%s", attempt, m.Name, err.Error()))
-			reasons = append(reasons, fmt.Sprintf("%s 下载：%s", m.Name, err.Error()))
+			lastReason = download.PublicReason(err)
+			f.warn(fmt.Sprintf("从%s第 %d 次下载失败：%s", m.Name, attempt, lastReason))
+			f.say(errs.LogText(err))
+			reasons = append(reasons, fmt.Sprintf("%s 下载：%s", m.Name, errs.LogText(err)))
 			var fe *download.Error
 			if !errors.As(err, &fe) || fe.Status != http.StatusRequestedRangeNotSatisfiable {
 				only416 = false
@@ -289,6 +294,7 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 			}
 		}
 		if !ok {
+			public = append(public, m.Name+"："+lastReason)
 			rejected = false
 			f.warn(fmt.Sprintf("  %s 下载失败，换下一个镜像", m.Name))
 			continue
@@ -300,10 +306,11 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 			if errs.CodeOf(err) == errs.Canceled {
 				return "", err
 			}
-			return "", errs.Wrap(errs.Internal, err, "读不了 "+part+"："+err.Error())
+			return "", errs.Wrap(errs.Internal, err, "无法读取已下载的组件文件").WithOutput("读不了 " + part + "：" + err.Error())
 		}
 		if sha != c.SHA1 {
 			f.warn(fmt.Sprintf("  SHA-1 不对：%s，应为 %s；丢弃，换下一个镜像", sha, c.SHA1))
+			public = append(public, m.Name+"：下载的文件校验未通过")
 			reasons = append(reasons, fmt.Sprintf("%s 校验：SHA-1 为 %s，应为 %s", m.Name, sha, c.SHA1))
 			only416 = false
 			os.Remove(part)
@@ -311,6 +318,7 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 		}
 		if !sha256Matches {
 			f.warn("  SHA-256 不对或文件不可读；丢弃，换下一个镜像")
+			public = append(public, m.Name+"：无法验证下载的文件")
 			reasons = append(reasons, m.Name+" 校验：SHA-256 与固定归档不符")
 			only416 = false
 			os.Remove(part)
@@ -318,7 +326,7 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 		}
 		f.say("  校验通过")
 		if err := os.Rename(part, zipFile); err != nil {
-			return "", errs.Wrap(errs.Internal, err, "改不了名："+part+"："+err.Error())
+			return "", errs.Wrap(errs.Internal, err, "下载已完成，但无法保存组件文件").WithOutput("改不了名：" + part + "：" + err.Error())
 		}
 		return zipFile, nil
 	}
@@ -329,9 +337,12 @@ func (f *fetcher) download(ctx context.Context, c root.SDKComponent) (string, er
 	}
 	if only416 && len(reasons) > 0 {
 		// Every mirror's file is shorter than the part: kept as it may be valid, but no run would get past it.
-		advice = "所有镜像都不能从已下的部分接着下；删掉 " + part + " 后再运行一次"
+		advice = "请删除下载文件夹里的 " + filepath.Base(part) + "，再从头下载"
 	}
-	return "", errs.New(code, "所有镜像都没下成："+strings.Join(reasons, "；")).WithAdvice(advice)
+	if len(public) == 0 {
+		public = append(public, "没有可用的下载源")
+	}
+	return "", errs.Newf(code, "所有下载源都未能提供可用的组件包：%s", strings.Join(public, "；")).WithOutput(strings.Join(reasons, "；")).WithAdvice(advice)
 }
 
 // netAdvice is the advice for mirrors that could not be reached: the HTTPS_PROXY hint when the Internet settings use

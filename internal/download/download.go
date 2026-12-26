@@ -12,9 +12,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"modavd/internal/buildinfo"
@@ -47,6 +49,11 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return e.Message }
+
+// withOutput keeps the transfer kind and HTTP status available to retries without displaying protocol details.
+func (e *Error) withOutput(raw string) error {
+	return errs.Wrap(errs.Internal, e, e.Message).WithOutput(raw)
+}
 func timeoutError(format string, args ...any) error {
 	return &Error{Message: fmt.Sprintf(format, args...), Kind: Timeout}
 }
@@ -54,8 +61,69 @@ func sizeError(format string, args ...any) error {
 	return &Error{Message: fmt.Sprintf(format, args...), Kind: Size}
 }
 func canceled(ctx context.Context) error { return errs.Wrap(errs.Canceled, ctx.Err(), "已取消") }
-func seconds(d time.Duration) string     { return strconv.FormatFloat(d.Seconds(), 'f', -1, 64) }
-func UserAgent() string                  { return "ModAVDManager/" + buildinfo.Version }
+
+// DisplaySize uses decimal MB/GB for user-facing transfer sizes, not checksum or range diagnostics.
+func DisplaySize(n int64) string {
+	if n >= 1<<30 {
+		return fmt.Sprintf("%.2f GB", float64(n)/(1<<30))
+	}
+	if n > 0 && n < 10_000 {
+		return "<0.01 MB"
+	}
+	return fmt.Sprintf("%.2f MB", float64(n)/(1<<20))
+}
+
+// PublicReason never copies an unclassified transport error, path or URL into a message.
+func PublicReason(err error) string {
+	var transfer *Error
+	if errors.As(err, &transfer) {
+		switch {
+		case transfer.Kind == Timeout:
+			return "等待下载服务器超时"
+		case transfer.Status == http.StatusRequestedRangeNotSatisfiable:
+			return "下载服务器不接受从已下载的位置继续"
+		case transfer.Status == http.StatusTooManyRequests:
+			return "下载请求太频繁，服务器暂时拒绝请求"
+		case transfer.Status >= 400 && transfer.Status < 500:
+			return "下载服务器拒绝了请求"
+		case transfer.Status >= 500:
+			return "下载服务器暂时无法提供文件"
+		default:
+			return transfer.Message // set by this package; never the raw network error
+		}
+	}
+	var typed *errs.Error
+	if errors.As(err, &typed) && typed.Message != "" {
+		return typed.Message
+	}
+	if diskFull(err) {
+		return "磁盘空间不足"
+	}
+	return "没能识别原因"
+}
+
+func isAny(err error, codes []syscall.Errno) bool {
+	return slices.ContainsFunc(codes, func(c syscall.Errno) bool { return errors.Is(err, c) })
+}
+
+func diskFull(err error) bool {
+	return isAny(err, diskFullErrnos)
+}
+
+func writeError(err error) error {
+	msg := "无法将下载内容保存到磁盘"
+	if diskFull(err) {
+		msg = "磁盘空间不足，无法保存下载内容"
+	}
+	return (&Error{Message: msg}).withOutput(err.Error())
+}
+
+func fileSizeError(kind Kind, message string, actual, expected int64) error {
+	return (&Error{Message: message, Kind: kind}).withOutput(fmt.Sprintf("actual=%d bytes; expected=%d bytes", actual, expected))
+}
+
+func seconds(d time.Duration) string { return strconv.FormatFloat(d.Seconds(), 'f', -1, 64) }
+func UserAgent() string              { return "ModAVDManager/" + buildinfo.Version }
 
 // NewHTTPClient also serves version API requests. Each request closes its connection to keep net/http's
 // unsolicited-response warnings out of the CLI's JSON stream.
@@ -164,17 +232,21 @@ func (c *Client) get(ctx context.Context, rawURL, rng, what string) (*response, 
 		if resp.fired.Load() || (errors.As(err, &ne) && ne.Timeout()) {
 			return nil, timeoutError("超时：%s（等服务器回应），%s 秒内没有进展", what, seconds(c.connectTimeout()))
 		}
-		return nil, &Error{Message: "连接失败：" + NetError(err, "")}
+		msg := "无法连接下载服务器"
+		if isAny(err, unreachableErrnos) {
+			msg = "网络不可达，无法连接下载服务器"
+		}
+		return nil, (&Error{Message: msg}).withOutput(NetError(err, ""))
 	}
 	resp.Response = hr
 	if hr.StatusCode < 200 || hr.StatusCode > 299 {
 		resp.close()
 		code := hr.StatusCode
-		return nil, &Error{Message: fmt.Sprintf("服务器返回 HTTP %d", code), Status: code}
+		return nil, (&Error{Message: "下载服务器未能提供所需文件", Status: code}).withOutput(fmt.Sprintf("HTTP %d", code))
 	}
 	if ce := hr.Header.Get("Content-Encoding"); ce != "" && !strings.EqualFold(ce, "identity") {
 		resp.close()
-		return nil, &Error{Message: "服务器返回了压缩过的内容（Content-Encoding: " + ce + "），没法校验和续传", Kind: Encoding}
+		return nil, (&Error{Message: "下载源改变了文件的传输格式，无法校验或续传", Kind: Encoding}).withOutput("Content-Encoding: " + ce)
 	}
 	return resp, nil
 }
@@ -213,7 +285,7 @@ func (c *Client) Bytes(ctx context.Context, rawURL, what string, maxBytes int, o
 				}
 				return nil, timeoutError("超时：%s（读数据），%s 秒内没有进展", what, seconds(wait.Round(time.Millisecond)))
 			}
-			return nil, &Error{Message: "收数据出错：" + NetError(rerr, "")}
+			return nil, (&Error{Message: "接收下载数据时连接中断"}).withOutput(NetError(rerr, ""))
 		}
 	}
 }
@@ -256,7 +328,7 @@ func (c *Client) File(ctx context.Context, o FileOptions) error {
 	var fe *Error
 	if existing > 0 && errors.As(err, &fe) && fe.Status == http.StatusRequestedRangeNotSatisfiable {
 		// The response cannot establish that the local prefix is invalid. Preserve it for another source or attempt.
-		return &Error{Message: fmt.Sprintf("服务器不能从 %d 字节处接着下（HTTP 416），已下的部分留着", existing), Status: fe.Status}
+		return (&Error{Message: fmt.Sprintf("无法从已下载的 %s 处继续，已下载部分仍保留", DisplaySize(existing)), Status: fe.Status}).withOutput(fmt.Sprintf("HTTP %d; offset=%d bytes", fe.Status, existing))
 	}
 	if err != nil {
 		return err
@@ -268,17 +340,17 @@ func (c *Client) File(ctx context.Context, o FileOptions) error {
 		switch {
 		case status == http.StatusPartialContent && strings.HasPrefix(contentRange, fmt.Sprintf("bytes %d-", existing)):
 			if contentRange != fmt.Sprintf("bytes %d-%d/%d", existing, expected-1, expected) {
-				return sizeError("文件大小和预期不符（Content-Range: %s，应为 %d 字节）", contentRange, expected)
+				return (&Error{Message: fmt.Sprintf("下载源返回的文件范围不符，完整文件应为 %s", DisplaySize(expected)), Kind: Size}).withOutput("Content-Range: " + contentRange)
 			}
 			resume = true
 		case status != http.StatusOK:
-			return &Error{Message: fmt.Sprintf("断点续传的回应不对（HTTP %d，Content-Range: %s）", status, contentRange)}
+			return (&Error{Message: "下载源没有返回续传所需的文件部分"}).withOutput(fmt.Sprintf("HTTP %d; Content-Range: %s", status, contentRange))
 		}
 	} else if status != http.StatusOK {
-		return &Error{Message: fmt.Sprintf("服务器返回 HTTP %d", status)}
+		return (&Error{Message: "下载服务器未能提供所需文件"}).withOutput(fmt.Sprintf("HTTP %d", status))
 	}
 	if status == http.StatusOK && resp.ContentLength >= 0 && resp.ContentLength != expected {
-		return sizeError("文件大小和预期不符（服务器给 %d 字节，应为 %d 字节）", resp.ContentLength, expected)
+		return fileSizeError(Size, fmt.Sprintf("文件大小和预期不符（服务器给 %s，应为 %s）", DisplaySize(resp.ContentLength), DisplaySize(expected)), resp.ContentLength, expected)
 	}
 	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	if o.BeforeWrite != nil {
@@ -295,7 +367,7 @@ func (c *Client) File(ctx context.Context, o FileOptions) error {
 	}
 	fh, err := os.OpenFile(part, flags, 0o644)
 	if err != nil {
-		return &Error{Message: "写不了 " + part + "：" + err.Error()}
+		return writeError(err)
 	}
 	defer fh.Close()
 
@@ -314,10 +386,10 @@ func (c *Client) File(ctx context.Context, o FileOptions) error {
 				}
 			}
 			if done+int64(n) > expected {
-				return sizeError("文件大小和预期不符（收到的比 %d 字节多）", expected)
+				return fileSizeError(Size, fmt.Sprintf("文件大小和预期不符（收到的比 %s 多）", DisplaySize(expected)), done+int64(n), expected)
 			}
 			if _, err := fh.Write(buf[:n]); err != nil {
-				return &Error{Message: "写不了 " + part + "：" + err.Error()}
+				return writeError(err)
 			}
 			done += int64(n)
 			if o.Progress != nil {
@@ -332,16 +404,16 @@ func (c *Client) File(ctx context.Context, o FileOptions) error {
 				return canceled(ctx)
 			}
 			if resp.fired.Load() {
-				return timeoutError("超时：%s（收数据，已下 %s），%s 秒内没有进展", what, fmt.Sprintf("%d 字节", done), seconds(c.stallTimeout()))
+				return timeoutError("超时：%s（收数据，已下 %s），%s 秒内没有进展", what, DisplaySize(done), seconds(c.stallTimeout()))
 			}
-			return &Error{Message: "收数据出错：" + NetError(rerr, "")}
+			return (&Error{Message: "接收下载数据时连接中断"}).withOutput(NetError(rerr, ""))
 		}
 	}
 	if err := fh.Sync(); err != nil {
 		return err
 	}
 	if err := fh.Close(); err != nil {
-		return &Error{Message: "写不了 " + part + "：" + err.Error()}
+		return writeError(err)
 	}
 
 	if st, err := os.Stat(part); err != nil || st.Size() != expected {
@@ -349,7 +421,7 @@ func (c *Client) File(ctx context.Context, o FileOptions) error {
 		if err == nil {
 			size = st.Size()
 		}
-		return &Error{Message: fmt.Sprintf("下载不完整：应为 %d 字节，实际 %d 字节", expected, size)}
+		return fileSizeError(Network, fmt.Sprintf("下载不完整：应为 %s，实际 %s", DisplaySize(expected), DisplaySize(size)), size, expected)
 	}
 	return nil
 }
@@ -378,11 +450,11 @@ func (c *Client) RangeTo(ctx context.Context, rawURL string, offset, length, tot
 	defer resp.close()
 	want := fmt.Sprintf("bytes %d-%d/%d", offset, end, total)
 	if got := resp.Header.Get("Content-Range"); resp.StatusCode != http.StatusPartialContent || got != want {
-		return &Error{Message: fmt.Sprintf("服务器没按区间回（HTTP %d，Content-Range: %q，要的是 %s）", resp.StatusCode, got, want),
-			Kind: NoRange, Status: resp.StatusCode}
+		return (&Error{Message: "下载源没有返回所需的文件部分", Kind: NoRange, Status: resp.StatusCode}).withOutput(
+			fmt.Sprintf("HTTP %d; Content-Range: %q; expected %s", resp.StatusCode, got, want))
 	}
 	if resp.ContentLength >= 0 && resp.ContentLength != length {
-		return sizeError("区间大小和预期不符（服务器给 %d 字节，应为 %d 字节）", resp.ContentLength, length)
+		return fileSizeError(Size, fmt.Sprintf("区间大小和预期不符（服务器给 %s，应为 %s）", DisplaySize(resp.ContentLength), DisplaySize(length)), resp.ContentLength, length)
 	}
 	buf := make([]byte, 64<<10)
 	var done int64
@@ -397,7 +469,7 @@ func (c *Client) RangeTo(ctx context.Context, rawURL string, offset, length, tot
 		}
 		n, rerr := resp.read(buf[:next], c.stallTimeout())
 		if int64(n) > length-done {
-			return sizeError("区间大小和预期不符（收到的比 %d 字节多）", length)
+			return fileSizeError(Size, fmt.Sprintf("区间大小和预期不符（收到的比 %s 多）", DisplaySize(length)), done+int64(n), length)
 		}
 		if n > 0 {
 			written, werr := dst.Write(buf[:n])
@@ -417,16 +489,16 @@ func (c *Client) RangeTo(ctx context.Context, rawURL string, offset, length, tot
 				return canceled(ctx)
 			}
 			if resp.fired.Load() {
-				return timeoutError("超时：%s（收数据，已收 %d 字节），%s 秒内没有进展", what, done, seconds(c.stallTimeout()))
+				return timeoutError("超时：%s（收数据，已收 %s），%s 秒内没有进展", what, DisplaySize(done), seconds(c.stallTimeout()))
 			}
-			return &Error{Message: "收数据出错：" + NetError(rerr, "")}
+			return (&Error{Message: "接收下载数据时连接中断"}).withOutput(NetError(rerr, ""))
 		}
 	}
 	if ctx.Err() != nil {
 		return canceled(ctx)
 	}
 	if done != length {
-		return &Error{Message: fmt.Sprintf("区间没收全：应为 %d 字节，实际 %d 字节", length, done)}
+		return fileSizeError(Network, fmt.Sprintf("区间没收全：应为 %s，实际 %s", DisplaySize(length), DisplaySize(done)), done, length)
 	}
 	return nil
 }

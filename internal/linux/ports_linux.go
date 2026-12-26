@@ -71,7 +71,7 @@ func linuxTCPTable(wanted map[int]bool) ([]linuxListener, error) {
 			rows = append(rows, table...)
 		}
 		if err != nil {
-			return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("读不到系统的 TCP 监听表: %v", err))
+			return nil, errs.Wrap(errs.Internal, err, "无法读取本机端口的使用情况").WithOutput(fmt.Sprintf("读不到系统的 TCP 监听表: %v", err))
 		}
 	}
 	return rows, nil
@@ -163,10 +163,10 @@ func uniqueListenerPID(port int, rows []Listener) (uint32, bool, error) {
 	var pid uint32
 	for _, row := range rows {
 		if row.PID == 0 {
-			return 0, true, errs.Newf(errs.Internal, "TCP 端口 %d 已被占用，但无法确认唯一的所属进程", port)
+			return 0, true, errs.Newf(errs.Internal, "端口 %d 正在使用，无法确认是哪个程序占用的", port)
 		}
 		if pid != 0 && pid != row.PID {
-			return 0, true, errs.Newf(errs.Internal, "TCP 端口 %d 由多个进程监听，无法确认唯一的所属进程", port)
+			return 0, true, errs.Newf(errs.Internal, "有多个程序在使用端口 %d，无法确定应连接哪一个", port)
 		}
 		pid = row.PID
 	}

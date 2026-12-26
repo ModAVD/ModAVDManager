@@ -148,7 +148,7 @@ func ListProcesses() ([]Process, error) {
 		entries, err = os.ReadDir("/proc")
 	}
 	if err != nil {
-		return nil, errs.Wrap(errs.Unsupported, err, "无法核验 Linux 进程身份，请检查 /proc 是否可读")
+		return nil, errs.Wrap(errs.Unsupported, err, "无法确认正在运行的程序身份，暂不能安全操作").WithOutput(err.Error()).WithAdvice("请检查当前用户能否读取 /proc 中的进程信息")
 	}
 	var out []Process
 	for _, ent := range entries {
@@ -399,7 +399,7 @@ func KillTree(root Process) error {
 }
 
 func launchError(exe string, err error) error {
-	return errs.Wrap(errs.LaunchFailed, err, fmt.Sprintf("启动 %s 失败: %v", filepath.Base(exe), err))
+	return errs.Wrap(errs.LaunchFailed, err, "无法启动所需的程序").WithOutput(fmt.Sprintf("启动 %s 失败: %v", filepath.Base(exe), err))
 }
 
 // StartDetached owns a direct child in its own session. Default nil stdio
@@ -495,7 +495,7 @@ func StartOrphan(exe string, args []string, opt StartOptions) (Process, error) {
 	var reply spawnReply
 	parseErr := json.Unmarshal(out, &reply)
 	if parseErr == nil && reply.Error != "" {
-		return Process{}, errs.New(errs.LaunchFailed, reply.Error)
+		return Process{}, errs.New(errs.LaunchFailed, "后台程序报告启动失败").WithOutput(reply.Error)
 	}
 	if runErr != nil {
 		return Process{}, launchError(exe, runErr)

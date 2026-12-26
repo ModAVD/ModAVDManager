@@ -380,7 +380,7 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 		// lookup is not evidence that the staged SDK can boot classic guests.
 		launcher := root.CurrentPlatform().Emulator
 		if !isFile(filepath.Join(l.stageEmulator(), launcher)) {
-			return "", packageError("包里的 sdk/emulator/%s 不存在或不是普通文件", launcher)
+			return "", badUpdateArchive("更新包缺少必需的模拟器文件").WithOutput(fmt.Sprintf("包里的 sdk/emulator/%s 不存在或不是普通文件", launcher))
 		}
 	}
 	if err := u.checkMetadata(); err != nil {
@@ -391,7 +391,7 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 		from = v.String()
 	}
 	if err := l.toTrash(l.previous()); err != nil {
-		return "", swapBlocked("上次留下、要删的旧版文件还被占用（%v），什么都没动，稍后再试", err)
+		return "", swapBlocked("上次更新留下的备份暂时无法移走，当前安装未改动").WithOutput(err.Error()).WithAdvice("请稍后再安装")
 	}
 	l.purgeTrash()
 	plan, err := l.planRootFiles()
@@ -405,7 +405,7 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 		if err := l.backToStaged(st); err != nil {
 			return "", err
 		}
-		return "", swapBlocked("%s 正被别的程序占用（多半是 MAA 之类载入了它），什么都没动。请先关掉它再装", filepath.FromSlash(rel))
+		return "", swapBlocked("另一个程序正在使用更新所需的文件，当前安装未改动").WithOutput(filepath.FromSlash(rel)).WithAdvice("请先退出 MAA 等正在使用模拟器的程序，再安装")
 	}
 	if err := l.backupRootFiles(plan); err != nil {
 		return "", err
@@ -428,7 +428,7 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 		release, err := u.retainClassic(ctx, files, explicit, fp)
 		if err != nil {
 			if cleanup := l.discardRetainedAttempt(st); cleanup != nil {
-				return "", fmt.Errorf("保留经典引擎失败（%w）；无法清理暂存：%v", err, cleanup)
+				return "", errs.WrapCause(errs.CodeOf(err), err, "未能保留经典引擎，当前安装未改动；临时文件也未清理完：%s").WithOutput(errs.LogText(err) + "\n" + errs.LogText(cleanup))
 			}
 			return "", err
 		}
@@ -441,7 +441,8 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 	if err := l.writeState(st); err != nil {
 		resetClassic()
 		if cleanup := l.discardRetainedAttempt(st); cleanup != nil {
-			return "", errors.Join(err, cleanup)
+			joined := errors.Join(err, cleanup)
+			return "", errs.Wrap(errs.CodeOf(joined), joined, "无法完成更新准备，当前安装未改动").WithOutput(joined.Error())
 		}
 		return "", err
 	}
@@ -452,12 +453,13 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 	if err := root.RetryRename(ctx, func() error { return swapSDKRename(l.emulator(), l.previousEmulator()) }); err != nil {
 		resetClassic()
 		if cleanup := l.backToStaged(st); cleanup != nil {
-			return "", errors.Join(err, cleanup)
+			joined := errors.Join(err, cleanup)
+			return "", errs.Wrap(errs.CodeOf(joined), joined, "无法完成更新准备，当前安装未改动").WithOutput(joined.Error())
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return "", errs.Wrap(errs.Canceled, err, "已取消")
+			return "", errs.Wrap(errs.Canceled, err, "更新已取消，当前安装未改动")
 		}
-		return "", swapBlocked("模拟器文件还在被占用（%v），什么都没动。请先关掉所有实例和用到模拟器的程序再装", err)
+		return "", swapBlocked("原版文件未能移开，当前安装未改动").WithOutput(err.Error()).WithAdvice("请先关闭所有实例和使用模拟器的程序，再安装")
 	}
 	st.Set("swap", stepVal(stepOldMoved))
 	if err := l.writeState(st); err != nil {
@@ -467,16 +469,17 @@ func (u *Updater) swapIn(ctx context.Context) (string, error) {
 		st.Set("swap", stepVal(stepRollback))
 		journalErr := l.writeState(st)
 		if rerr := root.RetryRename(context.WithoutCancel(ctx), func() error { return swapSDKRename(l.previousEmulator(), l.emulator()) }); rerr != nil {
-			return "", fmt.Errorf("%v；换回旧版也失败: %w", errors.Join(err, journalErr), rerr)
+			return "", errs.Wrap(errs.CodeOf(rerr), rerr, "未能换上新版，也未能换回原版，当前安装状态不确定").WithOutput(errors.Join(err, journalErr, rerr).Error()).WithAdvice("请再次运行更新，程序会按已有记录恢复，完成前不要启动实例")
 		}
 		resetClassic()
 		if cleanup := l.backToStaged(st); cleanup != nil {
-			return "", errors.Join(err, journalErr, cleanup)
+			joined := errors.Join(err, journalErr, cleanup)
+			return "", errs.Wrap(errs.CodeOf(joined), joined, "已换回原版，但更新记录或临时文件未能收尾").WithOutput(joined.Error()).WithAdvice("请再次运行更新，程序会先收尾再继续")
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return "", errs.Wrap(errs.Canceled, err, "已取消")
+			return "", errs.Wrap(errs.Canceled, err, "更新已取消，已恢复原版")
 		}
-		return "", swapBlocked("换上新版失败，已恢复原样: %v", err)
+		return "", swapBlocked("未能换上新版，已恢复原版").WithOutput(err.Error())
 	}
 	st.Set("swap", stepVal(stepNewMoved))
 	if err := l.writeState(st); err != nil {
@@ -502,13 +505,13 @@ func stepVal(step string) *jsonord.Value {
 func (u *Updater) recoverAfter(err error) error {
 	// swapIn still holds the start locks, including throughout this recovery.
 	msg, rerr := u.recoverState()
-	switch {
-	case rerr != nil:
-		msg = fmt.Sprintf("当场恢复也失败了（%v），下次更新时会再按记录恢复（用 AUTO-MAS 的，它启动时也会）", rerr)
-	case msg == "":
+	if rerr != nil {
+		return errs.Wrap(errs.Internal, err, fmt.Sprintf("更新中断且恢复失败，当前安装状态不确定：%s", errs.WrapCause(errs.Internal, rerr, "%s").Message)).WithOutput(errs.LogText(err) + "\n" + errs.LogText(rerr)).WithAdvice("请再次运行更新，程序会按已有记录重试恢复")
+	}
+	if msg == "" {
 		msg = "状态已经完整"
 	}
-	return errs.Wrap(errs.Internal, err, fmt.Sprintf("换上中途出错（%v）；%s", err, msg))
+	return errs.WrapCause(errs.Internal, err, "更新中断；%s。中断原因：%s", msg)
 }
 
 const brokenRetainedStage = "上次保留经典引擎的暂存记录已损坏，已丢掉暂存（下载的包还在）"
@@ -615,7 +618,8 @@ func (u *Updater) recordHistory(from, to, source, asset string) {
 		return true, nil
 	})
 	if err != nil {
-		u.Log.Warnf("%s，这次不记更新记录", errs.As(err).Message)
+		u.Log.Warnf("本次更新记录未能保存：%s", errs.WrapCause(errs.Internal, err, "%s").Message)
+		u.Log.Infof("%s", errs.LogText(err))
 	}
 }
 
@@ -678,7 +682,7 @@ func (u *Updater) recoverState() (string, error) {
 			} else if err != nil {
 				return "", err
 			}
-			return "上次更新还没开始换，已回到「待安装」", nil
+			return "上次更新已恢复原版，仍可安装准备好的新版", nil
 		case !P && V && S:
 			if err := rename(l.stageEmulator(), l.emulator()); err != nil {
 				return "", err
@@ -708,7 +712,7 @@ func (u *Updater) recoverState() (string, error) {
 			l.purgeTrash()
 			return "上次更新没装完，已退回旧版", nil
 		case !P:
-			return `sdk\emulator 不见了，也没有可用的新版或旧版`, nil
+			return "找不到已安装的模拟器，也没有可用的新版或备份，无法恢复", nil
 		case step == stepNewMoved || (!S && O):
 			if err := l.applyRootFiles(plan); err != nil {
 				return "", err
@@ -950,10 +954,10 @@ func (u *Updater) lockForSwap(verb string) (unlock func(), err error) {
 			path := filepath.Join(u.Root.AvdHome(), "."+root.AvdName(i)+"."+kind+".lock")
 			lock, free, err := host.TryLock(path)
 			if err != nil {
-				return nil, errs.Wrap(errs.Internal, err, "更新时打不开实例锁: "+path)
+				return nil, errs.Wrap(errs.Internal, err, "无法确认实例是否允许更新").WithOutput(fmt.Sprintf("%s: %v", path, err))
 			}
 			if !free {
-				return nil, swapBlocked("实例 %d 正在新建、开机或做开机后设置，什么都没动，请稍后再%s", i, verb)
+				return nil, swapBlocked("实例 %d 正在准备或开机，本次未更改安装，请稍后再%s", i, verb)
 			}
 			locks = append(locks, lock)
 		}
@@ -964,7 +968,7 @@ func (u *Updater) lockForSwap(verb string) (unlock func(), err error) {
 	}
 	uses, err := u.processesUsing(true)
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "查不了有没有程序在用模拟器文件，什么都没动: "+err.Error())
+		return nil, errs.WrapCause(errs.Internal, err, "无法确认模拟器文件是否正在使用，本次未更改安装：%s")
 	}
 	if onlyMCP(uses) {
 		// An AI assistant started its MCP server again since ensureNotInUse: stop it too, under the locks, and check
@@ -973,7 +977,7 @@ func (u *Updater) lockForSwap(verb string) (unlock func(), err error) {
 			return nil, err
 		}
 		if uses, err = u.processesUsing(true); err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "查不了有没有程序在用模拟器文件，什么都没动: "+err.Error())
+			return nil, errs.WrapCause(errs.Internal, err, "无法确认模拟器文件是否正在使用，本次未更改安装：%s")
 		}
 	}
 	if len(uses) != 0 {
@@ -1049,7 +1053,7 @@ func waitUntilUnused(verb string, scan func(bool) ([]processUse, error), stopMCP
 		var err error
 		uses, err = scan(true)
 		if err != nil {
-			return errs.Wrap(errs.Internal, err, "查不了有没有程序在用模拟器文件，什么都没动: "+err.Error())
+			return errs.WrapCause(errs.Internal, err, "无法确认模拟器文件是否正在使用，本次未更改安装：%s")
 		}
 		if len(uses) == 0 {
 			return nil
@@ -1082,14 +1086,14 @@ func waitUntilUnused(verb string, scan func(bool) ([]processUse, error), stopMCP
 }
 
 func processesBlocked(verb string, uses []processUse) error {
-	var parts []string
+	var parts, names []string
 	for _, p := range uses {
+		names = append(names, p.Name)
 		s := fmt.Sprintf("%s（pid %d", p.Name, p.PID)
 		if p.Unknown {
 			s += "，读不到路径"
 		}
 		parts = append(parts, s+"）")
 	}
-	return swapBlocked("还有程序在用模拟器或管理器的文件：%s。什么都没动，请先关掉所有实例和管理器（包括托盘里的，在托盘图标的菜单里退出）再%s",
-		strings.Join(parts, "、"), verb)
+	return swapBlocked("模拟器或管理器文件正被 %s 占用，本次未更改安装", strings.Join(names, "、")).WithOutput(strings.Join(parts, "、")).WithAdvice(fmt.Sprintf("请先关闭所有实例，并从托盘退出管理器，再%s", verb))
 }

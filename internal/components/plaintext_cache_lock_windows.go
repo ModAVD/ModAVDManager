@@ -17,7 +17,7 @@ func waitPlaintextCacheLock(ctx context.Context, path string, timeout time.Durat
 		return nil, err
 	}
 	if !ok {
-		return nil, errs.New(errs.Busy, "等待明文 system.img 缓存锁超时")
+		return nil, errs.New(errs.Busy, "等待系统镜像缓存空闲超时")
 	}
 	return lock, nil
 }
