@@ -209,10 +209,17 @@ func TestDamagedEngineMirrorBehind(t *testing.T) {
 			withSettings(t, SourceMirrorChyan, cdk)
 			r := nextOnlyRoot(t, 38).Root
 			f := repairSource(t, 38)
-			f.mirror = func(map[string]string) (int, any) {
-				return 0, map[string]any{"version_name": "v0.37.0", "release_note": "", "url": f.srv.URL + "/dl/old.zip"}
+			f.mirror = func(q map[string]string) (int, any) {
+				data := map[string]any{"version_name": "v0.37.0", "release_note": ""}
+				if q["cdk"] != "" { // only a CDK gets an address, and the size with it
+					data["url"], data["filesize"] = f.srv.URL+"/dl/old.zip", 1
+				}
+				return 0, data
 			}
 			u := f.updater(r)
+			if old, err := u.mirrorLatest(t.Context(), cdk, nil); err != nil || old.version != (Version{0, 37, 0}) {
+				t.Fatalf("the mirror must answer with the older version: %+v %v", old, err)
+			}
 			if err := os.Remove(u.l.at(nextLauncherRel)); err != nil {
 				t.Fatal(err)
 			}
