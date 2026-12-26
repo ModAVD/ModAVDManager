@@ -421,9 +421,16 @@ func (r *Root) ReadMetadata() (*jsonord.Value, error) {
 	return v, err
 }
 
+// metadataReadWait bounds the retries of a read that meets a replacement of the file.
+const metadataReadWait = 200 * time.Millisecond
+
 func (r *Root) readMetadata() (*jsonord.Value, error) {
 	path := r.MetadataPath()
 	data, err := ReadFileShared(path)
+	// Another step of this start, or another modavd, may be replacing the file at this moment.
+	for until := time.Now().Add(metadataReadWait); retryableReplaceError(err) && time.Now().Before(until); data, err = ReadFileShared(path) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if err != nil {
 		reason := err.Error()
 		if errors.Is(err, fs.ErrPermission) {

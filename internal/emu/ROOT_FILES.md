@@ -15,7 +15,7 @@
 | 删除与设置 | [instance_delete.go](instance_delete.go)、[instance_update.go](instance_update.go) | 确认允许删除的文件范围，校验并提交配置，提供机型选项。模块可用性及转译层选择在 [ksu](ksu/) |
 | 关机 | [stop.go](stop.go)、[stop_instance.go](stop_instance.go)、[stop_backend.go](stop_backend.go) | 持锁核验目标、绑定 ADB 和进程操作。[shutdown](shutdown/) 决定顺序、回执和回退 |
 | 执行桥及恢复 | [bridge.go](bridge.go)、[bridge_recovery.go](bridge_recovery.go)、[bridge_update.go](bridge_update.go)、[bridgeboot.go](bridgeboot.go)、[bridge_next_control.go](bridge_next_control.go) | 保持原实例的事务锁，协调跨重启互斥、恢复和客体操作。经典执行桥在 [bridge](bridge/)，Next 列表规则在 [nextbridge](nextbridge/) |
-| 客体设置与维护 | [afterboot.go](afterboot.go)、[afterboot_next.go](afterboot_next.go)、[guestbake.go](guestbake.go)、[guestfix.go](guestfix.go) | 绑定本轮设置、补丁与重启时机。首启顺序在 [boot](boot/)，客体设置在 [guesttune](guesttune/)，库补丁在 [guestfix](guestfix/) |
+| 客体设置与维护 | [afterboot.go](afterboot.go)、[afterboot_next.go](afterboot_next.go)、[afterboot_lanes.go](afterboot_lanes.go)、[guestbake.go](guestbake.go)、[guestfix.go](guestfix.go) | 绑定本轮设置、补丁与重启时机。首启顺序在 [boot](boot/)，客体设置在 [guesttune](guesttune/)，库补丁在 [guestfix](guestfix/) |
 | 智能内存优化 | [smart_memory.go](smart_memory.go) | 核实进程身份和窗口前后台，执行 ADB 与宿主工作集操作。调度、空闲判定和回收策略在 [watch](watch/) |
 | 私有 ADB | [adbcmd.go](adbcmd.go) | 私有服务器直连与 `modavd adb` 透传。客户端在 [internal/adb](../adb/)，应用操作在 [appctl](appctl/) |
 | 功能包接线 | [facades.go](facades.go)、[facades_windows.go](facades_windows.go) | 组装服务、传入所需回调并维持现有公开入口 |

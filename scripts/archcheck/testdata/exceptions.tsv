@@ -178,7 +178,6 @@ internal/emu/contract/helpers.go	WriteFileReplace	os.WriteFile	1	1	1
 
 [N3] Guest setup and instance settings depend on current host integrations.
 internal/emu/afterboot.go	Manager.afterBoot	root.CurrentPlatform	2	2	2
-internal/emu/afterboot.go	Manager.afterBoot	runtime.GOOS	1	1	1
 internal/emu/bridge_next_control.go	Manager.nextBridgeCommand	os.Getenv(dynamic)	1	1	1
 internal/emu/createinit.go	Manager.checkCreated	root.CurrentPlatform	2	2	2
 internal/emu/createinit.go	Manager.setupNew	os.Getenv(dynamic)	1	1	1

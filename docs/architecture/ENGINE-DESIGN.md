@@ -335,7 +335,7 @@ func opsFor(k engine.Kind) engineOps
 
 ### 3.3c 新引擎首个版本做哪些开机后步骤（B5 已定）
 
-新引擎的 `afterBoot` 先调用 `afterBootNext`（`internal/emu/afterboot_next.go`），完成初始化或后续检查、宿主输入法设置。成功返回、启动未取消、有 root 且无需重启时，先调用 `setupLaunchPrefetch`，再按需调用 `autoTrim`。自动回收失败只写日志，保留原开机结果。
+新引擎的 `afterBoot` 先调用 `afterBootNext`（`internal/emu/afterboot_next.go`），完成初始化或后续检查、宿主输入法设置。成功返回、启动未取消且无需重启时，最后一批步骤分四路同时做（`internal/emu/afterboot_lanes.go`），全部做完才返回。有 root 时，其中一路先调用 `setupLaunchPrefetch`，再按需调用 `autoTrim`。自动回收失败只写日志，保留原开机结果。
 
 | 步骤（函数） | 新类型 | 理由 |
 | --- | --- | --- |
