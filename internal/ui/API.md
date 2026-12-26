@@ -55,7 +55,7 @@
 | 按键映射（原生方案） | `GET /api/instances/{i}/keymap`、`PUT /api/instances/{i}/keymap`、`GET /api/instances/{i}/keymap/capabilities`、`POST /api/instances/{i}/keymap/import`、`POST /api/instances/{i}/keymap/replace`、`POST /api/instances/{i}/keymap/undo-replace`、`POST /api/instances/{i}/keymap/restore-v1`、`GET /api/instances/{i}/keymap/export`、`GET /api/instances/{i}/keymap/macro-backups`、`GET /api/instances/{i}/keymap/macro-backups/{revision}`、`POST /api/keymap/draft-export`、`POST /api/keymap/native-preview` |
 | 问题包和诊断 | `GET /api/diag/recent-instances`、`POST /api/diag/collect`、`GET /api/diag/report-config`、`GET /api/instances/{i}/diagnostics/preview` |
 | 更新 | `GET /api/update`、`POST /api/update/check`、`POST /api/update/settings`、`POST /api/update/apply` |
-| 窗口和老板键 | `POST /api/instances/{i}/window`、`POST /api/windows/arrange`、`GET /api/boss-keys`、`POST /api/boss-keys/check` |
+| 窗口和老板键 | `POST /api/instances/{i}/window`、`DELETE /api/instances/{i}/window`、`POST /api/windows/arrange`、`GET /api/boss-keys`、`POST /api/boss-keys/check` |
 | 用户设置 | `GET /api/locale`、`PUT /api/locale`、`GET /api/theme`、`PUT /api/theme`、`GET /api/page-state`、`PUT /api/page-state`、`GET /api/boot-count`、`PUT /api/boot-count` |
 | 打开目录 | `POST /api/open` |
 
@@ -244,6 +244,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/instances/{i}/screenshot?format=thumbnail` | Windows 实例卡片使用，`edge` 为目标长边像素数（1–1024），可选 `after` 同上 | PNG 保持原比例和当前方向，长边上限向上取整到 128 的倍数，小图保持原尺寸。帧标识包含尺寸档位，帧和档位均未变化时回 204。 |
 | POST | `/api/instances/{i}/screenshot` | `{}` | `{file}`：把当前画面按原尺寸存成 PNG，放进当前用户的「图片」文件夹，`file` 是文件名，形如 `主号 2026-12-23 21-04-05.png`；重名时加序号，不覆盖。文件夹和文件名都不由页面给。没开机 409 `busy`，找不到「图片」文件夹 404 `not_found`，写不进去 500 `internal` |
 | POST | `/api/instances/{i}/window` | `{}` | `{}`：把这台实例的模拟器窗口显示出来并放到最前。新引擎的实例在后台运行时，会先给它打开窗口，不用重启（同 `modavd window <i> show`）。没开机 409 `busy`，窗口没能出现（包括在后台运行的安卓 14 实例）422 `not_ready`，平台不支持 422 `unsupported` |
+| DELETE | `/api/instances/{i}/window` | `{}` | `{}`：关闭这台实例的模拟器窗口，实例不关机，继续在后台运行（同 `modavd window <i> detach`）；本来就没有窗口的不变。仅新引擎，安卓 14 实例和其他平台 422 `unsupported`；没开机 409 `busy` |
 | GET | `/api/instances/{i}/log?kind=emulator\|logcat&lines=300` | | `text/plain; charset=utf-8`，最新那份日志的末尾；没有回 404 |
 | GET | `/api/instances/{i}/proxy` | | `ProxyView`，见下 |
 | PUT | `/api/instances/{i}/proxy` | `{enabled?: bool, server?: string, apps?: [string]}` | `ProxyView`：给出的项换成新值，没给的不变；一项都没给回 400 `usage`。`server` 可以不写协议（探测出来）或写 `auto`（取这台电脑的代理设置）；第一次打开没给地址也按 `auto`。地址探测不到回 502 `proxy_unavailable`。实例开着就马上生效，几秒内回 |

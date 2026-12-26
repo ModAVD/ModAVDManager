@@ -7430,6 +7430,51 @@ func TestAttachWindowToRunningNext(t *testing.T) {
 	}
 }
 
+// TestDetachWindowNext: detach ends the window program and nothing else, and the instance does not count as closing.
+func TestDetachWindowNext(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	q := fakeProcessAt(900, time.Now().Add(-time.Minute))
+	savedScan := qemuScan
+	qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{i: q} }
+	defer func() { qemuScan = savedScan }()
+	p := windowProgramFor(i, time.Now().Add(-30*time.Second))
+	validWindowRecord(t, m, i, p, m.Root.Ports().Console(i), q)
+	var killed []uint32
+	killErr := errors.New("denied")
+	(&windowFakes{
+		find:   func(pid uint32) (host.Process, bool) { return p, pid == p.PID && len(killed) == 0 },
+		waited: func(host.Process, time.Duration) bool { return true },
+		kill: func(x host.Process) error {
+			if killErr == nil {
+				killed = append(killed, x.PID)
+			}
+			return killErr
+		},
+	}).install(t)
+
+	if _, err := m.Detach(context.Background(), i); err == nil {
+		t.Fatal("a window that could not be ended was reported as closed")
+	}
+	if _, ok := m.windowProcess().Read(i); !ok {
+		t.Fatal("the record of a window that still runs is gone")
+	}
+	killErr = nil
+	if res, err := m.Detach(context.Background(), i); err != nil || !res.Detached || !slices.Equal(killed, []uint32{p.PID}) {
+		t.Fatalf("detach: %+v %v, killed %v", res, err, killed)
+	}
+	if _, ok := m.windowProcess().Read(i); ok || m.bootWindowClosingFor(i, q) {
+		t.Fatalf("record left: %v, or the instance counts as closing", ok)
+	}
+	if res, err := m.Detach(context.Background(), i); err != nil || res.Detached || len(killed) != 1 {
+		t.Fatalf("again, without a window: %+v %v, killed %v", res, err, killed)
+	}
+	classic := New(managerTestRoot(t, 1), nil)
+	if _, err := classic.Detach(context.Background(), 1); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("Android 14: %v", err)
+	}
+}
+
 // TestBootWindowClosingNext: a closed window program window during a boot counts as the instance
 // closing itself, not as a crashed emulator.
 func TestBootWindowClosingNext(t *testing.T) {

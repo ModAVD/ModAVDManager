@@ -124,6 +124,7 @@ type ArgsOptions struct {
 	NextHostComposerOff bool   // opt out of gfxstream composition on this Next boot
 	NextBalloon         bool   // enable free page reporting on this Next boot
 	NextMinitouch       bool   // allow adb shell to write only the primary touchscreen on this Next boot
+	NextSystemGPUMemory bool   // let the guest allocate graphics memory from every heap, not only the device-local ones
 	NextWiFi            bool   // give this Next boot a second NIC that the guest module turns into Wi-Fi
 	Headless            bool   // no window
 	Sound               bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
@@ -251,6 +252,11 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 		"-feature", "-Uwb",
 		"-renderer-features", nextRendererFeatures,
 	)
+	if o.NextSystemGPUMemory {
+		// The launcher turns this on for AMD GPUs. KVM needs it, WHPX does not. It hides the memory types that are not
+		// device local, so a game that has used up the others runs out of memory (ModAVD/ModAVD#904).
+		args = append(args, "-feature", "-VulkanAllocateDeviceMemoryOnly")
+	}
 	wifi := o.NextWiFi && o.NextPlay && o.NextRamdisk != "" && process == engine.WindowsNextProcess
 	if wifi {
 		// Without netsim there is no access point behind the image's own wlan0. This keeps the image from creating it.

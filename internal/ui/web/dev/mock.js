@@ -363,7 +363,7 @@ function checkResult() {
   const items = [
     it('path', '目录路径', true, true, ROOT),
     it('components', '组件', true, true, '平台工具（adb）、系统镜像 Android 14 Google APIs x86_64'),
-    it('emulator', '模拟器版本', true, true, '内测包 0.35.0（37.2.10）'),
+    it('emulator', '模拟器版本', true, true, '经典引擎 0.35.0（37.2.10）'),
     it('acceleration', '硬件虚拟化', true, true, 'Windows 虚拟机监控程序平台（WHPX）可用'),
     it('vulkan', '显卡 Vulkan', true, false, '可用显卡：NVIDIA GeForce RTX 3060'),
     it('disk', '磁盘', true, true, '实例所在盘 E:\\ 剩余 412.6 GB'),
@@ -388,7 +388,7 @@ function checkResult() {
   if (db.check === 'notready') {
     Object.assign(items[3], { ok: false, cause: 'no_virtualization', reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
     Object.assign(items[4], { ok: null, reason: '查不了 Vulkan：探测程序 8 秒内没有结束' });
-    Object.assign(items[2], { reason: '内测包 0.35.0（37.2.10）' });
+    Object.assign(items[2], { reason: '经典引擎 0.35.0（37.2.10）' });
     // the host IME is optional and stays missing, also after a fetch (it is not a downloaded component)
     comps[4].installed = false; comps[4].version = '';
   }
@@ -530,7 +530,7 @@ function runPlayStore(inst, j, action) {
     const failNow = () => {
       inst.play_store_partial = true;
       failJob(j, 'launch_failed', `实例 ${i} 没装好 Google Play 商店（partial）：install failed: cannot copy /product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk（mock）`,
-        `放进去的文件没能全部撤回：运行 modavd playstore ${i} uninstall 移除（管理器里是「移除 Google Play 商店」），或者解决问题后再补全一次`);
+        `放进去的文件没能全部撤回：运行 modavd playstore ${i} uninstall 卸载（管理器里是实例设置「Play 商店」页的「卸载」），或者解决问题后再补全一次`);
     };
     if (!was) steps.push([800, stopIt], [1400, off]);
     steps.push([800, failNow]);
@@ -1599,6 +1599,12 @@ async function handle(url, init) {
     emit('instances', list());
     return json({});
   }
+  if (act === 'window' && method === 'DELETE') {
+    if (inst.status !== 'online') return errResp('busy', `ModAVD 实例 ${i} 没有开机`);
+    inst.window = false;
+    emit('instances', list());
+    return json({});
+  }
   if (act === 'import-game') {
     if (inst.status !== 'online') return errResp('not_ready', '请先启动目标 ModAVD 实例');
     if (busyJob) return errResp('busy', `实例 ${i} 正在做别的事`, '等它做完再试');
@@ -1610,7 +1616,7 @@ async function handle(url, init) {
     const good = (wrong ? body.games.slice(0, -1) : body.games).map((g) => ({ package: g.package, apk_bytes: 1, resource_bytes: 1 }));
     run(j, [[300, at('precheck', 0)], [900, at('copy', 120, 42)], [1500, at('copy', 430, 27)], [1500, at('copy', 760, 12)], [1500, at('install', 900)], [1200, () => {
       if (j.state !== 'running') return;
-      if (wrong) { j.result = good; failJob(j, 'already_exists', '目标已有不同的安装包，请启用覆盖导入或另选实例'); } else finishJob(j, good);
+      if (wrong) { j.result = good; failJob(j, 'already_exists', '目标已有不同的安装包，请开启「覆盖已安装的游戏」（命令行加 --overwrite）或另选实例'); } else finishJob(j, good);
     }]]);
     return json(j, 202);
   }

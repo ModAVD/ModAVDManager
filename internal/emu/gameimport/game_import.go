@@ -359,7 +359,7 @@ func importGame(ctx context.Context, src, dst importDevice, g ImportGame, progre
 		}
 		reuse = slices.Equal(a, b)
 		if !reuse && !g.Overwrite {
-			return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请启用覆盖导入或另选实例", g.Package)
+			return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请开启「覆盖已安装的游戏」（命令行加 --overwrite）或另选实例", g.Package)
 		}
 	}
 	// The sizes were counted before the import started (ImportGames counts every game first, import_measure.go);

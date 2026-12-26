@@ -279,7 +279,7 @@ test('by the keyboard the focus goes into the panel, and back to ⋯ when it clo
   more(1).focus();
   await click(more(1), { detail: 0 });
   assert.ok(document.activeElement === host);
-  button('日志').focus();
+  button('应用').focus();
   const e = key(document.activeElement, 'Escape');
   await settle();
   assert.deepEqual([e.defaultPrevented, host.hidden, document.activeElement === more(1)], [true, true, true]);
@@ -355,11 +355,46 @@ test('Android 17: its rows, in this order', async () => {
   await show(next(0));
   openPane({ id: 0 });
   await settle();
-  assert.deepEqual(host.querySelector('.quick').children.map((x) => x.textContent), ['应用', '导入游戏', '日志', '打开文件夹']);
+  assert.deepEqual(host.querySelector('.quick').children.map((x) => x.textContent), ['应用', '导入游戏', '打开文件夹']);
   assert.deepEqual(groups(), ['卡片大小', '性能', '显示', '声音', '运行', '更多', '系统']);
   assert.deepEqual(names(), [...PERF, '保持应用运行', '智能优化内存', '显示帧率', '诊断模式', '按键映射', '应用代理', '存储空间', '老板键', '机型', '复制实例', 'ARM64 转译层', '应用 root 权限', '实例信息']);
   const value = (name) => line(name).querySelector('.line-value').textContent;
   assert.deepEqual(['按键映射', '应用代理', '存储空间', '老板键', '机型', '复制实例', '应用 root 权限', '实例信息'].map(value), ['基建', '已关闭', '已占用 23 GB', 'Ctrl+Alt+Shift+0', '系统默认', '', '已关闭', '']);
+});
+
+test('后台运行 and 打开窗口: the window of an Android 17 instance goes and comes back while it runs', async () => {
+  await show(next(0), inst(1, ON));
+  S.list.arrange_windows_supported = true;
+  const row = () => quickRows(S.list.instances[0]).find((x) => x.key === 'window');
+  assert.equal(row(), undefined, 'it is off');
+  await change(0, ON);
+  openPane({ id: 0 });
+  await settle();
+  server.sent.length = 0;
+  assert.equal(button('后台运行').title, T.stage.winOffWhy);
+  fire(button('后台运行'), 'click');
+  fire(button('后台运行'), 'click');
+  await settle();
+  assert.deepEqual(server.sent.map(([method, path]) => [method, path]), [['DELETE', '/api/instances/0/window']], 'a double click is one');
+  assert.equal(isOff(button('后台运行')), true, 'and takes none for a moment');
+  for (const x of timers.filter((x) => x.ms === 800)) x.fn();
+  await settle();
+  await change(0, { window: false });
+  assert.deepEqual([button('后台运行'), button('打开窗口').title], [undefined, T.stage.winOnWhy]);
+  await click(button('打开窗口'));
+  assert.deepEqual(server.sent.at(-1).slice(0, 2), ['POST', '/api/instances/0/window']);
+  job(0, 'clone');
+  assert.deepEqual([row().disabled, row().title], [true, T.menu.taken]);
+  S.jobs.clear();
+  for (const x of timers.filter((x) => x.ms === 800)) x.fn();
+  await settle();
+  assert.equal(row().disabled, false);
+  await change(0, { busy: 'stopping' }); // shut down from the command line: no task here
+  assert.deepEqual([row().disabled, row().title], [true, T.menu.taken]);
+  await change(0, { busy: '' });
+  assert.ok(!quickRows(S.list.instances[1]).some((x) => x.key === 'window'), 'Android 14 cannot');
+  S.list.arrange_windows_supported = false;
+  assert.equal(row(), undefined, 'only on Windows');
 });
 
 test('Android 14: KernelSU, Play Store and OpenGL ES instead of what only the new one has', async () => {
@@ -401,7 +436,7 @@ test('only where the manager, the root and the instance have it', async () => {
   await change(0, { boss_key: '', config: { device_profile: undefined }, engine_caps: { ...NEXT, clone: false, app_proxy: false, disk: { grow: true } } });
   assert.deepEqual(more1(), ['disk']);
   assert.deepEqual(moreRows(S.list.instances[0], { boss: true }).map((x) => x.key), ['disk', 'boss']);
-  assert.deepEqual(quickRows(S.list.instances[0]).map((x) => x.key), ['apps', 'log', 'folder']);
+  assert.deepEqual(quickRows(S.list.instances[0]).map((x) => x.key), ['apps', 'folder']);
   await change(0, { engine_caps: { ...NEXT, disk: {} } });
   assert.ok(!more1().includes('disk'));
   // KernelSU: only where its files are or can be had; an instance that has it keeps the way back
@@ -701,7 +736,7 @@ test('the name is changed in its place', async () => {
   fire(input, 'focusout', { relatedTarget: null });
   await settle();
   assert.equal(patches().length, 1);
-  button('日志').focus();
+  button('应用').focus();
   await settle();
   assert.deepEqual(patches().at(-1), [0, { title: '小号' }]);
   // the same again sends nothing; an empty one goes back to the default
@@ -921,9 +956,9 @@ test('a question that goes by itself leaves the focus in the panel', async () =>
   await show(next(0, ON));
   openPane({ id: 0 });
   await click(button('强制关机'));
-  button('日志').focus();
+  button('应用').focus();
   await change(0, { status: 'offline', running: false });
-  assert.equal(document.activeElement.textContent, '日志');
+  assert.equal(document.activeElement.textContent, '应用');
 });
 
 test('强制关机 that has just become 后台开机 does not start it', async () => {

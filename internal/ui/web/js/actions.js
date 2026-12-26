@@ -217,8 +217,7 @@ async function run(i, kind, body, onErr = toastError, opt = undefined, endpoint 
 let onStartQueued;
 export function setOnStartQueued(fn) { onStartQueued = fn; }
 
-// 开机 shows the emulator's window, 后台开机 (bare) does not; how it runs cannot be changed while it runs, and there is no
-// restart here
+// 开机 shows the emulator's window, 后台开机 (bare) does not. While it runs switchWindow changes that; there is no restart here
 export const start = (i, bare = false) => queueStart(i, bare ? { headless: true } : {});
 export const play = (i, launch) => queueStart(i, { launch, game: true });
 async function queueStart(i, body) {
@@ -390,6 +389,27 @@ export const showWindow = safe(async (i) => {
   await api.post(`/api/instances/${i}/window`);
   toast({ icon: 'window', title: (inst?.window === false ? T.stage.winOpen : T.stage.winTo)(label(inst || { index: i })) });
 });
+// 后台运行 / 打开窗口 in the settings of an instance: its window closes and it runs on without one, or it gets one again. The
+// button takes no click for a moment: the second one of a double click would undo the first.
+const switching = new Set();
+export const isSwitching = (i) => switching.has(i);
+export async function switchWindow(i) {
+  if (switching.has(i)) return;
+  switching.add(i);
+  update();
+  const rest = new Promise((r) => setTimeout(r, 800));
+  try {
+    if (instance(i)?.window === false) await showWindow(i);
+    else {
+      await api.del(`/api/instances/${i}/window`);
+      toast({ icon: 'monitorOff', title: T.stage.winOff(label(instance(i) || { index: i })) });
+    }
+  } catch (e) { toastError(e); } finally {
+    await rest;
+    switching.delete(i);
+    update();
+  }
+}
 export const input = safe((i, body) => api.post(`/api/instances/${i}/input`, body));
 
 export async function copy(text) {

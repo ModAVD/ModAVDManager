@@ -209,7 +209,7 @@
   "磁盘空间不够：%s 需要约 %s，只剩 %s": "Not enough disk space: %s needs about %s, only %s left",
   "磁盘空间不够：还需要约 %s，%s 只剩 %s": "Not enough disk space: about %s more is needed, only %s left on %s",
   "算不了旧组件目录的大小：%v": "Cannot measure the old component folder: %v",
-  "管理器里只能导入正式发布的 KernelSU 模块，可以在「KernelSU 组件」那块点「下载…」获取；%v": "The manager imports only the officially released KernelSU module; click \"Download…\" in the KernelSU components block to get it. %v",
+  "管理器里只能导入正式发布的 KernelSU 模块，可以在「组件」的「可选组件」里点 KernelSU 一行的「下载」获取；%v": "The manager imports only the officially released KernelSU module; to get it, click \"Download\" on the KernelSU row under Components → Optional components. %v",
   "管理器里同意的许可协议 SHA-256 %v，这次取到的是 %v": "The license agreement SHA-256 accepted in the manager is %v, but this time it is %v",
   "管理器里选的": "Chosen in the manager",
   "组件 %s 没有受支持的许可标识": "Component %s has no supported license identifier",

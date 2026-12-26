@@ -216,7 +216,7 @@ modavd stop --all [--force]
 
 | Command | Syntax | Description |
 | --- | --- | --- |
-| `window` | `modavd window <i> show\|hide` | Shows or hides the window of a windowed instance (Classic headless has none; Next starts the window program on `show`). |
+| `window` | `modavd window <i> show\|hide\|detach` | Shows or hides the window of a windowed instance (Classic headless has none; Next starts the window program on `show`). `detach` closes the window of a Next instance, which keeps running headless. |
 | `install` | `modavd install <i> <apk>` | Runs `adb install -r` (up to `900` s timeout). |
 | `shell` | `modavd shell <i> [--timeout seconds] <cmd...>` | Runs a guest command over private ADB. Prefix commands starting with `-` using `--`. Without `--json`, returns the guest exit code. |
 | `adb` | `modavd adb <i> [--] <adb args...>` | Passthrough to `adb -P <private> -s <serial>` with raw stdio and exit code (no JSON envelope). |
@@ -282,7 +282,7 @@ Outputs UTF-8 JSON. Write operations read JSON from stdin and require `--expect-
 
 **`collect-info` platform scope**:
 
-- **Windows**: Defaults to the Desktop and highlights the zip in Explorer. Collects emulator, manager, boot-watch and private ADB logs (last 5 MB each), `%TEMP%\adb.log` (last 2 MB), `netsh` reserved TCP ports, and last 3 days of dropbox crashes/ANRs per running instance (no root; up to 40 entries, 2 MB, 30 s). `--bugreport` adds full system bugreports (slow, up to 5 min each). See [Diagnostic mode](manager.md#diagnostic-mode) for extended retention and budgets. `summary.txt` also lists the Windows boot options about clocks and virtualization, why a guest left its normal clock source, and the latest CPU use inside Android per instance (from its newest logcat). If `useplatformclock` is on, it gives the command that turns it off.
+- **Windows**: Defaults to the Desktop and highlights the zip in Explorer. Collects emulator, manager, boot-watch and private ADB logs (last 5 MB each), `%TEMP%\adb.log` (last 2 MB), `netsh` reserved TCP ports, and last 3 days of dropbox crashes/ANRs per running instance (no root; up to 40 entries, 2 MB, 30 s). `--bugreport` adds full system bugreports (slow, up to 5 min each). See [Diagnostic mode](manager.md#diagnostic-mode) for extended retention and budgets. `summary.txt` also lists the Windows boot options about clocks and virtualization, why a guest left its normal clock source, and the latest CPU use inside Android per instance (from its newest logcat). If `useplatformclock` is on, it gives the command that turns it off. The graphics memory section lists dedicated and shared memory with current use for each graphics card, and how much memory the driver lets a Vulkan program allocate.
 - **Apple Silicon macOS**: Collects hardware, macOS, HVF, Metal and component versions, allowlisted instance settings and up to 8 emulator logs (≤ 2 MiB each, ≤ 20 MiB total text), filtering credentials, paths and device IDs. Omits screenshots, system dumps and other apps' logs.
 - Canceling with Ctrl+C removes the unfinished zip and staging folder (unless `--keep-stage` is given).
 

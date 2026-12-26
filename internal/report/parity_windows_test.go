@@ -185,7 +185,8 @@ var reworded = []struct{ script, modavd string }{
 	{"贴 summary.txt 和日志，或者上传删掉 crash 文件夹后的问题包。上传前看一眼，不想公开的内容先删掉。", "贴检查过的 summary.txt 和文本日志。公开问题包前，请删掉 crash 文件夹和 logs/mas_*-crashdumps/ 下的诊断转储，再检查并删掉其他不想公开的内容。"},
 	{"不要公开：crash 文件夹（崩溃转储，含模拟器进程的线程栈和少量内存片段）。", "不要公开：crash 文件夹（模拟器崩溃转储，含模拟器进程的线程栈和少量内存片段；还有安卓的崩溃记录和加了 --bugreport 时的系统报告）。"},
 	{"在 AUTO-MAS 里开着实例时再双击运行一次", "开着实例时再生成一次"},
-	{"再把最后三行补上就行。", "再把最后两行补上就行。"},
+	{"【魔改 AVD 试用配置】", configTitle},
+	{"已复制到剪贴板：粘贴到群里，再把最后三行补上就行。", clipboardOK},
 	{"魔改AVD问题信息-", "ModAVD-问题信息-"},
 	{"魔改 AVD", "ModAVD"},
 	{"  qemu -avd other_avd -port 20090", "  QEMU-SYSTEM-aarch64.exe：不是本目录的实例，跳过"},
@@ -454,7 +455,7 @@ func TestCollectMatchesScript(t *testing.T) {
 // goOnlySections are the summary sections collect-info.ps1 does not have (extra.go).
 var goOnlySections = map[string]bool{sectionManagerLogs: true, sectionAdbProcesses: true, sectionPortExcluded: true,
 	sectionFrameRate: true, sectionFrameHistory: true, sectionCoreClasses: true, sectionBootMemory: true, sectionArknights: true,
-	sectionBootOptions: true, sectionGuestCPU: true}
+	sectionBootOptions: true, sectionGuestCPU: true, sectionGPUMemory: true}
 
 // goOnlyLiveTag is the live command every running instance gets that collect-info.ps1 ran only for diagnostics
 // (ModAVD/ModAVD#89): its line in the live section and its live/<instance>-dmesg.txt are modavd's own.

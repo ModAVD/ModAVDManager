@@ -216,7 +216,7 @@ modavd stop --all [--force]
 
 | 命令 | 语法 | 说明 |
 | --- | --- | --- |
-| `window` | `modavd window <i> show\|hide` | 显示或隐藏带窗口运行实例的窗口（无头经典实例无窗口；新引擎 `show` 会按需拉起窗口程序）。 |
+| `window` | `modavd window <i> show\|hide\|detach` | 显示或隐藏带窗口运行实例的窗口（无头经典实例无窗口；新引擎 `show` 会按需拉起窗口程序）。`detach` 关闭新引擎实例的窗口，实例不关机，继续无头运行。 |
 | `install` | `modavd install <i> <apk>` | 执行 `adb install -r` 安装或覆盖更新 APK（最长等待 `900` 秒）。 |
 | `shell` | `modavd shell <i> [--timeout 秒] <命令...>` | 经私有 ADB 执行客体命令。命令以 `-` 开头时先写 `--`；不带 `--json` 时退出码透传客体命令。 |
 | `adb` | `modavd adb <i> [--] <adb 参数...>` | 直接透传 `adb -P <私有端口> -s <序列号>`，不输出 JSON 信封，stdin/stdout/stderr 与退出码均为 adb 自身。 |
@@ -282,7 +282,7 @@ modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation
 
 **`collect-info` 平台差异**：
 
-- **Windows**：默认输出到桌面并用资源管理器选中。收集模拟器、管理器、开机守护及私有 ADB 日志（末尾各 5 MB）、`%TEMP%\adb.log`（末尾 2 MB）、`netsh` 保留 TCP 端口、在线实例近 3 天 dropbox 崩溃/ANR（免 root，每台最多 40 条 / 2 MB / 30 秒）；`--bugreport` 另跑完整系统报告（慢，每台最多 5 分钟）。诊断实例的扩展预算见[诊断模式](manager.md#诊断模式)。`summary.txt` 还会列出与时钟和虚拟化有关的 Windows 启动选项、客体时钟源退回的原因，以及每台实例最近几次的安卓 CPU 占用（取自最新一份 logcat）。发现启用了 `useplatformclock` 时，会附上关闭它的命令。
+- **Windows**：默认输出到桌面并用资源管理器选中。收集模拟器、管理器、开机守护及私有 ADB 日志（末尾各 5 MB）、`%TEMP%\adb.log`（末尾 2 MB）、`netsh` 保留 TCP 端口、在线实例近 3 天 dropbox 崩溃/ANR（免 root，每台最多 40 条 / 2 MB / 30 秒）；`--bugreport` 另跑完整系统报告（慢，每台最多 5 分钟）。诊断实例的扩展预算见[诊断模式](manager.md#诊断模式)。`summary.txt` 还会列出与时钟和虚拟化有关的 Windows 启动选项、客体时钟源退回的原因，以及每台实例最近几次的安卓 CPU 占用（取自最新一份 logcat）。发现启用了 `useplatformclock` 时，会附上关闭它的命令。「显存」一节列出每块显卡的专用显存、共享显存和已用量，以及驱动给 Vulkan 程序的内存上限。
 - **Apple Silicon macOS**：收集硬件、macOS、HVF、Metal 和组件版本、白名单配置及最多 8 份模拟器日志（单份 ≤ 2 MiB、总文本 ≤ 20 MiB），自动脱敏常见凭据、路径与设备标识；不收集截图、系统转储或其他应用日志。
 - 中断取消（Ctrl+C）会删除未完成的 ZIP 并清理暂存目录（`--keep-stage` 会保留暂存目录）。
 

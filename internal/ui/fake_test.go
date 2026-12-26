@@ -108,6 +108,7 @@ type fake struct {
 
 	// RaiseWindow answers windows and raiseErr
 	raised   []int
+	detached []int // Detach, which answers raiseErr
 	windows  int
 	raiseErr error
 
@@ -379,6 +380,13 @@ func (b fakeBackend) RaiseWindow(_ context.Context, i int) (*emu.WindowResult, e
 	defer b.f.mu.Unlock()
 	b.f.raised = append(b.f.raised, i)
 	return &emu.WindowResult{Index: i, Visible: true, Windows: b.f.windows}, b.f.raiseErr
+}
+
+func (b fakeBackend) Detach(_ context.Context, i int) (*emu.WindowResult, error) {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	b.f.detached = append(b.f.detached, i)
+	return &emu.WindowResult{Index: i, Detached: true}, b.f.raiseErr
 }
 
 func (b fakeBackend) ShowHiddenWindows(ctx context.Context) ([]int, error) {

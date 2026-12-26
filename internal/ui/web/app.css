@@ -911,7 +911,7 @@ html.kbd .radios button:focus-visible { outline-offset: -1px; }
 .notice-acts .btn { background: var(--tile); }
 .notice-acts .btn:hover { background: var(--well-2); }
 .notice > .icon-btn { margin: -4px 0; }
-/* ---- the panel: 存储空间, 老板键, 机型, 复制实例, 实例信息 and 日志 (pane-disk.js … pane-log.js) ------------------------- */
+/* ---- the panel: 存储空间, 老板键, 机型, 复制实例 and 实例信息 (pane-disk.js … pane-info.js) ------------------------- */
 
 .btn.is-wide { width: 100%; height: 36px; margin-top: 12px; }
 /* changed on the page behind it and not saved */
@@ -959,25 +959,6 @@ html.kbd .boss-key[aria-pressed="true"]:focus-visible { outline: none; }
 .fact .icon-btn { margin: -3px 0; }
 .fact .icon-btn:last-child { margin-right: -6px; }
 
-/* the log fills the panel; its lines wrap, the panel is narrow */
-.pane-body:has(> .log-page) { display: flex; overflow: hidden; padding-bottom: 12px; }
-.log-page { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-.log-box { position: relative; flex: 1; min-height: 0; margin-top: 12px; border-radius: 12px; background: var(--well); overflow: hidden; }
-.log-view { height: 100%; padding: 10px 12px; font: 11.5px/1.6 var(--mono); overflow: hidden auto; scrollbar-width: thin; overflow-anchor: none; user-select: text; }
-html.kbd .log-view:focus-visible { outline-offset: -2px; border-radius: 12px; }
-.log-view p { display: flex; gap: 10px; padding: 1px 0; }
-.log-view time { flex: none; color: var(--ink-3); }
-.log-view span { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.log-view .is-dim span { color: var(--ink-3); }
-.log-view .is-warn span { color: var(--warn); }
-.log-view .is-bad span { color: var(--alarm); }
-.log-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 20px; color: var(--ink-3); font-size: 12.5px; text-align: center; }
-.log-empty .ic { width: 26px; height: 26px; margin-bottom: 4px; }
-.log-empty b { color: var(--ink-2); font-size: 13.5px; font-weight: 400; }
-.log-foot { display: flex; align-items: center; gap: 4px; padding-top: 12px; color: var(--ink-2); font-size: 13px; }
-.log-foot .switch { margin-left: 8px; }
-.log-foot .icon-btn + span { margin-left: 6px; }
-
 /* ---- the panel: the pages of the system (pane-root.js, pane-ksu.js, pane-play.js, pane-gles.js, pane-bridge.js) ----- */
 
 .sec.is-end > .btn.is-wide { margin-top: 0; }
@@ -1003,7 +984,7 @@ html.kbd .log-view:focus-visible { outline-offset: -2px; border-radius: 12px; }
 
 /* what a ground or a shadow shows, in high contrast mode; after the rules above, which take the borders off */
 @media (forced-colors: active) {
-  .gate, .notice, .boss-key, .log-box, .pick-dot, .disk-bar, .pane .btn, .switch, .choice { border: 1px solid; }
+  .gate, .notice, .boss-key, .pick-dot, .disk-bar, .pane .btn, .switch, .choice { border: 1px solid; }
   .disk-bar > i { forced-color-adjust: none; background: Highlight; }
   .is-dirty .line-name > span::after { forced-color-adjust: none; background: Highlight !important; }
   .boss-key[aria-pressed="true"] { outline: 2px solid Highlight; }

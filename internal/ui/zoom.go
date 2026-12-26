@@ -16,6 +16,26 @@ import (
 // handleRaiseWindow is POST /api/instances/{i}/window: the emulator window comes to the front. An instance running in
 // the background gets one where its engine can (the new one, without a restart).
 func (s *server) handleRaiseWindow(w http.ResponseWriter, r *http.Request) {
+	s.windowAction(w, r, func(i int) error {
+		res, err := s.mgr.RaiseWindow(detached(r), i)
+		if err == nil && res.Windows == 0 {
+			err = errs.Newf(errs.NotReady, "实例 %d 的窗口未能打开", i).WithAdvice("请稍后重试；如果仍然无法打开，请关机后重新开机")
+		}
+		return err
+	})
+}
+
+// handleDetachWindow is DELETE /api/instances/{i}/window: the emulator window closes and the instance runs on in the
+// background. One without a window is left as it is.
+func (s *server) handleDetachWindow(w http.ResponseWriter, r *http.Request) {
+	s.windowAction(w, r, func(i int) error {
+		_, err := s.mgr.Detach(detached(r), i)
+		return err
+	})
+}
+
+// windowAction runs one of the two on an instance that has booted.
+func (s *server) windowAction(w http.ResponseWriter, r *http.Request, run func(i int) error) {
 	i, ok := pathIndex(w, r)
 	if !ok {
 		return
@@ -38,15 +58,11 @@ func (s *server) handleRaiseWindow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, notBooted(i))
 		return
 	}
-	res, err := s.mgr.RaiseWindow(detached(r), i)
-	if err == nil && res.Windows == 0 {
-		err = errs.Newf(errs.NotReady, "实例 %d 的窗口未能打开", i).WithAdvice("请稍后重试；如果仍然无法打开，请关机后重新开机")
-	}
-	if err != nil {
+	if err := run(i); err != nil {
 		writeError(w, err)
 		return
 	}
-	s.hub.requestRefresh() // it may have a window now
+	s.hub.requestRefresh() // whether it has a window may have changed
 	writeJSON(w, http.StatusOK, struct{}{})
 }
 

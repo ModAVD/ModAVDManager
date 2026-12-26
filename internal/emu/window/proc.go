@@ -8,7 +8,7 @@ package window
 //
 // It gets the same environment as the engine (the per-root LOCALAPPDATA / ANDROID_TMP included, so it
 // finds the engine's registration) plus the keymap context. Closing its window shuts the guest down
-// safely; there is no "close the window, keep the engine" use.
+// safely; Detach ends the program instead and leaves the engine running headless.
 //
 // Its PID is recorded in <root>\avd\.mas_<i>.window (PID, creation time, engine) and it is only ever
 // taken and ended by that PID (plus creation time), never by name. After a manager restart the
@@ -438,6 +438,27 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 	}
 	m.Log.Infof("ModAVD 实例 %d 的窗口程序已启动（pid %d）", i, p.PID)
 	return p, true
+}
+
+// Detach ends the window program of instance i and leaves its engine q running. It is ended, not closed: a close asks
+// the guest to shut down. ended is false when the instance has no window program.
+func (m *ProcService) Detach(ctx context.Context, i int, q host.Process) (ended bool, err error) {
+	lock, err := m.LockWindow(ctx, i, lockWait)
+	if err != nil {
+		return false, err
+	}
+	defer lock.Unlock()
+	p, rec, err := m.Check(i, &q)
+	if err != nil {
+		return false, nil // no window program that is ours: nothing to end
+	}
+	if err := m.process.Kill(p); err != nil {
+		return false, errs.Wrap(errs.Internal, err, "窗口未能关闭: "+err.Error())
+	}
+	m.process.Wait(p, killWait)
+	m.removeIf(i, rec)
+	m.Log.Infof("ModAVD 实例 %d 的窗口程序（pid %d）已结束，实例继续无头运行", i, p.PID)
+	return true, nil
 }
 
 // Settle ends the window program recorded for instance i after its engine q is gone:

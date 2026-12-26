@@ -61,6 +61,7 @@ export const T = {
     back: t('返回'),
     fold: t('收起'),
     win: t('打开窗口'),
+    winOff: t('后台运行'),
     add: t('添加'),
     open: t('打开'),
     rename: t('重命名'),
@@ -112,7 +113,6 @@ export const T = {
     batch: t('批量设置'),
     apps: t('应用'),
     import: t('导入游戏'),
-    log: t('日志'),
     keymap: t('按键映射'),
     proxy: t('应用代理'),
     disk: t('存储空间'),
@@ -897,19 +897,6 @@ export const T = {
     freedNone: t('暂无可释放的空间'),
   },
 
-  // the logs of an instance
-  log: {
-    kind: t('日志类型'),
-    emu: t('模拟器'),
-    len: t('显示行数'),
-    last: (n) => t('最近 {n} 行', { n }),
-    follow: t('自动滚动'),
-    again: t('刷新'),
-    dir: t('打开日志文件夹'),
-    none: t('暂无日志'),
-    noneDo: t('实例开机后会生成日志'),
-  },
-
   // what an instance is, to read and to copy
   info: {
     run: t('运行状态'),
@@ -1014,6 +1001,9 @@ export const T = {
     picture: (name) => t('「{name}」的画面', { name }),
     winTo: (name) => t('已切换到「{name}」的窗口', { name }),
     winOpen: (name) => t('已打开「{name}」的窗口', { name }),
+    winOff: (name) => t('「{name}」已转为后台运行', { name }),
+    winOffWhy: t('关闭模拟器窗口，实例继续运行'),
+    winOnWhy: t('显示模拟器窗口，无需重新开机'),
     shotOk: t('截图已保存到「图片」文件夹'),
   },
 
@@ -1374,7 +1364,7 @@ export const T = {
       got: (list) => t('已导入的数据：{list}', { list }),
       left: (list) => t('未导入的数据：{list}', { list }),
       again: t('可以直接重试，已导入的安装包会保留'),
-      over: t('重试时请选择「覆盖导入」，实例中已有不同的安装包'),
+      over: t('重试前请开启「覆盖已安装的游戏」，实例中已有不同的安装包'),
     },
     msg: t('消息'),
     noMsg: t('暂无消息'),
