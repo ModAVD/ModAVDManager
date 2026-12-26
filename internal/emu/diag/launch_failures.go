@@ -125,7 +125,7 @@ func BootTimeoutError(i int, timeout time.Duration, logsDir, logPath string) err
 		return hypervisorDenied(errs.Newf(errs.Timeout, "ModAVD 实例 %d 启动超时（%.0f 秒）：Windows 拒绝了创建虚拟机", i, timeout.Seconds()).
 			WithOutput("WHPX hr=80070005\n" + logsDir + "\n" + LogTail(logPath, 8)))
 	}
-	return errs.Newf(errs.Timeout, "ModAVD 实例 %d 启动超时（%.0f 秒内安卓没有启动完成），日志见 %s", i, timeout.Seconds(), logsDir)
+	return errs.Newf(errs.Timeout, "实例 %d 启动超时：等待 %.0f 秒后安卓仍未开机完成，没能识别原因", i, timeout.Seconds()).WithOutput(logsDir)
 }
 
 // gpuDriverRefused matches the new engine's last line when it quits over the graphics driver (goldfish

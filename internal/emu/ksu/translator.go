@@ -60,9 +60,9 @@ func translatorReasonText(reason string) string {
 	case whyInvalid:
 		return "Digitalis 组件缺文件或校验不对"
 	case whyKernelSUOff:
-		return "next_kernelsu 已关闭"
+		return "KernelSU 已关闭"
 	case whySetting:
-		return "modavd.toml 里的 next_translator 读不出"
+		return "无法读取实例的转译设置"
 	case whyBridge:
 		return "实例装了执行桥"
 	case whyPending:
@@ -72,7 +72,7 @@ func translatorReasonText(reason string) string {
 	case whyInterrupted:
 		return "上次用 Digitalis 没有开完机"
 	case whyMount:
-		return "Digitalis 没挂上"
+		return "Digitalis 转译组件未能加载"
 	case whyImage:
 		return "Digitalis 不支持当前系统镜像"
 	case whyVerify:
@@ -506,10 +506,9 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 			return cerr
 		}
 		if err != nil {
-			m.Log.Warnf("实例 %d 安装 Digitalis 转译层失败：%v", i, err)
-			if errs.OutputOf(err) != "" {
-				m.Log.Infof("%s", errs.LogText(err))
-			}
+			warning := errs.WrapCause(errs.CodeOf(err), err, "实例 %d 安装 Digitalis 转译层失败：%s", i)
+			m.Log.Warnf("%s", warning)
+			m.Log.Infof("%s", errs.LogText(warning))
 		}
 		return err
 	}

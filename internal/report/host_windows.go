@@ -817,7 +817,7 @@ func desktopDir() (string, error) {
 	}
 	buf := make([]uint16, 260)
 	if r, _, _ := procSHGetFolderPathW.Call(0, 0x0000, 0, 0, uintptr(unsafe.Pointer(&buf[0]))); r != 0 {
-		return "", errs.Newf(errs.Internal, "找不到桌面文件夹（0x%08X）", uint32(r)).WithAdvice("用 --out-dir 指定问题包放在哪里")
+		return "", errs.New(errs.Internal, "找不到桌面文件夹").WithOutput(fmt.Sprintf("HRESULT 0x%08X", uint32(r))).WithAdvice("用 --out-dir 指定问题包放在哪里")
 	}
 	d := syscall.UTF16ToString(buf)
 	if d == "" {

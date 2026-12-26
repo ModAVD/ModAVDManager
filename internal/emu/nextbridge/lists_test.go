@@ -81,7 +81,7 @@ func TestNextBridgeBootListLimits(t *testing.T) {
 	for _, bad := range []string{s.NDKDirectChain[8] + "x", "org.a,org.b", "org.a\nkey=1", "org.bad\"", "org.a b", "org.坏", "org.a=0"} {
 		s.NDKDirectChain[8] = bad
 		got, err := BootArgs(s)
-		if got != nil || errs.CodeOf(err) != errs.InvalidArgument || strings.Contains(err.Error(), bad) || !strings.Contains(err.Error(), instsettings.KeyNDKDirectChain) {
+		if got != nil || errs.CodeOf(err) != errs.InvalidArgument || strings.Contains(errs.LogText(err), bad) || !strings.Contains(errs.OutputOf(err), instsettings.KeyNDKDirectChain) {
 			t.Fatalf("invalid list: %q, %v", got, err)
 		}
 	}

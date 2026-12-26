@@ -135,7 +135,7 @@ func (m *Service) directDevice(ctx context.Context, port int, expected string) (
 	}
 	m = m.withRuntime(r)
 	if importPortConflict(port, r.Ports().InstancePorts(), r.ScriptAdbServerPort(), r.AdbServerPort()) {
-		return importDevice{}, errs.Newf(errs.PortConflict, "端口 %d 已保留，请填写源设备的 ADB 调试端口", port)
+		return importDevice{}, errs.Newf(errs.PortConflict, "端口 %d 已被保留，请填写源设备的调试端口", port)
 	}
 	probe, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -145,7 +145,7 @@ func (m *Service) directDevice(ctx context.Context, port int, expected string) (
 		if ctx.Err() != nil {
 			return importDevice{}, err
 		}
-		return importDevice{}, errs.Wrap(errs.NotReady, err, "无法确认本机 ADB 设备，请检查调试端口并在源设备上允许调试")
+		return importDevice{}, errs.Wrap(errs.NotReady, err, "无法确认源设备，请检查调试端口并在源设备上允许调试")
 	}
 	if expected != "" && expected != adbSourceID(port, d.bootID) {
 		d.disconnect()

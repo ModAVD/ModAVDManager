@@ -218,7 +218,7 @@ func (s *Service) Run(ctx context.Context, i int, action string) (*Status, error
 		return nil, err
 	}
 	if !in.NextPlay() {
-		return nil, errs.New(errs.Unsupported, "只有新引擎 Google Play 实例可以给应用 root")
+		return nil, errs.New(errs.Unsupported, "只有使用新引擎和 Google Play 系统镜像的实例支持授予应用超级用户权限")
 	}
 	if action == "status" {
 		a, booted, err := s.ReadStatusInfo(ctx, i)
@@ -259,7 +259,7 @@ func (s *Service) Run(ctx context.Context, i int, action string) (*Status, error
 	cfg, _ := instsettings.Load(in.Dir, nil)
 	on := action == "on"
 	if on && s.blocked(cfg, i, &p) {
-		return nil, errs.New(errs.NotReady, "给应用 root 需要 KernelSU，请将 next_kernelsu 改为 on 或 auto 并重新开机")
+		return nil, errs.New(errs.NotReady, "授予应用超级用户权限需要 KernelSU，请将 KernelSU 设置为开启或自动后重新开机")
 	}
 	path := instsettings.Path(in.Dir)
 	data, err := os.ReadFile(path)
@@ -295,10 +295,9 @@ func (s *Service) Run(ctx context.Context, i int, action string) (*Status, error
 	}
 	restart, err := s.Sync(ctx, in, p, on, true)
 	if err != nil {
-		if errs.OutputOf(err) != "" {
-			s.log().Infof("%s", errs.LogText(err))
-		}
-		s.log().Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
+		warning := errs.WrapCause(errs.CodeOf(err), err, "实例 %d 应用 root 设置尚未生效：%s", i)
+		s.log().Warnf("%s", warning)
+		s.log().Infof("%s", errs.LogText(warning))
 		return nil, err
 	}
 	if restart {

@@ -77,8 +77,8 @@ func TestAccelRealOutputs(t *testing.T) {
 		if strings.Contains(it.Reason, "Welcome to goldfish") || strings.Contains(it.Reason, "DISCLAIMER") {
 			t.Errorf("%s: the banner is still in the reason: %q", name, it.Reason)
 		}
-		if !strings.Contains(it.Reason, "ERROR") {
-			t.Errorf("%s: no ERROR line in the reason: %q", name, it.Reason)
+		if strings.Contains(it.Reason, "ERROR") || !strings.Contains(res.Detail, "ERROR") {
+			t.Errorf("%s: diagnostic ERROR leaked into public reason: %q", name, it.Reason)
 		}
 		if n := len([]rune(it.Reason)); n > accelSummaryLimit+100 {
 			t.Errorf("%s: the reason is %d runes", name, n)
@@ -99,7 +99,7 @@ func TestAccelRealOutputs(t *testing.T) {
 		t.Fatal("frame code -8 with exit 0 counted as OK")
 	}
 	if got := accelItem(res, accelSummary(res.Detail)); got.OK == nil || *got.OK ||
-		!strings.Contains(got.Reason, "WHPX is not installed Please enable it") {
+		strings.Contains(got.Reason, "WHPX is not installed") || !strings.Contains(res.Detail, "WHPX is not installed") {
 		t.Fatalf("failed item = %+v", got)
 	}
 	// Without the framed-code rule (the classic reading) the same output stays
@@ -201,7 +201,7 @@ func TestAccelProbeCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	it = c.accelerationItem(context.Background(), false, engine.Next)
-	if it.OK == nil || *it.OK || !strings.Contains(it.Reason, "新引擎目录里没有 emulator-check.exe，包不完整") {
+	if it.OK == nil || *it.OK || !strings.Contains(it.Reason, "新引擎缺少检查硬件虚拟化所需的组件") {
 		t.Fatalf("missing probe = %+v", it)
 	}
 }

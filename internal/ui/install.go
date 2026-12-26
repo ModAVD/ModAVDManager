@@ -65,7 +65,7 @@ func (s *server) handleInstallPick(w http.ResponseWriter, r *http.Request) {
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		writeError(w, errs.Wrap(errs.InvalidArgument, err, "无法读取 "+name+": "+err.Error()))
+		writeError(w, errs.Wrap(errs.InvalidArgument, err, "无法读取所选安装包").WithOutput(err.Error()))
 		return
 	}
 	if !info.Mode().IsRegular() || info.Size() == 0 {
@@ -161,7 +161,8 @@ func (s *server) handleInstall(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			s.log.Infof("实例 %d 的安装包没有传完，页面已取消或断开，收到 %.1f MB", i, got)
 		} else {
-			s.log.Warnf("实例 %d 接收安装包失败，收到 %.1f MB: %v", i, got, err)
+			s.log.Warnf("实例 %d 未能收完安装包，已收到 %.1f MB", i, got)
+			s.log.Infof("%s", errs.LogText(err))
 		}
 		refuseUpload(w, r, err)
 		return
@@ -193,14 +194,14 @@ func receiveAPK(r *http.Request, parent string) (dir, path string, err error) {
 			return "", "", err
 		}
 		if err := os.MkdirAll(parent, 0o755); err != nil {
-			return "", "", errs.Wrap(errs.Internal, err, "建不了临时文件夹 "+parent+": "+err.Error())
+			return "", "", errs.Wrap(errs.Internal, err, "无法创建接收文件所需的临时文件夹").WithOutput(err.Error())
 		}
 		if err := checkUploadSpace(parent, r.ContentLength); err != nil {
 			return "", "", err
 		}
 		dir, err := os.MkdirTemp(parent, "upload-")
 		if err != nil {
-			return "", "", errs.Wrap(errs.Internal, err, "建不了临时文件夹: "+err.Error())
+			return "", "", errs.Wrap(errs.Internal, err, "无法创建接收文件所需的临时文件夹").WithOutput(err.Error())
 		}
 		path := filepath.Join(dir, name)
 		n, err := saveTo(path, part)
@@ -224,18 +225,18 @@ func checkUploadSpace(dir string, size int64) error {
 		return nil
 	}
 	const gb = 1 << 30
-	return errs.Newf(errs.PrecheckFailed, "磁盘空间不足：传输安装包需要 %.1f GB，%s 所在的磁盘只剩 %.1f GB",
-		float64(uint64(size)+uploadSpare)/gb, dir, float64(free)/gb).WithAdvice("清理磁盘后重试")
+	return errs.Newf(errs.PrecheckFailed, "磁盘空间不足：上传安装包需要 %.1f GB，临时文件夹所在磁盘只剩 %.1f GB",
+		float64(uint64(size)+uploadSpare)/gb, float64(free)/gb).WithOutput(dir).WithAdvice("清理磁盘后重试")
 }
 
 func saveTo(path string, src io.Reader) (int64, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return 0, errs.Wrap(errs.Internal, err, "写不了临时文件 "+path+": "+err.Error())
+		return 0, errs.Wrap(errs.Internal, err, "无法保存上传的临时文件").WithOutput(err.Error())
 	}
 	n, err := io.Copy(f, src)
 	if cerr := f.Close(); err == nil && cerr != nil {
-		return n, errs.Wrap(errs.Internal, cerr, "写临时文件失败: "+cerr.Error())
+		return n, errs.Wrap(errs.Internal, cerr, "无法保存上传的临时文件").WithOutput(cerr.Error())
 	}
 	if err != nil {
 		return n, uploadError(err)
@@ -246,12 +247,12 @@ func saveTo(path string, src io.Reader) (int64, error) {
 func uploadError(err error) error {
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {
-		return errs.Newf(errs.InvalidArgument, "上传的文件超过 %d GB，不像是 APK", maxUpload>>30)
+		return errs.Newf(errs.InvalidArgument, "安装包超过 %d GB 的上传限制", maxUpload>>30)
 	}
 	if diskFull(err) {
-		return errs.Wrap(errs.PrecheckFailed, err, "磁盘空间不足，安装包没有传完: "+err.Error()).WithAdvice("清理磁盘后重试")
+		return errs.Wrap(errs.PrecheckFailed, err, "磁盘空间不足，安装包未传完").WithOutput(err.Error()).WithAdvice("清理磁盘后重试")
 	}
-	return errs.Wrap(errs.Usage, err, "上传没有传完: "+err.Error())
+	return errs.Wrap(errs.Usage, err, "文件未上传完整").WithOutput(err.Error())
 }
 
 // safeFileName keeps the user's file name (InstallAPK and the logs show it) minus what Windows cannot store.

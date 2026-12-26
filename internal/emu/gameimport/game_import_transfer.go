@@ -19,6 +19,13 @@ import (
 	"modavd/internal/errs"
 )
 
+// resourceImportError preserves actionable refusals and keeps raw tools and paths out of the message.
+func resourceImportError(name string, cause error) error {
+	e := errs.WrapCause(errs.CodeOf(cause), cause, "游戏资源未能导入：%s")
+	e.Output = strings.TrimSpace(name + "\n" + e.Output)
+	return e
+}
+
 type importProgress struct {
 	pkg         string
 	done, total int64
@@ -130,7 +137,7 @@ func copyImportTar(w io.Writer, r io.Reader, name string, p *importProgress) err
 		}
 		rel := strings.TrimSuffix(strings.TrimPrefix(h.Name, "./"), "/")
 		if !resourcePath(rel) || (rel != name && !strings.HasPrefix(rel, name+"/")) {
-			return fmt.Errorf("tar: %q", h.Name)
+			return errs.New(errs.Internal, "游戏资源包含无效位置，无法导入").WithOutput(fmt.Sprintf("tar: %q", h.Name))
 		}
 		mode := int64(0660)
 		switch h.Typeflag {
@@ -143,7 +150,7 @@ func copyImportTar(w io.Writer, r io.Reader, name string, p *importProgress) err
 			}
 			continue
 		default:
-			return fmt.Errorf("tar: %q (type %d)", rel, h.Typeflag)
+			return errs.New(errs.Internal, "游戏资源包含不支持的文件类型，无法导入").WithOutput(fmt.Sprintf("tar: %q (type %d)", rel, h.Typeflag))
 		}
 		if err := out.WriteHeader(&tar.Header{Name: rel, Size: h.Size, Mode: mode, Typeflag: h.Typeflag}); err != nil {
 			return err
@@ -171,7 +178,7 @@ func (d importDevice) prepareImportDir(ctx context.Context, cmd string) (string,
 	for {
 		out, err := d.shell(ctx, cmd)
 		var exit *exec.ExitError
-		if err == nil || !d.identity.set() || !errors.As(err, &exit) || !strings.Contains(err.Error(), "Permission denied") || time.Now().After(deadline) {
+		if err == nil || !d.identity.set() || !errors.As(err, &exit) || !strings.Contains(errs.LogText(err), "Permission denied") || time.Now().After(deadline) {
 			return out, err
 		}
 		select {
@@ -189,13 +196,14 @@ func (d importDevice) stage(ctx context.Context, parent string) (string, func(),
 		return "", nil, err
 	}
 	if path.Dir(dir) != parent || !strings.HasPrefix(path.Base(dir), ".modavd-import.") || !resourcePath(path.Base(dir)) {
-		return "", nil, fmt.Errorf("mktemp: %q", dir)
+		return "", nil, errs.New(errs.Internal, "无法确认导入游戏资源使用的临时位置").WithOutput(fmt.Sprintf("mktemp: %q", dir))
 	}
 	return dir, func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if _, err := d.shell(cleanup, importUnstage+"\nunstage "+importQuote(dir)+" "+importQuote(parent)); err != nil {
-			d.m.Log.Warnf("清理导入临时目录失败：%v", err)
+			d.m.Log.Warnf("本次导入留下的临时文件未能清理")
+			d.m.Log.Infof("%s", errs.LogText(err))
 		}
 	}, nil
 }
@@ -272,7 +280,8 @@ func removeStaleImportDirs(ctx context.Context, d importDevice, parents []string
 			return e
 		}
 		if err != nil {
-			d.m.Log.Warnf("清理上次导入留下的临时目录失败：%v", err)
+			d.m.Log.Warnf("上次导入留下的临时文件未能清理")
+			d.m.Log.Infof("%s", errs.LogText(err))
 		}
 	}
 	return nil
@@ -365,21 +374,21 @@ func resourceRenames(out, staged, final string, overwrite bool) ([]resourceRenam
 		for _, field := range []*string{&move.mode, &move.from, &move.to} {
 			var ok bool
 			if *field, out, ok = strings.Cut(out, "\x00"); !ok {
-				return nil, fmt.Errorf("publish: incomplete rename list")
+				return nil, errs.New(errs.Internal, "无法确认游戏资源可安全移入目标位置").WithOutput("publish: incomplete rename list")
 			}
 		}
 		if move.mode != "-nT" && !(overwrite && move.mode == "-fT") {
-			return nil, fmt.Errorf("publish: invalid rename mode %q", move.mode)
+			return nil, errs.New(errs.Internal, "无法确认游戏资源可安全移入目标位置").WithOutput(fmt.Sprintf("publish: invalid rename mode %q", move.mode))
 		}
 		suffix, ok := strings.CutPrefix(move.to, final)
 		if !ok || suffix != "" && (!strings.HasPrefix(suffix, "/") || !resourcePath(suffix[1:])) {
-			return nil, fmt.Errorf("publish: invalid destination %q", move.to)
+			return nil, errs.New(errs.Internal, "无法确认游戏资源可安全移入目标位置").WithOutput(fmt.Sprintf("publish: invalid destination %q", move.to))
 		}
 		if move.from != staged+suffix {
 			tmp := path.Dir(move.from)
 			match, _ := path.Match(".modavd-import.????????", path.Base(tmp))
 			if !match || path.Dir(tmp) != path.Dir(move.to) || move.from != path.Join(tmp, "item") {
-				return nil, fmt.Errorf("publish: invalid staging path %q", move.from)
+				return nil, errs.New(errs.Internal, "无法确认游戏资源可安全移入目标位置").WithOutput(fmt.Sprintf("publish: invalid staging path %q", move.from))
 			}
 		}
 		plan = append(plan, move)
@@ -421,7 +430,7 @@ func publishResource(ctx context.Context, dst importDevice, dir, staged, final s
 		if retry != "" {
 			i, err := strconv.Atoi(retry)
 			if err != nil || i < 0 || i >= count {
-				return fmt.Errorf("publish: invalid retry index %q", retry)
+				return errs.New(errs.Internal, "无法确认游戏资源可安全移入目标位置").WithOutput(fmt.Sprintf("publish: invalid retry index %q", retry))
 			}
 			if err := publishResource(ctx, dst, dir, plan[i].from, plan[i].to, overwrite, check); err != nil {
 				return err
@@ -516,9 +525,9 @@ func copyResourceSelected(ctx context.Context, src, dst importDevice, full strin
 	if errors.As(err, &exit) {
 		switch exit.ExitCode() {
 		case 73:
-			return errs.Newf(errs.AlreadyExists, "目标已有不同内容，请另选实例或资源：%v", err)
+			return errs.New(errs.AlreadyExists, "目标已有不同的游戏资源，不能直接导入").WithOutput(errs.LogText(err)).WithAdvice("请另选目标实例或资源")
 		case 74:
-			return errs.Newf(errs.PrecheckFailed, "目标资源目录空间不足：%v", err)
+			return errs.New(errs.PrecheckFailed, "目标实例没有足够空间存放游戏资源").WithOutput(errs.LogText(err))
 		}
 	}
 	return err

@@ -80,7 +80,7 @@ func TestDiagnosticCollectBadMetadataReported(t *testing.T) {
 				t.Fatal(err)
 			}
 			res, _, _ := runCollect(t, f)
-			if !strings.Contains(strings.Join(res.Problems, "\n"), "诊断模式状态未知") || !strings.Contains(res.Summary, "诊断模式状态未知") {
+			if !strings.Contains(strings.Join(res.Problems, "\n"), "无法读取诊断模式状态，已按普通模式收集") || !strings.Contains(res.Summary, "诊断模式状态未知") {
 				t.Fatalf("bad metadata treated as known: %v", res.Problems)
 			}
 			if strings.Contains(res.Summary, "诊断模式 关") {

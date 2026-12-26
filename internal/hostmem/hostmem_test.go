@@ -24,25 +24,25 @@ func TestJudge(t *testing.T) {
 		{"trimmed while the commit charge is at the limit", []Sample{
 			sample(0, 2700, 33000, 34800, 4300), sample(1, 4200, 33500, 37000, 3400),
 			sample(2, 900, 35000, 37000, 3600), sample(8, 580, 36000, 38100, 1600),
-		}, "这次开机期间宿主内存紧张：开机后 2 分钟 qemu 工作集被修剪到 900 MB（提交的 15 %），电脑在开机后 1 分钟提交顶到上限、页面文件扩容", true, true},
+		}, "这次开机期间电脑内存偏紧：开机后 2 分钟模拟器占用的物理内存降至 900 MB（已申请量的 15 %），开机后 1 分钟可分配的内存上限增大", true, true},
 		{"the commit charge at 95 % of the limit is tight", []Sample{
 			sample(0, 4200, 33100, 34800, 4300), sample(2, 900, 33200, 34800, 3600),
-		}, "这次开机期间宿主内存紧张：开机后 2 分钟 qemu 工作集被修剪到 900 MB（提交的 15 %），电脑在开机后 0 分钟提交到了上限的 95 %", true, true},
+		}, "这次开机期间电脑内存偏紧：开机后 2 分钟模拟器占用的物理内存降至 900 MB（已申请量的 15 %），开机后 0 分钟已申请内存达到可分配上限的 95 %", true, true},
 		{"low available memory alone is tight", []Sample{
 			sample(0, 4000, 10000, 40000, 3000), sample(3, 1000, 10000, 40000, 800),
-		}, "这次开机期间宿主内存紧张：开机后 3 分钟 qemu 工作集被修剪到 1000 MB（提交的 16 %），电脑在开机后 3 分钟可用物理内存只剩 800 MB", true, true},
+		}, "这次开机期间电脑内存偏紧：开机后 3 分钟模拟器占用的物理内存降至 1000 MB（已申请量的 16 %），开机后 3 分钟可用物理内存只剩 800 MB", true, true},
 		{"a limit that grew is tight", []Sample{
 			sample(0, 4000, 30000, 34000, 3000), sample(1, 1500, 30000, 36000, 3000),
-		}, "这次开机期间宿主内存紧张：开机后 1 分钟 qemu 工作集被修剪到 1500 MB（提交的 25 %），电脑在开机后 1 分钟提交顶到上限、页面文件扩容", true, true},
+		}, "这次开机期间电脑内存偏紧：开机后 1 分钟模拟器占用的物理内存降至 1500 MB（已申请量的 25 %），开机后 1 分钟可分配的内存上限增大", true, true},
 		{"a drop without pressure is not judged tight", []Sample{
 			sample(0, 4000, 20000, 60000, 30000), sample(5, 1500, 20000, 60000, 32000),
-		}, "开机后 5 分钟 qemu 工作集掉到 1500 MB（提交的 25 %），但电脑的提交和可用内存都没到紧张的线，不判为宿主内存紧张（可能是客体还回了空闲内存）", true, false},
+		}, "开机后 5 分钟模拟器占用的物理内存降至 1500 MB（已申请量的 25 %），电脑内存并不紧张，可能是模拟器归还了空闲内存", true, false},
 		{"a freshly booted guest is small, not trimmed", []Sample{
 			sample(0, 700, 33500, 34800, 2000), sample(1, 1100, 33600, 34800, 1900), sample(2, 3000, 33600, 34800, 1500),
-		}, "电脑内存偏紧（开机后 0 分钟提交到了上限的 96 %），但 qemu 工作集没有被明显修剪", false, true},
+		}, "电脑内存偏紧（开机后 0 分钟已申请内存达到可分配上限的 96 %），模拟器占用的物理内存未明显减少", false, true},
 		{"a drop of less than 1 GiB is not a trim", []Sample{
 			sample(0, 1800, 20000, 60000, 30000), sample(1, 900, 20000, 60000, 30000),
-		}, "没看出宿主内存紧张", false, false},
+		}, "未发现电脑内存紧张", false, false},
 		{"nothing in the span", nil, "没有这段时间的内存记录，判断不了", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,7 +87,7 @@ func TestJudgeDetails(t *testing.T) {
 		t.Error("details without samples")
 	}
 	noSys := Sample{BootS: 60, CommitMB: 6000, WorkingSetMB: 3000}
-	if v := Judge([]Sample{noSys}, 0, 30); v.HasSystem || v.Conclusion() != "qemu 工作集没有被明显修剪；电脑的内存数读不到" ||
+	if v := Judge([]Sample{noSys}, 0, 30); v.HasSystem || v.Conclusion() != "模拟器占用的物理内存未明显减少，未能读取电脑内存数据" ||
 		strings.Contains(v.Details(), "电脑") {
 		t.Errorf("without the computer's numbers: %q / %q", v.Conclusion(), v.Details())
 	}

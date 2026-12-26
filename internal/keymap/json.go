@@ -20,7 +20,7 @@ func invalid(field, problem string) error {
 func decode(r io.Reader, v any) error {
 	data, err := io.ReadAll(io.LimitReader(r, MaxBytes+1))
 	if err != nil {
-		return errs.Wrap(errs.InvalidArgument, err, "读不了按键映射数据")
+		return errs.Wrap(errs.InvalidArgument, err, "无法读取按键映射文件").WithOutput(err.Error())
 	}
 	if len(data) > MaxBytes {
 		return errs.New(errs.InvalidArgument, "按键映射文件超过 8 MiB")
@@ -38,7 +38,7 @@ func decodeJSON(data []byte, v any, allowExtensions bool) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
 	if err := readValue(d, "$", 0, jsonMembers(reflect.TypeOf(v)), allowExtensions); err != nil {
-		return errs.Newf(errs.InvalidArgument, "按键映射 JSON 无效：%s", err)
+		return errs.Wrap(errs.InvalidArgument, err, "按键映射文件格式有误，无法读取").WithOutput(err.Error())
 	}
 	if _, err := d.Token(); err != io.EOF {
 		return errs.New(errs.InvalidArgument, "按键映射文件只能包含一个 JSON 对象")
@@ -48,7 +48,7 @@ func decodeJSON(data []byte, v any, allowExtensions bool) error {
 		d.DisallowUnknownFields()
 	}
 	if err := d.Decode(v); err != nil {
-		return errs.Newf(errs.InvalidArgument, "按键映射 JSON 无效：%s", err)
+		return errs.Wrap(errs.InvalidArgument, err, "按键映射文件格式有误，无法读取").WithOutput(err.Error())
 	}
 	return nil
 }

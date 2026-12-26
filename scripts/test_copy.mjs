@@ -5,6 +5,18 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { T } from '../internal/ui/web/js/copy.js';
 import { flat, mistakes } from './copy_rules.mjs';
+import { request } from '../internal/ui/web/js/api.js';
+
+test('an unrecognized error keeps its status in details, not the user message', async (t) => {
+  const mock = t.mock.method(globalThis, 'fetch', async () => new Response('private response body', { status: 503 }));
+  await assert.rejects(request('GET', '/test'), err =>
+    err.status === 503 && err.code === 'http_503' && err.message === '操作失败，没能识别原因' && err.output === 'HTTP 503');
+  mock.mock.mockImplementation(async () => Response.json({
+    error: { code: 'not_ready', message: '实例未就绪', output: 'source detail', details: { reason: 'busy' } }
+  }, { status: 409 }));
+  await assert.rejects(request('GET', '/test'), err =>
+    err.code === 'not_ready' && err.message === '实例未就绪' && err.details.reason === 'busy' && err.output === 'source detail');
+});
 
 const web = new URL('../internal/ui/web/', import.meta.url);
 const texts = flat(T);

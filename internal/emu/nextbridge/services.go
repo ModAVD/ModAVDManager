@@ -245,7 +245,7 @@ func (p Profile) Expect() Expect {
 }
 
 func ProxyBootError() *errs.Error {
-	return errs.New(errs.NotReady, "新引擎按应用代理未就绪，请检查 ModAVD 模块日志")
+	return errs.New(errs.NotReady, "新引擎的按应用代理尚未就绪，请重新启动实例后再试")
 }
 
 // cmdStart waits at most 3 seconds. After the rest of setup, allow another

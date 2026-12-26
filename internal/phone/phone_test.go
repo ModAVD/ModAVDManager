@@ -1666,7 +1666,7 @@ func TestBrokenFile(t *testing.T) {
 		}
 		f.s.Close()
 	}
-	if !strings.Contains(f.logged(), "手机访问的设置读不出") {
+	if !strings.Contains(f.logged(), "无法读取手机访问设置，本次不启用手机访问，也不使用已有配对") {
 		t.Error("nothing in the log")
 	}
 	// a clock that was years ahead does not make a phone live for years

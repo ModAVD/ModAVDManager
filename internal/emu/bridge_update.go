@@ -115,7 +115,7 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 			noop := err == nil && run.Code == 0
 			if after != before && !(noop && after == id) {
 				if err == nil {
-					err = errs.Newf(errs.NotReady, "实例 %d 的执行桥更新结果无法确认（退出码 %d）", i, run.Code)
+					err = errs.Newf(errs.NotReady, "未能确认实例 %d 的执行桥是否已更新", i).WithOutput(fmt.Sprintf("exit %d", run.Code))
 				}
 				return nil, emubridge.RecoveryError(i, err, logFile)
 			}
@@ -147,10 +147,8 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 				mm.Log.Warnf("实例 %d 应用安装器部署未能确认安全: %v", i, ierr)
 				return res, installerXRecoveryError(i, "true", ierr)
 			}
-			if errs.OutputOf(ierr) != "" {
-				mm.Log.Infof("%s", errs.LogText(ierr))
-			}
-			mm.Log.Warnf("实例 %d 没装上应用安装器 InstallerX-Revived，下次开机再试: %v", i, ierr)
+			mm.Log.Warnf("实例 %d 未能安装 InstallerX-Revived，下次开机会重试", i)
+			mm.Log.Infof("%s", errs.LogText(ierr))
 		} else if changed {
 			mm.Log.Infof("实例 %d 已写入应用安装器 InstallerX-Revived，随本次冷启动生效", i)
 			needRestart = true
@@ -169,7 +167,7 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 			if !opt.bridgeRecovery || m.installerXPending(i) {
 				return nil, err
 			}
-			failure := errs.Wrap(errs.CodeOf(err), err, fmt.Sprintf("实例 %d 更新执行桥后关机再开机失败: %v", i, errs.As(err).Message)).WithAdvice(errs.As(err).Advice)
+			failure := errs.WrapCause(errs.CodeOf(err), err, "更新执行桥后，实例 %d 未能重新开机：%s", i)
 			return nil, snap.BootFailure(ctx, dir, i, failure, logFile)
 		}
 		r2.Warnings = append(res.Warnings, r2.Warnings...)

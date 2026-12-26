@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/host"
 )
@@ -222,7 +223,8 @@ func (m *Service) stopStarted(ctx context.Context, b startedBoot) {
 
 func (m *Service) stopStartedQemu(ctx context.Context, i int, q host.Process) {
 	if err := stopForImport(m, ctx, i, q); err != nil {
-		m.log().Warnf("临时启动的实例 %d 关闭失败：%v", i, err)
+		m.log().Warnf("为导入临时启动的实例 %d 未能关闭", i)
+		m.log().Infof("%s", errs.LogText(err))
 	}
 }
 
@@ -233,7 +235,8 @@ func (m *Service) stopLauncherStarted(ctx context.Context, b startedBoot) {
 	if err := m.waitLauncherQemu(ctx, b, func(ctx context.Context, q host.Process) {
 		m.stopStartedQemu(ctx, b.index, q)
 	}); err != nil {
-		m.log().Warnf("临时启动的实例 %d 的启动器（pid %d）结束失败：%v", b.index, b.launcher.PID, err)
+		m.log().Warnf("为导入临时启动的实例 %d 未能结束启动程序", b.index)
+		m.log().Infof("launcher pid %d: %s", b.launcher.PID, errs.LogText(err))
 	}
 }
 

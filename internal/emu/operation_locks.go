@@ -29,7 +29,7 @@ func LockManagerPort(r *root.Root, port int) (release func(), ok bool, err error
 func (m *Manager) compactBusy(i int) error {
 	held, err := host.ExclusiveLockHeld(m.lockPath(i, "disk"))
 	if err != nil {
-		return errs.Wrap(errs.Internal, err, "实例磁盘锁文件打不开: "+m.lockPath(i, "disk"))
+		return errs.Wrap(errs.Internal, err, "无法检查实例的数据盘是否正被使用").WithOutput(m.lockPath(i, "disk") + ": " + err.Error())
 	}
 	if held {
 		return errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在整理磁盘，请等整理结束后重试", i), map[string]string{errs.Reason: "locked", errs.Lock: "disk"})
@@ -47,7 +47,7 @@ func (m *Manager) tryOperationLock(i int, kind string) (*host.FileLock, bool, er
 	}
 	l, ok, err := host.TryLock(m.lockPath(i, kind))
 	if err != nil {
-		return nil, false, errs.Wrap(errs.Internal, err, "实例锁文件打不开: "+m.lockPath(i, kind))
+		return nil, false, errs.Wrap(errs.Internal, err, "无法确认实例是否正被其他操作使用").WithOutput(m.lockPath(i, kind) + ": " + err.Error())
 	}
 	if !ok {
 		err = m.compactBusy(i)

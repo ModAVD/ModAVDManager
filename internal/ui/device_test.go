@@ -305,7 +305,10 @@ func TestOpenFolderHostErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, func(opt *Options) { opt.openPath = func(string) error { return tc.err } })
-			expectError(t, h.do("POST", "/api/open", `{"what":"root"}`), tc.status, tc.code)
+			e := expectError(t, h.do("POST", "/api/open", `{"what":"root"}`), tc.status, tc.code)
+			if strings.Contains(e.Message, tc.err.Error()) || !strings.Contains(e.Output, tc.err.Error()) {
+				t.Fatalf("expected the host error only in technical output: %+v", e)
+			}
 		})
 	}
 }

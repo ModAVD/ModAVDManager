@@ -84,7 +84,7 @@ func TestAccelItem(t *testing.T) {
 		t.Fatalf("ok item = %+v", it)
 	}
 	it = accelItem(AccelResult{OK: false}, "")
-	if it.OK == nil || *it.OK || !strings.Contains(it.Reason, "检查结果：无输出") || it.Advice != accelAdvice {
+	if it.OK == nil || *it.OK || !strings.Contains(it.Reason, "不可用") || it.Advice != accelAdvice {
 		t.Fatalf("failed item = %+v", it)
 	}
 }
@@ -213,7 +213,7 @@ func TestDiskItem(t *testing.T) {
 	if it.OK == nil || *it.OK || !strings.Contains(it.Reason, "低于开机所需的 8 GB") || !strings.Contains(it.Advice, `E:\`) {
 		t.Fatalf("short = %+v", it)
 	}
-	if it := DiskItem(`E:\`, 0, errors.New("denied")); it.OK != nil || it.Reason != `查不了 E:\ 的剩余空间: denied` {
+	if it := DiskItem(`E:\`, 0, errors.New("denied")); it.OK != nil || it.Reason != `无法读取 E:\ 的可用磁盘空间` {
 		t.Fatalf("unreadable = %+v", it)
 	}
 	if got := DiskDrive(`D:\r\avd`); got != `D:\` {

@@ -166,6 +166,18 @@ func LogText(err error) string {
 	return text
 }
 
+// WrapCause is Wrap for a message that ends in the cause: format's last verb is a %s for it. An *Error in err says it
+// in words; any other error is not for people, so the message says the cause is not known and err goes to the output.
+func WrapCause(code string, err error, format string, args ...any) *Error {
+	var cause *Error
+	if errors.As(err, &cause) && cause != nil && cause.Message != "" {
+		e := Wrap(code, err, fmt.Sprintf(format, append(args, cause.Message)...))
+		e.Advice = cause.Advice
+		return e
+	}
+	return Wrap(code, err, fmt.Sprintf(format, append(args, "没能识别原因")...)).WithOutput(err.Error())
+}
+
 // WithDetail is a copy of As(err) with the detail key set (err itself is left as it is).
 func WithDetail(err error, key, value string) *Error {
 	return WithDetails(err, map[string]string{key: value})

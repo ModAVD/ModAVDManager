@@ -666,13 +666,18 @@ func TestImportInstanceEachContinues(t *testing.T) {
 		}
 		return GameImportResult{Package: plan.Package}, nil
 	}
-	m := &Service{Log: logx.Nop()}
+	var detail string
+	m := &Service{Log: logx.New(func(level logx.Level, msg string) {
+		if level == logx.Info {
+			detail += msg
+		}
+	})}
 	results := m.importInstanceEach(context.Background(), importDevice{}, importDevice{},
 		[]instanceGamePlan{{Package: "bad.app"}, {Package: "good.app"}}, nil)
 	if !slices.Equal(seen, []string{"bad.app", "good.app"}) || len(results) != 2 {
 		t.Fatalf("seen=%q results=%+v", seen, results)
 	}
-	if results[0].Error != "boom" || results[1].Error != "" {
+	if !strings.Contains(results[0].Error, "没能识别原因") || strings.Contains(results[0].Error, "boom") || !strings.Contains(detail, "boom") || results[1].Error != "" {
 		t.Fatalf("results=%+v", results)
 	}
 	if results[len(results)-1].Notice != ImportInstanceNotice || !strings.Contains(ImportInstanceNotice, "登录") {

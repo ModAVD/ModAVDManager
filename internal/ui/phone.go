@@ -248,7 +248,8 @@ func (b phoneBackend) Instances(ctx context.Context) ([]phone.Instance, error) {
 	res, err := b.list(ctx)
 	if err != nil {
 		if ctx.Err() == nil && b.s.phoneLogs.may("list", -1) {
-			b.s.log.Warnf("手机访问：列不出实例: %v", err)
+			b.s.log.Warnf("手机访问：未能读取实例列表")
+			b.s.log.Infof("%s", errs.LogText(err))
 		}
 		return nil, err
 	}
@@ -496,7 +497,9 @@ func (b phoneBackend) Text(ctx context.Context, i int, text string) error {
 			return phone.Refuse(http.StatusConflict, "ime_window")
 		}
 		if b.s.phoneLogs.may("text", i) {
-			b.s.log.Warnf("手机访问：实例 %d 打字没有送到: %v", i, err)
+			b.s.log.Warnf("手机访问：输入的文字未能发送到实例 %d", i)
+			// Do not log the text the user entered or raw output that might echo it.
+			b.s.log.Infof("phone text: %s", errs.CodeOf(err))
 		}
 		return phone.Refuse(http.StatusConflict, "ime_unavailable")
 	}))

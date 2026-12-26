@@ -67,9 +67,9 @@ func (m *Manager) TypeText(ctx context.Context, i int, text string) error {
 	case errors.Is(err, guestime.ErrNoField):
 		return errs.WithDetail(errs.New(errs.Busy, "安卓里没有点中输入框"), errs.Reason, TypeNoField)
 	case errors.Is(err, guestime.ErrInUse):
-		return errs.WithDetail(errs.New(errs.Busy, "宿主输入法正被实例的窗口使用"), errs.Reason, TypeInUse)
+		return errs.WithDetail(errs.New(errs.Busy, "实例窗口正在使用电脑输入法"), errs.Reason, TypeInUse)
 	}
-	return errs.Wrap(errs.Unsupported, err, "用不了宿主输入法: "+err.Error())
+	return errs.Wrap(errs.Unsupported, err, "未能使用电脑输入法").WithOutput(err.Error())
 }
 
 // AdbPassthrough runs `adb -P <private port> -s <serial> args...` with the given stdio and returns adb's exit code
@@ -117,7 +117,7 @@ func (m *Manager) AdbPassthrough(ctx context.Context, i int, args []string, stdi
 	if cerr := ctxErr(ctx); cerr != nil {
 		return 1, cerr
 	}
-	return 1, errs.Wrap(errs.Internal, err, "adb 运行失败: "+err.Error())
+	return 1, errs.Wrap(errs.Internal, err, "未能运行安卓连接命令").WithOutput(err.Error())
 }
 
 // hasConsole: this process is attached to a console (a child then shares it and opens no window of its own).

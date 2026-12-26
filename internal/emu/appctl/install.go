@@ -4,9 +4,10 @@ package appctl
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
@@ -76,7 +77,7 @@ func (s *InstallService) Install(ctx context.Context, i int, apkPath string) (*I
 		if err := contract.CtxErr(ctx); err != nil {
 			return nil, err
 		}
-		return nil, errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有开机，请先开机再安装 APK", i)
+		return nil, errs.Newf(errs.Unsupported, "实例 %d 尚未开机完成，不能安装应用", i)
 	}
 
 	s.log().Infof("ModAVD 实例 %d 安装 APK: %s", i, path)
@@ -88,12 +89,10 @@ func (s *InstallService) Install(ctx context.Context, i int, apkPath string) (*I
 	}
 	last := resultLine(res.Out)
 	if res.Code != 0 || !strings.HasPrefix(last, "Success") {
-		s.log().Warnf("ModAVD 实例 %d 安装 %s 失败: %s", i, name, res.Out)
-		why := last
-		if why == "" {
-			why = "adb 返回 " + strconv.Itoa(res.Code)
-		}
-		return nil, errs.Newf(errs.Internal, "安装 %s 失败：%s", name, why)
+		err := InstallRefused(i, name, res.Out).WithOutput(fmt.Sprintf("exit %d: %s", res.Code, res.Out))
+		s.log().Warnf("%s", err)
+		s.log().Infof("%s", errs.LogText(err))
+		return nil, err
 	}
 	s.log().Infof("ModAVD 实例 %d 已安装 %s", i, name)
 
@@ -120,15 +119,15 @@ func (s *InstallService) LockGuest(ctx context.Context, i int) (*host.FileLock, 
 	for {
 		l, ok, err := host.TryLock(path)
 		if err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "实例锁文件打不开: "+path)
+			return nil, errs.Wrap(errs.Internal, err, "无法开始安装应用").WithOutput(path + ": " + err.Error())
 		}
 		if ok {
 			return l, nil
 		}
 		left := time.Until(deadline)
 		if left <= 0 {
-			return nil, errs.WithDetails(errs.Newf(errs.Busy, "实例 %d 正在挂驱动补丁，稍后再装", i).
-				WithAdvice("挂补丁会重启安卓框架，装到一半会失败；等它挂完（start 返回）再装"), map[string]string{errs.Reason: "locked", errs.Lock: "guest"})
+			return nil, errs.WithDetails(errs.Newf(errs.Busy, "实例 %d 正在更新系统组件，暂不能安装应用", i).
+				WithAdvice("请等实例开机完成后再安装"), map[string]string{errs.Reason: "locked", errs.Lock: "guest"})
 		}
 		if !logged {
 			s.log().Infof("实例 %d 正在挂驱动补丁（会重启安卓框架），等它挂完再装（最多 %.0f 秒）", i, wait.Seconds())
@@ -150,15 +149,54 @@ func checkAPKPath(apkPath string) (string, error) {
 	}
 	abs, err := filepath.Abs(text)
 	if err != nil {
-		return "", errs.Wrap(errs.InvalidArgument, err, "请给出安装包的完整路径（"+text+"）")
+		return "", errs.Wrap(errs.InvalidArgument, err, "无法确定安装包的位置").WithOutput(text + ": " + err.Error()).WithAdvice("请重新选择要安装的文件")
 	}
 	if !strings.EqualFold(filepath.Ext(abs), ".apk") {
 		return "", errs.Newf(errs.InvalidArgument, "%s 不是 .apk 安装包（.xapk、拆分安装包暂不支持）", filepath.Base(abs))
 	}
 	if st, err := os.Stat(abs); err != nil || st.IsDir() {
-		return "", errs.Newf(errs.InvalidArgument, "找不到安装包 %s", abs)
+		return "", errs.Newf(errs.InvalidArgument, "找不到安装包 %s", filepath.Base(abs)).WithOutput(abs)
 	}
 	return abs, nil
+}
+
+// InstallRefused reports recognized package installer refusals. A negative index
+// denotes the destination of a game import; otherwise name is the APK name.
+func InstallRefused(index int, name, out string) *errs.Error {
+	has := func(reasons ...string) bool {
+		return slices.ContainsFunc(reasons, func(r string) bool { return strings.Contains(out, "INSTALL_FAILED_"+r) })
+	}
+	switch {
+	case has("INSUFFICIENT_STORAGE"):
+		if index >= 0 {
+			return errs.Newf(errs.Internal, "实例 %d 的存储容量不足，未能安装 %s", index, name).WithAdvice("请在实例里删除不用的应用，或调高它的存储容量上限后再安装")
+		}
+		return errs.Newf(errs.Internal, "目标实例的存储容量不足，未能安装游戏 %s", name).WithAdvice("请在目标实例里删除不用的应用，或调高它的存储容量上限后再导入")
+	case has("UPDATE_INCOMPATIBLE", "SHARED_USER_INCOMPATIBLE"):
+		if index >= 0 {
+			return errs.Newf(errs.Internal, "实例 %d 里已有来源不同的应用，不能覆盖安装 %s", index, name).WithAdvice("请使用与已安装应用来源相同的安装包")
+		}
+		return errs.Newf(errs.Internal, "目标实例里已有来源不同的游戏 %s，不能覆盖安装", name).WithAdvice("请换一个没有安装这个游戏的实例再导入")
+	case has("VERSION_DOWNGRADE"):
+		if index >= 0 {
+			return errs.Newf(errs.Internal, "实例 %d 内已安装的应用版本更高，不能换成旧版本 %s", index, name).WithAdvice("请使用更新的安装包")
+		}
+		return errs.Newf(errs.Internal, "目标实例里的游戏 %s 版本更高，不能换成旧版本", name).WithAdvice("请先把来源里的游戏更新到最新版本再导入")
+	case has("OLDER_SDK", "NEWER_SDK", "DEPRECATED_SDK_VERSION", "NO_MATCHING_ABIS", "CPU_ABI_INCOMPATIBLE"):
+		if index >= 0 {
+			return errs.Newf(errs.Internal, "应用 %s 与实例 %d 的安卓系统不兼容", name, index)
+		}
+		return errs.Newf(errs.Internal, "游戏 %s 不支持目标实例的安卓版本", name)
+	case has("INVALID_APK") || strings.Contains(out, "INSTALL_PARSE_FAILED"):
+		if index >= 0 {
+			return errs.Newf(errs.Internal, "实例 %d 未能安装 %s，安装包无效", index, name).WithAdvice("请重新下载完整的安装包")
+		}
+		return errs.Newf(errs.Internal, "游戏 %s 的安装包无效，不能导入", name).WithAdvice("请在来源设备上重新安装完整的游戏")
+	}
+	if index >= 0 {
+		return errs.Newf(errs.Internal, "实例 %d 未能安装 %s，没能识别原因", index, name)
+	}
+	return errs.Newf(errs.Internal, "目标实例未能安装游戏 %s，没能识别原因", name)
 }
 
 // resultLine returns the last non-empty trimmed line of adb install output.

@@ -182,8 +182,8 @@ func (s *Service) Ready() error {
 	if check(dir) {
 		return nil
 	}
-	e := errs.Newf(errs.NotReady, "这个根目录还没有 Google Play 商店的五个文件，或者文件不全、已损坏（%s）", dir).
-		WithAdvice("先在管理器的「组件」里点「选择文件…」导入；命令行是 modavd components import-playstore <文件>（不再提供下载）")
+	e := errs.New(errs.NotReady, "Google Play 商店所需的文件缺失或未通过校验").WithOutput(dir).
+		WithAdvice("请导入 Google Play 商店组件文件")
 	return errs.WithDetail(e, errs.Reason, ReasonFiles)
 }
 
@@ -264,13 +264,13 @@ func (s *Service) RunScript(ctx context.Context, i int, action string) (ScriptRu
 
 	tmp, err := os.MkdirTemp("", "modavd-playstore-")
 	if err != nil {
-		return ScriptRun{}, errs.Wrap(errs.Internal, err, "建不了临时目录")
+		return ScriptRun{}, errs.Wrap(errs.Internal, err, "无法在电脑上创建 Google Play 商店的临时文件夹")
 	}
 	defer os.RemoveAll(tmp)
 	files, name := psdata.Files, guest.PlayStore
 	list := filepath.Join(tmp, "files.txt")
 	if err := os.WriteFile(list, []byte(psdata.ManifestFor(files)), 0o644); err != nil {
-		return ScriptRun{}, errs.Wrap(errs.Internal, err, "写不了文件清单")
+		return ScriptRun{}, errs.Wrap(errs.Internal, err, "无法保存 Google Play 商店的组件清单")
 	}
 	script, err := guest.LocalFile(filepath.Join(os.TempDir(), "modavd-guest"), name)
 	if err != nil {
@@ -318,25 +318,26 @@ func (s *Service) runScript(ctx context.Context, i int, action string) (ScriptRu
 }
 
 func failed(i int, action string, run ScriptRun) error {
-	what := map[string]string{"install": "装", "uninstall": "卸", "status": "查"}[action]
-	msg := fmt.Sprintf("实例 %d 没%s好 Google Play 商店（%s）", i, what, run.Result)
-	if action == "gsfid" {
-		msg = fmt.Sprintf("实例 %d 没取到 GSF ID（%s）", i, run.Result)
+	msg := fmt.Sprintf("实例 %d 无法确认 Google Play 商店的安装状态，没能识别原因", i)
+	switch action {
+	case "install":
+		msg = fmt.Sprintf("实例 %d 未能完成 Google Play 商店的安装，没能识别原因", i)
+	case "uninstall":
+		msg = fmt.Sprintf("实例 %d 未能完成 Google Play 商店的卸载，没能识别原因", i)
+	case "gsfid":
+		msg = fmt.Sprintf("实例 %d 未能获取 Google 服务框架 ID，没能识别原因", i)
 	}
-	if len(run.Lines) > 0 {
-		msg += "：" + run.Lines[len(run.Lines)-1]
-	}
+	output := action + ": " + run.Result + "\n" + strings.Join(run.Lines, "\n")
 	switch {
 	case run.Result == ResultNotWritable:
-		e := errs.New(errs.NotReady, msg).WithAdvice(fmt.Sprintf("实例的系统镜像不可写：先运行 modavd bridge %d install，再试一次", i))
+		e := errs.Newf(errs.NotReady, "实例 %d 的系统文件当前不可修改", i).WithOutput(output).WithAdvice("请先给这个实例安装执行桥")
 		return errs.WithDetail(e, errs.Reason, ReasonNoBridge)
 	case action == "install" && run.Result == ResultPartial:
-		return errs.New(errs.LaunchFailed, msg).WithAdvice(fmt.Sprintf("放进去的文件没能全部撤回：运行 modavd playstore %d uninstall 卸载（管理器里是实例设置「Play 商店」页的「卸载」），"+
-			"或者解决问题后再补全一次", i))
+		return errs.Newf(errs.LaunchFailed, "实例 %d 未能安装 Google Play 商店，部分文件未能恢复原状", i).WithOutput(output).WithAdvice("请先卸载实例中的 Google Play 商店组件")
 	case action == "install" && run.Result == ResultFailure:
-		return errs.New(errs.LaunchFailed, msg).WithAdvice("这次放进去的文件已经撤回，解决问题后可以再补全一次")
+		return errs.Newf(errs.LaunchFailed, "实例 %d 未能安装 Google Play 商店，这次写入的文件已撤回", i).WithOutput(output)
 	}
-	return errs.New(errs.LaunchFailed, msg)
+	return errs.New(errs.LaunchFailed, msg).WithOutput(output)
 }
 
 func noGSFID(i int) error {
@@ -361,7 +362,7 @@ func ParseGSFID(i int, run ScriptRun) (*GSFIDResult, error) {
 		}
 		n, err := strconv.ParseInt(strings.TrimSpace(d), 10, 64)
 		if err != nil {
-			return nil, errs.Newf(errs.LaunchFailed, "实例 %d 的 GSF ID 不是数字：%s", i, d)
+			return nil, errs.Newf(errs.LaunchFailed, "实例 %d 返回的 Google 服务框架识别码无效", i).WithOutput(d)
 		}
 		if n == 0 {
 			return nil, noGSFID(i)

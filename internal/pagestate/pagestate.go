@@ -96,7 +96,7 @@ var filePath = func() string {
 func Load(rootDir string) (State, error) {
 	f, err := read(filePath())
 	if err != nil {
-		return State{}, errs.Wrap(errs.Internal, err, "读取页面状态失败: "+err.Error())
+		return State{}, errs.Wrap(errs.Internal, err, "无法读取管理器的页面设置").WithOutput(err.Error())
 	}
 	return f.Roots[host.ManagerRootKey(rootDir)].clean(), nil
 }
@@ -286,7 +286,7 @@ func update(rootDir string, change func(*State) bool) (State, error) {
 		return State{}, errs.New(errs.Internal, "找不到当前用户的配置目录，无法保存页面状态")
 	}
 	failed := func(err error) (State, error) {
-		return State{}, errs.Wrap(errs.Internal, err, "保存页面状态失败: "+err.Error())
+		return State{}, errs.Wrap(errs.Internal, err, "无法保存管理器的页面设置").WithOutput(err.Error())
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return failed(err)

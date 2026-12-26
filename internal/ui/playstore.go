@@ -161,10 +161,10 @@ func receiveImport(r *http.Request) (dir string, files []components.ImportFile, 
 		}
 		if dir == "" {
 			if err := os.MkdirAll(uploadRoot(), 0o755); err != nil {
-				return "", nil, errs.Wrap(errs.Internal, err, "建不了临时文件夹 "+uploadRoot()+": "+err.Error())
+				return "", nil, errs.Wrap(errs.Internal, err, "无法创建接收文件所需的临时文件夹").WithOutput(err.Error())
 			}
 			if dir, err = os.MkdirTemp(uploadRoot(), "upload-"); err != nil {
-				return "", nil, errs.Wrap(errs.Internal, err, "建不了临时文件夹: "+err.Error())
+				return "", nil, errs.Wrap(errs.Internal, err, "无法创建接收文件所需的临时文件夹").WithOutput(err.Error())
 			}
 		}
 		// numbered: two files of the same name may come (both are checked)
@@ -191,7 +191,7 @@ func receiveImport(r *http.Request) (dir string, files []components.ImportFile, 
 func saveImportPart(path string, src io.Reader) (int64, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return 0, errs.Wrap(errs.Internal, err, "写不了临时文件 "+path+": "+err.Error())
+		return 0, errs.Wrap(errs.Internal, err, "无法保存上传的临时文件").WithOutput(err.Error())
 	}
 	n, err := io.Copy(f, src)
 	cerr := f.Close()
@@ -199,7 +199,7 @@ func saveImportPart(path string, src io.Reader) (int64, error) {
 		return n, importUploadError(err)
 	}
 	if cerr != nil {
-		return n, errs.Wrap(errs.Internal, cerr, "写临时文件失败: "+cerr.Error())
+		return n, errs.Wrap(errs.Internal, cerr, "无法保存上传的临时文件").WithOutput(cerr.Error())
 	}
 	return n, nil
 }
@@ -209,5 +209,5 @@ func importUploadError(err error) error {
 	if errors.As(err, &tooBig) {
 		return errs.New(errs.InvalidArgument, "上传的文件加起来太大：只要 Google Play 版镜像的压缩包，或者商店的五个文件")
 	}
-	return errs.Wrap(errs.Usage, err, "上传没有传完: "+err.Error())
+	return errs.Wrap(errs.Usage, err, "文件未上传完整").WithOutput(err.Error())
 }

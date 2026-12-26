@@ -83,7 +83,7 @@ func writeJSONLine(w io.Writer, v any) bool {
 	line, err := encodeLine(v)
 	ok := err == nil
 	if !ok {
-		line, _ = encodeLine(errEnvelope{Error: ErrorInfo{Code: errs.Internal, Message: "结果无法编码成 JSON：" + err.Error()}})
+		line, _ = encodeLine(errEnvelope{Error: ErrorInfo{Code: errs.Internal, Message: "未能生成操作结果", Output: err.Error()}})
 	}
 	w.Write(line)
 	return ok

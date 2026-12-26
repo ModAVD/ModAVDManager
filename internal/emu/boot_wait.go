@@ -229,8 +229,7 @@ func (m *Manager) recoverUnauthorized(ctx context.Context, i int, w *unauthorize
 		rerr = errs.New(errs.Internal, "重启后私有 adb server 没有监听上")
 	}
 	if rerr != nil {
-		return false, errs.Wrap(errs.CodeOf(rerr), rerr,
-			fmt.Sprintf("ModAVD 实例 %d 的私有 adb server（端口 %d）重启失败: %s", i, m.Root.AdbServerPort(), errs.As(rerr).Message))
+		return false, errs.WrapCause(errs.CodeOf(rerr), rerr, "实例 %d 的连接服务未能重新启动：%s", i)
 	}
 	w.lastRegister = time.Now()
 	return registerBooted(ctx, m, i), nil
@@ -255,32 +254,23 @@ func adbKeyEnvNote() string {
 // was restarted. Android is up; the authorization may have expired, or the adbkey may differ. The error tells the
 // user to shut down and boot again first, and wraps errADBAuthExpired for Start's one automatic retry.
 func (m *Manager) adbUnauthorizedError(i int, seen time.Duration) error {
-	msg := fmt.Sprintf("ModAVD 实例 %d 的安卓已经开好了，但重启私有 adb（端口 %d）一次后，实例仍然连续 %.0f 秒拒绝它（unauthorized）。可能是安卓的 adb 授权已过期（默认 7 天）；请先正常关机，再重新开机。正常开机并连上 adb 后会自动关闭授权过期。若刚关机重新开机仍被拒绝，再检查 ANDROID_EMULATOR_HOME / ANDROID_PREFS_ROOT / ANDROID_SDK_HOME 是否让模拟器和 adb 使用了不同的 adbkey，或是否有别的程序重启了私有 adb server",
-		i, m.Root.AdbServerPort(), seen.Seconds())
-	if note := adbKeyEnvNote(); note != "" {
-		msg += "；" + note
-	}
-	return errs.Wrap(errs.Timeout, errADBAuthExpired, msg+"。日志见 "+m.Root.LogsDir())
+	return errs.Wrap(errs.Timeout, errADBAuthExpired, fmt.Sprintf("实例 %d 的安卓已开机，重新连接后仍连续 %.0f 秒拒绝管理器连接", i, seen.Seconds())).
+		WithAdvice("请正常关闭该实例，再重新开机").WithOutput(fmt.Sprintf("adb: unauthorized, port %d (possible key expiry after 7 days, or different adbkey after restarting the private server)\n%s\n%s", m.Root.AdbServerPort(), m.Root.LogsDir(), adbKeyEnvNote()))
 }
 
 // adbUnauthorizedOtherInstanceError is the boot wait's error when adb refuses instance i while another instance of
 // the same private server is online: a restart of the server would interrupt that one, so it is skipped. An expired
 // authorization only needs this instance to boot again, which leaves the others alone: it wraps errADBAuthExpired too.
 func (m *Manager) adbUnauthorizedOtherInstanceError(i int) error {
-	msg := fmt.Sprintf("ModAVD 实例 %d 的 adb 拒绝了私有 adb server（unauthorized）。可能是安卓的 adb 授权已过期（默认 7 天）；请先把这台正常关机，再重新开机。"+
-		"同一个 adb server 下还有别的实例在线，为避免中断它们，这次没有重启 adb server；重新开机后仍被拒绝时，请等它们空闲并正常关机后再试", i)
-	return errs.Wrap(errs.Timeout, errADBAuthExpired, msg+"。日志见 "+m.Root.LogsDir())
+	return errs.Wrap(errs.Timeout, errADBAuthExpired, fmt.Sprintf("实例 %d 拒绝管理器连接，为避免中断其他在线实例，未重启连接服务", i)).
+		WithAdvice("请正常关闭该实例，再重新开机").WithOutput("adb: unauthorized\n" + m.Root.LogsDir())
 }
 
 // adbUnusableAfterBoot is the boot wait's error when Android has booted but adb never answered: says so, with the
 // last line of the adb server's own log.
 func (m *Manager) adbUnusableAfterBoot(i int, booted time.Time) error {
-	msg := fmt.Sprintf("ModAVD 实例 %d 的安卓已经开好了（模拟器报告开机完成），但之后 %.0f 秒里私有 adb（端口 %d）一直用不了",
-		i, time.Since(booted).Seconds(), m.Root.AdbServerPort())
-	if last := adb.ServerLogLast(m.Root); last != "" {
-		msg += "；adb 自己的日志最后一行：" + last
-	}
-	return errs.New(errs.Timeout, msg+"。日志见 "+m.Root.LogsDir())
+	return errs.Newf(errs.Timeout, "实例 %d 的安卓已开机，但管理器等待 %.0f 秒仍未能连接", i, time.Since(booted).Seconds()).
+		WithAdvice("请正常关闭该实例，再重新开机").WithOutput(fmt.Sprintf("adb: port %d\n%s\n%s", m.Root.AdbServerPort(), m.Root.LogsDir(), adb.ServerLogLast(m.Root)))
 }
 
 var errBootClosing = emuboot.ErrClosing
@@ -320,8 +310,8 @@ func (m *Manager) waitShutdown(ctx context.Context, i int, p host.Process, prog 
 		if err := ctxErr(ctx); err != nil {
 			return host.Process{}, false, err
 		}
-		return host.Process{}, false, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在关机，等了 %.0f 秒模拟器（pid %d）还没退出", i,
-			shutdownExitWait.Seconds(), p.PID).WithAdvice(fmt.Sprintf("稍后再开机；一直关不掉的话先 modavd stop %d", i)), map[string]string{errs.Reason: "stopping"})
+		return host.Process{}, false, errs.WithDetails(errs.Newf(errs.Busy, "实例 %d 正在关机，%.0f 秒后仍未退出", i,
+			shutdownExitWait.Seconds()).WithOutput(fmt.Sprintf("pid %d", p.PID)).WithAdvice("请等实例关闭后再开机"), map[string]string{errs.Reason: "stopping"})
 	}
 	return m.findQemu(i)
 }

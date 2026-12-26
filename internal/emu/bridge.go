@@ -101,7 +101,7 @@ func writeBridgeMarker(r *root.Root, i int) error {
 	}
 	data := append([]byte{0xEF, 0xBB, 0xBF}, bridgeMarkerText...)
 	if err := os.WriteFile(p, data, 0o644); err != nil {
-		return errs.Wrap(errs.Internal, err, "写不了执行桥的开机标记 "+p+": "+err.Error())
+		return errs.Wrap(errs.Internal, err, "无法保存执行桥的开机状态").WithOutput(p + ": " + err.Error())
 	}
 	return nil
 }
@@ -149,7 +149,7 @@ func (m *Manager) runBridgeScript(ctx context.Context, i int, action string, reb
 	}
 	script := filepath.Join(m.Root.Dir, "tools", bridgeScriptName)
 	if !regularFile(script) {
-		return bridgeRun{Code: -1}, errs.Newf(errs.NotFound, "找不到 %s：包不完整", script).
+		return bridgeRun{Code: -1}, errs.New(errs.NotFound, "安装包缺少执行桥所需的文件").WithOutput(script).
 			WithAdvice("用完整的新包覆盖解压一次")
 	}
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
@@ -200,7 +200,7 @@ func (m *Manager) runBridgeScript(ctx context.Context, i int, action string, reb
 		return run, errs.Newf(errs.Timeout, "执行桥脚本 %.0f 分钟没跑完", bridgeScriptTimeout.Minutes())
 	}
 	if err != nil && cmd.ProcessState == nil {
-		return run, errs.Wrap(errs.Internal, err, "运行不了 Windows PowerShell: "+err.Error())
+		return run, errs.Wrap(errs.Internal, err, "无法启动 Windows PowerShell 来设置执行桥").WithOutput(err.Error())
 	}
 	return run, nil
 }
@@ -282,10 +282,8 @@ func (m *Manager) installBridge(ctx context.Context, i int, opt StartOptions, re
 					mm.Log.Warnf("实例 %d 应用安装器部署未能确认安全: %v", i, ierr)
 					return res, installerXRecoveryError(i, "true", ierr)
 				}
-				if errs.OutputOf(ierr) != "" {
-					mm.Log.Infof("%s", errs.LogText(ierr))
-				}
-				mm.Log.Warnf("实例 %d 没装上应用安装器 InstallerX-Revived，下次开机再试: %v", i, ierr)
+				mm.Log.Warnf("实例 %d 未能安装 InstallerX-Revived，下次开机会重试", i)
+				mm.Log.Infof("%s", errs.LogText(ierr))
 			} else if changed {
 				mm.Log.Infof("实例 %d 已写入应用安装器 InstallerX-Revived，随本次冷启动生效", i)
 			}
@@ -302,7 +300,7 @@ func (m *Manager) installBridge(ctx context.Context, i int, opt StartOptions, re
 		r2, err := m.bridgeRestart(ctx, i, bopt)
 		if err != nil {
 			res.Warnings = append(res.Warnings, col.Messages()...)
-			return nil, errs.Wrap(errs.As(err).Code, err, fmt.Sprintf("实例 %d 装执行桥时关机再开机失败: %v", i, err))
+			return nil, errs.WrapCause(errs.CodeOf(err), err, "安装执行桥时，实例 %d 未能重新开机：%s", i)
 		}
 		r2.Warnings = append(res.Warnings, r2.Warnings...)
 		res = r2
@@ -455,7 +453,7 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 			}
 			if p := bridgeMarker(m.Root, i); markerExists(p) {
 				if err := os.Remove(p); err != nil {
-					return nil, errs.Wrap(errs.Internal, err, "删不掉 arm64 客体残留的执行桥开机标记: "+p)
+					return nil, errs.Wrap(errs.Internal, err, "无法清除安卓中残留的执行桥开机设置").WithOutput(p + ": " + err.Error())
 				}
 			}
 		}
@@ -551,10 +549,8 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 					return res, installerXRecoveryError(i, "true", ierr)
 				}
 				if ierr != nil {
-					if errs.OutputOf(ierr) != "" {
-						m.Log.Infof("%s", errs.LogText(ierr))
-					}
-					res.Warnings = append(res.Warnings, fmt.Sprintf("实例 %d 没装上应用安装器 InstallerX-Revived，下次开机再试: %v", i, ierr))
+					m.Log.Infof("%s", errs.LogText(ierr))
+					res.Warnings = append(res.Warnings, fmt.Sprintf("实例 %d 未能安装 InstallerX-Revived，下次开机会重试", i))
 				}
 				needRestart = needRestart || changed
 			}
@@ -581,13 +577,13 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 	case "uninstall":
 		if m.playStoreWanted(i) {
 			// the store lives in the overlay the bridge's marker makes the emulator boot with (playstore.go)
-			return nil, errs.Newf(errs.NotReady, "实例 %d 装着（或者装了一部分）Google Play 商店，它离不开执行桥带来的可写系统镜像", i).
-				WithAdvice(fmt.Sprintf("要卸执行桥，先运行 modavd playstore %d uninstall", i))
+			return nil, errs.Newf(errs.NotReady, "实例 %d 已安装或部分安装了 Google Play 商店，暂不能卸载执行桥", i).
+				WithAdvice("请先卸载 Google Play 商店")
 		}
 		if m.gles32Wanted(i) {
 			// the line in /vendor/build.prop lives in the overlay the bridge's marker makes the emulator boot with (guesttune.go)
-			return nil, errs.Newf(errs.NotReady, "实例 %d 开着「报告 GLES 3.2」，它离不开执行桥带来的可写系统镜像", i).
-				WithAdvice(fmt.Sprintf("要卸执行桥，先运行 modavd gles32 %d off", i))
+			return nil, errs.Newf(errs.NotReady, "实例 %d 已开启「报告 GLES 3.2」，暂不能卸载执行桥", i).
+				WithAdvice("请先关闭「报告 GLES 3.2」")
 		}
 		// recorded first, so none of the starts below (nor any later one) puts it back
 		if err := m.setBridgeWanted(i, false); err != nil {
@@ -688,7 +684,7 @@ func (m *Manager) waitQemuGone(ctx context.Context, i int) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return errs.Newf(errs.Timeout, "实例 %d 关机后等了 %.0f 秒，qemu 进程仍在运行", i, bridgeQemuGoneWait.Seconds())
+			return errs.Newf(errs.Timeout, "实例 %d 关机后等待 %.0f 秒，模拟器仍未退出", i, bridgeQemuGoneWait.Seconds())
 		}
 		select {
 		case <-ctx.Done():

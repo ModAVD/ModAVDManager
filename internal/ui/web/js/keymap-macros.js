@@ -112,7 +112,7 @@ export function openMacroLibrary({ start, saved, viewport, copyName, download, c
     const file = external.files[0];
     external.value = '';
     if (file) return run(async () => {
-      if (file.size > 8 * 1024 * 1024) throw new Error(t('方案文件超过 8 MiB'));
+      if (file.size > 8 * 1024 * 1024) throw new Error(t('方案文件超过 8 MB'));
       await extract(await api.post('/api/keymap/native-preview', new Blob([await file.arrayBuffer()])));
     });
   };

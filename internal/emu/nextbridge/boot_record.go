@@ -50,7 +50,7 @@ func (s Service) WriteBoot(i int, r BootRecord) error {
 		err = s.WriteAtomic(s.BootPath(i), b, strconv.Itoa(os.Getpid()))
 	}
 	if err != nil {
-		return errs.Wrap(errs.NotReady, err, "新引擎开机服务回执要求未能保存")
+		return errs.Wrap(errs.NotReady, err, "未能保存新引擎开机服务的核对要求")
 	}
 	return nil
 }

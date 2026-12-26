@@ -48,7 +48,7 @@ func (m *Manager) archiveCodec(spec engine.Spec) (instancearchive.Codec, error) 
 		return instancearchive.Codec{}, errs.New(errs.PrecheckFailed, "请先补全新引擎和原版 Google Play 系统镜像")
 	}
 	if bad := img.UnpackedHashMismatch(filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir), ""); bad != "" {
-		return instancearchive.Codec{}, errs.Newf(errs.PrecheckFailed, "本机原版系统镜像校验未通过：%s", bad)
+		return instancearchive.Codec{}, errs.New(errs.PrecheckFailed, "本机的安卓系统镜像未通过校验").WithOutput(bad)
 	}
 	return instancearchive.Codec{Tool: m.runQemuImg, KeyBase: filepath.Join(m.Root.RuntimeSDK(), spec.ImageSysdir, "encryptionkey.img"), KeyPin: img.UnpackedHashes["encryptionkey.img"], ImageID: img.SHA256}, nil
 }
@@ -88,7 +88,7 @@ func archiveError(err error) error {
 	if errors.Is(err, fs.ErrExist) {
 		return errs.Wrap(errs.AlreadyExists, err, "目标已存在，没有覆盖")
 	}
-	return errs.Wrap(errs.PrecheckFailed, err, fmt.Sprintf("实例归档失败：%v", err))
+	return errs.WrapCause(errs.PrecheckFailed, err, "未能完成实例的导出或导入：%s")
 }
 func (m *Manager) ExportInstance(ctx context.Context, i int, file string, progress func(Progress)) (*InstanceArchiveResult, error) {
 	spec, e := archiveSpec()

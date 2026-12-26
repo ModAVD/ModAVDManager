@@ -115,7 +115,7 @@ func Parse(s string) (Key, error) {
 		return k, errs.New(errs.InvalidArgument, "老板键是空的")
 	}
 	bad := func(format string, a ...any) (Key, error) {
-		return Key{}, errs.Newf(errs.InvalidArgument, "老板键 %q 不对：%s", s, fmt.Sprintf(format, a...)).
+		return Key{}, errs.Newf(errs.InvalidArgument, "老板键组合无效：%s", fmt.Sprintf(format, a...)).
 			WithAdvice("写成 Ctrl+Alt+Shift+1 这样：Ctrl、Alt、Shift 至少带一个，最后是一个数字、字母、F1–F24、Num0–Num9 等按键；不要老板键写 none")
 	}
 	for n, p := range parts {
@@ -194,11 +194,11 @@ func Of(meta *jsonord.Obj, i int) (string, error) {
 	v := meta.Get(MetaKey)
 	s, ok := v.Str()
 	if !ok || v.Kind() != jsonord.String {
-		return "", errs.Newf(errs.InvalidArgument, "实例 %d 的 %s 不是字符串，当作不要老板键", i, MetaKey)
+		return "", errs.Newf(errs.InvalidArgument, "实例 %d 的老板键格式有误，本次未启用", i)
 	}
 	key, err := Normalize(s)
 	if err != nil {
-		return "", errs.Newf(errs.InvalidArgument, "实例 %d 的老板键 %q 不对，当作不要老板键", i, s)
+		return "", errs.Newf(errs.InvalidArgument, "实例 %d 的老板键组合无效，本次未启用", i)
 	}
 	return key, nil
 }

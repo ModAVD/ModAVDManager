@@ -612,7 +612,7 @@ func (s *Service) WatchStartLock(i int) (*host.FileLock, error) {
 	path := s.LockPath(i, "start")
 	l, free, err := host.TryLock(path)
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "实例锁文件打不开: "+path)
+		return nil, errs.Wrap(errs.Internal, err, "无法确认实例是否正被其他操作使用").WithOutput(path + ": " + err.Error())
 	}
 	if !free {
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "实例 %d 正由另一次启动开机或做开机后设置", i), map[string]string{errs.Reason: "locked", errs.Lock: "start"})

@@ -103,7 +103,7 @@ func (m *Manager) saveNextUserOrientationLocked(ctx context.Context, i int, pare
 		return err
 	}
 	if p.PID != parent.PID || p.Created != parent.Created {
-		return errs.Newf(errs.NotReady, "窗口程序的记录（PID %d）不是发出旋转请求的进程（PID %d）", p.PID, parent.PID)
+		return errs.New(errs.NotReady, "旋转请求不是由当前实例窗口发出的").WithOutput(fmt.Sprintf("window pid %d, requester pid %d", p.PID, parent.PID))
 	}
 	if !emuwindow.NamesBoot(rec, current) {
 		return errs.New(errs.NotReady, "窗口程序的记录不属于这次开机")
@@ -113,7 +113,7 @@ func (m *Manager) saveNextUserOrientationLocked(ctx context.Context, i int, pare
 	if rec.QemuPID == 0 && rec.EmulatorPID != 0 {
 		launcher, ok := windowProgramFind(rec.EmulatorPID)
 		if !ok || rec.EmulatorCreated == 0 || launcher.Created != rec.EmulatorCreated {
-			return errs.Newf(errs.NotReady, "窗口程序的记录里启动器（PID %d）不是现在的进程（创建时间对不上）", rec.EmulatorPID)
+			return errs.New(errs.NotReady, "窗口记录与当前启动程序不符，未应用旋转请求").WithOutput(fmt.Sprintf("launcher pid %d: creation time mismatch", rec.EmulatorPID))
 		}
 	}
 	return m.finishUserOrientationLocked(ctx, i, current, orientation, angle, marker, pending)

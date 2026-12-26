@@ -1,7 +1,6 @@
 package window
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -30,14 +29,13 @@ func ClassicWindowed(name string, cmdline []string, cmdlineErr error) (windowed,
 // AdoptionConflict is the error of a start that would adopt instance i running the other way than opt asks for
 // (windowed: how it runs now). Switching would take a restart, which nobody asked for: the caller shuts it down first.
 func AdoptionConflict(i int, opt ModeRequest, windowed bool) error {
-	const asIs = "（不指定 --window / --headless 就照原样接管）"
 	switch {
 	case opt.Window && !windowed:
-		return errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正以无头方式运行，运行中不能换成带窗口", i).
-			WithAdvice(fmt.Sprintf("先关机再换：modavd stop %d，再 modavd start %d --window%s", i, i, asIs)), map[string]string{errs.Reason: "window_mismatch"})
+		return errs.WithDetails(errs.Newf(errs.Busy, "实例 %d 正在后台运行，不能直接切换为带窗口运行", i).
+			WithAdvice("请先正常关机，再用所需方式开机"), map[string]string{errs.Reason: "window_mismatch"})
 	case opt.Headless && windowed:
-		return errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正带窗口运行，运行中不能换成无头", i).
-			WithAdvice(fmt.Sprintf("先关机再换：modavd stop %d，再 modavd start %d --headless%s", i, i, asIs)), map[string]string{errs.Reason: "window_mismatch"})
+		return errs.WithDetails(errs.Newf(errs.Busy, "实例 %d 正在窗口中运行，不能直接切换为后台运行", i).
+			WithAdvice("请先正常关机，再用所需方式开机"), map[string]string{errs.Reason: "window_mismatch"})
 	}
 	return nil
 }

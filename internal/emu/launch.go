@@ -91,7 +91,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		}
 	}
 	if repaired, err := avd.RepairMovedRegistration(m.Root, i); err != nil {
-		return nil, errs.Wrap(errs.CodeOf(err), err, fmt.Sprintf("无法检查或更新实例 %d 的登记路径：%v", i, err))
+		return nil, errs.WrapCause(errs.CodeOf(err), err, "无法核对或更新实例 %d 的文件夹位置：%s", i)
 	} else if repaired {
 		m.Log.Infof("根目录已移动，实例 %d 的登记路径已更新为 %s", i, inst.Dir)
 	}
@@ -101,7 +101,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		if nextGrow {
 			m.applyAutoDisk(i)
 			if err := m.prepareNextDataDisk(ctx, i, spec); err != nil {
-				return nil, errs.Wrap(errs.CodeOf(err), err, "新引擎数据盘扩容失败："+err.Error())
+				return nil, errs.WrapCause(errs.CodeOf(err), err, "未能扩大数据盘：%s")
 			}
 		}
 	} else {
@@ -196,7 +196,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	if stock.Digitalis {
 		stockDigest, err = stock.CheckDigitalis(m.Root)
 		if err != nil {
-			return nil, errs.Wrap(errs.NotReady, err, "Digitalis 组件校验失败："+err.Error()).WithAdvice(ksu.DigitalisAdvice)
+			return nil, errs.WrapCause(errs.NotReady, err, "Digitalis 组件未通过校验：%s").WithAdvice(ksu.DigitalisAdvice)
 		}
 	}
 	if (modules && settings.NextKernelSU != "off") || stock.Any() {
@@ -208,7 +208,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	port := m.Root.Ports().Console(i)
 	busy, err := host.BusyPorts([]int{port, port + 1, port + 2})
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("ModAVD 实例 %d 读不出系统的 TCP 监听表: %v", i, err))
+		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("无法检查实例 %d 的连接端口是否可用", i)).WithOutput(err.Error())
 	}
 	if len(busy) > 0 {
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 要用的端口 %s 已被占用，请先关闭占用它们的程序",
@@ -280,7 +280,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	m.pruneLogs(i)
 	logPath, err := hostlaunch.LogPath(m.Root.LogsDir(), inst.Name)
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "创建模拟器日志失败: "+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, "无法创建模拟器日志").WithOutput(err.Error())
 	}
 
 	env := presentation.LogAndEnvironment(inst, k, memoryMB, settings, regionalEnv, args, m.Log)
@@ -412,7 +412,7 @@ func (m *Manager) prepareNextKeyDisk(ctx context.Context, in *avd.Instance, spec
 				return err
 			}
 			return errs.WithBootResult(
-				errs.Wrap(errs.PrecheckFailed, err, fmt.Sprintf("实例 %d 的磁盘检查未通过，已停止开机以保留原文件：%v", in.Index, err)).
+				errs.WrapCause(errs.PrecheckFailed, err, "实例 %d 的磁盘检查未通过，已停止开机以保留原文件：%s", in.Index).
 					WithAdvice("请确认整个 ModAVD 文件夹和原系统镜像都已移到新位置。不要删除实例磁盘，缺少原盘时请从完整备份恢复"),
 				errs.BootResultPrecheckDiskBacking)
 		}

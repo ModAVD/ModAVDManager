@@ -256,7 +256,7 @@ func (s *Service) WaitDiagnosticCaptureRuntime(ctx context.Context, i int, timeo
 			return errs.Wrap(errs.Canceled, ctx.Err(), "诊断设置已保存，等待日志采集切换时取消")
 		}
 		if time.Now().After(deadline) {
-			return errs.New(errs.Timeout, "诊断设置已保存，但宿主日志采集尚未完成切换").WithAdvice("重试相同的诊断开关命令")
+			return errs.New(errs.Timeout, "诊断设置已保存，但电脑上的日志采集尚未完成切换").WithAdvice("请再次应用相同的诊断设置")
 		}
 		if !s.LockHeld(i, "logcat") {
 			s.EnsureLogcat(ctx, i)

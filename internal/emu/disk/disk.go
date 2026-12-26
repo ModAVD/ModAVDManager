@@ -222,9 +222,9 @@ func (s *Service) Trim(ctx context.Context, i int) (*TrimResult, error) {
 	}
 	if !ok || maxBytes <= 0 {
 		if in.Engine == engine.Next {
-			return nil, errs.New(errs.Unsupported, "新引擎实例的 /data 未报告可用的 discard，无法回收磁盘空间")
+			return nil, errs.New(errs.Unsupported, "未能确认此实例的数据盘支持空间回收，本次不能回收")
 		}
-		return nil, errs.Newf(errs.Unsupported, "这个模拟器版本不支持回收磁盘空间（客体数据盘没有 discard）").
+		return nil, errs.New(errs.Unsupported, "这个模拟器版本不支持回收数据盘空间").
 			WithAdvice("请把 ModAVD 更新到带磁盘回收的版本，实例和游戏数据不受影响")
 	}
 
@@ -241,15 +241,15 @@ func (s *Service) Trim(ctx context.Context, i int) (*TrimResult, error) {
 // ParseQcow2Header parses the magic, cluster_bits, and virtual size from the first 32 bytes of a qcow2 image.
 func ParseQcow2Header(b []byte) (Qcow2Header, error) {
 	if len(b) < 32 {
-		return Qcow2Header{}, errs.New(errs.Internal, "数据盘文件太短，不是 qcow2 镜像")
+		return Qcow2Header{}, errs.New(errs.Internal, "数据盘文件太短，无法识别格式")
 	}
 	if binary.BigEndian.Uint32(b[0:4]) != 0x514649fb {
-		return Qcow2Header{}, errs.New(errs.Internal, "数据盘文件不是 qcow2 镜像")
+		return Qcow2Header{}, errs.New(errs.Internal, "数据盘文件不是支持的格式")
 	}
 	bits := binary.BigEndian.Uint32(b[20:24])
 	size := binary.BigEndian.Uint64(b[24:32])
 	if bits < 9 || bits > 21 || size > 1<<62 {
-		return Qcow2Header{}, errs.New(errs.Internal, "数据盘 qcow2 头里的簇大小或容量不合理")
+		return Qcow2Header{}, errs.New(errs.Internal, "数据盘文件的容量信息无效")
 	}
 	return Qcow2Header{VirtualSize: int64(size), ClusterSize: int64(1) << bits}, nil
 }
@@ -258,12 +258,12 @@ func ParseQcow2Header(b []byte) (Qcow2Header, error) {
 func ReadQcow2Header(path string) (Qcow2Header, error) {
 	f, err := root.OpenShared(path)
 	if err != nil {
-		return Qcow2Header{}, errs.Wrap(errs.Internal, err, "打不开数据盘文件: "+err.Error())
+		return Qcow2Header{}, errs.Wrap(errs.Internal, err, "无法打开实例的数据盘文件").WithOutput(err.Error())
 	}
 	defer f.Close()
 	buf := make([]byte, 32)
 	if _, err := io.ReadFull(f, buf); err != nil {
-		return Qcow2Header{}, errs.Wrap(errs.Internal, err, "读不了数据盘文件头: "+err.Error())
+		return Qcow2Header{}, errs.Wrap(errs.Internal, err, "无法读取数据盘的格式信息").WithOutput(err.Error())
 	}
 	return ParseQcow2Header(buf)
 }
@@ -306,13 +306,13 @@ func (s *Service) checkImage(ctx context.Context, image string, requireClean boo
 	defer cancel()
 	stdout, stderr, state, err := host.RunBound(cctx, exe, "check", "--output=json", image)
 	if ctx.Err() != nil {
-		return nil, "", errs.Wrap(errs.Canceled, ctx.Err(), "已取消（qemu-img 没跑完）")
+		return nil, "", errs.Wrap(errs.Canceled, ctx.Err(), "数据盘操作已取消")
 	}
 	if cctx.Err() == context.DeadlineExceeded {
-		return nil, "", errs.Newf(errs.Timeout, "qemu-img check %.0f 分钟没跑完", diskCheckTimeout.Minutes())
+		return nil, "", errs.Newf(errs.Timeout, "数据盘检查在 %.0f 分钟内未完成", diskCheckTimeout.Minutes())
 	}
 	if state == nil {
-		return nil, "", errs.Wrap(errs.Internal, err, "运行不了 qemu-img: "+err.Error())
+		return nil, "", errs.Wrap(errs.Internal, err, "无法启动数据盘处理工具").WithOutput(err.Error()).WithAdvice("请重新完整解压 ModAVD 安装包后再试")
 	}
 	code := state.ExitCode()
 	if code == 0 || (!requireClean && (code == 2 || code == 3)) {
@@ -377,7 +377,7 @@ func (s *Service) Info(ctx context.Context, i int) (*InfoResult, error) {
 	}
 	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
 	if !contract.RegularFile(overlay) {
-		return nil, errs.Newf(errs.NotFound, "实例 %d 没有数据盘覆盖层: %s", i, overlay).
+		return nil, errs.Newf(errs.NotFound, "未找到实例 %d 的数据盘文件", i).WithOutput(overlay).
 			WithAdvice("实例还没开过机，或数据盘不是这种格式")
 	}
 	if err := contract.CtxErr(ctx); err != nil {
@@ -437,7 +437,7 @@ func (s *Service) Info(ctx context.Context, i int) (*InfoResult, error) {
 		return res, nil
 	}
 	if res.ClusterBytes == 0 {
-		return nil, errs.New(errs.Internal, "读不到数据盘的簇大小")
+		return nil, errs.New(errs.Internal, "无法确定数据盘的空间分配单位")
 	}
 	alloc := *chk.AllocatedClusters * res.ClusterBytes
 	res.AllocatedBytes = &alloc
@@ -463,7 +463,7 @@ func (s *Service) Details(ctx context.Context, i int) (*DetailsResult, error) {
 	}
 	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
 	if !contract.RegularFile(overlay) {
-		return nil, errs.Newf(errs.NotFound, "实例 %d 没有数据盘覆盖层: %s", i, overlay).
+		return nil, errs.Newf(errs.NotFound, "未找到实例 %d 的数据盘文件", i).WithOutput(overlay).
 			WithAdvice("实例还没开过机，或数据盘不是这种格式")
 	}
 	if err := contract.CtxErr(ctx); err != nil {
@@ -545,7 +545,7 @@ func (s *Service) lockInstanceForCompact(i int) (func(), error) {
 		}
 		if err != nil {
 			unlock()
-			return nil, errs.Wrap(errs.Internal, err, "实例锁文件打不开: "+path)
+			return nil, errs.Wrap(errs.Internal, err, "无法开始整理数据盘").WithOutput(fmt.Sprintf("%s: %v", path, err))
 		}
 		if !ok {
 			unlock()
@@ -576,13 +576,13 @@ func (s *Service) runQemuImg(ctx context.Context, timeout time.Duration, args ..
 	defer cancel()
 	so, se, state, runErr := host.RunBound(cctx, exe, args...)
 	if ctx.Err() != nil {
-		return nil, nil, 0, errs.Wrap(errs.Canceled, ctx.Err(), "已取消（qemu-img 没跑完）")
+		return nil, nil, 0, errs.Wrap(errs.Canceled, ctx.Err(), "数据盘操作已取消")
 	}
 	if cctx.Err() == context.DeadlineExceeded {
-		return nil, nil, 0, errs.Newf(errs.Timeout, "qemu-img %s %s没跑完", args[0], QemuImgTimeoutText(timeout))
+		return nil, nil, 0, errs.Newf(errs.Timeout, "数据盘操作在 %s内未完成", QemuImgTimeoutText(timeout)).WithOutput("qemu-img " + args[0])
 	}
 	if state == nil {
-		return nil, nil, 0, errs.Wrap(errs.Internal, runErr, "运行不了 qemu-img: "+runErr.Error())
+		return nil, nil, 0, errs.Wrap(errs.Internal, runErr, "无法启动数据盘处理工具").WithOutput(runErr.Error()).WithAdvice("请重新完整解压 ModAVD 安装包后再试")
 	}
 	return so, se, state.ExitCode(), nil
 }
@@ -615,11 +615,11 @@ func (s *Service) qemuImgInfo(ctx context.Context, image string) (*QemuImgInfoRe
 func DecodeQemuImgInfo(so []byte) (*QemuImgInfoResult, error) {
 	start := bytes.IndexByte(so, '{')
 	if start < 0 {
-		return nil, errs.New(errs.Internal, "qemu-img info 没有输出 JSON")
+		return nil, errs.New(errs.Internal, "没有收到可识别的数据盘信息").WithOutput(contract.OrText(contract.Tail(string(so), 200), "(empty)"))
 	}
 	var r QemuImgInfoResult
 	if err := json.NewDecoder(bytes.NewReader(so[start:])).Decode(&r); err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "读不懂 qemu-img info 的输出: "+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, "数据盘信息格式有误，无法读取").WithOutput(fmt.Sprintf("%v\n%s", err, contract.Tail(string(so), 200)))
 	}
 	return &r, nil
 }
@@ -650,9 +650,9 @@ func (s *Service) verifyCompacted(ctx context.Context, orig, tmp string, spec en
 	}
 	if failure != "" {
 		if growing {
-			return errs.Newf(errs.Internal, "扩容副本检查失败：%s，原盘未动", failure)
+			return errs.New(errs.Internal, "扩容后的副本未通过检查，原盘未动").WithOutput(failure)
 		}
-		return errs.Newf(errs.Internal, "整理后的数据盘检查没通过：%s，放弃替换，原盘未动", failure)
+		return errs.New(errs.Internal, "整理后的副本未通过检查，原盘未动").WithOutput(failure)
 	}
 	chk, err := ParseQemuImgCheck(out)
 	if err != nil {
@@ -747,9 +747,9 @@ func (s *Service) probeCompactAllocated(ctx context.Context, overlay string, clu
 	}
 	if failure != "" {
 		if growing {
-			return nil, errs.Newf(errs.Internal, "扩容前检查数据盘失败：%s，原盘未动", failure)
+			return nil, errs.New(errs.Internal, "数据盘没有通过扩容前的检查，原盘未动").WithOutput(failure)
 		}
-		return nil, errs.Newf(errs.Internal, "整理前检查数据盘没通过：%s，没有整理", failure)
+		return nil, errs.New(errs.Internal, "数据盘没有通过检查，本次没有整理").WithOutput(failure)
 	}
 	chk, err := ParseQemuImgCheck(out)
 	if err != nil {
@@ -784,7 +784,7 @@ func CompactHostBytes(path string) (int64, error) {
 		return 0, err
 	}
 	if n > math.MaxInt64 {
-		return 0, errs.New(errs.Internal, "宿主文件占用超出可表示范围，无法整理")
+		return 0, errs.New(errs.Internal, "无法计算数据盘在电脑上占用的空间，不能整理")
 	}
 	return int64(n), nil
 }
@@ -794,7 +794,7 @@ func (s *Service) clearStrayCompactTmp(tmp string) error {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		return errs.Wrap(errs.Internal, err, "查看整理临时文件失败: "+err.Error())
+		return errs.Wrap(errs.Internal, err, "无法检查磁盘整理留下的临时文件").WithOutput(err.Error())
 	}
 	s.log().Infof("删除上次整理遗留的临时文件（数据盘是完整的原盘，未受影响）：%s", tmp)
 	return removeCompactTmp(tmp)
@@ -802,7 +802,7 @@ func (s *Service) clearStrayCompactTmp(tmp string) error {
 
 func removeCompactTmp(tmp string) error {
 	if err := os.Remove(tmp); err != nil && !os.IsNotExist(err) {
-		return errs.Wrap(errs.Internal, err, "删除整理临时文件失败: "+err.Error())
+		return errs.Wrap(errs.Internal, err, "无法清理磁盘整理留下的临时文件").WithOutput(err.Error())
 	}
 	return nil
 }
@@ -823,7 +823,7 @@ func (s *Service) Compact(ctx context.Context, i int, progress func(contract.Pro
 	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
 	st, err := os.Lstat(overlay)
 	if err != nil && !os.IsNotExist(err) {
-		return nil, errs.Wrap(errs.Internal, err, "查看数据盘覆盖层失败: "+overlay+": "+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, "无法查看实例的数据盘文件").WithOutput(fmt.Sprintf("%s: %v", overlay, err))
 	}
 	if err == nil {
 		if err := CheckCompactOverlayLinks(overlay, st); err != nil {
@@ -831,7 +831,7 @@ func (s *Service) Compact(ctx context.Context, i int, progress func(contract.Pro
 		}
 	}
 	if err != nil || !st.Mode().IsRegular() {
-		return nil, errs.Newf(errs.NotFound, "实例 %d 没有数据盘覆盖层: %s", i, overlay).
+		return nil, errs.Newf(errs.NotFound, "未找到实例 %d 的数据盘文件", i).WithOutput(overlay).
 			WithAdvice("实例还没开过机，或数据盘不是这种格式")
 	}
 	if err := RequireCompactFS(overlay); err != nil {
@@ -846,7 +846,7 @@ func (s *Service) Compact(ctx context.Context, i int, progress func(contract.Pro
 		return nil, err
 	} else if running {
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 未关闭，无法整理磁盘", i).
-			WithAdvice(fmt.Sprintf("先 modavd stop %d，关机后再整理", i)), map[string]string{errs.Reason: "running"})
+			WithAdvice(fmt.Sprintf("请先正常关闭实例 %d，再整理磁盘", i)), map[string]string{errs.Reason: "running"})
 	}
 	return s.rewriteDataDisk(ctx, in, spec, st, 0, false, progress)
 }
@@ -866,7 +866,7 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	if len(info.Snapshots) > 0 {
 		if growing {
 			return nil, errs.Newf(errs.Unsupported, "数据盘有 %d 个内部快照，不能扩容", len(info.Snapshots)).
-				WithAdvice("请先备份，并处理内部快照后重试")
+				WithAdvice("先删掉快照再扩容")
 		}
 		return nil, errs.Newf(errs.Unsupported, "数据盘里有 %d 个内部快照，整理磁盘会丢掉它们", len(info.Snapshots)).
 			WithAdvice("先删掉快照再整理")
@@ -874,22 +874,22 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	if DirHasEntries(filepath.Join(in.Dir, "snapshots")) {
 		if growing {
 			return nil, errs.New(errs.Unsupported, "实例有内存快照，不能扩容数据盘").
-				WithAdvice("请先备份，并处理内存快照后重试")
+				WithAdvice("先删掉快照再扩容")
 		}
-		return nil, errs.New(errs.Unsupported, "实例里有内存快照（snapshots 目录非空），整理磁盘会和它们对不上").
+		return nil, errs.New(errs.Unsupported, "实例保留了内存快照，不能安全整理数据盘").
 			WithAdvice("先删掉快照再整理")
 	}
 	if info.BackingFilename == "" {
 		if growing {
-			return nil, errs.New(errs.Unsupported, "无法确认原数据盘的后备链，未动原盘")
+			return nil, errs.New(errs.Unsupported, "无法确认原数据盘所依赖的基础磁盘，原盘未动")
 		}
-		return nil, errs.New(errs.Unsupported, "数据盘没有 backing，不整理（避免把整盘复制进来）")
+		return nil, errs.New(errs.Unsupported, "数据盘未引用基础磁盘，为避免复制整个磁盘，本次不整理")
 	}
 	if info.BackingFilenameFmt == "" {
 		if growing {
-			return nil, errs.New(errs.Unsupported, "无法确认原数据盘的后备链，未动原盘")
+			return nil, errs.New(errs.Unsupported, "无法确认原数据盘所依赖的基础磁盘，原盘未动")
 		}
-		return nil, errs.New(errs.Unsupported, "读不到数据盘 backing 的格式，不整理")
+		return nil, errs.New(errs.Unsupported, "无法确定基础磁盘的格式，本次不整理")
 	}
 	backingName := filepath.Base(info.BackingFilename)
 	next := spec.Kind == engine.Next
@@ -897,7 +897,7 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 		backingName = spec.DataDiskBacking()
 		if info.BackingFilename != backingName || info.BackingFilenameFmt != "raw" || !contract.RegularFile(filepath.Join(in.Dir, backingName)) {
 			if growing {
-				return nil, errs.New(errs.Unsupported, "无法确认原数据盘的后备链，未动原盘")
+				return nil, errs.New(errs.Unsupported, "无法确认原数据盘所依赖的基础磁盘，原盘未动")
 			}
 			return nil, errs.New(errs.Unsupported, "无法确认数据盘使用了正确的基础磁盘，不能整理").WithOutput(fmt.Sprintf("expected raw backing: %s", backingName))
 		}
@@ -954,7 +954,7 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	need, err := CompactRequiredSpace(workAllocated)
 	if err != nil {
 		if growing {
-			return nil, errs.Wrap(errs.Unsupported, err, "扩容数据盘所需空间超出可表示范围")
+			return nil, errs.Wrap(errs.Unsupported, err, "无法计算这次扩容需要的磁盘空间")
 		}
 		return nil, err
 	}
@@ -969,13 +969,13 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	if free < uint64(need) {
 		if growing {
 			return nil, errs.WithBootResult(
-				errs.Newf(errs.PrecheckFailed, "扩容数据盘需要约 %s 宿主空间，只剩 %s，请先腾出约 %s",
+				errs.Newf(errs.PrecheckFailed, "扩容需要电脑上约 %s 空间，现在只剩 %s，请再腾出约 %s",
 					GiB(need), GiB(int64(free)), GiB(need-int64(free))),
 				errs.BootResultPrecheckDisk)
 		}
 		return nil, errs.Newf(errs.Unsupported,
-			"整理磁盘大约需要 %s 可用空间，%s 所在磁盘只剩 %s，请先腾出约 %s 再整理",
-			GiB(need), in.Dir, GiB(int64(free)), GiB(need-int64(free))).
+			"整理数据盘需要约 %s 空间，电脑磁盘只剩 %s，请再腾出约 %s",
+			GiB(need), GiB(int64(free)), GiB(need-int64(free))).WithOutput(in.Dir).
 			WithAdvice("整理会先写一份新的数据盘，空间不够会写满磁盘、拖累同一个磁盘上开着的其他实例")
 	}
 
@@ -1015,9 +1015,9 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	if err := syncFile(tmp); err != nil {
 		_ = os.Remove(tmp)
 		if growing {
-			return nil, errs.Wrap(errs.Internal, err, "刷新扩容副本失败，原盘未动")
+			return nil, errs.Wrap(errs.Internal, err, "无法确认扩容后的副本已保存，原盘未动")
 		}
-		return nil, errs.Wrap(errs.Internal, err, "刷新整理后的数据盘失败")
+		return nil, errs.Wrap(errs.Internal, err, "无法确认整理后的数据盘已保存")
 	}
 	after, err := CompactHostBytes(tmp)
 	if err != nil {

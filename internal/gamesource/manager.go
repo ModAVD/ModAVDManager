@@ -50,7 +50,8 @@ type Player struct {
 	Ready     bool   `json:"ready"`
 	Port      int    `json:"adb_port,omitempty"`
 	Error     int    `json:"error_code,omitempty"`
-	Message   string `json:"error,omitempty"` // only on the placeholder row of a player that could not be read (Index -1)
+	Message   string `json:"error,omitempty"`  // only on the placeholder row of a player that could not be read (Index -1)
+	Output    string `json:"output,omitempty"` // diagnostics for a failed instance listing
 	Edition   string `json:"edition,omitempty"`
 	enginePID uint32
 }
@@ -205,10 +206,10 @@ func (i installation) command(ctx context.Context, args ...string) ([]byte, erro
 		return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return nil, errs.Newf(errs.Timeout, "%s 命令超时", i.kind)
+		return nil, errs.Newf(errs.Timeout, "等待 %s 模拟器回应超时", i.kind)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w", filepath.Base(i.exe), args[0], err)
+		return nil, errs.Wrap(errs.Internal, err, "源模拟器未能完成操作").WithOutput(fmt.Sprintf("%s %s: %s", filepath.Base(i.exe), args[0], err))
 	}
 	return out, nil
 }
@@ -237,7 +238,7 @@ func listAll(ctx context.Context, found []installation) ([]Player, error) {
 			if errs.CodeOf(err) == errs.Canceled {
 				return nil, err
 			}
-			list = []Player{{Source: Source{Kind: i.kind, Index: -1}, Error: -1, Message: err.Error()}}
+			list = []Player{{Source: Source{Kind: i.kind, Index: -1}, Error: -1, Message: err.Error(), Output: errs.OutputOf(err)}}
 		}
 		for pos := range list {
 			p := &list[pos]
@@ -283,7 +284,12 @@ func (i installation) launch(ctx context.Context, index int) error {
 		return err
 	}
 	if reply.Code == nil || *reply.Code != 0 {
-		return errs.Newf(errs.LaunchFailed, "MuMu 实例 %d 启动失败：%s", index, reply.Message)
+		code := "missing"
+		if reply.Code != nil {
+			code = strconv.Itoa(*reply.Code)
+		}
+		// The vendor message is unstructured and can contain URLs or credentials.
+		return errs.Newf(errs.LaunchFailed, "MuMu 实例 %d 未能启动", index).WithOutput("control: errcode=" + code)
 	}
 	return nil
 }
@@ -332,7 +338,7 @@ func (i installation) ready(ctx context.Context, s Source, launch bool) (Player,
 		}
 		p := players[pos]
 		if p.Error != 0 {
-			return Player{}, fmt.Errorf("%s info %d: %d", s.Kind, s.Index, p.Error)
+			return Player{}, errs.Newf(errs.Internal, "未能读取 %s 实例 %d 的状态", s.Kind, s.Index).WithOutput(strconv.Itoa(p.Error))
 		}
 		if p.Ready {
 			// ldPort uses the edition tagged by listAll; fresh rows from list need it too.
@@ -356,7 +362,7 @@ func (i installation) ready(ctx context.Context, s Source, launch bool) (Player,
 		select {
 		case <-ctx.Done():
 			if ctx.Err() == context.DeadlineExceeded {
-				return Player{}, errs.Newf(errs.Timeout, "等待 %s 实例 %d 的本机 ADB 连接超时", s.Kind, s.Index)
+				return Player{}, errs.Newf(errs.Timeout, "未能在规定时间内连接到 %s 实例 %d", s.Kind, s.Index)
 			}
 			return Player{}, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
 		case <-time.After(time.Second):

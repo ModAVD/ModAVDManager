@@ -140,6 +140,7 @@ type AppLaunch struct {
 	Code    string  `json:"code,omitempty"`
 	Message string  `json:"message,omitempty"`
 	Advice  string  `json:"advice,omitempty"`
+	Output  string  `json:"output,omitempty"`
 }
 
 // Err is the failure as an error (nil when OK).
@@ -147,7 +148,7 @@ func (a *AppLaunch) Err() error {
 	if a == nil || a.OK {
 		return nil
 	}
-	return errs.New(a.Code, a.Message).WithAdvice(a.Advice)
+	return errs.New(a.Code, a.Message).WithAdvice(a.Advice).WithOutput(a.Output)
 }
 
 // Guest is how Launch reaches the guest; tests inject a fake. Every call carries the context it must stop with.
@@ -202,7 +203,7 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 		res.OK, res.Code, res.Message, res.Advice = false, code, msg, advice
 		res.Seconds = time.Since(start).Seconds()
 		if ctx.Err() != nil {
-			res.Code, res.Message, res.Advice = errs.Canceled, "已取消", ""
+			res.Code, res.Message, res.Advice, res.Output = errs.Canceled, "已取消", "", ""
 		}
 		return res
 	}
@@ -215,7 +216,8 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 		return fail(errs.AppNotInstalled, fmt.Sprintf("实例里没有安装应用 %s", t.Package),
 			"先装上这个应用（modavd install <i> <apk>，或在实例里自己装），再用 --launch 打开")
 	default:
-		return fail(errs.AppLaunchFailed, fmt.Sprintf("查不出应用 %s 装没装：%s", t.Package, contract.Tail(out.Out, 200)), "")
+		res.Output = fmt.Sprintf("exit %d: %s", out.Code, contract.Tail(out.Out, 200))
+		return fail(errs.AppLaunchFailed, fmt.Sprintf("无法确认实例是否安装了应用 %s", t.Package), "")
 	}
 
 	// One look before anything is started: is there a process, and what is in front. A process that cannot be read
@@ -243,8 +245,9 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 			t.Package, 20*time.Second)
 		c, ok := ParseLauncherComponent(t.Package, out.Out)
 		if !ok {
-			return fail(errs.AppLaunchFailed, fmt.Sprintf("应用 %s 没有桌面启动入口，或查不出来：%s", t.Package, contract.Tail(out.Out, 200)),
-				"知道 Activity 的话用 --launch 包名/Activity 直接指定")
+			res.Output = fmt.Sprintf("exit %d: %s", out.Code, contract.Tail(out.Out, 200))
+			return fail(errs.AppLaunchFailed, fmt.Sprintf("未找到应用 %s 的桌面启动入口", t.Package),
+				"如果应用确实已安装，请在实例里手动打开")
 		}
 		component = c
 	}
@@ -255,7 +258,8 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 	}
 
 	if failed, why := amStartFailed(g.Shell(ctx, "am start -n "+component, 30*time.Second)); failed {
-		return fail(errs.AppLaunchFailed, fmt.Sprintf("打开 %s 失败：%s", component, why), "")
+		res.Output = why
+		return fail(errs.AppLaunchFailed, fmt.Sprintf("实例未能打开应用 %s，没能识别原因", t.Package), "")
 	}
 
 	// One deadline for the whole wait, and every look carries it: a look that hangs ends with it, and what comes back
@@ -290,7 +294,7 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 	}
 	return fail(errs.Timeout, fmt.Sprintf("已发出打开 %s 的请求，但 %.0f 秒内它没有到前台（前台是：%s）",
 		component, g.Timeout.Seconds(), front),
-		"应用可能还在弹权限或更新窗口，到实例里看一眼；也可能没起来，用 modavd shell 看 logcat")
+		"请查看实例中是否有等待处理的提示")
 }
 
 // parsePmPath reads `pm path <pkg>`: installed when a "package:" line is there; ok=false when the output is neither
@@ -379,6 +383,9 @@ func (s *LaunchService) OpenApp(ctx context.Context, i int, t AppTarget) *AppLau
 		s.log().Infof("实例 %d 已打开应用 %s（%.1f 秒）", i, contract.OrText(r.Component, r.Package), r.Seconds)
 	} else {
 		s.log().Warnf("实例 %d 没能打开应用 %s：%s", i, t, r.Message)
+		if r.Output != "" {
+			s.log().Infof("%s", errs.LogText(r.Err()))
+		}
 	}
 	return r
 }
@@ -400,10 +407,10 @@ func (s *LaunchService) LaunchApp(ctx context.Context, i int, t AppTarget) (*Lau
 			map[string]string{errs.Reason: "locked", errs.Lock: "start"})
 	case s.LockHeld(i, s.BridgeTaskLk):
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 的开机流程还没走完（在装执行桥，中间会关机再开机），不能打开应用", i).
-			WithAdvice("等 modavd status 里的 busy 没有了再试"), map[string]string{errs.Reason: "locked", errs.Lock: s.BridgeTaskLk})
+			WithAdvice("请等当前操作完成后再打开应用"), map[string]string{errs.Reason: "locked", errs.Lock: s.BridgeTaskLk})
 	case s.LockHeld(i, "bridge"):
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在装卸执行桥、Google Play 商店或改 GLES 3.2 开关，不能打开应用", i).
-			WithAdvice("等 modavd status 里的 busy 没有了再试"), map[string]string{errs.Reason: "locked", errs.Lock: "bridge"})
+			WithAdvice("请等当前操作完成后再打开应用"), map[string]string{errs.Reason: "locked", errs.Lock: "bridge"})
 	}
 	if running, err := s.Running(i); err != nil {
 		return nil, err

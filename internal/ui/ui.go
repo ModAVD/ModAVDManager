@@ -438,7 +438,8 @@ func Run(ctx context.Context, opt Options) error {
 	var w *Window
 	if opt.OpenWindow && startErr == nil {
 		if w, err = s.openManagerWindow(base + "?t=" + s.token); err != nil {
-			s.log.Errorf("打不开管理器窗口: %v", err)
+			s.log.Errorf("无法打开管理器窗口")
+			s.log.Infof("%s", errs.LogText(err))
 		} else if w != nil && w.Edge {
 			s.log.Infof("已用 %s 应用窗口打开管理器", appBrowserName())
 		} else if w != nil && w.Wails {
@@ -529,7 +530,8 @@ func (s *server) closeManagerWindowForExit() {
 		return
 	}
 	if err := s.closeWindow(); err != nil {
-		s.log.Warnf("退出前没能关闭 Wails 管理器窗口: %v", err)
+		s.log.Warnf("退出前未能关闭管理器窗口")
+		s.log.Infof("%s", errs.LogText(err))
 	}
 	select {
 	case <-done:
@@ -677,7 +679,7 @@ func listenError(addr string, err error) error {
 		return errs.Wrap(errs.PortConflict, err, "管理器用不了端口 "+port+"（被别的程序占用，或被系统保留）").
 			WithAdvice("换一个端口（--port），或者不带 --port 让系统挑一个空闲端口")
 	}
-	return errs.Wrap(errs.Internal, err, "管理器监听 "+addr+" 失败: "+err.Error())
+	return errs.Wrap(errs.Internal, err, "管理器未能在本机建立连接，没能识别原因").WithOutput(addr + "\n" + err.Error())
 }
 
 func appBrowserName() string {

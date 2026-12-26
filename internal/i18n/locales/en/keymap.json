@@ -1,4 +1,6 @@
 {
+  "按键映射文件格式有误，无法读取": "Could not read the key mapping file because its format is invalid",
+  "无法读取按键映射文件": "Could not read the key mapping file",
   "当前窗口无法确认备份中的 Android 返回操作": "The current window cannot verify the Android Back action in the backup.",
   "请打开配套的新引擎窗口后重试，或停用映射并恢复（命令行加 --disable-mapping）": "Open the matching Next window and retry, or restore with mapping disabled (use --disable-mapping on the command line).",
   "当前窗口未确认支持单次宏": "This window has not confirmed single-run macro support",
@@ -62,7 +64,6 @@
   "启用映射时必须选择方案": "Choose a profile before enabling the keymap",
   "备份方案无效": "Invalid backup profile",
   "导入后最多可保留 128 套方案": "The instance can hold up to 128 profiles after import",
-  "按键映射 JSON 无效：%s": "Invalid keymap JSON: %s",
   "按键映射字段 %s：%s": "Keymap field %s: %s",
   "按键映射已更新（当前版本 %d，草稿版本 %d）": "The keymap changed (current revision %d, draft revision %d)",
   "按键映射文件只能包含一个 JSON 对象": "The keymap file must contain exactly one JSON object",
@@ -98,7 +99,6 @@
   "要替换的方案不存在": "The profile to replace does not exist",
   "该组合键由 Windows 保留": "Windows reserves this key combination",
   "读不了实例的按键映射文件": "Could not read the instance's keymap file",
-  "读不了按键映射数据": "Could not read keymap data",
   "选择的方案不存在": "The selected profile does not exist",
   "重新加载最新方案，再应用草稿修改": "Reload the latest profiles, then reapply the draft changes",
   "需要方案数组，上限为 128 套": "An array of up to 128 profiles is required",

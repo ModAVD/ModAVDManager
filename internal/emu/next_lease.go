@@ -66,7 +66,7 @@ func (m *Manager) admitMacNext(ctx context.Context, l root.NextLease, exe string
 			return err
 		}
 		if !up {
-			return errs.New(errs.NotReady, "工作区私有 adb 服务尚未就绪")
+			return errs.New(errs.NotReady, "这套 ModAVD 的安卓连接服务尚未就绪")
 		}
 	}
 	return nil
@@ -144,7 +144,7 @@ func (m *Manager) waitNextExit(ctx context.Context, pinned root.NextLease) (stri
 	r, i := m.Root, pinned.Instance
 	for !emuboot.NextReleased(r, pinned) {
 		if !sleepOrDone(ctx, 150*time.Millisecond) {
-			return "", true, errs.Newf(errs.Timeout, "实例 %d 的 QEMU、启动器、运行记录、锁或端口尚未全部释放，已保留启动租约", i)
+			return "", true, errs.Newf(errs.Timeout, "实例 %d 的关机尚未完成，已保留运行记录", i)
 		}
 	}
 	final, err := emuboot.LockNextLease(r, i)

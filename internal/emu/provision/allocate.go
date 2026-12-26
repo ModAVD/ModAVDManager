@@ -44,8 +44,8 @@ func (m Allocator) FreeIndexes(n int) ([]int, error) {
 		i, err := m.NextIndex(existing)
 		if err != nil {
 			if len(out) > 0 && errs.CodeOf(err) == errs.Busy {
-				return nil, errs.Newf(errs.Busy, "只有 %d 个空闲编号（端口也要空着），建不了 %d 台", len(out), n).
-					WithAdvice("少建几台，或者先删掉不用的实例")
+				return nil, errs.Newf(errs.Busy, "只有 %d 个可用的实例编号，无法一次新建 %d 台", len(out), n).
+					WithAdvice("请减少本次新建的实例数")
 			}
 			return nil, err
 		}

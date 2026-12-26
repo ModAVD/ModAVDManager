@@ -98,7 +98,7 @@ func (m *Manager) lockInstanceForClone(i int) (func(), error) {
 		l, ok, err := host.TryLock(m.lockPath(i, kw.kind))
 		if err != nil {
 			unlock()
-			return nil, errs.Wrap(errs.Internal, err, "实例锁文件打不开: "+m.lockPath(i, kw.kind))
+			return nil, errs.Wrap(errs.Internal, err, "无法确认实例是否正被其他操作使用").WithOutput(m.lockPath(i, kw.kind) + ": " + err.Error())
 		}
 		if !ok {
 			unlock()
@@ -170,7 +170,7 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		return nil, err
 	} else if running {
 		return nil, errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 未关闭，无法复制", src).
-			WithAdvice(fmt.Sprintf("先 modavd stop %d，关机后再复制", src)), map[string]string{errs.Reason: "running"})
+			WithAdvice("请先正常关闭原实例，再复制"), map[string]string{errs.Reason: "running"})
 	}
 
 	imageDir := filepath.Join(m.Root.RuntimeSDK(), filepath.Clean(in.Config.Value("image.sysdir.1")))
@@ -190,7 +190,7 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	}
 	free, err := cloneDiskFree(parent)
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "读不了剩余空间: "+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, "无法读取实例所在磁盘的可用空间").WithOutput(err.Error())
 	}
 	if want := uint64(need) + cloneHeadroom; free < want {
 		return nil, errs.WithDetails(errs.Newf(errs.PrecheckFailed,
@@ -225,7 +225,7 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		if errors.Is(err, fs.ErrExist) {
 			return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", root.AvdName(dst))
 		}
-		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", dstDir, err))
+		return nil, errs.Wrap(errs.Internal, err, "无法创建新实例的文件夹").WithOutput(dstDir + ": " + err.Error())
 	}
 	var undoStorage func() error
 	if req.StorageDir != "" {

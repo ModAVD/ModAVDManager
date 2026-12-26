@@ -65,7 +65,7 @@ func (s *server) handleSetLocale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := i18n.SavePreference(pref); err != nil {
-		writeError(w, errs.Wrap(errs.Internal, err, "保存语言设置失败: "+err.Error()))
+		writeError(w, errs.Wrap(errs.Internal, err, "无法保存管理器的语言设置").WithOutput(err.Error()))
 		return
 	}
 	i18n.Set(pref)

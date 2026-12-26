@@ -92,12 +92,12 @@ func parseMuMuPlayers(out []byte) ([]Player, error) {
 		}
 	}
 	if values == 0 {
-		return nil, errs.Newf(errs.Internal, "MuMu info：输出里没有可读的实例信息：%s", snippet(out))
+		return nil, errs.New(errs.Internal, "无法识别 MuMu 模拟器返回的实例列表").WithOutput("info: bytes=" + strconv.Itoa(len(out)) + ", objects=" + strconv.Itoa(values))
 	}
 	// An empty object is a MuMu without instances. Objects with content but no instance in them (only tracking
 	// records, an error reply) are output this code does not understand, which must not read as "no instances".
 	if len(found) == 0 && content {
-		return nil, errs.Newf(errs.Internal, "MuMu info：输出里没有实例信息：%s", snippet(out))
+		return nil, errs.New(errs.Internal, "MuMu 模拟器的回复中没有实例信息").WithOutput("info: bytes=" + strconv.Itoa(len(out)) + ", objects=" + strconv.Itoa(values))
 	}
 	sort.SliceStable(found, func(a, b int) bool { return found[a].Index < found[b].Index })
 	result := make([]Player, 0, len(found))
@@ -107,12 +107,4 @@ func parseMuMuPlayers(out []byte) ([]Player, error) {
 		}
 	}
 	return result, nil
-}
-
-func snippet(out []byte) string {
-	s := strings.TrimSpace(string(out))
-	if len(s) > 200 {
-		s = s[:200] + "…"
-	}
-	return s
 }

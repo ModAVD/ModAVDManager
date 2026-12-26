@@ -110,7 +110,7 @@ func regular(path string) (*os.File, error) {
 		return nil, e
 	}
 	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("不是普通文件：%s", path)
+		return nil, errs.New(errs.Internal, "实例文件不是可归档的普通文件").WithOutput(path)
 	}
 	f, e := os.Open(path)
 	if e != nil {
@@ -119,7 +119,7 @@ func regular(path string) (*os.File, error) {
 	now, e := f.Stat()
 	if e != nil || !os.SameFile(st, now) {
 		f.Close()
-		return nil, fmt.Errorf("读取期间文件已变化：%s", path)
+		return nil, errs.New(errs.Internal, "读取期间实例文件发生变化，无法安全归档").WithOutput(path)
 	}
 	return f, nil
 }
@@ -135,7 +135,7 @@ func (c Codec) keySize() (int64, error) {
 		return 0, e
 	}
 	if n == 0 || hex.EncodeToString(h.Sum(nil)) != c.KeyPin {
-		return 0, errors.New("本机 Google Play 后备镜像与整包不符")
+		return 0, errors.New("本机 Google Play 系统镜像与整包不符")
 	}
 	return n, nil
 }
@@ -183,7 +183,7 @@ func standardBacking(overlay, base string) bool {
 }
 func (c Codec) info(ctx context.Context, overlay, base string) (int64, error) {
 	if !standardBacking(overlay, base) {
-		return 0, fmt.Errorf("不支持的磁盘后备链：%s", filepath.Base(overlay))
+		return 0, fmt.Errorf("不支持 %s 使用的基础磁盘配置", filepath.Base(overlay))
 	}
 	b, e := c.cmd(ctx, "info", "-f", "qcow2", "--output=json", overlay)
 	if e != nil {
@@ -205,7 +205,7 @@ func (c Codec) info(ctx context.Context, overlay, base string) (int64, error) {
 		recorded = filepath.Join(filepath.Dir(overlay), recorded)
 	}
 	if x.Format != "qcow2" || x.BackingFilename == "" || x.BackingFilenameFmt != "raw" || x.Specific.Data.External != "" || len(x.Snapshots) != 0 || !strings.EqualFold(filepath.Clean(recorded), filepath.Clean(base)) || x.VirtualSize <= 0 || x.VirtualSize > MaxDisk {
-		return 0, fmt.Errorf("不支持的磁盘后备链：%s", filepath.Base(overlay))
+		return 0, fmt.Errorf("不支持 %s 使用的基础磁盘配置", filepath.Base(overlay))
 	}
 	return x.VirtualSize, nil
 }
@@ -308,7 +308,7 @@ func (c Codec) Open(path string) (*Reader, error) {
 		return nil, e
 	}
 	if g[2] != k {
-		return nil, errors.New("本机后备镜像容量与归档不一致")
+		return nil, errors.New("本机基础系统镜像的容量与归档记录不一致")
 	}
 	var end [3]int64
 	badRange := errors.New("归档包含无效或重叠的磁盘数据区间")

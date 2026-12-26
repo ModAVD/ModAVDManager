@@ -229,10 +229,13 @@ func TestADBAuthUnauthorizedAgainAfterOneRetryGetsFinalMessage(t *testing.T) {
 	if errs.CodeOf(gotErr) != errs.Timeout || !errors.Is(gotErr, errADBAuthExpiredAfterRetry) {
 		t.Fatalf("final error lost its Timeout code or retry cause: %v", gotErr)
 	}
-	for _, want := range []string{"已自动关机并重新开机一次", "请手动正常关机并再开一次", "不同的 adbkey", "私有 adb server。日志见 " + logsDir} {
+	for _, want := range []string{"已自动重启一次", "正常关闭该实例", "拒绝管理器连接"} {
 		if !strings.Contains(gotErr.Error(), want) {
 			t.Errorf("final error lacks %q: %v", want, gotErr)
 		}
+	}
+	if strings.Contains(gotErr.Error(), logsDir) || !strings.Contains(errs.OutputOf(gotErr), logsDir) || !strings.Contains(errs.OutputOf(gotErr), "adb: unauthorized") {
+		t.Errorf("missing or misplaced adb/log details: %v / %q", gotErr, errs.OutputOf(gotErr))
 	}
 	if strings.Contains(gotErr.Error(), "。。") || strings.Contains(gotErr.Error(), "。；") {
 		t.Errorf("final error has doubled or mixed punctuation at its join: %v", gotErr)

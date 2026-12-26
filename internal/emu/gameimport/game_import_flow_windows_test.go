@@ -390,7 +390,7 @@ func TestImportSizePreservesFailureDiagnostic(t *testing.T) {
 			t.Setenv("MODAVD_FAKE_IMPORT_STDERR", tc.stderr)
 			n, err := importSize(t.Context(), importDevice{m: m}, []string{"/test"})
 			var exit *exec.ExitError
-			if n != 0 || !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.HasSuffix(err.Error(), " ("+tc.detail+")") {
+			if n != 0 || !errors.As(err, &exit) || exit.ExitCode() != 1 || strings.Contains(err.Error(), tc.detail) || !strings.HasSuffix(errs.OutputOf(err), " ("+tc.detail+")") {
 				t.Fatalf("size=%d, err=%v; want no size and diagnostic %q", n, err, tc.detail)
 			}
 		})

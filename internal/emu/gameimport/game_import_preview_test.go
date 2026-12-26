@@ -352,7 +352,7 @@ func TestLocalSourceImportWithDataIsRefusedWithoutBoot(t *testing.T) {
 	before := snapshotTree(t, m.Root.Dir)
 	_, err := m.ImportGames(context.Background(), 2, gamesource.Source{Kind: "modavd", Index: 1},
 		[]ImportGame{{Package: "example.game", Data: []string{"files"}}}, nil)
-	if errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), "整份搬") {
+	if errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), "整个游戏") {
 		t.Fatalf("err = %v", err)
 	}
 	if len(*starts) != 0 {

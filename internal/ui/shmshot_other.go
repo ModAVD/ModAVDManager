@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"modavd/internal/adb"
@@ -31,9 +32,9 @@ func (s *server) capturePlatformFrame(i int, _ *shotEntry, _ *shotImage) ([]byte
 		return nil, "", errs.Newf(errs.Timeout, "实例 %d 截图超时（%.0f 秒）", i, timeout.Seconds())
 	}
 	if res.Code != 0 {
-		return nil, "", errs.Newf(errs.Internal, "实例 %d 截图失败: %s", i, clip(res.Out, 300))
+		return nil, "", errs.Newf(errs.Internal, "未能获取实例 %d 的画面", i).WithOutput(fmt.Sprintf("exit=%d\n%s", res.Code, clip(res.Out, 300)))
 	}
-	return nil, "", errs.Newf(errs.Internal, "实例 %d 截图的数据不是 PNG（%d 字节）", i, len(res.Stdout))
+	return nil, "", errs.Newf(errs.Internal, "实例 %d 返回的画面无法显示（%d 字节）", i, len(res.Stdout))
 }
 
 // shmFrame: the screenshot library is Windows only; elsewhere thumbnails stay on adb.

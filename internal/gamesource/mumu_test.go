@@ -3,6 +3,7 @@ package gamesource
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,28 @@ import (
 
 const mumuDict = `{"0":{"adb_port":16384,"error_code":0,"index":"0","is_android_started":true,"is_process_started":true,"name":"MuMu","player_state":"start_finished"},` +
 	`"1":{"index":"1","is_android_started":false,"is_process_started":false,"name":"MuMu-1"}}`
+
+func TestVendorDiagnosticsDoNotRepeatUnstructuredInput(t *testing.T) {
+	const canary = "TEST_ONLY_NO_ECHO"
+	for _, parse := range []func([]byte) ([]Player, error){parseMuMuPlayers, parseLDPlayers} {
+		_, err := parse([]byte("token=" + canary))
+		if err == nil {
+			t.Fatal("invalid input accepted")
+		}
+		e := errs.As(err)
+		if e.Output == "" || strings.Contains(e.Message+e.Output, canary) {
+			t.Errorf("missing structural diagnostic or input echoed: %+v", e)
+		}
+	}
+	rows, err := parseMuMuPlayers([]byte(mumuDict))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(rows)
+	if err != nil || strings.Contains(string(b), `"output"`) {
+		t.Errorf("successful list changed: %s (%v)", b, err)
+	}
+}
 
 func TestParseMuMuCleanDict(t *testing.T) {
 	rows, err := parseMuMuPlayers([]byte(mumuDict))

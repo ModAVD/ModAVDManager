@@ -73,9 +73,8 @@ func (c *collector) extra(name string, fn func() error) {
 		return fn()
 	}()
 	if err != nil {
-		msg := errText(err)
-		c.L("[本节出错] " + name + "：" + msg)
-		c.problems = append(c.problems, name+"："+msg)
+		c.L("[本节出错] " + name + "：" + errText(err))
+		c.recordProblem(name+"："+errText(err), name+"：本项信息未能收集，详情见问题包")
 	}
 }
 

@@ -3,6 +3,7 @@ package gameimport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"modavd/internal/emu/contract"
 	"slices"
@@ -271,6 +272,10 @@ func (m *Service) importInstanceEach(ctx context.Context, src, dst importDevice,
 		}
 		r, err := importInstanceGameFunc(ctx, src, dst, plan, progress)
 		if err != nil {
+			var classified *errs.Error
+			if !errors.As(err, &classified) {
+				err = errs.WrapCause(errs.CodeOf(err), err, "这个游戏未能完成导入：%s")
+			}
 			r.Error = err.Error()
 			if errs.OutputOf(err) != "" {
 				m.log().Infof("%s", errs.LogText(err))
@@ -393,8 +398,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 		}
 		if !slices.Equal(sourceHashes, targetHashes) {
 			result.APKHash, result.Incomplete = "mismatch", true
-			return result, errs.Newf(errs.Internal, "安装包哈希不一致：源 %s，目标 %s",
-				strings.Join(sourceHashes, ","), strings.Join(targetHashes, ","))
+			return result, errs.New(errs.Internal, "目标实例的安装包与来源不一致，未通过校验").WithOutput(fmt.Sprintf("source %s; target %s", strings.Join(sourceHashes, ","), strings.Join(targetHashes, ",")))
 		}
 		result.APKHash = "match"
 		p.resume() // the install and its hash check moved no bytes: the copy goes on
@@ -426,7 +430,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 			if e := contract.CtxErr(ctx); e != nil {
 				return result, e
 			}
-			return result, errs.Newf(errs.CodeOf(err), "导入 %s 失败：%v", r.Path, err)
+			return result, resourceImportError(r.Path, err)
 		}
 		result.ResourcesDone = append(result.ResourcesDone, r.Path)
 		result.SkippedDirs = append(result.SkippedDirs, r.SkippedDirs...)

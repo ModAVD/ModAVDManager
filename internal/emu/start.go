@@ -148,7 +148,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 		return nil, errs.New(errs.Unsupported, "macOS Next 需要 Android 17 Google Play arm64-v8a 实例配置")
 	}
 	if opt.Window && rt.Window == engine.WindowNone && opt.display == nil {
-		return nil, errs.New(errs.Unsupported, "macOS Next 当前只支持无头启动，请移除窗口选项")
+		return nil, errs.New(errs.Unsupported, "此 macOS 配置不支持带窗口启动，请选择后台启动")
 	}
 	if opt.Window && rt.Window == engine.WindowManager && root.CurrentPlatform().Linux() {
 		if err := emuwindow.Problem(m.Root); err != nil {
@@ -857,8 +857,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		// ready would hide that, so this start ends as unknown; a retry checks again (a mount that is there reads
 		// as mounted).
 		return launchedResult(res), m.startFailure(ctx, i, errs.Newf(errs.Internal,
-			"实例 %d 的 linker64 符号名补丁挂没挂上不确定（可能已经挂上）", i).
-			WithAdvice("再运行一次 start 核对；还是不行就重启实例"), unknownState)
+			"未能确认实例 %d 的应用兼容设置是否已生效", i).
+			WithAdvice("请再启动一次该实例，重新核对设置"), unknownState)
 	}
 	if opt.nextBridgeAction != "" {
 		trace.Run("next-bridge-action", func() { m.finishNextBridgeStart(ctx, inst, mode, bootID, opt, &settings, res) })

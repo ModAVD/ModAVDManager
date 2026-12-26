@@ -55,7 +55,7 @@ func NextGuestStatus(gb int, actual int64, state string, rec *jsonord.Obj) *Data
 	d := &DataGrowth{State: state, ActualBytes: actual, TargetGB: gb}
 	switch state {
 	case GuestPending:
-		d.Message = fmt.Sprintf("虚拟盘已扩到 %d GiB，客体文件系统容量待确认", actual>>30)
+		d.Message = fmt.Sprintf("数据盘已扩大到 %d GB，安卓内可用的容量尚未确认", actual>>30)
 		return d
 	case GuestLimited, GuestPartial, GuestFailed:
 	default:
@@ -67,21 +67,21 @@ func NextGuestStatus(gb int, actual int64, state string, rec *jsonord.Obj) *Data
 		d.DeviceBytes-d.GuestBytes < DataGrowMin {
 		return nil
 	}
-	size := fmt.Sprintf("%.3f GiB", float64(d.GuestBytes)/(1<<30))
+	size := fmt.Sprintf("%.3f GB", float64(d.GuestBytes)/(1<<30))
 	switch state {
 	case GuestLimited:
 		if d.GuestBytes != NextBackupBytes {
 			return nil
 		}
 		d.GuestLimitBytes = d.GuestBytes
-		d.Message = fmt.Sprintf("客体文件系统目前只能扩到 %s，目标 %d GiB", size, gb)
+		d.Message = fmt.Sprintf("安卓内的数据盘目前最多只能扩大到 %s，目标为 %d GB", size, gb)
 		d.Advice = "已暂停自动重试。关机后用命令行重新设置相同容量或自动扩盘即可重试"
 		return d
 	case GuestPartial:
-		d.Message = fmt.Sprintf("客体文件系统只扩到 %s，目标 %d GiB", size, gb)
+		d.Message = fmt.Sprintf("安卓内的数据盘只扩大到 %s，目标为 %d GB", size, gb)
 	case GuestFailed:
-		d.Message = fmt.Sprintf("客体扩容失败，文件系统仍为 %s，目标 %d GiB", size, gb)
+		d.Message = fmt.Sprintf("安卓内的数据盘未能扩容，容量仍为 %s，目标为 %d GB", size, gb)
 	}
-	d.Advice = "下次开机会重试，请查看开机日志中的 resize2fs 结果"
+	d.Advice = "下次开机会自动重试，请在开机后查看数据盘容量"
 	return d
 }

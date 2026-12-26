@@ -28,7 +28,7 @@ func (r *CreateReservation) Release() {
 
 func (r *CreateReservation) take(path string) (*host.FileLock, error) {
 	if r.path != path || r.lock == nil {
-		return nil, errs.New(errs.InvalidArgument, "新建任务的实例编号预约已失效")
+		return nil, errs.New(errs.InvalidArgument, "为此次新建保留的实例编号已失效，请重新新建")
 	}
 	lock := r.lock
 	r.lock = nil

@@ -30,7 +30,7 @@ func (s *server) handleRecentInstances(w http.ResponseWriter, _ *http.Request) {
 	dir := s.root.LogsDir()
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		writeError(w, errs.Wrap(errs.Internal, err, "读不了日志文件夹 "+dir+": "+err.Error()))
+		writeError(w, errs.Wrap(errs.Internal, err, "无法读取日志文件夹").WithOutput(err.Error()))
 		return
 	}
 	now := time.Now()
@@ -90,7 +90,7 @@ func (s *server) handleLog(w http.ResponseWriter, r *http.Request) {
 	}
 	text, err := tailLines(path, lines, maxLogTail)
 	if err != nil {
-		writeError(w, errs.Wrap(errs.Internal, err, "读不了日志 "+path+": "+err.Error()))
+		writeError(w, errs.Wrap(errs.Internal, err, "无法读取日志文件").WithOutput(err.Error()))
 		return
 	}
 	h := w.Header()
@@ -109,7 +109,7 @@ func newestLog(dir string, i int, kind string) (string, error) {
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", errs.Wrap(errs.Internal, err, "读不了日志文件夹 "+dir+": "+err.Error())
+		return "", errs.Wrap(errs.Internal, err, "无法读取日志文件夹").WithOutput(err.Error())
 	}
 	var best string
 	var bestInfo fs.FileInfo

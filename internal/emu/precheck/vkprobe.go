@@ -341,27 +341,23 @@ func runVulkanProbeChild(ctx context.Context) vkProbe {
 func vulkanItemFromProbe(r vkProbe) CheckItem {
 	const title = "显卡 Vulkan"
 	if r.ProbeError != "" {
-		return CheckItem{ID: "vulkan", Title: title, OK: nil, Reason: "查不了 Vulkan：" + r.ProbeError}
+		reason := "未能检查显卡的 Vulkan 支持，没能识别原因"
+		if r.TimedOut {
+			reason = fmt.Sprintf("等待 %.0f 秒后显卡检查仍未完成", vulkanProbeTimeout.Seconds())
+		}
+		return CheckItem{ID: "vulkan", Title: title, OK: nil, Reason: reason}
 	}
 	if !r.Loaded {
-		why := r.Error
-		if why == "" {
-			why = "未知"
-		}
 		return CheckItem{
 			ID: "vulkan", Title: title, OK: checkOK(false),
-			Reason: fmt.Sprintf("这台电脑没有 Vulkan 运行库（vulkan-1.dll 加载失败：%s）", why),
+			Reason: "这台电脑无法加载 Vulkan 图形组件",
 			Advice: vulkanAdvice,
 		}
 	}
 	if r.Result != nil && *r.Result != 0 && len(r.Devices) == 0 {
-		what := r.Error
-		if what == "" {
-			what = "Vulkan"
-		}
 		return CheckItem{
 			ID: "vulkan", Title: title, OK: checkOK(false),
-			Reason: fmt.Sprintf("没有支持 Vulkan 的显卡驱动（%s 返回 %d）", what, *r.Result),
+			Reason: "显卡检查失败，未能确认是否支持 Vulkan",
 			Advice: vulkanAdvice,
 		}
 	}
@@ -386,7 +382,7 @@ func vulkanItemFromProbe(r vkProbe) CheckItem {
 		}
 		return CheckItem{ID: "vulkan", Title: title, OK: checkOK(true), Reason: "可用显卡：" + all}
 	}
-	reason := "Vulkan 没有枚举到任何显卡"
+	reason := "未检测到支持 Vulkan 的显卡"
 	if len(r.Devices) > 0 {
 		reason = fmt.Sprintf("Vulkan 只有软件实现（%s），没有可用的显卡", all)
 	}

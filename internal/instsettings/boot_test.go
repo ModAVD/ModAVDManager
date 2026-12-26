@@ -58,7 +58,7 @@ func TestBootSettings(t *testing.T) {
 		strings.Contains(logged, "补上了设置文件模板") || strings.Contains(logged, "sync_io") {
 		t.Errorf("log:\n%s", logged)
 	}
-	if !strings.Contains(logged, "补上了 10 个新开关的说明") || strings.Contains(logged, "没能给设置文件") {
+	if !strings.Contains(logged, "补上了 10 个新开关的说明") || strings.Contains(logged, "的设置补充说明，本次照常开机") {
 		t.Errorf("log:\n%s", logged)
 	}
 	if strings.Contains(logged, "实例 4 的设置: ") {
@@ -109,7 +109,7 @@ func TestBootSettingsBrokenFile(t *testing.T) {
 	if !s.DownloadDisk {
 		t.Fatalf("got %+v", s)
 	}
-	if logged := strings.Join(c.lines, "\n"); !strings.Contains(logged, "没能写设置文件模板") {
+	if logged := strings.Join(c.lines, "\n"); !strings.Contains(logged, "未能写入设置模板") {
 		t.Errorf("log:\n%s", logged)
 	}
 }

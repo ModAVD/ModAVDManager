@@ -242,7 +242,7 @@ func TestUpdateApplyFailures(t *testing.T) {
 		}, errs.LaunchFailed, 1, 1, "拒绝访问"},
 		{"cli gone at once", func(a *applyFakes, f *fake) {
 			a.dead = true
-		}, errs.LaunchFailed, 1, 1, "马上退出"},
+		}, errs.LaunchFailed, 1, 1, "立即退出"},
 		// checked before any instance is stopped
 		{"another program of the root", func(a *applyFakes, f *fake) {
 			a.inUse = []string{"modavd.exe（pid 9）"}
@@ -261,7 +261,18 @@ func TestUpdateApplyFailures(t *testing.T) {
 			c.set(a, h.f)
 			j := h.apply()
 			done := h.waitJob(j.ID, func(v jobView) bool { return v.State != stateRunning })
-			if done.State != stateFailed || done.Error == nil || done.Error.Code != c.code || !strings.Contains(done.Error.Message, c.contains) {
+			if done.State != stateFailed || done.Error == nil || done.Error.Code != c.code {
+				t.Fatalf("job %+v %+v", done, done.Error)
+			}
+			shown := done.Error.Message
+			switch c.name {
+			case "spawn", "another program of the root", "process scan":
+				if strings.Contains(shown, c.contains) {
+					t.Fatalf("diagnostic in message: %q", shown)
+				}
+				shown = done.Error.Output
+			}
+			if !strings.Contains(shown, c.contains) {
 				t.Fatalf("job %+v %+v", done, done.Error)
 			}
 			if c.code != errs.UpdateUnavailable && c.code != errs.Internal && !strings.Contains(done.Error.Advice, "不用重新下载") {

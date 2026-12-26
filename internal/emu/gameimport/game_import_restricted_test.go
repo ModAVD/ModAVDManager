@@ -226,10 +226,12 @@ func TestImportInstanceResultKeepsCompletedDirectorySkips(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src, dst, apk := importInstanceGuests(t)
-			var warnings []string
+			var warnings, diagnostics []string
 			dst.m = &Service{Log: logx.New(func(level logx.Level, msg string) {
 				if level == logx.Warn {
 					warnings = append(warnings, msg)
+				} else if level == logx.Info {
+					diagnostics = append(diagnostics, msg)
 				}
 			})}
 			if tc.failedBefore {
@@ -294,7 +296,7 @@ func TestImportInstanceResultKeepsCompletedDirectorySkips(t *testing.T) {
 			}
 			got := results[0]
 			if tc.failedBefore {
-				if len(got.SkippedDirs) != 0 || len(warnings) != 0 || !strings.Contains(got.Error, tc.errorText) {
+				if len(got.SkippedDirs) != 0 || len(warnings) != 0 || strings.Contains(got.Error, tc.errorText) || !strings.Contains(got.Error, "没能识别原因") || !strings.Contains(strings.Join(diagnostics, "\n"), tc.errorText) {
 					t.Fatalf("reported a skipped directory before starting resources: result=%+v warnings=%q", got, warnings)
 				}
 				return
@@ -305,7 +307,7 @@ func TestImportInstanceResultKeepsCompletedDirectorySkips(t *testing.T) {
 				if got.Error != "" || got.Incomplete || len(got.ResourcesLeft) != 0 {
 					t.Fatalf("unexpected failure: %+v", got)
 				}
-			} else if !strings.Contains(got.Error, tc.errorText) || !got.Incomplete ||
+			} else if (tc.canceled && !strings.Contains(got.Error, tc.errorText)) || (!tc.canceled && (strings.Contains(got.Error, tc.errorText) || !strings.Contains(got.Error, "没能识别原因") || !strings.Contains(strings.Join(diagnostics, "\n"), tc.errorText))) || !got.Incomplete ||
 				!reflect.DeepEqual(got.ResourcesLeft, []string{obb}) {
 				t.Fatalf("lost the later error or remaining resource: %+v", got)
 			}

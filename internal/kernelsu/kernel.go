@@ -110,7 +110,7 @@ func ValidateLKM(koBytes []byte, expectedRelease string) (string, error) {
 	}
 	for _, sym := range symbols {
 		if sym.Name == "cleanup_module" && sym.Section != elf.SHN_UNDEF {
-			return "", fmt.Errorf("KernelSU 模块仍支持在线卸载，不能启用")
+			return "", fmt.Errorf("这个 KernelSU 模块支持在运行时卸载，不符合模拟器的启用要求")
 		}
 	}
 	return vermagic, nil

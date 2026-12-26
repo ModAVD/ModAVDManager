@@ -213,7 +213,7 @@ func RestoreBackup(ctx context.Context, i int, dir string, automatic bool,
 			return nil, err
 		}
 		if err := host.MoveFileReplaceThrough(tmp, filepath.Join(dir, name)); err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "无法还原执行桥的系统覆盖层").WithAdvice(UpdateAdvice(i, ""))
+			return nil, errs.Wrap(errs.Internal, err, "无法还原实例的系统文件，实例状态不确定").WithAdvice(UpdateAdvice(i, ""))
 		}
 	}
 	return snap, nil

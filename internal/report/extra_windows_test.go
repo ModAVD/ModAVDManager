@@ -136,7 +136,7 @@ func TestCollectPortExclusions(t *testing.T) {
 	res, _, files := runCollect(t, f)
 	s := summaryOf(t, files)
 	if !strings.Contains(s, "\r\n== Windows 保留的 TCP 端口（netsh） ==\r\n[本节出错] Windows 保留的 TCP 端口（netsh）：netsh is gone\r\n") ||
-		!strings.Contains(strings.Join(res.Problems, "\n"), "Windows 保留的 TCP 端口（netsh）：netsh is gone") ||
+		!strings.Contains(strings.Join(res.Problems, "\n"), "Windows 保留的 TCP 端口（netsh）：本项信息未能收集，详情见问题包") ||
 		!strings.Contains(s, "\r\n== 模拟器日志（logs\\） ==\r\n") {
 		t.Errorf("problems %q, summary:\n%s", res.Problems, s)
 	}

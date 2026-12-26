@@ -478,7 +478,7 @@ func (s *server) runJob(ctx context.Context, j *job, b backend, fn jobFunc) {
 		defer func() {
 			if p := recover(); p != nil {
 				s.log.Errorf("[%s] 任务崩溃: %v\n%s", j.view.ID, p, debug.Stack())
-				err = errs.Newf(errs.Internal, "任务出错了: %v", p)
+				err = errs.New(errs.Internal, "任务意外中断，没能识别原因").WithOutput(fmt.Sprint(p))
 			}
 		}()
 		res, err = fn(ctx, j, b)

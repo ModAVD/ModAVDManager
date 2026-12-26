@@ -187,8 +187,8 @@ func terminateRefused(p host.Process) bool {
 // qemuNotEnded is the error of a stop after which qemu pid still runs because Windows refused to terminate it
 // (killErr).
 func qemuNotEnded(i int, pid uint32, killErr error) error {
-	return errs.Wrap(errs.Internal, killErr, fmt.Sprintf("ModAVD 实例 %d 的 qemu（pid %d）没能结束：%v", i, pid, killErr)).
-		WithAdvice("它可能是以管理员身份启动的（例如 AUTO-MAS 以管理员身份运行时）；用管理员权限再关一次，或在任务管理器里结束它")
+	return errs.Wrap(errs.Internal, killErr, fmt.Sprintf("实例 %d 的模拟器仍未退出", i)).WithOutput(fmt.Sprintf("pid %d: %v", pid, killErr)).
+		WithAdvice("它可能是以管理员身份启动的，请以管理员身份运行 ModAVD 或 AUTO-MAS，再关一次")
 }
 
 // waitQemuExit waits up to d for p to exit, in short slices so a cancel is noticed. Returns whether it is gone. Where

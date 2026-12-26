@@ -81,8 +81,9 @@ type Suggestion struct {
 
 // probeError is a failed probe; details.reason tells a proxy that asks for a password from one that is not there.
 func probeError(err error, message string) *errs.Error {
-	e := errs.New(errs.ProxyUnavailable, message)
+	e := errs.New(errs.ProxyUnavailable, "无法连接这个代理，没能识别原因").WithOutput(message)
 	if errors.Is(err, ap.ErrSOCKSAuth) {
+		e.Message = "此代理需要账号验证，按应用代理不支持这种连接"
 		return errs.WithDetail(e, errs.Reason, "proxy_auth")
 	}
 	return e
@@ -108,11 +109,11 @@ var ErrOtherDaemon = errors.New("the guest's modavd-proxyd is not this modavd's"
 func DefaultDaemonFile(abi string) (Carried, error) {
 	b, err := guest.ProxyDaemonForABI(abi)
 	if err != nil {
-		return Carried{}, errs.Wrap(errs.NotReady, err, err.Error())
+		return Carried{}, errs.Wrap(errs.NotReady, err, "当前版本缺少此实例所需的按应用代理组件").WithOutput(err.Error())
 	}
 	local, err := guest.LocalProxyDaemonForABI(filepath.Join(os.TempDir(), "modavd-guest"), abi)
 	if err != nil {
-		return Carried{}, errs.Wrap(errs.Internal, err, "写不了客体程序的本机副本: "+err.Error())
+		return Carried{}, errs.Wrap(errs.Internal, err, "无法在电脑上准备按应用代理组件").WithOutput(err.Error())
 	}
 	sum := sha256.Sum256(b)
 	return Carried{Local: local, Sum: hex.EncodeToString(sum[:])}, nil
@@ -127,7 +128,7 @@ func SettingOf(meta *jsonord.Obj) (ap.Setting, error) {
 		return s, nil
 	case jsonord.Object:
 	default:
-		return s, errs.Newf(errs.MetadataUnreadable, "mas-avd.json 里 %s 不是对象", ap.MetaKey)
+		return s, errs.New(errs.MetadataUnreadable, "实例的按应用代理设置格式无效").WithOutput(ap.MetaKey)
 	}
 	o := v.Obj()
 	s.Enabled, _ = o.Get("enabled").BoolVal()
@@ -139,8 +140,8 @@ func SettingOf(meta *jsonord.Obj) (ap.Setting, error) {
 		}
 	}
 	if err := s.Validate(); err != nil {
-		return s, errs.Newf(errs.MetadataUnreadable, "mas-avd.json 里的 %s 用不了：%v", ap.MetaKey, err).
-			WithAdvice("用 modavd proxy <i> --server、--apps 重新设一次")
+		return s, errs.New(errs.MetadataUnreadable, "实例的按应用代理设置无效").WithOutput(ap.MetaKey + ": " + err.Error()).
+			WithAdvice("请重新设置代理地址和应用名单")
 	}
 	return s, nil
 }
@@ -313,8 +314,8 @@ func autoServer(ctx context.Context) (string, string, error) {
 	sg, ok := hostproxy.GuestSuggestion()
 	if !ok {
 		return "", "", errs.New(errs.ProxyUnavailable,
-			"这台电脑没设代理（ALL_PROXY、HTTPS_PROXY、HTTP_PROXY 环境变量和 Windows 的手动代理都没有）").
-			WithAdvice("用 --server 给出代理地址，比如 socks5://127.0.0.1:7890（代理软件里 SOCKS5 或混合端口的地址）")
+			"这台电脑没有可自动使用的代理地址").
+			WithAdvice("请到代理软件中查看地址和端口，然后手动填写")
 	}
 	note := "代理地址取自" + sg.From + "：" + sg.Addr.String()
 	if sg.AuthDropped {
@@ -343,7 +344,7 @@ func withKind(ctx context.Context, typed string) (string, error) {
 	}
 	apPort, err := netip.ParseAddrPort(h + ":" + port)
 	if !ok || err != nil {
-		return "", errs.Newf(errs.InvalidArgument, "代理地址要写成 socks5://IP:端口 或 http://IP:端口，收到「%s」", typed)
+		return "", errs.New(errs.InvalidArgument, "代理地址格式有误，请填写 socks5://IP:端口 或 http://IP:端口")
 	}
 	r, err := ap.Probe(ctx, ap.Server{Addr: hostAddr(apPort)}, false, netip.AddrPort{})
 	if err != nil {
@@ -493,7 +494,7 @@ func (s *Service) Set(ctx context.Context, i int, c ap.Change) (*Result, error) 
 				return err
 			}
 			if _, err := guest.ProxyDaemonForABI(abi); err != nil {
-				return errs.Wrap(errs.NotReady, err, err.Error())
+				return errs.Wrap(errs.NotReady, err, "当前版本缺少此实例所需的按应用代理组件").WithOutput(err.Error())
 			}
 			payloadChecked = true
 		}
@@ -539,7 +540,8 @@ func (s *Service) Set(ctx context.Context, i int, c ap.Change) (*Result, error) 
 	if next.Active() {
 		if srv, err := ap.ParseServer(next.Server); err == nil {
 			if _, err := ap.Probe(ctx, ap.Server{Addr: hostAddr(srv.Addr)}, false, netip.AddrPort{}); err != nil {
-				res.Notes = append(res.Notes, "现在连不上这个代理，名单里的应用会断网："+err.Error())
+				res.Notes = append(res.Notes, "当前无法连接这个代理，名单里的应用可能无法联网")
+				s.log().Infof("%s", errs.LogText(err))
 			}
 		}
 	}
@@ -755,10 +757,9 @@ func (s *Service) proxyDaemon(ctx context.Context, i int, exe, sum, cmd string, 
 	r := s.Su(ctx, i, RootDaemonScript(exe, sum, cmd), timeout)
 	switch {
 	case r.Code == 127 && !strings.Contains(r.Out, "{"):
-		return nil, errs.Newf(errs.NotFound, "实例 %d 里没有按应用走代理的客体程序", i)
+		return nil, errs.Newf(errs.NotFound, "实例 %d 缺少按应用代理组件", i)
 	case r.Code == 126 && !strings.Contains(r.Out, "{"):
-		return nil, errs.Wrap(errs.Unsupported, ErrOtherDaemon, fmt.Sprintf("实例 %d 里的 %s 和这个 modavd 带的不一样，不以 root 运行它",
-			i, guest.ProxyDaemonName))
+		return nil, errs.Wrap(errs.Unsupported, ErrOtherDaemon, fmt.Sprintf("实例 %d 内的代理组件与当前管理器不匹配，未运行该组件", i)).WithOutput(guest.ProxyDaemonName)
 	}
 	lines := strings.Split(strings.TrimSpace(r.Out), "\n")
 	var st ap.Status

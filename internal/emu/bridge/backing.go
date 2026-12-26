@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -64,8 +65,8 @@ func (d Disk) Verify(ctx context.Context, base *os.File, proof Proof) (Proof, er
 }
 
 func backingError(overlay, old, target, why string) error {
-	return errs.Newf(errs.PrecheckFailed, "无法接回 %s 的后备镜像（原路径 %s，当前 SDK %s）：%s", overlay, old, target, why).
-		WithAdvice("保留实例和覆盖层。将根目录和原镜像恢复到搬迁前的位置，用新版管理器开机、关机一次再整体搬迁；已有校验记录时可直接将原镜像恢复到当前 SDK")
+	return errs.New(errs.PrecheckFailed, "无法确认实例磁盘与当前系统镜像相匹配").WithOutput(fmt.Sprintf("%s: %s -> %s: %s", overlay, old, target, why)).
+		WithAdvice("请保留实例，把原系统镜像和整包恢复到搬迁前的位置后再开机")
 }
 
 func WriteProofs(path string, data []byte) error {

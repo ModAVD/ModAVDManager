@@ -20,13 +20,13 @@ export function parseCommands(text) {
   const fail = (line, reason) => {
     throw Object.assign(new Error(t('第 {line} 行 · {reason}', { line, reason })), { line });
   };
-  if (text.length > 65536) fail(1, t('宏的指令过多'));
+  if (text.length > 65536) fail(1, t('宏指令文本不能超过 65536 个字符'));
   for (const [i, raw] of text.split('\n').entries()) {
     if (!raw.trim()) continue;
     const [op, ...args] = raw.trim().split(/\s+/);
     const fields = formats.get(op);
     if (!fields) fail(i + 1, t('指令未获支持'));
-    if (steps.length === 256) fail(i + 1, t('宏的指令过多'));
+    if (steps.length === 256) fail(i + 1, t('一个宏最多包含 256 条指令'));
     const read = (min, max, integer) => {
       const value = args.shift() || '';
       const n = Number(value);

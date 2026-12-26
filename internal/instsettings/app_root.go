@@ -2,18 +2,19 @@ package instsettings
 
 import (
 	"bytes"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2/unstable"
+
+	"modavd/internal/errs"
 )
 
 // WithNextAppRoot edits just the value. Preserve comments, unknown settings,
 // the BOM and line endings, including in hand-written dotted and inline forms.
 func WithNextAppRoot(data []byte, value string) ([]byte, error) {
-	invalid := fmt.Errorf("无法修改 modavd.toml，请检查 [guest] 和 next_app_root 的写法")
+	invalid := errs.New(errs.Internal, "无法保存实例的应用 Root 设置").WithOutput("modavd.toml: [guest].next_app_root")
 	if value == AutoValue {
 		value = "\"auto\""
 	} else if value != "true" && value != "false" {
@@ -24,7 +25,7 @@ func WithNextAppRoot(data []byte, value string) ([]byte, error) {
 
 // WithNextTranslator edits the choice in place; it never rewrites another option.
 func WithNextTranslator(data []byte, value string) ([]byte, error) {
-	invalid := fmt.Errorf("无法修改 modavd.toml，请检查 [guest] 和 next_translator 的写法")
+	invalid := errs.New(errs.Internal, "无法保存实例的转译方式").WithOutput("modavd.toml: [guest].next_translator")
 	if !ValidNextTranslator(value) {
 		return nil, invalid
 	}

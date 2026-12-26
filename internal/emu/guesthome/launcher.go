@@ -11,6 +11,7 @@ import (
 	"modavd/internal/emu/appctl"
 	"modavd/internal/emu/contract"
 	"modavd/internal/engine"
+	"modavd/internal/errs"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -87,7 +88,8 @@ func isDefaultHome(g IO, pkg string) bool {
 func (m Service) installListAPK(i int, g IO, path string) bool {
 	res := g.ADB(installTimeout, "install", "-r", path)
 	if res.Code != 0 || !strings.Contains(res.Out, "Success") {
-		m.Log.Warnf("实例 %d 安装轻量桌面失败: %s", i, res.Out)
+		m.Log.Warnf("实例 %d 安装轻量桌面失败", i)
+		m.Log.Infof("exit %d: %s", res.Code, res.Out)
 		return false
 	}
 	return true
@@ -96,7 +98,8 @@ func (m Service) installListAPK(i int, g IO, path string) bool {
 func (m Service) setListHome(i int, g IO) bool {
 	// Verify the switch before uninstalling any launcher or recording success.
 	if res := g.Shell("cmd package set-home-activity --user 0 "+HomeComponent, 0); res.Code != 0 || !isDefaultHome(g, Package) {
-		m.Log.Warnf("实例 %d 设置轻量桌面失败: %s", i, res.Out)
+		m.Log.Warnf("实例 %d 设置轻量桌面失败", i)
+		m.Log.Infof("exit %d: %s", res.Code, res.Out)
 		return false
 	}
 	return true
@@ -104,7 +107,8 @@ func (m Service) setListHome(i int, g IO) bool {
 
 func (m Service) showListHome(i int, g IO) {
 	if res := g.Shell("input keyevent KEYCODE_HOME", 0); res.Code != 0 {
-		m.Log.Warnf("实例 %d 回到轻量桌面失败: %s", i, res.Out)
+		m.Log.Warnf("实例 %d 回到轻量桌面失败", i)
+		m.Log.Infof("exit %d: %s", res.Code, res.Out)
 	}
 }
 
@@ -117,7 +121,8 @@ func (m Service) Install(ctx context.Context, i int, k engine.Kind, rooted bool)
 		err = launcher.Verify()
 	}
 	if err != nil {
-		m.Log.Warnf("实例 %d 的应用列表桌面文件缺失或校验失败，请检查整包：%v", i, err)
+		m.Log.Warnf("实例 %d 的应用列表桌面文件缺失或校验失败，请检查整包", i)
+		m.Log.Infof("%s", errs.LogText(err))
 		return "pixel"
 	}
 	stock := stockPackage(k)
@@ -178,7 +183,8 @@ func (m Service) migrateListHome(i int, g IO, launcher root.PackagedLauncher, pr
 		if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{
 			"launcherMigrationFrom": jsonord.NewString(previous),
 		}); err != nil {
-			m.Log.Warnf("实例 %d 桌面迁移记录写入失败，保留原桌面: %v", i, err)
+			m.Log.Warnf("实例 %d 桌面迁移记录写入失败，保留原桌面", i)
+			m.Log.Infof("%s", errs.LogText(err))
 			return false
 		}
 		if !m.setListHome(i, g) {
@@ -206,7 +212,8 @@ func (m Service) migrateListHome(i int, g IO, launcher root.PackagedLauncher, pr
 		}
 		removed := g.Shell("pm uninstall --user 0 "+LegacyPackage, 0)
 		if removed.Code != 0 || contract.LastNonEmptyLine(removed.Out) != "Success" {
-			m.Log.Warnf("实例 %d 卸载旧桌面失败，下次开机再试: %s", i, removed.Out)
+			m.Log.Warnf("实例 %d 卸载旧桌面失败，下次开机再试", i)
+			m.Log.Infof("exit %d: %s", removed.Code, removed.Out)
 			return false
 		}
 	}
@@ -254,7 +261,8 @@ func (m Service) EnsureClassic(i int, launched bool, g IO) {
 		meta.Delete("launcherMigrationFrom")
 		return nil
 	}); err != nil {
-		m.Log.Warnf("实例 %d 已切换应用列表桌面，但初始化记录没更新: %v", i, err)
+		m.Log.Warnf("实例 %d 已切换应用列表桌面，但初始化记录没更新", i)
+		m.Log.Infof("%s", errs.LogText(err))
 		return
 	}
 	if previous != Package {
@@ -328,7 +336,8 @@ func (m Service) recordNextLauncher(i int, versionCode int64) {
 		meta.Set("launcherVersionCode", jsonord.NewInt(versionCode))
 		return nil
 	}); err != nil {
-		m.Log.Warnf("实例 %d 已切换应用列表桌面，但初始化记录没更新: %v", i, err)
+		m.Log.Warnf("实例 %d 已切换应用列表桌面，但初始化记录没更新", i)
+		m.Log.Infof("%s", errs.LogText(err))
 	}
 }
 

@@ -1,13 +1,13 @@
 package instancearchive
 
 import (
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 
 	"modavd/internal/emu/disk"
+	"modavd/internal/errs"
 )
 
 const stageMarker = ".modavd-import-owner-v1"
@@ -80,7 +80,7 @@ func ClearInterrupted(dst string) error {
 				continue
 			}
 		}
-		return fmt.Errorf("中断的导入临时目录包含无法识别的文件：%s", n)
+		return errs.New(errs.Internal, "上次导入留下的文件中有无法识别的文件，已停止清理").WithOutput(n)
 	}
 	for _, n := range files {
 		if err := r.Remove(n); err != nil {
@@ -93,7 +93,7 @@ func ClearInterrupted(dst string) error {
 	}
 	cur, err := os.Lstat(stage)
 	if err != nil || !os.SameFile(owned, cur) {
-		return fmt.Errorf("instance import stage changed: %s", stage)
+		return errs.New(errs.Internal, "清理期间导入临时目录发生变化，已停止清理").WithOutput(stage)
 	}
 	if err := r.Remove(stageMarker); err != nil {
 		return err
