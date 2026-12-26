@@ -142,21 +142,42 @@ for pair in lib64:lib64 lib64/arm64:lib64/arm64 arm64:bin/arm64; do
   c=$(label "/system/${pair#*:}") && chcon "$c" "$stage/${pair%%:*}" || bad label
 done
 sha "$MODDIR/payload/SHA256SUMS" "$digest" || bad payload
+# Starting a process takes about 1 ms here, and nine for each of about 70 files
+# held up the boot for half a second. So: one cp per directory, one chcon per
+# label and one sha256sum for all of them.
+libs= arms= bins= run= refs= plain= exec=
 while read -r want name; do
   # Only these three places. The image keeps its own linker configuration,
   # init file and registration rules.
+  src=$MODDIR/payload/$name
   case "$name" in
-    system/lib64/arm64/*) file=$stage/${name#system/}; ref=/system/lib64/arm64/libc.so; mode=0644 ;;
-    system/lib64/*) file=$stage/${name#system/}; ref=/system/lib64/$stock; mode=0644 ;;
-    system/bin/arm64/*) file=$stage/${name#system/bin/}; ref=/system/bin/arm64/linker64; mode=0755 ;;
-    @RUNNERFILE@) file=$stage/runner; ref=$runner; mode=0755 ;;
+    *[!A-Za-z0-9._/+-]*) bad payload ;;
+    system/lib64/arm64/*) file=$stage/${name#system/}; ref=/system/lib64/arm64/libc.so; arms="$arms $src"; plain="$plain $file" ;;
+    system/lib64/*) file=$stage/${name#system/}; ref=/system/lib64/$stock; libs="$libs $src"; plain="$plain $file" ;;
+    system/bin/arm64/*) file=$stage/${name#system/bin/}; ref=/system/bin/arm64/linker64; bins="$bins $src"; exec="$exec $file" ;;
+    @RUNNERFILE@) file=$stage/runner; ref=$runner; run=$src; exec="$exec $file" ;;
     *) continue ;;
   esac
   [ ! -e "/$name" ] || ref=/$name
-  c=$(label "$ref") || bad label
-  cp "$MODDIR/payload/$name" "$file" && chown 0:0 "$file" && chmod "$mode" "$file" &&
-    chcon "$c" "$file" && sha "$file" "$want" || bad payload
-done < "$MODDIR/payload/SHA256SUMS"
+  refs="$refs $ref"
+  echo "$file $ref" >&3
+  echo "$want  $file" >&4
+done < "$MODDIR/payload/SHA256SUMS" 3> "$stage/files" 4> "$stage/sums"
+[ -n "$libs" ] && [ -n "$arms" ] && [ -n "$bins" ] && [ -n "$run" ] || bad payload
+cp $libs "$stage/lib64/" && cp $arms "$stage/lib64/arm64/" && cp $bins "$stage/arm64/" && cp "$run" "$stage/runner" &&
+  chown 0:0 $plain $exec && chmod 0644 $plain && chmod 0755 $exec || bad payload
+# Every file takes the label of the stock file it stands for.
+/system/bin/ls -Zd $refs > "$stage/stock" || bad label
+awk 'NR == FNR { c[$2] = $1; next } { print c[$2], $1 }' "$stage/stock" "$stage/files" > "$stage/labels" || bad label
+left=$(($(wc -l < "$stage/files")))
+for c in u:object_r:system_file:s0 u:object_r:system_lib_file:s0 u:object_r:system_linker_exec:s0; do
+  set -- $(awk -v c="$c" '$1 == c { print $2 }' "$stage/labels")
+  [ $# = 0 ] || chcon "$c" "$@" || bad label
+  left=$((left - $#))
+done
+[ "$left" = 0 ] || bad label
+sha256sum -c "$stage/sums" > /dev/null 2>&1 || bad payload
+rm "$stage/files" "$stage/sums" "$stage/stock" "$stage/labels" || bad stage
 [ -f "$stage/runner" ] && [ -f "$stage/lib64/$bridge" ] || bad payload
 mount -t tmpfs -o remount,ro,nodev,nosuid modavd-digitalis "$stage" || bad stage
 

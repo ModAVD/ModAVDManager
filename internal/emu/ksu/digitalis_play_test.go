@@ -288,7 +288,7 @@ fixture_reset() {
   echo "$3" > entry
   [ "$scenario" != entry ] || [ "$3" != libberberis_arm64.so ]
 }
-fixture_label() { echo "u:object_r:system_lib_file:s0 $2"; }
+fixture_label() { shift; for l; do echo "u:object_r:system_lib_file:s0 $l"; done; }
 chcon() { [ "$scenario" != label ]; }
 chown() { :; }
 fsync() { echo "sync $(ls -A mod | grep -c starting)" >> events; }
