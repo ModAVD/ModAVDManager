@@ -7,15 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/adb"
+	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	emudiag "modavd/internal/emu/diag"
-	"modavd/internal/emu/guestfix"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostsched"
-
-	"modavd/internal/adb"
-	"modavd/internal/avd"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/guest"
 	"modavd/internal/host"
@@ -23,43 +22,15 @@ import (
 	"modavd/internal/root"
 )
 
-// allowInstallSourcesScript lets every app that asks for REQUEST_INSTALL_PACKAGES install APKs while that app op is
-// still in its default mode (`android` itself excluded), printing who was allowed this time. Modes set otherwise
-// (toggled by the user, or allowed at an earlier boot) are left alone; an app whose mode cannot be read
-// (`appops get` non-zero) is not written and counts as failed. Enumeration failure exits 2; a failed app prints
-// "failed: <package>", the rest go on, the exit code is then 1. dumpsys also exits 0 when the service is missing,
-// so finding no package section counts as an enumeration failure.
-//
-// After a change the modes are written to /data/system/appops.xml at once (`appops write-settings`, a failure prints
-// "write-settings failed" and exits 1): system_server only writes them about 30 minutes later, and the guest Vulkan
-// fix (step 11) restarts system_server seconds after this step, so a new instance never kept them and the system
-// installer, finding the mode back at default, set it to deny on the first APK install (11-15).
-const allowInstallSourcesScript = `set -o pipefail; ` +
-	`list=$(dumpsys package packages 2>/dev/null` +
-	` | awk '/^  Package \[/ { n++; p = substr($2, 2, length($2) - 2) }` +
-	` /android.permission.REQUEST_INSTALL_PACKAGES/ { if (p != "" && p != "android") print p }` +
-	` END { if (n == 0) exit 3 }'` +
-	` | sort -u) || { echo "dumpsys package failed"; exit 2; }; ` +
-	`fail=0; changed=0; ` +
-	`for p in $list; do` +
-	` m=$(appops get "$p" REQUEST_INSTALL_PACKAGES 2>&1)` +
-	` || { echo "failed: $p"; fail=1; continue; };` +
-	` case "$m" in` +
-	` *"REQUEST_INSTALL_PACKAGES: default"*) ;;` +
-	` *"REQUEST_INSTALL_PACKAGES: "*) continue ;; esac;` +
-	` if appops set "$p" REQUEST_INSTALL_PACKAGES allow; then echo "$p"; changed=1;` +
-	` else echo "failed: $p"; fail=1; fi;` +
-	` done; ` +
-	`if [ $changed = 1 ] && ! appops write-settings >/dev/null 2>&1; then echo "write-settings failed"; fail=1; fi; ` +
-	`exit $fail`
-
 type afterBootResult struct {
 	nextRestart     bool
 	bootTraceReason string
-	nextServices    nextServiceExpect
-	FirstBoot       bool
-	HostIME         bool
-	ZygoteRestarted bool
+	// translatorFallback: the restart goes back to the Google translator (ksu/translator.go)
+	translatorFallback bool
+	nextServices       nextServiceExpect
+	FirstBoot          bool
+	HostIME            bool
+	ZygoteRestarted    bool
 	// GuestFixes: the guest library fixes this boot's setup mounted (their short names); the boot's early pass may
 	// have mounted some before this (Start unions the two).
 	GuestFixes      []string
@@ -113,7 +84,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
 		trace := bootTiming(ctx)
 		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
-		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, guestfix.PatchOptions(settings), settings)
+		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, settings)
 		if err != nil {
 			return r, err
 		}
@@ -121,6 +92,15 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			return r, err
 		}
 		if !r.nextRestart {
+			// Windows Next Play advertises the virtual display mode through QEMU,
+			// but Android can still select its default 60 Hz render vote.
+			if inst.NextPlay() && (mode != setupAdopted || r.FirstBoot) {
+				trace.Run("guest-refresh", func() {
+					if !m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched) && ctx.Err() == nil {
+						m.Log.Warnf("实例 %d 未能同步 Android 刷新率，下次开机重试", i)
+					}
+				})
+			}
 			if captivePortalFallback(runtime.GOOS == "windows", inst.NextPlay(), settings) {
 				trace.Run("captive-portal", func() { m.startCaptivePortalFallback(ctx, i) })
 			} else {
@@ -161,18 +141,26 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 				}
 			}
 		}
-		if rooted && inst.NextPlay() && !r.nextRestart {
-			// Diagnostic policy is live and host-owned. Its failure must not
-			// affect boot; there is no module payload or receipt for logd.
-			if m.diagnosticPolicy(i).Enabled {
+		if !r.nextRestart {
+			// Diagnostic policy is live and host-owned; ordinary host logcat
+			// capture runs on every boot without requiring diagnostics or root.
+			if rooted && inst.NextPlay() {
 				diagnostic := trace.Begin("diagnostic-guest")
 				_, err := m.applyDiagnosticGuest(ctx, i)
 				diagnostic.Finish(err)
 				if err != nil {
-					m.Log.Warnf("实例 %d 诊断模式未能调整客体缓冲区: %v", i, err)
+					m.Log.Warnf("实例 %d 设置日志缓冲区失败: %v", i, err)
 				}
-				trace.Run("diagnostic-logcat", func() { r.LogcatFile = m.ensureLogcat(ctx, i) })
 			}
+			trace.Run("logcat", func() { r.LogcatFile = m.ensureLogcat(ctx, i) })
+			// The clock source, step 13 of the classic setup and late for the same reason. Windows only, as
+			// tsc=nowatchdog is: under KVM the launcher passes tsc=reliable, a Mac guest has no tsc. A cancelled start
+			// must not replace the record of a good boot.
+			if inst.Engine.Runtime().Process == engine.WindowsNextProcess && ctx.Err() == nil {
+				trace.Run("clock-source", func() { m.recordNextClocksource(ctx, inst, rooted, logPath) })
+			}
+		}
+		if rooted && inst.NextPlay() && !r.nextRestart {
 			// The receipt comes last: an optional worker must not skip the
 			// normal setup, and untuned boots must not appear proxy-enabled.
 			expect := r.nextServices
@@ -235,19 +223,19 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		return r, err
 	}
 
-	// Install only on a cold boot we launched with an explicit preset. Never
+	// Install only on a cold boot we launched with explicit settings. Never
 	// restart an adopted VM because its settings changed while it was running.
-	if mode == setupLaunched && launchWithProfile(inst, settings) {
+	if stock, _ := ctx.Value(stockModulesKey{}).(ksu.StockModules); mode == setupLaunched && stock.Any() {
 		if !running || m.bootStopped(i, p) {
 			return r, errBootStopped
 		}
-		restart, err := m.prepareStockProfile(ctx, inst)
+		reason, err := m.ksuService().PrepareStockModules(ctx, inst, stock)
 		if err != nil {
 			return r, err
 		}
-		if restart {
+		if reason != "" {
 			r.nextRestart = true
-			r.bootTraceReason = profileRestartReason
+			r.bootTraceReason = reason
 			return r, nil
 		}
 	}
@@ -395,7 +383,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			if trackGPU {
 				gpuMode = inst.Config.Value("hw.gpu.mode")
 			}
-			m.firstBootInit(ctx, i, gpuMode)
+			m.firstBootInit(ctx, inst, gpuMode)
 			r.FirstBoot = true
 			prog.readyStep(readyStepTune)
 			return
@@ -455,12 +443,19 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	stock := setupMode == engine.SetupStock
 	if stock {
 		refresh := func() {
-			// Finish a cancelled cold boot, but leave ordinary adoption and
-			// guest-only reboots alone. Resumes read QEMU's hardware snapshot.
-			if mode != setupLaunched && mode != setupOwed && !r.FirstBoot {
+			// Finish a cancelled cold boot, but leave ordinary adoption alone.
+			// Resumes read QEMU's hardware snapshot. A guest-only reboot keeps
+			// the settings and loses only the runtime policy.
+			var ok bool
+			switch {
+			case mode == setupLaunched || mode == setupOwed || r.FirstBoot:
+				ok = m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched)
+			case mode == setupNextRebooted:
+				ok = m.guestTune().RestoreRenderMode(ctx, inst)
+			default:
 				return
 			}
-			if !m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched) && ctx.Err() == nil {
+			if !ok && ctx.Err() == nil {
 				m.Log.Warnf("实例 %d 未能同步 Android 刷新率，下次开机重试", i)
 			}
 		}
@@ -545,12 +540,12 @@ var afterBootFindQemu = (*Manager).findQemu
 var afterBootParallel = true
 
 // allowInstallSources is step 7c, on every boot of both engines: it lets every app that asks for
-// REQUEST_INSTALL_PACKAGES install APKs while its app op is still in the default mode (allowInstallSourcesScript;
+// REQUEST_INSTALL_PACKAGES install APKs while its app op is still in the default mode (guesttune.AllowInstallSourcesScript;
 // toggles the user changed stay, and every install still asks in the system installer). An emulator is no phone.
 // A failure is only a warning, as before: a slow or dropped adb shell right after boot must not fail the boot.
 func (m *Manager) allowInstallSources(ctx context.Context, i int) {
 	span := bootTiming(ctx).Begin("appops-install-sources")
-	res := m.shell(ctx, i, allowInstallSourcesScript, 0)
+	res := m.shell(ctx, i, guesttune.AllowInstallSourcesScript, 0)
 	if res.Code != 0 {
 		span.End("error")
 		m.Log.Warnf("实例 %d 放开「安装未知应用」没做完（这些来源装 APK 仍会被拦）: %s",
@@ -558,7 +553,7 @@ func (m *Manager) allowInstallSources(ctx context.Context, i int) {
 	} else {
 		span.End("ok")
 		if strings.TrimSpace(res.Out) != "" {
-			m.Log.Debugf("实例 %d 本次允许安装未知应用: %s", i, strings.Join(strings.Fields(res.Out), " "))
+			m.Log.Infof("实例 %d 本次允许安装未知应用: %s", i, strings.Join(strings.Fields(res.Out), " "))
 		}
 	}
 }

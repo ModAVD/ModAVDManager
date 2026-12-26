@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"modavd/internal/host"
+	"modavd/internal/jsonord"
 	"modavd/internal/root"
+	"modavd/internal/windowfps"
 )
 
 func TestLinuxPlayerLayoutAndInstance(t *testing.T) {
@@ -58,7 +60,7 @@ func TestLinuxPlayerLayoutAndInstance(t *testing.T) {
 			t.Fatalf("mode %o: window component %+v, error %v", tc.mode, w, Problem(r))
 		}
 	}
-	input := []string{"ANDROID_ADB_SERVER_PORT=20050", "MODAVD_THEME=dark"}
+	input := []string{"ANDROID_ADB_SERVER_PORT=20050", "MODAVD_THEME=dark", "MODAVD_SHOW_FPS=1"}
 	svc := NewProc(Dependencies{Root: r, EngineEnv: func(int) ([]string, error) { return input, nil }}, ProcessOps{}, 0, 0)
 	env, session, err := svc.Environment(3)
 	if err != nil {
@@ -69,9 +71,28 @@ func TestLinuxPlayerLayoutAndInstance(t *testing.T) {
 	}
 	env = bindWindowEngine(env, host.Process{}, 20070)
 	for _, kv := range []string{"MODAVD_FISHTANK_ROOT=" + r.Dir, "MODAVD_INSTANCE_INDEX=3",
-		"MODAVD_WINDOW_CONSOLE=20070", "ANDROID_ADB_SERVER_PORT=20050", "MODAVD_THEME=dark", "QT_QPA_PLATFORM=xcb"} {
+		"MODAVD_WINDOW_CONSOLE=20070", "ANDROID_ADB_SERVER_PORT=20050", "MODAVD_THEME=dark", "QT_QPA_PLATFORM=xcb", "MODAVD_SHOW_FPS=0"} {
 		if !slices.Contains(env, kv) {
 			t.Errorf("missing %s in %v", kv, env)
+		}
+	}
+	// Reading one instance's preference must not leak into another window.
+	if err := r.EditInstanceMeta(3, func(meta *jsonord.Obj) error {
+		meta.Set(windowfps.MetaKey, jsonord.NewBool(true))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		i            int
+		want, reject string
+	}{
+		{3, "MODAVD_SHOW_FPS=1", "MODAVD_SHOW_FPS=0"},
+		{4, "MODAVD_SHOW_FPS=0", "MODAVD_SHOW_FPS=1"},
+	} {
+		env, _, err := svc.Environment(tc.i)
+		if err != nil || !slices.Contains(env, tc.want) || slices.Contains(env, tc.reject) {
+			t.Fatalf("instance %d: env=%v, err=%v", tc.i, env, err)
 		}
 	}
 }

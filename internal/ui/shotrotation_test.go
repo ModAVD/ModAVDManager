@@ -17,6 +17,11 @@ func TestParseShotRotation(t *testing.T) {
 		want displayRotation
 		ok   bool
 	}{
+		{"    mRotation=1 mDeferredRotationPauseCount=0", rotation90, true},
+		{"pending", rotationPending, true},
+		{"mRotation=2", rotation180, true},
+		{"mRotation=270", rotation0, false},
+		{"overrideConfig={ mRotation=ROTATION_90}", rotation0, false},
 		{"    Viewport INTERNAL: displayId=0, uniqueId=local:0, orientation=3, logicalFrame=[0,0,720,1280]", rotation270, true},
 		{"    Viewport INTERNAL: displayId=0, uniqueId=local:0, orientation=0, logicalFrame=[0,0,1280,720]", rotation0, true},
 		{"Override config changes=80 { winConfig={ mDisplayRotation=ROTATION_90 mRotation=ROTATION_90} } for displayId=0", rotation90, true},
@@ -80,6 +85,24 @@ func TestShotRotationSharesAndExpiresStream(t *testing.T) {
 		}
 
 		check(rotation270)
+		first, _ := s.currentShotRotation(e)
+		time.Sleep(shotRotationStart - time.Millisecond)
+		updates <- rotationPending
+		synctest.Wait()
+		if _, ok := s.currentShotRotation(e); ok {
+			t.Fatal("an app is being rotated within the old viewport")
+		}
+		time.Sleep(2 * time.Millisecond)
+		synctest.Wait()
+		if e.rotation == nil || e.rotation.ctx.Err() != nil {
+			t.Fatal("a launch in progress expired while the picture was still in use")
+		}
+		updates <- rotation270 // the launch was canceled
+		synctest.Wait()
+		check(rotation270)
+		if next, _ := s.currentShotRotation(e); next.revision == first.revision {
+			t.Fatal("the canceled turn revived the old layout")
+		}
 		updates <- rotation0
 		synctest.Wait()
 		check(rotation0)

@@ -9,6 +9,8 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -194,6 +196,60 @@ func TestScreenshotRawFrame(t *testing.T) {
 	}
 }
 
+// A slow client may still be reading its frame while another request finishes.
+type rawWriteProbe struct {
+	http.ResponseWriter
+	write func([]byte) (int, error)
+}
+
+func (w rawWriteProbe) Write(p []byte) (int, error) { return w.write(p) }
+
+func TestRawScreenshotBufferLifetime(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.put(3, emu.StatusOnline)
+	h.s.readDisplayRotation = nil
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	ctx, cancel := context.WithCancel(req.Context())
+	defer cancel()
+	var token *[]byte
+	var count byte
+	h.s.frame = func(_, _ string, format uint32, _ func(sharedFrame) bool) (sharedFrame, error) {
+		count++
+		f := sharedFrame{width: 1, height: 1, stride: 8, number: uint32(count)}
+		f.pixels, f.scratch = frameBuffer(format, f.stride)
+		token = f.scratch
+		f.pixels[0] = count
+		if count == 3 {
+			cancel() // Between capture and the handler's ctx.Err() check.
+		}
+		return f, nil
+	}
+	wasReturned := func() bool {
+		shotScratch.Lock()
+		defer shotScratch.Unlock()
+		return token != nil && shotScratch.spare.Value() == token
+	}
+	first := rawWriteProbe{httptest.NewRecorder(), func(p []byte) (int, error) {
+		second := rawWriteProbe{httptest.NewRecorder(), func(q []byte) (int, error) {
+			if &p[0] == &q[0] || q[0] != 2 || p[0] != 1 {
+				t.Fatal("overlapping responses share their pixels")
+			}
+			return 0, errors.New("client closed")
+		}}
+		h.s.handleRawScreenshot(second, req, 3, "")
+		if !wasReturned() {
+			t.Fatal("write failure lost the buffer")
+		}
+		return len(p), nil
+	}}
+	h.s.handleRawScreenshot(first, req, 3, "")
+	rec := httptest.NewRecorder()
+	h.s.handleRawScreenshot(rec, req.WithContext(ctx), 3, "")
+	if count != 3 || rec.Body.Len() != 0 || !wasReturned() {
+		t.Fatal("a canceled request wrote or lost its captured frame")
+	}
+}
+
 func TestScreenshotWithoutSharedFrameStartsNoRotationWatcher(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.put(3, emu.StatusOnline)
@@ -332,4 +388,37 @@ func TestScreenshotUnknownRotationUsesInstanceSetting(t *testing.T) {
 			t.Fatalf("%d rotation watchers started, want one per instance", watchers.Load())
 		}
 	}
+}
+
+// The native probe may not skip a frame that becomes unchanged after capture
+// or rotation reconciliation. Exercise the actual handler's post-copy 204.
+func TestRawScreenshotCopiedUnchangedReturnsBorrowedBuffer(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.put(3, emu.StatusOnline)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h.s.shots.mu.Lock()
+	h.s.shots.entry(3).rotation = &shotRotation{ctx: ctx, cancel: cancel, known: true, angle: rotation0}
+	h.s.shots.mu.Unlock()
+	var token *[]byte
+	calls := 0
+	const number = 41
+	h.s.frame = func(_, _ string, format uint32, _ func(sharedFrame) bool) (sharedFrame, error) {
+		calls++
+		f := sharedFrame{width: 1, height: 1, stride: 4, number: number}
+		f.pixels, f.scratch = frameBuffer(format, 4)
+		token = f.scratch
+		return f, nil
+	}
+	unchanged := sharedFrame{number: number, width: 1, height: 1}
+	unchanged.setLayout(shotRotationSample{})
+	rec := httptest.NewRecorder()
+	h.s.handleRawScreenshot(rec, httptest.NewRequest(http.MethodGet, "/", nil), 3, unchanged.id(rotation0))
+	shotScratch.Lock()
+	returned := shotScratch.spare.Value()
+	shotScratch.Unlock()
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 || calls != 1 || token == nil || token != returned {
+		t.Fatalf("post-copy 204: code=%d bytes=%d calls=%d returned=%v", rec.Code, rec.Body.Len(), calls, token != nil && token == returned)
+	}
+	runtime.KeepAlive(token)
 }

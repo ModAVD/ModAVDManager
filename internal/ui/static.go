@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
@@ -10,6 +11,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"modavd/internal/theme"
 )
 
 // The page, embedded whole. web/dev/ (the page's mock backend) is in it too but only served with Options.Dev.
@@ -64,11 +67,32 @@ func loadStatic(fsys fs.FS) (map[string]*staticFile, error) {
 		if !ok {
 			ctype = "application/octet-stream"
 		}
-		sum := sha256.Sum256(data)
-		files[p] = &staticFile{data: data, ctype: ctype, etag: `"` + hex.EncodeToString(sum[:12]) + `"`}
+		files[p] = newStaticFile(data, ctype)
 		return nil
 	})
 	return files, err
+}
+
+func newStaticFile(data []byte, ctype string) *staticFile {
+	sum := sha256.Sum256(data)
+	return &staticFile{data: data, ctype: ctype, etag: `"` + hex.EncodeToString(sum[:12]) + `"`}
+}
+
+// withLook is index.html with what this user chose in its <html> tag: data-theme (none while it follows Windows) and
+// data-color. The window then opens in the right colours (web/js/first-paint.js) instead of changing to them once the page
+// has asked. The page cannot keep the choice itself: its storage belongs to an address whose port is another at every start.
+func withLook(page *staticFile) *staticFile {
+	look := ""
+	if p := theme.Preference(); p != theme.System {
+		look += ` data-theme="` + p + `"`
+	}
+	if c := theme.Color(); c != "" {
+		look += ` data-color="` + c + `"`
+	}
+	if look == "" {
+		return page
+	}
+	return newStaticFile(bytes.Replace(page.data, []byte("<html"), []byte("<html"+look), 1), page.ctype)
 }
 
 // handleStatic serves the page. No cookie is needed (the page has to load before it can have one), but the Host
@@ -92,6 +116,9 @@ func (s *server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	if f == nil || !fs.ValidPath(name) || (!s.dev && (name == "dev" || strings.HasPrefix(name, "dev/"))) {
 		http.Error(w, "404 找不到 "+r.URL.Path, http.StatusNotFound)
 		return
+	}
+	if name == "index.html" {
+		f = withLook(f)
 	}
 	h := w.Header()
 	h.Set("Content-Type", f.ctype)

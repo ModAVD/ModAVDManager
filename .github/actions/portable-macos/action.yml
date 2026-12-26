@@ -1,0 +1,35 @@
+name: Portable macOS checks
+description: Check the merge commit with its own pinned Go toolchain
+inputs:
+  directory:
+    description: Checkout path relative to the workspace
+    default: '.'
+runs:
+  using: composite
+  steps:
+    - name: go version
+      id: go
+      shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: |
+        v=$(sed -nE 's/^toolchain[[:space:]]+go//p' go.mod | head -n 1)
+        test -n "$v"
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ steps.go.outputs.version }}
+        cache: false
+    - name: go vet
+      working-directory: ${{ inputs.directory }}
+      shell: bash
+      run: go vet ./...
+    - name: Native Darwin dependency checks
+      env:
+        CGO_ENABLED: '1'
+      working-directory: ${{ inputs.directory }}
+      shell: bash
+      run: go test -count=1 -v -tags=archcheck ./scripts/archcheck -args -targets=darwin
+    - name: go test
+      working-directory: ${{ inputs.directory }}
+      shell: bash
+      run: go test ./...

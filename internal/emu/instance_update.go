@@ -9,6 +9,9 @@ import (
 
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
+	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/ksu"
+	emuwatch "modavd/internal/emu/watch"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -31,6 +34,11 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	if err := m.creationAttempt().RequireReady(i, "不能修改"); err != nil {
 		return nil, err
 	}
+	if in.Engine.Runtime().Process == engine.DarwinNextProcess && m.nextLeasePresent(i) {
+		if _, running, err := m.qemuOf(i); err != nil || !running {
+			return nil, emuboot.NextLeaseBusy(i)
+		}
+	}
 	// The switches the configured engine cannot apply are refused
 	// here, before any of this request is written (it may carry others too).
 	// The engine comes from a strict read: the list shows unreadable metadata
@@ -39,19 +47,35 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
 	serviceChange := req.AppKeepalive != nil || req.Diagnostics != nil
 	var growSpec engine.Spec
-	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil {
+	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceNames.Changed() || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.NextTranslator != nil {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
 		}
 		entryEngine = spec.Kind
+		if req.NextTranslator != nil {
+			if !ksu.WindowsTranslator(in) {
+				return nil, errs.New(errs.Unsupported, "转译层设置仅适用于 Windows 新引擎的 Google Play 实例")
+			}
+			if !instsettings.ValidNextTranslator(*req.NextTranslator) {
+				return nil, errs.New(errs.InvalidArgument, "转译层只能是 auto、google 或 digitalis")
+			}
+		}
 		if req.ShowWindowFPS != nil && spec.Kind != engine.Next {
 			return nil, errs.New(errs.Unsupported, "Android 帧率显示仅适用于新引擎")
+		}
+		if req.DeviceNames.Changed() {
+			if spec.Kind != engine.Next || spec.Kind != in.Engine || !avd.DeviceNamesSupported(spec.Process) {
+				return nil, errs.New(errs.Unsupported, "CPU 和 GPU 名称设置仅适用于 Windows 和 Linux 新引擎")
+			}
+			if err := req.DeviceNames.Validate(); err != nil {
+				return nil, err
+			}
 		}
 		if req.DeviceProfile != nil && (spec.Kind != engine.Next || spec.Kind != in.Engine) {
 			return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
 		}
-		if req.DeviceProfile != nil && *req.DeviceProfile != avd.DefaultDeviceProfile && !m.deviceProfilesAvailable(in) {
+		if (req.DeviceNames.HasValues() || (req.DeviceProfile != nil && *req.DeviceProfile != avd.DefaultDeviceProfile)) && !m.deviceProfilesAvailable(in) {
 			return nil, errs.New(errs.Unsupported, "机型预设需要 Google Play 镜像和 KernelSU")
 		}
 		if req.SmartMemoryOptimization != nil && *req.SmartMemoryOptimization && (spec.Kind != engine.Next || !smartMemorySupported(in)) {
@@ -98,12 +122,18 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			return nil, err
 		}
 	}
+	// First of the writes: a modavd.toml that cannot be edited leaves the rest of the request unwritten too.
+	if req.NextTranslator != nil {
+		if err := m.setNextTranslator(in, *req.NextTranslator); err != nil {
+			return nil, err
+		}
+	}
 	if req.Title != nil || req.MemoryMB != nil || req.CPU != nil || req.FPS != nil || req.Resolution != nil || req.DPI != nil ||
-		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil || req.DeviceProfile != nil {
+		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil || req.DeviceNames.Changed() || req.DeviceProfile != nil {
 		options := avd.UpdateOptions{
 			Title: req.Title, MemoryMB: req.MemoryMB, CPU: req.CPU, FPS: req.FPS, Resolution: req.Resolution,
 			DPI: req.DPI, Orientation: req.Orientation, DataPartitionGB: req.DataPartitionGB,
-			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound, DeviceProfile: req.DeviceProfile,
+			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound, DeviceProfile: req.DeviceProfile, DeviceNames: req.DeviceNames,
 		}
 		if growSpec.Kind == engine.Next {
 			applied, err = m.updateNextGrowth(ctx, i, growSpec, options)
@@ -116,6 +146,9 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	}
 	if applied == nil {
 		applied = map[string]any{}
+	}
+	if req.NextTranslator != nil {
+		applied["next_translator"] = *req.NextTranslator
 	}
 	if language != nil || zone != nil {
 		if err := m.saveRegional(i, language, zone, localeRequest); err != nil {
@@ -179,7 +212,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 					return errs.New(errs.NotReady, "实例引擎已变更，请重试")
 				}
 			}
-			meta.Set(smartMemoryKey, jsonord.NewBool(*req.SmartMemoryOptimization))
+			meta.Set(emuwatch.SmartMemoryKey, jsonord.NewBool(*req.SmartMemoryOptimization))
 			return nil
 		})
 		if err != nil {
@@ -259,12 +292,19 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: fps, FPSInvalid: fpsInvalid, Resolution: in.Resolution()}
 	if in.Engine == engine.Next {
 		cfg.DeviceProfile = in.DeviceProfile()
+		if avd.DeviceNamesSupported(in.Engine.Runtime().Process) {
+			cfg.DeviceNames = in.DeviceNames()
+		}
 	}
 	if n, ok := in.CPU(); ok {
 		cfg.CPU = n
 	}
 	if n, ok := in.DataPartitionGB(); ok {
 		cfg.DataPartitionGB = n
+	}
+	if ksu.WindowsTranslator(in) {
+		settings, _ := instsettings.Load(in.Dir, nil)
+		cfg.NextTranslator = ksu.TranslatorSetting(settings)
 	}
 	meta := m.Root.InstanceMeta(i)
 	cfg.DPISetting = avd.DPIMeta(meta)
@@ -276,7 +316,7 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	}
 	cfg.Sound = avd.SoundModeMeta(meta)
 	cfg.ShowWindowFPS = in.Engine == engine.Next && windowfps.Enabled(meta)
-	cfg.SmartMemoryOptimization = smartMemoryEnabled(meta)
+	cfg.SmartMemoryOptimization = emuwatch.SmartMemoryEnabled(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
 	if avd.DataEncryptionMeta(meta) == avd.DataEncryptionNone {
 		cfg.DataEncryption = avd.DataEncryptionNone
@@ -285,4 +325,42 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 		cfg.AppKeepalive = nextKeepBackgroundApps(meta)
 	}
 	return cfg, meta
+}
+
+func (m *Manager) setNextTranslator(in *avd.Instance, value string) error {
+	lock, err := m.watchStartLock(in.Index)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	return m.ksuService().SetNextTranslator(in, value)
+}
+
+type DeviceOptions struct {
+	HardwarePresets  map[string]avd.DeviceNames `json:"hardware_presets,omitempty"`
+	DeviceProfiles   []avd.DeviceProfile        `json:"device_profiles"`
+	ProfileAvailable bool                       `json:"profile_available"`
+}
+
+func (m *Manager) DeviceOptions(_ context.Context, i int) (*DeviceOptions, error) {
+	in, err := m.instance(i)
+	if err != nil {
+		return nil, err
+	}
+	if in.Engine != engine.Next {
+		return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
+	}
+	opts := &DeviceOptions{DeviceProfiles: avd.DeviceProfiles(), ProfileAvailable: m.deviceProfilesAvailable(in)}
+	if avd.DeviceNamesSupported(in.Engine.Runtime().Process) {
+		opts.HardwarePresets = avd.DeviceNamePresets()
+	}
+	return opts, nil
+}
+
+func (m *Manager) deviceProfilesAvailable(in *avd.Instance) bool {
+	if in.Engine.Runtime().Setup != engine.SetupStock {
+		return nextServicesAvailable(in)
+	}
+	settings, _ := instsettings.Load(in.Dir, os.Getenv)
+	return m.ksuService().StockProfilesAvailable(in, settings)
 }

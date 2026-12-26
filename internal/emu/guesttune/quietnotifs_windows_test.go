@@ -220,11 +220,14 @@ func TestQuietSystemNotificationsRetries(t *testing.T) {
 		cancel bool
 		warn   string
 	}{
-		"policy stuck": {out: "cc: x=-2\npolicy failed: warningBytes=2147483648 limitBytes=-1\npart data: failed\nresult: failed\n", code: 1, warn: "policy failed"},
-		"exit 0 no ok": {out: "cc: x=-2\n", warn: "cc: x=-2"},
-		"push failed":  {out: "推送 modavd-quietnotifs.sh 失败", code: -1, warn: "modavd-quietnotifs.sh"},
-		"no output":    {code: 255, warn: "退出码 255"},
-		"canceled":     {out: okOut("data"), cancel: true, warn: context.Canceled.Error()},
+		"policy stuck":         {out: "cc: x=-2\npolicy failed: warningBytes=2147483648 limitBytes=-1\npart data: failed\nresult: failed\n", code: 1, warn: "policy failed"},
+		"exit 0 no ok":         {out: "cc: x=-2\n", warn: "cc: x=-2"},
+		"missing final result": {out: "part data: ok\n", warn: "part data: ok"},
+		"failed exit":          {out: okOut("data"), code: 1, warn: "result: ok"},
+		"no confirmed data":    {out: "result: ok\n", warn: "result: ok"},
+		"push failed":          {out: "推送 modavd-quietnotifs.sh 失败", code: -1, warn: "modavd-quietnotifs.sh"},
+		"no output":            {code: 255, warn: "退出码 255"},
+		"canceled":             {out: okOut("data"), cancel: true, warn: context.Canceled.Error()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, warnings, infos := newQuietTestManager(t)
@@ -255,6 +258,33 @@ func TestQuietSystemNotificationsRetries(t *testing.T) {
 				t.Fatalf("the next boot did not do it: done %v, runs %d (%q)", m.dataAlertsDone(1), guest.calls(), guest.lastParts())
 			}
 		})
+	}
+}
+
+func TestNextDataAlertsOnceAfterReadBack(t *testing.T) {
+	m, warnings, infos := newQuietTestManager(t)
+	calls := 0
+	m.Su = func(ctx context.Context, i int, script string, timeout time.Duration) adb.Result {
+		calls++
+		if i != 1 || timeout <= 0 || timeout > 10*time.Second || strings.Contains(script, "'") ||
+			!strings.Contains(script, "mktemp -d /data/local/") ||
+			!strings.Contains(script, "app_process / org.modavd.net.DataAlerts") ||
+			strings.Contains(script, "cmd phone cc") {
+			t.Error("unexpected Play data policy helper")
+		}
+		if calls == 1 {
+			return adb.Result{Code: 1, Out: "netpolicy: no mobile policy yet"}
+		}
+		return adb.Result{Out: okOut("data")}
+	}
+	m.SetupNextDataAlerts(t.Context(), 1)
+	if m.dataAlertsDone(1) || len(*warnings) != 1 {
+		t.Fatal("a failed read-back must leave the next boot a retry")
+	}
+	m.SetupNextDataAlerts(t.Context(), 1)
+	m.SetupNextDataAlerts(t.Context(), 1)
+	if calls != 2 || !m.dataAlertsDone(1) || len(*infos) != 1 {
+		t.Fatalf("calls=%d, done=%t, info=%q", calls, m.dataAlertsDone(1), *infos)
 	}
 }
 

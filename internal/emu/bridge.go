@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	emuboot "modavd/internal/emu/boot"
-	emubridge "modavd/internal/emu/bridge"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,7 +12,10 @@ import (
 	"time"
 
 	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
+	emubridge "modavd/internal/emu/bridge"
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -335,8 +336,8 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 	if err := m.waitQemuGone(ctx, i); err != nil {
 		return nil, err
 	}
-	if opt.bootTraceReason == profileRestartReason {
-		if err := waitProfilePorts(ctx, m.Root.Ports().Console(i), host.BusyPorts); err != nil {
+	if ksu.IsStockRestart(opt.bootTraceReason) || opt.adbAuthRestart {
+		if err := ksu.WaitStockRestartPorts(ctx, m.Root.Ports().Console(i), host.BusyPorts); err != nil {
 			return nil, err
 		}
 	}
@@ -344,14 +345,18 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 	if reason == "" {
 		reason = "execution-bridge-restart"
 	}
-	r, err := bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Timeout: opt.Timeout, Progress: opt.Progress,
+	next := StartOptions{Window: opt.Window, Timeout: opt.Timeout, Progress: opt.Progress,
 		// A regular Next module restart must preserve this boot's opt-out
 		// (or explicit request). A classic bridge restart still skips installation.
 		NoBridge: !opt.nextRestarted || opt.NoBridge, Headless: opt.nextRestarted && opt.Headless,
-		creating: opt.creating, nextRestarted: opt.nextRestarted, bootTraceReason: reason,
+		creating: opt.creating, nextRestarted: opt.nextRestarted, translatorGoogle: opt.translatorGoogle, bootTraceReason: reason,
 		nextBridgeAction: opt.nextBridgeAction, bridgeLocked: opt.bridgeLocked || opt.nextBridgeAction != "",
 		bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
-		prefetchPackage: opt.prefetchPackage})
+		prefetchPackage: opt.prefetchPackage}
+	if opt.adbAuthRestart {
+		next = adbAuthRestartOptions(opt)
+	}
+	r, err := bridgeStart(m, ctx, i, next)
 	if err != nil {
 		// Only the new headless Next transaction owns cleanup of a second
 		// boot that actually launched, never the first or an adopted boot.

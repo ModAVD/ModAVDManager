@@ -211,6 +211,9 @@ func formatList(w io.Writer, r *emu.ListResult) {
 }
 
 func listNotes(in emu.InstanceInfo) []string {
+	if in.StorageUnavailable {
+		return []string{"实例存放位置不可用"}
+	}
 	var notes []string
 	if in.Diagnostics {
 		notes = append(notes, "诊断模式")
@@ -272,6 +275,9 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	kv("诊断模式", diagnostics)
 	if in.NextAppRoot != nil {
 		formatAppRoot(w, in.NextAppRoot)
+	}
+	if in.Translator != nil {
+		kv("ARM64 转译层", in.Translator.Text())
 	}
 	if runtime.GOOS == "windows" {
 		kv("老板键", bossKeyText(in.BossKey))
@@ -675,6 +681,44 @@ func formatStart(w io.Writer, r *emu.StartResult) {
 	}
 	writeWarnings(w, r.Warnings)
 	writeAppLaunch(w, r.App)
+	if r.Game != nil {
+		if r.Game.Interrupted && r.App != nil && !r.App.OK {
+			return // writeAppLaunch already gave the specific reason.
+		}
+		if !r.Game.Interrupted {
+			switch r.Game.Window {
+			case "drawn":
+				fmt.Fprintln(w, "游戏窗口已绘制")
+			case "timeout":
+				fmt.Fprintln(w, "游戏窗口绘制超时，请查看模拟器画面")
+			default:
+				fmt.Fprintln(w, "尚未确认游戏窗口已绘制，请查看模拟器画面")
+			}
+		}
+		if r.Game.Interrupted {
+			switch r.Game.End {
+			case "canceled":
+				fmt.Fprintln(w, "已取消等待游戏窗口")
+			case "stopped":
+				fmt.Fprintln(w, "模拟器已退出，游戏启动已中断")
+			case "rebooted":
+				fmt.Fprintln(w, "Android 已重启，游戏启动已中断")
+			}
+			return
+		}
+		switch r.Game.End {
+		case "exited":
+			fmt.Fprintln(w, "游戏已退出")
+		case "stopped":
+			fmt.Fprintln(w, "模拟器已退出，已停止观察")
+		case "rebooted":
+			fmt.Fprintln(w, "Android 已重启，已停止观察")
+		case "disconnected":
+			fmt.Fprintln(w, "与游戏实例失去连接")
+		case "canceled":
+			fmt.Fprintln(w, "已停止观察游戏")
+		}
+	}
 }
 
 // writeAppLaunch says how opening the app went (start --launch, launch); nothing for nil.
@@ -877,7 +921,7 @@ func formatComponents(w io.Writer, data any) {
 			}
 			fmt.Fprintln(w, line)
 		}
-		if r.Next == nil && root.CurrentPlatform().ManualSDKAdvice() == "" {
+		if r.Next == nil && !engine.NextOnlyHost() {
 			fmt.Fprintln(w, playStoreStateLine(r.PlayStore))
 			fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
 		}
@@ -949,6 +993,8 @@ func formatComponents(w io.Writer, data any) {
 
 func formatWindow(w io.Writer, r *emu.WindowResult) {
 	switch {
+	case r.Detached:
+		fmt.Fprintf(w, "实例 %d 的独立窗口已关闭，实例仍在运行\n", r.Index)
 	case r.Windows == 0:
 		fmt.Fprintf(w, "实例 %d 没有窗口（无头开机的实例没有窗口；要窗口请用 start --window 开机）\n", r.Index)
 	case r.Visible:
@@ -1223,3 +1269,10 @@ const helpTail = `
 
 运行 modavd help <命令> 查看某个命令的说明和选项。
 `
+
+func formatDeviceOptions(w io.Writer, r *emu.DeviceOptions) {
+	fmt.Fprintf(w, "机型预设可用：%s\n", yesNo(r.ProfileAvailable))
+	for _, p := range r.DeviceProfiles {
+		fmt.Fprintf(w, "  %s\t%s (%s)\n", p.ID, p.Name, p.Model)
+	}
+}

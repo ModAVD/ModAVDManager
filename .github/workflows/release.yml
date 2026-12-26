@@ -19,14 +19,6 @@ on:
         default: true
         type: boolean
   pull_request:
-    paths:
-      - '.github/workflows/release.yml'
-      - 'build.*'
-      - 'go.*'
-      - '**/*.go'
-      - 'scripts/**'
-      - 'cmd/**'
-      - 'internal/**'
 
 permissions:
   contents: read
@@ -47,6 +39,9 @@ jobs:
       contents: read
       actions: read # only to identify previous runs on a manual retry
     outputs:
+      skip_preview: ${{ steps.scope.outputs.skip_preview }}
+      skip_portable: ${{ steps.scope.outputs.skip_portable }}
+      skip_macos: ${{ steps.scope.outputs.skip_macos }}
       tag: ${{ steps.id.outputs.tag }}
       version: ${{ steps.id.outputs.version }}
       commit: ${{ steps.id.outputs.commit }}
@@ -71,6 +66,16 @@ jobs:
             jq -e '.created == true and .deleted == false and .forced == false and .before == "0000000000000000000000000000000000000000"' "$GITHUB_EVENT_PATH"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select preview platforms from the PR diff
+        if: github.event_name == 'pull_request'
+        id: scope
+        run: python3 -B -I scripts/ci_scope.py --preview
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.scope.outputs.skip_preview != 'true'
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || (github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag)) || github.sha }}
           fetch-depth: 0
@@ -84,6 +89,7 @@ jobs:
           test "$(git rev-parse "refs/tags/$REQUESTED^{commit}")" = "$(git rev-parse HEAD)"
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
       - id: id
+        if: steps.scope.outputs.skip_preview != 'true'
         name: Resolve tag, release baseline, commit, go.mod toolchain and builder
         env:
           GH_TOKEN: ${{ github.token }}
@@ -102,6 +108,7 @@ jobs:
 
   windows:
     needs: validate
+    if: github.event_name != 'pull_request' || needs.validate.outputs.skip_preview != 'true'
     runs-on: windows-2025
     timeout-minutes: 45
     outputs:
@@ -132,7 +139,9 @@ jobs:
 
   linux:
     needs: validate
-    if: github.event_name != 'workflow_dispatch' || inputs.build_linux
+    if: >-
+      (github.event_name != 'workflow_dispatch' || inputs.build_linux) &&
+      (github.event_name != 'pull_request' || needs.validate.outputs.skip_preview != 'true')
     continue-on-error: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -199,13 +208,31 @@ jobs:
           if [[ "$NATIVE" == success ]]; then result=success; else result=failure; fi
           echo "result=$result" >> "$GITHUB_OUTPUT"
 
+  # Run separately only when there is no preview runner (including failed identification).
+  portable-macos:
+    name: portable (macos-15)
+    needs: validate
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' && needs.validate.outputs.skip_portable != 'true' &&
+      (needs.validate.result != 'success' || needs.validate.outputs.skip_preview == 'true' || needs.validate.outputs.skip_macos == 'true')
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/portable-macos
+
   macos:
     needs: validate
-    if: github.event_name != 'workflow_dispatch' || inputs.build_macos
+    if: >-
+      (github.event_name != 'workflow_dispatch' || inputs.build_macos) &&
+      (github.event_name != 'pull_request' || (needs.validate.outputs.skip_preview != 'true' && needs.validate.outputs.skip_macos != 'true'))
     continue-on-error: ${{ github.event_name != 'pull_request' }}
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 57 || 45 }}
     outputs:
+      started: ${{ steps.runner_start.outputs.started }}
       acceptance: ${{ steps.result.outputs.result }}
       sha256: ${{ steps.digest.outputs.sha256 }}
     env:
@@ -216,7 +243,9 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
       - name: A full builder pin is mandatory; never fall back to main
+        id: runner_start
         run: |
+          echo "started=true" >> "$GITHUB_OUTPUT"
           set -eu
           test "$(uname -m)" = arm64
           [[ "$BUILDER" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Pin the merged ModAVD macOS component builder first"; exit 1; }
@@ -314,6 +343,23 @@ jobs:
           if [[ "$NATIVE" == success ]]; then result=success; else result=failure; fi
           echo "result=$result" >> "$GITHUB_OUTPUT"
 
+      # Test the merge commit even if the raw-head preview failed. Keep its
+      # files, Go version and test environment separate from the signed ZIP.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: merge_checkout
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.validate.outputs.skip_portable != 'true' }}
+        with:
+          ref: ${{ github.sha }}
+          path: portable
+          persist-credentials: false
+      - name: portable (macos-15)
+        if: ${{ !cancelled() && steps.merge_checkout.outcome == 'success' }}
+        uses: $/.github/actions/portable-macos
+        with:
+          directory: portable
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ''
+
   assemble:
     needs: [validate, windows, macos, linux]
     if: always() && !cancelled() && needs.validate.result == 'success' && needs.windows.result == 'success'
@@ -330,6 +376,28 @@ jobs:
       MAC_SHA: ${{ needs.macos.outputs.sha256 }}
       LINUX_SHA: ${{ needs.linux.outputs.sha256 }}
     steps:
+      # A queued job with no runner can be "abandoned" in needs even when the Jobs API shows "cancelled".
+      - name: Diagnose incomplete macOS validation before collecting artifacts
+        if: >-
+          needs.macos.result == 'cancelled' || needs.macos.result == 'abandoned' ||
+          (github.event_name == 'pull_request' && needs.macos.result == 'failure')
+        env:
+          STARTED: ${{ needs.macos.outputs.started }}
+          STATUS: ${{ needs.macos.result }}
+          ACCEPTANCE: ${{ needs.macos.outputs.acceptance }}
+        run: |
+          if [[ "$STARTED" != true ]]; then
+            message="No macos-15 start recorded. Check runner availability and job annotations before retrying."
+          elif [[ "$STATUS" != failure ]]; then
+            message="macOS validation was interrupted after the runner started."
+          elif [[ "$ACCEPTANCE" == success ]]; then
+            message="The native ZIP build passed. Check artifact handling, preview proofs and portable tests."
+          else
+            message="macOS setup or native build failed. Check the first failing step in the macos job."
+          fi
+          echo "::error title=macOS validation ($STATUS)::$message"
+          echo "### macOS validation ($STATUS) — $message" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.commit }}
@@ -352,7 +420,9 @@ jobs:
       - name: Assemble exactly the independently accepted ZIPs and bilingual notes
         run: |
           set -eu
-          python3 -B -I scripts/component_release.py assemble --incoming incoming --assets bundle/assets --notes bundle/notes.md --version "$M" --commit "$REV" --previous "$PREVIOUS"
+          flags=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then flags+=(--preview); fi
+          python3 -B -I scripts/component_release.py assemble --incoming incoming --assets bundle/assets --notes bundle/notes.md --version "$M" --commit "$REV" --previous "$PREVIOUS" "${flags[@]}"
           cat bundle/assets/SHA256SUMS.txt
           cat bundle/notes.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

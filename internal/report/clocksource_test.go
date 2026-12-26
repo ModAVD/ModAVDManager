@@ -52,6 +52,10 @@ func TestCollectInstanceClocksource(t *testing.T) {
 			"  时钟源（最近一次开机，2026-11-15 10:20:30 读）：hpet，不是 tsc（可选 ?），内核日志没存下"},
 		{"arm64", `{"at":"2026-11-15T10:20:30Z","clocksource":"arch_sys_counter","arch":"aarch64","x86":false}`,
 			"  时钟源（最近一次开机，2026-11-15 10:20:30 读）：arch_sys_counter"},
+		{"new engine console", `{"at":"2026-11-15T10:20:30Z","clocksource":"tsc","arch":"x86_64","x86":true,"console":true}`,
+			"  时钟源（最近一次开机，2026-11-15 10:20:30 取自模拟器日志里的内核输出）：tsc"},
+		{"new engine console fallback", `{"at":"2026-11-15T10:20:30Z","clocksource":"hpet","arch":"x86_64","x86":true,"kernel_log":"mas_1-20261115-102030-clocksource.txt","console":true}`,
+			`  时钟源（最近一次开机，2026-11-15 10:20:30 取自模拟器日志里的内核输出）：hpet，不是 tsc（可选 ?），内核日志 logs\mas_1-20261115-102030-clocksource.txt`},
 		{"unread", `{"at":"2026-11-15T10:20:30Z","clocksource":"","x86":true,"error":"offline"}`,
 			"  时钟源（最近一次开机，2026-11-15 10:20:30 读）：读不到"},
 	}

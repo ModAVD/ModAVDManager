@@ -26,6 +26,7 @@ func TestMuMuRegistryDiscovery(t *testing.T) {
 		{"MuMuPlayer-15.0", "nx_main", "", syscall.KEY_WOW64_32KEY, false},
 		{"MuMuPlayerGlobal-12.0", "shell", "", syscall.KEY_WOW64_64KEY, true},
 		{"MuMuPlayerGlobal-15.0", "nx_main", `%s /S`, syscall.KEY_WOW64_32KEY, false},
+		{"MuMuPlayerGlobal", "nx_main", "", syscall.KEY_WOW64_64KEY, false},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "MuMu install")
@@ -72,7 +73,12 @@ func TestMuMuRegistryDiscovery(t *testing.T) {
 // Game import and keymap discovery give one installation the same ID, and two installations that both have
 // instance 0 can each be selected.
 func TestMuMuInstallationIDsMatchAcrossImportAndKeymaps(t *testing.T) {
-	pf, other := t.TempDir(), filepath.Join(t.TempDir(), "Ark")
+	// Check the original ID format on long paths. TestManualShortPaths covers 8.3 aliases.
+	pf, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(pf, "Ark")
 	t.Setenv("ProgramFiles", pf)
 	fallback := filepath.Join(pf, "NetEase", "MuMu Player 12")
 	for _, exe := range []string{filepath.Join(fallback, "nx_main", "MuMuManager.exe"), filepath.Join(other, "shell", "MuMuManager.exe")} {

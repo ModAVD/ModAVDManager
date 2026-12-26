@@ -33,6 +33,7 @@ import (
 
 // fakeManager records calls; each method uses its hook when set, else returns a plain result.
 type fakeManager struct {
+	archiveCLIProbe
 	mu    sync.Mutex
 	calls []string
 	log   *logx.Logger
@@ -57,10 +58,11 @@ type fakeManager struct {
 	appEstimate    int
 	appPartial     bool // the listed app has unreadable files and directories
 
-	freeIndexes func(n int) ([]int, error)
-	space       func() error
-	running     func(ctx context.Context) ([]int, error)
-	wait        func(timeout time.Duration)
+	freeIndexes    func(n int) ([]int, error)
+	reserveIndexes func(context.Context, []int) ([]*emu.CreateReservation, error)
+	space          func() error
+	running        func(ctx context.Context) ([]int, error)
+	wait           func(timeout time.Duration)
 
 	waits []time.Duration // Wait calls (not in calls: most tests count those)
 }
@@ -141,6 +143,20 @@ func (f *fakeManager) FreeIndexes(n int) ([]int, error) {
 	return out, nil
 }
 
+func (f *fakeManager) ReserveCreateIndexes(ctx context.Context, indexes []int) ([]*emu.CreateReservation, error) {
+	f.record("reserve-indexes " + itoa(len(indexes)))
+	if f.reserveIndexes != nil {
+		return f.reserveIndexes(ctx, indexes)
+	}
+	// The fake does not execute Create's file transaction. Use stand-in
+	// reservation objects to verify that CLI forwards one per selected slot.
+	out := make([]*emu.CreateReservation, len(indexes))
+	for i := range out {
+		out[i] = &emu.CreateReservation{}
+	}
+	return out, nil
+}
+
 func (f *fakeManager) CreateSpaceError(storageDir string) error {
 	f.record("space")
 	if f.space != nil {
@@ -193,6 +209,11 @@ func (f *fakeManager) Check(ctx context.Context, opt emu.CheckOptions) (*emu.Che
 	f.record("check " + itoa(opt.MemoryMB))
 	no := false
 	return &emu.CheckResult{Ready: false, Items: []emu.CheckItem{{ID: "disk", Title: "磁盘", OK: &no, Blocking: true}}}, nil
+}
+
+func (f *fakeManager) Detach(ctx context.Context, i int) (*emu.WindowResult, error) {
+	f.record("window " + itoa(i) + " detach")
+	return &emu.WindowResult{Index: i, Windows: 1, Detached: true}, nil
 }
 
 func (f *fakeManager) SetWindowVisible(ctx context.Context, i int, visible bool) (*emu.WindowResult, error) {
@@ -1379,4 +1400,9 @@ func TestReclaimBarCLI(t *testing.T) {
 	if r.code != 0 || envelope(t, r.stdout)["ok"] != true || strings.Contains(r.stdout, "第 5/5 步") {
 		t.Fatalf("json: %s", r.stdout)
 	}
+}
+
+func (f *fakeManager) DeviceOptions(_ context.Context, i int) (*emu.DeviceOptions, error) {
+	f.record("device-options " + itoa(i))
+	return &emu.DeviceOptions{DeviceProfiles: avd.DeviceProfiles(), ProfileAvailable: true}, nil
 }

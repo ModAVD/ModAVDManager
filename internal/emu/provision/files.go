@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"modavd/internal/avd"
+	"modavd/internal/emu/instancearchive"
 	"modavd/internal/root"
 )
 
@@ -16,6 +17,9 @@ func FilesOnDisk(r *root.Root, i int) []string {
 		if fileOrDirExists(p) {
 			left = append(left, p)
 		}
+	}
+	if stage := instancearchive.InterruptedStage(r.DefaultInstanceDir(i)); stage != "" {
+		left = append(left, stage)
 	}
 	return left
 }
@@ -38,6 +42,9 @@ func Leftovers(r *root.Root, i int) []string {
 	}
 	if r.HasInstanceMeta(i) {
 		left = append(left, root.MetadataFile+" 里的 instances."+strconv.Itoa(i))
+	}
+	if stage := instancearchive.InterruptedStage(r.DefaultInstanceDir(i)); stage != "" {
+		left = append(left, stage)
 	}
 	return left
 }

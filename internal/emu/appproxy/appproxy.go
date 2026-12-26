@@ -75,6 +75,17 @@ type Probe struct {
 type Suggestion struct {
 	Server string   `json:"server"`
 	Notes  []string `json:"notes"`
+	// AuthDropped: the setting had a user name and password, which Server leaves out.
+	AuthDropped bool `json:"auth_dropped"`
+}
+
+// probeError is a failed probe; details.reason tells a proxy that asks for a password from one that is not there.
+func probeError(err error, message string) *errs.Error {
+	e := errs.New(errs.ProxyUnavailable, message)
+	if errors.Is(err, ap.ErrSOCKSAuth) {
+		return errs.WithDetail(e, errs.Reason, "proxy_auth")
+	}
+	return e
 }
 
 // Carried is the guest daemon this modavd carries: a host copy to push and its SHA-256.
@@ -253,7 +264,7 @@ func ProbeAppProxy(ctx context.Context, server string, withUDP bool) (*Probe, er
 	hostServer := ap.Server{Scheme: srv.Scheme, Addr: hostAddr(srv.Addr)}
 	res := &Probe{HostAddr: hostServer.Addr.String(), Notes: []string{}}
 	if res.ProbeResult, err = ap.Probe(ctx, hostServer, withUDP, resolver); err != nil {
-		return nil, errs.New(errs.ProxyUnavailable, err.Error())
+		return nil, probeError(err, err.Error())
 	}
 	found := ap.Server{Scheme: res.Kind, Addr: srv.Addr}
 	res.Server = found.String()
@@ -276,7 +287,8 @@ func SuggestAppProxy(ctx context.Context) (*Suggestion, error) {
 	if err != nil {
 		return nil, errs.New(errs.ProxyUnavailable, err.Error())
 	}
-	res := &Suggestion{Server: srv.String(), Notes: []string{note}}
+	sg, _ := hostproxy.GuestSuggestion() // the setting autoServer read
+	res := &Suggestion{Server: srv.String(), Notes: []string{note}, AuthDropped: sg.AuthDropped}
 	if changed {
 		res.Notes = append(res.Notes, fmt.Sprintf("实例里连宿主要用 %s，代理地址记成 %s", ap.HostLoopback, res.Server))
 	}
@@ -315,7 +327,7 @@ func autoServer(ctx context.Context) (string, string, error) {
 		case err == nil:
 			kind = r.Kind
 		case kind == "":
-			return "", "", errs.Newf(errs.ProxyUnavailable, "%s，但%v", note, err)
+			return "", "", probeError(err, fmt.Sprintf("%s，但%v", note, err))
 		default:
 			note += "（现在连不上，先照设置记成 " + kind + "）"
 		}
@@ -335,7 +347,7 @@ func withKind(ctx context.Context, typed string) (string, error) {
 	}
 	r, err := ap.Probe(ctx, ap.Server{Addr: hostAddr(apPort)}, false, netip.AddrPort{})
 	if err != nil {
-		return "", errs.New(errs.ProxyUnavailable, err.Error()).
+		return "", probeError(err, err.Error()).
 			WithAdvice("代理软件开着时再试，或者写全：socks5://" + v + " 或 http://" + v)
 	}
 	return r.Kind + "://" + v, nil

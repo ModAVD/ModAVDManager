@@ -83,7 +83,7 @@ func keymapLookup(kind, id string) (installation, error) {
 		return installation{}, errs.New(errs.InvalidArgument, "请选择厂商模拟器的安装")
 	}
 	for _, i := range installed(kind) {
-		if i.id() == id {
+		if i, ok := i.forID(id); ok {
 			return i, nil
 		}
 	}

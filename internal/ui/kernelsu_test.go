@@ -193,9 +193,9 @@ func TestKernelSUUIEndpoints(t *testing.T) {
 	}
 
 	// 4. Batch install module zips
-	mbody, mct := importBody(t, [2]string{"ReZygisk.zip", "rez"}, [2]string{"Vector.zip", "vec"})
+	mbody, mct := importBody(t, [2]string{"Vector.zip", "vec"}, [2]string{"ReZygisk.zip", "rez"})
 	expect(t, h.do("POST", "/api/instances/3/ksu-modules/install", mbody, withHeader("Content-Type", mct)), http.StatusAccepted, &j)
-	if j.Kind != kindKernelSUModuleInstall || j.Index != 3 {
+	if j.Kind != kindKernelSUModuleInstall || j.Index != 3 || j.Target != "ReZygisk.zip Vector.zip" {
 		t.Fatalf("unexpected mod install job: %+v", j)
 	}
 	if done := h.waitJob(j.ID, stateIs(stateDone)); done.State != stateDone {
@@ -204,7 +204,7 @@ func TestKernelSUUIEndpoints(t *testing.T) {
 
 	// 5. Remove module
 	expect(t, h.do("POST", "/api/instances/3/ksu-modules/remove", `{"id":"rezygisk"}`), http.StatusAccepted, &j)
-	if j.Kind != kindKernelSUModuleRemove || j.Index != 3 {
+	if j.Kind != kindKernelSUModuleRemove || j.Index != 3 || j.Target != "rezygisk" {
 		t.Fatalf("unexpected mod remove job: %+v", j)
 	}
 	if done := h.waitJob(j.ID, stateIs(stateDone)); done.State != stateDone {

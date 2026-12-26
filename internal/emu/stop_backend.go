@@ -19,6 +19,11 @@ import (
 
 // stopOpsFor are the real side effects on qemu process p of instance i.
 func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) shutdown.Ops {
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		return shutdown.Ops{VerifiedStop: func(force bool, deadline time.Time) (string, bool, error) {
+			return m.stopMacNext(ctx, i, p, force, deadline)
+		}}
+	}
 	kind, _ := engine.Of(m.Root.InstanceMeta(i))
 	packaged := kind.Runtime().Launch == engine.LaunchPackage
 	ports := m.Root.Ports()

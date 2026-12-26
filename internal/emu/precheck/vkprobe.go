@@ -34,6 +34,7 @@ const (
 	vkAPIVersion10                    = 1 << 22 // VK_API_VERSION_1_0: every loader accepts it
 	// VkPhysicalDeviceProperties is ~824 bytes with its limits; a generous buffer, only the head is read.
 	vkPropertiesBufferBytes = 4096
+	vkMemoryPropertiesBytes = 520 // VkPhysicalDeviceMemoryProperties
 	vkDeviceTypeOffset      = 16
 	vkDeviceNameOffset      = 20
 	vkDeviceNameSize        = 256
@@ -57,6 +58,14 @@ type vkDevice struct {
 	Type       int32  `json:"type"`
 	APIVersion string `json:"apiVersion"`
 	VendorID   uint32 `json:"vendorId"`
+	// Heaps is nil when the driver gave none.
+	Heaps []VulkanHeap `json:"heaps,omitempty"`
+}
+
+// VulkanHeap is a VkMemoryHeap: what the driver lets one program allocate from it at most, not what is free.
+type VulkanHeap struct {
+	Size        uint64 `json:"size"`
+	DeviceLocal bool   `json:"deviceLocal"`
 }
 
 // VkApplicationInfo / VkInstanceCreateInfo with C layout (Go aligns these fields the same way on amd64 and 386).
@@ -118,6 +127,43 @@ func vkParseProperties(b []byte) vkDevice {
 	}
 }
 
+// vkParseHeaps reads the heaps of VkPhysicalDeviceMemoryProperties (vkMemoryPropertiesBytes long).
+func vkParseHeaps(b []byte) []VulkanHeap {
+	const (
+		countOffset = 4 + 32*8 // after memoryTypeCount and memoryTypes[VK_MAX_MEMORY_TYPES]
+		heapsOffset = countOffset + 4
+		heapBytes   = 16
+		maxHeaps    = 16
+	)
+	var heaps []VulkanHeap
+	for i := range min(binary.LittleEndian.Uint32(b[countOffset:]), maxHeaps) {
+		h := b[heapsOffset+i*heapBytes:]
+		heaps = append(heaps, VulkanHeap{Size: binary.LittleEndian.Uint64(h), DeviceLocal: h[8]&1 != 0})
+	}
+	return heaps
+}
+
+// VulkanDevice is a graphics card as Vulkan programs see it.
+type VulkanDevice struct {
+	Name  string
+	Heaps []VulkanHeap
+}
+
+// VulkanMemory runs the probe and returns the hardware graphics cards with their memory heaps.
+func VulkanMemory(ctx context.Context) ([]VulkanDevice, error) {
+	res := runVulkanProbeChild(ctx)
+	if res.ProbeError != "" {
+		return nil, errors.New(res.ProbeError)
+	}
+	var out []VulkanDevice
+	for _, d := range res.Devices {
+		if d.Type == nil || *d.Type != vkDeviceTypeCPU {
+			out = append(out, VulkanDevice{Name: d.Name, Heaps: d.Heaps})
+		}
+	}
+	return out, nil
+}
+
 // vkProbe is a probe result as judged by vulkanItemFromProbe. ProbeError set = the probe could not run or gave no
 // result (AUTO-MAS {"probeError": ...}).
 type vkProbe struct {
@@ -133,6 +179,8 @@ type vkProbeDevice struct {
 	Name       string
 	Type       *int
 	APIVersion string
+	VendorID   uint32
+	Heaps      []VulkanHeap
 }
 
 // parseProbeOutput reads the last non-empty stdout line of the child.
@@ -148,9 +196,11 @@ func parseProbeOutput(stdout []byte, exitCode int, stderr []byte) vkProbe {
 		Error   string `json:"error"`
 		Result  *int64 `json:"result"`
 		Devices []struct {
-			Name       string `json:"name"`
-			Type       *int   `json:"type"`
-			APIVersion string `json:"apiVersion"`
+			Name       string       `json:"name"`
+			Type       *int         `json:"type"`
+			APIVersion string       `json:"apiVersion"`
+			VendorID   uint32       `json:"vendorId"`
+			Heaps      []VulkanHeap `json:"heaps"`
 		} `json:"devices"`
 	}
 	if last == "" || json.Unmarshal([]byte(last), &raw) != nil {
@@ -162,7 +212,7 @@ func parseProbeOutput(stdout []byte, exitCode int, stderr []byte) vkProbe {
 	}
 	p := vkProbe{Loaded: raw.Loaded, Error: raw.Error, Result: raw.Result}
 	for _, d := range raw.Devices {
-		p.Devices = append(p.Devices, vkProbeDevice{Name: d.Name, Type: d.Type, APIVersion: d.APIVersion})
+		p.Devices = append(p.Devices, vkProbeDevice{Name: d.Name, Type: d.Type, APIVersion: d.APIVersion, VendorID: d.VendorID, Heaps: d.Heaps})
 	}
 	return p
 }
@@ -171,6 +221,28 @@ var vulkanCache struct {
 	sync.Mutex
 	until time.Time
 	res   vkProbe
+}
+
+// CachedGPUVendorID is the PCI vendor ID of the GPU the last probe of this process found, a discrete one before any
+// other; 0 when there was no probe or it found only software. It never starts a probe.
+func CachedGPUVendorID() uint32 {
+	vulkanCache.Lock()
+	defer vulkanCache.Unlock()
+	return gpuVendorID(vulkanCache.res.Devices)
+}
+
+func gpuVendorID(devices []vkProbeDevice) uint32 {
+	const discrete = 2 // VkPhysicalDeviceType
+	var id uint32
+	for _, d := range devices {
+		switch {
+		case d.Type != nil && *d.Type == discrete:
+			return d.VendorID
+		case id == 0 && (d.Type == nil || *d.Type != vkDeviceTypeCPU):
+			id = d.VendorID
+		}
+	}
+	return id
 }
 
 // probeVulkan runs `<this exe> __vkprobe` (30 s, no console window). Cached like AUTO-MAS _remember_vulkan: a usable

@@ -13,9 +13,11 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/contract"
 	"modavd/internal/emu/guesthome"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/hostsched"
 	"modavd/internal/emu/precheck"
 	emuwatch "modavd/internal/emu/watch"
 	emuwindow "modavd/internal/emu/window"
@@ -156,6 +158,17 @@ func TestStartSerialSendsTheSameCommands(t *testing.T) {
 func startCommands(t *testing.T, parallel bool) ([]string, *StartResult) {
 	withVar(t, &afterBootParallel, parallel)
 	s := newStartRun(t)
+	// Give this guest the whole CPU budget. A fake qemu starting or stopping in
+	// another process must not change idlepoll's spare capacity between runs.
+	path := avd.ConfigPath(s.m.Root, s.i)
+	cfg, err := avd.ReadIni(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Set("hw.cpu.ncore", strconv.Itoa(hostsched.CPUCount(host.L3Groups())))
+	if err := avd.WriteIni(path, cfg); err != nil {
+		t.Fatal(err)
+	}
 	setCap(t, time.Hour)
 	res, err := s.start(context.Background(), nil)
 	if err != nil {
@@ -617,6 +630,13 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 		{"push", "1", fix, "/modavd.zip", true},
 		{"balloon", "8", fix, "/modavd.zip", true},
 		{"balloon off", "8", fix, "", false},
+		{"retire Google patch", "15", fix, "/modavd.zip", true},
+		{"minitouch", "11", fix, "/modavd.zip", true},
+		{"minitouch on v8", "8", fix, "/modavd.zip", true},
+		{"wifi on v8", "8", fix, "/modavd.zip", true},
+		{"profile v11 defer", "11", fix, "/modavd.zip", true},
+		{"profile v11 stage", "11", fix, "", false},
+		{"profile v8 upgrades", "8", fix, "", false},
 		{"cancel", "1", fix, "/modavd.zip", false},
 		{"no module", "", "", "/modavd.zip", false},
 		{"invalid version", "bad", fix, "/modavd.zip", false},
@@ -635,10 +655,14 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				}
 			}))
 			in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			if tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
+				in.Config.Set("modavd.deviceProfile", "xiaomi-18")
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			f := &nextBootFake{}
-			if tc.name == "balloon" || tc.name == "balloon off" {
+			if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" || tc.name == "wifi on v8" ||
+				tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 				markNextBalloonSupported(t, m)
 			}
 			if tc.fail != "" {
@@ -649,7 +673,11 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				switch {
 				case strings.HasSuffix(cmd, nextProbe):
 					fmt.Fprintln(out, "installed\nprintk=7")
-					if tc.name == "balloon" || tc.name == "balloon off" {
+					if tc.name == "retire Google patch" {
+						fakeModuleProbe(out, orig, fix, tc.version)
+						fmt.Fprintln(out, oldGoogleTableSHA+"  libndk_translation.so")
+					} else if tc.name == "balloon" || tc.name == "balloon off" || tc.name == "minitouch" || tc.name == "minitouch on v8" || tc.name == "wifi on v8" ||
+						tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 						fakeModuleProbe(out, orig, fix, tc.version)
 					} else if tc.version != "" {
 						fmt.Fprintf(out, "versionCode=%s\noriginal=%s\nalias=%s\n%s  linker64.alias\n", tc.version, orig, fix, tc.actual)
@@ -668,16 +696,39 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 				return f.exec(ctx, args, out, stderr)
 			}
 			settings := instsettings.Defaults()
-			if tc.name == "balloon off" {
+			if tc.name == "balloon off" || tc.name == "profile v8 upgrades" {
 				settings.NextBalloon = "off"
+				settings.NextMinitouch, settings.NextWiFi = "off", "off"
+			} else if tc.name == "minitouch on v8" {
+				settings.NextBalloon = "off"
+				settings.NextMinitouch, settings.NextWiFi = "on", "off"
+			} else if tc.name == "wifi on v8" {
+				settings.NextBalloon, settings.NextMinitouch = "off", "off"
 			}
 			got, err := m.afterBoot(ctx, in, settings, setupLaunched, "", time.Time{}, "", "", &progressor{})
 			if tc.name == "balloon off" {
 				// A supported QEMU alone must not replace a healthy v8 module when
-				// this boot carries no balloon device: nothing is sent, so nothing
-				// is left to fail the boot.
+				// balloon, minitouch and device-profile hooks are all off/unused:
+				// nothing is sent, so nothing is left to fail the boot.
 				if err != nil || got.nextRestart || warnings != 0 || f.count("/modavd.zip") != 0 || f.count("ksud module install") != 0 {
 					t.Fatalf("balloon off still upgraded the module: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
+				}
+				return
+			}
+			if tc.name == "profile v11 stage" {
+				// Live v11 already has the device-profile hook, so staging v12 for
+				// minitouch must not trigger an extra device-profile cold restart.
+				if err != nil || got.nextRestart || warnings != 0 || f.count("ksud module install") != 1 {
+					t.Fatalf("profile v11 stage: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
+				}
+				return
+			}
+			if tc.name == "profile v8 upgrades" {
+				// Live v8 lacks the device-profile hook, so even with balloon and
+				// minitouch off it must stage v12 before requesting the cold restart.
+				if err != nil || !got.nextRestart || got.bootTraceReason != "next-device-profile-module" ||
+					warnings != 0 || f.count("ksud module install") != 1 {
+					t.Fatalf("profile v8 upgrades: %+v, %v, warnings=%d, %q", got, err, warnings, f.cmds)
 				}
 				return
 			}
@@ -1418,6 +1469,9 @@ func fakeInstalledPlayModule(t *testing.T, m *Manager, inst *avd.Instance) {
 
 func fakeModuleProbe(out io.Writer, orig, fix, version string) {
 	fmt.Fprintf(out, "installed\noriginal=%s\nalias=%s\nversionCode=%s\n%s  linker64.alias\n", orig, fix, version, fix)
+	if version == strconv.Itoa(nextModuleVersion) {
+		fmt.Fprintln(out, nextSEPolicySHA256+"  "+nextSEPolicyFile)
+	}
 	fmt.Fprintln(out, guestpatch.SHA256Hex([]byte(nextBootCompleted))+"  boot-completed.sh")
 }
 
@@ -1615,7 +1669,7 @@ func TestAfterBootNextAllowInstallSources(t *testing.T) {
 			if _, err := m.afterBoot(t.Context(), inst, s, setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
 				t.Fatal(err)
 			}
-			if n := f.countExact(allowInstallSourcesScript); n != 1 {
+			if n := f.countExact(guesttune.AllowInstallSourcesScript); n != 1 {
 				t.Errorf("the install-sources script ran %d times, want 1: %q", n, f.cmds)
 			}
 		})
@@ -1643,7 +1697,7 @@ func TestAfterBootNextAllowInstallSourcesFailure(t *testing.T) {
 	if _, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
 		t.Fatalf("a failed install-sources step ended the boot: %v", err)
 	}
-	if n := f.countExact(allowInstallSourcesScript); n != 1 {
+	if n := f.countExact(guesttune.AllowInstallSourcesScript); n != 1 {
 		t.Fatalf("the install-sources script ran %d times, want 1: %q", n, f.cmds)
 	}
 	found := false
@@ -2481,7 +2535,11 @@ func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
 		commands = append(commands, strings.Join(args, " "))
 		return 0
 	}
-	m.firstBootInit(context.Background(), i, "")
+	inst, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.firstBootInit(context.Background(), inst, "")
 	joined := strings.Join(commands, "\n")
 	for _, pkg := range []string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"} {
 		if strings.Contains(joined, pkg) {
@@ -2615,8 +2673,7 @@ func TestLaunchPlanNextSavedFPS(t *testing.T) {
 // ==================== afterboot_test.go ====================
 func TestSetupOrientationPolicy(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	for _, tc := range []struct {
 		orientation, rotation, fixed string
@@ -2722,7 +2779,12 @@ func TestBootTimingNextStart(t *testing.T) {
 				}
 				return &launchPlan{engine: engine.Next, args: []string{"-no-window"}, logPath: filepath.Join(m.Root.LogsDir(), "offline-launch.log")}, nil
 			})
-			withVar(t, &spawnBootProcess, func(exe string, _ []string, _ host.StartOptions) (host.Process, error) {
+			watched := map[string]bool{} // by the PID of the emulator
+			withVar(t, &spawnBootProcess, func(exe string, args []string, _ host.StartOptions) (host.Process, error) {
+				if len(args) == 6 && args[0] == BootWatchArg {
+					watched[args[3]] = true
+					return host.Process{}, nil
+				}
 				if exe != launcherExe(m.Root, engine.Next) || spawns >= len(standins) {
 					t.Fatal("unexpected boot process")
 				}
@@ -2761,6 +2823,11 @@ func TestBootTimingNextStart(t *testing.T) {
 			}
 			if spawns != wantSpawns || stopped != tc.rounds-1 {
 				t.Fatalf("runtime behavior differs: spawns %d stops %d", spawns, stopped)
+			}
+			for _, q := range standins[:wantSpawns] {
+				if !watched[strconv.FormatUint(uint64(q.PID), 10)] {
+					t.Errorf("no watch for emulator %d: %v", q.PID, watched)
+				}
 			}
 			logPath := filepath.Join(m.Root.LogsDir(), root.AvdName(i)+"-boot-timing.log")
 			data, err := os.ReadFile(logPath)
@@ -4296,7 +4363,16 @@ func TestStartInterruptedByStop(t *testing.T) {
 		withVar(t, &stopOpsOf, func(*Manager, context.Context, int, win.Process) stopOps {
 			f := &stopFake{syncOK: true}
 			ops := f.ops()
-			ops.ForceKill = func(time.Duration) error { return s.q.Kill() }
+			// Like the real one, it returns once the process is gone: until then the start sees a qemu that still runs.
+			ops.ForceKill = func(time.Duration) error {
+				if err := s.q.Kill(); err != nil {
+					return err
+				}
+				if !s.q.Wait(30 * time.Second) {
+					return errors.New("the test qemu still runs after it was killed")
+				}
+				return nil
+			}
 			return ops
 		})
 		withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
@@ -4429,8 +4505,8 @@ func newUnauthFakes(t *testing.T, q win.Process) *unauthFakes {
 }
 
 // A new-engine instance whose adb answers "unauthorized" (a private server started by another program with another
-// key): after adbUnauthorizedFor the server is restarted once, the instance is registered with the new one, and the
-// boot wait goes on and succeeds (ModAVD/ModAVD#662).
+// key, or an authorization that needs renewing): after adbUnauthorizedFor the server is restarted once, the instance
+// is registered with the new one, and the boot wait goes on and succeeds (ModAVD/ModAVD#662).
 func TestWaitBootNextRestartsAdbOnUnauthorized(t *testing.T) {
 	m, logs := opsTestManager(t)
 	i := nextInstance(t, m)
@@ -4454,7 +4530,7 @@ func TestWaitBootNextRestartsAdbOnUnauthorized(t *testing.T) {
 }
 
 // Still unauthorized after the one restart: the wait ends with the explanation, long before the boot timeout, and the
-// server was restarted once only. The environment variables that move the emulator's adbkey are named.
+// server was restarted once only. Authorization expiry comes first; the environment variables are a later check.
 func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 	m, _ := opsTestManager(t)
 	i := nextInstance(t, m)
@@ -4467,10 +4543,17 @@ func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 	if errs.CodeOf(err) != errs.Timeout {
 		t.Fatalf("err %v", err)
 	}
-	for _, want := range []string{"安卓已经开好了", "（unauthorized）", "ANDROID_EMULATOR_HOME=Z:\\elsewhere\\emu", "日志见 "} {
+	for _, want := range []string{"安卓已经开好了", "（unauthorized）", "授权已过期（默认 7 天）", "请先正常关机，再重新开机",
+		"会自动关闭授权过期", "私有 adb server；这台电脑上设了：", "ANDROID_EMULATOR_HOME=Z:\\elsewhere\\emu", "日志见 "} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
+	}
+	if strings.Contains(err.Error(), "。。") || strings.Contains(err.Error(), "。；") {
+		t.Errorf("error has doubled or mixed punctuation at its join: %v", err)
+	}
+	if !errors.Is(err, errADBAuthExpired) || strings.Contains(err.Error(), "多半是环境变量") {
+		t.Errorf("error must carry the expiry cause without claiming the environment is the likely culprit: %v", err)
 	}
 	if strings.Contains(err.Error(), "ANDROID_PREFS_ROOT=") {
 		t.Errorf("names a variable that is not set: %v", err)
@@ -4601,7 +4684,10 @@ func TestWaitBootNextUnauthorizedOtherInstanceOnline(t *testing.T) {
 	if errs.CodeOf(err) != errs.Timeout {
 		t.Fatalf("err %v", err)
 	}
-	for _, want := range []string{"别的实例在线", "没有尝试重启"} {
+	if !errors.Is(err, errADBAuthExpired) {
+		t.Errorf("with another instance online an expired authorization must still qualify for the one automatic restart: %v", err)
+	}
+	for _, want := range []string{"授权已过期", "别的实例在线", "没有重启"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
@@ -5313,12 +5399,23 @@ func TestRunBootWatch(t *testing.T) {
 
 	done := make(chan int, 1)
 	go func() { done <- RunBootWatch(args(q), io.Discard) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for !m.lockHeld(3, "watch") {
-		if time.Now().After(deadline) {
-			t.Fatal("the watch never took its lock")
+	// Wait for what the watch writes once it holds the lock, not by probing the lock: a probe takes a shared lock for
+	// a moment, and the watch, which tries only once, would take it for another watch and end.
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if w, ok := m.readWatchInfo(3); ok && w.QemuPID == q.PID && w.QemuCreated == q.Created {
+			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case code := <-done:
+			t.Fatalf("watch ended before it wrote who it is: %d", code)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the watch never wrote who it is")
+		}
+	}
+	if !m.lockHeld(3, "watch") {
+		t.Fatal("the watch runs without its lock")
 	}
 	select {
 	case code := <-done:
@@ -6393,7 +6490,7 @@ func TestNextBalloonLaunchArgs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got = insertLauncherArgs(got, "-timezone", "Asia/Shanghai")
+			got = hostlaunch.InsertLauncherArgs(got, "-timezone", "Asia/Shanghai")
 			tail := []string{"-timezone", "Asia/Shanghai"}
 			if c.want {
 				tail = append(tail, "-qemu", "-device virtio-balloon-pci,free-page-reporting=on,ioeventfd=off")
@@ -6405,6 +6502,53 @@ func TestNextBalloonLaunchArgs(t *testing.T) {
 				if slices.Contains(got[:len(got)-len(tail)], a) {
 					t.Fatalf("unexpected %q before tail: %q", a, got)
 				}
+			}
+		})
+	}
+}
+
+func TestNextMinitouchLaunchArgs(t *testing.T) {
+	for _, c := range []struct {
+		name                            string
+		modules, play, ksu, hasRd, want bool
+		value                           string
+	}{
+		{"auto", true, true, true, true, true, "auto"},
+		{"on", true, true, true, true, true, "on"},
+		{"off", true, true, true, true, false, "off"},
+		{"KernelSU off", true, true, false, false, false, "on"},
+		{"stock profile ramdisk", false, true, true, true, false, "on"},
+		{"not Play", false, false, true, true, false, "on"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := New(managerTestRoot(t), nil)
+			dir := t.TempDir()
+			ksuVal := "on"
+			if !c.ksu {
+				ksuVal = "off"
+			}
+			writeTestFile(t, instsettings.Path(dir), "[guest]\nnext_kernelsu = \""+ksuVal+"\"\nnext_minitouch = \""+c.value+"\"\n")
+			settings, warnings := instsettings.Load(dir, func(string) string { return "" })
+			if len(warnings) != 0 {
+				t.Fatal(warnings)
+			}
+			o := hostlaunch.ArgsOptions{GPUMode: "host", NextPlay: c.play}
+			if c.hasRd {
+				o.NextRamdisk = "rd.img"
+			}
+			o.NextMinitouch = m.nextMinitouchEnabled(c.modules, settings, o.NextRamdisk)
+			got, err := hostlaunch.NextArgs("mas_3", 20030, 6144, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			appendIdx := slices.Index(got, "-append")
+			var appendVal string
+			if appendIdx >= 0 && appendIdx+1 < len(got) {
+				appendVal = got[appendIdx+1]
+			}
+			has := strings.Contains(" "+appendVal+" ", " "+contract.NextMinitouchBootArg+" ")
+			if has != c.want {
+				t.Fatalf("has %q = %t, want %t (args=%q)", contract.NextMinitouchBootArg, has, c.want, got)
 			}
 		})
 	}
@@ -6452,7 +6596,7 @@ func TestNextEmulatorEnv(t *testing.T) {
 
 	next := mustEmulatorEnv(t, m, engine.Next, 3, cache)
 	for key, want := range map[string]string{"LOCALAPPDATA": local, "ANDROID_TMP": tmp, "TEMP": userTemp, "TMP": userTemp,
-		"ANDROID_EMU_ENABLE_CRASH_REPORTING": "0"} {
+		"ANDROID_EMU_ENABLE_CRASH_REPORTING": "1", "ANDROID_EMU_CRASH_REPORTING_DATABASE": "", "AEMU_UPLOAD_CONSENT": "never"} {
 		if got, ok := lastEnv(next, key); !ok || got != want {
 			t.Errorf("next %s = %q (%v), want %q", key, got, ok, want)
 		}
@@ -6484,7 +6628,11 @@ func TestNextPlayLaunchArgs(t *testing.T) {
 	for _, path := range []string{"", `C:\test folder\rd.img`} {
 		o.NextRamdisk = path
 		got, err := launchArgsFor(engine.Next, inst, 20030, 6144, o)
-		want := slices.Insert(slices.Clone(baseline), 10, "-append", "sysctl.vm.dirty_expire_centisecs=200 sysctl.vm.dirty_writeback_centisecs=100")
+		want := slices.Clone(baseline)
+		if want[10] != "-append" {
+			t.Fatalf("baseline: %q", want)
+		}
+		want[11] = "sysctl.vm.dirty_expire_centisecs=200 sysctl.vm.dirty_writeback_centisecs=100 " + want[11]
 		if path != "" {
 			want = slices.Insert(want, 12, "-ramdisk", path)
 		}
@@ -7282,6 +7430,51 @@ func TestAttachWindowToRunningNext(t *testing.T) {
 	}
 }
 
+// TestDetachWindowNext: detach ends the window program and nothing else, and the instance does not count as closing.
+func TestDetachWindowNext(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	q := fakeProcessAt(900, time.Now().Add(-time.Minute))
+	savedScan := qemuScan
+	qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{i: q} }
+	defer func() { qemuScan = savedScan }()
+	p := windowProgramFor(i, time.Now().Add(-30*time.Second))
+	validWindowRecord(t, m, i, p, m.Root.Ports().Console(i), q)
+	var killed []uint32
+	killErr := errors.New("denied")
+	(&windowFakes{
+		find:   func(pid uint32) (host.Process, bool) { return p, pid == p.PID && len(killed) == 0 },
+		waited: func(host.Process, time.Duration) bool { return true },
+		kill: func(x host.Process) error {
+			if killErr == nil {
+				killed = append(killed, x.PID)
+			}
+			return killErr
+		},
+	}).install(t)
+
+	if _, err := m.Detach(context.Background(), i); err == nil {
+		t.Fatal("a window that could not be ended was reported as closed")
+	}
+	if _, ok := m.windowProcess().Read(i); !ok {
+		t.Fatal("the record of a window that still runs is gone")
+	}
+	killErr = nil
+	if res, err := m.Detach(context.Background(), i); err != nil || !res.Detached || !slices.Equal(killed, []uint32{p.PID}) {
+		t.Fatalf("detach: %+v %v, killed %v", res, err, killed)
+	}
+	if _, ok := m.windowProcess().Read(i); ok || m.bootWindowClosingFor(i, q) {
+		t.Fatalf("record left: %v, or the instance counts as closing", ok)
+	}
+	if res, err := m.Detach(context.Background(), i); err != nil || res.Detached || len(killed) != 1 {
+		t.Fatalf("again, without a window: %+v %v, killed %v", res, err, killed)
+	}
+	classic := New(managerTestRoot(t, 1), nil)
+	if _, err := classic.Detach(context.Background(), 1); errs.CodeOf(err) != errs.Unsupported {
+		t.Fatalf("Android 14: %v", err)
+	}
+}
+
 // TestBootWindowClosingNext: a closed window program window during a boot counts as the instance
 // closing itself, not as a crashed emulator.
 func TestBootWindowClosingNext(t *testing.T) {
@@ -7886,6 +8079,42 @@ func (m *Manager) windowProgramEnv(i int) ([]string, error) {
 }
 
 // ==================== window_test.go ====================
+// TestRaiseWindow: the window that was shown is brought to the front, by the process it belongs to; there is nothing to
+// raise without one, and a window that cannot be raised is still shown.
+func TestRaiseWindow(t *testing.T) {
+	m := New(managerTestRoot(t, 1), nil)
+	logs := &logx.Collector{}
+	m.Log = logx.New(logs.Sink())
+	scan, set, raise := qemuScan, setEmulatorWindowsVisible, raiseWindow
+	t.Cleanup(func() { qemuScan, setEmulatorWindowsVisible, raiseWindow = scan, set, raise })
+	qemuScan = func([]int) map[int]win.Process { return map[int]win.Process{1: {PID: 4242}} }
+	windows := 2
+	setEmulatorWindowsVisible = func(uint32, bool) (int, error) { return windows, nil }
+	var raised []uint32
+	var raiseErr error
+	raiseWindow = func(pid uint32, program bool) (bool, error) {
+		if program {
+			t.Error("a classic instance has no window program")
+		}
+		raised = append(raised, pid)
+		return raiseErr == nil, raiseErr
+	}
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 2 || !slices.Equal(raised, []uint32{4242}) {
+		t.Fatalf("%+v %v, raised %v", res, err, raised)
+	}
+	raiseErr = errors.New("test raise failed")
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 2 || len(logs.Messages()) == 0 {
+		t.Fatalf("%+v %v, log %q", res, err, logs.Messages())
+	}
+	windows, raised = 0, nil
+	if res, err := m.RaiseWindow(context.Background(), 1); err != nil || res.Windows != 0 || len(raised) != 0 {
+		t.Fatalf("headless: %+v %v, raised %v", res, err, raised)
+	}
+	if _, err := m.RaiseWindow(context.Background(), 11); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("index 11: %v", err)
+	}
+}
+
 // An instance whose qemu does not run has no window to show or hide: zero windows, no error, no warning (scripts call
 // this every round); the running check is the Manager's own process scan.
 func TestSetWindowVisibleNotRunning(t *testing.T) {

@@ -83,8 +83,12 @@ func Spawn(ctx context.Context, runtime *root.Root, i int, plan SpawnPlan, fx Sp
 	}
 	p, err := fx.Start(exe, plan.Args, options)
 	if err != nil {
-		return host.Process{}, errs.Wrap(errs.LaunchFailed, err,
-			fmt.Sprintf("ModAVD 实例 %d 启动失败（%s 没能运行）: %v", i, filepath.Base(exe), err))
+		if p.PID != 0 && p.Created != 0 {
+			return p, err
+		}
+		return host.Process{}, errs.WithBootResult(errs.Wrap(errs.LaunchFailed, err,
+			fmt.Sprintf("ModAVD 实例 %d 启动失败（%s 没能运行）: %v", i, filepath.Base(exe), err)),
+			errs.BootResultLaunchSpawnFailed)
 	}
 	return p, nil
 }

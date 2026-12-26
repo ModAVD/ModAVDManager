@@ -815,7 +815,7 @@ func TestFetchRejectsChangedLicenseHashBeforeDownload(t *testing.T) {
 	o.LicenseSHA256 = strings.Repeat("0", 64)
 	out := fetch(t, nil, r, o)
 	wantCode(t, out.err, errs.ComponentsRejected)
-	if !strings.Contains(errs.As(out.err).Advice, "补全组件") || out.said("同意许可协议") {
+	if !strings.Contains(errs.As(out.err).Advice, "下载组件") || out.said("同意许可协议") {
 		t.Errorf("error %+v, said %q", errs.As(out.err), out.infos)
 	}
 	if len(m.zipReqs()) != 0 || exists(downloadsDir(r)) {

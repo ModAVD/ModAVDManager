@@ -4,13 +4,15 @@
 
 ## 入口与文件
 
-- [bootwatch.go](bootwatch.go) / [bootwatch_pressure.go](bootwatch_pressure.go)：`StartBootWatch` 启动开机守护并持续采样；`bootwatch_pressure.go` 判定内存等压力状态。
+- [bootwatch.go](bootwatch.go) / [bootwatch_pressure.go](bootwatch_pressure.go)：`StartBootWatch` 启动开机守护并持续采样；新引擎用 `--overlay-only`，只做遮罩恢复、智能内存和宿主占用记录；`bootwatch_pressure.go` 判定内存等压力状态。
+- [smart_memory.go](smart_memory.go) 按客体开机标识调度 Windows Next 的智能内存优化。[next_idle_reclaim.go](next_idle_reclaim.go) 采集客体缓存和 I/O 数据，供周期回收前判断空闲状态。
 - [hostwatch_windows.go](hostwatch_windows.go) / [hostwatch_other.go](hostwatch_other.go)：按平台采集宿主资源指标。
 - [reswatch.go](reswatch.go)：`Service.SetupResWatch` 按配置启停客体内的资源文件监视守护进程（Windows）。
 
 ## 边界
 
 - 只做监视与辅助守护，不拥有创建或启动事务，不向上依赖 `Manager`。
+- [根包接线](../smart_memory.go) 负责检查用户开关和进程身份，在窗口锁内确认前后台状态，并执行 ADB 命令和宿主工作集裁剪。
 
 ## 验证
 

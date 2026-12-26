@@ -1,11 +1,12 @@
 # 游戏导入
 
-负责将本机或其他模拟器中的游戏安装包与数据目录导入到目标 ModAVD 实例，包含来源校验、实例状态检查、传输执行与预计耗时估算。
+负责将本机实例、其他模拟器或通过本机 ADB 端口连接的安卓设备中的游戏安装包与数据目录导入到目标 ModAVD 实例，包含来源校验、实例状态检查、传输执行与预计耗时估算。
 
 ## 入口与文件
 
 - [service.go](service.go) / [game_import.go](game_import.go)：`Service.ImportGames` 入口与核心导入编排。
 - [game_import_instance.go](game_import_instance.go) / [game_import_instance_flow.go](game_import_instance_flow.go) / [game_import_boot.go](game_import_boot.go)：来源与目标实例状态校验、受限应用检查和必要的启动准备。
+- [adb_source.go](adb_source.go)：Windows 本机 ADB 直连、启动标识校验与安装包及公开目录检查。
 - [game_import_device.go](game_import_device.go) / [game_import_transfer.go](game_import_transfer.go) / [game_import_restricted.go](game_import_restricted.go)：客体设备操作、数据分阶段传输与受限包处理。
 - [import_eta.go](import_eta.go) / [import_measure.go](import_measure.go)：导入速度测量与预计剩余时间估算。
 

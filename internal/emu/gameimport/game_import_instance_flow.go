@@ -191,13 +191,7 @@ func (m *Service) importFromInstance(ctx context.Context, target int, source gam
 	defer lock.Unlock()
 	results = m.importInstanceEach(ctx, src, *dst, plans, progress)
 	if err := contract.CtxErr(ctx); err != nil {
-		for _, r := range results {
-			if r.Incomplete {
-				m.Log.Warnf("导入已取消：%s 没有搬完，目标实例里可能留下了它的一部分", r.Package)
-				return results, errs.Wrap(errs.Canceled, err, fmt.Sprintf("已取消，%s 没有搬完（目标实例里可能留下了它的一部分）", r.Package))
-			}
-		}
-		return results, err
+		return results, m.canceledImport(results, err)
 	}
 	failed := 0
 	for _, r := range results {
@@ -356,7 +350,7 @@ func importInstanceGame(ctx context.Context, src, dst importDevice, plan instanc
 		} else {
 			compare = instanceAPKDifferent
 			if !plan.Overwrite {
-				return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请启用覆盖导入或另选实例", plan.Package)
+				return result, errs.Newf(errs.AlreadyExists, "目标已有不同的 %s 安装包，请开启「覆盖已安装的游戏」（命令行加 --overwrite）或另选实例", plan.Package)
 			}
 		}
 	}

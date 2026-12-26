@@ -142,9 +142,9 @@ export function stepEditor(macro, phase, changed, editText) {
       if (!Number.isFinite(x + y)) continue;
       g.beginPath();
       g.arc(x, y, 21, 0, 2 * Math.PI);
-      g.fillStyle = color('--accent-text');
+      g.fillStyle = color('--coral-ink');
       g.fill();
-      g.fillStyle = color('--surface');
+      g.fillStyle = color('--tile');
       g.fillText(slot, x, y);
     }
     if (!timeline.hidden) drawTimeline(color);
@@ -158,11 +158,11 @@ export function stepEditor(macro, phase, changed, editText) {
     g.textBaseline = 'middle';
     spans.forEach(([slot, times], i) => {
       const y = 26 + i * 38;
-      g.fillStyle = color('--text-2');
+      g.fillStyle = color('--ink-2');
       g.fillText(slot, 16, y);
       g.fillStyle = color('--line');
       g.fillRect(left, y - 7, track, 14);
-      g.fillStyle = color('--accent-text');
+      g.fillStyle = color('--coral-ink');
       for (const [start, end] of times) {
         const finish = x(end ?? duration);
         g.fillRect(x(start), y - 7, Math.max(2, finish - x(start)), 14);
@@ -175,7 +175,7 @@ export function stepEditor(macro, phase, changed, editText) {
         }
       }
     });
-    g.fillStyle = color('--text');
+    g.fillStyle = color('--ink');
     g.fillRect(x(+slider.value) - 1.5, 6, 3, timeline.height - 12);
   }
   function seek(event) {

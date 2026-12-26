@@ -225,9 +225,6 @@ func NewProgress(i int, plan []Stage, bootLog func() string) *Progress {
 func (p *Progress) OnEvent(fn func(contract.Progress)) { p.fn = fn }
 func (p *Progress) Position() int                      { return p.pos }
 
-// PausedAt reports a failed stage's cleanup without claiming forward progress.
-func (p *Progress) PausedAt(step, message string) { p.send(step, message, false) }
-
 // NextPlan describes ordinary Next initialization and its optional extra boot.
 func NextPlan(boot float64, extended bool) []Stage {
 	plan := []Stage{{"create", StagePrepare}, {"launch", boot}}

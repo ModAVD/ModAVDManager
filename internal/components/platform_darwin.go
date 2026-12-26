@@ -26,18 +26,9 @@ func (f *fetcher) platformPaths() error {
 		filepath.Join(f.r.Dir, "downloads", licenseFile),
 		filepath.Join(f.r.Dir, "downloads", "android-sdk-arm-dbt-license.txt"),
 	}
-	specs := darwinComponentCatalogue()
-	if f.o.PlayStore {
-		specs = append(append([]root.SDKComponent(nil), specs...), playStoreCatalogue())
-	}
-	for _, c := range specs {
+	for _, c := range darwinComponentCatalogue() {
 		paths = append(paths, c.Dir(f.sdk))
 		files = append(files, f.zipPath(c), f.zipPath(c)+".part")
-		if c.ID == playStoreCatalogue().ID {
-			staging := filepath.Join(f.stagingRoot(), c.ID)
-			paths = append(paths, staging, filepath.Join(staging, root.PlayStoreDir))
-			files = append(files, filepath.Join(staging, "source.zip"), filepath.Join(staging, "system.img"))
-		}
 	}
 	for _, p := range paths {
 		rel, err := filepath.Rel(f.r.Dir, p)
@@ -105,6 +96,14 @@ func (f *fetcher) platformIdle() error {
 			}
 			continue
 		}
+		// Native QEMU runs from the program store, including older pinned
+		// generations. Match the actual workspace SDK by directory identity.
+		name := filepath.Base(path)
+		if f.r.WorkspaceID() != "" {
+			if err := checkWorkspaceOwner(name, sdk, p.Environment, p.Alive); err != nil {
+				return err
+			}
+		}
 		inside, err := executableWithinSDK(path, sdk)
 		if err != nil {
 			if !p.Alive() {
@@ -116,6 +115,26 @@ func (f *fetcher) platformIdle() error {
 		if inside && p.Alive() {
 			return errs.Newf(errs.Busy, "SDK 正在被 %s（PID %d）使用，暂不补全组件", p.Name, p.PID).
 				WithAdvice("请先自行关闭模拟器和私有 adb server，再重试")
+		}
+	}
+	return nil
+}
+
+func checkWorkspaceOwner(name string, sdk os.FileInfo, environment func() (map[string]string, error), alive func() bool) error {
+	platform := root.CurrentPlatform()
+	if name != platform.Emulator && name != platform.QEMU && name != platform.QEMUHeadless && name != "netsimd" {
+		return nil
+	}
+	env, err := environment()
+	if err != nil && alive() {
+		return errs.Wrap(errs.Busy, err, "workspace_sdk_owner_unknown")
+	}
+	for _, key := range []string{"ANDROID_SDK_ROOT", "ANDROID_HOME"} {
+		if home := env[key]; home != "" {
+			owner, err := os.Stat(home)
+			if (err != nil || os.SameFile(owner, sdk)) && alive() {
+				return errs.New(errs.Busy, "workspace_sdk_in_use")
+			}
 		}
 	}
 	return nil

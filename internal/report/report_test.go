@@ -20,6 +20,40 @@ import (
 	"modavd/internal/testutil"
 )
 
+func TestDigitalisManifestInSummary(t *testing.T) {
+	dir := testutil.TempDir(t)
+	bundle := filepath.Join(dir, root.SDKDir, "emulator", root.NextEngineDir, "digitalis")
+	if err := os.MkdirAll(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const fields = "modavd-version:         1.2.3\nmodavd-patch-count:     27\n"
+	for _, test := range []struct {
+		name, manifest string
+		want           bool
+	}{
+		{"old", "branch: android17\n", false},
+		{"release", "build-username: private-name\n" + fields, true},
+		{"crlf", strings.ReplaceAll(fields, "\n", "\r\n"), true},
+		{"invalid", strings.Replace(fields, "1.2.3", "private-name", 1), false},
+		{"oversize", fields + strings.Repeat("x", 16<<10), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(bundle, "MANIFEST.txt"), []byte(test.manifest), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			c := &collector{root: dir, h: &fakeHost{sc: &scenario{}}}
+			if err := c.rootAndVersions(); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(c.lines, "\n")
+			if strings.Contains(got, "随包 Digitalis 组件：version=1.2.3 patches=27") != test.want ||
+				strings.Contains(got, "private-name") || (!test.want && strings.Contains(got, "随包 Digitalis")) {
+				t.Fatalf("unexpected component summary: %s", got)
+			}
+		})
+	}
+}
+
 func TestKernelSUModuleProvenanceInSummary(t *testing.T) {
 	dir := testutil.TempDir(t)
 	profile := kernelsu.CurrentProfile()

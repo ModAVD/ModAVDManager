@@ -898,8 +898,8 @@ func TestCoreClassParse(t *testing.T) {
 	}
 }
 
-// The switch on a child of the test: Windows decides before, the child stays unthrottled after; a killed process is
-// an error that is not "unsupported".
+// The switch on a child of the test: Windows decides before, the child stays unthrottled after, and Windows decides
+// again once it is released; a killed process is an error that is not "unsupported".
 func TestDisableExecutionThrottling(t *testing.T) {
 	p := startChild(t, StartOptions{}, "60")
 	controlled, throttled, err := ExecutionThrottling(p)
@@ -920,10 +920,22 @@ func TestDisableExecutionThrottling(t *testing.T) {
 	if err := DisableExecutionThrottling(p); err != nil { // again: nothing changes
 		t.Errorf("second call: %v", err)
 	}
+	// handed back: Windows decides again, and doing it twice changes nothing
+	for range 2 {
+		if err := ReleaseExecutionThrottling(p); err != nil {
+			t.Fatal(err)
+		}
+		controlled, throttled, err = ExecutionThrottling(p)
+		if err != nil || controlled || throttled {
+			t.Errorf("released: controlled %v throttled %v %v, want neither", controlled, throttled, err)
+		}
+	}
 	p.Kill()
 	p.Wait(5 * time.Second)
-	if err := DisableExecutionThrottling(p); err == nil || errs.CodeOf(err) == errs.Unsupported {
-		t.Errorf("on a killed process: %v", err)
+	for name, f := range map[string]func(Process) error{"disable": DisableExecutionThrottling, "release": ReleaseExecutionThrottling} {
+		if err := f(p); err == nil || errs.CodeOf(err) == errs.Unsupported {
+			t.Errorf("%s on a killed process: %v", name, err)
+		}
 	}
 }
 

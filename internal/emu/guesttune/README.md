@@ -5,8 +5,12 @@
 ## 入口与文件
 
 - [service.go](service.go)：`Service` 汇总并连接各项开机后客体设置能力。
+- [install_sources.go](install_sources.go) 保存两代引擎共用的安装来源脚本。脚本行为由[独立测试](install_sources_test.go)验证，调用时机与日志在 [afterboot.go](../afterboot.go)。
 - [app_keepalive.go](app_keepalive.go) / [captive_portal.go](captive_portal.go) / [quietnotifs.go](quietnotifs.go) / [notifysound.go](notifysound.go)：应用保活、联网门户检测、通知静默与默认通知音关闭。
+- [wifi.go](wifi.go)：新引擎实例存好 Wi-Fi 网络，之后由安卓自动连接。
+- [dataalerts/DataAlerts.java](dataalerts/DataAlerts.java)：新引擎关闭系统默认流量提醒和上限。`quietnotifs.go` 嵌入编好的 DEX，日常编译不需要 Android SDK。
 - [vkmode.go](vkmode.go) / [renderer.go](renderer.go) / [gles32.go](gles32.go)：Vulkan 模式、GLES/软件渲染检测及记录过期判定，以及 `GLES32Service` 客体 GLES 3.2 能力检查与切换。
+- [refresh.go](refresh.go) / [refresh_mode.go](refresh_mode.go)：按实例刷新率同步 Android 最低和最高刷新率，高刷时关闭内容帧率匹配。
 - [orientation.go](orientation.go) / [runtime.go](runtime.go) / [preinstalled.go](preinstalled.go)：屏幕方向与运行中画布调整、客体回写/气球/忙等预算、两代引擎预装应用停用清单。
 
 ## 边界

@@ -105,7 +105,7 @@ func TestRetainClassicThroughWholePackageUpdates(t *testing.T) {
 		checker := remote.updater(base)
 		checker.localOperation = true
 		st, err := checker.Check(context.Background())
-		if err != nil || st.CurrentVersion != current.String() || st.LatestVersion != current.String() || !st.Checked || st.UpdateAvailable || remote.requests.Load() != 1 {
+		if err != nil || st.CurrentVersion != current.String() || st.LatestVersion != current.String() || !st.Checked || st.UpdateAvailable || remote.requests.Load() != 2 { // MirrorChyan, then GitHub
 			t.Fatalf("same release must not be offered again: %+v / %v / %d requests", st, err, remote.requests.Load())
 		}
 		for path, want := range hashes {
@@ -481,7 +481,8 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 	remote.note = `<!-- modavd: {"next_only":true,"min_updater":"v0.37.0"} -->`
 	u := remote.updater(copied)
 	u.localOperation = true
-	if st, err := u.Check(t.Context()); err != nil || st.CurrentVersion != "v0.37.0" || !st.UpdateAvailable || remote.requests.Load() != 1 {
+	// Each Check is two requests: MirrorChyan, then GitHub.
+	if st, err := u.Check(t.Context()); err != nil || st.CurrentVersion != "v0.37.0" || !st.UpdateAvailable || remote.requests.Load() != 2 {
 		t.Fatalf("copied-root Check: %+v / %v / %d requests", st, err, remote.requests.Load())
 	}
 	if receipt := read(t, copied, emulatorPrefix+retainedClassicFile); receipt != string(refreshed) {
@@ -494,10 +495,10 @@ func TestClassicRetentionWholeRootCopy(t *testing.T) {
 	if err := os.WriteFile(path, []byte("alien Classic"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := u.Check(t.Context()); err != nil || !st.UpdateAvailable || st.CurrentVersion != "v0.37.0" || remote.requests.Load() != 2 {
+	if st, err := u.Check(t.Context()); err != nil || !st.UpdateAvailable || st.CurrentVersion != "v0.37.0" || remote.requests.Load() != 4 {
 		t.Fatalf("cheap Check unexpectedly failed on a non-core file: %+v / %v", st, err)
 	}
-	if st, err := u.Prepare(t.Context()); errs.CodeOf(err) != errs.UpdateRejected || st.CurrentVersion != "v0.37.0" || remote.requests.Load() != 3 {
+	if st, err := u.Prepare(t.Context()); errs.CodeOf(err) != errs.UpdateRejected || st.CurrentVersion != "v0.37.0" || remote.requests.Load() != 5 {
 		t.Fatalf("copied root's damaged non-core file was not rejected before downloading: %+v / %v", st, err)
 	}
 	if err := os.WriteFile(path, []byte("owned Classic"), 0644); err != nil {

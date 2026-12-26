@@ -21,6 +21,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/i18n"
+	"modavd/internal/instsettings"
 	"modavd/internal/logx"
 	"modavd/internal/mcp"
 	"modavd/internal/regional"
@@ -64,7 +65,12 @@ func (c *command) usage() string {
 	return "modavd " + c.name + " " + c.args
 }
 
-func (c *command) usageAdvice() string { return "用法：" + c.usage() }
+func (c *command) usageAdvice() string {
+	if c.name == "window" && hasWindowDetach() {
+		return "用法：" + macWindowUsage
+	}
+	return "用法：" + c.usage()
+}
 
 const helpAdvice = "运行 modavd help 查看全部命令"
 
@@ -92,6 +98,7 @@ func dataGBOpt(inv *invocation) (gb *int, auto bool, err error) {
 var (
 	optIndex           = flagSpec{"index", kindString, "N", "实例编号（不给就取最大编号之后的第一个空编号，后面没有了才用前面的空位；端口也要空着）"}
 	optImportTarget    = flagSpec{"target", kindString, "N", "要导入到的新引擎实例；本机 ModAVD 源必须给，目标不是新引擎实例就不会启动源"}
+	optNextTranslator  = flagSpec{"next-translator", kindString, "auto|google|digitalis", "ARM64 转译层（冷启动后生效）"}
 	optTitle           = flagSpec{"title", kindString, "T", "显示名称"}
 	optMemory          = flagSpec{"memory", kindString, "M", "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"}
 	optCreateEngine    = flagSpec{"engine", kindString, "next", "新建只支持 Android 17 新引擎（Windows）"}
@@ -99,7 +106,7 @@ var (
 	optEngine          = flagSpec{"engine", kindString, "classic|next", "引擎：status 可看 classic 经典或 next Android 17 新引擎；fetch 只补全 next（只支持 Windows）"}
 	optCPU             = flagSpec{"cpu", kindInt, "N", "核数：2 / 4 / 6"}
 	optDataGB          = flagSpec{"data-gb", kindString, "auto|N", "数据盘：auto 自动扩盘（默认），或指定大小 16–512 GB"}
-	optDataEncryption  = flagSpec{"data-encryption", kindString, "encrypted|none", "新建实例：none 只关闭 Windows 新引擎 Android 17 Google Play 的 /data 加密"}
+	optDataEncryption  = flagSpec{"data-encryption", kindString, "encrypted|none", "新建实例：Windows 新引擎 Android 17 Google Play 默认不加密 /data；写 encrypted 改回加密，none 在其他实例上会报错"}
 	optResolution      = flagSpec{"resolution", kindInt, "", "分辨率：1080 / 720，DPI 随档位切换；新建默认 1080"}
 	optDPI             = flagSpec{"dpi", kindString, "auto|N", "DPI：auto 跟随分辨率（720p 240、1080p 280，默认），或 160 / 240 / 280 / 320 / 400 / 480"}
 	optOrientation     = flagSpec{"orientation", kindString, "landscape|portrait", "方向：landscape 横屏（默认），portrait 竖屏（MAA 等自动化任务要横屏）"}
@@ -109,6 +116,11 @@ var (
 	optDiagnostics     = flagSpec{"diagnostics", kindString, "on|off", "诊断模式：即时增加日志保留；off 立即删回平常规则"}
 	optAppKeepalive    = flagSpec{"app-keepalive", kindString, "on|off", "应用保活：默认 off，第三方应用连续在后台满 60 秒后结束；on 保留后台应用。下次开机生效。"}
 	optSound           = flagSpec{"sound", kindString, "always|window|off", "声音：always（或 on）一直开启，window 只在带窗口时开启（无头开机不带声卡），off 不开启（默认）；下次开机生效，有声卡时会多占一些 CPU"}
+	optDeviceProfile   = flagSpec{"device-profile", kindString, "ID", "新引擎：机型预设 ID"}
+	optSoCManufacturer = flagSpec{"soc-manufacturer", kindString, "NAME", "新引擎：SoC 厂商名称"}
+	optSoCModel        = flagSpec{"soc-model", kindString, "NAME", "新引擎：SoC 型号"}
+	optGLVendor        = flagSpec{"gl-vendor", kindString, "NAME", "新引擎：OpenGL ES 厂商名称"}
+	optGLRenderer      = flagSpec{"gl-renderer", kindString, "NAME", "新引擎：OpenGL ES 渲染器名称"}
 	optBossKey         = flagSpec{"boss-key", kindString, "组合", "老板键，比如 Ctrl+Alt+Shift+1（Ctrl、Alt、Shift 至少带一个，不收 Win）；none 是不要（只有 Windows）"}
 	optYes             = flagSpec{"yes", kindBool, "", "确认删除（连同游戏数据）"}
 	optDiskYes         = flagSpec{"yes", kindBool, "", "实例开着时确认关机：回收并整理会先关机，做完按原来的方式开回来"}
@@ -141,7 +153,7 @@ var (
 		"开机并做完开机后的设置以后，打开这个应用并等它到前台（最多 30 秒）；实例已经在运行就直接打开"}
 	optAcceptLicense = flagSpec{"accept-license", kindBool, "",
 		"不询问，直接视为同意《Android 软件开发套件许可协议》（自动化用；协议全文照样取回并打印，取不到照样退出）；--json 时必须给"}
-	optFetchKSU      = flagSpec{"kernelsu", kindBool, "", "从正式发布下载并校验 KernelSU 组件"}
+	optFetchKSU      = flagSpec{"kernelsu", kindBool, "", "单独从正式发布下载并校验经典引擎（Android 14 API 34）KernelSU 组件（仅 Windows，不能与其他 fetch 选项一起使用）"}
 	optKeepDownloads = flagSpec{"keep-downloads", kindBool, "", "装好后保留 downloads 里的 zip（默认装好即删，省 1.5 GB）"}
 	optFetchStore    = flagSpec{"play-store", kindBool, "",
 		playStoreFetchHelp()}
@@ -157,11 +169,11 @@ var (
 	optNoClipboard   = flagSpec{"no-clipboard", kindBool, "", "不复制到剪贴板"}
 	optInstance      = flagSpec{"instance", kindStrings, "N", "只收选中实例的数据；可重复指定，默认收集全部实例"}
 	optOutDir        = flagSpec{"out-dir", kindString, "目录", "问题包输出目录（默认桌面）"}
-	optStageDir      = flagSpec{"stage-dir", kindString, "目录", "暂存目录的父目录（默认 %TEMP%）"}
+	optStageDir      = flagSpec{"stage-dir", kindString, "目录", "暂存目录的父目录（默认系统临时目录）"}
 	optKeepStage     = flagSpec{"keep-stage", kindBool, "", "保留暂存目录"}
-	optNoExplorer    = flagSpec{"no-explorer", kindBool, "", "不打开资源管理器"}
+	optNoExplorer    = flagSpec{"no-explorer", kindBool, "", "不打开文件管理器（Windows 资源管理器或 macOS Finder）"}
 	optBugReport     = flagSpec{"bugreport", kindBool, "",
-		"再附一份完整的系统报告：对每台运行中的实例跑 bugreport。很慢（每台最多 5 分钟）、文件大（几十 MB）、不需要 root"}
+		"再附一份完整的系统报告：对每台运行中的实例跑 bugreport。很慢（每台最多 5 分钟）、文件大（几十 MB）、不需要 root（仅 Windows）"}
 )
 
 // fetchFlags are the options only components fetch takes.
@@ -176,14 +188,14 @@ func init() {
 		"先从镜像取《Android 软件开发套件许可协议》全文并显示，输入 y 同意才继续，否则什么也不下；" +
 		"再依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载缺少的 adb 和所选镜像（中断了再运行会接着下），" +
 		"校验后装进 sdk\\。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
-		"已有经典实例仍可使用已经准备好的商店组件，并可导入已持有的文件。新引擎的 KernelSU 随整包提供。" +
+		"已有经典实例仍可使用已经准备好的商店组件，并可导入已持有的文件。fetch --kernelsu 必须单独使用（不能与其他 fetch 选项一起使用），仅下载经典引擎（Windows x86_64 Android 14 API 34）的 KernelSU 组件；Android 17 新引擎的 KernelSU 随 ModAVD 整包提供，不通过该命令下载。" +
 		"import-playstore 用自己的文件补全经典商店，不下载、不问许可协议：给 Google 官方的 Google Play 版镜像压缩包（x86_64-34_r14.zip，名字不限，" +
 		"按 Google 仓库清单核对大小和 SHA-1），或者那五个文件本身（名字不限，逐个核对大小和 SHA-256；给文件夹就取里面同名的几个）；" +
 		"认不出或对不上的一律拒收，什么也不改；只读你的文件，不动它们。" +
 		"status 列出这五个文件在不在、从哪来（download / import），不把它算进必需组件。" +
 		"status 带 --engine next 时列出新引擎自己的启动器、qemu、emulator-check.exe、自编标记、API 37 Google Play 镜像和 KernelSU。" +
 		"不带参数时默认查看组件；source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）。" +
-		"--json 时必须给 --accept-license（仅 fetch）。只有 Windows 有组件清单，darwin、linux 返回 unsupported。" +
+		"--json 时必须给 --accept-license（仅普通 Google 组件 fetch）。仅 Windows 和 Apple Silicon macOS（cgo 构建）支持组件下载，Linux 返回 unsupported。" +
 		"退出码：没同意许可协议是 2（license_declined），路径有中文、空间不够、不是 ModAVD 的文件夹是 4，" +
 		"正在补全是 5，下不成是 9（components_unavailable），下载或解压后没通过校验、导入的文件被拒收也是 9（components_rejected，" +
 		"--json 的 error.details.reason 是 unknown_file、mismatch 或 incomplete）。"
@@ -204,15 +216,10 @@ func init() {
 		"退出码：没同意许可协议是 2（license_declined），路径有中文、空间不够、不是 ModAVD 的文件夹是 4，" +
 		"正在补全是 5，下不成是 9（components_unavailable），下载或解压后没通过校验、导入的文件被拒收也是 9（components_rejected，" +
 		"--json 的 error.details.reason 是 unknown_file、mismatch 或 incomplete）。"
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-		componentDetails = "status（默认）查看组件，和 check 里的组件一样。fetch 补全缺少的 adb 和 Android 15 Google APIs ARM64 系统镜像：" +
-			"先从镜像取待下载组件的 Google 许可协议全文，逐份输入 y 同意才继续，否则不下载归档。" +
-			"默认依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载约 1.8 GB，中断后再次运行会接着下；" +
-			"校验归档、版本和平台后装进 sdk/，保留执行权限。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
-			"SDK 使用中会拒绝补全，请先自行关闭使用它的进程。组件补全后，当前 macOS 版本仍未开放实例创建与启动。" +
-			"--play-store 可选下载 Android 15 Google Play arm64-v8a r9 镜像（约 1.8 GB），校验后只保留商店等五个文件。" +
-			"import-playstore 可导入官方 arm64-v8a-35_r09.zip 或五个文件，按固定大小和摘要检查，不下载。" +
-			"这两项仅准备文件，当前 macOS 版本尚未开放实例内安装与移除。" +
+	var macDetails string
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		optHeadless.help = "无头启动（默认）"
+		macDetails = "status（默认）检查 Next、SDK 工具、adb 和 Android 17 Google Play arm64-v8a 镜像。fetch 按 Google 许可协议补齐 adb 和镜像（约 2.2 GB），不下载引擎。" +
 			"source 查看或修改记住的下载源（auto、googledownloads_cn、tencent、google）；--mirror 或 --mirror-url 可覆盖本次选择。" +
 			"--json 时必须给 --accept-license（仅 fetch），表示已同意待下载组件的全部许可协议。" +
 			"退出码：未同意许可是 2（license_declined），未就绪或预检失败是 4，SDK 使用中或正在补全是 5，下载不可用或校验失败是 9。"
@@ -227,7 +234,7 @@ func init() {
 	optMemory.help = "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"
 	createMemory, createCPU, createFPS, createNoBridge := optMemory, optCPU, optFPS, optNoBridge
 	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--data-encryption none] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
-	componentsArgs := "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
+	componentsArgs := "[status]"
 	if _, ok := engine.For(engine.Next); ok {
 		// The new engine runs on this host: its option is part of the help (the
 		// preview mechanism only hides engines still marked PreviewOnly).
@@ -251,13 +258,12 @@ func init() {
 		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 1024–6144 MB，也可写 6G"
 		optCPU.help = "核数：经典引擎 2 / 4 / 6，新引擎 1–6 之间的整数"
 		optFPS.help = "帧率：经典引擎按 15 / 30 / 60 取档，新引擎可选 15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，实际帧率取决于应用和设备"
-		componentsArgs = strings.Replace(componentsArgs, "[status]", "[status [--engine classic|next]]", 1)
-		componentsArgs = strings.Replace(componentsArgs, "fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store]", "fetch [--engine next] [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads]", 1)
+		componentsArgs = "[status [--engine classic|next]] | source [auto|googledownloads_cn|tencent|google] | fetch [--engine next] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] | fetch --kernelsu | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
 	}
 	nextOnly := engine.NextOnlyHost()
 	if nextOnly {
-		createEngineDetails = avd.LinuxNextOnly + "。"
-		createEngineFlag.help = avd.LinuxNextOnly
+		createEngineDetails = avd.NextOnlyAdvice() + "。"
+		createEngineFlag.help = avd.NextOnlyAdvice()
 		optMemory.help, optCPU.help, optFPS.help = createMemory.help, createCPU.help, createFPS.help
 	}
 	createFlags := []flagSpec{optIndex, optCount, optTitle, createMemory, createCPU, optDataGB, optDataEncryption, createFPS, optResolution, optDPI, optOrientation, optLanguage, optTimeZone}
@@ -278,6 +284,16 @@ func init() {
 		componentDetails = advice
 		componentFlags = []flagSpec{createEngineFlag}
 	}
+	componentSummary := "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）"
+	componentActions := "status、source、fetch、prune-legacy、import-playstore 或 import-ksu"
+	if macDetails != "" {
+		componentDetails = macDetails
+		componentsArgs, componentFlags = macComponentsHelp(componentFlags)
+		componentSummary = "查看或补全 adb 和 Android 17 Google Play 系统镜像"
+		componentActions = "status、source 或 fetch"
+		createSetup = "做完开机设置和首次初始化，"
+		createArgs = strings.Replace(createArgs, " [--data-encryption none]", "", 1)
+	}
 	commands = []*command{
 		{
 			name: "list", summary: "列出全部实例和状态",
@@ -290,6 +306,7 @@ func init() {
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			run: runInfo, human: humanOf(formatInfo),
 		},
+		{name: "device-options", args: "<i>", summary: "查看实例可用的设备机型预设", posNames: []string{"实例编号"}, minPos: 1, maxPos: 1, run: runDeviceOptions, human: humanOf(formatDeviceOptions)},
 		{
 			name: "status", args: "<i>", summary: "一台实例的状态",
 			details: "status：offline 已关机 / starting 开机中 / online 运行中 / creating 新建中 / create_failed 新建失败；" +
@@ -317,14 +334,14 @@ func init() {
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
 		{
-			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--boss-key 组合|none]",
+			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key 组合|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]",
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +
 				"--sound 设这台的声音，下次开机起生效：always（老的 on 也是它）一直开启，带窗口和无头都有声音；window 只在带窗口时开启，无头开机（AUTO-MAS、脚本）不带声卡；默认 off 不开启。有声卡时会多占一些 CPU。" +
 				"--boss-key 是这台的老板键：管理器开着时（窗口关了、留在托盘也算），按一下藏起这台带窗口运行的模拟器窗口，再按一下叫回来；" +
 				"几台设成同一个键就一起藏、一起显示。没设过时编号 0–9 默认 Ctrl+Alt+Shift+编号，超过 9 没有；none 是不要。立即生效，只有 Windows。",
-			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optBossKey},
+			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optNextTranslator, optBossKey, optDeviceProfile, optSoCManufacturer, optSoCModel, optGLVendor, optGLRenderer},
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			final: true,
 			run:   runSet, human: humanOf(formatUpdate),
@@ -361,6 +378,8 @@ func init() {
 			final: true,
 			run:   runClone, human: humanOf(formatClone),
 		},
+		instanceExportCommand(),
+		instanceImportCommand(),
 		{
 			name: "start", args: "<i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]", summary: "开机，等 Android 开完并做好开机后的设置",
 			details: "默认无头启动，--window 带窗口（新引擎的窗口由窗口程序提供）。运行中不能换成无头：实例已经在运行（或正被另一次 start 开着）时，" +
@@ -382,6 +401,15 @@ func init() {
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			final: true,
 			run:   runStart, human: humanOf(formatStart), exit: exitStart,
+		},
+		{
+			name: "play", args: "<i> <包名[/Activity]>", summary: "带窗口启动游戏，按需等游戏退出（Linux x86_64）",
+			details: "使用已有窗口或带窗口开机。确认应用到前台后，最多再等 5 秒检查游戏窗口是否已绘制。需要 X11 或 XWayland 和 Fishtank，挂窗失败时不启动游戏。" +
+				"加 --wait 会持续观察这次开机，游戏连续 12 秒不在前台且主进程消失后返回。切换到登录页不等于退出。结束观察不会关闭游戏或模拟器。" +
+				"--json 的 data.game.window 为 drawn、timeout 或 unavailable，end 为 exited、stopped、rebooted、disconnected 或 canceled。启动期间模拟器退出或重启时 interrupted 为 true，退出码为 7。失联退出码为 6，取消为 8。应用启动失败时沿用 start --launch 的 app 和退出码。",
+			flags:    []flagSpec{optTimeout, {"wait", kindBool, "", "等到游戏退出、实例关机或重启，按 Ctrl+C 可停止观察"}},
+			posNames: []string{"实例编号", "包名[/Activity]"}, minPos: 2, maxPos: 2,
+			final: true, run: runStart, human: humanOf(formatStart), exit: exitStart,
 		},
 		{
 			name: "launch", args: "<i> <包名[/Activity]>", summary: "在已开机的实例上打开一个应用，绝不开机",
@@ -416,35 +444,36 @@ func init() {
 		{
 			name: "report-config", args: "[--no-clipboard]", summary: "复制电脑配置和实例里装的游戏",
 			details: "电脑、模拟器、硬件加速和开着的实例里装的游戏，显示出来并复制到剪贴板（--no-clipboard 不复制）。" +
-				"只读：只在实例开着、它的 adb server 已经在监听时按 adb 主机协议去问，不起 adb server、不调用 adb.exe、不碰 5037；" +
-				"不带用户名、电脑名和完整路径。目前只支持 Windows。",
+				"只读：只在实例开着、它的 adb server 已经在监听时按 adb 主机协议去问，不起 adb server、不调用外部 adb 程序、不碰 5037；" +
+				"不带用户名、电脑名和完整路径。支持 Windows 和 Apple Silicon macOS；Linux 暂不支持。",
 			flags: []flagSpec{optNoClipboard}, final: true,
 			run: runReportConfig, human: humanReportConfig,
 		},
 		{
 			name: "collect-info", args: "[--instance N]… [--out-dir 目录] [--stage-dir 目录] [--keep-stage] [--no-explorer] [--bugreport]",
 			summary: "收集问题信息，打成 zip",
-			details: "打成「ModAVD-问题信息-<时间>.zip」，默认放桌面，再打开资源管理器选中它（--no-explorer 不打开）。" +
-				"--stage-dir 是暂存目录的父目录（默认 %TEMP%），--keep-stage 保留暂存目录。每一节单独收，出错写进 summary.txt 接着收下一节。" +
-				"运行中的实例还会带上系统记录的应用崩溃和无响应（dropbox，普通 shell 权限，不需要 root）。" +
-				"--bugreport 再让每台运行中的实例生成一份完整系统报告（很慢，每台最多 5 分钟；文件几十 MB；不需要 root）。" +
-				"只读：不收磁盘镜像，不收 AUTO-MAS 的配置和账号数据，不起 adb server、不碰 5037。目前只支持 Windows。",
+			details: "打成「ModAVD-问题信息-<时间>.zip」，默认放桌面，再在文件管理器中选中它（Windows 资源管理器或 macOS Finder；--no-explorer 不打开）。" +
+				"--stage-dir 是暂存目录的父目录（默认系统临时目录），--keep-stage 保留暂存目录。每一节单独收，出错写进 summary.txt 接着收下一节。" +
+				"Windows 上运行中的实例还会带上系统记录的应用崩溃和无响应（dropbox，普通 shell 权限，不需要 root）；" +
+				"--bugreport 仅支持 Windows，再让每台运行中的实例生成一份完整系统报告（很慢，每台最多 5 分钟；文件几十 MB；不需要 root）。" +
+				"Apple Silicon macOS 收集硬件、系统、HVF、Metal、组件版本、白名单配置和经过脱敏的模拟器日志，不收截图、系统转储或其他应用日志。" +
+				"只读：不收磁盘镜像，不收 AUTO-MAS 的配置和账号数据，不起 adb server、不碰 5037。支持 Windows 和 Apple Silicon macOS；Linux 暂不支持。",
 			flags: []flagSpec{optOutDir, optStageDir, optKeepStage, optNoExplorer, optInstance, optBugReport}, final: true,
 			run: runCollectInfo, human: humanCollectInfo,
 		},
 		{
 			name: "components", args: componentsArgs,
-			summary:  "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）",
+			summary:  componentSummary,
 			details:  componentDetails,
 			flags:    componentFlags,
-			posNames: []string{"status、source、fetch、prune-legacy、import-playstore 或 import-ksu", "下载源或要导入的文件"}, maxPos: -1,
+			posNames: []string{componentActions, "下载源或要导入的文件"}, maxPos: -1,
 			final: true,
 			run:   runComponents, human: formatComponents,
 		},
 		{
-			name: "window", args: "<i> show|hide", summary: "显示或隐藏实例的窗口",
-			details:  "只对带窗口的实例有效；无头开机的实例没有窗口。新引擎的窗口属于窗口程序：运行中还没有窗口时，show 会先把它起起来（已经有就不重复起）。藏起来以后照旧渲染、照旧能截图，任务栏上没有它的按钮；也可以用老板键（set --boss-key）藏起、叫回。",
-			posNames: []string{"实例编号", "show 或 hide"}, minPos: 2, maxPos: 2,
+			name: "window", args: windowArgs(), summary: "显示、隐藏或关闭实例的窗口",
+			details:  "只对带窗口的实例有效；无头开机的实例没有窗口。新引擎的窗口属于窗口程序：运行中还没有窗口时，show 会先把它起起来（已经有就不重复起）。藏起来以后照旧渲染、照旧能截图，任务栏上没有它的按钮；也可以用老板键（set --boss-key）藏起、叫回。detach 关闭新引擎实例的窗口，实例不关机，继续无头运行，要窗口时再 show；经典引擎不支持。",
+			posNames: []string{"实例编号", windowActions()}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runWindow, human: humanOf(formatWindow),
 		},
@@ -573,7 +602,7 @@ func init() {
 				"调用方有自己的设置时用 --source 和 --cdk-dpapi 传这一次的，只盖过「设置」、不保存，status 里的 source、cdk_set 是这次生效的。" +
 				"--cdk-dpapi 是用 Windows DPAPI 加密好的 CDK 的 base64，解不开或格式不对是 invalid_argument，CDK 不进日志和输出。" +
 				"不自动联网，只做给出的那一步：" +
-				"status（默认）只看本地；check 查最新版本；prepare 下载、按清单核对、暂存好，实例开着也行；" +
+				"status（默认）只看本地；check 查最新版本（同时问 Mirror 酱和 GitHub，以 Mirror 酱为准；--source github 只问 GitHub）；prepare 下载、按清单核对、暂存好，实例开着也行；" +
 				"install 需要时先 prepare，再换上 sdk\\emulator 和包里的其他文件，要先关掉所有实例和管理器（包括托盘里的），这个根目录开着的 MCP 服务由它自己关掉；" +
 				"recover 补完或退回上次没做完的换上。和 AUTO-MAS 用同一个 .update 目录，能接着对方没做完的做。" +
 				"--automas-version 是调用方 AUTO-MAS 的版本，新版要求更高的 AUTO-MAS 时不装。" +
@@ -811,10 +840,8 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 	req.DataPartitionGB = gb
 	if inv.isSet("data-encryption") {
 		v := strings.ToLower(strings.TrimSpace(inv.strOpt("data-encryption")))
-		if v == avd.DataEncryptionEncrypted {
-			v = ""
-		}
-		if v != avd.DataEncryptionNone && v != "" {
+		// "encrypted" stays as written: an explicit choice, unlike an empty value (= not given)
+		if v != avd.DataEncryptionNone && v != avd.DataEncryptionEncrypted && v != "" {
 			return req, errs.Newf(errs.InvalidArgument, "--data-encryption 只能写 encrypted 或 %q", avd.DataEncryptionNone)
 		}
 		req.DataEncryption = &v
@@ -887,6 +914,10 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		return req, err
 	}
 	req.Orientation = strPtrOpt(inv, "orientation")
+	req.NextTranslator = strPtrOpt(inv, "next-translator")
+	if req.NextTranslator != nil && !instsettings.ValidNextTranslator(*req.NextTranslator) {
+		return req, errs.New(errs.InvalidArgument, "转译层只能是 auto、google 或 digitalis")
+	}
 	gb, auto, err := dataGBOpt(inv)
 	if err != nil {
 		return req, err
@@ -915,13 +946,33 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		on := value == "on"
 		req.AppKeepalive = &on
 	}
+	if inv.isSet("device-profile") {
+		value := inv.strOpt("device-profile")
+		req.DeviceProfile = &value
+	}
+	if inv.isSet("soc-manufacturer") {
+		value := inv.strOpt("soc-manufacturer")
+		req.SoCManufacturer = &value
+	}
+	if inv.isSet("soc-model") {
+		value := inv.strOpt("soc-model")
+		req.SoCModel = &value
+	}
+	if inv.isSet("gl-vendor") {
+		value := inv.strOpt("gl-vendor")
+		req.GLVendor = &value
+	}
+	if inv.isSet("gl-renderer") {
+		value := inv.strOpt("gl-renderer")
+		req.GLRenderer = &value
+	}
 	if inv.isSet("boss-key") {
 		k := inv.strOpt("boss-key")
 		req.BossKey = &k
 	}
 	if req.Title == nil && req.MemoryMB == nil && req.CPU == nil && req.FPS == nil && req.Resolution == nil && req.DPI == nil && req.Orientation == nil && req.DataPartitionGB == nil &&
-		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.Language == nil && req.TimeZone == nil {
-		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--boss-key 中的一个").
+		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.NextTranslator == nil && req.DeviceProfile == nil && !req.DeviceNames.Changed() && req.Language == nil && req.TimeZone == nil {
+		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--boss-key、--device-profile、--soc-manufacturer、--soc-model、--gl-vendor、--gl-renderer 中的一个").
 			WithAdvice(findCommand("set").usageAdvice())
 	}
 	return req, nil
@@ -959,8 +1010,13 @@ func buildStartOptions(inv *invocation) (emu.StartOptions, error) {
 		}
 		opt.Timeout = time.Duration(s) * time.Second
 	}
-	if inv.isSet("launch") {
-		t, err := emu.ParseAppTarget(inv.strOpt("launch"))
+	launch := inv.strOpt("launch")
+	if inv.cmd != nil && inv.cmd.name == "play" {
+		opt.Window, opt.Game, opt.WaitGame = true, true, inv.boolOpt("wait")
+		launch = inv.pos[1]
+	}
+	if opt.Game || inv.isSet("launch") {
+		t, err := emu.ParseAppTarget(launch)
 		if err != nil {
 			return opt, err
 		}
@@ -974,6 +1030,18 @@ func buildStartOptions(inv *invocation) (emu.StartOptions, error) {
 func exitStart(data any, _ bool) int {
 	switch r := data.(type) {
 	case *emu.StartResult:
+		if r.Game != nil {
+			switch r.Game.End {
+			case "stopped", "rebooted":
+				if r.Game.Interrupted {
+					return errs.ExitCode(errs.New(errs.LaunchFailed, "游戏会话已中断"))
+				}
+			case "disconnected":
+				return errs.ExitCode(errs.New(errs.Timeout, "与游戏实例失去连接"))
+			case "canceled":
+				return errs.ExitCode(errs.New(errs.Canceled, "已取消"))
+			}
+		}
 		return errs.ExitCode(r.App.Err())
 	case *emu.LaunchResult:
 		return errs.ExitCode(r.App.Err())
@@ -1238,7 +1306,6 @@ func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBat
 		return nil, err
 	}
 	res := &CreateBatchResult{Results: []emu.InstanceInfo{}, Failed: []InstanceFailure{}}
-	c.log.Infof("依次新建 %d 台实例：%s", n, joinInts(indexes, "、"))
 	fail := func(i int, err error) {
 		if c.ctx.Err() != nil && errs.CodeOf(err) != errs.Canceled {
 			err = errs.Wrap(errs.Canceled, err, "已取消")
@@ -1246,6 +1313,23 @@ func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBat
 		c.log.Warnf("实例 %d 没建成: %s", i, errs.As(err).Error())
 		res.Failed = append(res.Failed, InstanceFailure{Index: i, Error: errorInfo(err)})
 	}
+	reservations, err := m.ReserveCreateIndexes(c.ctx, indexes)
+	if err != nil {
+		if c.ctx.Err() != nil || errs.CodeOf(err) == errs.Canceled {
+			// A Ctrl+C before admission still reports all selected members canceled.
+			for _, i := range indexes {
+				fail(i, err)
+			}
+			return res, nil
+		}
+		return nil, err
+	}
+	defer func() {
+		for _, r := range reservations {
+			r.Release()
+		}
+	}()
+	c.log.Infof("依次新建 %d 台实例：%s", n, joinInts(indexes, "、"))
 	for k, i := range indexes {
 		if err := c.ctx.Err(); err != nil {
 			fail(i, errs.Wrap(errs.Canceled, err, "已取消"))
@@ -1259,11 +1343,14 @@ func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBat
 		}
 		r := req
 		r.Index = &i
+		r.Reservation = reservations[k]
 		if req.Title != "" {
 			r.Title = fmt.Sprintf("%s %d", req.Title, k+1)
 		}
 		r.Progress = createProgressLogger(c.log, fmt.Sprintf("[%d/%d] ", k+1, n))
 		in, err := m.Create(c.ctx, r)
+		// A prerequisite error may have returned before Create took its lock.
+		reservations[k].Release()
 		if err == nil && in == nil {
 			err = errs.Newf(errs.Internal, "实例 %d 新建没有返回结果", i)
 		}
@@ -1586,7 +1673,8 @@ func runComponents(c *cmdCtx) (any, error) {
 		action = strings.ToLower(c.inv.pos[0])
 	}
 	if action != "fetch" && action != "status" && action != "source" && action != "prune-legacy" && action != "import-playstore" && action != "import-ksu" {
-		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch、prune-legacy、import-playstore 或 import-ksu，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
+		cmd := findCommand("components")
+		return nil, errs.Newf(errs.Usage, "只能是 %s，收到「%s」", cmd.posNames[0], c.inv.pos[0]).WithAdvice(cmd.usageAdvice())
 	}
 	if action != "prune-legacy" && c.inv.isSet("yes") {
 		return nil, errs.New(errs.Usage, "--yes 只用于 components prune-legacy").WithAdvice(findCommand("components").usageAdvice())
@@ -1675,7 +1763,7 @@ func runComponents(c *cmdCtx) (any, error) {
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
-		if root.CurrentPlatform().ManualSDKAdvice() != "" {
+		if root.CurrentPlatform().ManualSDKAdvice() != "" || engine.Next.Runtime().Process == engine.DarwinNextProcess {
 			res.PlayStore = components.BuiltInPlayStore(r)
 			return res, nil
 		}
@@ -1799,6 +1887,9 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 	if _, err := avd.NewInstanceSpec(kind); err != nil {
 		return o, err
 	}
+	if o.PlayStore && engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		return o, errs.New(errs.Usage, "Android 17 镜像已包含 Google Play 商店")
+	}
 	if o.PlayStore && root.CurrentPlatform().Windows() {
 		return o, errs.New(errs.Usage, root.ClassicImageDownloadRetired)
 	}
@@ -1904,10 +1995,40 @@ func askComponentSource(c *cmdCtx, input io.Reader) (components.SourceSettings, 
 	return components.SaveSourceSettings(mirror, nil)
 }
 
+// endsWindow: the window is a program of its own that the manager can end (Windows). macOS asks its window to detach.
+func endsWindow() bool { return engine.Next.Runtime().Process == engine.WindowsNextProcess }
+
+// windowArgs and windowActions: detach is listed where it works; macOS has its own help (macDisplayHelp).
+func windowArgs() string {
+	if endsWindow() {
+		return "<i> show|hide|detach"
+	}
+	return "<i> show|hide"
+}
+
+func windowActions() string {
+	if endsWindow() {
+		return "show、hide 或 detach"
+	}
+	return "show 或 hide"
+}
+
+func hasWindowDetach() bool {
+	return endsWindow() || engine.Next.Runtime().UsesDisplaySession() && emu.GameSessionsSupported()
+}
+
 func runWindow(c *cmdCtx) (any, error) {
 	i, err := parseIndex(c.inv.pos[0])
 	if err != nil {
 		return nil, err
+	}
+	canDetach := endsWindow() || engine.Next.Runtime().UsesDisplaySession()
+	if canDetach && strings.EqualFold(c.inv.pos[1], "detach") {
+		m, err := c.mgr()
+		if err != nil {
+			return nil, err
+		}
+		return m.Detach(c.ctx, i)
 	}
 	var visible bool
 	switch strings.ToLower(c.inv.pos[1]) {
@@ -1915,8 +2036,12 @@ func runWindow(c *cmdCtx) (any, error) {
 		visible = true
 	case "hide":
 	default:
+		if hasWindowDetach() {
+			return nil, errs.Newf(errs.Usage, "第二个参数只能是 show、hide 或 detach，收到「%s」", c.inv.pos[1]).
+				WithAdvice("用法：" + macWindowUsage)
+		}
 		return nil, errs.Newf(errs.Usage, "第二个参数只能是 show 或 hide，收到「%s」", c.inv.pos[1]).
-			WithAdvice(findCommand("window").usageAdvice())
+			WithAdvice("用法：" + findCommand("window").usage())
 	}
 	m, err := c.mgr()
 	if err != nil {
@@ -2467,6 +2592,10 @@ func runHelp(c *cmdCtx) (any, error) {
 const globalUsage = "modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]"
 
 func entryOf(c *command) HelpEntry {
+	return commandHelp(c, emu.GameSessionsSupported)
+}
+
+func commandHelp(c *command, display func() bool) HelpEntry {
 	e := HelpEntry{Name: c.name, Usage: c.usage(), Summary: c.summary, Details: c.details, Options: []HelpOption{}}
 	for _, f := range c.flags {
 		if f.name == optEngine.name {
@@ -2480,17 +2609,30 @@ func entryOf(c *command) HelpEntry {
 		}
 		e.Options = append(e.Options, HelpOption{Flag: flag, Help: f.help})
 	}
+	if engine.Next.Runtime().UsesDisplaySession() {
+		needsDisplay := c.name == "start" || c.name == "play" || c.name == "window"
+		macDisplayHelp(&e, needsDisplay && display())
+	}
 	return e
 }
 
 func helpAll() *HelpResult {
 	r := &HelpResult{Usage: globalUsage, Commands: []HelpEntry{}, all: true}
+	display := sync.OnceValue(emu.GameSessionsSupported)
 	for _, c := range commands {
-		r.Commands = append(r.Commands, entryOf(c))
+		r.Commands = append(r.Commands, commandHelp(c, display))
 	}
 	return r
 }
 
 func helpFor(c *command) *HelpResult {
 	return &HelpResult{Usage: globalUsage, Commands: []HelpEntry{entryOf(c)}}
+}
+
+func runDeviceOptions(c *cmdCtx) (any, error) {
+	i, m, err := c.indexAndManager()
+	if err != nil {
+		return nil, err
+	}
+	return m.DeviceOptions(c.ctx, i)
 }

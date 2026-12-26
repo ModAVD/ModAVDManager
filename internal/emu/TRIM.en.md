@@ -11,8 +11,8 @@ This page records the asynchronous contract of a trim request and how to run the
 | Entry point or signal | Meaning |
 | --- | --- |
 | `modavd disk <i> trim` succeeding, and `DiskTrimResult` | The manager confirmed that the instance has booted and that the data disk (`vdc` on classic, the device mounted at `/data` on next) announces discard support, and then `sm idle-maint run` over adb/su returned successfully. It does not wait for, or confirm, a successful FITRIM in the guest. The CLI keeps the wording "已触发磁盘回收" (disk reclaim triggered) |
-| The 2 minutes of `diskTrimTimeout`, the 30 seconds of `autoTrimTimeout` | Timeouts for the request round trip; they do not limit how long the background maintenance runs |
-| The seconds in the log of the automatic trim after boot | The host time around the `runIdleMaint` call, that is the adb/su request round trip, not how long the guest took to reclaim. `diskTrimAt` is still the time of the last automatic attempt |
+| The 2 minutes of `diskTrimTimeout`, the 30 seconds of `AutoTrimTimeout` | Timeouts for the request round trip; they do not limit how long the background maintenance runs |
+| The seconds in the log of the automatic trim after boot | The host time around the `RunIdleMaint` call, that is the adb/su request round trip, not how long the guest took to reclaim. `diskTrimAt` is still the time of the last automatic attempt |
 | MCP `trim_disk` succeeding | The same `DiskTrim` return, with no extra check of completion in the guest. `discard_max_bytes` is a declared capability, not the number of bytes reclaimed in this round |
 | vold `Starting trim of /data` | vold starts this round's `/data` trim attempt; it does not prove that the discard was submitted |
 | vold `Trimmed … bytes on /data in …ms` | The explicit success return of the `/data` FITRIM. The script requires exactly one start inside the window, the start and the return from the same process and thread, and the return logged after the start |
@@ -21,8 +21,8 @@ This page records the asynchronous contract of a trim request and how to run the
 | `/proc/diskstats` discard counters | The kernel's running totals for the device: completed discard requests, merges, 512-byte sectors and milliseconds. A change is supporting evidence; counters that stay still for a while do not prove the round is over |
 
 The call chain is `internal/cli/commands.go` or `internal/mcp/tools.go`
-→ `internal/emu/disk.go:DiskTrim` → `runIdleMaint` → `Manager.su` → the private adb server.
-The automatic trigger comes from `internal/emu/autotrim.go`. None of these manager paths reads a completion signal from the guest.
+→ `internal/emu/facades.go:DiskTrim` → `internal/emu/disk/disk.go:Trim` → `RunIdleMaint` → `Manager.su` → the private adb server.
+The automatic trigger comes from `internal/emu/disk/autotrim.go`. None of these manager paths reads a completion signal from the guest.
 The script watches Android's behaviour through the guest logs of the released package; it needs no AOSP source.
 
 A FITRIM return does not mean either that the host qcow2 file got smaller: the byte count in the log is not the number of bytes freed on the host.

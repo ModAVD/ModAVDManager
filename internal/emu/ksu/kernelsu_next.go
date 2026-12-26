@@ -48,7 +48,7 @@ func (s Service) NextRamdisk() (string, error) {
 	}
 	advice := NextPackageAdvice
 	if root.CurrentPlatform().Linux() {
-		advice = "请检查 sdk/emulator/engine-next/kernelsu 下的机型组件，或恢复系统默认机型后冷启动"
+		advice = "请检查 sdk/emulator/engine-next/kernelsu 下的组件，或将 next_kernelsu 设为 off 后冷启动"
 	}
 	return "", errs.Wrap(errs.NotReady, err, "准备新引擎 KernelSU 启动镜像失败："+err.Error()).WithAdvice(advice)
 }
@@ -57,17 +57,22 @@ const (
 	NextModuleID = "modavd"
 	// One schema revision for the plain and bridge layouts. A bridge is
 	// distinguished by its pinned partial set and hook hashes, not versionCode.
-	// 11 adds the optional early device profile hook.
-	NextModuleVersion  = 11
-	NextModuleDir      = "/data/adb/modules/" + NextModuleID
-	NextUpdateDir      = "/data/adb/modules_update/" + NextModuleID
-	NextInstallTimeout = 2 * time.Minute
+	// 11 added the built-in device-profile selector hook; 12 the scoped
+	// primary-touchscreen SELinux rule for minitouch; 13 leaves the Google table
+	// patch unmounted on a Digitalis boot; 14 makes Wi-Fi from the second NIC;
+	// 15 takes CPU and GPU names from the command line.
+	NextModuleVersion        = 15
+	nextDeviceProfileVersion = 11
+	NextModuleDir            = "/data/adb/modules/" + NextModuleID
+	NextUpdateDir            = "/data/adb/modules_update/" + NextModuleID
+	NextInstallTimeout       = 2 * time.Minute
 )
 
 // Each section returns independently. Check the underlying image as well as
 // the copy: after an image change the host must see the new original.
-const NextPostFS = `#!/system/bin/sh
-MODDIR=${0%/*}
+const NextPostFS = "#!/system/bin/sh\n" + nextLinkerPostFS + NextCPUInfo
+
+const nextLinkerPostFS = `MODDIR=${0%/*}
 
 # linker64
 bind_linker() {
@@ -88,7 +93,7 @@ bind_linker() {
   fi
 }
 bind_linker
-` + NextCPUInfo
+`
 
 // The API 37 Play image (r08) ships two identical records, numbered 0 and 1,
 // at the path libndk_translation.so uses. Classic's template and path differ.
@@ -185,6 +190,9 @@ func NextModuleScripts(rec LinkerAliasRecord, libs []Library, bridge *NextBridge
 	}
 	script += strings.ReplaceAll(NextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
 	script += nextDeviceProfileScript()
+	script += nextDeviceNamesScript
+	script += NextPrimaryTouch
+	script += NextWiFi
 	if bridge != nil {
 		script += bridge.PostFS()
 	}
@@ -220,7 +228,9 @@ func NextModuleZip(rec LinkerAliasRecord, alias []byte, libs []Library, services
 	}
 	prop, script := NextModuleScripts(rec, libs, bridge)
 	files := []ModuleFile{
-		{"module.prop", []byte(prop)}, {linkerAliasCacheName, alias},
+		{"module.prop", []byte(prop)},
+		{linkerAliasCacheName, alias},
+		{NextSEPolicyFile, []byte(NextSEPolicyRule)},
 	}
 	files = append(files, services.Files...)
 	for _, lib := range libs {
@@ -276,12 +286,13 @@ const NextConsoleProbe = `if read -r level rest 2>/dev/null < /proc/sys/kernel/p
 // KernelSU stages a replacement in modules_update and can copy its
 // module.prop into the live directory before reboot. Hash both payloads
 // separately: the properties alone cannot distinguish their libraries.
+// Keep probing libndk_translation.so to retire copies in existing modules.
 const NextPendingMarker = "MODAVD_PENDING_MODULE"
 const NextModuleProbe = `probe_module() (
   cd "$1" 2>/dev/null || exit 0
   cat module.prop 2>/dev/null
   echo
-  sha256sum linker64.alias vulkan.ranchu.so libndk_translation.so ` + NextServiceFiles + ` 2>/dev/null || true
+  sha256sum linker64.alias vulkan.ranchu.so libndk_translation.so ` + NextSEPolicyFile + ` ` + NextServiceFiles + ` 2>/dev/null || true
 ` + NextBridgeProbe + `
 )
 probe_module ` + NextModuleDir + `
@@ -352,8 +363,12 @@ func readModule(g GuestIO, probe string) (ModuleState, error) {
 				name := strings.TrimPrefix(f[1], "*")
 				if files.BridgeFiles != nil {
 					files.BridgeFiles[name] = f[0]
+				} else if name == "payload/SHA256SUMS" {
+					files.PayloadDigest = f[0]
 				} else if name == "linker64.alias" {
 					files.Actual = f[0]
+				} else if name == NextSEPolicyFile {
+					files.SEPolicy = f[0]
 				} else if strings.HasSuffix(name, ".so") {
 					if files.Libraries == nil {
 						files.Libraries = make(map[string]string)
@@ -379,12 +394,17 @@ func (s ModuleFiles) VerifiedLinker(r LinkerAliasRecord) bool {
 }
 
 func (s ModuleFiles) Matches(r LinkerAliasRecord) bool {
-	return s.Version == strconv.Itoa(NextModuleVersion) && s.VerifiedLinker(r)
+	return s.Version == strconv.Itoa(NextModuleVersion) && s.VerifiedLinker(r) && s.SEPolicy == NextSEPolicySHA256
+}
+
+func (s ModuleFiles) hasDeviceProfile() bool {
+	v, err := strconv.Atoi(s.Version)
+	return err == nil && v >= nextDeviceProfileVersion && s.Version == strconv.Itoa(v)
 }
 
 // A queued replacement, even a broken one, takes precedence at the next
 // boot. Never use the live settings to decide that a pending change is OK.
-func (s ModuleState) NextBootMatches(r LinkerAliasRecord, libs []Library, services ServicePayload, bridge *NextBridgePair, supportsBalloon func() bool) bool {
+func (s ModuleState) NextBootMatches(r LinkerAliasRecord, libs []Library, services ServicePayload, bridge *NextBridgePair, supportsBalloon func() bool, wantMinitouch bool) bool {
 	if !s.Installed || !s.VerifiedLinker(r) {
 		return false
 	}
@@ -401,9 +421,11 @@ func (s ModuleState) NextBootMatches(r LinkerAliasRecord, libs []Library, servic
 	if target.BridgeFiles != nil {
 		return false
 	}
-	// Keep the pre-balloon plain-module compatibility for a verified live v8 only.
+	// Keep the pre-balloon plain-module compatibility for a verified live v8 only
+	// when neither balloon nor a newer module feature (minitouch, Wi-Fi, device profile)
+	// requires replacing it.
 	if s.Pending == nil && s.Version == "8" {
-		return !supportsBalloon()
+		return !supportsBalloon() && !wantMinitouch
 	}
 	return target.Matches(r)
 }
@@ -420,16 +442,28 @@ func (s ModuleState) PendingBridgeSwitch(mode SetupMode, rec LinkerAliasRecord, 
 	return !s.HasLibraries(libs) || !s.MatchesBridge(rec, libs, bridge, services)
 }
 
-// Only an older, intact module can keep serving this boot if staging fails.
-// Missing or malformed versions are not evidence of a working installation.
+// A live module can keep serving this boot if staging a replacement failed.
+// Never defer a queued change or a bridge switch.
 func (s ModuleState) CanDeferUpgrade(r LinkerAliasRecord, libs []Library) bool {
-	// A stale queued replacement still has to be superseded; do not
-	// report success for a setting the next boot would silently ignore.
-	if !s.Installed || s.Pending != nil || s.BridgeFiles != nil || (len(s.Libraries) > 0 && !s.HasLibraries(libs)) {
+	if !s.Installed || s.Pending != nil || s.BridgeFiles != nil || !s.VerifiedLinker(r) {
 		return false
 	}
 	v, err := strconv.Atoi(s.Version)
-	return err == nil && v > 0 && v < NextModuleVersion && s.Version == strconv.Itoa(v) && s.VerifiedLinker(r)
+	if err != nil || v <= 0 || v > NextModuleVersion || s.Version != strconv.Itoa(v) {
+		return false
+	}
+	// Through v15 the same module version could also carry the Google
+	// table patch. Only that exact extra file may differ during removal.
+	const oldTable = "fb465e611d17b41f4335a51a1f624a77b9eba10f1f3da4f4c26447e24504cb35"
+	if v <= 15 && s.Libraries["libndk_translation.so"] == oldTable {
+		if v == NextModuleVersion && s.SEPolicy != NextSEPolicySHA256 {
+			return false
+		}
+		s.Libraries = maps.Clone(s.Libraries)
+		delete(s.Libraries, "libndk_translation.so")
+		return s.HasLibraries(libs)
+	}
+	return v < NextModuleVersion && (len(s.Libraries) == 0 || s.HasLibraries(libs))
 }
 
 // The APEX path may already be the module's bind. Never patch that copy.
@@ -491,7 +525,7 @@ func (s Service) PlayAlias(i int, fx *LinkerIO, st ModuleState) (LinkerAliasReco
 	return rec, data, WriteLinkerAliasRecord(fx.Record, rec)
 }
 
-func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mode SetupMode, opts guestpatch.Options, balloon bool, prog ProgressSink) (NextModuleBoot, error) {
+func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mode SetupMode, balloon, minitouch bool, prog ProgressSink) (NextModuleBoot, error) {
 	var boot NextModuleBoot
 	trace := s.traceOf(ctx)
 	fx := s.linkerIO(ctx, inst)
@@ -522,7 +556,7 @@ func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mod
 		return boot, err
 	}
 	var bridge *NextBridgePair
-	if inst.NextBridge != "" && inst.NextBridge == s.NextBridgeID() && s.NextBridgeSupported(inst) && !opts.NDKTable {
+	if inst.NextBridge != "" && inst.NextBridge == s.NextBridgeID() && s.NextBridgeSupported(inst) {
 		bridge, err = s.NextBridgePair()
 		if err != nil || bridge == nil {
 			return boot, errs.New(errs.NotReady, "新引擎执行桥文件缺失或校验失败，请检查整包")
@@ -537,7 +571,7 @@ func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mod
 	// merely adopted or for unrelated library-only updates.
 	changed := !state.HasServices(services) && (services.ID != "" || len(state.Services) > 1)
 	_, selected := avd.LookupDeviceProfile(inst.DeviceProfile())
-	profileUpgrade := selected && state.Version != strconv.Itoa(NextModuleVersion)
+	profileUpgrade := selected && !state.hasDeviceProfile()
 
 	finish := func(switching bool) (NextModuleBoot, error) {
 		if mode == SetupLaunched {
@@ -557,17 +591,19 @@ func (s Service) EnsureNextKernelSU(ctx context.Context, inst *avd.Instance, mod
 		}
 		return boot, nil
 	}
-	// next_balloon = "off" means this boot carries no balloon device, so a
-	// healthy v8 module must not be replaced just to load its driver.
+	// minitouch also stands for next_wifi, the other hook without a condition of its own.
+	// When next_balloon, next_minitouch and next_wifi are "off" and no device profile
+	// needs a newer hook, keep a healthy v8 module instead of replacing it.
 	wantBalloon := func() bool { return balloon && s.Root.NextBalloonSupported() }
-	plan := NextLibraryPlan(opts)
-	if state.NextBootMatches(rec, plan, services, bridge, wantBalloon) {
+	wantUpgrade := minitouch || profileUpgrade
+	plan := NextLibraryPlan()
+	if state.NextBootMatches(rec, plan, services, bridge, wantBalloon, wantUpgrade) {
 		return finish(state.PendingBridgeSwitch(mode, rec, plan, bridge, services))
 	}
 	libs := s.prepareNextLibraries(inst.Index, plan)
 	// Unsupported originals may leave a subset ready. Retry preparation
 	// next time, but never reinstall an identical subset on every boot.
-	if state.NextBootMatches(rec, libs, services, bridge, wantBalloon) {
+	if state.NextBootMatches(rec, libs, services, bridge, wantBalloon, wantUpgrade) {
 		return finish(state.PendingBridgeSwitch(mode, rec, libs, bridge, services))
 	}
 	if prog != nil {

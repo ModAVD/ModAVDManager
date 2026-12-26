@@ -115,3 +115,32 @@ func TestCollectCarriesFreshResWatch(t *testing.T) {
 		}
 	}
 }
+
+// The report ZIP, not just the stack classifier, must distinguish the
+// initial hot-update screen in ModAVD/ModAVD#780 from the login reload.
+func TestCollectArknightsInitialCheckIsNotReload(t *testing.T) {
+	f := newFixture(t, "full", testTempDir(t), "")
+	guardDials(t, f.adbPort)
+	setLimits(t, f.sc)
+	saved := logCapBytes
+	t.Cleanup(func() { logCapBytes = saved })
+	logCapBytes = 64 << 20
+	logs := filepath.Join(f.root, "logs")
+	const name = "logcat-mas_1-20991231-235959.txt"
+	if err := os.MkdirAll(logs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logs, name), []byte(arkInitialCheckAndReload()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, _, files := runCollect(t, f)
+	summary := summaryOf(t, files)
+	if summary != res.Summary {
+		t.Error("summary.txt and CollectResult.Summary differ")
+	}
+	raw := string(files["logs/"+name])
+	if !strings.Contains(raw, arkInitialChecked) || !strings.Contains(raw, arkChecked) {
+		t.Error("report ZIP does not carry both original stack markers")
+	}
+	assertArkInitialCheckAndReload(t, summary)
+}

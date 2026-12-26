@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"modavd/internal/linux"
+	"modavd/internal/posix"
 )
 
 type Process = linux.Process
@@ -38,7 +39,7 @@ func Listeners() ([]Listener, error)             { return linux.Listeners() }
 func ListenerPID(port int) (uint32, bool, error) { return linux.ListenerPID(port) }
 func BusyPorts(ports []int) ([]int, error)       { return linux.BusyPorts(ports) }
 
-func DiskFree(path string) (uint64, error) { return linux.DiskFree(path) }
+func DiskFree(path string) (uint64, error) { return posix.AvailableBytes(path) }
 func MonotonicMS() int64                   { return linux.MonotonicMS() }
 
 // Windows listener quirks and macOS Metal devices do not apply on Linux.

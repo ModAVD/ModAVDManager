@@ -119,3 +119,53 @@ func TestCollectSelectedInstances(t *testing.T) {
 		})
 	}
 }
+
+func TestNextCrashDumps(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		f := newFixture(t, "bare", testTempDir(t), "")
+		f.env["LOCALAPPDATA"] = filepath.Join(f.base, "isolated")
+		f.env["TEMP"] = filepath.Join(f.env["LOCALAPPDATA"], "Temp")
+		tmp := filepath.Join(f.root, "runtime", "next", "tmp")
+		shared := filepath.Join(f.getenv("TEMP"), "AndroidEmulator")
+		const next = "emu-dev-crash-37.1.11.db"
+		const classic = "emu-crash-37.2.10-mas.db"
+		add := func(base, db, name string, age time.Duration) {
+			p := filepath.Join(base, db, "reports", name+".dmp")
+			putDiagnosticFile(t, p, name)
+			when := f.now.Add(-age)
+			if err := os.Chtimes(p, when, when); err != nil {
+				t.Fatal(err)
+			}
+		}
+		add(tmp, next, "next", time.Hour)
+		add(tmp, next, "expired", 8*24*time.Hour)
+		add(shared, next, "unrelated", 0)
+		add(tmp, "emu-dev-crash-37.1.11.db.bak", "backup", 0)
+		add(tmp, "emu-dev-crash-37x1x11.db", "bad", 0)
+		want := map[string]bool{"crash/" + next + "/next.dmp": true}
+		if mixed {
+			add(shared, classic, "classic", 2*time.Hour)
+			add(tmp, next, "third", 3*time.Hour)
+			add(shared, classic, "fourth", 4*time.Hour)
+			want["crash/"+classic+"/classic.dmp"] = true
+			want["crash/"+next+"/third.dmp"] = true
+		}
+		res, err := collect(t.Context(), f.root, f.host, CollectOptions{
+			OutDir: filepath.Join(f.base, "out"), StageDir: filepath.Join(f.base, "stage"), NoExplorer: true,
+			now: func() time.Time { return f.now }, getenv: f.getenv, pid: 4321,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, files := readZip(t, res.ZipPath)
+		for name := range files {
+			if strings.HasSuffix(name, ".dmp") && !want[name] {
+				t.Errorf("unexpected dump %s", name)
+			}
+			delete(want, name)
+		}
+		if len(want) != 0 {
+			t.Errorf("missing dumps %v", want)
+		}
+	}
+}

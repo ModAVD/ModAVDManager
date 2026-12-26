@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"golang.org/x/sys/windows"
+
 	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/root"
@@ -71,5 +73,80 @@ func TestExternalStorageCancelClone(t *testing.T) {
 	}
 	if _, err := m.instance(i); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A terminal holding the directory itself used to strand a slot after its
+// ownership marker was removed. A retry must finish only that exact delete.
+func TestExternalStorageDeleteRetry(t *testing.T) {
+	m, _, src, _, _ := nextCloneSetup(t)
+	parent := t.TempDir()
+	copy, err := m.Clone(t.Context(), src, CloneRequest{StorageDir: parent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, i := copy.Instance.Path, copy.Instance.Index
+	// Import staging is always under the bundle. Even a matching marker in
+	// the user-selected parent does not give us permission to clean siblings.
+	stage := filepath.Join(parent, ".modavd-import-"+filepath.Base(dir))
+	writeTestFile(t, filepath.Join(stage, ".modavd-import-owner-v1"), filepath.Base(dir))
+	writeTestFile(t, filepath.Join(stage, "userdata.img"), "unrelated")
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.Delete(t.Context(), i)
+	windows.CloseHandle(h)
+	if err == nil {
+		t.Fatal("deleted a directory held without delete sharing")
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatalf("expected failure on final directory removal: %v %v", files, err)
+	}
+	if _, err := m.instance(i); err == nil {
+		t.Fatal("opened a finalizing directory")
+	}
+	if next, err := m.nextArchiveIndex(); err != nil || next == i {
+		t.Fatalf("archive slot %d after failed delete: %v", next, err)
+	}
+	added := filepath.Join(dir, "keep")
+	writeTestFile(t, added, "new")
+	if _, err := m.Delete(t.Context(), i); err == nil {
+		t.Fatal("deleted a file added after finalization")
+	}
+	if err := os.Remove(added); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Delete(t.Context(), i); err == nil {
+		t.Fatal("removed a replacement directory")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Delete(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{dir, avd.IniPath(m.Root, i), m.Root.StorageRecord(i)} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("not removed: %s %v", p, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(stage, "userdata.img")); err != nil {
+		t.Fatal("removed unrelated import files", err)
 	}
 }

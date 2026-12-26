@@ -46,6 +46,7 @@ import (
 	"syscall"
 	"time"
 
+	"modavd/internal/bootcount"
 	"modavd/internal/buildinfo"
 	"modavd/internal/cli"
 	"modavd/internal/emu"
@@ -87,6 +88,7 @@ func main() {
 	if exe, err := os.Executable(); err == nil {
 		host.SetOrphanHelper(exe)
 	}
+	bootcount.Activate()
 	os.Exit(run(os.Args[1:]))
 }
 
@@ -206,6 +208,7 @@ func run(args []string) (code int) {
 		return reopen(r, a.noWindow, a.chromeWindow || a.browser, log, a.handoffID, a.start)
 	}
 	defer inst.release()
+	keepCrashes(r.LogsDir(), inst.left, log)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

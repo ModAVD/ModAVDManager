@@ -28,7 +28,7 @@ func playFixture(t *testing.T, p PlayLibrary) (PlayLibrary, []byte, []byte) {
 }
 
 func TestPlayLibraryContract(t *testing.T) {
-	for _, original := range PlayLibraries(Options{NDKTable: true}) {
+	for _, original := range PlayLibraries() {
 		t.Run(original.Source.Name, func(t *testing.T) {
 			p, in, want := playFixture(t, original)
 			refuse := func(p PlayLibrary, data []byte) {
@@ -57,41 +57,6 @@ func TestPlayLibraryContract(t *testing.T) {
 			p.FixSHA256 = original.FixSHA256
 			refuse(p, in)
 		})
-	}
-}
-
-func TestPlayNDKTableLayout(t *testing.T) {
-	p, in, _ := playFixture(t, playNDKTable())
-	out, err := p.Patch(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(p.edits) != 17 {
-		t.Fatal("expected 17 second-level sites")
-	}
-	u32 := func(at int) uint32 { return binary.LittleEndian.Uint32(out[at:]) }
-	for _, at := range []int{0x3a7a54, 0x7b057b, 0x7b05d1} {
-		if u32(at+1) != 16<<20 {
-			t.Fatalf("bad map size at %#x", at)
-		}
-	}
-	for _, site := range []struct{ mask, sib int }{
-		{0x3a7922 + 3, 0x3a7946 + 3}, {0x3a8f9b + 3, 0x3a8fba + 3},
-		{0x7a4c61 + 3, 0x7a4c68 + 3}, {0x7b06f4 + 2, 0x7b06fa + 3},
-		{0x7b0eea + 2, 0x7b0ef0 + 3}, {0x7b19f3 + 3, 0x7b1a1e + 5},
-	} {
-		if u32(site.mask) != 0xfffffc || out[site.sib]>>6 != 0 || out[site.sib]^in[site.sib] != 0x80 {
-			t.Fatalf("wrong mask/scale or changed register at %#x", site.sib)
-		}
-	}
-	mask, scale := u32(0x7a48c4+1), u32(0x7a48d2+3)
-	if mask != 0xfffffc || scale != 0 {
-		t.Fatal("indirect dispatch differs from the static consumers")
-	}
-	for _, pc := range []uint32{0, 4, 0xffc, 0x1000, 0xfffffc, 0x1000000, 0xfffffffc} {
-		if off := (pc & mask) << (scale >> 16); off != ((pc>>2)&0x3fffff)*4 || off+4 > 16<<20 {
-			t.Fatalf("bad slot %#x for %#x", off, pc)
-		}
 	}
 }
 

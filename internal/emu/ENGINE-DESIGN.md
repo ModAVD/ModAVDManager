@@ -341,28 +341,33 @@ func opsFor(k engine.Kind) engineOps
 | 关蓝牙（`svc bluetooth disable`） | 做 | 不关的话蓝牙进程会一直占满一个核（上机事实）。 |
 | 首次初始化记录（`initialized` / `initializedAt` / `initErrors`） | 做 | 新建流程据此判定初始化完成；做完就关机。 |
 | 关机：`sync` → 控制台 `kill` → 等进程退出 | 做 | 先 sync 再退出。控制台回 `KO: Deadline Exceeded` 但进程正常退出也算成功；只有进程退出才算。等不到时沿用经典的超时和强制结束。 |
-| 开机守护（`startBootWatch`） | 只做遮罩恢复 | 带窗口开机起遮罩时用 `__bootwatch <root> <i> <pid> <created> --overlay-only`，只按本次 QEMU 身份恢复残留窗口。不跑客体重启后的补设置、ADB 维护或宿主监视。 |
-| 客体库补丁 | 不做经典的开机后补丁和写盘；Play 模块在 zygote 前挂载 Vulkan HAL 和 ARM 转译层（`guest.ndk_table_patch` 可关）的副本，linker64 仍由 `EnsureLinkerAlias` 兜底。 | `PlayLibraries` 只用于 API 37 Play x86_64。管理器从共享只读镜像按哈希制作副本；每次冷启动脚本核对原库和副本，不覆盖已有挂载。模块升级下次开机生效，不为换库杀应用。 |
+| 开机守护（`startBootWatch`） | 遮罩恢复、智能内存、宿主占用记录 | Windows 上每次开机都随 QEMU 起 `__bootwatch <root> <i> <pid> <created> --overlay-only`，无头也起：按本次 QEMU 身份恢复残留窗口，每分钟记电脑的内存和 CPU 前几名，并做宿主采样（和经典引擎同一套记录）。不跑客体重启后的补设置和 ADB 维护。 |
+| 客体库补丁 | 不做经典的开机后补丁和写盘；Play 模块在 zygote 前挂载 Vulkan HAL 补丁副本，Google 转译库保持原版。linker64 仍由 `EnsureLinkerAlias` 兜底。 | `PlayLibraries` 只用于 API 37 Play x86_64。管理器从共享只读镜像按哈希制作副本；每次冷启动脚本核对原库和副本，不覆盖已有挂载。模块升级下次开机生效，不为换库杀应用。 |
 | 执行桥（`setupBridgeGames`、`setupNoSigsegv`、桥的安装/更新） | 独立实现 | `ModuleBridge` 仅供新引擎使用。关机后运行 `modavd bridge <i> install` 或 `uninstall`，管理器可恢复原厂入口。名单随冷启动传送，不运行经典安装脚本。 |
 | Play 商店、KernelSU | 镜像自带商店，默认启用 KernelSU | `ensureNextKernelSU` 检查并安装模块。需要冷重启时先返回，重启后继续设置。 |
 | 桌面（`installLauncher`、`ensureListLauncher`、卸载 Pixel 桌面、`showListHome`） | 做 | API 37 镜像的桌面就是 Pixel Launcher，包名和 API 34 相同（上机读到），装列表桌面、设默认、卸 Pixel 的命令照经典；预装应用表只停用镜像里确实有的包。 |
 | 宿主输入法（`setupNextHostIme`） | 做 | 必要设置之后检查，也用于接管已启动实例。 |
 | 语言/时区（`applyRegional`、`applyZoneOnce`） | 做 | 语言经 `updatePersistentConfiguration` 写入，时区在启动时经 `-timezone` 设一次；API 37 上 `persist.sys.locale` 为空、语言在 `ro.product.locale`（上机事实），读语言已有这个回退。 |
-| 通知音、静默通知（`setupNotificationSound`、`setupQuietNotifications`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
+| 通知音（`setupNotificationSound`） | 不做 | 没在新引擎上验证。 |
+| 流量提醒和上限（`SetupNextDataAlerts`） | Windows 上的 Google Play + KernelSU | Android 17 的 user 镜像不允许用经典的 `cmd phone cc`。通过系统网络策略服务，只把系统推断的移动数据策略改成显式关闭提醒和上限，保留用户设置。读回确认后记 `dataAlertsQuiet`，失败下次开机重试。 |
 | 按应用代理 | Google Play + KernelSU，冷启动生效 | 按实例镜像 ABI 选 `modavd-proxyd`，模块在 `boot-completed.sh` 启动，设置及状态在模块私有目录。 |
 | 直通链、Vulkan 模式（`setDirectChain`、`reportDirectChain`、`setupVulkanMode`） | 不做（等上机验证） | 经典调优，依赖客体里的东西。 |
 | 资源监视（`setupResWatch`） | 做 | E26：和下载盘同一条路（客体脚本、`su 0`），排在下载盘之后。脚本只读 /data/media 和 FUSE 视图，用的是 AOSP 一直提供的路径和 toybox 命令；FUSE 视图、logcat 和 su 的权限还要上机看。 |
 | 方向（`setupOrientation`） | 做 | `wm user-rotation` / `wm fixed-to-user-rotation` 在 API 37 上可用（上机读到 `free` / `default`），结果和经典一致；标题栏点旋转的回调不在这一轮。 |
 | 应用保活 | Google Play + KernelSU，冷启动生效 | 维持新引擎原有默认行为（保活）。只有明确关闭保活后，模块才以 shell 身份启动后台清理脚本。 |
-| 诊断模式 | Google Play + KernelSU，支持运行中切换 | 宿主调整已有 logd 的缓冲区、沿用 `ensureLogcat`、轮转与清理策略。无模块载荷或冷启动要求。 |
-| 时钟源（`recordClocksource`） | 不做 | 经典调优步骤。 |
-| 宿主调度调优、idlepoll（`tuneHostScheduling`、`setupIdlepoll`） | 不做（等上机验证） | 只动宿主上的 qemu，风险低，但没在新引擎上验证过。 |
+| 宿主 logcat 采集（`ensureLogcat`） | 做（普通开机即开，不依赖 KernelSU） | 沿用经典的独立采集进程、256 MiB 换行切分、每台关闭分段留 10 份与 `logs\` 1 GiB 上限；adb 重新登记后自动恢复。 |
+| 诊断模式 | Google Play + KernelSU，支持运行中切换 | 宿主调整已有 logd 的缓冲区、扩展到 kernel 与 dmesg 并使用 4 GiB / 30 天保留；关闭后切回上面的普通采集，不停掉采集。无模块载荷或冷启动要求。 |
+| 时钟源（`recordNextClocksource`） | 做（只在 Windows 上） | 开机带 `tsc=nowatchdog`（`-append`，各种镜像都带），开机后记下时钟源，不是 tsc 就警告。有 root 时读 sysfs、存 `dmesg`；没有 root 时 SELinux 可能不让读，改取模拟器日志里客体内核的输出（`-show-kernel`）。 |
+| 宿主调度调优（`tuneNextHost`） | 做（只在 Windows 上；优先级和进程节流上机验证过，X3D 绑核没有） | 和经典同一套 `hostsched`：优先级、X3D 绑核、进程节流，对象是认领到的 `qemu-system-x86_64.exe`，不是启动程序；每次完成的开机都做，接管的也做。引擎自己开机时就关了进程节流（`System::DisableAppNap`），`qos_boost = false` 时交还给系统；优先级和绑核引擎不管。 |
+| 空闲状态表、idlepoll（`sync_io`、`setupIdlepoll`） | 不做（先测） | `ioeventfd=off` 引擎自己总带（`VirtioIoeventfdConfig`）；空闲状态表和忙等循环在新引擎上的收益没测过，`sync_io` 标成只对经典引擎。 |
 | 截图共享内存（`shot`） | 不做（等上机验证） | 新引擎的共享内存（A8，§7.6）还没做。 |
 | 数据盘预读与启动预读（`startDataPrefetch`、`setupLaunchPrefetch`） | 做 | E11 支持宿主预读覆盖层和开机后在客体回放。 |
 | 自动回收（`autoTrim`） | 按期触发 | 接管已运行实例、首次设置、新建过程中的各次开机、关闭 KernelSU 或等待模块重启时都跳过。Android 17 的回收效果待上机核对。 |
 | 数据盘扩容（`checkDataSpace`） | 按能力 | Play 镜像取得 root 且无需重启后按实际挂载设备在线扩展 ext4，记录可用空间。 |
 | 下载盘（`setupDownloadDisk`） | 做 | E10：客体脚本在 API 37 镜像上不用改，loop 盘、overlayfs、`su 0` 都能用（12-16 上机）。 |
-| 客体回写、气球、cpuinfo、持久设置、未知应用安装、网络（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`setupPersistentSettings`、`allowInstallSourcesScript`、`setupNetwork`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
+| 持久设置（`setupPersistentSettings`） | 做 | 每次开机写一遍 `hide_error_dialogs`、`network_watchlist_enabled`，和经典一致；adb shell 就能写，不需要 root，已有的实例下次开机补上。 |
+| 客体回写、气球、cpuinfo、未知应用安装（`setupGuestWriteback`、`setupBalloon`、`cpuinfo`、`allowInstallSourcesScript`） | 不做（等上机验证） | 经典调优，没在新引擎上验证。 |
+| 网络（`setupNetwork`） | 独立实现（只在 Windows 上，Google Play + KernelSU） | 经典的 `mas-wifi-fastpath.sh` 要有虚拟 Wi-Fi 做门面，新引擎的 Wi-Fi 只有 netsim 一种后端，关着 netsim 就没有热点。改为多给一块网卡（`next_wifi`，PCI 插槽 `contract.NextWiFiSlot`），模块在 `post-fs-data.sh` 用镜像自带的 `virt_wifi` 包成 `wlan0`（`ksu/wifi.go`），开机后存一次网络（`SetupNextWiFi`）；安卓因联网检测不通停用它时重新存一次（ModAVD/ModAVD#897）。不改路由，流量直接走这块网卡；建不起来就照旧走 eth0 的移动数据。 |
 | `/sdcard` 等待（`waitSDCard`） | 不做 | 初始化只需要 sync 和关机，不往 /sdcard 写东西。 |
 | 关机前 HOME（`sendHome`）、下载中记录与内核日志（`recordBeforeShutdown`）、下载盘释放 | 不做 | 关机只要 sync 后退出；这些是经典关机流程的附带步骤。 |
 | 带窗口开机 | 不做 | 窗口程序是 B6；这次一律按无头开，调用方要窗口时在返回里说明。 |
@@ -371,7 +376,7 @@ func opsFor(k engine.Kind) engineOps
 `boot-completed.sh` 运行。启动参数只带设置摘要，没有服务器、DNS 或包名。模块只在摘要匹配时才运行本次服务，
 所以关机后撤销设置、升级中暂存了旧副本或用原始底座启动，都不会重新启用旧配置。代理仅在开关打开且名单非空时打包。
 代理和清理进程随客体关机退出，规则也不跨冷启动；不从 adb 启动它们。保活打开时没有清理进程，保活关闭时仍有 60 秒宽限。
-诊断由宿主处理，不进模块摘要，也不写持久属性；关闭诊断只结束本实例自己的采集，不影响外部 logcat。
+普通开机即在宿主持续采集 logcat，adb 重新登记后恢复；诊断由宿主处理，不进模块摘要，也不写持久属性；关闭诊断只把本实例自己的采集切回普通缓冲区，不影响外部 logcat。
 
 模块更新同时核对当前目录和 `modules_update` 中实际的脚本、程序、配置哈希，不用 `module.prop` 推断当前内容。
 启动器自己拉起的实例在需要切换服务时复用一次冷重启；接管中的实例不重启。接管后如只在客体内重启，新的模块设置
@@ -759,10 +764,11 @@ boot ID，不随调优标记过期；对同一次启动重试仍检查，检查�
 | 带窗口开机（`start --window`、管理器开机） | 照做。引擎照旧无头起，随后起窗口程序，不等开机完成。窗口程序起不来（文件不在、马上退出）只警告，实例照常无头运行。 |
 | 给运行中的无头实例接窗口（`start --window`、`window <i> show`） | 照做。已经有窗口就不重复起。 |
 | 显示 / 隐藏窗口（`window <i> show\|hide`、老板键、托盘退出前恢复） | 照做，对象是窗口程序的主窗口（按 PID，无 owner、非 tool/popup）。 |
+| 运行中转为无头（`window <i> detach`、管理器「后台运行」） | 只结束记下的窗口程序，引擎不动。不能给窗口发关闭消息：那会让客体关机。 |
 | 排列窗口（`/api/windows/arrange`） | 照做，按窗口程序的 PID 排列它的主窗口。 |
 | 键位映射（开机时的 `MODAVD_KEYMAP_*` 环境） | 照做，环境交给窗口程序。 |
 | 开机遮罩（`__bootoverlay`） | 照做，对象是窗口程序：按它的 PID 找主窗口（不盖工具栏），主窗口晚出现就等（有限时）。标记头部仍记 qemu（开机守护按它恢复），窗口条目记窗口程序。窗口一直不出现就照经典起不了遮罩时处理：开机照常，记一条日志。 |
-| 窗口状态采样（开机守护的窗口行、`EmulatorWindowState`） | 不采样。新引擎带窗口开机起遮罩时会启动 `--overlay-only` 守护，只负责恢复遮罩留下的窗口状态（§3.3c）。 |
+| 窗口状态采样（开机守护的窗口行、`EmulatorWindowState`） | 不采样：QEMU 自己没有窗口，照经典的办法会记成无头。`--overlay-only` 守护的内存记录里不带窗口状态（§3.3c）。 |
 | 关窗口 | 窗口程序做安全关机，管理器当正常关机：开机期间关窗口算「已取消」，不算启动失败；状态如实变化。 |
 | 管理器关机、强制关机、删除实例 | 照 B5 关引擎，然后等窗口程序自己退出；超时还在，只按记下的 PID 结束它。删除时 qemu 已关，同样按记录收掉。 |
 

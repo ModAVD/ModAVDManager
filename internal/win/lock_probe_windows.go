@@ -3,7 +3,9 @@
 package win
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"syscall"
 	"unsafe"
 
@@ -12,9 +14,12 @@ import (
 
 // ExclusiveLockHeld probes with a shared byte-range lock. Concurrent probes do
 // not conflict with each other; only a real exclusive owner reports held=true.
-// Closing the handle releases the probe even on error. The file may be created.
+// Closing the handle releases the probe even on error. An absent file has no owner; a probe must not create it.
 func ExclusiveLockHeld(path string) (bool, error) {
-	f, err := openLockFile(path)
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}

@@ -2,7 +2,7 @@ package ui
 
 // The update part of the manager's settings (API.md "更新"): the root's ModAVD package version and update state, the
 // update source (GitHub / MirrorChyan) and the MirrorChyan CDK, a check on request, and 更新 (update_apply.go). The
-// source and credentials are also used by `modavd update`. Opening the settings page checks the chosen source.
+// source and credentials are also used by `modavd update`. Opening the settings page checks once.
 
 import (
 	"context"
@@ -30,6 +30,9 @@ type updateView struct {
 	// no matching hand-off was delivered, or a window has already claimed the notification.
 	Handoff           *update.HandoffResult `json:"handoff"`
 	LastUpdateFailure *update.HandoffError  `json:"last_update_failure"`
+	// The last four characters of the saved credentials: only the manager's own page gets them, not `modavd update --json`.
+	CDKTail         string `json:"cdk_tail"`
+	GitHubTokenTail string `json:"github_token_tail"`
 }
 
 type updatePanel struct {
@@ -59,9 +62,9 @@ func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if c := p.checked; c != nil {
-		st.Checked, st.LatestVersion, st.LatestSource, st.RequiredAutoMAS, st.ReleaseURL =
-			true, c.LatestVersion, c.LatestSource, c.RequiredAutoMAS, c.ReleaseURL
-		st.RequiredUpdater, st.NextOnly = c.RequiredUpdater, c.NextOnly
+		st.Checked, st.LatestVersion, st.LatestSource, st.LatestSize, st.RequiredAutoMAS, st.ReleaseURL =
+			true, c.LatestVersion, c.LatestSource, c.LatestSize, c.RequiredAutoMAS, c.ReleaseURL
+		st.RequiredUpdater, st.NextOnly, st.GitHubNewer = c.RequiredUpdater, c.NextOnly, c.GitHubNewer
 		if latest, ok := update.ParseVersion(c.LatestVersion); ok {
 			cur, known := update.ParseVersion(st.CurrentVersion)
 			st.UpdateAvailable = !known || cur.Less(latest)
@@ -78,6 +81,7 @@ func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 	can := s.canInstall()
 	v := updateView{Status: st, Checking: p.checking, Error: p.err, InstallByCLI: !can, CanInstall: can, PreparedUpdate: stagedNewer(st),
 		Handoff: p.handoff, LastUpdateFailure: lastFailure}
+	v.CDKTail, v.GitHubTokenTail = update.LoadSettings().Tails()
 	if !p.at.IsZero() {
 		v.CheckedAt = p.at.Format(time.RFC3339)
 	}

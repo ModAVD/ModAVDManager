@@ -8,10 +8,9 @@
 # Workflows and their permissions, Dependabot, this file
 /.github/                        @qiyinxi
 
-# The CI gate, the privacy scan and its allowlist, release checksums
+# The CI gate, the privacy scan and its allowlist
 /scripts/privacy.py              @qiyinxi
 /scripts/privacy-allowlist.json  @qiyinxi
-/release/                        @qiyinxi
 
 # Component download
 /internal/components/            @qiyinxi

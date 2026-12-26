@@ -503,6 +503,9 @@ func (m *Manager) recordBeforeShutdown(i int, budget time.Duration, run func(com
 func (m *Manager) recordClocksource(ctx context.Context, inst *avd.Instance) {
 	m.diagService().RecordClocksource(ctx, inst)
 }
+func (m *Manager) recordNextClocksource(ctx context.Context, inst *avd.Instance, rooted bool, emulatorLog string) {
+	m.diagService().RecordNextClocksource(ctx, inst, rooted, emulatorLog)
+}
 func (m *Manager) clocksourcePath(i int) string { return m.diagService().ClocksourcePath(i) }
 
 func logTail(path string, n int) string { return emudiag.LogTail(path, n) }
@@ -650,6 +653,7 @@ func (m *Manager) diskService() *emudisk.Service {
 			_, running, err := m.qemuOf(i)
 			return running, err
 		},
+		Initialized:     m.initialized,
 		BootCompleted:   m.bootCompleted,
 		Shell:           m.shell,
 		Su:              m.su,
@@ -831,6 +835,10 @@ func (m *Manager) gameImporter() *gameimport.Service {
 
 func (m *Manager) SourcePlayers(ctx context.Context, target int) ([]gamesource.Player, error) {
 	return m.gameImporter().SourcePlayers(ctx, target)
+}
+
+func (m *Manager) ADBSource(ctx context.Context, port int) (gamesource.Player, error) {
+	return m.gameImporter().ADBSource(ctx, port)
 }
 
 func (m *Manager) SourcePackages(ctx context.Context, source gamesource.Source) ([]string, error) {
@@ -1225,6 +1233,11 @@ const VulkanProbeArg = precheck.VulkanProbeArg
 
 func RunVulkanProbe(w io.Writer) int { return precheck.RunVulkanProbe(w) }
 
+// VulkanMemory returns the hardware graphics cards with their Vulkan memory heaps.
+func VulkanMemory(ctx context.Context) ([]precheck.VulkanDevice, error) {
+	return precheck.VulkanMemory(ctx)
+}
+
 func AccelerationProbeOK(code int, output string, checkCode bool) bool {
 	return precheck.AccelerationProbeOK(code, output, checkCode)
 }
@@ -1314,7 +1327,11 @@ func (m *Manager) creationAttempt() provision.Attempt {
 	}
 }
 func (m *Manager) allocator() provision.Allocator {
-	return provision.Allocator{Root: m.Root, DiskFree: hostDiskFree}
+	return provision.Allocator{Root: m.Root, DiskFree: hostDiskFree, CreateLockHeld: func(i int) bool {
+		// The Windows probe can create its lock file. Do not materialize locks
+		// for unused slots merely by looking for an available index.
+		return fileOrDirExists(m.lockPath(i, "create")) && m.creationAttempt().Held(i)
+	}}
 }
 func (m *Manager) FreeIndex() (int, error)          { return m.allocator().FreeIndex() }
 func (m *Manager) FreeIndexes(n int) ([]int, error) { return m.allocator().FreeIndexes(n) }
@@ -1649,6 +1666,16 @@ func init() {
 	}
 }
 
+// HostMemory is the physical memory of this computer in bytes and how much of it is available now; zeros where the system
+// does not say (read on Windows only).
+func HostMemory() (total, available uint64) {
+	m, err := systemMemory()
+	if err != nil {
+		return 0, 0
+	}
+	return m.TotalPhys, m.AvailPhys
+}
+
 // Hooks set in init so watchService does not statically reference Start/overlay (avoids init cycles).
 var (
 	watchStartHook   func(m *Manager, ctx context.Context, i int, q host.Process) (float64, int, error)
@@ -1837,6 +1864,8 @@ const (
 	nextCPUInfoSHA          = ksu.NextCPUInfoSHA
 	nextCPUInfo             = ksu.NextCPUInfo
 	nextBalloon             = ksu.NextBalloon
+	nextSEPolicyFile        = ksu.NextSEPolicyFile
+	nextSEPolicyRule        = ksu.NextSEPolicyRule
 	nextPrintkWrite         = ksu.NextPrintkWrite
 	nextConsoleProbe        = ksu.NextConsoleProbe
 	nextPendingMarker       = ksu.NextPendingMarker
@@ -1853,7 +1882,10 @@ const (
 	nextBridgeBootCompleted = ksu.NextBridgeBootCompleted
 )
 
-var nextBridgePostFS = ksu.NextBridgePostFS
+var (
+	nextBridgePostFS   = ksu.NextBridgePostFS
+	nextSEPolicySHA256 = ksu.NextSEPolicySHA256
+)
 
 // The released build carries the ELF; tests substitute inert bytes.
 var nextDaemonBytes = guest.ProxyDaemonForABI
@@ -2163,9 +2195,9 @@ type nextModuleBoot struct {
 }
 
 type nextModuleFiles struct {
-	version, original, alias, actual string
-	libraries, services              map[string]string
-	bridgeFiles                      map[string]string
+	version, original, alias, actual, sepolicy string
+	libraries, services                        map[string]string
+	bridgeFiles                                map[string]string
 }
 
 type nextModuleState struct {
@@ -2209,6 +2241,7 @@ func toKSUFiles(s nextModuleFiles) ksu.ModuleFiles {
 		Original:    s.original,
 		Alias:       s.alias,
 		Actual:      s.actual,
+		SEPolicy:    s.sepolicy,
 		Libraries:   cloneStringMap(s.libraries),
 		Services:    cloneStringMap(s.services),
 		BridgeFiles: cloneStringMap(s.bridgeFiles),
@@ -2221,6 +2254,7 @@ func fromKSUFiles(s ksu.ModuleFiles) nextModuleFiles {
 		original:    s.Original,
 		alias:       s.Alias,
 		actual:      s.Actual,
+		sepolicy:    s.SEPolicy,
 		libraries:   cloneStringMap(s.Libraries),
 		services:    cloneStringMap(s.Services),
 		bridgeFiles: cloneStringMap(s.BridgeFiles),
@@ -2301,8 +2335,8 @@ func (s nextModuleFiles) hasLibraries(libs []nextLibrary) bool {
 	return toKSUFiles(s).HasLibraries(toKSURootLibraries(libs))
 }
 
-func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload, bridge *nextBridgePair, supportsBalloon func() bool) bool {
-	return toKSUState(s).NextBootMatches(toKSURecord(r), toKSURootLibraries(libs), toKSUServicePayload(services), toKSUBridgePair(bridge), supportsBalloon)
+func (s nextModuleState) nextBootMatches(r linkerAliasRecord, libs []nextLibrary, services nextServicePayload, bridge *nextBridgePair, supportsBalloon func() bool, wantMinitouch bool) bool {
+	return toKSUState(s).NextBootMatches(toKSURecord(r), toKSURootLibraries(libs), toKSUServicePayload(services), toKSUBridgePair(bridge), supportsBalloon, wantMinitouch)
 }
 
 func (s nextModuleState) pendingBridgeSwitch(mode bootSetup, rec linkerAliasRecord, libs []nextLibrary, bridge *nextBridgePair, services nextServicePayload) bool {
@@ -2371,8 +2405,8 @@ func fromKSUBridgePair(b *ksu.NextBridgePair) *nextBridgePair {
 	return &nextBridgePair{shim: b.Shim, gate: b.Gate, shimSHA: b.ShimSHA, gateSHA: b.GateSHA}
 }
 
-func nextLibraryPlan(opts guestpatch.Options) []nextLibrary {
-	return fromKSURootLibraries(ksu.NextLibraryPlan(opts))
+func nextLibraryPlan() []nextLibrary {
+	return fromKSURootLibraries(ksu.NextLibraryPlan())
 }
 
 func buildNextLibrary(img string, lib guestpatch.PlayLibrary) ([]byte, error) {
@@ -2434,12 +2468,12 @@ func (m *Manager) nextRamdisk() (string, error) {
 	return m.ksuService().NextRamdisk()
 }
 
-func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, opts guestpatch.Options, balloon bool) (nextModuleBoot, error) {
+func (m *Manager) ensureNextKernelSU(ctx context.Context, inst *avd.Instance, mode bootSetup, prog *progressor, balloon, minitouch bool) (nextModuleBoot, error) {
 	ksuMode := ksu.SetupAdopted
 	if mode == setupLaunched {
 		ksuMode = ksu.SetupLaunched
 	}
-	boot, err := m.ksuService().EnsureNextKernelSU(ctx, inst, ksuMode, opts, balloon, rootKSUProgress{prog})
+	boot, err := m.ksuService().EnsureNextKernelSU(ctx, inst, ksuMode, balloon, minitouch, rootKSUProgress{prog})
 	return nextModuleBoot{
 		restart:         boot.Restart,
 		consoleQuiet:    boot.ConsoleQuiet,
@@ -3354,14 +3388,15 @@ func (m *Manager) setupOrientation(ctx context.Context, inst *avd.Instance, orie
 }
 
 // firstBootInit binds the SDK initialization to the already selected guest.
-func (m *Manager) firstBootInit(ctx context.Context, i int, gpuMode string) {
+func (m *Manager) firstBootInit(ctx context.Context, inst *avd.Instance, gpuMode string) {
+	i := inst.Index
 	emuboot.InitializeSDK(ctx, m.Root, i, gpuMode, m.Log, emuboot.ClassicInitialization{
 		Basic: func() adb.Result {
 			return m.shell(ctx, i, "svc bluetooth disable ; settings put secure immersive_mode_confirmations confirmed", 0)
 		},
 		DisablePreinstalled: func() string { return m.guestTune().DisableClassicPreinstalled(ctx, i) },
 		Launcher:            func() string { return m.guestHome().Install(ctx, i, engine.Classic, true) },
-		Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, i, mode) },
+		Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, inst, mode) },
 	})
 }
 
@@ -3426,6 +3461,9 @@ type (
 )
 
 func ParseAppTarget(s string) (AppTarget, error) { return appctl.ParseAppTarget(s) }
+
+// FormatAppTarget preserves the optional activity when forwarding to the CLI.
+func FormatAppTarget(t AppTarget) string { return t.String() }
 
 // appGuestOf is how openApp reaches the guest; tests replace it with a fake guest.
 var appGuestOf = (*Manager).appGuest

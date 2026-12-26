@@ -4,6 +4,7 @@ package root
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -526,6 +527,32 @@ func TestMetadataLock(t *testing.T) {
 	held.unlock()
 	if err := r.UpdateMetadata(func(o *jsonord.Obj) error { return nil }); err != nil {
 		t.Fatalf("after unlock: %v", err)
+	}
+}
+
+// lateContext is a context whose timer runs late: Deadline has passed for a while before Done closes.
+type lateContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c lateContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+// A wait for the metadata lock that the caller's deadline cuts short ends with the caller's own error, however late
+// its timer runs, and never with Busy, which is for the full metadataLockWait.
+func TestMetadataLockEndsAtTheCallersDeadline(t *testing.T) {
+	r := newRoot(t)
+	held, ok, err := lockFile(r.MetadataPath()+".lock", time.Second)
+	if err != nil || !ok {
+		t.Fatalf("lock: %v %v", ok, err)
+	}
+	defer held.unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	l, err := r.lockMetadata(lateContext{ctx, time.Now().Add(50 * time.Millisecond)})
+	if l != nil || err != context.DeadlineExceeded {
+		l.unlock()
+		t.Fatalf("lock past the caller's deadline: held %v, error %v", l != nil, err)
 	}
 }
 

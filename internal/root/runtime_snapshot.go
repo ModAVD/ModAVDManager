@@ -17,6 +17,13 @@ type RuntimeConfig struct {
 	ScriptAdbServerPort int    `json:"script_adb_server_port"`
 }
 
+// Preserve an in-process core binding when freezing the SDK and ports.
+func (r *Root) withRuntimeMetadata(o *jsonord.Obj) *Root {
+	frozen := *r
+	frozen.runtime = o
+	return &frozen
+}
+
 func (r *Root) runtimeMetadata() *jsonord.Obj {
 	if r.runtime != nil {
 		return r.runtime
@@ -70,7 +77,7 @@ func (r *Root) SnapshotRuntime() (*Root, error) {
 
 // Keep only resolved routing values in the snapshot passed to callers.
 func (r *Root) resolveRuntime(metadata *jsonord.Obj) (*Root, error) {
-	frozen := &Root{Dir: r.Dir, runtime: metadata}
+	frozen := r.withRuntimeMetadata(metadata)
 	if err := frozen.CheckAdbPorts(); err != nil {
 		return nil, err
 	}
@@ -81,6 +88,9 @@ func (r *Root) resolveRuntime(metadata *jsonord.Obj) (*Root, error) {
 // WithRuntime validates a transported snapshot with the same isolation rules as ordinary private adb use.
 // It deliberately permits legacy port plans for existing instances; CheckPorts still guards new launches.
 func (r *Root) WithRuntime(c RuntimeConfig) (*Root, error) {
+	if c.SDKRoot != "" && r.WorkspaceID() != "" {
+		return nil, fmt.Errorf("workspace_sdk_override")
+	}
 	if c.SDKRoot != "" && !filepath.IsAbs(c.SDKRoot) {
 		return nil, fmt.Errorf("运行 SDK 路径必须是绝对路径")
 	}
@@ -97,7 +107,7 @@ func (r *Root) WithRuntime(c RuntimeConfig) (*Root, error) {
 	if c.AdbServerPort == c.ScriptAdbServerPort {
 		return nil, fmt.Errorf("运行快照的两个 adb server 端口不能相同")
 	}
-	frozen := &Root{Dir: r.Dir, runtime: o}
+	frozen := r.withRuntimeMetadata(o)
 	if err := frozen.CheckAdbPorts(); err != nil {
 		return nil, err
 	}

@@ -20,6 +20,7 @@ type storageRecord struct {
 	Dir      string `json:"dir"`
 	Identity string `json:"identity"`
 	Token    string `json:"token"`
+	Removing bool   `json:"removing,omitempty"`
 }
 
 const StorageOwner = ".modavd-owner"
@@ -75,6 +76,16 @@ func storageFile(path string) ([]byte, error) {
 }
 
 func (r *Root) ResolveInstanceDir(i int) (string, error) {
+	return r.resolveStorage(i, nil)
+}
+
+// ResolveDeleteDir is only for retrying an interrupted delete. A finalizing
+// directory is never usable for opening, launching or copying an instance.
+func (r *Root) ResolveDeleteDir(i int) (string, error) {
+	return r.resolveStorage(i, &storageRecord{})
+}
+
+func (r *Root) resolveStorage(i int, deleting *storageRecord) (string, error) {
 	normal := r.DefaultInstanceDir(i)
 	if !CurrentPlatform().Windows() {
 		return normal, nil
@@ -104,11 +115,32 @@ func (r *Root) ResolveInstanceDir(i int) (string, error) {
 	if _, err := os.Lstat(normal); !errors.Is(err, fs.ErrNotExist) {
 		return bad()
 	}
+	if deleting != nil {
+		*deleting = rec
+	}
+	if rec.Removing {
+		if deleting == nil {
+			return bad()
+		}
+		if _, err := os.Lstat(rec.Dir); errors.Is(err, fs.ErrNotExist) {
+			// The directory is already gone. Only the local registration remains.
+			return rec.Dir, nil
+		}
+	}
 	id, err := storageIdentity(rec.Dir)
 	if err != nil || id != rec.Identity {
 		return bad()
 	}
 	owner, err := storageFile(filepath.Join(rec.Dir, StorageOwner))
+	if rec.Removing {
+		// After the marker is removed a retry may remove the original empty
+		// directory, but must never recurse into any new entries.
+		if errors.Is(err, fs.ErrNotExist) {
+			return rec.Dir, nil
+		}
+		rec.Removing = false
+		data, _ = json.Marshal(rec)
+	}
 	if err != nil || !bytes.Equal(owner, data) {
 		return bad()
 	}
@@ -174,46 +206,87 @@ func (r *Root) RegisterStorage(i int, dir string) error {
 }
 
 // RemoveStorage deletes entries relative to a verified open directory.
-// Keep the marker until the other contents are gone, so a partial failure
-// remains recoverable. Never recursively delete a user-supplied parent.
+// Commit a finalizing record before dropping the ownership marker. A failed
+// final Remove (e.g. a process has the directory open) can then be retried
+// even after a restart without allowing an arbitrary unmarked directory.
 func (r *Root) RemoveStorage(i int, dir string) error {
-	tree, err := os.OpenRoot(dir)
+	var rec storageRecord
+	current, err := r.resolveStorage(i, &rec)
+	if err != nil {
+		return err
+	}
+	if current != dir || rec.Dir != dir || dir == r.DefaultInstanceDir(i) {
+		return fs.ErrInvalid
+	}
+	if err := r.emptyStorage(i, rec); err != nil {
+		return err
+	}
+	// Remove the registration before the record. Otherwise a locked INI
+	// would look like an external instance with a missing record on retry.
+	if err := os.Remove(filepath.Join(r.AvdHome(), AvdName(i)+".ini")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.Remove(r.StorageRecord(i))
+}
+
+func (r *Root) emptyStorage(i int, rec storageRecord) error {
+	tree, err := os.OpenRoot(rec.Dir)
+	if rec.Removing && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	defer tree.Close()
-	current, err := r.ResolveInstanceDir(i)
-	if err != nil {
-		return err
-	}
 	pinned, err := tree.Stat(".")
 	if err != nil {
 		return err
 	}
-	st, err := os.Lstat(current)
-	if err != nil || current != dir || current == r.DefaultInstanceDir(i) || !os.SameFile(pinned, st) {
+	st, err := os.Lstat(rec.Dir)
+	if err != nil || !os.SameFile(pinned, st) {
 		return fs.ErrInvalid
 	}
-	entries, err := fs.ReadDir(tree.FS(), ".")
-	if err != nil {
-		return err
+	var check storageRecord
+	if _, err := r.resolveStorage(i, &check); err != nil || check != rec {
+		return fs.ErrInvalid
 	}
-	for _, entry := range entries {
-		if entry.Name() == StorageOwner {
-			continue
+	if !rec.Removing {
+		entries, err := fs.ReadDir(tree.FS(), ".")
+		if err != nil {
+			return err
 		}
-		if err := tree.RemoveAll(entry.Name()); err != nil {
+		for _, entry := range entries {
+			if entry.Name() == StorageOwner {
+				continue
+			}
+			if err := tree.RemoveAll(entry.Name()); err != nil {
+				return err
+			}
+		}
+		rec.Removing = true
+		data, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		path := r.StorageRecord(i)
+		temp := path + "." + rand.Text()
+		if err := writeExclusive(temp, data); err != nil {
+			return err
+		}
+		if err := ReplaceWithRetry(temp, path); err != nil {
+			os.Remove(temp)
 			return err
 		}
 	}
-	if err := tree.Remove(StorageOwner); err != nil {
+	if err := tree.Remove(StorageOwner); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if err := tree.Close(); err != nil {
 		return err
 	}
-	if err := os.Remove(dir); err != nil {
-		return err
+	id, err := storageIdentity(rec.Dir)
+	if err != nil || id != rec.Identity {
+		return fs.ErrInvalid
 	}
-	return os.Remove(r.StorageRecord(i))
+	return os.Remove(rec.Dir)
 }

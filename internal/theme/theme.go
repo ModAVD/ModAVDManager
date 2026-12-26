@@ -1,12 +1,14 @@
 // Package theme is the manager's light / dark choice (ModAVD/ModAVD#386): saved for the Windows user like the interface
 // language (internal/i18n, language.json), read by the manager's page, handed to every emulator it starts as MODAVD_THEME,
-// and used by the boot cover where it draws the emulator's title bar itself.
+// and used by the boot cover where it draws the emulator's title bar itself. The interface colour of the manager's page is
+// kept in the same file; only the page uses it.
 package theme
 
 import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sync"
 )
@@ -26,8 +28,16 @@ const EnvVar = "MODAVD_THEME"
 func Valid(p string) bool { return p == System || p == Light || p == Dark }
 
 type prefFile struct {
-	Theme string `json:"theme"`
+	Theme string `json:"theme,omitempty"`
+	Color string `json:"color,omitempty"`
 }
+
+// colorForm is what the page may keep as its colour: the name of a ready-made one, hue and chroma of one of the others, or
+// a colour code (internal/ui/web/js/palette.js, byId). It is written into the page's <html> tag, so nothing else passes.
+var colorForm = regexp.MustCompile(`^(?:[a-z]{2,16}|[0-9]{1,3}-[0-9]{1,3}|#[0-9A-F]{6})$`)
+
+// ValidColor: c can be saved as the interface colour; "" is the default one.
+func ValidColor(c string) bool { return c == "" || colorForm.MatchString(c) }
 
 // prefPath is per user, next to language.json and update-settings.json (host.UserSettingsDir, repeated here: host
 // imports win, which draws with the palette); a variable for tests.
@@ -41,25 +51,34 @@ var prefPath = func() string {
 
 // Saved is the stored choice and whether there is one; a missing, unreadable or unknown one is (System, false).
 func Saved() (string, bool) {
-	path := prefPath()
-	if path == "" {
-		return System, false
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return System, false
-	}
-	var f prefFile
-	if json.Unmarshal(b, &f) != nil || !Valid(f.Theme) {
+	f := read()
+	if !Valid(f.Theme) {
 		return System, false
 	}
 	return f.Theme, true
+}
+
+// read is the file as it is; empty when there is none or it cannot be read.
+func read() (f prefFile) {
+	b, err := os.ReadFile(prefPath())
+	if err != nil || json.Unmarshal(b, &f) != nil {
+		return prefFile{}
+	}
+	return f
 }
 
 // Preference is the stored choice, System when there is none.
 func Preference() string {
 	p, _ := Saved()
 	return p
+}
+
+// Color is the interface colour of the manager's page, "" for the default one.
+func Color() string {
+	if c := read().Color; ValidColor(c) {
+		return c
+	}
+	return ""
 }
 
 var saveMu sync.Mutex
@@ -69,6 +88,19 @@ func SavePreference(p string) error {
 	if !Valid(p) {
 		return os.ErrInvalid
 	}
+	return save(func(f *prefFile) { f.Theme = p })
+}
+
+// SaveColor stores the interface colour for this user, "" for the default one.
+func SaveColor(c string) error {
+	if !ValidColor(c) {
+		return os.ErrInvalid
+	}
+	return save(func(f *prefFile) { f.Color = c })
+}
+
+// save changes the file and keeps what else is in it.
+func save(change func(*prefFile)) error {
 	path := prefPath()
 	if path == "" {
 		return os.ErrNotExist
@@ -78,7 +110,9 @@ func SavePreference(p string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	b, _ := json.Marshal(prefFile{Theme: p})
+	f := read()
+	change(&f)
+	b, _ := json.Marshal(f)
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
 		return err
