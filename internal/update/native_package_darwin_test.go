@@ -285,7 +285,7 @@ func TestQEMUSlicePermissions(t *testing.T) {
 				run(t, "lipo", "-create", tc.first, tc.second, "-output", path)
 			}
 			run(t, "codesign", "--verify", "--strict", "--all-architectures", path)
-			slices, err := arm64Slices(path)
+			slices, err := arm64Slices(t.Context(), path)
 			if err != nil {
 				t.Fatal(err)
 			}
