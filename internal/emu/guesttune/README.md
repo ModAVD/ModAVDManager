@@ -8,6 +8,7 @@
 - [install_sources.go](install_sources.go) 保存两代引擎共用的安装来源脚本。脚本行为由[独立测试](install_sources_test.go)验证，调用时机与日志在 [afterboot.go](../afterboot.go)。
 - [app_keepalive.go](app_keepalive.go) / [captive_portal.go](captive_portal.go) / [quietnotifs.go](quietnotifs.go) / [notifysound.go](notifysound.go)：应用保活、联网门户检测、通知静默与默认通知音关闭。
 - [wifi.go](wifi.go)：新引擎实例存好 Wi-Fi 网络，之后由安卓自动连接。
+- [uwb.go](uwb.go)：Windows 新引擎的 Google Play 实例默认关闭 UWB，在后续开机时确认安卓已经保存设置，之后保留用户的选择。
 - [dataalerts/DataAlerts.java](dataalerts/DataAlerts.java)：新引擎关闭系统默认流量提醒和上限。`quietnotifs.go` 嵌入编好的 DEX，日常编译不需要 Android SDK。
 - [vkmode.go](vkmode.go) / [renderer.go](renderer.go) / [gles32.go](gles32.go)：Vulkan 模式、GLES/软件渲染检测及记录过期判定，以及 `GLES32Service` 客体 GLES 3.2 能力检查与切换。
 - [refresh.go](refresh.go) / [refresh_mode.go](refresh_mode.go)：按实例刷新率同步 Android 最低和最高刷新率，高刷时关闭内容帧率匹配。
