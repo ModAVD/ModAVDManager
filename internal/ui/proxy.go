@@ -538,9 +538,7 @@ func (s *server) handleProxyPackages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.persistProxyPackagesAsync(i, pkgs)
-	writeJSON(w, http.StatusOK, struct {
-		Packages []appPackage `json:"packages"`
-	}{pkgs})
+	writeJSON(w, http.StatusOK, packageList{Packages: pkgs})
 }
 
 // parsePackages reads packagesCmd's output ("package:<name> uid:<uid>" lines). false when the shell did not get to the
