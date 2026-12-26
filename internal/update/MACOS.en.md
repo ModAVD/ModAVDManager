@@ -6,6 +6,8 @@
 
 The native Darwin/ARM64 build uses `modavd-macos-update-v1`, independent of the Windows/AUTO-MAS transaction format. Only `update prepare` or `update install` can pick a local update package, and both `--package ZIP` and `--sha256 HEX` must be given. Get the SHA256 digest from a trusted, independent source. Installing a staged package and recovering an interrupted transaction need neither the network nor any saved credentials.
 
+The updater copies local ZIPs to a temporary file. It checks the SHA256 digest of that copy, the completed `.part` file or the cached archive, then extracts from the same open file. Even after renaming a completed download, it never reopens the ZIP by path. This keeps a different file at the same path from being read, but cannot prevent writes to the open file itself.
+
 The ZIP root must contain `modavd-update-manifest.json` directly, with no extra directory around it. This transport manifest is not installed into the target directory. Its JSON object has these fields:
 
 ```json

@@ -6,6 +6,8 @@
 
 原生 Darwin/ARM64 构建使用 `modavd-macos-update-v1`，与 Windows/AUTO-MAS 的事务格式相互独立。只有 `update prepare` 或 `update install` 可以选择本地更新包，而且必须同时指定 `--package ZIP` 和 `--sha256 HEX`。SHA256 摘要须从可信的独立渠道取得。安装已暂存的更新包、恢复中断的事务，都不需要联网或读取已保存的凭据。
 
+本地 ZIP 先复制到临时文件。无论使用这份副本、下载完成的 `.part` 文件还是已缓存的归档，管理器都用同一个文件句柄核对 SHA256 和解压。下载文件改名后也不会按路径重新打开。这能避免读到后来放在同一路径的另一个文件，无法阻止对已打开文件的原地写入。
+
 ZIP 根目录须直接包含 `modavd-update-manifest.json`，不得在外面再包一层目录。这份传输清单不会安装到目标目录。其 JSON 对象包含以下字段：
 
 ```json

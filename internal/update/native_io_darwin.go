@@ -4,6 +4,7 @@ package update
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -106,7 +107,7 @@ func nativeReadFile(p string, limit int64) ([]byte, error) {
 	return b, nil
 }
 
-func nativeCopyFile(src, dst string, check func() error) (err error) {
+func nativeCopyFile(src string, out *os.File, check func() error) error {
 	f, err := nativeOpenRegular(src)
 	if err != nil {
 		return err
@@ -116,21 +117,63 @@ func nativeCopyFile(src, dst string, check func() error) (err error) {
 	if err != nil || info.Size() > maxUnpackedBytes {
 		return packageError("本地更新归档太大或不可读")
 	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_TRUNC, 0o600)
+	n, err := nativeCopy(out, io.LimitReader(f, info.Size()+1), check)
 	if err != nil {
 		return err
 	}
-	n, err := nativeCopy(out, io.LimitReader(f, info.Size()+1), check)
-	if err == nil && n != info.Size() {
-		err = packageError("本地更新归档在复制时改变了大小")
+	if n != info.Size() {
+		return packageError("本地更新归档在复制时改变了大小")
 	}
-	if err == nil {
-		err = out.Sync()
+	return out.Sync()
+}
+
+// A verified byte range and the open file that backs it through extraction.
+type nativeArchive struct {
+	*io.SectionReader
+	file *os.File
+}
+
+// A nil reader with no error means a digest mismatch (discard or redownload).
+func checkedNativeArchive(ctx context.Context, f *os.File, want string) (*nativeArchive, error) {
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
 	}
-	if cerr := out.Close(); err == nil {
-		err = cerr
+	if st.Size() > maxUnpackedBytes {
+		return nil, packageError("本地更新归档太大或不可读")
 	}
-	return err
+	data := io.NewSectionReader(f, 0, st.Size())
+	h := sha256.New()
+	n, err := nativeCopy(h, data, func() error {
+		if err := ctx.Err(); err != nil {
+			return errs.Wrap(errs.Canceled, err, "更新已取消")
+		}
+		return nil
+	})
+	if err != nil || n != data.Size() || hex.EncodeToString(h.Sum(nil)) != want {
+		return nil, err
+	}
+	return &nativeArchive{data, f}, nil
+}
+
+func (u *Updater) downloadNativeArchive(ctx context.Context, r *release) (*nativeArchive, error) {
+	var archive *nativeArchive
+	_, err := u.downloadChecked(ctx, r, func(p string) (bool, error) {
+		f, err := nativeOpenRegular(p)
+		if err != nil {
+			return false, err
+		}
+		archive, err = checkedNativeArchive(ctx, f, r.sha256)
+		if archive == nil {
+			f.Close()
+		}
+		return archive != nil, err
+	})
+	if err != nil && archive != nil {
+		archive.file.Close() // Publishing the verified part failed.
+		return nil, err
+	}
+	return archive, err
 }
 
 func nativeExtractEntry(e zipEntry, dst string, check func() error) (err error) {

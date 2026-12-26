@@ -219,12 +219,11 @@ func readNativeManifest(p string) (*nativeManifest, error) {
 	return &m, nil
 }
 
-func extractNativePackage(archive, dst, topDir string, check func() error) (*nativeManifest, error) {
-	zr, closer, err := openZip(archive)
+func extractNativePackage(archive *nativeArchive, dst, topDir string, check func() error) (*nativeManifest, error) {
+	zr, err := zip.NewReader(archive, archive.Size())
 	if err != nil {
-		return nil, err
+		return nil, packageError("下载的包不是有效的 zip: %v", err)
 	}
-	defer closer.Close()
 	if len(zr.File) > maxEntries {
 		return nil, packageError("更新包条目太多")
 	}

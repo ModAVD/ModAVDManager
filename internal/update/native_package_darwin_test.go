@@ -4,6 +4,9 @@ package update
 
 import (
 	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +18,7 @@ import (
 
 	"modavd/internal/buildinfo"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/root"
 )
 
@@ -80,8 +84,108 @@ func TestMacManagerZIPIsNotADistribution(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := extractNativePackage(archive, filepath.Join(t.TempDir(), "payload"), "", func() error { return nil }); errs.CodeOf(err) != errs.UpdateRejected || !strings.Contains(err.Error(), "缺少 macOS 更新清单") {
+	local, err := os.CreateTemp(t.TempDir(), "local-*.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	if err := nativeCopyFile(archive, local, nil); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad, err := checkedNativeArchive(t.Context(), local, hashBytes(nil)); err != nil || bad != nil {
+		t.Fatalf("wrong digest accepted: %v", err)
+	}
+	checked, err := checkedNativeArchive(t.Context(), local, hashBytes(content))
+	if err != nil || checked == nil || checked.file != local {
+		t.Fatalf("local copy was not retained: %v", err)
+	}
+	if _, err := extractNativePackage(checked, filepath.Join(t.TempDir(), "payload"), "", func() error { return nil }); errs.CodeOf(err) != errs.UpdateRejected || !strings.Contains(err.Error(), "缺少 macOS 更新清单") {
 		t.Fatalf("manager-only ZIP not rejected for its missing distribution manifest: %v", err)
+	}
+}
+
+func TestMacNativeDownloadArchive(t *testing.T) {
+	u := New(&root.Root{Dir: t.TempDir()}, nil, Options{})
+	if free, err := host.DiskFree(u.Root.Dir); err != nil {
+		t.Fatal(err)
+	} else if free < nativeMinFreeBytes {
+		t.Skipf("native downloads require %d free bytes, have %d", nativeMinFreeBytes, free)
+	}
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	add := func(name string, content []byte) {
+		t.Helper()
+		header := &zip.FileHeader{Name: name}
+		header.SetMode(0644)
+		entry, err := z.CreateHeader(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := nativeManifest{
+		Schema: 1, Format: nativeFormat, Version: "v1.0.0", Build: root.EmuBuild{Major: 1},
+		Platform: root.CurrentPlatform().PackageSuffix,
+		Units:    []string{"sdk/emulator", "ModAVD.app", "tools", manifestName},
+		Files:    map[string]nativeFile{},
+	}
+	for _, p := range []string{"sdk/emulator/emulator", "ModAVD.app/Contents/Info.plist", "tools/modavd", manifestName} {
+		add(p, []byte(p))
+		m.Files[p] = nativeFile{Type: "file", Mode: 0644, Size: int64(len(p)), SHA256: digestBytes([]byte(p))}
+	}
+	manifest, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(nativeManifestName, manifest)
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write(buf.Bytes())
+	}))
+	defer srv.Close()
+	r := &release{source: SourceGitHub, assetName: "test.zip", url: srv.URL, size: int64(buf.Len()), sha256: hashBytes(buf.Bytes())}
+	// A same-size cache with the wrong digest must be discarded first.
+	if err := os.MkdirAll(u.l.download(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(u.l.downloadAt(r.assetName), make([]byte, buf.Len()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{".part", ""} {
+		a, err := u.downloadNativeArchive(t.Context(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.file.Name() != u.l.downloadAt(r.assetName)+suffix {
+			t.Error("expected the verified download or cache handle")
+		}
+		// The first file has already been renamed from .part. Its open handle
+		// must work without reopening that now absent name.
+		dst := filepath.Join(t.TempDir(), "payload")
+		_, err = extractNativePackage(a, dst, "", func() error { return nil })
+		a.file.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(filepath.Join(dst, "tools", "modavd")); err != nil || string(b) != "tools/modavd" {
+			t.Fatalf("extracted %q: %v", b, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if a, err := u.downloadNativeArchive(ctx, r); a != nil || errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("expected canceled verification: %v", err)
+	}
+	if _, err := os.Stat(u.l.downloadAt(r.assetName)); err != nil {
+		t.Fatal(err)
 	}
 }
 
