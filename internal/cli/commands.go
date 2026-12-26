@@ -235,13 +235,11 @@ func init() {
 	createMemory, createCPU, createFPS, createNoBridge := optMemory, optCPU, optFPS, optNoBridge
 	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--data-encryption none] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
 	componentsArgs := "[status]"
-	if _, ok := engine.For(engine.Next); ok {
+	nextSpec, nextOK := engine.For(engine.Next)
+	if nextOK {
 		// The new engine runs on this host: its option is part of the help (the
 		// preview mechanism only hides engines still marked PreviewOnly).
 		createArgs = strings.Replace(createArgs, "[--no-bridge]", "[--engine next]", 1)
-		if root.CurrentPlatform().Windows() {
-			createArgs = strings.Replace(createArgs, "[--title T]", "[--title T] [--storage-dir DIR]", 1)
-		}
 		createEngineDetails = "新建只支持 Android 17 新引擎；不指定 --engine 时就是它。已有的 Android 14 实例照常能用，但不能再新建。"
 		createDefaults = "不给的选项用默认值：内存 6 GB、6 核、数据盘自动扩盘、60 帧、1080p（1920×1080 / DPI 280）。"
 		createSetup = "做完开机设置、宿主输入法和首次初始化，"
@@ -271,7 +269,8 @@ func init() {
 		createFlags = append(createFlags, createNoBridge, optKeepStock)
 	}
 	cloneArgs, cloneFlags := "<i> [--title T]", []flagSpec{optTitle}
-	if root.CurrentPlatform().Windows() {
+	if nextOK && nextSpec.Features.StorageDir {
+		createArgs = strings.Replace(createArgs, "[--title T]", "[--title T] [--storage-dir DIR]", 1)
 		flag := flagSpec{"storage-dir", kindString, "DIR", "实例存放目录，填写整包外已有本地文件夹的绝对路径，每台实例使用单独的子目录"}
 		createFlags = append(createFlags, flag)
 		cloneArgs += " [--storage-dir DIR]"

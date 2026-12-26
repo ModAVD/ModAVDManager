@@ -123,7 +123,7 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		unlock()
 		return nil, err
 	}
-	if err := avd.Delete(m.Root, i); err != nil {
+	if err := avd.Delete(m.Root, i, m.Root.RemoveStorage); err != nil {
 		unlock()
 		return nil, err
 	}

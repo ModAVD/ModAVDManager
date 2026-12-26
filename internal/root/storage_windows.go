@@ -1,3 +1,5 @@
+//go:build windows && amd64
+
 package root
 
 import (
@@ -9,6 +11,8 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+const hasStorageIdentity = true
 
 func fixedVolume(path string) bool {
 	drive, err := windows.UTF16PtrFromString(filepath.VolumeName(path) + `\`)

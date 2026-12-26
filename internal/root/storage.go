@@ -40,7 +40,7 @@ func (r *Root) StorageParent(parent string) (string, error) {
 	bad := func() (string, error) {
 		return "", errs.New(errs.InvalidArgument, "实例存放目录须为整包外已存在的本地文件夹，不能使用链接或其他实例目录")
 	}
-	if !CurrentPlatform().Windows() || !filepath.IsAbs(parent) || len(filepath.VolumeName(parent)) != 2 ||
+	if !filepath.IsAbs(parent) || len(filepath.VolumeName(parent)) != 2 ||
 		strings.ContainsAny(parent[2:], ":\r\n\x00") {
 		return bad()
 	}
@@ -87,7 +87,7 @@ func (r *Root) ResolveDeleteDir(i int) (string, error) {
 
 func (r *Root) resolveStorage(i int, deleting *storageRecord) (string, error) {
 	normal := r.DefaultInstanceDir(i)
-	if !CurrentPlatform().Windows() {
+	if !hasStorageIdentity {
 		return normal, nil
 	}
 	bad := func() (string, error) {

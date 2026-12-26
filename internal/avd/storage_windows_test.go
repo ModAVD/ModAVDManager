@@ -10,8 +10,46 @@ import (
 	"modavd/internal/root"
 )
 
-func storageOptions(parent string) CreateOptions {
-	return CreateOptions{Engine: engine.Next, MemoryMB: 4096, CPU: 2, DataPartitionGB: 16, FPS: 60, StorageDir: parent}
+func storageOptions(r *root.Root, parent string) CreateOptions {
+	return CreateOptions{Engine: engine.Next, MemoryMB: 4096, CPU: 2, DataPartitionGB: 16, FPS: 60, StorageDir: parent,
+		RegisterStorage: func(i int, dir string) (func() error, error) {
+			return func() error { return r.RemoveStorage(i, dir) }, r.RegisterStorage(i, dir)
+		},
+	}
+}
+
+func TestExternalStorageCreateRollback(t *testing.T) {
+	r := nextRoot(t)
+	parent := t.TempDir()
+	opt := storageOptions(r, parent)
+	register := opt.RegisterStorage
+	opt.RegisterStorage = nil
+	if _, err := Create(r, 1, opt); !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("created without a registration handler: %v", err)
+	}
+	rolledBack := false
+	opt.RegisterStorage = func(i int, dir string) (func() error, error) {
+		undo, err := register(i, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Fail the first config write after ownership was recorded.
+		if err := os.Mkdir(filepath.Join(dir, "config.ini"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		return func() error {
+			rolledBack = true
+			return undo()
+		}, nil
+	}
+	if _, err := Create(r, 1, opt); err == nil || !rolledBack {
+		t.Fatalf("failed creation did not use its rollback: %v", err)
+	}
+	for _, path := range []string{filepath.Join(parent, "mas_1.avd"), r.StorageRecord(1), IniPath(r, 1)} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("leftover registration or data: %s (%v)", path, err)
+		}
+	}
 }
 
 func TestExternalStorageLifecycle(t *testing.T) {
@@ -22,7 +60,7 @@ func TestExternalStorageLifecycle(t *testing.T) {
 	}
 	sibling := filepath.Join(parent, "keep.txt")
 	writeFile(t, sibling, []byte("keep"))
-	in, err := Create(r, 1, storageOptions(parent))
+	in, err := Create(r, 1, storageOptions(r, parent))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,14 +75,17 @@ func TestExternalStorageLifecycle(t *testing.T) {
 	if moved, err := RepairMovedRegistration(r, 1); err != nil || moved {
 		t.Fatalf("unexpected repair: %v %v", moved, err)
 	}
-	if _, err := Create(r, 1, storageOptions("")); err == nil {
+	if _, err := Create(r, 1, storageOptions(r, "")); err == nil {
 		t.Fatal("reused occupied slot")
 	}
-	second, err := Create(r, 2, storageOptions(parent))
+	second, err := Create(r, 2, storageOptions(r, parent))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Delete(r, 1); err != nil {
+	if err := Delete(r, 1, nil); !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("removed external files without a cleanup handler: %v", err)
+	}
+	if err := Delete(r, 1, r.RemoveStorage); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{dir, IniPath(r, 1), r.StorageRecord(1)} {
@@ -57,7 +98,7 @@ func TestExternalStorageLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := Create(r, 1, storageOptions("")); err != nil {
+	if _, err := Create(r, 1, storageOptions(r, "")); err != nil {
 		t.Fatal(err)
 	}
 	if Dir(r, 1) != r.DefaultInstanceDir(1) {
@@ -68,7 +109,7 @@ func TestExternalStorageLifecycle(t *testing.T) {
 func TestExternalStorageOfflineAndReplaced(t *testing.T) {
 	r := nextRoot(t)
 	parent := t.TempDir()
-	in, err := Create(r, 1, storageOptions(parent))
+	in, err := Create(r, 1, storageOptions(r, parent))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,10 +126,10 @@ func TestExternalStorageOfflineAndReplaced(t *testing.T) {
 		if err != nil || len(list) != 1 || !list[0].StorageUnavailable {
 			t.Fatalf("lost reserved slot: %+v %v", list, err)
 		}
-		if _, err := Create(r, 1, storageOptions("")); err == nil {
+		if _, err := Create(r, 1, storageOptions(r, "")); err == nil {
 			t.Fatal("reused offline slot")
 		}
-		if err := Delete(r, 1); err == nil {
+		if err := Delete(r, 1, r.RemoveStorage); err == nil {
 			t.Fatal("deleted unverified directory")
 		}
 		if _, err := os.Stat(IniPath(r, 1)); err != nil {
@@ -129,14 +170,14 @@ func TestExternalStorageOfflineAndReplaced(t *testing.T) {
 	if _, err := RepairMovedRegistration(r, 1); err == nil {
 		t.Fatal("accepted redirected INI")
 	}
-	if err := Delete(r, 1); err == nil {
+	if err := Delete(r, 1, r.RemoveStorage); err == nil {
 		t.Fatal("deleted with conflicting registration")
 	}
 }
 
 func TestExternalStorageLostRecord(t *testing.T) {
 	r := nextRoot(t)
-	in, err := Create(r, 1, storageOptions(t.TempDir()))
+	in, err := Create(r, 1, storageOptions(r, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +192,7 @@ func TestExternalStorageLostRecord(t *testing.T) {
 	if _, err := Get(r, 1); err == nil {
 		t.Fatal("lost record allowed a local fallback")
 	}
-	if err := Delete(r, 1); err == nil {
+	if err := Delete(r, 1, r.RemoveStorage); err == nil {
 		t.Fatal("deleted with missing record")
 	}
 	for _, dir := range []string{local, in.Dir} {
@@ -170,7 +211,7 @@ func TestExternalStorageRefusesUnsafeParent(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(existing, "keep"), []byte("data"))
 	for _, p := range []string{"relative", r.Dir, r.SDK(), existing, parent, filepath.Join(parent, "missing"), `\\server\share`, parent + "\npath=x"} {
-		if _, err := Create(r, 1, storageOptions(p)); err == nil {
+		if _, err := Create(r, 1, storageOptions(r, p)); err == nil {
 			t.Errorf("accepted %q", p)
 		}
 	}

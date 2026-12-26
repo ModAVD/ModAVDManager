@@ -245,7 +245,7 @@ func goRun(r *root.Root, op refOp) (any, error) {
 	case "apply_display":
 		return ApplyDisplay(r, op["index"].(int))
 	case "delete":
-		return nil, Delete(r, op["index"].(int))
+		return nil, Delete(r, op["index"].(int), nil)
 	case "list":
 		list, err := List(r)
 		if err != nil {
@@ -1391,7 +1391,7 @@ func TestDelete(t *testing.T) {
 		}
 	}
 	writeFile(t, filepath.Join(Dir(r, 0), "data", "big.img"), []byte("disk"))
-	if err := Delete(r, 0); err != nil {
+	if err := Delete(r, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(Dir(r, 0)); !os.IsNotExist(err) {
@@ -1403,17 +1403,17 @@ func TestDelete(t *testing.T) {
 	if r.MetadataLoose().Obj().Get("instances").Obj().Has("0") || !r.MetadataLoose().Obj().Get("instances").Obj().Has("1") {
 		t.Fatal("metadata")
 	}
-	if err := Delete(r, 0); err != nil {
+	if err := Delete(r, 0, nil); err != nil {
 		t.Fatalf("second delete: %v", err)
 	}
 	_, err := Get(r, 0)
 	wantCode(t, err, errs.NotFound)
-	wantCode(t, Delete(r, -1), errs.InvalidArgument)
+	wantCode(t, Delete(r, -1, nil), errs.InvalidArgument)
 
 	// Unreadable metadata: nothing is deleted.
 	meta := readFile(t, r.MetadataPath())
 	writeFile(t, r.MetadataPath(), []byte(`{`))
-	wantCode(t, Delete(r, 1), errs.MetadataUnreadable)
+	wantCode(t, Delete(r, 1, nil), errs.MetadataUnreadable)
 	if _, err := os.Stat(ConfigPath(r, 1)); err != nil {
 		t.Fatal("deleted despite unreadable metadata")
 	}
@@ -1431,7 +1431,7 @@ func TestDelete(t *testing.T) {
 	if in, err := Get(r, 1); err != nil || in.Title != "far" {
 		t.Fatalf("junction instance: %v", err)
 	}
-	err = Delete(r, 1)
+	err = Delete(r, 1, nil)
 	wantCode(t, err, errs.Unsupported)
 	if _, err := os.Stat(filepath.Join(target, "config.ini")); err != nil {
 		t.Fatal("junction target touched")

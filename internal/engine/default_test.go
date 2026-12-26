@@ -33,6 +33,9 @@ func TestHostRuntimeMatrix(t *testing.T) {
 				p = root.DarwinPlatform()
 			}
 			spec, ok := specFor(p, tc.kind)
+			if spec.Features.StorageDir != (tc.os == "win" && tc.kind == Next) {
+				t.Errorf("unexpected external storage capability: %+v", spec.Features)
+			}
 			if ok != tc.enabled || spec.Runtime != tc.want {
 				t.Fatalf("runtime %+v, enabled %t", spec.Runtime, ok)
 			}

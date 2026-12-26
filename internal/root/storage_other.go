@@ -1,8 +1,10 @@
-//go:build !windows
+//go:build !windows || !amd64
 
 package root
 
 import "io/fs"
+
+const hasStorageIdentity = false
 
 func fixedVolume(string) bool                { return false }
 func storageLink(fs.FileInfo) bool           { return false }

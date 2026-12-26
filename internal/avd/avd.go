@@ -1080,6 +1080,9 @@ func requireNextParts(r *root.Root, spec engine.Spec) error {
 
 type CreateOptions struct {
 	StorageDir string
+	// RegisterStorage binds a freshly created external directory and returns
+	// its rollback. The manager supplies it only for external storage.
+	RegisterStorage func(index int, dir string) (rollback func() error, err error)
 	// Engine is the instance's engine: "" (or Classic) is the classic engine,
 	// Next the new one. It is fixed for the instance's life.
 	Engine          engine.Kind
@@ -1230,8 +1233,11 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 	}
 	external := opt.StorageDir != ""
 	if external {
-		if spec.Kind != engine.Next {
+		if !spec.Features.StorageDir {
 			return nil, errs.New(errs.Unsupported, "只有 Windows 新引擎支持选择实例存放目录")
+		}
+		if opt.RegisterStorage == nil {
+			return nil, fs.ErrInvalid
 		}
 		parent, err := r.StorageParent(opt.StorageDir)
 		if err != nil {
@@ -1274,15 +1280,17 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		}
 		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", dir, err))
 	}
+	var undoStorage func() error
 	if external {
-		if err := r.RegisterStorage(i, dir); err != nil {
+		undoStorage, err = opt.RegisterStorage(i, dir)
+		if err != nil {
 			os.Remove(dir)
 			return nil, err
 		}
 	}
 	rollback := func(cause error) error {
 		if external {
-			if left := r.RemoveStorage(i, dir); left != nil {
+			if left := undoStorage(); left != nil {
 				return errors.Join(cause, left)
 			}
 		} else {
@@ -1951,8 +1959,9 @@ func writeInstanceConfig(r *root.Root, i int, changes [][2]string) error {
 // mas-avd.json must be readable first (it is never overwritten when it is not, so instances.<i> could not go). An
 // instance directory that is a link or junction is refused, as Python's shutil.rmtree refuses it: deleting through it
 // would wipe data stored elsewhere. Runs under the instance's root.LockInstanceConfig, whose file goes too once the
-// delete succeeded.
-func Delete(r *root.Root, i int) error {
+// delete succeeded. Only the manager can supply the external directory
+// cleanup, which also removes the registration under the same lock.
+func Delete(r *root.Root, i int, removeStorage func(int, string) error) error {
 	if i < 0 {
 		return errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
 	}
@@ -1967,7 +1976,7 @@ func Delete(r *root.Root, i int) error {
 		// no avd directory: only instances.<i> can be left
 		return r.RemoveInstanceMeta(i)
 	}
-	err = deleteInstanceFiles(r, i)
+	err = deleteInstanceFiles(r, i, removeStorage)
 	l.Unlock()
 	// On Linux unlinking a lock under a waiting writer creates two independent flocks.
 	if err == nil && !root.CurrentPlatform().Linux() {
@@ -1991,7 +2000,7 @@ func RemoveTree(dir string) error {
 	}
 }
 
-func deleteInstanceFiles(r *root.Root, i int) error {
+func deleteInstanceFiles(r *root.Root, i int, removeStorage func(int, string) error) error {
 	dir, err := r.ResolveDeleteDir(i)
 	if err != nil {
 		return err
@@ -2002,22 +2011,26 @@ func deleteInstanceFiles(r *root.Root, i int) error {
 		} else if e != nil && !errors.Is(e, fs.ErrNotExist) {
 			return e
 		}
-		if err := r.RemoveStorage(i, dir); err != nil {
+		if removeStorage == nil {
+			return fs.ErrInvalid
+		}
+		if err := removeStorage(i, dir); err != nil {
 			return err
 		}
-		return r.RemoveInstanceMeta(i)
-	} else if fi, err := os.Lstat(dir); err == nil {
-		if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-			return errs.Newf(errs.Unsupported, "实例目录 %s 是链接，不能跟着它删除", dir).
-				WithAdvice("请手动删除这个链接和它指向的数据")
+	} else {
+		if fi, err := os.Lstat(dir); err == nil {
+			if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+				return errs.Newf(errs.Unsupported, "实例目录 %s 是链接，不能跟着它删除", dir).
+					WithAdvice("请手动删除这个链接和它指向的数据")
+			}
+			if err := RemoveTree(dir); err != nil {
+				return errs.Wrap(errs.Internal, err, fmt.Sprintf("删除 %s 失败：%v", dir, err)).
+					WithAdvice("可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试")
+			}
 		}
-		if err := RemoveTree(dir); err != nil {
-			return errs.Wrap(errs.Internal, err, fmt.Sprintf("删除 %s 失败：%v", dir, err)).
-				WithAdvice("可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试")
+		if err := os.Remove(IniPath(r, i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errs.Wrap(errs.Internal, err, fmt.Sprintf("删除 %s 失败：%v", IniPath(r, i), err))
 		}
-	}
-	if err := os.Remove(IniPath(r, i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return errs.Wrap(errs.Internal, err, fmt.Sprintf("删除 %s 失败：%v", IniPath(r, i), err))
 	}
 	return r.RemoveInstanceMeta(i)
 }

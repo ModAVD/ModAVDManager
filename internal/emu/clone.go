@@ -180,7 +180,7 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	}
 	parent := m.Root.AvdHome()
 	if req.StorageDir != "" {
-		if kind != engine.Next {
+		if !spec.Features.StorageDir {
 			return nil, errs.New(errs.Unsupported, "只有 Windows 新引擎支持选择实例存放目录")
 		}
 		parent, err = m.Root.StorageParent(req.StorageDir)
@@ -227,8 +227,10 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 		}
 		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建不了目录 %s：%v", dstDir, err))
 	}
+	var undoStorage func() error
 	if req.StorageDir != "" {
-		if err := m.Root.RegisterStorage(dst, dstDir); err != nil {
+		undoStorage, err = m.registerStorage(dst, dstDir)
+		if err != nil {
 			os.Remove(dstDir)
 			lock.Unlock()
 			return nil, err
@@ -237,8 +239,8 @@ func (m *Manager) Clone(ctx context.Context, src int, req CloneRequest) (*CloneR
 	// What is left when a file stays open is not listed and its index is skipped; only Delete clears it.
 	rollback := func() error {
 		var left error
-		if req.StorageDir != "" {
-			left = m.Root.RemoveStorage(dst, dstDir)
+		if undoStorage != nil {
+			left = undoStorage()
 		} else {
 			left = avd.RemoveTree(dstDir)
 		}

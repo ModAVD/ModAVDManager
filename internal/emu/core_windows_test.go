@@ -5702,7 +5702,7 @@ func TestCreateFailureExistingAndMissing(t *testing.T) {
 			t.Fatalf("existing instance changed: %v", err)
 		}
 	}
-	if err := avd.Delete(m.Root, i); err != nil {
+	if err := avd.Delete(m.Root, i, nil); err != nil {
 		t.Fatal(err)
 	}
 	// Incomplete files still occupy the index; a lossy NotFound cannot prove whether the rest are missing or unreadable.
@@ -5860,7 +5860,7 @@ func TestCreateFileObservationUnknown(t *testing.T) {
 	if queries != 1 || errs.CodeOf(observed) != original.Code || errs.As(observed).Message != original.Message || errs.As(observed).Advice != original.Advice || original.Details != nil {
 		t.Fatalf("observation changed the original error: %v, queries %d", observed, queries)
 	}
-	if err := avd.Delete(m.Root, i); err != nil {
+	if err := avd.Delete(m.Root, i, nil); err != nil {
 		t.Fatal(err)
 	}
 	wantErrorDetails(t, m.withCreateErrorState(i, original, false), map[string]string{errs.InstanceExists: "false", errs.InstanceStatus: "not_found", errs.QemuRunning: "false"})
