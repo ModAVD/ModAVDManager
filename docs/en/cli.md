@@ -269,7 +269,7 @@ Commands return UTF-8 JSON. `save`, native `import` and `replace` read JSON from
 | --- | --- | --- |
 | `disk info` | `modavd disk <i> info` | Shows logical size and host usage. Runs read-only qcow2 inspection for allocated and reclaimable estimates only when stopped and locked; never repairs images. |
 | `disk trim` | `modavd disk <i> trim` | Issues `FITRIM` on a running instance. **Success only means the request returned**, not that guest maintenance finished. Exits `4` if unsupported by emulator. |
-| `disk compact` | `modavd disk <i> compact` | Compacts a stopped, snapshot-free data disk. Skips rewriting when savings are too small; verifies before atomic swap. Supports Windows NTFS/ReFS. See [internal/emu/COMPACT.md](../../internal/emu/COMPACT.md). |
+| `disk compact` | `modavd disk <i> compact` | Compacts a stopped, snapshot-free data disk. Skips rewriting when savings are too small; verifies before atomic swap. Supports Windows NTFS/ReFS. See [docs/protocols/COMPACT.md](../protocols/COMPACT.md). |
 | `disk reclaim` | `modavd disk <i> reclaim [--yes]` | Trims and compacts in one step. Stopped instances boot headless, trim, compact and stay off. Running instances require `--yes` to shut down and restart in their original mode. Without root, only compaction runs. |
 
 ## Checks and diagnostics

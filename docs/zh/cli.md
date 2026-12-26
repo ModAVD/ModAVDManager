@@ -269,7 +269,7 @@ modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation
 | --- | --- | --- |
 | `disk info` | `modavd disk <i> info` | 查看逻辑大小与宿主占用。仅在关机且持有启动锁时运行只读 qcow2 检查，附带已分配与预计可回收空间；不修复镜像。 |
 | `disk trim` | `modavd disk <i> trim` | 在线触发一次 `FITRIM`。**成功仅表示请求已返回，不等待或确认客体完成回收**；旧模拟器不支持时返回退出码 `4`。 |
-| `disk compact` | `modavd disk <i> compact` | 整理已关机、无快照实例的数据盘。收益不足时跳过重写；校验通过后原子替换，原盘在替换成功前不动。支持 Windows NTFS/ReFS。契约见 [internal/emu/COMPACT.md](../../internal/emu/COMPACT.md)。 |
+| `disk compact` | `modavd disk <i> compact` | 整理已关机、无快照实例的数据盘。收益不足时跳过重写；校验通过后原子替换，原盘在替换成功前不动。支持 Windows NTFS/ReFS。契约见 [docs/protocols/COMPACT.md](../protocols/COMPACT.md)。 |
 | `disk reclaim` | `modavd disk <i> reclaim [--yes]` | 一键回收并整理。关机实例会先无头开机、回收、关机整理后保持关机；在线实例须加 `--yes` 允许关机并在完成后按原模式恢复。无 root 时仅执行整理。 |
 
 ## 检查与诊断
