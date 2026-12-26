@@ -159,9 +159,10 @@ type rangeEntry struct {
 
 // rangePlan is what to fetch and what to copy from the root.
 type rangePlan struct {
-	remote *remoteZip
-	fetch  []rangeEntry
-	copy   []zipEntry
+	hasQemuManifest bool
+	remote          *remoteZip
+	fetch           []rangeEntry
+	copy            []zipEntry
 }
 
 func (p *rangePlan) fetchBytes() int64 {
@@ -264,7 +265,8 @@ func (u *Updater) planRange(ctx context.Context, r *release) (*rangePlan, error)
 		// the package itself is bad: the full download gets the same answer and reports it
 		return nil, unavailable("%s", errs.As(err).Message)
 	}
-	plan := &rangePlan{remote: remote}
+	_, hasQemuManifest := entries[qemuImageManifest]
+	plan := &rangePlan{remote: remote, hasQemuManifest: hasQemuManifest}
 	for _, e := range sortedEntries(entries) {
 		if ctx.Err() != nil {
 			return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
@@ -368,7 +370,7 @@ func (u *Updater) stageByRange(ctx context.Context, r *release) (int, string, er
 		if ctx.Err() != nil {
 			return 0, "", errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
 		}
-		if err := copyFile(u.l.at(e.rel), u.l.pkgAt(e.rel)); err != nil {
+		if err := u.l.copyPackageFile(e.rel, plan.hasQemuManifest); err != nil {
 			return 0, "", err
 		}
 		if k%200 == 0 || k == len(plan.copy)-1 {

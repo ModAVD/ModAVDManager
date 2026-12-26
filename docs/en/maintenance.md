@@ -29,6 +29,8 @@ modavd update recover   # finish or roll back an interrupted swap (also runs bef
 - `install` stops any `modavd mcp` server running on this root automatically (the next AI call starts the new version). If another program holds files open, nothing is modified (exit code `5`) and the staged package stays ready for retry.
 - In the manager (**Settings → Update**), once preparation completes, new instance operations are refused. Running instances are shut down cleanly, and installation is handed off to `tools\modavd.exe update install --after-pid … --reopen …` as the manager exits. The manager reopens afterward whether installation succeeded or failed (log: `logs\modavd-update.log`; one-time result stored in `.update\manager-results\<ID>.json`).
 
+On Windows, when a package includes `qemu-img.exe.manifest`, the manager ensures that the disk tool reloads this manifest after a delta update.
+
 ### Sources and credentials
 
 - **Checking**: Asks MirrorChyan (without the CDK) and GitHub at once, whichever source is chosen. MirrorChyan's answer counts; GitHub's is used when that fails or has no package for this platform. A higher version on GitHub is reported in `github_newer` and `notices`. `--source github` asks only GitHub. Downloads still use the chosen source.

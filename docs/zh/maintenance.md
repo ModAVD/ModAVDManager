@@ -29,6 +29,8 @@ modavd update recover   # 补完或回退上次中断的更新（其他步骤开
 - `install` 会自动关闭本根目录正在运行的 `modavd mcp` 服务（AI 助手下次调用时将启用新版）。若有其他程序占用文件，则不作任何修改（退出码 `5`），并保留暂存包供下次重试。
 - 管理器「设置 → 更新」会在准备完成后阻止新的实例操作，待任务空闲且安全关机后，将安装任务交接给 `tools\modavd.exe update install --after-pid … --reopen …` 并退出；更新无论成功与否都会重新打开管理器（日志位于 `logs\modavd-update.log`，结果保存在 `.update\manager-results\<ID>.json` 仅提示一次）。
 
+在 Windows 上，如果新版整包带有 `qemu-img.exe.manifest`，管理器增量更新时也会让磁盘工具重新读取这份清单。
+
 ### 更新源与凭据
 
 - **查新版本**：不论选哪个更新源，都同时问 Mirror 酱（不带 CDK）和 GitHub，以 Mirror 酱为准；它查询失败或没有本平台的整包时，用 GitHub 的结果。GitHub 上的版本更高时，另外在 `github_newer` 和 `notices` 里说明。`--source github` 只查 GitHub。下载仍按所选的更新源。
