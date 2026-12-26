@@ -36,7 +36,8 @@ modavd update recover   # finish or roll back an interrupted swap (also runs bef
 - **MirrorChyan**: Requires a CDK and can deliver delta packages; falls back to GitHub on errors (noted in `notices`).
 - **Secret storage**:
   - **Windows**: CDK and GitHub token are encrypted with Windows DPAPI in `%LOCALAPPDATA%\ModAVD\update-settings.json`.
-  - **macOS**: Encrypted with AES-GCM in `~/Library/Application Support/ModAVD/update-settings.json`, with the wrapping key kept in the user's Keychain (fails if locked/unauthorized rather than storing plaintext).
+  - **macOS**: Encrypted with AES-GCM in `~/Library/Application Support/ModAVD/update-settings.json`, with the wrapping key kept in the user's Keychain. If the Keychain is locked or access is denied, saving new credentials fails and the original file stays intact.
+  - Switching the update source keeps the saved CDK and GitHub token even if they cannot be decrypted at the time. If the settings file is unreadable, malformed or contains unknown fields, the manager reports a save error and leaves the file intact.
 - **Per-run overrides**: `status`, `check`, `prepare` and `install` accept `--source github|mirrorchyan` and `--cdk-dpapi <base64>` (never saved, logged or returned; `""` disables any saved CDK for this run). `--automas-version <V>` enforces minimum AUTO-MAS compatibility.
 
 ### Progress output (`--json`)

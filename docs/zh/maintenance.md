@@ -36,7 +36,8 @@ modavd update recover   # 补完或回退上次中断的更新（其他步骤开
 - **Mirror 酱（MirrorChyan）**：需填写 CDK（支持增量包）；出错时自动回退 GitHub 并在 `notices` 中说明。
 - **凭据加密**：
   - **Windows**：CDK 与 GitHub Token 使用 Windows DPAPI 加密存于 `%LOCALAPPDATA%\ModAVD\update-settings.json`。
-  - **macOS**：使用 AES-GCM 加密存于 `~/Library/Application Support/ModAVD/update-settings.json`，包装密钥存于当前用户的 Keychain（钥匙串锁定或未授权时直接保存失败，不会降级为明文）。
+  - **macOS**：使用 AES-GCM 加密存于 `~/Library/Application Support/ModAVD/update-settings.json`，包装密钥存于当前用户的 Keychain。钥匙串锁定或未授权时，无法保存新凭据，原文件保持不变。
+  - 只切换更新源时，即使暂时无法解密，已保存的 CDK 和 GitHub token 也会保留。若设置文件无法读取、格式有误或含有当前版本不认识的字段，管理器会保留原文件并提示保存失败。
 - **调用方单次覆盖**：`status`、`check`、`prepare`、`install` 支持 `--source github|mirrorchyan` 和 `--cdk-dpapi <base64>`（仅覆盖本次，不保存、不写入日志或返回；传空串 `""` 表示本次禁用 CDK）；`--automas-version <V>` 可校验新版最低要求的 AUTO-MAS 版本。
 
 ### 进度输出（`--json`）
