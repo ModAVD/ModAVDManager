@@ -57,6 +57,13 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	var disable func() string
 	var sampled time.Time
+	var creating bool
+	disableBluetooth := func() adb.Result { return m.shell(ctx, i, "svc bluetooth disable", 0) }
+	var bluetooth *adb.Result
+	firstBootProgress := func() {
+		prog.needReady()
+		prog.emit("first_boot", fmt.Sprintf("实例 %d：新引擎首次开机，关蓝牙", i), progressFirstBoot)
+	}
 	needConsoleFallback := rooted
 	if !rooted {
 		var state string
@@ -152,13 +159,21 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 				disable, cancel = beginPackages()
 				defer cancel()
 				sampled = time.Now()
+				creating = m.creationAttempt().IsCreating(i)
 			}
 			if settings.NextWiFi != "off" {
 				trace.Run("wifi", func() { m.guestTune().SetupNextWiFi(ctx, i) })
 			}
 			// Mobile data remains available as a fallback even with Wi-Fi enabled.
 			if mode == setupLaunched || mode == setupNextRebooted {
-				trace.Run("data-alerts", func() { m.guestTune().SetupNextDataAlerts(ctx, i) })
+				alerts := func() { m.guestTune().SetupNextDataAlerts(ctx, i) }
+				// Only a create's first setup can run Bluetooth here.
+				if creating {
+					firstBootProgress()
+					bluetooth = emuboot.DisableBluetoothWithDataAlerts(trace, disableBluetooth, alerts)
+				} else {
+					trace.Run("data-alerts", alerts)
+				}
 			}
 		}
 	}
@@ -188,8 +203,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		m.afterBootNextChecks(ctx, inst, mode, orientation, rooted)
 		return m.afterBootNextHostIme(ctx, i, prog, r, needConsoleFallback)
 	}
-	prog.needReady()
-	prog.emit("first_boot", fmt.Sprintf("实例 %d：新引擎首次开机，关蓝牙", i), progressFirstBoot)
+	if bluetooth == nil {
+		firstBootProgress()
+	}
 	// A slow network or linker check can consume the whole list deadline.
 	// Discard a stale sample and start both normal budgets here instead.
 	if disable == nil || time.Since(sampled) > 2*nextPreinstalledPolicy.ListInterval {
@@ -199,9 +215,10 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	if err := emuboot.InitializeNext(m.Root, i, m.Log, trace, emuboot.NextInput{
 		Rooted: rooted, Launched: mode == setupLaunched, LinkerUnknown: linkerUnknown, LogPath: logPath,
+		BluetoothResult: bluetooth,
 	}, emuboot.NextInitialization{
 		ClassicInitialization: emuboot.ClassicInitialization{
-			Basic:               func() adb.Result { return m.shell(ctx, i, "svc bluetooth disable", 0) },
+			Basic:               disableBluetooth,
 			DisablePreinstalled: disable,
 			Launcher:            func() string { return m.guestHome().Install(ctx, i, inst.Engine, rooted) },
 			Renderer:            func(mode string) (string, bool, bool) { return m.guestTune().RendererState(ctx, inst, mode) },

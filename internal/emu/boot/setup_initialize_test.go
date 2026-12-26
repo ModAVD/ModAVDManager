@@ -1,17 +1,21 @@
 package boot
 
 import (
+	"context"
 	"errors"
-	"modavd/internal/adb"
-	"modavd/internal/emu/contract"
-	"modavd/internal/logx"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"modavd/internal/adb"
+	"modavd/internal/emu/contract"
+	"modavd/internal/emu/diag"
 	"modavd/internal/emu/guesthome"
+	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
@@ -180,6 +184,76 @@ func TestInitializeNextStopsBeforePublishingAndKeepsPreviousFailures(t *testing.
 		} else if err != nil || Initialized(r, index) ||
 			len(r.InstanceMeta(index).Get("initErrors").Items()) != 1 {
 			t.Fatalf("result lost failure: %v", err)
+		}
+	}
+}
+
+func TestBluetoothAndDataAlertsOverlap(t *testing.T) {
+	for _, btDuration := range []time.Duration{time.Second, 3 * time.Second} {
+		t.Run(btDuration.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started := time.Now()
+				trace := diag.NewBootTrace(started, "create", 1)
+				trace.EnterRound()
+				result := DisableBluetoothWithDataAlerts(trace, func() adb.Result {
+					time.Sleep(btDuration)
+					return adb.Result{Code: 1, Out: "bluetooth failed"}
+				}, func() { time.Sleep(2 * time.Second) })
+				if result.Code != 1 || result.Out != "bluetooth failed" || time.Since(started) != max(btDuration, 2*time.Second) {
+					t.Fatalf("result=%v took %v", result, time.Since(started))
+				}
+				for _, line := range []string{"phase=bluetooth-disable start", "phase=bluetooth-disable return status=error", "phase=data-alerts start", "phase=data-alerts return status=returned"} {
+					if strings.Count(trace.Text(), line) != 1 {
+						t.Fatalf("want exactly one %q in %q", line, trace.Text())
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestInitializeNextKeepsBluetoothFailure(t *testing.T) {
+	r := &root.Root{Dir: t.TempDir()}
+	input := NextInput{BluetoothResult: &adb.Result{Code: 1, Out: "unavailable"}}
+	for _, canceled := range []bool{true, false} {
+		checked := false
+		ops := NextInitialization{
+			ClassicInitialization: ClassicInitialization{
+				Basic: func() adb.Result { t.Fatal("repeated Bluetooth"); return adb.Result{} },
+				DisablePreinstalled: func() string {
+					if !checked || canceled {
+						t.Fatal("unexpected package change")
+					}
+					return ""
+				},
+				Renderer: func(string) (string, bool, bool) { return "", false, false },
+			},
+			Check: func() error {
+				checked = true
+				if canceled {
+					return context.Canceled
+				}
+				return nil
+			},
+			LauncherAvailable:  func() bool { return false },
+			GPUConfig:          func() string { return "auto" },
+			Orientation:        func() error { return nil },
+			Zone:               func() error { return nil },
+			RecordPreinstalled: func() { t.Fatal("marked setup complete") },
+		}
+		err := InitializeNext(r, 1, logx.Nop(), nil, input, ops)
+		if canceled {
+			if !errors.Is(err, context.Canceled) || r.InstanceMeta(1).Get("initialized") != nil {
+				t.Fatalf("canceled: %v", err)
+			}
+			continue
+		}
+		failures := r.InstanceMeta(1).Get("initErrors").Items()
+		if err != nil || Initialized(r, 1) || len(failures) != 1 {
+			t.Fatalf("err=%v failures=%v", err, failures)
+		}
+		if msg, _ := failures[0].Str(); msg != "关闭蓝牙: unavailable" {
+			t.Error(msg)
 		}
 	}
 }
