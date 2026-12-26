@@ -23,11 +23,15 @@
 | 运行时与控制 | `emu`、`adb`、`errs` | 开关机、状态机、调优、磁盘管理、错误码与退出码。版本与协议号在 `buildinfo`。 |
 | 平台抽象 | `host`、`uiwindow` | 进程、端口、文件锁、脱离进程树启动、加密等。各平台的实现在 `win`、`macos`、`linux`、`posix`；`uiwindow` 是 Wails 窗口子进程。 |
 | 客体补丁与脚本 | `guest`、`guestpatch` | 客体脚本（`internal/guest/scripts/*.sh` 须与 AUTO-MAS `res/avd/guest/` 同步）和客体库补丁。 |
-| 功能与扩展 | `instsettings`、`keymap`、`gamesource`、`phone` | `modavd.toml` 解析、按键方案、模拟器导入来源、手机访问。其他功能各有一个同名的包。 |
+| 功能与扩展 | `instsettings`、`keymap`、`gamesource`、`phone` | `modavd.toml` 解析、按键方案、模拟器导入来源、手机访问。 |
 | 网络与维护 | `download`、`components`、`update`、`report` | 分片/断点续传下载、Google 组件、整包更新与交接、配置摘要与问题包。 |
 | 接口 | `cli`、`mcp`、`ui`、`i18n` | CLI 调度、MCP 服务、HTTP API 与嵌入式前端（`internal/ui/web/`）、翻译表。 |
 
 其余的包用 `go doc ./internal/<包名>` 看包注释。
+
+有些功能分在两处：`internal/` 下的 `playstore`、`regional`、`appproxy`、`bosskey`、`diagnostics`、`kernelsu` 放这项功能自己的规则、数据和格式；在实例上检查和执行的部分在 `internal/emu/`，前三个同名，老板键在 `window`，诊断在 `diag`，KernelSU 在 `ksu`。`internal/appproxy` 还包含在实例里运行的代理守护进程（`cmd/modavd-proxyd` 调用它），`internal/emu/appproxy` 保存设置、把它推进实例、查询状态。
+
+`internal/tools/` 不是一个包，下面每个子目录是一个构建或测试用的小程序。`testutil` 是测试共用的辅助代码。
 
 维护 `internal/emu` 时，先查[功能包索引](../../internal/emu/README.md)和[根包入口](../../internal/emu/ROOT_FILES.md)。可独立验证的行为和测试放在对应功能包，Manager 负责实例、锁和跨包调用。新增或移动文件后按[目录维护流程](../../.AGENT/skills/maintain-emu-layout/SKILL.md)核对索引和依赖。
 
@@ -108,7 +112,13 @@ node --experimental-vm-modules --test scripts/test_*.mjs
 python -B -I -X utf8 scripts/privacy.py .
 ```
 
-改动包之间的引用时，按[引擎依赖检查](../../scripts/archcheck/README.md)跑 `archcheck`。CI 的完整步骤见 [ci.yml](../../.github/workflows/ci.yml)，PR 的 macOS 原生测试和三个平台的打包预演在 [release.yml](../../.github/workflows/release.yml)。只改 `*.md` 和 `changelog.d/` 的 PR 不跑 Go 和 Node 测试。
+改了 Go 代码还要跑 `archcheck`，CI 会跑，普通的 `go test ./...` 不包含它：
+
+```sh
+go test -count=1 -tags=archcheck ./scripts/archcheck -args "-targets=linux,windows,darwin-nocgo"
+```
+
+它查包之间的引用，也按次数核对平台判断等例外，见[引擎依赖检查](../../scripts/archcheck/README.md)。CI 的完整步骤见 [ci.yml](../../.github/workflows/ci.yml)，PR 的 macOS 原生测试和三个平台的打包预演在 [release.yml](../../.github/workflows/release.yml)。只改 `*.md` 和 `changelog.d/` 的 PR 不跑 Go 和 Node 测试，合并队列里会跑。所以改了 `internal/emu` 的 `README.md`、`ROOT_FILES.md`，先在本地跑 `go test ./scripts/archcheck -run TestEmuLayout`；改了 `internal/ui/API.md`、`API.en.md`，先跑 `go test ./internal/ui ./cmd/modavd-gui -run "TestAPIDoc|TestStateFileKeepsItsFormat"`。
 
 ### 升级 Wails 后核对
 
@@ -147,7 +157,7 @@ go test ./internal/i18n -run TestCatalog -update
 
 - **Issue 与 PR**：问题和建议统一提交至 [ModAVD Issues](https://github.com/ModAVD/ModAVD/issues)（选「管理器和命令行」）；本仓库仅接收 PR。改动前请先开 issue 讨论。
 - **变更日志片段**：用户可见改动须在同 PR 新增 `changelog.d/<名称>.<feat|fix|change|remove>.md`，两行格式（第一行中文，第二行英文）。
-- **双语文档同步**：`README.md` / `README.en.md` 以及 `docs/zh/` 与 `docs/en/` 下的同名文件须逐节对应，同 PR 同步更新。
+- **双语文档同步**：所有 `X.md` / `X.en.md` 以及 `docs/zh/` 与 `docs/en/` 下的同名文件须逐节对应，同 PR 同步更新。
 - **契约兼容**：`--json`、退出码与 MCP schema 为对外契约；可自由新增字段，若删改含义须同步递增 `internal/buildinfo` 的 `Protocol`。
 - **共享隐私脚本**：`scripts/privacy.py` 须与 ModAVD 主仓库逐字节一致（先在主仓库修改）；仅 `scripts/privacy-allowlist.json` 归属本仓库。
 - **署名与规范**：建议使用 GitHub noreply 邮箱提交；其余约定见 ModAVD 主仓库 [CONTRIBUTING.md](https://github.com/ModAVD/ModAVD/blob/main/CONTRIBUTING.md) 与文档站[开发：管理器和命令行](https://modavd.github.io/develop/manager)。

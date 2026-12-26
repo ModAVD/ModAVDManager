@@ -10,6 +10,7 @@ Run commands from the manager repository root. Inspect the working tree with `gi
 
 - **Page scripts**. For a change to the new instance card, run `git grep -n -F draft-card.js -- 'scripts/test_*.mjs'` and check how each test loads the module. `test_create_ui.mjs` imports the card directly, while `test_topbar_ui.mjs` stubs it. To test interactions with the card, run `node --experimental-vm-modules --test scripts/test_create_ui.mjs`.
 - **GUI or CLI text**. Run `go test ./internal/i18n -run '^TestCatalog$' -count=1`. Follow the [translation guide](../../../docs/i18n.md) to address missing or obsolete keys, check placeholders and page calls to `t()`, then rerun the test. Omit `-update` for read-only checks because it rewrites catalogs.
+- **Dependencies of Go code**. After changing Go code, run `go test -count=1 -tags=archcheck ./scripts/archcheck -args "-targets=linux,windows,darwin-nocgo"`; a plain `go test ./...` does not include it. If it fails, see [Engine dependency checks](../../../scripts/archcheck/README.en.md).
 - **Cross-platform Go code**. Set `GOOS` and `GOARCH` in a separate process for each cross-check so the environment stays clean for native tests. Report `go vet` results by target and list tests executed on the host separately.
 
 ## Report verification

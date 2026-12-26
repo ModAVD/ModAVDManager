@@ -23,11 +23,15 @@ This guide is for ModAVDManager contributors. For usage instructions, see the [d
 | Runtime & control | `emu`, `adb`, `errs` | Lifecycle, state machine, tuning, disk operations, error and exit codes. The version and protocol number are in `buildinfo`. |
 | Platform abstraction | `host`, `uiwindow` | Processes, ports, file locks, detached spawning, encryption. The platform implementations are in `win`, `macos`, `linux` and `posix`; `uiwindow` is the Wails window subprocess. |
 | Guest patches & scripts | `guest`, `guestpatch` | Guest scripts (`internal/guest/scripts/*.sh` kept in sync with AUTO-MAS `res/avd/guest/`) and guest library patches. |
-| Features & extensions | `instsettings`, `keymap`, `gamesource`, `phone` | `modavd.toml`, key mapping profiles, game import sources, phone access. Other features have a package of the same name. |
+| Features & extensions | `instsettings`, `keymap`, `gamesource`, `phone` | `modavd.toml`, key mapping profiles, game import sources, phone access. |
 | Network & maintenance | `download`, `components`, `update`, `report` | Resumable downloads, Google components, full-package updates and handoff, config summaries and problem reports. |
 | Interfaces | `cli`, `mcp`, `ui`, `i18n` | CLI dispatch, MCP server, HTTP API and embedded web UI (`internal/ui/web/`), translations. |
 
 For the other packages, read the package comment with `go doc ./internal/<package>`.
+
+Some features are in two places. `playstore`, `regional`, `appproxy`, `bosskey`, `diagnostics` and `kernelsu` under `internal/` hold the feature's own rules, data and formats. The part that checks and acts on an instance is in `internal/emu/`: the first three have the same name there, boss keys are in `window`, diagnostics in `diag` and KernelSU in `ksu`. `internal/appproxy` also contains the proxy daemon that runs inside the instance (`cmd/modavd-proxyd` calls it); `internal/emu/appproxy` saves the settings, pushes the daemon into the instance and reads its status.
+
+`internal/tools/` is not a package: each folder in it is a small program for building or testing. `testutil` holds helpers shared by the tests.
 
 For `internal/emu`, start with the [package index](../../internal/emu/README.md) and [root entry points](../../internal/emu/ROOT_FILES.md). Keep independently testable behavior and tests in the owning package. Manager selects instances, holds locks and coordinates calls across packages. After adding or moving files, check the indexes and dependencies with the [layout workflow](../../.AGENT/skills/maintain-emu-layout/SKILL.en.md).
 
@@ -108,7 +112,13 @@ Besides the local checks above, run this before you submit:
 python -B -I -X utf8 scripts/privacy.py .
 ```
 
-If you change which packages import each other, run `archcheck` as described in [Engine dependency checks](../../scripts/archcheck/README.en.md). The full CI steps are in [ci.yml](../../.github/workflows/ci.yml). The native macOS tests of a pull request and the packaging previews for all three platforms are in [release.yml](../../.github/workflows/release.yml). Pull requests that change only `*.md` and `changelog.d/` skip the Go and Node tests.
+After changing Go code, also run `archcheck`. CI runs it, and a plain `go test ./...` does not include it:
+
+```sh
+go test -count=1 -tags=archcheck ./scripts/archcheck -args "-targets=linux,windows,darwin-nocgo"
+```
+
+It checks which packages import each other, and it counts exceptions such as platform checks; see [Engine dependency checks](../../scripts/archcheck/README.en.md). The full CI steps are in [ci.yml](../../.github/workflows/ci.yml). The native macOS tests of a pull request and the packaging previews for all three platforms are in [release.yml](../../.github/workflows/release.yml). Pull requests that change only `*.md` and `changelog.d/` skip the Go and Node tests, but the merge queue runs them. So after changing `README.md` or `ROOT_FILES.md` in `internal/emu`, run `go test ./scripts/archcheck -run TestEmuLayout` locally, and after changing `internal/ui/API.md` or `API.en.md`, run `go test ./internal/ui ./cmd/modavd-gui -run "TestAPIDoc|TestStateFileKeepsItsFormat"`.
 
 ### Checks after a Wails upgrade
 
@@ -147,7 +157,7 @@ Fill in new empty entries in `internal/i18n/locales/en/`. `TestCatalog` verifies
 
 - **Issues and PRs**: File bugs and requests in [ModAVD Issues](https://github.com/ModAVD/ModAVD/issues) under "Manager and CLI"; this repository accepts PRs only. Discuss large changes in an issue first.
 - **Changelog fragments**: User-visible changes add `changelog.d/<name>.<feat|fix|change|remove>.md` in the same PR with two lines: Chinese, then English.
-- **Bilingual docs**: Keep `README.md` / `README.en.md` and matching files under `docs/zh/` and `docs/en/` synchronized section by section.
+- **Bilingual docs**: Keep every `X.md` / `X.en.md` pair and matching files under `docs/zh/` and `docs/en/` synchronized section by section.
 - **Contracts**: `--json`, exit codes and MCP schemas are public contracts; add fields freely, and bump `Protocol` in `internal/buildinfo` when changing meanings or removing items.
 - **Privacy scanner**: `scripts/privacy.py` must stay byte-identical to `ModAVD/ModAVD` (edit upstream first); only `scripts/privacy-allowlist.json` belongs to this repository.
 - **Commits & guidelines**: Use your GitHub noreply email when possible. General conventions match [ModAVD CONTRIBUTING.en.md](https://github.com/ModAVD/ModAVD/blob/main/CONTRIBUTING.en.md) and [Development: the manager and the CLI](https://modavd.github.io/en/develop/manager).

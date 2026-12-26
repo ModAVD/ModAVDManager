@@ -8,9 +8,10 @@ The general rules for contributing, branches, commits, privacy and releases are 
 
 ## Layout
 
-- `main.go` at the top is the entry point of the CLI and MCP server `modavd.exe`, `cmd/modavd-gui/` that of the GUI manager `ModAVD.exe`, `cmd/modavd-proxyd/` is the per-app proxy installed into instances (the guest half, Linux), and `cmd/modavd-preinit/` is the small program that Android 17 runs first when it boots (guest side, Linux). `internal/` holds their implementation.
+- `main.go` at the top is the entry point of the CLI and MCP server `modavd.exe`, `cmd/modavd-gui/` that of the GUI manager `ModAVD.exe`, `cmd/modavd-proxyd/` is the per-app proxy installed into instances (the guest half, Linux), and `cmd/modavd-preinit/` is the small program that Android 17 runs first when it boots (guest side, Linux). `internal/` holds their implementation, one package per folder. The [package table in the development guide](docs/en/development.md#internal-packages-internal) says what the main ones do; for the others, run `go doc ./internal/<package>`.
 - When adding, moving or reviewing `internal/emu` code or tests, follow the [emulator layout workflow](.AGENT/skills/maintain-emu-layout/SKILL.en.md) to choose a package and check root responsibilities, indexes and dependencies.
 - `build.ps1` builds (output `out\tools\modavd.exe`, `out\ModAVD.exe`), `changelog.d/` keeps the release note lines (see `changelog.d/README.md`), and `scripts/` holds the Node tests of the page scripts, the repository checks and the measurement scripts.
+- Where a new document goes depends on what it covers: usage and development guides in `docs/zh/` and `docs/en/`; protocols, file formats and other contracts that several parts of the code must keep in `docs/protocols/`; design documents in `docs/architecture/`; anything about a single package in that package's README. The HTTP API is described in `internal/ui/API.md` and `API.en.md`. The documents already directly in `docs/` (translation guide, interface text, component releases) stay where they are.
 - Upgrade Wails v3 separately from the monthly Go module dependency update, then go through [Checks after a Wails upgrade](docs/en/development.md#checks-after-a-wails-upgrade).
 
 ## Tests
@@ -18,7 +19,8 @@ The general rules for contributing, branches, commits, privacy and releases are 
 Shared skills live in `.AGENT/skills/<name>/SKILL.md`. When preparing a manager change, use the [pre-submission checks](.AGENT/skills/check-manager-change/SKILL.en.md) to select tests for the affected code and report the results.
 
 - For Go changes run at least `go vet ./...` and `go test ./...`, and `gofmt -l .` must print nothing. Then run `go vet ./...` with `GOOS=darwin GOARCH=arm64` and with `GOOS=linux GOARCH=amd64`; with `GOOS` set, run only `go vet`, not `go test`.
-- On Windows, CI (`.github/workflows/ci.yml`) also runs some of the Node tests in `scripts/`, `build.ps1`, the privacy scan and the Python script tests; on macOS and Ubuntu it runs `go vet` and `go test`. If you change page scripts in `internal/ui/web/`, run the matching `node --experimental-vm-modules --test scripts/test_*.mjs` locally.
+- For Go changes also run the dependency check: `go test -count=1 -tags=archcheck ./scripts/archcheck -args "-targets=linux,windows,darwin-nocgo"`. CI runs it, and a plain `go test ./...` does not include it. If it fails, see [Engine dependency checks](scripts/archcheck/README.en.md).
+- On Windows, CI (`.github/workflows/ci.yml`) also runs some of the Node tests in `scripts/`, `build.ps1`, the privacy scan and the Python script tests; on macOS and Ubuntu it runs `go vet` and `go test`. If you change page scripts in `internal/ui/web/` or in the phone page `internal/ui/phone/web/`, run the matching `node --experimental-vm-modules --test scripts/test_*.mjs` locally.
 - For changes to the Windows GUI, updates, signing and problem reports, say in the PR which checks you actually ran.
 
 ## Working
@@ -27,6 +29,7 @@ Shared skills live in `.AGENT/skills/<name>/SKILL.md`. When preparing a manager 
 - A manager change that users can see adds `changelog.d/<name>.<feat|fix|change|remove>.md` in the same PR, with two lines: Chinese, then English.
 - The Chinese text the manager and the CLI show is the translation key: when you add or change a Chinese string, add its English translation as described in the [translation guide](docs/i18n.md) (`TestCatalog` checks this).
 - The page's texts are in one file, `internal/ui/web/js/copy.js`, written as `docs/ui-text.md` says (what a rule can check, `scripts/test_copy.mjs` checks); its colours are only in `internal/ui/web/tokens.css`. Dialogs that have not been rebuilt yet still carry their texts themselves: move them over when you rebuild one.
+- The phone page keeps its own texts and colours: its Chinese and English are both in `internal/ui/phone/web/js/copy.js`, not in the translation catalog, and the Chinese follows `docs/ui-text.md` too. Change colours in `internal/ui/web/tokens.css` first, then copy them to `internal/ui/phone/web/css/tokens.css`. `scripts/test_phone_copy.mjs` and `scripts/test_phone_page.mjs` check both.
 - After changing code, configuration or build steps, follow the [documentation sync workflow](.AGENT/skills/sync-manager-docs/SKILL.en.md) before handoff. Check and update affected instructions without waiting for a separate request. If no docs need updating, explain why.
 - Change both files of a Chinese / English document pair (`X.md` and `X.en.md`, or matching pages under `docs/zh/` and `docs/en/`) together.
 - `scripts/privacy.py` is byte for byte the same as in the ModAVD main repository (CI checks this): change them in ModAVD first. Only `scripts/privacy-allowlist.json` belongs to this repository.
