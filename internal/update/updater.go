@@ -480,14 +480,16 @@ func (u *Updater) prepare(ctx context.Context, st *Status) error {
 }
 
 // pick is AUTO-MAS _pick_package: the release to download, nil when nothing is newer. MirrorChyan with the CDK when
-// that is the choice (an incremental package when the root's manifest allows), GitHub otherwise or as the fallback.
+// that is the choice, GitHub otherwise or as the fallback.
 func (u *Updater) pick(ctx context.Context, st *Status) (*release, error) {
 	set := u.settings()
 	local, haveLocal := LocalVersion(u.Root)
 	newer := func(r *release) bool { return !haveLocal || local.Less(r.version) }
 	if set.Source == SourceMirrorChyan && set.HasCDK() {
 		var base *Version
-		if haveLocal && patchBaseOK(u.Root, local) {
+		// Only the Windows updater can apply patches. Asking for a download
+		// URL already counts against the CDK, even if the package is unusable.
+		if haveLocal && root.CurrentPlatform().Windows() && patchBaseOK(u.Root, local) {
 			base = &local
 		}
 		r, err := u.mirrorLatest(ctx, set.CDK(), base)

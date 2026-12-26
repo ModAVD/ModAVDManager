@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -65,6 +67,40 @@ func (s *platformSources) updater(t *testing.T) *Updater {
 		return resp, nil
 	})}
 	return u
+}
+
+// ModAVD/ModAVD#169: even with a usable patch base, the macOS updater needs a full package.
+func TestMirrorDownloadPackageForPlatform(t *testing.T) {
+	isolateRetrySettings(t)
+	r := &root.Root{Dir: t.TempDir()}
+	manifest := `{"version":"0.60.0","files":{"README.md":{"size":0,"sha256":"` + strings.Repeat("0", 64) + `"}}}`
+	if err := os.WriteFile(filepath.Join(r.Dir, manifestName), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	local, ok := LocalVersion(r)
+	if !ok || !patchBaseOK(r, local) {
+		t.Fatal("fixture must qualify for an incremental update")
+	}
+	cdk := "fixture-cdk"
+	u := New(r, nil, Options{Source: SourceMirrorChyan, CDK: &cdk})
+	u.httpClient = &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
+		q := req.URL.Query()
+		if req.URL.Hostname() != "mirrorchyan.com" || q.Get("cdk") != cdk {
+			t.Fatal("expected a MirrorChyan download request")
+		}
+		if root.CurrentPlatform().Windows() {
+			if q.Get("current_version") != local.String() {
+				t.Error("Windows download omitted the patch base")
+			}
+		} else if q.Has("current_version") {
+			t.Error("full-package download requested a patch")
+		}
+		return retryTextResponse(req, http.StatusOK, `{"code":0,"data":{"version_name":"v0.61.0","url":"https://example.invalid/full.zip","filesize":10}}`, "application/json"), nil
+	})}
+	got, err := u.pick(t.Context(), u.status())
+	if err != nil || got == nil || got.incremental || got.source != SourceMirrorChyan {
+		t.Fatalf("expected a full MirrorChyan package, got %v", err)
+	}
 }
 
 // A release may carry only some platforms' packages. The highest version with this platform's one is chosen,
