@@ -33,8 +33,9 @@ func startFakeAdb(t *testing.T, data scenarioAdb) *fakeAdb {
 		t.Fatal(err)
 	}
 	// fakeNetshOut reserves 50000–50059. A fake adb the system happened to put there made the summary say the adb
-	// server's port is reserved (once in a few hundred runs): hold that port and take another one.
-	for held := 0; inFakeReservedRange(ln.Addr().(*net.TCPAddr).Port) && held < 64; held++ {
+	// server's port is reserved (once in a few hundred runs). Likewise, 5037 is the scenarios' fixed adb server.
+	// Hold a conflicting port and take another one.
+	for held := 0; fakeAdbPortBlocked(ln.Addr().(*net.TCPAddr).Port) && held < 64; held++ {
 		t.Cleanup(func(l net.Listener) func() { return func() { l.Close() } }(ln))
 		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
 			t.Fatal(err)
@@ -61,6 +62,24 @@ func (f *fakeAdb) port() int { return f.ln.Addr().(*net.TCPAddr).Port }
 
 // inFakeReservedRange: the port is in the range fakeNetshOut reserves.
 func inFakeReservedRange(port int) bool { return port >= 50000 && port <= 50059 }
+
+// fakeAdbPortBlocked: the port cannot host the fake adb server: fakeNetshOut reserves 50000–50059 and the scenarios'
+// fixed adb server listens on 5037.
+func fakeAdbPortBlocked(port int) bool { return port == 5037 || inFakeReservedRange(port) }
+
+func TestFakeAdbPortBlocked(t *testing.T) {
+	for _, tc := range []struct {
+		port int
+		want bool
+	}{
+		{1024, false}, {5036, false}, {5037, true}, {5038, false},
+		{49999, false}, {50000, true}, {50059, true}, {50060, false}, {65535, false},
+	} {
+		if got := fakeAdbPortBlocked(tc.port); got != tc.want {
+			t.Errorf("fakeAdbPortBlocked(%d) = %v, want %v", tc.port, got, tc.want)
+		}
+	}
+}
 
 func (f *fakeAdb) seen() (int, []string) {
 	f.mu.Lock()
