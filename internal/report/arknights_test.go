@@ -966,3 +966,35 @@ func TestArknightsInitialCheckIsNotReload(t *testing.T) {
 	}
 	assertArkInitialCheckAndReload(t, strings.Join(c.lines, "\n"))
 }
+
+// The watcher repeats the failure message in its own log. Neither that echo
+// nor another process's stack should classify or end the game's stack.
+func TestArknightsInterleavedStacks(t *testing.T) {
+	var l fakeLogcat
+	l.procStart("13:43:29.000", 3001, arkPkg, arkPkg)
+	l.procStart("13:43:30.000", 3101, arkBiliPkg, arkBiliPkg)
+	l.initFailed("13:44:05.000", 3001)
+	l.watch("13:44:05.001", arkPkg+" Init failed scene begin gamepid=3001 trigger: [ResourceManager] Init failed")
+	l.initFailed("13:44:05.002", 3101)
+	l.add("13:44:05.003", 999, 999, "E", "Unity", "  at "+arkReload)
+	l.add("13:44:05.004", 3001, 3051, "E", "Unity", "  at "+arkInitialChecked)
+	l.add("13:44:05.005", 3101, 3151, "E", "Unity", "  at "+arkChecked)
+	l.watch("13:44:05.006", arkPkg+" Init failed scene end (took 5 ms)")
+
+	dir := testutil.TempDir(t)
+	c := &collector{ctx: context.Background(), stage: dir}
+	c.stagedLogcats = []stagedLogcat{writeArk(t, dir, "logcat-mas_1-20261221-134315.txt", l.text())}
+	if err := c.arknightsLaunches(); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(c.lines, "\n")
+	for _, want := range []string{
+		"pid 3001：启动时初始化失败；Init failed 13:44:05.000 A2（热更新页资源初始化）",
+		"pid 3101（bilibili 服）：重载失败；Init failed 13:44:05.002 B2（检查更新后的重载）",
+		arkPkg + " Init failed scene end (took 5 ms)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}
