@@ -108,7 +108,7 @@ PYTHON
 
 没有 macOS 整包，`modavd update check` 会返回 `update_unavailable`。
 
-[本地更新包](../../internal/update/MACOS.md)包含 `sdk/emulator`，但不能带 `sdk/engine-next`，因此还不能用来更新上面的根目录。
+[本地更新包](../macos/MACOS.md)包含 `sdk/emulator`，但不能带 `sdk/engine-next`，因此还不能用来更新上面的根目录。
 
 在兼容的根目录中，用 `update prepare` 或 `update install` 指定本地签名整包时，必须同时传入 `--package ZIP --sha256 HEX`。`ZIP` 是文件路径，`HEX` 是从独立可信渠道取得的 SHA-256 摘要（64 个十六进制字符）。
 

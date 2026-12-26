@@ -108,7 +108,7 @@ Later commands need the same manifest. Once all windows are closed, delete it an
 
 There is no full macOS package, so `modavd update check` returns `update_unavailable`.
 
-The [local update package](../../internal/update/MACOS.en.md) contains `sdk/emulator` but cannot carry `sdk/engine-next`, so it cannot update the root folder described above yet.
+The [local update package](../macos/MACOS.en.md) contains `sdk/emulator` but cannot carry `sdk/engine-next`, so it cannot update the root folder described above yet.
 
 In a compatible root folder, pass `--package ZIP --sha256 HEX` together when specifying a signed local full package for `update prepare` or `update install`. `ZIP` is the file path. `HEX` is the 64-character hexadecimal SHA-256 digest obtained from an independent, trusted source.
 

@@ -44,5 +44,5 @@ The references for the CLI, MCP, the HTTP API and `modavd.toml`, and the build a
 ## Development
 
 - [Code layout](development.md#code-layout) · [Building](development.md#building) · [Testing](development.md#testing) · [Internationalization](development.md#internationalization) · [Contributing](development.md#contributing)
-- Internal specifications: [Disk compaction contract](../protocols/COMPACT.md) · [Disk trim contract](../protocols/TRIM.en.md) · [macOS update package contract](../../internal/update/MACOS.en.md) · [Translation guide](../i18n.md)
+- Internal specifications: [Disk compaction contract](../protocols/COMPACT.md) · [Disk trim contract](../protocols/TRIM.en.md) · [macOS update package contract](../macos/MACOS.en.md) · [Translation guide](../i18n.md)
 - [Manager component releases](../component-release.en.md)
