@@ -32,7 +32,7 @@ func LastTranslatorStatus(dir string) *TranslatorStatus {
 // statusBooted is the getprop of instanceInfo; a test replaces it. answered: adb reached the guest at all (the
 // getprop ran, whatever it printed); false when the device is offline or unknown to the server.
 var statusBooted = func(m *Manager, ctx context.Context, i int) (booted, answered bool) {
-	return m.ADB.BootStatus(ctx, m.Root.Ports().Serial(i), statusAdbTimeout)
+	return m.ADB.BootStatus(ctx, m.Root.Ports().Serial(i), statusAdbTimeout, true)
 }
 
 // closingItself: a running, not booted instance that no modavd is starting, stopping or bridging is going down by

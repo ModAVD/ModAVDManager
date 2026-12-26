@@ -30,48 +30,81 @@ func TestReadBootStatus(t *testing.T) {
 		{"cancel", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer ln.Close()
-			ln.(*net.TCPListener).SetDeadline(time.Now().Add(3 * time.Second))
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			server := make(chan error, 1)
-			go func() {
-				conn, err := ln.Accept()
-				if err != nil {
-					server <- err
-					return
-				}
-				defer conn.Close()
-				conn.SetDeadline(time.Now().Add(2 * time.Second))
-				for _, want := range []string{"host:transport:" + serial, "shell,v2,raw:getprop sys.boot_completed"} {
-					got, err := readHexPrefixed(conn)
-					if err != nil || got != want {
-						server <- fmt.Errorf("service %q, want %q: %v", got, want, err)
-						return
-					}
-					if _, err := io.WriteString(conn, "OKAY"); err != nil {
-						server <- err
-						return
-					}
-				}
-				if tc.name == "cancel" {
-					cancel()
-				} else {
-					_, err = io.WriteString(conn, tc.reply)
-				}
-				server <- err
-			}()
-			value, valid := readBootStatus(ctx, ln.Addr().(*net.TCPAddr).Port, serial, 5*time.Second)
-			if valid != tc.valid || valid && value != tc.want {
-				t.Fatalf("got %q,%v; want %q,%v", value, valid, tc.want, tc.valid)
-			}
-			if err := <-server; err != nil {
-				t.Fatal(err)
+			res, valid := probeReplies(t, serial, false, "OKAY", "OKAY"+tc.reply)
+			if valid != tc.valid || valid && (!res.OK() || res.Out != tc.want) {
+				t.Fatalf("got %+v,%v; want %q,%v", res, valid, tc.want, tc.valid)
 			}
 		})
 	}
+}
+
+func TestBootStatusTransportRefusal(t *testing.T) {
+	const serial = "emulator-21000"
+	fail := func(reason string) string { return fmt.Sprintf("FAIL%04x%s", len(reason), reason) }
+	missing := fail("device 'emulator-21000' not found")
+	for _, tc := range []struct {
+		name, transport, shell string
+		reregister, handled    bool
+	}{
+		{"launch", missing, "", false, true},
+		{"offline", fail("device offline"), "", false, true},
+		{"adopt", missing, "", true, false},
+		{"adopt-offline", fail("device offline"), "", true, false},
+		{"other-device", fail("device 'emulator-21010' not found"), "", false, false},
+		{"unauthorized", fail("device unauthorized"), "", false, false},
+		{"shell", "OKAY", missing, false, false},
+		{"truncated", missing[:len(missing)-1], "", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, handled := probeReplies(t, serial, tc.reregister, tc.transport, tc.shell)
+			if handled != tc.handled || handled && got.OK() {
+				t.Fatalf("got %+v, handled %v", got, handled)
+			}
+		})
+	}
+}
+
+func probeReplies(t *testing.T, serial string, reregister bool, transport, shell string) (Result, bool) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	ln.(*net.TCPListener).SetDeadline(time.Now().Add(3 * time.Second))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	server := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			server <- err
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(2 * time.Second))
+		for _, step := range []struct{ service, reply string }{
+			{"host:transport:" + serial, transport},
+			{"shell,v2,raw:getprop sys.boot_completed", shell},
+		} {
+			got, e := readHexPrefixed(conn)
+			if e != nil || got != step.service {
+				server <- fmt.Errorf("service %q, want %q: %v", got, step.service, e)
+				return
+			}
+			if _, err = io.WriteString(conn, step.reply); err != nil || step.reply != "OKAY" {
+				break
+			}
+		}
+		// The server accepted the shell but never returned an exit frame.
+		if shell == "OKAY" {
+			cancel()
+		}
+		server <- err
+	}()
+	got, handled := readBootStatus(ctx, ln.Addr().(*net.TCPAddr).Port, serial, 5*time.Second, reregister)
+	if err := <-server; err != nil {
+		t.Fatal(err)
+	}
+	return got, handled
 }
