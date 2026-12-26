@@ -13,6 +13,7 @@
 | `modavd.exe` / `modavd` | `main.go`、`internal/cli` | 命令行工具与 stdio MCP 服务（无图形依赖）。 |
 | `ModAVD.exe` / `modavd-gui` | `cmd/modavd-gui`、`internal/ui` | 图形管理器（本地 HTTP 服务与各平台窗口封装）。 |
 | `modavd-proxyd`（客体） | `cmd/modavd-proxyd` | 按应用代理客体侧 Linux 守护进程，构建时嵌入宿主二进制。 |
+| `modavd-preinit`（客体） | `cmd/modavd-preinit` | 安卓 17 开机时最先跑的小程序，省掉第一阶段 init 的两秒空等；`build.ps1` 构建时嵌入，放进带 KernelSU 的 ramdisk。 |
 
 ### 主要内部包（`internal/`）
 

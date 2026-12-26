@@ -40,8 +40,12 @@ func (s Service) NextRamdisk() (string, error) {
 	sdk := s.Root.RuntimeSDK()
 	profile, dir, err := s.NextKernelSU()
 	if err == nil {
+		var first []byte
+		if strings.HasSuffix(root.NextSystemImageTarget(), "x86_64") {
+			first = guest.Preinit()
+		}
 		var path string
-		path, err = kernelsu.NextRamdisk(s.Root.GuestPatchDir(), filepath.Join(sdk, root.NextSystemImageTarget(), "ramdisk.img"), dir, profile)
+		path, err = kernelsu.NextRamdisk(s.Root.GuestPatchDir(), filepath.Join(sdk, root.NextSystemImageTarget(), "ramdisk.img"), dir, profile, first)
 		if err == nil {
 			return path, nil
 		}

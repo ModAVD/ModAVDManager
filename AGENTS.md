@@ -8,7 +8,7 @@
 
 ## 目录
 
-- 根目录的 `main.go` 是命令行和 MCP 服务 `modavd.exe` 的入口，`cmd/modavd-gui/` 是图形管理器 `ModAVD.exe` 的入口，`cmd/modavd-proxyd/` 是装进实例里的按应用代理（客体一侧，Linux）。`internal/` 是它们的实现。
+- 根目录的 `main.go` 是命令行和 MCP 服务 `modavd.exe` 的入口，`cmd/modavd-gui/` 是图形管理器 `ModAVD.exe` 的入口，`cmd/modavd-proxyd/` 是装进实例里的按应用代理（客体一侧，Linux），`cmd/modavd-preinit/` 是安卓 17 开机时最先跑的小程序（客体一侧，Linux）。`internal/` 是它们的实现。
 - 新增、移动或审查 `internal/emu` 代码和测试时，按[模拟器目录维护流程](.AGENT/skills/maintain-emu-layout/SKILL.md)选择功能包，核对根包职责、索引与依赖。
 - `build.ps1` 负责构建（输出 `out\tools\modavd.exe`、`out\ModAVD.exe`），`changelog.d/` 保存发版条目（见 `changelog.d/README.md`），`scripts/` 放页面脚本的 Node 测试、仓库检查和测量脚本。
 - Wails v3 单独升级，不并入每月的 Go 模块依赖更新；升级后按[升级 Wails 后核对](docs/zh/development.md#升级-wails-后核对)重新验证。
