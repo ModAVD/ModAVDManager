@@ -150,11 +150,14 @@ func (s *server) readApps(i int, asked time.Time) (changed bool, err error) {
 	return changed, nil
 }
 
+// appsChanged is the apps event.
+type appsChanged struct {
+	Index int `json:"index"`
+}
+
 // appsEvent tells the pages to ask for instance i's apps again.
 func (s *server) appsEvent(i int) {
-	s.hub.broadcast("apps", struct {
-		Index int `json:"index"`
-	}{i})
+	s.hub.broadcast("apps", appsChanged{i})
 }
 
 // readingApps: a reading of instance i is under way. The caller is told when it ends.
@@ -173,6 +176,13 @@ type appView struct {
 	Name    string `json:"name"` // the package name when the app has no other
 	System  bool   `json:"system"`
 	Icon    string `json:"icon,omitempty"`
+}
+
+// appList is GET /api/instances/{i}/apps.
+type appList struct {
+	Apps    []appView `json:"apps"`
+	At      string    `json:"at"`
+	Reading bool      `json:"reading"`
 }
 
 // handleApps is GET /api/instances/{i}/apps[?fresh=1]: the stored list, at once; what a reading finds comes as an event.
@@ -204,11 +214,7 @@ func (s *server) handleApps(w http.ResponseWriter, r *http.Request) {
 		}
 		apps = append(apps, v)
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Apps    []appView `json:"apps"`
-		At      string    `json:"at"`
-		Reading bool      `json:"reading"`
-	}{apps, list.At, reading})
+	writeJSON(w, http.StatusOK, appList{apps, list.At, reading})
 }
 
 // handleAppIcon is GET /api/app-icons/{hash}. The address names the content, so the page may keep it for good.
