@@ -1,6 +1,7 @@
 package diag
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"regexp"
@@ -128,10 +129,49 @@ func BootTimeoutError(i int, timeout time.Duration, logsDir, logPath string) err
 	return errs.Newf(errs.Timeout, "ModAVD 实例 %d 启动超时（%.0f 秒内安卓没有启动完成），日志见 %s", i, timeout.Seconds(), logsDir)
 }
 
+// gpuDriverRefused matches the new engine's last line when it quits over the graphics driver (goldfish
+// emulator/launcher gpu_selection.cc). Only FATAL: the same words after "Falling back to software rendering" are not
+// why it quit.
+var gpuDriverRefused = regexp.MustCompile("FATAL\\s*\\|\\s*GPU driver is not supported to run avd: `[^`]*`\\. " +
+	"Your `([^`]*)` GPU has Vulkan API version `([^`]*)`, driver version `([^`]*)` and is not supported for Vulkan\\." +
+	"(?: Minimum Vulkan API version required: `([^`]*)`\\.)?(?: Minimum driver version required: `([^`]*)`\\.)?")
+
+const gpuDriverAdvice = "请前往显卡厂商官网下载最新驱动，安装后重启电脑再试。无法更新时可以改用软件渲染，但游戏会很卡"
+
+// gpuDriverError is the error of a boot the engine refused over a driver below its minimum, nil for any other.
+func gpuDriverError(i int, logPath string) *errs.Error {
+	if logPath == "" {
+		return nil
+	}
+	b, err := os.ReadFile(logPath)
+	if err != nil {
+		return nil
+	}
+	m := gpuDriverRefused.FindStringSubmatch(string(b))
+	if m == nil {
+		return nil
+	}
+	var current, required, text string
+	switch {
+	case m[5] != "":
+		current, required = strings.TrimSuffix(m[3], ".0"), strings.TrimSuffix(m[5], ".0")
+		text = fmt.Sprintf("ModAVD 实例 %d 启动失败：%s 的显卡驱动过旧（当前 %s），需要更新到 %s 或以上", i, m[1], current, required)
+	case m[4] != "":
+		current, required = "Vulkan "+m[2], "Vulkan "+m[4]
+		text = fmt.Sprintf("ModAVD 实例 %d 启动失败：%s 的显卡驱动过旧（只支持 %s），需要更新到支持 %s 或以上的版本", i, m[1], current, required)
+	default:
+		return nil
+	}
+	return errs.WithDetails(
+		errs.New(errs.LaunchFailed, text).WithAdvice(gpuDriverAdvice),
+		map[string]string{errs.Reason: errs.GraphicsDriverTooOld, errs.GraphicsCard: m[1],
+			errs.DriverCurrent: current, errs.DriverRequired: required})
+}
+
 // EmulatorExitedError is the error of a boot whose emulator.exe exited before qemu showed up (code: its exit code, or
-// "未知"): Windows refusing the virtual machine (bootHypervisorDenied) or insufficient memory (bootOutOfMemory) when
-// its log says so, else launch failed. Host memory is not checked before a boot, so this is where a boot that does
-// not get its memory is told apart.
+// "未知"): Windows refusing the virtual machine (bootHypervisorDenied), insufficient memory (bootOutOfMemory) or a
+// graphics driver below the engine's minimum (gpuDriverError) when its log says so, else launch failed. Host memory
+// is not checked before a boot, so this is where a boot that does not get its memory is told apart.
 func EmulatorExitedError(i int, code, logPath string) error {
 	if bootHypervisorDenied(logPath) {
 		return hypervisorDenied(errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 启动失败：Windows 拒绝了创建虚拟机（WHPX 返回拒绝访问，hr=80070005），"+
@@ -140,6 +180,9 @@ func EmulatorExitedError(i int, code, logPath string) error {
 	if bootOutOfMemory(logPath) {
 		return errs.Newf(errs.InsufficientMemory, "ModAVD 实例 %d 启动失败：电脑内存不足，模拟器分不到实例的内存（emulator.exe 退出码 %s）：%s",
 			i, code, LogTail(logPath, 8)).WithAdvice("请关闭部分程序、调小实例内存，或调大虚拟内存（页面文件）")
+	}
+	if e := gpuDriverError(i, logPath); e != nil {
+		return errs.WithBootResult(e, errs.BootResultEmulatorExitedBeforeBoot)
 	}
 	return errs.WithBootResult(
 		errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 启动失败（emulator.exe 退出码 %s）：%s", i, code, LogTail(logPath, 8)),

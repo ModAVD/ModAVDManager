@@ -334,7 +334,7 @@ modavd update [status|check|prepare|install|recover]
 
 | Key | Common values and meaning |
 | --- | --- |
-| `reason` | Refines `busy`: `running`, `locked`, `starting`, `stopping`, `window_mismatch`, `port_in_use`, `port_other_root`. Refines `start`/`create` failures: `hypervisor_access_denied` (WHPX `hr=80070005`, often anti-cheat or security software). Also `installer_unsafe`, `gles32_no_bridge`, `no_bridge`, `playstore_files_missing`, `no_gsf_id`, `unknown_file`, `mismatch`, `incomplete`. |
+| `reason` | Refines `busy`: `running`, `locked`, `starting`, `stopping`, `window_mismatch`, `port_in_use`, `port_other_root`. Refines `start`/`create` failures: `hypervisor_access_denied` (WHPX `hr=80070005`, often anti-cheat or security software), `graphics_driver_too_old` (the graphics driver is below the engine's minimum; comes with `graphics_card`, `driver_current` and `driver_required`). Also `installer_unsafe`, `gles32_no_bridge`, `no_bridge`, `playstore_files_missing`, `no_gsf_id`, `unknown_file`, `mismatch`, `incomplete`. |
 | `lock` | Lock category when `reason=locked`: `start`, `stop`, `boot`, `bridge`, `create`, `guest`, `disk`, `metadata`, `config`. |
 | `instance_status` / `qemu_running` | Snapshot recorded on `start` or `create` failure (`qemu_running`: `"true"` / `"false"` / `"unknown"`). |
 | `instance_exists` | Whether files or metadata occupy the index after a failed `create` (they may come from another creation; do not delete them on this basis). |

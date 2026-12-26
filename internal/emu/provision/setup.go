@@ -214,6 +214,9 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 				advice = fmt.Sprintf("先用 modavd stop %d 确认关机", i)
 			} else {
 				advice = fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
+				if e.Advice != "" { // what to do about the cause comes first: resuming alone fails the same way
+					advice = e.Advice + "。" + advice
+				}
 			}
 		}
 		if logFile != "" {

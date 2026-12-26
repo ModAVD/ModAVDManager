@@ -265,6 +265,18 @@ test('the bridge that has to be put back: 知道了 is for this time and this fa
   assert.equal(said().length, 1, 'weeks later');
 });
 
+test('why a creation failed: a cause the server names, an emulator that quit without its log, else only that it can go on', () => {
+  const why = (error) => { S.jobs.clear(); show(inst(3, '新号', { status: 'create_failed' })); failed('create', 3, error); return all()[0].text; };
+  const driver = { code: 'launch_failed', message: 'ModAVD 实例 3 新建失败：显卡驱动太旧', advice: '用 modavd create --resume 3 重新初始化',
+    details: { reason: 'graphics_driver_too_old', graphics_card: 'NVIDIA GeForce GTX 750 Ti', driver_current: '526.47', driver_required: '553.35' } };
+  assert.match(why(driver), /^显卡驱动过旧（当前 526\.47），需要更新到 553\.35 或以上。.*GTX 750 Ti/);
+  assert.match(why({ ...driver, details: { ...driver.details, driver_current: 'Vulkan 1.3.215', driver_required: 'Vulkan 1.3.240' } }), /^显卡驱动过旧（只支持 Vulkan 1\.3\.215），需要更新到支持 Vulkan 1\.3\.240 或以上的版本。/);
+  const quit = why({ code: 'launch_failed', message: 'ModAVD 实例 3 新建失败：ModAVD 实例 3 启动失败（emulator.exe 退出码 1）：a | b', advice: '用 modavd create --resume 3 重新初始化' });
+  assert.match(quit, /^模拟器启动后意外退出。请继续新建/);
+  assert.doesNotMatch(quit, /a \| b|modavd create/);
+  assert.match(why({ code: 'internal', message: 'x' }), /可以继续新建/);
+});
+
 test('知道了 also holds after the manager was started again, when the task is gone', () => {
   const half = () => inst(3, '新号', { status: 'create_failed', creation_log: 'logs/a.log' });
   show(half());

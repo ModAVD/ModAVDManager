@@ -18,6 +18,7 @@ import (
 	"modavd/internal/emu/contract"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +59,8 @@ type vkDevice struct {
 	Type       int32  `json:"type"`
 	APIVersion string `json:"apiVersion"`
 	VendorID   uint32 `json:"vendorId"`
+	// DriverVersion is raw: each vendor packs it differently.
+	DriverVersion uint32 `json:"driverVersion"`
 	// Heaps is nil when the driver gave none.
 	Heaps []VulkanHeap `json:"heaps,omitempty"`
 }
@@ -124,6 +127,8 @@ func vkParseProperties(b []byte) vkDevice {
 		Type:       int32(binary.LittleEndian.Uint32(b[vkDeviceTypeOffset:])),
 		APIVersion: vkVersionText(binary.LittleEndian.Uint32(b[0:])),
 		VendorID:   binary.LittleEndian.Uint32(b[8:]),
+
+		DriverVersion: binary.LittleEndian.Uint32(b[4:]),
 	}
 }
 
@@ -181,6 +186,8 @@ type vkProbeDevice struct {
 	APIVersion string
 	VendorID   uint32
 	Heaps      []VulkanHeap
+
+	DriverVersion uint32 // 0: not reported
 }
 
 // parseProbeOutput reads the last non-empty stdout line of the child.
@@ -201,6 +208,8 @@ func parseProbeOutput(stdout []byte, exitCode int, stderr []byte) vkProbe {
 			APIVersion string       `json:"apiVersion"`
 			VendorID   uint32       `json:"vendorId"`
 			Heaps      []VulkanHeap `json:"heaps"`
+
+			DriverVersion uint32 `json:"driverVersion"`
 		} `json:"devices"`
 	}
 	if last == "" || json.Unmarshal([]byte(last), &raw) != nil {
@@ -212,7 +221,8 @@ func parseProbeOutput(stdout []byte, exitCode int, stderr []byte) vkProbe {
 	}
 	p := vkProbe{Loaded: raw.Loaded, Error: raw.Error, Result: raw.Result}
 	for _, d := range raw.Devices {
-		p.Devices = append(p.Devices, vkProbeDevice{Name: d.Name, Type: d.Type, APIVersion: d.APIVersion, VendorID: d.VendorID, Heaps: d.Heaps})
+		p.Devices = append(p.Devices, vkProbeDevice{Name: d.Name, Type: d.Type, APIVersion: d.APIVersion, VendorID: d.VendorID, Heaps: d.Heaps,
+			DriverVersion: d.DriverVersion})
 	}
 	return p
 }
@@ -372,6 +382,9 @@ func vulkanItemFromProbe(r vkProbe) CheckItem {
 	}
 	all := strings.Join(listed, "、")
 	if hardware > 0 {
+		if reason := driverTooOld(r.Devices, runtime.GOOS); reason != "" {
+			return CheckItem{ID: "vulkan", Title: title, OK: checkOK(false), Reason: reason, Advice: driverTooOldAdvice}
+		}
 		return CheckItem{ID: "vulkan", Title: title, OK: checkOK(true), Reason: "可用显卡：" + all}
 	}
 	reason := "Vulkan 没有枚举到任何显卡"

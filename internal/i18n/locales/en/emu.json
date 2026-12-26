@@ -1,4 +1,9 @@
 {
+  "请前往显卡厂商官网下载最新驱动，安装后重启电脑再试。无法更新时可以改用软件渲染，但游戏会很卡": "Download the latest driver from the card maker's website, install it, restart the computer and try again. If it cannot be updated, software rendering works, but games will be very slow",
+  "ModAVD 实例 %d 启动失败：%s 的显卡驱动过旧（当前 %s），需要更新到 %s 或以上": "ModAVD instance %d failed to start: the driver of %s is too old (now %s). Update it to %s or later",
+  "ModAVD 实例 %d 启动失败：%s 的显卡驱动过旧（只支持 %s），需要更新到支持 %s 或以上的版本": "ModAVD instance %d failed to start: the driver of %s is too old (supports only %s). Update it to one that supports %s or later",
+  "%s 的显卡驱动过旧（当前 %d.%02d），需要更新到 %d.%02d 或以上": "The driver of %s is too old (now %d.%02d). Update it to %d.%02d or later",
+  "%s 的显卡驱动过旧（只支持 Vulkan %s），需要更新到支持 Vulkan %d.%d.%d 或以上的版本": "The driver of %s is too old (supports only Vulkan %s). Update it to one that supports Vulkan %d.%d.%d or later",
   "实例 %d 已关闭 UWB，但没能保存记录，下次开机重试: %v": "Instance %d turned off UWB but could not save the record. Will retry on the next boot: %v",
   "实例 %d 未能确认 UWB 已关闭，下次开机重试（退出码 %d）": "Instance %d could not confirm that UWB is off. Will retry on the next boot (exit code %d)",
   "实例 %d 没能读取 UWB 设置记录，下次开机重试: %v": "Instance %d could not read the UWB setup record. Will retry on the next boot: %v",

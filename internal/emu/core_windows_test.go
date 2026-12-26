@@ -3485,6 +3485,24 @@ func TestCreateCanceledReportsFinalShutdown(t *testing.T) {
 	}
 }
 
+// What to do about the cause of a failed first boot comes before the command that resumes the creation, and its details
+// reach the caller.
+func TestCreateFailureKeepsAdviceOfCause(t *testing.T) {
+	m, _ := opsTestManager(t)
+	h := &createHooks{}
+	h.start = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		return nil, errs.WithDetail(errs.New(errs.LaunchFailed, "显卡驱动太旧").WithAdvice("请更新显卡驱动"), errs.Reason, errs.GraphicsDriverTooOld)
+	}
+	h.install(t)
+	i := 6
+	_, err := m.Create(context.Background(), CreateRequest{Index: &i})
+	e := errs.As(err)
+	if e.Code != errs.LaunchFailed || !strings.HasPrefix(e.Advice, "请更新显卡驱动。用 modavd create --resume 6 ") ||
+		errs.DetailsOf(err)[errs.Reason] != errs.GraphicsDriverTooOld {
+		t.Fatalf("%s %q %v", e.Code, e.Advice, errs.DetailsOf(err))
+	}
+}
+
 // A cancel whose cleanup cannot confirm the shutdown keeps the cancellation code,
 // but must say the shutdown is unconfirmed and ask to confirm it first: the
 // background emulator may still be running, so resuming or deleting comes later.

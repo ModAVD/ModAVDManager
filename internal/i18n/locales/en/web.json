@@ -1,4 +1,8 @@
 {
+  "显卡驱动过旧（只支持 {have}），需要更新到支持 {need} 或以上的版本。请前往显卡厂商官网下载 {gpu} 的最新驱动，安装后重启电脑。": "The graphics driver is too old (supports only {have}). Update it to one that supports {need} or later: download the latest driver for {gpu} from the card maker's website, install it and restart the computer.",
+  "显卡驱动过旧（当前 {have}），需要更新到 {need} 或以上。请前往显卡厂商官网下载 {gpu} 的最新驱动，安装后重启电脑。": "The graphics driver is too old (now {have}). Update it to {need} or later: download the latest driver for {gpu} from the card maker's website, install it and restart the computer.",
+  "模拟器启动后意外退出。请继续新建；如果仍然失败，可以导出日志并反馈问题。": "The emulator quit unexpectedly after starting. Continue creating; if it still fails, export the logs and report the problem.",
+  "安卓系统未能在规定时间内启动。请继续新建；如果仍然失败，可以导出日志并反馈问题。": "Android did not start in time. Continue creating; if it still fails, export the logs and report the problem.",
   "系统时钟": "System clock",
   "选择文件夹": "Choose folder",
   "手动查找模拟器": "Find an emulator manually",
@@ -449,7 +453,7 @@
   "Windows 将此网络设为公用网络": "Windows has this as a public network",
   "Windows 将此网络设为公用网络。如果是家中的网络，可以允许此网络。": "Windows has this as a public network. If it is your home network, you can allow it.",
   "Windows 将此网络设为公用网络，且此网络无法单独允许。请将电脑和手机连接到同一台路由器。": "Windows has this as a public network, and this one cannot be allowed by itself. Connect the computer and the phone to the same router.",
-  "Windows 拒绝启动虚拟机，通常是因为正在运行带反作弊的游戏。请退出该游戏，然后重新开机。如果未运行此类游戏，请检查安全软件是否阻止了虚拟化。": "Windows refused to start the virtual machine, usually because a game with anti-cheat is running. Quit that game and start the instance again. If no such game is running, check whether security software blocks virtualization.",
+  "Windows 拒绝启动虚拟机，通常是因为正在运行带反作弊的游戏。请退出该游戏，然后重试。如果未运行此类游戏，请检查安全软件是否阻止了虚拟化。": "Windows refused to start the virtual machine, usually because a game with anti-cheat is running. Quit that game and try again. If no such game is running, check whether security software blocks virtualization.",
   "root 权限尚未收回": "Root access has not been revoked yet",
   "{cpu} 核 · {mem} GB · {fps} 帧": "{cpu}-core · {mem} GB · {fps} FPS",
   "{drive} 盘仅剩 {n} GB": "Only {n} GB left on drive {drive}",
