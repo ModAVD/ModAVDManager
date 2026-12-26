@@ -520,11 +520,15 @@ func (c Codec) Restore(ctx context.Context, r *Reader, dir string, progress Prog
 		if e != nil {
 			return e
 		}
-		// The packaged qemu-img 2.12 cannot safely rebase an image without
-		// a previous backing file. Set the final backing at conversion and
-		// compare the entire visible disk, including explicit zero overrides.
+		// With convert -B, the packaged qemu-img 2.12 allocates clusters
+		// in large holes. Create the final chain first. The overlay may
+		// have grown beyond the original backing disk.
+		size := strconv.FormatInt(r.Manifest.Sizes[i], 10)
+		if _, e = c.cmd(ctx, "create", "-f", "qcow2", "-F", "raw", "-b", filepath.ToSlash(rel), overlays[j], size); e != nil {
+			return e
+		}
 		input := rawInput(raw)
-		if _, e = c.cmd(ctx, "convert", "-f", "raw", "-O", "qcow2", "-o", "backing_fmt=raw", "-B", filepath.ToSlash(rel), input, overlays[j]); e != nil {
+		if _, e = c.cmd(ctx, "convert", "-n", "-f", "raw", "-O", "qcow2", input, overlays[j]); e != nil {
 			return e
 		}
 		if _, e = c.info(ctx, overlays[j], external); e != nil {
