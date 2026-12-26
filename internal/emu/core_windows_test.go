@@ -172,7 +172,7 @@ func TestFreeIndexes(t *testing.T) {
 	}
 	// nine valid indexes, one taken: at most eight
 	_, err = m.FreeIndexes(root.MaxIndex)
-	if errs.CodeOf(err) != errs.Busy || !strings.Contains(errs.As(err).Message, "建不了 9 台") {
+	if errs.CodeOf(err) != errs.Busy || !strings.Contains(errs.As(err).Message, "无法一次新建 9 台") {
 		t.Fatalf("FreeIndexes(9) = %v", err)
 	}
 }
@@ -7597,7 +7597,7 @@ func TestOpsCheckOnEmptyRoot(t *testing.T) {
 	}
 	// The root's acceleration item is the new engine's probe (the only engine a
 	// new instance can use); without its program it is an incomplete package.
-	if it := byID["acceleration"]; it.OK == nil || *it.OK || !strings.Contains(it.Reason, "emulator-check.exe") {
+	if it := byID["acceleration"]; it.OK == nil || *it.OK || !strings.Contains(it.Reason, "缺少检查硬件虚拟化所需的组件") {
 		t.Fatalf("acceleration without the new engine: %+v", it)
 	}
 	// without a Vulkan driver (CI runners) the item is a non-blocking failure with advice
