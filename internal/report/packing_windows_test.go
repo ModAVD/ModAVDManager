@@ -46,7 +46,9 @@ func TestCollectCanceledDuringPacking(t *testing.T) {
 			stage, out := filepath.Join(f.base, "stage"), filepath.Join(f.base, "out")
 			base, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			ctx := &cancelOnZIPData{Context: base, cancel: cancel, minBytes: 4096, path: filepath.Join(out, collectZipStart+f.now.Format("20060102-150405")+".zip")}
+			// Earlier ZIP entries can already exceed 4 KiB. Trigger inside the 256 KiB payload so a
+			// cancellation check between files alone cannot satisfy the halfway bound below.
+			ctx := &cancelOnZIPData{Context: base, cancel: cancel, minBytes: 32 << 10, path: filepath.Join(out, collectZipStart+f.now.Format("20060102-150405")+".zip")}
 			opened := false
 			res, err := collect(ctx, f.root, f.host, CollectOptions{OutDir: out, StageDir: stage, KeepStage: keep,
 				now: func() time.Time { return f.now }, getenv: f.getenv, pid: 4321, explorer: func(string) error { opened = true; return nil }})

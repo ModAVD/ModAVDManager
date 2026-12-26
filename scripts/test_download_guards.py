@@ -1,6 +1,7 @@
 """Mutation checks for ModAVD#91/#72/#73, using Go overlays so source files stay untouched.
 
-Run from any directory: python scripts/test_download_guards.py --go <go1.26.5/bin/go.exe> --out <result.json>
+On Windows: python scripts/test_download_guards.py --go <go1.26.5/bin/go.exe> --out <result.json>
+Use an absolute script path from outside the checkout. All named tests must first pass without overlays.
 Each mutation must compile and fail the named test. A timeout or compiler failure is not a successful check.
 """
 from __future__ import annotations
@@ -8,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -46,8 +48,9 @@ CASES = [
      [('} else if err != nil {\n\t\t\treturn "", err', '} else if err != nil {\n\t\t\tcontinue')]),
     ("old directories in errors", "internal/components/fetch.go", "components", "TestLaterFailureReportsOldDirectory",
      [('f.asides = append(f.asides, setAsideRel(f.sdk, aside))', 'f.asides = f.asides')]),
+    # Keep both digest checks intact. Exercise the warning and cleanup after rejection.
     ("local bad SHA-1", "internal/components/download.go", "components", "TestSingleMirrorBadLocalPart",
-     [('if sha == c.SHA1 {', 'if sha == c.SHA1 || sha != "" {')]),
+     [('f.warn("  上次留下的 .part SHA-1 不对，丢弃后重新下载")', 'f.say("  上次留下的 .part SHA-1 不对，丢弃后重新下载")')]),
     ("retry interval", "internal/components/download.go", "components", "TestRetryDelayAndCancel",
      [('time.After(retryDelay)', 'time.After(0*retryDelay)')]),
     ("duplicate ZIP", "internal/components/install.go", "components", "TestDuplicateZipEntry",
@@ -77,7 +80,8 @@ CASES = [
     ("live text mode", "internal/report/collect.go", "report", "TestCollectMatchesScript",
      [('strings.ReplaceAll(s, "\\n", "\\r\\n")', 's')]),
     ("crash bytes", "internal/report/collect.go", "report", "TestCollectMatchesScript",
-     [('copyShared(d.path, filepath.Join(c.stage, "crash", d.db, d.info.Name()), 0)', 'copyShared(d.path, filepath.Join(c.stage, "crash", d.db, d.info.Name()), 1)')]),
+     [('n, opened, err := c.copyBounded(d.path, dst, d.info.Size())',
+       'n, opened, err := c.copyBounded(d.path, dst, d.info.Size())\n\t\tif err == nil { err = os.Truncate(dst, 1) }')]),
     ("WMI isolation", "internal/report/host_windows.go", "report", "TestCIMPartsApart",
      [('key := name + "|" + letter', 'key := "all|" + letter')]),
     ("cancel removes stage", "internal/report/collect.go", "report", "TestCollectCanceled",
@@ -87,7 +91,7 @@ CASES = [
     ("complete update part", "internal/update/source.go", "update", "TestFullUpdatePartIsDownloadedAgain",
      [('st.Size() >= r.size', 'st.Size() > r.size')]),
     ("downloaded SHA-256", "internal/update/source.go", "update", "TestUpdateStillRejectsBadSourceDigest",
-     [('r.sha256 != "" && hashOr(part) != r.sha256', 'false')]),
+     [('} else if !ok {\n\t\tos.Remove(part)', '} else if !ok {')]),
     ("packing context", "internal/report/collect.go", "report", "TestCollectCanceledDuringPacking",
      [('zipStage(ctx, zipPath, stage)', 'zipStage(context.Background(), zipPath, stage)')]),
     ("packing read cancellation", "internal/report/collect.go", "report", "TestCollectCanceledDuringPacking",
@@ -99,11 +103,58 @@ CASES = [
 ]
 
 
+def run_tests(go: str, package: str, tests: list[str], overlay: Path | None = None):
+    # TestStallAndCancellation has its own 30-second guard. Let its assertion run before go test times out.
+    command = [go, "test", "-count=1", "-v", "-timeout=60s"]
+    if overlay is not None:
+        command.extend(["-overlay", str(overlay)])
+    command.extend(["./internal/" + package, "-run", "^(" + "|".join(tests) + ")$"])
+    run = subprocess.run(command, cwd=ROOT, text=True, encoding="utf-8", errors="replace",
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    # Only count top-level verdicts. Subtests and similarly named tests cannot stand in for the target.
+    verdicts = re.findall(r"^--- (PASS|FAIL|SKIP): (\w+) \(", run.stdout, re.MULTILINE)
+    return run, verdicts
+
+
+def check_baseline(go: str) -> None:
+    grouped: dict[str, set[str]] = {}
+    for _, _, package, test, _ in CASES:
+        grouped.setdefault(package, set()).add(test)
+    for package, tests in grouped.items():
+        run, verdicts = run_tests(go, package, sorted(tests))
+        if run.returncode or sorted(verdicts) != [("PASS", test) for test in sorted(tests)]:
+            raise RuntimeError(f"baseline failed or skipped tests in {package}:\n{run.stdout}")
+        print(f"baseline: {package} ({len(tests)} tests)", flush=True)
+
+
+# TestCollectMatchesScript also compares dynamic port order (#946). A summary.txt
+# mismatch alone says nothing about the live files or the archived dumps.
+FAILURE_PATTERNS = {
+    "downloaded SHA-256": r"bad part remains:",
+    "packing read cancellation": r"packing was not interrupted between chunks:",
+    "live text mode": r": live/[^:\n]+\.txt:",
+    "crash bytes": r": crash/[^\n]+\.dmp is not a copy of ",
+    "crash base dedup": r'zip entries line \d+:\n\s+got\s+"[^"]*"\n\s+want "crash/[^"]+\.dmp"',
+}
+
+
+def caught(name, test, run, verdicts) -> bool:
+    if run.returncode != 1 or verdicts != [("FAIL", test)]:
+        return False
+    failures = ("[build failed]", "[setup failed]", "panic:", "fatal error:", "signal: ", "Exception 0x")
+    if any(msg in run.stdout for msg in failures):
+        return False
+    if name in FAILURE_PATTERNS:
+        return re.search(FAILURE_PATTERNS[name], run.stdout) is not None
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--go", default="go")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    check_baseline(args.go)
     results = []
     # TemporaryDirectory owns exactly this freshly created directory. No repository path is deleted or edited.
     with tempfile.TemporaryDirectory(prefix="modavd-guard-overlays-") as directory:
@@ -119,11 +170,8 @@ def main() -> int:
             altered.write_text(text, encoding="utf-8")
             overlay = scratch / "overlay.json"
             overlay.write_text(json.dumps({"Replace": {str(original): str(altered)}}), encoding="utf-8")
-            command = [args.go, "test", "-count=1", "-timeout=30s", "-overlay", str(overlay),
-                       "./internal/" + package, "-run", "^" + test + "$"]
-            run = subprocess.run(command, cwd=ROOT, text=True, encoding="utf-8", errors="replace",
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-            killed = run.returncode != 0 and f"--- FAIL: {test}" in run.stdout and "[build failed]" not in run.stdout
+            run, verdicts = run_tests(args.go, package, [test], overlay)
+            killed = caught(name, test, run, verdicts)
             results.append({"mutation": name, "test": test, "caught": killed, "output": run.stdout})
             print(f"{'caught' if killed else 'MISSED'}: {name} ({test})", flush=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
