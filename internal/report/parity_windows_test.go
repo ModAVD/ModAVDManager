@@ -130,8 +130,154 @@ func (f *fixture) golden(t *testing.T, scenario string, parts ...string) (text s
 	text, bom = strings.CutPrefix(text, "{{BOM}}")
 	text = strings.ReplaceAll(text, "{{BASE}}", f.base)
 	text = strings.ReplaceAll(text, "{{DRIVE}}", filepath.VolumeName(f.base)[:1])
+	text = orderGoldenAdbServerPort(text, f.adbPort)
 	text = strings.ReplaceAll(text, "{{ADBPORT}}", strconv.Itoa(f.adbPort))
 	return text, bom
+}
+
+// orderGoldenAdbServerPort puts the "正在监听的 adb server" rows in the numeric port order collect-info.ps1 prints.
+// The goldens were generated with the fake adb on 47913 (testdata/gen_golden.ps1), so their 5037 row precedes
+// {{ADBPORT}}. When a fixture's adb port is below 5037, its row precedes 5037 instead. Nothing outside that section
+// changes.
+func orderGoldenAdbServerPort(text string, adbPort int) string {
+	if adbPort >= 5037 {
+		return text
+	}
+	const (
+		section = "== 正在监听的 adb server =="
+		fixed   = "端口 5037（"
+		dynamic = "端口 {{ADBPORT}}（"
+	)
+	parts := strings.SplitAfter(text, "\n")
+	inSection := false
+	fixedAt, dynamicAt := -1, -1
+	for i, part := range parts {
+		line := strings.TrimRight(part, "\r\n")
+		if line == section {
+			inSection = true
+			continue
+		}
+		if !inSection {
+			continue
+		}
+		if line == "" || (strings.HasPrefix(line, "== ") && strings.HasSuffix(line, " ==")) {
+			break
+		}
+		if strings.HasPrefix(line, fixed) {
+			fixedAt = i
+		} else if strings.HasPrefix(line, dynamic) {
+			dynamicAt = i
+		}
+	}
+	if fixedAt >= 0 && dynamicAt >= 0 {
+		parts[fixedAt], parts[dynamicAt] = parts[dynamicAt], parts[fixedAt]
+	}
+	return strings.Join(parts, "")
+}
+
+func TestGoldenAdbServerPortOrder(t *testing.T) {
+	const (
+		base      = `C:\ModAVD-golden-test`
+		section   = "== 正在监听的 adb server =="
+		fixedLine = `端口 5037（::1）  pid 777  X:\fake\other\adb.exe`
+	)
+	testCases := []struct {
+		name      string
+		adbPort   int
+		wantPorts [2]int
+		wantRows  [2]string
+	}{
+		{
+			name: "adb port below 5037", adbPort: 1469,
+			wantPorts: [2]int{1469, 5037},
+			wantRows: [2]string{
+				"端口 1469（127.0.0.1）  pid 4242  （路径读不到）",
+				fixedLine,
+			},
+		},
+		{
+			name: "adb port above 5037", adbPort: 47913,
+			wantPorts: [2]int{5037, 47913},
+			wantRows: [2]string{
+				fixedLine,
+				"端口 47913（127.0.0.1）  pid 4242  （路径读不到）",
+			},
+		},
+	}
+	portAtStart := regexp.MustCompile(`^端口 (\d+)（`)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fixture{base: base, adbPort: tc.adbPort}
+			got, gotBOM := f.golden(t, "full", "collect", "summary.txt")
+			// The raw golden plus placeholder substitution, with just the two listener rows swapped when the fake
+			// adb is below 5037: every other line, the BOM and CRLF endings must stay unchanged.
+			b, err := os.ReadFile(goldenPath("full", "collect", "summary.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, wantBOM := strings.CutPrefix(string(b), "{{BOM}}")
+			want = strings.NewReplacer(
+				"{{BASE}}", base,
+				"{{DRIVE}}", filepath.VolumeName(base)[:1],
+				"{{ADBPORT}}", strconv.Itoa(tc.adbPort),
+			).Replace(want)
+			if tc.adbPort < 5037 {
+				parts := strings.SplitAfter(want, "\n")
+				fixedAt, dynamicAt := -1, -1
+				dynamicLine := fmt.Sprintf("端口 %d（127.0.0.1）  pid 4242  （路径读不到）", tc.adbPort)
+				for i, part := range parts {
+					switch strings.TrimRight(part, "\r\n") {
+					case fixedLine:
+						fixedAt = i
+					case dynamicLine:
+						dynamicAt = i
+					}
+				}
+				if fixedAt < 0 || dynamicAt < 0 {
+					t.Fatalf("golden listener rows missing: 5037 index %d, %d index %d", fixedAt, tc.adbPort, dynamicAt)
+				}
+				parts[fixedAt], parts[dynamicAt] = parts[dynamicAt], parts[fixedAt]
+				want = strings.Join(parts, "")
+			}
+			if gotBOM != wantBOM {
+				t.Errorf("BOM = %v, want %v", gotBOM, wantBOM)
+			}
+			if got != want {
+				compareLines(t, "rendered golden", lines(got), lines(want))
+				t.Error("rendered golden differs from the expected bytes")
+			}
+			gotLines := lines(got)
+			start := -1
+			for i, line := range gotLines {
+				if line == section {
+					start = i
+					break
+				}
+			}
+			if start < 0 || start+3 >= len(gotLines) || gotLines[start+3] != "" {
+				t.Fatal("listener section not found, or not two rows followed by a blank line")
+			}
+			var gotPorts [2]int
+			for i, row := range gotLines[start+1 : start+3] {
+				if row != tc.wantRows[i] {
+					t.Errorf("listener row %d = %q, want %q", i, row, tc.wantRows[i])
+				}
+				m := portAtStart.FindStringSubmatch(row)
+				if m == nil {
+					t.Fatalf("listener row %d has no port: %q", i, row)
+				}
+				if gotPorts[i], err = strconv.Atoi(m[1]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if gotPorts[0] >= gotPorts[1] {
+				t.Errorf("listener ports %v are not strictly ascending", gotPorts)
+			}
+			if gotPorts != tc.wantPorts {
+				t.Errorf("listener ports = %v, want %v", gotPorts, tc.wantPorts)
+			}
+		})
+	}
 }
 
 func lines(s string) []string {
