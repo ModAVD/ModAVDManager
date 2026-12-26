@@ -4,7 +4,7 @@
 
 [Keymap implementation and window integration](../../internal/keymap/README.en.md) · [CLI reference](../en/cli.md)
 
-Each instance has one `avd/mas_<i>.avd/modavd-keymap.json`. Renaming the instance leaves the path intact, and cloning the instance copies the document. A missing file starts at revision 0 with no profiles and mapping disabled.
+Each instance stores its keymap in `modavd-keymap.json` in the instance directory. The default path is `avd/mas_<i>.avd/modavd-keymap.json`. Renaming the instance leaves the path intact, and cloning the instance copies the document. A missing file starts at revision 0 with no profiles and mapping disabled.
 
 ## CLI actions
 

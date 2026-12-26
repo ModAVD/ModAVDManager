@@ -4,7 +4,7 @@
 
 [按键方案实现与窗口集成](../../internal/keymap/README.md) · [命令行参考](../zh/cli.md)
 
-每台实例有一份 `avd/mas_<i>.avd/modavd-keymap.json`。实例改名不改变路径，复制实例会复制这份文档。没有文件时从版本 0 开始，方案列表为空，映射关闭。
+每台实例的按键方案保存在实例目录下的 `modavd-keymap.json`，默认路径为 `avd/mas_<i>.avd/modavd-keymap.json`。实例改名不改变路径，复制实例会复制这份文档。没有文件时从版本 0 开始，方案列表为空，映射关闭。
 
 ## 命令行操作
 
