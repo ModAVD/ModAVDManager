@@ -359,39 +359,6 @@ func patchBaseOK(r *root.Root, base Version) bool {
 const qemuImageExe = emulatorPrefix + "qemu-img.exe"
 const qemuImageManifest = qemuImageExe + ".manifest"
 
-// Windows can cache an EXE's activation context by path and modification time.
-// Keep the new copy's write time when the target includes the UTF-8 manifest,
-// even if an earlier updater already copied both files with their old times.
-// Only the package copy changes. The installed SDK remains intact for rollback,
-// and verifyPackage checks the copied bytes and manifest before staging.
-func (l layout) copyPackageFile(rel string, hasQemuManifest bool) error {
-	if !root.CurrentPlatform().Windows() || !hasQemuManifest || !strings.EqualFold(rel, qemuImageExe) {
-		return copyFile(l.at(rel), l.pkgAt(rel))
-	}
-	// The selected root itself may be an alias. Reject redirects below it.
-	base := realOrSame(l.root)
-	src, err := retainedPath(base, rel, false)
-	if err != nil {
-		return err
-	}
-	dst, err := retainedPath(base, updateDirName+"/pkg/"+rel, true)
-	if err != nil {
-		return err
-	}
-	in, err := root.OpenShared(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	return writeRetainedExclusive(dst, 0o644, func(out *os.File) error {
-		_, err := out.ReadFrom(in)
-		return err
-	})
-}
-
 // buildPatchedPackage is AUTO-MAS build_patched_package: pkg\ = the base files from the root (by the root manifest)
 // that the patch does not touch, plus the patch's added and modified files. Deleted files are just not copied.
 func (l layout) buildPatchedPackage(r *root.Root, archive string, base Version) (int, error) {
