@@ -34,21 +34,34 @@ var shotEncoder = png.Encoder{CompressionLevel: png.BestSpeed, BufferPool: &shot
 // finished reading them. Leave unusually large frames to the GC.
 const maxShotScratch = 8 << 20
 
-// A single weak slot across all instances. A pool per worker can keep
-// several full frames alive while the manager is idle.
-var shotScratch struct {
+// Each stage shares one weak slot across all instances. Keep the small
+// encoding buffer separate so it cannot evict the native capture buffer.
+var shotScratch, scaledScratch shotPixelSlot
+
+type shotPixelSlot struct {
 	sync.Mutex
 	spare weak.Pointer[[]byte]
+}
+
+func (s *shotPixelSlot) take() *[]byte {
+	s.Lock()
+	b := s.spare.Value()
+	s.spare = weak.Pointer[[]byte]{}
+	s.Unlock()
+	return b
+}
+
+func (s *shotPixelSlot) put(b *[]byte) {
+	s.Lock()
+	s.spare = weak.Make(b)
+	s.Unlock()
 }
 
 func frameBuffer(format uint32, size int) ([]byte, *[]byte) {
 	if (format != mxFmtBGRA && format != mxFmtRGBA) || size > maxShotScratch {
 		return make([]byte, size), nil
 	}
-	shotScratch.Lock()
-	b := shotScratch.spare.Value()
-	shotScratch.spare = weak.Pointer[[]byte]{}
-	shotScratch.Unlock()
+	b := shotScratch.take()
 	if b == nil {
 		b = new([]byte)
 	}
@@ -74,9 +87,7 @@ type sharedFrame struct {
 
 func (f *sharedFrame) releasePixels() {
 	if f.scratch != nil {
-		shotScratch.Lock()
-		shotScratch.spare = weak.Make(f.scratch)
-		shotScratch.Unlock()
+		shotScratch.put(f.scratch)
 		f.scratch, f.pixels = nil, nil
 	}
 }
@@ -96,6 +107,29 @@ func (f *sharedFrame) setLayout(rotation shotRotationSample) {
 	f.layout = fmt.Sprintf("%x-%x-%x", rotation.revision, f.width, f.height)
 }
 
+// Only cache images within the thumbnail size budget. upright overwrites
+// every RGBA byte, including alpha, before handing the image to an encoder.
+const maxScaledBytes = 4 * thumbnailMaxEdge * thumbnailMaxEdge
+
+func encodingImage(w, h int) *image.RGBA {
+	rect := image.Rect(0, 0, w, h)
+	if w <= thumbnailMaxEdge && h <= thumbnailMaxEdge {
+		size := 4 * w * h
+		if b := scaledScratch.take(); b != nil && cap(*b) >= size {
+			return &image.RGBA{Pix: (*b)[:size], Stride: 4 * w, Rect: rect}
+		}
+	}
+	return image.NewRGBA(rect)
+}
+
+func releaseEncodingImage(img *image.RGBA) {
+	pix := img.Pix
+	img.Pix = nil
+	if pix != nil && cap(pix) <= maxScaledBytes {
+		scaledScratch.put(&pix)
+	}
+}
+
 // upright is the picture turned the way the guest shows it, not larger than edge (0: as large as it is). It is done with
 // the frame's pixels.
 func (f *sharedFrame) upright(rotation displayRotation, edge int) (*image.RGBA, error) {
@@ -111,7 +145,7 @@ func (f *sharedFrame) upright(rotation displayRotation, edge int) (*image.RGBA, 
 	if rotation == rotation90 || rotation == rotation270 {
 		w, h = h, w
 	}
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	img := encodingImage(w, h)
 	dstOrigin, dstPixelStep, dstRowStep := 0, 4, img.Stride
 	switch rotation {
 	case rotation0:
@@ -155,7 +189,7 @@ func (f *sharedFrame) png(rotation displayRotation, edge int) ([]byte, error) {
 	err = shotEncoder.Encode(&b, img)
 	data := b.Bytes()
 	// The pooled encoder may still reference its last image and writer.
-	img.Pix = nil
+	releaseEncodingImage(img)
 	b = bytes.Buffer{}
 	if err != nil {
 		return nil, err
@@ -171,5 +205,6 @@ func (f *sharedFrame) jpeg(rotation displayRotation, edge, quality int) ([]byte,
 	}
 	var b bytes.Buffer
 	err = jpeg.Encode(&b, img, &jpeg.Options{Quality: quality})
+	releaseEncodingImage(img)
 	return b.Bytes(), img.Rect.Size(), err
 }
