@@ -3,7 +3,6 @@ package emu
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"strings"
 	"time"
 
@@ -97,72 +96,8 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			if inst.NextPlay() && mode == setupLaunched {
 				trace.Run("next-uwb", func() { m.guestTune().SetupNextUWB(ctx, i) })
 			}
-			// Windows Next Play advertises the virtual display mode through QEMU,
-			// but Android can still select its default 60 Hz render vote.
-			if inst.NextPlay() && (mode != setupAdopted || r.FirstBoot) {
-				trace.Run("guest-refresh", func() {
-					if !m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched) && ctx.Err() == nil {
-						m.Log.Warnf("实例 %d 未能同步 Android 刷新率，下次开机重试", i)
-					}
-				})
-			}
-			if captivePortalFallback(runtime.GOOS == "windows", inst.NextPlay(), settings) {
-				trace.Run("captive-portal", func() { m.startCaptivePortalFallback(ctx, i) })
-			} else {
-				trace.Run("captive-portal", func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) })
-			}
-		}
-		if rooted && !r.nextRestart {
-			if inst.NextPlay() {
-				trace.Run("data-space-check", func() { m.checkDataSpace(ctx, i) })
-				if err := ctxErr(ctx); err != nil {
-					return r, err
-				}
-			}
-			// A create shuts down without launching any apps. Start the
-			// per-boot prefetch watcher on the first real start instead.
-			creating := m.creationAttempt().IsCreating(i)
-			if !creating {
-				trace.Run("launch-prefetch", func() { m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage) })
-			}
-			if !m.autoTrimSkipped(i, r.FirstBoot) {
-				trace.Run("auto-trim", func() { m.autoTrim(ctx, i, mode) })
-			}
-			// Not under autoTrimSkipped: a normal first boot still gets its download disk. A create's boot does
-			// not: it is shut down right after the setup, and the script's wait for the shared storage would come
-			// out of create's deadline (setupNew).
-			if !creating {
-				disk := trace.Begin("download-disk")
-				err := m.setupDownloadDisk(ctx, i, settings)
-				if err != nil {
-					disk.End("error")
-					return r, err
-				}
-				disk.End("returned")
-				// The resource watch after the download disk, as 12a after 12 on classic.
-				trace.Run("resource-watch", func() { m.setupResWatch(ctx, i, settings) })
-				if err := ctxErr(ctx); err != nil {
-					return r, err
-				}
-			}
-		}
-		if !r.nextRestart {
-			// Diagnostic policy is live and host-owned; ordinary host logcat
-			// capture runs on every boot without requiring diagnostics or root.
-			if rooted && inst.NextPlay() {
-				diagnostic := trace.Begin("diagnostic-guest")
-				_, err := m.applyDiagnosticGuest(ctx, i)
-				diagnostic.Finish(err)
-				if err != nil {
-					m.Log.Warnf("实例 %d 设置日志缓冲区失败: %v", i, err)
-				}
-			}
-			trace.Run("logcat", func() { r.LogcatFile = m.ensureLogcat(ctx, i) })
-			// The clock source, step 13 of the classic setup and late for the same reason. Windows only, as
-			// tsc=nowatchdog is: under KVM the launcher passes tsc=reliable, a Mac guest has no tsc. A cancelled start
-			// must not replace the record of a good boot.
-			if inst.Engine.Runtime().Process == engine.WindowsNextProcess && ctx.Err() == nil {
-				trace.Run("clock-source", func() { m.recordNextClocksource(ctx, inst, rooted, logPath) })
+			if err := m.afterBootNextLanes(ctx, inst, settings, mode, logPath, prefetchPackage, rooted, &r); err != nil {
+				return r, err
 			}
 		}
 		if rooted && inst.NextPlay() && !r.nextRestart {
