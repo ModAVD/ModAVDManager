@@ -568,6 +568,10 @@ func (s *Service) Set(ctx context.Context, i int, c ap.Change) (*Result, error) 
 	switch {
 	case err != nil:
 		res.Applied, res.Error = "failed", errs.As(err).Message
+		if errs.OutputOf(err) != "" {
+			s.log().Infof("%s", errs.LogText(err))
+			res.Error = err.Error()
+		}
 		s.log().Warnf("实例 %d 按应用走代理没生效：%s", i, res.Error)
 	case !applied.Active():
 		res.Applied = "off"
@@ -644,20 +648,23 @@ func (s *Service) put(ctx context.Context, i int, set ap.Setting) (*ap.Status, e
 	cfg := set.GuestConfig().Marshal()
 	f, err := os.CreateTemp("", "modavd-proxy-config-*.json")
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "写不了临时文件: "+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("无法在电脑上暂存实例 %d 的代理设置", i)).
+			WithOutput(err.Error()).WithAdvice("检查电脑的剩余磁盘空间后再试")
 	}
 	_, werr := f.Write(cfg)
 	f.Close()
 	defer os.Remove(f.Name())
 	if werr != nil {
-		return nil, errs.Wrap(errs.Internal, werr, "写不了临时文件: "+werr.Error())
+		return nil, errs.Wrap(errs.Internal, werr, fmt.Sprintf("无法在电脑上暂存实例 %d 的代理设置", i)).
+			WithOutput(werr.Error()).WithAdvice("检查电脑的剩余磁盘空间后再试")
 	}
 	conf := ap.GuestDir + "/" + ap.ConfigName
 	if !s.Push(ctx, i, f.Name(), conf+".new") {
 		return nil, errs.Newf(errs.Internal, "实例 %d 推送代理设置失败", i)
 	}
 	if r := s.Shell(ctx, i, "mv -f "+conf+".new "+conf, 0); r.Code != 0 {
-		return nil, errs.Newf(errs.Internal, "实例 %d 换不了代理设置：%s", i, contract.Tail(r.Out, 200))
+		return nil, errs.Newf(errs.Internal, "实例 %d 无法更新代理设置，没能识别原因", i).
+			WithOutput(fmt.Sprintf("exit %d: %s", r.Code, contract.Tail(r.Out, 200))).WithAdvice("重新启动实例后再试")
 	}
 	st, err := s.proxyDaemon(ctx, i, ProxyExe, d.Sum, "start", proxyGuestWait)
 	if err != nil {
@@ -668,24 +675,27 @@ func (s *Service) put(ctx context.Context, i int, set ap.Setting) (*ap.Status, e
 		if why == "" {
 			why = "规则状态 " + contract.OrText(st.Rules, "未知")
 		}
-		return st, errs.Newf(errs.Unsupported, "实例 %d 的客体程序没把规则挂上：%s", i, why).
-			WithAdvice("这个系统镜像可能不支持按应用走代理；modavd collect-info 收集信息后反馈")
+		return st, errs.Newf(errs.Unsupported, "实例 %d 的按应用走代理没有生效，没能识别原因", i).
+			WithOutput(why).
+			WithAdvice("重新启动实例后再试。仍然没有生效的话，这个实例的安卓系统可能不支持")
 	}
 	return st, nil
 }
 
 func (s *Service) ensureDaemon(ctx context.Context, i int, d Carried) error {
 	if r := s.Shell(ctx, i, "mkdir -p "+ap.GuestDir, 0); r.Code != 0 {
-		return errs.Newf(errs.Internal, "实例 %d 里建不了 %s：%s", i, ap.GuestDir, contract.Tail(r.Out, 200))
+		return errs.Newf(errs.Internal, "实例 %d 无法创建代理所需的文件夹", i).
+			WithOutput(fmt.Sprintf("%s (exit %d): %s", ap.GuestDir, r.Code, contract.Tail(r.Out, 200))).WithAdvice("重新启动实例后再试")
 	}
 	if s.guestDaemonSum(ctx, i) == d.Sum {
 		return nil
 	}
 	if !s.Push(ctx, i, d.Local, ProxyExe+".new") {
-		return errs.Newf(errs.Internal, "实例 %d 推送 %s 失败", i, guest.ProxyDaemonName)
+		return errs.Newf(errs.Internal, "无法将代理程序复制到实例 %d，没能识别原因", i).
+			WithOutput(guest.ProxyDaemonName).WithAdvice("重新启动实例后再试")
 	}
 	if r := s.Su(ctx, i, ReplaceDaemonScript(ProxyExe), proxyGuestWait); r.Code != 0 {
-		return suError(i, r.Out)
+		return suError(i, r)
 	}
 	return nil
 }
@@ -734,6 +744,10 @@ func (s *Service) GuestStatus(ctx context.Context, i int, notes *[]string) (*ap.
 		*notes = append(*notes, errs.As(err).Message+"；下次开机或改设置时换上")
 		return nil, ""
 	}
+	if errs.OutputOf(err) != "" {
+		s.log().Infof("%s", errs.LogText(err))
+		return nil, err.Error()
+	}
 	return nil, errs.As(err).Message
 }
 
@@ -749,16 +763,19 @@ func (s *Service) proxyDaemon(ctx context.Context, i int, exe, sum, cmd string, 
 	lines := strings.Split(strings.TrimSpace(r.Out), "\n")
 	var st ap.Status
 	if err := json.Unmarshal([]byte(strings.TrimSpace(lines[len(lines)-1])), &st); err != nil {
-		return nil, suError(i, r.Out)
+		return nil, suError(i, r)
 	}
 	return &st, nil
 }
 
-func suError(i int, out string) error {
+func suError(i int, r adb.Result) error {
+	out := r.Out
 	if strings.Contains(out, "su: not found") || strings.Contains(out, "su: inaccessible") {
-		return errs.Newf(errs.Unsupported, "实例 %d 的系统镜像没有 su，不支持按应用走代理", i)
+		return errs.Newf(errs.Unsupported, "实例 %d 的安卓系统不支持按应用走代理", i).
+			WithOutput(fmt.Sprintf("exit %d: %s", r.Code, out))
 	}
-	return errs.Newf(errs.Internal, "实例 %d 的客体程序没有正常回答：%s", i, contract.OrText(contract.Tail(out, 300), "没有输出"))
+	return errs.Newf(errs.Internal, "实例 %d 的代理服务未正常响应，没能识别原因", i).
+		WithOutput(fmt.Sprintf("exit %d: %s", r.Code, contract.OrText(contract.Tail(out, 300), "没有输出"))).WithAdvice("重新启动实例后再试")
 }
 
 // Setup runs the after-boot step for the per-app proxy (best-effort warnings only).
@@ -768,6 +785,9 @@ func (s *Service) Setup(ctx context.Context, i int) {
 	}
 	t := time.Now()
 	set, st, err := s.Apply(ctx, i)
+	if errs.OutputOf(err) != "" {
+		s.log().Infof("%s", errs.LogText(err))
+	}
 	switch {
 	case err != nil && set.Active():
 		s.log().Warnf("实例 %d 按应用走代理没生效（名单里的应用这次开机直连）：%s", i, errs.As(err).Message)

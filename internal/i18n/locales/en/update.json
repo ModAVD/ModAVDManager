@@ -90,6 +90,7 @@
   "从 Mirror 酱下载全量包 %v": "Download full package %v from MirrorChyan",
   "从 Mirror 酱下载增量包（%s → %s）": "Download delta package from MirrorChyan (%s -> %s)",
   "保存更新设置失败": "Failed to save update settings",
+  "无法读取现有更新设置，已保留原文件": "Could not read the existing update settings. The original file was left unchanged.",
   "无法确认保留的经典引擎文件身份": "Could not verify the identity of a retained Classic engine file",
   "旧经典引擎中未纳入保留清单的文件不会带入新版：%s": "Old Classic engine files outside the retention list will not be carried over: %s",
   "正在保存更新设置，请稍后再试": "Update settings are being saved. Try again shortly",

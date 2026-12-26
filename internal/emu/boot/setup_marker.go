@@ -167,7 +167,8 @@ func Use(mk SetupMarker, ok bool, q host.Process, now time.Time) (use, stale boo
 // counts as none: the start that wrote it cannot be matched any more).
 func (m SetupStore) Read(i int) (SetupMarker, bool) {
 	var s SetupMarker
-	b, err := os.ReadFile(m.Path(i))
+	// Shared for deletion as well: Remove may come at the same moment.
+	b, err := root.ReadFileShared(m.Path(i))
 	if err != nil || json.Unmarshal(b, &s) != nil {
 		return SetupMarker{}, false
 	}

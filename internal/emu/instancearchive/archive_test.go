@@ -493,7 +493,8 @@ func TestInstallPublishesOnceAndRollsBack(t *testing.T) {
 	}
 }
 
-func TestRestoreAgainstNonzeroBacking(t *testing.T) {
+func testRestoreTool(t *testing.T) Tool {
+	t.Helper()
 	img := os.Getenv("MODAVD_TEST_QEMU_IMG")
 	if img == "" {
 		var err error
@@ -502,18 +503,67 @@ func TestRestoreAgainstNonzeroBacking(t *testing.T) {
 			t.Skip("qemu-img not installed")
 		}
 	}
-	key := bytes.Repeat([]byte{0x42}, 1<<20)
-	c := testCodec(t, key)
-	rebuilding := false
-	c.Tool = func(ctx context.Context, _ time.Duration, args ...string) ([]byte, []byte, int, error) {
-		if !rebuilding {
-			t.Fatal("rebuilding was not announced before running qemu-img")
-		}
+	return func(ctx context.Context, _ time.Duration, args ...string) ([]byte, []byte, int, error) {
 		b, err := exec.CommandContext(ctx, img, args...).CombinedOutput()
 		if err != nil {
 			t.Logf("%s: %s", args[0], b)
 		}
 		return b, nil, 0, err
+	}
+}
+
+func TestRestoreSparseDisk(t *testing.T) {
+	// The packaged qemu-img 2.12 starts allocating clusters in holes
+	// beyond 2 GiB. Also cover an overlay larger than its backing file.
+	const size int64 = 4 << 30
+	for _, tc := range []struct {
+		name string
+		base int64
+	}{{"same-size", size}, {"grown", 1 << 20}} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := make([]byte, 1<<20)
+			c := testCodec(t, key)
+			c.Tool = testRestoreTool(t)
+			m := Manifest{Version: Version, Image: c.ImageID, Sizes: [3]int64{tc.base, size, int64(len(key))}}
+			path := testZIP(t, t.TempDir(), m, []string{"base/0000000000000000", "data/00000000ffff0000"})
+			r, err := c.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			dst := t.TempDir()
+			if err = c.Restore(t.Context(), r, dst, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			overlay := filepath.Join(dst, "userdata.img.qcow2")
+			n, err := c.info(t.Context(), overlay, filepath.Join(dst, "userdata.img"))
+			if err != nil || n != size {
+				t.Fatalf("virtual size %d, want %d: %v", n, size, err)
+			}
+			st, err := os.Stat(overlay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Plenty of room for qcow2 metadata, but not the extra 64 MiB
+			// written by convert -B on a nearly empty 4 GiB disk.
+			if st.Size() > 16<<20 {
+				t.Fatalf("sparse disk grew to %d bytes", st.Size())
+			}
+			t.Logf("sparse 4 GiB overlay: %d bytes", st.Size())
+		})
+	}
+}
+
+func TestRestoreAgainstNonzeroBacking(t *testing.T) {
+	tool := testRestoreTool(t)
+	key := bytes.Repeat([]byte{0x42}, 1<<20)
+	c := testCodec(t, key)
+	rebuilding := false
+	c.Tool = func(ctx context.Context, limit time.Duration, args ...string) ([]byte, []byte, int, error) {
+		if !rebuilding {
+			t.Fatal("rebuilding was not announced before running qemu-img")
+		}
+		return tool(ctx, limit, args...)
 	}
 	m := Manifest{Version: 2, Settings: Settings{DataEncryption: "none"}, Image: c.ImageID, Sizes: [3]int64{1 << 20, 1 << 20, 1 << 20}}
 	// Zero the first 64 KiB in both layers. An inherited nonzero byte on

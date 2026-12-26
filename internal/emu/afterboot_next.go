@@ -49,6 +49,14 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	if err := ctxErr(ctx); err != nil {
 		return r, err
 	}
+	beginPackages := func() (func() string, context.CancelFunc) {
+		sample := trace.Begin("first-boot-package-list")
+		disable, cancel := m.guestTune().BeginNextDebloat(ctx, i, nextPreinstalledPolicy)
+		sample.End("returned")
+		return disable, cancel
+	}
+	var disable func() string
+	var sampled time.Time
 	needConsoleFallback := rooted
 	if !rooted {
 		var state string
@@ -105,6 +113,9 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			revoke, err := m.syncAppRoot(ctx, inst, p, appRoot, mayRestart)
 			appRootTiming.Finish(err)
 			if err != nil {
+				if errs.OutputOf(err) != "" {
+					m.Log.Infof("%s", errs.LogText(err))
+				}
 				m.Log.Warnf("实例 %d 应用 root 设置尚未生效：%v", i, err)
 				// Even an enabled switch may have a pending revocation.
 				var installErr *appRootInstallError
@@ -137,6 +148,14 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		}
 		r.nextServices = boot.services
 		if inst.Engine.Runtime().Process == engine.WindowsNextProcess {
+			// Only a fresh launch past the restart decision can use the network
+			// setup to space out two reads. No packages change until after Bluetooth.
+			if mode == setupLaunched && !m.initialized(i) {
+				var cancel context.CancelFunc
+				disable, cancel = beginPackages()
+				defer cancel()
+				sampled = time.Now()
+			}
 			if settings.NextWiFi != "off" {
 				trace.Run("wifi", func() { m.guestTune().SetupNextWiFi(ctx, i) })
 			}
@@ -174,10 +193,13 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	prog.needReady()
 	prog.emit("first_boot", fmt.Sprintf("实例 %d：新引擎首次开机，关蓝牙", i), progressFirstBoot)
-	sample := trace.Begin("first-boot-package-list")
-	disable, cancel := m.guestTune().BeginNextDebloat(ctx, i, nextPreinstalledPolicy)
-	defer cancel()
-	sample.End("returned")
+	// A slow network or linker check can consume the whole list deadline.
+	// Discard a stale sample and start both normal budgets here instead.
+	if disable == nil || time.Since(sampled) > 2*nextPreinstalledPolicy.ListInterval {
+		var cancel context.CancelFunc
+		disable, cancel = beginPackages()
+		defer cancel()
+	}
 	if err := emuboot.InitializeNext(m.Root, i, m.Log, trace, emuboot.NextInput{
 		Rooted: rooted, Launched: mode == setupLaunched, LinkerUnknown: linkerUnknown, LogPath: logPath,
 	}, emuboot.NextInitialization{
@@ -322,7 +344,10 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 		rotate := trace.Begin("orientation")
 		if err := m.setupOrientation(ctx, inst, orientation); err != nil {
 			rotate.End("error")
-			m.Log.Warnf("%s", err.Error())
+			m.Log.Warnf("%s", err)
+			if errs.OutputOf(err) != "" {
+				m.Log.Infof("%s", errs.LogText(err))
+			}
 		} else {
 			rotate.End("returned")
 		}
@@ -339,6 +364,9 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, m
 		if err := m.applyRegional(ctx, i, mode); err != nil {
 			regional.End("error")
 			m.Log.Warnf("实例 %d 语言设置未完成，下次继续: %v", i, err)
+			if errs.OutputOf(err) != "" {
+				m.Log.Infof("%s", errs.LogText(err))
+			}
 		} else {
 			regional.End("returned")
 		}

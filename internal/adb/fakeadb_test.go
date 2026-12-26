@@ -378,6 +378,25 @@ func TestBootStatusCommandFallback(t *testing.T) {
 	}
 }
 
+func TestBootUnauthorizedCommandFallback(t *testing.T) {
+	f := newFakeAdb(t)
+	serial := f.c.Root.Ports().Serial(0)
+	f.reset(t, "device:"+serial)
+	if f.c.BootUnauthorized(t.Context(), serial, 5*time.Second) {
+		t.Fatal("online device reported as unauthorized")
+	}
+	f.c.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+		if !slices.Equal(args, []string{"-P", strconv.Itoa(f.c.Root.AdbServerPort()), "-s", serial, "get-state"}) {
+			t.Errorf("unexpected command: %q", args)
+		}
+		fmt.Fprintln(stderr, "error: device unauthorized.")
+		return 1
+	}
+	if !f.c.BootUnauthorized(t.Context(), serial, 5*time.Second) {
+		t.Fatal("lost authorization error")
+	}
+}
+
 func TestPrepareForCloseFakeAdb(t *testing.T) {
 	f := newFakeAdb(t)
 	ctx := context.Background()

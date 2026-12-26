@@ -17,14 +17,33 @@ export function taskName(job, inst) {
 // what a failed task of a kind is called; made: whether there is an instance of the creation
 export const failedWord = (kind, made = true) => ({ start: T.st.fail, create: made ? T.st.createN : T.strip.noInst, resume: T.st.createN, install: T.strip.apkBad, components: T.strip.getBad }[kind] || T.strip.bad);
 
-// Why a start failed, for people: the server's message about an emulator that quit carries its exit code and the end of its
-// log, which are in 问题反馈. up: the emulator is still running.
+// The causes the server names in details.reason, with what to do about them.
+function knownCause({ details: d } = {}) {
+  if (d?.reason === 'hypervisor_access_denied') return T.strip.denied;
+  if (d?.reason === 'graphics_driver_too_old') return T.strip.driver(d.graphics_card, d.driver_current, d.driver_required);
+  if (d?.reason === 'graphics_card_too_old') return T.strip.card(d.graphics_card);
+  return '';
+}
+
+// The emulator quit and only its log, in error.output, says more.
+const quitUnknown = (e) => e.code === 'launch_failed' && /emulator\.exe|\bpid \d/.test([e.message, e.output].join('\n'));
+
+// Why the first start of a creation failed, '' when only the log says. The server's advice is for the command line.
+export function whyHalf(error) {
+  const e = error || {};
+  if (e.code === 'timeout') return knownCause(e) || T.strip.halfSlow;
+  return knownCause(e) || (quitUnknown(e) ? T.strip.halfQuit : '');
+}
+
+// Why a start failed, for people: of an emulator that quit only its exit code and the end of its log are known, which are in
+// 问题反馈. up: the emulator is still running.
 export function whyFailed(error, up = false) {
   const e = error || {};
-  if (e.details?.reason === 'hypervisor_access_denied') return T.strip.denied;
+  const known = knownCause(e);
+  if (known) return known;
   if (e.code === 'insufficient_memory') return T.strip.memWhy;
   if (e.code === 'timeout') return up ? T.strip.slowUp : T.strip.slow;
-  if (!up && e.code === 'launch_failed' && !e.advice && /emulator\.exe|\bpid \d/.test(e.message || '')) return T.strip.quit;
+  if (!up && !e.advice && quitUnknown(e)) return T.strip.quit;
   return [e.message, e.advice].filter(Boolean).join('\n') || T.strip.unknown;
 }
 
@@ -40,7 +59,7 @@ export const driveOf = (dir) => /^([A-Za-z]):/.exec(dir || '')?.[1].toUpperCase(
 export function whyTask(job, inst) {
   const e = job.error || {};
   if (isFull(job)) return { text: driveOf(e.details.volume) ? T.strip.driveUp(driveOf(e.details.volume)) : T.strip.diskUp, known: true };
-  const apk = job.kind === 'install' && APK.find(([what]) => what.test(e.message || ''));
+  const apk = job.kind === 'install' && APK.find(([what]) => what.test(e.message || '') || what.test(e.output || ''));
   if (apk) return { text: apk[1](inst), known: true };
   const advice = job.kind === 'playstore-import' ? importAdvice(e) : e.advice;
   return { text: [e.message, advice || (job.kind === 'collect-info' ? T.strip.logTip : T.strip.unknown)].filter(Boolean).join('\n'), known: !!advice };

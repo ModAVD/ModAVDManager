@@ -234,7 +234,9 @@ func (s *Service) ApplyDiagnosticGuestRuntime(ctx context.Context, i int) (bool,
 	}
 	res := s.Su(ctx, i, script, 10*time.Second)
 	if res.Code != 0 {
-		return true, fmt.Errorf("调整客体日志缓冲区失败，退出码 %d: %s", res.Code, contract.Tail(res.Out, 400))
+		output := fmt.Sprintf("exit %d: %s", res.Code, contract.Tail(res.Out, 400))
+		s.log().Infof("logcat (instance %d): %s", i, output)
+		return true, errs.New(errs.Internal, "无法调整安卓日志的存储空间").WithOutput(output)
 	}
 	return true, nil
 }

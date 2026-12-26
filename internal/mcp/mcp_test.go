@@ -939,6 +939,10 @@ func TestNewManagerError(t *testing.T) {
 func TestErrorTextBootDiag(t *testing.T) {
 	e := errs.Wrap(errs.Timeout, errs.WithDetail(errs.New(errs.Timeout, "启动超时"), errs.BootDiagDir,
 		`D:\r\logs\mas_1-20261104-100000-bootfail`), "实例 1 启动超时")
+	if got := errorText(errs.Wrap(errs.Timeout, e.WithOutput("raw"), "timeout")); !strings.HasSuffix(got, "\n\n详细信息：\nraw") {
+		t.Fatal(got)
+	}
+	e.Output = ""
 	if got, want := errorText(e), "实例 1 启动超时\n错误码: timeout\n开机失败时的客体现场: D:\\r\\logs\\mas_1-20261104-100000-bootfail\nerror.details: "+
 		`{"boot_diag_dir":"D:\\r\\logs\\mas_1-20261104-100000-bootfail"}`; got != want {
 		t.Errorf("errorText = %q, want %q", got, want)

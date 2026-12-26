@@ -1,13 +1,14 @@
-// The HTTP contract (internal/ui/API.md): JSON in and out, errors as {error:{code,message,advice}}.
+// The HTTP contract (internal/ui/API.md): JSON in and out, errors as {error:{code,message,advice,details?,output?}}.
 
 export class ApiError extends Error {
   // details: the machine-readable extras of some errors (details.reason says which way out to offer)
-  constructor(status, code, message, advice, details) {
+  constructor(status, code, message, advice, details, output) {
     super(message);
     this.status = status;
     this.code = code;
     this.advice = advice || '';
     this.details = details || {};
+    this.output = output || '';
   }
 }
 
@@ -44,7 +45,7 @@ async function toError(res) {
   let e = null;
   try { e = (await res.json()).error; } catch { /* not JSON */ }
   return new ApiError(res.status, (e && e.code) || 'http_' + res.status,
-    (e && e.message) || t('操作失败（HTTP {status}）', { status: res.status }), e && e.advice, e && e.details);
+    (e && e.message) || t('操作失败（HTTP {status}）', { status: res.status }), e && e.advice, e && e.details, e && e.output);
 }
 
 export const api = {

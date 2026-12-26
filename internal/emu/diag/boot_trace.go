@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"modavd/internal/emu/contract"
@@ -15,6 +16,7 @@ import (
 // Like shutdown timing, collect only observations in memory. No additional
 // guest commands, OS probes, lifecycle locks or waits on the startup path.
 type BootTrace struct {
+	mu        sync.Mutex // the lanes of a setup write side by side
 	start     time.Time
 	request   string
 	instance  int
@@ -35,12 +37,18 @@ func NewBootTrace(start time.Time, request string, instance int) *BootTrace {
 
 func (t *BootTrace) Instance() int { return t.instance }
 
-func (t *BootTrace) Text() string { return t.lines.String() }
+func (t *BootTrace) Text() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.lines.String()
+}
 
 func (t *BootTrace) Mark(round int, when time.Time, phase, Event string) {
 	if t == nil {
 		return
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.events >= bootTimingEvents {
 		t.truncated = true
 		return

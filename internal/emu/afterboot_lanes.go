@@ -1,0 +1,110 @@
+package emu
+
+import (
+	"context"
+
+	"modavd/internal/avd"
+	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/engine"
+	"modavd/internal/instsettings"
+)
+
+// afterBootNextLanes runs the last steps of the new engine's setup. Each of them is an adb round trip to the guest or
+// several, so they run in parallel lanes, like the classic engine's (afterBoot). A lane holds the order its steps need;
+// steps of different lanes have no order between them. All of them have returned when this does.
+func (m *Manager) afterBootNextLanes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, mode bootSetup,
+	logPath, prefetchPackage string, rooted bool, r *afterBootResult) error {
+	i, trace := inst.Index, bootTiming(ctx)
+	play, firstBoot := inst.NextPlay(), r.FirstBoot
+	windows := inst.Engine.Runtime().Process == engine.WindowsNextProcess
+	// A create shuts down without launching any apps. Start the
+	// per-boot prefetch watcher on the first real start instead.
+	creating := m.creationAttempt().IsCreating(i)
+
+	// Windows Next Play advertises the virtual display mode through QEMU,
+	// but Android can still select its default 60 Hz render vote.
+	refresh := func() {
+		if !play || mode == setupAdopted && !firstBoot {
+			return
+		}
+		trace.Run("guest-refresh", func() {
+			if !m.guestTune().SyncRefresh(ctx, inst, mode == setupLaunched) && ctx.Err() == nil {
+				m.Log.Warnf("实例 %d 未能同步 Android 刷新率，下次开机重试", i)
+			}
+		})
+	}
+	captivePortal := func() {
+		if captivePortalFallback(windows, play, settings) {
+			trace.Run("captive-portal", func() { m.startCaptivePortalFallback(ctx, i) })
+		} else {
+			trace.Run("captive-portal", func() { m.setupCaptivePortalHTTPSURL(ctx, i, settings.CaptivePortalHTTPSURL) })
+		}
+	}
+	// The clock source, step 13 of the classic setup. Windows only, as tsc=nowatchdog is: under KVM the launcher
+	// passes tsc=reliable, a Mac guest has no tsc.
+	clock := func() {
+		if windows {
+			trace.Run("clock-source", func() { m.recordNextClocksource(ctx, inst, rooted, logPath) })
+		}
+	}
+	dataSpace := func() {
+		if rooted && play {
+			trace.Run("data-space-check", func() { m.checkDataSpace(ctx, i) })
+		}
+	}
+	// Not under autoTrimSkipped: a normal first boot still gets its download disk. A create's boot does
+	// not: it is shut down right after the setup, and the script's wait for the shared storage would come
+	// out of create's deadline (setupNew).
+	dlDisk := func() {
+		if rooted && !creating {
+			disk := trace.Begin("download-disk")
+			disk.Finish(m.setupDownloadDisk(ctx, i, settings)) // fails only when the start is canceled
+		}
+	}
+	resWatch := func() {
+		if rooted && !creating {
+			trace.Run("resource-watch", func() { m.setupResWatch(ctx, i, settings) })
+		}
+	}
+	prefetch := func() {
+		if rooted && !creating {
+			trace.Run("launch-prefetch", func() { m.setupLaunchPrefetch(ctx, inst, settings, prefetchPackage) })
+		}
+	}
+	trim := func() {
+		if rooted && !m.autoTrimSkipped(i, firstBoot) {
+			trace.Run("auto-trim", func() { m.autoTrim(ctx, i, mode) })
+		}
+	}
+	// Diagnostic policy is live and host-owned; ordinary host logcat
+	// capture runs on every boot without requiring diagnostics or root.
+	diagnostic := func() {
+		if rooted && play {
+			span := trace.Begin("diagnostic-guest")
+			_, err := m.applyDiagnosticGuest(ctx, i)
+			span.Finish(err)
+			if err != nil {
+				m.Log.Warnf("实例 %d 设置日志缓冲区失败: %v", i, err)
+			}
+		}
+	}
+	logs := func() { trace.Run("logcat", func() { r.LogcatFile = m.ensureLogcat(ctx, i) }) }
+
+	// The download disk's first round judges free space on the file system that the data space check grew, and the
+	// resource watch comes after the disk, as on classic (12, 12a). The buffer size is set before logcat reads.
+	lanes := [][]func(){
+		{refresh, captivePortal, clock},
+		{dataSpace, dlDisk, resWatch},
+		{prefetch, trim},
+		{diagnostic, logs},
+	}
+	if _, err := emuboot.RunLanes(lanes, 0, 0, emuboot.LaneEffects{
+		Check:         func() error { return ctxErr(ctx) },
+		Progress:      func(int, int) {},
+		WaitStorage:   func(func() bool) bool { return true }, // Setup waits for it later (emuboot.Complete)
+		ReportStorage: func() {},
+	}); err != nil {
+		return err
+	}
+	return ctxErr(ctx)
+}

@@ -126,7 +126,9 @@
 
 ## 错误
 
-HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","details":{…}}}`。`code` 是 `internal/errs` 的错误码。`details` 只在有额外的机读信息时出现，例如开机失败时的客体现场目录 `boot_diag_dir`，应用安装器离线恢复已备份覆盖层时的 `overlay_backup_dir`，或新引擎的新建 / 开机缺组件时的 `missing_components`（逗号分开的组件 ID，如 `system-image`、`emulator`：前者可以下载，后者只能换整包）。任务（jobs）的 `error` 使用相同结构；任务中途因为磁盘写满而失败、又没有别的 `reason` 时，`details.reason` 是 `disk_full`，`details.volume` 是写满的盘（如 `C:`，不一定是根目录所在的盘；说不出时为空串）。命令行 `bridge <i> recover-installer --json` 成功且有备份时，`BridgeResult` 也包含可选的 `overlay_backup_dir`。状态码：
+HTTP 和任务的 `error.output` 是可选字符串，保存日志、命令输出和退出码等原文，无内容时省略。页面只在「问题反馈」的「详细信息」中显示。
+
+HTTP 4xx / 5xx，体为 `{"error":{"code":"…","message":"…","advice":"…","details":{…},"output":"…"}}`。`code` 是 `internal/errs` 的错误码。`details` 只在有额外的机读信息时出现，例如开机失败时的客体现场目录 `boot_diag_dir`，应用安装器离线恢复已备份覆盖层时的 `overlay_backup_dir`，或新引擎的新建 / 开机缺组件时的 `missing_components`（逗号分开的组件 ID，如 `system-image`、`emulator`：前者可以下载，后者只能换整包）。任务（jobs）的 `error` 使用相同结构；任务中途因为磁盘写满而失败、又没有别的 `reason` 时，`details.reason` 是 `disk_full`，`details.volume` 是写满的盘（如 `C:`，不一定是根目录所在的盘；说不出时为空串）。命令行 `bridge <i> recover-installer --json` 成功且有备份时，`BridgeResult` 也包含可选的 `overlay_backup_dir`。状态码：
 
 | code | HTTP |
 | --- | --- |
@@ -278,7 +280,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/events` | | `text/event-stream`，见下 |
 | GET | `/api/update` | | `UpdateView`，见下（不联网） |
 | POST | `/api/update/check` | `{}` | `UpdateView`：查最新版本：同时问 Mirror 酱（不带 CDK）和 GitHub，以 Mirror 酱为准，它查不到时用 GitHub 的；检查进行中回 409 `busy` |
-| POST | `/api/update/settings` | `{source?: "github"\|"mirrorchyan", cdk?: string, github_token?: string}` | `UpdateView`；凭据为空字符串时清除。CDK 和 token 加密保存，返回值只包含是否已保存和末四位 |
+| POST | `/api/update/settings` | `{source?: "github"\|"mirrorchyan", cdk?: string, github_token?: string}` | `UpdateView`；省略凭据时保留原密文，传空字符串时清除该项。CDK 和 token 加密保存，返回值只包含是否已保存和末四位 |
 | POST | `/api/update/handoff/take` | `{id}` | 200 本次交接的 `HandoffResult`，全管理器只领取一次；已领走或 ID 不匹配是 `null` |
 | POST | `/api/update/handoff/receive` | `{id}` | 200 `{received}`，供重开启动把本次交接结果转交给已运行的管理器 |
 | POST | `/api/update/apply` | `{confirmed?}` | 202 `Job`（`kind` 是 `update`，根任务，`index` 为 `-1`）：更新这个根目录，见下「更新」；结果是 `{handoff, version, stopped, message}` |
@@ -323,7 +325,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 - `progress` 在没有进度时为 `null`；`result` 是 `StartResult` / `StopResult` / `InstallResult` / `DiskCompactResult` / `DiskReclaimResult` / `InstanceInfo`（新建）/ `PlayStoreResult` / `PlayStoreImportResult` / `GLES32Result`，没完成时为 `null`；`error` 失败时是错误对象，否则 `null`。
 - 页面怎么提示失败：卡片下面不放失败提示框。有任务失败（`state` 为 `failed`，什么种类都算；`canceled` 不算），或有实例是 `create_failed` 而管理器里没有它的新建任务（比如命令行建的），而这一条还没看过时，标题行的状态条用红字写出来，展开是原因、下一步和按钮；同一件事（`kind`、`index`、`target` 都相同；`create` 和 `resume`、`start` 和 `bridge-restore` 各算一种）重试过的只看最近一次没被取消的，成功了就撤掉。点「查看详情」打开「问题反馈」并定位到那条（在「操作记录」里，带原因、下一步和按钮，内存不够的带「减少内存」）；没有任务的 `create_failed` 实例按任务的样子列在最上面。有画面的卡片不显示状态标签（读屏照旧读得到状态名），小卡片和列表没有画面，把状态写出来；「开机失败」「新建失败」时画面区写着失败，悬停是原因和建议，点画面区（或按 Enter、空格）打开「问题反馈」定位到那条任务；没有任务的新建失败定位到最上面那台实例的那一行。在状态条上点「知道了」、点「查看详情」（只算那一条），或从顶栏打开「问题反馈」把它们都列出来，就算看过；这一页开着时新出现的失败不算，仍留在状态条上，直到点「知道了」「查看详情」或重新打开这一页；看过的由后端记着（`/api/page-state` 的 `seen`，最近 200 条），刷新和下次打开管理器都不会再提示。软件渲染、磁盘空间这类一直在的状态不算失败，在状态条上用黄字提醒一次。弹窗开着时，失败提示在弹窗旁边。
 
-`DiskCompactResult` 保留非负的 `freed_bytes`。`before_on_disk_bytes` 和 `after_on_disk_bytes` 是整理前后宿主实际占用，新增的 `on_disk_delta_bytes` 等于后者减前者，正值表示占用增大。`skipped=true` 表示检查通过、预计收益不足，未重写原盘；此时前后占用相等、变化和释放量均为零。结果还包含 `reclaim_threshold_bytes` 和可省略的 `estimated_reclaimable_bytes`，详见 [整理预算与结果契约](../emu/COMPACT.md)。
+`DiskCompactResult` 保留非负的 `freed_bytes`。`before_on_disk_bytes` 和 `after_on_disk_bytes` 是整理前后宿主实际占用，新增的 `on_disk_delta_bytes` 等于后者减前者，正值表示占用增大。`skipped=true` 表示检查通过、预计收益不足，未重写原盘；此时前后占用相等、变化和释放量均为零。结果还包含 `reclaim_threshold_bytes` 和可省略的 `estimated_reclaimable_bytes`，详见 [整理预算与结果契约](../../docs/protocols/COMPACT.md)。
 
 `DiskReclaimResult` 的字段：`was_running`（开始时实例开着）、`restarted`（原来开着，已按原来的方式开回来；整理没做成时也会开回来）、`stopped`（原来关着，做完仍关着）、`trim_confirmed`（客体的 vold 报告了 /data 回收完成）、可省略的 `trim_timed_out`（等到上限，照常整理了）和 `trim_message`（没确认完成的原因）、可省略的 `reclaim_skipped`（没有 root，没试回收，只整理了）和 `reclaim_message`（没回收的原因）、`discard_max_bytes`、`compact`（`DiskCompactResult`，没做到整理时为 `null`）。
 - 同一实例同时只能有一个任务在跑，第二个回 409 `busy`。普通开机过程中仍可关机。
@@ -532,7 +534,7 @@ Windows 新引擎在 `engines` 和 `engine_caps` 中通过 `storage_dir: true` �
 
 - `last_update_failure` 为管理器发起的更新最近一次失败的详情 `{code, message, advice}`，重新打开管理器仍可查询。成功交接、已安装版本变化或有更新的 `last_result` 后返回 `null`。
 - 打开设置页时检查一次更新；更改更新源，保存或清除 CDK、token 以后页面再检查一次；也可手动点「检查更新」。GitHub token 用于 GitHub 的版本查询和附件下载。
-- 更新源和 CDK 是当前系统用户的设置，管理器和命令行更新时都按它来；AUTO-MAS 自己的更新器用 AUTO-MAS 的设置。Windows 使用 `%LOCALAPPDATA%\ModAVD\update-settings.json` 和 DPAPI；macOS 使用 `~/Library/Application Support/ModAVD/update-settings.json`，CDK 的随机 AES-GCM 包装密钥保存在当前用户的 Keychain。钥匙串锁定或未授权时保存失败，不弹授权框，不保存明文密钥。
+- 更新源和 CDK 是当前系统用户的设置，管理器和命令行更新时都按它来；AUTO-MAS 自己的更新器用 AUTO-MAS 的设置。Windows 使用 `%LOCALAPPDATA%\ModAVD\update-settings.json` 和 DPAPI；macOS 使用 `~/Library/Application Support/ModAVD/update-settings.json`，CDK 的随机 AES-GCM 包装密钥保存在当前用户的 Keychain。钥匙串锁定或未授权时无法保存新凭据，不弹授权框，不保存明文密钥。只切换更新源或清除某项凭据时，无需重新加密其他凭据。
 - 「更新」（`POST /api/update/apply`）：管理器不能在自己运行时换掉自己，所以分三步。
   1. 任务（`kind` 是 `update`，根任务）先下载、按清单核对、暂存好新版。这个阶段可以开机、关机、新建和操作实例，但与其他根任务互斥。已经是最新就到此为止，结果 `handoff` 为 `false`。Prepare 回 `update_unavailable` 时，只有暂存指纹和版本记录仍相符、且暂存版本比已安装的已知版本新，才离线继续；取消、损坏暂存和其他错误仍终止任务。
   2. 准备完成后，在任务锁内切换到独占，同时检查已接收的实例任务和同步修改。还有操作没做完时，更新失败并保留暂存，一台实例都不关，也不取消已有操作；做完后可重试。独占期间不再接收新的实例操作。然后检查其他根程序占用和正在新建的实例，全部通过才正常关掉所有在运行的实例（同 `stop --all`，不取消新建）。请求带了 `confirmed`（用户确认过要关的实例编号，页面总是带，没有实例在跑时是空数组）时，在跑的实例里有不在这份名单上的（下载期间新开的），更新失败并保留暂存，一台实例都不关，页面再点「更新」重新确认；不带时在跑的都关。已经在路上的一次输入不拦这一步。暂存不比已安装版本新时，算已经是最新。

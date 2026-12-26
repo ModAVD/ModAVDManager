@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 )
 
 const (
@@ -53,7 +54,7 @@ const (
 	BootDiagDir               = "boot_diag_dir"      // where a failed boot's guest state was saved (logs\<instance>-<time>-bootfail)
 	BridgeRecovery            = "bridge_recovery"    // an execution bridge backup remains available
 	InstallerOverlayBackupDir = "overlay_backup_dir" // where InstallerX offline recovery moved system overlays
-	Reason                    = "reason"             // busy: running, locked, starting, stopping, window_mismatch, port_in_use, port_other_root; start: HypervisorAccessDenied; proxy_unavailable: proxy_auth
+	Reason                    = "reason"             // busy: running, locked, starting, stopping, window_mismatch, port_in_use, port_other_root; start: HypervisorAccessDenied, GraphicsDriverTooOld, GraphicsCardTooOld; proxy_unavailable: proxy_auth
 	Lock                      = "lock"               // the lock category when Reason is locked
 	InstanceStatus            = "instance_status"    // a lifecycle status, not_found, or unknown
 	QemuRunning               = "qemu_running"       // true, false, or unknown
@@ -61,6 +62,17 @@ const (
 	RemovedComponents         = "removed_components" // comma-separated IDs removed before a legacy cleanup failed
 	FailedComponent           = "failed_component"   // ID at which legacy cleanup stopped
 	MissingComponents         = "missing_components" // comma-separated component IDs a not_ready error found missing (system-image, emulator)
+)
+
+// GraphicsDriverTooOld is the Reason of a start (launch_failed) the engine refused over the graphics driver, with
+// GraphicsCard, DriverCurrent ("526.47", "" where only the engine's own number is known) and DriverRequired.
+// GraphicsCardTooOld is the same for a card none of whose drivers is new enough; DriverRequired is "".
+const (
+	GraphicsDriverTooOld = "graphics_driver_too_old"
+	GraphicsCardTooOld   = "graphics_card_too_old"
+	GraphicsCard         = "graphics_card"
+	DriverCurrent        = "driver_current"
+	DriverRequired       = "driver_required"
 )
 
 // HypervisorAccessDenied is the Reason of a start (launch_failed, or timeout) whose emulator log says Windows refused
@@ -87,6 +99,7 @@ type Error struct {
 	Code    string
 	Message string
 	Advice  string
+	Output  string // Raw diagnostics, excluded from Error().
 	// Details are machine-readable facts besides the message (BootDiagDir ...): --json's error.details, the manager
 	// API's, MCP's error text. Read them with DetailsOf, which also finds those of the errors this one wraps.
 	Details map[string]string
@@ -121,6 +134,36 @@ func Wrap(code string, err error, message string) *Error {
 func (e *Error) WithAdvice(advice string) *Error {
 	e.Advice = advice
 	return e
+}
+
+// WithOutput attaches diagnostics to this error before wrapping.
+func (e *Error) WithOutput(output string) *Error {
+	e.Output = output
+	return e
+}
+
+// OutputOf joins non-empty outputs with newlines, outermost first,
+// visiting errors.Join branches from left to right like DetailsOf.
+func OutputOf(err error) string {
+	var parts []string
+	walk(err, func(e *Error) {
+		if e.Output != "" {
+			parts = append(parts, e.Output)
+		}
+	})
+	return strings.Join(parts, "\n")
+}
+
+// LogText includes raw output for diagnostic sinks only.
+func LogText(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := As(err).Error()
+	if out := OutputOf(err); out != "" {
+		text += "\n" + out
+	}
+	return text
 }
 
 // WithDetail is a copy of As(err) with the detail key set (err itself is left as it is).
@@ -172,32 +215,35 @@ func BootResultOf(err error) string {
 // errors.Join. An outer detail wins, then the first branch that sets it.
 func DetailsOf(err error) map[string]string {
 	var out map[string]string
-	var visit func(error)
-	visit = func(err error) {
-		for ; err != nil; err = errors.Unwrap(err) {
-			if joined, ok := err.(interface{ Unwrap() []error }); ok {
-				for _, child := range joined.Unwrap() {
-					visit(child)
-				}
-				return
-			}
-			e, ok := err.(*Error)
-			if !ok || e == nil {
+	walk(err, func(e *Error) {
+		for k, v := range e.Details {
+			if _, set := out[k]; set {
 				continue
 			}
-			for k, v := range e.Details {
-				if _, set := out[k]; set {
-					continue
-				}
-				if out == nil {
-					out = make(map[string]string)
-				}
-				out[k] = v
+			if out == nil {
+				out = make(map[string]string)
 			}
+			out[k] = v
+		}
+	})
+	return out
+}
+
+func walk(err error, visit func(*Error)) {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, child := range joined.Unwrap() {
+				walk(child, visit)
+			}
+			return
+		}
+		if e, ok := err.(*Error); ok {
+			if e == nil {
+				return
+			}
+			visit(e)
 		}
 	}
-	visit(err)
-	return out
 }
 
 // CodeOf returns the code of the first *Error in err's chain, Internal for any other non-nil error, "" for nil.

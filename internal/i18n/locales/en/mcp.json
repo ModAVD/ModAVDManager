@@ -1,4 +1,5 @@
 {
+  "\n\n详细信息：\n%v": "\n\nDetails:\n%v",
   "\n开机失败时的客体现场: %v": "\nGuest state at the time of the start failure: %v",
   "%s 不接受参数，收到了: %s": "%s takes no arguments, got: %s",
   "%v\n错误码: %v": "%v\nError code: %v",

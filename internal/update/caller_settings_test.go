@@ -155,8 +155,18 @@ func TestSavedGitHubToken(t *testing.T) {
 	if err != nil || st.LatestSource != SourceMirrorChyan || !st.GitHubTokenSet || seen["mirrorchyan.com"] != 1 {
 		t.Fatalf("MirrorChyan check: status=%+v err=%v", st, err)
 	}
+	var before, after settingsFile
+	if err := json.Unmarshal(settingsBytes(t), &before); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := SaveSettings(SourceGitHub, nil); err != nil {
 		t.Fatal(err)
+	}
+	if err := json.Unmarshal(settingsBytes(t), &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.CDK != before.CDK || after.GitHubToken != before.GitHubToken {
+		t.Fatal("changing the source re-encrypted a saved credential")
 	}
 	r, err := u.pick(t.Context(), u.status())
 	if err != nil || r == nil {

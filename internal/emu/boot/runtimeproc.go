@@ -2,6 +2,7 @@
 package boot
 
 import (
+	"fmt"
 	"modavd/internal/adb"
 	"modavd/internal/emu/contract"
 	"modavd/internal/engine"
@@ -159,7 +160,7 @@ func otherRootQemu(q host.Process, cmdline []string, i, console int, ours func(h
 
 // OtherRootBusy is the error of a start whose ports the same-numbered instance of another root holds.
 func OtherRootBusy(i int, p host.Process, where string) *errs.Error {
-	return errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 的端口被另一个根目录的同编号实例占用（pid %d，%s）", i, p.PID, where).
+	return errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 的端口被另一个根目录的同编号实例占用", i).WithOutput(fmt.Sprintf("pid %d, %s", p.PID, where)).
 		WithAdvice("先在那个根目录把它关掉再启动"), map[string]string{errs.Reason: "port_other_root"})
 }
 

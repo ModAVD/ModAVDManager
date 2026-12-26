@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"modavd/internal/errs"
 	"modavd/internal/macos"
 	"modavd/internal/root"
 )
@@ -79,6 +80,7 @@ func (m *nativeManifest) unit(p string) string {
 func digestBytes(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
 // validateNativeManifest validates the complete graph before any archive path is written.
+// Only the owner may have write permission. Symlinks carry no manifest mode.
 // Symlinks may contain '..', but every resolution step stays inside its move unit.
 func validateNativeManifest(m *nativeManifest) (Version, error) {
 	v, ok := ParseVersion(m.Version)
@@ -123,7 +125,7 @@ func validateNativeManifest(m *nativeManifest) (Version, error) {
 		if signatureBytes > 12<<20 {
 			return Version{}, packageError("签名扩展属性总量太大")
 		}
-		if !nativeCleanPath(p) || m.unit(p) == "" || !sha256Hex.MatchString(s.SHA256) || s.Mode & ^uint32(0777) != 0 {
+		if !nativeCleanPath(p) || m.unit(p) == "" || !sha256Hex.MatchString(s.SHA256) || s.Mode & ^uint32(0755) != 0 {
 			return Version{}, packageError("清单路径或属性不安全: %s", p)
 		}
 		if s.Type != "file" && s.Type != "symlink" {
@@ -218,12 +220,11 @@ func readNativeManifest(p string) (*nativeManifest, error) {
 	return &m, nil
 }
 
-func extractNativePackage(archive, dst, topDir string, check func() error) (*nativeManifest, error) {
-	zr, closer, err := openZip(archive)
+func extractNativePackage(archive *nativeArchive, dst, topDir string, check func() error) (*nativeManifest, error) {
+	zr, err := zip.NewReader(archive, archive.Size())
 	if err != nil {
-		return nil, err
+		return nil, packageError("下载的包不是有效的 zip: %v", err)
 	}
-	defer closer.Close()
 	if len(zr.File) > maxEntries {
 		return nil, packageError("更新包条目太多")
 	}
@@ -355,10 +356,13 @@ func extractNativePackage(archive, dst, topDir string, check func() error) (*nat
 
 // verifyNativeTree uses Lstat/WalkDir: it never follows archive links while hashing.
 func verifyNativeTree(base string, m *nativeManifest) error {
-	return verifyNativeTreeAt(m, func(p string) string { return filepath.Join(base, filepath.FromSlash(p)) })
+	return verifyNativeTreeAt(context.Background(), m, func(p string) string { return filepath.Join(base, filepath.FromSlash(p)) })
 }
 
-func verifyNativeTreeAt(m *nativeManifest, at func(string) string) error {
+func verifyNativeTreeAt(ctx context.Context, m *nativeManifest, at func(string) string) error {
+	if err := ctx.Err(); err != nil {
+		return errs.Wrap(errs.Canceled, err, "更新已取消")
+	}
 	if _, err := validateNativeManifest(m); err != nil {
 		return err
 	}
@@ -366,6 +370,9 @@ func verifyNativeTreeAt(m *nativeManifest, at func(string) string) error {
 	for _, unit := range m.Units {
 		unitPath := at(unit)
 		err := filepath.WalkDir(unitPath, func(p string, d fs.DirEntry, err error) error {
+			if canceled := ctx.Err(); canceled != nil {
+				return errs.Wrap(errs.Canceled, canceled, "更新已取消")
+			}
 			if err != nil {
 				return err
 			}
@@ -403,7 +410,10 @@ func verifyNativeTreeAt(m *nativeManifest, at func(string) string) error {
 			if !info.Mode().IsRegular() || info.Size() != s.Size || uint32(info.Mode().Perm()) != s.Mode {
 				return packageError("文件属性不符: %s", rel)
 			}
-			sum, err := nativeHashFile(p)
+			sum, err := nativeHashFileContext(ctx, p)
+			if canceled := ctx.Err(); canceled != nil {
+				return errs.Wrap(errs.Canceled, canceled, "更新已取消")
+			}
 			if err != nil || sum != s.SHA256 {
 				return packageError("文件内容不符: %s", rel)
 			}
@@ -430,7 +440,7 @@ func verifyNativeTreeAt(m *nativeManifest, at func(string) string) error {
 
 // arm64Slices returns nil for data files. Keep the offsets and subtypes so
 // QEMU permissions can be checked without a second parse or a developer tool.
-func arm64Slices(p string) ([]macho.FatArchHeader, error) {
+func arm64Slices(ctx context.Context, p string) ([]macho.FatArchHeader, error) {
 	f, err := os.Open(p)
 	if err != nil {
 		return nil, err
@@ -466,7 +476,7 @@ func arm64Slices(p string) ([]macho.FatArchHeader, error) {
 			return nil, packageError("Mach-O 缺少 ARM64: %s", p)
 		}
 		if filepath.Ext(p) == ".class" {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			out, err := nativeCommandOutput(ctx, "/usr/bin/file", "-b", p)
 			if err == nil && strings.HasPrefix(string(out), "compiled Java class data,") {
@@ -524,24 +534,24 @@ func verifyDarwinPackage(base string, m *nativeManifest, target Version) error {
 }
 
 func verifyDarwinPackageContext(ctx context.Context, base string, m *nativeManifest, target Version) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
 	return verifyDarwinPackageAtContext(ctx, m, target, func(p string) string { return filepath.Join(base, filepath.FromSlash(p)) })
 }
 
 func verifyDarwinPackageAt(m *nativeManifest, target Version, at func(string) string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	return verifyDarwinPackageAtContext(ctx, m, target, at)
+	return verifyDarwinPackageAtContext(context.Background(), m, target, at)
 }
 
 func verifyDarwinPackageAtContext(ctx context.Context, m *nativeManifest, target Version, at func(string) string) error {
-	if err := verifyNativeTreeAt(m, at); err != nil {
+	if err := verifyNativeTreeAt(ctx, m, at); err != nil {
 		return err
 	}
 	if err := checkEmulator(at("sdk/emulator"), m.Build, target); err != nil {
 		return err
 	}
+	// Staging and recovery both hash the full tree before starting the
+	// signature deadline. A shorter caller deadline still takes precedence.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	platform := root.CurrentPlatform()
 	dir := "sdk/emulator/qemu/" + platform.QemuDir + "/"
 	windowed, headless := dir+platform.QEMU, dir+platform.QEMUHeadless
@@ -555,7 +565,7 @@ func verifyDarwinPackageAtContext(ctx context.Context, m *nativeManifest, target
 			continue
 		}
 		full := at(p)
-		slices, err := arm64Slices(full)
+		slices, err := arm64Slices(ctx, full)
 		if err != nil {
 			return err
 		}

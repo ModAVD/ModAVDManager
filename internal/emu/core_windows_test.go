@@ -2175,7 +2175,7 @@ func TestCloneRollsBack(t *testing.T) {
 	fake.backing["userdata-qemu.img.qcow2"] = filepath.Join(src.Dir, "userdata-qemu.img")
 	fake.rebaseCode = 1
 	_, err := m.Clone(context.Background(), 0, CloneRequest{})
-	if err == nil || !strings.Contains(err.Error(), "rebase") {
+	if err == nil || !strings.Contains(err.Error(), "无法更新副本引用的磁盘位置") || strings.Contains(err.Error(), "rebase") || !strings.Contains(errs.OutputOf(err), "qemu-img rebase") {
 		t.Fatalf("rebase failure: %v", err)
 	}
 	nothingOf1(t, m, "rebase failed")
@@ -3485,6 +3485,27 @@ func TestCreateCanceledReportsFinalShutdown(t *testing.T) {
 	}
 }
 
+// What to do about the cause of a failed first boot comes before the command that resumes the creation, and its details
+// reach the caller.
+func TestCreateFailureKeepsAdviceOfCause(t *testing.T) {
+	m, _ := opsTestManager(t)
+	h := &createHooks{}
+	h.start = func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		return nil, errs.WithDetail(errs.New(errs.LaunchFailed, "显卡驱动太旧").WithAdvice("请更新显卡驱动").WithOutput("raw log"), errs.Reason, errs.GraphicsDriverTooOld)
+	}
+	h.install(t)
+	i := 6
+	_, err := m.Create(context.Background(), CreateRequest{Index: &i})
+	e := errs.As(err)
+	if got := metaText(m.Root.InstanceMeta(i).Get("creationError")); got != "显卡驱动太旧" || errs.OutputOf(err) != "raw log" || strings.Contains(err.Error(), "raw log") {
+		t.Fatalf("creation_error=%v, output=%q", got, errs.OutputOf(err))
+	}
+	if e.Code != errs.LaunchFailed || !strings.HasPrefix(e.Advice, "请更新显卡驱动。用 modavd create --resume 6 ") ||
+		errs.DetailsOf(err)[errs.Reason] != errs.GraphicsDriverTooOld {
+		t.Fatalf("%s %q %v", e.Code, e.Advice, errs.DetailsOf(err))
+	}
+}
+
 // A cancel whose cleanup cannot confirm the shutdown keeps the cancellation code,
 // but must say the shutdown is unconfirmed and ask to confirm it first: the
 // background emulator may still be running, so resuming or deleting comes later.
@@ -3504,7 +3525,7 @@ func TestCreateCanceledCleanupTimeoutReportsUnconfirmedShutdown(t *testing.T) {
 		t.Fatalf("create: %v; shutdown calls %d", err, h.stopped)
 	}
 	e := errs.As(err)
-	if !strings.Contains(e.Message, "关机未确认") || !strings.Contains(e.Message, "关机状态不确定") {
+	if !strings.Contains(e.Message, "关机未确认") || strings.Contains(e.Message, "pid") || !strings.Contains(errs.OutputOf(err), "关机状态不确定") {
 		t.Errorf("message must keep the unconfirmed shutdown: %q", e.Message)
 	}
 	if !strings.Contains(e.Advice, "modavd stop") || strings.Contains(e.Advice, "--resume") {
@@ -6625,6 +6646,12 @@ func TestParseKernelSUModuleList(t *testing.T) {
 	}
 	if len(mods) != 2 || mods[0].ID != "meta-overlayfs" || !mods[0].Enabled || !mods[0].Metamodule || mods[1].ID != "zygisk_vector" || !mods[1].Enabled {
 		t.Fatalf("unexpected modules: %+v", mods)
+	}
+	for _, reply := range []string{"device offline", "[invalid]"} {
+		_, err := parseKernelSUModuleList(reply)
+		if err == nil || strings.Contains(err.Error(), reply) || errs.OutputOf(err) != reply {
+			t.Fatalf("unexpected module list error: %v, output: %q", err, errs.OutputOf(err))
+		}
 	}
 	var _ = kernelsu.ComponentVersion
 }
@@ -10964,7 +10991,7 @@ func TestNextLaunchPrefetchAfterBoot(t *testing.T) {
 	f := &nextBootFake{discard: 4096, fail: []string{"sm idle-maint run"}}
 	m.ADB.Exec = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		code := f.exec(ctx, args, stdout, stderr)
-		if f.cmds[len(f.cmds)-1] == script+"status" {
+		if strings.HasSuffix(strings.Join(args, " "), " "+script+"status") {
 			fmt.Fprintln(stdout, "watchers: 42\nboot: replaying com.example.game")
 		}
 		return code
@@ -12892,9 +12919,13 @@ func TestStopOpsShutdownResend(t *testing.T) {
 	if err := os.Remove(log); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
+	// The last resend requires shutdownResendMinLeft after four real adb
+	// process launches and two pauses. Give those launches their own budget.
+	// TestGracefulShutdownResendNeedsRoom covers an exhausted budget.
+	window := shutdownResendMinLeft + 4*time.Second
 	began := time.Now()
-	why := ops.Graceful(1500 * time.Millisecond)
-	if took := time.Since(began); took > 1400*time.Millisecond || !strings.HasPrefix(why, "关机命令自己返回了") ||
+	why := ops.Graceful(window)
+	if took := time.Since(began); took > window-100*time.Millisecond || !strings.HasPrefix(why, "关机命令自己返回了") ||
 		!strings.Contains(why, "关机命令一共发了 3 次") {
 		t.Errorf("after %v: %q", took, why)
 	}

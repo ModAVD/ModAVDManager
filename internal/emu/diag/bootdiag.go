@@ -98,6 +98,9 @@ func (s *Service) CollectBootFailure(i int, cause error) string {
 	e := errs.As(cause)
 	header := fmt.Sprintf("实例 %d（%s）开机失败时的客体现场，%s\n错误（%s）：%s", i, serial,
 		time.Now().Format("2006-01-02 15:04:05"), e.Code, e.Message)
+	if out := errs.OutputOf(cause); out != "" {
+		header += "\n" + out
+	}
 	if !CollectBootDiag(context.Background(), dir, header, BootDiagTotal, run) {
 		s.log().Warnf("实例 %d 开机失败，客体现场一项也没读到", i)
 		return ""

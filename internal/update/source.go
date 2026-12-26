@@ -718,6 +718,18 @@ const downloadAttempts = 3
 // size and SHA-256, and returns the path. Every other file in download\ is removed first, as AUTO-MAS does: both
 // programs use the same names, so neither ever keeps the other's.
 func (u *Updater) download(ctx context.Context, r *release) (string, error) {
+	return u.downloadChecked(ctx, r, func(p string) (bool, error) {
+		if r.sha256 == "" {
+			return true, nil
+		}
+		sum, _ := hashFile(p)
+		return sum == r.sha256, nil
+	})
+}
+
+// verify runs on the cache hit or the completed part, before publishing it.
+// A mismatch discards the candidate. A verification error stops the download.
+func (u *Updater) downloadChecked(ctx context.Context, r *release, verify func(string) (bool, error)) (string, error) {
 	l := u.l
 	if u.nativeUpdates() {
 		if err := u.checkSpace(); err != nil {
@@ -743,8 +755,12 @@ func (u *Updater) download(ctx context.Context, r *release) (string, error) {
 		}
 	}
 	if st, err := os.Stat(final); err == nil {
-		if st.Size() == r.size && (r.sha256 == "" || hashOr(final) == r.sha256) {
-			return final, nil
+		if st.Size() == r.size {
+			if ok, err := verify(final); err != nil {
+				return "", err
+			} else if ok {
+				return final, nil
+			}
 		}
 		os.Remove(final)
 	}
@@ -795,7 +811,9 @@ func (u *Updater) download(ctx context.Context, r *release) (string, error) {
 		}
 		return "", sourceError("下载的 %s 大小不对（%d / %d 字节）", r.assetName, got, r.size)
 	}
-	if r.sha256 != "" && hashOr(part) != r.sha256 {
+	if ok, err := verify(part); err != nil {
+		return "", err
+	} else if !ok {
 		os.Remove(part)
 		from := "发布记录"
 		if mirror {
@@ -810,11 +828,6 @@ func (u *Updater) download(ctx context.Context, r *release) (string, error) {
 		return "", err
 	}
 	return final, nil
-}
-
-func hashOr(p string) string {
-	s, _ := hashFile(p)
-	return s
 }
 
 func (u *Updater) assetClient(r *release, rejected *atomic.Bool) (download.Client, string) {

@@ -160,6 +160,7 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 	// An installer rollback may still need the running guest. All other outcomes shut it down on a separate deadline.
 	installerUnsafe := fx.KeepRunningOnError(err)
 	var stopErr error
+	var cleanupOutput string
 	if !installerUnsafe {
 		if err == nil {
 			prog.Stage("create_stop", fmt.Sprintf("实例 %d 初始化做完，先 sync 再正常关机", i))
@@ -174,7 +175,10 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), SetupStopTimeout)
 		stopErr = fx.Stop(sctx)
 		scancel()
-		if err == nil && stopErr != nil {
+		if err != nil && stopErr != nil {
+			// The primary error stays in the cause chain; cleanup is a separate failure.
+			cleanupOutput = errs.LogText(stopErr)
+		} else if stopErr != nil {
 			err = errs.Wrap(errs.As(stopErr).Code, stopErr, fmt.Sprintf("实例 %d 初始化做完了，但没能正常关机: %s", i, errs.As(stopErr).Message))
 		}
 	}
@@ -197,8 +201,7 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 			} else {
 				// Keep the cancellation code, but do not hide that the cleanup could not
 				// confirm the shutdown: the emulator may still be running in the background.
-				err = errs.Wrap(errs.Canceled, err,
-					fmt.Sprintf("新建初始化已取消，但关机未确认：%s", errs.As(stopErr).Message))
+				err = errs.Wrap(errs.Canceled, err, "新建初始化已取消，但关机未确认，模拟器可能仍在运行")
 			}
 		}
 		if logFile == "" {
@@ -214,13 +217,16 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 				advice = fmt.Sprintf("先用 modavd stop %d 确认关机", i)
 			} else {
 				advice = fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
+				if e.Advice != "" { // what to do about the cause comes first: resuming alone fails the same way
+					advice = e.Advice + "。" + advice
+				}
 			}
 		}
 		if logFile != "" {
 			advice += "；日志见 " + logFile
 		}
 		return &errs.Error{Code: e.Code, Message: fmt.Sprintf("ModAVD 实例 %d 新建失败：%s", i, e.Message),
-			Advice: advice, Cause: err}
+			Advice: advice, Cause: err, Output: cleanupOutput}
 	}
 	prog.Stage("done", fmt.Sprintf("实例 %d 新建完成，已关机；第一次开机不用再做初始化", i))
 	if !req.Resume {

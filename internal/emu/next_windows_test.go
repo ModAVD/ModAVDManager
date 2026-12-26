@@ -68,7 +68,7 @@ func TestAfterBootNextEveryBoot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)
 			var log []string
-			m := New(r, logx.New(func(_ logx.Level, msg string) { log = append(log, msg) }))
+			m := New(r, logx.New(lockedSink(func(_ logx.Level, msg string) { log = append(log, msg) })))
 			noQemuProcesses(t)
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			i := inst.Index
@@ -157,11 +157,11 @@ func TestAfterBootNextRestartSkipsHostSteps(t *testing.T) {
 func TestAfterBootNextPersistentSettingsFailure(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	var warnings []string
-	m := New(r, logx.New(func(level logx.Level, msg string) {
+	m := New(r, logx.New(lockedSink(func(level logx.Level, msg string) {
 		if level == logx.Warn {
 			warnings = append(warnings, msg)
 		}
-	}))
+	})))
 	noQemuProcesses(t)
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 	fastDebloatWait(t)
@@ -181,11 +181,11 @@ func TestAfterBootNextPersistentSettingsFailure(t *testing.T) {
 func TestAfterBootNextADBAuthSettingFailure(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	var warnings []string
-	m := New(r, logx.New(func(level logx.Level, msg string) {
+	m := New(r, logx.New(lockedSink(func(level logx.Level, msg string) {
 		if level == logx.Warn {
 			warnings = append(warnings, msg)
 		}
-	}))
+	})))
 	noQemuProcesses(t)
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 	fastDebloatWait(t)
@@ -213,11 +213,11 @@ func TestAfterBootNextADBAuthSettingFailure(t *testing.T) {
 func TestAfterBootNextADBAuthSettingCancellationDoesNotWarn(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	var warnings []string
-	m := New(r, logx.New(func(level logx.Level, msg string) {
+	m := New(r, logx.New(lockedSink(func(level logx.Level, msg string) {
 		if level == logx.Warn {
 			warnings = append(warnings, msg)
 		}
-	}))
+	})))
 	noQemuProcesses(t)
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 	f := &nextBootFake{fail: []string{"adb_allowed_connection_time"}}
@@ -279,11 +279,11 @@ func liveNextCapture(t *testing.T, rootOff bool) (*Manager, *avd.Instance, win.P
 	r, adbLog := portPlanRoot(t)
 	var logMu sync.Mutex
 	var managerLog strings.Builder
-	m := New(r, logx.New(func(level logx.Level, msg string) {
+	m := New(r, logx.New(lockedSink(func(level logx.Level, msg string) {
 		logMu.Lock()
 		fmt.Fprintf(&managerLog, "%v %s\n", level, msg)
 		logMu.Unlock()
-	}))
+	})))
 	getLog := func() string {
 		logMu.Lock()
 		defer logMu.Unlock()

@@ -272,6 +272,9 @@ func (m *Service) importInstanceEach(ctx context.Context, src, dst importDevice,
 		r, err := importInstanceGameFunc(ctx, src, dst, plan, progress)
 		if err != nil {
 			r.Error = err.Error()
+			if errs.OutputOf(err) != "" {
+				m.log().Infof("%s", errs.LogText(err))
+			}
 		}
 		results = append(results, r)
 		if contract.CtxErr(ctx) != nil {

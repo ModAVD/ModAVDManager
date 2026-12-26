@@ -1,6 +1,7 @@
 // Package guest holds the scripts modavd pushes into the guest after boot. They are copies of AUTO-MAS
 // res/avd/guest/*.sh (the product versions). Until AUTO-MAS calls modavd for booting, changes go into both places.
-// It also carries the guest daemon of the per-app proxy (ProxyDaemon), which build.ps1 builds and puts in proxyd/.
+// It also carries the guest daemon of the per-app proxy (ProxyDaemon), which build.ps1 builds and puts in proxyd/, and
+// the first program of the patched ramdisk (Preinit), the same way in preinit/.
 package guest
 
 import (
@@ -24,6 +25,15 @@ var scripts embed.FS
 
 //go:embed proxyd
 var proxyd embed.FS
+
+//go:embed preinit
+var preinit embed.FS
+
+// Preinit is cmd/modavd-preinit for linux/amd64, as build.ps1 embedded it; nil in a modavd built without build.ps1.
+func Preinit() []byte {
+	b, _ := preinit.ReadFile("preinit/modavd-preinit")
+	return b
+}
 
 // ProxyDaemonName is the daemon's file name, on the host and in the guest.
 const ProxyDaemonName = "modavd-proxyd"

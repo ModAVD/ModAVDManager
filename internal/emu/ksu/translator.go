@@ -426,6 +426,9 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 	if err != nil {
 		m.saveTranslatorStatus(in, TranslatorStatus{Actual: translatorUnknown, Reason: whyUnconfirmed})
 		m.Log.Warnf("实例 %d 没能核对转译层，下次开机再核对：%v", i, err)
+		if errs.OutputOf(err) != "" {
+			m.Log.Infof("%s", errs.LogText(err))
+		}
 		return boot, nil
 	}
 	launched := setup.Launched
@@ -504,6 +507,9 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		}
 		if err != nil {
 			m.Log.Warnf("实例 %d 安装 Digitalis 转译层失败：%v", i, err)
+			if errs.OutputOf(err) != "" {
+				m.Log.Infof("%s", errs.LogText(err))
+			}
 		}
 		return err
 	}

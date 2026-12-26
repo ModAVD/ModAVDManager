@@ -26,9 +26,9 @@ func (s *server) invoke(c stdio.Call, t *toolDef, a args) (stdio.ToolResult, fun
 		if c.Context.Err() != nil {
 			s.log.Infof("工具 %s 已取消（请求 %s）", t.Name, c.ID)
 		} else {
-			s.log.Warnf("工具 %s 失败（%s）: %s", t.Name, e.Code, e.Error())
+			s.log.Warnf("工具 %s 失败（%s）: %s", t.Name, e.Code, errs.LogText(err))
 		}
-		res.Content = []stdio.TextContent{{Type: "text", Text: errorText(e)}}
+		res.Content = []stdio.TextContent{{Type: "text", Text: errorText(err)}}
 		res.IsError = true
 	} else {
 		s.log.Infof("工具 %s 完成，用时 %.1f 秒", t.Name, time.Since(started).Seconds())
@@ -75,7 +75,8 @@ func (s *server) execTool(c stdio.Call, t *toolDef, a args) (json.RawMessage, ba
 
 // errorText is the text of an isError result: the Chinese message and advice, then the machine-readable code,
 // the diagnostic directory and error.details as one JSON object of string values.
-func errorText(e *errs.Error) string {
+func errorText(err error) string {
+	e := errs.As(err)
 	text := e.Error() + "\n错误码: " + e.Code
 	details := errs.DetailsOf(e)
 	if dir := details[errs.BootDiagDir]; dir != "" {
@@ -84,6 +85,9 @@ func errorText(e *errs.Error) string {
 	if len(details) > 0 {
 		data, _ := json.Marshal(details) // map[string]string always encodes
 		text += "\nerror.details: " + string(data)
+	}
+	if out := errs.OutputOf(err); out != "" {
+		text += "\n\n详细信息：\n" + out
 	}
 	return text
 }

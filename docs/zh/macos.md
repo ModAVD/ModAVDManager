@@ -33,13 +33,16 @@ macOS 版还在开发，没有可下载的整包，要自己装配。只支持 A
 
 ## 开机和关机
 
+在隔离的测试根目录里运行。下面用空闲编号 `0` 新建实例。省略 `--index` 会自动分配编号，可能与后续命令不一致。若选其他空闲编号，请替换本例和下方窗口示例里的所有实例编号。
+
 ```sh
-./tools/modavd create
-./tools/modavd start 0
-./tools/modavd status 0
+./tools/modavd create --index 0 &&
+./tools/modavd start 0 &&
+./tools/modavd status 0 &&
 ./tools/modavd stop 0
 ```
 
+- `&&` 让命令在出错时停下。若编号已占用，新建会失败，不会启动或关闭已有实例。
 - `create` 无头开机完成初始化，同步数据后关机。
 - `start` 默认无头，[绑定独立窗口](#独立窗口)后才能用 `--window`。Android 和包管理器都就绪后才返回成功。超时后再运行一次 `start`，会接管同一次开机。
 - 原生工作区没有开机守护，客体自行重启后要再运行一次 `start`。
@@ -61,7 +64,7 @@ macOS 版还在开发，没有可下载的整包，要自己装配。只支持 A
 
 ### 本机开发的配对清单
 
-先在可信的隔离根目录里完成两个产物的 ad-hoc 签名，再从两者所在的程序目录运行：
+确认已成功新建上面的测试实例。在同一个可信的隔离根目录里完成两个产物的 ad-hoc 签名，再从两者所在的程序目录运行：
 
 ```sh
 umask 077
@@ -80,9 +83,9 @@ with (root / ("mv.peer." + label)).open("xb") as f:
     f.write(pair)
 print(label)
 PYTHON
-) && export MODAVD_NEXT_PEER_MANIFEST="$label"
-./modavd --json help start
-./modavd --json start 0 --window
+) && export MODAVD_NEXT_PEER_MANIFEST="$label" &&
+./modavd --json help start &&
+./modavd --json start 0 --window &&
 ./modavd --json status 0
 ```
 
@@ -105,7 +108,9 @@ PYTHON
 
 没有 macOS 整包，`modavd update check` 会返回 `update_unavailable`。
 
-`update prepare --package` 读取的[本地更新包](../../internal/update/MACOS.md)包含 `sdk/emulator`，但不能带 `sdk/engine-next`，因此还不能用来更新上面的根目录。
+[本地更新包](../../internal/update/MACOS.md)包含 `sdk/emulator`，但不能带 `sdk/engine-next`，因此还不能用来更新上面的根目录。
+
+在兼容的根目录中，用 `update prepare` 或 `update install` 指定本地签名整包时，必须同时传入 `--package ZIP --sha256 HEX`。`ZIP` 是文件路径，`HEX` 是从独立可信渠道取得的 SHA-256 摘要（64 个十六进制字符）。
 
 ## 尚不支持
 

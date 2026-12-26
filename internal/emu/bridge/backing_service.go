@@ -185,7 +185,7 @@ func (s BackingService) Rebase(ctx context.Context, repair Disk) error {
 	path := repair.Overlay + ".modavd-rebase.tmp"
 	if st, err := os.Lstat(path); err == nil {
 		if !st.Mode().IsRegular() {
-			return fmt.Errorf("覆盖层临时路径不是普通文件: %s", path)
+			return errs.New(errs.Internal, "无法修复实例磁盘，临时文件的位置已被其他内容占用").WithOutput(path)
 		}
 		if err := os.Remove(path); err != nil {
 			return err
@@ -199,7 +199,7 @@ func (s BackingService) Rebase(ctx context.Context, repair Disk) error {
 	}
 	if free < uint64(fi.Size())+emudisk.CompactSpaceSlack {
 		return errs.WithBootResult(
-			errs.Newf(errs.PrecheckFailed, "修正 %s 需要 %s 空闲空间（含临时副本），请腾出空间再开机", repair.Overlay, emudisk.GiB(fi.Size()+emudisk.CompactSpaceSlack)),
+			errs.Newf(errs.PrecheckFailed, "修复实例磁盘需要 %s 空闲空间，目前只剩 %s", emudisk.GiB(fi.Size()+emudisk.CompactSpaceSlack), emudisk.GiB(int64(free))).WithOutput(repair.Overlay).WithAdvice("请腾出足够空间后再开机"),
 			errs.BootResultPrecheckDisk)
 	}
 	tmp, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -219,14 +219,14 @@ func (s BackingService) Rebase(ctx context.Context, repair Disk) error {
 		return err
 	}
 	if filepath.Clean(info.BackingFilename) != repair.Old || info.Format != "qcow2" || info.BackingFilenameFmt != "raw" || info.VirtualSize != repair.VirtualSize {
-		return errs.Newf(errs.PrecheckFailed, "%s 的覆盖层已变化，请重新开机", repair.Overlay)
+		return errs.New(errs.PrecheckFailed, "修复期间实例磁盘发生变化，已停止修复").WithOutput(repair.Overlay).WithAdvice("请重新启动实例")
 	}
 	so, se, code, err := s.RunQemuImg(ctx, emudisk.DiskInfoTimeout, "rebase", "-u", "-f", "qcow2", "-F", "raw", "-b", repair.Target, path)
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		return errs.Newf(errs.PrecheckFailed, "无法修正 %s 的后备路径：%s", repair.Overlay, emudisk.QemuImgFail(so, se))
+		return errs.New(errs.PrecheckFailed, "开机前无法更新实例引用的磁盘位置，没能识别原因").WithOutput(fmt.Sprintf("%s: qemu-img rebase (exit %d): %s", repair.Overlay, code, emudisk.QemuImgFail(so, se)))
 	}
 	if err := emudisk.SyncFile(path); err != nil {
 		return err

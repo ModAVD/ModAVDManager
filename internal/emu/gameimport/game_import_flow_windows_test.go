@@ -152,7 +152,7 @@ func TestImportGameUpdatesInstalledAPKs(t *testing.T) {
 		{"default rejects different APKs", false, true, "", "目标已有不同的"},
 		{"same APK is reused", true, false, "", ""},
 		{"update in place", true, true, "Success", ""},
-		{"Android rejects update", true, true, "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]", "INSTALL_FAILED_UPDATE_INCOMPATIBLE"},
+		{"Android rejects update", true, true, "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]", "目标实例里已有来源不同的游戏 example.game"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeStream(t, func(read, write string) int {
@@ -176,6 +176,9 @@ func TestImportGameUpdatesInstalledAPKs(t *testing.T) {
 			res, err := importGame(context.Background(), src.device(), dst.device(), g, nil)
 			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
 				t.Fatalf("got %v, want %q", err, tc.wantError)
+			}
+			if strings.HasPrefix(tc.installResult, "Failure") && (errs.OutputOf(err) != tc.installResult || strings.Contains(err.Error(), "INSTALL_FAILED")) {
+				t.Fatalf("install error = %v, output = %q", err, errs.OutputOf(err))
 			}
 			if dst.ran("pm install -r --user 0 --pkg example.game") != (tc.overwrite && tc.different) || dst.ran("uninstall") {
 				t.Fatalf("unexpected install: %q", dst.scripts)

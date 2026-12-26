@@ -304,7 +304,7 @@ func TestRecordBeforeShutdownKernelUnread(t *testing.T) {
 		s, lines := clockService(t)
 		g := &fakeShutdownGuest{downloads: adb.Result{Out: "(nothing)"}, kernel: kernel}
 		s.RecordBeforeShutdown(2, 3*time.Second, g.run, time.Now)
-		if debug := strings.Join(linesAt(*lines, logx.Debug), "\n"); !strings.Contains(debug, "ModAVD 实例 2 关机前的客体内核日志没存下: logcat -b kernel -d: ") {
+		if debug := strings.Join(linesAt(*lines, logx.Debug), "\n"); !strings.Contains(debug, "ModAVD 实例 2 关机前的客体内核日志没存下: 无法读取安卓内核日志\nlogcat -b kernel -d: ") {
 			t.Errorf("%+v: %q", kernel, debug)
 		}
 		if len(linesAt(*lines, logx.Warn)) != 0 {

@@ -13,7 +13,7 @@ import { label, defaultName, parseTime, clock, dur, fmtBytes, shortBytes, stripI
 import { viewState, look, hasSettings } from './cardlook.js';
 import { progressOf } from './steps.js';
 import { problems, createFailures, markSeen } from './problems.js';
-import { failedWord, whyFailed, whyTask, receiptOf, isFull, inRoot } from './receipts.js';
+import { failedWord, whyFailed, whyHalf, whyTask, receiptOf, isFull, inRoot } from './receipts.js';
 import { activeJob, latestJob, startJob } from './diagnostics.js';
 import { openComponentFetch } from './panels.js';
 import { openPane } from './pane.js';
@@ -293,7 +293,7 @@ function recordRow(id) {
         facts.replaceChildren(...(r.facts || []).map(([dt, dd]) => h('div', null, h('dt', { text: dt }), h('dd', { text: dd }))));
       }
       facts.hidden = !r.facts?.length;
-      setText(extra, (r.lines || []).filter(Boolean).join('\n'));
+      setText(extra, [...(r.lines || []), r.output].filter(Boolean).join('\n'));
       extra.hidden = !extra.textContent;
       unwait.hidden = !r.unwait;
       const any = !!r.facts?.length || !extra.hidden || !!r.unwait || S.logs.some((l) => l.job_id === id);
@@ -338,7 +338,7 @@ function ofJob(job, row) {
   const root = job.index < 0;
   const inst = root ? null : instance(job.index);
   const what = T.feed.kind[job.kind] || T.job[job.kind === 'bridge-restore' && inst?.engine === 'next' ? 'bridgeOff' : job.kind] || job.kind;
-  const r = { title: root ? what : T.job.of(inst ? label(inst) : defaultName(job.index), what), time: when(job.finished_at || job.created_at), stamp: clock(job.finished_at || job.created_at) };
+  const r = { output: job.error?.output, title: root ? what : T.job.of(inst ? label(inst) : defaultName(job.index), what), time: when(job.finished_at || job.created_at), stamp: clock(job.finished_at || job.created_at) };
   if (job.state === 'running') return { ...r, state: 'run', ...running(job, inst) };
   const warns = [...new Set([...(job.warnings || []), ...(job.result?.warnings || [])])];
   if (job.state === 'failed' || (job.state === 'canceled' && isMake(job) && inst?.status === 'create_failed')) return { ...r, warns, ...failure(job, inst, row) };
@@ -394,7 +394,7 @@ function failure(job, inst, row) {
     const more = { remove, lines: [raw, inst.creation_error !== e.message && inst.creation_error, inst.creation_log && T.card.log(inst.creation_log)] };
     if (job.state === 'canceled') return { ...bad(T.feed.undone, '', acts, more), state: 'no', why: { tone: 'idle', title: T.feed.undone, text: '', acts } };
     if (isFull(job)) return bad(T.st.createN, whyTask(job).text, [usage, ...acts], more);
-    return memory ? bad(T.feed.halfMem, T.feed.halfMemTip, acts, more) : bad(T.feed.half, '', [get, ...acts], more);
+    return memory ? bad(T.feed.halfMem, T.feed.halfMemTip, acts, more) : bad(T.feed.half, whyHalf(e), [get, ...acts], more);
   }
   if (job.kind === 'start' || job.kind === 'bridge-restore') {
     const v = inst && viewState(inst);

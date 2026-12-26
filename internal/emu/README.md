@@ -2,6 +2,8 @@
 
 `modavd/internal/emu` 是 CLI、UI 和 MCP 使用的入口。这里的 Manager 负责选定根目录和实例、取得跨进程锁、核验宿主进程，然后调用领域包。[根包文件索引](ROOT_FILES.md) 列出各入口和集成测试。新增或移动文件时按[目录维护流程](../../.AGENT/skills/maintain-emu-layout/SKILL.md)选择归属。
 
+按实例选择引擎的设计背景和各阶段决策见 [B1 设计稿](../../docs/architecture/ENGINE-DESIGN.md)。
+
 ## 从要改的行为进入
 
 | 要改什么 | 谁负责决定 | 哪一层执行 |

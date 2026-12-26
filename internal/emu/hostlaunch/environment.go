@@ -1,7 +1,6 @@
 package hostlaunch
 
 import (
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -92,7 +91,7 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 	local, tmp := NextRuntimeDirs(r)
 	for _, dir := range []string{local, tmp} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("建新引擎的进程目录 %s 失败: %v", dir, err))
+			return nil, errs.Wrap(errs.Internal, err, "无法创建模拟器运行所需的文件夹").WithOutput(err.Error())
 		}
 	}
 	// Its window speaks the manager's language, not Windows'.

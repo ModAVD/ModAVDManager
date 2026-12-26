@@ -13,7 +13,7 @@ import (
 
 func TestLifecycleErrorDetailsOutput(t *testing.T) {
 	want := map[string]any{"boot_diag_dir": "saved-guest-state", "instance_exists": "true", "instance_status": "create_failed", "qemu_running": "false"}
-	inner := errs.WithDetail(errs.New(errs.Timeout, "boot timeout"), errs.BootDiagDir, "saved-guest-state")
+	inner := errs.WithDetail(errs.New(errs.Timeout, "boot timeout").WithOutput("line1\nline2"), errs.BootDiagDir, "saved-guest-state")
 	failure := errs.WithDetails(errs.Wrap(errs.Timeout, inner, "create failed").WithAdvice("resume or delete"), map[string]string{
 		errs.InstanceExists: "true", errs.InstanceStatus: "create_failed", errs.QemuRunning: "false",
 	})
@@ -28,7 +28,7 @@ func TestLifecycleErrorDetailsOutput(t *testing.T) {
 			}
 			r := h.run(t, nil, args...)
 			e := envelope(t, r.stdout)["error"].(map[string]any)
-			if r.code != 6 || e["code"] != "timeout" || e["message"] != "create failed" || e["advice"] != "resume or delete" || !reflect.DeepEqual(e["details"], want) {
+			if e["output"] != "line1\nline2" || r.code != 6 || e["code"] != "timeout" || e["message"] != "create failed" || e["advice"] != "resume or delete" || !reflect.DeepEqual(e["details"], want) {
 				t.Fatalf("CLI output: %+v, error %v", r, e)
 			}
 		})

@@ -162,7 +162,7 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 		}
 		if in.Adopted != nil && (replaced || !found && !in.Adopted.Alive()) {
 			return host.Process{}, errs.WithBootResult(errs.Wrap(errs.LaunchFailed, ErrAdoptedGone,
-				fmt.Sprintf("ModAVD 实例 %d 的模拟器（pid %d）在等安卓开机时退出了", in.Index, in.Adopted.PID)),
+				fmt.Sprintf("ModAVD 实例 %d 的模拟器启动后意外退出，没能识别原因", in.Index)).WithOutput(fmt.Sprintf("pid %d", in.Adopted.PID)),
 				errs.BootResultEmulatorExitedBeforeBoot)
 		}
 		if !time.Now().Before(deadline) {

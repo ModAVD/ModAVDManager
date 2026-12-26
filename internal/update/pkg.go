@@ -356,6 +356,9 @@ func patchBaseOK(r *root.Root, base Version) bool {
 	return err == nil
 }
 
+const qemuImageExe = emulatorPrefix + "qemu-img.exe"
+const qemuImageManifest = qemuImageExe + ".manifest"
+
 // buildPatchedPackage is AUTO-MAS build_patched_package: pkg\ = the base files from the root (by the root manifest)
 // that the patch does not touch, plus the patch's added and modified files. Deleted files are just not copied.
 func (l layout) buildPatchedPackage(r *root.Root, archive string, base Version) (int, error) {
@@ -411,12 +414,13 @@ func (l layout) buildPatchedPackage(r *root.Root, archive string, base Version) 
 	for _, rel := range append(append([]string{}, wanted...), pc.deleted...) {
 		touched[strings.ToLower(rel)] = true
 	}
+	hasQemuManifest := inFold(wanted, qemuImageManifest) || (!touched[qemuImageManifest] && inFold(baseFiles, qemuImageManifest))
 	n := 0
 	for _, rel := range baseFiles {
 		if touched[strings.ToLower(rel)] || !isFile(l.at(rel)) {
 			continue
 		}
-		if err := copyFile(l.at(rel), l.pkgAt(rel)); err != nil {
+		if err := l.copyPackageFile(rel, hasQemuManifest); err != nil {
 			return 0, err
 		}
 		n++

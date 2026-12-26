@@ -81,6 +81,9 @@ try {
             $env:GOOS = 'linux'
             & $Go build -trimpath -buildvcs=false '-ldflags=-s -w' -o (Join-Path $src 'internal\guest\proxyd\modavd-proxyd') ./cmd/modavd-proxyd
             if ($LASTEXITCODE) { throw "go build modavd-proxyd failed ($LASTEXITCODE)" }
+            # The first program of the patched ramdisk (cmd/modavd-preinit), embedded the same way (internal/guest/preinit).
+            & $Go build -trimpath -buildvcs=false '-ldflags=-s -w' -o (Join-Path $src 'internal\guest\preinit\modavd-preinit') ./cmd/modavd-preinit
+            if ($LASTEXITCODE) { throw "go build modavd-preinit failed ($LASTEXITCODE)" }
         } finally {
             $env:GOOS = 'windows'
         }
@@ -98,7 +101,7 @@ try {
 } finally {
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
 }
-foreach ($f in (Join-Path $src 'internal\guest\proxyd\modavd-proxyd'),(Join-Path $Out 'tools\modavd.exe'), (Join-Path $Out 'ModAVD.exe')) {
+foreach ($f in (Join-Path $src 'internal\guest\proxyd\modavd-proxyd'),(Join-Path $src 'internal\guest\preinit\modavd-preinit'),(Join-Path $Out 'tools\modavd.exe'), (Join-Path $Out 'ModAVD.exe')) {
     $hash = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Host ("{0}  {1} bytes  sha256 {2}  ({3})" -f $f, (Get-Item -LiteralPath $f).Length, $hash, $want)
 }

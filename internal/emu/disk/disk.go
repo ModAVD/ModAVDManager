@@ -233,8 +233,7 @@ func (s *Service) Trim(ctx context.Context, i int) (*TrimResult, error) {
 		return nil, err
 	}
 	if res.Code != 0 {
-		return nil, errs.Newf(errs.Internal, "触发磁盘回收失败: %s",
-			contract.OrText(contract.Tail(res.Out, 300), "退出码 "+strconv.Itoa(res.Code)))
+		return nil, errs.Newf(errs.Internal, "实例 %d 未能开始回收磁盘空间，没能识别原因", i).WithOutput(fmt.Sprintf("idle maintenance (exit %d): %s", res.Code, contract.Tail(res.Out, 300))).WithAdvice("重新启动实例后再试")
 	}
 	return &TrimResult{Index: i, DiscardMaxBytes: maxBytes}, nil
 }
@@ -274,17 +273,17 @@ func ParseQemuImgCheck(out []byte) (QemuImgCheck, error) {
 	var c QemuImgCheck
 	start := bytes.IndexByte(out, '{')
 	if start < 0 {
-		return c, errs.Newf(errs.Internal, "qemu-img check 没有输出 JSON: %s", contract.OrText(contract.Tail(string(out), 200), "（空）"))
+		return c, errs.New(errs.Internal, "未能获取数据盘检查结果，没能识别原因").WithOutput(contract.OrText(contract.Tail(string(out), 200), "(empty)"))
 	}
 	if err := json.NewDecoder(bytes.NewReader(out[start:])).Decode(&c); err != nil {
-		return c, errs.Wrap(errs.Internal, err, "读不懂 qemu-img check 的输出: "+err.Error())
+		return c, errs.Wrap(errs.Internal, err, "数据盘检查结果格式有误，无法读取").WithOutput(fmt.Sprintf("%v\n%s", err, contract.Tail(string(out), 200)))
 	}
 	c.AllocationKnown = c.AllocatedClusters != nil || (c.TotalClusters != nil && *c.TotalClusters >= 0 && c.Format == "qcow2")
 	if c.AllocatedClusters == nil {
 		zero := int64(0)
 		c.AllocatedClusters = &zero
 	} else if *c.AllocatedClusters < 0 {
-		return c, errs.New(errs.Internal, "qemu-img check 的 allocated-clusters 不合理")
+		return c, errs.New(errs.Internal, "数据盘检查结果有误，已用空间不能为负数").WithOutput(fmt.Sprintf("allocated-clusters: %d", *c.AllocatedClusters))
 	}
 	return c, nil
 }
@@ -607,7 +606,7 @@ func (s *Service) qemuImgInfo(ctx context.Context, image string) (*QemuImgInfoRe
 		return nil, err
 	}
 	if code != 0 {
-		return nil, errs.Newf(errs.Internal, "qemu-img info 失败（退出码 %d）: %s", code, qemuImgFail(so, se))
+		return nil, errs.New(errs.Internal, "无法读取实例的磁盘信息，没能识别原因").WithOutput(fmt.Sprintf("qemu-img info (exit %d): %s", code, qemuImgFail(so, se)))
 	}
 	return DecodeQemuImgInfo(so)
 }
@@ -631,15 +630,15 @@ func (s *Service) verifyNextBacking(ctx context.Context, tmp, backing string, gr
 		return err
 	}
 	if code != 0 {
-		return errs.Newf(errs.Internal, "qemu-img info 失败（退出码 %d）: %s", code, qemuImgFail(so, se))
+		return errs.New(errs.Internal, "无法检查数据盘副本，原盘未动，没能识别原因").WithOutput(fmt.Sprintf("qemu-img info (exit %d): %s", code, qemuImgFail(so, se)))
 	}
 	var chain []QemuImgInfoResult
 	if json.Unmarshal(so, &chain) != nil || len(chain) != 2 || chain[0].Format != "qcow2" ||
 		chain[0].BackingFilename != backing || chain[0].BackingFilenameFmt != "raw" || chain[1].Format != "raw" {
 		if growing {
-			return errs.Newf(errs.Internal, "扩容副本未通过后备链检查（应指向相对路径 %s，格式 raw），原盘未动", backing)
+			return errs.New(errs.Internal, "无法确认扩容后的副本是否使用了正确的基础磁盘，原盘未动").WithOutput(fmt.Sprintf("expected raw backing: %s\n%s", backing, contract.Tail(string(so), 300)))
 		}
-		return errs.Newf(errs.Internal, "整理后的数据盘未通过后备链检查（应指向相对路径 %s，格式 raw），原盘未动", backing)
+		return errs.New(errs.Internal, "无法确认整理后的副本是否使用了正确的基础磁盘，原盘未动").WithOutput(fmt.Sprintf("expected raw backing: %s\n%s", backing, contract.Tail(string(so), 300)))
 	}
 	return nil
 }
@@ -706,7 +705,7 @@ func (s *Service) compareEqual(ctx context.Context, a, b string) (bool, error) {
 	case 1:
 		return false, nil
 	default:
-		return false, errs.Newf(errs.Internal, "qemu-img compare 没跑完（退出码 %d）: %s", code, qemuImgFail(so, se))
+		return false, errs.New(errs.Internal, "无法核对原盘与副本的内容，没能识别原因").WithOutput(fmt.Sprintf("qemu-img compare (exit %d): %s", code, qemuImgFail(so, se)))
 	}
 }
 
@@ -900,7 +899,7 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 			if growing {
 				return nil, errs.New(errs.Unsupported, "无法确认原数据盘的后备链，未动原盘")
 			}
-			return nil, errs.Newf(errs.Unsupported, "新引擎数据盘需要同目录的 raw 后备盘 %s，不整理", backingName)
+			return nil, errs.New(errs.Unsupported, "无法确认数据盘使用了正确的基础磁盘，不能整理").WithOutput(fmt.Sprintf("expected raw backing: %s", backingName))
 		}
 	}
 
@@ -994,7 +993,7 @@ func (s *Service) rewriteDataDisk(ctx context.Context, in *avd.Instance, spec en
 	}
 	if code != 0 {
 		_ = os.Remove(tmp)
-		return nil, errs.Newf(errs.Internal, "qemu-img convert 失败（退出码 %d）: %s", code, qemuImgFail(so, se))
+		return nil, errs.Newf(errs.Internal, "实例 %d 的数据盘副本未能创建完成，原盘未动，没能识别原因", i).WithOutput(fmt.Sprintf("qemu-img convert (exit %d): %s", code, qemuImgFail(so, se)))
 	}
 
 	if progress != nil {

@@ -102,7 +102,7 @@ All tools reject unknown arguments (`additionalProperties: false`). Tools marked
 - **Detached emulator lifecycle**: Emulators started via MCP run outside the MCP process tree and keep running if the AI client exits or is killed.
 - **Timeouts and cancellation**: Reaching `timeout_s` or canceling `start_instance` only stops waiting; rerun `start_instance` to adopt and finish setup. Disconnecting during `create_instance` marks it failed; recover with CLI `modavd create --resume N`.
 - **Unattended deletion**: Because `delete_instance` carries `anthropic/requiresUserInteraction`, Claude Code's non-interactive `-p` mode blocks it. Use CLI `modavd delete <i> --yes` for unattended scripts.
-- **Error details**: When a tool returns `isError`, an `error.details: {…}` JSON line is appended, matching the CLI `--json` structure.
+- **Error details**: When a tool returns `isError`, an `error.details: {…}` JSON line is appended, matching the CLI `--json` structure. When present, raw output comes last in a separate 详细信息 (Details) section.
 - **Diagnostics toggle excluded**: Disabling diagnostic mode deletes logs, so toggling is restricted to the graphical manager and CLI.
 - **Progress notifications**: With a `progressToken`, `create_instance` and `start_instance` emit strictly increasing `notifications/progress` events.
 - **Updates**: `modavd update install` stops any `modavd mcp` process serving the same root so the next call launches the updated binary.

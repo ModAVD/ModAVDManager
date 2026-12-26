@@ -41,3 +41,31 @@ func readBootStatus(parent context.Context, port int, serial string, budget time
 	value := strings.TrimSpace(string(b))
 	return Result{Out: value}, value == "" || value == "0" || value == "1"
 }
+
+// BootUnauthorized checks get-state without registering the device. A
+// missing device is common before the launcher registers it. Leave all
+// authorization decisions and other responses to the regular adb client.
+func (c *Client) BootUnauthorized(ctx context.Context, serial string, timeout time.Duration) bool {
+	res := c.Run(ctx, RunOptions{Serial: serial, Timeout: timeout, tryBootState: true}, "get-state")
+	return res.Code != 0 && strings.Contains(strings.ToLower(res.Out), "unauthorized")
+}
+
+// Only a complete refusal for this serial can replace get-state. This is
+// a fresh query: the transport may have changed since the last getprop.
+func bootDeviceMissing(parent context.Context, port int, serial string, budget time.Duration) bool {
+	ctx, cancel := context.WithTimeout(parent, min(budget/4, 250*time.Millisecond))
+	defer cancel()
+	conn, err := dialPrivateADB(ctx, port)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	status, err := adbRequestStatus(conn, "host-serial:"+serial+":get-state")
+	if err != nil || status != "FAIL" {
+		return false
+	}
+	reason, err := readHexPrefixed(conn)
+	return err == nil && ctx.Err() == nil && reason == "device '"+serial+"' not found"
+}

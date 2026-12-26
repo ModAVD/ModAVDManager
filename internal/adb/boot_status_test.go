@@ -64,16 +64,52 @@ func TestBootStatusTransportRefusal(t *testing.T) {
 	}
 }
 
+func TestBootDeviceMissing(t *testing.T) {
+	const serial = "emulator-21000"
+	fail := func(s string) string { return fmt.Sprintf("FAIL%04x%s", len(s), s) }
+	missing := fail("device '" + serial + "' not found")
+	for _, tc := range []struct {
+		name, reply string
+		missing     bool
+	}{
+		{"missing", missing, true},
+		{"other", fail("device 'emulator-21010' not found"), false},
+		{"offline", fail("device offline"), false},
+		{"unauthorized", fail("device unauthorized"), false},
+		{"truncated", missing[:len(missing)-1], false},
+		{"malformed", "FAILxx20", false},
+		{"unsupported", fail("unknown host service"), false},
+		{"online", "OKAY0006device", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, port := bootReplyServer(t, false, bootReply{"host-serial:" + serial + ":get-state", tc.reply})
+			if got := bootDeviceMissing(ctx, port, serial, 5*time.Second); got != tc.missing {
+				t.Fatalf("missing=%v, want %v", got, tc.missing)
+			}
+		})
+	}
+}
+
 func probeReplies(t *testing.T, serial string, reregister bool, transport, shell string) (Result, bool) {
+	t.Helper()
+	ctx, port := bootReplyServer(t, shell == "OKAY",
+		bootReply{"host:transport:" + serial, transport},
+		bootReply{"shell,v2,raw:getprop sys.boot_completed", shell})
+	return readBootStatus(ctx, port, serial, 5*time.Second, reregister)
+}
+
+type bootReply struct{ service, reply string }
+
+func bootReplyServer(t *testing.T, cancelAfterReply bool, steps ...bootReply) (context.Context, int) {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	t.Cleanup(func() { ln.Close() })
 	ln.(*net.TCPListener).SetDeadline(time.Now().Add(3 * time.Second))
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	t.Cleanup(cancel)
 	server := make(chan error, 1)
 	go func() {
 		conn, err := ln.Accept()
@@ -83,10 +119,7 @@ func probeReplies(t *testing.T, serial string, reregister bool, transport, shell
 		}
 		defer conn.Close()
 		conn.SetDeadline(time.Now().Add(2 * time.Second))
-		for _, step := range []struct{ service, reply string }{
-			{"host:transport:" + serial, transport},
-			{"shell,v2,raw:getprop sys.boot_completed", shell},
-		} {
+		for _, step := range steps {
 			got, e := readHexPrefixed(conn)
 			if e != nil || got != step.service {
 				server <- fmt.Errorf("service %q, want %q: %v", got, step.service, e)
@@ -97,14 +130,15 @@ func probeReplies(t *testing.T, serial string, reregister bool, transport, shell
 			}
 		}
 		// The server accepted the shell but never returned an exit frame.
-		if shell == "OKAY" {
+		if cancelAfterReply {
 			cancel()
 		}
 		server <- err
 	}()
-	got, handled := readBootStatus(ctx, ln.Addr().(*net.TCPAddr).Port, serial, 5*time.Second, reregister)
-	if err := <-server; err != nil {
-		t.Fatal(err)
-	}
-	return got, handled
+	t.Cleanup(func() {
+		if err := <-server; err != nil {
+			t.Error(err)
+		}
+	})
+	return ctx, ln.Addr().(*net.TCPAddr).Port
 }

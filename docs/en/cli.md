@@ -250,7 +250,7 @@ modavd keymap sources [--vendor ID [--source-install ID [--source-index N]]]
 modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]
 ```
 
-Outputs UTF-8 JSON. Write operations read JSON from stdin and require `--expect-revision`. Vendor imports also accept `--source-install`, `--source-index`, `--source-file`, `--source-hash`, `--candidate-hash` and `--allow-partial`.
+Commands return UTF-8 JSON. `save`, native `import` and `replace` read JSON from standard input. Writes require `--expect-revision` to prevent concurrent overwrites. Vendor imports also accept `--source-install`, `--source-index`, `--source-file`, `--source-hash`, `--candidate-hash` and `--allow-partial`. See the [keymap specification](../protocols/keymap.en.md) for sample exchange files, native macros and upgrade steps.
 
 ### Game import
 
@@ -270,7 +270,7 @@ Outputs UTF-8 JSON. Write operations read JSON from stdin and require `--expect-
 | --- | --- | --- |
 | `disk info` | `modavd disk <i> info` | Shows logical size and host usage. Runs read-only qcow2 inspection for allocated and reclaimable estimates only when stopped and locked; never repairs images. |
 | `disk trim` | `modavd disk <i> trim` | Issues `FITRIM` on a running instance. **Success only means the request returned**, not that guest maintenance finished. Exits `4` if unsupported by emulator. |
-| `disk compact` | `modavd disk <i> compact` | Compacts a stopped, snapshot-free data disk. Skips rewriting when savings are too small; verifies before atomic swap. Supports Windows NTFS/ReFS. See [internal/emu/COMPACT.md](../../internal/emu/COMPACT.md). |
+| `disk compact` | `modavd disk <i> compact` | Compacts a stopped, snapshot-free data disk. Skips rewriting when savings are too small; verifies before atomic swap. Supports Windows NTFS/ReFS. See [docs/protocols/COMPACT.md](../protocols/COMPACT.md). |
 | `disk reclaim` | `modavd disk <i> reclaim [--yes]` | Trims and compacts in one step. Stopped instances boot headless, trim, compact and stay off. Running instances require `--yes` to shut down and restart in their original mode. Without root, only compaction runs. |
 
 ## Checks and diagnostics
@@ -324,10 +324,12 @@ modavd update [status|check|prepare|install|recover]
 
 - **stdout**: Exactly one line of JSON:
   - Success: `{"ok":true,"data":…}`
-  - Failure: `{"ok":false,"error":{"code","message","advice","details"}}` (`advice`, `details` and `data` omitted when empty)
+  - Failure: `{"ok":false,"error":{"code","message","advice","details","output"}}` (`advice`, `details`, `output` and `data` omitted when empty)
 - **stderr**: NDJSON logs, one `{"time","level","msg"}` object per line (commands such as `update` and `import-game` add a `progress` field). Callers must tolerate unknown keys and must not merge stderr into stdout.
 - **Protocol version**: `protocol` in `modavd version --json` is `2` (incremented only on breaking changes or removals).
 - **Port fields**: Read `port_base` from `list`/`check` and `serial`, `adb_address`, `ports` from `status`/`info`/`list` rather than computing `20000 + 10 × i`.
+
+`error.output` contains raw logs or command output as a string. Human-readable output shows it in a separate Details section.
 
 ### Common `error.details` keys
 
@@ -335,7 +337,7 @@ modavd update [status|check|prepare|install|recover]
 
 | Key | Common values and meaning |
 | --- | --- |
-| `reason` | Refines `busy`: `running`, `locked`, `starting`, `stopping`, `window_mismatch`, `port_in_use`, `port_other_root`. Refines `start`/`create` failures: `hypervisor_access_denied` (WHPX `hr=80070005`, often anti-cheat or security software). Also `installer_unsafe`, `gles32_no_bridge`, `no_bridge`, `playstore_files_missing`, `no_gsf_id`, `unknown_file`, `mismatch`, `incomplete`. |
+| `reason` | Refines `busy`: `running`, `locked`, `starting`, `stopping`, `window_mismatch`, `port_in_use`, `port_other_root`. Refines `start`/`create` failures: `hypervisor_access_denied` (WHPX `hr=80070005`, often anti-cheat or security software), `graphics_driver_too_old` (the graphics driver is below the engine's minimum; comes with `graphics_card`, `driver_current` and `driver_required`), `graphics_card_too_old` (even the latest driver of the card is below it). Also `installer_unsafe`, `gles32_no_bridge`, `no_bridge`, `playstore_files_missing`, `no_gsf_id`, `unknown_file`, `mismatch`, `incomplete`. |
 | `lock` | Lock category when `reason=locked`: `start`, `stop`, `boot`, `bridge`, `create`, `guest`, `disk`, `metadata`, `config`. |
 | `instance_status` / `qemu_running` | Snapshot recorded on `start` or `create` failure (`qemu_running`: `"true"` / `"false"` / `"unknown"`). |
 | `instance_exists` | Whether files or metadata occupy the index after a failed `create` (they may come from another creation; do not delete them on this basis). |

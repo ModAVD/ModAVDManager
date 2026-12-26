@@ -342,7 +342,8 @@ func (s *Service) RunCommand(ctx context.Context, i int, request *reg.LocaleRequ
 	}
 	result := s.Su(ctx, i, command, 0)
 	if result.Code != 0 {
-		return nil, fmt.Errorf("客体语言接口失败: %s", contract.Tail(result.Out, 400))
+		return nil, errs.Newf(errs.Internal, "实例 %d 未能完成语言设置", i).
+			WithOutput(fmt.Sprintf("exit %d: %s", result.Code, contract.Tail(result.Out, 400))).WithAdvice("重新启动实例后再试")
 	}
 	values := map[string]string{}
 	for _, line := range contract.OutputLines(result.Out) {

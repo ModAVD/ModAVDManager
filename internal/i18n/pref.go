@@ -169,3 +169,11 @@ func LangOf(w io.Writer) string {
 	}
 	return Chinese
 }
+
+// Untranslated bypasses Writer for verbatim command output.
+func Untranslated(w io.Writer) io.Writer {
+	if t, ok := w.(*writer); ok {
+		return t.w
+	}
+	return w
+}

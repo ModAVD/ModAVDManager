@@ -18,6 +18,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
+	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
 )
@@ -221,8 +222,8 @@ func (s *Service) checkClocksource(i int, cfg *avd.Ini, res adb.Result, emulator
 		msg := fmt.Sprintf("实例 %d 客体时钟源是 %s，不是 tsc（可选 %s，客体 %s）：这次开机读时钟都要退出到模拟器，"+
 			"整体会慢；%s", i, current, contract.OrText(available, "?"), contract.OrText(arch, "?"), clocksourceAdvice(reasons))
 		if err != nil {
-			rec.Error = err.Error()
-			msg += fmt.Sprintf("；客体内核日志没存下: %v", err)
+			rec.Error = errs.LogText(err)
+			msg += fmt.Sprintf("；客体内核日志没存下: %v", rec.Error)
 		} else {
 			rec.KernelLog = filepath.Base(path)
 			msg += "；客体内核日志已存到 " + path
@@ -293,7 +294,7 @@ func (s *Service) SaveClocksourceKernelLog(i int, rec ClocksourceRecord, run fun
 	now time.Time) (path string, reasons []string, err error) {
 	res := run(ClocksourceKernelCommand, ClocksourceKernelTimeout)
 	if res.Code != 0 || strings.TrimSpace(res.Out) == "" {
-		return "", nil, fmt.Errorf("logcat -b kernel -d: %s", contract.OrText(contract.Tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
+		return "", nil, kernelLogError(res)
 	}
 	return s.writeClocksourceKernelLog(i, rec, "adb shell "+ClocksourceKernelCommand, contract.OutputLines(res.Out), res.Out, now)
 }
@@ -378,4 +379,8 @@ func PruneClocksourceLogs(dir string, i, keep int) {
 	for _, n := range names[min(keep, len(names)):] {
 		os.Remove(filepath.Join(dir, n))
 	}
+}
+
+func kernelLogError(res adb.Result) error {
+	return errs.New(errs.Internal, "无法读取安卓内核日志").WithOutput(fmt.Sprintf("logcat -b kernel -d: %s (exit %d)", contract.Tail(res.Out, 200), res.Code))
 }

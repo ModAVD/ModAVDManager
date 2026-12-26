@@ -250,7 +250,7 @@ modavd keymap sources [--vendor ID [--source-install ID [--source-index N]]]
 modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]
 ```
 
-所有子命令输出 UTF-8 JSON；写入类操作从标准输入读取 JSON 并须配合 `--expect-revision` 防止并发覆盖。导入厂商方案还支持 `--source-install`、`--source-index`、`--source-file`、`--source-hash`、`--candidate-hash` 与 `--allow-partial`。
+命令输出 UTF-8 JSON。`save`、原生 `import` 和 `replace` 从标准输入读取 JSON。写入操作必须带 `--expect-revision`，防止并发覆盖。导入厂商方案还支持 `--source-install`、`--source-index`、`--source-file`、`--source-hash`、`--candidate-hash` 与 `--allow-partial`。交换文件示例、原生宏和升级步骤见[按键方案规范](../protocols/keymap.md)。
 
 ### 从模拟器导入游戏
 
@@ -270,7 +270,7 @@ modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation
 | --- | --- | --- |
 | `disk info` | `modavd disk <i> info` | 查看逻辑大小与宿主占用。仅在关机且持有启动锁时运行只读 qcow2 检查，附带已分配与预计可回收空间；不修复镜像。 |
 | `disk trim` | `modavd disk <i> trim` | 在线触发一次 `FITRIM`。**成功仅表示请求已返回，不等待或确认客体完成回收**；旧模拟器不支持时返回退出码 `4`。 |
-| `disk compact` | `modavd disk <i> compact` | 整理已关机、无快照实例的数据盘。收益不足时跳过重写；校验通过后原子替换，原盘在替换成功前不动。支持 Windows NTFS/ReFS。契约见 [internal/emu/COMPACT.md](../../internal/emu/COMPACT.md)。 |
+| `disk compact` | `modavd disk <i> compact` | 整理已关机、无快照实例的数据盘。收益不足时跳过重写；校验通过后原子替换，原盘在替换成功前不动。支持 Windows NTFS/ReFS。契约见 [docs/protocols/COMPACT.md](../protocols/COMPACT.md)。 |
 | `disk reclaim` | `modavd disk <i> reclaim [--yes]` | 一键回收并整理。关机实例会先无头开机、回收、关机整理后保持关机；在线实例须加 `--yes` 允许关机并在完成后按原模式恢复。无 root 时仅执行整理。 |
 
 ## 检查与诊断
@@ -324,18 +324,20 @@ modavd update [status|check|prepare|install|recover]
 
 - **stdout**：有且仅有一行 JSON：
   - 成功：`{"ok":true,"data":…}`
-  - 失败：`{"ok":false,"error":{"code","message","advice","details"}}`（`advice` / `details` / `data` 为空时省略）
+  - 失败：`{"ok":false,"error":{"code","message","advice","details","output"}}`（`advice` / `details` / `output` / `data` 为空时省略）
 - **stderr**：NDJSON 日志流，每行一个 `{"time","level","msg"}` 对象（`update`、`import-game` 等可能附带 `progress` 字段）。调用方须容忍未知键，切勿将 stderr 并入 stdout。
 - **协议版本**：`modavd version --json` 返回的 `protocol` 当前为 `2`（仅在删除命令/字段或改变含义时递增）。
 - **端口字段**：请直接读取 `list` / `check` 的 `port_base` 以及 `status` / `info` / `list` 的 `serial`、`adb_address`、`ports`，不要自行按 `20000 + 10 × i` 计算。
 
+`error.output` 是原始日志或命令输出字符串。普通文本模式把它另起一段列在「详细信息」下。
+
 ### `error.details` 常见键
 
-`details` 为可选字符串映射（`map[string]string`），管理器 HTTP 响应和失败任务保留同一结构，MCP `isError` 文本末尾会追加一行 `error.details: {…}`。
+`details` 为可选字符串映射（`map[string]string`），管理器 HTTP 响应和失败任务保留同一结构，MCP `isError` 文本会包含一行 `error.details: {…}`。
 
 | 键 | 常见值与含义 |
 | --- | --- |
-| `reason` | 细分 `busy`：`running`、`locked`、`starting`、`stopping`、`window_mismatch`、`port_in_use`、`port_other_root`；细分 `start`/`create` 失败：`hypervisor_access_denied`（WHPX `hr=80070005`，通常由反作弊或安全软件阻止）；其他如 `installer_unsafe`、`gles32_no_bridge`、`no_bridge`、`playstore_files_missing`、`no_gsf_id`、`unknown_file`、`mismatch`、`incomplete`。 |
+| `reason` | 细分 `busy`：`running`、`locked`、`starting`、`stopping`、`window_mismatch`、`port_in_use`、`port_other_root`；细分 `start`/`create` 失败：`hypervisor_access_denied`（WHPX `hr=80070005`，通常由反作弊或安全软件阻止）、`graphics_driver_too_old`（显卡驱动低于引擎的最低要求，另有 `graphics_card`、`driver_current`、`driver_required`）、`graphics_card_too_old`（这张显卡的最新驱动也达不到要求）；其他如 `installer_unsafe`、`gles32_no_bridge`、`no_bridge`、`playstore_files_missing`、`no_gsf_id`、`unknown_file`、`mismatch`、`incomplete`。 |
 | `lock` | 当 `reason=locked` 时指明锁类别：`start`、`stop`、`boot`、`bridge`、`create`、`guest`、`disk`、`metadata`、`config`。 |
 | `instance_status` / `qemu_running` | `start` 或 `create` 失败时的状态快照（`qemu_running` 为 `"true"` / `"false"` / `"unknown"`）。 |
 | `instance_exists` | `create` 失败后该编号是否存在残留文件或元数据（可能来自别的创建，不要据此自动删除）。 |

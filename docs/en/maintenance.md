@@ -29,14 +29,17 @@ modavd update recover   # finish or roll back an interrupted swap (also runs bef
 - `install` stops any `modavd mcp` server running on this root automatically (the next AI call starts the new version). If another program holds files open, nothing is modified (exit code `5`) and the staged package stays ready for retry.
 - In the manager (**Settings → Update**), once preparation completes, new instance operations are refused. Running instances are shut down cleanly, and installation is handed off to `tools\modavd.exe update install --after-pid … --reopen …` as the manager exits. The manager reopens afterward whether installation succeeded or failed (log: `logs\modavd-update.log`; one-time result stored in `.update\manager-results\<ID>.json`).
 
+On Windows, when a package includes `qemu-img.exe.manifest`, the manager ensures that the disk tool reloads this manifest after a delta update.
+
 ### Sources and credentials
 
 - **Checking**: Asks MirrorChyan (without the CDK) and GitHub at once, whichever source is chosen. MirrorChyan's answer counts; GitHub's is used when that fails or has no package for this platform. A higher version on GitHub is reported in `github_newer` and `notices`. `--source github` asks only GitHub. Downloads still use the chosen source.
 - **GitHub**: Uses the highest version with this platform's package among the latest 30 final `ModAVD/ModAVD` releases, with HTTP Range delta downloads. Falls back to the full package (explaining why in `notices`) when ranges are unsupported, changes exceed 40% or 3,000 files, or verification fails. Accepts an optional GitHub token.
-- **MirrorChyan**: Requires a CDK and can deliver delta packages; falls back to GitHub on errors (noted in `notices`).
+- **MirrorChyan**: Requires a CDK. Windows requests a delta package when the local manifest is valid. macOS always requests a full package. If the download URL request fails, the updater falls back to GitHub and records a notice in `notices`.
 - **Secret storage**:
   - **Windows**: CDK and GitHub token are encrypted with Windows DPAPI in `%LOCALAPPDATA%\ModAVD\update-settings.json`.
-  - **macOS**: Encrypted with AES-GCM in `~/Library/Application Support/ModAVD/update-settings.json`, with the wrapping key kept in the user's Keychain (fails if locked/unauthorized rather than storing plaintext).
+  - **macOS**: Encrypted with AES-GCM in `~/Library/Application Support/ModAVD/update-settings.json`, with the wrapping key kept in the user's Keychain. If the Keychain is locked or access is denied, saving new credentials fails and the original file stays intact.
+  - Switching the update source keeps the saved CDK and GitHub token even if they cannot be decrypted at the time. If the settings file is unreadable, malformed or contains unknown fields, the manager reports a save error and leaves the file intact.
 - **Per-run overrides**: `status`, `check`, `prepare` and `install` accept `--source github|mirrorchyan` and `--cdk-dpapi <base64>` (never saved, logged or returned; `""` disables any saved CDK for this run). `--automas-version <V>` enforces minimum AUTO-MAS compatibility.
 
 ### Progress output (`--json`)

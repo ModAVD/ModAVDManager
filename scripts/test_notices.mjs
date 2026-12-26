@@ -156,8 +156,8 @@ test('why a start failed: what is known in words, the emulator that quit without
   const denied = { code: 'launch_failed', message: 'ModAVD 实例 1 启动失败：Windows 拒绝了创建虚拟机（emulator.exe 退出码 1）', advice: '先退出带反作弊的游戏', details: { reason: 'hypervisor_access_denied' } };
   assert.match(why(denied), /^Windows 拒绝启动虚拟机/);
   assert.match(why({ ...denied, code: 'timeout' }, { status: 'starting', running: true }), /^Windows 拒绝启动虚拟机/);
-  assert.match(why({ code: 'launch_failed', message: 'ModAVD 实例 1 启动失败（emulator.exe 退出码 1）：a | b' }), /^模拟器启动后意外退出/);
-  assert.match(why({ code: 'launch_failed', message: '实例 1 的模拟器（pid 4321）已不在运行' }), /^模拟器启动后意外退出/);
+  assert.match(why({ code: 'launch_failed', message: 'ModAVD 实例 1 的模拟器启动后意外退出，没能识别原因', output: 'emulator.exe 退出码 1\na | b' }), /^模拟器启动后意外退出/);
+  assert.match(why({ code: 'launch_failed', message: '实例 1 的模拟器已不在运行', output: 'pid 4321' }), /^模拟器启动后意外退出/);
   assert.equal(why({ code: 'launch_failed', message: 'Digitalis 未就绪：x', advice: '改用 Google 转译' }), 'Digitalis 未就绪：x\n改用 Google 转译');
   assert.equal(why({ code: 'launch_failed', message: 'KernelSU 初始化失败' }), 'KernelSU 初始化失败');
 });
@@ -166,6 +166,9 @@ test('why another task failed, and the button for it', () => {
   S.list = { root: 'E:\\ModAVD', instances: [inst(1, '主号', { engine: 'next' })] };
   const got = (kind, error) => { S.jobs.clear(); failed(kind, 1, error); const [x] = all(); return [x.title, x.word, x.text.slice(0, 12), x.acts.map((a) => a.text)]; };
   const apk = (code) => got('install', { message: `安装 a.apk 失败：Failure [${code}: x]` });
+  assert.equal(got('install', { message: '安装失败', output: 'Failure [INSTALL_FAILED_VERSION_DOWNGRADE]' })[2], '已安装更高的版本，无法安');
+  got('install', { message: '安装失败', output: 'Failure [INSTALL_FAILED_OTHER]' });
+  assert.doesNotMatch(all()[0].text, /INSTALL_FAILED_OTHER/);
   assert.deepEqual(apk('INSTALL_FAILED_UPDATE_INCOMPATIBLE'), ['主号：安装 APK', '安装失败', '安装包与已安装的版本来源', ['查看详情']]);
   assert.equal(apk('INSTALL_FAILED_VERSION_DOWNGRADE')[2], '已安装更高的版本，无法安');
   assert.equal(apk('INSTALL_PARSE_FAILED_NOT_APK')[2], '安装包不完整或已损坏。请');
@@ -263,6 +266,19 @@ test('the bridge that has to be put back: 知道了 is for this time and this fa
   all();
   show(broken());
   assert.equal(said().length, 1, 'weeks later');
+});
+
+test('why a creation failed: a cause the server names, an emulator that quit without its log, else only that it can go on', () => {
+  const why = (error) => { S.jobs.clear(); show(inst(3, '新号', { status: 'create_failed' })); failed('create', 3, error); return all()[0].text; };
+  const driver = { code: 'launch_failed', message: 'ModAVD 实例 3 新建失败：显卡驱动太旧', advice: '用 modavd create --resume 3 重新初始化',
+    details: { reason: 'graphics_driver_too_old', graphics_card: 'NVIDIA GeForce GTX 750 Ti', driver_current: '526.47', driver_required: '553.35' } };
+  assert.match(why(driver), /^显卡驱动过旧（当前 526\.47），需要更新到 553\.35 或以上。.*GTX 750 Ti/);
+  assert.match(why({ ...driver, details: { ...driver.details, driver_current: '', driver_required: 'Adrenalin 22.2.1' } }), /^显卡驱动过旧，需要更新到 Adrenalin 22\.2\.1 或以上。/);
+  assert.match(why({ ...driver, details: { reason: 'graphics_card_too_old', graphics_card: 'Intel(R) UHD Graphics 630' } }), /^显卡 Intel\(R\) UHD Graphics 630 过旧，更新驱动也达不到要求。/);
+  const quit = why({ code: 'launch_failed', message: 'ModAVD 实例 3 新建失败：ModAVD 实例 3 的模拟器启动后意外退出，没能识别原因', output: 'emulator.exe 退出码 1\na | b', advice: '用 modavd create --resume 3 重新初始化' });
+  assert.match(quit, /^模拟器启动后意外退出。请继续新建/);
+  assert.doesNotMatch(quit, /a \| b|modavd create/);
+  assert.match(why({ code: 'internal', message: 'x' }), /可以继续新建/);
 });
 
 test('知道了 also holds after the manager was started again, when the task is gone', () => {

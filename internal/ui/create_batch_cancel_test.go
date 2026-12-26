@@ -558,8 +558,8 @@ func TestBatchCancelProvisioningBoundary(t *testing.T) {
 			done := batchDone(t, s, v.Jobs[0].ID, wantState)
 			if scenario == "cleanup-incomplete" {
 				state, message, _ := a.State(0)
-				if state != provision.Failed || !strings.Contains(message, "test guest shutdown not confirmed") ||
-					done.Error == nil || done.Error.Advice == "" {
+				if state != provision.Failed || !strings.Contains(message, "关机未确认") ||
+					done.Error == nil || done.Error.Advice == "" || !strings.Contains(done.Error.Output, "test guest shutdown not confirmed") {
 					t.Fatalf("did not preserve resumable failure and its truthful shutdown result: %s %q %+v", state, message, done.Error)
 				}
 			} else if a.Recorded(0) != "" || done.Result == nil {

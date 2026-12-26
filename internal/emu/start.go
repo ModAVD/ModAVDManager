@@ -444,7 +444,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		}
 		if only != nil && (!running || p.PID != only.PID || p.Created != only.Created) {
 			return emuboot.Attempt{}, errs.WithBootResult(
-				errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器（pid %d）已不在运行", i, only.PID),
+				errs.Newf(errs.LaunchFailed, "实例 %d 的模拟器已不在运行", i).WithOutput(fmt.Sprintf("pid %d", only.PID)),
 				errs.BootResultEmulatorExitedBeforeBoot)
 		}
 		// no switch between window and headless while it runs (StartOptions.Window); when that cannot be told, it is
@@ -696,8 +696,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	exited := func() error {
 		m.removeSetupMarker(i)
 		return errs.WithBootResult(
-			errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 在开机后设置期间退出了（模拟器 pid %d）：%s", i,
-				qemu.PID, orText(logTail(res.LogFile, 8), "日志见 "+m.Root.LogsDir())),
+			errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 的模拟器在开机设置期间意外退出，没能识别原因", i).
+				WithOutput(fmt.Sprintf("pid %d\n%s", qemu.PID, orText(logTail(res.LogFile, 8), m.Root.LogsDir()))),
 			errs.BootResultEmulatorExitedDuringSetup)
 	}
 	setupStopped := func() error {
