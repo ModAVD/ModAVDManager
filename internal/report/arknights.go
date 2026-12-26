@@ -493,11 +493,12 @@ func arkScanFile(ctx context.Context, s *arkScan, instance string, lf stagedLogc
 	n := 0
 	scanLine := func(line string) {
 		n++
-		if stamp, pid, ok := arkQuickHead(line); ok {
-			lastStamp = stamp
+		headTime, pid, ok := arkQuickHead(line)
+		if ok {
+			lastStamp = headTime
 			for _, p := range open {
 				if p.pid == pid {
-					p.last = stamp
+					p.last = headTime
 				}
 			}
 		}
@@ -508,14 +509,16 @@ func arkScanFile(ctx context.Context, s *arkScan, instance string, lf stagedLogc
 				started = m[2]
 			}
 		}
-		// the stacks of the Init faileds before this line; a new process of the package ends its window
+		// Only the failing process can supply its stack or end it with another
+		// failure. The watcher echoes "Init failed" under a different PID.
+		// All lines still count toward the window, which also ends on restart.
 		if len(pending) > 0 {
 			kept := pending[:0]
 			for _, pd := range pending {
 				if pd.p.pkg == started {
 					continue
 				}
-				if kind, done := arkStackKind(line); done {
+				if kind, done := arkStackKind(line); done && pid == pd.p.pid {
 					if kind != "" {
 						pd.p.initFailed[pd.i].kind = kind
 					}
