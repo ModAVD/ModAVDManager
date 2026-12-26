@@ -1,2 +1,2 @@
 Windows 导入大容量新引擎实例时，减少重建数据盘产生的额外磁盘占用。
-Restoring a large Next instance on Windows now uses less disk space when rebuilding its data disk.
+Importing a large instance on the new engine takes up less extra disk space on Windows while rebuilding the data disk
