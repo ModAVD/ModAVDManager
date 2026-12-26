@@ -288,15 +288,16 @@ func (u *Updater) prepareNative(ctx context.Context, st *Status) (err error) {
 		}
 		return u.checkSpace()
 	}
-	var archive, source, asset string
+	var archive *nativeArchive
+	var source, asset string
 	var expected Version
 	if u.Opt.PackagePath != "" {
-		archive, err = filepath.Abs(u.Opt.PackagePath)
+		path, err := filepath.Abs(u.Opt.PackagePath)
 		if err != nil {
 			return err
 		}
 		for _, dir := range []string{u.l.stage(), u.l.previous(), u.l.pkg(), u.l.trash()} {
-			rel, e := filepath.Rel(dir, archive)
+			rel, e := filepath.Rel(dir, path)
 			if e == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				return packageError("本地更新归档不能放在更新暂存或备份目录内")
 			}
@@ -305,7 +306,7 @@ func (u *Updater) prepareNative(ctx context.Context, st *Status) (err error) {
 		if !sha256Hex.MatchString(want) {
 			return errs.New(errs.Usage, "--sha256 必须是 64 位十六进制摘要")
 		}
-		fi, e := os.Lstat(archive)
+		fi, e := os.Lstat(path)
 		if e != nil || !fi.Mode().IsRegular() {
 			return packageError("本地更新包必须是普通文件")
 		}
@@ -319,20 +320,19 @@ func (u *Updater) prepareNative(ctx context.Context, st *Status) (err error) {
 		if e != nil {
 			return e
 		}
-		selected := tmp.Name()
-		if e := tmp.Close(); e != nil {
+		defer os.Remove(tmp.Name())
+		defer tmp.Close()
+		if e := nativeCopyFile(path, tmp, check); e != nil {
 			return e
 		}
-		defer os.Remove(selected)
-		if e := nativeCopyFile(archive, selected, check); e != nil {
-			return e
+		archive, err = checkedNativeArchive(ctx, tmp, want)
+		if err != nil {
+			return err
 		}
-		sum, e := nativeHashFile(selected)
-		if e != nil || sum != want {
+		if archive == nil {
 			return packageError("本地更新包 SHA256 不符")
 		}
-		source, asset = "local", filepath.Base(archive)
-		archive = selected // Extract only the exact bytes whose supplied digest was checked.
+		source, asset = "local", filepath.Base(path)
 	} else {
 		r, e := u.pick(ctx, st)
 		if e != nil {
@@ -350,16 +350,17 @@ func (u *Updater) prepareNative(ctx context.Context, st *Status) (err error) {
 		if r.size <= 0 || r.size > maxUnpackedBytes {
 			return sourceError("macOS 更新归档大小无效或超过限制")
 		}
-		archive, err = u.download(ctx, r)
+		archive, err = u.downloadNativeArchive(ctx, r)
 		if err != nil {
 			return err
 		}
+		defer archive.file.Close()
 		source, asset, expected = r.source, r.assetName, r.version
 		if r.topDir != "" {
 			return packageError("macOS 原生更新包不允许额外顶层目录")
 		}
 	}
-	if err := u.checkSpace(); err != nil {
+	if err := check(); err != nil {
 		return err
 	}
 	ns := &nativeState{Format: nativeFormat, Phase: phasePreparing}
