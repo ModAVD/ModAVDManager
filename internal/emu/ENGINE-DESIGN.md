@@ -339,7 +339,7 @@ func opsFor(k engine.Kind) engineOps
 | --- | --- | --- |
 | 等安卓开机完成（`waitBoot`，`sys.boot_completed`） | 做 | 和经典同一个开机信号（任务单的上机事实）。 |
 | 关蓝牙（`svc bluetooth disable`） | 做 | 不关的话蓝牙进程会一直占满一个核（上机事实）。 |
-| 关 UWB（`cmd uwb disable-uwb`） | Windows 新引擎 Google Play，无需 root | 新建时或旧实例升级后第一次开机时设置。安卓保存设置后，下次冷启动不再查找硬件服务。开机时先读到 `settings_toggle=false` 才记 `uwbDisabled`，以后保留用户选择。若过早关机导致设置丢失，下次开机会重试。 |
+| 关 UWB（`cmd uwb disable-uwb`） | Windows 新引擎 Google Play，无需 root | 仅在管理器新启动 QEMU 时设置。安卓保存设置后，下次冷启动不再查找硬件服务。冷启动时先读到 `settings_toggle=false` 才记 `uwbDisabled`，以后保留用户选择。若过早关机导致设置丢失，下次冷启动会重试。 |
 | 首次初始化记录（`initialized` / `initializedAt` / `initErrors`） | 做 | 新建流程据此判定初始化完成；做完就关机。 |
 | 关机：`sync` → 控制台 `kill` → 等进程退出 | 做 | 先 sync 再退出。控制台回 `KO: Deadline Exceeded` 但进程正常退出也算成功；只有进程退出才算。等不到时沿用经典的超时和强制结束。 |
 | 开机守护（`startBootWatch`） | 遮罩恢复、智能内存、宿主占用记录 | Windows 上每次开机都随 QEMU 起 `__bootwatch <root> <i> <pid> <created> --overlay-only`，无头也起：按本次 QEMU 身份恢复残留窗口，每分钟记电脑的内存和 CPU 前几名，并做宿主采样（和经典引擎同一套记录）。不跑客体重启后的补设置和 ADB 维护。 |

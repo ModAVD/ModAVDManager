@@ -642,9 +642,12 @@ func TestAfterBootNextUWBUpgrade(t *testing.T) {
 		{setupAdopted, true, false, 0, true},
 		{setupOwed, true, false, 0, true},
 		{setupLaunched, true, true, 1, true},
-		{setupNextRebooted, true, false, 1, false}, // retry
-		{setupLaunched, false, false, 1, false},    // confirm
-		{setupLaunched, true, false, 0, true},      // user turned UWB back on
+		{setupLaunched, true, false, 1, false},    // retry
+		{setupNextRebooted, true, false, 0, true}, // a guest-only reboot can be reported twice
+		{setupNextRebooted, false, false, 0, false},
+		{setupLaunched, true, false, 1, false},  // the last change never reached disk
+		{setupLaunched, false, false, 1, false}, // confirm
+		{setupLaunched, true, false, 0, true},   // user turned UWB back on
 	} {
 		f := &nextBootFake{uwbOn: tc.on}
 		if tc.fail {

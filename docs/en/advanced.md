@@ -94,9 +94,9 @@ Turning off KernelSU does not undo the change. You can turn the warning back on 
 
 ### UWB
 
-On Windows, Google Play instances on the new engine have no UWB hardware. The manager turns UWB off when creating an instance or on the first boot after an upgrade. This works with KernelSU off. Once Android saves the setting, it stops looking for the UWB service every second starting with the next cold boot.
+On Windows, Google Play instances on the new engine have no UWB hardware. The manager turns UWB off when creating an instance or on the first cold boot after an upgrade. This works with KernelSU off. Once Android saves the setting, it stops looking for the UWB service every second starting with the next cold boot.
 
-If you shut down before Android saves the setting, the manager tries again on the next boot. Once it confirms the setting was saved, it leaves any later changes you make alone.
+If you shut down before Android saves the setting, the manager tries again on the next cold boot. Restarting Android alone skips this step. Once the manager confirms the setting was saved, it leaves any later changes you make alone.
 
 ### Game lists and guest library patches
 
