@@ -249,7 +249,7 @@ modavd keymap sources [--vendor ID [--source-install ID [--source-index N]]]
 modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]
 ```
 
-所有子命令输出 UTF-8 JSON；写入类操作从标准输入读取 JSON 并须配合 `--expect-revision` 防止并发覆盖。导入厂商方案还支持 `--source-install`、`--source-index`、`--source-file`、`--source-hash`、`--candidate-hash` 与 `--allow-partial`。
+命令输出 UTF-8 JSON。`save`、原生 `import` 和 `replace` 从标准输入读取 JSON。写入操作必须带 `--expect-revision`，防止并发覆盖。导入厂商方案还支持 `--source-install`、`--source-index`、`--source-file`、`--source-hash`、`--candidate-hash` 与 `--allow-partial`。交换文件示例、原生宏和升级步骤见[按键方案规范](../protocols/keymap.md)。
 
 ### 从模拟器导入游戏
 

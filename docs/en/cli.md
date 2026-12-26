@@ -249,7 +249,7 @@ modavd keymap sources [--vendor ID [--source-install ID [--source-index N]]]
 modavd keymap preview-import [<i>] --vendor ID [--width W --height H] --rotation R [--keyboard-layout us-qwerty]
 ```
 
-Outputs UTF-8 JSON. Write operations read JSON from stdin and require `--expect-revision`. Vendor imports also accept `--source-install`, `--source-index`, `--source-file`, `--source-hash`, `--candidate-hash` and `--allow-partial`.
+Commands return UTF-8 JSON. `save`, native `import` and `replace` read JSON from standard input. Writes require `--expect-revision` to prevent concurrent overwrites. Vendor imports also accept `--source-install`, `--source-index`, `--source-file`, `--source-hash`, `--candidate-hash` and `--allow-partial`. See the [keymap specification](../protocols/keymap.en.md) for sample exchange files, native macros and upgrade steps.
 
 ### Game import
 
