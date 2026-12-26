@@ -110,7 +110,7 @@ func (s *Service) SetDiagnostics(ctx context.Context, i int, enabled bool) (*Dia
 	}
 	if !enabled {
 		if err := s.WaitCrashArchiveStopped(ctx, i); err != nil {
-			return cleanup, errs.Wrap(errs.Internal, err, "诊断模式已关闭，但后台转储复制尚未结束").WithAdvice("重试关闭诊断模式，完成剩余清理")
+			return cleanup, errs.Wrap(errs.Internal, err, "诊断模式已关闭，但后台仍在复制故障记录").WithAdvice("重试关闭诊断模式，完成剩余清理")
 		}
 		files, bytes, err := s.CleanupDiagnostics(ctx, i)
 		cleanup.Files += files
@@ -121,8 +121,8 @@ func (s *Service) SetDiagnostics(ctx context.Context, i int, enabled bool) (*Dia
 	}
 	running, err := s.ApplyDiagnosticGuest(ctx, i)
 	if err != nil {
-		return cleanup, errs.Wrap(errs.Internal, err, "诊断设置已保存，但客体日志设置没有做完").
-			WithAdvice("重试相同的诊断开关命令；实例关着时，下次开机也会恢复这些设置")
+		return cleanup, errs.Wrap(errs.Internal, err, "诊断设置已保存，但安卓中的日志设置尚未完成").
+			WithAdvice("请再次应用相同的诊断设置；如果实例已关闭，下次开机时会重试")
 	}
 	if running {
 		if err := s.WaitDiagnosticCapture(ctx, i, 10*time.Second); err != nil {

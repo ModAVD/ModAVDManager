@@ -27,7 +27,8 @@ func (c *Checker) platformCheckItems(beforeLaunch bool) []CheckItem {
 	data, err := root.ReadFileShared(props)
 	if err != nil {
 		it.OK = nil
-		it.Reason = fmt.Sprintf("查不了系统镜像架构（%s）: %v", props, err)
+		c.log().Infof("system image metadata %s: %v", props, err)
+		it.Reason = "未能读取安卓系统镜像的架构信息"
 		return []CheckItem{it}
 	}
 	_, values := root.ReadKeyValues(data, false)
@@ -68,7 +69,8 @@ func (c *Checker) graphicsItem(ctx context.Context, _ bool) CheckItem {
 	devices, err := host.MetalDevices(ctx)
 	it := CheckItem{ID: "vulkan", Title: "图形加速"}
 	if err != nil {
-		it.Reason = "查不了宿主 Metal 图形支持: " + err.Error()
+		c.log().Infof("Metal check: %v", err)
+		it.Reason = "未能确认这台 Mac 的 Metal 图形支持"
 		return it
 	}
 	it.OK = checkOK(len(devices) > 0)

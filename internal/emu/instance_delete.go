@@ -2,7 +2,6 @@ package emu
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -96,7 +95,7 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 	if root.CurrentPlatform().Linux() {
 		if _, err := os.Lstat(filepath.Join(in.Dir, "hardware-qemu.ini.lock")); !os.IsNotExist(err) {
 			unlock()
-			return nil, errs.WithDetails(errs.Newf(errs.Busy, "无法确认实例 %d 的模拟器运行锁已释放，暂不能删除", i), map[string]string{errs.Reason: "run_lock"})
+			return nil, errs.WithDetails(errs.Newf(errs.Busy, "无法确认实例 %d 是否已完全关闭，暂不能删除", i), map[string]string{errs.Reason: "run_lock"})
 		}
 	}
 	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
@@ -126,8 +125,8 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 	// Confirm it is gone: a later create must not find a half-deleted instance under this index.
 	if left := provision.FilesOnDisk(m.Root, i); len(left) > 0 {
 		unlock()
-		return nil, errs.Newf(errs.Internal, "ModAVD 实例 %d 没有删干净，还剩：%s", i, strings.Join(left, "、")).
-			WithAdvice(fmt.Sprintf("关掉占用这些文件的程序后再运行一次 modavd delete %d --yes，会接着删", i))
+		return nil, errs.Newf(errs.Internal, "实例 %d 的部分文件未能删除", i).WithOutput(strings.Join(left, "、")).
+			WithAdvice("请关闭占用这些文件的程序，再重试删除")
 	}
 	_ = hostlaunch.CleanupDataEncryptionImageIfUnused(m.Root)
 	if err := appicons.Remove(m.Root, i); err != nil {

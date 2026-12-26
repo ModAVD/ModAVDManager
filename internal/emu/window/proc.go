@@ -18,6 +18,7 @@ package window
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -179,12 +180,12 @@ func Problem(r *root.Root) error {
 	missing := layout.MissingFiles()
 	if len(missing) > 0 && missing[0] == filepath.Base(layout.Exe()) {
 		if layout.Linux {
-			return errs.Newf(errs.NotReady, "Linux 独立窗口未安装或无法执行（%s），请安装 Fishtank 组件或使用 --headless 无头启动", layout.Exe())
+			return errs.New(errs.NotReady, "Linux 窗口程序未安装或无法运行").WithOutput(layout.Exe()).WithAdvice("请安装窗口组件，或选择后台启动")
 		}
-		return errs.Newf(errs.NotReady, "这个安装里没有窗口程序（%s 不存在）", layout.Exe())
+		return errs.New(errs.NotReady, "这套 ModAVD 缺少窗口程序").WithOutput(layout.Exe())
 	}
 	if len(missing) > 0 {
-		return errs.Newf(errs.NotReady, "窗口程序缺库：%s", strings.Join(missing, "、"))
+		return errs.New(errs.NotReady, "窗口程序缺少运行所需的文件").WithOutput(strings.Join(missing, "、"))
 	}
 	return nil
 }
@@ -242,7 +243,7 @@ func (m *ProcService) Check(i int, q *host.Process) (host.Process, windowrec.Rec
 	}
 	p, found := m.process.Find(rec.PID)
 	if !found {
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）已经退出", rec.PID)
+		return host.Process{}, rec, errs.New(errs.NotReady, "窗口程序已经退出").WithOutput(fmt.Sprintf("pid %d", rec.PID))
 	}
 	console := m.Console(i, q)
 	res := windowrec.CheckResult(m.Root, i, rec, true, p,
@@ -256,30 +257,30 @@ func (m *ProcService) Check(i int, q *host.Process) (host.Process, windowrec.Rec
 	case windowrec.StepRecordCreated:
 		return host.Process{}, rec, errs.New(errs.NotReady, "窗口程序的记录没有创建时间")
 	case windowrec.StepProcess:
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）的记录不是现在的进程", rec.PID)
+		return host.Process{}, rec, errs.New(errs.NotReady, "当前窗口程序与启动记录不符").WithOutput(fmt.Sprintf("pid %d, process mismatch", rec.PID))
 	case windowrec.StepProcessCreated:
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）的记录不是现在的进程（创建时间对不上）", rec.PID)
+		return host.Process{}, rec, errs.New(errs.NotReady, "当前窗口程序与启动记录不符").WithOutput(fmt.Sprintf("pid %d, creation time mismatch", rec.PID))
 	case windowrec.StepImageRead:
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "读不到窗口程序（PID %d）的映像路径: %v", p.PID, res.Err)
+		return host.Process{}, rec, errs.New(errs.NotReady, "未能确认窗口程序来自哪套 ModAVD").WithOutput(fmt.Sprintf("pid %d, image query: %v", p.PID, res.Err))
 	case windowrec.StepImageSame:
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的映像 %s 不是这个安装的 %s", res.Path, Exe(m.Root))
+		return host.Process{}, rec, errs.New(errs.NotReady, "窗口程序不属于这套 ModAVD").WithOutput(fmt.Sprintf("image %s, expected %s", res.Path, Exe(m.Root)))
 	case windowrec.StepImageUnknown:
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的映像 %s 无法确认是不是这个安装的 %s", res.Path, Exe(m.Root))
+		return host.Process{}, rec, errs.New(errs.NotReady, "未能确认窗口程序属于这套 ModAVD").WithOutput(fmt.Sprintf("image %s, expected %s", res.Path, Exe(m.Root)))
 	case windowrec.StepCommandRead:
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "读不到窗口程序（PID %d）的命令行: %v", p.PID, res.Err)
+		return host.Process{}, rec, errs.New(errs.NotReady, "无法读取窗口程序的启动参数").WithOutput(fmt.Sprintf("pid %d, command line: %v", p.PID, res.Err))
 	case windowrec.StepArgs:
-		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序的命令行不是实例 %d 的（@%s -fishtank %d）", i, root.AvdName(i), console)
+		return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序不是为实例 %d 启动的", i).WithOutput(fmt.Sprintf("expected @%s -fishtank %d", root.AvdName(i), console))
 	}
 	if q != nil && q.PID != 0 {
 		// Check the exact QEMU boot even on an immediate restart.
 		if root.CurrentPlatform().Linux() && !NamesBoot(rec, *q) {
-			return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）不属于这次开机", p.PID)
+			return host.Process{}, rec, errs.New(errs.NotReady, "窗口程序不属于这次开机").WithOutput(fmt.Sprintf("pid %d, boot identity mismatch", p.PID))
 		}
 		started, engineStarted := p.StartedAt(), q.StartedAt()
 		// qemu may be created a moment after the launcher the window program was started
 		// next to: only a clearly older process is a reused PID.
 		if !started.IsZero() && !engineStarted.IsZero() && started.Add(startSlack).Before(engineStarted) {
-			return host.Process{}, rec, errs.Newf(errs.NotReady, "窗口程序（PID %d）比引擎启动得还早", p.PID)
+			return host.Process{}, rec, errs.New(errs.NotReady, "窗口程序不是在这次开机时启动的").WithOutput(fmt.Sprintf("pid %d predates engine", p.PID))
 		}
 	}
 	return p, rec, nil
@@ -378,7 +379,8 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 	}
 	lock, err := m.LockWindow(ctx, i, lockWait)
 	if err != nil {
-		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
+		m.Log.Warnf("实例 %d 的窗口未能打开，实例仍在后台运行", i)
+		m.Log.Infof("%s", errs.LogText(err))
 		return host.Process{}, false
 	}
 	defer lock.Unlock()
@@ -390,12 +392,14 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 	}
 	exe := Exe(m.Root)
 	if err := Problem(m.Root); err != nil {
-		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
+		m.Log.Warnf("实例 %d 的窗口未能打开，实例仍在后台运行：%s", i, errs.As(err).Message)
+		m.Log.Infof("%s", errs.LogText(err))
 		return host.Process{}, false
 	}
 	env, session, err := m.Environment(i)
 	if err != nil {
-		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
+		m.Log.Warnf("实例 %d 的窗口未能打开，实例仍在后台运行", i)
+		m.Log.Infof("%s", errs.LogText(err))
 		return host.Process{}, false
 	}
 	logPath := m.LogPath(i)
@@ -410,7 +414,8 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 	p, err := m.process.Spawn(exe, args, host.StartOptions{Dir: Dir(m.Root), Env: env,
 		OutputPath: logPath, NoErrorDialogs: true})
 	if err != nil {
-		m.Log.Warnf("ModAVD 实例 %d 的窗口程序没起来（%v），实例照常无头运行", i, err)
+		m.Log.Warnf("实例 %d 的窗口未能打开，实例仍在后台运行", i)
+		m.Log.Infof("%s", errs.LogText(err))
 		return host.Process{}, false
 	}
 	if m.startWait > 0 && m.process.Exited(p, m.startWait) {
@@ -418,13 +423,12 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 		if c, ok := m.process.ExitCode(p); ok {
 			code = strconv.FormatUint(uint64(c), 10)
 		}
-		if tail := diag.LogTailFrom(logPath, logOffset, 4); tail != "" {
-			m.Log.Warnf("ModAVD 实例 %d 的窗口程序起来后马上退出了（退出码 %s），实例照常无头运行：%s",
-				i, code, tail)
-		} else {
-			m.Log.Warnf("ModAVD 实例 %d 的窗口程序起来后马上退出了（退出码 %s），实例照常无头运行：窗口程序没有留下输出",
-				i, code)
+		m.Log.Warnf("实例 %d 的窗口打开后立即退出，实例仍在后台运行", i)
+		tail := diag.LogTailFrom(logPath, logOffset, 4)
+		if tail == "" {
+			tail = "(no output from this launch)"
 		}
+		m.Log.Infof("window exit %s: %s", code, tail)
 		return host.Process{}, false
 	}
 	boot := m.BootIdentity(i, q)
@@ -453,7 +457,7 @@ func (m *ProcService) Detach(ctx context.Context, i int, q host.Process) (ended 
 		return false, nil // no window program that is ours: nothing to end
 	}
 	if err := m.process.Kill(p); err != nil {
-		return false, errs.Wrap(errs.Internal, err, "窗口未能关闭: "+err.Error())
+		return false, errs.Wrap(errs.Internal, err, "未能关闭实例窗口").WithOutput(err.Error())
 	}
 	m.process.Wait(p, killWait)
 	m.removeIf(i, rec)

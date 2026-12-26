@@ -182,8 +182,8 @@ func (m *Manager) stopCreateLeftover(ctx context.Context, i int) error {
 	defer cancel()
 	if err := createStop(m, context.WithValue(sctx, stopOriginKey{}, "create-leftover"), i); err != nil {
 		e := errs.As(err)
-		return errs.Wrap(e.Code, err, fmt.Sprintf("ModAVD 实例 %d 上次新建时开的模拟器没能正常关掉: %s", i, e.Message)).
-			WithAdvice(fmt.Sprintf("用 modavd stop %d 关掉它，再重试", i))
+		return errs.WrapCause(e.Code, err, "实例 %d 上次新建后未能正常关机：%s", i).
+			WithAdvice("请先正常关闭该实例，再继续新建")
 	}
 	return nil
 }

@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -74,7 +75,7 @@ func DataEncryptionMode(meta *jsonord.Obj) (string, error) {
 	}
 	s, ok := v.Str()
 	if !ok || (s != "" && s != avd.DataEncryptionNone) {
-		return "", errs.Newf(errs.PrecheckFailed, "%s 的值不受支持；只接受 %q", avd.DataEncryptionKey, avd.DataEncryptionNone)
+		return "", errs.New(errs.PrecheckFailed, "实例的数据盘加密设置无效").WithOutput(fmt.Sprintf("%s: expected %q or default", avd.DataEncryptionKey, avd.DataEncryptionNone))
 	}
 	if s == avd.DataEncryptionNone {
 		return s, nil
@@ -85,7 +86,7 @@ func DataEncryptionMode(meta *jsonord.Obj) (string, error) {
 func dataEncryptionSource(r *root.Root, in *avd.Instance) (string, error) {
 	if in == nil || in.Engine != engine.Next || !in.NextPlay() || !dataEncryptionPlatformWindows() || in.Config == nil ||
 		!strings.EqualFold(in.Config.Value("abi.type"), "x86_64") || !strings.EqualFold(in.Config.Value("hw.cpu.arch"), "x86_64") {
-		return "", errs.New(errs.Unsupported, "只有 Windows 新引擎 Android 17 Google Play 实例支持明文 /data")
+		return "", errs.New(errs.Unsupported, "只有 Windows 新引擎的安卓 17 Google Play 实例支持不加密的数据盘")
 	}
 	path := filepath.Join(r.RuntimeSDK(), filepath.Clean(in.Config.Value("image.sysdir.1")), "system.img")
 	return path, nil
@@ -179,10 +180,10 @@ func hashDataEncryptionFile(ctx context.Context, path string) (string, error) {
 func validateDataEncryptionOriginal(ctx context.Context, path string) error {
 	got, err := hashDataEncryptionFile(ctx, path)
 	if err != nil {
-		return errs.Wrap(errs.PrecheckFailed, err, "无法读取 system.img")
+		return errs.Wrap(errs.PrecheckFailed, err, "无法读取安卓系统镜像").WithOutput(err.Error())
 	}
 	if !strings.EqualFold(got, dataEncryptionExpectedHash()) {
-		return errs.Newf(errs.PrecheckFailed, "system.img 哈希不匹配：期望 %s，实际 %s；拒绝使用明文模式", dataEncryptionExpectedHash(), got)
+		return errs.New(errs.PrecheckFailed, "原版安卓系统镜像未通过校验，无法使用不加密的数据盘").WithOutput(fmt.Sprintf("system.img SHA-256: expected %s, got %s", dataEncryptionExpectedHash(), got))
 	}
 	return nil
 }
@@ -191,7 +192,7 @@ func waitDataEncryptionLock(ctx context.Context, path string) (*host.FileLock, e
 	for {
 		l, ok, err := host.TryLock(path)
 		if err != nil {
-			return nil, errs.Wrap(errs.Internal, err, "无法锁定访客补丁目录")
+			return nil, errs.Wrap(errs.Internal, err, "无法取得准备系统文件所需的独占权限").WithOutput(err.Error())
 		}
 		if ok {
 			return l, nil
@@ -202,7 +203,7 @@ func waitDataEncryptionLock(ctx context.Context, path string) (*host.FileLock, e
 			if !t.Stop() {
 				<-t.C
 			}
-			return nil, errs.Wrap(errs.Canceled, ctx.Err(), "等待生成明文 system.img 时已取消")
+			return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消等待准备不加密数据盘所需的系统文件")
 		case <-t.C:
 		}
 	}
@@ -214,14 +215,14 @@ func ensureDataEncryptionImage(ctx context.Context, r *root.Root, source string)
 
 func ensureDataEncryptionImageWithProgress(ctx context.Context, r *root.Root, source string, progress func()) (string, error) {
 	if err := os.MkdirAll(r.GuestPatchDir(), 0o755); err != nil {
-		return "", errs.Wrap(errs.Internal, err, "无法创建访客补丁目录")
+		return "", errs.Wrap(errs.Internal, err, "无法创建存放系统文件副本的文件夹").WithOutput(err.Error())
 	}
 	sourceInfo, err := os.Stat(source)
 	if err != nil || !sourceInfo.Mode().IsRegular() || sourceInfo.Size() <= 0 {
 		if err == nil {
 			err = errors.New("system.img is not a regular non-empty file")
 		}
-		return "", errs.Wrap(errs.PrecheckFailed, err, "无法获取 system.img 文件信息")
+		return "", errs.Wrap(errs.PrecheckFailed, err, "无法读取安卓系统镜像的文件信息").WithOutput(err.Error())
 	}
 	l, err := waitDataEncryptionLock(ctx, filepath.Join(r.GuestPatchDir(), dataEncryptionLock))
 	if err != nil {
@@ -236,12 +237,12 @@ func ensureDataEncryptionImageWithProgress(ctx context.Context, r *root.Root, so
 		if err == nil {
 			err = errors.New("system.img 不是非空的普通文件")
 		}
-		return "", errs.Wrap(errs.PrecheckFailed, err, "无法获取 system.img 文件信息")
+		return "", errs.Wrap(errs.PrecheckFailed, err, "无法读取安卓系统镜像的文件信息").WithOutput(err.Error())
 	}
 	dst := filepath.Join(r.GuestPatchDir(), dataEncryptionNoneImage)
 	metaPath := filepath.Join(r.GuestPatchDir(), dataEncryptionNoneMeta)
 	if err := cleanupDataEncryptionTempFiles(r.GuestPatchDir()); err != nil {
-		return "", errs.Wrap(errs.Internal, err, "无法清理明文 system.img 临时文件")
+		return "", errs.Wrap(errs.Internal, err, "无法清理上次准备系统镜像留下的临时文件").WithOutput(err.Error())
 	}
 	if ok, err := validDataEncryptionImage(ctx, sourceInfo, dst, metaPath); err != nil {
 		return "", err
@@ -252,18 +253,18 @@ func ensureDataEncryptionImageWithProgress(ctx context.Context, r *root.Root, so
 	// Remove it while holding the generation lock so its space is available to
 	// the free-space check and a failed regeneration does not strand 2.7 GiB.
 	if err := removeDataEncryptionImage(dst, metaPath); err != nil {
-		return "", errs.Wrap(errs.Internal, err, "无法清理失效的明文 system.img 副本")
+		return "", errs.Wrap(errs.Internal, err, "无法清理已失效的系统镜像副本").WithOutput(err.Error())
 	}
 	if progress != nil {
 		progress()
 	}
 	free, err := dataEncryptionDiskFree(r.GuestPatchDir())
 	if err != nil {
-		return "", errs.Wrap(errs.PrecheckFailed, err, "无法检查补丁 system.img 所需的剩余空间")
+		return "", errs.Wrap(errs.PrecheckFailed, err, "无法检查准备系统镜像所需的可用磁盘空间").WithOutput(err.Error())
 	}
 	want := uint64(sourceInfo.Size()) + dataEncryptionHeadroom
 	if free < want {
-		return "", errs.Newf(errs.PrecheckFailed, "补丁 system.img 剩余空间不足：需要 %d 字节，只有 %d 字节", want, free)
+		return "", errs.Newf(errs.PrecheckFailed, "准备不加密的数据盘需要 %.1f GB 可用空间，电脑磁盘只剩 %.1f GB", float64(want)/(1<<30), float64(free)/(1<<30))
 	}
 	result, err := patchDataEncryptionImage(ctx, source, dst)
 	if err != nil {
@@ -272,7 +273,7 @@ func ensureDataEncryptionImageWithProgress(ctx context.Context, r *root.Root, so
 	imageInfo, err := os.Stat(dst)
 	if err != nil {
 		_ = removeDataEncryptionImage(dst, metaPath)
-		return "", errs.Wrap(errs.Internal, err, "无法获取补丁 system.img 文件信息")
+		return "", errs.Wrap(errs.Internal, err, "无法读取新系统镜像的文件信息").WithOutput(err.Error())
 	}
 	meta := dataEncryptionImageMeta{
 		SourceSHA256: result.SourceSHA256, SourceSize: sourceInfo.Size(), SourceMTimeNanos: sourceInfo.ModTime().UnixNano(),
@@ -283,7 +284,7 @@ func ensureDataEncryptionImageWithProgress(ctx context.Context, r *root.Root, so
 	tmp, err := os.CreateTemp(r.GuestPatchDir(), ".system-img-data-none-meta-*")
 	if err != nil {
 		_ = os.Remove(dst)
-		return "", errs.Wrap(errs.Internal, err, "无法创建补丁镜像元数据")
+		return "", errs.Wrap(errs.Internal, err, "无法创建系统镜像副本的记录").WithOutput(err.Error())
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
@@ -295,11 +296,11 @@ func ensureDataEncryptionImageWithProgress(ctx context.Context, r *root.Root, so
 	}
 	if err != nil {
 		_ = os.Remove(dst)
-		return "", errs.Wrap(errs.Internal, err, "无法写入补丁镜像元数据")
+		return "", errs.Wrap(errs.Internal, err, "无法写入系统镜像副本的记录").WithOutput(err.Error())
 	}
 	if err := root.ReplaceWithRetry(tmpName, metaPath); err != nil {
 		_ = os.Remove(dst)
-		return "", errs.Wrap(errs.Internal, err, "无法原子替换补丁镜像元数据")
+		return "", errs.Wrap(errs.Internal, err, "无法替换系统镜像副本的记录").WithOutput(err.Error())
 	}
 	return dst, nil
 }
@@ -334,7 +335,7 @@ func validDataEncryptionImage(ctx context.Context, sourceInfo os.FileInfo, image
 		return false, nil
 	}
 	if err != nil {
-		return false, errs.Wrap(errs.Internal, err, "无法读取明文 system.img 元数据")
+		return false, errs.Wrap(errs.Internal, err, "无法读取系统镜像副本的记录").WithOutput(err.Error())
 	}
 	var meta dataEncryptionImageMeta
 	if json.Unmarshal(b, &meta) != nil || meta.SourceSHA256 != dataEncryptionExpectedHash() || meta.SourceSize != sourceInfo.Size() || meta.SourceMTimeNanos != sourceInfo.ModTime().UnixNano() {
@@ -345,7 +346,7 @@ func validDataEncryptionImage(ctx context.Context, sourceInfo os.FileInfo, image
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
-		return false, errs.Wrap(errs.Internal, err, "无法获取明文 system.img 副本文件信息")
+		return false, errs.Wrap(errs.Internal, err, "无法读取系统镜像副本的文件信息").WithOutput(err.Error())
 	}
 	if imageInfo.Size() != meta.ImageSize || imageInfo.ModTime().UnixNano() != meta.ImageMTimeNanos || meta.ImageSHA256 == "" || meta.PatchedLineOffset < 0 || meta.PatchedLineLength <= 0 || meta.PatchedLineOffset+meta.PatchedLineLength > imageInfo.Size() {
 		return false, nil
@@ -408,7 +409,7 @@ func patchDataEncryptionLine(body []byte) ([]byte, bool, error) {
 		return body, false, nil
 	}
 	if !bytes.Contains(body, []byte(dataEncryptionFileFlag)) || !bytes.Contains(body, []byte(dataEncryptionKeyFlag)) {
-		return nil, false, errs.New(errs.PrecheckFailed, "system.img 的 /data fstab 行缺少预期的加密标记")
+		return nil, false, errs.New(errs.PrecheckFailed, "安卓系统镜像的格式不符合要求，无法准备不加密的数据盘").WithOutput("missing /data fstab encryption flags")
 	}
 	patched := bytes.Replace(body, []byte(","+dataEncryptionFileFlag), nil, 1)
 	patched = bytes.Replace(patched, []byte(","+dataEncryptionKeyFlag), nil, 1)
@@ -416,10 +417,10 @@ func patchDataEncryptionLine(body []byte) ([]byte, bool, error) {
 	// without the comma separator we expect to remove. Never write a copy that
 	// still carries either encryption option.
 	if bytes.Contains(patched, []byte(dataEncryptionFileFlag)) || bytes.Contains(patched, []byte(dataEncryptionKeyFlag)) {
-		return nil, false, errs.New(errs.PrecheckFailed, "system.img 的 /data fstab 加密标记无法完整移除")
+		return nil, false, errs.New(errs.PrecheckFailed, "安卓系统镜像的格式不符合要求，无法准备不加密的数据盘").WithOutput("unexpected remaining /data fstab encryption flags")
 	}
 	if len(patched) > len(body) {
-		return nil, false, errs.New(errs.PrecheckFailed, "system.img 的 /data fstab 替换会改变行长度")
+		return nil, false, errs.New(errs.PrecheckFailed, "安卓系统镜像的格式不符合要求，无法准备不加密的数据盘").WithOutput("/data fstab replacement exceeds line length")
 	}
 	patched = append(patched, bytes.Repeat([]byte{' '}, len(body)-len(patched))...)
 	return patched, true, nil
@@ -435,12 +436,12 @@ type dataEncryptionPatchResult struct {
 func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncryptionPatchResult, error) {
 	in, err := os.Open(source)
 	if err != nil {
-		return dataEncryptionPatchResult{}, errs.Wrap(errs.PrecheckFailed, err, "无法打开 system.img")
+		return dataEncryptionPatchResult{}, errs.Wrap(errs.PrecheckFailed, err, "无法打开安卓系统镜像").WithOutput(err.Error())
 	}
 	defer in.Close()
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".system-img-data-none-*")
 	if err != nil {
-		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法创建临时 system.img")
+		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法创建临时系统镜像").WithOutput(err.Error())
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
@@ -484,7 +485,7 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 				for readErr == bufio.ErrBufferFull {
 					if len(line) > dataEncryptionMaxLine {
 						_ = tmp.Close()
-						return dataEncryptionPatchResult{}, errs.New(errs.PrecheckFailed, "system.img 包含过长的目标行")
+						return dataEncryptionPatchResult{}, errs.New(errs.PrecheckFailed, "安卓系统镜像的格式不符合要求，无法准备不加密的数据盘").WithOutput("/data fstab target line too long")
 					}
 					more, nextErr := rd.ReadSlice('\n')
 					line = append(line, more...)
@@ -495,7 +496,7 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 					if errs.CodeOf(err) == errs.PrecheckFailed {
 						return dataEncryptionPatchResult{}, err
 					}
-					return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法写入临时 system.img")
+					return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法写入临时系统镜像").WithOutput(err.Error())
 				}
 				lineStart = len(line) > 0 && line[len(line)-1] == '\n'
 			} else {
@@ -503,7 +504,7 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 				_, _ = imageHash.Write(chunk)
 				if _, err := tmp.Write(chunk); err != nil {
 					_ = tmp.Close()
-					return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法写入临时 system.img")
+					return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法写入临时系统镜像").WithOutput(err.Error())
 				}
 				sourceOffset += int64(len(chunk))
 				lineStart = chunk[len(chunk)-1] == '\n'
@@ -518,7 +519,7 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 		}
 		if readErr != bufio.ErrBufferFull && readErr != nil {
 			_ = tmp.Close()
-			return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, readErr, "无法读取 system.img")
+			return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, readErr, "无法读取安卓系统镜像").WithOutput(readErr.Error())
 		}
 		if err := ctx.Err(); err != nil {
 			_ = tmp.Close()
@@ -531,22 +532,22 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 	}
 	if matches != 1 {
 		_ = tmp.Close()
-		return dataEncryptionPatchResult{}, errs.Newf(errs.PrecheckFailed, "system.img 的 /data fstab 目标匹配了 %d 行，必须恰好有 1 行", matches)
+		return dataEncryptionPatchResult{}, errs.New(errs.PrecheckFailed, "安卓系统镜像的格式不符合要求，无法准备不加密的数据盘").WithOutput(fmt.Sprintf("system.img: expected one /data fstab entry, got %d", matches))
 	}
 	sourceSHA, imageSHA := hex.EncodeToString(sourceHash.Sum(nil)), hex.EncodeToString(imageHash.Sum(nil))
 	if !strings.EqualFold(sourceSHA, dataEncryptionExpectedHash()) {
 		_ = tmp.Close()
-		return dataEncryptionPatchResult{}, errs.Newf(errs.PrecheckFailed, "源 system.img 哈希不匹配：期望 %s，实际 %s；拒绝使用明文模式", dataEncryptionExpectedHash(), sourceSHA)
+		return dataEncryptionPatchResult{}, errs.New(errs.PrecheckFailed, "原版安卓系统镜像未通过校验，无法使用不加密的数据盘").WithOutput(fmt.Sprintf("system.img SHA-256: expected %s, got %s", dataEncryptionExpectedHash(), sourceSHA))
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法同步临时 system.img")
+		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法确认临时系统镜像已写入磁盘").WithOutput(err.Error())
 	}
 	if err := tmp.Close(); err != nil {
-		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法关闭临时 system.img")
+		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法关闭临时系统镜像文件").WithOutput(err.Error())
 	}
 	if err := root.ReplaceWithRetry(tmpName, dst); err != nil {
-		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法原子替换补丁 system.img")
+		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法替换已准备的系统镜像副本").WithOutput(err.Error())
 	}
 	return dataEncryptionPatchResult{SourceSHA256: sourceSHA, ImageSHA256: imageSHA, PatchedLineOffset: targetOffset, PatchedLineLength: targetLength}, nil
 }

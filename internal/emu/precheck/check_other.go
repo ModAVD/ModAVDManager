@@ -30,5 +30,12 @@ func (c *Checker) graphicsItem(ctx context.Context, useCache bool) CheckItem {
 	if root.CurrentPlatform().Linux() {
 		return CheckItem{ID: "vulkan", Title: "显卡 Vulkan", Reason: "当前平台暂不支持 Vulkan 探测"}
 	}
-	return vulkanItemFromProbe(c.probeVulkan(ctx, useCache))
+	r := c.probeVulkan(ctx, useCache)
+	if r.ProbeError != "" || r.Error != "" || (r.Result != nil && *r.Result != 0) {
+		c.log().Infof("Vulkan check: %s %s", r.ProbeError, r.Error)
+		if r.Result != nil {
+			c.log().Infof("Vulkan result: %d", *r.Result)
+		}
+	}
+	return vulkanItemFromProbe(r)
 }

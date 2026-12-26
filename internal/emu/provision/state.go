@@ -87,17 +87,13 @@ func (m Attempt) RequireReady(i int, what string) error {
 	switch state {
 	case Creating:
 		return errs.WithDetails(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在新建（后台开机做初始化），%s", i, what).
-			WithAdvice("等它做完；进度用 modavd status 查看"), map[string]string{errs.Reason: "locked", errs.Lock: "create"})
+			WithAdvice("请等实例新建完成后再试"), map[string]string{errs.Reason: "locked", errs.Lock: "create"})
 	case Failed:
-		advice := fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
-		if logFile != "" {
-			advice += "；日志见 " + logFile
-		}
 		if message == "" {
-			message = "初始化没做完"
+			message = "没能识别原因"
 		}
-		// the reason last: a setup error has its own brackets
-		return errs.Newf(errs.NotReady, "ModAVD 实例 %d 新建时初始化失败，%s：%s", i, what, message).WithAdvice(advice)
+		return errs.Newf(errs.NotReady, "实例 %d 上次新建时未完成初始化，%s：%s", i, what, message).
+			WithAdvice(fmt.Sprintf("请继续新建（命令行用 modavd create --resume %d）", i)).WithOutput(logFile)
 	}
 	return nil
 }

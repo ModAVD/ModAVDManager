@@ -12,7 +12,7 @@ import (
 // Windows renderer or extra QEMU arguments are forwarded.
 func macNextArgs(avd string, console, memory int, gpu string, o ArgsOptions) ([]string, error) {
 	if gpu != "host" {
-		return nil, errs.New(errs.Unsupported, "macOS Next 仅支持硬件渲染，请把 hw.gpu.mode 设为 host")
+		return nil, errs.New(errs.Unsupported, "macOS 上的新引擎仅支持硬件渲染，请将此实例的图形渲染方式设为硬件")
 	}
 	if o.NextRamdisk != "" || o.NextServiceID != "" || o.NextBalloon || o.NextHostComposerOff || o.NextLinkerAlias {
 		return nil, errs.New(errs.Unsupported, "macOS Next 仅支持原版 Android 17 Google Play 镜像和默认设备参数")

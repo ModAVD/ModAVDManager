@@ -300,10 +300,10 @@ func NextGPU(mode string) (string, error) {
 	case m == "software":
 		return "software", nil
 	case m == "":
-		return "", errs.New(errs.Unsupported, "新引擎只支持硬件渲染（host）和软件渲染（software），这个实例没有设置 hw.gpu.mode").
-			WithAdvice("关闭实例后，把实例目录里 config.ini 的 hw.gpu.mode 改成 host 或 software，再开机")
+		return "", errs.New(errs.Unsupported, "此实例未设置图形渲染方式").
+			WithAdvice("请关闭实例，重新设置渲染方式后再开机，做法见 https://modavd.github.io/guide/faq#gpu-driver")
 	default:
-		return "", errs.Newf(errs.Unsupported, "新引擎只支持硬件渲染（host）和软件渲染（software），这个实例的渲染设置是 %q", mode).
-			WithAdvice("关闭实例后，把实例目录里 config.ini 的 hw.gpu.mode 改成 host 或 software，再开机")
+		return "", errs.Newf(errs.Unsupported, "新引擎不支持此实例的图形渲染方式 %q", mode).
+			WithAdvice("请关闭实例，重新设置渲染方式后再开机，做法见 https://modavd.github.io/guide/faq#gpu-driver")
 	}
 }

@@ -904,8 +904,8 @@ func (m *Manager) gles32BridgeError(i int, cfg *avd.Ini) error {
 		return err
 	}
 	if !m.bridgeWanted(i, cfg) || !regularFile(bridgeMarker(m.Root, i)) {
-		e := errs.Newf(errs.NotReady, "实例 %d 没有 arm64 执行桥，不按可写系统镜像开机，改不了它报的 GLES 版本", i).
-			WithAdvice(fmt.Sprintf("先运行 modavd bridge %d install 装上执行桥，再开这个开关", i))
+		e := errs.Newf(errs.NotReady, "实例 %d 未启用执行桥，不能更改对应用报告的 GLES 版本", i).
+			WithAdvice("请先安装执行桥，再开启此选项")
 		return errs.WithDetail(e, errs.Reason, GLES32ReasonNoBridge)
 	}
 	return nil
@@ -1156,8 +1156,8 @@ func (m *Manager) playStoreBridgeError(i int, cfg *avd.Ini) error {
 		return err
 	}
 	if !m.bridgeWanted(i, cfg) || !regularFile(bridgeMarker(m.Root, i)) {
-		e := errs.Newf(errs.NotReady, "实例 %d 没有 arm64 执行桥，不按可写系统镜像开机，放不进 Google Play 商店", i).
-			WithAdvice(fmt.Sprintf("先运行 modavd bridge %d install 装上执行桥，再补全商店", i))
+		e := errs.Newf(errs.NotReady, "实例 %d 未启用执行桥，不能安装 Google Play 商店", i).
+			WithAdvice("请先安装执行桥，再安装 Google Play 商店")
 		return errs.WithDetail(e, errs.Reason, PlayStoreReasonNoBridge)
 	}
 	return nil

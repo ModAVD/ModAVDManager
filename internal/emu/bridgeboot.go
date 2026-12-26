@@ -2,7 +2,6 @@ package emu
 
 import (
 	"context"
-	"fmt"
 	emuwindow "modavd/internal/emu/window"
 
 	"modavd/internal/avd"
@@ -161,7 +160,7 @@ func (m *Manager) afterStartBridge(ctx context.Context, i int, opt StartOptions,
 		r, err := m.bridgeRestart(ctx, i, StartOptions{Window: true, Timeout: opt.Timeout, Progress: opt.Progress,
 			creating: opt.creating, bridgeBoot: opt.bridgeBoot, prefetchPackage: opt.prefetchPackage})
 		if err != nil {
-			return nil, errs.Wrap(errs.As(err).Code, err, fmt.Sprintf("实例 %d 准备完以后带窗口开机失败: %v", i, err))
+			return nil, errs.WrapCause(errs.CodeOf(err), err, "实例 %d 已完成准备，但未能带窗口开机：%s", i)
 		}
 		r.Warnings = append(append([]string{}, res.Warnings...), r.Warnings...)
 		// The orchestration owns the bridge lock. Retry on this fresh boot if the headless rounds left the

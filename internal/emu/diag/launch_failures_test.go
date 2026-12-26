@@ -165,7 +165,7 @@ func TestHypervisorDenied(t *testing.T) {
 			t.Errorf("%q taken for a refused virtual machine: %v", line, err)
 		}
 		to := BootTimeoutError(3, 300*time.Second, `C:\r\logs`, path)
-		if errs.DetailsOf(to)[errs.Reason] != "" || errs.As(to).Message != `ModAVD 实例 3 启动超时（300 秒内安卓没有启动完成），日志见 C:\r\logs` ||
+		if errs.DetailsOf(to)[errs.Reason] != "" || errs.As(to).Message != `实例 3 启动超时：等待 300 秒后安卓仍未开机完成，没能识别原因` || errs.OutputOf(to) != `C:\r\logs` ||
 			errs.As(to).Advice != "" {
 			t.Errorf("timeout %q: %v %v", line, to, errs.DetailsOf(to))
 		}

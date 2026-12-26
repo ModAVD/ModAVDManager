@@ -3,6 +3,7 @@ package emu
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
@@ -70,8 +71,8 @@ func (m *Manager) unregisteredLauncher(i int) error {
 	if !ok {
 		return nil
 	}
-	return errs.Newf(errs.Timeout, "实例 %d 的启动器（pid %d）还在运行，但 qemu 没登记，关机状态不确定", i, p.PID).
-		WithAdvice("等启动器退出后再试；它退出后实例会自己关机")
+	return errs.Newf(errs.Timeout, "实例 %d 的启动程序仍在运行，未能确认是否已关机", i).WithOutput(fmt.Sprintf("launcher pid %d; qemu not registered", p.PID)).
+		WithAdvice("请稍等再试，启动程序退出后实例会自己关机")
 }
 
 // StopTargets is a sorted snapshot of this root's running instances and instances

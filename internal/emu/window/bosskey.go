@@ -194,5 +194,5 @@ func requireWindows() error {
 	if root.CurrentPlatform().Windows() {
 		return nil
 	}
-	return errs.New(errs.Unsupported, "当前平台暂不支持此操作")
+	return errs.New(errs.Unsupported, "此窗口操作仅支持 Windows")
 }

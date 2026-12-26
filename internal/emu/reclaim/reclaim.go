@@ -360,11 +360,11 @@ func (s *Service) Preflight(ctx context.Context, i int, willBoot bool) error {
 	overlay := filepath.Join(in.Dir, spec.DataDiskOverlay())
 	st, err := os.Lstat(overlay)
 	if err != nil && !os.IsNotExist(err) {
-		return errs.Wrap(errs.Internal, err, "查看数据盘覆盖层失败: "+overlay+": "+err.Error())
+		return errs.Wrap(errs.Internal, err, "无法检查实例的数据盘文件").WithOutput(overlay + ": " + err.Error())
 	}
 	missing := err != nil || !st.Mode().IsRegular()
 	if missing && !willBoot {
-		return errs.Newf(errs.NotFound, "实例 %d 没有数据盘覆盖层: %s", i, overlay).
+		return errs.Newf(errs.NotFound, "实例 %d 没有可整理的数据盘文件", i).WithOutput(overlay).
 			WithAdvice("实例还没开过机，或数据盘不是这种格式")
 	}
 	if !missing {
@@ -380,8 +380,8 @@ func (s *Service) Preflight(ctx context.Context, i int, willBoot bool) error {
 		return err
 	}
 	if disk.DirHasEntries(filepath.Join(in.Dir, "snapshots")) {
-		return errs.New(errs.Unsupported, "实例里有内存快照（snapshots 目录非空），整理磁盘会和它们对不上").
-			WithAdvice("先删掉快照再整理")
+		return errs.New(errs.Unsupported, "实例保留着运行快照，整理磁盘后将无法使用这些快照").
+			WithAdvice("如果要保留快照，请不要整理磁盘")
 	}
 	need, err := disk.CompactRequiredSpace(0)
 	if err != nil {
@@ -393,9 +393,8 @@ func (s *Service) Preflight(ctx context.Context, i int, willBoot bool) error {
 	}
 	if free < uint64(need) {
 		return errs.Newf(errs.Unsupported,
-			"整理磁盘至少要 %s 可用空间，%s 所在磁盘只剩 %s，请先腾出空间再整理",
-			disk.GiB(need), in.Dir, disk.GiB(int64(free))).
-			WithAdvice("整理会先写一份新的数据盘，空间不够会写满磁盘、拖累同一个磁盘上开着的其他实例")
+			"整理磁盘至少需要 %s 可用空间，实例所在磁盘仅剩 %s", disk.GiB(need), disk.GiB(int64(free))).
+			WithAdvice("请先在实例所在的电脑磁盘上腾出空间").WithOutput(in.Dir)
 	}
 	return contract.CtxErr(ctx)
 }

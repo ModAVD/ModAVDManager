@@ -41,12 +41,12 @@ func DisplayFailure(err error) error {
 	case errs.Canceled:
 		return errs.Wrap(errs.Canceled, err, "已取消")
 	}
-	return errs.WithDetail(errs.New(errs.LaunchFailed, "未能确认 macOS 独立窗口，请检查窗口程序和本地签名配置"), errs.Reason, reason)
+	return errs.WithDetail(errs.New(errs.LaunchFailed, "未能确认 macOS 窗口已就绪"), errs.Reason, reason)
 }
 
 // DisplayUnavailable reports an unbound or unverified helper.
 func DisplayUnavailable() error {
-	return errs.WithDetail(errs.New(errs.Unsupported, "未绑定 NextDisplay.app 或签名校验失败，请检查窗口程序和本地签名配置"), errs.Reason, macos.ErrDisplayBinding.Error())
+	return errs.WithDetail(errs.New(errs.Unsupported, "窗口程序未配置或未通过签名校验，无法打开窗口"), errs.Reason, macos.ErrDisplayBinding.Error())
 }
 
 // PendingDisplay creates the grant IDs for one macOS Next window launch.

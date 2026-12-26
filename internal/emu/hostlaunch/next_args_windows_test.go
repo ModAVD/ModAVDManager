@@ -188,7 +188,7 @@ func TestNextGPU(t *testing.T) {
 			t.Errorf("NextGPU(%q) = %q, %v; want a clear refusal", c.mode, got, err)
 			continue
 		}
-		if !strings.Contains(err.Error(), "只支持硬件渲染") || !strings.Contains(err.Error(), "软件渲染") {
+		if !strings.Contains(err.Error(), "重新设置渲染方式") || (c.mode != "" && !strings.Contains(err.Error(), c.mode)) {
 			t.Errorf("NextGPU(%q): %v", c.mode, err)
 		}
 	}

@@ -165,6 +165,6 @@ func adbAuthErrorAfterRetry(ctx context.Context, i int, err error, logsDir strin
 	if !errors.Is(err, errADBAuthExpired) || !adbAuthRetryWasUsed(ctx) {
 		return err
 	}
-	msg := fmt.Sprintf("ModAVD 实例 %d 已自动关机并重新开机一次，但安卓仍然拒绝 adb（unauthorized）。请手动正常关机并再开一次；若仍然失败，再检查环境变量是否让模拟器和 adb 使用了不同的 adbkey，以及是否有别的程序重启了私有 adb server", i)
-	return errs.Wrap(errs.Timeout, errADBAuthExpiredAfterRetry, msg+"。日志见 "+logsDir)
+	return errs.Wrap(errs.Timeout, errADBAuthExpiredAfterRetry, fmt.Sprintf("实例 %d 已自动重启一次，但安卓仍然拒绝管理器连接", i)).
+		WithAdvice("请正常关闭该实例，再重新开机").WithOutput("adb: unauthorized\n" + logsDir + "\n" + errs.LogText(err))
 }

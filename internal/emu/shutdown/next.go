@@ -25,7 +25,7 @@ func DrainNext(ctx context.Context, i int, s NextGuest, expected string, commit 
 		return false, emuboot.NextLeaseBusy(i)
 	}
 	if err := s.Sync(ctx); err != nil {
-		return false, errs.Newf(errs.NotReady, "实例 %d 未能同步客体数据，未发送关机命令", i)
+		return false, errs.Newf(errs.NotReady, "实例 %d 未能确认安卓数据已写入磁盘，未发送关机命令", i)
 	}
 	if again, err := s.GuestID(ctx); err != nil || again != id {
 		return true, emuboot.NextLeaseBusy(i)

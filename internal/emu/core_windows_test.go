@@ -1236,7 +1236,7 @@ func TestCheckClassicOnlyScopesNextDiagnostics(t *testing.T) {
 					t.Errorf("%s = %+v (found %t), want nonblocking failure %t", id, it, found, want)
 				}
 			}
-			if it := got.byID["acceleration-next"]; strings.Contains(it.Reason, "ModAVD 无法启动") {
+			if it := got.byID["acceleration-next"]; strings.Contains(it.Reason, "模拟器不能开机") {
 				t.Errorf("Next warning wrongly says ModAVD cannot boot: %+v", it)
 			}
 		})
@@ -2974,7 +2974,7 @@ func TestCreateResumeStopsLeftover(t *testing.T) {
 	h.check, h.running, h.order = nil, true, nil
 	h.stopErr = errs.New(errs.Timeout, "关机超时")
 	if _, err := m.Create(ctx, CreateRequest{Index: &i, Resume: true}); errs.CodeOf(err) != errs.Timeout ||
-		!strings.Contains(err.Error(), "modavd stop 6") {
+		!strings.Contains(err.Error(), "未能正常关机：关机超时") {
 		t.Fatalf("resume with a qemu that does not stop: %v", err)
 	}
 	if !slices.Equal(h.order, []string{"stop"}) {
@@ -3356,7 +3356,7 @@ func TestCreateFailureLogIsThisAttempts(t *testing.T) {
 	i := 6
 	_, err := m.Create(ctx, CreateRequest{Index: &i, NoBridge: true})
 	opsSkipIfNotImplemented(t, err)
-	if err == nil || strings.Contains(err.Error(), "日志见") {
+	if err == nil || strings.Contains(errs.OutputOf(err), logs) || strings.Contains(err.Error(), logs) {
 		t.Fatalf("pre-launch failure names a log: %v", err)
 	}
 	if info, _ := m.Info(ctx, 6); info == nil || info.CreationLog != "" {
@@ -3365,7 +3365,7 @@ func TestCreateFailureLogIsThisAttempts(t *testing.T) {
 
 	fresh = filepath.Join(logs, "mas_6-20260110-080000.log")
 	_, err = m.Create(ctx, CreateRequest{Index: &i, Resume: true})
-	if err == nil || !strings.Contains(err.Error(), "日志见 "+fresh) {
+	if err == nil || !strings.Contains(errs.OutputOf(err), fresh) || strings.Contains(err.Error(), fresh) {
 		t.Fatalf("failure after a launch does not name its log: %v", err)
 	}
 }
@@ -3391,7 +3391,7 @@ func TestCreateKilled(t *testing.T) {
 		t.Fatalf("killed create: %+v %v", info, err)
 	}
 	if _, err := m.Start(ctx, 6, StartOptions{}); errs.CodeOf(err) != errs.NotReady ||
-		!strings.Contains(err.Error(), "新建时初始化失败，不能开机："+interruptedCreation+"。") {
+		!strings.Contains(err.Error(), "上次新建时未完成初始化，不能开机") || !strings.Contains(err.Error(), interruptedCreation) {
 		t.Errorf("start after a killed create: %v", err)
 	}
 	// while somebody holds the lock it is creating
@@ -3500,7 +3500,7 @@ func TestCreateFailureKeepsAdviceOfCause(t *testing.T) {
 	if got := metaText(m.Root.InstanceMeta(i).Get("creationError")); got != "显卡驱动太旧" || errs.OutputOf(err) != "raw log" || strings.Contains(err.Error(), "raw log") {
 		t.Fatalf("creation_error=%v, output=%q", got, errs.OutputOf(err))
 	}
-	if e.Code != errs.LaunchFailed || !strings.HasPrefix(e.Advice, "请更新显卡驱动。用 modavd create --resume 6 ") ||
+	if e.Code != errs.LaunchFailed || !strings.HasPrefix(e.Advice, "请更新显卡驱动。请继续新建") ||
 		errs.DetailsOf(err)[errs.Reason] != errs.GraphicsDriverTooOld {
 		t.Fatalf("%s %q %v", e.Code, e.Advice, errs.DetailsOf(err))
 	}
@@ -3528,7 +3528,7 @@ func TestCreateCanceledCleanupTimeoutReportsUnconfirmedShutdown(t *testing.T) {
 	if !strings.Contains(e.Message, "关机未确认") || strings.Contains(e.Message, "pid") || !strings.Contains(errs.OutputOf(err), "关机状态不确定") {
 		t.Errorf("message must keep the unconfirmed shutdown: %q", e.Message)
 	}
-	if !strings.Contains(e.Advice, "modavd stop") || strings.Contains(e.Advice, "--resume") {
+	if !strings.Contains(e.Advice, "确认已关机") || strings.Contains(e.Advice, "恢复新建") {
 		t.Errorf("advice must ask to confirm the shutdown first: %q", e.Advice)
 	}
 	info, ierr := m.Info(context.Background(), i)
@@ -11426,7 +11426,7 @@ func TestStartNoSwitchWhileRunning(t *testing.T) {
 	}
 	ctx := context.Background()
 	_, err := m.Start(ctx, i, StartOptions{Window: true, Timeout: time.Second})
-	if errs.CodeOf(err) != errs.Busy || !strings.Contains(err.Error(), "正以无头方式运行，运行中不能换成带窗口") {
+	if errs.CodeOf(err) != errs.Busy || !strings.Contains(err.Error(), "正在后台运行，不能直接切换为带窗口运行") {
 		t.Fatalf("--window on a headless qemu: %v", err)
 	}
 	for _, opt := range []StartOptions{{}, {Headless: true}} {
@@ -13061,8 +13061,8 @@ func TestQemuNotEnded(t *testing.T) {
 	cause := errors.New("Access is denied.")
 	err := qemuNotEnded(3, 4242, cause)
 	if errs.CodeOf(err) != errs.Internal || errs.ExitCode(err) != 1 || !errors.Is(err, cause) ||
-		!strings.HasPrefix(err.Error(), "ModAVD 实例 3 的 qemu（pid 4242）没能结束：Access is denied.。") ||
-		!strings.Contains(err.Error(), "管理员") {
+		!strings.Contains(err.Error(), "实例 3 的模拟器仍未退出") || strings.Contains(err.Error(), "4242") || !strings.Contains(errs.OutputOf(err), "4242") || !strings.Contains(errs.OutputOf(err), cause.Error()) ||
+		!strings.Contains(err.Error(), "以管理员身份") {
 		t.Fatalf("denied: %v (%s)", err, errs.CodeOf(err))
 	}
 }
@@ -13617,7 +13617,7 @@ func TestStopUnregisteredLauncherIsUncertain(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = m.Stop(ctx, i, StopOptions{})
-	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "关机状态不确定") {
+	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "未能确认是否已关机") {
 		t.Fatalf("stop with a live launcher: %v", err)
 	}
 	// A marker without the creation time is not an identity to act on: offline.

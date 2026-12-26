@@ -42,8 +42,7 @@ import (
 const (
 	accelAdvice = "先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选" +
 		"「Windows 虚拟机监控程序平台」，然后重启"
-	vulkanAdvice = "安装或更新显卡驱动（NVIDIA / AMD / Intel 官网驱动自带 Vulkan）。没有可用的显卡时模拟器只能" +
-		"软件渲染，游戏会占满 CPU，性能会很差"
+	vulkanAdvice         = "请到显卡厂商官网下载并安装最新驱动，然后重启电脑"
 	classicPackageAdvice = "安卓 14 实例要用经典引擎，0.56.1 起的整包不带它：先按 " +
 		"https://modavd.github.io/guide/upgrade#manual 手动换成 0.56.0 整包，再在管理器里更新"
 
@@ -508,7 +507,7 @@ func pathItem(dir string) CheckItem {
 	return CheckItem{
 		ID: "path", Title: "目录路径", OK: checkOK(false), Blocking: true,
 		Reason: fmt.Sprintf("模拟器目录路径里有中文等非英文字符（%s），模拟器在这类路径下不可靠", dir),
-		Advice: "把模拟器目录放到不含中文的路径下",
+		Advice: "请退出 ModAVD，把整个 ModAVD 文件夹移到只含英文字符的路径",
 	}
 }
 
@@ -671,7 +670,7 @@ func platformEmulatorItem(f EmulatorFacts) CheckItem {
 		item := CheckItem{ID: "emulator", Title: "模拟器版本", Blocking: true, OK: checkOK(f.Present),
 			Reason: "Android Emulator Preview " + f.Version}
 		if !f.Present {
-			item.Reason = "缺少可用的 Linux 新引擎（sdk/emulator/engine-next）"
+			item.Reason = "当前安装中未找到可用的 Linux 新引擎"
 			item.Advice = root.LinuxSDKAdvice
 		}
 		return item
@@ -712,7 +711,7 @@ func emulatorItem(f EmulatorFacts) CheckItem {
 		if f.Next {
 			return CheckItem{
 				ID: "emulator", Title: title, OK: checkOK(false), Blocking: true,
-				Reason: `这个目录里还没有新引擎（sdk\emulator\engine-next）`, Advice: root.NextPackageAdvice,
+				Reason: "这套 ModAVD 未安装新引擎", Advice: root.NextPackageAdvice,
 			}
 		}
 		return CheckItem{
@@ -772,7 +771,7 @@ func emulatorItem(f EmulatorFacts) CheckItem {
 // DiskItem checks the free space of the volume holding <root>\avd (drive like `E:\`).
 func DiskItem(drive string, free uint64, err error) CheckItem {
 	if err != nil {
-		return CheckItem{ID: "disk", Title: "磁盘", OK: nil, Blocking: true, Reason: fmt.Sprintf("查不了 %s 的剩余空间: %v", drive, err)}
+		return CheckItem{ID: "disk", Title: "磁盘", OK: nil, Blocking: true, Reason: fmt.Sprintf("无法读取 %s 的可用磁盘空间", drive)}
 	}
 	text := fmt.Sprintf("实例所在盘 %s 剩余 %.1f GB", drive, float64(free)/(1<<30))
 	if free >= MinFreeDiskGBToBoot<<30 {
@@ -790,6 +789,9 @@ func (c *Checker) DiskItemNow() CheckItem {
 	target := DiskExistingAncestor(c.Root.AvdHome())
 	drive := DiskDrive(target)
 	free, err := c.diskFree(target)
+	if err != nil {
+		c.log().Infof("disk free %s: %v", target, err)
+	}
 	return DiskItem(drive, free, err)
 }
 
@@ -874,6 +876,7 @@ func (c *Checker) accelerationCheckItem(ctx context.Context, useCache bool, k en
 	exe := c.AccelCheckExe(spec)
 	if !fileOrDirExists(exe) {
 		if spec.AccelCheck.Exe != spec.Launcher {
+			c.log().Infof("missing acceleration check: %s", exe)
 			// A probe that is its own program (the new engine's
 			// emulator-check.exe) missing is an incomplete package, not a
 			// hardware virtualization problem.
@@ -885,7 +888,7 @@ func (c *Checker) accelerationCheckItem(ctx context.Context, useCache bool, k en
 			}
 			return CheckItem{
 				ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true,
-				Reason: fmt.Sprintf("%s目录里没有 %s，包不完整", spec.Name, spec.AccelCheck.Exe),
+				Reason: fmt.Sprintf("%s缺少检查硬件虚拟化所需的组件", spec.Name),
 				Advice: advice,
 			}
 		}
@@ -895,10 +898,15 @@ func (c *Checker) accelerationCheckItem(ctx context.Context, useCache bool, k en
 	if err != nil {
 		// The probe could not start. A workspace error says nothing
 		// about the availability of the hypervisor.
-		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true, Reason: err.Error()}
+		c.log().Infof("acceleration check: %s", errs.LogText(err))
+		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true, Reason: "未能开始硬件虚拟化检查"}
 	}
 	summary := accelSummary(res.Detail)
-	c.log().Debugf("-accel-check 输出: %s", summary)
+	if res.OK {
+		c.log().Debugf("-accel-check 输出: %s", summary)
+	} else {
+		c.log().Infof("-accel-check: %s", res.Detail)
+	}
 	if engineScoped {
 		return accelItemForEngine(res, summary, true)
 	}
@@ -926,10 +934,7 @@ func accelItemForEngine(res AccelResult, summary string, engineScoped bool) Chec
 	if res.OK {
 		return CheckItem{ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(true), Blocking: true, Reason: accelOKText(summary)}
 	}
-	summary = accelFailureSummary(res.Detail, summary)
-	if summary == "" {
-		summary = "无输出"
-	}
+
 	backend, advice := "Windows 虚拟机监控程序平台", accelAdvice
 	switch engine.Next.Runtime().Process {
 	case engine.LinuxNextProcess:
@@ -938,9 +943,12 @@ func accelItemForEngine(res AccelResult, summary string, engineScoped bool) Chec
 		backend = "Hypervisor.framework"
 		advice = "请在 Apple Silicon Mac 本机运行 macos-arm64 版 ModAVD，确认模拟器带 com.apple.security.hypervisor 签名权限；用 engine-next/emulator-check accel 检查 HVF"
 	}
-	reason := fmt.Sprintf("硬件虚拟化（%s）不可用，ModAVD 无法启动（检查结果：%s）", backend, summary)
+	reason := fmt.Sprintf("硬件虚拟化（%s）不可用，模拟器不能开机", backend)
 	if engineScoped {
-		reason = fmt.Sprintf("硬件虚拟化（%s）不可用（检查结果：%s）", backend, summary)
+		reason = fmt.Sprintf("硬件虚拟化（%s）不可用", backend)
+	}
+	if strings.HasPrefix(res.Detail, "-accel-check 超时（") {
+		reason = fmt.Sprintf("硬件虚拟化检查超过 %.0f 秒仍未完成", accelCheckTimeout.Seconds())
 	}
 	return CheckItem{
 		ID: "acceleration", Title: "硬件虚拟化", OK: checkOK(false), Blocking: true,

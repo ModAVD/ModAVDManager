@@ -23,7 +23,7 @@ func TestArchiveExportRejectsUnknownEncryptionLikeStartup(t *testing.T) {
 	}
 	dest := filepath.Join(t.TempDir(), "unknown.modavd")
 	_, err := m.ExportInstance(t.Context(), i, dest, nil)
-	if errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(err.Error(), avd.DataEncryptionKey) {
+	if errs.CodeOf(err) != errs.PrecheckFailed || !strings.Contains(errs.OutputOf(err), avd.DataEncryptionKey) {
 		t.Fatalf("failed to reject unknown encryption metadata: %v", err)
 	}
 	if _, err = os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {

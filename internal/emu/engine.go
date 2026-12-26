@@ -32,7 +32,7 @@ func strictEngine(in *avd.Instance) (engine.Spec, error) {
 		return engine.Spec{}, unknownEngine(in)
 	}
 	if !hostOK {
-		return spec, errs.Newf(errs.Unsupported, "这台电脑上跑不了%s（新引擎第一版只支持 Windows）", spec.Name)
+		return spec, errs.Newf(errs.Unsupported, "这台电脑不支持%s", spec.Name)
 	}
 	return spec, nil
 }

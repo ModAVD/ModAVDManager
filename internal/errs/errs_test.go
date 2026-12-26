@@ -117,3 +117,14 @@ func TestOutputOf(t *testing.T) {
 		t.Fatal(LogText(err))
 	}
 }
+
+func TestWrapCause(t *testing.T) {
+	known := WrapCause(Timeout, New(InsufficientMemory, "电脑内存不足").WithAdvice("关闭其他程序").WithOutput("raw"), "实例 %d 未能重新开机：%s", 3)
+	if known.Code != Timeout || known.Message != "实例 3 未能重新开机：电脑内存不足" || known.Advice != "关闭其他程序" || OutputOf(known) != "raw" {
+		t.Errorf("known cause: %+v, output %q", known, OutputOf(known))
+	}
+	raw := WrapCause(Internal, errors.New("open C:\\x: denied"), "实例 %d 未能重新开机：%s", 3)
+	if raw.Message != "实例 3 未能重新开机：没能识别原因" || OutputOf(raw) != "open C:\\x: denied" {
+		t.Errorf("raw cause: %+v, output %q", raw, OutputOf(raw))
+	}
+}

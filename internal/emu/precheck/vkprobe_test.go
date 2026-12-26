@@ -25,13 +25,14 @@ func TestVulkanItemFromProbe(t *testing.T) {
 		ok     *bool
 		reason string
 	}{
-		{"probe error", vkProbe{ProbeError: "探测超时（30 秒）"}, nil, "查不了 Vulkan：探测超时（30 秒）"},
-		{"no loader", vkProbe{Error: "找不到模块"}, checkOK(false), "这台电脑没有 Vulkan 运行库（vulkan-1.dll 加载失败：找不到模块）"},
-		{"no loader, no reason", vkProbe{}, checkOK(false), "这台电脑没有 Vulkan 运行库（vulkan-1.dll 加载失败：未知）"},
+		{"probe timeout", vkProbe{ProbeError: "探测超时（30 秒）", TimedOut: true}, nil, "等待 30 秒后显卡检查仍未完成"},
+		{"unknown probe failure", vkProbe{ProbeError: "raw command failure"}, nil, "未能检查显卡的 Vulkan 支持，没能识别原因"},
+		{"no loader", vkProbe{Error: "找不到模块"}, checkOK(false), "这台电脑无法加载 Vulkan 图形组件"},
+		{"no loader, no reason", vkProbe{}, checkOK(false), "这台电脑无法加载 Vulkan 图形组件"},
 		{"create failed", vkProbe{Loaded: true, Result: vkTestInt64(-9), Error: "vkCreateInstance"}, checkOK(false),
-			"没有支持 Vulkan 的显卡驱动（vkCreateInstance 返回 -9）"},
+			"显卡检查失败，未能确认是否支持 Vulkan"},
 		{"enumerate failed, no name", vkProbe{Loaded: true, Result: vkTestInt64(-3)}, checkOK(false),
-			"没有支持 Vulkan 的显卡驱动（Vulkan 返回 -3）"},
+			"显卡检查失败，未能确认是否支持 Vulkan"},
 		{"gpu", vkProbe{Loaded: true, Result: vkTestInt64(0), Devices: []vkProbeDevice{
 			{Name: "NVIDIA GeForce RTX 4070", Type: vkTestInt(2), APIVersion: "1.4.303"},
 			{Name: "llvmpipe", Type: vkTestInt(4), APIVersion: "1.3.0"},
@@ -45,7 +46,7 @@ func TestVulkanItemFromProbe(t *testing.T) {
 		{"unknown type counts as hardware", vkProbe{Loaded: true, Devices: []vkProbeDevice{
 			{Name: "X", Type: vkTestInt(9), APIVersion: "1.0.0"},
 		}}, checkOK(true), "可用显卡：X（未知，Vulkan 1.0.0）"},
-		{"no devices", vkProbe{Loaded: true, Result: vkTestInt64(0)}, checkOK(false), "Vulkan 没有枚举到任何显卡"},
+		{"no devices", vkProbe{Loaded: true, Result: vkTestInt64(0)}, checkOK(false), "未检测到支持 Vulkan 的显卡"},
 	}
 	for _, c := range cases {
 		it := vulkanItemFromProbe(c.probe)

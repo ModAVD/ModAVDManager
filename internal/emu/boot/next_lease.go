@@ -16,7 +16,7 @@ import (
 
 // NextLeaseBusy reports a macOS Next launch whose owner cannot yet be ruled out.
 func NextLeaseBusy(i int) error {
-	return errs.Newf(errs.Busy, "实例 %d 的新引擎仍在交接或身份不明，已保留启动租约", i).WithAdvice("请检查此根目录的 pid_*.ini 注册记录、端口和实例锁。其他实例的注册记录不完整也会阻止操作。确认全部进程已退出后才可隔离残留记录，请勿直接删除租约。")
+	return errs.Newf(errs.Busy, "无法确认实例 %d 的上一次运行是否结束，未开始新的操作", i).WithAdvice("请等这套 ModAVD 中的实例正常关闭后再试，不要手动删除运行记录")
 }
 
 // NextProcess captures both parts of the process identity recorded in a lease.

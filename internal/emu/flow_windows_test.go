@@ -3081,8 +3081,8 @@ func TestWaitBootAdbUnusableAfterBoot(t *testing.T) {
 	adbAfterBootWait, bootRegisterEvery = 1500*time.Millisecond, 500*time.Millisecond
 	t0 := time.Now()
 	_, err := m.waitBoot(context.Background(), 3, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil)
-	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "ModAVD 实例 3 的安卓已经开好了（模拟器报告开机完成），但之后") ||
-		!strings.Contains(err.Error(), "私有 adb（端口 20391）一直用不了") {
+	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "实例 3 的安卓已开机") ||
+		!strings.Contains(err.Error(), "管理器等待") || !strings.Contains(errs.OutputOf(err), "20391") {
 		t.Fatalf("err %v", err)
 	}
 	if d := time.Since(t0); d > time.Minute {
@@ -3101,8 +3101,8 @@ func TestWaitBootAdbUnusableAfterBoot(t *testing.T) {
 	}
 	adbAfterBootWait = time.Hour
 	_, err = m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &q, nil, "", &progressor{}, nil, nil, nil)
-	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "安卓已经开好了") ||
-		!strings.Contains(err.Error(), "；adb 自己的日志最后一行：fatal: boom。日志见 ") {
+	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "安卓已开机") || strings.Contains(err.Error(), "fatal: boom") ||
+		!strings.Contains(errs.OutputOf(err), "fatal: boom") {
 		t.Fatalf("at the timeout: %v", err)
 	}
 }
@@ -3114,7 +3114,7 @@ func TestWaitBootNoBootReport(t *testing.T) {
 	q, _ := startSleeper(t)
 	tries := bootAdbFakes(t, q, false)
 	_, err := m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &q, nil, "", &progressor{}, nil, nil, nil)
-	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "启动超时（2 秒内安卓没有启动完成）") {
+	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "启动超时：等待 2 秒后安卓仍未开机完成") {
 		t.Fatalf("err %v", err)
 	}
 	if n := tries.Load(); n != 0 {
@@ -4661,8 +4661,12 @@ func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 	if errs.CodeOf(err) != errs.Timeout {
 		t.Fatalf("err %v", err)
 	}
-	for _, want := range []string{"安卓已经开好了", "（unauthorized）", "授权已过期（默认 7 天）", "请先正常关机，再重新开机",
-		"会自动关闭授权过期", "私有 adb server；这台电脑上设了：", "ANDROID_EMULATOR_HOME=Z:\\elsewhere\\emu", "日志见 "} {
+	for _, detail := range []string{"unauthorized", "7 days", "adbkey", "ANDROID_EMULATOR_HOME=Z:\\elsewhere\\emu", m.Root.LogsDir()} {
+		if !strings.Contains(errs.OutputOf(err), detail) || strings.Contains(err.Error(), detail) {
+			t.Errorf("misplaced or missing detail %q: %v / %q", detail, err, errs.OutputOf(err))
+		}
+	}
+	for _, want := range []string{"安卓已开机", "拒绝管理器连接", "正常关闭该实例", "重新开机"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
@@ -4673,7 +4677,7 @@ func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 	if !errors.Is(err, errADBAuthExpired) || strings.Contains(err.Error(), "多半是环境变量") {
 		t.Errorf("error must carry the expiry cause without claiming the environment is the likely culprit: %v", err)
 	}
-	if strings.Contains(err.Error(), "ANDROID_PREFS_ROOT=") {
+	if strings.Contains(errs.OutputOf(err), "ANDROID_PREFS_ROOT=") {
 		t.Errorf("names a variable that is not set: %v", err)
 	}
 	if d := time.Since(t0); d > time.Minute {
@@ -4775,7 +4779,7 @@ func TestWaitBootNextRestartFailed(t *testing.T) {
 			if err == nil {
 				t.Fatal("waitBoot went on after a failed restart")
 			}
-			if !strings.Contains(err.Error(), "重启失败") || !strings.Contains(err.Error(), c.want) {
+			if !strings.Contains(err.Error(), "未能重新启动") || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("error does not report the restart failure: %v", err)
 			}
 			for _, avoid := range []string{"安卓已经开好了", "仍然连续"} {
@@ -4805,7 +4809,7 @@ func TestWaitBootNextUnauthorizedOtherInstanceOnline(t *testing.T) {
 	if !errors.Is(err, errADBAuthExpired) {
 		t.Errorf("with another instance online an expired authorization must still qualify for the one automatic restart: %v", err)
 	}
-	for _, want := range []string{"授权已过期", "别的实例在线", "没有重启"} {
+	for _, want := range []string{"拒绝管理器连接", "其他在线实例", "未重启连接服务"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
@@ -5969,7 +5973,7 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 		}
 		c = runImageCheck(t, m)
 		it := c.byID["components"]
-		if err := emuwindow.Problem(r); it.OK == nil || !*it.OK || err == nil || !strings.Contains(err.Error(), "qwindowsAndroidEmu.dll") {
+		if err := emuwindow.Problem(r); it.OK == nil || !*it.OK || err == nil || !strings.Contains(errs.OutputOf(err), "qwindowsAndroidEmu.dll") {
 			t.Fatalf("missing window must not block headless but must be diagnosed: %+v", c.res)
 		}
 		for _, item := range c.res.Components {
@@ -6009,7 +6013,7 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 		e33FakeWindow(t, legacy, false)
 		e33LayoutDeclaration(t, r, true)
 		want := filepath.Join(legacy, root.StandaloneWindowDir, root.WindowProgramName)
-		if got, err := windowrec.Exe(r), emuwindow.Problem(r); got != want || err == nil || !strings.Contains(err.Error(), want) {
+		if got, err := windowrec.Exe(r), emuwindow.Problem(r); got != want || err == nil || !strings.Contains(errs.OutputOf(err), want) {
 			t.Fatalf("missing new layout must not fall through: %q, %v", got, err)
 		}
 		c := runImageCheck(t, m)
@@ -6374,7 +6378,7 @@ func TestWindowProgramRotationRejected(t *testing.T) {
 					return filepath.Join(m.Root.Dir, "elsewhere", windowProgramName), nil
 				}
 			},
-			want: "映像",
+			want: "未能确认窗口程序属于这套 ModAVD",
 		},
 		{
 			name: "another instance",
@@ -6383,7 +6387,7 @@ func TestWindowProgramRotationRejected(t *testing.T) {
 					return emuwindow.Args(root.AvdName(i+1), m.Root.Ports().Console(i), 20391), nil
 				}
 			},
-			want: "命令行",
+			want: "不是为实例",
 		},
 		{
 			name: "another console",
@@ -6392,7 +6396,7 @@ func TestWindowProgramRotationRejected(t *testing.T) {
 					return emuwindow.Args(root.AvdName(i), m.Root.Ports().Console(i)+1, 20391), nil
 				}
 			},
-			want: "命令行",
+			want: "不是为实例",
 		},
 		{
 			name: "record of another engine",
@@ -6418,14 +6422,14 @@ func TestWindowProgramRotationRejected(t *testing.T) {
 					return other, pid == rec.PID
 				}
 			},
-			want: "发出旋转请求的进程",
+			want: "不是由当前实例窗口发出的",
 		},
 		{
 			name: "record creation time is not the process's",
 			edit: func(_ *Manager, _ int, _ *host.Process, _ *host.Process, rec *windowRecord, _ *windowFakes) {
 				rec.Created++
 			},
-			want: "创建时间",
+			want: "与启动记录不符",
 		},
 		{
 			name: "record of another boot",
@@ -6453,7 +6457,7 @@ func TestWindowProgramRotationRejected(t *testing.T) {
 					return host.Process{}, false
 				}
 			},
-			want: "启动器",
+			want: "当前启动程序不符",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -7382,14 +7386,14 @@ func TestWindowProgramFailuresOnlyWarn(t *testing.T) {
 		setup func(t *testing.T, m *Manager, f *windowFakes)
 		want  string
 	}{
-		{name: "missing executable", setup: func(*testing.T, *Manager, *windowFakes) {}, want: "不存在"},
+		{name: "missing executable", setup: func(*testing.T, *Manager, *windowFakes) {}, want: "缺少窗口程序"},
 		{name: "spawn fails", setup: func(t *testing.T, m *Manager, f *windowFakes) {
 			writeWindowProgramExe(t, m)
 			writeWindowProgramLibs(t, m)
 			f.spawn = func(string, []string, host.StartOptions) (host.Process, error) {
 				return host.Process{}, os.ErrPermission
 			}
-		}, want: "没起来"},
+		}, want: "未能打开"},
 		{name: "exits at once", setup: func(t *testing.T, m *Manager, f *windowFakes) {
 			writeWindowProgramExe(t, m)
 			writeWindowProgramLibs(t, m)
@@ -7398,7 +7402,7 @@ func TestWindowProgramFailuresOnlyWarn(t *testing.T) {
 			}
 			f.exited = func(host.Process, time.Duration) bool { return true }
 			f.exitCode = func(host.Process) (uint32, bool) { return 3, true }
-		}, want: "马上退出"},
+		}, want: "立即退出"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, logs := opsTestManager(t)
@@ -7428,7 +7432,7 @@ func TestWindowProgramEarlyExitQuotesOnlyThisLaunch(t *testing.T) {
 	for _, tc := range []struct {
 		name, old, added, want, notWant string
 	}{
-		{name: "no new output", old: "old failure\n", want: "窗口程序没有留下输出", notWant: "old failure"},
+		{name: "no new output", old: "old failure\n", want: "(no output from this launch)", notWant: "old failure"},
 		{name: "new output", old: "old failure\n", added: "new failure\n", want: "new failure", notWant: "old failure"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -7437,6 +7441,8 @@ func TestWindowProgramEarlyExitQuotesOnlyThisLaunch(t *testing.T) {
 			inst, _ := m.instance(i)
 			writeWindowProgramExe(t, m)
 			writeWindowProgramLibs(t, m)
+			var details strings.Builder
+			m.Log = m.Log.Tee(logx.TextSink(&details, logx.Info))
 			if tc.old != "" {
 				writeTestFile(t, m.windowLogPath(i), tc.old)
 			}
@@ -7464,11 +7470,12 @@ func TestWindowProgramEarlyExitQuotesOnlyThisLaunch(t *testing.T) {
 				t.Fatal("reported a running window program")
 			}
 			msgs := strings.Join(logs.Messages(), "\n")
-			if !strings.Contains(msgs, "退出码 7") || !strings.Contains(msgs, tc.want) {
-				t.Errorf("warnings %q do not contain the exit code and %q", msgs, tc.want)
+			if !strings.Contains(msgs, "立即退出") || strings.Contains(msgs, tc.want) || strings.Contains(msgs, "exit 7") {
+				t.Errorf("unclear warning or diagnostic leaked: %q", msgs)
 			}
-			if strings.Contains(msgs, tc.notWant) {
-				t.Errorf("warnings %q quote the old log %q", msgs, tc.notWant)
+			raw := details.String()
+			if !strings.Contains(raw, "window exit 7: "+tc.want) || strings.Contains(raw, tc.notWant) {
+				t.Errorf("wrong code, missing current log or quoted old log: %q", raw)
 			}
 		})
 	}
@@ -7933,12 +7940,12 @@ func TestWindowProgramCheck(t *testing.T) {
 		setup func(t *testing.T, m *Manager)
 		want  string
 	}{
-		{name: "missing executable", setup: func(*testing.T, *Manager) {}, want: "这个安装里没有窗口程序"},
+		{name: "missing executable", setup: func(*testing.T, *Manager) {}, want: "这套 ModAVD 缺少窗口程序"},
 		{name: "missing root library", setup: func(t *testing.T, m *Manager) {
 			writeWindowProgramExe(t, m)
 			writeWindowProgramLibs(t, m)
 			dropWindowProgramLib(t, m, "MSVCP140.dll")
-		}, want: "窗口程序缺库"},
+		}, want: "窗口程序缺少运行所需的文件"},
 		{name: "missing Qt library", setup: func(t *testing.T, m *Manager) {
 			writeWindowProgramExe(t, m)
 			writeWindowProgramLibs(t, m)
@@ -7959,8 +7966,8 @@ func TestWindowProgramCheck(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("problem = %v, want %q", err, tc.want)
+			if err == nil || !strings.Contains(errs.LogText(err), tc.want) || strings.Contains(err.Error(), ".dll") {
+				t.Fatalf("problem = %v / %q, want %q", err, errs.OutputOf(err), tc.want)
 			}
 			if errs.CodeOf(err) != errs.NotReady {
 				t.Errorf("code = %s, want not_ready", errs.CodeOf(err))
@@ -7977,12 +7984,12 @@ func TestWindowProgramNotStartedWhenIncomplete(t *testing.T) {
 		setup func(t *testing.T, m *Manager)
 		want  string
 	}{
-		{name: "missing executable", setup: func(*testing.T, *Manager) {}, want: "这个安装里没有窗口程序"},
+		{name: "missing executable", setup: func(*testing.T, *Manager) {}, want: "这套 ModAVD 缺少窗口程序"},
 		{name: "missing library", setup: func(t *testing.T, m *Manager) {
 			writeWindowProgramExe(t, m)
 			writeWindowProgramLibs(t, m)
 			dropWindowProgramLib(t, m, "VCRUNTIME140.dll")
-		}, want: "窗口程序缺库"},
+		}, want: "窗口程序缺少运行所需的文件"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, logs := opsTestManager(t)
@@ -8130,7 +8137,7 @@ func TestWindowShowWithoutWindowProgram(t *testing.T) {
 	f := &windowFakes{find: func(uint32) (host.Process, bool) { return host.Process{}, false }}
 	f.install(t)
 	_, err := m.SetWindowVisible(context.Background(), i, true)
-	if err == nil || !strings.Contains(err.Error(), "这个安装里没有窗口程序") {
+	if err == nil || !strings.Contains(err.Error(), "这套 ModAVD 缺少窗口程序") {
 		t.Fatalf("show without a window program: %v", err)
 	}
 }

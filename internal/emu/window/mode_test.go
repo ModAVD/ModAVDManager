@@ -48,8 +48,8 @@ func TestWindowConflict(t *testing.T) {
 		{ModeRequest{}, false, ""},
 		{ModeRequest{Window: true}, true, ""},
 		{ModeRequest{Headless: true}, false, ""},
-		{ModeRequest{Window: true}, false, "正以无头方式运行，运行中不能换成带窗口"},
-		{ModeRequest{Headless: true}, true, "正带窗口运行，运行中不能换成无头"},
+		{ModeRequest{Window: true}, false, "正在后台运行，不能直接切换为带窗口运行"},
+		{ModeRequest{Headless: true}, true, "正在窗口中运行，不能直接切换为后台运行"},
 	} {
 		err := AdoptionConflict(3, c.opt, c.windowed)
 		if c.want == "" {
@@ -63,7 +63,7 @@ func TestWindowConflict(t *testing.T) {
 			t.Errorf("details: %v", errs.DetailsOf(err))
 		}
 		if e == nil || e.Code != errs.Busy || errs.ExitCode(err) != 5 || !strings.Contains(e.Message, "实例 3 "+c.want) ||
-			!strings.Contains(e.Advice, "先关机再换：modavd stop 3") {
+			!strings.Contains(e.Advice, "请先正常关机") {
 			t.Errorf("%+v on windowed=%v: %v", c.opt, c.windowed, err)
 		}
 	}

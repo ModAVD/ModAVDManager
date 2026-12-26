@@ -179,7 +179,7 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 			// The primary error stays in the cause chain; cleanup is a separate failure.
 			cleanupOutput = errs.LogText(stopErr)
 		} else if stopErr != nil {
-			err = errs.Wrap(errs.As(stopErr).Code, stopErr, fmt.Sprintf("实例 %d 初始化做完了，但没能正常关机: %s", i, errs.As(stopErr).Message))
+			err = errs.WrapCause(errs.CodeOf(stopErr), stopErr, "实例 %d 已完成初始化，但未能正常关机：%s", i)
 		}
 	}
 	if err == nil {
@@ -214,16 +214,19 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 			if errs.CodeOf(err) == errs.Canceled && stopErr != nil {
 				// The background emulator may still be running: confirm the shutdown before
 				// pointing the user at resuming or deleting the instance.
-				advice = fmt.Sprintf("先用 modavd stop %d 确认关机", i)
+				advice = "请先正常关闭该实例并确认已关机"
 			} else {
-				advice = fmt.Sprintf("用 modavd create --resume %d 重新初始化，或者 modavd delete %d --yes 删掉", i, i)
+				advice = fmt.Sprintf("请继续新建（命令行用 modavd create --resume %d）", i)
 				if e.Advice != "" { // what to do about the cause comes first: resuming alone fails the same way
 					advice = e.Advice + "。" + advice
 				}
 			}
 		}
 		if logFile != "" {
-			advice += "；日志见 " + logFile
+			if cleanupOutput != "" {
+				cleanupOutput += "\n"
+			}
+			cleanupOutput += logFile
 		}
 		return &errs.Error{Code: e.Code, Message: fmt.Sprintf("ModAVD 实例 %d 新建失败：%s", i, e.Message),
 			Advice: advice, Cause: err, Output: cleanupOutput}
@@ -240,6 +243,7 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 
 func (setup Setup) recordFailure(i int, err error, logFile string) {
 	if writeErr := setup.Attempt.Set(i, Failed, errs.As(err).Message, logFile); writeErr != nil {
-		setup.Log.Warnf("实例 %d 没记下「新建失败」: %v", i, writeErr)
+		setup.Log.Warnf("未能保存实例 %d 的新建失败记录", i)
+		setup.Log.Infof("%s", errs.LogText(writeErr))
 	}
 }

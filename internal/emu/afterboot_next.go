@@ -86,7 +86,7 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 				return r, err
 			}
 			return r, errs.WithBootResult(
-				errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error()),
+				errs.WrapCause(errs.LaunchFailed, err, "新引擎未能完成 KernelSU 设置：%s"),
 				errs.BootResultKernelSUSetupFailed)
 		}
 		// Only a boot this start launched may be restarted for a KernelSU

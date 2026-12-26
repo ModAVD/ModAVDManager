@@ -3228,7 +3228,7 @@ func TestUpdateBridgeWithInstallerX(t *testing.T) {
 	if bridgeRuns != 0 || ixInstalls != 1 || restarts != 0 {
 		t.Fatalf("installer failure: bridgeRuns=%d ixInstalls=%d restarts=%d, want 0/1/0", bridgeRuns, ixInstalls, restarts)
 	}
-	if !strings.Contains(strings.Join(res.Warnings, "\n"), "没装上应用安装器 InstallerX-Revived") {
+	if w := strings.Join(res.Warnings, "\n"); !strings.Contains(w, "未能安装 InstallerX-Revived") || strings.Contains(w, "boom") {
 		t.Fatalf("expected failure warning, got: %v", res.Warnings)
 	}
 

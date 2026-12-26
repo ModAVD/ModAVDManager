@@ -230,7 +230,7 @@ func TestStartADBAuthRetryDoesNotRestartTwice(t *testing.T) {
 	if bridgeCalls != 1 || *stops != 1 {
 		t.Fatalf("bridge/stop calls = %d/%d, want 1/1 (no second automatic restart)", bridgeCalls, *stops)
 	}
-	for _, want := range []string{"已自动关机并重新开机一次", "请手动正常关机并再开一次", "不同的 adbkey"} {
+	for _, want := range []string{"已自动重启一次", "正常关闭该实例", "拒绝管理器连接"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("final error %q does not contain %q", err, want)
 		}
