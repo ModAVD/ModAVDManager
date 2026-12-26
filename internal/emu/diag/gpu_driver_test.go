@@ -3,6 +3,7 @@ package diag
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"modavd/internal/errs"
@@ -13,14 +14,14 @@ func TestGPUDriverRefused(t *testing.T) {
 	const (
 		nvidia = "GPU driver is not supported to run avd: `mas_0`. Your `NVIDIA GeForce GTX 750 Ti` GPU has Vulkan API " +
 			"version `1.3.224`, driver version `526.47.0` and is not supported for Vulkan. Minimum driver version required: `553.35.0`."
-		intel = "GPU driver is not supported to run avd: `mas_0`. Your `Intel(R) UHD Graphics` GPU has Vulkan API " +
-			"version `1.3.215`, driver version `0.404.1` and is not supported for Vulkan. Minimum Vulkan API version required: `1.3.240`."
+		intel = "GPU driver is not supported to run avd: `mas_0`. Your `Intel(R) Iris(R) Xe Graphics` GPU has Vulkan API " +
+			"version `1.3.215`, driver version `0.404.4091` and is not supported for Vulkan. Minimum Vulkan API version required: `1.3.240`."
 	)
 	for _, c := range []struct{ name, log, message string }{
 		{"driver", "WARNING | AVD compatibility check [hw_gpu] error: " + nvidia + "\r\nFATAL   | " + nvidia + "\r\n",
 			"ModAVD 实例 0 启动失败：NVIDIA GeForce GTX 750 Ti 的显卡驱动过旧（当前 526.47），需要更新到 553.35 或以上"},
 		{"api", "FATAL   | " + intel + "\n",
-			"ModAVD 实例 0 启动失败：Intel(R) UHD Graphics 的显卡驱动过旧（只支持 Vulkan 1.3.215），需要更新到支持 Vulkan 1.3.240 或以上的版本"},
+			"ModAVD 实例 0 启动失败：Intel(R) Iris(R) Xe Graphics 的显卡驱动过旧（当前 101.4091），需要更新到 101.4255 或以上"},
 		{"software fallback is not the reason", "WARNING | Falling back to software rendering: " + nvidia + "\nFATAL   | other\n", ""},
 	} {
 		path := filepath.Join(testutil.TempDir(t), "mas_0.log")
@@ -35,7 +36,7 @@ func TestGPUDriverRefused(t *testing.T) {
 		if d := errs.DetailsOf(err); (d[errs.Reason] == errs.GraphicsDriverTooOld) != (c.message != "") {
 			t.Errorf("%s: details %v", c.name, d)
 		}
-		if c.message != "" && (e.Message != c.message || e.Advice != gpuDriverAdvice) || c.message == "" && e.Advice != "" {
+		if c.message != "" && (e.Message != c.message || !strings.Contains(e.Advice, "显卡厂商官网")) || c.message == "" && e.Advice != "" {
 			t.Errorf("%s: %q %q", c.name, e.Message, e.Advice)
 		}
 	}

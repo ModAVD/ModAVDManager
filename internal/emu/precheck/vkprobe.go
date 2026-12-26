@@ -18,7 +18,6 @@ import (
 	"modavd/internal/emu/contract"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -382,8 +381,8 @@ func vulkanItemFromProbe(r vkProbe) CheckItem {
 	}
 	all := strings.Join(listed, "、")
 	if hardware > 0 {
-		if reason := driverTooOld(r.Devices, runtime.GOOS); reason != "" {
-			return CheckItem{ID: "vulkan", Title: title, OK: checkOK(false), Reason: reason, Advice: driverTooOldAdvice}
+		if old, refused := driverTooOld(r.Devices); refused {
+			return CheckItem{ID: "vulkan", Title: title, OK: checkOK(false), Reason: old.Message(), Advice: old.Advice()}
 		}
 		return CheckItem{ID: "vulkan", Title: title, OK: checkOK(true), Reason: "可用显卡：" + all}
 	}

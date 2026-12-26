@@ -270,7 +270,8 @@ test('why a creation failed: a cause the server names, an emulator that quit wit
   const driver = { code: 'launch_failed', message: 'ModAVD 实例 3 新建失败：显卡驱动太旧', advice: '用 modavd create --resume 3 重新初始化',
     details: { reason: 'graphics_driver_too_old', graphics_card: 'NVIDIA GeForce GTX 750 Ti', driver_current: '526.47', driver_required: '553.35' } };
   assert.match(why(driver), /^显卡驱动过旧（当前 526\.47），需要更新到 553\.35 或以上。.*GTX 750 Ti/);
-  assert.match(why({ ...driver, details: { ...driver.details, driver_current: 'Vulkan 1.3.215', driver_required: 'Vulkan 1.3.240' } }), /^显卡驱动过旧（只支持 Vulkan 1\.3\.215），需要更新到支持 Vulkan 1\.3\.240 或以上的版本。/);
+  assert.match(why({ ...driver, details: { ...driver.details, driver_current: '', driver_required: 'Adrenalin 22.2.1' } }), /^显卡驱动过旧，需要更新到 Adrenalin 22\.2\.1 或以上。/);
+  assert.match(why({ ...driver, details: { reason: 'graphics_card_too_old', graphics_card: 'Intel(R) UHD Graphics 630' } }), /^显卡 Intel\(R\) UHD Graphics 630 过旧，更新驱动也达不到要求。/);
   const quit = why({ code: 'launch_failed', message: 'ModAVD 实例 3 新建失败：ModAVD 实例 3 启动失败（emulator.exe 退出码 1）：a | b', advice: '用 modavd create --resume 3 重新初始化' });
   assert.match(quit, /^模拟器启动后意外退出。请继续新建/);
   assert.doesNotMatch(quit, /a \| b|modavd create/);

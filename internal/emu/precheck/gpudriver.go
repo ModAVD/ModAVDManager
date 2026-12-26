@@ -1,55 +1,32 @@
 package precheck
 
-import "fmt"
+import (
+	"fmt"
 
-// The new engine refuses to start with hardware rendering below these versions (goldfish emulator/launcher
-// gpu_selection.cc, EvaluateDriverAndApiFloors). Keep them in step when the engine is rebuilt.
-const (
-	vendorNVIDIA = 0x10de
-	vendorAMD    = 0x1002
-	vendorIntel  = 0x8086
+	"modavd/internal/gpudriver"
 )
 
-var (
-	minNVIDIADriver    = [2]uint32{553, 35}
-	minWindowsAMDAPI   = [3]uint32{1, 3, 0}
-	minWindowsIntelAPI = [3]uint32{1, 3, 240}
-)
-
-const driverTooOldAdvice = "请前往显卡厂商官网下载最新驱动，安装后重启电脑再试。无法更新时可以改用软件渲染，但游戏会很卡"
-
-// driverTooOld says why the graphics card the new engine picks cannot run it, "" when it can or cannot be judged.
-func driverTooOld(devices []vkProbeDevice, goos string) string {
-	d, ok := engineDevice(devices)
-	if !ok || d.Type != nil && *d.Type == vkDeviceTypeCPU {
-		return ""
+// driverTooOld is why the graphics card the new engine picks cannot run it, ok false when it can or cannot be judged.
+// The minimums are the engine's (package gpudriver).
+func driverTooOld(devices []vkProbeDevice) (r gpudriver.Refusal, ok bool) {
+	d, found := engineDevice(devices)
+	if !found || d.Type != nil && *d.Type == vkDeviceTypeCPU || d.DriverVersion == 0 {
+		return r, false
 	}
-	if d.VendorID == vendorNVIDIA {
-		have := [2]uint32{d.DriverVersion >> 22, d.DriverVersion >> 14 & 0xff}
-		if d.DriverVersion == 0 || !less(have[:], minNVIDIADriver[:]) {
-			return ""
-		}
-		return fmt.Sprintf("%s 的显卡驱动过旧（当前 %d.%02d），需要更新到 %d.%02d 或以上",
-			d.Name, have[0], have[1], minNVIDIADriver[0], minNVIDIADriver[1])
-	}
-	if goos != "windows" {
-		return ""
-	}
-	var need [3]uint32
+	api, parsed := apiVersion(d.APIVersion)
+	var refused bool
 	switch d.VendorID {
-	case vendorAMD:
-		need = minWindowsAMDAPI
-	case vendorIntel:
-		need = minWindowsIntelAPI
-	default:
-		return ""
+	case gpudriver.NVIDIA:
+		refused = less([]uint32{d.DriverVersion >> 22, d.DriverVersion >> 14 & 0xff}, []uint32{553, 35})
+	case gpudriver.AMD:
+		refused = parsed && less(api[:], []uint32{1, 3, 0})
+	case gpudriver.Intel:
+		refused = parsed && less(api[:], []uint32{1, 3, 240})
 	}
-	have, ok := apiVersion(d.APIVersion)
-	if !ok || !less(have[:], need[:]) {
-		return ""
+	if !refused {
+		return r, false
 	}
-	return fmt.Sprintf("%s 的显卡驱动过旧（只支持 Vulkan %s），需要更新到支持 Vulkan %d.%d.%d 或以上的版本",
-		d.Name, d.APIVersion, need[0], need[1], need[2])
+	return gpudriver.Refuse(d.VendorID, d.Name, d.DriverVersion), true
 }
 
 // engineDevice is the device the engine renders with: the highest score, the first of equals

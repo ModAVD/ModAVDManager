@@ -1,0 +1,7 @@
+{
+  "%s 的显卡驱动过旧（当前 %s），需要更新到 %s 或以上": "The graphics driver of %s is too old (now %s). Update it to %s or later",
+  "%s 的显卡驱动过旧，需要更新到 %s 或以上": "The graphics driver of %s is too old. Update it to %s or later",
+  "显卡 %s 过旧，更新驱动也达不到要求": "The graphics card %s is too old: even its latest driver does not meet the requirement",
+  "请换用较新的显卡，或改用软件渲染（游戏会很卡），做法见 https://modavd.github.io/guide/faq#gpu-driver": "Use a newer graphics card, or software rendering (games will be very slow); see https://modavd.github.io/en/guide/faq#gpu-driver",
+  "请前往显卡厂商官网下载最新驱动，安装后重启电脑再试": "Download the latest driver from the card maker's website, install it, restart the computer and try again"
+}

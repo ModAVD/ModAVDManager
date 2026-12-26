@@ -1,5 +1,6 @@
 {
-  "显卡驱动过旧（只支持 {have}），需要更新到支持 {need} 或以上的版本。请前往显卡厂商官网下载 {gpu} 的最新驱动，安装后重启电脑。": "The graphics driver is too old (supports only {have}). Update it to one that supports {need} or later: download the latest driver for {gpu} from the card maker's website, install it and restart the computer.",
+  "显卡驱动过旧，需要更新到 {need} 或以上。请前往显卡厂商官网下载 {gpu} 的最新驱动，安装后重启电脑。": "The graphics driver is too old. Update it to {need} or later: download the latest driver for {gpu} from the card maker's website, install it and restart the computer.",
+  "显卡 {gpu} 过旧，更新驱动也达不到要求。请换用较新的显卡，或改用软件渲染（游戏会很卡），做法见官网的「常见问题」。": "The graphics card {gpu} is too old: even its latest driver does not meet the requirement. Use a newer card, or software rendering (games will be very slow); see Common problems on the website.",
   "显卡驱动过旧（当前 {have}），需要更新到 {need} 或以上。请前往显卡厂商官网下载 {gpu} 的最新驱动，安装后重启电脑。": "The graphics driver is too old (now {have}). Update it to {need} or later: download the latest driver for {gpu} from the card maker's website, install it and restart the computer.",
   "模拟器启动后意外退出。请继续新建；如果仍然失败，可以导出日志并反馈问题。": "The emulator quit unexpectedly after starting. Continue creating; if it still fails, export the logs and report the problem.",
   "安卓系统未能在规定时间内启动。请继续新建；如果仍然失败，可以导出日志并反馈问题。": "Android did not start in time. Continue creating; if it still fails, export the logs and report the problem.",

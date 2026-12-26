@@ -10,6 +10,7 @@ import (
 
 	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
+	"modavd/internal/gpudriver"
 )
 
 // kernelConsoleLine is a guest kernel console line ("[    1.234567] ..."), which the new engine's log has
@@ -133,10 +134,7 @@ func BootTimeoutError(i int, timeout time.Duration, logsDir, logPath string) err
 // emulator/launcher gpu_selection.cc). Only FATAL: the same words after "Falling back to software rendering" are not
 // why it quit.
 var gpuDriverRefused = regexp.MustCompile("FATAL\\s*\\|\\s*GPU driver is not supported to run avd: `[^`]*`\\. " +
-	"Your `([^`]*)` GPU has Vulkan API version `([^`]*)`, driver version `([^`]*)` and is not supported for Vulkan\\." +
-	"(?: Minimum Vulkan API version required: `([^`]*)`\\.)?(?: Minimum driver version required: `([^`]*)`\\.)?")
-
-const gpuDriverAdvice = "请前往显卡厂商官网下载最新驱动，安装后重启电脑再试。无法更新时可以改用软件渲染，但游戏会很卡"
+	"Your `([^`]*)` GPU has Vulkan API version `([^`]*)`, driver version `([^`]*)` and is not supported for Vulkan")
 
 // gpuDriverError is the error of a boot the engine refused over a driver below its minimum, nil for any other.
 func gpuDriverError(i int, logPath string) *errs.Error {
@@ -151,21 +149,36 @@ func gpuDriverError(i int, logPath string) *errs.Error {
 	if m == nil {
 		return nil
 	}
-	var current, required, text string
-	switch {
-	case m[5] != "":
-		current, required = strings.TrimSuffix(m[3], ".0"), strings.TrimSuffix(m[5], ".0")
-		text = fmt.Sprintf("ModAVD 实例 %d 启动失败：%s 的显卡驱动过旧（当前 %s），需要更新到 %s 或以上", i, m[1], current, required)
-	case m[4] != "":
-		current, required = "Vulkan "+m[2], "Vulkan "+m[4]
-		text = fmt.Sprintf("ModAVD 实例 %d 启动失败：%s 的显卡驱动过旧（只支持 %s），需要更新到支持 %s 或以上的版本", i, m[1], current, required)
-	default:
+	vendor, raw := loggedDriver(m[1], m[3])
+	r := gpudriver.Refuse(vendor, m[1], raw)
+	if vendor == 0 {
 		return nil
 	}
+	reason := errs.GraphicsDriverTooOld
+	if r.Required == "" {
+		reason = errs.GraphicsCardTooOld
+	}
 	return errs.WithDetails(
-		errs.New(errs.LaunchFailed, text).WithAdvice(gpuDriverAdvice),
-		map[string]string{errs.Reason: errs.GraphicsDriverTooOld, errs.GraphicsCard: m[1],
-			errs.DriverCurrent: current, errs.DriverRequired: required})
+		errs.Newf(errs.LaunchFailed, "ModAVD 实例 %d 启动失败：%s", i, r.Message()).WithAdvice(r.Advice()),
+		map[string]string{errs.Reason: reason, errs.GraphicsCard: r.Card, errs.DriverCurrent: r.Current, errs.DriverRequired: r.Required})
+}
+
+// loggedDriver is the vendor of a card in the engine's log and its raw driver version: the engine puts the vendor
+// before the name, and writes the version NVIDIA's way for NVIDIA and as a Vulkan version for the others.
+func loggedDriver(card, version string) (vendor, raw uint32) {
+	var a, b, c uint32
+	if n, _ := fmt.Sscanf(version, "%d.%d.%d", &a, &b, &c); n != 3 {
+		return 0, 0
+	}
+	switch name := strings.ToLower(card); {
+	case strings.Contains(name, "nvidia"):
+		return gpudriver.NVIDIA, a<<22 | b<<14 | c<<6
+	case strings.Contains(name, "intel"):
+		return gpudriver.Intel, a<<22 | b<<12 | c
+	case strings.HasPrefix(name, "amd"):
+		return gpudriver.AMD, a<<22 | b<<12 | c
+	}
+	return 0, 0
 }
 
 // EmulatorExitedError is the error of a boot whose emulator.exe exited before qemu showed up (code: its exit code, or

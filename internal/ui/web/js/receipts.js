@@ -21,6 +21,7 @@ export const failedWord = (kind, made = true) => ({ start: T.st.fail, create: ma
 function knownCause({ details: d } = {}) {
   if (d?.reason === 'hypervisor_access_denied') return T.strip.denied;
   if (d?.reason === 'graphics_driver_too_old') return T.strip.driver(d.graphics_card, d.driver_current, d.driver_required);
+  if (d?.reason === 'graphics_card_too_old') return T.strip.card(d.graphics_card);
   return '';
 }
 

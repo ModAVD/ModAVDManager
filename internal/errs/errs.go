@@ -53,7 +53,7 @@ const (
 	BootDiagDir               = "boot_diag_dir"      // where a failed boot's guest state was saved (logs\<instance>-<time>-bootfail)
 	BridgeRecovery            = "bridge_recovery"    // an execution bridge backup remains available
 	InstallerOverlayBackupDir = "overlay_backup_dir" // where InstallerX offline recovery moved system overlays
-	Reason                    = "reason"             // busy: running, locked, starting, stopping, window_mismatch, port_in_use, port_other_root; start: HypervisorAccessDenied, GraphicsDriverTooOld; proxy_unavailable: proxy_auth
+	Reason                    = "reason"             // busy: running, locked, starting, stopping, window_mismatch, port_in_use, port_other_root; start: HypervisorAccessDenied, GraphicsDriverTooOld, GraphicsCardTooOld; proxy_unavailable: proxy_auth
 	Lock                      = "lock"               // the lock category when Reason is locked
 	InstanceStatus            = "instance_status"    // a lifecycle status, not_found, or unknown
 	QemuRunning               = "qemu_running"       // true, false, or unknown
@@ -64,9 +64,11 @@ const (
 )
 
 // GraphicsDriverTooOld is the Reason of a start (launch_failed) the engine refused over the graphics driver, with
-// GraphicsCard, DriverCurrent and DriverRequired ("526.47", or "Vulkan 1.3.215" where the engine asks for that).
+// GraphicsCard, DriverCurrent ("526.47", "" where only the engine's own number is known) and DriverRequired.
+// GraphicsCardTooOld is the same for a card none of whose drivers is new enough; DriverRequired is "".
 const (
 	GraphicsDriverTooOld = "graphics_driver_too_old"
+	GraphicsCardTooOld   = "graphics_card_too_old"
 	GraphicsCard         = "graphics_card"
 	DriverCurrent        = "driver_current"
 	DriverRequired       = "driver_required"
