@@ -794,7 +794,18 @@ func (c *Checker) DiskItemNow() CheckItem {
 	target := DiskExistingAncestor(c.Root.AvdHome())
 	drive := DiskDrive(target)
 	free, err := c.diskFree(target)
-	return DiskItem(drive, free, err)
+	it := DiskItem(drive, free, err)
+	// A storage record pins its instance to this bundle's absolute path.
+	// Even an offline disk must not prompt the user to move the bundle.
+	if it.OK != nil && !*it.OK {
+		for i := 0; i <= root.MaxIndex; i++ {
+			if root.ValidIndex(i) && fileOrDirExists(c.Root.StorageRecord(i)) {
+				it.Advice = fmt.Sprintf("请清理 %s 的空间后重试", drive)
+				break
+			}
+		}
+	}
+	return it
 }
 
 // ExternalDiskItem checks the selected existing directory itself. Unlike the

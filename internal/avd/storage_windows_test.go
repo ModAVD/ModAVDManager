@@ -3,10 +3,12 @@ package avd
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"modavd/internal/engine"
+	"modavd/internal/errs"
 	"modavd/internal/root"
 )
 
@@ -220,5 +222,134 @@ func TestExternalStorageRefusesUnsafeParent(t *testing.T) {
 	}
 	if _, err := os.Stat(r.StorageRecord(1)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("unexpected record")
+	}
+}
+
+func TestExternalStorageOtherBundle(t *testing.T) {
+	r := nextRoot(t)
+	other := nextRoot(t)
+	nested := filepath.Join(other.AvdHome(), "nested")
+	if err := os.MkdirAll(nested, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{other.Dir, other.AvdHome(), nested, other.SDK()} {
+		if _, err := r.StorageParent(p); err == nil {
+			t.Errorf("accepted another bundle: %s", p)
+		}
+	}
+	if _, err := Create(r, 1, storageOptions(r, other.AvdHome())); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("created inside another bundle: %v", err)
+	}
+	for _, name := range []string{root.MetadataFile, root.ManifestFile, "ModAVD.exe"} {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, name), nil)
+		if _, err := r.StorageParent(dir); err == nil {
+			t.Errorf("ignored bundle marker %s", name)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, root.SDKDir), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StorageParent(dir); err != nil {
+		t.Fatalf("an unrelated SDK alone is not a bundle: %v", err)
+	}
+}
+
+// A previously registered external instance can look like a partial local
+// one to the bundle whose avd directory was selected as the storage parent.
+func TestExternalStorageOwnerBlocksLocalDelete(t *testing.T) {
+	for _, kind := range []string{"file", "broken-link"} {
+		t.Run(kind, func(t *testing.T) {
+			r := nextRoot(t)
+			dir := r.DefaultInstanceDir(1)
+			keep := filepath.Join(dir, "userdata.img")
+			writeFile(t, keep, []byte("keep"))
+			marker := filepath.Join(dir, root.StorageOwner)
+			if kind == "file" {
+				writeFile(t, marker, []byte("foreign"))
+			} else if err := os.Symlink(filepath.Join(dir, "missing"), marker); err != nil {
+				t.Skipf("cannot create symlink: %v", err)
+			}
+			for range 2 {
+				if err := Delete(r, 1, r.RemoveStorage); errs.CodeOf(err) != errs.NotReady {
+					t.Fatalf("deleted a foreign directory: %v", err)
+				}
+				if _, err := os.Lstat(marker); err != nil || string(readFile(t, keep)) != "keep" {
+					t.Fatalf("changed foreign data: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestExternalStorageMovedRoot(t *testing.T) {
+	r := nextRoot(t)
+	in, err := Create(r, 1, storageOptions(r, t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(r.Dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	other, err := root.New(moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		_, err := Get(other, 1)
+		if errs.CodeOf(err) != errs.NotReady || errs.DetailsOf(err)[errs.Reason] != want {
+			t.Fatalf("access: %v (%v), want reason %q", err, errs.DetailsOf(err), want)
+		}
+		if err := Delete(other, 1, other.RemoveStorage); errs.CodeOf(err) != errs.NotReady || errs.DetailsOf(err)[errs.Reason] != want {
+			t.Fatalf("delete: %v (%v), want reason %q", err, errs.DetailsOf(err), want)
+		}
+		list, err := List(other)
+		if err != nil || len(list) != 1 || !list[0].StorageUnavailable || list[0].StorageRootMoved != (want == "storage_root_moved") {
+			t.Fatalf("list: %+v (%v), want reason %q", list, err, want)
+		}
+	}
+	check("storage_root_moved")
+	if err := os.Rename(in.Dir, in.Dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	if err := os.Rename(in.Dir+".away", in.Dir); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(in.Dir, root.StorageOwner)
+	owner := readFile(t, marker)
+	writeFile(t, marker, []byte("mismatch"))
+	check("")
+	writeFile(t, marker, owner)
+	if err := os.Rename(moved, r.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Get(r, 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExternalStorageRootJunction(t *testing.T) {
+	r := nextRoot(t)
+	if _, err := Create(r, 1, storageOptions(r, t.TempDir())); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "bundle")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, r.Dir).CombinedOutput(); err != nil {
+		t.Skipf("mklink /J: %v %s", err, out)
+	}
+	t.Cleanup(func() { os.Remove(link) })
+	alias, err := root.New(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Get(alias, 1); errs.DetailsOf(err)[errs.Reason] != "storage_root_moved" {
+		t.Fatalf("junction access: %v (%v)", err, errs.DetailsOf(err))
+	}
+	if _, err := Get(r, 1); err != nil {
+		t.Fatalf("lost original registration: %v", err)
 	}
 }

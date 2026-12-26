@@ -428,6 +428,7 @@ test('a copy: space on the source drive does not block a copy to another drive',
   await show(next(0, { engine_caps: { ...p.NEXT, storage_dir: true }, path: 'D:\\Games\\mas_0.avd',
     data_space: { host_bytes: 23 * GB, host_free_bytes: 3 * GB } }));
   await open('clone');
+  assert.match(copyForm().textContent, /Windows.*无法使用或编辑按键映射/);
   assert.equal(isOff(button('复制')), false, 'an empty destination uses the installation drive');
   const [name, storage] = all('input', copyForm());
   await type(name, '小号');

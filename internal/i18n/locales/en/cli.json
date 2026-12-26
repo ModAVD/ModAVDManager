@@ -1,4 +1,9 @@
 {
+  "外部存放位置不可用时，移除实例的本地登记（Windows）": "Remove the local registration of an unavailable external instance (Windows)",
+  "只移除整包中的登记，不删除外部目录或游戏数据。如果磁盘只是暂时断开，请先恢复原路径。移除后，恢复原路径也不会自动找回实例。": "Remove only the registration in this installation. The external folder and game data are preserved. If the drive is temporarily disconnected, try restoring the original path first. Once removed, the registration will not return automatically when the path is restored.",
+  "确认移除这台实例的本地登记": "Confirm removal of this instance’s local registration",
+  "要移除实例 %d 的本地登记，外部数据不会删除，确认请加 --yes": "Pass --yes to remove the local registration of instance %d and leave external data untouched",
+  "已移除实例 %d 的本地登记，未删除外部数据\n": "Removed the local registration of instance %d. External data was left untouched.\n",
   "未能生成操作结果": "Could not generate the operation result",
   "管理器在 %d 秒内未退出，新版没有换上": "The manager did not exit within %d seconds; the new version was not installed",
   "无法保存本次更新结果": "Could not save the result of this update",

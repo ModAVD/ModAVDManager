@@ -2,6 +2,7 @@ package emu
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -153,6 +154,109 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		m.Log.Infof("已删除 ModAVD 实例 %d", i)
 	}
 	return &DeleteResult{Index: i, Name: in.Name, Path: in.Dir}, nil
+}
+
+// ForgetStorage releases an unavailable external slot after user confirmation.
+// Unlike Delete it must never remove the instance directory or its marker.
+func (m *Manager) ForgetStorage(ctx context.Context, i int) error {
+	if err := requireWindows(); err != nil {
+		return err
+	}
+	if !root.ValidIndex(i) {
+		return errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
+	}
+	if err := ctxErr(ctx); err != nil {
+		return err
+	}
+	commit, err := m.Root.PrepareStorageForget(ctx, i)
+	if err != nil {
+		return err
+	}
+	busyError := func(reason string) *errs.Error {
+		return errs.WithDetail(errs.Newf(errs.Busy, "实例 %d 正在使用，暂不能移除登记", i), errs.Reason, reason)
+	}
+	forgotten := false
+	release := func(kind string, unlock func()) {
+		unlock()
+		// Windows does not permit unlinking an open lock. Retry only the
+		// fixed lock name here, never a new owner's progress or task state.
+		if forgotten {
+			m.removeInstanceFile(i, m.lockPath(i, kind))
+		}
+	}
+	// Keep the locks through cleanup so a new create cannot race it.
+	for _, kind := range []string{bridgeTaskLock, "start", "stop", "bridge", "create", "boot", "guest", "overlay", "window", "watch", "logcat", "proxy"} {
+		lock, ok, err := m.tryOperationLock(i, kind)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errs.WithDetail(busyError("locked"), errs.Lock, kind)
+		}
+		defer release(kind, lock.Unlock)
+	}
+	if instancearchive.StageOccupied(m.Root.DefaultInstanceDir(i)) {
+		return busyError("locked")
+	}
+	if err := m.Root.CheckPorts(); err != nil {
+		return err
+	}
+	_, running, err := m.qemuOf(i)
+	if err != nil {
+		return err
+	}
+	// A detached drive can no longer be matched by its runtime path.
+	// Also refuse a live recorded process or any occupied instance port.
+	if rec, ok := m.readBootRecord(i); ok && rec.QemuCreated != 0 {
+		running = running || (host.Process{PID: rec.QemuPID, Created: rec.QemuCreated}).Alive()
+	}
+	if running {
+		return busyError("running")
+	}
+	port := m.Root.Ports().Console(i)
+	busy, err := host.BusyPorts([]int{port, port + 1, port + 2})
+	if err != nil {
+		return errs.Wrap(errs.Internal, err, fmt.Sprintf("无法检查实例 %d 的连接端口是否可用", i)).WithOutput(err.Error())
+	}
+	if len(busy) > 0 {
+		return busyError("port_in_use")
+	}
+	// Diagnostic retirement waits for crash-copy itself. Never hold it here.
+	if err := m.prepareDiagnosticDelete(ctx, i); err != nil {
+		return err
+	}
+	crash, ok, err := m.tryOperationLock(i, "crash-copy")
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errs.WithDetail(busyError("locked"), errs.Lock, "crash-copy")
+	}
+	defer release("crash-copy", crash.Unlock)
+	config, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		return err
+	}
+	defer release("config", config.Unlock)
+	if err := ctxErr(ctx); err != nil {
+		return err
+	}
+	cleanup := func() error {
+		if err := appicons.Remove(m.Root, i); err != nil {
+			return err
+		}
+		return pagestate.Forget(m.Root.Dir, i)
+	}
+	if err := commit(cleanup); err != nil {
+		if errs.CodeOf(err) != errs.Internal {
+			return err
+		}
+		return errs.Wrap(errs.Internal, err, fmt.Sprintf("未能移除实例 %d 的登记，请关闭占用登记文件的程序后重试", i)).WithOutput(err.Error())
+	}
+	m.clearBridgeBoot(i)
+	m.removeLockFiles(i)
+	forgotten = true
+	return nil
 }
 
 // Retire diagnostic history before removing its metadata. Otherwise up to 4 GiB immediately joins the ordinary

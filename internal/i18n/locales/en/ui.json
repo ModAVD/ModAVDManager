@@ -1,4 +1,6 @@
 {
+  "仅移除实例 %d 的登记需要单独确认": "Confirm separately to remove only the registration of instance %d",
+  "移除登记": "Remove registration",
   "无法显示托盘图标，老板键未启用；关闭窗口将退出管理器": "Could not show the tray icon. The boss key is disabled and closing the window will exit the manager",
   "未能切换管理器窗口": "Could not switch the manager window",
   "无法打开管理器窗口": "Could not open the manager window",

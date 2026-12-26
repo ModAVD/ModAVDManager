@@ -367,6 +367,14 @@ func init() {
 			run:   runDelete, human: humanDelete, exit: exitBatch,
 		},
 		{
+			name: "forget-storage", args: "<i> --yes", summary: "外部存放位置不可用时，移除实例的本地登记（Windows）",
+			details:  "只移除整包中的登记，不删除外部目录或游戏数据。如果磁盘只是暂时断开，请先恢复原路径。移除后，恢复原路径也不会自动找回实例。",
+			flags:    []flagSpec{{"yes", kindBool, "", "确认移除这台实例的本地登记"}},
+			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
+			final: true,
+			run:   runForgetStorage, human: humanOf(formatForgetStorage),
+		},
+		{
 			name: "clone", args: cloneArgs, summary: "把一台已关机的实例复制成一台新实例（连同游戏、登录状态和设置）",
 			details: "新实例用最大编号之后的第一个空编号（后面没有了才用前面的空位；所以有自己的端口和 adb 序列号），其余设置照源实例：内存、核数、帧率、分辨率、声音、语言、时区、数据盘方式等；" +
 				"--title 给新实例起名，不给就叫它的实例名。数据盘整份复制，两台互不影响，所以要和源实例差不多大的可用空间；不够就报错（precheck_failed），什么都不复制。" +
@@ -1237,6 +1245,28 @@ func runDelete(c *cmdCtx) (any, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+type ForgetStorageResult struct {
+	Index int `json:"index"`
+}
+
+func runForgetStorage(c *cmdCtx) (any, error) {
+	i, err := parseIndex(c.inv.pos[0])
+	if err != nil {
+		return nil, err
+	}
+	if !c.inv.boolOpt("yes") {
+		return nil, errs.Newf(errs.Usage, "要移除实例 %d 的本地登记，外部数据不会删除，确认请加 --yes", i)
+	}
+	m, err := c.mgr()
+	if err != nil {
+		return nil, err
+	}
+	if err := m.ForgetStorage(c.ctx, i); err != nil {
+		return nil, err
+	}
+	return &ForgetStorageResult{Index: i}, nil
 }
 
 func runClone(c *cmdCtx) (any, error) {

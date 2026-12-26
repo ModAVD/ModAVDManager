@@ -216,6 +216,7 @@ FetchResult.downloads [string]
 FetchResult.license string
 FetchResult.license_source string
 FetchResult.root string
+ForgetStorageResult.index number
 GameImportResult.apk_bytes number
 GameImportResult.apk_hash? string
 GameImportResult.error? string
@@ -413,6 +414,7 @@ InstanceInfo.status = offline
 InstanceInfo.status = online
 InstanceInfo.status = starting
 InstanceInfo.status string
+InstanceInfo.storage_root_moved? bool
 InstanceInfo.storage_unavailable? bool
 InstanceInfo.title string
 InstanceInfo.translator.actual string

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"modavd/internal/emu"
 	"modavd/internal/engine"
@@ -262,6 +263,71 @@ func TestCreateUpdateDelete(t *testing.T) {
 		t.Fatalf("delete result %+v", del)
 	}
 	expectError(t, h.do("DELETE", "/api/instances/2?confirm=1", nil), 404, errs.NotFound)
+}
+
+func TestForgetStorage(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.mu.Lock()
+	in := h.f.instances[3]
+	in.StorageUnavailable, in.StorageRootMoved = true, true
+	h.f.instances[3] = in
+	h.f.mu.Unlock()
+
+	const path = "/api/instances/3/forget-storage"
+	const confirmed = `{"confirm_forget_storage":true}`
+	for _, body := range []string{"", `{}`, `{"confirm":true}`, `{"confirm_forget_storage":false}`} {
+		expectError(t, h.do("POST", path+"?confirm=1", body), 400, errs.Usage)
+	}
+	expectError(t, h.do("POST", path, `{"confirm_forget_storage":"true"}`), 400, errs.InvalidArgument)
+	expectError(t, h.do("POST", path, `{"confirm_forget_storage":true,"delete":true}`), 400, errs.Usage)
+	expectError(t, h.do("DELETE", "/api/instances/3", confirmed), 400, errs.Usage)
+	expectError(t, h.do("POST", "/api/instances/5/forget-storage", confirmed), 400, errs.InvalidArgument)
+
+	release, err := h.s.beginInstanceAction(kindDelete, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectError(t, h.do("POST", path, confirmed), 409, errs.Busy)
+	release()
+
+	release, err = h.s.beginInstanceAction(kindForgetStorage, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectError(t, h.do("DELETE", "/api/instances/3?confirm=1", nil), 409, errs.Busy)
+	release()
+
+	var list instanceList
+	expect(t, h.do("GET", "/api/instances", nil), 200, &list)
+	if len(list.Instances) != 2 || !list.Instances[0].StorageUnavailable || !list.Instances[0].StorageRootMoved {
+		t.Fatalf("list before forgetting: %+v", list.Instances)
+	}
+	h.s.shots.mu.Lock()
+	h.s.shots.entry(3)
+	h.s.shots.mu.Unlock()
+
+	var result forgetStorageResult
+	expect(t, h.do("POST", path, confirmed), 200, &result)
+	if result.Index != 3 {
+		t.Fatalf("forget result %+v", result)
+	}
+	if _, ok := h.s.hub.cachedInstance(3, time.Minute); ok {
+		t.Error("forgotten instance still in list cache")
+	}
+	h.s.shots.mu.Lock()
+	shot := h.s.shots.by[3]
+	h.s.shots.mu.Unlock()
+	if shot != nil {
+		t.Error("forgotten instance still in screenshot cache")
+	}
+	expectError(t, h.do("GET", "/api/instances/3", nil), 404, errs.NotFound)
+	expectError(t, h.do("POST", "/api/instances/4/forget-storage", confirmed), 422, errs.NotReady)
+	expect(t, h.do("GET", "/api/instances/4", nil), 200, nil)
+	h.f.mu.Lock()
+	defer h.f.mu.Unlock()
+	if len(h.f.deleted) != 0 || len(h.f.forgotten) != 2 || h.f.forgotten[0] != 3 || h.f.forgotten[1] != 4 {
+		t.Fatalf("delete calls %v, forget calls %v", h.f.deleted, h.f.forgotten)
+	}
 }
 
 // TestCloneUnsupported: a clone the engine refuses (the new engine's first

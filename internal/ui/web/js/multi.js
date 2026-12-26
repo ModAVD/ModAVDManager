@@ -195,7 +195,8 @@ export function updateMulti() {
   attr(el.batch, 'aria-controls', 'pane');
   el.batch.classList.toggle('is-dotted', changes > 0 && !open);
   if (!changes && !isSavingAll()) then = null; // they were saved in the panel
-  el.del.title = !picked.size || can.length ? T.act.del : kinds(can).live ? T.multi.delOn : T.multi.delBusy;
+  const skipped = !picked.size || can.length ? null : kinds(can);
+  el.del.title = !skipped ? T.act.del : skipped.unavailable || (skipped.live ? T.multi.delOn : T.multi.delBusy);
   el.bar.hidden = !!(ask || then);
   el.unsaved.hidden = !then || !!ask;
   if (then) {
@@ -205,12 +206,12 @@ export function updateMulti() {
   }
   el.ask.hidden = !ask;
   if (!ask || deleting) return;
-  const { live, busy } = kinds(ask);
+  const { live, busy, unavailable } = kinds(ask);
   // long names are cut, not the sentence: how many there are has to be seen
   const room = ask.length === 2 ? 8 : 14;
   setText(el.title, T.multi.askOf(ask.map(nameOf).map((x) => ([...x].length > room ? [...x].slice(0, room - 1).join('') + '…' : x))));
   el.title.title = ask.map(nameOf).join('\n');
-  setText(el.note, live && busy ? T.multi.askBoth(live + busy) : live ? T.multi.askLive(live) : busy ? T.multi.askBusy(busy) : T.multi.ask);
+  setText(el.note, unavailable || (live && busy) ? T.multi.askBoth(live + busy) : live ? T.multi.askLive(live) : busy ? T.multi.askBusy(busy) : T.multi.ask);
 }
 
 const nameOf = (i) => label(instance(i) || { index: i });
@@ -219,15 +220,14 @@ const nameOf = (i) => label(instance(i) || { index: i });
 // offer.
 const looks = () => allCards().filter((c) => picked.has(c.i) && c.inst).map((c) => ({ i: c.i, c, inst: c.inst, ...describe(c) }));
 const rests = ({ s }) => ['off', 'warn', 'bad'].includes(s.st);
-const free = (x) => rests(x) && !x.inst.running;
+const free = (x) => rests(x) && !x.inst.running && !x.inst.storage_unavailable;
 const deletable = () => looks().filter(free).map((x) => x.i);
 
-// why the others are not deleted: they are not shut down, or something else is being done to them. One that has shut down since
-// the question was asked stays with those: it was said that it is skipped.
+// An unavailable folder has its own action. Others may be running or busy. Keep skipping anyone we said we would skip.
 function kinds(chosen) {
   const others = looks().filter((x) => !chosen.includes(x.i));
   const live = others.filter((x) => free(x) || (x.v.key !== 'creating' && (x.inst.running || ['starting', 'stopping'].includes(x.v.key)))).length;
-  return { live, busy: others.length - live };
+  return { live, busy: others.length - live, unavailable: others.find((x) => x.inst.storage_unavailable)?.s.word };
 }
 
 // Every start is its own request, all at once: the server has a job and locks for each instance and none for all of them.

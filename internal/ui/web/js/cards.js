@@ -15,7 +15,7 @@ import { stepsBar } from './steps.js';
 import * as A from './actions.js';
 import * as ui from './ui.js';
 import { bootGate, bootGateFetch, bootGateHint, openBootGate } from './bootgate.js';
-import { openDelete } from './delete.js';
+import * as deletion from './delete.js';
 import { markOf } from './proxy.js';
 import { zoomed, zoomIn, zoomOut, initZoom, dress, undress, dropStill, refresh, ratioOf } from './zoom.js';
 import * as panels from './panels.js';
@@ -231,7 +231,8 @@ function run(c, act) {
     // the root cannot start it: 组件 at what is missing, instead of a job that fails
     case 'gate': return openBootGate(inst);
     case 'folder': return A.openFolder('instance', i);
-    case 'delete': return openDelete(i);
+    case 'delete': return deletion.openDelete(i);
+    case 'forget-storage': return deletion.openForgetStorage(i);
     case 'log': return A.exportLogs(i);
     case 'view': return desktop ? desktop.openViewer(i) : zoomIn(i);
     case 'swap': return zoomIn(i);

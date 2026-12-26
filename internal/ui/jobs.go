@@ -35,6 +35,8 @@ const (
 	kindLaunch     = "launch"
 	rootJobIndex   = -1
 
+	kindForgetStorage = "forget-storage"
+
 	kindInstanceExport = "export-instance"
 	kindInstanceImport = "import-instance"
 
@@ -89,6 +91,8 @@ func kindLabel(kind string) string {
 		return "修改设置"
 	case kindDelete:
 		return "删除"
+	case kindForgetStorage:
+		return "移除登记"
 	case kindClone:
 		return "复制实例"
 	case kindInstanceExport:
@@ -291,13 +295,18 @@ func (s *server) checkFree(kind string, i int) error {
 	return s.admissionError(kind, i)
 }
 
+// Both operations can free the index. Keep jobs out until the list and screenshots have been invalidated.
+func removesInstance(kind string) bool {
+	return kind == kindDelete || kind == kindForgetStorage
+}
+
 // admissionError is called with jobs.mu held, for both preflight and admission.
 func (s *server) admissionError(kind string, i int) error {
 	if err := s.updateAdmissionError(i); err != nil {
 		return err
 	}
 	for a := range s.jobs.actions {
-		if a.kind == kindDelete && a.index == i {
+		if removesInstance(a.kind) && a.index == i {
 			return errs.Newf(errs.Busy, "实例 %d 正在%s，等它做完再试", i, kindLabel(a.kind))
 		}
 	}
@@ -338,7 +347,7 @@ func (s *server) beginInstanceAction(kind string, i int) (func(), error) {
 	s.jobs.mu.Lock()
 	defer s.jobs.mu.Unlock()
 	err := s.updateAdmissionError(i)
-	if kind == kindDelete {
+	if removesInstance(kind) {
 		err = s.admissionError(kind, i)
 	}
 	if err != nil {

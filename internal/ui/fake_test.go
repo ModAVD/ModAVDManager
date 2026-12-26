@@ -50,6 +50,7 @@ type fake struct {
 	spaceErr   func() error  // CreateSpaceError's answer when set
 	updated    []emu.UpdateRequest
 	deleted    []int
+	forgotten  []int
 	starts     []emu.StartOptions
 	launches   []string      // "3 com.example.app/.Main" of each LaunchApp
 	launchGate chan struct{} // LaunchApp waits here when set
@@ -415,6 +416,17 @@ func (b fakeBackend) Delete(ctx context.Context, i int) (*emu.DeleteResult, erro
 		_ = pagestate.Forget(b.f.rootDir, i) // as emu.Manager.Delete does (TestAppListFollowsCloneAndDelete)
 	}
 	return &emu.DeleteResult{Index: i, Name: root.AvdName(i)}, nil
+}
+
+func (b fakeBackend) ForgetStorage(ctx context.Context, i int) error {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	b.f.forgotten = append(b.f.forgotten, i)
+	if !b.f.instances[i].StorageUnavailable {
+		return errs.New(errs.NotReady, "存放位置仍可用")
+	}
+	delete(b.f.instances, i)
+	return nil
 }
 
 // Clone copies a fake instance to the next free index (FreeIndex); the copy has the request's title.

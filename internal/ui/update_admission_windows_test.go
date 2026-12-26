@@ -84,6 +84,7 @@ func TestUpdateExclusiveIncludesSynchronousMutations(t *testing.T) {
 		{"POST", "/api/instances", `{"index":6}`},
 		{"PATCH", "/api/instances/4", `{"title":"test"}`},
 		{"DELETE", "/api/instances/4?confirm=1", ``},
+		{"POST", "/api/instances/4/forget-storage", `{"confirm_forget_storage":true}`},
 	} {
 		expectError(t, h.do(req.method, req.path, req.body), http.StatusConflict, errs.Busy)
 	}

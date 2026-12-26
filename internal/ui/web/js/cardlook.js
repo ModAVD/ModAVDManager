@@ -46,6 +46,7 @@ export function viewState(inst) {
 
 // An instance that is being made, or whose creation was not finished, has nothing to set yet.
 export const hasSettings = (inst) => !inst.storage_unavailable && !['creating', 'createfail'].includes(viewState(inst).key);
+export const canForgetStorage = (inst, v = viewState(inst)) => inst.storage_unavailable && !v.kind && !v.held && !inst.busy && !inst.running;
 
 // Jobs that have the instance to themselves: it cannot be started or shut down meanwhile. The ones that can be
 // canceled half way give it back.
@@ -162,9 +163,11 @@ export function look(inst, v, { gate = null, shot = '', now = Date.now() } = {})
   };
 
   if (inst.storage_unavailable) {
-    const why = T.storage.check;
-    return { st: 'warn', word: T.storage.off, sun: 'alert', note: { text: T.storage.off, more: '' }, screenWhy: why,
-      power: { act: '', text: T.act.boot, icon: 'power', off: true, why }, show: { ...noView, why } };
+    const why = inst.storage_root_moved ? T.storage.original : T.storage.check;
+    return { st: 'warn', word: inst.storage_root_moved ? T.storage.moved : T.storage.off, sub: why, sun: 'alert',
+      note: { text: why, more: '' }, screenWhy: why,
+      power: { act: 'forget-storage', text: T.storage.forget, icon: 'minus', off: !canForgetStorage(inst, v), why },
+      show: { ...noView, why } };
   }
   if (v.held) {
     return { st: 'stop', word: T.st.grace, sun: 'power', progress: { ...progressOf(''), text: T.st.grace, roam: false, drain: true, fills: [1], grows: [1] },

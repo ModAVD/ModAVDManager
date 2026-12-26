@@ -30,9 +30,10 @@ export function section(title, ...rows) {
 export function storageField(onInput) {
   const id = newId();
   const note = h('p', { class: 'tip', id: newId(), text: T.storage.tip });
-  const input = h('input', { class: 'input', id, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': note.id,
+  const keys = h('p', { class: 'tip', id: newId(), text: T.storage.keys });
+  const input = h('input', { class: 'input', id, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': note.id + ' ' + keys.id,
     placeholder: T.storage.placeholder, oninput: () => onInput(input.value) });
-  const el = section('', h('label', { class: 'field-name', for: id, text: T.storage.name }), input, note);
+  const el = section('', h('label', { class: 'field-name', for: id, text: T.storage.name }), input, note, keys);
   return { el, input };
 }
 

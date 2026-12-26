@@ -28,13 +28,19 @@ Available ranges depend on the engine (see [CLI: Engine resource limits](cli.md#
 
 ## Instance storage location
 
-When creating or cloning a Windows Next instance, enter the absolute path of an existing folder outside the bundle under **Instance storage location**, or pass `--storage-dir DIR` to `create` or `clone`. Use a regular folder on a fixed local drive, with no symbolic links or junctions in the path. Prefer ASCII paths because some versions of the disk tool cannot open paths containing Chinese characters. Leave it blank to keep using the bundle’s `avd` folder. A batch shares one parent folder. Each instance gets a new `mas_<index>.avd` subfolder and existing folders are never overwritten.
+When creating or cloning a Windows Next instance, enter the absolute path of an existing folder outside the bundle under **Instance storage location**, or pass `--storage-dir DIR` to `create` or `clone`. Use a regular folder on a fixed local drive outside all ModAVD installations. The path must be free of symbolic links and junctions. Prefer ASCII paths because some versions of the disk tool cannot open paths containing Chinese characters. Leave it blank to keep using the bundle’s `avd` folder. A batch shares one parent folder. Each instance gets a new `mas_<index>.avd` subfolder and existing folders are never overwritten.
+
+**The current Windows emulator window cannot use or edit key mappings for external instances.** Keep the default location if you need key mapping.
 
 The system check shows free space on the bundle’s default drive. If low space on that drive is the only blocker, you can still create or start an instance on another drive. The external drive must have at least 8 GiB available. Creation and startup also stop if ModAVD cannot check its free space.
 
 For instances with automatic disk growth, the manager shows one low-space warning per drive. Dismissing a warning on one drive leaves warnings for other drives visible.
 
-The program, system image and instance registration stay in the bundle. Keep the original paths of the bundle, instance and registration files. If the folder is unavailable or ownership cannot be verified, the index stays reserved. Restore the original path and try again. Deleting an instance removes its own data folder, so back it up first. If an open file interrupted a previous deletion, close the program holding it and retry `modavd delete <index> --yes`.
+The program, system image and instance registration stay in the bundle. Keep the original paths of the bundle, instance and registration files. If a drive is temporarily disconnected, the index stays reserved. Reconnect it with the original drive letter. If you moved the bundle or opened it through a junction, open ModAVD at its original path.
+
+If the drive failed or was reformatted and you no longer need the instance, select **Remove registration** on the unavailable instance and confirm, or run `modavd forget-storage <index> --yes`. This releases the index and leaves the external folder and its data untouched. **Reconnecting the drive later will not restore the registration.** The manager refuses the operation if the registration is damaged or the instance is in use.
+
+Deleting an instance removes its own data folder, so back it up first. If an open file interrupted a previous deletion, close the program holding it and retry `modavd delete <index> --yes`.
 
 To move data to another drive, shut down the source and clone it to the new location. Check the copy before deciding whether to keep the original. The copy has a new index but shares device identifiers and login sessions with the source. Export omits the host storage path. Import creates a new instance in the bundle’s `avd` folder.
 

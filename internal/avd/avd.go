@@ -339,6 +339,7 @@ func writeFileSync(path string, data []byte) error {
 // Instance is one mas_<i> found on disk.
 type Instance struct {
 	StorageUnavailable bool
+	StorageRootMoved   bool
 	Index              int
 	Name               string // mas_<i>
 	Title              string // avd.ini.displayname, or Name
@@ -616,7 +617,8 @@ func List(r *root.Root) ([]*Instance, error) {
 		dir, storageErr := r.ResolveInstanceDir(i)
 		if storageErr != nil {
 			name := root.AvdName(i)
-			found[i] = &Instance{Index: i, Name: name, Title: name, Dir: r.InstanceDir(i), Engine: engine.Next, Config: NewIni(), StorageUnavailable: true}
+			found[i] = &Instance{Index: i, Name: name, Title: name, Dir: r.InstanceDir(i), Engine: engine.Next, Config: NewIni(),
+				StorageUnavailable: true, StorageRootMoved: errs.DetailsOf(storageErr)[errs.Reason] == "storage_root_moved"}
 			continue
 		}
 		cfgPath := filepath.Join(dir, "config.ini")
@@ -1987,12 +1989,22 @@ func Delete(r *root.Root, i int, removeStorage func(int, string) error) error {
 	return err
 }
 
+var errStorageOwner = errors.New("external instance ownership marker present")
+
 // RemoveTree deletes dir and what is in it. Windows does not delete a file that somebody has open, and one of an instance may
 // be open for a moment: the list of instances is read all the time, and virus scanners look at what has just changed. So it is
 // tried again for a good second before that is an error; what is gone by then stays gone.
 func RemoveTree(dir string) error {
 	for wait := 20 * time.Millisecond; ; wait *= 2 {
-		err := os.RemoveAll(dir)
+		// A different bundle may own this directory. Recheck on every retry,
+		// including broken links, and never treat a failed lookup as absence.
+		_, err := os.Lstat(filepath.Join(dir, root.StorageOwner))
+		if err == nil {
+			return errStorageOwner
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			err = os.RemoveAll(dir)
+		}
 		if err == nil || wait > 700*time.Millisecond {
 			return err
 		}
@@ -2024,6 +2036,9 @@ func deleteInstanceFiles(r *root.Root, i int, removeStorage func(int, string) er
 					WithAdvice("请先核对链接实际指向的文件夹")
 			}
 			if err := RemoveTree(dir); err != nil {
+				if errors.Is(err, errStorageOwner) {
+					return errs.Newf(errs.NotReady, "实例 %d 的默认目录中有外部实例归属标记，无法删除", i)
+				}
 				return errs.Wrap(errs.Internal, err, "无法删除实例的数据文件夹").WithOutput(fmt.Sprintf("删除 %s 失败：%v", dir, err)).
 					WithAdvice("可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试")
 			}

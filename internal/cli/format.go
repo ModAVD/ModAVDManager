@@ -616,6 +616,10 @@ func formatDelete(w io.Writer, r *emu.DeleteResult) {
 	fmt.Fprintf(w, "已删除实例 %d（%s），连同数据目录 %s\n", r.Index, r.Name, r.Path)
 }
 
+func formatForgetStorage(w io.Writer, r *ForgetStorageResult) {
+	fmt.Fprintf(w, "已移除实例 %d 的本地登记，未删除外部数据\n", r.Index)
+}
+
 func formatClone(w io.Writer, r *emu.CloneResult) {
 	in := r.Instance
 	fmt.Fprintf(w, "已把实例 %d 复制成%s，复制了 %.1f GB\n", r.Source, instLabel(in.Index, in.Name, in.Title), float64(r.CopiedBytes)/(1<<30))

@@ -280,10 +280,47 @@ func (s *server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	s.dropInstanceCaches(i)
+	writeJSON(w, http.StatusOK, res)
+}
+
+type forgetStorageResult struct {
+	Index int `json:"index"`
+}
+
+func (s *server) handleForgetStorage(w http.ResponseWriter, r *http.Request) {
+	i, ok := pathIndex(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Confirm bool `json:"confirm_forget_storage"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if !body.Confirm {
+		writeError(w, errs.Newf(errs.Usage, "仅移除实例 %d 的登记需要单独确认", i))
+		return
+	}
+	release, err := s.beginInstanceAction(kindForgetStorage, i)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer release()
+	if err := s.mgr.ForgetStorage(detached(r), i); err != nil {
+		writeError(w, err)
+		return
+	}
+	s.dropInstanceCaches(i)
+	writeJSON(w, http.StatusOK, forgetStorageResult{Index: i})
+}
+
+func (s *server) dropInstanceCaches(i int) {
 	s.shots.forget(i)
 	s.hub.dropCached()
 	s.hub.requestRefresh()
-	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *server) handleArrangeWindows(w http.ResponseWriter, r *http.Request) {

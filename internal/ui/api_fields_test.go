@@ -39,6 +39,7 @@ var apiTypes = []struct {
 	{"InstanceList", instanceList{}},
 	{"UpdateResult", emu.UpdateResult{}},
 	{"DeleteResult", emu.DeleteResult{}},
+	{"ForgetStorageResult", forgetStorageResult{}},
 	{"CloneResult", emu.CloneResult{}},
 	{"StartResult", emu.StartResult{}},
 	{"StopResult", emu.StopResult{}},

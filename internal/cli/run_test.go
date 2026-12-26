@@ -49,6 +49,7 @@ type fakeManager struct {
 	create  func(req emu.CreateRequest) (*emu.InstanceInfo, error)
 	update  func(i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
 	del     func(i int) (*emu.DeleteResult, error)
+	forget  error
 	// reclaim overrides DiskReclaim's answer when set.
 	reclaim *emu.DiskReclaimResult
 	// importGames overrides the import (a canceled one returns its partial results with the error).
@@ -179,6 +180,11 @@ func (f *fakeManager) Delete(ctx context.Context, i int) (*emu.DeleteResult, err
 		return f.del(i)
 	}
 	return &emu.DeleteResult{Index: i, Name: root.AvdName(i), Path: `D:\r\avd\` + root.AvdName(i) + ".avd"}, nil
+}
+
+func (f *fakeManager) ForgetStorage(ctx context.Context, i int) error {
+	f.record("forget-storage " + itoa(i))
+	return f.forget
 }
 
 func (f *fakeManager) Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error) {
@@ -571,6 +577,12 @@ func TestExitCodes(t *testing.T) {
 func TestUsageErrorsBeforeRoot(t *testing.T) {
 	tests := [][]string{
 		{"delete", "3"},
+		{"forget-storage", "3"},
+		{"forget-storage", "3", "--yes=false"},
+		{"forget-storage", "--yes"},
+		{"forget-storage", "3", "4", "--yes"},
+		{"forget-storage", "5", "--yes"},
+		{"forget-storage", "abc", "--yes"},
 		{"set", "3"},
 		{"start", "abc"},
 		{"start", "3", "--timeout", "0"},
@@ -607,6 +619,45 @@ func TestDeleteNeedsYes(t *testing.T) {
 	}
 	if got := h.fake.callList(); len(got) != 1 || got[0] != "delete 3" {
 		t.Errorf("calls = %q", got)
+	}
+}
+
+func TestForgetStorage(t *testing.T) {
+	h := newHarness()
+	help := h.run(t, nil, "help", "forget-storage")
+	if help.code != 0 || !strings.Contains(help.stdout, "不删除外部目录或游戏数据") || strings.Contains(help.stdout, "连同游戏数据") {
+		t.Errorf("unexpected help: %s", help.stdout)
+	}
+	r := h.run(t, nil, "forget-storage", "mas_3")
+	if r.code != 2 || !strings.Contains(r.stderr, "实例 3 的本地登记") || !strings.Contains(r.stderr, "--yes") {
+		t.Errorf("missing confirmation: exit %d stderr %q", r.code, r.stderr)
+	}
+	r = h.run(t, nil, "forget-storage", "mas_3", "--yes")
+	if r.code != 0 || !strings.Contains(r.stdout, "已移除实例 3 的本地登记，未删除外部数据") {
+		t.Errorf("exit %d stdout %q", r.code, r.stdout)
+	}
+	if calls := h.fake.callList(); len(calls) != 1 || calls[0] != "forget-storage 3" {
+		t.Errorf("calls = %q", calls)
+	}
+}
+
+func TestForgetStorageJSON(t *testing.T) {
+	h := newHarness()
+	r := h.run(t, nil, "forget-storage", "0", "--yes", "--json")
+	m := envelope(t, r.stdout)
+	data, ok := m["data"].(map[string]any)
+	if r.code != 0 || m["ok"] != true || !ok || len(data) != 1 || data["index"] != float64(0) {
+		t.Errorf("exit %d stdout %s", r.code, r.stdout)
+	}
+	h.fake.forget = errs.New(errs.NotReady, "未移除实例 2")
+	r = h.run(t, nil, "forget-storage", "2", "--yes", "--json")
+	m = envelope(t, r.stdout)
+	e, _ := m["error"].(map[string]any)
+	if r.code != 4 || m["ok"] != false || m["data"] != nil || e["code"] != errs.NotReady {
+		t.Errorf("exit %d stdout %s", r.code, r.stdout)
+	}
+	if calls := h.fake.callList(); strings.Join(calls, ",") != "forget-storage 0,forget-storage 2" {
+		t.Errorf("calls = %q", calls)
 	}
 }
 
@@ -872,7 +923,7 @@ func TestCanceledQueryNeverOK(t *testing.T) {
 func TestCanceledFinalCommandKeepsResult(t *testing.T) {
 	withFakeMemory(t)
 	finals := [][]string{{"stop", "3"}, {"stop", "--all"}, {"create"}, {"set", "3", "--cpu", "4"}, {"delete", "3", "--yes"},
-		{"start", "3"}, {"window", "3", "show"}, {"install", "3", "x.apk"}, {"version"}, {"help"}}
+		{"forget-storage", "3", "--yes"}, {"start", "3"}, {"window", "3", "show"}, {"install", "3", "x.apk"}, {"version"}, {"help"}}
 	for _, args := range finals {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()

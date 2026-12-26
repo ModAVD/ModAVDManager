@@ -268,6 +268,16 @@ export const stopSoon = (i) => run(i, 'stop', { grace: true });
 // 删除: it is gone from the page at once
 export async function remove(i) {
   await api.del(`/api/instances/${i}?confirm=1`);
+  dropCard(i);
+}
+
+export async function forgetStorage(i) {
+  await api.post(`/api/instances/${i}/forget-storage`, { confirm_forget_storage: true });
+  dropCard(i);
+  await loadInstances();
+}
+
+function dropCard(i) {
   forget(i);
   S.list.instances = S.list.instances.filter((x) => x.index !== i);
   update();

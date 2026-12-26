@@ -1,4 +1,7 @@
 {
+  "已取消": "Canceled",
+  "实例 %d 的整包路径已改变，请从原路径打开 ModAVD": "The installation path for instance %d has changed. Open ModAVD at its original path",
+  "只能移除已登记且存放位置不可用的外部实例，未移除实例 %d": "Only a registered external instance with unavailable storage can be unregistered. Instance %d is still registered",
   "选中的 ModAVD 安装文件夹不存在": "The selected ModAVD installation folder does not exist",
   "请重新选择安装文件夹": "Select the installation folder again",
   "ModAVD 安装文件夹的路径无效": "The ModAVD installation folder path is invalid",

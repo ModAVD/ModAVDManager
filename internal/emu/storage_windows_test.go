@@ -5,17 +5,211 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 
 	"modavd/internal/avd"
+	"modavd/internal/diagnostics"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/host"
 	"modavd/internal/logx"
+	"modavd/internal/pagestate"
 	"modavd/internal/root"
 )
+
+func forgetFixture(t *testing.T) (*Manager, int, int, string) {
+	t.Helper()
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	m, _, src, _, _ := nextCloneSetup(t)
+	copy, err := m.Clone(t.Context(), src, CloneRequest{StorageDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m, src, copy.Instance.Index, copy.Instance.Path
+}
+
+func TestForgetStorageGuards(t *testing.T) {
+	m, src, i, dir := forgetFixture(t)
+	ctx := t.Context()
+	for _, index := range []int{src, i, root.ReservedIndex, -1, root.MaxIndex + 1} {
+		if err := m.ForgetStorage(ctx, index); err == nil {
+			t.Fatalf("accepted slot %d", index)
+		}
+	}
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := m.ForgetStorage(canceled, i); errs.CodeOf(err) != errs.Canceled {
+		t.Fatalf("cancellation: %v", err)
+	}
+	for _, kind := range []string{"disk", "create", "start", "stop", "guest", bridgeTaskLock} {
+		lock, ok, err := host.TryLock(m.lockPath(i, kind))
+		if err != nil || !ok {
+			t.Fatal(err)
+		}
+		err = m.ForgetStorage(ctx, i)
+		lock.Unlock()
+		if errs.CodeOf(err) != errs.Busy {
+			t.Fatalf("lock %s: %v", kind, err)
+		}
+	}
+	saved := qemuScan
+	qemuScan = func([]int) map[int]host.Process { return map[int]host.Process{i: {PID: 42}} }
+	err := m.ForgetStorage(ctx, i)
+	qemuScan = saved
+	if errs.CodeOf(err) != errs.Busy {
+		t.Fatalf("running instance: %v", err)
+	}
+	local := m.Root.DefaultInstanceDir(i)
+	writeTestFile(t, filepath.Join(local, "data"), "keep")
+	if err := m.ForgetStorage(ctx, i); err == nil {
+		t.Fatal("accepted conflicting local directory")
+	}
+	if err := os.Rename(local, local+".away"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{avd.IniPath(m.Root, i), m.Root.StorageRecord(i), m.Root.MetadataPath()} {
+		if err := os.Rename(path, path+".away"); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.ForgetStorage(ctx, i); err == nil {
+			t.Fatalf("missing %s", path)
+		}
+		writeTestFile(t, path, "invalid")
+		if err := m.ForgetStorage(ctx, i); err == nil {
+			t.Fatalf("invalid %s", path)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".away", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.instance(i); err != nil {
+		t.Fatalf("refusal damaged registration: %v", err)
+	}
+}
+
+func TestForgetStorageDiagnostics(t *testing.T) {
+	m, _, i, dir := forgetFixture(t)
+	if err := diagnostics.Set(m.Root, i, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	if err := m.ForgetStorage(ctx, i); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir+".away", root.StorageOwner)); err != nil {
+		t.Fatal(err)
+	}
+	if m.Root.HasInstanceMeta(i) {
+		t.Fatal("diagnostics metadata retained")
+	}
+}
+
+func TestForgetStorageRechecksRegistration(t *testing.T) {
+	m, _, i, dir := forgetFixture(t)
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	commit, err := m.Root.PrepareStorageForget(t.Context(), i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Unlock()
+	called := false
+	err = commit(func() error { called = true; return nil })
+	if err == nil || called || !m.Root.HasInstanceMeta(i) {
+		t.Fatalf("released restored registration: %v, cleanup=%t", err, called)
+	}
+}
+
+func TestForgetStorageRetry(t *testing.T) {
+	m, src, i, dir := forgetFixture(t)
+	ctx := t.Context()
+	key := strconv.Itoa(i)
+	if _, err := pagestate.Save(m.Root.Dir, pagestate.Change{See: []string{key + ":notice"}, Apps: map[string][]string{key: {"com.example.game"}}}); err != nil {
+		t.Fatal(err)
+	}
+	icons := filepath.Join(m.Root.AppIconsDir(), root.AvdName(i)+".json")
+	writeTestFile(t, icons, "{}")
+	cancel := m.creationAttempt().CancelPath(i)
+	writeTestFile(t, cancel, "obsolete")
+	writeTestFile(t, filepath.Join(dir, "keep"), "external")
+	owner, err := os.ReadFile(filepath.Join(dir, root.StorageOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	ini := avd.IniPath(m.Root, i)
+	ptr, err := windows.UTF16PtrFromString(ini)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(ptr, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = m.ForgetStorage(ctx, i)
+	windows.CloseHandle(h)
+	if err == nil {
+		t.Fatal("forgot a locked registration")
+	}
+	if next, err := m.FreeIndex(); err != nil || next == i {
+		t.Fatalf("slot released on failure: %d %v", next, err)
+	}
+	// Even if the disk comes back during the retry, only local files may go.
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ForgetStorage(ctx, i); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{ini, m.Root.StorageRecord(i), icons, cancel, m.Root.ConfigLockPath(i), m.lockPath(i, "create"), m.lockPath(i, "crash-copy")} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("leftover %s: %v", path, err)
+		}
+	}
+	state, err := pagestate.Load(m.Root.Dir)
+	if err != nil || len(state.Apps) != 0 || len(state.Seen) != 0 || m.Root.HasInstanceMeta(i) {
+		t.Fatalf("slot state: %+v %v", state, err)
+	}
+	if _, err := m.instance(src); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := m.FreeIndex(); err != nil || next != i {
+		t.Fatalf("reuse: %d %v, wanted %d", next, err, i)
+	}
+	for name, want := range map[string]string{"keep": "external", root.StorageOwner: string(owner)} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Fatalf("changed %s: %v", name, err)
+		}
+	}
+}
 
 func TestExternalStorageSpace(t *testing.T) {
 	m, _ := opsTestManager(t)

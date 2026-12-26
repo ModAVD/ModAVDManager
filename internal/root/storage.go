@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"modavd/internal/errs"
 )
@@ -34,7 +35,23 @@ func (r *Root) DefaultInstanceDir(i int) string {
 	return filepath.Join(r.AvdHome(), AvdName(i)+".avd")
 }
 
-// A storage parent is an existing, local folder outside the package. Only
+// Another bundle would treat an external mas_N.avd under its avd folder as
+// local leftovers. An SDK alone is common outside ModAVD, so also require
+// the instance directory when identifying a bundle by its layout alone.
+func storageInsideBundle(dir string) bool {
+	for _, name := range []string{MetadataFile, ManifestFile, "ModAVD.exe"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	avd, err := os.Lstat(filepath.Join(dir, AvdDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	return err != nil || (avd.IsDir() || storageLink(avd)) && looksLikeRoot(dir)
+}
+
+// A storage parent is an existing, local folder outside any package. Only
 // the newly created mas_N.avd child ever belongs to this manager.
 func (r *Root) StorageParent(parent string) (string, error) {
 	bad := func() (string, error) {
@@ -54,7 +71,8 @@ func (r *Root) StorageParent(parent string) (string, error) {
 	}
 	for p := parent; ; p = filepath.Dir(p) {
 		st, err := os.Lstat(p)
-		if err != nil || !st.IsDir() || storageLink(st) || os.SameFile(home, st) || strings.HasSuffix(strings.ToLower(p), ".avd") || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") {
+		if err != nil || !st.IsDir() || storageLink(st) || os.SameFile(home, st) ||
+			strings.HasSuffix(strings.ToLower(p), ".avd") || strings.HasSuffix(p, ".") || strings.HasSuffix(p, " ") || storageInsideBundle(p) {
 			return bad()
 		}
 		if p == filepath.Dir(p) {
@@ -105,9 +123,10 @@ func (r *Root) resolveStorage(i int, deleting *storageRecord) (string, error) {
 		return normal, nil
 	}
 	var rec storageRecord
-	if err != nil || json.Unmarshal(data, &rec) != nil || !ValidIndex(i) || !strings.EqualFold(r.Dir, rec.Root) || rec.Token == "" {
+	if err != nil || json.Unmarshal(data, &rec) != nil || !ValidIndex(i) || !filepath.IsAbs(rec.Root) || rec.Token == "" {
 		return bad()
 	}
+	moved := !strings.EqualFold(r.Dir, rec.Root)
 	parent, err := r.StorageParent(filepath.Dir(rec.Dir))
 	if err != nil || filepath.Join(parent, AvdName(i)+".avd") != rec.Dir {
 		return bad()
@@ -119,7 +138,7 @@ func (r *Root) resolveStorage(i int, deleting *storageRecord) (string, error) {
 		*deleting = rec
 	}
 	if rec.Removing {
-		if deleting == nil {
+		if deleting == nil || moved {
 			return bad()
 		}
 		if _, err := os.Lstat(rec.Dir); errors.Is(err, fs.ErrNotExist) {
@@ -143,6 +162,11 @@ func (r *Root) resolveStorage(i int, deleting *storageRecord) (string, error) {
 	}
 	if err != nil || !bytes.Equal(owner, data) {
 		return bad()
+	}
+	// Report a changed bundle path only after confirming both records and
+	// the volume and file ID. A different path never rebinds the instance.
+	if moved {
+		return "", errs.WithDetail(errs.Newf(errs.NotReady, "实例 %d 的整包路径已改变，请从原路径打开 ModAVD", i), errs.Reason, "storage_root_moved")
 	}
 	return rec.Dir, nil
 }
@@ -218,18 +242,39 @@ func (r *Root) RemoveStorage(i int, dir string) error {
 	if current != dir || rec.Dir != dir || dir == r.DefaultInstanceDir(i) {
 		return fs.ErrInvalid
 	}
-	if err := r.emptyStorage(i, rec); err != nil {
+	// Share RemoveTree's backoff across the entire delete. Retry only the
+	// failed operation, on the same registration and in the same phase.
+	wait := 20 * time.Millisecond
+	remove := func(op func() error) error {
+		for {
+			err := op()
+			if err == nil || wait > 700*time.Millisecond || !retryableReplaceError(err) {
+				return err
+			}
+			time.Sleep(wait)
+			wait *= 2
+			var check storageRecord
+			if _, err := r.resolveStorage(i, &check); err != nil {
+				return err
+			}
+			if check != rec {
+				return fs.ErrInvalid
+			}
+		}
+	}
+	if err := r.emptyStorage(i, &rec, remove); err != nil {
 		return err
 	}
 	// Remove the registration before the record. Otherwise a locked INI
 	// would look like an external instance with a missing record on retry.
-	if err := os.Remove(filepath.Join(r.AvdHome(), AvdName(i)+".ini")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	ini := filepath.Join(r.AvdHome(), AvdName(i)+".ini")
+	if err := remove(func() error { return os.Remove(ini) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return os.Remove(r.StorageRecord(i))
+	return remove(func() error { return os.Remove(r.StorageRecord(i)) })
 }
 
-func (r *Root) emptyStorage(i int, rec storageRecord) error {
+func (r *Root) emptyStorage(i int, rec *storageRecord, remove func(func() error) error) error {
 	tree, err := os.OpenRoot(rec.Dir)
 	if rec.Removing && errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -247,7 +292,7 @@ func (r *Root) emptyStorage(i int, rec storageRecord) error {
 		return fs.ErrInvalid
 	}
 	var check storageRecord
-	if _, err := r.resolveStorage(i, &check); err != nil || check != rec {
+	if _, err := r.resolveStorage(i, &check); err != nil || check != *rec {
 		return fs.ErrInvalid
 	}
 	if !rec.Removing {
@@ -255,12 +300,17 @@ func (r *Root) emptyStorage(i int, rec storageRecord) error {
 		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
-			if entry.Name() == StorageOwner {
-				continue
-			}
-			if err := tree.RemoveAll(entry.Name()); err != nil {
-				return err
+		// Keep config.ini visible if another entry stays busy. A retry
+		// must not pick up new entries by enumerating the directory again.
+		for _, config := range []bool{false, true} {
+			for _, entry := range entries {
+				name := entry.Name()
+				if name == StorageOwner || strings.EqualFold(name, "config.ini") != config {
+					continue
+				}
+				if err := remove(storageEntryRemoval(tree, name)); err != nil {
+					return err
+				}
 			}
 		}
 		rec.Removing = true
@@ -278,7 +328,7 @@ func (r *Root) emptyStorage(i int, rec storageRecord) error {
 			return err
 		}
 	}
-	if err := tree.Remove(StorageOwner); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := remove(func() error { return tree.Remove(StorageOwner) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if err := tree.Close(); err != nil {
@@ -288,5 +338,24 @@ func (r *Root) emptyStorage(i int, rec storageRecord) error {
 	if err != nil || id != rec.Identity {
 		return fs.ErrInvalid
 	}
-	return os.Remove(rec.Dir)
+	return remove(func() error { return os.Remove(rec.Dir) })
+}
+
+// A busy file can be replaced while we wait. Only retry its original identity.
+func storageEntryRemoval(tree *os.Root, name string) func() error {
+	var original fs.FileInfo
+	return func() error {
+		info, err := tree.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if original != nil && !os.SameFile(original, info) {
+			return fs.ErrInvalid
+		}
+		original = info
+		return tree.RemoveAll(name)
+	}
 }

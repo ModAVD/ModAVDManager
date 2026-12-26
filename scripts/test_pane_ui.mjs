@@ -1152,6 +1152,50 @@ test('删除 on a card asks in a dialog with the same words: there the panel can
   assert.deepEqual([S.list.instances, server.sent.at(-1)[0]], [[], 'DELETE']);
 });
 
+test('a missing folder can only be unregistered after separate confirmation', async () => {
+  await show(next(0, { storage_unavailable: true, engine_caps: {} }));
+  openDelete(0);
+  assert.equal(dialog(), undefined);
+  await click(button('移除登记', grid));
+  assert.match(dialog().textContent, /检查磁盘/);
+  assert.match(dialog().textContent, /只移除「实例 0」在本机的登记并释放编号.*不会改动外部文件夹中的任何数据.*无法自动恢复登记/);
+  fire(dialog().querySelector('form'), 'submit');
+  await settle();
+  assert.deepEqual(posts(), [], 'an accidental second click does nothing');
+  const url = '/api/instances/0/forget-storage';
+  server.refuse['POST ' + url] = '实例正忙';
+  clock += 1000;
+  fire(dialog().querySelector('form'), 'submit');
+  await settle();
+  assert.match(dialog().textContent, /实例正忙/);
+  assert.equal(S.list.instances.length, 1);
+  server.refuse = {};
+  server.answer['POST ' + url] = { index: 0 };
+  server.answer['GET /api/instances'] = { ...S.list, instances: [next(1)] };
+  fire(dialog().querySelector('form'), 'submit');
+  await settle();
+  assert.deepEqual(posts(), Array(2).fill([url, { confirm_forget_storage: true }]));
+  assert.equal(server.sent.some(([method]) => method === 'DELETE'), false);
+  assert.deepEqual(S.list.instances.map((x) => x.index), [1]);
+  assert.equal(dialog(), undefined);
+});
+
+test('a moved installation suggests the original folder and a recovered instance cannot be unregistered', async () => {
+  await show(next(0, { storage_unavailable: true, storage_root_moved: true, engine_caps: {} }));
+  await click(button('移除登记', grid));
+  assert.match(dialog().textContent, /原安装位置打开 ModAVD/);
+  assert.doesNotMatch(dialog().textContent, /检查磁盘/);
+  fire(dialog(), 'cancel', { cancelable: true });
+  await settle();
+  await click(button('移除登记', grid));
+  await show(next(0));
+  clock += 1000;
+  fire(dialog().querySelector('form'), 'submit');
+  await settle();
+  assert.equal(dialog(), undefined);
+  assert.deepEqual(server.sent.filter(([method]) => method === 'DELETE' || method === 'POST'), []);
+});
+
 // ---- what leads somewhere
 test('several actions behind a button are picked from a menu', async () => {
   await show(inst(0, { play_store: true }));

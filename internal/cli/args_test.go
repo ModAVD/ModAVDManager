@@ -524,7 +524,7 @@ func TestCommandTable(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"list", "info", "status", "create", "set", "delete", "clone", "start", "stop",
+	for _, name := range []string{"list", "info", "status", "create", "set", "delete", "forget-storage", "clone", "start", "stop",
 		"check", "report-config", "collect-info", "window", "disk", "install", "shell", "adb", "servers", "version", "mcp", "help"} {
 		if !seen[name] {
 			t.Errorf("command %s missing", name)

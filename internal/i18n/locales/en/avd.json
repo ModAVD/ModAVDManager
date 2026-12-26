@@ -1,4 +1,5 @@
 {
+  "实例 %d 的默认目录中有外部实例归属标记，无法删除": "The default folder for instance %d has an external ownership marker and cannot be deleted",
   "实例文件夹不存在，无法保存设置": "The instance folder does not exist, so the settings could not be saved.",
   "无法保存新的实例设置": "Cannot save the new instance settings.",
   "无法替换原来的实例设置": "Cannot replace the existing instance settings.",

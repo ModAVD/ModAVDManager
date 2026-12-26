@@ -4,6 +4,7 @@ package precheck
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -224,6 +225,24 @@ func TestDiskItem(t *testing.T) {
 	}
 	if got := DiskExistingAncestor(`C:\Windows\no-such-dir-modavd\a\b`); !strings.EqualFold(got, `C:\Windows`) {
 		t.Fatalf("DiskExistingAncestor = %q", got)
+	}
+}
+
+func TestDiskItemNowWithExternalStorage(t *testing.T) {
+	r := &root.Root{Dir: t.TempDir()}
+	c := Checker{Root: r, DiskFree: func(string) (uint64, error) { return 1, nil }}
+	if err := os.MkdirAll(r.AvdHome(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if it := c.DiskItemNow(); !strings.Contains(it.Advice, "放到空间更大的盘") {
+		t.Fatal(it)
+	}
+	// Only the local registration is needed. Do not access the external drive.
+	if err := os.WriteFile(r.StorageRecord(root.MaxIndex), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if it := c.DiskItemNow(); it.Advice != "请清理 "+DiskDrive(r.AvdHome())+" 的空间后重试" {
+		t.Fatal(it)
 	}
 }
 

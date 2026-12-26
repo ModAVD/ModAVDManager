@@ -148,6 +148,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	if in.StorageUnavailable {
 		info.Engine = string(in.Engine)
 		info.StorageUnavailable = true
+		info.StorageRootMoved = in.StorageRootMoved
 		info.Status = StatusOffline
 		info.EngineCaps = &EngineCaps{}
 		info.Path = ""

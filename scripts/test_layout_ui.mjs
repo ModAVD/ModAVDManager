@@ -793,6 +793,20 @@ test('删除 asks first: which ones, that it cannot be undone and what is skippe
   assert.deepEqual([isPicking(), receipt().title, S.list.instances.map((x) => x.index)], [false, '已删除 3 台', [0, 4]]);
 });
 
+test('bulk deletion skips unavailable folders even if the drive returns before confirmation', async () => {
+  show(inst(0, { storage_unavailable: true }), inst(1));
+  pick(0);
+  assert.deepEqual([button('删除').getAttribute('aria-disabled'), button('删除').title], ['true', '无法访问实例文件夹']);
+  pick(1);
+  fire(button('删除'), 'click');
+  assert.match(dock().textContent, /删除「实例 1」？.*1 台当前无法删除，将跳过/);
+  show(inst(0), inst(1));
+  later();
+  fire(button('删除'), 'click');
+  await settle();
+  assert.deepEqual(posts().map((x) => x.slice(0, 2)), [['DELETE', '1?confirm=1']]);
+});
+
 test('while the question is open there may be fewer to delete, never more', async () => {
   show(on(0), inst(1), inst(2), inst(3));
   pick(0, 1, 2);

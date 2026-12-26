@@ -22,8 +22,12 @@ const does = (s) => [s.power.off ? '' : s.power.act, s.show.off ? '' : s.show.ac
 test('a missing instance folder shows recovery advice and no boot action', () => {
   const x = inst({ storage_unavailable: true, engine: 'next', engine_caps: {} });
   const s = see(x);
-  assert.deepEqual([s.st, s.word, ...does(s)], ['warn', '无法访问实例文件夹', '', '', '']);
+  assert.deepEqual([s.st, s.word, ...does(s)], ['warn', '无法访问实例文件夹', 'forget-storage', '', '']);
+  assert.equal(s.power.text, '移除登记');
   assert.match(s.screenWhy, /原位置/);
+  const moved = see({ ...x, storage_root_moved: true });
+  assert.deepEqual([moved.word, moved.sub, ...does(moved)], ['安装位置已更改', '请从原安装位置打开 ModAVD', 'forget-storage', '', '']);
+  assert.equal(see({ ...x, busy: 'clone' }).power.off, true);
   assert.equal(hasSettings(x), false);
   S.list = { root: 'X:\\ModAVD' };
   const low = inst({ path: 'D:\\Games\\mas_3.avd', data_space: { state: 'host_low', host_free_bytes: 6 * 2 ** 30 } });
