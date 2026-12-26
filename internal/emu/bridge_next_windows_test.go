@@ -4428,6 +4428,63 @@ func TestNextProxyStatusRequiresReceiptForCurrentGuest(t *testing.T) {
 }
 
 // ==================== nextdebloat_windows_test.go ====================
+func TestAfterBootNextDebloatNetworkGap(t *testing.T) {
+	const list = "pm list packages --user 0"
+	for _, tc := range []struct {
+		name              string
+		network, wantWait time.Duration
+		wantReads         int
+	}{
+		{"short setup", time.Second, time.Second, 2},
+		{"interval covered", 3 * time.Second, 0, 2},
+		{"expired during setup", time.Minute, 2 * time.Second, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := portPlanRoot(t)
+			m := New(r, nil)
+			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+			fakeNextQemu(t)
+			f := &nextBootFake{packages: []string{"com.google.android.youtube"}}
+			synctest.Test(t, func(t *testing.T) {
+				var reads []time.Time
+				var wifiDone time.Time
+				m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
+					cmd := args[len(args)-1]
+					switch {
+					case cmd == list:
+						if ctx.Err() != nil {
+							t.Fatalf("package list: %v", ctx.Err())
+						}
+						reads = append(reads, time.Now())
+					case strings.Contains(cmd, "cmd wifi list-networks"):
+						if len(reads) != 1 {
+							t.Errorf("reads before Wi-Fi = %d", len(reads))
+						}
+						time.Sleep(tc.network)
+						wifiDone = time.Now()
+					case strings.Contains(cmd, "pm disable-user"):
+						if len(reads) != tc.wantReads || f.count("svc bluetooth disable") != 1 {
+							t.Error("changed packages before Bluetooth or list verification")
+						}
+					}
+					return f.exec(ctx, args, out, stderr)
+				}
+				if _, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupLaunched,
+					avd.OrientationLandscape, time.Time{}, "", "", &progressor{}); err != nil {
+					t.Fatal(err)
+				}
+				if len(reads) != tc.wantReads || wifiDone.IsZero() || f.count("pm disable-user") != 1 {
+					t.Fatalf("reads=%v wifiDone=%v disables=%d", reads, wifiDone, f.count("pm disable-user"))
+				}
+				last := reads[len(reads)-1]
+				if got := last.Sub(wifiDone); got != tc.wantWait || last.Sub(reads[len(reads)-2]) < nextPreinstalledPolicy.ListInterval {
+					t.Fatalf("reads=%v wait=%v want=%v", reads, got, tc.wantWait)
+				}
+			})
+		})
+	}
+}
+
 // A stalled pm must see the step's deadline, including on the last list read.
 // The boot context must still work when the step returns.
 func TestAfterBootNextDebloatTimeout(t *testing.T) {
