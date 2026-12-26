@@ -12892,9 +12892,13 @@ func TestStopOpsShutdownResend(t *testing.T) {
 	if err := os.Remove(log); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
+	// The last resend requires shutdownResendMinLeft after four real adb
+	// process launches and two pauses. Give those launches their own budget.
+	// TestGracefulShutdownResendNeedsRoom covers an exhausted budget.
+	window := shutdownResendMinLeft + 4*time.Second
 	began := time.Now()
-	why := ops.Graceful(1500 * time.Millisecond)
-	if took := time.Since(began); took > 1400*time.Millisecond || !strings.HasPrefix(why, "关机命令自己返回了") ||
+	why := ops.Graceful(window)
+	if took := time.Since(began); took > window-100*time.Millisecond || !strings.HasPrefix(why, "关机命令自己返回了") ||
 		!strings.Contains(why, "关机命令一共发了 3 次") {
 		t.Errorf("after %v: %q", took, why)
 	}
