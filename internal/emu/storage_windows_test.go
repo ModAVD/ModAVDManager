@@ -2,8 +2,10 @@ package emu
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -11,6 +13,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/logx"
 	"modavd/internal/root"
 )
 
@@ -54,6 +57,48 @@ func TestExternalStorageSpace(t *testing.T) {
 				t.Fatalf("launch: %+v", it)
 			}
 		})
+	}
+}
+
+func TestExternalStorageDiskProbeDiagnostics(t *testing.T) {
+	m, warnings := opsTestManager(t)
+	parent := t.TempDir()
+	in := &avd.Instance{Index: 1, Dir: filepath.Join(parent, "mas_1.avd")}
+	if err := os.Mkdir(in.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const raw = "private disk probe error"
+	saved := hostDiskFree
+	t.Cleanup(func() { hostDiskFree = saved })
+	hostDiskFree = func(string) (uint64, error) { return 0, errors.New(raw) }
+	var logs []string
+	m.Log = m.Log.Tee(func(_ logx.Level, msg string) { logs = append(logs, msg) })
+	checkLog := func(dir string) {
+		t.Helper()
+		if len(logs) != 1 || !strings.Contains(logs[0], raw) || !strings.Contains(logs[0], dir) {
+			t.Fatalf("disk diagnostics for %s: %v", dir, logs)
+		}
+		logs = nil
+	}
+	if err := m.CreateSpaceError(parent); errs.CodeOf(err) != errs.PrecheckFailed || strings.Contains(err.Error(), raw) {
+		t.Fatalf("external create: %v", err)
+	}
+	checkLog(parent)
+	spec, _ := engine.For(engine.Next)
+	if it := m.launchDiskItem(in, spec); it.OK == nil || *it.OK || strings.Contains(it.Reason+it.Advice, raw) {
+		t.Fatalf("external launch: %+v", it)
+	}
+	checkLog(in.Dir)
+	if err := m.CreateSpaceError(""); err != nil {
+		t.Fatalf("default create: %v", err)
+	}
+	checkLog(m.Root.Dir)
+	if it := m.diskItemNow(); it.OK != nil || strings.Contains(it.Reason+it.Advice, raw) {
+		t.Fatalf("default disk: %+v", it)
+	}
+	checkLog(m.Root.Dir)
+	if messages := warnings.Messages(); len(messages) != 0 {
+		t.Fatalf("unexpected user-facing warnings: %v", messages)
 	}
 }
 

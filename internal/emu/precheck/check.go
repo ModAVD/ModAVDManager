@@ -77,10 +77,15 @@ func (c *Checker) log() *logx.Logger {
 }
 
 func (c *Checker) diskFree(path string) (uint64, error) {
-	if c.DiskFree != nil {
-		return c.DiskFree(path)
+	probe := c.DiskFree
+	if probe == nil {
+		probe = host.DiskFree
 	}
-	return host.DiskFree(path)
+	free, err := probe(path)
+	if err != nil {
+		c.log().Infof("disk free %s: %v", path, err)
+	}
+	return free, err
 }
 
 func (c *Checker) rootInfo() contract.RootInfo {
@@ -789,9 +794,6 @@ func (c *Checker) DiskItemNow() CheckItem {
 	target := DiskExistingAncestor(c.Root.AvdHome())
 	drive := DiskDrive(target)
 	free, err := c.diskFree(target)
-	if err != nil {
-		c.log().Infof("disk free %s: %v", target, err)
-	}
 	return DiskItem(drive, free, err)
 }
 
