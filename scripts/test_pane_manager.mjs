@@ -749,7 +749,7 @@ test('a creation that was not finished: 继续新建, or 删除 after a question
   await task('j71', 'create', 3, 'failed', { error: { code: 'timeout', message: '开机超时（1200 秒）' } });
   openFeedback();
   await settle();
-  assert.deepEqual([boxes(), acts()], [[['err', '首次开机时中断', '']], ['继续新建', '删除']]);
+  assert.deepEqual([boxes(), acts()], [[['err', '首次开机时中断', '安卓系统未能在规定时间内启动。请继续新建；如果仍然失败，可以导出日志并反馈问题。']], ['继续新建', '删除']]);
   await click(button('删除'));
   assert.deepEqual([/将删除「新的」/.test(text('.ask p')), server.sent.some(([m]) => m === 'DELETE')], [true, false]);
   key(p.focused(), 'Escape');

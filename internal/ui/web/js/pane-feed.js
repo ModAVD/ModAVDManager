@@ -13,7 +13,7 @@ import { label, defaultName, parseTime, clock, dur, fmtBytes, shortBytes, stripI
 import { viewState, look, hasSettings } from './cardlook.js';
 import { progressOf } from './steps.js';
 import { problems, createFailures, markSeen } from './problems.js';
-import { failedWord, whyFailed, whyTask, receiptOf, isFull, inRoot } from './receipts.js';
+import { failedWord, whyFailed, whyHalf, whyTask, receiptOf, isFull, inRoot } from './receipts.js';
 import { activeJob, latestJob, startJob } from './diagnostics.js';
 import { openComponentFetch } from './panels.js';
 import { openPane } from './pane.js';
@@ -394,7 +394,7 @@ function failure(job, inst, row) {
     const more = { remove, lines: [raw, inst.creation_error !== e.message && inst.creation_error, inst.creation_log && T.card.log(inst.creation_log)] };
     if (job.state === 'canceled') return { ...bad(T.feed.undone, '', acts, more), state: 'no', why: { tone: 'idle', title: T.feed.undone, text: '', acts } };
     if (isFull(job)) return bad(T.st.createN, whyTask(job).text, [usage, ...acts], more);
-    return memory ? bad(T.feed.halfMem, T.feed.halfMemTip, acts, more) : bad(T.feed.half, '', [get, ...acts], more);
+    return memory ? bad(T.feed.halfMem, T.feed.halfMemTip, acts, more) : bad(T.feed.half, whyHalf(e), [get, ...acts], more);
   }
   if (job.kind === 'start' || job.kind === 'bridge-restore') {
     const v = inst && viewState(inst);

@@ -334,7 +334,7 @@ modavd update [status|check|prepare|install|recover]
 
 | 键 | 常见值与含义 |
 | --- | --- |
-| `reason` | 细分 `busy`：`running`、`locked`、`starting`、`stopping`、`window_mismatch`、`port_in_use`、`port_other_root`；细分 `start`/`create` 失败：`hypervisor_access_denied`（WHPX `hr=80070005`，通常由反作弊或安全软件阻止）；其他如 `installer_unsafe`、`gles32_no_bridge`、`no_bridge`、`playstore_files_missing`、`no_gsf_id`、`unknown_file`、`mismatch`、`incomplete`。 |
+| `reason` | 细分 `busy`：`running`、`locked`、`starting`、`stopping`、`window_mismatch`、`port_in_use`、`port_other_root`；细分 `start`/`create` 失败：`hypervisor_access_denied`（WHPX `hr=80070005`，通常由反作弊或安全软件阻止）、`graphics_driver_too_old`（显卡驱动低于引擎的最低要求，另有 `graphics_card`、`driver_current`、`driver_required`）；其他如 `installer_unsafe`、`gles32_no_bridge`、`no_bridge`、`playstore_files_missing`、`no_gsf_id`、`unknown_file`、`mismatch`、`incomplete`。 |
 | `lock` | 当 `reason=locked` 时指明锁类别：`start`、`stop`、`boot`、`bridge`、`create`、`guest`、`disk`、`metadata`、`config`。 |
 | `instance_status` / `qemu_running` | `start` 或 `create` 失败时的状态快照（`qemu_running` 为 `"true"` / `"false"` / `"unknown"`）。 |
 | `instance_exists` | `create` 失败后该编号是否存在残留文件或元数据（可能来自别的创建，不要据此自动删除）。 |

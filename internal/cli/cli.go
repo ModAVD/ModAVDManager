@@ -89,7 +89,8 @@
 // disk (compact or a shared disk probe), metadata (mas-avd.json), config (per-instance config/metadata writes).
 // Other busy errors may omit reason. A start's launch_failed or timeout has reason hypervisor_access_denied when the
 // emulator log says Windows refused to create the virtual machine (WHPX hr=80070005; kernel anti-cheat of a running
-// game). Clients must tolerate missing/unknown keys and values.
+// game), and launch_failed has graphics_driver_too_old, with graphics_card, driver_current and driver_required, when
+// the engine refused the graphics driver. Clients must tolerate missing/unknown keys and values.
 // A failed boot wait or after-boot setup adds instance_status and qemu_running. qemu_running is "true", "false" or
 // "unknown"; instance_status is a known lifecycle status, "not_found" or "unknown". The failed boot wait knows
 // "starting"; later setup may restart Android, so its boot state can be unknown. The process observation is shared

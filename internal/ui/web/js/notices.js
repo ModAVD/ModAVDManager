@@ -20,7 +20,7 @@ import { bootGateFetch, bootGateHint } from './bootgate.js';
 import { progressOf } from './steps.js';
 import { unseenProblems, markSeen } from './problems.js';
 import { isSeen, see, unsee } from './pagestate.js';
-import { failedWord, inRoot, isFull, taskName, whyFailed, whyTask } from './receipts.js';
+import { failedWord, inRoot, isFull, taskName, whyFailed, whyHalf, whyTask } from './receipts.js';
 
 export const LEVEL = { wrong: 1, ask: 2, now: 3, done: 4, doing: 5, link: 6 };
 
@@ -149,7 +149,7 @@ export function collect(does, now = Date.now()) {
     if (kind === 'create' || kind === 'resume') {
       if (!inst) add('wrong', 'bad', { key: p.key, title: label({ index }), word: failedWord(kind, false), text: whyTask(job).text, got, acts: [detail] }); // it never got as far as an instance
       else if (inst.status === 'create_failed') {
-        add('wrong', 'bad', { key: p.key, inst: index, title: label(inst), word: failedWord(kind), text: full ? whyTask(job).text : job?.error?.code === 'insufficient_memory' ? T.strip.halfMem : T.card.half, got,
+        add('wrong', 'bad', { key: p.key, inst: index, title: label(inst), word: failedWord(kind), text: full ? whyTask(job).text : job?.error?.code === 'insufficient_memory' ? T.strip.halfMem : whyHalf(job?.error) || T.card.half, got,
           acts: [usage, act('resume' + p.key, T.act.resume, () => does.resume(index)), log, act('del' + p.key, T.act.del, () => does.remove(index))].filter(Boolean) });
       }
     } else if (kind === 'start' || kind === 'bridge-restore') {
