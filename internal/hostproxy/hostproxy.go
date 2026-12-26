@@ -147,7 +147,7 @@ func Advice() string {
 		return ""
 	}
 	if s := system(); !s.enabled && s.autoConfig {
-		return "这台电脑的代理是自动配置脚本（PAC），本程序不读它；请把 HTTPS_PROXY 环境变量设成代理的地址（比如 http://127.0.0.1:7890）再试"
+		return "ModAVD 不能使用这台电脑的代理自动配置脚本。请把 HTTPS_PROXY 环境变量设为代理软件提供的 HTTP 代理地址，再重新打开管理器"
 	}
 	return ""
 }

@@ -82,7 +82,7 @@ func (s *server) handleGamePick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rows[0].Index < 0 {
-		writeError(w, errs.New(errs.NotReady, "无法读取所选模拟器的实例列表").WithAdvice(rows[0].Message))
+		writeError(w, errs.New(errs.NotReady, "无法读取所选模拟器的实例列表").WithAdvice("确认所选目录是源模拟器的安装目录").WithOutput(strings.TrimSpace(rows[0].Message+"\n"+rows[0].Output)))
 		return
 	}
 	if r.Context().Err() == nil {

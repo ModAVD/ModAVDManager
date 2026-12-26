@@ -58,7 +58,7 @@ func (s *server) handleSetTheme(w http.ResponseWriter, r *http.Request) {
 		err = theme.SaveColor(*req.Color)
 	}
 	if err != nil {
-		writeError(w, errs.Wrap(errs.Internal, err, "保存外观设置失败: "+err.Error()))
+		writeError(w, errs.Wrap(errs.Internal, err, "无法保存管理器的外观设置").WithOutput(err.Error()))
 		return
 	}
 	writeJSON(w, http.StatusOK, currentTheme())

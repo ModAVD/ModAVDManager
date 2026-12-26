@@ -227,7 +227,8 @@ func New(opt Options) (*Server, error) {
 	if opt.Supported {
 		if s.set, err = load(opt.Path, s.now()); err != nil {
 			s.unread = errors.Is(err, errUnread)
-			s.log.Warnf("手机访问的设置读不出，按没开启、没有配对过的手机处理: %v", err)
+			s.log.Warnf("无法读取手机访问设置，本次不启用手机访问，也不使用已有配对")
+			s.log.Infof("%s", logx.Private(errs.LogText(err)))
 		}
 	}
 	for _, d := range s.set.Devices {
@@ -617,8 +618,9 @@ func (s *Server) save() error {
 	err := s.set.save(s.opt.Path)
 	s.dirty = err != nil
 	if err != nil {
-		s.logSome("save", logx.Warn, "手机访问的设置写不进去: "+err.Error())
-		return errs.Wrap(errs.Internal, err, "保存手机访问的设置失败: "+err.Error())
+		s.logSome("save", logx.Warn, "无法保存手机访问设置")
+		s.logSome("save-detail", logx.Info, errs.LogText(err))
+		return errs.Wrap(errs.Internal, err, "无法保存手机访问设置").WithOutput(err.Error())
 	}
 	clear(s.saved)
 	for _, d := range s.set.Devices {

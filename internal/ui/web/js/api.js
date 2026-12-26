@@ -45,7 +45,7 @@ async function toError(res) {
   let e = null;
   try { e = (await res.json()).error; } catch { /* not JSON */ }
   return new ApiError(res.status, (e && e.code) || 'http_' + res.status,
-    (e && e.message) || t('操作失败（HTTP {status}）', { status: res.status }), e && e.advice, e && e.details, e && e.output);
+    (e && e.message) || t('操作失败，没能识别原因'), e && e.advice, e && e.details, (e && e.output) || (!e?.message ? 'HTTP ' + res.status : ''));
 }
 
 export const api = {

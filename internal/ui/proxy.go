@@ -534,7 +534,7 @@ func (s *server) handleProxyPackages(w http.ResponseWriter, r *http.Request) {
 	}
 	pkgs, ok := parsePackages(res.Output)
 	if !ok {
-		writeError(w, errs.Newf(errs.Internal, "列不出实例 %d 装的应用：%s", i, orText(clip(strings.TrimSpace(res.Output), 300), "没有输出")))
+		writeError(w, errs.Newf(errs.Internal, "无法读取实例 %d 的应用列表", i).WithOutput(fmt.Sprintf("exit=%d\n%s", res.ExitCode, clip(strings.TrimSpace(res.Output), 300))))
 		return
 	}
 	s.persistProxyPackagesAsync(i, pkgs)

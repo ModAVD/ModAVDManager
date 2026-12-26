@@ -3,7 +3,6 @@ package gamesource
 
 import (
 	"bufio"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"strings"
 
 	"modavd/internal/adb"
+	"modavd/internal/errs"
 	"modavd/internal/host"
 )
 
@@ -65,7 +65,7 @@ func parseLDPlayers(out []byte) ([]Player, error) {
 		}
 		f := ldRow.FindStringSubmatch(line)
 		if f == nil {
-			return nil, fmt.Errorf("ldconsole list2: %q", line)
+			return nil, errs.New(errs.Internal, "无法识别雷电模拟器返回的实例列表").WithOutput("list2: unrecognized row, bytes=" + strconv.Itoa(len(line)))
 		}
 		index, err := strconv.Atoi(f[1])
 		if err != nil {

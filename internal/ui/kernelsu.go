@@ -218,7 +218,7 @@ func receiveBoundedImport(r *http.Request, maxFiles int, maxPart int64) (dir str
 			break
 		}
 		if perr != nil {
-			return dir, nil, errs.Wrap(errs.Usage, perr, "上传没有传完: "+perr.Error())
+			return dir, nil, errs.Wrap(errs.Usage, perr, "文件未上传完整").WithOutput(perr.Error())
 		}
 		if part.FormName() != "file" {
 			part.Close()
@@ -234,10 +234,10 @@ func receiveBoundedImport(r *http.Request, maxFiles int, maxPart int64) (dir str
 		}
 		if dir == "" {
 			if err := os.MkdirAll(uploadRoot(), 0o755); err != nil {
-				return "", nil, errs.Wrap(errs.Internal, err, "建不了临时文件夹 "+uploadRoot()+": "+err.Error())
+				return "", nil, errs.Wrap(errs.Internal, err, "无法创建接收文件所需的临时文件夹").WithOutput(err.Error())
 			}
 			if dir, err = os.MkdirTemp(uploadRoot(), "upload-"); err != nil {
-				return "", nil, errs.Wrap(errs.Internal, err, "建不了临时文件夹: "+err.Error())
+				return "", nil, errs.Wrap(errs.Internal, err, "无法创建接收文件所需的临时文件夹").WithOutput(err.Error())
 			}
 		}
 		path := filepath.Join(dir, fmt.Sprintf("%d-%s", len(files)+1, name))

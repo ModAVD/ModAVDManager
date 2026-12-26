@@ -64,10 +64,10 @@ func dataDiskNames(r *root.Root, i int) []string {
 // dataDisk is instance i's data disk file names (nil: none count as one).
 func scan(ctx context.Context, dir string, size func(*os.File, string, fs.FileInfo) (uint64, fileID, error),
 	free func(string) (uint64, error), dataDisk func(int) []string) (*Result, error) {
-	const rootError = "无法读取存储用量，请检查根目录和访问权限"
+	const rootError = "无法读取存储用量，请确认能打开安装文件夹"
 	info, err := os.Lstat(dir)
 	if err == nil && isLink(info) {
-		return nil, errs.New(errs.Internal, "根目录是符号链接或目录联接，请从实际目录查看存储用量")
+		return nil, errs.New(errs.Internal, "当前文件夹是链接，请从实际安装文件夹查看存储用量")
 	}
 	if err != nil || !info.IsDir() {
 		return nil, errs.New(errs.Internal, rootError)

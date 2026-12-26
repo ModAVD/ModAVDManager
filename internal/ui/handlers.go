@@ -522,7 +522,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.openPath(url); err != nil {
-			writeError(w, errs.Wrap(errs.Internal, err, "在默认浏览器里打开 "+url+" 失败: "+err.Error()))
+			writeError(w, errs.Wrap(errs.Internal, err, "默认浏览器未能打开网页").WithOutput(url+"\n"+err.Error()))
 			return
 		}
 		writeJSON(w, http.StatusOK, struct{}{})
@@ -534,7 +534,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.openPath(windowsFeatures()); err != nil {
-			writeError(w, errs.Wrap(errs.Internal, err, "打开「启用或关闭 Windows 功能」失败: "+err.Error()))
+			writeError(w, errs.Wrap(errs.Internal, err, "无法打开「启用或关闭 Windows 功能」").WithOutput(err.Error()))
 			return
 		}
 		writeJSON(w, http.StatusOK, struct{}{})
@@ -546,7 +546,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.openPath(moduleSourceURL); err != nil {
-			writeError(w, errs.Wrap(errs.Internal, err, "在默认浏览器里打开 "+moduleSourceURL+" 失败: "+err.Error()))
+			writeError(w, errs.Wrap(errs.Internal, err, "默认浏览器未能打开网页").WithOutput(moduleSourceURL+"\n"+err.Error()))
 			return
 		}
 		writeJSON(w, http.StatusOK, struct{}{})
@@ -558,7 +558,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.firewall(); err != nil {
-			writeError(w, errs.Wrap(errs.Internal, err, "打开 Windows 防火墙设置失败: "+err.Error()))
+			writeError(w, errs.Wrap(errs.Internal, err, "无法打开 Windows 防火墙设置").WithOutput(err.Error()))
 			return
 		}
 		writeJSON(w, http.StatusOK, struct{}{})
@@ -569,7 +569,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		dir = s.root.LogsDir()
 		// a root that never booted has no logs folder yet; an empty one is what there is to see
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			writeError(w, errs.Wrap(errs.Internal, err, "建不了日志文件夹 "+dir+": "+err.Error()))
+			writeError(w, errs.Wrap(errs.Internal, err, "无法创建日志文件夹").WithOutput(err.Error()))
 			return
 		}
 	case "instance":
@@ -583,7 +583,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		}
 		dir = filepath.Join(s.root.AvdHome(), root.AvdName(*body.Index)+".avd")
 		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-			writeError(w, errs.Newf(errs.NotFound, "实例 %d 的文件夹不存在: %s", *body.Index, dir))
+			writeError(w, errs.Newf(errs.NotFound, "找不到实例 %d 的文件夹", *body.Index).WithOutput(dir))
 			return
 		}
 	case "pictures":
@@ -598,7 +598,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		// where the window saves what the page exports (a key mapping, a macro)
 		d, why := s.downloadsDir()
 		if d == "" {
-			writeError(w, errs.New(errs.NotFound, "找不到「下载」文件夹: "+why))
+			writeError(w, errs.New(errs.NotFound, "找不到「下载」文件夹").WithOutput(why))
 			return
 		}
 		dir = d
@@ -615,13 +615,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.openPath(dir); err != nil {
-		message := "在资源管理器里打开 "
-		if platform.MirrorOS == "macos" {
-			message = "在 Finder 里打开 "
-		} else if platform.Linux() {
-			message = "在文件管理器里打开 "
-		}
-		writeError(w, errs.Wrap(errs.Internal, err, message+dir+" 失败: "+err.Error()))
+		writeError(w, errs.Wrap(errs.Internal, err, "无法打开所选文件夹").WithOutput(dir+"\n"+err.Error()))
 		return
 	}
 	writeJSON(w, http.StatusOK, struct{}{})
@@ -643,7 +637,7 @@ func (s *server) collectZip(id string) (string, error) {
 		return "", errs.Newf(errs.NotFound, "任务 %s 不是做完了的收集问题信息", id)
 	}
 	if st, err := os.Stat(res.ZipPath); err != nil || st.IsDir() {
-		return "", errs.Newf(errs.NotFound, "问题包已经不在了: %s", res.ZipPath)
+		return "", errs.New(errs.NotFound, "找不到已生成的问题包").WithOutput(res.ZipPath)
 	}
 	return res.ZipPath, nil
 }

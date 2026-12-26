@@ -548,7 +548,11 @@ func TestReportConfigMatchesScript(t *testing.T) {
 				t.Fatalf("unexpected golden shape: %q", wl)
 			}
 			compareLines(t, "report-config", res.Lines, wl[1:len(wl)-2])
-			if res.Message != wl[len(wl)-1] {
+			if f.sc.ClipboardErr != "" {
+				if res.ClipboardError != f.sc.ClipboardErr || res.Message != clipboardError || strings.Contains(res.Message, f.sc.ClipboardErr) {
+					t.Errorf("clipboard details=%q message=%q", res.ClipboardError, res.Message)
+				}
+			} else if res.Message != wl[len(wl)-1] {
 				t.Errorf("message %q, the script %q", res.Message, wl[len(wl)-1])
 			}
 			if res.Text != strings.Join(wl[1:len(wl)-2], "\r\n") || len(copied) != 1 || copied[0] != res.Text {

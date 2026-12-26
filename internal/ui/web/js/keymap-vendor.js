@@ -107,7 +107,7 @@ export function openVendorKeymapImport(path, revision, onImport, download, next 
       params.set('sourceIndex', instance.value);
       params.set('sourceFile', scheme.value);
     } else {
-      if (selectedFile.size > 8 * 1024 * 1024) throw new Error(t('方案文件超过 8 MiB'));
+      if (selectedFile.size > 8 * 1024 * 1024) throw new Error(t('方案文件超过 8 MB'));
       source = new Blob([await selectedFile.arrayBuffer()]);
     }
     if (!sourceHasSize) {

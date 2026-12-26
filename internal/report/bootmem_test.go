@@ -64,7 +64,7 @@ func TestBootMemory(t *testing.T) {
 	when := boots[0].started.Local().Format("2006-01-02 15:04")
 	for _, want := range []string{
 		"mas_0 " + when + " 的开机（qemu pid 200）：",
-		"  判断：这次开机期间宿主内存紧张：开机后 2 分钟 qemu 工作集被修剪到 907 MB（提交的 15 %），电脑在开机后 0 分钟提交到了上限的 95 %",
+		"  判断：这次开机期间电脑内存偏紧：开机后 2 分钟模拟器占用的物理内存降至 907 MB（已申请量的 15 %），开机后 0 分钟已申请内存达到可分配上限的 95 %",
 		"  头 30 分钟：3 次采样，qemu 工作集最高 4191 MB，之后最低 907 MB（开机后 2 分钟），电脑可用物理内存最低 3360 MB（开机后 1 分钟），" +
 			"提交最高到上限的 95 %（开机后 0 分钟），提交上限变大 1 次（页面文件扩容），qemu 硬缺页最多每分钟 12000 次（开机后 2 分钟），" +
 			"电脑从盘换入最多每分钟 40000 页（开机后 2 分钟），窗口在前台 2 次、在后台 1 次",
@@ -73,7 +73,7 @@ func TestBootMemory(t *testing.T) {
 		"  宿主 CPU 前几名（采样最高）：qemu-system-x86_64.exe 48.25 %；MaaCore.exe 12.50 %",
 		"  开机时别的模拟器进程：MuMuVMMHeadless.exe（MuMu）提交 6625 MB、工作集 3000 MB",
 		"  开机后 40 分钟别的模拟器进程变成：没有认得出的",
-		"  判断：没看出宿主内存紧张",
+		"  判断：未发现电脑内存紧张",
 	} {
 		if !hasBootMemoryLine(text, want) {
 			t.Errorf("missing line %q in\n%s", want, strings.Join(text, "\n"))

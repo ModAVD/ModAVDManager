@@ -120,7 +120,7 @@ func (p Profile) ReadVerified(dir, name string) ([]byte, error) {
 func NextProfile(release string) (Profile, error) {
 	m := nextRelease.FindStringSubmatch(release)
 	if m == nil || m[2]+"-"+m[1] != WindowsX64API37Profile.KMI {
-		return Profile{}, fmt.Errorf("没有适配内核 %s 的 KernelSU 模块", release)
+		return Profile{}, fmt.Errorf("当前系统的内核版本 %s 暂无适配的 KernelSU 模块", release)
 	}
 	p := WindowsX64API37Profile
 	p.KernelRelease = release

@@ -1,4 +1,4 @@
 {
-  "实例 %d diagnostics 不是布尔值，已跳过日志删除": "diagnostics of instance %d is not a boolean; log deletion skipped",
-  "实例 %d diagnosticsSince 无效，已跳过日志删除": "diagnosticsSince of instance %d is invalid; log deletion skipped"
+  "实例 %d 的诊断模式设置无效，未删除日志": "Instance %d has an invalid diagnostic mode setting; no logs were deleted",
+  "实例 %d 的诊断模式开始时间无效，未删除日志": "Instance %d has an invalid diagnostic mode start time; no logs were deleted"
 }

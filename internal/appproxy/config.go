@@ -134,7 +134,7 @@ func ParseServer(s string) (Server, error) {
 	}
 	a, ok := ipv4(host)
 	if !ok {
-		return Server{}, fmt.Errorf("代理地址要写 IPv4 地址：%q", s)
+		return Server{}, errors.New("代理地址需要使用 IPv4 地址")
 	}
 	return Server{Scheme: scheme, Addr: netip.AddrPortFrom(a, port)}, nil
 }
@@ -151,7 +151,7 @@ func GuestServer(s string) (srv Server, changed bool, err error) {
 	}
 	a, ok := ipv4(host)
 	if !ok {
-		return Server{}, false, fmt.Errorf("代理地址要写 IPv4 地址或 localhost：%q", s)
+		return Server{}, false, errors.New("代理地址需要使用 IPv4 地址或 localhost")
 	}
 	return Server{Scheme: scheme, Addr: netip.AddrPortFrom(a, port)}, changed, nil
 }
@@ -170,7 +170,7 @@ func splitServer(s string) (scheme, host string, port uint16, err error) {
 	}
 	u, err := url.Parse(s)
 	if err != nil {
-		return "", "", 0, fmt.Errorf("不是代理地址：%q", s)
+		return "", "", 0, errors.New("代理地址格式无效")
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "socks5", "socks5h":
@@ -184,11 +184,11 @@ func splitServer(s string) (scheme, host string, port uint16, err error) {
 		return "", "", 0, errors.New("不支持要账号密码的代理")
 	}
 	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return "", "", 0, fmt.Errorf("代理地址只写「类型://地址:端口」：%q", s)
+		return "", "", 0, errors.New("代理地址只需填写类型、地址和端口（例如 http://127.0.0.1:7890）")
 	}
 	n, err := strconv.Atoi(u.Port())
 	if err != nil || n < 1 || n > 65535 {
-		return "", "", 0, fmt.Errorf("代理地址要带端口（1–65535）：%q", s)
+		return "", "", 0, errors.New("代理地址需要填写 1 到 65535 之间的端口")
 	}
 	return scheme, u.Hostname(), uint16(n), nil
 }

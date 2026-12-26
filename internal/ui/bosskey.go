@@ -86,7 +86,8 @@ func (b *bossKeys) sync(want map[string]bool) {
 		id := b.freeID()
 		if err := b.host.RegisterHotKey(id, k); err != nil {
 			if !b.taken[key] {
-				b.log.Warnf("老板键 %s 注册不上，可能被别的程序占了，在这台实例的设置里换一个: %v", key, err)
+				b.log.Warnf("无法启用老板键 %s，请换一组按键再试", key)
+				b.log.Infof("%s", errs.LogText(err))
 			}
 			b.taken[key] = true
 			continue
@@ -166,7 +167,8 @@ func (s *server) startTray(newTray newTrayFunc) {
 	tip := "ModAVD 管理器 · " + s.root.Dir
 	host, err := newTray(tip, trayEvents{hotKey: s.onHotKey, click: s.onTrayOpen, doubleClick: s.onTrayDoubleClick, open: s.onTrayOpen, exit: s.onTrayExit})
 	if err != nil {
-		s.log.Warnf("放不了托盘图标，老板键也用不了；关掉窗口管理器就退出: %v", err)
+		s.log.Warnf("无法显示托盘图标，老板键未启用；关闭窗口将退出管理器")
+		s.log.Infof("%s", errs.LogText(err))
 		return
 	}
 	s.tray = host
@@ -249,13 +251,15 @@ func (s *server) trayManagerWindow(toggle bool) {
 		return
 	}
 	if found, err := s.managerWindows(toggle); err != nil {
-		s.log.Warnf("没能切换管理器窗口: %v", err)
+		s.log.Warnf("未能切换管理器窗口")
+		s.log.Infof("%s", errs.LogText(err))
 		return
 	} else if found {
 		return
 	}
 	if w, err := s.launch(s.base + "?t=" + s.token); err != nil {
-		s.log.Errorf("打不开管理器窗口: %v", err)
+		s.log.Errorf("无法打开管理器窗口")
+		s.log.Infof("%s", errs.LogText(err))
 	} else {
 		s.rememberWindow(w)
 	}
@@ -285,11 +289,13 @@ func (s *server) stopTray() {
 	select {
 	case <-s.trayExit:
 		if err := s.closeWindow(); err != nil {
-			s.log.Warnf("退出前没能关闭管理器窗口: %v", err)
+			s.log.Warnf("退出前未能关闭管理器窗口")
+			s.log.Infof("%s", errs.LogText(err))
 		}
 	default:
 		if _, err := s.managerWindows(false); err != nil {
-			s.log.Warnf("退出前没能显示管理器窗口: %v", err)
+			s.log.Warnf("退出前未能显示管理器窗口")
+			s.log.Infof("%s", errs.LogText(err))
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

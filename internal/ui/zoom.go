@@ -97,7 +97,7 @@ func (s *server) handleSaveScreenshot(w http.ResponseWriter, r *http.Request) {
 	}
 	name, err := emu.SavePicture(dir, shotName(in, time.Now()), data)
 	if err != nil {
-		writeError(w, errs.Wrap(errs.Internal, err, "截图保存失败: "+err.Error()).WithAdvice("请检查「图片」文件夹所在磁盘的剩余空间和写入权限"))
+		writeError(w, errs.Wrap(errs.Internal, err, "无法保存截图").WithOutput(err.Error()).WithAdvice("请检查「图片」文件夹所在磁盘的剩余空间和写入权限"))
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -106,7 +106,7 @@ func (s *server) handleSaveScreenshot(w http.ResponseWriter, r *http.Request) {
 }
 
 func noPictures(why string) error {
-	return errs.New(errs.NotFound, "找不到「图片」文件夹: "+why)
+	return errs.New(errs.NotFound, "找不到「图片」文件夹").WithOutput(why)
 }
 
 // shotName is what the file of a screenshot is called, without the extension: the name of the instance as the page shows

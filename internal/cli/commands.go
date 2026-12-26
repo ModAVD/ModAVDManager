@@ -2465,7 +2465,7 @@ func installHandoff(c *cmdCtx, r *root.Root, u *update.Updater, afterPID int, re
 		c.log.Infof("等管理器（pid %d）退出", afterPID)
 		if !c.deps.waitExit(waitCtx, afterPID, update.AfterPIDWait) {
 			st = u.Status()
-			err = errs.Newf(errs.Busy, "管理器（pid %d）%d 秒内没有退出，新版没有换上", afterPID, int(update.AfterPIDWait/time.Second)).
+			err = errs.Newf(errs.Busy, "管理器在 %d 秒内未退出，新版没有换上", int(update.AfterPIDWait/time.Second)).WithOutput(fmt.Sprintf("pid=%d", afterPID)).
 				WithAdvice("关掉管理器窗口后再在「设置」里点「更新」；下载好的新版留着，不用重新下载")
 		}
 	}
@@ -2483,13 +2483,15 @@ func installHandoff(c *cmdCtx, r *root.Root, u *update.Updater, afterPID int, re
 	}
 	if reopen != "" {
 		if serr := update.SaveHandoff(r, update.NewHandoffResult(id, st, err, time.Now())); serr != nil {
-			c.log.Warnf("写不了给管理器的更新结果: %v", serr)
+			c.log.Warnf("无法保存本次更新结果")
+			c.log.Infof("%s", errs.LogText(serr))
 		}
 		guard.Close() // a restart can take the gate, including result forwarding
 		args = append(args, update.HandoffArg, string(id))
 		if rerr := c.deps.reopen(reopen, args); rerr != nil {
 			update.TakeHandoff(r, id, time.Now())
-			c.log.Warnf("重新打开管理器（%s）失败: %v", reopen, rerr)
+			c.log.Warnf("更新结束后未能重新打开管理器")
+			c.log.Infof("%s: %s", reopen, errs.LogText(rerr))
 		} else {
 			c.log.Infof("已重新打开管理器")
 		}

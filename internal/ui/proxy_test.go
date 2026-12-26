@@ -271,7 +271,7 @@ func TestProxyPackages(t *testing.T) {
 	h.f.mu.Lock()
 	h.f.shellOut = "cmd: Can't find service: package\n" + systemMarker + "\n"
 	h.f.mu.Unlock()
-	if e := expectError(t, h.do("GET", "/api/instances/3/packages", nil), 500, errs.Internal); !strings.Contains(e.Message, "Can't find service") {
+	if e := expectError(t, h.do("GET", "/api/instances/3/packages", nil), 500, errs.Internal); strings.Contains(e.Message, "Can't find service") || !strings.Contains(e.Output, "Can't find service") {
 		t.Fatalf("pm failed: %+v", e)
 	}
 	// emu says it does not run after the list went stale: the saved snapshot is returned.

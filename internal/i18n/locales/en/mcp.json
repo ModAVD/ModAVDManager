@@ -1,4 +1,6 @@
 {
+  "工具 %s 未能完成：%s": "Tool %s did not finish: %s",
+  "无法生成工具的操作结果": "Could not generate the tool result",
   "\n\n详细信息：\n%v": "\n\nDetails:\n%v",
   "\n开机失败时的客体现场: %v": "\nGuest state at the time of the start failure: %v",
   "%s 不接受参数，收到了: %s": "%s takes no arguments, got: %s",
@@ -27,11 +29,9 @@
   "客户端已完成初始化": "The client finished initialization",
   "客户端请求的协议版本 %s 不支持（支持 %s）": "Protocol version %s requested by the client is not supported (supported: %s)",
   "工具 %s 内部错误: %v\n%s": "Internal error in tool %s: %v\n%s",
-  "工具 %s 失败（%s）: %s": "Tool %s failed (%s): %s",
   "工具 %s 完成，用时 %.1f 秒": "Tool %s finished in %.1f s",
   "工具 %s 已取消（请求 %s）": "Tool %s canceled (request %s)",
   "工具没有返回结果": "The tool returned no result",
-  "工具结果无法编码成 JSON": "The tool result cannot be encoded as JSON",
   "已取消": "Canceled",
   "收到的消息不是合法 JSON，已回复解析错误": "The received message is not valid JSON; replied with a parse error",
   "新建中 %d%%：%s": "Creating %d%%: %s",

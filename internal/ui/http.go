@@ -275,7 +275,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
-		writeErrorStatus(w, http.StatusInternalServerError, errs.Internal, "结果转成 JSON 失败: "+err.Error(), "")
+		writeError(w, errs.Wrap(errs.Internal, err, "未能生成操作结果").WithOutput(err.Error()))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -328,7 +328,7 @@ func parseIndex(s string) (int, error) {
 func decodeJSON(r *http.Request, v any) error {
 	data, err := io.ReadAll(io.LimitReader(r.Body, maxJSONBody+1))
 	if err != nil {
-		return errs.Wrap(errs.Usage, err, "读请求体失败: "+err.Error())
+		return errs.Wrap(errs.Usage, err, "未能读取完整请求").WithOutput(err.Error())
 	}
 	if len(data) > maxJSONBody {
 		return errs.New(errs.Usage, "请求体太大")
@@ -362,7 +362,7 @@ func jsonError(err error) error {
 	if msg, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
 		return errs.Wrap(errs.Usage, err, "不认识的字段 "+msg)
 	}
-	return errs.Wrap(errs.Usage, err, "请求体不是有效的 JSON: "+err.Error())
+	return errs.Wrap(errs.Usage, err, "请求体不是有效的 JSON").WithOutput(err.Error())
 }
 
 func jsonKind(k string) string {

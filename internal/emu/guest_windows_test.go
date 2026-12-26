@@ -3631,7 +3631,7 @@ func TestBootSettingsWriteFailure(t *testing.T) {
 		t.Fatalf("the file's switches not read: %+v", s)
 	}
 	logged := strings.Join(c.lines, "\n")
-	if !strings.Contains(logged, "没能给设置文件") || !strings.Contains(logged, "这次照旧开机") {
+	if !strings.Contains(logged, "未能为实例 5") || !strings.Contains(logged, "的设置补充说明，本次照常开机") {
 		t.Errorf("log:\n%s", logged)
 	}
 	if b, _ := os.ReadFile(path); string(b) != text {

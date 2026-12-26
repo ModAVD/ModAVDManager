@@ -26,7 +26,8 @@ func (s *server) invoke(c stdio.Call, t *toolDef, a args) (stdio.ToolResult, fun
 		if c.Context.Err() != nil {
 			s.log.Infof("工具 %s 已取消（请求 %s）", t.Name, c.ID)
 		} else {
-			s.log.Warnf("工具 %s 失败（%s）: %s", t.Name, e.Code, errs.LogText(err))
+			s.log.Warnf("工具 %s 未能完成：%s", t.Name, e.Message)
+			s.log.Infof("%s: %s", e.Code, errs.LogText(err))
 		}
 		res.Content = []stdio.TextContent{{Type: "text", Text: errorText(err)}}
 		res.IsError = true
@@ -65,7 +66,7 @@ func (s *server) execTool(c stdio.Call, t *toolDef, a args) (json.RawMessage, ba
 		data, err = diagnosticToolResult(t.Name, data)
 	}
 	if err != nil {
-		return nil, b, errs.Wrap(errs.Internal, err, "工具结果无法编码成 JSON")
+		return nil, b, errs.Wrap(errs.Internal, err, "无法生成工具的操作结果").WithOutput(err.Error())
 	}
 	if !stdio.IsObject(data) {
 		return nil, b, errs.New(errs.Internal, "工具没有返回结果")

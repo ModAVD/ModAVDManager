@@ -116,7 +116,7 @@ func TestLinksAndCancel(t *testing.T) {
 	fixture(t, outside, "not-in-root")
 	if err := os.Symlink(outside, filepath.Join(dir, "outside")); err == nil {
 		links++
-		if _, err := Scan(t.Context(), &root.Root{Dir: filepath.Join(dir, "outside")}); err == nil || !strings.Contains(err.Error(), "符号链接") {
+		if _, err := Scan(t.Context(), &root.Root{Dir: filepath.Join(dir, "outside")}); err == nil || !strings.Contains(err.Error(), "当前文件夹是链接") {
 			t.Fatalf("linked root: %v", err)
 		}
 	} else {

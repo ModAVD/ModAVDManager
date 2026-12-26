@@ -54,7 +54,7 @@ const (
 	configNotOpen  = "游戏包：没有实例开着，读不到。开着实例时再生成一次，就会列出来"
 	emuCheckWait   = 20 * time.Second
 	clipboardOK    = "已复制到剪贴板：在 GitHub 新开 issue 时，贴到「配置信息」一栏，最后两行不用补。"
-	clipboardError = "复制到剪贴板失败（%s），请手动选中上面的文字复制。"
+	clipboardError = "未能复制到剪贴板，请选中上面的文字手动复制。"
 )
 
 // ConfigOptions for BuildConfig.
@@ -169,8 +169,8 @@ func BuildConfig(ctx context.Context, r *root.Root, opt ConfigOptions) (*ConfigR
 		copyFn = copyClipboard
 	}
 	if err := copyFn(res.Text); err != nil {
-		res.Clipboard, res.ClipboardError = "failed", errs.As(err).Message
-		res.Message = fmt.Sprintf(clipboardError, res.ClipboardError)
+		res.Clipboard, res.ClipboardError = "failed", errs.LogText(err)
+		res.Message = clipboardError
 	} else {
 		res.Clipboard, res.Message = "copied", clipboardOK
 	}

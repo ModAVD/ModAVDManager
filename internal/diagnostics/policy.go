@@ -55,13 +55,13 @@ func Parse(o *jsonord.Obj) (map[int]State, error) {
 		m := instances.Get(key).Obj()
 		if m.Has("diagnostics") {
 			if _, ok := m.Get("diagnostics").BoolVal(); !ok {
-				return nil, fmt.Errorf("实例 %d diagnostics 不是布尔值，已跳过日志删除", i)
+				return nil, fmt.Errorf("实例 %d 的诊断模式设置无效，未删除日志", i)
 			}
 		}
 		s := Of(o, i)
 		if s.Since != "" {
 			if _, err := time.Parse(time.RFC3339Nano, s.Since); err != nil {
-				return nil, fmt.Errorf("实例 %d diagnosticsSince 无效，已跳过日志删除", i)
+				return nil, fmt.Errorf("实例 %d 的诊断模式开始时间无效，未删除日志", i)
 			}
 		}
 		states[i] = s

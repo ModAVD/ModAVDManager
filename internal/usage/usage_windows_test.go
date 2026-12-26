@@ -21,7 +21,7 @@ func TestJunctionRoot(t *testing.T) {
 		t.Skipf("mklink /J: %v %s", err, out)
 	}
 	got, err := Scan(t.Context(), &root.Root{Dir: filepath.Join(dir, "link")})
-	if got != nil || err == nil || !strings.Contains(err.Error(), "目录联接") {
+	if got != nil || err == nil || !strings.Contains(err.Error(), "当前文件夹是链接") {
 		t.Fatalf("junction root: %+v %v", got, err)
 	}
 }

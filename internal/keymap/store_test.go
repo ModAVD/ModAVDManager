@@ -78,7 +78,7 @@ func TestInvalidExchange(t *testing.T) {
 				t.Fatal("fixture did not contain value to replace")
 			}
 			if _, err := DecodeExchange(strings.NewReader(input)); errs.CodeOf(err) != errs.InvalidArgument ||
-				!strings.Contains(err.Error(), tc.problem) {
+				!strings.Contains(errs.LogText(err), tc.problem) {
 				t.Fatalf("expected rejection mentioning %q, got %v", tc.problem, err)
 			}
 		})
@@ -92,7 +92,7 @@ func TestDocumentRejectsUnknownFields(t *testing.T) {
 	} {
 		document := `{"schemaVersion":1,"revision":0,"activeProfileId":"","profiles":[],` + tt.member + `}`
 		for _, decode := range []func(io.Reader) (Document, error){DecodeDocument, DecodeDraft} {
-			if _, err := decode(strings.NewReader(document)); errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), tt.field) {
+			if _, err := decode(strings.NewReader(document)); errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(errs.LogText(err), tt.field) {
 				t.Fatalf("expected rejection of %q, got %v", tt.field, err)
 			}
 		}

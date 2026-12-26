@@ -3,6 +3,8 @@ package appproxy
 import (
 	"strings"
 	"testing"
+
+	"modavd/internal/errs"
 )
 
 func TestParseServer(t *testing.T) {
@@ -39,6 +41,14 @@ func TestParseServer(t *testing.T) {
 	}
 	if _, err := ParseServer("10.0.2.2:7890"); err == nil || !strings.Contains(err.Error(), "socks5://") {
 		t.Errorf("no kind: %v", err)
+	}
+}
+
+func TestInvalidServerDoesNotEchoSecrets(t *testing.T) {
+	for _, in := range []string{"http://user:DO-NOT-LOG@localhost:80", "http://localhost:80?token=DO-NOT-LOG", "http://%zz:DO-NOT-LOG"} {
+		if _, err := ParseServer(in); err == nil || strings.Contains(errs.LogText(err), "DO-NOT-LOG") {
+			t.Fatal("expected a rejection without embedded credentials")
+		}
 	}
 }
 

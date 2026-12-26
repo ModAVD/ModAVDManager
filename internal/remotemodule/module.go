@@ -109,12 +109,12 @@ func Inspect(path string) (Info, error) {
 func readFile(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "无法读取所选文件: "+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, "无法读取所选的远程访问模块").WithOutput(err.Error())
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, MaxFile+1))
 	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "无法读取所选文件: "+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, "无法读取所选的远程访问模块").WithOutput(err.Error())
 	}
 	if len(data) > MaxFile {
 		return nil, errs.New(errs.InvalidArgument, "所选文件不是远程访问模块")
@@ -132,7 +132,7 @@ func Install(from, dir string) (Info, error) {
 		return Info{}, err
 	}
 	fail := func(err error) (Info, error) {
-		return Info{}, errs.Wrap(errs.Internal, err, "无法保存远程访问模块: "+err.Error())
+		return Info{}, errs.Wrap(errs.Internal, err, "无法保存远程访问模块").WithOutput(err.Error())
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fail(err)
@@ -172,7 +172,7 @@ func copyFile(from, to string) error {
 func Remove(dir string) error {
 	err := os.Remove(Path(dir))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errs.Wrap(errs.Internal, err, "无法删除远程访问模块: "+err.Error())
+		return errs.Wrap(errs.Internal, err, "无法删除远程访问模块").WithOutput(err.Error())
 	}
 	os.Remove(dir)
 	return nil

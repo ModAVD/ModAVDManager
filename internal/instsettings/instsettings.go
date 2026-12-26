@@ -45,6 +45,7 @@ import (
 	"github.com/pelletier/go-toml/v2/unstable"
 
 	"modavd/internal/engine"
+	"modavd/internal/errs"
 )
 
 // FileName is the file in the instance's folder.
@@ -1270,7 +1271,7 @@ func Complete(dir string, k engine.Kind) (added []string, err error) {
 		if alreadyReportedLayout(path, data) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("%s 用了内联表或根级点号键，这种写法不自动补说明；如需自动补说明，请改用 [guest] 这样的分段写法", FileName)
+		return nil, errs.New(errs.Internal, "当前设置文件的格式不支持自动补充说明，原文件未改动").WithOutput(FileName + ": inline table or root-level dotted key")
 	}
 	switches := mentioned(data)
 	type insertion struct {
@@ -1329,7 +1330,7 @@ func Complete(dir string, k engine.Kind) (added []string, err error) {
 	out.Write(data[last:])
 	out.WriteString(strings.ReplaceAll(tail.String(), "\n", newline))
 	if !sameDocument(data, out.Bytes()) {
-		return nil, fmt.Errorf("%s 里加上新开关的说明会改变读出来的设置，这次没加", FileName)
+		return nil, errors.New("补充说明会改变现有设置，原文件未改动")
 	}
 	if err := replaceFile(path, out.Bytes(), data, info); err != nil {
 		if errors.Is(err, errFileChanged) {

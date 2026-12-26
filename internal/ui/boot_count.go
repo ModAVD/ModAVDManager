@@ -29,7 +29,7 @@ func (s *server) handleSetBootCount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := bootcount.SetEnabled(*req.Enabled); err != nil {
-		writeError(w, errs.Wrap(errs.Internal, err, "保存使用统计设置失败: "+err.Error()))
+		writeError(w, errs.Wrap(errs.Internal, err, "无法保存使用统计设置").WithOutput(err.Error()))
 		return
 	}
 	s.log.Infof("使用统计: %t", *req.Enabled)

@@ -248,11 +248,8 @@ func (s *server) screenshotError(ctx context.Context, i int, e *shotEntry, err e
 	}
 	s.shots.mu.Unlock()
 	if logFailure {
-		if sharedMemoryScreenshots {
-			s.log.Warnf("实例 %d 共享内存截图失败: %v", i, err)
-		} else {
-			s.log.Warnf("实例 %d ADB 截图失败: %v", i, err)
-		}
+		s.log.Warnf("未能获取实例 %d 的画面", i)
+		s.log.Infof("%s", errs.LogText(err))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
@@ -489,7 +486,7 @@ func (s *server) sendInput(ctx context.Context, i int, command func() (string, e
 			return err
 		}
 		if res.ExitCode != 0 {
-			return errs.Newf(errs.Internal, "实例 %d 发送 %s 失败: %s", i, text, clip(res.Output, 300))
+			return errs.Newf(errs.Internal, "未能将操作发送给实例 %d", i).WithOutput(fmt.Sprintf("%s: exit=%d\n%s", text, res.ExitCode, clip(res.Output, 300)))
 		}
 		return nil
 	})

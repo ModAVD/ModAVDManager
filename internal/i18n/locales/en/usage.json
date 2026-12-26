@@ -1,5 +1,5 @@
 {
-  "根目录是符号链接或目录联接，请从实际目录查看存储用量": "The root folder is a symbolic link or junction. Open the target folder to view storage usage.",
-  "已取消": "Canceled",
-  "无法读取存储用量，请检查根目录和访问权限": "Cannot measure storage usage. Check the root folder and its permissions."
+  "当前文件夹是链接，请从实际安装文件夹查看存储用量": "This folder is a link; check storage usage from the actual installation folder",
+  "无法读取存储用量，请确认能打开安装文件夹": "Could not read storage usage; check that you can open the installation folder",
+  "已取消": "Canceled"
 }

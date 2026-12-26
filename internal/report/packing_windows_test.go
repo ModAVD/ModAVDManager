@@ -124,7 +124,7 @@ func TestCollectPackingFailureKeepsStage(t *testing.T) {
 	if readErr != nil || len(dirs) != 1 {
 		t.Fatalf("lost report on a packing error: %v %v", dirs, readErr)
 	}
-	if !strings.Contains(errs.As(err).Advice, filepath.Join(stage, dirs[0].Name())) {
+	if strings.Contains(err.Error(), stage) || !strings.Contains(errs.As(err).Output, filepath.Join(stage, dirs[0].Name())) {
 		t.Fatal(err)
 	}
 }

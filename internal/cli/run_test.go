@@ -470,6 +470,18 @@ func TestJSONEmptyListIsArray(t *testing.T) {
 	}
 }
 
+func TestJSONEncodingFailureKeepsDiagnosticsSeparate(t *testing.T) {
+	var b bytes.Buffer
+	if writeJSONLine(&b, make(chan int)) {
+		t.Fatal("unencodable result succeeded")
+	}
+	m := envelope(t, b.String())
+	e := m["error"].(map[string]any)
+	if m["ok"] != false || e["code"] != errs.Internal || e["message"] != "未能生成操作结果" || !strings.Contains(e["output"].(string), "unsupported type: chan int") {
+		t.Fatalf("unexpected error envelope: %+v", m)
+	}
+}
+
 func TestJSONEnvelopeError(t *testing.T) {
 	h := newHarness()
 	h.fake.info = func(i int) (*emu.InstanceInfo, error) {

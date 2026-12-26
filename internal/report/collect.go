@@ -190,9 +190,10 @@ type collector struct {
 	stage string
 	start time.Time
 
-	lines    []string
-	problems []string
-	timings  []string
+	lines          []string
+	problems       []string
+	problemDetails []string
+	timings        []string
 
 	instances         []string            // every <name>.ini in avd\
 	engines           map[int]engine.Kind // instances.<i>.engine; a missing index is classic
@@ -224,6 +225,12 @@ func proxyTypeSummary() string {
 	return fmt.Sprintf("代理类型：%s", hostproxy.CurrentMode().Label())
 }
 
+// recordProblem keeps the public warning separate from the troubleshooting section in summary.txt.
+func (c *collector) recordProblem(detail, message string) {
+	c.problemDetails = append(c.problemDetails, detail)
+	c.problems = append(c.problems, message)
+}
+
 func (c *collector) section(title string) {
 	c.L("")
 	c.L("== " + title + " ==")
@@ -251,9 +258,8 @@ func (c *collector) step(name string, fn func() error) {
 		return fn()
 	}()
 	if err != nil {
-		msg := errText(err)
-		c.L("[本节出错] " + name + "：" + msg)
-		c.problems = append(c.problems, name+"："+msg)
+		c.L("[本节出错] " + name + "：" + errText(err))
+		c.recordProblem(name+"："+errText(err), name+"：本项信息未能收集，详情见问题包")
 	}
 	c.timings = append(c.timings, fmt.Sprintf("%s：%s 秒", name, formatN(c.opt.now().Sub(t0).Seconds(), 1)))
 }
@@ -302,15 +308,15 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	}
 	stageDir, err = filepath.Abs(stageDir)
 	if err != nil {
-		return nil, errs.Wrap(errs.InvalidArgument, err, "暂存目录写法不对："+opt.StageDir)
+		return nil, errs.Wrap(errs.InvalidArgument, err, "问题信息的临时文件夹路径无效").WithOutput(opt.StageDir + "\n" + err.Error())
 	}
 	if err := os.MkdirAll(stageDir, 0o755); err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "建不了暂存目录："+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, "无法创建收集问题信息所需的临时文件夹").WithOutput(err.Error())
 	}
 	stageDir = longPath(stageDir)
 	stage := filepath.Join(stageDir, "modavd-collect-"+stamp+"-"+strconv.Itoa(opt.pid))
 	if err := os.Mkdir(stage, 0o755); err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "建不了暂存目录："+err.Error())
+		return nil, errs.Wrap(errs.Internal, err, "无法创建收集问题信息所需的临时文件夹").WithOutput(err.Error())
 	}
 	defer func() {
 		// Cancellation before the ZIP is complete follows the same cleanup policy in every phase. Once zipStage
@@ -354,7 +360,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	if diagErr != nil {
 		msg := "诊断模式状态未知，按普通规则收集：" + errText(diagErr)
 		c.L(msg)
-		c.problems = append(c.problems, msg)
+		c.recordProblem(msg, "无法读取诊断模式状态，已按普通模式收集")
 	}
 	c.step("ModAVD 目录与版本", c.rootAndVersions)
 	c.step("Windows / CPU / 内存 / 显卡", c.computer)
@@ -377,7 +383,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	if err := c.diagnosticDumps(); err != nil {
 		msg := "诊断崩溃转储：" + errText(err)
 		c.L("[本节出错] " + msg)
-		c.problems = append(c.problems, msg)
+		c.recordProblem(msg, "未能收集崩溃信息，详情见问题包")
 	}
 	c.step("AUTO-MAS 日志", c.autoMAS)
 	c.step("系统事件日志", c.events)
@@ -400,7 +406,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	}
 	if len(c.problems) > 0 {
 		c.L("出错的节：")
-		for _, p := range c.problems {
+		for _, p := range c.problemDetails {
 			c.L("  " + p)
 		}
 	} else {
@@ -448,7 +454,7 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 
 // packFailed: the zip could not be written; the collected files stay in the stage directory.
 func packFailed(err error, stage string) error {
-	return errs.Wrap(errs.Internal, err, "打包失败："+err.Error()).WithAdvice("收集到的文件留在：" + stage)
+	return errs.Wrap(errs.Internal, err, "问题包未能生成，已保留收集到的文件").WithOutput(err.Error() + "\n" + stage).WithAdvice("可在详细信息列出的临时文件夹中查看已收集的文件")
 }
 
 // ---- 1. ModAVD 目录与版本 ----------------------------------------------------------------------------------------
@@ -890,7 +896,7 @@ func (c *collector) instanceFiles() error {
 		// one at a time: a broken instance is written down and the next one collected
 		if err := c.instanceFilesOf(avdDir, ini, name, kind); err != nil {
 			c.L(fmt.Sprintf("%s：收集这台实例时出错：%s", name, errText(err)))
-			c.problems = append(c.problems, "实例 "+name+"："+errText(err))
+			c.recordProblem("实例 "+name+"："+errText(err), "未能收集实例 "+name+" 的全部信息，详情见问题包")
 		}
 	}
 	cfgPath := filepath.Join(c.root, root.MetadataFile)

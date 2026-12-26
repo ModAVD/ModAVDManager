@@ -77,7 +77,7 @@ func (s *server) applyReady() error {
 	}
 	v, err := s.cliVersion(cli)
 	if err != nil {
-		return errs.Wrap(errs.NotReady, err, `运行不了 tools\modavd.exe：`+err.Error()).WithAdvice(cliAdvice)
+		return errs.Wrap(errs.NotReady, err, "未能运行整包更新工具").WithOutput(err.Error()).WithAdvice(cliAdvice)
 	}
 	if v != buildinfo.Version {
 		return errs.Newf(errs.NotReady, `tools\modavd.exe 的版本（%s）和管理器（%s）不一样，不能从管理器更新`, v, buildinfo.Version).
@@ -103,7 +103,8 @@ func (s *server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		result, err := s.updateJob(ctx, j, b, body.Confirmed)
 		if err != nil && ctx.Err() == nil && errs.CodeOf(err) != errs.Canceled {
 			if saveErr := update.RecordManagerFailure(s.root, err); saveErr != nil {
-				s.log.Warnf("上次更新的错误详情保存失败: %v", saveErr)
+				s.log.Warnf("无法保存上次更新的错误详情")
+				s.log.Infof("%s", errs.LogText(saveErr))
 			}
 			s.hub.broadcast("update", s.updateView())
 		}
@@ -149,12 +150,13 @@ func (s *server) updateJob(ctx context.Context, j *job, b backend, confirmed *[]
 	defer func() {
 		if !committed && id != "" {
 			if err := update.CancelHandoff(s.root, id); err != nil {
-				lg.Warnf("取消更新交接失败: %v", err)
+				lg.Warnf("未能取消本次更新交接")
+				lg.Infof("%s", errs.LogText(err))
 			}
 		}
 	}()
 	if err != nil {
-		return nil, errs.Wrap(errs.LaunchFailed, err, `启动不了 tools\modavd.exe 来换上新版：`+errs.As(err).Message).
+		return nil, errs.Wrap(errs.LaunchFailed, err, "未能启动整包更新工具，新版没有换上").WithOutput(errs.As(err).Message).
 			WithAdvice(cliAdvice)
 	}
 	// It waits for us from its first step: gone already means it failed (a crash, an antivirus), and nobody would
@@ -165,7 +167,7 @@ func (s *server) updateJob(ctx context.Context, j *job, b backend, confirmed *[]
 		return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
 	}
 	if !alive() {
-		return nil, errs.New(errs.LaunchFailed, `tools\modavd.exe 启动后马上退出了，新版没有换上`).
+		return nil, errs.New(errs.LaunchFailed, "整包更新工具启动后立即退出，新版没有换上").
 			WithAdvice(cliAdvice + `；原因看 logs\` + updateLogName)
 	}
 	deadline := time.NewTimer(handoffReadyWait)
@@ -177,10 +179,10 @@ func (s *server) updateJob(ctx context.Context, j *job, b backend, confirmed *[]
 		case <-ctx.Done():
 			return nil, errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
 		case <-deadline.C:
-			return nil, errs.New(errs.LaunchFailed, "命令行没有确认接手更新，管理器保持打开，新版没有换上").WithAdvice(cliAdvice)
+			return nil, errs.New(errs.LaunchFailed, "更新工具未确认接手，管理器保持打开，新版没有换上").WithAdvice(cliAdvice)
 		case <-tick.C:
 			if !alive() {
-				return nil, errs.New(errs.LaunchFailed, "命令行在接手更新前退出了，新版没有换上").WithAdvice(cliAdvice)
+				return nil, errs.New(errs.LaunchFailed, "更新工具在接手前退出，新版没有换上").WithAdvice(cliAdvice)
 			}
 		}
 	}
@@ -217,10 +219,10 @@ func (s *server) beforeStopping(ctx context.Context, b backend, version string) 
 	advice := version + " 已下载并核对好；处理好后再点「更新」，不用重新下载"
 	progs, err := s.programsInUse()
 	if err != nil {
-		return errs.Wrap(errs.Internal, err, "查不了有没有别的程序在用这个根目录，一台实例都没关："+err.Error())
+		return errs.Wrap(errs.Internal, err, "未能确认是否有其他程序正在使用这份安装，所有实例均保持原状").WithOutput(err.Error())
 	}
 	if len(progs) > 0 {
-		return errs.Newf(errs.Busy, "还有程序在用这个根目录的 modavd：%s。一台实例都没关", strings.Join(progs, "、")).
+		return errs.Newf(errs.Busy, "还有 %d 个程序正在使用这份安装，一台实例都没关", len(progs)).WithOutput(strings.Join(progs, "\n")).
 			WithAdvice("先关掉它们（比如别的命令行窗口）；" + advice)
 	}
 	list, err := b.List(ctx)

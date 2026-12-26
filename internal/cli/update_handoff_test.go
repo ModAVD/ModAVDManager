@@ -163,7 +163,7 @@ func TestUpdateHandoffManagerStillRunning(t *testing.T) {
 		t.Fatalf("calls %v", *calls)
 	}
 	got := update.TakeHandoff(r, cliHandoffID, time.Now())
-	if got == nil || got.OK || got.Error == nil || got.Error.Code != errs.Busy || !strings.Contains(got.Message, "4242") {
+	if got == nil || got.OK || got.Error == nil || got.Error.Code != errs.Busy || strings.Contains(got.Message, "4242") || !strings.Contains(res.stdout, `"output":"pid=4242"`) {
 		t.Fatalf("handoff %+v", got)
 	}
 }

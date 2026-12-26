@@ -1,4 +1,6 @@
 {
+  "这个 KernelSU 模块支持在运行时卸载，不符合模拟器的启用要求": "This KernelSU module allows unloading while running and cannot be enabled in the emulator",
+  "当前系统的内核版本 %s 暂无适配的 KernelSU 模块": "No compatible KernelSU module is available for kernel version %s",
   "%s 不是普通文件": "%s is not a regular file",
   "%s 过大（%d 字节）": "%s is too large (%d bytes)",
   "cpio 归档缺少 TRAILER!!!": "cpio archive is missing TRAILER!!!",
@@ -47,8 +49,6 @@
   "模块 modinfo 里没有唯一的 name=kernelsu": "The module does not have a unique name=kernelsu metadata entry",
   "模块缺少唯一的 vermagic": "The module does not have a unique vermagic entry",
   "读不了 KernelSU 模块符号表": "Cannot read the KernelSU module symbol table",
-  "KernelSU 模块仍支持在线卸载，不能启用": "The KernelSU module has a live unload entry point and cannot be enabled",
   "KernelSU 内核模块不能含压缩 ELF 节": "A KernelSU kernel module cannot contain compressed ELF sections",
-  "KernelSU 文件校验失败：%s": "KernelSU file verification failed: %s",
-  "没有适配内核 %s 的 KernelSU 模块": "No KernelSU module is available for kernel %s"
+  "KernelSU 文件校验失败：%s": "KernelSU file verification failed: %s"
 }

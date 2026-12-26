@@ -922,7 +922,7 @@ func TestLayoutNoticeOncePerRevision(t *testing.T) {
 	} {
 		write(t, dir, text)
 		added, err := Complete(dir, engine.Classic)
-		if len(added) != 0 || err == nil || !strings.Contains(err.Error(), "这种写法不自动补说明") || strings.Contains(err.Error(), "private") {
+		if len(added) != 0 || err == nil || !strings.Contains(err.Error(), "当前设置文件的格式不支持自动补充说明") || strings.Contains(err.Error(), "private") {
 			t.Fatalf("first notice: %q, %v", added, err)
 		}
 		write(t, dir, text) // identical content, even after another save

@@ -256,11 +256,11 @@ func Judge(samples []Sample, fromMin, toMin int) Verdict {
 				v.Tight, v.TightMin = true, minute
 				switch {
 				case sys.LimitMB > 0 && sys.CommittedMB*100 >= TightCommitPct*sys.LimitMB:
-					v.TightReason = fmt.Sprintf("提交到了上限的 %d %%", sys.CommitPct())
+					v.TightReason = fmt.Sprintf("已申请内存达到可分配上限的 %d %%", sys.CommitPct())
 				case sys.AvailMB < TightAvailMB:
 					v.TightReason = fmt.Sprintf("可用物理内存只剩 %d MB", sys.AvailMB)
 				default:
-					v.TightReason = "提交顶到上限、页面文件扩容"
+					v.TightReason = "可分配的内存上限增大"
 				}
 			}
 		}
@@ -312,22 +312,20 @@ func (v Verdict) Conclusion() string {
 	case v.Samples == 0:
 		return "没有这段时间的内存记录，判断不了"
 	case v.Trimmed && v.Tight:
-		return fmt.Sprintf("这次开机期间宿主内存紧张：开机后 %d 分钟 qemu 工作集被修剪到 %d MB（提交的 %d %%），"+
-			"电脑在开机后 %d 分钟%s", v.TrimmedMin, v.TrimmedWSMB, pct(v.TrimmedWSMB, v.TrimmedCommitMB), v.TightMin,
+		return fmt.Sprintf("这次开机期间电脑内存偏紧：开机后 %d 分钟模拟器占用的物理内存降至 %d MB（已申请量的 %d %%），开机后 %d 分钟%s", v.TrimmedMin, v.TrimmedWSMB, pct(v.TrimmedWSMB, v.TrimmedCommitMB), v.TightMin,
 			v.TightReason)
 	case v.Trimmed && !v.HasSystem:
-		return fmt.Sprintf("开机后 %d 分钟 qemu 工作集掉到 %d MB（提交的 %d %%），电脑的内存数读不到，判断不了是不是宿主内存紧张",
+		return fmt.Sprintf("开机后 %d 分钟模拟器占用的物理内存降至 %d MB（已申请量的 %d %%），没有电脑内存数据，无法判断原因",
 			v.TrimmedMin, v.TrimmedWSMB, pct(v.TrimmedWSMB, v.TrimmedCommitMB))
 	case v.Trimmed:
-		return fmt.Sprintf("开机后 %d 分钟 qemu 工作集掉到 %d MB（提交的 %d %%），但电脑的提交和可用内存都没到紧张的线，"+
-			"不判为宿主内存紧张（可能是客体还回了空闲内存）", v.TrimmedMin, v.TrimmedWSMB,
+		return fmt.Sprintf("开机后 %d 分钟模拟器占用的物理内存降至 %d MB（已申请量的 %d %%），电脑内存并不紧张，可能是模拟器归还了空闲内存", v.TrimmedMin, v.TrimmedWSMB,
 			pct(v.TrimmedWSMB, v.TrimmedCommitMB))
 	case v.Tight:
-		return fmt.Sprintf("电脑内存偏紧（开机后 %d 分钟%s），但 qemu 工作集没有被明显修剪", v.TightMin, v.TightReason)
+		return fmt.Sprintf("电脑内存偏紧（开机后 %d 分钟%s），模拟器占用的物理内存未明显减少", v.TightMin, v.TightReason)
 	case !v.HasSystem:
-		return "qemu 工作集没有被明显修剪；电脑的内存数读不到"
+		return "模拟器占用的物理内存未明显减少，未能读取电脑内存数据"
 	}
-	return "没看出宿主内存紧张"
+	return "未发现电脑内存紧张"
 }
 
 // Details are the numbers behind the conclusion, one line.

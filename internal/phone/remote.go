@@ -192,7 +192,8 @@ func (s *Server) checkModule() {
 			return
 		}
 		if err := remotemodule.Remove(s.moduleDir()); err != nil {
-			s.log.Warnf("手机访问：无法清理远程访问模块的文件: %v", err)
+			s.log.Warnf("手机访问：未能移除远程访问模块的文件")
+			s.log.Infof("%s", errs.LogText(err))
 		}
 		return
 	}
