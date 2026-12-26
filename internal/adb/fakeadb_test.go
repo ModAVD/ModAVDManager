@@ -358,11 +358,19 @@ func TestBootStatusCommandFallback(t *testing.T) {
 	serial := f.c.Root.Ports().Serial(0)
 	calls := stubQemu(t, win.Process{}, false)
 	f.reset(t, "device:"+serial)
-	if booted, answered := f.c.BootStatus(t.Context(), serial, 5*time.Second); !booted || !answered {
-		t.Fatal("lost the command result after a silent shell-v2 service")
+	for _, reregister := range []bool{true, false} {
+		if booted, answered := f.c.BootStatus(t.Context(), serial, 5*time.Second, reregister); !booted || !answered {
+			t.Fatalf("lost the command result after a silent shell-v2 service (reregister=%v)", reregister)
+		}
 	}
 	f.reset(t)
-	if booted, answered := f.c.BootStatus(t.Context(), serial, 5*time.Second); booted || answered {
+	if booted, answered := f.c.BootStatus(t.Context(), serial, 5*time.Second, false); booted || answered {
+		t.Fatal("missing guest answered during launch")
+	}
+	if len(*calls) != 0 || len(f.registered()) != 0 {
+		t.Fatal("a fresh boot must leave registration to the launcher")
+	}
+	if booted, answered := f.c.BootStatus(t.Context(), serial, 5*time.Second, true); booted || answered {
 		t.Fatal("missing guest appeared online")
 	}
 	if !slices.Equal(*calls, []int{f.c.Root.Ports().Console(0)}) || len(f.registered()) != 0 {

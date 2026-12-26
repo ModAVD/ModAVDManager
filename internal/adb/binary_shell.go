@@ -105,6 +105,11 @@ func adbRequestStatus(conn io.ReadWriter, service string) (string, error) {
 	return string(status[:]), nil
 }
 
+// Keep a complete transport refusal distinct from a shell or I/O error.
+type transportFailure struct{ reason string }
+
+func (e *transportFailure) Error() string { return "adb: " + e.reason }
+
 func (s *BinaryShell) request(service string) error {
 	s.conn.SetDeadline(time.Now().Add(10 * time.Second))
 	status, err := adbRequestStatus(s.conn, service)
@@ -118,6 +123,9 @@ func (s *BinaryShell) request(service string) error {
 		reason, err := readHexPrefixed(s.conn)
 		if err != nil {
 			return err
+		}
+		if strings.HasPrefix(service, "host:transport:") {
+			return &transportFailure{reason: reason}
 		}
 		return fmt.Errorf("adb: %s", reason)
 	}
