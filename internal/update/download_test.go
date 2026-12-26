@@ -70,6 +70,30 @@ func TestMirrorAPIUsesSharedHeadersAndRedaction(t *testing.T) {
 	}
 }
 
+func TestUpdateMalformedRedirectLogs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "/invalid%zz?sig=TEST_REDIRECT")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+	var logs retryLogCapture
+	u := &Updater{l: layout{root: testutil.TempDir(t)}, httpClient: srv.Client(), Log: logx.New(logs.sink)}
+	r := &release{source: SourceMirrorChyan, url: srv.URL + "?key=TEST_REQUEST", assetName: "test.zip", size: 6}
+	_, err := u.download(t.Context(), r)
+	if errs.CodeOf(err) != errs.UpdateUnavailable {
+		t.Fatal("expected update download to fail after retries")
+	}
+	const category = "failed to parse Location header"
+	if strings.Count(logs.text(), category) != downloadAttempts || !strings.Contains(errs.OutputOf(err), category) {
+		t.Error("missing redirect diagnostic in retry logs or final error")
+	}
+	for _, secret := range []string{srv.URL, "TEST_REQUEST", "TEST_REDIRECT", "/invalid", "sig="} {
+		if strings.Contains(logs.text(), secret) || strings.Contains(errs.LogText(err), secret) {
+			t.Fatal("request or redirect data reached update logs or final error")
+		}
+	}
+}
+
 func TestUpdateRejectsWrongContentRange(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Range", "bytes 2-5/6")

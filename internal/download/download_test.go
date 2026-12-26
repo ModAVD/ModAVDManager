@@ -203,6 +203,41 @@ func TestStallAndCancellation(t *testing.T) {
 	}
 }
 
+func TestMalformedRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/absolute":
+			w.Header().Set("Location", "http://127.0.0.1:bad/asset?sig=TEST_ABSOLUTE")
+		case "/relative":
+			w.Header().Set("Location", "/bad%zz?key=TEST_RELATIVE")
+		case "/valid":
+			w.Header().Set("Location", "/file?sig=TEST_VALID")
+		case "/file":
+			io.WriteString(w, "ok")
+			return
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+	d := Client{HTTP: srv.Client()}
+	for _, path := range []string{"/absolute", "/relative"} {
+		_, err := d.Bytes(t.Context(), srv.URL+path+"?key=TEST_REQUEST", "test", 100, time.Second)
+		var transfer *Error
+		if !errors.As(err, &transfer) || transfer.Kind != Network || PublicReason(err) != "无法连接下载服务器" {
+			t.Errorf("%s: expected a connection error", path)
+		}
+		if errs.OutputOf(err) != "failed to parse Location header" {
+			t.Errorf("%s: diagnostics should retain only the Location parse failure", path)
+		}
+	}
+	if b, err := d.Bytes(t.Context(), srv.URL+"/valid", "test", 100, time.Second); err != nil || string(b) != "ok" {
+		t.Error("valid redirect failed")
+	}
+}
+
 func TestRedirectLimit(t *testing.T) {
 	hits := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++; http.Redirect(w, r, "/again", http.StatusFound) }))
@@ -251,6 +286,14 @@ func TestNetErrorRedactsCDK(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestNetErrorPreservesTransportDetail(t *testing.T) {
+	err := &url.Error{Op: "Get", URL: "https://example.invalid/?key=TEST_REQUEST", Err: errors.New("dial tcp: connection refused")}
+	if NetError(fmt.Errorf("wrapped: %w", err), "") != "dial tcp: connection refused" {
+		t.Error("ordinary network error changed")
+	}
+}
+
 func TestDefaultTimeouts(t *testing.T) {
 	c := Client{}
 	tr := NewHTTPClient(0).Transport.(*http.Transport)

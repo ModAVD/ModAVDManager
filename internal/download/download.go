@@ -173,6 +173,12 @@ func NetError(err error, cdk string) string {
 		err = ue.Err
 	}
 	s := err.Error()
+	// net/http formats an invalid redirect and its parse error into one
+	// untyped string. Either part can contain the full signed URL.
+	const badLocation = "failed to parse Location header"
+	if strings.HasPrefix(s, badLocation+" ") {
+		return badLocation
+	}
 	if cdk != "" {
 		for _, secret := range []string{url.QueryEscape(cdk), url.PathEscape(cdk), cdk} {
 			s = strings.ReplaceAll(s, secret, "***")
