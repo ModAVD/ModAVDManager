@@ -10964,7 +10964,7 @@ func TestNextLaunchPrefetchAfterBoot(t *testing.T) {
 	f := &nextBootFake{discard: 4096, fail: []string{"sm idle-maint run"}}
 	m.ADB.Exec = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		code := f.exec(ctx, args, stdout, stderr)
-		if f.cmds[len(f.cmds)-1] == script+"status" {
+		if strings.HasSuffix(strings.Join(args, " "), " "+script+"status") {
 			fmt.Fprintln(stdout, "watchers: 42\nboot: replaying com.example.game")
 		}
 		return code

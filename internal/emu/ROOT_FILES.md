@@ -26,7 +26,7 @@
 
 | 范围 | 集成测试 |
 | --- | --- |
-| 跨平台 | [core_logic_test.go](core_logic_test.go)、[bridge_logic_test.go](bridge_logic_test.go)、[guest_logic_test.go](guest_logic_test.go)、[next_logic_test.go](next_logic_test.go)、[adb_auth_retry_test.go](adb_auth_retry_test.go)、[next_wifi_test.go](next_wifi_test.go)、[afterboot_lanes_test.go](afterboot_lanes_test.go) |
+| 跨平台 | [core_logic_test.go](core_logic_test.go)、[bridge_logic_test.go](bridge_logic_test.go)、[guest_logic_test.go](guest_logic_test.go)、[next_logic_test.go](next_logic_test.go)、[adb_auth_retry_test.go](adb_auth_retry_test.go)、[next_wifi_test.go](next_wifi_test.go) |
 | Windows 核心与生命周期 | [core_windows_test.go](core_windows_test.go)、[flow_windows_test.go](flow_windows_test.go)、[next_windows_test.go](next_windows_test.go)、[adb_auth_retry_windows_test.go](adb_auth_retry_windows_test.go) |
 | Windows 专项 | [guest_windows_test.go](guest_windows_test.go)、[disk_windows_test.go](disk_windows_test.go)、[bridge_next_windows_test.go](bridge_next_windows_test.go)、[translator_windows_test.go](translator_windows_test.go)、[refresh_afterboot_windows_test.go](refresh_afterboot_windows_test.go)、[app_root_noroot_windows_test.go](app_root_noroot_windows_test.go)、[app_icons_windows_test.go](app_icons_windows_test.go) |
 | Windows 外部测试包 | [create_report_windows_test.go](create_report_windows_test.go) |

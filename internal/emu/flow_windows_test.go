@@ -536,11 +536,11 @@ func TestAfterBootNextNoProcessKeepsAppRoot(t *testing.T) {
 func TestAfterBootNextInvalidAppRootKeepsState(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	var warnings []string
-	m := New(r, logx.New(func(level logx.Level, msg string) {
+	m := New(r, logx.New(lockedSink(func(level logx.Level, msg string) {
 		if level == logx.Warn {
 			warnings = append(warnings, msg)
 		}
-	}))
+	})))
 	noQemuProcesses(t)
 	fakeNextQemu(t)
 	fastDebloatWait(t)
@@ -696,11 +696,11 @@ func TestAfterBootNextModuleUpgrade(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)
 			warnings := 0
-			m := New(r, logx.New(func(level logx.Level, msg string) {
+			m := New(r, logx.New(lockedSink(func(level logx.Level, msg string) {
 				if level == logx.Warn && strings.Contains(msg, "模块更新暂存失败") {
 					warnings++
 				}
-			}))
+			})))
 			in := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			if tc.name == "profile v11 defer" || tc.name == "profile v11 stage" || tc.name == "profile v8 upgrades" {
 				in.Config.Set("modavd.deviceProfile", "xiaomi-18")
@@ -927,6 +927,13 @@ func TestAfterBootNextDownloadDisk(t *testing.T) {
 			if got := f.count("modavd-dldisk.sh off"); got != tc.off {
 				t.Errorf("off ran %d times, want %d: %q", got, tc.off, f.cmds)
 			}
+			// The disk's first round judges free space on the file system that the data space check grew.
+			if tc.daemon == 1 {
+				grown, disk, watch := f.index(nextDataMount), f.index("modavd-dldisk.sh daemon"), f.index("modavd-reswatch.sh daemon")
+				if grown < 0 || grown > disk || disk > watch {
+					t.Errorf("want data space check, download disk, resource watch: %d %d %d in %q", grown, disk, watch, f.cmds)
+				}
+			}
 			// The first setup's trim is skipped; the download disk is not behind that check.
 			if tc.daemon == 1 && f.count(nextDiscardProbe) != 0 {
 				t.Errorf("the first setup probed for a trim: %q", f.cmds)
@@ -961,11 +968,11 @@ func TestAfterBootNextDownloadDiskCancel(t *testing.T) {
 func TestAfterBootNextDownloadDiskOffFailure(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	var warns []string
-	m := New(r, logx.New(func(level logx.Level, msg string) {
+	m := New(r, logx.New(lockedSink(func(level logx.Level, msg string) {
 		if level == logx.Warn {
 			warns = append(warns, msg)
 		}
-	}))
+	})))
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 	fastDebloatWait(t)
 	f := &nextBootFake{fail: []string{"modavd-dldisk.sh off"}}
@@ -1269,10 +1276,21 @@ func TestClassicBootNoLinkerAlias(t *testing.T) {
 	}
 }
 
+// lockedSink makes a test's log collector a sink that the steps of a setup may write to side by side.
+func lockedSink(s logx.Sink) logx.Sink {
+	var mu sync.Mutex
+	return func(level logx.Level, msg string) {
+		mu.Lock()
+		defer mu.Unlock()
+		s(level, msg)
+	}
+}
+
 // nextBootFake answers the guest commands of a new engine after-boot run and records them.
 type nextBootFake struct {
-	discard  int64 // advertised discard limit for /data
-	uwbOn    bool  // whether the saved UWB switch is on at boot
+	mu       sync.Mutex // cmds: the last steps run side by side
+	discard  int64      // advertised discard limit for /data
+	uwbOn    bool       // whether the saved UWB switch is on at boot
 	cmds     []string
 	packages []string // installed packages, for `pm list packages`
 	// disabled are the packages the guest reports as disabled, for `pm list packages -d`.
@@ -1316,6 +1334,8 @@ func (f *nextBootFake) fullPackageList() []string {
 }
 
 func (f *nextBootFake) count(sub string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	n := 0
 	for _, c := range f.cmds {
 		if strings.Contains(c, sub) {
@@ -1327,6 +1347,8 @@ func (f *nextBootFake) count(sub string) int {
 
 // countExact is how many recorded commands are exactly cmd.
 func (f *nextBootFake) countExact(cmd string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	n := 0
 	for _, c := range f.cmds {
 		if c == cmd {
@@ -1337,6 +1359,8 @@ func (f *nextBootFake) countExact(cmd string) int {
 }
 
 func (f *nextBootFake) index(sub string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for k, c := range f.cmds {
 		if strings.Contains(c, sub) {
 			return k
@@ -1356,7 +1380,9 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 		rest = rest[1:]
 	}
 	cmd := strings.Join(rest, " ")
+	f.mu.Lock()
 	f.cmds = append(f.cmds, cmd)
+	f.mu.Unlock()
 	for _, bad := range f.fail {
 		if strings.Contains(cmd, bad) {
 			return 1
@@ -1616,11 +1642,11 @@ func TestAfterBootNextHostIme(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r, _ := portPlanRoot(t)
 			var logs []logLine
-			m := New(r, logx.New(func(level logx.Level, msg string) {
+			m := New(r, logx.New(lockedSink(func(level logx.Level, msg string) {
 				if strings.Contains(msg, "宿主输入法") {
 					logs = append(logs, logLine{level, msg})
 				}
-			}))
+			})))
 			inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 			if tc.initialized {
 				if err := writeInitMetaFixture(m.Root, inst.Index, true, "pixel", "", false, "host", nil); err != nil {
@@ -1735,11 +1761,11 @@ func TestAfterBootNextAllowInstallSources(t *testing.T) {
 func TestAfterBootNextAllowInstallSourcesFailure(t *testing.T) {
 	r, _ := portPlanRoot(t)
 	var warnings []string
-	m := New(r, logx.New(func(level logx.Level, msg string) {
+	m := New(r, logx.New(lockedSink(func(level logx.Level, msg string) {
 		if level == logx.Warn {
 			warnings = append(warnings, msg)
 		}
-	}))
+	})))
 	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
 	if err := writeInitMetaFixture(m.Root, inst.Index, true, "pixel", "", false, "host", nil); err != nil {
 		t.Fatal(err)
