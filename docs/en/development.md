@@ -13,6 +13,7 @@ This guide is for ModAVDManager contributors. For usage instructions, see the [d
 | `modavd.exe` / `modavd` | `main.go`, `internal/cli` | CLI and stdio MCP server (no GUI dependencies). |
 | `ModAVD.exe` / `modavd-gui` | `cmd/modavd-gui`, `internal/ui` | Graphical manager (local HTTP server and platform window hosts). |
 | `modavd-proxyd` (guest) | `cmd/modavd-proxyd` | Guest-side Linux daemon for per-app proxying, embedded at build time. |
+| `modavd-preinit` (guest) | `cmd/modavd-preinit` | Small program that Android 17 runs first when it boots. It saves two seconds of waiting in first-stage init; `build.ps1` embeds it, and it goes into the ramdisk with KernelSU. |
 
 ### Internal packages (`internal/`)
 

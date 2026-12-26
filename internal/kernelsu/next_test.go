@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,7 +55,7 @@ func TestNextRamdisk(t *testing.T) {
 		}
 	}
 	build := func() string {
-		path, err := NextRamdisk(filepath.Join(dir, "cache"), base, dir, p)
+		path, err := NextRamdisk(filepath.Join(dir, "cache"), base, dir, p, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +103,45 @@ func TestNextRamdisk(t *testing.T) {
 		seen[changed] = true
 	}
 	input("ksud", []byte("corrupted"))
-	if _, err := NextRamdisk(dir, base, dir, p); err == nil {
+	if _, err := NextRamdisk(dir, base, dir, p, nil); err == nil {
 		t.Fatal("unverified daemon")
+	}
+}
+
+func TestNextRamdiskFirstProgram(t *testing.T) {
+	vendor := encodeLZ4LegacyLiteral(packNewcCPIO([]cpioEntry{{name: "vendor"}}))
+	stock := append(encodeLZ4LegacyLiteral(packNewcCPIO([]cpioEntry{{ino: 7, name: "init", data: []byte("stock")}})), vendor...)
+	cache := t.TempDir()
+	plain, err := cachedRamdisk(cache, stock, []byte("ksuinit"), []byte("ko"), []byte("ksud"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := cachedRamdisk(cache, stock, []byte("ksuinit"), []byte("ko"), []byte("ksud"), []byte("first"))
+	if err != nil || path == plain {
+		t.Fatal(path, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, tail, err := splitFirstLZ4LegacyStream(data)
+	if err != nil || !bytes.HasPrefix(tail, vendor) {
+		t.Fatal(err)
+	}
+	files, err := parseNewcCPIO(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, inodes := map[string]string{}, map[uint32]bool{}
+	for _, f := range files {
+		got[f.name] = string(f.data)
+		inodes[f.ino] = true
+		if f.data != nil && f.name != "init.real" && f.name != "kernelsu.ko" && f.mode != 0o100750 {
+			t.Fatalf("%s has mode %o", f.name, f.mode)
+		}
+	}
+	want := map[string]string{"init": "first", "init.ksu": "ksuinit", "init.real": "stock", "kernelsu.ko": "ko"}
+	if !maps.Equal(got, want) || len(inodes) != len(want) {
+		t.Fatal(got, inodes)
 	}
 }

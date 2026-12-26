@@ -74,7 +74,7 @@ func TestProductionGraphs(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, path := range []string{
-				"modavd", "modavd/cmd/modavd-gui", "modavd/cmd/modavd-proxyd",
+				"modavd", "modavd/cmd/modavd-gui", "modavd/cmd/modavd-preinit", "modavd/cmd/modavd-proxyd",
 				internal + "cli", internal + "ui", internal + "mcp", internal + "engine", internal + "root", emu, contract,
 			} {
 				if err := g.requireMain(path); err != nil {

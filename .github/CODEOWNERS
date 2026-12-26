@@ -19,8 +19,10 @@
 # Full-package update
 /internal/update/                @qiyinxi
 
-# The daemon that runs as root in the guest, and programs pushed into the guest
+# The daemon that runs as root in the guest, the first program of its ramdisk, and programs pushed into the guest
 /cmd/modavd-proxyd/              @qiyinxi
+/cmd/modavd-preinit/             @qiyinxi
+/internal/preinit/               @qiyinxi
 /internal/appproxy/              @qiyinxi
 /internal/emu/appproxy*          @qiyinxi
 /internal/guest/                 @qiyinxi
