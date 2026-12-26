@@ -1,8 +1,10 @@
 package update
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -89,6 +91,11 @@ func LoadSettings() Settings {
 	if json.Unmarshal(b, &f) != nil {
 		return s
 	}
+	return f.settings()
+}
+
+func (f settingsFile) settings() Settings {
+	s := Settings{Source: SourceGitHub}
 	if f.Source == SourceMirrorChyan {
 		s.Source = SourceMirrorChyan
 	}
@@ -153,6 +160,26 @@ func CallerCDK(b64 string) (string, error) {
 	return v, nil
 }
 
+// Read the protected values under the save lock. LoadSettings deliberately
+// treats unreadable credentials as unset, so it cannot be the basis of a write.
+// Refuse to overwrite a file this version cannot fully round-trip.
+func settingsForSave(path string) (settingsFile, error) {
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return settingsFile{}, nil
+	}
+	if err != nil {
+		return settingsFile{}, errs.Wrap(errs.Internal, err, "无法读取现有更新设置，已保留原文件")
+	}
+	var f *settingsFile
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&f) != nil || f == nil || dec.Decode(new(any)) != io.EOF {
+		return settingsFile{}, errs.New(errs.Internal, "无法读取现有更新设置，已保留原文件")
+	}
+	return *f, nil
+}
+
 // SaveSettings changes the source and CDK, preserving the GitHub token.
 func SaveSettings(source string, cdk *string) (Settings, error) {
 	return SaveCredentials(source, cdk, nil)
@@ -183,7 +210,11 @@ func SaveCredentials(source string, cdk, token *string) (Settings, error) {
 		return s, errs.New(errs.Busy, "正在保存更新设置，请稍后再试")
 	}
 	defer lock.Unlock()
-	s = LoadSettings()
+	f, err := settingsForSave(path)
+	if err != nil {
+		return s, err
+	}
+	s = f.settings()
 	switch source {
 	case "":
 	case SourceGitHub, SourceMirrorChyan:
@@ -197,6 +228,7 @@ func SaveCredentials(source string, cdk, token *string) (Settings, error) {
 			return s, err
 		}
 		s.cdk = v
+		f.CDK = ""
 	}
 	if token != nil {
 		v := strings.TrimSpace(*token)
@@ -206,16 +238,17 @@ func SaveCredentials(source string, cdk, token *string) (Settings, error) {
 			return s, errs.New(errs.InvalidArgument, "GitHub token 的格式不对")
 		}
 		s.githubToken = v
+		f.GitHubToken = ""
 	}
-	f := settingsFile{Source: s.Source}
-	if s.cdk != "" {
+	f.Source = s.Source
+	if cdk != nil && s.cdk != "" {
 		blob, err := host.Protect([]byte(s.cdk), cdkEntropy)
 		if err != nil {
 			return s, errs.Wrap(errs.Internal, err, "加密 CDK 失败: "+err.Error())
 		}
 		f.CDK = base64.StdEncoding.EncodeToString(blob)
 	}
-	if s.githubToken != "" {
+	if token != nil && s.githubToken != "" {
 		blob, err := host.Protect([]byte(s.githubToken), githubTokenEntropy)
 		if err != nil {
 			return s, errs.Wrap(errs.Internal, err, "加密 GitHub token 失败")
