@@ -3135,7 +3135,7 @@ func TestWaitBootTimeoutHypervisorDenied(t *testing.T) {
 	}
 	_, err := m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &q, nil, log, &progressor{}, nil, nil, nil)
 	if errs.CodeOf(err) != errs.Timeout || errs.DetailsOf(err)[errs.Reason] != errs.HypervisorAccessDenied ||
-		!strings.Contains(err.Error(), "Windows 拒绝了创建虚拟机") || !strings.Contains(err.Error(), "先退出带反作弊的游戏") {
+		!strings.Contains(err.Error(), "Windows 拒绝了创建虚拟机") || !strings.Contains(err.Error(), "请退出带反作弊的游戏") {
 		t.Fatalf("err %v %v", err, errs.DetailsOf(err))
 	}
 }
@@ -5383,7 +5383,7 @@ func TestStartForWatchNeverLaunches(t *testing.T) {
 	m, i := opsTestInstance(t)
 	q := win.Process{PID: 4242, Created: 1_000_500}
 	_, err := m.Start(context.Background(), i, StartOptions{watchQemu: &q})
-	if errs.CodeOf(err) != errs.LaunchFailed || !strings.Contains(err.Error(), "pid 4242") {
+	if errs.CodeOf(err) != errs.LaunchFailed || !strings.Contains(errs.OutputOf(err), "pid 4242") {
 		t.Fatalf("start: %v (%s)", err, errs.CodeOf(err))
 	}
 	if _, ok := m.readSetupMarker(i); ok {
