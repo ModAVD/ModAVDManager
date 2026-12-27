@@ -173,6 +173,10 @@ func tileWindows(area Rect, windows []arrangeWindow) []Rect {
 			}
 			x := area.Left + int32((i%cols)*width+(width-w)/2)
 			y := area.Top + int32((i/cols)*height+(height-h)/2)
+			// A pair tiled in one row starts at the top of its monitor.
+			if len(windows) == 2 && rows == 1 {
+				y = area.Top
+			}
 			tiles[i] = Rect{x, y, x + int32(w), y + int32(h)}
 			used += int64(w) * int64(h)
 		}
