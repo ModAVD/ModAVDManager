@@ -196,11 +196,7 @@ func RunBootWatch(args []string, w io.Writer, newSvc func(*root.Root, *logx.Logg
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
-		for !q.Wait(time.Second) {
-			if ctx.Err() != nil {
-				return
-			}
-		}
+		host.WaitProcessExit(ctx, q, time.Second)
 		cancel()
 	}()
 	if overlayOnly {

@@ -390,7 +390,7 @@ func PrivateServerProcess(r *root.Root) host.Process {
 	if err != nil || !ok {
 		return host.Process{}
 	}
-	p, ok := host.FindProcess(pid)
+	p, ok := host.ProcessIdentity(pid)
 	if !ok || !strings.EqualFold(p.Name, root.CurrentPlatform().ADB) {
 		return host.Process{}
 	}

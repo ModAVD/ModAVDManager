@@ -3,6 +3,7 @@
 package win
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -376,6 +378,58 @@ func TestExitCode(t *testing.T) {
 	}
 }
 
+func TestWatchProcessIdentity(t *testing.T) {
+	p := startChild(t, StartOptions{}, "60")
+	got, ok := ProcessIdentity(p.PID)
+	if !ok || got.PID != p.PID || got.Created == 0 || got.Created != p.Created || !strings.EqualFold(got.Name, filepath.Base(testExe(t))) {
+		t.Fatalf("identity: %+v, want %+v", got, p)
+	}
+	if _, ok := ProcessIdentity(0); ok {
+		t.Fatal("process zero")
+	}
+	wait := func(ctx context.Context, process Process) <-chan bool {
+		done := make(chan bool, 1)
+		go func() { done <- process.WaitExitOrCancel(ctx) }()
+		return done
+	}
+	requireDone := func(done <-chan bool) {
+		t.Helper()
+		select {
+		case observed := <-done:
+			if !observed {
+				t.Fatal("native process wait failed")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("wait did not return")
+		}
+	}
+	reused := p
+	reused.Created++
+	requireDone(wait(t.Context(), reused))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := wait(ctx, p)
+	select {
+	case <-done:
+		t.Fatal("live process reported as gone")
+	case <-time.After(30 * time.Millisecond):
+	}
+	cancel()
+	requireDone(done)
+	requireDone(wait(ctx, p))
+	if !p.Alive() {
+		t.Fatal("cancel affected child")
+	}
+	done = wait(t.Context(), p)
+	if err := p.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	requireDone(done)
+	if after, ok := ProcessIdentity(p.PID); ok && after.Created == p.Created {
+		t.Fatal("exited child reported as live")
+	}
+}
+
 func TestIdentityMismatch(t *testing.T) {
 	p := startChild(t, StartOptions{}, "60")
 	other := p
@@ -649,6 +703,9 @@ func TestListeners(t *testing.T) {
 	if ln6, err := net.Listen("tcp6", "[::1]:0"); err == nil {
 		defer ln6.Close()
 		port6 := ln6.Addr().(*net.TCPAddr).Port
+		if got, ok, err := ListenerPID(port6); err != nil || !ok || got != self {
+			t.Errorf("IPv6 lookup = %d %v %v", got, ok, err)
+		}
 		ls, err := Listeners()
 		if err != nil || !slices.Contains(ls, Listener{Port: port6, PID: self}) {
 			t.Errorf("IPv6 listener %d not found (%v)", port6, err)
@@ -658,7 +715,36 @@ func TestListeners(t *testing.T) {
 	}
 }
 
+func TestConcurrentListenerPID(t *testing.T) {
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() {
+			ln, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer ln.Close()
+			port := ln.Addr().(*net.TCPAddr).Port
+			for range 10 {
+				pid, ok, err := ListenerPID(port)
+				if err != nil || !ok || pid != uint32(os.Getpid()) {
+					t.Errorf("lookup %d: %d %v %v", port, pid, ok, err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
 func TestParseTCPTable(t *testing.T) {
+	rows := func(buf []byte, rowSize, state, port, pid int) []Listener {
+		var result []Listener
+		parseTCPTable(buf, rowSize, state, port, pid, func(l Listener) { result = append(result, l) })
+		return result
+	}
+
 	row := func(buf []byte, off, stateOff, portOff, pidOff int, state uint32, port uint16, pid uint32) {
 		binary.LittleEndian.PutUint32(buf[off+stateOff:], state)
 		binary.BigEndian.PutUint16(buf[off+portOff:], port) // network byte order in the low 16 bits
@@ -669,7 +755,7 @@ func TestParseTCPTable(t *testing.T) {
 	row(buf, 4, tcp4State, tcp4Port, tcp4PID, mibTCPStateListen, 20089, 1234)
 	row(buf, 4+tcp4RowSize, tcp4State, tcp4Port, tcp4PID, 5, 20090, 99) // not LISTEN: kept, its state remembered
 	row(buf, 4+2*tcp4RowSize, tcp4State, tcp4Port, tcp4PID, mibTCPStateListen, 5037, 42)
-	if got := parseTCPTable(buf, tcp4RowSize, tcp4State, tcp4Port, tcp4PID); !slices.Equal(got,
+	if got := rows(buf, tcp4RowSize, tcp4State, tcp4Port, tcp4PID); !slices.Equal(got,
 		[]Listener{{20089, 1234}, {20090, 99}, {5037, 42}}) {
 		t.Errorf("v4 %v", got)
 	}
@@ -682,10 +768,10 @@ func TestParseTCPTable(t *testing.T) {
 	buf6 := make([]byte, 4+tcp6RowSize)
 	binary.LittleEndian.PutUint32(buf6, 2) // claims 2 rows, holds 1: no overrun
 	row(buf6, 4, tcp6State, tcp6Port, tcp6PID, mibTCPStateListen, 20050, 7)
-	if got := parseTCPTable(buf6, tcp6RowSize, tcp6State, tcp6Port, tcp6PID); !slices.Equal(got, []Listener{{20050, 7}}) {
+	if got := rows(buf6, tcp6RowSize, tcp6State, tcp6Port, tcp6PID); !slices.Equal(got, []Listener{{20050, 7}}) {
 		t.Errorf("v6 %v", got)
 	}
-	if got := parseTCPTable(nil, tcp4RowSize, tcp4State, tcp4Port, tcp4PID); got != nil {
+	if got := rows(nil, tcp4RowSize, tcp4State, tcp4Port, tcp4PID); got != nil {
 		t.Errorf("empty %v", got)
 	}
 }
