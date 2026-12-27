@@ -28,11 +28,11 @@ Available ranges depend on the engine (see [CLI: Engine resource limits](cli.md#
 
 ## Instance storage location
 
-When creating or cloning a Windows Next instance, enter the absolute path of an existing folder outside the bundle under **Instance storage location**, or pass `--storage-dir DIR` to `create` or `clone`. Use a regular folder on a fixed local drive outside all ModAVD installations. The path must be free of symbolic links and junctions. Prefer ASCII paths because some versions of the disk tool cannot open paths containing Chinese characters. Leave it blank to keep using the bundle’s `avd` folder. A batch shares one parent folder. Each instance gets a new `mas_<index>.avd` subfolder and existing folders are never overwritten.
+When creating or cloning a Windows Next instance, enter the absolute path of an existing folder outside the bundle under **Instance storage location**, or pass `--storage-dir DIR` to `create` or `clone`. Use a regular folder on a fixed local NTFS or ReFS drive outside all ModAVD installations. The path must be free of symbolic links and junctions. Prefer ASCII paths because some versions of the disk tool cannot open paths containing Chinese characters. Leave it blank to keep using the bundle’s `avd` folder. A batch shares one parent folder. Each instance gets its own `mas_<index>.avd` subfolder. Automatic selection skips indexes whose names are already taken by a file or folder at the destination. Specifying an occupied index fails and leaves the existing data intact.
 
 **The current Windows emulator window cannot use or edit key mappings for external instances.** Keep the default location if you need key mapping.
 
-When opening the emulator window, the manager temporarily creates `mas_<index>.ini` beside the external `mas_<index>.avd` folder and removes it after the window starts. If a file with that name already exists, the manager leaves it alone and the instance can still run headless. If the window fails to open after an interrupted launch, check the file and its origin first.
+When opening the emulator window, the manager temporarily creates `mas_<index>.ini` beside the external `mas_<index>.avd` folder and removes it after the window starts. If the manager exits unexpectedly during launch, it checks the existing file the next time you open the window. It can reuse the file read-only if the contents match exactly, the file is a regular file without links, and no other process is writing to it. Existing files are preserved. If verification fails, the instance can still run headless. Check the file at the path in the error details.
 
 The system check shows free space on the bundle’s default drive. If low space on that drive is the only blocker, you can still create or start an instance on another drive. The external drive must have at least 8 GiB available. Creation and startup also stop if ModAVD cannot check its free space.
 
@@ -40,9 +40,15 @@ For instances with automatic disk growth, the manager shows one low-space warnin
 
 The program, system image and instance registration stay in the bundle. Keep the original paths of the bundle, instance and registration files. If a drive is temporarily disconnected, the index stays reserved. Reconnect it with the original drive letter. If you moved the bundle or opened it through a junction, open ModAVD at its original path.
 
+**Older managers without external storage support do not show external instances. Ignore any prompts to clean up leftover files for those indexes.** Removing the registration can leave the instance unavailable even after you upgrade again.
+
 If the drive failed or was reformatted and you no longer need the instance, select **Remove registration** on the unavailable instance and confirm, or run `modavd forget-storage <index> --yes`. This releases the index and leaves the external folder and its data untouched. **Reconnecting the drive later will not restore the registration.** The manager refuses the operation if the registration is damaged or the instance is in use.
 
-Deleting an instance removes its own data folder, so back it up first. If an open file interrupted a previous deletion, close the program holding it and retry `modavd delete <index> --yes`.
+Deleting an instance removes its own data folder, so back it up first. An interrupted deletion cannot restore files already removed.
+
+- If you see **Deletion incomplete**, close any program or terminal using the folder. Choose **Continue deletion** or retry `modavd delete <index> --yes`.
+- If the empty folder or its parent is already gone, choose **Remove registration** after checking that you no longer need it.
+- If a clone was interrupted and the destination drive is still available, check the target index and run `modavd delete <target-index> --yes` to clean up the partial copy. If the drive is lost and only the local registration remains, you can choose **Remove registration** instead.
 
 To move data to another drive, shut down the source and clone it to the new location. Check the copy before deciding whether to keep the original. The copy has a new index but shares device identifiers and login sessions with the source. Export omits the host storage path. Import creates a new instance in the bundle’s `avd` folder.
 

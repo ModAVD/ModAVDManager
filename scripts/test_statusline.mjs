@@ -128,6 +128,14 @@ test('nothing going on: how many run and the memory in use; opened, every instan
   assert.equal(line.querySelector('b').textContent, '全部已关机');
 });
 
+test('the instance list distinguishes an unfinished deletion from a missing folder', () => {
+  show(inst(1, '主号', { storage_unavailable: true, storage_removing: true }), inst(2, '小号', { storage_unavailable: true }));
+  click(line.querySelector('button'));
+  assert.deepEqual(rows(), ['主号 | 继续删除', '小号 | 移除登记']);
+  click(button('继续删除'));
+  assert.deepEqual(asked, [['power', 1, 'resume-delete']]);
+});
+
 test('instance import shows the current step even with no cards and no new percentage', () => {
   const job = { id: 'import', index: -1, kind: 'import-instance', state: 'running', progress: { step: 'archive', done: 84, total: 100 } };
   S.jobs.set(job.id, job);

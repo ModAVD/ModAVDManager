@@ -1,6 +1,7 @@
 package root
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -25,6 +27,52 @@ type storageForget struct {
 
 func forgetRejected(i int) error {
 	return errs.Newf(errs.NotReady, "只能移除已登记且存放位置不可用的外部实例，未移除实例 %d", i)
+}
+
+var (
+	storageIDFormat    = regexp.MustCompile(`^[0-9a-f]{8}:[0-9a-f]{16}$`)
+	storageTokenFormat = regexp.MustCompile(`^[A-Z2-7]{26,}$`)
+)
+
+// An interrupted copy can leave just the record. A finalizing delete
+// always reports NotReady, even when the empty directory can be removed
+// on retry. In both cases require an intact local record and actual absence,
+// validating the nearest remaining parent with the usual storage checks.
+func (r *Root) interruptedStorageMissing(rec storageForget, data []byte) bool {
+	expected, err := json.Marshal(rec.storageRecord)
+	if err != nil || !bytes.Equal(expected, data) || !strings.EqualFold(rec.Root, r.Dir) ||
+		!storageIDFormat.MatchString(rec.Identity) || !storageTokenFormat.MatchString(rec.Token) {
+		return false
+	}
+	p := filepath.VolumeName(rec.Dir) + string(filepath.Separator)
+	parts := strings.Split(rec.Dir[len(p):], string(filepath.Separator))
+	for _, part := range parts[:len(parts)-1] {
+		if !filepath.IsLocal(part) || strings.HasSuffix(strings.ToLower(part), ".avd") ||
+			strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return false
+		}
+	}
+	st, err := os.Lstat(p)
+	if err != nil {
+		return storageVolumeOffline(err)
+	}
+	// Walk down without following a redirected ancestor to probe its children.
+	for _, part := range parts {
+		if !st.IsDir() || storageLink(st) {
+			return false
+		}
+		next := filepath.Join(p, part)
+		st, err = os.Lstat(next)
+		if errors.Is(err, fs.ErrNotExist) {
+			_, err := r.storageParent(p)
+			return err == nil
+		}
+		if err != nil {
+			return false
+		}
+		p = next
+	}
+	return false
 }
 
 // Verify only the local registration. The parent drive may be disconnected.
@@ -49,7 +97,7 @@ func (r *Root) storageToForget(i int) (storageForget, []byte, error) {
 		return reject()
 	}
 	data, err := storageFile(r.StorageRecord(i))
-	if err != nil || json.Unmarshal(data, &rec) != nil || rec.Removing || rec.Token == "" || rec.Identity == "" ||
+	if err != nil || json.Unmarshal(data, &rec) != nil || rec.Removing && rec.Forgetting || rec.Token == "" || rec.Identity == "" ||
 		!filepath.IsAbs(rec.Root) || !filepath.IsAbs(rec.Dir) || len(filepath.VolumeName(rec.Dir)) != 2 ||
 		filepath.Join(filepath.Dir(rec.Dir), AvdName(i)+".avd") != rec.Dir ||
 		strings.ContainsAny(rec.Dir[2:], ":\r\n\x00") {
@@ -66,7 +114,10 @@ func (r *Root) storageToForget(i int) (storageForget, []byte, error) {
 		if fields[ExternalStorageKey] != "true" || !strings.EqualFold(fields["path"], rec.Dir) || fields["path.rel"] != "" {
 			return reject()
 		}
-	} else if !rec.Forgetting || !errors.Is(err, fs.ErrNotExist) {
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return reject()
+	}
+	if !rec.Forgetting && (rec.Removing || ini == nil) && !r.interruptedStorageMissing(rec, data) {
 		return reject()
 	}
 	if _, err := r.ResolveInstanceDir(i); errs.CodeOf(err) != errs.NotReady {
@@ -80,20 +131,24 @@ func (r *Root) storageToForget(i int) (storageForget, []byte, error) {
 	if err != nil {
 		return rec, nil, err
 	}
-	if !rec.matchesMeta(meta.Obj(), i) {
+	if !rec.matchesMeta(meta.Obj(), i, ini == nil) {
 		return reject()
 	}
 	return rec, ini, nil
 }
 
-func (rec storageForget) matchesMeta(meta *jsonord.Obj, i int) bool {
+func (rec storageForget) matchesMeta(meta *jsonord.Obj, i int, noINI bool) bool {
 	instances := meta.Get("instances")
 	if instances.Kind() != jsonord.Object {
-		return false
+		return noINI && !meta.Has("instances")
 	}
 	index := strconv.Itoa(i)
-	if rec.Forgetting && !instances.Obj().Has(index) {
-		return true
+	if !instances.Obj().Has(index) {
+		return rec.Forgetting || noINI
+	}
+	// Only a delete can remove the INI before the instance metadata.
+	if noINI && !rec.Removing && !rec.Forgetting {
+		return false
 	}
 	k, ok := instances.Obj().Get(index).Obj().Get(InstanceEngineKey).Str()
 	return ok && k == NextEngineName
@@ -103,7 +158,7 @@ func (rec storageForget) matchesMeta(meta *jsonord.Obj, i int) bool {
 // The manager calls commit under the instance config lock after checking
 // lifecycle locks and processes. A replacement registration fails the recheck.
 func (r *Root) PrepareStorageForget(ctx context.Context, i int) (func(cleanup func() error) error, error) {
-	expected, _, err := r.storageToForget(i)
+	expected, expectedINI, err := r.storageToForget(i)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +167,7 @@ func (r *Root) PrepareStorageForget(ctx context.Context, i int) (func(cleanup fu
 		if err != nil {
 			return err
 		}
-		if rec != expected {
+		if rec != expected || !bytes.Equal(ini, expectedINI) {
 			return forgetRejected(i)
 		}
 		if err := ctx.Err(); err != nil {
@@ -124,6 +179,7 @@ func (r *Root) PrepareStorageForget(ctx context.Context, i int) (func(cleanup fu
 		// from a registration that was already damaged before this operation.
 		if !rec.Forgetting {
 			pending := rec
+			pending.Removing = false
 			pending.Forgetting = true
 			data, err := json.Marshal(pending)
 			if err != nil {
@@ -139,7 +195,7 @@ func (r *Root) PrepareStorageForget(ctx context.Context, i int) (func(cleanup fu
 			}
 		}
 		if err := r.editMetadataContext(ctx, func(meta *jsonord.Obj) (bool, error) {
-			if !rec.matchesMeta(meta, i) {
+			if !rec.matchesMeta(meta, i, ini == nil) {
 				return false, forgetRejected(i)
 			}
 			instances := meta.Get("instances").Obj()

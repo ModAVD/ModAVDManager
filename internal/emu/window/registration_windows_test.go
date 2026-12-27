@@ -6,7 +6,10 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -76,6 +79,9 @@ func TestWindowRegistration(t *testing.T) {
 		if err != nil || cleanup == nil {
 			t.Fatalf("prepare: %v", err)
 		}
+		if second, err := prepareWindowRegistration(r, in); err == nil || second != nil || !strings.Contains(err.Error(), path) {
+			t.Fatalf("expected first writer to block reuse: %v", err)
+		}
 		reg, readErr := avd.ReadIni(path)
 		renameErr := os.Rename(path, path+".old")
 		if err := cleanup(); err != nil {
@@ -96,6 +102,116 @@ func TestWindowRegistration(t *testing.T) {
 	})
 }
 
+func TestWindowRegistrationAfterExit(t *testing.T) {
+	// Exit between publishing the INI and the first window. Let Windows
+	// close the startup handle without ever running the manager's release.
+	const child = "MODAVD_TEST_WINDOW_REGISTRATION_ROOT"
+	if dir := os.Getenv(child); dir != "" {
+		r, err := root.New(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := &avd.Instance{Index: 2, Name: root.AvdName(2), Dir: r.InstanceDir(2), Engine: engine.Next}
+		release, err := prepareWindowRegistration(r, in)
+		if err != nil || release == nil {
+			t.Fatalf("prepare before exit: %v", err)
+		}
+		runtime.KeepAlive(release)
+		return
+	}
+	r, in, path := registrationFixture(t, true)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestWindowRegistrationAfterExit$", "-test.timeout=30s")
+	cmd.Env = append(os.Environ(), child+"="+r.Dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("startup child: %v\n%s", err, out)
+	}
+	before := registrationBytes(t, path)
+	for attempt := 1; attempt <= 2; attempt++ {
+		release, err := prepareWindowRegistration(r, in)
+		if err != nil || release == nil {
+			t.Fatalf("retry %d: %v", attempt, err)
+		}
+		got := registrationBytes(t, path)
+		writer, writeErr := os.OpenFile(path, os.O_WRONLY, 0)
+		if writer != nil {
+			writer.Close()
+		}
+		renameErr := os.Rename(path, path+".old")
+		if err := release(); err != nil {
+			t.Fatal(err)
+		}
+		if writeErr == nil || renameErr == nil || !bytes.Equal(got, before) || !bytes.Equal(registrationBytes(t, path), before) {
+			t.Fatal("existing INI was writable, replaceable or changed")
+		}
+	}
+}
+
+func TestWindowRegistrationExistingSafety(t *testing.T) {
+	for _, kind := range []string{"matching", "hard-link", "symlink", "writer", "extra", "owner", "directory"} {
+		t.Run(kind, func(t *testing.T) {
+			r, in, path := registrationFixture(t, true)
+			data := []byte("avd.ini.encoding=UTF-8\npath=" + in.Dir + "\ntarget=android-37.0\n")
+			target := path
+			switch kind {
+			case "symlink", "hard-link":
+				target = path + ".other"
+			case "extra":
+				data = append(data, "path.rel=avd/mas_2.avd\n"...)
+			case "directory":
+				if err := os.Mkdir(path, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if kind != "directory" {
+				if err := os.WriteFile(target, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch kind {
+			case "symlink":
+				if err := os.Symlink(target, path); err != nil {
+					t.Skipf("cannot create symlink: %v", err)
+				}
+			case "hard-link":
+				if err := os.Link(target, path); err != nil {
+					t.Fatal(err)
+				}
+			case "writer":
+				f, err := os.OpenFile(path, os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+			case "owner":
+				if err := os.WriteFile(filepath.Join(in.Dir, root.StorageOwner), []byte("foreign"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release, err := prepareWindowRegistration(r, in)
+			if kind == "matching" {
+				if err != nil || release == nil {
+					t.Fatalf("existing INI: %v", err)
+				}
+				if err := release(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || release != nil || (kind != "owner" && !strings.Contains(err.Error(), path)) {
+				t.Fatalf("unsafe registration: %v", err)
+			}
+			if after, err := os.Lstat(path); err != nil || !os.SameFile(before, after) {
+				t.Fatalf("replaced registration: %v", err)
+			}
+			if kind != "directory" && !bytes.Equal(data, registrationBytes(t, target)) {
+				t.Fatal("changed existing INI")
+			}
+		})
+	}
+}
+
 func TestWindowRegistrationOccupied(t *testing.T) {
 	for _, kind := range []string{"file", "link", "broken-link"} {
 		t.Run(kind, func(t *testing.T) {
@@ -113,8 +229,8 @@ func TestWindowRegistrationOccupied(t *testing.T) {
 				}
 			}
 			cleanup, err := prepareWindowRegistration(r, in)
-			if err == nil || cleanup != nil {
-				t.Fatalf("accepted occupied path: %v", err)
+			if err == nil || cleanup != nil || !strings.Contains(err.Error(), path) {
+				t.Fatalf("expected error naming occupied path: %v", err)
 			}
 			if kind != "file" {
 				if dest, err := os.Readlink(path); err != nil || dest != target {
@@ -206,6 +322,15 @@ func TestWindowRegistrationCleanupKeepsReplacement(t *testing.T) {
 	}
 	if err := removeWindowRegistration(path, original, "other"); err == nil || !bytes.Equal(data, registrationBytes(t, path)) {
 		t.Fatal("cleanup removed a modified file")
+	}
+	if err := os.Link(path, path+".link"); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeWindowRegistration(path, original, string(data)); err == nil || !bytes.Equal(data, registrationBytes(t, path)) {
+		t.Fatal("cleanup removed a multiply linked file")
+	}
+	if err := os.Remove(path + ".link"); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Rename(path, path+".old"); err != nil {
 		t.Fatal(err)

@@ -1334,7 +1334,10 @@ func (m *Manager) allocator() provision.Allocator {
 	}}
 }
 func (m *Manager) FreeIndex() (int, error)          { return m.allocator().FreeIndex() }
-func (m *Manager) FreeIndexes(n int) ([]int, error) { return m.allocator().FreeIndexes(n) }
+func (m *Manager) FreeIndexes(n int) ([]int, error) { return m.FreeIndexesAt(n, "") }
+func (m *Manager) FreeIndexesAt(n int, storageDir string) ([]int, error) {
+	return m.allocator().FreeIndexesAt(n, storageDir)
+}
 func (m *Manager) CreateSpaceError(storageDir string) error {
 	return m.allocator().CreateSpaceError(storageDir)
 }

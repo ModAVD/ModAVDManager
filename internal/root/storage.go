@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,18 @@ const ExternalStorageKey = "modavd.externalStorage"
 
 func (r *Root) StorageRecord(i int) string {
 	return filepath.Join(r.AvdHome(), "."+AvdName(i)+".storage.json")
+}
+
+// StorageRecordIndex recognizes only published records, never a staging
+// file or an alternate spelling such as .mas_01.storage.json.
+func StorageRecordIndex(name string) (int, bool) {
+	if !hasStorageIdentity || !strings.HasPrefix(name, ".") {
+		return 0, false
+	}
+	name = strings.ToLower(name)
+	digits := strings.TrimSuffix(strings.TrimPrefix(name, "."+AvdNamePrefix), ".storage.json")
+	i, err := strconv.Atoi(digits)
+	return i, err == nil && ValidIndex(i) && name == "."+AvdName(i)+".storage.json"
 }
 
 func (r *Root) DefaultInstanceDir(i int) string {
@@ -54,6 +67,19 @@ func storageInsideBundle(dir string) bool {
 // A storage parent is an existing, local folder outside any package. Only
 // the newly created mas_N.avd child ever belongs to this manager.
 func (r *Root) StorageParent(parent string) (string, error) {
+	parent, err := r.storageParent(parent)
+	if err != nil {
+		return "", err
+	}
+	if err := checkStorageVolume(parent); err != nil {
+		return "", err
+	}
+	return parent, nil
+}
+
+// Existing registrations remain resolvable even on a volume that no longer
+// qualifies for new instances. In particular, the user can still copy out.
+func (r *Root) storageParent(parent string) (string, error) {
 	bad := func() (string, error) {
 		return "", errs.New(errs.InvalidArgument, "实例存放目录须为整包外已存在的本地文件夹，不能使用链接或其他实例目录")
 	}
@@ -122,12 +148,13 @@ func (r *Root) resolveStorage(i int, deleting *storageRecord) (string, error) {
 		}
 		return normal, nil
 	}
-	var rec storageRecord
-	if err != nil || json.Unmarshal(data, &rec) != nil || !ValidIndex(i) || !filepath.IsAbs(rec.Root) || rec.Token == "" {
+	var entry storageForget
+	if err != nil || json.Unmarshal(data, &entry) != nil || entry.Forgetting || !ValidIndex(i) || !filepath.IsAbs(entry.Root) || entry.Token == "" {
 		return bad()
 	}
+	rec := entry.storageRecord
 	moved := !strings.EqualFold(r.Dir, rec.Root)
-	parent, err := r.StorageParent(filepath.Dir(rec.Dir))
+	parent, err := r.storageParent(filepath.Dir(rec.Dir))
 	if err != nil || filepath.Join(parent, AvdName(i)+".avd") != rec.Dir {
 		return bad()
 	}
@@ -138,10 +165,10 @@ func (r *Root) resolveStorage(i int, deleting *storageRecord) (string, error) {
 		*deleting = rec
 	}
 	if rec.Removing {
-		if deleting == nil || moved {
+		if moved {
 			return bad()
 		}
-		if _, err := os.Lstat(rec.Dir); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(rec.Dir); deleting != nil && errors.Is(err, fs.ErrNotExist) {
 			// The directory is already gone. Only the local registration remains.
 			return rec.Dir, nil
 		}
@@ -154,11 +181,16 @@ func (r *Root) resolveStorage(i int, deleting *storageRecord) (string, error) {
 	if rec.Removing {
 		// After the marker is removed a retry may remove the original empty
 		// directory, but must never recurse into any new entries.
-		if errors.Is(err, fs.ErrNotExist) {
-			return rec.Dir, nil
+		original := rec
+		original.Removing = false
+		expected, _ := json.Marshal(original)
+		if !errors.Is(err, fs.ErrNotExist) && (err != nil || !bytes.Equal(owner, expected)) {
+			return bad()
 		}
-		rec.Removing = false
-		data, _ = json.Marshal(rec)
+		if deleting == nil {
+			return "", errs.WithDetail(errs.Newf(errs.NotReady, "实例 %d 删除未完成，请关闭占用实例文件夹的程序后继续删除", i), errs.Reason, "storage_removing")
+		}
+		return rec.Dir, nil
 	}
 	if err != nil || !bytes.Equal(owner, data) {
 		return bad()
@@ -199,6 +231,21 @@ func writeExclusive(path string, data []byte) error {
 	return err
 }
 
+// A reader (or a restart after an interrupted write) must never see an
+// empty record. Publish only the complete, flushed file without replacing
+// another registration that could have appeared in the meantime.
+func writeStorageRecord(path string, data []byte) error {
+	temp := path + "." + rand.Text()
+	if err := writeExclusive(temp, data); err != nil {
+		return err
+	}
+	if err := publishStorageRecord(temp, path); err != nil {
+		os.Remove(temp)
+		return err
+	}
+	return nil
+}
+
 // RegisterStorage is called for a fresh directory under the config lock.
 // The same record in both locations binds a slot to one directory, including
 // its volume and file ID. A copied marker cannot claim another directory.
@@ -219,10 +266,10 @@ func (r *Root) RegisterStorage(i int, dir string) error {
 		return err
 	}
 	marker := filepath.Join(dir, StorageOwner)
-	if err := writeExclusive(marker, data); err != nil {
+	if err := writeStorageRecord(marker, data); err != nil {
 		return err
 	}
-	if err := writeExclusive(r.StorageRecord(i), data); err != nil {
+	if err := writeStorageRecord(r.StorageRecord(i), data); err != nil {
 		os.Remove(marker)
 		return err
 	}
@@ -234,10 +281,36 @@ func (r *Root) RegisterStorage(i int, dir string) error {
 // final Remove (e.g. a process has the directory open) can then be retried
 // even after a restart without allowing an arbitrary unmarked directory.
 func (r *Root) RemoveStorage(i int, dir string) error {
+	return r.removeStorage(i, dir, nil)
+}
+
+// PrepareStorageResume binds a confirmation to an already finalizing slot.
+// A replacement instance must not be deleted by a stale recovery dialog.
+func (r *Root) PrepareStorageResume(i int) (func(int, string) error, error) {
+	var expected storageRecord
+	if _, err := r.resolveStorage(i, &expected); err != nil {
+		return nil, err
+	}
+	if !expected.Removing {
+		return nil, storageChanged(i)
+	}
+	return func(index int, dir string) error {
+		return r.removeStorage(index, dir, &expected)
+	}, nil
+}
+
+func storageChanged(i int) error {
+	return errs.Newf(errs.NotReady, "实例 %d 的登记已改变，请刷新列表后重试", i)
+}
+
+func (r *Root) removeStorage(i int, dir string, expected *storageRecord) error {
 	var rec storageRecord
 	current, err := r.resolveStorage(i, &rec)
 	if err != nil {
 		return err
+	}
+	if expected != nil && rec != *expected {
+		return storageChanged(i)
 	}
 	if current != dir || rec.Dir != dir || dir == r.DefaultInstanceDir(i) {
 		return fs.ErrInvalid

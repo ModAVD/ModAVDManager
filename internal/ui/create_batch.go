@@ -48,7 +48,7 @@ func (b *createBatch) snapshot() createBatchView {
 }
 
 func (s *server) startCreateBatch(w http.ResponseWriter, req emu.CreateRequest, count int) {
-	indexes, err := s.mgr.FreeIndexes(count)
+	indexes, err := s.mgr.FreeIndexesAt(count, req.StorageDir)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -62,7 +62,7 @@ func (s *server) startCreateBatch(w http.ResponseWriter, req emu.CreateRequest, 
 	queue := make([]queuedCreate, 0, len(indexes))
 	s.jobs.mu.Lock()
 	// Admit the whole batch before publishing or running any member. If another request took an index
-	// after FreeIndexes, do not create a partial batch.
+	// after FreeIndexesAt, do not create a partial batch.
 	for _, i := range indexes {
 		if err := s.admissionError(kindCreate, i); err != nil {
 			s.jobs.mu.Unlock()

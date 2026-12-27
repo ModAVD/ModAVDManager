@@ -272,7 +272,7 @@ func TestExternalStorageOwnerBlocksLocalDelete(t *testing.T) {
 				t.Skipf("cannot create symlink: %v", err)
 			}
 			for range 2 {
-				if err := Delete(r, 1, r.RemoveStorage); errs.CodeOf(err) != errs.NotReady {
+				if err := Delete(r, 1, nil); errs.CodeOf(err) != errs.NotReady {
 					t.Fatalf("deleted a foreign directory: %v", err)
 				}
 				if _, err := os.Lstat(marker); err != nil || string(readFile(t, keep)) != "keep" {

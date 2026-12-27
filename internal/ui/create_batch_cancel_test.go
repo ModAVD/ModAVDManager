@@ -26,15 +26,15 @@ import (
 // Only create and its preflight are implemented. An accidental Stop or Delete of an instance is a test failure.
 type batchTestBackend struct {
 	backend
-	free               func(int) []int
+	free               func(int, string) ([]int, error)
 	reservationManager *emu.Manager
 	space              func() error
 	create             func(context.Context, emu.CreateRequest) (*emu.InstanceInfo, error)
 }
 
-func (b *batchTestBackend) FreeIndexes(n int) ([]int, error) {
+func (b *batchTestBackend) FreeIndexesAt(n int, storageDir string) ([]int, error) {
 	if b.free != nil {
-		return b.free(n), nil
+		return b.free(n, storageDir)
 	}
 	return []int{0, 1, 2, 3, 4, 6, 7, 8, 9}[:n], nil
 }
@@ -145,6 +145,24 @@ func batchDone(t *testing.T, s *server, id, state string) jobView {
 		t.Fatalf("%s state: %+v, want %s", id, v, state)
 	}
 	return v
+}
+
+func TestCreateSelectsIndexesAtStorageDir(t *testing.T) {
+	for _, count := range []int{1, 2} {
+		called := false
+		s := newBatchTestServer(t, &batchTestBackend{free: func(n int, dir string) ([]int, error) {
+			called = true
+			if n != count || dir != "target" {
+				t.Errorf("selection: got %d %q, want %d target", n, dir, count)
+			}
+			return nil, errs.New(errs.Busy, "no free slot")
+		}})
+		body := fmt.Sprintf(`{"count":%d,"storage_dir":"target"}`, count)
+		batchJSON(t, s, "POST", "/api/instances", body, http.StatusConflict, nil)
+		if !called {
+			t.Error("create did not select an index")
+		}
+	}
 }
 
 func TestBatchCancelLeavesCompletedAndNeverStartsQueued(t *testing.T) {
@@ -292,11 +310,11 @@ func TestBatchCancelAfterCommitKeepsSuccessAndOtherBatch(t *testing.T) {
 	releaseOther := make(chan struct{}, 1)
 	var allocations, canceledOther atomic.Int32
 	b := &batchTestBackend{
-		free: func(n int) []int {
+		free: func(n int, _ string) ([]int, error) {
 			if allocations.Add(1) == 1 {
-				return []int{0, 1}[:n]
+				return []int{0, 1}[:n], nil
 			}
-			return []int{6, 7}[:n]
+			return []int{6, 7}[:n], nil
 		},
 		create: func(ctx context.Context, req emu.CreateRequest) (*emu.InstanceInfo, error) {
 			i := *req.Index

@@ -124,7 +124,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 			}
 			return nil, errs.Newf(errs.AlreadyExists, "实例 %s 已存在", root.AvdName(i))
 		}
-	} else if i, err = m.allocator().NextIndex(existing); err != nil {
+	} else if i, err = m.allocator().NextIndexAt(existing, req.StorageDir); err != nil {
 		return nil, err
 	}
 	index = i

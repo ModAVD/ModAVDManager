@@ -797,6 +797,8 @@ test('bulk deletion skips unavailable folders even if the drive returns before c
   show(inst(0, { storage_unavailable: true }), inst(1));
   pick(0);
   assert.deepEqual([button('删除').getAttribute('aria-disabled'), button('删除').title], ['true', '无法访问实例文件夹']);
+  show(inst(0, { storage_unavailable: true, storage_removing: true }), inst(1));
+  assert.deepEqual([button('删除').getAttribute('aria-disabled'), button('删除').title], ['true', '删除未完成']);
   pick(1);
   fire(button('删除'), 'click');
   assert.match(dock().textContent, /删除「实例 1」？.*1 台当前无法删除，将跳过/);
