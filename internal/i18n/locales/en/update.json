@@ -162,6 +162,7 @@
   "上次准备新版没做完，已丢掉暂存（下载的包还在）": "The previous preparation of the new version did not finish; the staging was discarded (the downloaded package is still there)",
   "上次更新没装完，已退回旧版": "The previous update did not finish installing; rolled back to the old version",
   "上次更新还没开始换，已回到「待安装」": "The previous update had not started swapping yet; back to \"ready to install\"",
+  "更新包校验失败，无法确认损坏的文件已删除。请检查更新文件夹后重试": "The update package failed verification. We could not confirm that the damaged file was deleted. Check the update folder and try again.",
   "下载的 %s 和%s的 SHA-256 对不上，已删除，没有安装。请重试": "The SHA-256 of the downloaded %s does not match %s; it was deleted and not installed. Please try again",
   "下载的包不是有效的 zip: %v": "The downloaded package is not a valid zip: %v",
   "不支持的文件类型: %s": "Unsupported file type: %s",

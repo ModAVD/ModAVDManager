@@ -1,4 +1,5 @@
 {
+  "测量前台图层帧率只接受实例编号": "Frame rate measurement accepts only an instance number",
   "仅移除实例 %d 的登记需要单独确认": "Confirm separately to remove only the registration of instance %d",
   "移除登记": "Remove registration",
   "无法显示托盘图标，老板键未启用；关闭窗口将退出管理器": "Could not show the tray icon. The boss key is disabled and closing the window will exit the manager",

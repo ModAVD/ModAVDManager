@@ -79,6 +79,30 @@ func TestAnonymousGitHubPrepare(t *testing.T) {
 	}
 }
 
+func TestGitHubMirrorLockedBadPart(t *testing.T) {
+	r := mirrorTestRelease()
+	name := filepath.Join(t.TempDir(), "update.zip.part")
+	if err := os.WriteFile(name, []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An open file on Windows can still be read and checked but not removed.
+	reader, err := os.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	retry, err := checkDownloadedPart(name, r, func(p string) (bool, error) {
+		sum, err := hashFile(p)
+		return sum == r.sha256, err
+	})
+	if retry || errs.CodeOf(err) != errs.UpdateRejected || strings.Contains(err.Error(), name) {
+		t.Fatalf("locked bad part: retry=%t, err=%v", retry, err)
+	}
+	if data, err := os.ReadFile(name); err != nil || string(data) != "broken" {
+		t.Fatalf("locked file changed: %q, %v", data, err)
+	}
+}
+
 // All names below are synthetic. The local proxy itself supplies the replies.
 func TestUpdateProxyCheckAndPrepare(t *testing.T) {
 	withSettings(t, SourceGitHub, "")

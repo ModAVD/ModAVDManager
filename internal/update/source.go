@@ -873,8 +873,11 @@ func checkDownloadedPart(part string, r *release, verify func(string) (bool, err
 	if ok, err := verify(part); err != nil {
 		return false, err
 	} else if !ok {
-		if err := os.Remove(part); err != nil {
-			return false, err
+		os.Remove(part)
+		// Another attempt must start with an empty slot. Check the path itself
+		// in case removal failed or another file appeared in the meantime.
+		if _, err := os.Lstat(part); !os.IsNotExist(err) {
+			return false, packageError("更新包校验失败，无法确认损坏的文件已删除。请检查更新文件夹后重试")
 		}
 		from := "发布记录"
 		if r.source == SourceMirrorChyan {
