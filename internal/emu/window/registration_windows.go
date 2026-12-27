@@ -95,7 +95,10 @@ func openWindowRegistration(path, data string) (func() error, error) {
 			time.Sleep(wait)
 		}
 	}
-	if _, err := file.WriteString(data); err != nil {
+	if n, err := file.WriteString(data); err != nil {
+		// A full disk can leave only a prefix. Clean up only if the original
+		// file still contains exactly the bytes this write reported.
+		data = data[:n]
 		release()
 		return nil, err
 	}
