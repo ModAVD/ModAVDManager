@@ -22,12 +22,19 @@ func emulatorLogErrors(path string, truncated bool) (denied bool, vulkan string)
 	return denied, vulkanLogErrors(data)
 }
 
+// Guest kernel output sometimes runs into the next emulator message.
+// Keep the first log level so nested examples are not treated as errors.
+var vkAfterKernel = regexp.MustCompile(`^(?:<[0-7]>)?\[[ \t]*\d+\.\d+\].*?((?:ERROR|WARNING|INFO|DEBUG)[ \t]*\|.*)\z`)
+
 // ModAVD/ModAVD#918 and #922 can both report one failed allocation, and
 // retries may be rate-limited. Require the full message and matching result.
 func vkMemoryError(code, result string) *regexp.Regexp {
 	return regexp.MustCompile(`^(?:ERROR[ \t]*\|[ \t]*)?(?:` +
 		`vkAllocateMemory failed: ` + code + ` \(` + result + `\), guestSize=\d+, guestMemoryTypeIndex=\d+, ` +
 		`hostSize=\d+, hostMemoryTypeIndex=\d+, hostPropertyFlags=0x[0-9a-f]+, hostHeapIndex=\d+, hostHeapSize=\d+` +
+		`|allocExternalMemory: failed in vkAllocateMemory: ` + code + ` \(` + result + `\), allocationSize=\d+, memoryTypeIndex=\d+` +
+		`|[a-zA-Z_]\w*: failed in vkAllocateMemory: ` + code + ` \[` + result + `\]` +
+		`|[a-zA-Z_]\w*: vkAllocateMemory failed with ` + code +
 		`|Vulkan OOM: source=(?:guest|external) result=` + result + ` requestBytes=\d+ memoryType=\d+)\z`)
 }
 
@@ -55,8 +62,13 @@ func vulkanLogErrors(data []byte) string {
 			continue
 		}
 		line = bytes.TrimSpace(line)
+		if len(line) > 0 && (line[0] == '[' || line[0] == '<') && bytes.ContainsRune(line, '|') {
+			if match := vkAfterKernel.FindSubmatch(line); match != nil {
+				line = match[1]
+			}
+		}
 		if !bytes.HasPrefix(line, []byte("ERROR")) && !bytes.HasPrefix(line, []byte("WARNING")) &&
-			!bytes.HasPrefix(line, []byte("vkAllocateMemory")) && !bytes.HasPrefix(line, []byte("Vulkan OOM")) {
+			!bytes.Contains(line, []byte("vkAllocateMemory")) && !bytes.HasPrefix(line, []byte("Vulkan OOM")) {
 			continue
 		}
 		for i, marker := range vkLogMarkers {

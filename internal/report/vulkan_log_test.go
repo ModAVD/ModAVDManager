@@ -13,6 +13,9 @@ const (
 	vkGuestOOM          = "ERROR   | Vulkan OOM: source=guest result=-2 requestBytes=18874368 memoryType=2"
 	vkHostOOM           = "Vulkan OOM: source=external result=-1 requestBytes=4096 memoryType=0"
 	vkAllocationFailure = "vkAllocateMemory failed: VK_ERROR_OUT_OF_DEVICE_MEMORY (-2), guestSize=4294967313, guestMemoryTypeIndex=2, hostSize=4294971392, hostMemoryTypeIndex=3, hostPropertyFlags=0xe, hostHeapIndex=1, hostHeapSize=17069447168"
+	vkExternalOOM       = "allocExternalMemory: failed in vkAllocateMemory: VK_ERROR_OUT_OF_DEVICE_MEMORY (-2), allocationSize=4294967296, memoryTypeIndex=3"
+	vkStagingOOM        = "create: failed in vkAllocateMemory: VK_ERROR_OUT_OF_HOST_MEMORY [-1]"
+	vkReadbackOOM       = "readColorBufferPixelsScaledGpu: vkAllocateMemory failed with VK_ERROR_OUT_OF_DEVICE_MEMORY"
 	vkLost              = "ERROR   | Encountered device lost."
 	vkSubmitLost        = "WARNING | dispatchVkQueueSubmit failed: VK_ERROR_DEVICE_LOST [-4]"
 )
@@ -23,6 +26,22 @@ func TestVulkanLogErrors(t *testing.T) {
 		{"ERROR | " + strings.Replace(vkAllocationFailure, "DEVICE_MEMORY (-2)", "HOST_MEMORY (-1)", 1), "VK_ERROR_OUT_OF_HOST_MEMORY"},
 		{vkGuestOOM, "VK_ERROR_OUT_OF_DEVICE_MEMORY"},
 		{vkHostOOM, "VK_ERROR_OUT_OF_HOST_MEMORY"},
+		{vkExternalOOM, vkDeviceMemory},
+		{"ERROR | " + vkStagingOOM, vkHostMemory},
+		{vkStagingOOM, vkHostMemory},
+		{"ERROR | create: failed in vkAllocateMemory: VK_ERROR_OUT_OF_DEVICE_MEMORY [-2]", vkDeviceMemory},
+		{"[    1.234567][   T12] messageERROR   | " + vkReadbackOOM, vkDeviceMemory},
+		{vkReadbackOOM, vkDeviceMemory},
+		{"[    1.234567] binder: 123" + vkSubmitLost, "VK_ERROR_DEVICE_LOST"},
+		{"<6>[  23.056789] kernel messageERROR | " + vkExternalOOM, vkDeviceMemory},
+		{strings.Replace(vkExternalOOM, "(-2)", "(-1)", 1), ""},
+		{strings.Replace(vkExternalOOM, "vkAllocateMemory", "vkMapMemory", 1), ""},
+		{strings.TrimSuffix(vkExternalOOM, ", memoryTypeIndex=3"), ""},
+		{strings.Replace(vkStagingOOM, "[-1]", "[-2]", 1), ""},
+		{"INFO | " + vkReadbackOOM, ""},
+		{"unrelated text " + vkSubmitLost, ""},
+		{"[    1.234567] ERROR | ignoring " + vkLost, ""},
+		{vkReadbackOOM + " example only", ""},
 		{vkSubmitLost, "VK_ERROR_DEVICE_LOST"},
 		{vkLost, "VK_ERROR_DEVICE_LOST"},
 		{strings.Join([]string{vkSubmitLost, vkAllocationFailure, vkGuestOOM, vkHostOOM, vkLost}, "\r\n"),
@@ -65,7 +84,7 @@ func TestCollectVulkanLogErrors(t *testing.T) {
 	const lostOnly = "mas_1-20261226-053029.log"
 	const old = "mas_1-20261226-050000.log"
 	for name, content := range map[string]string{
-		boot:                        vkAllocationFailure + "\n" + vkGuestOOM + "\n" + vkLost + "\n",
+		boot:                        vkAllocationFailure + "\n" + vkExternalOOM + "\n" + vkGuestOOM + "\n" + vkLost + "\n",
 		lostOnly:                    vkLost,
 		old:                         vkHostOOM + strings.Repeat("\n", 2048),
 		"mas_2-20261226-053509.log": vkHostOOM,
@@ -87,6 +106,7 @@ func TestCollectVulkanLogErrors(t *testing.T) {
 		!strings.Contains(got, "  "+lostOnly+"  VK_ERROR_DEVICE_LOST\n") ||
 		strings.Count(got, "VK_ERROR_OUT_OF_DEVICE_MEMORY") != 1 || strings.Count(got, "VK_ERROR_DEVICE_LOST") != 2 ||
 		strings.Contains(got, "VK_ERROR_OUT_OF_HOST_MEMORY") || strings.Contains(got, "guestSize=") ||
+		strings.Contains(got, "allocationSize=") ||
 		strings.Contains(got, "requestBytes=") || strings.Contains(got, "Encountered device lost.") {
 		t.Errorf("unexpected summary:\n%s", got)
 	}
