@@ -596,6 +596,12 @@ func isRegularFile(path string) bool {
 // config.ini still lists the instance, with an empty config. An avd directory that exists but cannot be listed is
 // an error here (AUTO-MAS's glob would silently find nothing).
 func List(r *root.Root) ([]*Instance, error) {
+	return listInstances(r, nil)
+}
+
+// Get and List recognize the same registrations, including noncanonical INI
+// names. For a single slot, skip other storage roots and config files.
+func listInstances(r *root.Root, only *int) ([]*Instance, error) {
 	home := r.AvdHome()
 	if fi, err := os.Stat(home); err != nil || !fi.IsDir() {
 		return []*Instance{}, nil
@@ -611,7 +617,7 @@ func List(r *root.Root) ([]*Instance, error) {
 	found := map[int]*Instance{}
 	for _, e := range entries {
 		i, ok := indexOfIniName(e.Name())
-		if !ok {
+		if !ok || only != nil && i != *only {
 			continue
 		}
 		dir, storageErr := r.ResolveInstanceDir(i)
@@ -743,7 +749,7 @@ func LegacyImageUsers(r *root.Root) ([]int, error) {
 // Get is one instance; errs.NotFound when it does not exist. It is List's entry for i, so it finds exactly what
 // AUTO-MAS's _instance finds.
 func Get(r *root.Root, i int) (*Instance, error) {
-	list, err := List(r)
+	list, err := listInstances(r, &i)
 	if err != nil {
 		return nil, err
 	}
