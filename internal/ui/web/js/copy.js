@@ -298,6 +298,9 @@ export const T = {
 
   // all that can be chosen for it (the panel)
   create: {
+    preinstallApps: t('预装应用'),
+    preinstallMT: t('预装 MT 管理器'),
+    preinstallMTNote: t('点击新建后选择本机 APK，批量只选一次，不会联网下载'),
     cant: t('暂时无法新建'),
     image: t('下载系统镜像（2.2 GB）后才能新建'),
     virt: t('开启后才能新建'),

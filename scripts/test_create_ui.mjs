@@ -754,3 +754,32 @@ test('in English, 批量设置 reads right with a count of one', () => {
   const en = JSON.parse(readFileSync(new URL('../internal/i18n/locales/en/web.json', import.meta.url), 'utf8'));
   for (const key of ['将重启 {n} 台实例', '处理器 {n} 核', '已修改 {n} 台，其中 {on} 台重启后生效']) assert.doesNotMatch(en[key].replace(/\{\w+\}/g, '1'), /\b1 (\w+s\b|of them take\b)/, key);
 });
+
+test('optional preinstall: default off, native cancel keeps draft, one batch request without a path', async () => {
+  await start(next(0));
+  S.info = {...S.info, apk_dialog: true};
+  await open();
+  await click(button('全部选项', card()));
+  const opt = flip('预装 MT 管理器');
+  assert.ok(opt, 'optional MT toggle');
+  assert.equal(opt.getAttribute('aria-checked'), 'false');
+  await click(opt);
+  await click(button('增加 1 台'));
+  assert.equal(flip('预装 MT 管理器').getAttribute('aria-checked'), 'true');
+  await click(host.querySelector('.pane-x'));
+  const watchedBefore = [...S.watch], jobsBefore = [...S.jobs.keys()];
+  server.answer[CREATE] = {canceled: true};
+  await click(main());
+  assert.equal(sent().length, 1);
+  assert.equal(sent()[0].preinstall_mt, true);
+  assert.equal(sent()[0].count, 2);
+  assert.ok(!Object.keys(sent()[0]).some(k => k.includes('path')));
+  assert.ok(draft());
+  assert.deepEqual([...S.watch], watchedBefore);
+  assert.deepEqual([...S.jobs.keys()], jobsBefore);
+  server.answer[CREATE] = {jobs:[made(1,{id:"mt-new1"}),made(2,{id:"mt-new2"})]};
+  await click(main());
+  assert.equal(sent().length, 2);
+  assert.equal(sent()[1].preinstall_mt, true);
+  assert.ok(S.watch.has('mt-new1') && S.watch.has('mt-new2'));
+});

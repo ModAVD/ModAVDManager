@@ -193,6 +193,7 @@ async function run(i, kind, body, onErr = toastError, opt = undefined, endpoint 
   update();
   try {
     const job = await api.post(endpoint, body, opt);
+    if (kind === 'resume' && job.canceled === true) return null; // native MT APK picker canceled, no job
     const seen = S.jobs.get(job.id);
     if (seen && seen.state !== 'running') {
       notify(seen); // the stream was faster than the response

@@ -35,6 +35,13 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 		}
 		return m.resumeCreate(ctx, req)
 	}
+	if req.PreinstallMTAPK != "" {
+		path, err := ValidateMTManagerAPK(req.PreinstallMTAPK)
+		if err != nil {
+			return nil, err
+		}
+		req.PreinstallMTAPK = path
+	}
 	regionalSettings, err := m.newRegional(req.Language, req.TimeZone)
 	if err != nil {
 		return nil, err
@@ -151,6 +158,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	in, err := avd.Create(m.Root, i, avd.CreateOptions{
 		Engine:         spec.Kind,
 		StockInstaller: req.StockInstaller,
+		PreinstallMT:   req.PreinstallMTAPK != "",
 		Title:          req.Title, MemoryMB: memory, CPU: cpu, DataPartitionGB: dataGB, DataDiskManual: manualDisk, FPS: fps, Resolution: resolution,
 		DPI: dpi, Orientation: orientation, DataEncryption: dataEncryption, DataEncryptionAuto: dataEncryptionAuto,
 		Creating: !req.filesOnly,
@@ -233,6 +241,24 @@ func (m *Manager) resumeCreate(ctx context.Context, req CreateRequest) (*Instanc
 		lock.Unlock()
 		return nil, errs.Newf(errs.Unsupported, "ModAVD 实例 %d 不是新建失败的实例，没有要重做的初始化", i).
 			WithAdvice(fmt.Sprintf("直接 modavd start %d", i))
+	}
+	// Resume only the originally selected optional install. The path was never persisted:
+	// the caller must choose a local MT APK again, rather than silently skipping it.
+	if pending := avd.CreationNeedsMT(m.Root, i); pending != (req.PreinstallMTAPK != "") {
+		lock.Unlock()
+		if pending {
+			return nil, errs.New(errs.InvalidArgument, "继续新建需要重新选择 MT 管理器 APK").
+				WithAdvice("在管理器中继续新建，或给出 --preinstall-mt-apk 文件路径")
+		}
+		return nil, errs.New(errs.InvalidArgument, "继续新建不能新增 MT 管理器预装选项")
+	}
+	if req.PreinstallMTAPK != "" {
+		path, err := ValidateMTManagerAPK(req.PreinstallMTAPK)
+		if err != nil {
+			lock.Unlock()
+			return nil, err
+		}
+		req.PreinstallMTAPK = path
 	}
 	return m.setupNew(ctx, i, in.Config, req, lock)
 }

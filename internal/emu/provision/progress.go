@@ -195,7 +195,7 @@ func (p *Progress) Boot(ev contract.Progress) {
 		// one boot's setup is over: so is everything before the next bridge round or the shutdown. Not "ready":
 		// the instance is still being created.
 		step, msg = "setup", fmt.Sprintf("实例 %d 这次开机后的设置做完了", p.i)
-		if k := p.next("bridge", "create_stop"); k >= 0 {
+		if k := p.next("bridge", "preinstall_mt", "create_stop"); k >= 0 {
 			p.advance(k)
 		}
 	default:

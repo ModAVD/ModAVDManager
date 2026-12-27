@@ -38,7 +38,7 @@ export function startDraft() {
   const like = likeInstance();
   const usual = (key) => defaultOf(like, key);
   d = { name: '', count: 1, memory_mb: usual('memory_mb'), cpu: usual('cpu'), fps: usual('fps'), resolution: 1080, dpi: DPI_OF.get(1080), orientation: 'landscape',
-    disk: 'auto', gb: '64', encrypt: false, wrong: null, missing: null, busy: '', made: null };
+    disk: 'auto', gb: '64', encrypt: false, preinstallMT: false, wrong: null, missing: null, busy: '', made: null };
   update();
 }
 
@@ -138,7 +138,9 @@ export async function make() {
       data_partition_gb: sized() ? Number(mine.gb) : undefined, // no size: it grows by itself
       count: mine.count > 1 ? mine.count : undefined,
       data_encryption: mine.encrypt && canEncrypt() ? 'encrypted' : undefined,
+      preinstall_mt: mine.preinstallMT ? true : undefined,
     });
+    if (res.canceled === true) return true; // native picker canceled: handled, preserve the draft, no job
     // several: a task each, one after the other; the status line can cancel all of them by the batch
     const jobs = res.jobs || [res];
     for (const job of jobs) {

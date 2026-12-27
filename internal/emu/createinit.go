@@ -72,6 +72,13 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 		info, err = m.Info(ctx, i)
 		return err
 	}
+	// Only the selected new instance, still under the create lock, can run this optional step.
+	var preinstallMT func(context.Context) error
+	if req.PreinstallMTAPK != "" {
+		preinstallMT = func(ctx context.Context) error {
+			return m.apkInstallService().InstallMT(ctx, i, req.PreinstallMTAPK)
+		}
+	}
 	setup := provision.Setup{Attempt: m.creationAttempt(), Progress: m.createProgressStore(), Log: m.Log}
 	retErr = setup.Run(ctx, provision.SetupRequest{
 		Index: i, Resume: req.Resume, Timeout: req.Timeout, Progress: req.Progress, LogToInstance: req.LogToInstance,
@@ -105,6 +112,7 @@ func (m *Manager) setupNew(ctx context.Context, i int, cfg *avd.Ini, req CreateR
 			}
 			return err
 		},
+		PreinstallMT: preinstallMT,
 		Stop: func(ctx context.Context) error {
 			if err := createStop(m, context.WithValue(ctx, stopOriginKey{}, "create-final"), i); err != nil {
 				return err

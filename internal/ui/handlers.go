@@ -82,6 +82,7 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		DPI             *int    `json:"dpi"`
 		Orientation     *string `json:"orientation"`
 		Count           *int    `json:"count"`
+		PreinstallMT    bool    `json:"preinstall_mt"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -111,11 +112,19 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, errs.Newf(errs.InvalidArgument, "count 要是 1–9 的整数，收到 %d", *body.Count))
 		return
 	}
-	if body.Count != nil && *body.Count > 1 {
-		if req.Index != nil {
-			writeError(w, errs.New(errs.Usage, "一次新建几台时不能指定 index：按空闲编号的顺序取"))
+	batch := body.Count != nil && *body.Count > 1
+	if batch && req.Index != nil {
+		writeError(w, errs.New(errs.Usage, "一次新建几台时不能指定 index：按空闲编号的顺序取"))
+		return
+	}
+	if body.PreinstallMT {
+		var ok bool
+		req.PreinstallMTAPK, ok = s.pickMTForCreate(w, r)
+		if !ok {
 			return
 		}
+	}
+	if batch {
 		s.startCreateBatch(w, req, *body.Count)
 		return
 	}
@@ -137,7 +146,40 @@ func (s *server) handleResumeCreate(w http.ResponseWriter, r *http.Request) {
 	if !ok || !decode(w, r, &struct{}{}) {
 		return
 	}
-	s.startCreateJob(w, i, emu.CreateRequest{Index: &i, Resume: true})
+	req := emu.CreateRequest{Index: &i, Resume: true}
+	if avd.CreationNeedsMT(s.root, i) {
+		if err := s.checkFree(kindCreate, i); err != nil {
+			writeError(w, err)
+			return
+		}
+		req.PreinstallMTAPK, ok = s.pickMTForCreate(w, r)
+		if !ok {
+			return
+		}
+	}
+	s.startCreateJob(w, i, req)
+}
+
+// pickMTForCreate uses the original local APK dialog. The request can elect
+// this operation but cannot supply a local filesystem path.
+func (s *server) pickMTForCreate(w http.ResponseWriter, r *http.Request) (string, bool) {
+	path, err := s.pickAPK()
+	if err != nil {
+		writeError(w, err)
+		return "", false
+	}
+	if path == "" || r.Context().Err() != nil {
+		writeJSON(w, http.StatusOK, struct {
+			Canceled bool `json:"canceled"`
+		}{Canceled: true})
+		return "", false
+	}
+	path, err = emu.ValidateMTManagerAPK(path)
+	if err != nil {
+		writeError(w, err)
+		return "", false
+	}
+	return path, true
 }
 
 // startCreateJob: create sets the instance up with a headless boot of a few minutes (emu createinit.go), so it runs

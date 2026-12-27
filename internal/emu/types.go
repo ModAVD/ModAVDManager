@@ -247,6 +247,9 @@ type CreateRequest struct {
 	NoBridge bool
 	// StockInstaller keeps the stock package installer while allowing the execution bridge.
 	StockInstaller bool
+	// PreinstallMTAPK is a user-selected local APK, not an HTTP/MCP path parameter.
+	// A resumed create must supply it again if its pending MT selection was recorded.
+	PreinstallMTAPK string `json:"-"`
 	// Timeout bounds create's whole setup (createinit.go); 0 = DefaultCreateTimeout.
 	Timeout time.Duration
 	// Progress, when set, is told about each step of the setup (same events as StartOptions.Progress, one 0–1000 bar).

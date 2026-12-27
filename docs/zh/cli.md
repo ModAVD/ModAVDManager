@@ -58,8 +58,8 @@ modavd create [--index N | --count N] [--title T] [--memory 6G] [--cpu N]
               [--data-gb auto|N] [--data-encryption encrypted|none] [--fps F] [--resolution 1080|720] [--dpi auto|N]
               [--orientation landscape|portrait] [--language host|preserve|语言]
               [--timezone host|preserve|IANA]
-              [--engine next] [--timeout 1200]
-modavd create --resume N
+              [--engine next] [--preinstall-mt-apk APK] [--timeout 1200]
+modavd create --resume N [--preinstall-mt-apk APK]
 ```
 
 | 参数 | 默认值与说明 |
@@ -77,7 +77,8 @@ modavd create --resume N
 | `--engine` | 新建仅支持 `next`（默认，Android 17 Google Play）。Windows 已有的经典实例仍可使用，macOS 和 Linux 只支持 Next。 |
 | `--no-bridge` | 仅 Windows 为旧脚本保留，对新建的 Next 实例无效。 |
 | `--timeout 秒` | 初始化总超时，默认 `1200` 秒（超时先正常关机并记为 `create_failed`）。 |
-| `--resume N` | 重做创建失败实例的初始化（不与其他选项同用）。 |
+| `--preinstall-mt-apk APK` | 可选本机 MT 管理器 APK（包名 `bin.mt.plus`），默认不装；批量使用同一文件，不联网下载。 |
+| `--resume N` | 重做新建失败的实例的初始化；原先选择了预装 MT 管理器时，重新给出 `--preinstall-mt-apk APK`。 |
 
 **示例**：
 

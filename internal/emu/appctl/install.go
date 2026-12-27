@@ -56,6 +56,10 @@ func (s *InstallService) log() *logx.Logger {
 
 // Install installs a single .apk file onto a booted instance under the guest lock.
 func (s *InstallService) Install(ctx context.Context, i int, apkPath string) (*InstallResult, error) {
+	return s.install(ctx, i, apkPath, false)
+}
+
+func (s *InstallService) install(ctx context.Context, i int, apkPath string, preinstallMT bool) (*InstallResult, error) {
 	path, err := checkAPKPath(apkPath)
 	if err != nil {
 		return nil, err
@@ -80,6 +84,13 @@ func (s *InstallService) Install(ctx context.Context, i int, apkPath string) (*I
 		return nil, errs.Newf(errs.Unsupported, "实例 %d 尚未开机完成，不能安装应用", i)
 	}
 
+	// The selected file may have moved or changed while the queued creation
+	// booted or waited for the guest lock. Revalidate immediately before adb.
+	if preinstallMT {
+		if _, err := ValidateMTManagerAPK(path); err != nil {
+			return nil, err
+		}
+	}
 	s.log().Infof("ModAVD 实例 %d 安装 APK: %s", i, path)
 	res := s.ADB.Run(ctx, adb.RunOptions{Serial: s.Root.Ports().Serial(i), Timeout: apkInstallTimeout, Reregister: true},
 		"install", "-r", path)
@@ -101,6 +112,53 @@ func (s *InstallService) Install(ctx context.Context, i int, apkPath string) (*I
 		out.Package = man.Package
 	}
 	return out, nil
+}
+
+// MTManagerPackage is verified from the selected APK, never inferred from its file name.
+const MTManagerPackage = "bin.mt.plus"
+
+// ValidateMTManagerAPK reads only the manifest of the user-selected local APK.
+func ValidateMTManagerAPK(apkPath string) (string, error) {
+	path, err := checkAPKPath(apkPath)
+	if err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return "", errs.New(errs.InvalidArgument, "请选择非空的 MT 管理器 APK 文件")
+	}
+	manifest, err := apk.ReadManifest(path)
+	if err != nil {
+		return "", err
+	}
+	if manifest.Package != MTManagerPackage {
+		return "", errs.New(errs.InvalidArgument, "所选 APK 不是 MT 管理器（包名必须为 bin.mt.plus）")
+	}
+	return path, nil
+}
+
+// InstallMT is the optional create step. It revalidates the chosen file at each
+// instance (a queued batch may have waited), then uses the ordinary install
+// service, including its guest lock, owned instance readiness and private adb.
+func (s *InstallService) InstallMT(ctx context.Context, i int, apkPath string) error {
+	if err := contract.CtxErr(ctx); err != nil {
+		return err
+	}
+	installed, err := s.install(ctx, i, apkPath, true)
+	if err != nil {
+		return err
+	}
+	if installed.Package != "" && installed.Package != MTManagerPackage {
+		return errs.New(errs.NotReady, "安装结果不是 MT 管理器")
+	}
+	result := s.ADB.Run(ctx, adb.RunOptions{Serial: s.Root.Ports().Serial(i), Timeout: 20 * time.Second, Reregister: true}, "shell", "pm path "+MTManagerPackage)
+	if err := contract.CtxErr(ctx); err != nil {
+		return err
+	}
+	present, known := parsePmPath(result)
+	if result.Code != 0 || !known || !present {
+		return errs.Newf(errs.NotReady, "实例 %d 未能确认 MT 管理器已安装", i).WithOutput(result.Out)
+	}
+	return nil
 }
 
 // LockGuest acquires the instance's guest lock, waiting up to GuestLockWait if held.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,7 @@ type SetupEffects struct {
 	StopLeftover       func(context.Context) error
 	Boot               func(context.Context, bool, time.Duration, func(contract.Progress)) (logPath string, err error)
 	Verify             func(context.Context, bool) error
+	PreinstallMT       func(context.Context) error // optional, after verified boot and before shutdown
 	Stop               func(context.Context) error
 	KeepRunningOnError func(error) bool
 	CurrentBootLog     func() string
@@ -115,6 +117,11 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 			}
 		}
 	}
+	if fx.PreinstallMT != nil {
+		// No guessed APK transfer duration: the first completed attempt samples
+		// this optional stage, separately from the ordinary shutdown timing.
+		plan = slices.Insert(plan, len(plan)-1, Stage{Step: "preinstall_mt"})
+	}
 	prog := NewProgress(i, plan, fx.CurrentBootLog)
 	timing := NewTiming(setup.Attempt.Root, k, plan, time.Now(), DefaultCreateTimeout)
 	// The CLI has no manager log. Keep the whole trace across reboots and
@@ -137,6 +144,10 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 	prog.OnEvent(func(ev contract.Progress) {
 		now := time.Now()
 		timing.Update(&ev, prog.Position(), now)
+		if ev.Step == "preinstall_mt" {
+			// There is no reported transfer percentage or reliable remaining time.
+			ev.CreateETA, ev.Remaining = contract.CreateETA{}, 0
+		}
 		lastDone = ev.Done
 		publish(now, ev)
 	})
@@ -156,6 +167,13 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 
 	if err == nil {
 		err = fx.Verify(cctx, bridge)
+	}
+	if err == nil && fx.PreinstallMT != nil {
+		err = contract.CtxErr(cctx)
+		if err == nil {
+			prog.Stage("preinstall_mt", fmt.Sprintf("实例 %d 正在预装 MT 管理器", i))
+			err = fx.PreinstallMT(cctx)
+		}
 	}
 	// An installer rollback may still need the running guest. All other outcomes shut it down on a separate deadline.
 	installerUnsafe := fx.KeepRunningOnError(err)
@@ -217,6 +235,9 @@ func (setup Setup) Run(ctx context.Context, req SetupRequest, fx SetupEffects) e
 				advice = "请先正常关闭该实例并确认已关机"
 			} else {
 				advice = fmt.Sprintf("请继续新建（命令行用 modavd create --resume %d）", i)
+				if fx.PreinstallMT != nil {
+					advice = fmt.Sprintf("请选择 MT 管理器 APK 后继续新建（命令行用 modavd create --resume %d --preinstall-mt-apk APK）", i)
+				}
 				if e.Advice != "" { // what to do about the cause comes first: resuming alone fails the same way
 					advice = e.Advice + "。" + advice
 				}

@@ -1360,3 +1360,19 @@ test('failed create cleanup ignores the old instance countdown on both cards', a
   h.tickCards();
   assert.deepEqual(says(), ['完成并关机', '剩余约 3 秒', '85%']);
 });
+
+test('canceling MT selection for a failed create leaves no job to watch and permits another resume', async () => {
+  let canceled = true;
+  const h = await pageHarness({realActions:true, post: () => canceled ? {canceled:true} : {id:'mt-resume',kind:'create',index:3,state:'running'}});
+  const actions=h.module('actions.js');
+  const before=[...h.state.watch];
+  assert.equal(await actions.resumeCreate(3),null);
+  assert.deepEqual([...h.state.watch],before);
+  assert.equal(h.state.jobs.size,0);
+  assert.equal(h.state.pending[3],undefined);
+  assert.equal(h.requests[0].path,'/api/instances/3/resume');
+  canceled=false;
+  const job=await actions.resumeCreate(3);
+  assert.equal(job.id,'mt-resume');
+  assert.equal(h.state.watch.has('mt-resume'),true);
+});

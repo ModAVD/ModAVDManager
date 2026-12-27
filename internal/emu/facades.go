@@ -3431,6 +3431,11 @@ func (m *Manager) apkInstallService() *appctl.InstallService {
 	}
 }
 
+// ValidateMTManagerAPK checks the explicit optional creation APK without installing it.
+func ValidateMTManagerAPK(apkPath string) (string, error) {
+	return appctl.ValidateMTManagerAPK(apkPath)
+}
+
 func (m *Manager) InstallAPK(ctx context.Context, i int, apkPath string) (*InstallResult, error) {
 	return m.apkInstallService().Install(ctx, i, apkPath)
 }

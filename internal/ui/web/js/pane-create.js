@@ -51,10 +51,12 @@ export const create = {
     attr(gb, 'aria-describedby', limitNote.id);
     const enc = toggle(T.create.enc, (on) => setDraft('encrypt', on));
     const encRow = line(T.create.enc, enc.el, { note: T.create.encNote });
+    const mt = toggle(T.create.preinstallMT, (on) => setDraft('preinstallMT', on));
+    const mtSection = section(T.create.preinstallApps, line(T.create.preinstallMT, mt.el, { note: T.create.preinstallMTNote }).el);
 
     const form = h('div', { class: 'new-form' }, section('', name, number.el), section(T.set.perf, lists.map((x) => x.el)),
       section(T.set.disp, line(T.set.res, res.el, { even: true }).el, line(T.set.dpi, dpi.el, { even: true }).el, line(T.set.dir, turn.el, { even: true }).el),
-      section(T.disk.size, mode.el, autoTip.el, limit.el, encRow.el), h('p', { class: 'tip', text: T.create.tip }));
+      section(T.disk.size, mode.el, autoTip.el, limit.el, encRow.el), mtSection, h('p', { class: 'tip', text: T.create.tip }));
 
     const cancel = btn('btn btn-secondary', T.act.cancel, () => { if (canDrop()) dropDraft(); });
     const main = btn('btn btn-primary', null, () => pressMain(main));
@@ -101,6 +103,8 @@ export const create = {
         attr(gb, 'aria-invalid', bad ? 'true' : null);
         encRow.el.hidden = !canEncrypt();
         enc.set(d.encrypt);
+        mtSection.hidden = !S.info?.apk_dialog;
+        mt.set(Boolean(d.preinstallMT));
 
         attr(cancel, 'aria-disabled', canDrop() ? null : 'true');
         showMain(main, bad && !button.busy && !no ? { ...button, off: true } : button);

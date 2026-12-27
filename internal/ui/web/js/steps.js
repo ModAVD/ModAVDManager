@@ -12,7 +12,7 @@ const PLANS = {
   start: { steps: [{ text: T.step.boot1, at: 0.1 }, { text: T.step.boot2, at: 0.61 }, { text: T.step.boot3, at: 1 }] },
   create: {
     steps: [{ text: T.step.new1, at: 0.04, grow: 12 }, { text: T.step.new2, at: 0.76, grow: 50 }, { text: T.step.new3, at: 0.88, grow: 22 }, { text: T.step.new4, at: 1, grow: 16 }],
-    names: { queued: 0, create: 0, launch: 1, boot: 1, create_stop: 3, done: 3 }, other: 2, texts: { queued: T.step.wait },
+    names: { queued: 0, create: 0, launch: 1, boot: 1, preinstall_mt: 2, create_stop: 3, done: 3 }, other: 2, texts: { queued: T.step.wait, preinstall_mt: T.create.preinstallMT },
   },
   // the file goes to the server first; the task begins when it is there
   install: { steps: [{ text: T.step.send, at: 0.5 }, { text: T.step.setup, at: 1 }], names: { install: 1, done: 1 }, other: 1 },

@@ -1,4 +1,7 @@
 {
+  "点击新建后选择本机 APK，批量只选一次，不会联网下载": "Choose a local APK after pressing Create, once for the batch, with no downloads",
+  "预装 MT 管理器": "Preinstall MT Manager",
+  "预装应用": "Preinstalled apps",
   "方案文件超过 8 MB": "The scheme file is larger than 8 MB",
   "方案文件不能超过 8 MB": "The profile file must not exceed 8 MB",
   "无法使用显卡加速，游戏可能卡顿。请更新显卡驱动，然后重启此实例。": "Graphics acceleration is not available, so games may stutter. Update the graphics driver, then restart this instance.",

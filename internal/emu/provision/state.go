@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
@@ -68,6 +69,7 @@ func (m Attempt) Set(i int, state, message, logFile string) error {
 			meta.Delete(k)
 		}
 		if state == "" {
+			meta.Delete(avd.CreationMTKey)
 			return nil
 		}
 		meta.Set("creationState", jsonord.NewString(state))
@@ -92,8 +94,12 @@ func (m Attempt) RequireReady(i int, what string) error {
 		if message == "" {
 			message = "没能识别原因"
 		}
+		advice := fmt.Sprintf("请继续新建（命令行用 modavd create --resume %d）", i)
+		if avd.CreationNeedsMT(m.Root, i) {
+			advice = fmt.Sprintf("请选择 MT 管理器 APK 后继续新建（命令行用 modavd create --resume %d --preinstall-mt-apk APK）", i)
+		}
 		return errs.Newf(errs.NotReady, "实例 %d 上次新建时未完成初始化，%s：%s", i, what, message).
-			WithAdvice(fmt.Sprintf("请继续新建（命令行用 modavd create --resume %d）", i)).WithOutput(logFile)
+			WithAdvice(advice).WithOutput(logFile)
 	}
 	return nil
 }

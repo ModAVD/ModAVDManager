@@ -138,6 +138,7 @@ var (
 	optCheckMB         = flagSpec{"memory", kindString, "M", "不再起作用，留着兼容以前的调用（开机前不查内存）"}
 	optNoBridge        = flagSpec{"no-bridge", kindBool, "", "不装 arm64 执行桥，以后开机也不装（默认 modavd / 管理器开机时自动装上）"}
 	optKeepStock       = flagSpec{"stock-installer", kindBool, "", "保留原版应用安装器，仍可安装 arm64 执行桥"}
+	optPreinstallMT    = flagSpec{"preinstall-mt-apk", kindString, "APK", "预装本机 MT 管理器 APK（默认不装；继续失败的新建时重新给出该文件）"}
 	optAutoMAS         = flagSpec{"automas-version", kindString, "V", "调用方 AUTO-MAS 的版本（新版要求更高的 AUTO-MAS 时不装）"}
 	optAfterPID        = flagSpec{"after-pid", kindInt, "PID", "管理器用：先等这个进程退出（最多 60 秒）再装，只和 install 一起用"}
 	optReopen          = flagSpec{"reopen", kindString, "程序", "管理器用：装完（成不成都）保存本次交接结果，再启动这个程序（完整路径），只和 install 一起用"}
@@ -233,7 +234,7 @@ func init() {
 	createEngineFlag := optCreateEngineOld
 	optMemory.help = "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"
 	createMemory, createCPU, createFPS, createNoBridge := optMemory, optCPU, optFPS, optNoBridge
-	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--data-encryption none] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--timeout 1200] | --resume N"
+	createArgs := "[--index N | --count N] [--title T] [--memory 6G] [--cpu N] [--data-gb auto|N] [--data-encryption none] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--no-bridge] [--preinstall-mt-apk APK] [--timeout 1200] | --resume N [--preinstall-mt-apk APK]"
 	componentsArgs := "[status]"
 	if _, ok := engine.For(engine.Next); ok {
 		// The new engine runs on this host: its option is part of the help (the
@@ -267,7 +268,7 @@ func init() {
 	if !nextOnly {
 		createFlags = append(createFlags, createNoBridge, optKeepStock)
 	}
-	createFlags = append(createFlags, createEngineFlag, optCreateTimeout, optResume)
+	createFlags = append(createFlags, createEngineFlag, optCreateTimeout, optResume, optPreinstallMT)
 	componentFlags := append(slices.Clone(fetchFlags), optLegacyYes, flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"})
 	if advice := root.CurrentPlatform().ManualSDKAdvice(); advice != "" {
 		componentsArgs = "[status [--engine next]]"
@@ -852,6 +853,12 @@ func buildCreateRequest(inv *invocation) (emu.CreateRequest, error) {
 	}
 	req.NoBridge = inv.boolOpt("no-bridge")
 	req.StockInstaller = inv.boolOpt("stock-installer")
+	if inv.isSet("preinstall-mt-apk") {
+		req.PreinstallMTAPK, err = emu.ValidateMTManagerAPK(inv.strOpt("preinstall-mt-apk"))
+		if err != nil {
+			return req, err
+		}
+	}
 	if inv.isSet("timeout") {
 		n := inv.intOpt("timeout")
 		if n <= 0 {

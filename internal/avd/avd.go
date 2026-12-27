@@ -984,6 +984,18 @@ func validateTitle(title string) error {
 // StockInstallerKey records that a new instance should keep Android's stock installer.
 const StockInstallerKey = "stockInstaller"
 
+// CreationMTKey records only the selected, unfinished one-time MT Manager preinstall.
+// The local APK path is never written to the instance or exported with it.
+const CreationMTKey = "creationPreinstallMT"
+
+func CreationNeedsMT(r *root.Root, i int) bool {
+	if meta := r.InstanceMeta(i); meta != nil {
+		pending, ok := meta.Get(CreationMTKey).BoolVal()
+		return ok && pending
+	}
+	return false
+}
+
 // ClassicCreationRetired is the refusal of every entry point that would make
 // another Android 14 instance (create, clone) or download its image.
 const ClassicCreationRetired = "不再支持新建安卓 14 实例，已有的安卓 14 实例照常能用"
@@ -1091,7 +1103,8 @@ type CreateOptions struct {
 	DataEncryptionAuto bool
 	// Creating also sets instances.<i>.creationState = "creating" (emu's create setup), in the same write as the other
 	// keys: the instance is never listed without it.
-	Creating bool
+	Creating     bool
+	PreinstallMT bool // one-time creation option, only persisted while setup is unfinished
 }
 
 // ConfigForArchivedInstance builds a host-local configuration, accepting an existing Next
@@ -1279,6 +1292,9 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 		}
 		if opt.Creating {
 			meta.Set("creationState", jsonord.NewString("creating"))
+			if opt.PreinstallMT {
+				meta.Set(CreationMTKey, jsonord.NewBool(true))
+			}
 		}
 		if spec.Kind != engine.Classic {
 			meta.Set(root.InstanceEngineKey, jsonord.NewString(string(spec.Kind)))

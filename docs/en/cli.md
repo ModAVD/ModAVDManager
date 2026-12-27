@@ -58,8 +58,8 @@ modavd create [--index N | --count N] [--title T] [--memory 6G] [--cpu N]
               [--data-gb auto|N] [--data-encryption encrypted|none] [--fps F] [--resolution 1080|720] [--dpi auto|N]
               [--orientation landscape|portrait] [--language host|preserve|tag]
               [--timezone host|preserve|IANA]
-              [--engine next] [--timeout 1200]
-modavd create --resume N
+              [--engine next] [--preinstall-mt-apk APK] [--timeout 1200]
+modavd create --resume N [--preinstall-mt-apk APK]
 ```
 
 | Option | Default & notes |
@@ -77,7 +77,8 @@ modavd create --resume N
 | `--engine` | New instances use `next` only (default, Android 17 Google Play). Windows still runs existing Classic instances. macOS and Linux support Next only. |
 | `--no-bridge` | Accepted for old Windows scripts only. Has no effect when creating a Next instance. |
 | `--timeout seconds` | Total initialization timeout, default `1200` (shuts down cleanly and marks `create_failed`). |
-| `--resume N` | Redo initialization for a failed creation (cannot be combined with other options). |
+| `--preinstall-mt-apk APK` | Optional local MT Manager APK (package `bin.mt.plus`); off by default. The same file is used for each batch member. No download. |
+| `--resume N` | Redo initialization for a failed creation; include `--preinstall-mt-apk APK` again if it was selected originally. |
 
 **Examples**:
 

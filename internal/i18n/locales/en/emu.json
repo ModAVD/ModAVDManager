@@ -1,4 +1,13 @@
 {
+  "在管理器中继续新建，或给出 --preinstall-mt-apk 文件路径": "Resume the create in the manager or supply the file path with --preinstall-mt-apk",
+  "安装结果不是 MT 管理器": "The installed package is not MT Manager",
+  "实例 %d 未能确认 MT 管理器已安装": "Could not confirm MT Manager is installed on instance %d",
+  "实例 %d 正在预装 MT 管理器": "Preinstalling MT Manager on instance %d",
+  "所选 APK 不是 MT 管理器（包名必须为 bin.mt.plus）": "The selected APK is not MT Manager (package name must be bin.mt.plus)",
+  "继续新建不能新增 MT 管理器预装选项": "Resuming a create cannot add MT Manager preinstallation",
+  "继续新建需要重新选择 MT 管理器 APK": "Resuming this create requires selecting the MT Manager APK again",
+  "请选择 MT 管理器 APK 后继续新建（命令行用 modavd create --resume %d --preinstall-mt-apk APK）": "Choose the MT Manager APK to resume the create (CLI: modavd create --resume %d --preinstall-mt-apk APK)",
+  "请选择非空的 MT 管理器 APK 文件": "Choose a non-empty MT Manager APK file",
   "数据盘里有 %d 个内部快照，整理磁盘会丢掉它们": "The data disk has %d internal snapshots; compacting the disk would lose them",
   "Digitalis 转译组件未能就绪：%s": "The Digitalis translation component is not ready: %s",
   "先删掉快照再扩容": "Delete the snapshots before enlarging the data disk",
