@@ -18,6 +18,8 @@
 
 # Full-package update
 /internal/update/                @qiyinxi
+/docs/macos/MACOS.md             @qiyinxi
+/docs/macos/MACOS.en.md          @qiyinxi
 
 # The daemon that runs as root in the guest, the first program of its ramdisk, and programs pushed into the guest
 /cmd/modavd-proxyd/              @qiyinxi
