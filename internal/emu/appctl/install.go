@@ -38,7 +38,7 @@ type InstallResult struct {
 type InstallService struct {
 	Root          *root.Root
 	Log           *logx.Logger
-	ADB           *adb.Client
+	RunADB        func(context.Context, adb.RunOptions, ...string) adb.Result
 	CheckInstance func(i int) error
 	GuestLockPath func(i int) string
 	QemuRunning   func(i int) (bool, error)
@@ -56,12 +56,46 @@ func (s *InstallService) log() *logx.Logger {
 
 // Install installs a single .apk file onto a booted instance under the guest lock.
 func (s *InstallService) Install(ctx context.Context, i int, apkPath string) (*InstallResult, error) {
+	return s.install(ctx, i, apkPath, "")
+}
+
+// InstallNew requires an exact Android package name. An empty or invalid
+// requirement must never select the ordinary replacement install.
+func (s *InstallService) InstallNew(ctx context.Context, i int, apkPath, pkg string) (*InstallResult, error) {
+	if !ValidPackage(pkg) {
+		return nil, errs.Newf(errs.InvalidArgument, "应用包名不对：「%s」", pkg)
+	}
+	return s.install(ctx, i, apkPath, pkg)
+}
+
+func installArgs(path, pkg string) ([]string, error) {
+	if pkg == "" {
+		return []string{"install", "-r", path}, nil
+	}
+	manifest, err := apk.ReadManifest(path)
+	if err != nil {
+		return nil, err
+	}
+	if manifest.Package != pkg {
+		return nil, errs.WithDetails(errs.Newf(errs.InvalidArgument, "安装包的包名与指定的 %s 不符，未安装", pkg),
+			map[string]string{errs.Reason: "package_mismatch"})
+	}
+	// A host check alone cannot prevent a concurrent install or a changed
+	// file. Ask Android to enforce both constraints in the install session.
+	return []string{"install", "--no-incremental", "-R", "--pkg", pkg, path}, nil
+}
+
+func (s *InstallService) install(ctx context.Context, i int, apkPath, pkg string) (*InstallResult, error) {
 	path, err := checkAPKPath(apkPath)
 	if err != nil {
 		return nil, err
 	}
 	name := filepath.Base(path)
 	if err := s.CheckInstance(i); err != nil {
+		return nil, err
+	}
+	args, err := installArgs(path, pkg)
+	if err != nil {
 		return nil, err
 	}
 	guestLock, err := s.LockGuest(ctx, i)
@@ -81,14 +115,17 @@ func (s *InstallService) Install(ctx context.Context, i int, apkPath string) (*I
 	}
 
 	s.log().Infof("ModAVD 实例 %d 安装 APK: %s", i, path)
-	res := s.ADB.Run(ctx, adb.RunOptions{Serial: s.Root.Ports().Serial(i), Timeout: apkInstallTimeout, Reregister: true},
-		"install", "-r", path)
+	res := s.RunADB(ctx, adb.RunOptions{Serial: s.Root.Ports().Serial(i), Timeout: apkInstallTimeout, Reregister: true}, args...)
 	guestLock.Unlock()
 	if err := contract.CtxErr(ctx); err != nil {
 		return nil, err
 	}
 	last := resultLine(res.Out)
 	if res.Code != 0 || !strings.HasPrefix(last, "Success") {
+		if pkg != "" && strings.Contains(res.Out, "INSTALL_FAILED_ALREADY_EXISTS") {
+			return nil, errs.WithDetails(errs.Newf(errs.InvalidArgument, "实例 %d 已安装 %s，未覆盖", i, pkg),
+				map[string]string{errs.Reason: "package_already_installed"})
+		}
 		err := InstallRefused(i, name, res.Out).WithOutput(fmt.Sprintf("exit %d: %s", res.Code, res.Out))
 		s.log().Warnf("%s", err)
 		s.log().Infof("%s", errs.LogText(err))
@@ -96,9 +133,11 @@ func (s *InstallService) Install(ctx context.Context, i int, apkPath string) (*I
 	}
 	s.log().Infof("ModAVD 实例 %d 已安装 %s", i, name)
 
-	out := &InstallResult{Index: i, APK: path, Output: last}
-	if man, err := apk.ReadManifest(path); err == nil && man != nil {
-		out.Package = man.Package
+	out := &InstallResult{Index: i, APK: path, Output: last, Package: pkg}
+	if pkg == "" {
+		if man, err := apk.ReadManifest(path); err == nil && man != nil {
+			out.Package = man.Package
+		}
 	}
 	return out, nil
 }
@@ -154,7 +193,7 @@ func checkAPKPath(apkPath string) (string, error) {
 	if !strings.EqualFold(filepath.Ext(abs), ".apk") {
 		return "", errs.Newf(errs.InvalidArgument, "%s 不是 .apk 安装包（.xapk、拆分安装包暂不支持）", filepath.Base(abs))
 	}
-	if st, err := os.Stat(abs); err != nil || st.IsDir() {
+	if st, err := os.Stat(abs); err != nil || !st.Mode().IsRegular() {
 		return "", errs.Newf(errs.InvalidArgument, "找不到安装包 %s", filepath.Base(abs)).WithOutput(abs)
 	}
 	return abs, nil

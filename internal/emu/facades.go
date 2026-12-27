@@ -3418,9 +3418,9 @@ var (
 
 func (m *Manager) apkInstallService() *appctl.InstallService {
 	return &appctl.InstallService{
-		Root: m.Root,
-		Log:  m.Log,
-		ADB:  m.ADB,
+		Root:   m.Root,
+		Log:    m.Log,
+		RunADB: m.ADB.Run,
 		CheckInstance: func(i int) error {
 			_, err := m.instance(i)
 			return err
@@ -3438,6 +3438,10 @@ func (m *Manager) apkInstallService() *appctl.InstallService {
 
 func (m *Manager) InstallAPK(ctx context.Context, i int, apkPath string) (*InstallResult, error) {
 	return m.apkInstallService().Install(ctx, i, apkPath)
+}
+
+func (m *Manager) InstallNewAPK(ctx context.Context, i int, apkPath, pkg string) (*InstallResult, error) {
+	return m.apkInstallService().InstallNew(ctx, i, apkPath, pkg)
 }
 
 func (m *Manager) lockGuestForInstall(ctx context.Context, i int) (*host.FileLock, error) {

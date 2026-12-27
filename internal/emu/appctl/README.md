@@ -4,7 +4,7 @@
 
 ## 入口与文件
 
-- [install.go](install.go)：`InstallService.Install` 校验本地 APK 路径、持客体安装锁并解析安装结果。
+- [install.go](install.go)：`InstallService.Install` 校验本地 APK 路径、持客体安装锁并解析安装结果。`InstallNew` 先核对清单中的包名，再由安卓安装会话限制包名并拒绝覆盖已有应用。
 - [launch.go](launch.go)：`AppTarget` 解析与校验启动目标；`LaunchService.OpenApp` / `LaunchApp` 启动客体应用并确认前台状态。
 
 ## 边界

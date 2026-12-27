@@ -1,4 +1,7 @@
 {
+  "<i> <apk> [--new-package 包名]": "<i> <apk> [--new-package package]",
+  "仅当 APK 包名完全匹配且实例中尚未安装该应用时才安装": "Install only if the APK package name matches exactly and the app is absent",
+  "在已开机的实例上安装 APK，默认允许覆盖更新": "Install an APK on a running instance, allowing updates by default",
   "外部存放位置不可用时，移除实例的本地登记（Windows）": "Remove the local registration of an unavailable external instance (Windows)",
   "只移除整包中的登记，不删除外部目录或游戏数据。如果磁盘只是暂时断开，请先恢复原路径。移除后，恢复原路径也不会自动找回实例。": "Remove only the registration in this installation. The external folder and game data are preserved. If the drive is temporarily disconnected, try restoring the original path first. Once removed, the registration will not return automatically when the path is restored.",
   "确认移除这台实例的本地登记": "Confirm removal of this instance’s local registration",
@@ -307,7 +310,6 @@
   "在 stdin / stdout 上提供 MCP 服务": "Serve MCP on stdin / stdout",
   "在实例里打开 Play 商店登录 Google 账号；提示设备未经 Play 保护机制认证时，用 modavd playstore %d gsfid 取这台实例的 GSF ID，到 %s 登记\n": "In the instance, open the Play Store and sign in to a Google account; if it says the device is not certified by Play Protect, get this instance's GSF ID with modavd playstore %d gsfid and register it at %s\n",
   "在实例里执行一条 shell 命令": "Run a shell command in the instance",
-  "在已开机的实例上安装 APK（adb install -r）": "Install an APK on a started instance (adb install -r)",
   "在已开机的实例上打开一个应用，绝不开机": "Open an app on a running instance; never boots it",
   "在电脑的浏览器里打开 %s ，用要在实例里登录的 Google 账号登录，填入 GSF ID（登记页要哪种写法就填哪种）提交；等一会儿让登记生效，把实例关机再开机，再去登录\n": "Open %s in a browser on this PC, sign in with the Google account you want to use in the instance, enter the GSF ID (whichever form the registration page asks for) and submit; wait a while for the registration to take effect, shut down and start the instance again, and then sign in\n",
   "在运行": "Running",

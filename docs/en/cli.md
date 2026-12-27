@@ -219,7 +219,7 @@ modavd stop --all [--force]
 | Command | Syntax | Description |
 | --- | --- | --- |
 | `window` | `modavd window <i> show\|hide\|detach` | Shows or hides the window of a windowed instance (Classic headless has none; Next starts the window program on `show`). `detach` closes the window of a Next instance, which keeps running headless. |
-| `install` | `modavd install <i> <apk>` | Runs `adb install -r` (up to `900` s timeout). |
+| `install` | `modavd install <i> <apk> [--new-package package]` | Runs `adb install -r` by default, allowing updates. Timeout is `900` seconds. For a first install only, pass `--new-package com.example.game`. The manager checks the APK package name and asks Android to enforce the name and refuse replacement with `-R --pkg`. Choose a trusted single APK. A matching package name does not identify the publisher. |
 | `shell` | `modavd shell <i> [--timeout seconds] <cmd...>` | Runs a guest command over private ADB. Prefix commands starting with `-` using `--`. Without `--json`, returns the guest exit code. |
 | `adb` | `modavd adb <i> [--] <adb args...>` | Passthrough to `adb -P <private> -s <serial>` with raw stdio and exit code (no JSON envelope). |
 

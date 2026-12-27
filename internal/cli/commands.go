@@ -569,8 +569,9 @@ func init() {
 			run:   runDisk, human: formatDiskHuman,
 		},
 		{
-			name: "install", args: "<i> <apk>", summary: "在已开机的实例上安装 APK（adb install -r）",
+			name: "install", args: "<i> <apk> [--new-package 包名]", summary: "在已开机的实例上安装 APK，默认允许覆盖更新",
 			details:  "最多等 900 秒（游戏安装包有 1–3 GB）。",
+			flags:    []flagSpec{{"new-package", kindString, "包名", "仅当 APK 包名完全匹配且实例中尚未安装该应用时才安装"}},
 			posNames: []string{"实例编号", "APK 路径"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runInstall, human: humanOf(formatInstall),
@@ -2282,7 +2283,12 @@ func runInstall(c *cmdCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	r, err := m.InstallAPK(c.ctx, i, apk)
+	var r *emu.InstallResult
+	if c.inv.isSet("new-package") {
+		r, err = m.InstallNewAPK(c.ctx, i, apk, c.inv.strOpt("new-package"))
+	} else {
+		r, err = m.InstallAPK(c.ctx, i, apk)
+	}
 	if err != nil {
 		return nil, err
 	}

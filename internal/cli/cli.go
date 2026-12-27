@@ -43,7 +43,7 @@
 //	disk <i> info                                         emu.DiskInfoResult {index,overlay,running,needs_shutdown,logical_bytes,on_disk_bytes?,allocated_bytes?,reclaimable_bytes?,sparse?,backing?}
 //	disk <i> compact                                      emu.DiskCompactResult (host sizes, freed_bytes >= 0, signed on_disk_delta_bytes, skipped, estimate/threshold)
 //	disk <i> reclaim [--yes]                              emu.DiskReclaimResult (boots if off, trims and waits, shuts down, compacts; a running instance needs --yes and comes back the same way)
-//	install <i> <apk>                                     emu.InstallResult
+//	install <i> <apk> [--new-package NAME]                emu.InstallResult
 //	shell <i> [--timeout S] <command...>                  emu.ShellResult
 //	adb <i> [--] <adb args...>                            no envelope: adb's own stdio and exit code
 //	servers                                               emu.ServersResult
@@ -190,6 +190,7 @@ type manager interface {
 	Shell(ctx context.Context, i int, command string, timeout time.Duration) (*emu.ShellResult, error)
 	AdbPassthrough(ctx context.Context, i int, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
 	InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error)
+	InstallNewAPK(ctx context.Context, i int, apkPath, pkg string) (*emu.InstallResult, error)
 	Bridge(ctx context.Context, i int, action string) (*emu.BridgeResult, error)
 	PlayStore(ctx context.Context, i int, action string) (*emu.PlayStoreResult, error)
 	AppRoot(ctx context.Context, i int, action string) (*emu.AppRootStatus, error)

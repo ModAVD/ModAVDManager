@@ -384,6 +384,50 @@ func TestEngineCaps(t *testing.T) {
 	}
 }
 
+func TestInstallNewAPKGuardsPackageAndNeverReplaces(t *testing.T) {
+	m := bootTestManager(t)
+	const pkg = "com.example.game"
+	path := filepath.Join(t.TempDir(), "a game.apk")
+	writeMinimalAPK(t, path, pkg, 3)
+	service := m.apkInstallService()
+	service.CheckInstance = func(int) error { return nil }
+	service.QemuRunning = func(int) (bool, error) { return true, nil }
+	service.BootCompleted = func(context.Context, int, time.Duration, bool) bool { return true }
+	var calls [][]string
+	reply := adb.Result{Out: "Performing Streamed Install\nSuccess\n"}
+	service.RunADB = func(_ context.Context, opt adb.RunOptions, args ...string) adb.Result {
+		if !m.lockHeld(2, "guest") || opt.Serial != m.Root.Ports().Serial(2) {
+			t.Fatal("install without the correct lock or serial")
+		}
+		calls = append(calls, args)
+		return reply
+	}
+	for _, bad := range []string{"", pkg + "/.Main", "--help", pkg + ";", pkg + ".bili", "com.example.Game"} {
+		_, err := service.InstallNew(t.Context(), 2, path, bad)
+		if errs.CodeOf(err) != errs.InvalidArgument || len(calls) != 0 {
+			t.Fatalf("package %q: %v, %v", bad, err, calls)
+		}
+		if bad == pkg+".bili" && errs.DetailsOf(err)[errs.Reason] != "package_mismatch" {
+			t.Fatal(errs.DetailsOf(err))
+		}
+	}
+	want := []string{"install", "--no-incremental", "-R", "--pkg", pkg, path}
+	r, err := service.InstallNew(t.Context(), 2, path, pkg)
+	if err != nil || r.Index != 2 || r.Package != pkg || len(calls) != 1 || !slices.Equal(calls[0], want) {
+		t.Fatalf("new: %+v, %v, %v", r, err, calls)
+	}
+	reply = adb.Result{Code: 1, Out: "Failure [INSTALL_FAILED_ALREADY_EXISTS]"}
+	_, err = service.InstallNew(t.Context(), 2, path, pkg)
+	if errs.DetailsOf(err)[errs.Reason] != "package_already_installed" || len(calls) != 2 || !slices.Equal(calls[1], want) {
+		t.Fatalf("conflict: %v, %v", err, calls)
+	}
+	reply = adb.Result{Out: "Success"}
+	r, err = service.Install(t.Context(), 2, path)
+	if err != nil || r.Package != pkg || len(calls) != 3 || !slices.Equal(calls[2], []string{"install", "-r", path}) {
+		t.Fatalf("legacy: %+v, %v, %v", r, err, calls)
+	}
+}
+
 // ==================== installerx_helpers_test.go ====================
 // writeMinimalAPK writes a valid APK ZIP containing a minimal binary AndroidManifest.xml with the given package name
 // and versionCode (sufficient for internal/apk.ReadManifest).
