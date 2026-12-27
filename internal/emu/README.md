@@ -46,6 +46,7 @@
 - [shutdown/](shutdown/README.md)：关机目标核验、回执、顺序和时间预算。
 - [watch/](watch/README.md)：实例守护、资源监视与智能内存优化。
 - [diag/](diag/README.md)：诊断与日志。
+- [layerfps/](layerfps/README.md)：按需测量单个前台 SurfaceView 的呈现帧率。
 - [precheck/](precheck/README.md)：宿主与组件预检查。
 
 ### 执行桥与客体功能

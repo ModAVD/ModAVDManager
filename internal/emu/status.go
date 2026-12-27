@@ -22,6 +22,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/jsonord"
+	"modavd/internal/root"
 )
 
 // LastTranslatorStatus is the status recorded in instance directory dir.
@@ -77,13 +78,24 @@ func (m *Manager) List(ctx context.Context) (*ListResult, error) {
 	if len(procs) > 0 {
 		m.ADB.EnsureServer(ctx, privateServerWait)
 	}
+	// Only the displayed settings share this read. Locks, processes and
+	// guest probes remain live, and no snapshot outlives this poll.
+	instances := m.Root.MetadataLoose().Obj().Get("instances").Obj()
 	var wg sync.WaitGroup
 	for k, in := range insts {
 		var p *host.Process
 		if q, ok := procs[in.Index]; ok {
 			p = &q
 		}
-		wg.Go(func() { res.Instances[k] = m.instanceInfo(ctx, in, p, nil) })
+		wg.Go(func() {
+			meta := instances.Get(strconv.Itoa(in.Index)).Obj()
+			if state, _ := meta.Get("creationState").Str(); state == creationCreating {
+				// A create may have finished and released its lock since the list read.
+				meta = m.Root.InstanceMeta(in.Index)
+			}
+			settings := rowSettings{ports: root.PortPlan{Base: res.PortBase}, meta: meta}
+			res.Instances[k] = m.instanceInfoSnapshot(ctx, in, p, nil, settings)
+		})
 	}
 	wg.Wait()
 	return res, nil
@@ -110,10 +122,21 @@ func (m *Manager) Info(ctx context.Context, i int) (*InstanceInfo, error) {
 	return &info, nil
 }
 
+type rowSettings struct {
+	ports         root.PortPlan
+	meta          *jsonord.Obj
+	startComplete bool
+	display       *host.Process
+}
+
+func (m *Manager) rowSettings(i int) rowSettings {
+	return rowSettings{ports: m.Root.Ports(), meta: m.Root.InstanceMeta(i)}
+}
+
 // instanceInfo builds the InstanceInfo of in. p is its qemu process when running. booted, when not nil, is the
 // already known boot state (skips the getprop).
 func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool) InstanceInfo {
-	return m.instanceInfoSnapshot(ctx, in, p, booted, false, nil)
+	return m.instanceInfoSnapshot(ctx, in, p, booted, m.rowSettings(in.Index))
 }
 
 // instanceInfoAfterStart snapshots committed metadata after setup, while this
@@ -124,7 +147,9 @@ func (m *Manager) instanceInfoAfterStart(ctx context.Context, in *avd.Instance, 
 		in = fresh
 	}
 	booted := true
-	info := m.instanceInfoSnapshot(ctx, in, p, &booted, true, display)
+	settings := m.rowSettings(in.Index)
+	settings.startComplete, settings.display = true, display
+	info := m.instanceInfoSnapshot(ctx, in, p, &booted, settings)
 	if info.Busy == "starting" {
 		// Preserve the existing Classic Start result behavior.
 		info.Busy = ""
@@ -132,9 +157,12 @@ func (m *Manager) instanceInfoAfterStart(ctx context.Context, in *avd.Instance, 
 	return info
 }
 
-func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool, startComplete bool, display *host.Process) InstanceInfo {
+func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p *host.Process, booted *bool, settings rowSettings) InstanceInfo {
 	i := in.Index
-	ports := m.Root.Ports()
+	ports, meta := settings.ports, settings.meta
+	if meta == nil {
+		meta = jsonord.NewObject().Obj()
+	}
 	info := InstanceInfo{
 		Index:      i,
 		Name:       in.Name,
@@ -181,7 +209,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	// create's setup (createinit.go) is read before the getprop, which may wait up to statusAdbTimeout: its shutdown
 	// is what makes the getprop wait, and a setup that ends meanwhile would leave the qemu of the snapshot with no
 	// creation state, read as "starting"
-	info.Creation, info.CreationError, info.CreationLog = m.creationAttempt().State(i)
+	info.Creation, info.CreationError, info.CreationLog = m.creationAttempt().StateFrom(i, meta)
 	if info.Creation == creationCreating {
 		info.CreationProgress, info.CreateETA = m.createPercent(i)
 	}
@@ -189,7 +217,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	if p != nil {
 		info.Running = true
 		m.RecoverOverlay(i) // layer 4 of overlay.go: windows left disabled by an overlay that is gone
-		if display != nil {
+		if display := settings.display; display != nil {
 			info.Window, info.WindowPID = true, int(display.PID)
 		} else {
 			pid, windowed, _ := m.windowTargetOf(i, *p)
@@ -237,7 +265,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	startHeld := m.lockHeld(i, "start")
 	view := emuboot.Project(emuboot.Observation{
 		Running: info.Running, Booted: info.Booted, KnownBoot: booted != nil,
-		Closing: closing, StartHeld: startHeld, OwnCompletedStart: startComplete && in.Engine == engine.Next,
+		Closing: closing, StartHeld: startHeld, OwnCompletedStart: settings.startComplete && in.Engine == engine.Next,
 		Creation: info.Creation,
 	}, emuboot.Readers{
 		Ready: func() (bootSetupState, bool) {
@@ -262,7 +290,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		}
 	}
 
-	cfg, meta := m.instanceConfig(in)
+	cfg := instanceConfig(in, meta)
 	info.Config = cfg
 	info.Regional = regionalConfig(meta)
 
@@ -302,7 +330,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 			info.NextAppRoot = m.appRootStatus(ctx, in, p, false)
 		}
 	}
-	info.BossKey = m.bossKeyOf(i)
+	info.BossKey = m.bossKeyOf(i, meta)
 	hostFree := int64(-1)
 	if n, err := hostDiskFree(in.Dir); err == nil {
 		hostFree = int64(min(n, uint64(1)<<62))
@@ -329,7 +357,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		}
 		return info
 	}
-	info.Bridge = m.bridgeState(ctx, i, in.Config, info.Booted, info.Initialized)
+	info.Bridge = m.bridgeState(ctx, i, in.Config, meta, info.Booted, info.Initialized)
 	info.BridgeRecovery = info.Bridge != bridgeStateOff && info.Busy == "" && m.bridgeRecoveryPending(i) && !m.installerXPending(i)
 	if info.BridgeRecovery {
 		snap := emubridge.Read(in.Dir)
@@ -352,8 +380,8 @@ const (
 // what a start would install for sure: no marker yet (it places one first), or the marker of an instance whose first
 // boot (which comes before the install) has not run. cfg is the instance's config.ini as List read it: a poll opens no
 // file of its own for this (bridgeGuestSupported).
-func (m *Manager) bridgeState(ctx context.Context, i int, cfg *avd.Ini, booted, initialized bool) string {
-	if !m.bridgeWanted(i, cfg) {
+func (m *Manager) bridgeState(ctx context.Context, i int, cfg *avd.Ini, meta *jsonord.Obj, booted, initialized bool) string {
+	if !bridgeGuestSupported(cfg) || !bridgeWantedFrom(meta) {
 		return bridgeStateOff
 	}
 	if booted {

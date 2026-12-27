@@ -17,7 +17,7 @@
 | 执行桥及恢复 | [bridge.go](bridge.go)、[bridge_recovery.go](bridge_recovery.go)、[bridge_update.go](bridge_update.go)、[bridgeboot.go](bridgeboot.go)、[bridge_next_control.go](bridge_next_control.go) | 保持原实例的事务锁，协调跨重启互斥、恢复和客体操作。经典执行桥在 [bridge](bridge/)，Next 列表规则在 [nextbridge](nextbridge/) |
 | 客体设置与维护 | [afterboot.go](afterboot.go)、[afterboot_next.go](afterboot_next.go)、[afterboot_lanes.go](afterboot_lanes.go)、[guestbake.go](guestbake.go)、[guestfix.go](guestfix.go) | 绑定本轮设置、补丁与重启时机。首启顺序在 [boot](boot/)，客体设置在 [guesttune](guesttune/)，库补丁在 [guestfix](guestfix/) |
 | 智能内存优化 | [smart_memory.go](smart_memory.go) | 核实进程身份和窗口前后台，执行 ADB 与宿主工作集操作。调度、空闲判定和回收策略在 [watch](watch/) |
-| 私有 ADB | [adbcmd.go](adbcmd.go) | 私有服务器直连与 `modavd adb` 透传。客户端在 [internal/adb](../adb/)，应用操作在 [appctl](appctl/) |
+| 私有 ADB | [adbcmd.go](adbcmd.go) | 私有服务器直连、`modavd adb` 透传与[前台图层采样](layerfps/README.md)的实例入口。客户端在 [internal/adb](../adb/)，应用操作在 [appctl](appctl/) |
 | 功能包接线 | [facades.go](facades.go)、[facades_windows.go](facades_windows.go) | 组装服务、传入所需回调并维持现有公开入口 |
 
 ## 哪些测试留在根包

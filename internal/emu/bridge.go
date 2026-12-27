@@ -67,7 +67,10 @@ func (m *Manager) bridgeWanted(i int, cfg *avd.Ini) bool {
 	if !bridgeGuestSupported(cfg) {
 		return false
 	}
-	meta := m.Root.InstanceMeta(i)
+	return bridgeWantedFrom(m.Root.InstanceMeta(i))
+}
+
+func bridgeWantedFrom(meta *jsonord.Obj) bool {
 	kind, _ := engine.Of(meta)
 	return bridgeEnabled(kind, avd.BridgeDisabledMeta(meta))
 }

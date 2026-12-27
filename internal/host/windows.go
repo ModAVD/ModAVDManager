@@ -27,6 +27,11 @@ func SetOrphanHelper(path string) { win.OrphanHelper = path }
 
 func HideConsoleCmd(cmd *exec.Cmd) { win.HideConsoleCmd(cmd) }
 
+// ListProcessesMatching only opens handles for matching names.
+func ListProcessesMatching(match func(string) bool) ([]Process, error) {
+	return win.ListProcessesMatching(match)
+}
+
 func ListProcesses() ([]Process, error)      { return win.ListProcesses() }
 func FindProcess(pid uint32) (Process, bool) { return win.FindProcess(pid) }
 func ProcessName(pid uint32) string          { return win.ProcessName(pid) }

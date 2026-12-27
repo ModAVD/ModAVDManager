@@ -39,6 +39,27 @@ type sourceKey struct {
 	key, group, pos string
 }
 
+func TestGoKeysSkipsOnlyRootOutput(t *testing.T) {
+	root := t.TempDir()
+	for rel, key := range map[string]string{
+		"out/old/internal/widget/view.go": "旧的打包副本",
+		"internal/widget/out/view.go":     "仍在使用的界面",
+	} {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		src := fmt.Sprintf("package widget\nconst label = %q\n", key)
+		if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := goKeys(t, root)
+	if len(keys) != 1 || keys[0].key != "仍在使用的界面" || keys[0].group != "widget" {
+		t.Fatalf("unexpected catalog keys: %+v", keys)
+	}
+}
+
 // goKeys extracts the Chinese strings of every non-test Go file: string literals, a concatenation chain as one key
 // with %v for each operand that is not a literal.
 func goKeys(t *testing.T, root string) []sourceKey {
@@ -49,6 +70,11 @@ func goKeys(t *testing.T, root string) []sourceKey {
 			return err
 		}
 		if d.IsDir() {
+			// The ignored distribution tree can contain complete old source
+			// copies. Only the live sources contribute keys to this catalog.
+			if p == filepath.Join(root, "out") {
+				return filepath.SkipDir
+			}
 			name := d.Name()
 			if p != root && (strings.HasPrefix(name, ".") || name == "testdata" || name == "web" || name == "i18n") {
 				return filepath.SkipDir
