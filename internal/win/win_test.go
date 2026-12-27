@@ -163,6 +163,19 @@ func TestListAndFindSelf(t *testing.T) {
 	if me.Created == 0 {
 		t.Fatal("own creation time unknown")
 	}
+	matches, err := ListProcessesMatching(func(name string) bool { return name == me.Name })
+	if err != nil || !slices.Contains(matches, me) {
+		t.Fatalf("filtered snapshot lost self or changed its identity: %v", err)
+	}
+	for _, p := range matches {
+		if p.Name != me.Name {
+			t.Fatal("filtered snapshot included another name")
+		}
+	}
+	empty, err := ListProcessesMatching(func(string) bool { return false })
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("match none: %d, %v", len(empty), err)
+	}
 	started := me.StartedAt()
 	if started.After(time.Now()) || time.Since(started) > time.Hour {
 		t.Errorf("StartedAt %v implausible", started)

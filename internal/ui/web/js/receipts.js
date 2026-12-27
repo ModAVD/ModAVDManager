@@ -133,7 +133,7 @@ export function receiptOf(job, does) {
     case 'stop': {
       // a normal shutdown needs no word: the card says it
       const how = (r.method || '').replace('+terminate', '');
-      return how === 'force' ? said(T.done.forced(name)) : how === 'sync_kill' ? odd(T.done.forced(name), T.done.forcedSaved) : how === 'console_kill' ? odd(T.done.forced(name), T.done.forcedLost) : null;
+      return how === 'force' ? said(T.done.forced(name)) : how === 'sync_kill' && r.synced !== false ? odd(T.done.forced(name), T.done.forcedSaved) : how === 'sync_kill' || how === 'console_kill' ? odd(T.done.forced(name), T.done.forcedLost) : null;
     }
     case 'create': return { tone: 'ok', kind: 'create', name, acts: [{ text: T.act.boot, run: () => does.start(i) }] };
     case 'bridge-restore': return r.next_bridge_restored ? said(T.done.bridgeOff(name)) : said(T.done.bridge(name), { text: T.done.bridgeNote });

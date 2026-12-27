@@ -5,7 +5,7 @@
 ## 入口与文件
 
 - [allocate.go](allocate.go) / [files.go](files.go)：`Allocator` 分配可用实例编号并检查资源；`files.go` 判断残留文件是否占号。
-- [state.go](state.go) / [cancel.go](cancel.go)：`Attempt.State` / `Set` 读写创建状态；`Begin` / `Finish` 与外部取消共享 `stop` 锁。
+- [state.go](state.go) / [cancel.go](cancel.go)：`Attempt.State` / `Set` 读写创建状态。列表用 `StateFrom` 读取本轮记录，仍检查创建锁。`Begin` / `Finish` 与外部取消共享 `stop` 锁。
 - [setup.go](setup.go)：管理一次新建初始化事务（可见占用 → 观察取消 → 开机核验 → 单独预算关机 → 发布可用）。
 - [progress.go](progress.go) / [timing.go](timing.go)：`Plan` / `NextPlan` 定义经典与 Next 引擎的新建阶段；`NewProgress` / `NewTiming` 换算进度与预计耗时。
 - [progress_store.go](progress_store.go) / [progress_trace.go](progress_trace.go)：持久化进度与 ETA 供状态页读取，并生成阶段诊断轨迹。
