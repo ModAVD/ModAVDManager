@@ -1,7 +1,8 @@
 """Check resolution regressions with Go source overlays, without editing the checkout.
 
 python scripts/test_resolution_guards.py --go <go.exe> --out <result.json>
-Each variant must compile and fail its named behavior test.
+All named tests must pass without overlays first. Each variant must then
+compile and fail only its named behavior test.
 """
 from __future__ import annotations
 
@@ -73,11 +74,35 @@ def mutate(name: str, text: str, before: str, after: str, start: str = "", end: 
     return text[:pos] + after + text[pos + len(before):]
 
 
+def run_tests(go: str, package: str, tests: list[str], overlay: Path | None = None):
+    command = [go, "test", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-count=1", "-v", "-timeout=45s"]
+    if overlay is not None:
+        command.extend(["-overlay", str(overlay)])
+    command.extend(["./internal/" + package, "-run", "^(" + "|".join(map(re.escape, tests)) + ")$"])
+    run = subprocess.run(command, cwd=ROOT, text=True, encoding="utf-8", errors="replace",
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
+    verdicts = re.findall(r"^--- (PASS|FAIL|SKIP): (\w+) \(", run.stdout, re.MULTILINE)
+    return run, verdicts
+
+
+def check_baseline(go: str) -> None:
+    grouped: dict[str, set[str]] = {}
+    for _, _, package, test, *_ in CASES:
+        grouped.setdefault(package, set()).add(test)
+    for package, names in grouped.items():
+        tests = sorted(names)
+        run, verdicts = run_tests(go, package, tests)
+        if run.returncode or sorted(verdicts) != [("PASS", test) for test in tests]:
+            raise RuntimeError(f"baseline expected {package} to pass {tests}:\n{run.stdout}")
+        print(f"baseline: {package} ({len(tests)} tests)", flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--go", default="go")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    check_baseline(args.go)
     results = []
     with tempfile.TemporaryDirectory(prefix="resolution-guards-") as directory:
         scratch = Path(directory)
@@ -88,13 +113,11 @@ def main() -> int:
             changed.write_text(mutate(name, text, before, after, *scope), "utf-8")
             overlay = scratch / "overlay.json"
             overlay.write_text(json.dumps({"Replace": {str(original): str(changed)}}), "utf-8")
-            run = subprocess.run([args.go, "test", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-count=1", "-timeout=45s",
-                                  "-overlay", str(overlay), "./internal/" + package, "-run", "^" + test + "$"],
-                                 cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=90)
-            output = run.stdout + run.stderr
-            caught = (run.returncode == 1 and "[build failed]" not in output and "panic:" not in output
-                      and re.search(rf"^--- FAIL: {re.escape(test)} \(", output, re.MULTILINE) is not None)
-            results.append({"variant": name, "test": test, "caught": caught, "output": output})
+            run, verdicts = run_tests(args.go, package, [test], overlay)
+            failures = ("[build failed]", "[setup failed]", "panic:", "fatal error:", "signal: ", "Exception 0x")
+            caught = (run.returncode == 1 and verdicts == [("FAIL", test)]
+                      and not any(msg in run.stdout for msg in failures))
+            results.append({"variant": name, "test": test, "caught": caught, "output": run.stdout})
             print(f"{'caught' if caught else 'MISSED'}: {name}", flush=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", "utf-8")
