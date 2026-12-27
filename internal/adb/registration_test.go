@@ -16,12 +16,14 @@ import (
 
 func TestRegistrationUpdates(t *testing.T) {
 	const serial = "emulator-21000"
-	for _, event := range []string{"device", "authorizing", "unauthorized", "private-unknown", "initial", "malformed", "duplicate", "disconnect", "rejected", "offline", "missing"} {
+	for _, event := range []string{"device", "authorizing", "unauthorized", "private-unknown", "initial", "malformed", "bad-row", "duplicate", "disconnect", "rejected", "offline", "offline-canceled", "missing"} {
 		t.Run(event, func(t *testing.T) {
 			client, server := net.Pipe()
 			defer server.Close()
 			server.SetDeadline(time.Now().Add(3 * time.Second))
-			ctx, summary := ObserveBootTransport(t.Context(), serial)
+			watch, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ctx, summary := ObserveBootTransport(watch, serial)
 			done := make(chan bool, 1)
 			go func() {
 				defer close(done)
@@ -47,16 +49,22 @@ func TestRegistrationUpdates(t *testing.T) {
 				send("OKAY")
 				frame(serial + "\tdevice\n")
 				want = "first=device last=device track_last=device saw_offline=false missing_after_offline=false"
-			case "missing", "offline":
+			case "missing", "offline", "offline-canceled":
 				send("OKAY0000")
 				held := ""
 				want = "first=missing last=missing track_last=missing saw_offline=false missing_after_offline=false"
-				if event == "offline" {
+				if event != "missing" {
 					held = serial + "\toffline\n"
 					want = "first=missing last=offline track_last=offline saw_offline=true missing_after_offline=false"
 				}
 				for n := range 100 {
 					frame(fmt.Sprintf("other-%d\tdevice\n%s", n, held))
+				}
+				if got := summary(); got != "observed "+want+" track_interrupted=false" {
+					t.Fatalf("active stream: %q", got)
+				}
+				if event == "offline-canceled" {
+					cancel()
 				}
 				server.Close()
 			default:
@@ -70,6 +78,8 @@ func TestRegistrationUpdates(t *testing.T) {
 					frame(serial + "\tdevice\n" + serial + "\toffline\n")
 				case "malformed":
 					send("zzzz")
+				case "bad-row":
+					frame(serial + "\toffline\nbad-row\n")
 				default:
 					frame(serial + "\t" + event + "\n")
 					state := event
@@ -87,7 +97,12 @@ func TestRegistrationUpdates(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				t.Fatal("registration did not wake")
 			}
-			if got := summary(); got != "observed "+want {
+			interrupted := false
+			switch event {
+			case "malformed", "bad-row", "duplicate", "disconnect", "rejected", "offline", "missing":
+				interrupted = true
+			}
+			if got := summary(); got != fmt.Sprintf("observed %s track_interrupted=%t", want, interrupted) {
 				t.Fatalf("summary: %q", got)
 			}
 		})
@@ -102,11 +117,11 @@ func TestBootTransportRefusals(t *testing.T) {
 	observeBootRefusal(ctx, serial, "device 'other' not found")
 	observeBootRefusal(ctx, "other", "device 'other' not found")
 	observeBootRefusal(ctx, serial, "device 'emulator-21000' not found\nprivate")
-	if got := summary(); got != "observed first=authorizing last=offline track_last=authorizing saw_offline=true missing_after_offline=false" {
+	if got := summary(); got != "observed first=authorizing last=offline track_last=authorizing saw_offline=true missing_after_offline=false track_interrupted=false" {
 		t.Fatal(got)
 	}
 	observeBootRefusal(ctx, serial, "device 'emulator-21000' not found")
-	if got := summary(); got != "observed first=authorizing last=missing track_last=authorizing saw_offline=true missing_after_offline=true" {
+	if got := summary(); got != "observed first=authorizing last=missing track_last=authorizing saw_offline=true missing_after_offline=true track_interrupted=false" {
 		t.Fatal(got)
 	}
 }

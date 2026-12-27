@@ -23,6 +23,7 @@ type bootTransportHistory struct {
 	mu                           sync.Mutex
 	first, last, tracked         string
 	offline, missingAfterOffline bool
+	trackInterrupted             bool
 }
 
 // ObserveBootTransport collects existing observations without changing the
@@ -32,8 +33,8 @@ func ObserveBootTransport(ctx context.Context, serial string) (context.Context, 
 	return context.WithValue(ctx, bootTransportKey{}, h), func() string {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		return fmt.Sprintf("observed first=%s last=%s track_last=%s saw_offline=%t missing_after_offline=%t",
-			h.first, h.last, h.tracked, h.offline, h.missingAfterOffline)
+		return fmt.Sprintf("observed first=%s last=%s track_last=%s saw_offline=%t missing_after_offline=%t track_interrupted=%t",
+			h.first, h.last, h.tracked, h.offline, h.missingAfterOffline, h.trackInterrupted)
 	}
 }
 
@@ -55,6 +56,18 @@ func observeBootTransport(ctx context.Context, serial, state string, tracked boo
 	h.missingAfterOffline = h.missingAfterOffline || h.offline && state == "missing"
 }
 
+// The waiter closes the connection on cancellation. Only an unexpected
+// interruption casts doubt on the last complete list.
+func observeTrackInterruption(ctx context.Context, serial string) {
+	h, _ := ctx.Value(bootTransportKey{}).(*bootTransportHistory)
+	if h == nil || h.serial != serial || ctx.Err() != nil {
+		return
+	}
+	h.mu.Lock()
+	h.trackInterrupted = true
+	h.mu.Unlock()
+}
+
 // RegistrationHint wakes the boot probe on registration or a tracking failure.
 // Only a new transport seen entering authorization or coming online sends true.
 // This does not prove the device is authorized or Android has finished booting.
@@ -73,6 +86,7 @@ func (c *Client) RegistrationHint(ctx context.Context, serial string) <-chan boo
 		d := net.Dialer{Timeout: time.Second}
 		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 		if err != nil {
+			observeTrackInterruption(ctx, serial)
 			return
 		}
 		defer conn.Close()
@@ -89,16 +103,19 @@ func trackRegistration(ctx context.Context, conn net.Conn, serial string) bool {
 	const service = "host:track-devices"
 	conn.SetDeadline(time.Now().Add(time.Second))
 	if _, err := fmt.Fprintf(conn, "%04x%s", len(service), service); err != nil {
+		observeTrackInterruption(ctx, serial)
 		return false
 	}
 	var status [4]byte
 	if _, err := io.ReadFull(conn, status[:]); err != nil || string(status[:]) != "OKAY" {
+		observeTrackInterruption(ctx, serial)
 		return false
 	}
 	initial := true
 	for {
 		body, err := readHexPrefixed(conn)
 		if err != nil {
+			observeTrackInterruption(ctx, serial)
 			return false
 		}
 		var target string
@@ -108,10 +125,12 @@ func trackRegistration(ctx context.Context, conn net.Conn, serial string) bool {
 			}
 			id, state, ok := strings.Cut(line, "\t")
 			if !ok || id == "" || state == "" || strings.Contains(state, "\t") {
+				observeTrackInterruption(ctx, serial)
 				return false
 			}
 			if id == serial {
 				if target != "" {
+					observeTrackInterruption(ctx, serial)
 					return false
 				}
 				target = state

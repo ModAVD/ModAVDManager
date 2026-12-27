@@ -174,6 +174,8 @@ Use `index@installation` from `game-sources` to target a specific installation w
 
 To troubleshoot a wait for adb during a Windows Next boot, look for `phase=adb-transport observed` in `logs\mas_<index>-boot-timing.log`. This works even with diagnostic mode off. Each cold boot records at most one such line. `last=offline` means the device was last seen offline, `last=missing` means it could not be found, and `missing_after_offline=true` means it went missing after being seen offline. An unobserved state appears as `unknown`.
 
+`track_interrupted=true` means device tracking failed to start or ended unexpectedly. In this case, `track_last` shows the state in the last valid device list. It cannot tell you whether the device stayed offline afterward. The flag stays `false` when the device comes online normally or the wait is canceled.
+
 Diagnostic mode is available on supported platforms (Windows Classic and Next engines; not yet available on macOS). Toggle it in instance settings or via CLI:
 
 ```powershell
