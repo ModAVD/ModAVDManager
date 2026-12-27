@@ -862,8 +862,22 @@ test('a new version: at once with nothing running, else after a question about t
 });
 
 test('an engine that lost files: what the update does, and no empty version', async () => {
-  await openSettings({ ...NEWER, current_version: '', message: '引擎文件不完整，安装 0.58.0 可以补齐' });
+  await openSettings({ ...NEWER, current_version: '', engine_damaged: true, message: '引擎文件不完整，安装 0.58.0 可以补齐' });
   assert.deepEqual(boxes(), [['ok', '可更新到 0.58.0', '引擎文件不完整，安装 0.58.0 可以补齐\n更新包大小 338 MB']]);
+});
+
+test('an unknown version alone does not turn the check result into a repair note', async () => {
+  await openSettings({ ...NEWER, current_version: '', message: '有新版本 0.58.0' });
+  assert.deepEqual(boxes(), [['ok', '可更新到 0.58.0', '更新包大小 338 MB']]);
+});
+
+test('an older source cannot repair the engine but a staged package still can', async () => {
+  const message = '引擎文件不完整，更新源上还没有可以补齐的版本';
+  await openSettings({ ...NEWER, current_version: '', engine_damaged: true, update_available: false, message });
+  assert.deepEqual([boxes(), acts(), button('更新')], [[['warn', message, '']], ['检查更新'], undefined]);
+  await openSettings({ prepared_update: true, prepared_version: 'v0.59.0', message: '引擎文件不完整，安装 0.59.0 可以补齐' });
+  assert.deepEqual(boxes(), [['ok', '可更新到 0.59.0', '引擎文件不完整，安装 0.59.0 可以补齐']]);
+  assert.ok(button('更新'));
 });
 
 test('a version that only GitHub has yet is mentioned, next to an update and without one', async () => {
@@ -924,6 +938,8 @@ test('the source is changed: what the one before has answered goes at once', asy
 test('another version has to come first: which one and how; it cannot be installed from here', async () => {
   await openSettings({ ...NEWER, updater_upgrade_required: true, required_updater: 'v0.57.5', advice: '请下载 0.57.5 版整包' });
   assert.deepEqual([boxes(), acts(), button('更新')], [[['warn', '需要先更新到 0.57.5', '完成后可以继续更新到 0.58.0\n请下载 0.57.5 版整包']], ['打开下载页面'], undefined]);
+  await openSettings({ current_version: '', engine_damaged: true, prepared_update: true, prepared_version: 'v0.57.1' });
+  assert.deepEqual([boxes()[0][1], acts(), button('更新')], ['需要先更新到 0.57.5', ['打开下载页面'], undefined]);
   const opened = [];
   const was = Element.prototype.click;
   Element.prototype.click = function () { opened.push(this.getAttribute('href')); };

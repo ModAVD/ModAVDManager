@@ -672,6 +672,7 @@ UpdateView.checked_at string
 UpdateView.checking bool
 UpdateView.current_build string
 UpdateView.current_version string
+UpdateView.engine_damaged? bool
 UpdateView.error Error|null
 UpdateView.github_newer string
 UpdateView.github_token_set bool

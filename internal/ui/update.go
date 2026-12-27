@@ -25,7 +25,7 @@ type updateView struct {
 	Error          *errorBody `json:"error"`           // the last check's failure
 	InstallByCLI   bool       `json:"install_by_cli"`  // 更新 is not offered here (CanInstall false): only the CLI installs
 	CanInstall     bool       `json:"can_install"`     // POST /api/update/apply may be tried
-	PreparedUpdate bool       `json:"prepared_update"` // a staged version newer than the installed one
+	PreparedUpdate bool       `json:"prepared_update"` // a staged upgrade or a same-version repair
 	// Handoff is what the CLI reported after the last 更新 handed to it (the swap and the manager's restart); null when
 	// no matching hand-off was delivered, or a window has already claimed the notification.
 	Handoff           *update.HandoffResult `json:"handoff"`
@@ -69,21 +69,22 @@ func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 			cur, known := update.ParseVersion(st.CurrentVersion)
 			st.UpdateAvailable = known && cur.Less(latest) || !known && u.Offers(latest)
 		}
-		if c == fresh && st.Updatable && c.Updatable && st.CurrentVersion == c.CurrentVersion && st.UpdateAvailable == c.UpdateAvailable {
+		if c == fresh && st.Updatable && c.Updatable && st.CurrentVersion == c.CurrentVersion &&
+			st.EngineDamaged == c.EngineDamaged && st.UpdateAvailable == c.UpdateAvailable {
 			// This response and its event can use the scan from the check that
 			// just completed. A later refresh must not reuse a negative Classic
 			// result; an instance could have been registered in the meantime.
 			st.UpdaterUpgradeRequired, st.Advice, st.Message = c.UpdaterUpgradeRequired, c.Advice, c.Message
 		} else {
 			u.RefreshUpdaterRequirement(st)
-			if latest, ok := update.ParseVersion(c.LatestVersion); ok && st.UpdateAvailable && !st.UpdaterUpgradeRequired {
-				st.Message = u.RepairMessage(latest)
-			}
 		}
 	}
 	can := s.canInstall()
 	v := updateView{Status: st, Checking: p.checking, Error: p.err, InstallByCLI: !can, CanInstall: can, PreparedUpdate: stagedNewer(u, st),
 		Handoff: p.handoff, LastUpdateFailure: lastFailure}
+	if repair := st.RepairMessage(v.PreparedUpdate); repair != "" {
+		st.Message = repair
+	}
 	v.CDKTail, v.GitHubTokenTail = update.LoadSettings().Tails()
 	if !p.at.IsZero() {
 		v.CheckedAt = p.at.Format(time.RFC3339)

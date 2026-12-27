@@ -132,16 +132,16 @@ func (u *Updater) settings() Settings {
 	return s
 }
 
-// Status is the result of every update command (`modavd update --json`, the manager's settings). All fields are
-// always present.
+// Status is the result of every update command (`modavd update --json`, the manager's settings).
 type Status struct {
 	Root                   string   `json:"root"`
 	Updatable              bool     `json:"updatable"`
 	NotUpdatableReason     string   `json:"not_updatable_reason"`
-	CurrentVersion         string   `json:"current_version"` // vX.Y.Z, "" when unknown
-	CurrentBuild           string   `json:"current_build"`   // Pkg.BuildId: mas-N (legacy, up to 0.41) or X.Y.Z; "" when unknown
-	Source                 string   `json:"source"`          // in effect: --source, else the setting (github / mirrorchyan)
-	CDKSet                 bool     `json:"cdk_set"`         // a MirrorChyan CDK is in effect (--cdk-dpapi or saved; never the CDK)
+	CurrentVersion         string   `json:"current_version"`          // vX.Y.Z, "" when unknown
+	EngineDamaged          bool     `json:"engine_damaged,omitempty"` // the package is known but its engine is incomplete
+	CurrentBuild           string   `json:"current_build"`            // Pkg.BuildId: mas-N (legacy, up to 0.41) or X.Y.Z; "" when unknown
+	Source                 string   `json:"source"`                   // in effect: --source, else the setting (github / mirrorchyan)
+	CDKSet                 bool     `json:"cdk_set"`                  // a MirrorChyan CDK is in effect (--cdk-dpapi or saved; never the CDK)
 	GitHubTokenSet         bool     `json:"github_token_set"`
 	Checked                bool     `json:"checked"` // a source was asked and answered
 	CheckError             string   `json:"check_error"`
@@ -219,6 +219,8 @@ func (u *Updater) status() *Status {
 	st.Updatable = st.blocked == nil
 	if v, ok := LocalVersion(u.Root); ok {
 		st.CurrentVersion = v.String()
+	} else {
+		_, st.EngineDamaged = damagedVersion(u.Root)
 	}
 	kind := root.ClassicEngineName
 	if u.Root.NextOnlyPackage() {
@@ -282,11 +284,10 @@ func (u *Updater) fillLatest(st *Status, r *release) {
 	switch {
 	case st.UpdaterUpgradeRequired:
 		st.Message = fmt.Sprintf("有新版本 %s，但须先升级到 %s", r.version.Display(), want.Display())
+	case st.EngineDamaged:
+		st.Message = st.RepairMessage(false)
 	case st.UpdateAvailable:
 		st.Message = "有新版本 " + r.version.Display()
-		if repair := u.RepairMessage(r.version); repair != "" {
-			st.Message = repair
-		}
 	case ok:
 		st.Message = "已经是最新版本（" + local.Display() + "）"
 	}

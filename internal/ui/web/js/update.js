@@ -97,13 +97,17 @@ export function sourceNow() {
 //   bad     the source could not be asked: error, can    fail    the update did not go through: error
 //   min     another version has to come first: min, advice
 //   has     there is a new one: latest, size, can (it can be installed from here), why (not)
+//   missing the engine is incomplete and neither the source nor a staged package can repair it
 //   new     there is none; done: the version that was just installed; why
-// cur: the version that is installed, empty when it cannot be told; repair: what the server says of an update then (engine files are gone). ahead: a higher version that only GitHub has yet. warning: what the last task had to say
+// cur: the version that is installed, empty when it cannot be told. repair: the server's message for an incomplete engine.
+// ahead: a higher version that only GitHub has yet. warning: what the last task had to say
 export function updateNow() {
   const v = S.update;
   const job = activeJob('update');
   const last = latestJob('update');
-  const now = { cur: ver(v?.current_version), latest: ver(v?.latest_version || (v?.prepared_update && v.prepared_version)), ahead: ver(v?.github_newer), repair: (!v?.current_version && v?.message) || '', warning: (job || last)?.warnings?.at(-1) || '' };
+  const prepared = v?.prepared_update && !v.update_available;
+  const now = { cur: ver(v?.current_version), latest: ver(prepared ? v.prepared_version : v?.latest_version), ahead: ver(v?.github_newer),
+    repair: (v?.engine_damaged && v.message) || '', warning: (job || last)?.warnings?.at(-1) || '' };
   if (job) return { ...now, is: job.progress?.step === 'handoff' ? 'leave' : 'run', job };
   if (leaving()) return { ...now, is: 'leave' };
   if (pending?.kind === 'install') return { ...now, is: 'start' };
@@ -115,6 +119,7 @@ export function updateNow() {
   if (failed) return { ...now, is: 'fail', error: failed, can: installable(v) };
   if (v.updater_upgrade_required) return { ...now, is: 'min', min: ver(v.required_updater), advice: v.advice || '' };
   const why = !v.can_install ? T.upd.cannot : v.not_updatable_reason ? [v.not_updatable_reason, v.advice].filter(Boolean).join('\n') : '';
-  if (now.latest && (v.update_available || v.prepared_update)) return { ...now, is: 'has', size: v.latest_size || 0, can: installable(v), why };
+  if (now.latest && (v.update_available || v.prepared_update)) return { ...now, is: 'has', size: prepared ? 0 : v.latest_size || 0, can: installable(v), why };
+  if (v.checked && v.engine_damaged) return { ...now, is: 'missing', why };
   return { ...now, is: 'new', checked: !!v.checked, done: handoffResult?.ok && handoffResult.updated ? ver(handoffResult.version) : '', why };
 }

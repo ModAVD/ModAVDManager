@@ -333,6 +333,47 @@ func TestCachedUpdateUnknownPackageWithNewManager(t *testing.T) {
 	}
 }
 
+func TestUpdateViewEngineRepair(t *testing.T) {
+	h := applyHarness(t, &applyFakes{})
+	r := h.s.root
+	// A known Next-only package with no engine files left.
+	manifest := `{"schema":1,"version":"v0.38.0","window":{"file":"window/fishtank.exe"},
+		"engine_next":{"version":"0.38.0","base_commit":"abcd"},"files":{"sdk/emulator/engine-next/emulator.exe":{}}}`
+	if err := os.WriteFile(r.ManifestPath(), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const unavailable = "引擎文件不完整，更新源上还没有可以补齐的版本"
+	fresh := &update.Status{Updatable: true, EngineDamaged: true, Checked: true, LatestVersion: "v0.37.0", Message: unavailable}
+	h.s.upd.mu.Lock()
+	h.s.upd.checked = fresh
+	h.s.upd.mu.Unlock()
+	for _, check := range []*update.Status{fresh, nil} {
+		v := h.s.updateViewAfterCheck(check)
+		if !v.Updatable || !v.EngineDamaged || v.UpdateAvailable || v.PreparedUpdate || v.Message != unavailable {
+			t.Fatalf("older release (fresh %t): %+v", check != nil, v.Status)
+		}
+	}
+	dir := filepath.Join(r.Dir, ".update")
+	if err := os.MkdirAll(filepath.Join(dir, "stage", "emulator"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(`{"phase":"staged","target":{"version":"v0.38.0"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var v updateView
+	expect(t, h.do("GET", "/api/update", nil), http.StatusOK, &v)
+	if !v.EngineDamaged || !v.PreparedUpdate || v.UpdateAvailable || v.Message != "引擎文件不完整，安装 0.38.0 可以补齐" {
+		t.Fatalf("same-version stage with an older source: %+v", v.Status)
+	}
+	// Both cases have an empty current_version. Do not reuse the message when the package is no longer identifiable.
+	if err := os.Remove(r.ManifestPath()); err != nil {
+		t.Fatal(err)
+	}
+	if v := h.s.updateView(); v.EngineDamaged || v.Message != "" {
+		t.Fatalf("stale repair message: %+v", v.Status)
+	}
+}
+
 func TestUpdateApplyRefusedUpFront(t *testing.T) {
 	a := &applyFakes{prepared: preparedStatus(), version: "0.0.1"}
 	h := applyHarness(t, a)

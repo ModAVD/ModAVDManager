@@ -117,6 +117,7 @@ function updatePart() {
         fail: () => ({ tone: 'err', title: T.upd.fail, text: text(now.error.message, now.error.advice, now.cur && T.upd.failNote(now.cur)), more: now.error.output, acts: [{ text: T.act.retry, run: () => (now.can ? start() : void checkUpdate()) }] }),
         min: () => ({ tone: 'warn', title: T.upd.min(now.min), text: text(T.upd.minNote(now.latest), now.advice), acts: [{ text: T.upd.page, run: () => link('', `${HOME}/releases/tag/v${now.min}`).click() }] }),
         has: () => ({ tone: 'ok', title: T.upd.has(now.latest), text: text(now.repair, now.size ? (now.cur ? T.upd.curSize(now.cur, shortBytes(now.size)) : T.upd.size(shortBytes(now.size))) : cur, now.ahead && T.upd.ahead(now.ahead), now.why) }),
+        missing: () => ({ tone: 'warn', title: now.repair, text: now.why, acts: [again] }),
         new: () => ({ tone: now.done || now.checked ? 'ok' : 'idle', title: now.done ? T.upd.done(now.done) : now.checked ? T.upd.latest : cur, text: text(!now.done && now.checked && now.cur, now.ahead && T.upd.ahead(now.ahead), now.why), acts: [again] }),
       }[now.is];
       state.set(box && !asked ? box() : null);

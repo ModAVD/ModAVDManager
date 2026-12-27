@@ -102,17 +102,30 @@ func (u *Updater) stagedUsable(staged Version) bool {
 	return known && u.Offers(staged)
 }
 
-// RepairMessage says that installing v puts back what a damaged engine lost; "" when the engine is not damaged.
-func (u *Updater) RepairMessage(v Version) string {
-	if _, damaged := damagedVersion(u.Root); !damaged || !u.Offers(v) {
+const repairUnavailable = "引擎文件不完整，更新源上还没有可以补齐的版本"
+
+// RepairMessage describes the checked release. The manager may also offer a usable staged package.
+func (st *Status) RepairMessage(prepared bool) string {
+	if !st.EngineDamaged || st.UpdaterUpgradeRequired {
 		return ""
 	}
-	return fmt.Sprintf("引擎文件不完整，安装 %s 可以补齐", v.Display())
+	var target string
+	switch {
+	case st.UpdateAvailable:
+		target = st.LatestVersion
+	case prepared:
+		target = st.PreparedVersion
+	case st.Checked:
+		return repairUnavailable
+	default:
+		return ""
+	}
+	return fmt.Sprintf("引擎文件不完整，安装 %s 可以补齐", displayVersion(target))
 }
 
 // errRepairUnavailable: the engine is damaged and the sources only have versions older than the installed package.
 func errRepairUnavailable() error {
-	return errs.New(errs.UpdateUnavailable, "引擎文件不完整，更新源上还没有可以补齐的版本").
+	return errs.New(errs.UpdateUnavailable, repairUnavailable).
 		WithAdvice("请稍后再试，或从 ModAVD 发布页下载当前版本的整包，解压覆盖到原目录")
 }
 

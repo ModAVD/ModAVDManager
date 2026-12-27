@@ -71,7 +71,7 @@ func TestUpdateRepairsDamagedEngine(t *testing.T) {
 				if err != nil || !st.Updatable || !st.UpdateAvailable || st.UpdaterUpgradeRequired {
 					t.Fatalf("check: %+v %v", st, err)
 				}
-				if !strings.Contains(st.Message, "可以补齐") {
+				if !st.EngineDamaged || !strings.Contains(st.Message, "可以补齐") {
 					t.Errorf("message %q", st.Message)
 				}
 				st, err = u.Install(t.Context())
@@ -84,7 +84,7 @@ func TestUpdateRepairsDamagedEngine(t *testing.T) {
 				if read(t, r, "avd/mas_6.avd/userdata-qemu.img") != "game data" {
 					t.Fatal("instance data changed")
 				}
-				if st, err = u.Check(t.Context()); err != nil || st.UpdateAvailable {
+				if st, err = u.Check(t.Context()); err != nil || st.EngineDamaged || st.UpdateAvailable {
 					t.Fatalf("offered again after the repair: %+v %v", st, err)
 				}
 			})
@@ -102,8 +102,9 @@ func TestDamagedEngineGuards(t *testing.T) {
 		if err := os.Remove(u.l.at(nextLauncherRel)); err != nil {
 			t.Fatal(err)
 		}
-		if st, err := u.Check(t.Context()); err != nil || st.UpdateAvailable {
-			t.Fatalf("check offers an older version: %+v %v", st, err)
+		if st, err := u.Check(t.Context()); err != nil || !st.Checked || !st.EngineDamaged || st.UpdateAvailable ||
+			st.Message != "引擎文件不完整，更新源上还没有可以补齐的版本" {
+			t.Fatalf("check with only an older version: %+v %v", st, err)
 		}
 		if st, err := u.Install(t.Context()); errs.CodeOf(err) != errs.UpdateUnavailable || st.Updated || st.PreparedVersion != "" {
 			t.Fatalf("install: %+v %v", st, err)
@@ -116,6 +117,10 @@ func TestDamagedEngineGuards(t *testing.T) {
 		u := f.updater(r)
 		if err := os.Remove(u.l.at(nextLauncherRel)); err != nil {
 			t.Fatal(err)
+		}
+		if st, err := u.Check(t.Context()); err != nil || !st.EngineDamaged || !st.UpdateAvailable || !st.UpdaterUpgradeRequired ||
+			!strings.Contains(st.Message, "须先升级到 0.38.0") || st.Advice == "" {
+			t.Fatalf("minimum lost on check: %+v %v", st, err)
 		}
 		if _, err := u.Install(t.Context()); errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "0.38.0") {
 			t.Fatalf("install: %v", err)
@@ -130,6 +135,10 @@ func TestDamagedEngineGuards(t *testing.T) {
 		}
 		if v, ok := damagedVersion(r); ok {
 			t.Fatalf("another build passes as a damaged %v", v)
+		}
+		st, err := newSources(t, 38, []byte("fixture")).updater(r).Check(t.Context())
+		if err != nil || st.CurrentVersion != "" || st.EngineDamaged || !st.UpdateAvailable || st.Message != "有新版本 0.38.0" {
+			t.Fatalf("unknown version should be offered a normal update: %+v %v", st, err)
 		}
 	})
 	t.Run("not a ModAVD root", func(t *testing.T) {
