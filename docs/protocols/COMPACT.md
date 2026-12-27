@@ -87,3 +87,22 @@ duration overflow, lost cancellation, lost growth reporting and disabled skippin
 Another file overlay grows the temporary image as the flush completes, then
 checks that the result reports that allocation. Measuring before the flush makes
 this check fail.
+
+Before applying any overlays, the verifier runs each selected baseline and saves
+its output in `process-checks/*-baseline.log` under the test root. All baselines
+must pass. For `scaled-deadline`, the baseline runs the `convert` and `compare`
+subtests of `TestCompactBudgetControlledTimeout` with a three-second timeout.
+The overlay then runs both stages of `TestCompactBudgetShortDeadline`, which
+the ordinary Go test run skips.
+
+Each overlay must produce the expected results for the named test and its
+selected subtests. A fault counts as detected only when the intended assertion
+fails and the other selected subtests pass. Missing or skipped tests, build
+errors and process timeouts fail verification.
+
+Run the verifier's Python tests offline from the repository root without Go or
+an SDK.
+
+```powershell
+python -B -I -X utf8 scripts/test_verify_compact_process.py
+```
