@@ -1816,7 +1816,9 @@ func (m *Manager) windowController() *emuwindow.ControlService {
 	}
 }
 
-func (m *Manager) bossKeyOf(i int) string { return m.windowController().BossKeyOf(i) }
+func (m *Manager) bossKeyOf(i int, meta *jsonord.Obj) string {
+	return m.windowController().BossKeyOf(i, meta)
+}
 
 func (m *Manager) setBossKey(i int, key string) error { return m.windowController().SetBossKey(i, key) }
 

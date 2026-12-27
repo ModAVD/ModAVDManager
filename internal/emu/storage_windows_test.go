@@ -33,6 +33,40 @@ func forgetFixture(t *testing.T) (*Manager, int, int, string) {
 	return m, src, copy.Instance.Index, copy.Instance.Path
 }
 
+func TestPollExternalStorageComesBack(t *testing.T) {
+	m, _, i, dir := forgetFixture(t)
+	withVar(t, &qemuScan, func([]int) map[int]host.Process { return nil })
+	check := func(missing bool) {
+		t.Helper()
+		list, err := m.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range list.Instances {
+			if row.Index == i {
+				wantPath := dir
+				if missing {
+					wantPath = ""
+				}
+				if row.StorageUnavailable != missing || row.Status != StatusOffline || row.Path != wantPath {
+					t.Fatalf("storage missing=%v: %+v", missing, row)
+				}
+				return
+			}
+		}
+		t.Fatalf("missing instance %d", i)
+	}
+	check(false)
+	if err := os.Rename(dir, dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if err := os.Rename(dir+".away", dir); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}
+
 func TestForgetStorageGuards(t *testing.T) {
 	m, src, i, dir := forgetFixture(t)
 	ctx := t.Context()

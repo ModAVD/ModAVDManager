@@ -121,7 +121,7 @@ func TestNextCreateGolden(t *testing.T) {
 func TestNextMemoryMetadata(t *testing.T) {
 	meta := jsonord.NewObject().Obj()
 	meta.Set(root.InstanceEngineKey, jsonord.NewString("next"))
-	if mb := memoryForMeta(meta); mb != 6144 {
+	if mb := MemoryForMeta(meta); mb != 6144 {
 		t.Fatalf("missing memory: %d", mb)
 	}
 	for _, tc := range []struct {
@@ -132,7 +132,7 @@ func TestNextMemoryMetadata(t *testing.T) {
 		{jsonord.NewString("1537"), 0}, {jsonord.NewFloat(1537.5), 0},
 	} {
 		meta.Set("memoryMb", tc.value)
-		if mb := memoryForMeta(meta); mb != tc.want {
+		if mb := MemoryForMeta(meta); mb != tc.want {
 			t.Fatalf("memory: got %d, want %d", mb, tc.want)
 		}
 	}
