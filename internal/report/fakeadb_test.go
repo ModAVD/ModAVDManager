@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"modavd/internal/jsonord"
+	"modavd/internal/root"
 )
 
 // fakeAdb is an adb server on 127.0.0.1 that answers the host protocol from a scenario's adb data: host:devices,
@@ -32,11 +35,10 @@ func startFakeAdb(t *testing.T, data scenarioAdb) *fakeAdb {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// fakeNetshOut reserves 50000–50059. A fake adb the system happened to put there made the summary say the adb
-	// server's port is reserved (once in a few hundred runs). Likewise, 5037 is the scenarios' fixed adb server.
-	// Hold a conflicting port and take another one.
-	for held := 0; fakeAdbPortBlocked(ln.Addr().(*net.TCPAddr).Port) && held < 64; held++ {
-		t.Cleanup(func(l net.Listener) func() { return func() { l.Close() } }(ln))
+	// Keep each conflicting port bound so the OS cannot return it again.
+	for fakeAdbPortBlocked(ln.Addr().(*net.TCPAddr).Port) {
+		held := ln
+		t.Cleanup(func() { held.Close() })
 		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
 			t.Fatal(err)
 		}
@@ -63,9 +65,13 @@ func (f *fakeAdb) port() int { return f.ln.Addr().(*net.TCPAddr).Port }
 // inFakeReservedRange: the port is in the range fakeNetshOut reserves.
 func inFakeReservedRange(port int) bool { return port >= 50000 && port <= 50059 }
 
-// fakeAdbPortBlocked: the port cannot host the fake adb server: fakeNetshOut reserves 50000–50059 and the scenarios'
-// fixed adb server listens on 5037.
-func fakeAdbPortBlocked(port int) bool { return port == 5037 || inFakeReservedRange(port) }
+var fakeInstancePorts = root.PortPlan{Base: root.DefaultPortBase}.InstancePorts()
+
+// Besides fakeNetshOut's reservations and the scenarios' fixed adb server
+// on 5037, scriptPort rejects the default plan's console, adb and gRPC ports.
+func fakeAdbPortBlocked(port int) bool {
+	return port == 5037 || inFakeReservedRange(port) || fakeInstancePorts[port]
+}
 
 func TestFakeAdbPortBlocked(t *testing.T) {
 	for _, tc := range []struct {
@@ -78,6 +84,26 @@ func TestFakeAdbPortBlocked(t *testing.T) {
 		if got := fakeAdbPortBlocked(tc.port); got != tc.want {
 			t.Errorf("fakeAdbPortBlocked(%d) = %v, want %v", tc.port, got, tc.want)
 		}
+	}
+}
+
+func TestFakeAdbInstancePorts(t *testing.T) {
+	// Check all three ports of each valid instance, the unused gaps
+	// (including index 5), and both edges against the report's port check.
+	plan := root.PortPlan{Base: root.DefaultPortBase}
+	blocked := 0
+	for port := plan.Base - 1; port <= plan.Last()+1; port++ {
+		_, allowed := scriptPort(plan, jsonord.NewInt(int64(port)))
+		got := fakeAdbPortBlocked(port)
+		if got == allowed {
+			t.Errorf("fakeAdbPortBlocked(%d) = %v, want %v", port, got, !allowed)
+		}
+		if got {
+			blocked++
+		}
+	}
+	if blocked != 27 {
+		t.Errorf("blocked %d default instance ports, want 27", blocked)
 	}
 }
 
