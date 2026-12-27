@@ -4,7 +4,7 @@
 //
 // Every value is one of a short fixed list. Nothing that names a user, a machine, an instance, a path or a game is
 // read, and error messages are never sent. A user's computer sends each combination of Android version, encryption
-// and outcome at most once a calendar month; what was sent is remembered only on that computer. A send is tried once
+// and outcome at most once a day; what was sent is remembered only on that computer. A send is tried once
 // and its failure is silent. The user switches it off in the manager's settings.
 //
 // A new field also has to go into the privacy page of the documentation site, in both languages.
@@ -234,26 +234,27 @@ func encryption(on bool) string {
 	return "no"
 }
 
-// claim takes this month's one report of the combination before it is sent, so that neither a second process nor a
-// failed send repeats it. The markers of other months are removed.
+// claim takes this day's one report of the combination before it is sent, so that neither a second process nor a
+// failed send repeats it. The markers of other days are removed.
+// The day is a UTC one, as in Sentry's charts: a computer then adds at most one to a combination's count for a day.
 func claim(b Boot) bool {
 	d := dir()
 	if d == "" {
 		return false
 	}
-	base, month := filepath.Join(d, sentDir), now().Format("2006-01")
-	if err := os.MkdirAll(filepath.Join(base, month), 0o755); err != nil {
+	base, day := filepath.Join(d, sentDir), now().UTC().Format("2006-01-02")
+	if err := os.MkdirAll(filepath.Join(base, day), 0o755); err != nil {
 		return false
 	}
 	name := "android" + b.Android + "-encrypted-" + encryption(b.Encrypted) + "-" + b.Result
-	f, err := os.OpenFile(filepath.Join(base, month, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.OpenFile(filepath.Join(base, day, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return false
 	}
 	_ = f.Close()
 	if old, err := os.ReadDir(base); err == nil {
 		for _, e := range old {
-			if e.Name() != month {
+			if e.Name() != day {
 				_ = os.RemoveAll(filepath.Join(base, e.Name()))
 			}
 		}

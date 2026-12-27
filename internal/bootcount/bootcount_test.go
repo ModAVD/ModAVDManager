@@ -17,7 +17,7 @@ import (
 	"modavd/internal/errs"
 )
 
-// fixture points the package at an own settings folder, a fixed month and a local server; it returns the bodies got.
+// fixture points the package at an own settings folder, a fixed day and a local server; it returns the bodies got.
 func fixture(t *testing.T, status int) (string, *[][]byte) {
 	t.Helper()
 	d := t.TempDir()
@@ -77,8 +77,12 @@ func TestOnlyTheDocumentedFieldsAreSent(t *testing.T) {
 	}
 }
 
-func TestOncePerCombinationAndMonth(t *testing.T) {
+func TestOncePerCombinationAndDay(t *testing.T) {
 	d, got := fixture(t, 200)
+	// a marker of a version that reported once a month
+	if err := os.MkdirAll(filepath.Join(d, sentDir, "2026-12"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	boot(sample)
 	boot(sample)
 	newer := sample
@@ -99,18 +103,25 @@ func TestOncePerCombinationAndMonth(t *testing.T) {
 		b := sample
 		change(&b)
 		boot(b)
-		boot(b) // same sub-code in the same month is deduplicated
+		boot(b) // same sub-code on the same day is deduplicated
 	}
 	if len(*got) != 8 {
 		t.Fatalf("other combinations: %d reports", len(*got))
 	}
-	now = func() time.Time { return time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC) }
+	// 07:59 on the 22nd at UTC+8 is still the 21st in UTC
+	east := time.FixedZone("", 8*3600)
+	now = func() time.Time { return time.Date(2026, 12, 22, 7, 59, 0, 0, east) }
+	boot(sample)
+	if len(*got) != 8 {
+		t.Fatalf("same UTC day: %d reports", len(*got))
+	}
+	now = func() time.Time { return time.Date(2026, 12, 22, 8, 0, 0, 0, east) }
 	boot(sample)
 	if len(*got) != 9 {
-		t.Fatalf("next month: %d reports", len(*got))
+		t.Fatalf("next day: %d reports", len(*got))
 	}
-	if months, _ := os.ReadDir(filepath.Join(d, sentDir)); len(months) != 1 || months[0].Name() != "2027-01" {
-		t.Fatalf("markers left: %v", months)
+	if days, _ := os.ReadDir(filepath.Join(d, sentDir)); len(days) != 1 || days[0].Name() != "2026-12-22" {
+		t.Fatalf("markers left: %v", days)
 	}
 }
 

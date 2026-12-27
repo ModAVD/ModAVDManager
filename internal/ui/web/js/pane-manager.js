@@ -234,7 +234,7 @@ function generalPart({ signal }) {
   const path = h('span', { class: 'line-value is-mono' });
   const folder = ibtn('folder', T.gen.openRoot, () => { if (folder.getAttribute('aria-disabled') !== 'true') A.openFolder('root'); });
 
-  // the monthly count of starts (internal/bootcount): off limits until the saved choice is known
+  // the daily count of starts (internal/bootcount): off limits until the saved choice is known
   let stat = null;
   let asking = false;
   const ask = async (request) => {

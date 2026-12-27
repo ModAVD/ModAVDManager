@@ -170,7 +170,7 @@ func (r *bootRound) cover(windowed bool, q host.Process) {
 // startCountBoot is a variable for tests.
 var startCountBoot = bootcount.Go
 
-// countBoot hands the outcome of a start to the monthly boot count. A start that found the instance already running
+// countBoot hands the outcome of a start to the daily boot count. A start that found the instance already running
 // booted nothing.
 func (m *Manager) countBoot(i int, res *StartResult, err error) {
 	// A canceled wait or failed window attachment leaves the guest's boot
