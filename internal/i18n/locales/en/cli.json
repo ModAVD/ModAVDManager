@@ -1,4 +1,8 @@
 {
+  "测量前台图层实际呈现的帧率": "Measure the foreground layer presentation rate",
+  "在运行中的实例上采样约 3 秒。请保持一个全屏 SurfaceView。图层呈现帧率无法反映游戏逻辑的更新次数。": "Samples a running instance for about 3 seconds. Keep one SurfaceView in full screen. Layer presentations cannot establish the game simulation rate.",
+  "前台图层呈现 %.2f FPS（%.2f 秒内 %d 帧），帧间隔 P95 为 %.2f ms\n": "Foreground layer %.2f FPS (%.2f seconds, %d frames), P95 interval %.2f ms\n",
+  "虚拟屏 %.2f Hz，系统渲染 %.2f Hz\n": "Virtual display %.2f Hz, system rendering %.2f Hz\n",
   "外部存放位置不可用时，移除实例的本地登记（Windows）": "Remove the local registration of an unavailable external instance (Windows)",
   "只移除整包中的登记，不删除外部目录或游戏数据。如果磁盘只是暂时断开，请先恢复原路径。移除后，恢复原路径也不会自动找回实例。": "Remove only the registration in this installation. The external folder and game data are preserved. If the drive is temporarily disconnected, try restoring the original path first. Once removed, the registration will not return automatically when the path is restored.",
   "确认移除这台实例的本地登记": "Confirm removal of this instance’s local registration",
