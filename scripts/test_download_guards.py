@@ -91,7 +91,7 @@ CASES = [
     ("complete update part", "internal/update/source.go", "update", "TestFullUpdatePartIsDownloadedAgain",
      [('st.Size() >= r.size', 'st.Size() > r.size')]),
     ("downloaded SHA-256", "internal/update/source.go", "update", "TestUpdateStillRejectsBadSourceDigest",
-     [('} else if !ok {\n\t\tos.Remove(part)', '} else if !ok {')]),
+     [('} else if !ok {\n\t\tif err := os.Remove(part); err != nil {\n\t\t\treturn false, err\n\t\t}', '} else if !ok {')]),
     ("packing context", "internal/report/collect.go", "report", "TestCollectCanceledDuringPacking",
      [('zipStage(ctx, zipPath, stage)', 'zipStage(context.Background(), zipPath, stage)')]),
     ("packing read cancellation", "internal/report/collect.go", "report", "TestCollectCanceledDuringPacking",

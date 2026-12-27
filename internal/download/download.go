@@ -40,6 +40,7 @@ const (
 	// NoRange: a range request was answered with something other than exactly that range (200 with the whole file,
 	// another range); the server cannot serve ranges.
 	NoRange
+	LocalWrite // A different download source cannot fix a local write failure.
 )
 
 type Error struct {
@@ -115,7 +116,7 @@ func writeError(err error) error {
 	if diskFull(err) {
 		msg = "磁盘空间不足，无法保存下载内容"
 	}
-	return (&Error{Message: msg}).withOutput(err.Error())
+	return (&Error{Message: msg, Kind: LocalWrite}).withOutput(err.Error())
 }
 
 func fileSizeError(kind Kind, message string, actual, expected int64) error {
@@ -148,6 +149,16 @@ func NewHTTPClient(connect time.Duration) *http.Client {
 type Client struct {
 	HTTP                         *http.Client
 	ConnectTimeout, StallTimeout time.Duration
+	// Proxy dial and read errors can include a private proxy address.
+	OmitNetworkDetails bool
+}
+
+func (c *Client) networkError(message string, err error) error {
+	e := &Error{Message: message}
+	if c.OmitNetworkDetails {
+		return e
+	}
+	return e.withOutput(NetError(err, ""))
 }
 
 func (c *Client) connectTimeout() time.Duration {
@@ -242,7 +253,7 @@ func (c *Client) get(ctx context.Context, rawURL, rng, what string) (*response, 
 		if isAny(err, unreachableErrnos) {
 			msg = "网络不可达，无法连接下载服务器"
 		}
-		return nil, (&Error{Message: msg}).withOutput(NetError(err, ""))
+		return nil, c.networkError(msg, err)
 	}
 	resp.Response = hr
 	if hr.StatusCode < 200 || hr.StatusCode > 299 {
@@ -291,7 +302,7 @@ func (c *Client) Bytes(ctx context.Context, rawURL, what string, maxBytes int, o
 				}
 				return nil, timeoutError("超时：%s（读数据），%s 秒内没有进展", what, seconds(wait.Round(time.Millisecond)))
 			}
-			return nil, (&Error{Message: "接收下载数据时连接中断"}).withOutput(NetError(rerr, ""))
+			return nil, c.networkError("接收下载数据时连接中断", rerr)
 		}
 	}
 }
@@ -412,7 +423,7 @@ func (c *Client) File(ctx context.Context, o FileOptions) error {
 			if resp.fired.Load() {
 				return timeoutError("超时：%s（收数据，已下 %s），%s 秒内没有进展", what, DisplaySize(done), seconds(c.stallTimeout()))
 			}
-			return (&Error{Message: "接收下载数据时连接中断"}).withOutput(NetError(rerr, ""))
+			return c.networkError("接收下载数据时连接中断", rerr)
 		}
 	}
 	if err := fh.Sync(); err != nil {
@@ -422,11 +433,9 @@ func (c *Client) File(ctx context.Context, o FileOptions) error {
 		return writeError(err)
 	}
 
-	if st, err := os.Stat(part); err != nil || st.Size() != expected {
-		size := int64(0)
-		if err == nil {
-			size = st.Size()
-		}
+	if st, err := os.Stat(part); err != nil {
+		return writeError(err)
+	} else if size := st.Size(); size != expected {
 		return fileSizeError(Network, fmt.Sprintf("下载不完整：应为 %s，实际 %s", DisplaySize(expected), DisplaySize(size)), size, expected)
 	}
 	return nil
@@ -497,7 +506,7 @@ func (c *Client) RangeTo(ctx context.Context, rawURL string, offset, length, tot
 			if resp.fired.Load() {
 				return timeoutError("超时：%s（收数据，已收 %s），%s 秒内没有进展", what, DisplaySize(done), seconds(c.stallTimeout()))
 			}
-			return (&Error{Message: "接收下载数据时连接中断"}).withOutput(NetError(rerr, ""))
+			return c.networkError("接收下载数据时连接中断", rerr)
 		}
 	}
 	if ctx.Err() != nil {

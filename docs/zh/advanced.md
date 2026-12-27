@@ -148,4 +148,4 @@ captive_portal_https_url = "https://probe.example.com/generate_204"
 | `MODAVD_UI_WINDOW` | Windows 设 `edge` 可强制跳过 Wails 并使用 Edge 应用窗口。 |
 | `MODAVD_DISABLE_VULKAN_OVERLAYS` | Windows 设 `0` 可保留 OBS/RTSS/Steam 等 Vulkan 叠加层。 |
 | `MODAVD_PREVIEW_ENGINES` | 预留机制：开启标为 `PreviewOnly` 的预览引擎入口（当前无引擎处于该状态）。 |
-| `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` | 供组件下载、更新及按应用代理 `auto` 模式读取。 |
+| `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` | 组件下载和自动选择[更新代理](maintenance.md#更新代理)时读取 `HTTPS_PROXY`、`HTTP_PROXY` 和 `NO_PROXY`。手动指定的更新代理优先。按应用代理的 `auto` 模式先查 `ALL_PROXY`，再查 `HTTPS_PROXY` 和 `HTTP_PROXY`。 |

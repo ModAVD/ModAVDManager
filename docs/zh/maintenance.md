@@ -36,13 +36,42 @@ modavd update recover   # 补完或回退上次中断的更新（其他步骤开
 ### 更新源与凭据
 
 - **查新版本**：不论选哪个更新源，都同时问 Mirror 酱（不带 CDK）和 GitHub，以 Mirror 酱为准；它查询失败或没有本平台的整包时，用 GitHub 的结果。GitHub 上的版本更高时，另外在 `github_newer` 和 `notices` 里说明。`--source github` 只查 GitHub。下载仍按所选的更新源。
-- **GitHub**：在 `ModAVD/ModAVD` 最近 30 个正式 Release 里取带本平台整包的最高版本，优先通过 HTTP Range 按文件增量下载；若服务器不支持 Range、变动超过 40% 或 3000 个文件、或校验失败，则自动回退整包下载并在 `notices` 中说明。可配置可选 GitHub Token。
+- **GitHub**：公开更新无需生成或填写 GitHub token。管理器从 `ModAVD/ModAVD` 最近 30 个正式版本中选择含本平台整包的最高版本。匿名查询返回 HTTP 403 或 429 时，管理器会尝试读取 GitHub 标为 Latest 的版本及其官方清单和公告。只有本平台整包的大小、摘要和升级条件齐全才继续。
+  - 官方链接优先通过 HTTP Range 按文件增量下载。若服务器不支持 Range、变动超过 40% 或 3000 个文件、或校验失败，则自动回退整包下载。启用镜像且有可用的官方摘要时，切换下载方式不另行提示。
 - **Mirror 酱（MirrorChyan）**：需要 CDK。Windows 在本机清单可用时请求增量包，macOS 只请求整包。获取下载地址失败时会回退到 GitHub，并在 `notices` 中说明。
 - **凭据加密**：
   - **Windows**：CDK 与 GitHub Token 使用 Windows DPAPI 加密存于 `%LOCALAPPDATA%\ModAVD\update-settings.json`。
   - **macOS**：使用 AES-GCM 加密存于 `~/Library/Application Support/ModAVD/update-settings.json`，包装密钥存于当前用户的 Keychain。钥匙串锁定或未授权时，无法保存新凭据，原文件保持不变。
   - 只切换更新源时，即使暂时无法解密，已保存的 CDK 和 GitHub token 也会保留。若设置文件无法读取、格式有误或含有当前版本不认识的字段，管理器会保留原文件并提示保存失败。
 - **调用方单次覆盖**：`status`、`check`、`prepare`、`install` 支持 `--source github|mirrorchyan` 和 `--cdk-dpapi <base64>`（仅覆盖本次，不保存、不写入日志或返回；传空串 `""` 表示本次禁用 CDK）；`--automas-version <V>` 可校验新版最低要求的 AUTO-MAS 版本。
+
+### 更新代理
+
+在管理器的「设置」→「更新」→「更新代理」填写代理地址并保存。端口必填，不能带用户名或密码。`127.0.0.1:7890` 默认使用 HTTP，也可以写 `http://`、`https://` 或 `socks5://` 前缀。清除地址后恢复自动选择。保存或清除后，管理器会重新检查更新。
+
+管理器和 `modavd update` 共用当前用户的设置。默认先看 `HTTPS_PROXY` 和 `HTTP_PROXY`，未设置时使用系统静态代理（如有）。自动选择时会遵守 `NO_PROXY`，不执行 PAC 脚本。
+
+指定代理后，GitHub 和 Mirror 酱的更新检查、下载（包括重定向、分段请求和重试）都使用该代理。访问回环地址时直连。代理连不上时不会自动改为直连。此设置不影响组件下载、实例内的应用代理或其他程序。
+
+### GitHub 下载镜像
+
+在「设置」→「更新」→「GitHub 下载镜像」选择下载顺序。管理器和 `modavd update` 共用此设置，可同时使用更新代理。
+
+| 模式 | GitHub 更新包下载顺序 |
+| --- | --- |
+| 自动（默认） | 先用 GitHub 官方链接，保留 HTTP Range 增量更新。失败后依次尝试 `gh-proxy.org`、`ghproxy.net`、`gh-proxy.com` |
+| 关闭 | 只用 GitHub 官方链接 |
+| 自定义 | 先用自定义镜像，再试 GitHub 官方链接和内置镜像，跳过重复地址 |
+
+镜像只下载整包，支持断点续传，并用官方摘要校验。缺少官方链接或摘要时只走官方渠道。下载失败时自动换到下一条线路，全部失败才提示。取消下载或发生磁盘错误时立即停止。
+
+镜像站能看到公开下载链接和出口 IP，收不到 GitHub token 或 CDK。版本查询、Mirror 酱请求和组件下载都不走镜像。从 Mirror 酱回退到 GitHub 下载时按上表处理。保存设置和检查版本均不会验证镜像能否使用。
+
+自定义 HTTPS 前缀可以带子路径，末尾的 `/` 可省略，不能含凭据、查询参数或片段。填入 `https://mirror.example/proxy/` 后，管理器会把 GitHub 整包链接接在后面，得到如下地址。
+
+```text
+https://mirror.example/proxy/https://github.com/ModAVD/ModAVD/releases/download/v0.60.1/ModAVD-0.60.1-win-x64.zip
+```
 
 ### 进度输出（`--json`）
 

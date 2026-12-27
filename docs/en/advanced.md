@@ -148,4 +148,4 @@ Beyond the `modavd.toml` overrides above, common runtime environment variables i
 | `MODAVD_UI_WINDOW` | On Windows, `edge` bypasses Wails and launches an Edge app window. |
 | `MODAVD_DISABLE_VULKAN_OVERLAYS` | On Windows, `0` keeps OBS/RTSS/Steam Vulkan overlays enabled. |
 | `MODAVD_PREVIEW_ENGINES` | Reserved toggle for engines marked `PreviewOnly` (none currently hidden). |
-| `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` | Used by component downloads, updates and per-app proxy `auto` detection. |
+| `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` | Component downloads and automatic [update proxy](maintenance.md#update-proxy) selection use `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`. An explicit update proxy takes precedence. Per-app proxy `auto` detection checks `ALL_PROXY` first, then `HTTPS_PROXY` and `HTTP_PROXY`. |

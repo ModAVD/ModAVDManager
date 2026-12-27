@@ -679,6 +679,7 @@ UpdateView.current_build string
 UpdateView.current_version string
 UpdateView.engine_damaged? bool
 UpdateView.error Error|null
+UpdateView.github_mirror_mode string
 UpdateView.github_newer string
 UpdateView.github_token_set bool
 UpdateView.github_token_tail string
@@ -711,6 +712,7 @@ UpdateView.notices [string]
 UpdateView.phase string
 UpdateView.prepared_update bool
 UpdateView.prepared_version string
+UpdateView.proxy_set bool
 UpdateView.recovered string
 UpdateView.release_url string
 UpdateView.required_automas string

@@ -234,7 +234,7 @@ func TestRangeRetryDoesNotRetryLocalFailures(t *testing.T) {
 	u := New(r, nil, Options{})
 	for _, failure := range []error{io.ErrShortWrite, &os.PathError{Op: "write", Path: "range file", Err: syscall.Errno(112)}} {
 		attempts := 0
-		err := u.rangeRetry(context.Background(), 0, 1, "test", func() error { attempts++; return failure })
+		err := u.rangeRetry(context.Background(), &release{}, 0, 1, "test", func() error { attempts++; return failure })
 		var ru *rangeUnavailable
 		if !errors.Is(err, failure) || attempts != 1 || errors.As(err, &ru) {
 			t.Fatalf("attempts %d, error %v", attempts, err)

@@ -104,7 +104,7 @@ func TestUpdateRejectsWrongContentRange(t *testing.T) {
 	p := filepath.Join(testutil.TempDir(t), "part")
 	os.WriteFile(p, []byte("abc"), 0600)
 	u := &Updater{}
-	err := u.fetch(context.Background(), &release{url: srv.URL, size: 6}, p, "test")
+	_, err := u.fetch(context.Background(), &release{url: srv.URL, size: 6}, p, "test")
 	b, _ := os.ReadFile(p)
 	if err == nil || !strings.Contains(errs.OutputOf(err), "Content-Range") || strings.Contains(err.Error(), "Content-Range") || string(b) != "abc" {
 		t.Fatalf("%q %v", b, err)

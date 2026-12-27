@@ -906,7 +906,7 @@ test('the update did not go through: why, that nothing changed, and 重试', asy
 test('the source cannot be reached: what to try, by the source; a saved credential that is refused is named by the server', async () => {
   await openSettings({ error: { message: '超时', advice: '检查代理' } });
   assert.deepEqual([boxes()[0][1], acts()], ['无法连接更新源', ['重试']]);
-  assert.match(boxes()[0][2], /可以将更新源改为 Mirror 酱/);
+  assert.match(boxes()[0][2], /指定更新代理.*公开下载无需 GitHub token/);
   await openSettings({ source: 'mirrorchyan' });
   assert.match(boxes()[0][2], /请检查网络连接和 CDK/);
   await openSettings({ source: 'github', github_token_set: true });
@@ -978,8 +978,8 @@ test('the update source; a CDK or token is sent, never shown: only its end, unti
   await openSettings();
   const saved = () => posts().filter(([path]) => path === '/api/update/settings').at(-1)[1];
   const checks = () => posts().filter(([path]) => path === '/api/update/check').length;
-  const field = () => one('.field-row input');
-  assert.deepEqual([field().getAttribute('type'), field().getAttribute('placeholder'), isOff(button('保存'))], ['password', 'GitHub token（可选）', true]);
+  const field = () => one('.field-row input[type="password"]');
+  assert.deepEqual([field().getAttribute('type'), field().getAttribute('placeholder'), isOff(button('保存'))], ['password', 'GitHub token（公开下载可留空）', true]);
   await type(field(), 'half');
   await click(all('.radios button')[1]);
   assert.deepEqual([saved(), field().value, field().getAttribute('placeholder')], [{ source: 'mirrorchyan' }, '', 'CDK']);
@@ -998,6 +998,179 @@ test('the update source; a CDK or token is sent, never shown: only its end, unti
   server.refuse = {};
   await click(all('.radios button')[0]);
   assert.equal(one('.tip.is-bad'), null);
+});
+
+const proxyField = () => one('input[aria-label="更新代理"]');
+const mirrorField = () => one('input', under('GitHub 下载镜像'));
+const settingsWrites = () => posts().filter(([path]) => path === '/api/update/settings').map(([, body]) => body);
+const checkCount = () => posts().filter(([path]) => path === '/api/update/check').length;
+
+test('the proxy draft survives an initial check, broadcasts and a slow save, with no implicit or duplicate writes', async () => {
+  let checked, saved;
+  server.answer['POST /api/update/check'] = () => new Promise((done) => { checked = done; });
+  server.answer['POST /api/update/settings'] = () => new Promise((done) => { saved = done; });
+  await openSettings();
+  assert.equal(proxyField(), null);
+  await click(row('更新代理'));
+  const field = proxyField();
+  assert.equal(field.getAttribute('placeholder'), '127.0.0.1:7890');
+  assert.equal(text('.line-value', row('更新代理')), '自动');
+  await type(field, ' 127.0.0.1:7890 ');
+  assert.ok(host.textContent.includes(T.upd.addressWait));
+  assert.equal(isOff(button('保存代理')), true);
+  await key(field, 'Enter');
+  await click(button('保存代理'));
+  assert.deepEqual(settingsWrites(), []);
+  server.answer['POST /api/update/check'] = () => ({ ...S.update, checked: true });
+  checked({ ...S.update, checked: true });
+  await settle();
+  update.onUpdate({ ...S.update, proxy_set: true });
+  updatePane();
+  assert.equal(proxyField(), field);
+  assert.equal(field.value, ' 127.0.0.1:7890 ');
+  await key(field, 'Enter', { isComposing: true });
+  assert.deepEqual(settingsWrites(), []);
+  await key(field, 'Enter');
+  await click(button('保存代理'));
+  await click(button('恢复自动'));
+  assert.deepEqual(settingsWrites(), [{ proxy: '127.0.0.1:7890' }]);
+  await type(field, 'socks5://127.0.0.1:1080');
+  saved({ ...S.update, proxy_set: true });
+  await settle();
+  assert.equal(field.value, 'socks5://127.0.0.1:1080');
+  assert.equal(checkCount(), 2);
+});
+
+test('an update proxy is retried, saved separately and cleared only by the explicit reset button', async () => {
+  server.answer['POST /api/update/settings'] = ({ proxy }) => ({ ...S.update, proxy_set: !!proxy });
+  await openSettings();
+  await click(row('更新代理'));
+  const field = proxyField();
+  assert.match(host.textContent, /HTTP.*HTTPS.*SOCKS5/);
+  server.refuse['POST /api/update/settings'] = { status: 400, message: '请填写端口', advice: '' };
+  await type(field, 'http://localhost');
+  await click(button('保存代理'));
+  assert.deepEqual([text('.tip.is-bad'), field.value, checkCount()], ['请填写端口', 'http://localhost', 1]);
+  server.refuse = {};
+  await type(field, 'https://localhost:8443');
+  await click(button('保存代理'));
+  assert.deepEqual([field.value, text('.line-value', row('更新代理')), one('.tip.is-bad'), checkCount()], ['', '已指定', null, 2]);
+  assert.equal(host.textContent.includes('localhost'), false);
+  await type(field, '  ');
+  await key(field, 'Enter');
+  await click(button('保存代理'));
+  assert.equal(settingsWrites().length, 2);
+  await click(button('恢复自动'));
+  assert.deepEqual(settingsWrites(), [{ proxy: 'http://localhost' }, { proxy: 'https://localhost:8443' }, { proxy: '' }]);
+  assert.deepEqual([button('恢复自动'), text('.line-value', row('更新代理')), checkCount()], [undefined, '自动', 3]);
+});
+
+test('a custom proxy keeps update errors visible without credentials and is independent of source and key changes', async () => {
+  server.answer['POST /api/update/settings'] = (body) => ({ ...S.update, source: body.source || S.update.source });
+  await openSettings({ proxy_set: true, error: { message: '代理连接失败', advice: '请检查代理程序' } });
+  assert.equal(boxes()[0][2], '代理连接失败\n请检查代理程序');
+  update.onUpdate({ ...S.update, error: { message: '连接失败' } });
+  updatePane();
+  assert.equal(boxes()[0][2], '连接失败\n' + T.upd.proxyCheck);
+  await click(row('更新代理'));
+  await type(proxyField(), 'socks5://127.0.0.1:1080');
+  await click(all('.radios button')[1]);
+  await type(one('input[type="password"]'), 'sample-cdk');
+  await click(button('保存'));
+  assert.deepEqual(settingsWrites(), [{ source: 'mirrorchyan' }, { cdk: 'sample-cdk' }]);
+  assert.equal(proxyField().value, 'socks5://127.0.0.1:1080');
+  assert.equal(text('.line-value', row('更新代理')), '已指定');
+  await task('j103', 'update', -1, 'running');
+  await click(button('恢复自动'));
+  await key(proxyField(), 'Enter');
+  assert.equal(settingsWrites().length, 2);
+});
+
+test('the GitHub mirror changes mode independently of the proxy, without a version check', async () => {
+  server.answer['POST /api/update/settings'] = (body) => ({
+    ...S.update,
+    ...('github_mirror' in body ? { github_mirror_mode: body.github_mirror === 'off' ? 'off' : body.github_mirror ? 'custom' : 'auto' } : { proxy_set: !!body.proxy }),
+  });
+  await openSettings({ source: 'mirrorchyan', cdk_set: true });
+  const status = () => [text('.line-value', row('更新代理')), text('.line-value', row('GitHub 下载镜像')), checkCount()];
+  const action = (name) => button(name, under('GitHub 下载镜像'));
+  assert.deepEqual(status(), ['自动', '自动', 1], 'missing mode defaults to automatic');
+  assert.equal(under('GitHub 下载镜像').hidden, true);
+  await click(row('GitHub 下载镜像'));
+  await click(row('更新代理'));
+  assert.equal(mirrorField().getAttribute('placeholder'), 'https://mirror.example/');
+  assert.ok(isOff(action('恢复自动')));
+  await type(mirrorField(), 'off');
+  await key(mirrorField(), 'Enter');
+  await click(action('保存前缀'));
+  assert.deepEqual(settingsWrites(), [], 'the prefix input cannot turn mirrors off');
+  await type(proxyField(), '127.0.0.1:7890');
+  const prefix = 'https://mirror.example/packages';
+  await type(mirrorField(), ' ' + prefix + ' ');
+  await click(row('GitHub 下载镜像'));
+  await click(button('保存代理'));
+  assert.deepEqual(status(), ['已指定', '自动', 2]);
+  await click(row('GitHub 下载镜像'));
+  assert.equal(mirrorField().value, ' ' + prefix + ' ');
+  await type(proxyField(), 'socks5://localhost:1080');
+  await key(mirrorField(), 'Enter');
+  assert.deepEqual(status(), ['已指定', '自定义优先', 2]);
+  assert.equal(mirrorField().value, '');
+  assert.equal(host.textContent.includes(prefix), false);
+  await key(mirrorField(), 'Enter');
+  await click(action('仅用官方'));
+  assert.deepEqual(status(), ['已指定', '仅用官方', 2]);
+  assert.ok(isOff(action('仅用官方')));
+  await click(action('仅用官方'));
+  await click(action('恢复自动'));
+  assert.deepEqual(status(), ['已指定', '自动', 2]);
+  assert.equal(proxyField().value, 'socks5://localhost:1080');
+  assert.deepEqual(settingsWrites(), [{ proxy: '127.0.0.1:7890' }, { github_mirror: prefix }, { github_mirror: 'off' }, { github_mirror: '' }]);
+});
+
+test('a rejected mirror prefix stays editable and its error belongs only to the mirror', async () => {
+  await openSettings({ proxy_set: true });
+  await click(row('GitHub 下载镜像'));
+  await click(row('更新代理'));
+  server.refuse['POST /api/update/settings'] = { status: 400, message: '请检查镜像地址', advice: '' };
+  await type(mirrorField(), 'https://mirror.example/?a');
+  await click(button('保存前缀'));
+  assert.equal(text('.tip.is-bad', under('GitHub 下载镜像')), '请检查镜像地址');
+  assert.equal(one('.tip.is-bad', under('更新代理')), null);
+  assert.equal(mirrorField().value, 'https://mirror.example/?a');
+  server.refuse = {};
+  server.answer['POST /api/update/settings'] = () => ({ ...S.update, github_mirror_mode: 'custom' });
+  await type(mirrorField(), 'https://mirror.example/');
+  await click(button('保存前缀'));
+  assert.equal(one('.tip.is-bad'), null);
+  assert.equal(checkCount(), 1);
+  assert.deepEqual(settingsWrites(), [{ github_mirror: 'https://mirror.example/?a' }, { github_mirror: 'https://mirror.example/' }]);
+});
+
+test('a mirror mode broadcast keeps the prefix draft, and a running update blocks mode changes', async () => {
+  await openSettings({ github_mirror_mode: 'off' });
+  assert.equal(text('.line-value', row('GitHub 下载镜像')), '仅用官方');
+  await click(row('GitHub 下载镜像'));
+  await type(mirrorField(), 'https://mirror.example/');
+  update.onUpdate({ ...S.update, github_mirror_mode: 'custom' });
+  updatePane();
+  assert.equal(text('.line-value', row('GitHub 下载镜像')), '自定义优先');
+  assert.equal(mirrorField().value, 'https://mirror.example/');
+  await task('j104', 'update', -1, 'running');
+  await click(button('仅用官方'));
+  await click(button('恢复自动', under('GitHub 下载镜像')));
+  await key(mirrorField(), 'Enter');
+  assert.deepEqual(settingsWrites(), []);
+});
+
+test('update proxy and mirror controls and guidance have English translations', () => {
+  const en = JSON.parse(readFileSync(new URL('../internal/i18n/locales/en/web.json', import.meta.url), 'utf8'));
+  for (const key of ['proxy', 'addressAuto', 'proxySet', 'proxySave', 'addressReset', 'proxyNote', 'addressWait', 'proxyCheck', 'githubMirror', 'mirrorOff', 'mirrorCustom', 'mirrorSave', 'mirrorNotice', 'mirrorNote']) {
+    assert.ok(en[T.upd[key]], key);
+  }
+  assert.match(en[T.upd.proxyNote], /HTTP.*HTTPS.*SOCKS5/);
+  assert.match(en[T.upd.mirrorNotice], /download URL.*IP address.*credentials/);
+  assert.match(en[T.upd.mirrorNote], /HTTPS.*GitHub/);
 });
 
 test('the result of an update is claimed once, also by another window, and asked for again when that failed', async () => {
