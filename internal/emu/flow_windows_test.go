@@ -2903,6 +2903,60 @@ func TestLineHelpers(t *testing.T) {
 }
 
 // ==================== boot_trace_windows_test.go ====================
+func TestBootTimingRegistrationSummary(t *testing.T) {
+	for _, outcome := range []string{"answered", "canceled", "adopted"} {
+		t.Run(outcome, func(t *testing.T) {
+			m, _ := opsTestManager(t)
+			const i = 1
+			if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{root.InstanceEngineKey: jsonord.NewString(root.NextEngineName)}); err != nil {
+				t.Fatal(err)
+			}
+			// Disable the ADB tracker and all subprocess calls for this fixture.
+			m.ADB.Exec = func(context.Context, []string, io.Writer, io.Writer) int {
+				t.Fatal("unexpected ADB request")
+				return 1
+			}
+			q := host.Process{PID: 42, Created: 73}
+			withVar(t, &waitBootUnauthorized, func(context.Context, *Manager, int) bool { return false })
+			withVar(t, &waitBootFindQemu, func(*Manager, int) (host.Process, bool, error) {
+				return q, true, nil
+			})
+			trace := newBootTrace(time.Now(), "fixture", i)
+			trace.EnterRound()
+			ctx, cancel := context.WithCancel(context.WithValue(t.Context(), bootTraceKey{}, trace))
+			defer cancel()
+			probes := 0
+			withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
+				probes++
+				if outcome == "canceled" {
+					cancel()
+					return false, false
+				}
+				return true, true
+			})
+			var launched, adopted *host.Process
+			if outcome == "adopted" {
+				adopted = &q
+			} else {
+				launched = &q
+			}
+			_, err := m.waitBoot(ctx, i, time.Minute, launched, adopted, "", nil, nil, nil, nil)
+			if (err != nil) != (outcome == "canceled") || probes != 1 {
+				t.Fatalf("probes=%d err=%v", probes, err)
+			}
+			log := trace.Text()
+			expect := 1
+			if outcome == "adopted" {
+				expect = 0
+			}
+			if strings.Count(log, "round=1 phase=adb-transport observed ") != expect || strings.Contains(log, "registration-sent") ||
+				outcome == "answered" && strings.Index(log, "phase=adb-first-answer") < strings.Index(log, "phase=adb-transport") {
+				t.Fatalf("unexpected timing log: %s", log)
+			}
+		})
+	}
+}
+
 func TestBootTimingNextStart(t *testing.T) {
 	for _, tc := range []struct {
 		name             string

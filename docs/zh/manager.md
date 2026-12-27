@@ -172,6 +172,8 @@ Windows 使用 `ModAVD.exe`，macOS 使用 `ModAVD`，Linux 使用 `modavd-gui`�
 
 ## 诊断模式
 
+排查 Windows 新引擎开机时等待 adb 的问题，无需开启诊断模式。查看 `logs\mas_<编号>-boot-timing.log` 中的 `phase=adb-transport observed`。每次冷启动最多一条，`last=offline` 表示最后观察到设备离线，`last=missing` 表示当时找不到设备，`missing_after_offline=true` 表示先看到设备离线，后来又找不到它。没有明确的状态时显示 `unknown`。
+
 诊断模式仅在受支持的平台开放（Windows 经典引擎与新引擎；macOS 暂未开放）。可在实例设置中开启，或执行：
 
 ```powershell

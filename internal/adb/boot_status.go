@@ -29,6 +29,7 @@ func readBootStatus(parent context.Context, port int, serial string, budget time
 		// This is still an unanswered probe, including for recovery logic.
 		if fail, ok := err.(*transportFailure); ok && !reregister && ctx.Err() == nil &&
 			(fail.reason == "device '"+serial+"' not found" || fail.reason == "device offline") {
+			observeBootRefusal(ctx, serial, fail.reason)
 			return Result{Code: 1, Out: fail.Error()}, true
 		}
 		return Result{}, false
@@ -67,5 +68,19 @@ func bootDeviceMissing(parent context.Context, port int, serial string, budget t
 		return false
 	}
 	reason, err := readHexPrefixed(conn)
-	return err == nil && ctx.Err() == nil && reason == "device '"+serial+"' not found"
+	if err != nil || ctx.Err() != nil {
+		return false
+	}
+	observeBootRefusal(ctx, serial, reason)
+	return reason == "device '"+serial+"' not found"
+}
+
+// A failed query or a transport error is not evidence that the device vanished.
+func observeBootRefusal(ctx context.Context, serial, reason string) {
+	switch reason {
+	case "device '" + serial + "' not found":
+		observeBootTransport(ctx, serial, "missing", false)
+	case "device offline":
+		observeBootTransport(ctx, serial, "offline", false)
+	}
 }
