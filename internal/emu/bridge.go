@@ -67,7 +67,10 @@ func (m *Manager) bridgeWanted(i int, cfg *avd.Ini) bool {
 	if !bridgeGuestSupported(cfg) {
 		return false
 	}
-	meta := m.Root.InstanceMeta(i)
+	return bridgeWantedFrom(m.Root.InstanceMeta(i))
+}
+
+func bridgeWantedFrom(meta *jsonord.Obj) bool {
 	kind, _ := engine.Of(meta)
 	return bridgeEnabled(kind, avd.BridgeDisabledMeta(meta))
 }
@@ -337,7 +340,7 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 	if err := m.waitQemuGone(ctx, i); err != nil {
 		return nil, err
 	}
-	if ksu.IsStockRestart(opt.bootTraceReason) || opt.adbAuthRestart {
+	if ksu.IsStockRestart(opt.bootTraceReason) {
 		if err := ksu.WaitStockRestartPorts(ctx, m.Root.Ports().Console(i), host.BusyPorts); err != nil {
 			return nil, err
 		}
@@ -346,18 +349,14 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 	if reason == "" {
 		reason = "execution-bridge-restart"
 	}
-	next := StartOptions{Window: opt.Window, Timeout: opt.Timeout, Progress: opt.Progress,
+	r, err := bridgeStart(m, ctx, i, StartOptions{Window: opt.Window, Timeout: opt.Timeout, Progress: opt.Progress,
 		// A regular Next module restart must preserve this boot's opt-out
 		// (or explicit request). A classic bridge restart still skips installation.
 		NoBridge: !opt.nextRestarted || opt.NoBridge, Headless: opt.nextRestarted && opt.Headless,
 		creating: opt.creating, nextRestarted: opt.nextRestarted, translatorGoogle: opt.translatorGoogle, bootTraceReason: reason,
 		nextBridgeAction: opt.nextBridgeAction, bridgeLocked: opt.bridgeLocked || opt.nextBridgeAction != "",
 		bridgeBoot: opt.bridgeBoot, bridgeRecovery: opt.bridgeRecovery,
-		prefetchPackage: opt.prefetchPackage}
-	if opt.adbAuthRestart {
-		next = adbAuthRestartOptions(opt)
-	}
-	r, err := bridgeStart(m, ctx, i, next)
+		prefetchPackage: opt.prefetchPackage})
 	if err != nil {
 		// Only the new headless Next transaction owns cleanup of a second
 		// boot that actually launched, never the first or an adopted boot.

@@ -11,6 +11,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
+	"modavd/internal/emu/contract"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -262,19 +263,25 @@ func adbKeyEnvNote() string {
 }
 
 // adbUnauthorizedError is the boot wait's error when the private adb server still refuses the instance after it
-// was restarted. Android is up; the authorization may have expired, or the adbkey may differ. The error tells the
-// user to shut down and boot again first, and wraps errADBAuthExpired for Start's one automatic retry.
+// was restarted. Android is up; the authorization may have expired, or the adbkey may differ. The instance is left
+// running: every way we have to sync or shut Android down goes through adb, so ending it here would be a power cut
+// (ModAVD/ModAVD#990). Android itself asks on its screen whether to allow this computer; that needs no restart.
 func (m *Manager) adbUnauthorizedError(i int, seen time.Duration) error {
-	return errs.Wrap(errs.Timeout, errADBAuthExpired, fmt.Sprintf("实例 %d 的安卓已开机，重新连接后仍连续 %.0f 秒拒绝管理器连接", i, seen.Seconds())).
-		WithAdvice("请正常关闭该实例，再重新开机").WithOutput(fmt.Sprintf("adb: unauthorized, port %d (possible key expiry after 7 days, or different adbkey after restarting the private server)\n%s\n%s", m.Root.AdbServerPort(), m.Root.LogsDir(), adbKeyEnvNote()))
+	return errs.Wrap(errs.Timeout, contract.ErrADBRefused, fmt.Sprintf("实例 %d 的安卓已开机，重新连接后仍连续 %.0f 秒拒绝管理器连接", i, seen.Seconds())).
+		WithAdvice(adbRefusedAdvice()).WithOutput(fmt.Sprintf("adb: unauthorized, port %d (possible key expiry after 7 days, or different adbkey after restarting the private server)\n%s\n%s", m.Root.AdbServerPort(), m.Root.LogsDir(), adbKeyEnvNote()))
 }
 
 // adbUnauthorizedOtherInstanceError is the boot wait's error when adb refuses instance i while another instance of
-// the same private server is online: a restart of the server would interrupt that one, so it is skipped. An expired
-// authorization only needs this instance to boot again, which leaves the others alone: it wraps errADBAuthExpired too.
+// the same private server is online: a restart of the server would interrupt that one, so it is skipped.
 func (m *Manager) adbUnauthorizedOtherInstanceError(i int) error {
-	return errs.Wrap(errs.Timeout, errADBAuthExpired, fmt.Sprintf("实例 %d 拒绝管理器连接，为避免中断其他在线实例，未重启连接服务", i)).
-		WithAdvice("请正常关闭该实例，再重新开机").WithOutput("adb: unauthorized\n" + m.Root.LogsDir())
+	return errs.Wrap(errs.Timeout, contract.ErrADBRefused, fmt.Sprintf("实例 %d 拒绝管理器连接，为避免中断其他在线实例，未重启连接服务", i)).
+		WithAdvice(adbRefusedAdvice()).WithOutput("adb: unauthorized\n" + m.Root.LogsDir())
+}
+
+// adbRefusedAdvice: how to get out of a refusal without a restart. The next start finds the instance running, finishes
+// its setup and turns the expiry off (disableNextADBAuthExpiry).
+func adbRefusedAdvice() string {
+	return "实例还开着，数据没有受影响。请在模拟器窗口的「允许 USB 调试吗？」里勾上那个选项，点「允许」，再启动一次这个实例；没有窗口就先显示窗口，没看到这个提示就在安卓里关机后再开"
 }
 
 // adbUnusableAfterBoot is the boot wait's error when Android has booted but adb never answered: says so, with the

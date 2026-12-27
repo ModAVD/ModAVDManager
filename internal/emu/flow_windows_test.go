@@ -4732,7 +4732,7 @@ func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 			t.Errorf("misplaced or missing detail %q: %v / %q", detail, err, errs.OutputOf(err))
 		}
 	}
-	for _, want := range []string{"安卓已开机", "拒绝管理器连接", "正常关闭该实例", "重新开机"} {
+	for _, want := range []string{"安卓已开机", "拒绝管理器连接", "实例还开着", "允许 USB 调试", "再启动一次"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
@@ -4740,7 +4740,7 @@ func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 	if strings.Contains(err.Error(), "。。") || strings.Contains(err.Error(), "。；") {
 		t.Errorf("error has doubled or mixed punctuation at its join: %v", err)
 	}
-	if !errors.Is(err, errADBAuthExpired) || strings.Contains(err.Error(), "多半是环境变量") {
+	if !errors.Is(err, contract.ErrADBRefused) || strings.Contains(err.Error(), "多半是环境变量") {
 		t.Errorf("error must carry the expiry cause without claiming the environment is the likely culprit: %v", err)
 	}
 	if strings.Contains(errs.OutputOf(err), "ANDROID_PREFS_ROOT=") {
@@ -4872,8 +4872,8 @@ func TestWaitBootNextUnauthorizedOtherInstanceOnline(t *testing.T) {
 	if errs.CodeOf(err) != errs.Timeout {
 		t.Fatalf("err %v", err)
 	}
-	if !errors.Is(err, errADBAuthExpired) {
-		t.Errorf("with another instance online an expired authorization must still qualify for the one automatic restart: %v", err)
+	if !errors.Is(err, contract.ErrADBRefused) {
+		t.Errorf("with another instance online the error must still say that adb was refused: %v", err)
 	}
 	for _, want := range []string{"拒绝管理器连接", "其他在线实例", "未重启连接服务"} {
 		if !strings.Contains(err.Error(), want) {
@@ -8382,5 +8382,34 @@ func TestSetWindowVisibleHostErrors(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A start that adb refused leaves the instance running: HOME, sync and the shutdown command would be refused as well,
+// so ending it, for a restart too, is a power cut for a running Android (ModAVD/ModAVD#990).
+func TestStartRefusedByADBLeavesTheInstanceRunning(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	q := fakeProcessAt(5101, time.Now().Add(-time.Minute))
+	withVar(t, &startInstanceStep, func(*Manager, context.Context, *avd.Instance, StartOptions, time.Time) (*StartResult, error) {
+		return &StartResult{Launched: true, qemu: q}, m.adbUnauthorizedError(i, 30*time.Second)
+	})
+	withVar(t, &stopOpsOf, func(*Manager, context.Context, int, host.Process) stopOps {
+		t.Error("the refused start stopped the instance")
+		return (&stopFake{syncOK: true}).ops()
+	})
+	withVar(t, &bridgeStart, func(*Manager, context.Context, int, StartOptions) (*StartResult, error) {
+		t.Error("the refused start booted the instance again")
+		return nil, errors.New("unexpected start")
+	})
+	res, err := m.Start(t.Context(), i, StartOptions{NoBridge: true})
+	if !errors.Is(err, contract.ErrADBRefused) || errs.CodeOf(err) != errs.Timeout {
+		t.Fatalf("err %v, want the refusal", err)
+	}
+	if res == nil || !res.Launched || res.qemu != q {
+		t.Fatalf("result %+v, want the running instance", res)
+	}
+	if advice := errs.As(err).Advice; !strings.Contains(advice, "实例还开着") || !strings.Contains(advice, "允许") {
+		t.Errorf("advice %q does not say that it is running and what to click", advice)
 	}
 }

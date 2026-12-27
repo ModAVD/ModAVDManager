@@ -5,6 +5,7 @@ import (
 	"context"
 	"modavd/internal/emu/contract"
 	"slices"
+	"strconv"
 
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
@@ -37,12 +38,12 @@ func (s *ControlService) log() *logx.Logger {
 	return logx.Nop()
 }
 
-// BossKeyOf is instance i's boss key ("" = none, and on other platforms).
-func (s *ControlService) BossKeyOf(i int) string {
+// BossKeyOf resolves an instance's key from its listing record.
+func (s *ControlService) BossKeyOf(i int, meta *jsonord.Obj) string {
 	if !root.CurrentPlatform().Windows() {
 		return ""
 	}
-	key, err := bosskey.Of(s.Root.InstanceMeta(i), i)
+	key, err := bosskey.Of(meta, i)
 	if err != nil {
 		s.log().Debugf("%v", err)
 	}
@@ -95,8 +96,9 @@ func (s *ControlService) BossKeyTargets(ctx context.Context) ([]BossKeyTarget, e
 		return nil, err
 	}
 	out := make([]BossKeyTarget, 0, len(insts))
+	instances := s.Root.MetadataLoose().Obj().Get("instances").Obj()
 	for _, in := range insts {
-		t := BossKeyTarget{Index: in.Index, BossKey: s.BossKeyOf(in.Index)}
+		t := BossKeyTarget{Index: in.Index, BossKey: s.BossKeyOf(in.Index, instances.Get(strconv.Itoa(in.Index)).Obj())}
 		if p, ok := procs[in.Index]; ok {
 			t.PID, t.Windowed, _ = s.WindowTargetOf(in.Index, p)
 		}

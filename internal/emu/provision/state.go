@@ -28,7 +28,11 @@ type Attempt struct {
 // State is the creation state of instance i: "" (ready, or made before 0.2.0), "creating" or "failed", with the
 // failure's message and log. A "creating" nobody works on (its lock is free) is a create that was killed: failed.
 func (m Attempt) State(i int) (state, message, logFile string) {
-	meta := m.Root.InstanceMeta(i)
+	return m.StateFrom(i, m.Root.InstanceMeta(i))
+}
+
+// StateFrom projects a listing's instance record, still checking the live creation lock.
+func (m Attempt) StateFrom(i int, meta *jsonord.Obj) (state, message, logFile string) {
 	if meta == nil {
 		return "", "", ""
 	}

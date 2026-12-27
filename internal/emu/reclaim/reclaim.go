@@ -5,6 +5,7 @@ package reclaim
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -209,7 +210,8 @@ func (s *Service) Run(ctx context.Context, i int, opt Options) (*Result, error) 
 		return nil
 	}
 	fail := func(err error) (*Result, error) {
-		if running || !ours || res.Stopped || errs.CodeOf(err) == errs.Busy || s.InstallerXNeedsRecovery(err) {
+		if running || !ours || res.Stopped || errs.CodeOf(err) == errs.Busy || s.InstallerXNeedsRecovery(err) ||
+			errors.Is(err, contract.ErrADBRefused) {
 			return res, err
 		}
 		if owned.PID == 0 {

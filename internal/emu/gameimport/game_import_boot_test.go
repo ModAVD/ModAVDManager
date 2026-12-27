@@ -4,11 +4,13 @@ package gameimport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"modavd/internal/emu/contract"
 	"modavd/internal/host"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -275,5 +277,24 @@ func TestLauncherWithoutQemuIsEndedAfterTheWait(t *testing.T) {
 	m.stopStarted(context.Background(), startedBoot{index: 3, launcher: launcher})
 	if len(*stops) != 0 || len(killed) != 1 || killed[0] != launcher {
 		t.Fatalf("stops=%v killed=%v", *stops, killed)
+	}
+}
+
+// A boot that adb refused cannot be synced or shut down: closing the dialog leaves it running.
+func TestRefusedTemporaryBootIsNotStopped(t *testing.T) {
+	stops := bootTestHooks(t)
+	bootRuns(host.Process{PID: 10, Created: 100})
+	start := startForImport
+	startForImport = func(m *Service, ctx context.Context, i int, opt BootOptions) (StartOutcome, error) {
+		res, _ := start(m, ctx, i, opt)
+		return res, contract.ErrADBRefused
+	}
+	m := newBootTestManager(t)
+	if _, err := m.ensureInstanceRunning(context.Background(), 3); !errors.Is(err, contract.ErrADBRefused) {
+		t.Fatalf("err %v, want the refusal", err)
+	}
+	m.releaseTemporary(context.Background(), 3)
+	if len(*stops) != 0 {
+		t.Fatalf("stopped a boot that adb refused: %v", *stops)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/emu/clonetree"
+	"modavd/internal/emu/contract"
 	emudisk "modavd/internal/emu/disk"
 	"modavd/internal/emu/hostlaunch"
 	emureclaim "modavd/internal/emu/reclaim"
@@ -3996,5 +3997,18 @@ func TestNextKeyDiskMove(t *testing.T) {
 				t.Fatalf("abandoned staging files: %v", files)
 			}
 		})
+	}
+}
+
+// A boot that adb refused cannot be synced or shut down, so a reclaim that started it leaves it running.
+func TestReclaimLeavesARefusedBootRunning(t *testing.T) {
+	h := &reclaimHooks{marked: true, startErr: errs.Wrap(errs.Timeout, contract.ErrADBRefused, "拒绝")}
+	h.install(t)
+	m := New(managerTestRoot(t, 3), nil)
+	if _, err := m.DiskReclaim(t.Context(), 3, DiskReclaimOptions{Yes: true}); !errors.Is(err, contract.ErrADBRefused) {
+		t.Fatalf("err %v, want the refusal", err)
+	}
+	if slices.Contains(h.calls, "stop") || slices.Contains(h.calls, "compact") {
+		t.Fatalf("calls %q, want neither a stop nor a compact", h.calls)
 	}
 }

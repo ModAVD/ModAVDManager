@@ -124,7 +124,9 @@ func scanQemuOf(roots []*root.Root, indexes []int) (map[int]host.Process, error)
 }
 
 // listQemuProcesses is the host snapshot API; tests inject platform failures here.
-var listQemuProcesses = host.ListProcesses
+var listQemuProcesses = func() ([]host.Process, error) {
+	return host.ListProcessesMatching(emuboot.IsQemu)
+}
 
 // scanQemu finds the qemu processes of the given indexes of m's root with one process snapshot.
 func (m *Manager) scanQemu(indexes []int) (map[int]host.Process, error) {

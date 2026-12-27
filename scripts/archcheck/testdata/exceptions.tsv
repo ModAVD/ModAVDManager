@@ -458,6 +458,7 @@ internal/host/windows.go	FindProcess	win.FindProcess	0	0	1
 internal/host/windows.go	GetConsoleWindow	win.GetConsoleWindow	0	0	1
 internal/host/windows.go	KillTree	win.KillTree	0	0	1
 internal/host/windows.go	ListProcesses	win.ListProcesses	0	0	1
+internal/host/windows.go	ListProcessesMatching	win.ListProcessesMatching	0	0	1
 internal/host/windows.go	MoveFileReplaceThrough	win.MoveFileReplaceThrough	0	0	1
 internal/host/windows.go	ReplaceFileDurable	win.MoveFileReplaceThrough	0	0	1
 internal/host/windows.go	RunBound	win.RunBound	0	0	1
