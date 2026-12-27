@@ -9,7 +9,7 @@
 - [display_darwin.go](display_darwin.go) 核对 macOS Next 窗口记录与启动租约。授权时先写入记录再提交，回执丢失后向原窗口查询进度。
 - [mode.go](mode.go)：`ClassicWindowed` 与 `AdoptionConflict` 判定经典引擎是否有窗口以及接管模式是否冲突。
 - [closing_windows.go](closing_windows.go) / [closing_other.go](closing_other.go)：`RetainBootCloseEvent` 与 `BootWindowClosing` 探测 Windows 经典引擎 QEMU 的关窗命名事件。
-- [bosskey.go](bosskey.go) / [arrange_windows.go](arrange_windows.go) / [arrange_other.go](arrange_other.go)：`ControlService` 管理老板键目标与显示切换，以及多窗口排列。
+- [bosskey.go](bosskey.go) / [arrange_windows.go](arrange_windows.go) / [arrange_other.go](arrange_other.go)：`ControlService` 管理老板键目标与显示切换，以及多窗口排列。每轮扫描从同一次清单读取中取出各实例的老板键，窗口状态仍实时查询。
 
 ## 边界
 

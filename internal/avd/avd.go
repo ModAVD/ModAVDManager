@@ -811,7 +811,7 @@ func ParseMemoryMB(s string) (int, error) {
 // MemoryFor reports the memory passed at boot. Old "auto by game" instances
 // without an explicit value use their engine's default.
 func MemoryFor(r *root.Root, i int) int {
-	return memoryForMeta(r.InstanceMeta(i))
+	return MemoryForMeta(r.InstanceMeta(i))
 }
 
 // NextMemoryMB keeps an explicit memory setting visible even when an edited
@@ -825,8 +825,9 @@ func NextMemoryMB(meta *jsonord.Obj) int {
 	return DefaultMemoryFor(engine.Next)
 }
 
+// MemoryForMeta reads the memory setting from one instance record.
 // Classic preserves AUTO-MAS memory_for: only integer literals from its presets.
-func memoryForMeta(meta *jsonord.Obj) int {
+func MemoryForMeta(meta *jsonord.Obj) int {
 	kind, _ := engine.Of(meta)
 	if kind == engine.Next {
 		return NextMemoryMB(meta)

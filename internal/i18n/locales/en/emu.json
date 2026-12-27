@@ -1,4 +1,6 @@
 {
+  "测量前台图层帧率超时": "Timed out measuring the foreground layer frame rate",
+  "无法测量前台图层帧率。请确认实例正在运行，保持单个应用全屏显示并重试。": "Cannot measure the foreground layer frame rate. Check that the instance is running, keep one app in full screen and try again.",
   "实例 %d 的窗口无法读取外部实例登记，请检查存放位置中的同名 INI 文件": "The window for instance %d cannot read the external registration. Check for a conflicting INI file in the storage location",
   "实例 %d 的窗口临时登记未清理，请检查存放位置中的同名 INI 文件": "The temporary window registration for instance %d could not be removed. Check the matching INI file in the storage location",
   "实例 %d 正在使用，暂不能移除登记": "Instance %d is in use. Its registration cannot be removed yet",

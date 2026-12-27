@@ -213,7 +213,7 @@ func forbiddenAction(src, pkg, name string) bool {
 	case internal + "host", internal + "win", internal + "macos", internal + "linux":
 		return strings.HasPrefix(name, "Start") && name != "StartedAt" || strings.HasPrefix(name, "Launch") ||
 			strings.HasPrefix(name, "Kill") || strings.HasPrefix(name, "Spawn") ||
-			strings.Contains(name, "Window") || slices.Contains([]string{"Wait", "Alive", "FindProcess", "ListProcesses", "RunBound", "SetVisible", "OpenGenerationStore", "MoveFileReplaceThrough"}, name)
+			strings.Contains(name, "Window") || slices.Contains([]string{"Wait", "Alive", "FindProcess", "ListProcesses", "ListProcessesMatching", "RunBound", "SetVisible", "OpenGenerationStore", "MoveFileReplaceThrough"}, name)
 	case internal + "adb":
 		return slices.Contains([]string{"Run", "Shell", "OpenBinaryShell", "EnsureServer", "RestartServer", "Register",
 			"NextSession", "Sync", "EmuKill", "GuestID", "Ready", "EnsureScriptServer", "ShareWithScriptServer"}, name)
