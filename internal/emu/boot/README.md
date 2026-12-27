@@ -8,7 +8,7 @@
 - [next_lease.go](next_lease.go) 管理 macOS Next 的启动租约。启动前登记本轮标识，随后核对启动器、QEMU 和客体身份。进程、注册记录、端口和运行锁都释放后，持有关机锁的一方才可清理旧租约。
 - [wait.go](wait.go) / [attempt.go](attempt.go) / [usb.go](usb.go)：`Wait` 跟踪本轮开机直到系统就绪；`StartRounds` / `WaitPinned` 管理单轮等待与锁释放；`WaitUSB` 负责首启前 USB 稳定性有界等待。
 - [count.go](count.go) 根据本轮结果和实例元数据生成开机计数所需的字段。是否计入本次启动由 [boot_state.go](../boot_state.go) 判断。
-- [registration_windows.go](registration_windows.go) 和 [registration_posix.go](registration_posix.go) 选择是否使用登记通知。Windows 新引擎由管理器拉起时，[私有 ADB 设备通知](../../adb/registration.go) 只用来唤醒开机探测。登记前仍定期查询，通知中断就恢复常规轮询。仍须读到 Android 报告已开机，新建 Play 实例还要检查 USB 切换。
+- [registration_windows.go](registration_windows.go) 和 [registration_posix.go](registration_posix.go) 选择是否使用登记通知。Windows 新引擎由管理器拉起时，[私有 ADB 设备通知](../../adb/registration.go) 唤醒开机探测。登记前仍定期查询，通知中断就恢复常规轮询。看到本轮设备开始授权或上线后，若再过一轮探测仍未应答，且私有服务确认设备已从列表消失，管理器会核对进程和端口归属，最多补发一次登记。设备仍在列表时不主动断开。仍须读到 Android 报告已开机，新建 Play 实例还要检查 USB 切换。
 - Windows 开机等待和状态刷新共用 [BootStatus](../../adb/boot_status.go)，优先通过私有 ADB 的 shell-v2 读取开机属性。新拉起时，私有服务明确报告目标设备尚未登记或离线，就按未应答继续等待。其他异常仍回退到原命令。接管已有进程时保留设备重新登记。检查授权时单独查询当前设备状态，仅当私有服务明确答复该实例尚未登记时省去一次 get-state 进程；离线、授权问题和异常应答仍由原命令确认。
 - [progress.go](progress.go)：`ProgressStore` 读写开机进度与历史耗时，`WaitDone` 换算进度条。
 - [setup_marker.go](setup_marker.go) / [setup_lanes.go](setup_lanes.go) / [setup_initialize.go](setup_initialize.go) / [setup_complete.go](setup_complete.go) / [setup_adoption.go](setup_adoption.go)：管理 `.setup` 标记、后置步骤串并行车道、经典/Next 首次初始化顺序、接管态核对与就绪提交。Windows 新建带 KernelSU 的新引擎 Play 实例时，确认本轮无需重启并完成 Wi-Fi 设置后，同时关蓝牙和处理默认流量提醒。两步返回后才继续，关蓝牙失败仍记入初始化错误。

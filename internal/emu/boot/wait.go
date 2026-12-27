@@ -33,7 +33,10 @@ type Processes struct {
 }
 
 type Device struct {
-	Registration <-chan struct{}
+	// Any notification wakes probing. Only a new transport may need a
+	// one-time restore if it subsequently disappears.
+	Registration <-chan bool
+	Restore      func(context.Context, host.Process) bool
 	Probe        func(context.Context, bool) (bool, bool)
 	Register     func(context.Context) bool
 	Authorized   func()
@@ -54,6 +57,7 @@ var ErrStopped = errs.WithDetail(errs.New(errs.Canceled, "开机被关机打断"
 var ErrAdoptedGone = errors.New("adopted qemu exited before boot completed")
 
 const registrationProbeInterval = 5 * time.Second
+const restoreBudget = time.Second
 
 // Wait does not acquire instance locks or change which boot the caller owns.
 func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, onQemu func(host.Process), stopSeen *bool, early func() bool) (host.Process, error) {
@@ -67,6 +71,8 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 	// booted: when the emulator was first seen to report Android booted; lastRegister: the last RegisterBooted try
 	var booted, lastRegister time.Time
 	var lastProbe time.Time
+	var registered host.Process
+	var retryAt time.Time
 	sawADB := false
 	wokeOnReport := false // the wait was cut short by bootcompleted.ini (see the sleep below)
 	for {
@@ -76,6 +82,9 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 		q, found, err := p.Find()
 		if err != nil {
 			return host.Process{}, err
+		}
+		if registered.PID != 0 && (!found || q.PID != registered.PID || q.Created != registered.Created) {
+			registered = host.Process{}
 		}
 		replaced := found && in.Adopted != nil && DifferentProcess(*in.Adopted, q)
 		if replaced {
@@ -103,6 +112,7 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 				lastProbe = time.Now()
 				done, answered = d.Probe(ctx, in.Emulator == nil)
 				if answered {
+					registered = host.Process{}
 					d.Registration = nil
 				}
 			}
@@ -129,6 +139,7 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 					return host.Process{}, err
 				}
 				if again {
+					registered = host.Process{}
 					d.Registration = nil
 					continue
 				}
@@ -136,6 +147,19 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 		}
 		if err := contextError(ctx); err != nil {
 			return host.Process{}, err
+		}
+		// The guest may restart adbd just after it appeared. Give the transport
+		// a full poll to settle first. Only the same launch gets one attempt.
+		if registered.PID != 0 && !time.Now().Before(retryAt) {
+			registered = host.Process{}
+			if time.Until(probeUntil) > restoreBudget && !p.Stopped(q) && !p.Closing(q) {
+				attempt, cancel := context.WithTimeout(ctx, restoreBudget)
+				restored := d.Restore(attempt, q)
+				cancel()
+				if restored {
+					continue
+				}
+			}
 		}
 		// Android is up but adb does not answer: register the instance with a private server that came up (or was
 		// restarted) after the emulator's own registration, and stop waiting once that has not helped for a while.
@@ -189,7 +213,11 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 			select {
 			case <-ctx.Done():
 				return host.Process{}, contextError(ctx)
-			case <-d.Registration:
+			case seen := <-d.Registration:
+				if seen && found && q.PID != 0 && q.Created != 0 && in.UseRegistrationHint() && d.Restore != nil {
+					registered = q
+					retryAt = time.Now().Add(in.Poll)
+				}
 				d.Registration = nil
 			case <-time.After(in.Poll):
 			}

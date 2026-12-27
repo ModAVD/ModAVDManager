@@ -23,7 +23,7 @@ func TestRegistrationOnlyChangesProbeTiming(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				start := time.Now()
 				q := host.Process{PID: 42, Created: 100}
-				track := make(chan struct{})
+				track := make(chan bool)
 				if tc.event > 0 {
 					time.AfterFunc(tc.event, func() { close(track) })
 				}
@@ -59,7 +59,7 @@ func TestStopWhileWaitingForRegistration(t *testing.T) {
 		Stopped: func(host.Process) bool { return false },
 		Closing: func(host.Process) bool { return probes > 0 },
 	}
-	d := Device{Registration: make(chan struct{}), Probe: func(context.Context, bool) (bool, bool) { probes++; return false, false }}
+	d := Device{Registration: make(chan bool), Probe: func(context.Context, bool) (bool, bool) { probes++; return false, false }}
 	_, err := Wait(t.Context(), Request{PackagedLauncher: true, Emulator: &q, Timeout: time.Minute, Poll: time.Millisecond}, proc, d, Reporting{}, nil, nil, nil)
 	if err != ErrClosing || probes != 1 {
 		t.Fatalf("err=%v, probes=%d", err, probes)
@@ -113,4 +113,91 @@ func TestReportedSleepWakesOnce(t *testing.T) {
 	if SleepUntilReported(ctx, time.Second, time.Millisecond, func() bool { return false }) {
 		t.Fatal("wait ignored cancellation")
 	}
+}
+
+func TestWaitLostRegistration(t *testing.T) {
+	if !bootRegistrationHint {
+		t.Skip("registration notifications disabled")
+	}
+	for _, tc := range []struct {
+		name                             string
+		seen, answer, replace, recovered bool
+		want                             int
+	}{
+		{"lost", true, false, false, false, 1},
+		{"tracker failed", false, false, false, false, 0},
+		{"guest already answered", true, true, false, false, 0},
+		{"pid reused", true, false, true, false, 0},
+		{"other recovery", true, false, false, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				q := host.Process{PID: 42, Created: 77}
+				track := make(chan bool, 1)
+				track <- tc.seen
+				started := time.Now()
+				probes, attempts := 0, 0
+				proc := Processes{
+					Find: func() (host.Process, bool, error) {
+						if tc.replace && probes == 2 {
+							q.Created++
+						}
+						return q, true, nil
+					},
+					Stopped: func(host.Process) bool { return false },
+					Closing: func(host.Process) bool { return false },
+				}
+				d := Device{
+					Registration: track,
+					Probe: func(context.Context, bool) (bool, bool) {
+						probes++
+						return probes == 5, probes == 5 || tc.answer && probes == 2
+					},
+					Recover: func(context.Context) (bool, error) { return tc.recovered && probes == 2, nil },
+					Restore: func(ctx context.Context, p host.Process) bool {
+						attempts++
+						if probes != 3 || p.Created != 77 || time.Since(started) != time.Second {
+							t.Error("incorrect recovery timing or identity")
+						}
+						if until, ok := ctx.Deadline(); !ok || time.Until(until) > time.Second {
+							t.Error("unbounded recovery")
+						}
+						return true
+					},
+				}
+				req := Request{Emulator: &q, PackagedLauncher: true, Timeout: time.Minute, Poll: time.Second, ReportPoll: time.Second}
+				_, err := Wait(t.Context(), req, proc, d, Reporting{}, nil, nil, nil)
+				if err != nil || attempts != tc.want || probes != 5 {
+					t.Fatalf("attempts=%d probes=%d err=%v", attempts, probes, err)
+				}
+			})
+		})
+	}
+}
+
+func TestWaitRegistrationRespectsDeadline(t *testing.T) {
+	if !bootRegistrationHint {
+		t.Skip("registration notifications disabled")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		q := host.Process{PID: 42, Created: 100}
+		reg := make(chan bool, 1)
+		reg <- true
+		proc := Processes{
+			Find:    func() (host.Process, bool, error) { return q, true, nil },
+			Stopped: func(host.Process) bool { return false },
+			Closing: func(host.Process) bool { return false },
+		}
+		d := Device{
+			Registration: reg,
+			Probe:        func(context.Context, bool) (bool, bool) { return false, false },
+			Restore:      func(context.Context, host.Process) bool { t.Fatal("not enough time for recovery"); return false },
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+		defer cancel()
+		_, err := Wait(ctx, Request{Emulator: &q, PackagedLauncher: true, Timeout: time.Minute, Poll: time.Second, ReportPoll: time.Second}, proc, d, Reporting{}, nil, nil, nil)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
 }

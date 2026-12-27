@@ -16,16 +16,16 @@ import (
 
 func TestRegistrationUpdates(t *testing.T) {
 	const serial = "emulator-21000"
-	for _, event := range []string{"device", "unauthorized", "malformed", "disconnect", "rejected"} {
+	for _, event := range []string{"device", "authorizing", "unauthorized", "unknown", "initial", "malformed", "duplicate", "disconnect", "rejected"} {
 		t.Run(event, func(t *testing.T) {
 			client, server := net.Pipe()
 			defer server.Close()
 			server.SetDeadline(time.Now().Add(3 * time.Second))
-			done := make(chan struct{})
+			done := make(chan bool, 1)
 			go func() {
 				defer close(done)
 				defer client.Close()
-				trackRegistration(client, serial)
+				done <- trackRegistration(client, serial)
 			}()
 			if got, err := readHexPrefixed(server); err != nil || got != "host:track-devices" {
 				t.Fatalf("request %q, %v", got, err)
@@ -39,6 +39,9 @@ func TestRegistrationUpdates(t *testing.T) {
 			frame := func(s string) { send(fmt.Sprintf("%04x%s", len(s), s)) }
 			if event == "rejected" {
 				send("FAIL")
+			} else if event == "initial" {
+				send("OKAY")
+				frame(serial + "\tdevice\n")
 			} else {
 				send("OKAY0000")
 				frame("emulator-210001\tdevice\n" + serial + "\toffline\n")
@@ -46,6 +49,8 @@ func TestRegistrationUpdates(t *testing.T) {
 				switch event {
 				case "disconnect":
 					server.Close()
+				case "duplicate":
+					frame(serial + "\tdevice\n" + serial + "\toffline\n")
 				case "malformed":
 					send("zzzz")
 				default:
@@ -53,7 +58,10 @@ func TestRegistrationUpdates(t *testing.T) {
 				}
 			}
 			select {
-			case <-done:
+			case seen := <-done:
+				if seen != (event == "device" || event == "authorizing") {
+					t.Errorf("eligible for recovery: %v", seen)
+				}
 			case <-time.After(2 * time.Second):
 				t.Fatal("registration did not wake")
 			}

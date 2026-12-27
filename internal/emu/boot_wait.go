@@ -76,7 +76,18 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 	if input.UseRegistrationHint() {
 		watch, cancel := context.WithCancel(ctx)
 		defer cancel()
-		device.Registration = m.ADB.RegistrationHint(watch, m.Root.Ports().Serial(i))
+		serial := m.Root.Ports().Serial(i)
+		device.Registration = m.ADB.RegistrationHint(watch, serial)
+		device.Restore = func(ctx context.Context, q host.Process) bool {
+			if !unauthorized.since.IsZero() || unauthorized.restarted {
+				return false
+			}
+			if !m.ADB.RestoreBootTransport(ctx, serial, q) {
+				return false
+			}
+			bootTiming(ctx).Event("adb-transport", "registration-sent")
+			return true
+		}
 	}
 	updates := emuboot.Reporting{
 		ClassicReported:   func(p host.Process) bool { return emulatorReportedBoot(m.Root, i, p) },

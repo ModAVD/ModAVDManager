@@ -113,6 +113,16 @@ func fakeAdbServer() int {
 				fmt.Fprintf(conn, "OKAY%04x%s", list.Len(), list.String())
 				return
 			}
+			if id, ok := strings.CutPrefix(msg, "host-serial:"); ok && strings.HasSuffix(id, ":get-state") {
+				serial := strings.TrimSuffix(id, ":get-state")
+				if state := fakeDeviceState(serial); state != "" {
+					fmt.Fprintf(conn, "OKAY%04x%s", len(state), state)
+				} else {
+					msg := "device '" + serial + "' not found"
+					fmt.Fprintf(conn, "FAIL%04x%s", len(msg), msg)
+				}
+				return
+			}
 			if port, ok := strings.CutPrefix(msg, "host:emulator:"); ok {
 				appendState(state, "registered:"+port)
 				appendState(state, "on:"+os.Getenv(fakeAdbPortEnv)+":"+port)
@@ -395,6 +405,46 @@ func TestBootUnauthorizedCommandFallback(t *testing.T) {
 	}
 	if !f.c.BootUnauthorized(t.Context(), serial, 5*time.Second) {
 		t.Fatal("lost authorization error")
+	}
+}
+
+func TestRestoreBootTransport(t *testing.T) {
+	f := newFakeAdb(t)
+	if ok, err := f.c.EnsureServer(t.Context(), 10*time.Second); err != nil || !ok {
+		t.Fatal("fake server", err)
+	}
+	plan := f.c.Root.Ports()
+	serial := plan.Serial(0)
+	q := win.Process{PID: 42, Created: 100}
+	calls := stubQemu(t, q, true)
+	for _, state := range []string{"offline:", "device:"} {
+		f.reset(t, state+serial)
+		if f.c.RestoreBootTransport(t.Context(), serial, q) {
+			t.Fatalf("registered %s", state)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Fatal("checked a listener for an existing device")
+	}
+	f.reset(t)
+	for _, p := range []win.Process{{PID: 42}, {PID: 43, Created: 100}, {PID: 42, Created: 101}} {
+		if f.c.RestoreBootTransport(t.Context(), serial, p) {
+			t.Fatalf("registered replacement %+v", p)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if f.c.RestoreBootTransport(ctx, serial, q) || f.c.RestoreBootTransport(t.Context(), "emulator-1", q) || len(f.registered()) != 0 {
+		t.Fatal("unauthorized registration")
+	}
+	if !f.c.RestoreBootTransport(t.Context(), serial, q) {
+		t.Fatal("missing transport not registered")
+	}
+	if ports := f.registered(); !slices.Equal(ports, []string{"registered:" + strconv.Itoa(plan.Console(0)+1)}) {
+		t.Fatalf("registered ports: %q", ports)
+	}
+	if f.c.GetState(t.Context(), serial, time.Second) != "device" {
+		t.Fatal("guest did not return")
 	}
 }
 
