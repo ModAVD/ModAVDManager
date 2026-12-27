@@ -26,8 +26,8 @@ func noEnv(t *testing.T, s settings) {
 }
 
 // SetManualProxyForTest lets the external test exercise the downloader without reading the user's settings.
-func SetManualProxyForTest(t *testing.T, addr string) {
-	noEnv(t, settings{enabled: true, server: "http=" + addr, override: "<local>"})
+func SetManualProxyForTest(t *testing.T, server string) {
+	noEnv(t, settings{enabled: true, server: server, override: "<local>"})
 }
 
 func TestProxyFor(t *testing.T) {
