@@ -384,6 +384,19 @@ func TestW2RevokeWarning(t *testing.T) {
 	if err := windowrec.WriteNext(m.Root, l.Instance, rec); err != nil {
 		t.Fatal(err)
 	}
+	// A late exit from W1 on the same boot must never clear W2, even
+	// if the two records differ only in their window session.
+	old := rec
+	old.WindowSessionID = macos.DisplayID()
+	if m.currentDisplay(l, old) {
+		t.Fatal("previous window still owns input")
+	}
+	if err := m.clearExitedDisplay(old, l); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := m.readNextDisplay(l.Instance); !ok || got != rec {
+		t.Fatal("late exit removed a replacement holder")
+	}
 	m.revokeNextDisplay(t.Context(), l)
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "display_unavailable") {
 		t.Fatal("missing warning for an unreachable holder")

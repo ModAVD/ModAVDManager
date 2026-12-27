@@ -22,3 +22,21 @@ go test ./internal/emu/window
 ```
 
 macOS Next 授权测试需在启用 cgo 的 Apple Silicon Mac 上运行。老板键与跨引擎窗口生命周期的 Windows 集成测试留在根包 `internal/emu`。
+
+### macOS Next v1 回放
+
+[离线样例与摘要清单](testdata/protocol/v1/)逐字节取自 [Core 的窗口契约](https://github.com/ModAVD/ModAVD/tree/9d77404da6c85aac025ef840b5484664e48a317a/tests/contracts/window/v1)。[回放测试](replay_darwin_test.go)固定清单的 SHA-256，由清单固定样例、原始 proto 和描述符摘要。Manager 只读取 JSON，不生成 gRPC 代码。升级时先从评审过的 Core 提交用 `git show <commit>:tests/contracts/window/v1/<file>` 分别导出两份文件，逐字节比较并复核两个协议摘要和预期，再一起更新这里的链接、测试里的提交和清单摘要。
+
+| 事件 | Manager v1 的预期 |
+| --- | --- |
+| 控制客户端断开 | 已激活的窗口按原授权查询并激活，不重复挂接 |
+| 旧窗口输入或关闭 | 模拟对端返回 `stale_session`，保留当前授权。公开错误为 `launch_failed`，原因是 `stale_session`。根包另测迟到的清理不能删除替换后的窗口记录 |
+| 1,999 / 2,000 毫秒无首帧 | 用假时钟区分等待和一次 `frame_timeout`。窗口侧的计时不撤销当前授权，也不产生控制操作超时 |
+| 客体重新启动 | 即使 QEMU 身份未变，原窗口记录也不能沿用 |
+| v1 回执 | 只在握手阶段接受质询。拒绝回执必须带非空错误。未知状态、字段冲突和非法编码使控制失败 |
+
+```sh
+CGO_ENABLED=1 go test -count=1 ./internal/macos ./internal/emu/window ./internal/emu -run 'TestWindowV1|TestW1|TestW2'
+```
+
+此处覆盖引擎构建 `17204250` 与窗口协议 1 的控制行为。画面、投影、触点和真实首帧计时留给 Core 的原生回放。当前与上一版窗口、Manager 的实机交叉兼容性仍需单独验证。
