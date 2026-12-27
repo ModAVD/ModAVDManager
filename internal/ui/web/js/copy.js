@@ -1432,6 +1432,7 @@ export const T = {
     root: t('安装位置'),
     openRoot: t('打开安装位置'),
     stat: t('发送使用统计'),
+    statNote: t('统计包含运行环境和固定的随机 ID。关闭后会清除本机的统计 ID。'),
     privacy: t('隐私说明'),
     about: (version) => t('ModAVD 管理器 {version}', { version }),
     home: t('GitHub 主页'),

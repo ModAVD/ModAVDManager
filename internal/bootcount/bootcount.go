@@ -2,9 +2,9 @@
 // the Android version, whether the data disk is encrypted, the kind of host system and processor, the GPU's maker and
 // how the boot ended. It decides when the Android 14 and encrypted data disk code can go.
 //
-// Every value is one of a short fixed list. Nothing that names a user, a machine, an instance, a path or a game is
-// read, and error messages are never sent. A user's computer sends each combination of Android version, encryption
-// and outcome at most once a day; what was sent is remembered only on that computer. A send is tried once
+// A random ID groups reports for one OS user within one environment. No account names, machine identifiers,
+// instance names, paths, games or error messages are sent. Each combination of environment, Android version,
+// encryption and outcome is reported at most once per UTC day. A send is tried once
 // and its failure is silent. The user switches it off in the manager's settings.
 //
 // A new field also has to go into the privacy page of the documentation site, in both languages.
@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/buildinfo"
 	"modavd/internal/download"
 	"modavd/internal/errs"
 	"modavd/internal/host"
@@ -108,13 +109,14 @@ func validResult(r string) bool {
 	return false
 }
 
-// Boot is everything that is reported, besides System and Arch.
+// Boot contains the inputs collected by the emulator manager.
 type Boot struct {
-	Version   string // the ModAVD package, X.Y.Z
-	Android   string // "14" or "17"
-	Encrypted bool   // the instance's data disk
-	GPU       string // GPUVendor
-	Result    string // Result
+	Version         string // the ModAVD package, X.Y.Z
+	Android         string // "14" or "17"
+	Encrypted       bool   // the instance's data disk
+	GPU             string // GPUVendor
+	Result          string // Result
+	DevelopmentRoot bool   // non-default port plan; never send port numbers
 }
 
 // GPUVendor is the maker behind a PCI vendor ID.
@@ -154,25 +156,35 @@ func Enabled() bool {
 	return err == nil && json.Unmarshal(b, &s) == nil && s.Enabled != nil && *s.Enabled
 }
 
-var saveMu sync.Mutex
-
 // SetEnabled saves the choice for this user of the computer.
 func SetEnabled(on bool) error {
 	d := dir()
 	if d == "" {
 		return os.ErrNotExist
 	}
-	saveMu.Lock()
-	defer saveMu.Unlock()
-	if err := os.MkdirAll(d, 0o755); err != nil {
+	lock, err := countLock(d)
+	if err != nil {
 		return err
+	}
+	defer lock.Unlock()
+	// If a previous reset failed, never resume with an old ID.
+	if on && !Enabled() {
+		if err := clearIDs(d); err != nil {
+			return err
+		}
 	}
 	b, _ := json.Marshal(settings{Enabled: &on})
 	path := filepath.Join(d, settingsFile)
 	if err := os.WriteFile(path+".tmp", append(b, '\n'), 0o644); err != nil {
 		return err
 	}
-	return os.Rename(path+".tmp", path)
+	if err := os.Rename(path+".tmp", path); err != nil {
+		return err
+	}
+	if !on {
+		return clearIDs(d)
+	}
+	return nil
 }
 
 var (
@@ -219,12 +231,14 @@ func report(b Boot) {
 	if !versionRe.MatchString(b.Version) {
 		b.Version = Unknown
 	}
-	if !claim(b) {
+	env := environment(buildinfo.ReleaseBuild, b.DevelopmentRoot)
+	userID, err := claim(b, env)
+	if err != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
 	defer cancel()
-	_ = send(ctx, b)
+	_ = send(ctx, b, env, userID)
 }
 
 func encryption(on bool) string {
@@ -237,19 +251,31 @@ func encryption(on bool) string {
 // claim takes this day's one report of the combination before it is sent, so that neither a second process nor a
 // failed send repeats it. The markers of other days are removed.
 // The day is a UTC one, as in Sentry's charts: a computer then adds at most one to a combination's count for a day.
-func claim(b Boot) bool {
+func claim(b Boot, env string) (string, error) {
 	d := dir()
 	if d == "" {
-		return false
+		return "", os.ErrNotExist
+	}
+	lock, err := countLock(d)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Unlock()
+	if !Enabled() {
+		return "", os.ErrPermission
 	}
 	base, day := filepath.Join(d, sentDir), now().UTC().Format("2006-01-02")
 	if err := os.MkdirAll(filepath.Join(base, day), 0o755); err != nil {
-		return false
+		return "", err
 	}
 	name := "android" + b.Android + "-encrypted-" + encryption(b.Encrypted) + "-" + b.Result
+	// Preserve the production marker used by older daily builds.
+	if env != production {
+		name = env + "-" + name
+	}
 	f, err := os.OpenFile(filepath.Join(base, day, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return false
+		return "", err
 	}
 	_ = f.Close()
 	if old, err := os.ReadDir(base); err == nil {
@@ -259,13 +285,13 @@ func claim(b Boot) bool {
 			}
 		}
 	}
-	return true
+	return userID(d, env)
 }
 
 // envelope is the report as a Sentry envelope. The event ID is random for every report. Sentry would add the sender's
 // address, and the country and city it looks up from it, even with storing addresses switched off in the project:
 // infer_ip stops the first, and a country of our own (ZZ, unknown) the second.
-func envelope(b Boot) ([]byte, error) {
+func envelope(b Boot, env, userID string) ([]byte, error) {
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
@@ -279,11 +305,12 @@ func envelope(b Boot) ([]byte, error) {
 		"message":     "boot",
 		"fingerprint": []string{"boot"},
 		"release":     "modavd@" + b.Version,
+		"environment": env,
 		"tags": map[string]string{
 			"android": b.Android, "encrypted": encryption(b.Encrypted), "system": system, "arch": arch,
 			"gpu": b.GPU, "result": b.Result,
 		},
-		"user": map[string]any{"geo": map[string]string{"country_code": "ZZ"}},
+		"user": map[string]any{"id": userID, "geo": map[string]string{"country_code": "ZZ"}},
 		"sdk":  map[string]any{"name": "modavd.bootcount", "version": "1", "settings": map[string]string{"infer_ip": "never"}},
 	}
 	var out bytes.Buffer
@@ -296,8 +323,8 @@ func envelope(b Boot) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func send(ctx context.Context, b Boot) error {
-	body, err := envelope(b)
+func send(ctx context.Context, b Boot, env, userID string) error {
+	body, err := envelope(b, env, userID)
 	if err != nil {
 		return err
 	}
