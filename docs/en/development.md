@@ -84,11 +84,22 @@ GOOS=darwin GOARCH=arm64 go vet ./...
 GOOS=linux GOARCH=amd64 go vet ./...
 ```
 
+Use Node 24 in a Git checkout to reproduce the CI groups and VM flags. The first command runs the Windows page tests and the second runs the creation and cancellation tests from the Ubuntu job.
+
+```sh
+node scripts/ci_ui.mjs checks
+node scripts/ci_ui.mjs create-cancel
+```
+
+When adding or moving an entry, stage it in Git and update the [group list](../../scripts/ci_ui.mjs). Both jobs check the tracked files matching `scripts/test_*.mjs` and `tests/ui/test_*.mjs`. Each entry must appear exactly once and each group must have at least one entry.
+
 When modifying scripts under `internal/ui/web/` or of the phone page, `internal/ui/phone/web/`, run the corresponding Node tests locally:
 
 ```sh
 node --experimental-vm-modules --test scripts/test_*.mjs
 ```
+
+The Windows disk compaction checks live in [tests/verify/](../../tests/verify/). See the [compaction contract](../protocols/COMPACT.md) for the real-image and offline test commands.
 
 ### Optional test environment variables
 
@@ -138,6 +149,9 @@ The GTK window on Linux uses Wails as well. The `linux` job of `release.yml` ope
 
 ### Guest checks and helper rebuilds
 
+Both the resolution and regional checks rely on Python assertions. Run them without `-O` or `-OO`. Run `python -B -I -X utf8 scripts/test_guest_isolation.py` to check isolation offline.
+
+- **Display resolution checks** run with `python scripts/test_resolution_guest.py --root <fresh-test-root> --legacy-cli <old-cli> --out <report-path>`. Use a Windows test root with its own SDK copy and no instances. Give it private `portBase`, `adbServerPort` and `scriptAdbServerPort` values in `mas-avd.json` and set `shareDefaultAdbServer` to the boolean `false`.
 - **Regional guest acceptance**: `python scripts/test_regional_guest.py --root <fresh-test-root> --legacy-cli <old-cli> --lock <lock-file>` (requires `portBase: 34100`, `adbServerPort: 34198`, `scriptAdbServerPort: 34199`, `shareDefaultAdbServer: false`).
 - **Keepalive guest check**: Push `scripts/test_app_keepalive_guest.sh` to an Android 14 test instance and run `sh test_app_keepalive_guest.sh /data/local/tmp/modavd-app-keepalive.sh` (~70 s).
 - **Regional helper DEX**: Prebuilt DEX is committed; regular builds need no Java or Android SDK. After editing `internal/guest/regional/Regional.java`, run `python internal/guest/regional/generate.py --r8 <r8-8.3.37.jar> --check`.

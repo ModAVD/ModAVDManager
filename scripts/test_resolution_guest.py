@@ -2,8 +2,9 @@
 
 python scripts/test_resolution_guest.py --root C:/resolution-lab --legacy-cli C:/old/tools/modavd.exe --out C:/evidence/display.json
 
-The root must start without instances, use non-default private ports, and contain a
-complete SDK. The script keeps its instances for inspection and shuts them down.
+The root must start without instances, use non-default private ports, contain a
+complete SDK and set "shareDefaultAdbServer" to false in mas-avd.json.
+The script keeps its instances for inspection and shuts them down.
 Only query forms of wm size/density are used. No guest display overrides are set.
 """
 from __future__ import annotations
@@ -13,6 +14,10 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from measure_trim import port_plan
 
 
 def main() -> None:
@@ -21,11 +26,20 @@ def main() -> None:
     parser.add_argument("--legacy-cli", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if not __debug__:
+        raise SystemExit("Run without -O or -OO so guest checks and assertions are enabled")
     root = args.root.resolve(strict=True)
     meta = json.loads((root / "mas-avd.json").read_text("utf-8"))
-    assert meta.get("portBase") != 20000 and meta.get("portBase"), "use a private port plan"
-    assert meta.get("adbServerPort") not in (None, 20050, 5037)
-    assert meta.get("scriptAdbServerPort") not in (None, 20049, 5037)
+    # A private port alone does not prevent registration with the default server.
+    # Reject unsafe roots before entering the try/finally that calls stop --all.
+    if not isinstance(meta, dict) or meta.get("shareDefaultAdbServer") is not False:
+        raise SystemExit("Set shareDefaultAdbServer to false in the isolated root's mas-avd.json")
+    try:
+        base, _, _ = port_plan(meta, 0)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+    if base > 49000:
+        raise SystemExit("portBase must avoid the Windows dynamic port range (maximum 49000)")
     assert not meta.get("sdkRoot"), "SDK must be copied into this isolated root"
     assert (root / "sdk/emulator/emulator.exe").is_file()
     assert not list((root / "avd").glob("mas_*")), "use a fresh root without instances"

@@ -17,6 +17,7 @@
 | 默认 ADB server（`5037`）登记 | `shareDefaultAdbServer` | Windows/macOS 为 `true`；Linux 为 `false` | 仅当本机已有 `5037` server 在运行时，开机守护每 30 秒把在线实例登记为 `emulator-<控制台端口>`（绝不主动拉起 `5037`）。 |
 | 实例端口基准段 | `portBase` | `20000` | 实例 `i`（`0–9`，不含 `5`）的端口：控制台 `base + 10×i`、ADB `+1`、gRPC `+2`。 |
 
+- **关机后的私有 ADB 服务**。本目录最后一台实例关机后，如果没有实例正在开机或新建，管理器会尝试停止私有 ADB 服务。下次开机会自动启动它。单独退出管理器不会停止服务。脚本专用服务和 `5037` 不受影响。
 - **脚本 server 被外部终止时**：开机守护发现原本在运行的脚本 server 消失后会将其重启并重新登记 `emulator-<控制台端口>`（不会拉起原本未运行的服务）。脚本应自行确保调用 `modavd servers` 并使用 `-s <adb_address>` 指定设备。
 - **多根目录隔离（`portBase`）**：开发或测试根目录可在 `mas-avd.json` 中设置独立的 `portBase`（须为 `1100–49000` 间 `100` 的整数倍且排除 `5500`，同时须配套修改 `adbServerPort` 和 `scriptAdbServerPort`，避开 `20049`/`20050` 及 `20000` 段实例端口）。
   - 修改 `portBase` 前请先关掉该根目录全部实例；不要将设置了 `portBase` 的根目录加入 AUTO-MAS。
@@ -37,8 +38,10 @@
 - **Windows Vulkan 叠加层默认禁用**：启动模拟器时默认关闭 OBS、RTSS、小黑盒、WeGame、Epic Online Services 与 Steam 的 Vulkan 捕获/叠加层，不影响显卡选卡逻辑。
   - 需录制或排查显示问题时，启动前设 `MODAVD_DISABLE_VULKAN_OVERLAYS=0`。
   - 若已手动设置 `ANDROID_EMU_RENDERDOC`、`VK_INSTANCE_LAYERS`、`VK_LOADER_LAYERS_ENABLE`、`VK_LOADER_LAYERS_ALLOW` 或 `VK_LOADER_LAYERS_DISABLE` 中任一变量，管理器不会附加禁用开关。
-- **宿主 logcat 采集**：Windows 两种引擎在普通模式和诊断模式下均由独立 `modavd` 进程写入 `logs\logcat-mas_<i>-<时间>.txt`，随 qemu 退出而结束。每满 `256 MiB` 在换行处切分；普通实例关闭的分段每台留最新 10 份并计入全根目录 `1 GiB` 日志池（诊断模式见[诊断模式](manager.md#诊断模式)）。
+- **宿主 logcat 采集**：Windows 两种引擎在普通模式和诊断模式下均由独立 `modavd` 进程写入 `logs\logcat-mas_<i>-<时间>.txt`，随 qemu 退出而结束。每满 `256 MiB` 在换行处切分；普通实例每台最多保留最近 10 个已关闭的分段，和其他普通历史日志共享安装目录下的 `512 MiB` 额度。超额时从最旧的文件开始清理。正在写入的文件不计入额度，因此 `logs` 文件夹可能更大。详见[诊断模式](manager.md#诊断模式)。
+  - 采集开始后，助手在后台清理旧日志。新引擎会复用本轮开机时已成功设置的日志缓冲区，重新连接或诊断策略改变时会重新设置。
 - **开机守护**：实例开机成功后启动独立守护进程（随 qemu 退出）。客体内部自行重启时，它负责重做开机调优与客体库补丁，绝不拉起新的模拟器。
+- **开机画面**：Windows 新引擎窗口开机就绪后，确认窗口能接收输入且模拟器已解除输入拦截，就会直接显示桌面，跳过收尾动画。未确认时保留原有超时恢复流程。
 - **并发文件锁**：同实例操作按 `<根>\avd\.mas_<i>.{start,boot,stop}.lock` 排队；开机等待前序开机与关机，关机可打断正在开机的实例。
 
 ## 宿主调度和游戏优化
@@ -47,7 +50,7 @@
 
 | 机制 | 平台 | 作用与原理 | 关闭方式 |
 | --- | --- | --- | --- |
-| 进程优先级 | Windows | 将 qemu 设为「高于正常」优先级。 | — |
+| 进程优先级 | Windows | 将 qemu 设为「高于正常」优先级。新引擎在冷启动时确认 qemu 属于本轮启动器后就设置，开机后仍会随其他调度设置一起应用。 | — |
 | L3 绑核 | Windows | 仅在异构 L3 处理器（如 7950X3D、Ryzen AI 300）上启用，选择空闲比例最高且放得下 vCPU 的核组（扣减本机所有 qemu，含其他根目录与 AUTO-MAS）。 | — |
 | 同步小块写加速（`sync_io`） | Windows 经典引擎 | 附加 `-global virtio-blk-pci.ioeventfd=off` 与按核数生成的 ACPI 空闲表 `modavd-cst.aml`（等 I/O 时最多忙等 200 µs）；不改变落盘语义。不可用时退回 `mas-idlepoll.sh`（循环数受限于宿主剩余逻辑核）。 | `sync_io = false` / `MODAVD_SYNC_IO=0` |
 | 游戏下载盘（`download_disk`） | Windows | 将《明日方舟》（官服/B 服，B 服未单独实测）与《明日方舟：终末地》的下载目录挂载到 `/data/local/tmp/modavd-dldisk/<短名>/dl.img`（最大 16 GB 稀疏盘），每 3 秒提交一次，使 `fsync` 密集下载从约 `8–11 MiB/s` 提至约 `73–95 MiB/s`（下载高峰多占约 6 GB，剩余不足 2 GB 不建盘）。强制结束模拟器最多丢失最后 3 秒下载进度。普通目录里没下完的资源会先复制到盘上，下次打开游戏接着下，原件留作后备；复制后剩余不足 2 GB 时继续用普通目录。关闭后，盘里的进度搬回普通目录；普通目录另有新进度时两边都保留。 | `download_disk = false` / `MODAVD_DL_DISK=0` |
@@ -88,9 +91,9 @@
 | `[guest] gfx_watchdog_patch` | 经典 | `true` | `MODAVD_GFX_WD_PATCH` | 仅 x86_64 实例。补丁 `/vendor/lib64/libandroidemu.so`，移除 gfxstream 看门狗线程（省 1–5% 单核）。 |
 | `[guest] ndk_table_patch` | 经典 | `true` | `MODAVD_NDK_TABLE_PATCH` | 仅 x86_64 实例。将 ARM 二级翻译表从 128 MiB 缩到 32 MiB。跳往未对齐地址的代码可能崩溃，异常时设 `false`。 |
 | `[guest] bake_lib_patches` | 经典 | `true` | `MODAVD_BAKE_LIB_PATCHES` | 仅带执行桥的 x86_64 实例。将客体库补丁固化进实例系统覆盖层，跳过挂载与 zygote 重启（开机快约 3 秒）。 |
-| `[guest] next_kernelsu` | 新 | Windows 默认开启；Linux 需显式启用 | — | Windows Next Google Play 实例设为 `"off"` 使用原版启动镜像。Linux 可选功能要求显式设为 `"on"`。启用后客体 `adb shell` 获得 root，默认不给应用授权。 |
+| `[guest] next_kernelsu` | 新 | 自动 | — | Windows Next Play 默认开启。Linux Next Play 可为 Digitalis 自动加载 KernelSU，机型、自定义名称和符号别名仍需显式设为 `"on"`。启用后客体 `adb shell` 获得 root，默认不给应用授权。设为 `"off"` 可使用原版启动镜像并关闭 Digitalis。 |
 | `[guest] next_linker_alias` | 新 | 关 | — | 仅用于 Linux Next 的 API 37 x86_64 Google Play 实例。设置 `next_linker_alias = true` 和 `next_kernelsu = "on"` 后，冷启动时为该实例挂载带兼容符号别名的 `linker64` 副本。KernelSU 会让客体 ADB shell 获得 root 权限。 |
-| `[guest] next_translator` | 新 | Windows 是 Digitalis，Linux 是 Google | — | 新引擎 Google Play 实例的 ARM64 转译层，写 `"google"` 或 `"digitalis"` 固定，冷启动后生效，也能在实例设置里或用 `modavd set <编号> --next-translator` 改。Windows 自动模式只使用与整包清单匹配的 Digitalis。清单不可用、缺少组件记录或摘要不同会退回 Google 并说明原因，不记为组件运行失败。显式选择 `"digitalis"` 才能使用通过逐项校验的自定义组件，版本显示为 `custom`，启动时会警告。Windows 上更新组件后，首次冷启动沿用实例中核对通过的旧版，安装成功后下次冷启动换新版。组件不对、没挂上、上次没开完机或开机后没核对到，都改用 Google 照常开机并给出原因；没挂上、没开完机、没核对到的那份组件不再自动重试，换了新组件或重新设置一次才再试。写死 `"digitalis"` 时用不了会报错。装了执行桥的实例继续用执行桥。使用 Google 转译时保留原版转译库。`modavd info <编号> --json` 的 `translator` 是上次冷启动实际用的转译层 |
+| `[guest] next_translator` | 新 | Windows 和 Linux 优先用 Digitalis | — | 新引擎 Google Play 实例的 ARM64 转译层，写 `"google"` 或 `"digitalis"` 固定，冷启动后生效，也能在实例设置里或用 `modavd set <编号> --next-translator` 改。[Linux 自动模式](linux.md#digitalis) 在组件不可用时改用 Google，下次冷启动重新检查。Windows 自动模式只使用与整包清单匹配的 Digitalis。清单不可用、缺少组件记录或摘要不同会退回 Google 并说明原因，不记为组件运行失败。显式选择 `"digitalis"` 才能使用通过逐项校验的自定义组件，版本显示为 `custom`，启动时会警告。Windows 上更新组件后，首次冷启动沿用实例中核对通过的旧版，安装成功后下次冷启动换新版。组件不对、没挂上、上次没开完机或开机后没核对到，都改用 Google 照常开机并给出原因；没挂上、没开完机、没核对到的那份组件不再自动重试，换了新组件或重新设置一次才再试。写死 `"digitalis"` 时用不了会报错。装了执行桥的实例继续用执行桥。使用 Google 转译时保留原版转译库。Windows 上 `modavd info <编号> --json` 的 `translator` 是上次冷启动实际用的转译层 |
 | `[guest] next_balloon` | 新 | `"on"` | — | 仅 Windows，需 KernelSU 及支持空闲页上报的 QEMU。空闲时回收未用内存；设 `"off"` 单独关闭气球设备。 |
 | `[guest] next_app_root` | 新 | `false` | — | 仅 Windows，需 KernelSU。是否允许向应用授予 root，对应 `modavd app-root`。 |
 | `[guest] next_minitouch` | 新 | 开 | — | Windows 新引擎的 Google Play 实例允许 `adb shell` 写入主屏触控设备（`virtio_input_multi_touch_1`），使 MAA / MaaFramework 的 `minitouch` 触控正常工作（ModAVD/ModAVD#333）。需要 KernelSU；通过专用 SELinux 类型（`modavd_touch_device`）仅放开主屏触控节点，SELinux 保持 Enforcing，普通应用、键盘、电源键及非主屏虚拟触控设备不受影响。在 `[guest]` 下写 `next_minitouch = "off"` 可恢复原版策略，KernelSU 照常运行；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。 |
@@ -148,4 +151,4 @@ captive_portal_https_url = "https://probe.example.com/generate_204"
 | `MODAVD_UI_WINDOW` | Windows 设 `edge` 可强制跳过 Wails 并使用 Edge 应用窗口。 |
 | `MODAVD_DISABLE_VULKAN_OVERLAYS` | Windows 设 `0` 可保留 OBS/RTSS/Steam 等 Vulkan 叠加层。 |
 | `MODAVD_PREVIEW_ENGINES` | 预留机制：开启标为 `PreviewOnly` 的预览引擎入口（当前无引擎处于该状态）。 |
-| `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` | 供组件下载、更新及按应用代理 `auto` 模式读取。 |
+| `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` | 组件下载和自动选择[更新代理](maintenance.md#更新代理)时读取 `HTTPS_PROXY`、`HTTP_PROXY` 和 `NO_PROXY`。手动指定的更新代理优先。按应用代理的 `auto` 模式先查 `ALL_PROXY`，再查 `HTTPS_PROXY` 和 `HTTP_PROXY`。 |

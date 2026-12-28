@@ -84,11 +84,22 @@ GOOS=darwin GOARCH=arm64 go vet ./...
 GOOS=linux GOARCH=amd64 go vet ./...
 ```
 
+在 Git 工作区里，用 Node 24 复现 CI 的分组和 VM 参数。第一条命令运行 Windows 的页面测试，第二条运行 Ubuntu 的新建与取消测试。
+
+```sh
+node scripts/ci_ui.mjs checks
+node scripts/ci_ui.mjs create-cancel
+```
+
+新增或移动入口时，先把文件加入 Git，再同步更新 [分组清单](../../scripts/ci_ui.mjs)。两个作业都会核对 Git 跟踪的 `scripts/test_*.mjs` 和 `tests/ui/test_*.mjs`。每个入口必须恰好出现一次，分组不能为空。
+
 修改 `internal/ui/web/` 或手机页面 `internal/ui/phone/web/` 的脚本后，请在本地运行对应的 Node 测试：
 
 ```sh
 node --experimental-vm-modules --test scripts/test_*.mjs
 ```
+
+Windows 上的磁盘整理验证入口在 [tests/verify/](../../tests/verify/)。[磁盘整理契约](../protocols/COMPACT.md)列出了真实镜像验证和离线测试的命令。
 
 ### 可选测试环境变量
 
@@ -138,6 +149,9 @@ Linux 的 GTK 窗口也使用 Wails，`release.yml` 的 `linux` 作业会在 Xvf
 
 ### 客体验收与助手重建
 
+分辨率和区域设置验收都依赖 Python 断言，运行时请勿使用 `-O` 或 `-OO`。可离线运行 `python -B -I -X utf8 scripts/test_guest_isolation.py` 检查隔离条件。
+
+- **分辨率客体验收**用 `python scripts/test_resolution_guest.py --root <独立测试根> --legacy-cli <旧版 CLI> --out <报告路径>`。使用没有实例、含独立 SDK 副本的 Windows 测试根。在 `mas-avd.json` 里设置独立的 `portBase`、`adbServerPort` 和 `scriptAdbServerPort`，并将 `shareDefaultAdbServer` 设为布尔值 `false`。
 - **区域设置客体验收**：`python scripts/test_regional_guest.py --root <独立测试根> --legacy-cli <旧版 CLI> --lock <锁文件>`（须配置独立 `portBase: 34100`、`adbServerPort: 34198`、`scriptAdbServerPort: 34199`、`shareDefaultAdbServer: false`）。
 - **应用保活客体验收**：将 `scripts/test_app_keepalive_guest.sh` 推至 Android 14 测试实例，运行 `sh test_app_keepalive_guest.sh /data/local/tmp/modavd-app-keepalive.sh`（约 70 秒）。
 - **区域助手 DEX**：源码附带编译好的 DEX，普通构建无需 Java/Android SDK；修改 `internal/guest/regional/Regional.java` 后运行 `python internal/guest/regional/generate.py --r8 <r8-8.3.37.jar> --check`。

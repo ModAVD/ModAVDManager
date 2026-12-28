@@ -13,6 +13,7 @@ import (
 	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/host"
+	"modavd/internal/root"
 )
 
 type setupMarker = emuboot.SetupMarker
@@ -189,6 +190,7 @@ func (m *Manager) countBoot(i int, res *StartResult, err error) {
 		}
 		b, ok := emuboot.CountOf(in.Engine, m.Root.InstanceMeta(i), result)
 		b.Version, b.GPU = m.Root.ReportVersionText(), bootcount.GPUVendor(precheck.CachedGPUVendorID())
+		b.DevelopmentRoot = m.Root.Ports().Base != root.DefaultPortBase
 		return b, ok
 	})
 }

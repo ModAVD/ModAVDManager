@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -101,7 +102,14 @@ func TestMain(m *testing.M) {
 		args := strings.Join(os.Args[3:], " ")
 		switch {
 		case args == "start-server":
-			listenUntil(dir, port, "done")
+			listenUntil(dir, port, "stop-adb-"+strconv.Itoa(port))
+		case args == "kill-server":
+			if port != r.AdbServerPort() {
+				os.Exit(2)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "stop-adb-"+strconv.Itoa(port)), nil, 0600); err != nil {
+				panic(err)
+			}
 		case strings.HasSuffix(args, "get-state"):
 			fmt.Println("device")
 		case strings.Contains(args, "getprop sys.boot_completed"):
@@ -113,28 +121,34 @@ func TestMain(m *testing.M) {
 					fmt.Println("6ed16d5f-1444-40ad-a42e-b0f2b84420ad")
 				}
 			}
+		case strings.Contains(args, "settings --user 0 put secure modavd_refresh_rate_backup null:null,144.0:144.0,null:null && "):
+			const pending = "null:null,144.0:144.0,null:null"
+			if err := os.WriteFile(filepath.Join(dir, "refresh-backup"), []byte(pending), 0600); err != nil {
+				panic(err)
+			}
+			fmt.Println(pending + "\n144.0\n144.0")
+		case strings.Contains(args, "settings --user 0 delete secure modavd_refresh_rate_backup >/dev/null && "):
+			if err := os.Remove(filepath.Join(dir, "refresh-backup")); err != nil {
+				panic(err)
+			}
+			fmt.Println("null")
 		case strings.HasSuffix(args, "settings --user 0 get secure modavd_refresh_rate_backup"):
 			if err := os.WriteFile(filepath.Join(dir, "refresh"), nil, 0600); err != nil {
 				panic(err)
 			}
-			if _, err := os.Stat(filepath.Join(dir, "refresh-backup")); err == nil {
-				fmt.Println("null:null")
+			if record, err := os.ReadFile(filepath.Join(dir, "refresh-backup")); err == nil {
+				fmt.Println(string(record))
 			} else {
 				fmt.Println("null")
 			}
 		case strings.HasSuffix(args, "settings --user 0 get system min_refresh_rate"):
-			if _, err := os.Stat(filepath.Join(dir, "refresh-restored")); err == nil {
+			if strings.Contains(args, "settings --user 0 delete system peak_refresh_rate && settings --user 0 delete system min_refresh_rate") {
+				if err := os.WriteFile(filepath.Join(dir, "refresh-restored"), nil, 0600); err != nil {
+					panic(err)
+				}
 				fmt.Println("null\nnull")
 			} else {
 				fmt.Println("144.0\n144.0")
-			}
-		case strings.HasSuffix(args, "settings --user 0 delete system peak_refresh_rate && settings --user 0 delete system min_refresh_rate"):
-			if err := os.WriteFile(filepath.Join(dir, "refresh-restored"), nil, 0600); err != nil {
-				panic(err)
-			}
-		case strings.HasSuffix(args, "settings --user 0 delete secure modavd_refresh_rate_backup"):
-			if err := os.Remove(filepath.Join(dir, "refresh-backup")); err != nil {
-				panic(err)
 			}
 		case strings.HasSuffix(args, "shell sync"):
 			os.WriteFile(filepath.Join(dir, "synced"), nil, 0600)
@@ -190,7 +204,8 @@ func TestLinuxNextLifecycle(t *testing.T) {
 	base := 0
 	for n := 0; n < 100; n++ {
 		b := 22000 + ((os.Getpid()+n)%100)*100
-		if busy, err := host.BusyPorts([]int{b, b + 1, b + 2, b + 49, b + 50}); err == nil && len(busy) == 0 {
+		ports := slices.Collect(maps.Keys(root.PortPlan{Base: b}.InstancePorts()))
+		if busy, err := host.BusyPorts(append(ports, b+49, b+50)); err == nil && len(busy) == 0 {
 			base = b
 			break
 		}
@@ -351,6 +366,11 @@ func TestLinuxNextLifecycle(t *testing.T) {
 	if adb.QemuBelongsToNext(r, q, 0) {
 		t.Fatal("used launcher's lock in place of a missing child registration")
 	}
+	pid := adb.New(r, nil).ServerPID()
+	stop := run(true, "stop", "0")
+	if stop["method"] != "already_offline" || !q.Alive() || pid == 0 || adb.New(r, nil).ServerPID() != pid {
+		t.Fatalf("lost a running guest's private server with missing registration: %+v", stop)
+	}
 	write(record, data)
 	// Leave the running guest alone when picking up a pending FPS change.
 	if err := os.Remove(filepath.Join(dir, "refresh")); err != nil {
@@ -376,7 +396,7 @@ func TestLinuxNextLifecycle(t *testing.T) {
 	}
 	write(store.Path(0), marker)
 	write(filepath.Join(r.AvdHome(), "mas_0.avd", "hardware-qemu.ini"), []byte("hw.lcd.vsync = 60\n"))
-	write(filepath.Join(dir, "refresh-backup"), nil)
+	write(filepath.Join(dir, "refresh-backup"), []byte("null:null,144.0:144.0"))
 	if start := run(true, "start", "0", "--headless"); start["launched"] != false {
 		t.Fatalf("resuming setup relaunched QEMU: %+v", start)
 	}
@@ -429,10 +449,29 @@ func TestLinuxNextLifecycle(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "refresh")); !os.IsNotExist(err) {
 		t.Fatalf("adoption synchronized the pending refresh target, stat: %v", err)
 	}
+	privateServer := func() host.Process {
+		t.Helper()
+		pid, up, err := host.ListenerPID(r.AdbServerPort())
+		p, found := host.FindProcess(pid)
+		if err != nil || !up || !found || p.Name != "adb" {
+			t.Fatalf("private adb listener before stop: pid=%d up=%v found=%v err=%v", pid, up, found, err)
+		}
+		return p
+	}
+	checkStopped := func(p host.Process) {
+		t.Helper()
+		// The fake server times out on its own after one minute.
+		exited := p.Wait(3 * time.Second)
+		if pid, up, err := host.ListenerPID(r.AdbServerPort()); err != nil || up || !exited {
+			t.Fatalf("private adb after stop: pid %d exited=%v, listener=%d up=%v err=%v", p.PID, exited, pid, up, err)
+		}
+	}
 	run(false, "delete", "0", "--yes")
+	first := privateServer()
 	if stop := run(true, "stop", "0"); stop["method"] != "graceful" || stop["synced"] != true || stop["pid"] != float64(q.PID) {
 		t.Fatalf("stop: %+v", stop)
 	}
+	checkStopped(first)
 	if _, found := host.FindProcess(uint32(windowPID)); found {
 		t.Fatal("instance stop left the window running")
 	}
@@ -443,7 +482,9 @@ func TestLinuxNextLifecycle(t *testing.T) {
 	if boot["window"] != true || boot["window_pid"] == boot["pid"] || boot["window_pid"] == windowPID {
 		t.Fatalf("wrong window after cold boot: %+v", boot)
 	}
+	second := privateServer()
 	run(true, "stop", "0")
+	checkStopped(second)
 	// Only a fixture lock remains, with no visible QEMU. Never infer that
 	// the disk is safe to remove from an empty process snapshot alone.
 	lock := filepath.Join(r.AvdHome(), root.AvdName(0)+".avd", "hardware-qemu.ini.lock")

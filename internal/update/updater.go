@@ -76,10 +76,11 @@ func (p Progress) Fields() logx.Fields {
 
 // Updater updates one root.
 type Updater struct {
-	Root *root.Root
-	Log  *logx.Logger
-	Opt  Options
-	l    layout
+	Root            *root.Root
+	Log             *logx.Logger
+	Opt             Options
+	l               layout
+	networkSettings *Settings
 
 	// test hooks
 	githubAPI, mirrorAPI string
@@ -122,6 +123,9 @@ func (u *Updater) step(stage, msg string) {
 
 // settings are the saved settings with this run's Source and CDK on top.
 func (u *Updater) settings() Settings {
+	if u.networkSettings != nil {
+		return *u.networkSettings
+	}
 	s := LoadSettings()
 	if u.Opt.Source != "" {
 		s.Source = u.Opt.Source
@@ -248,6 +252,11 @@ func (u *Updater) Status() *Status { return u.status() }
 func (u *Updater) Check(ctx context.Context) (*Status, error) {
 	st := u.status()
 	if err := unsupportedUpdatePlatform(); err != nil {
+		st.CheckError = errs.As(err).Message
+		return st, err
+	}
+	u, err := u.forNetwork()
+	if err != nil {
 		st.CheckError = errs.As(err).Message
 		return st, err
 	}
@@ -459,6 +468,10 @@ func (u *Updater) prepare(ctx context.Context, st *Status) error {
 	if phaseOf(u.l.readState()) == phaseSwapping {
 		return errs.New(errs.Busy, "上一次换上还没收尾，请稍后再试")
 	}
+	u, err := u.forNetwork()
+	if err != nil {
+		return err
+	}
 	r, err := u.pick(ctx, st)
 	if err != nil {
 		return err
@@ -600,6 +613,11 @@ func (u *Updater) releaseChecks(ctx context.Context, r *release) error {
 	}
 	if err := u.minUpdaterCheck(r); err != nil {
 		return err
+	}
+	if r.source == SourceGitHub && u.networkSettings != nil {
+		if err := r.setGitHubRoutes(u.networkSettings.githubMirror); err != nil {
+			return err
+		}
 	}
 	if r.nextOnly {
 		extra, err := u.checkKnownClassicSource(ctx, retainedCore)
@@ -784,6 +802,9 @@ func (u *Updater) stage(ctx context.Context, r *release, st *Status) (err error)
 		case err == nil:
 			mode = "range"
 		case errors.As(err, &ru):
+			if len(r.githubRoutes) > 0 {
+				break // A full download can still succeed without a user-visible warning.
+			}
 			note := rangeNotice(err)
 			u.Log.Infof("%s", note)
 			if !ru.normal {

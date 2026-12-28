@@ -43,13 +43,13 @@ func TestStockProfileOptIn(t *testing.T) {
 				}
 			}
 			// The shared settings resolver also returns "on" for auto. Only
-			// a valid per-instance choice is consent to load the extra files.
+			// an explicit choice enables the device overrides.
 			settings, _ := instsettings.Load(in.Dir, func(string) string { return "" })
 			if got := stockKernelSUOptIn(in, settings); got != tc.optIn {
 				t.Fatalf("opt-in = %t, want %t", got, tc.optIn)
 			}
-			if got := SelectStockModules(in, settings); got != (StockModules{Profile: tc.launch}) || got.Any() != tc.launch {
-				t.Fatalf("modules = %+v, want profile only = %t", got, tc.launch)
+			if got := SelectStockModules(in, settings); got.Profile != tc.launch || got.Linker {
+				t.Fatalf("modules = %+v, want profile = %t", got, tc.launch)
 			}
 			in.Config.Set("modavd.gl_renderer", "Custom GPU")
 			if SelectStockModules(in, settings).Profile != tc.optIn {
@@ -86,49 +86,10 @@ func TestStockLinkerOptIn(t *testing.T) {
 				t.Fatal(err)
 			}
 			s, _ := instsettings.Load(in.Dir, func(string) string { return "" })
-			if got := SelectStockModules(in, s); got != (StockModules{Linker: tc.want}) || got.Any() != tc.want {
-				t.Fatalf("modules = %+v, want linker only = %v", got, tc.want)
+			if got := SelectStockModules(in, s); got.Linker != tc.want || got.Profile {
+				t.Fatalf("modules = %+v, want linker = %v", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestDigitalisOptIn(t *testing.T) {
-	const play = "system-images/android-37.0/google_apis_playstore/x86_64/"
-	const selectDigitalis = "next_translator = \"digitalis\"\n"
-	const enable = "next_kernelsu = \"on\"\n"
-	for _, tc := range []struct {
-		name, image, config string
-		want                bool
-	}{
-		{"default", play, "", false},
-		{"no root", play, selectDigitalis, false},
-		{"automatic", play, selectDigitalis + "next_kernelsu = \"auto\"", false},
-		{"off", play, selectDigitalis + "next_kernelsu = \"off\"", false},
-		{"no translator", play, enable, false},
-		{"invalid", play, enable + "next_translator = \"unknown\"", false},
-		{"malformed", play, enable + selectDigitalis + "[broken", false},
-		{"google", play, enable + "next_translator = \"google\"", false},
-		{"auto", play, enable + "next_translator = \"auto\"", false},
-		{"non Play", "system-images/android-37.0/google_apis/x86_64/", enable + selectDigitalis, false},
-		{"other API", "system-images/android-36/google_apis_playstore/x86_64/", enable + selectDigitalis, false},
-		{"enabled", play, enable + selectDigitalis, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			instance := &avd.Instance{Dir: t.TempDir(), Engine: engine.Next, Config: avd.NewIni()}
-			instance.Config.Set("image.sysdir.1", tc.image)
-			if err := os.WriteFile(instsettings.Path(instance.Dir), []byte("[guest]\n"+tc.config), 0600); err != nil {
-				t.Fatal(err)
-			}
-			settings, _ := instsettings.Load(instance.Dir, func(string) string { return "" })
-			if got := SelectStockModules(instance, settings); got != (StockModules{Digitalis: tc.want}) || got.Any() != tc.want {
-				t.Fatalf("modules = %+v, want Digitalis only = %v", got, tc.want)
-			}
-		})
-	}
-	if !strings.Contains(string(instsettings.Template(engine.Next)), "next_translator") ||
-		strings.Contains(string(instsettings.Template(engine.Classic)), "next_translator") {
-		t.Fatal("wrong translator template")
 	}
 }
 
@@ -143,15 +104,15 @@ func TestStockModulesTogether(t *testing.T) {
 		}
 		settings, _ := instsettings.Load(in.Dir, func(string) string { return "" })
 		enabled := kernel == "on"
-		want := StockModules{Profile: enabled, Digitalis: enabled, Linker: enabled}
-		if got := SelectStockModules(in, settings); got != want || got.Any() != enabled {
+		want := StockModules{Profile: enabled, Digitalis: kernel != "off", Linker: enabled}
+		if got := SelectStockModules(in, settings); got != want || got.Any() != want.Any() {
 			t.Errorf("next_kernelsu=%q: got %+v, want %+v", kernel, got, want)
 		}
 	}
 }
 
 func TestStockProfileRestartPortHandoff(t *testing.T) {
-	for _, reason := range []string{"linux-device-profile", "linux-digitalis", "linux-linker-alias"} {
+	for _, reason := range []string{"linux-device-profile", "linux-digitalis", "linux-digitalis-fallback", "linux-linker-alias"} {
 		if !IsStockRestart(reason) {
 			t.Fatalf("missing port handoff for %q", reason)
 		}

@@ -111,7 +111,7 @@ func (s *NextSession) command(ctx context.Context, port int, args ...string) (st
 		return "", nextIdentityError()
 	}
 	arg := append([]string{"-P", strconv.Itoa(port), "-s", serial}, args...)
-	result := s.client.execAdb(ctx, true, nil, 10*time.Second, 10*time.Second, args, arg)
+	result := s.client.execAdb(ctx, true, nil, time.Now().Add(10*time.Second), 10*time.Second, args, arg)
 	if !result.OK() {
 		return "", nextIdentityError()
 	}

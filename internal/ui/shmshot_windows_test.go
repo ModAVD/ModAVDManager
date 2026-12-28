@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/root"
 )
 
 func TestScreenshotSharedMemory(t *testing.T) {
@@ -421,4 +423,74 @@ func TestRawScreenshotCopiedUnchangedReturnsBorrowedBuffer(t *testing.T) {
 		t.Fatalf("post-copy 204: code=%d bytes=%d calls=%d returned=%v", rec.Code, rec.Body.Len(), calls, token != nil && token == returned)
 	}
 	runtime.KeepAlive(token)
+}
+
+func TestFallbackRotationPerCapture(t *testing.T) {
+	h := newHarness(t, nil)
+	r := h.s.root
+	if _, err := avd.Create(r, 3, avd.CreateOptions{MemoryMB: 3072, CPU: 4, DataPartitionGB: 64, FPS: 60, Orientation: avd.OrientationPortrait}); err != nil {
+		t.Fatal(err)
+	}
+	h.s.readDisplayRotation = nil
+	wide := sharedFrame{width: 2, height: 1, stride: 8, number: 1}
+	tall := sharedFrame{width: 1, height: 2, stride: 4, number: 2, pixels: make([]byte, 8)}
+	e := &shotEntry{}
+	h.s.frame = func(_, _ string, _ uint32, probe func(sharedFrame) bool) (sharedFrame, error) {
+		if probe == nil || probe(wide) {
+			t.Fatal("expected a pixel copy")
+		}
+		// The copy reports new dimensions. Only the setting is shared with
+		// the probe, and the next capture must pick up a new setting.
+		if err := avd.SaveUserOrientation(r, 3, avd.OrientationLandscape); err != nil {
+			t.Fatal(err)
+		}
+		return tall, nil
+	}
+	for k, want := range []struct{ probe, copy displayRotation }{{rotation270, rotation0}, {rotation0, rotation90}} {
+		var probed string
+		_, angle, id, err := h.s.readSharedFrame(3, e, mxFmtBGRA, func(id string) bool {
+			if probed == "" {
+				probed = id
+			}
+			return false
+		})
+		if err != nil || angle != want.copy || id != tall.id(want.copy) || probed != wide.id(want.probe) {
+			t.Fatalf("capture %d: probe=%q angle=%v id=%q err=%v", k, probed, angle, id, err)
+		}
+	}
+}
+
+// The watcher has not published a display rotation yet. Include serial lookup
+// and the metadata probe, but no DLL, pixel copy or compression.
+func BenchmarkPendingOrientation(b *testing.B) {
+	for _, n := range []int{1, 5, 9} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			r, err := root.New(b.TempDir())
+			if err != nil {
+				b.Fatal(err)
+			}
+			for _, i := range []int{0, 1, 2, 3, 4, 6, 7, 8, 9}[:n] {
+				if _, err := avd.Create(r, i, avd.CreateOptions{MemoryMB: 3072, CPU: 4, DataPartitionGB: 64, FPS: 60, Orientation: avd.OrientationPortrait}); err != nil {
+					b.Fatal(err)
+				}
+			}
+			s := &server{ctx: b.Context(), root: r, mgr: managerBackend{emu.New(r, nil)}}
+			frame := sharedFrame{number: 1, width: 1920, height: 1080, stride: 7680}
+			s.frame = func(_, _ string, _ uint32, probe func(sharedFrame) bool) (sharedFrame, error) {
+				if !probe(frame) {
+					b.Fatal("unexpected pixel copy")
+				}
+				return frame, nil
+			}
+			id := frame.id(rotation270)
+			e := &shotEntry{}
+			b.ReportAllocs()
+			for b.Loop() {
+				_, angle, got, err := s.readSharedFrame(0, e, mxFmtBGRA, func(got string) bool { return got == id })
+				if err != nil || got != id || angle != rotation270 {
+					b.Fatalf("rotation %v, id %q: %v", angle, got, err)
+				}
+			}
+		})
+	}
 }

@@ -4,6 +4,8 @@
 
 The manager version **M** and the ModAVD package version **B** count separately, and a manager release does not update an installed package. The version in `internal/buildinfo/buildinfo.go` is only used by development builds; do not change it for a release.
 
+Component builds stamp the version in a temporary source copy. Tag pushes and manual release retries also set `ReleaseBuild` to `true` so usage reports can distinguish release builds from development builds. PR previews and local source builds keep `false`.
+
 ## Release
 
 1. Merge the code into the organization's `main`.

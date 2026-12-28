@@ -63,7 +63,7 @@ during a long compact.
 Run the repeatable checks with an existing SDK and the pinned local Go toolchain:
 
 ```powershell
-pwsh -NoProfile -File scripts/verify_compact.ps1 -SdkRoot C:\ModAVD\sdk -TestRoot C:\compact-check -Go C:\Go\bin\go.exe
+pwsh -NoProfile -File tests/verify/verify_compact.ps1 -SdkRoot C:\ModAVD\sdk -TestRoot C:\compact-check -Go C:\Go\bin\go.exe
 ```
 
 Run the command from the repository root. Replace the sample paths with the
@@ -104,5 +104,5 @@ Run the verifier's Python tests offline from the repository root without Go or
 an SDK.
 
 ```powershell
-python -B -I -X utf8 scripts/test_verify_compact_process.py
+python -B -I -X utf8 tests/verify/test_verify_compact_process.py
 ```

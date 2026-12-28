@@ -147,9 +147,9 @@ export function entries(cls, go) {
   const el = h('div', { class: cls });
   const rows = new Map();
   const make = () => {
-    const r = { icon: h('span', { class: 'entry-ic' }), name: h('span', { text: '' }), note: h('small', { hidden: true }), value: h('span', { class: 'line-value' }) };
+    const r = { since: -Infinity, icon: h('span', { class: 'entry-ic' }), name: h('span', { text: '' }), note: h('small', { hidden: true }), value: h('span', { class: 'line-value' }) };
     r.el = btn(cls === 'quick' ? '' : 'line is-entry', cls === 'quick' ? [r.icon, r.name] : [r.icon, h('span', { class: 'line-name' }, r.name, r.note), r.value, icon('right')], () => {
-      if (r.el.getAttribute('aria-disabled') === 'true') return;
+      if (r.el.getAttribute('aria-disabled') === 'true' || performance.now() - r.since < SETTLE_MS) return;
       const { page, items, run } = r.x;
       if (page) go(page);
       else if (!items) run();
@@ -160,6 +160,7 @@ export function entries(cls, go) {
   };
   const fill = (r, x) => {
     if (r.x?.icon !== x.icon) r.icon.replaceChildren(icon(x.icon));
+    if (r.x && r.x.label !== x.label) r.since = performance.now(); // it does something else now
     r.x = x;
     const only = x.items?.length === 1 && cls !== 'quick' ? x.items[0] : null; // it stands for the row
     const off = x.disabled || !!only?.disabled;

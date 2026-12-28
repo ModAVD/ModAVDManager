@@ -122,7 +122,7 @@ func Apply(p host.Process, cores int, settings instsettings.Settings, others fun
 // its command line, else cores (a classic qemu's vCPU count is in the AVD config, not on a modavd or AUTO-MAS command
 // line; the new engine's launcher writes it on qemu's).
 func OtherProcesses(r *root.Root, self host.Process, cores int, isQemuName func(string) bool, cmdlineMatches func([]string, string, int) bool) []OtherQemu {
-	procs, err := host.ListProcesses()
+	procs, err := host.ListProcessesMatching(isQemuName)
 	if err != nil {
 		return nil
 	}
@@ -134,7 +134,7 @@ func OtherProcesses(r *root.Root, self host.Process, cores int, isQemuName func(
 	}
 	var out []OtherQemu
 	for _, q := range procs {
-		if q.PID == self.PID || !isQemuName(q.Name) {
+		if q.PID == self.PID {
 			continue
 		}
 		o := OtherQemu{Cores: cores}

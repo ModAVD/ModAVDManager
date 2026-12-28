@@ -73,9 +73,14 @@ export function quickRows(inst) {
   ].filter(Boolean);
 }
 
-// The window of an instance that runs, on and off without a restart. Android 14 draws its window in the emulator itself.
+// With or without the emulator's window, one button for both: 后台开机 while the instance is off (grey until it has started),
+// then its window on and off without a restart. Android 14 draws its window in the emulator itself: nothing to switch there.
 function windowRow(inst) {
-  if (!S.list?.arrange_windows_supported || inst.engine !== 'next' || inst.status !== 'online') return null;
+  if (inst.status !== 'online') {
+    const start = powerRow(inst);
+    return { key: 'window', icon: 'monitorOff', label: T.act.bare, disabled: start.force || start.disabled, title: start.force ? T.menu.taken : start.title, run: start.run };
+  }
+  if (!S.list?.arrange_windows_supported || inst.engine !== 'next') return null;
   const bare = inst.window === false;
   const { v, taken } = stateOf(inst);
   const busy = taken || v.key !== 'online'; // also while something else than this page shuts it down
@@ -144,9 +149,10 @@ function lookOf(inst, v) {
 // what 打开 of one of its apps does now, and why not: the same as on the card (cardlook.js)
 export const appsNow = (inst) => { const v = viewState(inst); return appsLook(inst, v, lookOf(inst, v)) || { act: '', why: '' }; };
 
-// ---- the two buttons at the end
+// ---- 后台开机 and 强制关机
 
-// The left one: 后台开机 while the instance is off, 强制关机 while it is not.
+// What there is to do now: 强制关机 (force; at the end of the page) while the instance is on or on its way, 后台开机 (windowRow)
+// while it is off.
 export function powerRow(inst) {
   const { v, held, running } = stateOf(inst);
   // Export and copy take the start, stop and bridge locks even though the instance stays off.

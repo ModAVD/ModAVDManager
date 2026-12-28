@@ -74,10 +74,21 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		Recover:    func(ctx context.Context) (bool, error) { return m.recoverUnauthorized(ctx, i, &unauthorized) },
 		Unusable:   func(booted time.Time) error { return m.adbUnusableAfterBoot(i, booted) },
 	}
+	var transportSummary func() string
+	recordTransport := func() {
+		if transportSummary != nil {
+			bootTiming(ctx).Event("adb-transport", transportSummary())
+			transportSummary = nil
+		}
+	}
 	if input.UseRegistrationHint() {
+		serial := m.Root.Ports().Serial(i)
+		if bootTiming(ctx) != nil {
+			ctx, transportSummary = adb.ObserveBootTransport(ctx, serial)
+			defer recordTransport() // timeout or cancellation without a first answer
+		}
 		watch, cancel := context.WithCancel(ctx)
 		defer cancel()
-		serial := m.Root.Ports().Serial(i)
 		device.Registration = m.ADB.RegistrationHint(watch, serial)
 		device.Restore = func(ctx context.Context, q host.Process) bool {
 			if !unauthorized.since.IsZero() || unauthorized.restarted {
@@ -86,6 +97,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 			if !m.ADB.RestoreBootTransport(ctx, serial, q) {
 				return false
 			}
+			recordTransport()
 			bootTiming(ctx).Event("adb-transport", "registration-sent")
 			return true
 		}
@@ -95,7 +107,10 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		OnClassicReported: func() { m.Log.Infof("实例 %d 的模拟器已报告安卓开机完成，等私有 adb 连上", i) },
 	}
 	if trace := bootTiming(ctx); trace != nil {
-		updates.FirstAnswer = func() { trace.Event("adb-first-answer", "observed") }
+		updates.FirstAnswer = func() {
+			recordTransport()
+			trace.Event("adb-first-answer", "observed")
+		}
 	}
 	if prog != nil {
 		updates.Progress = func(elapsed time.Duration, force bool) bool {

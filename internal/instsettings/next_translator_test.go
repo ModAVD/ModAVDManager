@@ -7,10 +7,10 @@ import (
 	"modavd/internal/engine"
 )
 
-// Only Windows recommends Digitalis; a written choice always wins.
+// Windows and Linux recommend Digitalis; a written choice always wins.
 func TestNextTranslatorDefaultByPlatform(t *testing.T) {
 	for p, want := range map[engine.ProcessModel]string{
-		engine.WindowsNextProcess: "digitalis", engine.LinuxNextProcess: "google", engine.DarwinNextProcess: "google",
+		engine.WindowsNextProcess: "digitalis", engine.LinuxNextProcess: "digitalis", engine.DarwinNextProcess: "google",
 	} {
 		if got := translatorAutoFor(p); got.value != want {
 			t.Errorf("process %v: auto is %s, want %s", p, got.value, want)

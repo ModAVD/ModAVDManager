@@ -197,7 +197,7 @@ func (u *Updater) rangeRead(ctx context.Context, r *release, off, n int64, what 
 	var rejected atomic.Bool
 	d, rawURL := u.assetClient(r, &rejected)
 	var data []byte
-	err := u.rangeRetry(ctx, off, n, what, func() (err error) {
+	err := u.rangeRetry(ctx, r, off, n, what, func() (err error) {
 		data, err = d.Range(ctx, rawURL, off, n, r.size, what)
 		if rejected.Load() {
 			return errGitHubToken
@@ -208,7 +208,7 @@ func (u *Updater) rangeRead(ctx context.Context, r *release, off, n int64, what 
 }
 
 // rangeRetry retries only transport failures. Local writer, seek and truncate errors stop immediately.
-func (u *Updater) rangeRetry(ctx context.Context, off, n int64, what string, fetch func() error) error {
+func (u *Updater) rangeRetry(ctx context.Context, r *release, off, n int64, what string, fetch func() error) error {
 	var last error
 	for attempt := 1; attempt <= downloadAttempts; attempt++ {
 		err := fetch()
@@ -223,7 +223,7 @@ func (u *Updater) rangeRetry(ctx context.Context, off, n int64, what string, fet
 			return err
 		}
 		last = err
-		if de.Kind == download.NoRange || de.Kind == download.Size {
+		if len(r.githubRoutes) > 0 || de.Kind == download.NoRange || de.Kind == download.Size {
 			break
 		}
 		u.Log.Warnf("%s 第 %d 次没取到: %v", what, attempt, err)
@@ -416,7 +416,7 @@ func (u *Updater) stageRangeGroup(ctx context.Context, r *release, g rangeGroup,
 		}()
 		var rejected atomic.Bool
 		d, rawURL := u.assetClient(r, &rejected)
-		if err := u.rangeRetry(ctx, g.start, g.length, r.assetName, func() error {
+		if err := u.rangeRetry(ctx, r, g.start, g.length, r.assetName, func() error {
 			if _, err := f.Seek(0, io.SeekStart); err != nil {
 				return err
 			}
@@ -451,7 +451,9 @@ func (u *Updater) stageRangeGroup(ctx context.Context, r *release, g rangeGroup,
 // rangeAllowed: GitHub's full package of a version that carries a manifest (the range path cannot check the package's
 // SHA-256, so the manifest has to vouch for every file), with no full download of it (finished or partial) to use.
 func (u *Updater) rangeAllowed(r *release) bool {
-	if u.nativeUpdates() || r.source != SourceGitHub || r.incremental || !requiresManifest(r.tag) || r.size <= 0 {
+	// For a third-party mirror we need the complete archive to verify the
+	// digest from GitHub. A partially downloaded archive can still resume.
+	if r.mirrorURL() != "" || u.nativeUpdates() || r.source != SourceGitHub || r.incremental || !requiresManifest(r.tag) || r.size <= 0 {
 		return false
 	}
 	final := u.l.downloadAt(r.assetName)

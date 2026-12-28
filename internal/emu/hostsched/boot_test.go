@@ -13,6 +13,28 @@ import (
 	"modavd/internal/root"
 )
 
+func TestLaunchChild(t *testing.T) {
+	launcher := host.Process{PID: 13, Created: 20}
+	q := host.Process{PID: 23, PPID: 13, Created: 21}
+	if !LaunchChild(launcher, q) {
+		t.Fatal("missing direct child")
+	}
+	for _, other := range []host.Process{
+		{PID: 13}, {Created: 20}, {PID: 13, Created: 22}, {PID: 14, Created: 20},
+	} {
+		if LaunchChild(other, q) {
+			t.Errorf("accepted launcher %+v", other)
+		}
+	}
+	for _, other := range []host.Process{
+		{PPID: 13, Created: 21}, {PID: 23, PPID: 13}, {PID: 13, PPID: 13, Created: 21},
+	} {
+		if LaunchChild(launcher, other) {
+			t.Errorf("accepted child %+v", other)
+		}
+	}
+}
+
 func TestUnobservedBootOnlyComputesBudget(t *testing.T) {
 	r := &root.Root{Dir: t.TempDir()}
 	p := host.Process{}

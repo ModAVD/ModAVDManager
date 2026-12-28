@@ -37,7 +37,8 @@ func TestSaveCredentialsKeepsUnavailableBlobs(t *testing.T) {
 			if err := os.WriteFile(settingsPath(), data, 0600); err != nil {
 				t.Fatal(err)
 			}
-			s, err := SaveCredentials(SourceMirrorChyan, tc.cdk, tc.token)
+			source := SourceMirrorChyan
+			s, err := SaveCredentials(SettingsChange{Source: &source, CDK: tc.cdk, GitHubToken: tc.token})
 			if err != nil || s.Source != SourceMirrorChyan || s.HasCDK() || s.githubToken != "" {
 				t.Fatalf("unexpected readable settings, error: %v", err)
 			}

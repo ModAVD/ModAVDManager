@@ -33,6 +33,7 @@ import (
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 	"modavd/internal/win"
+	"modavd/internal/win/wintest"
 	"modavd/internal/windowrec"
 	"os"
 	"os/exec"
@@ -2903,6 +2904,60 @@ func TestLineHelpers(t *testing.T) {
 }
 
 // ==================== boot_trace_windows_test.go ====================
+func TestBootTimingRegistrationSummary(t *testing.T) {
+	for _, outcome := range []string{"answered", "canceled", "adopted"} {
+		t.Run(outcome, func(t *testing.T) {
+			m, _ := opsTestManager(t)
+			const i = 1
+			if err := m.Root.UpdateInstanceMeta(i, map[string]*jsonord.Value{root.InstanceEngineKey: jsonord.NewString(root.NextEngineName)}); err != nil {
+				t.Fatal(err)
+			}
+			// Disable the ADB tracker and all subprocess calls for this fixture.
+			m.ADB.Exec = func(context.Context, []string, io.Writer, io.Writer) int {
+				t.Fatal("unexpected ADB request")
+				return 1
+			}
+			q := host.Process{PID: 42, Created: 73}
+			withVar(t, &waitBootUnauthorized, func(context.Context, *Manager, int) bool { return false })
+			withVar(t, &waitBootFindQemu, func(*Manager, int) (host.Process, bool, error) {
+				return q, true, nil
+			})
+			trace := newBootTrace(time.Now(), "fixture", i)
+			trace.EnterRound()
+			ctx, cancel := context.WithCancel(context.WithValue(t.Context(), bootTraceKey{}, trace))
+			defer cancel()
+			probes := 0
+			withVar(t, &waitBootProbe, func(*Manager, context.Context, int, time.Duration, bool) (bool, bool) {
+				probes++
+				if outcome == "canceled" {
+					cancel()
+					return false, false
+				}
+				return true, true
+			})
+			var launched, adopted *host.Process
+			if outcome == "adopted" {
+				adopted = &q
+			} else {
+				launched = &q
+			}
+			_, err := m.waitBoot(ctx, i, time.Minute, launched, adopted, "", nil, nil, nil, nil)
+			if (err != nil) != (outcome == "canceled") || probes != 1 {
+				t.Fatalf("probes=%d err=%v", probes, err)
+			}
+			log := trace.Text()
+			expect := 1
+			if outcome == "adopted" {
+				expect = 0
+			}
+			if strings.Count(log, "round=1 phase=adb-transport observed ") != expect || strings.Contains(log, "registration-sent") ||
+				outcome == "answered" && strings.Index(log, "phase=adb-first-answer") < strings.Index(log, "phase=adb-transport") {
+				t.Fatalf("unexpected timing log: %s", log)
+			}
+		})
+	}
+}
+
 func TestBootTimingNextStart(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
@@ -4479,6 +4534,38 @@ func TestStartCancelledMidSetupDoesNotStickAtStarting(t *testing.T) {
 	}
 }
 
+// If cleanup won the race, a start can publish its lock but must not
+// adopt or launch against the server which is about to go away.
+func TestStartWaitsForPrivateADBCleanup(t *testing.T) {
+	s := newStartRun(t)
+	gate, err := s.m.adbIdleLock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(gate.Unlock)
+	defer release()
+	var advanced atomic.Bool
+	find := startFindQemu
+	withVar(t, &startFindQemu, func(m *Manager, i int) (host.Process, bool, error) {
+		advanced.Store(true)
+		return find(m, i)
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.start(t.Context(), nil)
+		done <- err
+	}()
+	eventually(t, "start waiting for private adb cleanup", 2*time.Second, func() bool {
+		return s.m.lockHeld(s.i, "start") || advanced.Load()
+	})
+	time.Sleep(150 * time.Millisecond)
+	early := advanced.Load()
+	release()
+	if err := <-done; err != nil || early || !advanced.Load() {
+		t.Fatalf("start crossed cleanup: early=%v advanced=%v err=%v", early, advanced.Load(), err)
+	}
+}
+
 func TestStartInterruptedByStop(t *testing.T) {
 	t.Run("manager stop during boot probe", func(t *testing.T) {
 		s := newStartRun(t)
@@ -5829,6 +5916,164 @@ func TestToggleBossKey(t *testing.T) {
 	}
 	if !slices.Equal(targets, want) {
 		t.Fatalf("targets %+v", targets)
+	}
+}
+
+const sharedBossKey = "Ctrl+Alt+Shift+9"
+
+// The engine scan and fishtank launch identities are synthetic. Each window record,
+// process lifetime, Qt-shaped window and ShowWindowAsync call is real.
+func bossKeyWindows(t testing.TB, windowed []int, headless ...int) (*Manager, map[int]*wintest.Emulator) {
+	t.Helper()
+	indexes := append(slices.Clone(windowed), headless...)
+	r := managerTestRoot(t, indexes...)
+	m := New(r, nil)
+	procs := make(map[int]host.Process)
+	windows := make(map[int]*wintest.Emulator)
+	owners := make(map[uint32]int)
+	for _, i := range indexes {
+		if err := r.UpdateInstanceMeta(i, map[string]*jsonord.Value{
+			root.InstanceEngineKey: jsonord.NewString(string(engine.Next)),
+			"bossKey":              jsonord.NewString(sharedBossKey),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		q := fakeProcessAt(uint32(10000+i), time.Now().Add(-time.Minute))
+		procs[i] = q
+		if !slices.Contains(windowed, i) {
+			continue
+		}
+		w := wintest.Start(t)
+		wp, ok := host.FindProcess(w.PID)
+		if !ok {
+			t.Fatalf("missing window process for instance %d", i)
+		}
+		windows[i], owners[w.PID] = w, i
+		if err := m.writeWindowRecord(i, windowRecord{PID: wp.PID, Created: wp.Created,
+			Engine: string(engine.Next), QemuPID: q.PID, QemuCreated: q.Created}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	withVar(t, &qemuScan, func(ids []int) map[int]host.Process {
+		found := make(map[int]host.Process, len(ids))
+		for _, i := range ids {
+			if p, ok := procs[i]; ok {
+				found[i] = p
+			}
+		}
+		return found
+	})
+	withVar(t, &windowProgramImagePath, func(p host.Process) (string, error) {
+		if _, ok := owners[p.PID]; !ok {
+			return "", fmt.Errorf("unexpected window process %d", p.PID)
+		}
+		return emuwindow.Exe(r), nil
+	})
+	withVar(t, &windowProgramCommandLine, func(p host.Process) ([]string, error) {
+		i, ok := owners[p.PID]
+		if !ok {
+			return nil, fmt.Errorf("unexpected window process %d", p.PID)
+		}
+		return []string{"@" + root.AvdName(i), "-fishtank", strconv.Itoa(r.Ports().Console(i))}, nil
+	})
+	return m, windows
+}
+
+// Observe the original HWNDs instead of inferring success from ToggleBossKey's result:
+// ShowWindowAsync can return before the owning thread has processed the request.
+func waitBossKeyWindows(t testing.TB, windows map[int]*wintest.Emulator, indexes []int, visible bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for _, i := range indexes {
+		w := windows[i]
+		for {
+			g := win.GeometryOf(w.Main)
+			if !g.Exists || win.WindowProcessID(w.Main) != w.PID {
+				t.Fatalf("instance %d lost its original window", i)
+			}
+			if g.Visible == visible {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("instance %d did not reach visible=%v", i, visible)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+func TestToggleBossKeyWindows(t *testing.T) {
+	shared := []int{1, 2}
+	m, windows := bossKeyWindows(t, []int{1, 2, 4}, 3) // 3 runs without a window
+	if err := m.setBossKey(4, "Ctrl+Alt+Shift+4"); err != nil {
+		t.Fatal(err)
+	}
+	windows[1].Hide() // mixed state: the second window still makes this a hide
+	waitBossKeyWindows(t, windows, []int{1}, false)
+	for _, visible := range []bool{false, true, false, true} {
+		res, err := m.ToggleBossKey(t.Context(), sharedBossKey)
+		if err != nil || res.Visible != visible || !slices.Equal(res.Instances, shared) {
+			t.Fatalf("toggle: %+v %v, want visible=%v on %v", res, err, visible, shared)
+		}
+		waitBossKeyWindows(t, windows, shared, visible)
+		for i, w := range windows {
+			helper := win.GeometryOf(w.Helper)
+			if !win.GeometryOf(w.Tool).Visible || !helper.Exists || helper.Visible {
+				t.Fatalf("instance %d changed a tool or helper window", i)
+			}
+		}
+		if !win.GeometryOf(windows[4].Main).Visible {
+			t.Fatal("hid another key's window")
+		}
+	}
+}
+
+// One operation is one press, alternating hide and show. Discard the QEMU
+// snapshot's results, and time the window process lookups separately.
+func BenchmarkToggleBossKeyWindows(b *testing.B) {
+	for _, n := range []int{1, 5, 9} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			indexes := []int{0, 1, 2, 3, 4, 6, 7, 8, 9}[:n]
+			m, windows := bossKeyWindows(b, indexes)
+			synthetic := qemuScan
+			var scans, finds int
+			var scanTime, findTime, dispatch, settled time.Duration
+			withVar(b, &qemuScan, func(ids []int) map[int]host.Process {
+				start := time.Now()
+				if _, err := listQemuProcesses(); err != nil {
+					b.Fatal(err)
+				}
+				scans++
+				scanTime += time.Since(start)
+				return synthetic(ids)
+			})
+			find := windowProgramFind
+			withVar(b, &windowProgramFind, func(pid uint32) (host.Process, bool) {
+				start := time.Now()
+				p, ok := find(pid)
+				finds++
+				findTime += time.Since(start)
+				return p, ok
+			})
+			visible := true
+			for b.Loop() {
+				visible = !visible
+				start := time.Now()
+				res, err := m.ToggleBossKey(b.Context(), sharedBossKey)
+				dispatch += time.Since(start)
+				if err != nil || res.Visible != visible || !slices.Equal(res.Instances, indexes) {
+					b.Fatalf("toggle: %+v %v, want visible=%v on %v", res, err, visible, indexes)
+				}
+				waitBossKeyWindows(b, windows, indexes, visible)
+				settled += time.Since(start)
+			}
+			b.ReportMetric(float64(scans)/float64(b.N), "qemu-scans/op")
+			b.ReportMetric(float64(scanTime)/float64(b.N), "qemu-scan-ns/op")
+			b.ReportMetric(float64(finds)/float64(b.N), "window-finds/op")
+			b.ReportMetric(float64(findTime)/float64(b.N), "window-find-ns/op")
+			b.ReportMetric(float64(dispatch)/float64(b.N), "dispatch-ns/op")
+			b.ReportMetric(float64(settled)/float64(b.N), "settled-ns/op")
+		})
 	}
 }
 

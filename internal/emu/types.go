@@ -342,7 +342,7 @@ type StartOptions struct {
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
 	nextRestarted   bool // one cold restart for Play setup or app root revocation
-	// translatorGoogle: this cold restart leaves a Digitalis boot that did not check out (ksu/translator.go)
+	// translatorGoogle: this cold restart leaves a Digitalis boot that did not check out
 	translatorGoogle bool
 	bootTraceReason  string // diagnostic reason only for this immediate launch
 	stopTraceOrigin  string // label only the immediate cold restart, not subsequent boots
@@ -434,6 +434,8 @@ type StopOptions struct {
 	BeforeShutdown func()
 	// creating: the setup's own shutdown or bridge restart, while it holds the create lock.
 	creating bool
+	// restarting: keep private adb for the next boot of a cold restart.
+	restarting bool
 	// traceOrigin only labels shutdown timing; it never selects a lifecycle path.
 	traceOrigin string
 	// expect: stop only this qemu (PID and creation time). When the instance was restarted since, nothing is

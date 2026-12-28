@@ -327,7 +327,8 @@ func (m *Manager) coldRestart(ctx context.Context, i int, opt StartOptions, expe
 		return nil, err
 	}
 	headlessNextTrial := opt.nextBridgeAction == "install" || opt.nextBridgeAction == "uninstall"
-	sr, err := m.Stop(ctx, i, StopOptions{creating: opt.creating, expect: expect, exactExpect: headlessNextTrial, traceOrigin: opt.stopTraceOrigin})
+	sr, err := m.Stop(ctx, i, StopOptions{creating: opt.creating, restarting: true, expect: expect,
+		exactExpect: headlessNextTrial, traceOrigin: opt.stopTraceOrigin})
 	if err != nil {
 		return nil, err
 	}

@@ -337,6 +337,10 @@ func (u *Updater) prepareNative(ctx context.Context, st *Status) (err error) {
 		}
 		source, asset = "local", filepath.Base(path)
 	} else {
+		u, e := u.forNetwork()
+		if e != nil {
+			return e
+		}
 		r, e := u.pick(ctx, st)
 		if e != nil {
 			return e

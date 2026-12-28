@@ -9,6 +9,7 @@
 /.github/                        @qiyinxi
 
 # The CI gate, the privacy scan and its allowlist
+/scripts/ci_ui.mjs              @qiyinxi
 /scripts/privacy.py              @qiyinxi
 /scripts/privacy-allowlist.json  @qiyinxi
 

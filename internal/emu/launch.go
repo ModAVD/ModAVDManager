@@ -181,29 +181,21 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 			nextServices = &expect
 		}
 	}
-	stock := ksu.SelectStockModules(inst, settings)
-	if settings.NextLinkerAlias && !stock.Linker && spec.Process == engine.LinuxNextProcess {
-		m.Log.Warnf("实例 %d 已跳过 linker64 符号别名，需要 API 37 x86_64 Play 镜像并明确设置 next_kernelsu = \"on\"", i)
-	}
 	translator := translatorPlanOf(ctx)
 	if translator != nil && translator.Err != nil {
 		return nil, translator.Err
 	}
-	if !stock.Digitalis && settings.NextTranslator == "digitalis" && spec.Process == engine.LinuxNextProcess {
-		m.Log.Warnf("实例 %d 未启用 Digitalis，请使用 Google Play 镜像并在 modavd.toml 中显式开启 KernelSU", i)
-	}
-	var stockDigest string
-	if stock.Digitalis {
-		stockDigest, err = stock.CheckDigitalis(m.Root)
-		if err != nil {
-			return nil, errs.WrapCause(errs.NotReady, err, "Digitalis 组件未通过校验：%s").WithAdvice(ksu.DigitalisAdvice)
+	var stock ksu.StockModules
+	if spec.Process == engine.LinuxNextProcess {
+		stock, ramdisk, err = m.ksuService().PlanStockModules(inst, settings)
+		if settings.NextLinkerAlias && !stock.Linker {
+			m.Log.Warnf("实例 %d 已跳过 linker64 符号别名，需要 API 37 x86_64 Play 镜像并明确设置 next_kernelsu = \"on\"", i)
 		}
-	}
-	if (modules && settings.NextKernelSU != "off") || stock.Any() {
+	} else if modules && settings.NextKernelSU != "off" {
 		ramdisk, err = m.nextRamdisk()
-		if err != nil {
-			return nil, err
-		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	port := m.Root.Ports().Console(i)
 	busy, err := host.BusyPorts([]int{port, port + 1, port + 2})
@@ -233,8 +225,8 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o := presentation.ArgsOptions
 	o.NextRamdisk = ramdisk
 	o.NextServiceID = serviceID
-	o.NextDeviceProfile = inst.DeviceProfile()
 	if spec.Process == engine.WindowsNextProcess || stock.Profile {
+		o.NextDeviceProfile = inst.DeviceProfile()
 		o.NextDeviceNames = inst.DeviceNames()
 		if err := o.NextDeviceNames.Validate(); err != nil {
 			return nil, err
@@ -242,7 +234,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	o.NextLinkerAlias = stock.Linker
 	if stock.Digitalis {
-		o.NextDigitalis = stockDigest
+		o.NextDigitalis = stock.DigitalisDigest()
 	} else if digest := translator.Digest(); digest != "" {
 		o.NextDigitalis = digest
 		o.PreviousDigitalis = translator.PreviousDigest()

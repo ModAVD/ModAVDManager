@@ -179,6 +179,12 @@ const (
 
 var errTranslatorStages = errors.New("the Digitalis module was staged repeatedly without becoming active")
 
+// SupportsTranslatorSetting gates the shared preference. Windows alone
+// uses TranslatorPlan and persists the outcome of a cold boot.
+func SupportsTranslatorSetting(in *avd.Instance) bool {
+	return WindowsTranslator(in) || in.Engine.Runtime().Process == engine.LinuxNextProcess && in.NextPlay()
+}
+
 func WindowsTranslator(in *avd.Instance) bool {
 	rt := in.Engine.Runtime()
 	return rt.Process == engine.WindowsNextProcess && rt.Setup == engine.SetupModules && in.NextPlay()
@@ -270,6 +276,9 @@ func (m Service) SetNextTranslator(in *avd.Instance, value string) error {
 	}
 	if err := contract.WriteFileReplace(path, updated, fmt.Sprint(os.Getpid())); err != nil {
 		return err
+	}
+	if !WindowsTranslator(in) {
+		return nil
 	}
 	if s := readTranslatorState(in.Dir); s.Failed != nil || s.Stages != 0 {
 		return m.editTranslatorState(in, func(s *translatorState) { s.Failed, s.Module, s.Stages = nil, "", 0 })

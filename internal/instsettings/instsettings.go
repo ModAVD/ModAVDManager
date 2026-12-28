@@ -266,7 +266,7 @@ var translatorAuto = translatorAutoFor(engine.Next.Runtime().Process)
 type platformAuto struct{ value, name string }
 
 func translatorAutoFor(p engine.ProcessModel) platformAuto {
-	if p == engine.WindowsNextProcess {
+	if p == engine.WindowsNextProcess || p == engine.LinuxNextProcess {
 		return platformAuto{"digitalis", "Digitalis"}
 	}
 	return platformAuto{"google", "Google"}
@@ -459,11 +459,8 @@ var options = []option{
 	{
 		key: KeyNextTranslator, values: []string{AutoValue, "google", "digitalis"},
 		auto: translatorAuto.value, autoZh: translatorAuto.name, autoEn: translatorAuto.name,
-		zh: "新引擎 Google Play 实例的 ARM64 转译层，冷启动后生效。Windows 上 Digitalis 用不了时自动改用 Google，装了执行桥的实例继续用执行桥。" +
-			"Linux 上用 Digitalis 还需安装组件并显式设置 next_kernelsu = \"on\"，这会允许 adb shell 使用 root。",
-		en: "The ARM64 translator of the next engine's Google Play instances. Takes effect on the next cold boot. On Windows, " +
-			"Google is used when Digitalis is unavailable, and an instance with the execution bridge keeps the bridge. On Linux, " +
-			"Digitalis also needs its files installed and next_kernelsu = \"on\" set explicitly, which gives adb shell root access.",
+		zh:    `新引擎 Google Play 实例的 ARM64 转译层，冷启动后生效。自动模式优先使用 Digitalis，用不了时改用 Google。Linux 上会为通过校验的 Digitalis 自动加载 KernelSU，允许 adb shell 使用 root。设为 google 可使用原生转译，设 next_kernelsu = "off" 可关闭 KernelSU。Windows 上装了执行桥的实例继续用执行桥。`,
+		en:    `ARM64 translator for Google Play instances on the new engine. Auto prefers Digitalis and falls back to Google. On Linux, verified Digitalis loads KernelSU automatically, giving adb shell root access. Set google for stock translation or next_kernelsu = "off" to disable KernelSU. Changes take effect on the next cold boot. Windows instances with the execution bridge keep using it.`,
 		field: func(s *Settings) any { return &s.NextTranslator },
 	},
 	{

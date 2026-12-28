@@ -355,7 +355,7 @@ test('Android 17: its rows, in this order', async () => {
   await show(next(0));
   openPane({ id: 0 });
   await settle();
-  assert.deepEqual(host.querySelector('.quick').children.map((x) => x.textContent), ['应用', '导入游戏', '打开文件夹']);
+  assert.deepEqual(host.querySelector('.quick').children.map((x) => x.textContent), ['应用', '导入游戏', '打开文件夹', '后台开机']);
   assert.deepEqual(groups(), ['卡片大小', '性能', '显示', '声音', '运行', '更多', '系统']);
   assert.deepEqual(names(), [...PERF, '保持应用运行', '智能优化内存', '显示帧率', '诊断模式', '按键映射', '应用代理', '存储空间', '老板键', '机型', '复制实例', 'ARM64 转译层', '应用 root 权限', '实例信息']);
   const value = (name) => line(name).querySelector('.line-value').textContent;
@@ -366,7 +366,9 @@ test('后台运行 and 打开窗口: the window of an Android 17 instance goes a
   await show(next(0), inst(1, ON));
   S.list.arrange_windows_supported = true;
   const row = () => quickRows(S.list.instances[0]).find((x) => x.key === 'window');
-  assert.equal(row(), undefined, 'it is off');
+  assert.deepEqual([row().label, row().disabled], ['后台开机', false], 'it is off');
+  await change(0, { status: 'starting', running: true });
+  assert.deepEqual([row().label, row().disabled, row().title], ['后台开机', true, T.menu.taken], 'on its way');
   await change(0, ON);
   openPane({ id: 0 });
   await settle();
@@ -436,7 +438,7 @@ test('only where the manager, the root and the instance have it', async () => {
   await change(0, { boss_key: '', config: { device_profile: undefined }, engine_caps: { ...NEXT, clone: false, app_proxy: false, disk: { grow: true } } });
   assert.deepEqual(more1(), ['disk']);
   assert.deepEqual(moreRows(S.list.instances[0], { boss: true }).map((x) => x.key), ['disk', 'boss']);
-  assert.deepEqual(quickRows(S.list.instances[0]).map((x) => x.key), ['apps', 'folder']);
+  assert.deepEqual(quickRows(S.list.instances[0]).map((x) => x.key), ['apps', 'folder', 'window']);
   await change(0, { engine_caps: { ...NEXT, disk: {} } });
   assert.ok(!more1().includes('disk'));
   // KernelSU: only where its files are or can be had; an instance that has it keeps the way back
@@ -936,7 +938,7 @@ test('a question that goes by itself leaves the focus in the panel', async () =>
   await click(button('强制关机'), { detail: 0 });
   assert.equal(document.activeElement.textContent, '取消');
   await change(0, { status: 'offline', running: false });
-  assert.equal(document.activeElement.textContent, '后台开机');
+  assert.deepEqual([document.activeElement.textContent, isOff(document.activeElement)], ['强制关机', true]);
   key(document.activeElement, 'Escape');
   assert.equal(host.hidden, true);
   // the switch of 诊断模式, and one whose row has gone with it
@@ -961,11 +963,14 @@ test('a question that goes by itself leaves the focus in the panel', async () =>
   assert.equal(document.activeElement.textContent, '应用');
 });
 
-test('强制关机 that has just become 后台开机 does not start it', async () => {
+test('后台运行 that has just become 后台开机 does not start it, nor does 强制关机 on one that is off', async () => {
   await show(next(0, ON));
+  S.list.arrange_windows_supported = true;
+  await change(0, {});
   openPane({ id: 0 });
   await settle();
   clock += 1000;
+  assert.ok(button('后台运行'));
   await change(0, { status: 'offline', running: false });
   clock += 60;
   fire(button('后台开机'), 'click');
@@ -986,27 +991,26 @@ test('强制关机 that has just become 后台开机 does not start it', async (
   fire(button('关机', ask()), 'click');
   await settle();
   assert.equal(server.sent.some(([m]) => m === 'DELETE'), false);
-  // 取消 of a question lies where 后台开机 comes back
   await click(button('取消', ask()));
-  clock += 100;
-  fire(button('后台开机'), 'click');
-  await settle();
-  assert.deepEqual(posts(), []);
+  await click(button('强制关机'));
+  assert.deepEqual([posts(), ask()?.textContent], [[], undefined]);
   await click(button('后台开机'));
   assert.equal(posts().length, 1);
 });
 
 // ---- 后台开机 / 强制关机
-test('off: 后台开机, by the judgment of the card; on: 强制关机, asked in its place', async () => {
+test('off: 后台开机 on top, by the judgment of the card; on: 强制关机 at the end, asked in its place', async () => {
   await show(next(0));
   openPane({ id: 0 });
   await settle();
-  assert.deepEqual([button('后台开机').title, button('强制关机')?.textContent], [T.card.bareWhy, undefined]);
+  assert.ok(host.querySelector('.quick').children.includes(button('后台开机')));
+  assert.deepEqual([button('后台开机').title, isOff(button('强制关机')), button('强制关机').title], [T.card.bareWhy, true, T.set.forceOff]);
   await click(button('后台开机'));
   assert.deepEqual(posts(), [['/api/instances/0/start', { headless: true }]]);
   S.jobs.clear();
   await change(0, ON);
   server.sent.length = 0;
+  assert.deepEqual([isOff(button('强制关机')), button('后台开机')], [false, undefined]);
   await click(button('强制关机'));
   assert.equal(ask().children[0].textContent, T.set.forceAsk);
   assert.deepEqual([posts(), button('删除')?.textContent], [[], undefined], 'the question takes the place of both');
@@ -1046,7 +1050,7 @@ test('an export or copy holds boot locks but a stopped instance never offers 强
   for (const kind of ['export-instance', 'clone', 'disk-compact']) {
     job(0, kind);
     await change(0, { busy: 'bridging' });
-    assert.ok(!button('强制关机'));
+    assert.ok(isOff(button('强制关机')));
     assert.ok(isOff(button('后台开机')));
     await click(button('后台开机'));
     assert.equal(ask(), undefined);

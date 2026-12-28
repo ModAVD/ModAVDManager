@@ -495,6 +495,48 @@ test('late desktop frames cannot display, hold or delay the next session', async
 
 // ---- the page itself: index.html, app.js, app.css, dom.js
 
+test('first card reads begin before app.js, are consumed once and leave errors retryable', async () => {
+  const html = await readFile(new URL('index.html', web), 'utf8');
+  assert.match(html, /<script type="module" src="\/js\/first-load\.js"><\/script>\s*<script type="module" src="\/js\/app\.js">/);
+  const reads = [];
+  const m = await load('first-load.js', {}, { FormData, fetch: async path => {
+    reads.push(path);
+    if (reads.length === 1) return new Response(null, { status: 401 });
+    return Response.json(path === '/api/instances' ? { instances: [] } : { layout: { mode: 'list' } });
+  } });
+  await turns(); // both reads finish before their consumers load
+  const { api } = m.ns('api.js');
+  assert.deepEqual(reads, ['/api/instances', '/api/page-state']);
+  assert.equal((await api.get('/api/page-state')).layout.mode, 'list');
+  await assert.rejects(api.get('/api/instances'), e => e.status === 401);
+  assert.equal(reads.length, 2);
+  assert.deepEqual((await api.get('/api/instances')).instances, []);
+  assert.equal(reads.length, 3);
+});
+
+test('only the initial list yields to an instance event during the request', async () => {
+  let finish;
+  const a = await load('actions.js', {
+    'api.js': { api: { get: () => new Promise(resolve => { finish = resolve; }) } },
+    'ui.js': { toast: noop, toastError: noop, copyText: noop, inDialog: () => false },
+    'panels.js': { openActivity: noop, runCheck: noop },
+    'zoom.js': zoomStub(noop),
+  });
+  const read = a.mod.loadInstances();
+  const live = { instances: [inst(1, 'One', { status: 'online' })] };
+  a.S.list = live;
+  finish({ instances: [] });
+  await read;
+  assert.equal(a.S.list, live);
+
+  const refresh = a.mod.loadInstances();
+  a.S.list = { instances: [inst(1, 'One', { status: 'offline' })] };
+  const removed = { instances: [] };
+  finish(removed);
+  await refresh;
+  assert.equal(a.S.list, removed);
+});
+
 test('home shows only B and offers Cancel import while the archive job runs', async () => {
   const elements = new Map(), S = { list: null, info: null, pending: {}, conn: 'open', createBatches: new Map(), jobs: new Map(), watch: new Set() };
   const get = id => {

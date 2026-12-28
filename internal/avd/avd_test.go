@@ -773,6 +773,32 @@ func TestListAndGet(t *testing.T) {
 	}
 }
 
+func TestGetMatchesListRegistration(t *testing.T) {
+	r := newRoot(t)
+	for _, i := range []int{0, 4, 5, 12} {
+		writeFile(t, ConfigPath(r, i), []byte(fmt.Sprintf("avd.ini.displayname=instance-%d\n", i)))
+	}
+	// Slot 4 has a directory but no registration. Other readers may have
+	// registered a reserved or out-of-range index, or used extra zeroes.
+	for _, name := range []string{"MAS_000.ini", "mas_5.INI", "mas_012.ini", "mas_4.ini.bak"} {
+		writeFile(t, filepath.Join(r.AvdHome(), name), nil)
+	}
+	list, err := List(r)
+	if err != nil || len(list) != 3 {
+		t.Fatalf("list: %v %v", list, err)
+	}
+	for k, i := range []int{0, 5, 12} {
+		got, err := Get(r, i)
+		if err != nil || got.Index != i || !reflect.DeepEqual(got, list[k]) {
+			t.Fatalf("slot %d: %+v vs %+v, %v", i, got, list[k], err)
+		}
+	}
+	for _, i := range []int{-1, 4, 10} {
+		_, err := Get(r, i)
+		wantCode(t, err, errs.NotFound)
+	}
+}
+
 func TestParseRAMSizeOverflow(t *testing.T) {
 	for _, s := range []string{"9223372036854775807G", "9007199254740993G", "-9007199254740993G"} {
 		if v, ok := parseRAMSize(s); ok {

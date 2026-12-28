@@ -97,12 +97,15 @@ func (s *server) shotRotationFor(i int, e *shotEntry) (shotRotationSample, bool)
 // fallbackShotRotation turns a frame by the instance's setting while the guest's rotation is unknown: the rotation the
 // manager sets at boot (emu's userRotationFor): a portrait instance on the wide canvas is ROTATION_270, a landscape one
 // on an old tall canvas ROTATION_90, anything else as is.
-func (s *server) fallbackShotRotation(i int, frame sharedFrame) displayRotation {
-	in, err := avd.Get(s.root, i)
-	if err != nil {
-		return rotation0
+func (s *server) fallbackShotRotation(i int, frame sharedFrame, orientation *string) displayRotation {
+	if *orientation == "" {
+		in, err := avd.Get(s.root, i)
+		if err != nil {
+			return rotation0
+		}
+		*orientation = in.Orientation()
 	}
-	switch o := in.Orientation(); {
+	switch o := *orientation; {
 	case o == avd.OrientationPortrait && frame.width > frame.height:
 		return rotation270
 	case o == avd.OrientationLandscape && frame.height > frame.width:

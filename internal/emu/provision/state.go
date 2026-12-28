@@ -22,7 +22,7 @@ type Attempt struct {
 	Root      *root.Root
 	Held      func(int) bool
 	LockStop  func(context.Context, int) (*host.FileLock, error)
-	TryCreate func(int) (*host.FileLock, error)
+	TryCreate func(context.Context, int) (*host.FileLock, error)
 }
 
 // State is the creation state of instance i: "" (ready, or made before 0.2.0), "creating" or "failed", with the

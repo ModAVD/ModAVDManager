@@ -32,7 +32,7 @@ func (m Attempt) Begin(ctx context.Context, i int) (*host.FileLock, error) {
 		return nil, err
 	}
 	defer stop.Unlock()
-	lock, err := m.TryCreate(i)
+	lock, err := m.TryCreate(ctx, i)
 	if err != nil {
 		return nil, err
 	}

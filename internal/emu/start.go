@@ -8,11 +8,13 @@ import (
 	"sync"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
 	emubridge "modavd/internal/emu/bridge"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/game"
+	"modavd/internal/emu/hostsched"
 	"modavd/internal/emu/ksu"
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
@@ -340,6 +342,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		stopBefore = m.readStoppedQemu(i)
 		stopLock.Unlock()
 	}
+	// Publish the start lock first. An idle check either observes it, or
+	// finishes stopping the old server before this start can ensure one.
+	gate, err := m.adbIdleLock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	gate.Unlock()
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
@@ -353,6 +362,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// the instance's modavd.toml, once for this start: the launch and the after-boot setup go by it
 	settings := m.bootSettings(inst)
 	bridged := inst.NextBridge != "" || opt.nextBridgeAction != ""
+	if rt.Process == engine.LinuxNextProcess && (opt.translatorGoogle || bridged) {
+		// Only this boot. The saved preference still applies on the next start.
+		settings.NextTranslator = "google"
+	}
 	var bridgeErr error
 	inst, bridgeErr = m.prepareNextBridge(inst, &opt, &settings)
 	if bridgeErr != nil {
@@ -553,6 +566,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			res.LogFile = plan.logPath
 			nextIntent = plan.nextServices
 			stock = plan.stock
+			stock.Restarted = opt.nextRestarted
 			// written before qemu shows up (a cancel may come first): until then it names qemu by its parent
 			// emulator.exe, and the deadline counts from the launch (qemu starts right after it; onQemu moves it to
 			// qemu's own start). Before the overlay: the round is published first.
@@ -586,6 +600,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				}
 				if changed && opt.bridgeRecovery {
 					opt.bridgeBoot.keepCloseEvent(q)
+				}
+				// Apply only the normal post-boot priority here. Avoid topology scans
+				// in the boot wait and let post-boot tuning retry any failure.
+				if changed && mode == setupLaunched && rt.Process == engine.WindowsNextProcess &&
+					hostsched.LaunchChild(res.launcher, q) {
+					priority := trace.Begin("launch-priority")
+					priority.Finish(host.SetAboveNormalPriority(q))
 				}
 				onQemu(q)
 				// The Linux launcher owns the console. Only its QEMU child
@@ -700,11 +721,15 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// names another boot_id has had its guest reboot on its own since a start (or the boot watch) set it up: that
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	bootIdentity := trace.Begin("guest-boot-identity")
-	_, bootID, _ := m.guestBoot(ctx, i, true)
+	identityCtx := ctx
+	if mode == setupLaunched && rt.Process == engine.WindowsNextProcess {
+		identityCtx = adb.WithSetupShell(ctx)
+	}
+	_, bootID, _ := m.guestBoot(identityCtx, i, true)
 	if (rt.Process == engine.DarwinNextProcess || moduleSetup && inst.NextPlay()) && !isUUID(bootID) && ctx.Err() == nil {
 		// A transport switch can briefly lose the first read. Retry
 		// once, never substitute a saved ID for the live kernel.
-		_, bootID, _ = m.guestBoot(ctx, i, true)
+		_, bootID, _ = m.guestBoot(identityCtx, i, true)
 	}
 	bootIdentity.End("returned")
 	previous, _ := m.readBootRecord(i)

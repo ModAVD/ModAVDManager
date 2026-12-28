@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -75,17 +76,21 @@ func (f *fakeApp) guest() Guest {
 		Shell: func(ctx context.Context, command string, _ time.Duration) adb.Result {
 			f.commands = append(f.commands, command)
 			switch {
-			case strings.HasPrefix(command, "pm path "):
-				return f.pmPath
+			case strings.HasPrefix(command, "paths=$(pm path "):
+				r := f.pmPath
+				if r.OK() && strings.TrimSpace(r.Out) != "" {
+					if f.pre != nil {
+						r.Out += f.pre.Out
+						r.Code = f.pre.Code
+					} else {
+						r.Out += "pid: \r\ntop: topResumedActivity=null\r\n"
+					}
+				}
+				return r
 			case strings.HasPrefix(command, "cmd package resolve-activity "):
 				return f.resolve
 			case strings.HasPrefix(command, "am start "):
 				return f.amStart
-			case strings.HasPrefix(command, `echo "pid: `):
-				if f.pre != nil {
-					return *f.pre
-				}
-				return adb.Result{Out: "pid: \r\ntop: topResumedActivity=null\r\n"}
 			case command == ForegroundTopScript:
 				k := f.probes
 				f.probes++
@@ -120,8 +125,7 @@ func TestLaunchAppResolvesLauncherActivity(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	want := []string{
-		"pm path com.hypergryph.arknights",
-		appProbeScript("com.hypergryph.arknights"), // before the launcher entry is looked up: it may not be needed
+		appProbeScript(AppTarget{Package: "com.hypergryph.arknights"}),
 		"cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER com.hypergryph.arknights",
 		"am start -n com.hypergryph.arknights/com.u8.sdk.U8UnityContext",
 		ForegroundTopScript, ForegroundTopScript, ForegroundTopScript,
@@ -131,6 +135,37 @@ func TestLaunchAppResolvesLauncherActivity(t *testing.T) {
 	}
 	if f.probes != 3 || r.Seconds < (2*5*time.Millisecond).Seconds() {
 		t.Errorf("probes %d, seconds %v", f.probes, r.Seconds)
+	}
+}
+
+func TestAppProbeShell(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("requires a POSIX shell")
+	}
+	const fake = `pm() { [ "$*" = "path com.example.app" ] || exit 2; printf '%s\n' "$pmreply"; return "$pmcode"; }
+pidof() { [ "$1" = com.example.app ] && echo 42; }
+dumpsys() { echo 'topResumedActivity=ActivityRecord{ab u0 com.example.app/.Main t7}'; }
+`
+	const paths = "package:/base.apk\npackage:/split.apk"
+	for _, c := range []struct {
+		name, reply, activity, want string
+		code                        int
+	}{
+		{"missing", "", "", "", 1},
+		{"empty success", "", "", "", 0},
+		{"failed", "Error: package service unavailable", "", "Error: package service unavailable", 1},
+		{"package", paths, "", paths + "\npid: 42\ntop: topResumedActivity=ActivityRecord{ab u0 com.example.app/.Main t7}", 0},
+		{"explicit activity", paths, ".Main", paths + "\npid: 42", 0},
+	} {
+		target := AppTarget{Package: "com.example.app", Activity: c.activity}
+		cmd := exec.CommandContext(t.Context(), sh, "-c", fake+appProbeScript(target))
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(cmd.Environ(), "pmreply="+c.reply, fmt.Sprintf("pmcode=%d", c.code))
+		b, err := cmd.CombinedOutput()
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != c.code || strings.TrimSpace(strings.ReplaceAll(string(b), "\r\n", "\n")) != c.want {
+			t.Errorf("%s: %v, output %q", c.name, err, b)
+		}
 	}
 }
 
@@ -145,9 +180,34 @@ func TestLaunchAppGivenActivityNeedsNoLookup(t *testing.T) {
 			t.Errorf("looked the activity up: %q", c)
 		}
 	}
-	if got := f.commands[2]; got != "am start -n com.example.app/.Main" {
+	if strings.Contains(f.commands[0], "dumpsys") {
+		t.Errorf("checked foreground before explicit activity start: %q", f.commands)
+	}
+	if got := f.commands[1]; got != "am start -n com.example.app/.Main" {
 		t.Errorf("start command %q", got)
 	}
+}
+
+func TestLaunchAppEarlyProbeKeepsNormalRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}}
+		start := time.Now()
+		var at []time.Duration
+		f.probe = func(context.Context, int) adb.Result {
+			at = append(at, time.Since(start))
+			time.Sleep(20 * time.Millisecond)
+			if len(at) < 4 {
+				return adb.Result{Out: "top: topResumedActivity=null"}
+			}
+			return adb.Result{Out: topOf("com.example.app/.Main")}
+		}
+		g := f.guest()
+		g.Timeout, g.Poll = 0, 0
+		r := Launch(t.Context(), g, AppTarget{Package: "com.example.app", Activity: ".Main"})
+		if !r.OK || fmt.Sprint(at) != "[0s 120ms 520ms 1.04s]" {
+			t.Fatalf("launch %+v, checks at %v", r, at)
+		}
+	})
 }
 
 // The app is in front already (this is the path of an instance that was running): am start prints its warning, the
@@ -223,7 +283,7 @@ func TestLaunchAppState(t *testing.T) {
 		// the look before the start is one guest call that reads both
 		pre := 0
 		for _, cmd := range f.commands {
-			if cmd == appProbeScript(pkg) {
+			if cmd == appProbeScript(c.target) {
 				pre++
 			}
 		}
@@ -263,9 +323,9 @@ func TestLaunchAppFailureHasNoState(t *testing.T) {
 	g := f.guest()
 	inner := g.Shell
 	g.Shell = func(ctx context.Context, c string, d time.Duration) adb.Result {
-		if strings.HasPrefix(c, `echo "pid: `) {
+		if c == appProbeScript(AppTarget{Package: pkg}) {
 			cancel()
-			return adb.Result{Out: "pid: \r\n" + front}
+			return adb.Result{Out: installed + "pid: \r\n" + front}
 		}
 		return inner(ctx, c, d)
 	}
@@ -317,6 +377,35 @@ func TestLaunchAppNotInstalled(t *testing.T) {
 	}
 }
 
+func TestLaunchAppRetriesOnlyInstallationAfterProbeTimeout(t *testing.T) {
+	const pkg = "com.example.app"
+	f := &fakeApp{t: t, resolve: adb.Result{Out: pkg + "/.Main"}, tops: []string{topOf(pkg + "/.Main")}}
+	g := f.guest()
+	shell := g.Shell
+	var probes, retries int
+	g.Shell = func(ctx context.Context, cmd string, timeout time.Duration) adb.Result {
+		switch cmd {
+		case appProbeScript(AppTarget{Package: pkg}):
+			probes++
+			return adb.Result{Code: -1, Out: "timeout"}
+		case "pm path " + pkg:
+			retries++
+			return adb.Result{Out: installed}
+		}
+		return shell(ctx, cmd, timeout)
+	}
+	r := Launch(t.Context(), g, AppTarget{Package: pkg})
+	if !r.OK || r.State != AppLaunched || probes != 1 || retries != 1 || f.probes != 1 {
+		t.Fatalf("result=%+v probes=%d retries=%d", r, probes, retries)
+	}
+	f.resolve = adb.Result{Out: "No activity found"}
+	f.probes, f.commands = 0, nil
+	r = Launch(t.Context(), g, AppTarget{Package: pkg})
+	if !r.OK || r.State != AppAlreadyRunning || r.Component != "" || f.probes != 1 || amStarts(f) != 0 {
+		t.Fatalf("missing entry after timeout: %+v, commands %q", r, f.commands)
+	}
+}
+
 func TestLaunchAppPackageManagerUnreachable(t *testing.T) {
 	f := &fakeApp{t: t, pmPath: adb.Result{Code: 1, Out: "error: device offline"}}
 	r := Launch(context.Background(), f.guest(), AppTarget{Package: "com.example.app"})
@@ -341,7 +430,7 @@ func TestLaunchAppInFrontNeedsNoLauncherEntry(t *testing.T) {
 			t.Errorf("went on: %q", c)
 		}
 	}
-	if fmt.Sprint(f.commands) != fmt.Sprint([]string{"pm path " + pkg, appProbeScript(pkg)}) || f.probes != 0 {
+	if fmt.Sprint(f.commands) != fmt.Sprint([]string{appProbeScript(AppTarget{Package: pkg})}) || f.probes != 0 {
 		t.Errorf("commands %q, probes %d", f.commands, f.probes)
 	}
 
@@ -353,6 +442,34 @@ func TestLaunchAppInFrontNeedsNoLauncherEntry(t *testing.T) {
 	}
 	if amStarts(f) != 0 {
 		t.Errorf("started without an entry: %q", f.commands)
+	}
+}
+
+func TestLaunchAppUnknownForegroundWithoutLauncher(t *testing.T) {
+	const pkg = "com.example.app"
+	for _, tc := range []struct {
+		name, top, code string
+	}{
+		{"other app", topOf("com.other.app/.Main"), errs.AppLaunchFailed},
+		{"still unreadable", "top: unavailable", errs.AppLaunchFailed},
+		{"canceled", topOf(pkg + "/.Hidden"), errs.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, pre: &adb.Result{Out: "top: ?"},
+				resolve: adb.Result{Out: "No activity found"}}
+			f.probe = func(context.Context, int) adb.Result {
+				if tc.code == errs.Canceled {
+					cancel()
+				}
+				return adb.Result{Out: tc.top}
+			}
+			r := Launch(ctx, f.guest(), AppTarget{Package: pkg})
+			if r.OK || r.Code != tc.code || f.probes != 1 || amStarts(f) != 0 {
+				t.Fatalf("%+v commands %q", r, f.commands)
+			}
+		})
 	}
 }
 
@@ -490,7 +607,7 @@ func TestLaunchAppCommandsOnlyCarryCheckedNames(t *testing.T) {
 		tops: []string{topOf("com.hypergryph.arknights/com.u8.sdk.U8UnityContext")}}
 	Launch(context.Background(), f.guest(), AppTarget{Package: "com.hypergryph.arknights"})
 	for _, c := range f.commands {
-		if c != ForegroundTopScript && c != appProbeScript("com.hypergryph.arknights") && strings.ContainsAny(c, ";&|`$'\"<>(){}\\\n") {
+		if c != ForegroundTopScript && c != appProbeScript(AppTarget{Package: "com.hypergryph.arknights"}) && strings.ContainsAny(c, ";&|`$'\"<>(){}\\\n") {
 			t.Errorf("command with a shell character: %q", c)
 		}
 	}

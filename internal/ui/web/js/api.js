@@ -48,8 +48,20 @@ async function toError(res) {
     (e && e.message) || t('操作失败，没能识别原因'), e && e.advice, e && e.details, (e && e.output) || (!e?.message ? 'HTTP ' + res.status : ''));
 }
 
+// The page takes each early read once. A retry or refresh always goes to the server.
+const earlyReads = new Map();
+export function prefetch(path) {
+  const read = request('GET', path);
+  read.catch(() => {}); // app.js may not be loaded yet. The first get still receives the error.
+  earlyReads.set(path, read);
+}
+
 export const api = {
-  get: (p, o) => request('GET', p, undefined, o),
+  get(p, o) {
+    const read = earlyReads.get(p);
+    if (read) earlyReads.delete(p);
+    return read && !o ? read : request('GET', p, undefined, o);
+  },
   post: (p, b = {}, o) => request('POST', p, b, o),
   patch: (p, b) => request('PATCH', p, b),
   put: (p, b, o) => request('PUT', p, b, o),
