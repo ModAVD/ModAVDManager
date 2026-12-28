@@ -38,7 +38,7 @@
 - **Windows Vulkan 叠加层默认禁用**：启动模拟器时默认关闭 OBS、RTSS、小黑盒、WeGame、Epic Online Services 与 Steam 的 Vulkan 捕获/叠加层，不影响显卡选卡逻辑。
   - 需录制或排查显示问题时，启动前设 `MODAVD_DISABLE_VULKAN_OVERLAYS=0`。
   - 若已手动设置 `ANDROID_EMU_RENDERDOC`、`VK_INSTANCE_LAYERS`、`VK_LOADER_LAYERS_ENABLE`、`VK_LOADER_LAYERS_ALLOW` 或 `VK_LOADER_LAYERS_DISABLE` 中任一变量，管理器不会附加禁用开关。
-- **宿主 logcat 采集**：Windows 两种引擎在普通模式和诊断模式下均由独立 `modavd` 进程写入 `logs\logcat-mas_<i>-<时间>.txt`，随 qemu 退出而结束。每满 `256 MiB` 在换行处切分；普通实例关闭的分段每台留最新 10 份并计入全根目录 `1 GiB` 日志池（诊断模式见[诊断模式](manager.md#诊断模式)）。
+- **宿主 logcat 采集**：Windows 两种引擎在普通模式和诊断模式下均由独立 `modavd` 进程写入 `logs\logcat-mas_<i>-<时间>.txt`，随 qemu 退出而结束。每满 `256 MiB` 在换行处切分；普通实例每台最多保留最近 10 个已关闭的分段，和其他普通历史日志共享安装目录下的 `512 MiB` 额度。超额时从最旧的文件开始清理。正在写入的文件不计入额度，因此 `logs` 文件夹可能更大。详见[诊断模式](manager.md#诊断模式)。
 - **开机守护**：实例开机成功后启动独立守护进程（随 qemu 退出）。客体内部自行重启时，它负责重做开机调优与客体库补丁，绝不拉起新的模拟器。
 - **并发文件锁**：同实例操作按 `<根>\avd\.mas_<i>.{start,boot,stop}.lock` 排队；开机等待前序开机与关机，关机可打断正在开机的实例。
 

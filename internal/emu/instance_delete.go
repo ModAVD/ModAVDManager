@@ -260,7 +260,7 @@ func (m *Manager) ForgetStorage(ctx context.Context, i int) error {
 }
 
 // Retire diagnostic history before removing its metadata. Otherwise up to 4 GiB immediately joins the ordinary
-// 1 GiB pool. An explicit off value also retries a previous partial cleanup before a repeated delete.
+// 512 MiB pool. An explicit off value also retries a previous partial cleanup before a repeated delete.
 func (m *Manager) prepareDiagnosticDelete(ctx context.Context, i int) error {
 	l, err := m.Root.LockInstanceConfig(i)
 	if err != nil {

@@ -189,7 +189,7 @@ Diagnostic mode is available on supported platforms (Windows Classic and Next en
 
 ### While enabled
 
-- **Retention**: Emulator output, logcat and archived crash dumps are kept for 30 days, along with the latest 20 failed-boot snapshots, under a separate 4 GiB per-instance history limit (independent of the ordinary shared 1 GiB pool). Bridge logs are retained during diagnostics. Active files are excluded from deletion and limits; logcat still rotates at a newline after 256 MiB.
+- **Retention**: Emulator output, logcat and archived crash dumps are kept for 30 days, along with the latest 20 failed-boot snapshots, under a separate 4 GiB per-instance history limit (independent of the ordinary shared 512 MiB pool). Bridge logs are retained during diagnostics. Active files are excluded from deletion and limits; logcat still rotates at a newline after 256 MiB.
 - **Disk safety**: When free space drops below 20 GiB, cleanup falls back to ordinary rules and warns once, resuming when space recovers. Unreadable configuration skips deletion with a warning.
 - **Guest buffers and capture**: `main`, `system` and `kernel` buffers grow to 32 MiB each; others stay at 16 MiB (at most 48 MiB extra guest memory). Host capture adds `kernel` and `dmesg`. Running instances switch immediately; stopped instances apply it at next boot.
 - **External capture coexistence**: If AUTO-MAS or another tool already captures logcat for the same port and serial, the manager neither starts a duplicate capture nor kills the external process.
@@ -203,7 +203,7 @@ When the bundled Digitalis manifest includes a version and patch count, the emul
 Running `modavd set <i> --diagnostics off` or turning it off in settings:
 
 - Immediately trims closed emulator logs, logcats and bridge logs to the latest 10 each, keeps 3 failed-boot snapshots and deletes the instance's dump archive.
-- Returns remaining files to the root's shared 1 GiB pool (which may evict older logs from other ordinary instances if over budget).
+- Returns remaining files to the root's shared 512 MiB pool (which may evict older logs from other ordinary instances if over budget).
 - Restores guest buffers and host capture to ordinary settings. The CLI reports deleted item counts and bytes; rerun if interrupted. The manager previews cleanup counts and asks for confirmation first. On Windows, both Classic and Next keep collecting regular logs.
 
 The switch and first-enabled timestamp are stored in `mas-avd.json` under `instances.<i>.diagnostics` and `diagnosticsSince` (reenabling keeps the original timestamp).

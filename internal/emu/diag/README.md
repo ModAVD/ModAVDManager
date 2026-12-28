@@ -10,7 +10,7 @@
   - Windows 采集助手等待模拟器进程退出或采集取消。每两秒检查私有 ADB 监听端口和采集策略，按监听进程号核对程序名和创建时间，读不到时再查进程快照。
 - [framerate.go](framerate.go)：`logcat` 采集进程顺带每分钟记一条实际帧率到 `logs\mas_<编号>-fps.log`（格式在 [internal/framerate](../../framerate/)），问题包据此汇总以前的帧率。
 - [diagnostics.go](diagnostics.go) / [capture_policy.go](capture_policy.go) / [capture_runtime.go](capture_runtime.go) / [crash_archive.go](crash_archive.go)：诊断模式开关、采集运行时管理与崩溃转储归档。
-- [retention.go](retention.go) / [retention_windows.go](retention_windows.go) / [retention_darwin.go](retention_darwin.go) / [retention_other.go](retention_other.go)：诊断历史空间配额与按平台清理策略。
+- [retention.go](retention.go) / [retention_windows.go](retention_windows.go) / [retention_darwin.go](retention_darwin.go) / [retention_other.go](retention_other.go)：按平台清理历史日志。普通实例共享 512 MiB，诊断实例在磁盘空间充足时每台单独保留至多 4 GiB。正在写入的日志不计入额度。
 
 ## 边界
 
