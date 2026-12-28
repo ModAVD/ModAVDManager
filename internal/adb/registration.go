@@ -8,10 +8,65 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"modavd/internal/host"
 )
+
+type bootTransportKey struct{}
+
+// The tracker runs asynchronously and can outlive the wait. It never writes
+// to a boot trace itself. Keep only fixed labels for this wait's device.
+type bootTransportHistory struct {
+	serial                       string
+	mu                           sync.Mutex
+	first, last, tracked         string
+	offline, missingAfterOffline bool
+	trackInterrupted             bool
+}
+
+// ObserveBootTransport collects existing observations without changing the
+// registration hint. The boot waiter takes one snapshot on its own goroutine.
+func ObserveBootTransport(ctx context.Context, serial string) (context.Context, func() string) {
+	h := &bootTransportHistory{serial: serial, first: "unknown", last: "unknown", tracked: "unknown"}
+	return context.WithValue(ctx, bootTransportKey{}, h), func() string {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return fmt.Sprintf("observed first=%s last=%s track_last=%s saw_offline=%t missing_after_offline=%t track_interrupted=%t",
+			h.first, h.last, h.tracked, h.offline, h.missingAfterOffline, h.trackInterrupted)
+	}
+}
+
+func observeBootTransport(ctx context.Context, serial, state string, tracked bool) {
+	h, _ := ctx.Value(bootTransportKey{}).(*bootTransportHistory)
+	if h == nil || h.serial != serial {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.first == "unknown" {
+		h.first = state
+	}
+	if tracked {
+		h.tracked = state
+	}
+	h.last = state
+	h.offline = h.offline || state == "offline"
+	h.missingAfterOffline = h.missingAfterOffline || h.offline && state == "missing"
+}
+
+// The waiter closes the connection on cancellation. Only an unexpected
+// interruption casts doubt on the last complete list.
+func observeTrackInterruption(ctx context.Context, serial string) {
+	h, _ := ctx.Value(bootTransportKey{}).(*bootTransportHistory)
+	if h == nil || h.serial != serial || ctx.Err() != nil {
+		return
+	}
+	h.mu.Lock()
+	h.trackInterrupted = true
+	h.mu.Unlock()
+}
 
 // RegistrationHint wakes the boot probe on registration or a tracking failure.
 // Only a new transport seen entering authorization or coming online sends true.
@@ -31,32 +86,36 @@ func (c *Client) RegistrationHint(ctx context.Context, serial string) <-chan boo
 		d := net.Dialer{Timeout: time.Second}
 		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 		if err != nil {
+			observeTrackInterruption(ctx, serial)
 			return
 		}
 		defer conn.Close()
 		stop := context.AfterFunc(ctx, func() { conn.Close() })
 		defer stop()
-		done <- trackRegistration(conn, serial)
+		done <- trackRegistration(ctx, conn, serial)
 	}()
 	return done
 }
 
 // host:track-devices sends a complete list immediately, then one on each
 // change. Wait through offline, but let the normal probes handle unauthorized.
-func trackRegistration(conn net.Conn, serial string) bool {
+func trackRegistration(ctx context.Context, conn net.Conn, serial string) bool {
 	const service = "host:track-devices"
 	conn.SetDeadline(time.Now().Add(time.Second))
 	if _, err := fmt.Fprintf(conn, "%04x%s", len(service), service); err != nil {
+		observeTrackInterruption(ctx, serial)
 		return false
 	}
 	var status [4]byte
 	if _, err := io.ReadFull(conn, status[:]); err != nil || string(status[:]) != "OKAY" {
+		observeTrackInterruption(ctx, serial)
 		return false
 	}
 	initial := true
 	for {
 		body, err := readHexPrefixed(conn)
 		if err != nil {
+			observeTrackInterruption(ctx, serial)
 			return false
 		}
 		var target string
@@ -66,14 +125,26 @@ func trackRegistration(conn net.Conn, serial string) bool {
 			}
 			id, state, ok := strings.Cut(line, "\t")
 			if !ok || id == "" || state == "" || strings.Contains(state, "\t") {
+				observeTrackInterruption(ctx, serial)
 				return false
 			}
 			if id == serial {
 				if target != "" {
+					observeTrackInterruption(ctx, serial)
 					return false
 				}
 				target = state
 			}
+		}
+		// Only a complete, valid list can establish absence. Never report an
+		// arbitrary device state or anything from another row of the list.
+		switch target {
+		case "":
+			observeBootTransport(ctx, serial, "missing", true)
+		case "offline", "authorizing", "device", "unauthorized":
+			observeBootTransport(ctx, serial, target, true)
+		default:
+			observeBootTransport(ctx, serial, "other", true)
 		}
 		if target != "" && target != "offline" {
 			return !initial && (target == "authorizing" || target == "device")

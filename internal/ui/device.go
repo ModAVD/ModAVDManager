@@ -287,6 +287,9 @@ func (s *server) captureSharedFrame(i int, e *shotEntry, shot *shotImage) ([]byt
 // metadata-only read can no longer be reused, or rotation changed, read again with pixels.
 func (s *server) readSharedFrame(i int, e *shotEntry, format uint32, reusable func(string) bool) (sharedFrame, displayRotation, string, error) {
 	for attempt := 0; ; attempt++ {
+		// The metadata probe and pixel copy may have different dimensions.
+		// Reuse only the configured orientation for this attempt.
+		var orientation string
 		before, knownBefore := s.currentShotRotation(e)
 		var skipPixels func(sharedFrame) bool
 		if attempt == 0 {
@@ -295,7 +298,7 @@ func (s *server) readSharedFrame(i int, e *shotEntry, format uint32, reusable fu
 				if knownBefore {
 					frame.setLayout(before)
 				} else {
-					angle = s.fallbackShotRotation(i, frame)
+					angle = s.fallbackShotRotation(i, frame, &orientation)
 				}
 				id := frame.id(angle)
 				return id != "" && reusable(id)
@@ -320,7 +323,7 @@ func (s *server) readSharedFrame(i int, e *shotEntry, format uint32, reusable fu
 		if known {
 			frame.setLayout(rotation)
 		} else {
-			angle = s.fallbackShotRotation(i, frame)
+			angle = s.fallbackShotRotation(i, frame, &orientation)
 		}
 		id := frame.id(angle)
 		if reuse := reusable(id); !reuse && frame.pixels == nil && attempt == 0 {

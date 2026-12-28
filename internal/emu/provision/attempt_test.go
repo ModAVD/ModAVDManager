@@ -26,7 +26,7 @@ func TestCanceledAttemptCannotFinish(t *testing.T) {
 		}
 		return l, nil
 	}
-	a := Attempt{Root: r, Held: func(int) bool { return true }, LockStop: func(context.Context, int) (*host.FileLock, error) { return acq(stop) }, TryCreate: func(int) (*host.FileLock, error) { return acq(filepath.Join(r.Dir, "create.lock")) }}
+	a := Attempt{Root: r, Held: func(int) bool { return true }, LockStop: func(context.Context, int) (*host.FileLock, error) { return acq(stop) }, TryCreate: func(context.Context, int) (*host.FileLock, error) { return acq(filepath.Join(r.Dir, "create.lock")) }}
 	if err := a.RequestCancelLocked(2); err != nil {
 		t.Fatal(err)
 	}

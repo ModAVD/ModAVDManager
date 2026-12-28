@@ -39,7 +39,7 @@ func (c *Client) setupShell(ctx context.Context, serial, command string, timeout
 	if left <= 0 {
 		return failed(false, fmt.Sprintf("adb shell %s 超时（%.0f 秒）", command, timeout.Seconds()))
 	}
-	return c.Run(ctx, RunOptions{Serial: serial, Timeout: left, TotalTimeout: true, Reregister: true}, "shell", command)
+	return c.Run(ctx, RunOptions{Serial: serial, Timeout: left, TotalTimeout: true, Reregister: true, managedShell: true}, "shell", command)
 }
 
 // Setup commands can have side effects. Fall back to adb.exe only before

@@ -7,6 +7,7 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
@@ -121,4 +122,76 @@ func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
 
 func (m *Manager) stoppedQemuPath(i int) string {
 	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".last-stop")
+}
+
+// A successful stop stays successful even if adb cannot be retired. Keep
+// this optional step inside the remaining stop budget, including lock wait.
+func (m *Manager) cleanupIdleAdb(ctx context.Context, left time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, min(left, adbCleanupTimeout))
+	defer cancel()
+	if err := m.stopIdleAdb(ctx); err != nil {
+		m.Log.Warnf("未能清理空闲的私有 adb server（kill-server）：%v", err)
+	}
+}
+
+func (m *Manager) stopIdleAdb(ctx context.Context) error {
+	if err := ctxErr(ctx); err != nil {
+		return err
+	}
+	gate, err := m.adbIdleLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer gate.Unlock()
+	var indexes []int
+	for i := 0; i <= root.MaxIndex; i++ {
+		if !root.ValidIndex(i) {
+			continue
+		}
+		// A creation can already own a slot without any AVD files.
+		// The task lock spans bridge restarts. The restart lock alone
+		// would also count other ordinary stops as pending starts.
+		for _, kind := range []string{"create", "start", "boot", bridgeTaskLock} {
+			if held, err := host.ExclusiveLockHeld(m.lockPath(i, kind)); held || err != nil {
+				return err
+			}
+		}
+		if _, alive := m.unregisteredLauncherOf(i); alive ||
+			(engine.Next.Runtime().Process == engine.DarwinNextProcess && m.nextLeasePresent(i)) {
+			return nil
+		}
+		indexes = append(indexes, i)
+	}
+	// Ordinary status tolerates a failed snapshot. Here it must never be
+	// taken for proof that the last instance has exited.
+	procs, err := listQemuProcesses()
+	if err != nil {
+		return err
+	}
+	r, err := m.Root.SnapshotRuntime()
+	if err != nil {
+		return err
+	}
+	running, err := emuboot.Scan([]*root.Root{r}, indexes, func() ([]host.Process, error) { return procs, nil })
+	if err != nil || len(running) != 0 {
+		return err
+	}
+	// A running guest can lose its registration file. Check the last
+	// known process identity and the instance listeners independently.
+	plan := r.Ports()
+	var ports []int
+	for _, i := range indexes {
+		if rec, ok := m.readBootRecord(i); ok {
+			for _, p := range procs {
+				if rec.Names(p) {
+					return nil
+				}
+			}
+		}
+		ports = append(ports, plan.Console(i), plan.Adb(i), plan.Grpc(i))
+	}
+	if busy, err := host.BusyPorts(ports); err != nil || len(busy) > 0 {
+		return err
+	}
+	return m.withRuntime(r).ADB.StopPrivateServer(ctx)
 }

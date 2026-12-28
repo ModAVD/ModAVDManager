@@ -308,7 +308,8 @@ function generalPart({ signal }) {
 
   return {
     el: section(T.gen.title, line(T.gen.lang, language.el).el, h('div', { class: 'line' }, h('span', { class: 'line-name', text: T.gen.root }), path, folder),
-      h('div', { class: 'line' }, h('span', { class: 'line-name', text: T.gen.stat }), link(T.gen.privacy, inPageLang('guide/privacy')), flag.el)),
+      h('div', { class: 'line' }, h('span', { class: 'line-name' }, h('span', { text: T.gen.stat }), h('small', { text: T.gen.statNote })),
+        link(T.gen.privacy, inPageLang('guide/privacy')), flag.el)),
     set() {
       const root = S.info?.root?.root || S.list?.root || '';
       setText(path, root);

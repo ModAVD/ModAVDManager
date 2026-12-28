@@ -22,3 +22,23 @@ go test ./internal/emu/window
 ```
 
 macOS Next 授权测试需在启用 cgo 的 Apple Silicon Mac 上运行。老板键与跨引擎窗口生命周期的 Windows 集成测试留在根包 `internal/emu`。
+
+在 Windows 上核对多实例老板键（[ModAVD/ModAVD#997](https://github.com/ModAVD/ModAVD/issues/997)）：
+
+```powershell
+go test ./internal/emu -run '^TestToggleBossKey(Windows)?$' -count=1
+go test ./internal/emu -run '^$' -bench '^BenchmarkToggleBossKeyWindows$' -benchtime=10x -count=3
+```
+
+老板键只对已有窗口请求隐藏或显示，不进入关闭窗口程序的「后台运行」流程。测试用独立进程模拟 Next 的窗口程序，核对切换前后的主窗口句柄和进程，其他快捷键、无窗口实例和 Qt 辅助窗口不参与切换。
+
+基准分别运行 1、5、9 个窗口，交替隐藏和显示，等本次切换完成才开始下一次。每次按键记录以下指标，耗时单位为纳秒。
+
+| 指标 | 测量范围 |
+| --- | --- |
+| `dispatch-ns/op` | 从调用 `ToggleBossKey` 到返回，包含下面两类进程查询 |
+| `settled-ns/op` | 从同一起点到观察到全部主窗口的可见状态变化，包含轮询开销 |
+| `qemu-scans/op`、`qemu-scan-ns/op` | 查找引擎时调用 `listQemuProcesses` 的次数和总耗时 |
+| `window-finds/op`、`window-find-ns/op` | 核对窗口归属时调用 `windowProgramFind` 的次数和总耗时，Windows 上每次查找也会获取进程快照 |
+
+引擎枚举结果会丢弃，只使用测试提供的引擎进程和启动参数。这里不测全局热键分发、桌面合成和客体渲染。

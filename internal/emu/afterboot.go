@@ -26,7 +26,7 @@ import (
 type afterBootResult struct {
 	nextRestart     bool
 	bootTraceReason string
-	// translatorFallback: the restart goes back to the Google translator (ksu/translator.go)
+	// translatorFallback: the restart goes back to the Google translator (ksu/translator.go or ksu/stock_modules.go)
 	translatorFallback bool
 	nextServices       nextServiceExpect
 	FirstBoot          bool
@@ -175,7 +175,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		return r, err
 	}
 
-	// Install only on a cold boot we launched with explicit settings. Never
+	// Install only on a cold boot we launched with this plan. Never
 	// restart an adopted VM because its settings changed while it was running.
 	if stock, _ := ctx.Value(stockModulesKey{}).(ksu.StockModules); mode == setupLaunched && stock.Any() {
 		if !running || m.bootStopped(i, p) {
@@ -188,6 +188,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		if reason != "" {
 			r.nextRestart = true
 			r.bootTraceReason = reason
+			r.translatorFallback = reason == ksu.StockFallbackReason
 			return r, nil
 		}
 	}

@@ -54,8 +54,8 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 		entryEngine = spec.Kind
 		if req.NextTranslator != nil {
-			if !ksu.WindowsTranslator(in) {
-				return nil, errs.New(errs.Unsupported, "转译层设置仅适用于 Windows 新引擎的 Google Play 实例")
+			if spec.Kind != in.Engine || !ksu.SupportsTranslatorSetting(in) {
+				return nil, errs.New(errs.Unsupported, "转译层设置仅适用于 Windows 和 Linux 新引擎的 Google Play 实例")
 			}
 			if !instsettings.ValidNextTranslator(*req.NextTranslator) {
 				return nil, errs.New(errs.InvalidArgument, "转译层只能是 auto、google 或 digitalis")
@@ -300,7 +300,7 @@ func instanceConfig(in *avd.Instance, meta *jsonord.Obj) InstanceConfig {
 	if n, ok := in.DataPartitionGB(); ok {
 		cfg.DataPartitionGB = n
 	}
-	if ksu.WindowsTranslator(in) {
+	if ksu.SupportsTranslatorSetting(in) {
 		settings, _ := instsettings.Load(in.Dir, nil)
 		cfg.NextTranslator = ksu.TranslatorSetting(settings)
 	}

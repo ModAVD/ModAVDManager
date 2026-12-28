@@ -1323,7 +1323,7 @@ func (m *Manager) creationAttempt() provision.Attempt {
 		LockStop: func(ctx context.Context, i int) (*host.FileLock, error) {
 			return m.lock(ctx, i, "stop", stopLockWait, "正在关机")
 		},
-		TryCreate: func(i int) (*host.FileLock, error) { return m.tryInstanceLock(i, "create", "正在新建") },
+		TryCreate: m.takeCreateLock,
 	}
 }
 func (m *Manager) allocator() provision.Allocator {

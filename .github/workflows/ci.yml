@@ -57,6 +57,8 @@ jobs:
         run: python -B -I -X utf8 scripts/test_component_release.py
       - name: trim measurement tests
         run: python -B -I -X utf8 scripts/test_measure_trim.py
+      - name: offline guest isolation tests
+        run: python -B -I -X utf8 scripts/test_guest_isolation.py
       # go.mod's go line is "go 1.26", which setup-go resolves to the newest 1.26.x; build.ps1 wants the exact
       # toolchain line.
       - name: go version
@@ -78,30 +80,9 @@ jobs:
           node-version: 24
           # nothing is installed with a package manager; zizmor flags the default cache on release branches
           package-manager-cache: false
-      - name: display coordinate tests
+      - name: UI tests
         if: env.FULL == 'true'
-        run: node --test scripts/test_display_tap.mjs
-      - name: disk UI tests
-        if: env.FULL == 'true'
-        run: node --test scripts/test_compact_format.mjs scripts/test_card_cfg.mjs
-      - name: theme UI tests
-        if: env.FULL == 'true'
-        run: node --test scripts/test_theme_ui.mjs
-      - name: look and text tests
-        if: env.FULL == 'true'
-        run: node --test scripts/test_palette.mjs scripts/test_cardlook.mjs scripts/test_copy.mjs scripts/test_notices.mjs scripts/test_statusline.mjs scripts/test_grid.mjs scripts/test_pagestate.mjs scripts/test_layout_ui.mjs scripts/test_pane_ui.mjs scripts/test_live.mjs scripts/test_apps_ui.mjs scripts/test_phone_copy.mjs scripts/test_phone_page.mjs scripts/test_phone_logic.mjs scripts/test_phone_ui.mjs scripts/test_phone_iphone.mjs scripts/test_phone_full.mjs scripts/test_pane_pages.mjs scripts/test_create_ui.mjs scripts/test_pane_system.mjs scripts/test_keymap_pages.mjs scripts/test_pane_apps.mjs scripts/test_pane_manager.mjs scripts/test_pane_phone.mjs
-      - name: window UI tests
-        if: env.FULL == 'true'
-        run: node --test scripts/test_window_ui.mjs
-      - name: engine UI tests
-        if: env.FULL == 'true'
-        run: node --test scripts/test_engine_ui.mjs
-      - name: page module UI tests
-        if: env.FULL == 'true'
-        # these load the real page modules with vm.SourceTextModule
-        run: >-
-          node --experimental-vm-modules --test scripts/test_gles32_ui.mjs
-          scripts/test_kernelsu_ui.mjs scripts/test_playstore_ui.mjs scripts/test_topbar_ui.mjs
+        run: node scripts/ci_ui.mjs checks
       - name: gofmt
         if: env.FULL == 'true'
         shell: pwsh
@@ -249,7 +230,7 @@ jobs:
           # nothing is installed with a package manager; zizmor flags the default cache on release branches
           package-manager-cache: false
       - name: create cancellation menu tests
-        run: node --experimental-vm-modules --test scripts/test_create_cancel.mjs scripts/test_create_batch_ui.mjs
+        run: node scripts/ci_ui.mjs create-cancel
 
   zizmor:
     name: Workflow security (zizmor)

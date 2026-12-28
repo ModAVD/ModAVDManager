@@ -15,8 +15,10 @@ package adb
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -47,6 +49,9 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeAdbServer())
 	case "client":
 		os.Exit(fakeAdbClient(os.Args[1:]))
+	case "qemu":
+		time.Sleep(time.Minute) // test QEMU, stopped by Manager.Stop
+		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
@@ -147,6 +152,9 @@ func fakeAdbClient(args []string) int {
 	}
 	switch args[0] {
 	case "shell":
+		if slices.Equal(args, []string{"shell", "sync"}) && fakeDeviceState(serial) == "device" {
+			return 0
+		}
 		if !slices.Equal(args, []string{"shell", "getprop", "sys.boot_completed"}) {
 			return 1
 		}
@@ -194,12 +202,22 @@ func fakeAdbClient(args []string) int {
 		fmt.Fprintf(os.Stderr, "error: device '%s' not found\n", serial)
 		return 1
 	case "kill-server": // like adb: the server of -P <port> ends, nothing is printed
+		if path := os.Getenv("MODAVD_FAKE_ADB_IDLE_LOCK"); path != "" {
+			if held, err := win.ExclusiveLockHeld(path); err != nil || !held {
+				fmt.Fprintln(os.Stderr, "cleanup released the root lock before kill-server")
+				return 1
+			}
+		}
 		if os.Getenv(fakeAdbIgnoreKillEnv) != "" {
 			return 0 // a server that does not go away
 		}
+		exe, err := os.Executable()
+		if err != nil {
+			return 1
+		}
 		n, _ := strconv.Atoi(port)
 		if pid, up, err := win.ListenerPID(n); err == nil && up {
-			if p, ok := win.FindProcess(pid); ok {
+			if p, ok := fakeServerProcess(pid, exe); ok {
 				p.Kill()
 				p.Wait(5 * time.Second)
 			}
@@ -286,13 +304,23 @@ func (f *fakeAdb) reset(t *testing.T, lines ...string) {
 	f.logs.mu.Unlock()
 }
 
+// Never end a real adb if a different process won the test port.
+func fakeServerProcess(pid uint32, exe string) (win.Process, bool) {
+	p, ok := win.FindProcess(pid)
+	if !ok || !isAdbName(p.Name) {
+		return win.Process{}, false
+	}
+	path, err := p.ImagePath()
+	return p, err == nil && samePath(path, exe)
+}
+
 func (f *fakeAdb) killServer(t *testing.T) {
 	t.Helper()
 	pid, up, err := win.ListenerPID(f.port)
 	if err != nil || !up {
 		return
 	}
-	if p, ok := win.FindProcess(pid); ok && isAdbName(p.Name) {
+	if p, ok := fakeServerProcess(pid, f.c.Root.AdbExe()); ok {
 		p.Kill()
 		p.Wait(5 * time.Second)
 	}
@@ -304,6 +332,9 @@ func newFakeAdb(t *testing.T) *fakeAdb {
 	dir := tempDir(t)
 	port := freePort(t)
 	script := freePort(t)
+	if script == port {
+		t.Skip("the test needs two different adb ports")
+	}
 	for _, p := range []int{port, script} {
 		if p == 5037 || p == root.DefaultAdbServerPort || p == root.DefaultScriptAdbServerPort || p == 20089 ||
 			(p >= 20000 && p <= 20099) {
@@ -320,6 +351,9 @@ func newFakeAdb(t *testing.T) *fakeAdb {
 	}
 	if got := r.AdbServerPort(); got != port {
 		t.Fatalf("测试根目录的 adbServerPort 读成了 %d（应为 %d），不往下测", got, port)
+	}
+	if got := r.ScriptAdbServerPort(); got != script {
+		t.Fatalf("script port changed from %d to %d", script, got)
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -342,6 +376,44 @@ func newFakeAdb(t *testing.T) *fakeAdb {
 	f.c = New(r, logx.New(f.logs.sink))
 	t.Cleanup(func() { f.killServer(t) })
 	return f
+}
+
+// NewStopTestADB shares the existing fixture with the external Manager tests
+// without making the adb package import emu.
+func NewStopTestADB(t *testing.T) (*Client, func()) {
+	t.Helper()
+	f := newFakeAdb(t)
+	r := f.c.Root
+	script := r.ScriptAdbServerPort()
+	for n := range 100 {
+		base := 22000 + ((os.Getpid()+n)%100)*100
+		ports := root.PortPlan{Base: base}.InstancePorts()
+		if ports[f.port] || ports[script] {
+			continue
+		}
+		check := append(slices.Collect(maps.Keys(ports)), f.port, script)
+		if busy, err := win.BusyPorts(check); err != nil || len(busy) > 0 {
+			continue
+		}
+		meta := fmt.Sprintf(`{"portBase":%d,"adbServerPort":%d,"scriptAdbServerPort":%d,"shareDefaultAdbServer":false}`, base, f.port, script)
+		if err := os.WriteFile(filepath.Join(r.Dir, root.MetadataFile), []byte(meta), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if r.Ports().Base != base || r.AdbServerPort() != f.port || r.ScriptAdbServerPort() != script || r.CheckPorts() != nil {
+			t.Fatal("unexpected private test port plan")
+		}
+		t.Setenv("MODAVD_FAKE_ADB_IDLE_LOCK", filepath.Join(r.AvdHome(), ".adb-idle.lock"))
+		return f.c, func() { f.reset(t) }
+	}
+	t.Skip("no free test port plan")
+	return nil, nil
+}
+
+// StopTestRegistered asks the running server itself. An adb client could
+// start a new one and hide the disappearance of the original listener.
+func StopTestRegistered(t *testing.T, c *Client, i int) bool {
+	devices, err := serverDevices(t.Context(), c.Root.AdbServerPort(), time.Second)
+	return err == nil && slices.Contains(devices, c.Root.Ports().Serial(i))
 }
 
 // stubQemu makes qemuOnAdbPort answer with p / ok and record its calls.
@@ -701,7 +773,7 @@ func TestServerStartsAndScriptServer(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		if pid, up, _ := win.ListenerPID(scriptPort); up {
-			if p, ok := win.FindProcess(pid); ok && isAdbName(p.Name) {
+			if p, ok := fakeServerProcess(pid, f.c.Root.AdbExe()); ok {
 				p.Kill()
 				p.Wait(5 * time.Second)
 			}
@@ -1034,5 +1106,60 @@ func TestRestartServerOldServerStays(t *testing.T) {
 	}
 	if !strings.Contains(errs.OutputOf(err), "kill-server") || !strings.Contains(err.Error(), "未重新启动") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestStopPrivateADBServerOwnership(t *testing.T) {
+	f := newFakeAdb(t)
+	if up, err := f.c.EnsureServer(t.Context(), 10*time.Second); !up || err != nil {
+		t.Fatalf("private server: %v %v", up, err)
+	}
+	private := f.c.ServerPID()
+	// Even an identical SDK and port plan do not grant another root
+	// permission to shut down this server.
+	dir := tempDir(t)
+	meta, err := json.Marshal(map[string]any{"sdkRoot": f.c.Root.RuntimeSDK(), "adbServerPort": f.port,
+		"scriptAdbServerPort": f.c.Root.ScriptAdbServerPort()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, root.MetadataFile), meta, 0600); err != nil {
+		t.Fatal(err)
+	}
+	other, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := New(other, nil)
+	if other.AdbExe() != f.c.Root.AdbExe() || private == 0 || foreign.ServerPID() != private {
+		t.Fatal("fixture does not share the same adb")
+	}
+	if err := foreign.StopPrivateServer(t.Context()); err == nil || f.c.ServerPID() != private {
+		t.Fatalf("foreign private server not protected: %v", err)
+	}
+	record, err := os.ReadFile(f.c.privateServerRecord())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(other.LogsDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(foreign.privateServerRecord(), record, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := foreign.StopPrivateServer(t.Context()); err == nil || f.c.ServerPID() != private {
+		t.Fatalf("copied server record authorized another root: %v", err)
+	}
+	if up, err := f.c.EnsureScriptServer(t.Context(), 10*time.Second); !up || err != nil {
+		t.Fatalf("script server: %v %v", up, err)
+	}
+	scriptPID, up, err := win.ListenerPID(f.c.Root.ScriptAdbServerPort())
+	script, found := fakeServerProcess(scriptPID, f.c.Root.AdbExe())
+	if err != nil || !up || !found {
+		t.Fatal("missing script server")
+	}
+	t.Cleanup(func() { _ = script.Kill(); script.Wait(5 * time.Second) })
+	if err := f.c.StopPrivateServer(t.Context()); err != nil || f.c.ServerPID() != 0 || !script.Alive() {
+		t.Fatalf("expected only the script server to survive: %v", err)
 	}
 }

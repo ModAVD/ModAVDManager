@@ -6,6 +6,9 @@ package buildinfo
 // change the exe in every release). The ModAVD package version comes from the root at run time.
 var Version = "0.55.0"
 
+// ReleaseBuild is set in the disposable component build tree, except for PR previews.
+const ReleaseBuild = false
+
 // Protocol is the version of the machine-readable contract: the commands, the JSON written by `--json`, the exit codes
 // and the MCP tool schemas. Callers such as AUTO-MAS check it (`modavd version --json`) before relying on a field.
 // Add fields freely; bump it only when a command, a field or a meaning changes or goes away.

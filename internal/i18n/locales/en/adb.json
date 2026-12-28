@@ -1,4 +1,6 @@
 {
+  "无法确认端口 %d 上的 adb server 属于本目录": "Could not confirm that the adb server on port %d belongs to this installation.",
+  "端口 %d 上的 adb server 仍在监听": "The adb server is still listening on port %d.",
   "模拟器的%s连接端口 %d 被 %s 占用": "The emulator’s %s connection port %d is in use by %s",
   "未知程序": "an unknown application",
   "请先关闭占用端口的程序；如果不能关闭，请改用其他空闲端口": "Close the application using this port. If you cannot close it, choose a different unused port.",

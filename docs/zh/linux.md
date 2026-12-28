@@ -114,24 +114,28 @@ Linux Next 以 `-no-window -no-qt` 启动预览版引擎。要从管理器或用
 
 ## 机型和 ARM64 转译
 
-Linux Next 默认使用系统机型。实验性的机型选择仅在 Google Play 镜像、内核匹配且 KernelSU 组件通过校验时可用。当前匹配的组件为 `ksuinit`、`ksud` 和 `kernelsu.ko`，目录是 `<根目录>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/`。机型功能不需要 `manager.apk`。
+Linux x64 整包在 `ui/flutter/data/engine-next/` 下自带 Digitalis 和 KernelSU。准备好上面的 Android SDK 和系统镜像后即可使用。使用外部 `sdkRoot` 也从整包读取这两个组件。整包更新会一起更新它们，保留 SDK 中的文件。KernelSU 仅在 Android 客体内加载，**客体 ADB shell 可获得 root**，普通应用默认没有授权。要关闭，请在实例 `modavd.toml` 的 `[guest]` 下设 `next_kernelsu = "off"` 后冷启动。
+
+单独的管理器、FlutterUI 预览包或旧版整包没有这些文件时，可在 SDK 的 `emulator/engine-next/kernelsu/3.3.2/android16-6.12/` 下准备 `ksuinit`、`ksud` 和 `kernelsu.ko`。转译和机型功能都无需 `manager.apk`。Linux Next 默认使用系统机型。实验性的机型选择需要 Google Play 镜像、匹配的内核和校验通过的 KernelSU。
 
 请先备份实例，在该实例的 `modavd.toml` 的 `[guest]` 下明确设置 `next_kernelsu = "on"`，再从机型列表选择内置预设。机型只影响 Android 报告的制造商、品牌和型号，不会改变实际硬件或保证游戏开放高帧率。
 
 也可以只设置 CPU 和 GPU 名称，不选机型。在「机型」里手填四项，或点「填入所选机型的名称」再修改。切换机型不会覆盖手填值，留空并冷启动可恢复镜像值。名称影响整个实例的 Android Build SoC 字段和 ANGLE 的 OpenGL ES 查询，不改变频率、温控或 Vulkan 设备。应用可能改变画质或出现渲染问题。名称会出现在配置和启动参数中，请勿填写隐私信息。使用自定义 GPU 厂商或名称时暂停记录渲染器，清空后冷启动再检测变更的渲染设置。
 
-Google Play 实例默认使用 Google 的 ARM64 转译器，也可以[试用 Digitalis](#试用-digitalis)。
+Android 17 x86_64 Google Play 实例默认优先使用 [Digitalis](#digitalis) 做 ARM64 转译。组件不可用时，自动模式会退回镜像自带的 Google 转译器。
 
 在 Linux Next 的 Android 17 x86_64 Play 实例上，如果明日方舟停在启动画面，日志显示 `pool-3-thread-1` 在 `linker64` 的 `solist_get_head` 处发生段错误，可在同一节设置 `next_kernelsu = "on"` 和 `next_linker_alias = true`。符号别名默认关闭，使用上面的 KernelSU 组件，无需选择机型或安装 Digitalis。冷启动时仅为该实例挂载带兼容符号别名的 `linker64` 副本，共享系统镜像和游戏文件保持不变。设回 `next_linker_alias = false` 后冷启动即可恢复原版 `linker64`，机型预设和 Digitalis 可以继续使用。
 
-机型预设、自定义名称、Digitalis 和符号别名首次一起安装时，只会自动多重启一次。启用其中任一项都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。全部恢复默认后，冷启动使用原始启动镜像，已安装的客体文件会保留。
+机型预设、自定义名称、Digitalis 和符号别名首次一起安装时，只会自动多重启一次。启用其中任一项都会让客体 ADB shell 获得 root 权限，普通应用默认没有授权。游戏可能限制这类环境。将 `next_kernelsu` 设为 `"off"` 后，冷启动使用原始启动镜像，已安装的客体文件会保留。
 
-### 试用 Digitalis
+### Digitalis
 
-[Digitalis](https://github.com/ModAVD/ModAVDDigitalis) 是另一套 ARM64 转译层，只用于 Google Play 实例。换用它不用更换系统镜像，也不用选择机型。
+默认的 `auto` 会为通过校验的 [Digitalis](https://github.com/ModAVD/ModAVDDigitalis) 自动加载 KernelSU，无需选择机型。启动时不会下载组件。整包清单列出了 Digitalis 时，组件必须匹配清单。没有清单或清单未列出该组件时，自动模式只接受官方 v1.2.5。
+
+使用自带这两个组件的整包时，直接从第 3 步开始。若已手动安装 Digitalis，自动模式优先使用整包版本，显式选择 `"digitalis"` 则优先使用 SDK 中的版本。
 
 1. 关闭并备份实例，按上文放好 KernelSU 组件。
-2. 从 [ModAVDDigitalis 的 Releases](https://github.com/ModAVD/ModAVDDigitalis/releases) 把同一版本的 ZIP 和 `SHA256SUMS.txt` 下载到一个空目录，在其中核对并解压。`ROOT` 是实际根目录，SDK 不在它的 `sdk/` 下时改用实际路径。更换版本时先删除旧的 `digitalis` 目录。
+2. 从 [ModAVDDigitalis v1.2.5](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.2.5) 把同一版本的 ZIP 和 `SHA256SUMS.txt` 下载到一个空目录，在其中核对并解压。`ROOT` 是实际根目录，SDK 不在它的 `sdk/` 下时改用实际路径。更换版本时先删除旧的 `digitalis` 目录。
 
    ```sh
    component="$ROOT/sdk/emulator/engine-next/digitalis"
@@ -140,16 +144,10 @@ Google Play 实例默认使用 Google 的 ARM64 转译器，也可以[试用 Dig
      (cd "$component" && sha256sum -c SHA256SUMS)
    ```
 
-3. 在该实例 `modavd.toml` 的 `[guest]` 下设置两项：
+3. 在实例的 `modavd.toml` 中，`[guest]` 下的 `next_kernelsu` 和 `next_translator` 均可省略或设为 `"auto"`。冷启动时管理器逐个核对文件。首次安装或更换组件时会自动多冷启动一次，然后在 `zygote64` 中核对转译库和 ARM64 运行器。
+4. 如果缺少组件或校验失败，自动模式直接使用 Google。若安装或开机后验证失败，管理器会再冷启动一次改用 Google。回退只对本次启动生效，修好组件后下次冷启动会重新检查。
 
-   ```toml
-   next_kernelsu = "on"
-   next_translator = "digitalis"
-   ```
-
-4. 冷启动。管理器逐项核对组件文件，首次安装或更换组件后自动多冷启动一次，再确认 `zygote64` 加载的是这份转译库。核对不通过或没有生效时，启动会报错。
-
-手工准备的根目录没有整包清单，启动时会提示用的不是随包的 Digitalis，可以继续使用。改回 `"google"` 或 `"auto"` 后冷启动即可恢复 Google 转译器。
+要固定使用原生转译，请设 `next_translator = "google"`。要完全关闭 KernelSU，请设 `next_kernelsu = "off"`，这也会禁用 Digitalis。显式设置 `next_translator = "digitalis"` 允许使用通过逐项校验的自定义组件，启动时会提示。此时组件损坏或未生效会报错。所有设置在下次冷启动生效。
 
 ## 已知限制
 

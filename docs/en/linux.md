@@ -114,24 +114,28 @@ See the [CLI reference](cli.md#play) for launching a game and waiting for it to 
 
 ## Device profiles and ARM64 translation
 
-Linux Next uses the system model by default. Experimental device profiles require a Play image, a matching kernel and verified KernelSU files. Place `ksuinit`, `ksud` and `kernelsu.ko` in `<root>/sdk/emulator/engine-next/kernelsu/3.3.2/android16-6.12/` for the current profile. Device profiles do not require `manager.apk`.
+The full Linux x64 package includes Digitalis and KernelSU in `ui/flutter/data/engine-next/`. Once the Android SDK and image above are ready, the manager can use both components, even with an external `sdkRoot`. Package updates replace them together and preserve your SDK files. KernelSU runs inside Android and **gives the guest ADB shell root access**. Apps receive no grant by default. To disable it, set `next_kernelsu = "off"` under `[guest]` in the instance's `modavd.toml` and cold boot.
+
+For a standalone manager, FlutterUI preview or older package without these files, place `ksuinit`, `ksud` and `kernelsu.ko` in `emulator/engine-next/kernelsu/3.3.2/android16-6.12/` in your SDK. Translation and device profiles work without `manager.apk`. Linux Next uses the system model by default. Experimental device profiles require a Play image, a matching kernel and verified KernelSU files.
 
 Back up the instance and explicitly set `next_kernelsu = "on"` under `[guest]` in its `modavd.toml`, then choose a preset. A preset changes the reported Android manufacturer, brand and model. It cannot change hardware or guarantee higher frame rates.
 
 You can set CPU and GPU names without choosing a device. Enter them in the device panel or fill in the selected model’s suggested names and edit them. Switching models keeps your edits. Clear a field and cold boot to restore the image default. These names affect Android Build SoC fields and ANGLE OpenGL ES queries across the instance, not clocks, thermal controls or Vulkan devices. Apps may change graphics quality or render incorrectly. Avoid private information: names appear in the configuration and launch arguments. A custom GPU vendor or renderer pauses renderer detection. Clear both and cold boot to recheck changed graphics settings.
 
-Google Play instances use the Google ARM64 translator by default. You can also [try Digitalis](#trying-digitalis).
+Android 17 x86_64 Google Play instances prefer [Digitalis](#digitalis) for ARM64 translation by default. Auto falls back to the stock Google translator when Digitalis is unavailable.
 
 On Linux Next with an Android 17 x86_64 Play image, Arknights may freeze at the splash screen. If the log shows a segmentation fault in `solist_get_head` in `linker64` on `pool-3-thread-1`, try setting `next_kernelsu = "on"` and `next_linker_alias = true` in the same section. Symbol aliases are off by default and use the KernelSU files above. You can use them without a device preset or Digitalis. On cold boot, the instance mounts its own copy of `linker64` with legacy symbol aliases. The shared system image and game files stay unchanged. Set `next_linker_alias = false` and cold boot to restore the stock `linker64` while keeping the device preset and Digitalis active.
 
-Installing a device preset, custom names, Digitalis and symbol aliases together for the first time takes just one extra automatic cold boot. Any of these features gives root access to the guest ADB shell. Apps have no grant by default. Games may restrict this environment. Returning all four features to their defaults and cold booting restores the original boot image and leaves installed guest files in place.
+Installing a device preset, custom names, Digitalis and symbol aliases together for the first time takes just one extra automatic cold boot. Any of these features gives root access to the guest ADB shell. Apps have no grant by default. Games may restrict this environment. Setting `next_kernelsu = "off"` and cold booting restores the original boot image and leaves installed guest files in place.
 
-### Trying Digitalis
+### Digitalis
 
-[Digitalis](https://github.com/ModAVD/ModAVDDigitalis) is another ARM64 translator, for Google Play instances only. Switching to it needs neither a different system image nor a device preset.
+The default `auto` setting loads KernelSU for verified [Digitalis](https://github.com/ModAVD/ModAVDDigitalis) without requiring a device preset. The manager does not download components at startup. Auto requires a match with the Digitalis entry in the package manifest. If there is no manifest or no such entry, Auto accepts only the official v1.2.5 release.
+
+Start at step 3 if your package includes these components. If you also installed Digitalis manually, Auto prefers the bundled version. Explicit `"digitalis"` prefers the copy in your SDK.
 
 1. Shut down the instance, back it up and put the KernelSU files in place as described above.
-2. Download the ZIP and `SHA256SUMS.txt` of the same version from the [ModAVDDigitalis releases](https://github.com/ModAVD/ModAVDDigitalis/releases) into an empty directory. Verify and unpack them there. `ROOT` is your actual root. If the SDK is not in its `sdk/` directory, use the actual path. When changing versions, delete the old `digitalis` directory first.
+2. Download the ZIP and `SHA256SUMS.txt` of the same version from the [ModAVDDigitalis v1.2.5 release](https://github.com/ModAVD/ModAVDDigitalis/releases/tag/v1.2.5) into an empty directory. Verify and unpack them there. `ROOT` is your actual root. If the SDK is not in its `sdk/` directory, use the actual path. When changing versions, delete the old `digitalis` directory first.
 
    ```sh
    component="$ROOT/sdk/emulator/engine-next/digitalis"
@@ -140,16 +144,10 @@ Installing a device preset, custom names, Digitalis and symbol aliases together 
      (cd "$component" && sha256sum -c SHA256SUMS)
    ```
 
-3. Set both options under `[guest]` in the instance's `modavd.toml`:
+3. Under `[guest]` in the instance's `modavd.toml`, omit both `next_kernelsu` and `next_translator` or set them to `"auto"`. Cold boot to check each file. On first install or after a component change, the manager cold boots once more and verifies the library and ARM64 runner in `zygote64`.
+4. If files are missing or fail verification, Auto starts directly with Google. If installation or verification in the guest fails, the manager cold boots once more with Google. This fallback applies to the current start only. The next cold boot checks the components again.
 
-   ```toml
-   next_kernelsu = "on"
-   next_translator = "digitalis"
-   ```
-
-4. Cold boot. The manager verifies every file of the component. After a first install or a component change it cold boots once more by itself, then checks that `zygote64` has loaded this translator. If verification fails or Digitalis did not take effect, the start reports an error.
-
-A manually prepared root has no package manifest, so each start says that this Digitalis is not the bundled one. You can keep using it. Set the translator back to `"google"` or `"auto"` and cold boot to restore the Google translator.
+Set `next_translator = "google"` for stock translation. Set `next_kernelsu = "off"` to disable KernelSU and Digitalis together. Explicitly setting `next_translator = "digitalis"` allows a custom build that passes the per-file checks, with a warning at startup. A broken or inactive component then causes an error. Changes take effect on the next cold boot.
 
 ## Limitations
 

@@ -53,7 +53,8 @@ def scope(paths, patterns):
     if not paths or any(fnmatchcase(p, pat) or fnmatchcase(p, pat + "/*") for p in paths for pat in patterns):
         return dict(docs_only=False, skip_macos=False, tests_only=False)
     code = [p for p in paths if not (p.endswith(".md") or p.startswith("changelog.d/"))]
-    other = [p for p in code if not re.fullmatch(r"scripts/test_[^/]+\.(py|mjs)", p)]
+    other = [p for p in code if p != "tests/verify/test_verify_compact_process.py"
+             and not re.fullmatch(r"scripts/test_[^/]+\.(py|mjs)", p)]
     no_mac = all(p.endswith(("_windows.go", "_linux.go", "_windows_test.go", "_linux_test.go")) for p in other)
     tests = bool(code) and all(p.endswith("_test.go") for p in other)
     return dict(docs_only=not code, skip_macos=no_mac, tests_only=tests)
@@ -62,7 +63,7 @@ def scope(paths, patterns):
 def preview_flags(merged, head, merge_patterns, head_patterns):
     # release.yml also handles portable-only PRs. Keep its former preview path
     # filter here, using the merge diff for routing and the raw head for builds.
-    inputs = ("scripts/", "cmd/", "internal/")
+    inputs = ("scripts/", "tests/verify/", "cmd/", "internal/")
     relevant = not merged or any(
         p == ".github/workflows/release.yml" or p.startswith(inputs) or p.endswith(".go")
         or ("/" not in p and p.startswith(("build.", "go.")))

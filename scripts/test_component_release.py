@@ -155,11 +155,16 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_version_injection_preserves_bytes_and_fails_closed(self):
-        original = b'// \xe4\xb8\xad\r\nvar Version = "0.55.0"\r\nconst Protocol = 2\r\n'
+        original = b'// \xe4\xb8\xad\r\nvar Version = "0.55.0"\r\nconst ReleaseBuild = false\r\nconst Protocol = 2\r\n'
         p = self.file("internal/buildinfo/buildinfo.go", original)
-        prepare(self.repo, "1.0.0")
-        self.assertEqual(p.read_bytes(), original.replace(b"0.55.0", b"1.0.0"))
-        for bad in (original + original, original.replace(b"var Version", b"var DefaultVersion"), original + b"var Version string\r\n"):
+        for event, production in (("push", True), ("workflow_dispatch", True), ("pull_request", False), ("", False)):
+            p.write_bytes(original)
+            with patch.dict(os.environ, GITHUB_EVENT_NAME=event):
+                prepare(self.repo, "1.0.0")
+            want = original.replace(b"0.55.0", b"1.0.0")
+            self.assertEqual(p.read_bytes(), want.replace(b"false", b"true") if production else want)
+        for bad in (original + original, original.replace(b"var Version", b"var DefaultVersion"),
+                    original.replace(b"false", b"true"), original + b"var Version string\r\n"):
             p.write_bytes(bad)
             with self.assertRaises(ValueError):
                 prepare(self.repo, "1.0.0")

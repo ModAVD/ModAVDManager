@@ -198,11 +198,7 @@ func RunLogcatCaptureWithLimit(args []string, stderr io.Writer, limit int64, new
 		setupCtx = adb.WithSetupShell(ctx)
 	}
 	go func() {
-		for !q.Wait(100 * time.Millisecond) {
-			if ctx.Err() != nil {
-				return
-			}
-		}
+		host.WaitProcessExit(ctx, q, 100*time.Millisecond)
 		cancel()
 	}()
 	fpsDone := make(chan struct{})

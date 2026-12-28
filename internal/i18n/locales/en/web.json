@@ -701,6 +701,7 @@
   "卸载模块": "Uninstall module",
   "压缩存储文件": "Compacting the storage file",
   "发送使用统计": "Send usage statistics",
+  "统计包含运行环境和固定的随机 ID。关闭后会清除本机的统计 ID。": "Reports include the environment and a persistent random ID. Turning this off clears the reporting IDs on this computer.",
   "取消全选": "Select none",
   "取消开机": "Cancel starting",
   "另有 {n} 项": "{n} more",

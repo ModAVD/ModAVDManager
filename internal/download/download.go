@@ -123,6 +123,13 @@ func fileSizeError(kind Kind, message string, actual, expected int64) error {
 	return (&Error{Message: message, Kind: kind}).withOutput(fmt.Sprintf("actual=%d bytes; expected=%d bytes", actual, expected))
 }
 
+func checkRangeLength(declared, expected int64) error {
+	if declared >= 0 && declared != expected {
+		return fileSizeError(Size, fmt.Sprintf("区间大小和预期不符（服务器给 %s，应为 %s）", DisplaySize(declared), DisplaySize(expected)), declared, expected)
+	}
+	return nil
+}
+
 func seconds(d time.Duration) string { return strconv.FormatFloat(d.Seconds(), 'f', -1, 64) }
 func UserAgent() string              { return "ModAVDManager/" + buildinfo.Version }
 
@@ -359,6 +366,9 @@ func (c *Client) File(ctx context.Context, o FileOptions) error {
 			if contentRange != fmt.Sprintf("bytes %d-%d/%d", existing, expected-1, expected) {
 				return (&Error{Message: fmt.Sprintf("下载源返回的文件范围不符，完整文件应为 %s", DisplaySize(expected)), Kind: Size}).withOutput("Content-Range: " + contentRange)
 			}
+			if err := checkRangeLength(resp.ContentLength, expected-existing); err != nil {
+				return err
+			}
 			resume = true
 		case status != http.StatusOK:
 			return (&Error{Message: "下载源没有返回续传所需的文件部分"}).withOutput(fmt.Sprintf("HTTP %d; Content-Range: %s", status, contentRange))
@@ -468,8 +478,8 @@ func (c *Client) RangeTo(ctx context.Context, rawURL string, offset, length, tot
 		return (&Error{Message: "下载源没有返回所需的文件部分", Kind: NoRange, Status: resp.StatusCode}).withOutput(
 			fmt.Sprintf("HTTP %d; Content-Range: %q; expected %s", resp.StatusCode, got, want))
 	}
-	if resp.ContentLength >= 0 && resp.ContentLength != length {
-		return fileSizeError(Size, fmt.Sprintf("区间大小和预期不符（服务器给 %s，应为 %s）", DisplaySize(resp.ContentLength), DisplaySize(length)), resp.ContentLength, length)
+	if err := checkRangeLength(resp.ContentLength, length); err != nil {
+		return err
 	}
 	buf := make([]byte, 64<<10)
 	var done int64

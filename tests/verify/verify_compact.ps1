@@ -7,7 +7,7 @@ param(
     [string]$Go = 'go'
 )
 $ErrorActionPreference = 'Stop'
-$src = Split-Path $PSScriptRoot -Parent
+$src = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $sdk = [IO.Path]::GetFullPath($SdkRoot)
 $testDir = [IO.Path]::GetFullPath($TestRoot)
 if (-not (Test-Path -LiteralPath (Join-Path $sdk 'emulator\qemu-img.exe'))) { throw 'An existing SDK with qemu-img.exe is required' }
@@ -40,7 +40,7 @@ try {
     if ($LASTEXITCODE) { throw 'compact regression tests failed' }
     & node --test scripts/test_compact_format.mjs 2>&1 | Tee-Object -FilePath (Join-Path $testDir 'compact-format.log')
     if ($LASTEXITCODE) { throw 'compact browser formatting tests failed' }
-    & python -B -I -X utf8 scripts/verify_compact_process.py --go $Go --out (Join-Path $testDir 'process-checks')
+    & python -B -I -X utf8 (Join-Path $PSScriptRoot 'verify_compact_process.py') --go $Go --out (Join-Path $testDir 'process-checks')
     if ($LASTEXITCODE) { throw 'compact controlled deadline or fault checks failed' }
 } finally {
     Pop-Location

@@ -70,6 +70,10 @@ func (c *Client) startedServerListening(k serverKind, port int) (bool, error) {
 	return c.serverListening(k, port)
 }
 
+// A daemon may already have been reparented. startedServerListening
+// verifies the executable, environment, AVD home and live listener.
+func privateServerChild(client, server host.Process) bool { return server.Created >= client.Created }
+
 func qemuListenerUnchanged(p host.Process, port int) bool {
 	pid, up, err := host.ListenerPID(port)
 	return err == nil && up && pid == p.PID && processUnchanged(p)

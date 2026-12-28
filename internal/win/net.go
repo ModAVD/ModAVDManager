@@ -30,13 +30,12 @@ const (
 
 // tcpTable is the raw GetExtendedTcpTable result for one address family (the table can grow between the size query
 // and the read, hence the loop).
-func tcpTable(af uintptr) ([]byte, error) {
+func tcpTable(af uintptr, buf []byte) ([]byte, error) {
 	if err := procGetExtendedTcpTable.Find(); err != nil {
 		return nil, err
 	}
-	size := uint32(16 << 10)
+	size := uint32(len(buf))
 	for range 8 {
-		buf := make([]byte, size)
 		r, _, _ := procGetExtendedTcpTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0,
 			af, tcpTableOwnerPIDListener, 0)
 		switch r {
@@ -44,6 +43,7 @@ func tcpTable(af uintptr) ([]byte, error) {
 			return buf, nil
 		case errorInsufficientBuffer:
 			size += 4 << 10
+			buf = make([]byte, size)
 		default:
 			return nil, syscall.Errno(r)
 		}
@@ -59,12 +59,11 @@ func tcpTable(af uintptr) ([]byte, error) {
 // drop such rows. On a user's Windows 10.0.26300 the private adb server listened on its port for half an hour, the
 // emulator registered with it, and modavd kept seeing nothing there and starting servers; collect-info, which reads
 // the same table without that check, listed the server.
-func parseTCPTable(buf []byte, rowSize, stateOff, portOff, pidOff int) []Listener {
+func parseTCPTable(buf []byte, rowSize, stateOff, portOff, pidOff int, visit func(Listener)) {
 	if len(buf) < 4 {
-		return nil
+		return
 	}
 	n := int(binary.LittleEndian.Uint32(buf))
-	var out []Listener
 	for i := 0; i < n; i++ {
 		row := 4 + i*rowSize
 		if row+rowSize > len(buf) {
@@ -78,9 +77,8 @@ func parseTCPTable(buf []byte, rowSize, stateOff, portOff, pidOff int) []Listene
 		if state := binary.LittleEndian.Uint32(buf[row+stateOff:]); state != mibTCPStateListen {
 			oddStates.Store(l.Port, state)
 		}
-		out = append(out, l)
+		visit(l)
 	}
-	return out
 }
 
 // oddStates: port -> the last dwState other than MIB_TCP_STATE_LISTEN a listener table row of that port had.
@@ -99,34 +97,52 @@ func OddListenerState(port int) (uint32, bool) {
 // Listeners is every LISTEN socket, TCP over IPv4 and IPv6 (GetExtendedTcpTable TCP_TABLE_OWNER_PID_LISTENER), like
 // psutil.net_connections(kind="tcp") filtered to LISTEN. Reads the table only; never connects.
 func Listeners() ([]Listener, error) {
-	buf, err := tcpTable(afInet)
-	if err != nil {
-		return nil, errs.Wrap(errs.Internal, err, "无法读取本机端口的使用情况").WithOutput(fmt.Sprintf("读不到系统的 TCP 监听表: %v", err))
+	var out []Listener
+	if err := visitListeners(func(l Listener) { out = append(out, l) }); err != nil {
+		return nil, err
 	}
-	out := parseTCPTable(buf, tcp4RowSize, tcp4State, tcp4Port, tcp4PID)
-	buf, err = tcpTable(afInet6)
+	return out, nil
+}
+
+// Pool only fixed-size scratch space. A large table uses a temporary allocation.
+// No row or listener identity is cached between probes.
+type listenerBuffer [16 << 10]byte
+
+var listenerBuffers = sync.Pool{New: func() any { return new(listenerBuffer) }}
+
+func visitListeners(visit func(Listener)) error {
+	scratch := listenerBuffers.Get().(*listenerBuffer)
+	defer listenerBuffers.Put(scratch)
+	buf, err := tcpTable(afInet, scratch[:])
+	if err != nil {
+		return errs.Wrap(errs.Internal, err, "无法读取本机端口的使用情况").WithOutput(fmt.Sprintf("读不到系统的 TCP 监听表: %v", err))
+	}
+	parseTCPTable(buf, tcp4RowSize, tcp4State, tcp4Port, tcp4PID, visit)
+	buf, err = tcpTable(afInet6, scratch[:])
 	if err != nil {
 		// A host without IPv6 has no table for it; anything else is a real failure.
 		if err == syscall.Errno(errorNotSupported) || err == errorInvalidParameter {
-			return out, nil
+			return nil
 		}
-		return nil, errs.Wrap(errs.Internal, err, "无法读取本机端口的使用情况").WithOutput(fmt.Sprintf("读不到系统的 TCP（IPv6）监听表: %v", err))
+		return errs.Wrap(errs.Internal, err, "无法读取本机端口的使用情况").WithOutput(fmt.Sprintf("读不到系统的 TCP（IPv6）监听表: %v", err))
 	}
-	return append(out, parseTCPTable(buf, tcp6RowSize, tcp6State, tcp6Port, tcp6PID)...), nil
+	parseTCPTable(buf, tcp6RowSize, tcp6State, tcp6Port, tcp6PID, visit)
+	return nil
 }
 
 // ListenerPID: who listens on port. ok=false when nobody does.
 func ListenerPID(port int) (pid uint32, ok bool, err error) {
-	ls, err := Listeners()
+	// Keep the first match, including IPv4 precedence. Both tables still
+	// contribute errors and unusual listener states.
+	err = visitListeners(func(l Listener) {
+		if !ok && l.Port == port {
+			pid, ok = l.PID, true
+		}
+	})
 	if err != nil {
 		return 0, false, err
 	}
-	for _, l := range ls {
-		if l.Port == port {
-			return l.PID, true, nil
-		}
-	}
-	return 0, false, nil
+	return pid, ok, nil
 }
 
 // BusyPorts returns the sorted subset of ports somebody listens on.

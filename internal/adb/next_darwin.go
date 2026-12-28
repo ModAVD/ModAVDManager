@@ -55,7 +55,7 @@ func preparePlatformHome(r *root.Root) error {
 		c := &Client{Root: r}
 		args := []string{"keygen", path}
 		cmdArgs := append([]string{"-P", strconv.Itoa(port)}, args...)
-		if !c.execAdb(ctx, true, nil, 10*time.Second, 10*time.Second, args, cmdArgs).OK() {
+		if !c.execAdb(ctx, true, nil, time.Now().Add(10*time.Second), 10*time.Second, args, cmdArgs).OK() {
 			return errs.New(errs.NotReady, "未能生成此安装的安卓连接凭据")
 		}
 	}

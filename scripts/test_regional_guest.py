@@ -15,6 +15,8 @@ def main():
     parser.add_argument('--lock', required=True, type=Path, help='exclusive handle shared with other native acceptance tasks')
     parser.add_argument('--go', default='go')
     args = parser.parse_args()
+    if not __debug__:
+        raise SystemExit("Run without -O or -OO so guest checks and assertions are enabled")
     source = Path(__file__).resolve().parent.parent
     test_root = args.root.resolve(strict=True)
     if not test_root.is_relative_to(source/'out'):

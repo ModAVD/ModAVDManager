@@ -342,6 +342,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		stopBefore = m.readStoppedQemu(i)
 		stopLock.Unlock()
 	}
+	// Publish the start lock first. An idle check either observes it, or
+	// finishes stopping the old server before this start can ensure one.
+	gate, err := m.adbIdleLock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	gate.Unlock()
 	if err := ctxErr(ctx); err != nil {
 		return nil, err
 	}
@@ -355,6 +362,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// the instance's modavd.toml, once for this start: the launch and the after-boot setup go by it
 	settings := m.bootSettings(inst)
 	bridged := inst.NextBridge != "" || opt.nextBridgeAction != ""
+	if rt.Process == engine.LinuxNextProcess && (opt.translatorGoogle || bridged) {
+		// Only this boot. The saved preference still applies on the next start.
+		settings.NextTranslator = "google"
+	}
 	var bridgeErr error
 	inst, bridgeErr = m.prepareNextBridge(inst, &opt, &settings)
 	if bridgeErr != nil {
@@ -555,6 +566,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			res.LogFile = plan.logPath
 			nextIntent = plan.nextServices
 			stock = plan.stock
+			stock.Restarted = opt.nextRestarted
 			// written before qemu shows up (a cancel may come first): until then it names qemu by its parent
 			// emulator.exe, and the deadline counts from the launch (qemu starts right after it; onQemu moves it to
 			// qemu's own start). Before the overlay: the round is published first.
