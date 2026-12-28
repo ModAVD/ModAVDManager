@@ -164,10 +164,13 @@ type Settings struct {
 	// NDKTablePatch mounts the ARM translation layer variant with the smaller second-level translation table
 	NDKTablePatch bool
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
-	LaunchPrefetch   bool
-	NextKernelSU     string
-	NextLinkerAlias  bool
-	NextTranslator   string
+	LaunchPrefetch  bool
+	NextKernelSU    string
+	NextLinkerAlias bool
+	NextTranslator  string
+	// HostGPU is the physical Vulkan GPU for this instance, or auto. It is
+	// file-only: no manager or emulator environment variable replaces it.
+	HostGPU          string
 	NextBalloon      string
 	NextMinitouch    string
 	NextWiFi         string
@@ -734,6 +737,9 @@ func resolve(file map[string]fileValue, getenv func(string) string) (Settings, [
 			}
 		}
 	}
+	if fv, ok := file[KeyHostGPU]; ok && !fv.invalid && !fv.auto {
+		s.HostGPU = fv.value
+	}
 	return s, warnings
 }
 
@@ -1059,6 +1065,20 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 	}
 	o, ok := optionAt(path)
 	if !ok {
+		if len(path) == 2 && path[0] == "emulator" && path[1] == "host_gpu" {
+			if v.Kind != unstable.String || !ValidHostGPU(string(v.Data)) {
+				warn("%s 第 %d 行 emulator.host_gpu 的值不认识（只能是 auto 或管理器保存的显卡键），按 auto", FileName, line)
+				vals[KeyHostGPU] = fileValue{line: line, invalid: true}
+				return
+			}
+			text := string(v.Data)
+			if isAuto(text) {
+				vals[KeyHostGPU] = fileValue{value: AutoValue, line: line, auto: true}
+				return
+			}
+			vals[KeyHostGPU] = fileValue{value: text, line: line}
+			return
+		}
 		rememberAppRootTypo(vals, parts, line)
 		if appRootKeyLooksMisspelled(parts) && parts[len(parts)-1] != "next_app_root" {
 			warn("%s 第 %d 行有一个不认识的开关，不用它（是不是要写 %s？）", FileName, line, KeyNextAppRoot)

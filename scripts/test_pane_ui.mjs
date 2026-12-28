@@ -1278,3 +1278,79 @@ test('one file on its way is not several', () => {
   const messages = JSON.parse(readFileSync(new URL('../internal/i18n/locales/en/web.json', import.meta.url), 'utf8'));
   assert.doesNotMatch(messages['正在传输 {n} 个文件（{size}）'].replace('{n}', '1'), /\b1 \w+s\b/);
 });
+
+// ---- host GPU selection (Windows capability from /api/info)
+const GPU1 = 'vk:10de:28e0:' + 'a'.repeat(32);
+const GPU2 = 'vk:8086:a788:' + 'b'.repeat(32);
+const hostGpus = { supported: true, devices: [{ key: GPU1, name: 'NVIDIA RTX' }, { key: GPU2, name: 'Intel Graphics' }] };
+
+test('host GPU: only a capable backend offers it, directly under frame rate', async () => {
+  await show(next(0));
+  openPane({ id: 0 });
+  await settle();
+  assert.equal(line('显卡'), undefined);
+  assert.equal(server.sent.some(([, path]) => path === '/api/host-gpus'), false, 'no probe without the capability');
+  S.info = { host_gpu_supported: false };
+  await change(0, {});
+  assert.equal(line('显卡'), undefined);
+
+  S.info = { host_gpu_supported: true };
+  server.answer['GET /api/host-gpus'] = hostGpus;
+  await show(next(0));
+  closePane();
+  openPane({ id: 0 });
+  await settle();
+  assert.equal(server.sent.filter(([, path]) => path === '/api/host-gpus').length, 1);
+  const shown = names();
+  assert.equal(shown.indexOf('显卡'), shown.indexOf('帧率') + 1, 'the GPU row sits immediately below frame rate');
+  assert.deepEqual(values(control('显卡')), ['auto', GPU1, GPU2]);
+  assert.equal(control('显卡').value, 'auto', 'missing host_gpu reads as auto');
+  assert.equal('host_gpu' in S.list.instances[0].config, false);
+});
+
+test('host GPU: a string draft is sent as one field and waits for the next boot while running', async () => {
+  S.info = { host_gpu_supported: true };
+  server.answer['GET /api/host-gpus'] = hostGpus;
+  await show(next(0, { ...ON, config: { host_gpu: 'auto' } }));
+  openPane({ id: 0 });
+  await settle();
+  await pick('显卡', GPU1);
+  assert.equal(edits.changed(S.list.instances[0]).includes('host_gpu'), true);
+  assert.strictEqual(edits.valueOf(S.list.instances[0], 'host_gpu'), GPU1);
+  assert.equal(later('显卡'), T.save.tagNext);
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { host_gpu: GPU1 }]]);
+  assert.strictEqual(edits.saved(S.list.instances[0], 'host_gpu'), GPU1);
+  assert.equal(later('显卡'), '');
+});
+
+test('host GPU: a saved key missing from the list stays visible and can be reset to auto', async () => {
+  const gone = 'vk:1002:1234:' + 'c'.repeat(32);
+  S.info = { host_gpu_supported: true };
+  server.answer['GET /api/host-gpus'] = hostGpus;
+  await show(next(0, { config: { host_gpu: gone } }));
+  openPane({ id: 0 });
+  await settle();
+  assert.strictEqual(edits.saved(S.list.instances[0], 'host_gpu'), gone);
+  assert.equal(control('显卡').value, gone);
+  assert.deepEqual(values(control('显卡')), ['auto', GPU1, GPU2, gone]);
+  assert.equal(control('显卡').querySelectorAll('option').find((x) => x.value === gone).textContent, T.set.gpuMissingItem);
+  assert.ok(all('.tip').some((x) => x.textContent === T.set.gpuMissing));
+  await pick('显卡', 'auto');
+  assert.equal(control('显卡').value, 'auto');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { host_gpu: 'auto' }]]);
+});
+
+test('host GPU: an empty or failed list still leaves auto available and says why', async () => {
+  S.info = { host_gpu_supported: true };
+  server.answer['GET /api/host-gpus'] = { supported: true, devices: [], warning: '没有找到符合条件的物理显卡' };
+  await show(next(0));
+  openPane({ id: 0 });
+  await settle();
+  assert.deepEqual(values(control('显卡')), ['auto']);
+  assert.ok(all('.tip').some((x) => x.textContent === T.set.gpuNone));
+  await change(0, { config: { host_gpu: GPU1 } });
+  assert.equal(control('显卡').value, GPU1, 'the saved key is not cleared when enumeration is empty');
+  assert.equal(control('显卡').querySelectorAll('option').find((x) => x.value === GPU1).textContent, T.set.gpuMissingItem);
+});

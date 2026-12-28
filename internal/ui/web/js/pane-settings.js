@@ -30,6 +30,16 @@ export const settings = {
     const read = {};
     let asking = ''; // the question on the page: diag | force | del
     let logs = null; // what turning 诊断模式 off is going to delete
+    // host_gpu is a string key, not a numeric setting. Read the cached host list only when the panel opens.
+    let gpuList = null, gpuRead = false, gpuFailed = false, gpuBackend = true;
+    const gpuCapable = () => S.info?.host_gpu_supported === true && gpuBackend;
+    const gpuDevices = () => (Array.isArray(gpuList) ? gpuList : []).filter((d) => d && typeof d.key === 'string' && d.key);
+    const gpuGroups = (value) => {
+      const devices = gpuDevices();
+      const options = [['auto', T.set.auto], ...devices.map((d) => [d.key, d.name || d.key])];
+      if (value && value !== 'auto' && !devices.some((d) => d.key === value)) options.push([value, gpuRead ? T.set.gpuMissingItem : T.set.gpuLoadingItem]);
+      return [{ options }];
+    };
     let working = ''; // diag | del: on its way
     const now = () => update();
 
@@ -52,8 +62,15 @@ export const settings = {
     const few = (key, text, options, of) => { const part = radios(text, options, edit(key, of)); return setting(key, text, part, (_, value) => part.set(String(value))); };
     const flag = (key, text, more) => { const part = toggle(text, edit(key)); return setting(key, text, part, (_, value) => part.set(value), { even: false, ...more }); };
 
+    const gpuTip = tip();
+    const gpu = choice(T.set.gpu, edit('host_gpu')); // stable string key, not the numeric list helper
+    const gpuRow = setting('host_gpu', T.set.gpu, gpu, (inst, value) => {
+      gpu.set(gpuGroups(value), value);
+      const missing = value !== 'auto' && !gpuDevices().some((d) => d.key === value);
+      gpuTip.set(gpuFailed ? T.set.gpuReadFailed : !gpuRead ? T.set.gpuLoading : !gpuDevices().length ? T.set.gpuNone : missing ? T.set.gpuMissing : '');
+    });
     const fpsBad = tip('is-bad');
-    const perf = section(T.set.perf, list('memory_mb', T.set.mem), list('cpu', T.set.cpu), list('fps', T.set.fps), fpsBad.el);
+    const perf = section(T.set.perf, list('memory_mb', T.set.mem), list('cpu', T.set.cpu), list('fps', T.set.fps), gpuRow, fpsBad.el, gpuTip.el);
 
     const resTip = tip();
     const dpi = choice(T.set.dpi, edit('dpi', Number));
@@ -152,6 +169,14 @@ export const settings = {
         }));
       }
       if (!inst.boss_key && bossKeys == null) jobs.push(api.get('/api/boss-keys', { signal }).then((x) => { bossKeys = !!x?.supported; }));
+      if (S.info?.host_gpu_supported === true) {
+        gpuRead = false;
+        jobs.push(api.get('/api/host-gpus', { signal }).then((x) => {
+          gpuRead = true;
+          if (x?.supported === true) { gpuList = Array.isArray(x.devices) ? x.devices : []; gpuFailed = false; }
+          else { gpuBackend = false; gpuFailed = true; }
+        }).catch(() => { if (!signal.aborted) { gpuRead = true; gpuFailed = true; } }));
+      }
       if (inst.config?.device_profile && !modelName(inst) && !modelsRead) {
         modelsRead = true;
         jobs.push(readModels(i, signal).catch(() => { modelsRead = false; }));
@@ -180,6 +205,9 @@ export const settings = {
 
         perf.hidden = disp.hidden = snd.hidden = !free;
         for (const key of ['memory_mb', 'cpu', 'fps', 'resolution', 'dpi', 'orientation']) rows[key].show(inst, free, marks);
+        const hostGPU = free && gpuCapable();
+        rows.host_gpu.show(inst, hostGPU, marks);
+        if (!hostGPU) gpuTip.set('');
         fpsBad.set(cfg.fps_invalid && !edited.includes('fps') ? T.set.fpsBad : '');
         resTip.set(edited.includes('resolution') ? T.set.resTip : '');
         sound.set(valueOf(inst, 'sound'));

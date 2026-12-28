@@ -2,6 +2,9 @@
 
 package precheck
 
+// HostGPUDevices is Windows-only; other hosts return errors.ErrUnsupported.
+const hostGPUProbeAvailable = false
+
 func winErrorText(err error) string { return err.Error() }
 
 func probeVulkanDevices() vkProbeOutput {

@@ -2001,5 +2001,17 @@
   "实例 %d 本次使用 Google 转译：%v": "Instance %d uses the Google translator for this boot: %v",
   "实例 %d 将重启并改用 Google 转译：%v": "Instance %d will restart with the Google translator: %v",
   "重启后 Digitalis 模块仍未生效": "The Digitalis module is still inactive after the restart",
-  "实例 %d 已在 zygote64 中验证 Digitalis %s": "Instance %d verified Digitalis %s in zygote64"
+  "实例 %d 已在 zygote64 中验证 Digitalis %s": "Instance %d verified Digitalis %s in zygote64",
+  "按实例选择显卡仅支持 Windows，本次启动按自动选择": "Per-instance GPU selection requires Windows; this start uses automatic selection",
+  "无法确认已保存的显卡当前是否可用，本次启动按自动选择：%v": "Could not confirm whether the saved graphics card is available; this start uses automatic selection: %v",
+  "已保存的显卡当前不可用，本次启动按自动选择": "The saved graphics card is currently unavailable; this start uses automatic selection",
+  "按实例选择显卡仅支持 Windows": "Per-instance GPU selection is supported only on Windows",
+  "选择「自动」或列表中的显卡": "Choose Auto or a graphics card from the list",
+  "显卡选择格式不正确，请重新选择": "The graphics card choice is malformed; choose again",
+  "也可以先选择「自动」": "Alternatively, choose Auto first",
+  "无法确认所选显卡当前是否可用，请重试": "Could not confirm whether the selected graphics card is available; try again",
+  "所选显卡当前不可用，请重新选择": "The selected graphics card is unavailable; choose again",
+  "无法加载 Vulkan：%s": "Could not load Vulkan: %s",
+  "Vulkan 显卡枚举没有返回结果": "Vulkan GPU enumeration returned no result",
+  "Vulkan 显卡枚举失败（VkResult %d）": "Vulkan GPU enumeration failed (VkResult %d)"
 }

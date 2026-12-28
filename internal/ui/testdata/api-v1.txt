@@ -243,6 +243,11 @@ GamePlayer.name string
 GamePlayer.output? string
 GamePlayer.ready bool
 GamePlayer.running bool
+HostGPUList.devices [object]
+HostGPUList.devices[].key string
+HostGPUList.devices[].name string
+HostGPUList.supported bool
+HostGPUList.warning? string
 ImportApp.apk_bytes number
 ImportApp.estimate_seconds? number
 ImportApp.name? string
@@ -259,6 +264,7 @@ Info.api_version number
 Info.apk_dialog? bool
 Info.bug_report_supported bool
 Info.game_sessions? bool
+Info.host_gpu_supported? bool
 Info.live_screenshots bool
 Info.protocol number
 Info.root RootInfo
@@ -294,6 +300,7 @@ InstanceInfo.config.fps_invalid? bool
 InstanceInfo.config.gl_renderer? string
 InstanceInfo.config.gl_vendor? string
 InstanceInfo.config.height number
+InstanceInfo.config.host_gpu? string
 InstanceInfo.config.memory_mb number
 InstanceInfo.config.next_translator? string
 InstanceInfo.config.orientation string

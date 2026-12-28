@@ -11,6 +11,7 @@ import (
 	"modavd/internal/bosskey"
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/ksu"
+	"modavd/internal/emu/precheck"
 	emuwatch "modavd/internal/emu/watch"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -123,8 +124,37 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 	}
 	// First of the writes: a modavd.toml that cannot be edited leaves the rest of the request unwritten too.
+	if req.HostGPU != nil {
+		if err := requireWindows(); err != nil {
+			return nil, errs.Wrap(errs.Unsupported, err, "按实例选择显卡仅支持 Windows")
+		}
+		if !instsettings.ValidHostGPU(*req.HostGPU) {
+			return nil, errs.New(errs.InvalidArgument, "显卡选择格式不正确，请重新选择").WithAdvice("选择「自动」或列表中的显卡")
+		}
+		if *req.HostGPU != instsettings.AutoValue {
+			devices, err := precheck.HostGPUDevices(ctx)
+			if err != nil {
+				return nil, errs.New(errs.NotReady, "无法确认所选显卡当前是否可用，请重试").WithAdvice("也可以先选择「自动」").WithOutput(err.Error())
+			}
+			found := false
+			for _, d := range devices {
+				if d.Key == *req.HostGPU {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return nil, errs.New(errs.InvalidArgument, "所选显卡当前不可用，请重新选择").WithAdvice("选择「自动」或列表中的显卡")
+			}
+		}
+	}
 	if req.NextTranslator != nil {
 		if err := m.setNextTranslator(in, *req.NextTranslator); err != nil {
+			return nil, err
+		}
+	}
+	if req.HostGPU != nil {
+		if err := m.setHostGPU(in, *req.HostGPU); err != nil {
 			return nil, err
 		}
 	}
@@ -149,6 +179,9 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	}
 	if req.NextTranslator != nil {
 		applied["next_translator"] = *req.NextTranslator
+	}
+	if req.HostGPU != nil {
+		applied["host_gpu"] = *req.HostGPU
 	}
 	if language != nil || zone != nil {
 		if err := m.saveRegional(i, language, zone, localeRequest); err != nil {
@@ -300,10 +333,12 @@ func instanceConfig(in *avd.Instance, meta *jsonord.Obj) InstanceConfig {
 	if n, ok := in.DataPartitionGB(); ok {
 		cfg.DataPartitionGB = n
 	}
+	settings, _ := instsettings.Load(in.Dir, nil)
 	if ksu.SupportsTranslatorSetting(in) {
-		settings, _ := instsettings.Load(in.Dir, nil)
 		cfg.NextTranslator = ksu.TranslatorSetting(settings)
 	}
+	// Missing/auto is intentionally omitted, like the other optional settings.
+	cfg.HostGPU = settings.HostGPU
 	cfg.DPISetting = avd.DPIMeta(meta)
 	cfg.Width, cfg.Height, cfg.DPI = in.Display(cfg.DPISetting)
 	cfg.Orientation = in.Orientation()

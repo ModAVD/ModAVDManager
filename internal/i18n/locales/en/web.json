@@ -1530,5 +1530,11 @@
   "关机后可用": "Available after shutdown",
   "预览帧率上限": "Preview frame rate cap",
   "预览帧率上限，实际帧率受分辨率、画面和电脑性能限制，后台仍为 5 帧": "Preview frame rate cap; actual FPS depends on resolution, on-screen content and computer performance. 5 fps when unfocused.",
-  "上限 {n} 帧": "Cap {n} fps"
+  "上限 {n} 帧": "Cap {n} fps",
+  "正在读取显卡列表": "Reading the graphics cards…",
+  "已保存的显卡（正在检测）": "Saved graphics card (checking…)",
+  "已保存的显卡（当前不可用）": "Saved graphics card (currently unavailable)",
+  "已保存的显卡当前不可用，本次启动将使用「自动」选择；可切回「自动」或重新选择": "The saved graphics card is unavailable. This start will use Auto; switch back to Auto or choose another card.",
+  "未找到可用的物理显卡，本次启动将使用「自动」选择": "No usable physical graphics card was found. This start will use Auto.",
+  "未能读取显卡列表，本次启动将使用「自动」选择": "Could not read the graphics card list. This start will use Auto."
 }

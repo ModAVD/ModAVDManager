@@ -276,6 +276,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 
 	env := presentation.LogAndEnvironment(inst, k, memoryMB, settings, regionalEnv, args, m.Log)
+	env = append(env, m.hostGPULaunchEnv(ctx, settings.HostGPU)...)
 	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB,
 		nextRuntime: nextRuntime, nextServices: nextServices, stock: stock}, nil
 }

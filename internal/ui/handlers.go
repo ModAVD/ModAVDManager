@@ -35,12 +35,13 @@ type infoView struct {
 	Root               emu.RootInfo `json:"root"`
 	LiveScreenshots    bool         `json:"live_screenshots"`
 	BugReportSupported bool         `json:"bug_report_supported"`
+	HostGPUSupported   bool         `json:"host_gpu_supported,omitempty"`
 	GameSessions       bool         `json:"game_sessions,omitempty"`
 	APKDialog          bool         `json:"apk_dialog,omitempty"` // POST …/install/pick works here
 }
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.GameSessionsSupported() && !HeadlessHost(), apkDialog})
+	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.HostGPUSupported(), emu.GameSessionsSupported() && !HeadlessHost(), apkDialog})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
@@ -198,6 +199,7 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		AppKeepalive    *bool   `json:"app_keepalive"`
 		ShowWindowFPS   *bool   `json:"show_window_fps"`
 		NextTranslator  *string `json:"next_translator"`
+		HostGPU         *string `json:"host_gpu"`
 		avd.DeviceNames
 		DeviceProfile           *string         `json:"device_profile"`
 		SmartMemoryOptimization *bool           `json:"smart_memory_optimization"`
@@ -212,8 +214,8 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Title == nil && body.MemoryMB == nil && body.CPU == nil && body.FPS == nil && body.Resolution == nil && body.DPI == nil && body.Orientation == nil &&
-		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.SmartMemoryOptimization == nil && !body.DeviceNames.Changed() && body.DeviceProfile == nil && body.ShowWindowFPS == nil && body.NextTranslator == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
-		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、next_translator 中的一项"))
+		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.SmartMemoryOptimization == nil && !body.DeviceNames.Changed() && body.DeviceProfile == nil && body.ShowWindowFPS == nil && body.NextTranslator == nil && body.HostGPU == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
+		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、next_translator、host_gpu 中的一项"))
 		return
 	}
 	release, err := s.beginInstanceAction(kindSettings, i)
@@ -226,7 +228,7 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		Language: body.Language, TimeZone: body.TimeZone,
 		FPS: body.FPS, Resolution: body.Resolution, DPI: body.DPI, Orientation: body.Orientation,
 		DataPartitionGB: body.DataPartitionGB, DataDiskAuto: body.DataDiskAuto,
-		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive, SmartMemoryOptimization: body.SmartMemoryOptimization, DeviceProfile: body.DeviceProfile, DeviceNames: body.DeviceNames, ShowWindowFPS: body.ShowWindowFPS, NextTranslator: body.NextTranslator})
+		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive, SmartMemoryOptimization: body.SmartMemoryOptimization, DeviceProfile: body.DeviceProfile, DeviceNames: body.DeviceNames, ShowWindowFPS: body.ShowWindowFPS, NextTranslator: body.NextTranslator, HostGPU: body.HostGPU})
 	if err != nil {
 		writeError(w, err)
 		return

@@ -45,7 +45,9 @@ type Screencap struct {
 type InstanceConfig struct {
 	avd.DeviceNames
 	// NextTranslator is the ARM64 translator chosen in modavd.toml (auto, google or digitalis), Windows Next Play only.
-	NextTranslator  string `json:"next_translator,omitempty"`
+	NextTranslator string `json:"next_translator,omitempty"`
+	// HostGPU is the saved stable host GPU key, or auto. It is independent of the graphics renderer mode.
+	HostGPU         string `json:"host_gpu,omitempty"`
 	ShowWindowFPS   bool   `json:"show_window_fps"`
 	DeviceProfile   string `json:"device_profile,omitempty"`
 	MemoryMB        int    `json:"memory_mb"` // what the next boot passes as -memory
@@ -267,6 +269,7 @@ type CreateRequest struct {
 type UpdateRequest struct {
 	avd.DeviceNames
 	NextTranslator *string // auto, google or digitalis, from the next cold boot
+	HostGPU        *string // saved stable Windows host GPU key, or auto
 	ShowWindowFPS  *bool
 	DeviceProfile  *string
 	Language       *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
