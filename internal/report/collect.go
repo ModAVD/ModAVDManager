@@ -581,9 +581,9 @@ func (c *collector) rootAndVersions() error {
 	return nil
 }
 
-// Only these two fields from the package belong in the report. The translator
+// Only the component version from the package belongs in the report. The translator
 // actually used on the last cold boot is recorded separately for each instance.
-var digitalisFields = regexp.MustCompile(`(?m)^modavd-version:[ \t]+([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})\r?\nmodavd-patch-count:[ \t]+([0-9]{1,6})\r?$`)
+var digitalisVersion = regexp.MustCompile(`(?m)^modavd-version:[ \t]+([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})\r?$`)
 
 func (c *collector) digitalisManifest(nextDir string) {
 	const limit = 16 << 10
@@ -601,8 +601,8 @@ func (c *collector) digitalisManifest(nextDir string) {
 	if err != nil || len(data) > limit {
 		return
 	}
-	if fields := digitalisFields.FindSubmatch(data); fields != nil {
-		c.L(fmt.Sprintf("随包 Digitalis 组件：version=%s patches=%s", fields[1], fields[2]))
+	if fields := digitalisVersion.FindSubmatch(data); fields != nil {
+		c.L(fmt.Sprintf("随包 Digitalis 组件：version=%s", fields[1]))
 	}
 }
 
