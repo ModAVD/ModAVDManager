@@ -16,7 +16,7 @@ import { SIZES } from './grid.js';
 import { resizeCard } from './arrange.js';
 import { quickRows, moreRows, systemRows, powerRow, removal } from './inst-rows.js';
 import { change, valueOf, changed, patch } from './edits.js';
-import { section, line, toggle, radios, choice, tip, entries, question, saveBar, SETTLE_MS } from './pane-parts.js';
+import { section, line, toggle, radios, choice, tip, entries, question, saveBar } from './pane-parts.js';
 import { readModels, modelName } from './pane-model.js';
 import { toast, toastError, onDialogClose } from './ui.js';
 
@@ -82,20 +82,14 @@ export const settings = {
     const systemBox = section(T.set.sys, setting('next_translator', T.page.translator, translator,
       (_, value) => translator.set([{ options: [['auto', T.set.auto], ['google', 'Google'], ['digitalis', 'Digitalis']] }], value)), system.el);
 
-    // ---- the end: 后台开机 or 强制关机, and 删除
-    const powerText = h('span');
-    let force = null; // what the button is now, and since when
-    let since = 0;
-    const power = btn('btn btn-secondary', powerText, () => {
-      if (power.getAttribute('aria-disabled') === 'true' || performance.now() - since < SETTLE_MS) return;
-      const x = powerRow(ctx.inst());
-      if (x.disabled || x.force !== force) return; // the job can change before the next render
-      if (x.force) ask('force');
-      else x.run();
+    // ---- the end: 强制关机 and 删除
+    const canForce = () => { const x = powerRow(ctx.inst()); return x.force && !x.disabled; };
+    const power = btn('btn btn-secondary', h('span', { text: T.act.force }), () => {
+      if (power.getAttribute('aria-disabled') !== 'true' && canForce()) ask('force'); // the job can change before the next render
     });
     const del = btn('btn is-alarm', [icon('trash'), h('span', { text: T.act.del })], () => ask('del'));
     const two = h('div', { class: 'two' }, power, del);
-    const forceAsk = question(() => unask(power), () => { const x = powerRow(ctx.inst()); unask(power); if (x.force && !x.disabled) x.run(); });
+    const forceAsk = question(() => unask(power), () => { const x = canForce() && powerRow(ctx.inst()); unask(power); if (x) x.run(); });
     const delAsk = question(() => { if (working !== 'del') unask(del); }, () => {
       const x = removal(ctx.inst());
       if (x.yes !== answer) return; // 关机 was clicked, and it has just gone off
@@ -208,14 +202,11 @@ export const settings = {
         moreBox.hidden = !list1.length;
         system.set(systemRows(inst));
 
-        const left = powerRow(inst);
-        if (asking === 'force' && (!left.force || left.disabled)) asking = '';
+        const forced = canForce();
+        if (asking === 'force' && !forced) asking = '';
         const covers = asking === 'force' || asking === 'del';
-        if (left.force !== force || (two.hidden && !covers)) since = performance.now(); // it turned, or is back where 取消 was
-        force = left.force;
-        setText(powerText, force ? T.act.force : T.act.bare);
-        attr(power, 'aria-disabled', left.disabled ? 'true' : null);
-        attr(power, 'title', left.title || null);
+        attr(power, 'aria-disabled', forced ? null : 'true');
+        attr(power, 'title', powerRow(inst).force ? null : T.set.forceOff);
         forceAsk.set(asking === 'force' ? { text: T.set.forceAsk, yes: T.act.force, bad: true } : null);
         const gone = removal(inst);
         answer = gone.yes;
