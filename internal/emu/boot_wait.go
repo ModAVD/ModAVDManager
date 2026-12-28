@@ -64,7 +64,7 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		Closing:  func(p host.Process) bool { return m.bootWindowClosingFor(i, p) },
 		StopHeld: func() bool { return m.lockHeld(i, "stop") },
 	}
-	var unauthorized unauthorizedWatch
+	unauthorized := unauthorizedWatch{launched: emulator != nil && adopted == nil}
 	device := emuboot.Device{
 		Probe: func(ctx context.Context, reregister bool) (bool, bool) {
 			return waitBootProbe(m, ctx, i, statusAdbTimeout, reregister)
@@ -184,6 +184,19 @@ var waitBootUnauthorized = func(ctx context.Context, m *Manager, i int) bool {
 // restartPrivateAdb restarts the root's private adb server (a variable for the tests).
 var restartPrivateAdb = func(ctx context.Context, m *Manager) (bool, error) { return m.ADB.RestartServer(ctx) }
 
+// allowUSBDebugging answers "Allow USB debugging?" of instance i with Allow, through the emulator's console: adb is what
+// Android refuses. The first dialog of a boot has nothing focused, so Tab goes to the check box, Cancel and Allow; one
+// that follows a key press starts on the check box (a variable for the tests).
+var allowUSBDebugging = func(ctx context.Context, m *Manager, i int, first bool) error {
+	const tab, enter = "1:15:1 0:0:0 1:15:0 0:0:0 ", "1:28:1 0:0:0 1:28:0 0:0:0"
+	tabs := 2
+	if first {
+		tabs = 3
+	}
+	_, err := adb.Console(ctx, m.Root.Ports().Console(i), "event send "+strings.Repeat(tab, tabs)+enter, 3*time.Second)
+	return err
+}
+
 // otherInstanceOnline: another instance of this root answers "device" on the private adb server (a variable for the
 // tests). One that does is a reason not to restart the server (that would interrupt it), not a sign that the key fits:
 // the classic engine accepts the key without checking it (ModAVD/ModAVD#662).
@@ -203,8 +216,12 @@ var otherInstanceOnline = func(ctx context.Context, m *Manager, i int) bool {
 
 // unauthorizedWatch is what a new-engine boot wait knows about adb answering "unauthorized" (ModAVD/ModAVD#662): a
 // private adb server may use another key, and Android also drops an authorization that has expired (ModAVD/ModAVD#866).
-// A restart of the private server is tried once; the boot wait's final error explains both causes.
+// Android asks on its screen whether to allow this computer, and the wait first says yes for an emulator it has just
+// launched. That has to come before a restart of the private server, which is tried once: Android ignores an answer to
+// the dialog of a connection that is gone. The boot wait's final error explains both causes.
 type unauthorizedWatch struct {
+	launched     bool      // this start launched the emulator: nobody uses its screen yet
+	allowed      int       // how often Allow was pressed
 	checked      time.Time // the last ask
 	since        time.Time // unauthorized has been the answer without a break since then; zero when it is not
 	restarted    bool      // the private server was restarted already (once per boot wait)
@@ -240,6 +257,16 @@ func (m *Manager) recoverUnauthorized(ctx context.Context, i int, w *unauthorize
 			return false, m.adbUnauthorizedError(i, seen)
 		}
 		return false, nil
+	}
+	// Not at the first sight of it: a moment of "unauthorized" is normal, and the dialog needs time to show.
+	if w.launched && w.allowed < 2 && seen > 0 {
+		w.allowed++
+		if err := allowUSBDebugging(ctx, m, i, w.allowed == 1); err != nil {
+			m.Log.Warnf("实例 %d 没能自动点「允许 USB 调试」：%v", i, err)
+		} else {
+			m.Log.Infof("实例 %d 的安卓在问是否允许 USB 调试，已自动点「允许」", i)
+		}
+		return true, nil
 	}
 	if seen < adbUnauthorizedFor {
 		return false, nil
@@ -296,7 +323,7 @@ func (m *Manager) adbUnauthorizedOtherInstanceError(i int) error {
 // adbRefusedAdvice: how to get out of a refusal without a restart. The next start finds the instance running, finishes
 // its setup and turns the expiry off (disableNextADBAuthExpiry).
 func adbRefusedAdvice() string {
-	return "实例还开着，数据没有受影响。请在模拟器窗口的「允许 USB 调试吗？」里勾上那个选项，点「允许」，再启动一次这个实例；没有窗口就先显示窗口，没看到这个提示就在安卓里关机后再开"
+	return "实例还开着，数据没有受影响。请在模拟器窗口的「允许 USB 调试吗？」里勾上那个选项，点「允许」，又出现一次就再点一次，然后再启动一次这个实例；没有窗口就先显示窗口，没看到这个提示就在安卓里关机后再开"
 }
 
 // adbUnusableAfterBoot is the boot wait's error when Android has booted but adb never answered: says so, with the

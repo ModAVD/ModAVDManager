@@ -4742,6 +4742,8 @@ type unauthFakes struct {
 	restarts   atomic.Int32
 	registers  atomic.Int32
 	onRegister func() bool
+	allows     []bool // the "first" of every press of Allow
+	onAllow    func() error
 }
 
 func newUnauthFakes(t *testing.T, q win.Process) *unauthFakes {
@@ -4760,6 +4762,16 @@ func newUnauthFakes(t *testing.T, q win.Process) *unauthFakes {
 	withVar(t, &waitBootUnauthorized, func(context.Context, *Manager, int) bool {
 		f.asks.Add(1)
 		return !f.authorized.Load()
+	})
+	withVar(t, &allowUSBDebugging, func(_ context.Context, _ *Manager, _ int, first bool) error {
+		if f.restarts.Load() != 0 {
+			t.Error("pressed Allow after the restart: that dialog belongs to a connection that is gone")
+		}
+		f.allows = append(f.allows, first)
+		if f.onAllow != nil {
+			return f.onAllow()
+		}
+		return nil
 	})
 	withVar(t, &restartPrivateAdb, func(context.Context, *Manager) (bool, error) {
 		f.restarts.Add(1)
@@ -4836,11 +4848,64 @@ func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 	if d := time.Since(t0); d > time.Minute {
 		t.Errorf("waited %v", d)
 	}
-	if f.restarts.Load() != 1 {
-		t.Errorf("%d restarts, want exactly one", f.restarts.Load())
+	if f.restarts.Load() != 1 || len(f.allows) != 2 {
+		t.Errorf("%d restarts and %d presses of Allow, want one and two", f.restarts.Load(), len(f.allows))
 	}
 	if f.registers.Load() < 1 {
 		t.Error("the instance was never registered with the restarted server")
+	}
+}
+
+// An instance whose authorization expired (ModAVD/ModAVD#866) asks on its screen: the boot wait presses Allow, and the
+// private server is not restarted, which would make the answer worthless.
+func TestWaitBootNextAllowsUSBDebugging(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		on   int // the press that helps
+		err  error
+		want []bool
+	}{
+		{"the first press", 1, nil, []bool{true}},
+		{"the second press", 2, nil, []bool{true, false}},
+		{"after a console error", 2, errs.New(errs.Internal, "控制台 20020 没有就绪"), []bool{true, false}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, logs := opsTestManager(t)
+			i := nextInstance(t, m)
+			q, _ := startSleeper(t)
+			f := newUnauthFakes(t, q)
+			f.onAllow = func() error {
+				if len(f.allows) == c.on {
+					f.authorized.Store(true)
+					return nil
+				}
+				return c.err
+			}
+			if _, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil); err != nil {
+				t.Fatalf("waitBoot: %v", err)
+			}
+			if !slices.Equal(f.allows, c.want) || f.restarts.Load() != 0 {
+				t.Errorf("pressed %v, %d restarts; want %v and none", f.allows, f.restarts.Load(), c.want)
+			}
+			if got := strings.Contains(strings.Join(logs.Messages(), "\n"), "没能自动点"); got != (c.err != nil) {
+				t.Errorf("console error in the log: %v", got)
+			}
+		})
+	}
+}
+
+// Somebody may be using an instance that was already running: no keys are sent to it.
+func TestWaitBootNextDoesNotPressKeysOnAdopted(t *testing.T) {
+	m, _ := opsTestManager(t)
+	i := nextInstance(t, m)
+	q, _ := startSleeper(t)
+	f := newUnauthFakes(t, q)
+	f.onRegister = func() bool { f.authorized.Store(true); return true }
+	if _, err := m.waitBoot(context.Background(), i, time.Hour, nil, &q, "", &progressor{}, nil, nil, nil); err != nil {
+		t.Fatalf("waitBoot: %v", err)
+	}
+	if len(f.allows) != 0 || f.restarts.Load() != 1 {
+		t.Errorf("pressed %v, %d restarts; want none and one", f.allows, f.restarts.Load())
 	}
 }
 
