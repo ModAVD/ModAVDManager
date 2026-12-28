@@ -6,6 +6,7 @@ package update
 // error, a log line or state.json.
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -128,11 +129,13 @@ func sourceError(format string, args ...any) *errs.Error {
 	return errs.Newf(errs.UpdateUnavailable, format, args...)
 }
 
-// apiReply is a complete HTTP response. Callers inspect its status and JSON; only apiGet retries.
+// apiReply includes a GitHub rate limit even when the error body was interrupted.
+// Callers inspect its status and JSON; only apiGet retries.
 type apiReply struct {
 	status, attempts, bytesRead int
 	contentType                 string
 	body                        []byte
+	bodyError                   string
 }
 
 type apiFailure struct {
@@ -220,6 +223,12 @@ func (u *Updater) apiGet(ctx context.Context, source string, client *http.Client
 		}
 		if readErr != nil {
 			failed.reason, failed.message = "body: "+apiErrorTypes(readErr), apiNetworkMessage(readErr)
+			// The status alone is enough to try the public release records.
+			// Keep the diagnostic until we know whether the fallback worked.
+			if source == apiSourceGitHub && githubQuotaStatus(resp.StatusCode) {
+				return &apiReply{status: resp.StatusCode, attempts: attempt, bytesRead: len(b),
+					contentType: failed.contentType, bodyError: failed.reason}, nil
+			}
 			u.warnAPIAttempt(source, failed)
 			if !apiStatusOK(resp.StatusCode) || !u.waitAPIRetry(ctx, source, attempt) {
 				return nil, failed
@@ -435,9 +444,13 @@ func (u *Updater) githubClient(endpoint, token, accept string, rejected *atomic.
 	return &client
 }
 
+func githubQuotaStatus(status int) bool {
+	return status == http.StatusForbidden || status == http.StatusTooManyRequests
+}
+
 func githubStatusError(status int) *errs.Error {
 	hint := ""
-	if status == http.StatusForbidden || status == http.StatusTooManyRequests {
+	if githubQuotaStatus(status) {
 		hint = "，可能是查询次数超过了 GitHub 的限制，稍后再试"
 	}
 	return sourceError("GitHub 返回 HTTP %d%s", status, hint)
@@ -469,8 +482,7 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 		}
 		return nil, errGitHubToken
 	}
-	if api == githubAPI && token == "" && reply != nil &&
-		(reply.status == http.StatusForbidden || reply.status == http.StatusTooManyRequests) {
+	if api == githubAPI && token == "" && reply != nil && githubQuotaStatus(reply.status) && ctx.Err() == nil {
 		if r := u.publicGitHubRelease(ctx); r != nil {
 			return r, nil
 		}
@@ -485,7 +497,7 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 		return nil, sourceError("%s", failed.userMessage()).WithAdvice(u.proxyAdvice())
 	}
 	if reply.status != http.StatusOK {
-		u.warnAPIReply(apiSourceGitHub, reply, "unexpected HTTP status")
+		u.warnAPIReply(apiSourceGitHub, reply, cmp.Or(reply.bodyError, "unexpected HTTP status"))
 		return nil, githubStatusError(reply.status)
 	}
 	type githubAsset struct {
