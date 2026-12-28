@@ -429,8 +429,11 @@ export async function copy(text) {
 }
 
 export async function loadInstances() {
+  const initial = !S.list;
   try {
-    S.list = await api.get('/api/instances');
+    const list = await api.get('/api/instances');
+    if (initial && S.list) return; // keep the first live snapshot, but always apply explicit refreshes
+    S.list = list;
     S.loadError = null;
   } catch (e) {
     if (!S.list) S.loadError = e;

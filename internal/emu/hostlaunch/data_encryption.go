@@ -445,14 +445,17 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	rd := bufio.NewReaderSize(in, 1<<20)
+	// Only the fstab match needs line boundaries. Binary images contain
+	// millions of newlines. Hash and write in blocks on both sides of the
+	// scanner instead of issuing a disk write for each fragment.
 	sourceHash, imageHash := sha256.New(), sha256.New()
+	rd := bufio.NewReaderSize(io.TeeReader(in, sourceHash), 1<<20)
+	out := bufio.NewWriterSize(io.MultiWriter(tmp, imageHash), 1<<20)
 	var matches int
 	var sourceOffset int64
 	var targetOffset, targetLength int64 = -1, 0
 	lineStart := true
 	process := func(original []byte) error {
-		_, _ = sourceHash.Write(original)
 		output := original
 		body, ending := original, []byte{}
 		if original[len(original)-1] == '\n' {
@@ -472,8 +475,7 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 			}
 			output = append(patched, ending...)
 		}
-		_, _ = imageHash.Write(output)
-		_, err := tmp.Write(output)
+		_, err := out.Write(output)
 		sourceOffset += int64(len(original))
 		return err
 	}
@@ -500,9 +502,7 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 				}
 				lineStart = len(line) > 0 && line[len(line)-1] == '\n'
 			} else {
-				_, _ = sourceHash.Write(chunk)
-				_, _ = imageHash.Write(chunk)
-				if _, err := tmp.Write(chunk); err != nil {
+				if _, err := out.Write(chunk); err != nil {
 					_ = tmp.Close()
 					return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法写入临时系统镜像").WithOutput(err.Error())
 				}
@@ -533,6 +533,10 @@ func patchDataEncryptionImage(ctx context.Context, source, dst string) (dataEncr
 	if matches != 1 {
 		_ = tmp.Close()
 		return dataEncryptionPatchResult{}, errs.New(errs.PrecheckFailed, "安卓系统镜像的格式不符合要求，无法准备不加密的数据盘").WithOutput(fmt.Sprintf("system.img: expected one /data fstab entry, got %d", matches))
+	}
+	if err := out.Flush(); err != nil {
+		_ = tmp.Close()
+		return dataEncryptionPatchResult{}, errs.Wrap(errs.Internal, err, "无法写入临时系统镜像").WithOutput(err.Error())
 	}
 	sourceSHA, imageSHA := hex.EncodeToString(sourceHash.Sum(nil)), hex.EncodeToString(imageHash.Sum(nil))
 	if !strings.EqualFold(sourceSHA, dataEncryptionExpectedHash()) {

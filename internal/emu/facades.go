@@ -285,7 +285,7 @@ var (
 	readOperationalDiagnostics = diagnostics.Read
 	captureServerProcess       = (*Manager).privateServerProcess
 	copyDiagnosticDump         = emudiag.CopyDiagnosticDump
-	logcatListProcesses        = host.ListProcesses
+	logcatListProcesses        = host.ListProcessesMatching
 	removeRetainedLog          = removeLog
 	diagnosticDiskFree         = host.DiskFree
 	bootDiagSelfProcess        = emudiag.BootDiagSelfProcess
@@ -304,7 +304,7 @@ func init() {
 		}
 		return copyDiagnosticDump(ctx, out, in, size)
 	}
-	emudiag.LogcatListProcesses = func() ([]host.Process, error) { return logcatListProcesses() }
+	emudiag.LogcatListProcesses = func(match func(string) bool) ([]host.Process, error) { return logcatListProcesses(match) }
 	emudiag.RemoveRetainedLog = func(f logFile, log *logx.Logger) unlinkResult { return removeRetainedLog(f, log) }
 	emudiag.DiagnosticDiskFree = func(path string) (uint64, error) { return diagnosticDiskFree(path) }
 	emudiag.BootDiagSelfProcess = func() (host.Process, bool) {
@@ -3471,8 +3471,13 @@ func FormatAppTarget(t AppTarget) string { return t.String() }
 var appGuestOf = (*Manager).appGuest
 
 func (m *Manager) appGuest(i int) appGuest {
+	k, known := instanceEngine(m.Root, i)
+	direct := known && k.Runtime().Process == engine.WindowsNextProcess
 	return appGuest{
 		Shell: func(ctx context.Context, command string, timeout time.Duration) adb.Result {
+			if direct {
+				ctx = adb.WithSetupShell(ctx)
+			}
 			return m.shell(ctx, i, command, timeout)
 		},
 		Timeout: AppLaunchTimeout,

@@ -175,17 +175,21 @@ func (f *fakeApp) guest() appGuest {
 		Shell: func(ctx context.Context, command string, _ time.Duration) adb.Result {
 			f.commands = append(f.commands, command)
 			switch {
-			case strings.HasPrefix(command, "pm path "):
-				return f.pmPath
+			case strings.HasPrefix(command, "paths=$(pm path "):
+				r := f.pmPath
+				if r.OK() && strings.TrimSpace(r.Out) != "" {
+					if f.pre != nil {
+						r.Out += f.pre.Out
+						r.Code = f.pre.Code
+					} else {
+						r.Out += "pid: \r\ntop: topResumedActivity=null\r\n"
+					}
+				}
+				return r
 			case strings.HasPrefix(command, "cmd package resolve-activity "):
 				return f.resolve
 			case strings.HasPrefix(command, "am start "):
 				return f.amStart
-			case strings.HasPrefix(command, `echo "pid: `):
-				if f.pre != nil {
-					return *f.pre
-				}
-				return adb.Result{Out: "pid: \r\ntop: topResumedActivity=null\r\n"}
 			case command == foregroundTopScript:
 				k := f.probes
 				f.probes++

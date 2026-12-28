@@ -10,6 +10,7 @@
 - [count.go](count.go) 根据本轮结果和实例元数据生成开机计数所需的字段。是否计入本次启动由 [boot_state.go](../boot_state.go) 判断。
 - [registration_windows.go](registration_windows.go) 和 [registration_posix.go](registration_posix.go) 选择是否使用登记通知。Windows 新引擎由管理器拉起时，[私有 ADB 设备通知](../../adb/registration.go) 唤醒开机探测。登记前仍定期查询，通知中断就恢复常规轮询。看到本轮设备开始授权或上线后，若再过一轮探测仍未应答，且私有服务确认设备已从列表消失，管理器会核对进程和端口归属，最多补发一次登记。设备仍在列表时不主动断开。仍须读到 Android 报告已开机，新建 Play 实例还要检查 USB 切换。
 - Windows 开机等待和状态刷新共用 [BootStatus](../../adb/boot_status.go)，优先通过私有 ADB 的 shell-v2 读取开机属性。新拉起时，私有服务明确报告目标设备尚未登记或离线，就按未应答继续等待。其他异常仍回退到原命令。接管已有进程时保留设备重新登记。检查授权时单独查询当前设备状态，仅当私有服务明确答复该实例尚未登记时省去一次 get-state 进程；离线、授权问题和异常应答仍由原命令确认。
+- Windows 新引擎冷启动后，管理器通过[私有 ADB 的 shell-v2](../../adb/setup_shell.go)读取本次开机标识并执行客体设置。只在命令发出前或服务明确拒绝时回退到 adb.exe，沿用本次命令的剩余时间。已初始化的 Play 实例启用 KernelSU 时，确认本轮无需重启、完成屏幕方向等配置后，管理器并行准备日志采集和检查宿主输入法。提前采集未取得路径时，收尾阶段再核查一次采集状态。启用 Wi-Fi 时同时处理网络设置，完成后再做联网检测。所有任务返回后才报告就绪。
 - Windows 新引擎冷启动时，[开机等待](../boot_wait.go) 在补发登记、首次应答或等待结束时，取最早发生的时机写一条 `phase=adb-transport observed`。只汇总现有设备列表和探测中明确的目标状态，`track_last` 单列最后一次有效列表的结果。跟踪连接、握手、读帧或格式出错时单列 `track_interrupted=true`，保留上次有效状态。主动取消不算中断。异步跟踪不直接写计时日志。
 - [progress.go](progress.go)：`ProgressStore` 读写开机进度与历史耗时，`WaitDone` 换算进度条。
 - [setup_marker.go](setup_marker.go) / [setup_lanes.go](setup_lanes.go) / [setup_initialize.go](setup_initialize.go) / [setup_complete.go](setup_complete.go) / [setup_adoption.go](setup_adoption.go)：管理 `.setup` 标记、后置步骤串并行车道、经典/Next 首次初始化顺序、接管态核对与就绪提交。Windows 新建带 KernelSU 的新引擎 Play 实例时，确认本轮无需重启并完成 Wi-Fi 设置后，同时关蓝牙和处理默认流量提醒。两步返回后才继续，关蓝牙失败仍记入初始化错误。

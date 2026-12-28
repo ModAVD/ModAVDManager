@@ -775,6 +775,11 @@ func result(code int, raw bool, out io.Writer, stdout, stderr *bytes.Buffer) Res
 
 // Shell is for manager-owned commands. Pass arbitrary user commands to Run instead.
 func (c *Client) Shell(ctx context.Context, serial, command string, timeout time.Duration) Result {
+	if directBootStatus && c.Exec == nil && ctx.Value(setupShellKey{}) == true {
+		if _, ok := consolePortOf(c.Root.Ports(), serial); ok {
+			return c.setupShell(ctx, serial, command, timeout)
+		}
+	}
 	return c.Run(ctx, RunOptions{Serial: serial, Timeout: timeout, Reregister: true, managedShell: true}, "shell", command)
 }
 

@@ -39,7 +39,9 @@ Use other ports for per-app proxies and local services. The host can still use A
   - Set `MODAVD_DISABLE_VULKAN_OVERLAYS=0` before launch to keep overlays for recording or debugging.
   - No switches are added if any of `ANDROID_EMU_RENDERDOC`, `VK_INSTANCE_LAYERS`, `VK_LOADER_LAYERS_ENABLE`, `VK_LOADER_LAYERS_ALLOW` or `VK_LOADER_LAYERS_DISABLE` is already set.
 - **Host logcat capture**: On Windows, both engines collect logcat even outside diagnostic mode. A separate `modavd` process writes to `logs\logcat-mas_<i>-<time>.txt` and exits after qemu stops. Each segment ends at the first newline at or after `256 MiB`. Each ordinary instance keeps up to 10 closed segments. These share a `512 MiB` limit with other ordinary log history in the same installation. Cleanup removes the oldest files first. Active files are excluded, so the `logs` folder can be larger. See [Diagnostic mode](manager.md#diagnostic-mode).
+  - The helper cleans up old logs in the background once capture starts. Next reuses buffer settings successfully applied during the same boot and reapplies them on reconnect or when the diagnostic policy changes.
 - **Boot guardian**: Starts per booted instance outside the process tree and exits with qemu. Reapplies post-boot tuning and guest library patches if Android restarts internally, without launching a new emulator.
+- **Boot screen**: On Windows, Next skips the closing animation once startup is complete, the window is enabled and the emulator has released its input block. The existing timeout and recovery path still applies if input has not been restored.
 - **Concurrency locks**: Per-instance operations serialize via `<root>\avd\.mas_<i>.{start,boot,stop}.lock`; starts wait for prior starts/stops, while stop may interrupt a starting instance.
 
 ## Host scheduling and game optimizations
@@ -48,7 +50,7 @@ Unless noted otherwise, these optimizations target Windows. Priority, EcoQoS and
 
 | Mechanism | Platform | Behavior | Opt-out |
 | --- | --- | --- | --- |
-| Process priority | Windows | Sets qemu priority to Above Normal. | — |
+| Process priority | Windows | Sets QEMU priority to Above Normal. On a cold start, Next sets it as soon as the manager verifies the launcher's QEMU child. The manager applies it again with the other scheduling settings after boot. | — |
 | L3 cache pinning | Windows | Active only on asymmetric L3 CPUs (e.g. 7950X3D, Ryzen AI 300). Picks the CCD with the highest free share able to fit the instance's vCPUs (counting all running qemu processes host-wide). | — |
 | Sync small-write I/O (`sync_io`) | Windows Classic | Passes `-global virtio-blk-pci.ioeventfd=off` and a per-CPU-count ACPI idle table `modavd-cst.aml` (busy-waits up to 200 µs for disk I/O) without changing durability semantics. Falls back to `mas-idlepoll.sh` bounded by spare logical cores. | `sync_io = false` / `MODAVD_SYNC_IO=0` |
 | Download disk (`download_disk`) | Windows | Mounts Arknights (official/Bilibili, latter untested) and Arknights: Endfield download folders onto `/data/local/tmp/modavd-dldisk/<short>/dl.img` (16 GB max sparse image), committing every 3 s so fsync-heavy downloads jump from ~`8–11 MiB/s` to ~`73–95 MiB/s` (up to ~6 GB peak overhead; skipped when <2 GB free). Force-killing the emulator loses at most 3 s of download progress. Unfinished downloads in the plain folder are copied to the disk first and resume there at the next launch, with the originals kept as a fallback. If the copy would leave less than 2 GB free, the game stays in the plain folder. Turning the disk off moves its progress back, unless the plain folder has separate, newer progress, in which case both are kept. | `download_disk = false` / `MODAVD_DL_DISK=0` |

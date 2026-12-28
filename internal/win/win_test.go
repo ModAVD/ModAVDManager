@@ -141,6 +141,29 @@ func startChild(t *testing.T, opt StartOptions, args ...string) Process {
 	return p
 }
 
+func TestFilterSnapshotBeforeCreationTime(t *testing.T) {
+	procs := []Process{
+		{PID: 1, Name: "other.exe"},
+		{PID: 2, PPID: 1, Name: "ADB.EXE"},
+		{PID: 3, PPID: 1, Name: "adb.exe"},
+	}
+	calls := 0
+	got := filterSnapshot(procs, func(name string) bool { return strings.EqualFold(name, "adb.exe") }, func(pid uint32) uint64 {
+		calls++
+		if pid == 1 {
+			t.Fatal("queried an unrelated process")
+		}
+		if pid == 3 {
+			return 0 // keep a match even when its creation time is unavailable
+		}
+		return 42
+	})
+	if calls != 2 || len(got) != 2 || got[0] != (Process{PID: 2, PPID: 1, Name: "ADB.EXE", Created: 42}) ||
+		got[1] != (Process{PID: 3, PPID: 1, Name: "adb.exe"}) {
+		t.Fatalf("creation time calls = %d, matches = %+v", calls, got)
+	}
+}
+
 func TestListAndFindSelf(t *testing.T) {
 	procs, err := ListProcesses()
 	if err != nil {

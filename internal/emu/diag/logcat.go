@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/engine"
 	"modavd/internal/host"
 	"modavd/internal/logx"
@@ -160,8 +162,9 @@ func RunLogcatCaptureWithLimit(args []string, stderr io.Writer, limit int64, new
 	if err != nil {
 		return 1
 	}
+	var applied *bufferReceipt
 	if len(args) == 5 {
-		r, err = CaptureRuntimeFromToken(r, args[4])
+		r, err = captureRuntimeFromToken(r, args[4], &applied)
 	} else {
 		r, err = r.SnapshotRuntime()
 	}
@@ -188,6 +191,12 @@ func RunLogcatCaptureWithLimit(args []string, stderr io.Writer, limit int64, new
 	inst, _ := s.instanceOf(i)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// This helper is a separate process. Opt into the same private
+	// shell for buffer setup here. The logcat stream still uses adb.
+	setupCtx := ctx
+	if inst != nil && inst.Engine.Runtime().Process == engine.WindowsNextProcess {
+		setupCtx = adb.WithSetupShell(ctx)
+	}
 	go func() {
 		host.WaitProcessExit(ctx, q, 100*time.Millisecond)
 		cancel()
@@ -206,20 +215,25 @@ func RunLogcatCaptureWithLimit(args []string, stderr io.Writer, limit int64, new
 			s.log().Warnf("实例 %d 不起重复采集: %v", i, err)
 			return 0
 		}
-		policy, _ := s.EffectiveDiagnosticPolicy(i, inst, &q)
-		if inst == nil || inst.Engine != engine.Next || s.NextDiagnosticsAvailable(inst, &q) {
-			if _, err := s.ApplyDiagnosticGuest(ctx, i); err != nil {
+		policy, policyErr := s.EffectiveDiagnosticPolicy(i, inst, &q)
+		next := inst != nil && inst.Engine == engine.Next
+		configured := next && policyErr == nil && applied.matches(i, q, policy)
+		applied = nil
+		if !configured && (!next || s.NextDiagnosticsAvailable(inst, &q)) {
+			if _, err := s.ApplyDiagnosticGuest(setupCtx, i); err != nil {
 				s.log().Warnf("实例 %d 客体日志缓冲区设置失败: %v", i, err)
 			}
 		}
-		w, err := NewLogcatWriter(r.LogsDir(), i, limit, func() { s.PruneLogs(i) })
+		w, err := NewLogcatWriter(r.LogsDir(), i, limit, nil)
 		if err != nil {
 			return 1
 		}
+		w.prune = func() { s.PruneLogs(i) }
 		if policy.Enabled {
 			dmesg := s.Su(ctx, i, "dmesg", 5*time.Second)
 			if dmesg.Code == 0 {
 				if _, err := w.Write([]byte("=== dmesg ===\n" + dmesg.Out + "\n=== logcat ===\n")); err != nil {
+					w.prune()
 					w.Close()
 					return 1
 				}
@@ -247,11 +261,22 @@ func RunLogcatCaptureWithLimit(args []string, stderr io.Writer, limit int64, new
 				}
 			}
 		}()
+		// Publish the client before walking old logs. Keep draining its pipe
+		// during cleanup and join before closing the file or restarting.
+		var cleanup sync.WaitGroup
+		pruneInitial := sync.OnceFunc(func() { cleanup.Go(w.prune) })
+		publish := s.CaptureStarted(i, q, policy, server)
 		err = CaptureLogcatStarted(captureCtx, r.AdbExe(), DiagnosticLogcatArgs(r.AdbServerPort(), r.Ports().Serial(i), policy.Enabled),
-			s.ADB.Env(), w, func() error { return s.LogcatStartGuard(i) }, s.CaptureStarted(i, q, policy, server))
+			s.ADB.Env(), w, func() error { return s.LogcatStartGuard(i) }, func(pid int) error {
+				err := publish(pid)
+				pruneInitial()
+				return err
+			})
 		stoppedForChange := captureCtx.Err() != nil
 		close(watchDone)
 		stopCapture()
+		pruneInitial() // also clean up when adb could not be started
+		cleanup.Wait()
 		w.Close()
 		os.Remove(s.CaptureStatePath(i))
 		if ctx.Err() != nil {

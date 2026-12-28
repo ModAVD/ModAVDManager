@@ -39,7 +39,9 @@
   - 需录制或排查显示问题时，启动前设 `MODAVD_DISABLE_VULKAN_OVERLAYS=0`。
   - 若已手动设置 `ANDROID_EMU_RENDERDOC`、`VK_INSTANCE_LAYERS`、`VK_LOADER_LAYERS_ENABLE`、`VK_LOADER_LAYERS_ALLOW` 或 `VK_LOADER_LAYERS_DISABLE` 中任一变量，管理器不会附加禁用开关。
 - **宿主 logcat 采集**：Windows 两种引擎在普通模式和诊断模式下均由独立 `modavd` 进程写入 `logs\logcat-mas_<i>-<时间>.txt`，随 qemu 退出而结束。每满 `256 MiB` 在换行处切分；普通实例每台最多保留最近 10 个已关闭的分段，和其他普通历史日志共享安装目录下的 `512 MiB` 额度。超额时从最旧的文件开始清理。正在写入的文件不计入额度，因此 `logs` 文件夹可能更大。详见[诊断模式](manager.md#诊断模式)。
+  - 采集开始后，助手在后台清理旧日志。新引擎会复用本轮开机时已成功设置的日志缓冲区，重新连接或诊断策略改变时会重新设置。
 - **开机守护**：实例开机成功后启动独立守护进程（随 qemu 退出）。客体内部自行重启时，它负责重做开机调优与客体库补丁，绝不拉起新的模拟器。
+- **开机画面**：Windows 新引擎窗口开机就绪后，确认窗口能接收输入且模拟器已解除输入拦截，就会直接显示桌面，跳过收尾动画。未确认时保留原有超时恢复流程。
 - **并发文件锁**：同实例操作按 `<根>\avd\.mas_<i>.{start,boot,stop}.lock` 排队；开机等待前序开机与关机，关机可打断正在开机的实例。
 
 ## 宿主调度和游戏优化
@@ -48,7 +50,7 @@
 
 | 机制 | 平台 | 作用与原理 | 关闭方式 |
 | --- | --- | --- | --- |
-| 进程优先级 | Windows | 将 qemu 设为「高于正常」优先级。 | — |
+| 进程优先级 | Windows | 将 qemu 设为「高于正常」优先级。新引擎在冷启动时确认 qemu 属于本轮启动器后就设置，开机后仍会随其他调度设置一起应用。 | — |
 | L3 绑核 | Windows | 仅在异构 L3 处理器（如 7950X3D、Ryzen AI 300）上启用，选择空闲比例最高且放得下 vCPU 的核组（扣减本机所有 qemu，含其他根目录与 AUTO-MAS）。 | — |
 | 同步小块写加速（`sync_io`） | Windows 经典引擎 | 附加 `-global virtio-blk-pci.ioeventfd=off` 与按核数生成的 ACPI 空闲表 `modavd-cst.aml`（等 I/O 时最多忙等 200 µs）；不改变落盘语义。不可用时退回 `mas-idlepoll.sh`（循环数受限于宿主剩余逻辑核）。 | `sync_io = false` / `MODAVD_SYNC_IO=0` |
 | 游戏下载盘（`download_disk`） | Windows | 将《明日方舟》（官服/B 服，B 服未单独实测）与《明日方舟：终末地》的下载目录挂载到 `/data/local/tmp/modavd-dldisk/<短名>/dl.img`（最大 16 GB 稀疏盘），每 3 秒提交一次，使 `fsync` 密集下载从约 `8–11 MiB/s` 提至约 `73–95 MiB/s`（下载高峰多占约 6 GB，剩余不足 2 GB 不建盘）。强制结束模拟器最多丢失最后 3 秒下载进度。普通目录里没下完的资源会先复制到盘上，下次打开游戏接着下，原件留作后备；复制后剩余不足 2 GB 时继续用普通目录。关闭后，盘里的进度搬回普通目录；普通目录另有新进度时两边都保留。 | `download_disk = false` / `MODAVD_DL_DISK=0` |

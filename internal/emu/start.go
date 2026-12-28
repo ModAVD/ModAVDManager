@@ -8,11 +8,13 @@ import (
 	"sync"
 	"time"
 
+	"modavd/internal/adb"
 	"modavd/internal/avd"
 	emuboot "modavd/internal/emu/boot"
 	emubridge "modavd/internal/emu/bridge"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/game"
+	"modavd/internal/emu/hostsched"
 	"modavd/internal/emu/ksu"
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
@@ -599,6 +601,13 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				if changed && opt.bridgeRecovery {
 					opt.bridgeBoot.keepCloseEvent(q)
 				}
+				// Apply only the normal post-boot priority here. Avoid topology scans
+				// in the boot wait and let post-boot tuning retry any failure.
+				if changed && mode == setupLaunched && rt.Process == engine.WindowsNextProcess &&
+					hostsched.LaunchChild(res.launcher, q) {
+					priority := trace.Begin("launch-priority")
+					priority.Finish(host.SetAboveNormalPriority(q))
+				}
 				onQemu(q)
 				// The Linux launcher owns the console. Only its QEMU child
 				// publishes gRPC, and Fishtank must track that exact process.
@@ -712,11 +721,15 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// names another boot_id has had its guest reboot on its own since a start (or the boot watch) set it up: that
 	// boot is owed its setup like one whose start was interrupted, with a marker of its own.
 	bootIdentity := trace.Begin("guest-boot-identity")
-	_, bootID, _ := m.guestBoot(ctx, i, true)
+	identityCtx := ctx
+	if mode == setupLaunched && rt.Process == engine.WindowsNextProcess {
+		identityCtx = adb.WithSetupShell(ctx)
+	}
+	_, bootID, _ := m.guestBoot(identityCtx, i, true)
 	if (rt.Process == engine.DarwinNextProcess || moduleSetup && inst.NextPlay()) && !isUUID(bootID) && ctx.Err() == nil {
 		// A transport switch can briefly lose the first read. Retry
 		// once, never substitute a saved ID for the live kernel.
-		_, bootID, _ = m.guestBoot(ctx, i, true)
+		_, bootID, _ = m.guestBoot(identityCtx, i, true)
 	}
 	bootIdentity.End("returned")
 	previous, _ := m.readBootRecord(i)

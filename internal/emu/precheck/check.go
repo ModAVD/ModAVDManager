@@ -392,8 +392,10 @@ func (c *Checker) BeforeLaunch(ctx context.Context, k engine.Kind, launchDisk fu
 		pathItem(c.Root.Dir),
 		ComponentsItem(comps, func(missing []string) string { return c.MissingAdviceFor(k, missing) }),
 		platformEmulatorItem(c.EmulatorFactsFor(k)),
-		c.accelerationItem(ctx, true, k),
 	}
+	graphics, stopGraphics := launchGraphics(ctx, k, items, c.graphicsItem)
+	defer stopGraphics()
+	items = append(items, c.accelerationItem(ctx, true, k))
 	if err := contract.CtxErr(ctx); err != nil {
 		return err
 	}
@@ -413,7 +415,7 @@ func (c *Checker) BeforeLaunch(ctx context.Context, k engine.Kind, launchDisk fu
 			return nil
 		})
 	}
-	vulkan := c.graphicsItem(ctx, true)
+	vulkan := graphics()
 	if err := contract.CtxErr(ctx); err != nil {
 		return err
 	}
@@ -428,6 +430,28 @@ func (c *Checker) BeforeLaunch(ctx context.Context, k engine.Kind, launchDisk fu
 	items = append(items, vulkan)
 	c.log().Infof("%s", precheckSummary(items))
 	return nil
+}
+
+// Windows Next runs two independent child probes, as in Check. Keep Vulkan
+// advisory: only consume its result after all blocking checks have passed.
+// An early return must cancel and reap the child before releasing the boot lock.
+func launchGraphics(ctx context.Context, k engine.Kind, items []CheckItem, probe func(context.Context, bool) CheckItem) (func() CheckItem, context.CancelFunc) {
+	if _, failed := FirstBlockingFailure(items); failed || k.Runtime().Process != engine.WindowsNextProcess || ctx.Err() != nil {
+		return func() CheckItem { return probe(ctx, true) }, func() {}
+	}
+	child, cancel := context.WithCancel(ctx)
+	var result CheckItem
+	var wg sync.WaitGroup
+	wg.Go(func() { result = probe(child, true) })
+	wait := func() CheckItem {
+		wg.Wait()
+		return result
+	}
+	stop := func() {
+		cancel()
+		wg.Wait()
+	}
+	return wait, stop
 }
 
 // ---- item builders (pure, so they are testable with injected values) ---------------------------------------------

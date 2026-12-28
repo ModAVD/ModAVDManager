@@ -82,4 +82,24 @@ func TestBootCoverWaitsForGuestInputBeforeExposingTitleBar(t *testing.T) {
 	if accepted || rect != client || windowProperty(cover, bootCoverTarget) != 0 {
 		t.Fatalf("during fade: rect=%v accepted=%v", rect, accepted)
 	}
+	released := func() (ok bool) {
+		h.on(func(o *Overlay) { ok = o.BootInputReleased() })
+		return
+	}
+	if released() {
+		t.Fatal("local release is not the guest's acknowledgement")
+	}
+	procRemovePropW.Call(f.Main, uintptr(unsafe.Pointer(bootCoverAccepted)))
+	SetWindowEnabled(f.Main, false)
+	if released() {
+		t.Fatal("the disabled window cannot yet take input")
+	}
+	SetWindowEnabled(f.Main, true)
+	if !released() {
+		t.Fatal("both input blocks were released")
+	}
+	h.on(func(o *Overlay) { o.SetPassThrough(false) })
+	if released() {
+		t.Fatal("the cover still takes the mouse")
+	}
 }
