@@ -69,3 +69,21 @@ func (o *Overlay) GuestInputBlocked(owner uintptr) bool {
 	c := o.covers[owner]
 	return c != nil && c.input.accepted
 }
+
+// BootInputReleased checks both ways input can be blocked. Only call on the
+// overlay thread. SetPassThrough clears our local request immediately, but
+// the owner may still be processing the posted release message.
+func (o *Overlay) BootInputReleased() bool {
+	if !o.pass {
+		return false
+	}
+	for _, c := range o.covers {
+		if c.owner == 0 || c.hwnd == 0 {
+			continue
+		}
+		if !IsWindowEnabled(c.owner) || windowProperty(c.owner, bootCoverAccepted) != 0 {
+			return false
+		}
+	}
+	return true
+}

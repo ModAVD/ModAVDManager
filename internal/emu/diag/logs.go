@@ -69,6 +69,10 @@ func PruneLogDir(dir string, i, keep int, maxBytes int64, log *logx.Logger) (int
 
 // ManagedLogFiles lists the managed regular files and failed-boot directories (no symlinks).
 func ManagedLogFiles(dir string) ([]LogFile, error) {
+	return managedLogFiles(dir, "", "")
+}
+
+func managedLogFiles(dir, prefix, suffix string) ([]LogFile, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -78,6 +82,9 @@ func ManagedLogFiles(dir string) ([]LogFile, error) {
 	}
 	var files []LogFile
 	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), prefix) || !strings.HasSuffix(e.Name(), suffix) {
+			continue
+		}
 		isDir := e.IsDir() && BootDiagDirPattern.MatchString(e.Name())
 		if !isDir && (!IsManagedLog(e.Name()) || !e.Type().IsRegular()) {
 			continue
@@ -217,20 +224,18 @@ func LogcatCmdlineMatches(cmdline []string, port, serial string) bool {
 }
 
 // LogcatListProcesses lists host processes for logcat detection; tests replace it.
-var LogcatListProcesses = host.ListProcesses
+var LogcatListProcesses = host.ListProcessesMatching
 
 // FindLogcatProcesses recognizes any matching adb capture, including external watchdog clients.
 func (s *Service) FindLogcatProcesses(serial string) ([]host.Process, error) {
-	procs, err := LogcatListProcesses()
+	adbName := root.CurrentPlatform().ADB
+	procs, err := LogcatListProcesses(func(name string) bool { return strings.EqualFold(name, adbName) })
 	if err != nil {
 		return nil, err
 	}
 	port := strconv.Itoa(s.Root.AdbServerPort())
 	var found []host.Process
 	for _, p := range procs {
-		if !strings.EqualFold(p.Name, root.CurrentPlatform().ADB) {
-			continue
-		}
 		cmdline, err := p.CommandLine()
 		if err != nil {
 			continue
@@ -251,11 +256,11 @@ func (s *Service) EnsureLogcat(ctx context.Context, i int) string {
 		s.log().Warnf("实例 %d 无法确认日志采集的 SDK/adb 目标，本次不新起采集: %v", i, err)
 		return ""
 	}
-	return s.withRuntime(r).EnsureLogcatRuntime(ctx, i)
+	return s.withRuntime(r).EnsureLogcatRuntime(ctx, i, nil)
 }
 
 // EnsureLogcatRuntime starts or locates logcat capture under a snapshotted runtime config.
-func (s *Service) EnsureLogcatRuntime(ctx context.Context, i int) string {
+func (s *Service) EnsureLogcatRuntime(ctx context.Context, i int, applied *bufferReceipt) string {
 	logcatMu.Lock()
 	defer logcatMu.Unlock()
 	serial := s.Root.Ports().Serial(i)
@@ -295,7 +300,7 @@ func (s *Service) EnsureLogcatRuntime(ctx context.Context, i int) string {
 		return ""
 	}
 	exe := filepath.Join(s.Root.Dir, "tools", root.CurrentPlatform().CLI())
-	token, err := CaptureRuntimeToken(s.Root)
+	token, err := captureRuntimeToken(s.Root, applied)
 	if err != nil {
 		return ""
 	}
@@ -329,15 +334,9 @@ func (s *Service) EnsureLogcatRuntime(ctx context.Context, i int) string {
 
 // OpenLogFile returns the newest <prefix>*<suffix> in dir that some process holds open, or "".
 func OpenLogFile(dir, prefix, suffix string) string {
-	files, err := ManagedLogFiles(dir)
+	mine, err := managedLogFiles(dir, prefix, suffix)
 	if err != nil {
 		return ""
-	}
-	var mine []LogFile
-	for _, f := range files {
-		if strings.HasPrefix(f.Name, prefix) && strings.HasSuffix(f.Name, suffix) {
-			mine = append(mine, f)
-		}
 	}
 	SortLogFiles(mine, true)
 	for _, f := range mine {

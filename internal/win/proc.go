@@ -168,14 +168,29 @@ func snapshot() ([]Process, error) {
 
 // ListProcesses is a toolhelp snapshot of all processes with name, parent and (best effort) creation time.
 func ListProcesses() ([]Process, error) {
+	return ListProcessesMatching(nil)
+}
+
+// ListProcessesMatching filters the toolhelp snapshot before opening process
+// handles for creation times. A nil predicate includes every process.
+func ListProcessesMatching(match func(string) bool) ([]Process, error) {
 	procs, err := snapshot()
 	if err != nil {
 		return nil, err
 	}
-	for i := range procs {
-		procs[i].Created = creationTime(procs[i].PID)
+	return filterSnapshot(procs, match, creationTime), nil
+}
+
+func filterSnapshot(procs []Process, match func(string) bool, created func(uint32) uint64) []Process {
+	out := procs[:0]
+	for _, p := range procs {
+		if match != nil && !match(p.Name) {
+			continue
+		}
+		p.Created = created(p.PID)
+		out = append(out, p)
 	}
-	return procs, nil
+	return out
 }
 
 // FindProcess returns the process with this pid (fresh snapshot / OpenProcess), ok=false when gone.

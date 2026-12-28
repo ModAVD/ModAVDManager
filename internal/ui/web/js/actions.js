@@ -429,8 +429,11 @@ export async function copy(text) {
 }
 
 export async function loadInstances() {
+  const before = S.list;
   try {
-    S.list = await api.get('/api/instances');
+    const list = await api.get('/api/instances');
+    if (S.list !== before) return; // a newer snapshot has already arrived on the event stream
+    S.list = list;
     S.loadError = null;
   } catch (e) {
     if (!S.list) S.loadError = e;

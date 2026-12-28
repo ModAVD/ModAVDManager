@@ -1,6 +1,7 @@
 package hostlaunch
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -89,6 +90,34 @@ func TestPatchDataEncryptionLineRejectsMalformedUnseparatedFlags(t *testing.T) {
 	line := []byte("/dev/block/vdc   /data ext4 wait,check fileencryption=aes-256-xts:aes-256-cts keydirectory=/metadata/vold/metadata_encryption")
 	if _, matched, err := patchDataEncryptionLine(line); err == nil || matched {
 		t.Fatalf("malformed flags were accepted: matched=%v err=%v", matched, err)
+	}
+}
+
+func TestDataEncryptionCopyAcrossBlocks(t *testing.T) {
+	// Short binary fragments, a CRLF target across a block boundary,
+	// then a long run without a newline and a partial final block.
+	prefix := bytes.Repeat([]byte{0, 0xff, 0, '\n'}, (1<<18)-1)
+	line := strings.TrimSuffix(testDataEncryptionLine, "\n")
+	body := append(bytes.Clone(prefix), line+"\r\n"...)
+	body = append(body, make([]byte, (1<<20)+13)...)
+	source := fakeDataEncryptionSource(t, body)
+	dst := filepath.Join(t.TempDir(), "patched.img")
+	got, err := patchDataEncryptionImage(t.Context(), source, dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patched, _, err := patchDataEncryptionLine([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(body[len(prefix):], patched)
+	if !bytes.Equal(mustReadFile(t, dst), body) || got.PatchedLineOffset != int64(len(prefix)) ||
+		got.PatchedLineLength != int64(len(line)+2) {
+		t.Fatal("copy changed bytes or offsets outside the target")
+	}
+	sum, err := hashDataEncryptionFile(t.Context(), dst)
+	if err != nil || sum != got.ImageSHA256 || got.SourceSHA256 != dataEncryptionExpectedHash() {
+		t.Fatalf("incorrect image digests: %+v, readback %s, %v", got, sum, err)
 	}
 }
 

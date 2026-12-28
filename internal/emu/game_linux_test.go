@@ -87,11 +87,6 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 						t.Fatal("guest contacted after process replacement")
 					}
 					switch {
-					case strings.HasSuffix(command, "pm path com.example.game"):
-						if mode == "missing app" {
-							return adb.Result{Code: 1}
-						}
-						return adb.Result{Out: "package:/data/app/com.example.game/base.apk\n"}
 					case strings.Contains(command, "modavd-game-end"):
 						if reuse {
 							return adb.Result{Code: 1}
@@ -100,14 +95,17 @@ func TestGamePresentationFollowsOneBoot(t *testing.T) {
 							return adb.Result{Out: "boot: cb6cb53e-ba6a-4e53-95ce-fae5e92d047b\nmodavd-game-end\n"}
 						}
 						return adb.Result{Out: "boot: " + boot + "\npid: 42\ntop: topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t7}\nmodavd-activity-complete\nWindow #2 Window{de u0 com.example.game/.Main}:\nmOwnerUid=30 package=com.example.game appop=NONE\nmAttrs={(0,0) ty=BASE_APPLICATION fmt=OPAQUE\nmDrawState=HAS_DRAWN\nisOnScreen=true\nisVisible=true\nmodavd-window-complete\nmodavd-game-end\n"}
-					case strings.Contains(command, "pidof com.example.game"):
+					case strings.Contains(command, "pm path com.example.game") && strings.Contains(command, "pidof com.example.game"):
+						if mode == "missing app" {
+							return adb.Result{Code: 1}
+						}
 						if mode == "reboot and cancel" {
 							cancel()
 						}
 						if mode == "reboot during launch" || mode == "reboot and cancel" {
 							return adb.Result{Code: 75, Out: "modavd-game-boot-changed cb6cb53e-ba6a-4e53-95ce-fae5e92d047b\n"}
 						}
-						return adb.Result{Out: "pid: 42\ntop: topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t7}\n"}
+						return adb.Result{Out: "package:/data/app/com.example.game/base.apk\npid: 42\ntop: topResumedActivity=ActivityRecord{ab u0 com.example.game/.Main t7}\n"}
 					default:
 						t.Fatalf("unexpected guest action %s", command)
 						return adb.Result{}

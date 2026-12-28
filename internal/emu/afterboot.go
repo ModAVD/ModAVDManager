@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"modavd/internal/adb"
@@ -82,9 +83,19 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	setupMode := inst.Engine.Runtime().Setup
 	if setupMode == engine.SetupModules {
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
+		if mode == setupLaunched && inst.Engine.Runtime().Process == engine.WindowsNextProcess {
+			ctx = adb.WithSetupShell(ctx)
+		}
 		trace := bootTiming(ctx)
 		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
-		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, settings)
+		// An initialized Play boot can prepare logcat alongside the local checks.
+		// The final lane joins the same operation, even when it returned no path.
+		capture := sync.OnceValue(func() string { return m.nextBootLogcat(ctx, i, rooted && inst.NextPlay()) })
+		var early sync.WaitGroup
+		defer early.Wait() // also join on a canceled or failed setup
+		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, settings, func() {
+			early.Go(func() { capture() })
+		})
 		if err != nil {
 			return r, err
 		}
@@ -97,7 +108,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			if inst.NextPlay() && mode == setupLaunched {
 				trace.Run("next-uwb", func() { m.guestTune().SetupNextUWB(ctx, i) })
 			}
-			if err := m.afterBootNextLanes(ctx, inst, settings, mode, logPath, prefetchPackage, rooted, &r); err != nil {
+			if err := m.afterBootNextLanes(ctx, inst, settings, mode, logPath, prefetchPackage, rooted, &r, capture); err != nil {
 				return r, err
 			}
 		}

@@ -512,7 +512,7 @@ func TestOwnedReplacementDuringProcessSnapshotIsNotExternal(t *testing.T) {
 	}
 	saved := logcatListProcesses
 	var delayed atomic.Bool
-	logcatListProcesses = func() ([]win.Process, error) {
+	logcatListProcesses = func(match func(string) bool) ([]win.Process, error) {
 		if delayed.CompareAndSwap(false, true) {
 			deadline := time.Now().Add(4 * time.Second)
 			for {
@@ -526,7 +526,7 @@ func TestOwnedReplacementDuringProcessSnapshotIsNotExternal(t *testing.T) {
 				time.Sleep(20 * time.Millisecond)
 			}
 		}
-		return saved()
+		return saved(match)
 	}
 	t.Cleanup(func() { logcatListProcesses = saved })
 	enabled := true
@@ -563,12 +563,12 @@ func TestExternalCaptureWinsOwnedPolicyRestartGap(t *testing.T) {
 	var scans atomic.Int32
 	var foreign win.Process
 	saved := logcatListProcesses
-	logcatListProcesses = func() ([]win.Process, error) {
+	logcatListProcesses = func(match func(string) bool) ([]win.Process, error) {
 		if scans.Add(1) == 3 { // initial helper discovery, pre-adb guard, then the next policy generation
 			foreign = externalReviewCapture(t, m)
 			inserted.Store(true)
 		}
-		return saved()
+		return saved(match)
 	}
 	t.Cleanup(func() { logcatListProcesses = saved })
 	var stderr bytes.Buffer
