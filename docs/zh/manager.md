@@ -174,7 +174,7 @@ Windows 使用 `ModAVD.exe`，macOS 使用 `ModAVD`，Linux 使用 `modavd-gui`�
 
 ## 诊断模式
 
-排查 Windows 新引擎开机时等待 adb 的问题，无需开启诊断模式。查看 `logs\mas_<编号>-boot-timing.log` 中的 `phase=adb-transport observed`。每次冷启动最多一条，`last=offline` 表示最后观察到设备离线，`last=missing` 表示当时找不到设备，`missing_after_offline=true` 表示先看到设备离线，后来又找不到它。没有明确的状态时显示 `unknown`。
+排查 Windows 新引擎开机时等待 adb 的问题，无需开启诊断模式。查看 `logs\mas_<编号>-boot-timing.log` 中的 `phase=adb-transport observed`。每次冷启动最多一条，`last=offline` 表示最后观察到设备离线，`last=missing` 表示当时找不到设备，`missing_after_offline=true` 表示先看到设备离线，后来又找不到它。没有明确的状态时显示 `unknown`。如果本轮新引擎已报告开机完成，但私有 adb 在首次应答前仍然连不上，管理器再等两个开机轮询周期；只有私有服务确认该实例设备已消失时才尝试补发登记；如果只是检查后不能发送，仍保留原有通知的补登记机会。两种触发方式共用一次发送尝试，不重启服务。仍需 Android 自身报告已开机才能结束开机等待。
 
 `track_interrupted=true` 表示未能建立设备跟踪连接，或跟踪意外中断。此时 `track_last` 只表示最后一次有效设备列表中的状态，不能据此判断设备之后是否仍然离线。正常上线或主动取消等待不会标记中断。
 

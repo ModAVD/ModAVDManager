@@ -421,6 +421,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		nextIntent = nil
 		res, launchedAt, marker, mode = &StartResult{}, time.Time{}, nil, setupAdopted
 		var emulator, adopted *host.Process
+		var bootReport *emuboot.PackagedBootReport
 		var bootLock *host.FileLock
 		var adoptedAt time.Time
 		p, running, err := startFindQemu(m, i)
@@ -564,6 +565,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			res.launchWindow = launchWindow
 			mode = setupLaunched
 			res.LogFile = plan.logPath
+			bootReport = plan.bootReport
 			nextIntent = plan.nextServices
 			stock = plan.stock
 			stock.Restarted = opt.nextRestarted
@@ -632,7 +634,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 					}
 				}
 				wait := trace.Begin("wait-boot")
-				q, err := m.waitBoot(waitCtx, i, timeout, emulator, adopted, res.LogFile, prog, observe, stopSeen, early)
+				q, err := m.waitBoot(waitCtx, i, timeout, emulator, adopted, res.LogFile, prog, observe, stopSeen, early, bootReport)
 				wait.Finish(err)
 				return q, err
 			},

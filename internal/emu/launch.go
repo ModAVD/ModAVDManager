@@ -41,6 +41,7 @@ type launchPlan struct {
 	args         []string
 	env          []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch), modavd.toml's (EmulatorEnv), the keymap's
 	logPath      string
+	bootReport   *emuboot.PackagedBootReport
 	memoryMB     int
 	nextServices *nextServiceExpect // snapshot of the rooted Next launch, not its later settings
 }
@@ -330,6 +331,14 @@ func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, ne
 	}
 	if plan.engine.Runtime().Process == engine.DarwinNextProcess {
 		spawn = emuboot.WithNextLease(ctx, m.Root, i, m.admitMacNext, spawn)
+	}
+	if root.CurrentPlatform().Windows() && plan.engine.Runtime().Launch == engine.LaunchPackage {
+		start := spawn
+		spawn = func(exe string, args []string, opt host.StartOptions) (host.Process, error) {
+			// hostlaunch holds the launch locks and has just checked stop/cancel.
+			plan.bootReport = emuboot.NewPackagedBootReport(opt.OutputPath)
+			return start(exe, args, opt)
+		}
 	}
 	return hostlaunch.Spawn(ctx, m.Root, i, hostlaunch.SpawnPlan{
 		Engine: plan.engine, Args: plan.args, Env: plan.env, LogPath: plan.logPath,

@@ -361,7 +361,7 @@ func TestWaitBootWakesOnBootReport(t *testing.T) {
 		return reportedAt.Load() != 0, true
 	}
 	time.AfterFunc(700*time.Millisecond, func() { reportedAt.Store(time.Now().UnixMilli()) })
-	if _, err := m.waitBoot(context.Background(), 3, time.Minute, &q, nil, "", &progressor{}, nil, nil, nil); err != nil {
+	if _, err := m.waitBoot(context.Background(), 3, time.Minute, &q, nil, "", &progressor{}, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if d := time.Since(time.UnixMilli(reportedAt.Load())); d > time.Second {
@@ -387,7 +387,7 @@ func TestWaitBootWakesOnBootReportOnce(t *testing.T) {
 		return probes.Add(1) >= 4, true
 	}
 	t0 := time.Now()
-	if _, err := m.waitBoot(context.Background(), 3, time.Minute, &q, nil, "", &progressor{}, nil, nil, nil); err != nil {
+	if _, err := m.waitBoot(context.Background(), 3, time.Minute, &q, nil, "", &progressor{}, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	// probe 1, woken after ~20 ms, probe 2, two whole polls (probes 3, 4): about 1.2 s
@@ -2736,6 +2736,41 @@ func TestNextLaunchKeepsControlPortsWithArguments(t *testing.T) {
 	}
 }
 
+// Test the production spawn hook with an already used second-stamped log and
+// a fixture that writes the engine report before the spawn call returns.
+func TestNextLaunchBootReportStartsBeforeSpawn(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	in := nextBootInstance(t, m, CreateRequest{})
+	settings := instsettings.Defaults()
+	settings.NextKernelSU = "off"
+	plan, err := m.launchPlanFor(t.Context(), in, settings, 3072, false)
+	if errs.CodeOf(err) == errs.Busy {
+		t.Skipf("test ports in use: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, plan.logPath, "WARNING | Boot completed in 7000 ms\n")
+	_, err = m.startEmulator(t.Context(), in.Index, plan, nil, func(_ string, _ []string, opt host.StartOptions) (host.Process, error) {
+		if opt.OutputPath != plan.logPath || plan.bootReport == nil || plan.bootReport.Reported() {
+			t.Fatal("pre-spawn log boundary was not captured")
+		}
+		f, err := os.OpenFile(opt.OutputPath, os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteString("WARNING | Boot completed in 8000 ms\n")
+		if closeErr := f.Close(); err != nil || closeErr != nil {
+			t.Fatalf("report write %v / %v", err, closeErr)
+		}
+		return host.Process{PID: 42, Created: 77}, nil
+	})
+	if err != nil || plan.bootReport == nil || !plan.bootReport.Reported() {
+		t.Fatalf("current launch report missing: %v", err)
+	}
+}
+
 // TestRegionalLaunchPlanNext: a next launch carries -timezone and writes the language/time-zone
 // receipts the after-boot steps consume; after the zone was applied, later launches keep the
 // guest's zone (KeepGuestTimeZoneEnv).
@@ -2941,7 +2976,7 @@ func TestBootTimingRegistrationSummary(t *testing.T) {
 			} else {
 				launched = &q
 			}
-			_, err := m.waitBoot(ctx, i, time.Minute, launched, adopted, "", nil, nil, nil, nil)
+			_, err := m.waitBoot(ctx, i, time.Minute, launched, adopted, "", nil, nil, nil, nil, nil)
 			if (err != nil) != (outcome == "canceled") || probes != 1 {
 				t.Fatalf("probes=%d err=%v", probes, err)
 			}
@@ -3201,7 +3236,7 @@ func TestWaitBootAdbUnusableAfterBoot(t *testing.T) {
 	tries := bootAdbFakes(t, q, true)
 	adbAfterBootWait, bootRegisterEvery = 1500*time.Millisecond, 500*time.Millisecond
 	t0 := time.Now()
-	_, err := m.waitBoot(context.Background(), 3, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil)
+	_, err := m.waitBoot(context.Background(), 3, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil, nil)
 	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "实例 3 的安卓已开机") ||
 		!strings.Contains(err.Error(), "管理器等待") || !strings.Contains(errs.OutputOf(err), "20391") {
 		t.Fatalf("err %v", err)
@@ -3221,7 +3256,7 @@ func TestWaitBootAdbUnusableAfterBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	adbAfterBootWait = time.Hour
-	_, err = m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &q, nil, "", &progressor{}, nil, nil, nil)
+	_, err = m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &q, nil, "", &progressor{}, nil, nil, nil, nil)
 	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "安卓已开机") || strings.Contains(err.Error(), "fatal: boom") ||
 		!strings.Contains(errs.OutputOf(err), "fatal: boom") {
 		t.Fatalf("at the timeout: %v", err)
@@ -3234,7 +3269,7 @@ func TestWaitBootNoBootReport(t *testing.T) {
 	m, _ := opsTestManager(t)
 	q, _ := startSleeper(t)
 	tries := bootAdbFakes(t, q, false)
-	_, err := m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &q, nil, "", &progressor{}, nil, nil, nil)
+	_, err := m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &q, nil, "", &progressor{}, nil, nil, nil, nil)
 	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "启动超时：等待 2 秒后安卓仍未开机完成") {
 		t.Fatalf("err %v", err)
 	}
@@ -3254,7 +3289,7 @@ func TestWaitBootTimeoutHypervisorDenied(t *testing.T) {
 	if err := os.WriteFile(log, []byte("INFO    | Android emulator version 36.1.9.0\nWHPX: Failed to setup partition, hr=80070005\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &q, nil, log, &progressor{}, nil, nil, nil)
+	_, err := m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &q, nil, log, &progressor{}, nil, nil, nil, nil)
 	if errs.CodeOf(err) != errs.Timeout || errs.DetailsOf(err)[errs.Reason] != errs.HypervisorAccessDenied ||
 		!strings.Contains(err.Error(), "Windows 拒绝了创建虚拟机") || !strings.Contains(err.Error(), "请退出带反作弊的游戏") {
 		t.Fatalf("err %v %v", err, errs.DetailsOf(err))
@@ -3572,7 +3607,7 @@ func TestWaitBootBarFollowsTheEstimate(t *testing.T) {
 	var pub []int
 	prog := &progressor{fn: func(p Progress) { sent = append(sent, p) }, pub: func(_ string, done int) { pub = append(pub, done) },
 		bootExpect: 4 * time.Second}
-	if _, err := m.waitBoot(context.Background(), 3, time.Minute, &q, nil, "", prog, nil, nil, nil); err != nil {
+	if _, err := m.waitBoot(context.Background(), 3, time.Minute, &q, nil, "", prog, nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(sent) < 2 || len(pub) != len(sent) {
@@ -4785,7 +4820,7 @@ func TestWaitBootNextRestartsAdbOnUnauthorized(t *testing.T) {
 	f := newUnauthFakes(t, q)
 	f.onRegister = func() bool { f.authorized.Store(true); return true }
 	t0 := time.Now()
-	p, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil)
+	p, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil, nil)
 	if err != nil || p.PID != q.PID {
 		t.Fatalf("waitBoot = %+v, %v", p, err)
 	}
@@ -4810,7 +4845,7 @@ func TestWaitBootNextUnauthorizedAfterRestart(t *testing.T) {
 	t.Setenv("ANDROID_EMULATOR_HOME", `Z:\elsewhere\emu`)
 	t.Setenv("ANDROID_PREFS_ROOT", "")
 	t0 := time.Now()
-	_, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil)
+	_, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil, nil)
 	if errs.CodeOf(err) != errs.Timeout {
 		t.Fatalf("err %v", err)
 	}
@@ -4850,7 +4885,7 @@ func TestWaitBootClassicNeverRestartsAdb(t *testing.T) {
 	m, _ := opsTestManager(t)
 	q, _ := startSleeper(t)
 	f := newUnauthFakes(t, q)
-	_, err := m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &q, nil, "", &progressor{}, nil, nil, nil)
+	_, err := m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &q, nil, "", &progressor{}, nil, nil, nil, nil)
 	if errs.CodeOf(err) != errs.Timeout || !strings.Contains(err.Error(), "启动超时") {
 		t.Fatalf("err %v", err)
 	}
@@ -4866,7 +4901,7 @@ func TestWaitBootNextShortUnauthorizedIsLeftAlone(t *testing.T) {
 	q, _ := startSleeper(t)
 	f := newUnauthFakes(t, q)
 	go func() { time.Sleep(150 * time.Millisecond); f.authorized.Store(true) }()
-	if _, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil); err != nil {
+	if _, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil, nil); err != nil {
 		t.Fatalf("waitBoot: %v", err)
 	}
 	if f.restarts.Load() != 0 {
@@ -4899,7 +4934,7 @@ func TestWaitBootNextAnsweredResetsUnauthorizedTimer(t *testing.T) {
 		booted.Store(true)
 		f.authorized.Store(true)
 	}()
-	if _, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil); err != nil {
+	if _, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil, nil); err != nil {
 		t.Fatalf("waitBoot: %v", err)
 	}
 	if f.restarts.Load() != 0 {
@@ -4928,7 +4963,7 @@ func TestWaitBootNextRestartFailed(t *testing.T) {
 				f.restarts.Add(1)
 				return c.up, c.err
 			})
-			_, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil)
+			_, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil, nil)
 			if err == nil {
 				t.Fatal("waitBoot went on after a failed restart")
 			}
@@ -4955,7 +4990,7 @@ func TestWaitBootNextUnauthorizedOtherInstanceOnline(t *testing.T) {
 	q, _ := startSleeper(t)
 	f := newUnauthFakes(t, q)
 	withVar(t, &otherInstanceOnline, func(context.Context, *Manager, int) bool { return true })
-	_, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil)
+	_, err := m.waitBoot(context.Background(), i, time.Hour, &q, nil, "", &progressor{}, nil, nil, nil, nil)
 	if errs.CodeOf(err) != errs.Timeout {
 		t.Fatalf("err %v", err)
 	}
@@ -6414,7 +6449,7 @@ func TestWaitBootEarly(t *testing.T) {
 		calls = append(calls, n)
 		return len(calls) == 2
 	}
-	got, err := m.waitBoot(context.Background(), 3, time.Minute, &q, nil, "", &progressor{}, nil, nil, early)
+	got, err := m.waitBoot(context.Background(), 3, time.Minute, &q, nil, "", &progressor{}, nil, nil, early, nil)
 	if err != nil || got.PID != q.PID {
 		t.Fatalf("waitBoot: %v %+v", err, got)
 	}
@@ -6427,7 +6462,7 @@ func TestWaitBootEarly(t *testing.T) {
 
 	// booted at once: early never runs
 	n, calls = len(probes)-1, nil
-	if _, err := m.waitBoot(context.Background(), 3, time.Minute, &q, nil, "", &progressor{}, nil, nil, early); err != nil {
+	if _, err := m.waitBoot(context.Background(), 3, time.Minute, &q, nil, "", &progressor{}, nil, nil, early, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 0 {

@@ -11489,11 +11489,11 @@ func TestWaitBootAdoptedGone(t *testing.T) {
 	q, kill := startSleeper(t)
 	kill()
 	stopSeen := false
-	_, err := m.waitBoot(context.Background(), 3, 10*time.Second, nil, &q, "", &progressor{}, nil, &stopSeen, nil)
+	_, err := m.waitBoot(context.Background(), 3, 10*time.Second, nil, &q, "", &progressor{}, nil, &stopSeen, nil, nil)
 	if !errors.Is(err, errAdoptedGone) || errs.CodeOf(err) != errs.LaunchFailed || stopSeen {
 		t.Fatalf("adopted qemu gone: %v, stopSeen %v", err, stopSeen)
 	}
-	_, err = m.waitBoot(context.Background(), 3, 10*time.Second, &q, nil, "", &progressor{}, nil, &stopSeen, nil)
+	_, err = m.waitBoot(context.Background(), 3, 10*time.Second, &q, nil, "", &progressor{}, nil, &stopSeen, nil, nil)
 	if errors.Is(err, errAdoptedGone) || errs.CodeOf(err) != errs.LaunchFailed {
 		t.Fatalf("launched emulator gone: %v", err)
 	}
@@ -11505,18 +11505,18 @@ func TestWaitBootAdoptedGone(t *testing.T) {
 	defer l.Unlock()
 	// a launched emulator.exe that still runs: the wait polls (and times out) without looking at the stop lock
 	live, _ := startSleeper(t)
-	_, err = m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &live, nil, "", &progressor{}, nil, &stopSeen, nil)
+	_, err = m.waitBoot(context.Background(), 3, 1500*time.Millisecond, &live, nil, "", &progressor{}, nil, &stopSeen, nil, nil)
 	if errs.CodeOf(err) != errs.Timeout || stopSeen {
 		t.Fatalf("launched emulator during a stop: %v, stopSeen %v", err, stopSeen)
 	}
-	_, err = m.waitBoot(context.Background(), 3, 10*time.Second, nil, &q, "", &progressor{}, nil, &stopSeen, nil)
+	_, err = m.waitBoot(context.Background(), 3, 10*time.Second, nil, &q, "", &progressor{}, nil, &stopSeen, nil, nil)
 	if !errors.Is(err, errAdoptedGone) || !stopSeen {
 		t.Fatalf("adopted qemu gone during a stop: %v, stopSeen %v", err, stopSeen)
 	}
 	bootAdbFakes(t, live, true)
 	_, err = m.waitBoot(context.Background(), 3, time.Second, nil, &q, "", &progressor{}, func(win.Process) {
 		t.Error("the old boot took over the replacement QEMU")
-	}, nil, nil)
+	}, nil, nil, nil)
 	if !errors.Is(err, errAdoptedGone) {
 		t.Fatalf("replaced QEMU: %v", err)
 	}
@@ -11551,7 +11551,7 @@ func TestWaitBootSeesStopDuringAdbProbe(t *testing.T) {
 		}
 	}()
 	stopSeen := false
-	_, err := m.waitBoot(context.Background(), 3, 10*time.Second, nil, &q, "", &progressor{}, nil, &stopSeen, nil)
+	_, err := m.waitBoot(context.Background(), 3, 10*time.Second, nil, &q, "", &progressor{}, nil, &stopSeen, nil, nil)
 	if !stopSeen || !errors.Is(err, errAdoptedGone) {
 		t.Fatalf("stop during probe: stopSeen=%v, err=%v", stopSeen, err)
 	}
