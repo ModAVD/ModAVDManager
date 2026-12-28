@@ -364,6 +364,9 @@ func collect(ctx context.Context, rootDir string, h Host, opt CollectOptions) (r
 	}
 	c.step("ModAVD 目录与版本", c.rootAndVersions)
 	c.step("Windows / CPU / 内存 / 显卡", c.computer)
+	if h, ok := c.h.(dnsHost); ok {
+		c.step("电脑的 DNS", func() error { return c.dns(h) })
+	}
 	c.extra(sectionGPUMemory, c.gpuMemory)
 	c.extra(sectionCoreClasses, c.coreClasses)
 	c.extra(sectionBootOptions, c.bootOptions)

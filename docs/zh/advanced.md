@@ -79,6 +79,7 @@
 | `[emulator] next_cpu_invariant_tsc` | 新 | `"on"` | — | 仅 Windows。上一项设为 `"off"` 还是开不了机时，把这个也设为 `"off"`。关掉后安卓整体可能变慢，没用就改回来。下次开机生效。 |
 | `[emulator] next_gpu_low_latency` | 新 | `"on"` | — | 仅 Windows。让画面指令更快送到显卡，多用一点 CPU。部分游戏卡顿或画面不对时设为 `"off"` 对比。下次开机生效。 |
 | `[emulator] next_window_gpu` | 新 | `"on"` | — | 仅 Windows。用显卡显示窗口里的画面，少占 CPU。窗口闪烁、发黑或花屏但「截图」正常时设为 `"off"`。下次打开窗口生效。 |
+| `[emulator] next_dns` | 新 | `"auto"` | — | 仅 Windows。安卓解析域名用的 DNS，详见下文。 |
 | `[emulator] sync_io` | 经典 | `true` | `MODAVD_SYNC_IO` | 仅 Windows。见上方[同步小块写加速](#宿主调度和游戏优化)。 |
 | `[host] qos_boost` | 两种 | `true` | `MODAVD_QOS_BOOST` | 仅 Windows。阻止 Windows 对 qemu 应用 EcoQoS 降频或调度到能效核。 |
 | `[host] data_prefetch` | 两种 | `true` | `MODAVD_DATA_PREFETCH` | 开机时在后台把数据盘文件的前 2 GB 读进 Windows 的文件缓存。新建过程中的立即重启默认跳过，设为 true 可保留。可用内存不到 4 GB 时不读。 |
@@ -124,6 +125,21 @@ Windows 新引擎的 Google Play 实例没有 UWB 硬件。管理器会在新建
 - **`ndk_direct_chain`**：新引擎默认为空，经典引擎默认含 `com.hypergryph.arknights` 与 `com.hypergryph.arknights.bilibili`。让 `ndk_translation 0.2.3` 优化块间直接跳转以降低每帧 CPU（明日方舟主界面约降 11–12%）。经典引擎通过 `modavd.chain=1`、`modavd.chain.stage=3`、`modavd.chain.target=<逗号名单>` 下发（单个属性值上限 91 字节；总开关在 zygote 启动时读取）。
 
 新引擎把三份名单写进启动参数 `androidboot.modavd.bridge.*`，每份最长 1024 字节。
+
+### DNS（`next_dns`）
+
+Windows 新引擎只把电脑 DNS 列表里的第一个给安卓用。它没有回应时不会换下一个，安卓里就打不开任何网页，显示没有网络。
+
+- **`"auto"` 或不写**：每次开机前检查电脑自带的 DNS。全都正常就不改；有的没有回应，只用正常的；全都没有回应，改用 `223.5.5.5`、`119.29.29.29`、`8.8.8.8`、`1.1.1.1` 里回应最快的，这时安卓查询的域名会发给它。公共 DNS 也没有回应时照常开机。`fe80::` 开头的 IPv6 DNS 模拟器用不了，按没有回应处理。
+- **`"off"`**：不检查，由模拟器直接用电脑的第一个 DNS。
+- **写死地址**：不检查，直接用写的地址。多个用英文逗号隔开，最多 4 个，平时只用第一个：
+
+```toml
+[emulator]
+next_dns = "8.8.8.8"
+```
+
+用了哪个 DNS 写在管理器日志里，问题包的 `summary.txt` 会列出电脑的 DNS 和是否正常。开机以后才换网络或开关 VPN 的，重启实例才会重新检查。检查由管理器发出，防火墙只拦模拟器时查不出来。
 
 ### HTTPS 联网探测地址（`captive_portal_https_url`）
 

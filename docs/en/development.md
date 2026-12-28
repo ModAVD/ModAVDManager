@@ -21,7 +21,7 @@ This guide is for ModAVDManager contributors. For usage instructions, see the [d
 | --- | --- | --- |
 | Root & instance model | `root`, `avd`, `engine` | Root layout, `mas-avd.json`, port and platform tables, engine specs (`classic`/`next`) and instance files (byte-compatible with AUTO-MAS). |
 | Runtime & control | `emu`, `adb`, `errs` | Lifecycle, state machine, tuning, disk operations, error and exit codes. The version and protocol number are in `buildinfo`. |
-| Platform abstraction | `host`, `uiwindow` | Processes, ports, file locks, detached spawning, encryption. The platform implementations are in `win`, `macos`, `linux` and `posix`; `uiwindow` is the Wails window subprocess. |
+| Platform abstraction | `host`, `hostdns`, `uiwindow` | Processes, ports, file locks, detached spawning, encryption. The platform implementations are in `win`, `macos`, `linux` and `posix`; `hostdns` checks the computer's DNS servers; `uiwindow` is the Wails window subprocess. |
 | Guest patches & scripts | `guest`, `guestpatch` | Guest scripts (`internal/guest/scripts/*.sh` kept in sync with AUTO-MAS `res/avd/guest/`) and guest library patches. |
 | Features & extensions | `instsettings`, `keymap`, `gamesource`, `phone` | `modavd.toml`, key mapping profiles, game import sources, phone access. |
 | Network & maintenance | `download`, `components`, `update`, `report` | Resumable downloads, Google components, full-package updates and handoff, config summaries and problem reports. |

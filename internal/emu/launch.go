@@ -18,6 +18,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/host"
+	"modavd/internal/hostdns"
 	"modavd/internal/instsettings"
 	"modavd/internal/root"
 )
@@ -58,6 +59,9 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 	k := spec.Kind
+	// Asked while everything below is prepared, so that a server that stays silent costs the start little or nothing.
+	dns, stopDNS := m.beginNextDNS(ctx, spec.Process, settings)
+	defer stopDNS()
 	// mas-avd.json's portBase and adb server ports (root.CheckPorts): nothing is started on ports that are not this
 	// root's to use. Every boot comes through here: start, create's setup, the bridge's cold boot.
 	if err := m.Root.CheckPorts(); err != nil {
@@ -131,6 +135,7 @@ func (m *Manager) prepareLaunch(ctx context.Context, inst *avd.Instance, setting
 		if err != nil {
 			return nil, err
 		}
+		plan.args = hostlaunch.InsertLauncherArgs(plan.args, m.nextDNSArgs(i, settings, dns)...)
 	}
 	return plan, nil
 }
@@ -381,6 +386,66 @@ func (m *Manager) emulatorEnv(k engine.Kind, i int, shaderCache string, extra ..
 
 // Tests supply a temporary Pictures directory without touching the real one.
 var picturesDir = hostlaunch.PicturesDir
+
+// chooseDNS is replaced in tests, which must not ask real servers.
+var chooseDNS = hostdns.Choose
+
+type dnsChoice struct {
+	plan hostdns.Plan
+	err  error
+}
+
+// beginNextDNS starts checking the computer's DNS servers for a new-engine start on Windows (ModAVD/ModAVD#1021). The
+// channel is nil when next_dns is pinned or off, and on the other platforms.
+func (m *Manager) beginNextDNS(ctx context.Context, process engine.ProcessModel, settings instsettings.Settings) (<-chan dnsChoice, context.CancelFunc) {
+	if process != engine.WindowsNextProcess || settings.NextDNS != instsettings.AutoValue {
+		return nil, func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	out, choose := make(chan dnsChoice, 1), chooseDNS
+	go func() {
+		p, err := choose(ctx)
+		out <- dnsChoice{p, err}
+	}()
+	return out, cancel
+}
+
+// nextDNSArgs is the engine's -dns-server argument, if this start needs one. No DNS trouble stops a start.
+func (m *Manager) nextDNSArgs(i int, settings instsettings.Settings, checked <-chan dnsChoice) []string {
+	if checked == nil {
+		if settings.NextDNS == "" || settings.NextDNS == instsettings.AutoValue || settings.NextDNS == "off" ||
+			engine.Next.Runtime().Process != engine.WindowsNextProcess {
+			return nil
+		}
+		m.Log.Infof("实例 %d 使用 modavd.toml 里固定的 DNS：%s", i, settings.NextDNS)
+		return []string{"-dns-server", settings.NextDNS}
+	}
+	c := <-checked
+	if c.err != nil {
+		m.Log.Warnf("实例 %d 读不到电脑的 DNS，交给模拟器自己选: %v", i, c.err)
+		return nil
+	}
+	var silent []string
+	for _, r := range c.plan.System {
+		if !r.OK {
+			silent = append(silent, r.Addr.String())
+		}
+	}
+	failed := strings.Join(silent, ", ")
+	switch {
+	case c.plan.Source == hostdns.System:
+		m.Log.Infof("实例 %d 使用电脑自带的 DNS：%s。跳过没有回应或模拟器用不了的：%s", i, c.plan.Arg(), failed)
+	case c.plan.Source == hostdns.Public:
+		m.Log.Warnf("实例 %d 改用公共 DNS：%s。电脑自带的都没有回应或模拟器用不了：%s", i, c.plan.Arg(), failed)
+	case c.plan.Healthy():
+		m.Log.Infof("实例 %d 使用电脑自带的 DNS，检查正常", i)
+		return nil
+	default:
+		m.Log.Warnf("实例 %d 开机时，电脑自带的 DNS 和常用的公共 DNS 都没有回应，安卓里可能没有网络。电脑自带的：%s", i, failed)
+		return nil
+	}
+	return []string{"-dns-server", c.plan.Arg()}
+}
 
 // Next may replace the key overlay when its recorded backing is missing.
 // Check it before clearing boot markers or changing the AVD registration.
