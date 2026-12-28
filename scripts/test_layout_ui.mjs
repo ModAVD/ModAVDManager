@@ -1313,3 +1313,23 @@ test('the preview rate is chosen only on the enlarged raw picture and follows th
   try {zoomIn(0); assert.equal(choice(0),null,'PNG preview does not offer raw FPS targets');}
   finally {zoomOut();S.info=null;}
 });
+
+test('a long press on the enlarged headless preview sends one same-point swipe before the next tap', async () => {
+  show(on(0, { window: false, engine: 'next' }));
+  zoomIn(0); await visiblePicture(1280, 512); later();
+  store.sent.length = 0;
+  const waiting = deferInputs();
+  const screen = card(0).screen;
+  fire(screen, 'pointerdown', { clientX: 720, clientY: 58, timeStamp: 100 });
+  fire(screen, 'pointermove', { clientX: 724, clientY: 59, timeStamp: 300, buttons: 1 });
+  fire(screen, 'pointerup', { clientX: 724, clientY: 59, timeStamp: 800 });
+  fire(screen, 'click', { clientX: 724, clientY: 59, detail: 1 });
+  await settle();
+  const hold = ['POST', '0/input', { type: 'swipe', x: 320, y: 128, to_x: 320, to_y: 128, ms: 700, layout: 'preview' }];
+  assert.deepEqual(posts(), [hold]);
+  tapPreview(0); await settle();
+  assert.deepEqual(posts(), [hold], 'a later tap cannot overtake the hold');
+  await release(waiting);
+  assert.deepEqual(posts(), [hold, ['POST', '0/input', { type: 'tap', x: 640, y: 256, layout: 'preview' }]]);
+  await release(waiting);
+});

@@ -328,3 +328,62 @@ test('the PNG preview still uses its original rate despite a preview FPS selecti
   await next(png,2);near(timers[0].ms,498);
   focused=false;live.setFPS(30);await next(png,2);near(timers[0].ms,1998);
 });
+
+test('a stationary hold in the live preview uses the phone threshold and duration at the original point', async () => {
+  const live = open(); live.run(true); await next(frame('held'));
+  Object.assign(live.state, { width: 720, height: 1280 });
+  const point = (x, y, timeStamp, pointerId = 1) => ({ button: 0, isPrimary: true, pointerId, clientX: x, clientY: y, timeStamp });
+  const press = () => live.press(point(260, 140, 100));
+  const at = { x: 360, y: 640 };
+  assert.equal(press(), true);
+  assert.deepEqual(live.release(point(260, 140, 549)), { type: 'tap', ...at, layout: 'current' });
+  for (const [ms, expected] of [[450, 600], [599, 600], [700, 700], [9999, 3000]]) {
+    assert.equal(press(), true);
+    live.move(point(264, 141, 110));
+    assert.deepEqual(live.release(point(264, 141, 100 + ms)), { type: 'swipe', ...at, to_x: at.x, to_y: at.y, ms: expected, layout: 'current' });
+    assert.equal(live.release(point(264, 141, 101 + ms)), null, 'one gesture sends once');
+  }
+  assert.equal(press(), true);
+  live.move(point(280, 140, 300));
+  live.move(point(260, 140, 500));
+  assert.deepEqual(live.release(point(260, 140, 550)), { type: 'swipe', ...at, to_x: at.x, to_y: at.y, ms: 450, layout: 'current' }, 'a moved swipe that returns does not become a long press');
+  live.close();
+});
+
+test('a stationary hold also works with PNG and keeps the usual short tap and moved swipe', async () => {
+  S.info = { live_screenshots: false };
+  const live = open(); live.run(true);
+  await next({ ok: true, status: 200, headers: new Headers(), blob: async () => 'held' });
+  const start = { button: 0, isPrimary: true, pointerId: 1, clientX: 260, clientY: 95, timeStamp: 100 };
+  assert.equal(live.press(start), true);
+  assert.deepEqual(live.release({ ...start, timeStamp: 549 }), { type: 'tap', x: 360, y: 320 });
+  assert.equal(live.press(start), true);
+  assert.deepEqual(live.release({ ...start, timeStamp: 550 }), { type: 'swipe', x: 360, y: 320, to_x: 360, to_y: 320, ms: 600 });
+  assert.equal(live.press(start), true);
+  assert.deepEqual(live.release({ ...start, clientY: 185, timeStamp: 800 }), { type: 'swipe', x: 360, y: 320, to_x: 360, to_y: 959, ms: 700 });
+  live.close();
+});
+
+test('a pending hold keeps the pointer, layout, cancel, and visibility guards', async () => {
+  const live = open(); live.run(true); await next(frame('held'));
+  const begin = { button: 0, isPrimary: true, pointerId: 1, clientX: 260, clientY: 140, timeStamp: 100 };
+  const end = { ...begin, timeStamp: 800 };
+  assert.equal(live.press(begin), true);
+  assert.equal(live.release({ ...end, pointerId: 2 }), null);
+  assert.equal(live.release(end)?.type, 'swipe', 'the original pointer can finish');
+  assert.equal(live.press(begin), true); live.cancel(begin);
+  assert.equal(live.release(end), null);
+  assert.equal(live.press(begin), true);
+  const moved = frame('turned', 180); moved.headers.set('X-Shot-Layout', 'different');
+  await next(moved);
+  assert.equal(live.release(end), null);
+  assert.equal(live.press(begin), true);
+  const box = live.el.getBoundingClientRect();
+  live.el.getBoundingClientRect = () => ({ ...box, left: box.left + 5 });
+  assert.equal(live.release(end), null);
+  assert.equal(live.press(begin), true);
+  document.visibilityState = 'hidden';
+  seen.get('visibilitychange').forEach((f) => f());
+  assert.equal(live.release(end), null);
+  live.close();
+});
