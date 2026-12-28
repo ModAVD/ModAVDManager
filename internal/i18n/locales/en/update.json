@@ -274,6 +274,8 @@
   "更新 JSON 无效: %v": "Invalid update JSON: %v",
   "更新 JSON 有多余内容": "Extra content in the update JSON",
   "更新下载缓存不是普通文件": "The update download cache is not a regular file",
+  "区间下载缓存不是普通文件": "The range download cache is not a regular file",
+  "区间下载缓存不是普通文件夹": "The range download cache is not a regular folder",
   "更新事务元数据恢复记录错误": "The update transaction metadata has a wrong recovery record",
   "更新事务单元不安全: %s": "Unsafe update transaction unit: %s",
   "更新事务格式错误": "Wrong update transaction format",

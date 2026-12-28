@@ -151,9 +151,9 @@ func TestRangeLargeEntryLifecycle(t *testing.T) {
 					return
 				}
 				attempt := requests.Add(1)
-				temps, err := filepath.Glob(filepath.Join(u.l.pkg(), ".range-*"))
+				temps, err := filepath.Glob(filepath.Join(u.l.download(), "range-*", "*.part"))
 				if err != nil || len(temps) != 1 {
-					t.Errorf("large transfer has no private file: %v %v", temps, err)
+					t.Errorf("large transfer has no private cache file: %v %v", temps, err)
 				} else {
 					tempSeen.Add(1)
 				}
