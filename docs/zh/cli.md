@@ -31,11 +31,16 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 | `list` | `modavd list` | 列出全部实例及其状态、ADB 地址、端口与配置。 |
 | `info` | `modavd info <i>` | 查看单台实例的详细信息（端口、共享内存、配置、路径等）。 |
 | `status` | `modavd status <i>` | 查看单台实例当前运行状态、启动步骤与新建进度。 |
+| `layer-fps` | `modavd layer-fps <i> [--json]` | 只读测量前台图层的呈现帧率。保持单个应用全屏显示约 3 秒。 |
 | `usage` | `modavd usage` | 按实际占用统计实例（含已核验的外部实例）、组件、缓存、日志与其他文件，另列整包所在盘的剩余空间。跳过符号链接与重解析点。 |
 | `servers` | `modavd servers` | 确保私有 ADB 服务与脚本专用 ADB 服务正在运行。 |
 | `version` | `modavd version` | 输出正在运行的管理器版本、协议版本和 Go 版本，不是整包版本（无需根目录）。 |
 | `mcp` | `modavd mcp` | 通过 stdio 启动 [MCP 服务](mcp.md)。 |
 | `help` | `modavd help [命令]` | 显示全部命令或单个命令的帮助说明。 |
+
+`modavd layer-fps 0 --json` 在运行中的实例 0 读取一个前台 SurfaceView 的实际呈现时间戳。适用于能提供这些记录的 Android 镜像。一次采样约 3 秒，全程保持同一应用全屏显示。图层切换、时间戳丢失或新增呈现少于两次时会提示重试。
+
+`present_fps` 为新增呈现次数 `presented` 除以采样时长 `seconds`。`fps_low`、`fps_high` 给出计入起止查询耗时和时钟精度的范围。`intervals` 和 `p95_ms` 分别为新增呈现的相邻间隔数及其第 95 百分位（毫秒）。`display_hz`、`render_hz`、`sf_period_hz` 分别来自虚拟屏、系统渲染调度和 SurfaceFlinger 的周期。呈现帧率不能说明游戏逻辑每秒更新多少次。采样不会修改帧率设置。
 
 ## 实例生命周期
 

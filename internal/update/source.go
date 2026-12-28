@@ -6,6 +6,7 @@ package update
 // error, a log line or state.json.
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -28,7 +29,6 @@ import (
 
 	"modavd/internal/download"
 	"modavd/internal/errs"
-	"modavd/internal/hostproxy"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -82,6 +82,7 @@ type release struct {
 	incremental   bool
 	base          Version // incremental only
 	pageURL       string
+	githubRoutes  []string // ordered prefixes for this operation, never persisted
 	githubAssetID int64
 	githubToken   string
 }
@@ -128,11 +129,13 @@ func sourceError(format string, args ...any) *errs.Error {
 	return errs.Newf(errs.UpdateUnavailable, format, args...)
 }
 
-// apiReply is a complete HTTP response. Callers inspect its status and JSON; only apiGet retries.
+// apiReply includes a GitHub rate limit even when the error body was interrupted.
+// Callers inspect its status and JSON; only apiGet retries.
 type apiReply struct {
 	status, attempts, bytesRead int
 	contentType                 string
 	body                        []byte
+	bodyError                   string
 }
 
 type apiFailure struct {
@@ -172,7 +175,7 @@ func apiNetworkMessage(err error) string {
 // servers and backoff share the 15-second budget. A non-2xx response is a final answer even if its body breaks.
 func (u *Updater) apiGet(ctx context.Context, source string, client *http.Client,
 	newRequest func(context.Context) (*http.Request, error)) (*apiReply, *apiFailure) {
-	u.Log.Infof(apiQueryMessage, source, hostproxy.CurrentMode().Label())
+	u.Log.Infof(apiQueryMessage, source, u.proxyLabel())
 	ctx, cancel := context.WithTimeout(ctx, apiTimeout)
 	defer cancel()
 	var failed *apiFailure
@@ -220,6 +223,12 @@ func (u *Updater) apiGet(ctx context.Context, source string, client *http.Client
 		}
 		if readErr != nil {
 			failed.reason, failed.message = "body: "+apiErrorTypes(readErr), apiNetworkMessage(readErr)
+			// The status alone is enough to try the public release records.
+			// Keep the diagnostic until we know whether the fallback worked.
+			if source == apiSourceGitHub && githubQuotaStatus(resp.StatusCode) {
+				return &apiReply{status: resp.StatusCode, attempts: attempt, bytesRead: len(b),
+					contentType: failed.contentType, bodyError: failed.reason}, nil
+			}
 			u.warnAPIAttempt(source, failed)
 			if !apiStatusOK(resp.StatusCode) || !u.waitAPIRetry(ctx, source, attempt) {
 				return nil, failed
@@ -435,16 +444,20 @@ func (u *Updater) githubClient(endpoint, token, accept string, rejected *atomic.
 	return &client
 }
 
+func githubQuotaStatus(status int) bool {
+	return status == http.StatusForbidden || status == http.StatusTooManyRequests
+}
+
 func githubStatusError(status int) *errs.Error {
 	hint := ""
-	if status == http.StatusForbidden || status == http.StatusTooManyRequests {
+	if githubQuotaStatus(status) {
 		hint = "，可能是查询次数超过了 GitHub 的限制，稍后再试"
 	}
 	return sourceError("GitHub 返回 HTTP %d%s", status, hint)
 }
 
-// githubLatest is the highest version among the recent releases that has this platform's package. GitHub's own
-// "latest" is not used: it can be a release for other platforms only.
+// Prefer the highest recent release with this platform's package. Only an anonymous
+// rate limit can trigger the stricter single-tag fallback in publicGitHubRelease.
 func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	api := u.githubAPI
 	if api == "" {
@@ -469,17 +482,22 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 		}
 		return nil, errGitHubToken
 	}
+	if api == githubAPI && token == "" && reply != nil && githubQuotaStatus(reply.status) && ctx.Err() == nil {
+		if r := u.publicGitHubRelease(ctx); r != nil {
+			return r, nil
+		}
+	}
 	if failed != nil {
 		if failed.tooLarge {
-			return nil, sourceError(githubTooLargeResponse, maxAPIBytes>>20).WithAdvice(hostproxy.Advice())
+			return nil, sourceError(githubTooLargeResponse, maxAPIBytes>>20).WithAdvice(u.proxyAdvice())
 		}
 		if failed.httpError() {
 			return nil, githubStatusError(failed.status)
 		}
-		return nil, sourceError("%s", failed.userMessage()).WithAdvice(hostproxy.Advice())
+		return nil, sourceError("%s", failed.userMessage()).WithAdvice(u.proxyAdvice())
 	}
 	if reply.status != http.StatusOK {
-		u.warnAPIReply(apiSourceGitHub, reply, "unexpected HTTP status")
+		u.warnAPIReply(apiSourceGitHub, reply, cmp.Or(reply.bodyError, "unexpected HTTP status"))
 		return nil, githubStatusError(reply.status)
 	}
 	type githubAsset struct {
@@ -722,8 +740,8 @@ func (u *Updater) download(ctx context.Context, r *release) (string, error) {
 		if r.sha256 == "" {
 			return true, nil
 		}
-		sum, _ := hashFile(p)
-		return sum == r.sha256, nil
+		sum, err := hashFile(p)
+		return sum == r.sha256, err
 	})
 }
 
@@ -766,6 +784,9 @@ func (u *Updater) downloadChecked(ctx context.Context, r *release, verify func(s
 	}
 	mirror := r.source == SourceMirrorChyan
 	label := "从 GitHub 下载 " + r.assetName
+	if len(r.githubRoutes) > 0 {
+		label = "正在下载更新包 " + r.assetName
+	}
 	if mirror {
 		label = "从 Mirror 酱下载全量包 " + r.version.Display()
 		if r.incremental {
@@ -773,9 +794,37 @@ func (u *Updater) downloadChecked(ctx context.Context, r *release, verify func(s
 		}
 	}
 	var lastErr error
-	for attempt := 1; attempt <= downloadAttempts; attempt++ {
-		lastErr = u.fetch(ctx, r, part, label)
+	attempts := downloadAttempts
+	if len(r.githubRoutes) > 0 {
+		attempts = len(r.githubRoutes)
+	}
+	retriedFull := false
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if ctx.Err() != nil {
+			return "", errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
+		}
+		current := *r
+		if len(r.githubRoutes) > 0 {
+			current.githubRoutes = r.githubRoutes[attempt-1:]
+		}
+		var resumed bool
+		resumed, lastErr = u.fetch(ctx, &current, part, label)
 		if lastErr == nil {
+			if mismatch, err := checkDownloadedPart(part, r, verify); err != nil {
+				if !mismatch || len(r.githubRoutes) == 0 {
+					return "", err
+				}
+				if attempt == attempts {
+					// A broken prefix from a previous source can spoil even
+					// a correct final response. The bad part is now gone.
+					if !resumed || retriedFull {
+						return "", err
+					}
+					retriedFull = true
+					attempt--
+				}
+				continue
+			}
 			break
 		}
 		if errors.Is(lastErr, errGitHubToken) {
@@ -786,6 +835,13 @@ func (u *Updater) downloadChecked(ctx context.Context, r *release, verify func(s
 		}
 		if ctx.Err() != nil {
 			return "", errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
+		}
+		var transfer *download.Error
+		if !errors.As(lastErr, &transfer) || transfer.Kind == download.LocalWrite {
+			return "", lastErr
+		}
+		if len(r.githubRoutes) > 0 {
+			continue
 		}
 		u.Log.Warnf("%s 第 %d 次下载未完成：%s", label, attempt, download.PublicReason(lastErr))
 		u.Log.Infof("%s", errs.LogText(lastErr))
@@ -802,25 +858,10 @@ func (u *Updater) downloadChecked(ctx context.Context, r *release, verify func(s
 			os.Remove(part)
 			return "", errs.Newf(errs.UpdateUnavailable, "从 Mirror 酱下载 %d 次仍未完成，再次更新时将重新下载：%s", downloadAttempts, download.PublicReason(lastErr)).WithOutput(errs.LogText(lastErr))
 		}
-		return "", errs.Newf(errs.UpdateUnavailable, "未能从 GitHub 下载更新包：%s", download.PublicReason(lastErr)).WithOutput(errs.LogText(lastErr)).WithAdvice(hostproxy.Advice())
-	}
-	st, err := os.Stat(part)
-	if err != nil || st.Size() != r.size {
-		got := int64(0)
-		if err == nil {
-			got = st.Size()
+		if len(r.githubRoutes) > 0 {
+			return "", sourceError("GitHub 和下载镜像都未能提供更新包：%s", download.PublicReason(lastErr)).WithAdvice(u.proxyAdvice())
 		}
-		return "", sourceError("更新包大小不符：已下载 %s，应为 %s", download.DisplaySize(got), download.DisplaySize(r.size)).WithOutput(fmt.Sprintf("%s: %d / %d bytes", r.assetName, got, r.size))
-	}
-	if ok, err := verify(part); err != nil {
-		return "", err
-	} else if !ok {
-		os.Remove(part)
-		from := "发布记录"
-		if mirror {
-			from = "Mirror 酱给"
-		}
-		return "", packageError("下载的 %s 和%s的 SHA-256 对不上，已删除，没有安装。请重试", r.assetName, from)
+		return "", errs.Newf(errs.UpdateUnavailable, "未能从 GitHub 下载更新包：%s", download.PublicReason(lastErr)).WithOutput(errs.LogText(lastErr)).WithAdvice(u.proxyAdvice())
 	}
 	if r.sha256 == "" {
 		u.Log.Warnf("%s 没有给出 SHA-256，只能靠 zip 校验和清单核对", r.assetName)
@@ -831,8 +872,41 @@ func (u *Updater) downloadChecked(ctx context.Context, r *release, verify func(s
 	return final, nil
 }
 
+// Only a verified digest mismatch can be fixed by switching sources.
+// Local errors, including a replaced archive, must stop immediately.
+func checkDownloadedPart(part string, r *release, verify func(string) (bool, error)) (mismatch bool, err error) {
+	st, err := os.Stat(part)
+	if err != nil {
+		return false, err
+	}
+	if got := st.Size(); got != r.size {
+		return false, sourceError("更新包大小不符：已下载 %s，应为 %s", download.DisplaySize(got), download.DisplaySize(r.size)).WithOutput(fmt.Sprintf("%s: %d / %d bytes", r.assetName, got, r.size))
+	}
+	if ok, err := verify(part); err != nil {
+		return false, err
+	} else if !ok {
+		os.Remove(part)
+		// Another attempt must start with an empty slot. Check the path itself
+		// in case removal failed or another file appeared in the meantime.
+		if _, err := os.Lstat(part); !os.IsNotExist(err) {
+			return false, packageError("更新包校验失败，无法确认损坏的文件已删除。请检查更新文件夹后重试")
+		}
+		from := "发布记录"
+		if r.source == SourceMirrorChyan {
+			from = "Mirror 酱给"
+		}
+		return true, packageError("下载的 %s 和%s的 SHA-256 对不上，已删除，没有安装。请重试", r.assetName, from)
+	}
+	return false, nil
+}
+
 func (u *Updater) assetClient(r *release, rejected *atomic.Bool) (download.Client, string) {
-	d := download.Client{HTTP: u.client(), StallTimeout: u.stallTimeout}
+	d := download.Client{HTTP: u.client(), StallTimeout: u.stallTimeout, OmitNetworkDetails: u.manualProxy()}
+	if mirror := r.mirrorURL(); mirror != "" {
+		d.HTTP = mirrorClient(d.HTTP)
+		d.OmitNetworkDetails = true
+		return d, mirror
+	}
 	if r.source != SourceGitHub || r.githubAssetID <= 0 || r.githubToken == "" {
 		return d, r.url
 	}
@@ -842,7 +916,7 @@ func (u *Updater) assetClient(r *release, rejected *atomic.Bool) (download.Clien
 }
 
 // fetch preserves MirrorChyan's fresh-download policy; GitHub can resume a verified range.
-func (u *Updater) fetch(ctx context.Context, r *release, part, label string) error {
+func (u *Updater) fetch(ctx context.Context, r *release, part, label string) (resumed bool, err error) {
 	last := time.Time{}
 	fresh := r.source == SourceMirrorChyan
 	// Keep update's original policy: a full .part has not passed verification yet. Download it again, including
@@ -861,9 +935,10 @@ func (u *Updater) fetch(ctx context.Context, r *release, part, label string) err
 			return u.checkSpace()
 		}
 	}
-	err := d.File(ctx, download.FileOptions{URL: rawURL, Path: part, Label: label, Size: r.size,
+	err = d.File(ctx, download.FileOptions{URL: rawURL, Path: part, Label: label, Size: r.size,
 		Fresh:       fresh,
 		BeforeWrite: beforeWrite,
+		Start:       func(offset int64, _ bool) { resumed = offset > 0 },
 		Progress: func(done int64) {
 			if time.Since(last) >= 500*time.Millisecond || done == r.size {
 				last = time.Now()
@@ -872,9 +947,9 @@ func (u *Updater) fetch(ctx context.Context, r *release, part, label string) err
 		},
 	})
 	if rejected.Load() {
-		return errGitHubToken
+		return false, errGitHubToken
 	}
-	return err
+	return resumed, err
 }
 
 // hashBytes is SHA-256 in lower hex.

@@ -67,13 +67,17 @@ func Scan(roots []*root.Root, indexes []int, list func() ([]host.Process, error)
 	if !adb.OwnershipSupported || !root.CurrentPlatform().Supported() {
 		return nil, errs.New(errs.Unsupported, "当前平台尚不支持模拟器进程归属核验")
 	}
+	if len(procs) == 0 {
+		return found, nil
+	}
 	plans := make([]root.PortPlan, len(roots))
 	launchers := make([]map[int]engine.LaunchMode, len(roots))
 	for k, r := range roots {
 		plans[k] = r.Ports()
 		launchers[k] = make(map[int]engine.LaunchMode, len(indexes))
+		instances := r.MetadataLoose().Obj().Get("instances").Obj()
 		for _, i := range indexes {
-			launchers[k][i] = engine.InstanceLauncher(r.InstanceMeta(i))
+			launchers[k][i] = engine.InstanceLauncher(instances.Get(strconv.Itoa(i)).Obj())
 		}
 	}
 	for _, p := range procs {

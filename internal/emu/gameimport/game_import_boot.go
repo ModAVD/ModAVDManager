@@ -8,9 +8,11 @@ package gameimport
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
+	"modavd/internal/emu/contract"
 	"modavd/internal/errs"
 	"modavd/internal/gamesource"
 	"modavd/internal/host"
@@ -199,10 +201,10 @@ func (m *Service) hasTemporary(i int) bool {
 
 // startTemporary starts i for a browsing or import request and returns the boot this call launched. ok is false
 // for a start that adopted a running instance or never launched one (it waited for another start's lock and was
-// canceled): that boot is not this call's to shut down.
+// canceled): that boot is not this call's to shut down. Neither is one that adb refused, see contract.ErrADBRefused.
 func (m *Service) startTemporary(ctx context.Context, i int, opt BootOptions) (startedBoot, bool, error) {
 	res, err := startForImport(m, ctx, i, opt)
-	if !res.Launched {
+	if !res.Launched || errors.Is(err, contract.ErrADBRefused) {
 		return startedBoot{}, false, err
 	}
 	return startedBoot{index: i, qemu: res.Qemu, launcher: res.Launcher}, true, err

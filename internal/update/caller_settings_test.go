@@ -99,7 +99,7 @@ func TestSavedGitHubToken(t *testing.T) {
 	const cdk = "test-mirror-cdk"
 	withSettings(t, SourceMirrorChyan, cdk)
 	value := token
-	if _, err := SaveCredentials("", nil, &value); err != nil {
+	if _, err := SaveCredentials(SettingsChange{GitHubToken: &value}); err != nil {
 		t.Fatal(err)
 	}
 	if b := settingsBytes(t); bytes.Contains(b, []byte(token)) || !bytes.Contains(b, []byte("github_token")) {
@@ -173,13 +173,13 @@ func TestSavedGitHubToken(t *testing.T) {
 		t.Fatalf("GitHub selection: %v", err)
 	}
 	part := filepath.Join(t.TempDir(), "asset.part")
-	if err := u.fetch(t.Context(), r, part, "test"); err != nil || seen["api.github.com"] != 3 || seen["release-assets.githubusercontent.com"] != 1 {
+	if _, err := u.fetch(t.Context(), r, part, "test"); err != nil || seen["api.github.com"] != 3 || seen["release-assets.githubusercontent.com"] != 1 {
 		t.Fatalf("GitHub authenticated download: %v, requests %v", err, seen)
 	}
 	if b, err := u.rangeRead(t.Context(), r, 0, 2, "test"); err != nil || string(b) != "zi" || seen["api.github.com"] != 4 {
 		t.Fatalf("GitHub authenticated range download failed: %v", err)
 	}
-	if s, err := SaveCredentials("", nil, new(string)); err != nil || s.githubToken != "" || s.CDK() != cdk {
+	if s, err := SaveCredentials(SettingsChange{GitHubToken: new(string)}); err != nil || s.githubToken != "" || s.CDK() != cdk {
 		t.Fatal("clearing the token did not preserve the CDK")
 	}
 }
@@ -187,7 +187,7 @@ func TestSavedGitHubToken(t *testing.T) {
 func TestGitHubTokenUnauthorized(t *testing.T) {
 	withSettings(t, SourceGitHub, "")
 	token := "github_pat_fixture_428"
-	if _, err := SaveCredentials("", nil, &token); err != nil {
+	if _, err := SaveCredentials(SettingsChange{GitHubToken: &token}); err != nil {
 		t.Fatal(err)
 	}
 	u := New(writeRoot(t, 36, nil), nil, Options{})
@@ -219,12 +219,12 @@ func TestGitHubTokenUnauthorized(t *testing.T) {
 	expectTokenError(err)
 	part := filepath.Join(t.TempDir(), "asset.part")
 	redirect = true
-	if err := u.fetch(t.Context(), r, part, "test"); err == nil || errors.Is(err, errGitHubToken) {
+	if _, err := u.fetch(t.Context(), r, part, "test"); err == nil || errors.Is(err, errGitHubToken) {
 		t.Fatalf("CDN 401 should be a download error: %v", err)
 	}
 	redirect = false
 	r.githubToken = ""
-	if err := u.fetch(t.Context(), r, part, "test"); err == nil || errors.Is(err, errGitHubToken) {
+	if _, err := u.fetch(t.Context(), r, part, "test"); err == nil || errors.Is(err, errGitHubToken) {
 		t.Fatalf("anonymous 401 should be a download error: %v", err)
 	}
 }
@@ -233,7 +233,7 @@ func TestGitHubTokenUnauthorized(t *testing.T) {
 func TestMirrorErrorKeptWithBadToken(t *testing.T) {
 	withSettings(t, SourceMirrorChyan, "")
 	token := "github_pat_fixture_453"
-	if _, err := SaveCredentials("", nil, &token); err != nil {
+	if _, err := SaveCredentials(SettingsChange{GitHubToken: &token}); err != nil {
 		t.Fatal(err)
 	}
 	u := New(writeRoot(t, 36, nil), nil, Options{})

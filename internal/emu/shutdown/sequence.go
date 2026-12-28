@@ -10,6 +10,7 @@ import (
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/diag"
 	"modavd/internal/emu/disk"
+	"modavd/internal/errs"
 	"modavd/internal/logx"
 )
 
@@ -269,7 +270,18 @@ func (p Policy) Run(ctx context.Context, log *logx.Logger, i int, force bool, st
 	}
 	log.Warnf("ModAVD 实例 %d 正常关机没成（%s），退回 sync + 控制台 kill", i, reason)
 	ops.Trace.Mark("fallback", "start path=graceful-failed")
-	synced := syncBeforeKill(log, i, "", FallbackSyncTimeout, ops.Sync)
+	refused := false
+	synced := syncBeforeKill(log, i, "", FallbackSyncTimeout, func(timeout time.Duration) (bool, string) {
+		ok, output := ops.Sync(timeout)
+		refused = !ok && strings.Contains(strings.ToLower(output), "device unauthorized")
+		return ok, output
+	})
+	if refused && !presynced && !p.EndRefused {
+		// Android runs and refuses adb: neither the shutdown nor a sync can reach it, so the console kill would cut the
+		// power under it (ModAVD/ModAVD#990). Only force does that.
+		ops.Trace.Mark("fallback", "return reason=adb-refused")
+		return "graceful", false, adbRefusedError(i)
+	}
 	return endQemu(ctx, log, i, "sync_kill", presynced || synced, FallbackKillTimeout(time.Since(started)),
 		FallbackForceKillWait, ops)
 }
@@ -342,6 +354,12 @@ func endQemu(ctx context.Context, log *logx.Logger, i int, method string, synced
 	}
 	log.Infof("ModAVD 实例 %d 已关闭", i)
 	return method, synced, nil
+}
+
+// adbRefusedError: the shutdown stopped short of ending a running Android that refuses adb.
+func adbRefusedError(i int) error {
+	return errs.Wrap(errs.Timeout, contract.ErrADBRefused, fmt.Sprintf("实例 %d 的安卓拒绝管理器连接，没法正常关机，也没法先保存数据，所以没有关", i)).
+		WithAdvice("请在模拟器窗口的「允许 USB 调试吗？」里点「允许」，再关机；也可以在安卓里关机。强制关机会丢失还没保存的数据")
 }
 
 // syncBeforeKill: `sync` before a console kill / terminate, so the guest page cache reaches the virtual disk. A

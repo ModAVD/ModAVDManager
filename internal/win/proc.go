@@ -190,6 +190,7 @@ func filterSnapshot(procs []Process, match func(string) bool, created func(uint3
 		p.Created = created(p.PID)
 		out = append(out, p)
 	}
+	clear(procs[len(out):])
 	return out
 }
 

@@ -10,7 +10,7 @@ import { carryOver } from './carry.js';
 import { fmtBytes, shortBytes, label } from './format.js';
 import { DEFAULT, PRESETS, GRID, byId, ofHex } from './palette.js';
 import { paint, currentColor, chip, onPaint } from './paint.js';
-import { updateNow, updateBusy, checkUpdate, installUpdate, sourceNow, setSource, setKey } from './update.js';
+import { updateNow, updateBusy, checkUpdate, installUpdate, sourceNow, setSource, setKey, setUpdateAddress, addressError } from './update.js';
 import { section, line, toggle, radios, choice, question, taskRow, notice, meter, showIn } from './pane-parts.js';
 import { foldRow, link, roaming, rootTask } from './pane-bits.js';
 import { toast, toastError } from './ui.js';
@@ -65,7 +65,13 @@ function updatePart() {
   const keyName = h('span');
   const kept = h('div', { class: 'line' }, h('span', { class: 'line-name' }, keyName), tail, clear);
   const bad = h('p', { class: 'tip is-bad', role: 'alert', hidden: true });
-  const el = section(T.upd.title, state.el, task.el, go, ask.el, warning, line(T.upd.src, source.el).el, kept, typing, bad);
+  const proxy = updateAddress('proxy', {
+    name: T.upd.proxy, placeholder: '127.0.0.1:7890', save: T.upd.proxySave, note: T.upd.proxyNote,
+  });
+  const mirror = updateAddress('github_mirror', {
+    name: T.upd.githubMirror, placeholder: 'https://mirror.example/', save: T.upd.mirrorSave, note: T.upd.mirrorNote,
+  });
+  const el = section(T.upd.title, state.el, task.el, go, ask.el, warning, line(T.upd.src, source.el).el, kept, typing, bad, proxy.el, mirror.el);
   let now = {};
   let was = '';
 
@@ -113,7 +119,8 @@ function updatePart() {
         check: () => ({ tone: 'idle', title: T.upd.checking, text: cur }),
         leave: () => ({ tone: 'idle', title: T.upd.leave }),
         // the words are for what usually is wrong; a credential the source refused is named by the server
-        bad: () => ({ tone: 'err', title: T.upd.bad, text: src.set && now.error.advice ? text(now.error.message, now.error.advice) : src.mirror ? T.upd.badMir : T.upd.badGh, acts: [{ text: T.act.retry, run: () => void checkUpdate() }] }),
+        bad: () => ({ tone: 'err', title: T.upd.bad, text: S.update?.proxy_set ? text(now.error.message, now.error.advice || T.upd.proxyCheck)
+          : src.set && now.error.advice ? text(now.error.message, now.error.advice) : src.mirror ? T.upd.badMir : T.upd.badGh, acts: [{ text: T.act.retry, run: () => void checkUpdate() }] }),
         fail: () => ({ tone: 'err', title: T.upd.fail, text: text(now.error.message, now.error.advice, now.cur && T.upd.failNote(now.cur)), more: now.error.output, acts: [{ text: T.act.retry, run: () => (now.can ? start() : void checkUpdate()) }] }),
         min: () => ({ tone: 'warn', title: T.upd.min(now.min), text: text(T.upd.minNote(now.latest), now.advice), acts: [{ text: T.upd.page, run: () => link('', `${HOME}/releases/tag/v${now.min}`).click() }] }),
         has: () => ({ tone: 'ok', title: T.upd.has(now.latest), text: text(now.repair, now.size ? (now.cur ? T.upd.curSize(now.cur, shortBytes(now.size)) : T.upd.size(shortBytes(now.size))) : cur, now.ahead && T.upd.ahead(now.ahead), now.why) }),
@@ -145,8 +152,59 @@ function updatePart() {
       attr(save, 'aria-disabled', busy || !key.value.trim() ? 'true' : null);
       setText(bad, src.error ? text(src.error.message, src.error.advice) : '');
       bad.hidden = !src.error;
+      proxy.set();
+      mirror.set();
     },
   };
+}
+
+// Each address is a local draft. The server only reports the mode.
+function updateAddress(field, labels) {
+  const mirror = field === 'github_mirror';
+  const mode = () => mirror ? S.update?.github_mirror_mode || 'auto' : S.update?.proxy_set ? 'custom' : 'auto';
+  const modes = { auto: T.upd.addressAuto, custom: mirror ? T.upd.mirrorCustom : T.upd.proxySet, off: T.upd.mirrorOff };
+  const address = h('input', { class: 'input is-mono', autocomplete: 'off', spellcheck: 'false', placeholder: labels.placeholder, 'aria-label': labels.name });
+  const keep = btn('btn btn-secondary', labels.save, () => void save());
+  const reset = btn('btn btn-secondary', T.upd.addressReset, () => void save('auto'));
+  const off = mirror && btn('btn btn-secondary', T.upd.mirrorOff, () => void save('off'));
+  const bad = h('p', { class: 'tip is-bad', role: 'alert', hidden: true });
+  const note = h('p', { class: 'tip' });
+  const row = foldRow(labels.name, mirror && h('p', { class: 'tip' }, T.upd.mirrorNotice),
+    h('div', { class: 'field-row' }, address, keep), bad, h('div', { class: 'field-row' }, reset, off), note);
+  function draft() {
+    const value = address.value.trim();
+    // Typing the reserved value "off" into the prefix field must not change modes.
+    return mirror && !/^https:\/\//i.test(value) ? '' : value;
+  }
+  async function save(next = 'custom') {
+    const value = next === 'custom' ? draft() : next === 'off' ? 'off' : '';
+    if (updateBusy() || (next === 'custom' ? !value : next === mode())) return;
+    if (!await setUpdateAddress(field, value)) return;
+    if (next === 'custom' && address.value.trim() === value) address.value = '';
+    set();
+    toast({ title: mirror || value ? T.save.ok : T.upd.cleared });
+  }
+  function set() {
+    const busy = updateBusy();
+    const error = addressError(field);
+    const current = mode();
+    row.set(modes[current]);
+    showIn(reset, mirror || current !== 'auto');
+    attr(reset, 'aria-disabled', busy || current === 'auto' ? 'true' : null);
+    if (off) attr(off, 'aria-disabled', busy || current === 'off' ? 'true' : null);
+    attr(keep, 'aria-disabled', busy || !draft() ? 'true' : null);
+    setText(note, address.value.trim() && updateNow().is === 'check' ? T.upd.addressWait : labels.note);
+    setText(bad, error ? [error.message, error.advice].filter(Boolean).join('\n') : '');
+    bad.hidden = !error;
+  }
+  address.addEventListener('input', set);
+  address.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      void save();
+    }
+  });
+  return { el: row.el, set };
 }
 
 // ---- 颜色: what is picked is on the page at once and saved for this Windows user; nothing to confirm

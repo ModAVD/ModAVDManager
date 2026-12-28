@@ -150,20 +150,26 @@ func (m *Manager) engineOptions() []EngineOption {
 
 // RootInfo describes the root without asking any instance.
 func (m *Manager) RootInfo() RootInfo {
+	// Read the SDK and ports together for display. Invalid legacy plans
+	// must still be reportable even if a launch would reject them.
+	r, err := m.Root.LaunchRuntime()
+	if err != nil {
+		r = m.Root
+	}
 	info := RootInfo{
 		RegionalSupported:       root.CurrentPlatform().Windows(),
 		GameImportSupported:     root.CurrentPlatform().Windows(),
 		KeymapSupported:         root.CurrentPlatform().Windows(),
 		HomepageSupported:       root.CurrentPlatform().HomepageSupported(),
 		ArrangeWindowsSupported: root.CurrentPlatform().Windows(),
-		Root:                    m.Root.Dir,
-		SDK:                     m.Root.RuntimeSDK(),
-		LocalSDK:                m.Root.LocalSDKRoot() != "",
-		AdbExe:                  m.Root.AdbExe(),
-		AdbServerPort:           m.Root.AdbServerPort(),
-		ScriptAdbServerPort:     m.Root.ScriptAdbServerPort(),
-		PortBase:                m.Root.Ports().Base,
-		Version:                 m.Root.VersionText(),
+		Root:                    r.Dir,
+		SDK:                     r.RuntimeSDK(),
+		LocalSDK:                r.LocalSDKRoot() != "",
+		AdbExe:                  r.AdbExe(),
+		AdbServerPort:           r.AdbServerPort(),
+		ScriptAdbServerPort:     r.ScriptAdbServerPort(),
+		PortBase:                r.Ports().Base,
+		Version:                 r.VersionText(),
 	}
 	info.ManualSDKAdvice = root.CurrentPlatform().ManualSDKAdvice()
 	info.InstanceArchiveSupported = InstanceArchiveSupported()
@@ -171,12 +177,12 @@ func (m *Manager) RootInfo() RootInfo {
 	// every engine this host can run (none on macOS).
 	info.Engines = m.engineOptions()
 	info.PreviewEngines = len(info.Engines) > 0
-	b, _ := m.Root.EmulatorBuild()
+	b, _ := r.EmulatorBuild()
 	info.SetBuild(b)
 	// The new engine's version, only when it is installed: a classic root's JSON stays as it was.
-	if fi, err := os.Stat(m.Root.EngineEmulatorDir()); err == nil && fi.IsDir() {
-		info.NextVersion = m.Root.VersionTextFor(root.NextEngineName)
-		nb, _ := m.Root.EmulatorBuildFor(root.NextEngineName)
+	if fi, err := os.Stat(r.EngineEmulatorDir()); err == nil && fi.IsDir() {
+		info.NextVersion = r.VersionTextFor(root.NextEngineName)
+		nb, _ := r.EmulatorBuildFor(root.NextEngineName)
 		info.NextBuildID = nb.String()
 	}
 	return info

@@ -24,9 +24,26 @@ const (
 // Settings are the user's update source and credentials, shared by the manager and `modavd update`.
 // The per-user file encrypts credentials with Windows DPAPI or a macOS Keychain wrapping key.
 type Settings struct {
-	Source      string // SourceGitHub or SourceMirrorChyan
-	cdk         string
-	githubToken string
+	Source       string // SourceGitHub or SourceMirrorChyan
+	proxy        string
+	githubMirror string
+	cdk          string
+	githubToken  string
+}
+
+// HasProxy reports a manual update proxy without disclosing its address.
+func (s Settings) HasProxy() bool { return s.proxy != "" }
+
+// GitHubMirrorMode describes the selected route without disclosing a custom URL.
+func (s Settings) GitHubMirrorMode() string {
+	switch s.githubMirror {
+	case "":
+		return "auto"
+	case "off":
+		return "off"
+	default:
+		return "custom"
+	}
 }
 
 // CDK is the MirrorChyan CDK ("" when none).
@@ -48,9 +65,11 @@ func tail(secret string) string {
 }
 
 type settingsFile struct {
-	Source      string `json:"source"`
-	CDK         string `json:"cdk,omitempty"` // base64 of the platform-protected blob
-	GitHubToken string `json:"github_token,omitempty"`
+	Source       string `json:"source"`
+	Proxy        string `json:"proxy,omitempty"`
+	GitHubMirror string `json:"github_mirror,omitempty"`
+	CDK          string `json:"cdk,omitempty"` // base64 of the platform-protected blob
+	GitHubToken  string `json:"github_token,omitempty"`
 }
 
 // cdkEntropy binds the protected blob to this use. It is DPAPI's optional
@@ -99,6 +118,7 @@ func (f settingsFile) settings() Settings {
 	if f.Source == SourceMirrorChyan {
 		s.Source = SourceMirrorChyan
 	}
+	s.proxy, s.githubMirror = f.Proxy, f.GitHubMirror
 	s.cdk = unprotectSetting(f.CDK, cdkEntropy)
 	s.githubToken = unprotectSetting(f.GitHubToken, githubTokenEntropy)
 	return s
@@ -180,13 +200,22 @@ func settingsForSave(path string) (settingsFile, error) {
 	return *f, nil
 }
 
-// SaveSettings changes the source and CDK, preserving the GitHub token.
-func SaveSettings(source string, cdk *string) (Settings, error) {
-	return SaveCredentials(source, cdk, nil)
+// SettingsChange is one atomic edit. Omitted fields keep their previous values.
+type SettingsChange struct {
+	Source       *string `json:"source"`
+	CDK          *string `json:"cdk"`
+	GitHubToken  *string `json:"github_token"`
+	Proxy        *string `json:"proxy"`
+	GitHubMirror *string `json:"github_mirror"`
 }
 
-// SaveCredentials preserves omitted values. An empty credential clears the stored value.
-func SaveCredentials(source string, cdk, token *string) (Settings, error) {
+// SaveSettings changes the source and CDK, preserving all other settings.
+func SaveSettings(source string, cdk *string) (Settings, error) {
+	return SaveCredentials(SettingsChange{Source: &source, CDK: cdk})
+}
+
+// SaveCredentials clears an individual credential, proxy or mirror on an empty string.
+func SaveCredentials(change SettingsChange) (Settings, error) {
 	var s Settings
 	if !settingsSupported() {
 		return s, errs.New(errs.Unsupported, "当前平台暂不支持保存更新设置")
@@ -215,13 +244,13 @@ func SaveCredentials(source string, cdk, token *string) (Settings, error) {
 		return s, err
 	}
 	s = f.settings()
-	switch source {
-	case "":
-	case SourceGitHub, SourceMirrorChyan:
-		s.Source = source
-	default:
-		return s, errs.Newf(errs.InvalidArgument, "更新源只能是 %s 或 %s，收到「%s」", SourceGitHub, SourceMirrorChyan, source)
+	if change.Source != nil && *change.Source != "" {
+		s.Source, err = CheckSource(*change.Source)
+		if err != nil {
+			return s, err
+		}
 	}
+	cdk, token := change.CDK, change.GitHubToken
 	if cdk != nil {
 		v, err := checkCDK(*cdk)
 		if err != nil {
@@ -239,6 +268,24 @@ func SaveCredentials(source string, cdk, token *string) (Settings, error) {
 		}
 		s.githubToken = v
 		f.GitHubToken = ""
+	}
+	if proxy := change.Proxy; proxy != nil {
+		s.proxy = strings.TrimSpace(*proxy)
+		if s.proxy != "" {
+			p, err := parseUpdateProxy(s.proxy)
+			if err != nil {
+				return s, err
+			}
+			s.proxy = p.Scheme + "://" + p.Host
+		}
+		f.Proxy = s.proxy
+	}
+	if change.GitHubMirror != nil {
+		s.githubMirror, err = githubMirrorPrefix(*change.GitHubMirror)
+		if err != nil {
+			return s, err
+		}
+		f.GitHubMirror = s.githubMirror
 	}
 	f.Source = s.Source
 	if cdk != nil && s.cdk != "" {

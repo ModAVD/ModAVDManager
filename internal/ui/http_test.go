@@ -481,6 +481,50 @@ func TestUpdateSettings(t *testing.T) {
 	if v["github_token_set"] != true || v["github_token_tail"] != "" {
 		t.Fatalf("short token: %v", v)
 	}
+	// Neither a valid address nor an invalid one containing credentials may come back.
+	resp = h.do("POST", "/api/update/settings", `{"proxy":"127.0.0.1:7890"}`)
+	body = readBody(t, resp)
+	if resp.StatusCode != http.StatusOK || strings.Contains(body, "127.0.0.1:7890") ||
+		!strings.Contains(body, `"proxy_set":true`) || !strings.Contains(body, `"github_token_set":true`) {
+		t.Fatalf("unexpected proxy response: %d", resp.StatusCode)
+	}
+	resp = h.do("POST", "/api/update/settings", `{"source":"mirrorchyan","proxy":"http://fixture@host:7890"}`)
+	if body = readBody(t, resp); resp.StatusCode != http.StatusBadRequest || strings.Contains(body, "fixture") {
+		t.Fatalf("invalid proxy response: %d", resp.StatusCode)
+	}
+	expect(t, h.do("GET", "/api/update", nil), http.StatusOK, &v)
+	if v["proxy_set"] != true || v["source"] != "github" {
+		t.Fatal("rejected settings changed the update source or proxy")
+	}
+	expect(t, h.do("POST", "/api/update/settings", `{"source":"mirrorchyan"}`), http.StatusOK, &v)
+	if v["proxy_set"] != true {
+		t.Fatal("source change lost the proxy")
+	}
+	if v["github_mirror_mode"] != "auto" {
+		t.Fatal("expected automatic GitHub download fallback by default")
+	}
+	resp = h.do("POST", "/api/update/settings", `{"github_mirror":"https://test-mirror.invalid/packages/"}`)
+	if body = readBody(t, resp); resp.StatusCode != http.StatusOK || strings.Contains(body, "test-mirror") ||
+		!strings.Contains(body, `"github_mirror_mode":"custom"`) || !strings.Contains(body, `"proxy_set":true`) {
+		t.Fatal("unexpected response after setting a custom mirror")
+	}
+	expectError(t, h.do("POST", "/api/update/settings", `{"github_mirror":"http://example.invalid/","proxy":""}`), 400, errs.InvalidArgument)
+	expect(t, h.do("GET", "/api/update", nil), http.StatusOK, &v)
+	if v["github_mirror_mode"] != "custom" || v["proxy_set"] != true {
+		t.Fatal("invalid mirror changed the previous settings")
+	}
+	expect(t, h.do("POST", "/api/update/settings", `{"github_mirror":"off"}`), http.StatusOK, &v)
+	if v["github_mirror_mode"] != "off" {
+		t.Fatal("failed to disable mirrors")
+	}
+	expect(t, h.do("POST", "/api/update/settings", `{"github_mirror":""}`), http.StatusOK, &v)
+	if v["github_mirror_mode"] != "auto" {
+		t.Fatal("failed to restore automatic fallback")
+	}
+	expect(t, h.do("POST", "/api/update/settings", `{"proxy":""}`), http.StatusOK, &v)
+	if v["proxy_set"] != false || v["source"] != "mirrorchyan" || v["github_token_set"] != true {
+		t.Fatal("restoring automatic proxy changed other settings")
+	}
 	// a manager that cannot start itself again (no Options.Reopen) does not install
 	expectError(t, h.do("POST", "/api/update/apply", `{}`), 422, errs.Unsupported)
 }

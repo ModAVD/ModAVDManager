@@ -307,6 +307,12 @@ func init() {
 		},
 		{name: "device-options", args: "<i>", summary: "查看实例可用的设备机型预设", posNames: []string{"实例编号"}, minPos: 1, maxPos: 1, run: runDeviceOptions, human: humanOf(formatDeviceOptions)},
 		{
+			name: "layer-fps", args: "<i>", summary: "测量前台图层实际呈现的帧率",
+			details:  "在运行中的实例上采样约 3 秒。请保持一个全屏 SurfaceView。图层呈现帧率无法反映游戏逻辑的更新次数。",
+			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
+			run: runLayerFPS, human: humanOf(formatLayerFPS),
+		},
+		{
 			name: "status", args: "<i>", summary: "一台实例的状态",
 			details: "status：offline 已关机 / starting 开机中 / online 运行中 / creating 新建中 / create_failed 新建失败；" +
 				"running 是 qemu 进程在不在，booted 是 Android 开完没有（新建中这两个可能是 true，以 status 为准）；" +

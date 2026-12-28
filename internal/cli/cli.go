@@ -9,6 +9,7 @@
 //
 //	list                                                  emu.ListResult
 //	info <i>                                              emu.InstanceInfo
+//	layer-fps <i>                                         emu.LayerFPSResult (one foreground layer, about 3 seconds)
 //	status <i>                                            StatusResult {index,name,status,running,booted,window,busy,pid,creation,creation_error,creation_log,creation_progress,setup_step,setup_progress,setup_unfinished,serial,adb_address,ports,data_space}
 //	create [--index N] [--title T] [--memory M] [--cpu N] [--data-gb auto|N] [--fps F]   emu.InstanceInfo
 //	set <i> [--title T] [--memory M] [--cpu N] [--fps F]  emu.UpdateResult (at least one option)

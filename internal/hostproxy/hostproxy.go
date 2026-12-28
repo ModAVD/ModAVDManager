@@ -64,6 +64,17 @@ func (m Mode) Label() string {
 	}
 }
 
+// Fixed routes external targets through proxy, including redirects. Local
+// mirrors still go direct even when the proxy itself listens on loopback.
+func Fixed(proxy *url.URL) func(*http.Request) (*url.URL, error) {
+	return func(req *http.Request) (*url.URL, error) {
+		if isLoopback(strings.TrimSuffix(req.URL.Hostname(), ".")) {
+			return nil, nil
+		}
+		return proxy, nil
+	}
+}
+
 // ForRequest is an http.Transport Proxy.
 func ForRequest(req *http.Request) (*url.URL, error) {
 	if envSet() {

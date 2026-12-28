@@ -39,9 +39,13 @@ type Policy struct {
 	HomeWait                 time.Duration
 	Resends                  int
 	ResendGap, ResendMinLeft time.Duration
+	// EndRefused ends a guest that refuses adb even when nothing could be saved: one still being created has no data.
+	EndRefused bool
 }
 
-func DefaultPolicy() Policy { return Policy{contract.HomeWait, 2, 3 * time.Second, time.Second} }
+func DefaultPolicy() Policy {
+	return Policy{HomeWait: contract.HomeWait, Resends: 2, ResendGap: 3 * time.Second, ResendMinLeft: time.Second}
+}
 
 // ProbeCommand emits the shutdown properties and terminator consumed by ShutdownSign.
 const ProbeCommand = `echo "req=$(getprop sys.shutdown.requested)"; echo "ctl=$(getprop sys.powerctl)"; echo ` +

@@ -284,12 +284,10 @@ func formatApplied(applied map[string]any) string {
 }
 
 // instanceConfig projects the persisted hardware and policy settings for List
-// and Info. It returns the same metadata snapshot used by the callers; it
-// neither probes the guest nor writes settings.
-func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj) {
-	i := in.Index
+// and Info from the same instance record as the rest of the row.
+func instanceConfig(in *avd.Instance, meta *jsonord.Obj) InstanceConfig {
 	fps, fpsInvalid := in.FPSSetting()
-	cfg := InstanceConfig{MemoryMB: avd.MemoryFor(m.Root, i), FPS: fps, FPSInvalid: fpsInvalid, Resolution: in.Resolution()}
+	cfg := InstanceConfig{MemoryMB: avd.MemoryForMeta(meta), FPS: fps, FPSInvalid: fpsInvalid, Resolution: in.Resolution()}
 	if in.Engine == engine.Next {
 		cfg.DeviceProfile = in.DeviceProfile()
 		if avd.DeviceNamesSupported(in.Engine.Runtime().Process) {
@@ -306,7 +304,6 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 		settings, _ := instsettings.Load(in.Dir, nil)
 		cfg.NextTranslator = ksu.TranslatorSetting(settings)
 	}
-	meta := m.Root.InstanceMeta(i)
 	cfg.DPISetting = avd.DPIMeta(meta)
 	cfg.Width, cfg.Height, cfg.DPI = in.Display(cfg.DPISetting)
 	cfg.Orientation = in.Orientation()
@@ -324,7 +321,7 @@ func (m *Manager) instanceConfig(in *avd.Instance) (InstanceConfig, *jsonord.Obj
 	if in.NextPlay() {
 		cfg.AppKeepalive = nextKeepBackgroundApps(meta)
 	}
-	return cfg, meta
+	return cfg
 }
 
 func (m *Manager) setNextTranslator(in *avd.Instance, value string) error {

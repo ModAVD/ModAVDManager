@@ -40,6 +40,7 @@ func (s *server) routes() {
 	m.HandleFunc("GET /api/instances/{i}", s.handleGet)
 	m.HandleFunc("PATCH /api/instances/{i}", s.handleUpdate)
 	m.HandleFunc("GET /api/instances/{i}/diagnostics/preview", s.handleDiagnosticsPreview)
+	m.HandleFunc("GET /api/instances/{i}/layer-fps", s.handleLayerFPS)
 	m.HandleFunc("DELETE /api/instances/{i}", s.handleDelete)
 	m.HandleFunc("POST /api/instances/{i}/forget-storage", s.handleForgetStorage)
 	m.HandleFunc("POST /api/instances/{i}/start", s.handleStart)

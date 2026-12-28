@@ -48,9 +48,10 @@ CASES = [
      [('} else if err != nil {\n\t\t\treturn "", err', '} else if err != nil {\n\t\t\tcontinue')]),
     ("old directories in errors", "internal/components/fetch.go", "components", "TestLaterFailureReportsOldDirectory",
      [('f.asides = append(f.asides, setAsideRel(f.sdk, aside))', 'f.asides = f.asides')]),
-    # Keep both digest checks intact. Exercise the warning and cleanup after rejection.
-    ("local bad SHA-1", "internal/components/download.go", "components", "TestSingleMirrorBadLocalPart",
+    ("local part SHA-1 warning", "internal/components/download.go", "components", "TestSingleMirrorBadLocalPart",
      [('f.warn("  上次留下的 .part SHA-1 不对，丢弃后重新下载")', 'f.say("  上次留下的 .part SHA-1 不对，丢弃后重新下载")')]),
+    ("local part SHA-1 check", "internal/components/download.go", "components", "TestSingleMirrorBadLocalPart",
+     [('if sha == c.SHA1 && sha256Matches {', 'if _ = sha; sha256Matches {')]),
     ("retry interval", "internal/components/download.go", "components", "TestRetryDelayAndCancel",
      [('time.After(retryDelay)', 'time.After(0*retryDelay)')]),
     ("duplicate ZIP", "internal/components/install.go", "components", "TestDuplicateZipEntry",
@@ -90,8 +91,10 @@ CASES = [
      [('full = longPath(full)', 'full = full')]),
     ("complete update part", "internal/update/source.go", "update", "TestFullUpdatePartIsDownloadedAgain",
      [('st.Size() >= r.size', 'st.Size() > r.size')]),
-    ("downloaded SHA-256", "internal/update/source.go", "update", "TestUpdateStillRejectsBadSourceDigest",
+    ("downloaded SHA-256 cleanup", "internal/update/source.go", "update", "TestUpdateStillRejectsBadSourceDigest",
      [('} else if !ok {\n\t\tos.Remove(part)', '} else if !ok {')]),
+    ("downloaded SHA-256 check", "internal/update/source.go", "update", "TestUpdateStillRejectsBadSourceDigest",
+     [('} else if !ok {\n\t\tos.Remove(part)', '} else if !ok && false {\n\t\tos.Remove(part)')]),
     ("packing context", "internal/report/collect.go", "report", "TestCollectCanceledDuringPacking",
      [('zipStage(ctx, zipPath, stage)', 'zipStage(context.Background(), zipPath, stage)')]),
     ("packing read cancellation", "internal/report/collect.go", "report", "TestCollectCanceledDuringPacking",
@@ -130,7 +133,11 @@ def check_baseline(go: str) -> None:
 # TestCollectMatchesScript also compares dynamic port order (#946). A summary.txt
 # mismatch alone says nothing about the live files or the archived dumps.
 FAILURE_PATTERNS = {
-    "downloaded SHA-256": r"bad part remains:",
+    # Both local-part cases lose the warning. Only the first still fetches a replacement.
+    "local part SHA-1 warning": r": <nil> \[\{path:/repo/pt\.zip [^}\n]*\}\] \[\]\n",
+    "local part SHA-1 check": r": <nil> \[\] \[\]\n",
+    "downloaded SHA-256 cleanup": r"bad part remains: <nil>",
+    "downloaded SHA-256 check": r'path=".+test\.zip" hits=1 err=<nil>',
     "packing read cancellation": r"packing was not interrupted between chunks:",
     "live text mode": r": live/[^:\n]+\.txt:",
     "crash bytes": r": crash/[^\n]+\.dmp is not a copy of ",

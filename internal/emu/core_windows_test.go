@@ -7159,7 +7159,7 @@ func TestEndProcesses(t *testing.T) {
 // ==================== manager_test.go ====================
 // managerTestRoot is a fresh root with the files avd.List needs for each of indexes (mas_<i>.ini and
 // mas_<i>.avd\config.ini). Its private port is an unused one; nothing here runs adb.
-func managerTestRoot(t *testing.T, indexes ...int) *root.Root {
+func managerTestRoot(t testing.TB, indexes ...int) *root.Root {
 	t.Helper()
 	dir := opsTestTempDir(t)
 	if err := os.WriteFile(filepath.Join(dir, root.MetadataFile), []byte(`{"adbServerPort": 20391, "scriptAdbServerPort": 20392}`), 0o644); err != nil {
@@ -11547,7 +11547,7 @@ func TestBridgeStateWithoutGuest(t *testing.T) {
 	}
 	check := func(label string, initialized bool, want string) {
 		t.Helper()
-		if got := m.bridgeState(ctx, 1, in.Config, false, initialized); got != want {
+		if got := m.bridgeState(ctx, 1, in.Config, r.InstanceMeta(1), false, initialized); got != want {
 			t.Errorf("%s: bridge = %q, want %q", label, got, want)
 		}
 	}
@@ -11563,6 +11563,117 @@ func TestBridgeStateWithoutGuest(t *testing.T) {
 	}
 	check("turned off", true, "off")
 	check("turned off before the first boot", false, "off")
+}
+
+func TestPollRefreshesInstanceSettings(t *testing.T) {
+	r := managerTestRoot(t, 1, 3, 6)
+	m := New(r, nil)
+	withVar(t, &qemuScan, func([]int) map[int]win.Process { return nil })
+	check := func(memory int, key string, base int) {
+		t.Helper()
+		list, err := m.List(t.Context())
+		if err != nil || len(list.Instances) != 3 {
+			t.Fatalf("list: %v %v", list, err)
+		}
+		keys, err := m.BossKeyTargets(t.Context())
+		if err != nil || len(keys) != 3 {
+			t.Fatalf("keys: %v %v", keys, err)
+		}
+		for k, row := range list.Instances {
+			if keys[k].Index != row.Index || keys[k].BossKey != row.BossKey || row.Ports.Console != base+10*row.Index {
+				t.Fatalf("inconsistent row %d: key=%q, target=%+v, ports=%+v", row.Index, row.BossKey, keys[k], row.Ports)
+			}
+			single, err := m.Info(t.Context(), row.Index)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row.DataSpace.HostFreeBytes, single.DataSpace.HostFreeBytes = 0, 0
+			a, _ := json.Marshal(row)
+			b, _ := json.Marshal(single)
+			if !bytes.Equal(a, b) {
+				t.Fatalf("list and info differ for %d:\n%s\n%s", row.Index, a, b)
+			}
+		}
+		one, three, six := list.Instances[0], list.Instances[1], list.Instances[2]
+		if one.Config.MemoryMB != memory || one.BossKey != key || !one.Initialized || one.Creation != "" || !one.Config.SmartMemoryOptimization {
+			t.Fatalf("first row: %+v", one)
+		}
+		if three.BossKey != "" || three.Creation != creationFailed || three.CreationError != "sample" || three.Initialized || three.Bridge != bridgeStateOff {
+			t.Fatalf("second row: %+v", three)
+		}
+		if six.BossKey != "Ctrl+Alt+Shift+6" || six.Creation != "" || six.Initialized {
+			t.Fatalf("missing record: %+v", six)
+		}
+	}
+	for _, tc := range []struct {
+		mb, base int
+		key      string
+	}{{6144, 31700, "Ctrl+F8"}, {8192, 31800, "Alt+F9"}} {
+		data := fmt.Sprintf(`{"portBase":%d,"adbServerPort":31998,"scriptAdbServerPort":31999,"instances":{"1":{"engine":"next","memoryMb":%d,"bossKey":%q,"initialized":true,"smartMemoryOptimization":true},"3":{"bossKey":"","creationState":"failed","creationError":"sample","bridge":false}}}`, tc.base, tc.mb, tc.key)
+		if err := os.WriteFile(r.MetadataPath(), []byte(data), 0644); err != nil {
+			t.Fatal(err)
+		}
+		check(tc.mb, tc.key, tc.base)
+	}
+	if err := os.WriteFile(r.MetadataPath(), []byte("{"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List(t.Context())
+	if err != nil || len(list.Instances) != 3 || list.Instances[0].Initialized || list.Instances[0].BossKey != "Ctrl+Alt+Shift+1" || list.PortBase != root.DefaultPortBase {
+		t.Fatalf("broken metadata reused the last poll: %+v %v", list, err)
+	}
+}
+
+// BenchmarkIdlePoll keeps the cost of the Windows process snapshot but
+// discards its results. Only the offline instances in the temporary root
+// participate, regardless of other emulator installations on the host.
+func BenchmarkIdlePoll(b *testing.B) {
+	scan := listQemuProcesses
+	listQemuProcesses = func() ([]host.Process, error) { _, err := scan(); return nil, err }
+	b.Cleanup(func() { listQemuProcesses = scan })
+	for _, n := range []int{1, 5, 9} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			indexes := []int{0, 1, 2, 3, 4, 6, 7, 8, 9}[:n]
+			r := managerTestRoot(b, indexes...)
+			for _, i := range indexes {
+				cfg := "hw.cpu.ncore=6\nhw.lcd.width=1920\nhw.lcd.height=1080\nimage.sysdir.1=system-images/android-37.0/google_apis_playstore/x86_64/\nhw.gpu.mode=auto\n"
+				if err := os.WriteFile(avd.ConfigPath(r, i), []byte(cfg), 0644); err != nil {
+					b.Fatal(err)
+				}
+				if err := r.UpdateInstanceMeta(i, map[string]*jsonord.Value{
+					root.InstanceEngineKey:    jsonord.NewString(string(engine.Next)),
+					"memoryMb":                jsonord.NewInt(6144),
+					"initialized":             jsonord.NewBool(true),
+					"launcher":                jsonord.NewString("com.modavd.applist"),
+					"renderer":                jsonord.NewString("Vulkan"),
+					"gpuMode":                 jsonord.NewString("auto"),
+					"bossKey":                 jsonord.NewString("Ctrl+Alt+F8"),
+					"smartMemoryOptimization": jsonord.NewBool(true),
+				}); err != nil {
+					b.Fatal(err)
+				}
+			}
+			m := New(r, nil)
+			b.Run("list", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					l, err := m.List(b.Context())
+					if err != nil || len(l.Instances) != n || !l.Instances[n-1].Initialized {
+						b.Fatalf("list: %v %v", l, err)
+					}
+				}
+			})
+			b.Run("keys", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					keys, err := m.BossKeyTargets(b.Context())
+					if err != nil || len(keys) != n || keys[n-1].BossKey != "Ctrl+Alt+F8" {
+						b.Fatalf("keys: %v %v", keys, err)
+					}
+				}
+			})
+		})
+	}
 }
 
 // TestPollTakesGuestArchFromListedConfig: status / info / list decide whether the guest is arm64 (bridge off) from
@@ -11701,7 +11812,7 @@ func TestFormatApplied(t *testing.T) {
 
 // opsTestTempDir is a fresh directory, removed after the test: under $MODAVD_TEST_TMP\emu-ops when that is set (to keep
 // test data on a chosen drive), otherwise the default OS temporary directory.
-func opsTestTempDir(t *testing.T) string {
+func opsTestTempDir(t testing.TB) string {
 	t.Helper()
 	env := os.Getenv("MODAVD_TEST_TMP")
 	if env == "" {

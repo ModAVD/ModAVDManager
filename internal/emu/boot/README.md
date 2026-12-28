@@ -4,7 +4,7 @@
 
 ## 入口与文件
 
-- [runtimeproc.go](runtimeproc.go)：`Scan` 识别已登记实例的模拟器进程；`OtherRootInstance` 检测跨根目录端口与身份冲突。
+- [runtimeproc.go](runtimeproc.go)：`Scan` 按根目录读取各实例的启动方式，并核对模拟器进程归属。Windows 先按名称筛选候选进程，再查创建时间。`OtherRootInstance` 检测跨根目录端口与身份冲突。
 - [next_lease.go](next_lease.go) 管理 macOS Next 的启动租约。启动前登记本轮标识，随后核对启动器、QEMU 和客体身份。进程、注册记录、端口和运行锁都释放后，持有关机锁的一方才可清理旧租约。
 - [wait.go](wait.go) / [attempt.go](attempt.go) / [usb.go](usb.go)：`Wait` 跟踪本轮开机直到系统就绪；`StartRounds` / `WaitPinned` 管理单轮等待与锁释放；`WaitUSB` 负责首启前 USB 稳定性有界等待。
 - [count.go](count.go) 根据本轮结果和实例元数据生成开机计数所需的字段。是否计入本次启动由 [boot_state.go](../boot_state.go) 判断。
