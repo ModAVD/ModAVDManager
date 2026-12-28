@@ -88,13 +88,21 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		}
 		trace := bootTiming(ctx)
 		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
-		// An initialized Play boot can prepare logcat alongside the local checks.
-		// The final lane joins the same operation, even when it returned no path.
-		capture := sync.OnceValue(func() string { return m.nextBootLogcat(ctx, i, rooted && inst.NextPlay()) })
+		capture := func() string { return m.nextBootLogcat(ctx, i, rooted && inst.NextPlay()) }
 		var early sync.WaitGroup
 		defer early.Wait() // also join on a canceled or failed setup
 		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, settings, func() {
-			early.Go(func() { capture() })
+			var path string
+			prepare := capture
+			early.Go(func() { path = prepare() })
+			capture = func() string {
+				early.Wait()
+				if path != "" || ctx.Err() != nil {
+					return path
+				}
+				// Recheck the collector once without resizing the buffer again.
+				return m.ensureLogcat(ctx, i)
+			}
 		})
 		if err != nil {
 			return r, err

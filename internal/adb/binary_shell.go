@@ -165,7 +165,9 @@ func shellHeader(r io.Reader) (byte, uint32, error) {
 
 func (s *BinaryShell) Read(p []byte) (int, error) {
 	for !s.exited {
-		s.conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+		if !s.merged {
+			s.conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+		}
 		if s.remaining != 0 {
 			n, err := s.conn.Read(p[:min(len(p), int(s.remaining))])
 			s.remaining -= uint32(n)
@@ -220,7 +222,9 @@ func (s *BinaryShell) frame(id byte, p []byte) error {
 	h[0] = id
 	binary.LittleEndian.PutUint32(h[1:], uint32(len(p)))
 	// A long upload can stay silent until extraction ends. Each write renews the read deadline too.
-	s.conn.SetDeadline(time.Now().Add(90 * time.Second))
+	if !s.merged {
+		s.conn.SetDeadline(time.Now().Add(90 * time.Second))
+	}
 	b := net.Buffers{h[:], p}
 	_, err := b.WriteTo(s.conn)
 	return err

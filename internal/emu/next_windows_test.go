@@ -384,14 +384,30 @@ func TestAfterBootNextStartsOrdinaryLogcat(t *testing.T) {
 		name        string
 		rootOff     bool
 		initialized bool
+		failEarly   bool
 	}{
 		{name: "rooted", rootOff: false},
 		{name: "rootless", rootOff: true},
 		{name: "initialized", initialized: true},
+		{name: "early helper unavailable", initialized: true, failEarly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fastDebloatWait(t)
 			m, inst, q, _, _ := liveNextCapture(t, tc.rootOff)
+			if tc.failEarly {
+				// Make the helper available only after the first start failed.
+				exe := filepath.Join(m.Root.Dir, "tools", "modavd.exe")
+				if err := os.Rename(exe, exe+".pending"); err != nil {
+					t.Fatal(err)
+				}
+				m.Log = logx.New(lockedSink(func(_ logx.Level, msg string) {
+					if strings.Contains(msg, "客体日志落盘没起来") {
+						if err := os.Rename(exe+".pending", exe); err != nil {
+							t.Error(err)
+						}
+					}
+				}))
+			}
 			if tc.initialized {
 				if err := writeInitMetaFixture(m.Root, inst.Index, true, "pixel", "", false, "host", nil); err != nil {
 					t.Fatal(err)
@@ -415,6 +431,12 @@ func TestAfterBootNextStartsOrdinaryLogcat(t *testing.T) {
 			}
 			if tc.initialized && f.count("logcat -b all -G") != 1 {
 				t.Fatal("the setup must configure the guest log buffer exactly once")
+			}
+			if tc.initialized {
+				rotate := f.index("wm user-rotation lock")
+				if rotate < 0 || rotate >= f.index("logcat -b all -G") {
+					t.Fatal("log buffer setup must follow orientation")
+				}
 			}
 			state, err := m.readCaptureState(inst.Index)
 			if err != nil || state.Enabled || state.Since != "" {

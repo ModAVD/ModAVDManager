@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -72,6 +74,59 @@ func TestSetupShell(t *testing.T) {
 			if !handled || res.Code != tc.code || tc.code >= 0 && res.Out != tc.want {
 				t.Fatalf("result %+v, handled=%v", res, handled)
 			}
+		})
+	}
+}
+
+func TestSetupShellBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		ack, silent, limit time.Duration
+	}{
+		{"slow service", 11 * time.Second, 0, 120 * time.Second},
+		{"silent command", 0, 91 * time.Second, 180 * time.Second},
+		{"total budget", 8 * time.Second, 8 * time.Second, 15 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), tc.limit)
+				defer cancel()
+				client, server := net.Pipe()
+				s := &BinaryShell{conn: client, stop: context.AfterFunc(ctx, func() { client.Close() })}
+				defer s.Close()
+				client.SetDeadline(time.Now().Add(10 * time.Second)) // transport selection
+				go func() {
+					defer server.Close()
+					if req, err := readHexPrefixed(server); err != nil || req != "shell,v2,raw:setup" {
+						t.Errorf("service %q: %v", req, err)
+						return
+					}
+					time.Sleep(tc.ack)
+					if _, err := io.WriteString(server, "OKAY"); err != nil {
+						t.Error(err)
+						return
+					}
+					if id, n, err := shellHeader(server); err != nil || id != 4 || n != 0 {
+						t.Errorf("stdin EOF: %d %d %v", id, n, err)
+						return
+					}
+					// net.Pipe also synchronizes the empty payload write.
+					go io.Copy(io.Discard, server)
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(tc.silent):
+					}
+					io.WriteString(server, "\x03\x01\x00\x00\x00\x00")
+				}()
+				start := time.Now()
+				got, handled := exchangeSetupShell(ctx, s, "setup", tc.limit)
+				want := tc.ack + tc.silent
+				if !handled || time.Since(start) != min(tc.limit, want) || got.OK() != (want < tc.limit) ||
+					!got.OK() && !strings.Contains(got.Out, "超时") {
+					t.Fatalf("after %s: %+v, handled=%v", time.Since(start), got, handled)
+				}
+			})
 		})
 	}
 }

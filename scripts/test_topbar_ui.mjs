@@ -514,7 +514,7 @@ test('first card reads begin before app.js, are consumed once and leave errors r
   assert.equal(reads.length, 3);
 });
 
-test('a late initial list cannot replace an instance event', async () => {
+test('only the initial list yields to an instance event during the request', async () => {
   let finish;
   const a = await load('actions.js', {
     'api.js': { api: { get: () => new Promise(resolve => { finish = resolve; }) } },
@@ -528,6 +528,13 @@ test('a late initial list cannot replace an instance event', async () => {
   finish({ instances: [] });
   await read;
   assert.equal(a.S.list, live);
+
+  const refresh = a.mod.loadInstances();
+  a.S.list = { instances: [inst(1, 'One', { status: 'offline' })] };
+  const removed = { instances: [] };
+  finish(removed);
+  await refresh;
+  assert.equal(a.S.list, removed);
 });
 
 test('home shows only B and offers Cancel import while the archive job runs', async () => {

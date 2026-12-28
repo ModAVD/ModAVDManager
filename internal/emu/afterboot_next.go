@@ -160,10 +160,6 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			// Only a fresh launch past the restart decision can use the network
 			// setup to space out two reads. No packages change until after Bluetooth.
 			initialized := mode == setupLaunched && m.initialized(i)
-			if initialized && running && !m.creationAttempt().IsCreating(i) {
-				// KernelSU, app-root and translator restart decisions are final.
-				startCapture()
-			}
 			if mode == setupLaunched && !initialized {
 				var cancel context.CancelFunc
 				disable, cancel = beginPackages()
@@ -223,6 +219,12 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	if m.initialized(i) {
 		m.afterBootNextChecks(ctx, inst, mode, orientation, rooted)
+		// Buffer setup holds the instance config lock. Finish orientation
+		// and the other config writes before starting it alongside host IME.
+		if rooted && inst.NextPlay() && mode == setupLaunched && running &&
+			inst.Engine.Runtime().Process == engine.WindowsNextProcess && !m.creationAttempt().IsCreating(i) {
+			startCapture()
+		}
 		return m.afterBootNextHostIme(ctx, i, prog, r, needConsoleFallback)
 	}
 	if bluetooth == nil {

@@ -429,10 +429,10 @@ export async function copy(text) {
 }
 
 export async function loadInstances() {
-  const before = S.list;
+  const initial = !S.list;
   try {
     const list = await api.get('/api/instances');
-    if (S.list !== before) return; // a newer snapshot has already arrived on the event stream
+    if (initial && S.list) return; // keep the first live snapshot, but always apply explicit refreshes
     S.list = list;
     S.loadError = null;
   } catch (e) {
