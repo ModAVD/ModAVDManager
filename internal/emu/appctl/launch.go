@@ -235,24 +235,32 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 
 	// An unreadable PID counts as a cold start so callers wait for the app to load.
 	running, _ := parseAppPid(probe.Out)
-	// A package alone that is in front already needs nothing else, not even its launcher entry (an app without one,
-	// opened some other way, is no failure then).
-	if top, _, topOK, _ := parseForegroundProbe(probe.Out); topOK && t.Activity == "" {
-		if pkg, none, ok := resumedPackage(top); ok && !none && pkg == t.Package {
-			res.OK, res.State = true, AppAlreadyRunning
-			res.Seconds = time.Since(start).Seconds()
-			return res
-		}
-	}
-
 	component := ""
 	if t.Activity != "" {
 		component = t.Package + "/" + t.Activity
 	} else {
+		// A package already in front needs no launcher entry.
+		alreadyRunning := func() *AppLaunch {
+			res.OK, res.State = true, AppAlreadyRunning
+			res.Seconds = time.Since(start).Seconds()
+			return res
+		}
+		front, known := launchForeground(probe.Out)
+		if known && front == t.Package {
+			return alreadyRunning()
+		}
 		out := g.Shell(ctx, "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "+
 			t.Package, 20*time.Second)
 		c, ok := ParseLauncherComponent(t.Package, out.Out)
 		if !ok {
+			// The combined probe can lose the optional dumpsys output.
+			// Only recheck if a missing entry would otherwise end the launch.
+			if !known && ctx.Err() == nil {
+				check := g.Shell(ctx, ForegroundTopScript, 10*time.Second)
+				if pkg, valid := launchForeground(check.Out); ctx.Err() == nil && valid && pkg == t.Package {
+					return alreadyRunning()
+				}
+			}
 			res.Output = fmt.Sprintf("exit %d: %s", out.Code, contract.Tail(out.Out, 200))
 			return fail(errs.AppLaunchFailed, fmt.Sprintf("未找到应用 %s 的桌面启动入口", t.Package),
 				"如果应用确实已安装，请在实例里手动打开")
@@ -281,14 +289,12 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 		if dctx.Err() != nil {
 			break
 		}
-		if top, _, topOK, _ := parseForegroundProbe(probe.Out); topOK {
-			if pkg, none, ok := resumedPackage(top); ok && !none {
-				front = pkg
-				if pkg == t.Package {
-					res.OK, res.State = true, state
-					res.Seconds = time.Since(start).Seconds()
-					return res
-				}
+		if pkg, known := launchForeground(probe.Out); known && pkg != "" {
+			front = pkg
+			if pkg == t.Package {
+				res.OK, res.State = true, state
+				res.Seconds = time.Since(start).Seconds()
+				return res
 			}
 		}
 		// am can return just before the foreground switches. Fit one early
@@ -489,16 +495,16 @@ func AppPresence(out string) (foreground string, process, ok bool) {
 	return "", false, false
 }
 
-func parseForegroundProbe(out string) (top, home string, topOK, homeOK bool) {
+// An explicit null is a known empty foreground. Missing or malformed output is unknown.
+func launchForeground(out string) (string, bool) {
+	var top string
 	for _, line := range contract.OutputLines(out) {
-		line = strings.TrimSpace(line)
-		if v, ok := strings.CutPrefix(line, "top:"); ok {
-			top, topOK = strings.TrimSpace(v), true
-		} else if v, ok := strings.CutPrefix(line, "home:"); ok {
-			home, homeOK = strings.TrimSpace(v), true
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "top:"); ok {
+			top = strings.TrimSpace(v)
 		}
 	}
-	return top, home, topOK, homeOK
+	pkg, _, known := resumedPackage(top)
+	return pkg, known
 }
 
 func resumedPackage(line string) (pkg string, none, ok bool) {

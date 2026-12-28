@@ -395,8 +395,14 @@ func TestLaunchAppRetriesOnlyInstallationAfterProbeTimeout(t *testing.T) {
 		return shell(ctx, cmd, timeout)
 	}
 	r := Launch(t.Context(), g, AppTarget{Package: pkg})
-	if !r.OK || r.State != AppLaunched || probes != 1 || retries != 1 {
+	if !r.OK || r.State != AppLaunched || probes != 1 || retries != 1 || f.probes != 1 {
 		t.Fatalf("result=%+v probes=%d retries=%d", r, probes, retries)
+	}
+	f.resolve = adb.Result{Out: "No activity found"}
+	f.probes, f.commands = 0, nil
+	r = Launch(t.Context(), g, AppTarget{Package: pkg})
+	if !r.OK || r.State != AppAlreadyRunning || r.Component != "" || f.probes != 1 || amStarts(f) != 0 {
+		t.Fatalf("missing entry after timeout: %+v, commands %q", r, f.commands)
 	}
 }
 
@@ -436,6 +442,34 @@ func TestLaunchAppInFrontNeedsNoLauncherEntry(t *testing.T) {
 	}
 	if amStarts(f) != 0 {
 		t.Errorf("started without an entry: %q", f.commands)
+	}
+}
+
+func TestLaunchAppUnknownForegroundWithoutLauncher(t *testing.T) {
+	const pkg = "com.example.app"
+	for _, tc := range []struct {
+		name, top, code string
+	}{
+		{"other app", topOf("com.other.app/.Main"), errs.AppLaunchFailed},
+		{"still unreadable", "top: unavailable", errs.AppLaunchFailed},
+		{"canceled", topOf(pkg + "/.Hidden"), errs.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f := &fakeApp{t: t, pmPath: adb.Result{Out: installed}, pre: &adb.Result{Out: "top: ?"},
+				resolve: adb.Result{Out: "No activity found"}}
+			f.probe = func(context.Context, int) adb.Result {
+				if tc.code == errs.Canceled {
+					cancel()
+				}
+				return adb.Result{Out: tc.top}
+			}
+			r := Launch(ctx, f.guest(), AppTarget{Package: pkg})
+			if r.OK || r.Code != tc.code || f.probes != 1 || amStarts(f) != 0 {
+				t.Fatalf("%+v commands %q", r, f.commands)
+			}
+		})
 	}
 }
 
