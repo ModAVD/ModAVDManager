@@ -319,7 +319,7 @@ modavd components prune-legacy [--yes]
 
 ```text
 modavd update [status|check|prepare|install|recover]
-              [--source github|mirrorchyan] [--cdk-dpapi BASE64] [--automas-version V]
+              [--source github|mirrorchyan] [--channel stable|beta] [--cdk-dpapi BASE64] [--automas-version V]
               [--package ZIP --sha256 HEX]
 ```
 

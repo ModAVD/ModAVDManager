@@ -10,7 +10,7 @@ import { carryOver } from './carry.js';
 import { fmtBytes, shortBytes, label } from './format.js';
 import { DEFAULT, PRESETS, GRID, byId, ofHex } from './palette.js';
 import { paint, currentColor, chip, onPaint } from './paint.js';
-import { updateNow, updateBusy, checkUpdate, installUpdate, sourceNow, setSource, setKey, setUpdateAddress, addressError } from './update.js';
+import { updateNow, updateBusy, checkUpdate, installUpdate, sourceNow, setSource, channelNow, setChannel, setKey, setUpdateAddress, addressError } from './update.js';
 import { section, line, toggle, radios, choice, question, taskRow, notice, meter, showIn } from './pane-parts.js';
 import { foldRow, link, roaming, rootTask } from './pane-bits.js';
 import { toast, toastError } from './ui.js';
@@ -65,13 +65,17 @@ function updatePart() {
   const keyName = h('span');
   const kept = h('div', { class: 'line' }, h('span', { class: 'line-name' }, keyName), tail, clear);
   const bad = h('p', { class: 'tip is-bad', role: 'alert', hidden: true });
+  const channel = radios(T.upd.channel, Object.entries(T.upd.channels), (value) => { if (updateBusy()) update(); else void setChannel(value); });
+  const channelNote = h('p', { class: 'tip' });
+  const channelBad = h('p', { class: 'tip is-bad', role: 'alert', hidden: true });
   const proxy = updateAddress('proxy', {
     name: T.upd.proxy, placeholder: '127.0.0.1:7890', save: T.upd.proxySave, note: T.upd.proxyNote,
   });
   const mirror = updateAddress('github_mirror', {
     name: T.upd.githubMirror, placeholder: 'https://mirror.example/', save: T.upd.mirrorSave, note: T.upd.mirrorNote,
   });
-  const el = section(T.upd.title, state.el, task.el, go, ask.el, warning, line(T.upd.src, source.el).el, kept, typing, bad, proxy.el, mirror.el);
+  const el = section(T.upd.title, state.el, task.el, go, ask.el, warning, line(T.upd.src, source.el).el, kept, typing, bad,
+    line(T.upd.channel, channel.el).el, channelNote, channelBad, proxy.el, mirror.el);
   let now = {};
   let was = '';
 
@@ -152,6 +156,14 @@ function updatePart() {
       attr(save, 'aria-disabled', busy || !key.value.trim() ? 'true' : null);
       setText(bad, src.error ? text(src.error.message, src.error.advice) : '');
       bad.hidden = !src.error;
+      const chan = channelNow();
+      channel.set(chan.channel);
+      for (const b of channel.el.children) attr(b, 'aria-disabled', busy ? 'true' : null);
+      const note = chan.channel === 'beta' ? T.upd.channelBeta : chan.back && T.upd.channelBack(chan.back);
+      setText(channelNote, note || '');
+      channelNote.hidden = !note;
+      setText(channelBad, chan.error ? text(chan.error.message, chan.error.advice) : '');
+      channelBad.hidden = !chan.error;
       proxy.set();
       mirror.set();
     },

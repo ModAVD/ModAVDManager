@@ -147,9 +147,9 @@ func e33Stage(t *testing.T, u *Updater, n int, payload map[string]string, increm
 		t.Fatal(err)
 	}
 	return u.stage(context.Background(), &release{
-		source: SourceMirrorChyan, tag: tag, version: Version{0, n, 0}, assetName: name,
+		source: SourceMirrorChyan, tag: tag, version: releaseVersion(0, n, 0), assetName: name,
 		url: "https://unused.invalid/cached.zip", size: int64(len(data)), sha256: hashBytes(data),
-		incremental: incremental, base: Version{0, n - 1, 0},
+		incremental: incremental, base: releaseVersion(0, n-1, 0),
 	}, &Status{})
 }
 

@@ -144,11 +144,11 @@ func darwinPackageVersion(dir, buildID string) string {
 	if err != nil {
 		return ""
 	}
-	ma, mi, pa, ok := root.MatchingManifestVersion(v.Obj(), build)
+	version, ok := root.MatchingManifestVersion(v.Obj(), build)
 	if !ok {
 		return ""
 	}
-	return fmt.Sprintf("%d.%d.%d", ma, mi, pa)
+	return version.Display()
 }
 
 // Probe with the same SDK and private port as the report snapshot. No user

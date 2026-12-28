@@ -483,7 +483,8 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 		return nil, errGitHubToken
 	}
 	if api == githubAPI && token == "" && reply != nil && githubQuotaStatus(reply.status) && ctx.Err() == nil {
-		if r := u.publicGitHubRelease(ctx); r != nil {
+		// It knows releases only, so on the preview channel it cannot tell that there is nothing newer.
+		if r := u.publicGitHubRelease(ctx); r != nil && (u.channel() == ChannelStable || u.Offers(r.version)) {
 			return r, nil
 		}
 	}
@@ -526,8 +527,8 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	for i := range list {
 		item := &list[i]
 		v, ok := ParseVersion(item.TagName)
-		// Legacy v37.2.10-masN packages do not name their platform.
-		if !ok || !requiresManifest(item.TagName) || item.Draft || item.Prerelease || best != nil && !version.Less(v) {
+		// Legacy v37.2.10-masN packages do not name their platform. A preview has to be one by its tag and on GitHub.
+		if !ok || !requiresManifest(item.TagName) || item.Draft || item.Prerelease != v.Preview() || !u.onChannel(v) || best != nil && !version.Less(v) {
 			continue
 		}
 		name := "ModAVD-" + v.Display() + "-" + platform + ".zip"
@@ -588,7 +589,7 @@ func (u *Updater) mirrorLatest(ctx context.Context, cdk string, base *Version) (
 	p := root.CurrentPlatform()
 	q.Set("os", p.MirrorOS)
 	q.Set("arch", p.MirrorArch)
-	q.Set("channel", "stable")
+	q.Set("channel", u.channel())
 	if base != nil {
 		q.Set("current_version", base.String())
 	}
@@ -657,7 +658,7 @@ func (u *Updater) mirrorLatest(ctx context.Context, cdk string, base *Version) (
 		return nil, &mirrorError{Msg: "Mirror 酱返回的数据不完整"}
 	}
 	v, ok := ParseVersion(d.VersionName)
-	if !ok {
+	if !ok || !u.onChannel(v) {
 		u.warnAPIReply(apiSourceMirror, reply, "invalid release version")
 		return nil, &mirrorError{Msg: fmt.Sprintf("认不出 Mirror 酱上最新版本的版本号: %q", d.VersionName)}
 	}
@@ -718,7 +719,7 @@ func parseMachineLine(note string, log *logx.Logger) machineInfo {
 	info.minAutoMAS = strings.TrimSpace(info.minAutoMAS)
 	if raw, present := line["min_updater"]; present {
 		s, _ := raw.(string)
-		if _, ok := ParseVersion(s); ok {
+		if _, ok := parseRelease(s); ok {
 			info.minUpdater = strings.TrimSpace(s)
 		} else {
 			log.Warnf("发布说明里的 min_updater 不是有效版本号，已忽略")

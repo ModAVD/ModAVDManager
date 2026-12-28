@@ -101,7 +101,7 @@ func applyHarness(t *testing.T, a *applyFakes) *harness {
 }
 
 func preparedStatus() *update.Status {
-	return &update.Status{Updatable: true, CurrentVersion: "v0.39.0", Checked: true, LatestVersion: "v0.40.0",
+	return &update.Status{Channel: update.ChannelStable, Updatable: true, CurrentVersion: "v0.39.0", Checked: true, LatestVersion: "v0.40.0",
 		LatestSource: "github", UpdateAvailable: true, PreparedVersion: "v0.40.0", Phase: "staged",
 		Message: "0.40.0 已下载并核对好，可以安装", Notices: []string{}}
 }
@@ -324,12 +324,29 @@ func TestCachedUpdateUnknownPackageWithNewManager(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.s.upd.mu.Lock()
-	h.s.upd.checked = &update.Status{Checked: true, Updatable: true, CurrentVersion: "v0.56.1", LatestVersion: "v0.56.1", RequiredUpdater: "v0.54.0"}
+	h.s.upd.checked = &update.Status{Channel: update.ChannelStable, Checked: true, Updatable: true, CurrentVersion: "v0.56.1", LatestVersion: "v0.56.1", RequiredUpdater: "v0.54.0"}
 	h.s.upd.mu.Unlock()
 	var v updateView
 	expect(t, h.do("GET", "/api/update", nil), http.StatusOK, &v)
 	if !v.Updatable || !v.UpdateAvailable || !v.UpdaterUpgradeRequired || !strings.Contains(v.Advice, "releases/tag/v0.54.0") {
 		t.Fatalf("cached check after root identity was lost: %+v", v)
+	}
+}
+
+// What was found on one channel is not shown on the other.
+func TestUpdateViewAfterChannelChange(t *testing.T) {
+	h := applyHarness(t, &applyFakes{})
+	h.s.upd.mu.Lock()
+	h.s.upd.checked = &update.Status{Channel: update.ChannelBeta, Checked: true, Updatable: true, LatestVersion: "v0.62.0-beta.1"}
+	h.s.upd.mu.Unlock()
+	if v := h.s.updateView(); v.Checked || v.LatestVersion != "" || v.UpdateAvailable {
+		t.Fatalf("a preview on the stable channel: %+v", v.Status)
+	}
+	if err := update.SaveChannel(h.s.root, update.ChannelBeta); err != nil {
+		t.Fatal(err)
+	}
+	if v := h.s.updateView(); !v.Checked || v.LatestVersion != "v0.62.0-beta.1" || !v.UpdateAvailable {
+		t.Fatalf("on its own channel: %+v", v.Status)
 	}
 }
 
@@ -343,7 +360,7 @@ func TestUpdateViewEngineRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	const unavailable = "引擎文件不完整，更新源上还没有可以补齐的版本"
-	fresh := &update.Status{Updatable: true, EngineDamaged: true, Checked: true, LatestVersion: "v0.37.0", Message: unavailable}
+	fresh := &update.Status{Channel: update.ChannelStable, Updatable: true, EngineDamaged: true, Checked: true, LatestVersion: "v0.37.0", Message: unavailable}
 	h.s.upd.mu.Lock()
 	h.s.upd.checked = fresh
 	h.s.upd.mu.Unlock()
@@ -455,7 +472,7 @@ func TestUpdateViewRefreshUsesOnlyCurrentCheckAdvice(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fresh := &update.Status{
+	fresh := &update.Status{Channel: update.ChannelStable,
 		Updatable: true, CurrentVersion: "v0.36.0", LatestVersion: "v0.38.0", RequiredUpdater: "v0.37.0",
 		UpdateAvailable: true, UpdaterUpgradeRequired: true, Advice: "One check's advice", Message: "One check's message",
 	}

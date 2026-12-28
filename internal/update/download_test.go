@@ -17,6 +17,7 @@ import (
 	"modavd/internal/buildinfo"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
 
@@ -57,7 +58,7 @@ func (f sourceTransport) RoundTrip(r *http.Request) (*http.Response, error) { re
 func TestMirrorAPIUsesSharedHeadersAndRedaction(t *testing.T) {
 	secret := "a b/+?CDK"
 	calls := 0
-	u := &Updater{httpClient: &http.Client{Transport: sourceTransport(func(r *http.Request) (*http.Response, error) {
+	u := &Updater{Root: &root.Root{Dir: t.TempDir()}, httpClient: &http.Client{Transport: sourceTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.URL.Query().Get("cdk") != secret || r.Header.Get("User-Agent") != "ModAVDManager/"+buildinfo.Version || r.Header.Get("Accept-Encoding") != "identity" {
 			t.Errorf("API headers or CDK not forwarded")

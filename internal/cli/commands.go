@@ -144,6 +144,7 @@ var (
 	optReopenArg       = flagSpec{"reopen-arg", kindStrings, "参数", "管理器用：启动 --reopen 的程序时带的参数，按顺序，可以给多次"}
 	optHandoffID       = flagSpec{"handoff-id", kindString, "ID", "管理器用：本次交接的关联 ID，只和 --reopen 一起用；不给就生成"}
 	optUpdateSource    = flagSpec{"source", kindString, "github|mirrorchyan", "这次用的更新源，盖过「设置」里的，不保存；recover 不用"}
+	optUpdateChannel   = flagSpec{"channel", kindString, "stable|beta", "这次用的更新通道：stable 只有正式版，beta 还有预览版；盖过「设置」里的，不保存；recover 不用"}
 	optCDKDPAPI        = flagSpec{"cdk-dpapi", kindString, "BASE64",
 		"这次用的 Mirror 酱 CDK，不保存：调用方用 Windows DPAPI（CryptProtectData，不带 entropy）加密 UTF-8 的 CDK 后的 base64；" +
 			"空串（或只有空白）表示这次不用 CDK；只在 Windows 上可用，recover 不用"}
@@ -609,9 +610,10 @@ func init() {
 			run:     runVersion, human: humanOf(formatVersion),
 		},
 		{
-			name: "update", args: "[status|check|prepare|install|recover] [--source github|mirrorchyan] [--cdk-dpapi BASE64] [--automas-version V] [--package ZIP --sha256 HEX] [--after-pid PID --reopen 程序 [--reopen-arg 参数]... [--handoff-id ID]]",
+			name: "update", args: "[status|check|prepare|install|recover] [--source github|mirrorchyan] [--channel stable|beta] [--cdk-dpapi BASE64] [--automas-version V] [--package ZIP --sha256 HEX] [--after-pid PID --reopen 程序 [--reopen-arg 参数]... [--handoff-id ID]]",
 			summary: "更新这个根目录的 ModAVD 包（模拟器、组件、脚本和管理器）",
 			details: "按管理器「设置」里选的更新源（GitHub 或 Mirror 酱，Mirror 酱下载要填 CDK）；" +
+				"更新通道按这个根目录的设置：正式版，或者连预览版（X.Y.Z-beta.K）一起；切回正式版不会降级。--channel 只管这一次，由别的程序调用又没给时用正式通道。" +
 				"调用方有自己的设置时用 --source 和 --cdk-dpapi 传这一次的，只盖过「设置」、不保存，status 里的 source、cdk_set 是这次生效的。" +
 				"--cdk-dpapi 是用 Windows DPAPI 加密好的 CDK 的 base64，解不开或格式不对是 invalid_argument，CDK 不进日志和输出。" +
 				"不自动联网，只做给出的那一步：" +
@@ -627,7 +629,7 @@ func init() {
 				`{"stage":"checking|downloading|extracting|verifying|installing","percent":-1 或 0–100,"done_bytes":N,"total_bytes":N}。` +
 				"查不了是退出码 9（update_unavailable），下载没通过核对也是 9（update_rejected），有程序在用是 5。",
 			posNames: []string{"status、check、prepare、install 或 recover"}, maxPos: 1,
-			flags: []flagSpec{optUpdateSource, optCDKDPAPI, optAutoMAS,
+			flags: []flagSpec{optUpdateSource, optUpdateChannel, optCDKDPAPI, optAutoMAS,
 				{name: "package", kind: kindString, arg: "ZIP", help: "macOS 本地完整更新包"},
 				{name: "sha256", kind: kindString, arg: "HEX", help: "本地更新包的独立可信 SHA-256"},
 				optAfterPID, optReopen, optReopenArg, optHandoffID}, final: true,
@@ -2463,10 +2465,13 @@ func runUpdate(c *cmdCtx) (any, error) {
 	return u.Status(), nil
 }
 
-// updateCallerSettings puts --source and --cdk-dpapi into opt: this run's source and CDK, never saved. Checked before
+// updateCallerSettings puts --source, --channel and --cdk-dpapi into opt: this run's settings, never saved. Checked before
 // the root is looked up; no message quotes the --cdk-dpapi value or the CDK.
 func updateCallerSettings(inv *invocation, action string, opt *update.Options) error {
-	hasSource, hasCDK := inv.isSet("source"), inv.isSet("cdk-dpapi")
+	hasSource, hasChannel, hasCDK := inv.isSet("source"), inv.isSet("channel"), inv.isSet("cdk-dpapi")
+	if hasChannel && action == "recover" {
+		return errs.New(errs.Usage, "--channel 不能和 recover 一起用").WithAdvice(findCommand("update").usageAdvice())
+	}
 	if (hasSource || hasCDK) && action == "recover" {
 		return errs.New(errs.Usage, "--source、--cdk-dpapi 不能和 recover 一起用").WithAdvice(findCommand("update").usageAdvice())
 	}
@@ -2476,6 +2481,13 @@ func updateCallerSettings(inv *invocation, action string, opt *update.Options) e
 			return err
 		}
 		opt.Source = s
+	}
+	if hasChannel {
+		s, err := update.CheckChannel(strings.ToLower(strings.TrimSpace(inv.strOpt("channel"))))
+		if err != nil {
+			return err
+		}
+		opt.Channel = s
 	}
 	if hasCDK {
 		cdk, err := update.CallerCDK(inv.strOpt("cdk-dpapi"))
@@ -2558,6 +2570,9 @@ func formatUpdateStatus(w io.Writer, r *update.Status) {
 		src = "Mirror 酱（CDK " + map[bool]string{true: "已填", false: "没填，只能从 GitHub 下载"}[r.CDKSet] + "）"
 	}
 	fmt.Fprintf(w, "更新源：%s\n", src)
+	if r.Channel == update.ChannelBeta {
+		fmt.Fprintln(w, "更新通道：预览版")
+	}
 	if !r.Updatable {
 		fmt.Fprintf(w, "不能更新：%s\n", r.NotUpdatableReason)
 	}

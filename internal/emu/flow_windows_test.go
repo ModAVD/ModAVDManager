@@ -6307,14 +6307,14 @@ func TestE33RootCheckWindowLayouts(t *testing.T) {
 		r := imageChoiceManager(t, true, true, true).Root
 		writeTestFile(t, r.ManifestPath(), "{\"version\":\"1.0.0\",\"build\":99}")
 		before := r.VersionText()
-		maj, min, patch, ok := r.InstalledVersion()
-		if before != "1.0.0" || maj != 1 || min != 0 || patch != 0 || !ok {
-			t.Fatalf("invalid baseline: %q, %d.%d.%d, %t", before, maj, min, patch, ok)
+		version, ok := r.InstalledVersion()
+		if before != "1.0.0" || version.Display() != before || !ok {
+			t.Fatalf("invalid baseline: %q, %v, %t", before, version, ok)
 		}
 		e33LayoutDeclaration(t, r, true)
-		a, b, c, ok := r.InstalledVersion()
-		if r.NextOnlyPackage() || r.VersionText() != before || !ok || a != maj || b != min || c != patch {
-			t.Fatalf("dual package changed version: %q / %d.%d.%d (%t)", r.VersionText(), a, b, c, ok)
+		now, ok := r.InstalledVersion()
+		if r.NextOnlyPackage() || r.VersionText() != before || !ok || now != version {
+			t.Fatalf("dual package changed version: %q / %v (%t)", r.VersionText(), now, ok)
 		}
 	})
 	t.Run("declared but entirely missing standalone window never borrows legacy", func(t *testing.T) {
@@ -6343,6 +6343,9 @@ func TestNextOnlyInstalledVersion(t *testing.T) {
 		want                                     string
 	}{
 		{"older verified engine", "1.0.0", "0.50.1", "0123456789ABCDEF", "", "1.0.0"},
+		{"preview with the engine of its release", "0.50.1-beta.2", "0.50.1", "0123456789abcdef", "", "0.50.1-beta.2"},
+		{"preview with a later engine", "0.50.0-beta.2", "0.50.1", "0123456789abcdef", "", ""},
+		{"engine called a preview", "0.50.1", "0.50.1-beta.2", "0123456789abcdef", "", ""},
 		{"changed launcher", "1.0.0", "0.50.1", "0123456789abcdef", "changed", ""},
 		{"declared but missing engine check", "1.0.0", "0.50.1", "0123456789abcdef", "missing", ""},
 		{"nonmatching base", "1.0.0", "0.50.1", "fdeeddccbb009988", "", ""},
@@ -6384,8 +6387,8 @@ func TestNextOnlyInstalledVersion(t *testing.T) {
 			if got := r.VersionText(); got != tc.want {
 				t.Errorf("VersionText = %q, want %q", got, tc.want)
 			}
-			if maj, min, patch, ok := r.InstalledVersion(); ok != (tc.want != "") || ok && (maj != 1 || min != 0 || patch != 0) {
-				t.Errorf("InstalledVersion = %d.%d.%d, %t, want %q", maj, min, patch, ok, tc.want)
+			if v, ok := r.InstalledVersion(); ok != (tc.want != "") || ok && v.Display() != tc.want {
+				t.Errorf("InstalledVersion = %v, %t, want %q", v, ok, tc.want)
 			}
 		})
 	}

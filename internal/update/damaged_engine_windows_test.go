@@ -23,10 +23,10 @@ func nextOnlyRoot(t *testing.T, n int) *Updater {
 	u := e33Updater(t)
 	nextInstance(t, u.Root, 6)
 	files := e33Files(t, n, false, true)
-	if err := e33Stage(t, u, n, e33Payload(t, n, files, false, true, false), false, Version{0, n, 0}.String()); err != nil {
+	if err := e33Stage(t, u, n, e33Payload(t, n, files, false, true, false), false, releaseVersion(0, n, 0).String()); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := u.InstallHandoff(t.Context()); err != nil || st.CurrentVersion != (Version{0, n, 0}).String() {
+	if st, err := u.InstallHandoff(t.Context()); err != nil || st.CurrentVersion != releaseVersion(0, n, 0).String() {
 		t.Fatalf("install 0.%d.0: %+v %v", n, st, err)
 	}
 	return u
@@ -58,7 +58,7 @@ func TestUpdateRepairsDamagedEngine(t *testing.T) {
 		{"sdk emulator gone", func(l layout) error { return os.RemoveAll(l.emulator()) }},
 	} {
 		for _, latest := range []int{37, 38} {
-			t.Run(damage.name+" "+Version{0, latest, 0}.String(), func(t *testing.T) {
+			t.Run(damage.name+" "+releaseVersion(0, latest, 0).String(), func(t *testing.T) {
 				r := nextOnlyRoot(t, 37).Root
 				u := repairSource(t, latest).updater(r)
 				if err := damage.do(u.l); err != nil {
@@ -75,7 +75,7 @@ func TestUpdateRepairsDamagedEngine(t *testing.T) {
 					t.Errorf("message %q", st.Message)
 				}
 				st, err = u.Install(t.Context())
-				if want := (Version{0, latest, 0}).String(); err != nil || !st.Updated || st.CurrentVersion != want {
+				if want := releaseVersion(0, latest, 0).String(); err != nil || !st.Updated || st.CurrentVersion != want {
 					t.Fatalf("install: %+v %v", st, err)
 				}
 				if !r.EmulatorPresentFor(root.NextEngineName) || read(t, r, nextLauncherRel) != "fixture next launcher" {
@@ -158,7 +158,7 @@ func damagedWithStage(t *testing.T, installed, staged int) *root.Root {
 	t.Helper()
 	u := nextOnlyRoot(t, installed)
 	payload := e33Payload(t, staged, e33Files(t, staged, false, true), false, true, false)
-	if err := e33Stage(t, u, staged, payload, false, Version{0, staged, 0}.String()); err != nil {
+	if err := e33Stage(t, u, staged, payload, false, releaseVersion(0, staged, 0).String()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(u.l.at(nextLauncherRel)); err != nil {
@@ -186,7 +186,7 @@ func TestDamagedEngineOldStage(t *testing.T) {
 				if errs.CodeOf(err) != errs.UpdateUnavailable || st.Updated || st.PreparedVersion != "" {
 					t.Fatalf("%+v %v", st, err)
 				}
-				if v, ok := damagedVersion(r); !ok || v != (Version{0, 38, 0}) {
+				if v, ok := damagedVersion(r); !ok || v != releaseVersion(0, 38, 0) {
 					t.Fatalf("the installed package changed: %v %v", v, ok)
 				}
 			})
@@ -199,7 +199,7 @@ func TestDamagedEngineUsesStage(t *testing.T) {
 	withSettings(t, SourceGitHub, "")
 	for _, staged := range []int{37, 38} {
 		r := damagedWithStage(t, 37, staged)
-		want := Version{0, staged, 0}.String()
+		want := releaseVersion(0, staged, 0).String()
 		f := repairSource(t, staged)
 		u := f.updater(r)
 		f.srv.Close()
@@ -227,7 +227,7 @@ func TestDamagedEngineMirrorBehind(t *testing.T) {
 				return 0, data
 			}
 			u := f.updater(r)
-			if old, err := u.mirrorLatest(t.Context(), cdk, nil); err != nil || old.version != (Version{0, 37, 0}) {
+			if old, err := u.mirrorLatest(t.Context(), cdk, nil); err != nil || old.version != releaseVersion(0, 37, 0) {
 				t.Fatalf("the mirror must answer with the older version: %+v %v", old, err)
 			}
 			if err := os.Remove(u.l.at(nextLauncherRel)); err != nil {

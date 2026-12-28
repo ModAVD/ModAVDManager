@@ -104,6 +104,7 @@ func newRetryUpdater(t *testing.T, transport http.RoundTripper) (*Updater, *retr
 	isolateRetrySettings(t)
 	capture := &retryLogCapture{}
 	u := &Updater{
+		Root:       &root.Root{Dir: t.TempDir()},
 		httpClient: &http.Client{Transport: transport},
 		Log:        logx.New(capture.sink),
 		githubAPI:  "https://api.github.invalid/" + retryEndpointCanary,

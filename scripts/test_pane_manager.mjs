@@ -829,7 +829,7 @@ test('设置 asks for an update once when it is opened, and has these groups', a
   server.answer['POST /api/update/check'] = () => new Promise((done) => { answer = done; });
   openManagerSettings();
   await settle();
-  assert.deepEqual([boxes(), all('.radios button').map(isOff)], [[['idle', '正在检查更新', '当前版本 0.57.0']], [true, true]]);
+  assert.deepEqual([boxes(), all('.radios button').map(isOff)], [[['idle', '正在检查更新', '当前版本 0.57.0']], [true, true, true, true]]);
   answer({ ...S.update, checked: true });
   await settle();
   assert.deepEqual([boxes(), acts()], [[['ok', '已是最新版本', '0.57.0']], ['检查更新']]);
@@ -998,6 +998,27 @@ test('the update source; a CDK or token is sent, never shown: only its end, unti
   server.refuse = {};
   await click(all('.radios button')[0]);
   assert.equal(one('.tip.is-bad'), null);
+});
+
+test('the update channel: previews come with a warning, and going back says that nothing is downgraded', async () => {
+  server.answer['POST /api/update/settings'] = (body) => ({ ...S.update, channel: body.channel });
+  await openSettings();
+  const channel = () => all('.radios button').slice(2);
+  const sent = () => posts().filter(([path]) => path === '/api/update/settings').map(([, body]) => body);
+  const checks = () => posts().filter(([path]) => path === '/api/update/check').length;
+  assert.deepEqual(channel().map((b) => b.textContent), ['正式版', '预览版']);
+  assert.equal(host.textContent.includes('预览版会早于正式版发布'), false);
+  await click(channel()[1]);
+  assert.deepEqual([sent(), checks()], [[{ channel: 'beta' }], 2], 'the channel is asked at once');
+  assert.equal(host.textContent.includes('预览版会早于正式版发布'), true);
+  update.onUpdate({ ...S.update, current_version: 'v0.58.0-beta.2' });
+  await click(channel()[0]);
+  assert.deepEqual(sent().at(-1), { channel: 'stable' });
+  assert.equal(host.textContent.includes('当前仍为预览版 0.58.0-beta.2'), true);
+  server.refuse['POST /api/update/settings'] = { status: 503, message: '实例清单正在使用', advice: '请稍后再试' };
+  await click(channel()[1]);
+  assert.equal(text('.tip.is-bad'), '实例清单正在使用\n请稍后再试');
+  server.refuse = {};
 });
 
 const proxyField = () => one('input[aria-label="更新代理"]');

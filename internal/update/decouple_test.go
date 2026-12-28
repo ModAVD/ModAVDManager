@@ -54,26 +54,26 @@ func TestVerifyPackageVersionNotTiedToBuild(t *testing.T) {
 		wantErr string
 		pkgID   string // the package's Pkg.BuildId; "" = mas-40
 	}{
-		{"new version, emulator mas-40", "v0.41.0", 40, Version{0, 41, 0}, "v0.41.0", "", ""},
-		{"version far from the build", "v0.57.3", 40, Version{0, 57, 3}, "v0.57.3", "", ""},
-		{"manifest names another build", "v0.41.0", 39, Version{0, 41, 0}, "v0.41.0", "包里模拟器的构建号（40）和要装的 0.41.0（构建号 39）不一致", ""},
-		{"legacy manifest without build", "v0.40.0", nil, Version{0, 40, 0}, "v0.40.0", "", ""},
-		{"legacy manifest without build, other version", "v0.41.0", nil, Version{0, 41, 0}, "v0.41.0", "包里模拟器的构建号（40）", ""},
-		{"build not positive", "v0.41.0", 0, Version{0, 41, 0}, "v0.41.0", "构建号（0）不对", ""},
-		{"version differs from the target", "v0.41.0", 40, Version{0, 42, 0}, "v0.42.0", "清单的版本", ""},
+		{"new version, emulator mas-40", "v0.41.0", 40, releaseVersion(0, 41, 0), "v0.41.0", "", ""},
+		{"version far from the build", "v0.57.3", 40, releaseVersion(0, 57, 3), "v0.57.3", "", ""},
+		{"manifest names another build", "v0.41.0", 39, releaseVersion(0, 41, 0), "v0.41.0", "包里模拟器的构建号（40）和要装的 0.41.0（构建号 39）不一致", ""},
+		{"legacy manifest without build", "v0.40.0", nil, releaseVersion(0, 40, 0), "v0.40.0", "", ""},
+		{"legacy manifest without build, other version", "v0.41.0", nil, releaseVersion(0, 41, 0), "v0.41.0", "包里模拟器的构建号（40）", ""},
+		{"build not positive", "v0.41.0", 0, releaseVersion(0, 41, 0), "v0.41.0", "构建号（0）不对", ""},
+		{"version differs from the target", "v0.41.0", 40, releaseVersion(0, 42, 0), "v0.42.0", "清单的版本", ""},
 		// From 0.42 the build ID is the version: "build" is that string and Pkg.BuildId the same version.
-		{"version build", "v0.42.0", "0.42.0", Version{0, 42, 0}, "v0.42.0", "", "0.42.0"},
-		{"version build, patch release", "v0.42.3", "0.42.0", Version{0, 42, 3}, "v0.42.3", "", "0.42.0"},
-		{"version build, v prefix", "v0.42.0", "v0.42.0", Version{0, 42, 0}, "v0.42.0", "", "v0.42.0"},
-		{"version build mismatch", "v0.43.0", "0.43.0", Version{0, 43, 0}, "v0.43.0", "包里模拟器的构建号（0.42.0）和要装的 0.43.0（构建号 0.43.0）不一致", "0.42.0"},
-		{"version manifest, legacy emulator", "v0.41.0", "0.41.0", Version{0, 41, 0}, "v0.41.0", "包里模拟器的构建号（40）", ""},
-		{"version manifest, legacy emulator same number", "v0.41.0", "0.41.0", Version{0, 41, 0}, "v0.41.0", "包里模拟器的构建号（41）", "mas-41"},
-		{"legacy manifest, version emulator", "v0.42.0", 42, Version{0, 42, 0}, "v0.42.0", "包里模拟器的构建号（0.42.0）", "0.42.0"},
-		{"no build, version emulator", "v0.42.0", nil, Version{0, 42, 0}, "v0.42.0", "包里模拟器的构建号（0.42.0）", "0.42.0"},
-		{"build string not a version", "v0.42.0", "42", Version{0, 42, 0}, "v0.42.0", "构建号（42）不对", "0.42.0"},
-		{"build pre-release", "v0.42.0", "0.42.0-rc1", Version{0, 42, 0}, "v0.42.0", "构建号（0.42.0-rc1）不对", "0.42.0"},
-		{"build mas string", "v0.42.0", "mas-42", Version{0, 42, 0}, "v0.42.0", "构建号（mas-42）不对", "mas-42"},
-		{"emulator pre-release", "v0.42.0", "0.42.0", Version{0, 42, 0}, "v0.42.0", "包里模拟器的构建号（读不到）", "0.42.0-rc1"},
+		{"version build", "v0.42.0", "0.42.0", releaseVersion(0, 42, 0), "v0.42.0", "", "0.42.0"},
+		{"version build, patch release", "v0.42.3", "0.42.0", releaseVersion(0, 42, 3), "v0.42.3", "", "0.42.0"},
+		{"version build, v prefix", "v0.42.0", "v0.42.0", releaseVersion(0, 42, 0), "v0.42.0", "", "v0.42.0"},
+		{"version build mismatch", "v0.43.0", "0.43.0", releaseVersion(0, 43, 0), "v0.43.0", "包里模拟器的构建号（0.42.0）和要装的 0.43.0（构建号 0.43.0）不一致", "0.42.0"},
+		{"version manifest, legacy emulator", "v0.41.0", "0.41.0", releaseVersion(0, 41, 0), "v0.41.0", "包里模拟器的构建号（40）", ""},
+		{"version manifest, legacy emulator same number", "v0.41.0", "0.41.0", releaseVersion(0, 41, 0), "v0.41.0", "包里模拟器的构建号（41）", "mas-41"},
+		{"legacy manifest, version emulator", "v0.42.0", 42, releaseVersion(0, 42, 0), "v0.42.0", "包里模拟器的构建号（0.42.0）", "0.42.0"},
+		{"no build, version emulator", "v0.42.0", nil, releaseVersion(0, 42, 0), "v0.42.0", "包里模拟器的构建号（0.42.0）", "0.42.0"},
+		{"build string not a version", "v0.42.0", "42", releaseVersion(0, 42, 0), "v0.42.0", "构建号（42）不对", "0.42.0"},
+		{"build pre-release", "v0.42.0", "0.42.0-rc1", releaseVersion(0, 42, 0), "v0.42.0", "构建号（0.42.0-rc1）不对", "0.42.0"},
+		{"build mas string", "v0.42.0", "mas-42", releaseVersion(0, 42, 0), "v0.42.0", "构建号（mas-42）不对", "mas-42"},
+		{"emulator pre-release", "v0.42.0", "0.42.0", releaseVersion(0, 42, 0), "v0.42.0", "包里模拟器的构建号（读不到）", "0.42.0-rc1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := put(t, tc.version, tc.build, false, tc.pkgID)
@@ -90,10 +90,10 @@ func TestVerifyPackageVersionNotTiedToBuild(t *testing.T) {
 	}
 	t.Run("legacy package without manifest", func(t *testing.T) {
 		l := put(t, "", nil, true, "")
-		if _, err := l.verifyPackage(Version{0, 40, 0}, "v37.2.10-mas40"); err != nil {
+		if _, err := l.verifyPackage(releaseVersion(0, 40, 0), "v37.2.10-mas40"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := l.verifyPackage(Version{0, 41, 0}, "v37.2.10-mas41"); err == nil {
+		if _, err := l.verifyPackage(releaseVersion(0, 41, 0), "v37.2.10-mas41"); err == nil {
 			t.Fatal("mas-40 emulator accepted as mas-41")
 		}
 	})

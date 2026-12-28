@@ -1,4 +1,7 @@
 {
+  "更新通道只能是 %s 或 %s，收到「%s」": "The update channel must be %s or %s, got \"%s\"",
+  "装着预览版 %v，有更新的正式版时再更新": "The preview %v is installed. It is updated once a newer release is out",
+  "准备好的是预览版，这个根目录现在只用正式版": "The prepared version is a preview, and this root folder now follows releases only",
   "无法检查更新所需的程序文件，本次未更改安装": "The required program files could not be inspected. This operation did not change the installation.",
   "无法确认模拟器安装位置，本次未更改安装": "The emulator installation location could not be verified. This operation did not change the installation.",
   "管理器程序仍在使用，本次未更改安装": "The manager program is in use. This operation did not change the installation.",

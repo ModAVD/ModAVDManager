@@ -1096,7 +1096,7 @@ async function runCreates(jobs, body) {
 const runningJobOf = (i) => db.jobs.find((j) => j.index === i && j.state === 'running');
 
 const updateView = {
-  source: 'github', cdk_set: false, github_token_set: false, current_version: 'v0.45.0',
+  source: 'github', channel: 'stable', cdk_set: false, github_token_set: false, current_version: 'v0.45.0',
   latest_version: '', updatable: true, can_install: true, checking: false,
 };
 
@@ -1162,7 +1162,7 @@ async function handle(url, init) {
     await sleep(400);
     const mode = db.update;
     if (mode === 'bad') { Object.assign(updateView, { error: { code: 'update_unavailable', message: '连不上更新源（mock）', advice: '检查网络' } }); return json(updateView); }
-    Object.assign(updateView, { checked: true, error: null, latest_version: mode === 'new' ? updateView.current_version : 'v0.46.0', update_available: mode !== 'new', latest_size: 338 * 2 ** 20,
+    Object.assign(updateView, { checked: true, error: null, latest_version: mode === 'new' ? updateView.current_version : updateView.channel === 'beta' ? 'v0.47.0-beta.1' : 'v0.46.0', update_available: mode !== 'new', latest_size: 338 * 2 ** 20,
       ...(mode === 'min' && { updater_upgrade_required: true, required_updater: 'v0.45.0', advice: '请从 ModAVD 发布页下载 0.45.0 版整包 ZIP（mock）。' }),
       ...(mode === 'fail' && { last_update_failure: { code: 'update_rejected', message: '下载的文件大小不对（mock）', advice: '重试' } }) });
     return json(updateView);
@@ -1173,6 +1173,7 @@ async function handle(url, init) {
     if ('cdk' in body) Object.assign(updateView, { cdk_set: !!body.cdk, cdk_tail: body.cdk.length < 12 ? '' : body.cdk.slice(-4) });
     if ('github_token' in body) Object.assign(updateView, { github_token_set: !!body.github_token, github_token_tail: body.github_token.length < 12 ? '' : body.github_token.slice(-4) });
     if ('source' in body) updateView.source = body.source;
+    if ('channel' in body) updateView.channel = body.channel;
     return json(updateView);
   }
   if (p === '/api/update/apply' && method === 'POST') {

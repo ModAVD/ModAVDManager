@@ -1,4 +1,9 @@
 {
+  "更新通道": "Update channel",
+  "正式版": "Release",
+  "预览版": "Preview",
+  "预览版会早于正式版发布，可能尚未完成全部测试，请先备份重要数据。换回正式版不会降级，会在更新的正式版发布后再更新。": "Previews come out before the release and may not be fully tested yet. Back up important data first. Switching back to Release does not downgrade: the next update is a newer release.",
+  "当前仍为预览版 {version}，会在更新的正式版发布后再更新": "Preview {version} is still installed. The next update is a newer release",
   "方案文件超过 8 MB": "The scheme file is larger than 8 MB",
   "方案文件不能超过 8 MB": "The profile file must not exceed 8 MB",
   "无法使用显卡加速，游戏可能卡顿。请更新显卡驱动，然后重启此实例。": "Graphics acceleration is not available, so games may stutter. Update the graphics driver, then restart this instance.",

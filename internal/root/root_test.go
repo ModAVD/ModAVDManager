@@ -1098,14 +1098,14 @@ func TestEmulatorBuildAndVersionText(t *testing.T) {
 	if got := r.VersionText(); got != "" {
 		t.Fatalf("no build: %q", got)
 	}
-	for text, want := range map[string][3]int{"v0.32.1": {0, 32, 1}, "0.33.0": {0, 33, 0}, "v37.2.10-mas32": {0, 32, 0}} {
-		a, b, c, ok := ParseVersion(text)
-		if !ok || [3]int{a, b, c} != want {
+	for text, want := range map[string]PackageVersion{"v0.32.1": {0, 32, 1, 0}, "0.33.0": {0, 33, 0, 0}, "v37.2.10-mas32": {0, 32, 0, 0},
+		"v0.62.0-beta.10": {0, 62, 0, 10}} {
+		if v, ok := ParseVersion(text); !ok || v != want {
 			t.Errorf("ParseVersion(%s)", text)
 		}
 	}
 	for _, bad := range []string{"", "v0.32", "x0.32.1", "v0.32.1-rc1", "37.2.10-mas", "v0.32.1.0"} {
-		if _, _, _, ok := ParseVersion(bad); ok {
+		if _, ok := ParseVersion(bad); ok {
 			t.Errorf("ParseVersion(%q) ok", bad)
 		}
 	}

@@ -36,6 +36,9 @@ modavd update recover   # 补完或回退上次中断的更新（其他步骤开
 ### 更新源与凭据
 
 - **查新版本**：不论选哪个更新源，都同时问 Mirror 酱（不带 CDK）和 GitHub，以 Mirror 酱为准；它查询失败或没有本平台的整包时，用 GitHub 的结果。GitHub 上的版本更高时，另外在 `github_newer` 和 `notices` 里说明。`--source github` 只查 GitHub。下载仍按所选的更新源。
+- **更新通道**：默认只收正式版。在「设置」→「更新」→「更新通道」选「预览版」后，还会收到 `X.Y.Z-beta.K`，取正式版和预览版中较新的一个。预览版会早于正式版发布，可能尚未完成全部测试。通道按根目录保存在 `mas-avd.json`，不影响其他根目录。
+  - 同号的正式版比它的预览版新，正式版发布后可以直接更新过去。换回正式版不会降级：当前预览版会保留，直到有更新的正式版；已经下载好的预览版不再安装。
+  - 预览版目前只有 Windows 整包。不支持预览版的旧管理器收不到预览版，要先更新到支持的正式版。
 - **GitHub**：公开更新无需生成或填写 GitHub token。管理器从 `ModAVD/ModAVD` 最近 30 个正式版本中选择含本平台整包的最高版本。匿名查询返回 HTTP 403 或 429 时，管理器会尝试读取 GitHub 标为 Latest 的版本及其官方清单和公告。只有本平台整包的大小、摘要和升级条件齐全才继续。
   - 官方链接优先通过 HTTP Range 按文件增量下载。若服务器不支持 Range、变动超过 40% 或 3000 个文件、或校验失败，则自动回退整包下载。启用镜像且有可用的官方摘要时，切换下载方式不另行提示。
 - **Mirror 酱（MirrorChyan）**：需要 CDK。Windows 在本机清单可用时请求增量包，macOS 只请求整包。获取下载地址失败时会回退到 GitHub，并在 `notices` 中说明。
@@ -43,7 +46,7 @@ modavd update recover   # 补完或回退上次中断的更新（其他步骤开
   - **Windows**：CDK 与 GitHub Token 使用 Windows DPAPI 加密存于 `%LOCALAPPDATA%\ModAVD\update-settings.json`。
   - **macOS**：使用 AES-GCM 加密存于 `~/Library/Application Support/ModAVD/update-settings.json`，包装密钥存于当前用户的 Keychain。钥匙串锁定或未授权时，无法保存新凭据，原文件保持不变。
   - 只切换更新源时，即使暂时无法解密，已保存的 CDK 和 GitHub token 也会保留。若设置文件无法读取、格式有误或含有当前版本不认识的字段，管理器会保留原文件并提示保存失败。
-- **调用方单次覆盖**：`status`、`check`、`prepare`、`install` 支持 `--source github|mirrorchyan` 和 `--cdk-dpapi <base64>`（仅覆盖本次，不保存、不写入日志或返回；传空串 `""` 表示本次禁用 CDK）；`--automas-version <V>` 可校验新版最低要求的 AUTO-MAS 版本。
+- **调用方单次覆盖**：`status`、`check`、`prepare`、`install` 支持 `--source github|mirrorchyan`、`--channel stable|beta` 和 `--cdk-dpapi <base64>`（仅覆盖本次，不保存、不写入日志或返回；传空串 `""` 表示本次禁用 CDK）；`--automas-version <V>` 可校验新版最低要求的 AUTO-MAS 版本；由别的程序这样调用、又没有给 `--channel` 时，使用正式通道。
 
 ### 更新代理
 

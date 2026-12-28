@@ -57,12 +57,12 @@ func TestMinUpdaterBlocked(t *testing.T) {
 		want   Version
 		blocks bool
 	}{
-		{"older", Version{0, 52, 0}, "v0.53.0", Version{0, 53, 0}, true},
-		{"equal", Version{0, 53, 0}, "v0.53.0", Version{}, false},
-		{"newer", Version{0, 54, 0}, "v0.53.0", Version{}, false},
-		{"newer patch", Version{0, 53, 1}, "v0.53.0", Version{}, false},
-		{"no minimum", Version{0, 52, 0}, "", Version{}, false},
-		{"malformed minimum", Version{0, 52, 0}, "0.53", Version{}, false},
+		{"older", releaseVersion(0, 52, 0), "v0.53.0", releaseVersion(0, 53, 0), true},
+		{"equal", releaseVersion(0, 53, 0), "v0.53.0", Version{}, false},
+		{"newer", releaseVersion(0, 54, 0), "v0.53.0", Version{}, false},
+		{"newer patch", releaseVersion(0, 53, 1), "v0.53.0", Version{}, false},
+		{"no minimum", releaseVersion(0, 52, 0), "", Version{}, false},
+		{"malformed minimum", releaseVersion(0, 52, 0), "0.53", Version{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, blocked := minUpdaterBlocked(tc.local, true, tc.min)
@@ -90,7 +90,7 @@ func TestMalformedMinUpdaterWarns(t *testing.T) {
 
 func TestMirrorMachineLine(t *testing.T) {
 	const body = `{"code":0,"data":{"version_name":"v0.54.0","release_note":"<!-- modavd: {\"min_automas\":\"5.8.0\",\"min_updater\":\"0.53.0\",\"next_only\":true} -->\r\nNotes"}}`
-	u := &Updater{httpClient: &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
+	u := &Updater{Root: &root.Root{Dir: t.TempDir()}, httpClient: &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Request: req, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}}
 	r, err := u.mirrorLatest(context.Background(), "", nil)
@@ -198,10 +198,10 @@ func TestRecheckMinUpdater(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := New(r, nil, Options{})
-	if v, ok := LocalVersion(r); !ok || v != (Version{0, 36, 0}) {
+	if v, ok := LocalVersion(r); !ok || v != releaseVersion(0, 36, 0) {
 		t.Fatalf("local version %v %v", v, ok)
 	}
-	staged := Version{0, 37, 0}
+	staged := releaseVersion(0, 37, 0)
 	fresh := func(latest, min string) *Status {
 		return &Status{Checked: true, LatestVersion: latest, RequiredUpdater: min}
 	}
@@ -220,7 +220,7 @@ func TestRecheckMinUpdater(t *testing.T) {
 		{"fresh note is about another version", nil, fresh("v0.38.0", "v0.38.0"), false},
 		{"saved note asks for more", &release{version: staged, minUpdater: "v0.37.0"}, &Status{}, true},
 		{"saved note is satisfied", &release{version: staged, minUpdater: "v0.36.0"}, &Status{}, false},
-		{"saved note is about another version", &release{version: Version{0, 38, 0}, minUpdater: "v0.38.0"}, &Status{}, false},
+		{"saved note is about another version", &release{version: releaseVersion(0, 38, 0), minUpdater: "v0.38.0"}, &Status{}, false},
 		{"fresh note wins over a saved one", &release{version: staged, minUpdater: "v0.37.0"}, fresh("v0.37.0", ""), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

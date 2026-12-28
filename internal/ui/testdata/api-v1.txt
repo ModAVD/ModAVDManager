@@ -671,6 +671,7 @@ UpdateView.advice? string
 UpdateView.can_install bool
 UpdateView.cdk_set bool
 UpdateView.cdk_tail string
+UpdateView.channel string
 UpdateView.check_error string
 UpdateView.checked bool
 UpdateView.checked_at string

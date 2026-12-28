@@ -77,8 +77,8 @@ func TestRetainClassicThroughWholePackageUpdates(t *testing.T) {
 		}
 	}
 	for _, n := range []int{37, 38} {
-		current := Version{0, n, 0}
-		previous := Version{0, n - 1, 0}
+		current := releaseVersion(0, n, 0)
+		previous := releaseVersion(0, n-1, 0)
 		if err := nextRetentionStage(t, u, n, func(files map[string]string) {
 			files[sharedDLL] = "new shared"
 			files[abseil] = "new abseil"
