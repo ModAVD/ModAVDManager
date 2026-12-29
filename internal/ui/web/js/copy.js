@@ -266,6 +266,8 @@ export const T = {
     diagOff: t('已关闭诊断模式'),
     diagBad: t('无法读取要清理的日志，请稍后重试'),
     sys: t('系统'),
+    gfx: t('图形后端'),
+    gfxNote: t('选择 OpenGL 后会加载 KernelSU，安卓的 adb shell 将获得 root 权限'),
     auto: t('自动'),
     forceOff: t('开机后才能使用'),
     forceAsk: t('强制关机会立即结束实例，可能丢失最近几秒的数据。请仅在实例无响应时使用。'),

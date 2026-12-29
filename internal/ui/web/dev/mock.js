@@ -60,10 +60,10 @@ const HOSTS = {
   windows: { flags: every(true, 'game_import_supported', 'homepage_supported', 'arrange_windows_supported', 'keymap_supported'),
     capabilities: every(true, ...HOST_CAPS), caps: every(true, ...LATER_CAPS) },
   linux: { flags: { homepage_supported: true, manual_sdk_advice: '请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator、platform-tools 和 Android 17 Google Play x86_64 镜像（mock）' },
-    capabilities: { ...every(false, ...HOST_CAPS), reports: true, open_folders: true }, caps: { ...every(true, ...LATER_CAPS), app_root: false, ...STOCK_CAPS },
+    capabilities: { ...every(false, ...HOST_CAPS), reports: true, open_folders: true }, caps: { ...every(true, ...LATER_CAPS), app_root: false, graphics_backends: ['vulkan', 'opengl'], ...STOCK_CAPS },
     accel: ['KVM', '请确认已启用 KVM 且当前用户可以读写 /dev/kvm，再运行 emulator -accel-check'] },
   macos: { flags: { homepage_supported: true },
-    capabilities: { ...every(true, ...HOST_CAPS), windows_features: false, frame_generation: false }, caps: { ...every(false, ...LATER_CAPS), window_show: true, window_detach: true, ...STOCK_CAPS },
+    capabilities: { ...every(true, ...HOST_CAPS), windows_features: false, frame_generation: false }, caps: { ...every(false, ...LATER_CAPS), window_show: true, window_detach: true, render_modes: ['hardware'], ...STOCK_CAPS },
     accel: ['Hypervisor.framework', '请在 Apple Silicon Mac 本机运行 macos-arm64 版 ModAVD（mock）'] },
 };
 let host = HOSTS.windows;
@@ -95,7 +95,7 @@ function rootInfo() {
 const NEXT_CAPS = { known: true, clone: true, boot: true, resume: true, bridge: true, play_store: false, kernelsu: false, guest_lib_patches: false,
   app_proxy: true, proxy_next_boot: true, app_keepalive: true, smart_memory_optimization: true, diagnostics: true, gles32: false,
   disk: { info: true, compact: true, trim: true, download_disk: true, grow: true }, data_encryption_option: true, keymap: true, keymap_manage: true,
-  min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [2, 4, 6], fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500],
+  min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [1, 2, 4, 6], render_modes: ['hardware', 'software'], fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500],
   min_fps: 15, max_fps: 500, default_fps: 60, min_memory_mb: 1024, max_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144], default_memory_mb: 6144 };
 const DEVICES = [{ id: 'xiaomi-18', name: 'Xiaomi 18', manufacturer: 'Xiaomi', brand: 'Xiaomi', model: 'M261DB' },
   { id: 'galaxy-a08', name: 'Samsung Galaxy A08', manufacturer: 'samsung', brand: 'samsung', model: 'SM-A085F' }, { id: 'pixel-8', name: 'Google Pixel 8', manufacturer: 'Google', brand: 'google', model: 'Pixel 8' },
@@ -109,6 +109,7 @@ function makeNext(inst) {
   inst._.proxy = null;
   for (const key of ['frame_generation', 'frame_multiplier', 'super_resolution']) delete inst.config[key];
   if (host === HOSTS.macos) delete inst.config.next_translator;
+  if (host === HOSTS.linux) inst.config.graphics_backend = 'vulkan';
 }
 
 const GPU = 'Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 3060/PCIe/SSE2), OpenGL ES 3.0 (4.5.0 NVIDIA 566.36)';
@@ -1430,7 +1431,7 @@ async function handle(url, init) {
         Object.assign(inst.config, { orientation: body.orientation, width: w, height: inst.config.resolution });
         applied.orientation = body.orientation;
       }
-      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'frame_generation', 'frame_multiplier', 'super_resolution', 'next_translator', 'device_profile']) {
+      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'frame_generation', 'frame_multiplier', 'super_resolution', 'next_translator', 'graphics_backend', 'device_profile']) {
         if (body[k] != null) { inst.config[k] = k === 'fps' && inst.engine !== 'next' ? snapFPS(body[k]) : body[k]; applied[k] = inst.config[k]; }
       }
       if (body.sound != null) {
@@ -1467,7 +1468,7 @@ async function handle(url, init) {
       return json({ index: i, name: inst.name, path: inst.path });
     }
   }
-  if (act === 'device-options') return json({ profile_available: host.caps.device_profile, device_profiles: DEVICES });
+  if (act === 'device-options') return json({ profile_available: host.caps.device_profile, device_profiles: DEVICES, ...(host === HOSTS.linux && { opengl_available: true }) });
   if (act === 'disk') return json({ index: i, overlay: inst.path + '\\userdata-qemu.img.qcow2', logical_bytes: 256 * 2 ** 30, on_disk_bytes: 22 * 2 ** 30, sparse: true, backing: { logical_bytes: 256 * 2 ** 30, on_disk_bytes: 2 ** 30, sparse: true } });
   if (act === 'app-root' && method === 'GET') return json({ ...inst.next_app_root, manager_installed: inst.status === 'online' ? inst.next_app_root.enabled : null });
   if (['app-root', 'bridge-restore', 'ksu-install', 'ksu-uninstall', 'ksu-modules/install', 'ksu-modules/remove'].includes(act)) {

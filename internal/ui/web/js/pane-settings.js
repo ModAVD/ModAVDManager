@@ -128,9 +128,14 @@ export const settings = {
     const more = entries('entries', ctx.go);
     const system = entries('entries', ctx.go);
     const translator = choice(T.page.translator, edit('next_translator'));
+    const backend = choice(T.set.gfx, edit('graphics_backend'));
+    let openGL = false; // whether KernelSU is there for it
+    // what can be chosen now, and what is
+    const backends = (inst) => (engineCapsOf(inst)?.graphics_backends || []).filter((x) => x !== 'opengl' || openGL || x === inst.config?.graphics_backend);
     const moreBox = section(T.act.more, more.el);
     const systemBox = section(T.set.sys, setting('next_translator', T.page.translator, translator,
-      (_, value) => translator.set([{ options: [['auto', T.set.auto], ['google', 'Google'], ['digitalis', 'Digitalis']] }], value)), system.el);
+      (_, value) => translator.set([{ options: [['auto', T.set.auto], ['google', 'Google'], ['digitalis', 'Digitalis']] }], value)),
+      setting('graphics_backend', T.set.gfx, backend, (inst, value) => backend.set([{ options: backends(inst).map((x) => [x, { vulkan: 'Vulkan', opengl: 'OpenGL' }[x] || x]) }], value), { note: T.set.gfxNote }), system.el);
 
     // ---- the end: 强制关机 and 删除
     const canForce = () => { const x = powerRow(ctx.inst()); return x.force && !x.disabled && declares(ctx.inst(), 'force_stop'); };
@@ -215,7 +220,9 @@ export const settings = {
           } else { gpuBackend = false; gpuFailed = true; gpuError = ''; }
         }).catch(() => { if (!signal.aborted) { gpuRead = true; gpuFailed = true; gpuError = ''; } }));
       }
-      if (inst.config?.device_profile && !modelName(inst) && !modelsRead) {
+      if (inst.config?.graphics_backend) {
+        jobs.push(readModels(i, signal).then((x) => { openGL = x.openGL; }).catch(() => {})); // not known: as it was
+      } else if (inst.config?.device_profile && !modelName(inst) && !modelsRead) {
         modelsRead = true;
         jobs.push(readModels(i, signal).catch(() => { modelsRead = false; }));
       }
@@ -276,6 +283,7 @@ export const settings = {
         run.hidden = [...run.children].slice(1).every((x) => x.hidden);
 
         rows.next_translator.show(inst, free && ['auto', 'google', 'digitalis'].includes(cfg.next_translator), marks);
+        rows.graphics_backend.show(inst, free && typeof cfg.graphics_backend === 'string' && backends(inst).length > 1, marks);
         const list1 = moreRows(inst, { scheme: read.scheme, boss: bossKeys, model: modelName(inst) });
         more.set(list1);
         moreBox.hidden = !list1.length;
