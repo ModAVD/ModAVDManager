@@ -18,7 +18,9 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -527,6 +529,15 @@ func (n nativeReport) collect(ctx context.Context, r *root.Root, h Host, opt Col
 			}
 			sort.Strings(allowed)
 			if err := write(filepath.ToSlash(rel)+".txt", strings.Join(allowed, "\n")); err != nil {
+				return nil, err
+			}
+		}
+		// Its switches go before config.ini (the render mode does). A hand-edited file can hold anything, so only the
+		// tidied version is taken: known switches, no notes and no CPU or GPU names.
+		dir := filepath.Join("avd", root.AvdName(instance.Index)+".avd")
+		if _, err := n.readText(r.Dir, filepath.Join(dir, instsettings.FileName), false); err == nil {
+			summary := instsettings.Summary(filepath.Join(r.Dir, dir), engine.Next, nil)
+			if err := write(filepath.ToSlash(filepath.Join(dir, instsettings.EffectiveFileName)), strings.Join(summary, "\n")); err != nil {
 				return nil, err
 			}
 		}
