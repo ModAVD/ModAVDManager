@@ -1231,6 +1231,22 @@ test('an instance that takes the fingers as they move: down, along and up, two a
     zoomOut();
     for (let k = 0; k < 4; k++) { await pause(); answers.shift()?.(); }
     assert.deepEqual(said(), ['back']);
+    // and so it is with the window minimized
+    delete store.input;
+    zoomIn(0);
+    await picture(1280, 512);
+    document.visibilityState = 'visible';
+    later();
+    store.sent.length = 0;
+    store.input = () => new Promise((r) => { answers.push(() => r({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) })); });
+    fire(key(0, '返回'), 'click');
+    await settle();
+    point('pointerdown', 5, 740, 66);
+    point('pointerup', 5, 740, 66);
+    document.visibilityState = 'hidden';
+    fire(doc, 'visibilitychange');
+    for (let k = 0; k < 4; k++) { await pause(); answers.shift()?.(); }
+    assert.deepEqual(said(), ['back']);
   } finally {
     delete store.input;
     delete S.info.live_touch;

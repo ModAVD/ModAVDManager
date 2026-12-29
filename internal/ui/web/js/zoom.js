@@ -218,9 +218,12 @@ export function dress(c) {
     lostpointercapture(e) { fingers.up(e.pointerId); live.cancel(e); },
   };
   for (const [type, fn] of Object.entries(listeners)) c.screen.addEventListener(type, fn);
+  // minimized: what has not been sent is not made up for, as when the picture is put away
+  const hidden = () => { if (document.visibilityState !== 'visible') fingers.cancel(); };
+  document.addEventListener('visibilitychange', hidden);
   c.foot.insertBefore(keys, c.power.parentNode);
   c.live = live;
-  on = { c, live, keys, needs, win, rate, listeners, typing, fingers };
+  on = { c, live, keys, needs, win, rate, listeners, typing, fingers, hidden };
 }
 
 // typingAt is the field behind the large picture that takes the keyboard: el, open(shown), active(), reset(), close(). After a tap on
@@ -296,9 +299,10 @@ function typingAt(c, live, box) {
 // undress: the last picture stays until the card has one of its own again (dropStill)
 export function undress() {
   if (!on) return;
-  const { c, live, keys, listeners, typing, fingers } = on;
+  const { c, live, keys, listeners, typing, fingers, hidden } = on;
   const { drawn } = live.state;
   for (const [type, fn] of Object.entries(listeners)) c.screen.removeEventListener(type, fn);
+  document.removeEventListener('visibilitychange', hidden);
   live.run(false);
   typing.close();
   boxOf(c.i).cancel((q) => q.of === live); // what was done on this picture and has not been sent is not made up for
