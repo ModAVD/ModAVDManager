@@ -52,6 +52,7 @@ CheckResult.items[].ok bool|null
 CheckResult.items[].reason string
 CheckResult.items[].title string
 CheckResult.keymap_supported? bool
+CheckResult.live_logcat_supported? bool
 CheckResult.local_sdk bool
 CheckResult.manual_sdk_advice? string
 CheckResult.next_build_id? string
@@ -487,6 +488,7 @@ InstanceList.host_memory? object
 InstanceList.instance_archive_supported? bool
 InstanceList.instances [InstanceInfo]
 InstanceList.keymap_supported? bool
+InstanceList.live_logcat_supported? bool
 InstanceList.local_sdk bool
 InstanceList.manual_sdk_advice? string
 InstanceList.next_build_id? string
@@ -664,6 +666,7 @@ RootInfo.game_import_supported? bool
 RootInfo.homepage_supported? bool
 RootInfo.instance_archive_supported? bool
 RootInfo.keymap_supported? bool
+RootInfo.live_logcat_supported? bool
 RootInfo.local_sdk bool
 RootInfo.manual_sdk_advice? string
 RootInfo.next_build_id? string
