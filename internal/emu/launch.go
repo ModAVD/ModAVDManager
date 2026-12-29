@@ -332,7 +332,7 @@ func (m *Manager) startEmulator(ctx context.Context, i int, plan *launchPlan, ne
 	if plan.engine.Runtime().Process == engine.DarwinNextProcess {
 		spawn = emuboot.WithNextLease(ctx, m.Root, i, m.admitMacNext, spawn)
 	}
-	if root.CurrentPlatform().Windows() && plan.engine.Runtime().Launch == engine.LaunchPackage {
+	if plan.engine.Runtime().Process == engine.WindowsNextProcess {
 		start := spawn
 		spawn = func(exe string, args []string, opt host.StartOptions) (host.Process, error) {
 			// hostlaunch holds the launch locks and has just checked stop/cancel.
