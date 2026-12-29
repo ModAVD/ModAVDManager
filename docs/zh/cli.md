@@ -197,7 +197,6 @@ modavd start 0 --headless --launch com.hypergryph.arknights
 ./modavd start 3 --window --launch com.example.game/.Main --wait
 ```
 
-`modavd play <i> <包名[/Activity]> [--timeout 秒] [--wait]` 是 `modavd start <i> --window --launch <包名[/Activity]>` 的别名，参数、JSON 结果和退出码都一样，已有脚本不用改。`modavd help` 不再列出它。
 ### `launch`
 
 **用途**：在**已运行**的实例上打开指定应用，**绝不开机**（适合自动化脚本避免误重启）。

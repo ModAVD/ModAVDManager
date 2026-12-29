@@ -197,7 +197,6 @@ The old spelling `modavd play <i> <PKG[/ACTIVITY]> [--timeout seconds] [--wait]`
 ./modavd start 3 --window --launch com.example.game/.Main --wait
 ```
 
-`modavd play <i> <PKG[/ACTIVITY]> [--timeout seconds] [--wait]` is an alias of `modavd start <i> --window --launch <PKG[/ACTIVITY]>` with the same options, JSON result and exit codes, so existing scripts keep working. `modavd help` no longer lists it.
 ### `launch`
 
 **Purpose**: Open an app on an **already running** instance without **ever** booting it.

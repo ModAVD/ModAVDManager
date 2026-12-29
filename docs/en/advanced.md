@@ -62,7 +62,7 @@ Unless noted otherwise, these optimizations target Windows. Priority, EcoQoS and
 
 Each instance folder contains `<root>\avd\mas_<i>.avd\modavd.toml` for advanced switches (mostly hand-edited; a few also have CLI/UI controls).
 
-- **Defaults**: Omitting a key or setting `"auto"` follows the current release's recommendation; explicit `true`/`false`, `"on"`/`"off"`, or lists pin the setting. Copied on clone and removed on delete.
+- **Defaults**: Omitting a key or setting `"auto"` follows the current release's recommendation; explicit `true`/`false`, `"on"`/`"off"`, or lists pin the setting. Copied on clone and removed on delete. The template written for a new instance lists only the switches that work on this computer.
 - **When read**: Once per start (changes apply next boot). Deleting the file resets everything to `auto`.
 - **Precedence**: Valid non-`auto` environment variable > `modavd.toml` > built-in `auto` default.
 - **Safety and privacy**: Syntax errors treat the whole file as `auto`; unknown keys or values ignore only that line with a warning and never block startup. Problem reports include only a sanitized effective-settings summary (the `captive_portal_https_url` URL is omitted from logs and summaries, the CPU and GPU names from the summary).
