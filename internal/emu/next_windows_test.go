@@ -740,7 +740,7 @@ func TestNextFrameGenerationUpdate(t *testing.T) {
 	three := 3
 	if cfg := func() InstanceConfig {
 		in, _ := m.instance(inst.Index)
-		return instanceConfig(in, m.Root.InstanceMeta(inst.Index))
+		return instanceConfig(in, m.Root.InstanceMeta(inst.Index), instsettings.Defaults())
 	}(); cfg.FrameGeneration != "off" || cfg.SuperResolution != "off" {
 		t.Fatalf("a new instance: %+v", cfg)
 	}
@@ -918,5 +918,40 @@ func TestSmartMemoryCycleWindowState(t *testing.T) {
 				t.Fatalf("probes=%d GC=%d trims=%d, want %d each", probes, gc, trims, want)
 			}
 		})
+	}
+}
+
+// TestUpdateClearsNamesOfAnEarlierVersion: the change goes to modavd.toml under the start lock, and the answer and the
+// next query have it.
+func TestUpdateClearsNamesOfAnEarlierVersion(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	i := inst.Index
+	inst.Config.Set("modavd.soc_model", "Old CPU")
+	inst.Config.Set("modavd.gl_vendor", "Old vendor")
+	if err := avd.WriteIni(avd.ConfigPath(r, i), inst.Config); err != nil {
+		t.Fatal(err)
+	}
+	none := ""
+	req := UpdateRequest{DeviceNames: avd.DeviceNames{SoCModel: &none}}
+	lock, err := m.watchStartLock(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Update(t.Context(), i, req); errs.CodeOf(err) != errs.Busy {
+		t.Errorf("while the instance starts: %v", err)
+	}
+	lock.Unlock()
+	res, err := m.Update(t.Context(), i, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := res.Instance.Config; c.SoCModel != nil || c.GLVendor == nil || *c.GLVendor != "Old vendor" || res.Applied["soc_model"] != "" {
+		t.Errorf("%+v, applied %v", c.DeviceNames, res.Applied)
+	}
+	backend := engine.GraphicsVulkan
+	if _, err := m.Update(t.Context(), i, UpdateRequest{GraphicsBackend: &backend}); errs.CodeOf(err) != errs.Unsupported {
+		t.Errorf("a graphics backend on Windows: %v", err)
 	}
 }

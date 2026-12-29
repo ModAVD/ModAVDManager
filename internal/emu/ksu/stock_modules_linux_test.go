@@ -111,6 +111,57 @@ func TestStockModulesTogether(t *testing.T) {
 	}
 }
 
+func TestOpenGLSelection(t *testing.T) {
+	for _, tc := range []struct {
+		toml, ini, gpu  string
+		opengl, profile bool
+	}{
+		{"", "", "host", false, false},
+		{"", "opengl", "host", true, false},
+		{"[guest]\nnext_kernelsu = 'on'\n", "opengl", "host", true, true},
+		{"[guest]\nnext_kernelsu = 'off'\n", "opengl", "host", false, false},
+		{"[emulator]\nnext_graphics_backend = 'opengl'\n", "", "host", true, false},
+		{"[emulator]\nnext_graphics_backend = 'vulkan'\n", "opengl", "host", false, false},
+		{"[emulator]\nnext_render_mode = 'software'\n", "opengl", "host", false, false},
+		{"[emulator]\nnext_render_mode = 'hardware'\n", "opengl", "software", true, false},
+		{"[broken\n", "opengl", "host", false, false},
+	} {
+		in := stockPlayInstance(t)
+		in.Config.Set("hw.gpu.mode", tc.gpu)
+		in.Config.Set("modavd.graphicsBackend", tc.ini)
+		in.Config.Set("modavd.soc_model", "Custom CPU")
+		if err := os.WriteFile(instsettings.Path(in.Dir), []byte(tc.toml), 0600); err != nil {
+			t.Fatal(err)
+		}
+		settings, _ := instsettings.Load(in.Dir, nil)
+		if m := SelectStockModules(in, settings); m.OpenGL != tc.opengl || m.Profile != tc.profile {
+			t.Errorf("%+v: %+v", tc, m)
+		}
+		// A GPU name alone needs no module under OpenGL: it would not be applied.
+		in.Config.Set("modavd.soc_model", "")
+		in.Config.Set("modavd.gl_renderer", "Custom GPU")
+		if m := SelectStockModules(in, settings); m.OpenGL && m.Profile {
+			t.Errorf("%+v: the GPU name selects a module", tc)
+		}
+	}
+}
+
+// TestAutomaticTranslatorKeepsOpenGLErrors: only a boot that needs KernelSU for the translator alone goes on without it.
+func TestAutomaticTranslatorKeepsOpenGLErrors(t *testing.T) {
+	in := stockPlayInstance(t)
+	in.Config.Set("hw.gpu.mode", "host")
+	r, _, d := playTestComponent(t)
+	writeTranslatorManifest(t, r, d.Digest)
+	s := Service{Root: r}
+	if m, _, err := s.PlanStockModules(in, instsettings.Defaults()); err != nil || m.Any() {
+		t.Fatalf("%+v %v", m, err)
+	}
+	in.Config.Set("modavd.graphicsBackend", "opengl")
+	if _, _, err := s.PlanStockModules(in, instsettings.Defaults()); err == nil {
+		t.Fatal("hid the KernelSU error of a chosen backend")
+	}
+}
+
 func TestStockProfileRestartPortHandoff(t *testing.T) {
 	for _, reason := range []string{"linux-device-profile", "linux-digitalis", "linux-digitalis-fallback", "linux-linker-alias"} {
 		if !IsStockRestart(reason) {

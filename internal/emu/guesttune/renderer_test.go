@@ -45,19 +45,25 @@ func TestRendererRecordStale(t *testing.T) {
 		renderer       string
 		software       bool
 		recorded, mode string
-		want           bool
+		// the graphics backend recorded and chosen now
+		recordedGraphics, graphics string
+		want                       bool
 	}{
-		{"same setting", engine.Next, "GLES: x", false, "host", "host", false},
-		{"case and space", engine.Next, "GLES: x", false, " Host ", "host", false},
-		{"setting changed", engine.Next, "GLES: x", true, "host", "software", true},
-		{"no setting recorded", engine.Next, "GLES: x", true, "", "host", true},
-		{"nothing recorded", engine.Next, "", false, "", "host", false},
-		{"classic ignores the setting", engine.Classic, "GLES: x", true, "", "host", false},
+		{"same setting", engine.Next, "GLES: x", false, "host", "host", "", "", false},
+		{"case and space", engine.Next, "GLES: x", false, " Host ", "host", "", "", false},
+		{"setting changed", engine.Next, "GLES: x", true, "host", "software", "", "", true},
+		{"no setting recorded", engine.Next, "GLES: x", true, "", "host", "", "", true},
+		{"nothing recorded", engine.Next, "", false, "", "host", "", "", false},
+		{"classic ignores the setting", engine.Classic, "GLES: x", true, "", "host", "", "", false},
+		{"same backend", engine.Next, "GLES: x", false, "host", "host", "opengl", "opengl", false},
+		{"backend chosen since", engine.Next, "GLES: x", false, "host", "host", "", "opengl", true},
+		{"backend changed", engine.Next, "GLES: x", false, "host", "host", "opengl", "vulkan", true},
+		{"backend without a renderer", engine.Next, "", false, "host", "host", "", "opengl", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := RendererRecordStale(tc.kind, tc.renderer, tc.software, tc.recorded, tc.mode); got != tc.want {
-				t.Errorf("RendererRecordStale(%q, %q, %v, %q, %q) = %v, want %v",
-					tc.kind, tc.renderer, tc.software, tc.recorded, tc.mode, got, tc.want)
+			if got := RendererRecordStale(tc.kind, tc.renderer, tc.software, tc.recorded, tc.mode, tc.recordedGraphics, tc.graphics); got != tc.want {
+				t.Errorf("RendererRecordStale(%q, %q, %v, %q, %q, %q, %q) = %v, want %v",
+					tc.kind, tc.renderer, tc.software, tc.recorded, tc.mode, tc.recordedGraphics, tc.graphics, got, tc.want)
 			}
 		})
 	}

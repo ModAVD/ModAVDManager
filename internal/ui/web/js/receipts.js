@@ -3,7 +3,7 @@
 
 import { T } from './copy.js';
 import { comma, gap } from './i18n.js';
-import { S, instance } from './store.js';
+import { S, hostCan, instance } from './store.js';
 import { fmtBytes, label } from './format.js';
 import { appName } from './apps.js';
 
@@ -16,6 +16,9 @@ export function taskName(job, inst) {
 }
 // what a failed task of a kind is called; made: whether there is an instance of the creation
 export const failedWord = (kind, made = true) => ({ start: T.st.fail, create: made ? T.st.createN : T.strip.noInst, resume: T.st.createN, install: T.strip.apkBad, components: T.strip.getBad }[kind] || T.strip.bad);
+
+// What to do about something that is not known better. It names 导出日志 only where there is one.
+export const advise = (what) => T.advice[hostCan('reports') ? 'logs' : 'none'][what];
 
 // The causes the server names in details.reason, with what to do about them.
 function knownCause({ details: d } = {}) {
@@ -31,8 +34,8 @@ const quitUnknown = (e) => e.code === 'launch_failed' && /emulator\.exe|\bpid \d
 // Why the first start of a creation failed, '' when only the log says. The server's advice is for the command line.
 export function whyHalf(error) {
   const e = error || {};
-  if (e.code === 'timeout') return knownCause(e) || T.strip.halfSlow;
-  return knownCause(e) || (quitUnknown(e) ? T.strip.halfQuit : '');
+  if (e.code === 'timeout') return knownCause(e) || advise('halfSlow');
+  return knownCause(e) || (quitUnknown(e) ? advise('halfQuit') : '');
 }
 
 // Why a start failed, for people: of an emulator that quit only its exit code and the end of its log are known, which are in
@@ -42,9 +45,9 @@ export function whyFailed(error, up = false) {
   const known = knownCause(e);
   if (known) return known;
   if (e.code === 'insufficient_memory') return T.strip.memWhy;
-  if (e.code === 'timeout') return up ? T.strip.slowUp : T.strip.slow;
-  if (!up && !e.advice && quitUnknown(e)) return T.strip.quit;
-  return [e.message, e.advice].filter(Boolean).join('\n') || T.strip.unknown;
+  if (e.code === 'timeout') return up ? T.strip.slowUp : advise('slow');
+  if (!up && !e.advice && quitUnknown(e)) return advise('quit');
+  return [e.message, e.advice].filter(Boolean).join('\n') || advise('unknown');
 }
 
 // Why another task failed: {text, known}, known when the text says what to do about it.
@@ -62,7 +65,7 @@ export function whyTask(job, inst) {
   const apk = job.kind === 'install' && APK.find(([what]) => what.test(e.message || '') || what.test(e.output || ''));
   if (apk) return { text: apk[1](inst), known: true };
   const advice = job.kind === 'playstore-import' ? importAdvice(e) : e.advice;
-  return { text: [e.message, advice || (job.kind === 'collect-info' ? T.strip.logTip : T.strip.unknown)].filter(Boolean).join('\n'), known: !!advice };
+  return { text: [e.message, advice || (job.kind === 'collect-info' ? T.strip.logTip : advise('unknown'))].filter(Boolean).join('\n'), known: !!advice };
 }
 // a drive was full in the middle of it; inRoot: the one with the instances on it, which 设置 can show the use of
 export const isFull = (job) => job.error?.details?.reason === 'disk_full';
@@ -138,7 +141,7 @@ export function receiptOf(job, does) {
     case 'create': return { tone: 'ok', kind: 'create', name, acts: [{ text: T.act.boot, run: () => does.start(i) }] };
     case 'bridge-restore': return r.next_bridge_restored ? said(T.done.bridgeOff(name)) : said(T.done.bridge(name), { text: T.done.bridgeNote });
     case 'components': return said(T.done.comp);
-    case 'collect-info': return said(T.done.log(r.zip_size || fmtBytes(r.zip_bytes)), { text: r.zip_path || '', acts: [{ text: T.act.folder, run: () => does.openExport(job.id) }], ms: 9000 });
+    case 'collect-info': return said(T.done.log(r.zip_size || fmtBytes(r.zip_bytes)), { text: r.zip_path || '', acts: hostCan('open_folders') ? [{ text: T.act.folder, run: () => does.openExport(job.id) }] : [], ms: 9000 });
     case 'import-game': {
       const games = Array.isArray(job.result) ? job.result : [];
       const failed = games.filter((g) => g.error).length;
@@ -162,12 +165,12 @@ export function receiptOf(job, does) {
     case 'playstore-uninstall': return r.state === 'absent' ? said(T.done.shopGone(name)) : odd(T.done.shopLeft(name), T.done.again);
     case 'framegen-fetch': return said(T.done.comp);
     case 'playstore-import': case 'ksu-import': return said(r.skipped ? T.done.filesSame : T.done.files);
-    case 'ksu-install': return r.installed ? said(T.done.ksu(name)) : odd(T.done.ksuPart(name), T.strip.unknown);
-    case 'ksu-uninstall': return r.state === 'absent' && !(r.warnings || []).length ? said(T.done.ksuOff(name)) : odd(T.done.ksuOff(name), (r.warnings || []).join('\n') || T.strip.unknown);
+    case 'ksu-install': return r.installed ? said(T.done.ksu(name)) : odd(T.done.ksuPart(name), advise('unknown'));
+    case 'ksu-uninstall': return r.state === 'absent' && !(r.warnings || []).length ? said(T.done.ksuOff(name)) : odd(T.done.ksuOff(name), (r.warnings || []).join('\n') || advise('unknown'));
     case 'ksu-module-install': return said(T.done.mods(name, (r.installed || []).length));
     case 'ksu-module-remove': return said(T.done.modGone(name));
-    case 'gles32-on': return r.state === 'on' ? said(T.done.gles(name, '3.2'), { text: (r.notes || []).join(gap()) }) : odd(T.done.glesNot(name), T.strip.unknown);
-    case 'gles32-off': return r.state === 'off' ? said(T.done.gles(name, '3.1')) : odd(T.done.glesNot(name), T.strip.unknown);
+    case 'gles32-on': return r.state === 'on' ? said(T.done.gles(name, '3.2'), { text: (r.notes || []).join(gap()) }) : odd(T.done.glesNot(name), advise('unknown'));
+    case 'gles32-off': return r.state === 'off' ? said(T.done.gles(name, '3.1')) : odd(T.done.glesNot(name), advise('unknown'));
     default: return null; // 更新: the settings page says it
   }
 }

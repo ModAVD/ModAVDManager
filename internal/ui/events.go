@@ -223,7 +223,8 @@ func (s *server) pollLoop() {
 		select {
 		case <-s.ctx.Done():
 			return
-		case <-t.C:
+		case now := <-t.C:
+			s.shots.expireIdle(now)
 		case <-s.hub.refresh:
 		}
 		if s.hub.count() == 0 && !s.phone.Watching() {

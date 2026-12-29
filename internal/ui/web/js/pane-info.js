@@ -4,7 +4,7 @@ import { cap } from './i18n.js';
 import { T } from './copy.js';
 import { h, btn, ibtn, setText } from './dom.js';
 import { api } from './api.js';
-import { S } from './store.js';
+import { S, hostCan } from './store.js';
 import { can, engineCapsOf } from './enginecaps.js';
 import { fmtBytes, shortBytes, parseTime, softwareSetting } from './format.js';
 import { viewState } from './cardlook.js';
@@ -56,7 +56,7 @@ export const info = {
     const screen = fact(T.set.res);
     const gpu = fact(T.info.gpu);
     const shm = fact(T.info.shm);
-    const path = fact(T.info.path, copy(T.info.copyPath, (x) => x.path), ibtn('folder', T.act.folder, () => A.openFolder('instance', i)));
+    const path = fact(T.info.path, copy(T.info.copyPath, (x) => x.path), hostCan('open_folders') && ibtn('folder', T.act.folder, () => A.openFolder('instance', i)));
 
     // The files of the storage are looked at once, when the user asks: the list never does.
     const failed = notice();

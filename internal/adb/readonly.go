@@ -1,5 +1,3 @@
-//go:build darwin && cgo
-
 package adb
 
 import (
@@ -9,7 +7,8 @@ import (
 
 // ExistingServerOwned verifies a root's already listening private server. It
 // never starts, registers with, replaces or contacts an ADB server, including
-// the global server on port 5037. Unreadable ownership fails closed.
+// the global server on port 5037. Unreadable ownership fails closed on macOS and
+// Linux; Windows knows only the program's name (serverBelongsTo).
 func ExistingServerOwned(r *root.Root) bool {
 	if r == nil || r.AdbServerPort() == 5037 {
 		return false

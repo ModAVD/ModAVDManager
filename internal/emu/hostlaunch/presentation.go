@@ -24,7 +24,7 @@ type Presentation struct {
 
 // ApplyPresentation is called after launch admission while the existing setup
 // locks are held. Display errors are fatal; FPS/audio writes are best effort as before.
-func ApplyPresentation(r *root.Root, inst *avd.Instance, k engine.Kind, window bool, log *logx.Logger, pictures func() (string, string)) (Presentation, error) {
+func ApplyPresentation(r *root.Root, inst *avd.Instance, settings instsettings.Settings, k engine.Kind, window bool, log *logx.Logger, pictures func() (string, string)) (Presentation, error) {
 	i := inst.Index
 	wrote, err := avd.ApplyDisplay(r, i)
 	if err != nil {
@@ -71,7 +71,7 @@ func ApplyPresentation(r *root.Root, inst *avd.Instance, k engine.Kind, window b
 		savePath = ScreenshotSavePath(log, pictures)
 	}
 	o := ArgsOptions{Headless: headless, Sound: sound, SavePath: savePath,
-		GPUMode: inst.Config.Value("hw.gpu.mode")}
+		GPUMode: inst.GPUMode(settings)}
 	return Presentation{ArgsOptions: o, soundMode: soundMode}, nil
 }
 

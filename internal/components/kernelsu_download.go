@@ -34,7 +34,7 @@ var kernelSUDownloadFile = func(ctx context.Context, client *download.Client, op
 
 // FetchKernelSU installs the five optional pinned assets from their release URLs.
 func FetchKernelSU(ctx context.Context, r *root.Root, o Options) (*KernelSUImportResult, error) {
-	if fetchGOOS != "windows" {
+	if !fetchPlatform.Windows() {
 		return nil, errs.New(errs.Unsupported, "当前系统不支持 KernelSU 组件下载")
 	}
 	if r == nil {

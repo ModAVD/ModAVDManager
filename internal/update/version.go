@@ -38,8 +38,26 @@ func displayVersion(text string) string {
 	return text
 }
 
-// LocalVersion is the installed package's version (root.InstalledVersion).
-func LocalVersion(r *root.Root) (Version, bool) { return r.InstalledVersion() }
+// LocalVersion is the installed package's version (root.InstalledVersion). A Linux package has no engine that could
+// disagree with its manifest.
+func LocalVersion(r *root.Root) (Version, bool) {
+	if linuxPackages {
+		m, err := readLinuxManifest(r.Dir)
+		if err != nil {
+			return Version{}, false
+		}
+		return m.version, true
+	}
+	return r.InstalledVersion()
+}
+
+// packageFileName is the release asset with the full package of this computer.
+func packageFileName(v Version) string {
+	if linuxPackages {
+		return "ModAVD-" + v.Display() + "-" + linuxPackageSuffix + ".tar.gz"
+	}
+	return "ModAVD-" + v.Display() + "-" + platform + ".zip"
+}
 
 // damagedVersion is the package version of a root whose engine lost files or no longer matches its marker;
 // LocalVersion is unknown there. ok=false for an intact root and for one that cannot be identified.

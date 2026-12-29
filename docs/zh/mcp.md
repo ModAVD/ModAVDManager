@@ -56,6 +56,14 @@ Linux 示例：
 
 所有工具均拒绝未定义的额外参数（`additionalProperties: false`）。标有「破坏性」的工具会修改或删除数据。
 
+服务只提供当前平台能用的工具和参数，下表以 Windows 为准：
+
+- **Linux**：没有 `set_window_visible`、`trim_disk`、`compact_disk`、`get_app_proxy` 和 `set_app_proxy`。启动服务时没有图形桌面（`DISPLAY` 为空），`start_instance` 也没有 `window`。
+- **macOS**：没有 `trim_disk`、`compact_disk`、`get_app_proxy` 和 `set_app_proxy`，`stop_instance` 没有 `force`。启动服务时已[绑定 NextDisplay](macos.md#独立窗口) 才有 `set_window_visible` 和 `start_instance` 的 `window`。
+- **两个平台都没有的参数**：`create_instance` 的 `data_encryption`，`update_instance` 的 `data_partition_gb`、`data_disk_auto` 和 `app_keepalive`。
+
+调用了没列出的工具或参数，由对应的操作答复：`force=false` 这类默认值不影响结果，平台不支持的操作返回 `unsupported`。
+
 ### 查询与检查
 
 | 工具 | 性质 | 参数 | 说明 |

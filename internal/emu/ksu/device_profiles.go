@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"modavd/internal/avd"
+	"modavd/internal/engine"
 	"modavd/internal/instsettings"
 )
 
@@ -29,9 +30,15 @@ func nextDeviceProfileScript() string {
 
 // StockProfilesAvailable checks both explicit consent and verified local files.
 func (s Service) StockProfilesAvailable(in *avd.Instance, settings instsettings.Settings) bool {
-	if !stockKernelSUOptIn(in, settings) {
-		return false
-	}
+	return stockKernelSUOptIn(in, settings) && s.stockFilesVerified()
+}
+
+// OpenGLAvailable: the instance has a choice of graphics backends, and its next boot can load the module for OpenGL.
+func (s Service) OpenGLAvailable(in *avd.Instance, settings instsettings.Settings) bool {
+	return in.GraphicsBackend(settings) != "" && stockKernelSUAllowed(in, settings) && s.stockFilesVerified()
+}
+
+func (s Service) stockFilesVerified() bool {
 	p, dir, err := s.NextKernelSU()
 	if err != nil {
 		return false
@@ -59,15 +66,15 @@ func (s Service) CheckBootModel(ctx context.Context, in *avd.Instance) {
 }
 
 // CheckBootNames is CheckBootModel for the CPU and GPU names.
-func (s Service) CheckBootNames(ctx context.Context, in *avd.Instance) {
-	if name := s.missingBootName(ctx, in); name != "" {
+func (s Service) CheckBootNames(ctx context.Context, in *avd.Instance, settings instsettings.Settings) {
+	if name := s.missingBootName(ctx, in, settings); name != "" {
 		s.Log.Warnf("实例 %d 未应用 CPU 或 GPU 名称（%s），请检查 KernelSU 和 ANGLE，或清空名称后冷启动", in.Index, name)
 	}
 }
 
 // missingBootName is the property of the first set name that the guest does not report, "" when it has all of them.
-func (s Service) missingBootName(ctx context.Context, in *avd.Instance) string {
-	for _, field := range in.DeviceNames().Fields() {
+func (s Service) missingBootName(ctx context.Context, in *avd.Instance, settings instsettings.Settings) string {
+	for _, field := range in.BootDeviceNames(settings).Fields() {
 		if field.Value == nil {
 			continue
 		}
@@ -77,6 +84,19 @@ func (s Service) missingBootName(ctx context.Context, in *avd.Instance) string {
 		}
 	}
 	return ""
+}
+
+// CheckGraphicsBackend warns if this boot did not get the chosen driver. Nothing was chosen when backend is "".
+func (s Service) CheckGraphicsBackend(ctx context.Context, in *avd.Instance, backend string) {
+	driver := map[string]string{engine.GraphicsVulkan: "angle", engine.GraphicsOpenGL: "emulation"}[backend]
+	if driver == "" {
+		return
+	}
+	// Android takes the persistent property where it is set.
+	r := s.Shell(ctx, in.Index, "getprop ro.hardware.egl; getprop persist.graphics.egl", 0)
+	if set := strings.Fields(r.Out); r.Code != 0 || len(set) == 0 || set[len(set)-1] != driver {
+		s.Log.Warnf("实例 %d 未确认图形后端 %s，请检查系统镜像和组件后重新冷启动", in.Index, backend)
+	}
 }
 
 func (s Service) bootModelMatches(ctx context.Context, in *avd.Instance, p avd.DeviceProfile) bool {

@@ -189,7 +189,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		if !running || m.bootStopped(i, p) {
 			return r, errBootStopped
 		}
-		reason, err := m.ksuService().PrepareStockModules(ctx, inst, stock)
+		reason, err := m.ksuService().PrepareStockModules(ctx, inst, settings, stock)
 		if err != nil {
 			return r, err
 		}
@@ -199,6 +199,9 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			r.translatorFallback = reason == ksu.StockFallbackReason
 			return r, nil
 		}
+	}
+	if mode == setupLaunched {
+		m.ksuService().CheckGraphicsBackend(ctx, inst, inst.GraphicsChoice(settings))
 	}
 	steps := []func(){
 		// 0) the notification tone off, once per instance and not in the first boot of a new one (notifysound.go,
@@ -343,17 +346,17 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		if !m.initialized(i) {
 			prog.needReady()
 			prog.emit("first_boot", fmt.Sprintf("实例 %d 首次开机初始化", i), progressFirstBoot)
-			gpuMode := ""
+			gpuMode, graphics := "", ""
 			if trackGPU {
-				gpuMode = inst.Config.Value("hw.gpu.mode")
+				gpuMode, graphics = inst.GPUMode(settings), inst.BootGraphics(settings)
 			}
-			m.firstBootInit(ctx, inst, gpuMode)
+			m.firstBootInit(ctx, inst, settings, gpuMode, graphics)
 			r.FirstBoot = true
 			prog.readyStep(readyStepTune)
 			return
 		}
 		if trackGPU {
-			m.guestTune().RecheckRenderer(ctx, inst)
+			m.guestTune().RecheckRenderer(ctx, inst, settings)
 		}
 		// 9a) a resumed setup may already have a game in front. Only migrate HOME on a fresh launch.
 		home := m.guestHome()

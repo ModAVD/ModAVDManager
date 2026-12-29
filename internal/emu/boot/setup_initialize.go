@@ -47,7 +47,7 @@ func Initialized(r *root.Root, i int) bool {
 // InitializeSDK is the persistent setup after the first boot (AUTO-MAS _first_boot_init), recorded in mas-avd.json:
 // Bluetooth off, no immersive-mode hint, phone apps disabled, the light launcher, the renderer. A failed item leaves
 // initialized=false and the next boot tries again.
-func InitializeSDK(ctx context.Context, r *root.Root, i int, gpuMode string, log *logx.Logger, ops ClassicInitialization) {
+func InitializeSDK(ctx context.Context, r *root.Root, i int, gpuMode, graphics string, log *logx.Logger, ops ClassicInitialization) {
 	log.Infof("ModAVD 实例 %d 首次开机，正在初始化", i)
 	var failures []string
 
@@ -68,7 +68,7 @@ func InitializeSDK(ctx context.Context, r *root.Root, i int, gpuMode string, log
 		return
 	}
 
-	if err := RecordInitialization(r, i, len(failures) == 0, launcher, renderer, software, gpuMode, failures); err != nil {
+	if err := RecordInitialization(r, i, len(failures) == 0, launcher, renderer, software, gpuMode, graphics, failures); err != nil {
 		log.Warnf("ModAVD 实例 %d 初始化结果没写进 mas-avd.json，下次开机重做: %v", i, err)
 	}
 	if len(failures) > 0 {
@@ -186,7 +186,8 @@ func InitializeNext(rootDir *root.Root, i int, log *logx.Logger, trace *diag.Boo
 	if err := ops.Check(); err != nil {
 		return err
 	}
-	if err := RecordInitialization(rootDir, i, len(failures) == 0, launcher, renderer, software, recordedGpuMode, failures); err != nil {
+	// No graphics backend: only Linux has a choice, and its first boot is InitializeSDK.
+	if err := RecordInitialization(rootDir, i, len(failures) == 0, launcher, renderer, software, recordedGpuMode, "", failures); err != nil {
 		log.Warnf("ModAVD 实例 %d 初始化结果没写进 mas-avd.json，下次开机重做: %v", i, err)
 	}
 	if len(failures) == 0 {
@@ -203,12 +204,13 @@ func InitializeNext(rootDir *root.Root, i int, log *logx.Logger, trace *diag.Boo
 }
 
 // RecordInitialization merges the first-boot result into instances.<i> like AUTO-MAS update_instance_meta: existing keys
-// keep their place, new ones are appended in its keyword order. gpuMode is the render setting (config.ini
-// hw.gpu.mode) the renderer detection was made with, recorded next to it so a later boot can tell whether it has to
+// keep their place, new ones are appended in its keyword order. gpuMode is the render setting
+// (avd.Instance.GPUMode) the renderer detection was made with, recorded next to it so a later boot can tell whether it has to
 // read the renderer again (ModAVD/ModAVD#612); "" records no such key (the classic engine has no render setting).
+// graphics is the backend of that boot (avd.Instance.BootGraphics), "" where none was chosen.
 // A renderer read that gave nothing (renderer "") records nothing about the renderer: an empty reading is not a
 // detection, and overwriting a good record with it would make the next boot skip its retry.
-func RecordInitialization(r *root.Root, i int, ok bool, launcher, renderer string, software bool, gpuMode string, failures []string) error {
+func RecordInitialization(r *root.Root, i int, ok bool, launcher, renderer string, software bool, gpuMode, graphics string, failures []string) error {
 	return r.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		errsList := make([]*jsonord.Value, len(failures))
 		for k, f := range failures {
@@ -222,6 +224,9 @@ func RecordInitialization(r *root.Root, i int, ok bool, launcher, renderer strin
 			meta.Set("softwareRenderer", jsonord.NewBool(software))
 			if gpuMode != "" {
 				meta.Set("gpuMode", jsonord.NewString(gpuMode))
+				if graphics != "" || meta.Get("graphicsBackend") != nil {
+					meta.Set("graphicsBackend", jsonord.NewString(graphics))
+				}
 			}
 		}
 		meta.Set("initErrors", jsonord.NewArray(errsList...))

@@ -266,6 +266,8 @@ export const T = {
     diagOff: t('已关闭诊断模式'),
     diagBad: t('无法读取要清理的日志，请稍后重试'),
     sys: t('系统'),
+    gfx: t('图形后端'),
+    gfxNote: t('选择 OpenGL 后会加载 KernelSU，安卓的 adb shell 将获得 root 权限'),
     auto: t('自动'),
     forceOff: t('开机后才能使用'),
     forceAsk: t('强制关机会立即结束实例，可能丢失最近几秒的数据。请仅在实例无响应时使用。'),
@@ -1191,17 +1193,12 @@ export const T = {
     bridgeNext: t('执行桥（用于让手机应用在电脑上运行）更新失败。停用后即可开机，将改用系统自带的版本，应用和数据不受影响。停用后，需要通过命令行才能重新安装。'),
     memTail: t('，内存不足'),
     memWhy: t('电脑可用内存不足。请关闭其他程序后重新开机，或在此实例的设置中减少内存。'),
-    slow: t('安卓系统未能在规定时间内启动。请重新开机；如果仍然失败，可以导出日志并反馈问题。'),
     slowUp: t('安卓系统未能在规定时间内启动，模拟器仍在运行。可以重试，或先关机再开机。'),
-    quit: t('模拟器启动后意外退出。请重新开机；如果仍然失败，可以导出日志并反馈问题。'),
-    halfQuit: t('模拟器启动后意外退出。请继续新建；如果仍然失败，可以导出日志并反馈问题。'),
-    halfSlow: t('安卓系统未能在规定时间内启动。请继续新建；如果仍然失败，可以导出日志并反馈问题。'),
     driver: (gpu, have, need) => (have
       ? t('显卡驱动过旧（当前 {have}），需要更新到 {need} 或以上。请前往显卡厂商官网下载 {gpu} 的最新驱动，安装后重启电脑。', { gpu, have, need })
       : t('显卡驱动过旧，需要更新到 {need} 或以上。请前往显卡厂商官网下载 {gpu} 的最新驱动，安装后重启电脑。', { gpu, need })),
     card: (gpu) => t('显卡 {gpu} 过旧，更新驱动也达不到要求。请换用较新的显卡，或改用软件渲染（游戏会很卡），做法见官网的「常见问题」。', { gpu }),
     denied: t('Windows 拒绝启动虚拟机，通常是因为正在运行带反作弊的游戏。请退出该游戏，然后重试。如果未运行此类游戏，请检查安全软件是否阻止了虚拟化。'),
-    unknown: t('请重试；如果仍然失败，可以导出日志并反馈问题'),
     logTip: t('请确认磁盘有剩余空间，然后重试；如果仍然失败，请反馈问题'),
     halfMem: t('电脑可用内存不足，新建在首次开机时中断。请关闭其他程序，然后继续新建。'),
     getBad: t('下载未完成'),
@@ -1211,6 +1208,7 @@ export const T = {
     noInst: t('新建失败'),
     stuck: t('可能无响应'),
     stuckWhy: t('安卓系统已停止响应。可以继续等待；强制关机可能丢失最近几秒的数据。'),
+    stuckWait: t('安卓系统已停止响应，可以继续等待'),
     wait: t('继续等待'),
     soft: t('未使用显卡加速'),
     softTail: t('，游戏可能卡顿'),
@@ -1231,6 +1229,25 @@ export const T = {
     ram: (used, total) => t('内存已占用 {used} / {total} GB', { used, total }),
     rest: (n) => t('另有 {n} 项', { n }),
     restBad: (n) => t('另有 {n} 项待处理', { n }),
+  },
+
+  // what to do about a failure of which nothing better is known (receipts.js advise): where the manager can export the logs, and
+  // where it cannot
+  advice: {
+    logs: {
+      slow: t('安卓系统未能在规定时间内启动。请重新开机；如果仍然失败，可以导出日志并反馈问题。'),
+      quit: t('模拟器启动后意外退出。请重新开机；如果仍然失败，可以导出日志并反馈问题。'),
+      halfSlow: t('安卓系统未能在规定时间内启动。请继续新建；如果仍然失败，可以导出日志并反馈问题。'),
+      halfQuit: t('模拟器启动后意外退出。请继续新建；如果仍然失败，可以导出日志并反馈问题。'),
+      unknown: t('请重试；如果仍然失败，可以导出日志并反馈问题'),
+    },
+    none: {
+      slow: t('安卓系统未能在规定时间内启动。请重新开机；如果仍然失败，可以反馈问题。'),
+      quit: t('模拟器启动后意外退出。请重新开机；如果仍然失败，可以反馈问题。'),
+      halfSlow: t('安卓系统未能在规定时间内启动。请继续新建；如果仍然失败，可以反馈问题。'),
+      halfQuit: t('模拟器启动后意外退出。请继续新建；如果仍然失败，可以反馈问题。'),
+      unknown: t('请重试；如果仍然失败，可以反馈问题'),
+    },
   },
 
   // several new instances made one after another, as one thing: its 取消, and how it ended
@@ -1372,6 +1389,7 @@ export const T = {
     collect: t('收集日志'),
     before: t('日志仅保存在此电脑，不会自动上传'),
     local: t('已保存到桌面，不会自动上传。反馈问题时请附上此文件，并在公开发布前检查其中的个人信息。'),
+    localAt: (folder) => t('已保存到「{folder}」，不会自动上传。反馈问题时请附上此文件，并在公开发布前检查其中的个人信息。', { folder }),
     big: t('超过 GitHub 附件 25 MB 的上限。请在「包含的实例」中减少实例，然后重新导出。'),
     bad: t('导出失败'),
     again: t('重新导出'),
@@ -1387,6 +1405,7 @@ export const T = {
     fullNeed: t('至少 1 台实例运行中时才能开启'),
     fullPick: t('包含至少 1 台运行中的实例后才能开启'),
     cfg: t('复制配置信息'),
+    dir: t('打开日志文件夹'),
     copied: t('已复制'),
     uncopied: t('无法自动复制，请手动选择下方文字复制'),
     how: t('查看反馈方法'),
@@ -1445,6 +1464,9 @@ export const T = {
     minNote: (version) => t('完成后可以继续更新到 {version}', { version }),
     page: t('打开下载页面'),
     cannot: t('此管理器不支持自动更新，请通过命令行更新'),
+    manual: t('此平台需要手动更新'),
+    manualRoot: t('此安装需要手动更新'),
+    unchecked: t('无法检查更新'),
     bad: t('无法连接更新源'),
     badGh: t('请检查网络连接，或在设置中指定更新代理。公开下载无需 GitHub token。'),
     badMir: t('请检查网络连接和 CDK，或将更新源改为 GitHub'),

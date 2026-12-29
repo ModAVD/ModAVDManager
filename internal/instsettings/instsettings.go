@@ -47,6 +47,7 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/hostdns"
+	"modavd/internal/root"
 )
 
 // FileName is the file in the instance's folder.
@@ -69,6 +70,8 @@ const (
 	KeyNextGPULowLat     = "emulator.next_gpu_low_latency"
 	KeyNextWindowGPU     = "emulator.next_window_gpu"
 	KeyNextTexCompress   = "emulator.next_texture_compression"
+	KeyNextRenderMode    = "emulator.next_render_mode"
+	KeyNextGraphics      = "emulator.next_graphics_backend"
 	KeyNextDNS           = "emulator.next_dns"
 	KeySyncIO            = "emulator.sync_io"
 	KeyQoSBoost          = "host.qos_boost"
@@ -87,6 +90,10 @@ const (
 	KeyNextMinitouch     = "guest.next_minitouch"
 	KeyNextWiFi          = "guest.next_wifi"
 	KeyNextAppRoot       = "guest.next_app_root"
+	KeyNextSoCMaker      = "guest.next_soc_manufacturer"
+	KeyNextSoCModel      = "guest.next_soc_model"
+	KeyNextGLVendor      = "guest.next_gl_vendor"
+	KeyNextGLRenderer    = "guest.next_gl_renderer"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
 
@@ -185,6 +192,12 @@ type Settings struct {
 	// on | off, passed to the engine or its window (nextEnv)
 	NextCPUXSave, NextCPUInvariantTSC, NextGPULowLatency, NextWindowGPU, NextTextureCompression string
 	NextAppRoot                                                                                 bool
+	// NextRenderMode: auto (config.ini's hw.gpu.mode) | hardware | software (avd.Instance.GPUMode)
+	NextRenderMode string
+	// NextGraphicsBackend: vulkan | opengl (avd.Instance.GraphicsChoice)
+	NextGraphicsBackend string
+	// The CPU and GPU names Android reports, "" when not set here (avd.Instance.DeviceNames)
+	NextSoCManufacturer, NextSoCModel, NextGLVendor, NextGLRenderer string
 	// NextDNS is where Android's names are looked up: auto (hostdns decides at each start) | off (the engine reads the
 	// computer's list itself) | up to 4 addresses separated by commas
 	NextDNS string
@@ -237,6 +250,8 @@ type option struct {
 	privateHTTPSURL bool
 	// dnsServers: besides values, the switch takes DNS server addresses separated by commas (hostdns.ParseList).
 	dnsServers bool
+	// deviceName: a CPU or GPU name (ValidDeviceName); file-only, and like privateHTTPSURL its value is never shown.
+	deviceName bool
 	// list: a list of package names, written in the file as an array of strings and kept here as one string, the names
 	// joined by commas ("" for none); the variable holds them separated by commas, 0 for none
 	list bool
@@ -282,6 +297,16 @@ func translatorAutoFor(p engine.ProcessModel) platformAuto {
 	}
 	return platformAuto{"google", "Google"}
 }
+
+// The words the four CPU and GPU names share.
+const (
+	deviceNameZh = "只改名称，不改变性能；游戏按名称决定能选哪些画质时才需要改。需要 Google Play 镜像和 KernelSU，Linux 上还要明确写 next_kernelsu = \"on\"。" +
+		"也可以在实例设置的「机型」里改。下次冷启动生效。"
+	deviceNameEn = "Only the name changes, not the performance; it matters when a game offers graphics settings by that name. Requires a Google Play image and KernelSU, " +
+		"on Linux also next_kernelsu = \"on\" written out. Can also be changed under Device profile in the instance settings. Takes effect on the next cold boot."
+	deviceNameAutoZh = "config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称"
+	deviceNameAutoEn = "the name an earlier version saved in config.ini if there is one, otherwise Android's own name"
+)
 
 var options = []option{
 	{
@@ -462,6 +487,24 @@ var options = []option{
 		field: func(s *Settings) any { return &s.NextTextureCompression },
 	},
 	{
+		key: KeyNextRenderMode, values: []string{AutoValue, engine.RenderHardware, engine.RenderSoftware}, auto: AutoValue,
+		autoZh: "跟随 config.ini 的 hw.gpu.mode，新建的实例是 hardware", autoEn: "what hw.gpu.mode in config.ini says, hardware for a new instance",
+		zh: "用什么画安卓的画面。hardware 用显卡；software 只用处理器，很慢，游戏会占满 CPU。显卡或驱动有问题、开不了机或花屏时，改成 software 对比。下次开机生效。",
+		en: "What draws the Android picture. hardware uses the graphics card. software uses only the processor, which is slow, and games take all of the CPU. " +
+			"If the instance does not start or the picture is corrupted because of the graphics card or its driver, set software to compare. Takes effect at the next start.",
+		field: func(s *Settings) any { return &s.NextRenderMode },
+	},
+	{
+		key: KeyNextGraphics, values: []string{AutoValue, engine.GraphicsVulkan, engine.GraphicsOpenGL}, auto: engine.GraphicsVulkan,
+		autoZh: "config.ini 里有旧版保存的选择就沿用，没有就是 Vulkan", autoEn: "the choice an earlier version saved in config.ini if there is one, otherwise Vulkan",
+		zh: "安卓应用的 OpenGL ES 画面交给电脑的哪种图形接口（只用于 Linux 新引擎的 Google Play 实例，需要用显卡渲染）。某个游戏花屏、闪退时可换成 opengl 对比。" +
+			"opengl 会加载 KernelSU，允许 adb shell 使用 root，第一次开机会多冷启动一次；next_kernelsu = \"off\" 时不起作用。下次冷启动生效。",
+		en: "The graphics API of the computer that draws the OpenGL ES picture of Android apps (only for Google Play instances on the Linux new engine, with hardware rendering). " +
+			"If the picture of a game is corrupted or it crashes, set opengl to compare. opengl loads KernelSU, which gives adb shell root access, and the first start " +
+			"needs one more cold boot. It has no effect with next_kernelsu = \"off\". Takes effect on the next cold boot.",
+		field: func(s *Settings) any { return &s.NextGraphicsBackend },
+	},
+	{
 		key: KeyNextDNS, values: []string{AutoValue, "off"}, auto: AutoValue, dnsServers: true,
 		autoZh: "开机前检查，优先用电脑自带的 DNS", autoEn: "checked before each start, the computer's own DNS first",
 		zh: "安卓解析域名用的 DNS（只在 Windows 上）。auto：开机前检查电脑自带的 DNS，跳过没有回应的，全都没有回应时改用常用的公共 DNS。" +
@@ -513,6 +556,30 @@ var options = []option{
 		zh:    "允许给应用 root。需要加载 KernelSU。打开后会安装官方管理应用，由你选择授权。拿到 root 的应用能读写整台实例的数据，部分游戏可能查到 KernelSU 应用。关闭会卸载管理应用、清除授权并重启。",
 		en:    "Allow root access for apps. Requires KernelSU. Choose apps in the official Manager installed when enabled. Apps with root can read and write all instance data. Some games may detect the Manager. Turning this off removes it, clears grants and restarts the instance.",
 		field: func(s *Settings) any { return &s.NextAppRoot },
+	},
+	{
+		key: KeyNextSoCMaker, deviceName: true, autoZh: deviceNameAutoZh, autoEn: deviceNameAutoEn,
+		zh:    "安卓报告的 CPU 厂商名称，比如 \"QTI\"。" + deviceNameZh,
+		en:    "The CPU manufacturer Android reports, such as \"QTI\". " + deviceNameEn,
+		field: func(s *Settings) any { return &s.NextSoCManufacturer },
+	},
+	{
+		key: KeyNextSoCModel, deviceName: true, autoZh: deviceNameAutoZh, autoEn: deviceNameAutoEn,
+		zh:    "安卓报告的 CPU 型号，比如 \"SM8850\"。" + deviceNameZh,
+		en:    "The CPU model Android reports, such as \"SM8850\". " + deviceNameEn,
+		field: func(s *Settings) any { return &s.NextSoCModel },
+	},
+	{
+		key: KeyNextGLVendor, deviceName: true, autoZh: deviceNameAutoZh, autoEn: deviceNameAutoEn,
+		zh:    "安卓报告的 GPU 厂商名称，比如 \"Qualcomm\"。" + deviceNameZh,
+		en:    "The GPU vendor Android reports, such as \"Qualcomm\". " + deviceNameEn,
+		field: func(s *Settings) any { return &s.NextGLVendor },
+	},
+	{
+		key: KeyNextGLRenderer, deviceName: true, autoZh: deviceNameAutoZh, autoEn: deviceNameAutoEn,
+		zh:    "安卓报告的 GPU 名称，比如 \"Adreno (TM) 840\"。" + deviceNameZh,
+		en:    "The GPU name Android reports, such as \"Adreno (TM) 840\". " + deviceNameEn,
+		field: func(s *Settings) any { return &s.NextGLRenderer },
 	},
 	{
 		key: KeyLaunchPrefetch, env: "MODAVD_LAUNCH_PREFETCH", auto: "true",
@@ -772,7 +839,7 @@ func (o option) envValue(v string) (string, bool) {
 	switch {
 	case o.passThrough:
 		return o.auto, true
-	case o.privateHTTPSURL:
+	case o.privateHTTPSURL, o.deviceName:
 		return "", false // file-only
 	case o.list:
 		return envList(v)
@@ -922,6 +989,8 @@ func quoted(o option, v string) string {
 	switch {
 	case o.privateHTTPSURL:
 		return "已隐藏的地址"
+	case o.deviceName:
+		return "已隐藏的名称"
 	case o.list:
 		if v == "" {
 			return "[]"
@@ -1161,6 +1230,10 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 		s := string(v.Data)
 		return s, false, ValidCaptivePortalHTTPSURL(s)
 	}
+	if o.deviceName {
+		s := string(v.Data)
+		return s, false, v.Kind == unstable.String && ValidDeviceName(s)
+	}
 	if o.values == nil {
 		if v.Kind == unstable.Bool {
 			return string(v.Data), false, true
@@ -1181,6 +1254,9 @@ func valueOf(o option, v *unstable.Node) (value string, auto, ok bool) {
 func allowed(o option) string {
 	if o.privateHTTPSURL {
 		return `"auto" 或英文双引号括起来的 HTTPS 地址（无账号、查询参数或片段）`
+	}
+	if o.deviceName {
+		return `"auto" 或英文双引号括起来的名称，以英文字母或数字开头，最多 63 个字符`
 	}
 	if o.list {
 		return `"auto" 或 true（跟随推荐），false（关掉，等于 []），或者英文双引号括起来的包名列表，比如 ["com.hypergryph.arknights"]`
@@ -1264,7 +1340,9 @@ func inTemplate(o option, k engine.Kind) bool {
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
 	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextTexCompress, KeyNextDNS:
 		return k == engine.Next && k.Runtime().Process == engine.WindowsNextProcess
-	case KeyNextTranslator, KeyNextSystemGPUMem, KeyNextGPUCheck, KeyNextKernelSU, KeyNextHostComposer:
+	case KeyNextGraphics:
+		return k == engine.Next && engine.GraphicsBackends(k.Runtime().Process) != nil
+	case KeyNextTranslator, KeyNextSystemGPUMem, KeyNextGPUCheck, KeyNextKernelSU, KeyNextHostComposer, KeyNextRenderMode, KeyNextSoCMaker, KeyNextSoCModel, KeyNextGLVendor, KeyNextGLRenderer:
 		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
 	case KeyNextBalloon, KeyNextMinitouch, KeyNextWiFi, KeyNextAppRoot:
 		return k == engine.Next && !stockNext(k)
@@ -1304,6 +1382,9 @@ func (o option) pinHint() (zh, en string) {
 			"Left out or \"auto\": Android's own URL stays, and a Windows new-engine Google Play instance switches to Xiaomi's probe " +
 				"only when the stock probe fails. Quote a fixed URL and leave out credentials, query parameters and fragments; a " +
 				"fixed URL turns the automatic switch off."
+	case o.deviceName:
+		return fmt.Sprintf("auto 现在是：%s。想固定就写英文双引号括起来的名称。", o.autoText()),
+			fmt.Sprintf("auto is now: %s. To pin it, write the name in double quotes.", o.autoTextEn())
 	case o.list:
 		return fmt.Sprintf("auto 现在是：%s。想固定就写包名列表，比如 [\"com.hypergryph.arknights\"]，写了就整个替换推荐名单；写 [] 或 false 表示一个都不要，写 true 表示跟随推荐。", o.autoText()),
 			fmt.Sprintf("auto is now: %s. To pin it, write a list of package names, such as [\"com.hypergryph.arknights\"], "+
@@ -1456,6 +1537,51 @@ func Complete(dir string, k engine.Kind) (added []string, err error) {
 		return nil, err
 	}
 	return added, nil
+}
+
+// Save sets switches in the modavd.toml of the instance of engine k whose folder is dir: {key, value} pairs of string
+// switches, "auto" to leave one to ModAVD again. Everything else in the file stays as it is. The file is replaced as a
+// whole or not at all, and a file that is not valid TOML is not touched. The caller holds the instance's start lock.
+func Save(dir string, k engine.Kind, values [][2]string) error {
+	path := Path(dir)
+	failed := func(err error) error {
+		return errs.Wrap(errs.Internal, err, "无法保存实例的设置文件").WithOutput(path + ": " + err.Error())
+	}
+	data, err := root.ReadFileShared(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		data, err = Template(k), nil
+	}
+	if err != nil {
+		return failed(err)
+	}
+	for _, kv := range values {
+		data, err = withSetting(data, kv[0], strconv.Quote(kv[1]), errs.New(errs.Internal, "无法修改实例的设置文件").
+			WithOutput(FileName+": "+kv[0]).WithAdvice("请先修正实例目录中 modavd.toml 的格式"))
+		if err != nil {
+			return err
+		}
+	}
+	// the name is one removeCompletionTemps clears up after a crash
+	tmp := filepath.Join(dir, completionTempPrefix+strconv.Itoa(os.Getpid())+".tmp")
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return failed(err)
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = root.ReplaceWithRetry(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return failed(err)
+	}
+	return nil
 }
 
 // nonSectionLayout recognizes e.g. guest = { ... } and guest.x = ...

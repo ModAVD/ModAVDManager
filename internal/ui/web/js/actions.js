@@ -3,7 +3,7 @@
 import { t, comma } from './i18n.js';
 import { T } from './copy.js';
 import { api } from './api.js';
-import { S, update, instance } from './store.js';
+import { S, update, instance, hostCan } from './store.js';
 import { forget } from './desk.js';
 import { toast, toastError, copyText, inDialog } from './ui.js';
 import { label } from './format.js';
@@ -393,16 +393,19 @@ export const arrangeWindows = safe(async () => {
   toast(count ? { icon: 'windows', title: T.layout.windows(count) } : { tone: 'warn', title: T.layout.windows2 });
 });
 export const openFolder = safe((what, index, job) => api.post('/api/open', { what, ...(index == null ? {} : { index }), ...(job ? { job } : {}) }));
+// folderAct: the button of a notice that opens a folder; none where the manager cannot open one
+export const folderAct = (...where) => (hostCan('open_folders') ? [{ text: T.act.folder, run: () => openFolder(...where) }] : []);
 // 截图 of a screen that is watched large, into the user's Pictures folder
 export const saveShot = safe(async (i) => {
   await api.post(`/api/instances/${i}/screenshot`);
-  toast({ icon: 'camera', title: T.stage.shotOk, acts: [{ text: T.act.folder, run: () => openFolder('pictures') }] });
+  toast({ icon: 'camera', title: T.stage.shotOk, acts: folderAct('pictures') });
 });
-// 打开窗口: the emulator's window comes to the front; an instance that runs in the background gets one
+// 打开窗口: the emulator's window comes to the front; an instance that runs in the background gets one. Only where the windows
+// are managed is it certain that it came to the front
 export const showWindow = safe(async (i) => {
   const inst = instance(i);
   await api.post(`/api/instances/${i}/window`);
-  toast({ icon: 'window', title: (inst?.window === false ? T.stage.winOpen : T.stage.winTo)(label(inst || { index: i })) });
+  toast({ icon: 'window', title: (inst?.window === false || !S.list?.arrange_windows_supported ? T.stage.winOpen : T.stage.winTo)(label(inst || { index: i })) });
 });
 // 后台运行 / 打开窗口 in the settings of an instance: its window closes and it runs on without one, or it gets one again. The
 // button takes no click for a moment: the second one of a double click would undo the first.

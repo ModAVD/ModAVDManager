@@ -8,7 +8,7 @@
 // module graph (scripts/test_create_cancel.mjs loads cards.js with those modules as small stand-ins).
 
 import { T } from './copy.js';
-import { S, previewEngines, rootBlocked } from './store.js';
+import { S, canFetchComponents, previewEngines, rootBlocked } from './store.js';
 
 let openers = {};
 
@@ -61,7 +61,7 @@ export function bootGateHint(gate) {
 // bootGateFetch: what is missing can be downloaded here, so the button may say 下载组件.
 export function bootGateFetch(gate) {
   const missing = gate.missing || [];
-  return missing.length > 0 && !S.list?.manual_sdk_advice && !classicImageGone(gate) && !missing.includes('emulator');
+  return missing.length > 0 && canFetchComponents() && !classicImageGone(gate) && !missing.includes('emulator');
 }
 
 // openBootGate is where a blocked boot leads, by engine: the classic 组件 page (its reasons are the check's),

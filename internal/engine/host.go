@@ -59,5 +59,5 @@ func NextOnlyHost() bool {
 
 // For returns the description and whether this host can launch the engine.
 func For(k Kind) (Spec, bool) {
-	return specFor(hostPlatform, k)
+	return ForPlatform(hostPlatform, k)
 }

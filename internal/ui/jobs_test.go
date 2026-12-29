@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -411,5 +412,42 @@ func TestCreateProgressClock(t *testing.T) {
 	p := j.snapshot().Progress
 	if p == nil || p.CreateETA != eta || p.Remaining != 31.5 || p.Done != 250 {
 		t.Fatalf("job progress: %+v", p)
+	}
+}
+
+type fakeDesktop struct{ window atomic.Pointer[Window] }
+
+func (d *fakeDesktop) Open(string) (*Window, error) { return nil, nil }
+func (d *fakeDesktop) Window() *Window              { return d.window.Load() }
+
+// FlutterUI ends its event stream while it is minimized. The manager stays until it is closed, and then leaves a moment
+// for another launch.
+func TestDesktopWindowCountsAsPage(t *testing.T) {
+	d := &fakeDesktop{}
+	h := newHarness(t, nil)
+	s := h.s
+	s.desktop = d
+	s.exitEvery, s.idleExit, s.closeGrace = 10*time.Millisecond, time.Minute, 200*time.Millisecond
+	s.hub.mu.Lock()
+	s.hub.changed = time.Now().Add(-time.Hour)
+	s.hub.mu.Unlock()
+	closed := make(chan struct{})
+	d.window.Store(&Window{Done: closed})
+	exited := make(chan struct{})
+	go func() { s.waitForExit(t.Context(), nil); close(exited) }()
+	select {
+	case <-exited:
+		t.Fatal("exited under an open window")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(closed)
+	at := time.Now()
+	select {
+	case <-exited:
+		if after := time.Since(at); after < 150*time.Millisecond {
+			t.Errorf("exited after %s, without the grace", after)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("did not exit after the window was closed")
 	}
 }
