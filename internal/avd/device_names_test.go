@@ -3,6 +3,8 @@ package avd
 import (
 	"strings"
 	"testing"
+
+	"modavd/internal/instsettings"
 )
 
 func TestNamePresets(t *testing.T) {
@@ -17,11 +19,11 @@ func TestNamePresets(t *testing.T) {
 		}
 	}
 	in := Instance{Config: NewIni()}
-	if n := in.DeviceNames(); n.Changed() || n.HasValues() || n.BootArgs() != "" {
+	if n := in.DeviceNames(instsettings.Defaults()); n.Changed() || n.HasValues() || n.BootArgs() != "" {
 		t.Fatal("legacy instances must be unchanged")
 	}
 	in.Config.Set("modavd.gl_renderer", "Adreno (TM) 840")
-	n := in.DeviceNames()
+	n := in.DeviceNames(instsettings.Defaults())
 	if n.SoCModel != nil || n.GLVendor != nil || *n.GLRenderer != "Adreno (TM) 840" {
 		t.Fatal("not independent")
 	}

@@ -175,8 +175,10 @@ func engineCapsOn(p root.Platform, k engine.Kind, nativeDarwin bool) EngineCaps 
 		AppProxy:        spec.Features.AppProxy,
 		ProxyNextBoot:   k == engine.Next && spec.Features.AppProxy,
 		AppKeepalive:    spec.Features.AppKeepalive,
-		Diagnostics:     spec.Features.Diagnostics,
-		GLES32:          spec.Features.GLES32,
+
+		SmartMemoryOptimization: smartMemoryEngine(p, k),
+		Diagnostics:             spec.Features.Diagnostics,
+		GLES32:                  spec.Features.GLES32,
 		Disk: EngineDiskCaps{
 			Info:         spec.Disk.Info,
 			Compact:      spec.Disk.Compact,
@@ -190,8 +192,9 @@ func engineCapsOn(p root.Platform, k engine.Kind, nativeDarwin bool) EngineCaps 
 		DefaultMemoryMB: spec.DefaultMemoryMB,
 	}
 	if k == engine.Next {
-		caps.MinCPU, caps.MaxCPU, caps.DefaultCPU = engine.NextMinCPU, engine.NextMaxCPU, avd.DefaultCPU
-		caps.CPUChoices = []int{1, 2, 4, 6}
+		cpu := engine.NextCPURange(spec.Process)
+		caps.MinCPU, caps.MaxCPU, caps.DefaultCPU, caps.CPUChoices = cpu.Min, cpu.Max, avd.DefaultCPU, cpu.Choices
+		caps.RenderModes, caps.GraphicsBackends = engine.RenderModes(spec.Process), engine.GraphicsBackends(spec.Process)
 		caps.MinMemoryMB, caps.MaxMemoryMB = engine.NextMinMemoryMB, engine.NextMaxMemoryMB
 		caps.FPSChoices = engine.NextFPSChoices
 		caps.MinFPS, caps.MaxFPS, caps.DefaultFPS = caps.FPSChoices[0], caps.FPSChoices[len(caps.FPSChoices)-1], avd.DefaultFPS

@@ -287,7 +287,7 @@ func TestSpecDataDisk(t *testing.T) {
 func TestEngineCapsOfEveryHost(t *testing.T) {
 	linuxNext := []string{"known", "boot", "resume", "force_stop", "window_fps", "device_profile", "disk.info"}
 	windowsNext := []string{"known", "clone", "boot", "resume", "play_store", "app_proxy", "proxy_next_boot", "app_keepalive", "diagnostics",
-		"keymap_manage", "storage_dir", "force_stop", "window_show", "window_detach", "window_fps", "app_root", "device_profile",
+		"keymap_manage", "storage_dir", "force_stop", "window_show", "window_detach", "window_fps", "app_root", "device_profile", "smart_memory_optimization",
 		"disk.info", "disk.compact", "disk.trim", "disk.download_disk", "disk.grow"}
 	named := map[string]bool{}
 	for _, tc := range []struct {
@@ -316,13 +316,21 @@ func TestEngineCapsOfEveryHost(t *testing.T) {
 			if !slices.Equal(got, want) {
 				t.Fatalf("got  %q\nwant %q", got, want)
 			}
+			caps := EngineCapsOn(tc.platform, tc.kind)
+			spec, ok := engine.ForPlatform(tc.platform, tc.kind)
+			var cpu engine.CPURange
+			if ok && tc.kind == engine.Next {
+				cpu = engine.NextCPURange(spec.Process)
+			}
+			if caps.MinCPU != cpu.Min || caps.MaxCPU != cpu.Max || !slices.Equal(caps.CPUChoices, cpu.Choices) ||
+				!slices.Equal(caps.RenderModes, engine.RenderModes(spec.Process)) || !slices.Equal(caps.GraphicsBackends, engine.GraphicsBackends(spec.Process)) {
+				t.Errorf("limits %+v do not match the ones that are checked", caps)
+			}
 			for _, name := range got {
 				named[name] = true
 			}
 		})
 	}
-	// Set per instance only, see smartMemorySupported.
-	named["smart_memory_optimization"] = true
 	every := EngineCaps{}
 	setBools(reflect.ValueOf(&every).Elem())
 	for _, name := range trueFields(reflect.ValueOf(every), "") {
@@ -1568,5 +1576,15 @@ func TestStartBootedSecondRestartBootResult(t *testing.T) {
 	_, err := m.startBooted(t.Context(), 1, StartOptions{nextRestarted: true})
 	if errs.CodeOf(err) != errs.LaunchFailed || errs.BootResultOf(err) != errs.BootResultKernelSUSetupFailed || errs.DetailsOf(err) != nil {
 		t.Fatalf("startBooted second restart: code=%q sub=%q details=%v err=%v", errs.CodeOf(err), errs.BootResultOf(err), errs.DetailsOf(err), err)
+	}
+}
+
+// TestNextCPULimitsAreTheOnesChecked: the numbers of cores that are declared are accepted, the ones beside them are not.
+func TestNextCPULimitsAreTheOnesChecked(t *testing.T) {
+	caps := engineCaps(engine.Next)
+	for n, want := range map[int]bool{caps.MinCPU - 1: false, caps.MinCPU: true, caps.MaxCPU: true, caps.MaxCPU + 1: false} {
+		if _, _, _, err := avd.ValidateOptionsFor(engine.Next, nil, &n, nil); (err == nil) != want {
+			t.Errorf("%d cores: %v", n, err)
+		}
 	}
 }

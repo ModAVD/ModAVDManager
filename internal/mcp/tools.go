@@ -72,11 +72,13 @@ func memoryProp(desc string) prop {
 }
 
 func cpuProp(desc string) prop {
+	next, ok := engine.For(engine.Next)
+	cpu := engine.NextCPURange(next.Process)
 	if engine.NextOnlyHost() {
-		return prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU, "maximum": engine.NextMaxCPU, "description": desc}}
+		return prop{"cpu", false, map[string]any{"type": "integer", "minimum": cpu.Min, "maximum": cpu.Max, "description": desc}}
 	}
-	if _, ok := engine.For(engine.Next); ok {
-		return prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU, "maximum": engine.NextMaxCPU, "description": desc + " Next: any whole number in range. Classic: 2, 4 or 6."}}
+	if ok {
+		return prop{"cpu", false, map[string]any{"type": "integer", "minimum": cpu.Min, "maximum": cpu.Max, "description": desc + " Next: any whole number in range. Classic: 2, 4 or 6."}}
 	}
 	return prop{"cpu", false, map[string]any{"type": "integer", "enum": avd.CPUChoices, "description": desc}}
 }
@@ -159,13 +161,14 @@ func toolDefs(caps toolCaps) []*toolDef {
 	createCPU := cpuProp("CPU cores.")
 	createFPS := fpsProp("Display refresh rate in Hz: 15, 30 or 60 (default 60; 30 for games locked at 30 fps, 15 for idling). " +
 		"Another value goes to the nearest step below (1-14: 15, above 60: 60) and is logged.")
-	if _, ok := engine.For(engine.Next); ok {
+	if next, ok := engine.For(engine.Next); ok {
+		cpu := engine.NextCPURange(next.Process)
 		createEngine = "Only next (Android 17) is supported for a new Windows instance; it is the default. Existing Classic instances remain usable."
 		createSetup = "the host IME, the first-boot setup for Android 17, then a normal shutdown."
 		createMemory = prop{"memory_mb", false, map[string]any{"type": "integer", "minimum": engine.NextMinMemoryMB,
 			"maximum": engine.NextMaxMemoryMB, "description": "Guest memory in MB."}}
-		createCPU = prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU,
-			"maximum": engine.NextMaxCPU, "description": "CPU cores."}}
+		createCPU = prop{"cpu", false, map[string]any{"type": "integer", "minimum": cpu.Min,
+			"maximum": cpu.Max, "description": "CPU cores."}}
 		createFPS = prop{"fps", false, map[string]any{"type": "integer", "enum": engine.NextFPSChoices, "default": avd.DefaultFPS,
 			"description": nextFPSDesc}}
 	}

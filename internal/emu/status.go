@@ -21,6 +21,7 @@ import (
 	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/host"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
@@ -299,15 +300,16 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		}
 	}
 
-	cfg := instanceConfig(in, meta)
+	fileSettings, _ := instsettings.Load(in.Dir, nil)
+	cfg := instanceConfig(in, meta, fileSettings)
 	info.Config = cfg
 	info.Regional = regionalConfig(meta)
 
-	// The render setting config.ini has now (ModAVD/ModAVD#612): what the user chose, shown apart from the renderer
+	// The render setting the instance has now (ModAVD/ModAVD#612): what the user chose, shown apart from the renderer
 	// the last detection found (Renderer, SoftwareRenderer, below).
 	// Classic ignores this key, even though its config.ini normally contains "host".
 	if in.Engine == engine.Next {
-		info.GpuMode = in.Config.Value("hw.gpu.mode")
+		info.GpuMode = in.GPUMode(fileSettings)
 	}
 
 	if meta != nil {

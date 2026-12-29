@@ -47,6 +47,9 @@ type InstanceConfig struct {
 	avd.DeviceNames
 	// NextTranslator is the ARM64 translator chosen in modavd.toml (auto, google or digitalis), Windows Next Play only.
 	NextTranslator string `json:"next_translator,omitempty"`
+	// GraphicsBackend is the guest's OpenGL ES driver from the next cold boot (vulkan or opengl), omitted for an
+	// instance without a choice: only Linux Next with a Play image and hardware rendering has one.
+	GraphicsBackend string `json:"graphics_backend,omitempty"`
 	// HostGPU is the saved stable host GPU key, or auto. It is independent of the graphics renderer mode.
 	HostGPU       string `json:"host_gpu,omitempty"`
 	ShowWindowFPS bool   `json:"show_window_fps"`
@@ -191,8 +194,8 @@ type InstanceInfo struct {
 	// SoftwareRenderer: the renderer detection found a software implementation (SwiftShader, lavapipe / llvmpipe).
 	// Whether the setting asked for it or a driver problem caused it is GpuMode's to say (ModAVD/ModAVD#612).
 	SoftwareRenderer bool `json:"software_renderer"`
-	// GpuMode is config.ini's hw.gpu.mode as this query read it: the render setting the instance starts with
-	// ("host" hardware rendering, "software" software rendering); "" for classic or when the key is absent.
+	// GpuMode is the render setting the instance starts with, next_render_mode of its modavd.toml or else config.ini's
+	// hw.gpu.mode ("host" hardware rendering, "software" software rendering); "" for classic or when neither says it.
 	GpuMode string `json:"gpu_mode"`
 	// RendererStale: Renderer is the last detection, made with another render setting than GpuMode has now (the user
 	// changed it, or the re-detection after a boot gave no renderer). It may not describe this boot, so it is never
@@ -276,6 +279,7 @@ type CreateRequest struct {
 type UpdateRequest struct {
 	avd.DeviceNames
 	NextTranslator  *string // auto, google or digitalis, from the next cold boot
+	GraphicsBackend *string // vulkan or opengl, from the next cold boot
 	HostGPU         *string // saved stable Windows host GPU key, or auto
 	ShowWindowFPS   *bool
 	FrameGeneration framegen.Change // from the next time the window opens

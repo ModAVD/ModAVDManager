@@ -147,6 +147,7 @@ DeviceOptions.hardware_presets{}.gl_renderer? string
 DeviceOptions.hardware_presets{}.gl_vendor? string
 DeviceOptions.hardware_presets{}.soc_manufacturer? string
 DeviceOptions.hardware_presets{}.soc_model? string
+DeviceOptions.opengl_available? bool
 DeviceOptions.profile_available bool
 DiskCompactResult.after_on_disk_bytes number
 DiskCompactResult.before_on_disk_bytes number
@@ -202,6 +203,7 @@ EngineOption.disk.trim bool
 EngineOption.force_stop bool
 EngineOption.fps_choices? [number]
 EngineOption.gles32 bool
+EngineOption.graphics_backends? [string]
 EngineOption.guest_lib_patches bool
 EngineOption.kernelsu bool
 EngineOption.keymap bool
@@ -217,6 +219,7 @@ EngineOption.min_fps? number
 EngineOption.min_memory_mb? number
 EngineOption.play_store bool
 EngineOption.proxy_next_boot? bool
+EngineOption.render_modes? [string]
 EngineOption.resume bool
 EngineOption.smart_memory_optimization? bool
 EngineOption.storage_dir? bool
@@ -326,6 +329,7 @@ InstanceInfo.config.frame_generation? string
 InstanceInfo.config.frame_multiplier? number
 InstanceInfo.config.gl_renderer? string
 InstanceInfo.config.gl_vendor? string
+InstanceInfo.config.graphics_backend? string
 InstanceInfo.config.height number
 InstanceInfo.config.host_gpu? string
 InstanceInfo.config.memory_mb number
@@ -389,6 +393,7 @@ InstanceInfo.engine_caps.disk.trim bool
 InstanceInfo.engine_caps.force_stop bool
 InstanceInfo.engine_caps.fps_choices? [number]
 InstanceInfo.engine_caps.gles32 bool
+InstanceInfo.engine_caps.graphics_backends? [string]
 InstanceInfo.engine_caps.guest_lib_patches bool
 InstanceInfo.engine_caps.kernelsu bool
 InstanceInfo.engine_caps.keymap bool
@@ -403,6 +408,7 @@ InstanceInfo.engine_caps.min_fps? number
 InstanceInfo.engine_caps.min_memory_mb? number
 InstanceInfo.engine_caps.play_store bool
 InstanceInfo.engine_caps.proxy_next_boot? bool
+InstanceInfo.engine_caps.render_modes? [string]
 InstanceInfo.engine_caps.resume bool
 InstanceInfo.engine_caps.smart_memory_optimization? bool
 InstanceInfo.engine_caps.storage_dir? bool

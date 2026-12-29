@@ -1962,7 +1962,7 @@ func TestRecheckRenderer(t *testing.T) {
 	m.ADB.Exec = f.exec
 
 	// The record was made with the setting the instance starts with: nothing is read, the record stays.
-	m.guestTune().RecheckRenderer(ctx, inst)
+	m.guestTune().RecheckRenderer(ctx, inst, instsettings.Defaults())
 	if n := f.count("dumpsys SurfaceFlinger"); n != 0 {
 		t.Fatalf("the renderer was read with the setting unchanged: %d reads", n)
 	}
@@ -1987,7 +1987,7 @@ func TestRecheckRenderer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.guestTune().RecheckRenderer(ctx, changed)
+	m.guestTune().RecheckRenderer(ctx, changed, instsettings.Defaults())
 	if f.count("dumpsys SurfaceFlinger") != 1 {
 		t.Fatalf("the renderer was not read again after the setting changed: %q", f.cmds)
 	}
@@ -2012,7 +2012,7 @@ func TestRecheckRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.fail = []string{"dumpsys SurfaceFlinger"}
-	m.guestTune().RecheckRenderer(ctx, back)
+	m.guestTune().RecheckRenderer(ctx, back, instsettings.Defaults())
 	if f.count("dumpsys SurfaceFlinger") != 2 {
 		t.Fatalf("the changed setting was not read again: %q", f.cmds)
 	}
@@ -2027,7 +2027,7 @@ func TestRecheckRenderer(t *testing.T) {
 	// The read works again: the record follows the setting and what the guest now reports.
 	f.fail = nil
 	f.gles = nvidia
-	m.guestTune().RecheckRenderer(ctx, back)
+	m.guestTune().RecheckRenderer(ctx, back, instsettings.Defaults())
 	meta = r.InstanceMeta(i)
 	if got, _ := meta.Get("renderer").Str(); got != nvidia {
 		t.Errorf("renderer = %q, want %q", got, nvidia)
@@ -2048,7 +2048,7 @@ func TestRecheckRenderer(t *testing.T) {
 		t.Fatal(err)
 	}
 	reads := f.count("dumpsys SurfaceFlinger")
-	m.guestTune().RecheckRenderer(ctx, back)
+	m.guestTune().RecheckRenderer(ctx, back, instsettings.Defaults())
 	if f.count("dumpsys SurfaceFlinger") != reads+1 {
 		t.Errorf("a record without gpuMode was not read again: %q", f.cmds)
 	}
@@ -2101,7 +2101,7 @@ func TestRecheckRendererOnlyOnLaunchedBoot(t *testing.T) {
 			}
 			f := &nextBootFake{gles: lavapipe}
 			m.ADB.Exec = f.exec
-			m.afterBootNextChecks(ctx, changed, tc.mode, "", false)
+			m.afterBootNextChecks(ctx, changed, instsettings.Defaults(), tc.mode, "", false)
 			if n := f.count("dumpsys SurfaceFlinger"); n != tc.reads {
 				t.Errorf("dumpsys reads = %d, want %d: %q", n, tc.reads, f.cmds)
 			}
@@ -2673,7 +2673,7 @@ func TestClassicFirstBootNoNextDebloatPackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.firstBootInit(context.Background(), inst, "")
+	m.firstBootInit(context.Background(), inst, instsettings.Defaults(), "")
 	joined := strings.Join(commands, "\n")
 	for _, pkg := range []string{"com.google.android.apps.bard", "com.google.android.apps.safetyhub"} {
 		if strings.Contains(joined, pkg) {

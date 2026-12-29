@@ -49,7 +49,7 @@ func TestPresentationKeepsEngineFPSAndSoundRulesTogether(t *testing.T) {
 			in := &avd.Instance{Index: index, Engine: tc.engine, Config: c, Name: root.AvdName(index), Dir: dir}
 			var messages []string
 			log := logx.New(func(_ logx.Level, msg string) { messages = append(messages, msg) })
-			plan, err := ApplyPresentation(r, in, tc.engine, tc.window, log, func() (string, string) { return "", "test" })
+			plan, err := ApplyPresentation(r, in, instsettings.Defaults(), tc.engine, tc.window, log, func() (string, string) { return "", "test" })
 			if err != nil {
 				t.Fatal(err)
 			}

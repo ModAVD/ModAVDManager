@@ -1201,7 +1201,7 @@ func TestCreateAndUpdateSchemaForHost(t *testing.T) {
 	if engine.NextOnlyHost() {
 		for _, schema := range []map[string]any{c, u} {
 			if schema["memory_mb"].(map[string]any)["maximum"] != engine.NextMaxMemoryMB ||
-				schema["cpu"].(map[string]any)["maximum"] != engine.NextMaxCPU ||
+				schema["cpu"].(map[string]any)["maximum"] != engine.NextCPURange(engine.Next.Runtime().Process).Max ||
 				!reflect.DeepEqual(schema["fps"].(map[string]any)["enum"], engine.NextFPSChoices) || schema["fps"].(map[string]any)["description"] != nextFPSDesc {
 				t.Error("expected Next-only memory, CPU and refresh limits")
 			}
