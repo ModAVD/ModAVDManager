@@ -309,7 +309,7 @@ func TestEngineCapsOfEveryHost(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("DISPLAY", tc.display)
-			got := trueFields(reflect.ValueOf(engineCapsOn(tc.platform, tc.kind)), "")
+			got := trueFields(reflect.ValueOf(EngineCapsOn(tc.platform, tc.kind)), "")
 			want := slices.Sorted(slices.Values(tc.want))
 			if !slices.Equal(got, want) {
 				t.Fatalf("got  %q\nwant %q", got, want)
@@ -325,7 +325,7 @@ func TestEngineCapsOfEveryHost(t *testing.T) {
 	setBools(reflect.ValueOf(&every).Elem())
 	for _, name := range trueFields(reflect.ValueOf(every), "") {
 		if !named[name] {
-			t.Errorf("no platform row declares %s: fill it in engineCapsOn and name it here", name)
+			t.Errorf("no platform row declares %s: fill it in EngineCapsOn and name it here", name)
 		}
 	}
 	b, err := json.Marshal(EngineCaps{})

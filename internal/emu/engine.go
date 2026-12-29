@@ -143,9 +143,10 @@ func requireEngineFeature(spec engine.Spec, have bool, feature string) error {
 // (the one description of an engine, see ENGINE-DESIGN §2.2). An engine this
 // version does not know gets no capabilities at all: everything that would
 // change the instance is hidden rather than offered and refused later.
-func engineCaps(k engine.Kind) EngineCaps { return engineCapsOn(root.CurrentPlatform(), k) }
+func engineCaps(k engine.Kind) EngineCaps { return EngineCapsOn(root.CurrentPlatform(), k) }
 
-func engineCapsOn(p root.Platform, k engine.Kind) EngineCaps {
+// EngineCapsOn is engineCaps for a platform row: tests, also those of other packages, evaluate every row on any computer.
+func EngineCapsOn(p root.Platform, k engine.Kind) EngineCaps {
 	spec, hostOK := engine.ForPlatform(p, k)
 	if spec.Kind == "" {
 		return EngineCaps{}
