@@ -27,7 +27,10 @@
 //	                                                      app_not_installed 3, timeout 6, app_launch_failed 7;
 //	                                                      app.state, set when ok: launched = no process before, resumed =
 //	                                                      brought back from the background, already-running = package only
-//	                                                      and in front already, no am start sent)
+//	                                                      and in front already, no am start sent); with --window and --launch,
+//	                                                      where game sessions are supported, the window is confirmed before
+//	                                                      the app opens and the result has "game"; --wait needs both and
+//	                                                      returns when the game has exited
 //	launch <i> <PKG[/ACTIVITY]>                           emu.LaunchResult {instance,app}: opens the app on a running instance,
 //	                                                      never boots (not running: unsupported 4; being started or stopped:
 //	                                                      busy 5); app as with start --launch, same exit codes

@@ -6,7 +6,7 @@
 modavd [--root <dir>] [--json] [--quiet] [--verbose] <command> [args]
 ```
 
-`modavd` refers to `.\tools\modavd.exe` in the Windows package or `./modavd` in the Linux build directory. Run `modavd help <command>` to see the options available for your build and platform.
+`modavd` refers to `.\tools\modavd.exe` in the Windows package or `./modavd` in the Linux build directory. `modavd help` lists only the commands that work on your build and platform, and `modavd help <command>` shows the options of one. A command that is not listed can still be run and answers why it is not supported.
 
 Jump to: [Queries and help](#queries-and-help) · [Instance lifecycle](#instance-lifecycle) · [Start, stop and launch](#starting-stopping-and-launching-apps) · [Apps and guest tools](#apps-and-guest-tools) · [Disk management](#disk-management) · [Checks and diagnostics](#checks-and-diagnostics) · [Components and updates](#components-and-updates) · [Machine-readable output](#machine-readable-output-and-contracts) · [Exit and error codes](#exit-codes-and-error-codes)
 
@@ -186,14 +186,14 @@ The old spelling `modavd play <i> <PKG[/ACTIVITY]> [--timeout seconds] [--wait]`
   - On macOS, [bind NextDisplay](macos.md#standalone-window) first.
 - **Launch result**: Once the app is in the foreground, waits up to 5 seconds for the game window to be drawn. The result is in `data.game.window`: `drawn`, `timeout` or `unavailable`. With `drawn`, the game may still be loading.
 - **`--wait`**: The game counts as exited after 12 continuous seconds out of the foreground with its main process gone. A login screen keeps the wait active while the main process runs. Ctrl+C only stops watching; the game and emulator keep running.
-- **End reason**: `data.game.end` is `exited`, `stopped`, `rebooted`, `disconnected` or `canceled`. The exit code is `7` if the emulator exits or reboots during launch, `6` if the connection is lost and `8` if canceled. If the app fails to open, it is the same as for `start --launch`.
-
-**Example**:
+- **End reason**: `data.game.end` is `exited`, `stopped`, `rebooted`, `disconnected` or `canceled`. The exit code is `7` if the emulator exits or reboots during launch, `6` if the connection is lost and `8` if canceled. If the app fails to open, the exit code is the one described for `--launch` above.
+- Starting another game on the same instance before the first command has opened its game returns `busy` (exit `5`).
 
 ```sh
 ./modavd start 3 --window --launch com.example.game/.Main --wait
 ```
 
+`modavd play <i> <PKG[/ACTIVITY]> [--timeout seconds] [--wait]` is an alias of `modavd start <i> --window --launch <PKG[/ACTIVITY]>` with the same options, JSON result and exit codes, so existing scripts keep working. `modavd help` no longer lists it.
 ### `launch`
 
 **Purpose**: Open an app on an **already running** instance without **ever** booting it.
@@ -237,9 +237,9 @@ modavd stop --all [--force]
 
 | Command | Syntax | Platform / engine & notes |
 | --- | --- | --- |
-| `proxy` | `modavd proxy <i> [on\|off\|test] [--server URL\|auto \| --clear] [--add P] [--remove P] [--apps P]` | Per-app proxy; see [Per-app proxy](instances.md#per-app-proxy). `test` exits `9` if unreachable. |
+| `proxy` | `modavd proxy <i> [on\|off\|test] [--server URL\|auto \| --clear] [--add P] [--remove P] [--apps P]` | Windows only: per-app proxy; see [Per-app proxy](instances.md#per-app-proxy). `test` exits `9` if unreachable. |
 | `bridge` | `modavd bridge <i> install\|uninstall\|verify\|restore\|keep-current\|recover-installer\|keep-stock-installer` | Windows only. Classic manages execution bridge and installer recovery; Next (with dual libs and KernelSU) supports `install\|uninstall\|verify\|restore`. See [arm64 execution bridge](instances.md#arm64-execution-bridge). |
-| `playstore` | `modavd playstore <i> install\|uninstall\|status\|gsfid` | Next has built-in Play Store (`status` returns `built-in` even when stopped; install/uninstall unsupported). See [Google Play Store](maintenance.md#google-play-store). |
+| `playstore` | `modavd playstore <i> install\|uninstall\|status\|gsfid` | Next has built-in Play Store (`status` returns `built-in` even when stopped; install/uninstall unsupported). Linux and macOS support `status` only. See [Google Play Store](maintenance.md#google-play-store). |
 | `gles32` | `modavd gles32 <i> on\|off\|status` | Classic with bridge only: experimentally reports GLES 3.2. See [Reporting GLES 3.2](instances.md#reporting-gles-32). |
 | `ksu` | `modavd ksu <i> install\|uninstall [--purge --yes]\|status\|modules\|module install <zip>… [--no-reboot]\|module remove <id> [--no-reboot]` | Windows Classic (API 34) only. See [KernelSU](maintenance.md#kernelsu-experimental). |
 | `app-root` | `modavd app-root <i> on\|off\|auto\|status` | Windows Next only: controls root access for apps (`auto` currently equals `off`). See [App Root](instances.md#app-root-next-engine). |

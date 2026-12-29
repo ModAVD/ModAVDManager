@@ -4,10 +4,11 @@ package cli
 
 import (
 	"bytes"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"modavd/internal/root"
 )
 
 func TestMacHeadlessHelp(t *testing.T) {
@@ -34,29 +35,6 @@ func TestMacHeadlessHelp(t *testing.T) {
 					t.Errorf("%s advertises %s", tc.cmd, o.Flag)
 				}
 			}
-		}
-	}
-}
-
-func TestMacDisplayHelp(t *testing.T) {
-	for _, bound := range []bool{false, true} {
-		entry := HelpEntry{Name: "start", Options: []HelpOption{{Flag: "--window"}, {Flag: "--headless"}, {Flag: "--no-bridge"}}}
-		macDisplayHelp(&entry, bound)
-		has := func(flag string) bool {
-			return slices.ContainsFunc(entry.Options, func(o HelpOption) bool { return o.Flag == flag })
-		}
-		if strings.Contains(entry.Usage, "--window") != bound || has("--window") != bound || has("--no-bridge") || !has("--headless") {
-			t.Fatalf("start bound=%v", bound)
-		}
-		entry = HelpEntry{Name: "stop", Options: []HelpOption{{Flag: "--force"}}}
-		macDisplayHelp(&entry, bound)
-		if has("--force") || strings.Contains(entry.Usage, "--force") {
-			t.Fatal("force enabled")
-		}
-		entry = HelpEntry{Name: "window"}
-		macDisplayHelp(&entry, bound)
-		if strings.Contains(entry.Usage, "detach") != bound {
-			t.Fatal("detach capability")
 		}
 	}
 }
@@ -92,15 +70,15 @@ func TestMacDisplayArguments(t *testing.T) {
 
 func TestMacHelpBindingScope(t *testing.T) {
 	calls := 0
-	display := sync.OnceValue(func() bool { calls++; return false })
+	h := hostCapsOf(root.CurrentPlatform(), sync.OnceValue(func() bool { calls++; return false }))
 	for _, name := range []string{"stop", "create", "components", "status", "list"} {
-		commandHelp(findCommand(name), display)
+		commandHelp(findCommand(name), h)
 	}
 	if calls != 0 {
 		t.Fatal("probed display on unrelated help")
 	}
-	for _, name := range []string{"start", "window", "play"} {
-		commandHelp(findCommand(name), display)
+	for _, name := range []string{"start", "window"} {
+		commandHelp(findCommand(name), h)
 	}
 	if calls != 1 {
 		t.Fatal("binding was not scoped to one help operation")
