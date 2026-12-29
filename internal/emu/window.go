@@ -60,7 +60,7 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 		return m.nextDisplayVisible(ctx, i, "Hide")
 	}
 	platform := root.CurrentPlatform()
-	if platform.Linux() && !visible {
+	if !visible && !WindowHideSupported(platform) {
 		return nil, errs.New(errs.Unsupported, "Linux 上不能隐藏实例窗口").
 			WithAdvice(fmt.Sprintf("可以运行 modavd window %d detach 关闭窗口，实例会继续在后台运行", i))
 	}

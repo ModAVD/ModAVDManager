@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/mcp/stdio"
+	"modavd/internal/root"
 )
 
 // ---- fake backend ------------------------------------------------------------------------------------------------
@@ -303,6 +305,8 @@ func newHarness(t *testing.T, f *fake, tune func(*server)) *harness {
 	s := newServer(Options{Version: "9.9.9", Log: logx.New(logs.sink)}, func(log *logx.Logger) (backend, error) {
 		return fakeConn{f, log}, nil
 	})
+	// All the tools on every test host; TestToolsFollowCapabilities looks at the other lists.
+	s.caps = toolCapsOf(root.WindowsPlatform(), nil)
 	if tune != nil {
 		tune(s)
 	}
@@ -1180,7 +1184,7 @@ func TestCreateProgressMessages(t *testing.T) {
 
 func TestCreateAndUpdateSchemaForHost(t *testing.T) {
 	var create, update *toolDef
-	for _, tool := range toolDefs() {
+	for _, tool := range toolDefs(hostToolCaps()) {
 		switch tool.Name {
 		case "create_instance":
 			create = tool
@@ -1197,7 +1201,7 @@ func TestCreateAndUpdateSchemaForHost(t *testing.T) {
 		for _, schema := range []map[string]any{c, u} {
 			if schema["memory_mb"].(map[string]any)["maximum"] != engine.NextMaxMemoryMB ||
 				schema["cpu"].(map[string]any)["maximum"] != engine.NextMaxCPU ||
-				!reflect.DeepEqual(schema["fps"].(map[string]any)["enum"], engine.NextFPSChoices) {
+				!reflect.DeepEqual(schema["fps"].(map[string]any)["enum"], engine.NextFPSChoices) || schema["fps"].(map[string]any)["description"] != nextFPSDesc {
 				t.Error("expected Next-only memory, CPU and refresh limits")
 			}
 		}
@@ -1649,8 +1653,71 @@ func TestWaitsForManagerAfterCall(t *testing.T) {
 	}
 }
 
+// TestToolsFollowCapabilities checks the list of every platform row on any computer.
+func TestToolsFollowCapabilities(t *testing.T) {
+	const stock = "trim_disk compact_disk get_app_proxy set_app_proxy"
+	args := map[string]string{"create_instance": "data_encryption", "update_instance": "data_partition_gb data_disk_auto app_keepalive"}
+	macArgs := map[string]string{"create_instance": args["create_instance"], "update_instance": args["update_instance"], "stop_instance": "force"}
+	all := map[string]*toolDef{}
+	for _, tool := range toolDefs(toolCapsOf(root.WindowsPlatform(), nil)) {
+		all[tool.Name] = tool
+	}
+	for _, tc := range []struct {
+		name     string
+		platform root.Platform
+		games    bool
+		gone     string
+		goneArgs map[string]string
+	}{
+		{"windows", root.WindowsPlatform(), false, "", nil},
+		{"linux", root.LinuxPlatform(), true, stock + " set_window_visible", args},
+		{"macos", root.DarwinPlatform(), false, stock + " set_window_visible", macArgs},
+		{"macos with a window", root.DarwinPlatform(), true, stock, macArgs},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DISPLAY", ":1")
+			caps := toolCapsOf(tc.platform, func() bool { return tc.games })
+			var text strings.Builder
+			text.WriteString(instructions(caps))
+			tools := toolDefs(caps)
+			gone := strings.Fields(tc.gone)
+			if len(tools) != len(all)-len(gone) || len(all) != 16 {
+				t.Errorf("%d tools of %d", len(tools), len(all))
+			}
+			for _, tool := range tools {
+				if slices.Contains(gone, tool.Name) {
+					t.Errorf("%s is offered", tool.Name)
+				}
+				properties, goneArgs := tool.InputSchema["properties"].(map[string]any), strings.Fields(tc.goneArgs[tool.Name])
+				if want := len(all[tool.Name].InputSchema["properties"].(map[string]any)) - len(goneArgs); len(properties) != want {
+					t.Errorf("%s: %d arguments, want %d", tool.Name, len(properties), want)
+				}
+				for _, name := range goneArgs {
+					if properties[name] != nil {
+						t.Errorf("%s offers %s", tool.Name, name)
+					}
+				}
+				b, err := json.Marshal(tool.Tool)
+				if err != nil {
+					t.Fatal(err)
+				}
+				text.Write(b)
+			}
+			// What is not offered is not talked about either.
+			for name := range all {
+				if slices.Contains(gone, name) && strings.Contains(text.String(), name) {
+					t.Errorf("the texts mention %s", name)
+				}
+			}
+			if tc.goneArgs["stop_instance"] != "" && strings.Contains(text.String(), "force=true") {
+				t.Error("the texts mention force=true")
+			}
+		})
+	}
+}
+
 func TestKeptTools(t *testing.T) {
-	for _, tool := range toolDefs() {
+	for _, tool := range toolDefs(hostToolCaps()) {
 		want := tool.Name == "create_instance" || tool.Name == "update_instance" || tool.Name == "delete_instance" ||
 			tool.Name == "install_apk" || tool.Name == "compact_disk" || tool.Name == "set_app_proxy"
 		if tool.Keep != want {
@@ -1660,7 +1727,7 @@ func TestKeptTools(t *testing.T) {
 }
 
 func TestStartDescriptionTellsWhatCancelDoes(t *testing.T) {
-	for _, tool := range toolDefs() {
+	for _, tool := range toolDefs(hostToolCaps()) {
 		if tool.Name != "start_instance" {
 			continue
 		}

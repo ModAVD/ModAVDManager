@@ -81,9 +81,12 @@ func cpuProp(desc string) prop {
 	return prop{"cpu", false, map[string]any{"type": "integer", "enum": avd.CPUChoices, "description": desc}}
 }
 
+const nextFPSDesc = "Target display refresh rate in Hz. Values are not rounded; actual FPS depends on the app and device."
+
+// fpsProp: desc is about the steps of the classic engine.
 func fpsProp(desc string) prop {
 	if engine.NextOnlyHost() {
-		return prop{"fps", false, map[string]any{"type": "integer", "enum": engine.NextFPSChoices, "description": desc}}
+		return prop{"fps", false, map[string]any{"type": "integer", "enum": engine.NextFPSChoices, "description": nextFPSDesc}}
 	}
 	if _, ok := engine.For(engine.Next); ok {
 		desc = fmt.Sprintf("Next: target refresh rate in Hz (choose one of %v; default %d). Actual FPS depends on the app and device. Classic: %s", engine.NextFPSChoices, avd.DefaultFPS, desc)
@@ -122,29 +125,67 @@ func newTool(name, title, desc string, ann *annotations, out reflect.Type, props
 	return t
 }
 
-// toolDefs is the fixed tool list, in the order tools/list returns it. The root is never an argument: it is fixed
+// toolCaps is what the tools can do on one host, from the same declarations as the API's engine_caps. A tool or an
+// argument that would always be refused is not offered.
+type toolCaps struct {
+	next       emu.EngineCaps
+	showWindow bool // the window of a running instance can be shown and hidden
+	plainData  bool // a new instance can have an unencrypted /data
+}
+
+// toolCapsOf: gameSessions tells on macOS whether a verified window program is there.
+func toolCapsOf(p root.Platform, gameSessions func() bool) toolCaps {
+	next, _ := engine.ForPlatform(p, engine.Next)
+	c := toolCaps{next: emu.EngineCapsOn(p, engine.Next), plainData: avd.DataEncryptionConfigurable(p, engine.Next)}
+	c.showWindow = c.next.WindowShow && emu.WindowHideSupported(p) && (!next.UsesDisplaySession() || gameSessions())
+	return c
+}
+
+func hostToolCaps() toolCaps {
+	return toolCapsOf(root.CurrentPlatform(), emu.GameSessionsSupported)
+}
+
+// toolDefs is the tool list of a host, in the order tools/list returns it. The root is never an argument: it is fixed
 // by the server's --root, so the model cannot point a tool at another root (the production one).
-func toolDefs() []*toolDef {
+func toolDefs(caps toolCaps) []*toolDef {
 	createEngine := "classic (the default on this host)."
-	createSetup := "first-boot setup, then a normal shutdown."
+	createSetup := "the host IME, the first-boot setup, then a normal shutdown."
 	createMemory := memoryProp("Guest memory in MB.")
 	createCPU := cpuProp("CPU cores.")
 	createFPS := fpsProp("Display refresh rate in Hz: 15, 30 or 60 (default 60; 30 for games locked at 30 fps, 15 for idling). " +
 		"Another value goes to the nearest step below (1-14: 15, above 60: 60) and is logged.")
 	if _, ok := engine.For(engine.Next); ok {
 		createEngine = "Only next (Android 17) is supported for a new Windows instance; it is the default. Existing Classic instances remain usable."
-		createSetup = "first-boot setup for Android 17, then a normal shutdown."
+		createSetup = "the host IME, the first-boot setup for Android 17, then a normal shutdown."
 		createMemory = prop{"memory_mb", false, map[string]any{"type": "integer", "minimum": engine.NextMinMemoryMB,
 			"maximum": engine.NextMaxMemoryMB, "description": "Guest memory in MB."}}
 		createCPU = prop{"cpu", false, map[string]any{"type": "integer", "minimum": engine.NextMinCPU,
 			"maximum": engine.NextMaxCPU, "description": "CPU cores."}}
 		createFPS = prop{"fps", false, map[string]any{"type": "integer", "enum": engine.NextFPSChoices, "default": avd.DefaultFPS,
-			"description": "Target display refresh rate in Hz. Values are not rounded; actual FPS depends on the app and device."}}
+			"description": nextFPSDesc}}
 	}
 	if engine.NextOnlyHost() {
 		createEngine = "Only next (Android 17, API 37) is supported. This is the default."
+		createSetup = "the first-boot setup for Android 17, then a normal shutdown."
 	}
-	return []*toolDef{
+	createLimits, updateData, updateKeepalive := "Memory and CPU follow the selected engine's limits.", "", ""
+	if caps.next.Disk.Grow {
+		createLimits = "Memory and CPU follow the selected engine's limits; the data partition can later only be made larger (update_instance)."
+		updateData = ", data disk (a fixed size or automatic)"
+	}
+	if caps.next.AppKeepalive {
+		updateKeepalive = " or background app retention"
+	}
+	diskSaving := "an estimate of the unused space in it"
+	if caps.next.Disk.Compact {
+		diskSaving = "the estimated saving of compact_disk"
+	}
+	stopForce, stopEvenForce, stopUnlessForce := "", "", ""
+	if caps.next.ForceStop {
+		stopForce = "; force=true skips the Android shutdown but still syncs first"
+		stopEvenForce, stopUnlessForce = ", even with force=true", " unless force=true"
+	}
+	tools := []*toolDef{
 		newTool("list_instances", "List instances",
 			"List every ModAVD instance under the server's root (fixed by --root) with its status (offline / "+
 				"starting / online), adb serial and address, ports, diagnostics logging state and the options of its next boot. "+
@@ -202,15 +243,14 @@ func toolDefs() []*toolDef {
 			}),
 
 		finishing(newTool("create_instance", "Create instance",
-			fmt.Sprintf("Create a new instance and set it up: one headless boot runs the boot setup, the host IME, the "+
+			fmt.Sprintf("Create a new instance and set it up: one headless boot runs the boot setup, "+
 				createSetup+" Takes a few minutes (progress "+
 				"notifications with a progressToken, counted by the steps done); returns the stopped, ready instance. "+
 				"Until then its status is creating, with creation_progress (0-100) in get_instance / list_instances; a "+
 				"failed setup leaves create_failed (retry with the CLI's create --resume, or delete it). "+
 				"Omitted options take the defaults (%d MB memory, %d CPU "+
 				"cores, automatic data disk, %d fps); index defaults to the first free one after the highest (a gap "+
-				"before it only when none is left). Memory and CPU follow the selected engine's limits; "+
-				"the data partition can later only be made larger (update_instance).",
+				"before it only when none is left). "+createLimits,
 				avd.DefaultMemoryMB, avd.DefaultCPU, avd.DefaultFPS),
 			mutating(false, false), reflect.TypeFor[emu.InstanceInfo](), []prop{
 				{"title", false, map[string]any{"type": "string",
@@ -293,7 +333,7 @@ func toolDefs() []*toolDef {
 			})),
 
 		finishing(newTool("update_instance", "Update instance",
-			"Change the title, memory, CPU cores, frame rate, resolution, DPI, orientation, data disk (a fixed size or automatic), sound or background app retention of an instance. The changes take "+
+			"Change the title, memory, CPU cores, frame rate, resolution, DPI, orientation"+updateData+", sound"+updateKeepalive+" of an instance. The changes take "+
 				"effect at its next boot (applies_next_boot=true when it is running now).",
 			mutating(true, true), reflect.TypeFor[emu.UpdateResult](), []prop{
 				indexProp(true),
@@ -458,17 +498,17 @@ func toolDefs() []*toolDef {
 			}),
 
 		newTool("stop_instance", "Stop instance",
-			"Shut an instance down safely: Android shutdown, falling back to sync and console kill; force=true "+
-				"skips the Android shutdown but still syncs first. Always use this instead of killing emulator or "+
+			"Shut an instance down safely: Android shutdown, falling back to sync and console kill"+stopForce+
+				". Always use this instead of killing emulator or "+
 				"qemu processes: a kill without sync loses recently written game data. Stopping an offline "+
-				"instance is not an error. A creating instance returns busy unless cancel_create=true, even with force=true. "+
+				"instance is not an error. A creating instance returns busy unless cancel_create=true"+stopEvenForce+". "+
 				"Interrupting creation leaves it create_failed; retry with the CLI's create --resume. Takes up to about 30 s.",
 			mutating(true, true), reflect.TypeFor[emu.StopResult](), []prop{
 				indexProp(true),
 				{"force", false, map[string]any{"type": "boolean", "default": false,
 					"description": "Skip the Android shutdown: sync the guest disk, then kill the emulator."}},
 				{"cancel_create", false, map[string]any{"type": "boolean", "default": false,
-					"description": "Allow interrupting creation. Still shuts Android down normally unless force=true; the result marks interrupted_create."}},
+					"description": "Allow interrupting creation. Still shuts Android down normally" + stopUnlessForce + "; the result marks interrupted_create."}},
 			},
 			func(ctx context.Context, b backend, a args, _ func(emu.Progress)) (any, error) {
 				i, err := a.reqInt("index")
@@ -567,8 +607,7 @@ func toolDefs() []*toolDef {
 
 		newTool("disk_info", "Get data disk size",
 			"Report the size of an instance's data disk (the qcow2 overlay): virtual size, what it occupies on the "+
-				"host, and, for a stopped instance, the guest data it really holds and the estimated saving of "+
-				"compact_disk. A running instance only gets the host size (needs_shutdown=true): the allocated and "+
+				"host, and, for a stopped instance, the guest data it really holds and "+diskSaving+". A running instance only gets the host size (needs_shutdown=true): the allocated and "+
 				"reclaimable figures need the instance offline and its start lock. During compaction or when locks are "+
 				"unavailable, returns only readable header/host sizes and warnings. Unreadable sizes are omitted. "+
 				"The offline check validates qcow2 metadata; it does not repair the image or check the guest filesystem.",
@@ -686,6 +725,30 @@ func toolDefs() []*toolDef {
 				return b.SetAppProxy(ctx, i, c)
 			})),
 	}
+	drop := map[string]bool{
+		"set_window_visible": !caps.showWindow,
+		"disk_info":          !caps.next.Disk.Info,
+		"trim_disk":          !caps.next.Disk.Trim,
+		"compact_disk":       !caps.next.Disk.Compact,
+		"get_app_proxy":      !caps.next.AppProxy,
+		"set_app_proxy":      !caps.next.AppProxy,
+	}
+	dropArgs := map[string]map[string]bool{
+		"create_instance": {"data_encryption": !caps.plainData},
+		"update_instance": {"data_partition_gb": !caps.next.Disk.Grow, "data_disk_auto": !caps.next.Disk.Grow,
+			"app_keepalive": !caps.next.AppKeepalive},
+		"stop_instance": {"force": !caps.next.ForceStop},
+	}
+	tools = slices.DeleteFunc(tools, func(t *toolDef) bool { return drop[t.Name] })
+	for _, t := range tools {
+		properties := t.InputSchema["properties"].(map[string]any)
+		for name, gone := range dropArgs[t.Name] {
+			if gone {
+				delete(properties, name)
+			}
+		}
+	}
+	return tools
 }
 
 // ---- arguments ---------------------------------------------------------------------------------------------------

@@ -213,6 +213,9 @@ func windowShowSupported(p root.Platform, rt engine.Runtime, nativeDarwin bool) 
 	return p.Windows() || p.X11Display()
 }
 
+// WindowHideSupported: a window that can be shown can also be hidden and come back. Linux can only open and close it.
+func WindowHideSupported(p root.Platform) bool { return !p.Linux() }
+
 // windowDetachSupported: a window that QEMU draws itself cannot be closed without ending the instance, and an engine this
 // version does not know has no window mode at all.
 func windowDetachSupported(p root.Platform, rt engine.Runtime, nativeDarwin bool) bool {

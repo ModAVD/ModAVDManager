@@ -1416,14 +1416,11 @@ func baseCreateConfig(spec engine.Spec) *Ini {
 	return cfg
 }
 
-// DataEncryptionConfigurable: a new instance of the engine can have plaintext /data on this host, i.e. the create
+// DataEncryptionConfigurable: a new instance of the engine can have plaintext /data on host p, i.e. the create
 // form may offer the encryption switch (and an omitted choice means plaintext).
-func DataEncryptionConfigurable(kind engine.Kind) bool {
-	spec, err := CreateSpec(kind)
-	if err != nil {
-		return false
-	}
-	return ValidateDataEncryption(spec.Kind, baseCreateConfig(spec), DataEncryptionNone) == nil
+func DataEncryptionConfigurable(p root.Platform, kind engine.Kind) bool {
+	spec, ok := engine.ForPlatform(p, kind)
+	return ok && validateDataEncryption(spec.Kind, baseCreateConfig(spec), DataEncryptionNone, p.Windows()) == nil
 }
 
 // resolveDataEncryption returns the mode Create persists: "none" or "" (encrypted). An explicit "none" must be
