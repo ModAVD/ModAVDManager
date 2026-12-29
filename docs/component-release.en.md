@@ -25,6 +25,7 @@ Component builds stamp the version in a temporary source copy. Tag pushes and ma
 - The bilingual notes cover the `changelog.d/` entries added since the last published manager Release.
 - Published files cannot be added or replaced afterwards.
 - The macOS file has only an ad-hoc signature, without Developer ID signing or notarization.
+- The Linux file has two GUI programs. `modavd-gui` has the GTK window and needs WebKitGTK 4.1 to start, even with `--no-window`. `modavd-gui-browser` does not depend on GTK. ModAVD's Linux full package brings FlutterUI and must ship `modavd-gui-browser` under the name `modavd-gui`: otherwise users without WebKitGTK could not open the manager after an update.
 
 ## When a platform is stuck
 
