@@ -159,6 +159,7 @@ func PlatformInfo(p root.Platform) RootInfo {
 		KeymapSupported:          p.Windows(),
 		HomepageSupported:        caps.OpenFolders, // the same desktop opener
 		ArrangeWindowsSupported:  p.Windows(),
+		LiveLogcatSupported:      p.Linux(), // the manager keeps no logcat file there
 		ManualSDKAdvice:          p.ManualSDKAdvice(),
 		InstanceArchiveSupported: instanceArchiveSupported(p),
 	}

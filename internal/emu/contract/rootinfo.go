@@ -102,6 +102,8 @@ type RootInfo struct {
 	GameImportSupported     bool `json:"game_import_supported,omitempty"`
 	HomepageSupported       bool `json:"homepage_supported,omitempty"`
 	ArrangeWindowsSupported bool `json:"arrange_windows_supported,omitempty"`
+	// LiveLogcatSupported: the log endpoint reads the Android log and the crash records of a running instance on demand.
+	LiveLogcatSupported bool `json:"live_logcat_supported,omitempty"`
 
 	// InstanceArchiveSupported describes the Windows bundled Next archive implementation, not whether a particular archive is usable.
 	InstanceArchiveSupported bool `json:"instance_archive_supported,omitempty"`

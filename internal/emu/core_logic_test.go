@@ -341,6 +341,19 @@ func TestEngineCapsOfEveryHost(t *testing.T) {
 	}
 }
 
+// TestLiveLogcatSupported: Windows collects logcat into files, and macOS has not been tried.
+func TestLiveLogcatSupported(t *testing.T) {
+	for p, want := range map[root.Platform]bool{root.LinuxPlatform(): true, root.WindowsPlatform(): false, root.DarwinPlatform(): false} {
+		b, err := json.Marshal(PlatformInfo(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(b), `"live_logcat_supported":true`); got != want {
+			t.Errorf("%+v: got %v", p, got)
+		}
+	}
+}
+
 // TestWindowStartReady: whether a start can open a window depends on the display and the window program of this
 // computer, not only on the platform.
 func TestWindowStartReady(t *testing.T) {
