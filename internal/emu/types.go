@@ -9,6 +9,7 @@ import (
 	"modavd/internal/emu/game"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
+	"modavd/internal/framegen"
 	"modavd/internal/host"
 )
 
@@ -47,8 +48,13 @@ type InstanceConfig struct {
 	// NextTranslator is the ARM64 translator chosen in modavd.toml (auto, google or digitalis), Windows Next Play only.
 	NextTranslator string `json:"next_translator,omitempty"`
 	// HostGPU is the saved stable host GPU key, or auto. It is independent of the graphics renderer mode.
-	HostGPU         string `json:"host_gpu,omitempty"`
-	ShowWindowFPS   bool   `json:"show_window_fps"`
+	HostGPU       string `json:"host_gpu,omitempty"`
+	ShowWindowFPS bool   `json:"show_window_fps"`
+	// FrameGeneration (off, fsr, xess, dlss) with FrameMultiplier, and SuperResolution (off, 1080p, 1440p, 2160p) are
+	// what the window program does to the picture on this computer. Next on Windows only; tests of a new feature.
+	FrameGeneration string `json:"frame_generation,omitempty"`
+	FrameMultiplier int    `json:"frame_multiplier,omitempty"`
+	SuperResolution string `json:"super_resolution,omitempty"`
 	DeviceProfile   string `json:"device_profile,omitempty"`
 	MemoryMB        int    `json:"memory_mb"` // what the next boot passes as -memory
 	CPU             int    `json:"cpu"`
@@ -269,13 +275,14 @@ type CreateRequest struct {
 
 type UpdateRequest struct {
 	avd.DeviceNames
-	NextTranslator *string // auto, google or digitalis, from the next cold boot
-	HostGPU        *string // saved stable Windows host GPU key, or auto
-	ShowWindowFPS  *bool
-	DeviceProfile  *string
-	Language       *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
-	TimeZone       *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
-	Diagnostics    *bool
+	NextTranslator  *string // auto, google or digitalis, from the next cold boot
+	HostGPU         *string // saved stable Windows host GPU key, or auto
+	ShowWindowFPS   *bool
+	FrameGeneration framegen.Change // from the next time the window opens
+	DeviceProfile   *string
+	Language        *string // An explicit one-time change on the next cold launch; preserve cancels a pending request.
+	TimeZone        *string // Likewise set once, at the next cold launch. Command line only; the UI does not offer it.
+	Diagnostics     *bool
 	// BossKey: the instance's boss key ("Ctrl+Alt+Shift+1"; "" or "none" = no boss key). Takes effect at once in a
 	// running manager. Windows only.
 	BossKey    *string

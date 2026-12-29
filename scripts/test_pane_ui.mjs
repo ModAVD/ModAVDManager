@@ -617,6 +617,58 @@ test('what is saved', async () => {
   }
 });
 
+// 补帧 and 超分辨率: only where the window program has them, and what is missing for them is said
+const FRAMES = (ready = {}, supported = true) => ({ kernelsu: { install_supported: true, ready: true }, frame_generation: { supported,
+  runtimes: [['fsr', 'AMD FSR'], ['xess', 'Intel XeSS'], ['dlss', 'NVIDIA DLSS']].map(([id, name]) => ({ id, name, version: '1', ready: !!ready[id], download_bytes: 2 ** 20, license_url: 'https://example.com/' })) } });
+const FRAMED = (more) => next(0, { config: { frame_generation: 'off', frame_multiplier: 2, super_resolution: 'off', ...more } });
+const has = (name) => all('.line-name').some((x) => x.children[0].textContent === name && !x.closest('[hidden]'));
+const capabilities = () => server.sent.filter((x) => JSON.stringify(x).includes('framegen-capabilities')).length;
+
+test('补帧 is not there for a window program or an instance without it', async () => {
+  S.components = FRAMES({}, false);
+  await show(FRAMED());
+  openPane({ id: 0 });
+  assert.equal(has('补帧（测试）'), false);
+  closePane();
+  S.components = FRAMES();
+  await show(next(0));
+  openPane({ id: 0 });
+  assert.equal(has('补帧（测试）'), false);
+});
+
+test('补帧 says what has to be downloaded, and is saved', async () => {
+  S.components = FRAMES({ fsr: true });
+  await show(FRAMED());
+  openPane({ id: 0 });
+  assert.equal(has('补帧倍率'), false);
+  await pick('补帧（测试）', 'dlss');
+  assert.ok(all('.notice').some((x) => x.textContent.includes('需要先下载 NVIDIA DLSS 组件')));
+  assert.ok(all('.tip').some((x) => x.textContent === T.set.framesDlss));
+  await pick('补帧（测试）', 'fsr');
+  assert.ok(!all('.notice').some((x) => x.textContent.includes('需要先下载')));
+  await pick('超分辨率（测试）', '1440p');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { frame_generation: 'fsr', super_resolution: '1440p' }]]);
+  assert.equal(capabilities(), 0, 'nobody waits for the graphics cards for FSR');
+});
+
+test('more than 2 times is offered only where the graphics card can', async () => {
+  S.components = FRAMES({ xess: true, dlss: true });
+  server.answer['GET /api/components/framegen-capabilities'] = { capabilities: { xess: { available: true, max_multiplier: 4 }, dlss: { available: false, max_multiplier: 0 } } };
+  await show(FRAMED());
+  openPane({ id: 0 });
+  await pick('补帧（测试）', 'xess');
+  await settle();
+  assert.equal(has('补帧倍率'), true);
+  await pick('补帧倍率', 3);
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { frame_generation: 'xess', frame_multiplier: 3 }]]);
+  await pick('补帧（测试）', 'dlss');
+  assert.equal(has('补帧倍率'), false);
+  assert.ok(all('.notice').some((x) => x.textContent.includes('此电脑的显卡不支持 NVIDIA DLSS')));
+  assert.equal(capabilities(), 1, 'asked once');
+});
+
 test('another resolution brings its density, and takes it back', async () => {
   await show(next(0, { config: { dpi_setting: 320 } }));
   openPane({ id: 0 });

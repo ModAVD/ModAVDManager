@@ -1,4 +1,9 @@
 {
+  "下载 %v 组件失败": "Could not download the %v component",
+  "下载的文件大小或 SHA-256 不匹配：%s": "The downloaded file has the wrong size or SHA-256: %s",
+  "窗口程序不支持补帧，请更新 ModAVD": "The window program does not support frame generation. Update ModAVD.",
+  "补帧组件只能是 fsr、xess 或 dlss": "The frame generation component must be fsr, xess or dlss",
+  "请检查能否访问 GitHub，然后重试": "Check that GitHub can be reached, then try again",
   "KernelSU 组件文件过大（%s）": "The KernelSU component file is too large (%s)",
   "KernelSU 组件文件大小不符：实际 %s，应为 %s": "The KernelSU component file is %s; expected %s",
   "%v：下载的文件校验未通过": "%v: file verification failed",

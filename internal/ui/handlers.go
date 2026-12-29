@@ -20,6 +20,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/framegen"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 )
@@ -198,6 +199,9 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		BossKey         *string `json:"boss_key"`
 		AppKeepalive    *bool   `json:"app_keepalive"`
 		ShowWindowFPS   *bool   `json:"show_window_fps"`
+		FrameGeneration *string `json:"frame_generation"`
+		FrameMultiplier *int    `json:"frame_multiplier"`
+		SuperResolution *string `json:"super_resolution"`
 		NextTranslator  *string `json:"next_translator"`
 		HostGPU         *string `json:"host_gpu"`
 		avd.DeviceNames
@@ -213,9 +217,10 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	frames := framegen.Change{Backend: body.FrameGeneration, Multiplier: body.FrameMultiplier, Upscale: body.SuperResolution}
 	if body.Title == nil && body.MemoryMB == nil && body.CPU == nil && body.FPS == nil && body.Resolution == nil && body.DPI == nil && body.Orientation == nil &&
-		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.SmartMemoryOptimization == nil && !body.DeviceNames.Changed() && body.DeviceProfile == nil && body.ShowWindowFPS == nil && body.NextTranslator == nil && body.HostGPU == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
-		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、next_translator、host_gpu 中的一项"))
+		body.DataPartitionGB == nil && !body.DataDiskAuto && body.Diagnostics == nil && sound == nil && body.AppKeepalive == nil && body.SmartMemoryOptimization == nil && !body.DeviceNames.Changed() && body.DeviceProfile == nil && body.ShowWindowFPS == nil && !frames.Any() && body.NextTranslator == nil && body.HostGPU == nil && body.BossKey == nil && body.Language == nil && body.TimeZone == nil {
+		writeError(w, errs.New(errs.Usage, "没有要改的设置").WithAdvice("至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、frame_generation、frame_multiplier、super_resolution、next_translator、host_gpu 中的一项"))
 		return
 	}
 	release, err := s.beginInstanceAction(kindSettings, i)
@@ -228,7 +233,7 @@ func (s *server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		Language: body.Language, TimeZone: body.TimeZone,
 		FPS: body.FPS, Resolution: body.Resolution, DPI: body.DPI, Orientation: body.Orientation,
 		DataPartitionGB: body.DataPartitionGB, DataDiskAuto: body.DataDiskAuto,
-		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive, SmartMemoryOptimization: body.SmartMemoryOptimization, DeviceProfile: body.DeviceProfile, DeviceNames: body.DeviceNames, ShowWindowFPS: body.ShowWindowFPS, NextTranslator: body.NextTranslator, HostGPU: body.HostGPU})
+		Diagnostics: body.Diagnostics, BossKey: body.BossKey, Sound: sound, AppKeepalive: body.AppKeepalive, SmartMemoryOptimization: body.SmartMemoryOptimization, DeviceProfile: body.DeviceProfile, DeviceNames: body.DeviceNames, ShowWindowFPS: body.ShowWindowFPS, FrameGeneration: frames, NextTranslator: body.NextTranslator, HostGPU: body.HostGPU})
 	if err != nil {
 		writeError(w, err)
 		return

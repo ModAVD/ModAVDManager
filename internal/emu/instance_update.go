@@ -15,6 +15,7 @@ import (
 	emuwatch "modavd/internal/emu/watch"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/framegen"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
@@ -48,7 +49,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
 	serviceChange := req.AppKeepalive != nil || req.Diagnostics != nil
 	var growSpec engine.Spec
-	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceNames.Changed() || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.NextTranslator != nil {
+	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceNames.Changed() || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.FrameGeneration.Any() || req.NextTranslator != nil {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
@@ -64,6 +65,14 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 		if req.ShowWindowFPS != nil && spec.Kind != engine.Next {
 			return nil, errs.New(errs.Unsupported, "Android 帧率显示仅适用于新引擎")
+		}
+		if req.FrameGeneration.Any() {
+			if spec.Process != engine.WindowsNextProcess {
+				return nil, errs.New(errs.Unsupported, "补帧和超分辨率仅适用于 Windows 新引擎")
+			}
+			if err := req.FrameGeneration.Validate(); err != nil {
+				return nil, err
+			}
 		}
 		if req.DeviceNames.Changed() {
 			if spec.Kind != engine.Next || spec.Kind != in.Engine || !avd.DeviceNamesSupported(spec.Process) {
@@ -234,6 +243,30 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 		applied["show_window_fps"] = *req.ShowWindowFPS
 	}
+	if c := req.FrameGeneration; c.Any() {
+		if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+			spec, err := strictEngineMeta(i, meta)
+			if err != nil {
+				return err
+			}
+			if spec.Kind != engine.Next {
+				return errs.New(errs.NotReady, "实例引擎已变更，请重试")
+			}
+			c.Write(meta)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		if c.Backend != nil {
+			applied["frame_generation"] = *c.Backend
+		}
+		if c.Multiplier != nil {
+			applied["frame_multiplier"] = *c.Multiplier
+		}
+		if c.Upscale != nil {
+			applied["super_resolution"] = *c.Upscale
+		}
+	}
 	if req.SmartMemoryOptimization != nil {
 		err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 			if *req.SmartMemoryOptimization {
@@ -348,6 +381,10 @@ func instanceConfig(in *avd.Instance, meta *jsonord.Obj) InstanceConfig {
 	}
 	cfg.Sound = avd.SoundModeMeta(meta)
 	cfg.ShowWindowFPS = in.Engine == engine.Next && windowfps.Enabled(meta)
+	if in.Engine.Runtime().Process == engine.WindowsNextProcess {
+		s := framegen.FromMeta(meta)
+		cfg.FrameGeneration, cfg.FrameMultiplier, cfg.SuperResolution = s.Backend, s.Multiplier, s.Upscale
+	}
 	cfg.SmartMemoryOptimization = emuwatch.SmartMemoryEnabled(meta)
 	cfg.AppKeepalive = keepBackgroundApps(meta)
 	if avd.DataEncryptionMeta(meta) == avd.DataEncryptionNone {

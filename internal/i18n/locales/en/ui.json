@@ -1,5 +1,7 @@
 {
   "更新通道要单独修改": "Change the update channel in a request of its own",
+  "下载补帧组件": "Download frame generation component",
+  "无法检测显卡是否支持补帧": "Could not check whether the graphics card supports frame generation",
   "测量前台图层帧率只接受实例编号": "Frame rate measurement accepts only an instance number",
   "继续删除需要指定 resume_storage=1": "To continue an interrupted deletion, specify resume_storage=1.",
   "仅移除实例 %d 的登记需要单独确认": "Confirm separately to remove only the registration of instance %d",
@@ -399,7 +401,7 @@
   "读不出打包的手机页面": "Could not read the built-in phone page",
   "部分规则缺失，正在恢复": "Some rules are missing and are being restored",
   "（不支持 UDP）": " (no UDP support)",
-  "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、next_translator、host_gpu 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization, device_profile, show_window_fps, next_translator or host_gpu",
+  "至少给出 title、memory_mb、cpu、fps、resolution、dpi、orientation、data_partition_gb、data_disk_auto、language、time_zone、diagnostics、sound、app_keepalive、boss_key、smart_memory_optimization、device_profile、show_window_fps、frame_generation、frame_multiplier、super_resolution、next_translator、host_gpu 中的一项": "Give at least one of title, memory_mb, cpu, fps, resolution, dpi, orientation, data_partition_gb, data_disk_auto, language, time_zone, diagnostics, sound, app_keepalive, boss_key, smart_memory_optimization, device_profile, show_window_fps, frame_generation, frame_multiplier, super_resolution, next_translator or host_gpu",
   "无法枚举显卡：%v": "Could not enumerate graphics cards: %v",
   "没有找到符合条件的物理显卡": "No eligible physical graphics cards were found"
 }

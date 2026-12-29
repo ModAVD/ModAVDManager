@@ -107,6 +107,8 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
                [--diagnostics on|off] [--sound always|window|off]
                [--app-keepalive on|off] [--boss-key combo|none]
                [--next-translator auto|google|digitalis] [--device-profile ID]
+               [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N]
+               [--super-resolution off|1080p|1440p|2160p]
                [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]
 ```
 
@@ -118,6 +120,8 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--diagnostics` | Windows only: `on` or `off` (immediate; `off` trims logs right away). See [Diagnostic mode](manager.md#diagnostic-mode). |
 | `--boss-key` | Windows only: global shortcut (e.g. `Ctrl+Alt+Shift+1`) or `none` (immediate). See [Boss keys](manager.md#boss-keys-and-the-system-tray). |
 | `--next-translator` | ARM64 translator for Next on Windows and Linux. Takes effect on the next cold boot. See [advanced settings](advanced.md#modavdtoml) for defaults and requirements. |
+| `--frame-generation`, `--frame-multiplier` | Test, Next on Windows only: frame generation and its multiplier (2–6, default 2). Takes effect when the window is reopened and needs the matching [component](#components). See [frame generation and super resolution](manager.md#frame-generation-and-super-resolution-test). |
+| `--super-resolution` | Test, Next on Windows only: enlarges the picture in the window to the chosen resolution. Takes effect when the window is reopened. |
 | `--device-profile` | Next device profile ID; `default` restores the system model. |
 | `--soc-manufacturer`, `--soc-model`, `--gl-vendor`, `--gl-renderer` | SoC manufacturer and model, OpenGL ES vendor and renderer on Windows and [Linux](linux.md#device-profiles-and-arm64-translation) Next. Requires a Google Play image with KernelSU. Omit to keep, pass an empty string to clear. Cold boot to apply. |
 
@@ -305,6 +309,7 @@ modavd components fetch [--engine next] [--accept-license]
                         [--mirror ID] [--mirror-url URL] [--keep-downloads]
                         [--connect-timeout S] [--stall-timeout S] [--manifest-timeout S]
 modavd components fetch --kernelsu
+modavd components fetch --frame-generation fsr|xess|dlss
 modavd components import-playstore <file or folder>…
 modavd components import-ksu <file or folder>… [--lkm-sha256 SHA256]
 modavd components prune-legacy [--yes]
@@ -312,6 +317,7 @@ modavd components prune-legacy [--yes]
 
 - **Google components**: On Windows and native Apple Silicon macOS builds, use `fetch` or `fetch --engine next` for adb and the Android 17 Google Play image. Linux offers `components status` only; [prepare the SDK manually](linux.md#preparing-the-root-folder-and-sdk). `import-playstore`, `import-ksu` and `prune-legacy` are Windows-only.
 - **KernelSU fetch (`fetch --kernelsu`)**: Applies only to **Windows x64 Android 14 (API 34) Classic**. It **must be used alone** and cannot be combined with `--engine`, `--accept-license`, `--mirror`, `--mirror-url`, `--keep-downloads`, `--play-store` or any other `fetch` option (doing so returns `usage`, exit code `2`). KernelSU for the Android 17 (API 37) Next engine ships with the full ModAVD package and is not downloaded with this command.
+- **Frame generation fetch (`fetch --frame-generation`)**: a test for Next on Windows. It also **must be used alone**. The files come from the official GitHub releases of AMD, Intel or NVIDIA, are checked against pinned sizes and SHA-256, and go to `sdk\framegen`, which ModAVD updates keep. Read the vendor's license terms before use.
 
 See [Fetching the Google components](maintenance.md#fetching-the-google-components), [Google Play Store](maintenance.md#google-play-store) and [KernelSU](maintenance.md#kernelsu-experimental).
 

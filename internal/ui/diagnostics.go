@@ -6,6 +6,7 @@ import (
 	"reflect"
 
 	"modavd/internal/components"
+	"modavd/internal/framegen"
 )
 
 type DiagComponent struct {
@@ -29,6 +30,8 @@ type DiagComponentsResult struct {
 	PlayStore components.PlayStoreStatus `json:"play_store"`
 	// KernelSU is the optional KernelSU component's five files in detail.
 	KernelSU components.KernelSUStatus `json:"kernelsu"`
+	// FrameGen: the runtimes of the frame generation test, and whether the window program has it.
+	FrameGen components.FrameGenStatus `json:"frame_generation"`
 }
 
 type DiagLicenseResult struct {
@@ -131,4 +134,7 @@ type diagBackend interface {
 	// ImportKernelSU is components.ImportKernelSU on the root (the files the page uploaded).
 	FetchKernelSU(context.Context, func(DiagProgress)) (*components.KernelSUImportResult, error)
 	ImportKernelSU(context.Context, []components.ImportFile, func(DiagProgress)) (*components.KernelSUImportResult, error)
+	FetchFrameGen(context.Context, string, func(DiagProgress)) (*components.FrameGenResult, error)
+	// FrameGenCapabilities: what the graphics cards can do with the downloaded runtimes, by runtime. Takes seconds.
+	FrameGenCapabilities(context.Context) (map[string]framegen.Capability, error)
 }

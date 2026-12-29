@@ -25,6 +25,7 @@ import (
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/framegen"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
@@ -729,6 +730,32 @@ func TestNextDeviceProfileUpdate(t *testing.T) {
 	res, err = update(avd.DefaultDeviceProfile)
 	if err != nil || res.Instance.Config.DeviceProfile != avd.DefaultDeviceProfile {
 		t.Fatalf("restore default: %+v, %v", res, err)
+	}
+}
+
+func TestNextFrameGenerationUpdate(t *testing.T) {
+	m, _ := opsTestManager(t)
+	inst := nextBootInstance(t, m, CreateRequest{})
+	str := func(s string) *string { return &s }
+	three := 3
+	if cfg := func() InstanceConfig {
+		in, _ := m.instance(inst.Index)
+		return instanceConfig(in, m.Root.InstanceMeta(inst.Index))
+	}(); cfg.FrameGeneration != "off" || cfg.SuperResolution != "off" {
+		t.Fatalf("a new instance: %+v", cfg)
+	}
+	res, err := m.Update(t.Context(), inst.Index, UpdateRequest{FrameGeneration: framegen.Change{Backend: str("xess"), Multiplier: &three, Upscale: str("1440p")}})
+	if err != nil || res.AppliesNextBoot || res.Applied["frame_generation"] != "xess" || res.Applied["frame_multiplier"] != 3 || res.Applied["super_resolution"] != "1440p" {
+		t.Fatalf("update: %+v, %v", res, err)
+	}
+	if cfg := res.Instance.Config; cfg.FrameGeneration != "xess" || cfg.FrameMultiplier != 3 || cfg.SuperResolution != "1440p" {
+		t.Fatalf("config: %+v", cfg)
+	}
+	if _, err := m.Update(t.Context(), inst.Index, UpdateRequest{FrameGeneration: framegen.Change{Backend: str("auto")}}); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("unknown backend: %v", err)
+	}
+	if got := framegen.FromMeta(m.Root.InstanceMeta(inst.Index)).Backend; got != "xess" {
+		t.Fatalf("a refused change was saved: %s", got)
 	}
 }
 

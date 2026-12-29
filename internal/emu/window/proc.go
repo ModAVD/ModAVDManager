@@ -18,6 +18,7 @@ package window
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,6 +35,7 @@ import (
 	"modavd/internal/emu/watch"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/framegen"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
 	"modavd/internal/keymap"
@@ -296,7 +298,9 @@ func (m *ProcService) Environment(i int) ([]string, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	env = windowfps.Environment(env, windowfps.Enabled(m.Root.InstanceMeta(i)))
+	meta := m.Root.InstanceMeta(i)
+	env = windowfps.Environment(env, windowfps.Enabled(meta))
+	env = framegen.Environment(env, m.frameGeneration(i, framegen.FromMeta(meta)))
 	if layout := m.Root.WindowProgramLayout(); layout.Linux {
 		return linuxPlayerEnv(m.Root, layout.Dir, i, env), "", nil
 	}
@@ -319,6 +323,33 @@ func (m *ProcService) Environment(i int) ([]string, string, error) {
 	}
 	extra, session := hostlaunch.NextKeymapEnv(m.Root, i, legacy)
 	return append(env, extra...), session, nil
+}
+
+// frameGeneration is what of the instance's choice the window program can be started with. What it cannot do is left out
+// with a warning: the window opens as usual.
+func (m *ProcService) frameGeneration(i int, s framegen.Settings) framegen.Settings {
+	off := framegen.Settings{Backend: framegen.Off, Upscale: framegen.Off}
+	if s.Backend == framegen.Off && s.Upscale == framegen.Off {
+		return off
+	}
+	if exe := Exe(m.Root); !framegen.Supported(exe) {
+		m.Log.Warnf("实例 %d 的补帧和超分辨率未开启：窗口程序不支持，请更新 ModAVD", i)
+		return off
+	}
+	if s.Backend == framegen.Off {
+		return s
+	}
+	if err := framegen.Place(m.Root.SDK(), Dir(m.Root), s.Backend); err != nil {
+		r, _ := framegen.RuntimeOf(s.Backend)
+		if errors.Is(err, framegen.ErrMissing) {
+			m.Log.Warnf("实例 %d 的补帧未开启：尚未下载 %s 组件", i, r.Name)
+		} else {
+			m.Log.Warnf("实例 %d 的补帧未开启：无法准备 %s 组件", i, r.Name)
+			m.Log.Infof("%v", err)
+		}
+		s.Backend = framegen.Off
+	}
+	return s
 }
 
 // The player shares the engine's SDK, AVD home and private adb server, but
@@ -375,7 +406,8 @@ func prependPath(env []string, dirs ...string) []string {
 // Start starts instance i's window program after its engine process q (launched or
 // adopted). It returns the running window program; an existing one is never started twice. A
 // failure only warns: the instance stays up headless.
-func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Process) (host.Process, bool) {
+func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Process,
+	present ...*hostlaunch.PresentPipePair) (host.Process, bool) {
 	i := in.Index
 	if p, ok := m.Find(i, &q); ok {
 		return p, true
@@ -428,8 +460,15 @@ func (m *ProcService) Start(ctx context.Context, in *avd.Instance, q host.Proces
 	args := Args(in.Name, console, m.Root.AdbServerPort())
 	env = bindWindowEngine(env, q, console)
 	// NoErrorDialogs: a DLL the check above cannot see (an indirect one) must not pop up Windows' own box.
-	p, err := m.process.Spawn(exe, args, host.StartOptions{Dir: Dir(m.Root), Env: env,
-		OutputPath: logPath, NoErrorDialogs: true})
+	options := host.StartOptions{Dir: Dir(m.Root), Env: hostlaunch.StripPresentPipeEnv(env),
+		OutputPath: logPath, NoErrorDialogs: true}
+	if len(present) == 1 && present[0] != nil {
+		present[0].Window(&options)
+	}
+	p, err := m.process.Spawn(exe, args, options)
+	if len(present) == 1 && present[0] != nil {
+		present[0].Close()
+	}
 	if err != nil {
 		m.Log.Warnf("实例 %d 的窗口未能打开，实例仍在后台运行", i)
 		m.Log.Infof("%s", errs.LogText(err))

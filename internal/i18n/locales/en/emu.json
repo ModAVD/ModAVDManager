@@ -1,4 +1,8 @@
 {
+  "实例 %d 的补帧和超分辨率未开启：窗口程序不支持，请更新 ModAVD": "Frame generation and super resolution are off for instance %d: the window program does not support them. Update ModAVD.",
+  "实例 %d 的补帧未开启：尚未下载 %s 组件": "Frame generation is off for instance %d: the %s component has not been downloaded",
+  "实例 %d 的补帧未开启：无法准备 %s 组件": "Frame generation is off for instance %d: the %s component could not be prepared",
+  "补帧和超分辨率仅适用于 Windows 新引擎": "Frame generation and super resolution work only with the new engine on Windows",
   "测量前台图层帧率超时": "Timed out measuring the foreground layer frame rate",
   "无法测量前台图层帧率。请确认实例正在运行，保持单个应用全屏显示并重试。": "Cannot measure the foreground layer frame rate. Check that the instance is running, keep one app in full screen and try again.",
   "实例 %d 的窗口无法读取外部实例登记，请检查存放位置中的同名 INI 文件": "The window for instance %d cannot read the external registration. Check for a conflicting INI file in the storage location",

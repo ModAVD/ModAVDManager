@@ -69,7 +69,7 @@ const DEVICES = [{ id: 'xiaomi-18', name: 'Xiaomi 18', manufacturer: 'Xiaomi', b
   { id: 'pixel-9-pro', name: 'Google Pixel 9 Pro', manufacturer: 'Google', brand: 'google', model: 'Pixel 9 Pro' }];
 function makeNext(inst) {
   Object.assign(inst, { engine: 'next', engine_caps: NEXT_CAPS, bridge: 'off', play_store: true, next_app_root: { index: inst.index, setting: 'auto', enabled: false, manager_installed: null } });
-  Object.assign(inst.config, { next_translator: 'auto', show_window_fps: false, device_profile: 'default', data_encryption: 'none' });
+  Object.assign(inst.config, { next_translator: 'auto', show_window_fps: false, frame_generation: 'off', frame_multiplier: 2, super_resolution: 'off', device_profile: 'default', data_encryption: 'none' });
 }
 
 const GPU = 'Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 3060/PCIe/SSE2), OpenGL ES 3.0 (4.5.0 NVIDIA 566.36)';
@@ -438,7 +438,10 @@ function componentList() {
     { id: 'play-store', name: 'Google Play 商店', version: db.store.ready ? '14' : '', build: '', installed: db.store.ready, optional: true, local_sdk: false }];
 }
 
-const sdkJob = () => db.jobs.find((j) => (j.kind === 'components' || j.kind === 'playstore-import') && j.state === 'running');
+const sdkJob = () => db.jobs.find((j) => ['components', 'playstore-import', 'framegen-fetch'].includes(j.kind) && j.state === 'running');
+// the runtimes of 补帧
+const frameStatus = () => ({ supported: true, runtimes: [['fsr', 'AMD FSR', '2.4.0', 28.3], ['xess', 'Intel XeSS', '3.0.2', 22.3], ['dlss', 'NVIDIA DLSS', '2.14.16', 34.7]]
+  .map(([id, name, version, mb]) => ({ id, name, version, ready: !!db.frames?.[id], download_bytes: mb * 2 ** 20, license_url: 'https://example.com/' + id })) });
 
 // 使用我自己的文件: the mock knows a file by its name (the real import by its size, then its hash): *.zip is the Play
 // image, the five names are the files, a name with "bad" fails its hash, anything else is not one of them.
@@ -1220,7 +1223,18 @@ async function handle(url, init) {
   }
   if (p === '/api/components' && method === 'GET') {
     if (db.diagMode === 'components-error') return errResp('internal', '组件状态暂不可用', '稍后重试');
-    return json({ root: ROOT, components: componentList(), play_store: storeStatus(), kernelsu: ksuStatus() });
+    return json({ root: ROOT, components: componentList(), play_store: storeStatus(), kernelsu: ksuStatus(), frame_generation: frameStatus() });
+  }
+  if (p === '/api/components/fetch-framegen' && method === 'POST') {
+    if (sdkJob()) return errResp('busy', '另一次组件安装尚未结束');
+    const j = newJob('framegen-fetch', -1);
+    setTimeout(() => { db.frames = { ...db.frames, [body.id]: true }; }, 2500);
+    runDiag(j, 'components');
+    return json(j, 202);
+  }
+  if (p === '/api/components/framegen-capabilities' && method === 'GET') {
+    await sleep(800);
+    return json({ capabilities: { xess: { available: true, max_multiplier: 4 }, dlss: { available: true, max_multiplier: 2 } } });
   }
   if (p === '/api/components/legacy' && method === 'GET') {
     const items = db.junk ? [{ id: 'system-image', name: 'Android 17 调试版系统镜像', path: 'x', bytes: 3.4 * 2 ** 30 }, { id: 'play-store', name: '商店组件 play-store-next', path: 'y', bytes: 0.2 * 2 ** 30 }] : [];
@@ -1363,7 +1377,7 @@ async function handle(url, init) {
         Object.assign(inst.config, { orientation: body.orientation, width: w, height: inst.config.resolution });
         applied.orientation = body.orientation;
       }
-      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'next_translator', 'device_profile']) {
+      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'frame_generation', 'frame_multiplier', 'super_resolution', 'next_translator', 'device_profile']) {
         if (body[k] != null) { inst.config[k] = k === 'fps' && inst.engine !== 'next' ? snapFPS(body[k]) : body[k]; applied[k] = inst.config[k]; }
       }
       if (body.sound != null) {

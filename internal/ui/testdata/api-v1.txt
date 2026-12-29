@@ -95,6 +95,15 @@ ComponentsResult.components[].name string
 ComponentsResult.components[].optional bool
 ComponentsResult.components[].version string
 ComponentsResult.engine? string
+ComponentsResult.frame_generation object
+ComponentsResult.frame_generation.runtimes [object]
+ComponentsResult.frame_generation.runtimes[].download_bytes number
+ComponentsResult.frame_generation.runtimes[].id string
+ComponentsResult.frame_generation.runtimes[].license_url string
+ComponentsResult.frame_generation.runtimes[].name string
+ComponentsResult.frame_generation.runtimes[].ready bool
+ComponentsResult.frame_generation.runtimes[].version string
+ComponentsResult.frame_generation.supported bool
 ComponentsResult.kernelsu object
 ComponentsResult.kernelsu.dir string
 ComponentsResult.kernelsu.download_available bool
@@ -297,6 +306,8 @@ InstanceInfo.config.dpi number
 InstanceInfo.config.dpi_setting number
 InstanceInfo.config.fps number
 InstanceInfo.config.fps_invalid? bool
+InstanceInfo.config.frame_generation? string
+InstanceInfo.config.frame_multiplier? number
 InstanceInfo.config.gl_renderer? string
 InstanceInfo.config.gl_vendor? string
 InstanceInfo.config.height number
@@ -310,6 +321,7 @@ InstanceInfo.config.smart_memory_optimization? bool
 InstanceInfo.config.soc_manufacturer? string
 InstanceInfo.config.soc_model? string
 InstanceInfo.config.sound string
+InstanceInfo.config.super_resolution? string
 InstanceInfo.config.width number
 InstanceInfo.create_eta.end_ms number
 InstanceInfo.create_eta.total_ms number

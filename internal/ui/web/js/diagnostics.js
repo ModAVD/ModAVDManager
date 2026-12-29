@@ -31,6 +31,8 @@ export async function startJob(request) {
 
 export const storeStatus = () => S.components?.play_store || null;
 export const ksuStatus = () => S.components?.kernelsu || null;
+// the runtimes of 补帧: none where the window program does not have it
+export const frameRuntimes = () => (S.components?.frame_generation?.supported && S.components.frame_generation.runtimes) || [];
 
 // ---- files chosen on this computer. The server checks sizes and hashes; its limit is eight files: five and the archive, with
 // room for one given twice.
@@ -61,7 +63,7 @@ async function send(kind, path, files) {
   }
 }
 async function hand(kind, path, files) {
-  if (upload || ['components', 'playstore-import', 'ksu-import'].some(activeJob)) throw refusal(T.comp.wait);
+  if (upload || ['components', 'playstore-import', 'ksu-import', 'framegen-fetch'].some(activeJob)) throw refusal(T.comp.wait);
   if (files.length > MAX_IMPORT) throw refusal(T.comp.tooMany(MAX_IMPORT));
   const empty = files.find((f) => !f.size);
   if (empty) throw refusal(T.comp.empty(empty.name));
@@ -81,3 +83,4 @@ export function fetchKernelSU() {
   refusals.delete('ksu-import');
   return startJob(api.post('/api/components/fetch-ksu', {}));
 }
+export const fetchFrames = (id) => startJob(api.post('/api/components/fetch-framegen', { id }));

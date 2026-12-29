@@ -160,6 +160,7 @@ export function receiptOf(job, does) {
       return r.enabled ? said(T.done.root(name), { text: T.done.rootNote }) : said(T.done.rootOff(name));
     case 'playstore-install': return r.installed ? said(T.done.shop(name), { text: T.done.shopNote, ms: 12000 }) : odd(T.done.shopPart(name), T.done.shopPartNote);
     case 'playstore-uninstall': return r.state === 'absent' ? said(T.done.shopGone(name)) : odd(T.done.shopLeft(name), T.done.again);
+    case 'framegen-fetch': return said(T.done.comp);
     case 'playstore-import': case 'ksu-import': return said(r.skipped ? T.done.filesSame : T.done.files);
     case 'ksu-install': return r.installed ? said(T.done.ksu(name)) : odd(T.done.ksuPart(name), T.strip.unknown);
     case 'ksu-uninstall': return r.state === 'absent' && !(r.warnings || []).length ? said(T.done.ksuOff(name)) : odd(T.done.ksuOff(name), (r.warnings || []).join('\n') || T.strip.unknown);

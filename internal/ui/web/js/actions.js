@@ -137,7 +137,7 @@ export function onJob(job, streamed = false) {
   if (job.state !== 'running') settleEnded(job.id, job);
   // components were just installed: 组件 and its chip in the top bar read the root again (the server dropped its cached check)
   if (job.kind === 'components' && job.state === 'done' && prev && prev.state === 'running') runCheck(true);
-  if ((job.kind === 'components' || job.kind === 'playstore-import' || job.kind === 'ksu-import') && job.state !== 'running' && prev && prev.state === 'running') reloadComponents();
+  if ((job.kind === 'components' || job.kind === 'playstore-import' || job.kind === 'ksu-import' || job.kind === 'framegen-fetch') && job.state !== 'running' && prev && prev.state === 'running') reloadComponents();
   if (job.state !== 'running' && S.watch.delete(job.id)) notify(job);
   if (S.jobs.size > 80) {
     const old = [...S.jobs.values()].filter((j) => j.state !== 'running').sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));

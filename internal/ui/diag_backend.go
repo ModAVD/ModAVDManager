@@ -6,6 +6,7 @@ import (
 	"modavd/internal/components"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/framegen"
 	"modavd/internal/logx"
 	"modavd/internal/report"
 	"modavd/internal/root"
@@ -42,7 +43,7 @@ func (b *realDiagBackend) Components(ctx context.Context) (*DiagComponentsResult
 	store := components.PlayStoreState(b.r)
 	ksu := components.KernelSUState(b.r)
 	return &DiagComponentsResult{Root: b.r.Dir, Components: append(toDiagComponents(diagComponents(b.r)), playStoreComponent(store)),
-		PlayStore: store, KernelSU: ksu}, nil
+		PlayStore: store, KernelSU: ksu, FrameGen: components.FrameGenState(b.r)}, nil
 }
 
 func (b *realDiagBackend) License(ctx context.Context, source components.SourceSettings) (*DiagLicenseResult, error) {
@@ -105,6 +106,22 @@ func (b *realDiagBackend) ImportKernelSU(ctx context.Context, files []components
 			progress(diagProgressFromComponent(p))
 		}
 	}})
+}
+
+func (b *realDiagBackend) FetchFrameGen(ctx context.Context, id string, progress func(DiagProgress)) (*components.FrameGenResult, error) {
+	return components.FetchFrameGen(ctx, b.r, id, components.Options{Log: b.log, Progress: func(p components.Progress) {
+		if progress != nil {
+			progress(diagProgressFromComponent(p))
+		}
+	}})
+}
+
+func (b *realDiagBackend) FrameGenCapabilities(ctx context.Context) (map[string]framegen.Capability, error) {
+	caps, err := emu.FrameGenCapabilities(ctx, b.r)
+	if err != nil {
+		return nil, errs.Wrap(errs.Internal, err, "无法检测显卡是否支持补帧").WithOutput(err.Error())
+	}
+	return caps, nil
 }
 
 func (b *realDiagBackend) Collect(ctx context.Context, opt DiagCollectOptions, progress func(DiagProgress)) (*DiagCollectResult, error) {

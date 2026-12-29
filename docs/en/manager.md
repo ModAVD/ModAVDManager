@@ -47,6 +47,17 @@ Double-click `ModAVD.exe` in the package root. The window opens with the followi
 
 **Settings → General → Send usage statistics** is on by default. Start reports include the environment and a locally generated random ID. Each system account has separate IDs for production, development and regression tests. The IDs persist across upgrades. Turning reporting off stops reports from the manager, CLI and AUTO-MAS and clears the local reporting IDs. If you turn it back on, the next report gets a new ID. See [Privacy](https://modavd.github.io/en/guide/privacy#usage-count).
 
+### Frame generation and super resolution (test)
+
+New engine on Windows only, off by default. Turn them on under **Window picture** in the instance settings or with [`modavd set`](cli.md); they take effect when the window is reopened. The group is not shown when the window program does not support it.
+
+- **Only the picture in the window changes**: the frame rate in Android is not raised, screenshots stay the same, and automation scripts gain nothing.
+- **Frame generation**: choose AMD FSR, Intel XeSS or NVIDIA DLSS. Download its component first under **Components → Optional components**; the files come from the vendor's official release. Without the component, or when the graphics card does not support it, the window opens as usual without added frames.
+- **Frame multiplier**: 2× by default. Shown only when the graphics card supports more.
+- **Super resolution**: enlarges the picture to 1080p, 1440p or 2160p. On its own it needs no component. Together with DLSS frame generation the picture is enlarged by DLSS, otherwise by FSR 1.
+- **DLSS**: frame generation needs an NVIDIA RTX 40 series card or newer, uses about 1.4 GB more memory, and pauses while the window is not in the foreground. When the instance is started with its window, it also uses the game's depth information for a better picture.
+- Both pause while the picture is in portrait and resume in landscape.
+
 ### Boss keys and the system tray
 
 #### Boss keys (Windows only)

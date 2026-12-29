@@ -107,6 +107,8 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
                [--diagnostics on|off] [--sound always|window|off]
                [--app-keepalive on|off] [--boss-key 组合|none]
                [--next-translator auto|google|digitalis] [--device-profile ID]
+               [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N]
+               [--super-resolution off|1080p|1440p|2160p]
                [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]
 ```
 
@@ -118,6 +120,8 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--diagnostics` | 仅 Windows：`on` 或 `off`（立即生效，关闭会立即清理日志）。详见[诊断模式](manager.md#诊断模式)。 |
 | `--boss-key` | 仅 Windows：全局快捷键（如 `Ctrl+Alt+Shift+1`）或 `none`（立即生效）。详见[老板键](manager.md#老板键和托盘)。 |
 | `--next-translator` | Windows 和 Linux 新引擎的 ARM64 转译层，下次冷启动生效。默认值和要求见[高级设置](advanced.md#modavdtoml)。 |
+| `--frame-generation`、`--frame-multiplier` | 测试功能，仅 Windows 新引擎：补帧和倍率（2–6，默认 2），重新打开窗口后生效。要先下载对应的[补帧组件](#components)。详见[补帧和超分辨率](manager.md#补帧和超分辨率测试)。 |
+| `--super-resolution` | 测试功能，仅 Windows 新引擎：将窗口中的画面放大到所选分辨率，重新打开窗口后生效。 |
 | `--device-profile` | 新引擎机型 ID；`default` 恢复系统机型。 |
 | `--soc-manufacturer`、`--soc-model`、`--gl-vendor`、`--gl-renderer` | Windows 和 [Linux](linux.md#机型和-arm64-转译) 新引擎的 SoC 厂商、型号和 OpenGL ES 厂商、渲染器名称。需要 Google Play 镜像和 KernelSU。省略保留，空串清除，冷启动生效。 |
 
@@ -305,6 +309,7 @@ modavd components fetch [--engine next] [--accept-license]
                         [--mirror ID] [--mirror-url URL] [--keep-downloads]
                         [--connect-timeout S] [--stall-timeout S] [--manifest-timeout S]
 modavd components fetch --kernelsu
+modavd components fetch --frame-generation fsr|xess|dlss
 modavd components import-playstore <文件或文件夹>…
 modavd components import-ksu <文件或文件夹>… [--lkm-sha256 SHA256]
 modavd components prune-legacy [--yes]
@@ -312,6 +317,7 @@ modavd components prune-legacy [--yes]
 
 - **普通 Google 组件下载**：Windows 和 Apple Silicon macOS 原生构建使用 `fetch` 或 `fetch --engine next` 下载 adb 和 Android 17 Google Play 镜像。Linux 仅提供 `components status` 检查，需要[手动准备 SDK](linux.md#准备根目录和-sdk)。`import-playstore`、`import-ksu` 和 `prune-legacy` 仅用于 Windows。
 - **KernelSU 组件下载（`fetch --kernelsu`）**：仅用于 **Windows x64 Android 14（API 34）经典引擎**，**必须独立使用**，不能与 `--engine`、`--accept-license`、`--mirror`、`--mirror-url`、`--keep-downloads`、`--play-store` 等任何其他 `fetch` 选项组合（否则返回 `usage`，退出码 `2`）。Android 17（API 37）新引擎的 KernelSU 随 ModAVD 整包提供，不通过该命令下载。
+- **补帧组件下载（`fetch --frame-generation`）**：测试功能，仅 Windows 新引擎，同样**必须独立使用**。从 AMD、Intel 或 NVIDIA 的官方 GitHub 发布下载，逐个核对大小和 SHA-256，放在 `sdk\framegen`，更新 ModAVD 时保留。使用前请阅读各厂商的许可条款。
 
 说明、平台差异、镜像规则与退出码见[补全 Google 组件](maintenance.md#补全-google-组件)、[Google Play 商店](maintenance.md#google-play-商店)与 [KernelSU](maintenance.md#kernelsu实验)。
 

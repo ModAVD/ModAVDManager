@@ -56,6 +56,8 @@ const (
 	kindKernelSUModuleInstall = "ksu-module-install"
 	kindKernelSUModuleRemove  = "ksu-module-remove"
 
+	kindFrameGenFetch = "framegen-fetch" // a runtime of the frame generation test (framegen.go)
+
 	// the reported GLES 3.2 (gles32.go): an instance's switch on and off
 	kindBridgeRestore = "bridge-restore"
 	kindGLES32On      = "gles32-on"
@@ -123,6 +125,8 @@ func kindLabel(kind string) string {
 		return "移除 KernelSU"
 	case kindKernelSUImport:
 		return "导入 KernelSU 组件文件"
+	case kindFrameGenFetch:
+		return "下载补帧组件"
 	case kindKernelSUModuleInstall:
 		return "导入 KernelSU 模块"
 	case kindKernelSUModuleRemove:
@@ -142,7 +146,7 @@ func kindLabel(kind string) string {
 // sdkJob: a root job that writes the root's sdk\ (components fetch, the store's import, KernelSU import). bootJob: an instance job that
 // boots the instance, so reads sdk\. The two never run at the same time.
 func sdkJob(kind string) bool {
-	return kind == kindComponents || kind == kindPlayStoreImport || kind == kindKernelSUImport
+	return kind == kindComponents || kind == kindPlayStoreImport || kind == kindKernelSUImport || kind == kindFrameGenFetch
 }
 
 func bootJob(kind string) bool {
