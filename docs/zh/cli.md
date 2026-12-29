@@ -317,7 +317,7 @@ modavd components prune-legacy [--yes]
 
 - **普通 Google 组件下载**：Windows 和 Apple Silicon macOS 原生构建使用 `fetch` 或 `fetch --engine next` 下载 adb 和 Android 17 Google Play 镜像。Linux 仅提供 `components status` 检查，需要[手动准备 SDK](linux.md#准备根目录和-sdk)。`import-playstore`、`import-ksu` 和 `prune-legacy` 仅用于 Windows。
 - **KernelSU 组件下载（`fetch --kernelsu`）**：仅用于 **Windows x64 Android 14（API 34）经典引擎**，**必须独立使用**，不能与 `--engine`、`--accept-license`、`--mirror`、`--mirror-url`、`--keep-downloads`、`--play-store` 等任何其他 `fetch` 选项组合（否则返回 `usage`，退出码 `2`）。Android 17（API 37）新引擎的 KernelSU 随 ModAVD 整包提供，不通过该命令下载。
-- **补帧组件下载（`fetch --frame-generation`）**：测试功能，仅 Windows 新引擎，同样**必须独立使用**。从 AMD、Intel 或 NVIDIA 的官方 GitHub 发布下载，逐个核对大小和 SHA-256，放在 `sdk\framegen`，更新 ModAVD 时保留。下载前先显示厂商的许可协议，输入 `y` 同意才继续；只有 `--accept-license` 可以一起用，表示已经看过并同意，`--json` 时必须给。协议和文件存在一起。
+- **补帧组件下载（`fetch --frame-generation`）**：测试功能，仅 Windows 新引擎，同样**必须独立使用**。从 AMD、Intel 或 NVIDIA 的官方 GitHub 发布下载，逐个核对大小和 SHA-256，放在 `sdk\framegen`，更新 ModAVD 时保留。下载前先显示厂商的许可协议，输入 `y` 同意才继续；只有 `--accept-license` 可以一起用，表示已经看过并同意。使用 `--json` 下载时，缺少 `--accept-license` 会在联网前返回 `usage`（退出码 `2`）。协议和文件存在一起。
 
 说明、平台差异、镜像规则与退出码见[补全 Google 组件](maintenance.md#补全-google-组件)、[Google Play 商店](maintenance.md#google-play-商店)与 [KernelSU](maintenance.md#kernelsu实验)。
 

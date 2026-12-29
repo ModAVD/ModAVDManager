@@ -89,6 +89,9 @@ func FetchFrameGen(ctx context.Context, r *root.Root, id string, o Options) (*Fr
 	if rt.Ready(target) {
 		return &FrameGenResult{Root: r.Dir, Skipped: true, Runtime: frameGenRuntime(r, rt)}, nil
 	}
+	if o.JSON && !o.AcceptLicense {
+		return nil, frameGenNeedsLicense()
+	}
 	f.clearStaging()
 	staging := filepath.Join(f.stagingRoot(), framegen.Dir)
 	defer f.removeStaging(staging)

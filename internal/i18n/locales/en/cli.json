@@ -231,7 +231,7 @@
   "不能更新：%s\n": "Cannot update: %s\n",
   "不装 arm64 执行桥，以后开机也不装（默认 modavd / 管理器开机时自动装上）": "Do not install the arm64 execution bridge, and do not install it on later starts either (by default modavd / the manager installs it automatically at start)",
   "不认识的按键方案操作": "Unknown keymap action",
-  "不询问，直接视为同意《Android 软件开发套件许可协议》（自动化用；协议全文照样取回并打印，取不到照样退出）；--json 时必须给": "Do not ask; treat the Android Software Development Kit License Agreement as accepted (for automation; the full text is still fetched and printed, and it still exits if it cannot be fetched); required with --json",
+  "不询问，视为已同意《Android 软件开发套件许可协议》或所选补帧组件的厂商许可协议（仍会取回并显示全文，取不到就退出）。使用 --json 时必须给": "Accept the Android Software Development Kit License Agreement or the selected frame generation component's vendor license without prompting. The full terms are still fetched and shown. If that fails, the command exits. Required with --json.",
   "不通（代理不转 UDP）": "Not working (the proxy does not forward UDP)",
   "不需要根目录。protocol 是 --json 输出、退出码和 MCP 工具的版本，字段改了含义或去掉时才加一。": "Does not need a root folder. protocol is the version of the --json output, exit codes and MCP tools; it is incremented only when a field changes meaning or is removed.",
   "为了按可写系统开机，关机后又开了一次": "Started again after shutdown to boot with a writable system",

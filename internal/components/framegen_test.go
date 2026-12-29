@@ -74,6 +74,11 @@ func TestFetchFrameGen(t *testing.T) {
 	}
 	frameGenSupported = func(string) bool { return true }
 
+	if _, err := FetchFrameGen(context.Background(), r, rt.ID, Options{JSON: true, Input: strings.NewReader("y\n")}); errs.CodeOf(err) != errs.Usage || len(fetched) != 0 {
+		t.Fatalf("json without --accept-license: %v, %v", err, fetched)
+	}
+	empty("json")
+
 	// the terms come first: without a yes nothing else is asked for
 	want := "NVIDIA “Agreement”\nline 2"
 	if text, err := FrameGenLicense(context.Background(), rt.ID); err != nil || text != want {
@@ -85,7 +90,6 @@ func TestFetchFrameGen(t *testing.T) {
 		code string
 	}{
 		{"no answer possible", Options{}, errs.Usage},
-		{"json", Options{JSON: true, Input: strings.NewReader("y\n")}, errs.Usage},
 		{"no", Options{Input: strings.NewReader("n\n")}, errs.LicenseDeclined},
 		{"nothing typed", Options{Input: strings.NewReader("")}, errs.LicenseDeclined},
 		{"other terms", Options{AcceptLicense: true, LicenseSHA256: LicenseSHA256("other")}, errs.ComponentsRejected},

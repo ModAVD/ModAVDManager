@@ -157,7 +157,7 @@ var (
 	optLaunch = flagSpec{"launch", kindString, "包名[/Activity]",
 		"开机并做完开机后的设置以后，打开这个应用并等它到前台（最多 30 秒）；实例已经在运行就直接打开"}
 	optAcceptLicense = flagSpec{"accept-license", kindBool, "",
-		"不询问，直接视为同意《Android 软件开发套件许可协议》（自动化用；协议全文照样取回并打印，取不到照样退出）；--json 时必须给"}
+		"不询问，视为已同意《Android 软件开发套件许可协议》或所选补帧组件的厂商许可协议（仍会取回并显示全文，取不到就退出）。使用 --json 时必须给"}
 	optFetchKSU      = flagSpec{"kernelsu", kindBool, "", "单独从正式发布下载并校验经典引擎（Android 14 API 34）KernelSU 组件（仅 Windows，不能与其他 fetch 选项一起使用）"}
 	optFetchFrameGen = flagSpec{"frame-generation", kindString, "fsr|xess|dlss", "单独从厂商的官方发布下载并校验补帧组件（测试，仅 Windows 新引擎，除 --accept-license 外不能与其他 fetch 选项一起使用）"}
 	optKeepDownloads = flagSpec{"keep-downloads", kindBool, "", "装好后保留 downloads 里的 zip（默认装好即删，省 1.5 GB）"}
