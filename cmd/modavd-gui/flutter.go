@@ -2,8 +2,7 @@ package main
 
 // FlutterUI in a Linux package: ui/flutter/modavd_fluent. It is a program of its own that finds the manager of a root by
 // the state file (internal/ui/API.md 第三方界面怎么连接) and starts one with --no-window when there is none. Where the package
-// has it, it is the window that this manager opens; the official window or the browser takes its place when it does not
-// start.
+// has it, it is the window that the package's own manager opens; the browser takes its place when it does not start.
 
 import (
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"modavd/internal/logx"
@@ -24,6 +24,8 @@ const (
 	flutterGrace = 1500 * time.Millisecond
 	// flutterStartup: a failure this early means that it never showed a window.
 	flutterStartup = 15 * time.Second
+	// flutterPoll is how often a FlutterUI that is no child of this process is looked for.
+	flutterPoll = 3 * time.Second
 )
 
 // flutterUI is the root's FlutterUI, "" when it has none that can be run.
@@ -38,24 +40,26 @@ func flutterUI(r *root.Root) string {
 	return p
 }
 
-// flutterDesktop opens FlutterUI, and what comes next when that fails.
+// flutterDesktop opens FlutterUI, and the browser when that fails.
 type flutterDesktop struct {
 	start    func() (exited <-chan error, err error)
-	stayed   func() bool // after an update: FlutterUI is still open and finds the new manager
-	next     ui.Desktop  // the official window; nil: this build has none
-	fallback func()      // the browser
-	again    func()      // asks this manager for a window once more
+	fallback func() // the browser
+	again    func() // asks this manager for a window once more
 	log      *logx.Logger
 	grace    time.Duration
 
 	mu     sync.Mutex
 	broken bool // it does not work here; the next launch of the manager tries it again
+
+	window atomic.Pointer[ui.Window] // the FlutterUI that was opened or kept last, nil once the browser has taken its place
 }
 
-// startFlutter runs exe for the root. The session's token is neither among its arguments nor in its environment.
+// startFlutter runs exe for the root. The session's token is neither among its arguments nor in its environment. What it
+// or the loader prints goes where this manager's own messages go. Never a pipe: FlutterUI outlives the manager.
 func startFlutter(exe, rootDir string) (<-chan error, error) {
 	cmd := exec.Command(exe, "--root", rootDir)
 	cmd.Dir = rootDir
+	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -64,13 +68,18 @@ func startFlutter(exe, rootDir string) (<-chan error, error) {
 	return exited, nil
 }
 
-func (d *flutterDesktop) Open(pageURL string) (*ui.Window, error) {
+// Window is the FlutterUI that counts as this manager's window until it exits: it ends its event stream while it is
+// minimized.
+func (d *flutterDesktop) Window() *ui.Window { return d.window.Load() }
+
+func (d *flutterDesktop) Open(string) (*ui.Window, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if stayed := d.stayed; stayed != nil {
-		d.stayed = nil // only for the window that comes with the start
-		if stayed() {
-			d.log.Infof("FlutterUI 一直开着，不再打开新窗口")
+	if w := d.window.Load(); w != nil {
+		select {
+		case <-w.Done:
+		default:
+			d.log.Infof("FlutterUI 已经开着，不再打开新窗口")
 			return nil, nil
 		}
 	}
@@ -84,23 +93,25 @@ func (d *flutterDesktop) Open(pageURL string) (*ui.Window, error) {
 				}
 			case <-time.After(d.grace):
 				d.log.Infof("已打开 FlutterUI")
-				go d.watch(exited)
+				done := make(chan struct{})
+				d.window.Store(&ui.Window{Started: time.Now(), Done: done})
+				go d.watch(exited, done)
 				return nil, nil
 			}
 		}
 		d.fail(err)
 	}
-	if d.next != nil {
-		return d.next.Open(pageURL)
-	}
+	d.window.Store(nil)
 	d.fallback()
 	return nil, nil
 }
 
 // watch replaces a FlutterUI that ends with an error before it can have been of use.
-func (d *flutterDesktop) watch(exited <-chan error) {
+func (d *flutterDesktop) watch(exited <-chan error, done chan<- struct{}) {
 	started := time.Now()
-	if err := <-exited; err != nil && time.Since(started) < flutterStartup {
+	err := <-exited
+	close(done)
+	if err != nil && time.Since(started) < flutterStartup {
 		d.mu.Lock()
 		d.fail(err)
 		d.mu.Unlock()
@@ -110,31 +121,34 @@ func (d *flutterDesktop) watch(exited <-chan error) {
 
 func (d *flutterDesktop) fail(err error) {
 	d.broken = true
-	d.log.Warnf("FlutterUI 没有启动，改用管理器自己的窗口: %v", err)
+	d.log.Warnf("FlutterUI 没有启动，改用浏览器: %v", err)
 }
 
-// Close leaves FlutterUI open: during an update it waits for the new manager.
-func (d *flutterDesktop) Close() error {
-	if d.next == nil {
+// keep takes over a FlutterUI that stayed open through an update; it finds the new manager by itself.
+func (d *flutterDesktop) keep(running func() bool, poll time.Duration) {
+	if !running() {
+		return
+	}
+	done := make(chan struct{})
+	d.window.Store(&ui.Window{Started: time.Now(), Done: done})
+	go func() {
+		defer close(done)
+		for running() {
+			time.Sleep(poll)
+		}
+	}()
+}
+
+// openDesktop is what this manager opens as its window, nil for the browser. own: it is the root's own manager. FlutterUI
+// connects to no other one.
+func openDesktop(r *root.Root, inst *instance, own bool, log *logx.Logger) *flutterDesktop {
+	exe := flutterUI(r)
+	if exe == "" || !own {
 		return nil
 	}
-	return d.next.Close()
-}
-
-// openDesktop is what this manager opens as its window, nil for the usual browser window. afterUpdate: it was started by
-// an update, during which FlutterUI stays open.
-func openDesktop(r *root.Root, inst *instance, afterUpdate func() bool, log *logx.Logger) ui.Desktop {
-	fallback := func() { showBrowserFile(loginPath(inst.path), false) }
-	var official ui.Desktop
-	if newDesktop != nil {
-		official = newDesktop(fallback)
-	}
-	exe := flutterUI(r)
-	if exe == "" {
-		return official
-	}
 	return &flutterDesktop{
-		start: func() (<-chan error, error) { return startFlutter(exe, r.Dir) }, stayed: afterUpdate, next: official, fallback: fallback,
+		start:    func() (<-chan error, error) { return startFlutter(exe, r.Dir) },
+		fallback: func() { showBrowserFile(loginPath(inst.path), false) },
 		again: func() {
 			st, err := readState(r)
 			if err == nil {
@@ -143,7 +157,7 @@ func openDesktop(r *root.Root, inst *instance, afterUpdate func() bool, log *log
 					return
 				}
 			}
-			log.Warnf("没能改用管理器自己的窗口: %v", err)
+			log.Warnf("没能改用浏览器: %v", err)
 		},
 		log: log, grace: flutterGrace,
 	}

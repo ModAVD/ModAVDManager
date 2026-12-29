@@ -6,9 +6,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/ui"
 )
@@ -124,12 +126,20 @@ func TestLinuxWindowModes(t *testing.T) {
 	if flutterUI(withFlutter) != exe || flutterUI(plain) != "" {
 		t.Error("FlutterUI of the package not found")
 	}
+	inst := &instance{path: filepath.Join(t.TempDir(), "ui.json")}
+	if openDesktop(plain, inst, true, logx.Nop()) != nil || openDesktop(withFlutter, inst, true, logx.Nop()) == nil {
+		t.Error("the front end does not follow the package")
+	}
+	// FlutterUI refuses a manager that is not the root's own and would wait for another one forever
+	if useDesktop(withFlutter, false, false, false) || openDesktop(withFlutter, inst, false, logx.Nop()) != nil {
+		t.Error("a manager from another folder opens FlutterUI")
+	}
 	for _, tc := range []struct {
 		r       *root.Root
 		args    []string
 		desktop bool
 	}{
-		{plain, nil, newDesktop != nil},
+		{plain, nil, false},
 		{withFlutter, nil, true},
 		{withFlutter, []string{"--browser"}, false},
 		{withFlutter, []string{"--no-window"}, false},
@@ -137,12 +147,16 @@ func TestLinuxWindowModes(t *testing.T) {
 	} {
 		var out reported
 		a, _, ok := parseArgs(tc.args, out.report)
-		if !ok || useDesktop(tc.r, a.noWindow, a.browser) != tc.desktop {
+		if !ok || useDesktop(tc.r, true, a.noWindow, a.browser) != tc.desktop {
 			t.Errorf("mode %v, parsed %+v, reports %v", tc.args, a, out.msgs)
+		}
+		// an update opens the manager again the way it was started
+		if got := reopenArgs(tc.r, a, logx.Nop()); got == nil || !slices.Equal(got.Args, append([]string{"--root", tc.r.Dir}, tc.args...)) {
+			t.Errorf("reopen %+v, want %q", got, tc.args)
 		}
 	}
 	t.Setenv("WAYLAND_DISPLAY", "")
-	if useDesktop(withFlutter, false, false) {
+	if useDesktop(withFlutter, true, false, false) {
 		t.Fatal("headless manager requested a desktop window")
 	}
 }

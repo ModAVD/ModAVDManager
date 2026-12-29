@@ -136,7 +136,7 @@
 另外要注意：
 
 - 令牌能完全控制这个根目录。不要写进命令行参数、环境变量、日志和问题包。
-- Windows 上管理器在托盘里有图标，界面关掉以后它继续运行，由用户在托盘里点「退出」。macOS、Linux，以及托盘图标放不成的时候，60 秒没有事件流连着，管理器做完正在跑的任务就退出。
+- Windows 上管理器在托盘里有图标，界面关掉以后它继续运行，由用户在托盘里点「退出」。macOS、Linux，以及托盘图标放不成的时候，60 秒没有事件流连着，管理器做完正在跑的任务就退出。Linux 整包的管理器自己打开的 FlutterUI，以及更新前后一直开着的 FlutterUI，开着时管理器不退出，关掉约 5 秒后才退出。
 - 网页形式的界面不在这一版的范围里：不是 GET 的请求只接受管理器自己的地址作 `Origin`，管理器也不托管第三方的页面。这类界面要自带后端，由后端提供页面。
 
 ## 错误
@@ -594,9 +594,9 @@ Windows 新引擎在 `engines` 和 `engine_caps` 中通过 `storage_dir: true` �
      命令行把结果和本次随机 ID 写进 `.update\manager-results\<ID>.json`，释放启动锁，再按原来的参数（`--root`，以及 `--port`、`--no-window`、`--dev`）重新打开管理器，通过 `--update-handoff <ID>` 传递本次 ID。新管理器只读对应结果，放进 `handoff`。如果已有管理器在运行，这次启动通过 `POST /api/update/handoff/receive` 转交本次 ID。页面先用 `POST /api/update/handoff/take` 领取结果，只有领到的窗口提示，随后从服务端清掉。普通启动不读取无 ID 的旧版结果。换不上也照样重新打开，仍有效的暂存留着，下次不用重下。失败和取消会释放任务独占，允许再次操作实例。
 - **Linux 整包**（`linux_package` 是 `true`）：发布的是 `ModAVD-<版本>-linux-x64.tar.gz`，由管理器自己换上，命令行只能 `status` 和 `check`。
   - 能不能更新：根目录里有 Linux x64 的 `modavd-manifest.json`，并且正在运行的管理器就是整包里的 `modavd-gui`，`can_install` 才是 `true`。否则 `updatable` 是 `false`，原因在 `not_updatable_reason` 和 `advice`，要用户手动更新；检查更新也直接返回这个原因，不联网。
-  - 来源只有 GitHub：取带有整包和官方 SHA-256 的最高版本，`package_id` 由版本和摘要组成。`source` 总是 `github`。更新代理、GitHub 下载镜像和更新通道照常可用；Mirror 酱、CDK 和 token 要有受保护的存储，Linux 上没有，设置它们回 422 `unsupported`。
+  - 来源只有 GitHub：取带有整包和官方 SHA-256 的最高版本，`package_id` 由版本和摘要组成。`source` 总是 `github`。最近的发布里没有 Linux 整包时，检查照样成功：`checked` 是 `true`，`latest_version` 为空，原因在 `message`。更新代理、GitHub 下载镜像和更新通道照常可用；Mirror 酱、CDK 和 token 要有受保护的存储，Linux 上没有，设置它们回 422 `unsupported`。
   - `POST /api/update/apply` 必须带 `confirmed` 和检查到的 `package_id`，缺一个、检查还没结束或者 `package_id` 不是最近一次检查的，回 422 `not_ready`。任务里再查一次发布，内容变了就失败，要重新检查。
-  - 任务先核对已安装的文件，再下载、解包、逐个核对，这时实例可以照常使用。有文件和安装时不同、整包的文件夹里有清单以外的文件，或者新版要用的名字已经被占用，就不更新。然后切换到独占，检查挡住更新的程序：`modavd mcp`、别的 `modavd` 或 `modavd-gui`、不属于要关的实例的 Fishtank 窗口，以及正在新建的实例；有就失败，`message` 里写明程序名和 pid，一台实例都不关。FlutterUI 不挡更新，更新期间一直开着。都没有才关掉实例，结果 `handoff` 是 `true`，管理器退出。
+  - 任务先核对已安装的文件，再下载、解包、逐个核对，这时实例可以照常使用。有文件和安装时不同、整包的文件夹里有清单以外的文件，或者新版要用的名字已经被占用，就不更新，`message` 里列出这些文件（最多 10 个，更多的在 `output` 里）。然后切换到独占，检查挡住更新的程序：`modavd mcp`、别的 `modavd` 或 `modavd-gui`、不属于要关的实例的 Fishtank 窗口，以及正在新建的实例；有就失败，`message` 里写明程序名和 pid，一台实例都不关。FlutterUI 不挡更新，更新期间一直开着。都没有才关掉实例，结果 `handoff` 是 `true`，管理器退出。
   - 换上：旧管理器关掉服务以后，把清单里的文件和文件夹逐项和新的互换，再启动新的 `modavd-gui`，一分钟内等它能连接。换到一半被打断、新的管理器没启动或没有按时能连接，都会换回旧版、重新打开旧的管理器，原因在 `handoff` 和 `last_update_failure`。只动新旧清单里列出的文件，`sdk`、`avd`、`downloads`、`logs`、`mas-avd.json` 和其他文件都不动。
 - 管理器装的时候不带 AUTO-MAS 的版本检查（和人用命令行装一样）。
 - 开始前就拒绝、不开任务（422，Windows）：管理器不知道怎么重新打开自己（`unsupported`）；根目录没有 `tools\modavd.exe`，或者它的版本和管理器不一样（`not_ready`，旧版命令行不认这些选项）。与其他根任务冲突时回 409 `busy`；更新进入独占后，实例操作也回 409。

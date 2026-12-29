@@ -222,7 +222,7 @@ func TestLauncherUpdatesPackage(t *testing.T) {
 	for _, tc := range []struct{ name, oldManager, newManager, want string }{
 		{"new manager answers", "never run", "", "0.70.0"},
 		{"new manager cannot be run", "", "not a program", "0.61.2"},
-		{"new manager ends at once", "", "#!/bin/sh\necho 'libwebkit2gtk-4.1.so.0: cannot open shared object file' >&2\nexit 127\n", "0.61.2"},
+		{"new manager ends at once", "", "#!/bin/sh\necho 'libmissing.so.1: cannot open shared object file' >&2\nexit 127\n", "0.61.2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := packageRoot(t, tc.oldManager, tc.newManager)
@@ -238,7 +238,7 @@ func TestLauncherUpdatesPackage(t *testing.T) {
 			}
 			checkManager(t, r, tc.want)
 			out, _ := os.ReadFile(filepath.Join(r.LogsDir(), update.ManagerUpdateLog))
-			if strings.Contains(tc.newManager, "libwebkit2gtk") && !strings.Contains(string(out), "libwebkit2gtk") {
+			if strings.Contains(tc.newManager, "libmissing") && !strings.Contains(string(out), "libmissing") {
 				t.Errorf("the reason is not in the log: %s", out)
 			}
 			u := update.New(r, nil, update.Options{})
