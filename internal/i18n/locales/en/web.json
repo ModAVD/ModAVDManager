@@ -888,6 +888,7 @@
   "尝试次数过多，请更换配对码后重新连接": "Too many tries. Get a new code, then connect again",
   "展开「{name}」": "Expand “{name}”",
   "已不再允许「{name}」": "“{name}” is no longer allowed",
+  "已保存到「{folder}」，不会自动上传。反馈问题时请附上此文件，并在公开发布前检查其中的个人信息。": "Saved to {folder}, not uploaded. Attach the file when you report a problem, and check it for personal information before you publish it.",
   "已保存到桌面，不会自动上传。反馈问题时请附上此文件，并在公开发布前检查其中的个人信息。": "Saved to the desktop, not uploaded. Attach the file when you report a problem, and check it for personal information before you publish it.",
   "已保存并生效": "Saved and applied",
   "已保存的帧率无效，请重新选择": "The saved frame rate is not valid. Choose another one",

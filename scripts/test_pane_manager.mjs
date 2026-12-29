@@ -602,6 +602,10 @@ test('a file that is too large for GitHub, and an export that failed', async () 
     assert.equal(boxes()[0][0], tone);
   }
   assert.match(boxes()[0][2], /超过 GitHub 附件 25 MB 的上限/);
+  for (const [folder, said] of [[undefined, /^已保存到桌面，/], ['/home/bob', /^已保存到「\/home\/bob」，/]]) {
+    await task('j7', 'collect-info', -1, 'done', { result: { zip_path: '/home/bob/a.zip', folder, zip_bytes: 1 } });
+    assert.match(boxes()[0][2], said);
+  }
   await task('j7', 'collect-info', -1, 'failed', { error: { message: '无法写入桌面' } });
   assert.deepEqual([boxes()[0].slice(0, 2), acts()[0]], [['err', '导出失败'], '重试']);
   assert.match(boxes()[0][2], /^无法写入桌面\n/);
@@ -1465,7 +1469,7 @@ test('the remote access module: a refusal is said, one that has changed is impor
 // ---- the same pages on other computers: what a page offers is what the back end declares
 const on = (name, more = {}) => {
   const { root, info, caps } = p.HOSTS[name];
-  S.info = { ...S.info, bug_report_supported: !!root.capabilities?.reports, ...info, ...more.info };
+  S.info = { ...S.info, bug_report_supported: name === 'windows', ...info, ...more.info };
   if (!info.window_start) delete S.info.window_start;
   return (...list) => p.show(...list.map((x) => ({ ...x, engine_caps: x.engine === 'next' ? { ...x.engine_caps, ...caps, ...more.caps } : x.engine_caps })))
     .then(() => { S.list = { root: 'X:\\ModAVD', instances: S.list.instances, preview_engines: true, engines: [{ kind: 'next' }], ...root, ...(root.capabilities && { capabilities: { ...root.capabilities, ...more.capabilities } }) }; notify(); return settle(); });
@@ -1517,7 +1521,8 @@ test('the runtimes of 补帧 and the settings with them: on Windows only', async
 });
 
 test('问题反馈: without an export the folder of the logs, without a desktop not even that', async () => {
-  for (const [name, more, logs, folder] of [['older', {}, true, false], ['windows', {}, true, false], ['macos', {}, true, false], ['linux', {}, false, true], ['linux', { capabilities: { open_folders: false } }, false, false]]) {
+  for (const [name, more, logs, folder] of [['older', {}, true, false], ['windows', {}, true, false], ['macos', {}, true, false], ['linux', {}, true, false],
+    ['linux', { capabilities: { reports: false } }, false, true], ['linux', { capabilities: { reports: false, open_folders: false } }, false, false]]) {
     closePane();
     await on(name, more)(next(0));
     openFeedback();
@@ -1527,7 +1532,7 @@ test('问题反馈: without an export the folder of the logs, without a desktop 
     assert.equal(all('.tip').some((x) => x.textContent === T.feed.before), logs, name);
   }
   closePane();
-  await on('linux')(next(0));
+  await on('linux', { capabilities: { reports: false } })(next(0));
   openFeedback();
   await settle();
   await click(row('打开日志文件夹'));

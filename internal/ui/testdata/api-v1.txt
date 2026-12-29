@@ -76,6 +76,7 @@ CloneResult.instance InstanceInfo
 CloneResult.source number
 CollectResult.entries [string]
 CollectResult.errors? [string]
+CollectResult.folder? string
 CollectResult.mas_found bool
 CollectResult.privacy_note string
 CollectResult.problems [string]

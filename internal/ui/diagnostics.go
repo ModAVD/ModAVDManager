@@ -107,6 +107,7 @@ type DiagSectionResult struct {
 
 type DiagCollectResult struct {
 	ZipPath     string              `json:"zip_path"`
+	Folder      string              `json:"folder,omitempty"` // report.CollectResult.Folder
 	ZipBytes    int64               `json:"zip_bytes"`
 	ZipSize     string              `json:"zip_size"`
 	Entries     []string            `json:"entries"`
