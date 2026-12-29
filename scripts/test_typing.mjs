@@ -3,18 +3,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { makeOutbox } from '../internal/ui/phone/web/js/outbox.js';
 import { makeTyping } from '../internal/ui/phone/web/js/typing.js';
 
 const PAD = '\u200b'.repeat(8);
-const settled = () => new Promise((r) => setTimeout(r, 0));
+const settled = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); };
 
 // field: a field with a keyboard. text is what Android has got.
 function field({ answer = async () => {} } = {}) {
-  const f = { raw: '', text: '', asked: [], errors: [], waits: [], commits: 0, overs: 0 };
+  const f = { raw: '', text: '', asked: [], errors: [], waits: [], commits: 0, overs: 0, to: 0, box: makeOutbox({ later: (g) => g() }) };
   f.keys = makeTyping({
     value: () => f.raw, put: (v) => { f.raw = v; },
-    send: (ops) => {
+    box: f.box,
+    sender: () => { const { to } = f; return { to, over: async () => { f.overs++; }, send: (ops) => {
       f.asked.push(structuredClone(ops));
+      f.last = to;
       return answer(ops).then(() => {
         for (const { text, back, key, times } of ops) {
           if (text) f.text += text;
@@ -23,9 +26,9 @@ function field({ answer = async () => {} } = {}) {
           else f.text += `<${key}${times > 1 ? times : ''}>`;
         }
       });
-    },
-    failed: (e) => f.errors.push(e.message), over: () => { f.overs++; },
-    commit: () => { f.commits++; }, wait: (g) => f.waits.push(g), rest: (g) => g(),
+    } }; },
+    failed: (e) => f.errors.push(e.message),
+    commit: () => { f.commits++; }, wait: (g) => f.waits.push(g),
   });
   f.type = (s) => { f.raw += s; f.keys.input(); };
   f.back = (n = 1) => { f.raw = [...f.raw].slice(0, -n).join(''); f.keys.input(); };
@@ -41,7 +44,6 @@ test('both pages have the same file', () => {
 test('letters go as they are typed; what is typed while a request is on its way goes together', async () => {
   const f = field();
   for (const c of 'hello') f.type(c);
-  assert.deepEqual(f.asked, [[{ text: 'h' }]]);
   await settled();
   assert.deepEqual(f.asked, [[{ text: 'h' }], [{ text: 'ello' }]]);
   assert.equal(f.text, 'hello');
@@ -179,6 +181,25 @@ test('keys: after what was typed before them, and nothing is corrected across th
   await settled();
   await settled();
   assert.deepEqual(f.asked.flat(), [{ text: 'ab' }, { key: 'left', times: 2 }, { key: 'backspace', times: 1 }]);
+});
+
+test('a tap waits for what was typed before it, and what is typed for another instance goes there', async () => {
+  const calls = [];
+  const f = field({ answer: () => new Promise((r) => calls.push(r)) });
+  const order = [];
+  f.type('a');
+  f.type('b');
+  f.box.add({ kind: 'do', run: async () => { order.push(['tap', f.text]); } });
+  f.type('c');
+  f.keys.done();
+  f.to = 1;
+  f.keys.begin();
+  f.type('d');
+  const to = [];
+  for (let i = 0; i < 4; i++) { await settled(); to.push([f.last, f.asked.at(-1)[0].text]); calls.shift()?.(); }
+  await settled();
+  assert.deepEqual([order, to], [[['tap', 'ab']], [[0, 'a'], [0, 'b'], [0, 'c'], [1, 'd']]]);
+  assert.equal(f.overs, 1, 'the first one is told that it is over');
 });
 
 test('what fails is not sent again, nor what waited behind it', async () => {

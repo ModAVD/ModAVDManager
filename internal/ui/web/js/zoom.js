@@ -9,6 +9,7 @@ import { S, instance, update } from './store.js';
 import { livePicture } from './live.js';
 import { previewFPS, previewFPSChoices, choosePreviewFPS } from './pagestate.js';
 import { toast } from './ui.js';
+import { makeOutbox } from './outbox.js';
 import { makeTyping } from './typing.js';
 import * as A from './actions.js';
 
@@ -134,19 +135,13 @@ export function dress(c) {
     const b = btn('key', icon(name), () => { if (b.getAttribute('aria-disabled') !== 'true') run(b); }, { title: text, 'aria-label': text });
     return b;
   };
-  // As on the phone, a tap or key must not overtake a swipe that is still being sent to Android.
-  let inputs = Promise.resolve();
+  // As on the phone, nothing overtakes what was done before it: a swipe that is still being sent, or typing for another field.
+  const box = makeOutbox();
   const send = (body) => {
     const current = live.inputGuard();
-    inputs = inputs.then(() => {
-      if (on?.live === live && c.acts.screen === 'tap' && current()) return A.input(c.i, body);
-    }).catch(() => {});
+    box.add({ kind: 'do', run: () => (on?.live === live && c.acts.screen === 'tap' && current() ? A.input(c.i, body) : undefined) });
   };
-  const typing = typingAt(c, live, (body) => {
-    const sent = inputs.then(() => A.type(c.i, body));
-    inputs = sent.catch(() => {});
-    return sent;
-  });
+  const typing = typingAt(c, live, box);
   const press = (name, text) => key(name, text, () => { typing.reset(); send({ type: 'key', key: name }); });
   // while it runs a second click asks for nothing new
   const once = (run) => async (b) => {
@@ -191,8 +186,8 @@ export function dress(c) {
 
 // typingAt is the field behind the large picture that takes the keyboard: el, open(shown), active(), reset(), close(). After a tap on
 // the picture the keys go to Android; shown, the screen keyboard of Windows comes as well (a tablet has no other). A tap
-// alone does not bring it: it would cover the game. post(body) sends in the order of the taps.
-function typingAt(c, live, post) {
+// alone does not bring it: it would cover the game.
+function typingAt(c, live, box) {
   const el = h('textarea', { class: 'typing', tabindex: '-1', rows: '1', inputmode: 'none', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-label': T.stage.typing });
   let said = '';
   let saidAt = 0;
@@ -207,9 +202,13 @@ function typingAt(c, live, post) {
     value: () => el.value,
     put(text) { if (el.value !== text) el.value = text; },
     commit() { el.blur(); el.focus({ preventScroll: true }); },
-    send: (ops) => post({ type: 'typing', ops }),
+    box,
+    sender: () => ({
+      to: c.i,
+      send: (ops) => A.type(c.i, { type: 'typing', ops }),
+      over: () => A.type(c.i, { type: 'typing_end' }), // a window can have the instance's IME again
+    }),
     failed,
-    over() { post({ type: 'typing_end' }).catch(() => {}); }, // a window can have the instance's IME again
   });
   let begun = false;
   let leaving = 0;

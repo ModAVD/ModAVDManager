@@ -6,6 +6,7 @@ import { landscape } from './land.js';
 import { progressOf, showProgress } from './steps.js';
 import { arrange, toPage, toPicture } from './geometry.js';
 import { makeFinger } from './gesture.js';
+import { makeOutbox } from './outbox.js';
 import { makeTyping } from './typing.js';
 import { makeLink } from './link.js';
 import { RUNNING } from './layout.js';
@@ -144,19 +145,13 @@ export function makeControl(app) {
   const forget = () => { bytes = null; size = null; frames = []; };
 
   // ---- input
-  let chain = Promise.resolve();
-  let queued = 0;
-  // send: one after the other, so that a tap does not overtake the swipe before it; what would pile up is dropped
+  const box = makeOutbox();
+  const post = (to, body) => call('POST', `/r/instances/${to}/input`, { body });
+  // send: nothing overtakes what was done before it; what would pile up is dropped
   function send(body) {
-    if (queued > 6) return Promise.reject(new Error('busy'));
+    if (box.count('do') > 6) return Promise.reject(new Error('busy'));
     const to = index;
-    queued++;
-    const sent = chain.then(() => {
-      if (body.layout && (to !== index || body.layout !== layout)) return;
-      return call('POST', `/r/instances/${to}/input`, { body });
-    });
-    chain = sent.catch(() => {}).finally(() => { queued--; });
-    return sent;
+    return box.add({ kind: 'do', run: () => (body.layout && (to !== index || body.layout !== layout) ? undefined : post(to, body)) });
   }
   const WHY = { view_only: 'viewOnly', no_field: 'noField', ime_window: 'window', ime_unavailable: 'ime' };
   // noText: why the running instance takes no text, as a text of T.control; the computer knows it beforehand
@@ -170,9 +165,16 @@ export function makeControl(app) {
     value: () => input.value,
     put(text) { if (input.value !== text) input.value = text; },
     commit() { input.blur(); input.focus({ preventScroll: true }); },
-    send: (ops) => send({ type: 'typing', ops }),
+    box,
+    sender() {
+      const to = index;
+      return {
+        to,
+        send: (ops) => post(to, { type: 'typing', ops }),
+        over: () => post(to, { type: 'typing_end' }), // a window on the computer can have the instance's IME again
+      };
+    },
     failed: (e) => failed(e, 'unsent'),
-    over() { send({ type: 'typing_end' }).catch(() => {}); }, // a window on the computer can have the instance's IME again
   });
   input.addEventListener('compositionstart', keyboard.start);
   input.addEventListener('compositionend', keyboard.end);
@@ -568,7 +570,9 @@ export function makeControl(app) {
     return stage.animate(back ? steps.reverse() : steps, { duration: back ? 300 : 380, easing: EASE, fill: back ? 'forwards' : 'none' });
   }
   function begin(to) {
+    if (begun) keyboard.done(); // what was typed belongs to the one before
     index = to;
+    if (begun) keyboard.begin();
     barred = '';
     take = blind = false;
     wanted = '';

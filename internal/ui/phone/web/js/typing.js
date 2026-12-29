@@ -11,7 +11,7 @@ const KEEP = 100;
 const PIECE = 1000; // characters of text in one step; the server takes 2000 in one request
 const STEPS = 64; // in one request
 const TIMES = 200; // presses in one step
-const PAUSE = 60; // ms between two requests: a phone may send 20 a second, and a key that is held comes more often
+const PAUSE = 60; // ms from one request to the next: a phone may send 20 a second, and a key that is held comes more often
 
 const segmenter = typeof Intl === 'object' && Intl.Segmenter ? new Intl.Segmenter() : null;
 const split = (text) => (segmenter ? Array.from(segmenter.segment(text), (s) => s.segment) : [...text]);
@@ -19,54 +19,52 @@ const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
 // how many backspaces take these away: Android removes an emoji as a whole, and of anything else one character at a time
 const presses = (parts) => parts.reduce((n, s) => n + (EMOJI.test(s) ? 1 : [...s].length), 0);
 
-// makeTyping: value() and put(text) read and write the field, put with the cursor at the end. send(ops) sends steps
-// ({text}, {back: UTF-16 units before the cursor} or {key, times}) and returns a promise; what fails is not sent again, for a part of it may have arrived, and
-// failed(error) says so. commit() makes the keyboard finish the word it is at; wait runs a function a moment later, for
-// keyboards that never say the word is finished; rest the same between two requests. over(): the typing has ended and everything has been sent.
-export function makeTyping({ value, put, send, failed, commit = () => {}, over = () => {}, wait = (f) => setTimeout(f, 250), rest = (f) => setTimeout(f, PAUSE) }) {
+// makeTyping: value() and put(text) read and write the field, put with the cursor at the end. What is typed goes into box
+// (outbox.js), in its order with everything else; sender() answers how to send it now, for typing belongs to the instance
+// it was meant for: {to, send(ops), over()}. ops are steps, {text}, {back: UTF-16 units before the cursor} or {key, times}.
+// What fails is not sent again, for a part of it may have arrived, and failed(error) says so. over: the typing has ended.
+// commit() makes the keyboard finish the word it is at; wait runs a function a moment later, for keyboards that never say
+// the word is finished.
+export function makeTyping({ value, put, box, sender, failed, commit = () => {}, wait = (f) => setTimeout(f, 250) }) {
   let typed = ''; // of what the instance has got, or will: what is still in the field
   let open = false; // between begin() and done()
   let composing = false;
   let enters = false; // an Enter waits for the word
-  let ending = false;
-  let used = false; // something was sent since the last over()
-  let busy = false;
-  let queue = [];
+  let used = null; // the sender something was given to since the last over()
 
-  const add = (step) => {
-    const last = queue.at(-1);
-    if (step.key && last?.key === step.key && last.times + step.times <= TIMES) last.times += step.times;
-    else if (step.text && last?.text && last.text.length + step.text.length <= PIECE) last.text += step.text;
-    else queue.push(step);
-  };
+  const length = (ops) => ops.reduce((n, o) => n + (o.text ? [...o.text].length : 0), 0);
+  // join: what is typed while a request is on its way goes together in the next one
+  function join(next) {
+    if (this.to !== next.to || this.ops.length + next.ops.length > STEPS || length(this.ops) + length(next.ops) > 2 * PIECE) return false;
+    for (const step of next.ops) {
+      const last = this.ops.at(-1);
+      if (step.key && last.key === step.key && last.times + step.times <= TIMES) last.times += step.times;
+      else if (step.text && last.text) last.text += step.text;
+      else this.ops.push(step);
+    }
+    return true;
+  }
+  let steps = []; // of the change that is looked at: a correction goes in one piece
+  const add = (step) => { steps.push(step); };
+  function hand() {
+    if (!steps.length) return;
+    used = used || sender();
+    const { to, send } = used;
+    for (let ops = []; steps.length; ops = []) {
+      do ops.push(steps.shift()); while (steps.length && ops.length < STEPS && length(ops) + length([steps[0]]) <= 2 * PIECE);
+      box.add({ kind: 'typing', to, ops, pause: PAUSE, join, run() { return send(this.ops).catch(stop); } });
+    }
+  }
+  // what waits right behind it was meant for the same field
+  function stop(e) {
+    box.drop('typing', true);
+    reset();
+    failed(e);
+  }
   const press = (key, times = 1) => { for (let n = times; n > 0; n -= TIMES) add({ key, times: Math.min(n, TIMES) }); };
   const write = (text) => { const all = [...text]; for (let i = 0; i < all.length; i += PIECE) add({ text: all.slice(i, i + PIECE).join('') }); };
   const back = (units) => { for (let n = units; n > 0; n -= 2 * PIECE) add({ back: Math.min(n, 2 * PIECE) }); };
-  const reset = () => { typed = ''; if (!composing) put(PAD); };
-
-  // one request after the other: what is typed meanwhile goes together in the next one
-  function pump() {
-    if (busy) return;
-    if (!queue.length) {
-      if (ending && used) { used = false; over(); }
-      return;
-    }
-    const ops = [];
-    let characters = 0;
-    while (queue.length && ops.length < STEPS) {
-      characters += queue[0].text ? [...queue[0].text].length : 0;
-      if (characters > 2 * PIECE) break;
-      ops.push(queue.shift());
-    }
-    busy = used = true;
-    send(ops).then(() => rest(() => { busy = false; pump(); }), (e) => {
-      busy = false;
-      queue = [];
-      reset();
-      failed(e);
-      pump();
-    });
-  }
+  const reset = () => { typed = ''; if (open && !composing) put(PAD); };
 
   function look() {
     if (!open) return; // an empty field would look like a backspace
@@ -87,6 +85,7 @@ export function makeTyping({ value, put, send, failed, commit = () => {}, over =
     else if (!text && pads < PAD.length) press('backspace');
     if (text === '\n') press('enter');
     else if (text) write(text);
+    hand();
     typed = now;
     if (!composing) {
       if (text.includes('\n')) reset();
@@ -95,7 +94,6 @@ export function makeTyping({ value, put, send, failed, commit = () => {}, over =
         put(PAD + typed);
       }
     }
-    pump();
   }
 
   // a key that is no text: the cursor may be somewhere else after it, so there is nothing left to correct
@@ -103,23 +101,23 @@ export function makeTyping({ value, put, send, failed, commit = () => {}, over =
     if (composing) return;
     look();
     press(name);
+    hand();
     reset();
-    pump();
   }
   const enter = () => { enters = false; key('enter'); };
 
   return {
     // the field has got the focus
-    begin() { open = true; ending = composing = enters = false; reset(); },
-    // it has lost it: the last word goes, then over()
+    begin() { open = true; composing = enters = false; reset(); },
+    // it has lost it, or belongs to another instance now: the last word goes, then over()
     done() {
       composing = enters = false;
       look();
       open = false;
       typed = '';
-      ending = true;
       put('');
-      pump();
+      if (used) box.add({ kind: 'over', run: used.over });
+      used = null;
     },
     // the cursor in Android may be somewhere else now
     reset,

@@ -71,6 +71,10 @@ func TestSessions(t *testing.T) {
 	check("the instance was started again", send("7"), nil, "close c", "d 7")
 	s.at(3).conn.(*fakeTyping).gone = true
 	check("gone since", send("8"), nil, "close d", "e 8")
+	old := s.at(3).idle
+	check("typed just as the time runs out", send("9"), nil, "e 9")
+	s.at(3).expire(&old)
+	check("and the connection stays", nil, nil)
 	s.Close(3)
 	check("done", nil, nil, "close e")
 	s.Close(3)

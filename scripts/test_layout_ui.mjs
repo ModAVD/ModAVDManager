@@ -1149,6 +1149,18 @@ test('typing at the large picture: after a tap the keys go to Android, in the or
     await pause();
     assert.deepEqual(bodies(), [{ type: 'tap', x: 640, y: 256, layout: 'preview' }, { type: 'typing', ops: [{ text: 'a' }] },
       { type: 'typing', ops: [{ key: 'enter', times: 1 }] }, { type: 'typing', ops: [{ key: 'left', times: 1 }] }]);
+    // the answers are slow, and the next field is tapped meanwhile: what was typed before that arrives before it
+    const answers = [];
+    store.sent.length = 0;
+    store.input = () => new Promise((r) => { answers.push(() => r({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) })); });
+    await change(field.value + 'x');
+    await change(field.value + 'y');
+    tap();
+    await change(field.value + 'z');
+    for (let k = 0; k < 4; k++) { await pause(); answers.shift()?.(); }
+    await pause();
+    assert.deepEqual(bodies().map((b) => (b.type === 'typing' ? b.ops[0].text : b.type)), ['x', 'y', 'tap', 'z']);
+    delete store.input;
     fire(key(0, '屏幕键盘'), 'click');
     assert.equal(field.inputMode, 'text');
     focusOn(field, 'the screen keyboard is asked for');

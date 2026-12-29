@@ -103,8 +103,20 @@ func (t *Sessions) Send(ctx context.Context, i, port int, serial string, ops []t
 	if k.idle != nil {
 		k.idle.Stop()
 	}
-	k.idle = time.AfterFunc(keepIdle, func() { t.Close(i) })
+	var timer *time.Timer
+	timer = time.AfterFunc(keepIdle, func() { k.expire(&timer) })
+	k.idle = timer
 	return err
+}
+
+// expire: nothing was typed for keepIdle. A timer that ran out just as something was typed waits for the lock, and is not
+// the one that counts any more when it gets it.
+func (k *kept) expire(timer **time.Timer) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.idle == *timer {
+		k.drop()
+	}
 }
 
 // Close ends the connection to instance i, so that a window can have the IME at once. Without one it does nothing.
