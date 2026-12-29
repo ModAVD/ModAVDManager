@@ -74,6 +74,9 @@ func TestMirrorDownloadPackageForPlatform(t *testing.T) {
 	if err := unsupportedUpdatePlatform(); err != nil {
 		t.Skip(err)
 	}
+	if root.CurrentPlatform().Linux() {
+		t.Skip("Linux packages do not come from MirrorChyan")
+	}
 	isolateRetrySettings(t)
 	r := &root.Root{Dir: t.TempDir()}
 	manifest := `{"version":"0.60.0","files":{"README.md":{"size":0,"sha256":"` + strings.Repeat("0", 64) + `"}}}`

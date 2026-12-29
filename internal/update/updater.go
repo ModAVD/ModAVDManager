@@ -8,6 +8,9 @@
 // MirrorChyan and GitHub), prepare (download, unpack, verify, stage — instances may run), install (prepare if needed, then
 // swap sdk\emulator and the package's other files; every instance must be off), recover (finish or undo a swap that
 // was cut off). Each step first recovers.
+//
+// The full package of Linux goes another way: it is a .tar.gz without an engine, and the manager in it installs it
+// (linux_package.go, linux_swap.go, linux_update.go). Only the release lookup, the download and the settings are shared.
 package update
 
 import (
@@ -147,6 +150,8 @@ type Status struct {
 	CurrentVersion         string   `json:"current_version"`          // vX.Y.Z, "" when unknown
 	EngineDamaged          bool     `json:"engine_damaged,omitempty"` // the package is known but its engine is incomplete
 	CurrentBuild           string   `json:"current_build"`            // Pkg.BuildId: mas-N (legacy, up to 0.41) or X.Y.Z; "" when unknown
+	LinuxPackage           bool     `json:"linux_package"`            // the manager itself installs the package here (linux_update.go); package_id is needed for that
+	PackageID              string   `json:"package_id"`               // the exact package a check offered, "" when none or not a Linux package
 	Source                 string   `json:"source"`                   // in effect: --source, else the setting (github / mirrorchyan)
 	Channel                string   `json:"channel"`                  // in effect: --channel, else the root's (stable / beta)
 	CDKSet                 bool     `json:"cdk_set"`                  // a MirrorChyan CDK is in effect (--cdk-dpapi or saved; never the CDK)
@@ -178,6 +183,9 @@ type Status struct {
 // updateBlocked is notUpdatable as an error (nil when the root can be updated): with the advice and the output of
 // the error behind it, where there is one.
 func (u *Updater) updateBlocked() error {
+	if linuxPackages {
+		return u.linuxBlocked()
+	}
 	reason := u.notUpdatable()
 	if reason == "" {
 		return nil
@@ -219,7 +227,11 @@ func (u *Updater) status() *Status {
 	if u.Opt.PackagePath == "" && !u.hasNativeTransaction() && !u.localOperation {
 		set = u.settings()
 	}
-	st := &Status{Root: u.Root.Dir, Source: set.Source, Channel: u.channel(), CDKSet: set.HasCDK(), GitHubTokenSet: set.githubToken != "", Notices: []string{}}
+	st := &Status{Root: u.Root.Dir, Source: set.Source, Channel: u.channel(), CDKSet: set.HasCDK(), GitHubTokenSet: set.githubToken != "", Notices: []string{},
+		LinuxPackage: linuxPackages}
+	if linuxPackages {
+		st.Source = SourceGitHub
+	}
 	if st.blocked = u.updateBlocked(); st.blocked != nil {
 		e := errs.As(st.blocked)
 		st.NotUpdatableReason, st.Advice = e.Message, e.Advice
@@ -252,14 +264,19 @@ func (u *Updater) status() *Status {
 func (u *Updater) Status() *Status { return u.status() }
 
 // Check asks for this platform's latest version. Whatever the saved source is, MirrorChyan's answer (without the CDK,
-// which costs nothing) counts, and GitHub's when it has none; a higher version on GitHub is only mentioned.
+// which costs nothing) counts, and GitHub's when it has none; a higher version on GitHub is only mentioned. A Linux root
+// that is not a package has nothing to compare, and no source is asked.
 func (u *Updater) Check(ctx context.Context) (*Status, error) {
 	st := u.status()
-	if err := unsupportedUpdatePlatform(); err != nil {
+	err := unsupportedUpdatePlatform()
+	if err == nil && linuxPackages {
+		err = st.blocked
+	}
+	if err != nil {
 		st.CheckError = errs.As(err).Message
 		return st, err
 	}
-	u, err := u.forNetwork()
+	u, err = u.forNetwork()
 	if err != nil {
 		st.CheckError = errs.As(err).Message
 		return st, err
@@ -276,6 +293,12 @@ func (u *Updater) Check(ctx context.Context) (*Status, error) {
 	if local, ok := LocalVersion(u.Root); ahead != nil && (!ok || local.Less(ahead.version)) {
 		st.GitHubNewer = ahead.version.String()
 		st.Notices = append(st.Notices, fmt.Sprintf("GitHub 已发布 %s，Mirror 酱尚未同步", ahead.version.Display()))
+	}
+	if linuxPackages {
+		if st.UpdateAvailable {
+			st.PackageID = r.packageID()
+		}
+		return st, nil // there never was a classic engine
 	}
 	if st.Updatable && st.UpdateAvailable && !st.UpdaterUpgradeRequired && r.nextOnly {
 		if _, err := u.checkKnownClassicSource(ctx, retainedCore); err != nil {
@@ -313,10 +336,10 @@ var githubGrace = 3 * time.Second
 
 // latest is the latest release for a check. Both sources are asked at once and MirrorChyan's answer counts; GitHub's
 // is used when MirrorChyan has none. ahead is GitHub's release when it is higher than the one MirrorChyan gave, nil
-// otherwise. --source github asks only GitHub.
+// otherwise. --source github asks only GitHub, and so do Linux packages: MirrorChyan has none.
 func (u *Updater) latest(ctx context.Context, st *Status) (r, ahead *release, err error) {
 	u.step("checking", "查最新版本")
-	if u.Opt.Source == SourceGitHub {
+	if u.Opt.Source == SourceGitHub || linuxPackages {
 		r, err = u.githubLatest(ctx)
 		return r, nil, err
 	}
@@ -418,6 +441,9 @@ func (u *Updater) begin(ctx context.Context, st *Status) (*host.FileLock, error)
 
 // Recover finishes or undoes a swap that was cut off and drops a preparation that was.
 func (u *Updater) Recover(ctx context.Context) (*Status, error) {
+	if linuxPackages {
+		return u.Status(), managerOnly()
+	}
 	if err := unsupportedUpdatePlatform(); err != nil {
 		return u.Status(), err
 	}
@@ -439,6 +465,9 @@ func (u *Updater) Recover(ctx context.Context) (*Status, error) {
 
 // Prepare downloads, verifies and stages the latest version (instances may keep running).
 func (u *Updater) Prepare(ctx context.Context) (*Status, error) {
+	if linuxPackages {
+		return u.Status(), managerOnly()
+	}
 	if u.nativeUpdates() || u.Opt.PackagePath != "" || u.Opt.PackageSHA256 != "" {
 		return u.nativeUpdate(ctx, false)
 	}
@@ -685,6 +714,9 @@ func (u *Updater) RefreshUpdaterRequirement(st *Status) Version {
 }
 
 func (u *Updater) minimumUpdaterAdvice(want Version) string {
+	if linuxPackages {
+		return fmt.Sprintf("请从 ModAVD 发布页下载 %s 版 Linux x64 整包（https://github.com/ModAVD/ModAVD/releases/tag/%s），关掉所有实例和管理器后解压覆盖到原根目录，再更新到最新版。", want.Display(), want.String())
+	}
 	if u.nativeUpdates() {
 		return fmt.Sprintf("请先退出所有实例和管理器，从 ModAVD 发布页下载 %s 版 macOS ARM64 整包（https://github.com/ModAVD/ModAVD/releases/tag/%s），按该版本的说明手动升级后重试。独立管理器 ZIP 不能用作整包更新。", want.Display(), want.String())
 	}
@@ -872,6 +904,9 @@ func (u *Updater) InstallHandoff(ctx context.Context) (*Status, error) {
 }
 
 func (u *Updater) install(ctx context.Context, handoff bool) (*Status, error) {
+	if linuxPackages {
+		return u.Status(), managerOnly()
+	}
 	if u.nativeUpdates() || u.Opt.PackagePath != "" || u.Opt.PackageSHA256 != "" {
 		return u.nativeUpdate(ctx, true)
 	}

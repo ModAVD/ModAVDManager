@@ -681,6 +681,9 @@ func init() {
 				optAfterPID, optReopen, optReopenArg, optHandoffID}, final: true,
 			run: runUpdate, human: humanOf(formatUpdateStatus),
 			available: func(h hostCaps) bool { return h.info.Capabilities.Update },
+			options: map[string]func(hostCaps) bool{"source": installsPackage, "cdk-dpapi": installsPackage, "automas-version": installsPackage,
+				"package": installsPackage, "sha256": installsPackage, "after-pid": installsPackage, "reopen": installsPackage,
+				"reopen-arg": installsPackage, "handoff-id": installsPackage},
 		},
 		{
 			name: "mcp", summary: "在 stdin / stdout 上提供 MCP 服务",
