@@ -75,7 +75,6 @@ type contact struct {
 type screen struct {
 	mu       sync.Mutex
 	conn     console
-	qemu     int // the process it belongs to
 	down     map[owner]*contact
 	tracking int
 	idle     *time.Timer
@@ -94,14 +93,22 @@ func (t *Screens) at(i int) *screen {
 	return t.of[i]
 }
 
-// Set says which fingers of source are on the screen of instance i, which runs as process qemu with its console at port:
-// a new one is put down, one that is not there any more is lifted, the others move. The fingers of other sources stay.
-func (t *Screens) Set(ctx context.Context, i, qemu, port int, source string, fingers []Finger) error {
+// Has says that there is a connection to instance i, so the process it was made to is still thought to run.
+func (t *Screens) Has(i int) bool {
 	s := t.at(i)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.conn != nil && s.qemu != qemu {
-		s.drop()
+	return s.conn != nil
+}
+
+// Set says which fingers of source are on the screen of instance i, which has its console at port:
+// a new one is put down, one that is not there any more is lifted, the others move. The fingers of other sources stay.
+func (t *Screens) Set(ctx context.Context, i, port int, source string, fingers []Finger) error {
+	s := t.at(i)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conn != nil && len(s.down) == 0 && len(fingers) > 0 && s.conn.Command("event send 0:0:0", step) != nil {
+		s.drop() // the instance was started again since: nothing was on the screen, so another connection does
 	}
 	if s.conn == nil {
 		if len(fingers) == 0 {
@@ -111,7 +118,7 @@ func (t *Screens) Set(ctx context.Context, i, qemu, port int, source string, fin
 		if err != nil {
 			return err
 		}
-		s.conn, s.qemu = conn, qemu
+		s.conn = conn
 		// one that a connection of before has left behind
 		if err := s.conn.Command("event send "+liftAll(), step); err != nil {
 			s.drop()
@@ -125,7 +132,7 @@ func (t *Screens) Set(ctx context.Context, i, qemu, port int, source string, fin
 			return err
 		}
 	}
-	s.keep(source, func() { t.Set(context.Background(), i, qemu, port, source, nil) }, func() { t.Close(i) })
+	s.keep(source, func() { t.Set(context.Background(), i, port, source, nil) }, func() { t.Close(i) })
 	return full
 }
 
