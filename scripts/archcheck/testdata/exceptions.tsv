@@ -403,7 +403,7 @@ internal/update/pkg_window.go	layout.checkPackageEmulator	root.CurrentPlatform	1
 internal/update/retained_classic.go	Updater.checkKnownClassicSource	root.CurrentPlatform	1	1	1
 internal/update/settings.go	CallerCDK	root.CurrentPlatform	1	1	1
 internal/update/settings.go	SaveCredentials	runtime.GOOS	1	1	1
-internal/update/settings.go	supported	root.CurrentPlatform	1	1	1
+internal/update/settings.go	var.supported	root.CurrentPlatform	1	1	1
 internal/update/source.go	Updater.mirrorLatest	root.CurrentPlatform	1	1	1
 internal/update/state.go	var.platform	root.CurrentPlatform	1	1	1
 internal/update/swap.go	Updater.processesUsing	host.ListProcesses	1	1	1

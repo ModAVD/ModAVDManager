@@ -41,6 +41,9 @@ func SavedChannel(r *root.Root) string {
 
 // SaveChannel sets the root's channel.
 func SaveChannel(r *root.Root, channel string) error {
+	if !supported() {
+		return errs.New(errs.Unsupported, "当前平台暂不支持保存更新设置")
+	}
 	channel, err := CheckChannel(channel)
 	if err != nil {
 		return err

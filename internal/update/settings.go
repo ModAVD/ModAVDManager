@@ -77,8 +77,9 @@ type settingsFile struct {
 var cdkEntropy = []byte("ModAVD update: MirrorChyan CDK")
 var githubTokenEntropy = []byte("ModAVD update: GitHub token")
 
-// supported: this build can update the package here, and so save what an update needs.
-func supported() bool { return root.CurrentPlatform().Capabilities().Update }
+// supported: this build can update the package here, and so save what an update needs. A variable for
+// the tests, which check both answers on every computer.
+var supported = func() bool { return root.CurrentPlatform().Capabilities().Update }
 
 // settingsPath is per user, independent of the installation; a variable for tests.
 var settingsPath = func() string {
