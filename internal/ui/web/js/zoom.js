@@ -9,7 +9,7 @@ import { S, instance, update } from './store.js';
 import { livePicture } from './live.js';
 import { previewFPS, previewFPSChoices, choosePreviewFPS } from './pagestate.js';
 import { toast } from './ui.js';
-import { makeOutbox } from './outbox.js';
+import { makeOutbox, CANCELED } from './outbox.js';
 import { makeTyping } from './typing.js';
 import * as A from './actions.js';
 
@@ -147,7 +147,9 @@ export function dress(c) {
   const box = boxOf(c.i);
   const send = (body) => {
     const current = live.inputGuard();
-    box.add({ kind: 'do', run: () => (on?.live === live && c.acts.screen === 'tap' && current() ? A.input(c.i, body) : undefined) });
+    // A.input answers nothing when it has failed, and has said why
+    const run = async () => (on?.live === live && c.acts.screen === 'tap' && current() && (await A.input(c.i, body))) || CANCELED;
+    box.add({ kind: 'do', of: live, leads: true, run });
   };
   const typing = typingAt(c, live, box);
   const press = (name, text) => key(name, text, () => { typing.reset(); send({ type: 'key', key: name }); });
@@ -217,6 +219,7 @@ function typingAt(c, live, box) {
       over: () => A.type(c.i, { type: 'typing_end' }), // a window can have the instance's IME again
     }),
     failed,
+    lost: () => failed(new Error('canceled')),
   });
   let begun = false;
   let leaving = 0;
@@ -269,6 +272,7 @@ export function undress() {
   for (const [type, fn] of Object.entries(listeners)) c.screen.removeEventListener(type, fn);
   live.run(false);
   typing.close();
+  boxOf(c.i).cancel((q) => q.of === live); // what was done on this picture and has not been sent is not made up for
   keys.remove();
   on = c.live = null;
   c.next = 0;

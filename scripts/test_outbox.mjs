@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { makeOutbox } from '../internal/ui/phone/web/js/outbox.js';
+import { makeOutbox, CANCELED } from '../internal/ui/phone/web/js/outbox.js';
 
 const settled = () => new Promise((r) => setTimeout(r, 0));
 function lane() {
@@ -52,6 +52,21 @@ test('a pause is from start to start', async () => {
   l.timers[0][0]();
   await settled();
   assert.deepEqual(l.ran, [1, 2]);
+});
+
+test('text goes only when the tap before it has gone', async () => {
+  for (const how of ['canceled', 'failed', 'taken away', 'gone']) {
+    const l = lane();
+    const text = { needs: true, gone: () => l.ran.push('lost') };
+    l.add('t', 'before', text);
+    l.box.add({ kind: 'do', leads: true, async run() { l.ran.push('tap'); if (how === 'failed') throw new Error('no'); return how === 'canceled' ? CANCELED : {}; } });
+    l.add('t', 'behind', text);
+    l.add('over', 'over');
+    if (how === 'taken away') l.box.cancel((q) => q.kind === 'do');
+    for (let i = 0; i < 3; i++) { await settled(); l.open.shift()?.ok(); }
+    await settled();
+    assert.deepEqual(l.ran, { canceled: ['before', 'tap', 'lost', 'over'], failed: ['before', 'tap', 'lost', 'over'], 'taken away': ['lost', 'before', 'over'], gone: ['before', 'tap', 'behind', 'over'] }[how], how);
+  }
 });
 
 test('drop: all of a kind, or only those before the next other one', async () => {
