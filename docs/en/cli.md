@@ -224,7 +224,7 @@ modavd stop --all [--force]
 | Command | Syntax | Description |
 | --- | --- | --- |
 | `window` | `modavd window <i> show\|hide\|detach` | Shows or hides the window of a windowed instance (Classic headless has none; Next starts the window program on `show`). `detach` closes the window of a Next instance, which keeps running headless. |
-| `install` | `modavd install <i> <apk> [--new-package package]` | Runs `adb install -r` by default, allowing updates. Timeout is `900` seconds. For a first install only, pass `--new-package com.example.game`. The manager checks the APK package name and asks Android to enforce the name and refuse replacement with `-R --pkg`. Choose a trusted single APK. A matching package name does not identify the publisher. |
+| `install` | `modavd install <i> <apk> [--new-package package]` | Runs `adb install -r` by default, allowing updates. Timeout is `900` seconds. For a first install only, pass `--new-package com.example.game`. The manager checks the APK package name and asks Android to enforce the name and refuse replacement with `-R --pkg`. For a first install, choose a trusted single APK directly. A symlink to the file is rejected. A matching package name does not identify the publisher. An explicit package mismatch in the host manifest check or Android installer sets `error.details.reason` to `package_mismatch`. An existing app yields `package_already_installed`. |
 | `shell` | `modavd shell <i> [--timeout seconds] <cmd...>` | Runs a guest command over private ADB. Prefix commands starting with `-` using `--`. Without `--json`, returns the guest exit code. |
 | `adb` | `modavd adb <i> [--] <adb args...>` | Passthrough to `adb -P <private> -s <serial>` with raw stdio and exit code (no JSON envelope). |
 

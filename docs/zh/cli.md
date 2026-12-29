@@ -224,7 +224,7 @@ modavd stop --all [--force]
 | 命令 | 语法 | 说明 |
 | --- | --- | --- |
 | `window` | `modavd window <i> show\|hide\|detach` | 显示或隐藏带窗口运行实例的窗口（无头经典实例无窗口；新引擎 `show` 会按需拉起窗口程序）。`detach` 关闭新引擎实例的窗口，实例不关机，继续无头运行。 |
-| `install` | `modavd install <i> <apk> [--new-package 包名]` | 默认执行 `adb install -r`，允许覆盖更新，最长等待 `900` 秒。加 `--new-package com.example.game` 只允许首次安装。管理器先核对 APK 包名，再让安卓用 `-R --pkg` 拒绝覆盖和包名不符的安装。请只选可信来源的单个 APK，包名不能证明发布者身份。 |
+| `install` | `modavd install <i> <apk> [--new-package 包名]` | 默认执行 `adb install -r`，允许覆盖更新，最长等待 `900` 秒。加 `--new-package com.example.game` 只允许首次安装。管理器先核对 APK 包名，再让安卓用 `-R --pkg` 拒绝覆盖和包名不符的安装。首次安装请直接选择可信来源的单个 APK 文件，不支持指向该文件的符号链接。包名不能证明发布者身份。主机清单或安卓安装会话明确拒绝包名时，`error.details.reason` 为 `package_mismatch`，已有同名应用时为 `package_already_installed`。 |
 | `shell` | `modavd shell <i> [--timeout 秒] <命令...>` | 经私有 ADB 执行客体命令。命令以 `-` 开头时先写 `--`；不带 `--json` 时退出码透传客体命令。 |
 | `adb` | `modavd adb <i> [--] <adb 参数...>` | 直接透传 `adb -P <私有端口> -s <序列号>`，不输出 JSON 信封，stdin/stdout/stderr 与退出码均为 adb 自身。 |
 

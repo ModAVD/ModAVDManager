@@ -34,6 +34,7 @@ import (
 // fakeManager records calls; each method uses its hook when set, else returns a plain result.
 type fakeManager struct {
 	archiveCLIProbe
+	newInstallManager
 	mu    sync.Mutex
 	calls []string
 	log   *logx.Logger
@@ -306,11 +307,6 @@ func (f *fakeManager) InstallAPK(ctx context.Context, i int, apkPath string) (*e
 		return f.install(i, apkPath)
 	}
 	return &emu.InstallResult{Index: i, APK: apkPath, Output: "Success"}, nil
-}
-
-func (f *fakeManager) InstallNewAPK(ctx context.Context, i int, apkPath, pkg string) (*emu.InstallResult, error) {
-	f.record("install-new " + itoa(i) + " " + apkPath + " " + pkg)
-	return &emu.InstallResult{Index: i, APK: apkPath, Package: pkg, Output: "Success"}, nil
 }
 
 func (f *fakeManager) LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error) {

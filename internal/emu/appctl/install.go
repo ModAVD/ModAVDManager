@@ -68,17 +68,38 @@ func (s *InstallService) InstallNew(ctx context.Context, i int, apkPath, pkg str
 	return s.install(ctx, i, apkPath, pkg)
 }
 
+func packageMismatch(pkg string) error {
+	return errs.WithDetails(errs.Newf(errs.InvalidArgument, "安装包的包名与指定的 %s 不符，未安装", pkg),
+		map[string]string{errs.Reason: "package_mismatch"})
+}
+
+// PackageInstallerSession reports an explicit --pkg rejection as INVALID_APK.
+// Signature, version and split conflicts share that code, so check the
+// package-specific detail on the same line before classifying a refusal.
+func rejectedPackage(out, pkg string) bool {
+	for line := range strings.Lines(out) {
+		_, detail, invalid := strings.Cut(line, "INSTALL_FAILED_INVALID_APK:")
+		if invalid && strings.Contains(detail, " specified package "+pkg+" inconsistent with ") {
+			return true
+		}
+	}
+	return false
+}
+
 func installArgs(path, pkg string) ([]string, error) {
 	if pkg == "" {
 		return []string{"install", "-r", path}, nil
+	}
+	// Preserve legacy symlink handling for replacement installs only.
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return nil, errs.Newf(errs.InvalidArgument, "找不到安装包 %s", filepath.Base(path)).WithOutput(path)
 	}
 	manifest, err := apk.ReadManifest(path)
 	if err != nil {
 		return nil, err
 	}
 	if manifest.Package != pkg {
-		return nil, errs.WithDetails(errs.Newf(errs.InvalidArgument, "安装包的包名与指定的 %s 不符，未安装", pkg),
-			map[string]string{errs.Reason: "package_mismatch"})
+		return nil, packageMismatch(pkg)
 	}
 	// A host check alone cannot prevent a concurrent install or a changed
 	// file. Ask Android to enforce both constraints in the install session.
@@ -122,6 +143,9 @@ func (s *InstallService) install(ctx context.Context, i int, apkPath, pkg string
 	}
 	last := resultLine(res.Out)
 	if res.Code != 0 || !strings.HasPrefix(last, "Success") {
+		if pkg != "" && rejectedPackage(res.Out, pkg) {
+			return nil, packageMismatch(pkg)
+		}
 		if pkg != "" && strings.Contains(res.Out, "INSTALL_FAILED_ALREADY_EXISTS") {
 			return nil, errs.WithDetails(errs.Newf(errs.InvalidArgument, "实例 %d 已安装 %s，未覆盖", i, pkg),
 				map[string]string{errs.Reason: "package_already_installed"})

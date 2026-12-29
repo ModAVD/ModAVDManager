@@ -422,9 +422,17 @@ func TestInstallNewAPKGuardsPackageAndNeverReplaces(t *testing.T) {
 	if errs.DetailsOf(err)[errs.Reason] != "package_already_installed" || len(calls) != 2 || !slices.Equal(calls[1], want) {
 		t.Fatalf("conflict: %v, %v", err, calls)
 	}
+	// Simulate a valid manifest read followed by Android rejecting the file
+	// actually streamed. There must be no fallback to a replacement install.
+	reply = adb.Result{Code: 1, Out: "adb: failed to install game.apk: Failure [INSTALL_FAILED_INVALID_APK: /data/app/vmdl42.tmp/base.apk specified package com.example.game inconsistent with com.example.other]\r\n"}
+	_, err = service.InstallNew(t.Context(), 2, path, pkg)
+	if errs.CodeOf(err) != errs.InvalidArgument || errs.DetailsOf(err)[errs.Reason] != "package_mismatch" ||
+		len(calls) != 3 || !slices.Equal(calls[2], want) {
+		t.Fatalf("device package mismatch: %v, %v", err, calls)
+	}
 	reply = adb.Result{Out: "Success"}
 	r, err = service.Install(t.Context(), 2, path)
-	if err != nil || r.Package != pkg || len(calls) != 3 || !slices.Equal(calls[2], []string{"install", "-r", path}) {
+	if err != nil || r.Package != pkg || len(calls) != 4 || !slices.Equal(calls[3], []string{"install", "-r", path}) {
 		t.Fatalf("legacy: %+v, %v, %v", r, err, calls)
 	}
 }

@@ -39,3 +39,35 @@ func TestResultLine(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestInstallNewRejectsLinkedAPK(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "game.apk")
+	if err := os.WriteFile(file, []byte("PK"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "linked.apk")
+	if err := os.Symlink(file, link); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	if _, err := installArgs(link, "com.example.game"); errs.CodeOf(err) != errs.InvalidArgument {
+		t.Fatalf("accepted link for first install: %v", err)
+	}
+	if args, err := installArgs(link, ""); err != nil || len(args) != 3 || args[1] != "-r" || args[2] != link {
+		t.Fatalf("legacy install: %v %v", args, err)
+	}
+}
+
+func TestRejectedPackageDistinguishesOtherInstallerFailures(t *testing.T) {
+	for _, out := range []string{
+		"INSTALL_FAILED_INVALID_APK: base.apk version code 2 inconsistent with 1",
+		"INSTALL_FAILED_INVALID_APK: split.apk package com.test inconsistent with com.one",
+		"INSTALL_FAILED_INVALID_APK: base.apk specified package com.test.beta inconsistent with com.one",
+		"INSTALL_FAILED_INVALID_APK: base.apk signatures inconsistent with other.apk\n specified package com.test inconsistent with com.one",
+		"INSTALL_FAILED_INTERNAL_ERROR: base.apk specified package com.test inconsistent with com.one",
+	} {
+		if rejectedPackage(out, "com.test") {
+			t.Errorf("incorrect package_mismatch: %q", out)
+		}
+	}
+}
