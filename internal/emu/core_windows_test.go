@@ -4922,7 +4922,7 @@ func TestNextCustomResources(t *testing.T) {
 	if c := created.Config; c.CPU != cpu || c.MemoryMB != mb || c.FPS != fps {
 		t.Fatalf("created: %+v", c)
 	}
-	check := func(want string) {
+	check := func(want string, wantLowRAM bool) {
 		t.Helper()
 		in, err := avd.Get(m.Root, i)
 		if err != nil {
@@ -4935,21 +4935,31 @@ func TestNextCustomResources(t *testing.T) {
 			t.Fatalf("boot %d/%v, cfg %v", boot, err, in.Config)
 		}
 		args, err := launchArgsFor(engine.Next, in, 20000, boot, hostlaunch.ArgsOptions{GPUMode: "host"})
-		if err != nil || !strings.Contains(strings.Join(args, " "), "-memory "+want+" -lowram") {
+		if err != nil {
 			t.Fatalf("launch args: %v/%v", args, err)
 		}
+		got := strings.Join(args, " ")
+		if !strings.Contains(got, "-memory "+want) || strings.Contains(got, "-lowram") != wantLowRAM {
+			t.Fatalf("launch args: %v", args)
+		}
 	}
-	check("1537")
+	check("1537", true)
 	mb, cpu, fps = 3585, 5, 500
 	up, err := m.Update(ctx, i, UpdateRequest{MemoryMB: &mb, CPU: &cpu, FPS: &fps})
 	if err != nil || up.Instance.Config.CPU != cpu || up.Instance.Config.MemoryMB != mb || up.Instance.Config.FPS != fps || len(up.Warnings) > 0 {
 		t.Fatalf("update: %+v/%v", up, err)
 	}
-	bad := 6145
+	mb, cpu, fps = 8192, 6, 60
+	up, err = m.Update(ctx, i, UpdateRequest{MemoryMB: &mb, CPU: &cpu, FPS: &fps})
+	if err != nil || up.Instance.Config.CPU != cpu || up.Instance.Config.MemoryMB != mb || up.Instance.Config.FPS != fps || len(up.Warnings) > 0 {
+		t.Fatalf("upper-bound update: %+v/%v", up, err)
+	}
+	check("8192", false)
+	bad := 8193
 	if _, err := m.Update(ctx, i, UpdateRequest{MemoryMB: &bad}); errs.CodeOf(err) != errs.InvalidArgument {
 		t.Fatalf("above engine limit: %v", err)
 	}
-	check("3585")
+	check("8192", false)
 }
 
 func TestNextInvalidFPSStatusRepair(t *testing.T) {
@@ -5244,7 +5254,7 @@ func TestRootInfoEngines(t *testing.T) {
 	if len(info.Engines) != 1 || info.Engines[0].Kind != string(engine.Next) {
 		t.Fatalf("Engines = %+v, want the new engine", info.Engines)
 	}
-	if c := info.Engines[0].EngineCaps; !c.Known || c.Bridge || c.MinMemoryMB != 1024 || c.MaxMemoryMB != 6144 || c.MinCPU != 1 || c.MaxCPU != 6 || c.MinFPS != 15 || c.MaxFPS != 500 || !slices.Equal(c.FPSChoices, engine.NextFPSChoices) || c.DefaultCPU != 6 || c.DefaultFPS != 60 || !slices.Equal(c.CPUChoices, []int{1, 2, 4, 6}) || !slices.Equal(c.MemoryChoices, []int{1024, 1536, 2048, 3072, 4096, 6144}) {
+	if c := info.Engines[0].EngineCaps; !c.Known || c.Bridge || c.MinMemoryMB != 1024 || c.MaxMemoryMB != 8192 || c.MinCPU != 1 || c.MaxCPU != 6 || c.MinFPS != 15 || c.MaxFPS != 500 || !slices.Equal(c.FPSChoices, engine.NextFPSChoices) || c.DefaultCPU != 6 || c.DefaultFPS != 60 || !slices.Equal(c.CPUChoices, []int{1, 2, 4, 6}) || !slices.Equal(c.MemoryChoices, []int{1024, 1536, 2048, 3072, 4096, 6144, 8192}) {
 		t.Errorf("new engine option = %+v", c)
 	}
 	t.Setenv(engine.PreviewEnv, "1")

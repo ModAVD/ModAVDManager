@@ -332,7 +332,7 @@ func sdkSpec(p root.Platform) Spec {
 // cores; the refresh rate is a request, not a guarantee of delivered frames.
 const (
 	NextMinMemoryMB  = 1024
-	NextMaxMemoryMB  = 6144
+	NextMaxMemoryMB  = 8192
 	NextMinCPU       = 1
 	NextMaxCPU       = 6
 	NextLegacyMaxFPS = 1000 // Existing exact targets remain valid until explicitly changed.
@@ -376,7 +376,7 @@ func next(p root.Platform) Spec {
 		LocalAppDataRel: filepath.Join("runtime", "next", "localappdata"),
 		AndroidTmpRel:   filepath.Join("runtime", "next", "tmp"),
 		MemoryChoices: []int{
-			NextMinMemoryMB, 1536, 2048, 3072, 4096, NextMaxMemoryMB,
+			NextMinMemoryMB, 1536, 2048, 3072, 4096, 6144, NextMaxMemoryMB,
 		},
 		DefaultMemoryMB: 6144,
 		LowRAMBelow:     4096,

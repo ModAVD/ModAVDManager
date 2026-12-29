@@ -194,7 +194,7 @@ subscribe(() => { renderGrid(); updatePane(); });
 // ---- instances: inst is Android 14, next Android 17
 export const NEXT = { known: true, clone: true, boot: true, resume: true, bridge: true, play_store: false, kernelsu: false, app_proxy: true, proxy_next_boot: true, app_keepalive: true,
   smart_memory_optimization: true, diagnostics: true, gles32: false, disk: { info: true, compact: true, grow: true }, keymap: true, keymap_manage: true,
-  min_cpu: 1, max_cpu: 6, default_cpu: 6, min_memory_mb: 1024, max_memory_mb: 6144, default_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144],
+  min_cpu: 1, max_cpu: 6, default_cpu: 6, min_memory_mb: 1024, max_memory_mb: 8192, default_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144, 8192],
   min_fps: 15, max_fps: 500, default_fps: 60, fps_choices: [15, 30, 60, 90, 120] };
 const GB = 2 ** 30;
 export const inst = (index, { config, ...more } = {}) => ({ index, name: 'mas_' + index, title: '实例 ' + index, status: 'offline', running: false, initialized: true, busy: '', bridge: 'installed', boss_key: 'Ctrl+Alt+Shift+' + index,

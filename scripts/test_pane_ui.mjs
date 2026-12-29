@@ -204,7 +204,7 @@ subscribe(() => { renderGrid(); updatePane(); });
 // ---- instances
 const NEXT = { known: true, clone: true, boot: true, resume: true, bridge: true, play_store: false, kernelsu: false, app_proxy: true, proxy_next_boot: true, app_keepalive: true,
   smart_memory_optimization: true, diagnostics: true, gles32: false, disk: { info: true, compact: true, grow: true }, keymap: true, keymap_manage: true,
-  min_cpu: 1, max_cpu: 6, default_cpu: 6, min_memory_mb: 1024, max_memory_mb: 6144, default_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144],
+  min_cpu: 1, max_cpu: 6, default_cpu: 6, min_memory_mb: 1024, max_memory_mb: 8192, default_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144, 8192],
   min_fps: 15, max_fps: 500, default_fps: 60, fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500] };
 const UNKNOWN = { known: false, disk: {} };
 const inst = (index, { config, ...more } = {}) => ({ index, name: 'mas_' + index, title: '实例 ' + index, status: 'offline', running: false, initialized: true, busy: '', bridge: 'installed', boss_key: 'Ctrl+Alt+Shift+' + index,
@@ -455,8 +455,8 @@ const marked = (el) => el.querySelectorAll('option').filter((x) => x.children[1]
 test('what can be chosen comes from the back end; the usual one is marked', async () => {
   await show(next(0), inst(1));
   openPane({ id: 0 });
-  assert.deepEqual(values(control('内存')), ['1024', '1536', '2048', '2560', '3072', '3584', '4096', '4608', '5120', '5632', '6144']);
-  assert.deepEqual(control('内存').querySelectorAll('optgroup').map((x) => [x.getAttribute('label'), x.children.length]), [['4 GB 以下，可能影响游戏运行', 6], ['4 GB 及以上', 5]]);
+  assert.deepEqual(values(control('内存')), ['1024', '1536', '2048', '2560', '3072', '3584', '4096', '4608', '5120', '5632', '6144', '6656', '7168', '7680', '8192']);
+  assert.deepEqual(control('内存').querySelectorAll('optgroup').map((x) => [x.getAttribute('label'), x.children.length]), [['4 GB 以下，可能影响游戏运行', 6], ['4 GB 及以上', 9]]);
   assert.equal(control('内存').querySelectorAll('option')[2].textContent, '1.5 GB');
   assert.deepEqual(values(control('处理器')), ['1', '2', '3', '4', '5', '6']);
   assert.deepEqual(values(control('帧率')), NEXT.fps_choices.map(String));
@@ -700,7 +700,7 @@ test('news about the instances does not touch what the user is at', async () => 
   assert.deepEqual([document.activeElement === select, host.querySelector('.pane-body').scrollTop], [true, 300]);
   opened = select; // an open list waits with its new steps
   await change(0, { engine_caps: { ...NEXT, max_memory_mb: 4096 } });
-  assert.equal(values(select).length, 11);
+  assert.equal(values(select).length, 15);
   opened = null;
   await change(0, {});
   assert.equal(values(select).length, 8, 'and what it has now');

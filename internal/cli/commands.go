@@ -245,7 +245,7 @@ func init() {
 		createSetup = "做完开机设置、宿主输入法和首次初始化，"
 		createShutdown = "再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；"
 		createStore = "新建的 Android 17 实例自带 Google Play 商店。"
-		createMemory.help = "内存：1024–6144 MB，也可写 6G"
+		createMemory.help = "内存：1024–8192 MB，也可写 6G"
 		createCPU.help = "核数：1–6 之间的整数"
 		createFPS.help = "帧率：15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，不会自动取整"
 		// Keep parsing the previously accepted option for AUTO-MAS and other scripts.
@@ -253,7 +253,7 @@ func init() {
 		playStoreFiles = "components import-playstore（用自己的文件）；不再提供下载，没有就报 not_ready"
 		createEngineFlag = optCreateEngine
 		componentDetails = componentDetailsNext
-		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 1024–6144 MB，也可写 6G"
+		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 1024–8192 MB，也可写 6G"
 		optCPU.help = "核数：经典引擎 2 / 4 / 6，新引擎 1–6 之间的整数"
 		optFPS.help = "帧率：经典引擎按 15 / 30 / 60 取档，新引擎可选 15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，实际帧率取决于应用和设备"
 		componentsArgs = "[status [--engine classic|next]] | source [auto|googledownloads_cn|tencent|google] | fetch [--engine next] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] | fetch --kernelsu | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
