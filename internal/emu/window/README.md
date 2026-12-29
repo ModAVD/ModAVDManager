@@ -51,11 +51,11 @@ go test ./internal/emu -run '^$' -bench '^BenchmarkToggleBossKeyWindows$' -bench
 
 | 事件 | Manager v1 的预期 |
 | --- | --- |
-| 控制客户端断开 | 已激活的窗口按原授权查询并激活，不重复挂接 |
-| 旧窗口输入或关闭 | 将对端 `Rejected / stale_session` 帧送入实际回执解码和授权流程，保留当前授权。公开错误为 `launch_failed`，原因是 `stale_session`。根包另测迟到的清理不能删除替换后的窗口记录 |
+| 控制客户端断开 | 测试对端完成 Unix 套接字握手，送出包长后断开。实际回执读取返回控制错误。Manager 用原授权再次查询，确认仍有效后激活一次，不重新挂接 |
+| 旧窗口输入或关闭 | 分别测试新会话的成功回执与旧请求不匹配、原请求收到 `Rejected / stale_session` 两种情况。旧授权不能重新激活，关闭操作直接发送 `Detach`。公开错误为 `launch_failed`，原因是 `stale_session`。根包另测迟到的清理不能删除替换后的窗口记录 |
 | 1,999 / 2,000 毫秒无首帧 | Manager 不持有首帧计时器。用假时钟让 `DisplayGrant.Run` 跨过两个时点，验证它仍在轮询，收到 `Active` 后在操作截止前恢复原授权 |
 | 客体重新启动 | 即使 QEMU 身份未变，原窗口记录也不能沿用 |
-| v1 回执 | 只在握手阶段接受质询。拒绝回执的 `error` 是非空 ASCII 枚举码。未知状态、字段冲突和非法编码使控制失败 |
+| v1 回执 | 只在握手阶段接受质询。拒绝回执的 `error` 是只含小写字母、数字或下划线的非空枚举码。未知状态、字段冲突和非法编码使控制失败 |
 
 ```sh
 CGO_ENABLED=1 go test -count=1 ./internal/macos ./internal/emu/window ./internal/emu -run 'TestWindowV1|TestW1|TestW2'

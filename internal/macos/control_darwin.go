@@ -212,7 +212,15 @@ func decodeReply(data []byte, reply *displayReply) bool {
 	}
 	switch reply.State {
 	case "Rejected":
-		return len(issue) != 0 && json.Unmarshal(issue, &reply.Error) == nil && reply.Error != ""
+		if len(issue) == 0 || json.Unmarshal(issue, &reply.Error) != nil || reply.Error == "" {
+			return false
+		}
+		for _, c := range reply.Error {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+				return false
+			}
+		}
+		return true
 	case "Challenge", "Preparing", "Ready", "Active", "Paused", "Closing", "Closed":
 		return len(issue) == 0
 	}

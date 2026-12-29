@@ -353,6 +353,16 @@ func TestWindowV1ReplyStates(t *testing.T) {
 			t.Errorf("state %q error %q: got %v, want %v", tc.state, tc.issue, err, tc.want)
 		}
 	}
+	for _, code := range []string{"stale session", "bad;code", "bad-code", "Bad", "tab\t", "bad\ncode", "\x01", "错误"} {
+		data, _ := json.Marshal(displayReply{r, "Rejected", code})
+		if decodeReply(data, new(displayReply)) {
+			t.Errorf("accepted non-enum error %q", code)
+		}
+	}
+	valid, _ := json.Marshal(displayReply{r, "Rejected", "future_error_2"})
+	if !decodeReply(valid, new(displayReply)) {
+		t.Error("rejected well-formed future error code")
+	}
 	body, _ := json.Marshal(displayReply{r, "Active", ""})
 	for _, fields := range []string{`"st\u0061te":"Active"`, `"state":"A\u0063tive"`, `"state":"Active","error":null`, `"state":"Active","error":""`, `"state":"Rejected","error":"错误"`} {
 		data := bytes.Replace(body, []byte(`"state":"Active"`), []byte(fields), 1)
@@ -360,13 +370,4 @@ func TestWindowV1ReplyStates(t *testing.T) {
 			t.Errorf("accepted %s", fields)
 		}
 	}
-}
-
-// ReplayDisplayReply is a test-only peer. Run real length framing, field
-// decoding and session checks from the external integration test, without
-// exporting the transport or importing the window package in production.
-func ReplayDisplayReply(target DisplayTarget, request, command, state, issue string) (string, error) {
-	r := displayRequest{target, 1, command, request, DisplayID(), DisplayID()}
-	reply, err := readDisplayReply(replyPacket(displayReply{r, state, issue}), r, false)
-	return reply.State, err
 }

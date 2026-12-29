@@ -39,8 +39,8 @@ func testRequest(t *testing.T, c *net.UnixConn) displayRequest {
 	return r
 }
 
-func testExchange(t *testing.T, c *net.UnixConn, h testHolder) bool {
-	defer c.Close()
+func testHandshake(t *testing.T, c *net.UnixConn) displayRequest {
+	t.Helper()
 	c.SetDeadline(time.Now().Add(4 * time.Second))
 	hello := testRequest(t, c)
 	if hello.Protocol != 1 || hello.Nonce != "" || !displayproto.ValidID(hello.ClientNonce) {
@@ -53,15 +53,26 @@ func testExchange(t *testing.T, c *net.UnixConn, h testHolder) bool {
 	if testRequest(t, c) != hello {
 		t.Fatal("binding lost")
 	}
+	return hello
+}
+
+func testAnswer(t *testing.T, hello displayRequest, holder DisplayTarget) displayReply {
+	t.Helper()
 	response := displayReply{hello, "Active", ""}
 	switch {
-	case hello.DisplayTarget != h.Target:
+	case hello.DisplayTarget != holder:
 		response.State, response.Error = "Rejected", "stale_session"
 	case hello.Command == "Revoke" || hello.Command == "Detach":
 		response.State = "Closed"
 	case hello.Command != "Activate" && hello.Command != "Status":
 		t.Fatal("unexpected command")
 	}
+	return response
+}
+
+func testExchange(t *testing.T, c *net.UnixConn, h testHolder) bool {
+	defer c.Close()
+	response := testAnswer(t, testHandshake(t, c), h.Target)
 	if _, err := io.Copy(c, replyPacket(response)); err != nil {
 		t.Fatal("response")
 	}
@@ -236,5 +247,64 @@ func TestW4OfferOneReadOnlyRight(t *testing.T) {
 	}
 	if n, err := unix.Read(rights[0], dst); err != nil || n != 1 || dst[0] != 'x' {
 		t.Fatal("lost handoff")
+	}
+}
+
+type ReplayFault int
+
+const (
+	NormalReply ReplayFault = iota
+	LostReply
+	OtherSessionReply
+)
+
+// ReplayPeer runs the real client against a signed Unix socket peer. The
+// peer owns its grant and reads the actual command after the challenge.
+type ReplayPeer func(sent DisplayTarget, command string, fault ReplayFault) (string, error)
+
+func NewReplayPeer(t *testing.T, active DisplayTarget, request string) ReplayPeer {
+	t.Helper()
+	listener, key, _ := testDisplayEndpoint(t)
+	self, ok := FindProcess(uint32(os.Getpid()))
+	if !ok {
+		t.Fatal("process identity unavailable")
+	}
+	d := Display{pin: testCodePin(t)}
+	return func(sent DisplayTarget, command string, fault ReplayFault) (string, error) {
+		t.Helper()
+		var state string
+		var callErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			state, callErr = d.Call(t.Context(), self, key, sent, request, command, nil)
+		}()
+		listener.SetDeadline(time.Now().Add(4 * time.Second))
+		c, err := listener.AcceptUnix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		r := testHandshake(t, c)
+		if r.DisplayTarget != sent || r.Request != request || r.Command != command {
+			t.Fatal("unexpected control request on wire")
+		}
+		if fault == OtherSessionReply {
+			// A success from the current holder is not an acknowledgement
+			// of the old request. Leave the nonce and request ID intact.
+			r.DisplayTarget = active
+		}
+		packet := replyPacket(testAnswer(t, r, active))
+		if fault == LostReply {
+			// Send only the length, then close before the reply body.
+			if _, err := io.CopyN(c, packet, 4); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := io.Copy(c, packet); err != nil {
+			t.Fatal(err)
+		}
+		c.Close()
+		<-done
+		return state, callErr
 	}
 }

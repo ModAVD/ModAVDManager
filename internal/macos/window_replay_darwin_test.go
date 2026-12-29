@@ -31,11 +31,7 @@ type replayHeader struct {
 
 type controlTrace struct {
 	replayHeader
-	Active struct {
-		Launch  string `json:"launch_id"`
-		Boot    string `json:"boot_id"`
-		Session string `json:"window_session_id"`
-	}
+	Active       macos.DisplayTarget
 	FirstFrameMS int `json:"first_frame_timeout_ms"`
 	Events       []struct {
 		Op, Session string
@@ -44,6 +40,7 @@ type controlTrace struct {
 		Expect      json.RawMessage
 	}
 	Expected struct {
+		Timeouts   int
 		InputOwner json.RawMessage `json:"input_owner"`
 	}
 }
@@ -74,92 +71,155 @@ func readControlTrace(t *testing.T) controlTrace {
 	}
 	var trace controlTrace
 	read(manifest.Fixture, manifest.SHA, &trace)
-	if trace.replayHeader != manifest.replayHeader || len(trace.Events) != 31 || trace.Active.Launch != "L2" || trace.Active.Boot != "B2" || trace.Active.Session != "W2" {
+	if trace.replayHeader != manifest.replayHeader || trace.FirstFrameMS != 2000 ||
+		trace.Active.Launch == "" || trace.Active.Boot == "" || trace.Active.Session == "" {
 		t.Fatal("unexpected initial grant or trace")
 	}
 	return trace
 }
 
-// Core owns the frame timeout. Replay the control side of the same timeline
-// through the real v1 reader, grant state machine and public error mapping.
+// Core owns frames and touch projection. Manager replays the control
+// events and checks the same holder throughout the frame timeline.
 func TestWindowV1ControlReplay(t *testing.T) {
 	trace := readControlTrace(t)
+	// The fixture uses symbolic IDs. Give the active holder a real lease
+	// and keep a stable wire ID for each symbolic session.
 	lease := root.NextLease{QEMU: root.NextProcess{PID: 21, Created: 11}, LaunchID: macos.DisplayID(), BootID: "ec5a17f9-73ea-40c4-814c-6aca380d67e5"}
 	current := window.PendingDisplay(lease)
 	current.PID, current.Created, current.State = 42, 13, "active"
-	original := current
 	active := macos.DisplayTarget{Session: current.WindowSessionID, Launch: current.LaunchID, Boot: current.BootID}
-	stale := active
-	stale.Session = macos.DisplayID()
+	sessions := map[string]string{trace.Active.Session: active.Session}
+	boot := trace.Active.Boot
 	var advances []int
-	controls := 0
+	elapsed, timeouts := 0, 0
+	seen := map[string]bool{}
 	for i, event := range trace.Events {
 		switch event.Op {
-		case "frame", "open_stream", "down", "up":
+		case "frame", "down", "up":
+			continue
+		case "open_stream":
+			advances, elapsed = nil, 0
 			continue
 		}
-		controls++
 		var want string
 		if err := json.Unmarshal(event.Expect, &want); err != nil {
 			t.Fatal(err)
 		}
+		seen[event.Op] = true
 		switch event.Op {
-		case "client_eof", "input", "detach":
-			target, state, issue := active, "Active", ""
-			if event.Session == "W1" {
-				target, state, issue = stale, "Rejected", "stale_session"
-			} else if event.Session != "" && event.Session != trace.Active.Session {
-				t.Fatalf("unknown session at %d", i)
+		case "client_eof":
+			if want != "input_enabled" {
+				t.Fatalf("event %d: unexpected EOF outcome %q", i, want)
 			}
-			var calls, writes []string
-			grant := window.DisplayGrant{
-				Call: func(cmd string) (string, error) {
-					calls = append(calls, cmd)
-					return macos.ReplayDisplayReply(target, current.GrantRequestID, cmd, state, issue)
-				},
-				Publish: func(state string) error { writes = append(writes, state); current.State = state; return nil },
+			t.Run(event.Op, func(t *testing.T) {
+				checkLostReply(t, active, current.GrantRequestID)
+			})
+		case "input", "detach":
+			if event.Session == "" || event.Session == trace.Active.Session {
+				t.Fatalf("event %d: expected a different holder", i)
 			}
-			err := grant.Run(t.Context(), false, current.State, "Activate")
-			if event.Op == "client_eof" {
-				if err != nil || want != "input_enabled" || !slices.Equal(calls, []string{"Status", "Activate"}) || !slices.Equal(writes, []string{"active"}) {
-					t.Fatalf("event %d: could not resume W2: %v %v %v", i, calls, writes, err)
-				}
-			} else {
-				failure := window.DisplayFailure(err)
-				if err != macos.ErrStaleSession || !slices.Equal(calls, []string{"Status"}) || len(writes) != 0 || errs.CodeOf(failure) != errs.LaunchFailed || errs.DetailsOf(failure)[errs.Reason] != want {
-					t.Fatalf("event %d: stale command: %v %v %v", i, calls, writes, err)
-				}
+			if sessions[event.Session] == "" {
+				sessions[event.Session] = macos.DisplayID()
 			}
+			previous := active
+			previous.Session = sessions[event.Session]
+			t.Run(event.Op, func(t *testing.T) {
+				checkStaleControl(t, event.Op, previous, active, current.GrantRequestID, want)
+			})
 		case "advance_ms":
+			elapsed += event.MS
 			advances = append(advances, event.MS)
-			if want == "frame_timeout" {
-				if trace.FirstFrameMS != 2000 || !slices.Equal(advances, []int{1999, 1}) {
-					t.Fatal("unexpected frame timeline")
-				}
+			switch {
+			case want == "waiting" && elapsed < trace.FirstFrameMS:
+			case want == "frame_timeout" && elapsed == trace.FirstFrameMS:
+				timeouts++
 				t.Run("grant survives first frame deadline", func(t *testing.T) {
-					checkGrantDeadline(t, active, current.GrantRequestID, advances)
+					checkGrantDeadline(t, advances)
 				})
-			} else if want != "waiting" {
-				t.Fatalf("unexpected frame event %d", i)
+			default:
+				t.Fatalf("event %d: unexpected frame deadline at %d ms", i, elapsed)
 			}
 		case "boot_changed":
-			if event.Boot != "B3" || want != "revoke_input" {
+			if event.Boot == "" || event.Boot == boot || want != "revoke_input" {
 				t.Fatalf("unexpected boot at %d", i)
 			}
+			boot = event.Boot
 			lease.BootID = "ac5a17f9-73ea-40c4-814c-6aca380d67e5"
 		default:
 			t.Fatalf("event %d: unhandled operation %q", i, event.Op)
 		}
-		if current != original || window.DisplayMatches(current, lease) != (event.Op != "boot_changed") {
+		if window.DisplayMatches(current, lease) != (boot == trace.Active.Boot) {
 			t.Fatalf("event %d: invalid grant state", i)
 		}
 	}
-	if controls != 6 || len(advances) != 2 || string(trace.Expected.InputOwner) != "null" || window.DisplayMatches(current, lease) {
-		t.Fatal("incorrect final grant")
+	for _, op := range []string{"client_eof", "input", "detach", "advance_ms", "boot_changed"} {
+		if !seen[op] {
+			t.Errorf("fixture missing %s coverage", op)
+		}
+	}
+	if timeouts == 0 || timeouts != trace.Expected.Timeouts || string(trace.Expected.InputOwner) != "null" || window.DisplayMatches(current, lease) {
+		t.Fatal("incorrect final grant or timeout count")
 	}
 }
 
-func checkGrantDeadline(t *testing.T, target macos.DisplayTarget, request string, advances []int) {
+func checkLostReply(t *testing.T, active macos.DisplayTarget, request string) {
+	peer := macos.NewReplayPeer(t, active, request)
+	var calls, writes []string
+	grant := window.DisplayGrant{
+		Call: func(cmd string) (string, error) {
+			calls = append(calls, cmd)
+			if len(calls) == 1 {
+				state, err := peer(active, cmd, macos.LostReply)
+				if state != "" || err != macos.ErrDisplayControl {
+					t.Fatalf("expected EOF from reply reader, got %q, %v", state, err)
+				}
+				return state, err
+			}
+			return peer(active, cmd, macos.NormalReply)
+		},
+		Publish: func(state string) error { writes = append(writes, state); return nil },
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err := grant.Run(ctx, false, "active", "Activate")
+	if err != nil || !slices.Equal(calls, []string{"Status", "Status", "Activate"}) || !slices.Equal(writes, []string{"active"}) {
+		t.Fatalf("lost reply recovery: %v %v %v", calls, writes, err)
+	}
+}
+
+func checkStaleControl(t *testing.T, op string, previous, active macos.DisplayTarget, request, want string) {
+	peer := macos.NewReplayPeer(t, active, request)
+	// A successful reply from the new holder and an explicit rejection
+	// echoing the old request must independently map to stale_session.
+	for _, fault := range []macos.ReplayFault{macos.OtherSessionReply, macos.NormalReply} {
+		var err error
+		if op == "detach" {
+			_, err = peer(previous, "Detach", fault)
+		} else {
+			// Core handles touch input. A stale Manager cannot restore input
+			// by activating a different holder after the status check.
+			g := window.DisplayGrant{
+				Call: func(cmd string) (string, error) {
+					if cmd != "Status" {
+						t.Fatalf("unexpected command after stale status: %s", cmd)
+					}
+					return peer(previous, cmd, fault)
+				},
+				Publish: func(string) error { t.Fatal("republished stale grant"); return nil },
+			}
+			err = g.Run(t.Context(), false, "active", "Activate")
+		}
+		failure := window.DisplayFailure(err)
+		if err != macos.ErrStaleSession || errs.CodeOf(failure) != errs.LaunchFailed || errs.DetailsOf(failure)[errs.Reason] != want {
+			t.Fatalf("%s fault %d: %v, %v", op, fault, err, failure)
+		}
+	}
+	if state, err := peer(active, "Status", macos.NormalReply); err != nil || state != "Active" {
+		t.Fatalf("current holder lost after %s: %q, %v", op, state, err)
+	}
+}
+
+func checkGrantDeadline(t *testing.T, advances []int) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
@@ -174,7 +234,7 @@ func checkGrantDeadline(t *testing.T, target macos.DisplayTarget, request string
 					state = "Active"
 				default:
 				}
-				return macos.ReplayDisplayReply(target, request, cmd, state, "")
+				return state, nil
 			},
 			Publish: func(value string) error { writes = append(writes, value); return nil },
 		}
