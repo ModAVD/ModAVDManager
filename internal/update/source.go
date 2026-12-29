@@ -63,6 +63,9 @@ const (
 	apiQueryMessage         = "查询 %s 最新版本（代理类型：%s）"
 )
 
+// errNoPackage: GitHub's list was read, but none of its releases has a package for this computer.
+var errNoPackage = errors.New("no release has a matching asset")
+
 var errGitHubToken = errs.New(errs.UpdateUnavailable, "GitHub token 无效或已过期").
 	WithAdvice("到设置里替换或清除 GitHub token")
 
@@ -215,9 +218,9 @@ func (u *Updater) apiGet(ctx context.Context, source string, client *http.Client
 		b, readErr := readAPIBody(resp)
 		_ = resp.Body.Close()
 		failed = &apiFailure{status: resp.StatusCode, attempts: attempt, bytesRead: len(b), contentType: apiContentTypeName(resp.Header)}
-		if len(b) > maxAPIBytes {
+		if len(b) > apiLimit() {
 			failed.tooLarge = true
-			failed.reason = fmt.Sprintf("response exceeds %d bytes", maxAPIBytes)
+			failed.reason = fmt.Sprintf("response exceeds %d bytes", apiLimit())
 			u.warnAPIAttempt(source, failed)
 			return nil, failed
 		}
@@ -240,7 +243,15 @@ func (u *Updater) apiGet(ctx context.Context, source string, client *http.Client
 	return nil, failed
 }
 
-// readAPIBody reads at most maxAPIBytes+1 bytes of the reply, counted after decompression.
+// apiLimit is the most that is read of a reply. 100 releases, which a Linux check asks for, are more than 3 MiB.
+func apiLimit() int {
+	if linuxPackages {
+		return 2 * maxAPIBytes
+	}
+	return maxAPIBytes
+}
+
+// readAPIBody reads at most apiLimit()+1 bytes of the reply, counted after decompression.
 func readAPIBody(resp *http.Response) ([]byte, error) {
 	body := io.Reader(resp.Body)
 	if strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
@@ -250,7 +261,7 @@ func readAPIBody(resp *http.Response) ([]byte, error) {
 		}
 		body = zr
 	}
-	return io.ReadAll(io.LimitReader(body, maxAPIBytes+1))
+	return io.ReadAll(io.LimitReader(body, int64(apiLimit())+1))
 }
 
 func apiStatusOK(status int) bool { return status >= 200 && status <= 299 }
@@ -456,16 +467,24 @@ func githubStatusError(status int) *errs.Error {
 	return sourceError("GitHub 返回 HTTP %d%s", status, hint)
 }
 
+// githubList is the list of recent releases. Only some of them have a Linux package.
+func githubList() string {
+	if linuxPackages {
+		return githubReleases + "?per_page=100"
+	}
+	return githubAPI
+}
+
 // Prefer the highest recent release with this platform's package. Only an anonymous
 // rate limit can trigger the stricter single-tag fallback in publicGitHubRelease.
 func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	api := u.githubAPI
 	if api == "" {
-		api = githubAPI
+		api = githubList()
 	}
 	token := u.settings().githubToken
 	var rejected atomic.Bool
-	client := u.githubClient(githubAPI, token, "application/vnd.github+json", &rejected)
+	client := u.githubClient(githubList(), token, "application/vnd.github+json", &rejected)
 	reply, failed := u.apiGet(ctx, apiSourceGitHub, client, func(ctx context.Context) (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, api, nil)
 		if err != nil {
@@ -482,7 +501,7 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 		}
 		return nil, errGitHubToken
 	}
-	if api == githubAPI && token == "" && reply != nil && githubQuotaStatus(reply.status) && ctx.Err() == nil {
+	if api == githubList() && token == "" && reply != nil && githubQuotaStatus(reply.status) && ctx.Err() == nil {
 		// It knows releases only, so on the preview channel it cannot tell that there is nothing newer.
 		if r := u.publicGitHubRelease(ctx); r != nil && (u.channel() == ChannelStable || u.Offers(r.version)) {
 			return r, nil
@@ -490,7 +509,7 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	}
 	if failed != nil {
 		if failed.tooLarge {
-			return nil, sourceError(githubTooLargeResponse, maxAPIBytes>>20).WithAdvice(u.proxyAdvice())
+			return nil, sourceError(githubTooLargeResponse, apiLimit()>>20).WithAdvice(u.proxyAdvice())
 		}
 		if failed.httpError() {
 			return nil, githubStatusError(failed.status)
@@ -531,9 +550,10 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 		if !ok || !requiresManifest(item.TagName) || item.Draft || item.Prerelease != v.Preview() || !u.onChannel(v) || best != nil && !version.Less(v) {
 			continue
 		}
-		name := "ModAVD-" + v.Display() + "-" + platform + ".zip"
+		name := packageFileName(v)
 		for _, a := range item.Assets {
-			if a.Name == name {
+			// A Linux package is identified by its digest (packageID); one without cannot be offered.
+			if a.Name == name && (!linuxPackages || digestRe.MatchString(a.Digest)) {
 				best, asset, version = item, a, v
 				break
 			}
@@ -541,7 +561,11 @@ func (u *Updater) githubLatest(ctx context.Context) (*release, error) {
 	}
 	if best == nil {
 		u.warnAPIReply(apiSourceGitHub, reply, "no release has a matching asset")
-		return nil, sourceError("GitHub 最近的发布里没有本机（%s）能用的整包", platform)
+		err := sourceError("GitHub 最近的发布里没有本机（%s）能用的整包", platform)
+		if len(list) > 0 {
+			err.Cause = errNoPackage
+		}
+		return nil, err
 	}
 	if asset.URL == "" || asset.Size <= 0 {
 		u.warnAPIReply(apiSourceGitHub, reply, "incomplete release asset")

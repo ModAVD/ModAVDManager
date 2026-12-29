@@ -320,7 +320,7 @@ func ImportKernelSU(ctx context.Context, r *root.Root, files []ImportFile, o Opt
 }
 
 func installKernelSUComponents(ctx context.Context, r *root.Root, files []ImportFile, o Options, from string) (res *KernelSUImportResult, err error) {
-	if fetchGOOS != "windows" {
+	if !fetchPlatform.Windows() {
 		return nil, errs.New(errs.Unsupported, "当前系统不支持 KernelSU 组件导入").WithAdvice("目前仅支持 Windows x86_64 模拟器")
 	}
 	if r == nil {

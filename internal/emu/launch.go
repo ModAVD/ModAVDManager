@@ -225,7 +225,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		return nil, err
 	}
 
-	presentation, err := hostlaunch.ApplyPresentation(m.Root, inst, k, window, m.Log, picturesDir)
+	presentation, err := hostlaunch.ApplyPresentation(m.Root, inst, settings, k, window, m.Log, picturesDir)
 	if err != nil {
 		return nil, err
 	}
@@ -234,10 +234,15 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	o.NextServiceID = serviceID
 	if spec.Process == engine.WindowsNextProcess || stock.Profile {
 		o.NextDeviceProfile = inst.DeviceProfile()
-		o.NextDeviceNames = inst.DeviceNames()
+		o.NextDeviceNames = inst.BootDeviceNames(settings)
 		if err := o.NextDeviceNames.Validate(); err != nil {
 			return nil, err
 		}
+	}
+	o.NextGraphics = inst.GraphicsChoice(settings)
+	if o.NextGraphics == engine.GraphicsOpenGL && !stock.OpenGL {
+		m.Log.Warnf("实例 %d 的 OpenGL 图形后端需要 KernelSU，请检查 modavd.toml 的 next_kernelsu，本次使用 Vulkan", i)
+		o.NextGraphics = ""
 	}
 	o.NextLinkerAlias = stock.Linker
 	if stock.Digitalis {

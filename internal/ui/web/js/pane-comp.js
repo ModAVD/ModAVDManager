@@ -4,7 +4,7 @@
 import { T } from './copy.js';
 import { h, icon, btn, attr, setText, keyed } from './dom.js';
 import { comma, enumComma, stop, gap, lang } from './i18n.js';
-import { S, update, ksuOffered } from './store.js';
+import { S, update, hostCan, canFetchComponents, ksuOffered } from './store.js';
 import { api } from './api.js';
 import { fmtBytes, shortBytes } from './format.js';
 import { bootGateHint } from './bootgate.js';
@@ -47,9 +47,9 @@ function readCheck(c) {
   const items = c.items || [];
   const need = requiredComponents(c);
   const canFetch = c.system_image?.choice === false || (c.engine_checks || []).some((e) => e.kind === 'next') || !(c.engine_checks || []).length;
-  const fetch = !S.list?.manual_sdk_advice && canFetch && need.some((x) => !x.installed && ['platform-tools', 'system-image'].includes(x.id));
+  const fetch = canFetchComponents() && canFetch && need.some((x) => !x.installed && ['platform-tools', 'system-image'].includes(x.id));
   // the steps are for Windows; elsewhere the check's own words say what to do
-  const virt = !!c.homepage_supported && items.some((x) => x.ok === false && x.blocking && x.cause === 'no_virtualization');
+  const virt = hostCan('windows_features', !!c.homepage_supported) && items.some((x) => x.ok === false && x.blocking && x.cause === 'no_virtualization');
   const wrong = items.filter((x) => x.ok !== true && !(virt && x.cause === 'no_virtualization') && !(fetch && x.id === 'components'));
   return { need, fetch, virt, wrong, passed: items.filter((x) => x.ok === true), missing: need.filter((x) => !x.installed && x.id !== 'emulator').map(partName) };
 }

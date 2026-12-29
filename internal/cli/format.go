@@ -398,8 +398,7 @@ func yesNo(v bool) string {
 	return "否"
 }
 
-// gpuModeText is config.ini's hw.gpu.mode for people: "硬件（host）" / "软件（software）". "" (config.ini has no such
-// key) stays "" — nothing to say; any other value is shown as it is.
+// gpuModeText is the render setting for people: "硬件（host）" / "软件（software）". "" (nothing says it) stays "" — nothing to say; any other value is shown as it is.
 func gpuModeText(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "host":
@@ -413,7 +412,7 @@ func gpuModeText(mode string) string {
 	}
 }
 
-// softwareSetting: the render setting is software (config.ini hw.gpu.mode; the same judgement as emu's).
+// softwareSetting: the render setting is software (the same judgement as emu's).
 func softwareSetting(mode string) bool {
 	return strings.EqualFold(strings.TrimSpace(mode), "software")
 }

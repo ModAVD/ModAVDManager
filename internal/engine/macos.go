@@ -22,7 +22,7 @@ func darwinNext(p root.Platform) Spec {
 	s.TargetAPI, s.ImageName = p.TargetAPI, p.SystemImageName
 	s.ImageSysdir = p.SystemImageDir + string(filepath.Separator)
 	s.LocalAppDataRel, s.AndroidTmpRel = "", ""
-	s.Disk, s.Features, s.Screenshot = DiskOps{}, Features{}, ""
+	s.Disk, s.Features, s.Screenshot = DiskOps{Info: true}, Features{}, ""
 	s.RunLockDir = "hardware-qemu.ini.lock"
 	s.ConfigKeys = map[string]string{"PlayStore.enabled": "yes", "tag.id": "google_apis_playstore", "tag.display": "Google Play"}
 	return s

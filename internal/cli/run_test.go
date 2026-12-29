@@ -1047,8 +1047,13 @@ func TestHelp(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d", r.code)
 	}
+	listed := 0
 	for _, c := range commands {
-		if !strings.Contains(r.stdout, "  "+strings.TrimPrefix(c.usage(), "modavd ")) {
+		if !c.listed(thisHost()) {
+			continue
+		}
+		listed++
+		if !strings.Contains(r.stdout, "  "+strings.TrimPrefix(entryOf(c).Usage, "modavd ")) {
 			t.Errorf("help lacks %s", c.name)
 		}
 	}
@@ -1067,7 +1072,7 @@ func TestHelp(t *testing.T) {
 	}
 	r = h.run(t, nil, "help", "--json")
 	m := envelope(t, r.stdout)
-	if len(m["data"].(map[string]any)["commands"].([]any)) != len(commands) {
+	if len(m["data"].(map[string]any)["commands"].([]any)) != listed {
 		t.Errorf("help --json: %s", r.stdout)
 	}
 	if r := h.run(t, nil, "help", "bogus"); r.code != 2 {

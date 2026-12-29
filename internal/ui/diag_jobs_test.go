@@ -297,7 +297,7 @@ func TestCollectEnglishKeepsReportSummary(t *testing.T) {
 	old := diagCollect
 	t.Cleanup(func() { diagCollect = old })
 	diagCollect = func(context.Context, *root.Root, report.CollectOptions) (*report.CollectResult, error) {
-		return &report.CollectResult{ZipPath: "report.zip", Summary: summary, PrivacyNote: report.PrivacyNote}, nil
+		return &report.CollectResult{ZipPath: "report.zip", Folder: "3 秒", Summary: summary, PrivacyNote: report.PrivacyNote}, nil
 	}
 	h := newHarness(t, func(o *Options) {
 		o.newDiagBackend = func(log *logx.Logger) diagBackend { return newRealDiagBackend(&root.Root{}, log) }
@@ -305,6 +305,9 @@ func TestCollectEnglishKeepsReportSummary(t *testing.T) {
 	var j jobView
 	expect(t, h.do("POST", "/api/diag/collect", "{}"), http.StatusAccepted, &j)
 	res := h.waitJob(j.ID, stateIs(stateDone)).Result.(map[string]any)
+	if res["folder"] != "3 秒" {
+		t.Errorf("the folder of the report is %q", res["folder"])
+	}
 	if res["summary"] != summary {
 		t.Errorf("report summary translated: %q", res["summary"])
 	}

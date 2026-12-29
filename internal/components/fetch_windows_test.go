@@ -119,9 +119,9 @@ func imgSpec(data []byte) root.SDKComponent {
 // setup swaps in the test catalogue, a short retry pause and plenty of free space.
 func setup(t *testing.T, specs ...root.SDKComponent) {
 	t.Helper()
-	oldOS, oldCat, oldDelay, oldDisk := fetchGOOS, nextComponentCatalogue, retryDelay, diskFree
-	t.Cleanup(func() { fetchGOOS, nextComponentCatalogue, retryDelay, diskFree = oldOS, oldCat, oldDelay, oldDisk })
-	fetchGOOS = "windows"
+	oldOS, oldCat, oldDelay, oldDisk := fetchPlatform, nextComponentCatalogue, retryDelay, diskFree
+	t.Cleanup(func() { fetchPlatform, nextComponentCatalogue, retryDelay, diskFree = oldOS, oldCat, oldDelay, oldDisk })
+	fetchPlatform = root.WindowsPlatform()
 	nextComponentCatalogue = func() []root.SDKComponent { return append([]root.SDKComponent(nil), specs...) }
 	retryDelay = 10 * time.Millisecond
 	diskFree = func(string) (uint64, error) { return 1 << 40, nil }

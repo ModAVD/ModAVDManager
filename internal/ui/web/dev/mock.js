@@ -10,7 +10,9 @@
 // components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
 // and a hint, the components there) with the scenario's instances, createfail=1 (one more instance left 新建失败 with no
 // task behind it, as if created from the command line), junk=1 (what the 0.51 preview left can be deleted), update=new|min|bad|fail
-// (what a check of the update source finds; without it a new version),
+// (what a check of the update source finds; without it a new version)|byhand (Linux: the root is not a full package),
+// host=linux|macos (what the back end says and refuses there: a Linux desktop, a Mac with its window program; every instance is
+// Android 17; without it Windows), with nowindow=1 (the window program is not there), nodesktop=1 (Linux without a desktop),
 // nolist=1 (the instances cannot be read; with offline=1 it stays so), nocreate=1 (a creation is refused), nopatch=2 (so is a change of the settings of instance 2),
 // next=all or next=0,2 (these instances have the new engine, Android 17, and what it can do; game=1: apps can be opened from
 // the manager),
@@ -47,14 +49,46 @@ const iso = (t = now()) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
+// ---- the computer (?host=): RootInfo.capabilities, the other flags of the root, and what the new engine has besides NEXT_CAPS
+const every = (on, ...names) => Object.fromEntries(names.map((x) => [x, on]));
+const HOST_CAPS = ['reports', 'components_fetch', 'update', 'update_credentials', 'open_folders', 'windows_features', 'frame_generation'];
+const LATER_CAPS = ['force_stop', 'window_show', 'window_detach', 'window_fps', 'app_root', 'device_profile'];
+// what neither Linux nor macOS has of NEXT_CAPS
+const STOCK_CAPS = { ...every(false, 'clone', 'bridge', 'app_proxy', 'proxy_next_boot', 'app_keepalive', 'smart_memory_optimization', 'diagnostics', 'data_encryption_option', 'keymap', 'keymap_manage'),
+  disk: { info: true, ...every(false, 'compact', 'trim', 'download_disk', 'grow') } };
+const HOSTS = {
+  windows: { flags: every(true, 'game_import_supported', 'homepage_supported', 'arrange_windows_supported', 'keymap_supported'),
+    capabilities: every(true, ...HOST_CAPS), caps: every(true, ...LATER_CAPS) },
+  linux: { flags: { homepage_supported: true, manual_sdk_advice: '请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator、platform-tools 和 Android 17 Google Play x86_64 镜像（mock）' },
+    capabilities: { ...every(false, ...HOST_CAPS), reports: true, update: true, open_folders: true }, caps: { ...every(true, ...LATER_CAPS), app_root: false, graphics_backends: ['vulkan', 'opengl'], ...STOCK_CAPS },
+    accel: ['KVM', '请确认已启用 KVM 且当前用户可以读写 /dev/kvm，再运行 emulator -accel-check'] },
+  macos: { flags: { homepage_supported: true },
+    capabilities: { ...every(true, ...HOST_CAPS), windows_features: false, frame_generation: false }, caps: { ...every(false, ...LATER_CAPS), window_show: true, window_detach: true, render_modes: ['hardware'], ...STOCK_CAPS },
+    accel: ['Hypervisor.framework', '请在 Apple Silicon Mac 本机运行 macos-arm64 版 ModAVD（mock）'] },
+};
+let host = HOSTS.windows;
+// what the back end refuses because this computer cannot do it: the capability that is missing, '' when it is all right
+function refusedFor(method, p, body) {
+  const field = p === '/api/open' ? (['windows-features', 'firewall', 'module-source'].includes(body.what) ? 'windows_features' : 'open_folders')
+    : ['/api/diag/collect', '/api/diag/report-config'].includes(p) ? 'reports'
+      : ['/api/components/fetch', '/api/components/license'].includes(p) ? 'components_fetch'
+        : p === '/api/update/settings' && ('cdk' in body || 'github_token' in body || body.source === 'mirrorchyan') ? 'update_credentials'
+          : ['/api/update/check', '/api/update/settings', '/api/update/apply'].includes(p) ? 'update' : p.includes('framegen') ? 'frame_generation' : '';
+  if (field) return host.capabilities[field] ? '' : field;
+  const [, act] = /^\/api\/instances\/\d+\/(window|stop|app-root)$/.exec(p) || [];
+  const cap = act === 'window' ? (method === 'DELETE' ? 'window_detach' : 'window_show') : act === 'stop' && body.force ? 'force_stop' : act === 'app-root' ? 'app_root' : '';
+  if (cap) return host.caps[cap] ? '' : cap;
+  return 'boss_key' in body && host !== HOSTS.windows ? 'boss_key' : 'show_window_fps' in body && !host.caps.window_fps ? 'window_fps' : '';
+}
+
 // ---- data ----------------------------------------------------------------------------------------------------------
 
 function rootInfo() {
   return {
     root: ROOT, sdk: ROOT + '\\sdk', local_sdk: false, adb_exe: ROOT + '\\sdk\\platform-tools\\adb.exe',
-    adb_server_port: 20050, script_adb_server_port: 20049, game_import_supported: true, homepage_supported: true, arrange_windows_supported: true,
+    adb_server_port: 20050, script_adb_server_port: 20049, ...host.flags, capabilities: host.capabilities,
     version: db.ready ? '0.35.0' : '', build: db.ready ? 35 : 0, ...(db.ready ? { build_id: 'mas-35' } : {}),
-    keymap_supported: true, ...(db.next ? { preview_engines: true, engines: [{ kind: 'next', ...NEXT_CAPS }] } : {}),
+    ...(db.next ? { preview_engines: true, engines: [{ kind: 'next', ...NEXT_CAPS, ...host.caps }] } : {}),
   };
 }
 
@@ -62,14 +96,21 @@ function rootInfo() {
 const NEXT_CAPS = { known: true, clone: true, boot: true, resume: true, bridge: true, play_store: false, kernelsu: false, guest_lib_patches: false,
   app_proxy: true, proxy_next_boot: true, app_keepalive: true, smart_memory_optimization: true, diagnostics: true, gles32: false,
   disk: { info: true, compact: true, trim: true, download_disk: true, grow: true }, data_encryption_option: true, keymap: true, keymap_manage: true,
-  min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [2, 4, 6], fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500],
+  min_cpu: 1, max_cpu: 6, default_cpu: 6, cpu_choices: [1, 2, 4, 6], render_modes: ['hardware', 'software'], fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500],
   min_fps: 15, max_fps: 500, default_fps: 60, min_memory_mb: 1024, max_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144], default_memory_mb: 6144 };
 const DEVICES = [{ id: 'xiaomi-18', name: 'Xiaomi 18', manufacturer: 'Xiaomi', brand: 'Xiaomi', model: 'M261DB' },
   { id: 'galaxy-a08', name: 'Samsung Galaxy A08', manufacturer: 'samsung', brand: 'samsung', model: 'SM-A085F' }, { id: 'pixel-8', name: 'Google Pixel 8', manufacturer: 'Google', brand: 'google', model: 'Pixel 8' },
   { id: 'pixel-9-pro', name: 'Google Pixel 9 Pro', manufacturer: 'Google', brand: 'google', model: 'Pixel 9 Pro' }];
 function makeNext(inst) {
-  Object.assign(inst, { engine: 'next', engine_caps: NEXT_CAPS, bridge: 'off', play_store: true, next_app_root: { index: inst.index, setting: 'auto', enabled: false, manager_installed: null } });
+  Object.assign(inst, { engine: 'next', engine_caps: { ...NEXT_CAPS, ...host.caps }, bridge: 'off', play_store: true, ...(host.caps.app_root && { next_app_root: { index: inst.index, setting: 'auto', enabled: false, manager_installed: null } }) });
+
   Object.assign(inst.config, { next_translator: 'auto', show_window_fps: false, frame_generation: 'off', frame_multiplier: 2, super_resolution: 'off', device_profile: 'default', data_encryption: 'none' });
+  if (host === HOSTS.windows) return;
+  Object.assign(inst, { boss_key: '', app_proxy: null });
+  inst._.proxy = null;
+  for (const key of ['frame_generation', 'frame_multiplier', 'super_resolution']) delete inst.config[key];
+  if (host === HOSTS.macos) delete inst.config.next_translator;
+  if (host === HOSTS.linux) inst.config.graphics_backend = 'vulkan';
 }
 
 const GPU = 'Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 3060/PCIe/SSE2), OpenGL ES 3.0 (4.5.0 NVIDIA 566.36)';
@@ -383,6 +424,7 @@ function checkResult() {
   if (db.check === 'warn' || db.check === 'accel') {
     Object.assign(items[4], { ok: false, reason: '没有找到能用 Vulkan 的显卡（只有 Microsoft Basic Render Driver）', advice: '安装或更新显卡驱动（NVIDIA / AMD / Intel 官网驱动自带 Vulkan）。没有可用的显卡时模拟器只能软件渲染，游戏会占满 CPU，性能会很差' });
   }
+  if (host.accel) Object.assign(items[3], items[3].ok ? { reason: host.accel[0] + ' 可用' } : { reason: `硬件虚拟化（${host.accel[0]}）不可用，模拟器不能开机`, advice: host.accel[1] });
   const missing = (db.check === 'notready' || db.check === 'missing') && !db.componentsReady;
   if (missing) Object.assign(items[1], { ok: false, reason: '这个目录里缺少：平台工具（adb）、系统镜像 Android 14 Google APIs x86_64', advice: '在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次' });
   if (db.check === 'notready') {
@@ -427,7 +469,7 @@ function ksuStatus() {
   const ready = k === 'ready';
   const download = k === 'download';
   return { dir: ROOT + '\\sdk\\kernelsu', ready, source: ready ? 'import' : '', version: ready ? '3.3.1' : '',
-    kernel_version: '6.1.23-android14-4-00257-g7e35917775b8-ab9964412', download_available: download, install_supported: true,
+    kernel_version: '6.1.23-android14-4-00257-g7e35917775b8-ab9964412', download_available: download, install_supported: host === HOSTS.windows,
     files: KSU_FILES.map(([name, size, lkm]) => ({ name, size, present: ready, ...(lkm ? { is_lkm: true } : {}),
       ...(!lkm || download ? { download_url: `https://github.com/ModAVD/ModAVDKernelSU/releases/download/mock/${name}` } : {}) })) };
 }
@@ -440,7 +482,7 @@ function componentList() {
 
 const sdkJob = () => db.jobs.find((j) => ['components', 'playstore-import', 'framegen-fetch'].includes(j.kind) && j.state === 'running');
 // the runtimes of 补帧
-const frameStatus = () => ({ supported: true, runtimes: [['fsr', 'AMD FSR', '2.4.0', 28.3], ['xess', 'Intel XeSS', '3.0.2', 22.3], ['dlss', 'NVIDIA DLSS', '2.14.16', 34.7]]
+const frameStatus = () => ({ supported: host.capabilities.frame_generation, runtimes: [['fsr', 'AMD FSR', '2.4.0', 28.3], ['xess', 'Intel XeSS', '3.0.2', 22.3], ['dlss', 'NVIDIA DLSS', '2.14.16', 34.7]]
   .map(([id, name, version, mb]) => ({ id, name, version, ready: !!db.frames?.[id], download_bytes: mb * 2 ** 20, license_url: 'https://example.com/' + id })) });
 
 // 使用我自己的文件: the mock knows a file by its name (the real import by its size, then its hash): *.zip is the Play
@@ -1110,6 +1152,8 @@ async function handle(url, init) {
   if (typeof init.body === 'string') { try { body = JSON.parse(init.body); } catch { return errResp('usage', '请求体不是 JSON'); } }
   await sleep(p.endsWith('/screenshot') ? 8 : 80 + Math.random() * 120);
 
+  const no = refusedFor(method, p, body);
+  if (no) return errResp('unsupported', '当前平台暂不支持此操作（mock）', no);
   if (p === '/api/locale') { // the page's language: the mock stays Chinese (messages {}); a PUT is remembered and echoed
     if (method === 'PUT' && ['auto', 'zh-CN', 'en'].includes(body.preference)) db.localePreference = body.preference;
     return json({ language: 'zh-CN', preference: db.localePreference || 'auto', system: 'zh-CN',
@@ -1159,11 +1203,12 @@ async function handle(url, init) {
     const r = db.phone(p, method, body);
     return Array.isArray(r) ? fail(r[0], r[1], r[2]) : json(r);
   }
-  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: true, ...(db.game ? { game_sessions: true } : {}) });
+  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: host === HOSTS.windows, live_screenshots: host === HOSTS.windows, window_start: !db.nowindow, ...(db.game ? { game_sessions: true } : {}) });
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {
     await sleep(400);
     const mode = db.update;
+    if (host === HOSTS.macos) { Object.assign(updateView, { error: { code: 'update_unavailable', message: 'GitHub 最近的发布里没有本机（macos-arm64）能用的整包', advice: '' } }); return json(updateView); }
     if (mode === 'bad') { Object.assign(updateView, { error: { code: 'update_unavailable', message: '连不上更新源（mock）', advice: '检查网络' } }); return json(updateView); }
     Object.assign(updateView, { checked: true, error: null, latest_version: mode === 'new' ? updateView.current_version : updateView.channel === 'beta' ? 'v0.47.0-beta.1' : 'v0.46.0', update_available: mode !== 'new', latest_size: 338 * 2 ** 20,
       ...(mode === 'min' && { updater_upgrade_required: true, required_updater: 'v0.45.0', advice: '请从 ModAVD 发布页下载 0.45.0 版整包 ZIP（mock）。' }),
@@ -1307,7 +1352,7 @@ async function handle(url, init) {
   }
   if (p === '/api/jobs') return json({ jobs: clone(db.jobs.slice(0, 50)) });
   // boss keys: Ctrl+Alt+Shift+3 stands for a key another program holds
-  if (p === '/api/boss-keys') return json({ supported: true, taken: ['Ctrl+Alt+Shift+3'] });
+  if (p === '/api/boss-keys') return json({ supported: host === HOSTS.windows, taken: ['Ctrl+Alt+Shift+3'] });
   if (p === '/api/boss-keys/check' && method === 'POST') return json({ key: body.key === 'none' ? '' : body.key, taken: body.key === 'Ctrl+Alt+Shift+3' });
   if (p === '/api/game-sources') {
     await sleep(500);
@@ -1387,7 +1432,7 @@ async function handle(url, init) {
         Object.assign(inst.config, { orientation: body.orientation, width: w, height: inst.config.resolution });
         applied.orientation = body.orientation;
       }
-      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'frame_generation', 'frame_multiplier', 'super_resolution', 'next_translator', 'device_profile']) {
+      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'frame_generation', 'frame_multiplier', 'super_resolution', 'next_translator', 'graphics_backend', 'device_profile']) {
         if (body[k] != null) { inst.config[k] = k === 'fps' && inst.engine !== 'next' ? snapFPS(body[k]) : body[k]; applied[k] = inst.config[k]; }
       }
       if (body.sound != null) {
@@ -1424,7 +1469,7 @@ async function handle(url, init) {
       return json({ index: i, name: inst.name, path: inst.path });
     }
   }
-  if (act === 'device-options') return json({ profile_available: true, device_profiles: DEVICES });
+  if (act === 'device-options') return json({ profile_available: host.caps.device_profile, device_profiles: DEVICES, ...(host === HOSTS.linux && { opengl_available: true }) });
   if (act === 'disk') return json({ index: i, overlay: inst.path + '\\userdata-qemu.img.qcow2', logical_bytes: 256 * 2 ** 30, on_disk_bytes: 22 * 2 ** 30, sparse: true, backing: { logical_bytes: 256 * 2 ** 30, on_disk_bytes: 2 ** 30, sparse: true } });
   if (act === 'app-root' && method === 'GET') return json({ ...inst.next_app_root, manager_installed: inst.status === 'online' ? inst.next_app_root.enabled : null });
   if (['app-root', 'bridge-restore', 'ksu-install', 'ksu-uninstall', 'ksu-modules/install', 'ksu-modules/remove'].includes(act)) {
@@ -1476,7 +1521,7 @@ async function handle(url, init) {
       return json(j, 202);
     }
     const j = newJob(act, i);
-    startSeq(inst, j, !body.headless, body.launch);
+    startSeq(inst, j, !body.headless && !db.nowindow, body.launch);
     return json(j, 202);
   }
   if (act === 'stop') {
@@ -1620,6 +1665,7 @@ async function handle(url, init) {
   if (act === 'window' && method === 'POST') {
     if (inst.status !== 'online') return errResp('busy', `ModAVD 实例 ${i} 没有开机`);
     if (!inst.window) await sleep(900);
+    if (db.nowindow) return errResp('not_ready', '窗口程序未安装或无法运行（mock）');
     inst.window = true;
     emit('instances', list());
     return json({});
@@ -1768,6 +1814,19 @@ class MockEventSource {
 }
 
 export function install(scenario, params) {
+  host = HOSTS[params.get('host')] || HOSTS.windows;
+  db.nowindow = params.get('nowindow') === '1';
+  if (host === HOSTS.linux && params.get('nodesktop') === '1') {
+    db.nowindow = true;
+    Object.assign(host.capabilities, { open_folders: false });
+    Object.assign(host.caps, { window_show: false, window_detach: false });
+    delete host.flags.homepage_supported;
+  }
+  updateView.can_install = host !== HOSTS.macos;
+  if (host === HOSTS.linux) {
+    updateView.linux_package = true;
+    if (params.get('update') === 'byhand') Object.assign(updateView, { can_install: false, updatable: false, current_version: '', not_updatable_reason: '这个根目录不是 ModAVD 的 Linux x64 整包，不能自动更新', advice: '请从 https://github.com/ModAVD/ModAVD/releases 下载 Linux x64 整包，先解压到别处。关掉所有实例和管理器，再把解压出来的文件放进根目录，空的 sdk 文件夹不用放。根目录里原有的 sdk、avd 和 mas-avd.json 不要动' });
+  }
   db.offline = params.get('offline') === '1';
   db.drop = params.get('drop') === '1';
   db.shotfail = params.get('shotfail') === '1';
@@ -1789,14 +1848,14 @@ export function install(scenario, params) {
   db.sources = params.get('sources') || '';
   db.importfail = params.get('importfail') === '1';
   db.inside = params.get('inside') === '1';
-  db.phone = mockPhone(params.get('phone') || 'off', emit);
+  db.phone = mockPhone(host === HOSTS.windows ? params.get('phone') || 'off' : 'none', emit);
   serveIcons();
   const view = params.get('view');
   db.page = { layout: { mode: ['free', 'list'].includes(view) ? view : 'auto', base: Number(params.get('base')) || 285,
     sizes: Object.fromEntries((params.get('sizes') || '').split(',').filter(Boolean).map((x) => x.split(':'))),
     order: (params.get('order') || '').split(',').filter(Boolean).map(Number) }, seen: [], apps: {} };
   window.__mockShots = {};
-  const next = params.get('next');
+  const next = host === HOSTS.windows ? params.get('next') : 'all';
   db.next = !!next;
   db.game = params.get('game') === '1';
   setup(scenario);

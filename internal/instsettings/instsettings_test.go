@@ -30,7 +30,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextDNS: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -233,7 +233,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextDNS: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -450,6 +450,8 @@ func TestSummary(t *testing.T) {
 		"emulator.next_gpu_low_latency = auto（开）",
 		"emulator.next_window_gpu = auto（开）",
 		"emulator.next_texture_compression = auto（开）",
+		"emulator.next_render_mode = auto（跟随 config.ini 的 hw.gpu.mode，新建的实例是 hardware）",
+		"emulator.next_graphics_backend = auto（config.ini 里有旧版保存的选择就沿用，没有就是 Vulkan）",
 		"emulator.next_dns = auto（开机前检查，优先用电脑自带的 DNS）",
 		"guest.next_kernelsu = auto（开）",
 		"guest.next_linker_alias = auto（关）",
@@ -458,6 +460,10 @@ func TestSummary(t *testing.T) {
 		"guest.next_minitouch = auto（开）",
 		"guest.next_wifi = auto（开）",
 		"guest.next_app_root = auto（关）",
+		"guest.next_soc_manufacturer = auto（config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称）",
+		"guest.next_soc_model = auto（config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称）",
+		"guest.next_gl_vendor = auto（config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称）",
+		"guest.next_gl_renderer = auto（config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称）",
 		"guest.launch_prefetch = auto（开）",
 		"guest.bake_lib_patches = auto（开）",
 		"guest.captive_portal_https_url = auto（安卓已有地址就不改；Windows 新引擎 Google Play 实例没有地址、默认检测又不通时，改用小米的检测地址）",
@@ -1684,11 +1690,12 @@ func TestTemplatePerEngine(t *testing.T) {
 func nextTemplateHas(key string) bool {
 	keys, limited := map[engine.ProcessModel][]string{
 		engine.LinuxNextProcess: {KeyNextHostComposer, KeyNextSystemGPUMem, KeyNextGPUCheck, KeyNextKernelSU, KeyNextLinkerAlias,
-			KeyNextTranslator, KeyCaptivePortalHTTPSURL},
+			KeyNextTranslator, KeyCaptivePortalHTTPSURL, KeyNextRenderMode, KeyNextGraphics,
+			KeyNextSoCMaker, KeyNextSoCModel, KeyNextGLVendor, KeyNextGLRenderer},
 		engine.DarwinNextProcess: {KeyCaptivePortalHTTPSURL},
 	}[engine.Next.Runtime().Process]
 	o, _ := optionOf(key)
-	return slices.Contains(keys, key) || !limited && !o.classicOnly && key != KeyNextLinkerAlias
+	return slices.Contains(keys, key) || !limited && !o.classicOnly && key != KeyNextLinkerAlias && key != KeyNextGraphics
 }
 
 // TestNextTemplateKeys: a new-engine instance gets only the switches that work on this computer, in a new file and when

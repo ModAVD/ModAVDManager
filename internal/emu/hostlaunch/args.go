@@ -118,6 +118,7 @@ type ArgsOptions struct {
 	NextServiceID       string
 	NextDeviceNames     avd.DeviceNames
 	NextDeviceProfile   string
+	NextGraphics        string // the graphics backend chosen for the instance, "" to leave the engine's default alone
 	NextLinkerAlias     bool
 	NextDigitalis       string
 	PreviousDigitalis   string
@@ -129,7 +130,7 @@ type ArgsOptions struct {
 	Headless            bool   // no window
 	Sound               bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
 	SavePath            string // -save-path; "" leaves it out
-	GPUMode             string // config.ini hw.gpu.mode; only the new engine reads it (NextGPU)
+	GPUMode             string // avd.Instance.GPUMode; only the new engine reads it (NextGPU)
 }
 
 // tscNoWatchdogArgs keeps the guest on the TSC clocksource for the whole run (ModAVD/ModAVD#110). WHPX gives the
@@ -187,9 +188,16 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 	// The launcher puts each -append value on the guest kernel command line as it is (launch_qemu/kernel_device.cc);
 	// one value holds all of ours.
 	var boot []string
+	rendererFeatures := nextRendererFeatures
 	if o.NextPlay {
 		boot = append(boot, fmt.Sprintf("sysctl.vm.dirty_expire_centisecs=%d sysctl.vm.dirty_writeback_centisecs=%d", guesttune.DirtyExpireCs, guesttune.DirtyWritebackCs))
 		if o.NextRamdisk != "" {
+			if o.NextGraphics == engine.GraphicsOpenGL {
+				// The API 37 image needs GuestAngle with Minigbm, so the feature stays on. This one gives the guest the
+				// host's OpenGL as well, for the driver that the boot argument selects.
+				rendererFeatures += ";GuestVulkanOnly:disabled"
+				boot = append(boot, avd.OpenGLBootArg)
+			}
 			if avd.DeviceNamesSupported(process) {
 				boot = append(boot, strings.Fields(o.NextDeviceNames.BootArgs())...)
 			}
@@ -222,6 +230,9 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 	if o.NextPlay && o.NextRamdisk != "" {
 		args = append(args, "-ramdisk", o.NextRamdisk)
 	}
+	if o.NextGraphics == engine.GraphicsVulkan {
+		args = append(args, "-feature", "GuestAngle,Vulkan")
+	}
 	if !o.Sound {
 		// -no-audio, not -audio none: the new launcher still turns the mixer on
 		// with -audio none.
@@ -250,7 +261,7 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 		"-feature", "-WiFiPacketStream",
 		"-feature", "-BluetoothEmulation",
 		"-feature", "-Uwb",
-		"-renderer-features", nextRendererFeatures,
+		"-renderer-features", rendererFeatures,
 	)
 	if o.NextSystemGPUMemory {
 		// The launcher turns this on for AMD GPUs. KVM needs it, WHPX does not. It hides the memory types that are not
@@ -287,7 +298,7 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 	return args, nil
 }
 
-// NextGPU maps config.ini's hw.gpu.mode to the new engine's -gpu value: hardware
+// NextGPU maps avd.Instance.GPUMode to the new engine's -gpu value: hardware
 // rendering is "host", software rendering is "software". auto is refused: it
 // may pick a renderer that has not been verified, so every other setting is
 // refused instead of guessed. swiftshader and swiftshader_indirect are refused

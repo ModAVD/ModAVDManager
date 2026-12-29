@@ -23,8 +23,8 @@ type option struct {
 // environment or infer support from the contents of an installed package.
 func PolicyFor(platform root.Platform, preview bool) Policy {
 	var p Policy
-	p.classic.spec, p.classic.supported = specFor(platform, Classic)
-	p.next.spec, p.next.supported = specFor(platform, Next)
+	p.classic.spec, p.classic.supported = ForPlatform(platform, Classic)
+	p.next.spec, p.next.supported = ForPlatform(platform, Next)
 	p.retireClassic = platform.Windows()
 	p.preview = preview
 	return p

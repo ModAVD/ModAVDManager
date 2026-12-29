@@ -20,7 +20,7 @@ func WithNextAppRoot(data []byte, value string) ([]byte, error) {
 	} else if value != "true" && value != "false" {
 		return nil, invalid
 	}
-	return withGuestSetting(data, KeyNextAppRoot, value, invalid)
+	return withSetting(data, KeyNextAppRoot, value, invalid)
 }
 
 // WithNextTranslator edits the choice in place; it never rewrites another option.
@@ -29,15 +29,15 @@ func WithNextTranslator(data []byte, value string) ([]byte, error) {
 	if !ValidNextTranslator(value) {
 		return nil, invalid
 	}
-	return withGuestSetting(data, KeyNextTranslator, strconv.Quote(value), invalid)
+	return withSetting(data, KeyNextTranslator, strconv.Quote(value), invalid)
 }
 
 func ValidNextTranslator(value string) bool {
 	return value == "auto" || value == "google" || value == "digitalis"
 }
 
-func withGuestSetting(data []byte, key, value string, invalid error) ([]byte, error) {
-	name := strings.TrimPrefix(key, "guest.")
+func withSetting(data []byte, key, value string, invalid error) ([]byte, error) {
+	section, name, _ := strings.Cut(key, ".")
 	if vals, _ := parse(data); vals == nil {
 		return nil, invalid
 	}
@@ -47,7 +47,7 @@ func withGuestSetting(data []byte, key, value string, invalid error) ([]byte, er
 		nl = "\r\n"
 	}
 	start, end := len(base), len(base)
-	insert := nl + "[guest]" + nl + name + " = " + value + nl
+	insert := nl + "[" + section + "]" + nl + name + " = " + value + nl
 	var p unstable.Parser
 	p.Reset(base)
 	var table []string
@@ -62,7 +62,7 @@ func withGuestSetting(data []byte, key, value string, invalid error) ([]byte, er
 			insert = value
 			return true
 		}
-		if len(parent) == 0 && path[0] == "guest" {
+		if len(parent) == 0 && path[0] == section {
 			if len(path) > 1 {
 				start, end = 0, 0
 				insert = key + " = " + value + nl
@@ -91,7 +91,7 @@ func withGuestSetting(data []byte, key, value string, invalid error) ([]byte, er
 			}
 		} else if e.Kind == unstable.Table || e.Kind == unstable.ArrayTable {
 			table, _ = keyOf(&p, e.Key())
-			if len(table) == 1 && table[0] == "guest" {
+			if len(table) == 1 && table[0] == section {
 				it := e.Key()
 				it.Next()
 				off := int(it.Node().Raw.Offset)

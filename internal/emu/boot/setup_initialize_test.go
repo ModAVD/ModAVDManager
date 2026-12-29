@@ -62,7 +62,7 @@ func TestWriteInitMeta(t *testing.T) {
 	}
 	renderer := "GLES: Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 4080/PCIe/SSE2), OpenGL ES 3.0"
 	// The classic first boot records no render setting ("" keeps the record as it was).
-	if err := RecordInitialization(r, 2, true, guesthome.Package, renderer, false, "", nil); err != nil {
+	if err := RecordInitialization(r, 2, true, guesthome.Package, renderer, false, "", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if !Initialized(r, 2) {
@@ -91,7 +91,7 @@ func TestWriteInitMeta(t *testing.T) {
 	}
 
 	// failures: initialized stays false, the errors are kept for the next boot's retry
-	if err := RecordInitialization(r, 2, false, "pixel", "", false, "", []string{"禁用预装应用: x"}); err != nil {
+	if err := RecordInitialization(r, 2, false, "pixel", "", false, "", "", []string{"禁用预装应用: x"}); err != nil {
 		t.Fatal(err)
 	}
 	if Initialized(r, 2) {
@@ -102,13 +102,13 @@ func TestWriteInitMeta(t *testing.T) {
 	}
 
 	// an instance that has no entry yet gets one
-	if err := RecordInitialization(r, 3, true, "pixel", "", false, "", nil); err != nil || !Initialized(r, 3) {
+	if err := RecordInitialization(r, 3, true, "pixel", "", false, "", "", nil); err != nil || !Initialized(r, 3) {
 		t.Errorf("new entry: %v", err)
 	}
 
 	// ModAVD/ModAVD#612: the new engine's first boot records the render setting the detection was made with, right
 	// after softwareRenderer.
-	if err := RecordInitialization(r, 4, true, "pixel", renderer, true, "software", nil); err != nil {
+	if err := RecordInitialization(r, 4, true, "pixel", renderer, true, "software", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	wantKeys4 := []string{"initialized", "initializedAt", "launcher", "renderer", "softwareRenderer", "gpuMode",
@@ -122,7 +122,7 @@ func TestWriteInitMeta(t *testing.T) {
 
 	// ModAVD/ModAVD#612: a renderer read that gave nothing records nothing. It does not overwrite a good record
 	// (the next boot could then never tell it has to read again) ...
-	if err := RecordInitialization(r, 4, true, "pixel", "", false, "host", nil); err != nil {
+	if err := RecordInitialization(r, 4, true, "pixel", "", false, "host", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := r.InstanceMeta(4).Get("renderer").Str(); got != renderer {
@@ -131,8 +131,21 @@ func TestWriteInitMeta(t *testing.T) {
 	if mode, _ := r.InstanceMeta(4).Get("gpuMode").Str(); mode != "software" {
 		t.Errorf("an empty read overwrote gpuMode: %q", mode)
 	}
+	// A chosen graphics backend is recorded after the mode, and a later detection without one says so.
+	for _, graphics := range []string{"opengl", ""} {
+		InitializeSDK(t.Context(), r, 6, "host", graphics, logx.Nop(), ClassicInitialization{
+			Basic:               func() adb.Result { return adb.Result{} },
+			DisablePreinstalled: func() string { return "" },
+			Launcher:            func() string { return "pixel" },
+			Renderer:            func(string) (string, bool, bool) { return renderer, false, true },
+		})
+		keys := r.InstanceMeta(6).Keys()
+		if got, ok := r.InstanceMeta(6).Get("graphicsBackend").Str(); !ok || got != graphics || keys[6] != "graphicsBackend" {
+			t.Errorf("graphicsBackend = %q %t, want %q: %q", got, ok, graphics, keys)
+		}
+	}
 	// ... and it adds no empty keys to an instance that had none.
-	if err := RecordInitialization(r, 5, true, "pixel", "", false, "host", nil); err != nil {
+	if err := RecordInitialization(r, 5, true, "pixel", "", false, "host", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"renderer", "softwareRenderer", "gpuMode"} {

@@ -53,11 +53,13 @@ type StartRefusedError struct {
 func (e *StartRefusedError) Error() string { return e.Err.Error() }
 func (e *StartRefusedError) Unwrap() error { return e.Err }
 
-// Desktop is an optional window host supplied by the GUI entry point.
-// Open presents an existing window or creates one for the local manager.
+// Desktop is an optional front end of its own supplied by the GUI entry point (FlutterUI on Linux).
 type Desktop interface {
+	// Open starts it unless it is open already.
 	Open(pageURL string) (*Window, error)
-	Close() error
+	// Window is the one that is open or was open last, nil when there is none and the browser is used. Until its Done
+	// is closed it counts as a connected page. The manager never closes it.
+	Window() *Window
 }
 
 // Options of Run.
@@ -68,7 +70,7 @@ type Options struct {
 	// Addr to listen on, "127.0.0.1:<port>"; "" = "127.0.0.1:0" (a free port).
 	Addr string
 	// OpenWindow opens the manager after listening. Desktop overrides the
-	// platform defaults for initial launch, subsequent opens and shutdown.
+	// platform defaults for the initial launch and subsequent opens.
 	OpenWindow bool
 	Desktop    Desktop
 	// ChromeWindow uses Chrome's app mode on macOS instead of its default browser.
@@ -83,6 +85,9 @@ type Options struct {
 	// Reopen is how the CLI starts this manager again after 设置 → 更新 swapped the new version in (update_apply.go);
 	// nil: the manager cannot update itself (更新 is refused, checking still works).
 	Reopen *Reopen
+	// Package updates the Linux package that this manager is part of (package_update.go); nil elsewhere, and when the
+	// manager runs from another folder than the root's.
+	Package PackageUpdater
 	// HandoffID is set only by the CLI's restart after one update.
 	HandoffID update.HandoffID
 	// Tray puts the manager's icon in the notification area and registers the instances' boss keys (bosskey.go;
@@ -146,6 +151,7 @@ type server struct {
 	firewall   func() error // opens the settings of Windows Firewall
 	frame      func(rootDir, serial string, format uint32, reuse func(sharedFrame) bool) (sharedFrame, error)
 	launch     func(url string) (*Window, error)
+	desktop    Desktop // nil: none
 	removeOld  func(log *logx.Logger)
 	mux        *http.ServeMux
 
@@ -186,6 +192,7 @@ type server struct {
 
 	// 设置 → 更新 (update_apply.go): how we come back, the steps, and the exit the hand-off asks for
 	reopen        *Reopen
+	pkg           PackageUpdater // package_update.go
 	prepareUpdate func(ctx context.Context, lg *logx.Logger, progress func(update.Progress)) (*update.Status, error)
 	cliVersion    func(exe string) (string, error)
 	programsInUse func() ([]string, error)
@@ -316,8 +323,7 @@ func newServer(opt Options) (*server, error) {
 		return closeManagerWindows(opt.Root.Dir)
 	}
 	if opt.Desktop != nil {
-		s.launch = opt.Desktop.Open
-		s.closeWindow = opt.Desktop.Close
+		s.desktop, s.launch = opt.Desktop, opt.Desktop.Open
 	}
 	if s.removeOld == nil {
 		s.removeOld = func(l *logx.Logger) { removeOldEdgeProfiles(AppDataDir(), opt.Root.Dir, l) }
@@ -329,8 +335,8 @@ func newServer(opt Options) (*server, error) {
 	if h := s.upd.handoff; h != nil {
 		lg.Infof("上次在设置里点的更新：%s", h.Message)
 	}
-	s.reopen, s.prepareUpdate, s.cliVersion, s.programsInUse, s.spawn =
-		opt.Reopen, opt.prepareUpdate, opt.cliVersion, opt.programsInUse, opt.spawn
+	s.reopen, s.pkg, s.prepareUpdate, s.cliVersion, s.programsInUse, s.spawn =
+		opt.Reopen, opt.Package, opt.prepareUpdate, opt.cliVersion, opt.programsInUse, opt.spawn
 	if s.programsInUse == nil {
 		r := opt.Root
 		s.programsInUse = func() ([]string, error) { return update.New(r, nil, update.Options{}).ProgramsInUse() }
@@ -444,7 +450,7 @@ func Run(ctx context.Context, opt Options) error {
 			s.log.Infof("已用 %s 应用窗口打开管理器", appBrowserName())
 		} else if w != nil && w.Wails {
 			s.log.Infof("已用 Wails 原生窗口打开管理器")
-		} else {
+		} else if w != nil || opt.Desktop == nil { // else the desktop opened something of its own, and said so
 			if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 				s.log.Infof("已用默认浏览器打开管理器")
 			} else {
@@ -543,7 +549,8 @@ func (s *server) closeManagerWindowForExit() {
 // waitForExit returns when the manager should exit: ctx ended (jobs cancelled, waited for briefly), or the window is
 // gone and no job runs. A window counts as gone when the Edge process we started exited (unless it was a hand-off to
 // a running Edge) and no event stream is connected for closeGrace, or when no event stream has been connected for
-// idleExit. A page that connects again while jobs finish keeps the manager running.
+// idleExit. A page that connects again while jobs finish keeps the manager running. A Desktop window is as good as a
+// connected page while it is open, and gone once it is closed.
 //
 // With the tray icon (bosskey.go) a gone window does not end the manager: it stays in the tray until 退出 in the
 // icon's menu, which then ends it once no job runs, whether or not a page is still open. While 手机访问 is on a gone window
@@ -556,6 +563,7 @@ func (s *server) waitForExit(ctx context.Context, w *Window) {
 	resident := s.tray != nil
 	trayExit := s.trayExit // nil without the tray: never ready
 	windowClosed, exitAsked := false, false
+	var shown time.Time // when the Desktop window was last seen open
 	waitingLogged := false
 	tick := time.NewTicker(s.exitEvery)
 	defer tick.Stop()
@@ -604,11 +612,23 @@ func (s *server) waitForExit(ctx context.Context, w *Window) {
 				continue
 			}
 			clients, idle := s.hub.idle()
+			closed := windowClosed
+			if s.desktop != nil {
+				if w := s.desktop.Window(); w != nil {
+					select {
+					case <-w.Done:
+						closed = true
+					default:
+						shown = time.Now()
+					}
+				}
+			}
 			if clients > 0 {
 				waitingLogged = false
 				continue
 			}
-			gone := (windowClosed && idle >= s.closeGrace) || (s.idleExit > 0 && idle >= s.idleExit)
+			idle = min(idle, time.Since(shown))
+			gone := (closed && idle >= s.closeGrace) || (s.idleExit > 0 && idle >= s.idleExit)
 			if !gone {
 				continue
 			}

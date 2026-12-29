@@ -63,7 +63,7 @@ Choose `--data-gb auto|N` when creating an instance. Growing an existing disk an
 
 - Older Classic instances without `dataDiskMode` default to `auto` and grow to 256 GB before their next boot. Some disks originally created at 16 GB or smaller stop around `30.375 GB` during online growth (not a universal cap); once detected, the manager stops retrying resize on every boot. Retry offline via `set <i> --data-gb N` or `set <i> --data-gb auto`.
 - **Next engine on Windows (Android 17)**: Keep KernelSU enabled and shut down before changing size or mode. Expansion requires NTFS or ReFS and space for a temporary overlay; checks run both when saving and on next boot. If expansion fails while the original disk remains intact, the instance starts at its old size and reports the pending target and reason (you can lower the target back to the actual size without shrinking). Existing fixed-size disks stay fixed.
-- **Apple Silicon macOS and Linux x64**: Next does not support `disk info`, `compact`, `trim` or `reclaim`.
+- **Apple Silicon macOS and Linux x64**: Next supports `disk info`, but not `compact`, `trim` or `reclaim`.
 
 See [CLI: Disk management](cli.md#disk-management) for usage, trim and compaction.
 

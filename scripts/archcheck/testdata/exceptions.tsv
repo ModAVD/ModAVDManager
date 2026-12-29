@@ -1,6 +1,7 @@
 # File	Declaration	Symbol	Darwin	Linux	Windows
 
 [N2] CLI defaults, help and component output still use host-specific facts.
+internal/cli/host_help.go	thisHost	root.CurrentPlatform	1	1	1
 internal/cli/commands.go	engineOption	root.CurrentPlatform	1	1	1
 internal/cli/commands.go	fetchOptions	root.CurrentPlatform	1	1	1
 internal/cli/commands.go	init	root.CurrentPlatform	1	1	1
@@ -85,8 +86,15 @@ internal/ui/handlers.go	server.handleComponentsFetch	root.CurrentPlatform	1	1	1
 internal/ui/handlers.go	server.handleOpen	root.CurrentPlatform	1	1	1
 
 [N2] Root and capability reports expose existing platform-specific features.
+internal/mcp/tools.go	hostToolCaps	root.CurrentPlatform	1	1	1
 internal/emu/engine.go	engineCaps	root.CurrentPlatform	1	1	1
-internal/emu/manager.go	Manager.RootInfo	root.CurrentPlatform	6	6	6
+internal/emu/manager.go	Manager.RootInfo	root.CurrentPlatform	1	1	1
+internal/emu/manager.go	Manager.engineOptions	root.CurrentPlatform	1	1	1
+internal/emu/window.go	WindowStartReady	root.CurrentPlatform	1	1	1
+internal/emu/window.go	Manager.SetWindowVisible	root.CurrentPlatform	1	1	1
+internal/emu/window.go	Manager.Detach	root.CurrentPlatform	1	1	1
+internal/emu/instance_update.go	Manager.Update	root.CurrentPlatform	1	1	1
+internal/emu/game/support_linux.go	Supported	root.CurrentPlatform	0	1	0
 
 [N2] SDK creation, legacy visibility, registration and encryption still depend on platform defaults.
 internal/avd/avd.go	configForNewInstance	root.CurrentPlatform	1	1	1
@@ -99,7 +107,7 @@ internal/avd/registration.go	ManagedPathEqual	root.CurrentPlatform	1	1	1
 
 [N2] SDK installation, host ownership, image profiles and component repair.
 internal/components/fetch.go	fetcher.run	root.CurrentPlatform	1	1	1
-internal/components/fetch.go	var.fetchGOOS	runtime.GOOS	1	1	1
+internal/components/fetch.go	var.fetchPlatform	root.CurrentPlatform	1	1	1
 internal/components/install.go	within	runtime.GOOS	1	1	1
 internal/components/kernelsu.go	KernelSUStateForSDK	root.CurrentPlatform	2	2	2
 internal/components/kernelsu.go	installKernelSUComponents	root.CurrentPlatform	1	1	1
@@ -234,11 +242,12 @@ internal/adb/serverlog.go	Client.reportGoneServer	host.FindProcess	1	1	1
 [N3] Problem collection reads process and runtime facts and stores diagnostic settings.
 internal/diagnostics/policy.go	Set	root.Root.EditInstanceMeta	1	1	1
 internal/report/collect.go	Collect	root.CurrentPlatform	1	1	1
+internal/report/config.go	BuildConfig	root.CurrentPlatform	1	1	1
 internal/report/collect.go	collect	os.Getenv(dynamic)	1	1	1
 internal/report/collect.go	collector.getenv	os.Getenv(dynamic)	1	1	1
 internal/report/collect.go	collector.instanceFilesOf	os.Getenv(dynamic)	1	1	1
 internal/report/host_darwin.go	macHost.OS	runtime.GOARCH	1	0	0
-internal/report/host_darwin.go	macHost.Processes	host.ListProcesses	1	0	0
+internal/report/host_posix.go	posixHost.Processes	host.ListProcesses	1	1	0
 internal/report/host_windows.go	openExplorer	os/exec.Cmd.Start	0	0	1
 internal/report/host_windows.go	openExplorer	os/exec.Command	0	0	1
 internal/report/host_windows.go	runCIM	os/exec.Cmd.Run	0	0	1
@@ -359,6 +368,8 @@ internal/cli/commands.go	runUpdate	update.Updater.Recover	1	1	1
 internal/ui/ui.go	newServer	update.TakeHandoff	1	1	1
 internal/ui/ui.go	newServer	update.Updater.PrepareHandoff	1	1	1
 internal/ui/update.go	server.canInstall	root.CurrentPlatform	1	1	1
+internal/ui/update_apply.go	server.applyReady	root.CurrentPlatform	1	1	1
+internal/ui/update_apply.go	updateCLIName	root.CurrentPlatform	1	1	1
 internal/ui/update.go	server.handleUpdateHandoffReceive	update.TakeHandoff	1	1	1
 internal/ui/update.go	server.updateViewAfterCheck	update.Updater.RefreshUpdaterRequirement	1	1	1
 internal/ui/update_apply.go	realCLIVersion	host.HideConsoleCmd	1	1	1
@@ -368,7 +379,7 @@ internal/ui/update_apply.go	realSpawn	host.StartOrphan	1	1	1
 internal/ui/update_apply.go	realSpawn	linux.Process.Alive	0	1	0
 internal/ui/update_apply.go	realSpawn	macos.Process.Alive	1	0	0
 internal/ui/update_apply.go	realSpawn	win.Process.Alive	0	0	1
-internal/ui/update_apply.go	server.handleUpdateApply	update.RecordManagerFailure	1	1	1
+internal/ui/update_apply.go	server.startUpdateJob	update.RecordManagerFailure	1	1	1
 internal/ui/update_apply.go	server.updateJob	update.CancelHandoff	1	1	1
 
 [R1] Existing update discovery, process guards, signature checks and recovery transactions.
@@ -395,7 +406,8 @@ internal/update/pkg_window.go	layout.checkPackageEmulator	root.CurrentPlatform	1
 internal/update/retained_classic.go	Updater.checkKnownClassicSource	root.CurrentPlatform	1	1	1
 internal/update/settings.go	CallerCDK	root.CurrentPlatform	1	1	1
 internal/update/settings.go	SaveCredentials	runtime.GOOS	1	1	1
-internal/update/settings.go	settingsSupported	root.CurrentPlatform	1	1	1
+internal/update/settings.go	var.supported	root.CurrentPlatform	1	1	1
+internal/update/settings.go	var.protectedStorage	root.CurrentPlatform	1	1	1
 internal/update/source.go	Updater.mirrorLatest	root.CurrentPlatform	1	1	1
 internal/update/state.go	var.platform	root.CurrentPlatform	1	1	1
 internal/update/swap.go	Updater.processesUsing	host.ListProcesses	1	1	1
@@ -407,7 +419,14 @@ internal/update/swap.go	Updater.swapIn	root.CurrentPlatform	1	1	1
 internal/update/updater.go	Updater.InstallHandoff	root.CurrentPlatform	1	1	1
 internal/update/updater.go	Updater.minimumUpdaterAdvice	root.CurrentPlatform	1	1	1
 internal/update/updater.go	Updater.notUpdatable	root.CurrentPlatform	1	1	1
-internal/update/updater.go	unsupportedUpdatePlatform	root.CurrentPlatform	2	2	2
+
+[R1] The manager of a Linux package finds the programs in the way and identifies itself and its successor.
+internal/update/linux_package.go	var.linuxPackages	root.CurrentPlatform	1	1	1
+internal/update/linux_update.go	LinuxUpdate.Start	linux.Process.Alive	0	1	0
+internal/update/linux_update.go	LinuxUpdate.Start	macos.Process.Alive	1	0	0
+internal/update/linux_update.go	LinuxUpdate.Start	win.Process.Alive	0	0	1
+internal/update/linux_update.go	LinuxUpdate.install	host.FindProcess	1	1	1
+internal/update/linux_update.go	linuxProcesses	host.ListProcesses	1	1	1
 
 [R1] macOS adapter opens the existing generation store for the updater.
 internal/macos/generation_darwin.go	OpenGenerationStore	posix/generation.OpenStore	1	0	0
@@ -482,6 +501,14 @@ internal/linux/process_linux.go	StartDetached	os/exec.Cmd.Start	0	1	0
 internal/linux/process_linux.go	StartDetached	os/exec.Command	0	1	0
 internal/linux/process_linux.go	StartOrphan	os/exec.Cmd.Output	0	1	0
 internal/linux/process_linux.go	StartOrphan	os/exec.CommandContext	0	1	0
+internal/linux/report_linux.go	CopyClipboard	os/exec.Cmd.Run	0	1	0
+internal/linux/report_linux.go	CopyClipboard	os/exec.CommandContext	0	1	0
+internal/linux/report_linux.go	DesktopDir	os/exec.Cmd.Output	0	1	0
+internal/linux/report_linux.go	DesktopDir	os/exec.CommandContext	0	1	0
+internal/linux/report_linux.go	ShowInFolder	os/exec.Cmd.Start	0	1	0
+internal/linux/report_linux.go	ShowInFolder	os/exec.Command	0	1	0
+internal/posix/diagnostics.go	RunDiagnosticEnv	os/exec.Cmd.Run	1	1	0
+internal/posix/diagnostics.go	RunDiagnosticEnv	os/exec.CommandContext	1	1	0
 internal/win/bound_windows.go	waitBound	os.Process.Kill	0	0	1
 
 [adapter] Platform table maps actual OS and architecture to SDK and package identifiers.
@@ -508,8 +535,6 @@ internal/macos/desktop_darwin.go	ShowManagerMessage	os/exec.Cmd.Run	1	0	0
 internal/macos/desktop_darwin.go	ShowManagerMessage	os/exec.Command	1	0	0
 internal/macos/diagnostics_darwin.go	CopyClipboard	os/exec.Cmd.Run	1	0	0
 internal/macos/diagnostics_darwin.go	CopyClipboard	os/exec.CommandContext	1	0	0
-internal/macos/diagnostics_darwin.go	RunDiagnosticEnv	os/exec.Cmd.Run	1	0	0
-internal/macos/diagnostics_darwin.go	RunDiagnosticEnv	os/exec.CommandContext	1	0	0
 internal/macos/disk_darwin.go	RunBound	os/exec.Cmd.Run	1	0	0
 internal/macos/disk_darwin.go	RunBound	os/exec.CommandContext	1	0	0
 internal/macos/graphics_darwin.go	MetalDevices	os/exec.Cmd.Output	1	0	0
