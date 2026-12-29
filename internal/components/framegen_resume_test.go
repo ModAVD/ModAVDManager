@@ -63,10 +63,11 @@ func TestFetchFrameGenResumeChild(t *testing.T) {
 		t.Skip("subprocess fixture")
 	}
 	rt, data := frameGenResumeFixture(t, url, os.Getenv("MODAVD_TEST_FRAMEGEN_PACKED") == "1")
-	oldOf, oldSupported := frameGenRuntimeOf, frameGenSupported
-	t.Cleanup(func() { frameGenRuntimeOf, frameGenSupported = oldOf, oldSupported })
+	oldOf, oldSupported, oldPlatform := frameGenRuntimeOf, frameGenSupported, fetchPlatform
+	t.Cleanup(func() { frameGenRuntimeOf, frameGenSupported, fetchPlatform = oldOf, oldSupported, oldPlatform })
 	frameGenRuntimeOf = func(id string) (framegen.Runtime, bool) { return rt, id == rt.ID }
 	frameGenSupported = func(string) bool { return true }
+	fetchPlatform = root.WindowsPlatform()
 	r, err := root.New(os.Getenv("MODAVD_TEST_FRAMEGEN_ROOT"))
 	if err != nil {
 		t.Fatal(err)

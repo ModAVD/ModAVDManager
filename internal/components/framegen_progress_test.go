@@ -130,10 +130,13 @@ func TestFrameGenResumeNetworkSpeed(t *testing.T) {
 			defer srv.Close()
 			rt.Files[0].URL, rt.Files[1].URL = srv.URL+"/first", srv.URL+"/big"
 			rt.Licenses[0].URL = srv.URL + "/terms"
-			oldOf, oldSupported, oldEvery := frameGenRuntimeOf, frameGenSupported, progressEvery
-			t.Cleanup(func() { frameGenRuntimeOf, frameGenSupported, progressEvery = oldOf, oldSupported, oldEvery })
+			oldOf, oldSupported, oldPlatform, oldEvery := frameGenRuntimeOf, frameGenSupported, fetchPlatform, progressEvery
+			t.Cleanup(func() {
+				frameGenRuntimeOf, frameGenSupported, fetchPlatform, progressEvery = oldOf, oldSupported, oldPlatform, oldEvery
+			})
 			frameGenRuntimeOf = func(id string) (framegen.Runtime, bool) { return rt, id == rt.ID }
 			frameGenSupported = func(string) bool { return true }
+			fetchPlatform = root.WindowsPlatform()
 			progressEvery = 0
 			r, err := root.New(testutil.TempDir(t))
 			if err != nil {

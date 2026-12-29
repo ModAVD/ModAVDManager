@@ -66,10 +66,13 @@ func TestFrameGenResumeDiskBudget(t *testing.T) {
 			}))
 			defer srv.Close()
 			rt, _ = frameGenResumeFixture(t, srv.URL, packed)
-			oldOf, oldSupported, oldDisk := frameGenRuntimeOf, frameGenSupported, diskFree
-			defer func() { frameGenRuntimeOf, frameGenSupported, diskFree = oldOf, oldSupported, oldDisk }()
+			oldOf, oldSupported, oldPlatform, oldDisk := frameGenRuntimeOf, frameGenSupported, fetchPlatform, diskFree
+			defer func() {
+				frameGenRuntimeOf, frameGenSupported, fetchPlatform, diskFree = oldOf, oldSupported, oldPlatform, oldDisk
+			}()
 			frameGenRuntimeOf = func(id string) (framegen.Runtime, bool) { return rt, id == rt.ID }
 			frameGenSupported = func(string) bool { return true }
+			fetchPlatform = root.WindowsPlatform()
 			r, err := root.New(testutil.TempDir(t))
 			if err != nil {
 				t.Fatal(err)
