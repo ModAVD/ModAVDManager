@@ -33,6 +33,17 @@ modavd update recover   # 补完或回退上次中断的更新（其他步骤开
 
 在 Windows 上，如果新版整包带有 `qemu-img.exe.manifest`，管理器增量更新时也会让磁盘工具重新读取这份清单。
 
+### Linux 整包
+
+Linux x64 整包（`ModAVD-<版本>-linux-x64.tar.gz`）只能在管理器里更新：运行根目录里的 `modavd-gui`，在「设置」→「更新」里检查并安装。命令行的 `update status` 和 `update check` 可用，`prepare`、`install`、`recover` 会提示去管理器操作。
+
+- 更新前会核对已安装的文件。改过整包里的文件，或在整包的文件夹里放了自己的文件，就不会自动更新，提示里会写明是哪个。请先移走或恢复。
+- 有 `modavd mcp`、别的 `modavd` 命令或单独开着的 Fishtank 窗口时，不关任何实例，提示里会写明程序名和 pid，关掉后再点「更新」。FlutterUI 可以一直开着，换好后会自动连上新的管理器；界面本身要重新打开才是新版。
+- 只替换新旧整包清单里的文件。`sdk`、`avd`、`downloads`、`logs`、`mas-avd.json` 和自己放的其他文件都不动，设了 `sdkRoot` 也能更新。
+- 更新中断电、进程被结束，或者新的管理器没能启动，都会恢复原来的版本；恢复后设置里会写明原因。新的管理器启动时的输出在 `logs/modavd-update.log`。
+- 安装目录所在的磁盘要支持原子交换（ext4、Btrfs、XFS 都可以）。不支持时，请下载新版整包手动更新。
+- 根目录不是整包时（比如单独下载的管理器配上自己的 SDK），设置里会写明需要手动更新，也不会联网检查。
+
 ### 更新源与凭据
 
 - **查新版本**：不论选哪个更新源，都同时问 Mirror 酱（不带 CDK）和 GitHub，以 Mirror 酱为准；它查询失败或没有本平台的整包时，用 GitHub 的结果。GitHub 上的版本更高时，另外在 `github_newer` 和 `notices` 里说明。`--source github` 只查 GitHub。下载仍按所选的更新源。
@@ -41,10 +52,11 @@ modavd update recover   # 补完或回退上次中断的更新（其他步骤开
   - 预览版目前只有 Windows 整包。不支持预览版的旧管理器收不到预览版，要先更新到支持的正式版。
 - **GitHub**：公开更新无需生成或填写 GitHub token。管理器从 `ModAVD/ModAVD` 最近 30 个正式版本中选择含本平台整包的最高版本。匿名查询返回 HTTP 403 或 429 时，管理器会尝试读取 GitHub 标为 Latest 的版本及其官方清单和公告。只有本平台整包的大小、摘要和升级条件齐全才继续。
   - 官方链接优先通过 HTTP Range 按文件增量下载。若服务器不支持 Range、变动超过 40% 或 3000 个文件、或校验失败，则自动回退整包下载。启用镜像且有可用的官方摘要时，切换下载方式不另行提示。
-- **Mirror 酱（MirrorChyan）**：需要 CDK。Windows 在本机清单可用时请求增量包，macOS 只请求整包。获取下载地址失败时会回退到 GitHub，并在 `notices` 中说明。
+- **Mirror 酱（MirrorChyan）**：需要 CDK。Windows 在本机清单可用时请求增量包，macOS 只请求整包。获取下载地址失败时会回退到 GitHub，并在 `notices` 中说明。Linux 整包只从 GitHub 更新，每次下载整包。
 - **凭据加密**：
   - **Windows**：CDK 与 GitHub Token 使用 Windows DPAPI 加密存于 `%LOCALAPPDATA%\ModAVD\update-settings.json`。
   - **macOS**：使用 AES-GCM 加密存于 `~/Library/Application Support/ModAVD/update-settings.json`，包装密钥存于当前用户的 Keychain。钥匙串锁定或未授权时，无法保存新凭据，原文件保持不变。
+  - **Linux**：没有受保护的存储，不能保存 CDK 和 GitHub token，设置里没有这两项和更新源。更新代理、GitHub 下载镜像保存在 `${XDG_CONFIG_HOME:-$HOME/.config}/ModAVD/update-settings.json`。
   - 只切换更新源时，即使暂时无法解密，已保存的 CDK 和 GitHub token 也会保留。若设置文件无法读取、格式有误或含有当前版本不认识的字段，管理器会保留原文件并提示保存失败。
 - **调用方单次覆盖**：`status`、`check`、`prepare`、`install` 支持 `--source github|mirrorchyan`、`--channel stable|beta` 和 `--cdk-dpapi <base64>`（仅覆盖本次，不保存、不写入日志或返回；传空串 `""` 表示本次禁用 CDK）；`--automas-version <V>` 可校验新版最低要求的 AUTO-MAS 版本；由别的程序这样调用、又没有给 `--channel` 时，使用正式通道。
 

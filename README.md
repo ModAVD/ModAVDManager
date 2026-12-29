@@ -22,7 +22,7 @@ ModAVDManager 是 [ModAVD](https://github.com/ModAVD/ModAVD) 安卓模拟器的�
 | --- | --- | --- | --- |
 | Windows x64 | 主力平台 | Wails 原生窗口 → Edge 应用窗口 → 默认浏览器 | 下载 [ModAVD 整包](https://github.com/ModAVD/ModAVD/releases)，解压后双击根目录 `ModAVD.exe`。新建 Android 17 实例，已有的 [Android 14 实例](https://modavd.github.io/archive/)照常可用。 |
 | Apple Silicon macOS | 开发中 | 默认浏览器（可选 `--chrome-window`） | 没有可下载的整包，要按 ModAVD 的[装配说明](https://github.com/ModAVD/ModAVD/blob/main/docs/macos/NextHeadless.md)自己装配。仅支持 Android 17 Next（`arm64-v8a`），见 [macOS 指南](docs/zh/macos.md)。 |
-| Linux x64 | 实验性 | GTK 桌面窗口或系统浏览器 | 仅支持 Android 17 Next。按 [Linux x64 指南](docs/zh/linux.md) 准备 SDK、KVM 和可选的实例窗口。 |
+| Linux x64 | 实验性 | GTK 桌面窗口或系统浏览器，整包为 FlutterUI | 仅支持 Android 17 Next。按 [Linux x64 指南](docs/zh/linux.md) 准备 SDK、KVM 和可选的实例窗口。 |
 
 ## 快速开始
 

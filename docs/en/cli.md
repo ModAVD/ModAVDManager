@@ -335,7 +335,7 @@ modavd update [status|check|prepare|install|recover]
               [--package ZIP --sha256 HEX]
 ```
 
-`--package` and `--sha256` are only for the macOS [local update package](../macos/MACOS.en.md). `--after-pid`, `--reopen`, `--reopen-arg` and `--handoff-id` are internal flags used by the manager handoff for `install`. See [Updating ModAVD](maintenance.md#updating-modavd).
+`--package` and `--sha256` are only for the macOS [local update package](../macos/MACOS.en.md). `--after-pid`, `--reopen`, `--reopen-arg` and `--handoff-id` are internal flags used by the manager handoff for `install`. Linux has only `status`, `check` and `--channel`; installing is done [in the manager](maintenance.md#linux-full-package). See [Updating ModAVD](maintenance.md#updating-modavd).
 
 ## Machine-readable output and contracts
 
