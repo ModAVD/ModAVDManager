@@ -31,6 +31,7 @@ import (
 const (
 	testManagerEnv = "MODAVD_TEST_RUN_MANAGER"
 	testLegacyEnv  = "MODAVD_TEST_LEGACY_LAUNCHER"
+	testFlutterEnv = "MODAVD_TEST_RUN_FLUTTER"
 )
 
 func TestMain(m *testing.M) {
@@ -39,10 +40,58 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, legacySwap(dir))
 		os.Exit(1)
 	}
+	if os.Getenv(testFlutterEnv) != "" {
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
 	if os.Getenv(testManagerEnv) != "" {
 		os.Exit(run(os.Args[1:]))
 	}
 	os.Exit(m.Run())
+}
+
+// The manager finds a FlutterUI that the user has started among the real processes, and leaves one of another root alone.
+func TestFlutterOfUserIsFound(t *testing.T) {
+	r, err := root.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.ReadFile("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(r.Dir, "ui", "flutter", "modavd_fluent")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(exe), 0o755), os.WriteFile(exe, self, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	d := openDesktop(r, &instance{path: filepath.Join(t.TempDir(), "ui.json")}, true, update.NewLinuxUpdate(r, nil), logx.Nop())
+	if d == nil {
+		t.Fatal("no FlutterUI")
+	}
+	starts := 0
+	d.start = func() (<-chan error, error) { starts++; return nil, errors.New("not in this test") }
+	d.fallback = func() {}
+	open := func(want int) {
+		t.Helper()
+		d.broken = false
+		if _, err := d.Open(""); err != nil || starts != want {
+			t.Errorf("%d starts, want %d: %v", starts, want, err)
+		}
+	}
+	for i, rootDir := range []string{t.TempDir(), r.Dir} {
+		cmd := exec.Command(exe, "--root", rootDir)
+		cmd.Env = append(os.Environ(), testFlutterEnv+"=1")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		open(1)
+		if ours := rootDir == r.Dir; (d.Window() != nil) != ours {
+			t.Errorf("%d: counts as a window: %v", i, !ours)
+		}
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}
+	open(2) // closed a moment ago
 }
 
 // The units of the updater in 0.61.0 and 0.61.2, which it exchanged in this order.

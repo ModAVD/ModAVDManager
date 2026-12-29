@@ -250,7 +250,7 @@ func (l layout) switchAll(dir string, plan *linuxSwap, forward bool) error {
 }
 
 // startLinuxSwap puts the verified package in dir in place. What fails is taken back before it returns, unless the swap
-// is still pending then and not linuxRestored.
+// is still pending then and not linuxRestored. The error is raw text, also about what went wrong on the way back.
 func (l layout) startLinuxSwap(dir string, plan *linuxSwap) error {
 	// From the first exchange on nothing but renames is needed to end the swap, whatever happens to the free space.
 	if err := l.makeLinuxOldDir(); err != nil {
@@ -279,9 +279,11 @@ func (l layout) startLinuxSwap(dir string, plan *linuxSwap) error {
 		err = l.switchAll(l.linuxSwapDir(), plan, true)
 	}
 	if err != nil {
-		return errors.Join(err, l.undoLinuxSwap())
+		if undoErr := l.undoLinuxSwap(); undoErr != nil {
+			return fmt.Errorf("%w\n%s", err, errs.OutputOf(undoErr))
+		}
 	}
-	return nil
+	return err
 }
 
 // undoLinuxSwap puts the old version back, from wherever the swap was cut off. After an error the files can be back all
