@@ -6,8 +6,6 @@ import (
 	"modavd/internal/root"
 )
 
-const nativeDarwinComponents = false
-
 func (f *fetcher) platformPaths() error                    { return nil }
 func (f *fetcher) platformIdle() error                     { return nil }
 func (f *fetcher) platformSpace([]root.SDKComponent) error { return nil }

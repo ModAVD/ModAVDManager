@@ -42,8 +42,9 @@ func TestFetchFrameGen(t *testing.T) {
 		{Name: "plain.dll", Size: int64(len(plain)), SHA256: sum(plain), URL: server.URL + "/plain.dll"},
 		{Name: "inside.dll", Size: int64(len(inside)), SHA256: sum(inside), URL: server.URL + "/sdk.zip", Offset: 777, Packed: int64(packed.Len()), Total: int64(len(archive))},
 	}}
-	oldOf, oldSupported := frameGenRuntimeOf, frameGenSupported
-	t.Cleanup(func() { frameGenRuntimeOf, frameGenSupported = oldOf, oldSupported })
+	oldOf, oldSupported, oldPlatform := frameGenRuntimeOf, frameGenSupported, fetchPlatform
+	t.Cleanup(func() { frameGenRuntimeOf, frameGenSupported, fetchPlatform = oldOf, oldSupported, oldPlatform })
+	fetchPlatform = root.WindowsPlatform()
 	frameGenRuntimeOf = func(id string) (framegen.Runtime, bool) { return rt, id == rt.ID }
 	frameGenSupported = func(string) bool { return true }
 
@@ -144,12 +145,41 @@ func TestFetchFrameGen(t *testing.T) {
 	}
 }
 
+// TestFrameGenGate: where frame_generation is false nothing is downloaded, removed or written, and the message does not
+// ask for an update that would not help.
+func TestFrameGenGate(t *testing.T) {
+	old := fetchPlatform
+	t.Cleanup(func() { fetchPlatform = old })
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []root.Platform{root.LinuxPlatform(), root.DarwinPlatform()} {
+		fetchPlatform = p
+		_, fetchErr := FetchFrameGen(context.Background(), r, framegen.FSR, Options{AcceptLicense: true})
+		_, licenseErr := FrameGenLicense(context.Background(), framegen.FSR)
+		for what, err := range map[string]error{"fetch": fetchErr, "license": licenseErr, "remove": RemoveFrameGen(r, framegen.FSR)} {
+			if errs.CodeOf(err) != errs.Unsupported || strings.Contains(err.Error(), "更新 ModAVD") {
+				t.Errorf("%s %s: %v", p.MirrorOS, what, err)
+			}
+		}
+	}
+	if entries, err := os.ReadDir(r.Dir); err != nil || len(entries) != 0 {
+		t.Fatalf("wrote %v (%v)", entries, err)
+	}
+	fetchPlatform = root.WindowsPlatform()
+	if err := RemoveFrameGen(nil, framegen.FSR); errs.CodeOf(err) != errs.NotFound {
+		t.Fatalf("Windows: %v", err)
+	}
+}
+
 func TestFetchFrameGenServerDown(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
 	rt := framegen.Runtime{ID: framegen.FSR, Name: "Test", Version: "1", Files: []framegen.File{{Name: "a.dll", Size: 3, SHA256: "00", URL: server.URL + "/a.dll"}}}
-	oldOf, oldSupported := frameGenRuntimeOf, frameGenSupported
-	t.Cleanup(func() { frameGenRuntimeOf, frameGenSupported = oldOf, oldSupported })
+	oldOf, oldSupported, oldPlatform := frameGenRuntimeOf, frameGenSupported, fetchPlatform
+	t.Cleanup(func() { frameGenRuntimeOf, frameGenSupported, fetchPlatform = oldOf, oldSupported, oldPlatform })
+	fetchPlatform = root.WindowsPlatform()
 	frameGenRuntimeOf = func(string) (framegen.Runtime, bool) { return rt, true }
 	frameGenSupported = func(string) bool { return true }
 	r, err := root.New(testutil.TempDir(t))

@@ -63,9 +63,20 @@ var (
 	frameGenSupported = framegen.Supported
 )
 
+// requireFrameGen refuses a host whose window program cannot add frames at all, before anything is read or written.
+func requireFrameGen() error {
+	if fetchPlatform.Capabilities().FrameGeneration {
+		return nil
+	}
+	return errs.New(errs.Unsupported, "补帧仅支持 Windows")
+}
+
 // FetchFrameGen downloads one vendor's runtime from the vendor's own release, checks every file against its pinned
 // SHA-256 and puts it in sdk\framegen\<id>.
 func FetchFrameGen(ctx context.Context, r *root.Root, id string, o Options) (*FrameGenResult, error) {
+	if err := requireFrameGen(); err != nil {
+		return nil, err
+	}
 	if r == nil {
 		return nil, errs.New(errs.NotFound, "找不到 ModAVD 根目录")
 	}
@@ -158,6 +169,9 @@ func frameGenError(ctx context.Context, err error, what, file string) error {
 
 // FrameGenLicense is the text of the vendor's terms for a runtime: what is agreed to before it is downloaded.
 func FrameGenLicense(ctx context.Context, id string) (string, error) {
+	if err := requireFrameGen(); err != nil {
+		return "", err
+	}
 	rt, ok := frameGenRuntimeOf(id)
 	if !ok {
 		return "", errs.New(errs.InvalidArgument, "补帧组件只能是 fsr、xess 或 dlss")
@@ -237,6 +251,9 @@ func frameGenNeedsLicense() *errs.Error {
 
 // RemoveFrameGen deletes a downloaded runtime. Instances that have chosen it open their window without added frames.
 func RemoveFrameGen(r *root.Root, id string) error {
+	if err := requireFrameGen(); err != nil {
+		return err
+	}
 	if r == nil {
 		return errs.New(errs.NotFound, "找不到 ModAVD 根目录")
 	}

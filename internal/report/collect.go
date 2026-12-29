@@ -113,11 +113,12 @@ func CheckBugReport(p root.Platform) error {
 // Collect is collect-info.ps1: collects into a stage directory, writes summary.txt, zips the stage into OutDir and
 // opens Explorer on the zip. Read-only apart from the stage directory (its own, removed afterwards) and the zip.
 func Collect(ctx context.Context, r *root.Root, opt CollectOptions) (*CollectResult, error) {
-	if !reportsAvailable {
+	platform := root.CurrentPlatform()
+	if !platform.Capabilities().Reports {
 		return nil, errs.New(errs.Unsupported, "收集问题信息目前只支持 Windows 和 Apple Silicon macOS")
 	}
 	if opt.BugReport {
-		if err := CheckBugReport(root.CurrentPlatform()); err != nil {
+		if err := CheckBugReport(platform); err != nil {
 			return nil, err
 		}
 	}

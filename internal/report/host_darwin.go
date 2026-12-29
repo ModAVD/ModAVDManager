@@ -22,8 +22,6 @@ import (
 // Windows-only sources explicitly report unsupported and are never fabricated.
 type macHost struct{}
 
-const reportsAvailable = true
-
 func newHost() (Host, error) { return &macHost{}, nil }
 
 func macUnsupported(what string) error { return errs.New(errs.Unsupported, what+"不适用于 macOS") }

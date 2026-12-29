@@ -77,14 +77,12 @@ type settingsFile struct {
 var cdkEntropy = []byte("ModAVD update: MirrorChyan CDK")
 var githubTokenEntropy = []byte("ModAVD update: GitHub token")
 
-func settingsSupported() bool {
-	p := root.CurrentPlatform()
-	return p.Windows() || nativeDarwinSettings && p.Supported()
-}
+// supported: this build can update the package here, and so save what an update needs.
+func supported() bool { return root.CurrentPlatform().Capabilities().Update }
 
 // settingsPath is per user, independent of the installation; a variable for tests.
 var settingsPath = func() string {
-	if !settingsSupported() {
+	if !supported() {
 		return ""
 	}
 	base := host.UserSettingsDir()
@@ -217,7 +215,7 @@ func SaveSettings(source string, cdk *string) (Settings, error) {
 // SaveCredentials clears an individual credential, proxy or mirror on an empty string.
 func SaveCredentials(change SettingsChange) (Settings, error) {
 	var s Settings
-	if !settingsSupported() {
+	if !supported() {
 		return s, errs.New(errs.Unsupported, "当前平台暂不支持保存更新设置")
 	}
 	path := settingsPath()

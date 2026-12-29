@@ -140,7 +140,7 @@ func engineNoteOf(k engine.Kind) string {
 // BuildConfig is report-config.ps1: prints nothing itself (the CLI prints Text and Message), copies Text to the
 // clipboard unless NoClipboard. Read-only; asks only adb servers that already listen (see the package comment).
 func BuildConfig(ctx context.Context, r *root.Root, opt ConfigOptions) (*ConfigResult, error) {
-	if !reportsAvailable {
+	if !root.CurrentPlatform().Capabilities().Reports {
 		return nil, errs.New(errs.Unsupported, "复制配置信息目前只支持 Windows 和 Apple Silicon macOS")
 	}
 	h := opt.Host
