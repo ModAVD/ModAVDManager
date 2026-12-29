@@ -12,36 +12,37 @@ func TestIdleScreenshotCache(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		s := &server{ctx: ctx, hub: newHub(), pollEvery: pollInterval}
+		now := time.Now()
+		old := now.Add(-shotRotationIdle)
+		// The grid still uses the thumbnail after saving a full-size screenshot.
 		e := s.shots.entry(0)
 		png := []byte("full")
-		e.full = shotImage{data: png, at: time.Now()}
+		e.full = shotImage{data: png, at: old}
 		thumb := e.image(512)
-		thumb.data, thumb.at = []byte("thumb"), time.Now()
+		thumb.data, thumb.at = []byte("thumb"), now
 		other := s.shots.entry(1)
-		pending := other.image(256)
-		pending.data, pending.at, pending.flight = []byte("pending"), time.Now(), &shotCall{}
+		idle := other.image(256)
+		idle.data, idle.at = []byte("idle"), old
+		flight := &shotCall{}
+		other.full = shotImage{data: []byte("pending"), at: old, flight: flight}
+
 		// No event clients: the tray is still running but never lists instances.
-		go s.pollLoop()
-		synctest.Wait()
-		time.Sleep(pollInterval)
-		synctest.Wait()
-		if e.full.data == nil || thumb.data == nil {
-			t.Fatal("recent captures discarded")
-		}
-		// Refresh only the thumbnail, as when returning to the grid after saving a screenshot.
-		time.Sleep(shotRotationIdle - 2*pollInterval)
-		synctest.Wait()
-		thumb.at = time.Now()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.pollLoop()
+		}()
 		time.Sleep(2 * pollInterval)
-		synctest.Wait()
-		if e.full.data != nil || thumb.data == nil || pending.data == nil || pending.flight == nil || string(png) != "full" {
-			t.Fatal("expected only the idle full-size PNG to be released")
+		cancel()
+		<-done
+		if e.full.data != nil || idle.data != nil {
+			t.Fatal("idle screenshot or thumbnail retained")
 		}
-		pending.flight = nil
-		time.Sleep(shotRotationIdle + pollInterval)
-		synctest.Wait()
-		if thumb.data != nil || pending.data != nil {
-			t.Fatal("idle thumbnails retained")
+		if string(png) != "full" || string(thumb.data) != "thumb" {
+			t.Fatal("changed an outstanding response or a recent thumbnail")
+		}
+		if other.full.flight != flight || string(other.full.data) != "pending" {
+			t.Fatal("disturbed an in-flight capture")
 		}
 	})
 }
