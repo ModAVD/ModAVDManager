@@ -1216,7 +1216,23 @@ test('an instance that takes the fingers as they move: down, along and up, two a
     zoomOut();
     await pause();
     assert.deepEqual(said(), ['preview 3', 'preview']);
+    // a short tap that waits behind a slow request is gone with the picture
+    zoomIn(0);
+    await picture(1280, 512);
+    document.visibilityState = 'visible';
+    later();
+    store.sent.length = 0;
+    const answers = [];
+    store.input = () => new Promise((r) => { answers.push(() => r({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) })); });
+    fire(key(0, '返回'), 'click');
+    await settle();
+    point('pointerdown', 4, 740, 66);
+    point('pointerup', 4, 740, 66);
+    zoomOut();
+    for (let k = 0; k < 4; k++) { await pause(); answers.shift()?.(); }
+    assert.deepEqual(said(), ['back']);
   } finally {
+    delete store.input;
     delete S.info.live_touch;
   }
 });
@@ -1246,6 +1262,39 @@ test('typing, closed and opened again while the answers are slow: what was typed
     for (let k = 0; k < 8; k++) { await settle(); pass(); answers.shift()?.(); }
     await settle();
     assert.deepEqual(posts().map((p) => p[2]).map((b) => (b.type === 'typing' ? b.ops[0].text : b.type)), ['a', 'b', 'typing_end', 'tap', 'c']);
+  } finally {
+    delete store.input;
+    for (const a of answers) a();
+    zoomOut();
+    for (let k = 0; k < 4; k++) { await settle(); pass(); }
+  }
+});
+test('closed before a tap has been sent: neither it nor the text for the field it was on goes, and that is said', async () => {
+  const answers = [];
+  try {
+    show(on(0, { window: false, engine: 'next' }), on(1));
+    zoomIn(0);
+    await picture(1280, 512);
+    document.visibilityState = 'visible';
+    later();
+    const field = card(0).screen.querySelector('.typing');
+    const tap = () => { for (const [type, timeStamp] of [['pointerdown', 100], ['pointerup', 150]]) fire(card(0).screen, type, { clientX: 740, clientY: 66, timeStamp }); };
+    const change = (text) => { field.value += text; fire(field, 'input'); };
+    tap();
+    fire(field, 'focus');
+    for (let k = 0; k < 4; k++) { await settle(); pass(); }
+    store.sent.length = 0;
+    store.input = () => new Promise((r) => { answers.push(() => r({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) })); });
+    change('a');
+    await settle();
+    tap(); // another field
+    change('secret');
+    later();
+    zoomOut();
+    assert.match(receipt().title, /可能未发送/);
+    for (let k = 0; k < 8; k++) { await settle(); pass(); answers.shift()?.(); }
+    await settle();
+    assert.deepEqual(posts().map((p) => p[2]).map((b) => (b.type === 'typing' ? b.ops[0].text : b.type)), ['a', 'typing_end']);
   } finally {
     delete store.input;
     for (const a of answers) a();

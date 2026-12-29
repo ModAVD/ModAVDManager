@@ -71,8 +71,8 @@ Windows 新引擎新建或复制时，可以在「实例存放位置」填入整
 
 通过 `set <i> --sound always|window|off` 设置，下次开机生效（带声卡会增加少量 CPU 开销）：
 
-- `off`（默认）：不挂载声卡。
-- `window`：仅带窗口开机时开启声音；无头开机（如 AUTO-MAS、脚本）不挂载声卡。
+- `off`：不挂载声卡。旧版本创建、没有设置过声音的实例也是这一项。
+- `window`（新实例默认）：仅带窗口开机时开启声音；无头开机（如 AUTO-MAS、脚本）不挂载声卡。
 - `always`（兼容旧值 `on`）：带窗口和无头开机均开启声音。
 
 配置保存在 `mas-avd.json` 的 `instances.<i>.sound`（旧布尔值 `true`/`false` 分别按 `always`/`off` 读取）。

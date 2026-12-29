@@ -124,6 +124,23 @@ test('two pages of one instance after each other share the box, not the fingers'
   await g.pass(100);
   assert.deepEqual([g.take(), said, next.has(1), g.errors], [['L 1@0,0', 'L'], [1, 1], true, ['gone']]);
 });
+test('canceled: a tap that has not been sent is not made up for, nor the text for it; what is down is lifted', async () => {
+  const g = glass();
+  const text = (name) => g.box.add({ kind: 'typing', needs: true, gone: () => g.said.push('lost ' + name), run: async () => { g.said.push(name); } });
+  g.on.down(1, 0, 0, 'L');
+  await g.pass(0);
+  g.on.up(1);
+  g.on.down(2, 1, 1, 'L');
+  g.on.up(2);
+  text('text');
+  g.on.cancel();
+  for (let i = 0; i < 2; i++) await g.answer();
+  assert.deepEqual([g.take(), g.asked.length], [['L 1@0,0', 'lost text', 'L'], 0]);
+  g.on.cancel(); // nothing is down
+  text('later');
+  await g.pass(100);
+  assert.deepEqual(g.take(), ['later']);
+});
 test('a key keeps its place between two taps', async () => {
   const g = glass();
   const tap = (id) => { g.on.down(id, 0, 0, 'L'); g.on.up(id); };

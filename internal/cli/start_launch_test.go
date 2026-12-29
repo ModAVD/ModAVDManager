@@ -185,3 +185,19 @@ func TestCLIClassicStartLeavesMigrationHintForManager(t *testing.T) {
 		t.Fatalf("CLI unexpectedly touched the Manager preference: %v", err)
 	}
 }
+
+// Windows keeps the ordinary app launch even for a windowed boot; waiting for
+// a game is not supported here and must fail before Start is called.
+func TestStartWindowedLaunchWindowsCompatibility(t *testing.T) {
+	h := newHarness()
+	var got []emu.StartOptions
+	h.fake.start = startWithApp(true, &emu.AppLaunch{Package: "com.example.game", OK: true}, &got)
+	r := h.run(t, nil, "start", "3", "--window", "--launch", "com.example.game", "--json")
+	if r.code != 0 || len(got) != 1 || !got[0].Window || got[0].Game || got[0].WaitGame || got[0].Launch == nil {
+		t.Fatalf("Windows ordinary launch changed: %d %+v %s", r.code, got, r.stdout)
+	}
+	r = h.run(t, nil, "start", "3", "--window", "--launch", "com.example.game", "--wait", "--json")
+	if r.code != 4 || len(got) != 1 || !strings.Contains(r.stdout, "unsupported") {
+		t.Fatalf("Windows wait: %d %+v %s", r.code, got, r.stdout)
+	}
+}

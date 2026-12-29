@@ -23,9 +23,10 @@ const presses = (parts) => parts.reduce((n, s) => n + (EMOJI.test(s) ? 1 : [...s
 // (outbox.js), in its order with everything else; sender() answers how to send it now, for typing belongs to the instance
 // it was meant for: {to, send(ops), over()}. ops are steps, {text}, {back: UTF-16 units before the cursor} or {key, times}.
 // What fails is not sent again, for a part of it may have arrived, and failed(error) says so. over: the typing has ended.
+// lost(): it was not sent, because the tap before it was not.
 // commit() makes the keyboard finish the word it is at; wait runs a function a moment later, for keyboards that never say
 // the word is finished.
-export function makeTyping({ value, put, box, sender, failed, commit = () => {}, wait = (f) => setTimeout(f, 250) }) {
+export function makeTyping({ value, put, box, sender, failed, lost, commit = () => {}, wait = (f) => setTimeout(f, 250) }) {
   let typed = ''; // of what the instance has got, or will: what is still in the field
   let open = false; // between begin() and done()
   let composing = false;
@@ -52,7 +53,7 @@ export function makeTyping({ value, put, box, sender, failed, commit = () => {},
     const { to, send } = used;
     for (let ops = []; steps.length; ops = []) {
       do ops.push(steps.shift()); while (steps.length && ops.length < STEPS && length(ops) + length([steps[0]]) <= 2 * PIECE);
-      box.add({ kind: 'typing', to, ops, pause: PAUSE, join, run() { return send(this.ops).catch(stop); } });
+      box.add({ kind: 'typing', to, ops, pause: PAUSE, needs: true, gone, join, run() { return send(this.ops).catch(stop); } });
     }
   }
   // what waits right behind it was meant for the same field
@@ -61,6 +62,7 @@ export function makeTyping({ value, put, box, sender, failed, commit = () => {},
     reset();
     failed(e);
   }
+  const gone = () => { reset(); lost(); };
   const press = (key, times = 1) => { for (let n = times; n > 0; n -= TIMES) add({ key, times: Math.min(n, TIMES) }); };
   const write = (text) => { const all = [...text]; for (let i = 0; i < all.length; i += PIECE) add({ text: all.slice(i, i + PIECE).join('') }); };
   const back = (units) => { for (let n = units; n > 0; n -= 2 * PIECE) add({ back: Math.min(n, 2 * PIECE) }); };

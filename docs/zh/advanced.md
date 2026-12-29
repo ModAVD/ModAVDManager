@@ -80,6 +80,7 @@
 | `[emulator] next_cpu_invariant_tsc` | 新 | `"on"` | — | 仅 Windows。上一项设为 `"off"` 还是开不了机时，把这个也设为 `"off"`。关掉后安卓整体可能变慢，没用就改回来。下次开机生效。 |
 | `[emulator] next_gpu_low_latency` | 新 | `"on"` | — | 仅 Windows。让画面指令更快送到显卡，多用一点 CPU。部分游戏卡顿或画面不对时设为 `"off"` 对比。下次开机生效。 |
 | `[emulator] next_window_gpu` | 新 | `"on"` | — | 仅 Windows。用显卡显示窗口里的画面，少占 CPU。窗口闪烁、发黑或花屏但「截图」正常时设为 `"off"`。下次打开窗口生效。 |
+| `[emulator] next_texture_compression` | 新 | `"on"` | — | 仅 Windows。让显卡用压缩格式存放游戏的 ASTC 贴图，贴图多的游戏少占很多显存；显卡不支持时自动不用。贴图颜色或细节不对时设为 `"off"` 对比，显存小的电脑关掉后游戏可能闪退。下次开机生效。 |
 | `[emulator] next_dns` | 新 | `"auto"` | — | 仅 Windows。安卓解析域名用的 DNS，详见下文。 |
 | `[emulator] sync_io` | 经典 | `true` | `MODAVD_SYNC_IO` | 仅 Windows。见上方[同步小块写加速](#宿主调度和游戏优化)。 |
 | `[host] qos_boost` | 两种 | `true` | `MODAVD_QOS_BOOST` | 仅 Windows。阻止 Windows 对 qemu 应用 EcoQoS 降频或调度到能效核。 |

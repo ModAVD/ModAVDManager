@@ -70,8 +70,9 @@ const (
 	// 11 added the built-in device-profile selector hook; 12 the scoped
 	// primary-touchscreen SELinux rule for minitouch; 13 leaves the Google table
 	// patch unmounted on a Digitalis boot; 14 makes Wi-Fi from the second NIC;
-	// 15 takes CPU and GPU names from the command line.
-	NextModuleVersion        = 15
+	// 15 takes CPU and GPU names from the command line; 16 repairs unreadable
+	// permission state.
+	NextModuleVersion        = 16
 	nextDeviceProfileVersion = 11
 	NextModuleDir            = "/data/adb/modules/" + NextModuleID
 	NextUpdateDir            = "/data/adb/modules_update/" + NextModuleID
@@ -184,6 +185,8 @@ const NextPrintkWrite = "echo 3 > /proc/sys/kernel/printk"
 
 const NextBootCompleted = `#!/system/bin/sh
 ` + NextPrintkWrite + ` || echo "<3>modavd: could not quiet the kernel console" > /dev/kmsg
+# Android came up with this permission state: keep it (kernelsu_next_state.sh).
+[ ! -f /data/adb/modavd-state/access.next ] || mv -f /data/adb/modavd-state/access.next /data/adb/modavd-state/access.good
 `
 
 // Generate the metadata and post-fs hook from the same plan for both staging
@@ -199,6 +202,7 @@ func NextModuleScripts(rec LinkerAliasRecord, libs []Library, bridge *NextBridge
 		script += lib.BindCommand()
 	}
 	script += strings.ReplaceAll(NextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
+	script += NextGuestState
 	script += nextDeviceProfileScript()
 	script += nextDeviceNamesScript
 	script += NextPrimaryTouch

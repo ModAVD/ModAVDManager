@@ -19,8 +19,12 @@ const (
 	SoundAlways SoundMode = "always"
 	// SoundWindow: only a boot with the emulator window; a headless one (AUTO-MAS, scripts) saves the CPU.
 	SoundWindow SoundMode = "window"
-	// SoundOff: no boot (the default).
+	// SoundOff: no boot; also what an instance without the key has.
 	SoundOff SoundMode = "off"
+
+	// DefaultSound is what a new instance gets (Create, a restored archive). Written into its metadata, so the
+	// instances made before keep SoundOff.
+	DefaultSound = SoundWindow
 )
 
 // SoundModes are the three modes in the order the settings offer them.

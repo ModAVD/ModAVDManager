@@ -73,9 +73,10 @@ func ClassifyLog(f LogFile) (RetainedLog, bool) {
 // ClosedLogs filters files down to closed, classified retained logs.
 func ClosedLogs(files []LogFile) []RetainedLog {
 	var closed []RetainedLog
+	inUse := inUseCheck()
 	for _, f := range files {
 		if !f.Dir {
-			if busy, gone := FileInUse(f.Path); busy || gone {
+			if busy, gone := inUse(f.Path); busy || gone {
 				continue
 			}
 		}

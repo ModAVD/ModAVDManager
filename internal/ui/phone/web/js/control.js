@@ -6,7 +6,7 @@ import { landscape } from './land.js';
 import { progressOf, showProgress } from './steps.js';
 import { arrange, toPage, toPicture } from './geometry.js';
 import { makeFinger } from './gesture.js';
-import { makeOutbox } from './outbox.js';
+import { makeOutbox, CANCELED } from './outbox.js';
 import { makeTyping } from './typing.js';
 import { makeFingers } from './fingers.js';
 import { makeLink } from './link.js';
@@ -156,7 +156,7 @@ export function makeControl(app) {
   function send(body) {
     if (box.count('do') > 6) return Promise.reject(new Error('busy'));
     const to = index;
-    return box.add({ kind: 'do', run: () => (body.layout && (to !== index || body.layout !== layout) ? undefined : post(to, body)) });
+    return box.add({ kind: 'do', leads: true, run: () => (body.layout && (to !== index || body.layout !== layout) ? CANCELED : post(to, body)) });
   }
   const WHY = { view_only: 'viewOnly', no_field: 'noField', ime_window: 'window', ime_unavailable: 'ime' };
   // noText: why the running instance takes no text, as a text of T.control; the computer knows it beforehand
@@ -180,6 +180,7 @@ export function makeControl(app) {
       };
     },
     failed: (e) => failed(e, 'unsent'),
+    lost: () => say(T.control.unsent),
   });
   input.addEventListener('compositionstart', keyboard.start);
   input.addEventListener('compositionend', keyboard.end);

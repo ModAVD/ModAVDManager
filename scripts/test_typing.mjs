@@ -27,7 +27,7 @@ function field({ answer = async () => {} } = {}) {
         }
       });
     } }; },
-    failed: (e) => f.errors.push(e.message),
+    failed: (e) => f.errors.push(e.message), lost: () => f.errors.push('lost'),
     commit: () => { f.commits++; }, wait: (g) => f.waits.push(g),
   });
   f.type = (s) => { f.raw += s; f.keys.input(); };

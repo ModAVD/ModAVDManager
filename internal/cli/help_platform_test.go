@@ -78,3 +78,18 @@ func TestComponentsKernelSUHelp(t *testing.T) {
 		}
 	}
 }
+
+// The help projection can be checked without launching or binding NextDisplay.
+func TestStartMacWaitHelp(t *testing.T) {
+	for _, bound := range []bool{false, true} {
+		entry := HelpEntry{Name: "start", Options: []HelpOption{{Flag: "--window"}, {Flag: "--wait"}, {Flag: "--headless"}, {Flag: "--no-bridge"}}}
+		macDisplayHelp(&entry, bound)
+		wait := false
+		for _, opt := range entry.Options {
+			wait = wait || opt.Flag == "--wait"
+		}
+		if wait != bound || strings.Contains(entry.Usage, "--wait") != bound {
+			t.Fatalf("bound=%v wait=%v usage=%s", bound, wait, entry.Usage)
+		}
+	}
+}

@@ -16,6 +16,7 @@ export function makeFingers({ box, send, failed, later = (f, ms) => setTimeout(f
   const on = new Map(); // id -> {x, y}
   let tag;
   let beat = 0;
+  let out = { held: 0 }; // what the instance was told last: {tag, held: how many fingers}
 
   function join(next) {
     if (!this.moved || !next.moved || this.of !== next.of || this.tag !== next.tag) return false;
@@ -23,7 +24,8 @@ export function makeFingers({ box, send, failed, later = (f, ms) => setTimeout(f
     return true;
   }
   const item = (moved, at, fingers) => ({
-    kind: 'touch', of: on, moved, tag: at, fingers, pause: PAUSE, join, run() { return send(this.fingers, at).catch((e) => broken(e, at, this.fingers.length)); },
+    kind: 'touch', of: on, moved, tag: at, fingers, pause: PAUSE, join, 
+    run() { out = { tag: at, held: this.fingers.length }; return send(this.fingers, at).catch((e) => broken(e, at, this.fingers.length)); },
   });
   function say(moved) {
     never(beat);
@@ -33,7 +35,7 @@ export function makeFingers({ box, send, failed, later = (f, ms) => setTimeout(f
   function broken(e, at, held) {
     const present = at === tag && on.size > 0;
     if (!held && !present) return; // lifting them was worth another try, but not for ever
-    box.drop((q) => q.kind === 'touch' && q.of === on && q.tag === at);
+    box.cancel((q) => q.kind === 'touch' && q.of === on && q.tag === at, true); // and the text for the place that was tapped
     if (at === tag) { never(beat); on.clear(); }
     box.add(item(false, at, []), true); // before a finger that is put down on another picture
     if (at === tag) failed(e);
@@ -54,8 +56,13 @@ export function makeFingers({ box, send, failed, later = (f, ms) => setTimeout(f
       say(true);
     },
     up(id) { if (on.delete(id)) say(false); },
-    // all of them, without a place to lift them at
-    cancel() { if (on.size) { on.clear(); say(false); } },
+    // the picture is another one: what has not been sent is not made up for, and what is down is lifted
+    cancel() {
+      never(beat);
+      on.clear();
+      box.cancel((q) => q.kind === 'touch' && q.of === on);
+      if (out.held) box.add(item(false, out.tag, []), true);
+    },
     has: (id) => on.has(id),
     get size() { return on.size; },
   };
