@@ -112,6 +112,37 @@ func TestLost(t *testing.T) {
 	})
 }
 
+// A timer that ran out just before the finger was said again changes nothing when it gets the lock after that.
+func TestLateTimers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, _ := fake(t)
+		s := &Screens{}
+		set := func(fingers ...Finger) {
+			t.Helper()
+			if err := s.Set(t.Context(), 3, 1, "a", fingers); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set(Finger{1, 0, 0})
+		old := s.at(3).watch["a"]
+		set(Finger{1, 0, 0})
+		f.take()
+		s.at(3).lost("a", &old)
+		if got := f.take(); len(got) != 0 {
+			t.Fatalf("the finger is still there: %q", got)
+		}
+		set()
+		end := s.at(3).idle
+		set(Finger{2, 0, 0})
+		f.take()
+		s.at(3).rest(&end)
+		if got := f.take(); len(got) != 0 || !s.Has(3) {
+			t.Fatalf("the connection is in use: %q", got)
+		}
+		s.Close(3)
+	})
+}
+
 // After a failure nothing is taken to be on the screen, and the next finger gets another connection.
 func TestBroken(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

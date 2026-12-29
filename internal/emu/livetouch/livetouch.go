@@ -132,7 +132,7 @@ func (t *Screens) Set(ctx context.Context, i, port int, source string, fingers [
 			return err
 		}
 	}
-	s.keep(source, func() { t.Set(context.Background(), i, port, source, nil) }, func() { t.Close(i) })
+	s.keep(source)
 	return full
 }
 
@@ -191,15 +191,18 @@ func liftAll() string {
 	return b.String() + "0:0:0"
 }
 
-// keep: the timers after a change. The lock is held.
-func (s *screen) keep(source string, lift, end func()) {
+// keep: the timers after a change. The lock is held. A timer that runs out just as something changes waits for the lock,
+// and is not the one that counts any more when it gets it.
+func (s *screen) keep(source string) {
 	if s.watch[source] != nil {
 		s.watch[source].Stop()
 		delete(s.watch, source)
 	}
 	for o := range s.down {
 		if o.source == source {
-			s.watch[source] = time.AfterFunc(lost, lift)
+			var timer *time.Timer
+			timer = time.AfterFunc(lost, func() { s.lost(source, &timer) })
+			s.watch[source] = timer
 			break
 		}
 	}
@@ -208,7 +211,32 @@ func (s *screen) keep(source string, lift, end func()) {
 		s.idle = nil
 	}
 	if len(s.down) == 0 {
-		s.idle = time.AfterFunc(idle, end)
+		var timer *time.Timer
+		timer = time.AfterFunc(idle, func() { s.rest(&timer) })
+		s.idle = timer
+	}
+}
+
+// lost: nothing was heard of source any more, its fingers are lifted.
+func (s *screen) lost(source string, timer **time.Timer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.watch[source] != *timer {
+		return
+	}
+	if events, _ := s.change(source, nil); events != "" && s.conn.Command("event send "+events, step) != nil {
+		s.drop()
+		return
+	}
+	s.keep(source)
+}
+
+// rest: nobody has touched the screen for a while.
+func (s *screen) rest(timer **time.Timer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.idle == *timer {
+		s.drop()
 	}
 }
 

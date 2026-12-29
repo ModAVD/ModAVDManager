@@ -275,6 +275,7 @@ Info.bug_report_supported bool
 Info.game_sessions? bool
 Info.host_gpu_supported? bool
 Info.live_screenshots bool
+Info.live_touch? bool
 Info.protocol number
 Info.root RootInfo
 Info.version string
