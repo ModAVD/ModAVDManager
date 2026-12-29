@@ -170,7 +170,9 @@ func (s Service) PrepareStockModules(ctx context.Context, in *avd.Instance, modu
 	for _, module := range []struct {
 		enabled bool
 		ensure  func(GuestIO, kernelsu.Profile, string, Trace) (bool, error)
-	}{{ok, EnsureStockProfile}, {names.HasValues(), EnsureDeviceNames}} {
+	}{{ok, func(g GuestIO, p kernelsu.Profile, dir string, trace Trace) (bool, error) {
+		return EnsureStockProfile(g, p, dir, trace, selected.ID)
+	}}, {names.HasValues(), EnsureDeviceNames}} {
 		if !module.enabled {
 			continue
 		}

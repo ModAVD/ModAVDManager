@@ -101,9 +101,12 @@ func TestDigitalisProbe(t *testing.T) {
 			}
 			return adb.Result{Code: tc.code, Out: tc.output}
 		}}
-		restart, err := ensureStockModule(guest, kernelsu.Profile{}, "", nil, probe, digitalisVersion, "", func() ([]byte, error) {
-			t.Fatal("unexpected module replacement")
-			return nil, nil
+		restart, err := ensureStockModule(guest, kernelsu.Profile{}, "", nil, stockModuleSpec{
+			suffix: digitalisSuffix, version: digitalisVersion,
+			archive: func() ([]byte, error) {
+				t.Fatal("unexpected module replacement")
+				return nil, nil
+			},
 		})
 		if restart != tc.restart || (err != nil) != tc.failed {
 			t.Fatalf("probe %q returned restart=%t err=%v", tc.output, restart, err)
