@@ -138,7 +138,9 @@ type toolCaps struct {
 func toolCapsOf(p root.Platform, gameSessions func() bool) toolCaps {
 	next, _ := engine.ForPlatform(p, engine.Next)
 	c := toolCaps{next: emu.EngineCapsOn(p, engine.Next), plainData: avd.DataEncryptionConfigurable(p, engine.Next)}
-	c.window = c.next.WindowShow && (!next.UsesDisplaySession() || gameSessions())
+	if c.window = c.next.WindowShow; next.UsesDisplaySession() {
+		c.window = gameSessions()
+	}
 	c.showWindow = c.window && emu.WindowHideSupported(p)
 	return c
 }
