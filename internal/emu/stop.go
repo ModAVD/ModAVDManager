@@ -9,6 +9,7 @@ import (
 	"modavd/internal/emu/shutdown"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/guestctl"
 	"modavd/internal/host"
 	"modavd/internal/logx"
 )
@@ -35,9 +36,7 @@ const shutdownProbeTimeout = shutdown.ProbeTimeout
 
 // guestHomeCommand presses HOME unless nothing or the home screen is in front (the top resumed activity is the home
 // activity's package), and says which: "app" when it pressed it, "home" when not.
-const guestHomeCommand = `home=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1); ` +
-	`top=$(dumpsys activity activities | grep -m 1 topResumedActivity); ` +
-	`case "$top" in ""|*=null*|*" ${home%%/*}/"*) echo home ;; *) input keyevent KEYCODE_HOME && echo app ;; esac`
+const guestHomeCommand = guestctl.HomeCommand
 
 // An extra "dldisk" line indicates a download disk to release before sync (both engines have one now).
 const guestHomeScript = downloadDiskProbe + guestHomeCommand
@@ -184,7 +183,7 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 	}
 	return &StopResult{
 		Index: i, Name: in.Name, InterruptedCreate: creating, Method: result.Method,
-		Synced: result.Synced, Seconds: result.Seconds, Warnings: c.Messages(),
+		Synced: result.Synced, SystemCrashed: result.SystemCrashed, Seconds: result.Seconds, Warnings: c.Messages(),
 		PID: int(result.Process.PID), Process: result.Process, AdbState: result.AdbState,
 		unverifiedQemuPID: result.UnverifiedPID,
 	}, nil

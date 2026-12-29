@@ -30,7 +30,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextDNS: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextDNS: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -233,7 +233,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextDNS: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextDNS: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -456,6 +456,7 @@ func TestSummary(t *testing.T) {
 		"guest.next_balloon = auto（开）",
 		"guest.next_minitouch = auto（开）",
 		"guest.next_wifi = auto（开）",
+		"guest.next_control = auto（开）",
 		"guest.next_app_root = auto（关）",
 		"guest.launch_prefetch = auto（开）",
 		"guest.bake_lib_patches = auto（开）",

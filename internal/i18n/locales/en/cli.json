@@ -433,6 +433,7 @@
   "已把 %s 装到实例 %d": "Installed %s on instance %d",
   "已把实例 %d 复制成%s，复制了 %.1f GB\n": "Copied instance %d to %s, %.1f GB copied\n",
   "已有：%s（版本 %s），跳过\n": "Already present: %s (version %s), skipped\n",
+  "已关机，但安卓的系统进程在关机途中崩溃了": "Shut down, but Android's system process crashed on the way",
   "已正常关机": "Shut down normally",
   "已生效": "In effect",
   "已用%s补全 Google Play 商店：%s\n": "Completed the Google Play Store with %s: %s\n",

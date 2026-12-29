@@ -676,6 +676,7 @@ StopResult.name string
 StopResult.pid number
 StopResult.seconds number
 StopResult.synced bool
+StopResult.system_crashed? bool
 StopResult.warnings [string]
 Theme.color string
 Theme.preference string

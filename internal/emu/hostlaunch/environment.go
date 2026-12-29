@@ -11,6 +11,7 @@ import (
 	"modavd/internal/emu/regional"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/guestctl"
 	"modavd/internal/host"
 	"modavd/internal/i18n"
 	"modavd/internal/root"
@@ -106,7 +107,8 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 	// the comment is only a label, adb authorizes by the key.
 	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp, "ANDROID_EMU_ENABLE_CRASH_REPORTING=1",
 		"ANDROID_EMU_CRASH_REPORTING_DATABASE=", "AEMU_UPLOAD_CONSENT=never",
-		"LOGNAME="+nextKeyLabel, "HOSTNAME="+nextKeyLabel), nil
+		"LOGNAME="+nextKeyLabel, "HOSTNAME="+nextKeyLabel,
+		guestctl.EnvSocket+"="+guestctl.SocketPath(r.Dir, i)), nil
 }
 
 // nextKeyLabel is the ASCII user and host name the new engine puts after the adb public key (see emulatorEnv).

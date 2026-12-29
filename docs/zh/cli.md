@@ -204,7 +204,7 @@ modavd start 0 --headless --launch com.hypergryph.arknights
 
 ### `stop`
 
-**用途**：安全关机。前台有应用时先按 HOME 等待 2 秒保存，再执行 sync 与 Android 正常关机；失败时退回 sync + kill。
+**用途**：安全关机。前台有应用时先按 HOME 等待 2 秒保存，再执行 sync 与 Android 正常关机；失败时退回 sync + kill。Windows 新引擎的 Google Play 实例不靠 adb 也能做这几步（见 [`next_control`](advanced.md)）。
 
 **语法**：
 
@@ -219,7 +219,7 @@ modavd stop --all [--force]
 | `--cancel-create` | 允许中断正在创建的实例（默认拒绝，`--force` 也不能绕过）。 |
 | `--all` | 关闭全部运行中与新建中的实例（自动标记 `interrupted_create: true`）。部分失败时 JSON 信封仍为 `ok: true` 并附带 `results` 与 `failed`，退出码取首个失败项。 |
 
-结果中的 `adb_state` 会报告关机前私有 ADB server 中该实例的状态（`device`、`registered`、`recovered`、`offline`、`unknown`、`not_found`、`server_down`）。
+结果中的 `adb_state` 会报告关机前私有 ADB server 中该实例的状态（`device`、`registered`、`recovered`、`offline`、`unknown`、`not_found`、`server_down`）。`system_crashed` 为 `true` 表示关机途中安卓的系统进程崩溃了：数据盘已正常关闭，但系统最后要保存的内容可能不完整。
 
 ## 应用与客体工具
 

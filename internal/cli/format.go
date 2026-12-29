@@ -784,7 +784,11 @@ func stopMethodText(method string, synced bool) string {
 }
 
 func stopLine(r *emu.StopResult) string {
-	s := fmt.Sprintf("实例 %d %s", r.Index, stopMethodText(r.Method, r.Synced))
+	text := stopMethodText(r.Method, r.Synced)
+	if r.SystemCrashed {
+		text = "已关机，但安卓的系统进程在关机途中崩溃了"
+	}
+	s := fmt.Sprintf("实例 %d %s", r.Index, text)
 	if r.Method != "already_offline" {
 		s += fmt.Sprintf("，用时 %.1f 秒", r.Seconds)
 	}

@@ -12,6 +12,7 @@ import (
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/guestctl"
 	"modavd/internal/root"
 )
 
@@ -126,6 +127,7 @@ type ArgsOptions struct {
 	NextMinitouch       bool   // allow adb shell to write only the primary touchscreen on this Next boot
 	NextSystemGPUMemory bool   // let the guest allocate graphics memory from every heap, not only the device-local ones
 	NextWiFi            bool   // give this Next boot a second NIC that the guest module turns into Wi-Fi
+	NextControl         string // file name of the control socket in the launcher's folder (guestctl); "" for none
 	Headless            bool   // no window
 	Sound               bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
 	SavePath            string // -save-path; "" leaves it out
@@ -279,6 +281,11 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 		// data next to it. No IPv6: the host may have no route for it, and the guest would try it (ModAVD/ModAVD#717).
 		qemu = append(qemu, "-netdev", "user,id=modavdwifi,ipv6=off,dhcpstart=10.0.2.16",
 			"-device", "virtio-net-pci,netdev=modavdwifi,addr=0x"+contract.NextWiFiSlot)
+	}
+	if o.NextControl != "" && o.NextPlay && o.NextRamdisk != "" && process == engine.WindowsNextProcess {
+		// The launcher splits -qemu on spaces and a socket path is short, so this one is relative (SpawnPlan.Dir).
+		qemu = append(qemu, "-chardev", "socket,id=modavdctl,server=on,wait=off,path="+o.NextControl,
+			"-device", "virtserialport,chardev=modavdctl,name="+guestctl.PortName)
 	}
 	if len(qemu) > 0 {
 		// Unlike Classic, the Next launcher consumes one -qemu value and splits it on spaces.

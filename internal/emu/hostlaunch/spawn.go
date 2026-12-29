@@ -20,6 +20,7 @@ type SpawnPlan struct {
 	Engine      engine.Kind
 	Args, Env   []string
 	LogPath     string
+	Dir         string // the launcher's working folder; "" for the one it is in
 	PresentPipe *PresentPipePair
 }
 
@@ -73,6 +74,9 @@ func Spawn(ctx context.Context, runtime *root.Root, i int, plan SpawnPlan, fx Sp
 		Dir:        filepath.Dir(exe),
 		Env:        StripPresentPipeEnv(env),
 		OutputPath: plan.LogPath,
+	}
+	if plan.Dir != "" {
+		options.Dir = plan.Dir
 	}
 	if plan.PresentPipe != nil {
 		plan.PresentPipe.Engine(&options)

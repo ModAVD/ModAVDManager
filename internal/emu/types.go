@@ -474,6 +474,9 @@ type StopResult struct {
 	Warnings          []string `json:"warnings"`
 	// PID of the qemu this stop ended; 0 when it was already offline.
 	PID int `json:"pid"`
+	// SystemCrashed: Android's system process ended while it was shutting down. The disks were still closed properly,
+	// but what the system wanted to save at the end may be missing (ModAVD/ModAVD#1043).
+	SystemCrashed bool `json:"system_crashed,omitempty"`
 	// AdbState: what the private adb server had of the instance before the shutdown (ModAVD/ModAVD#292): device /
 	// registered (it did not know the instance, a restarted server; registered then) / recovered (it was offline,
 	// dropped and registered again) / offline (still, after that) / unknown (get-state answered neither, e.g. a

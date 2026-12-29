@@ -62,10 +62,73 @@ type Ops struct {
 	// consoleKill sends the console kill and waits for qemu to exit, both within timeout.
 	ConsoleKill func(timeout time.Duration) error
 	Alive       func() bool
+	// Direct finds the way to the guest that does not need adb (internal/guestctl); nil, or a nil result, without one.
+	Direct func() *Direct
+	// OnCrash is told that system_server ended during a graceful shutdown.
+	OnCrash func()
 	// forceKill terminates qemu (and its children) and waits up to wait for it to be gone (qemuKill.run). nil when it
 	// is gone, and also when it was terminated but is still exiting after the wait (a warning then); an error only when
 	// Windows refuses to end it at all (see qemuNotEnded), errs.Canceled when the wait was canceled.
 	ForceKill func(wait time.Duration) error
+}
+
+// Direct are requests to the guest that do not go through adb. Home and Sync are like those of Ops.
+type Direct struct {
+	Home func(timeout time.Duration) (bool, string)
+	Sync func(timeout time.Duration) (bool, string)
+	// Shutdown has Android begin to power off; "" when it has, else why not.
+	Shutdown func(timeout time.Duration) string
+	WaitExit func(d time.Duration)
+	// Crashed: system_server ended before it had handed the shutdown over to init. Asked once, after the exit.
+	Crashed func() bool
+}
+
+// useDirect puts the direct way in front of adb, which stays behind it. problem is why adb is of no use, or "".
+func (ops *Ops) useDirect(log *logx.Logger, i int, problem string, d *Direct) {
+	adbHome, adbSync, adbGraceful := ops.Home, ops.Sync, ops.Graceful
+	ops.Home = func(timeout time.Duration) (bool, string) {
+		// adb first: its script also looks for the download disk.
+		if problem == "" {
+			if sent, failure := adbHome(timeout); failure == "" {
+				return sent, ""
+			}
+		}
+		return d.Home(timeout)
+	}
+	ops.Sync = func(timeout time.Duration) (bool, string) {
+		started := time.Now()
+		ok, output := d.Sync(timeout)
+		left := timeout - time.Since(started)
+		if ok || problem != "" || left < 200*time.Millisecond {
+			return ok, output
+		}
+		return adbSync(left)
+	}
+	ops.Graceful = func(window time.Duration) string {
+		started := time.Now()
+		ops.Trace.Mark("control", "send")
+		failure := d.Shutdown(min(window, DirectShutdownTimeout))
+		if failure == "" {
+			ops.Trace.Mark("control", "return state=accepted")
+			d.WaitExit(max(window-time.Since(started), 0))
+			if ops.Alive() {
+				return fmt.Sprintf("%.0f 秒内没有自己退出", window.Seconds())
+			}
+			if d.Crashed() && ops.OnCrash != nil {
+				ops.Trace.Mark("control", "system-server-crashed")
+				ops.OnCrash()
+				log.Warnf("ModAVD 实例 %d 关机时安卓的系统进程崩溃了。数据盘已正常关闭，但系统最后要保存的内容可能不完整", i)
+			}
+			return ""
+		}
+		ops.Trace.Mark("control", "return state=failed")
+		left := window - time.Since(started)
+		if problem != "" || left <= 0 {
+			return failure
+		}
+		log.Infof("ModAVD 实例 %d 不经 adb 的关机没有开始（%s），改走 adb", i, failure)
+		return adbGraceful(left)
+	}
 }
 
 // gracefulSteps are the side effects of gracefulShutdown, separated for tests: the shutdown command and the probe
@@ -215,6 +278,18 @@ func (p Policy) Run(ctx context.Context, log *logx.Logger, i int, force bool, st
 		ops.Trace.Mark("private-adb", "return state=ready")
 	} else {
 		ops.Trace.Mark("private-adb", "return state=unavailable")
+	}
+
+	if ops.Direct != nil {
+		if d := ops.Direct(); d != nil {
+			ops.useDirect(log, i, problem, d)
+			if problem != "" {
+				log.Infof("ModAVD 实例 %d 私有 adb 用不了（%s），不经 adb 关机", i, problem)
+				problem = ""
+				// These need adb.
+				ops.BeforeShutdown, ops.ReleaseDownloadDisk = nil, nil
+			}
+		}
 	}
 
 	if force {

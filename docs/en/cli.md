@@ -204,7 +204,7 @@ modavd start 0 --headless --launch com.hypergryph.arknights
 
 ### `stop`
 
-**Purpose**: Shut down safely. Sends HOME and waits 2 s if an app is foreground, then syncs and performs a clean Android shutdown, falling back to sync + kill.
+**Purpose**: Shut down safely. Sends HOME and waits 2 s if an app is foreground, then syncs and performs a clean Android shutdown, falling back to sync + kill. Google Play instances on the Windows new engine can do this without adb (see [`next_control`](advanced.md)).
 
 **Syntax**:
 
@@ -219,7 +219,7 @@ modavd stop --all [--force]
 | `--cancel-create` | Allows interrupting a creating instance (refused by default even with `--force`). |
 | `--all` | Stops all running and creating instances (marking `interrupted_create: true`). Envelope stays `ok: true` with `results` and `failed`; exits with the first failure code. |
 
-`adb_state` reports the instance's private ADB state prior to shutdown (`device`, `registered`, `recovered`, `offline`, `unknown`, `not_found`, `server_down`).
+`adb_state` reports the instance's private ADB state prior to shutdown (`device`, `registered`, `recovered`, `offline`, `unknown`, `not_found`, `server_down`). `system_crashed: true` means that Android's system process crashed during the shutdown: the data disk was closed properly, but what the system saves last may be incomplete.
 
 ## Apps and guest tools
 
