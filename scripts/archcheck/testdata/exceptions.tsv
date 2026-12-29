@@ -1,6 +1,7 @@
 # File	Declaration	Symbol	Darwin	Linux	Windows
 
 [N2] CLI defaults, help and component output still use host-specific facts.
+internal/cli/host_help.go	thisHost	root.CurrentPlatform	1	1	1
 internal/cli/commands.go	engineOption	root.CurrentPlatform	1	1	1
 internal/cli/commands.go	fetchOptions	root.CurrentPlatform	1	1	1
 internal/cli/commands.go	init	root.CurrentPlatform	1	1	1
@@ -85,8 +86,10 @@ internal/ui/handlers.go	server.handleComponentsFetch	root.CurrentPlatform	1	1	1
 internal/ui/handlers.go	server.handleOpen	root.CurrentPlatform	1	1	1
 
 [N2] Root and capability reports expose existing platform-specific features.
+internal/mcp/tools.go	hostToolCaps	root.CurrentPlatform	1	1	1
 internal/emu/engine.go	engineCaps	root.CurrentPlatform	1	1	1
 internal/emu/manager.go	Manager.RootInfo	root.CurrentPlatform	1	1	1
+internal/emu/manager.go	Manager.engineOptions	root.CurrentPlatform	1	1	1
 internal/emu/window.go	WindowStartReady	root.CurrentPlatform	1	1	1
 internal/emu/window.go	Manager.SetWindowVisible	root.CurrentPlatform	1	1	1
 internal/emu/window.go	Manager.Detach	root.CurrentPlatform	1	1	1

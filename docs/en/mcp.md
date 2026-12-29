@@ -56,6 +56,12 @@ Linux example:
 
 All tools reject unknown arguments (`additionalProperties: false`). Tools marked **destructive** modify or delete state.
 
+The server offers only the tools and arguments that work on the current platform. The tables below describe Windows:
+
+- **Linux**: no `set_window_visible`, `trim_disk`, `compact_disk`, `get_app_proxy` or `set_app_proxy`.
+- **macOS**: no `trim_disk`, `compact_disk`, `get_app_proxy` or `set_app_proxy`, and no `force` for `stop_instance`. `set_window_visible` is there only if NextDisplay was [bound](macos.md#standalone-window) when the server started.
+- **Arguments missing on both**: `data_encryption` of `create_instance`, and `data_partition_gb`, `data_disk_auto` and `app_keepalive` of `update_instance`.
+
 ### Inspection and checks
 
 | Tool | Safety | Arguments | Description |

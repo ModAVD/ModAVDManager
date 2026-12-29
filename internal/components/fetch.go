@@ -61,8 +61,8 @@ var (
 	playStoreExtract   = playstore.Extract
 )
 
-// requireFetch refuses a host without a component catalogue before anything is read or written.
-func requireFetch() error {
+// RequireFetch refuses a host without a component catalogue before anything is read or written.
+func RequireFetch() error {
 	if fetchPlatform.Capabilities().ComponentsFetch {
 		return nil
 	}
@@ -75,7 +75,7 @@ func requireFetch() error {
 // SHA-256 as Options.LicenseSHA256 to the fetch the user agreed to. On macOS the
 // text includes both catalogue licenses, in the same order on every call.
 func License(ctx context.Context, source SourceSettings) (text, from string, err error) {
-	if err := requireFetch(); err != nil {
+	if err := RequireFetch(); err != nil {
 		return "", "", err
 	}
 	o := Options{}
@@ -356,7 +356,7 @@ func JSONNeedsLicense() *errs.Error {
 // space), NotReady (not a ModAVD root, or sdkRoot set), Busy (another fetch runs), Usage (JSON without
 // AcceptLicense), LicenseDeclined, ComponentsUnavailable / ComponentsRejected (see errs), Canceled, Internal.
 func Fetch(ctx context.Context, r *root.Root, o Options) (*Result, error) {
-	if err := requireFetch(); err != nil {
+	if err := RequireFetch(); err != nil {
 		return nil, err
 	}
 	if fetchPlatform.Windows() && (!o.EngineNext || o.PlayStore) {
