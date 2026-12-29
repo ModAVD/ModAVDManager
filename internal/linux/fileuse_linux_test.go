@@ -5,9 +5,11 @@ package linux
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 )
 
 func TestParseProcStatus(t *testing.T) {
@@ -131,6 +133,30 @@ func TestOpenFilesOfThisSystem(t *testing.T) {
 		if busy, gone := open.InUse(name); !busy || gone {
 			t.Errorf("%s: busy %v gone %v", filepath.Base(name), busy, gone)
 		}
+	}
+}
+
+// An ended child that nobody has waited for yet hides its files from an ordinary user. It has none open.
+func TestEndedChildHoldsNothing(t *testing.T) {
+	cmd := exec.Command("true")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait()
+	status := fmt.Sprintf("/proc/%d/status", cmd.Process.Pid)
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		b, err := os.ReadFile(status)
+		if p, _ := parseProcStatus(string(b)); p.zombie {
+			break
+		}
+		if err != nil || time.Now().After(end) {
+			t.Fatalf("no zombie: %s %v", b, err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "a.log")
+	writeFixture(t, path, "log")
+	if busy, gone := ReadOpenFiles().InUse(path); busy || gone {
+		t.Errorf("busy %v gone %v", busy, gone)
 	}
 }
 
