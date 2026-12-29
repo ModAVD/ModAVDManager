@@ -1342,7 +1342,7 @@ test('host GPU: a saved key missing from the list stays visible and can be reset
   assert.deepEqual(patches(), [[0, { host_gpu: 'auto' }]]);
 });
 
-test('host GPU: an empty or failed list still leaves auto available and says why', async () => {
+test('host GPU: an empty list is not a failed probe, and a failed probe says why', async () => {
   S.info = { host_gpu_supported: true };
   server.answer['GET /api/host-gpus'] = { supported: true, devices: [], warning: '没有找到符合条件的物理显卡' };
   await show(next(0));
@@ -1353,4 +1353,17 @@ test('host GPU: an empty or failed list still leaves auto available and says why
   await change(0, { config: { host_gpu: GPU1 } });
   assert.equal(control('显卡').value, GPU1, 'the saved key is not cleared when enumeration is empty');
   assert.equal(control('显卡').querySelectorAll('option').find((x) => x.value === GPU1).textContent, T.set.gpuMissingItem);
+
+  server.answer['GET /api/host-gpus'] = { supported: true, devices: [], warning: '无法枚举显卡：Vulkan 探测失败' };
+  closePane();
+  openPane({ id: 0 });
+  await settle();
+  assert.equal(control('显卡').value, GPU1, 'the saved key is kept when the probe fails');
+  assert.deepEqual(values(control('显卡')), ['auto', GPU1]);
+  assert.equal(control('显卡').querySelectorAll('option').find((x) => x.value === GPU1).textContent, T.set.gpuMissingItem);
+  assert.ok(all('.tip').some((x) => x.textContent === T.set.gpuReadFailedDetail('无法枚举显卡：Vulkan 探测失败')));
+  assert.equal(all('.tip').some((x) => x.textContent === T.set.gpuNone), false, 'a failed probe is not reported as no cards');
+  await pick('显卡', 'auto');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { host_gpu: 'auto' }]]);
 });

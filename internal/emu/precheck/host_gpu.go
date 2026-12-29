@@ -19,6 +19,16 @@ func HostGPUDevices(ctx context.Context) ([]host.GPUDevice, error) {
 	return host.CachedGPUDevices(ctx, probeHostGPUDevices)
 }
 
+// FreshHostGPUDevices lists physical GPUs without reusing the settings-page cache.
+// The explicit host_gpu launch path calls it so a card disabled or removed since
+// the last probe is noticed.
+func FreshHostGPUDevices(ctx context.Context) ([]host.GPUDevice, error) {
+	if !hostGPUProbeAvailable {
+		return nil, errors.ErrUnsupported
+	}
+	return host.FreshGPUDevices(ctx, probeHostGPUDevices)
+}
+
 func probeHostGPUDevices(ctx context.Context) ([]host.GPUDevice, error) {
 	res := runVulkanProbeChild(ctx)
 	if res.ProbeError != "" {

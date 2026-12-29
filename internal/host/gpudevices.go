@@ -29,7 +29,7 @@ var gpuDevicesCache struct {
 	loading chan struct{}
 }
 
-// CachedGPUDevices shares one in-process enumeration between settings and launches.
+// CachedGPUDevices shares one in-process enumeration between settings-page reads.
 // The callback is run in the background with its own deadline so one caller cancelling
 // does not lose a completed probe for the others. Callers get a copy and can filter out Index.
 func CachedGPUDevices(ctx context.Context, probe func(context.Context) ([]GPUDevice, error)) ([]GPUDevice, error) {
@@ -59,6 +59,35 @@ func CachedGPUDevices(ctx context.Context, probe func(context.Context) ([]GPUDev
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
+	}
+}
+
+// FreshGPUDevices skips the cached result and runs probe again now. Its result is
+// stored in the cache; a failure replaces any older success. Concurrent callers
+// share the probe in flight.
+func FreshGPUDevices(ctx context.Context, probe func(context.Context) ([]GPUDevice, error)) ([]GPUDevice, error) {
+	gpuDevicesCache.Lock()
+	wait := gpuDevicesCache.loading
+	if wait == nil {
+		if err := ctx.Err(); err != nil {
+			gpuDevicesCache.Unlock()
+			return nil, err
+		}
+		wait = make(chan struct{})
+		gpuDevicesCache.loading = wait
+		gpuDevicesCache.Unlock()
+		go loadGPUDevices(probe, wait)
+	} else {
+		gpuDevicesCache.Unlock()
+	}
+	select {
+	case <-wait:
+		gpuDevicesCache.Lock()
+		devices, err := append([]GPUDevice(nil), gpuDevicesCache.devices...), gpuDevicesCache.err
+		gpuDevicesCache.Unlock()
+		return devices, err
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
 

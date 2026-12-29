@@ -1201,6 +1201,16 @@ func Template(k engine.Kind) []byte {
 				writeOption(&b, o, k)
 			}
 		}
+		if sec == "emulator" {
+			b.WriteString("\n# 仅 Windows。按实例指定物理显卡，默认 \"auto\"：可在实例设置里选择，或写显卡的稳定键。" +
+				"已选显卡不可用时，下次开机自动回退到 auto 并在日志中记录警告。修改下次开机生效。\n")
+			b.WriteString("# Windows only. Pick the physical GPU for this instance, auto by default: choose one in the instance " +
+				"settings, or write its stable key. If the selected card is unavailable, the next start falls back to auto " +
+				"and logs a warning. Changes take effect at the next start.\n")
+			b.WriteString("# auto 现在是：自动选择。想固定就写实例设置里那张显卡的稳定键。\n")
+			b.WriteString("# auto is now: automatic. To pin it, write the stable key of a card from the instance settings.\n")
+			b.WriteString("# host_gpu = \"auto\"\n")
+		}
 	}
 	return []byte(b.String())
 }

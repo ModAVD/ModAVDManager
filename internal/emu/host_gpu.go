@@ -18,6 +18,10 @@ import (
 // the complete Vulkan physical-device enumeration, not the picker's ordinal.
 const hostGPUSelectEnv = "ANDROID_EMU_VK_SELECT_GPU"
 
+// hostGPUFreshDevices is the launch path's probe. Tests replace it to avoid the
+// real Vulkan probe; production always runs a fresh one.
+var hostGPUFreshDevices = precheck.FreshHostGPUDevices
+
 func (m *Manager) setHostGPU(in *avd.Instance, value string) error {
 	lock, err := m.watchStartLock(in.Index)
 	if err != nil {
@@ -62,6 +66,8 @@ func HostGPUDevices(ctx context.Context) ([]host.GPUDevice, error) {
 	return precheck.HostGPUDevices(ctx)
 }
 
+// hostGPULaunchEnv resolves an explicit saved key against a fresh probe: the
+// settings-page cache may still list a card that has since been disabled or removed.
 func (m *Manager) hostGPULaunchEnv(ctx context.Context, value string) []string {
 	if value == "" || value == instsettings.AutoValue {
 		return nil
@@ -70,7 +76,7 @@ func (m *Manager) hostGPULaunchEnv(ctx context.Context, value string) []string {
 		m.Log.Warnf("按实例选择显卡仅支持 Windows，本次启动按自动选择")
 		return nil
 	}
-	devices, err := precheck.HostGPUDevices(ctx)
+	devices, err := hostGPUFreshDevices(ctx)
 	env := hostGPUEnvFromProbe(value, devices, err)
 	if err != nil {
 		m.Log.Warnf("无法确认已保存的显卡当前是否可用，本次启动按自动选择：%v", err)

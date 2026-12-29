@@ -4,6 +4,7 @@
 // 性能, 显示, 声音 and 运行 are changes that wait for 保存 (edits.js). The name, 诊断模式 and the size of the card are done at once.
 
 import { T } from './copy.js';
+import { t } from './i18n.js';
 import { h, icon, btn, ibtn, attr, setText } from './dom.js';
 import { api } from './api.js';
 import * as A from './actions.js';
@@ -31,7 +32,7 @@ export const settings = {
     let asking = ''; // the question on the page: diag | force | del
     let logs = null; // what turning 诊断模式 off is going to delete
     // host_gpu is a string key, not a numeric setting. Read the cached host list only when the panel opens.
-    let gpuList = null, gpuRead = false, gpuFailed = false, gpuBackend = true;
+    let gpuList = null, gpuRead = false, gpuFailed = false, gpuBackend = true, gpuWarning = '';
     const gpuCapable = () => S.info?.host_gpu_supported === true && gpuBackend;
     const gpuDevices = () => (Array.isArray(gpuList) ? gpuList : []).filter((d) => d && typeof d.key === 'string' && d.key);
     const gpuGroups = (value) => {
@@ -67,7 +68,7 @@ export const settings = {
     const gpuRow = setting('host_gpu', T.set.gpu, gpu, (inst, value) => {
       gpu.set(gpuGroups(value), value);
       const missing = value !== 'auto' && !gpuDevices().some((d) => d.key === value);
-      gpuTip.set(gpuFailed ? T.set.gpuReadFailed : !gpuRead ? T.set.gpuLoading : !gpuDevices().length ? T.set.gpuNone : missing ? T.set.gpuMissing : '');
+      gpuTip.set(!gpuRead ? T.set.gpuLoading : gpuFailed ? T.set.gpuReadFailed : gpuWarning ? T.set.gpuReadFailedDetail(gpuWarning) : !gpuDevices().length ? T.set.gpuNone : missing ? T.set.gpuMissing : '');
     });
     const fpsBad = tip('is-bad');
     const perf = section(T.set.perf, list('memory_mb', T.set.mem), list('cpu', T.set.cpu), list('fps', T.set.fps), gpuRow, fpsBad.el, gpuTip.el);
@@ -171,11 +172,18 @@ export const settings = {
       if (!inst.boss_key && bossKeys == null) jobs.push(api.get('/api/boss-keys', { signal }).then((x) => { bossKeys = !!x?.supported; }));
       if (S.info?.host_gpu_supported === true) {
         gpuRead = false;
+        gpuWarning = '';
         jobs.push(api.get('/api/host-gpus', { signal }).then((x) => {
           gpuRead = true;
-          if (x?.supported === true) { gpuList = Array.isArray(x.devices) ? x.devices : []; gpuFailed = false; }
-          else { gpuBackend = false; gpuFailed = true; }
-        }).catch(() => { if (!signal.aborted) { gpuRead = true; gpuFailed = true; } }));
+          if (x?.supported === true) {
+            gpuList = Array.isArray(x.devices) ? x.devices : [];
+            gpuFailed = false;
+            gpuBackend = true;
+            const warning = typeof x.warning === 'string' ? x.warning.trim() : '';
+            // The backend also warns when a successful enumeration finds no cards; any other warning is a failed probe.
+            gpuWarning = warning && warning !== t('没有找到符合条件的物理显卡') ? warning : '';
+          } else { gpuBackend = false; gpuFailed = true; gpuWarning = ''; }
+        }).catch(() => { if (!signal.aborted) { gpuRead = true; gpuFailed = true; gpuWarning = ''; } }));
       }
       if (inst.config?.device_profile && !modelName(inst) && !modelsRead) {
         modelsRead = true;

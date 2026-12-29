@@ -72,6 +72,7 @@
 | 段与开关 | 引擎 | `auto` 当前值 | 环境变量 | 平台与作用 |
 | --- | --- | --- | --- | --- |
 | `[emulator] whpx_kernel_irqchip` | 经典 | 交给虚拟化层（Win10/11） | `ANDROID_EMU_WHPX_KERNEL_IRQCHIP` | 仅 Windows。`auto`/`on` 设为 `2`（交给 WHPX），`off` 设为 `0`（留在 QEMU，启动异常时的回退项）。 |
+| `[emulator] host_gpu` | 两种 | `"auto"` | — | 仅 Windows。按实例指定物理显卡：在实例设置里选择，或写 `/api/host-gpus` 返回的稳定键；已选显卡不可用时本次启动自动回退到 `auto` 并记录警告。下次开机生效。 |
 | `[emulator] next_host_composer` | 新 | `"on"` | — | Windows 和 Linux。由宿主拼合画面。排查花屏时设为 `"off"`，改由安卓合成，下次冷启动生效。 |
 | `[emulator] next_system_gpu_memory` | 新 | Windows 为 `"on"`，Linux 为 `"off"` | — | 只影响 AMD 显卡。显存用满后，让游戏继续借用电脑内存，核显上最有用。Linux 上 KVM 可能映射不了这部分内存，所以默认关。出现花屏或闪退时可设为 `"off"` 对比，下次冷启动生效。 |
 | `[emulator] next_gpu_check` | 新 | `"on"` | — | Windows 和 Linux。开机前由引擎检查显卡和驱动够不够新，不够就不开机。更新驱动也达不到要求的显卡（比如第 6–10 代 Intel 核显）想试显卡加速时可设为 `"off"` 跳过检查，画面可能花屏、游戏可能闪退。下次开机生效。 |
