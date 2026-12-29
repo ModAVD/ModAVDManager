@@ -36,7 +36,6 @@ type Sessions struct {
 type kept struct {
 	mu   sync.Mutex
 	conn connection
-	qemu int // the process it belongs to
 	idle *time.Timer
 }
 
@@ -63,14 +62,22 @@ func (k *kept) drop() {
 	}
 }
 
-// Send types ops into instance i, which runs as process qemu, over the connection there is or a new one. One that had
-// ended since the last time took nothing, so the same goes over another; whatever else fails is not repeated, for a part
-// of it may have arrived. The connection stays until Close, or until nothing was typed for keepIdle.
-func (t *Sessions) Send(ctx context.Context, i, qemu, port int, serial string, ops []typing.Op) error {
+// Has says that there is a connection to instance i, so the process it was made to still runs.
+func (t *Sessions) Has(i int) bool {
 	k := t.at(i)
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.conn != nil && (k.qemu != qemu || !k.conn.Alive()) {
+	return k.conn != nil && k.conn.Alive()
+}
+
+// Send types ops into instance i over the connection there is or a new one. One that had
+// ended since the last time took nothing, so the same goes over another; whatever else fails is not repeated, for a part
+// of it may have arrived. The connection stays until Close, or until nothing was typed for keepIdle.
+func (t *Sessions) Send(ctx context.Context, i, port int, serial string, ops []typing.Op) error {
+	k := t.at(i)
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.conn != nil && !k.conn.Alive() {
 		k.drop()
 	}
 	var err error
@@ -81,7 +88,7 @@ func (t *Sessions) Send(ctx context.Context, i, qemu, port int, serial string, o
 			if err != nil {
 				return err
 			}
-			k.conn, k.qemu = conn, qemu
+			k.conn = conn
 		}
 		err = k.conn.Send(ctx, ops)
 		if !old || !errors.Is(err, ErrClosed) {

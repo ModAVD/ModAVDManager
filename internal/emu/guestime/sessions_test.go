@@ -41,8 +41,8 @@ func TestSessions(t *testing.T) {
 	}
 	boom := errors.New("write failed")
 	s := &Sessions{}
-	send := func(qemu int, text string) error {
-		return s.Send(t.Context(), 3, qemu, 1, "s", []typing.Op{{Text: text}})
+	send := func(text string) error {
+		return s.Send(t.Context(), 3, 1, "s", []typing.Op{{Text: text}})
 	}
 	check := func(step string, got, want error, lines ...string) {
 		t.Helper()
@@ -51,22 +51,26 @@ func TestSessions(t *testing.T) {
 		}
 		log = nil
 	}
-	check("the window has it", send(1, "x"), ErrInUse)
+	check("the window has it", send("x"), ErrInUse)
 	a := &fakeTyping{name: "a", errs: []error{nil, ErrNoField}}
 	next = []*fakeTyping{a}
-	check("first", send(1, "1"), nil, "a 1")
-	check("no field keeps the connection", send(1, "2"), ErrNoField, "a 2")
-	check("the same connection", send(1, "3"), nil, "a 3")
+	check("first", send("1"), nil, "a 1")
+	check("no field keeps the connection", send("2"), ErrNoField, "a 2")
+	check("the same connection", send("3"), nil, "a 3")
 	// it ends just as something is sent: that was not sent, and goes once more
 	a.errs, next = []error{ErrClosed}, []*fakeTyping{{name: "b"}}
-	check("ended", send(1, "4"), nil, "a 4", "close a", "b 4")
+	check("ended", send("4"), nil, "a 4", "close a", "b 4")
 	// another failure: a part may have arrived, so it is not repeated
 	s.at(3).conn.(*fakeTyping).errs, next = []error{boom}, []*fakeTyping{{name: "c"}, {name: "d"}, {name: "e"}}
-	check("broken", send(1, "5"), boom, "b 5", "close b")
-	check("and a new one", send(1, "6"), nil, "c 6")
-	check("the instance was started again", send(2, "7"), nil, "close c", "d 7")
+	check("broken", send("5"), boom, "b 5", "close b")
+	check("and a new one", send("6"), nil, "c 6")
+	if !s.Has(3) || s.Has(4) {
+		t.Fatal("the connection is not known")
+	}
 	s.at(3).conn.(*fakeTyping).gone = true
-	check("gone since", send(2, "8"), nil, "close d", "e 8")
+	check("the instance was started again", send("7"), nil, "close c", "d 7")
+	s.at(3).conn.(*fakeTyping).gone = true
+	check("gone since", send("8"), nil, "close d", "e 8")
 	s.Close(3)
 	check("done", nil, nil, "close e")
 	s.Close(3)

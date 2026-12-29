@@ -91,13 +91,14 @@ func (m *Manager) Type(ctx context.Context, i int, ops []typing.Op) error {
 	if _, err := m.instance(i); err != nil {
 		return err
 	}
-	q, ok, err := m.qemuOf(i)
-	if err != nil {
-		return err
-	} else if !ok {
-		return errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
+	if !m.typing.Has(i) { // finding the process takes longer than all the rest
+		if _, ok, err := m.qemuOf(i); err != nil {
+			return err
+		} else if !ok {
+			return errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
+		}
 	}
-	err = m.typing.Send(ctx, i, int(q.PID), m.Root.AdbServerPort(), m.Root.Ports().Serial(i), ops)
+	err := m.typing.Send(ctx, i, m.Root.AdbServerPort(), m.Root.Ports().Serial(i), ops)
 	switch {
 	case err == nil:
 		return nil
