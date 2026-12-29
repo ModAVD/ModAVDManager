@@ -125,6 +125,14 @@ export function ratioOf(inst, c) {
   return cfg.orientation === 'portrait' ? 9 / 16 : 16 / 9;
 }
 
+// Each instance has one for good: what was typed before the picture was put away arrives before anything that is done after it
+// has been opened again.
+const boxes = new Map();
+function boxOf(i) {
+  if (!boxes.has(i)) boxes.set(i, makeOutbox());
+  return boxes.get(i);
+}
+
 // ---- what only the large card has. dress is called with every card before it is drawn, so whatever made another one the
 // large one, or none, the parts are where they belong.
 export function dress(c) {
@@ -137,7 +145,7 @@ export function dress(c) {
     return b;
   };
   // As on the phone, nothing overtakes what was done before it: a swipe that is still being sent, or typing for another field.
-  const box = makeOutbox();
+  const box = boxOf(c.i);
   const send = (body) => {
     const current = live.inputGuard();
     box.add({ kind: 'do', run: () => (on?.live === live && c.acts.screen === 'tap' && current() ? A.input(c.i, body) : undefined) });

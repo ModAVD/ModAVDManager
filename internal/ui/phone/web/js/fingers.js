@@ -10,31 +10,34 @@ const MOST = 5;
 
 // makeFingers: box (outbox.js) keeps them in their order with everything else that is done. send(fingers, tag) sends
 // [{id, x, y}] (0-1) and returns a promise; tag is what down() was given: the picture they are on. failed(error): the
-// fingers have been lifted, and the ones still on the glass count no more.
+// fingers have been lifted, and the ones still on the glass count no more. What fails late, for a picture that is not the
+// present one any more, leaves the present one alone.
 export function makeFingers({ box, send, failed, later = (f, ms) => setTimeout(f, ms), never = (t) => clearTimeout(t) }) {
   const on = new Map(); // id -> {x, y}
   let tag;
   let beat = 0;
 
   function join(next) {
-    if (!this.moved || !next.moved || this.tag !== next.tag) return false;
+    if (!this.moved || !next.moved || this.of !== next.of || this.tag !== next.tag) return false;
     this.fingers = next.fingers;
     return true;
   }
+  const item = (moved, at, fingers) => ({
+    kind: 'touch', of: on, moved, tag: at, fingers, pause: PAUSE, join, run() { return send(this.fingers, at).catch((e) => broken(e, at, this.fingers.length)); },
+  });
   function say(moved) {
     never(beat);
     if (on.size) beat = later(() => say(true), BEAT);
-    const fingers = Array.from(on, ([id, p]) => ({ id, ...p }));
-    box.add({ kind: 'touch', moved, tag, fingers, pause: PAUSE, join, run() { return send(this.fingers, this.tag).catch((e) => broken(e, this.fingers.length)); } });
+    box.add(item(moved, tag, Array.from(on, ([id, p]) => ({ id, ...p }))));
   }
-  function broken(e, held) {
-    if (!held && !on.size) return; // lifting them was worth another try, but not for ever
-    box.drop('touch');
-    on.clear();
-    say(false);
-    failed(e);
+  function broken(e, at, held) {
+    const present = at === tag && on.size > 0;
+    if (!held && !present) return; // lifting them was worth another try, but not for ever
+    box.drop((q) => q.kind === 'touch' && q.of === on && q.tag === at);
+    if (at === tag) { never(beat); on.clear(); }
+    box.add(item(false, at, []), true); // before a finger that is put down on another picture
+    if (at === tag) failed(e);
   }
-
   return {
     // false: it is not taken
     down(id, x, y, picture) {

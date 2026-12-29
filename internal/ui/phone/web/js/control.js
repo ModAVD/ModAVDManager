@@ -589,6 +589,8 @@ export function makeControl(app) {
   }
   function begin(to) {
     if (begun) keyboard.done(); // what was typed belongs to the one before
+    fingers.cancel();
+    tag = { to: -1, layout: '' };
     index = to;
     if (begun) keyboard.begin();
     barred = '';

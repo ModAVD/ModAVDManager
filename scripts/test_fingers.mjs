@@ -96,6 +96,34 @@ test('what fails lifts all of them, says so once, and the finger on the glass co
   assert.deepEqual(g.take(), ['M 2@0,0']);
 });
 
+test('what fails late for another picture leaves the fingers on the present one alone', async () => {
+  const g = glass();
+  g.on.down(1, 0, 0, 'old');
+  g.on.move(1, 0.5, 0);
+  g.on.cancel(); // the page shows another instance
+  g.on.down(2, 1, 1, 'new');
+  await g.answer('gone');
+  assert.deepEqual([g.on.has(2), g.errors], [true, []]);
+  await g.answer();
+  await g.answer();
+  g.on.move(2, 0.5, 1);
+  await g.answer();
+  assert.deepEqual(g.take(), ['old 1@0,0', 'old', 'new 2@1,1', 'new 2@0.5,1'], 'the old one is lifted first');
+});
+
+test('two pages of one instance after each other share the box, not the fingers', async () => {
+  const g = glass();
+  const said = [];
+  const next = makeFingers({ box: g.box, send: async (fingers) => { said.push(fingers.length); }, failed: () => said.push('failed'), later: () => 0, never() {} });
+  g.on.down(1, 0, 0, 'L');
+  g.on.cancel();
+  next.down(1, 0, 0, 'L');
+  next.move(1, 0.5, 0);
+  await g.answer('gone');
+  await g.answer();
+  await g.pass(100);
+  assert.deepEqual([g.take(), said, next.has(1), g.errors], [['L 1@0,0', 'L'], [1, 1], true, ['gone']]);
+});
 test('a key keeps its place between two taps', async () => {
   const g = glass();
   const tap = (id) => { g.on.down(id, 0, 0, 'L'); g.on.up(id); };

@@ -229,6 +229,35 @@ test('an instance that takes the fingers as they move gets them so; a screen tha
   await pass(20);
   assert.deepEqual(said().slice(3), ['touch test-screen']);
 });
+test('another instance is shown while a touch is on its way: that one fails late, and the finger on the new picture stays', async () => {
+  await open();
+  say('state', { ...LIST, instances: LIST.instances.map((x) => ({ ...LIST.instances[0], index: x.index, title: x.title, touch: true })) });
+  await settled();
+  const point = (type, id, x) => $('.m-stage').fire(type, { pointerId: id, button: 0, buttons: 1, clientX: x, clientY: 160, timeStamp: x });
+  const calls = [];
+  pc.hold = (path) => new Promise((ok, bad) => { calls.push({ to: /instances\/(\d+)/.exec(path)[1], ok, bad }); });
+  point('pointerdown', 1, 100);
+  await pass(20);
+  const other = LIST.instances[1].index;
+  press(`[data-a="go:${other}"]`);
+  await settled();
+  pc.streams.at(-1).size('other-screen');
+  pc.streams.at(-1).frame();
+  await settled();
+  point('pointerdown', 2, 200);
+  await pass(20);
+  calls.shift().bad(new Error('late'));
+  for (let i = 0; i < 6; i++) { await pass(20); calls.shift()?.ok(); }
+  const last = pc.inputs.filter((b) => b.layout === 'other-screen');
+  assert.deepEqual(last.map((b) => b.fingers.map((f) => f.id)), [[2]]);
+  pc.hold = null;
+  point('pointermove', 2, 250);
+  await pass(20);
+  assert.deepEqual(pc.inputs.at(-1).fingers.map((f) => f.id), [2], 'it still moves');
+  point('pointerup', 2, 250);
+  await pass(20);
+  assert.deepEqual(pc.inputs.at(-1).fingers, []);
+});
 // ---- the keyboard
 
 const mode = () => $('.m-rotor').dataset.mode;

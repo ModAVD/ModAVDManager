@@ -42,6 +42,16 @@ test('only neighbours that wait are joined', async () => {
   assert.deepEqual(l.ran, ['a', 'bc', '-', 'de']);
 });
 
+test('first: before all that wait, and joined to nothing', async () => {
+  const l = lane();
+  const join = { join(next) { this.name += next.name; return true; } };
+  for (const x of ['a', 'b']) l.add('t', x, join);
+  l.box.add({ kind: 't', run: async () => { l.ran.push('!'); } }, true);
+  await l.answer();
+  await l.answer();
+  assert.deepEqual(l.ran, ['a', '!', 'b']);
+});
+
 test('a pause is from start to start', async () => {
   const l = lane();
   l.add('t', 1, { pause: 60 });
@@ -63,7 +73,7 @@ test('drop: all of a kind, or only those before the next other one', async () =>
     l.add('key', '-');
     l.add('t', 3);
     assert.equal(l.box.count('t'), 3);
-    l.box.drop('t', next);
+    l.box.drop((q) => q.kind === 't', next);
     for (let i = 0; i < want.length; i++) await l.answer();
     assert.deepEqual(l.ran, want);
   }
