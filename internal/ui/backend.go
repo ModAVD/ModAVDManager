@@ -28,16 +28,15 @@ type backend interface {
 	List(ctx context.Context) (*emu.ListResult, error)
 	Info(ctx context.Context, i int) (*emu.InstanceInfo, error)
 	Create(ctx context.Context, req emu.CreateRequest) (*emu.InstanceInfo, error)
-	// FreeIndex is the index Create picks when none is given.
-	FreeIndex() (int, error)
-	// FreeIndexes are the indexes a batch create takes; CreateSpaceError its disk check before each instance.
-	FreeIndexes(n int) ([]int, error)
+	// FreeIndexesAt selects the indexes before publishing create jobs.
+	FreeIndexesAt(n int, storageDir string) ([]int, error)
 	ReserveCreateIndexes(context.Context, []int) ([]*emu.CreateReservation, error)
 	CreateSpaceError(storageDir string) error
 	DeviceOptions(ctx context.Context, i int) (*emu.DeviceOptions, error)
 	Update(ctx context.Context, i int, req emu.UpdateRequest) (*emu.UpdateResult, error)
 	PreviewDiagnostics(ctx context.Context, i int) (*emu.DiagnosticsPreview, error)
 	Delete(ctx context.Context, i int) (*emu.DeleteResult, error)
+	ResumeStorageRemoval(ctx context.Context, i int) (*emu.DeleteResult, error)
 	ForgetStorage(ctx context.Context, i int) error
 	// Clone copies a stopped instance into a new one (modavd clone): minutes for a large data disk, so a job.
 	Clone(ctx context.Context, i int, req emu.CloneRequest) (*emu.CloneResult, error)

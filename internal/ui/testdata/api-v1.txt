@@ -414,6 +414,7 @@ InstanceInfo.status = offline
 InstanceInfo.status = online
 InstanceInfo.status = starting
 InstanceInfo.status string
+InstanceInfo.storage_removing? bool
 InstanceInfo.storage_root_moved? bool
 InstanceInfo.storage_unavailable? bool
 InstanceInfo.title string

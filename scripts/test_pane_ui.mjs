@@ -1153,7 +1153,45 @@ test('删除 on a card asks in a dialog with the same words: there the panel can
   clock += 1000;
   fire(dialog().querySelector('form'), 'submit');
   await settle();
-  assert.deepEqual([S.list.instances, server.sent.at(-1)[0]], [[], 'DELETE']);
+  assert.deepEqual([S.list.instances, ...server.sent.at(-1).slice(0, 2)], [[], 'DELETE', '/api/instances/0?confirm=1']);
+});
+
+test('finishing a deletion requires its own confirmation and never falls back to ordinary deletion', async () => {
+  await show(next(0, { storage_unavailable: true, storage_removing: true, engine_caps: {} }));
+  assert.equal(button('移除登记', grid), undefined);
+  await click(button('继续删除', grid));
+  assert.match(dialog().textContent, /将删除「实例 0」的实例文件夹并释放编号，且无法恢复/);
+  assert.doesNotMatch(dialog().textContent, /移除登记|不会改动/);
+  const submit = async () => { fire(dialog().querySelector('form'), 'submit'); await settle(); };
+  const writes = () => server.sent.filter(([m]) => m === 'DELETE' || m === 'POST').map((x) => x.slice(0, 2));
+  await submit();
+  assert.deepEqual(writes(), [], 'an accidental double click must not confirm');
+  const url = '/api/instances/0?confirm=1&resume_storage=1';
+  server.refuse['DELETE ' + url] = '文件被占用';
+  clock += 1000;
+  await submit();
+  assert.match(dialog().textContent, /文件被占用/);
+  assert.equal(S.list.instances.length, 1);
+  server.refuse = {};
+  await submit();
+  assert.deepEqual(writes(), [['DELETE', url], ['DELETE', url]]);
+  assert.deepEqual(S.list.instances, []);
+  assert.equal(dialog(), undefined);
+});
+
+test('a storage confirmation cannot switch actions or outlive the original instance', async () => {
+  const missing = next(0, { storage_unavailable: true, engine_caps: {} });
+  const pending = { ...missing, storage_removing: true };
+  for (const [from, to] of [[missing, pending], [pending, missing], [pending, next(0)], [pending, { ...pending, busy: 'clone' }]]) {
+    await show(from);
+    await click(button(from.storage_removing ? '继续删除' : '移除登记', grid));
+    await show(to);
+    clock += 1000;
+    fire(dialog().querySelector('form'), 'submit');
+    await settle();
+    assert.equal(dialog(), undefined);
+  }
+  assert.deepEqual(server.sent.filter(([method]) => method === 'DELETE' || method === 'POST'), []);
 });
 
 test('a missing folder can only be unregistered after separate confirmation', async () => {

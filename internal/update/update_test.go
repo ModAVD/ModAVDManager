@@ -280,6 +280,56 @@ func TestInstallFromGitHub(t *testing.T) {
 	}
 }
 
+// A completed .part may be the only copy after a process stops before publication.
+func TestPrepareFromCompletePartChecksManifest(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		noManifest bool
+	}{
+		{"verified archive", false},
+		{"missing required manifest", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withSettings(t, SourceGitHub, "")
+			r := writeRoot(t, 36, nil)
+			f := newSources(t, 37, zipOf(t, 37, pkgFiles(37, nil), tc.noManifest))
+			u := f.updater(r)
+			u.Opt.AutoMASVersion = "5.10.0"
+			var hits atomic.Int32
+			f.dl = func(w http.ResponseWriter, req *http.Request) {
+				hits.Add(1)
+				http.ServeContent(w, req, "pkg.zip", zipTime, bytes.NewReader(f.zip))
+			}
+			archive := u.l.downloadAt("ModAVD-0.37.0-win-x64.zip")
+			if err := os.MkdirAll(filepath.Dir(archive), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(archive+".part", f.zip, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			st, err := u.Prepare(t.Context())
+			if hits.Load() != 0 {
+				t.Fatalf("downloaded already-complete archive %d time(s)", hits.Load())
+			}
+			if read(t, r, "sdk/emulator/emulator.exe") != "emulator mas-36" {
+				t.Fatal("prepare touched the installed emulator")
+			}
+			if tc.noManifest {
+				if errs.CodeOf(err) != errs.UpdateRejected || lexists(archive) {
+					t.Fatalf("required manifest not enforced: err=%v archive=%v", err, lexists(archive))
+				}
+				return
+			}
+			if err != nil || st.Phase != phaseStaged || st.PreparedVersion != "v0.37.0" || stagedMode(u) != "full" {
+				t.Fatalf("prepare: %+v %v", st, err)
+			}
+			if b, err := os.ReadFile(archive); err != nil || !bytes.Equal(b, f.zip) {
+				t.Fatalf("archive not published intact: %v", err)
+			}
+		})
+	}
+}
+
 // TestInstallBlockedKeepsStage: a running program of the root stops the swap before anything moves; the verified
 // stage stays for the next install.
 func TestInstallBlockedKeepsStage(t *testing.T) {

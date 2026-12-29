@@ -38,7 +38,7 @@ Use other ports for per-app proxies and local services. The host can still use A
 - **Vulkan overlay suppression (Windows)**: By default, launcher processes disable Vulkan capture/overlay layers from OBS, RTSS, Heybox, WeGame, Epic Online Services and Steam while keeping GPU selection intact.
   - Set `MODAVD_DISABLE_VULKAN_OVERLAYS=0` before launch to keep overlays for recording or debugging.
   - No switches are added if any of `ANDROID_EMU_RENDERDOC`, `VK_INSTANCE_LAYERS`, `VK_LOADER_LAYERS_ENABLE`, `VK_LOADER_LAYERS_ALLOW` or `VK_LOADER_LAYERS_DISABLE` is already set.
-- **Host logcat capture**: On Windows, both engines collect logcat even outside diagnostic mode. A separate `modavd` process writes to `logs\logcat-mas_<i>-<time>.txt` and exits after qemu stops. Rotates on a newline every `256 MiB`; ordinary instances keep the newest 10 closed segments inside the root-wide `1 GiB` pool (see [Diagnostic mode](manager.md#diagnostic-mode) for extended limits).
+- **Host logcat capture**: On Windows, both engines collect logcat even outside diagnostic mode. A separate `modavd` process writes to `logs\logcat-mas_<i>-<time>.txt` and exits after qemu stops. Each segment ends at the first newline at or after `256 MiB`. Each ordinary instance keeps up to 10 closed segments. These share a `512 MiB` limit with other ordinary log history in the same installation. Cleanup removes the oldest files first. Active files are excluded, so the `logs` folder can be larger. See [Diagnostic mode](manager.md#diagnostic-mode).
   - The helper cleans up old logs in the background once capture starts. Next reuses buffer settings successfully applied during the same boot and reapplies them on reconnect or when the diagnostic policy changes.
 - **Boot guardian**: Starts per booted instance outside the process tree and exits with qemu. Reapplies post-boot tuning and guest library patches if Android restarts internally, without launching a new emulator.
 - **Boot screen**: On Windows, Next skips the closing animation once startup is complete, the window is enabled and the emulator has released its input block. The existing timeout and recovery path still applies if input has not been restored.
@@ -79,6 +79,7 @@ Each instance folder contains `<root>\avd\mas_<i>.avd\modavd.toml` for advanced 
 | `[emulator] next_cpu_invariant_tsc` | New | `"on"` | — | Windows only. If instances still do not start with the previous switch off, set this `"off"` too. Android as a whole may get slower with it off, so set it back if it does not help. Takes effect at the next start. |
 | `[emulator] next_gpu_low_latency` | New | `"on"` | — | Windows only. Hands drawing commands to the graphics card sooner, for a little more CPU. If some games stutter or look wrong, set `"off"` to compare. Takes effect at the next start. |
 | `[emulator] next_window_gpu` | New | `"on"` | — | Windows only. Shows the picture in the window with the graphics card, which takes less CPU. If the window flickers, goes black or looks corrupted while a **Screenshot** is fine, set `"off"`. Takes effect the next time the window opens. |
+| `[emulator] next_dns` | New | `"auto"` | — | Windows only. The DNS servers Android looks names up with. See below. |
 | `[emulator] sync_io` | Classic | `true` | `MODAVD_SYNC_IO` | Windows only. See [sync I/O](#host-scheduling-and-game-optimizations). |
 | `[host] qos_boost` | Both | `true` | `MODAVD_QOS_BOOST` | Windows only. Prevents Windows EcoQoS throttling of qemu. |
 | `[host] data_prefetch` | Both | `true` | `MODAVD_DATA_PREFETCH` | Reads the first 2 GB of the data disk into the Windows file cache at startup. The immediate restart during creation skips this by default. Set true to keep it. Skipped below 4 GB of available memory. |
@@ -124,6 +125,21 @@ The three lists below only matter for instances with the [execution bridge](http
 - **`ndk_direct_chain`**: Empty by default on the new engine. On Classic, defaults to `com.hypergryph.arknights` and `com.hypergryph.arknights.bilibili`. Rewrites exits in `ndk_translation 0.2.3` into direct jumps (~11–12% less CPU on Arknights home screen). Classic delivers the list via `modavd.chain=1`, `modavd.chain.stage=3` and `modavd.chain.target=<csv>` (91-byte property limit; master switch read at zygote start).
 
 The new engine passes all three lists in the boot parameters `androidboot.modavd.bridge.*`, up to 1024 bytes each.
+
+### DNS (`next_dns`)
+
+The Windows new engine gives Android only the first of your computer's DNS servers. When that one does not answer, the next is not tried: no page opens in Android and it reports no internet.
+
+- **`"auto"` or omitted**: checks your computer's DNS servers before each start. If all of them answer, nothing changes. If some do not, only the working ones are used. If none does, the fastest of `223.5.5.5`, `119.29.29.29`, `8.8.8.8` and `1.1.1.1` is used, and the names Android looks up are sent to it. If those do not answer either, the instance starts as usual. The emulator cannot use IPv6 servers starting with `fe80::`, so they count as not answering.
+- **`"off"`**: no check. The emulator uses your computer's first DNS server.
+- **Fixed addresses**: no check, the addresses are used as written. Separate several with commas, up to 4. Normally only the first is used:
+
+```toml
+[emulator]
+next_dns = "8.8.8.8"
+```
+
+The manager log says which servers were used, and `summary.txt` in a problem report lists your computer's DNS servers and whether they work. After switching networks or turning a VPN on or off, restart the instance to check again. The check is sent by the manager, so it does not notice a firewall that blocks only the emulator.
 
 ### HTTPS connectivity probe (`captive_portal_https_url`)
 

@@ -271,6 +271,11 @@ export async function remove(i) {
   dropCard(i);
 }
 
+export async function resumeStorageDelete(i) {
+  await api.del(`/api/instances/${i}?confirm=1&resume_storage=1`);
+  dropCard(i);
+}
+
 export async function forgetStorage(i) {
   await api.post(`/api/instances/${i}/forget-storage`, { confirm_forget_storage: true });
   dropCard(i);

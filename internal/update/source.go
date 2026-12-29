@@ -782,6 +782,28 @@ func (u *Updater) downloadChecked(ctx context.Context, r *release, verify func(s
 		}
 		os.Remove(final)
 	}
+	// A process can stop after receiving every byte but before verification
+	// and publication. Reuse a complete GitHub part only with a published digest.
+	if r.source == SourceGitHub && r.sha256 != "" {
+		if st, err := os.Stat(part); err == nil && st.Size() == r.size {
+			if ctx.Err() != nil {
+				return "", errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
+			}
+			ok, err := verify(part)
+			if err != nil {
+				return "", err
+			}
+			if ctx.Err() != nil {
+				return "", errs.Wrap(errs.Canceled, ctx.Err(), "已取消")
+			}
+			if ok {
+				if err := os.Rename(part, final); err != nil {
+					return "", err
+				}
+				return final, nil
+			}
+		}
+	}
 	mirror := r.source == SourceMirrorChyan
 	label := "从 GitHub 下载 " + r.assetName
 	if len(r.githubRoutes) > 0 {
@@ -919,8 +941,8 @@ func (u *Updater) assetClient(r *release, rejected *atomic.Bool) (download.Clien
 func (u *Updater) fetch(ctx context.Context, r *release, part, label string) (resumed bool, err error) {
 	last := time.Time{}
 	fresh := r.source == SourceMirrorChyan
-	// Keep update's original policy: a full .part has not passed verification yet. Download it again, including
-	// when the source supplies no SHA-256. Only the verified final file is reused by download above.
+	// A complete GitHub part with a matching published digest was already handled
+	// by downloadChecked. Any remaining full part must be downloaded again.
 	if st, err := os.Stat(part); err == nil && st.Size() >= r.size {
 		fresh = true
 	}

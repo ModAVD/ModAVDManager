@@ -1331,13 +1331,13 @@ func createCount(inv *invocation) (int, error) {
 	return n, nil
 }
 
-// createBatch creates n instances one after another, on the n free indexes FreeIndexes takes up front (after the
+// createBatch creates n instances one after another, on the n free indexes FreeIndexesAt takes up front (after the
 // highest, then the gaps; none when fewer are free). One at a time: each create boots its instance for the setup,
 // so only one of them takes memory at once.
 // Before each the disk holding the instances must have the space a boot needs; when it has not, that one and the rest
 // are not made. A failed create does not stop the next.
 func createBatch(c *cmdCtx, m manager, req emu.CreateRequest, n int) (*CreateBatchResult, error) {
-	indexes, err := m.FreeIndexes(n)
+	indexes, err := m.FreeIndexesAt(n, req.StorageDir)
 	if err != nil {
 		return nil, err
 	}

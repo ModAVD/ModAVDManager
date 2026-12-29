@@ -340,6 +340,7 @@ func writeFileSync(path string, data []byte) error {
 type Instance struct {
 	StorageUnavailable bool
 	StorageRootMoved   bool
+	StorageRemoving    bool
 	Index              int
 	Name               string // mas_<i>
 	Title              string // avd.ini.displayname, or Name
@@ -590,7 +591,9 @@ func isRegularFile(path string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
-// List scans avd\mas_<digits>.ini that have a config.ini, sorted by index. No avd dir = empty list.
+// List scans avd\mas_<digits>.ini that have a config.ini, sorted by index.
+// Unavailable external registrations also appear for recovery, including
+// interrupted copies that never got as far as writing an INI. No avd dir = empty list.
 //
 // Like AUTO-MAS list_instances: any number counts (also 5 or 12, which no tool creates), and an unreadable
 // config.ini still lists the instance, with an empty config. An avd directory that exists but cannot be listed is
@@ -614,17 +617,32 @@ func listInstances(r *root.Root, only *int) ([]*Instance, error) {
 	// as no metadata (every instance classic), and it never hides an instance.
 	metadata, metaErr := r.ReadMetadata()
 	instancesMeta := metadata.Obj().Get("instances").Obj()
-	found := map[int]*Instance{}
+	// Record-only slots must not turn a partial copy into a bootable instance.
+	registered := map[int]bool{}
 	for _, e := range entries {
-		i, ok := indexOfIniName(e.Name())
-		if !ok || only != nil && i != *only {
+		i, hasINI := indexOfIniName(e.Name())
+		if !hasINI {
+			var ok bool
+			if i, ok = root.StorageRecordIndex(e.Name()); !ok {
+				continue
+			}
+		}
+		if only != nil && i != *only {
 			continue
 		}
+		registered[i] = registered[i] || hasINI
+	}
+	out := make([]*Instance, 0, len(registered))
+	for i, hasINI := range registered {
 		dir, storageErr := r.ResolveInstanceDir(i)
 		if storageErr != nil {
 			name := root.AvdName(i)
-			found[i] = &Instance{Index: i, Name: name, Title: name, Dir: r.InstanceDir(i), Engine: engine.Next, Config: NewIni(),
-				StorageUnavailable: true, StorageRootMoved: errs.DetailsOf(storageErr)[errs.Reason] == "storage_root_moved"}
+			reason := errs.DetailsOf(storageErr)[errs.Reason]
+			out = append(out, &Instance{Index: i, Name: name, Title: name, Dir: r.InstanceDir(i), Engine: engine.Next, Config: NewIni(),
+				StorageUnavailable: true, StorageRootMoved: reason == "storage_root_moved", StorageRemoving: reason == "storage_removing"})
+			continue
+		}
+		if !hasINI {
 			continue
 		}
 		cfgPath := filepath.Join(dir, "config.ini")
@@ -646,12 +664,8 @@ func listInstances(r *root.Root, only *int) ([]*Instance, error) {
 		if eng == engine.Next && metaErr == nil {
 			nextBridge, _ = meta.Get(NextBridgeKey).Str()
 		}
-		found[i] = &Instance{Index: i, Name: name, Title: title, Dir: dir, Config: cfg, Engine: eng,
-			BridgeDisabled: metaErr != nil || BridgeDisabledMeta(meta), NextBridge: nextBridge}
-	}
-	out := make([]*Instance, 0, len(found))
-	for _, in := range found {
-		out = append(out, in)
+		out = append(out, &Instance{Index: i, Name: name, Title: title, Dir: dir, Config: cfg, Engine: eng,
+			BridgeDisabled: metaErr != nil || BridgeDisabledMeta(meta), NextBridge: nextBridge})
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Index < out[b].Index })
 	return out, nil
@@ -1968,8 +1982,9 @@ func writeInstanceConfig(r *root.Root, i int, changes [][2]string) error {
 // mas-avd.json must be readable first (it is never overwritten when it is not, so instances.<i> could not go). An
 // instance directory that is a link or junction is refused, as Python's shutil.rmtree refuses it: deleting through it
 // would wipe data stored elsewhere. Runs under the instance's root.LockInstanceConfig, whose file goes too once the
-// delete succeeded. Only the manager can supply the external directory
-// cleanup, which also removes the registration under the same lock.
+// delete succeeded. Pass nil for a local instance. For external storage
+// the manager supplies a callback to verify the registration under the
+// same lock. Never switch between local and external deletion on a retry.
 func Delete(r *root.Root, i int, removeStorage func(int, string) error) error {
 	if i < 0 {
 		return errs.Newf(errs.InvalidArgument, "实例编号 %d 不可用（只能是 0–9，5 除外）", i)
@@ -1982,6 +1997,9 @@ func Delete(r *root.Root, i int, removeStorage func(int, string) error) error {
 		return err
 	}
 	if noDir {
+		if removeStorage != nil {
+			return notFound(i)
+		}
 		// no avd directory: only instances.<i> can be left
 		return r.RemoveInstanceMeta(i)
 	}
@@ -2034,9 +2052,15 @@ func deleteInstanceFiles(r *root.Root, i int, removeStorage func(int, string) er
 			return fs.ErrInvalid
 		}
 		if err := removeStorage(i, dir); err != nil {
-			return err
+			if errs.CodeOf(err) != errs.Internal {
+				return err
+			}
+			return deleteFolderError(dir, err)
 		}
 	} else {
+		if removeStorage != nil {
+			return errs.Newf(errs.NotReady, "实例 %d 的登记路径与存放目录不符，无法删除", i)
+		}
 		if fi, err := os.Lstat(dir); err == nil {
 			if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
 				return errs.New(errs.Unsupported, "实例文件夹是链接，不能通过它删除数据").WithOutput(dir).
@@ -2046,8 +2070,7 @@ func deleteInstanceFiles(r *root.Root, i int, removeStorage func(int, string) er
 				if errors.Is(err, errStorageOwner) {
 					return errs.Newf(errs.NotReady, "实例 %d 的默认目录中有外部实例归属标记，无法删除", i)
 				}
-				return errs.Wrap(errs.Internal, err, "无法删除实例的数据文件夹").WithOutput(fmt.Sprintf("删除 %s 失败：%v", dir, err)).
-					WithAdvice("可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试")
+				return deleteFolderError(dir, err)
 			}
 		}
 		if err := os.Remove(IniPath(r, i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -2055,6 +2078,11 @@ func deleteInstanceFiles(r *root.Root, i int, removeStorage func(int, string) er
 		}
 	}
 	return r.RemoveInstanceMeta(i)
+}
+
+func deleteFolderError(dir string, err error) *errs.Error {
+	return errs.Wrap(errs.Internal, err, "无法删除实例的数据文件夹").WithOutput(fmt.Sprintf("删除 %s 失败：%v", dir, err)).
+		WithAdvice("可能有文件正被占用（实例还开着？）；关掉占用它的程序后再试")
 }
 
 // ---- display -----------------------------------------------------------------------------------------------------

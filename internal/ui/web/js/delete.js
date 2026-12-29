@@ -7,7 +7,7 @@ import * as A from './actions.js';
 import { instance, subscribe } from './store.js';
 import { openDialog } from './ui.js';
 import { label } from './format.js';
-import { canForgetStorage } from './cardlook.js';
+import { storageAction } from './cardlook.js';
 import { removal } from './inst-rows.js';
 import { errorBox, submit } from './forms.js';
 import { ASK_MS } from './pane-parts.js';
@@ -53,32 +53,38 @@ export function openDelete(i) {
   sync();
 }
 
-// This can only unregister an unavailable instance. Never turn it into a delete if the drive returns.
-export function openForgetStorage(i) {
+// Bind the confirmation to the action that was clicked. Never turn unregister into delete or vice versa.
+export function openStorageAction(i, act) {
   const inst = instance(i);
-  if (!inst || !canForgetStorage(inst)) return;
+  if (!inst?.storage_unavailable) return;
+  const power = storageAction(inst);
+  if (power.off || power.act !== act) return;
+  const resume = act === 'resume-delete';
   const name = label(inst);
-  const why = inst.storage_root_moved ? T.storage.original : T.storage.check;
-  const ok = h('button', { class: 'btn btn-danger', type: 'submit', text: T.storage.forget });
+  const ask = resume ? T.storage.resumeAsk(name) : T.storage.ask(name);
+  const ok = h('button', { class: 'btn btn-danger', type: 'submit', text: power.text });
   const box = errorBox();
   const since = performance.now();
   const ctl = openDialog({
-    title: T.storage.forget, sub: name, cls: 'dlg-delete', form: true, focus: '.dlg-foot .btn-ghost', alert: true, desc: 'd-text',
-    lead: h('span', { class: 'dlg-lead tone-err' }, icon('minus')),
-    body: h('div', { class: 'dlg-body' }, h('p', { class: 'danger-text', id: 'd-text' }, why, h('br'), T.storage.ask(name)), box),
+    title: power.text, sub: name, cls: 'dlg-delete', form: true, focus: '.dlg-foot .btn-ghost', alert: true, desc: 'd-text',
+    lead: h('span', { class: 'dlg-lead tone-err' }, icon(power.icon)),
+    body: h('div', { class: 'dlg-body' }, h('p', { class: 'danger-text', id: 'd-text' }, power.why, h('br'), ask), box),
     actions: { ok },
     onSubmit() {
       if (!eligible()) return ctl.close();
       if (performance.now() - since < ASK_MS) return;
-      return submit(ctl, ok, T.storage.forgetting, box, async () => {
-        await A.forgetStorage(i);
-        return { icon: 'minus', title: T.storage.forgotten(name) };
+      return submit(ctl, ok, resume ? T.multi.deleting : T.storage.forgetting, box, async () => {
+        if (resume) await A.resumeStorageDelete(i);
+        else await A.forgetStorage(i);
+        return { icon: power.icon, title: resume ? T.done.deleted(name) : T.storage.forgotten(name) };
       }, sync);
     },
   });
   function eligible() {
     const now = instance(i);
-    return now && canForgetStorage(now) && !!now.storage_root_moved === !!inst.storage_root_moved && label(now) === name;
+    if (!now?.storage_unavailable || !!now.storage_root_moved !== !!inst.storage_root_moved || label(now) !== name) return false;
+    const current = storageAction(now);
+    return !current.off && current.act === act;
   }
   function sync() {
     if (!ctl.busy && !eligible()) ctl.close();

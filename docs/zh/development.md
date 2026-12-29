@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | 根目录与实例模型 | `root`、`avd`、`engine` | 根目录布局、`mas-avd.json`、端口与平台定义、引擎规格（`classic`/`next`）、实例文件增删改（逐字节兼容 AUTO-MAS）。 |
 | 运行时与控制 | `emu`、`adb`、`errs` | 开关机、状态机、调优、磁盘管理、错误码与退出码。版本与协议号在 `buildinfo`。 |
-| 平台抽象 | `host`、`uiwindow` | 进程、端口、文件锁、脱离进程树启动、加密等。各平台的实现在 `win`、`macos`、`linux`、`posix`；`uiwindow` 是 Wails 窗口子进程。 |
+| 平台抽象 | `host`、`hostdns`、`uiwindow` | 进程、端口、文件锁、脱离进程树启动、加密等。各平台的实现在 `win`、`macos`、`linux`、`posix`；`hostdns` 检查电脑自带的 DNS；`uiwindow` 是 Wails 窗口子进程。 |
 | 客体补丁与脚本 | `guest`、`guestpatch` | 客体脚本（`internal/guest/scripts/*.sh` 须与 AUTO-MAS `res/avd/guest/` 同步）和客体库补丁。 |
 | 功能与扩展 | `instsettings`、`keymap`、`gamesource`、`phone` | `modavd.toml` 解析、按键方案、模拟器导入来源、手机访问。 |
 | 网络与维护 | `download`、`components`、`update`、`report` | 分片/断点续传下载、Google 组件、整包更新与交接、配置摘要与问题包。 |

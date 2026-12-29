@@ -265,6 +265,36 @@ func TestCreateUpdateDelete(t *testing.T) {
 	expectError(t, h.do("DELETE", "/api/instances/2?confirm=1", nil), 404, errs.NotFound)
 }
 
+func TestResumeStorageRemoval(t *testing.T) {
+	h := newHarness(t, nil)
+	const path = "/api/instances/3?"
+	expectError(t, h.do("DELETE", path+"resume_storage=1", nil), 400, errs.Usage)
+	for _, malformed := range []string{"confirm=1&resume_storage=1;bad", "confirm=1&resume_storage=%", "confirm=1&confirm=0"} {
+		expectError(t, h.do("DELETE", path+malformed, nil), 400, errs.Usage)
+	}
+	for _, mode := range []string{"", "0", "yes", "1&resume_storage=1"} {
+		expectError(t, h.do("DELETE", path+"confirm=1&resume_storage="+mode, nil), 400, errs.InvalidArgument)
+	}
+	const confirmed = path + "confirm=1&resume_storage=1"
+	expectError(t, h.do("DELETE", confirmed, nil), 422, errs.NotReady)
+	h.f.mu.Lock()
+	in := h.f.instances[3]
+	in.StorageUnavailable, in.StorageRemoving = true, true
+	h.f.instances[3] = in
+	h.f.mu.Unlock()
+	release, err := h.s.beginInstanceAction(kindForgetStorage, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectError(t, h.do("DELETE", confirmed, nil), 409, errs.Busy)
+	release()
+	var del emu.DeleteResult
+	expect(t, h.do("DELETE", confirmed, nil), http.StatusOK, &del)
+	if del.Index != 3 || del.Name != "mas_3" {
+		t.Fatalf("delete result %+v", del)
+	}
+}
+
 func TestForgetStorage(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.mu.Lock()

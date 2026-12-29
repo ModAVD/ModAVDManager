@@ -135,11 +135,15 @@ func TestMirrorDownloadsAlwaysStartFresh(t *testing.T) {
 	}
 }
 
-func TestFullUpdatePartIsDownloadedAgain(t *testing.T) {
-	for _, tc := range []struct{ name, part, digest string }{
-		{"bad cache", "badbad", hashBytes([]byte("abcdef"))},
-		{"complete cache", "abcdef", hashBytes([]byte("abcdef"))},
-		{"no source digest", "badbad", ""},
+func TestFullUpdatePartUsesPublishedDigest(t *testing.T) {
+	for _, tc := range []struct {
+		name, part, digest string
+		hits               int32
+	}{
+		{"bad cache", "badbad", hashBytes([]byte("abcdef")), 1},
+		{"complete cache", "abcdef", hashBytes([]byte("abcdef")), 0},
+		{"no source digest", "badbad", "", 1},
+		{"no source digest even if bytes match", "abcdef", "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var hits atomic.Int32
@@ -163,8 +167,58 @@ func TestFullUpdatePartIsDownloadedAgain(t *testing.T) {
 				t.Fatalf("healthy source requested %d times: %v", hits.Load(), err)
 			}
 			b, err := os.ReadFile(path)
-			if err != nil || string(b) != "abcdef" || hits.Load() != 1 {
-				t.Fatalf("hits=%d bytes=%q err=%v", hits.Load(), b, err)
+			if err != nil || string(b) != "abcdef" || hits.Load() != tc.hits {
+				t.Fatalf("hits=%d want=%d bytes=%q err=%v", hits.Load(), tc.hits, b, err)
+			}
+			if _, err := os.Stat(path + ".part"); !os.IsNotExist(err) {
+				t.Fatalf("finished part still exists: %v", err)
+			}
+		})
+	}
+}
+
+func TestCompletePartDoesNotPublishOnCancelOrVerifierError(t *testing.T) {
+	for _, action := range []string{"before", "during", "verify-error"} {
+		t.Run(action, func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				io.WriteString(w, "abcdef")
+			}))
+			defer srv.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			u := &Updater{l: layout{root: testutil.TempDir(t)}, Log: logx.Nop()}
+			final := u.l.downloadAt("test.zip")
+			part := final + ".part"
+			if err := os.MkdirAll(u.l.download(), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(part, []byte("abcdef"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if action == "before" {
+				cancel()
+			}
+			verifyErr := errors.New("injected verification I/O failure")
+			path, err := u.downloadChecked(ctx, &release{source: SourceGitHub, url: srv.URL, assetName: "test.zip", size: 6, sha256: hashBytes([]byte("abcdef"))}, func(path string) (bool, error) {
+				if action == "verify-error" {
+					return false, verifyErr
+				}
+				if action == "during" {
+					cancel()
+				}
+				return true, nil
+			})
+			if path != "" || hits.Load() != 0 || (action == "verify-error" && !errors.Is(err, verifyErr)) || (action != "verify-error" && errs.CodeOf(err) != errs.Canceled) {
+				t.Fatalf("path=%q hits=%d err=%v", path, hits.Load(), err)
+			}
+			b, err := os.ReadFile(part)
+			if err != nil || string(b) != "abcdef" {
+				t.Fatalf("part=%q err=%v", b, err)
+			}
+			if _, err := os.Stat(final); !os.IsNotExist(err) {
+				t.Fatalf("must not publish: %v", err)
 			}
 		})
 	}

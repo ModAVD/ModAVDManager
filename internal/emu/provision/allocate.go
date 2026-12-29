@@ -1,6 +1,8 @@
 package provision
 
 import (
+	"path/filepath"
+
 	"modavd/internal/avd"
 	"modavd/internal/emu/precheck"
 	"modavd/internal/errs"
@@ -28,9 +30,9 @@ func (m Allocator) FreeIndex() (int, error) {
 	return m.NextIndex(existing)
 }
 
-// FreeIndexes are the n indexes a batch create takes, in order (ModAVD/ModAVD#240), each as FreeIndex picks it: after
+// FreeIndexesAt returns the n indexes a batch create takes, in order (ModAVD/ModAVD#240), each as FreeIndex picks it: after
 // the highest instance, then the gaps before it. errs.Busy when fewer than n are free, saying how many are.
-func (m Allocator) FreeIndexes(n int) ([]int, error) {
+func (m Allocator) FreeIndexesAt(n int, storageDir string) ([]int, error) {
 	insts, err := avd.List(m.Root)
 	if err != nil {
 		return nil, err
@@ -41,7 +43,7 @@ func (m Allocator) FreeIndexes(n int) ([]int, error) {
 	}
 	out := make([]int, 0, n)
 	for len(out) < n {
-		i, err := m.NextIndex(existing)
+		i, err := m.NextIndexAt(existing, storageDir)
 		if err != nil {
 			if len(out) > 0 && errs.CodeOf(err) == errs.Busy {
 				return nil, errs.Newf(errs.Busy, "只有 %d 个可用的实例编号，无法一次新建 %d 台", len(out), n).
@@ -79,6 +81,20 @@ func (m Allocator) CreateSpaceError(storageDir string) error {
 // whose ports (in the root's plan) are free, else the smallest such gap before it; an errs.InvalidArgument error when
 // mas-avd.json's ports are not ones to start with (root.CheckPorts).
 func (m Allocator) NextIndex(existing map[int]bool) (int, error) {
+	return m.NextIndexAt(existing, "")
+}
+
+// NextIndexAt skips occupied names in the chosen parent. A stray higher
+// number outside this root must not change which free slot we try first.
+func (m Allocator) NextIndexAt(existing map[int]bool, storageDir string) (int, error) {
+	var parent string
+	if storageDir != "" {
+		var err error
+		parent, err = m.Root.StorageParent(storageDir)
+		if err != nil {
+			return 0, err
+		}
+	}
 	if err := m.Root.CheckPorts(); err != nil {
 		return 0, err
 	}
@@ -90,19 +106,26 @@ func (m Allocator) NextIndex(existing map[int]bool) (int, error) {
 		}
 	}
 	var busyErr error
-	i, err := avd.FreeIndex(m.Root.Ports(), existing, func(ports []int) []int {
+	busyPorts := func(ports []int) []int {
 		busy, err := host.BusyPorts(ports)
 		if err != nil {
 			busyErr = err
 			return ports
 		}
 		return busy
-	})
-	if err != nil {
-		if busyErr != nil {
-			return 0, errs.Wrap(errs.Internal, busyErr, "无法检查实例的连接端口是否可用").WithOutput(busyErr.Error())
-		}
-		return 0, err
 	}
-	return i, nil
+	plan := m.Root.Ports()
+	for {
+		i, err := avd.FreeIndex(plan, existing, busyPorts)
+		if err != nil {
+			if busyErr != nil {
+				return 0, errs.Wrap(errs.Internal, busyErr, "无法检查实例的连接端口是否可用").WithOutput(busyErr.Error())
+			}
+			return 0, err
+		}
+		if parent == "" || !fileOrDirExists(filepath.Join(parent, root.AvdName(i)+".avd")) {
+			return i, nil
+		}
+		existing[i] = true
+	}
 }
