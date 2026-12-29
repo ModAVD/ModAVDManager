@@ -5,10 +5,11 @@
 import { T } from './copy.js';
 import { h, btn, setText } from './dom.js';
 import { api } from './api.js';
-import { activeJob, startJob, storeStatus, sending } from './diagnostics.js';
+import { activeJob, startJob, storeStatus, sending, frameRuntimes, fetchFrames } from './diagnostics.js';
 import { SDK_SIZE } from './panels.js';
 import { line, choice, toggle, notice, meter, showIn } from './pane-parts.js';
 import { roaming } from './pane-bits.js';
+import { shortBytes } from './format.js';
 
 const SOURCES = [['auto', T.lic.auto], ['googledownloads_cn', T.lic.cn], ['tencent', T.lic.tx], ['google', 'Google'], ['custom', T.lic.own]];
 const splitURLs = (text) => text.split(',').map((x) => x.trim()).filter(Boolean);
@@ -22,6 +23,7 @@ function licenseURL(source, urls) {
 export const lic = {
   title: T.page.lic,
   open(ctx) {
+    if (ctx.field?.frames) return vendorTerms(ctx, ctx.field.frames);
     const { signal } = ctx;
     const { files = 'next', named = false, playStore = false, pick: another = false } = ctx.field || {};
     let source = 'auto';
@@ -144,3 +146,58 @@ export const lic = {
     };
   },
 };
+
+// The terms of a runtime of 补帧 (id). There is one source, the vendor; the server checks the text against the one it knows.
+function vendorTerms(ctx, id) {
+  const { signal } = ctx;
+  const rt = frameRuntimes().find((x) => x.id === id);
+  let sha = '';
+  const bar = meter();
+  const bad = notice();
+  const from = h('p', { class: 'lic-from', hidden: true });
+  const text = h('pre', { class: 'lic', tabindex: '0', role: 'region', 'aria-label': T.lic.text, hidden: true });
+  const fail = (title, e) => bad.set({ tone: 'err', title, text: [e.message, e.advice || T.lic.vendor].filter(Boolean).join('\n'), acts: [{ text: T.act.retry, run: () => void load() }] });
+
+  async function load() {
+    sha = '';
+    agree.disabled = true;
+    bad.set(null);
+    showIn(bar.el, true);
+    showIn(text, false);
+    from.hidden = true;
+    bar.set(roaming(T.lic.ingAuto));
+    try {
+      const v = await api.get(`/api/components/framegen-license?${new URLSearchParams({ id })}`, { signal });
+      if (!v.license || !v.license_sha256) throw new Error('');
+      setText(text, v.license);
+      setText(from, T.lic.from(rt?.name || id));
+      showIn(text, true);
+      text.scrollTop = 0;
+      from.hidden = false;
+      sha = v.license_sha256;
+      agree.disabled = false;
+    } catch (e) {
+      if (!signal.aborted) fail(T.lic.bad, e);
+    } finally { showIn(bar.el, false); }
+  }
+
+  const agree = btn('btn btn-primary', T.lic.yes, async () => {
+    if (!sha) return;
+    agree.disabled = true;
+    bad.set(null);
+    try {
+      await fetchFrames(id, sha);
+      if (!signal.aborted) ctx.back(); // 组件 shows how far it is
+    } catch (e) {
+      if (signal.aborted) return;
+      agree.disabled = false;
+      fail(T.lic.refused, e);
+    }
+  }, { disabled: true });
+  void load();
+  return {
+    body: [bar.el, bad.el, from, text],
+    foot: h('footer', { class: 'pane-foot' }, h('span', { text: rt ? shortBytes(rt.download_bytes) : '' }), btn('btn btn-secondary', T.lic.no, ctx.back), agree),
+    update() {},
+  };
+}

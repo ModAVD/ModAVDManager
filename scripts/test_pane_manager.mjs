@@ -394,6 +394,62 @@ test('nothing can be agreed to before the text is there; what is sent is the has
   assert.deepEqual(paneAt(), { kind: 'comp', id: null, page: '' }, '组件 shows how far it is');
 });
 
+// ---- the runtimes of 补帧
+const withFrames = (ready = {}) => ({ ...FILES, frame_generation: { supported: true, runtimes: [['fsr', 'AMD FSR'], ['dlss', 'NVIDIA DLSS']].map(([id, name]) => ({ id, name, version: '1.2', ready: !!ready[id], download_bytes: 35 * 2 ** 20, license_url: 'https://example.com/' })) } });
+const openFrames = async (ready) => { server.answer['GET /api/components'] = withFrames(ready); openComponents(); await settle(); };
+
+test('a runtime of 补帧 is downloaded only after its own terms were on the page', async () => {
+  let answer;
+  server.answer['GET /api/components/framegen-license?id=dlss'] = () => new Promise((done) => { answer = done; });
+  await openFrames();
+  await click(button('下载', row('NVIDIA DLSS')));
+  assert.deepEqual([text('h2'), button('同意并下载').disabled, one('.lic'), one('.choice')], ['许可协议', true, null, null], 'no source to choose');
+  fire(button('同意并下载'), 'click');
+  answer({ license: 'NVIDIA TERMS', license_sha256: 'cd'.repeat(32) });
+  await settle();
+  assert.deepEqual([text('.lic'), text('.lic-from'), button('同意并下载').disabled], ['NVIDIA TERMS', '来自「NVIDIA DLSS」', false]);
+  const asked = () => posts().filter(([path]) => path === '/api/components/fetch-framegen').map(([, body]) => body);
+  assert.deepEqual(asked(), []);
+  await click(button('同意并下载'));
+  assert.deepEqual(asked(), [{ id: 'dlss', accept_license: true, license_sha256: 'cd'.repeat(32) }]);
+  assert.deepEqual(paneAt(), { kind: 'comp', id: null, page: '' });
+  await task('j1', 'framegen-fetch', -1, 'running', { target: 'dlss' });
+  assert.equal(all('.task-line').length, 1);
+  await task('j1', 'framegen-fetch', -1, 'failed', { target: 'dlss', error: { code: 'components_unavailable', message: '下载失败', advice: '' } });
+  assert.equal(boxes().filter(([, title]) => title === T.strip.getBad).length, 1, 'only at the one it was for');
+});
+
+test('not agreeing downloads nothing; terms that cannot be read can be asked for again', async () => {
+  server.refuse['GET /api/components/framegen-license?id=fsr'] = { status: 502, message: '无法访问', advice: '' };
+  await openFrames();
+  await click(button('下载', row('AMD FSR')));
+  assert.deepEqual([boxes().map(([, title]) => title), button('同意并下载').disabled], [['无法获取许可协议'], true]);
+  delete server.refuse['GET /api/components/framegen-license?id=fsr'];
+  server.answer['GET /api/components/framegen-license?id=fsr'] = { license: 'AMD', license_sha256: 'ef' };
+  await click(button('重试'));
+  assert.equal(text('.lic'), 'AMD');
+  await click(button('不同意'));
+  assert.deepEqual([posts(), paneAt().page], [[], '']);
+});
+
+test('a downloaded runtime can be removed, after a question; a window that uses it is said', async () => {
+  await openFrames({ dlss: true });
+  assert.equal(button('下载', row('NVIDIA DLSS')), undefined);
+  await click(button('卸载', row('NVIDIA DLSS')));
+  assert.deepEqual([text('.ask p') || text('.ask span'), posts()], [T.comp.framesDrop('NVIDIA DLSS'), []]);
+  await click(all('.ask .btn')[0]);
+  assert.deepEqual([one('.ask'), posts()], [null, []]);
+  server.refuse['POST /api/components/remove-framegen'] = { status: 409, message: 'NVIDIA DLSS 正在使用，无法卸载', advice: '请关闭使用它的模拟器窗口，然后重试' };
+  await click(button('卸载', row('NVIDIA DLSS')));
+  await click(all('.ask .btn')[1]);
+  assert.match(boxes().at(-1)[2], /正在使用/);
+  delete server.refuse['POST /api/components/remove-framegen'];
+  server.answer['GET /api/components'] = withFrames();
+  await click(button('卸载', row('NVIDIA DLSS')));
+  await click(all('.ask .btn')[1]);
+  assert.deepEqual([posts().at(-1), !!button('下载', row('NVIDIA DLSS')), said()], [['/api/components/remove-framegen', { id: 'dlss' }], true, '已卸载 NVIDIA DLSS']);
+});
+
 test('another source: its own text; the button is off until that one is there, and a late answer of the first is not taken', async () => {
   const waiting = {};
   for (const source of ['auto', 'tencent']) server.answer['GET /api/components/license?source=' + source] = () => new Promise((done) => { waiting[source] = done; });

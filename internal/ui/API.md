@@ -69,7 +69,7 @@
 | --- | --- |
 | Windows Next 实例归档 | `POST /api/instances/{i}/export`, `POST /api/instances/import` |
 | 前台图层帧率 | `GET /api/instances/{i}/layer-fps` |
-| 补帧组件 | `POST /api/components/fetch-framegen`、`GET /api/components/framegen-capabilities` |
+| 补帧组件 | `GET /api/components/framegen-license`、`POST /api/components/fetch-framegen`、`POST /api/components/remove-framegen`、`GET /api/components/framegen-capabilities` |
 | KernelSU | `POST /api/instances/{i}/ksu-install`、`POST /api/instances/{i}/ksu-uninstall`、`GET /api/instances/{i}/ksu-modules`、`POST /api/instances/{i}/ksu-modules/install`、`POST /api/instances/{i}/ksu-modules/remove`、`POST /api/components/import-ksu`、`POST /api/components/fetch-ksu` |
 | 批量新建的批次 | `GET /api/create-batches/{id}`、`POST /api/create-batches/{id}/cancel` |
 | 报告 GLES 3.2 | `POST /api/instances/{i}/gles32-on`、`POST /api/instances/{i}/gles32-off` |
@@ -610,7 +610,9 @@ ModAVD/ModAVD#101，只有 Windows。
 
 - `config` 和 `PATCH /api/instances/{i}` 的 `frame_generation`、`frame_multiplier`、`super_resolution` 在下次打开窗口时生效，不算下次开机生效的改动。倍率 FSR 最多 2、XeSS 最多 4、DLSS 最多 6，超出时按最大值使用。
 - `GET /api/components` 和 `components status --json` 的 `frame_generation` 为 `{"supported","runtimes":[{"id","name","version","ready","download_bytes","license_url"}]}`。`supported` 表示窗口程序有没有这个功能，为 `false` 时不要显示相关设置，命令行这时没有这个字段。
-- `POST /api/components/fetch-framegen` 接收 `{"id":"fsr"|"xess"|"dlss"}`，返回根任务（`kind` 是 `framegen-fetch`），从厂商的官方发布下载并核对 SHA-256。结果为 `{"root","skipped","runtime"}`。
+- `GET /api/components/framegen-license?id=fsr|xess|dlss` 返回 `{"license","license_sha256"}`：厂商许可协议的全文，从官方发布取。
+- `POST /api/components/fetch-framegen` 接收 `{"id":"fsr"|"xess"|"dlss","accept_license":true,"license_sha256":"…"}`（后两项必填，`license_sha256` 取自上一个接口），返回根任务（`kind` 是 `framegen-fetch`，`target` 是 `id`），从厂商的官方发布下载并核对 SHA-256。结果为 `{"root","skipped","runtime"}`。
+- `POST /api/components/remove-framegen` 接收 `{"id"}`，删除已下载的组件，返回 `{}`。有窗口正在使用时回 409 `busy`，什么也不删。
 - `GET /api/components/framegen-capabilities` 返回 `{"capabilities":{"xess":{"available","max_multiplier"},"dlss":{…}}}`：显卡能不能用已下载的 XeSS、DLSS，以及最高倍率。首次查询要启动厂商的运行库，可能需要几十秒，之后用缓存。没有下载这两种组件时为空对象。
 
 ### KernelSU（实验）

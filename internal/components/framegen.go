@@ -1,12 +1,16 @@
 package components
 
 import (
+	"bufio"
 	"compress/flate"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"unicode/utf8"
 
 	"modavd/internal/download"
 	"modavd/internal/errs"
@@ -92,6 +96,13 @@ func FetchFrameGen(ctx context.Context, r *root.Root, id string, o Options) (*Fr
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "无法创建组件安装所需的临时文件夹").WithOutput(err.Error())
 	}
+	license, err := f.frameGenLicense(ctx, rt, out)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.frameGenConsent(rt, license); err != nil {
+		return nil, err
+	}
 	total := rt.DownloadBytes()
 	need := total
 	for _, file := range rt.Files {
@@ -104,14 +115,7 @@ func FetchFrameGen(ctx context.Context, r *root.Root, id string, o Options) (*Fr
 	var done int64
 	for _, file := range rt.Files {
 		if err := f.frameGenFile(ctx, file, out, func(n int64) { meter.add(done + n) }); err != nil {
-			if ctx.Err() != nil {
-				return nil, canceled(ctx)
-			}
-			if errs.CodeOf(err) == errs.ComponentsRejected {
-				return nil, err
-			}
-			return nil, errs.Wrap(errs.ComponentsUnavailable, err, "下载 "+rt.Name+" 组件失败").
-				WithAdvice("请检查能否访问 GitHub，然后重试").WithOutput(file.Name + ": " + err.Error())
+			return nil, frameGenError(ctx, err, "下载 "+rt.Name+" 组件失败", file.Name)
 		}
 		if file.Packed > 0 {
 			done += file.Packed
@@ -137,6 +141,119 @@ func FetchFrameGen(ctx context.Context, r *root.Root, id string, o Options) (*Fr
 		return nil, errs.Wrap(errs.Internal, err, "无法将新组件移到安装位置").WithOutput(err.Error())
 	}
 	return &FrameGenResult{Root: r.Dir, Runtime: frameGenRuntime(r, rt)}, nil
+}
+
+func frameGenError(ctx context.Context, err error, what, file string) error {
+	if ctx.Err() != nil {
+		return canceled(ctx)
+	}
+	if errs.CodeOf(err) == errs.ComponentsRejected {
+		return err
+	}
+	return errs.Wrap(errs.ComponentsUnavailable, err, what).WithAdvice("请检查能否访问 GitHub，然后重试").WithOutput(file + ": " + err.Error())
+}
+
+// FrameGenLicense is the text of the vendor's terms for a runtime: what is agreed to before it is downloaded.
+func FrameGenLicense(ctx context.Context, id string) (string, error) {
+	rt, ok := frameGenRuntimeOf(id)
+	if !ok {
+		return "", errs.New(errs.InvalidArgument, "补帧组件只能是 fsr、xess 或 dlss")
+	}
+	dir, err := os.MkdirTemp("", "modavd-license-")
+	if err != nil {
+		return "", errs.Wrap(errs.Internal, err, "无法创建组件安装所需的临时文件夹").WithOutput(err.Error())
+	}
+	defer os.RemoveAll(dir)
+	return (&fetcher{}).frameGenLicense(ctx, rt, dir)
+}
+
+// frameGenLicense downloads the terms into dir and joins them, each under its name when there are several.
+func (f *fetcher) frameGenLicense(ctx context.Context, rt framegen.Runtime, dir string) (string, error) {
+	var texts []string
+	for _, file := range rt.Licenses {
+		err := f.frameGenFile(ctx, file, dir, func(int64) {})
+		var b []byte
+		if err == nil {
+			b, err = os.ReadFile(filepath.Join(dir, file.Name))
+		}
+		if err != nil {
+			return "", frameGenError(ctx, err, "无法获取 "+rt.Name+" 的许可协议", file.Name)
+		}
+		text := strings.TrimSpace(strings.ReplaceAll(licenseString(b), "\r\n", "\n"))
+		if len(rt.Licenses) > 1 {
+			text = "======== " + file.Name + " ========\n\n" + text
+		}
+		texts = append(texts, text)
+	}
+	return strings.Join(texts, "\n\n\n"), nil
+}
+
+// windows1252 is what the bytes 0x80 to 0x9F mean in Windows-1252, the encoding of NVIDIA's Reflex terms.
+var windows1252 = []rune("€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ")
+
+func licenseString(b []byte) string {
+	if utf8.Valid(b) {
+		return string(b)
+	}
+	out := make([]rune, len(b))
+	for i, c := range b {
+		out[i] = rune(c)
+		if c >= 0x80 && c < 0xA0 {
+			out[i] = windows1252[c-0x80]
+		}
+	}
+	return string(out)
+}
+
+// frameGenConsent: nothing of the vendor's is downloaded before the user has agreed to its terms, in the manager
+// (LicenseSHA256 is the text shown there), with --accept-license, or by answering y.
+func (f *fetcher) frameGenConsent(rt framegen.Runtime, text string) error {
+	if err := f.checkAgreedLicense(text); err != nil {
+		return err
+	}
+	if f.o.LicenseSHA256 == "" {
+		f.notice(text + "\n\n" + fmt.Sprintf("以上是 %s 的许可协议，组件由厂商提供、受这份协议约束，本项目不分发它们。", rt.Name) + "\n")
+	}
+	if f.o.AcceptLicense {
+		return nil
+	}
+	if f.o.JSON || f.o.Input == nil {
+		return frameGenNeedsLicense()
+	}
+	f.notice("是否同意这份许可协议？输入 y 并回车表示同意，直接回车或输入其他内容则退出：")
+	answer, _ := bufio.NewReader(f.o.Input).ReadString('\n')
+	if a := strings.TrimSpace(answer); !strings.EqualFold(a, "y") && !strings.EqualFold(a, "yes") {
+		return errs.New(errs.LicenseDeclined, "没有同意许可协议，已退出，什么也没有下载")
+	}
+	return nil
+}
+
+func frameGenNeedsLicense() *errs.Error {
+	return errs.New(errs.Usage, "下载补帧组件前必须同意厂商的许可协议").WithAdvice("先让用户看过并同意许可协议，再带 --accept-license 运行")
+}
+
+// RemoveFrameGen deletes a downloaded runtime. Instances that have chosen it open their window without added frames.
+func RemoveFrameGen(r *root.Root, id string) error {
+	if r == nil {
+		return errs.New(errs.NotFound, "找不到 ModAVD 根目录")
+	}
+	rt, ok := frameGenRuntimeOf(id)
+	if !ok {
+		return errs.New(errs.InvalidArgument, "补帧组件只能是 fsr、xess 或 dlss")
+	}
+	lock, err := (&fetcher{r: r, sdk: r.SDK()}).lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	err = framegen.Remove(r.SDK(), r.WindowProgramLayout().Dir, id)
+	if errors.Is(err, framegen.ErrInUse) {
+		return errs.Wrap(errs.Busy, err, rt.Name+" 正在使用，无法卸载").WithAdvice("请关闭使用它的模拟器窗口，然后重试").WithOutput(err.Error())
+	}
+	if err != nil {
+		return errs.Wrap(errs.Internal, err, "无法卸载 "+rt.Name+" 组件").WithOutput(err.Error())
+	}
+	return nil
 }
 
 // frameGenFile downloads one file into dir and checks it.

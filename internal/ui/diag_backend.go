@@ -108,8 +108,14 @@ func (b *realDiagBackend) ImportKernelSU(ctx context.Context, files []components
 	}})
 }
 
-func (b *realDiagBackend) FetchFrameGen(ctx context.Context, id string, progress func(DiagProgress)) (*components.FrameGenResult, error) {
-	return components.FetchFrameGen(ctx, b.r, id, components.Options{Log: b.log, Progress: func(p components.Progress) {
+func (b *realDiagBackend) FrameGenLicense(ctx context.Context, id string) (string, error) {
+	return components.FrameGenLicense(ctx, id)
+}
+
+func (b *realDiagBackend) RemoveFrameGen(id string) error { return components.RemoveFrameGen(b.r, id) }
+
+func (b *realDiagBackend) FetchFrameGen(ctx context.Context, id, licenseSHA256 string, progress func(DiagProgress)) (*components.FrameGenResult, error) {
+	return components.FetchFrameGen(ctx, b.r, id, components.Options{Log: b.log, AcceptLicense: true, LicenseSHA256: licenseSHA256, Progress: func(p components.Progress) {
 		if progress != nil {
 			progress(diagProgressFromComponent(p))
 		}

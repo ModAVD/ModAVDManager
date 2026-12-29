@@ -1227,10 +1227,20 @@ async function handle(url, init) {
   }
   if (p === '/api/components/fetch-framegen' && method === 'POST') {
     if (sdkJob()) return errResp('busy', '另一次组件安装尚未结束');
+    if (body.accept_license !== true || !body.license_sha256) return errResp('usage', '下载补帧组件必须明确同意许可协议');
     const j = newJob('framegen-fetch', -1);
+    j.target = body.id;
     setTimeout(() => { db.frames = { ...db.frames, [body.id]: true }; }, 2500);
     runDiag(j, 'components');
     return json(j, 202);
+  }
+  if (p === '/api/components/framegen-license' && method === 'GET') {
+    await sleep(600);
+    return json({ license: `Terms (mock) of ${url.searchParams.get('id')}\n\n1. LICENSE. …`, license_sha256: 'ab'.repeat(32) });
+  }
+  if (p === '/api/components/remove-framegen' && method === 'POST') {
+    db.frames = { ...db.frames, [body.id]: false };
+    return json({});
   }
   if (p === '/api/components/framegen-capabilities' && method === 'GET') {
     await sleep(800);

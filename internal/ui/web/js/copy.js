@@ -1301,7 +1301,8 @@ export const T = {
     a14: t('仅用于安卓 14 实例'),
     frames: { fsr: t('用于补帧（测试）'), xess: t('用于补帧（测试）'), dlss: t('用于补帧（测试），需要 NVIDIA RTX 40 系列或更新的显卡') },
     framesFrom: (size) => t('共 {size}，从厂商的官方发布下载', { size }),
-    terms: t('许可协议'),
+    framesDrop: (name) => t('卸载后，已选择 {name} 的实例不再补帧。需要时可以重新下载。', { name }),
+    framesGone: (name) => t('已卸载 {name}', { name }),
     file: t('选择文件…'),
     down: t('下载⁠'), // the word joiner, as in sndOff: the button, not the step of a task
     files: t('所需文件'),
@@ -1356,6 +1357,7 @@ export const T = {
     no: t('不同意'),
     yes: t('同意并下载'),
     refused: t('无法开始下载'),
+    vendor: t('请检查网络，或稍后重试'),
   },
 
   // 问题反馈: exporting the logs, and what was done

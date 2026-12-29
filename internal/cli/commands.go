@@ -159,7 +159,7 @@ var (
 	optAcceptLicense = flagSpec{"accept-license", kindBool, "",
 		"不询问，直接视为同意《Android 软件开发套件许可协议》（自动化用；协议全文照样取回并打印，取不到照样退出）；--json 时必须给"}
 	optFetchKSU      = flagSpec{"kernelsu", kindBool, "", "单独从正式发布下载并校验经典引擎（Android 14 API 34）KernelSU 组件（仅 Windows，不能与其他 fetch 选项一起使用）"}
-	optFetchFrameGen = flagSpec{"frame-generation", kindString, "fsr|xess|dlss", "单独从厂商的官方发布下载并校验补帧组件（测试，仅 Windows 新引擎，不能与其他 fetch 选项一起使用）"}
+	optFetchFrameGen = flagSpec{"frame-generation", kindString, "fsr|xess|dlss", "单独从厂商的官方发布下载并校验补帧组件（测试，仅 Windows 新引擎，除 --accept-license 外不能与其他 fetch 选项一起使用）"}
 	optKeepDownloads = flagSpec{"keep-downloads", kindBool, "", "装好后保留 downloads 里的 zip（默认装好即删，省 1.5 GB）"}
 	optFetchStore    = flagSpec{"play-store", kindBool, "",
 		playStoreFetchHelp()}
@@ -195,7 +195,7 @@ func init() {
 		"再依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载缺少的 adb 和所选镜像（中断了再运行会接着下），" +
 		"校验后装进 sdk\\。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
 		"已有经典实例仍可使用已经准备好的商店组件，并可导入已持有的文件。fetch --kernelsu 必须单独使用（不能与其他 fetch 选项一起使用），仅下载经典引擎（Windows x86_64 Android 14 API 34）的 KernelSU 组件；Android 17 新引擎的 KernelSU 随 ModAVD 整包提供，不通过该命令下载。" +
-		"fetch --frame-generation 也单独使用，从 AMD、Intel 或 NVIDIA 的官方发布下载补帧（测试）要用的文件，逐个核对 SHA-256。" +
+		"fetch --frame-generation 也单独使用，从 AMD、Intel 或 NVIDIA 的官方发布下载补帧（测试）要用的文件，逐个核对 SHA-256；下载前先显示厂商的许可协议，输入 y 同意才继续。" +
 		"import-playstore 用自己的文件补全经典商店，不下载、不问许可协议：给 Google 官方的 Google Play 版镜像压缩包（x86_64-34_r14.zip，名字不限，" +
 		"按 Google 仓库清单核对大小和 SHA-1），或者那五个文件本身（名字不限，逐个核对大小和 SHA-256；给文件夹就取里面同名的几个）；" +
 		"认不出或对不上的一律拒收，什么也不改；只读你的文件，不动它们。" +
@@ -263,7 +263,7 @@ func init() {
 		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 1024–6144 MB，也可写 6G"
 		optCPU.help = "核数：经典引擎 2 / 4 / 6，新引擎 1–6 之间的整数"
 		optFPS.help = "帧率：经典引擎按 15 / 30 / 60 取档，新引擎可选 15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，实际帧率取决于应用和设备"
-		componentsArgs = "[status [--engine classic|next]] | source [auto|googledownloads_cn|tencent|google] | fetch [--engine next] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] | fetch --kernelsu | fetch --frame-generation fsr|xess|dlss | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
+		componentsArgs = "[status [--engine classic|next]] | source [auto|googledownloads_cn|tencent|google] | fetch [--engine next] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] | fetch --kernelsu | fetch --frame-generation fsr|xess|dlss [--accept-license] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
 	}
 	nextOnly := engine.NextOnlyHost()
 	if nextOnly {
@@ -2017,15 +2017,17 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 		last = time.Now()
 		c.log.Infof("%s", p.Message)
 	}
-	unfiltered := logx.JSONSink(c.stderr, logx.Debug)
-	o.Notice = func(text string) {
-		if !inv.json {
-			fmt.Fprint(c.stderr, text)
-		} else if s := strings.Trim(text, "\n"); s != "" {
-			unfiltered(logx.Info, s)
-		}
-	}
+	o.Notice = c.showLicense
 	return o, nil
+}
+
+// showLicense prints a license and the question under it whatever the log level is.
+func (c *cmdCtx) showLicense(text string) {
+	if !c.inv.json {
+		fmt.Fprint(c.stderr, text)
+	} else if s := strings.Trim(text, "\n"); s != "" {
+		logx.JSONSink(c.stderr, logx.Debug)(logx.Info, s)
+	}
 }
 
 func askComponentSource(c *cmdCtx, input io.Reader) (components.SourceSettings, error) {

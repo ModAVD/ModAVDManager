@@ -132,6 +132,25 @@ func TestPlace(t *testing.T) {
 			t.Errorf("%s = %q, %v", name, b, err)
 		}
 	}
+	// removed under both names; what is not there is no error
+	for range 2 {
+		if err := Remove(sdk, window, DLSS); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{from, filepath.Join(window, "dlss", "a.dll"), filepath.Join(window, "dlss", "b.dll")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s is still there: %v", path, err)
+		}
+	}
+	write(t, filepath.Join(from, "a.dll"), "aaa")
+	write(t, filepath.Join(from, "b.dll"), "bbbb")
+	if err := r.WriteVersion(from); err != nil {
+		t.Fatal(err)
+	}
+	if err := Place(sdk, window, DLSS); err != nil {
+		t.Fatal(err)
+	}
 	// the window program's folder goes with an update; the runtime does not
 	if err := os.RemoveAll(window); err != nil {
 		t.Fatal(err)
@@ -163,7 +182,10 @@ func TestCopyWhenLinksAreNotPossible(t *testing.T) {
 
 func TestPins(t *testing.T) {
 	for _, r := range Runtimes() {
-		for _, f := range r.Files {
+		if len(r.Licenses) == 0 {
+			t.Errorf("%s has no terms", r.ID)
+		}
+		for _, f := range append(r.Licenses[:len(r.Licenses):len(r.Licenses)], r.Files...) {
 			if len(f.SHA256) != 64 || f.Size <= 0 || f.URL == "" || f.Packed > 0 && f.Offset+f.Packed > f.Total {
 				t.Errorf("%s: %+v", r.ID, f)
 			}

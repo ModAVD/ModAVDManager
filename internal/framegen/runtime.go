@@ -34,6 +34,7 @@ type File struct {
 type Runtime struct {
 	ID, Name, Version string
 	License           string // where the vendor's terms are
+	Licenses          []File // the terms themselves: agreed to before a download, and kept with the files
 	Sub               string
 	Files             []File
 }
@@ -57,18 +58,30 @@ const (
 	streamline = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip"
 	// NVIDIA has only the whole SDK, and its terms do not let others hand out its files on their own.
 	streamlineBytes = 276016170
+	// the terms, by the tag the files are taken from
+	fsrLicense        = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/v2.4.0/Kits/FidelityFX/docs/license.md"
+	xessLicense       = "https://github.com/intel/xess/raw/v3.0.2/LICENSE.txt"
+	streamlineLicense = "https://github.com/NVIDIA-RTX/Streamline/raw/v2.14.16/license.txt"
 )
 
 var runtimes = []Runtime{
-	{ID: FSR, Name: "AMD FSR", Version: "2.4.0", License: "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0", Files: []File{
+	{ID: FSR, Name: "AMD FSR", Version: "2.4.0", License: "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0", Licenses: []File{
+		{Name: "license.md", Size: 65770, SHA256: "32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb", URL: fsrLicense},
+	}, Files: []File{
 		{Name: "amd_fidelityfx_loader_dx12.dll", Size: 39184, SHA256: "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb", URL: fsrFiles + "amd_fidelityfx_loader_dx12.dll"},
 		{Name: "amd_fidelityfx_framegeneration_dx12.dll", Size: 29679376, SHA256: "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6", URL: fsrFiles + "amd_fidelityfx_framegeneration_dx12.dll"},
 	}},
-	{ID: XeSS, Name: "Intel XeSS", Version: "3.0.2", License: "https://github.com/intel/xess/blob/v3.0.2/LICENSE.txt", Files: []File{
+	{ID: XeSS, Name: "Intel XeSS", Version: "3.0.2", License: "https://github.com/intel/xess/blob/v3.0.2/LICENSE.txt", Licenses: []File{
+		{Name: "LICENSE.txt", Size: 4194, SHA256: "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df", URL: xessLicense},
+	}, Files: []File{
 		{Name: "libxell.dll", Size: 415368, SHA256: "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7", URL: xessFiles + "libxell.dll"},
 		{Name: "libxess_fg.dll", Size: 22957432, SHA256: "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27", URL: xessFiles + "libxess_fg.dll"},
 	}},
-	{ID: DLSS, Name: "NVIDIA DLSS", Version: "2.14.16", License: "https://github.com/NVIDIA-RTX/Streamline/tree/v2.14.16", Sub: "dlss", Files: []File{
+	{ID: DLSS, Name: "NVIDIA DLSS", Version: "2.14.16", License: "https://github.com/NVIDIA-RTX/Streamline/tree/v2.14.16", Sub: "dlss", Licenses: []File{
+		zipped("nvngx_dlss.license.txt", 26727, "3027f23ca5a46dd9cb8183fbd522983a86f64d7daac5982912bf9f214671f294", 33402420, 9256),
+		zipped("reflex.license.txt", 20504, "ebf83c07fb3b2939908c3795d887afde3161c89a28ba391724efc784ce1bdabe", 58717112, 7617),
+		{Name: "streamline.license.txt", Size: 1591, SHA256: "7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d", URL: streamlineLicense},
+	}, Files: []File{
 		zipped("NvLowLatencyVk.dll", 57840, "2a77dc3e1c724b7eea5755be0ae7423752e79a2459fae72181a9f00e3507e5d6", 693023, 28693),
 		zipped("nvngx_dlss.dll", 58956912, "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e", 2278997, 31123363),
 		zipped("nvngx_dlssg.dll", 7506544, "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7", 54977042, 3740014),
@@ -124,6 +137,36 @@ func WantsDepth(meta *jsonord.Obj, sdk string) bool {
 // WriteVersion marks dir as complete: the last thing before it is moved into place.
 func (r Runtime) WriteVersion(dir string) error {
 	return os.WriteFile(filepath.Join(dir, versionFile), []byte(r.Version+"\n"), 0o644)
+}
+
+// ErrInUse: a window has the runtime open.
+var ErrInUse = errors.New("frame generation runtime in use")
+
+// Remove deletes runtime id, also where Place has put it. While a window uses it nothing is touched.
+func Remove(sdk, windowDir, id string) error {
+	r, ok := RuntimeOf(id)
+	if !ok {
+		return fmt.Errorf("unknown runtime %q", id)
+	}
+	placed := make([]string, len(r.Files))
+	for i, f := range r.Files {
+		placed[i] = filepath.Join(windowDir, r.Sub, f.Name)
+		// Windows refuses to open the file of a loaded library for writing, under each of its names.
+		fh, err := os.OpenFile(placed[i], os.O_RDWR, 0)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrInUse, err)
+		}
+		fh.Close()
+	}
+	for _, path := range placed {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return os.RemoveAll(r.Path(sdk))
 }
 
 // ErrMissing: the runtime has not been downloaded, or not completely.

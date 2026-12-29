@@ -69,7 +69,7 @@ Usable, but not covered; they may change or go away.
 | --- | --- |
 | Windows Next instance archives | `POST /api/instances/{i}/export`, `POST /api/instances/import` |
 | Foreground layer frame rate | `GET /api/instances/{i}/layer-fps` |
-| Frame generation components | `POST /api/components/fetch-framegen`, `GET /api/components/framegen-capabilities` |
+| Frame generation components | `GET /api/components/framegen-license`, `POST /api/components/fetch-framegen`, `POST /api/components/remove-framegen`, `GET /api/components/framegen-capabilities` |
 | KernelSU | `POST /api/instances/{i}/ksu-install`, `POST /api/instances/{i}/ksu-uninstall`, `GET /api/instances/{i}/ksu-modules`, `POST /api/instances/{i}/ksu-modules/install`, `POST /api/instances/{i}/ksu-modules/remove`, `POST /api/components/import-ksu`, `POST /api/components/fetch-ksu` |
 | Batches of new instances | `GET /api/create-batches/{id}`, `POST /api/create-batches/{id}/cancel` |
 | Report GLES 3.2 | `POST /api/instances/{i}/gles32-on`, `POST /api/instances/{i}/gles32-off` |
@@ -609,7 +609,9 @@ New engine on Windows only, off by default. Only the picture in the window chang
 
 - `frame_generation`, `frame_multiplier` and `super_resolution` in `config` and `PATCH /api/instances/{i}` take effect when the window is opened next; they are not next-boot changes. The multiplier is at most 2 for FSR, 4 for XeSS and 6 for DLSS; a larger one is used as the maximum.
 - `frame_generation` in `GET /api/components` and `components status --json` is `{"supported","runtimes":[{"id","name","version","ready","download_bytes","license_url"}]}`. `supported` says whether the window program has the feature; when it is `false`, do not show these settings; the command line then leaves the field out.
-- `POST /api/components/fetch-framegen` takes `{"id":"fsr"|"xess"|"dlss"}` and returns a root job (`kind` is `framegen-fetch`) that downloads from the vendor's official release and checks SHA-256. The result is `{"root","skipped","runtime"}`.
+- `GET /api/components/framegen-license?id=fsr|xess|dlss` returns `{"license","license_sha256"}`: the full text of the vendor's license terms, read from the official release.
+- `POST /api/components/fetch-framegen` takes `{"id":"fsr"|"xess"|"dlss","accept_license":true,"license_sha256":"…"}` (the last two are required; `license_sha256` comes from the endpoint above) and returns a root job (`kind` is `framegen-fetch`, `target` is the `id`) that downloads from the vendor's official release and checks SHA-256. The result is `{"root","skipped","runtime"}`.
+- `POST /api/components/remove-framegen` takes `{"id"}`, deletes a downloaded component and returns `{}`. While a window uses it, the answer is 409 `busy` and nothing is deleted.
 - `GET /api/components/framegen-capabilities` returns `{"capabilities":{"xess":{"available","max_multiplier"},"dlss":{…}}}`: whether the graphics cards can use the downloaded XeSS and DLSS components, and the highest multiplier. The first query starts the vendors' runtimes and can take tens of seconds; later ones are cached. The object is empty when neither component is downloaded.
 
 ### KernelSU (experimental)

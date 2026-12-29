@@ -83,4 +83,5 @@ export function fetchKernelSU() {
   refusals.delete('ksu-import');
   return startJob(api.post('/api/components/fetch-ksu', {}));
 }
-export const fetchFrames = (id) => startJob(api.post('/api/components/fetch-framegen', { id }));
+export const fetchFrames = (id, sha) => startJob(api.post('/api/components/fetch-framegen', { id, accept_license: true, license_sha256: sha }));
+export const removeFrames = (id) => api.post('/api/components/remove-framegen', { id }).finally(() => loadDiagnostics().catch(() => {}));

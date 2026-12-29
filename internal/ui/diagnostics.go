@@ -134,7 +134,10 @@ type diagBackend interface {
 	// ImportKernelSU is components.ImportKernelSU on the root (the files the page uploaded).
 	FetchKernelSU(context.Context, func(DiagProgress)) (*components.KernelSUImportResult, error)
 	ImportKernelSU(context.Context, []components.ImportFile, func(DiagProgress)) (*components.KernelSUImportResult, error)
-	FetchFrameGen(context.Context, string, func(DiagProgress)) (*components.FrameGenResult, error)
+	// FetchFrameGen: the runtime, and the SHA-256 of its terms as the user agreed to them.
+	FetchFrameGen(ctx context.Context, id, licenseSHA256 string, progress func(DiagProgress)) (*components.FrameGenResult, error)
+	FrameGenLicense(ctx context.Context, id string) (string, error)
+	RemoveFrameGen(id string) error
 	// FrameGenCapabilities: what the graphics cards can do with the downloaded runtimes, by runtime. Takes seconds.
 	FrameGenCapabilities(context.Context) (map[string]framegen.Capability, error)
 }
