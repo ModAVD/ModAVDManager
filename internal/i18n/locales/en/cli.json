@@ -1,4 +1,6 @@
 {
+  "show 或 detach": "show or detach",
+  "第二个参数只能是 show 或 detach，收到「%s」": "The second argument must be show or detach, got \"%s\"",
   "这次用的更新通道：stable 只有正式版，beta 还有预览版；盖过「设置」里的，不保存；recover 不用": "update channel for this run: stable has releases only, beta has previews too; overrides the one in Settings and is not saved; not used by recover",
   "--channel 不能和 recover 一起用": "--channel cannot be used with recover",
   "更新通道：预览版": "Update channel: Preview",

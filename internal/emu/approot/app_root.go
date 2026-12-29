@@ -224,6 +224,9 @@ func (s *Service) Run(ctx context.Context, i int, action string) (*Status, error
 	if !in.NextPlay() {
 		return nil, errs.New(errs.Unsupported, "只有使用新引擎和 Google Play 系统镜像的实例支持授予应用超级用户权限")
 	}
+	if !Supported(in.Engine.Runtime()) {
+		return nil, errs.New(errs.Unsupported, "Linux 和 macOS 上的实例暂不支持授予应用超级用户权限")
+	}
 	if action == "status" {
 		a, booted, err := s.ReadStatusInfo(ctx, i)
 		if err != nil {

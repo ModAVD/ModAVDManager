@@ -285,7 +285,7 @@ func TestSpecDataDisk(t *testing.T) {
 // TestEngineCapsOfEveryHost: what is declared for each platform row, on any computer. A capability that no row
 // declares, or that is missing from a row by mistake, shows as a difference.
 func TestEngineCapsOfEveryHost(t *testing.T) {
-	linuxNext := []string{"known", "boot", "resume", "force_stop", "window_fps", "device_profile"}
+	linuxNext := []string{"known", "boot", "resume", "force_stop", "window_fps", "device_profile", "disk.info"}
 	windowsNext := []string{"known", "clone", "boot", "resume", "play_store", "app_proxy", "proxy_next_boot", "app_keepalive", "diagnostics",
 		"keymap_manage", "storage_dir", "force_stop", "window_show", "window_detach", "window_fps", "app_root", "device_profile",
 		"disk.info", "disk.compact", "disk.trim", "disk.download_disk", "disk.grow"}
@@ -304,7 +304,7 @@ func TestEngineCapsOfEveryHost(t *testing.T) {
 		{"linux next", root.LinuxPlatform(), ":1", engine.Next, append([]string{"window_show", "window_detach"}, linuxNext...)},
 		{"linux next without display", root.LinuxPlatform(), "", engine.Next, linuxNext},
 		{"linux classic", root.LinuxPlatform(), ":1", engine.Classic, nil},
-		{"macos next", root.DarwinPlatform(), "", engine.Next, []string{"known", "boot", "resume", "window_show", "window_detach"}},
+		{"macos next", root.DarwinPlatform(), "", engine.Next, []string{"known", "boot", "resume", "window_show", "window_detach", "disk.info"}},
 		{"macos classic", root.DarwinPlatform(), "", engine.Classic, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -427,7 +427,7 @@ func TestEngineCaps(t *testing.T) {
 		}
 		if !next.Known || !next.Boot || !next.Resume || next.Clone || next.Bridge || next.PlayStore ||
 			next.KernelSU || next.GuestLibPatches || next.AppProxy || next.AppKeepalive ||
-			next.Diagnostics || next.GLES32 || next.Keymap || next.Disk != (EngineDiskCaps{}) {
+			next.Diagnostics || next.GLES32 || next.Keymap || next.Disk != (EngineDiskCaps{Info: true}) {
 			t.Errorf("stock Next capabilities = %+v", next)
 		}
 	} else {

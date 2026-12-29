@@ -1,4 +1,13 @@
 {
+  "Linux 和 macOS 上的实例暂不支持授予应用超级用户权限": "Instances on Linux and macOS cannot grant apps superuser access yet",
+  "macOS 上的窗口不支持显示 Android 帧率": "The window on macOS cannot show the Android frame rate",
+  "机型预设仅适用于 Windows 和 Linux 新引擎": "Device profiles work only with the new engine on Windows and Linux",
+  "没有可用的图形桌面，不能打开或关闭实例窗口": "Without a desktop session, instance windows cannot be opened or closed",
+  "请在支持 X11 或 XWayland 的桌面会话中运行 ModAVD": "Run ModAVD in a desktop session with X11 or XWayland",
+  "实例 %d 的窗口未能打开": "Could not open the window of instance %d",
+  "请稍后重试；如果仍然无法打开，请关机后重新开机": "Try again later. If it still does not open, shut the instance down and start it again",
+  "Linux 上不能隐藏实例窗口": "Instance windows cannot be hidden on Linux",
+  "可以运行 modavd window %d detach 关闭窗口，实例会继续在后台运行": "Run modavd window %d detach to close the window; the instance keeps running in the background",
   "实例 %d 的补帧和超分辨率未开启：窗口程序不支持，请更新 ModAVD": "Frame generation and super resolution are off for instance %d: the window program does not support them. Update ModAVD.",
   "实例 %d 的补帧未开启：尚未下载 %s 组件": "Frame generation is off for instance %d: the %s component has not been downloaded",
   "实例 %d 的补帧未开启：无法准备 %s 组件": "Frame generation is off for instance %d: the %s component could not be prepared",

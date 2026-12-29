@@ -404,6 +404,12 @@ func HeadlessHost() bool {
 	return root.CurrentPlatform().Headless()
 }
 
+// startsWithoutWindow: where the windows belong to a separate display program (macOS), an ordinary start runs in the
+// background until that program is there. Like a Linux host without a display, it is not an error.
+func startsWithoutWindow(rt engine.Runtime, displayReady bool) bool {
+	return rt.UsesDisplaySession() && !displayReady
+}
+
 func startOptions(launch *string, game, supported, headless bool) (emu.StartOptions, error) {
 	var target *emu.AppTarget
 	if launch != nil {
@@ -425,7 +431,8 @@ func startOptions(launch *string, game, supported, headless bool) (emu.StartOpti
 // startInstanceJob is the start job of instance i, with the app to open afterwards when launch is given (nil: none;
 // an empty name is a bad name like any other, not "none").
 func (s *server) startInstanceJob(i int, launch *string, game, headless bool) (jobView, error) {
-	opt, err := startOptions(launch, game, emu.GameSessionsSupported(), headless || HeadlessHost())
+	sessions := emu.GameSessionsSupported()
+	opt, err := startOptions(launch, game, sessions, headless || HeadlessHost() || startsWithoutWindow(engine.Next.Runtime(), sessions))
 	if err != nil {
 		return jobView{}, err
 	}
@@ -550,9 +557,8 @@ func windowsFeatures() string {
 
 func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	platform := root.CurrentPlatform()
-	homepage := platform.HomepageSupported()
-	// macOS can open folders only. On Linux the same desktop helper handles both.
-	if !homepage && platform.MirrorOS != "macos" {
+	caps := platform.Capabilities()
+	if !caps.OpenFolders {
 		message := "当前平台暂不支持打开目录"
 		if platform.Linux() {
 			message = "在 Linux 上打开目录或主页需要桌面环境和 xdg-open"
@@ -576,10 +582,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		if body.What == "uncertified" {
 			url = emu.PlayStoreUncertifiedURL // where a GSF ID is registered
 		}
-		if !homepage {
-			writeError(w, errs.New(errs.Unsupported, "当前平台暂不支持在浏览器里打开网页"))
-			return
-		}
+
 		if err := s.openPath(url); err != nil {
 			writeError(w, errs.Wrap(errs.Internal, err, "默认浏览器未能打开网页").WithOutput(url+"\n"+err.Error()))
 			return
@@ -588,7 +591,7 @@ func (s *server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	case "windows-features":
 		// 组件 leads here while hardware virtualization is off; a fixed program of Windows, which asks for the rights itself
-		if !platform.Windows() {
+		if !caps.WindowsFeatures {
 			writeError(w, errs.New(errs.Unsupported, "只有 Windows 有「启用或关闭 Windows 功能」"))
 			return
 		}

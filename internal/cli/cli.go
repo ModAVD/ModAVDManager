@@ -39,7 +39,7 @@
 //	usage                                                 usage.Result (allocated bytes under this root)
 //	report-config [--no-clipboard]                        read-only configuration and installed-game report
 //	collect-info [--out-dir D] [--stage-dir D] [--bugreport] ...   read-only diagnostics zip
-//	window <i> show|hide                                  emu.WindowResult
+//	window <i> show|hide|detach                            emu.WindowResult
 //	disk <i> trim                                         emu.DiskTrimResult {index,discard_max_bytes}
 //	disk <i> info                                         emu.DiskInfoResult {index,overlay,running,needs_shutdown,logical_bytes,on_disk_bytes?,allocated_bytes?,reclaimable_bytes?,sparse?,backing?}
 //	disk <i> compact                                      emu.DiskCompactResult (host sizes, freed_bytes >= 0, signed on_disk_delta_bytes, skipped, estimate/threshold)

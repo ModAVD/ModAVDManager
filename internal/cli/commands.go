@@ -2058,17 +2058,26 @@ func askComponentSource(c *cmdCtx, input io.Reader) (components.SourceSettings, 
 // endsWindow: the window is a program of its own that the manager can end (Windows). macOS asks its window to detach.
 func endsWindow() bool { return engine.Next.Runtime().Process == engine.WindowsNextProcess }
 
-// windowArgs and windowActions: detach is listed where it works; macOS has its own help (macDisplayHelp).
+// opensLinuxWindow: Linux has no way to hide a window, only to open and close it.
+func opensLinuxWindow() bool { return engine.Next.Runtime().Process == engine.LinuxNextProcess }
+
+// windowArgs and windowActions list what works on this host; macOS has its own help (macDisplayHelp).
 func windowArgs() string {
-	if endsWindow() {
+	switch {
+	case endsWindow():
 		return "<i> show|hide|detach"
+	case opensLinuxWindow():
+		return "<i> show|detach"
 	}
 	return "<i> show|hide"
 }
 
 func windowActions() string {
-	if endsWindow() {
+	switch {
+	case endsWindow():
 		return "show、hide 或 detach"
+	case opensLinuxWindow():
+		return "show 或 detach"
 	}
 	return "show 或 hide"
 }
@@ -2082,8 +2091,7 @@ func runWindow(c *cmdCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	canDetach := endsWindow() || engine.Next.Runtime().UsesDisplaySession()
-	if canDetach && strings.EqualFold(c.inv.pos[1], "detach") {
+	if strings.EqualFold(c.inv.pos[1], "detach") {
 		m, err := c.mgr()
 		if err != nil {
 			return nil, err
@@ -2096,6 +2104,10 @@ func runWindow(c *cmdCtx) (any, error) {
 		visible = true
 	case "hide":
 	default:
+		if opensLinuxWindow() {
+			return nil, errs.Newf(errs.Usage, "第二个参数只能是 show 或 detach，收到「%s」", c.inv.pos[1]).
+				WithAdvice(findCommand("window").usageAdvice())
+		}
 		if hasWindowDetach() {
 			return nil, errs.Newf(errs.Usage, "第二个参数只能是 show、hide 或 detach，收到「%s」", c.inv.pos[1]).
 				WithAdvice("用法：" + macWindowUsage)

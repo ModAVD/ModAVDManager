@@ -97,10 +97,10 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 	if err != nil {
 		return nil, err
 	}
+	if opt.Force && !forceStopSupported(in.Engine.Runtime()) {
+		return nil, errs.New(errs.Unsupported, "macOS Next 只允许核验身份并同步数据后正常关机")
+	}
 	if in.Engine.Runtime().Process == engine.DarwinNextProcess {
-		if opt.Force {
-			return nil, errs.New(errs.Unsupported, "macOS Next 只允许核验身份并同步数据后正常关机")
-		}
 		snapshot, err := m.Root.SnapshotRuntime()
 		if err != nil {
 			return nil, err

@@ -2,6 +2,7 @@ package emu
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"modavd/internal/avd"
@@ -46,7 +47,7 @@ var raiseWindow = host.RaiseWindow
 // shared-memory frame counter kept going at ~51 fps while hidden). A headless classic instance has no window and
 // cannot get one after boot: that is Windows 0, not an error. The new engine's window is the manager's window
 // program: showing a running headless instance starts it first (an existing one is reused). Unsupported hosts
-// return errs.Unsupported before any query.
+// return errs.Unsupported before any query. On Linux the window can be opened (showLinuxWindow) but not hidden.
 // On Windows, ordinary window failures are only logged, never returned: scripts call this
 // every round in silent mode and an error would fail the whole run. The windows are those of the instance's window
 // target (qemu for the classic engine, the window program for the new one), not looked up by title: the title is
@@ -58,8 +59,13 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 		}
 		return m.nextDisplayVisible(ctx, i, "Hide")
 	}
-	if err := requireWindows(); err != nil {
-		return nil, err
+	platform := root.CurrentPlatform()
+	if platform.Linux() && !visible {
+		return nil, errs.New(errs.Unsupported, "Linux 上不能隐藏实例窗口").
+			WithAdvice(fmt.Sprintf("可以运行 modavd window %d detach 关闭窗口，实例会继续在后台运行", i))
+	}
+	if !windowShowSupported(platform, engine.Next.Runtime()) {
+		return nil, noWindowError(platform)
 	}
 	in, err := m.instance(i)
 	if err != nil {
@@ -73,6 +79,9 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 	}
 	if !ok {
 		return res, nil
+	}
+	if platform.Linux() {
+		return m.showLinuxWindow(ctx, in, p, res)
 	}
 	managed := in.Engine.Runtime().Window == engine.WindowManager
 	pid, windowed, _ := m.windowTargetOf(i, p)
@@ -133,11 +142,40 @@ func (m *Manager) SetWindowVisible(ctx context.Context, i int, visible bool) (*W
 	return res, nil
 }
 
-// RaiseWindow is SetWindowVisible(true) for a user who asks for the window: it also comes to the front. Windows 0 when
-// the instance has none and cannot get one (a headless classic instance) or it has not come up in time.
+// noWindowError is why this host has no window to show or to close.
+func noWindowError(p root.Platform) error {
+	if p.Linux() {
+		return errs.New(errs.Unsupported, "没有可用的图形桌面，不能打开或关闭实例窗口").
+			WithAdvice("请在支持 X11 或 XWayland 的桌面会话中运行 ModAVD")
+	}
+	return requireWindows()
+}
+
+// showLinuxWindow opens the window program of the running instance, or keeps the one it has: Linux has no window calls
+// that could show or raise it. q is the engine process the window belongs to.
+func (m *Manager) showLinuxWindow(ctx context.Context, in *avd.Instance, q host.Process, res *WindowResult) (*WindowResult, error) {
+	if _, windowed, _ := m.windowTargetOf(in.Index, q); !windowed {
+		if err := emuwindow.Problem(m.Root); err != nil {
+			return nil, err
+		}
+		if _, started := m.attachWindow(ctx, in, q); !started {
+			if err := ctxErr(ctx); err != nil {
+				return nil, err
+			}
+			return nil, errs.Newf(errs.NotReady, "实例 %d 的窗口未能打开", in.Index).WithOutput(m.windowProcess().LogPath(in.Index)).
+				WithAdvice("请稍后重试；如果仍然无法打开，请关机后重新开机")
+		}
+	}
+	res.Windows = 1
+	return res, nil
+}
+
+// RaiseWindow is SetWindowVisible(true) for a user who asks for the window: it also comes to the front on Windows, and
+// macOS has done so already. Windows 0 when the instance has none and cannot get one (a headless classic instance) or it
+// has not come up in time.
 func (m *Manager) RaiseWindow(ctx context.Context, i int) (*WindowResult, error) {
 	res, err := m.SetWindowVisible(ctx, i, true)
-	if err != nil || res.Windows == 0 || engine.Next.Runtime().UsesDisplaySession() { // that one has come to the front
+	if err != nil || res.Windows == 0 || engine.Next.Runtime().Process != engine.WindowsNextProcess {
 		return res, err
 	}
 	p, ok, err := m.qemuOf(i)
@@ -180,14 +218,15 @@ func (m *Manager) Detach(ctx context.Context, i int) (*WindowResult, error) {
 	if engine.Next.Runtime().UsesDisplaySession() {
 		return m.nextDisplayVisible(ctx, i, "Detach")
 	}
-	if err := requireWindows(); err != nil {
-		return nil, err
+	platform := root.CurrentPlatform()
+	if !windowDetachSupported(platform, engine.Next.Runtime()) {
+		return nil, noWindowError(platform)
 	}
 	in, err := m.instance(i)
 	if err != nil {
 		return nil, err
 	}
-	if in.Engine.Runtime().Window != engine.WindowManager {
+	if !windowDetachSupported(platform, in.Engine.Runtime()) {
 		return nil, errs.Newf(errs.Unsupported, "实例 %d 是安卓 14，运行中不能转为后台运行", i).WithAdvice("请关机后再后台开机")
 	}
 	res := &WindowResult{Index: i}

@@ -20,6 +20,7 @@ import (
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
+	"modavd/internal/root"
 	"modavd/internal/windowfps"
 )
 
@@ -66,8 +67,11 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		if req.ShowWindowFPS != nil && spec.Kind != engine.Next {
 			return nil, errs.New(errs.Unsupported, "Android 帧率显示仅适用于新引擎")
 		}
+		if req.ShowWindowFPS != nil && !windowFPSSupported(spec.Runtime) {
+			return nil, errs.New(errs.Unsupported, "macOS 上的窗口不支持显示 Android 帧率")
+		}
 		if req.FrameGeneration.Any() {
-			if spec.Process != engine.WindowsNextProcess {
+			if !root.CurrentPlatform().Capabilities().FrameGeneration || spec.Kind != engine.Next {
 				return nil, errs.New(errs.Unsupported, "补帧和超分辨率仅适用于 Windows 新引擎")
 			}
 			if err := req.FrameGeneration.Validate(); err != nil {
@@ -84,6 +88,9 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 		if req.DeviceProfile != nil && (spec.Kind != engine.Next || spec.Kind != in.Engine) {
 			return nil, errs.New(errs.Unsupported, "机型预设仅适用于新引擎")
+		}
+		if req.DeviceProfile != nil && *req.DeviceProfile != avd.DefaultDeviceProfile && !avd.DeviceNamesSupported(spec.Process) {
+			return nil, errs.New(errs.Unsupported, "机型预设仅适用于 Windows 和 Linux 新引擎")
 		}
 		if (req.DeviceNames.HasValues() || (req.DeviceProfile != nil && *req.DeviceProfile != avd.DefaultDeviceProfile)) && !m.deviceProfilesAvailable(in) {
 			return nil, errs.New(errs.Unsupported, "机型预设需要 Google Play 镜像和 KernelSU")
