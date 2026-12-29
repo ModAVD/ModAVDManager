@@ -35,6 +35,23 @@ import (
 // without this the retry the error advises would end in "不存在". errs.NotFound only when none of mas_<i>.ini,
 // mas_<i>.avd and instances.<i> is there.
 func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
+	return m.deleteInstance(ctx, i, deleteChecks{runLock: root.CurrentPlatform().Linux()})
+}
+
+// ResumeStorageRemoval is for the recovery dialog, never for batch deletion.
+func (m *Manager) ResumeStorageRemoval(ctx context.Context, i int) (*DeleteResult, error) {
+	if err := requireWindows(); err != nil {
+		return nil, err
+	}
+	return m.deleteInstance(ctx, i, deleteChecks{pendingStorage: true})
+}
+
+type deleteChecks struct {
+	runLock        bool
+	pendingStorage bool
+}
+
+func (m *Manager) deleteInstance(ctx context.Context, i int, check deleteChecks) (*DeleteResult, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
@@ -97,7 +114,7 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 	// Linux can unlink a live disk. Even a successful process snapshot may
 	// omit the owner. Require positive absence of this instance's run lock;
 	// an unreadable, stale or inconsistent lock is not proof of shutdown.
-	if root.CurrentPlatform().Linux() {
+	if check.runLock {
 		if _, err := os.Lstat(filepath.Join(in.Dir, "hardware-qemu.ini.lock")); !os.IsNotExist(err) {
 			unlock()
 			return nil, errs.WithDetails(errs.Newf(errs.Busy, "无法确认实例 %d 是否已完全关闭，暂不能删除", i), map[string]string{errs.Reason: "run_lock"})
@@ -108,6 +125,18 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 			unlock()
 			return nil, err
 		}
+	}
+	// All lifecycle locks now exclude creation and reuse. Reject a stale
+	// recovery action before touching any unrelated per-index state.
+	var removeStorage func(int, string) error
+	if check.pendingStorage {
+		removeStorage, err = m.Root.PrepareStorageResume(i)
+		if err != nil {
+			unlock()
+			return nil, err
+		}
+	} else if in.Dir != m.Root.DefaultInstanceDir(i) {
+		removeStorage = m.Root.RemoveStorage
 	}
 	// qemu is off; a window program it left behind is ended here, by its recorded PID only.
 	m.settleWindowProgram(i, host.Process{}, 2*time.Second, nil)
@@ -123,7 +152,7 @@ func (m *Manager) Delete(ctx context.Context, i int) (*DeleteResult, error) {
 		unlock()
 		return nil, err
 	}
-	if err := avd.Delete(m.Root, i, m.Root.RemoveStorage); err != nil {
+	if err := avd.Delete(m.Root, i, removeStorage); err != nil {
 		unlock()
 		return nil, err
 	}
@@ -260,7 +289,7 @@ func (m *Manager) ForgetStorage(ctx context.Context, i int) error {
 }
 
 // Retire diagnostic history before removing its metadata. Otherwise up to 4 GiB immediately joins the ordinary
-// 1 GiB pool. An explicit off value also retries a previous partial cleanup before a repeated delete.
+// 512 MiB pool. An explicit off value also retries a previous partial cleanup before a repeated delete.
 func (m *Manager) prepareDiagnosticDelete(ctx context.Context, i int) error {
 	l, err := m.Root.LockInstanceConfig(i)
 	if err != nil {

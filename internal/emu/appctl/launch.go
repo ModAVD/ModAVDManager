@@ -154,7 +154,8 @@ func (a *AppLaunch) Err() error {
 // Guest is how Launch reaches the guest; tests inject a fake. Every call carries the context it must stop with.
 type Guest struct {
 	Shell func(ctx context.Context, command string, timeout time.Duration) adb.Result
-	// Timeout is how long the app has to become the resumed activity; Poll is the pause between two looks.
+	// Timeout is how long the app has to become the resumed activity. A
+	// positive Poll overrides the default retry schedule with a fixed interval.
 	Timeout time.Duration
 	Poll    time.Duration
 }
@@ -162,10 +163,17 @@ type Guest struct {
 // ForegroundTopScript prints "top: " and the first topResumedActivity / mResumedActivity line of dumpsys.
 const ForegroundTopScript = `echo "top: $(dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity')"`
 
-// appProbeScript prints "pid: " and the pids of pkg (nothing when it has no process), then ForegroundTopScript's
-// line: one guest call answers both questions launchApp asks before it starts anything. pkg is a checked package name.
-func appProbeScript(pkg string) string {
-	return `echo "pid: $(pidof ` + pkg + `)"; ` + ForegroundTopScript
+// Check installation, PID and (for a package-only launch) the foreground
+// in one read-only shell. Preserve an empty pm reply even on exit code 0.
+func appProbeScript(t AppTarget) string {
+	cmd := `paths=$(pm path ` + t.Package + `); rc=$?
+printf '%s\n' "$paths"
+[ "$rc" = 0 ] && [ -n "$paths" ] || exit "$rc"
+echo "pid: $(pidof ` + t.Package + `)"`
+	if t.Activity == "" {
+		cmd += "\n" + ForegroundTopScript
+	}
+	return cmd
 }
 
 // parseAppPid reads the "pid:" line of appProbeScript: running when it lists pids; ok=false when the line is missing
@@ -194,9 +202,6 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 	if g.Timeout <= 0 {
 		g.Timeout = AppLaunchTimeout
 	}
-	if g.Poll <= 0 {
-		g.Poll = appPollEvery
-	}
 	start := time.Now()
 	res := &AppLaunch{Package: t.Package}
 	fail := func(code, msg, advice string) *AppLaunch {
@@ -209,42 +214,53 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 	}
 
 	// pm path is exact (pm list packages matches by prefix) and prints nothing for a package that is not there.
-	out := g.Shell(ctx, "pm path "+t.Package, 20*time.Second)
-	switch installed, ok := parsePmPath(out); {
+	probe := g.Shell(ctx, appProbeScript(t), 20*time.Second)
+	// A slow optional dumpsys can time out the entire command, losing
+	// even the package line. Retry only the required read in that case.
+	if installed, _ := parsePmPath(probe); probe.Code == -1 && !installed && ctx.Err() == nil {
+		probe = g.Shell(ctx, "pm path "+t.Package, 10*time.Second)
+	}
+	if ctx.Err() != nil {
+		return fail(errs.Canceled, "已取消", "")
+	}
+	switch installed, ok := parsePmPath(probe); {
 	case installed:
 	case ok:
 		return fail(errs.AppNotInstalled, fmt.Sprintf("实例里没有安装应用 %s", t.Package),
 			"先装上这个应用（modavd install <i> <apk>，或在实例里自己装），再用 --launch 打开")
 	default:
-		res.Output = fmt.Sprintf("exit %d: %s", out.Code, contract.Tail(out.Out, 200))
+		res.Output = fmt.Sprintf("exit %d: %s", probe.Code, contract.Tail(probe.Out, 200))
 		return fail(errs.AppLaunchFailed, fmt.Sprintf("无法确认实例是否安装了应用 %s", t.Package), "")
 	}
 
-	// One look before anything is started: is there a process, and what is in front. A process that cannot be read
-	// counts as none (state launched: the caller waits for the app to load, the safe side).
-	probe := g.Shell(ctx, appProbeScript(t.Package), 15*time.Second)
-	if ctx.Err() != nil {
-		return fail(errs.Canceled, "已取消", "")
-	}
+	// An unreadable PID counts as a cold start so callers wait for the app to load.
 	running, _ := parseAppPid(probe.Out)
-	// A package alone that is in front already needs nothing else, not even its launcher entry (an app without one,
-	// opened some other way, is no failure then).
-	if top, _, topOK, _ := parseForegroundProbe(probe.Out); topOK && t.Activity == "" {
-		if pkg, none, ok := resumedPackage(top); ok && !none && pkg == t.Package {
-			res.OK, res.State = true, AppAlreadyRunning
-			res.Seconds = time.Since(start).Seconds()
-			return res
-		}
-	}
-
 	component := ""
 	if t.Activity != "" {
 		component = t.Package + "/" + t.Activity
 	} else {
+		// A package already in front needs no launcher entry.
+		alreadyRunning := func() *AppLaunch {
+			res.OK, res.State = true, AppAlreadyRunning
+			res.Seconds = time.Since(start).Seconds()
+			return res
+		}
+		front, known := launchForeground(probe.Out)
+		if known && front == t.Package {
+			return alreadyRunning()
+		}
 		out := g.Shell(ctx, "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "+
 			t.Package, 20*time.Second)
 		c, ok := ParseLauncherComponent(t.Package, out.Out)
 		if !ok {
+			// The combined probe can lose the optional dumpsys output.
+			// Only recheck if a missing entry would otherwise end the launch.
+			if !known && ctx.Err() == nil {
+				check := g.Shell(ctx, ForegroundTopScript, 10*time.Second)
+				if pkg, valid := launchForeground(check.Out); ctx.Err() == nil && valid && pkg == t.Package {
+					return alreadyRunning()
+				}
+			}
 			res.Output = fmt.Sprintf("exit %d: %s", out.Code, contract.Tail(out.Out, 200))
 			return fail(errs.AppLaunchFailed, fmt.Sprintf("未找到应用 %s 的桌面启动入口", t.Package),
 				"如果应用确实已安装，请在实例里手动打开")
@@ -266,23 +282,34 @@ func Launch(ctx context.Context, g Guest, t AppTarget) *AppLaunch {
 	// after the deadline or a cancel is not taken as the app being in front.
 	dctx, stop := context.WithTimeout(ctx, g.Timeout)
 	defer stop()
+	var regularRetry time.Time
 	front := ""
 	for dctx.Err() == nil {
 		probe := g.Shell(dctx, ForegroundTopScript, 10*time.Second)
 		if dctx.Err() != nil {
 			break
 		}
-		if top, _, topOK, _ := parseForegroundProbe(probe.Out); topOK {
-			if pkg, none, ok := resumedPackage(top); ok && !none {
-				front = pkg
-				if pkg == t.Package {
-					res.OK, res.State = true, state
-					res.Seconds = time.Since(start).Seconds()
-					return res
-				}
+		if pkg, known := launchForeground(probe.Out); known && pkg != "" {
+			front = pkg
+			if pkg == t.Package {
+				res.OK, res.State = true, state
+				res.Seconds = time.Since(start).Seconds()
+				return res
 			}
 		}
-		pause := time.NewTimer(g.Poll)
+		// am can return just before the foreground switches. Fit one early
+		// check in the first normal pause, including the time it takes.
+		poll := g.Poll
+		if poll <= 0 {
+			poll = appPollEvery
+			if regularRetry.IsZero() {
+				regularRetry = time.Now().Add(appPollEvery)
+				poll = 100 * time.Millisecond
+			} else if remaining := time.Until(regularRetry); remaining > 0 {
+				poll = remaining
+			}
+		}
+		pause := time.NewTimer(poll)
 		select {
 		case <-dctx.Done():
 		case <-pause.C:
@@ -468,16 +495,16 @@ func AppPresence(out string) (foreground string, process, ok bool) {
 	return "", false, false
 }
 
-func parseForegroundProbe(out string) (top, home string, topOK, homeOK bool) {
+// An explicit null is a known empty foreground. Missing or malformed output is unknown.
+func launchForeground(out string) (string, bool) {
+	var top string
 	for _, line := range contract.OutputLines(out) {
-		line = strings.TrimSpace(line)
-		if v, ok := strings.CutPrefix(line, "top:"); ok {
-			top, topOK = strings.TrimSpace(v), true
-		} else if v, ok := strings.CutPrefix(line, "home:"); ok {
-			home, homeOK = strings.TrimSpace(v), true
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "top:"); ok {
+			top = strings.TrimSpace(v)
 		}
 	}
-	return top, home, topOK, homeOK
+	pkg, _, known := resumedPackage(top)
+	return pkg, known
 }
 
 func resumedPackage(line string) (pkg string, none, ok bool) {

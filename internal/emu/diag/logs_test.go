@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"modavd/internal/diagnostics"
+	"modavd/internal/emu/contract"
 	"modavd/internal/logx"
 	"modavd/internal/testutil"
 )
@@ -104,6 +106,50 @@ func TestPruneLogDirPerInstance(t *testing.T) {
 				t.Errorf("%s should be deleted", gone)
 			}
 		}
+	}
+}
+
+func TestOrdinaryHistoryBudget(t *testing.T) {
+	dir := testutil.TempDir(t)
+	active := mkLog(t, dir, "logcat-mas_0-running.txt", 1, 0)
+	oldest := mkLog(t, dir, "mas_1-old.log", 1, 1)
+	mkLog(t, dir, "logcat-mas_0-a.txt", 1, 2)
+	mkLog(t, dir, "logcat-mas_1-b.txt", 1, 3)
+	mkLog(t, dir, "mas_2-diagnostic.log", 1, 4)
+	held, err := os.OpenFile(active, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	files, err := ManagedLogFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use real open handles but synthetic sizes. Do not write GiBs in CI.
+	for i := range files {
+		switch files[i].Name {
+		case "mas_2-diagnostic.log":
+			files[i].Size = 4 << 30
+		case "mas_1-old.log":
+			files[i].Size = 1
+		default:
+			files[i].Size = 256 << 20
+		}
+	}
+	states := map[int]diagnostics.State{2: {Enabled: true}}
+	plan := func() CleanupPlan {
+		return PlanCleanup(ClosedLogs(files), 0, contract.LogKeepPerInstance, contract.LogsDirMaxBytes, states, false, time.Now())
+	}
+	// Two ordinary instances share the pool. At 512 MiB plus one byte
+	// only the oldest closed byte goes, even with a full diagnostic pool.
+	if p := plan(); len(p.Files) != 1 || p.Files[0].Path != oldest || p.Bytes != 1 {
+		t.Fatalf("over budget: %+v", p)
+	}
+	if err := os.Remove(oldest); err != nil {
+		t.Fatal(err)
+	}
+	if p := plan(); len(p.Files) != 0 {
+		t.Fatalf("at budget: %+v", p)
 	}
 }
 

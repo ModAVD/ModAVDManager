@@ -3,12 +3,16 @@
 package win
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"syscall"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 
 	"modavd/internal/errs"
 )
@@ -171,23 +175,27 @@ func ListProcesses() ([]Process, error) {
 	return ListProcessesMatching(nil)
 }
 
-// ListProcessesMatching filters the snapshot before opening process handles.
-// Matching processes have the same identity checks as ListProcesses.
+// ListProcessesMatching filters the toolhelp snapshot before opening process
+// handles for creation times. A nil predicate includes every process.
 func ListProcessesMatching(match func(string) bool) ([]Process, error) {
 	procs, err := snapshot()
 	if err != nil {
 		return nil, err
 	}
+	return filterSnapshot(procs, match, creationTime), nil
+}
+
+func filterSnapshot(procs []Process, match func(string) bool, created func(uint32) uint64) []Process {
 	out := procs[:0]
 	for _, p := range procs {
 		if match != nil && !match(p.Name) {
 			continue
 		}
-		p.Created = creationTime(p.PID)
+		p.Created = created(p.PID)
 		out = append(out, p)
 	}
 	clear(procs[len(out):])
-	return out, nil
+	return out
 }
 
 // FindProcess returns the process with this pid (fresh snapshot / OpenProcess), ok=false when gone.
@@ -210,6 +218,33 @@ func FindProcess(pid uint32) (Process, bool) {
 		return p, true
 	}
 	return Process{}, false
+}
+
+// ProcessIdentity reads the executable name and creation time from one
+// handle. Callers that need the parent PID must use FindProcess.
+func ProcessIdentity(pid uint32) (Process, bool) {
+	p := Process{PID: pid}
+	h, err := p.open(syscall.SYNCHRONIZE)
+	if err == errGone {
+		return Process{}, false
+	}
+	if err != nil {
+		return FindProcess(pid)
+	}
+	defer syscall.CloseHandle(h)
+	created, _, _, _, err := handleTimes(h)
+	if err != nil || created == 0 {
+		return FindProcess(pid)
+	}
+	path, err := p.imagePath(h)
+	if err != nil || path == "" {
+		return FindProcess(pid)
+	}
+	if !running(h) {
+		return Process{}, false
+	}
+	p.Name, p.Created = filepath.Base(path), created
+	return p, true
 }
 
 // ProcessName is the executable name of pid, "" when unknown.
@@ -333,6 +368,10 @@ func (p Process) ImagePath() (string, error) {
 		return "", p.openErr(err, "读程序路径")
 	}
 	defer syscall.CloseHandle(h)
+	return p.imagePath(h)
+}
+
+func (p Process) imagePath(h syscall.Handle) (string, error) {
 	buf := make([]uint16, 1024)
 	for range 4 {
 		n := uint32(len(buf))
@@ -398,6 +437,35 @@ func (p Process) Wait(timeout time.Duration) bool {
 	defer syscall.CloseHandle(h)
 	ev, err := syscall.WaitForSingleObject(h, waitMillis(timeout))
 	return err == nil && ev == waitObject0
+}
+
+// WaitExitOrCancel returns true when the process exited or ctx was canceled.
+// False means the caller should fall back to the ordinary timed Wait loop.
+func (p Process) WaitExitOrCancel(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	h, err := p.open(syscall.SYNCHRONIZE)
+	if err != nil {
+		return err == errGone
+	}
+	defer syscall.CloseHandle(h)
+	stop, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(stop)
+	signaled := make(chan struct{})
+	disarm := context.AfterFunc(ctx, func() {
+		defer close(signaled)
+		windows.SetEvent(stop)
+	})
+	result, err := windows.WaitForMultipleObjects([]windows.Handle{windows.Handle(h), stop}, false, windows.INFINITE)
+	// The callback may still be using the event even if the process won.
+	if !disarm() {
+		<-signaled
+	}
+	return err == nil && (result == windows.WAIT_OBJECT_0 || result == windows.WAIT_OBJECT_0+1)
 }
 
 // HoldExitCode keeps this process object queryable after exit, until release.

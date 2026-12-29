@@ -272,7 +272,7 @@ func TestExternalStorageOwnerBlocksLocalDelete(t *testing.T) {
 				t.Skipf("cannot create symlink: %v", err)
 			}
 			for range 2 {
-				if err := Delete(r, 1, r.RemoveStorage); errs.CodeOf(err) != errs.NotReady {
+				if err := Delete(r, 1, nil); errs.CodeOf(err) != errs.NotReady {
 					t.Fatalf("deleted a foreign directory: %v", err)
 				}
 				if _, err := os.Lstat(marker); err != nil || string(readFile(t, keep)) != "keep" {
@@ -352,4 +352,37 @@ func TestExternalStorageRootJunction(t *testing.T) {
 	if _, err := Get(r, 1); err != nil {
 		t.Fatalf("lost original registration: %v", err)
 	}
+}
+
+// An interrupted copy can leave only the storage record. Reading that slot
+// alone must report it as unavailable, exactly as the whole list does.
+func TestExternalStorageRecordOnly(t *testing.T) {
+	r := nextRoot(t)
+	in, err := Create(r, 1, storageOptions(r, t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Create(r, 2, storageOptions(r, "")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(IniPath(r, 1)); err != nil {
+		t.Fatal(err)
+	}
+	// While the directory is reachable this is not a bootable instance.
+	_, err = Get(r, 1)
+	wantCode(t, err, errs.NotFound)
+	if err := os.Rename(in.Dir, in.Dir+".away"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Get(r, 1)
+	wantCode(t, err, errs.NotReady)
+	list, err := List(r)
+	if err != nil || len(list) != 2 || !list[0].StorageUnavailable || list[1].StorageUnavailable {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	if other, err := Get(r, 2); err != nil || other.Index != 2 || other.StorageUnavailable {
+		t.Fatalf("other slot: %+v %v", other, err)
+	}
+	_, err = Get(r, 3)
+	wantCode(t, err, errs.NotFound)
 }

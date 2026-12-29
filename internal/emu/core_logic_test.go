@@ -26,6 +26,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guestpatch"
 	"modavd/internal/host"
+	"modavd/internal/hostdns"
 	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
@@ -1210,6 +1211,8 @@ func importQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"
 // No test creates ModAVD in the real Pictures folder: boots in tests have none, unless a test gives one.
 func init() {
 	picturesDir = func() (string, string) { return "", "tests have no Pictures folder" }
+	// nor asks this computer's DNS servers
+	chooseDNS = func(context.Context) (hostdns.Plan, error) { return hostdns.Plan{}, nil }
 }
 
 // usePictures points picturesDir at dir for the test.

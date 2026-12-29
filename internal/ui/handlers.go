@@ -122,12 +122,12 @@ func (s *server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	// The job is the instance's from the start (its card shows the progress): pick the index now when none is given.
 	if req.Index == nil {
-		i, err := s.mgr.FreeIndex()
+		indexes, err := s.mgr.FreeIndexesAt(1, req.StorageDir)
 		if err != nil {
 			writeError(w, err)
 			return
 		}
-		req.Index = &i
+		req.Index = &indexes[0]
 	}
 	s.startCreateJob(w, *req.Index, req)
 }
@@ -263,7 +263,10 @@ func (s *server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if r.URL.Query().Get("confirm") != "1" {
+	// URL.Query drops malformed fields. Never turn a malformed resume into
+	// a normal deletion by silently discarding its guard.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(query["confirm"]) != 1 || query.Get("confirm") != "1" {
 		writeError(w, errs.Newf(errs.Usage, "删除实例 %d 要带 confirm=1", i).
 			WithAdvice("删除会连同游戏数据一起删掉，确认后再发 DELETE /api/instances/"+r.PathValue("i")+"?confirm=1"))
 		return
@@ -275,7 +278,15 @@ func (s *server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	res, err := s.mgr.Delete(detached(r), i)
+	remove := s.mgr.Delete
+	if mode, ok := query["resume_storage"]; ok {
+		if len(mode) != 1 || mode[0] != "1" {
+			writeError(w, errs.New(errs.InvalidArgument, "继续删除需要指定 resume_storage=1"))
+			return
+		}
+		remove = s.mgr.ResumeStorageRemoval
+	}
+	res, err := remove(detached(r), i)
 	if err != nil {
 		writeError(w, err)
 		return

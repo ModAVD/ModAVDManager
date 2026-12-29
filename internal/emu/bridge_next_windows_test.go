@@ -3683,7 +3683,7 @@ func TestCompactBudgetMeasuresAfterSync(t *testing.T) {
 // unchanged, and normal tests never wait for the production multi-hour budget.
 func TestCompactBudgetShortDeadline(t *testing.T) {
 	if os.Getenv("MODAVD_TEST_COMPACT_SHORT_BUDGET") != "1" {
-		t.Skip("run scripts/verify_compact_process.py to exercise scaled compact deadlines")
+		t.Skip("run tests/verify/verify_compact_process.py to exercise scaled compact deadlines")
 	}
 	for _, stage := range []string{"convert", "compare"} {
 		t.Run(stage, func(t *testing.T) {

@@ -133,6 +133,68 @@ func TestAfterBootNextEveryBoot(t *testing.T) {
 	}
 }
 
+// A slow Wi-Fi query must neither block the local setup nor outlive it.
+func TestAfterBootNextOverlapsNetwork(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	m := New(r, nil)
+	noQemuProcesses(t)
+	inst := nextBootInstance(t, m, CreateRequest{Language: textPtr("preserve"), TimeZone: textPtr("preserve")})
+	if err := writeInitMetaFixture(m.Root, inst.Index, true, "pixel", "", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	m.guestTune().RecordPreinstalledVersion(inst.Index)
+	fakeNextQemu(t)
+	recordNextTune(t)
+	f := &nextBootFake{}
+	network, local, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	m.ADB.Exec = func(c context.Context, args []string, stdout, stderr io.Writer) int {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.Contains(cmd, "cmd wifi list-networks"):
+			close(network)
+			select {
+			case <-release:
+			case <-c.Done():
+				return 1
+			}
+			fmt.Fprintln(stdout, "saved")
+			return 0
+		case strings.Contains(cmd, nextADBAuthExpiryCommand):
+			close(local)
+		}
+		return f.exec(c, args, stdout, stderr)
+	}
+	done := make(chan error, 1)
+	capture := make(chan struct{})
+	go func() {
+		_, err := m.afterBootNext(ctx, inst, setupLaunched, "", "", &progressor{}, true, instsettings.Defaults(), func() {
+			close(capture)
+		})
+		done <- err
+	}()
+	for _, started := range []chan struct{}{network, local, capture} {
+		select {
+		case <-started:
+		case err := <-done:
+			t.Fatalf("setup returned before both steps started: %v", err)
+		case <-ctx.Done():
+			<-done
+			t.Fatal("network and local setup did not overlap")
+		}
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("setup returned with Wi-Fi pending: %v", err)
+	default:
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A boot that ends in a KernelSU restart is not tuned and not recorded: the next one is.
 func TestAfterBootNextRestartSkipsHostSteps(t *testing.T) {
 	r, _ := portPlanRoot(t)
@@ -319,15 +381,39 @@ func liveNextCapture(t *testing.T, rootOff bool) (*Manager, *avd.Instance, win.P
 
 func TestAfterBootNextStartsOrdinaryLogcat(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		rootOff bool
+		name        string
+		rootOff     bool
+		initialized bool
+		failEarly   bool
 	}{
 		{name: "rooted", rootOff: false},
 		{name: "rootless", rootOff: true},
+		{name: "initialized", initialized: true},
+		{name: "early helper unavailable", initialized: true, failEarly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fastDebloatWait(t)
 			m, inst, q, _, _ := liveNextCapture(t, tc.rootOff)
+			if tc.failEarly {
+				// Make the helper available only after the first start failed.
+				exe := filepath.Join(m.Root.Dir, "tools", "modavd.exe")
+				if err := os.Rename(exe, exe+".pending"); err != nil {
+					t.Fatal(err)
+				}
+				m.Log = logx.New(lockedSink(func(_ logx.Level, msg string) {
+					if strings.Contains(msg, "客体日志落盘没起来") {
+						if err := os.Rename(exe+".pending", exe); err != nil {
+							t.Error(err)
+						}
+					}
+				}))
+			}
+			if tc.initialized {
+				if err := writeInitMetaFixture(m.Root, inst.Index, true, "pixel", "", false, "host", nil); err != nil {
+					t.Fatal(err)
+				}
+				m.guestTune().RecordPreinstalledVersion(inst.Index)
+			}
 			writeNextLauncherAPK(t, m)
 			writeMinimalAPK(t, m.Root.ImeAPK(), hostImePackage, nextHostImeMinVersion)
 			f := &nextBootFake{}
@@ -342,6 +428,15 @@ func TestAfterBootNextStartsOrdinaryLogcat(t *testing.T) {
 			}
 			if ab.LogcatFile == "" || !strings.HasPrefix(filepath.Base(ab.LogcatFile), "logcat-mas_6-") {
 				t.Fatalf("LogcatFile = %q, want active logcat file", ab.LogcatFile)
+			}
+			if tc.initialized && f.count("logcat -b all -G") != 1 {
+				t.Fatal("the setup must configure the guest log buffer exactly once")
+			}
+			if tc.initialized {
+				rotate := f.index("wm user-rotation lock")
+				if rotate < 0 || rotate >= f.index("logcat -b all -G") {
+					t.Fatal("log buffer setup must follow orientation")
+				}
 			}
 			state, err := m.readCaptureState(inst.Index)
 			if err != nil || state.Enabled || state.Since != "" {

@@ -512,7 +512,7 @@ func TestOwnedReplacementDuringProcessSnapshotIsNotExternal(t *testing.T) {
 	}
 	saved := logcatListProcesses
 	var delayed atomic.Bool
-	logcatListProcesses = func() ([]win.Process, error) {
+	logcatListProcesses = func(match func(string) bool) ([]win.Process, error) {
 		if delayed.CompareAndSwap(false, true) {
 			deadline := time.Now().Add(4 * time.Second)
 			for {
@@ -526,7 +526,7 @@ func TestOwnedReplacementDuringProcessSnapshotIsNotExternal(t *testing.T) {
 				time.Sleep(20 * time.Millisecond)
 			}
 		}
-		return saved()
+		return saved(match)
 	}
 	t.Cleanup(func() { logcatListProcesses = saved })
 	enabled := true
@@ -563,12 +563,12 @@ func TestExternalCaptureWinsOwnedPolicyRestartGap(t *testing.T) {
 	var scans atomic.Int32
 	var foreign win.Process
 	saved := logcatListProcesses
-	logcatListProcesses = func() ([]win.Process, error) {
+	logcatListProcesses = func(match func(string) bool) ([]win.Process, error) {
 		if scans.Add(1) == 3 { // initial helper discovery, pre-adb guard, then the next policy generation
 			foreign = externalReviewCapture(t, m)
 			inserted.Store(true)
 		}
-		return saved()
+		return saved(match)
 	}
 	t.Cleanup(func() { logcatListProcesses = saved })
 	var stderr bytes.Buffer
@@ -8235,7 +8235,7 @@ func deadProcess(t *testing.T) win.Process {
 	return p
 }
 
-func withVar[T any](t *testing.T, v *T, val T) {
+func withVar[T any](t testing.TB, v *T, val T) {
 	t.Helper()
 	saved := *v
 	*v = val
@@ -10100,7 +10100,7 @@ func fakeAdbServerMain() int {
 	if port == "" {
 		select {}
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	ln, err := listenFakeAdb(port)
 	if err != nil {
 		return 1
 	}
@@ -10260,17 +10260,62 @@ const (
 func startPrivateAdb(t *testing.T, exe string) int {
 	t.Helper()
 	copyTestExe(t, exe)
+	return fakeServerPort(t, startFake(t, exe, "server", 0))
+}
+
+// Only filter ephemeral ports. A fixed port belongs to an explicit test scenario.
+func listenFakeAdb(port string) (net.Listener, error) {
 	for {
-		if port := fakeServerPort(t, startFake(t, exe, "server", 0)); !onLegacyPlan(port) {
-			return port
+		ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+		if err != nil || port != "0" || !fakeAdbPortBlocked(ln.Addr().(*net.TCPAddr).Port) {
+			return ln, err
 		}
-		// That fake keeps its port until the test ends, so the next one gets another.
+		// Keep rejected ports bound only until the OS hands out a different one.
+		defer ln.Close()
 	}
 }
 
-// onLegacyPlan: port is an instance port of the port plan 49100, which some tests switch a root to. That plan lies in
-// the range :0 hands out ports from, and a root ignores an adb server port on one of its own instances' ports.
-func onLegacyPlan(port int) bool { return root.PortPlan{Base: 49100}.InstancePorts()[port] }
+// Windows' dynamic range is configurable. A root rejects the default servers
+// and production instance ports, and ignores a server on its own instance ports.
+// TestLegacyPortPlanNormalShutdown switches the test plan from 21000 to either legacy base.
+func fakeAdbPortBlocked(port int) bool {
+	if port == 5037 || port == root.DefaultAdbServerPort || port == root.DefaultScriptAdbServerPort {
+		return true
+	}
+	for _, base := range []int{root.DefaultPortBase, 21000, 5500, 49100} {
+		plan := root.PortPlan{Base: base}
+		if port >= base && port <= plan.Last() && plan.InstancePorts()[port] {
+			return true
+		}
+	}
+	return false
+}
+
+func TestFakeAdbPortBlocked(t *testing.T) {
+	for _, port := range []int{5037, 20049, 20050} {
+		if !fakeAdbPortBlocked(port) {
+			t.Errorf("accepted default server port %d", port)
+		}
+	}
+	for _, base := range []int{20000, 21000, 5500, 49100} {
+		for i := 0; i <= root.MaxIndex; i++ {
+			if !root.ValidIndex(i) {
+				continue
+			}
+			for offset := range 3 {
+				if port := base + root.PortStep*i + offset; !fakeAdbPortBlocked(port) {
+					t.Errorf("accepted instance port %d", port)
+				}
+			}
+		}
+	}
+	// Keep gaps between instances and the unused index 5 on the test plan available.
+	for _, port := range []int{5036, 5038, 20093, 21003, 21050, 21098, 21099, 5593, 49193} {
+		if fakeAdbPortBlocked(port) {
+			t.Errorf("rejected available port %d", port)
+		}
+	}
+}
 
 func fakeServerPort(t *testing.T, p win.Process) int {
 	t.Helper()
@@ -10280,7 +10325,8 @@ func fakeServerPort(t *testing.T, p win.Process) int {
 			t.Fatal(err)
 		}
 		for _, l := range listeners {
-			if l.PID == p.PID {
+			// The child may still hold a rejected candidate while binding the next one.
+			if l.PID == p.PID && !fakeAdbPortBlocked(l.Port) {
 				return l.Port
 			}
 		}
@@ -10312,15 +10358,12 @@ func portPlanRoot(t *testing.T) (*root.Root, string) {
 	adbExe := filepath.Join(dir, "dev-sdk", "platform-tools", "adb.exe")
 	server := startPrivateAdb(t, adbExe)
 	// The script port is metadata only. No process rebinds it.
-	script := 0
-	for script == 0 || onLegacyPlan(script) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer ln.Close() // held until then, so another try gets another port
-		script = ln.Addr().(*net.TCPAddr).Port
+	ln, err := listenFakeAdb("0")
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer ln.Close()
+	script := ln.Addr().(*net.TCPAddr).Port
 	sdk, _ := json.Marshal(filepath.Dir(filepath.Dir(adbExe)))
 	meta := fmt.Sprintf(`{"portBase": 21000, "adbServerPort": %d, "scriptAdbServerPort": %d, "sdkRoot": %s}`,
 		server, script, sdk)

@@ -32,6 +32,10 @@ func ListProcessesMatching(match func(string) bool) ([]Process, error) {
 	return win.ListProcessesMatching(match)
 }
 
+// ProcessIdentity needs only the name and creation time, not the parent PID.
+func ProcessIdentity(pid uint32) (Process, bool)           { return win.ProcessIdentity(pid) }
+func waitExitOrCancel(ctx context.Context, p Process) bool { return p.WaitExitOrCancel(ctx) }
+
 func ListProcesses() ([]Process, error)      { return win.ListProcesses() }
 func FindProcess(pid uint32) (Process, bool) { return win.FindProcess(pid) }
 func ProcessName(pid uint32) string          { return win.ProcessName(pid) }

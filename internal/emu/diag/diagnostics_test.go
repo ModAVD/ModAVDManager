@@ -20,6 +20,38 @@ import (
 	"modavd/internal/root"
 )
 
+func TestCaptureBufferReceipt(t *testing.T) {
+	r, err := (&root.Root{Dir: t.TempDir()}).WithRuntime(root.RuntimeConfig{PortBase: 28700, AdbServerPort: 28799, ScriptAdbServerPort: 28798})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := host.Process{PID: 24, Created: 9001}
+	p := diagnostics.State{Enabled: true, Since: "2026-01-01T00:00:00Z"}
+	b := &bufferReceipt{Index: 2, PID: q.PID, Created: q.Created, Enabled: p.Enabled, Since: p.Since}
+	token, err := captureRuntimeToken(r, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *bufferReceipt
+	decoded, err := captureRuntimeFromToken(r, token, &got)
+	if err != nil || decoded.AdbServerPort() != 28799 || !got.matches(2, q, p) {
+		t.Fatalf("receipt: %+v / %v", got, err)
+	}
+	if got.matches(1, q, p) || got.matches(2, host.Process{PID: q.PID, Created: q.Created + 1}, p) ||
+		got.matches(2, host.Process{PID: q.PID + 1, Created: q.Created}, p) ||
+		got.matches(2, q, diagnostics.State{Enabled: true, Since: "changed"}) ||
+		got.matches(2, q, diagnostics.State{Since: p.Since}) {
+		t.Fatal("accepted unrelated capture or policy")
+	}
+	legacy, err := CaptureRuntimeToken(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = captureRuntimeFromToken(r, legacy, &got); err != nil || got != nil || got.matches(2, q, p) {
+		t.Fatal("legacy token should configure buffers")
+	}
+}
+
 func TestEffectiveDiagnosticPolicy(t *testing.T) {
 	saved := ReadOperationalDiagnostics
 	t.Cleanup(func() { ReadOperationalDiagnostics = saved })
@@ -108,7 +140,7 @@ func TestLogcatAfterReregisterNextPolicy(t *testing.T) {
 		t.Fatalf("fixture NextPlay = %v / %v, want true", in, err)
 	}
 
-	LogcatListProcesses = func() ([]host.Process, error) { return nil, nil }
+	LogcatListProcesses = func(func(string) bool) ([]host.Process, error) { return nil, nil }
 	q := host.Process{PID: 4242, Created: 1234}
 	spec, supported := engine.For(engine.Next)
 	wantNext := supported && spec.Setup != engine.SetupStock

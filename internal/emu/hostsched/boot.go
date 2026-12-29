@@ -11,6 +11,13 @@ import (
 	"modavd/internal/root"
 )
 
+// LaunchChild checks the QEMU process already selected by this start. A PID
+// alone cannot associate a child with a particular launch after PID reuse.
+func LaunchChild(launcher, q host.Process) bool {
+	return launcher.PID != 0 && launcher.Created != 0 && q.PID != 0 && q.PID != launcher.PID &&
+		q.PPID == launcher.PID && q.Created >= launcher.Created
+}
+
 // BootSession is the host scheduling context of one already observed boot.
 // It never selects a target of its own or modifies a neighbouring process.
 type BootSession struct {

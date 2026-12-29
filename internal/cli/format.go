@@ -750,8 +750,8 @@ func formatLaunch(w io.Writer, r *emu.LaunchResult) {
 	writeAppLaunch(w, r.App)
 }
 
-// stopMethodText describes StopResult.Method.
-func stopMethodText(method string) string {
+// stopMethodText describes StopResult.Method; synced is StopResult.Synced.
+func stopMethodText(method string, synced bool) string {
 	base, terminated := strings.CutSuffix(method, "+terminate")
 	var s string
 	switch base {
@@ -761,6 +761,9 @@ func stopMethodText(method string) string {
 		s = "已正常关机"
 	case "sync_kill":
 		s = "正常关机没完成，已先 sync 再从控制台结束"
+		if !synced {
+			s = "正常关机没完成，sync 也没成功，已从控制台结束，最近写的数据可能丢失"
+		}
 	case "console_kill":
 		s = "私有 adb 用不了，已从控制台结束（没能先 sync）"
 	case "launching_kill":
@@ -768,6 +771,9 @@ func stopMethodText(method string) string {
 		s = "模拟器刚拉起、安卓还没开机，已直接关掉（不用 sync）"
 	case "force":
 		s = "已强制关机（先 sync 再结束）"
+		if !synced {
+			s = "已强制关机（没能先 sync，最近写的数据可能丢失）"
+		}
 	default:
 		s = "已关机（" + method + "）"
 	}
@@ -778,7 +784,7 @@ func stopMethodText(method string) string {
 }
 
 func stopLine(r *emu.StopResult) string {
-	s := fmt.Sprintf("实例 %d %s", r.Index, stopMethodText(r.Method))
+	s := fmt.Sprintf("实例 %d %s", r.Index, stopMethodText(r.Method, r.Synced))
 	if r.Method != "already_offline" {
 		s += fmt.Sprintf("，用时 %.1f 秒", r.Seconds)
 	}

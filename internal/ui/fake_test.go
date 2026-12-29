@@ -247,8 +247,8 @@ func (b fakeBackend) FreeIndex() (int, error) {
 	return freeIndexIn(used)
 }
 
-// FreeIndexes is FreeIndex n times over (6, 7, 8 … with 3 and 4 there); errs.Busy when fewer are free.
-func (b fakeBackend) FreeIndexes(n int) ([]int, error) {
+// FreeIndexesAt is FreeIndex n times over (6, 7, 8 … with 3 and 4 there); errs.Busy when fewer are free.
+func (b fakeBackend) FreeIndexesAt(n int, storageDir string) ([]int, error) {
 	b.f.mu.Lock()
 	defer b.f.mu.Unlock()
 	used := map[int]bool{}
@@ -416,6 +416,16 @@ func (b fakeBackend) Delete(ctx context.Context, i int) (*emu.DeleteResult, erro
 		_ = pagestate.Forget(b.f.rootDir, i) // as emu.Manager.Delete does (TestAppListFollowsCloneAndDelete)
 	}
 	return &emu.DeleteResult{Index: i, Name: root.AvdName(i)}, nil
+}
+
+func (b fakeBackend) ResumeStorageRemoval(ctx context.Context, i int) (*emu.DeleteResult, error) {
+	b.f.mu.Lock()
+	pending := b.f.instances[i].StorageRemoving
+	b.f.mu.Unlock()
+	if !pending {
+		return nil, errs.New(errs.NotReady, "没有待继续的删除")
+	}
+	return b.Delete(ctx, i)
 }
 
 func (b fakeBackend) ForgetStorage(ctx context.Context, i int) error {

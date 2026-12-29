@@ -205,6 +205,7 @@ test('storage is offered only by a capable engine and a blank field uses the def
   S.list.engines = [{ ...ENGINE, storage_dir: true }];
   await redraw();
   assert.equal(notes().includes(T.storage.tip), true);
+  assert.match(T.storage.tip, /NTFS 或 ReFS/);
   assert.ok(notes().some((x) => /Windows.*无法使用或编辑按键映射/.test(x)));
   await type(storageInput(), '   ');
   server.answer[CREATE] = made(1);

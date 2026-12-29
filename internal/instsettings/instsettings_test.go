@@ -30,7 +30,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextDNS: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -233,7 +233,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextDNS: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -449,6 +449,7 @@ func TestSummary(t *testing.T) {
 		"emulator.next_cpu_invariant_tsc = auto（开）",
 		"emulator.next_gpu_low_latency = auto（开）",
 		"emulator.next_window_gpu = auto（开）",
+		"emulator.next_dns = auto（开机前检查，优先用电脑自带的 DNS）",
 		"guest.next_kernelsu = auto（开）",
 		"guest.next_linker_alias = auto（关）",
 		"guest.next_translator = auto（" + translatorAuto.name + "）",
@@ -1928,5 +1929,33 @@ func TestClassicOnlySwitches(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestNextDNS(t *testing.T) {
+	for _, tc := range []struct {
+		value, want string
+		source      Source
+		invalid     bool
+	}{
+		{`"auto"`, "auto", Auto, false},
+		{`"OFF"`, "off", File, false},
+		{`"8.8.8.8"`, "8.8.8.8", File, false},
+		{`"8.8.8.8, 1.1.1.1"`, "8.8.8.8,1.1.1.1", File, false},
+		{`"on"`, "auto", Auto, true},
+		{`"dns.google"`, "auto", Auto, true},
+		{`"8.8.8.8 -qemu"`, "auto", Auto, true},
+		{`["8.8.8.8"]`, "auto", Auto, true},
+	} {
+		dir := t.TempDir()
+		write(t, dir, "[emulator]\nnext_dns = "+tc.value+"\n")
+		s, warnings := Load(dir, nil)
+		if s.NextDNS != tc.want || s.Source(KeyNextDNS) != tc.source || s.Invalid(KeyNextDNS) != tc.invalid || (len(warnings) > 0) != tc.invalid {
+			t.Errorf("%s: %q, source %v, invalid %t, warnings %q", tc.value, s.NextDNS, s.Source(KeyNextDNS), s.Invalid(KeyNextDNS), warnings)
+		}
+	}
+	if onWindows := engine.Next.Runtime().Process == engine.WindowsNextProcess; strings.Contains(string(Template(engine.Classic)), "next_dns") ||
+		strings.Contains(string(Template(engine.Next)), "# next_dns = \"auto\"") != onWindows {
+		t.Error("wrong next_dns template")
 	}
 }

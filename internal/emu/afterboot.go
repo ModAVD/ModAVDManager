@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"modavd/internal/adb"
@@ -25,7 +26,7 @@ import (
 type afterBootResult struct {
 	nextRestart     bool
 	bootTraceReason string
-	// translatorFallback: the restart goes back to the Google translator (ksu/translator.go)
+	// translatorFallback: the restart goes back to the Google translator (ksu/translator.go or ksu/stock_modules.go)
 	translatorFallback bool
 	nextServices       nextServiceExpect
 	FirstBoot          bool
@@ -82,9 +83,27 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 	setupMode := inst.Engine.Runtime().Setup
 	if setupMode == engine.SetupModules {
 		// The new engine's setup is its own, much smaller one (afterboot_next.go).
+		if mode == setupLaunched && inst.Engine.Runtime().Process == engine.WindowsNextProcess {
+			ctx = adb.WithSetupShell(ctx)
+		}
 		trace := bootTiming(ctx)
 		rooted := !inst.NextPlay() || settings.NextKernelSU != "off"
-		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, settings)
+		capture := func() string { return m.nextBootLogcat(ctx, i, rooted && inst.NextPlay()) }
+		var early sync.WaitGroup
+		defer early.Wait() // also join on a canceled or failed setup
+		r, err := m.afterBootNext(ctx, inst, mode, orientation, logPath, prog, rooted, settings, func() {
+			var path string
+			prepare := capture
+			early.Go(func() { path = prepare() })
+			capture = func() string {
+				early.Wait()
+				if path != "" || ctx.Err() != nil {
+					return path
+				}
+				// Recheck the collector once without resizing the buffer again.
+				return m.ensureLogcat(ctx, i)
+			}
+		})
 		if err != nil {
 			return r, err
 		}
@@ -97,7 +116,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 			if inst.NextPlay() && mode == setupLaunched {
 				trace.Run("next-uwb", func() { m.guestTune().SetupNextUWB(ctx, i) })
 			}
-			if err := m.afterBootNextLanes(ctx, inst, settings, mode, logPath, prefetchPackage, rooted, &r); err != nil {
+			if err := m.afterBootNextLanes(ctx, inst, settings, mode, logPath, prefetchPackage, rooted, &r, capture); err != nil {
 				return r, err
 			}
 		}
@@ -164,7 +183,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		return r, err
 	}
 
-	// Install only on a cold boot we launched with explicit settings. Never
+	// Install only on a cold boot we launched with this plan. Never
 	// restart an adopted VM because its settings changed while it was running.
 	if stock, _ := ctx.Value(stockModulesKey{}).(ksu.StockModules); mode == setupLaunched && stock.Any() {
 		if !running || m.bootStopped(i, p) {
@@ -177,6 +196,7 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		if reason != "" {
 			r.nextRestart = true
 			r.bootTraceReason = reason
+			r.translatorFallback = reason == ksu.StockFallbackReason
 			return r, nil
 		}
 	}

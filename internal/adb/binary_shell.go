@@ -20,6 +20,8 @@ type BinaryShell struct {
 	remaining uint32
 	stderr    string
 	exited    bool
+	exitCode  byte
+	merged    bool // setup commands consume both streams in wire order
 }
 
 func privateADBPort(port int) bool { return port > 0 && port != 5037 && port <= 65535 }
@@ -48,6 +50,18 @@ func (s localSocket) Close() error { s.stop(); return s.Conn.Close() }
 
 // openService asks the private adb server for a service of one local instance.
 func openService(ctx context.Context, port int, serial, service string) (*BinaryShell, error) {
+	s, err := selectTransport(ctx, port, serial)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.request(service); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func selectTransport(ctx context.Context, port int, serial string) (*BinaryShell, error) {
 	if !privateADBPort(port) {
 		return nil, fmt.Errorf("invalid private adb port %d", port)
 	}
@@ -68,11 +82,9 @@ func openService(ctx context.Context, port int, serial, service string) (*Binary
 		return nil, err
 	}
 	s := &BinaryShell{conn: c, stop: context.AfterFunc(ctx, func() { c.Close() })}
-	for _, service := range []string{"host:transport:" + serial, service} {
-		if err := s.request(service); err != nil {
-			s.Close()
-			return nil, err
-		}
+	if err := s.request("host:transport:" + serial); err != nil {
+		s.Close()
+		return nil, err
 	}
 	return s, nil
 }
@@ -153,7 +165,9 @@ func shellHeader(r io.Reader) (byte, uint32, error) {
 
 func (s *BinaryShell) Read(p []byte) (int, error) {
 	for !s.exited {
-		s.conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+		if !s.merged {
+			s.conn.SetReadDeadline(time.Now().Add(90 * time.Second))
+		}
 		if s.remaining != 0 {
 			n, err := s.conn.Read(p[:min(len(p), int(s.remaining))])
 			s.remaining -= uint32(n)
@@ -168,6 +182,9 @@ func (s *BinaryShell) Read(p []byte) (int, error) {
 		}
 		if n > 1<<20 {
 			return 0, fmt.Errorf("adb shell frame: %d", n)
+		}
+		if s.merged && channel == 2 {
+			channel = 1
 		}
 		switch channel {
 		case 1:
@@ -189,8 +206,8 @@ func (s *BinaryShell) Read(p []byte) (int, error) {
 			if err := s.readFull(b[:]); err != nil {
 				return 0, err
 			}
-			s.exited = true
-			if b[0] != 0 {
+			s.exited, s.exitCode = true, b[0]
+			if !s.merged && b[0] != 0 {
 				return 0, fmt.Errorf("adb shell exit %d: %s", b[0], s.stderr)
 			}
 		default:
@@ -205,7 +222,9 @@ func (s *BinaryShell) frame(id byte, p []byte) error {
 	h[0] = id
 	binary.LittleEndian.PutUint32(h[1:], uint32(len(p)))
 	// A long upload can stay silent until extraction ends. Each write renews the read deadline too.
-	s.conn.SetDeadline(time.Now().Add(90 * time.Second))
+	if !s.merged {
+		s.conn.SetDeadline(time.Now().Add(90 * time.Second))
+	}
 	b := net.Buffers{h[:], p}
 	_, err := b.WriteTo(s.conn)
 	return err

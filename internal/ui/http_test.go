@@ -265,6 +265,36 @@ func TestCreateUpdateDelete(t *testing.T) {
 	expectError(t, h.do("DELETE", "/api/instances/2?confirm=1", nil), 404, errs.NotFound)
 }
 
+func TestResumeStorageRemoval(t *testing.T) {
+	h := newHarness(t, nil)
+	const path = "/api/instances/3?"
+	expectError(t, h.do("DELETE", path+"resume_storage=1", nil), 400, errs.Usage)
+	for _, malformed := range []string{"confirm=1&resume_storage=1;bad", "confirm=1&resume_storage=%", "confirm=1&confirm=0"} {
+		expectError(t, h.do("DELETE", path+malformed, nil), 400, errs.Usage)
+	}
+	for _, mode := range []string{"", "0", "yes", "1&resume_storage=1"} {
+		expectError(t, h.do("DELETE", path+"confirm=1&resume_storage="+mode, nil), 400, errs.InvalidArgument)
+	}
+	const confirmed = path + "confirm=1&resume_storage=1"
+	expectError(t, h.do("DELETE", confirmed, nil), 422, errs.NotReady)
+	h.f.mu.Lock()
+	in := h.f.instances[3]
+	in.StorageUnavailable, in.StorageRemoving = true, true
+	h.f.instances[3] = in
+	h.f.mu.Unlock()
+	release, err := h.s.beginInstanceAction(kindForgetStorage, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectError(t, h.do("DELETE", confirmed, nil), 409, errs.Busy)
+	release()
+	var del emu.DeleteResult
+	expect(t, h.do("DELETE", confirmed, nil), http.StatusOK, &del)
+	if del.Index != 3 || del.Name != "mas_3" {
+		t.Fatalf("delete result %+v", del)
+	}
+}
+
 func TestForgetStorage(t *testing.T) {
 	h := newHarness(t, nil)
 	h.f.mu.Lock()
@@ -480,6 +510,50 @@ func TestUpdateSettings(t *testing.T) {
 	expect(t, h.do("POST", "/api/update/settings", `{"github_token":"short_token"}`), http.StatusOK, &v)
 	if v["github_token_set"] != true || v["github_token_tail"] != "" {
 		t.Fatalf("short token: %v", v)
+	}
+	// Neither a valid address nor an invalid one containing credentials may come back.
+	resp = h.do("POST", "/api/update/settings", `{"proxy":"127.0.0.1:7890"}`)
+	body = readBody(t, resp)
+	if resp.StatusCode != http.StatusOK || strings.Contains(body, "127.0.0.1:7890") ||
+		!strings.Contains(body, `"proxy_set":true`) || !strings.Contains(body, `"github_token_set":true`) {
+		t.Fatalf("unexpected proxy response: %d", resp.StatusCode)
+	}
+	resp = h.do("POST", "/api/update/settings", `{"source":"mirrorchyan","proxy":"http://fixture@host:7890"}`)
+	if body = readBody(t, resp); resp.StatusCode != http.StatusBadRequest || strings.Contains(body, "fixture") {
+		t.Fatalf("invalid proxy response: %d", resp.StatusCode)
+	}
+	expect(t, h.do("GET", "/api/update", nil), http.StatusOK, &v)
+	if v["proxy_set"] != true || v["source"] != "github" {
+		t.Fatal("rejected settings changed the update source or proxy")
+	}
+	expect(t, h.do("POST", "/api/update/settings", `{"source":"mirrorchyan"}`), http.StatusOK, &v)
+	if v["proxy_set"] != true {
+		t.Fatal("source change lost the proxy")
+	}
+	if v["github_mirror_mode"] != "auto" {
+		t.Fatal("expected automatic GitHub download fallback by default")
+	}
+	resp = h.do("POST", "/api/update/settings", `{"github_mirror":"https://test-mirror.invalid/packages/"}`)
+	if body = readBody(t, resp); resp.StatusCode != http.StatusOK || strings.Contains(body, "test-mirror") ||
+		!strings.Contains(body, `"github_mirror_mode":"custom"`) || !strings.Contains(body, `"proxy_set":true`) {
+		t.Fatal("unexpected response after setting a custom mirror")
+	}
+	expectError(t, h.do("POST", "/api/update/settings", `{"github_mirror":"http://example.invalid/","proxy":""}`), 400, errs.InvalidArgument)
+	expect(t, h.do("GET", "/api/update", nil), http.StatusOK, &v)
+	if v["github_mirror_mode"] != "custom" || v["proxy_set"] != true {
+		t.Fatal("invalid mirror changed the previous settings")
+	}
+	expect(t, h.do("POST", "/api/update/settings", `{"github_mirror":"off"}`), http.StatusOK, &v)
+	if v["github_mirror_mode"] != "off" {
+		t.Fatal("failed to disable mirrors")
+	}
+	expect(t, h.do("POST", "/api/update/settings", `{"github_mirror":""}`), http.StatusOK, &v)
+	if v["github_mirror_mode"] != "auto" {
+		t.Fatal("failed to restore automatic fallback")
+	}
+	expect(t, h.do("POST", "/api/update/settings", `{"proxy":""}`), http.StatusOK, &v)
+	if v["proxy_set"] != false || v["source"] != "mirrorchyan" || v["github_token_set"] != true {
+		t.Fatal("restoring automatic proxy changed other settings")
 	}
 	// a manager that cannot start itself again (no Options.Reopen) does not install
 	expectError(t, h.do("POST", "/api/update/apply", `{}`), 422, errs.Unsupported)

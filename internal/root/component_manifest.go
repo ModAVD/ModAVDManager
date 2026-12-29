@@ -3,6 +3,7 @@ package root
 import (
 	"bytes"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,6 +43,9 @@ func (r *Root) readPackageManifest() (*jsonord.Obj, error) {
 	return nil, fmt.Errorf("%s is not an object", ManifestFile)
 }
 
+// ErrComponentAbsent distinguishes a package without a component from a broken declaration.
+var ErrComponentAbsent = errors.New("component not listed")
+
 // PackagedComponent reads the package's component table, never another root or a
 // built-in fallback. Callers constrain the declared file names to their own layout.
 func (r *Root) PackagedComponent(name string) (PackagedComponent, error) {
@@ -49,7 +53,11 @@ func (r *Root) PackagedComponent(name string) (PackagedComponent, error) {
 	if err != nil {
 		return PackagedComponent{}, fmt.Errorf("read %s: %w", ManifestFile, err)
 	}
-	entry := o.Get("components").Obj().Get(name).Obj()
+	components := o.Get("components").Obj()
+	if !o.Has("components") || (components != nil && !components.Has(name)) {
+		return PackagedComponent{}, fmt.Errorf("%s: %w: %s", ManifestFile, ErrComponentAbsent, name)
+	}
+	entry := components.Get(name).Obj()
 	version, _ := entry.Get("version").Str()
 	files := entry.Get("files").Obj()
 	if !componentVersion.MatchString(version) || len(files.Keys()) == 0 {

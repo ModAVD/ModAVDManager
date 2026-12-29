@@ -269,7 +269,8 @@ func TestStopMethodText(t *testing.T) {
 	}{
 		{emu.StopResult{Index: 3, Method: "already_offline"}, "实例 3 本来就没在运行"},
 		{emu.StopResult{Index: 3, Method: "graceful", Seconds: 4.26}, "实例 3 已正常关机，用时 4.3 秒"},
-		{emu.StopResult{Index: 3, Method: "sync_kill", Seconds: 20}, "实例 3 正常关机没完成，已先 sync 再从控制台结束，用时 20.0 秒"},
+		{emu.StopResult{Index: 3, Method: "sync_kill", Synced: true, Seconds: 20}, "实例 3 正常关机没完成，已先 sync 再从控制台结束，用时 20.0 秒"},
+		{emu.StopResult{Index: 3, Method: "sync_kill", Seconds: 25}, "实例 3 正常关机没完成，sync 也没成功，已从控制台结束，最近写的数据可能丢失，用时 25.0 秒"},
 		{emu.StopResult{Index: 0, Method: "console_kill+terminate", Seconds: 24},
 			"实例 0 私有 adb 用不了，已从控制台结束（没能先 sync），最后强行结束了 qemu 进程，用时 24.0 秒"},
 		{emu.StopResult{Index: 0, Method: "console_kill", Seconds: 4},
@@ -278,7 +279,8 @@ func TestStopMethodText(t *testing.T) {
 			"实例 2 模拟器刚拉起、安卓还没开机，已直接关掉（不用 sync），用时 6.5 秒"},
 		{emu.StopResult{Index: 2, Method: "launching_kill+terminate", Seconds: 21},
 			"实例 2 模拟器刚拉起、安卓还没开机，已直接关掉（不用 sync），最后强行结束了 qemu 进程，用时 21.0 秒"},
-		{emu.StopResult{Index: 1, Method: "force", Seconds: 3}, "实例 1 已强制关机（先 sync 再结束），用时 3.0 秒"},
+		{emu.StopResult{Index: 1, Method: "force", Synced: true, Seconds: 3}, "实例 1 已强制关机（先 sync 再结束），用时 3.0 秒"},
+		{emu.StopResult{Index: 1, Method: "force", Seconds: 3}, "实例 1 已强制关机（没能先 sync，最近写的数据可能丢失），用时 3.0 秒"},
 		{emu.StopResult{Index: 1, Method: "weird", Seconds: 1}, "实例 1 已关机（weird），用时 1.0 秒"},
 	}
 	for _, tc := range tests {

@@ -46,7 +46,13 @@ export function viewState(inst) {
 
 // An instance that is being made, or whose creation was not finished, has nothing to set yet.
 export const hasSettings = (inst) => !inst.storage_unavailable && !['creating', 'createfail'].includes(viewState(inst).key);
-export const canForgetStorage = (inst, v = viewState(inst)) => inst.storage_unavailable && !v.kind && !v.held && !inst.busy && !inst.running;
+
+// Only the server can tell whether the original folder is still there to finish deleting.
+export function storageAction(inst, v = viewState(inst)) {
+  const off = !!(v.kind || v.held || inst.busy || inst.running || inst.creation === 'creating' || ['starting', 'stopping', 'online', 'creating'].includes(v.key));
+  if (inst.storage_removing) return { act: 'resume-delete', text: T.storage.resume, icon: 'trash', off, why: T.storage.retry };
+  return { act: 'forget-storage', text: T.storage.forget, icon: 'minus', off, why: inst.storage_root_moved ? T.storage.original : T.storage.check };
+}
 
 // Jobs that have the instance to themselves: it cannot be started or shut down meanwhile. The ones that can be
 // canceled half way give it back.
@@ -163,11 +169,10 @@ export function look(inst, v, { gate = null, shot = '', now = Date.now() } = {})
   };
 
   if (inst.storage_unavailable) {
-    const why = inst.storage_root_moved ? T.storage.original : T.storage.check;
-    return { st: 'warn', word: inst.storage_root_moved ? T.storage.moved : T.storage.off, sub: why, sun: 'alert',
-      note: { text: why, more: '' }, screenWhy: why,
-      power: { act: 'forget-storage', text: T.storage.forget, icon: 'minus', off: !canForgetStorage(inst, v), why },
-      show: { ...noView, why } };
+    const power = storageAction(inst, v);
+    const word = inst.storage_removing ? T.storage.unfinished : inst.storage_root_moved ? T.storage.moved : T.storage.off;
+    return { st: 'warn', word, sub: power.why, sun: 'alert', note: { text: inst.storage_removing ? word : power.why, more: '' },
+      screenWhy: power.why, power, show: { ...noView, why: power.why } };
   }
   if (v.held) {
     return { st: 'stop', word: T.st.grace, sun: 'power', progress: { ...progressOf(''), text: T.st.grace, roam: false, drain: true, fills: [1], grows: [1] },

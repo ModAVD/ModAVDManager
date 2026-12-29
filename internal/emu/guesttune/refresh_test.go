@@ -56,7 +56,7 @@ func TestSyncRefresh(t *testing.T) {
 				steps = steps[1:]
 				return adb.Result{Out: result}
 			}}
-			if ok := service.syncRefresh(t.Context(), 3, tc.hz); ok != tc.want || len(steps) != 0 {
+			if ok := service.syncRefresh(t.Context(), 3, tc.hz, false); ok != tc.want || len(steps) != 0 {
 				t.Errorf("SyncRefresh = %v, want %v; %d missing steps", ok, tc.want, len(steps))
 			}
 		})
@@ -71,6 +71,9 @@ func TestResumeRefreshUsesRunningMode(t *testing.T) {
 		calls++
 		switch cmd {
 		case "settings --user 0 get " + refreshBackup:
+			if in.Engine.Runtime().Process == engine.LinuxNextProcess {
+				return adb.Result{Out: "null:null,144.0:144.0"}
+			}
 			return adb.Result{Out: "null:null"}
 		case readRefresh:
 			return adb.Result{Out: "144.0\n144.0"}
@@ -111,10 +114,19 @@ func TestRestoreRenderMode(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if in.Engine.Runtime().Process == engine.LinuxNextProcess && tc.running == "144" {
+				tc.commands = append([]string{readRefreshBackup, readRefresh}, tc.commands...)
+			}
 			var got []string
 			svc := Service{Shell: func(ctx context.Context, i int, cmd string, timeout time.Duration) adb.Result {
 				got = append(got, cmd)
-				if len(got) == 1 {
+				switch cmd {
+				case readRefreshBackup:
+					return adb.Result{Out: "null:null,144.0:144.0"}
+				case readRefresh:
+					return adb.Result{Out: "144.0\n144.0"}
+				}
+				if cmd == getMatchContentRate && !slices.Contains(got, disableMatchContentRate) {
 					return adb.Result{Out: "Match content frame rate type: 1"}
 				}
 				return adb.Result{Out: matchContentRateNever}

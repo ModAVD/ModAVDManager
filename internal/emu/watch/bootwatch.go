@@ -53,8 +53,13 @@ func (s *Service) GuestBoot(ctx context.Context, i int, reregister bool) (booted
 		return s.GuestBootRead(i, reregister)
 	}
 	serial := s.Root.Ports().Serial(i)
-	res := s.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: GuestBootTimeout, Reregister: reregister}, "shell",
-		GuestBootScript)
+	var res adb.Result
+	if reregister {
+		res = s.ADB.Shell(ctx, serial, GuestBootScript, GuestBootTimeout)
+	} else {
+		// Passive probes must not re-register a missing device.
+		res = s.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: GuestBootTimeout}, "shell", GuestBootScript)
+	}
 	booted, bootID = ParseGuestBoot(res.Out)
 	return booted, bootID, res.Code != 0 && adb.DeviceMissing(serial, res.Out)
 }
@@ -196,11 +201,7 @@ func RunBootWatch(args []string, w io.Writer, newSvc func(*root.Root, *logx.Logg
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
-		for !q.Wait(time.Second) {
-			if ctx.Err() != nil {
-				return
-			}
-		}
+		host.WaitProcessExit(ctx, q, time.Second)
 		cancel()
 	}()
 	if overlayOnly {

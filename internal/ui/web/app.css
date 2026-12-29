@@ -779,6 +779,9 @@ html.kbd .deck-app:focus-visible { outline: 2px solid var(--coral); outline-offs
 :is(.line, .tip):not([hidden]) ~ .line { border-top: 1px solid var(--line); }
 .line-name { flex: 1; min-width: 0; font-size: 13.5px; line-height: 20px; }
 .line-name small { display: block; margin-top: 1px; color: var(--ink-3); font-size: 12px; line-height: 1.45; }
+/* the name above a field that takes the whole width */
+.line.is-stacked { display: block; padding: 10px 0; }
+.is-stacked > .line-name { display: block; margin-bottom: 6px; }
 .line.is-even > :is(.radios, .choice) { flex: none; width: 188px; }
 .line.is-even .radios button { padding: 0 2px; }
 .line:not(.is-even) > .radios button { flex: 1 0 auto; padding: 0 12px; }

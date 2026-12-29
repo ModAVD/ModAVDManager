@@ -1,6 +1,7 @@
 package ksu
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,6 +20,11 @@ const (
 	digitalisLibrary = "system/lib64/libberberis_arm64.so"
 	digitalisRunner  = "system/bin/berberis_program_runner_binfmt_misc_arm64"
 )
+
+// The Linux SDK is installed separately. When no package entry exists, the
+// SHA256SUMS from ModAVD/ModAVDDigitalis v1.2.5 is an independent trust anchor.
+// A broken or mismatching package entry never falls through to this digest.
+const linuxDigitalis125 = "b083b46670c7671253fb2b1b54881977a534f69ab054910e2eb5e8171e91c8bf"
 
 func digitalisProperties(version string) string {
 	return "id=" + NextModuleID + digitalisSuffix + "\nname=ModAVD Digitalis ARM64\n" +
@@ -95,14 +101,33 @@ func (s Service) warnCustomDigitalis(index int, bundle *digitalisBundle) {
 	}
 }
 
-func loadDigitalis(r *root.Root, dir string) (digitalisBundle, error) {
+func digitalisRelease(r *root.Root, dir, digest string, allowStandalone bool) string {
+	// Bind trust to the exact location selected for this boot. Never use
+	// the standalone digest to bypass a missing or broken bundle entry.
+	bundled := dir == filepath.Join(r.Dir, root.LinuxGuestDir, "digitalis")
+	sumsPath := "sdk/emulator/engine-next/digitalis/SHA256SUMS"
+	if bundled {
+		sumsPath = root.LinuxGuestDir + "/digitalis/SHA256SUMS"
+	}
+	c, err := r.PackagedComponent("digitalis")
+	if err == nil && c.Files[sumsPath].SHA256 == digest {
+		return c.Version
+	}
+	if allowStandalone && !bundled && digest == linuxDigitalis125 &&
+		(errors.Is(err, os.ErrNotExist) || errors.Is(err, root.ErrComponentAbsent)) {
+		return "1.2.5"
+	}
+	return "custom"
+}
+
+func loadDigitalis(r *root.Root, dir string, allowStandalone bool) (digitalisBundle, error) {
 	var bundle digitalisBundle
-	root, err := os.OpenRoot(dir)
+	files, err := os.OpenRoot(dir)
 	if err != nil {
 		return bundle, err
 	}
-	defer root.Close()
-	manifest, err := readDigitalisFile(root, "SHA256SUMS", 16<<10)
+	defer files.Close()
+	manifest, err := readDigitalisFile(files, "SHA256SUMS", 16<<10)
 	if err != nil {
 		return bundle, err
 	}
@@ -110,19 +135,13 @@ func loadDigitalis(r *root.Root, dir string) (digitalisBundle, error) {
 	if !validDigitalisManifest(list) {
 		return bundle, fmt.Errorf("invalid Digitalis manifest")
 	}
-	// The updater verifies package files. Use the package manifest instead of
-	// a compiled-in hash for automatic selection. Only explicit opt-in permits custom builds.
 	bundle.Digest = guestpatch.SHA256Hex(manifest)
-	bundle.Version = "custom"
-	const sumsPath = "sdk/emulator/engine-next/digitalis/SHA256SUMS"
-	if c, err := r.PackagedComponent("digitalis"); err == nil && c.Files[sumsPath].SHA256 == bundle.Digest {
-		bundle.Version = c.Version
-	}
+	bundle.Version = digitalisRelease(r, dir, bundle.Digest, allowStandalone)
 	bundle.files = append(bundle.files, ModuleFile{"payload/SHA256SUMS", manifest})
 	remaining := int64(32 << 20)
 	for line := range strings.Lines(list) {
 		hash, name, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "  ")
-		data, err := readDigitalisFile(root, name, remaining)
+		data, err := readDigitalisFile(files, name, remaining)
 		if err != nil {
 			return bundle, err
 		}
@@ -144,11 +163,31 @@ func loadDigitalis(r *root.Root, dir string) (digitalisBundle, error) {
 	return bundle, nil
 }
 
-// CheckDigitalis keeps the verified bytes for this Linux boot.
+// CheckDigitalis keeps the verified bytes for this Linux boot. Explicit
+// selection still allows a locally built component after per-file checks.
 func (m *StockModules) CheckDigitalis(r *root.Root) (string, error) {
-	bundle, err := loadDigitalis(r, PlayDigitalisDir(r.EngineEmulatorDir()))
+	m.bundle = nil
+	dir := PlayDigitalisDir(r.NextGuestDir())
+	if !m.autoDigitalis {
+		// An explicit choice keeps a manually installed build usable.
+		local := PlayDigitalisDir(r.EngineEmulatorDir())
+		if _, err := os.Lstat(local); !errors.Is(err, os.ErrNotExist) {
+			dir = local
+		}
+	}
+	info, err := os.Lstat(dir)
 	if err != nil {
 		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("the Digitalis component is not a directory")
+	}
+	bundle, err := loadDigitalis(r, dir, true)
+	if err != nil {
+		return "", err
+	}
+	if m.autoDigitalis && bundle.Version == "custom" {
+		return "", errors.New("Digitalis 未匹配整包清单或受信任的 Linux 版本")
 	}
 	m.bundle = &bundle
 	return bundle.Digest, nil

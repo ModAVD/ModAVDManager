@@ -3,16 +3,55 @@
 package precheck
 
 import (
+	"context"
 	"errors"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/root"
 )
+
+func TestLaunchGraphics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started, finished := false, false
+		wait, stop := launchGraphics(t.Context(), engine.Next, nil, func(ctx context.Context, useCache bool) CheckItem {
+			started = useCache
+			<-ctx.Done()
+			finished = true
+			return CheckItem{ID: "vulkan"}
+		})
+		synctest.Wait()
+		if !started {
+			t.Fatal("probe did not start independently with caching enabled")
+		}
+		stop()
+		if !finished || wait().ID != "vulkan" {
+			t.Fatal("early return did not cancel and join the probe")
+		}
+	})
+	for _, tc := range []struct {
+		engine engine.Kind
+		items  []CheckItem
+	}{
+		{engine.Classic, nil},
+		{engine.Next, []CheckItem{{ID: "path", Blocking: true, OK: checkOK(false)}}},
+	} {
+		called := make(chan struct{}, 1)
+		_, stop := launchGraphics(t.Context(), tc.engine, tc.items, func(context.Context, bool) CheckItem {
+			called <- struct{}{}
+			return CheckItem{}
+		})
+		stop()
+		if len(called) != 0 {
+			t.Fatal("unexpected early graphics probe")
+		}
+	}
+}
 
 // TestPortsItem: no item for a root on the default plan; a plan of its own shows its range; what CheckPorts refuses
 // blocks, with its message and advice.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"modavd/internal/adb"
@@ -31,7 +32,8 @@ import (
 // orientation policy, finish a pending language/time zone and catch up the
 // preinstalled-app manifest (nextDebloatCatchUp). The caller handles
 // launch prefetch and automatic trim after this setup succeeds.
-func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string, prog *progressor, rooted bool, settings instsettings.Settings) (afterBootResult, error) {
+func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bootSetup, orientation, logPath string,
+	prog *progressor, rooted bool, settings instsettings.Settings, startCapture func()) (afterBootResult, error) {
 	var r afterBootResult
 	trace := bootTiming(ctx)
 	i := inst.Index
@@ -157,24 +159,37 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 		if inst.Engine.Runtime().Process == engine.WindowsNextProcess {
 			// Only a fresh launch past the restart decision can use the network
 			// setup to space out two reads. No packages change until after Bluetooth.
-			if mode == setupLaunched && !m.initialized(i) {
+			initialized := mode == setupLaunched && m.initialized(i)
+			if mode == setupLaunched && !initialized {
 				var cancel context.CancelFunc
 				disable, cancel = beginPackages()
 				defer cancel()
 				sampled = time.Now()
 				creating = m.creationAttempt().IsCreating(i)
 			}
-			if settings.NextWiFi != "off" {
+			wifi := func() {
 				trace.Run("wifi", func() { m.guestTune().SetupNextWiFi(ctx, i) })
 			}
-			// Mobile data remains available as a fallback even with Wi-Fi enabled.
-			if mode == setupLaunched || mode == setupNextRebooted {
-				alerts := func() { m.guestTune().SetupNextDataAlerts(ctx, i) }
-				// Only a create's first setup can run Bluetooth here.
+			alerts := func() { m.guestTune().SetupNextDataAlerts(ctx, i) }
+			if initialized && settings.NextWiFi != "off" {
+				// Wi-Fi and mobile data policy are independent of launcher and
+				// keyboard checks. Join before captive portal setup and readiness.
+				var network sync.WaitGroup
+				network.Go(func() {
+					wifi()
+					if ctx.Err() == nil {
+						trace.Run("data-alerts", alerts)
+					}
+				})
+				defer network.Wait()
+			} else {
+				if settings.NextWiFi != "off" {
+					wifi()
+				}
 				if creating {
 					firstBootProgress()
 					bluetooth = emuboot.DisableBluetoothWithDataAlerts(trace, disableBluetooth, alerts)
-				} else {
+				} else if mode == setupLaunched || mode == setupNextRebooted {
 					trace.Run("data-alerts", alerts)
 				}
 			}
@@ -204,6 +219,12 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 	}
 	if m.initialized(i) {
 		m.afterBootNextChecks(ctx, inst, mode, orientation, rooted)
+		// Buffer setup holds the instance config lock. Finish orientation
+		// and the other config writes before starting it alongside host IME.
+		if rooted && inst.NextPlay() && mode == setupLaunched && running &&
+			inst.Engine.Runtime().Process == engine.WindowsNextProcess && !m.creationAttempt().IsCreating(i) {
+			startCapture()
+		}
 		return m.afterBootNextHostIme(ctx, i, prog, r, needConsoleFallback)
 	}
 	if bluetooth == nil {

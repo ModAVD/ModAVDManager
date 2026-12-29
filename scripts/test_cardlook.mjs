@@ -28,10 +28,25 @@ test('a missing instance folder shows recovery advice and no boot action', () =>
   const moved = see({ ...x, storage_root_moved: true });
   assert.deepEqual([moved.word, moved.sub, ...does(moved)], ['安装位置已更改', '请从原安装位置打开 ModAVD', 'forget-storage', '', '']);
   assert.equal(see({ ...x, busy: 'clone' }).power.off, true);
+  assert.equal(see({ ...x, creation: 'creating' }).power.off, true);
   assert.equal(hasSettings(x), false);
   S.list = { root: 'X:\\ModAVD' };
   const low = inst({ path: 'D:\\Games\\mas_3.avd', data_space: { state: 'host_low', host_free_bytes: 6 * 2 ** 30 } });
   assert.match(spaceNote(low).title, /D 盘/);
+});
+
+test('only an unfinished deletion offers to finish removing the folder, and only when idle', () => {
+  const x = inst({ storage_unavailable: true, storage_removing: true });
+  const s = see(x);
+  assert.deepEqual([s.st, s.word, s.note.text, s.power.text, ...does(s)],
+    ['warn', '删除未完成', '删除未完成', '继续删除', 'resume-delete', '', '']);
+  assert.match(s.sub, /关闭占用实例文件夹的程序/);
+  assert.equal(hasSettings(x), false);
+  for (const more of [{ busy: 'clone' }, { running: true }, { status: 'starting' }, { status: 'creating' }, { creation: 'creating' }]) {
+    assert.deepEqual(does(see({ ...x, ...more })), ['', '', '']);
+  }
+  job('stop', { progress: { step: 'grace' } });
+  assert.equal(see(x).power.off, true);
 });
 
 test('off, starting, running, shutting down', () => {

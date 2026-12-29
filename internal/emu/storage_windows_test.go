@@ -393,6 +393,63 @@ func TestExternalStorageCancelClone(t *testing.T) {
 	}
 }
 
+func storageCard(t *testing.T, m *Manager, i int) InstanceInfo {
+	t.Helper()
+	list, err := m.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range list.Instances {
+		if in.Index == i {
+			return in
+		}
+	}
+	t.Fatalf("missing card %d", i)
+	return InstanceInfo{}
+}
+
+func TestOfflineInterruptedExternalClone(t *testing.T) {
+	m, src, i, dir := forgetFixture(t)
+	// Only the registration has been committed when the destination goes offline.
+	if err := os.Remove(avd.IniPath(m.Root, i)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Root.RemoveInstanceMeta(i); err != nil {
+		t.Fatal(err)
+	}
+	offline := dir + ".offline"
+	if err := os.Rename(dir, offline); err != nil {
+		t.Fatal(err)
+	}
+	if in := storageCard(t, m, i); !in.StorageUnavailable || in.StorageRemoving || in.Path != "" {
+		t.Fatalf("wrong recovery card: %+v", in)
+	}
+	if _, err := m.ResumeStorageRemoval(t.Context(), i); err == nil {
+		t.Fatal("resumed deletion of an offline copy")
+	}
+	lock, ok, err := host.TryLock(m.lockPath(i, "create"))
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	busy := storageCard(t, m, i)
+	lock.Unlock()
+	if busy.Status != StatusCreating || busy.Creation != creationCreating {
+		t.Fatalf("copy still has create lock: %+v", busy)
+	}
+	if err := m.ForgetStorage(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(offline, root.StorageOwner)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.instance(src); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(m.Root.StorageRecord(i)); !os.IsNotExist(err) {
+		t.Fatalf("registration still present: %v", err)
+	}
+}
+
 // A terminal holding the directory itself used to strand a slot after its
 // ownership marker was removed. A retry must finish only that exact delete.
 func TestExternalStorageDeleteRetry(t *testing.T) {
@@ -426,8 +483,24 @@ func TestExternalStorageDeleteRetry(t *testing.T) {
 	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
 		t.Fatalf("expected failure on final directory removal: %v %v", files, err)
 	}
+	if !strings.Contains(err.Error(), "无法删除实例的数据文件夹") {
+		t.Errorf("missing deletion context: %v", err)
+	}
+	if _, err := m.Root.ResolveInstanceDir(i); errs.DetailsOf(err)[errs.Reason] != "storage_removing" {
+		t.Errorf("missing recovery state: %v", err)
+	}
 	if _, err := m.instance(i); err == nil {
 		t.Fatal("opened a finalizing directory")
+	}
+	if in := storageCard(t, m, i); !in.StorageUnavailable || !in.StorageRemoving || in.Path != "" {
+		t.Fatalf("expected pending deletion: %+v", in)
+	}
+	if err := m.ForgetStorage(t.Context(), i); err == nil {
+		t.Fatal("forgot a directory that can be deleted")
+	}
+	resume, err := m.Root.PrepareStorageResume(i)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if next, err := m.nextArchiveIndex(); err != nil || next == i {
 		t.Fatalf("archive slot %d after failed delete: %v", next, err)
@@ -455,7 +528,7 @@ func TestExternalStorageDeleteRetry(t *testing.T) {
 	if err := os.Rename(dir+".away", dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Delete(t.Context(), i); err != nil {
+	if _, err := m.ResumeStorageRemoval(t.Context(), i); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{dir, avd.IniPath(m.Root, i), m.Root.StorageRecord(i)} {
@@ -465,5 +538,24 @@ func TestExternalStorageDeleteRetry(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(stage, "userdata.img")); err != nil {
 		t.Fatal("removed unrelated import files", err)
+	}
+	// A stale dialog must never turn into an ordinary delete of a reused slot.
+	for _, location := range []string{parent, ""} {
+		copy, err := m.Clone(t.Context(), src, CloneRequest{StorageDir: location})
+		if err != nil || copy.Instance.Index != i {
+			t.Fatalf("slot reuse: %v, %v", copy, err)
+		}
+		if _, err := m.ResumeStorageRemoval(t.Context(), i); errs.CodeOf(err) != errs.NotReady {
+			t.Fatalf("resumed against new instance: %v", err)
+		}
+		if err := avd.Delete(m.Root, i, resume); err == nil {
+			t.Fatal("stale confirmation deleted a different instance")
+		}
+		if _, err := m.instance(i); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Delete(t.Context(), i); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

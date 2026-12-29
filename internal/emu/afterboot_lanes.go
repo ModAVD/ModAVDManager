@@ -13,7 +13,7 @@ import (
 // several, so they run in parallel lanes, like the classic engine's (afterBoot). A lane holds the order its steps need;
 // steps of different lanes have no order between them. All of them have returned when this does.
 func (m *Manager) afterBootNextLanes(ctx context.Context, inst *avd.Instance, settings instsettings.Settings, mode bootSetup,
-	logPath, prefetchPackage string, rooted bool, r *afterBootResult) error {
+	logPath, prefetchPackage string, rooted bool, r *afterBootResult, capture func() string) error {
 	i, trace := inst.Index, bootTiming(ctx)
 	play, firstBoot := inst.NextPlay(), r.FirstBoot
 	windows := inst.Engine.Runtime().Process == engine.WindowsNextProcess
@@ -76,19 +76,7 @@ func (m *Manager) afterBootNextLanes(ctx context.Context, inst *avd.Instance, se
 			trace.Run("auto-trim", func() { m.autoTrim(ctx, i, mode) })
 		}
 	}
-	// Diagnostic policy is live and host-owned; ordinary host logcat
-	// capture runs on every boot without requiring diagnostics or root.
-	diagnostic := func() {
-		if rooted && play {
-			span := trace.Begin("diagnostic-guest")
-			_, err := m.applyDiagnosticGuest(ctx, i)
-			span.Finish(err)
-			if err != nil {
-				m.Log.Warnf("实例 %d 设置日志缓冲区失败: %v", i, err)
-			}
-		}
-	}
-	logs := func() { trace.Run("logcat", func() { r.LogcatFile = m.ensureLogcat(ctx, i) }) }
+	logs := func() { r.LogcatFile = capture() }
 
 	// The download disk's first round judges free space on the file system that the data space check grew, and the
 	// resource watch comes after the disk, as on classic (12, 12a). The buffer size is set before logcat reads.
@@ -96,7 +84,7 @@ func (m *Manager) afterBootNextLanes(ctx context.Context, inst *avd.Instance, se
 		{refresh, captivePortal, clock},
 		{dataSpace, dlDisk, resWatch},
 		{prefetch, trim},
-		{diagnostic, logs},
+		{logs},
 	}
 	if _, err := emuboot.RunLanes(lanes, 0, 0, emuboot.LaneEffects{
 		Check:         func() error { return ctxErr(ctx) },
@@ -107,4 +95,25 @@ func (m *Manager) afterBootNextLanes(ctx context.Context, inst *avd.Instance, se
 		return err
 	}
 	return ctxErr(ctx)
+}
+
+// Configure the guest buffer before opening the host stream. Ordinary
+// logcat capture also runs on boots without diagnostics or root.
+func (m *Manager) nextBootLogcat(ctx context.Context, i int, configureBuffer bool) string {
+	trace := bootTiming(ctx)
+	capture := func() string { return m.ensureLogcat(ctx, i) }
+	if configureBuffer && ctx.Err() == nil {
+		span := trace.Begin("diagnostic-guest")
+		var err error
+		capture, err = m.diagService().PrepareBootLogcat(ctx, i)
+		span.Finish(err)
+		if err != nil {
+			m.Log.Warnf("实例 %d 设置日志缓冲区失败: %v", i, err)
+		}
+	}
+	var path string
+	if ctx.Err() == nil {
+		trace.Run("logcat", func() { path = capture() })
+	}
+	return path
 }
