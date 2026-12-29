@@ -113,7 +113,9 @@ The macOS version is in development. See the [macOS guide](macos.md) for prepari
 
 ## Linux
 
-When a Linux x64 full package includes FlutterUI, `modavd-gui` opens it, and falls back to the manager's own window or the browser if it cannot start. The standalone manager has separate GTK desktop and browser-only builds. See the [Linux x64 guide](linux.md) for dependencies, build commands, launch options and headless usage.
+Linux and macOS ship only the back end (CLI, HTTP API, MCP) and the manager page, which opens in the browser. Desktop front ends come from the community: [FlutterUI](https://github.com/ModAVD/ModAVD-FlutterUI) for Linux and [ModAVD-Mac-UI](https://github.com/ModAVD/ModAVD-Mac-UI) for macOS.
+
+When a Linux x64 full package includes FlutterUI, running the package's `modavd-gui` opens it. Without FlutterUI, when it cannot start, or with a manager that you downloaded separately, the manager page opens in the default browser. While FlutterUI is open, running the command again does not open a second one. See the [Linux x64 guide](linux.md) for build commands, launch options and headless usage.
 
 ## Local server and launch options
 
@@ -136,7 +138,7 @@ Use `ModAVD.exe` on Windows, `ModAVD` on macOS, or `modavd-gui` on Linux.
 | `--start <index>` | All | Start instance `index` with a window once ready (useful for desktop shortcuts). |
 | `--launch <pkg[/Activity]>` | All | Used with `--start` to open an app once the instance is ready. |
 | `--chrome-window` | macOS (arm64) | Open a separate Chrome app window, falling back to the default browser. |
-| `--browser` | Linux x64 | Skip FlutterUI and the GTK desktop window and open in the default browser. |
+| `--browser` | Linux x64 | Open in the default browser instead of FlutterUI, also when the manager reopens after an update. |
 
 **`--start` behavior**:
 

@@ -34,10 +34,10 @@ def tree(repo, path, commit):
         git(repo, "worktree", "remove", "--force", str(path))
 
 
-def versions(src, cli, guis, version, env):
+def versions(src, cli, gui, version, env):
     want = re.findall(r"^const Protocol = ([0-9]+)$", (src / "internal/buildinfo/buildinfo.go").read_text(), re.M)
     require(len(want) == 1, "invalid source protocol declaration")
-    for args in ([cli, "version", "--json"], *([gui, "__version"] for gui in guis)):
+    for args in ([cli, "version", "--json"], [gui, "__version"]):
         result = json.loads(run(args, cli.parent, env, capture=True, timeout=30).stdout)
         data = result["data"]
         require(result.get("ok") is True and data.get("version") == version and data.get("protocol") == int(want[0]),
@@ -65,7 +65,7 @@ def windows(repo, tmp, commit, version, output):
             with zipfile.ZipFile(archive) as z:
                 z.extractall(unpack)
             exes = (unpack / "tools/modavd.exe", unpack / "ModAVD.exe")
-            versions(src, exes[0], exes[1:], version, env)
+            versions(src, *exes, version, env)
             for exe in exes:
                 venv = dict(env, MANAGER_EXE=str(exe))
                 info = run(["pwsh", "-NoProfile", "-Command",
@@ -112,9 +112,7 @@ def elf_amd64(path):
     return ident[:6] == b"\x7fELF\x02\x01" and ident[18:20] == b"\x3e\x00"
 
 
-# The GTK build needs WebKitGTK even with --no-window. A full package that brings its own user interface takes the
-# browser build, which starts everywhere, as its modavd-gui.
-LINUX_PROGRAMS = ("modavd", "modavd-gui", "modavd-gui-browser")
+LINUX_PROGRAMS = ("modavd", "modavd-gui")
 
 
 def linux(repo, tmp, commit, version, output):
@@ -123,10 +121,8 @@ def linux(repo, tmp, commit, version, output):
         prepare(src, version)
         out = src / "out/linux-x64"
         env = dict(os.environ, OUT_DIR=str(out), GOTOOLCHAIN="local", GOFLAGS="", GOWORK="off", GOENV="off")
-        run(["pkg-config", "--exists", "gtk+-3.0", "webkit2gtk-4.1"], src, env)
         run(["./build.sh", "all"], src, env)
-        run(["./build.sh", "browser"], src, env)
-        run(["go", "test", "-tags", "gtk3", "./cmd/modavd-gui", "./internal/uiwindow"], src, dict(env, CGO_ENABLED="1"))
+        run(["go", "test", "./cmd/modavd-gui"], src, dict(env, CGO_ENABLED="0"))
         exes = [out / name for name in LINUX_PROGRAMS]
         files = {p.name: p for p in exes}
         files.update({"LICENSE": src / "LICENSE", "NOTICE": src / "NOTICE", "README.txt": src / "scripts/linux-component-readme.txt"})
@@ -152,18 +148,13 @@ def linux(repo, tmp, commit, version, output):
             mode = (unpack / n).stat().st_mode
             require(stat.S_IMODE(mode) == (0o755 if n in LINUX_PROGRAMS else 0o644), f"incorrect mode: {n}")
             require(filehash(unpack / n) == filehash(files[n]), f"unpacked file mismatch: {n}")
-        cli, gui, browser = (unpack / name for name in LINUX_PROGRAMS)
-        require(all(elf_amd64(p) for p in (cli, gui, browser)), "entry point is not ELF64 x86-64")
-        dyn = run(["ldd", gui], src, capture=True).stdout.decode()
-        print(dyn, flush=True)
-        require("not found" not in dyn and "libgtk-3.so" in dyn and "libwebkit2gtk-4.1.so" in dyn,
-                "GTK/WebKitGTK dependencies not resolved")
-        for p in (cli, browser):
+        cli, gui = (unpack / name for name in LINUX_PROGRAMS)
+        for p in (cli, gui):
+            require(elf_amd64(p), "entry point is not ELF64 x86-64")
             require("(NEEDED)" not in run(["readelf", "-d", p], src, capture=True).stdout.decode(), f"{p.name} is not standalone")
-        versions(src, cli, (gui, browser), version, env)
-        # Run the extracted GTK and browser modes under a virtual display; this does not start an instance.
-        run(["dbus-run-session", "--", "xvfb-run", "-a", sys.executable, "-B",
-             src / "scripts/linux_component_smoke.py", gui, tmp / "smoke"], src, env, timeout=120)
+        versions(src, cli, gui, version, env)
+        # Run the extracted programs with and without a display; this does not start an instance.
+        run([sys.executable, "-B", src / "scripts/linux_component_smoke.py", gui, tmp / "smoke"], src, env, timeout=240)
         with output.open("xb") as f, archive.open("rb") as stream:
             shutil.copyfileobj(stream, f)
 
