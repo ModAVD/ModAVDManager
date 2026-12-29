@@ -346,11 +346,11 @@ func (m *Manager) afterBoot(ctx context.Context, inst *avd.Instance, settings in
 		if !m.initialized(i) {
 			prog.needReady()
 			prog.emit("first_boot", fmt.Sprintf("实例 %d 首次开机初始化", i), progressFirstBoot)
-			gpuMode := ""
+			gpuMode, graphics := "", ""
 			if trackGPU {
-				gpuMode = inst.GPUMode(settings)
+				gpuMode, graphics = inst.GPUMode(settings), inst.BootGraphics(settings)
 			}
-			m.firstBootInit(ctx, inst, settings, gpuMode)
+			m.firstBootInit(ctx, inst, settings, gpuMode, graphics)
 			r.FirstBoot = true
 			prog.readyStep(readyStepTune)
 			return

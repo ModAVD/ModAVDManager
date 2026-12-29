@@ -1372,7 +1372,7 @@ func usePictures(t *testing.T, dir string) {
 
 // writeInitMetaFixture seeds the ordinary first-boot record for integration tests.
 func writeInitMetaFixture(r *root.Root, i int, ok bool, launcher, renderer string, software bool, gpuMode string, failures []string) error {
-	return emuboot.RecordInitialization(r, i, ok, launcher, renderer, software, gpuMode, failures)
+	return emuboot.RecordInitialization(r, i, ok, launcher, renderer, software, gpuMode, "", failures)
 }
 
 func jsonTruthy(v *jsonord.Value) bool { return contract.JSONTruthy(v) }

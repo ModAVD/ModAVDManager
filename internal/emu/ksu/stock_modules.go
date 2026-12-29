@@ -54,7 +54,7 @@ func SelectStockModules(in *avd.Instance, settings instsettings.Settings) StockM
 	if !stockKernelSUAllowed(in, settings) {
 		return m
 	}
-	m.OpenGL = in.GraphicsChoice(settings) == engine.GraphicsOpenGL
+	m.OpenGL = in.BootGraphics(settings) == engine.GraphicsOpenGL
 	if stockKernelSUOptIn(in, settings) {
 		_, profile := avd.LookupDeviceProfile(in.DeviceProfile())
 		m.Profile = profile || in.BootDeviceNames(settings).HasValues()

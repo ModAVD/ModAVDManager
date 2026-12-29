@@ -93,6 +93,31 @@ func TestGraphicsBackend(t *testing.T) {
 	}
 }
 
+// TestBootGraphics: a boot without KernelSU leaves a chosen OpenGL out. Vulkan needs none.
+func TestBootGraphics(t *testing.T) {
+	for _, tc := range []struct{ toml, want, vulkan string }{
+		{"", "opengl", "vulkan"},
+		{"[guest]\nnext_kernelsu = \"on\"\n", "opengl", "vulkan"},
+		{"[guest]\nnext_kernelsu = \"off\"\n", "", "vulkan"},
+		{"[guest]\nnext_kernelsu = \"maybe\"\n", "", "vulkan"},
+		{"[broken\n", "", "vulkan"},
+	} {
+		in := &Instance{Engine: engine.Next, Config: NewIni()}
+		in.Config.Set("image.sysdir.1", playImage)
+		in.Config.Set("hw.gpu.mode", "host")
+		s := tomlSettings(t, tc.toml)
+		for _, choice := range [][2]string{{"opengl", tc.want}, {"vulkan", tc.vulkan}, {"", ""}} {
+			in.Config.Set("modavd.graphicsBackend", choice[0])
+			if got := in.bootGraphics(engine.LinuxNextProcess, s); got != choice[1] {
+				t.Errorf("%q with %q: %q, want %q", choice[0], tc.toml, got, choice[1])
+			}
+			if got := in.bootGraphics(engine.WindowsNextProcess, s); got != "" {
+				t.Errorf("windows: %q", got)
+			}
+		}
+	}
+}
+
 func TestDeviceNamesPreferModavdTOML(t *testing.T) {
 	in := &Instance{Config: NewIni()}
 	in.Config.Set("modavd.soc_model", "Old")

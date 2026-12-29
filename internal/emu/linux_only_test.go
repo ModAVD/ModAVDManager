@@ -493,8 +493,12 @@ func TestLinuxNextGraphicsBackend(t *testing.T) {
 	if err := avd.WriteIni(avd.ConfigPath(m.Root, i), in.Config); err != nil {
 		t.Fatal(err)
 	}
-	if got := info(); got.Config.GraphicsBackend != opengl {
-		t.Fatalf("0.61.x: %q", got.Config.GraphicsBackend)
+	// Its renderer was read before the choice was recorded, so it may be the one of Vulkan.
+	if err := writeInitMetaFixture(m.Root, i, true, "pixel", "GLES: x", false, "host", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := info(); got.Config.GraphicsBackend != opengl || !got.RendererStale {
+		t.Fatalf("0.61.x: %q, stale %t", got.Config.GraphicsBackend, got.RendererStale)
 	}
 	res, err := m.Update(t.Context(), i, UpdateRequest{GraphicsBackend: &vulkan})
 	if err != nil || res.Applied["graphics_backend"] != vulkan || res.Instance.Config.GraphicsBackend != vulkan {
