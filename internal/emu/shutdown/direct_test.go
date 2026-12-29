@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"modavd/internal/logx"
@@ -109,5 +110,39 @@ func TestDirectShutdown(t *testing.T) {
 				t.Errorf("%s synced=%v crashed=%v err=%v\n got %s\nwant %s", method, synced, crashed, err, got, c.calls)
 			}
 		})
+	}
+}
+
+// However slow both ways are, the steps before the shutdown take no more than they did with adb alone: Android keeps the
+// 14 s that Budget counts on.
+func TestDirectKeepsAndroidsTime(t *testing.T) {
+	for _, problem := range []string{"", "server down"} {
+		for _, adbShare := range []time.Duration{0, time.Second, 1900 * time.Millisecond, time.Hour} {
+			synctest.Test(t, func(t *testing.T) {
+				alive := true
+				slow := func(share time.Duration) func(time.Duration) (bool, string) {
+					return func(d time.Duration) (bool, string) { time.Sleep(min(share, d)); return false, "slow" }
+				}
+				home := func(d time.Duration) (bool, string) { time.Sleep(d); return true, "" }
+				var window time.Duration
+				ops := Ops{
+					Prepare:  func() (string, string) { time.Sleep(AdbServerStartOnClose); return "", problem },
+					Home:     slow(adbShare),
+					Sync:     slow(time.Hour),
+					Graceful: func(time.Duration) string { t.Error("adb was asked"); return "" },
+					Alive:    func() bool { return alive },
+					Direct: func() *Direct {
+						time.Sleep(2500 * time.Millisecond) // the longest that emu's directStop takes
+						return &Direct{Home: home, Sync: slow(time.Second), Crashed: func() bool { return false }, Close: func() {},
+							Shutdown: func(time.Duration) string { return "" },
+							WaitExit: func(d time.Duration) { window, alive = d, false }}
+					},
+				}
+				method, _, err := DefaultPolicy().Run(t.Context(), logx.New(func(logx.Level, string) {}), 0, false, time.Now(), ops)
+				if method != "graceful" || err != nil || window < 14*time.Second {
+					t.Errorf("problem %q, adb takes %v: %s %v, %v left for Android", problem, adbShare, method, err, window)
+				}
+			})
+		}
 	}
 }

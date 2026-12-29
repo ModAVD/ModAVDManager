@@ -593,6 +593,7 @@ test('a shutdown is worth a word only when it was not a normal one', () => {
   assert.deepEqual(brief(end('stop', 1, { result: { method: 'sync_kill', synced: true } }))[2], '安卓系统未能正常关机，数据已保存');
   assert.match(end('stop', 1, { result: { method: 'sync_kill', synced: false } }).text, /可能丢失/);
   assert.match(end('stop', 1, { result: { method: 'console_kill' } }).text, /可能丢失/);
+  assert.deepEqual(brief(end('stop', 1, { result: { method: 'graceful', synced: true, system_crashed: true } })), ['warn', '「主号」已关机', '安卓系统在关机途中崩溃，最后的更改可能没有保存', ['查看详情']]);
 });
 
 test('other tasks name the instance and what came of it', () => {

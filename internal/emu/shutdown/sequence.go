@@ -84,23 +84,29 @@ type Direct struct {
 	Close   func()
 }
 
+// directMinLeft is the least that must be left of a step's time to try it the second way: both ways share that time, so
+// that Android keeps its part of Budget.
+const directMinLeft = 200 * time.Millisecond
+
 // useDirect puts the direct way in front of adb, which stays behind it. problem is why adb is of no use, or "".
 func (ops *Ops) useDirect(log *logx.Logger, i int, problem string, d *Direct) {
 	adbHome, adbSync, adbGraceful := ops.Home, ops.Sync, ops.Graceful
 	ops.Home = func(timeout time.Duration) (bool, string) {
 		// adb first: its script also looks for the download disk.
+		started := time.Now()
 		if problem == "" {
-			if sent, failure := adbHome(timeout); failure == "" {
-				return sent, ""
+			sent, failure := adbHome(timeout)
+			if failure == "" || timeout-time.Since(started) < directMinLeft {
+				return sent, failure
 			}
 		}
-		return d.Home(timeout)
+		return d.Home(timeout - time.Since(started))
 	}
 	ops.Sync = func(timeout time.Duration) (bool, string) {
 		started := time.Now()
 		ok, output := d.Sync(timeout)
 		left := timeout - time.Since(started)
-		if ok || problem != "" || left < 200*time.Millisecond {
+		if ok || problem != "" || left < directMinLeft {
 			return ok, output
 		}
 		return adbSync(left)
@@ -273,6 +279,13 @@ func ShutdownSign(res adb.Result) string {
 func (p Policy) Run(ctx context.Context, log *logx.Logger, i int, force bool, started time.Time, ops Ops) (string, bool, error) {
 	// Starting the private server and registering the instance count against the budget too: when that fails
 	// there is neither a graceful shutdown nor a sync, only the console.
+	// The direct way is looked for meanwhile, so that it takes no time of its own.
+	found := make(chan *Direct, 1)
+	if ops.Direct != nil {
+		go func() { found <- ops.Direct() }()
+	} else {
+		found <- nil
+	}
 	ops.Trace.Mark("private-adb", "start")
 	_, problem := ops.Prepare()
 	if problem == "" {
@@ -281,16 +294,14 @@ func (p Policy) Run(ctx context.Context, log *logx.Logger, i int, force bool, st
 		ops.Trace.Mark("private-adb", "return state=unavailable")
 	}
 
-	if ops.Direct != nil {
-		if d := ops.Direct(); d != nil {
-			defer d.Close()
-			ops.useDirect(log, i, problem, d)
-			if problem != "" {
-				log.Infof("ModAVD 实例 %d 私有 adb 用不了（%s），不经 adb 关机", i, problem)
-				problem = ""
-				// These need adb.
-				ops.BeforeShutdown, ops.ReleaseDownloadDisk = nil, nil
-			}
+	if d := <-found; d != nil {
+		defer d.Close()
+		ops.useDirect(log, i, problem, d)
+		if problem != "" {
+			log.Infof("ModAVD 实例 %d 私有 adb 用不了（%s），不经 adb 关机", i, problem)
+			problem = ""
+			// These need adb.
+			ops.BeforeShutdown, ops.ReleaseDownloadDisk = nil, nil
 		}
 	}
 
