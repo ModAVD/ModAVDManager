@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"path/filepath"
 	"reflect"
@@ -1657,7 +1658,10 @@ func TestWaitsForManagerAfterCall(t *testing.T) {
 func TestToolsFollowCapabilities(t *testing.T) {
 	const stock = "trim_disk compact_disk get_app_proxy set_app_proxy"
 	args := map[string]string{"create_instance": "data_encryption", "update_instance": "data_partition_gb data_disk_auto app_keepalive"}
-	macArgs := map[string]string{"create_instance": args["create_instance"], "update_instance": args["update_instance"], "stop_instance": "force"}
+	with := func(more map[string]string) map[string]string {
+		maps.Copy(more, args)
+		return more
+	}
 	all := map[string]*toolDef{}
 	for _, tool := range toolDefs(toolCapsOf(root.WindowsPlatform(), nil)) {
 		all[tool.Name] = tool
@@ -1665,21 +1669,25 @@ func TestToolsFollowCapabilities(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		platform root.Platform
+		display  string
 		games    bool
 		gone     string
 		goneArgs map[string]string
 	}{
-		{"windows", root.WindowsPlatform(), false, "", nil},
-		{"linux", root.LinuxPlatform(), true, stock + " set_window_visible", args},
-		{"macos", root.DarwinPlatform(), false, stock + " set_window_visible", macArgs},
-		{"macos with a window", root.DarwinPlatform(), true, stock, macArgs},
+		{"windows", root.WindowsPlatform(), "", false, "", nil},
+		{"linux", root.LinuxPlatform(), ":1", true, stock + " set_window_visible", args},
+		{"linux without a display", root.LinuxPlatform(), "", true, stock + " set_window_visible",
+			with(map[string]string{"start_instance": "window"})},
+		{"macos", root.DarwinPlatform(), "", false, stock + " set_window_visible",
+			with(map[string]string{"start_instance": "window", "stop_instance": "force"})},
+		{"macos with a window", root.DarwinPlatform(), "", true, stock, with(map[string]string{"stop_instance": "force"})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("DISPLAY", ":1")
+			t.Setenv("DISPLAY", tc.display)
 			caps := toolCapsOf(tc.platform, func() bool { return tc.games })
 			var text strings.Builder
 			text.WriteString(instructions(caps))
-			tools := toolDefs(caps)
+			tools := slices.DeleteFunc(toolDefs(caps), func(tool *toolDef) bool { return tool.Unlisted })
 			gone := strings.Fields(tc.gone)
 			if len(tools) != len(all)-len(gone) || len(all) != 16 {
 				t.Errorf("%d tools of %d", len(tools), len(all))
@@ -1712,8 +1720,59 @@ func TestToolsFollowCapabilities(t *testing.T) {
 			if tc.goneArgs["stop_instance"] != "" && strings.Contains(text.String(), "force=true") {
 				t.Error("the texts mention force=true")
 			}
+			if tc.goneArgs["start_instance"] != "" && strings.Contains(text.String(), "window=true") {
+				t.Error("the texts mention window=true")
+			}
 		})
 	}
+}
+
+// TestUnlistedStillReachesTheOperation: on a host that does not list a tool or an argument, a default value changes
+// nothing and a real request gets the operation's own answer.
+func TestUnlistedStillReachesTheOperation(t *testing.T) {
+	h := newHarness(t, nil, func(s *server) {
+		s.caps = toolCapsOf(root.DarwinPlatform(), func() bool { return false })
+	})
+	for _, tool := range h.toolsList(true) {
+		if tool["name"] == "trim_disk" || tool["name"] == "set_window_visible" {
+			t.Errorf("%s is listed", tool["name"])
+		}
+	}
+	for n, c := range []struct {
+		name string
+		args map[string]any
+		want string // backend call
+	}{
+		{"stop_instance", map[string]any{"index": 1, "force": false}, "stop 1"},
+		{"stop_instance", map[string]any{"index": 1, "force": nil}, "stop 1"},
+		{"stop_instance", map[string]any{"index": 1, "force": true}, "stop 1"},
+		{"update_instance", map[string]any{"index": 1, "title": "a", "data_disk_auto": false}, "update 1"},
+		{"update_instance", map[string]any{"index": 1, "data_partition_gb": 128}, "update 1"},
+		{"create_instance", map[string]any{"data_encryption": "encrypted"}, "create"},
+		{"start_instance", map[string]any{"index": 1, "window": false}, "start 1"},
+		{"start_instance", map[string]any{"index": 1, "window": true}, "start 1"},
+		{"trim_disk", map[string]any{"index": 1}, "disk trim 1"},
+		{"set_window_visible", map[string]any{"index": 1, "visible": true}, "window 1 true"},
+	} {
+		text, isErr, _ := toolText(t, h.call(n, c.name, c.args, nil))
+		if calls := h.f.called(); isErr || len(calls) != n+1 || calls[n] != c.want {
+			t.Fatalf("%s %v: %s, calls %q", c.name, c.args, text, calls)
+		}
+	}
+	if s := h.f.stops; s[0].Force || s[1].Force || !s[2].Force {
+		t.Errorf("stop options %+v", s)
+	}
+	if u := h.f.updates; u[0].DataDiskAuto || u[1].DataPartitionGB == nil || *u[1].DataPartitionGB != 128 {
+		t.Errorf("update requests %+v", u)
+	}
+	if s := h.f.starts; s[0].Window || !s[0].Headless || !s[1].Window {
+		t.Errorf("start options %+v", s)
+	}
+	text, isErr, _ := toolText(t, h.call(20, "stop_instance", map[string]any{"index": 1, "froce": true}, nil))
+	if !isErr || !strings.Contains(text, "froce") || !strings.Contains(text, "只接受 cancel_create, index）") {
+		t.Errorf("unknown argument: %s", text)
+	}
+	wantError(t, h.call(21, "no_such_tool", nil, nil), float64(21), stdio.CodeInvalidParams)
 }
 
 func TestKeptTools(t *testing.T) {

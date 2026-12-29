@@ -1,5 +1,5 @@
 // Package mcp is the Model Context Protocol server of modavd (`modavd mcp`): JSON-RPC 2.0 over stdio, one tool per
-// basic operation of emu.Manager that the host supports.
+// basic operation of emu.Manager; tools/list has those that the host supports.
 //
 // Hand-rolled on the standard library: stdio + tools is about ten methods, and the official Go SDK would pull HTTP /
 // OAuth modules into the build. Both protocol eras are served by the same process. A request whose

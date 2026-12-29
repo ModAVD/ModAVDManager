@@ -126,9 +126,10 @@ func newTool(name, title, desc string, ann *annotations, out reflect.Type, props
 }
 
 // toolCaps is what the tools can do on one host, from the same declarations as the API's engine_caps. A tool or an
-// argument that would always be refused is not offered.
+// argument that would always be refused is not listed.
 type toolCaps struct {
 	next       emu.EngineCaps
+	window     bool // a start can open the instance's window
 	showWindow bool // the window of a running instance can be shown and hidden
 	plainData  bool // a new instance can have an unencrypted /data
 }
@@ -137,7 +138,8 @@ type toolCaps struct {
 func toolCapsOf(p root.Platform, gameSessions func() bool) toolCaps {
 	next, _ := engine.ForPlatform(p, engine.Next)
 	c := toolCaps{next: emu.EngineCapsOn(p, engine.Next), plainData: avd.DataEncryptionConfigurable(p, engine.Next)}
-	c.showWindow = c.next.WindowShow && emu.WindowHideSupported(p) && (!next.UsesDisplaySession() || gameSessions())
+	c.window = c.next.WindowShow && (!next.UsesDisplaySession() || gameSessions())
+	c.showWindow = c.window && emu.WindowHideSupported(p)
 	return c
 }
 
@@ -145,8 +147,9 @@ func hostToolCaps() toolCaps {
 	return toolCapsOf(root.CurrentPlatform(), emu.GameSessionsSupported)
 }
 
-// toolDefs is the tool list of a host, in the order tools/list returns it. The root is never an argument: it is fixed
-// by the server's --root, so the model cannot point a tool at another root (the production one).
+// toolDefs is the tools in the order tools/list returns them, with those that the host does not offer marked Unlisted.
+// The root is never an argument: it is fixed by the server's --root, so the model cannot point a tool at another root
+// (the production one).
 func toolDefs(caps toolCaps) []*toolDef {
 	createEngine := "classic (the default on this host)."
 	createSetup := "the host IME, the first-boot setup, then a normal shutdown."
@@ -184,6 +187,11 @@ func toolDefs(caps toolCaps) []*toolDef {
 	if caps.next.ForceStop {
 		stopForce = "; force=true skips the Android shutdown but still syncs first"
 		stopEvenForce, stopUnlessForce = ", even with force=true", " unless force=true"
+	}
+	startMode, startSwitch := "headless", ""
+	if caps.window {
+		startMode = "headless unless window=true"
+		startSwitch = "; window naming the other way fails with busy (no switch while it runs: stop it first)"
 	}
 	tools := []*toolDef{
 		newTool("list_instances", "List instances",
@@ -438,11 +446,10 @@ func toolDefs(caps toolCaps) []*toolDef {
 		}(),
 
 		newTool("start_instance", "Start instance",
-			fmt.Sprintf("Boot an instance (headless unless window=true) and wait until Android has booted and the "+
+			fmt.Sprintf("Boot an instance ("+startMode+") and wait until Android has booted and the "+
 				"per-boot setup is done; usually 25-80 s, at most timeout_s (default %d) for Android to boot. A "+
-				"running instance is adopted as it runs; window naming the other way fails with busy (no switch "+
-				"while it runs: stop it first). Sends progress notifications with a progressToken. Cancelling or "+
-				"reaching timeout_s only stops waiting: the emulator keeps booting, and calling start_instance "+
+				"running instance is adopted as it runs"+startSwitch+". Sends progress notifications with a "+
+				"progressToken. Cancelling or reaching timeout_s only stops waiting: the emulator keeps booting, and calling start_instance "+
 				"again before the deadline in the error's advice (launch + max(timeout_s, %d s) + %d min) finishes "+
 				"that boot's setup, one-time steps included (first-boot setup, guest library fixes: Vulkan driver, "+
 				"ARM translation layer). Mounting them restarts zygote (every app ends), so they are mounted only "+
@@ -725,7 +732,7 @@ func toolDefs(caps toolCaps) []*toolDef {
 				return b.SetAppProxy(ctx, i, c)
 			})),
 	}
-	drop := map[string]bool{
+	unlisted := map[string]bool{
 		"set_window_visible": !caps.showWindow,
 		"disk_info":          !caps.next.Disk.Info,
 		"trim_disk":          !caps.next.Disk.Trim,
@@ -733,18 +740,18 @@ func toolDefs(caps toolCaps) []*toolDef {
 		"get_app_proxy":      !caps.next.AppProxy,
 		"set_app_proxy":      !caps.next.AppProxy,
 	}
-	dropArgs := map[string]map[string]bool{
+	unlistedArgs := map[string]map[string]bool{
 		"create_instance": {"data_encryption": !caps.plainData},
 		"update_instance": {"data_partition_gb": !caps.next.Disk.Grow, "data_disk_auto": !caps.next.Disk.Grow,
 			"app_keepalive": !caps.next.AppKeepalive},
-		"stop_instance": {"force": !caps.next.ForceStop},
+		"start_instance": {"window": !caps.window},
+		"stop_instance":  {"force": !caps.next.ForceStop},
 	}
-	tools = slices.DeleteFunc(tools, func(t *toolDef) bool { return drop[t.Name] })
 	for _, t := range tools {
-		properties := t.InputSchema["properties"].(map[string]any)
-		for name, gone := range dropArgs[t.Name] {
+		t.Unlisted = unlisted[t.Name]
+		for name, gone := range unlistedArgs[t.Name] {
 			if gone {
-				delete(properties, name)
+				t.HideInput(name)
 			}
 		}
 	}
