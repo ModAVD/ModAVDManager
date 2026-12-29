@@ -97,6 +97,25 @@ func TestProcessCandidates(t *testing.T) {
 	}
 }
 
+// A scan can run inside a virtual clock and the next caller outside it.
+func TestProcessWorkspaceClockChange(t *testing.T) {
+	var w processWorkspace
+	keep := func() {
+		w.Lock()
+		defer w.Unlock()
+		w.retain(make(processBuffer, 1))
+	}
+	synctest.Test(t, func(t *testing.T) { keep() })
+	previous := w.generation
+	keep()
+	w.expire(previous)
+	w.Lock()
+	defer w.Unlock()
+	if w.generation == previous || w.buf == nil {
+		t.Fatal("old cleanup interfered with new burst")
+	}
+}
+
 func TestProcessWorkspace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var w processWorkspace
@@ -124,7 +143,7 @@ func TestProcessWorkspace(t *testing.T) {
 		synctest.Wait()
 		w.Lock()
 		defer w.Unlock()
-		if w.buf != nil || w.idle != nil {
+		if w.buf != nil {
 			t.Fatal("idle workspace retained")
 		}
 	})

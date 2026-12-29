@@ -181,8 +181,9 @@ func ListProcesses() ([]Process, error) {
 // and run arbitrary predicates and handle queries outside it.
 type processWorkspace struct {
 	sync.Mutex
-	buf  processBuffer
-	idle *time.Timer
+	buf        processBuffer
+	until      time.Time
+	generation uint64
 }
 
 var pollingWorkspace processWorkspace
@@ -201,25 +202,33 @@ func (w *processWorkspace) candidates() ([]Process, error) {
 	return out, err
 }
 
-// Called with w locked. A timer that was already firing must not drop
-// storage that a newer scan just returned.
+// One cleanup chain per burst. A delayed callback must not release the
+// workspace or start a second chain after a new burst has begun.
 func (w *processWorkspace) retain(buf processBuffer) {
 	if len(buf)*8 > 2<<20 {
 		return
 	}
-	w.buf = buf
-	if w.idle != nil {
-		w.idle.Stop()
+	const idle = 15 * time.Second
+	now := time.Now()
+	if w.buf == nil || !now.Before(w.until) {
+		w.generation++
+		gen := w.generation
+		time.AfterFunc(idle, func() { w.expire(gen) })
 	}
-	var timer *time.Timer
-	timer = time.AfterFunc(15*time.Second, func() {
-		w.Lock()
-		defer w.Unlock()
-		if w.idle == timer {
-			w.buf, w.idle = nil, nil
-		}
-	})
-	w.idle = timer
+	w.buf, w.until = buf, now.Add(idle)
+}
+
+func (w *processWorkspace) expire(gen uint64) {
+	w.Lock()
+	defer w.Unlock()
+	if gen != w.generation {
+		return
+	}
+	if left := time.Until(w.until); left > 0 {
+		time.AfterFunc(left, func() { w.expire(gen) })
+		return
+	}
+	w.buf = nil
 }
 
 // ListProcessesMatching filters a fresh snapshot before opening process
