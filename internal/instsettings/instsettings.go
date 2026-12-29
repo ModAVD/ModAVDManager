@@ -68,6 +68,7 @@ const (
 	KeyNextCPUInvTSC     = "emulator.next_cpu_invariant_tsc"
 	KeyNextGPULowLat     = "emulator.next_gpu_low_latency"
 	KeyNextWindowGPU     = "emulator.next_window_gpu"
+	KeyNextTexCompress   = "emulator.next_texture_compression"
 	KeyNextDNS           = "emulator.next_dns"
 	KeySyncIO            = "emulator.sync_io"
 	KeyQoSBoost          = "host.qos_boost"
@@ -182,8 +183,8 @@ type Settings struct {
 	// NextGPUCheck keeps the new engine's own check of the graphics card and driver before a start: on | off
 	NextGPUCheck string
 	// on | off, passed to the engine or its window (nextEnv)
-	NextCPUXSave, NextCPUInvariantTSC, NextGPULowLatency, NextWindowGPU string
-	NextAppRoot                                                         bool
+	NextCPUXSave, NextCPUInvariantTSC, NextGPULowLatency, NextWindowGPU, NextTextureCompression string
+	NextAppRoot                                                                                 bool
 	// NextDNS is where Android's names are looked up: auto (hostdns decides at each start) | off (the engine reads the
 	// computer's list itself) | up to 4 addresses separated by commas
 	NextDNS string
@@ -453,6 +454,12 @@ var options = []option{
 		zh:    "用显卡显示模拟器窗口里的画面，少占 CPU。窗口闪烁、发黑或花屏，但用标题栏「截图」存下来的图正常时，改成 off。下次打开窗口生效。",
 		en:    "Shows the picture in the emulator window with the graphics card, which takes less CPU. If the window flickers, goes black or looks corrupted but a picture saved with Screenshot in the title bar is fine, set off. Takes effect the next time the window opens.",
 		field: func(s *Settings) any { return &s.NextWindowGPU },
+	},
+	{
+		key: KeyNextTexCompress, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
+		zh:    "让显卡用压缩格式存放游戏的 ASTC 贴图，贴图多的游戏少占很多显存。显卡不支持时自动不用。贴图颜色或细节不对时，改成 off 对比；显存小的电脑关掉后，游戏可能闪退。下次开机生效。",
+		en:    "Keeps the ASTC textures of games in a compressed format on the graphics card, so games with many textures take much less graphics memory. Not used when the card does not support it. If colours or details of textures look wrong, set off to compare; with little graphics memory, games may then crash. Takes effect at the next start.",
+		field: func(s *Settings) any { return &s.NextTextureCompression },
 	},
 	{
 		key: KeyNextDNS, values: []string{AutoValue, "off"}, auto: AutoValue, dnsServers: true,
@@ -1206,7 +1213,7 @@ func suggestion(path []string) string {
 
 // Template is the file a new instance gets, and an instance without one at its next start: every switch commented
 // out as "auto", with what auto is now and how to pin it. Its engine decides the wording where an engine's steps
-// differ (the data disk prefetch).
+// differ (the data disk prefetch). Only the switches that do something on this computer are in it.
 func Template(k engine.Kind) []byte {
 	var b strings.Builder
 	b.WriteString("# ModAVD 实例设置。改完下次开机生效；删掉这个文件等于全部 auto（下次开机会再写一份这样的模板）。\n")
@@ -1219,13 +1226,16 @@ func Template(k engine.Kind) []byte {
 		"your own list). A line written wrong does not stop a start: it is taken as auto, with a warning in the " +
 		"manager's log.\n")
 	for _, sec := range sections {
+		if !slices.ContainsFunc(options, func(o option) bool { return o.section() == sec && inTemplate(o, k) }) {
+			continue
+		}
 		fmt.Fprintf(&b, "\n[%s]\n", sec)
 		for _, o := range options {
 			if o.section() == sec && inTemplate(o, k) {
 				writeOption(&b, o, k)
 			}
 		}
-		if sec == "emulator" {
+		if sec == "emulator" && !stockNext(k) {
 			b.WriteString("\n# 仅 Windows。按实例指定物理显卡，默认 \"auto\"：可在实例设置里选择，或写显卡的稳定键。" +
 				"已选显卡不可用时，下次开机自动回退到 auto 并在日志中记录警告。修改下次开机生效。\n")
 			b.WriteString("# Windows only. Pick the physical GPU for this instance, auto by default: choose one in the instance " +
@@ -1239,6 +1249,11 @@ func Template(k engine.Kind) []byte {
 	return []byte(b.String())
 }
 
+// stockNext: the new engine on Linux and macOS boots the stock image, without the setup most switches belong to.
+func stockNext(k engine.Kind) bool {
+	return k == engine.Next && k.Runtime().Setup == engine.SetupStock
+}
+
 // Filter the template by engine and host. Only Linux Next has a separate linker64 alias switch.
 func inTemplate(o option, k engine.Kind) bool {
 	if o.classicOnly && k == engine.Next {
@@ -1247,14 +1262,16 @@ func inTemplate(o option, k engine.Kind) bool {
 	switch o.key {
 	case KeyNextLinkerAlias:
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
-	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextDNS:
+	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextTexCompress, KeyNextDNS:
 		return k == engine.Next && k.Runtime().Process == engine.WindowsNextProcess
-	case KeyNextTranslator, KeyNextSystemGPUMem, KeyNextGPUCheck:
+	case KeyNextTranslator, KeyNextSystemGPUMem, KeyNextGPUCheck, KeyNextKernelSU, KeyNextHostComposer:
 		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
-	case KeyNextKernelSU, KeyNextBalloon, KeyNextMinitouch, KeyNextWiFi, KeyNextAppRoot, KeyNextHostComposer:
-		return k == engine.Next
-	default:
+	case KeyNextBalloon, KeyNextMinitouch, KeyNextWiFi, KeyNextAppRoot:
+		return k == engine.Next && !stockNext(k)
+	case KeyCaptivePortalHTTPSURL:
 		return true
+	default:
+		return !stockNext(k)
 	}
 }
 

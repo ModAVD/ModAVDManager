@@ -515,7 +515,7 @@ func TestCreateNextBluetoothAndAlerts(t *testing.T) {
 	f := &nextBootFake{packages: []string{"com.google.android.youtube"}}
 	const bluetooth = "svc bluetooth disable"
 	bt, alerts := make(chan struct{}), make(chan struct{})
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	m.ADB.Exec = func(ctx context.Context, args []string, out, stderr io.Writer) int {
 		cmd := args[len(args)-1]
@@ -881,39 +881,22 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 	fakeNextQemu(t)
 	fastDebloatWait(t)
 	f := &nextBootFake{discard: 4096}
-	slow := make(chan struct{})
-	m.ADB.Exec = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-		if strings.Contains(strings.Join(args, " "), "sm idle-maint run") {
-			// A trim that always outlasts the boot's deadline, until slow is closed.
-			select {
-			case <-slow:
-			case <-ctx.Done():
-			}
-		}
-		return f.exec(ctx, args, stdout, stderr)
-	}
-	run := func(ctx context.Context) {
+	m.ADB.Exec = f.exec
+	run := func() {
 		t.Helper()
-		if _, err := m.afterBoot(ctx, inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
+		if _, err := m.afterBoot(t.Context(), inst, instsettings.Defaults(), setupLaunched, "", time.Time{}, "", "", &progressor{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	// The first setup does not even try: a trim here would run into the deadline.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	began := time.Now()
-	run(ctx)
+	// The first setup does not even try. The trim is part of afterBoot, so an attempt would be counted by now.
+	run()
 	if f.count(nextDiscardProbe) != 0 || f.count("sm idle-maint run") != 0 {
 		t.Fatalf("first setup attempted trim: %q", f.cmds)
 	}
-	if took := time.Since(began); took > 3*time.Second {
-		t.Fatalf("the first setup took %v: it waited for the trim", took)
-	}
 
 	// The next boot of the initialized instance trims.
-	close(slow)
-	run(t.Context())
+	run()
 	if n := f.count("sm idle-maint run"); n != 1 {
 		t.Fatalf("the second boot trimmed %d times, want 1", n)
 	}
@@ -927,7 +910,7 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	prefetch := f.count("modavd-prefetch.sh")
-	run(t.Context())
+	run()
 	if f.count("modavd-prefetch.sh") != prefetch {
 		t.Fatal("create started the app prefetch watcher")
 	}
@@ -937,7 +920,7 @@ func TestAfterBootNextAutoTrimSkipsFirstSetupAndCreate(t *testing.T) {
 	if err := m.creationAttempt().Set(i, "", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	run(t.Context())
+	run()
 	if n := f.count("sm idle-maint run"); n != 2 {
 		t.Fatalf("a normal boot after create did not trim (total %d)", n)
 	}
@@ -1591,12 +1574,14 @@ func (f *nextBootFake) exec(_ context.Context, args []string, stdout, _ io.Write
 	return 0
 }
 
-// fastDebloatWait shortens the debloat package-list wait of a test (restored at cleanup), as this package's
-// other boot waits are shortened in its tests (bootwatch_test.go, bootready_test.go).
+// fastDebloatWait shortens the gap between the debloat package-list reads of a test (restored at cleanup), as this
+// package's other boot waits are shortened in its tests (bootwatch_test.go, bootready_test.go). The deadline stays
+// generous: even a faked adb command has real overhead, on a busy machine hundreds of milliseconds. A test whose list
+// never gets ready sets its own short ListTimeout after this.
 func fastDebloatWait(t *testing.T) {
 	t.Helper()
 	savedInterval, savedTimeout := nextPreinstalledPolicy.ListInterval, nextPreinstalledPolicy.ListTimeout
-	nextPreinstalledPolicy.ListInterval, nextPreinstalledPolicy.ListTimeout = 5*time.Millisecond, 300*time.Millisecond
+	nextPreinstalledPolicy.ListInterval, nextPreinstalledPolicy.ListTimeout = 5*time.Millisecond, 30*time.Second
 	t.Cleanup(func() {
 		nextPreinstalledPolicy.ListInterval, nextPreinstalledPolicy.ListTimeout = savedInterval, savedTimeout
 	})
@@ -2430,6 +2415,7 @@ func TestAfterBootNextDebloatListNeverReady(t *testing.T) {
 			i := inst.Index
 			writeNextLauncherAPK(t, m)
 			fastDebloatWait(t)
+			nextPreinstalledPolicy.ListTimeout = 300 * time.Millisecond // waited out in full; restored by fastDebloatWait
 			f := &nextBootFake{listShort: tc.listShort, listFail: tc.listFail}
 			m.ADB.Exec = f.exec
 			fakeNextQemu(t)

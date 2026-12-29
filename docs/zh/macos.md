@@ -101,7 +101,7 @@ PYTHON
 | `start <i> --headless` | 按无头方式启动，不关闭已有窗口。 |
 | `status <i>`、`list` | 读取 `data.window` 或 `data.instances[].window`。窗口暂时隐藏或正在重连画面时，只要授权和心跳有效，值仍为真。 |
 | `window <i> show\|hide\|detach` | 显示或新开、暂时隐藏、关闭窗口。隐藏和关闭都不会关机。 |
-| `start <i> --window --launch <包名>`、`play <i> <包名> [--wait]` | 窗口就绪后才打开应用。`play` 的说明见[命令行参考](cli.md#play)。 |
+| `start <i> --window --launch <包名> [--wait]` | 窗口就绪后才打开应用。`start` 的说明见[命令行参考](cli.md#start)。 |
 | `stop <i>` | 先收回窗口的授权，再同步并关机。 |
 
 ## 更新

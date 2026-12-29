@@ -636,6 +636,7 @@ func checkNextLibraryArchive(t *testing.T, libs []nextLibrary) string {
 		want += lib.bindCommand()
 	}
 	want += strings.ReplaceAll(nextBalloon, "@ORDER@", fmt.Sprint(guesttune.BalloonReportingOrder))
+	want += ksu.NextGuestState
 	profileHook, hadOldPrefix := strings.CutPrefix(afterLinker, want)
 	if !ok || !hadOldPrefix || !strings.Contains(profileHook, "case \" $(cat /proc/cmdline) \" in") ||
 		!strings.HasSuffix(profileHook, "\nesac\n"+ksu.NextWiFi) || !strings.Contains(profileHook, "modavd.model=pixel-11-pro") ||

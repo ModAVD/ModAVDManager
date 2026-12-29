@@ -596,6 +596,7 @@
   "linker64 模块版本不支持或已停用": "The linker64 module is disabled or has an unsupported version",
   "待生效的 linker64 模块与当前镜像不匹配": "The pending linker64 module does not match the current image",
   "zygote64 未加载预期的 linker64 符号别名": "zygote64 did not load the expected linker64 symbol aliases",
+  "实例 %d 的 next_host_composer 在 macOS 上不起作用，本次由宿主拼合画面": "Instance %d: next_host_composer has no effect on macOS. The host composes the picture for this start.",
   "实例 %d 已跳过 linker64 符号别名，需要 API 37 x86_64 Play 镜像并明确设置 next_kernelsu = \"on\"": "Instance %d skipped linker64 symbol aliases. An API 37 x86_64 Play image and an explicit next_kernelsu = \"on\" are required.",
   "实例 %d 已在 zygote64 中验证 linker64 符号别名": "Instance %d verified the linker64 symbol aliases in zygote64",
   "请将 next_linker_alias 设为 false 后冷启动": "Set next_linker_alias to false and cold boot the instance.",

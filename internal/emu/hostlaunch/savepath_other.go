@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package hostlaunch
 
@@ -7,8 +7,7 @@ import (
 	"path/filepath"
 )
 
-// PicturesDir is ~/Pictures (macOS keeps the user's pictures there; Linux desktops too unless XDG says
-// otherwise, which this does not read). An existing folder only, never created here.
+// PicturesDir is ~/Pictures (macOS keeps the user's pictures there). An existing folder only, never created here.
 func PicturesDir() (string, string) { return homeDir("Pictures") }
 
 // DownloadsDir is ~/Downloads, found the same way: where a browser saves the files the page exports.
