@@ -167,7 +167,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth xdotool dbus-daemon unzip
       - id: native
-        name: Build, test and unpack both entry points; run GTK, browser handoff and CLI without GTK
+        name: Build, test and unpack the programs; run GTK, browser handoff, and the CLI and browser build without GTK
         run: |
           set -eu
           python3 -B -I scripts/build_component.py linux-x64 --version "$M" --revision "$REV" --output "$RUNNER_TEMP/accepted/ModAVDManager-$M-linux-x64.zip"

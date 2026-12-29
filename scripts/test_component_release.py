@@ -179,7 +179,7 @@ class ReleaseTest(unittest.TestCase):
             prepare(self.repo, "1.0.0")
         self.assertEqual(other.read_bytes(), original)
 
-    def make_zip(self, base, plat, bad="", wrong=False):
+    def make_zip(self, base, plat, bad="", wrong=False, without=""):
         base.mkdir(parents=True, exist_ok=True)
         name = r.filename("1.0.0", plat)
         p = base / name
@@ -196,7 +196,8 @@ class ReleaseTest(unittest.TestCase):
             if plat == "win-x64":
                 files |= {"ModAVD.exe": b"gui", "tools/modavd.exe": b"cli"}
             else:
-                files |= {"modavd-gui": b"gui", "modavd": b"cli", "README.txt": b"readme"}
+                files |= {"modavd-gui": b"gui", "modavd-gui-browser": b"browser gui", "modavd": b"cli", "README.txt": b"readme"}
+                files.pop(without, None)
             files["LICENSES/Go-LICENSE.txt"] = b"go license"
             meta = dict(version=m, files={n: sha(v) for n, v in files.items()})
             if plat == "linux-x64":
@@ -245,6 +246,9 @@ class ReleaseTest(unittest.TestCase):
             extra = self.make_zip(dest, plat, bad="other-program")
             with self.assertRaises(ValueError):
                 r.check_zip(extra, plat, "1.0.0", self.head, "b" * 40)
+        for program in ("modavd", "modavd-gui", "modavd-gui-browser"):
+            with self.assertRaisesRegex(ValueError, "incomplete Linux archive"):
+                r.check_zip(self.make_zip(dest, "linux-x64", without=program), "linux-x64", "1.0.0", self.head)
 
     def test_assemble_and_publish_cli_with_fake_github_only(self):
         incoming, assets, notes = self.tmp / "incoming", self.tmp / "bundle/assets", self.tmp / "bundle/notes.md"

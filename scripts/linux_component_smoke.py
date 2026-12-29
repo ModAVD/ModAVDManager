@@ -53,8 +53,11 @@ def smoke(exe, work, screenshot=None):
         env.update(XDG_DATA_HOME=str(home / "data"), XDG_STATE_HOME=str(home / "state"),
                    HTTP_PROXY=local_proxy, HTTPS_PROXY=local_proxy, ALL_PROXY=local_proxy,
                    NO_PROXY="localhost,127.0.0.1,::1", WEBKIT_DISABLE_DMABUF_RENDERER="1")
-    for browser in (False, True):
-        proc = subprocess.Popen([str(exe), "--root", str(root), *(["--browser"] if browser else [])],
+    # The third is the build without GTK, which a full package with its own user interface uses.
+    plain = exe.with_name("modavd-gui-browser")
+    for program, browser in ((exe, False), (exe, True), (plain, True)):
+        marker.unlink(missing_ok=True)
+        proc = subprocess.Popen([str(program), "--root", str(root), *(["--browser"] if browser else [])],
                                 cwd=work, env=env, start_new_session=True)
         try:
             until = time.monotonic() + 35
@@ -69,7 +72,9 @@ def smoke(exe, work, screenshot=None):
                     if (found.returncode == 0 or parsed.scheme != "file" or parsed.netloc or parsed.query
                             or not handoff.is_relative_to(home) or not handoff.is_file() or handoff.stat().st_mode & 0o077):
                         raise RuntimeError("incorrect browser mode or handoff")
-                    print("browser: local private document handed to xdg-open; no GTK window")
+                    if program == plain and "libgtk" in Path(f"/proc/{proc.pid}/maps").read_text():
+                        raise RuntimeError("the browser build loaded GTK")
+                    print(f"browser: {program.name} handed a local private document to xdg-open; no GTK window")
                     break
                 if not browser and found.returncode == 0:
                     window = found.stdout.splitlines()[0]
@@ -102,19 +107,20 @@ def smoke(exe, work, screenshot=None):
         error = json.loads(checked.stdout)
         if (state.get("ok") is not True or data.get("current_version") != "" or data.get("updatable") is not False
                 or data.get("checked") is not False or not data.get("not_updatable_reason") or not checked.returncode
-                or error.get("ok") is not False or error.get("error", {}).get("code") != "unsupported"):
+                or error.get("ok") is not False or error.get("error", {}).get("code") != "not_ready"):
             raise RuntimeError("No-SDK package/update status does not match the shipped Linux Manager")
-        print("CLI: no package version; distribution update unsupported on the disposable Linux root", flush=True)
+        print("CLI: no package version; a root that is no full package is not compared with a release", flush=True)
     # Execute as nobody inside a new empty filesystem with no loader, GTK, WebKitGTK, SDK or emulator.
     empty = work / "cli-only"
     empty.mkdir(mode=0o755)
-    shutil.copy2(exe.with_name("modavd"), empty / "modavd")
-    args = ["sudo", "-n", "chroot", "--userspec=65534:65534", str(empty), "/modavd", "version", "--json"]
-    actual = json.loads(subprocess.check_output(args, timeout=15))
-    native = json.loads(subprocess.check_output([exe.with_name("modavd"), "version", "--json"], timeout=15))
-    if actual != native or native.get("ok") is not True:
-        raise RuntimeError("CLI without runtime libraries differs")
-    print("CLI: version JSON unchanged in empty chroot with no GTK or SDK")
+    for program, *version in ((exe.with_name("modavd"), "version", "--json"), (plain, "__version")):
+        shutil.copy2(program, empty / program.name)
+        args = ["sudo", "-n", "chroot", "--userspec=65534:65534", str(empty), "/" + program.name, *version]
+        actual = json.loads(subprocess.check_output(args, timeout=15))
+        native = json.loads(subprocess.check_output([program, *version], timeout=15))
+        if actual != native or native.get("ok") is not True:
+            raise RuntimeError(f"{program.name} without runtime libraries differs")
+        print(f"{program.name}: version JSON unchanged in empty chroot with no GTK or SDK")
 
 
 if __name__ == "__main__":

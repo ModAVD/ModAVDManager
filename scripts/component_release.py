@@ -278,7 +278,7 @@ def check_zip(path, platform, version, commit, builder=None):
             require(set(names) == required | {metadata}, "unexpected Windows ZIP member set")
         else:
             require(m.get("platform") == platform and m.get("revision") == commit, "wrong Linux component identity")
-            required = {"modavd", "modavd-gui", "LICENSE", "NOTICE", "README.txt", "LICENSES/Go-LICENSE.txt"}
+            required = {"modavd", "modavd-gui", "modavd-gui-browser", "LICENSE", "NOTICE", "README.txt", "LICENSES/Go-LICENSE.txt"}
             require(required <= set(names), "incomplete Linux archive")
             require(all(n in required | {metadata} or re.fullmatch(r"LICENSES/[A-Za-z0-9_.-]+\.txt", n)
                         for n in names), "unexpected Linux ZIP member")

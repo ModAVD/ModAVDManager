@@ -25,6 +25,7 @@
 - 双语说明从上一次已发布的管理器 Release 算起，取这之后新增的 `changelog.d/` 条目。
 - 已发布的附件不能补传或替换。
 - macOS 附件只有 ad-hoc 签名，没有 Developer ID 签名和公证。
+- Linux 附件里有两个图形程序：`modavd-gui` 带 GTK 窗口，加 `--no-window` 也要有 WebKitGTK 4.1 才能启动；`modavd-gui-browser` 不依赖 GTK。ModAVD 的 Linux 整包自带 FlutterUI，要把 `modavd-gui-browser` 改名为 `modavd-gui` 放进整包，不然没装 WebKitGTK 的用户更新后打不开管理器。
 
 ## 某个平台卡住
 
