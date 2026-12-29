@@ -1461,6 +1461,7 @@ export const T = {
     page: t('打开下载页面'),
     cannot: t('此管理器不支持自动更新，请通过命令行更新'),
     manual: t('此平台需要手动更新'),
+    manualRoot: t('此安装需要手动更新'),
     unchecked: t('无法检查更新'),
     bad: t('无法连接更新源'),
     badGh: t('请检查网络连接，或在设置中指定更新代理。公开下载无需 GitHub token。'),

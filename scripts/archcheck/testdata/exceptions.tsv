@@ -379,7 +379,7 @@ internal/ui/update_apply.go	realSpawn	host.StartOrphan	1	1	1
 internal/ui/update_apply.go	realSpawn	linux.Process.Alive	0	1	0
 internal/ui/update_apply.go	realSpawn	macos.Process.Alive	1	0	0
 internal/ui/update_apply.go	realSpawn	win.Process.Alive	0	0	1
-internal/ui/update_apply.go	server.handleUpdateApply	update.RecordManagerFailure	1	1	1
+internal/ui/update_apply.go	server.startUpdateJob	update.RecordManagerFailure	1	1	1
 internal/ui/update_apply.go	server.updateJob	update.CancelHandoff	1	1	1
 
 [R1] Existing update discovery, process guards, signature checks and recovery transactions.
@@ -407,6 +407,7 @@ internal/update/retained_classic.go	Updater.checkKnownClassicSource	root.Current
 internal/update/settings.go	CallerCDK	root.CurrentPlatform	1	1	1
 internal/update/settings.go	SaveCredentials	runtime.GOOS	1	1	1
 internal/update/settings.go	var.supported	root.CurrentPlatform	1	1	1
+internal/update/settings.go	var.protectedStorage	root.CurrentPlatform	1	1	1
 internal/update/source.go	Updater.mirrorLatest	root.CurrentPlatform	1	1	1
 internal/update/state.go	var.platform	root.CurrentPlatform	1	1	1
 internal/update/swap.go	Updater.processesUsing	host.ListProcesses	1	1	1
@@ -418,6 +419,14 @@ internal/update/swap.go	Updater.swapIn	root.CurrentPlatform	1	1	1
 internal/update/updater.go	Updater.InstallHandoff	root.CurrentPlatform	1	1	1
 internal/update/updater.go	Updater.minimumUpdaterAdvice	root.CurrentPlatform	1	1	1
 internal/update/updater.go	Updater.notUpdatable	root.CurrentPlatform	1	1	1
+
+[R1] The manager of a Linux package finds the programs in the way and identifies itself and its successor.
+internal/update/linux_package.go	var.linuxPackages	root.CurrentPlatform	1	1	1
+internal/update/linux_update.go	LinuxUpdate.Start	linux.Process.Alive	0	1	0
+internal/update/linux_update.go	LinuxUpdate.Start	macos.Process.Alive	1	0	0
+internal/update/linux_update.go	LinuxUpdate.Start	win.Process.Alive	0	0	1
+internal/update/linux_update.go	LinuxUpdate.install	host.FindProcess	1	1	1
+internal/update/linux_update.go	linuxProcesses	host.ListProcesses	1	1	1
 
 [R1] macOS adapter opens the existing generation store for the updater.
 internal/macos/generation_darwin.go	OpenGenerationStore	posix/generation.OpenStore	1	0	0

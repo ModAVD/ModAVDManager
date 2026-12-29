@@ -7,7 +7,7 @@ package ui
 //	modavd --root <root> --json update install --after-pid <our pid> --reopen <our exe> --reopen-arg ...
 //
 // (update/handoff.go) and the manager exits. The CLI swaps once we are gone, leaves its result in .update and starts
-// the manager again, which shows that result (updateView.Handoff).
+// the manager again, which shows that result (updateView.Handoff). A Linux package goes another way (package_update.go).
 
 import (
 	"context"
@@ -44,7 +44,7 @@ const (
 	// a slow cold start (an antivirus scanning modavd.exe) must not make that for nothing.
 	handoffReadyWait = 30 * time.Second
 	// updateLogName: the CLI's output during the hand-off, under logs\ (appended).
-	updateLogName = "modavd-update.log"
+	updateLogName = update.ManagerUpdateLog
 )
 
 // Reopen is how the CLI starts this manager again after the swap: our executable and the arguments it was started
@@ -99,16 +99,28 @@ func (s *server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	// whatever runs when the download is done is stopped, as before.
 	var body struct {
 		Confirmed *[]int `json:"confirmed"`
+		PackageID string `json:"package_id"` // Linux packages only: the exact package the user agreed to
 	}
 	if !decode(w, r, &body) {
+		return
+	}
+	if v := s.updateView(); v.LinuxPackage {
+		s.applyPackage(w, v, body.PackageID, body.Confirmed)
 		return
 	}
 	if err := s.applyReady(); err != nil {
 		writeError(w, err)
 		return
 	}
+	s.startUpdateJob(w, func(ctx context.Context, j *job, b backend) (any, error) {
+		return s.updateJob(ctx, j, b, body.Confirmed)
+	})
+}
+
+// startUpdateJob runs fn as the update's job. Its failure stays for the next time the settings are opened.
+func (s *server) startUpdateJob(w http.ResponseWriter, fn jobFunc) {
 	s.respondJob(w)(s.startRootJob(kindUpdate, func(ctx context.Context, j *job, b backend) (any, error) {
-		result, err := s.updateJob(ctx, j, b, body.Confirmed)
+		result, err := fn(ctx, j, b)
 		if err != nil && ctx.Err() == nil && errs.CodeOf(err) != errs.Canceled {
 			if saveErr := update.RecordManagerFailure(s.root, err); saveErr != nil {
 				s.log.Warnf("无法保存上次更新的错误详情")
@@ -235,6 +247,11 @@ func (s *server) beforeStopping(ctx context.Context, b backend, version string) 
 		return errs.Newf(errs.Busy, "还有 %d 个程序正在使用这份安装，一台实例都没关", len(progs)).WithOutput(strings.Join(progs, "\n")).
 			WithAdvice("先关掉它们（比如别的命令行窗口）；" + advice)
 	}
+	return noneCreating(ctx, b, advice)
+}
+
+// noneCreating refuses while an instance is being created: it must not be cancelled.
+func noneCreating(ctx context.Context, b backend, advice string) error {
 	list, err := b.List(ctx)
 	if err != nil {
 		return err

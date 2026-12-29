@@ -1,4 +1,12 @@
 {
+  "正在运行的管理器不在这个整包里，不能更新它": "The running manager is not part of this full package and cannot update it",
+  "请运行根目录里的 modavd-gui": "Run modavd-gui from the root folder",
+  "要安装的版本没有确认，或者已经不是最新的": "The version to install was not confirmed, or it is no longer the latest one",
+  "请重新检查更新": "Check for updates again",
+  "再点「更新」，不用重新下载": "Click Update again; nothing is downloaded twice",
+  "还有实例在运行，新版没有换上": "An instance is still running; the new version was not installed",
+  "请再点一次「更新」": "Click Update once more",
+  "正在换上 %v": "Installing %v",
   "当前平台暂不支持更新": "Updating is not supported on this platform yet",
   "请到 ModAVD 的发布页查看和下载新版": "Look for a new version on the ModAVD releases page",
   "更新通道要单独修改": "Change the update channel in a request of its own",
