@@ -12,7 +12,8 @@
 // 3 and 4 are short, so they borrow the line from what is above them and give it back.
 
 import { T } from './copy.js';
-import { S, instance, jobsSorted, update } from './store.js';
+import { S, hostCan, instance, jobsSorted, update } from './store.js';
+import { declares } from './enginecaps.js';
 import { label, softwareSetting } from './format.js';
 import { spaced, leftOf } from './phone.js';
 import { viewState, look, spaceNote } from './cardlook.js';
@@ -147,7 +148,7 @@ export function collect(does, now = Date.now()) {
     if (job && index >= 0 && kindOf(job) !== 'create' && Date.parse(born.get(index)) > Date.parse(job.created_at)) continue; // of the instance that had the number before
     const got = { id: 'got' + p.key, text: T.act.got, run: () => markSeen([p]) };
     const detail = act('detail' + p.key, T.act.detail, () => does.detail(p.job, p.inst));
-    const log = inst && act('log' + p.key, T.act.log, () => does.log(inst.index));
+    const log = inst && hostCan('reports') && act('log' + p.key, T.act.log, () => does.log(inst.index));
     const full = !!job && isFull(job);
     const usage = full && inRoot(job) && act('usage' + p.key, T.strip.usage, does.usage);
     const kind = job?.kind || 'create';
@@ -197,7 +198,7 @@ export function collect(does, now = Date.now()) {
     // it cannot be started any more, or only once the bridge is as it was
     if (inst.legacy_next_image) {
       once(index + ':old', { inst: index, title: label(inst), word: T.st.old, tail: T.strip.cantTail, text: T.card.old,
-        acts: [act('folder' + index, T.act.folder, () => does.folder(index)), act('new', T.page.create, does.create), act('del' + index, T.act.del, () => does.remove(index))] }, 'wrong', 'bad');
+        acts: [hostCan('open_folders') && act('folder' + index, T.act.folder, () => does.folder(index)), act('new', T.page.create, does.create), act('del' + index, T.act.del, () => does.remove(index))].filter(Boolean) }, 'wrong', 'bad');
       continue;
     }
     if (mending(inst) && !v.kind && (v.key === 'offline' || v.key === 'error')) {
@@ -208,8 +209,9 @@ export function collect(does, now = Date.now()) {
     // it hangs, and nobody is shutting it down (ModAVD/ModAVD#352)
     const stuck = `${index}:stuck:${inst.started_at || ''}`;
     if (hangs(inst, v, now) && !isSeen(stuck)) {
-      add('ask', 'ask', { key: stuck, icon: 'alert', inst: index, title: label(inst), word: T.strip.stuck, text: T.strip.stuckWhy,
-        acts: [act('wait' + stuck, T.strip.wait, () => hush(stuck)), act('force' + stuck, T.act.force, () => does.force(index))] });
+      const force = declares(inst, 'force_stop') && act('force' + stuck, T.act.force, () => does.force(index));
+      add('ask', 'ask', { key: stuck, icon: 'alert', inst: index, title: label(inst), word: T.strip.stuck, text: force ? T.strip.stuckWhy : T.strip.stuckWait,
+        acts: [act('wait' + stuck, T.strip.wait, () => hush(stuck)), force].filter(Boolean) });
       continue;
     }
     const low = spaceNote(inst);
@@ -347,6 +349,7 @@ function rootNotice() {
     }
     return { missing: false, title: T.strip.notReady, text: bootGateHint(gates[0]) };
   }
-  if (noVirt) return { missing: false, title: T.strip.noVirt, word: T.strip.cant, text: T.strip.virtWhy };
+  // the steps are those of Windows; elsewhere the check says what to do
+  if (noVirt && hostCan('windows_features')) return { missing: false, title: T.strip.noVirt, word: T.strip.cant, text: T.strip.virtWhy };
   return { missing: false, title: T.strip.notReady, text: wrong.flatMap((x) => [x.reason, x.advice]).filter(Boolean).join('\n') };
 }

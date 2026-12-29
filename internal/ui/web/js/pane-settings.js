@@ -8,7 +8,7 @@ import { h, icon, btn, ibtn, attr, setText } from './dom.js';
 import { api } from './api.js';
 import * as A from './actions.js';
 import { S, instance, update } from './store.js';
-import { can, engineCapsOf } from './enginecaps.js';
+import { can, declares, engineCapsOf } from './enginecaps.js';
 import { groupsOf, densities, RESOLUTIONS, DIRECTIONS } from './levels.js';
 import { label, ownTitle, defaultName, fmtBytes } from './format.js';
 import { desk, sizeOf } from './desk.js';
@@ -22,7 +22,7 @@ import { openComponents } from './panels.js';
 import { readModels, modelName } from './pane-model.js';
 import { toast, toastError, onDialogClose } from './ui.js';
 
-let bossKeys = null; // whether this manager has them: asked once, and only when an instance has none set
+let bossKeys = null; // whether this manager has them: asked once
 let modelsRead = false; // the names of the devices are asked for once
 const cards = { of: '', can: null }; // what the graphics cards can do with the runtimes of 补帧, asked once for the ones that are here
 
@@ -133,7 +133,7 @@ export const settings = {
       (_, value) => translator.set([{ options: [['auto', T.set.auto], ['google', 'Google'], ['digitalis', 'Digitalis']] }], value)), system.el);
 
     // ---- the end: 强制关机 and 删除
-    const canForce = () => { const x = powerRow(ctx.inst()); return x.force && !x.disabled; };
+    const canForce = () => { const x = powerRow(ctx.inst()); return x.force && !x.disabled && declares(ctx.inst(), 'force_stop'); };
     const power = btn('btn btn-secondary', h('span', { text: T.act.force }), () => {
       if (power.getAttribute('aria-disabled') !== 'true' && canForce()) ask('force'); // the job can change before the next render
     });
@@ -201,7 +201,7 @@ export const settings = {
           read.scheme = (x?.enabled !== false && x?.profiles?.find((p) => p.id === x.activeProfileId)?.name) || T.val.disabled;
         }));
       }
-      if (!inst.boss_key && bossKeys == null) jobs.push(api.get('/api/boss-keys', { signal }).then((x) => { bossKeys = !!x?.supported; }));
+      if (bossKeys == null) jobs.push(api.get('/api/boss-keys', { signal }).then((x) => { bossKeys = !!x?.supported; }));
       if (S.info?.host_gpu_supported === true) {
         gpuRead = false;
         gpuError = '';
@@ -256,7 +256,7 @@ export const settings = {
         const diagnostics = free && can(inst, 'diagnostics');
         rows.app_keepalive.show(inst, free && can(inst, 'appKeepalive'), marks);
         rows.smart_memory_optimization.show(inst, free && next && engineCapsOf(inst)?.smart_memory_optimization === true, marks);
-        rows.show_window_fps.show(inst, free && next && typeof cfg.show_window_fps === 'boolean', marks);
+        rows.show_window_fps.show(inst, free && next && declares(inst, 'window_fps') && typeof cfg.show_window_fps === 'boolean', marks);
         const pictured = free && next && typeof cfg.frame_generation === 'string' && frameRuntimes().length > 0;
         const chosen = valueOf(inst, 'frame_generation');
         const runtime = frameRuntimes().find((x) => x.id === chosen);
@@ -281,6 +281,7 @@ export const settings = {
         moreBox.hidden = !list1.length;
         system.set(systemRows(inst));
 
+        power.hidden = !declares(inst, 'force_stop');
         const forced = canForce();
         if (asking === 'force' && !forced) asking = '';
         const covers = asking === 'force' || asking === 'del';

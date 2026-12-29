@@ -196,6 +196,20 @@ export const NEXT = { known: true, clone: true, boot: true, resume: true, bridge
   smart_memory_optimization: true, diagnostics: true, gles32: false, disk: { info: true, compact: true, grow: true }, keymap: true, keymap_manage: true,
   min_cpu: 1, max_cpu: 6, default_cpu: 6, min_memory_mb: 1024, max_memory_mb: 8192, default_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144, 8192],
   min_fps: 15, max_fps: 500, default_fps: 60, fps_choices: [15, 30, 60, 90, 120] };
+// What the back end says on each computer: root (the list and GET /api/info), info, and caps, what the new engine has there.
+// older: a back end of before these fields, on Windows
+const HOST_CAPS = { reports: true, components_fetch: true, update: true, open_folders: true, windows_features: true, frame_generation: true };
+const LATER = { force_stop: true, window_show: true, window_detach: true, window_fps: true, app_root: true, device_profile: true };
+const STOCK = { clone: false, bridge: false, app_proxy: false, app_keepalive: false, smart_memory_optimization: false, diagnostics: false, disk: { info: true }, keymap: false, keymap_manage: false };
+const WINDOWS = { keymap_supported: true, game_import_supported: true, arrange_windows_supported: true, homepage_supported: true };
+export const HOSTS = {
+  older: { root: WINDOWS, info: {}, caps: {} },
+  windows: { root: { ...WINDOWS, capabilities: HOST_CAPS }, info: { window_start: true }, caps: LATER },
+  linux: { root: { homepage_supported: true, manual_sdk_advice: '请手动准备 SDK', capabilities: { ...HOST_CAPS, reports: false, components_fetch: false, update: false, windows_features: false, frame_generation: false } },
+    info: { window_start: true }, caps: { ...LATER, ...STOCK, app_root: false } },
+  macos: { root: { homepage_supported: true, capabilities: { ...HOST_CAPS, windows_features: false, frame_generation: false } },
+    info: { window_start: true }, caps: { ...LATER, ...STOCK, force_stop: false, window_fps: false, app_root: false, device_profile: false } },
+};
 const GB = 2 ** 30;
 export const inst = (index, { config, ...more } = {}) => ({ index, name: 'mas_' + index, title: '实例 ' + index, status: 'offline', running: false, initialized: true, busy: '', bridge: 'installed', boss_key: 'Ctrl+Alt+Shift+' + index,
   data_space: { host_bytes: 23 * GB, host_free_bytes: 400 * GB }, app_proxy: null, config: { cpu: 6, memory_mb: 6144, fps: 60, resolution: 720, data_disk_mode: 'auto', data_partition_gb: 256, sound: 'off', ...config }, ...more });

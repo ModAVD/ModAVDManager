@@ -1070,6 +1070,19 @@ test('shut down, it stays where it is without a picture; started again it is the
   assert.deepEqual(large(), [], 'a new one with its number is an ordinary card');
 });
 
+test('打开窗口 under the large picture: by what the back end declares, else where windows can be arranged', () => {
+  const caps = (show, more = {}) => ({ engine: 'next', engine_caps: { known: true, window_show: show }, ...more });
+  show(on(0, caps(true)), on(1, caps(true, { window: false })), on(2, caps(false)));
+  S.info = { window_start: true };
+  const seen = () => [0, 1, 2].map((i) => { zoomIn(i); return !key(i, '打开窗口').hidden; });
+  assert.deepEqual(seen(), [true, true, false]);
+  zoomOut();
+  S.info = { window_start: false }; // its program is not there: only a window that is open already
+  assert.deepEqual(seen(), [true, false, false]);
+  zoomOut();
+  S.info = null;
+});
+
 test('a tap and the icons: what is sent, and what is said', async () => {
   show(on(0), on(1, { window: false, engine: 'next' }), on(2, { window: false }));
   S.list.arrange_windows_supported = true;

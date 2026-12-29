@@ -881,7 +881,7 @@ html.kbd .radios button:focus-visible { outline-offset: -1px; }
 .ask.is-bad { background: var(--alarm-tint); }
 .sec.is-end { padding-top: 24px; }
 .sec.is-end .ask { margin: 0; }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.two { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
 .two .btn { height: 36px; padding: 0 8px; }
 .btn.is-alarm { background: var(--alarm-tint); color: var(--alarm); }
 .btn.is-alarm:hover { background: color-mix(in srgb, var(--alarm) 24%, transparent); }
