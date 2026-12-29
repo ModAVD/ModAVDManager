@@ -304,8 +304,8 @@ const (
 		"也可以在实例设置的「机型」里改。下次冷启动生效。"
 	deviceNameEn = "Only the name changes, not the performance; it matters when a game offers graphics settings by that name. Requires a Google Play image and KernelSU, " +
 		"on Linux also next_kernelsu = \"on\" written out. Can also be changed under Device profile in the instance settings. Takes effect on the next cold boot."
-	deviceNameAutoZh = "安卓自己的名称"
-	deviceNameAutoEn = "Android's own name"
+	deviceNameAutoZh = "config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称"
+	deviceNameAutoEn = "the name an earlier version saved in config.ini if there is one, otherwise Android's own name"
 )
 
 var options = []option{
@@ -496,7 +496,7 @@ var options = []option{
 	},
 	{
 		key: KeyNextGraphics, values: []string{AutoValue, engine.GraphicsVulkan, engine.GraphicsOpenGL}, auto: engine.GraphicsVulkan,
-		autoZh: "Vulkan", autoEn: "Vulkan",
+		autoZh: "config.ini 里有旧版保存的选择就沿用，没有就是 Vulkan", autoEn: "the choice an earlier version saved in config.ini if there is one, otherwise Vulkan",
 		zh: "安卓应用的 OpenGL ES 画面交给电脑的哪种图形接口（只用于 Linux 新引擎的 Google Play 实例，需要用显卡渲染）。某个游戏花屏、闪退时可换成 opengl 对比。" +
 			"opengl 会加载 KernelSU，允许 adb shell 使用 root，第一次开机会多冷启动一次；next_kernelsu = \"off\" 时不起作用。下次冷启动生效。",
 		en: "The graphics API of the computer that draws the OpenGL ES picture of Android apps (only for Google Play instances on the Linux new engine, with hardware rendering). " +
