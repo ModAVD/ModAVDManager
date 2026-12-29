@@ -1180,6 +1180,46 @@ test('typing at the large picture: after a tap the keys go to Android, in the or
     if (touch) Object.defineProperty(navigator, 'maxTouchPoints', touch); else delete navigator.maxTouchPoints;
   }
 });
+test('an instance that takes the fingers as they move: down, along and up, two at a time, and a key after them', async () => {
+  S.info = { ...S.info, live_touch: true };
+  try {
+    show(on(0, { engine: 'next' }), on(1));
+    zoomIn(0);
+    await picture(1280, 512);
+    document.visibilityState = 'visible';
+    later();
+    store.sent.length = 0;
+    const { screen } = card(0);
+    const point = (type, id, x, y) => fire(screen, type, { pointerId: id, isPrimary: id === 1, pointerType: 'touch', clientX: x, clientY: y, timeStamp: 1 });
+    const pause = async () => { for (let k = 0; k < 3; k++) { await settle(); pass(); } };
+    const said = () => posts().map((p) => p[2]).map((b) => (b.type === 'touch' ? [b.layout, ...b.fingers.map((f) => f.id)].join(' ') : b.key)).filter((v, i, all) => v !== all[i - 1]); // held still, it is said again
+    point('pointerdown', 1, 740, 66);
+    assert.ok(screen.querySelector('.ripple'));
+    await pause();
+    const { x, y } = posts()[0][2].fingers[0];
+    assert.ok(Math.abs(x - 0.5) < 0.01 && Math.abs(y - 0.5) < 0.01);
+    point('pointerdown', 2, 720, 66);
+    await pause();
+    point('pointermove', 1, 760, 66);
+    await pause();
+    assert.ok(posts().at(-1)[2].fingers[0].x > x + 0.2);
+    point('pointerup', 1, 760, 66);
+    point('pointerup', 2, 720, 66);
+    fire(key(0, '返回'), 'click');
+    await pause();
+    await pause();
+    assert.deepEqual(said(), ['preview 1', 'preview 1 2', 'preview 2', 'preview', 'back']);
+    // it is put away with a finger on it: that is lifted
+    store.sent.length = 0;
+    point('pointerdown', 3, 740, 66);
+    await pause();
+    zoomOut();
+    await pause();
+    assert.deepEqual(said(), ['preview 3', 'preview']);
+  } finally {
+    delete S.info.live_touch;
+  }
+});
 test('a picture that cannot be read: the card says so and a click tries again; a screen that is turned gets another place', async () => {
   show(...five());
   zoomIn(0);

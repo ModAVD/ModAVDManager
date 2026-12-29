@@ -473,6 +473,18 @@ func (b phoneBackend) Key(ctx context.Context, i int, key string) error {
 	return b.send(ctx, i, func() (string, error) { return "input keyevent " + code, nil })
 }
 
+func (b phoneBackend) Touch(ctx context.Context, i int, device string, fingers []phone.Finger, matches phone.ScreenCheck) error {
+	on := make([]emu.Finger, len(fingers))
+	for k, f := range fingers {
+		on[k] = emu.Finger(f)
+	}
+	err := b.s.touch(ctx, i, "phone "+device, on, matches)
+	if errors.Is(err, errStaleScreen) {
+		return phone.Refuse(http.StatusConflict, "stale_screen")
+	}
+	return b.refusal("触摸", i, err)
+}
+
 const phoneTextTime = 7 * time.Second
 
 // Type goes through the host IME, which is the only way in for Chinese. The emulator's window has it to itself, so an
@@ -570,7 +582,7 @@ func phoneInstance(in emu.InstanceInfo, jobs []jobView, bootable bool, now time.
 	if running != nil {
 		kind, p = running.Kind, running.Progress
 	}
-	out := phone.Instance{Index: in.Index, Title: in.Title, Portrait: in.Config.Orientation == "portrait"}
+	out := phone.Instance{Index: in.Index, Title: in.Title, Portrait: in.Config.Orientation == "portrait", Touch: emu.CanTouch(in.Engine)}
 	switch {
 	case kind == kindStop && p != nil && p.Step == "grace":
 		out.State = "grace"

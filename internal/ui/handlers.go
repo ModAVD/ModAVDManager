@@ -35,6 +35,7 @@ type infoView struct {
 	APIVersion         int          `json:"api_version"`
 	Root               emu.RootInfo `json:"root"`
 	LiveScreenshots    bool         `json:"live_screenshots"`
+	LiveTouch          bool         `json:"live_touch,omitempty"` // new-engine instances take fingers while they move
 	BugReportSupported bool         `json:"bug_report_supported"`
 	HostGPUSupported   bool         `json:"host_gpu_supported,omitempty"`
 	GameSessions       bool         `json:"game_sessions,omitempty"`
@@ -42,7 +43,7 @@ type infoView struct {
 }
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.HostGPUSupported(), emu.GameSessionsSupported() && !HeadlessHost(), apkDialog})
+	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, sharedMemoryScreenshots && emu.CanTouch("next"), diagCheckBugReport() == nil, emu.HostGPUSupported(), emu.GameSessionsSupported() && !HeadlessHost(), apkDialog})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {

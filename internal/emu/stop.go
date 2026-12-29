@@ -108,6 +108,7 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		m = m.withRuntime(snapshot)
 	}
 	m.TypingDone(i)
+	m.touch.Close(i)
 	m.RecoverOverlay(i) // a boot screen that is gone must not leave the windows disabled (overlay.go)
 	c := &logx.Collector{}
 	mm := m.withLog(c.Sink())

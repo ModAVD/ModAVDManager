@@ -31,6 +31,7 @@ const jobs = {
       'scripts/test_phone_logic.mjs',
       'scripts/test_outbox.mjs',
       'scripts/test_typing.mjs',
+      'scripts/test_fingers.mjs',
       'scripts/test_phone_ui.mjs',
       'scripts/test_phone_iphone.mjs',
       'scripts/test_phone_full.mjs',

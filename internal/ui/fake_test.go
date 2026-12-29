@@ -77,6 +77,8 @@ type fake struct {
 	shellOut    string
 	shellErr    error
 	typed       []string // "3 text"
+	touched     []string
+	touchErr    error
 	typeErr     error
 	// onShell, when set, answers Shell instead (called without the lock, so it may wait)
 	onShell  func(command string) (*emu.ShellResult, error)
@@ -603,6 +605,13 @@ func (b fakeBackend) Type(_ context.Context, i int, ops []typing.Op) error {
 	}
 	b.f.typed = append(b.f.typed, line)
 	return b.f.typeErr
+}
+
+func (b fakeBackend) Touch(_ context.Context, i int, source string, fingers []emu.Finger) error {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	b.f.touched = append(b.f.touched, fmt.Sprintf("%d %s %v", i, source, fingers))
+	return b.f.touchErr
 }
 
 func (b fakeBackend) TypingDone(i int) {

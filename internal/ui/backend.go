@@ -57,6 +57,8 @@ type backend interface {
 	// details[Reason] is emu.TypeNoField or emu.TypeInUse when that is why it could not. TypingDone ends the typing.
 	Type(ctx context.Context, i int, ops []typing.Op) error
 	TypingDone(i int)
+	// Touch says which fingers of source are on the screen now, as the hardware has it; none lifts them all.
+	Touch(ctx context.Context, i int, source string, fingers []emu.Finger) error
 	InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error)
 	// DiskDetails reports the data disk's sizes and sparse attribute of one instance (the overlay and the new
 	// engine's backing), read on demand by the instance page; the list poll never calls it. It reads only the qcow2
