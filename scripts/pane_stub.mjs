@@ -205,7 +205,7 @@ const WINDOWS = { keymap_supported: true, game_import_supported: true, arrange_w
 export const HOSTS = {
   older: { root: WINDOWS, info: {}, caps: {} },
   windows: { root: { ...WINDOWS, capabilities: HOST_CAPS }, info: { window_start: true }, caps: LATER },
-  linux: { root: { homepage_supported: true, manual_sdk_advice: '请手动准备 SDK', capabilities: { ...HOST_CAPS, reports: false, components_fetch: false, update: false, windows_features: false, frame_generation: false } },
+  linux: { root: { homepage_supported: true, manual_sdk_advice: '请手动准备 SDK', capabilities: { ...HOST_CAPS, components_fetch: false, update: false, windows_features: false, frame_generation: false } },
     info: { window_start: true }, caps: { ...LATER, ...STOCK, app_root: false } },
   macos: { root: { homepage_supported: true, capabilities: { ...HOST_CAPS, windows_features: false, frame_generation: false } },
     info: { window_start: true }, caps: { ...LATER, ...STOCK, force_stop: false, window_fps: false, app_root: false, device_profile: false } },

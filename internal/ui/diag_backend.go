@@ -143,7 +143,7 @@ func (b *realDiagBackend) Collect(ctx context.Context, opt DiagCollectOptions, p
 	if err != nil {
 		return nil, err
 	}
-	return &DiagCollectResult{ZipPath: res.ZipPath, ZipBytes: res.ZipBytes, ZipSize: res.ZipSize,
+	return &DiagCollectResult{ZipPath: res.ZipPath, Folder: res.Folder, ZipBytes: res.ZipBytes, ZipSize: res.ZipSize,
 		Entries: res.Entries, Stage: res.Stage, StageKept: res.StageKept, StageError: res.StageError,
 		Problems: res.Problems, MasFound: res.MasFound, Summary: res.Summary, PrivacyNote: res.PrivacyNote}, nil
 }

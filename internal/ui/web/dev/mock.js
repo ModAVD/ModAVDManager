@@ -60,7 +60,7 @@ const HOSTS = {
   windows: { flags: every(true, 'game_import_supported', 'homepage_supported', 'arrange_windows_supported', 'keymap_supported'),
     capabilities: every(true, ...HOST_CAPS), caps: every(true, ...LATER_CAPS) },
   linux: { flags: { homepage_supported: true, manual_sdk_advice: '请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator、platform-tools 和 Android 17 Google Play x86_64 镜像（mock）' },
-    capabilities: { ...every(false, ...HOST_CAPS), open_folders: true }, caps: { ...every(true, ...LATER_CAPS), app_root: false, ...STOCK_CAPS },
+    capabilities: { ...every(false, ...HOST_CAPS), reports: true, open_folders: true }, caps: { ...every(true, ...LATER_CAPS), app_root: false, ...STOCK_CAPS },
     accel: ['KVM', '请确认已启用 KVM 且当前用户可以读写 /dev/kvm，再运行 emulator -accel-check'] },
   macos: { flags: { homepage_supported: true },
     capabilities: { ...every(true, ...HOST_CAPS), windows_features: false, frame_generation: false }, caps: { ...every(false, ...LATER_CAPS), window_show: true, window_detach: true, ...STOCK_CAPS },
@@ -1201,7 +1201,7 @@ async function handle(url, init) {
     const r = db.phone(p, method, body);
     return Array.isArray(r) ? fail(r[0], r[1], r[2]) : json(r);
   }
-  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: host.capabilities.reports, live_screenshots: host === HOSTS.windows, window_start: !db.nowindow, ...(db.game ? { game_sessions: true } : {}) });
+  if (p === '/api/info') return json({ version: '0.1.0', protocol: 1, root: rootInfo(), bug_report_supported: host === HOSTS.windows, live_screenshots: host === HOSTS.windows, window_start: !db.nowindow, ...(db.game ? { game_sessions: true } : {}) });
   if (p === '/api/update') return json(updateView);
   if (p === '/api/update/check' && method === 'POST') {
     await sleep(400);

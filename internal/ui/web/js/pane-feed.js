@@ -126,7 +126,7 @@ function exportPart({ signal }) {
       const failed = last?.state === 'failed' && last;
       const big = r && r.zip_bytes > GITHUB_ATTACH;
       task.set(job ? rootTask(job) : null);
-      done.set(r ? { tone: big ? 'warn' : 'ok', title: T.done.log(r.zip_size || fmtBytes(r.zip_bytes)), text: big ? T.feed.big : T.feed.local, acts: A.folderAct('collect-info', undefined, last.id) }
+      done.set(r ? { tone: big ? 'warn' : 'ok', title: T.done.log(r.zip_size || fmtBytes(r.zip_bytes)), text: big ? T.feed.big : r.folder ? T.feed.localAt(r.folder) : T.feed.local, acts: A.folderAct('collect-info', undefined, last.id) }
         : failed ? { tone: 'err', title: T.feed.bad, text: whyTask(failed).text, acts: [isFull(failed) && inRoot(failed) && showUsage, { text: T.act.retry, run: () => void run() }].filter(Boolean) } : null);
       showIn(go, can && !job && !r && !failed);
       showIn(again, !!r);
