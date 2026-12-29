@@ -138,8 +138,23 @@ func TestNextMemoryMetadata(t *testing.T) {
 	}
 }
 
+func TestNextCreateAtMemoryLimit(t *testing.T) {
+	r := nextRoot(t)
+	in, err := Create(r, 3, CreateOptions{Engine: engine.Next, MemoryMB: 8192, CPU: 6,
+		DataPartitionGB: AutoDataPartitionGB, FPS: DefaultFPS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := in.Config.Value("hw.ramSize"); got != "8192" {
+		t.Errorf("hw.ramSize = %q, want the plain upper-bound value", got)
+	}
+	if got := MemoryFor(r, 3); got != 8192 {
+		t.Errorf("metadata memory = %d, want 8192", got)
+	}
+}
+
 func TestNextResourceLimits(t *testing.T) {
-	for _, mb := range []int{1024, 1025, 2941, 5120, 6144} {
+	for _, mb := range []int{1024, 1025, 2941, 5120, 6144, 8192} {
 		for _, cpu := range []int{1, 3, 5, 6} {
 			got, cores, _, err := ValidateOptionsFor(engine.Next, &mb, &cpu, nil)
 			if err != nil || got != mb || cores != cpu {
@@ -147,7 +162,7 @@ func TestNextResourceLimits(t *testing.T) {
 			}
 		}
 	}
-	for _, tc := range []struct{ mb, cpu int }{{512, 1}, {1023, 1}, {6145, 1}, {1024, 0}, {1024, 7}} {
+	for _, tc := range []struct{ mb, cpu int }{{512, 1}, {1023, 1}, {8193, 1}, {1024, 0}, {1024, 7}} {
 		if _, _, _, err := ValidateOptionsFor(engine.Next, &tc.mb, &tc.cpu, nil); errs.CodeOf(err) != errs.InvalidArgument {
 			t.Fatalf("%+v: %v", tc, err)
 		}
@@ -169,7 +184,7 @@ func TestNextResourceLimits(t *testing.T) {
 		mb       int
 		ok       bool
 	}{
-		{"", "", 6144, true}, {"1", "0", 1024, true}, {"3", "200", 1973, true},
+		{"", "", 6144, true}, {"", "", 8192, true}, {"", "", 8193, false}, {"1", "0", 1024, true}, {"3", "200", 1973, true},
 		{"7", "60", 4096, false}, {"0.6", "60", 4096, false},
 		{"3", "1001", 4096, true}, {"3", "-1", 4096, true}, {"3", "60", 512, false},
 	} {
@@ -320,9 +335,9 @@ func TestNextCreateRefusals(t *testing.T) {
 	t.Run("above the Next memory range", func(t *testing.T) {
 		r := nextRoot(t)
 		o := opt
-		o.MemoryMB = 6145
+		o.MemoryMB = 8193
 		_, err := Create(r, 3, o)
-		if errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), "1024–6144 MB") {
+		if errs.CodeOf(err) != errs.InvalidArgument || !strings.Contains(err.Error(), "1024–8192 MB") {
 			t.Fatalf("err = %v", err)
 		}
 		assertNoInstance(t, r, 3)
@@ -352,7 +367,7 @@ func TestNextUpdateKeepsPlainRAMAndLargerDisk(t *testing.T) {
 		DataPartitionGB: AutoDataPartitionGB, FPS: 60}); err != nil {
 		t.Fatal(err)
 	}
-	mem := 4096
+	mem := 8192
 	if _, err := Update(r, 3, UpdateOptions{MemoryMB: &mem}); err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +375,7 @@ func TestNextUpdateKeepsPlainRAMAndLargerDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Value("hw.ramSize"); got != "4096" {
+	if got := cfg.Value("hw.ramSize"); got != "8192" {
 		t.Errorf("hw.ramSize = %q, want the plain number", got)
 	}
 	gb := 300

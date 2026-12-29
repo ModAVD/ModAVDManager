@@ -23,6 +23,7 @@
 - 改 Go 代码至少运行 `go vet ./...` 和 `go test ./...`，`gofmt -l .` 不能有输出。再分别设 `GOOS=darwin GOARCH=arm64`、`GOOS=linux GOARCH=amd64` 跑 `go vet ./...`；设了 `GOOS` 只跑 `go vet`，不跑 `go test`。
 - 改了 Go 代码再跑一次依赖检查：`go test -count=1 -tags=archcheck ./scripts/archcheck -args "-targets=linux,windows,darwin-nocgo"`。CI 会跑，普通的 `go test ./...` 不包含它。没过时按[引擎依赖检查](scripts/archcheck/README.md)处理。
 - CI（`.github/workflows/ci.yml`）在 Windows 上还会跑 `scripts/` 里的一部分 Node 测试、`build.ps1`、隐私扫描和 Python 脚本测试，在 macOS、Ubuntu 上跑 `go vet`、`go test`。改了 `internal/ui/web/` 或手机页 `internal/ui/phone/web/` 的脚本，就在本地跑对应的 `node --experimental-vm-modules --test scripts/test_*.mjs`。
+- PR 的检查因为网络或机器偶发失败时，组织成员在 PR 下评论 `/rerun`（只写这一句），会重跑当前提交上失败和被取消的任务，不需要 Write 权限。先看日志，确认不是改动引起的再重跑。
 - Windows GUI、更新、签名和问题包路径的改动要在 PR 里写清实际运行过的检查。
 
 ## 做事

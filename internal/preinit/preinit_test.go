@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -106,13 +107,17 @@ func TestNameSystemPartitionOtherImage(t *testing.T) {
 }
 
 func TestNameSystemPartitionEndsWithTheSwitch(t *testing.T) {
-	g := start(t, time.Minute)
-	g.write("sys/block/dm-0/dm/name", "vendor\n")
-	time.Sleep(20 * time.Millisecond)
-	if err := os.Rename(filepath.Join(g.root, "sys"), filepath.Join(g.root, "moved")); err != nil {
-		t.Fatal(err)
-	}
-	g.ended()
+	synctest.Test(t, func(t *testing.T) {
+		g := &guest{t, t.TempDir(), make(chan struct{})}
+		g.write("sys/block/dm-0/dm/name", "vendor\n")
+		go func() { nameSystemPartition(g.root, time.Minute); close(g.done) }()
+		// With the fixture already mounted, the worker's first sleep follows its observation of /sys/block.
+		synctest.Wait()
+		if err := os.Rename(filepath.Join(g.root, "sys"), filepath.Join(g.root, "moved")); err != nil {
+			t.Fatal(err)
+		}
+		g.ended()
+	})
 }
 
 func TestNameSystemPartitionKeepsANameInUse(t *testing.T) {

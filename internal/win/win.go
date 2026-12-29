@@ -41,6 +41,9 @@ type StartOptions struct {
 	// NoErrorDialogs: start with Windows' hard-error message boxes (a missing DLL, a GP fault) off. The mode is set
 	// around this one CreateProcess and restored right after; the child inherits it (see win.WithoutErrorDialogs).
 	NoErrorDialogs bool
+	// PresentPipeHandles is used only for the two private, launcher-owned
+	// frame transport ends. They are explicitly listed, never broad inheritance.
+	PresentPipeHandles []syscall.Handle
 }
 
 // OrphanHelper is the path of an executable that implements SpawnHelperMain as `<OrphanHelper> __spawn` (the CLI

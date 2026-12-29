@@ -413,6 +413,8 @@ function updateCard(c, inst) {
   dress(c);
   const { v, s } = describe(c);
   const size = sizeOf(c);
+  // A list row or small card has no picture to replace the full-size still.
+  if (!pictured(c)) dropStill(c);
   const live = inst.status === 'online';
   const name = label(inst);
   c.failure = s.st === 'bad' ? failureOf(inst, v) : null;

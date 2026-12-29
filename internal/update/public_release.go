@@ -43,7 +43,7 @@ func (u *Updater) publicGitHubRelease(ctx context.Context) *release {
 		return nil
 	}
 	tag, ok := strings.CutPrefix(location.String(), releases+"tag/")
-	version, valid := ParseVersion(tag)
+	version, valid := parseRelease(tag)
 	if !ok || !valid || tag != version.String() {
 		return nil
 	}
@@ -88,7 +88,7 @@ func (u *Updater) publicGitHubRelease(ctx context.Context) *release {
 	if match == nil || json.Unmarshal([]byte(match[1]), &note) != nil || note.Version != tag || note.MinAutoMAS == nil || note.NextOnly == nil {
 		return nil
 	}
-	minimum, ok := ParseVersion(note.MinUpdater)
+	minimum, ok := parseRelease(note.MinUpdater)
 	autoMAS, _, _ := strings.Cut(strings.TrimSpace(*note.MinAutoMAS), "-")
 	if _, valid := ParseVersion(autoMAS); !ok || !valid {
 		return nil

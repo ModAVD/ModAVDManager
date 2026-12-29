@@ -12,5 +12,6 @@
   "建不了锁文件目录 %s: %v": "Cannot create lock file folder %s: %v",
   "打不开锁文件 %s: %v": "Cannot open lock file %s: %v",
   "锁文件 %s 加锁失败: %v": "Failed to lock lock file %s: %v",
-  "锁文件不是普通文件": "The lock file is not a regular file"
+  "锁文件不是普通文件": "The lock file is not a regular file",
+  "Vulkan 显卡枚举异常": "Vulkan GPU enumeration failed unexpectedly"
 }

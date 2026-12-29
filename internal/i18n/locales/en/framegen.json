@@ -1,0 +1,5 @@
+{
+  "补帧倍率只能是 2 到 6": "The frame generation multiplier must be 2 to 6",
+  "补帧只能是 off、fsr、xess 或 dlss": "Frame generation must be off, fsr, xess or dlss",
+  "超分辨率只能是 off、1080p、1440p 或 2160p": "Super resolution must be off, 1080p, 1440p or 2160p"
+}

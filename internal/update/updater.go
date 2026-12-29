@@ -58,6 +58,9 @@ type Options struct {
 	// Source, when not "", is the update source of this run instead of the saved setting (SourceGitHub or
 	// SourceMirrorChyan; `modavd update --source`). Never saved.
 	Source string
+	// Channel, when not "", is the update channel of this run instead of the root's (ChannelStable or ChannelBeta;
+	// `modavd update --channel`). Never saved.
+	Channel string
 	// CDK, when not nil, is the MirrorChyan CDK of this run instead of the saved one, "" for none (`modavd update
 	// --cdk-dpapi`, already checked by CallerCDK). Never saved, logged or reported.
 	CDK *string
@@ -145,6 +148,7 @@ type Status struct {
 	EngineDamaged          bool     `json:"engine_damaged,omitempty"` // the package is known but its engine is incomplete
 	CurrentBuild           string   `json:"current_build"`            // Pkg.BuildId: mas-N (legacy, up to 0.41) or X.Y.Z; "" when unknown
 	Source                 string   `json:"source"`                   // in effect: --source, else the setting (github / mirrorchyan)
+	Channel                string   `json:"channel"`                  // in effect: --channel, else the root's (stable / beta)
 	CDKSet                 bool     `json:"cdk_set"`                  // a MirrorChyan CDK is in effect (--cdk-dpapi or saved; never the CDK)
 	GitHubTokenSet         bool     `json:"github_token_set"`
 	Checked                bool     `json:"checked"` // a source was asked and answered
@@ -215,7 +219,7 @@ func (u *Updater) status() *Status {
 	if u.Opt.PackagePath == "" && !u.hasNativeTransaction() && !u.localOperation {
 		set = u.settings()
 	}
-	st := &Status{Root: u.Root.Dir, Source: set.Source, CDKSet: set.HasCDK(), GitHubTokenSet: set.githubToken != "", Notices: []string{}}
+	st := &Status{Root: u.Root.Dir, Source: set.Source, Channel: u.channel(), CDKSet: set.HasCDK(), GitHubTokenSet: set.githubToken != "", Notices: []string{}}
 	if st.blocked = u.updateBlocked(); st.blocked != nil {
 		e := errs.As(st.blocked)
 		st.NotUpdatableReason, st.Advice = e.Message, e.Advice
@@ -235,7 +239,7 @@ func (u *Updater) status() *Status {
 	}
 	state := u.l.readState()
 	st.Phase = phaseOf(state)
-	if v, ok := u.l.stagedVersion(); ok {
+	if v, ok := u.l.stagedVersion(); ok && u.onChannel(v) {
 		st.PreparedVersion = v.String()
 	}
 	if lr := state.Get("lastResult"); lr.Kind() == jsonord.Object {
@@ -297,6 +301,8 @@ func (u *Updater) fillLatest(st *Status, r *release) {
 		st.Message = st.RepairMessage(false)
 	case st.UpdateAvailable:
 		st.Message = "有新版本 " + r.version.Display()
+	case ok && local.Preview() && st.Channel == ChannelStable:
+		st.Message = "装着预览版 " + local.Display() + "，有更新的正式版时再更新"
 	case ok:
 		st.Message = "已经是最新版本（" + local.Display() + "）"
 	}
@@ -467,6 +473,9 @@ func (u *Updater) Prepare(ctx context.Context) (*Status, error) {
 func (u *Updater) prepare(ctx context.Context, st *Status) error {
 	if phaseOf(u.l.readState()) == phaseSwapping {
 		return errs.New(errs.Busy, "上一次换上还没收尾，请稍后再试")
+	}
+	if v, ok := u.l.stagedVersion(); ok && !u.onChannel(v) {
+		u.l.abortStaging("准备好的是预览版，这个根目录现在只用正式版")
 	}
 	u, err := u.forNetwork()
 	if err != nil {
@@ -701,13 +710,13 @@ func (u *Updater) minimumUpdater(min string) (Version, bool) {
 }
 
 // minUpdaterBlocked is whether local must first reach min: the parsed minimum and true. A malformed or absent
-// minimum blocks nothing.
+// minimum blocks nothing. A preview has the updater of its release.
 func minUpdaterBlocked(local Version, known bool, min string) (Version, bool) {
 	if min == "" {
 		return Version{}, false
 	}
-	want, ok := ParseVersion(min)
-	if !ok || (known && !local.Less(want)) {
+	want, ok := parseRelease(min)
+	if !ok || (known && !local.Release().Less(want)) {
 		return Version{}, false
 	}
 	return want, true

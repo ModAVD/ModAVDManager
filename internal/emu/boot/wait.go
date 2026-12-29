@@ -36,19 +36,22 @@ type Device struct {
 	// Any notification wakes probing. Only a new transport may need a
 	// one-time restore if it subsequently disappears.
 	Registration <-chan bool
-	Restore      func(context.Context, host.Process) bool
-	Probe        func(context.Context, bool) (bool, bool)
-	Register     func(context.Context) bool
-	Authorized   func()
-	Recover      func(context.Context) (bool, error)
-	Unusable     func(time.Time) error
+	// Restore distinguishes refusing preflight from entering the send path.
+	Restore    func(context.Context, host.Process) (attempted, sent bool)
+	Probe      func(context.Context, bool) (bool, bool)
+	Register   func(context.Context) bool
+	Authorized func()
+	Recover    func(context.Context) (bool, error)
+	Unusable   func(time.Time) error
 }
 
 type Reporting struct {
 	ClassicReported   func(host.Process) bool
 	OnClassicReported func()
-	FirstAnswer       func()
-	Progress          func(time.Duration, bool) bool
+	// PackagedReported reports only a complete engine marker appended by this launch.
+	PackagedReported func() bool
+	FirstAnswer      func()
+	Progress         func(time.Duration, bool) bool
 }
 
 var ErrClosing = errs.Wrap(errs.Canceled, context.Canceled, "已取消")
@@ -73,6 +76,23 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 	var lastProbe time.Time
 	var registered host.Process
 	var retryAt time.Time
+	var reportAt time.Time
+	var reportOwner host.Process
+	report := b.PackagedReported
+	if !in.UseRegistrationHint() || d.Restore == nil {
+		report = nil
+	}
+	registrationAttempted := false
+	restore := func(q host.Process) bool {
+		if registrationAttempted || time.Until(probeUntil) <= restoreBudget || p.Stopped(q) || p.Closing(q) {
+			return false
+		}
+		attempt, cancel := context.WithTimeout(ctx, restoreBudget)
+		defer cancel()
+		attempted, sent := d.Restore(attempt, q)
+		registrationAttempted = attempted
+		return sent
+	}
 	sawADB := false
 	wokeOnReport := false // the wait was cut short by bootcompleted.ini (see the sleep below)
 	for {
@@ -89,6 +109,14 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 		replaced := found && in.Adopted != nil && DifferentProcess(*in.Adopted, q)
 		if replaced {
 			found = false // neither register nor probe the replacement on the old boot's behalf
+		}
+		// A log marker is for this launch, not for a replacement qemu.
+		if report != nil {
+			if reportOwner.PID != 0 && (!found || DifferentProcess(reportOwner, q) || q.Created == 0) {
+				report = nil
+			} else if found && q.PID != 0 && q.Created != 0 {
+				reportOwner = q
+			}
 		}
 		if found && onQemu != nil {
 			// before the getprop, which may take seconds: a cancel then must find qemu already recorded
@@ -116,9 +144,11 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 					d.Registration = nil
 				}
 			}
-			if b.FirstAnswer != nil && !sawADB && (done || answered) {
+			if !sawADB && (done || answered) {
 				sawADB = true
-				b.FirstAnswer()
+				if b.FirstAnswer != nil {
+					b.FirstAnswer()
+				}
 			}
 			if context.Cause(ctx) == ErrStopped || p.Stopped(q) {
 				return host.Process{}, ErrStopped
@@ -141,6 +171,7 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 				if again {
 					registered = host.Process{}
 					d.Registration = nil
+					report = nil // authorization recovery owns this path
 					continue
 				}
 			}
@@ -152,13 +183,32 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 		// a full poll to settle first. Only the same launch gets one attempt.
 		if registered.PID != 0 && !time.Now().Before(retryAt) {
 			registered = host.Process{}
-			if time.Until(probeUntil) > restoreBudget && !p.Stopped(q) && !p.Closing(q) {
-				attempt, cancel := context.WithTimeout(ctx, restoreBudget)
-				restored := d.Restore(attempt, q)
-				cancel()
-				if restored {
-					continue
+			// Preserve the old notification's single opportunity. If it comes
+			// first, a later engine report does not start another preflight.
+			report = nil
+			if restore(q) {
+				continue
+			}
+		}
+		// The packaged engine can finish even when track-devices never saw an
+		// authorizing/device transport. Give ADB two polls to settle, then use
+		// the same single, identity-checked restore. Only an actual send attempt
+		// uses the registration budget; preflight refusal leaves a later
+		// ordinary notification usable. A marker is not ADB readiness.
+		if report != nil && !registrationAttempted && !sawADB && found && reportOwner.PID != 0 {
+			if report() {
+				if reportAt.IsZero() {
+					reportAt = time.Now()
 				}
+				if time.Since(reportAt) >= 2*in.Poll {
+					report = nil
+					if restore(q) {
+						d.Registration = nil
+						continue // confirm with the normal boot probe immediately
+					}
+				}
+			} else {
+				reportAt = time.Time{}
 			}
 		}
 		// Android is up but adb does not answer: register the instance with a private server that came up (or was
@@ -214,7 +264,7 @@ func Wait(ctx context.Context, in Request, p Processes, d Device, b Reporting, o
 			case <-ctx.Done():
 				return host.Process{}, contextError(ctx)
 			case seen := <-d.Registration:
-				if seen && found && q.PID != 0 && q.Created != 0 && in.UseRegistrationHint() && d.Restore != nil {
+				if seen && !registrationAttempted && found && q.PID != 0 && q.Created != 0 && in.UseRegistrationHint() && d.Restore != nil {
 					registered = q
 					retryAt = time.Now().Add(in.Poll)
 				}

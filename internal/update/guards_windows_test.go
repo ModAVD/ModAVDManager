@@ -257,7 +257,7 @@ func TestManualUpgradeRecognizedAfterDeletingEmulator(t *testing.T) {
 				}
 			}
 			metadata := read(t, r, "mas-avd.json")
-			if v, ok := LocalVersion(r); !ok || v != (Version{0, 36, 0}) {
+			if v, ok := LocalVersion(r); !ok || v != releaseVersion(0, 36, 0) {
 				t.Fatalf("before: %v %v", v, ok)
 			}
 			if deleteEmulator {
@@ -278,10 +278,10 @@ func TestManualUpgradeRecognizedAfterDeletingEmulator(t *testing.T) {
 			v, ok := LocalVersion(r)
 			err := u.minUpdaterCheck(&release{minUpdater: "v0.37.0"})
 			if deleteEmulator {
-				if !ok || v != (Version{0, 37, 0}) || err != nil {
+				if !ok || v != releaseVersion(0, 37, 0) || err != nil {
 					t.Fatalf("installed version after the manual upgrade: %v %v, min_updater check: %v", v, ok, err)
 				}
-			} else if v == (Version{0, 37, 0}) || errs.CodeOf(err) != errs.NotReady {
+			} else if v == releaseVersion(0, 37, 0) || errs.CodeOf(err) != errs.NotReady {
 				// This is why the step is in the advice.
 				t.Fatalf("a stale sdk\\emulator was expected to keep the old version: %v %v, %v", v, ok, err)
 			}
@@ -311,10 +311,10 @@ func TestInstallRechecksMinUpdaterOfStagedVersion(t *testing.T) {
 	if errs.CodeOf(err) != errs.NotReady || !strings.Contains(err.Error(), "先升级到 0.37.0") || st.Updated {
 		t.Fatalf("must refuse: %+v %v", st, err)
 	}
-	if v, _ := LocalVersion(u.Root); v != (Version{0, 36, 0}) {
+	if v, _ := LocalVersion(u.Root); v != releaseVersion(0, 36, 0) {
 		t.Fatalf("installed anyway: %v", v)
 	}
-	if v, ok := u.l.stagedVersion(); !ok || v != (Version{0, 37, 0}) {
+	if v, ok := u.l.stagedVersion(); !ok || v != releaseVersion(0, 37, 0) {
 		t.Fatalf("the stage must stay: %v %v", v, ok)
 	}
 }

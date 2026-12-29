@@ -14,11 +14,13 @@ import (
 	emubridge "modavd/internal/emu/bridge"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/game"
+	"modavd/internal/emu/hostlaunch"
 	"modavd/internal/emu/hostsched"
 	"modavd/internal/emu/ksu"
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/framegen"
 	"modavd/internal/host"
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
@@ -421,6 +423,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 		nextIntent = nil
 		res, launchedAt, marker, mode = &StartResult{}, time.Time{}, nil, setupAdopted
 		var emulator, adopted *host.Process
+		var bootReport *emuboot.PackagedBootReport
 		var bootLock *host.FileLock
 		var adoptedAt time.Time
 		p, running, err := startFindQemu(m, i)
@@ -548,9 +551,20 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if !opt.skipWarmPrefetch(settings) {
 				endDataPrefetch = m.startDataPrefetch(ctx, inst, settings)
 			}
+			// A private GPU frame channel belongs only to this paired cold boot.
+			// A headless boot or later adopted window keeps the ordinary RGB path.
+			if launchWindow && rt.Window == engine.WindowManager && plan.engine == engine.Next && framegen.WantsDepth(m.Root.InstanceMeta(i), m.Root.SDK()) {
+				plan.presentPipe = hostlaunch.NewPresentPipePair(launcherExe(m.Root, engine.Next), emuwindow.Exe(m.Root))
+				if plan.presentPipe != nil {
+					defer plan.presentPipe.Close()
+				}
+			}
 			spawn := trace.Begin("launch")
 			p, err := m.startEmulator(ctx, i, plan, newStop, spawnBootProcess)
 			spawn.Finish(err)
+			if plan.presentPipe != nil {
+				plan.presentPipe.CloseEngine()
+			}
 			if err != nil && (rt.Process != engine.DarwinNextProcess || p.PID == 0 || p.Created == 0) {
 				bootLock.Unlock()
 				return emuboot.Attempt{}, err
@@ -564,6 +578,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			res.launchWindow = launchWindow
 			mode = setupLaunched
 			res.LogFile = plan.logPath
+			bootReport = plan.bootReport
 			nextIntent = plan.nextServices
 			stock = plan.stock
 			stock.Restarted = opt.nextRestarted
@@ -584,7 +599,10 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			if launchWindow && rt.Window == engine.WindowManager && !root.CurrentPlatform().Linux() {
 				// The engine is headless; the window is the manager's own program. Not waited
 				// for: the boot goes on whether it starts or not (a failure is only a warning).
-				m.startWindowProgram(ctx, inst, p)
+				m.startWindowProgram(ctx, inst, p, plan.presentPipe)
+				if plan.presentPipe != nil {
+					plan.presentPipe.Close()
+				}
 			}
 			prog.emit("launch", fmt.Sprintf("实例 %d 的模拟器已拉起（pid %d），等安卓开机", i, p.PID), progressLaunch)
 		}
@@ -632,7 +650,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 					}
 				}
 				wait := trace.Begin("wait-boot")
-				q, err := m.waitBoot(waitCtx, i, timeout, emulator, adopted, res.LogFile, prog, observe, stopSeen, early)
+				q, err := m.waitBoot(waitCtx, i, timeout, emulator, adopted, res.LogFile, prog, observe, stopSeen, early, bootReport)
 				wait.Finish(err)
 				return q, err
 			},

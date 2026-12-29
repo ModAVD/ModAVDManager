@@ -323,6 +323,23 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 		return nil, errs.Newf(errs.NotFound, "ModAVD 实例 %d 不存在", i)
 	}
 	applied := map[string]any{}
+	if c := req.FrameGeneration; c.Any() {
+		if err := c.Validate(); err != nil {
+			return nil, err
+		}
+		if c.Backend != nil {
+			in.Config.FrameGeneration = *c.Backend
+			applied["frame_generation"] = *c.Backend
+		}
+		if c.Multiplier != nil {
+			in.Config.FrameMultiplier = *c.Multiplier
+			applied["frame_multiplier"] = *c.Multiplier
+		}
+		if c.Upscale != nil {
+			in.Config.SuperResolution = *c.Upscale
+			applied["super_resolution"] = *c.Upscale
+		}
+	}
 	if req.ShowWindowFPS != nil {
 		in.Config.ShowWindowFPS = *req.ShowWindowFPS
 		applied["show_window_fps"] = *req.ShowWindowFPS

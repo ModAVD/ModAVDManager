@@ -69,7 +69,7 @@ const DEVICES = [{ id: 'xiaomi-18', name: 'Xiaomi 18', manufacturer: 'Xiaomi', b
   { id: 'pixel-9-pro', name: 'Google Pixel 9 Pro', manufacturer: 'Google', brand: 'google', model: 'Pixel 9 Pro' }];
 function makeNext(inst) {
   Object.assign(inst, { engine: 'next', engine_caps: NEXT_CAPS, bridge: 'off', play_store: true, next_app_root: { index: inst.index, setting: 'auto', enabled: false, manager_installed: null } });
-  Object.assign(inst.config, { next_translator: 'auto', show_window_fps: false, device_profile: 'default', data_encryption: 'none' });
+  Object.assign(inst.config, { next_translator: 'auto', show_window_fps: false, frame_generation: 'off', frame_multiplier: 2, super_resolution: 'off', device_profile: 'default', data_encryption: 'none' });
 }
 
 const GPU = 'Google (NVIDIA Corporation), Android Emulator OpenGL ES Translator (NVIDIA GeForce RTX 3060/PCIe/SSE2), OpenGL ES 3.0 (4.5.0 NVIDIA 566.36)';
@@ -438,7 +438,10 @@ function componentList() {
     { id: 'play-store', name: 'Google Play 商店', version: db.store.ready ? '14' : '', build: '', installed: db.store.ready, optional: true, local_sdk: false }];
 }
 
-const sdkJob = () => db.jobs.find((j) => (j.kind === 'components' || j.kind === 'playstore-import') && j.state === 'running');
+const sdkJob = () => db.jobs.find((j) => ['components', 'playstore-import', 'framegen-fetch'].includes(j.kind) && j.state === 'running');
+// the runtimes of 补帧
+const frameStatus = () => ({ supported: true, runtimes: [['fsr', 'AMD FSR', '2.4.0', 28.3], ['xess', 'Intel XeSS', '3.0.2', 22.3], ['dlss', 'NVIDIA DLSS', '2.14.16', 34.7]]
+  .map(([id, name, version, mb]) => ({ id, name, version, ready: !!db.frames?.[id], download_bytes: mb * 2 ** 20, license_url: 'https://example.com/' + id })) });
 
 // 使用我自己的文件: the mock knows a file by its name (the real import by its size, then its hash): *.zip is the Play
 // image, the five names are the files, a name with "bad" fails its hash, anything else is not one of them.
@@ -1096,7 +1099,7 @@ async function runCreates(jobs, body) {
 const runningJobOf = (i) => db.jobs.find((j) => j.index === i && j.state === 'running');
 
 const updateView = {
-  source: 'github', cdk_set: false, github_token_set: false, current_version: 'v0.45.0',
+  source: 'github', channel: 'stable', cdk_set: false, github_token_set: false, current_version: 'v0.45.0',
   latest_version: '', updatable: true, can_install: true, checking: false,
 };
 
@@ -1162,7 +1165,7 @@ async function handle(url, init) {
     await sleep(400);
     const mode = db.update;
     if (mode === 'bad') { Object.assign(updateView, { error: { code: 'update_unavailable', message: '连不上更新源（mock）', advice: '检查网络' } }); return json(updateView); }
-    Object.assign(updateView, { checked: true, error: null, latest_version: mode === 'new' ? updateView.current_version : 'v0.46.0', update_available: mode !== 'new', latest_size: 338 * 2 ** 20,
+    Object.assign(updateView, { checked: true, error: null, latest_version: mode === 'new' ? updateView.current_version : updateView.channel === 'beta' ? 'v0.47.0-beta.1' : 'v0.46.0', update_available: mode !== 'new', latest_size: 338 * 2 ** 20,
       ...(mode === 'min' && { updater_upgrade_required: true, required_updater: 'v0.45.0', advice: '请从 ModAVD 发布页下载 0.45.0 版整包 ZIP（mock）。' }),
       ...(mode === 'fail' && { last_update_failure: { code: 'update_rejected', message: '下载的文件大小不对（mock）', advice: '重试' } }) });
     return json(updateView);
@@ -1173,6 +1176,7 @@ async function handle(url, init) {
     if ('cdk' in body) Object.assign(updateView, { cdk_set: !!body.cdk, cdk_tail: body.cdk.length < 12 ? '' : body.cdk.slice(-4) });
     if ('github_token' in body) Object.assign(updateView, { github_token_set: !!body.github_token, github_token_tail: body.github_token.length < 12 ? '' : body.github_token.slice(-4) });
     if ('source' in body) updateView.source = body.source;
+    if ('channel' in body) updateView.channel = body.channel;
     return json(updateView);
   }
   if (p === '/api/update/apply' && method === 'POST') {
@@ -1219,7 +1223,28 @@ async function handle(url, init) {
   }
   if (p === '/api/components' && method === 'GET') {
     if (db.diagMode === 'components-error') return errResp('internal', '组件状态暂不可用', '稍后重试');
-    return json({ root: ROOT, components: componentList(), play_store: storeStatus(), kernelsu: ksuStatus() });
+    return json({ root: ROOT, components: componentList(), play_store: storeStatus(), kernelsu: ksuStatus(), frame_generation: frameStatus() });
+  }
+  if (p === '/api/components/fetch-framegen' && method === 'POST') {
+    if (sdkJob()) return errResp('busy', '另一次组件安装尚未结束');
+    if (body.accept_license !== true || !body.license_sha256) return errResp('usage', '下载补帧组件必须明确同意许可协议');
+    const j = newJob('framegen-fetch', -1);
+    j.target = body.id;
+    setTimeout(() => { db.frames = { ...db.frames, [body.id]: true }; }, 2500);
+    runDiag(j, 'components');
+    return json(j, 202);
+  }
+  if (p === '/api/components/framegen-license' && method === 'GET') {
+    await sleep(600);
+    return json({ license: `Terms (mock) of ${url.searchParams.get('id')}\n\n1. LICENSE. …`, license_sha256: 'ab'.repeat(32) });
+  }
+  if (p === '/api/components/remove-framegen' && method === 'POST') {
+    db.frames = { ...db.frames, [body.id]: false };
+    return json({});
+  }
+  if (p === '/api/components/framegen-capabilities' && method === 'GET') {
+    await sleep(800);
+    return json({ capabilities: { xess: { available: true, max_multiplier: 4 }, dlss: { available: true, max_multiplier: 2 } } });
   }
   if (p === '/api/components/legacy' && method === 'GET') {
     const items = db.junk ? [{ id: 'system-image', name: 'Android 17 调试版系统镜像', path: 'x', bytes: 3.4 * 2 ** 30 }, { id: 'play-store', name: '商店组件 play-store-next', path: 'y', bytes: 0.2 * 2 ** 30 }] : [];
@@ -1362,7 +1387,7 @@ async function handle(url, init) {
         Object.assign(inst.config, { orientation: body.orientation, width: w, height: inst.config.resolution });
         applied.orientation = body.orientation;
       }
-      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'next_translator', 'device_profile']) {
+      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'frame_generation', 'frame_multiplier', 'super_resolution', 'next_translator', 'device_profile']) {
         if (body[k] != null) { inst.config[k] = k === 'fps' && inst.engine !== 'next' ? snapFPS(body[k]) : body[k]; applied[k] = inst.config[k]; }
       }
       if (body.sound != null) {

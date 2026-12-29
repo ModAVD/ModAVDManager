@@ -50,6 +50,7 @@
 //	servers                                               emu.ServersResult
 //	version                                               VersionResult {"version","protocol","go"} (no root needed)
 //	update [status|check|prepare|install|recover]         update.Status (the ModAVD package of the root; see update)
+//	update status|check|prepare|install [--channel stable|beta]   the same on this run's update channel instead of the root's
 //	update status|check|prepare|install [--source github|mirrorchyan] [--cdk-dpapi B64]   the same with this run's
 //	                                                      source / MirrorChyan CDK instead of the saved settings
 //	update install --after-pid P --reopen EXE [--reopen-arg A]...   the same, for the manager's 更新 (update/handoff.go)

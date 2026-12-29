@@ -49,7 +49,7 @@ func pollUntil(ctx context.Context, limit, every time.Duration, ok func() bool) 
 
 // waitBoot supplies Manager-owned process, guest and progress hooks to the polling state machine.
 func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, emulator, adopted *host.Process,
-	logPath string, prog *progressor, onQemu func(host.Process), stopSeen *bool, early func() bool) (host.Process, error) {
+	logPath string, prog *progressor, onQemu func(host.Process), stopSeen *bool, early func() bool, report *emuboot.PackagedBootReport) (host.Process, error) {
 	k, ok := instanceEngine(m.Root, i)
 	tick := bootTickInterval
 	if prog != nil && prog.bootTick > 0 {
@@ -90,21 +90,24 @@ func (m *Manager) waitBoot(ctx context.Context, i int, timeout time.Duration, em
 		watch, cancel := context.WithCancel(ctx)
 		defer cancel()
 		device.Registration = m.ADB.RegistrationHint(watch, serial)
-		device.Restore = func(ctx context.Context, q host.Process) bool {
+		device.Restore = func(ctx context.Context, q host.Process) (attempted, sent bool) {
 			if !unauthorized.since.IsZero() || unauthorized.restarted {
-				return false
+				return false, false
 			}
-			if !m.ADB.RestoreBootTransport(ctx, serial, q) {
-				return false
+			attempted, sent = m.ADB.RestoreBootTransport(ctx, serial, q)
+			if sent {
+				recordTransport()
+				bootTiming(ctx).Event("adb-transport", "registration-sent")
 			}
-			recordTransport()
-			bootTiming(ctx).Event("adb-transport", "registration-sent")
-			return true
+			return attempted, sent
 		}
 	}
 	updates := emuboot.Reporting{
 		ClassicReported:   func(p host.Process) bool { return emulatorReportedBoot(m.Root, i, p) },
 		OnClassicReported: func() { m.Log.Infof("实例 %d 的模拟器已报告安卓开机完成，等私有 adb 连上", i) },
+	}
+	if report != nil && input.UseRegistrationHint() {
+		updates.PackagedReported = report.Reported
 	}
 	if trace := bootTiming(ctx); trace != nil {
 		updates.FirstAnswer = func() {

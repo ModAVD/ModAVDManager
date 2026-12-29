@@ -53,7 +53,7 @@ func stageCachedPackage(t *testing.T, data []byte, incremental bool, tag, lockTa
 	if err := os.WriteFile(archive, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rel := &release{source: SourceMirrorChyan, tag: tag, version: Version{0, 37, 0}, assetName: "cached.zip", url: "https://unused.invalid/cached.zip", size: int64(len(data)), sha256: hashBytes(data), incremental: incremental, base: Version{0, 36, 0}}
+	rel := &release{source: SourceMirrorChyan, tag: tag, version: releaseVersion(0, 37, 0), assetName: "cached.zip", url: "https://unused.invalid/cached.zip", size: int64(len(data)), sha256: hashBytes(data), incremental: incremental, base: releaseVersion(0, 36, 0)}
 	var held syscall.Handle
 	defer func() {
 		if held != 0 {

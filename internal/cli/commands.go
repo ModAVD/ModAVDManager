@@ -20,6 +20,7 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/framegen"
 	"modavd/internal/i18n"
 	"modavd/internal/instsettings"
 	"modavd/internal/logx"
@@ -99,6 +100,9 @@ var (
 	optIndex           = flagSpec{"index", kindString, "N", "实例编号（不给就取最大编号之后的第一个空编号，后面没有了才用前面的空位；端口也要空着）"}
 	optImportTarget    = flagSpec{"target", kindString, "N", "要导入到的新引擎实例；本机 ModAVD 源必须给，目标不是新引擎实例就不会启动源"}
 	optNextTranslator  = flagSpec{"next-translator", kindString, "auto|google|digitalis", "ARM64 转译层（冷启动后生效）"}
+	optFrameGeneration = flagSpec{"frame-generation", kindString, "off|fsr|xess|dlss", "补帧（测试，仅 Windows 新引擎）：在窗口里补出中间帧，重新打开窗口后生效，默认 off"}
+	optFrameMultiplier = flagSpec{"frame-multiplier", kindInt, "N", "补帧倍率（测试）：2 到 6，默认 2；FSR 最多 2，XeSS 最多 4，DLSS 最多 6，实际取决于显卡"}
+	optSuperResolution = flagSpec{"super-resolution", kindString, "off|1080p|1440p|2160p", "超分辨率（测试，仅 Windows 新引擎）：把窗口里的画面放大到这个分辨率，重新打开窗口后生效，默认 off"}
 	optTitle           = flagSpec{"title", kindString, "T", "显示名称"}
 	optMemory          = flagSpec{"memory", kindString, "M", "内存：3072 / 4096 / 5120 / 6144 / 8192 MB，也可写 6G"}
 	optCreateEngine    = flagSpec{"engine", kindString, "next", "新建只支持 Android 17 新引擎（Windows）"}
@@ -144,6 +148,7 @@ var (
 	optReopenArg       = flagSpec{"reopen-arg", kindStrings, "参数", "管理器用：启动 --reopen 的程序时带的参数，按顺序，可以给多次"}
 	optHandoffID       = flagSpec{"handoff-id", kindString, "ID", "管理器用：本次交接的关联 ID，只和 --reopen 一起用；不给就生成"}
 	optUpdateSource    = flagSpec{"source", kindString, "github|mirrorchyan", "这次用的更新源，盖过「设置」里的，不保存；recover 不用"}
+	optUpdateChannel   = flagSpec{"channel", kindString, "stable|beta", "这次用的更新通道：stable 只有正式版，beta 还有预览版；盖过「设置」里的，不保存；recover 不用"}
 	optCDKDPAPI        = flagSpec{"cdk-dpapi", kindString, "BASE64",
 		"这次用的 Mirror 酱 CDK，不保存：调用方用 Windows DPAPI（CryptProtectData，不带 entropy）加密 UTF-8 的 CDK 后的 base64；" +
 			"空串（或只有空白）表示这次不用 CDK；只在 Windows 上可用，recover 不用"}
@@ -154,6 +159,7 @@ var (
 	optAcceptLicense = flagSpec{"accept-license", kindBool, "",
 		"不询问，直接视为同意《Android 软件开发套件许可协议》（自动化用；协议全文照样取回并打印，取不到照样退出）；--json 时必须给"}
 	optFetchKSU      = flagSpec{"kernelsu", kindBool, "", "单独从正式发布下载并校验经典引擎（Android 14 API 34）KernelSU 组件（仅 Windows，不能与其他 fetch 选项一起使用）"}
+	optFetchFrameGen = flagSpec{"frame-generation", kindString, "fsr|xess|dlss", "单独从厂商的官方发布下载并校验补帧组件（测试，仅 Windows 新引擎，除 --accept-license 外不能与其他 fetch 选项一起使用）"}
 	optKeepDownloads = flagSpec{"keep-downloads", kindBool, "", "装好后保留 downloads 里的 zip（默认装好即删，省 1.5 GB）"}
 	optFetchStore    = flagSpec{"play-store", kindBool, "",
 		playStoreFetchHelp()}
@@ -177,7 +183,7 @@ var (
 )
 
 // fetchFlags are the options only components fetch takes.
-var fetchFlags = []flagSpec{optAcceptLicense, optKeepDownloads, optFetchStore, optFetchKSU, optMirror, optMirrorURL, optConnectTO,
+var fetchFlags = []flagSpec{optAcceptLicense, optKeepDownloads, optFetchStore, optFetchKSU, optFetchFrameGen, optMirror, optMirrorURL, optConnectTO,
 	optStallTO, optManifestTO, optTestFreeSpace, optEngine}
 
 var commands []*command
@@ -189,6 +195,7 @@ func init() {
 		"再依次试 googledownloads.cn、腾讯云镜像、dl.google.com，下载缺少的 adb 和所选镜像（中断了再运行会接着下），" +
 		"校验后装进 sdk\\。已经齐全的跳过；不完整的旧目录改名为 <目录>.incomplete-<时间> 留着，不删。" +
 		"已有经典实例仍可使用已经准备好的商店组件，并可导入已持有的文件。fetch --kernelsu 必须单独使用（不能与其他 fetch 选项一起使用），仅下载经典引擎（Windows x86_64 Android 14 API 34）的 KernelSU 组件；Android 17 新引擎的 KernelSU 随 ModAVD 整包提供，不通过该命令下载。" +
+		"fetch --frame-generation 也单独使用，从 AMD、Intel 或 NVIDIA 的官方发布下载补帧（测试）要用的文件，逐个核对 SHA-256；下载前先显示厂商的许可协议，输入 y 同意才继续。" +
 		"import-playstore 用自己的文件补全经典商店，不下载、不问许可协议：给 Google 官方的 Google Play 版镜像压缩包（x86_64-34_r14.zip，名字不限，" +
 		"按 Google 仓库清单核对大小和 SHA-1），或者那五个文件本身（名字不限，逐个核对大小和 SHA-256；给文件夹就取里面同名的几个）；" +
 		"认不出或对不上的一律拒收，什么也不改；只读你的文件，不动它们。" +
@@ -245,7 +252,7 @@ func init() {
 		createSetup = "做完开机设置、宿主输入法和首次初始化，"
 		createShutdown = "再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；"
 		createStore = "新建的 Android 17 实例自带 Google Play 商店。"
-		createMemory.help = "内存：1024–6144 MB，也可写 6G"
+		createMemory.help = "内存：1024–8192 MB，也可写 6G"
 		createCPU.help = "核数：1–6 之间的整数"
 		createFPS.help = "帧率：15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，不会自动取整"
 		// Keep parsing the previously accepted option for AUTO-MAS and other scripts.
@@ -253,10 +260,10 @@ func init() {
 		playStoreFiles = "components import-playstore（用自己的文件）；不再提供下载，没有就报 not_ready"
 		createEngineFlag = optCreateEngine
 		componentDetails = componentDetailsNext
-		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 1024–6144 MB，也可写 6G"
+		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 1024–8192 MB，也可写 6G"
 		optCPU.help = "核数：经典引擎 2 / 4 / 6，新引擎 1–6 之间的整数"
 		optFPS.help = "帧率：经典引擎按 15 / 30 / 60 取档，新引擎可选 15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，实际帧率取决于应用和设备"
-		componentsArgs = "[status [--engine classic|next]] | source [auto|googledownloads_cn|tencent|google] | fetch [--engine next] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] | fetch --kernelsu | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
+		componentsArgs = "[status [--engine classic|next]] | source [auto|googledownloads_cn|tencent|google] | fetch [--engine next] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] | fetch --kernelsu | fetch --frame-generation fsr|xess|dlss [--accept-license] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
 	}
 	nextOnly := engine.NextOnlyHost()
 	if nextOnly {
@@ -339,14 +346,15 @@ func init() {
 			run:   runCreate, human: humanCreate, exit: exitBatch,
 		},
 		{
-			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--boss-key 组合|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]",
+			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N] [--super-resolution off|1080p|1440p|2160p] [--boss-key 组合|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]",
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +
 				"--sound 设这台的声音，下次开机起生效：always（老的 on 也是它）一直开启，带窗口和无头都有声音；window 只在带窗口时开启，无头开机（AUTO-MAS、脚本）不带声卡；默认 off 不开启。有声卡时会多占一些 CPU。" +
 				"--boss-key 是这台的老板键：管理器开着时（窗口关了、留在托盘也算），按一下藏起这台带窗口运行的模拟器窗口，再按一下叫回来；" +
-				"几台设成同一个键就一起藏、一起显示。没设过时编号 0–9 默认 Ctrl+Alt+Shift+编号，超过 9 没有；none 是不要。立即生效，只有 Windows。",
-			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optNextTranslator, optBossKey, optDeviceProfile, optSoCManufacturer, optSoCModel, optGLVendor, optGLRenderer},
+				"几台设成同一个键就一起藏、一起显示。没设过时编号 0–9 默认 Ctrl+Alt+Shift+编号，超过 9 没有；none 是不要。立即生效，只有 Windows。" +
+				"--frame-generation 和 --super-resolution 是测试功能，只改变窗口里看到的画面，不提高安卓里的帧率，对挂机脚本没有用。补帧要先用 components fetch --frame-generation 下载组件。",
+			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optNextTranslator, optFrameGeneration, optFrameMultiplier, optSuperResolution, optBossKey, optDeviceProfile, optSoCManufacturer, optSoCModel, optGLVendor, optGLRenderer},
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			final: true,
 			run:   runSet, human: humanOf(formatUpdate),
@@ -610,9 +618,10 @@ func init() {
 			run:     runVersion, human: humanOf(formatVersion),
 		},
 		{
-			name: "update", args: "[status|check|prepare|install|recover] [--source github|mirrorchyan] [--cdk-dpapi BASE64] [--automas-version V] [--package ZIP --sha256 HEX] [--after-pid PID --reopen 程序 [--reopen-arg 参数]... [--handoff-id ID]]",
+			name: "update", args: "[status|check|prepare|install|recover] [--source github|mirrorchyan] [--channel stable|beta] [--cdk-dpapi BASE64] [--automas-version V] [--package ZIP --sha256 HEX] [--after-pid PID --reopen 程序 [--reopen-arg 参数]... [--handoff-id ID]]",
 			summary: "更新这个根目录的 ModAVD 包（模拟器、组件、脚本和管理器）",
 			details: "按管理器「设置」里选的更新源（GitHub 或 Mirror 酱，Mirror 酱下载要填 CDK）；" +
+				"更新通道按这个根目录的设置：正式版，或者连预览版（X.Y.Z-beta.K）一起；切回正式版不会降级。--channel 只管这一次，由别的程序调用又没给时用正式通道。" +
 				"调用方有自己的设置时用 --source 和 --cdk-dpapi 传这一次的，只盖过「设置」、不保存，status 里的 source、cdk_set 是这次生效的。" +
 				"--cdk-dpapi 是用 Windows DPAPI 加密好的 CDK 的 base64，解不开或格式不对是 invalid_argument，CDK 不进日志和输出。" +
 				"不自动联网，只做给出的那一步：" +
@@ -628,7 +637,7 @@ func init() {
 				`{"stage":"checking|downloading|extracting|verifying|installing","percent":-1 或 0–100,"done_bytes":N,"total_bytes":N}。` +
 				"查不了是退出码 9（update_unavailable），下载没通过核对也是 9（update_rejected），有程序在用是 5。",
 			posNames: []string{"status、check、prepare、install 或 recover"}, maxPos: 1,
-			flags: []flagSpec{optUpdateSource, optCDKDPAPI, optAutoMAS,
+			flags: []flagSpec{optUpdateSource, optUpdateChannel, optCDKDPAPI, optAutoMAS,
 				{name: "package", kind: kindString, arg: "ZIP", help: "macOS 本地完整更新包"},
 				{name: "sha256", kind: kindString, arg: "HEX", help: "本地更新包的独立可信 SHA-256"},
 				optAfterPID, optReopen, optReopenArg, optHandoffID}, final: true,
@@ -783,6 +792,9 @@ type ComponentsStatusResult struct {
 	PlayStore components.PlayStoreStatus `json:"play_store"`
 	// KernelSU is the optional KernelSU component's five files (not one of Components: never counted as missing).
 	KernelSU components.KernelSUStatus `json:"kernelsu"`
+	// FrameGen: the runtimes of the frame generation test (never counted as missing). Absent where the window program
+	// does not have it, so the status of such a root is unchanged.
+	FrameGen *components.FrameGenStatus `json:"frame_generation,omitempty"`
 	// Next is the new engine's own state, only for --engine next. Absent
 	// otherwise, so a plain status (the classic list) is unchanged.
 	Next *NextEngineStatus `json:"next,omitempty"`
@@ -933,6 +945,10 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 	if req.NextTranslator != nil && !instsettings.ValidNextTranslator(*req.NextTranslator) {
 		return req, errs.New(errs.InvalidArgument, "转译层只能是 auto、google 或 digitalis")
 	}
+	req.FrameGeneration = framegen.Change{Backend: strPtrOpt(inv, "frame-generation"), Multiplier: intPtrOpt(inv, "frame-multiplier"), Upscale: strPtrOpt(inv, "super-resolution")}
+	if err := req.FrameGeneration.Validate(); err != nil {
+		return req, err
+	}
 	gb, auto, err := dataGBOpt(inv)
 	if err != nil {
 		return req, err
@@ -986,8 +1002,8 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		req.BossKey = &k
 	}
 	if req.Title == nil && req.MemoryMB == nil && req.CPU == nil && req.FPS == nil && req.Resolution == nil && req.DPI == nil && req.Orientation == nil && req.DataPartitionGB == nil &&
-		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.NextTranslator == nil && req.DeviceProfile == nil && !req.DeviceNames.Changed() && req.Language == nil && req.TimeZone == nil {
-		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--boss-key、--device-profile、--soc-manufacturer、--soc-model、--gl-vendor、--gl-renderer 中的一个").
+		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.NextTranslator == nil && !req.FrameGeneration.Any() && req.DeviceProfile == nil && !req.DeviceNames.Changed() && req.Language == nil && req.TimeZone == nil {
+		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--frame-generation、--frame-multiplier、--super-resolution、--boss-key、--device-profile、--soc-manufacturer、--soc-model、--gl-vendor、--gl-renderer 中的一个").
 			WithAdvice(findCommand("set").usageAdvice())
 	}
 	return req, nil
@@ -1800,6 +1816,9 @@ func runComponents(c *cmdCtx) (any, error) {
 		}
 		res := &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			KernelSU: components.KernelSUState(r)}
+		if st := components.FrameGenState(r); st.Supported {
+			res.FrameGen = &st
+		}
 		if root.CurrentPlatform().ManualSDKAdvice() != "" || engine.Next.Runtime().Process == engine.DarwinNextProcess {
 			res.PlayStore = components.BuiltInPlayStore(r)
 			return res, nil
@@ -1823,6 +1842,9 @@ func runComponents(c *cmdCtx) (any, error) {
 			res.Components = emu.ComponentStatuses(r.EngineComponents(root.NextEngineName))
 		}
 		return res, nil
+	}
+	if c.inv.isSet(optFetchFrameGen.name) {
+		return runFetchFrameGen(c)
 	}
 	if c.inv.boolOpt("kernelsu") {
 		for _, option := range fetchFlags {
@@ -1996,15 +2018,17 @@ func fetchOptions(c *cmdCtx) (components.Options, error) {
 		last = time.Now()
 		c.log.Infof("%s", p.Message)
 	}
-	unfiltered := logx.JSONSink(c.stderr, logx.Debug)
-	o.Notice = func(text string) {
-		if !inv.json {
-			fmt.Fprint(c.stderr, text)
-		} else if s := strings.Trim(text, "\n"); s != "" {
-			unfiltered(logx.Info, s)
-		}
-	}
+	o.Notice = c.showLicense
 	return o, nil
+}
+
+// showLicense prints a license and the question under it whatever the log level is.
+func (c *cmdCtx) showLicense(text string) {
+	if !c.inv.json {
+		fmt.Fprint(c.stderr, text)
+	} else if s := strings.Trim(text, "\n"); s != "" {
+		logx.JSONSink(c.stderr, logx.Debug)(logx.Info, s)
+	}
 }
 
 func askComponentSource(c *cmdCtx, input io.Reader) (components.SourceSettings, error) {
@@ -2469,10 +2493,13 @@ func runUpdate(c *cmdCtx) (any, error) {
 	return u.Status(), nil
 }
 
-// updateCallerSettings puts --source and --cdk-dpapi into opt: this run's source and CDK, never saved. Checked before
+// updateCallerSettings puts --source, --channel and --cdk-dpapi into opt: this run's settings, never saved. Checked before
 // the root is looked up; no message quotes the --cdk-dpapi value or the CDK.
 func updateCallerSettings(inv *invocation, action string, opt *update.Options) error {
-	hasSource, hasCDK := inv.isSet("source"), inv.isSet("cdk-dpapi")
+	hasSource, hasChannel, hasCDK := inv.isSet("source"), inv.isSet("channel"), inv.isSet("cdk-dpapi")
+	if hasChannel && action == "recover" {
+		return errs.New(errs.Usage, "--channel 不能和 recover 一起用").WithAdvice(findCommand("update").usageAdvice())
+	}
 	if (hasSource || hasCDK) && action == "recover" {
 		return errs.New(errs.Usage, "--source、--cdk-dpapi 不能和 recover 一起用").WithAdvice(findCommand("update").usageAdvice())
 	}
@@ -2482,6 +2509,13 @@ func updateCallerSettings(inv *invocation, action string, opt *update.Options) e
 			return err
 		}
 		opt.Source = s
+	}
+	if hasChannel {
+		s, err := update.CheckChannel(strings.ToLower(strings.TrimSpace(inv.strOpt("channel"))))
+		if err != nil {
+			return err
+		}
+		opt.Channel = s
 	}
 	if hasCDK {
 		cdk, err := update.CallerCDK(inv.strOpt("cdk-dpapi"))
@@ -2564,6 +2598,9 @@ func formatUpdateStatus(w io.Writer, r *update.Status) {
 		src = "Mirror 酱（CDK " + map[bool]string{true: "已填", false: "没填，只能从 GitHub 下载"}[r.CDKSet] + "）"
 	}
 	fmt.Fprintf(w, "更新源：%s\n", src)
+	if r.Channel == update.ChannelBeta {
+		fmt.Fprintln(w, "更新通道：预览版")
+	}
 	if !r.Updatable {
 		fmt.Fprintf(w, "不能更新：%s\n", r.NotUpdatableReason)
 	}

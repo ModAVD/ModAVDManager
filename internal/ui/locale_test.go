@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"regexp"
 	"testing"
 
 	"modavd/internal/i18n"
@@ -49,5 +50,23 @@ func TestLocalizeJSON(t *testing.T) {
 	json.Unmarshal(out, &big)
 	if big.Big != "12345678901234567890" {
 		t.Errorf("number %s", big.Big)
+	}
+}
+
+// The reason a probe failed is part of a sentence of the settings page, so none of it may stay Chinese.
+func TestHostGPUErrorIsLocalized(t *testing.T) {
+	i18n.Set(i18n.English)
+	defer i18n.Set(i18n.Chinese)
+	for _, reason := range []string{
+		"这台电脑无法加载 Vulkan 图形组件", "无法加载 Vulkan：vulkan-1.dll", "Vulkan 显卡枚举没有返回结果",
+		"Vulkan 显卡枚举失败（VkResult -3）", "Vulkan 显卡枚举异常",
+	} {
+		in, err := json.Marshal(HostGPUList{Supported: true, Error: "无法枚举显卡：" + reason})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := localizeJSON(in); regexp.MustCompile(`\p{Han}`).Match(out) {
+			t.Errorf("still Chinese: %s", out)
+		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,7 @@ const (
 	vkStructureTypeApplicationInfo    = 0
 	vkStructureTypeInstanceCreateInfo = 1
 	vkAPIVersion10                    = 1 << 22 // VK_API_VERSION_1_0: every loader accepts it
+	vkAPIVersion11                    = vkAPIVersion10 | 1<<12
 	// VkPhysicalDeviceProperties is ~824 bytes with its limits; a generous buffer, only the head is read.
 	vkPropertiesBufferBytes = 4096
 	vkMemoryPropertiesBytes = 520 // VkPhysicalDeviceMemoryProperties
@@ -41,6 +43,9 @@ const (
 	// VkPhysicalDeviceType: 4 = CPU (a software implementation such as SwiftShader / lavapipe); the others
 	// (integrated, discrete, virtual GPU, other) count as hardware.
 	vkDeviceTypeCPU = 4
+	// Selecting a host GPU only offers real integrated / discrete adapters.
+	vkDeviceTypeIntegrated = 1
+	vkDeviceTypeDiscrete   = 2
 )
 
 var vkDeviceTypeNames = map[int]string{0: "其他", 1: "集成显卡", 2: "独立显卡", 3: "虚拟显卡", 4: "CPU"}
@@ -58,10 +63,15 @@ type vkDevice struct {
 	Type       int32  `json:"type"`
 	APIVersion string `json:"apiVersion"`
 	VendorID   uint32 `json:"vendorId"`
+	DeviceID   uint32 `json:"deviceId"`
+	DeviceUUID string `json:"deviceUUID,omitempty"`
+	// Index is the ordinal in Vulkan's complete physical-device array, including devices filtered out of the picker.
+	Index int `json:"index"`
 	// DriverVersion is raw: each vendor packs it differently.
 	DriverVersion uint32 `json:"driverVersion"`
 	// Heaps is nil when the driver gave none.
-	Heaps []VulkanHeap `json:"heaps,omitempty"`
+	Heaps         []VulkanHeap `json:"heaps,omitempty"`
+	apiVersionRaw uint32
 }
 
 // VulkanHeap is a VkMemoryHeap: what the driver lets one program allocate from it at most, not what is free.
@@ -126,9 +136,24 @@ func vkParseProperties(b []byte) vkDevice {
 		Type:       int32(binary.LittleEndian.Uint32(b[vkDeviceTypeOffset:])),
 		APIVersion: vkVersionText(binary.LittleEndian.Uint32(b[0:])),
 		VendorID:   binary.LittleEndian.Uint32(b[8:]),
+		DeviceID:   binary.LittleEndian.Uint32(b[12:]),
 
 		DriverVersion: binary.LittleEndian.Uint32(b[4:]),
+		apiVersionRaw: binary.LittleEndian.Uint32(b[0:]),
 	}
+}
+
+// vkDeviceUUIDText returns the lowercase UUID, or empty when the driver gave none.
+func vkDeviceUUIDText(uuid []byte) string {
+	if len(uuid) != 16 {
+		return ""
+	}
+	for _, b := range uuid {
+		if b != 0 {
+			return hex.EncodeToString(uuid)
+		}
+	}
+	return ""
 }
 
 // vkParseHeaps reads the heaps of VkPhysicalDeviceMemoryProperties (vkMemoryPropertiesBytes long).
@@ -184,6 +209,9 @@ type vkProbeDevice struct {
 	Type       *int
 	APIVersion string
 	VendorID   uint32
+	DeviceID   uint32
+	DeviceUUID string
+	Index      int
 	Heaps      []VulkanHeap
 
 	DriverVersion uint32 // 0: not reported
@@ -206,6 +234,9 @@ func parseProbeOutput(stdout []byte, exitCode int, stderr []byte) vkProbe {
 			Type       *int         `json:"type"`
 			APIVersion string       `json:"apiVersion"`
 			VendorID   uint32       `json:"vendorId"`
+			DeviceID   uint32       `json:"deviceId"`
+			DeviceUUID string       `json:"deviceUUID"`
+			Index      int          `json:"index"`
 			Heaps      []VulkanHeap `json:"heaps"`
 
 			DriverVersion uint32 `json:"driverVersion"`
@@ -221,6 +252,7 @@ func parseProbeOutput(stdout []byte, exitCode int, stderr []byte) vkProbe {
 	p := vkProbe{Loaded: raw.Loaded, Error: raw.Error, Result: raw.Result}
 	for _, d := range raw.Devices {
 		p.Devices = append(p.Devices, vkProbeDevice{Name: d.Name, Type: d.Type, APIVersion: d.APIVersion, VendorID: d.VendorID, Heaps: d.Heaps,
+			DeviceID: d.DeviceID, DeviceUUID: d.DeviceUUID, Index: d.Index,
 			DriverVersion: d.DriverVersion})
 	}
 	return p

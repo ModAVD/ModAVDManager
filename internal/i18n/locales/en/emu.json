@@ -1,6 +1,10 @@
 {
   "安装包的包名与指定的 %s 不符，未安装": "The APK does not match the requested package %s. Nothing was installed",
   "实例 %d 已安装 %s，未覆盖": "Instance %d already has %s installed. It was left unchanged",
+  "实例 %d 的补帧和超分辨率未开启：窗口程序不支持，请更新 ModAVD": "Frame generation and super resolution are off for instance %d: the window program does not support them. Update ModAVD.",
+  "实例 %d 的补帧未开启：尚未下载 %s 组件": "Frame generation is off for instance %d: the %s component has not been downloaded",
+  "实例 %d 的补帧未开启：无法准备 %s 组件": "Frame generation is off for instance %d: the %s component could not be prepared",
+  "补帧和超分辨率仅适用于 Windows 新引擎": "Frame generation and super resolution work only with the new engine on Windows",
   "测量前台图层帧率超时": "Timed out measuring the foreground layer frame rate",
   "无法测量前台图层帧率。请确认实例正在运行，保持单个应用全屏显示并重试。": "Cannot measure the foreground layer frame rate. Check that the instance is running, keep one app in full screen and try again.",
   "实例 %d 的窗口无法读取外部实例登记，请检查存放位置中的同名 INI 文件": "The window for instance %d cannot read the external registration. Check for a conflicting INI file in the storage location",
@@ -2011,5 +2015,17 @@
   "实例 %d 本次使用 Google 转译：%v": "Instance %d uses the Google translator for this boot: %v",
   "实例 %d 将重启并改用 Google 转译：%v": "Instance %d will restart with the Google translator: %v",
   "重启后 Digitalis 模块仍未生效": "The Digitalis module is still inactive after the restart",
-  "实例 %d 已在 zygote64 中验证 Digitalis %s": "Instance %d verified Digitalis %s in zygote64"
+  "实例 %d 已在 zygote64 中验证 Digitalis %s": "Instance %d verified Digitalis %s in zygote64",
+  "按实例选择显卡仅支持 Windows，本次启动按自动选择": "Per-instance GPU selection requires Windows; this start uses automatic selection",
+  "无法确认已保存的显卡当前是否可用，本次启动按自动选择：%v": "Could not confirm whether the saved graphics card is available; this start uses automatic selection: %v",
+  "已保存的显卡当前不可用，本次启动按自动选择": "The saved graphics card is currently unavailable; this start uses automatic selection",
+  "按实例选择显卡仅支持 Windows": "Per-instance GPU selection is supported only on Windows",
+  "选择「自动」或列表中的显卡": "Choose Auto or a graphics card from the list",
+  "显卡选择格式不正确，请重新选择": "The graphics card choice is malformed; choose again",
+  "也可以先选择「自动」": "Alternatively, choose Auto first",
+  "无法确认所选显卡当前是否可用，请重试": "Could not confirm whether the selected graphics card is available; try again",
+  "所选显卡当前不可用，请重新选择": "The selected graphics card is unavailable; choose again",
+  "无法加载 Vulkan：%s": "Could not load Vulkan: %s",
+  "Vulkan 显卡枚举没有返回结果": "Vulkan GPU enumeration returned no result",
+  "Vulkan 显卡枚举失败（VkResult %d）": "Vulkan GPU enumeration failed (VkResult %d)"
 }

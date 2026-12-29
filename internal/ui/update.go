@@ -63,7 +63,7 @@ func (s *server) updateViewAfterCheck(fresh *update.Status) updateView {
 	p := s.upd
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if c := p.checked; c != nil {
+	if c := p.checked; c != nil && c.Channel == st.Channel { // what another channel had says nothing about this one
 		st.Checked, st.LatestVersion, st.LatestSource, st.LatestSize, st.RequiredAutoMAS, st.ReleaseURL =
 			true, c.LatestVersion, c.LatestSource, c.LatestSize, c.RequiredAutoMAS, c.ReleaseURL
 		st.RequiredUpdater, st.NextOnly, st.GitHubNewer = c.RequiredUpdater, c.NextOnly, c.GitHubNewer
@@ -195,17 +195,32 @@ func (s *server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
+// updateSettingsChange is the user's settings and the channel, which is the root's. They are saved in different files,
+// so a request changes one or the other.
+type updateSettingsChange struct {
+	update.SettingsChange
+	Channel *string `json:"channel"`
+}
+
 // handleUpdateSettings accepts only settings changes, with an empty credential clearing it.
 func (s *server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
-	var body update.SettingsChange
+	var body updateSettingsChange
 	if !decode(w, r, &body) {
 		return
 	}
-	if body == (update.SettingsChange{}) {
-		writeError(w, errs.New(errs.Usage, "请提供要修改的更新设置"))
-		return
+	user := body.SettingsChange != (update.SettingsChange{})
+	var err error
+	switch {
+	case user && body.Channel != nil:
+		err = errs.New(errs.Usage, "更新通道要单独修改")
+	case user:
+		_, err = update.SaveCredentials(body.SettingsChange)
+	case body.Channel != nil:
+		err = update.SaveChannel(s.root, *body.Channel)
+	default:
+		err = errs.New(errs.Usage, "请提供要修改的更新设置")
 	}
-	if _, err := update.SaveCredentials(body); err != nil {
+	if err != nil {
 		writeError(w, err)
 		return
 	}

@@ -48,6 +48,7 @@
 | --- | --- |
 | 移除外部实例登记 | `POST /api/instances/{i}/forget-storage` |
 | 机型预设 | `GET /api/instances/{i}/device-options` |
+| 按实例选择显卡 | `GET /api/host-gpus` |
 | 按应用走代理 | `GET /api/instances/{i}/proxy`、`PUT /api/instances/{i}/proxy`、`GET /api/proxy/suggest`、`POST /api/proxy/probe` |
 | 导入游戏 | `GET /api/game-sources`、`POST /api/game-sources/pick`、`POST /api/game-sources/adb`、`POST /api/game-sources/browse`、`POST /api/game-sources/browse/end`、`POST /api/game-sources/estimate`、`POST /api/instances/{i}/import-game` |
 | Play 商店 | `POST /api/instances/{i}/playstore-install`、`POST /api/instances/{i}/playstore-uninstall`、`GET /api/instances/{i}/playstore-gsfid`、`POST /api/components/import-playstore` |
@@ -68,6 +69,7 @@
 | --- | --- |
 | Windows Next 实例归档 | `POST /api/instances/{i}/export`, `POST /api/instances/import` |
 | 前台图层帧率 | `GET /api/instances/{i}/layer-fps` |
+| 补帧组件 | `GET /api/components/framegen-license`、`POST /api/components/fetch-framegen`、`POST /api/components/remove-framegen`、`GET /api/components/framegen-capabilities` |
 | KernelSU | `POST /api/instances/{i}/ksu-install`、`POST /api/instances/{i}/ksu-uninstall`、`GET /api/instances/{i}/ksu-modules`、`POST /api/instances/{i}/ksu-modules/install`、`POST /api/instances/{i}/ksu-modules/remove`、`POST /api/components/import-ksu`、`POST /api/components/fetch-ksu` |
 | 批量新建的批次 | `GET /api/create-batches/{id}`、`POST /api/create-batches/{id}/cancel` |
 | 报告 GLES 3.2 | `POST /api/instances/{i}/gles32-on`、`POST /api/instances/{i}/gles32-off` |
@@ -198,7 +200,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 
 | 方法 | 路径 | 请求 | 返回 |
 | --- | --- | --- | --- |
-| GET | `/api/info` | | `{"version","protocol","api_version","root":RootInfo,"live_screenshots":bool,"bug_report_supported":bool,"game_sessions"?:bool,"apk_dialog"?:bool}`。`apk_dialog` 为 `true` 时可以用 `POST /api/instances/{i}/install/pick`（仅 Windows） |
+| GET | `/api/info` | | `{"version","protocol","api_version","root":RootInfo,"live_screenshots":bool,"bug_report_supported":bool,"host_gpu_supported"?:bool,"game_sessions"?:bool,"apk_dialog"?:bool}`。`apk_dialog` 为 `true` 时可以用 `POST /api/instances/{i}/install/pick`（仅 Windows）；`host_gpu_supported` 为 `true` 表示支持按实例选择宿主机物理显卡（仅 Windows） |
 | GET | `/api/usage` | | 存储用量，与 `modavd usage --json` 的 `data` 相同 |
 | GET | `/api/locale` | | `{"language","preference","system","languages":[{code,name}],"messages"}`：管理器现在用的语言（`zh-CN` / `en`）、设置里选的（`auto` 是跟随系统）、跟随系统时会选哪种、可选的语言，以及页面自己那部分字符串的译文（键是中文原文，中文时是 `{}`）。后端发给页面的文字（错误、进度、日志、检查项）已经按 `language` 翻好；命令行 `--json`、MCP、日志和问题包不翻，照旧是中文 |
 | PUT | `/api/locale` | `{preference: "auto"\|"zh-CN"\|"en"}` | 同上；记进这个 Windows 用户的 `%LOCALAPPDATA%\ModAVD\language.json`（命令行也按它选），管理器马上换语言，页面随后重新加载。之后在 Windows 上打开的新引擎窗口带上 `MODAVD_LANG=<language>`，已经打开的窗口不变 |
@@ -213,7 +215,8 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/classic-migration-hint` | `{}` | 管理器界面只在支持新建安卓 17 实例的宿主上接受经典实例开机后才尝试占用一次迁移提示；非 Windows 返回 404。首次返回 `{"show":true}`，之后返回 `{"show":false}`；设置跨实例、根目录和管理器重启保留，不影响开机。 |
 | POST | `/api/instances` | `{title?, index?, count?, storage_dir?, engine?, memory_mb?, cpu?, data_partition_gb?, fps?, resolution?, dpi?, orientation?: string, language?: string, time_zone?: string}` | 202 `Job`（`kind` 是 `create`：不给 `data_partition_gb` 是自动扩盘（256 GB），给了是指定大小；后台开机做完初始化再关机，要几分钟；没给 `index` 时服务端先选好编号，`Job.index` 就是新实例的；结果是 `InstanceInfo`）。`engine` 在 Windows 上只接受 `next`（新引擎，省略时也是它；`classic` 回 400，提示不再支持新建安卓 14 实例，已有的实例照常能用）；其他宿主照旧默认 `classic`。实例建好后不能换引擎。新引擎实例自带 Google Play 商店，经典实例建好后可用 `playstore-install` 安装。创建请求没有 `play_store` 字段，给了回 400。`count` 是一次建几台（1–9，不给是 1，不能和 `index` 一起给）：大于 1 时服务端先取好这么多个空闲编号（不够就 409 `busy`，一台不建），一次登记该批所有 `create` 任务，回 202 `CreateBatch`；任务一台做完再做下一台，可以单独取消，也可以取消这一批，每台开建前查实例所在盘的剩余空间，不够那一台失败（`precheck_failed`）；`title` 后面加序号（`T 1`、`T 2`…）；一台失败或取消不影响别的。新引擎的 `fps` 只接受 `fps_choices` 中的档位；经典引擎（只在不能运行新引擎的宿主上新建）只有 15 / 30 / 60 三档，给了别的值不报错，落到往下最近的一档（1–14 取 15，高于 60 取 60），日志里记一行 |
 | GET | `/api/instances/{i}/device-options` | | 仅 Next。返回 `device_profiles`（id、name、manufacturer、brand、model）与 `profile_available`。PATCH 实例的 `device_profile`（预设 ID 或 `default`）选择或恢复默认机型。需要 Google Play 镜像与 KernelSU，冷启动后生效。不改图形能力、应用、指纹或设备标识。已保存配置见 `config.device_profile`。 Windows 和 Linux Next 返回按机型 ID 索引的 `hardware_presets`，包含 `soc_manufacturer`、`soc_model`、`gl_vendor`、`gl_renderer`。PATCH 顶层可单独提交这四个字符串，省略保留原值，空串清除。非空值须以英文字母或数字开头，最多 63 个字符，可含内部空格和 `. _ ( ) + / -`。已设置的名称见 `config`。 |
-| PATCH | `/api/instances/{i}` | `{title?, device_profile?, soc_manufacturer?, soc_model?, gl_vendor?, gl_renderer?, memory_mb?, cpu?, fps?, show_window_fps?, resolution?, dpi?, orientation?: string, data_partition_gb?, data_disk_auto?: bool, diagnostics?: bool, sound?: string, app_keepalive?: bool, boss_key?: string, language?: string, time_zone?: string, next_translator?: string}` | `UpdateResult`；诊断和老板键立即生效，普通配置（包括 `sound` 和 `app_keepalive`）下次开机生效。`sound` 是 `always`（一直开启）、`window`（只在带窗口时开启，无头开机不带声卡）或 `off`（不开启，默认）；老调用方的 `true` / `false` 照旧认，分别等于 `always` / `off`。结果的 `config.sound` 和 `applied.sound` 是这三个字符串之一。`data_partition_gb` 把数据盘改成指定大小（只能改大），`data_disk_auto: true` 改成自动扩盘，两个不能同时给。给了 `boss_key` 时多一个 `boss_key_taken`（bool）：新键当场试注册过，被别的程序占着是 `true`（见下「老板键和托盘」）。`fps` 与新建时使用同一规则；仅经典引擎取档时会在 `warnings` 里说明。 `show_window_fps` 是 PATCH 与 `config` 中的布尔字段，仅限 Next，默认关闭，需要兼容引擎，下次打开窗口时生效。统计 Android 主屏提交的帧，不是屏幕刷新率。首次统计前不显示；有过统计后，满一秒未提交新帧则显示 0FPS。`next_translator` 是 `auto`、`google` 或 `digitalis`，仅限 Windows 和 Linux 新引擎的 Google Play 实例，下次冷启动生效。`config.next_translator` 是当前的选择。仅 Windows 返回上次冷启动的 `translator`，包括`actual`（`google`、`digitalis`、`execution_bridge` 或 `unknown`）、`version`、`fallback`、`reason`、`detail`。 |
+| GET | `/api/host-gpus` | | `{"supported":bool,"devices":[{"key","name"}],"error"?:string}`。仅 Windows 的 `supported` 为 `true`；返回去重后的真实物理显卡，`key` 是保存到 `host_gpu` 的稳定键，`name` 仅供显示。首次探测有缓存。没找到显卡时 `devices` 为空，没有 `error`；探测失败时 `devices` 为空，`error` 是原因。非 Windows 返回 `supported:false`。 |
+| PATCH | `/api/instances/{i}` | `{title?, device_profile?, soc_manufacturer?, soc_model?, gl_vendor?, gl_renderer?, memory_mb?, cpu?, fps?, show_window_fps?, resolution?, dpi?, orientation?: string, data_partition_gb?, data_disk_auto?: bool, diagnostics?: bool, sound?: string, app_keepalive?: bool, boss_key?: string, language?: string, time_zone?: string, next_translator?: string, host_gpu?: string, frame_generation?: string, frame_multiplier?, super_resolution?: string}` | `UpdateResult`；诊断和老板键立即生效，普通配置（包括 `sound` 和 `app_keepalive`）下次开机生效。`sound` 是 `always`（一直开启）、`window`（只在带窗口时开启，无头开机不带声卡）或 `off`（不开启，默认）；老调用方的 `true` / `false` 照旧认，分别等于 `always` / `off`。结果的 `config.sound` 和 `applied.sound` 是这三个字符串之一。`data_partition_gb` 把数据盘改成指定大小（只能改大），`data_disk_auto: true` 改成自动扩盘，两个不能同时给。给了 `boss_key` 时多一个 `boss_key_taken`（bool）：新键当场试注册过，被别的程序占着是 `true`（见下「老板键和托盘」）。`fps` 与新建时使用同一规则；仅经典引擎取档时会在 `warnings` 里说明。 `show_window_fps` 是 PATCH 与 `config` 中的布尔字段，仅限 Next，默认关闭，需要兼容引擎，下次打开窗口时生效。统计 Android 主屏提交的帧，不是屏幕刷新率。首次统计前不显示；有过统计后，满一秒未提交新帧则显示 0FPS。`frame_generation`（`off`、`fsr`、`xess`、`dlss`）、`frame_multiplier`（2–6）和 `super_resolution`（`off`、`1080p`、`1440p`、`2160p`）是测试功能，见下「补帧和超分辨率」。`next_translator` 是 `auto`、`google` 或 `digitalis`，仅限 Windows 和 Linux 新引擎的 Google Play 实例，下次冷启动生效。`config.next_translator` 是当前的选择。`host_gpu` 仅支持 Windows：`auto`（默认）沿用宿主环境，显式值是 `/api/host-gpus` 返回的稳定键，保存在实例 `modavd.toml` 的 `[emulator]` 表，下次冷启动生效；`config.host_gpu` 在非自动时返回该键。已保存的键不在当前列表时保留，启动时按自动选择并在 `warnings` 说明。仅 Windows 返回上次冷启动的 `translator`，包括`actual`（`google`、`digitalis`、`execution_bridge` 或 `unknown`）、`version`、`fallback`、`reason`、`detail`。 |
 | GET | `/api/instances/{i}/diagnostics/preview` | | `{"index","files","bytes"}`：关闭诊断时预计清理的份数、字节，不改配置、不删文件 |
 | GET | `/api/instances/{i}/layer-fps` | 无参数，无请求体 | 对单个前台 SurfaceView 采样一次，约 3 秒。返回 `display_hz`（当前虚拟屏）、`render_hz`（系统渲染调度）、`sf_period_hz`（SurfaceFlinger 报告的周期折算）、`presented`（新增呈现时间戳数）、`seconds`（完整采样时长）、`present_fps`（前两者之商）、`fps_low` 与 `fps_high`（计入两端查询耗时与时钟精度的范围）、`intervals` 和 `p95_ms`（新增呈现之间的间隔数及第 95 百分位毫秒数）。无法确认图层或读数不完整时返回 422。该读数无法确定游戏逻辑更新次数。 |
 | DELETE | `/api/instances/{i}?confirm=1` | 不带 `confirm=1` 回 400 `usage`。仅继续已开始的外部实例删除时另加 `&resume_storage=1` | `DeleteResult`。继续删除会重新核对登记，不会改为删除普通实例 |
@@ -284,7 +287,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | GET | `/api/events` | | `text/event-stream`，见下 |
 | GET | `/api/update` | | `UpdateView`，见下（不联网） |
 | POST | `/api/update/check` | `{}` | `UpdateView`：查最新版本：同时问 Mirror 酱（不带 CDK）和 GitHub，以 Mirror 酱为准，它查不到时用 GitHub 的；检查进行中回 409 `busy` |
-| POST | `/api/update/settings` | `{source?: "github"\|"mirrorchyan", cdk?: string, github_token?: string, proxy?: string, github_mirror?: string}` | `UpdateView`。省略凭据、代理或镜像时保留原值。传 `""` 时，凭据会被清除，代理或镜像会恢复自动模式。CDK 和 token 加密保存，只返回是否已保存和末四位 |
+| POST | `/api/update/settings` | `{source?: "github"\|"mirrorchyan", cdk?: string, github_token?: string, proxy?: string, github_mirror?: string}` 或 `{channel: "stable"\|"beta"}` | `UpdateView`。更新通道是根目录的设置，要单独提交，和其他几项放在一起回 400 `usage`。省略凭据、代理或镜像时保留原值。传 `""` 时，凭据会被清除，代理或镜像会恢复自动模式。CDK 和 token 加密保存，只返回是否已保存和末四位 |
 | POST | `/api/update/handoff/take` | `{id}` | 200 本次交接的 `HandoffResult`，全管理器只领取一次；已领走或 ID 不匹配是 `null` |
 | POST | `/api/update/handoff/receive` | `{id}` | 200 `{received}`，供重开启动把本次交接结果转交给已运行的管理器 |
 | POST | `/api/update/apply` | `{confirmed?}` | 202 `Job`（`kind` 是 `update`，根任务，`index` 为 `-1`）：更新这个根目录，见下「更新」；结果是 `{handoff, version, stopped, message}` |
@@ -538,13 +541,14 @@ Windows 新引擎在 `engines` 和 `engine_caps` 中通过 `storage_dir: true` �
 
 ### 更新 `UpdateView`
 
-`update.Status` 的全部字段（和 `modavd update --json` 的 `data` 相同：`root`、`updatable`、`not_updatable_reason`、`current_version`、`engine_damaged`（可选，仅在能确认整包版本且引擎文件不完整时为 `true`，不能仅凭 `current_version` 为空判断）、`current_build`、`source`、`cdk_set`、`github_token_set`、`checked`、`check_error`、`latest_version`、`latest_source`、`latest_size`（最新版整包的字节数，不知道时为 0）、`github_newer`（GitHub 上比 `latest_version` 更高的版本，没有是 `""`）、`update_available`、`required_automas`、`required_updater`、`updater_upgrade_required`（可选，存在新版但必须先升级更新器；不改变 update_available 的含义）、`next_only`、`release_url`、`phase`、`prepared_version`、`last_result`、`recovered`、`updated`、`message`、`advice`（可选，不能更新或更新器需先升级时的操作说明）、`notices`），加上 `cdk_tail`、`github_token_tail`（已保存凭据的末四位，供用户辨认；没有或不足 12 个字符时为 `""`，命令行不输出）、`checking`、`checked_at`（RFC 3339，本次启动后没查过是 `""`）、`error`（上次检查的错误对象，没有是 `null`）、`can_install`（可以试 `POST /api/update/apply`：管理器知道怎么重新打开自己）、`prepared_update`（已暂存新版或能补齐引擎文件的同版本整包）、`install_by_cli`（`can_install` 的反面：只能用命令行装）、`handoff`（上次点「更新」交给命令行以后命令行留下的结果 `{id, at, ok, updated, version, message, error: {code, message, advice, output} | null}`，`output` 是原始错误，没有时不出现；没有收到本次交接 ID、结果已被任一窗口领取、或者结果超过 30 分钟，是 `null`）。
+`update.Status` 的全部字段（和 `modavd update --json` 的 `data` 相同：`root`、`updatable`、`not_updatable_reason`、`current_version`、`engine_damaged`（可选，仅在能确认整包版本且引擎文件不完整时为 `true`，不能仅凭 `current_version` 为空判断）、`current_build`、`source`、`channel`（更新通道，`stable` 或 `beta`；`beta` 时版本字段可能是 `vX.Y.Z-beta.K`）、`cdk_set`、`github_token_set`、`checked`、`check_error`、`latest_version`、`latest_source`、`latest_size`（最新版整包的字节数，不知道时为 0）、`github_newer`（GitHub 上比 `latest_version` 更高的版本，没有是 `""`）、`update_available`、`required_automas`、`required_updater`、`updater_upgrade_required`（可选，存在新版但必须先升级更新器；不改变 update_available 的含义）、`next_only`、`release_url`、`phase`、`prepared_version`、`last_result`、`recovered`、`updated`、`message`、`advice`（可选，不能更新或更新器需先升级时的操作说明）、`notices`），加上 `cdk_tail`、`github_token_tail`（已保存凭据的末四位，供用户辨认；没有或不足 12 个字符时为 `""`，命令行不输出）、`checking`、`checked_at`（RFC 3339，本次启动后没查过是 `""`）、`error`（上次检查的错误对象，没有是 `null`）、`can_install`（可以试 `POST /api/update/apply`：管理器知道怎么重新打开自己）、`prepared_update`（已暂存新版或能补齐引擎文件的同版本整包）、`install_by_cli`（`can_install` 的反面：只能用命令行装）、`handoff`（上次点「更新」交给命令行以后命令行留下的结果 `{id, at, ok, updated, version, message, error: {code, message, advice, output} | null}`，`output` 是原始错误，没有时不出现；没有收到本次交接 ID、结果已被任一窗口领取、或者结果超过 30 分钟，是 `null`）。
 
 - `last_update_failure` 为管理器发起的更新最近一次失败的详情 `{code, message, advice, output}`（`output` 是原始错误，没有时不出现），重新打开管理器仍可查询。成功交接、已安装版本变化或有更新的 `last_result` 后返回 `null`。
 - `POST /api/update/settings` 的 `proxy` 接受 `host:port`（默认 HTTP）或带 `http://`、`https://`、`socks5://` 前缀的地址。必须指定端口，不能带用户名或密码。管理器与 `modavd update` 共用当前用户的[更新代理](../../docs/zh/maintenance.md#更新代理)。
 - `github_mirror` 控制 [GitHub 下载镜像](../../docs/zh/maintenance.md#github-下载镜像)，独立于 `proxy`。传 `""` 先试 GitHub，再试内置镜像。传 `"off"` 只用官方链接。传 HTTPS 前缀时先试自定义镜像，再试 GitHub 和内置镜像，跳过重复地址。前缀可带子路径，末尾的 `/` 可省略，不能含凭据、查询参数或片段。
 - `GET /api/update`、设置响应和 SSE 的 `update` 事件返回布尔值 `proxy_set`（是否手动指定代理）和字符串 `github_mirror_mode`（`auto`、`off` 或 `custom`），不回显地址。保存设置或检查版本均不验证镜像是否可用。
 - 打开设置页时检查一次更新。更改更新源，或保存、清除 CDK、token 或更新代理后，页面会再检查一次。也可手动点「检查更新」。GitHub token 用于 GitHub 官方版本查询和附件下载。第三方镜像能看到公开链接和出口 IP，不会收到 GitHub token 或 CDK。
+- 更新通道是这个根目录的设置，存在 `mas-avd.json` 的 `updateChannel`。换通道后，之前那个通道的检查结果不再返回，页面会再检查一次。
 - 更新源和 CDK 是当前系统用户的设置，管理器和命令行更新时都按它来；AUTO-MAS 自己的更新器用 AUTO-MAS 的设置。Windows 使用 `%LOCALAPPDATA%\ModAVD\update-settings.json` 和 DPAPI；macOS 使用 `~/Library/Application Support/ModAVD/update-settings.json`，CDK 的随机 AES-GCM 包装密钥保存在当前用户的 Keychain。钥匙串锁定或未授权时无法保存新凭据，不弹授权框，不保存明文密钥。只切换更新源或清除某项凭据时，无需重新加密其他凭据。
 - 「更新」（`POST /api/update/apply`）：管理器不能在自己运行时换掉自己，所以分三步。
   1. 任务（`kind` 是 `update`，根任务）先下载、按清单核对、暂存好新版。这个阶段可以开机、关机、新建和操作实例，但与其他根任务互斥。已经是最新就到此为止，结果 `handoff` 为 `false`。Prepare 回 `update_unavailable` 时，只有暂存指纹和版本记录仍相符、且暂存包比已安装的已知版本新或可用同一版本补齐引擎文件，才离线继续；取消、损坏暂存和其他错误仍终止任务。
@@ -599,6 +603,17 @@ ModAVD/ModAVD#101，只有 Windows。
 - 命令行 `modavd app-root <i> on|off|auto|status --json` 返回相同字段。设置保存在 `modavd.toml` 的 `[guest]` 下，`next_app_root` 可写 `true`、`false` 或 `"auto"`。`next_kernelsu = "off"` 时开启会报 `not_ready`。
 - 开启前须说明风险（页面在开关下方一直显示）。拿到 root 的应用能读写整台实例的数据，部分游戏可能查到 KernelSU 应用。运行时立即安装，关机时下次开机安装。只用校验过的随包 APK，不联网。每个应用的授权由用户在 KernelSU 管理应用中选择。
 - 关闭会卸载管理应用、清除所有应用的授权并自动重启一次。关着时等下次带 KernelSU 开机再做。确认 `cleanup_pending` 已清除后再判断撤权完成。
+
+### 补帧和超分辨率（实验）
+
+仅 Windows 新引擎，默认关闭，只改变窗口里的画面。
+
+- `config` 和 `PATCH /api/instances/{i}` 的 `frame_generation`、`frame_multiplier`、`super_resolution` 在下次打开窗口时生效，不算下次开机生效的改动。倍率 FSR 最多 2、XeSS 最多 4、DLSS 最多 6，超出时按最大值使用。
+- `GET /api/components` 和 `components status --json` 的 `frame_generation` 为 `{"supported","runtimes":[{"id","name","version","ready","download_bytes","license_url"}]}`。`supported` 表示窗口程序有没有这个功能，为 `false` 时不要显示相关设置，命令行这时没有这个字段。
+- `GET /api/components/framegen-license?id=fsr|xess|dlss` 返回 `{"license","license_sha256"}`：厂商许可协议的全文，从官方发布取。
+- `POST /api/components/fetch-framegen` 接收 `{"id":"fsr"|"xess"|"dlss","accept_license":true,"license_sha256":"…"}`（后两项必填，`license_sha256` 取自上一个接口），返回根任务（`kind` 是 `framegen-fetch`，`target` 是 `id`），从厂商的官方发布下载并核对 SHA-256。结果为 `{"root","skipped","runtime"}`。
+- `POST /api/components/remove-framegen` 接收 `{"id"}`，删除已下载的组件，返回 `{}`。有窗口正在使用时回 409 `busy`，什么也不删。
+- `GET /api/components/framegen-capabilities` 返回 `{"capabilities":{"xess":{"available","max_multiplier"},"dlss":{…}}}`：显卡能不能用已下载的 XeSS、DLSS，以及最高倍率。首次查询要启动厂商的运行库，可能需要几十秒，之后用缓存。没有下载这两种组件时为空对象。
 
 ### KernelSU（实验）
 

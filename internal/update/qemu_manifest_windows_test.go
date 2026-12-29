@@ -55,7 +55,7 @@ func stageQemuImage(t *testing.T, mode string, base, target map[string]string, b
 	if mode == "incremental" {
 		rel.source = SourceMirrorChyan
 		rel.incremental = true
-		rel.base = Version{0, 36, 0}
+		rel.base = releaseVersion(0, 36, 0)
 		if err := os.MkdirAll(u.l.download(), 0755); err != nil {
 			t.Fatal(err)
 		}

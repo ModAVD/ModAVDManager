@@ -60,6 +60,9 @@ export function openComponentFetch(opts) {
   show({ kind: 'comp', page: 'lic', field: { files, named: !!engine, playStore, pick } });
 }
 
+// the terms of a runtime of 补帧, and behind them its download
+export const openFrameFetch = (id) => show({ kind: 'comp', page: 'lic', field: { frames: id } });
+
 // The 组件 entry in the top bar: plain while the root can boot; red, glowing on and off, while it cannot (ModAVD/ModAVD#381:
 // no banner on the main page). Its name says why.
 export function renderComponentsChip(chip) {

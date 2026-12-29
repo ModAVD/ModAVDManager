@@ -95,9 +95,9 @@ func (l layout) checkPackageEmulator(m *jsonord.Obj, files map[string]fileSpec, 
 		return err
 	}
 	next := m.Get("engine_next").Obj()
-	version, ok := ParseVersion(marker.Version)
+	version, ok := parseRelease(marker.Version)
 	build, buildOK := root.ParseEmuBuild(marker.Version)
-	if !ok || !buildOK || !build.AtLeast(root.MinEmulatorBuild) || target.Less(version) ||
+	if !ok || !buildOK || !build.AtLeast(root.MinEmulatorBuild) || target.Release().Less(version) ||
 		marker.Version != manifestString(next, "version") || marker.BaseCommit == "" ||
 		!strings.EqualFold(marker.BaseCommit, manifestString(next, "base_commit")) {
 		return packageError("包里的新引擎构建与清单不一致")
@@ -200,7 +200,7 @@ func (u *Updater) packageRetention(declaredNext bool, releaseMin string) (bool, 
 	}
 	if val := m.Get("min_updater"); val != nil && val.Kind() != jsonord.Null {
 		min, ok := val.Str()
-		if _, valid := ParseVersion(min); !ok || !valid {
+		if _, valid := parseRelease(min); !ok || !valid {
 			return false, false, nil, badUpdateArchive("更新包标注的最低更新版本无效").WithOutput("包的 min_updater 不是有效版本")
 		}
 		if releaseMin != "" {

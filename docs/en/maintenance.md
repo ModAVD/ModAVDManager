@@ -36,6 +36,9 @@ On Windows, when a package includes `qemu-img.exe.manifest`, the manager ensures
 ### Sources and credentials
 
 - **Checking**: Asks MirrorChyan (without the CDK) and GitHub at once, whichever source is chosen. MirrorChyan's answer counts; GitHub's is used when that fails or has no package for this platform. A higher version on GitHub is reported in `github_newer` and `notices`. `--source github` asks only GitHub. Downloads still use the chosen source.
+- **Update channel**: Releases only by default. After you choose **Preview** in **Settings** → **Update** → **Update channel**, you also get `X.Y.Z-beta.K` and are offered whichever is newer. Previews come out before the release and may not be fully tested yet. The channel is saved per root folder in `mas-avd.json` and does not affect other root folders.
+  - A release is newer than its own previews, so you can update to it directly once it is out. Switching back to releases does not downgrade: the installed preview stays until a newer release is out, and a preview that was already downloaded is no longer installed.
+  - Previews are currently available as the Windows package only. Older managers without this setting never see previews; update to a release that has it first.
 - **GitHub**: Public updates require no GitHub token. The manager selects the highest version with a package for this platform among the latest 30 stable `ModAVD/ModAVD` releases. If an anonymous request returns HTTP 403 or 429, it tries the official asset list and release notes for the version GitHub marks as Latest. It proceeds only if the package size, digest and upgrade requirements are available for this platform.
   - Official downloads prefer HTTP Range delta downloads and fall back to the full package when ranges are unsupported, changes exceed 40% or 3,000 files, or verification fails. With mirrors enabled and an official digest available, this switch is silent.
 - **MirrorChyan**: Requires a CDK. Windows requests a delta package when the local manifest is valid. macOS always requests a full package. If the download URL request fails, the updater falls back to GitHub and records a notice in `notices`.
@@ -43,7 +46,7 @@ On Windows, when a package includes `qemu-img.exe.manifest`, the manager ensures
   - **Windows**: CDK and GitHub token are encrypted with Windows DPAPI in `%LOCALAPPDATA%\ModAVD\update-settings.json`.
   - **macOS**: Encrypted with AES-GCM in `~/Library/Application Support/ModAVD/update-settings.json`, with the wrapping key kept in the user's Keychain. If the Keychain is locked or access is denied, saving new credentials fails and the original file stays intact.
   - Switching the update source keeps the saved CDK and GitHub token even if they cannot be decrypted at the time. If the settings file is unreadable, malformed or contains unknown fields, the manager reports a save error and leaves the file intact.
-- **Per-run overrides**: `status`, `check`, `prepare` and `install` accept `--source github|mirrorchyan` and `--cdk-dpapi <base64>` (never saved, logged or returned; `""` disables any saved CDK for this run). `--automas-version <V>` enforces minimum AUTO-MAS compatibility.
+- **Per-run overrides**: `status`, `check`, `prepare` and `install` accept `--source github|mirrorchyan`, `--channel stable|beta` and `--cdk-dpapi <base64>` (never saved, logged or returned; `""` disables any saved CDK for this run). `--automas-version <V>` enforces minimum AUTO-MAS compatibility. When another program calls it this way without `--channel`, the release channel is used.
 
 ### Update proxy
 
