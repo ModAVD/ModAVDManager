@@ -1539,8 +1539,41 @@ test('问题反馈: without an export the folder of the logs, without a desktop 
   assert.deepEqual(posts().at(-1), ['/api/open', { what: 'logs' }]);
 });
 
-test('更新: where the manager cannot update nothing is asked and nothing is offered but the words', async () => {
+// a Linux package: the manager in it installs the exact package that the check found
+const LINUX = { linux_package: true, package_id: '' };
+
+test('更新: a Linux package, without what needs a saved secret', async () => {
   await on('linux')(next(0));
+  server.answer['POST /api/update/check'] = () => ({ ...S.update, ...NEWER, package_id: 'v0.58.0@digest' });
+  await openSettings(LINUX);
+  await settle();
+  assert.deepEqual(boxes(), [['ok', '可更新到 0.58.0', '当前版本 0.57.0，更新包大小 338 MB']]);
+  // the source, and the CDK or token for it, are what is missing; the rest is there
+  assert.deepEqual([row('更新源'), one('.field-row input[type="password"]'), row('CDK')], [undefined, null, undefined]);
+  assert.deepEqual([row('更新通道'), row('更新代理'), row('GitHub 下载镜像')].map(Boolean), [true, true, true]);
+  server.answer['POST /api/update/apply'] = { id: 'j120', kind: 'update', index: -1, state: 'running', created_at: at(1) };
+  await click(button('更新'));
+  assert.deepEqual(posts().at(-1), ['/api/update/apply', { confirmed: [], package_id: 'v0.58.0@digest' }]);
+  await drop('j120');
+  // a check that failed offers nothing old
+  await openSettings({ ...LINUX, update_available: false, latest_version: '', error: { message: '请先关闭 modavd mcp（pid 12）', advice: '' } });
+  assert.deepEqual([button('更新'), acts()], [undefined, ['重试']]);
+  S.update.error = null;
+});
+
+test('更新: a Linux root that is no package is up to the user, with the reason', async () => {
+  await on('linux')(next(0));
+  Object.assign(S.update, { ...LINUX, can_install: false, updatable: false, current_version: '', not_updatable_reason: '这个根目录不是整包', advice: '请手动替换' });
+  server.sent.length = 0;
+  openManagerSettings();
+  await settle();
+  assert.deepEqual([boxes(), acts(), posts()], [[['idle', '此安装需要手动更新', '这个根目录不是整包\n请手动替换']], [], []]);
+  assert.deepEqual([all('.radios'), row('更新源'), row('更新通道'), row('更新代理'), row('GitHub 下载镜像'), button('保存')], [[], undefined, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(groups(), ['更新', '颜色', '通用', '存储空间']);
+});
+
+test('更新: where the manager cannot update nothing is asked and nothing is offered but the words', async () => {
+  await on('macos', { capabilities: { update: false } })(next(0));
   server.sent.length = 0;
   openManagerSettings();
   await settle();

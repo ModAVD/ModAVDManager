@@ -10,7 +10,7 @@ import { carryOver } from './carry.js';
 import { fmtBytes, shortBytes, label } from './format.js';
 import { DEFAULT, PRESETS, GRID, byId, ofHex } from './palette.js';
 import { paint, currentColor, chip, onPaint } from './paint.js';
-import { updateNow, updateBusy, checkUpdate, installUpdate, sourceNow, setSource, channelNow, setChannel, setKey, setUpdateAddress, addressError } from './update.js';
+import { updateNow, updateBusy, updateByHand, checkUpdate, installUpdate, sourceNow, setSource, channelNow, setChannel, setKey, setUpdateAddress, addressError } from './update.js';
 import { section, line, toggle, radios, choice, question, taskRow, notice, meter, showIn } from './pane-parts.js';
 import { foldRow, link, roaming, rootTask } from './pane-bits.js';
 import { toast, toastError } from './ui.js';
@@ -24,7 +24,7 @@ export const manager = {
   open(ctx) {
     const parts = [updatePart(), colorPart(), generalPart(ctx), usagePart(ctx), aboutPart()];
     const [upd,,, usage] = parts;
-    if (hostCan('update')) void checkUpdate(); // once, whenever the page is opened
+    if (!updateByHand()) void checkUpdate(); // once, whenever the page is opened
     return {
       body: parts.map((x) => x.el),
       update() { for (const x of parts) x.set?.(); },
@@ -74,7 +74,8 @@ function updatePart() {
   const mirror = updateAddress('github_mirror', {
     name: T.upd.githubMirror, placeholder: 'https://mirror.example/', save: T.upd.mirrorSave, note: T.upd.mirrorNote,
   });
-  const el = section(T.upd.title, state.el, task.el, go, ask.el, warning, line(T.upd.src, source.el).el, kept, typing, bad,
+  const from = line(T.upd.src, source.el).el;
+  const el = section(T.upd.title, state.el, task.el, go, ask.el, warning, from, kept, typing, bad,
     line(T.upd.channel, channel.el).el, channelNote, channelBad, proxy.el, mirror.el);
   const own = [...el.children].slice(2); // all but the title and what the page says about it
   let now = {};
@@ -119,12 +120,13 @@ function updatePart() {
       if (asked && !now.can) asked = null;
       const src = sourceNow();
       const cur = now.cur ? T.upd.cur(now.cur) : '';
-      if (!hostCan('update')) {
-        state.set({ tone: 'idle', title: T.upd.manual, text: cur });
+      const text = (...x) => x.filter(Boolean).join('\n');
+      if (updateByHand()) {
+        const root = hostCan('update') && S.update;
+        state.set({ tone: 'idle', title: root ? T.upd.manualRoot : T.upd.manual, text: root ? text(cur, root.not_updatable_reason, root.advice) : cur });
         for (const x of own) x.hidden = true;
         return;
       }
-      const text = (...x) => x.filter(Boolean).join('\n');
       const byHand = S.update?.can_install === false; // there may be no package for this computer at all: the server says what is wrong
       const box = {
         check: () => ({ tone: 'idle', title: T.upd.checking, text: cur }),
@@ -153,8 +155,10 @@ function updatePart() {
         if (was) key.value = '';
         was = src.source;
       }
-      showIn(kept, src.set);
-      showIn(typing, !src.set);
+      const secrets = hostCan('update_credentials'); // without them there is one source and nothing to type for it
+      from.hidden = !secrets;
+      showIn(kept, secrets && src.set);
+      showIn(typing, secrets && !src.set);
       setText(keyName, src.mirror ? 'CDK' : 'GitHub token');
       setText(tail, '•••• ' + src.tail);
       attr(key, 'aria-label', src.mirror ? T.upd.cdk : 'GitHub token');

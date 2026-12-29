@@ -67,7 +67,7 @@
 | 恢复执行桥 | `POST /api/instances/{i}/bridge-restore` | `InstanceInfo.engine_caps.bridge` 和 `InstanceInfo.bridge_recovery` |
 | 按键映射（原生方案） | `GET /api/instances/{i}/keymap`、`PUT /api/instances/{i}/keymap`、`GET /api/instances/{i}/keymap/capabilities`、`POST /api/instances/{i}/keymap/import`、`POST /api/instances/{i}/keymap/replace`、`POST /api/instances/{i}/keymap/undo-replace`、`POST /api/instances/{i}/keymap/restore-v1`、`GET /api/instances/{i}/keymap/export`、`GET /api/instances/{i}/keymap/macro-backups`、`GET /api/instances/{i}/keymap/macro-backups/{revision}`、`POST /api/keymap/draft-export`、`POST /api/keymap/native-preview` | `RootInfo.keymap_supported` 和 `InstanceInfo.engine_caps.keymap_manage`。为 `false` 时仍能读写方案，只是管理器不知道窗口有没有执行 |
 | 问题包和诊断 | `GET /api/diag/recent-instances`、`POST /api/diag/collect`、`GET /api/diag/report-config`、`GET /api/instances/{i}/diagnostics/preview` | `RootInfo.capabilities.reports`，清理预览看 `InstanceInfo.engine_caps.diagnostics`，`bug_report` 看 `Info.bug_report_supported` |
-| 更新 | `GET /api/update`、`POST /api/update/check`、`POST /api/update/settings`、`POST /api/update/apply` | `RootInfo.capabilities.update`，在管理器里安装看 `UpdateView.can_install` |
+| 更新 | `GET /api/update`、`POST /api/update/check`、`POST /api/update/settings`、`POST /api/update/apply` | `RootInfo.capabilities.update`，保存 CDK、token 和选 Mirror 酱看 `RootInfo.capabilities.update_credentials`，在管理器里安装看 `UpdateView.can_install` |
 | 窗口和老板键 | `POST /api/instances/{i}/window`、`DELETE /api/instances/{i}/window`、`POST /api/windows/arrange`、`GET /api/boss-keys`、`POST /api/boss-keys/check` | 打开窗口看 `InstanceInfo.engine_caps.window_show`，关闭窗口看 `InstanceInfo.engine_caps.window_detach`，排列看 `RootInfo.arrange_windows_supported`，老板键看 `GET /api/boss-keys` 的 `supported` |
 | 用户设置 | `GET /api/locale`、`PUT /api/locale`、`GET /api/theme`、`PUT /api/theme`、`GET /api/page-state`、`PUT /api/page-state`、`GET /api/boot-count`、`PUT /api/boot-count` | 各平台都有，有 `Info.api_version` 就能用 |
 | 打开目录 | `POST /api/open` | `RootInfo.capabilities.open_folders`；`windows-features`、`firewall`、`module-source` 看 `RootInfo.capabilities.windows_features` |
@@ -302,7 +302,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/update/settings` | `{source?: "github"\|"mirrorchyan", cdk?: string, github_token?: string, proxy?: string, github_mirror?: string}` 或 `{channel: "stable"\|"beta"}` | `UpdateView`。更新通道是根目录的设置，要单独提交，和其他几项放在一起回 400 `usage`。省略凭据、代理或镜像时保留原值。传 `""` 时，凭据会被清除，代理或镜像会恢复自动模式。CDK 和 token 加密保存，只返回是否已保存和末四位 |
 | POST | `/api/update/handoff/take` | `{id}` | 200 本次交接的 `HandoffResult`，全管理器只领取一次；已领走或 ID 不匹配是 `null` |
 | POST | `/api/update/handoff/receive` | `{id}` | 200 `{received}`，供重开启动把本次交接结果转交给已运行的管理器 |
-| POST | `/api/update/apply` | `{confirmed?}` | 202 `Job`（`kind` 是 `update`，根任务，`index` 为 `-1`）：更新这个根目录，见下「更新」；结果是 `{handoff, version, stopped, message}` |
+| POST | `/api/update/apply` | `{confirmed?, package_id?}` | 202 `Job`（`kind` 是 `update`，根任务，`index` 为 `-1`）：更新这个根目录，见下「更新」；结果是 `{handoff, version, stopped, message}` |
 
 本机 `modavd` 浏览或导入结果可能带 `skipped_dirs`：源端 ADB 无权读取的资源目录，路径相对于 `/sdcard/Android`。浏览时这是普通权限读不了的目录，不计入 `resource_bytes`；导入时会改用游戏自己的身份再读一次，仍读不了的才不复制。导入结果里的 `skipped_dirs` 才是实际跳过的目录；其余内容搬完时显示部分导入，并列出这些目录，不算导入失败。
 
@@ -515,18 +515,19 @@ Apple Silicon macOS 的 Android 17 Google Play ARM64 镜像已含商店。`PlayS
 
 ### 平台能力 `RootInfo.capabilities`
 
-`RootInfo.capabilities` 说明这一版管理器在这台电脑上能做什么，和实例无关。它随 `/api/info` 的 `root`、`/api/instances`（和 `instances` 事件）、`/api/check` 一起给出，命令行的 `list --json`、`check --json` 也有。六项都是布尔值，总会给出；后端按同一份判断放行或拒绝：
+`RootInfo.capabilities` 说明这一版管理器在这台电脑上能做什么，和实例无关。它随 `/api/info` 的 `root`、`/api/instances`（和 `instances` 事件）、`/api/check` 一起给出，命令行的 `list --json`、`check --json` 也有。七项都是布尔值，总会给出；后端按同一份判断放行或拒绝：
 
 | 字段 | 管哪些接口 | Windows | Linux | Apple Silicon macOS |
 | --- | --- | --- | --- | --- |
 | `reports` | 导出问题包、复制配置信息 | 是 | 是 | 是 |
 | `components_fetch` | 补全组件和它的许可协议 | 是 | 否 | 是 |
-| `update` | 检查更新、更新设置 | 是 | 否 | 是 |
+| `update` | 检查更新、更新设置 | 是 | 是 | 是 |
+| `update_credentials` | 保存 Mirror 酱 CDK 和 GitHub token，把更新源设为 Mirror 酱 | 是 | 否 | 是 |
 | `open_folders` | `POST /api/open` 打开目录和网页 | 是 | 有桌面环境和 `xdg-open` 时 | 是 |
 | `windows_features` | `POST /api/open` 的 `windows-features`、`firewall`、`module-source` | 是 | 否 | 否 |
 | `frame_generation` | 补帧和超分辨率的设置和组件 | 是 | 否 | 否 |
 
-macOS 上不带 cgo 的构建，前三项是 `false`，`engine_caps` 的 `window_show` 和 `window_detach` 也是 `false`。
+macOS 上不带 cgo 的构建，前四项是 `false`，`engine_caps` 的 `window_show` 和 `window_detach` 也是 `false`。
 
 ### 引擎
 
@@ -576,7 +577,7 @@ Windows 新引擎在 `engines` 和 `engine_caps` 中通过 `storage_dir: true` �
 
 ### 更新 `UpdateView`
 
-`update.Status` 的全部字段（和 `modavd update --json` 的 `data` 相同：`root`、`updatable`、`not_updatable_reason`、`current_version`、`engine_damaged`（可选，仅在能确认整包版本且引擎文件不完整时为 `true`，不能仅凭 `current_version` 为空判断）、`current_build`、`source`、`channel`（更新通道，`stable` 或 `beta`；`beta` 时版本字段可能是 `vX.Y.Z-beta.K`）、`cdk_set`、`github_token_set`、`checked`、`check_error`、`latest_version`、`latest_source`、`latest_size`（最新版整包的字节数，不知道时为 0）、`github_newer`（GitHub 上比 `latest_version` 更高的版本，没有是 `""`）、`update_available`、`required_automas`、`required_updater`、`updater_upgrade_required`（可选，存在新版但必须先升级更新器；不改变 update_available 的含义）、`next_only`、`release_url`、`phase`、`prepared_version`、`last_result`、`recovered`、`updated`、`message`、`advice`（可选，不能更新或更新器需先升级时的操作说明）、`notices`），加上 `cdk_tail`、`github_token_tail`（已保存凭据的末四位，供用户辨认；没有或不足 12 个字符时为 `""`，命令行不输出）、`checking`、`checked_at`（RFC 3339，本次启动后没查过是 `""`）、`error`（上次检查的错误对象，没有是 `null`）、`can_install`（可以试 `POST /api/update/apply`：管理器知道怎么重新打开自己）、`prepared_update`（已暂存新版或能补齐引擎文件的同版本整包）、`install_by_cli`（`can_install` 的反面：只能用命令行装）、`handoff`（上次点「更新」交给命令行以后命令行留下的结果 `{id, at, ok, updated, version, message, error: {code, message, advice, output} | null}`，`output` 是原始错误，没有时不出现；没有收到本次交接 ID、结果已被任一窗口领取、或者结果超过 30 分钟，是 `null`）。
+`update.Status` 的全部字段（和 `modavd update --json` 的 `data` 相同：`root`、`updatable`、`not_updatable_reason`、`current_version`、`engine_damaged`（可选，仅在能确认整包版本且引擎文件不完整时为 `true`，不能仅凭 `current_version` 为空判断）、`current_build`、`source`、`channel`（更新通道，`stable` 或 `beta`；`beta` 时版本字段可能是 `vX.Y.Z-beta.K`）、`cdk_set`、`github_token_set`、`checked`、`check_error`、`latest_version`、`latest_source`、`latest_size`（最新版整包的字节数，不知道时为 0）、`github_newer`（GitHub 上比 `latest_version` 更高的版本，没有是 `""`）、`update_available`、`linux_package`（整包是不是 Linux 的，见下「Linux 整包」）、`package_id`（这次检查到的那一个 Linux 整包，没有是 `""`）、`required_automas`、`required_updater`、`updater_upgrade_required`（可选，存在新版但必须先升级更新器；不改变 update_available 的含义）、`next_only`、`release_url`、`phase`、`prepared_version`、`last_result`、`recovered`、`updated`、`message`、`advice`（可选，不能更新或更新器需先升级时的操作说明）、`notices`），加上 `cdk_tail`、`github_token_tail`（已保存凭据的末四位，供用户辨认；没有或不足 12 个字符时为 `""`，命令行不输出）、`checking`、`checked_at`（RFC 3339，本次启动后没查过是 `""`）、`error`（上次检查的错误对象，没有是 `null`）、`can_install`（可以试 `POST /api/update/apply`：管理器知道怎么重新打开自己）、`prepared_update`（已暂存新版或能补齐引擎文件的同版本整包）、`install_by_cli`（`can_install` 的反面：只能用命令行装）、`handoff`（上次点「更新」交给命令行以后命令行留下的结果 `{id, at, ok, updated, version, message, error: {code, message, advice, output} | null}`，`output` 是原始错误，没有时不出现；没有收到本次交接 ID、结果已被任一窗口领取、或者结果超过 30 分钟，是 `null`）。
 
 - `last_update_failure` 为管理器发起的更新最近一次失败的详情 `{code, message, advice, output}`（`output` 是原始错误，没有时不出现），重新打开管理器仍可查询。成功交接、已安装版本变化或有更新的 `last_result` 后返回 `null`。
 - `POST /api/update/settings` 的 `proxy` 接受 `host:port`（默认 HTTP）或带 `http://`、`https://`、`socks5://` 前缀的地址。必须指定端口，不能带用户名或密码。管理器与 `modavd update` 共用当前用户的[更新代理](../../docs/zh/maintenance.md#更新代理)。
@@ -591,8 +592,14 @@ Windows 新引擎在 `engines` 和 `engine_caps` 中通过 `storage_dir: true` �
   3. 用 `host.StartOrphan` 启动根目录的 `tools\modavd.exe --root <根> --json update install --after-pid <管理器 pid> --reopen <管理器程序> --handoff-id <ID> --reopen-arg …`（输出追加到 `logs\modavd-update.log`）。命令行先持有 `.update\manager-handoff.lock`，发布带本次 ID、PID、进程创建时间和根目录身份的交接记录。管理器等它存活半秒且确认持锁（最多等 30 秒）后，任务才成功，结果 `{handoff: true, version, stopped, message}`，约 1.5 秒后管理器退出。确认交接前可以取消，命令行撤销等待并释放锁；确认后不能再取消。取消标记按本次 ID 写在结果文件旁，命令行在等管理器退出的前后都会查，管理器先取消并退出、命令行才启动时也不会换包；留下没人读的标记，超过 10 分钟的在下次正常启动时清掉。命令行等旧管理器退出，重新核对暂存指纹和版本；已有较新暂存时直接换上，不重复查远端。启动锁覆盖等待、换包和恢复，重复打开的管理器提示「正在更新」后退出（提示用 `WTSSendMessage` 交给会话里的系统进程显示，15 秒自动关，管理器不起子进程）；换包时程序映像锁还会阻止新的映射。进程异常退出后系统释放锁，遗留交接记录不阻挡下次启动。
 
      命令行把结果和本次随机 ID 写进 `.update\manager-results\<ID>.json`，释放启动锁，再按原来的参数（`--root`，以及 `--port`、`--no-window`、`--dev`）重新打开管理器，通过 `--update-handoff <ID>` 传递本次 ID。新管理器只读对应结果，放进 `handoff`。如果已有管理器在运行，这次启动通过 `POST /api/update/handoff/receive` 转交本次 ID。页面先用 `POST /api/update/handoff/take` 领取结果，只有领到的窗口提示，随后从服务端清掉。普通启动不读取无 ID 的旧版结果。换不上也照样重新打开，仍有效的暂存留着，下次不用重下。失败和取消会释放任务独占，允许再次操作实例。
+- **Linux 整包**（`linux_package` 是 `true`）：发布的是 `ModAVD-<版本>-linux-x64.tar.gz`，由管理器自己换上，命令行只能 `status` 和 `check`。
+  - 能不能更新：根目录里有 Linux x64 的 `modavd-manifest.json`，并且正在运行的管理器就是整包里的 `modavd-gui`，`can_install` 才是 `true`。否则 `updatable` 是 `false`，原因在 `not_updatable_reason` 和 `advice`，要用户手动更新；检查更新也直接返回这个原因，不联网。
+  - 来源只有 GitHub：取带有整包和官方 SHA-256 的最高版本，`package_id` 由版本和摘要组成。`source` 总是 `github`。更新代理、GitHub 下载镜像和更新通道照常可用；Mirror 酱、CDK 和 token 要有受保护的存储，Linux 上没有，设置它们回 422 `unsupported`。
+  - `POST /api/update/apply` 必须带 `confirmed` 和检查到的 `package_id`，缺一个、检查还没结束或者 `package_id` 不是最近一次检查的，回 422 `not_ready`。任务里再查一次发布，内容变了就失败，要重新检查。
+  - 任务先核对已安装的文件，再下载、解包、逐个核对，这时实例可以照常使用。有文件和安装时不同、整包的文件夹里有清单以外的文件，或者新版要用的名字已经被占用，就不更新。然后切换到独占，检查挡住更新的程序：`modavd mcp`、别的 `modavd` 或 `modavd-gui`、不属于要关的实例的 Fishtank 窗口，以及正在新建的实例；有就失败，`message` 里写明程序名和 pid，一台实例都不关。FlutterUI 不挡更新，更新期间一直开着。都没有才关掉实例，结果 `handoff` 是 `true`，管理器退出。
+  - 换上：旧管理器关掉服务以后，把清单里的文件和文件夹逐项和新的互换，再启动新的 `modavd-gui`，一分钟内等它能连接。换到一半被打断、新的管理器没启动或没有按时能连接，都会换回旧版、重新打开旧的管理器，原因在 `handoff` 和 `last_update_failure`。只动新旧清单里列出的文件，`sdk`、`avd`、`downloads`、`logs`、`mas-avd.json` 和其他文件都不动。
 - 管理器装的时候不带 AUTO-MAS 的版本检查（和人用命令行装一样）。
-- 开始前就拒绝、不开任务（422）：不是 Windows，或者管理器不知道怎么重新打开自己（`unsupported`）；根目录没有 `tools\modavd.exe`，或者它的版本和管理器不一样（`not_ready`，旧版命令行不认这些选项）。与其他根任务冲突时回 409 `busy`；更新进入独占后，实例操作也回 409。
+- 开始前就拒绝、不开任务（422，Windows）：管理器不知道怎么重新打开自己（`unsupported`）；根目录没有 `tools\modavd.exe`，或者它的版本和管理器不一样（`not_ready`，旧版命令行不认这些选项）。与其他根任务冲突时回 409 `busy`；更新进入独占后，实例操作也回 409。
 - macOS 原生更新由 CLI 的 `update prepare/install --package ZIP --sha256 HEX` 选择本地签名包；暂存后可离线 `install/recover`。没有兼容的 `macos-arm64` 远端资产时，检查结果为 `update_unavailable`。界面不提供安装入口。详见[macOS 更新包约定](../../docs/macos/MACOS.md)。
 
 

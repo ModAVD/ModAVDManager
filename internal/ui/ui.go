@@ -83,6 +83,9 @@ type Options struct {
 	// Reopen is how the CLI starts this manager again after 设置 → 更新 swapped the new version in (update_apply.go);
 	// nil: the manager cannot update itself (更新 is refused, checking still works).
 	Reopen *Reopen
+	// Package updates the Linux package that this manager is part of (package_update.go); nil elsewhere, and when the
+	// manager runs from another folder than the root's.
+	Package PackageUpdater
 	// HandoffID is set only by the CLI's restart after one update.
 	HandoffID update.HandoffID
 	// Tray puts the manager's icon in the notification area and registers the instances' boss keys (bosskey.go;
@@ -186,6 +189,7 @@ type server struct {
 
 	// 设置 → 更新 (update_apply.go): how we come back, the steps, and the exit the hand-off asks for
 	reopen        *Reopen
+	pkg           PackageUpdater // package_update.go
 	prepareUpdate func(ctx context.Context, lg *logx.Logger, progress func(update.Progress)) (*update.Status, error)
 	cliVersion    func(exe string) (string, error)
 	programsInUse func() ([]string, error)
@@ -329,8 +333,8 @@ func newServer(opt Options) (*server, error) {
 	if h := s.upd.handoff; h != nil {
 		lg.Infof("上次在设置里点的更新：%s", h.Message)
 	}
-	s.reopen, s.prepareUpdate, s.cliVersion, s.programsInUse, s.spawn =
-		opt.Reopen, opt.prepareUpdate, opt.cliVersion, opt.programsInUse, opt.spawn
+	s.reopen, s.pkg, s.prepareUpdate, s.cliVersion, s.programsInUse, s.spawn =
+		opt.Reopen, opt.Package, opt.prepareUpdate, opt.cliVersion, opt.programsInUse, opt.spawn
 	if s.programsInUse == nil {
 		r := opt.Root
 		s.programsInUse = func() ([]string, error) { return update.New(r, nil, update.Options{}).ProgramsInUse() }
@@ -444,7 +448,7 @@ func Run(ctx context.Context, opt Options) error {
 			s.log.Infof("已用 %s 应用窗口打开管理器", appBrowserName())
 		} else if w != nil && w.Wails {
 			s.log.Infof("已用 Wails 原生窗口打开管理器")
-		} else {
+		} else if w != nil || opt.Desktop == nil { // else the desktop opened something of its own, and said so
 			if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 				s.log.Infof("已用默认浏览器打开管理器")
 			} else {

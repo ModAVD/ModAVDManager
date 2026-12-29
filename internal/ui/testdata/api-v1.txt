@@ -26,6 +26,7 @@ CheckResult.capabilities.frame_generation bool
 CheckResult.capabilities.open_folders bool
 CheckResult.capabilities.reports bool
 CheckResult.capabilities.update bool
+CheckResult.capabilities.update_credentials bool
 CheckResult.capabilities.windows_features bool
 CheckResult.components [object]
 CheckResult.components[].build string
@@ -484,6 +485,7 @@ InstanceList.capabilities.frame_generation bool
 InstanceList.capabilities.open_folders bool
 InstanceList.capabilities.reports bool
 InstanceList.capabilities.update bool
+InstanceList.capabilities.update_credentials bool
 InstanceList.capabilities.windows_features bool
 InstanceList.engines? [EngineOption]
 InstanceList.game_import_supported? bool
@@ -666,6 +668,7 @@ RootInfo.capabilities.frame_generation bool
 RootInfo.capabilities.open_folders bool
 RootInfo.capabilities.reports bool
 RootInfo.capabilities.update bool
+RootInfo.capabilities.update_credentials bool
 RootInfo.capabilities.windows_features bool
 RootInfo.engines? [EngineOption]
 RootInfo.game_import_supported? bool
@@ -770,10 +773,12 @@ UpdateView.last_update_failure.output? string
 UpdateView.latest_size number
 UpdateView.latest_source string
 UpdateView.latest_version string
+UpdateView.linux_package bool
 UpdateView.message string
 UpdateView.next_only bool
 UpdateView.not_updatable_reason string
 UpdateView.notices [string]
+UpdateView.package_id string
 UpdateView.phase string
 UpdateView.prepared_update bool
 UpdateView.prepared_version string

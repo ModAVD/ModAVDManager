@@ -10,7 +10,7 @@
 // components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
 // and a hint, the components there) with the scenario's instances, createfail=1 (one more instance left 新建失败 with no
 // task behind it, as if created from the command line), junk=1 (what the 0.51 preview left can be deleted), update=new|min|bad|fail
-// (what a check of the update source finds; without it a new version),
+// (what a check of the update source finds; without it a new version)|byhand (Linux: the root is not a full package),
 // host=linux|macos (what the back end says and refuses there: a Linux desktop, a Mac with its window program; every instance is
 // Android 17; without it Windows), with nowindow=1 (the window program is not there), nodesktop=1 (Linux without a desktop),
 // nolist=1 (the instances cannot be read; with offline=1 it stays so), nocreate=1 (a creation is refused), nopatch=2 (so is a change of the settings of instance 2),
@@ -51,7 +51,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // ---- the computer (?host=): RootInfo.capabilities, the other flags of the root, and what the new engine has besides NEXT_CAPS
 const every = (on, ...names) => Object.fromEntries(names.map((x) => [x, on]));
-const HOST_CAPS = ['reports', 'components_fetch', 'update', 'open_folders', 'windows_features', 'frame_generation'];
+const HOST_CAPS = ['reports', 'components_fetch', 'update', 'update_credentials', 'open_folders', 'windows_features', 'frame_generation'];
 const LATER_CAPS = ['force_stop', 'window_show', 'window_detach', 'window_fps', 'app_root', 'device_profile'];
 // what neither Linux nor macOS has of NEXT_CAPS
 const STOCK_CAPS = { ...every(false, 'clone', 'bridge', 'app_proxy', 'proxy_next_boot', 'app_keepalive', 'smart_memory_optimization', 'diagnostics', 'data_encryption_option', 'keymap', 'keymap_manage'),
@@ -60,7 +60,7 @@ const HOSTS = {
   windows: { flags: every(true, 'game_import_supported', 'homepage_supported', 'arrange_windows_supported', 'keymap_supported'),
     capabilities: every(true, ...HOST_CAPS), caps: every(true, ...LATER_CAPS) },
   linux: { flags: { homepage_supported: true, manual_sdk_advice: '请在 sdk 或 sdkRoot 目录准备 Linux x64 Emulator、platform-tools 和 Android 17 Google Play x86_64 镜像（mock）' },
-    capabilities: { ...every(false, ...HOST_CAPS), reports: true, open_folders: true }, caps: { ...every(true, ...LATER_CAPS), app_root: false, graphics_backends: ['vulkan', 'opengl'], ...STOCK_CAPS },
+    capabilities: { ...every(false, ...HOST_CAPS), reports: true, update: true, open_folders: true }, caps: { ...every(true, ...LATER_CAPS), app_root: false, graphics_backends: ['vulkan', 'opengl'], ...STOCK_CAPS },
     accel: ['KVM', '请确认已启用 KVM 且当前用户可以读写 /dev/kvm，再运行 emulator -accel-check'] },
   macos: { flags: { homepage_supported: true },
     capabilities: { ...every(true, ...HOST_CAPS), windows_features: false, frame_generation: false }, caps: { ...every(false, ...LATER_CAPS), window_show: true, window_detach: true, render_modes: ['hardware'], ...STOCK_CAPS },
@@ -72,7 +72,8 @@ function refusedFor(method, p, body) {
   const field = p === '/api/open' ? (['windows-features', 'firewall', 'module-source'].includes(body.what) ? 'windows_features' : 'open_folders')
     : ['/api/diag/collect', '/api/diag/report-config'].includes(p) ? 'reports'
       : ['/api/components/fetch', '/api/components/license'].includes(p) ? 'components_fetch'
-        : ['/api/update/check', '/api/update/settings', '/api/update/apply'].includes(p) ? 'update' : p.includes('framegen') ? 'frame_generation' : '';
+        : p === '/api/update/settings' && ('cdk' in body || 'github_token' in body || body.source === 'mirrorchyan') ? 'update_credentials'
+          : ['/api/update/check', '/api/update/settings', '/api/update/apply'].includes(p) ? 'update' : p.includes('framegen') ? 'frame_generation' : '';
   if (field) return host.capabilities[field] ? '' : field;
   const [, act] = /^\/api\/instances\/\d+\/(window|stop|app-root)$/.exec(p) || [];
   const cap = act === 'window' ? (method === 'DELETE' ? 'window_detach' : 'window_show') : act === 'stop' && body.force ? 'force_stop' : act === 'app-root' ? 'app_root' : '';
@@ -1821,7 +1822,11 @@ export function install(scenario, params) {
     Object.assign(host.caps, { window_show: false, window_detach: false });
     delete host.flags.homepage_supported;
   }
-  updateView.can_install = host === HOSTS.windows;
+  updateView.can_install = host !== HOSTS.macos;
+  if (host === HOSTS.linux) {
+    updateView.linux_package = true;
+    if (params.get('update') === 'byhand') Object.assign(updateView, { can_install: false, updatable: false, current_version: '', not_updatable_reason: '这个根目录不是 ModAVD 的 Linux x64 整包，不能自动更新', advice: '请从 ModAVD 的发布页下载新版，手动替换' });
+  }
   db.offline = params.get('offline') === '1';
   db.drop = params.get('drop') === '1';
   db.shotfail = params.get('shotfail') === '1';
