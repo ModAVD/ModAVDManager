@@ -219,18 +219,39 @@ func hashFileContext(ctx context.Context, name string) (string, error) {
 // changedFile is a file that is not what the manifest says.
 type changedFile struct{ name, why string }
 
-func (e *changedFile) Error() string { return e.name + ": " + e.why }
+const notInManifest = "not in the manifest"
+
+// changedFiles are all of them, by name.
+type changedFiles []changedFile
+
+func (e changedFiles) Error() string {
+	const most = 100
+	var b strings.Builder
+	for i, f := range e {
+		if i == most {
+			fmt.Fprintf(&b, "%d more\n", len(e)-most)
+			break
+		}
+		fmt.Fprintf(&b, "%s: %s\n", f.name, f.why)
+	}
+	return strings.TrimSuffix(b.String(), "\n")
+}
 
 // verifyLinuxPackage compares dir with its manifest in both directions: every listed file is there and unchanged, and
-// the package's folders hold nothing else, which a swap would take away.
+// the package's folders hold nothing else, which a swap would take away. What differs is a changedFiles.
 func verifyLinuxPackage(ctx context.Context, dir string, m *linuxManifest) error {
 	seen := map[string]bool{}
+	var changed changedFiles
+	differs := func(name, why string) error {
+		changed = append(changed, changedFile{name, why})
+		return nil
+	}
 	for _, unit := range m.units() {
 		if unit == manifestName {
 			continue
 		}
 		if strings.HasPrefix(unit, "ui/") && !isRealDir(filepath.Join(dir, "ui")) {
-			return &changedFile{"ui", "not a folder"}
+			return changedFiles{{"ui", "not a folder"}}
 		}
 		err := filepath.WalkDir(filepath.Join(dir, filepath.FromSlash(unit)), func(p string, d fs.DirEntry, err error) error {
 			rel, relErr := filepath.Rel(dir, p)
@@ -239,7 +260,7 @@ func verifyLinuxPackage(ctx context.Context, dir string, m *linuxManifest) error
 			}
 			name := filepath.ToSlash(rel)
 			if errors.Is(err, fs.ErrNotExist) {
-				return &changedFile{name, "missing"}
+				return nil // its files are missing below
 			}
 			if err != nil {
 				return err
@@ -256,27 +277,27 @@ func verifyLinuxPackage(ctx context.Context, dir string, m *linuxManifest) error
 			}
 			want, ok := m.Files[name]
 			if !ok {
-				return &changedFile{name, "not in the manifest"}
+				return differs(name, notInManifest)
 			}
 			seen[name] = true
 			if info.Mode()&os.ModeSymlink != 0 {
 				if link, err := os.Readlink(p); err != nil || want.Link == "" || link != want.Link {
-					return &changedFile{name, "another link"}
+					return differs(name, "another link")
 				}
 				return nil // checkNames: the target is a listed file, verified on its own
 			}
 			if !info.Mode().IsRegular() || want.Link != "" || info.Size() != want.Size {
-				return &changedFile{name, "another size or type"}
+				return differs(name, "another size or type")
 			}
 			sum, err := hashFileContext(ctx, p)
 			if err != nil {
 				return err
 			}
 			if sum != want.SHA256 {
-				return &changedFile{name, "another content"}
+				return differs(name, "another content")
 			}
 			if slices.Contains(linuxPrograms, name) && !executable(info) {
-				return &changedFile{name, "not executable"}
+				return differs(name, "not executable")
 			}
 			return nil
 		})
@@ -286,10 +307,14 @@ func verifyLinuxPackage(ctx context.Context, dir string, m *linuxManifest) error
 	}
 	for name := range m.Files {
 		if !seen[name] {
-			return &changedFile{name, "missing"}
+			differs(name, "missing")
 		}
 	}
-	return nil
+	if len(changed) == 0 {
+		return nil
+	}
+	slices.SortFunc(changed, func(a, b changedFile) int { return strings.Compare(a.name, b.name) })
+	return changed
 }
 
 // unpackLinuxPackage writes the archive of version into dest, a new folder outside the installation, and verifies it.
@@ -424,7 +449,7 @@ func unpackLinuxPackage(ctx context.Context, input io.Reader, dest string, versi
 		}
 	}
 	if err := verifyLinuxPackage(ctx, dest, m); err != nil {
-		var changed *changedFile
+		var changed changedFiles
 		if errors.As(err, &changed) {
 			return nil, badUpdateArchive("更新包里的文件和清单不一致").WithOutput(changed.Error())
 		}

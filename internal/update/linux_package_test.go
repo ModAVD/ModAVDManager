@@ -348,7 +348,7 @@ func linuxReleaseOf(v Version, archive []byte, more map[string]any) map[string]a
 func (s *linuxSource) RoundTrip(req *http.Request) (*http.Response, error) {
 	s.asked++
 	switch {
-	case req.URL.String() == githubAPI:
+	case req.URL.String() == "https://api.github.com/repos/ModAVD/ModAVD/releases?per_page=100":
 		raw, err := json.Marshal(s.releases)
 		if err != nil {
 			s.t.Error(err)
@@ -398,6 +398,16 @@ func TestLinuxCheckTakesHighestPackageWithDigest(t *testing.T) {
 	s.releases = []any{linuxReleaseOf(newLinux, data, map[string]any{"body": `<!-- modavd: {"min_updater":"0.71.0"} -->`})}
 	if st, err = u.Check(t.Context()); err != nil || !st.UpdaterUpgradeRequired || !strings.Contains(st.Advice, "Linux x64") || strings.Contains(st.Advice, "托盘") {
 		t.Errorf("%+v %v", st, err)
+	}
+
+	// Not every release has a Linux package. That none of the recent ones has is an answer, not a failure.
+	s.releases = []any{listedRelease("v0.75.0", nil, "ModAVD-0.75.0-win-x64.zip")}
+	if st, err = u.Check(t.Context()); err != nil || !st.Checked || st.CheckError != "" || st.UpdateAvailable || st.LatestVersion != "" || st.Message == "" {
+		t.Errorf("%+v %v", st, err)
+	}
+	s.releases = []any{}
+	if st, err = u.Check(t.Context()); errs.CodeOf(err) != errs.UpdateUnavailable || st.Checked {
+		t.Errorf("an empty list: %+v %v", st, err)
 	}
 }
 

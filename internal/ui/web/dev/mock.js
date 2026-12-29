@@ -1825,7 +1825,7 @@ export function install(scenario, params) {
   updateView.can_install = host !== HOSTS.macos;
   if (host === HOSTS.linux) {
     updateView.linux_package = true;
-    if (params.get('update') === 'byhand') Object.assign(updateView, { can_install: false, updatable: false, current_version: '', not_updatable_reason: '这个根目录不是 ModAVD 的 Linux x64 整包，不能自动更新', advice: '请从 ModAVD 的发布页下载新版，手动替换' });
+    if (params.get('update') === 'byhand') Object.assign(updateView, { can_install: false, updatable: false, current_version: '', not_updatable_reason: '这个根目录不是 ModAVD 的 Linux x64 整包，不能自动更新', advice: '请从 https://github.com/ModAVD/ModAVD/releases 下载 Linux x64 整包，先解压到别处。关掉所有实例和管理器，再把解压出来的文件放进根目录，空的 sdk 文件夹不用放。根目录里原有的 sdk、avd 和 mas-avd.json 不要动' });
   }
   db.offline = params.get('offline') === '1';
   db.drop = params.get('drop') === '1';
