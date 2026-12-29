@@ -50,7 +50,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
 	serviceChange := req.AppKeepalive != nil || req.Diagnostics != nil
 	var growSpec engine.Spec
-	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceNames.Changed() || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.FrameGeneration.Any() || req.NextTranslator != nil {
+	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceNames.Changed() || req.GraphicsBackend != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.FrameGeneration.Any() || req.NextTranslator != nil {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
@@ -84,6 +84,16 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			}
 			if err := req.DeviceNames.Validate(); err != nil {
 				return nil, err
+			}
+		}
+		if req.GraphicsBackend != nil {
+			settings, _ := instsettings.Load(in.Dir, nil)
+			if err := in.ValidateGraphicsBackend(settings, *req.GraphicsBackend); err != nil {
+				return nil, err
+			}
+			if *req.GraphicsBackend == engine.GraphicsOpenGL && !m.ksuService().OpenGLAvailable(in, settings) {
+				return nil, errs.New(errs.Unsupported, "OpenGL 图形后端需要 KernelSU").
+					WithAdvice("请确认 KernelSU 组件完整，并且实例的 modavd.toml 没有把 next_kernelsu 设为 off")
 			}
 		}
 		if req.DeviceProfile != nil && (spec.Kind != engine.Next || spec.Kind != in.Engine) {
@@ -175,15 +185,18 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 		}
 	}
 	if req.Title != nil || req.MemoryMB != nil || req.CPU != nil || req.FPS != nil || req.Resolution != nil || req.DPI != nil ||
-		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil || req.DeviceNames.Changed() || req.DeviceProfile != nil {
+		req.Orientation != nil || req.DataPartitionGB != nil || req.DataDiskAuto || req.Sound != nil || req.DeviceNames.Changed() || req.GraphicsBackend != nil || req.DeviceProfile != nil {
 		options := avd.UpdateOptions{
 			Title: req.Title, MemoryMB: req.MemoryMB, CPU: req.CPU, FPS: req.FPS, Resolution: req.Resolution,
 			DPI: req.DPI, Orientation: req.Orientation, DataPartitionGB: req.DataPartitionGB,
-			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound, DeviceProfile: req.DeviceProfile, DeviceNames: req.DeviceNames,
+			DataDiskAuto: req.DataDiskAuto, Sound: req.Sound, DeviceProfile: req.DeviceProfile, DeviceNames: req.DeviceNames, GraphicsBackend: req.GraphicsBackend,
 		}
-		if growSpec.Kind == engine.Next {
+		switch {
+		case growSpec.Kind == engine.Next: // takes the start lock too
 			applied, err = m.updateNextGrowth(ctx, i, growSpec, options)
-		} else {
+		case req.DeviceNames.Changed() || req.GraphicsBackend != nil:
+			applied, err = m.updateWithStartLock(i, options)
+		default:
 			applied, err = avd.Update(m.Root, i, options)
 		}
 		if err != nil {
@@ -358,13 +371,13 @@ func formatApplied(applied map[string]any) string {
 
 // instanceConfig projects the persisted hardware and policy settings for List
 // and Info from the same instance record as the rest of the row.
-func instanceConfig(in *avd.Instance, meta *jsonord.Obj) InstanceConfig {
+func instanceConfig(in *avd.Instance, meta *jsonord.Obj, settings instsettings.Settings) InstanceConfig {
 	fps, fpsInvalid := in.FPSSetting()
 	cfg := InstanceConfig{MemoryMB: avd.MemoryForMeta(meta), FPS: fps, FPSInvalid: fpsInvalid, Resolution: in.Resolution()}
 	if in.Engine == engine.Next {
 		cfg.DeviceProfile = in.DeviceProfile()
 		if avd.DeviceNamesSupported(in.Engine.Runtime().Process) {
-			cfg.DeviceNames = in.DeviceNames()
+			cfg.DeviceNames = in.DeviceNames(settings)
 		}
 	}
 	if n, ok := in.CPU(); ok {
@@ -373,7 +386,7 @@ func instanceConfig(in *avd.Instance, meta *jsonord.Obj) InstanceConfig {
 	if n, ok := in.DataPartitionGB(); ok {
 		cfg.DataPartitionGB = n
 	}
-	settings, _ := instsettings.Load(in.Dir, nil)
+	cfg.GraphicsBackend = in.GraphicsBackend(settings)
 	if ksu.SupportsTranslatorSetting(in) {
 		cfg.NextTranslator = ksu.TranslatorSetting(settings)
 	}
@@ -403,6 +416,16 @@ func instanceConfig(in *avd.Instance, meta *jsonord.Obj) InstanceConfig {
 	return cfg
 }
 
+// updateWithStartLock is avd.Update for a change that also goes to modavd.toml.
+func (m *Manager) updateWithStartLock(i int, options avd.UpdateOptions) (map[string]any, error) {
+	lock, err := m.watchStartLock(i)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Unlock()
+	return avd.Update(m.Root, i, options)
+}
+
 func (m *Manager) setNextTranslator(in *avd.Instance, value string) error {
 	lock, err := m.watchStartLock(in.Index)
 	if err != nil {
@@ -416,6 +439,8 @@ type DeviceOptions struct {
 	HardwarePresets  map[string]avd.DeviceNames `json:"hardware_presets,omitempty"`
 	DeviceProfiles   []avd.DeviceProfile        `json:"device_profiles"`
 	ProfileAvailable bool                       `json:"profile_available"`
+	// OpenGLAvailable: graphics_backend can be set to opengl now
+	OpenGLAvailable bool `json:"opengl_available,omitempty"`
 }
 
 func (m *Manager) DeviceOptions(_ context.Context, i int) (*DeviceOptions, error) {
@@ -430,6 +455,8 @@ func (m *Manager) DeviceOptions(_ context.Context, i int) (*DeviceOptions, error
 	if avd.DeviceNamesSupported(in.Engine.Runtime().Process) {
 		opts.HardwarePresets = avd.DeviceNamePresets()
 	}
+	settings, _ := instsettings.Load(in.Dir, nil)
+	opts.OpenGLAvailable = m.ksuService().OpenGLAvailable(in, settings)
 	return opts, nil
 }
 

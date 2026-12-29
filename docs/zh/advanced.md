@@ -65,7 +65,7 @@
 - **规则与默认值**：省略或写成 `"auto"` 均跟随当前版本推荐；显式写 `true` / `false`、`"on"` / `"off"` 或包名列表则视为固定。克隆时随实例复制，删除时一并删除。
 - **生效时机**：每次开机读取一次，修改后下次开机生效；删除文件等同全部 `auto`。
 - **优先级**：环境变量（值合法且非 `auto`） > `modavd.toml` > 当前版本 `auto` 推荐值。
-- **容错与隐私**：语法错误时整份按 `auto` 处理，单行未知开关/值仅忽略该行并写日志告警，绝不阻塞开机。问题包不携带文件原文，仅包含脱敏后的有效值与来源摘要（`captive_portal_https_url` 地址不写入日志与摘要）。
+- **容错与隐私**：语法错误时整份按 `auto` 处理，单行未知开关/值仅忽略该行并写日志告警，绝不阻塞开机。问题包不携带文件原文，仅包含脱敏后的有效值与来源摘要（`captive_portal_https_url` 地址不写入日志与摘要，CPU 和 GPU 名称不写入摘要）。
 
 ### 完整开关表
 
@@ -81,6 +81,8 @@
 | `[emulator] next_gpu_low_latency` | 新 | `"on"` | — | 仅 Windows。让画面指令更快送到显卡，多用一点 CPU。部分游戏卡顿或画面不对时设为 `"off"` 对比。下次开机生效。 |
 | `[emulator] next_window_gpu` | 新 | `"on"` | — | 仅 Windows。用显卡显示窗口里的画面，少占 CPU。窗口闪烁、发黑或花屏但「截图」正常时设为 `"off"`。下次打开窗口生效。 |
 | `[emulator] next_texture_compression` | 新 | `"on"` | — | 仅 Windows。让显卡用压缩格式存放游戏的 ASTC 贴图，贴图多的游戏少占很多显存；显卡不支持时自动不用。贴图颜色或细节不对时设为 `"off"` 对比，显存小的电脑关掉后游戏可能闪退。下次开机生效。 |
+| `[emulator] next_render_mode` | 新 | 跟随 `config.ini` 的 `hw.gpu.mode`，新建实例为硬件渲染 | — | Windows 和 Linux。`"hardware"` 用显卡，`"software"` 只用处理器，很慢，游戏会占满 CPU。显卡或驱动有问题、开不了机或花屏时可设为 `"software"` 对比。macOS 只支持硬件渲染。下次开机生效。 |
+| `[emulator] next_graphics_backend` | 新 | Vulkan | — | 仅 Linux 的 Google Play 实例，需要硬件渲染。安卓应用的 OpenGL ES 画面交给 `"vulkan"` 还是 `"opengl"`，某个游戏花屏、闪退时可换一种对比。`"opengl"` 会加载 KernelSU，允许客体 `adb shell` 使用 root，第一次开机会多冷启动一次。也能在实例设置里或用 `modavd set <编号> --graphics-backend` 改，下次冷启动生效。 |
 | `[emulator] next_dns` | 新 | `"auto"` | — | 仅 Windows。安卓解析域名用的 DNS，详见下文。 |
 | `[emulator] sync_io` | 经典 | `true` | `MODAVD_SYNC_IO` | 仅 Windows。见上方[同步小块写加速](#宿主调度和游戏优化)。 |
 | `[host] qos_boost` | 两种 | `true` | `MODAVD_QOS_BOOST` | 仅 Windows。阻止 Windows 对 qemu 应用 EcoQoS 降频或调度到能效核。 |
@@ -99,6 +101,7 @@
 | `[guest] next_translator` | 新 | Windows 和 Linux 优先用 Digitalis | — | 新引擎 Google Play 实例的 ARM64 转译层，写 `"google"` 或 `"digitalis"` 固定，冷启动后生效，也能在实例设置里或用 `modavd set <编号> --next-translator` 改。[Linux 自动模式](linux.md#digitalis) 在组件不可用时改用 Google，下次冷启动重新检查。Windows 自动模式只使用与整包清单匹配的 Digitalis。清单不可用、缺少组件记录或摘要不同会退回 Google 并说明原因，不记为组件运行失败。显式选择 `"digitalis"` 才能使用通过逐项校验的自定义组件，版本显示为 `custom`，启动时会警告。Windows 上更新组件后，首次冷启动沿用实例中核对通过的旧版，安装成功后下次冷启动换新版。组件不对、没挂上、上次没开完机或开机后没核对到，都改用 Google 照常开机并给出原因；没挂上、没开完机、没核对到的那份组件不再自动重试，换了新组件或重新设置一次才再试。写死 `"digitalis"` 时用不了会报错。装了执行桥的实例继续用执行桥。使用 Google 转译时保留原版转译库。Windows 上 `modavd info <编号> --json` 的 `translator` 是上次冷启动实际用的转译层 |
 | `[guest] next_balloon` | 新 | `"on"` | — | 仅 Windows，需 KernelSU 及支持空闲页上报的 QEMU。空闲时回收未用内存；设 `"off"` 单独关闭气球设备。 |
 | `[guest] next_app_root` | 新 | `false` | — | 仅 Windows，需 KernelSU。是否允许向应用授予 root，对应 `modavd app-root`。 |
+| `[guest] next_soc_manufacturer`、`next_soc_model`、`next_gl_vendor`、`next_gl_renderer` | 新 | 安卓自己的名称 | — | Windows 和 Linux。安卓报告的 CPU 厂商和型号、GPU 厂商和名称，要求同 [`set --soc-model`](cli.md#set)。也能在实例设置的「机型」里或用 `modavd set` 改。旧版本保存在 `config.ini` 里的名称，在这里没写时继续生效。下次冷启动生效。 |
 | `[guest] next_minitouch` | 新 | 开 | — | Windows 新引擎的 Google Play 实例允许 `adb shell` 写入主屏触控设备（`virtio_input_multi_touch_1`），使 MAA / MaaFramework 的 `minitouch` 触控正常工作（ModAVD/ModAVD#333）。需要 KernelSU；通过专用 SELinux 类型（`modavd_touch_device`）仅放开主屏触控节点，SELinux 保持 Enforcing，普通应用、键盘、电源键及非主屏虚拟触控设备不受影响。在 `[guest]` 下写 `next_minitouch = "off"` 可恢复原版策略，KernelSU 照常运行；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。 |
 | `[guest] next_wifi` | 新 | 开 | — | Windows 新引擎的 Google Play 实例在安卓里显示已连接 Wi-Fi（网络名 `VirtWifi`），不算计费流量，网速和移动数据一样；移动数据留作备用，关掉 Wi-Fi 就走它。安卓按 Wi-Fi 对待后，Google Play 会在后台自动更新应用；电脑用的是按流量计费的网络时，可以关掉这个开关。需要 KernelSU。在 `[guest]` 下写 `next_wifi = "off"` 后只有移动数据；写 `"on"` 固定开启，写 `"auto"` 或不写则跟随推荐。改完下次冷启动生效；已有实例首次更新模块后在下一次冷启动生效。没建起来时照常走移动数据。 |
 | `[guest] captive_portal_https_url` | 两种 | 安卓已有地址就不改；Windows 新引擎 Google Play 实例只在默认检测不通时改用小米的 | — | 安卓的 HTTPS 联网检测地址，详见下文。 |

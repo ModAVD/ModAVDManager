@@ -17,6 +17,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/instsettings"
 	"modavd/internal/kernelsu"
 	"modavd/internal/root"
 )
@@ -215,7 +216,7 @@ func TestStockProfileInstalledByEarlierPackage(t *testing.T) {
 				case live == "1" && p.ID == "iqoo-13":
 					wantReason, wantPushes = profileRestartReason, 1
 				}
-				reason, err := s.PrepareStockModules(t.Context(), in, StockModules{Profile: true})
+				reason, err := s.PrepareStockModules(t.Context(), in, instsettings.Defaults(), StockModules{Profile: true})
 				if reason != wantReason || pushes != wantPushes || (err == nil) != (wantCode == "") || err != nil && errs.CodeOf(err) != wantCode {
 					t.Errorf("v%s, %s, names %t: reason %q, %d pushes, %v", live, p.ID, named, reason, pushes, err)
 				}

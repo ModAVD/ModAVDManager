@@ -203,8 +203,8 @@ func InitializeNext(rootDir *root.Root, i int, log *logx.Logger, trace *diag.Boo
 }
 
 // RecordInitialization merges the first-boot result into instances.<i> like AUTO-MAS update_instance_meta: existing keys
-// keep their place, new ones are appended in its keyword order. gpuMode is the render setting (config.ini
-// hw.gpu.mode) the renderer detection was made with, recorded next to it so a later boot can tell whether it has to
+// keep their place, new ones are appended in its keyword order. gpuMode is the render setting
+// (avd.Instance.GPUMode) the renderer detection was made with, recorded next to it so a later boot can tell whether it has to
 // read the renderer again (ModAVD/ModAVD#612); "" records no such key (the classic engine has no render setting).
 // A renderer read that gave nothing (renderer "") records nothing about the renderer: an empty reading is not a
 // detection, and overwriting a good record with it would make the next boot skip its retry.

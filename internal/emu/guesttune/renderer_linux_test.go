@@ -8,6 +8,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/engine"
+	"modavd/internal/instsettings"
 	"modavd/internal/jsonord"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -32,7 +33,7 @@ func TestRecheckRendererAfterClearingGPUNames(t *testing.T) {
 	}}
 	for _, key := range []string{"modavd.gl_vendor", "modavd.gl_renderer"} {
 		inst.Config.Set(key, "Custom GPU")
-		service.RecheckRenderer(t.Context(), inst)
+		service.RecheckRenderer(t.Context(), inst, instsettings.Defaults())
 		meta := dir.InstanceMeta(inst.Index)
 		renderer, _ := meta.Get("renderer").Str()
 		mode, _ := meta.Get("gpuMode").Str()
@@ -43,7 +44,7 @@ func TestRecheckRendererAfterClearingGPUNames(t *testing.T) {
 	}
 	inst.Config.Set("modavd.soc_model", "Custom CPU")
 	output = "GLES: Mesa, llvmpipe, OpenGL ES 3.2"
-	service.RecheckRenderer(t.Context(), inst)
+	service.RecheckRenderer(t.Context(), inst, instsettings.Defaults())
 	meta := dir.InstanceMeta(inst.Index)
 	renderer, _ := meta.Get("renderer").Str()
 	mode, _ := meta.Get("gpuMode").Str()

@@ -2,11 +2,11 @@ package avd
 
 import (
 	"encoding/base64"
-	"regexp"
 	"strings"
 
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/instsettings"
 )
 
 // DeviceNamesSupported: the engines whose guest takes the names. Their hooks run before zygote, like the ones of
@@ -41,14 +41,12 @@ func (n DeviceNames) Fields() []DeviceName {
 	}
 }
 
-var deviceNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._()+/-]{0,62}$`)
-
 func (n DeviceNames) Validate() error {
 	for _, f := range n.Fields() {
 		if f.Value == nil || *f.Value == "" {
 			continue
 		}
-		if !deviceNamePattern.MatchString(*f.Value) || strings.TrimSpace(*f.Value) != *f.Value {
+		if !instsettings.ValidDeviceName(*f.Value) {
 			return errs.New(errs.InvalidArgument, "CPU 或 GPU 名称须以英文字母或数字开头，最多 63 个字符，可含内部空格和 . _ ( ) + / -")
 		}
 	}
@@ -64,15 +62,30 @@ func (n DeviceNames) HasValues() bool {
 	return false
 }
 
-func (in *Instance) DeviceNames() DeviceNames {
-	read := func(key string) *string {
-		s := in.Config.Value("modavd." + key)
-		if s == "" {
+// DeviceNames are the names in effect: of modavd.toml, or what a version before next_soc_* and next_gl_* left in
+// config.ini.
+func (in *Instance) DeviceNames(s instsettings.Settings) DeviceNames {
+	read := func(value, key string) *string {
+		if value == "" {
+			value = in.Config.Value("modavd." + key)
+		}
+		if value == "" {
 			return nil
 		}
-		return &s
+		return &value
 	}
-	return DeviceNames{read("soc_manufacturer"), read("soc_model"), read("gl_vendor"), read("gl_renderer")}
+	return DeviceNames{read(s.NextSoCManufacturer, "soc_manufacturer"), read(s.NextSoCModel, "soc_model"),
+		read(s.NextGLVendor, "gl_vendor"), read(s.NextGLRenderer, "gl_renderer")}
+}
+
+// BootDeviceNames are the names a boot gives the guest. ANGLE reports the GPU names, so with OpenGL they stay saved
+// and are left out.
+func (in *Instance) BootDeviceNames(s instsettings.Settings) DeviceNames {
+	names := in.DeviceNames(s)
+	if in.GraphicsChoice(s) == engine.GraphicsOpenGL {
+		names.GLVendor, names.GLRenderer = nil, nil
+	}
+	return names
 }
 
 func (n DeviceNames) BootArgs() string {

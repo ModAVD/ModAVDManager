@@ -348,6 +348,10 @@ func (b fakeBackend) Update(ctx context.Context, i int, req emu.UpdateRequest) (
 		in.Config.NextTranslator = *req.NextTranslator
 		applied["next_translator"] = *req.NextTranslator
 	}
+	if req.GraphicsBackend != nil {
+		in.Config.GraphicsBackend = *req.GraphicsBackend
+		applied["graphics_backend"] = *req.GraphicsBackend
+	}
 	if req.DeviceProfile != nil {
 		in.Config.DeviceProfile = *req.DeviceProfile
 		applied["device_profile"] = *req.DeviceProfile
