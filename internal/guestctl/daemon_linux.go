@@ -299,22 +299,36 @@ func (s *server) watch(id string, pid int) {
 		}
 		break
 	}
-	// Init ends it as well once it has the shutdown, and by then getprop may not run any more: only a system that still
-	// answers, twice, and has no shutdown for init has lost its framework.
 	for range 2 {
-		if v, err := property("sys.powerctl"); err != nil || v != "" {
+		if initHasIt() {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	s.send("EV " + id + " " + crashed)
 	for end := time.Now().Add(handoverWait); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-		if getprop("sys.powerctl") != "" {
+		if initHasIt() {
 			return
 		}
 	}
 	unix.Sync()
 	_ = initPowerOff()
+}
+
+// initHasIt: init is shutting the guest down, which ends the framework as well.
+func initHasIt() bool {
+	powerctl, err := property("sys.powerctl")
+	if err != nil {
+		return true // getprop does not run any more
+	}
+	zygote, err := property("init.svc.zygote")
+	return err != nil || shutBy(powerctl, zygote)
+}
+
+// shutBy tells a shutdown by init from a crash of the framework. Init empties sys.powerctl again on its way, but it has
+// stopped zygote then; after a crash zygote is restarting or running.
+func shutBy(powerctl, zygote string) bool {
+	return powerctl != "" || zygote == "stopped" || zygote == "stopping"
 }
 
 const systemServerName = "system_server"

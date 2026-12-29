@@ -81,3 +81,20 @@ func TestBeginsAfterTheCommandReturned(t *testing.T) {
 		t.Errorf("svc hangs: gave up after %v", time.Since(started))
 	}
 }
+
+func TestShutBy(t *testing.T) {
+	for _, c := range []struct {
+		powerctl, zygote string
+		want             bool
+	}{
+		{"shutdown,userrequested", "running", true},
+		{"", "stopped", true}, // Android 17 empties sys.powerctl while it stops its services
+		{"", "stopping", true},
+		{"", "restarting", false},
+		{"", "running", false},
+	} {
+		if got := shutBy(c.powerctl, c.zygote); got != c.want {
+			t.Errorf("%q %q: %v", c.powerctl, c.zygote, got)
+		}
+	}
+}
