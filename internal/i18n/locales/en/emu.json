@@ -263,7 +263,7 @@
   "端口 %d 已被保留，请填写源设备的调试端口": "Port %d is reserved. Enter the source device's debugging port",
   "等待游戏导入设备响应超过 %d 分钟": "The game import device did not respond within %d minutes",
   "缺少原实例磁盘依赖的系统镜像，不能复制": "The system image required by the source instance disk is missing; the instance cannot be copied",
-  "要输入的文字必须为 1 到 %d 字节": "The text must be between 1 and %d bytes long",
+  "实例输入法的连接已断开": "The connection to the instance's input method was lost",
   "请从这台实例的备份恢复设置": "Restore the settings from a backup of this instance",
   "请从这台实例自己的备份恢复": "Restore from this instance's own backup",
   "请保留实例，把原系统镜像和整包恢复到搬迁前的位置后再开机": "Keep the instance. Restore the original system image and distribution to their previous location before starting the instance",

@@ -178,60 +178,46 @@ func readFrame(r io.Reader) (byte, []byte, error) {
 	return body[0], body[1:], nil
 }
 
-// Commit puts text into the field that has the focus in the instance behind serial on the private adb server at port.
-// Nothing is sent before the other end is known to be the host IME, and no error contains the text.
-func Commit(ctx context.Context, port int, serial, text string) error {
-	if text == "" || len(text) >= maxPayload {
-		return fmt.Errorf("要输入的文字必须为 1 到 %d 字节", maxPayload-1)
-	}
-	c, err := adb.OpenLocalSocket(ctx, port, serial, socketName)
+// open connects to the host IME of the instance behind serial and answers its greeting and the focus it reports. The
+// connection ends with ctx. Nothing is sent before the other end is known to be the host IME.
+func open(ctx context.Context, port int, serial string) (c net.Conn, focused bool, err error) {
+	c, err = adb.OpenLocalSocket(ctx, port, serial, socketName)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
-	defer c.Close()
+	defer func() {
+		if err != nil {
+			c.Close()
+			c = nil
+		}
+	}()
 	c.SetDeadline(time.Now().Add(imeStep))
 	kind, body, err := readFrame(c)
 	switch {
 	case hungUp(err):
-		return ErrInUse
+		return c, false, ErrInUse
 	case err != nil:
-		return err
+		return c, false, err
 	case kind != 'V' || len(body) < 4 || binary.LittleEndian.Uint32(body) == 0:
-		return errors.New("实例输入法未能建立连接")
+		return c, false, errors.New("实例输入法未能建立连接")
 	}
 	owners, err := socketOwners(ctx, port, serial)
 	if err != nil {
-		return err
+		return c, false, err
 	}
 	if err := checkOwners(owners); err != nil {
-		return err
+		return c, false, err
 	}
 	c.SetDeadline(time.Now().Add(imeStep))
 	if _, err := c.Write(imeFrame('V', []byte{1, 0, 0, 0})); err != nil {
-		return err
+		return c, false, err
 	}
 	for { // its first frame after the greeting is F, the focus
 		if kind, body, err = readFrame(c); err != nil {
-			return err
+			return c, false, err
 		}
 		if kind == 'F' && len(body) >= 9 {
-			break
-		}
-	}
-	if body[0] != 1 {
-		return ErrNoField
-	}
-	if _, err := c.Write(imeFrame('C', []byte(text))); err != nil {
-		return err
-	}
-	c.SetDeadline(time.Now().Add(imeSettle))
-	for {
-		if _, _, err := readFrame(c); err != nil {
-			var timeout net.Error
-			if errors.As(err, &timeout) && timeout.Timeout() {
-				return nil
-			}
-			return err // it hung up: the text may not have arrived
+			return c, body[0] == 1, nil
 		}
 	}
 }

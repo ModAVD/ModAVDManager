@@ -43,8 +43,8 @@ export function makeControl(app) {
   const fly = h('div', { class: 'm-fly' }, ['back', 'home', 'recents'].map(nav), key('m-k', 'keyboard', 'keyboard', T.act.keyboard), key('m-k', 'more', 'more', T.act.more), key('m-k', 'exit', 'leave', T.act.exit));
   const strip = h('div', { class: 'm-ths' });
   const strip2 = h('div', { class: 'm-ths' });
-  const input = h('input', { enterkeyhint: 'send', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', maxlength: '2000', 'aria-label': T.control.input, placeholder: T.control.input });
-  const type = h('form', { class: 'm-type' }, button('m-dn', 'hide', 'down', '', T.aria.keyboardOff), input, button('m-send', 'send', 'send', '', T.aria.send));
+  const input = h('input', { enterkeyhint: 'enter', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-label': T.control.input, placeholder: T.control.input });
+  const type = h('form', { class: 'm-type' }, button('m-dn', 'hide', 'down', '', T.aria.keyboardOff), input, button('m-send', 'send', 'enter', '', T.aria.enter));
   const net = h('p', { class: 'm-net' });
   const pull = h('i', { class: 'm-pull' });
   const drawer = h('aside', { class: 'm-draw', 'aria-label': T.act.more }, pull, strip2,
@@ -168,23 +168,34 @@ export function makeControl(app) {
   };
   const keyboard = makeTyping({
     value: () => input.value,
-    put(text) { input.value = text; attr(type, 'data-has', !!text); },
+    put(text) { if (input.value !== text) input.value = text; },
     commit() { input.blur(); input.focus({ preventScroll: true }); },
-    send: (text) => send({ type: 'text', text }).catch((e) => { failed(e, 'unsent'); throw e; }),
+    send: (ops) => send({ type: 'typing', ops }),
+    failed: (e) => failed(e, 'unsent'),
+    over() { send({ type: 'typing_end' }).catch(() => {}); }, // a window on the computer can have the instance's IME again
   });
   input.addEventListener('compositionstart', keyboard.start);
   input.addEventListener('compositionend', keyboard.end);
-  input.addEventListener('input', () => attr(type, 'data-has', !!input.value));
+  input.addEventListener('input', keyboard.input);
+  const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'line_start', End: 'line_end', Delete: 'delete' };
   input.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') act('hide');
-    if (ev.key !== 'Enter') return;
+    if (ev.key === 'Enter') ev.preventDefault();
+    if (!keyboard.mine(ev) || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    if (ev.key === 'Enter') keyboard.submit();
+    if (!KEYS[ev.key]) return;
     ev.preventDefault();
-    if (keyboard.enter(ev)) keyboard.submit();
+    keyboard.key(KEYS[ev.key]);
   });
   type.addEventListener('submit', (ev) => { ev.preventDefault(); keyboard.submit(); });
   let leaving = 0;
-  const rested = () => { typing = false; stood(); render(); };
-  input.addEventListener('focus', () => { clearTimeout(leaving); if (!typing) { typing = true; render(); } });
+  let begun = false; // the field stands ready: commit() takes the focus away and gives it back, which is no new beginning
+  const rested = () => { typing = begun = false; keyboard.done(); stood(); render(); };
+  input.addEventListener('focus', () => {
+    clearTimeout(leaving);
+    if (!begun) { begun = true; keyboard.begin(); }
+    if (!typing) { typing = true; render(); }
+  });
   // a moment later: finishing a word takes the focus away and gives it back
   input.addEventListener('blur', () => { leaving = setTimeout(rested, 60); });
   // putAway: also when the browser gave the field no focus, for then there is none to lose
@@ -316,6 +327,7 @@ export function makeControl(app) {
     attr(el, 'data-draw', drawn);
     rotor.dataset.mode = G.mode;
     for (const [k, v] of Object.entries({ land: G.land, flip: G.flip, tall: G.tall, typing })) attr(rotor, 'data-' + k, v);
+    attr(type, 'data-has', typing);
     const vars = {
       '--sat': G.ins.t, '--sar': G.ins.r, '--sab': typing ? 0 : G.ins.b, '--sal': G.ins.l, '--sx': G.x, '--sy': G.y, '--sw': G.w, '--sh': G.h, '--sb': G.y + G.h,
       '--kg': clamp((G.H - 250) / 5, 8, 28), '--th': G.land ? clamp(G.H - 262, 56, 104) : clamp(G.H - G.y - G.h - 400, 62, G.W > 600 ? 150 : 122),
@@ -475,7 +487,7 @@ export function makeControl(app) {
       case 'go': go(Number(arg)); return;
       case 'more': drawn = !drawn; flying = false; if (drawn) { thumbs.again(); ping(); } break;
       case 'fly': flying = !flying; break;
-      case 'key': navigator.vibrate?.(8); send({ type: 'key', key: arg }).catch((e) => failed(e)); return;
+      case 'key': navigator.vibrate?.(8); if (begun) keyboard.reset(); send({ type: 'key', key: arg }).catch((e) => failed(e)); return;
       case 'q': quality = arg; auto = makeAuto(); sync(); break;
       // iOS brings the keyboard only when a field that is shown gets the focus inside the tap itself: render shows it, and
       // nothing here may wait

@@ -425,6 +425,8 @@ export async function switchWindow(i) {
     update();
   }
 }
+// typing at the large picture: zoom.js says what went wrong, and not at every letter
+export const type = (i, body) => api.post(`/api/instances/${i}/input`, body);
 export const input = safe((i, body) => api.post(`/api/instances/${i}/input`, body));
 
 export async function copy(text) {

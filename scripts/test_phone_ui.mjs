@@ -234,17 +234,38 @@ test('an instance that takes no text: the keyboard is grey, and says why instead
   }
 });
 
-test('a window is opened on the computer while the user types: the keyboard goes, the text stays, and it says why', async () => {
+test('a window is opened on the computer while the user types: the keyboard goes, and it says why', async () => {
   await open();
   press('.m-lb [data-a="keyboard"]');
   assert.equal(typing(), true);
   const input = $('.m-type input');
-  input.value = 'abc';
   running({ no_text: 'ime_window' });
   await pass(200);
-  assert.deepEqual([typing(), input.value, input.disabled, chip()], [false, 'abc', true, T.control.window]);
+  assert.deepEqual([typing(), input.value, input.disabled, chip()], [false, '', true, T.control.window]);
 });
 
+test('typing: each letter, backspace and Enter goes at once; put away, the computer gets the keyboard back', async () => {
+  await open();
+  press('.m-lb [data-a="keyboard"]');
+  const input = $('.m-type input');
+  const steps = () => pc.inputs.map((b) => b.ops || b.type);
+  const change = async (text) => { input.value = text; input.fire('input', {}); await pass(200); };
+  const empty = input.value;
+  assert.match(empty, /^\u200b+$/, 'there is something for a backspace to take away');
+  await change(empty + 'h');
+  await change(empty + 'hi');
+  await change(empty + 'h');
+  await change(empty);
+  await change(empty.slice(1));
+  assert.equal(input.value, empty);
+  input.fire('keydown', { key: 'Enter', keyCode: 13 });
+  await pass(200);
+  const back = [{ key: 'backspace', times: 1 }];
+  assert.deepEqual(steps(), [[{ text: 'h' }], [{ text: 'i' }], back, back, back, [{ key: 'enter', times: 1 }]]);
+  press('.m-dn');
+  await pass(200);
+  assert.deepEqual([steps().at(-1), input.value], ['typing_end', '']);
+});
 test('Android\'s back puts the keyboard away and leaves the focus: the page comes back to what it was', async () => {
   await open();
   press('.m-tools [data-a="turn"]');

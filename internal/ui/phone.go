@@ -19,6 +19,7 @@ import (
 	"modavd/internal/phone"
 	"modavd/internal/remotemodule"
 	"modavd/internal/root"
+	"modavd/internal/typing"
 	phonepage "modavd/internal/ui/phone"
 )
 
@@ -474,9 +475,9 @@ func (b phoneBackend) Key(ctx context.Context, i int, key string) error {
 
 const phoneTextTime = 7 * time.Second
 
-// Text goes through the host IME, which is the only way in for Chinese. The emulator's window has it to itself, so an
+// Type goes through the host IME, which is the only way in for Chinese. The emulator's window has it to itself, so an
 // instance with a window cannot be typed into from a phone. Neither the text nor its length is logged.
-func (b phoneBackend) Text(ctx context.Context, i int, text string) error {
+func (b phoneBackend) Type(ctx context.Context, i int, ops []typing.Op) error {
 	if err := b.running(ctx, i); err != nil {
 		return b.refusal("打字", i, err)
 	}
@@ -486,7 +487,7 @@ func (b phoneBackend) Text(ctx context.Context, i int, text string) error {
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), phoneTextTime)
 		defer cancel()
-		err := b.s.mgr.TypeText(ctx, i, text)
+		err := b.s.mgr.Type(ctx, i, ops)
 		if err == nil {
 			return nil
 		}
@@ -504,6 +505,8 @@ func (b phoneBackend) Text(ctx context.Context, i int, text string) error {
 		return phone.Refuse(http.StatusConflict, "ime_unavailable")
 	}))
 }
+
+func (b phoneBackend) TypingDone(i int) { b.s.mgr.TypingDone(i) }
 
 // phoneNoText is why no text can get into a running instance; "" when it can, unless its host IME turns out not to answer.
 func phoneNoText(in emu.InstanceInfo) string {

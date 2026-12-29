@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,6 +36,7 @@ import (
 	"modavd/internal/pagestate"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
+	"modavd/internal/typing"
 )
 
 const testToken = "test-token-0123456789"
@@ -590,11 +592,23 @@ func (b fakeBackend) Shell(ctx context.Context, i int, command string, timeout t
 	return &emu.ShellResult{ExitCode: b.f.shellCode, Output: b.f.shellOut}, nil
 }
 
-func (b fakeBackend) TypeText(_ context.Context, i int, text string) error {
+func (b fakeBackend) Type(_ context.Context, i int, ops []typing.Op) error {
 	b.f.mu.Lock()
 	defer b.f.mu.Unlock()
-	b.f.typed = append(b.f.typed, fmt.Sprintf("%d %s", i, text))
+	line := strconv.Itoa(i)
+	for _, op := range ops {
+		if line += " " + op.Text + op.Key; op.Times > 0 {
+			line += "×" + strconv.Itoa(op.Times)
+		}
+	}
+	b.f.typed = append(b.f.typed, line)
 	return b.f.typeErr
+}
+
+func (b fakeBackend) TypingDone(i int) {
+	b.f.mu.Lock()
+	defer b.f.mu.Unlock()
+	b.f.typed = append(b.f.typed, fmt.Sprintf("%d done", i))
 }
 
 func (b fakeBackend) AppProxy(ctx context.Context, i int) (*emu.AppProxyResult, error) {

@@ -17,9 +17,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"modavd/internal/logx"
+	"modavd/internal/typing"
 )
 
 const (
@@ -28,7 +28,6 @@ const (
 
 	maxBody    = 32 << 10
 	bodyTime   = 10 * time.Second
-	maxText    = 2000
 	maxSwipeMS = 5000
 	inputRate  = 20 // a second, per phone
 	inputQueue = 4  // on their way at the same time, per phone
@@ -544,22 +543,23 @@ func (s *Server) release(id string) {
 	}
 }
 
-// input is a tap, a swipe, a key or text. Nothing of it is logged.
+// input is a tap, a swipe, a key or what is typed. Nothing of it is logged.
 func (s *Server) input(w http.ResponseWriter, r *http.Request, d device) {
 	i, ok := index(w, r)
 	if !ok {
 		return
 	}
 	var body struct {
-		Type   string   `json:"type"`
-		X      *float64 `json:"x"`
-		Y      *float64 `json:"y"`
-		ToX    *float64 `json:"to_x"`
-		ToY    *float64 `json:"to_y"`
-		Layout string   `json:"layout"`
-		MS     int      `json:"ms"`
-		Key    string   `json:"key"`
-		Text   string   `json:"text"`
+		Type   string      `json:"type"`
+		X      *float64    `json:"x"`
+		Y      *float64    `json:"y"`
+		ToX    *float64    `json:"to_x"`
+		ToY    *float64    `json:"to_y"`
+		Layout string      `json:"layout"`
+		MS     int         `json:"ms"`
+		Key    string      `json:"key"`
+		Text   string      `json:"text"`
+		Ops    []typing.Op `json:"ops"`
 	}
 	if !read(w, r, &body) {
 		return
@@ -576,8 +576,12 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request, d device) {
 		}
 	case body.Type == "key" && (body.Key == "back" || body.Key == "home" || body.Key == "recents"):
 		do = func() error { return back.Key(ctx, i, body.Key) }
-	case body.Type == "text" && typeable(body.Text):
-		do = func() error { return back.Text(ctx, i, body.Text) }
+	case body.Type == "text" && typing.Check([]typing.Op{{Text: body.Text}}) == nil: // pages of before 1.10
+		do = func() error { return back.Type(ctx, i, []typing.Op{{Text: body.Text}}) }
+	case body.Type == "typing" && typing.Check(body.Ops) == nil:
+		do = func() error { return back.Type(ctx, i, body.Ops) }
+	case body.Type == "typing_end":
+		do = func() error { back.TypingDone(i); return nil }
 	default:
 		answer(w, refuse(400, "bad_request"))
 		return
@@ -604,19 +608,6 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request, d device) {
 func inside(at ...*float64) bool {
 	for _, v := range at {
 		if v == nil || math.IsNaN(*v) || *v < 0 || *v > 1 {
-			return false
-		}
-	}
-	return true
-}
-
-// typeable: text of a sensible length without control characters other than a new line and a tab.
-func typeable(text string) bool {
-	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxText {
-		return false
-	}
-	for _, r := range text {
-		if r < ' ' && r != '\n' && r != '\t' || r == 0x7f {
 			return false
 		}
 	}

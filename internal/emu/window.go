@@ -229,6 +229,7 @@ func (m *Manager) windowProgramCheck(i int, q *host.Process) (host.Process, wind
 }
 func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q host.Process,
 	present ...*hostlaunch.PresentPipePair) (host.Process, bool) {
+	m.TypingDone(in.Index) // the window needs the host IME, and tries less and less often to get it
 	return m.windowProcess().Start(ctx, in, q, present...)
 }
 func (m *Manager) settleWindowProgram(i int, q host.Process, d time.Duration, verified func()) {

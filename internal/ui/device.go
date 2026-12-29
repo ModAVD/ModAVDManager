@@ -13,6 +13,7 @@ import (
 
 	"modavd/internal/emu"
 	"modavd/internal/errs"
+	"modavd/internal/typing"
 )
 
 const (
@@ -392,14 +393,15 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Type   string   `json:"type"`
-		X      *float64 `json:"x"`
-		Y      *float64 `json:"y"`
-		ToX    *float64 `json:"to_x"`
-		ToY    *float64 `json:"to_y"`
-		MS     int      `json:"ms"`
-		Key    string   `json:"key"`
-		Layout *string  `json:"layout"`
+		Type   string      `json:"type"`
+		X      *float64    `json:"x"`
+		Y      *float64    `json:"y"`
+		ToX    *float64    `json:"to_x"`
+		ToY    *float64    `json:"to_y"`
+		MS     int         `json:"ms"`
+		Key    string      `json:"key"`
+		Layout *string     `json:"layout"`
+		Ops    []typing.Op `json:"ops"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -423,8 +425,15 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		command = "input keyevent " + code
+	case "typing":
+		s.handleTyping(w, r, i, body.Ops)
+		return
+	case "typing_end":
+		s.mgr.TypingDone(i)
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
 	default:
-		writeError(w, errs.Newf(errs.InvalidArgument, "type 只能是 tap、swipe 或 key（给的是 %q）", body.Type))
+		writeError(w, errs.Newf(errs.InvalidArgument, "type 只能是 tap、swipe、key、typing 或 typing_end（给的是 %q）", body.Type))
 		return
 	}
 
@@ -468,6 +477,33 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 			return fmt.Sprintf("input swipe %d %d %d %d %d", int(x), int(y), int(toX), int(toY), min(body.MS, maxInputSwipeMS)), nil
 		}
 		return fmt.Sprintf("input tap %d %d", int(x), int(y)), nil
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+const typingTime = 7 * time.Second
+
+// handleTyping puts what is typed at the large picture into Android. What it was is in no log and no error.
+func (s *server) handleTyping(w http.ResponseWriter, r *http.Request, i int, ops []typing.Op) {
+	if typing.Check(ops) != nil {
+		writeError(w, errs.New(errs.InvalidArgument, "ops 要给 1 到 64 步，每步是一段文字或一个支持的按键"))
+		return
+	}
+	err := s.whileBooted(r.Context(), i, func(in emu.InstanceInfo) error {
+		switch phoneNoText(in) {
+		case "ime_window":
+			return errs.WithDetail(errs.New(errs.Busy, "实例窗口正在使用电脑输入法"), errs.Reason, emu.TypeInUse)
+		case "":
+		default:
+			return errs.New(errs.Unsupported, "这台实例不支持在预览里打字")
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), typingTime)
+		defer cancel()
+		return s.mgr.Type(ctx, i, ops)
 	})
 	if err != nil {
 		writeError(w, err)

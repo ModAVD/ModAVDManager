@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"modavd/internal/typing"
 )
 
 const goodOwners = "PKG 10235\n" +
@@ -144,26 +146,107 @@ func all(got chan string) string {
 
 const typed = "你好，世界 😀"
 
-func TestCommit(t *testing.T) {
-	got := make(chan string, 10)
+func text(s string) []typing.Op { return []typing.Op{{Text: s}} }
+
+// commit is a Session for one text.
+func commit(ctx context.Context, port int, s string) error {
+	c, err := Open(ctx, port, "emulator-21030")
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return c.Send(ctx, text(s))
+}
+
+func TestSession(t *testing.T) {
+	got := make(chan string, 20)
 	g := &guest{owners: goodOwners, ime: imeWith(append(focused, imeFrame('R', make([]byte, 16))...), got)}
-	port := g.serve(t)
-	began := time.Now()
-	if err := Commit(t.Context(), port, "emulator-21030", typed); err != nil {
+	ctx, cancel := context.WithCancel(t.Context())
+	s, err := Open(ctx, g.serve(t), "emulator-21030")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if time.Since(began) < imeSettle {
-		t.Error("it hung up before the IME could take the text")
+	cancel() // the request that opened it is over
+	for _, ops := range [][]typing.Op{text(typed), {{Key: "backspace", Times: 2}, {Text: "a"}, {Key: "enter"}}} {
+		if err := s.Send(t.Context(), ops); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if s := all(got); s != "|V\x01\x00\x00\x00|C"+typed {
+	if err := s.Send(t.Context(), []typing.Op{{Text: "secret"}, {Key: "power"}}); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("a key that is not allowed: %v", err)
+	}
+	began := time.Now()
+	s.Close()
+	if d := time.Since(began); d < imeSettle/2 {
+		t.Errorf("it hung up after %v, before the IME could take the text", d)
+	}
+	if s.Alive() {
+		t.Error("alive after Close")
+	}
+	del, enter := "|K\x43\x00\x00\x00\x00\x00\x00\x00\x02", "|K\x42\x00\x00\x00\x00\x00\x00\x00\x02"
+	if s := all(got); s != "|V\x01\x00\x00\x00|C"+typed+del+del+"|Ca"+enter {
 		t.Fatalf("%q", s)
 	}
-	if g.services[0] != "host:transport:emulator-21030" || g.services[1] != "localabstract:modavd_ime" {
-		t.Fatalf("%q", g.services)
+	if len(g.services) != 4 || g.services[0] != "host:transport:emulator-21030" || g.services[1] != "localabstract:modavd_ime" {
+		t.Fatalf("one connection, checked once: %q", g.services)
 	}
 }
 
-func TestCommitRefusals(t *testing.T) {
+// The focus is followed: without a field nothing is sent, and one that is tapped just before the first letter counts.
+func TestSessionFocus(t *testing.T) {
+	got, turn := make(chan string, 20), make(chan []byte)
+	g := &guest{owners: goodOwners, ime: func(c net.Conn) {
+		go func() {
+			for f := range turn {
+				c.Write(f)
+			}
+		}()
+		imeWith(unfocused, got)(c)
+	}}
+	defer close(turn)
+	s, err := Open(t.Context(), g.serve(t), "emulator-21030")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Send(t.Context(), text("lost")); !errors.Is(err, ErrNoField) {
+		t.Fatalf("%v", err)
+	}
+	go func() {
+		time.Sleep(focusWait / 4)
+		turn <- focused
+	}()
+	if err := s.Send(t.Context(), text("kept")); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if s := all(got); s != "|V\x01\x00\x00\x00|Ckept" {
+		t.Fatalf("%q", s)
+	}
+}
+
+// The IME hangs up between two texts: the second one is known not to have been sent.
+func TestSessionClosed(t *testing.T) {
+	g := &guest{owners: goodOwners, ime: func(c net.Conn) {
+		c.Write(hello)
+		readFrame(c)
+		c.Write(focused)
+		readFrame(c)
+	}}
+	s, err := Open(t.Context(), g.serve(t), "emulator-21030")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Send(t.Context(), text("a")); err != nil {
+		t.Fatal(err)
+	}
+	<-s.done
+	if err := s.Send(t.Context(), text("b")); !errors.Is(err, ErrClosed) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestOpenRefusals(t *testing.T) {
 	for name, tc := range map[string]struct {
 		owners string
 		focus  []byte
@@ -177,7 +260,7 @@ func TestCommitRefusals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := make(chan string, 10)
 			g := &guest{owners: tc.owners, ime: imeWith(tc.focus, got)}
-			err := Commit(t.Context(), g.serve(t), "emulator-21030", typed)
+			err := commit(t.Context(), g.serve(t), typed)
 			if err == nil || tc.want != nil && !errors.Is(err, tc.want) {
 				t.Fatalf("%v", err)
 			}
@@ -197,34 +280,23 @@ func TestCommitRefusals(t *testing.T) {
 		"nobody listens":    {nil, nil},
 		"not a greeting":    {func(c net.Conn) { c.Write(focused); io.Copy(io.Discard, c) }, nil},
 		"a bad length":      {func(c net.Conn) { c.Write([]byte{0, 0, 0, 255}); io.Copy(io.Discard, c) }, nil},
-		"gone after the text": {func(c net.Conn) {
-			c.Write(hello)
-			readFrame(c)
-			c.Write(focused)
-			readFrame(c)
-		}, nil},
 	} {
 		g := &guest{owners: goodOwners, ime: tc.ime}
-		if err := Commit(t.Context(), g.serve(t), "emulator-21030", typed); err == nil || tc.want != nil && !errors.Is(err, tc.want) {
+		if err := commit(t.Context(), g.serve(t), typed); err == nil || tc.want != nil && !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for _, bad := range []string{"", strings.Repeat("x", maxPayload)} {
-		if err := Commit(t.Context(), 1, "emulator-21030", bad); err == nil {
-			t.Errorf("%d bytes accepted", len(bad))
-		}
-	}
-	if err := Commit(t.Context(), 5037, "emulator-21030", "x"); err == nil {
+	if _, err := Open(t.Context(), 5037, "emulator-21030"); err == nil {
 		t.Error("the default adb server was asked")
 	}
 }
 
-func TestCommitGivesUp(t *testing.T) {
+func TestOpenGivesUp(t *testing.T) {
 	g := &guest{owners: goodOwners, ime: func(c net.Conn) { io.Copy(io.Discard, c) }}
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	began := time.Now()
-	if err := Commit(ctx, g.serve(t), "emulator-21030", typed); err == nil || time.Since(began) > 3*time.Second {
+	if err := commit(ctx, g.serve(t), typed); err == nil || time.Since(began) > 3*time.Second {
 		t.Fatalf("%v after %v", err, time.Since(began))
 	}
 }

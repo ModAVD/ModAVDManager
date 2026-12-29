@@ -9,10 +9,13 @@ import { S, instance, update } from './store.js';
 import { livePicture } from './live.js';
 import { previewFPS, previewFPSChoices, choosePreviewFPS } from './pagestate.js';
 import { toast } from './ui.js';
+import { makeTyping } from './typing.js';
 import * as A from './actions.js';
 
 // The cards are moving to other places: for this long a click is the second one of a double click, meant for what was there.
 const QUIET_MS = 400;
+const SAY_MS = 5000; // the same reason why nothing can be typed is not said again before
+const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'line_start', End: 'line_end', Delete: 'delete' };
 
 let host = null;
 let at = null; // the number of the large one
@@ -139,14 +142,21 @@ export function dress(c) {
       if (on?.live === live && c.acts.screen === 'tap' && current()) return A.input(c.i, body);
     }).catch(() => {});
   };
-  const press = (name, text) => key(name, text, () => send({ type: 'key', key: name }));
+  const typing = typingAt(c, live, (body) => {
+    const sent = inputs.then(() => A.type(c.i, body));
+    inputs = sent.catch(() => {});
+    return sent;
+  });
+  const press = (name, text) => key(name, text, () => { typing.reset(); send({ type: 'key', key: name }); });
   // while it runs a second click asks for nothing new
   const once = (run) => async (b) => {
     if (b.getAttribute('aria-busy')) return;
     attr(b, 'aria-busy', 'true');
     try { await run(c.i); } finally { attr(b, 'aria-busy', null); }
   };
-  const needs = [press('back', T.act.back), press('home', T.stage.home), press('recents', T.stage.recents), key('camera', T.stage.shot, once(A.saveShot))];
+  const needs = [press('back', T.act.back), press('home', T.stage.home), press('recents', T.stage.recents),
+    // without a touch screen Windows brings no screen keyboard, and the real one works after a tap on the picture
+    navigator.maxTouchPoints > 0 && key('keyboard', T.stage.keyboard, () => typing.open(true)), key('camera', T.stage.shot, once(A.saveShot))].filter(Boolean);
   const win = key('window', T.act.win, once(A.showWindow));
   const rate = S.info?.live_screenshots === false ? null : h('select', { class: 'choice preview-rate', title: T.stage.previewFPSNote,
     'aria-label': T.stage.previewFPS, onchange: () => choosePreviewFPS(Number(rate.value)) },
@@ -154,7 +164,9 @@ export function dress(c) {
   if (rate) rate.value = String(previewFPS());
   const keys = h('div', { class: 'card-keys' }, needs, win, rate);
   c.screen.insertBefore(live.el, c.sun);
+  c.screen.append(typing.el);
   const listeners = {
+    mousedown(e) { if (typing.active()) e.preventDefault(); }, // it keeps the focus
     pointerdown(e) {
       if (c.acts.screen !== 'tap' || performance.now() < quiet || !live.press(e)) return;
       c.previewPress = true; // its click must not become a card action if the screen state changes during the gesture
@@ -166,6 +178,7 @@ export function dress(c) {
       if (!point || c.acts.screen !== 'tap') return;
       if (point.type === 'tap') ripple(c.screen, e);
       send(point);
+      typing.open(false);
     },
     pointercancel: live.cancel,
     lostpointercapture: live.cancel,
@@ -173,16 +186,82 @@ export function dress(c) {
   for (const [type, fn] of Object.entries(listeners)) c.screen.addEventListener(type, fn);
   c.foot.insertBefore(keys, c.power.parentNode);
   c.live = live;
-  on = { c, live, keys, needs, win, rate, listeners };
+  on = { c, live, keys, needs, win, rate, listeners, typing };
+}
+
+// typingAt is the field behind the large picture that takes the keyboard: el, open(shown), active(), reset(), close(). After a tap on
+// the picture the keys go to Android; shown, the screen keyboard of Windows comes as well (a tablet has no other). A tap
+// alone does not bring it: it would cover the game. post(body) sends in the order of the taps.
+function typingAt(c, live, post) {
+  const el = h('textarea', { class: 'typing', tabindex: '-1', rows: '1', inputmode: 'none', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-label': T.stage.typing });
+  let said = '';
+  let saidAt = 0;
+  const failed = (e) => {
+    const reason = e.details?.reason;
+    const title = reason === 'no_field' ? T.stage.noField : e.status >= 400 && e.message ? e.message : T.stage.unsent;
+    if (title === said && performance.now() - saidAt < SAY_MS) return;
+    [said, saidAt] = [title, performance.now()];
+    toast({ tone: 'info', title });
+  };
+  const keyboard = makeTyping({
+    value: () => el.value,
+    put(text) { if (el.value !== text) el.value = text; },
+    commit() { el.blur(); el.focus({ preventScroll: true }); },
+    send: (ops) => post({ type: 'typing', ops }),
+    failed,
+    over() { post({ type: 'typing_end' }).catch(() => {}); }, // a window can have the instance's IME again
+  });
+  let begun = false;
+  let leaving = 0;
+  const rested = () => { if (begun) { begun = false; keyboard.done(); } };
+  const on = {
+    // the letters of a word that is composed are nowhere else to be seen
+    compositionstart() { el.classList.add('is-composing'); keyboard.start(); },
+    compositionend() { el.classList.remove('is-composing'); keyboard.end(); },
+    input: keyboard.input,
+    focus() { clearTimeout(leaving); if (!begun) { begun = true; keyboard.begin(); } },
+    // a moment later: finishing a word takes the focus away and gives it back
+    blur() { leaving = setTimeout(rested, 60); },
+    keydown(e) {
+      const mine = keyboard.mine(e);
+      if (mine && (e.key === 'Escape' || e.key === 'Tab')) return; // the page's: back to the cards, and on to the buttons
+      e.stopPropagation(); // the card is a button for Enter and the space bar
+      if (!mine || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.key === 'Enter') keyboard.submit();
+      else if (KEYS[e.key]) keyboard.key(KEYS[e.key]);
+      else return;
+      e.preventDefault();
+    },
+    click(e) { e.stopPropagation(); }, // the browser clicks it for some keyboards
+  };
+  for (const [type, fn] of Object.entries(on)) el.addEventListener(type, fn);
+  return {
+    el,
+    open(shown) {
+      if (c.acts.screen !== 'tap' || !live.state.drawn) return;
+      const active = document.activeElement === el;
+      if (active && !shown) { keyboard.reset(); return; } // the cursor in Android may be somewhere else now
+      const mode = shown ? 'text' : 'none';
+      const same = el.inputMode === mode;
+      if (active) el.blur(); // the screen keyboard comes with the focus only
+      if (active && same) return; // the button once more puts it away
+      el.inputMode = mode;
+      el.focus({ preventScroll: true });
+    },
+    active: () => document.activeElement === el,
+    reset() { if (begun) keyboard.reset(); },
+    close() { clearTimeout(leaving); rested(); el.remove(); },
+  };
 }
 
 // undress: the last picture stays until the card has one of its own again (dropStill)
 export function undress() {
   if (!on) return;
-  const { c, live, keys, listeners } = on;
+  const { c, live, keys, listeners, typing } = on;
   const { drawn } = live.state;
   for (const [type, fn] of Object.entries(listeners)) c.screen.removeEventListener(type, fn);
   live.run(false);
+  typing.close();
   keys.remove();
   on = c.live = null;
   c.next = 0;

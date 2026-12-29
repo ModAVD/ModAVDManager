@@ -33,6 +33,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/remotemodule"
+	"modavd/internal/typing"
 )
 
 // Instance is what a phone gets to know of one instance.
@@ -77,7 +78,10 @@ type Backend interface {
 	Tap(ctx context.Context, i int, x, y float64, matches ScreenCheck) error
 	Swipe(ctx context.Context, i int, x, y, toX, toY float64, ms int, matches ScreenCheck) error
 	Key(ctx context.Context, i int, key string) error
-	Text(ctx context.Context, i int, text string) error
+	// Type puts text and keys into the field that has the focus. What is typed next may use the same connection to the
+	// instance's IME: TypingDone lets go of it.
+	Type(ctx context.Context, i int, ops []typing.Op) error
+	TypingDone(i int)
 }
 
 // Refusal is an answer the phone's page has words for.

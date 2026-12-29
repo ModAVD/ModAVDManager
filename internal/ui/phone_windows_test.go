@@ -26,6 +26,7 @@ import (
 	"modavd/internal/logx"
 	"modavd/internal/phone"
 	"modavd/internal/testutil"
+	"modavd/internal/typing"
 )
 
 const phoneHost = "192.168.1.20:20080"
@@ -799,7 +800,7 @@ func TestPhoneCannotFillTheLog(t *testing.T) {
 		"off":              func() error { _, err := b.Frame(t.Context(), 3, 1280, 75, ""); return err },
 		"start of nothing": func() error { return b.Start(t.Context(), 9) },
 		"key, off":         func() error { return b.Key(t.Context(), 3, "home") },
-		"text, no IME":     func() error { return b.Text(t.Context(), 4, "x") },
+		"text, no IME":     func() error { return b.Type(t.Context(), 4, []typing.Op{{Text: "x"}}) },
 		"key fails":        func() error { return b.Key(t.Context(), 4, "home") },
 		"no picture":       func() error { _, err := b.Frame(t.Context(), 4, 1280, 75, ""); return err },
 	}

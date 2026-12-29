@@ -20,6 +20,7 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/guestime"
 	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -56,6 +57,7 @@ type Manager struct {
 	Log              *logx.Logger
 	ADB              *adb.Client
 	diagnosticReader *operationalDiagnostics
+	typing           *guestime.Sessions
 	hostLanguage     func() (string, error)
 	hostTimeZone     func() (string, error)
 }
@@ -64,7 +66,7 @@ func New(r *root.Root, log *logx.Logger) *Manager {
 	if log == nil {
 		log = logx.Nop()
 	}
-	m := &Manager{Root: r, Log: log, ADB: adb.New(r, log), diagnosticReader: &operationalDiagnostics{},
+	m := &Manager{Root: r, Log: log, ADB: adb.New(r, log), diagnosticReader: &operationalDiagnostics{}, typing: &guestime.Sessions{},
 		hostLanguage: regional.HostLanguage, hostTimeZone: regional.HostTimeZone}
 	m.ADB.Booting = func(serial string) bool {
 		port, ok := consolePortOfSerial(serial)

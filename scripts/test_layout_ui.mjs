@@ -83,6 +83,7 @@ class Element extends Target {
   querySelectorAll(q) { return this.children.flatMap((c) => [...(c.matches(q) ? [c] : []), ...c.querySelectorAll(q)]); }
   querySelector(q) { return this.querySelectorAll(q)[0] || null; }
   focus() { document.activeElement = this; }
+  blur() { if (document.activeElement === this) document.activeElement = document.body; }
   setPointerCapture(id) { this.captured = id; }
   getClientRects() { return [1]; }
   getBoundingClientRect() {
@@ -1115,6 +1116,58 @@ test('a tap and the icons: what is sent, and what is said', async () => {
   assert.equal(key(0, '打开窗口').hidden, true);
 });
 
+test('typing at the large picture: after a tap the keys go to Android, in the order of the taps, and no longer once it is closed', async () => {
+  const touch = Object.getOwnPropertyDescriptor(navigator, 'maxTouchPoints');
+  Object.defineProperty(navigator, 'maxTouchPoints', { value: 10, configurable: true });
+  try {
+    show(on(0, { window: false, engine: 'next' }), on(1));
+    zoomIn(0);
+    await picture(1280, 512);
+    document.visibilityState = 'visible';
+    later();
+    const { screen } = card(0);
+    const field = screen.querySelector('.typing');
+    const empty = '\u200b'.repeat(8);
+    // the page's timers: what is on its way, then the pause before the next request
+    const pause = async () => { for (let k = 0; k < 4; k++) { await settle(); pass(); } };
+    const change = async (text) => { field.value = text; fire(field, 'input'); await pause(); };
+    const tap = () => { fire(screen, 'pointerdown', { clientX: 740, clientY: 66, timeStamp: 100 }); fire(screen, 'pointerup', { clientX: 740, clientY: 66, timeStamp: 150 }); };
+    const bodies = () => posts().map((p) => p[2]);
+    store.sent.length = 0;
+    assert.equal(fire(screen, 'mousedown', {}).defaultPrevented, false);
+    tap();
+    focusOn(field, 'after a tap');
+    assert.equal(field.inputMode, 'none', 'the screen keyboard does not cover the game');
+    fire(field, 'focus');
+    assert.equal(field.value, empty);
+    assert.equal(fire(screen, 'mousedown', {}).defaultPrevented, true, 'the next tap leaves the focus where it is');
+    await change(empty + 'a');
+    const enter = fire(field, 'keydown', { key: 'Enter', keyCode: 13 });
+    await pause();
+    assert.equal(enter.stopped && enter.defaultPrevented, true, 'the card is no button now');
+    fire(field, 'keydown', { key: 'ArrowLeft', keyCode: 37 });
+    await pause();
+    assert.deepEqual(bodies(), [{ type: 'tap', x: 640, y: 256, layout: 'preview' }, { type: 'typing', ops: [{ text: 'a' }] },
+      { type: 'typing', ops: [{ key: 'enter', times: 1 }] }, { type: 'typing', ops: [{ key: 'left', times: 1 }] }]);
+    fire(key(0, '屏幕键盘'), 'click');
+    assert.equal(field.inputMode, 'text');
+    focusOn(field, 'the screen keyboard is asked for');
+    // why nothing can be typed is said once, not at every letter
+    store.input = (i, body) => ({ ok: body.type === 'typing_end', status: body.type === 'typing_end' ? 200 : 409, headers: { get: () => 'application/json' }, json: async () => ({ error: { code: 'busy', message: 'x', details: { reason: 'no_field' } } }) });
+    const said = [];
+    for (const c of 'bc') { await change(empty + c); said.push(receipt()?.title); }
+    assert.deepEqual(said, ['请先在画面中点击要输入文字的位置', '请先在画面中点击要输入文字的位置']);
+    delete store.input;
+    store.sent.length = 0;
+    const out = fire(field, 'keydown', { key: 'Escape', keyCode: 27 });
+    assert.equal(out.defaultPrevented, true);
+    await pause();
+    assert.deepEqual([large(), screen.querySelector('.typing'), bodies()], [[], null, [{ type: 'typing_end' }]]);
+  } finally {
+    delete store.input;
+    if (touch) Object.defineProperty(navigator, 'maxTouchPoints', touch); else delete navigator.maxTouchPoints;
+  }
+});
 test('a picture that cannot be read: the card says so and a click tries again; a screen that is turned gets another place', async () => {
   show(...five());
   zoomIn(0);
