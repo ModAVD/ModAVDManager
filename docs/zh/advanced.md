@@ -82,7 +82,7 @@
 | `[emulator] next_window_gpu` | 新 | `"on"` | — | 仅 Windows。用显卡显示窗口里的画面，少占 CPU。窗口闪烁、发黑或花屏但「截图」正常时设为 `"off"`。下次打开窗口生效。 |
 | `[emulator] next_texture_compression` | 新 | `"on"` | — | 仅 Windows。让显卡用压缩格式存放游戏的 ASTC 贴图，贴图多的游戏少占很多显存；显卡不支持时自动不用。贴图颜色或细节不对时设为 `"off"` 对比，显存小的电脑关掉后游戏可能闪退。下次开机生效。 |
 | `[emulator] next_render_mode` | 新 | 跟随 `config.ini` 的 `hw.gpu.mode`，新建实例为硬件渲染 | — | Windows 和 Linux。`"hardware"` 用显卡，`"software"` 只用处理器，很慢，游戏会占满 CPU。显卡或驱动有问题、开不了机或花屏时可设为 `"software"` 对比。macOS 只支持硬件渲染。下次开机生效。 |
-| `[emulator] next_graphics_backend` | 新 | Vulkan | — | 仅 Linux 的 Google Play 实例，需要硬件渲染。安卓应用的 OpenGL ES 画面交给 `"vulkan"` 还是 `"opengl"`，某个游戏花屏、闪退时可换一种对比。`"opengl"` 会加载 KernelSU，允许客体 `adb shell` 使用 root，第一次开机会多冷启动一次。也能在实例设置里或用 `modavd set <编号> --graphics-backend` 改，下次冷启动生效。 |
+| `[emulator] next_graphics_backend` | 新 | Vulkan | — | 仅 Linux 的 Google Play 实例，需要硬件渲染。安卓应用的 OpenGL ES 画面交给 `"vulkan"` 还是 `"opengl"`，某个游戏花屏、闪退时可换一种对比。`"opengl"` 会加载 KernelSU，允许客体 `adb shell` 使用 root，第一次开机会多冷启动一次。也能在实例设置里或用 `modavd set <编号> --graphics-backend` 改。0.61 版选过、保存在 `config.ini` 里的后端，在这里没写或写 `"auto"` 时继续生效。下次冷启动生效。 |
 | `[emulator] next_dns` | 新 | `"auto"` | — | 仅 Windows。安卓解析域名用的 DNS，详见下文。 |
 | `[emulator] sync_io` | 经典 | `true` | `MODAVD_SYNC_IO` | 仅 Windows。见上方[同步小块写加速](#宿主调度和游戏优化)。 |
 | `[host] qos_boost` | 两种 | `true` | `MODAVD_QOS_BOOST` | 仅 Windows。阻止 Windows 对 qemu 应用 EcoQoS 降频或调度到能效核。 |

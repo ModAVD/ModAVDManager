@@ -421,6 +421,12 @@ var nativeConfigKeys = map[string]bool{
 	"disk.cachePartition.size": true, "hw.audioInput": true, "hw.audioOutput": true,
 }
 
+// nativeConfigValue says whether a config.ini line goes into the report. The graphics backend of 0.61.x still counts
+// while modavd.toml says nothing (avd.Instance.GraphicsChoice); anything but the two values stays out.
+func nativeConfigValue(key, value string) bool {
+	return nativeConfigKeys[key] || key == "modavd.graphicsBackend" && (value == engine.GraphicsVulkan || value == engine.GraphicsOpenGL)
+}
+
 func (n nativeReport) collect(ctx context.Context, r *root.Root, h Host, opt CollectOptions) (result *CollectResult, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, errs.Wrap(errs.Canceled, err, "已取消")
@@ -523,7 +529,7 @@ func (n nativeReport) collect(ctx context.Context, r *root.Root, h Host, opt Col
 			_, props := root.ReadKeyValues(data, false)
 			var allowed []string
 			for key, value := range props {
-				if nativeConfigKeys[key] {
+				if nativeConfigValue(key, value) {
 					allowed = append(allowed, key+"="+value)
 				}
 			}
