@@ -1,0 +1,9 @@
+# zizmor 配置：CI 里的 zizmor job 扫 .github/workflows 和 .github/dependabot.yml。
+# zizmor configuration for the job in CI that audits .github/workflows and .github/dependabot.yml.
+rules:
+  dangerous-triggers:
+    ignore:
+      # 成员评论 /rerun 要用 issue_comment 触发；这个 workflow 不检出、不运行 PR 的代码，评论只和固定文字比较。
+      # The /rerun comment needs issue_comment; the workflow never checks out or runs a pull request's code and only
+      # compares the comment with a fixed text.
+      - rerun.yml

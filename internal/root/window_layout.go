@@ -202,23 +202,23 @@ func (r *Root) nextOnlyManifest() (installedWindowManifest, bool) {
 
 // versionFromNextPackage selects the Next package version without treating
 // an ordinary manual overlay of Next onto Classic as a finished update.
-func (r *Root) versionFromNextPackage(classic EmuBuild, haveClassic, refreshIDs bool) (v EmuBuild, handled, valid bool) {
+func (r *Root) versionFromNextPackage(classic EmuBuild, haveClassic, refreshIDs bool) (v PackageVersion, handled, valid bool) {
 	var sdk string
 	var proof retainedProof
 	if haveClassic {
 		if !CurrentPlatform().Windows() || r.LocalSDKRoot() != "" {
-			return EmuBuild{}, false, false
+			return PackageVersion{}, false, false
 		}
 		sdk = filepath.Join(r.RuntimeSDK(), "emulator")
 		var ok bool
 		proof, ok = verifyRetainedClassic(sdk, r.ManifestPath(), classic)
 		if !ok {
-			return EmuBuild{}, false, false
+			return PackageVersion{}, false, false
 		}
 	}
 	m, nextOnly := r.nextOnlyManifest()
 	if !nextOnly {
-		return EmuBuild{}, false, false
+		return PackageVersion{}, false, false
 	}
 	v, valid = r.installedNextVersion(m)
 	if valid && refreshIDs && proof.refreshIDs {
@@ -229,45 +229,51 @@ func (r *Root) versionFromNextPackage(classic EmuBuild, haveClassic, refreshIDs 
 
 // installedNextVersion ties the package version to the installed engine,
 // not to missing Classic metadata or the component's own (possibly older) version.
-func (r *Root) installedNextVersion(m installedWindowManifest) (EmuBuild, bool) {
+func (r *Root) installedNextVersion(m installedWindowManifest) (PackageVersion, bool) {
 	if !r.EmulatorPresentFor(NextEngineName) {
-		return EmuBuild{}, false
+		return PackageVersion{}, false
 	}
 	var version, baseCommit string
 	if json.Unmarshal(m.Version, &version) != nil || json.Unmarshal(m.EngineNext.BaseCommit, &baseCommit) != nil {
-		return EmuBuild{}, false
+		return PackageVersion{}, false
 	}
 	marker, state := ReadEngineMarker(r.EngineEmulatorDir())
 	if state != EngineMarkerOK || marker.Version != m.EngineNext.Version ||
 		marker.BaseCommit == "" || !strings.EqualFold(marker.BaseCommit, baseCommit) {
-		return EmuBuild{}, false
+		return PackageVersion{}, false
 	}
 	engine, engineOK := parseEmuBuildVersion(marker.Version)
-	pkg, pkgOK := parseEmuBuildVersion(version)
-	return pkg, engineOK && pkgOK && engine.AtLeast(MinEmulatorBuild) && pkg.AtLeast(engine)
+	pkg, pkgOK := nextPackageVersion(version)
+	// A preview carries the engine that was built for its release.
+	return pkg, engineOK && pkgOK && engine.AtLeast(MinEmulatorBuild) && pkg.engineBuild().AtLeast(engine)
 }
 
 // DamagedNextVersion is the version a Next-only package's manifest declares when its engine no longer verifies:
 // programs or the marker are gone or altered (an antivirus quarantining emulator.exe). ok=false when the engine is
 // intact, or when its marker names another build - then someone put a different engine there, and the manifest does
 // not describe it. InstalledVersion stays unknown for such a root; only a repair by the updater may rely on this.
-func (r *Root) DamagedNextVersion() (major, minor, patch int, ok bool) {
+func (r *Root) DamagedNextVersion() (PackageVersion, bool) {
 	build, haveBuild := r.EmulatorBuild()
 	if _, handled, valid := r.versionFromNextPackage(build, haveBuild, false); !handled || valid {
-		return 0, 0, 0, false
+		return PackageVersion{}, false
 	}
 	m, _ := r.nextOnlyManifest()
 	var version, baseCommit string
 	if json.Unmarshal(m.Version, &version) != nil || json.Unmarshal(m.EngineNext.BaseCommit, &baseCommit) != nil {
-		return 0, 0, 0, false
+		return PackageVersion{}, false
 	}
 	marker, state := ReadEngineMarker(r.EngineEmulatorDir())
 	if (state == EngineMarkerOK || state == EngineMarkerMismatch) &&
 		(marker.Version != m.EngineNext.Version || !strings.EqualFold(marker.BaseCommit, baseCommit)) {
-		return 0, 0, 0, false
+		return PackageVersion{}, false
 	}
-	v, ok := parseEmuBuildVersion(version)
-	return v.Major, v.Minor, v.Patch, ok
+	return nextPackageVersion(version)
+}
+
+// nextPackageVersion reads the version of a Next-only package, which never had a legacy tag.
+func nextPackageVersion(text string) (PackageVersion, bool) {
+	v, ok := ParseVersion(text)
+	return v, ok && !IsLegacyTag(text) && v != PackageVersion{}
 }
 
 // PackageListsEmulator reports whether the installed package's manifest lists either Windows engine launcher. It

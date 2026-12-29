@@ -9,7 +9,9 @@ import (
 	emuwindow "modavd/internal/emu/window"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
+	"modavd/internal/framegen"
 	"modavd/internal/host"
+	"modavd/internal/root"
 	"modavd/internal/windowrec"
 )
 
@@ -225,8 +227,9 @@ func (m *Manager) windowProgramOf(i int, q *host.Process) (host.Process, bool) {
 func (m *Manager) windowProgramCheck(i int, q *host.Process) (host.Process, windowRecord, error) {
 	return m.windowProcess().Check(i, q)
 }
-func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q host.Process) (host.Process, bool) {
-	return m.windowProcess().Start(ctx, in, q)
+func (m *Manager) startWindowProgram(ctx context.Context, in *avd.Instance, q host.Process,
+	present ...*hostlaunch.PresentPipePair) (host.Process, bool) {
+	return m.windowProcess().Start(ctx, in, q, present...)
 }
 func (m *Manager) settleWindowProgram(i int, q host.Process, d time.Duration, verified func()) {
 	m.windowProcess().Settle(i, q, d, verified)
@@ -336,3 +339,8 @@ var (
 	windowProgramWindowsShown      = host.WindowProgramWindowsShown
 	setWindowProgramWindowsVisible = host.SetWindowProgramWindowsVisible
 )
+
+// FrameGenCapabilities is what this computer's graphics cards can do with the downloaded frame generation runtimes.
+func FrameGenCapabilities(ctx context.Context, r *root.Root) (map[string]framegen.Capability, error) {
+	return emuwindow.FrameGenCapabilities(ctx, r)
+}

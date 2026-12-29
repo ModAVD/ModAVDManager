@@ -344,6 +344,10 @@ func (u *Updater) stageByRange(ctx context.Context, r *release) (int, string, er
 		return 0, "", err
 	}
 	groups := rangeGroups(plan.fetch)
+	cacheDir, err := u.prepareRangeCache(r, groups)
+	if err != nil {
+		return 0, "", err
+	}
 	var total int64 // what the requests ask for (entries' spans overlap when they are small)
 	for _, g := range groups {
 		total += g.length
@@ -359,7 +363,7 @@ func (u *Updater) stageByRange(ctx context.Context, r *release) (int, string, er
 	var fetched int64
 	u.progress("downloading", label, 0, 0, total)
 	for _, g := range groups {
-		if err := u.stageRangeGroup(ctx, r, g, plan.remote); err != nil {
+		if err := u.stageRangeGroup(ctx, r, g, plan.remote, cacheDir); err != nil {
 			return 0, "", err
 		}
 		fetched += g.length
@@ -389,9 +393,10 @@ func (u *Updater) stageByRange(ctx context.Context, r *release) (int, string, er
 	return len(plan.fetch) + len(plan.copy), verified, nil
 }
 
-// stageRangeGroup keeps small groups in memory. A large entry uses a private file under pkg so an interrupted
-// staging attempt is cleaned by the existing staging recovery. Drop the ReaderAt segment before closing the file.
-func (u *Updater) stageRangeGroup(ctx context.Context, r *release, g rangeGroup, remote *remoteZip) (err error) {
+// stageRangeGroup keeps small groups in memory. A large entry uses a private file,
+// kept across interrupted attempts only when an official archive digest identifies
+// it and the root manifest is fetched separately. Drop the segment before closing.
+func (u *Updater) stageRangeGroup(ctx context.Context, r *release, g rangeGroup, remote *remoteZip, cacheDir string) (err error) {
 	if g.length <= rangeMaxGroup {
 		data, err := u.rangeRead(ctx, r, g.start, g.length, r.assetName)
 		if err != nil {
@@ -399,14 +404,24 @@ func (u *Updater) stageRangeGroup(ctx context.Context, r *release, g rangeGroup,
 		}
 		remote.add(g.start, data)
 	} else {
-		f, createErr := os.CreateTemp(u.l.pkg(), ".range-*")
-		if createErr != nil {
-			return createErr
+		var f *os.File
+		var offset int64
+		keep := cacheDir != "" && resumableRangeGroup(g)
+		if keep {
+			f, offset, err = openRangeCache(cacheDir, g)
+		} else {
+			f, err = os.CreateTemp(u.l.pkg(), ".range-*")
+		}
+		if err != nil {
+			return err
 		}
 		defer func() {
 			// A local cleanup failure must also stop the update instead of starting a full download.
 			cerr := f.Close()
-			rerr := os.Remove(f.Name())
+			var rerr error
+			if !keep {
+				rerr = os.Remove(f.Name())
+			}
 			if cerr != nil {
 				err = cerr
 			}
@@ -414,22 +429,26 @@ func (u *Updater) stageRangeGroup(ctx context.Context, r *release, g rangeGroup,
 				err = rerr
 			}
 		}()
-		var rejected atomic.Bool
-		d, rawURL := u.assetClient(r, &rejected)
-		if err := u.rangeRetry(ctx, r, g.start, g.length, r.assetName, func() error {
-			if _, err := f.Seek(0, io.SeekStart); err != nil {
+		if offset < g.length {
+			var rejected atomic.Bool
+			d, rawURL := u.assetClient(r, &rejected)
+			// Preserve the prefix from the previous process; as before, a
+			// retry in this call discards bytes from the failed attempt.
+			if err := u.rangeRetry(ctx, r, g.start+offset, g.length-offset, r.assetName, func() error {
+				if _, err := f.Seek(offset, io.SeekStart); err != nil {
+					return err
+				}
+				if err := f.Truncate(offset); err != nil {
+					return err
+				}
+				err := d.RangeTo(ctx, rawURL, g.start+offset, g.length-offset, r.size, r.assetName, f)
+				if rejected.Load() {
+					return errGitHubToken
+				}
+				return err
+			}); err != nil {
 				return err
 			}
-			if err := f.Truncate(0); err != nil {
-				return err
-			}
-			err := d.RangeTo(ctx, rawURL, g.start, g.length, r.size, r.assetName, f)
-			if rejected.Load() {
-				return errGitHubToken
-			}
-			return err
-		}); err != nil {
-			return err
 		}
 		remote.segs = append(remote.segs, segment{g.start, g.length, f})
 	}

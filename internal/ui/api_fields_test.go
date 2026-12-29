@@ -58,6 +58,7 @@ var apiTypes = []struct {
 	{"ComponentSource", componentSourceView{}},
 
 	{"DeviceOptions", emu.DeviceOptions{}},
+	{"HostGPUList", HostGPUList{}},
 	{"ProxyView", proxyView{}},
 	{"ProxyMark", proxyMark{}},
 	{"ProxySuggestion", emu.AppProxySuggestion{}},

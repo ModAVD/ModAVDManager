@@ -513,7 +513,7 @@ test('what differs says so; the lists have what all of them can have; what only 
   await start(next(0), inst(1, { config: { memory_mb: 4096, orientation: 'portrait', app_keepalive: true } }));
   await batchPage(0, 1);
   assert.deepEqual([list('内存').value, list('内存').querySelector('option').textContent, list('处理器').value], ['', '多个值', '6']);
-  assert.deepEqual([values(list('内存')), values(list('处理器')), values(list('帧率'))], [['3072', '4096', '5120', '6144'], ['2', '4', '6'], ['15', '30', '60']]);
+  assert.deepEqual([values(list('内存')), values(list('处理器')), values(list('帧率'))], [['3072', '4096', '5120', '6144', '8192'], ['2', '4', '6'], ['15', '30', '60']]);
   assert.deepEqual([chosen('分辨率'), chosen('方向'), mixed('方向'), mixed('分辨率')], ['720p', undefined, true, false]);
   assert.deepEqual([flip('保持应用运行').getAttribute('aria-checked'), flip('保持应用运行').getAttribute('role')], ['mixed', 'checkbox']);
   assert.ok(notes().includes('不适用于安卓 14 实例'));

@@ -157,29 +157,33 @@ func trackRegistration(ctx context.Context, conn net.Conn, serial string) bool {
 // RestoreBootTransport sends at most one registration request for a newly
 // launched emulator whose transport disappeared. Never disconnect a device,
 // start a server or run post-boot hooks here. The next boot probe decides.
-func (c *Client) RestoreBootTransport(ctx context.Context, serial string, expected host.Process) bool {
+// attempted is false only when preflight refused the request; sent means
+// Register completed, not that Android is ready.
+func (c *Client) RestoreBootTransport(ctx context.Context, serial string, expected host.Process) (attempted, sent bool) {
 	if c == nil || c.Root == nil || c.Exec != nil || ctx.Err() != nil || expected.PID == 0 || expected.Created == 0 || c.Root.CheckAdbPorts() != nil {
-		return false
+		return false, false
 	}
 	console, ok := consolePortOf(c.Root.Ports(), serial)
 	port := c.Root.AdbServerPort()
 	if !ok || !privateADBPort(port) {
-		return false
+		return false, false
 	}
 	lock := serialLock(serial)
 	select {
 	case lock <- struct{}{}:
 		defer func() { <-lock }()
 	default:
-		return false
+		return false, false
 	}
 	if up, err := c.serverListening(privateServer, port); err != nil || !up || !bootDeviceMissing(ctx, port, serial, time.Second) {
-		return false
+		return false, false
 	}
 	// Recheck the listener, root and boot identity after querying the server.
 	q, ok := qemuOnAdbPort(c.Root, console)
 	if !ok || q.PID != expected.PID || q.Created != expected.Created || ctx.Err() != nil {
-		return false
+		return false, false
 	}
-	return Register(ctx, port, console+1, time.Second) == nil
+	// Register has no acknowledgement: once entered, failure can no longer
+	// be assumed to mean that the request was not sent.
+	return true, Register(ctx, port, console+1, time.Second) == nil
 }

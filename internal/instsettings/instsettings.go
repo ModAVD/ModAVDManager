@@ -166,10 +166,13 @@ type Settings struct {
 	// NDKTablePatch mounts the ARM translation layer variant with the smaller second-level translation table
 	NDKTablePatch bool
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
-	LaunchPrefetch   bool
-	NextKernelSU     string
-	NextLinkerAlias  bool
-	NextTranslator   string
+	LaunchPrefetch  bool
+	NextKernelSU    string
+	NextLinkerAlias bool
+	NextTranslator  string
+	// HostGPU is the physical Vulkan GPU for this instance, or auto. It is
+	// file-only: no manager or emulator environment variable replaces it.
+	HostGPU          string
 	NextBalloon      string
 	NextMinitouch    string
 	NextWiFi         string
@@ -751,6 +754,9 @@ func resolve(file map[string]fileValue, getenv func(string) string) (Settings, [
 			}
 		}
 	}
+	if fv, ok := file[KeyHostGPU]; ok && !fv.invalid && !fv.auto {
+		s.HostGPU = fv.value
+	}
 	return s, warnings
 }
 
@@ -1076,6 +1082,20 @@ func keyValue(p *unstable.Parser, table []string, e *unstable.Node, vals map[str
 	}
 	o, ok := optionAt(path)
 	if !ok {
+		if len(path) == 2 && path[0] == "emulator" && path[1] == "host_gpu" {
+			if v.Kind != unstable.String || !ValidHostGPU(string(v.Data)) {
+				warn("%s 第 %d 行 emulator.host_gpu 的值不认识（只能是 auto 或管理器保存的显卡键），按 auto", FileName, line)
+				vals[KeyHostGPU] = fileValue{line: line, invalid: true}
+				return
+			}
+			text := string(v.Data)
+			if isAuto(text) {
+				vals[KeyHostGPU] = fileValue{value: AutoValue, line: line, auto: true}
+				return
+			}
+			vals[KeyHostGPU] = fileValue{value: text, line: line}
+			return
+		}
 		rememberAppRootTypo(vals, parts, line)
 		if appRootKeyLooksMisspelled(parts) && parts[len(parts)-1] != "next_app_root" {
 			warn("%s 第 %d 行有一个不认识的开关，不用它（是不是要写 %s？）", FileName, line, KeyNextAppRoot)
@@ -1204,6 +1224,16 @@ func Template(k engine.Kind) []byte {
 			if o.section() == sec && inTemplate(o, k) {
 				writeOption(&b, o, k)
 			}
+		}
+		if sec == "emulator" {
+			b.WriteString("\n# 仅 Windows。按实例指定物理显卡，默认 \"auto\"：可在实例设置里选择，或写显卡的稳定键。" +
+				"已选显卡不可用时，下次开机自动回退到 auto 并在日志中记录警告。修改下次开机生效。\n")
+			b.WriteString("# Windows only. Pick the physical GPU for this instance, auto by default: choose one in the instance " +
+				"settings, or write its stable key. If the selected card is unavailable, the next start falls back to auto " +
+				"and logs a warning. Changes take effect at the next start.\n")
+			b.WriteString("# auto 现在是：自动选择。想固定就写实例设置里那张显卡的稳定键。\n")
+			b.WriteString("# auto is now: automatic. To pin it, write the stable key of a card from the instance settings.\n")
+			b.WriteString("# host_gpu = \"auto\"\n")
 		}
 	}
 	return []byte(b.String())

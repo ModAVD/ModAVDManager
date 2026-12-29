@@ -79,5 +79,9 @@
   "实例 %d 的设置文件 %s 补上了 %d 个新开关的说明（都是 auto）: %s": "Instance %d: settings file %s gained %d new switches (all auto): %s",
   "实例 %d 补上了设置文件模板 %s（里面的开关都是 auto）": "Instance %d: wrote the settings file template %s (every switch at auto)",
   "实例 %d 这次开机固定了的设置（其余都是 auto）: %s": "Instance %d settings pinned for this start (the rest are auto): %s",
-  "新引擎 Google Play 实例的 ARM64 转译层，冷启动后生效。自动模式优先使用 Digitalis，用不了时改用 Google。Linux 上会为通过校验的 Digitalis 自动加载 KernelSU，允许 adb shell 使用 root。设为 google 可使用原生转译，设 next_kernelsu = \"off\" 可关闭 KernelSU。Windows 上装了执行桥的实例继续用执行桥。": "ARM64 translator for Google Play instances on the new engine. Auto prefers Digitalis and falls back to Google. On Linux, verified Digitalis loads KernelSU automatically, giving adb shell root access. Set google for stock translation or next_kernelsu = \"off\" to disable KernelSU. Changes take effect on the next cold boot. Windows instances with the execution bridge keep using it."
+  "新引擎 Google Play 实例的 ARM64 转译层，冷启动后生效。自动模式优先使用 Digitalis，用不了时改用 Google。Linux 上会为通过校验的 Digitalis 自动加载 KernelSU，允许 adb shell 使用 root。设为 google 可使用原生转译，设 next_kernelsu = \"off\" 可关闭 KernelSU。Windows 上装了执行桥的实例继续用执行桥。": "ARM64 translator for Google Play instances on the new engine. Auto prefers Digitalis and falls back to Google. On Linux, verified Digitalis loads KernelSU automatically, giving adb shell root access. Set google for stock translation or next_kernelsu = \"off\" to disable KernelSU. Changes take effect on the next cold boot. Windows instances with the execution bridge keep using it.",
+  "无法保存实例的显卡设置": "Could not save the instance's graphics card setting",
+  "%s 第 %d 行 emulator.host_gpu 的值不认识（只能是 auto 或管理器保存的显卡键），按 auto": "Unrecognized emulator.host_gpu at %s line %d (expected auto or a manager-saved GPU key); using auto",
+  "\n# 仅 Windows。按实例指定物理显卡，默认 \"auto\"：可在实例设置里选择，或写显卡的稳定键。已选显卡不可用时，下次开机自动回退到 auto 并在日志中记录警告。修改下次开机生效。\n": null,
+  "# auto 现在是：自动选择。想固定就写实例设置里那张显卡的稳定键。\n": null
 }

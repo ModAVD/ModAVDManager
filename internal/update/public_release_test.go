@@ -90,7 +90,7 @@ func TestAnonymousGitHubRelease(t *testing.T) {
 				if err := os.MkdirAll(u.l.dir(), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				saved := &release{version: Version{1, 2, 3}, minUpdater: "1.2.0"}
+				saved := &release{version: releaseVersion(1, 2, 3), minUpdater: "1.2.0"}
 				switch tc.name {
 				case "stricter saved minimum":
 					wantMin = saved.minUpdater

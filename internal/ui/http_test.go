@@ -555,6 +555,20 @@ func TestUpdateSettings(t *testing.T) {
 	if v["proxy_set"] != false || v["source"] != "mirrorchyan" || v["github_token_set"] != true {
 		t.Fatal("restoring automatic proxy changed other settings")
 	}
+	// the channel is the root's: it is saved on its own, and the user's settings stay
+	if v["channel"] != "stable" {
+		t.Fatalf("default channel: %v", v["channel"])
+	}
+	expectError(t, h.do("POST", "/api/update/settings", `{"channel":"nightly"}`), 400, errs.InvalidArgument)
+	expectError(t, h.do("POST", "/api/update/settings", `{"channel":"beta","source":"github"}`), 400, errs.Usage)
+	expect(t, h.do("POST", "/api/update/settings", `{"channel":"beta"}`), http.StatusOK, &v)
+	if v["channel"] != "beta" || v["source"] != "mirrorchyan" {
+		t.Fatalf("channel saved: %v", v)
+	}
+	expect(t, h.do("POST", "/api/update/settings", `{"channel":"stable"}`), http.StatusOK, &v)
+	if v["channel"] != "stable" {
+		t.Fatalf("back to releases: %v", v["channel"])
+	}
 	// a manager that cannot start itself again (no Options.Reopen) does not install
 	expectError(t, h.do("POST", "/api/update/apply", `{}`), 422, errs.Unsupported)
 }

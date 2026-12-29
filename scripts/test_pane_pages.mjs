@@ -7,6 +7,7 @@ import * as p from './pane_stub.mjs';
 const { T, S, server, host, PAGES, openPane, paneAt, show, change, job, inst, next, ON, OFF, all, one, text, button, isOff, click, type, key, patches, posts, said, settle } = p;
 const { gate, taskOf } = await import('../internal/ui/web/js/pane-parts.js');
 const { h } = await import('../internal/ui/web/js/dom.js');
+const { setPreference } = await import('../internal/ui/web/js/i18n.js');
 
 beforeEach(p.reset);
 
@@ -479,6 +480,22 @@ test('the facts of an instance, on and off', async () => {
   assert.ok(['复制 ADB 地址', '复制序列号', '复制文件路径', '打开文件夹'].every((x) => button(x)));
   await click(button('打开文件夹'));
   assert.deepEqual(posts(), [['/api/open', { what: 'instance', index: 0 }]]);
+});
+
+test('in English, instance facts retain literal values and use localized punctuation', async () => {
+  server.answer['PUT /api/locale'] = { language: 'en', messages: { '运行中，已运行 {time}': 'running for {time}' } };
+  await setPreference('en');
+  try {
+    const raw = { ...NET, path: 'x:\\mixedCase\\mas_0.avd', renderer: 'lavapipe' };
+    await show(next(0, { ...ON, ...raw, started_at: new Date().toISOString(), config: { width: 1280, height: 720, dpi: 240 } }));
+    await open('info');
+    const actual = facts();
+    assert.deepEqual([actual.序列号, actual.文件路径, actual.图形渲染, actual.分辨率], [raw.serial, raw.path, raw.renderer, '1280 × 720, DPI 240']);
+    assert.match(actual.状态, /^Running for /);
+  } finally {
+    server.answer['PUT /api/locale'] = { language: 'zh-CN', messages: {} };
+    await setPreference('zh-CN');
+  }
 });
 
 // ModAVD/ModAVD#612

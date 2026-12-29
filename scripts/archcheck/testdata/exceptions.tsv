@@ -371,6 +371,7 @@ internal/ui/update_apply.go	server.handleUpdateApply	update.RecordManagerFailure
 internal/ui/update_apply.go	server.updateJob	update.CancelHandoff	1	1	1
 
 [R1] Existing update discovery, process guards, signature checks and recovery transactions.
+internal/update/channel.go	SaveChannel	root.Root.UpdateMetadata	1	1	1
 internal/update/handoff_guard.go	BeginHandoff	host.FindProcess	1	1	1
 internal/update/handoff_guard.go	BeginHandoff	root.CurrentPlatform	1	1	1
 internal/update/handoff_guard.go	HandoffReady	root.CurrentPlatform	1	1	1

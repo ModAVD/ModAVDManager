@@ -185,7 +185,12 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
-          sudo apt-get install -y --no-install-recommends imagemagick python3-pil fonts-noto-cjk
+          # A slow mirror once held the 61 MB font until the job's timeout. Each try continues what is there.
+          packages=(imagemagick python3-pil fonts-noto-cjk)
+          for _ in 1 2 3; do
+            sudo timeout 180 apt-get install -y --download-only --no-install-recommends "${packages[@]}" && break
+          done
+          sudo apt-get install -y --no-download --no-install-recommends "${packages[@]}"
           view="$(mktemp -d "$RUNNER_TEMP/manager-linux-view.XXXXXXXX")"
           unzip -q "$RUNNER_TEMP/accepted/ModAVDManager-$M-linux-x64.zip" -d "$view/payload"
           dbus-run-session -- xvfb-run -a -s '-screen 0 1440x1024x24 -nolisten tcp' \

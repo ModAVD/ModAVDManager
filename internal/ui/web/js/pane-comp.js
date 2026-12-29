@@ -9,8 +9,8 @@ import { api } from './api.js';
 import { fmtBytes, shortBytes } from './format.js';
 import { bootGateHint } from './bootgate.js';
 import { requiredComponents, hasNextEngine, partName } from './images.js';
-import { runCheck, openComponentFetch, SDK_SIZE } from './panels.js';
-import { activeJob, latestJob, loadDiagnostics, storeStatus, ksuStatus, importPlayStore, importKernelSU, fetchKernelSU, sending, refusalOf, forgetRefusal } from './diagnostics.js';
+import { runCheck, openComponentFetch, openFrameFetch, SDK_SIZE } from './panels.js';
+import { activeJob, latestJob, loadDiagnostics, storeStatus, ksuStatus, importPlayStore, importKernelSU, fetchKernelSU, frameRuntimes, removeFrames, sending, refusalOf, forgetRefusal } from './diagnostics.js';
 import { whyTask, isFull, inRoot } from './receipts.js';
 import { section, question, taskRow, notice, showIn, showUsage } from './pane-parts.js';
 import { foldRow, rows, roaming, rootTask } from './pane-bits.js';
@@ -95,9 +95,10 @@ export const comp = {
     const ksu = fileRow({ name: T.page.ksu, kind: 'ksu-import', status: ksuStatus, accept: '.ko,.apk,.zip,*/*', send: importKernelSU,
       get: () => fetchKernelSU().catch(toastError), canGet: () => true, why: (st) => (st?.download_available ? '' : T.comp.unreleased),
       about: (st) => (st.ready ? [{ official: T.comp.official, trusted: T.comp.trusted }[st.lkm_verification]] : [st.kernel_version && T.comp.kernel(st.kernel_version)]) });
+    const frames = { fsr: frameRow('fsr'), xess: frameRow('xess'), dlss: frameRow('dlss') };
     const mod = moduleRow();
-    const optional = section(T.comp.opt, optBad.el, own.el, shop.el, ksu.el, mod.el);
-    const goals = { playStore: shop, ksu };
+    const optional = section(T.comp.opt, optBad.el, own.el, shop.el, ksu.el, ...Object.values(frames).map((x) => x.el), mod.el);
+    const goals = { playStore: shop, ksu, ...frames };
     let goal = null; // the row to go to, as soon as it is there
 
     const junk = junkBox(signal);
@@ -160,14 +161,15 @@ export const comp = {
         own.set(extra.map((p) => ({ key: p.id, name: T.comp.own[p.id]?.[0] || p.name || p.id, note: T.comp.own[p.id]?.[1], value: [p.version, p.build].filter(Boolean).join(' · '), ok: p.installed, ...(!p.installed && { tag: T.val.no }) })));
         shop.set(!!classic && !!S.components?.play_store);
         ksu.set(!!classic && ksuOffered());
+        for (const id of Object.keys(frames)) frames[id].set(frameRuntimes().find((x) => x.id === id));
         mod.set(phoneSupported());
-        optional.hidden = optBad.el.hidden && !extra.length && shop.el.hidden && ksu.el.hidden && mod.el.hidden;
+        optional.hidden = optBad.el.hidden && !extra.length && shop.el.hidden && ksu.el.hidden && mod.el.hidden && !frameRuntimes().length;
         junk.set();
         go();
       },
-      // playStore, ksu: the row with these files
+      // playStore, ksu, fsr, xess, dlss: the row with these files
       show(field) { goal = field; go(); },
-      escape: () => mod.escape() || junk.escape(),
+      escape: () => Object.values(frames).some((x) => x.escape()) || mod.escape() || junk.escape(),
     };
   },
 };
@@ -219,7 +221,7 @@ function fileRow({ name, kind, status, accept, send, get, canGet, why = () => ''
       const up = sending();
       const last = job ? null : latestJob(kind);
       const refused = refusalOf(kind); // before it became a task
-      const taken = !!(up || activeJob('components') || activeJob('playstore-import') || activeJob('ksu-import'));
+      const taken = !!(up || activeJob('components') || activeJob('playstore-import') || activeJob('ksu-import') || activeJob('framegen-fetch'));
       setText(version, st?.ready ? st.version : '');
       version.hidden = !st?.ready || !st.version;
       tick.hidden = !st?.ready;
@@ -239,6 +241,71 @@ function fileRow({ name, kind, status, accept, send, get, canGet, why = () => ''
       }
       list.set((st?.files || []).map((f) => ({ key: f.name, name: f.name, href: f.download_url, value: f.size ? fmtBytes(f.size) : '', ok: f.present })));
       files.shown(!!st && (words.length > 0 || !!st.files?.length));
+    },
+  };
+}
+
+// A runtime of 补帧: downloaded from its vendor once its terms are agreed to (pane-lic.js), and removed here.
+function frameRow(id) {
+  let error = null;
+  let asking = false; // 卸载 was clicked
+  let busy = false;
+  let title = '';
+  const off = (b) => b.getAttribute('aria-disabled') === 'true';
+  const down = btn('btn btn-secondary btn-sm', T.comp.down, () => { if (!off(down)) openFrameFetch(id); }, { 'data-page': 'lic' });
+  const out = btn('btn btn-secondary btn-sm', T.play.remove, () => { if (off(out)) return; asking = true; error = null; update(); });
+  const name = h('span');
+  const from = h('small');
+  const version = h('span', { class: 'line-value' });
+  const tick = h('span', { class: 'fact-end' }, icon('check'));
+  const line = h('div', { class: 'line' }, h('span', { class: 'line-name' }, name, h('small', { text: T.comp.frames[id] }), from), version, tick, down, out);
+  const leave = () => { asking = false; update(); };
+  const ask = question(() => { if (!busy) leave(); }, async () => {
+    if (busy) return;
+    busy = true;
+    update();
+    try {
+      await removeFrames(id);
+      toast({ icon: 'trash', title: T.comp.framesGone(title) });
+    } catch (e) { error = e; }
+    busy = asking = false;
+    update();
+  });
+  const task = taskRow();
+  const bad = notice();
+  const el = h('div', { class: 'file-row' }, line, ask.el, task.el, bad.el);
+  return {
+    el,
+    focus() {
+      el.scrollIntoView({ block: 'nearest' });
+      if (!down.hidden) down.focus({ preventScroll: true });
+    },
+    escape() {
+      if (!asking) return false;
+      if (!busy) leave();
+      return true;
+    },
+    set(rt) {
+      showIn(el, !!rt);
+      if (!rt) return;
+      title = rt.name;
+      const job = activeJob('framegen-fetch');
+      const last = job ? null : latestJob('framegen-fetch');
+      const taken = job || sending() || ['components', 'playstore-import', 'ksu-import'].some(activeJob) ? 'true' : null;
+      setText(name, rt.name);
+      setText(from, T.comp.framesFrom(fmtBytes(rt.download_bytes)));
+      from.hidden = rt.ready;
+      setText(version, rt.version);
+      version.hidden = tick.hidden = !rt.ready;
+      showIn(down, !rt.ready);
+      showIn(out, rt.ready);
+      attr(down, 'aria-disabled', taken);
+      attr(out, 'aria-disabled', taken || busy ? 'true' : null);
+      ask.set(asking && rt.ready ? { text: T.comp.framesDrop(rt.name), yes: T.play.remove, bad: true, disabled: busy } : null);
+      task.set(job?.target === id ? rootTask(job) : null);
+      const failed = !rt.ready && last?.target === id && last.state === 'failed';
+      bad.set(error ? { tone: 'err', title: T.strip.bad, text: [error.message, error.advice].filter(Boolean).join('\n'), close: () => { error = null; update(); } }
+        : failed ? { tone: 'err', title: T.strip.getBad, text: whyTask(last).text } : null);
     },
   };
 }

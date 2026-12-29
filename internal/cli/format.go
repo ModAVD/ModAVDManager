@@ -937,6 +937,13 @@ func formatComponents(w io.Writer, data any) {
 			fmt.Fprintln(w, playStoreStateLine(r.PlayStore))
 			fmt.Fprintln(w, kernelSUStateLine(r.KernelSU))
 		}
+		formatFrameGen(w, r.FrameGen)
+	case *components.FrameGenResult:
+		if r.Skipped {
+			fmt.Fprintf(w, "%s %s 已齐全，无需下载\n", r.Runtime.Name, r.Runtime.Version)
+		} else {
+			fmt.Fprintf(w, "已下载并校验 %s %s\n", r.Runtime.Name, r.Runtime.Version)
+		}
 	case *components.PlayStoreImportResult:
 		formatImportPlayStore(w, r)
 	case *components.KernelSUImportResult:

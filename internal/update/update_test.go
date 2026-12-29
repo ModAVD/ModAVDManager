@@ -191,12 +191,13 @@ func read(t *testing.T, r *root.Root, rel string) string {
 }
 
 func TestParseVersionAndPaths(t *testing.T) {
-	for in, want := range map[string]string{"v0.36.0": "v0.36.0", "0.33.1": "v0.33.1", "v37.2.10-mas32": "v0.32.0", " v1.2.3 ": "v1.2.3"} {
+	for in, want := range map[string]string{"v0.36.0": "v0.36.0", "0.33.1": "v0.33.1", "v37.2.10-mas32": "v0.32.0", " v1.2.3 ": "v1.2.3",
+		"v0.34.0-beta.1": "v0.34.0-beta.1", "0.62.0-beta.12": "v0.62.0-beta.12"} {
 		if v, ok := ParseVersion(in); !ok || v.String() != want {
 			t.Errorf("ParseVersion(%q) = %v %v", in, v, ok)
 		}
 	}
-	for _, bad := range []string{"", "v0.34.0-beta.1", "33", "v1.2"} {
+	for _, bad := range []string{"", "v0.34.0-beta", "v0.34.0-beta.0", "v0.34.0-beta.01", "v0.34.0-rc.1", "v37.2.10-mas32-beta.1", "33", "v1.2"} {
 		if _, ok := ParseVersion(bad); ok {
 			t.Errorf("ParseVersion(%q) accepted", bad)
 		}

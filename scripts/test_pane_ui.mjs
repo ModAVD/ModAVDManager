@@ -204,7 +204,7 @@ subscribe(() => { renderGrid(); updatePane(); });
 // ---- instances
 const NEXT = { known: true, clone: true, boot: true, resume: true, bridge: true, play_store: false, kernelsu: false, app_proxy: true, proxy_next_boot: true, app_keepalive: true,
   smart_memory_optimization: true, diagnostics: true, gles32: false, disk: { info: true, compact: true, grow: true }, keymap: true, keymap_manage: true,
-  min_cpu: 1, max_cpu: 6, default_cpu: 6, min_memory_mb: 1024, max_memory_mb: 6144, default_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144],
+  min_cpu: 1, max_cpu: 6, default_cpu: 6, min_memory_mb: 1024, max_memory_mb: 8192, default_memory_mb: 6144, memory_choices: [1024, 1536, 2048, 3072, 4096, 6144, 8192],
   min_fps: 15, max_fps: 500, default_fps: 60, fps_choices: [15, 30, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 280, 300, 360, 480, 500] };
 const UNKNOWN = { known: false, disk: {} };
 const inst = (index, { config, ...more } = {}) => ({ index, name: 'mas_' + index, title: '实例 ' + index, status: 'offline', running: false, initialized: true, busy: '', bridge: 'installed', boss_key: 'Ctrl+Alt+Shift+' + index,
@@ -455,8 +455,8 @@ const marked = (el) => el.querySelectorAll('option').filter((x) => x.children[1]
 test('what can be chosen comes from the back end; the usual one is marked', async () => {
   await show(next(0), inst(1));
   openPane({ id: 0 });
-  assert.deepEqual(values(control('内存')), ['1024', '1536', '2048', '2560', '3072', '3584', '4096', '4608', '5120', '5632', '6144']);
-  assert.deepEqual(control('内存').querySelectorAll('optgroup').map((x) => [x.getAttribute('label'), x.children.length]), [['4 GB 以下，可能影响游戏运行', 6], ['4 GB 及以上', 5]]);
+  assert.deepEqual(values(control('内存')), ['1024', '1536', '2048', '2560', '3072', '3584', '4096', '4608', '5120', '5632', '6144', '6656', '7168', '7680', '8192']);
+  assert.deepEqual(control('内存').querySelectorAll('optgroup').map((x) => [x.getAttribute('label'), x.children.length]), [['4 GB 以下，可能影响游戏运行', 6], ['4 GB 及以上', 9]]);
   assert.equal(control('内存').querySelectorAll('option')[2].textContent, '1.5 GB');
   assert.deepEqual(values(control('处理器')), ['1', '2', '3', '4', '5', '6']);
   assert.deepEqual(values(control('帧率')), NEXT.fps_choices.map(String));
@@ -617,6 +617,80 @@ test('what is saved', async () => {
   }
 });
 
+// 补帧 and 超分辨率: only where the window program has them, and what is missing for them is said
+const FRAMES = (ready = {}, supported = true) => ({ kernelsu: { install_supported: true, ready: true }, frame_generation: { supported,
+  runtimes: [['fsr', 'AMD FSR'], ['xess', 'Intel XeSS'], ['dlss', 'NVIDIA DLSS']].map(([id, name]) => ({ id, name, version: '1', ready: !!ready[id], download_bytes: 2 ** 20, license_url: 'https://example.com/' })) } });
+const FRAMED = (more) => next(0, { config: { frame_generation: 'off', frame_multiplier: 2, super_resolution: 'off', ...more } });
+const has = (name) => all('.line-name').some((x) => x.children[0].textContent === name && !x.closest('[hidden]'));
+const capabilities = () => server.sent.filter((x) => JSON.stringify(x).includes('framegen-capabilities')).length;
+
+test('补帧 is not there for a window program or an instance without it', async () => {
+  S.components = FRAMES({}, false);
+  await show(FRAMED());
+  openPane({ id: 0 });
+  assert.equal(has('补帧（测试）'), false);
+  closePane();
+  S.components = FRAMES();
+  await show(next(0));
+  openPane({ id: 0 });
+  assert.equal(has('补帧（测试）'), false);
+});
+
+test('补帧 says what has to be downloaded, and is saved', async () => {
+  S.components = FRAMES({ fsr: true });
+  await show(FRAMED());
+  openPane({ id: 0 });
+  assert.equal(has('补帧倍率'), false);
+  await pick('补帧（测试）', 'dlss');
+  assert.ok(all('.notice').some((x) => x.textContent.includes('需要先下载 NVIDIA DLSS 组件')));
+  assert.ok(all('.tip').some((x) => x.textContent === T.set.framesDlss));
+  await pick('补帧（测试）', 'fsr');
+  assert.ok(!all('.notice').some((x) => x.textContent.includes('需要先下载')));
+  await pick('超分辨率（测试）', '1440p');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { frame_generation: 'fsr', super_resolution: '1440p' }]]);
+  assert.equal(capabilities(), 0, 'nobody waits for the graphics cards for FSR');
+});
+
+test('more than 2 times is offered only where the graphics card can', async () => {
+  S.components = FRAMES({ xess: true, dlss: true });
+  server.answer['GET /api/components/framegen-capabilities'] = { capabilities: { xess: { available: true, max_multiplier: 4 }, dlss: { available: false, max_multiplier: 0 } } };
+  await show(FRAMED());
+  openPane({ id: 0 });
+  await pick('补帧（测试）', 'xess');
+  await settle();
+  assert.equal(has('补帧倍率'), true);
+  await pick('补帧倍率', 3);
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { frame_generation: 'xess', frame_multiplier: 3 }]]);
+  await pick('补帧（测试）', 'dlss');
+  assert.equal(has('补帧倍率'), false);
+  assert.ok(all('.notice').some((x) => x.textContent.includes('此电脑的显卡不支持 NVIDIA DLSS')));
+  assert.equal(capabilities(), 1, 'asked once');
+});
+
+test('graphics cards that could not be read are asked about again when the page is opened again, not before', async () => {
+  S.components = FRAMES({ xess: true });
+  S.components.frame_generation.runtimes[1].version = 'retry'; // not what an earlier test has the answer for
+  await show(FRAMED({ frame_generation: 'xess' }));
+  server.refuse['GET /api/components/framegen-capabilities'] = '无法检测显卡是否支持补帧';
+  openPane({ id: 0 });
+  await settle();
+  await pick('超分辨率（测试）', '1440p');
+  await settle();
+  assert.deepEqual([capabilities(), has('补帧倍率')], [1, false]);
+  closePane();
+  server.refuse = {};
+  server.answer['GET /api/components/framegen-capabilities'] = { capabilities: { xess: { available: true, max_multiplier: 3 } } };
+  openPane({ id: 0 });
+  await settle();
+  assert.deepEqual([capabilities(), has('补帧倍率')], [2, true]);
+  closePane();
+  openPane({ id: 0 });
+  await settle();
+  assert.equal(capabilities(), 2, 'known now');
+});
+
 test('another resolution brings its density, and takes it back', async () => {
   await show(next(0, { config: { dpi_setting: 320 } }));
   openPane({ id: 0 });
@@ -700,7 +774,7 @@ test('news about the instances does not touch what the user is at', async () => 
   assert.deepEqual([document.activeElement === select, host.querySelector('.pane-body').scrollTop], [true, 300]);
   opened = select; // an open list waits with its new steps
   await change(0, { engine_caps: { ...NEXT, max_memory_mb: 4096 } });
-  assert.equal(values(select).length, 11);
+  assert.equal(values(select).length, 15);
   opened = null;
   await change(0, {});
   assert.equal(values(select).length, 8, 'and what it has now');
@@ -1315,4 +1389,93 @@ test('one core is not several', async () => {
 test('one file on its way is not several', () => {
   const messages = JSON.parse(readFileSync(new URL('../internal/i18n/locales/en/web.json', import.meta.url), 'utf8'));
   assert.doesNotMatch(messages['正在传输 {n} 个文件（{size}）'].replace('{n}', '1'), /\b1 \w+s\b/);
+});
+
+// ---- host GPU selection (Windows capability from /api/info)
+const GPU1 = 'vk:10de:28e0:' + 'a'.repeat(32);
+const GPU2 = 'vk:8086:a788:' + 'b'.repeat(32);
+const hostGpus = { supported: true, devices: [{ key: GPU1, name: 'NVIDIA RTX' }, { key: GPU2, name: 'Intel Graphics' }] };
+
+test('host GPU: only a capable backend offers it, directly under frame rate', async () => {
+  await show(next(0));
+  openPane({ id: 0 });
+  await settle();
+  assert.equal(line('显卡'), undefined);
+  assert.equal(server.sent.some(([, path]) => path === '/api/host-gpus'), false, 'no probe without the capability');
+  S.info = { host_gpu_supported: false };
+  await change(0, {});
+  assert.equal(line('显卡'), undefined);
+
+  S.info = { host_gpu_supported: true };
+  server.answer['GET /api/host-gpus'] = hostGpus;
+  await show(next(0));
+  closePane();
+  openPane({ id: 0 });
+  await settle();
+  assert.equal(server.sent.filter(([, path]) => path === '/api/host-gpus').length, 1);
+  const shown = names();
+  assert.equal(shown.indexOf('显卡'), shown.indexOf('帧率') + 1, 'the GPU row sits immediately below frame rate');
+  assert.deepEqual(values(control('显卡')), ['auto', GPU1, GPU2]);
+  assert.equal(control('显卡').value, 'auto', 'missing host_gpu reads as auto');
+  assert.equal('host_gpu' in S.list.instances[0].config, false);
+});
+
+test('host GPU: a string draft is sent as one field and waits for the next boot while running', async () => {
+  S.info = { host_gpu_supported: true };
+  server.answer['GET /api/host-gpus'] = hostGpus;
+  await show(next(0, { ...ON, config: { host_gpu: 'auto' } }));
+  openPane({ id: 0 });
+  await settle();
+  await pick('显卡', GPU1);
+  assert.equal(edits.changed(S.list.instances[0]).includes('host_gpu'), true);
+  assert.strictEqual(edits.valueOf(S.list.instances[0], 'host_gpu'), GPU1);
+  assert.equal(later('显卡'), T.save.tagNext);
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { host_gpu: GPU1 }]]);
+  assert.strictEqual(edits.saved(S.list.instances[0], 'host_gpu'), GPU1);
+  assert.equal(later('显卡'), '');
+});
+
+test('host GPU: a saved key missing from the list stays visible and can be reset to auto', async () => {
+  const gone = 'vk:1002:1234:' + 'c'.repeat(32);
+  S.info = { host_gpu_supported: true };
+  server.answer['GET /api/host-gpus'] = hostGpus;
+  await show(next(0, { config: { host_gpu: gone } }));
+  openPane({ id: 0 });
+  await settle();
+  assert.strictEqual(edits.saved(S.list.instances[0], 'host_gpu'), gone);
+  assert.equal(control('显卡').value, gone);
+  assert.deepEqual(values(control('显卡')), ['auto', GPU1, GPU2, gone]);
+  assert.equal(control('显卡').querySelectorAll('option').find((x) => x.value === gone).textContent, T.set.gpuMissingItem);
+  assert.ok(all('.tip').some((x) => x.textContent === T.set.gpuMissing));
+  await pick('显卡', 'auto');
+  assert.equal(control('显卡').value, 'auto');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { host_gpu: 'auto' }]]);
+});
+
+test('host GPU: an empty list is not a failed probe, and a failed probe says why', async () => {
+  S.info = { host_gpu_supported: true };
+  server.answer['GET /api/host-gpus'] = { supported: true, devices: [] };
+  await show(next(0));
+  openPane({ id: 0 });
+  await settle();
+  assert.deepEqual(values(control('显卡')), ['auto']);
+  assert.ok(all('.tip').some((x) => x.textContent === T.set.gpuNone));
+  await change(0, { config: { host_gpu: GPU1 } });
+  assert.equal(control('显卡').value, GPU1, 'the saved key is not cleared when enumeration is empty');
+  assert.equal(control('显卡').querySelectorAll('option').find((x) => x.value === GPU1).textContent, T.set.gpuMissingItem);
+
+  server.answer['GET /api/host-gpus'] = { supported: true, devices: [], error: '无法枚举显卡：Vulkan 探测失败' };
+  closePane();
+  openPane({ id: 0 });
+  await settle();
+  assert.equal(control('显卡').value, GPU1, 'the saved key is kept when the probe fails');
+  assert.deepEqual(values(control('显卡')), ['auto', GPU1]);
+  assert.equal(control('显卡').querySelectorAll('option').find((x) => x.value === GPU1).textContent, T.set.gpuMissingItem);
+  assert.ok(all('.tip').some((x) => x.textContent === T.set.gpuReadFailedDetail('无法枚举显卡：Vulkan 探测失败')));
+  assert.equal(all('.tip').some((x) => x.textContent === T.set.gpuNone), false, 'a failed probe is not reported as no cards');
+  await pick('显卡', 'auto');
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { host_gpu: 'auto' }]]);
 });

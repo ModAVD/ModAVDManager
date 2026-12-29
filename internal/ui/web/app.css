@@ -844,6 +844,9 @@ html.kbd .radios button:focus-visible { outline-offset: -1px; }
   .choice selectedcontent { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .choice selectedcontent small { display: none; }
   .choice::picker(select) {
+    /* A long name (a graphics card's) widens the list to the left, not out of the pane. */
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: block-start span-inline-start, block-end span-inline-end, block-start span-inline-end;
     min-width: anchor-size(width); max-height: 324px; margin-block: 6px; padding: 5px; border: 0; border-radius: 14px; background: var(--panel); color: var(--ink);
     box-shadow: var(--shadow-3), 0 0 0 1px var(--line); font: 13px/1.4 var(--font); scrollbar-width: thin;
     opacity: 0; transform: translateY(-5px); transition: opacity .14s, transform .18s var(--ease), overlay .18s allow-discrete, display .18s allow-discrete;
@@ -1313,7 +1316,7 @@ html.kbd .is-pick:focus-visible { outline-offset: 2px; border-radius: 6px; }
 .is-unfold[aria-expanded="true"] .ic { transform: none; }
 .branch > .is-pick { width: calc(100% - 26px); margin-left: 26px; }
 .import-foot > .notice { margin: 12px 14px 0; }
-.import-port { display: flex; gap: 8px; }
+.import-port { display: flex; gap: 8px; margin-top: 8px; }
 .import-port .input { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
 
 .hint { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 10px 10px 13px; border-radius: 12px; background: var(--warn-tint); color: var(--warn); font-size: 12.5px; }

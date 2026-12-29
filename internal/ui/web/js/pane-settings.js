@@ -16,12 +16,15 @@ import { SIZES } from './grid.js';
 import { resizeCard } from './arrange.js';
 import { quickRows, moreRows, systemRows, powerRow, removal } from './inst-rows.js';
 import { change, valueOf, changed, patch } from './edits.js';
-import { section, line, toggle, radios, choice, tip, entries, question, saveBar } from './pane-parts.js';
+import { section, line, toggle, radios, choice, tip, notice, entries, question, saveBar } from './pane-parts.js';
+import { loadDiagnostics, frameRuntimes } from './diagnostics.js';
+import { openComponents } from './panels.js';
 import { readModels, modelName } from './pane-model.js';
 import { toast, toastError, onDialogClose } from './ui.js';
 
 let bossKeys = null; // whether this manager has them: asked once, and only when an instance has none set
 let modelsRead = false; // the names of the devices are asked for once
+const cards = { of: '', can: null }; // what the graphics cards can do with the runtimes of 补帧, asked once for the ones that are here
 
 export const settings = {
   title: T.page.set,
@@ -30,6 +33,16 @@ export const settings = {
     const read = {};
     let asking = ''; // the question on the page: diag | force | del
     let logs = null; // what turning 诊断模式 off is going to delete
+    // host_gpu is a string key, not a numeric setting. Read the cached host list only when the panel opens.
+    let gpuList = null, gpuRead = false, gpuFailed = false, gpuBackend = true, gpuError = '';
+    const gpuCapable = () => S.info?.host_gpu_supported === true && gpuBackend;
+    const gpuDevices = () => (Array.isArray(gpuList) ? gpuList : []).filter((d) => d && typeof d.key === 'string' && d.key);
+    const gpuGroups = (value) => {
+      const devices = gpuDevices();
+      const options = [['auto', T.set.auto], ...devices.map((d) => [d.key, d.name || d.key])];
+      if (value && value !== 'auto' && !devices.some((d) => d.key === value)) options.push([value, gpuRead ? T.set.gpuMissingItem : T.set.gpuLoadingItem]);
+      return [{ options }];
+    };
     let working = ''; // diag | del: on its way
     const now = () => update();
 
@@ -52,8 +65,15 @@ export const settings = {
     const few = (key, text, options, of) => { const part = radios(text, options, edit(key, of)); return setting(key, text, part, (_, value) => part.set(String(value))); };
     const flag = (key, text, more) => { const part = toggle(text, edit(key)); return setting(key, text, part, (_, value) => part.set(value), { even: false, ...more }); };
 
+    const gpuTip = tip();
+    const gpu = choice(T.set.gpu, edit('host_gpu')); // stable string key, not the numeric list helper
+    const gpuRow = setting('host_gpu', T.set.gpu, gpu, (inst, value) => {
+      gpu.set(gpuGroups(value), value);
+      const missing = value !== 'auto' && !gpuDevices().some((d) => d.key === value);
+      gpuTip.set(!gpuRead ? T.set.gpuLoading : gpuFailed ? T.set.gpuReadFailed : gpuError ? T.set.gpuReadFailedDetail(gpuError) : !gpuDevices().length ? T.set.gpuNone : missing ? T.set.gpuMissing : '');
+    });
     const fpsBad = tip('is-bad');
-    const perf = section(T.set.perf, list('memory_mb', T.set.mem), list('cpu', T.set.cpu), list('fps', T.set.fps), fpsBad.el);
+    const perf = section(T.set.perf, list('memory_mb', T.set.mem), list('cpu', T.set.cpu), list('fps', T.set.fps), gpuRow, fpsBad.el, gpuTip.el);
 
     const resTip = tip();
     const dpi = choice(T.set.dpi, edit('dpi', Number));
@@ -74,6 +94,36 @@ export const settings = {
     const run = section(T.set.run, flag('app_keepalive', T.set.keep, { note: T.set.keepNote }), flag('smart_memory_optimization', T.set.smart, { note: T.set.smartNote, later: '' }), // it is there within seconds
       flag('show_window_fps', T.set.showfps, { later: T.save.tagWin }), diagRow.el, diagAsk.el);
 
+    // ---- 补帧 and 超分辨率: what the window does to the picture
+    const frames = choice(T.set.frames, edit('frame_generation'));
+    const times = choice(T.set.times, edit('frame_multiplier', Number));
+    const larger = choice(T.set.larger, edit('super_resolution'));
+    const later = T.save.tagWin;
+    const framesTip = tip();
+    const framesBad = notice();
+    const picture = section(T.set.picture,
+      setting('frame_generation', T.set.frames, frames, (_, value) => frames.set([{ options: [['off', T.set.sndOff], ...frameRuntimes().map((x) => [x.id, x.name])] }], value), { later }),
+      setting('frame_multiplier', T.set.times, times, (inst, value) => {
+        const most = mostTimes(inst);
+        times.set([{ options: Array.from({ length: most - 1 }, (_, k) => [k + 2, T.set.timesOf(k + 2)]) }], Math.min(value, most));
+      }, { later }),
+      framesTip.el, framesBad.el,
+      setting('super_resolution', T.set.larger, larger, (_, value) => larger.set([{ options: [['off', T.set.sndOff], ...['1080p', '1440p', '2160p'].map((x) => [x, x])] }], value), { later }), h('p', { class: 'tip', text: T.set.framesNote }));
+    const mostTimes = (inst) => cards.can?.[valueOf(inst, 'frame_generation')]?.max_multiplier || 2;
+
+    if (!cards.can) cards.of = ''; // the last answer did not come: ask again, once for each time the page is opened
+    // Only when XeSS or DLSS is chosen and here: the answer takes seconds, and nobody else waits for it.
+    async function readCards(inst) {
+      const chosen = valueOf(inst, 'frame_generation');
+      const here = frameRuntimes().filter((x) => x.ready && x.id !== 'fsr').map((x) => x.id + x.version).join(' ');
+      if (!frameRuntimes().some((x) => x.id === chosen && x.ready && x.id !== 'fsr') || cards.of === here) return;
+      cards.of = here;
+      cards.can = null;
+      try {
+        cards.can = (await api.get('/api/components/framegen-capabilities')).capabilities;
+      } catch { cards.can = null; } // not known: 2, as before; the window says more in its log
+      now();
+    }
     // ---- what leads somewhere
     const more = entries('entries', ctx.go);
     const system = entries('entries', ctx.go);
@@ -152,6 +202,19 @@ export const settings = {
         }));
       }
       if (!inst.boss_key && bossKeys == null) jobs.push(api.get('/api/boss-keys', { signal }).then((x) => { bossKeys = !!x?.supported; }));
+      if (S.info?.host_gpu_supported === true) {
+        gpuRead = false;
+        gpuError = '';
+        jobs.push(api.get('/api/host-gpus', { signal }).then((x) => {
+          gpuRead = true;
+          if (x?.supported === true) {
+            gpuList = Array.isArray(x.devices) ? x.devices : [];
+            gpuFailed = false;
+            gpuBackend = true;
+            gpuError = typeof x.error === 'string' ? x.error.trim() : '';
+          } else { gpuBackend = false; gpuFailed = true; gpuError = ''; }
+        }).catch(() => { if (!signal.aborted) { gpuRead = true; gpuFailed = true; gpuError = ''; } }));
+      }
       if (inst.config?.device_profile && !modelName(inst) && !modelsRead) {
         modelsRead = true;
         jobs.push(readModels(i, signal).catch(() => { modelsRead = false; }));
@@ -160,11 +223,12 @@ export const settings = {
       if (!signal.aborted) now();
     }
     void readMore();
+    if (!S.components) loadDiagnostics().catch(() => {}); // for 补帧; without the answer it is not shown
     onDialogClose(() => void readMore(), signal);
 
     return {
       head: name.el,
-      body: [quick.el, sizes, perf, disp, snd, run, moreBox, systemBox, end],
+      body: [quick.el, sizes, perf, disp, snd, run, picture, moreBox, systemBox, end],
       foot: bar.el,
       update(inst) {
         const cfg = inst.config || {};
@@ -180,6 +244,9 @@ export const settings = {
 
         perf.hidden = disp.hidden = snd.hidden = !free;
         for (const key of ['memory_mb', 'cpu', 'fps', 'resolution', 'dpi', 'orientation']) rows[key].show(inst, free, marks);
+        const hostGPU = free && gpuCapable();
+        rows.host_gpu.show(inst, hostGPU, marks);
+        if (!hostGPU) gpuTip.set('');
         fpsBad.set(cfg.fps_invalid && !edited.includes('fps') ? T.set.fpsBad : '');
         resTip.set(edited.includes('resolution') ? T.set.resTip : '');
         sound.set(valueOf(inst, 'sound'));
@@ -190,6 +257,18 @@ export const settings = {
         rows.app_keepalive.show(inst, free && can(inst, 'appKeepalive'), marks);
         rows.smart_memory_optimization.show(inst, free && next && engineCapsOf(inst)?.smart_memory_optimization === true, marks);
         rows.show_window_fps.show(inst, free && next && typeof cfg.show_window_fps === 'boolean', marks);
+        const pictured = free && next && typeof cfg.frame_generation === 'string' && frameRuntimes().length > 0;
+        const chosen = valueOf(inst, 'frame_generation');
+        const runtime = frameRuntimes().find((x) => x.id === chosen);
+        const cannot = !!runtime?.ready && chosen !== 'fsr' && cards.can?.[chosen]?.available === false;
+        rows.frame_generation.show(inst, pictured, marks);
+        rows.frame_multiplier.show(inst, pictured && !!runtime?.ready && mostTimes(inst) > 2, marks);
+        rows.super_resolution.show(inst, pictured, marks);
+        framesTip.set(pictured && chosen === 'dlss' ? T.set.framesDlss : '');
+        framesBad.set(!pictured || !runtime ? null : !runtime.ready ? { tone: 'warn', title: T.set.framesMiss(runtime.name), text: '', acts: [{ text: T.act.getComp, run: () => openComponents(chosen) }] }
+          : cannot ? { tone: 'warn', title: T.set.framesCant(runtime.name), text: '' } : null);
+        picture.hidden = !pictured;
+        if (pictured) void readCards(inst);
         diagRow.el.hidden = !diagnostics;
         diag.set(inst.diagnostics, working === 'diag');
         if (asking === 'diag' && !(diagnostics && inst.diagnostics)) asking = '';

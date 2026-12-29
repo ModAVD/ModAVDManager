@@ -491,8 +491,8 @@ func TestRestoreBootTransport(t *testing.T) {
 	calls := stubQemu(t, q, true)
 	for _, state := range []string{"offline:", "device:"} {
 		f.reset(t, state+serial)
-		if f.c.RestoreBootTransport(t.Context(), serial, q) {
-			t.Fatalf("registered %s", state)
+		if attempted, sent := f.c.RestoreBootTransport(t.Context(), serial, q); attempted || sent {
+			t.Fatalf("attempted registration of %s", state)
 		}
 	}
 	if len(*calls) != 0 {
@@ -500,16 +500,25 @@ func TestRestoreBootTransport(t *testing.T) {
 	}
 	f.reset(t)
 	for _, p := range []win.Process{{PID: 42}, {PID: 43, Created: 100}, {PID: 42, Created: 101}} {
-		if f.c.RestoreBootTransport(t.Context(), serial, p) {
-			t.Fatalf("registered replacement %+v", p)
+		if attempted, sent := f.c.RestoreBootTransport(t.Context(), serial, p); attempted || sent {
+			t.Fatalf("attempted registration of replacement %+v", p)
 		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if f.c.RestoreBootTransport(ctx, serial, q) || f.c.RestoreBootTransport(t.Context(), "emulator-1", q) || len(f.registered()) != 0 {
+	attempted, sent := f.c.RestoreBootTransport(ctx, serial, q)
+	invalidAttempted, invalidSent := f.c.RestoreBootTransport(t.Context(), "emulator-1", q)
+	if attempted || sent || invalidAttempted || invalidSent || len(f.registered()) != 0 {
 		t.Fatal("unauthorized registration")
 	}
-	if !f.c.RestoreBootTransport(t.Context(), serial, q) {
+	lock := serialLock(serial)
+	lock <- struct{}{}
+	attempted, sent = f.c.RestoreBootTransport(t.Context(), serial, q)
+	<-lock
+	if attempted || sent || len(f.registered()) != 0 {
+		t.Fatal("held serial lock was treated as a send attempt")
+	}
+	if attempted, sent := f.c.RestoreBootTransport(t.Context(), serial, q); !attempted || !sent {
 		t.Fatal("missing transport not registered")
 	}
 	if ports := f.registered(); !slices.Equal(ports, []string{"registered:" + strconv.Itoa(plan.Console(0)+1)}) {

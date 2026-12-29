@@ -17,9 +17,10 @@ import (
 )
 
 type SpawnPlan struct {
-	Engine    engine.Kind
-	Args, Env []string
-	LogPath   string
+	Engine      engine.Kind
+	Args, Env   []string
+	LogPath     string
+	PresentPipe *PresentPipePair
 }
 
 type SpawnEffects struct {
@@ -70,8 +71,11 @@ func Spawn(ctx context.Context, runtime *root.Root, i int, plan SpawnPlan, fx Sp
 	}
 	options := host.StartOptions{
 		Dir:        filepath.Dir(exe),
-		Env:        env,
+		Env:        StripPresentPipeEnv(env),
 		OutputPath: plan.LogPath,
+	}
+	if plan.PresentPipe != nil {
+		plan.PresentPipe.Engine(&options)
 	}
 	// Lock acquisition and reading the selected keymap can both take time.
 	if fx.Stopped != nil && fx.Stopped() {

@@ -197,7 +197,7 @@ func opsFor(k engine.Kind) engineOps
 | 窗口 | qemu 自己的窗口 | 引擎永远 `-no-window`；管理器起 `fishtank.exe @<avd 名> -fishtank <控制台端口> -adb-server-port <这个根的 adb server 端口> -verbose`（`fishtank.exe` 在 `<sdk>\emulator\`，和经典引擎共用 Qt 库，§7.7） |
 | 截图 | `SHM_videmulator<console>` 共享内存 | 同一个共享内存（引擎里实现，§7.6） |
 | 发现目录 | 用户 `%LOCALAPPDATA%\Temp\avd\running` | 按根的专用 `LOCALAPPDATA`；`ANDROID_TMP` 指向当前用户拥有的专用目录 |
-| 内存 | 默认 6144；3072/4096/5120/6144/8192 | 默认 6144；3072/4096/6144；低于 4096 时 `-memory N -lowram` |
+| 内存 | 默认 6144；3072/4096/5120/6144/8192 | 默认 6144；1024–8192；预设 1024/1536/2048/3072/4096/6144/8192；低于 4096 时 `-memory N -lowram` |
 | 磁盘工具 | 全部 | 信息、关机整理、手动与自动回收、数据盘及启动预读（§7.10） |
 | 执行桥 / Play 商店 / KernelSU | 支持 | 镜像自带 Play 商店，随包提供 KernelSU。可选模块执行桥与经典执行桥分开授权 |
 | 客体库补丁 | 按 API 34 x86_64 镜像 | 按 API 37 x86_64 镜像，新补丁在 zygote 之前挂（ModAVD/ModAVD#580） |
@@ -281,7 +281,7 @@ func opsFor(k engine.Kind) engineOps
 
 | 位置 | 函数 | 现在 | 改成 | 任务 |
 | --- | --- | --- | --- | --- |
-| `internal/avd/avd.go:28` | `MemoryChoicesMB` | 一套 3072…8192 | 按引擎（新引擎 3072/4096/6144） | B2 |
+| `internal/avd/avd.go:28` | `MemoryChoicesMB` | 一套 3072…8192 | 按引擎（新引擎 1024–8192；预设 1024/1536/2048/3072/4096/6144/8192） | B2 |
 | `internal/avd/avd.go:49` | `DefaultMemoryMB` | 6144 | 按引擎（两套都是 6144） | B2 |
 | `internal/avd/avd.go:77-80` | `TargetAPI` / `SystemImageSysdir` | android-34 | 进 `engine.Spec`；经典常量保留到迁移完 | B2 |
 | `internal/avd/avd.go:88-126` | `ConfigTemplate` | 模板里 `target=android-34` | 经典模板不动；新引擎在模板之后覆盖自己的键 | B2 |
@@ -793,7 +793,7 @@ boot ID，不随调优标记过期；对同一次启动重试仍检查，检查�
 
 ### 7.9 内存选项
 
-**已定：新引擎 `{3072, 4096, 6144}`，默认 6144**（做法 A）。默认值就在选项里，`MemoryFor` 和校验不用特殊处理（做法 B 会）。
+**已定：新引擎内存 `1024–8192 MB`（任意整数），预设 `{1024, 1536, 2048, 3072, 4096, 6144, 8192}`，默认 6144**（做法 A）。默认值就在选项里，`MemoryFor` 和校验不用特殊处理（做法 B 会）。
 
 ### 7.10 磁盘工具的范围
 

@@ -154,7 +154,7 @@ func TestWaitLostRegistration(t *testing.T) {
 						return probes == 5, probes == 5 || tc.answer && probes == 2
 					},
 					Recover: func(context.Context) (bool, error) { return tc.recovered && probes == 2, nil },
-					Restore: func(ctx context.Context, p host.Process) bool {
+					Restore: func(ctx context.Context, p host.Process) (bool, bool) {
 						attempts++
 						if probes != 3 || p.Created != 77 || time.Since(started) != time.Second {
 							t.Error("incorrect recovery timing or identity")
@@ -162,7 +162,7 @@ func TestWaitLostRegistration(t *testing.T) {
 						if until, ok := ctx.Deadline(); !ok || time.Until(until) > time.Second {
 							t.Error("unbounded recovery")
 						}
-						return true
+						return true, true
 					},
 				}
 				req := Request{Emulator: &q, PackagedLauncher: true, Timeout: time.Minute, Poll: time.Second, ReportPoll: time.Second}
@@ -191,7 +191,10 @@ func TestWaitRegistrationRespectsDeadline(t *testing.T) {
 		d := Device{
 			Registration: reg,
 			Probe:        func(context.Context, bool) (bool, bool) { return false, false },
-			Restore:      func(context.Context, host.Process) bool { t.Fatal("not enough time for recovery"); return false },
+			Restore: func(context.Context, host.Process) (bool, bool) {
+				t.Fatal("not enough time for recovery")
+				return false, false
+			},
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
 		defer cancel()
