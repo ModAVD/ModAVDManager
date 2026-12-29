@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -22,150 +23,174 @@ const EnvSocket = "MODAVD_CONTROL_SOCKET"
 // maxSocketPath is what sockaddr_un holds, with the final NUL.
 const maxSocketPath = 108
 
-// SocketPath is the socket of instance i of the root at dir: in the user's own %LOCALAPPDATA%, whose permissions keep
-// other users out wherever the root is. "" without that folder.
-func SocketPath(dir string, i int) string {
-	base := os.Getenv("LOCALAPPDATA")
-	if base == "" {
-		return ""
+// sockets are where the socket of instance i of the root at dir can be, best first: in the root, or, when that path is
+// too long for a socket or its drive has none (exFAT), in the user's %LOCALAPPDATA%.
+func sockets(dir string, i int) []string {
+	paths := []string{filepath.Join(dir, "runtime", "next", "ctl", fmt.Sprintf("%d.sock", i))}
+	if base := os.Getenv("LOCALAPPDATA"); base != "" {
+		sum := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(dir))))
+		paths = append(paths, filepath.Join(base, "ModAVD", "ctl", fmt.Sprintf("%s-%d.sock", hex.EncodeToString(sum[:6]), i)))
 	}
-	sum := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(dir))))
-	return filepath.Join(base, "ModAVD", "control", fmt.Sprintf("%s-%d.sock", hex.EncodeToString(sum[:6]), i))
+	return slices.DeleteFunc(paths, func(p string) bool { return len(p) >= maxSocketPath })
 }
 
-// Prepare makes sure that QEMU can listen on path: a QEMU that cannot does not start. It also removes the socket a
-// killed QEMU left behind, so call it only while the instance is off.
-func Prepare(path string) error {
-	if path == "" {
-		return errors.New("no folder for the socket")
+// Find returns the socket of a running instance, "" when it has none.
+func Find(dir string, i int) string {
+	for _, path := range sockets(dir, i) {
+		if _, err := os.Lstat(path); err == nil {
+			return path
+		}
 	}
-	if len(path) >= maxSocketPath {
-		return fmt.Errorf("socket path too long (%d bytes)", len(path))
+	return ""
+}
+
+// Expect returns where the socket of an instance is, or will most likely be once QEMU has made it.
+func Expect(dir string, i int) string {
+	if path := Find(dir, i); path != "" {
+		return path
 	}
+	if paths := sockets(dir, i); len(paths) > 0 {
+		return paths[0]
+	}
+	return ""
+}
+
+// Clear removes what a killed QEMU left behind, before the next start.
+func Clear(dir string, i int) {
+	for _, path := range sockets(dir, i) {
+		_ = os.Remove(path)
+	}
+}
+
+// Prepare picks the socket for the next start of an instance that is off. It proves that one can be listened on and
+// connected to there: a QEMU that cannot listen does not start, and in a folder that Windows redirects (AppData of a
+// packaged app) nobody could connect.
+func Prepare(dir string, i int) (string, error) {
+	Clear(dir, i)
+	paths := sockets(dir, i)
+	err := errors.New("the path is too long for a socket")
+	for _, path := range paths {
+		if err = try(path); err == nil {
+			return path, nil
+		}
+	}
+	return "", err
+}
+
+func try(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	// Whoever may write to the file may connect.
+	if err := private(filepath.Dir(path)); err != nil {
 		return err
 	}
 	l, err := net.Listen("unix", path)
 	if err != nil {
 		return err
 	}
-	err = l.Close() // removes the file
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err == nil {
+		conn.Close()
+	}
+	l.Close() // removes the file
 	if rerr := os.Remove(path); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
 		return errors.Join(err, rerr)
 	}
 	return err
 }
 
-// Client talks to the guest of one instance. Each request has its own connection: QEMU serves one at a time, and the
-// window and the engine want their turn too.
-type Client struct{ Path string }
-
-// Call sends verb and waits for the answer, all within timeout.
-func (c Client) Call(ctx context.Context, verb string, timeout time.Duration) (Reply, error) {
-	s, r, err := c.open(ctx, verb, timeout)
-	if err != nil {
-		return nil, err
-	}
-	s.Close()
-	return r, nil
-}
-
-// Shutdown asks Android to power off. The session it returns stays connected to hear whether system_server crashed.
-func (c Client) Shutdown(ctx context.Context, timeout time.Duration) (*Session, Reply, error) {
-	s, r, err := c.open(ctx, Shutdown, timeout)
-	if err != nil {
-		return nil, nil, err
-	}
-	s.conn.SetDeadline(time.Time{})
-	s.done = make(chan struct{})
-	go s.listen()
-	return s, r, nil
-}
-
-// Session is the connection of a shutdown under way.
-type Session struct {
+// Conn is a connection to the guest of one instance. QEMU serves one at a time, and the window and the engine want their
+// turn too, so it is for one operation. Its requests go out one after the other.
+type Conn struct {
 	conn    net.Conn
 	r       *bufio.Reader
-	id      string
+	id      string // of the last request
 	crashed atomic.Bool
 	done    chan struct{}
 }
 
-func (s *Session) listen() {
-	defer close(s.done)
-	for {
-		line, err := s.r.ReadString('\n')
-		if err != nil {
-			return
-		}
-		if kind, _, what, ok := parseReply(strings.TrimSpace(line), s.id); ok && kind == "EV" && what == crashed {
-			s.crashed.Store(true)
-		}
+// Dial connects to the socket Find has returned. It says nothing yet about whether the guest answers.
+func Dial(ctx context.Context, path string) (*Conn, error) {
+	if path == "" {
+		return nil, errors.New("no control socket")
 	}
-}
-
-// Crashed: system_server ended before the shutdown was in init's hands. Final once QEMU has exited.
-func (s *Session) Crashed() bool { return s.crashed.Load() }
-
-// Close ends the session. After QEMU has exited it first reads what is left.
-func (s *Session) Close() {
-	if s.done != nil {
-		select {
-		case <-s.done:
-		case <-time.After(200 * time.Millisecond):
-		}
-	}
-	s.conn.Close()
-}
-
-func (c Client) open(ctx context.Context, verb string, timeout time.Duration) (*Session, Reply, error) {
-	if c.Path == "" {
-		return nil, nil, errors.New("no control socket")
-	}
-	if _, err := os.Lstat(c.Path); err != nil {
-		return nil, nil, err // no such instance running, or one without the port
-	}
-	tctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(tctx, "unix", c.Path)
+	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", path)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	deadline, _ := tctx.Deadline()
-	conn.SetDeadline(deadline)
-	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Now()) })
-	defer stop()
+	// The line break ends what a client that went away may have left half written.
+	if _, err := conn.Write([]byte("\n")); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return &Conn{conn: conn, r: bufio.NewReaderSize(conn, 4*maxLine)}, nil
+}
 
+// Call sends verb and waits for the answer, all within timeout. An answer that comes later does no harm.
+func (c *Conn) Call(ctx context.Context, verb string, timeout time.Duration) (Reply, error) {
+	if c.done != nil {
+		return nil, errors.New("the guest is shutting down")
+	}
+	c.conn.SetDeadline(time.Now().Add(timeout))
+	stop := context.AfterFunc(ctx, func() { c.conn.SetDeadline(time.Now()) })
+	defer stop()
 	var raw [idLen / 2]byte
 	rand.Read(raw[:])
-	s := &Session{conn: conn, r: bufio.NewReaderSize(conn, 4*maxLine), id: hex.EncodeToString(raw[:])}
-	// The line break in front ends what a client that went away may have left half written.
-	if _, err := fmt.Fprintf(conn, "\n%s %s\n", verb, s.id); err != nil {
-		conn.Close()
-		return nil, nil, err
+	c.id = hex.EncodeToString(raw[:])
+	if _, err := fmt.Fprintf(c.conn, "%s %s\n", verb, c.id); err != nil {
+		return nil, err
 	}
 	for {
-		line, err := s.r.ReadString('\n')
+		line, err := c.r.ReadString('\n')
 		if err != nil {
-			conn.Close()
 			if ctx.Err() != nil {
 				err = ctx.Err()
 			}
-			return nil, nil, fmt.Errorf("%s: %w", verb, err)
+			return nil, fmt.Errorf("%s: %w", verb, err)
 		}
-		kind, r, reason, ok := parseReply(strings.TrimSpace(line), s.id)
-		if !ok {
-			continue
-		}
-		switch kind {
-		case "OK":
-			return s, r, nil
-		case "ERR":
-			conn.Close()
-			return nil, nil, fmt.Errorf("%s: %s", verb, reason)
+		switch kind, r, reason, ok := parseReply(strings.TrimSpace(line), c.id); {
+		case ok && kind == "OK":
+			return r, nil
+		case ok && kind == "ERR":
+			return nil, fmt.Errorf("%s: %s", verb, reason)
 		}
 	}
 }
+
+// Shutdown asks Android to power off. The connection then only listens for a crash of Android's framework.
+func (c *Conn) Shutdown(ctx context.Context, timeout time.Duration) (Reply, error) {
+	r, err := c.Call(ctx, Shutdown, timeout)
+	if err != nil {
+		return nil, err
+	}
+	c.conn.SetDeadline(time.Time{})
+	c.done = make(chan struct{})
+	go func() {
+		defer close(c.done)
+		for {
+			line, err := c.r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if kind, _, what, ok := parseReply(strings.TrimSpace(line), c.id); ok && kind == "EV" && what == crashed {
+				c.crashed.Store(true)
+			}
+		}
+	}()
+	return r, nil
+}
+
+// Crashed: the framework was gone before the shutdown was in init's hands. Ask after QEMU has exited; it waits for what
+// is still to be read then.
+func (c *Conn) Crashed() bool {
+	if c.done != nil {
+		select {
+		case <-c.done:
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	return c.crashed.Load()
+}
+
+func (c *Conn) Close() { c.conn.Close() }

@@ -207,6 +207,8 @@ const (
 	syncLimit = 2 * time.Second
 	// frameworkWait is how long the framework may take to begin a shutdown before init is told to do it.
 	frameworkWait = 5 * time.Second
+	// afterCommand is how long it may take after svc has returned.
+	afterCommand = 1500 * time.Millisecond
 	// handoverWait is how long a shutdown whose system_server crashed may take to reach init by itself: the next
 	// system_server usually goes on with it (ModAVD/ModAVD#990).
 	handoverWait = 6 * time.Second
@@ -223,8 +225,8 @@ func (s *server) shutdown(id string) {
 	case <-synced:
 	case <-time.After(syncLimit):
 	}
-	pid := systemServer()
-	if pid != 0 && getprop("sys.boot_completed") == "1" && askFramework() {
+	pid, booted := systemServer(), getprop("sys.boot_completed") == "1"
+	if pid != 0 && booted && askFramework() {
 		s.shuttingDown.Store(true)
 		s.send("OK " + id + " via=android")
 		go s.watch(id, pid)
@@ -236,6 +238,9 @@ func (s *server) shutdown(id string) {
 	}
 	s.shuttingDown.Store(true)
 	s.send("OK " + id + " via=init")
+	if booted {
+		s.send("EV " + id + " " + crashed) // the framework was gone, or did not react
+	}
 }
 
 // askFramework runs the shutdown of Android's power menu and returns whether it began.
@@ -251,16 +256,28 @@ func askFramework() bool {
 		defer close(ended)
 		_, _ = runContext(ctx, env, "/system/bin/svc", "power", "shutdown")
 	}()
-	for {
-		if getprop("sys.shutdown.requested") != "" || getprop("sys.powerctl") != "" {
-			return true
+	return begins(ended, func() bool { return getprop("sys.shutdown.requested") != "" || getprop("sys.powerctl") != "" },
+		frameworkWait, afterCommand)
+}
+
+// begins waits until begun, at most limit, and at most grace after the command has ended: svc returns once it has passed
+// the request on, which can be before the framework shows that it took it.
+func begins(ended <-chan struct{}, begun func() bool, limit, grace time.Duration) bool {
+	deadline := time.Now().Add(limit)
+	for !begun() {
+		if time.Now().After(deadline) {
+			return false
 		}
 		select {
 		case <-ended:
-			return getprop("sys.shutdown.requested") != ""
+			ended = nil
+			if d := time.Now().Add(grace); d.Before(deadline) {
+				deadline = d
+			}
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+	return true
 }
 
 func initPowerOff() error {
@@ -276,10 +293,15 @@ func (s *server) watch(id string, pid int) {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
-		if getprop("sys.powerctl") != "" {
-			return // init ended it
-		}
 		break
+	}
+	// Init ends it as well once it has the shutdown, and by then getprop may not run any more: only a system that still
+	// answers, twice, and has no shutdown for init has lost its framework.
+	for range 2 {
+		if v, err := property("sys.powerctl"); err != nil || v != "" {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 	s.send("EV " + id + " " + crashed)
 	for end := time.Now().Add(handoverWait); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
@@ -335,8 +357,13 @@ func androidEnv() []string {
 }
 
 func getprop(name string) string {
-	out, _ := run(2*time.Second, nil, "/system/bin/getprop", name)
-	return strings.TrimSpace(out)
+	v, _ := property(name)
+	return v
+}
+
+func property(name string) (string, error) {
+	out, err := run(2*time.Second, nil, "/system/bin/getprop", name)
+	return strings.TrimSpace(out), err
 }
 
 func orZero(s string) string {

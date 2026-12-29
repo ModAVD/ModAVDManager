@@ -95,6 +95,10 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 			return nil, errs.Wrap(errs.Internal, err, "无法创建模拟器运行所需的文件夹").WithOutput(err.Error())
 		}
 	}
+	// A start knows which socket it picked (extra). The window program can be there before QEMU has made the socket.
+	if !slices.ContainsFunc(extra, func(kv string) bool { return strings.HasPrefix(kv, guestctl.EnvSocket+"=") }) {
+		env = append(env, guestctl.EnvSocket+"="+guestctl.Expect(r.Dir, i))
+	}
 	// Its window speaks the manager's language, not Windows'.
 	env = append(env, i18n.EnvVar+"="+i18n.Current())
 	// Enable local minidumps only. The packaged launcher enforces Consent::NEVER.
@@ -107,8 +111,7 @@ func Environment(r *root.Root, base []string, k engine.Kind, i int, shaderCache 
 	// the comment is only a label, adb authorizes by the key.
 	return append(env, "LOCALAPPDATA="+local, "ANDROID_TMP="+tmp, "ANDROID_EMU_ENABLE_CRASH_REPORTING=1",
 		"ANDROID_EMU_CRASH_REPORTING_DATABASE=", "AEMU_UPLOAD_CONSENT=never",
-		"LOGNAME="+nextKeyLabel, "HOSTNAME="+nextKeyLabel,
-		guestctl.EnvSocket+"="+guestctl.SocketPath(r.Dir, i)), nil
+		"LOGNAME="+nextKeyLabel, "HOSTNAME="+nextKeyLabel), nil
 }
 
 // nextKeyLabel is the ASCII user and host name the new engine puts after the adb public key (see emulatorEnv).

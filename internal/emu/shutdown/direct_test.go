@@ -19,7 +19,7 @@ type directFixture struct {
 
 func (f *directFixture) run(t *testing.T, force bool) (method string, synced, crashed bool, err error) {
 	t.Helper()
-	alive := true
+	alive, closed := true, false
 	note := func(s string) { f.calls = append(f.calls, s) }
 	adb := func(name string) (bool, string) {
 		note("adb-" + name)
@@ -63,10 +63,14 @@ func (f *directFixture) run(t *testing.T, force bool) (method string, synced, cr
 				},
 				WaitExit: func(time.Duration) {},
 				Crashed:  func() bool { return f.crash },
+				Close:    func() { closed = true },
 			}
 		},
 	}
 	method, synced, err = DefaultPolicy().Run(context.Background(), logx.New(func(logx.Level, string) {}), 0, force, time.Now(), ops)
+	if !closed {
+		t.Error("the connection was left open")
+	}
 	return
 }
 

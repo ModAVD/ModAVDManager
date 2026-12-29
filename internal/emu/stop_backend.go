@@ -139,14 +139,18 @@ func (m *Manager) stopOpsFor(ctx context.Context, i int, p host.Process) shutdow
 const directProbe = 1500 * time.Millisecond
 
 // directStop is the way to instance i's guest without adb, nil when nothing answers there: an instance started by an
-// older version, one without KernelSU, or a guest that is not up yet.
+// older version, one without KernelSU, or a guest that is not up yet. The connection ends with ctx or qemu.
 func (m *Manager) directStop(ctx context.Context, i int, waitExit func(time.Duration) bool) *shutdown.Direct {
-	c := guestctl.Client{Path: guestctl.SocketPath(m.Root.Dir, i)}
-	if _, err := c.Call(ctx, guestctl.Status, directProbe); err != nil {
+	c, err := guestctl.Dial(ctx, guestctl.Find(m.Root.Dir, i))
+	if err == nil {
+		if _, err = c.Call(ctx, guestctl.Status, directProbe); err != nil {
+			c.Close()
+		}
+	}
+	if err != nil {
 		m.Log.Debugf("实例 %d 没有不经 adb 的关机通道: %v", i, err)
 		return nil
 	}
-	var session *guestctl.Session
 	return &shutdown.Direct{
 		Home: func(timeout time.Duration) (bool, string) {
 			r, err := c.Call(ctx, guestctl.Home, timeout)
@@ -162,19 +166,16 @@ func (m *Manager) directStop(ctx context.Context, i int, waitExit func(time.Dura
 			return true, ""
 		},
 		Shutdown: func(timeout time.Duration) string {
-			s, r, err := c.Shutdown(ctx, timeout)
+			r, err := c.Shutdown(ctx, timeout)
 			if err != nil {
 				return err.Error()
 			}
-			session = s
 			m.Log.Debugf("实例 %d 的安卓开始关机（%s）", i, r["via"])
 			return ""
 		},
 		WaitExit: func(d time.Duration) { waitExit(d) },
-		Crashed: func() bool {
-			session.Close()
-			return session.Crashed()
-		},
+		Crashed:  c.Crashed,
+		Close:    c.Close,
 	}
 }
 

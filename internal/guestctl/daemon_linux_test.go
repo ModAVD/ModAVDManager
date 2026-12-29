@@ -62,3 +62,22 @@ func TestOpenPortByName(t *testing.T) {
 		t.Errorf("mode %v", fi.Mode())
 	}
 }
+
+func TestBeginsAfterTheCommandReturned(t *testing.T) {
+	ended := make(chan struct{})
+	close(ended)
+	started := time.Now()
+	shown := func() bool { return time.Since(started) > 150*time.Millisecond }
+	if !begins(ended, shown, 10*time.Second, 5*time.Second) {
+		t.Error("a shutdown that showed after svc had returned was missed")
+	}
+	never := func() bool { return false }
+	started = time.Now()
+	if begins(ended, never, 10*time.Second, 100*time.Millisecond) || time.Since(started) > 5*time.Second {
+		t.Errorf("no shutdown: gave up after %v", time.Since(started))
+	}
+	started = time.Now()
+	if begins(make(chan struct{}), never, 100*time.Millisecond, 10*time.Second) || time.Since(started) > 5*time.Second {
+		t.Errorf("svc hangs: gave up after %v", time.Since(started))
+	}
+}

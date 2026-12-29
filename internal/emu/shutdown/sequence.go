@@ -81,6 +81,7 @@ type Direct struct {
 	WaitExit func(d time.Duration)
 	// Crashed: system_server ended before it had handed the shutdown over to init. Asked once, after the exit.
 	Crashed func() bool
+	Close   func()
 }
 
 // useDirect puts the direct way in front of adb, which stays behind it. problem is why adb is of no use, or "".
@@ -282,6 +283,7 @@ func (p Policy) Run(ctx context.Context, log *logx.Logger, i int, force bool, st
 
 	if ops.Direct != nil {
 		if d := ops.Direct(); d != nil {
+			defer d.Close()
 			ops.useDirect(log, i, problem, d)
 			if problem != "" {
 				log.Infof("ModAVD 实例 %d 私有 adb 用不了（%s），不经 adb 关机", i, problem)

@@ -259,14 +259,16 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	}
 	o.NextMinitouch = m.nextMinitouchEnabled(modules, settings, ramdisk)
 	o.NextWiFi = m.nextWiFiEnabled(modules, settings, ramdisk)
-	var dir string
+	var dir, socket string
 	if modules && ramdisk != "" && spec.Process == engine.WindowsNextProcess && settings.NextControl == "on" {
-		socket := guestctl.SocketPath(m.Root.Dir, i)
-		if err := guestctl.Prepare(socket); err != nil {
+		var err error
+		if socket, err = guestctl.Prepare(m.Root.Dir, i); err != nil {
 			m.Log.Infof("实例 %d 这次开机没有不经 adb 的关机通道: %v", i, err)
 		} else {
 			dir, o.NextControl = filepath.Split(socket)
 		}
+	} else {
+		guestctl.Clear(m.Root.Dir, i)
 	}
 	args, err := launchArgsFor(k, inst, port, memoryMB, o, m.qemuPassthroughArgs(k, inst, settings)...)
 	if err != nil {
@@ -295,6 +297,9 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 
 	env := presentation.LogAndEnvironment(inst, k, memoryMB, settings, regionalEnv, args, m.Log)
 	env = append(env, m.hostGPULaunchEnv(ctx, settings.HostGPU)...)
+	if socket != "" {
+		env = append(env, guestctl.EnvSocket+"="+socket)
+	}
 	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, dir: dir, memoryMB: memoryMB,
 		nextRuntime: nextRuntime, nextServices: nextServices, stock: stock}, nil
 }
