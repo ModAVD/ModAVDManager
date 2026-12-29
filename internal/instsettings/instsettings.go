@@ -1213,7 +1213,7 @@ func suggestion(path []string) string {
 
 // Template is the file a new instance gets, and an instance without one at its next start: every switch commented
 // out as "auto", with what auto is now and how to pin it. Its engine decides the wording where an engine's steps
-// differ (the data disk prefetch).
+// differ (the data disk prefetch). Only the switches that do something on this computer are in it.
 func Template(k engine.Kind) []byte {
 	var b strings.Builder
 	b.WriteString("# ModAVD 实例设置。改完下次开机生效；删掉这个文件等于全部 auto（下次开机会再写一份这样的模板）。\n")
@@ -1226,13 +1226,16 @@ func Template(k engine.Kind) []byte {
 		"your own list). A line written wrong does not stop a start: it is taken as auto, with a warning in the " +
 		"manager's log.\n")
 	for _, sec := range sections {
+		if !slices.ContainsFunc(options, func(o option) bool { return o.section() == sec && inTemplate(o, k) }) {
+			continue
+		}
 		fmt.Fprintf(&b, "\n[%s]\n", sec)
 		for _, o := range options {
 			if o.section() == sec && inTemplate(o, k) {
 				writeOption(&b, o, k)
 			}
 		}
-		if sec == "emulator" {
+		if sec == "emulator" && !stockNext(k) {
 			b.WriteString("\n# 仅 Windows。按实例指定物理显卡，默认 \"auto\"：可在实例设置里选择，或写显卡的稳定键。" +
 				"已选显卡不可用时，下次开机自动回退到 auto 并在日志中记录警告。修改下次开机生效。\n")
 			b.WriteString("# Windows only. Pick the physical GPU for this instance, auto by default: choose one in the instance " +
@@ -1246,6 +1249,11 @@ func Template(k engine.Kind) []byte {
 	return []byte(b.String())
 }
 
+// stockNext: the new engine on Linux and macOS boots the stock image, without the setup most switches belong to.
+func stockNext(k engine.Kind) bool {
+	return k == engine.Next && k.Runtime().Setup == engine.SetupStock
+}
+
 // Filter the template by engine and host. Only Linux Next has a separate linker64 alias switch.
 func inTemplate(o option, k engine.Kind) bool {
 	if o.classicOnly && k == engine.Next {
@@ -1256,12 +1264,14 @@ func inTemplate(o option, k engine.Kind) bool {
 		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
 	case KeyNextCPUXSave, KeyNextCPUInvTSC, KeyNextGPULowLat, KeyNextWindowGPU, KeyNextTexCompress, KeyNextDNS:
 		return k == engine.Next && k.Runtime().Process == engine.WindowsNextProcess
-	case KeyNextTranslator, KeyNextSystemGPUMem, KeyNextGPUCheck:
+	case KeyNextTranslator, KeyNextSystemGPUMem, KeyNextGPUCheck, KeyNextKernelSU, KeyNextHostComposer:
 		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
-	case KeyNextKernelSU, KeyNextBalloon, KeyNextMinitouch, KeyNextWiFi, KeyNextAppRoot, KeyNextHostComposer:
-		return k == engine.Next
-	default:
+	case KeyNextBalloon, KeyNextMinitouch, KeyNextWiFi, KeyNextAppRoot:
+		return k == engine.Next && !stockNext(k)
+	case KeyCaptivePortalHTTPSURL:
 		return true
+	default:
+		return !stockNext(k)
 	}
 }
 

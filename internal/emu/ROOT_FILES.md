@@ -27,12 +27,12 @@
 
 | 范围 | 集成测试 |
 | --- | --- |
-| 跨平台 | [core_logic_test.go](core_logic_test.go)、[bridge_logic_test.go](bridge_logic_test.go)、[guest_logic_test.go](guest_logic_test.go)、[next_logic_test.go](next_logic_test.go)、[next_wifi_test.go](next_wifi_test.go)、[host_gpu_test.go](host_gpu_test.go) |
+| 跨平台 | [core_logic_test.go](core_logic_test.go)、[bridge_logic_test.go](bridge_logic_test.go)、[guest_logic_test.go](guest_logic_test.go)、[next_logic_test.go](next_logic_test.go)、[next_wifi_test.go](next_wifi_test.go)、[host_gpu_test.go](host_gpu_test.go)、[next_host_composer_test.go](next_host_composer_test.go) |
 | Windows 核心与生命周期 | [core_windows_test.go](core_windows_test.go)、[flow_windows_test.go](flow_windows_test.go)、[next_windows_test.go](next_windows_test.go) |
 | Windows 专项 | [guest_windows_test.go](guest_windows_test.go)、[disk_windows_test.go](disk_windows_test.go)、[storage_windows_test.go](storage_windows_test.go)、[bridge_next_windows_test.go](bridge_next_windows_test.go)、[translator_windows_test.go](translator_windows_test.go)、[refresh_afterboot_windows_test.go](refresh_afterboot_windows_test.go)、[app_root_noroot_windows_test.go](app_root_noroot_windows_test.go)、[app_icons_windows_test.go](app_icons_windows_test.go) |
 | Windows 外部测试包 | [create_report_windows_test.go](create_report_windows_test.go) |
 | Windows 创建、复制与归档 | [create_reservation_windows_test.go](create_reservation_windows_test.go)、[create_copy_collision_windows_test.go](create_copy_collision_windows_test.go)、[instance_archive_windows_test.go](instance_archive_windows_test.go)、[archive_export_mode_windows_test.go](archive_export_mode_windows_test.go) |
-| 非 Windows | [gates_other_test.go](gates_other_test.go)、[testmain_other_test.go](testmain_other_test.go) |
+| 非 Windows | [gates_other_test.go](gates_other_test.go)、[testmain_other_test.go](testmain_other_test.go)、[stock_afterboot_test.go](stock_afterboot_test.go) |
 | Linux 和 Linux x64 游戏会话 | [linux_only_test.go](linux_only_test.go)、[game_linux_test.go](game_linux_test.go) |
 | Apple Silicon macOS，启用 cgo | [next_darwin_test.go](next_darwin_test.go) |
 | macOS | [create_reservation_darwin_test.go](create_reservation_darwin_test.go) |

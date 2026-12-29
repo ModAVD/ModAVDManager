@@ -246,7 +246,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		o.NextDigitalis = digest
 		o.PreviousDigitalis = translator.PreviousDigest()
 	}
-	o.NextHostComposerOff = settings.NextHostComposer == "off"
+	o.NextHostComposerOff = m.nextHostComposerOff(i, spec.Process, settings)
 	o.NextSystemGPUMemory = settings.NextSystemGPUMemory == "on"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")
 	o.NextBalloon = m.nextBalloonEnabled(settings, ramdisk)
@@ -286,6 +286,19 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 	env = append(env, m.hostGPULaunchEnv(ctx, settings.HostGPU)...)
 	return &launchPlan{engine: k, args: args, env: env, logPath: logPath, memoryMB: memoryMB,
 		nextRuntime: nextRuntime, nextServices: nextServices, stock: stock}, nil
+}
+
+// The macOS engine takes only its default devices. The setting may come with a modavd.toml from another computer, and
+// must not keep the instance from starting there.
+func (m *Manager) nextHostComposerOff(i int, process engine.ProcessModel, settings instsettings.Settings) bool {
+	if settings.NextHostComposer != "off" {
+		return false
+	}
+	if process == engine.DarwinNextProcess {
+		m.Log.Warnf("实例 %d 的 next_host_composer 在 macOS 上不起作用，本次由宿主拼合画面", i)
+		return false
+	}
+	return true
 }
 
 // Only the Play KernelSU module can load the guest driver. Even a
