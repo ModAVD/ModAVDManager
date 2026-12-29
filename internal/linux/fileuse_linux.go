@@ -161,6 +161,8 @@ func parseProcStatus(status string) (procOwner, bool) {
 			p.name = value
 		case "State": // "Z (zombie)"
 			p.zombie = strings.HasPrefix(value, "Z")
+		case "Threads": // the main thread can end first: the others still hold the files
+			p.zombie = p.zombie && value == "1"
 		case "PPid":
 			if n, err := strconv.Atoi(value); err == nil {
 				p.ppid = n

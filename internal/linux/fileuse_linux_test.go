@@ -17,6 +17,11 @@ func TestParseProcStatus(t *testing.T) {
 	if p, ok := parseProcStatus(status); !ok || p != (procOwner{name: "qemu-system-x86", ppid: 7, euid: 1001}) {
 		t.Fatalf("%+v, %v", p, ok)
 	}
+	for threads, zombie := range map[string]bool{"1": true, "2": false} {
+		if p, ok := parseProcStatus("Name:\tx\nState:\tZ (zombie)\nPPid:\t1\nUid:\t1\t1\t1\t1\nThreads:\t" + threads + "\n"); !ok || p.zombie != zombie {
+			t.Errorf("%s threads: %+v, %v", threads, p, ok)
+		}
+	}
 	for _, bad := range []string{"", "Name:\tx\nPPid:\t1\n", "Name:\tx\nPPid:\t1\nUid:\t1 2\n", "Name:\tx\nPPid:\t?\nUid:\t1\t1\t1\t1\n", "PPid:\t1\nUid:\t1\t1\t1\t1\n"} {
 		if p, ok := parseProcStatus(bad); ok {
 			t.Errorf("%q accepted: %+v", bad, p)
