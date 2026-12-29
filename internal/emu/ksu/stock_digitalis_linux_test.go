@@ -324,6 +324,7 @@ func TestStockKernelSUWithIBT(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			guestIBT = func() (bool, error) { return tc.ibt, tc.kvm }
 			in := stockPlayInstance(t)
+			in.Config.Set("hw.gpu.mode", "host") // OpenGL needs it
 			if err := os.WriteFile(instsettings.Path(in.Dir), []byte("[guest]\n"+tc.config+"\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
