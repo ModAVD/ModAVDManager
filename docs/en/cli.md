@@ -142,7 +142,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 > [!NOTE]
 > There is no `restart` command. Run `stop`, then `start`.
 >
-> macOS defaults to headless operation. `--window`, `window` and `play` require a [bound](macos.md#standalone-window), signature-verified NextDisplay app. `stop --force` is not available on macOS.
+> macOS defaults to headless operation. `--window` and `window` require a [bound](macos.md#standalone-window), signature-verified NextDisplay app. `stop --force` is not available on macOS.
 
 ### `start`
 
@@ -151,7 +151,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 **Syntax**:
 
 ```text
-modavd start <i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch PKG[/ACTIVITY]]
+modavd start <i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch PKG[/ACTIVITY]] [--wait]
 ```
 
 | Option | Default & notes |
@@ -160,6 +160,7 @@ modavd start <i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch
 | `--timeout seconds` | Boot wait limit, default `300`. Timeout or Ctrl+C only stops waiting; rerun `start` to adopt and finish setup. |
 | `--no-bridge` | Skips automatic execution bridge installation for this run only. |
 | `--launch target` | Opens a package or `package/Activity` (letters, digits, underscores and dots only; no `$` inner classes) and waits up to 30 s for foreground. |
+| `--wait` | Requires both `--window` and `--launch`, otherwise exits `2`; unsupported game-session environments (including Windows) exit `4` before booting. |
 
 **Notes on behavior and exit codes**:
 
@@ -174,13 +175,13 @@ modavd start 0 --window
 modavd start 0 --headless --launch com.hypergryph.arknights
 ```
 
-### `play`
+#### Windowed game sessions
 
-**Purpose**: Start a game in a window and optionally wait until it exits. Available on Linux x64 and Apple Silicon macOS.
+On Linux x64 with X11 or XWayland, and on Apple Silicon macOS with a bound NextDisplay, using both `--window` and `--launch` also checks the window and reports its game session. Windows and headless app launching keep their existing behavior.
 
-**Syntax**: `modavd play <i> <PKG[/ACTIVITY]> [--timeout seconds] [--wait]`
+The old spelling `modavd play <i> <PKG[/ACTIVITY]> [--timeout seconds] [--wait]` remains a compatible alias for `start <i> --window --launch <PKG[/ACTIVITY]>`.
 
-- **Window**: Boots the instance if it is off, or opens or reuses the window of a running one. If the emulator window cannot be confirmed, the app is not opened, and an instance that was just booted keeps running.
+- **Window**: Boots the instance if it is off, or opens or reuses the window of a running one. If the emulator window cannot be confirmed, the app is not opened; the command reports `launch_failed` (exit `7`), and an instance that was just booted keeps running.
   - Linux x64 needs Fishtank and X11 or XWayland. See the [Linux x64 guide](linux.md#instance-windows-and-graphics).
   - On macOS, [bind NextDisplay](macos.md#standalone-window) first.
 - **Launch result**: Once the app is in the foreground, waits up to 5 seconds for the game window to be drawn. The result is in `data.game.window`: `drawn`, `timeout` or `unavailable`. With `drawn`, the game may still be loading.
@@ -190,7 +191,7 @@ modavd start 0 --headless --launch com.hypergryph.arknights
 **Example**:
 
 ```sh
-./modavd play 3 com.example.game/.Main --wait
+./modavd start 3 --window --launch com.example.game/.Main --wait
 ```
 
 ### `launch`

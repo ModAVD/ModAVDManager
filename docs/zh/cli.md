@@ -142,7 +142,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 > [!NOTE]
 > 没有 `restart` 命令，重启时先执行 `stop`，再执行 `start`。
 >
-> macOS 默认仅支持无头运行。[绑定 NextDisplay](macos.md#独立窗口) 并通过签名校验后可用 `--window`、`window` 和 `play`。macOS 不支持 `stop --force`。
+> macOS 默认仅支持无头运行。[绑定 NextDisplay](macos.md#独立窗口) 并通过签名校验后可用 `--window` 和 `window`。macOS 不支持 `stop --force`。
 
 ### `start`
 
@@ -151,7 +151,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 **语法**：
 
 ```text
-modavd start <i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]
+modavd start <i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]] [--wait]
 ```
 
 | 参数 | 默认值与说明 |
@@ -160,6 +160,7 @@ modavd start <i> [--window | --headless] [--timeout 300] [--no-bridge] [--launch
 | `--timeout 秒` | 等待 Android 启动上限，默认 `300`。超时或 Ctrl+C 仅停止等待，模拟器继续运行；再次执行 `start` 可接管补完设置。 |
 | `--no-bridge` | 仅本次开机跳过自动安装执行桥。 |
 | `--launch <目标>` | 就绪后打开指定包名或 `包名/Activity`（仅限字母、数字、下划线和点，不支持 `$` 内部类），并等待其进入前台（最多 30 秒）。 |
+| `--wait` | 必须与 `--window`、`--launch` 同时指定，缺少时报退出码 `2`；不支持游戏会话的环境（包括 Windows）在开机前返回 `unsupported`（退出码 `4`）。 |
 
 **返回与退出码注意**：
 
@@ -174,13 +175,13 @@ modavd start 0 --window
 modavd start 0 --headless --launch com.hypergryph.arknights
 ```
 
-### `play`
+#### 带窗口游戏会话
 
-**用途**：带窗口启动游戏，可以一直等到游戏退出。支持 Linux x64 和 Apple Silicon macOS。
+在 Linux x64 的 X11/XWayland、已绑定 NextDisplay 的 Apple Silicon macOS 中，同时指定 `--window` 和 `--launch` 会先核对窗口并报告游戏会话。Windows 和无头启动应用的行为不变。
 
-**语法**：`modavd play <i> <包名[/Activity]> [--timeout 秒] [--wait]`
+旧写法 `modavd play <i> <包名[/Activity]> [--timeout 秒] [--wait]` 仍是 `start <i> --window --launch <包名[/Activity]>` 的兼容别名。
 
-- **窗口**：实例未开机时先开机，已在运行时打开或复用它的窗口。确认不了模拟器窗口时不启动应用，刚开机的实例会继续运行。
+- **窗口**：实例未开机时先开机，已在运行时打开或复用它的窗口。确认不了模拟器窗口时不启动应用，返回 `launch_failed`（退出码 `7`），刚开机的实例会继续运行。
   - Linux x64 需要 Fishtank，以及 X11 或 XWayland，见 [Linux x64 指南](linux.md#实例窗口和图形设置)。
   - macOS 须先[绑定 NextDisplay](macos.md#独立窗口)。
 - **启动结果**：应用到前台后，最多再等 5 秒检查游戏窗口是否已绘制。结果在 `data.game.window`，值为 `drawn`、`timeout` 或 `unavailable`。`drawn` 时游戏可能还在加载。
@@ -190,7 +191,7 @@ modavd start 0 --headless --launch com.hypergryph.arknights
 **示例**：
 
 ```sh
-./modavd play 3 com.example.game/.Main --wait
+./modavd start 3 --window --launch com.example.game/.Main --wait
 ```
 
 ### `launch`

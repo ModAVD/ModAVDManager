@@ -20,7 +20,7 @@
 //	clone <i> [--title T]                                 emu.CloneResult {source,instance,copied_bytes}
 //	export <i> <file.modavd>                               emu.InstanceArchiveResult {path,instance}
 //	import <file.modavd> [--title T]                       emu.InstanceArchiveResult {path,instance}
-//	play <i> PKG[/ACTIVITY] [--wait] [--timeout 300]    emu.StartResult with game window and optional session outcome
+//	start <i> --window --launch PKG[/ACTIVITY] [--wait]  emu.StartResult with game window and optional session outcome (play is an alias)
 //	start <i> [--window|--headless] [--timeout 300] [--launch PKG[/ACTIVITY]]   emu.StartResult (running the other way
 //	                                                      than asked: busy; with --launch the result has "app", and a
 //	                                                      failure to open the app is the exit code of its error:

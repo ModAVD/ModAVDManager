@@ -27,7 +27,7 @@ func macComponentsHelp(flags []flagSpec) (string, []flagSpec) {
 const macWindowUsage = "modavd window <i> show|hide|detach"
 
 func macDisplayHelp(entry *HelpEntry, bound bool) {
-	if !bound && (entry.Name == "play" || entry.Name == "window") {
+	if !bound && entry.Name == "window" {
 		entry.Summary = "需要先绑定 NextDisplay 独立窗口"
 		entry.Details = "当前仅可无头启动。绑定本机窗口程序并通过签名校验后才能使用此命令。"
 		return
@@ -36,13 +36,10 @@ func macDisplayHelp(entry *HelpEntry, bound bool) {
 	case "window":
 		entry.Usage = macWindowUsage
 		entry.Details = "show 显示或新开独立窗口，hide 暂时隐藏，detach 关闭窗口并保持实例运行。"
-	case "play":
-		entry.Summary = "带独立窗口启动游戏，按需等游戏退出"
-		entry.Details = "先确认独立窗口已就绪，再启动应用。加 --wait 持续观察本次开机，按 Ctrl+C 停止观察。"
 	case "start":
 		if bound {
-			entry.Usage = "modavd start <i> [--window | --headless] [--timeout 300] [--launch 包名[/Activity]]"
-			entry.Details = "默认无头启动。--window 在 Android 就绪后打开或激活独立窗口，窗口授权成功后才执行 --launch。关闭窗口不会关机。"
+			entry.Usage = "modavd start <i> [--window | --headless] [--timeout 300] [--launch 包名[/Activity]] [--wait]"
+			entry.Details = "默认无头启动。--window 在 Android 就绪后打开或激活独立窗口，窗口授权成功后才执行 --launch。关闭窗口不会关机。同时指定 --window 和 --launch 时，最多再等 5 秒检查游戏画面是否已绘制，结果在 data.game.window。--wait 必须同时指定这两个选项，按 Ctrl+C 只停止观察，不结束游戏或模拟器。"
 			entry.Options = slices.DeleteFunc(entry.Options, func(o HelpOption) bool { return o.Flag == "--no-bridge" })
 			for i := range entry.Options {
 				if entry.Options[i].Flag == "--window" {
@@ -53,7 +50,7 @@ func macDisplayHelp(entry *HelpEntry, bound bool) {
 		}
 		entry.Usage = "modavd start <i> [--headless] [--timeout 300] [--launch 包名[/Activity]]"
 		entry.Details = "macOS 仅支持无头启动。按 Ctrl+C 或 --timeout 到点只停止等待，模拟器会接着开机。再运行一次 start 会核验并接管同一实例。"
-		entry.Options = slices.DeleteFunc(entry.Options, func(o HelpOption) bool { return o.Flag == "--window" || o.Flag == "--no-bridge" })
+		entry.Options = slices.DeleteFunc(entry.Options, func(o HelpOption) bool { return o.Flag == "--window" || o.Flag == "--no-bridge" || o.Flag == "--wait" })
 	case "stop":
 		entry.Usage = "modavd stop <i> [--cancel-create] | stop --all"
 		entry.Details = "关机前核对实例和私有 adb，成功同步客体数据后发送 emu kill。启动器或运行锁未释放会保留占用并报错。"
