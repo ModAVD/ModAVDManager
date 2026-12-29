@@ -7,6 +7,7 @@ import { progressOf, showProgress } from './steps.js';
 import { arrange, toPage, toPicture } from './geometry.js';
 import { makeFinger } from './gesture.js';
 import { makeTyping } from './typing.js';
+import { makeFingers } from './fingers.js';
 import { makeLink } from './link.js';
 import { RUNNING } from './layout.js';
 import { LEVELS, CHOICES, makeAuto } from './quality.js';
@@ -103,6 +104,7 @@ export function makeControl(app) {
   function invalidate() {
     layout = '';
     finger.reset();
+    fingers.cancel();
     trails.clear();
   }
   const level = () => (quality === 'auto' ? auto.level : quality);
@@ -144,6 +146,12 @@ export function makeControl(app) {
   const forget = () => { bytes = null; size = null; frames = []; };
 
   // ---- input
+  // An instance that takes them (touch) gets the fingers as they move; for the others makeFinger waits for the whole gesture.
+  const fingers = makeFingers({
+    send: (on, tag) => call('POST', `/r/instances/${tag.to}/input`, { body: { type: 'touch', layout: tag.layout, fingers: on } }),
+    failed: (e) => failed(e),
+  });
+  let tag = { to: -1, layout: '' };
   let chain = Promise.resolve();
   let queued = 0;
   // send: one after the other, so that a tap does not overtake the swipe before it; what would pile up is dropped
@@ -151,7 +159,7 @@ export function makeControl(app) {
     if (queued > 6) return Promise.reject(new Error('busy'));
     const to = index;
     queued++;
-    const sent = chain.then(() => {
+    const sent = chain.then(() => fingers.sent()).then(() => {
       if (body.layout && (to !== index || body.layout !== layout)) return;
       return call('POST', `/r/instances/${to}/input`, { body });
     });
@@ -211,12 +219,20 @@ export function makeControl(app) {
     return (ev) => toPicture(toPage({ x: ev.clientX - r.left, y: ev.clientY - r.top }, g.turned, r.width), g);
   };
   const finger = makeFinger(frame);
+  const at = (v) => Math.round(v * 1e4) / 1e4;
+  let places = new Map(); // pointer -> how its place on the picture is found: a page that is laid out anew under a finger does not move it
   stage.addEventListener('pointerdown', (ev) => {
     if (ev.button || ev.target.closest('button') || kindOf(cur())) return;
     ev.preventDefault();
     if (!app.S.control) { say(T.control.viewOnly); return; }
     if (!layout) { say(layout === null ? T.control.oldScreen : T.control.waitingRotation); return; }
-    if (!finger.down(ev)) return;
+    if (cur().touch) {
+      const place = frame();
+      const p = place(ev);
+      if (tag.to !== index || tag.layout !== layout) tag = { to: index, layout };
+      if (!p.inside || !fingers.down(ev.pointerId, at(p.x), at(p.y), tag)) return;
+      places.set(ev.pointerId, place);
+    } else if (!finger.down(ev)) return;
     try { stage.setPointerCapture(ev.pointerId); } catch { /* it is gone already */ }
     if (flying) { flying = false; render(); }
     trails.down(ev.pointerId, frame()(ev));
@@ -224,19 +240,24 @@ export function makeControl(app) {
   stage.addEventListener('pointermove', (ev) => {
     if (!ev.buttons || !G) return;
     trails.move(ev.pointerId, frame()(ev));
-    finger.move(ev);
+    if (fingers.has(ev.pointerId)) {
+      const p = places.get(ev.pointerId)(ev);
+      fingers.move(ev.pointerId, at(p.x), at(p.y));
+    } else finger.move(ev);
   });
   // the keyboard goes when the finger is lifted: the picture grows then, and must not do so under the finger
   const lifted = (ev) => { trails.up(ev.pointerId); if (typing) putAway(); };
   stage.addEventListener('pointerup', (ev) => {
     const gesture = finger.up(ev);
+    fingers.up(ev.pointerId);
+    places.delete(ev.pointerId);
     const seen = layout;
     lifted(ev);
     if (canFull) laid();
     if (gesture && seen) send({ ...gesture, layout: seen }).catch((e) => failed(e));
   });
   // the system took the finger over (its own back gesture): nothing has been sent, and nothing is
-  stage.addEventListener('pointercancel', (ev) => { finger.cancel(ev); lifted(ev); });
+  stage.addEventListener('pointercancel', (ev) => { finger.cancel(ev); fingers.up(ev.pointerId); places.delete(ev.pointerId); lifted(ev); });
   // no zoom and no scrolling of the page while an instance is controlled
   el.addEventListener('touchmove', (ev) => { if (ev.cancelable && !ev.target.closest('.m-ths, .m-draw')) ev.preventDefault(); }, { passive: false });
   el.addEventListener('gesturestart', (ev) => ev.preventDefault());

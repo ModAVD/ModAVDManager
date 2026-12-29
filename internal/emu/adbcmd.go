@@ -14,6 +14,8 @@ import (
 	"modavd/internal/adb"
 	"modavd/internal/emu/guestime"
 	"modavd/internal/emu/layerfps"
+	"modavd/internal/emu/livetouch"
+	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/host"
@@ -114,6 +116,40 @@ func (m *Manager) Type(ctx context.Context, i int, ops []typing.Op) error {
 // nothing.
 func (m *Manager) TypingDone(i int) {
 	m.typing.Close(i)
+}
+
+// Finger is one that is on the screen (Touch).
+type Finger = livetouch.Finger
+
+// CanTouch: Touch works on an instance of this engine here. The new engine's console passes touches on since 0.53.0;
+// the macOS one has its input elsewhere.
+func CanTouch(engineName string) bool {
+	return engineName == string(engine.Next) && !engine.Next.Runtime().UsesDisplaySession()
+}
+
+// Touch says which fingers of source are on the screen of instance i now (livetouch.Screens.Set); none lifts them all.
+// Who has fingers on it says so again within a second, else they are lifted. Places are on the screen as the hardware
+// has it, not turned.
+func (m *Manager) Touch(ctx context.Context, i int, source string, fingers []livetouch.Finger) error {
+	in, err := m.instance(i)
+	if err != nil {
+		return err
+	}
+	if !CanTouch(string(in.Engine)) {
+		return errs.New(errs.Unsupported, "这台实例不支持实时触摸")
+	}
+	q, ok, err := m.qemuOf(i)
+	if err != nil {
+		return err
+	} else if !ok {
+		return errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
+	}
+	if err := m.touch.Set(ctx, i, int(q.PID), m.Root.Ports().Console(i), source, fingers); errors.Is(err, livetouch.ErrTooMany) {
+		return errs.Newf(errs.InvalidArgument, "最多同时按住 %d 根手指", livetouch.MaxFingers)
+	} else if err != nil {
+		return errs.Wrap(errs.Internal, err, "触摸未能发送到实例").WithOutput(err.Error())
+	}
+	return nil
 }
 
 // AdbPassthrough runs `adb -P <private port> -s <serial> args...` with the given stdio and returns adb's exit code

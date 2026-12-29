@@ -207,6 +207,28 @@ test('only the displayed layout accepts a touch, even on a half turn and delayed
   assert.equal(pc.inputs.length, 2);
 });
 
+test('an instance that takes the fingers as they move gets them so; a screen that turns lifts them', async () => {
+  await open();
+  say('state', { ...LIST, instances: [{ ...LIST.instances[0], touch: true }, LIST.instances[1]] });
+  await settled();
+  const point = (type, id, x) => $('.m-stage').fire(type, { pointerId: id, button: 0, buttons: 1, clientX: x, clientY: 160, timeStamp: x });
+  const said = () => pc.inputs.map((b) => [b.type, b.layout, ...b.fingers.map((f) => f.id)].join(' '));
+  point('pointerdown', 1, 100);
+  await pass(20);
+  point('pointermove', 1, 200);
+  await pass(20);
+  point('pointerdown', 2, 300);
+  await pass(20);
+  assert.deepEqual(said(), ['touch test-screen 1', 'touch test-screen 1', 'touch test-screen 1 2']);
+  assert.ok(pc.inputs[1].fingers[0].x > pc.inputs[0].fingers[0].x);
+  pc.streams.at(-1).size('turned');
+  await settled();
+  await pass(20);
+  point('pointermove', 1, 250);
+  point('pointerup', 1, 250);
+  await pass(20);
+  assert.deepEqual(said().slice(3), ['touch test-screen']);
+});
 // ---- the keyboard
 
 const mode = () => $('.m-rotor').dataset.mode;

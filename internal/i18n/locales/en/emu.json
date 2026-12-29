@@ -1,4 +1,8 @@
 {
+  "这台实例不支持实时触摸": "Live touch is not supported on this instance",
+  "最多同时按住 %d 根手指": "At most %d fingers can be down at once",
+  "触摸未能发送到实例": "The touch could not be sent to the instance",
+  "同时按住的手指太多": "Too many fingers are down at once",
   "实例 %d 的补帧和超分辨率未开启：窗口程序不支持，请更新 ModAVD": "Frame generation and super resolution are off for instance %d: the window program does not support them. Update ModAVD.",
   "实例 %d 的补帧未开启：尚未下载 %s 组件": "Frame generation is off for instance %d: the %s component has not been downloaded",
   "实例 %d 的补帧未开启：无法准备 %s 组件": "Frame generation is off for instance %d: the %s component could not be prepared",

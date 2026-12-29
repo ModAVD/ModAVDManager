@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -375,15 +376,21 @@ func (s *server) instanceNow(ctx context.Context, i int) (emu.InstanceInfo, erro
 // Re-read the live layout inside sendInput, after acquiring the instance.
 // The shared memory header suffices, no PNG or JPEG needs to be encoded.
 func (s *server) inputLayout(i int) (width, height int, layout string, err error) {
+	width, height, layout, _, err = s.inputScreen(i)
+	return width, height, layout, err
+}
+
+// inputScreen: angle is how the picture was turned to stand upright.
+func (s *server) inputScreen(i int) (width, height int, layout string, angle displayRotation, err error) {
 	s.shots.mu.Lock()
 	e := s.shots.entry(i)
 	s.shots.mu.Unlock()
 	f, angle, _, err := s.readSharedFrame(i, e, mxFmtBGRA, func(string) bool { return true })
 	defer f.releasePixels()
 	if angle == rotation90 || angle == rotation270 {
-		return f.height, f.width, f.layout, err
+		return f.height, f.width, f.layout, angle, err
 	}
-	return f.width, f.height, f.layout, err
+	return f.width, f.height, f.layout, angle, err
 }
 
 // handleInput is POST /api/instances/{i}/input: a tap or swipe in display pixels, or back / home / recents.
@@ -393,15 +400,16 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Type   string      `json:"type"`
-		X      *float64    `json:"x"`
-		Y      *float64    `json:"y"`
-		ToX    *float64    `json:"to_x"`
-		ToY    *float64    `json:"to_y"`
-		MS     int         `json:"ms"`
-		Key    string      `json:"key"`
-		Layout *string     `json:"layout"`
-		Ops    []typing.Op `json:"ops"`
+		Type    string       `json:"type"`
+		X       *float64     `json:"x"`
+		Y       *float64     `json:"y"`
+		ToX     *float64     `json:"to_x"`
+		ToY     *float64     `json:"to_y"`
+		MS      int          `json:"ms"`
+		Key     string       `json:"key"`
+		Layout  *string      `json:"layout"`
+		Ops     []typing.Op  `json:"ops"`
+		Fingers []emu.Finger `json:"fingers"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -428,12 +436,23 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 	case "typing":
 		s.handleTyping(w, r, i, body.Ops)
 		return
+	case "touch":
+		layout := ""
+		if body.Layout != nil {
+			layout = *body.Layout
+		}
+		if err := s.touch(r.Context(), i, "desk", body.Fingers, func(now string) bool { return now == layout }); err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
 	case "typing_end":
 		s.mgr.TypingDone(i)
 		writeJSON(w, http.StatusOK, struct{}{})
 		return
 	default:
-		writeError(w, errs.Newf(errs.InvalidArgument, "type 只能是 tap、swipe、key、typing 或 typing_end（给的是 %q）", body.Type))
+		writeError(w, errs.Newf(errs.InvalidArgument, "type 只能是 tap、swipe、key、touch、typing 或 typing_end（给的是 %q）", body.Type))
 		return
 	}
 
@@ -483,6 +502,51 @@ func (s *server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+// errStaleScreen: the picture is another one by now, turned or of another size.
+var errStaleScreen = errs.New(errs.Busy, "画面已变化，请在新画面上重试")
+
+// touch says which fingers of source are on the picture of instance i, by shares of the picture (0–1) as it stands
+// upright. matches: the picture is still the one they are on; when it is not, they are lifted. No finger is lifting too,
+// and that is always possible.
+func (s *server) touch(ctx context.Context, i int, source string, fingers []emu.Finger, matches func(layout string) bool) error {
+	ctx = context.WithoutCancel(ctx)
+	if len(fingers) == 0 {
+		return s.mgr.Touch(ctx, i, source, nil)
+	}
+	for _, f := range fingers {
+		if !(f.X >= 0 && f.X <= 1 && f.Y >= 0 && f.Y <= 1) { // also NaN
+			return errs.New(errs.InvalidArgument, "点击位置不在画面里")
+		}
+	}
+	return s.whileBooted(ctx, i, func(emu.InstanceInfo) error {
+		_, _, layout, angle, err := s.inputScreen(i)
+		if err != nil {
+			return err
+		}
+		if layout == "" || !matches(layout) {
+			s.mgr.Touch(ctx, i, source, nil)
+			return errStaleScreen
+		}
+		return s.mgr.Touch(ctx, i, source, onHardware(angle, fingers))
+	})
+}
+
+// onHardware is the way back of sharedFrame.upright: from the upright picture to the screen as the hardware has it.
+func onHardware(angle displayRotation, fingers []emu.Finger) []emu.Finger {
+	out := slices.Clone(fingers)
+	for k, f := range out {
+		switch angle {
+		case rotation90:
+			out[k].X, out[k].Y = 1-f.Y, f.X
+		case rotation180:
+			out[k].X, out[k].Y = 1-f.X, 1-f.Y
+		case rotation270:
+			out[k].X, out[k].Y = f.Y, 1-f.X
+		}
+	}
+	return out
 }
 
 const typingTime = 7 * time.Second

@@ -494,3 +494,32 @@ func TestTypingAtTheLargePicture(t *testing.T) {
 	set("next", false, errs.WithDetail(errs.New(errs.Busy, "no"), errs.Reason, emu.TypeNoField))
 	expectError(t, h.do("POST", path, body), 409, errs.Busy)
 }
+
+// Whatever way the picture was turned: the place that is touched is the pixel that is seen there.
+func TestTouchOnATurnedScreen(t *testing.T) {
+	const w, h = 7, 4
+	for _, angle := range []displayRotation{rotation0, rotation90, rotation180, rotation270} {
+		for x := range w {
+			for y := range h {
+				f := sharedFrame{pixels: make([]byte, w*h*4), width: w, height: h, stride: w * 4}
+				f.pixels[(y*w+x)*4] = 255
+				img, err := f.upright(angle, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				size := img.Bounds().Size()
+				for u := range size.X {
+					for v := range size.Y {
+						if img.RGBAAt(u, v).B == 0 {
+							continue
+						}
+						at := onHardware(angle, []emu.Finger{{X: (float64(u) + .5) / float64(size.X), Y: (float64(v) + .5) / float64(size.Y)}})[0]
+						if int(at.X*w) != x || int(at.Y*h) != y {
+							t.Fatalf("angle %d: seen at %d,%d, sent to %v, is %d,%d", angle, u, v, at, x, y)
+						}
+					}
+				}
+			}
+		}
+	}
+}

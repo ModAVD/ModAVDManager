@@ -197,6 +197,9 @@ func (b *fakeBackend) Type(_ context.Context, i int, ops []typing.Op) error {
 	}
 	return b.call("typing %d %v", i, ops)
 }
+func (b *fakeBackend) Touch(_ context.Context, i int, device string, fingers []Finger, _ ScreenCheck) error {
+	return b.call("touch %d %t %v", i, device != "", fingers)
+}
 func (b *fakeBackend) TypingDone(i int) { b.call("typing_end %d", i) }
 
 func prefixes(list ...string) []netip.Prefix {

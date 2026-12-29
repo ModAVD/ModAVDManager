@@ -10,6 +10,7 @@ import { livePicture } from './live.js';
 import { previewFPS, previewFPSChoices, choosePreviewFPS } from './pagestate.js';
 import { toast } from './ui.js';
 import { makeTyping } from './typing.js';
+import { makeFingers } from './fingers.js';
 import * as A from './actions.js';
 
 // The cards are moving to other places: for this long a click is the second one of a double click, meant for what was there.
@@ -134,16 +135,22 @@ export function dress(c) {
     const b = btn('key', icon(name), () => { if (b.getAttribute('aria-disabled') !== 'true') run(b); }, { title: text, 'aria-label': text });
     return b;
   };
+  // The new engine takes the fingers while they move, several at a time; for the others a gesture is sent when it is over.
+  const lively = () => S.info?.live_touch && instance(c.i)?.engine === 'next';
+  const fingers = makeFingers({
+    send: (on, layout) => A.type(c.i, { type: 'touch', layout, fingers: on }),
+    failed: (e) => toast({ tone: 'info', title: e.status >= 400 && e.message ? e.message : T.stage.unsent }),
+  });
   // As on the phone, a tap or key must not overtake a swipe that is still being sent to Android.
   let inputs = Promise.resolve();
   const send = (body) => {
     const current = live.inputGuard();
-    inputs = inputs.then(() => {
+    inputs = inputs.then(() => fingers.sent()).then(() => {
       if (on?.live === live && c.acts.screen === 'tap' && current()) return A.input(c.i, body);
     }).catch(() => {});
   };
   const typing = typingAt(c, live, (body) => {
-    const sent = inputs.then(() => A.type(c.i, body));
+    const sent = inputs.then(() => fingers.sent()).then(() => A.type(c.i, body));
     inputs = sent.catch(() => {});
     return sent;
   });
@@ -168,25 +175,46 @@ export function dress(c) {
   const listeners = {
     mousedown(e) { if (typing.active()) e.preventDefault(); }, // it keeps the focus
     pointerdown(e) {
-      if (c.acts.screen !== 'tap' || performance.now() < quiet || !live.press(e)) return;
+      if (c.acts.screen !== 'tap' || performance.now() < quiet) return;
+      if (lively()) {
+        if (e.button !== 0 || !live.state.drawn) return;
+        c.previewPress = true;
+        const at = live.spot(e);
+        if (!at) { if (!live.spot(e, true)) toast({ tone: 'info', title: T.stage.waitingRotation }); return; }
+        if (!fingers.down(e.pointerId, at.x, at.y, at.layout)) return;
+        c.screen.setPointerCapture(e.pointerId);
+        ripple(c.screen, e);
+        return;
+      }
+      if (!live.press(e)) return;
       c.previewPress = true; // its click must not become a card action if the screen state changes during the gesture
       c.screen.setPointerCapture(e.pointerId);
     },
-    pointermove: live.move,
+    pointermove(e) {
+      if (!fingers.has(e.pointerId)) { live.move(e); return; }
+      const at = c.acts.screen === 'tap' && live.spot(e, true);
+      if (at) fingers.move(e.pointerId, at.x, at.y);
+      else fingers.cancel();
+    },
     pointerup(e) {
+      if (fingers.has(e.pointerId)) {
+        fingers.up(e.pointerId);
+        if (!fingers.size) typing.open(false);
+        return;
+      }
       const point = live.release(e, () => toast({ tone: 'info', title: T.stage.waitingRotation }));
       if (!point || c.acts.screen !== 'tap') return;
       if (point.type === 'tap') ripple(c.screen, e);
       send(point);
       typing.open(false);
     },
-    pointercancel: live.cancel,
-    lostpointercapture: live.cancel,
+    pointercancel(e) { fingers.up(e.pointerId); live.cancel(e); },
+    lostpointercapture(e) { fingers.up(e.pointerId); live.cancel(e); },
   };
   for (const [type, fn] of Object.entries(listeners)) c.screen.addEventListener(type, fn);
   c.foot.insertBefore(keys, c.power.parentNode);
   c.live = live;
-  on = { c, live, keys, needs, win, rate, listeners, typing };
+  on = { c, live, keys, needs, win, rate, listeners, typing, fingers };
 }
 
 // typingAt is the field behind the large picture that takes the keyboard: el, open(shown), active(), reset(), close(). After a tap on
@@ -257,10 +285,11 @@ function typingAt(c, live, post) {
 // undress: the last picture stays until the card has one of its own again (dropStill)
 export function undress() {
   if (!on) return;
-  const { c, live, keys, listeners, typing } = on;
+  const { c, live, keys, listeners, typing, fingers } = on;
   const { drawn } = live.state;
   for (const [type, fn] of Object.entries(listeners)) c.screen.removeEventListener(type, fn);
   live.run(false);
+  fingers.cancel();
   typing.close();
   keys.remove();
   on = c.live = null;
@@ -277,7 +306,8 @@ export function dropStill(c) {
 
 // refresh, after the large card was drawn: showing, there is a picture to be had
 export function refresh(inst, showing) {
-  const { c, live, keys, needs, win, rate } = on;
+  const { c, live, keys, needs, win, rate, fingers } = on;
+  if (!showing) fingers.cancel();
   if (rate) {
     if (rate.value !== String(previewFPS())) rate.value = String(previewFPS());
     live.setFPS(previewFPS());
@@ -292,7 +322,7 @@ export function refresh(inst, showing) {
   win.hidden = !S.list?.arrange_windows_supported || (inst.window === false && inst.engine !== 'next');
 }
 
-// feedback for a tap on its picture; a swipe is sent once when the pointer is lifted.
+// feedback for a tap on its picture
 function ripple(screen, e) {
   const box = screen.getBoundingClientRect();
   const ripple = h('span', { class: 'ripple', 'aria-hidden': 'true' });

@@ -1,0 +1,237 @@
+// Package livetouch puts fingers on the screen of a running instance while they move, several at a time. `input tap` and
+// `input swipe` can only repeat a gesture that is over, and start a program in the guest for each.
+//
+// The events go to the guest's touch screen through the emulator's console (`event send`), as multi-touch protocol B.
+package livetouch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"sync"
+	"time"
+
+	"modavd/internal/adb"
+)
+
+const (
+	// The window and scripts (minitouch, adb) put their fingers in the first slots of the same device.
+	firstSlot  = 5
+	MaxFingers = 5
+
+	axisMax  = 32767 // of ABS_MT_POSITION_X and Y
+	pressure = 512   // half of the most, as for mapped keys
+	size     = 6
+
+	step = 2 * time.Second // for one command, and to connect
+	// lost: a page that has a finger down says so at least every half second. One that says nothing any more (the phone
+	// is out of reach) must not leave it on the screen.
+	lost = 1500 * time.Millisecond
+	idle = 10 * time.Second
+)
+
+// ErrTooMany: there is no room for another finger.
+var ErrTooMany = errors.New("同时按住的手指太多")
+
+// Finger is one that is on the screen. X and Y are shares (0–1) of the screen as the hardware has it, not turned.
+type Finger struct {
+	ID int64   `json:"id"`
+	X  float64 `json:"x"`
+	Y  float64 `json:"y"`
+}
+
+type console interface {
+	Command(command string, timeout time.Duration) error
+	Close() error
+}
+
+// open is adb.OpenConsole; a test replaces it.
+var open = func(ctx context.Context, port int) (console, error) {
+	c, err := adb.OpenConsole(ctx, port, step)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// Screens are the touch screens of the instances. A nil *Screens has none.
+type Screens struct {
+	mu sync.Mutex
+	of map[int]*screen
+}
+
+type owner struct {
+	source string
+	id     int64
+}
+
+type contact struct {
+	slot int
+	x, y int
+}
+
+type screen struct {
+	mu       sync.Mutex
+	conn     console
+	qemu     int // the process it belongs to
+	down     map[owner]*contact
+	tracking int
+	idle     *time.Timer
+	watch    map[string]*time.Timer // of the sources that have a finger down
+}
+
+func (t *Screens) at(i int) *screen {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.of == nil {
+		t.of = map[int]*screen{}
+	}
+	if t.of[i] == nil {
+		t.of[i] = &screen{down: map[owner]*contact{}, watch: map[string]*time.Timer{}}
+	}
+	return t.of[i]
+}
+
+// Set says which fingers of source are on the screen of instance i, which runs as process qemu with its console at port:
+// a new one is put down, one that is not there any more is lifted, the others move. The fingers of other sources stay.
+func (t *Screens) Set(ctx context.Context, i, qemu, port int, source string, fingers []Finger) error {
+	s := t.at(i)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conn != nil && s.qemu != qemu {
+		s.drop()
+	}
+	if s.conn == nil {
+		if len(fingers) == 0 {
+			return nil
+		}
+		conn, err := open(ctx, port)
+		if err != nil {
+			return err
+		}
+		s.conn, s.qemu = conn, qemu
+		// one that a connection of before has left behind
+		if err := s.conn.Command("event send "+liftAll(), step); err != nil {
+			s.drop()
+			return err
+		}
+	}
+	events, full := s.change(source, fingers)
+	if events != "" {
+		if err := s.conn.Command("event send "+events, step); err != nil {
+			s.drop()
+			return err
+		}
+	}
+	s.keep(source, func() { t.Set(context.Background(), i, qemu, port, source, nil) }, func() { t.Close(i) })
+	return full
+}
+
+// change is what has to be sent, "" for nothing. When there is no room the fingers there are stay as they were.
+func (s *screen) change(source string, fingers []Finger) (string, error) {
+	now := map[owner]Finger{}
+	for _, f := range fingers {
+		now[owner{source, f.ID}] = f
+	}
+	var b strings.Builder
+	used := map[int]bool{}
+	for o, c := range s.down {
+		if _, stays := now[o]; o.source == source && !stays {
+			fmt.Fprintf(&b, "3:47:%d 3:57:-1 ", c.slot)
+			delete(s.down, o)
+			continue
+		}
+		used[c.slot] = true
+	}
+	var full error
+	for _, f := range fingers { // in the order they came down
+		o, x, y := owner{source, f.ID}, axis(f.X), axis(f.Y)
+		c := s.down[o]
+		switch {
+		case c == nil:
+			slot := firstSlot
+			for used[slot] {
+				slot++
+			}
+			if slot >= firstSlot+MaxFingers {
+				full = ErrTooMany
+				continue
+			}
+			used[slot] = true
+			s.tracking = s.tracking%0xffff + 1
+			s.down[o] = &contact{slot, x, y}
+			fmt.Fprintf(&b, "3:47:%d 3:57:%d 3:48:%d 3:49:%d 3:58:%d 3:53:%d 3:54:%d ", slot, s.tracking, size, size, pressure, x, y)
+		case c.x != x || c.y != y:
+			c.x, c.y = x, y
+			fmt.Fprintf(&b, "3:47:%d 3:53:%d 3:54:%d ", c.slot, x, y)
+		}
+	}
+	if b.Len() == 0 {
+		return "", full
+	}
+	return b.String() + "0:0:0", full
+}
+
+func axis(share float64) int { return int(math.Round(min(1, max(0, share)) * axisMax)) }
+
+func liftAll() string {
+	var b strings.Builder
+	for n := range MaxFingers {
+		fmt.Fprintf(&b, "3:47:%d 3:57:-1 ", firstSlot+n)
+	}
+	return b.String() + "0:0:0"
+}
+
+// keep: the timers after a change. The lock is held.
+func (s *screen) keep(source string, lift, end func()) {
+	if s.watch[source] != nil {
+		s.watch[source].Stop()
+		delete(s.watch, source)
+	}
+	for o := range s.down {
+		if o.source == source {
+			s.watch[source] = time.AfterFunc(lost, lift)
+			break
+		}
+	}
+	if s.idle != nil {
+		s.idle.Stop()
+		s.idle = nil
+	}
+	if len(s.down) == 0 {
+		s.idle = time.AfterFunc(idle, end)
+	}
+}
+
+// drop ends the connection. The lock is held.
+func (s *screen) drop() {
+	for source, timer := range s.watch {
+		timer.Stop()
+		delete(s.watch, source)
+	}
+	if s.idle != nil {
+		s.idle.Stop()
+		s.idle = nil
+	}
+	if s.conn != nil {
+		if len(s.down) > 0 {
+			s.conn.Command("event send "+liftAll(), step/4)
+		}
+		s.conn.Close()
+		s.conn = nil
+	}
+	clear(s.down)
+}
+
+// Close lifts the fingers on instance i and ends the connection. Without one it does nothing.
+func (t *Screens) Close(i int) {
+	if t == nil {
+		return
+	}
+	s := t.at(i)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.drop()
+}

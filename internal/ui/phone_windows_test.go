@@ -1004,3 +1004,30 @@ func TestPhoneExportBlocksPowerActions(t *testing.T) {
 	}
 	t.Logf("paired phone real HTTP: offline -> %s while archive job, no power activity, desktop cancels archive -> offline", got.State)
 }
+
+func TestTouch(t *testing.T) {
+	h := newHarness(t, nil)
+	h.f.put(3, emu.StatusOnline)
+	screenOf(h, rotation90)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h.s.shots.mu.Lock()
+	e := h.s.shots.entry(3)
+	e.rotation = &shotRotation{ctx: ctx, cancel: cancel, known: true, angle: rotation90}
+	e.invalidateShotRotation()
+	h.s.shots.mu.Unlock()
+	resp := h.do("GET", "/api/instances/3/screenshot?format=rgba", nil)
+	resp.Body.Close()
+	layout := resp.Header.Get("X-Shot-Layout")
+	touch := func(i int, layout, fingers string) *http.Response {
+		return h.do("POST", fmt.Sprintf("/api/instances/%d/input", i), fmt.Sprintf(`{"type":"touch","layout":%q,"fingers":%s}`, layout, fingers))
+	}
+	expect(t, touch(3, layout, `[{"id":7,"x":0.25,"y":1}]`), 200, nil)
+	expectError(t, touch(3, "another", `[{"id":7,"x":0.5,"y":1}]`), 409, errs.Busy) // and it is lifted
+	expect(t, touch(3, "another", `[]`), 200, nil)
+	expectError(t, touch(3, layout, `[{"id":7,"x":1.5,"y":1}]`), 400, errs.InvalidArgument)
+	expectError(t, touch(4, layout, `[{"id":7,"x":0,"y":0}]`), 409, errs.Busy)
+	if want := []string{"3 desk [{7 0 0.25}]", "3 desk []", "3 desk []"}; !slices.Equal(h.f.touched, want) {
+		t.Fatalf("%q", h.f.touched)
+	}
+}

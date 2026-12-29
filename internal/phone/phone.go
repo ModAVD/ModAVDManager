@@ -46,6 +46,15 @@ type Instance struct {
 	Note     string    `json:"note"`
 	// NoText is why a running instance takes no text: the code POST …/input would answer with. Empty: as far as is known, it does.
 	NoText string `json:"no_text,omitempty"`
+	// Touch: it takes fingers while they move (Backend.Touch). Without it a gesture is sent when it is over.
+	Touch bool `json:"touch,omitempty"`
+}
+
+// Finger is one that is on the picture, X and Y the share of it (0–1).
+type Finger struct {
+	ID int64   `json:"id"`
+	X  float64 `json:"x"`
+	Y  float64 `json:"y"`
 }
 
 // Progress of a boot, a creation or a shutdown; what is not known is left out.
@@ -78,6 +87,8 @@ type Backend interface {
 	Tap(ctx context.Context, i int, x, y float64, matches ScreenCheck) error
 	Swipe(ctx context.Context, i int, x, y, toX, toY float64, ms int, matches ScreenCheck) error
 	Key(ctx context.Context, i int, key string) error
+	// Touch says which fingers of a phone are on the picture now. None lifts them all and needs no matching screen.
+	Touch(ctx context.Context, i int, device string, fingers []Finger, matches ScreenCheck) error
 	// Type puts text and keys into the field that has the focus. What is typed next may use the same connection to the
 	// instance's IME: TypingDone lets go of it.
 	Type(ctx context.Context, i int, ops []typing.Op) error
@@ -175,6 +186,7 @@ type undo struct {
 // limit of what one phone may ask for.
 type limit struct {
 	input   bucket
+	touch   bucket
 	thumbs  bucket
 	screens bucket
 	waiting int
