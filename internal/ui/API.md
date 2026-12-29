@@ -28,6 +28,7 @@
 - 补全组件和它的许可协议看 `RootInfo.capabilities.components_fetch`。
 - 强制关机（`force: true`）看 `InstanceInfo.engine_caps.force_stop`。
 - 不带 `headless` 的开机现在会不会打开窗口，看 `Info.window_start`。
+- 日志的 `kind=crash` 看 `RootInfo.live_logcat_supported`。为 `true` 时（Linux），`kind=logcat` 也改为现读运行中的实例。
 
 | 功能 | 接口 |
 | --- | --- |
@@ -265,7 +266,7 @@ GET `/api/keymap/vendor-sources?vendor=ldplayer` 列出安装，带 `sourceInsta
 | POST | `/api/instances/{i}/screenshot` | `{}` | `{file}`：把当前画面按原尺寸存成 PNG，放进当前用户的「图片」文件夹，`file` 是文件名，形如 `主号 2026-12-23 21-04-05.png`；重名时加序号，不覆盖。文件夹和文件名都不由页面给。没开机 409 `busy`，找不到「图片」文件夹 404 `not_found`，写不进去 500 `internal` |
 | POST | `/api/instances/{i}/window` | `{}` | `{}`：把这台实例的模拟器窗口显示出来并放到最前。新引擎的实例在后台运行时，会先给它打开窗口，不用重启（同 `modavd window <i> show`）。没开机 409 `busy`，窗口没能出现（包括在后台运行的安卓 14 实例，以及 Linux 上没装窗口程序）422 `not_ready`，`engine_caps.window_show` 为 `false` 时 422 `unsupported`。Linux 只负责打开：已经有窗口时不会再开一个，也不能把它放到最前 |
 | DELETE | `/api/instances/{i}/window` | `{}` | `{}`：关闭这台实例的模拟器窗口，实例不关机，继续在后台运行（同 `modavd window <i> detach`）；本来就没有窗口的不变。仅新引擎，安卓 14 实例和 `engine_caps.window_detach` 为 `false` 时 422 `unsupported`；没开机 409 `busy` |
-| GET | `/api/instances/{i}/log?kind=emulator\|logcat&lines=300` | | `text/plain; charset=utf-8`，最新那份日志的末尾；没有回 404 |
+| GET | `/api/instances/{i}/log?kind=emulator\|logcat\|crash&lines=300` | | `text/plain; charset=utf-8`，最新那份日志的末尾，最多 1 MiB；没有回 404。`lines` 是 1–10000。`live_logcat_supported` 为 `true` 时，`logcat` 从运行中的实例现读，不写文件；`crash` 是安卓的崩溃记录，加上 Unity 自己写进普通日志的崩溃（标签 `CRASH`），没有崩溃时是空的。没开机时 `logcat` 给以前存下的，没有就和 `crash` 一样回 422 `not_ready`；尚未开机完成、读不到时也是 `not_ready`，超时回 504 `timeout`。字段不为 `true` 时，`crash` 回 400 `invalid_argument` |
 | GET | `/api/instances/{i}/proxy` | | `ProxyView`，见下 |
 | PUT | `/api/instances/{i}/proxy` | `{enabled?: bool, server?: string, apps?: [string]}` | `ProxyView`：给出的项换成新值，没给的不变；一项都没给回 400 `usage`。`server` 可以不写协议（探测出来）或写 `auto`（取这台电脑的代理设置）；第一次打开没给地址也按 `auto`。地址探测不到回 502 `proxy_unavailable`。实例开着就马上生效，几秒内回 |
 | GET | `/api/instances/{i}/packages` | | `{"packages":[{"package","name","uid","system"}]}`：实例里装的第三方应用，加上装了的话「Google Play 服务」（`system: true`）；`name` 是认得的游戏的中文名和「Google Play 服务」，其余是 `""`。认得的游戏在前，然后按包名排。开着机时取客体并更新最近名单，没开机时返回最近一次名单；从没记过且没开机回 409 `busy`。使用上次保存的名单时会带 `cached: true`。游戏选择器会过滤系统应用。 |
