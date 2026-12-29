@@ -1,6 +1,7 @@
 // ModAVD is the desktop manager of one root. It runs ui's local server and opens
 // an Edge app window on Windows or the default browser on macOS (optionally Chrome
-// app mode). On Linux x64 it uses GTK or a private browser login file. On Windows
+// app mode). On Linux x64 it uses the package's FlutterUI (flutter.go), GTK or a
+// private browser login file. On Windows
 // it also puts an icon in the tray and registers the instances' boss keys; closing
 // the page leaves it there until 退出 in the icon's menu. Elsewhere
 // closing the page ends it after running jobs finish. A second launch on the same
@@ -95,8 +96,8 @@ func main() {
 // Only the GTK build registers a desktop host. Portable builds keep the browser path.
 var newDesktop func(fallback func()) ui.Desktop
 
-func useDesktop(noWindow, browser bool) bool {
-	return newDesktop != nil && !noWindow && !browser && !ui.HeadlessHost()
+func useDesktop(r *root.Root, noWindow, browser bool) bool {
+	return (newDesktop != nil || flutterUI(r) != "") && !noWindow && !browser && !ui.HeadlessHost()
 }
 
 var usage = func() string {
@@ -197,7 +198,7 @@ func run(args []string) (code int) {
 		logFile.Close()
 		return 0
 	}
-	inst, err := lockInstance(r)
+	inst, err := lockForStart(r, a.handoffID)
 	releaseStart()
 	if err != nil {
 		log.Errorf("%v", err)
@@ -209,11 +210,15 @@ func run(args []string) (code int) {
 	}
 	defer inst.release()
 	keepCrashes(r.LogsDir(), inst.left, log)
+	pkg, exitCode, done := startPackage(r, inst, args, a.handoffID, log)
+	if done {
+		return exitCode
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var readyErr error
-	native := useDesktop(a.noWindow, a.browser)
+	native := useDesktop(r, a.noWindow, a.browser)
 	opt := ui.Options{
 		Root:         r,
 		Log:          log,
@@ -231,13 +236,29 @@ func run(args []string) (code int) {
 					readyErr = err
 					stop()
 				}
-			} else if browserFile && !native {
+				return
+			}
+			if pkg != nil {
+				if err := pkg.Ready(); err != nil {
+					log.Errorf("没能确认新版: %v", err)
+				}
+			}
+			if browserFile && !native {
 				showBrowserFile(loginPath(inst.path), a.noWindow)
 			}
 		},
 	}
-	if newDesktop != nil && !ui.HeadlessHost() {
-		opt.Desktop = newDesktop(func() { showBrowserFile(loginPath(inst.path), false) })
+	var afterUpdate func() bool
+	if pkg != nil {
+		if a.handoffID != "" {
+			afterUpdate = pkg.FlutterRuns
+		}
+		if fromRoot(r) {
+			opt.Package = pkg
+		}
+	}
+	if !ui.HeadlessHost() {
+		opt.Desktop = openDesktop(r, inst, afterUpdate, log)
 	}
 	if a.dev {
 		opt.IdleExit = -1
@@ -248,8 +269,20 @@ func run(args []string) (code int) {
 	if readyErr != nil {
 		err = readyErr
 	}
+	if pkg != nil && err == nil && pkg.Prepared() {
+		return finishPackage(r, pkg, inst, opt.Reopen, log)
+	}
 	if err != nil {
 		log.Errorf("%v", err)
+		if pkg != nil {
+			if back, abortErr := pkg.Abort(); abortErr != nil {
+				inst.release()
+				fatalErr("管理器启动失败", abortErr)
+				return 1
+			} else if back {
+				return runRootManager(r, inst, args, log)
+			}
+		}
 		// let go of the root first: the message box stays up until it is clicked away, and a new launch meanwhile
 		// must not take this dead manager for a running one
 		inst.release()
@@ -390,6 +423,10 @@ func reopen(r *root.Root, noWindow, alternateWindow bool, log *logx.Logger, id u
 	}
 	st, err := readStateWait(r, 5*time.Second)
 	if err != nil {
+		if update.LinuxUpdating(r) {
+			notice(update.UpdatingMessage)
+			return 0
+		}
 		log.Errorf("已有管理器在运行，但读不到它的地址: %v", err)
 		advice := "请关掉已经打开的管理器窗口，等十几秒后再打开；还不行就在任务管理器里结束 ModAVD.exe。"
 		if runtime.GOOS == "darwin" {
@@ -413,7 +450,7 @@ func reopen(r *root.Root, noWindow, alternateWindow bool, log *logx.Logger, id u
 		log.Infof("已请管理器开实例 %d", start.Index)
 	}
 	if browserFile {
-		if useDesktop(noWindow, alternateWindow) {
+		if useDesktop(r, noWindow, alternateWindow) {
 			status, _, err := postManager(st, "api/window", struct{}{})
 			if err == nil && status == http.StatusNoContent {
 				return 0
