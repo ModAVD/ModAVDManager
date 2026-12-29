@@ -87,6 +87,7 @@ type CollectOptions struct {
 // CollectResult describes the zip that was written.
 type CollectResult struct {
 	ZipPath  string   `json:"zip_path"`
+	Folder   string   `json:"folder,omitempty"` // macOS and Linux: its folder, when that is not the desktop
 	ZipBytes int64    `json:"zip_bytes"`
 	ZipSize  string   `json:"zip_size"` // as printed: 6.8 MB
 	Entries  []string `json:"entries"`  // in zip order

@@ -111,14 +111,18 @@ func TestLinuxReportLeavesOutPrivateData(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := linuxTestHost{&fakeHost{sc: &sc}, linuxFiles(fullLinux())}
-	report := linuxReport(nil, []string{home, "private-host", "zq"}, testOpen)
+	report := linuxReport(host.facts, nil, nativeIdentity{homes: []string{home}, hosts: []string{"private-host"}, users: []string{"alicewang", "zq"}}, testOpen)
 	config, err := json.Marshal(report.config(t.Context(), r, host, report.instances(r), CollectOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := report.collect(t.Context(), r, host, CollectOptions{OutDir: testutil.TempDir(t), StageDir: testutil.TempDir(t), NoExplorer: true})
+	out := testutil.TempDir(t)
+	result, err := report.collect(t.Context(), r, host, CollectOptions{OutDir: out, StageDir: testutil.TempDir(t), NoExplorer: true})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if result.Folder != out {
+		t.Errorf("the folder is %q, want %q", result.Folder, out)
 	}
 	all := zipText(t, result.ZipPath)
 	for _, private := range []string{
@@ -163,7 +167,7 @@ func TestLinuxReportWithoutKVMAndGraphics(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			host := linuxTestHost{&fakeHost{sc: &scenario{DriveErr: "no drive"}}, linuxFiles(nil)}
 			out := testutil.TempDir(t)
-			result, err := linuxReport(tc.kvm, nil, testOpen).collect(t.Context(), linuxTestRoot(t), host,
+			result, err := linuxReport(host.facts, tc.kvm, nativeIdentity{}, testOpen).collect(t.Context(), linuxTestRoot(t), host,
 				CollectOptions{OutDir: out, StageDir: testutil.TempDir(t), NoExplorer: true})
 			if err != nil {
 				t.Fatal(err)
@@ -175,6 +179,67 @@ func TestLinuxReportWithoutKVMAndGraphics(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// What the check of the Android Emulator prints to a user outside the kvm group (cpu_accelerator.cc).
+const noKVMAccess = "This user doesn't have permissions to use KVM (/dev/kvm).\n" +
+	"The KVM line in /etc/group is: [kvm:x:36:bobsmith,carol]\n\n" +
+	"If the current user has KVM permissions,\nthe KVM line in /etc/group should end with \":\" followed by your username.\n\n" +
+	"You may need to log out and back in for changes to take effect.\n"
+
+func TestLinuxReportKeepsTheKVMVerdict(t *testing.T) {
+	files := fullLinux()
+	files["proc/sys/kernel/osrelease"] = "5.15.153.1-microsoft-standard-WSL2\n"
+	for _, tc := range []struct{ name, stdout, stderr, want string }{
+		{"no permission", "accel:\n11\n" + noKVMAccess + "\naccel\n", "ProbeKVM: " + noKVMAccess,
+			"模拟器检查退出码 11：accel: 11 This user doesn't have permissions to use KVM ([路径])."},
+		{"other words", "accel:\n11\nkvm:x:36:bobsmith,carol\nask bobsmith@example.com\nyour username is missing\n", "",
+			"模拟器检查退出码 11：accel: 11 [用户组] ask [邮箱] [含账号或凭据字段的整行已移除]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output, err := json.Marshal(map[string]any{"Run": map[string]any{"emulator-check": map[string]any{"Exit": 11, "Stdout": tc.stdout, "Stderr": tc.stderr}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sc scenario
+			if err := json.Unmarshal(output, &sc); err != nil {
+				t.Fatal(err)
+			}
+			host := linuxTestHost{&fakeHost{sc: &sc}, linuxFiles(files)}
+			report, r := linuxReport(host.facts, fs.ErrPermission, nativeIdentity{}, testOpen), linuxTestRoot(t)
+			want := "KVM：有 KVM 设备，但当前用户不能读写；" + tc.want
+			config := report.config(t.Context(), r, host, report.instances(r), CollectOptions{})
+			if config.Acceleration != want {
+				t.Errorf("got  %q\nwant %q", config.Acceleration, want)
+			}
+			result, err := report.collect(t.Context(), r, host, CollectOptions{OutDir: testutil.TempDir(t), StageDir: testutil.TempDir(t), NoExplorer: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, text := range map[string]string{"the summary": result.Summary, "the copied text": config.Text} {
+				for _, line := range []string{"\n硬件加速：" + want + "\n", "系统：Ubuntu 26.04 LTS（内核 5.15.153.1-microsoft-standard-WSL2，x86_64）\n"} {
+					if !strings.Contains(text, line) {
+						t.Errorf("%s lacks %q:\n%s", name, line, text)
+					}
+				}
+				if strings.Contains(text, "bobsmith") || strings.Contains(text, "carol") {
+					t.Errorf("%s names other accounts:\n%s", name, text)
+				}
+			}
+		})
+	}
+}
+
+func TestOtherFolder(t *testing.T) {
+	home := testutil.TempDir(t)
+	desktop, asked := filepath.Join(home, "Desktop"), filepath.Join(home, "asked")
+	for _, tc := range []struct{ asked, out, want string }{
+		{"", desktop, ""}, {"", home, home}, {asked, asked, asked},
+	} {
+		if got := otherFolder(tc.asked, tc.out, home); got != tc.want {
+			t.Errorf("asked %q, saved in %q: got %q, want %q", tc.asked, tc.out, got, tc.want)
+		}
 	}
 }
 
@@ -194,7 +259,7 @@ func TestLinuxReportFollowsNoLinks(t *testing.T) {
 		}
 	}
 	host := linuxTestHost{&fakeHost{sc: &scenario{}}, linuxFiles(nil)}
-	result, err := linuxReport(nil, nil, testOpen).collect(t.Context(), r, host,
+	result, err := linuxReport(host.facts, nil, nativeIdentity{}, testOpen).collect(t.Context(), r, host,
 		CollectOptions{OutDir: testutil.TempDir(t), StageDir: testutil.TempDir(t), NoExplorer: true})
 	if err != nil {
 		t.Fatal(err)

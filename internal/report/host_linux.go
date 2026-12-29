@@ -23,31 +23,26 @@ type linuxHost struct {
 
 func newHost() (Host, error) { return linuxHost{linuxFacts: linuxFacts{os.DirFS("/")}}, nil }
 
-func thisLinux() nativeReport {
-	return linuxReport(linux.KVMAccess(), linuxIdentifiers(), posix.OpenDiagnostic)
+func (h linuxHost) report() nativeReport {
+	return linuxReport(h.linuxFacts, linux.KVMAccess(), linuxIdentity(), posix.OpenDiagnostic)
 }
 
-// linuxIdentifiers are the account's own name and home, which a service or su can leave out of the environment, and
-// the host name without its domain, as most programs print it.
-func linuxIdentifiers() []string {
-	var out []string
+// linuxIdentity adds the account's own name and home, which a service or su can leave out of the environment.
+func linuxIdentity() nativeIdentity {
+	id := localIdentity()
 	if u, err := user.Current(); err == nil {
-		out = append(out, u.HomeDir, u.Username)
+		id.homes, id.users = append(id.homes, u.HomeDir), append(id.users, u.Username)
 	}
-	if name, err := os.Hostname(); err == nil {
-		short, _, _ := strings.Cut(name, ".")
-		out = append(out, short)
-	}
-	return out
+	return id
 }
 
 func (h linuxHost) configuration(ctx context.Context, r *root.Root) *ConfigResult {
-	n := thisLinux()
+	n := h.report()
 	return n.config(ctx, r, h, n.instances(r), CollectOptions{})
 }
 
 func (h linuxHost) collect(ctx context.Context, r *root.Root, opt CollectOptions) (*CollectResult, error) {
-	return thisLinux().collect(ctx, r, h, opt)
+	return h.report().collect(ctx, r, h, opt)
 }
 
 func (linuxHost) Drive(path string) (Drive, error) {

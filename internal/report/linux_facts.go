@@ -137,7 +137,7 @@ func (l linuxFacts) VideoControllers(context.Context) ([]VideoController, error)
 }
 
 // linuxReport is the Linux part of the shared report. kvm is the answer to opening /dev/kvm for reading and writing.
-func linuxReport(kvm error, identifiers []string, open func(string, string, bool) (*os.File, error)) nativeReport {
+func linuxReport(facts linuxFacts, kvm error, identity nativeIdentity, open func(string, string, bool) (*os.File, error)) nativeReport {
 	acceleration := "KVM：当前用户可以使用"
 	switch {
 	case errors.Is(kvm, fs.ErrNotExist):
@@ -145,15 +145,16 @@ func linuxReport(kvm error, identifiers []string, open func(string, string, bool
 	case kvm != nil:
 		acceleration = "KVM：有 KVM 设备，但当前用户不能读写"
 	}
+	identity.release, _ = facts.read("proc/sys/kernel/osrelease")
 	return nativeReport{
 		title: "ModAVD Linux 问题信息",
 		privacyNote: "隐私提示：问题包只保存在本机，管理器和命令行都不会上传它。\n" +
 			"包含硬件、Linux / KVM / 显卡驱动、桌面会话类型、组件版本、实例配置白名单和经过脱敏的本目录模拟器日志。" +
 			"不会收集磁盘镜像、截图、账号配置、进程环境、系统日志、崩溃转储或其他应用日志。\n" +
 			"常见凭据字段、路径和设备标识会被过滤；上传前仍请检查全部内容。",
-		progress:    "正在收集：Linux / CPU / 内存 / KVM / 显卡",
-		identifiers: identifiers,
-		open:        open,
+		progress: "正在收集：Linux / CPU / 内存 / KVM / 显卡",
+		identity: identity,
+		open:     open,
 		system: func(info OSInfo) string {
 			return fmt.Sprintf("%s（内核 %s，%s）", info.Caption, info.Version, info.OSArchitecture)
 		},
