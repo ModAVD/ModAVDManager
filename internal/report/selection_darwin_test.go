@@ -106,7 +106,7 @@ func TestDarwinCollectInstanceSelection(t *testing.T) {
 	for _, index := range []int{1, 2} {
 		name := root.AvdName(index)
 		dir := filepath.Join("avd", name+".avd")
-		write(filepath.Join(dir, "config.ini"), "AvdId="+name+"\n")
+		write(filepath.Join(dir, "config.ini"), "avd.id="+name+"\n")
 		write(filepath.Join(dir, "launch.log"), "launch-marker-"+name)
 		write(filepath.Join("logs", name+"-run.log"), "root-log-marker-"+name)
 	}
@@ -163,7 +163,7 @@ func TestDarwinScopedLogCounts(t *testing.T) {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "config.ini"), []byte("AvdId="+name+"\n"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "config.ini"), []byte("avd.id="+name+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -153,7 +153,6 @@ func linuxReport(kvm error, identifiers []string, open func(string, string, bool
 			"常见凭据字段、路径和设备标识会被过滤；上传前仍请检查全部内容。",
 		progress:    "正在收集：Linux / CPU / 内存 / KVM / 显卡",
 		identifiers: identifiers,
-		avdKey:      "avd.id",
 		open:        open,
 		system: func(info OSInfo) string {
 			return fmt.Sprintf("%s（内核 %s，%s）", info.Caption, info.Version, info.OSArchitecture)

@@ -19,7 +19,6 @@ func macReport() nativeReport {
 			"不会收集磁盘镜像、截图、账号配置、进程环境、系统崩溃转储或其他应用日志。\n" +
 			"常见凭据字段、路径和设备标识会被过滤；上传前仍请检查全部内容。",
 		progress: "正在收集：macOS / CPU / 内存 / HVF / Metal",
-		avdKey:   "AvdId",
 		open:     posix.OpenDiagnostic,
 		system: func(info OSInfo) string {
 			return fmt.Sprintf("%s %s（%s，%s）", info.Caption, info.Version, info.BuildNumber, info.OSArchitecture)
