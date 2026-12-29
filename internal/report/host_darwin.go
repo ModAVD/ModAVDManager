@@ -13,18 +13,14 @@ import (
 	"syscall"
 	"time"
 
-	"modavd/internal/errs"
-	"modavd/internal/host"
 	"modavd/internal/macos"
 )
 
 // macHost adapts native host data to the existing public diagnostics contract.
 // Windows-only sources explicitly report unsupported and are never fabricated.
-type macHost struct{}
+type macHost struct{ posixHost }
 
 func newHost() (Host, error) { return &macHost{}, nil }
-
-func macUnsupported(what string) error { return errs.New(errs.Unsupported, what+"不适用于 macOS") }
 
 func (h *macHost) OS(ctx context.Context) (OSInfo, error) {
 	version, err := h.Run(ctx, "/usr/bin/sw_vers", []string{"-productVersion"}, 5*time.Second)
@@ -69,10 +65,6 @@ func (h *macHost) HVFSupport(context.Context) (bool, error) {
 	return value == 1, err
 }
 
-func (*macHost) ComputerSystem(context.Context) (ComputerSystem, error) {
-	return ComputerSystem{}, macUnsupported("Windows HypervisorPresent 查询")
-}
-
 func (h *macHost) VideoControllers(ctx context.Context) ([]VideoController, error) {
 	devices, err := macos.MetalDevices(ctx)
 	var result []VideoController
@@ -80,55 +72,6 @@ func (h *macHost) VideoControllers(ctx context.Context) ([]VideoController, erro
 		result = append(result, VideoController{Name: name, DriverVersion: "macOS / Metal"})
 	}
 	return result, err
-}
-
-func (*macHost) OptionalFeatures(context.Context) ([]OptionalFeature, error) {
-	return nil, macUnsupported("Windows 可选功能")
-}
-func (*macHost) Antivirus(context.Context) ([]Antivirus, error) {
-	return nil, macUnsupported("Windows 安全中心")
-}
-func (*macHost) DiskKind(context.Context, string) (string, string, error) {
-	return "", "", macUnsupported("Windows 磁盘总线查询")
-}
-func (*macHost) AppEvents(context.Context) ([]AppEvent, error) {
-	return nil, macUnsupported("Windows 事件日志")
-}
-func (*macHost) CurrentVersion() (CurrentVersion, error) {
-	return CurrentVersion{}, macUnsupported("Windows 注册表")
-}
-func (*macHost) UninstallEntries() ([]UninstallEntry, error) {
-	return nil, macUnsupported("Windows 卸载注册表")
-}
-func (*macHost) ProductVersion(string) (string, error) {
-	return "", macUnsupported("Windows 版本资源")
-}
-
-func (*macHost) Processes(match func(string) bool) ([]Process, error) {
-	processes, err := host.ListProcesses()
-	var out []Process
-	for _, p := range processes {
-		if !match(p.Name) {
-			continue
-		}
-		// Do not expose other processes' command lines or environments to reports.
-		out = append(out, Process{PID: p.PID, Name: p.Name, Started: p.StartedAt()})
-	}
-	return out, err
-}
-
-func (*macHost) Listeners() ([]Listener, error) {
-	listeners, err := host.Listeners()
-	var out []Listener
-	for _, l := range listeners {
-		out = append(out, Listener{Port: l.Port, PID: l.PID})
-	}
-	return out, err
-}
-
-func (*macHost) Run(ctx context.Context, exe string, args []string, timeout time.Duration) (RunResult, error) {
-	r, err := macos.RunDiagnostic(ctx, exe, args, timeout)
-	return RunResult{TimedOut: r.TimedOut, ExitCode: r.ExitCode, Stdout: r.Stdout, Stderr: r.Stderr}, err
 }
 
 func (*macHost) Drive(path string) (Drive, error) {
