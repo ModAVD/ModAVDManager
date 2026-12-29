@@ -256,7 +256,7 @@ func (m *Manager) windowBootIdentity(i int, q host.Process) windowrec.Record {
 // The process side of the window program, replaceable by tests (which use a fake process table
 // instead of starting anything).
 var (
-	windowProgramFind        = host.FindProcess
+	windowProgramFind        = host.ProcessIdentity
 	windowProgramImagePath   = func(p host.Process) (string, error) { return p.ImagePath() }
 	windowProgramCommandLine = func(p host.Process) ([]string, error) { return p.CommandLine() }
 	windowProgramWaited      = func(p host.Process, d time.Duration) bool { return p.Wait(d) }

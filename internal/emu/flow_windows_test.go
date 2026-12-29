@@ -6128,6 +6128,76 @@ func TestToggleBossKeyWindows(t *testing.T) {
 	}
 }
 
+// Polls take only a verified window target. A live PID with another creation
+// time must not be accepted as the recorded window.
+func TestBossKeyTargetsWindowsIdentity(t *testing.T) {
+	m, windows := bossKeyWindows(t, []int{1, 2}, 3)
+	rec, ok := m.readWindowRecord(1)
+	if !ok {
+		t.Fatal("missing window record")
+	}
+	check := func(first bool) {
+		t.Helper()
+		targets, err := m.BossKeyTargets(t.Context())
+		if err != nil || len(targets) != 3 {
+			t.Fatalf("targets: %+v, %v", targets, err)
+		}
+		want := []BossKeyTarget{
+			{Index: 1, BossKey: sharedBossKey},
+			{Index: 2, BossKey: sharedBossKey, Windowed: true, PID: windows[2].PID},
+			{Index: 3, BossKey: sharedBossKey},
+		}
+		if first {
+			want[0].Windowed, want[0].PID = true, windows[1].PID
+		}
+		if !slices.Equal(targets, want) {
+			t.Fatalf("targets: %+v, want %+v", targets, want)
+		}
+	}
+	check(true)
+	stale := rec
+	stale.Created++
+	if err := m.writeWindowRecord(1, stale); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := m.writeWindowRecord(1, rec); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}
+
+// One operation is the background tray's poll, using the same real-process
+// fixture as the boss-key benchmark but without dispatching window operations.
+func BenchmarkBossKeyTargetsWindows(b *testing.B) {
+	for _, n := range []int{1, 5, 9} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			indexes := []int{0, 1, 2, 3, 4, 6, 7, 8, 9}[:n]
+			m, windows := bossKeyWindows(b, indexes)
+			synthetic := qemuScan
+			withVar(b, &qemuScan, func(ids []int) map[int]host.Process {
+				if _, err := listQemuProcesses(); err != nil {
+					b.Fatal(err)
+				}
+				return synthetic(ids)
+			})
+			b.ReportAllocs()
+			for b.Loop() {
+				targets, err := m.BossKeyTargets(b.Context())
+				if err != nil || len(targets) != n {
+					b.Fatalf("targets: %+v, %v", targets, err)
+				}
+				for _, target := range targets {
+					w := windows[target.Index]
+					if w == nil || !target.Windowed || target.PID != w.PID || target.BossKey != sharedBossKey {
+						b.Fatalf("target: %+v", target)
+					}
+				}
+			}
+		})
+	}
+}
+
 // One operation is one press, alternating hide and show. Discard the QEMU
 // snapshot's results, and time the window process lookups separately.
 func BenchmarkToggleBossKeyWindows(b *testing.B) {
