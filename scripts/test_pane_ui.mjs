@@ -399,10 +399,13 @@ test('后台运行 and 打开窗口: the window of an Android 17 instance goes a
   assert.equal(row(), undefined, 'only on Windows');
 });
 
-test('老板键: where the manager has them; until that is known, for an instance that has one', async () => {
+test('老板键: on Windows also without a tray icon for an instance that has one, else where the manager has them', async () => {
   await show(next(0), next(1, { boss_key: '' }));
   const there = (boss) => S.list.instances.map((x) => moreRows(x, { boss }).some((row) => row.key === 'boss'));
-  assert.deepEqual([there(null), there(true), there(false)], [[true, false], [true, true], [false, false]]);
+  for (const [capabilities, has] of [[undefined, true], [{ windows_features: true }, true], [{ windows_features: false }, false]]) { // undefined: an older back end
+    S.list = { ...S.list, capabilities };
+    assert.deepEqual([there(null), there(true), there(false)], [[has, false], [true, true], [has, false]], JSON.stringify(capabilities));
+  }
 });
 
 test('Android 14: KernelSU, Play Store and OpenGL ES instead of what only the new one has', async () => {

@@ -110,7 +110,8 @@ export function moreRows(inst, read = {}) {
       dirty: Object.keys(draftOf(i, 'proxy')).length > 0, page: 'proxy' },
     (can(inst, 'compact') || canGrow(inst)) && { key: 'disk', icon: 'disk', label: T.page.disk,
       value: used >= 0 ? T.card.disk(shortBytes(used)) : '', dirty: edited.includes('data_limit'), page: 'disk' },
-    can(inst, 'change') && (read.boss ?? inst.boss_key) && { key: 'boss', icon: 'eyeOff', label: T.page.boss, value: inst.boss_key || T.val.noKey, page: 'boss' },
+    // on Windows a key that is set can be seen and changed also while there is no tray icon
+    can(inst, 'change') && (read.boss || (inst.boss_key && hostCan('windows_features'))) && { key: 'boss', icon: 'eyeOff', label: T.page.boss, value: inst.boss_key || T.val.noKey, page: 'boss' },
     hasModels(inst) && { key: 'model', icon: 'phone', label: T.page.model, value: read.model,
       dirty: edited.some((key) => key === 'device_profile' || Object.hasOwn(T.model.fields, key)), page: 'model' },
     instanceArchiveOffered() && inst.engine === 'next' && { key: 'export-instance', icon: 'file', label: T.job['export-instance'],
