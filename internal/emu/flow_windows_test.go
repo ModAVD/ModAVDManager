@@ -8499,6 +8499,8 @@ func TestNextWindowProgramKeymapGate(t *testing.T) {
 		enabled, attach bool
 	}{
 		{"ordinary map handshakes", `{"type":"tap","point":[0.25,0.75],"durationMs":60}`, true, true},
+		{"cursor swipe requires pairing", `{"type":"swipeToCursor","from":[0.25,0.75],"durationMs":60}`, true, false},
+		{"disabled cursor swipe not passed", `{"type":"swipeToCursor","from":[0.25,0.75],"durationMs":60}`, false, false},
 		{"escaping needs proof", `{"type":"guestKey","key":"ESCAPE","mode":"pulse"}`, true, false},
 		{"disabled selected Escape not passed", `{"type":"guestKey","key":"ESCAPE","mode":"pulse"}`, false, false},
 	} {
@@ -8522,6 +8524,7 @@ func TestNextWindowProgramKeymapGate(t *testing.T) {
 			raw, ok := lastEnv(env, "MODAVD_KEYMAP_NEXT")
 			if !ok || json.Unmarshal([]byte(raw), &next) != nil || next.Protocol != 1 || session == "" ||
 				next.MaxSchemaVersion != keymap.MacroVersion || !slices.Contains(next.Features, keymap.PressReleaseFeature) ||
+				!slices.Contains(next.Features, keymap.SwipeToCursorFeature) ||
 				next.Session != session || next.Document != path || next.Root != m.Root.Dir || next.Instance != i || !filepath.IsAbs(next.CLI) {
 				t.Fatalf("missing or mismatched managed window context: %+v", next)
 			}

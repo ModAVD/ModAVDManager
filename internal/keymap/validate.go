@@ -195,6 +195,13 @@ func (a Action) validate(field string, v Viewport) error {
 		if !point(a.From) || !point(a.To) || slices.Equal(a.From, a.To) {
 			return invalid(field, "滑动起点与终点必须是画面内的不同坐标")
 		}
+	case swipeToCursorAction:
+		if !point(a.From) {
+			return invalid(field+".from", "位置必须是画面内的归一化坐标")
+		}
+		if a.To != nil || a.Point != nil || a.Center != nil || a.Radius != 0 || a.Key != "" {
+			return invalid(field, "不支持此动作")
+		}
 	case "joystick", ldPlayerJoystickAction:
 		if !point(a.Center) || !normalized(a.Radius) || a.Radius <= 0 || a.Radius > 0.5 {
 			return invalid(field, "摇杆中心或半径无效")
@@ -221,7 +228,7 @@ func (a Action) validate(field string, v Viewport) error {
 	default:
 		return invalid(field+".type", "不支持此动作")
 	}
-	if (a.Type == "tap" || a.Type == "swipe") && !duration(a.DurationMS) {
+	if (a.Type == "tap" || a.Type == "swipe" || a.Type == swipeToCursorAction) && !duration(a.DurationMS) {
 		return invalid(field+".durationMs", "时长必须是 1 到 10000 毫秒")
 	}
 	return nil
@@ -303,6 +310,9 @@ func (t Trigger) matches(field, action string) ([]triggerMatch, error) {
 	}
 	if action == "sequence" && t.Type != "button" {
 		return nil, invalid(field, "连续点按需要按键或鼠标按钮触发")
+	}
+	if action == swipeToCursorAction && t.Type != "button" {
+		return nil, invalid(field, "滑动到鼠标位置需要按键或鼠标按钮触发")
 	}
 	if (t.Type == "directional") != (action == "joystick" || action == ldPlayerJoystickAction) {
 		return nil, invalid(field, "方向键和摇杆必须成对设置")
@@ -388,6 +398,8 @@ func (a *Action) UnmarshalJSON(data []byte) error {
 		fields = []string{"point"}
 	case "swipe":
 		fields = []string{"from", "to", "durationMs"}
+	case swipeToCursorAction:
+		fields = []string{"from", "durationMs"}
 	case "joystick", ldPlayerJoystickAction:
 		fields = []string{"center", "radius"}
 	case "guestKey":

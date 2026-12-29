@@ -20,6 +20,8 @@ export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export const byId = (list = [], id) => list.find((x) => x.id === id);
 export const inUse = (doc) => (doc?.enabled && byId(doc.profiles, doc.activeProfileId)) || null;
 export const usesBack = (profile) => !!profile?.bindings.some((b) => b.action.type === 'guestKey' && b.action.key === 'ESCAPE');
+export const usesCursorSwipe = (profile) => !!profile?.bindings.some((b) => b.action.type === 'swipeToCursor');
+export const needsLiveSelection = (profile) => usesBack(profile) || usesCursorSwipe(profile);
 export const usesMacros = (profile) => !!profile?.bindings.some((b) => b.action.type === 'macroRef');
 export const usersOf = (doc, macro) => doc.profiles.filter((p) => p.bindings.some((b) => b.action.macroId === macro.id));
 
@@ -60,8 +62,8 @@ export const isThere = (doc, profile, macros) => profile.bindings.length > 0 && 
 // ---- changes, and the ones that take them back
 export const useScheme = (id, next = false) => (doc) => {
   if (id && !byId(doc.profiles, id)) return null;
-  // Android 17: a selection that is off but has 返回 in it keeps an older window from reading the document
-  const keep = next && usesBack(byId(doc.profiles, doc.activeProfileId)) ? '' : doc.activeProfileId;
+  // Android 17: an older window cannot load these profiles even if the selection is off.
+  const keep = next && needsLiveSelection(byId(doc.profiles, doc.activeProfileId)) ? '' : doc.activeProfileId;
   return { ...doc, enabled: !!id, activeProfileId: id || keep };
 };
 // back to the selection of before, while the one that was made stands
@@ -112,10 +114,11 @@ function make(i) {
   const next = () => instance(i)?.engine === 'next';
   const has = (...features) => k.caps?.protocol === 1 && (!next() || k.caps.source === 'live') && features.every((f) => k.caps.execute?.includes(f) && k.caps.edit?.includes(f));
   k.canBack = () => has('guestKey.v1') && !!k.caps.guestKeys?.includes('ESCAPE');
+  k.canCursorSwipe = () => next() && !!k.caps?.runtime && has('keymap.v1', 'swipeToCursor.v1');
   // release: there is a macro that goes on when the key is let go
   k.canMacro = (release = !!k.doc?.macros?.some((m) => m.onRelease)) => next() && !!k.caps?.runtime && has('keymap.v2', 'macro.once.v2', ...(release ? ['macro.pressRelease.v2'] : []));
   // a scheme that can be neither chosen nor put back now: the server takes it only while the window says that it can do it
-  k.locked = (profile) => (usesBack(profile) && !k.canBack()) || (usesMacros(profile) && !k.canMacro());
+  k.locked = (profile) => (usesBack(profile) && !k.canBack()) || (usesCursorSwipe(profile) && !k.canCursorSwipe()) || (usesMacros(profile) && !k.canMacro());
 
   k.look = async (signal) => {
     const caps = await api.get(path + '/capabilities', { signal }).catch(() => null);

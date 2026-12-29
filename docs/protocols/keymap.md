@@ -60,13 +60,18 @@
 | `tap` | `point` 和 `durationMs` |
 | `hold` | `point` |
 | `swipe` | 不同的 `from` 和 `to`，以及 `durationMs` |
+| `swipeToCursor` | 固定起点 `from` 和 `durationMs`，不含 `to`。仅支持 `button` 触发。 |
 | `sequence` | 连续点按，按 `steps` 数组的顺序执行，使用 `button` 触发 |
 | `joystick` | `center` 和 `radius`，与 `directional` 触发配对 |
 | `ldPlayerJoystick` | `center` 和 `radius`，与 `directional` 触发配对。保留雷电默认方向盘的触点移动和松键行为。 |
 | `systemKey` | `key` 为 `BACK` 或 `HOME` |
 | `guestKey` | 保存和回执继续使用 `ESCAPE`：经典引擎送 Android Esc（111），新引擎送 Android 返回。`mode` 为 `pulse` 时发送一次按下和松开，为 `hold` 时跟随触发键并在取消时松开。多个 `hold` 共用同一个客体键，最后一个触发键松开时才松开客体键。保持期间触发 `pulse` 会立即松开客体键，之后松开原触发键不会再次发送松开事件。触发键限无修饰键的键盘字母、主键盘数字或空格。 |
 
-位置用 `[x, y]` 表示，数值在 0 到 1 之间，相对于内容画面。摇杆半径相对于内容画面的短边，大于 0 且最多为 0.5。整个圆必须在参考画面内。时长为 1 至 10000 的整数毫秒。单独轻按支持一次性动作。立即按住只支持 `hold`，并与使用同一修饰键的组合冲突。Windows 保留的组合键无效。
+位置用 `[x, y]` 表示，数值在 0 到 1 之间，相对于内容画面。摇杆半径相对于内容画面的短边，大于 0 且最多为 0.5。整个圆必须在参考画面内。时长为 1 至 10000 的整数毫秒。单独轻按支持 `tap`、`swipe` 和 `systemKey`。立即按住只支持 `hold`，并与使用同一修饰键的组合冲突。Windows 保留的组合键无效。
+
+「滑动到鼠标位置」在主键或鼠标按钮按下时记录一次鼠标在安卓画面内的位置。从 `from` 滑到该点后自动抬起，途中移动鼠标不改变终点。鼠标在画面外、黑边上或与起点重合时不发送触摸。可搭配修饰键，不能只绑定修饰键。示例动作为 `{"type":"swipeToCursor","from":[0.25,0.5],"durationMs":250}`。
+
+此动作适用于 v1 和 v2 方案，不用于宏步骤。添加、修改或启用含此动作的方案需要配套的 Windows 新引擎窗口。能力报告须为 `protocol=1`、`source=live`，带 `runtime`，且 `execute` 和 `edit` 均含 `keymap.v1` 和 `swipeToCursor.v1`。离线时仍可导出或停用方案。
 
 可在 Windows 模拟器的键位编辑器中新建连续点按，也可导入包含该动作的方案文件。连续点按包含 1 到 64 个步骤，至少有一个 `tap`，总时长最多 60000 毫秒。`tap` 步骤包含 `type`、`point` 和 `durationMs`。`wait` 步骤包含 `type` 和 `durationMs`。按下触发按钮后执行一次，松开按钮后继续执行。自动重复和运行期间再次按下同一按钮会被忽略。失焦、暂停、急停、重载、打开编辑器或视口变化会取消连续点按。某一步点按时如果没有空闲触点，窗口会提示「触点已满」并停止本次连续点按。剩余步骤不会补跑，已完成的点按不会保持按下。启用含连续点按的方案需要支持 `sequence` 的 Windows 版 ModAVD。旧版管理器会拒绝包含 `sequence` 的实例文档和交换文件。
 
@@ -89,7 +94,7 @@
 
 回退后，在「按键映射 → 宏 → 宏编辑器 → 从备份取回…」中选择备份和需要的宏。取回的宏会作为独立副本加入草稿，保留当前方案和按键绑定。关机时可以预演或导出。保存到 v1 实例时仍需打开配套窗口并确认备份升级。命令行可用 `macro-backups` 列出备份，再用 `export` 取回宏，按需将导出结果交给 `import`。宏库为空时，导出的方案使用 v1 格式。
 
-如果备份启用了客体 Esc，而当前窗口无法确认 Android 返回能力，可以取消并打开配套窗口后重试，也可以选择「停用并恢复」（命令行加 `--disable-mapping`）。后者保留原方案和绑定，清空启用选择。撤销替换也不会自动启用映射。再次启用仍需窗口确认能力。
+如果当前窗口无法确认备份中的客体 Esc 或「滑动到鼠标位置」操作，可以取消并打开配套窗口后重试，也可以选择「停用并恢复」（命令行加 `--disable-mapping`）。后者保留原方案和绑定，清空启用选择。撤销替换也不会自动启用映射。再次启用仍需窗口确认能力。
 
 ## 导入厂商方案
 
@@ -145,7 +150,7 @@
 若要回退管理器，旧版 CLI 会校验整个文档，包括未选方案和替换备份。回退前对每个含新动作的实例执行以下步骤。
 
 1. 用新版 `keymap get <i>` 将完整文档另存为 UTF-8 JSON，保留其中的 `replacementBackup`。若要单独留存方案，用 `keymap export <i> [--profile ID]` 导出交换文件。
-2. 在完整文档的副本中删除各方案的 `guestKey` 绑定或整套方案，移除 `replacementBackup`。选中旧版兼容的方案，或将 `activeProfileId` 设为空字符串、`enabled` 设为 `false`。用目标旧版 CLI 的 `keymap validate` 从标准输入校验副本。
+2. 在完整文档的副本中删除旧版不支持的绑定（如 `guestKey`、`swipeToCursor`）或整套方案，移除 `replacementBackup`。选中旧版兼容的方案，或将 `activeProfileId` 设为空字符串、`enabled` 设为 `false`。用目标旧版 CLI 的 `keymap validate` 从标准输入校验副本。
 3. 将校验通过的副本交给新版 `keymap save <i> --expect-revision N`，N 取草稿的 `revision`。用新版 `keymap get <i>` 重新读取，确认目标旧版 `keymap validate` 可以读取保存结果，再切换管理器。
 
 命令行从标准输入读取源文件。`preview-import` 省略实例号时按通用动作预览。指定实例号会检查运行中的窗口，关机时检查下次启动所用的组件。可用 `keymap capabilities <i>` 查看结果。导入时使用同一份文件和选项，将实例预览的 `candidateHash` 填入 `CANDIDATE`。若组件变化使候选方案改变，请重新预览。使用 Next 时，即使只改了省略行或重开了窗口，也要重新预览。管理器向导会自动传入该值。命令行导入厂商文件时省略 `--candidate-hash`，只会导入通用动作。
