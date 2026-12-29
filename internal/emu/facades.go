@@ -3447,7 +3447,7 @@ func (m *Manager) InstallAPK(ctx context.Context, i int, apkPath string) (*Insta
 
 // ValidateAppPackage checks an install target before streaming the APK.
 func ValidateAppPackage(pkg string) error {
-	return (appctl.AppTarget{Package: pkg}).Validate()
+	return appctl.ValidateInstallPackage(pkg)
 }
 
 func (m *Manager) InstallNewAPK(ctx context.Context, i int, apkPath, pkg string) (*InstallResult, error) {

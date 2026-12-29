@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,7 @@ import (
 	"modavd/internal/logx"
 )
 
-// The command runs without an emulator or display. Only Start and the CLI's final Wait are expected.
+// Exercise game installation and launch on every host without an emulator or display.
 type playManager struct {
 	manager
 	start func(context.Context, int, emu.StartOptions) (*emu.StartResult, error)
@@ -21,6 +22,11 @@ type playManager struct {
 }
 
 func (*playManager) Wait(time.Duration) {}
+
+func (m *playManager) InstallNewAPK(_ context.Context, i int, path, pkg string) (*emu.InstallResult, error) {
+	m.calls++
+	return &emu.InstallResult{Index: i, APK: path, Package: pkg, Output: "Success"}, nil
+}
 
 func (m *playManager) Start(ctx context.Context, i int, opt emu.StartOptions) (*emu.StartResult, error) {
 	m.calls++
@@ -37,6 +43,20 @@ func (m *playManager) run(t *testing.T, args ...string) (int, string) {
 		t.Log(stderr.String())
 	}
 	return code, out.String()
+}
+
+func TestInstallNewPackageCLI(t *testing.T) {
+	const pkg = "com.example.game"
+	h := &playManager{}
+	code, stdout := h.run(t, "--json", "install", "2", "game file.apk", "--new-package", pkg)
+	var reply struct {
+		OK   bool
+		Data emu.InstallResult
+	}
+	if code != 0 || h.calls != 1 || json.Unmarshal([]byte(stdout), &reply) != nil || !reply.OK || reply.Data.Package != pkg ||
+		reply.Data.Index != 2 || !filepath.IsAbs(reply.Data.APK) || filepath.Base(reply.Data.APK) != "game file.apk" {
+		t.Fatalf("install exit %d, calls %d: %s", code, h.calls, stdout)
+	}
 }
 
 func TestPlayUsesOneWindowedStart(t *testing.T) {

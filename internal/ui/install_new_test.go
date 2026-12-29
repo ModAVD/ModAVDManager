@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +64,13 @@ func TestFirstInstallHTTP(t *testing.T) {
 				t.Fatalf("got %d: %s", w.Code, w.Body)
 			}
 			if tc.status != http.StatusAccepted {
+				if tc.status == http.StatusBadRequest {
+					var reply struct{ Error errorBody }
+					if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil ||
+						reply.Error.Code != errs.InvalidArgument || reply.Error.Advice != "" {
+						t.Fatalf("expected a package-only error: %s", w.Body)
+					}
+				}
 				if len(s.jobs.list) != 0 {
 					t.Fatal("invalid request started installation")
 				}

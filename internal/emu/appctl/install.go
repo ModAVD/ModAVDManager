@@ -59,11 +59,19 @@ func (s *InstallService) Install(ctx context.Context, i int, apkPath string) (*I
 	return s.install(ctx, i, apkPath, "")
 }
 
+// ValidateInstallPackage accepts an exact package name, never a launch activity.
+func ValidateInstallPackage(pkg string) error {
+	if !ValidPackage(pkg) {
+		return errs.Newf(errs.InvalidArgument, "应用包名不对：「%s」", pkg)
+	}
+	return nil
+}
+
 // InstallNew requires an exact Android package name. An empty or invalid
 // requirement must never select the ordinary replacement install.
 func (s *InstallService) InstallNew(ctx context.Context, i int, apkPath, pkg string) (*InstallResult, error) {
-	if !ValidPackage(pkg) {
-		return nil, errs.Newf(errs.InvalidArgument, "应用包名不对：「%s」", pkg)
+	if err := ValidateInstallPackage(pkg); err != nil {
+		return nil, err
 	}
 	return s.install(ctx, i, apkPath, pkg)
 }

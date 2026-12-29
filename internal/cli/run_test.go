@@ -1297,15 +1297,6 @@ func TestInstallMakesPathAbsolute(t *testing.T) {
 	}
 }
 
-func TestInstallNewPackageRecorded(t *testing.T) {
-	h := newHarness()
-	r := h.run(t, nil, "install", "3", "game.apk", "--new-package", "com.example.game")
-	calls := h.fake.callList()
-	if r.code != 0 || len(calls) != 1 || !strings.HasPrefix(calls[0], "install-new 3 com.example.game ") {
-		t.Fatalf("first install: %v %s", calls, r.stderr)
-	}
-}
-
 func TestDiskTrim(t *testing.T) {
 	h := newHarness()
 	r := h.run(t, nil, "disk", "3", "trim")
