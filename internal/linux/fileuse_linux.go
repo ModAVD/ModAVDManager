@@ -42,7 +42,7 @@ func readOpenFiles(proc string) OpenFiles {
 		}
 		dir := filepath.Join(proc, entry.Name())
 		status, err := os.ReadFile(filepath.Join(dir, "status"))
-		if processGone(err) {
+		if processGone(err) || errors.Is(err, os.ErrPermission) && ownedByOther(dir) {
 			continue
 		}
 		p, ok := parseProcStatus(string(status))
@@ -66,6 +66,17 @@ func readOpenFiles(proc string) OpenFiles {
 	return o
 }
 
+// ownedByOther: /proc mounted with hidepid=1 lists the processes of other
+// users but does not let their status be read.
+func ownedByOther(dir string) bool {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) != os.Geteuid()
+}
+
 func processGone(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH)
 }
@@ -80,12 +91,14 @@ func (o OpenFiles) add(dir string) error {
 	defer d.Close()
 	names, first := d.Readdirnames(-1)
 	for _, name := range names {
-		var st unix.Stat_t
+		var st unix.Statx_t
 		// Follow the link: on /proc this reaches the open file itself, also
-		// after its name was removed.
-		switch err := unix.Fstatat(int(d.Fd()), name, &st, 0); {
+		// after its name was removed. DONT_SYNC: any program may hold a file
+		// on a network drive that no longer answers, and asking that server
+		// would block the start of every instance.
+		switch err := unix.Statx(int(d.Fd()), name, unix.AT_STATX_DONT_SYNC, unix.STATX_INO, &st); {
 		case err == nil:
-			o.ids[fileID{st.Dev, st.Ino}] = struct{}{}
+			o.ids[fileID{unix.Mkdev(st.Dev_major, st.Dev_minor), st.Ino}] = struct{}{}
 		case !errors.Is(err, os.ErrNotExist) && first == nil:
 			first = err
 		}
@@ -103,8 +116,9 @@ func (o OpenFiles) InUse(path string) (busy, vanished bool) {
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || o.unsure {
 		return true, false
 	}
+	// Another user's log is written by a process whose files were not read.
 	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
+	if !ok || int(st.Uid) != os.Geteuid() {
 		return true, false
 	}
 	_, busy = o.ids[fileID{st.Dev, st.Ino}]

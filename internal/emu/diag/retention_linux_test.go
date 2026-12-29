@@ -82,6 +82,7 @@ func TestRemoveLogKeepsWhatChanged(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		{"opened since", false, holdOpen},
 		{"symbolic link", false, func(t *testing.T, path string) {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
