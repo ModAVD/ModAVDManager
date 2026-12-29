@@ -102,6 +102,9 @@ var (
 	optIndex           = flagSpec{"index", kindString, "N", "实例编号（不给就取最大编号之后的第一个空编号，后面没有了才用前面的空位；端口也要空着）"}
 	optImportTarget    = flagSpec{"target", kindString, "N", "要导入到的新引擎实例；本机 ModAVD 源必须给，目标不是新引擎实例就不会启动源"}
 	optNextTranslator  = flagSpec{"next-translator", kindString, "auto|google|digitalis", "ARM64 转译层（冷启动后生效）"}
+	optGraphicsBackend = flagSpec{"graphics-backend", kindString, "vulkan|opengl", "图形后端（仅 Linux 新引擎），默认 vulkan；opengl 会加载 KernelSU，允许 adb shell 使用 root。冷启动后生效"}
+	optShowWindowFPS   = flagSpec{"show-window-fps", kindString, "on|off", "在窗口里显示 Android 帧率（仅新引擎），默认 off，重新打开窗口后生效"}
+	optSmartMemory     = flagSpec{"smart-memory-optimization", kindString, "on|off", "智能优化内存（仅 Windows 新引擎），默认 off，立即生效；减少内存占用，但游戏可能卡顿"}
 	optFrameGeneration = flagSpec{"frame-generation", kindString, "off|fsr|xess|dlss", "补帧（测试，仅 Windows 新引擎）：在窗口里补出中间帧，重新打开窗口后生效，默认 off"}
 	optFrameMultiplier = flagSpec{"frame-multiplier", kindInt, "N", "补帧倍率（测试）：2 到 6，默认 2；FSR 最多 2，XeSS 最多 4，DLSS 最多 6，实际取决于显卡"}
 	optSuperResolution = flagSpec{"super-resolution", kindString, "off|1080p|1440p|2160p", "超分辨率（测试，仅 Windows 新引擎）：把窗口里的画面放大到这个分辨率，重新打开窗口后生效，默认 off"}
@@ -256,7 +259,8 @@ func init() {
 		createShutdown = "再先 sync 后正常关机，一般要几分钟，进度逐步打印（「新建中 35%」，按做完的步骤算）；"
 		createStore = "新建的 Android 17 实例自带 Google Play 商店。"
 		createMemory.help = "内存：1024–8192 MB，也可写 6G"
-		createCPU.help = "核数：1–6 之间的整数"
+		cpu := engine.NextCPURange(nextSpec.Process)
+		createCPU.help = fmt.Sprintf("核数：%d–%d 之间的整数", cpu.Min, cpu.Max)
 		createFPS.help = "帧率：15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，不会自动取整"
 		// Keep parsing the previously accepted option for AUTO-MAS and other scripts.
 		createNoBridge.help = "兼容旧脚本；新建 Android 17 实例时没有作用"
@@ -264,7 +268,7 @@ func init() {
 		createEngineFlag = optCreateEngine
 		componentDetails = componentDetailsNext
 		optMemory.help = "内存：经典引擎 3072 / 4096 / 5120 / 6144 / 8192 MB，新引擎 1024–8192 MB，也可写 6G"
-		optCPU.help = "核数：经典引擎 2 / 4 / 6，新引擎 1–6 之间的整数"
+		optCPU.help = fmt.Sprintf("核数：经典引擎 2 / 4 / 6，新引擎 %d–%d 之间的整数", cpu.Min, cpu.Max)
 		optFPS.help = "帧率：经典引擎按 15 / 30 / 60 取档，新引擎可选 15 / 30 / 60 / 75 / 90 / 100 / 120 / 144 / 165 / 180 / 200 / 240 / 280 / 300 / 360 / 480 / 500 Hz；默认 60，实际帧率取决于应用和设备"
 		componentsArgs = "[status [--engine classic|next]] | source [auto|googledownloads_cn|tencent|google] | fetch [--engine next] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] | fetch --kernelsu | fetch --frame-generation fsr|xess|dlss [--accept-license] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256] | prune-legacy [--yes]"
 	}
@@ -356,7 +360,7 @@ func init() {
 				"language": hasRegional, "timezone": hasRegional},
 		},
 		{
-			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N] [--super-resolution off|1080p|1440p|2160p] [--boss-key 组合|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]",
+			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--graphics-backend vulkan|opengl] [--show-window-fps on|off] [--smart-memory-optimization on|off] [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N] [--super-resolution off|1080p|1440p|2160p] [--boss-key 组合|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]",
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +
@@ -364,17 +368,20 @@ func init() {
 				"--boss-key 是这台的老板键：管理器开着时（窗口关了、留在托盘也算），按一下藏起这台带窗口运行的模拟器窗口，再按一下叫回来；" +
 				"几台设成同一个键就一起藏、一起显示。没设过时编号 0–9 默认 Ctrl+Alt+Shift+编号，超过 9 没有；none 是不要。立即生效，只有 Windows。" +
 				"--frame-generation 和 --super-resolution 是测试功能，只改变窗口里看到的画面，不提高安卓里的帧率，对挂机脚本没有用。补帧要先用 components fetch --frame-generation 下载组件。",
-			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optNextTranslator, optFrameGeneration, optFrameMultiplier, optSuperResolution, optBossKey, optDeviceProfile, optSoCManufacturer, optSoCModel, optGLVendor, optGLRenderer},
+			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optNextTranslator, optGraphicsBackend, optShowWindowFPS, optSmartMemory, optFrameGeneration, optFrameMultiplier, optSuperResolution, optBossKey, optDeviceProfile, optSoCManufacturer, optSoCModel, optGLVendor, optGLRenderer},
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			final: true,
 			run:   runSet, human: humanOf(formatUpdate),
 			options: map[string]func(hostCaps) bool{
 				"data-gb":  func(h hostCaps) bool { return h.next.Disk.Grow },
 				"language": hasRegional, "timezone": hasRegional,
-				"diagnostics":      func(h hostCaps) bool { return h.next.Diagnostics },
-				"app-keepalive":    func(h hostCaps) bool { return h.next.AppKeepalive },
-				"next-translator":  hasDeviceProfiles, // set in the guest the same way
-				"frame-generation": hasFrameGeneration, "frame-multiplier": hasFrameGeneration, "super-resolution": hasFrameGeneration,
+				"diagnostics":               func(h hostCaps) bool { return h.next.Diagnostics },
+				"app-keepalive":             func(h hostCaps) bool { return h.next.AppKeepalive },
+				"next-translator":           hasDeviceProfiles, // set in the guest the same way
+				"graphics-backend":          func(h hostCaps) bool { return h.next.GraphicsBackends != nil },
+				"show-window-fps":           func(h hostCaps) bool { return h.next.WindowFPS },
+				"smart-memory-optimization": func(h hostCaps) bool { return h.next.SmartMemoryOptimization },
+				"frame-generation":          hasFrameGeneration, "frame-multiplier": hasFrameGeneration, "super-resolution": hasFrameGeneration,
 				"boss-key":       func(h hostCaps) bool { return h.info.ArrangeWindowsSupported }, // needs the same window calls
 				"device-profile": hasDeviceProfiles, "soc-manufacturer": hasDeviceProfiles, "soc-model": hasDeviceProfiles,
 				"gl-vendor": hasDeviceProfiles, "gl-renderer": hasDeviceProfiles},
@@ -977,6 +984,13 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 	if req.NextTranslator != nil && !instsettings.ValidNextTranslator(*req.NextTranslator) {
 		return req, errs.New(errs.InvalidArgument, "转译层只能是 auto、google 或 digitalis")
 	}
+	if inv.isSet("graphics-backend") {
+		value := strings.ToLower(inv.strOpt("graphics-backend"))
+		if value != engine.GraphicsVulkan && value != engine.GraphicsOpenGL {
+			return req, errs.New(errs.InvalidArgument, "图形后端只能是 vulkan 或 opengl")
+		}
+		req.GraphicsBackend = &value
+	}
 	req.FrameGeneration = framegen.Change{Backend: strPtrOpt(inv, "frame-generation"), Multiplier: intPtrOpt(inv, "frame-multiplier"), Upscale: strPtrOpt(inv, "super-resolution")}
 	if err := req.FrameGeneration.Validate(); err != nil {
 		return req, err
@@ -986,13 +1000,20 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		return req, err
 	}
 	req.DataPartitionGB, req.DataDiskAuto = gb, auto
-	if inv.isSet("diagnostics") {
-		value := strings.ToLower(inv.strOpt("diagnostics"))
-		if value != "on" && value != "off" {
-			return req, errs.New(errs.InvalidArgument, "--diagnostics 只能是 on 或 off")
+	for _, o := range []struct {
+		name string
+		to   **bool
+	}{{"diagnostics", &req.Diagnostics}, {"app-keepalive", &req.AppKeepalive}, {"show-window-fps", &req.ShowWindowFPS},
+		{"smart-memory-optimization", &req.SmartMemoryOptimization}} {
+		if !inv.isSet(o.name) {
+			continue
 		}
-		enabled := value == "on"
-		req.Diagnostics = &enabled
+		value := strings.ToLower(inv.strOpt(o.name))
+		if value != "on" && value != "off" {
+			return req, errs.Newf(errs.InvalidArgument, "--%s 只能是 on 或 off", o.name)
+		}
+		on := value == "on"
+		*o.to = &on
 	}
 	if inv.isSet("sound") {
 		mode, ok := avd.ParseSoundMode(inv.strOpt("sound"))
@@ -1000,14 +1021,6 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 			return req, errs.New(errs.InvalidArgument, "--sound 只能是 always（或 on）、window 或 off")
 		}
 		req.Sound = &mode
-	}
-	if inv.isSet("app-keepalive") {
-		value := strings.ToLower(inv.strOpt("app-keepalive"))
-		if value != "on" && value != "off" {
-			return req, errs.New(errs.InvalidArgument, "--app-keepalive 只能是 on 或 off")
-		}
-		on := value == "on"
-		req.AppKeepalive = &on
 	}
 	if inv.isSet("device-profile") {
 		value := inv.strOpt("device-profile")
@@ -1034,8 +1047,8 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		req.BossKey = &k
 	}
 	if req.Title == nil && req.MemoryMB == nil && req.CPU == nil && req.FPS == nil && req.Resolution == nil && req.DPI == nil && req.Orientation == nil && req.DataPartitionGB == nil &&
-		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.NextTranslator == nil && !req.FrameGeneration.Any() && req.DeviceProfile == nil && !req.DeviceNames.Changed() && req.Language == nil && req.TimeZone == nil {
-		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--frame-generation、--frame-multiplier、--super-resolution、--boss-key、--device-profile、--soc-manufacturer、--soc-model、--gl-vendor、--gl-renderer 中的一个").
+		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.NextTranslator == nil && req.GraphicsBackend == nil && req.ShowWindowFPS == nil && req.SmartMemoryOptimization == nil && !req.FrameGeneration.Any() && req.DeviceProfile == nil && !req.DeviceNames.Changed() && req.Language == nil && req.TimeZone == nil {
+		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--graphics-backend、--show-window-fps、--smart-memory-optimization、--frame-generation、--frame-multiplier、--super-resolution、--boss-key、--device-profile、--soc-manufacturer、--soc-model、--gl-vendor、--gl-renderer 中的一个").
 			WithAdvice(findCommand("set").usageAdvice())
 	}
 	return req, nil

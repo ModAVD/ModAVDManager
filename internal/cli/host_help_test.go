@@ -23,8 +23,8 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 	unix := func(more ...string) []string { return append(slices.Clone(windowsOnly), more...) }
 	const (
 		create     = "data-encryption language timezone"
-		set        = "data-gb language timezone diagnostics app-keepalive frame-generation frame-multiplier super-resolution boss-key"
-		profiles   = " next-translator device-profile soc-manufacturer soc-model gl-vendor gl-renderer"
+		set        = "data-gb language timezone diagnostics app-keepalive smart-memory-optimization frame-generation frame-multiplier super-resolution boss-key"
+		mac        = " next-translator graphics-backend show-window-fps device-profile soc-manufacturer soc-model gl-vendor gl-renderer"
 		classic    = "play-store kernelsu lkm-sha256 frame-generation"
 		fetch      = " accept-license keep-downloads mirror mirror-url connect-timeout stall-timeout manifest-timeout test-free-space-mb"
 		vendorFile = "source-install source-index source-file source-hash"
@@ -38,15 +38,15 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 		hidden   []string
 		options  map[string]string // the hidden ones of the commands that stay
 	}{
-		{"windows", root.WindowsPlatform(), false, false, "", nil, map[string]string{"start": "wait"}},
+		{"windows", root.WindowsPlatform(), false, false, "", nil, map[string]string{"start": "wait", "set": "graphics-backend"}},
 		{"linux desktop", root.LinuxPlatform(), true, false, ":1", unix("update", "report-config", "collect-info"),
 			map[string]string{"create": create, "set": set, "start": "no-bridge", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
 		{"linux without a display", root.LinuxPlatform(), false, false, "", unix("update", "report-config", "collect-info", "window"),
 			map[string]string{"create": create, "set": set, "start": "window no-bridge wait", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
 		{"macos with a window", root.DarwinPlatform(), true, true, "", unix("device-options"),
-			map[string]string{"create": create, "set": set + profiles, "start": "no-bridge", "stop": "force", "components": classic, "disk": "yes", "keymap": vendorFile}},
+			map[string]string{"create": create, "set": set + mac, "start": "no-bridge", "stop": "force", "components": classic, "disk": "yes", "keymap": vendorFile}},
 		{"macos without cgo", root.DarwinPlatform(), false, false, "", unix("device-options", "update", "report-config", "collect-info", "window"),
-			map[string]string{"create": create, "set": set + profiles, "start": "window no-bridge wait", "stop": "force", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
+			map[string]string{"create": create, "set": set + mac, "start": "window no-bridge wait", "stop": "force", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("DISPLAY", tc.display)
@@ -110,7 +110,7 @@ func TestHelpWordsForPartOfACommand(t *testing.T) {
 		{"linux", linux, "disk", []string{"modavd disk <i> info"}, []string{"trim", "compact", "reclaim"}},
 		{"linux", linux, "playstore", []string{"modavd playstore <i> status", "built-in"}, []string{"install", "gsfid"}},
 		{"linux", linux, "components", []string{"[status [--engine next]]", root.LinuxSDKAdvice}, []string{"fetch", "import", "KernelSU"}},
-		{"linux", linux, "set", []string{"--next-translator", "--device-profile"}, []string{"老板键", "诊断", "补帧"}},
+		{"linux", linux, "set", []string{"--next-translator", "--device-profile", "--graphics-backend", "--show-window-fps"}, []string{"老板键", "诊断", "补帧"}},
 		{"linux", linux, "keymap", []string{"preview-import"}, []string{"sources", "--source-"}},
 		{"macos", mac, "start", []string{" [--headless] ", "仅支持无头启动"}, []string{"--window", "--wait"}},
 		{"macos with a window", bound, "start", []string{"[--window | --headless]", "[--wait]", "data.game.end"}, nil},
