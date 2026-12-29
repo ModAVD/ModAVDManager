@@ -1511,7 +1511,7 @@ export const T = {
     forcedSaved: t('安卓系统未能正常关机，数据已保存'),
     forcedLost: t('安卓系统未能正常关机，最近几秒的数据可能丢失'),
     stopped: (name) => t('「{name}」已关机', { name }),
-    stoppedCrashed: t('安卓系统在关机途中崩溃，最后的更改可能没有保存'),
+    stoppedCrashed: t('安卓系统在关机途中崩溃，最后的更改可能未保存'),
     setupLeft: (n) => t('有 {n} 项系统设置未完成', { n }),
     notes: (n) => t('有 {n} 条提示', { n }),
     startApp: (name, app) => t('「{name}」已开机，正在打开「{app}」', { name, app }),
