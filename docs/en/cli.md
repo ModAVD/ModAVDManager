@@ -106,7 +106,8 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
                [--language host|preserve|tag] [--timezone host|preserve|IANA]
                [--diagnostics on|off] [--sound always|window|off]
                [--app-keepalive on|off] [--boss-key combo|none]
-               [--next-translator auto|google|digitalis] [--device-profile ID]
+               [--next-translator auto|google|digitalis] [--graphics-backend vulkan|opengl]
+               [--show-window-fps on|off] [--smart-memory-optimization on|off] [--device-profile ID]
                [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N]
                [--super-resolution off|1080p|1440p|2160p]
                [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]
@@ -120,6 +121,9 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--diagnostics` | Windows only: `on` or `off` (immediate; `off` trims logs right away). See [Diagnostic mode](manager.md#diagnostic-mode). |
 | `--boss-key` | Windows only: global shortcut (e.g. `Ctrl+Alt+Shift+1`) or `none` (immediate). See [Boss keys](manager.md#boss-keys-and-the-system-tray). |
 | `--next-translator` | ARM64 translator for Next on Windows and Linux. Takes effect on the next cold boot. See [advanced settings](advanced.md#modavdtoml) for defaults and requirements. |
+| `--graphics-backend` | Google Play instances of Next on Linux only, with hardware rendering: `vulkan` (default) or `opengl`. Takes effect on the next cold boot. `opengl` loads KernelSU, which gives the guest `adb shell` root access. See [advanced settings](advanced.md#modavdtoml). |
+| `--show-window-fps` | Next on Windows and Linux only: `off` (default) or `on`, shows the Android frame rate in the window. Takes effect when the window is reopened. |
+| `--smart-memory-optimization` | Next on Windows only: `off` (default) or `on` (immediate). Uses less memory, but games may stutter. |
 | `--frame-generation`, `--frame-multiplier` | Test, Next on Windows only: frame generation and its multiplier (2–6, default 2). Takes effect when the window is reopened and needs the matching [component](#components). See [frame generation and super resolution](manager.md#frame-generation-and-super-resolution-test). |
 | `--super-resolution` | Test, Next on Windows only: enlarges the picture in the window to the chosen resolution. Takes effect when the window is reopened. |
 | `--device-profile` | Next device profile ID; `default` restores the system model. |
