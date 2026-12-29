@@ -1,8 +1,8 @@
 {
-  "FlutterUI 一直开着，不再打开新窗口": "FlutterUI stayed open; no new window is opened",
-  "FlutterUI 没有启动，改用管理器自己的窗口: %v": "FlutterUI did not start; using the manager's own window: %v",
+  "FlutterUI 已经开着，不再打开新窗口": "FlutterUI is open already; no new window is opened",
+  "FlutterUI 没有启动，改用浏览器: %v": "FlutterUI did not start; using the browser: %v",
   "已打开 FlutterUI": "Opened FlutterUI",
-  "没能改用管理器自己的窗口: %v": "Could not switch to the manager's own window: %v",
+  "没能改用浏览器: %v": "Could not switch to the browser: %v",
   "没能确认新版: %v": "Could not confirm the new version: %v",
   "更新没有完成": "The update did not finish",
   "原来的版本已经恢复，但没能自动打开，请再打开一次管理器。": "The previous version is back but could not be opened automatically. Open the manager once more.",

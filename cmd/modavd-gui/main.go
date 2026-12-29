@@ -1,7 +1,7 @@
 // ModAVD is the desktop manager of one root. It runs ui's local server and opens
 // an Edge app window on Windows or the default browser on macOS (optionally Chrome
-// app mode). On Linux x64 it uses the package's FlutterUI (flutter.go), GTK or a
-// private browser login file. On Windows
+// app mode). On Linux x64 it opens the package's FlutterUI (flutter.go), else the
+// default browser with a private login file. On Windows
 // it also puts an icon in the tray and registers the instances' boss keys; closing
 // the page leaves it there until 退出 in the icon's menu. Elsewhere
 // closing the page ends it after running jobs finish. A second launch on the same
@@ -93,11 +93,9 @@ func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
-// Only the GTK build registers a desktop host. Portable builds keep the browser path.
-var newDesktop func(fallback func()) ui.Desktop
-
-func useDesktop(r *root.Root, noWindow, browser bool) bool {
-	return (newDesktop != nil || flutterUI(r) != "") && !noWindow && !browser && !ui.HeadlessHost()
+// useDesktop: this launch opens the root's FlutterUI and not the browser. own: the manager is the root's own.
+func useDesktop(r *root.Root, own, noWindow, browser bool) bool {
+	return own && flutterUI(r) != "" && !noWindow && !browser && !ui.HeadlessHost()
 }
 
 var usage = func() string {
@@ -174,6 +172,8 @@ func run(args []string) (code int) {
 		fatalErr("找不到 ModAVD 根目录", err)
 		return errs.ExitCode(err)
 	}
+	// Once, and now: the path of a running program follows its file, which an update that is taken back moves away.
+	own := fromRoot(r)
 
 	minLevel := logx.Info
 	if a.dev {
@@ -210,7 +210,7 @@ func run(args []string) (code int) {
 	}
 	defer inst.release()
 	keepCrashes(r.LogsDir(), inst.left, log)
-	pkg, exitCode, done := startPackage(r, inst, args, a.handoffID, log)
+	pkg, exitCode, done := startPackage(r, inst, args, a.handoffID, own, log)
 	if done {
 		return exitCode
 	}
@@ -218,7 +218,7 @@ func run(args []string) (code int) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var readyErr error
-	native := useDesktop(r, a.noWindow, a.browser)
+	native := useDesktop(r, own, a.noWindow, a.browser)
 	opt := ui.Options{
 		Root:         r,
 		Log:          log,
@@ -248,23 +248,20 @@ func run(args []string) (code int) {
 			}
 		},
 	}
-	var afterUpdate func() bool
-	if pkg != nil {
-		if a.handoffID != "" {
-			afterUpdate = pkg.FlutterRuns
-		}
-		if fromRoot(r) {
-			opt.Package = pkg
-		}
+	if pkg != nil && own {
+		opt.Package = pkg
 	}
-	if !ui.HeadlessHost() {
-		opt.Desktop = openDesktop(r, inst, afterUpdate, log)
+	if d := openDesktop(r, inst, own, log); d != nil && !ui.HeadlessHost() {
+		if pkg != nil && a.handoffID != "" {
+			d.keep(pkg.FlutterRuns, flutterPoll)
+		}
+		opt.Desktop = d
 	}
 	if a.dev {
 		opt.IdleExit = -1
 	}
 	opt.Start = a.start
-	opt.Reopen = reopenArgs(r, a.port, a.noWindow, a.dev, log)
+	opt.Reopen = reopenArgs(r, a, log)
 	err = ui.Run(ctx, opt)
 	if readyErr != nil {
 		err = readyErr
@@ -394,22 +391,25 @@ func parseStart(start, launch string, startGiven, launchGiven bool) (*ui.StartRe
 	return req, nil
 }
 
-// reopenArgs is how the CLI starts this manager again after 设置 → 更新: this executable on the same root, with the
-// options that change how it runs. Nil when the executable's path is unknown (更新 is then refused).
-func reopenArgs(r *root.Root, port int, noWindow, dev bool, log *logx.Logger) *ui.Reopen {
+// reopenArgs is how this manager is started again after 设置 → 更新: this executable on the same root, with the options
+// that change how it runs. Nil when the executable's path is unknown (更新 is then refused).
+func reopenArgs(r *root.Root, a guiArgs, log *logx.Logger) *ui.Reopen {
 	exe, err := os.Executable()
 	if err != nil {
 		log.Warnf("找不到管理器自己的路径，设置里不能更新: %v", err)
 		return nil
 	}
 	args := []string{"--root", r.Dir}
-	if port != 0 {
-		args = append(args, "--port", strconv.Itoa(port))
+	if a.port != 0 {
+		args = append(args, "--port", strconv.Itoa(a.port))
 	}
-	if noWindow {
+	if a.browser {
+		args = append(args, "--browser")
+	}
+	if a.noWindow {
 		args = append(args, "--no-window")
 	}
-	if dev {
+	if a.dev {
 		args = append(args, "--dev")
 	}
 	return &ui.Reopen{Exe: exe, Args: args}
@@ -450,9 +450,9 @@ func reopen(r *root.Root, noWindow, alternateWindow bool, log *logx.Logger, id u
 		log.Infof("已请管理器开实例 %d", start.Index)
 	}
 	if browserFile {
-		if useDesktop(r, noWindow, alternateWindow) {
-			status, _, err := postManager(st, "api/window", struct{}{})
-			if err == nil && status == http.StatusNoContent {
+		// the running manager knows whether it is the root's own
+		if useDesktop(r, true, noWindow, alternateWindow) {
+			if status, _, err := postManager(st, "api/window", struct{}{}); windowOpened(status, err) {
 				return 0
 			}
 		}
@@ -484,6 +484,11 @@ func reopen(r *root.Root, noWindow, alternateWindow bool, log *logx.Logger, id u
 		return 1
 	}
 	return 0
+}
+
+// windowOpened: the running manager has opened a window, or it is still at it and only the answer did not come in time.
+func windowOpened(status int, err error) bool {
+	return err == nil && status == http.StatusNoContent || errors.Is(err, context.DeadlineExceeded)
 }
 
 func fatalErr(what string, err error) {

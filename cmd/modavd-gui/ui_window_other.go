@@ -1,4 +1,4 @@
-//go:build !windows && !(linux && amd64 && gtk3 && cgo)
+//go:build !windows
 
 package main
 

@@ -17,7 +17,8 @@ import (
 // rootManager is the manager of a Linux package.
 func rootManager(r *root.Root) string { return filepath.Join(r.Dir, "modavd-gui") }
 
-// fromRoot: this process is the root's own manager, not one from another folder that was given the root.
+// fromRoot: this process is the root's own manager, not one from another folder that was given the root. Only the answer
+// at the start of the process counts, see run.
 func fromRoot(r *root.Root) bool {
 	exe, err := os.Executable()
 	if err != nil {
@@ -43,8 +44,8 @@ func lockForStart(r *root.Root, id update.HandoffID) (*instance, error) {
 }
 
 // startPackage deals with an update of the Linux package that is under way or was cut off, under the manager's lock.
-// done: this process ends with code. A nil pkg: the computer has no Linux packages.
-func startPackage(r *root.Root, inst *instance, args []string, id update.HandoffID, log *logx.Logger) (pkg *update.LinuxUpdate, code int, done bool) {
+// own: fromRoot, asked before. done: this process ends with code. A nil pkg: the computer has no Linux packages.
+func startPackage(r *root.Root, inst *instance, args []string, id update.HandoffID, own bool, log *logx.Logger) (pkg *update.LinuxUpdate, code int, done bool) {
 	pkg = update.NewLinuxUpdate(r, log)
 	if pkg == nil {
 		return nil, 0, false
@@ -60,7 +61,7 @@ func startPackage(r *root.Root, inst *instance, args []string, id update.Handoff
 		log.Infof("%s", update.UpdatingMessage)
 		notice(update.UpdatingMessage)
 		return nil, 0, true
-	case action == update.LinuxRestart && fromRoot(r):
+	case action == update.LinuxRestart && own:
 		return nil, runRootManager(r, inst, args, log), true
 	}
 	return pkg, 0, false

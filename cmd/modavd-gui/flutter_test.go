@@ -2,21 +2,16 @@ package main
 
 import (
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"modavd/internal/logx"
-	"modavd/internal/ui"
 )
-
-type fakeDesktop struct{ opened, closed int }
-
-var officialWindow = &ui.Window{Wails: true, PID: 42}
-
-func (d *fakeDesktop) Open(string) (*ui.Window, error) { d.opened++; return officialWindow, nil }
-func (d *fakeDesktop) Close() error                    { d.closed++; return nil }
 
 type flutterHarness struct {
 	*flutterDesktop
@@ -25,9 +20,9 @@ type flutterHarness struct {
 	asked            chan struct{}
 }
 
-func newFlutterHarness(next ui.Desktop, startErr error) *flutterHarness {
+func newFlutterHarness(startErr error) *flutterHarness {
 	h := &flutterHarness{exited: make(chan error, 1), asked: make(chan struct{}, 1)}
-	h.flutterDesktop = &flutterDesktop{next: next, log: logx.Nop(), grace: 100 * time.Millisecond,
+	h.flutterDesktop = &flutterDesktop{log: logx.Nop(), grace: 100 * time.Millisecond,
 		start:    func() (<-chan error, error) { h.starts++; return h.exited, startErr },
 		fallback: func() { h.browsers++ },
 		again:    func() { h.asked <- struct{}{} },
@@ -35,82 +30,114 @@ func newFlutterHarness(next ui.Desktop, startErr error) *flutterHarness {
 	return h
 }
 
-func (h *flutterHarness) open(t *testing.T, want *ui.Window) {
+func (h *flutterHarness) open(t *testing.T, starts, browsers int) {
 	t.Helper()
-	if w, err := h.Open("http://127.0.0.1:1/?t=token"); err != nil || w != want {
+	if w, err := h.Open("http://127.0.0.1:1/?t=token"); err != nil || w != nil {
 		t.Fatalf("%+v %v", w, err)
+	}
+	if h.starts != starts || h.browsers != browsers {
+		t.Fatalf("%d starts, %d browsers; want %d, %d", h.starts, h.browsers, starts, browsers)
+	}
+}
+
+func (h *flutterHarness) isOpen() bool {
+	w := h.Window()
+	if w == nil {
+		return false
+	}
+	select {
+	case <-w.Done:
+		return false
+	default:
+		return true
+	}
+}
+
+func (h *flutterHarness) waitClosed(t *testing.T) {
+	t.Helper()
+	select {
+	case <-h.Window().Done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("still counts as open")
 	}
 }
 
 func TestFlutterOpens(t *testing.T) {
-	next := &fakeDesktop{}
-	h := newFlutterHarness(next, nil)
-	h.open(t, nil)
-	h.open(t, nil) // the second launch: another window of FlutterUI, no second manager
-	if h.starts != 2 || next.opened != 0 || h.browsers != 0 {
-		t.Fatalf("%d starts, %d official windows, %d browsers", h.starts, next.opened, h.browsers)
+	h := newFlutterHarness(nil)
+	h.open(t, 1, 0)
+	if !h.isOpen() {
+		t.Error("it does not count as a window")
 	}
-	if err := h.Close(); err != nil || next.closed != 1 {
-		t.Errorf("close: %v", err)
-	}
+	h.open(t, 1, 0) // the second launch: it is open already
 	h.exited <- nil // closed by the user
+	h.waitClosed(t)
 	select {
 	case <-h.asked:
 		t.Error("another window for one that was closed")
 	case <-time.After(100 * time.Millisecond):
 	}
+	h.open(t, 2, 0)
 }
 
 func TestFlutterFallsBack(t *testing.T) {
 	t.Run("cannot be run", func(t *testing.T) {
-		next := &fakeDesktop{}
-		h := newFlutterHarness(next, errors.New("exec format error"))
-		h.open(t, officialWindow)
-		h.open(t, officialWindow)
-		if h.starts != 1 || next.opened != 2 {
-			t.Errorf("%d starts, %d official windows", h.starts, next.opened)
+		h := newFlutterHarness(errors.New("exec format error"))
+		h.open(t, 1, 1)
+		h.open(t, 1, 2)
+		if h.Window() != nil {
+			t.Error("a browser page counts as a window")
 		}
 	})
-	t.Run("ends at once, no official window in this build", func(t *testing.T) {
-		h := newFlutterHarness(nil, nil)
+	t.Run("ends at once", func(t *testing.T) {
+		h := newFlutterHarness(nil)
 		h.exited <- errors.New("exit status 127")
-		h.open(t, nil)
-		if h.browsers != 1 || h.Close() != nil {
-			t.Errorf("%d browsers", h.browsers)
-		}
+		h.open(t, 1, 1)
 	})
 	t.Run("ends a little later", func(t *testing.T) {
-		next := &fakeDesktop{}
-		h := newFlutterHarness(next, nil)
-		h.open(t, nil)
+		h := newFlutterHarness(nil)
+		h.open(t, 1, 0)
 		h.exited <- errors.New("signal: aborted")
 		select {
 		case <-h.asked: // the manager is asked for a window again, as by a second launch
 		case <-time.After(5 * time.Second):
 			t.Fatal("nothing took its place")
 		}
-		h.open(t, officialWindow)
+		h.open(t, 1, 1)
+		if h.Window() != nil { // the browser page needs its time to connect
+			t.Error("the FlutterUI that ended still counts")
+		}
 	})
 }
 
 func TestFlutterStaysThroughUpdate(t *testing.T) {
-	for _, open := range []bool{true, false} {
-		h := newFlutterHarness(nil, nil)
-		h.stayed = func() bool { return open }
-		h.open(t, nil)
-		if (h.starts == 0) != open {
-			t.Errorf("open %v: %d starts", open, h.starts)
-		}
-		h.open(t, nil) // asked for by the user
-		if h.starts == 0 {
-			t.Error("no window for the user")
-		}
+	var runs atomic.Bool
+	h := newFlutterHarness(nil)
+	h.keep(runs.Load, time.Millisecond)
+	if h.Window() != nil {
+		t.Error("kept what does not run")
 	}
+	runs.Store(true)
+	h.keep(runs.Load, time.Millisecond)
+	if !h.isOpen() {
+		t.Error("it does not count as a window")
+	}
+	h.open(t, 0, 0) // with the start of the new manager, and asked for by the user
+	runs.Store(false)
+	h.waitClosed(t)
+	h.open(t, 1, 0)
 }
 
 func TestStartFlutter(t *testing.T) {
 	// The test binary does not know --root and ends with an error, as a FlutterUI that cannot start does.
+	said, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer said.Close()
+	saved := os.Stderr
+	os.Stderr = said
 	exited, err := startFlutter(os.Args[0], t.TempDir())
+	os.Stderr = saved
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +149,39 @@ func TestStartFlutter(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("still runs")
 	}
+	if b, err := os.ReadFile(said.Name()); err != nil || !strings.Contains(string(b), "root") {
+		t.Errorf("the reason is lost: %q %v", b, err)
+	}
 	if _, err := startFlutter(filepath.Join(t.TempDir(), "missing"), t.TempDir()); err == nil {
 		t.Error("started nothing")
 	}
 }
+
+// Only a manager that cannot open a window sends the second launch to the browser, not one that takes its time.
+func TestSecondLaunchWaitsForSlowManager(t *testing.T) {
+	saved := postTimeout
+	defer func() { postTimeout = saved }()
+	slow := func(r *http.Request, _ []byte) { <-r.Context().Done() }
+	for _, tc := range []struct {
+		status    int
+		onRequest func(*http.Request, []byte)
+		opened    bool
+	}{
+		{http.StatusNoContent, nil, true},
+		{http.StatusUnprocessableEntity, nil, false},
+		{http.StatusNoContent, slow, true},
+	} {
+		if postTimeout = 30 * time.Second; tc.onRequest != nil {
+			postTimeout = 100 * time.Millisecond
+		}
+		st, _ := fakeManager(t, tc.status, "", tc.onRequest)
+		if status, _, err := postManager(st, "api/window", struct{}{}); windowOpened(status, err) != tc.opened {
+			t.Errorf("%d %v", status, err)
+		}
+	}
+	if windowOpened(postError(postManager(state{URL: "http://127.0.0.1:1/", Port: 1}, "api/window", struct{}{}))) {
+		t.Error("nobody answers")
+	}
+}
+
+func postError(status int, _ []byte, err error) (int, error) { return status, err }
