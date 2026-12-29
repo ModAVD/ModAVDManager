@@ -307,10 +307,6 @@ func init() {
 	if !root.CurrentPlatform().Capabilities().ComponentsFetch {
 		componentActions = "status"
 	}
-	reportHosts := "支持 Windows 和 Apple Silicon macOS；Linux 暂不支持。"
-	if root.LinuxPlatform().Capabilities().Reports {
-		reportHosts = "支持 Windows、Apple Silicon macOS 和 Linux。"
-	}
 	commands = []*command{
 		{
 			name: "list", summary: "列出全部实例和状态",
@@ -494,19 +490,19 @@ func init() {
 			name: "report-config", args: "[--no-clipboard]", summary: "复制电脑配置和实例里装的游戏",
 			details: "电脑、模拟器、硬件加速和开着的实例里装的游戏，显示出来并复制到剪贴板（--no-clipboard 不复制）。" +
 				"只读：只在实例开着、它的 adb server 已经在监听时按 adb 主机协议去问，不起 adb server、不调用外部 adb 程序、不碰 5037；" +
-				"不带用户名、电脑名和完整路径。" + reportHosts,
+				"不带用户名、电脑名和完整路径。支持 Windows、Linux x64 和 Apple Silicon macOS；Linux 上复制需要 wl-copy 或 xclip。",
 			flags: []flagSpec{optNoClipboard}, final: true,
 			run: runReportConfig, human: humanReportConfig, available: hasReports,
 		},
 		{
 			name: "collect-info", args: "[--instance N]… [--out-dir 目录] [--stage-dir 目录] [--keep-stage] [--no-explorer] [--bugreport]",
 			summary: "收集问题信息，打成 zip",
-			details: "打成「ModAVD-问题信息-<时间>.zip」，默认放桌面，再在文件管理器中选中它（Windows 资源管理器或 macOS Finder；--no-explorer 不打开）。" +
+			details: "打成「ModAVD-问题信息-<时间>.zip」，默认放桌面，再在文件管理器中选中它（Windows 资源管理器或 macOS Finder；Linux 只打开所在文件夹；--no-explorer 不打开）。" +
 				"--stage-dir 是暂存目录的父目录（默认系统临时目录），--keep-stage 保留暂存目录。每一节单独收，出错写进 summary.txt 接着收下一节。" +
 				"Windows 上运行中的实例还会带上系统记录的应用崩溃和无响应（dropbox，普通 shell 权限，不需要 root）；" +
 				"--bugreport 仅支持 Windows，再让每台运行中的实例生成一份完整系统报告（很慢，每台最多 5 分钟；文件几十 MB；不需要 root）。" +
-				"Apple Silicon macOS 收集硬件、系统、HVF、Metal、组件版本、白名单配置和经过脱敏的模拟器日志，不收截图、系统转储或其他应用日志。" +
-				"只读：不收磁盘镜像，不收 AUTO-MAS 的配置和账号数据，不起 adb server、不碰 5037。" + reportHosts,
+				"Linux x64 和 Apple Silicon macOS 收集硬件、系统、硬件加速和显卡情况、组件版本、白名单配置和经过脱敏的模拟器日志，不收截图、系统转储或其他应用日志。" +
+				"只读：不收磁盘镜像，不收 AUTO-MAS 的配置和账号数据，不起 adb server、不碰 5037。支持 Windows、Linux x64 和 Apple Silicon macOS。",
 			flags: []flagSpec{optOutDir, optStageDir, optKeepStage, optNoExplorer, optInstance, optBugReport}, final: true,
 			run: runCollectInfo, human: humanCollectInfo, available: hasReports,
 		},

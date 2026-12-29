@@ -18,7 +18,7 @@ func (p Platform) Capabilities() HostCapabilities { return p.capabilities(Native
 func (p Platform) capabilities(nativeDarwin bool) HostCapabilities {
 	native := p.Windows() || p.AppleSilicon() && nativeDarwin
 	return HostCapabilities{
-		Reports:         native,
+		Reports:         native || p.Linux(),
 		ComponentsFetch: native,
 		Update:          native,
 		OpenFolders:     p.HomepageSupported(),

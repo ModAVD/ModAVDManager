@@ -1,4 +1,4 @@
-//go:build !windows && (!darwin || !arm64 || !cgo)
+//go:build !windows && (!darwin || !arm64 || !cgo) && (!linux || !amd64)
 
 package report
 

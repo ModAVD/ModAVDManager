@@ -247,7 +247,7 @@ internal/report/collect.go	collect	os.Getenv(dynamic)	1	1	1
 internal/report/collect.go	collector.getenv	os.Getenv(dynamic)	1	1	1
 internal/report/collect.go	collector.instanceFilesOf	os.Getenv(dynamic)	1	1	1
 internal/report/host_darwin.go	macHost.OS	runtime.GOARCH	1	0	0
-internal/report/host_darwin.go	macHost.Processes	host.ListProcesses	1	0	0
+internal/report/host_posix.go	posixHost.Processes	host.ListProcesses	1	1	0
 internal/report/host_windows.go	openExplorer	os/exec.Cmd.Start	0	0	1
 internal/report/host_windows.go	openExplorer	os/exec.Command	0	0	1
 internal/report/host_windows.go	runCIM	os/exec.Cmd.Run	0	0	1
@@ -492,6 +492,14 @@ internal/linux/process_linux.go	StartDetached	os/exec.Cmd.Start	0	1	0
 internal/linux/process_linux.go	StartDetached	os/exec.Command	0	1	0
 internal/linux/process_linux.go	StartOrphan	os/exec.Cmd.Output	0	1	0
 internal/linux/process_linux.go	StartOrphan	os/exec.CommandContext	0	1	0
+internal/linux/report_linux.go	CopyClipboard	os/exec.Cmd.Run	0	1	0
+internal/linux/report_linux.go	CopyClipboard	os/exec.CommandContext	0	1	0
+internal/linux/report_linux.go	DesktopDir	os/exec.Cmd.Output	0	1	0
+internal/linux/report_linux.go	DesktopDir	os/exec.CommandContext	0	1	0
+internal/linux/report_linux.go	ShowInFolder	os/exec.Cmd.Start	0	1	0
+internal/linux/report_linux.go	ShowInFolder	os/exec.Command	0	1	0
+internal/posix/diagnostics.go	RunDiagnosticEnv	os/exec.Cmd.Run	1	1	0
+internal/posix/diagnostics.go	RunDiagnosticEnv	os/exec.CommandContext	1	1	0
 internal/win/bound_windows.go	waitBound	os.Process.Kill	0	0	1
 
 [adapter] Platform table maps actual OS and architecture to SDK and package identifiers.
@@ -518,8 +526,6 @@ internal/macos/desktop_darwin.go	ShowManagerMessage	os/exec.Cmd.Run	1	0	0
 internal/macos/desktop_darwin.go	ShowManagerMessage	os/exec.Command	1	0	0
 internal/macos/diagnostics_darwin.go	CopyClipboard	os/exec.Cmd.Run	1	0	0
 internal/macos/diagnostics_darwin.go	CopyClipboard	os/exec.CommandContext	1	0	0
-internal/macos/diagnostics_darwin.go	RunDiagnosticEnv	os/exec.Cmd.Run	1	0	0
-internal/macos/diagnostics_darwin.go	RunDiagnosticEnv	os/exec.CommandContext	1	0	0
 internal/macos/disk_darwin.go	RunBound	os/exec.Cmd.Run	1	0	0
 internal/macos/disk_darwin.go	RunBound	os/exec.CommandContext	1	0	0
 internal/macos/graphics_darwin.go	MetalDevices	os/exec.Cmd.Output	1	0	0
