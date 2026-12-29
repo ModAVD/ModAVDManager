@@ -45,7 +45,7 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 			map[string]string{"create": create, "set": set, "start": "window no-bridge wait", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
 		{"macos with a window", root.DarwinPlatform(), true, true, "", unix("device-options"),
 			map[string]string{"create": create, "set": set + profiles, "start": "no-bridge", "stop": "force", "components": classic, "disk": "yes", "keymap": vendorFile}},
-		{"macos without cgo", root.DarwinPlatform(), false, false, "", unix("device-options", "update", "report-config", "collect-info"),
+		{"macos without cgo", root.DarwinPlatform(), false, false, "", unix("device-options", "update", "report-config", "collect-info", "window"),
 			map[string]string{"create": create, "set": set + profiles, "start": "window no-bridge wait", "stop": "force", "components": classic + fetch, "disk": "yes", "keymap": vendorFile}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,6 +54,7 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 			if tc.platform.AppleSilicon() {
 				c := &h.info.Capabilities
 				c.Reports, c.ComponentsFetch, c.Update = tc.native, tc.native, tc.native
+				h.next.WindowShow, h.next.WindowDetach = tc.native, tc.native
 			}
 			// The Linux problem report comes and goes with its own declaration.
 			if h.info.Capabilities.Reports && tc.platform.Linux() {
@@ -96,6 +97,7 @@ func TestHelpWordsForPartOfACommand(t *testing.T) {
 	remote := hostCapsOf(root.LinuxPlatform(), func() bool { return false })
 	mac := hostCapsOf(root.DarwinPlatform(), func() bool { return false })
 	bound := hostCapsOf(root.DarwinPlatform(), func() bool { return true })
+	mac.next.WindowShow, bound.next.WindowShow = true, true // a build with cgo, whatever this computer is
 	for _, tc := range []struct {
 		host      string
 		caps      hostCaps
