@@ -289,14 +289,15 @@ Commands return UTF-8 JSON. `save`, native `import` and `replace` read JSON from
 | Command | Syntax | Platform & notes |
 | --- | --- | --- |
 | `check` | `modavd check [--memory M]` | Pre-boot checks (path, components, emulator build, acceleration, Vulkan, disk). Adds a non-blocking `clock` warning when Windows runs with `useplatformclock`. Memory is not checked (`--memory` kept for compatibility). Exits `0` even when not ready—check `ready`. Linux marks Vulkan untested (non-blocking). |
-| `report-config` | `modavd report-config [--no-clipboard]` | Read-only system specs and installed games from running instances, copied to clipboard. Windows and Apple Silicon macOS (unsupported on Linux). |
-| `collect-info` | `modavd collect-info [--instance N]… [--out-dir D] [--stage-dir D] [--keep-stage] [--no-explorer] [--bugreport]` | Read-only diagnostic zip bundle. Windows and Apple Silicon macOS (`--bugreport` is Windows-only; unsupported on Linux). |
+| `report-config` | `modavd report-config [--no-clipboard]` | Read-only system specs and installed games from running instances, copied to clipboard. Windows, Linux x64 and Apple Silicon macOS (copying on Linux needs `wl-copy` or `xclip`). |
+| `collect-info` | `modavd collect-info [--instance N]… [--out-dir D] [--stage-dir D] [--keep-stage] [--no-explorer] [--bugreport]` | Read-only diagnostic zip bundle. Windows, Linux x64 and Apple Silicon macOS (`--bugreport` is Windows-only). |
 
 **`collect-info` platform scope**:
 
 - **Windows**: Defaults to the Desktop and highlights the zip in Explorer. Collects emulator, manager, boot-watch and private ADB logs (last 5 MB each), `%TEMP%\adb.log` (last 2 MB), `netsh` reserved TCP ports, and last 3 days of dropbox crashes/ANRs per running instance (no root; up to 40 entries, 2 MB, 30 s). `--bugreport` adds full system bugreports (slow, up to 5 min each). See [Diagnostic mode](manager.md#diagnostic-mode) for extended retention and budgets. `summary.txt` also lists the Windows boot options about clocks and virtualization, why a guest left its normal clock source, and the latest CPU use inside Android per instance (from its newest logcat). If `useplatformclock` is on, it gives the command that turns it off. The DNS section lists each DNS server, its network adapter and whether it works. The graphics memory section lists dedicated and shared memory with current use for each graphics card, and how much memory the driver lets a Vulkan program allocate.
   - When a collected emulator log explicitly reports a Vulkan host or device memory allocation failure or device loss, `summary.txt` lists each Vulkan error name once per file. An error may occur without appearing in the summary. These entries do not indicate how often an error occurred or why the emulator exited.
 - **Apple Silicon macOS**: Collects hardware, macOS, HVF, Metal and component versions, allowlisted instance settings and up to 8 emulator logs (≤ 2 MiB each, ≤ 20 MiB total text), filtering credentials, paths and device IDs. Omits screenshots, system dumps and other apps' logs.
+- **Linux x64**: Same scope, limits and filtering as macOS. The hardware part has the distribution, kernel, CPU, memory, whether KVM can be used, graphics card IDs and drivers, and the desktop session type. Saved to the desktop folder, or to the home folder when there is none; the folder opens when `xdg-open` is available.
 - Canceling with Ctrl+C removes the unfinished zip and staging folder (unless `--keep-stage` is given).
 
 ## Components and updates
