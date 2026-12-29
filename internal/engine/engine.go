@@ -271,7 +271,8 @@ func definitionFor(p root.Platform, k Kind) definition {
 	return definition{}
 }
 
-func specFor(p root.Platform, k Kind) (Spec, bool) {
+// ForPlatform is For on another host: with it a test evaluates every platform row on any computer.
+func ForPlatform(p root.Platform, k Kind) (Spec, bool) {
 	d := definitionFor(p, k)
 	if d.describe == nil {
 		return Spec{}, false

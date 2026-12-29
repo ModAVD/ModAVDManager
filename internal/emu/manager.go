@@ -156,12 +156,15 @@ func (m *Manager) RootInfo() RootInfo {
 	if err != nil {
 		r = m.Root
 	}
+	platform := root.CurrentPlatform()
+	caps := platform.Capabilities()
 	info := RootInfo{
-		RegionalSupported:       root.CurrentPlatform().Windows(),
-		GameImportSupported:     root.CurrentPlatform().Windows(),
-		KeymapSupported:         root.CurrentPlatform().Windows(),
-		HomepageSupported:       root.CurrentPlatform().HomepageSupported(),
-		ArrangeWindowsSupported: root.CurrentPlatform().Windows(),
+		Capabilities:            caps,
+		RegionalSupported:       platform.Windows(),
+		GameImportSupported:     platform.Windows(),
+		KeymapSupported:         platform.Windows(),
+		HomepageSupported:       caps.OpenFolders, // the same desktop opener
+		ArrangeWindowsSupported: platform.Windows(),
 		Root:                    r.Dir,
 		SDK:                     r.RuntimeSDK(),
 		LocalSDK:                r.LocalSDKRoot() != "",
@@ -171,7 +174,7 @@ func (m *Manager) RootInfo() RootInfo {
 		PortBase:                r.Ports().Base,
 		Version:                 r.VersionText(),
 	}
-	info.ManualSDKAdvice = root.CurrentPlatform().ManualSDKAdvice()
+	info.ManualSDKAdvice = platform.ManualSDKAdvice()
 	info.InstanceArchiveSupported = InstanceArchiveSupported()
 	// The engines the create form may offer: the new engine is open, so this is
 	// every engine this host can run (none on macOS).

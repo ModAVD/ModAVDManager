@@ -282,6 +282,129 @@ func TestSpecDataDisk(t *testing.T) {
 	}
 }
 
+// TestEngineCapsOfEveryHost: what is declared for each platform row, on any computer. A capability that no row
+// declares, or that is missing from a row by mistake, shows as a difference.
+func TestEngineCapsOfEveryHost(t *testing.T) {
+	linuxNext := []string{"known", "boot", "resume", "force_stop", "window_fps", "device_profile"}
+	windowsNext := []string{"known", "clone", "boot", "resume", "play_store", "app_proxy", "proxy_next_boot", "app_keepalive", "diagnostics",
+		"keymap_manage", "storage_dir", "force_stop", "window_show", "window_detach", "window_fps", "app_root", "device_profile",
+		"disk.info", "disk.compact", "disk.trim", "disk.download_disk", "disk.grow"}
+	named := map[string]bool{}
+	for _, tc := range []struct {
+		name     string
+		platform root.Platform
+		display  string
+		kind     engine.Kind
+		want     []string
+	}{
+		{"windows next", root.WindowsPlatform(), "", engine.Next, windowsNext},
+		{"windows classic", root.WindowsPlatform(), "", engine.Classic, []string{"known", "clone", "boot", "resume", "bridge", "play_store", "kernelsu",
+			"guest_lib_patches", "app_proxy", "app_keepalive", "diagnostics", "gles32", "keymap", "keymap_manage", "force_stop", "window_show",
+			"disk.info", "disk.compact", "disk.trim", "disk.download_disk", "disk.grow"}},
+		{"linux next", root.LinuxPlatform(), ":1", engine.Next, append([]string{"window_show", "window_detach"}, linuxNext...)},
+		{"linux next without display", root.LinuxPlatform(), "", engine.Next, linuxNext},
+		{"linux classic", root.LinuxPlatform(), ":1", engine.Classic, nil},
+		{"macos next", root.DarwinPlatform(), "", engine.Next, []string{"known", "boot", "resume", "window_show", "window_detach"}},
+		{"macos classic", root.DarwinPlatform(), "", engine.Classic, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DISPLAY", tc.display)
+			got := trueFields(reflect.ValueOf(engineCapsOn(tc.platform, tc.kind)), "")
+			want := slices.Sorted(slices.Values(tc.want))
+			if !slices.Equal(got, want) {
+				t.Fatalf("got  %q\nwant %q", got, want)
+			}
+			for _, name := range got {
+				named[name] = true
+			}
+		})
+	}
+	// Set per instance only, see smartMemorySupported.
+	named["smart_memory_optimization"] = true
+	every := EngineCaps{}
+	setBools(reflect.ValueOf(&every).Elem())
+	for _, name := range trueFields(reflect.ValueOf(every), "") {
+		if !named[name] {
+			t.Errorf("no platform row declares %s: fill it in engineCapsOn and name it here", name)
+		}
+	}
+	b, err := json.Marshal(EngineCaps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"force_stop", "window_show", "window_detach", "window_fps", "app_root", "device_profile"} {
+		if !strings.Contains(string(b), `"`+name+`":false`) {
+			t.Errorf("%s is left out when false, which reads as an older manager: %s", name, b)
+		}
+	}
+}
+
+// TestWindowStartReady: whether a start can open a window depends on the display and the window program of this
+// computer, not only on the platform.
+func TestWindowStartReady(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := root.CurrentPlatform()
+	t.Setenv("DISPLAY", ":1")
+	if got := WindowStartReady(r, false); got != p.Windows() {
+		t.Errorf("without a window program: %v", got)
+	}
+	if got := WindowStartReady(r, true); got != (p.Windows() || p.AppleSilicon()) {
+		t.Errorf("with a verified display session: %v", got)
+	}
+	if !p.Linux() {
+		return
+	}
+	layout := r.WindowProgramLayout()
+	for _, file := range layout.RequiredFiles() {
+		path := filepath.Join(layout.Dir, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !WindowStartReady(r, false) {
+		t.Error("an installed window program on a desktop cannot open a window")
+	}
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	if WindowStartReady(r, false) {
+		t.Error("the window program cannot run without X11 or XWayland")
+	}
+}
+
+// trueFields are the JSON names of v's fields that are true, sorted.
+func trueFields(v reflect.Value, prefix string) (names []string) {
+	for i := range v.NumField() {
+		name, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("json"), ",")
+		switch f := v.Field(i); f.Kind() {
+		case reflect.Bool:
+			if f.Bool() {
+				names = append(names, prefix+name)
+			}
+		case reflect.Struct:
+			names = append(names, trueFields(f, prefix+name+".")...)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func setBools(v reflect.Value) {
+	for i := range v.NumField() {
+		switch f := v.Field(i); f.Kind() {
+		case reflect.Bool:
+			f.SetBool(true)
+		case reflect.Struct:
+			setBools(f)
+		}
+	}
+}
+
 // TestEngineCaps: the page's capabilities are engine.Spec's, for every kind:
 // unknown engines have none. Next supports cloning, Play Store, disk info,
 // offline compaction, trim, the download disk and growth.

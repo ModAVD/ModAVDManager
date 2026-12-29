@@ -151,6 +151,16 @@ func (m *Manager) RaiseWindow(ctx context.Context, i int) (*WindowResult, error)
 	return res, nil
 }
 
+// WindowStartReady reports whether a start that asks for a window would open one now. displayReady is
+// GameSessionsSupported's answer: on macOS it has just verified the signature of the window program.
+func WindowStartReady(r *root.Root, displayReady bool) bool {
+	if engine.Next.Runtime().UsesDisplaySession() {
+		return displayReady
+	}
+	p := root.CurrentPlatform()
+	return p.Windows() || p.X11Display() && emuwindow.Problem(r) == nil
+}
+
 // PicturesDir is the current user's Pictures folder, "" and why when there is none. SavePicture writes a new file there.
 func PicturesDir() (dir, why string) { return hostlaunch.PicturesDir() }
 

@@ -12,6 +12,8 @@ import (
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
+	"modavd/internal/root"
+	"modavd/internal/testutil"
 )
 
 func TestGameStartOptions(t *testing.T) {
@@ -94,7 +96,11 @@ func TestGameStartHTTP(t *testing.T) {
 				}
 			}
 			b := &gameStartBackend{}
-			s := &server{mgr: b, hub: newHub(), log: logx.Nop(), jobCtx: t.Context(), newBackend: func(*logx.Logger) backend { return b }}
+			base, err := root.New(testutil.TempDir(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := &server{root: base, mgr: b, hub: newHub(), log: logx.Nop(), jobCtx: t.Context(), newBackend: func(*logx.Logger) backend { return b }}
 			if tc.body == play {
 				info := httptest.NewRecorder()
 				s.handleInfo(info, httptest.NewRequest(http.MethodGet, "/api/info", nil))

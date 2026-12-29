@@ -86,7 +86,9 @@ internal/ui/handlers.go	server.handleOpen	root.CurrentPlatform	1	1	1
 
 [N2] Root and capability reports expose existing platform-specific features.
 internal/emu/engine.go	engineCaps	root.CurrentPlatform	1	1	1
-internal/emu/manager.go	Manager.RootInfo	root.CurrentPlatform	6	6	6
+internal/emu/manager.go	Manager.RootInfo	root.CurrentPlatform	1	1	1
+internal/emu/window.go	WindowStartReady	root.CurrentPlatform	1	1	1
+internal/emu/game/support_linux.go	Supported	root.CurrentPlatform	0	1	0
 
 [N2] SDK creation, legacy visibility, registration and encryption still depend on platform defaults.
 internal/avd/avd.go	configForNewInstance	root.CurrentPlatform	1	1	1

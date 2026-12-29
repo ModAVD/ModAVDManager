@@ -20,6 +20,13 @@ CheckResult.adb_server_port number
 CheckResult.arrange_windows_supported? bool
 CheckResult.build number
 CheckResult.build_id? string
+CheckResult.capabilities object
+CheckResult.capabilities.components_fetch bool
+CheckResult.capabilities.frame_generation bool
+CheckResult.capabilities.open_folders bool
+CheckResult.capabilities.reports bool
+CheckResult.capabilities.update bool
+CheckResult.capabilities.windows_features bool
 CheckResult.components [object]
 CheckResult.components[].build string
 CheckResult.components[].id string
@@ -173,6 +180,7 @@ DiskReclaimResult.warnings [string]
 DiskReclaimResult.was_running bool
 EngineOption.app_keepalive bool
 EngineOption.app_proxy bool
+EngineOption.app_root bool
 EngineOption.boot bool
 EngineOption.bridge bool
 EngineOption.clone bool
@@ -181,6 +189,7 @@ EngineOption.data_encryption_option? bool
 EngineOption.default_cpu? number
 EngineOption.default_fps? number
 EngineOption.default_memory_mb? number
+EngineOption.device_profile bool
 EngineOption.diagnostics bool
 EngineOption.disk object
 EngineOption.disk.compact bool
@@ -188,6 +197,7 @@ EngineOption.disk.download_disk bool
 EngineOption.disk.grow bool
 EngineOption.disk.info bool
 EngineOption.disk.trim bool
+EngineOption.force_stop bool
 EngineOption.fps_choices? [number]
 EngineOption.gles32 bool
 EngineOption.guest_lib_patches bool
@@ -208,6 +218,9 @@ EngineOption.proxy_next_boot? bool
 EngineOption.resume bool
 EngineOption.smart_memory_optimization? bool
 EngineOption.storage_dir? bool
+EngineOption.window_detach bool
+EngineOption.window_fps bool
+EngineOption.window_show bool
 Error.advice string
 Error.code string
 Error.details? {string}
@@ -278,6 +291,7 @@ Info.live_screenshots bool
 Info.protocol number
 Info.root RootInfo
 Info.version string
+Info.window_start bool
 InstallResult.apk string
 InstallResult.index number
 InstallResult.output string
@@ -354,6 +368,7 @@ InstanceInfo.diagnostics_since? string
 InstanceInfo.engine? string
 InstanceInfo.engine_caps.app_keepalive bool
 InstanceInfo.engine_caps.app_proxy bool
+InstanceInfo.engine_caps.app_root bool
 InstanceInfo.engine_caps.boot bool
 InstanceInfo.engine_caps.bridge bool
 InstanceInfo.engine_caps.clone bool
@@ -361,6 +376,7 @@ InstanceInfo.engine_caps.cpu_choices? [number]
 InstanceInfo.engine_caps.default_cpu? number
 InstanceInfo.engine_caps.default_fps? number
 InstanceInfo.engine_caps.default_memory_mb? number
+InstanceInfo.engine_caps.device_profile bool
 InstanceInfo.engine_caps.diagnostics bool
 InstanceInfo.engine_caps.disk object
 InstanceInfo.engine_caps.disk.compact bool
@@ -368,6 +384,7 @@ InstanceInfo.engine_caps.disk.download_disk bool
 InstanceInfo.engine_caps.disk.grow bool
 InstanceInfo.engine_caps.disk.info bool
 InstanceInfo.engine_caps.disk.trim bool
+InstanceInfo.engine_caps.force_stop bool
 InstanceInfo.engine_caps.fps_choices? [number]
 InstanceInfo.engine_caps.gles32 bool
 InstanceInfo.engine_caps.guest_lib_patches bool
@@ -387,6 +404,9 @@ InstanceInfo.engine_caps.proxy_next_boot? bool
 InstanceInfo.engine_caps.resume bool
 InstanceInfo.engine_caps.smart_memory_optimization? bool
 InstanceInfo.engine_caps.storage_dir? bool
+InstanceInfo.engine_caps.window_detach bool
+InstanceInfo.engine_caps.window_fps bool
+InstanceInfo.engine_caps.window_show bool
 InstanceInfo.engine_caps? object
 InstanceInfo.gles32 bool
 InstanceInfo.gpu_mode string
@@ -450,6 +470,13 @@ InstanceList.adb_server_port number
 InstanceList.arrange_windows_supported? bool
 InstanceList.build number
 InstanceList.build_id? string
+InstanceList.capabilities object
+InstanceList.capabilities.components_fetch bool
+InstanceList.capabilities.frame_generation bool
+InstanceList.capabilities.open_folders bool
+InstanceList.capabilities.reports bool
+InstanceList.capabilities.update bool
+InstanceList.capabilities.windows_features bool
 InstanceList.engines? [EngineOption]
 InstanceList.game_import_supported? bool
 InstanceList.homepage_supported? bool
@@ -624,6 +651,13 @@ RootInfo.adb_server_port number
 RootInfo.arrange_windows_supported? bool
 RootInfo.build number
 RootInfo.build_id? string
+RootInfo.capabilities object
+RootInfo.capabilities.components_fetch bool
+RootInfo.capabilities.frame_generation bool
+RootInfo.capabilities.open_folders bool
+RootInfo.capabilities.reports bool
+RootInfo.capabilities.update bool
+RootInfo.capabilities.windows_features bool
 RootInfo.engines? [EngineOption]
 RootInfo.game_import_supported? bool
 RootInfo.homepage_supported? bool

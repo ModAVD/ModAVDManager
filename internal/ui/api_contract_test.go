@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"modavd/internal/buildinfo"
+	"modavd/internal/root"
+	"modavd/internal/testutil"
 )
 
 var (
@@ -126,8 +128,12 @@ func without(a, b []string) []string {
 }
 
 func TestInfoReportsAPIVersion(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
 	w := httptest.NewRecorder()
-	(&server{mgr: &gameStartBackend{}}).handleInfo(w, httptest.NewRequest(http.MethodGet, "/api/info", nil))
+	(&server{root: r, mgr: &gameStartBackend{}}).handleInfo(w, httptest.NewRequest(http.MethodGet, "/api/info", nil))
 	var info struct {
 		Protocol   int `json:"protocol"`
 		APIVersion int `json:"api_version"`

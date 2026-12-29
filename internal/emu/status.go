@@ -200,6 +200,7 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		caps := engineCaps(in.Engine)
 		if runtimeMode.Setup == engine.SetupModules {
 			caps.PlayStore = false
+			caps.AppRoot = caps.AppRoot && in.NextPlay()
 			caps.Disk.Grow = caps.Disk.Grow && in.NextPlay()
 			caps.SmartMemoryOptimization = smartMemorySupported(in)
 			if !in.NextPlay() {

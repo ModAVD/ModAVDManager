@@ -39,10 +39,12 @@ type infoView struct {
 	HostGPUSupported   bool         `json:"host_gpu_supported,omitempty"`
 	GameSessions       bool         `json:"game_sessions,omitempty"`
 	APKDialog          bool         `json:"apk_dialog,omitempty"` // POST …/install/pick works here
+	WindowStart        bool         `json:"window_start"`         // a start without headless opens a window now
 }
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.HostGPUSupported(), emu.GameSessionsSupported() && !HeadlessHost(), apkDialog})
+	sessions := emu.GameSessionsSupported()
+	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.HostGPUSupported(), sessions && !HeadlessHost(), apkDialog, emu.WindowStartReady(s.root, sessions)})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {
