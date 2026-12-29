@@ -131,20 +131,24 @@ func CanTouch(engineName string) bool {
 // Who has fingers on it says so again within a second, else they are lifted. Places are on the screen as the hardware
 // has it, not turned.
 func (m *Manager) Touch(ctx context.Context, i int, source string, fingers []livetouch.Finger) error {
-	in, err := m.instance(i)
-	if err != nil {
-		return err
+	if !m.touch.Has(i) { // with a connection all this has been looked at, and it takes longer than the rest
+		in, err := m.instance(i)
+		if err != nil {
+			return err
+		}
+		if !CanTouch(string(in.Engine)) {
+			return errs.New(errs.Unsupported, "这台实例不支持实时触摸")
+		}
+		if len(fingers) == 0 {
+			return nil
+		}
+		if _, ok, err := m.qemuOf(i); err != nil {
+			return err
+		} else if !ok {
+			return errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
+		}
 	}
-	if !CanTouch(string(in.Engine)) {
-		return errs.New(errs.Unsupported, "这台实例不支持实时触摸")
-	}
-	q, ok, err := m.qemuOf(i)
-	if err != nil {
-		return err
-	} else if !ok {
-		return errs.Newf(errs.Unsupported, "ModAVD 实例 %d 没有在运行", i)
-	}
-	if err := m.touch.Set(ctx, i, int(q.PID), m.Root.Ports().Console(i), source, fingers); errors.Is(err, livetouch.ErrTooMany) {
+	if err := m.touch.Set(ctx, i, m.Root.Ports().Console(i), source, fingers); errors.Is(err, livetouch.ErrTooMany) {
 		return errs.Newf(errs.InvalidArgument, "最多同时按住 %d 根手指", livetouch.MaxFingers)
 	} else if err != nil {
 		return errs.Wrap(errs.Internal, err, "触摸未能发送到实例").WithOutput(err.Error())
