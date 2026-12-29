@@ -115,7 +115,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | 参数 | 说明 |
 | --- | --- |
 | `--data-gb auto\|N` | 仅支持扩容，不缩盘，保留游戏数据。新引擎需关机且开启 KernelSU。详见[数据盘](instances.md#数据盘)。 |
-| `--sound` | `off`（默认）、`window`（仅带窗口开启）或 `always`（兼容旧值 `on`）。 |
+| `--sound` | `off`、`window`（仅带窗口开启，新实例默认）或 `always`（兼容旧值 `on`）。 |
 | `--app-keepalive` | `off`（默认，后台 60 秒结束第三方应用）或 `on`。 |
 | `--diagnostics` | 仅 Windows：`on` 或 `off`（立即生效，关闭会立即清理日志）。详见[诊断模式](manager.md#诊断模式)。 |
 | `--boss-key` | 仅 Windows：全局快捷键（如 `Ctrl+Alt+Shift+1`）或 `none`（立即生效）。详见[老板键](manager.md#老板键和托盘)。 |

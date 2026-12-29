@@ -76,7 +76,7 @@ type InstanceConfig struct {
 	// Orientation: "landscape" or "portrait" (config.ini hw.initialOrientation; the same wide canvas turned).
 	Orientation string `json:"orientation"`
 	// Sound: when boots get host sound and a guest sound card (mas-avd.json instances.<i>.sound; ModAVD/ModAVD#373):
-	// "always", "window" (only a boot with the emulator window) or "off" (the default).
+	// "always", "window" (only a boot with the emulator window; new instances) or "off".
 	Sound avd.SoundMode `json:"sound"`
 	// AppKeepalive leaves third-party apps running in the background from the next boot.
 	AppKeepalive            bool `json:"app_keepalive"`

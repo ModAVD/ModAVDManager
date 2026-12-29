@@ -94,6 +94,7 @@ internal/avd/avd.go	CreateSpec	root.CurrentPlatform	1	1	1
 internal/avd/avd.go	Delete	root.CurrentPlatform	1	1	1
 internal/avd/avd.go	Instance.VisibleOnHost	root.CurrentPlatform	1	1	1
 internal/avd/avd.go	ValidateDataEncryption	root.CurrentPlatform	1	1	1
+internal/avd/device_profiles.go	linuxHost	root.CurrentPlatform	1	1	1
 internal/avd/registration.go	ManagedPathEqual	root.CurrentPlatform	1	1	1
 
 [N2] SDK installation, host ownership, image profiles and component repair.

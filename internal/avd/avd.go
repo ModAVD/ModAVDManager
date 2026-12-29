@@ -76,7 +76,7 @@ const (
 	DataEncryptionNone      = "none"
 	// SoundKey is instances.<i>.sound in mas-avd.json: the instance's sound mode (SoundMode, ModAVD/ModAVD#373),
 	// "always", "window" or "off". Before #373 it was a boolean (ModAVD/ModAVD#226): true reads as "always", false
-	// as "off"; absent (every instance before #226) is "off", the default. The boot reads only this key (SoundModeMeta)
+	// as "off"; absent (an instance made before new ones got DefaultSound) is "off". The boot reads only this key (SoundModeMeta)
 	// and writes config.ini's hw.audioInput / hw.audioOutput to match what that boot gets (ApplySound).
 	SoundKey = "sound"
 	// BridgeKey is the instance's execution bridge preference; only false opts out.
@@ -1343,6 +1343,7 @@ func Create(r *root.Root, i int, opt CreateOptions) (*Instance, error) {
 			mode = DataDiskManual
 		}
 		meta.Set(DataDiskModeKey, jsonord.NewString(mode))
+		meta.Set(SoundKey, jsonord.NewString(string(DefaultSound)))
 		if opt.DataEncryption == DataEncryptionNone {
 			meta.Set(DataEncryptionKey, jsonord.NewString(DataEncryptionNone))
 		}

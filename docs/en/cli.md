@@ -115,7 +115,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | Option | Description |
 | --- | --- |
 | `--data-gb auto\|N` | Grow-only; preserves game data. Next requires shutdown and KernelSU enabled. See [Data disk](instances.md#data-disk). |
-| `--sound` | `off` (default), `window` (windowed starts only) or `always` (alias `on`). |
+| `--sound` | `off`, `window` (windowed starts only; default for new instances) or `always` (alias `on`). |
 | `--app-keepalive` | `off` (default; kills background third-party apps after 60 s) or `on`. |
 | `--diagnostics` | Windows only: `on` or `off` (immediate; `off` trims logs right away). See [Diagnostic mode](manager.md#diagnostic-mode). |
 | `--boss-key` | Windows only: global shortcut (e.g. `Ctrl+Alt+Shift+1`) or `none` (immediate). See [Boss keys](manager.md#boss-keys-and-the-system-tray). |
