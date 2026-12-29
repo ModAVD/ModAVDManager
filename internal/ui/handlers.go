@@ -38,11 +38,12 @@ type infoView struct {
 	BugReportSupported bool         `json:"bug_report_supported"`
 	HostGPUSupported   bool         `json:"host_gpu_supported,omitempty"`
 	GameSessions       bool         `json:"game_sessions,omitempty"`
+	InstallNewPackage  bool         `json:"install_new_package,omitempty"`
 	APKDialog          bool         `json:"apk_dialog,omitempty"` // POST …/install/pick works here
 }
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.HostGPUSupported(), emu.GameSessionsSupported() && !HeadlessHost(), apkDialog})
+	writeJSON(w, http.StatusOK, infoView{buildinfo.Version, buildinfo.Protocol, buildinfo.HTTPAPIVersion, s.mgr.RootInfo(), sharedMemoryScreenshots, diagCheckBugReport() == nil, emu.HostGPUSupported(), emu.GameSessionsSupported() && !HeadlessHost(), true, apkDialog})
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) {

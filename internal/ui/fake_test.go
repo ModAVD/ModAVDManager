@@ -671,6 +671,14 @@ func (b fakeBackend) InstallAPK(ctx context.Context, i int, apkPath string) (*em
 	return &emu.InstallResult{Index: i, APK: apkPath, Package: "com.example", Output: "Success"}, nil
 }
 
+func (b fakeBackend) InstallNewAPK(ctx context.Context, i int, path, pkg string) (*emu.InstallResult, error) {
+	res, err := b.InstallAPK(ctx, i, path)
+	if err == nil {
+		res.Package = pkg
+	}
+	return res, err
+}
+
 // diskCall records one disk call and returns the injected error, if any.
 func (b fakeBackend) diskCall(what string, i int) error {
 	b.f.mu.Lock()

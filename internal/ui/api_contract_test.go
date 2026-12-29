@@ -129,13 +129,14 @@ func TestInfoReportsAPIVersion(t *testing.T) {
 	w := httptest.NewRecorder()
 	(&server{mgr: &gameStartBackend{}}).handleInfo(w, httptest.NewRequest(http.MethodGet, "/api/info", nil))
 	var info struct {
-		Protocol   int `json:"protocol"`
-		APIVersion int `json:"api_version"`
+		Protocol          int  `json:"protocol"`
+		APIVersion        int  `json:"api_version"`
+		InstallNewPackage bool `json:"install_new_package"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("GET /api/info: %d %s (%v)", w.Code, w.Body, err)
 	}
-	if info.APIVersion != buildinfo.HTTPAPIVersion || info.Protocol != buildinfo.Protocol {
+	if !info.InstallNewPackage || info.APIVersion != buildinfo.HTTPAPIVersion || info.Protocol != buildinfo.Protocol {
 		t.Fatalf("info = %+v", info)
 	}
 }

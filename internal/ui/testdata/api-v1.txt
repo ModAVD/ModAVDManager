@@ -274,6 +274,7 @@ Info.apk_dialog? bool
 Info.bug_report_supported bool
 Info.game_sessions? bool
 Info.host_gpu_supported? bool
+Info.install_new_package? bool
 Info.live_screenshots bool
 Info.protocol number
 Info.root RootInfo

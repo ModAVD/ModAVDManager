@@ -34,7 +34,6 @@ import (
 // fakeManager records calls; each method uses its hook when set, else returns a plain result.
 type fakeManager struct {
 	archiveCLIProbe
-	newInstallManager
 	mu    sync.Mutex
 	calls []string
 	log   *logx.Logger
@@ -307,6 +306,11 @@ func (f *fakeManager) InstallAPK(ctx context.Context, i int, apkPath string) (*e
 		return f.install(i, apkPath)
 	}
 	return &emu.InstallResult{Index: i, APK: apkPath, Output: "Success"}, nil
+}
+
+func (f *fakeManager) InstallNewAPK(_ context.Context, i int, apkPath, pkg string) (*emu.InstallResult, error) {
+	f.record("install-new " + itoa(i) + " " + pkg + " " + apkPath)
+	return &emu.InstallResult{Index: i, APK: apkPath, Package: pkg, Output: "Success"}, nil
 }
 
 func (f *fakeManager) LaunchApp(ctx context.Context, i int, t emu.AppTarget) (*emu.LaunchResult, error) {
@@ -1290,6 +1294,15 @@ func TestInstallMakesPathAbsolute(t *testing.T) {
 	got := h.fake.callList()[0]
 	if !strings.HasPrefix(got, "install 3 ") || !strings.HasSuffix(got, `\pkg\game.apk`) || !strings.Contains(got, ":\\") {
 		t.Errorf("call = %q", got)
+	}
+}
+
+func TestInstallNewPackageRecorded(t *testing.T) {
+	h := newHarness()
+	r := h.run(t, nil, "install", "3", "game.apk", "--new-package", "com.example.game")
+	calls := h.fake.callList()
+	if r.code != 0 || len(calls) != 1 || !strings.HasPrefix(calls[0], "install-new 3 com.example.game ") {
+		t.Fatalf("first install: %v %s", calls, r.stderr)
 	}
 }
 

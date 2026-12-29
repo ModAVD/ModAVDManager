@@ -1,4 +1,6 @@
 {
+  "首次安装不支持符号链接，请直接选择 %s 指向的 APK 文件": "A first install cannot use a symbolic link. Select the APK file that %s points to",
+  "安装包 %s 不是普通文件": "The APK %s is not a regular file",
   "安装包的包名与指定的 %s 不符，未安装": "The APK does not match the requested package %s. Nothing was installed",
   "实例 %d 已安装 %s，未覆盖": "Instance %d already has %s installed. It was left unchanged",
   "实例 %d 的补帧和超分辨率未开启：窗口程序不支持，请更新 ModAVD": "Frame generation and super resolution are off for instance %d: the window program does not support them. Update ModAVD.",

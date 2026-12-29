@@ -417,8 +417,28 @@ func TestInstallNewAPKGuardsPackageAndNeverReplaces(t *testing.T) {
 	if err != nil || r.Index != 2 || r.Package != pkg || len(calls) != 1 || !slices.Equal(calls[0], want) {
 		t.Fatalf("new: %+v, %v, %v", r, err, calls)
 	}
+	var warnings, diagnostics bytes.Buffer
+	service.Log = logx.New(func(level logx.Level, message string) {
+		switch level {
+		case logx.Warn:
+			warnings.WriteString(message)
+		case logx.Info:
+			diagnostics.WriteString(message)
+		}
+	})
+	checkDiagnostics := func(err error) {
+		t.Helper()
+		raw := fmt.Sprintf("exit %d: %s", reply.Code, reply.Out)
+		if err == nil || errs.OutputOf(err) != raw || warnings.String() != err.Error() ||
+			strings.Contains(warnings.String(), reply.Out) || !strings.Contains(diagnostics.String(), raw) {
+			t.Fatalf("missing or misrouted diagnostics: %v, %q, %q", err, warnings.String(), diagnostics.String())
+		}
+		warnings.Reset()
+		diagnostics.Reset()
+	}
 	reply = adb.Result{Code: 1, Out: "Failure [INSTALL_FAILED_ALREADY_EXISTS]"}
 	_, err = service.InstallNew(t.Context(), 2, path, pkg)
+	checkDiagnostics(err)
 	if errs.DetailsOf(err)[errs.Reason] != "package_already_installed" || len(calls) != 2 || !slices.Equal(calls[1], want) {
 		t.Fatalf("conflict: %v, %v", err, calls)
 	}
@@ -426,6 +446,7 @@ func TestInstallNewAPKGuardsPackageAndNeverReplaces(t *testing.T) {
 	// actually streamed. There must be no fallback to a replacement install.
 	reply = adb.Result{Code: 1, Out: "adb: failed to install game.apk: Failure [INSTALL_FAILED_INVALID_APK: /data/app/vmdl42.tmp/base.apk specified package com.example.game inconsistent with com.example.other]\r\n"}
 	_, err = service.InstallNew(t.Context(), 2, path, pkg)
+	checkDiagnostics(err)
 	if errs.CodeOf(err) != errs.InvalidArgument || errs.DetailsOf(err)[errs.Reason] != "package_mismatch" ||
 		len(calls) != 3 || !slices.Equal(calls[2], want) {
 		t.Fatalf("device package mismatch: %v, %v", err, calls)

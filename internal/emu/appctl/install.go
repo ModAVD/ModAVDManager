@@ -68,7 +68,7 @@ func (s *InstallService) InstallNew(ctx context.Context, i int, apkPath, pkg str
 	return s.install(ctx, i, apkPath, pkg)
 }
 
-func packageMismatch(pkg string) error {
+func packageMismatch(pkg string) *errs.Error {
 	return errs.WithDetails(errs.Newf(errs.InvalidArgument, "安装包的包名与指定的 %s 不符，未安装", pkg),
 		map[string]string{errs.Reason: "package_mismatch"})
 }
@@ -90,10 +90,6 @@ func installArgs(path, pkg string) ([]string, error) {
 	if pkg == "" {
 		return []string{"install", "-r", path}, nil
 	}
-	// Preserve legacy symlink handling for replacement installs only.
-	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
-		return nil, errs.Newf(errs.InvalidArgument, "找不到安装包 %s", filepath.Base(path)).WithOutput(path)
-	}
 	manifest, err := apk.ReadManifest(path)
 	if err != nil {
 		return nil, err
@@ -107,7 +103,7 @@ func installArgs(path, pkg string) ([]string, error) {
 }
 
 func (s *InstallService) install(ctx context.Context, i int, apkPath, pkg string) (*InstallResult, error) {
-	path, err := checkAPKPath(apkPath)
+	path, err := checkAPKPath(apkPath, pkg != "")
 	if err != nil {
 		return nil, err
 	}
@@ -143,14 +139,17 @@ func (s *InstallService) install(ctx context.Context, i int, apkPath, pkg string
 	}
 	last := resultLine(res.Out)
 	if res.Code != 0 || !strings.HasPrefix(last, "Success") {
-		if pkg != "" && rejectedPackage(res.Out, pkg) {
-			return nil, packageMismatch(pkg)
-		}
-		if pkg != "" && strings.Contains(res.Out, "INSTALL_FAILED_ALREADY_EXISTS") {
-			return nil, errs.WithDetails(errs.Newf(errs.InvalidArgument, "实例 %d 已安装 %s，未覆盖", i, pkg),
+		var err *errs.Error
+		switch {
+		case pkg != "" && rejectedPackage(res.Out, pkg):
+			err = packageMismatch(pkg)
+		case pkg != "" && strings.Contains(res.Out, "INSTALL_FAILED_ALREADY_EXISTS"):
+			err = errs.WithDetails(errs.Newf(errs.InvalidArgument, "实例 %d 已安装 %s，未覆盖", i, pkg),
 				map[string]string{errs.Reason: "package_already_installed"})
+		default:
+			err = InstallRefused(i, name, res.Out)
 		}
-		err := InstallRefused(i, name, res.Out).WithOutput(fmt.Sprintf("exit %d: %s", res.Code, res.Out))
+		err.WithOutput(fmt.Sprintf("exit %d: %s", res.Code, res.Out))
 		s.log().Warnf("%s", err)
 		s.log().Infof("%s", errs.LogText(err))
 		return nil, err
@@ -205,7 +204,7 @@ func (s *InstallService) LockGuest(ctx context.Context, i int) (*host.FileLock, 
 }
 
 // checkAPKPath validates a single .apk path and returns its absolute path.
-func checkAPKPath(apkPath string) (string, error) {
+func checkAPKPath(apkPath string, firstInstall bool) (string, error) {
 	text := strings.Trim(strings.TrimSpace(apkPath), `"`)
 	if text == "" {
 		return "", errs.New(errs.InvalidArgument, "请选择要安装的 APK 文件")
@@ -217,8 +216,20 @@ func checkAPKPath(apkPath string) (string, error) {
 	if !strings.EqualFold(filepath.Ext(abs), ".apk") {
 		return "", errs.Newf(errs.InvalidArgument, "%s 不是 .apk 安装包（.xapk、拆分安装包暂不支持）", filepath.Base(abs))
 	}
-	if st, err := os.Stat(abs); err != nil || !st.Mode().IsRegular() {
-		return "", errs.Newf(errs.InvalidArgument, "找不到安装包 %s", filepath.Base(abs)).WithOutput(abs)
+	// Replacement installs retain their previous symlink semantics.
+	lookup := os.Stat
+	if firstInstall {
+		lookup = os.Lstat
+	}
+	st, err := lookup(abs)
+	if err != nil {
+		return "", errs.Newf(errs.InvalidArgument, "找不到安装包 %s", filepath.Base(abs)).WithOutput(err.Error())
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		return "", errs.Newf(errs.InvalidArgument, "首次安装不支持符号链接，请直接选择 %s 指向的 APK 文件", filepath.Base(abs)).WithOutput(abs)
+	}
+	if !st.Mode().IsRegular() {
+		return "", errs.Newf(errs.InvalidArgument, "安装包 %s 不是普通文件", filepath.Base(abs)).WithOutput(abs)
 	}
 	return abs, nil
 }

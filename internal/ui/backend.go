@@ -56,6 +56,7 @@ type backend interface {
 	// details[Reason] is emu.TypeNoField or emu.TypeInUse when that is why it could not.
 	TypeText(ctx context.Context, i int, text string) error
 	InstallAPK(ctx context.Context, i int, apkPath string) (*emu.InstallResult, error)
+	InstallNewAPK(ctx context.Context, i int, apkPath, pkg string) (*emu.InstallResult, error)
 	// DiskDetails reports the data disk's sizes and sparse attribute of one instance (the overlay and the new
 	// engine's backing), read on demand by the instance page; the list poll never calls it. It reads only the qcow2
 	// header and the host file attributes: no start lock, no qemu-img check.
