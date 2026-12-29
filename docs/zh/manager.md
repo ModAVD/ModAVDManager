@@ -113,7 +113,9 @@ macOS 版还在开发。准备根目录、打开管理器和绑定独立窗口�
 
 ## Linux
 
-Linux x64 整包带有 FlutterUI 时，`modavd-gui` 打开的是 FlutterUI，它启动不了时改用管理器自己的窗口或浏览器。单独的管理器提供 GTK 桌面版与纯浏览器版，依赖、构建命令、启动参数及无桌面环境下的用法见 [Linux x64 指南](linux.md)。
+Linux 和 macOS 只发布后端（命令行、HTTP API、MCP）和在浏览器里打开的管理页面，桌面界面由社区提供：Linux 用 [FlutterUI](https://github.com/ModAVD/ModAVD-FlutterUI)，macOS 用 [ModAVD-Mac-UI](https://github.com/ModAVD/ModAVD-Mac-UI)。
+
+Linux x64 整包带有 FlutterUI 时，运行整包里的 `modavd-gui` 会打开它。没有 FlutterUI、它启动不了，或者运行的是单独下载的管理器时，在系统浏览器里打开管理页面。FlutterUI 已经开着时，再次运行不会再开一个。构建命令、启动参数及无桌面环境下的用法见 [Linux x64 指南](linux.md)。
 
 ## 本地服务和启动参数
 
@@ -136,7 +138,7 @@ Windows 使用 `ModAVD.exe`，macOS 使用 `ModAVD`，Linux 使用 `modavd-gui`�
 | `--start <编号>` | 全部 | 管理器就绪后带窗口启动指定实例（适合桌面快捷方式）。 |
 | `--launch <包名[/Activity]>` | 全部 | 配合 `--start` 使用，实例就绪后打开指定应用。 |
 | `--chrome-window` | macOS (arm64) | 尝试使用独立 Chrome 应用窗口，不可用时回退默认浏览器。 |
-| `--browser` | Linux x64 | 跳过 FlutterUI 和 GTK 桌面窗口，改用系统默认浏览器打开。 |
+| `--browser` | Linux x64 | 不用 FlutterUI，在系统默认浏览器里打开。更新后重新打开时也一样。 |
 
 **`--start` 行为说明**：
 

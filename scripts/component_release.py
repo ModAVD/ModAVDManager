@@ -278,7 +278,7 @@ def check_zip(path, platform, version, commit, builder=None):
             require(set(names) == required | {metadata}, "unexpected Windows ZIP member set")
         else:
             require(m.get("platform") == platform and m.get("revision") == commit, "wrong Linux component identity")
-            required = {"modavd", "modavd-gui", "modavd-gui-browser", "LICENSE", "NOTICE", "README.txt", "LICENSES/Go-LICENSE.txt"}
+            required = {"modavd", "modavd-gui", "LICENSE", "NOTICE", "README.txt", "LICENSES/Go-LICENSE.txt"}
             require(required <= set(names), "incomplete Linux archive")
             require(all(n in required | {metadata} or re.fullmatch(r"LICENSES/[A-Za-z0-9_.-]+\.txt", n)
                         for n in names), "unexpected Linux ZIP member")
@@ -322,7 +322,8 @@ def platform_notes(states, preview=False):
         lines.append("- macOS: 仅 ad-hoc 完整性签名，未经 Developer ID 签名或公证。 "
                      "Ad-hoc integrity signature only; not Developer ID signed or notarized.")
     if states["linux-x64"] == "success":
-        lines.append("- Linux: 实验性 GTK 管理器与 CLI，不含整包。 Experimental GTK manager and CLI, not an emulator bundle.")
+        lines.append("- Linux: 实验性管理器后端（命令行、HTTP API 和 MCP），管理页面在浏览器里打开，不含整包。 "
+                     "Experimental manager back end (CLI, HTTP API and MCP) with its page in the browser, not an emulator bundle.")
     return "\n".join(lines)
 
 
