@@ -6,7 +6,7 @@
 modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 ```
 
-文中 `modavd` 在 Windows 整包中指 `.\tools\modavd.exe`，在 Linux 构建目录中指 `./modavd`。运行 `modavd help <命令>` 可查看当前构建与平台支持的参数。
+文中 `modavd` 在 Windows 整包中指 `.\tools\modavd.exe`，在 Linux 构建目录中指 `./modavd`。`modavd help` 只列当前构建与平台能用的命令，`modavd help <命令>` 查看它支持的参数。没有列出的命令仍可运行，会返回不支持的原因。
 
 快速跳转：[查询与帮助](#查询与帮助) · [实例生命周期](#实例生命周期) · [开关机和启动应用](#开关机和启动应用) · [应用与客体工具](#应用与客体工具) · [磁盘管理](#磁盘管理) · [检查与诊断](#检查与诊断) · [组件与更新](#组件与更新) · [机读输出与状态契约](#机读输出与状态契约) · [退出码与错误码](#退出码与错误码)
 
@@ -186,14 +186,14 @@ modavd start 0 --headless --launch com.hypergryph.arknights
   - macOS 须先[绑定 NextDisplay](macos.md#独立窗口)。
 - **启动结果**：应用到前台后，最多再等 5 秒检查游戏窗口是否已绘制。结果在 `data.game.window`，值为 `drawn`、`timeout` 或 `unavailable`。`drawn` 时游戏可能还在加载。
 - **`--wait`**：游戏连续 12 秒不在前台、主进程也不在时，才算退出。切到登录页但主进程仍在时会继续等待。按 Ctrl+C 只停止观察，游戏和模拟器继续运行。
-- **结束原因**：`data.game.end` 为 `exited`、`stopped`、`rebooted`、`disconnected` 或 `canceled`。启动期间模拟器退出或重启时退出码为 `7`，失去连接为 `6`，取消为 `8`。应用启动失败时与 `start --launch` 相同。
-
-**示例**：
+- **结束原因**：`data.game.end` 为 `exited`、`stopped`、`rebooted`、`disconnected` 或 `canceled`。启动期间模拟器退出或重启时退出码为 `7`，失去连接为 `6`，取消为 `8`。应用启动失败时，退出码和上面的 `--launch` 一样。
+- 同一台实例上，前一个命令还没打开游戏时，再次启动游戏会返回 `busy`（退出码 `5`）。
 
 ```sh
 ./modavd start 3 --window --launch com.example.game/.Main --wait
 ```
 
+`modavd play <i> <包名[/Activity]> [--timeout 秒] [--wait]` 是 `modavd start <i> --window --launch <包名[/Activity]>` 的别名，参数、JSON 结果和退出码都一样，已有脚本不用改。`modavd help` 不再列出它。
 ### `launch`
 
 **用途**：在**已运行**的实例上打开指定应用，**绝不开机**（适合自动化脚本避免误重启）。
@@ -237,9 +237,9 @@ modavd stop --all [--force]
 
 | 命令 | 语法 | 平台 / 引擎与说明 |
 | --- | --- | --- |
-| `proxy` | `modavd proxy <i> [on\|off\|test] [--server URL\|auto \| --clear] [--add P] [--remove P] [--apps P]` | 按应用走代理，详见[按应用走代理](instances.md#按应用走代理)。代理不可达时 `test` 返回退出码 `9`。 |
+| `proxy` | `modavd proxy <i> [on\|off\|test] [--server URL\|auto \| --clear] [--add P] [--remove P] [--apps P]` | 仅 Windows：按应用走代理，详见[按应用走代理](instances.md#按应用走代理)。代理不可达时 `test` 返回退出码 `9`。 |
 | `bridge` | `modavd bridge <i> install\|uninstall\|verify\|restore\|keep-current\|recover-installer\|keep-stock-installer` | 仅 Windows。经典引擎用于管理执行桥与安装器恢复；新引擎（整包带双库且启用 KernelSU 时）支持 `install\|uninstall\|verify\|restore`。详见[arm64 执行桥](instances.md#arm64-执行桥)。 |
-| `playstore` | `modavd playstore <i> install\|uninstall\|status\|gsfid` | 新引擎自带商店（`status` 关机也返回 `built-in`，不支持装卸）。经典引擎操作见 [Google Play 商店](maintenance.md#google-play-商店)。 |
+| `playstore` | `modavd playstore <i> install\|uninstall\|status\|gsfid` | 新引擎自带商店（`status` 关机也返回 `built-in`，不支持装卸）。Linux 和 macOS 只支持 `status`。经典引擎操作见 [Google Play 商店](maintenance.md#google-play-商店)。 |
 | `gles32` | `modavd gles32 <i> on\|off\|status` | 仅经典引擎（需执行桥）：实验性修改报告的 GLES 版本为 3.2。详见[报告 GLES 3.2](instances.md#报告-gles-32)。 |
 | `ksu` | `modavd ksu <i> install\|uninstall [--purge --yes]\|status\|modules\|module install <zip>… [--no-reboot]\|module remove <id> [--no-reboot]` | 仅 Windows 经典引擎（API 34）。详见 [KernelSU](maintenance.md#kernelsu实验)。 |
 | `app-root` | `modavd app-root <i> on\|off\|auto\|status` | 仅 Windows 新引擎：管理是否允许向应用授予 root（`auto` 当前等同 `off`）。详见[应用 Root](instances.md#应用-root新引擎)。 |

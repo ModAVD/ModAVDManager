@@ -28,7 +28,7 @@ description: 修改 ModAVDManager 代码、配置或构建流程后，检查使�
 | 窗口、菜单、导入、诊断 | `manager.md` |
 | 实例设置、默认值、何时生效 | `instances.md`；手改 `modavd.toml`、环境变量、端口和调优见 `advanced.md` |
 | 下载、校验、组件、更新和恢复 | `maintenance.md`；涉及发版操作时核对 `docs/component-release.md` |
-| Linux 安装、依赖、显示和运行限制 | `linux.md`；游戏会话另查 `cli.md` 的 `play` |
+| Linux 安装、依赖、显示和运行限制 | `linux.md`；游戏会话另查 `cli.md` 的 `start --wait` |
 | macOS 工作区、本地启动和独立窗口 | `macos.md` |
 | 代码结构、构建、测试和 CI | `development.md` |
 
