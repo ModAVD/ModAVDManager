@@ -5,8 +5,11 @@ package installerx
 //
 // The host decides before each launch (PlanNext) and names the module in a kernel argument; without the argument the
 // guest boots with its own installer. After the boot SetupNext checks what runs, stages the module when it is chosen
-// and not there yet, and records why a boot fell back. An installed module is used as it is: a newer one from the
-// package goes in only when the user chooses InstallerX again.
+// and not there yet, and records why a boot fell back.
+//
+// Another InstallerX from the package goes in only when the user chooses it again. The module's scripts and allowlist
+// are ours: with the same InstallerX a newer module is staged without asking and without a restart. And a module that
+// does not know the system image gives way to the package's, whatever InstallerX that has.
 
 import (
 	"context"
@@ -42,6 +45,7 @@ const (
 	whyPending     = "next_boot" // staged or chosen, takes effect on the next cold boot
 	whyInstall     = "install_failed"
 	whyBoot        = "boot_failed"
+	whyUnfinished  = "boot_unfinished" // boots cut short, by whomever; InstallerX is back at the next one
 	whyMount       = "mount_failed"
 	whyImage       = "image_unsupported"
 	whyConflict    = "conflict"
@@ -63,6 +67,8 @@ func nextReasonText(reason string) string {
 		return "InstallerX 模块没装上"
 	case whyBoot:
 		return "用 InstallerX 没有开完机"
+	case whyUnfinished:
+		return "连续几次没有开完机，下次开机恢复 InstallerX"
 	case whyMount:
 		return "InstallerX 未能加载"
 	case whyImage:
@@ -70,7 +76,7 @@ func nextReasonText(reason string) string {
 	case whyConflict:
 		return "InstallerX 和其它模块冲突"
 	case whyDisabled:
-		return "InstallerX 模块被停用"
+		return "InstallerX 模块在 KernelSU 里被停用，重新选择 InstallerX 会启用它"
 	case whyUnconfirmed:
 		return "没能核对应用安装器"
 	}
@@ -80,7 +86,7 @@ func nextReasonText(reason string) string {
 // NextStatus is the system installer of the last cold boot.
 type NextStatus struct {
 	Actual  string `json:"actual"`            // installerx, stock or unknown
-	Version string `json:"version,omitempty"` // of InstallerX, as the package had it
+	Version string `json:"version,omitempty"` // of InstallerX
 	Reason  string `json:"reason,omitempty"`  // why it is not (or not yet) the chosen one
 	Detail  string `json:"detail,omitempty"`  // the guest hook's own words for the step that failed
 	// Failed: InstallerX did not work here and is not tried again until it is chosen again.
@@ -113,14 +119,17 @@ func (s NextStatus) why() string {
 	return text
 }
 
+// nextInstalled names one module.
 type nextInstalled struct {
-	ID      string `json:"id"`
+	ID      string `json:"id"`  // the APK, the allowlist and the scripts together; the boot argument
+	APK     string `json:"apk"` // SHA-256 of its InstallerX
 	Version string `json:"version,omitempty"`
 }
 
 type nextFailure struct {
 	Reason string `json:"reason"`
 	Detail string `json:"detail,omitempty"`
+	Module string `json:"module,omitempty"` // the one that failed
 	At     string `json:"at,omitempty"`
 }
 
@@ -131,6 +140,7 @@ type nextState struct {
 	InGuest bool           `json:"in_guest,omitempty"` // a module was staged there and not taken out since
 	Update  bool           `json:"update,omitempty"`   // the user asked for the package's InstallerX
 	Failure *nextFailure   `json:"failure,omitempty"`  // stops further attempts until the next choice
+	Skip    string         `json:"skip,omitempty"`     // the package's module that would not go in beside a working one
 	Stages  int            `json:"stages,omitempty"`   // starts that staged a module without it ever becoming active
 	KeepApp bool           `json:"keep_app,omitempty"` // the user had InstallerX as an ordinary app before
 }
@@ -226,11 +236,18 @@ func (s Service) SetNext(in *avd.Instance, value string) error {
 		return err
 	}
 	st := readNextState(in.Dir)
-	update := value == NextInstallerX && st.Module != nil
-	if st.Failure == nil && st.Stages == 0 && st.Update == update {
+	update := value == NextInstallerX && st.InGuest
+	// What kept InstallerX away is no longer the last word on it.
+	retry := value == NextInstallerX && (st.Failure != nil || st.Reason == whyDisabled)
+	if st.Failure == nil && st.Skip == "" && st.Stages == 0 && st.Update == update && !retry {
 		return nil
 	}
-	return s.editNextState(in, func(st *nextState) { st.Failure, st.Stages, st.Update = nil, 0, update })
+	return s.editNextState(in, func(st *nextState) {
+		st.Failure, st.Skip, st.Stages, st.Update = nil, "", 0, update
+		if retry {
+			st.Reason, st.Detail = whyPending, ""
+		}
+	})
 }
 
 // PreferInstallerX makes InstallerX the installer of an instance that is being created, when the package has it.
@@ -250,8 +267,11 @@ func (s Service) PreferInstallerX(in *avd.Instance) error {
 // NextPlan is this start's choice, made before the launch.
 type NextPlan struct {
 	module    *NextModule // non-nil: goes into the guest when it is not there yet
+	quiet     bool        // only the scripts differ: with InstallerX running, the next cold boot is soon enough for it
+	chosen    bool        // the user asked for InstallerX since it last worked
+	frozen    bool        // the settings cannot be read: install nothing
 	ids       []string    // the modules this boot may use, the wanted one first; empty: Android's own installer
-	versions  map[string]string
+	modules   map[string]nextInstalled
 	remove    bool       // Android's own installer is chosen, and the module is still in the guest
 	restarted bool       // this start has already used its restart for KernelSU changes
 	status    NextStatus // without ids: why
@@ -276,11 +296,11 @@ func (s Service) PlanNext(in *avd.Instance, set *instsettings.Settings, restarte
 
 func (s Service) planNext(in *avd.Instance, set *instsettings.Settings, restarted bool) *NextPlan {
 	st := readNextState(in.Dir)
-	p := &NextPlan{restarted: restarted, versions: map[string]string{}, status: NextStatus{Actual: NextStock}}
+	p := &NextPlan{restarted: restarted, modules: map[string]nextInstalled{}, status: NextStatus{Actual: NextStock}}
 	// A file that cannot be read says nothing about the choice. Going back would delete InstallerX's settings, so
 	// keep what is installed, and install nothing.
-	unsure := set.Unreadable() || set.Invalid(instsettings.KeyNextInstaller)
-	if set.NextInstaller != NextInstallerX && !(unsure && st.Module != nil) {
+	p.frozen = set.Unreadable() || set.Invalid(instsettings.KeyNextInstaller)
+	if set.NextInstaller != NextInstallerX && !(p.frozen && st.Module != nil) {
 		p.remove = st.InGuest && set.NextKernelSU != "off"
 		return p
 	}
@@ -291,34 +311,39 @@ func (s Service) planNext(in *avd.Instance, set *instsettings.Settings, restarte
 	if set.NextKernelSU == "off" {
 		return back(whyKernelSUOff, "")
 	}
-	if st.Failure != nil {
-		return back(nextWord(st.Failure.Reason), nextWord(st.Failure.Detail))
+	packaged, failed := s.packagedID(), func() *NextPlan { return back(nextWord(st.Failure.Reason), nextWord(st.Failure.Detail)) }
+	if f := st.Failure; f != nil && (f.Reason != whyImage || f.Module == "" || f.Module == packaged || p.frozen) {
+		return failed()
 	}
-	use := func(id, version string) {
-		if !slices.Contains(p.ids, id) {
-			p.ids = append(p.ids, id)
-			p.versions[id] = version
+	use := func(m nextInstalled) {
+		if !slices.Contains(p.ids, m.ID) {
+			p.ids = append(p.ids, m.ID)
+			p.modules[m.ID] = m
 		}
 	}
-	if st.Module == nil || st.Update && !unsure {
+	p.chosen = st.Update && !p.frozen
+	p.quiet = st.Module != nil && !p.chosen && st.Failure == nil // nothing but a newer module of ours to look for
+	if !p.quiet || !p.frozen && st.Module.APK == s.fallbackSHA256() && st.Module.ID != packaged && st.Skip != packaged {
 		module, err := s.NextModule()
 		if err == nil {
 			p.module = module
-			use(module.ID, module.Version)
+			use(module.nextInstalled)
+		} else if st.Failure != nil {
+			return failed()
 		} else if st.Module == nil {
 			if errors.Is(err, errNoPayload) {
 				return back(whyMissing, "")
 			}
 			p.warning = fmt.Sprintf("实例 %d 本次使用安卓自带的应用安装器：%s（%v）", in.Index, nextReasonText(whyInvalid), err)
 			return back(whyInvalid, "")
-		} else if !errors.Is(err, errNoPayload) {
+		} else if !p.quiet && !errors.Is(err, errNoPayload) {
 			s.payloadWarning(err)
 		}
 	}
 	// While a new version is staged the installed one stays: a boot in between with Android's own installer would
 	// delete InstallerX's settings.
 	if st.Module != nil {
-		use(st.Module.ID, st.Module.Version)
+		use(*st.Module)
 	}
 	return p
 }
@@ -364,19 +389,30 @@ func (s Service) SetupNext(ctx context.Context, in *avd.Instance, p *NextPlan, s
 		return false, nil
 	}
 	known := slices.Contains(p.ids, guest.Live)
-	wanted := p.module == nil || guest.Live == p.module.ID
 	active := guest.Mounted && known
+	word, detail, _ := strings.Cut(guest.Result, " ")
+	// The installed module does not know this system image: whatever module the package has instead goes in, now.
+	replace := known && !active && !guest.Disabled && word == "unsupported" && setup.Launched && !p.frozen &&
+		guest.Live != s.packagedID()
+	if replace {
+		if p.module == nil {
+			p.module, _ = s.NextModule()
+		}
+		replace = p.module != nil
+	}
+	wanted := p.module == nil || guest.Live == p.module.ID
 	status := NextStatus{Actual: NextStock}
 	if active {
-		status.Actual, status.Version = NextInstallerX, p.versions[guest.Live]
+		status.Actual, status.Version = NextInstallerX, guest.version(p.modules[guest.Live].Version)
 	}
+	before := readNextState(in.Dir)
 	// fail ends this boot's attempt. sticky: not tried again until the user chooses InstallerX again.
 	fail := func(reason, detail string, sticky bool) {
 		status.Reason, status.Detail = reason, nextWord(detail)
 		recorded := s.editNextState(in, func(st *nextState) {
 			st.NextStatus = status
 			if sticky {
-				st.Failure = &nextFailure{Reason: reason, Detail: status.Detail, At: time.Now().Format(time.RFC3339)}
+				st.Failure = &nextFailure{Reason: reason, Detail: status.Detail, Module: guest.Live, At: time.Now().Format(time.RFC3339)}
 			}
 		}) == nil
 		if sticky && recorded && known {
@@ -394,7 +430,8 @@ func (s Service) SetupNext(ctx context.Context, in *avd.Instance, p *NextPlan, s
 	switch {
 	case active:
 		err := s.editNextState(in, func(st *nextState) {
-			st.NextStatus, st.Module, st.InGuest = status, &nextInstalled{ID: guest.Live, Version: status.Version}, true
+			module := p.modules[guest.Live]
+			st.NextStatus, st.Module, st.InGuest = status, &module, true
 			if wanted {
 				st.Failure, st.Stages, st.Update = nil, 0, false
 			}
@@ -407,13 +444,21 @@ func (s Service) SetupNext(ctx context.Context, in *avd.Instance, p *NextPlan, s
 			return false, nil
 		}
 	case known && guest.Disabled:
+		if p.chosen && setup.Launched && before.Stages < nextMaxStages && enableNext(g) {
+			status.Reason = whyPending
+			_ = s.editNextState(in, func(st *nextState) { st.NextStatus, st.Stages = status, st.Stages+1 })
+			s.logNext(i, status)
+			return !p.restarted, nil
+		}
 		fail(whyDisabled, "", false)
 		return false, nil
-	case known && guest.Result != "":
-		word, detail, _ := strings.Cut(guest.Result, " ")
+	case known && guest.Result != "" && !replace:
 		switch {
 		case word == "interrupted":
 			fail(whyBoot, "", true)
+		case word == "unfinished":
+			fail(whyUnfinished, "", false)
+			clearNextStarting(g) // boot-completed.sh does it too, when it runs
 		case strings.HasPrefix(detail, "crash-loop"):
 			fail(whyBoot, detail, true)
 		case word == "conflict":
@@ -424,7 +469,7 @@ func (s Service) SetupNext(ctx context.Context, in *avd.Instance, p *NextPlan, s
 			fail(whyMount, detail, true)
 		}
 		return false, nil
-	case known:
+	case known && !replace:
 		// The hook ran without a word, or this boot was launched with another choice than the one read now.
 		if !setup.Launched || !guest.Requested {
 			s.saveNextStatus(in, NextStatus{Actual: status.Actual, Reason: whyPending})
@@ -435,7 +480,10 @@ func (s Service) SetupNext(ctx context.Context, in *avd.Instance, p *NextPlan, s
 	}
 
 	// The wanted module is not the one this boot could use.
-	status.Reason = whyPending
+	quiet := p.quiet && active
+	if !quiet {
+		status.Reason = whyPending
+	}
 	if p.module == nil {
 		// It was recorded and is gone (another disk, or removed inside Android): the next start installs it afresh.
 		_ = s.editNextState(in, func(st *nextState) { st.NextStatus, st.Module = status, nil })
@@ -446,15 +494,21 @@ func (s Service) SetupNext(ctx context.Context, in *avd.Instance, p *NextPlan, s
 		s.saveNextStatus(in, status)
 		return false, nil
 	}
-	before := readNextState(in.Dir)
 	if before.Stages >= nextMaxStages {
-		fail(whyInstall, "", true)
+		fail(whyInstall, "", !active)
+		if active { // what works goes on, and is left alone from now on
+			_ = s.editNextState(in, func(st *nextState) { st.Update, st.Stages, st.Skip = false, 0, p.module.ID })
+		}
 		return false, nil
 	}
 	_ = s.editNextState(in, func(st *nextState) {
 		st.NextStatus = status
 		if !p.restarted {
 			st.Stages++
+		}
+		st.Failure = nil // only one that a newer module may not share gets here
+		if replace {     // like an update the user asked for, until the new module runs
+			st.Update = true
 		}
 		if !st.InGuest {
 			st.InGuest, st.KeepApp = true, guest.UserApp
@@ -478,7 +532,7 @@ func (s Service) SetupNext(ctx context.Context, in *avd.Instance, p *NextPlan, s
 		}
 	}
 	s.logNext(i, status)
-	return !p.restarted, nil
+	return !p.restarted && !quiet, nil
 }
 
 func (s Service) logNext(i int, status NextStatus) {
@@ -498,16 +552,16 @@ func (s Service) RecordNext(ctx context.Context, in *avd.Instance, p *NextPlan, 
 	if !launched && st.InGuest {
 		// Taken over: this boot may have been launched before Android's own was chosen.
 		if guest, err := probeNext(s.GuestAt(ctx, in)); err == nil && guest.Mounted {
-			status = NextStatus{Actual: NextInstallerX}
+			status = NextStatus{Actual: NextInstallerX, Version: guest.version("")}
 			if st.Module != nil && st.Module.ID == guest.Live {
-				status.Version = st.Module.Version
+				status.Version = guest.version(st.Module.Version)
 			}
 		}
 	}
 	_ = s.editNextState(in, func(st *nextState) {
 		st.NextStatus = status
 		if removed {
-			st.Module, st.InGuest, st.Update, st.Failure, st.Stages, st.KeepApp = nil, false, false, nil, 0, false
+			*st = nextState{NextStatus: status}
 		}
 	})
 	if p.remove && launched && !removed {

@@ -5,13 +5,15 @@ MODDIR=${0%/*}
 pkg=@PACKAGE@
 starting=$MODDIR/@STARTING@
 notified=@NOTIFIED@
-# Without InstallerX there is nothing to do, and the marker of a boot that gave
-# it up stays.
-[ "$(getprop sys.boot_completed)" = 1 ] && [ -f /system/priv-app/InstallerXRevived/InstallerXRevived.apk ] || exit 0
-# However long it took, this boot has finished with it.
-if [ -e "$starting" ]; then
+[ "$(getprop sys.boot_completed)" = 1 ] || exit 0
+mounted=
+[ ! -f /system/priv-app/InstallerXRevived/InstallerXRevived.apk ] || mounted=1
+# However long it took, this boot has finished. Without InstallerX that only
+# ends the count of boots cut short, not the memory of one that gave it up.
+if [ -e "$starting" ] && { [ -n "$mounted" ] || [ ! -e "$starting/failed" ]; }; then
   rm -rf "$starting" && { fsync "$MODDIR" 2>/dev/null || sync; }
 fi
+[ -n "$mounted" ] || exit 0
 
 # Settings greys out Disable for the package named here. With the only system
 # installer disabled, Android would not start again. The overlay does not

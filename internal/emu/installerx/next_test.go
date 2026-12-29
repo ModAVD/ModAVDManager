@@ -29,10 +29,11 @@ type nextFake struct {
 	in  *avd.Instance
 
 	live, pending string // module IDs
-	starting      bool
+	marker        string // of an unfinished boot: open, again, again again or failed
 	disabled      bool
 	userApp       bool
-	outcome       string // ok, or the hook's words
+	unsupported   []string // modules that do not know the system image
+	outcome       string   // ok, or the hook's words
 	mounted       bool
 	requested     []string
 	result        string
@@ -138,7 +139,7 @@ func (f *nextFake) shell(command string, _ time.Duration) adb.Result {
 			fmt.Fprintf(&b, "%s=%s\n", nextPending, f.pending)
 		}
 		b.WriteString("boot=this\nresult=" + f.result + "\n")
-		if f.starting {
+		if f.marker != "" {
 			b.WriteString("starting\n")
 		}
 		app := ""
@@ -149,17 +150,24 @@ func (f *nextFake) shell(command string, _ time.Duration) adb.Result {
 		if f.userApp {
 			app = "package:/data/app/x/base.apk"
 		}
-		b.WriteString("app=" + app + "\nend\n")
+		b.WriteString("app=" + app + "\n")
+		if f.userApp {
+			b.WriteString("version=27.01\n")
+		}
+		b.WriteString("end\n")
 		return adb.Result{Out: b.String()}
 	case strings.Contains(command, "rm -rf "+nextLive+"/"+nextStarting):
-		f.starting = false
+		f.marker = ""
 		return adb.Result{}
+	case strings.Contains(command, "rm -f "+nextLive+"/disable"):
+		f.disabled = false
+		return adb.Result{Out: "MODAVD_INSTALLER_ENABLED\n"}
 	case strings.Contains(command, "rm -rf "+nextLive+" "+nextPending+" "+nextNotified):
 		if f.mounted {
 			f.t.Fatal("took the module away under a running InstallerX")
 		}
 		f.removed++
-		f.live, f.pending, f.starting = "", "", false
+		f.live, f.pending, f.marker = "", "", ""
 		if strings.Contains(command, "pm uninstall "+Package) {
 			f.appGone, f.userApp = f.userApp, false
 		}
@@ -169,25 +177,49 @@ func (f *nextFake) shell(command string, _ time.Duration) adb.Result {
 	return adb.Result{}
 }
 
-// guestBoot is the hook and Android's answer to it.
+// guestBoot is the hook and Android's answer to it. KernelSU keeps a module turned off when it is replaced.
 func (f *nextFake) guestBoot(ids []string) {
 	if f.pending != "" {
-		f.live, f.pending, f.starting, f.disabled = f.pending, "", false, false
+		f.live, f.pending, f.marker = f.pending, "", ""
 	}
 	f.requested, f.mounted, f.result = ids, false, "earlier selected"
 	if !slices.Contains(ids, f.live) || f.disabled {
 		return
 	}
+	next, ok := map[string]string{"": "open", "open": "again", "again": "again again"}[f.marker]
 	switch {
-	case f.starting:
+	case f.marker == "failed":
 		f.result = "this interrupted"
+	case !ok:
+		f.result = "this unfinished"
+	case slices.Contains(f.unsupported, f.live):
+		f.result = "this unsupported image"
 	case f.outcome == "ok":
-		f.mounted, f.result, f.starting = true, "this selected", true
+		f.mounted, f.result, f.marker = true, "this selected", next
 	case f.outcome == "silent":
 	default:
 		f.result = "this " + f.outcome
-		f.starting = strings.Contains(f.outcome, "crash-loop")
+		if strings.Contains(f.outcome, "crash-loop") {
+			f.marker = "failed"
+		}
 	}
+}
+
+// cut is a start that ends before the manager could look at the guest.
+func (f *nextFake) cut() {
+	f.t.Helper()
+	settings, _ := instsettings.Load(f.in.Dir, nil)
+	plan := f.svc.planNext(f.in, &settings, false)
+	f.svc.NextLaunched(f.in, plan)
+	f.guestBoot(plan.IDs())
+}
+
+// newScripts is a manager whose module differs from the installed one in its scripts only.
+func (f *nextFake) newScripts() {
+	f.t.Helper()
+	old := nextCompleted
+	f.t.Cleanup(func() { nextCompleted = old })
+	nextCompleted += "# newer\n"
 }
 
 // start is one start with the restart it may ask for. It returns the number of cold boots.
@@ -231,7 +263,7 @@ func (f *nextFake) expect(step string, boots, wantBoots int, actual, reason stri
 	if (actual == NextInstallerX) != f.mounted {
 		f.t.Fatalf("%s: the status says %s, mounted is %t", step, actual, f.mounted)
 	}
-	if f.mounted && f.starting {
+	if f.mounted && f.marker != "" {
 		f.t.Fatalf("%s: a finished boot is still marked as unfinished", step)
 	}
 }
@@ -306,6 +338,137 @@ func TestNextUpdateKeepsTheInstalledOne(t *testing.T) {
 	f.expect("staging fails", f.start(), 1, NextInstallerX, whyInstall, false, 1)
 	f.failing = false
 	f.expect("next time", f.start(), 2, NextInstallerX, "", false, 0)
+
+	// one that never goes in must not cost the user the InstallerX that works
+	two := f.live
+	f.pack("a third one")
+	f.choose(NextInstallerX)
+	f.failing = true
+	for range nextMaxStages + 1 {
+		f.expect("staging fails", f.start(), 1, NextInstallerX, whyInstall, false, 1)
+	}
+	f.expect("given up", f.start(), 1, NextInstallerX, "", false, 0)
+	f.failing = false
+	f.expect("left alone", f.start(), 1, NextInstallerX, "", false, 0)
+	if f.live != two {
+		t.Fatal("updated without being chosen again")
+	}
+	f.choose(NextInstallerX)
+	f.expect("chosen again", f.start(), 2, NextInstallerX, "", false, 0)
+}
+
+// The scripts are the manager's: they follow it, at a cold boot that happens anyway, and InstallerX stays as it is.
+func TestNextScriptsFollowTheManager(t *testing.T) {
+	f := newNextFake(t)
+	f.choose(NextInstallerX)
+	f.start()
+	one := f.live
+	f.newScripts()
+	f.expect("newer manager", f.start(), 1, NextInstallerX, "", false, 0)
+	if f.live != one || f.pending == "" {
+		t.Fatal("not staged, or restarted for it")
+	}
+	f.expect("next start", f.start(), 1, NextInstallerX, "", false, 0)
+	if f.live == one || f.installs != 2 {
+		t.Fatal("not in use", f.installs)
+	}
+	f.expect("settled", f.start(), 1, NextInstallerX, "", false, 0)
+
+	// with another InstallerX in the package neither goes in
+	two := f.live
+	f.newScripts()
+	f.pack("another")
+	f.expect("another InstallerX", f.start(), 1, NextInstallerX, "", false, 0)
+	if f.pending != "" || f.live != two || f.installs != 2 {
+		t.Fatal("InstallerX was updated by itself")
+	}
+
+	// a module that cannot be staged is given up on; a later one gets its own try
+	f.pack("one")
+	f.failing = true
+	for range nextMaxStages + 1 {
+		f.expect("staging fails", f.start(), 1, NextInstallerX, whyInstall, false, 1)
+	}
+	f.failing = false
+	f.expect("given up", f.start(), 1, NextInstallerX, "", false, 0)
+	if f.installs != 2 {
+		t.Fatal("tried again")
+	}
+	f.newScripts()
+	f.start()
+	f.expect("a later one", f.start(), 1, NextInstallerX, "", false, 0)
+	if f.installs != 3 {
+		t.Fatal(f.installs)
+	}
+}
+
+// A new system image comes with a module that knows it. Instances must get that one without being asked.
+func TestNextNewSystemImage(t *testing.T) {
+	for _, other := range []bool{false, true} { // whether the package's InstallerX is another one as well
+		f := newNextFake(t)
+		f.choose(NextInstallerX)
+		f.start()
+		f.unsupported = []string{f.live}
+		f.newScripts()
+		if other {
+			f.pack("another")
+		}
+		f.expect("new image", f.start(), 2, NextInstallerX, "", false, 0)
+		f.expect("settled", f.start(), 1, NextInstallerX, "", false, 0)
+		if f.installs != 2 {
+			t.Fatal(f.installs)
+		}
+	}
+	// the image came first: InstallerX is given up until a manager has a module for the image
+	f := newNextFake(t)
+	f.choose(NextInstallerX)
+	f.start()
+	f.unsupported = []string{f.live}
+	f.expect("image without a module", f.start(), 1, NextStock, whyImage, true, 1)
+	f.expect("quiet", f.start(), 1, NextStock, whyImage, true, 0)
+	f.newScripts()
+	f.svc.FallbackSHA256 = nil
+	f.expect("newer manager without its component", f.start(), 1, NextStock, whyImage, true, 0)
+	f.pack("one")
+	f.expect("newer manager", f.start(), 2, NextInstallerX, "", false, 0)
+	// the newer one does not know it either
+	f = newNextFake(t)
+	f.choose(NextInstallerX)
+	f.start()
+	f.newScripts()
+	f.unsupported = []string{f.live, f.svc.packagedID()}
+	f.expect("still not", f.start(), 2, NextStock, whyImage, true, 1)
+	f.expect("quiet", f.start(), 1, NextStock, whyImage, true, 0)
+	// staging fails: tried at the next starts, and not forever
+	f = newNextFake(t)
+	f.choose(NextInstallerX)
+	f.start()
+	f.unsupported = []string{f.live}
+	f.newScripts()
+	f.failing = true
+	for range nextMaxStages {
+		f.expect("staging fails", f.start(), 1, NextStock, whyInstall, false, 1)
+	}
+	f.expect("given up", f.start(), 1, NextStock, whyInstall, true, 1)
+	f.failing = false
+	f.expect("quiet", f.start(), 1, NextStock, whyInstall, true, 0)
+	f.choose(NextInstallerX)
+	f.expect("chosen again", f.start(), 2, NextInstallerX, "", false, 0)
+}
+
+// Closing an instance while it boots says nothing about InstallerX: at worst one boot goes without it.
+func TestNextBootsCutShort(t *testing.T) {
+	f := newNextFake(t)
+	f.choose(NextInstallerX)
+	f.start()
+	f.cut()
+	f.cut()
+	f.expect("after two", f.start(), 1, NextInstallerX, "", false, 0)
+	for range 3 {
+		f.cut()
+	}
+	f.expect("after three", f.start(), 1, NextStock, whyUnfinished, false, 1)
+	f.expect("back by itself", f.start(), 1, NextInstallerX, "", false, 0)
 }
 
 func TestNextFailures(t *testing.T) {
@@ -320,7 +483,7 @@ func TestNextFailures(t *testing.T) {
 			f.choose(NextInstallerX)
 			f.outcome = tc.outcome
 			f.expect("fails", f.start(), 2, NextStock, tc.reason, true, 1)
-			if f.starting {
+			if f.marker != "" {
 				t.Fatal("the marker is still there after the failure was recorded")
 			}
 			f.outcome = "ok"
@@ -344,8 +507,8 @@ func TestNextFailures(t *testing.T) {
 	f := newNextFake(t)
 	f.choose(NextInstallerX)
 	f.start()
-	f.starting = true
-	f.expect("unfinished", f.start(), 1, NextStock, whyBoot, true, 1)
+	f.marker = "failed"
+	f.expect("failed unseen", f.start(), 1, NextStock, whyBoot, true, 1)
 	// going back after a failure takes the module out although it never worked
 	f = newNextFake(t)
 	f.choose(NextInstallerX)
@@ -368,8 +531,17 @@ func TestNextPassingProblems(t *testing.T) {
 	f.expect("gone", f.start(), 1, NextInstallerX, "", false, 0)
 	f.disabled = true
 	f.expect("disabled in Android", f.start(), 1, NextStock, whyDisabled, false, 1)
-	f.disabled = false
-	f.start()
+	f.expect("the user's own doing", f.start(), 1, NextStock, whyDisabled, false, 1)
+	f.choose(NextInstallerX)
+	if s := LastNextStatus(f.in.Dir); s.Reason != whyPending {
+		t.Fatal("still says it is turned off:", s.Reason)
+	}
+	f.expect("chosen again", f.start(), 2, NextInstallerX, "", false, 0)
+	f.disabled = true
+	f.pack("another")
+	f.choose(NextInstallerX)
+	f.expect("with a newer one in the package", f.start(), 2, NextInstallerX, whyPending, false, 0)
+	f.expect("updated", f.start(), 1, NextInstallerX, "", false, 0)
 	f.dead = 1
 	f.expect("one lost answer", f.start(), 1, NextInstallerX, "", false, 0)
 	f.dead = 2
@@ -459,6 +631,9 @@ func TestNextKeepsTheUsersOwnApp(t *testing.T) {
 		f.start()
 		f.userApp = true // updated from inside the app
 		f.start()
+		if s := LastNextStatus(f.in.Dir); s.Version != "27.01" {
+			t.Fatal("not the version that runs:", s.Version)
+		}
 		f.choose(NextStock)
 		f.start()
 		if f.removed != 1 || f.appGone == own {
@@ -531,9 +706,12 @@ func TestNextModuleFiles(t *testing.T) {
 		t.Fatal("broken probe quoting")
 	}
 	// every part of the module is in its name
+	if m.ID != f.svc.packagedID() {
+		t.Fatal("the ID needs the package")
+	}
 	f.pack("another")
 	other, err := f.svc.NextModule()
-	if err != nil || other.ID == m.ID {
+	if err != nil || other.ID == m.ID || other.ID != f.svc.packagedID() {
 		t.Fatal("another APK has the same ID", err)
 	}
 }

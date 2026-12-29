@@ -158,6 +158,9 @@ test('InstallerX counts the instances that have it, not the file in the package'
   assert.deepEqual(said(), ['1 台实例使用中', '']);
   await show(next(1, { installer: { actual: 'stock' } }));
   assert.deepEqual(said(), ['暂无实例使用', '']);
+  // an Android 14 instance has InstallerX from its execution bridge and does not say so
+  await show(next(1, { installer: { actual: 'stock' } }), inst(2));
+  assert.deepEqual(said(), ['', '']);
   server.answer['GET /api/components'] = with1(false);
   closePane();
   openComponents();

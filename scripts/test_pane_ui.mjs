@@ -637,7 +637,10 @@ test('应用安装器 says what is there and what is going to happen', async () 
     [has({ actual: 'stock' }), 'installerx', [T.installer.later]],
     [has({ actual: 'stock', reason: 'next_boot' }), 'installerx', [T.installer.later]],
     [has({ actual: 'stock', reason: 'kernelsu_off' }), 'installerx', [T.installer.why.kernelsu_off]],
+    [has({ actual: 'stock', reason: 'boot_unfinished' }), 'installerx', [T.installer.why.boot_unfinished]],
     [has({ actual: 'installerx' }, 'stock'), 'stock', [T.installer.back]],
+    [has({ actual: 'stock', reason: 'module_disabled' }), 'stock', [T.installer.why.module_disabled]],
+    [has({ actual: 'stock', reason: 'module_disabled' }, 'stock'), 'stock', []],
     [has({ actual: 'stock', reason: 'boot_failed', failed: true }), 'stock', [T.installer.boot]],
     [has({ actual: 'stock', reason: 'mount_failed', failed: true }), 'stock', [T.installer.bad]],
     [has({ actual: 'unknown' }), 'installerx', []],
@@ -649,15 +652,17 @@ test('应用安装器 says what is there and what is going to happen', async () 
     assert.deepEqual([control('应用安装器').value, said()], [value, tips], JSON.stringify([it.installer, it.config.next_installer]));
     closePane();
   }
-  // InstallerX failed here: choosing it is a change, though modavd.toml still names it
-  await show(has({ actual: 'stock', reason: 'boot_failed', failed: true }));
-  openPane({ id: 0 });
-  server.sent.length = 0;
-  await pick('应用安装器', 'installerx');
-  assert.ok(all('.tip').some((x) => x.textContent === T.installer.on));
-  await click(button('保存'));
-  assert.deepEqual(patches(), [[0, { next_installer: 'installerx' }]]);
-  closePane();
+  // InstallerX failed or was turned off here: choosing it is a change, though modavd.toml still names it
+  for (const off of [{ reason: 'boot_failed', failed: true }, { reason: 'module_disabled' }]) {
+    await show(has({ actual: 'stock', ...off }));
+    openPane({ id: 0 });
+    server.sent.length = 0;
+    await pick('应用安装器', 'installerx');
+    assert.ok(all('.tip').some((x) => x.textContent === T.installer.on));
+    await click(button('保存'));
+    assert.deepEqual(patches(), [[0, { next_installer: 'installerx' }]]);
+    closePane();
+  }
   await show(has({ actual: 'installerx' }));
   openPane({ id: 0 });
   await pick('应用安装器', 'stock');

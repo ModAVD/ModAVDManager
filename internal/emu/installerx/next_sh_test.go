@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/testutil"
 )
 
@@ -103,6 +104,8 @@ getprop() {
 chcon() { [ "$scenario" != label ]; }
 chown() { :; }
 fsync() { echo "sync $(ls -A mod | grep -c starting)" >> events; }
+logcat() { cat log 2>/dev/null; }
+setprop() { echo "setprop $*" >> events; }
 mktemp() { mkdir ./stage && echo ./stage; }
 mknod() { [ "$scenario" != whiteout ] && : > "$1.whiteout"; }
 sleep() { echo tick >> ticks; [ ! -e hang ] || return 0; [ "$(wc -l < ticks)" -lt 5 ] || echo 1 > completed; }
@@ -173,7 +176,8 @@ func TestNextHook(t *testing.T) {
 		{"taken", "unsupported stock-files", []string{"sync 1"}, false, "-"},
 		{"foreign", "conflict mount ./system/priv-app", []string{"sync 1"}, false, "-"},
 		{"closed early", "selected", []string{"sync 1", perms, apps}, true, "again"},
-		{"closed twice", "interrupted", nil, false, "again"},
+		{"closed twice", "selected", []string{"sync 1", perms, apps}, true, "again/again"},
+		{"closed three times", "unfinished", nil, false, "again/again"},
 		{"crashed", "interrupted", nil, false, "failed"},
 		{"whiteout", "failed payload", []string{"umount ./stage"}, false, "-"},
 		{"label", "failed label", []string{"umount ./stage"}, false, "-"},
@@ -203,8 +207,11 @@ func TestNextHook(t *testing.T) {
 				if err := os.Mkdir(filepath.Join(g.dir, "mod", nextStarting), 0o755); err != nil {
 					t.Fatal(err)
 				}
-			case "closed twice":
-				g.write("mod/"+nextStarting+"/again/x", "")
+			case "closed twice", "closed three times":
+				depth := map[string]string{"closed twice": "/again", "closed three times": "/again/again"}[tc.scenario]
+				if err := os.MkdirAll(filepath.Join(g.dir, "mod", nextStarting+depth), 0o755); err != nil {
+					t.Fatal(err)
+				}
 			case "crashed":
 				g.write("mod/"+nextStarting+"/failed", "")
 			case "damaged":
@@ -242,10 +249,12 @@ func TestNextHook(t *testing.T) {
 				t.Fatal("the allowlist is not there")
 			}
 			marker := "-"
-			if entries, err := os.ReadDir(filepath.Join(g.dir, "mod", nextStarting)); err == nil {
+			if g.has("mod/" + nextStarting) {
 				marker = ""
-				for _, e := range entries {
-					marker += e.Name()
+				for _, name := range []string{"again", "again/again", "failed"} {
+					if g.has("mod/" + nextStarting + "/" + name) {
+						marker = name
+					}
 				}
 			}
 			if marker != tc.marker {
@@ -284,6 +293,84 @@ func TestNextHookWatch(t *testing.T) {
 				g.has("system/priv-app/InstallerXRevived") == tc.stock {
 				t.Fatalf("%s\n%s", g.read("events"), out)
 			}
+			// the start under way may have read the folder with InstallerX in it
+			_, after, gone := strings.Cut(g.read("events"), "umount ./system/priv-app\n")
+			if gone != tc.stock || strings.Contains(after, "setprop ctl.restart zygote") != tc.stock {
+				t.Fatalf("no fresh start of Android after the switch: %q", g.read("events"))
+			}
+		})
+	}
+}
+
+// Both modules' real scripts on one boot with a permission state Android cannot read. Its repair takes several starts of
+// system_server (ModAVD/ModAVD#990), and InstallerX has nothing to do with them.
+func TestNextHookWithPermissionRepair(t *testing.T) {
+	const access = "data/misc_de/0/apexdata/com.android.permission/access.abx"
+	// One system_server per second of the installer's watch. It dies when it read a bad state (with dies, every time), and
+	// the state module answers before the next one does; with early that one has read the files already.
+	const android = `
+state() { grep -q bad ` + access + ` 2>/dev/null && echo died || echo up; }
+settled() { # the state module is done with this start, or has left
+  k=0
+  until [ -e left ] || [ "$(cat waiting 2>/dev/null)" = "$(cat starts)" ]; do
+    k=$((k + 1)); [ "$k" -lt 500 ] || { echo stuck >> events; return; }
+    command sleep 0.02
+  done
+}
+sleep() {
+  settled
+  [ -n "$early" ] && [ -e read ] || state > read
+  if [ "$(cat read)" = up ] && [ -z "$dies" ]; then echo 1 > completed; return; fi
+  [ "$(cat read)" = up ] || echo "t$(cat starts) E AccessPersistence: Failed to read ./` + access + `.reservecopy" >> log
+  rm -f read
+  [ -z "$early" ] || state > read
+  echo $(($(cat starts) + 1)) > next; mv next starts
+}
+`
+	const stateMock = `
+getprop() { cat starts; }
+logcat() { cat log; }
+log() { :; }
+chown() { :; }
+restorecon() { :; }
+resetprop_w() { echo "$1" > waiting; while [ "$(cat starts)" = "$1" ]; do [ ! -e over ] || return 1; command sleep 0.02; done; }
+`
+	for _, tc := range []struct {
+		name, good, early, dies string
+		starts, result          string
+	}{
+		{name: "repaired at once", good: "good", starts: "2", result: "selected"},
+		{name: "the next start had read it", good: "good", early: "1", starts: "3", result: "selected"},
+		{name: "the copy is bad too", good: "bad copy", starts: "4", result: "selected"},
+		{name: "both", good: "bad copy", early: "1", starts: "5", result: "selected"},
+		{name: "and InstallerX crashes", good: "good", dies: "1", result: "failed crash-loop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newHookGuest(t)
+			g.write(access, "bad")
+			g.write(access+".reservecopy", "bad")
+			g.write("data/adb/modavd-state/access.good", tc.good)
+			g.write("log", "")
+			if err := os.MkdirAll(filepath.Join(g.dir, "data/system/dropbox"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const background = "watch_state < /dev/null > /dev/null 2>&1 &"
+			if !strings.Contains(ksu.NextGuestState, background) {
+				t.Fatal("the state module's watch has changed")
+			}
+			state := strings.NewReplacer(background, "watch_state", "/data/adb/ksu/bin/resetprop -w sys.system_server.start_count", "resetprop_w",
+				"/data/", "./data/", "/dev/kmsg", "messages").Replace(ksu.NextGuestState)
+			out := g.run("ok", "post-fs-data.sh", "early="+tc.early+" dies="+tc.dies+"\n(\n"+stateMock+state+"\necho > left\n) > state.txt 2>&1 &\n"+android)
+			g.write("over", "")
+			if got := g.read("mod/" + nextResult); got != hookBoot+" "+tc.result || strings.Contains(g.read("events"), "stuck") {
+				t.Fatalf("result %q after %s starts\n%s\n%s\n%s", got, g.read("starts"), g.read("events"), out, g.read("state.txt"))
+			}
+			if tc.dies != "" {
+				return
+			}
+			if g.read("starts") != tc.starts || g.has("mod/"+nextStarting+"/failed") || !g.has("system/priv-app/InstallerXRevived") {
+				t.Fatalf("%s starts\n%s\n%s", g.read("starts"), g.read("events"), g.read("log"))
+			}
 		})
 	}
 }
@@ -311,9 +398,10 @@ cmd() { echo "cmd $1 $2" >> events; [ "$2" != lookup ] || echo com.rosan.install
 		}
 	}
 	mark()
-	if ev := run(g); strings.Contains(ev, "cmd") || !g.has("mod/"+nextStarting) {
-		t.Fatal("worked without InstallerX mounted:", ev)
+	if ev := run(g); strings.Contains(ev, "cmd") || g.has("mod/"+nextStarting) {
+		t.Fatal("without InstallerX the count of boots cut short is over, and nothing else is to do:", ev)
 	}
+	mark()
 	g.write("system/priv-app/InstallerXRevived/"+nextAPK, "x")
 	if ev := run(g); !strings.Contains(ev, "cmd overlay fabricate") || !strings.Contains(ev, "pm grant "+Package) || g.has("mod/"+nextStarting) {
 		t.Fatal(ev)

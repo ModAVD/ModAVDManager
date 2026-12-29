@@ -105,7 +105,7 @@ var (
 	optGraphicsBackend = flagSpec{"graphics-backend", kindString, "vulkan|opengl", "图形后端（仅 Linux 新引擎），默认 vulkan；opengl 会加载 KernelSU，允许 adb shell 使用 root。冷启动后生效"}
 	optShowWindowFPS   = flagSpec{"show-window-fps", kindString, "on|off", "在窗口里显示 Android 帧率（仅新引擎），默认 off，重新打开窗口后生效"}
 	optSmartMemory     = flagSpec{"smart-memory-optimization", kindString, "on|off", "智能优化内存（仅 Windows 新引擎），默认 off，立即生效；减少内存占用，但游戏可能卡顿"}
-	optNextInstaller   = flagSpec{"next-installer", kindString, "auto|installerx|stock", "应用安装器：InstallerX 或安卓自带（冷启动后生效）"}
+	optNextInstaller   = flagSpec{"next-installer", kindString, "auto|installerx|stock", "应用安装器：installerx 或安卓自带（stock，auto 也是它），冷启动后生效"}
 	optFrameGeneration = flagSpec{"frame-generation", kindString, "off|fsr|xess|dlss", "补帧（测试，仅 Windows 新引擎）：在窗口里补出中间帧，重新打开窗口后生效，默认 off"}
 	optFrameMultiplier = flagSpec{"frame-multiplier", kindInt, "N", "补帧倍率（测试）：2 到 6，默认 2；FSR 最多 2，XeSS 最多 4，DLSS 最多 6，实际取决于显卡"}
 	optSuperResolution = flagSpec{"super-resolution", kindString, "off|1080p|1440p|2160p", "超分辨率（测试，仅 Windows 新引擎）：把窗口里的画面放大到这个分辨率，重新打开窗口后生效，默认 off"}
@@ -369,7 +369,7 @@ func init() {
 				"--boss-key 是这台的老板键：管理器开着时（窗口关了、留在托盘也算），按一下藏起这台带窗口运行的模拟器窗口，再按一下叫回来；" +
 				"几台设成同一个键就一起藏、一起显示。没设过时编号 0–9 默认 Ctrl+Alt+Shift+编号，超过 9 没有；none 是不要。立即生效，只有 Windows。" +
 				"--next-installer（仅 Windows 新引擎）选这台打开 APK 用的应用安装器：installerx 装上 InstallerX-Revived（需要 KernelSU，下次冷启动时安装，会多重启一次；" +
-				"已经装了就更新到整包里的版本），stock 卸载它并换回安卓自带的，InstallerX 自己的设置会一起删掉。新建的实例默认带 InstallerX。" +
+				"已经装了就更新到整包里的版本），stock 卸载它并换回安卓自带的，InstallerX 自己的设置会一起删掉；auto 目前和 stock 一样。新建的实例默认带 InstallerX。" +
 				"--frame-generation 和 --super-resolution 是测试功能，只改变窗口里看到的画面，不提高安卓里的帧率，对挂机脚本没有用。补帧要先用 components fetch --frame-generation 下载组件。",
 			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optNextTranslator, optNextInstaller, optGraphicsBackend, optShowWindowFPS, optSmartMemory, optFrameGeneration, optFrameMultiplier, optSuperResolution, optBossKey, optDeviceProfile, optSoCManufacturer, optSoCModel, optGLVendor, optGLRenderer},
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,

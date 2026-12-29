@@ -47,11 +47,12 @@ own_overlay() {
 }
 
 # A boot that crashed or hung with the module is not tried again. One that was
-# cut short before that (the user closed it) is, once.
+# cut short before that (closed, or a power failure) says little: only after
+# three in a row does one boot keep the stock installer, and then the count
+# starts afresh (boot-completed.sh).
 if [ -e "$starting" ] || [ -L "$starting" ]; then
-  if [ ! -d "$starting" ] || [ -e "$starting/failed" ] || ! mkdir "$starting/again"; then
-    skip interrupted
-  fi
+  [ -d "$starting" ] && [ ! -e "$starting/failed" ] || skip interrupted
+  mkdir "$starting/again" || mkdir "$starting/again/again" || skip unfinished
 else
   mkdir "$starting" || skip failed marker
 fi
@@ -131,23 +132,39 @@ done
 # Android starts system_server again and again when it cannot live with the new
 # installer. Give the stock one back during the same boot then, and remember a
 # boot that hangs for the next one.
+#
+# It does the same over a permission state it cannot read. The ModAVD module
+# repairs that, which can take until the fifth start (kernelsu_next_state.sh),
+# so the count begins again after each such failure.
 watch_boot() {
-  n=0
+  n=0 base=0 line=
   while [ "$n" -lt 90 ]; do
     sleep 1
     n=$((n + 1))
     [ "$(getprop sys.boot_completed)" != 1 ] || return
     starts=$(getprop sys.system_server.start_count)
-    [ "${starts:-0}" -ge 3 ] || continue
+    [ "${starts:-0}" -ge "$((base + 3))" ] || continue
+    last=$line
+    line=$(logcat -d -b main,system -s AccessPersistence:E | grep 'Failed to read .*access\.abx\.reservecopy' | tail -n 1)
+    if [ "$line" != "$last" ]; then
+      base=$((starts - 1))
+      continue
+    fi
+    [ "$(getprop sys.boot_completed)" != 1 ] || return
     touch "$starting/failed"
     save "$starting"
     if umount "$apps" || umount -l "$apps"; then
+      # The start under way may have read the folder before that, and would come
+      # up with an installer whose file is gone. Begin a new one.
+      setprop ctl.restart zygote
       say failed crash-loop
     else
       say failed crash-loop views-left
     fi
     return
   done
+  # Held up by the permission state: not InstallerX's doing either.
+  [ -z "$line" ] || return
   touch "$starting/failed"
   save "$starting"
 }

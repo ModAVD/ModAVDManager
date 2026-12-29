@@ -128,6 +128,7 @@ export function installerNote(inst) {
   const { actual, reason, failed } = inst.installer || {};
   if (want !== saved(inst, 'next_installer')) return want === 'installerx' ? T.installer.on : T.installer.off;
   if (failed) return reason === 'boot_failed' ? T.installer.boot : T.installer.bad;
+  if (reason === 'module_disabled' && inst.config?.next_installer === 'installerx') return T.installer.why.module_disabled;
   if (want === 'stock') return actual === 'installerx' ? T.installer.back : '';
   return actual === 'stock' ? T.installer.why[reason] || T.installer.later : ''; // not known while it starts
 }

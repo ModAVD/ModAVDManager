@@ -194,9 +194,11 @@ Windows 新引擎（Android 17 Google Play）默认开启 KernelSU 以向 `adb s
 
 - **更换**：在实例设置的「系统」中修改「应用安装器」，或运行 `modavd set <i> --next-installer installerx|stock`。选择保存在 `modavd.toml` 的 `[guest] next_installer`，下次冷启动生效。第一次换成 InstallerX 会多重启一次。
 - **换回安卓自带的**：下次冷启动时卸载 InstallerX，它自己的设置一并删除，已经安装的应用不受影响。更换前就由你自己装在实例里的 InstallerX 会保留。
-- **更新**：更新整包不会改动实例里的 InstallerX。想换成整包里的版本，再运行一次 `modavd set <i> --next-installer installerx`，下次冷启动时更新。InstallerX 也可以在应用内自己更新。
+- **更新**：更新整包不会改动实例里的 InstallerX。想换成整包里的版本，再运行一次 `modavd set <i> --next-installer installerx`，下次冷启动时更新。InstallerX 也可以在应用内自己更新。只有整包换了系统镜像、实例里的 InstallerX 模块不支持它时才会自动换成整包里的：开机时多重启一次，InstallerX 自己的设置恢复默认。
 - **不经过它的安装方式**：Play 商店、`adb install`、管理器的「安装 APK」和导入游戏，用哪个安装器都一样。
 - **安卓因 InstallerX 开不了机时**：系统进程反复崩溃会在同一次开机里自动换回安卓自带的安装器；开机卡住超过 90 秒的，下次开机换回。之后不再自动重试，重新选择 InstallerX 才会再试。`modavd info <i>` 和实例设置会写明当前用的是哪个、为什么。
+- **开机途中被关掉时**：连续三次都没有开完机就被关掉（手动关机、强制关机、断电）的，下一次开机先用安卓自带的安装器，再下一次恢复使用 InstallerX，它自己的设置恢复默认。
+- **在 KernelSU 里停用了 InstallerX 模块时**：开机后用安卓自带的安装器。重新选择 InstallerX 会启用它，下次冷启动生效。
 - **复制和导出**：副本和原实例一样。导出的归档不含 `modavd.toml`，导入后是安卓自带的，需要时重新选择。
 - **退回旧版 ModAVD**：旧版不认识这个设置，开机时用安卓自带的安装器，InstallerX 自己的设置会被安卓删除。更新回新版后会继续用 InstallerX。
 

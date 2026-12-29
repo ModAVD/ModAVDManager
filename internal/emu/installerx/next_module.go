@@ -34,9 +34,29 @@ var nextCompleted string
 
 // NextModule is the verified package's InstallerX with this version's scripts.
 type NextModule struct {
-	ID      string // names the APK, the allowlist and the scripts together; the boot argument
-	Version string
-	files   []ksu.ModuleFile
+	nextInstalled
+	files []ksu.ModuleFile
+}
+
+// nextScripts are the module's text files for the InstallerX with this SHA-256. They hold the hashes of the APK and the
+// allowlist, so the ID made from them names the whole module.
+func nextScripts(apkSHA string) (id, prop, post, completed string) {
+	render := func(script, id string) string {
+		return strings.NewReplacer("@ID@", id, "@BOOTARG@", contract.NextInstallerBootArg, "@PACKAGE@", Package,
+			"@STARTING@", nextStarting, "@RESULT@", nextResult, "@NOTIFIED@", nextNotified,
+			"@APK_SHA@", apkSHA, "@XML_SHA@", XMLSHA()).Replace(script)
+	}
+	prop = "id=" + nextModuleID + "\nname=ModAVD InstallerX\nversion=" + PinnedVersion +
+		"\nversionCode=1\nauthor=ModAVD\ndescription=InstallerX-Revived as the system package installer\n"
+	completed = render(nextCompleted, "")
+	id = guestpatch.SHA256Hex([]byte(prop + render(nextPostFS, "") + completed))
+	return id, prop, render(nextPostFS, id), completed
+}
+
+// packagedID is the ID of the module NextModule would build, without reading the package.
+func (s Service) packagedID() string {
+	id, _, _, _ := nextScripts(s.fallbackSHA256())
+	return id
 }
 
 // NextModule builds the module from the package. errNoPayload: the package has no InstallerX.
@@ -45,18 +65,10 @@ func (s Service) NextModule() (*NextModule, error) {
 	if err != nil {
 		return nil, err
 	}
-	render := func(script, id string) string {
-		return strings.NewReplacer("@ID@", id, "@BOOTARG@", contract.NextInstallerBootArg, "@PACKAGE@", Package,
-			"@STARTING@", nextStarting, "@RESULT@", nextResult, "@NOTIFIED@", nextNotified,
-			"@APK_SHA@", info.APKSHA, "@XML_SHA@", info.XMLSHA).Replace(script)
-	}
-	prop := "id=" + nextModuleID + "\nname=ModAVD InstallerX\nversion=" + PinnedVersion +
-		"\nversionCode=1\nauthor=ModAVD\ndescription=InstallerX-Revived as the system package installer\n"
-	completed := render(nextCompleted, "")
-	id := guestpatch.SHA256Hex([]byte(prop + render(nextPostFS, "") + completed))
-	return &NextModule{ID: id, Version: PinnedVersion, files: []ksu.ModuleFile{
+	id, prop, post, completed := nextScripts(info.APKSHA)
+	return &NextModule{nextInstalled{ID: id, APK: info.APKSHA, Version: PinnedVersion}, []ksu.ModuleFile{
 		{Name: "module.prop", Data: []byte(prop)},
-		{Name: "post-fs-data.sh", Data: []byte(render(nextPostFS, id))},
+		{Name: "post-fs-data.sh", Data: []byte(post)},
 		{Name: "boot-completed.sh", Data: []byte(completed)},
 		{Name: nextAPK, Data: data},
 		{Name: nextXML, Data: []byte(PermissionsXML)},
@@ -79,7 +91,9 @@ echo "boot=$(cat /proc/sys/kernel/random/boot_id)"
 echo "result=$(cat ` + nextLive + `/` + nextResult + ` 2>/dev/null)"
 test ! -e ` + nextLive + `/` + nextStarting + ` || echo starting
 test ! -f ` + ApkTarget + ` || echo mounted
-echo "app=$(pm path ` + Package + ` 2>/dev/null | head -n 1)"
+app=$(pm path ` + Package + ` 2>/dev/null | head -n 1)
+echo "app=$app"
+case "$app" in package:/data/*) dumpsys package ` + Package + ` | sed -n "s/^ *versionName=/version=/p" | head -n 1 ;; esac
 echo end'`
 
 // nextGuest is what one probe saw on the running guest.
@@ -92,7 +106,16 @@ type nextGuest struct {
 	Starting  bool   // the marker of an unfinished boot is there
 	Mounted   bool   // Android runs with InstallerX in the system image's place
 	UserApp   bool   // InstallerX is there as an ordinary app or was updated from one
+	Version   string // of that app
 	Result    string // the hook's words for this boot, "" when it left none
+}
+
+// version of the InstallerX that runs. packed: the one in the module.
+func (g nextGuest) version(packed string) string {
+	if g.UserApp {
+		return nextWord(g.Version)
+	}
+	return packed
 }
 
 // probeNext: an error means an incomplete reply, never that something is missing.
@@ -127,6 +150,8 @@ func probeNext(g ksu.GuestIO) (nextGuest, error) {
 			result = value
 		case "app":
 			s.UserApp = strings.HasPrefix(value, "package:/data/")
+		case "version":
+			s.Version = value
 		case "end":
 			ended = true
 		}
@@ -144,6 +169,13 @@ func probeNext(g ksu.GuestIO) (nextGuest, error) {
 // is on the host's disk: until then the marker is what keeps the next cold boot on the stock installer.
 func clearNextStarting(g ksu.GuestIO) {
 	g.Shell(`su 0 rm -rf `+nextLive+`/`+nextStarting, 0)
+}
+
+// enableNext undoes what the user did to the module in KernelSU's own app, for the next cold boot.
+func enableNext(g ksu.GuestIO) bool {
+	const done = "MODAVD_INSTALLER_ENABLED"
+	res := g.Shell(`su 0 sh -c 'rm -f `+nextLive+`/disable `+nextLive+`/remove && echo `+done+`'`, 0)
+	return res.Code == 0 && strings.HasSuffix(strings.TrimSpace(res.Out), done)
 }
 
 // removeNext takes the module out of a guest that runs the stock installer, with InstallerX's own update of itself.
