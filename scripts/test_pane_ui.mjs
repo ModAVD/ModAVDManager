@@ -626,6 +626,49 @@ test('what is saved', async () => {
   }
 });
 
+// 应用安装器: what the choice does, what an instance really has, and another try after one that failed
+test('应用安装器 says what is there and what is going to happen', async () => {
+  const has = (installer, next_installer = 'installerx') => next(0, { installer, config: { next_installer } });
+  const notes = [...Object.values(T.installer), ...Object.values(T.installer.why)];
+  const said = () => all('.tip').map((x) => x.textContent).filter((x) => notes.includes(x));
+  const cases = [
+    [has({ actual: 'installerx', version: '26.09' }), 'installerx', []],
+    [has({ actual: 'stock' }, 'auto'), 'stock', []],
+    [has({ actual: 'stock' }), 'installerx', [T.installer.later]],
+    [has({ actual: 'stock', reason: 'next_boot' }), 'installerx', [T.installer.later]],
+    [has({ actual: 'stock', reason: 'kernelsu_off' }), 'installerx', [T.installer.why.kernelsu_off]],
+    [has({ actual: 'installerx' }, 'stock'), 'stock', [T.installer.back]],
+    [has({ actual: 'stock', reason: 'boot_failed', failed: true }), 'stock', [T.installer.boot]],
+    [has({ actual: 'stock', reason: 'mount_failed', failed: true }), 'stock', [T.installer.bad]],
+    [has({ actual: 'unknown' }), 'installerx', []],
+  ];
+  for (const [it, value, tips] of cases) {
+    await show(it);
+    openPane({ id: 0 });
+    await settle();
+    assert.deepEqual([control('应用安装器').value, said()], [value, tips], JSON.stringify([it.installer, it.config.next_installer]));
+    closePane();
+  }
+  // InstallerX failed here: choosing it is a change, though modavd.toml still names it
+  await show(has({ actual: 'stock', reason: 'boot_failed', failed: true }));
+  openPane({ id: 0 });
+  server.sent.length = 0;
+  await pick('应用安装器', 'installerx');
+  assert.ok(all('.tip').some((x) => x.textContent === T.installer.on));
+  await click(button('保存'));
+  assert.deepEqual(patches(), [[0, { next_installer: 'installerx' }]]);
+  closePane();
+  await show(has({ actual: 'installerx' }));
+  openPane({ id: 0 });
+  await pick('应用安装器', 'stock');
+  assert.ok(all('.tip').some((x) => x.textContent === T.installer.off));
+  closePane();
+  await show(next(0)); // a host or an image without it
+  openPane({ id: 0 });
+  await settle();
+  assert.ok(!names().includes('应用安装器'));
+});
+
 // 补帧 and 超分辨率: only where the window program has them, and what is missing for them is said
 const FRAMES = (ready = {}, supported = true) => ({ kernelsu: { install_supported: true, ready: true }, frame_generation: { supported,
   runtimes: [['fsr', 'AMD FSR'], ['xess', 'Intel XeSS'], ['dlss', 'NVIDIA DLSS']].map(([id, name]) => ({ id, name, version: '1', ready: !!ready[id], download_bytes: 2 ** 20, license_url: 'https://example.com/' })) } });

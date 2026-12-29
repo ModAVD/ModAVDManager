@@ -95,6 +95,7 @@ const (
 	KeyNextSoCModel      = "guest.next_soc_model"
 	KeyNextGLVendor      = "guest.next_gl_vendor"
 	KeyNextGLRenderer    = "guest.next_gl_renderer"
+	KeyNextInstaller     = "guest.next_installer"
 	KeyLaunchPrefetch    = "guest.launch_prefetch"
 	KeyBakeLibPatches    = "guest.bake_lib_patches"
 
@@ -179,6 +180,8 @@ type Settings struct {
 	NextKernelSU    string
 	NextLinkerAlias bool
 	NextTranslator  string
+	// NextInstaller is the package installer of a Windows new-engine Google Play instance: installerx | stock
+	NextInstaller string
 	// HostGPU is the physical Vulkan GPU for this instance, or auto. It is
 	// file-only: no manager or emulator environment variable replaces it.
 	HostGPU          string
@@ -588,6 +591,19 @@ var options = []option{
 		zh:    "安卓报告的 GPU 名称，比如 \"Adreno (TM) 840\"。" + deviceNameZh,
 		en:    "The GPU name Android reports, such as \"Adreno (TM) 840\". " + deviceNameEn,
 		field: func(s *Settings) any { return &s.NextGLRenderer },
+	},
+	{
+		key: KeyNextInstaller, values: []string{AutoValue, "installerx", "stock"}, auto: "stock",
+		autoZh: "安卓自带，新建的实例会写成 installerx", autoEn: "Android's own, with installerx written into new instances",
+		zh: "Windows 新引擎的 Google Play 实例里，打开 APK 和卸载应用时用哪个应用安装器。installerx：InstallerX-Revived，还能装 XAPK、APKS，" +
+			"需要 KernelSU。stock：安卓自带的。下次冷启动生效，第一次换成 InstallerX 时会多重启一次。换回 stock 会删除 InstallerX 自己的设置，" +
+			"不影响已装的应用。InstallerX 让安卓开不了机时，会自动改用自带的。",
+		en: "Which package installer opens APK files and uninstalls apps in a Google Play instance on the Windows new engine. " +
+			"installerx: InstallerX-Revived, which also installs XAPK and APKS files and requires KernelSU. stock: Android's own. " +
+			"Takes effect at the next cold boot; the first switch to InstallerX restarts the instance once more. Going back to " +
+			"stock deletes InstallerX's own settings, not the apps it installed. If Android cannot start with InstallerX, its " +
+			"own installer is used again automatically.",
+		field: func(s *Settings) any { return &s.NextInstaller },
 	},
 	{
 		key: KeyLaunchPrefetch, env: "MODAVD_LAUNCH_PREFETCH", auto: "true",
@@ -1352,7 +1368,7 @@ func inTemplate(o option, k engine.Kind) bool {
 		return k == engine.Next && engine.GraphicsBackends(k.Runtime().Process) != nil
 	case KeyNextTranslator, KeyNextSystemGPUMem, KeyNextGPUCheck, KeyNextKernelSU, KeyNextHostComposer, KeyNextRenderMode, KeyNextSoCMaker, KeyNextSoCModel, KeyNextGLVendor, KeyNextGLRenderer:
 		return k == engine.Next && k.Runtime().Process != engine.DarwinNextProcess
-	case KeyNextBalloon, KeyNextMinitouch, KeyNextWiFi, KeyNextAppRoot:
+	case KeyNextBalloon, KeyNextMinitouch, KeyNextWiFi, KeyNextAppRoot, KeyNextInstaller:
 		return k == engine.Next && !stockNext(k)
 	case KeyCaptivePortalHTTPSURL:
 		return true

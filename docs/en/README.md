@@ -26,7 +26,7 @@ The references for the CLI, MCP, the HTTP API and `modavd.toml`, and the build a
   - [Boss keys and system tray (Windows)](manager.md#boss-keys-and-the-system-tray)
   - [Launch options and desktop shortcuts](manager.md#local-server-and-launch-options)
 - **Compatibility and add-ons**:
-  - [arm64 execution bridge and installer recovery](instances.md#arm64-execution-bridge) · [GLES 3.2 reporting (experimental)](instances.md#reporting-gles-32)
+  - [package installer](instances.md#package-installer-next-engine) · [arm64 execution bridge and installer recovery](instances.md#arm64-execution-bridge) · [GLES 3.2 reporting (experimental)](instances.md#reporting-gles-32)
   - [Google Play Store](maintenance.md#google-play-store) · [KernelSU (experimental)](maintenance.md#kernelsu-experimental) · [App Root (Next engine)](instances.md#app-root-next-engine)
 
 ## Automation and AI assistants

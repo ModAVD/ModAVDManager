@@ -148,6 +148,23 @@ test('the 组件 entry is red while no instance can start, and says why', () => 
 });
 
 // ---- 组件
+test('InstallerX counts the instances that have it, not the file in the package', async () => {
+  const with1 = (installed) => ({ ...FILES, components: [...FILES.components, part('installer', installed, { optional: true, version: '' })] });
+  const said = () => { const x = row('应用安装器'); return [x.querySelector('.line-value').textContent, x.querySelector('.fact-end').textContent]; };
+  server.answer['GET /api/components'] = with1(true);
+  await show(next(0, { installer: { actual: 'installerx' } }), next(1, { installer: { actual: 'stock' } }));
+  openComponents();
+  await settle();
+  assert.deepEqual(said(), ['1 台实例使用中', '']);
+  await show(next(1, { installer: { actual: 'stock' } }));
+  assert.deepEqual(said(), ['暂无实例使用', '']);
+  server.answer['GET /api/components'] = with1(false);
+  closePane();
+  openComponents();
+  await settle();
+  assert.deepEqual(said(), ['', '未安装']);
+});
+
 test('everything is there: the verdict, and the rest folded', async () => {
   openComponents();
   await settle();

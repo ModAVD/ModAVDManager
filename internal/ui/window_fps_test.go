@@ -21,6 +21,15 @@ func TestWindowFPSSettingsHTTP(t *testing.T) {
 	expectError(t, h.do("PATCH", "/api/instances/3", `{"show_window_fps":"yes"}`), http.StatusBadRequest, errs.InvalidArgument)
 }
 
+func TestNextInstallerHTTP(t *testing.T) {
+	h := newHarness(t, nil)
+	var r emu.UpdateResult
+	expect(t, h.do("PATCH", "/api/instances/3", map[string]any{"next_installer": "installerx"}), http.StatusOK, &r)
+	if r.Applied["next_installer"] != "installerx" || r.Instance.Config.NextInstaller != "installerx" {
+		t.Fatalf("installer response: %+v", r)
+	}
+}
+
 func TestNextTranslatorHTTP(t *testing.T) {
 	h := newHarness(t, nil)
 	var r emu.UpdateResult

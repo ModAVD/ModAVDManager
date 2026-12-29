@@ -181,3 +181,24 @@ Windows 新引擎（Android 17 Google Play）默认开启 KernelSU 以向 `adb s
 
 > [!WARNING]
 > 获得 root 的应用可读写整台实例的数据，部分游戏会检测 KernelSU 管理应用并拒绝运行或处罚账号。
+
+## 应用安装器（新引擎）
+
+在 Windows 新引擎（Android 17 Google Play）的实例里打开 APK 或卸载应用时，弹出的界面来自系统的应用安装器。可以用安卓自带的，也可以用整包附带的 [InstallerX-Revived](https://github.com/wxxsfxyzm/InstallerX-Revived)，它还能安装 XAPK、APKS 和 APKM。
+
+| 实例 | 应用安装器 |
+| --- | --- |
+| 新建的 | InstallerX。用 `create --stock-installer` 新建时是安卓自带的 |
+| 更新 ModAVD 前就有的、导入的 | 安卓自带，需要时自己换 |
+| 关闭了 KernelSU（`next_kernelsu = "off"`）的，或整包里没有 InstallerX 时 | 安卓自带 |
+
+- **更换**：在实例设置的「系统」中修改「应用安装器」，或运行 `modavd set <i> --next-installer installerx|stock`。选择保存在 `modavd.toml` 的 `[guest] next_installer`，下次冷启动生效。第一次换成 InstallerX 会多重启一次。
+- **换回安卓自带的**：下次冷启动时卸载 InstallerX，它自己的设置一并删除，已经安装的应用不受影响。更换前就由你自己装在实例里的 InstallerX 会保留。
+- **更新**：更新整包不会改动实例里的 InstallerX。想换成整包里的版本，再运行一次 `modavd set <i> --next-installer installerx`，下次冷启动时更新。InstallerX 也可以在应用内自己更新。
+- **不经过它的安装方式**：Play 商店、`adb install`、管理器的「安装 APK」和导入游戏，用哪个安装器都一样。
+- **安卓因 InstallerX 开不了机时**：系统进程反复崩溃会在同一次开机里自动换回安卓自带的安装器；开机卡住超过 90 秒的，下次开机换回。之后不再自动重试，重新选择 InstallerX 才会再试。`modavd info <i>` 和实例设置会写明当前用的是哪个、为什么。
+- **复制和导出**：副本和原实例一样。导出的归档不含 `modavd.toml`，导入后是安卓自带的，需要时重新选择。
+- **退回旧版 ModAVD**：旧版不认识这个设置，开机时用安卓自带的安装器，InstallerX 自己的设置会被安卓删除。更新回新版后会继续用 InstallerX。
+
+> [!NOTE]
+> InstallerX 26.09 没有 Google 开发者验证的确认界面。安装的应用没有通过验证时，它只显示「未知错误」。这时可以改用管理器的「安装 APK」。

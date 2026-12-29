@@ -125,6 +125,7 @@ export const T = {
     gles: t('OpenGL ES 版本'),
     bridge: t('执行桥⁠'), // the word joiner, as in sndOff: in a sentence it is 'the execution bridge'
     translator: t('ARM64 转译层'),
+    installer: t('应用安装器'),
     info: t('实例信息'),
     vendor: t('从其他模拟器导入'),
     macro: t('宏⁠'), // the word joiner, as in bridge: the page has several of them
@@ -282,6 +283,24 @@ export const T = {
     next: t('已保存，下次开机后生效'),
     tagNext: t('下次开机后生效'),
     tagWin: t('重新打开窗口后生效'),
+  },
+
+  // 应用安装器: InstallerX or Android's own, what changing it does and why the chosen one is not there (inst-rows.js)
+  installer: {
+    own: t('安卓自带'),
+    on: t('将在下次开机时安装，首次需要多重启 1 次'),
+    off: t('将在下次开机时卸载 InstallerX，并删除它的设置。已安装的应用不受影响。'),
+    later: t('将在下次开机时安装'),
+    back: t('将在下次开机时卸载 InstallerX'),
+    boot: t('上次使用 InstallerX 时无法开机，已恢复安卓自带的安装器。可以重新选择 InstallerX 重试。'),
+    bad: t('InstallerX 安装失败，已使用安卓自带的安装器。可以重新选择 InstallerX 重试。'),
+    why: {
+      kernelsu_off: t('需要启用 KernelSU，当前使用安卓自带的安装器'),
+      component_missing: t('缺少 InstallerX 组件，当前使用安卓自带的安装器'),
+      component_invalid: t('InstallerX 组件未通过校验，当前使用安卓自带的安装器'),
+      module_disabled: t('InstallerX 模块已停用，当前使用安卓自带的安装器'),
+      conflict: t('InstallerX 与其他 KernelSU 模块冲突，当前使用安卓自带的安装器'),
+    },
   },
 
   // what is behind a row of the settings page when that is more than one thing, and why it cannot be used now
@@ -1321,7 +1340,9 @@ export const T = {
     later: t('新建时需要'),
     opt: t('可选组件'),
     optBad: t('无法读取可选组件'),
-    own: { launcher: [t('轻量桌面'), t('占用资源更少的主屏幕')], ime: [t('电脑输入法'), t('使用电脑的输入法在实例中输入文字')] },
+    own: { launcher: [t('轻量桌面'), t('占用资源更少的主屏幕')], ime: [t('电脑输入法'), t('使用电脑的输入法在实例中输入文字')], installer: [t('应用安装器'), t('在实例中使用 InstallerX 安装和卸载应用')] },
+    used: (n) => t('{n} 台实例使用中', { n }),
+    unused: t('暂无实例使用'),
     a14: t('仅用于安卓 14 实例'),
     frames: { fsr: t('用于补帧（测试）'), xess: t('用于补帧（测试）'), dlss: t('用于补帧（测试），需要 NVIDIA RTX 40 系列或更新的显卡') },
     framesFrom: (size) => t('共 {size}，从厂商的官方发布下载', { size }),

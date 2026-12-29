@@ -13,6 +13,7 @@ import (
 	"modavd/internal/emu/contract"
 	emudisk "modavd/internal/emu/disk"
 	"modavd/internal/emu/hostlaunch"
+	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/precheck"
 	"modavd/internal/engine"
@@ -28,11 +29,17 @@ import (
 const adbServerStartTimeout = 20 * time.Second
 
 type translatorPlanKey struct{}
+type installerPlanKey struct{}
 type stockModulesKey struct{}
 
 func translatorPlanOf(ctx context.Context) *ksu.TranslatorPlan {
 	t, _ := ctx.Value(translatorPlanKey{}).(*ksu.TranslatorPlan)
 	return t
+}
+
+func installerPlanOf(ctx context.Context) *emuinstallerx.NextPlan {
+	p, _ := ctx.Value(installerPlanKey{}).(*emuinstallerx.NextPlan)
+	return p
 }
 
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
@@ -253,6 +260,7 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, setting
 		o.NextDigitalis = digest
 		o.PreviousDigitalis = translator.PreviousDigest()
 	}
+	o.NextInstaller = installerPlanOf(ctx).IDs()
 	o.NextHostComposerOff = m.nextHostComposerOff(i, spec.Process, settings)
 	o.NextSystemGPUMemory = settings.NextSystemGPUMemory == "on"
 	span := bootTiming(ctx).Begin("balloon-launch-plan")

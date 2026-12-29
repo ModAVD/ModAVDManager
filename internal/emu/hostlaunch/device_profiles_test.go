@@ -79,6 +79,31 @@ func TestNextLinkerBootArgs(t *testing.T) {
 	}
 }
 
+func TestNextInstallerArgs(t *testing.T) {
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		host    engine.ProcessModel
+		ramdisk string
+		ids     []string
+		want    int
+	}{
+		{engine.WindowsNextProcess, "mod.img", nil, 0},
+		{engine.WindowsNextProcess, "mod.img", []string{a}, 1},
+		{engine.WindowsNextProcess, "mod.img", []string{a, b}, 2},
+		{engine.WindowsNextProcess, "mod.img", []string{a + " x=1"}, 0},
+		{engine.WindowsNextProcess, "", []string{a}, 0}, // no KernelSU on this boot
+		{engine.LinuxNextProcess, "mod.img", []string{a}, 0},
+	} {
+		args, err := nextArgsFor(tc.host, "mas_1", 23010, 4096, ArgsOptions{
+			GPUMode: "host", NextPlay: true, NextRamdisk: tc.ramdisk, NextInstaller: tc.ids,
+		})
+		line := strings.Join(args, " ")
+		if err != nil || strings.Count(line, contract.NextInstallerBootArg) != tc.want {
+			t.Fatalf("%+v: %q, %v", tc, line, err)
+		}
+	}
+}
+
 func TestWindowsDigitalisUpgradeArgs(t *testing.T) {
 	current, previous := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	for _, tc := range []struct {

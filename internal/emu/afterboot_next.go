@@ -14,6 +14,7 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostsched"
+	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/errs"
@@ -145,6 +146,13 @@ func (m *Manager) afterBootNext(ctx context.Context, inst *avd.Instance, mode bo
 			restart, r.bootTraceReason = true, translator.TraceReason
 		}
 		r.translatorFallback = translator.Fallback
+		installer, err := m.setupNextInstaller(ctx, inst, mode, prog)
+		if err != nil {
+			return r, err
+		}
+		if installer && !restart {
+			restart, r.bootTraceReason = true, "installer-switch"
+		}
 		if restart {
 			r.nextRestart = true
 			return r, nil
@@ -418,6 +426,19 @@ func (m *Manager) afterBootNextChecks(ctx context.Context, inst *avd.Instance, s
 var nextPreinstalledPolicy = guesttune.DefaultDebloatPolicy()
 
 var translatorProbeRetry = 2 * time.Second
+
+// setupNextInstaller checks which package installer this boot has and stages the chosen one. restart: a cold restart
+// puts it to use; a new instance shares the one its KernelSU setup needs anyway.
+func (m *Manager) setupNextInstaller(ctx context.Context, in *avd.Instance, mode bootSetup, prog *progressor) (restart bool, err error) {
+	if mode == setupAdopted {
+		return false, nil
+	}
+	trace := bootTiming(ctx).Begin("installer-check")
+	restart, err = m.installerXService().SetupNext(ctx, in, installerPlanOf(ctx),
+		emuinstallerx.NextSetup{Launched: mode == setupLaunched, ProbeRetry: translatorProbeRetry}, rootKSUProgress{prog})
+	trace.Finish(err)
+	return restart, err
+}
 
 // A plain adoption leaves the guest alone. An unfinished setup may verify
 // the guest, but only a boot we launched can install a module or restart.

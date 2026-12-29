@@ -105,7 +105,12 @@ function makeNext(inst) {
   Object.assign(inst, { engine: 'next', engine_caps: { ...NEXT_CAPS, ...host.caps }, bridge: 'off', play_store: true, ...(host.caps.app_root && { next_app_root: { index: inst.index, setting: 'auto', enabled: false, manager_installed: null } }) });
 
   Object.assign(inst.config, { next_translator: 'auto', show_window_fps: false, frame_generation: 'off', frame_multiplier: 2, super_resolution: 'off', device_profile: 'default', data_encryption: 'none' });
-  if (host === HOSTS.windows) return;
+  if (host === HOSTS.windows) {
+    // 0 has InstallerX; on 1 it did not let Android start; the others keep Android's own
+    inst.config.next_installer = inst.index < 2 ? 'installerx' : 'auto';
+    inst.installer = [{ actual: 'installerx', version: '26.09' }, { actual: 'stock', reason: 'boot_failed', failed: true }][inst.index] || { actual: 'stock' };
+    return;
+  }
   Object.assign(inst, { boss_key: '', app_proxy: null });
   inst._.proxy = null;
   for (const key of ['frame_generation', 'frame_multiplier', 'super_resolution']) delete inst.config[key];
@@ -416,6 +421,7 @@ function checkResult() {
     { id: 'system-image', name: '系统镜像 ' + image, version: db.next ? '37' : '14', build: 'r07', installed: true, optional: false, local_sdk: false },
     { id: 'launcher', name: '轻量桌面 µLauncher', version: '0.6.1', build: '', installed: true, optional: true, local_sdk: false },
     { id: 'ime', name: '宿主输入法', version: '1.2.0', build: '', installed: true, optional: true, local_sdk: false },
+    { id: 'installer', name: '应用安装器 InstallerX-Revived', version: '', build: '', installed: true, optional: true, local_sdk: false },
   ];
   // accel: another blocking item failed (no hardware virtualization) with a hint beside it, the components all there
   if (db.check === 'accel') {
@@ -1432,9 +1438,10 @@ async function handle(url, init) {
         Object.assign(inst.config, { orientation: body.orientation, width: w, height: inst.config.resolution });
         applied.orientation = body.orientation;
       }
-      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'frame_generation', 'frame_multiplier', 'super_resolution', 'next_translator', 'graphics_backend', 'device_profile']) {
+      for (const k of ['memory_mb', 'cpu', 'fps', 'app_keepalive', 'smart_memory_optimization', 'show_window_fps', 'frame_generation', 'frame_multiplier', 'super_resolution', 'next_translator', 'next_installer', 'graphics_backend', 'device_profile']) {
         if (body[k] != null) { inst.config[k] = k === 'fps' && inst.engine !== 'next' ? snapFPS(body[k]) : body[k]; applied[k] = inst.config[k]; }
       }
+      if (body.next_installer === 'installerx' && inst.installer?.failed) inst.installer = { actual: 'stock' }; // another try
       if (body.sound != null) {
         inst.config.sound = applied.sound = body.sound === true ? 'always' : body.sound === false ? 'off' : body.sound;
       }

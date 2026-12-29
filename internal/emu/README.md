@@ -17,7 +17,7 @@
 | 执行桥的跨重启进度、备份回写、内容核对、游戏名单 | [bridge](bridge/) | [bridge_recovery.go](bridge_recovery.go) 保持原实例的事务锁，[launch.go](launch.go) 前校验后备镜像，[afterboot.go](afterboot.go) 绑定游戏名单写入时机 |
 | 客体桌面、输入法与图形渲染（含 GLES 3.2） | [guesthome](guesthome/)、[guestime](guestime/)、[guesttune](guesttune/)、[livetouch](livetouch/) | [facades.go](facades.go) 绑定选定的客体操作；[boot](boot/) 决定首启步骤 |
 | 客体库补丁、覆盖层烘焙、linker64 别名、直接链接与准确 SIGSEGV | [guestfix](guestfix/) | [guestfix.go](guestfix.go)、[guestbake.go](guestbake.go)、[facades.go](facades.go) 绑定本轮 ADB、锁和推送；[afterboot.go](afterboot.go) 决定何时执行 |
-| 系统安装器要不要装、失败后怎么恢复 | [installerx](installerx/) | [facades.go](facades.go) 转接 Manager 调用，[bridge.go](bridge.go) 与 [start.go](start.go) 绑定锁、重启与恢复顺序 |
+| 系统安装器要不要装、失败后怎么恢复 | [installerx](installerx/) | [facades.go](facades.go) 转接 Manager 调用，[bridge.go](bridge.go) 与 [start.go](start.go) 绑定锁、重启与恢复顺序。新引擎的选择由 [launch.go](launch.go) 传入，[afterboot_next.go](afterboot_next.go) 核对并协调重启 |
 | KernelSU 启用、ramdisk 证明与 Next 模块 | [ksu](ksu/) | [facades.go](facades.go)、[afterboot_next.go](afterboot_next.go) 绑定本机校验、锁与试启动 |
 | Next 服务配置、回执与执行桥列表 | [nextbridge](nextbridge/) | [facades.go](facades.go)、[bridge_next_control.go](bridge_next_control.go) 绑定本轮启停与状态 |
 | 新引擎窗口进程、关窗事件、普通窗口排列与老板键 | [window](window/) | [window.go](window.go) 核对窗口所属的启动轮次，[facades.go](facades.go) 绑定排列与老板键 |
@@ -58,7 +58,7 @@
 - [guesthome/](guesthome/README.md)：客体桌面安装、迁移和校验。
 - [guestime/](guestime/README.md)：宿主输入法的客体安装与选择，以及没有窗口时的打字通道。
 - [livetouch/](livetouch/README.md)：把页面上的手指实时放到实例的触摸屏上。
-- [installerx/](installerx/README.md)：系统安装器部署、校验与恢复状态机。
+- [installerx/](installerx/README.md)：系统安装器部署、校验与恢复状态机，新引擎的 KernelSU 模块。
 - [ksu/](ksu/README.md)：KernelSU 启用、ramdisk 证明与 Next 模块。
 - [appctl/](appctl/README.md)：APK 安装与启动客体应用。
 - [game/](game/README.md) 跟踪同一轮开机中的游戏启动、窗口就绪和退出。

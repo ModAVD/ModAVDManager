@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/avd"
 	"modavd/internal/emu/contract"
+	"modavd/internal/emu/ksu"
 	"modavd/internal/errs"
 	"modavd/internal/logx"
 	"modavd/internal/root"
@@ -21,9 +23,10 @@ import (
 
 const (
 	Package = root.InstallerPackage
-	// PinnedSHA256 matches the InstallerX-Revived 26.09 release in ModAVD's component checksums.
-	// Review PermissionsXML against every replacement release before updating this hash.
-	PinnedSHA256 = "fe7ac4737885a0426042222e27ed0a637e481e72c742ebe09142fd51448ae85b"
+	// PinnedSHA256 matches the InstallerX-Revived release PinnedVersion in ModAVD's component checksums.
+	// Review PermissionsXML against every replacement release, on both Android versions, before updating this hash.
+	PinnedSHA256  = "fe7ac4737885a0426042222e27ed0a637e481e72c742ebe09142fd51448ae85b"
+	PinnedVersion = "26.09"
 
 	GuestDir      = "/data/local/tmp/modavd-installerx"
 	PendingName   = "modavd-installerx-pending"
@@ -48,6 +51,9 @@ var ErrUnsafe = errors.New("installerx unsafe installer state")
 // PermissionsXML is the exact API 34 privileged-permission allowlist verified on Android 14 with
 // ro.control_privapp_permissions=enforce (READ_INSTALLED_SESSION_PATHS and MANAGE_APP_OPS_MODES are signature|installer
 // permissions granted automatically once this package is the sole system installer).
+//
+// API 37 (CE2A.260420.051.A2) enforces it as well. Its framework-res.apk still marks the same four of the requested
+// permissions as privileged, and the instance starts with exactly this list. One missing entry stops system_server.
 const PermissionsXML = `<?xml version="1.0" encoding="utf-8"?>
 <permissions>
     <privapp-permissions package="com.rosan.installer.x.revived">
@@ -115,6 +121,11 @@ type Service struct {
 	StopBridge         func(context.Context, int, *RecoveryResult) error
 	RecoverHook        func(context.Context, int, string, string) error
 	FallbackSHA256     func() string
+
+	// The new engine (next.go): the guest of one instance, and staging a module for its next cold boot. rooted is false
+	// on the first boot of a new instance, which has no ksud yet.
+	GuestAt       func(context.Context, *avd.Instance) ksu.GuestIO
+	InstallModule func(ctx context.Context, g ksu.GuestIO, rooted bool, files []ksu.ModuleFile) error
 }
 
 func XMLSHA() string {

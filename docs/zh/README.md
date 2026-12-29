@@ -26,7 +26,7 @@
   - [老板键与系统托盘（Windows）](manager.md#老板键和托盘)
   - [启动参数与桌面快捷方式](manager.md#本地服务和启动参数)
 - **兼容与扩展功能**：
-  - [arm64 执行桥与安装器恢复](instances.md#arm64-执行桥) · [报告 GLES 3.2（实验）](instances.md#报告-gles-32)
+  - [应用安装器](instances.md#应用安装器新引擎) · [arm64 执行桥与安装器恢复](instances.md#arm64-执行桥) · [报告 GLES 3.2（实验）](instances.md#报告-gles-32)
   - [Google Play 商店](maintenance.md#google-play-商店) · [KernelSU（实验）](maintenance.md#kernelsu实验) · [新引擎应用 Root](instances.md#应用-root新引擎)
 
 ## 自动化与 AI 接入

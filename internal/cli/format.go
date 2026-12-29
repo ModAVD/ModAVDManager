@@ -279,6 +279,9 @@ func formatInfo(w io.Writer, in *emu.InstanceInfo) {
 	if in.Translator != nil {
 		kv("ARM64 转译层", in.Translator.Text())
 	}
+	if in.Installer != nil {
+		kv("应用安装器", in.Installer.Text())
+	}
 	if runtime.GOOS == "windows" {
 		kv("老板键", bossKeyText(in.BossKey))
 	}
@@ -896,6 +899,10 @@ func componentLine(c emu.ComponentStatus) string {
 	}
 	if c.Optional {
 		line += "（可选）"
+	}
+	if c.ID == "installer" && c.Installed {
+		// The package has it; which instances use it is theirs to say.
+		line += "（安装包齐全，各实例是否在用看 modavd info <编号>）"
 	}
 	if c.LocalSDK {
 		line += "（本地 SDK）"

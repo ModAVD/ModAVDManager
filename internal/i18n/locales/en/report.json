@@ -659,5 +659,6 @@
   "  app-proxy：无法识别实例引擎，未读取代理文件。": "  app-proxy: The instance engine is unknown; proxy files were not read.",
   "代理类型：%s": null,
   "%s：上次冷启动的 ARM64 转译层：%s": null,
+  "%s：上次冷启动的应用安装器：%s": null,
   "随包 Digitalis 组件：version=%s": "Bundled Digitalis component: version=%s"
 }

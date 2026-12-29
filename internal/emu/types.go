@@ -7,6 +7,7 @@ import (
 	emuboot "modavd/internal/emu/boot"
 	"modavd/internal/emu/contract"
 	"modavd/internal/emu/game"
+	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/framegen"
@@ -20,6 +21,11 @@ import (
 type TranslatorStatus ksu.TranslatorStatus
 
 func (s TranslatorStatus) Text() string { return ksu.TranslatorStatus(s).Text() }
+
+// InstallerStatus is the same for the system package installer.
+type InstallerStatus emuinstallerx.NextStatus
+
+func (s InstallerStatus) Text() string { return emuinstallerx.NextStatus(s).Text() }
 
 type Status string
 
@@ -50,6 +56,8 @@ type InstanceConfig struct {
 	// GraphicsBackend is the guest's OpenGL ES driver from the next cold boot (vulkan or opengl), omitted for an
 	// instance without a choice: only Linux Next with a Play image and hardware rendering has one.
 	GraphicsBackend string `json:"graphics_backend,omitempty"`
+	// NextInstaller is the package installer chosen in modavd.toml (auto, installerx or stock), Windows Next Play only.
+	NextInstaller string `json:"next_installer,omitempty"`
 	// HostGPU is the saved stable host GPU key, or auto. It is independent of the graphics renderer mode.
 	HostGPU       string `json:"host_gpu,omitempty"`
 	ShowWindowFPS bool   `json:"show_window_fps"`
@@ -92,10 +100,12 @@ type InstanceInfo struct {
 	StorageRemoving    bool `json:"storage_removing,omitempty"`
 	// Translator is what the last cold boot ran ARM64 code with, Windows Next Play only.
 	Translator *TranslatorStatus `json:"translator,omitempty"`
-	Regional   *RegionalConfig   `json:"regional,omitempty"`
-	Index      int               `json:"index"`
-	Name       string            `json:"name"`  // mas_<i>
-	Title      string            `json:"title"` // display name (avd.ini.displayname)
+	// Installer is the system package installer of the last cold boot, Windows Next Play only.
+	Installer *InstallerStatus `json:"installer,omitempty"`
+	Regional  *RegionalConfig  `json:"regional,omitempty"`
+	Index     int              `json:"index"`
+	Name      string           `json:"name"`  // mas_<i>
+	Title     string           `json:"title"` // display name (avd.ini.displayname)
 	// Engine: "next" for a new-engine instance; omitted for the classic engine, so
 	// classic JSON output stays byte for byte the same. An unknown value is shown
 	// as it is in mas-avd.json; a value that is there but not a string is
@@ -260,7 +270,7 @@ type CreateRequest struct {
 	// NoBridge: no execution bridge (bridge.go), recorded for good. By default a new instance gets the bridge's boot
 	// marker and create's setup installs it.
 	NoBridge bool
-	// StockInstaller keeps the stock package installer while allowing the execution bridge.
+	// StockInstaller keeps Android's own package installer: no InstallerX-Revived.
 	StockInstaller bool
 	// Timeout bounds create's whole setup (createinit.go); 0 = DefaultCreateTimeout.
 	Timeout time.Duration
@@ -280,6 +290,7 @@ type UpdateRequest struct {
 	avd.DeviceNames
 	NextTranslator  *string // auto, google or digitalis, from the next cold boot
 	GraphicsBackend *string // vulkan or opengl, from the next cold boot
+	NextInstaller   *string // auto, installerx or stock, from the next cold boot
 	HostGPU         *string // saved stable Windows host GPU key, or auto
 	ShowWindowFPS   *bool
 	FrameGeneration framegen.Change // from the next time the window opens

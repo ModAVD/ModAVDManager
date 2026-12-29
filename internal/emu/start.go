@@ -376,6 +376,8 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	modules := m.ksuService()
 	translator := modules.PlanTranslator(inst, &settings, bridged, opt.translatorGoogle)
 	ctx = context.WithValue(ctx, translatorPlanKey{}, translator)
+	installer := m.installerXService().PlanNext(inst, &settings, opt.nextRestarted)
+	ctx = context.WithValue(ctx, installerPlanKey{}, installer)
 	newStop := func() bool {
 		stop := m.readStoppedQemu(i)
 		// Use the recorded process even before this start has observed QEMU.
@@ -575,6 +577,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 			res.Launched = true
 			res.launcher = p
 			modules.TranslatorLaunched(inst, translator)
+			m.installerXService().NextLaunched(inst, installer)
 			res.launchWindow = launchWindow
 			mode = setupLaunched
 			res.LogFile = plan.logPath
@@ -893,6 +896,7 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	trace.Run("next-bridge-lists", func() { m.setupNextBridgeLists(ctx, inst, &settings, mode, opt, bootID) })
 	if mode != setupAdopted {
 		modules.RecordTranslator(ctx, inst, translator)
+		trace.Run("installer-record", func() { m.installerXService().RecordNext(ctx, inst, installer, mode == setupLaunched) })
 	}
 	res.FirstBoot = ab.FirstBoot
 	res.ZygoteRestarted = ab.ZygoteRestarted || earlyRestarted

@@ -18,6 +18,7 @@ import (
 	emubridge "modavd/internal/emu/bridge"
 	emudiag "modavd/internal/emu/diag"
 	"modavd/internal/emu/guesttune"
+	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/engine"
 	"modavd/internal/host"
@@ -29,6 +30,11 @@ import (
 // LastTranslatorStatus is the status recorded in instance directory dir.
 func LastTranslatorStatus(dir string) *TranslatorStatus {
 	return (*TranslatorStatus)(ksu.LastTranslatorStatus(dir))
+}
+
+// LastInstallerStatus is the package installer recorded in instance directory dir.
+func LastInstallerStatus(dir string) *InstallerStatus {
+	return (*InstallerStatus)(emuinstallerx.LastNextStatus(dir))
 }
 
 // statusBooted is the getprop of instanceInfo; a test replaces it. answered: adb reached the guest at all (the
@@ -193,6 +199,9 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	}
 	if ksu.WindowsTranslator(in) {
 		info.Translator = LastTranslatorStatus(in.Dir)
+	}
+	if emuinstallerx.SupportsNext(in) {
+		info.Installer = LastInstallerStatus(in.Dir)
 	}
 	runtimeMode := in.Engine.Runtime()
 	// Classic omits these fields for wire compatibility.

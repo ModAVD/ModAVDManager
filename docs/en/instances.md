@@ -181,3 +181,24 @@ Windows Next engine (Android 17 Google Play) loads KernelSU by default so `adb s
 
 > [!WARNING]
 > Apps granted root can read and write all instance data, and some games may detect the KernelSU Manager and refuse to run or penalize the account.
+
+## Package installer (Next engine)
+
+On Windows Next engine (Android 17 Google Play) instances, the screens for opening an APK or uninstalling an app come from the system's package installer. It can be Android's own or the bundled [InstallerX-Revived](https://github.com/wxxsfxyzm/InstallerX-Revived), which also installs XAPK, APKS and APKM files.
+
+| Instance | Package installer |
+| --- | --- |
+| Newly created | InstallerX. Android's own when created with `create --stock-installer` |
+| Existing before the ModAVD update, or imported | Android's own; switch it yourself if you want to |
+| With KernelSU turned off (`next_kernelsu = "off"`), or when the full package has no InstallerX | Android's own |
+
+- **Switching**: Change **Package installer** under **System** in the instance settings, or run `modavd set <i> --next-installer installerx|stock`. The choice is saved as `[guest] next_installer` in `modavd.toml` and takes effect at the next cold boot. The first switch to InstallerX restarts the instance once more.
+- **Going back to Android's own**: The next cold boot uninstalls InstallerX together with its own settings. Installed apps are not affected. An InstallerX that you had installed in the instance yourself before switching stays.
+- **Updates**: Updating the full package does not touch InstallerX inside an instance. To get the package's version, run `modavd set <i> --next-installer installerx` again; it is updated at the next cold boot. InstallerX can also update itself from inside the app.
+- **Installs that do not go through it**: The Play Store, `adb install`, and the manager's **Install APK** and game import work the same with either one.
+- **When Android cannot start with InstallerX**: If system processes keep crashing, Android's own installer is back within the same boot. If a boot hangs for more than 90 seconds, it is back at the next one. InstallerX is not tried again until you choose it again. `modavd info <i>` and the instance settings say which one is in use and why.
+- **Copies and exports**: A copy is the same as its source. An exported archive does not contain `modavd.toml`, so an imported instance has Android's own; choose InstallerX again if you want it.
+- **Going back to an older ModAVD**: It does not know this setting and boots with Android's own installer, and Android then deletes InstallerX's own settings. After you update again, InstallerX is used again.
+
+> [!NOTE]
+> InstallerX 26.09 has no screen for confirming Google's developer verification. When an app does not pass it, InstallerX only shows “Unknown error”. Use the manager's **Install APK** in that case.

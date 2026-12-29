@@ -63,7 +63,7 @@ modavd create [--index N | --count N] [--title T] [--storage-dir DIR] [--memory 
               [--data-gb auto|N] [--data-encryption encrypted|none] [--fps F] [--resolution 1080|720] [--dpi auto|N]
               [--orientation landscape|portrait] [--language host|preserve|语言]
               [--timezone host|preserve|IANA]
-              [--engine next] [--timeout 1200]
+              [--engine next] [--stock-installer] [--timeout 1200]
 modavd create --resume N
 ```
 
@@ -82,6 +82,7 @@ modavd create --resume N
 | `--language` / `--timezone` | 仅 Windows，首次开机设置一次，见[语言和时区](instances.md#语言和时区windows)。 |
 | `--engine` | 新建仅支持 `next`（默认，Android 17 Google Play）。Windows 已有的经典实例仍可使用，macOS 和 Linux 只支持 Next。 |
 | `--no-bridge` | 仅 Windows 为旧脚本保留，对新建的 Next 实例无效。 |
+| `--stock-installer` | 仅 Windows：新建的实例用安卓自带的[应用安装器](instances.md#应用安装器新引擎)，不带 InstallerX。 |
 | `--timeout 秒` | 初始化总超时，默认 `1200` 秒（超时先正常关机并记为 `create_failed`）。 |
 | `--resume N` | 重做创建失败实例的初始化（不与其他选项同用）。 |
 
@@ -108,6 +109,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
                [--app-keepalive on|off] [--boss-key 组合|none]
                [--next-translator auto|google|digitalis] [--graphics-backend vulkan|opengl]
                [--show-window-fps on|off] [--smart-memory-optimization on|off] [--device-profile ID]
+               [--next-installer auto|installerx|stock]
                [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N]
                [--super-resolution off|1080p|1440p|2160p]
                [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]
@@ -124,6 +126,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--graphics-backend` | 仅 Linux 新引擎的 Google Play 实例，需要硬件渲染：`vulkan`（默认）或 `opengl`，下次冷启动生效。`opengl` 会加载 KernelSU，允许客体 `adb shell` 使用 root。见[高级设置](advanced.md#modavdtoml)。 |
 | `--show-window-fps` | 仅 Windows 和 Linux 新引擎：`off`（默认）或 `on`，在窗口里显示 Android 帧率，重新打开窗口后生效。 |
 | `--smart-memory-optimization` | 仅 Windows 新引擎：`off`（默认）或 `on`，立即生效。减少内存占用，但游戏可能卡顿。 |
+| `--next-installer` | Windows 新引擎 Google Play 实例的应用安装器：`installerx` 安装 InstallerX-Revived（已安装时更新到整包里的版本），`stock` 卸载它并换回安卓自带的。下次冷启动生效，见[应用安装器](instances.md#应用安装器新引擎)。 |
 | `--frame-generation`、`--frame-multiplier` | 测试功能，仅 Windows 新引擎：补帧和倍率（2–6，默认 2），重新打开窗口后生效。要先下载对应的[补帧组件](#components)。详见[补帧和超分辨率](manager.md#补帧和超分辨率测试)。 |
 | `--super-resolution` | 测试功能，仅 Windows 新引擎：将窗口中的画面放大到所选分辨率，重新打开窗口后生效。 |
 | `--device-profile` | 新引擎机型 ID；`default` 恢复系统机型。 |

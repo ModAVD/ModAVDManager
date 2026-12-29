@@ -195,6 +195,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (_ *InstanceInf
 	if _, err := instsettings.EnsureTemplate(in.Dir, in.Engine); err != nil {
 		m.Log.Warnf("实例 %d 没能写设置文件模板 %s，开机时再补: %v", i, instsettings.Path(in.Dir), err)
 	}
+	if !req.StockInstaller {
+		if err := m.installerXService().PreferInstallerX(in); err != nil {
+			m.Log.Warnf("实例 %d 使用安卓自带的应用安装器：没能选用 InstallerX（%v）", i, err)
+		}
+	}
 	if spec.Kind == engine.Classic {
 		if req.NoBridge {
 			// recorded, so no start installs it (bridge.go)

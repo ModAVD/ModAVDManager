@@ -965,6 +965,7 @@ func (c *collector) instanceFilesOf(avdDir string, ini fs.FileInfo, name string,
 			c.nextPlay[i] = (&avd.Instance{Engine: kind, Config: image}).NextPlay()
 			if c.nextPlay[i] && kind.Runtime().Process == engine.WindowsNextProcess {
 				c.L(fmt.Sprintf("%s：上次冷启动的 ARM64 转译层：%s", name, emu.LastTranslatorStatus(dir).Text()))
+				c.L(fmt.Sprintf("%s：上次冷启动的应用安装器：%s", name, emu.LastInstallerStatus(dir).Text()))
 			}
 		}
 		c.L(fmt.Sprintf("%s：hw.ramSize=%s  hw.cpu.ncore=%s  hw.lcd=%sx%s density=%s  image.sysdir.1=%s", name,

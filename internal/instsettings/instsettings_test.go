@@ -30,7 +30,7 @@ func write(t *testing.T, dir, text string) {
 }
 
 func TestDefaults(t *testing.T) {
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextInstaller: "stock", NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", WHPXKernelIRQChip: IRQChipAuto, SyncIO: true, QoSBoost: true, DataPrefetch: true, DownloadDisk: true, ResourceWatch: true,
 		BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain, GfxWatchdogPatch: true, NDKTablePatch: true, LaunchPrefetch: true,
 		BakeLibPatches: true}
 	if got := Defaults(); !reflect.DeepEqual(got, want) {
@@ -233,7 +233,7 @@ func TestParseValues(t *testing.T) {
 	if len(warns) != 0 {
 		t.Fatalf("warnings: %q", warns)
 	}
-	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
+	want := Settings{NextKernelSU: "on", NextTranslator: translatorAuto.value, NextInstaller: "stock", NextBalloon: "on", NextMinitouch: "on", NextWiFi: "on", NextControl: "on", NextHostComposer: "on", NextSystemGPUMemory: systemGPUMemoryAuto.value, NextGPUCheck: "on", NextCPUXSave: "on", NextCPUInvariantTSC: "on", NextGPULowLatency: "on", NextWindowGPU: "on", NextTextureCompression: "on", NextRenderMode: "auto", NextGraphicsBackend: "vulkan", NextDNS: "auto", WHPXKernelIRQChip: IRQChipOff, BridgeGames: defaultBridgeGames, NDKFastSigsegv: defaultNoSigsegv, NDKDirectChain: defaultDirectChain}
 	s2 := s
 	s2.origins = nil
 	if !reflect.DeepEqual(s2, want) {
@@ -465,6 +465,7 @@ func TestSummary(t *testing.T) {
 		"guest.next_soc_model = auto（config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称）",
 		"guest.next_gl_vendor = auto（config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称）",
 		"guest.next_gl_renderer = auto（config.ini 里有旧版保存的名称就沿用，没有就是安卓自己的名称）",
+		"guest.next_installer = auto（安卓自带，新建的实例会写成 installerx）",
 		"guest.launch_prefetch = auto（开）",
 		"guest.bake_lib_patches = auto（开）",
 		"guest.captive_portal_https_url = auto（安卓已有地址就不改；Windows 新引擎 Google Play 实例没有地址、默认检测又不通时，改用小米的检测地址）",

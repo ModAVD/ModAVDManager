@@ -10,6 +10,7 @@ import (
 	"modavd/internal/avd"
 	"modavd/internal/bosskey"
 	emuboot "modavd/internal/emu/boot"
+	emuinstallerx "modavd/internal/emu/installerx"
 	"modavd/internal/emu/ksu"
 	"modavd/internal/emu/precheck"
 	emuwatch "modavd/internal/emu/watch"
@@ -50,7 +51,7 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	diskChange := req.DataPartitionGB != nil || req.DataDiskAuto
 	serviceChange := req.AppKeepalive != nil || req.Diagnostics != nil
 	var growSpec engine.Spec
-	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceNames.Changed() || req.GraphicsBackend != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.FrameGeneration.Any() || req.NextTranslator != nil {
+	if serviceChange || diskChange || req.SmartMemoryOptimization != nil || req.DeviceNames.Changed() || req.GraphicsBackend != nil || req.DeviceProfile != nil || req.ShowWindowFPS != nil || req.FrameGeneration.Any() || req.NextTranslator != nil || req.NextInstaller != nil {
 		spec, err := strictEngineAt(m, i, "没有修改")
 		if err != nil {
 			return nil, err
@@ -62,6 +63,14 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			}
 			if !instsettings.ValidNextTranslator(*req.NextTranslator) {
 				return nil, errs.New(errs.InvalidArgument, "转译层只能是 auto、google 或 digitalis")
+			}
+		}
+		if req.NextInstaller != nil {
+			if spec.Kind != in.Engine || !emuinstallerx.SupportsNext(in) {
+				return nil, errs.New(errs.Unsupported, "应用安装器设置仅适用于 Windows 新引擎的 Google Play 实例")
+			}
+			if !instsettings.ValidNextInstaller(*req.NextInstaller) {
+				return nil, errs.New(errs.InvalidArgument, "应用安装器只能是 auto、installerx 或 stock")
 			}
 		}
 		if req.ShowWindowFPS != nil && spec.Kind != engine.Next {
@@ -179,6 +188,11 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 			return nil, err
 		}
 	}
+	if req.NextInstaller != nil {
+		if err := m.setNextInstaller(in, *req.NextInstaller); err != nil {
+			return nil, err
+		}
+	}
 	if req.HostGPU != nil {
 		if err := m.setHostGPU(in, *req.HostGPU); err != nil {
 			return nil, err
@@ -208,6 +222,9 @@ func (m *Manager) Update(ctx context.Context, i int, req UpdateRequest) (*Update
 	}
 	if req.NextTranslator != nil {
 		applied["next_translator"] = *req.NextTranslator
+	}
+	if req.NextInstaller != nil {
+		applied["next_installer"] = *req.NextInstaller
 	}
 	if req.HostGPU != nil {
 		applied["host_gpu"] = *req.HostGPU
@@ -390,6 +407,9 @@ func instanceConfig(in *avd.Instance, meta *jsonord.Obj, settings instsettings.S
 	if ksu.SupportsTranslatorSetting(in) {
 		cfg.NextTranslator = ksu.TranslatorSetting(settings)
 	}
+	if emuinstallerx.SupportsNext(in) {
+		cfg.NextInstaller = emuinstallerx.NextSetting(settings)
+	}
 	// Missing/auto is intentionally omitted, like the other optional settings.
 	cfg.HostGPU = settings.HostGPU
 	cfg.DPISetting = avd.DPIMeta(meta)
@@ -433,6 +453,15 @@ func (m *Manager) setNextTranslator(in *avd.Instance, value string) error {
 	}
 	defer lock.Unlock()
 	return m.ksuService().SetNextTranslator(in, value)
+}
+
+func (m *Manager) setNextInstaller(in *avd.Instance, value string) error {
+	lock, err := m.watchStartLock(in.Index)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	return m.installerXService().SetNext(in, value)
 }
 
 type DeviceOptions struct {

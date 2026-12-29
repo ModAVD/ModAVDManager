@@ -123,16 +123,17 @@ type ArgsOptions struct {
 	NextLinkerAlias     bool
 	NextDigitalis       string
 	PreviousDigitalis   string
-	NextHostComposerOff bool   // opt out of gfxstream composition on this Next boot
-	NextBalloon         bool   // enable free page reporting on this Next boot
-	NextMinitouch       bool   // allow adb shell to write only the primary touchscreen on this Next boot
-	NextSystemGPUMemory bool   // let the guest allocate graphics memory from every heap, not only the device-local ones
-	NextWiFi            bool   // give this Next boot a second NIC that the guest module turns into Wi-Fi
-	NextControl         string // file name of the control socket in the launcher's folder (guestctl); "" for none
-	Headless            bool   // no window
-	Sound               bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
-	SavePath            string // -save-path; "" leaves it out
-	GPUMode             string // avd.Instance.GPUMode; only the new engine reads it (NextGPU)
+	NextInstaller       []string // IDs of the package installer modules this Next boot may use
+	NextHostComposerOff bool     // opt out of gfxstream composition on this Next boot
+	NextBalloon         bool     // enable free page reporting on this Next boot
+	NextMinitouch       bool     // allow adb shell to write only the primary touchscreen on this Next boot
+	NextSystemGPUMemory bool     // let the guest allocate graphics memory from every heap, not only the device-local ones
+	NextWiFi            bool     // give this Next boot a second NIC that the guest module turns into Wi-Fi
+	NextControl         string   // file name of the control socket in the launcher's folder (guestctl); "" for none
+	Headless            bool     // no window
+	Sound               bool     // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
+	SavePath            string   // -save-path; "" leaves it out
+	GPUMode             string   // avd.Instance.GPUMode; only the new engine reads it (NextGPU)
 }
 
 // tscNoWatchdogArgs keeps the guest on the TSC clocksource for the whole run (ModAVD/ModAVD#110). WHPX gives the
@@ -216,6 +217,13 @@ func nextArgsFor(process engine.ProcessModel, avdName string, console, memoryMB 
 				boot = append(boot, contract.NextDigitalisBootArg+o.NextDigitalis)
 				if process == engine.WindowsNextProcess && o.PreviousDigitalis != o.NextDigitalis && emubridge.IsDigest(o.PreviousDigitalis) {
 					boot = append(boot, contract.NextDigitalisBootArg+o.PreviousDigitalis)
+				}
+			}
+			if process == engine.WindowsNextProcess {
+				for _, id := range o.NextInstaller {
+					if emubridge.IsDigest(id) {
+						boot = append(boot, contract.NextInstallerBootArg+id)
+					}
 				}
 			}
 			if o.NextMinitouch {

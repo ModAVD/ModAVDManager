@@ -25,7 +25,6 @@ import (
 	"modavd/internal/engine"
 	"modavd/internal/errs"
 	"modavd/internal/instsettings"
-	"modavd/internal/kernelsu"
 )
 
 const (
@@ -498,16 +497,7 @@ func (m Service) SetupTranslator(ctx context.Context, in *avd.Instance, t *Trans
 		_ = m.editTranslatorState(in, func(s *translatorState) { s.Module, s.Stages = id, before.Stages+1 })
 		prog.NeedReady()
 		prog.Emit("ksu-install", fmt.Sprintf("实例 %d：安装 Digitalis 转译层", i), 620)
-		var daemon []byte
-		var err error
-		if !state.Root {
-			// The first boot of a new instance may not have KernelSU's own su yet.
-			var profile kernelsu.Profile
-			var dir string
-			if profile, dir, err = m.NextKernelSU(); err == nil {
-				daemon, err = profile.ReadVerified(dir, "ksud")
-			}
-		}
+		daemon, err := m.bootstrapDaemon(state.Root)
 		if err == nil {
 			err = d.Install(g, daemon, trace)
 		}

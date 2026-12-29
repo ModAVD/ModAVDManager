@@ -15,7 +15,7 @@ import { openPane } from './pane.js';
 import { bootGate, bootGateFetch, bootGateHint } from './bootgate.js';
 import { viewState, look, appsLook, HOLDS } from './cardlook.js';
 import { markOf } from './proxy.js';
-import { changed, draftOf, saved } from './edits.js';
+import { changed, draftOf, saved, valueOf } from './edits.js';
 
 const $apk = () => document.getElementById('apkInput');
 
@@ -120,6 +120,16 @@ export function moreRows(inst, read = {}) {
       run: async () => (await import('./instance-archive.js')).openInstanceArchive(i) },
     inst.engine === 'next' && can(inst, 'clone') && { key: 'clone', icon: 'copy', label: T.page.clone, page: 'clone' },
   ].filter(Boolean);
+}
+
+// What there is to say under 应用安装器: what the other choice is going to do, or why the chosen one is not there.
+export function installerNote(inst) {
+  const want = valueOf(inst, 'next_installer');
+  const { actual, reason, failed } = inst.installer || {};
+  if (want !== saved(inst, 'next_installer')) return want === 'installerx' ? T.installer.on : T.installer.off;
+  if (failed) return reason === 'boot_failed' ? T.installer.boot : T.installer.bad;
+  if (want === 'stock') return actual === 'installerx' ? T.installer.back : '';
+  return actual === 'stock' ? T.installer.why[reason] || T.installer.later : ''; // not known while it starts
 }
 
 // ---- 系统

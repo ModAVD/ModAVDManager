@@ -2,6 +2,7 @@ package instsettings
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"modavd/internal/engine"
@@ -21,6 +22,34 @@ func TestNextTranslatorDefaultByPlatform(t *testing.T) {
 		if s, _ := resolve(file, nil); s.NextTranslator != v || s.Source(KeyNextTranslator) != File {
 			t.Errorf("%s: got %s", v, s.NextTranslator)
 		}
+	}
+}
+
+// An instance without the key keeps Android's own installer: InstallerX is written into new ones only.
+func TestNextInstaller(t *testing.T) {
+	if s := Defaults(); s.NextInstaller != "stock" || s.Source(KeyNextInstaller) != Auto {
+		t.Fatal(s.NextInstaller)
+	}
+	data := []byte("# keep\r\n[guest]\r\nnext_app_root = false\r\n")
+	for _, v := range []string{"installerx", "stock", "auto"} {
+		out, err := WithNextInstaller(data, v)
+		if err != nil || !bytes.Contains(out, []byte("next_installer = \""+v+"\"")) || !bytes.Contains(out, []byte("next_app_root = false\r\n")) {
+			t.Fatalf("%q, %v", out, err)
+		}
+		want := map[string]string{"auto": "stock"}[v]
+		if want == "" {
+			want = v
+		}
+		file, _ := parse(out)
+		if s, _ := resolve(file, nil); s.NextInstaller != want {
+			t.Fatalf("%s reads back as %s", v, s.NextInstaller)
+		}
+	}
+	if _, err := WithNextInstaller(data, "google"); err == nil {
+		t.Fatal("unrecognized installer")
+	}
+	if got := strings.Contains(string(Template(engine.Next)), "# next_installer = \"auto\"   # auto | installerx | stock"); got != (engine.Next.Runtime().Setup == engine.SetupModules) {
+		t.Fatal("in the template:", got)
 	}
 }
 

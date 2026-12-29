@@ -14,7 +14,7 @@ import { label, ownTitle, defaultName, fmtBytes } from './format.js';
 import { desk, sizeOf } from './desk.js';
 import { SIZES } from './grid.js';
 import { resizeCard } from './arrange.js';
-import { quickRows, moreRows, systemRows, powerRow, removal } from './inst-rows.js';
+import { quickRows, moreRows, systemRows, installerNote, powerRow, removal } from './inst-rows.js';
 import { change, valueOf, changed, patch } from './edits.js';
 import { section, line, toggle, radios, choice, tip, notice, entries, question, saveBar } from './pane-parts.js';
 import { loadDiagnostics, frameRuntimes } from './diagnostics.js';
@@ -132,10 +132,14 @@ export const settings = {
     let openGL = false; // whether KernelSU is there for it
     // what can be chosen now, and what is
     const backends = (inst) => (engineCapsOf(inst)?.graphics_backends || []).filter((x) => x !== 'opengl' || openGL || x === inst.config?.graphics_backend);
+    const installer = choice(T.page.installer, edit('next_installer'));
+    const installerTip = tip();
     const moreBox = section(T.act.more, more.el);
     const systemBox = section(T.set.sys, setting('next_translator', T.page.translator, translator,
       (_, value) => translator.set([{ options: [['auto', T.set.auto], ['google', 'Google'], ['digitalis', 'Digitalis']] }], value)),
-      setting('graphics_backend', T.set.gfx, backend, (inst, value) => backend.set([{ options: backends(inst).map((x) => [x, { vulkan: 'Vulkan', opengl: 'OpenGL' }[x] || x]) }], value), { note: T.set.gfxNote }), system.el);
+      setting('graphics_backend', T.set.gfx, backend, (inst, value) => backend.set([{ options: backends(inst).map((x) => [x, { vulkan: 'Vulkan', opengl: 'OpenGL' }[x] || x]) }], value), { note: T.set.gfxNote }),
+      setting('next_installer', T.page.installer, installer, (_, value) => installer.set([{ options: [['installerx', 'InstallerX'], ['stock', T.installer.own]] }], value)),
+      installerTip.el, system.el);
 
     // ---- the end: 强制关机 and 删除
     const canForce = () => { const x = powerRow(ctx.inst()); return x.force && !x.disabled && declares(ctx.inst(), 'force_stop'); };
@@ -284,6 +288,9 @@ export const settings = {
 
         rows.next_translator.show(inst, free && ['auto', 'google', 'digitalis'].includes(cfg.next_translator), marks);
         rows.graphics_backend.show(inst, free && typeof cfg.graphics_backend === 'string' && backends(inst).length > 1, marks);
+        const installs = free && typeof cfg.next_installer === 'string';
+        rows.next_installer.show(inst, installs, marks);
+        installerTip.set(installs ? installerNote(inst) : '');
         const list1 = moreRows(inst, { scheme: read.scheme, boss: bossKeys, model: modelName(inst) });
         more.set(list1);
         moreBox.hidden = !list1.length;

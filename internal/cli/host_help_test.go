@@ -23,7 +23,7 @@ func TestHelpFollowsCapabilities(t *testing.T) {
 	unix := func(more ...string) []string { return append(slices.Clone(windowsOnly), more...) }
 	const (
 		create     = "data-encryption language timezone"
-		set        = "data-gb language timezone diagnostics app-keepalive smart-memory-optimization frame-generation frame-multiplier super-resolution boss-key"
+		set        = "data-gb language timezone diagnostics app-keepalive smart-memory-optimization next-installer frame-generation frame-multiplier super-resolution boss-key"
 		mac        = " next-translator graphics-backend show-window-fps device-profile soc-manufacturer soc-model gl-vendor gl-renderer"
 		classic    = "play-store kernelsu lkm-sha256 frame-generation"
 		fetch      = " accept-license keep-downloads mirror mirror-url connect-timeout stall-timeout manifest-timeout test-free-space-mb"

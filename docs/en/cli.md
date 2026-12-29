@@ -63,7 +63,7 @@ modavd create [--index N | --count N] [--title T] [--storage-dir DIR] [--memory 
               [--data-gb auto|N] [--data-encryption encrypted|none] [--fps F] [--resolution 1080|720] [--dpi auto|N]
               [--orientation landscape|portrait] [--language host|preserve|tag]
               [--timezone host|preserve|IANA]
-              [--engine next] [--timeout 1200]
+              [--engine next] [--stock-installer] [--timeout 1200]
 modavd create --resume N
 ```
 
@@ -82,6 +82,7 @@ modavd create --resume N
 | `--language` / `--timezone` | Windows only; applied once at first boot. See [Language and time zone](instances.md#language-and-time-zone-windows). |
 | `--engine` | New instances use `next` only (default, Android 17 Google Play). Windows still runs existing Classic instances. macOS and Linux support Next only. |
 | `--no-bridge` | Accepted for old Windows scripts only. Has no effect when creating a Next instance. |
+| `--stock-installer` | Windows only: the new instance uses Android's own [package installer](instances.md#package-installer-next-engine) instead of InstallerX. |
 | `--timeout seconds` | Total initialization timeout, default `1200` (shuts down cleanly and marks `create_failed`). |
 | `--resume N` | Redo initialization for a failed creation (cannot be combined with other options). |
 
@@ -108,6 +109,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
                [--app-keepalive on|off] [--boss-key combo|none]
                [--next-translator auto|google|digitalis] [--graphics-backend vulkan|opengl]
                [--show-window-fps on|off] [--smart-memory-optimization on|off] [--device-profile ID]
+               [--next-installer auto|installerx|stock]
                [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N]
                [--super-resolution off|1080p|1440p|2160p]
                [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]
@@ -124,6 +126,7 @@ modavd set <i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|7
 | `--graphics-backend` | Google Play instances of Next on Linux only, with hardware rendering: `vulkan` (default) or `opengl`. Takes effect on the next cold boot. `opengl` loads KernelSU, which gives the guest `adb shell` root access. See [advanced settings](advanced.md#modavdtoml). |
 | `--show-window-fps` | Next on Windows and Linux only: `off` (default) or `on`, shows the Android frame rate in the window. Takes effect when the window is reopened. |
 | `--smart-memory-optimization` | Next on Windows only: `off` (default) or `on` (immediate). Uses less memory, but games may stutter. |
+| `--next-installer` | Package installer of Google Play instances on the Windows Next engine: `installerx` installs InstallerX-Revived (or updates an installed one to the package's version), `stock` uninstalls it and goes back to Android's own. Takes effect on the next cold boot. See [Package installer](instances.md#package-installer-next-engine). |
 | `--frame-generation`, `--frame-multiplier` | Test, Next on Windows only: frame generation and its multiplier (2–6, default 2). Takes effect when the window is reopened and needs the matching [component](#components). See [frame generation and super resolution](manager.md#frame-generation-and-super-resolution-test). |
 | `--super-resolution` | Test, Next on Windows only: enlarges the picture in the window to the chosen resolution. Takes effect when the window is reopened. |
 | `--device-profile` | Next device profile ID; `default` restores the system model. |

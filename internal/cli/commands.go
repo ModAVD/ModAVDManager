@@ -105,6 +105,7 @@ var (
 	optGraphicsBackend = flagSpec{"graphics-backend", kindString, "vulkan|opengl", "图形后端（仅 Linux 新引擎），默认 vulkan；opengl 会加载 KernelSU，允许 adb shell 使用 root。冷启动后生效"}
 	optShowWindowFPS   = flagSpec{"show-window-fps", kindString, "on|off", "在窗口里显示 Android 帧率（仅新引擎），默认 off，重新打开窗口后生效"}
 	optSmartMemory     = flagSpec{"smart-memory-optimization", kindString, "on|off", "智能优化内存（仅 Windows 新引擎），默认 off，立即生效；减少内存占用，但游戏可能卡顿"}
+	optNextInstaller   = flagSpec{"next-installer", kindString, "auto|installerx|stock", "应用安装器：InstallerX 或安卓自带（冷启动后生效）"}
 	optFrameGeneration = flagSpec{"frame-generation", kindString, "off|fsr|xess|dlss", "补帧（测试，仅 Windows 新引擎）：在窗口里补出中间帧，重新打开窗口后生效，默认 off"}
 	optFrameMultiplier = flagSpec{"frame-multiplier", kindInt, "N", "补帧倍率（测试）：2 到 6，默认 2；FSR 最多 2，XeSS 最多 4，DLSS 最多 6，实际取决于显卡"}
 	optSuperResolution = flagSpec{"super-resolution", kindString, "off|1080p|1440p|2160p", "超分辨率（测试，仅 Windows 新引擎）：把窗口里的画面放大到这个分辨率，重新打开窗口后生效，默认 off"}
@@ -146,7 +147,7 @@ var (
 	optShellTO         = flagSpec{"timeout", kindInt, "秒", "命令最多执行多少秒（不给用默认值）"}
 	optCheckMB         = flagSpec{"memory", kindString, "M", "不再起作用，留着兼容以前的调用（开机前不查内存）"}
 	optNoBridge        = flagSpec{"no-bridge", kindBool, "", "不装 arm64 执行桥，以后开机也不装（默认 modavd / 管理器开机时自动装上）"}
-	optKeepStock       = flagSpec{"stock-installer", kindBool, "", "保留原版应用安装器，仍可安装 arm64 执行桥"}
+	optKeepStock       = flagSpec{"stock-installer", kindBool, "", "用安卓自带的应用安装器，不带 InstallerX；以后可用 set --next-installer 更换"}
 	optAutoMAS         = flagSpec{"automas-version", kindString, "V", "调用方 AUTO-MAS 的版本（新版要求更高的 AUTO-MAS 时不装）"}
 	optAfterPID        = flagSpec{"after-pid", kindInt, "PID", "管理器用：先等这个进程退出（最多 60 秒）再装，只和 install 一起用"}
 	optReopen          = flagSpec{"reopen", kindString, "程序", "管理器用：装完（成不成都）保存本次交接结果，再启动这个程序（完整路径），只和 install 一起用"}
@@ -360,15 +361,17 @@ func init() {
 				"language": hasRegional, "timezone": hasRegional},
 		},
 		{
-			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--graphics-backend vulkan|opengl] [--show-window-fps on|off] [--smart-memory-optimization on|off] [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N] [--super-resolution off|1080p|1440p|2160p] [--boss-key 组合|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]",
+			name: "set", args: "<i> [--title T] [--memory M] [--cpu N] [--fps F] [--resolution 1080|720] [--dpi auto|N] [--orientation landscape|portrait] [--data-gb auto|N] [--language host|preserve|语言] [--timezone host|preserve|IANA] [--diagnostics on|off] [--sound always|window|off] [--app-keepalive on|off] [--next-translator auto|google|digitalis] [--next-installer auto|installerx|stock] [--graphics-backend vulkan|opengl] [--show-window-fps on|off] [--smart-memory-optimization on|off] [--frame-generation off|fsr|xess|dlss] [--frame-multiplier N] [--super-resolution off|1080p|1440p|2160p] [--boss-key 组合|none] [--device-profile ID] [--soc-manufacturer NAME] [--soc-model NAME] [--gl-vendor NAME] [--gl-renderer NAME]",
 			summary: "修改实例设置、诊断模式和老板键",
 			details: "至少给一个选项。诊断模式和老板键立即生效；其它改动下次开机生效。诊断模式最多多用约 4 GiB 磁盘和 48 MiB 客体内存，日志可能含账号信息，只存本机；关闭立即删回平常保留规则。" +
 				dataDiskHelp + "数据盘只能改大，游戏数据不动：下次开机时模拟器（0.36 起）扩大磁盘镜像，开机后再在线扩大文件系统。" +
 				"--sound 设这台的声音，下次开机起生效：always（老的 on 也是它）一直开启，带窗口和无头都有声音；window 只在带窗口时开启，无头开机（AUTO-MAS、脚本）不带声卡，新实例默认是它；off 不开启。有声卡时会多占一些 CPU。" +
 				"--boss-key 是这台的老板键：管理器开着时（窗口关了、留在托盘也算），按一下藏起这台带窗口运行的模拟器窗口，再按一下叫回来；" +
 				"几台设成同一个键就一起藏、一起显示。没设过时编号 0–9 默认 Ctrl+Alt+Shift+编号，超过 9 没有；none 是不要。立即生效，只有 Windows。" +
+				"--next-installer（仅 Windows 新引擎）选这台打开 APK 用的应用安装器：installerx 装上 InstallerX-Revived（需要 KernelSU，下次冷启动时安装，会多重启一次；" +
+				"已经装了就更新到整包里的版本），stock 卸载它并换回安卓自带的，InstallerX 自己的设置会一起删掉。新建的实例默认带 InstallerX。" +
 				"--frame-generation 和 --super-resolution 是测试功能，只改变窗口里看到的画面，不提高安卓里的帧率，对挂机脚本没有用。补帧要先用 components fetch --frame-generation 下载组件。",
-			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optNextTranslator, optGraphicsBackend, optShowWindowFPS, optSmartMemory, optFrameGeneration, optFrameMultiplier, optSuperResolution, optBossKey, optDeviceProfile, optSoCManufacturer, optSoCModel, optGLVendor, optGLRenderer},
+			flags:    []flagSpec{optTitle, optMemory, optCPU, optFPS, optResolution, optDPI, optOrientation, optDataGB, optLanguage, optTimeZone, optDiagnostics, optSound, optAppKeepalive, optNextTranslator, optNextInstaller, optGraphicsBackend, optShowWindowFPS, optSmartMemory, optFrameGeneration, optFrameMultiplier, optSuperResolution, optBossKey, optDeviceProfile, optSoCManufacturer, optSoCModel, optGLVendor, optGLRenderer},
 			posNames: []string{"实例编号"}, minPos: 1, maxPos: 1,
 			final: true,
 			run:   runSet, human: humanOf(formatUpdate),
@@ -377,7 +380,8 @@ func init() {
 				"language": hasRegional, "timezone": hasRegional,
 				"diagnostics":               func(h hostCaps) bool { return h.next.Diagnostics },
 				"app-keepalive":             func(h hostCaps) bool { return h.next.AppKeepalive },
-				"next-translator":           hasDeviceProfiles, // set in the guest the same way
+				"next-translator":           hasDeviceProfiles,                               // set in the guest the same way
+				"next-installer":            func(h hostCaps) bool { return h.next.AppRoot }, // the manager's own KernelSU setup, too
 				"graphics-backend":          func(h hostCaps) bool { return h.next.GraphicsBackends != nil },
 				"show-window-fps":           func(h hostCaps) bool { return h.next.WindowFPS },
 				"smart-memory-optimization": func(h hostCaps) bool { return h.next.SmartMemoryOptimization },
@@ -994,6 +998,10 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		}
 		req.GraphicsBackend = &value
 	}
+	req.NextInstaller = strPtrOpt(inv, "next-installer")
+	if req.NextInstaller != nil && !instsettings.ValidNextInstaller(*req.NextInstaller) {
+		return req, errs.New(errs.InvalidArgument, "应用安装器只能是 auto、installerx 或 stock")
+	}
 	req.FrameGeneration = framegen.Change{Backend: strPtrOpt(inv, "frame-generation"), Multiplier: intPtrOpt(inv, "frame-multiplier"), Upscale: strPtrOpt(inv, "super-resolution")}
 	if err := req.FrameGeneration.Validate(); err != nil {
 		return req, err
@@ -1050,8 +1058,8 @@ func buildUpdateRequest(inv *invocation) (emu.UpdateRequest, error) {
 		req.BossKey = &k
 	}
 	if req.Title == nil && req.MemoryMB == nil && req.CPU == nil && req.FPS == nil && req.Resolution == nil && req.DPI == nil && req.Orientation == nil && req.DataPartitionGB == nil &&
-		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.NextTranslator == nil && req.GraphicsBackend == nil && req.ShowWindowFPS == nil && req.SmartMemoryOptimization == nil && !req.FrameGeneration.Any() && req.DeviceProfile == nil && !req.DeviceNames.Changed() && req.Language == nil && req.TimeZone == nil {
-		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--graphics-backend、--show-window-fps、--smart-memory-optimization、--frame-generation、--frame-multiplier、--super-resolution、--boss-key、--device-profile、--soc-manufacturer、--soc-model、--gl-vendor、--gl-renderer 中的一个").
+		!req.DataDiskAuto && req.Diagnostics == nil && req.Sound == nil && req.AppKeepalive == nil && req.BossKey == nil && req.NextTranslator == nil && req.NextInstaller == nil && req.GraphicsBackend == nil && req.ShowWindowFPS == nil && req.SmartMemoryOptimization == nil && !req.FrameGeneration.Any() && req.DeviceProfile == nil && !req.DeviceNames.Changed() && req.Language == nil && req.TimeZone == nil {
+		return req, errs.New(errs.Usage, "没有要改的内容：至少给 --title、--memory、--cpu、--fps、--resolution、--dpi、--orientation、--data-gb、--language、--timezone、--diagnostics、--sound、--app-keepalive、--next-translator、--next-installer、--graphics-backend、--show-window-fps、--smart-memory-optimization、--frame-generation、--frame-multiplier、--super-resolution、--boss-key、--device-profile、--soc-manufacturer、--soc-model、--gl-vendor、--gl-renderer 中的一个").
 			WithAdvice(findCommand("set").usageAdvice())
 	}
 	return req, nil

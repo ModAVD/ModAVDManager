@@ -677,6 +677,33 @@ func (s Service) restoreNextModule(i int, g GuestIO, st ModuleState) error {
 	return nil
 }
 
+// bootstrapDaemon is the packaged ksud when the guest does not have it yet: the first boot of a new instance may not
+// have KernelSU's own su.
+func (s Service) bootstrapDaemon(rooted bool) ([]byte, error) {
+	if rooted {
+		return nil, nil
+	}
+	profile, dir, err := s.NextKernelSU()
+	if err != nil {
+		return nil, err
+	}
+	return profile.ReadVerified(dir, "ksud")
+}
+
+// InstallModule stages one of ModAVD's separate modules for the next cold boot. rooted: ksud answers in the guest.
+func (s Service) InstallModule(ctx context.Context, g GuestIO, rooted bool, files []ModuleFile) error {
+	daemon, err := s.bootstrapDaemon(rooted)
+	if err != nil {
+		return err
+	}
+	data, err := zipNextFiles(files)
+	if err != nil {
+		return err
+	}
+	_, err = InstallNextModule(g, daemon, data, s.traceOf(ctx))
+	return err
+}
+
 // started is true once the install command has been sent: even on a lost
 // reply, ksud may already have modified the module. Never mask that error.
 func InstallNextModule(g GuestIO, daemon, module []byte, trace Trace) (started bool, err error) {

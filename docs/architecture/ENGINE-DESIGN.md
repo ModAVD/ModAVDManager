@@ -552,7 +552,7 @@ boot ID，不随调优标记过期；对同一次启动重试仍检查，检查�
 | `internal/emu/bridge_backing.go:173` | 角色路径 | 经典 | 按引擎 | B2 |
 | `internal/emu/kernelsu.go:171-175` | 镜像目录 | `image.sysdir.1` | 新引擎走 `kernelsu_next.go` | B2 |
 | `internal/emu/kernelsu.go:974` | Android 14 meta-overlayfs | 经典 | 新引擎不适用 | B2 |
-| `internal/emu/installerx.go:57` | API 34 权限白名单 | 经典 | 新引擎不适用 | B2 |
+| `internal/emu/installerx.go:57` | API 34 权限白名单 | 经典 | 新引擎用同一份白名单，按 API 37 重新核对过；安装走 KernelSU 模块（`internal/emu/installerx/next.go`），不写系统镜像 | B2 |
 | `internal/emu/playstore.go` | Play 商店 | 经典镜像 | 新引擎镜像自带商店，不移植 | B2 |
 | `internal/emu/gles32.go` | 客体属性覆盖 | 经典 | 新引擎按镜像决定 | B11 |
 | `internal/emu/regional.go:356` | Android 14 语言属性 | 经典 | 新引擎按 API 决定 | B2 |

@@ -36,6 +36,19 @@ func ValidNextTranslator(value string) bool {
 	return value == "auto" || value == "google" || value == "digitalis"
 }
 
+// WithNextInstaller edits the choice in place; it never rewrites another option.
+func WithNextInstaller(data []byte, value string) ([]byte, error) {
+	invalid := errs.New(errs.Internal, "无法保存实例的应用安装器选择").WithOutput("modavd.toml: [guest].next_installer")
+	if !ValidNextInstaller(value) {
+		return nil, invalid
+	}
+	return withSetting(data, KeyNextInstaller, strconv.Quote(value), invalid)
+}
+
+func ValidNextInstaller(value string) bool {
+	return value == AutoValue || value == "installerx" || value == "stock"
+}
+
 func withSetting(data []byte, key, value string, invalid error) ([]byte, error) {
 	section, name, _ := strings.Cut(key, ".")
 	if vals, _ := parse(data); vals == nil {

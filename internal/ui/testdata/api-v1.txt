@@ -335,6 +335,7 @@ InstanceInfo.config.graphics_backend? string
 InstanceInfo.config.height number
 InstanceInfo.config.host_gpu? string
 InstanceInfo.config.memory_mb number
+InstanceInfo.config.next_installer? string
 InstanceInfo.config.next_translator? string
 InstanceInfo.config.orientation string
 InstanceInfo.config.resolution number
@@ -422,6 +423,12 @@ InstanceInfo.gles32 bool
 InstanceInfo.gpu_mode string
 InstanceInfo.index number
 InstanceInfo.initialized bool
+InstanceInfo.installer.actual string
+InstanceInfo.installer.detail? string
+InstanceInfo.installer.failed? bool
+InstanceInfo.installer.reason? string
+InstanceInfo.installer.version? string
+InstanceInfo.installer? object
 InstanceInfo.kernelsu bool
 InstanceInfo.kernelsu_data? bool
 InstanceInfo.kernelsu_partial? bool

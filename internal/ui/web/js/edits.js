@@ -29,6 +29,8 @@ export function saved(inst, key) {
     case 'orientation': return cfg.orientation || 'landscape';
     case 'sound': return SOUNDS.includes(cfg.sound) ? cfg.sound : 'off';
     case 'next_translator': case 'graphics_backend': return cfg[key];
+    // where InstallerX has failed, Android's own is back: choosing InstallerX is a change again, and another try
+    case 'next_installer': return cfg.next_installer === 'installerx' && !inst.installer?.failed ? 'installerx' : 'stock';
     case 'host_gpu': return cfg.host_gpu || 'auto';
     case 'frame_generation': case 'super_resolution': return cfg[key] || 'off';
     case 'frame_multiplier': return cfg.frame_multiplier || 2;

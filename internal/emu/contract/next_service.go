@@ -14,5 +14,8 @@ const NextWiFiSlot = "1d"
 
 const NextDigitalisBootArg = "modavd.digitalis="
 
+// NextInstallerBootArg names a module that may put InstallerX in the place of the system package installer.
+const NextInstallerBootArg = "modavd.installer="
+
 // A previously installed linker hook stays inert on profile-only boots.
 const NextLinkerBootArg = "modavd.linker_alias=1"

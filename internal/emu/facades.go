@@ -2613,6 +2613,11 @@ func (m *Manager) installerXService() *emuinstallerx.Service {
 			return installerXRecoveryHook(m, ctx, i, action, bootID)
 		},
 		FallbackSHA256: func() string { return installerXFallbackSHA256 },
+		GuestAt: func(ctx context.Context, in *avd.Instance) ksu.GuestIO {
+			fx := m.linkerIO(ctx, in)
+			return ksu.GuestIO{Shell: fx.shell, ADB: fx.adb}
+		},
+		InstallModule: m.ksuService().InstallModule,
 	}
 }
 

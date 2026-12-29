@@ -67,42 +67,49 @@ func (s Service) payloadWarning(err error) {
 }
 
 func (s Service) Payload() (PayloadInfo, bool) {
-	apkPath := s.Root.InstallerAPK()
-	b, err := os.ReadFile(apkPath)
+	info, _, err := s.loadPayload()
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			s.payloadWarning(errs.New(errs.Internal, "无法读取随包应用安装器").WithOutput(fmt.Sprintf("读不出 %s: %v", apkPath, err)))
+		if !errors.Is(err, errNoPayload) {
+			s.payloadWarning(err)
 		}
 		return PayloadInfo{}, false
 	}
+	return info, true
+}
+
+// errNoPayload: this package carries no InstallerX at all (not a broken one).
+var errNoPayload = errors.New("InstallerX is not part of this package")
+
+// loadPayload reads the packaged APK and checks it against the manifest and the reviewed release.
+func (s Service) loadPayload() (PayloadInfo, []byte, error) {
+	fail := func(err error) (PayloadInfo, []byte, error) { return PayloadInfo{}, nil, err }
+	apkPath := s.Root.InstallerAPK()
+	b, err := os.ReadFile(apkPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fail(errNoPayload)
+	}
+	if err != nil {
+		return fail(errs.New(errs.Internal, "无法读取随包应用安装器").WithOutput(fmt.Sprintf("读不出 %s: %v", apkPath, err)))
+	}
 	if len(b) == 0 {
-		s.payloadWarning(errs.New(errs.Internal, "随包应用安装器文件为空").WithOutput(apkPath + ": empty file"))
-		return PayloadInfo{}, false
+		return fail(errs.New(errs.Internal, "随包应用安装器文件为空").WithOutput(apkPath + ": empty file"))
 	}
 	apkSum := sha256.Sum256(b)
 	apkSHA := hex.EncodeToString(apkSum[:])
 	if err := s.VerifyManifest(int64(len(b)), apkSHA); err != nil {
-		s.payloadWarning(err)
-		return PayloadInfo{}, false
+		return fail(err)
 	}
 	mf, err := apk.ReadManifest(apkPath)
 	if err != nil {
-		s.payloadWarning(errs.New(errs.Internal, "随包应用安装器不是有效的安卓安装包").WithOutput(fmt.Sprintf("%s: %v", apkPath, err)))
-		return PayloadInfo{}, false
+		return fail(errs.New(errs.Internal, "随包应用安装器不是有效的安卓安装包").WithOutput(fmt.Sprintf("%s: %v", apkPath, err)))
 	}
 	if mf.Package != Package || mf.VersionCode <= 0 {
-		s.payloadWarning(errs.New(errs.Internal, "随包应用安装器的标识或版本号不符").WithOutput(fmt.Sprintf("%s: package=%q versionCode=%d", apkPath, mf.Package, mf.VersionCode)))
-		return PayloadInfo{}, false
+		return fail(errs.New(errs.Internal, "随包应用安装器的标识或版本号不符").WithOutput(fmt.Sprintf("%s: package=%q versionCode=%d", apkPath, mf.Package, mf.VersionCode)))
 	}
 	if apkSHA != s.fallbackSHA256() {
-		s.payloadWarning(errs.New(errs.Internal, "此版本的应用安装器尚未与所需权限一起验证").WithOutput("unreviewed installer SHA-256: " + apkSHA))
-		return PayloadInfo{}, false
+		return fail(errs.New(errs.Internal, "此版本的应用安装器尚未与所需权限一起验证").WithOutput("unreviewed installer SHA-256: " + apkSHA))
 	}
-	return PayloadInfo{
-		APKPath: apkPath,
-		APKSHA:  apkSHA,
-		XMLSHA:  XMLSHA(),
-	}, true
+	return PayloadInfo{APKPath: apkPath, APKSHA: apkSHA, XMLSHA: XMLSHA()}, b, nil
 }
 
 // Outdated: the booted guest runs on a writable bridged system, components/installerx-revived.apk is present, and
