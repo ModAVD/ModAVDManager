@@ -282,6 +282,10 @@ func (u *Updater) Check(ctx context.Context) (*Status, error) {
 		return st, err
 	}
 	r, ahead, err := u.latest(ctx, st)
+	if linuxPackages && errors.Is(err, errNoPackage) && st.CurrentVersion != "" {
+		st.Checked, st.Message = true, "没有找到更新的 Linux 整包"
+		return st, nil
+	}
 	if err != nil {
 		st.CheckError = errs.As(err).Message
 		return st, err
@@ -715,7 +719,7 @@ func (u *Updater) RefreshUpdaterRequirement(st *Status) Version {
 
 func (u *Updater) minimumUpdaterAdvice(want Version) string {
 	if linuxPackages {
-		return fmt.Sprintf("请从 ModAVD 发布页下载 %s 版 Linux x64 整包（https://github.com/ModAVD/ModAVD/releases/tag/%s），关掉所有实例和管理器后解压覆盖到原根目录，再更新到最新版。", want.Display(), want.String())
+		return fmt.Sprintf("%s。然后打开管理器，再更新到最新版", u.l.linuxByHand(linuxReleases+"/tag/"+want.String()))
 	}
 	if u.nativeUpdates() {
 		return fmt.Sprintf("请先退出所有实例和管理器，从 ModAVD 发布页下载 %s 版 macOS ARM64 整包（https://github.com/ModAVD/ModAVD/releases/tag/%s），按该版本的说明手动升级后重试。独立管理器 ZIP 不能用作整包更新。", want.Display(), want.String())

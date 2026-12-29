@@ -89,14 +89,14 @@ func (r *release) packageID() string {
 func (u *Updater) linuxBlocked() error {
 	if _, err := readLinuxManifest(u.l.root); err != nil {
 		return errs.New(errs.NotReady, "这个根目录不是 ModAVD 的 Linux x64 整包，不能自动更新").WithOutput(err.Error()).
-			WithAdvice("请从 ModAVD 的发布页下载新版，手动替换")
+			WithAdvice(u.l.linuxByHand(linuxReleases))
 	}
 	return u.checkMetadata()
 }
 
 // linuxWorkspace: nothing the updater writes to in the root is a link to somewhere else.
 func (l layout) linuxWorkspace() error {
-	for _, p := range []string{l.dir(), l.download(), l.pkg()} {
+	for _, p := range []string{l.dir(), l.download(), l.pkg(), filepath.Join(l.root, linuxOldDir)} {
 		if lexists(p) && !isRealDir(p) {
 			return errs.Newf(errs.NotReady, "更新用的 %s 不是普通文件夹", p).WithAdvice("请把它移走后再更新")
 		}
@@ -153,7 +153,7 @@ func (p *LinuxUpdate) Prepare(ctx context.Context, id string, report func(Progre
 	}
 	if err := p.l.probeLinuxSwap(p.l.dir()); err != nil {
 		return "", nil, errs.New(errs.NotReady, "安装目录不能安全地换上新版").WithOutput(err.Error()).
-			WithAdvice("请检查当前用户能否写入安装目录。目录在不支持原子交换的磁盘上时，请下载新版整包手动更新")
+			WithAdvice(fmt.Sprintf("请检查当前用户能否写入安装目录。磁盘不支持原子交换时，只能手动更新：%s", p.l.linuxByHand(linuxReleases)))
 	}
 	// the archive, and about three times as much unpacked
 	if free, err := diskFree(p.l.root); err == nil && free < uint64(4*r.size+linuxSpaceMargin) {
@@ -360,28 +360,55 @@ func (p *LinuxUpdate) Start(id HandoffID) (LinuxStart, error) {
 	}
 	plan, err := p.l.readLinuxSwap(p.l.linuxSwapDir())
 	if err != nil {
-		return LinuxGo, linuxSwapError(err.Error())
+		return LinuxGo, p.l.linuxSwapError(err.Error())
 	}
-	if plan.ID == "" && plan.PID == os.Getpid() || plan.ID != "" && plan.ID == id {
-		// We are the new manager: 0.61.x became us by exec, a later one started us and waits.
-		if done, err := p.l.switched(p.l.linuxSwapDir(), linuxManagerFile, plan.Units[linuxManagerFile]); err != nil {
-			return LinuxGo, linuxSwapError(err.Error())
-		} else if done {
+	replaced, err := p.l.switched(p.l.linuxSwapDir(), linuxManagerFile, plan.Units[linuxManagerFile])
+	if err != nil {
+		return LinuxGo, p.l.linuxSwapError(err.Error())
+	}
+	// With the old manager in the root nobody waits: the one that made the swap holds the lock until it is done.
+	if replaced {
+		if plan.ID == "" && plan.PID == os.Getpid() || plan.ID != "" && plan.ID == id {
+			// We are the new manager: 0.61.x became us by exec, a later one started us and waits.
 			p.swap = plan
 			return LinuxGo, nil
 		}
+		if plan.ID != "" && (host.Process{PID: uint32(plan.PID), Created: plan.Created}).Alive() {
+			return LinuxWait, nil
+		}
 	}
-	if plan.ID != "" && (host.Process{PID: uint32(plan.PID), Created: plan.Created}).Alive() {
-		return LinuxWait, nil
-	}
-	if err := p.l.undoLinuxSwap(); err != nil {
+	failure := errs.New(errs.Internal, "上次更新中断了，已恢复原来的版本").WithAdvice("可以重新更新")
+	left, err := p.takeBack()
+	if err != nil {
 		return LinuxGo, err
 	}
 	p.log.Warnf("上次更新中断了，已恢复原来的版本")
-	if err := RecordManagerFailure(p.root, errs.New(errs.Internal, "上次更新中断了，已恢复原来的版本").WithAdvice("可以重新更新")); err != nil {
-		p.log.Warnf("无法保存上次更新的错误详情: %v", err)
+	if left {
+		failure.WithAdvice("更新用的文件还没能收起来。请先清理安装目录所在的磁盘，再重新打开管理器")
+	}
+	if id == "" { // else the manager that gave the update up has saved the reason
+		if err := RecordManagerFailure(p.root, failure); err != nil {
+			p.log.Warnf("无法保存上次更新的错误详情: %v", err)
+		}
+	}
+	if left && !replaced {
+		return LinuxGo, nil // this is the old manager; another start would find the same
 	}
 	return LinuxRestart, nil
+}
+
+// takeBack puts the old version back and deletes the new one, which an old manager of 0.61.x would not do. left: only
+// the record of the swap could not be put away.
+func (p *LinuxUpdate) takeBack() (left bool, err error) {
+	if err := p.l.undoLinuxSwap(); err != nil {
+		if !p.l.linuxRestored() {
+			return false, err
+		}
+		p.log.Warnf("更新用的文件没能收起来: %s", errs.OutputOf(err))
+		return true, nil
+	}
+	p.l.purgeLinuxOld(p.flutterRuns)
+	return false, nil
 }
 
 // LinuxSuccessor: id is the --update-handoff of the manager that a swap of r waits for.
@@ -437,7 +464,8 @@ func (p *LinuxUpdate) Abort() (bool, error) {
 		return false, nil
 	}
 	p.swap = nil
-	return true, p.l.undoLinuxSwap()
+	_, err := p.takeBack()
+	return true, err
 }
 
 // ---- the end of the old manager
@@ -461,16 +489,17 @@ type ManagerProcess interface {
 // the root's manager lock, for the manager that is started. An error means that no manager runs now.
 func (p *LinuxUpdate) Finish(release func(), start func(HandoffID) (ManagerProcess, error)) error {
 	id, err := NewHandoffID()
+	var next string
 	if err == nil {
-		err = p.install(id)
+		next, err = p.install(id)
 	}
 	release()
 	if err == nil {
-		if err = p.handOver(id, start); err == nil {
+		if err = p.handOver(id, next, start); err == nil {
 			return nil
 		}
 	}
-	if p.l.linuxSwapPending() {
+	if p.l.linuxSwapPending() && !p.l.linuxRestored() {
 		return err // it could not be taken back: the next start tries again or says what to do
 	}
 	p.log.Warnf("新版没有换上：%s", errs.LogText(err))
@@ -487,58 +516,59 @@ func (p *LinuxUpdate) Finish(release func(), start func(HandoffID) (ManagerProce
 	return nil
 }
 
-func (p *LinuxUpdate) install(id HandoffID) error {
+// install puts the prepared package in place. digest is that of its manifest.
+func (p *LinuxUpdate) install(id HandoffID) (digest string, err error) {
 	defer removeTree(p.l.pkg())
 	lock, ok, err := host.Lock(p.l.lock(), linuxLockWait)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !ok {
-		return errs.New(errs.Busy, "这个根目录正在更新").WithAdvice("等它做完")
+		return "", errs.New(errs.Busy, "这个根目录正在更新").WithAdvice("等它做完")
 	}
 	defer lock.Unlock()
 	release, err := p.updater(Options{}).lockStarts("更新")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer release()
 	if err := p.waitUntilFree(); err != nil {
-		return err
+		return "", err
 	}
 	// Both sides once more: minutes may have passed since they were compared.
 	installed, err := p.l.checkInstalled(context.Background())
 	if err != nil {
-		return canceledOr(context.Background(), err, "无法核对已安装的文件")
+		return "", canceledOr(context.Background(), err, "无法核对已安装的文件")
 	}
 	next, err := readLinuxManifest(p.l.pkg())
 	if err == nil {
 		err = verifyLinuxPackage(context.Background(), p.l.pkg(), next)
 	}
 	if err != nil {
-		return errs.New(errs.UpdateRejected, "准备好的新版被改动过，没有换上").WithOutput(err.Error()).WithAdvice("请重新更新")
+		return "", errs.New(errs.UpdateRejected, "准备好的新版被改动过，没有换上").WithOutput(err.Error()).WithAdvice("请重新更新")
 	}
 	plan, err := p.l.linuxPlan(p.l.pkg(), installed, next)
 	if err != nil {
-		return canceledOr(context.Background(), err, "无法准备更新文件")
+		return "", canceledOr(context.Background(), err, "无法准备更新文件")
 	}
 	self, ok := host.FindProcess(uint32(os.Getpid()))
 	if !ok || self.Created == 0 {
-		return errs.New(errs.Internal, "无法确认正在运行的更新程序，新版未安装")
+		return "", errs.New(errs.Internal, "无法确认正在运行的更新程序，新版未安装")
 	}
 	plan.PID, plan.Created, plan.ID = os.Getpid(), self.Created, id
 	p.log.Infof("正在把整包从 %s 换成 %s", installed.Version, next.Version)
 	if err := p.l.startLinuxSwap(p.l.pkg(), plan); err != nil {
-		if p.l.linuxSwapPending() {
-			return linuxSwapError(err.Error())
+		if p.l.linuxSwapPending() && !p.l.linuxRestored() {
+			return "", p.l.linuxSwapError(err.Error())
 		}
-		return canceledOr(context.Background(), err, "没能换上新版，已恢复原来的版本")
+		return "", canceledOr(context.Background(), err, "没能换上新版，已恢复原来的版本")
 	}
-	return nil
+	return next.digest, nil
 }
 
 // handOver starts the new manager and waits for its Ready. When that does not come the new manager is ended, if it still
-// runs, and the old version goes back.
-func (p *LinuxUpdate) handOver(id HandoffID, start func(HandoffID) (ManagerProcess, error)) error {
+// runs, and the old version goes back. next is the digest of the new manifest.
+func (p *LinuxUpdate) handOver(id HandoffID, next string, start func(HandoffID) (ManagerProcess, error)) error {
 	st := p.Status()
 	st.Updated, st.Message = true, "已更新到 "+displayVersion(st.CurrentVersion)
 	if err := SaveHandoff(p.root, NewHandoffResult(id, st, nil, time.Now())); err != nil {
@@ -548,12 +578,28 @@ func (p *LinuxUpdate) handOver(id HandoffID, start func(HandoffID) (ManagerProce
 		WithAdvice("原因可以查看 logs/" + ManagerUpdateLog + "，处理后再更新")
 	proc, err := start(id)
 	started := err == nil
+	// settled: the swap was ended by another manager. Ready leaves the new version in the root; the updater of 0.61.x
+	// takes back a swap that it did not make and goes on as the old manager.
+	settled := func() error {
+		if m, err := readLinuxManifest(p.l.root); err == nil && m.digest == next {
+			return nil
+		}
+		TakeHandoff(p.root, id, time.Now())
+		if !started || !proc.Alive() {
+			return failed
+		}
+		p.log.Warnf("新版没有换上：%s", errs.LogText(failed))
+		if err := SaveHandoff(p.root, NewHandoffResult(id, p.Status(), failed, time.Now())); err != nil {
+			p.log.Warnf("无法保存本次更新结果: %v", err)
+		}
+		return nil
+	}
 	if !started {
 		failed.WithOutput(err.Error())
 	} else {
 		for deadline := time.Now().Add(p.readyWait); proc.Alive() && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 			if !p.l.linuxSwapPending() {
-				return nil
+				return settled()
 			}
 		}
 	}
@@ -563,7 +609,7 @@ func (p *LinuxUpdate) handOver(id HandoffID, start func(HandoffID) (ManagerProce
 	}
 	defer lock.Unlock()
 	if !p.l.linuxSwapPending() {
-		return nil // it was ready after all
+		return settled()
 	}
 	if started && proc.Alive() {
 		if err := proc.Kill(); err != nil || !proc.Wait(linuxKillWait) {
@@ -572,7 +618,10 @@ func (p *LinuxUpdate) handOver(id HandoffID, start func(HandoffID) (ManagerProce
 	}
 	TakeHandoff(p.root, id, time.Now()) // nobody will read it
 	if err := p.l.undoLinuxSwap(); err != nil {
-		return err
+		if !p.l.linuxRestored() {
+			return err
+		}
+		p.log.Warnf("更新用的文件没能收起来: %s", errs.OutputOf(err))
 	}
 	return failed
 }

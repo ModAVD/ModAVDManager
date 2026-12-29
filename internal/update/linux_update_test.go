@@ -141,7 +141,7 @@ func TestLinuxUpdateFinish(t *testing.T) {
 		want  Version
 	}{
 		{"ready", func(t *testing.T, h *linuxHarness, id HandoffID) (ManagerProcess, error) {
-			checkLinuxRoot(t, h.root, newLinux, linuxSwapDir)
+			checkLinuxRoot(t, h.root, newLinux, linuxSwapDir, linuxOldDir)
 			next := NewLinuxUpdate(h.root, nil)
 			next.processes = h.processes
 			if !LinuxSuccessor(h.root, id) || LinuxSuccessor(h.root, testHandoffID) {
@@ -306,7 +306,7 @@ func TestLinuxUpdateKeepsSwapUnderStuckManager(t *testing.T) {
 	if err == nil || starts != 1 {
 		t.Fatalf("%v, %d starts", err, starts)
 	}
-	checkLinuxRoot(t, h.root, newLinux, linuxSwapDir)
+	checkLinuxRoot(t, h.root, newLinux, linuxSwapDir, linuxOldDir)
 }
 
 // Wherever a crash or a power cut stops the swap, forward or on the way back, the next start restores the old version.
@@ -446,6 +446,7 @@ func TestLinuxFinishesSwapOf061(t *testing.T) {
 		if again, err := h.Abort(); !again || err != nil {
 			t.Fatal(again, err)
 		}
+		checkLinuxRoot(t, h.root, oldLinux) // the old manager does not know .modavd-old
 		if action, err := h.Start(""); action != LinuxGo || err != nil {
 			t.Fatal(action, err)
 		}
@@ -456,11 +457,198 @@ func TestLinuxFinishesSwapOf061(t *testing.T) {
 		if action, err := h.Start(""); action != LinuxRestart || err != nil {
 			t.Fatal(action, err)
 		}
+		checkLinuxRoot(t, h.root, oldLinux)
 		if action, err := h.Start(""); action != LinuxGo || err != nil {
 			t.Fatal(action, err)
 		}
 		checkLinuxRoot(t, h.root, oldLinux)
 	})
+	t.Run("nowhere to put the new files", func(t *testing.T) {
+		h := setUp(t, 1)
+		block := filepath.Join(h.root.Dir, linuxOldDir)
+		if err := os.WriteFile(block, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []LinuxStart{LinuxRestart, LinuxGo, LinuxGo} { // the new manager, then the old one
+			if action, err := h.Start(""); action != want || err != nil {
+				t.Fatal(action, err)
+			}
+			checkLinuxRoot(t, h.root, oldLinux, linuxOldDir, linuxSwapDir)
+			if f := New(h.root, nil, Options{}).LastManagerFailure(h.Status()); f == nil || !strings.Contains(f.Advice, "磁盘") {
+				t.Errorf("last failure %+v", f)
+			}
+		}
+		if err := os.Remove(block); err != nil {
+			t.Fatal(err)
+		}
+		if action, err := h.Start(""); action != LinuxRestart || err != nil {
+			t.Fatal(action, err)
+		}
+		checkLinuxRoot(t, h.root, oldLinux)
+	})
+}
+
+// The old version is back, but its files cannot be put away: its manager is started all the same.
+func TestLinuxUpdateStartsOldManagerWithRecordLeft(t *testing.T) {
+	h := newLinuxHarness(t)
+	if err := h.prepare(t); err != nil {
+		t.Fatal(errs.LogText(err))
+	}
+	saved := movePath
+	defer func() { movePath = saved }()
+	var ids []HandoffID
+	if err := h.Finish(func() {}, func(id HandoffID) (ManagerProcess, error) {
+		if ids = append(ids, id); len(ids) == 1 {
+			if !isRealDir(filepath.Join(h.root.Dir, linuxOldDir)) {
+				t.Error("ending the swap needs more than a rename")
+			}
+			movePath = func(from, to string) error {
+				if from == h.l.linuxSwapDir() {
+					return errors.New("input/output error")
+				}
+				return saved(from, to)
+			}
+			return &linuxChild{}, nil
+		}
+		old := NewLinuxUpdate(h.root, nil)
+		old.processes = h.processes
+		if action, err := old.Start(id); action != LinuxGo || err != nil { // it must not leave because this process still runs
+			t.Errorf("the old manager: %v %v", action, err)
+		}
+		return &linuxChild{alive: true}, nil
+	}); err != nil {
+		t.Fatal(errs.LogText(err))
+	}
+	if len(ids) != 2 {
+		t.Fatalf("%d starts", len(ids))
+	}
+	if f := New(h.root, nil, Options{}).LastManagerFailure(h.Status()); f == nil || f.Code != errs.LaunchFailed {
+		t.Errorf("last failure %+v", f)
+	}
+	checkLinuxRoot(t, h.root, oldLinux, linuxOldDir, linuxSwapDir)
+	movePath = saved
+	if action, err := h.Start(""); action != LinuxRestart || err != nil {
+		t.Fatal(action, err)
+	}
+	checkLinuxRoot(t, h.root, oldLinux)
+}
+
+// A new version with the updater of 0.61.x takes the swap back and goes on as the old manager. That is no success.
+func TestLinuxUpdateTakenBackByNewManager(t *testing.T) {
+	for _, runs := range []bool{true, false} {
+		h := newLinuxHarness(t)
+		if err := h.prepare(t); err != nil {
+			t.Fatal(errs.LogText(err))
+		}
+		var ids []HandoffID
+		if err := h.Finish(func() {}, func(id HandoffID) (ManagerProcess, error) {
+			if ids = append(ids, id); len(ids) == 1 {
+				if err := h.l.undoLinuxSwap(); err != nil {
+					t.Error(err)
+				}
+				return &linuxChild{alive: runs}, nil
+			}
+			return &linuxChild{alive: true}, nil
+		}); err != nil {
+			t.Fatal(errs.LogText(err))
+		}
+		if (len(ids) == 1) != runs {
+			t.Errorf("runs %v: %d starts", runs, len(ids))
+		}
+		if res := TakeHandoff(h.root, ids[len(ids)-1], time.Now()); res == nil || res.OK || res.Updated || res.Version != "v0.70.0" {
+			t.Errorf("runs %v: result %+v", runs, res)
+		}
+		if f := New(h.root, nil, Options{}).LastManagerFailure(h.Status()); f == nil {
+			t.Errorf("runs %v: the user is not told", runs)
+		}
+	}
+}
+
+// byHand does what linuxByHand says: the root then has exactly the package of v and the user's files.
+func (h *linuxHarness) byHand(t *testing.T, advice string, v Version) {
+	t.Helper()
+	_, list, _ := strings.Cut(advice, "把根目录里的 ")
+	list, _, ok := strings.Cut(list, " 移到别处")
+	if !ok || !strings.Contains(advice, "sdk、avd 和 mas-avd.json 不要动") {
+		t.Fatalf("advice %q", advice)
+	}
+	away := t.TempDir()
+	for i, name := range strings.Split(strings.TrimSuffix(list, "（隐藏文件夹）"), "、") {
+		if err := os.Rename(filepath.Join(h.root.Dir, filepath.FromSlash(name)), filepath.Join(away, fmt.Sprint(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// it refuses to write over a file
+	if _, err := unpackLinuxPackage(t.Context(), bytes.NewReader(linuxArchive(t, v, linuxFixture(v))), h.root.Dir, v); err != nil {
+		t.Fatal(errs.LogText(err))
+	}
+	if action, err := h.Start(""); action != LinuxGo || err != nil {
+		t.Fatal(action, err)
+	}
+	checkLinuxRoot(t, h.root, v)
+}
+
+func TestLinuxByHand(t *testing.T) {
+	t.Run("an older version first", func(t *testing.T) {
+		h := newLinuxHarness(t)
+		h.source.releases = []any{linuxReleaseOf(releaseVersion(0, 72, 0), h.source.archive, map[string]any{"body": `<!-- modavd: {"min_updater":"0.71.0"} -->`})}
+		st, err := h.Check(t.Context())
+		if err != nil || !strings.Contains(st.Advice, "/releases/tag/v0.71.0") {
+			t.Fatalf("%+v %v", st, err)
+		}
+		h.byHand(t, st.Advice, newLinux)
+	})
+	t.Run("a swap that cannot be undone", func(t *testing.T) {
+		h := newLinuxHarness(t)
+		h.step(t, h.plan(t, 1, ""), true, 5)
+		if err := os.WriteFile(filepath.Join(h.l.linuxSwapDir(), linuxSwapRecord), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := h.Start("")
+		if err == nil {
+			t.Fatal("undone")
+		}
+		h.byHand(t, errs.As(err).Advice, newLinux)
+	})
+	t.Run("changed files", func(t *testing.T) {
+		h := newLinuxHarness(t)
+		for _, name := range []string{"modavd", "ui/flutter/mine.txt"} {
+			if err := os.WriteFile(filepath.Join(h.root.Dir, filepath.FromSlash(name)), []byte("mine"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, _, err := h.Prepare(t.Context(), h.id, func(Progress) {})
+		if e := errs.As(err); err == nil || !strings.Contains(e.Message, "modavd、ui/flutter/mine.txt") {
+			t.Fatal(err)
+		}
+		h.byHand(t, errs.As(err).Advice, newLinux)
+	})
+}
+
+// A package that was unpacked over an older one leaves files behind. All of them are named at once.
+func TestLinuxRefusalNamesEveryFile(t *testing.T) {
+	h := newLinuxHarness(t)
+	for i := range 12 {
+		if err := os.WriteFile(filepath.Join(h.root.Dir, "ui", "flutter", "data", fmt.Sprintf("old%02d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, err := h.Prepare(t.Context(), h.id, func(Progress) {})
+	if e := errs.As(err); e.Code != errs.NotReady || !strings.Contains(e.Message, "data/old00、") || !strings.Contains(e.Message, "data/old09 等 12 个文件") ||
+		!strings.Contains(e.Output, "data/old11: ") || strings.Contains(e.Advice, "下载") {
+		t.Fatalf("%s", errs.LogText(err))
+	}
+	for i := range 12 {
+		os.Remove(filepath.Join(h.root.Dir, "ui", "flutter", "data", fmt.Sprintf("old%02d", i)))
+	}
+	for _, name := range []string{"CHANGES.md", "share"} {
+		if err := os.WriteFile(filepath.Join(h.root.Dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err = h.Prepare(t.Context(), h.id, func(Progress) {}); err == nil || !strings.Contains(errs.As(err).Message, "CHANGES.md、share") {
+		t.Fatalf("%s", errs.LogText(err))
+	}
 }
 
 // Files that are neither the old nor the new ones are not moved, and both versions stay for the user to repair.
@@ -688,7 +876,7 @@ func TestLinuxBlockersNameWhatIsInTheWay(t *testing.T) {
 			window(14, "3"), window(15, "4"),
 			at(uint32(os.Getpid()), "modavd-gui"),                                              // this manager
 			at(21, "ui/flutter/modavd_fluent", "--root", p.root.Dir),                           // finds the new manager by itself
-			at(22, "modavd", "__logcat", p.root.Dir, "3"), at(23, "modavd-gui", "__ui-window"), // end with what they serve
+			at(22, "modavd", "__logcat", p.root.Dir, "3"), at(23, "modavd-gui", "__bootwatch"), // end with what they serve
 			at(24, "sdk/emulator/emulator", "@mas_3"), {pid: 25, exe: filepath.Join(t.TempDir(), "modavd")}, at(26, "tools/modavd"),
 		}, nil
 	}

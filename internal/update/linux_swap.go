@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"modavd/internal/errs"
@@ -48,9 +49,45 @@ func (l layout) linuxSwapDir() string { return filepath.Join(l.root, linuxSwapDi
 
 func (l layout) linuxSwapPending() bool { return lexists(l.linuxSwapDir()) }
 
-func linuxSwapError(why string) error {
-	return errs.New(errs.NotReady, "上次更新没有完成，也没能自动恢复，旧版文件都还在").WithOutput(why).
-		WithAdvice("请从 ModAVD 的发布页下载整包，解压后覆盖到这个根目录，再删除其中的 " + linuxSwapDir)
+func (l layout) linuxSwapError(why string) error {
+	return errs.New(errs.NotReady, "上次更新没有完成，也没能自动恢复，旧版文件都还在").WithOutput(why).WithAdvice(l.linuxByHand(linuxReleases))
+}
+
+const linuxReleases = "https://github.com/ModAVD/ModAVD/releases"
+
+// linuxPackageNames are the units of the packages so far.
+var linuxPackageNames = []string{"modavd", linuxManagerFile, manifestName, "install-desktop.sh", "LICENSE", "LICENSES", "NOTICE", "README.md", "README.en.md",
+	"ui/fishtank", "ui/flutter"}
+
+// linuxByHand is how a person puts the package from page in place. What an earlier package brought has to go first:
+// unpacked over it, the new one would leave behind what it no longer has, and no automatic update could tell that from
+// files of the user. sdk and avd stay where they are, because the disks of the instances name them by their full path.
+func (l layout) linuxByHand(page string) string {
+	names := slices.Clone(linuxPackageNames)
+	for _, dir := range []string{l.root, l.linuxSwapDir()} {
+		if m, err := readLinuxManifest(dir); err == nil {
+			names = append(names, m.units()...)
+		}
+	}
+	slices.Sort(names)
+	names = slices.DeleteFunc(slices.Compact(names), func(name string) bool { return !lexists(filepath.Join(l.root, filepath.FromSlash(name))) })
+	list := strings.Join(names, "、")
+	if l.linuxSwapPending() {
+		list = strings.Join(append(names, linuxSwapDir), "、") + "（隐藏文件夹）"
+	}
+	if list == "" {
+		return fmt.Sprintf("请从 %s 下载 Linux x64 整包，先解压到别处。关掉所有实例和管理器，再把解压出来的文件放进根目录，空的 sdk 文件夹不用放。根目录里原有的 sdk、avd 和 mas-avd.json 不要动", page)
+	}
+	return fmt.Sprintf("请从 %s 下载 Linux x64 整包，先解压到别处。关掉所有实例和管理器，把根目录里的 %s 移到别处，再把解压出来的文件放进根目录，空的 sdk 文件夹不用放。根目录里原有的 sdk、avd 和 mas-avd.json 不要动", page, list)
+}
+
+// linuxNames lists files for a message, not more than a person reads.
+func linuxNames(names []string) string {
+	const most = 10
+	if len(names) <= most {
+		return strings.Join(names, "、")
+	}
+	return fmt.Sprintf("%s 等 %d 个文件", strings.Join(names[:most], "、"), len(names))
 }
 
 // linuxPlan compares the installed package with the new one in dir, which is not in place yet.
@@ -60,6 +97,7 @@ func (l layout) linuxPlan(dir string, installed, next *linuxManifest) (*linuxSwa
 	}
 	plan := &linuxSwap{Units: map[string][2]uint64{}, Manifests: [2]string{installed.digest, next.digest}}
 	has := [2][]string{installed.units(), next.units()}
+	var taken []string
 	for _, name := range linuxUnits(installed, next) {
 		var pair [2]uint64
 		for side, base := range []string{l.root, dir} {
@@ -69,14 +107,17 @@ func (l layout) linuxPlan(dir string, installed, next *linuxManifest) (*linuxSwa
 			}
 			if listed := slices.Contains(has[side], name); listed != (id != 0) {
 				if side == 0 && !listed {
-					return nil, errs.Newf(errs.NotReady, "新版要放入 %s，但根目录里已经有同名的文件或文件夹", name).
-						WithAdvice("请把它移到别处后再更新")
+					taken = append(taken, name)
+					continue
 				}
 				return nil, fmt.Errorf("%s: listed %v, found %v", name, listed, id != 0)
 			}
 			pair[side] = id
 		}
 		plan.Units[name] = pair
+	}
+	if len(taken) > 0 {
+		return nil, errs.Newf(errs.NotReady, "新版要放入 %s，但根目录里已经有同名的文件或文件夹", linuxNames(taken)).WithAdvice("请把它们移到别处，再更新")
 	}
 	return plan, nil
 }
@@ -208,9 +249,13 @@ func (l layout) switchAll(dir string, plan *linuxSwap, forward bool) error {
 	return syncFileSystem(l.root)
 }
 
-// startLinuxSwap puts the verified package in dir in place. What fails is taken back before it returns; an error of
-// linuxSwapError means that even that failed.
+// startLinuxSwap puts the verified package in dir in place. What fails is taken back before it returns, unless the swap
+// is still pending then and not linuxRestored.
 func (l layout) startLinuxSwap(dir string, plan *linuxSwap) error {
+	// From the first exchange on nothing but renames is needed to end the swap, whatever happens to the free space.
+	if err := l.makeLinuxOldDir(); err != nil {
+		return err
+	}
 	for _, base := range []string{l.root, dir} { // a unit can be new in ui, or the last to go
 		if err := os.Mkdir(filepath.Join(base, "ui"), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
@@ -239,7 +284,8 @@ func (l layout) startLinuxSwap(dir string, plan *linuxSwap) error {
 	return nil
 }
 
-// undoLinuxSwap puts the old version back, from wherever the swap was cut off.
+// undoLinuxSwap puts the old version back, from wherever the swap was cut off. After an error the files can be back all
+// the same (linuxRestored).
 func (l layout) undoLinuxSwap() error {
 	dir := l.linuxSwapDir()
 	plan, err := l.readLinuxSwap(dir)
@@ -250,7 +296,31 @@ func (l layout) undoLinuxSwap() error {
 		err = l.retireLinuxSwap()
 	}
 	if err != nil {
-		return linuxSwapError(err.Error())
+		return l.linuxSwapError(err.Error())
+	}
+	return nil
+}
+
+// linuxRestored: a swap is pending, but every unit of the old version is in its place. Only its record could not be put
+// away, which the next start of a manager tries again.
+func (l layout) linuxRestored() bool {
+	dir := l.linuxSwapDir()
+	plan, err := l.readLinuxSwap(dir)
+	if err != nil {
+		return false
+	}
+	for name, pair := range plan.Units {
+		if done, err := l.switched(dir, name, pair); err != nil || done {
+			return false
+		}
+	}
+	return true
+}
+
+func (l layout) makeLinuxOldDir() error {
+	old := filepath.Join(l.root, linuxOldDir)
+	if err := os.Mkdir(old, 0o755); err != nil && !isRealDir(old) {
+		return err
 	}
 	return nil
 }
@@ -258,11 +328,10 @@ func (l layout) undoLinuxSwap() error {
 // retireLinuxSwap ends the swap by one rename; the version in the root stays. Only then is the other one deleted, so
 // that a deletion cut off half way is not taken for a swap to undo.
 func (l layout) retireLinuxSwap() error {
-	old := filepath.Join(l.root, linuxOldDir)
-	if err := os.Mkdir(old, 0o755); err != nil && !isRealDir(old) {
+	if err := l.makeLinuxOldDir(); err != nil { // 0.61.x did not make it
 		return err
 	}
-	if err := movePath(l.linuxSwapDir(), filepath.Join(old, strconv.FormatInt(time.Now().UnixNano(), 10))); err != nil {
+	if err := movePath(l.linuxSwapDir(), filepath.Join(l.root, linuxOldDir, strconv.FormatInt(time.Now().UnixNano(), 10))); err != nil {
 		return err
 	}
 	_ = host.SyncParent(l.linuxSwapDir()) // done already: at worst a power cut now takes the swap back
@@ -292,10 +361,20 @@ func (l layout) checkInstalled(ctx context.Context) (*linuxManifest, error) {
 		return nil, err
 	}
 	err = verifyLinuxPackage(ctx, l.root, m)
-	var changed *changedFile
-	if errors.As(err, &changed) {
-		return nil, errs.Newf(errs.NotReady, "整包里的 %s 和安装时不同，自动更新会丢掉这处改动", changed.name).WithOutput(changed.Error()).
-			WithAdvice("请移走自己添加的文件，把改过的恢复原样，再更新；也可以下载新版整包手动更新")
+	var changed changedFiles
+	if !errors.As(err, &changed) {
+		return m, err
 	}
-	return m, err
+	var names []string
+	extra := true
+	for _, f := range changed {
+		names = append(names, f.name)
+		extra = extra && f.why == notInManifest
+	}
+	if extra {
+		return nil, errs.Newf(errs.NotReady, "整包的文件夹里多出了 %s，自动更新会丢掉它们", linuxNames(names)).WithOutput(changed.Error()).
+			WithAdvice("请把它们移到别处，再更新")
+	}
+	return nil, errs.Newf(errs.NotReady, "整包里的 %s 和安装时不同，自动更新会丢掉这些改动", linuxNames(names)).WithOutput(changed.Error()).
+		WithAdvice(fmt.Sprintf("要保留的改动请先备份，再手动更新：%s", l.linuxByHand(linuxReleases)))
 }

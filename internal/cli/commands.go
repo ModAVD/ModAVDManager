@@ -2679,7 +2679,7 @@ func formatUpdateStatus(w io.Writer, r *update.Status) {
 	if !r.Updatable {
 		fmt.Fprintf(w, "不能更新：%s\n", r.NotUpdatableReason)
 	}
-	if r.Checked {
+	if r.Checked && r.LatestVersion != "" {
 		fmt.Fprintf(w, "最新版本：%s（%s）\n", strings.TrimPrefix(r.LatestVersion, "v"), r.LatestSource)
 	}
 	if r.PreparedVersion != "" {
